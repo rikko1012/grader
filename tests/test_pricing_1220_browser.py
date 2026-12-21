@@ -133,7 +133,11 @@ def test_stake_and_middles(browser, pricing, size):
         box.get_by_label("FanDuel stake cap").fill("abc")
         box.get_by_label("Use FanDuel").uncheck()
         box.locator('[data-pg-action="save"]').click()
-        saved = page.evaluate("JSON.parse(localStorage.getItem('scout-pricing-view-v1')).books.fanduel")
+        saved = page.evaluate("""async () => {
+          const {member}=await (await fetch('/api/upgrade/me')).json();
+          if(localStorage.getItem('scout-pricing-view-v1') !== null) throw Error('Unscoped worksheet settings');
+          return JSON.parse(localStorage.getItem('scout-pricing-view-v2:' + member)).books.fanduel;
+        }""")
         assert saved["use"] is False and saved["cap"] == "0"
         assert not page.errors
     finally:

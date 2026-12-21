@@ -115,6 +115,7 @@
   }
   function receipts(ctx, calls) {
     let input;
+    if (typeof ctx.header.mineMember==='function' && ctx.header.mineMember()!==ctx.header.member) return [];
     try { input = list(ctx.header.mine?.()); } catch (_) { return []; }
     const until = Math.min(now(ctx),when(ctx.r.event.start_utc)), seen = new Set(), data = [];
     for (const item of input) {

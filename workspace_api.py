@@ -2180,9 +2180,11 @@ def get_research_index(h, srv, q, member, scratch, name):
 def get_community(h, srv, q, member, scratch, name):
     """The last parameter is the signed-in name. It never controls which route is served."""
     import research_index
-    allowed = tuple(sorted(sp for sp, on in access(h, srv, q).items() if on))
-    if scratch:
+    # The member aggregate is cached by sport permissions. Test stores must
+    # neither read nor populate that cache, even on a matching permission set.
+    if scratch or smoke_ns.active() or h.load_test():
         return h.send(200, {"minimum": 10, "rows": []})
+    allowed = tuple(sorted(sp for sp, on in access(h, srv, q).items() if on))
 
     def compute():
         answer = research_index.community(store(), allowed, time.time())
@@ -2423,7 +2425,9 @@ def get_mine(h, srv, q, member, scratch, name):
         return None
     doc = st.mine(member, before, limit)
     _receipt_moves(srv, doc.get("receipts") or [])
-    doc.update(as_of=wstore.iso(), rev=rev)
+    # Revision numbers are local to one account. Bind every page, including
+    # older pages, to the same opaque handle as /me before caching it.
+    doc.update(as_of=wstore.iso(), rev=rev, member=member)
     ent = _entry(json.dumps(doc, default=str, separators=(",", ":")).encode(), rev)
     if newest:
         _PRIVATE.put((member, "mine"), ent)
@@ -4340,6 +4344,15 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
         if method == "POST":
             h.rfile.read(n)
         return h.send(401, {"error": "members_only"})
+    # An older browser tab may still have a draft after another tab signed
+    # into a different account. The signed-in session alone grants access.
+    # This optional consistency check can only refuse a mismatched request.
+    if name in ("state", "mine", "track"):
+        expected = getattr(h, "headers", {}).get("X-Upgrade-Member")
+        if expected is not None and expected != member:
+            if method == "POST":
+                h.rfile.read(n)
+            return h.send(409, {"error": "account_changed"}, headers={"Cache-Control": "private, no-store"})
     try:
         if method == "GET":
             return fn(h, srv, q, member, scratch, who)

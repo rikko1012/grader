@@ -20,7 +20,9 @@
   const PER_PAGE = 6;
   const AMOUNT_LIMIT = 100000;
   const STEPS = [1, 50, 100, 500]; // cents
-  const KEY = 'scout-pricing-view-v1';
+  // The old origin-wide key has no owner. Never import it into an account.
+  const storageKey = ctx => ctx?.scratch === false && typeof ctx.member === 'string' &&
+    /^wm-[a-f0-9]{24}$/.test(ctx.member) ? 'scout-pricing-view-v2:' + ctx.member : '';
   const defaults = () => ({
     method: 'worst', minSources: 2, maxVig: 8, minWidth: '', maxWidth: '', kelly: 0.25, minKelly: '', minEV: '',
     step: 1, books: Object.create(null)
@@ -463,10 +465,11 @@
   const input = (key, current, label, placeholder, extra = '') =>
     `<label>${esc(label)}<input data-pg-field="${key}" type="text" inputmode="decimal" maxlength="9" autocomplete="off" value="${esc(current)}" placeholder="${esc(placeholder)}" ${extra}></label>`;
 
-  function readPrefs() {
+  function readPrefs(key) {
     const p = defaults();
+    if (!key) return p;
     try {
-      const d = JSON.parse(root.localStorage.getItem(KEY) || 'null');
+      const d = JSON.parse(root.localStorage.getItem(key) || 'null');
       if (!d || typeof d !== 'object') return p;
       if (own(METHODS, d.method)) p.method = d.method;
       if (MINIMA.includes(d.minSources)) p.minSources = d.minSources;
@@ -501,7 +504,7 @@
     return v <= 100000;
   }
 
-  let prefs, active, pendingMiddle = false;
+  let prefs, prefsKey, active, pendingMiddle = false;
   const panes = {ev: 'Advanced EV', arb: 'Stake calculator', middles: 'Middles'};
   function resetBooks(v) {
     v.books = booksOf(v.ctx.doc, v.ctx.mode);
@@ -857,11 +860,14 @@
           v.ids = resetBooks(v); display(v, v.pane);
         }
         try {
-          if (pgAction === 'save') {
-            root.localStorage.setItem(KEY, JSON.stringify(prefs));
+          if (v !== active) return;
+          if (!prefsKey) {
+            message = pgAction === 'save' ? 'Settings apply only to this session.' : 'Worksheet settings reset.';
+          } else if (pgAction === 'save') {
+            root.localStorage.setItem(prefsKey, JSON.stringify(prefs));
             message = 'Saved in this browser. Bankroll and budget stay in this session.';
           } else {
-            root.localStorage.removeItem(KEY); message = 'Worksheet settings reset.';
+            root.localStorage.removeItem(prefsKey); message = 'Worksheet settings reset.';
           }
         } catch (_) { message = 'Browser storage unavailable. Changes apply only to this session.'; }
         v.body.querySelector('.pg-note').textContent = message;
@@ -881,7 +887,13 @@
       if (active) { clearTimeout(active.timer); active.outer.remove(); active = null; }
       return;
     }
-    if (!prefs) prefs = readPrefs();
+    const nextKey = storageKey(ctx);
+    if (nextKey !== prefsKey) {
+      if (active) { clearTimeout(active.timer); active.outer.remove(); active = null; }
+      if (prefsKey !== undefined) pendingMiddle = false;
+      prefsKey = nextKey;
+      prefs = readPrefs(prefsKey);
+    }
     if (!active || active.anchor !== anchor || !active.outer.isConnected || active.ctx.mode !== ctx.mode ||
         active.tabs.join() !== tabs.join()) {
       if (active) { clearTimeout(active.timer); active.outer.remove(); }

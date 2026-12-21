@@ -14,6 +14,9 @@ import workspace_api as api
 
 
 class Handler:
+    def load_test(self):
+        return False
+
     def send(self, status, data, **kwargs):
         return status, json.loads(data) if isinstance(data, bytes) else data
 
@@ -47,6 +50,24 @@ def routes(monkeypatch):
         yield get, identity, calls
     finally:
         api._ST["srv"] = old
+
+
+@pytest.mark.parametrize("kind", ["smoke", "load", "scratch"])
+def test_community_never_crosses_traffic_namespaces(kind, routes, monkeypatch):
+    get, user, calls = routes
+    # Identical permissions but unrelated stores. Even on a warm cache, a smoke
+    # test must not receive (or overwrite) the real member aggregate.
+    expected = (200, {"sports": ["cs2", "nfl"], "rows": []})
+    assert get("community") == expected
+    with monkeypatch.context() as m:
+        m.setattr(api.smoke_ns, "active", lambda: kind == "smoke")
+        m.setattr(Handler, "load_test", lambda self: kind == "load")
+        m.setitem(user, "scratch", kind == "scratch")
+        m.setattr(api, "store", lambda: pytest.fail("test traffic read a member store"))
+        assert get("community") == (200, {"minimum": 10, "rows": []})
+        assert len(calls) == 1
+    assert get("community") == expected
+    assert len(calls) == 2
 
 
 def test_community_method_does_not_depend_on_member_name(routes):

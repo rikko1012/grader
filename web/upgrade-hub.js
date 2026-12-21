@@ -2662,8 +2662,9 @@ export function mount(C) {
         model.member=R.me?.member;
         model.features=R.me?.features||{};
         model.api=path=>api(path);
-        model.mine=()=>model.member===R.me?.member?(T.mine?.receipts||[]):[];
-        model.ensureMine=()=>model.member===R.me?.member&&!T.mine&&T.mineState!=='loading'?C.loadMine():Promise.resolve();
+        model.mineMember=()=>R.me?.member;
+        model.mine=()=>model.member===R.me?.member?(currentMine()?.receipts||[]):[];
+        model.ensureMine=()=>model.member===R.me?.member&&!currentMine()&&T.mineState!=='loading'?C.loadMine():Promise.resolve();
         model.usual=()=>PX().lvu?.(model.doc?.record||r,model.doc);
         model.now=C.serverNow;
         model.markets=myBooks([...current.values()],r);
@@ -2699,11 +2700,16 @@ export function mount(C) {
   }
   /* My picks: the member's own tracked receipts, pending first, then settled, grouped by the slip they were tracked on.
      Won and lost are counted together; pushes and voids are counted apart. No units, no returns. */
+  function currentMine() {
+    return R.me?.member && R.me.member===T.mine?.member ? T.mine : null;
+  }
   function paintPicks() {
     const box=$('hub-picks-body');if(!box||H.section!=='picks')return;
+    // The record tiles and the receipt list always use the same checked page.
+    box.__v3Mine=currentMine;
     paintTickets();
     const filters=$('hub-picks-section').querySelector('.h-pick-filters');
-    if(!T.mine){filters.hidden=true;box.innerHTML=C.picksTab();return;}
+    if(!currentMine()){filters.hidden=true;box.innerHTML=C.picksTab();return;}
     const all=T.mine.receipts||[];
     filters.hidden=!all.length;
     if(!all.length){box.innerHTML='<div class="h-empty"><h3>No tracked picks yet</h3><p>Track a slip to save the exact line and chance you saw. Each pick settles here.</p><button data-hub="section" data-id="board">Find a player prop</button></div>';return;}
@@ -3971,7 +3977,7 @@ export function mount(C) {
     const box=$('hub-market-results');if(!box)return;
     box.innerHTML=marketHTML();
     if(V3UI()&&R.me.features?.market_tools&&window.ScoutPricing){
-      try{window.ScoutPricing.mount(box,{mode:mtMode(),doc:H.marketDoc,filters:H.mt,serverNow:C.serverNow,sports:SPORTS,loading:H.marketLoading,error:H.marketError});}
+        try{window.ScoutPricing.mount(box,{mode:mtMode(),doc:H.marketDoc,filters:H.mt,serverNow:C.serverNow,sports:SPORTS,loading:H.marketLoading,error:H.marketError,member:R.me.member,scratch:R.me.scratch});}
       catch(e){console.warn('Price tools unavailable');}
     }
     if(!['ev','arb'].includes(mtMode()))return;

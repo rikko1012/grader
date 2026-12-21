@@ -86,6 +86,7 @@
   // Optional suggestions never outlive their tab. Keep the member's draft save independent.
   const adviceReads = new Set();
   async function apiOnce(path, body, keepalive) {
+    if (SESSION.changed) throw accountChanged();
     if (SESSION.ended) throw sessionError();
     // These two shared GETs can wait for a cold build. Price age checks still use the original timestamps.
     const pre = body === undefined && path === "me" ? await early(path) : null;
@@ -94,12 +95,22 @@
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeout), headers = TOKEN ? { "X-Admin-Token": TOKEN } : {};
     try {
       const opt = { signal: ctl.signal, credentials: "same-origin", headers };
+      // The cookie still authenticates the request. Send only the opaque
+      // account handle on the same-origin reads and writes that need it.
+      const expected = /^(?:state|mine|track)(?:\?|$)/.test(path) && R.me?.member;
+      if (expected) {
+        headers["X-Upgrade-Member"] = expected;
+        opt.redirect = "error";
+      }
       if (body !== undefined) Object.assign(opt, { method: "POST", body: JSON.stringify(body), keepalive: !!keepalive, headers: Object.assign({ "Content-Type": "application/json" }, headers) });
       if (path === "slip-advice") adviceReads.add(ctl);
       const r = pre || await fetch(API + path, opt);
       noteServerTime(r);
       let doc = null;
       try { doc = await r.json(); } catch (e) { if (priceRead && r.ok) throw e; }
+      if (SESSION.changed || (expected && (expected !== R.me?.member ||
+          (r.status === 409 && doc?.error === "account_changed") ||
+          (r.ok && doc?.member != null && doc.member !== expected)))) throw accountChanged();
       if (!r.ok) {
         const err = await failed(r.status, doc);
         throw path.startsWith("sport-lines?") ? withRetryTime(r, err) : err;
@@ -123,6 +134,28 @@
      later API call stops here (no request, so no polling goes on) and one banner says what happened, with a Whop sign-in link that
      returns to this exact page (/auth/login?next=, checked by the server). The slip stays saved (account copy + this browser). */
   const SESSION = { ended: null, busy: null, at: 0 };
+  function accountChanged() {
+    if (!SESSION.changed) {
+      SESSION.changed = true;
+      forgetMine();
+      // Keep this tab's unsynced draft in its original account's storage.
+      // A modal blocks stale controls and covers any previously drawn data.
+      const notice = document.createElement("dialog");
+      notice.id = "u-account-changed";
+      notice.setAttribute("aria-labelledby", "u-account-title");
+      notice.style.cssText = "position:fixed;inset:0;margin:0;border:0;width:100%;height:100%;max-width:none;max-height:none;padding:24px;background:#101520;color:#e8edf4;z-index:2147483647";
+      notice.innerHTML = '<div style="max-width:420px;margin:20vh auto"><h2 id="u-account-title">Your account changed</h2>' +
+        '<p>Reload this page to see the account signed in now.</p><button type="button" style="min-height:44px;padding:8px 16px">Reload page</button></div>';
+      notice.addEventListener("cancel", e => e.preventDefault());
+      notice.querySelector("button").addEventListener("click", () => location.reload());
+      document.body.append(notice);
+      if (notice.showModal) notice.showModal();
+      else notice.setAttribute("open", "");
+      paintTray();
+    }
+    // Do not enter the state-revision merge or retry paths on an account change.
+    return new ApiError(401, { error: "account_changed" });
+  }
   const sessionError = () => {                                            /* a sentence, never "api 401", wherever a caller prints e.message */
     const text = SESSION.ended && SESSION.ended.signedIn ? "Your Whop membership no longer includes Grader. The notice at the top has the way back."
       : "Your sign-in has ended. The notice at the top has the way back.";
@@ -689,9 +722,9 @@
      from the same board record, so only exact equals match (workspace_api._same_prop's rule). Receipts that cannot be read: no test, and
      the recheck still refuses a tracked prop. */
   async function trackedProps() {
-    if (!T.mine) await loadMine();
+    if (!mineDoc()) await loadMine();
     const key = (player, stat, period, matchup, platform) => JSON.stringify([player, stat, period, matchup, platform]);
-    const open = new Map((T.mine?.receipts || []).filter((r) => r.status === "pending").map((r) => [key(r.player, r.stat_label, r.period_label, r.matchup, r.platform), Date.parse(r.start_utc || "")]));
+    const open = new Map((mineDoc()?.receipts || []).filter((r) => r.status === "pending").map((r) => [key(r.player, r.stat_label, r.period_label, r.matchup, r.platform), Date.parse(r.start_utc || "")]));
     if (!open.size) return null;
     return (l) => {
       const k = key(l.player, l.stat_label, l.period_label, l.event_label, l.book);
@@ -973,7 +1006,7 @@
       saveSlip();
       T.tracked = { n, label: e.label, receipt: doc.receipts[0].id };
       say(`${plural(n, "pick")} tracked.`);
-      loadMine();
+      loadMine(true);  // supersede any read started before this save
       if (T.legs.length) { scheduleCheck(); scheduleAdvice(); }
     } catch (err) {
       if (err.status === 409 && err.doc && err.doc.legs) { T.check = err.doc; T.checkSig = sig(); say("The check at Track found a change. Nothing was tracked."); }
@@ -984,17 +1017,51 @@
     paintTray();
     markRows();
   }
-  async function loadMine() {
+  let mineRead = 0, minePending = null;
+  function mineDoc() {
+    return R.me?.member && T.mine?.member === R.me.member ? T.mine : null;
+  }
+  function forgetMine() {
+    ++mineRead;
+    T.mine = null; T.openPick = null; T.tracked = null; T.mineState = "unavailable";
+  }
+  function ownPage(member, page) {
+    if (member !== R.me?.member) return false;
+    if (!member || page?.member !== member || !Array.isArray(page?.receipts) || !Array.isArray(page?.slips)) {
+      forgetMine();
+      return false;
+    }
+    return true;
+  }
+  function loadMine(force = false) {
+    const member = R.me?.member;
+    if (!force && minePending && minePending.member === member) return minePending.promise;
+    const current = {member};
+    minePending = current;
+    current.promise = readMine().finally(() => { if (minePending === current) minePending = null; });
+    return current.promise;
+  }
+  async function readMine() {
+    if (T.mine && !mineDoc()) forgetMine();
+    const member = R.me?.member, read = ++mineRead;
     if (T.mineState === "idle") T.mineState = "loading";
     try {
-      const doc = await api("mine"), prev = T.mine;
-      if (prev && prev.older && prev.rev === doc.rev) addOlder(doc, prev.older, prev.next_before);   /* older pages stay until the picks move */
-      T.mine = doc; T.mineState = "ok";
-    } catch (e) { T.mineState = T.mine ? "stale" : "unavailable"; }
+      const doc = await api("mine"), prev = mineDoc();
+      if (read !== mineRead || member !== R.me?.member) return;
+      if (ownPage(member, doc)) {
+        if (prev && prev.older && prev.rev === doc.rev) addOlder(doc, prev.older, prev.next_before);
+        T.mine = doc; T.mineState = "ok";
+      }
+    } catch (e) {
+      if (read !== mineRead || member !== R.me?.member) return;
+      if ([401,403].includes(e.status) || e.doc?.error === "account_changed") forgetMine();
+      else T.mineState = mineDoc() ? "stale" : "unavailable";
+    }
     paintTray();
   }
   /* audit-1215 #40: My picks reads older receipts a page at a time (next_before), as the classic workspace.js does */
   function addOlder(doc, pages, next) {
+    if (!doc.member || doc.member !== R.me?.member || pages.some(p => p.member !== doc.member || p.rev !== doc.rev)) return;
     const ids = new Set(doc.receipts.map((r) => r.id)), sids = new Set(doc.slips.map((t) => t.slip_id));
     for (const p of pages) {
       for (const r of p.receipts || []) if (!ids.has(r.id)) { ids.add(r.id); doc.receipts.push(r); }
@@ -1003,11 +1070,19 @@
     doc.older = (doc.older || []).concat(pages); doc.next_before = next;
   }
   async function loadOlderMine() {
-    const d = T.mine;
+    const d = mineDoc(), member = R.me?.member;
     if (!d || !d.next_before || T.olderBusy) return;
     T.olderBusy = true;
-    try { const page = await api("mine?before=" + encodeURIComponent(d.next_before)); if (T.mine === d) addOlder(d, [page], page.next_before); }
-    catch (e) { say("Older picks did not load. Press again in a moment."); }
+    try {
+      const page = await api("mine?before=" + encodeURIComponent(d.next_before));
+      if (mineDoc() === d && ownPage(member, page)) {
+        if (page.rev === d.rev) addOlder(d, [page], page.next_before);
+        else await loadMine();
+      }
+    } catch (e) {
+      if (mineDoc() === d && ([401,403].includes(e.status) || e.doc?.error === "account_changed")) forgetMine();
+      else if (mineDoc() === d) say("Older picks did not load. Press again in a moment.");
+    }
     T.olderBusy = false;
     paintTray();
   }
@@ -1224,7 +1299,7 @@
     return `<article class="u-pick${FACE_LG[r.sport] ? " u-pick-face" : ""}"><button type="button" aria-expanded="${open}" data-u="pick" data-id="${esc(r.id)}">${faceHtml(r.sport, { key: r.nick, name: r.player, team: r.team, size: 32 })}<span><b>${esc(r.player)} ${cap(r.side)} ${esc(r.line)}</b><small>${esc(SPORTS[r.sport] || "")} · ${esc(r.stat_label)} · ${esc(r.period_label)}${r.platform === "prizepicks" ? " · " + lineKind(r.platform, r.line_type) : ""} · ${esc(r.matchup)}</small>${r.line_move ? `<small class="u-move">${moveHtml(r.line_move)}</small>` : ""}</span><span class="u-st ${esc(st)}">${esc(STATUS[st] || st)}${r.final != null ? ` ${esc(r.final)}` : ""}</span></button>${body}</article>`;
   }
   function picksTab() {
-    const d = T.mine;
+    const d = mineDoc();
     if (!d) return T.mineState === "unavailable" ? '<p class="u-empty">Your receipts are saved. Grader could not read them just now.</p>' : '<p class="u-empty">Loading receipts</p>';
     if (!d.receipts.length) return '<p class="u-empty">No tracked picks yet.</p>';
     return d.slips.map((t) => {
@@ -1233,7 +1308,7 @@
     }).join("");
   }
   function recordTab() {
-    const d = T.mine;
+    const d = mineDoc();
     if (!d) return T.mineState === "unavailable" ? '<p class="u-empty">Your record is unavailable right now.</p>' : '<p class="u-empty">Loading your record</p>';
     const r = d.record, rate = r.hit_rate == null ? "--" : pct(r.hit_rate);
     const row = (g) => `<tr><th scope="row">${esc(g.name)}</th><td>${g.hit}-${g.miss}-${g.push}</td><td>${g.hit_rate == null ? "--" : pct(g.hit_rate)}</td></tr>`;

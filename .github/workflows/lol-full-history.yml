@@ -183,6 +183,7 @@ jobs:
           tests/test_player_research_calls_browser.py
           tests/test_player_line_tape_browser.py
           tests/test_pricing_1220_browser.py
+          tests/test_research_account_browser.py
           tests/test_research_consensus_browser.py
           tests/test_research_defense_browser.py
           tests/test_research_focus_browser.py

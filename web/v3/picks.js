@@ -20,7 +20,6 @@
   if (!window.ScoutV3) return;
   var V = window.ScoutV3, esc = V.esc;
   var MINUS = '\u2212', EN = '\u2013';
-  var TOKEN = new URLSearchParams(location.search).get('token');      /* the owner's own link: sent as the hub sends it, a header */
 
   function num(x) { return typeof x === 'number' && isFinite(x); }
   function pct(x) { return num(x) ? (x * 100).toFixed(1) + '%' : '\u2014'; }
@@ -77,31 +76,15 @@
   }
 
   /* ---------------------------------------------------------------- My picks */
-  var mine = null, mineBusy = null, mineTried = {}, mineTriedN = 0;
   function domReceipts(box) {
     return [].map.call(box.querySelectorAll('.u-pick > button[data-u="pick"]'), function (b) {
       var st = b.querySelector('.u-st');
       return {id: b.dataset.id, btn: b, st: st, status: st ? (st.className.match(/\b(hit|miss|push|void|pending)\b/) || [])[1] : null};
     });
   }
-  function covers(list) {
-    return !!mine && list.every(function (r) { var m = mine.by[r.id]; return m && (!r.status || m.status === r.status); });
-  }
-  function readMine() {
-    if (mineBusy) return mineBusy;
-    var headers = TOKEN ? {'X-Admin-Token': TOKEN} : {};
-    mineBusy = fetch('/api/upgrade/mine', {credentials: 'same-origin', headers: headers}).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
-      if (d && d.record && Array.isArray(d.receipts)) {
-        var by = {};
-        d.receipts.forEach(function (r) { if (r && r.id) by[r.id] = r; });
-        mine = {record: d.record, receipts: d.receipts, by: by, by_sport: Array.isArray(d.by_sport) ? d.by_sport : null};
-      }
-    }, function () { /* the last good doc stays (transient-failure rule); no tiles without one */ }).then(function () { mineBusy = null; });
-    return mineBusy;
-  }
   /* the hit rate against the chance you saw (approved mock 09): the average saved displayed_p of the decided picks. Shown only when
      every decided pick in the record is on the receipts read with its saved chance, so both numbers describe the same picks. */
-  function sawHtml(rec) {
+  function sawHtml(rec, mine) {
     if (!mine || !num(rec.hit_rate) || !num(rec.decided) || !rec.decided) return '';
     var dec = mine.receipts.filter(function (r) { return r && (r.status === 'hit' || r.status === 'miss'); });
     if (dec.length !== rec.decided || !dec.every(function (r) { return num(r.displayed_p); })) return '';
@@ -110,7 +93,7 @@
     var cls = z ? '' : d > 0 ? ' sc-v-good' : ' sc-v-poor';
     return '<small class="v3c-vsaw"><b class="sc-num' + cls + '">' + (z ? '' : d > 0 ? '+' : MINUS) + Math.abs(d).toFixed(1) + ' pts</b> vs ' + pct(saw) + ' you saw</small>';
   }
-  function scoreHtml(rec) {
+  function scoreHtml(rec, mine) {
     var hit = rec.hit, miss = rec.miss, push = rec.push, vd = rec.void, pend = rec.pending;
     if (![hit, miss, push, vd, pend].every(num)) return '';
     var total = hit + miss + push + vd + pend, ticks = '';
@@ -122,7 +105,7 @@
       ticks = seg(hit, 'h', 'Hit') + seg(miss, 'm', 'Miss') + seg(push + vd, 'v', 'Push or void') + seg(pend, 'p', 'Pending');
     }
     return '<div class="v3c-score" aria-label="Your record">' +
-      '<div class="v3c-tile is-hero"><b class="sc-num">' + pct(rec.hit_rate) + '</b><span>Won of ' + (num(rec.decided) ? rec.decided : '\u2014') + ' decided</span>' + sawHtml(rec) + '</div>' +
+      '<div class="v3c-tile is-hero"><b class="sc-num">' + pct(rec.hit_rate) + '</b><span>Won of ' + (num(rec.decided) ? rec.decided : '\u2014') + ' decided</span>' + sawHtml(rec, mine) + '</div>' +
       '<div class="v3c-tile"><b class="sc-num">' + hit + '<em>' + EN + '</em>' + miss + '<em>' + EN + '</em>' + push + '</b><span>Hit, miss, push</span></div>' +
       '<div class="v3c-tile"><b class="sc-num">' + vd + '</b><span>Void</span></div>' +
       '<div class="v3c-tile"><b class="sc-num">' + pend + '</b><span>Pending</span></div></div>' +
@@ -144,18 +127,15 @@
     var list = domReceipts(box), filters = sec.querySelector('.h-pick-filters');
     var any = !!box.querySelector('.u-pick, .h-pick-summary') || (filters && !filters.hidden);
     setHidden(top, !any);
-    if (!any || sec.hidden) return;
-    var key = list.map(function (r) { return r.id + ':' + r.status; }).join(',');
-    /* one read per receipt set on screen, whatever its answer: a doc that still does not cover the page (a receipt off its first
-       page, a settle the cache has not seen yet) is never asked for again until the receipts on screen change */
-    if (list.length && !covers(list) && !mineTried[key] && !mineBusy) {
-      if (++mineTriedN > 50) { mineTried = {}; mineTriedN = 1; }
-      mineTried[key] = 1;
-      readMine().then(decoratePicks);
-    }
+    // Use the hub's actor-checked page directly. A second fetch could race
+    // with a sign-in change and put another member's score over these rows.
+    var mine = any && typeof box.__v3Mine === 'function' ? box.__v3Mine() : null;
     var scoreBox = top.querySelector('.v3c-score-box');
-    var html = mine ? scoreHtml(mine.record) : '';
+    var html = mine && mine.record ? scoreHtml(mine.record, mine) : '';
     if (scoreBox.dataset.html !== html) { scoreBox.innerHTML = html; scoreBox.dataset.html = html; }
+    if (!any || sec.hidden) return;
+    var by = Object.create(null);
+    if (mine) mine.receipts.forEach(function (r) { if (r && r.id) by[r.id] = r; });
     var counts = null;
     if (mine) {
       /* audit-1215 #40: the pills count the same receipts as the tiles beside them (the record's scope, not one page) */
@@ -173,7 +153,7 @@
     pills($('hub-pick-status'), rows, null);
     list.forEach(function (r) {
       if (!r.st || r.btn.querySelector('.v3c-saw')) return;
-      var m = mine && mine.by[r.id];
+      var m = by[r.id];
       if (!m) return;
       var s = document.createElement('small');
       s.className = 'v3c-saw';
