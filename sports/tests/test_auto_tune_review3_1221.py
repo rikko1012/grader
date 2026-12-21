@@ -9,11 +9,26 @@ import pytest
 from gradecore import autotune as at
 
 
-def test_new_sport_rows_are_identical_across_a_real_archive_rotation(tmp_path):
+def test_new_sport_rows_are_identical_across_a_real_archive_rotation(tmp_path, monkeypatch):
     from sports import auto_tune_job as job
     from sports.tests import test_new_sports_receipt_archive_1211 as T
     root = tmp_path / "root"
     root.mkdir()
+    # T.prepare passes --now, deliberately producing non-admissible rehearsal data. Keep its
+    # exact schedule and full archive rotation, but use the prospective writer under a test clock.
+    run = T.shadow.run
+
+    def wall_run(root, *, now, **kw):
+        class Clock(T.shadow.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls.fromisoformat(now.replace("Z", "+00:00")).astimezone(tz)
+
+        with monkeypatch.context() as clock:
+            clock.setattr(T.shadow, "datetime", Clock)
+            return run(root, **kw)
+
+    monkeypatch.setattr(T.shadow, "run", wall_run)
     T.prepare(root)
     now = T.START + timedelta(days=4)
     before_counts, after_counts = {}, {}

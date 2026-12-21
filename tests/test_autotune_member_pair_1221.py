@@ -1,0 +1,42 @@
+"""A member sees the pair used for their decision, regardless of the direction of a candidate table."""
+import pytest
+from sports.tests import test_new_sports_member_1211 as sample
+import workspace_newsports as web
+
+
+def _row(side="over", chosen=.58, candidate=.58, one_side=False):
+    other = "under" if side == "over" else "over"
+    o = sample.offer(sport="cbb", platform="underdog", sides=(side,) if one_side else (side, other))
+    record = sample.receipt(o, p_over=.54 if side == "over" else .36, p_push=.1)
+    sides = lambda p: {k: v for k, v in ((side, p), (other, 1-p)) if k in o["sides"]}
+    raw = sides(.60)
+    return {"offer": o, "row_id": "n-"+"a"*24, "identity": record["identity"],
+            "policy": {"letters": True, "letter": "B" if chosen < .6 else "B+", "stake_units": .5,
+                       "chosen_side": side, "chosen_p": chosen, "slip_ok": True, "chances": raw,
+                       "auto_tune": {"v": "fit-2026-12-21:abc", "chances": sides(candidate), "raw_chances": raw}},
+            "forecast": {"id": "fixture", "version": record["version"], "forecast_at": record["forecast_at"],
+                         "projection": 15., "sample": 16, "p_over": .54 if side == "over" else .36,
+                         "p_under": .36 if side == "over" else .54, "p_push": .10}}
+
+
+@pytest.mark.parametrize("side", ["over", "under"])
+@pytest.mark.parametrize("chosen,candidate", [(.58, .58), (.6, .62)])
+@pytest.mark.parametrize("one_side", [True, False])
+def test_selected_probability_is_the_effective_pair(side, chosen, candidate, one_side):
+    row = _row(side, chosen, candidate, one_side)
+    other = "under" if side == "over" else "over"
+    rec = web._record(row, "cbb")
+    sc = rec["scout"]
+    assert sc["p_"+side] == sc["p_side"] == chosen
+    assert sc["p_"+other] == pytest.approx(1-chosen) and sc["p_push"] == .10
+    assert sc["auto_tune_version"] == row["policy"]["auto_tune"]["v"]
+    assert rec["offer"][other]["offered"] is (not one_side)
+    assert row["forecast"]["p_"+side] == .54
+
+
+@pytest.mark.parametrize("invalid", [True, {"chances": {"over": .58}}, {"v": "old", "raw_chances": {}, "chances": {}}])
+def test_invalid_fit_metadata_never_publishes_a_staked_letter(invalid):
+    row = _row()
+    row["policy"]["auto_tune"] = invalid
+    rec = web._record(row, "cbb")
+    assert rec["slip_ok"] is False and rec["scout"]["grade"] is None and not rec["scout"]["units"]

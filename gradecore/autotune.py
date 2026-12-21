@@ -81,7 +81,7 @@ KEEP = 30
 CHECK_S = 30.0
 REVERT_Z = 2.0                                          # review 2026-12-21: a revert needs the paired loss gap > 2 SE
 REVERT_MIN_CLUSTERS = 5                                 # ... over at least 5 distinct row times (one match / slate = one)
-FUTURE_SLACK_H = 1.0                                    # a row timed past now + this is dropped (never freezes the judge)
+FUTURE_SLACK_H = 0.0                                    # never consume evidence dated after the fit
 SEED_POOLED = "\x00other"                               # the old layer's answer for a market it has no own table for
 KEEP_ABOVE = 0.95                                       # review 3: a chance at or above this (potd / slip_quality DEGENERATE_P,
                                                         # the extreme-chance guards) is never moved - lowering it could take a
@@ -180,11 +180,11 @@ def _mtime(p):
         return None
 
 
-def _load(force=False):
+def _load(force=False, *, check_pointer=False):
     """{sport: live version doc} for this service's dir (local current.json first, then remote.json). Cached; the two small
     files are re-checked at most every CHECK_S seconds, the immutable version files only when current.json changes."""
     now = time.time()
-    if not force and _cache["dir"] is not None and now - _cache["t"] < CHECK_S:
+    if not force and not check_pointer and _cache["dir"] is not None and now - _cache["t"] < CHECK_S:
         return _cache["blocks"]                         # the hot path: no path, no stat, no env read
     d = default_dir()
     key = (_mtime(d / "current.json"), _mtime(d / "remote.json"))
@@ -193,13 +193,16 @@ def _load(force=False):
         return _cache["blocks"]
     blocks = {}
     cur = _read_json(d / "current.json") or {}
-    for sport, name in ((cur.get("sports") or {}) if isinstance(cur, dict) else {}).items():
+    pointers = (cur.get("sports") or {}) if isinstance(cur, dict) else {}
+    for sport, name in pointers.items():
         doc = read_version(d, name) if name else None
         if doc and doc.get("sport") == sport:
             blocks[sport] = doc
     rem = _read_json(d / "remote.json") or {}
     for sport, doc in ((rem.get("sports") or {}) if isinstance(rem, dict) else {}).items():
         doc = valid_block(doc)
+        if sport in pointers and pointers[sport] is None:
+            continue                                    # explicit local expiry / revert beats an older remote copy
         if sport not in blocks and doc and doc.get("sport") == sport:
             blocks[sport] = doc
     _cache.update(dir=str(d), t=now, key=key, blocks=blocks, reads=_cache["reads"] + 1)
@@ -208,6 +211,17 @@ def _load(force=False):
 
 def reset_cache():
     _cache.update(dir=None, t=0.0, key=None, blocks={})
+
+
+def policy_block(sport):
+    """Recheck the two file pointers once per member decision, not once per row.
+    A worker can publish between the snapshot and a slip check inside CHECK_S."""
+    if not enabled(sport):
+        return None
+    try:
+        return _load(check_pointer=True).get(sport)
+    except Exception:
+        return None
 
 
 def live(sport):
@@ -366,7 +380,7 @@ def _day_end(day):
 
 def _known(r):
     """When the row's result became known (settlement / review receipt time); the row's own time when the reader has none."""
-    return _t(r.get("known")) or _t(r.get("t"))
+    return _t(r["known"]) if r.get("known") is not None else _t(r.get("t"))
 
 
 def clean_rows(rows, counts=None):
@@ -396,7 +410,7 @@ def _count(counts, why, n=1):
 
 def window(rows, day, days=WINDOW_DAYS, now=None):
     """Rows whose result became known in the fit window (review 2, E: selected by known-at, so a late arrival or a
-    correction of an old forecast is in); with now, rows known after now + FUTURE_SLACK_H are dropped (a future-dated row
+    correction of an old forecast is in); with now, rows known after now are dropped (a future-dated row
     would set the cursor past every later row and the judge would never see a new row again)."""
     lo = _day_end(day) - timedelta(days=days)
     hi = None if now is None else now + timedelta(hours=FUTURE_SLACK_H)
@@ -592,10 +606,10 @@ def _cursor(doc):
     return _t(doc.get("known_to")) if doc.get("known_to") else _t(doc.get("data_to"))
 
 
-def _rid(r):
+def _rid(r, *, legacy=False):
     """A settled row's identity INCLUDING its outcome (a correction is a new row): the reader's own id (rid: a forecast /
     receipt id) when it has one, so a re-derived chance (a px-1 re-map) never makes old rows look new; else its fields."""
-    if r.get("rid"):
+    if not legacy and r.get("rid") is not None:
         body = ["rid", str(r["rid"]), int(r["y"])]
     else:
         body = [r.get("key"), r.get("side"), r.get("cls") or STD, str(r.get("ev")), str(r.get("t")), round(float(r["p"]), 6),
@@ -620,6 +634,9 @@ def mark_seen(d, sport, rows, now):
     for r in rows:
         k = _rid(r)
         s = (old or {}).get(k)
+        if s is None and old and r.get("rid") is not None and not doc.get("receipt_ids"):
+            # Upgrade an existing ledger once without rejudging the entire training set.
+            s = old.get(_rid(r, legacy=True))
         if not isinstance(s, str) or _t(s) is None:
             s = at_s if old is not None else _iso(min(_known(r), now))
         led[k] = s
@@ -702,8 +719,10 @@ def _pointer(d):
     return dict((cur or {}).get("sports") or {}) if isinstance(cur, dict) else {}
 
 
-def _set_pointer(d, sport, name, now):
+def _set_pointer(d, sport, name, now, expected=None):
     ptr = _pointer(d)
+    if expected is not None and ptr != expected:
+        raise ValueError("pointer changed or unreadable during expiry")
     ptr[sport] = name
     _atomic(Path(d) / "current.json", {"version": VERSION, "sports": ptr, "at": now.strftime("%Y-%m-%dT%H:%M:%SZ")})
 
@@ -718,10 +737,24 @@ def _prune(d, sport, keep_names):
                 pass
 
 
-def daily(sport, rows, d=None, now=None, seed=None, force=False, log=None, dropped=None):
+def _expired(cur, day, cleaned, counts, read_complete):
+    """Only after the entire fitted known-at range leaves the window. A missing input is not an empty season."""
+    cut = _t(cur.get("known_to"))
+    lo = _day_end(day) - timedelta(days=WINDOW_DAYS)
+    if cut is None or cut >= lo or any(counts.values()):
+        return False
+    # SQL readers may prefilter all previous results. Only a successful read can vouch for that empty list.
+    if not cleaned:
+        return read_complete is True
+    # Full-history readers must still cover the old cursor. Future-only rows cannot prove expiry.
+    return cut <= max(_known(r) for r in cleaned) < lo
+
+
+def daily(sport, rows, d=None, now=None, seed=None, force=False, log=None, dropped=None, read_complete=None):
     """One sport's daily step: judge the live version, then refit (or revert). rows: the sport's settled rows (row contract:
     key, side, p = raw favoured chance, y, t, ev = the real event id, known = when the result became known, cls = the line
     class; optional proj / actual). dropped: the reader's own {reason: count} of rows it refused (logged with ours).
+    read_complete=True certifies that all sources were read, even when the SQL window returned no rows.
     -> what happened (also appended to log.jsonl)."""
     d = Path(d or default_dir())
     now = now or datetime.now(timezone.utc)
@@ -732,7 +765,10 @@ def daily(sport, rows, d=None, now=None, seed=None, force=False, log=None, dropp
     if st.get("last_day") == day and not force:
         return {"sport": sport, "ran": False, "why": f"already ran for game-day {day}"}
     counts = dict(dropped or {})
-    rows = window(clean_rows(rows, counts), day, now=now)
+    if rows is None:
+        read_complete = False
+    cleaned = [] if read_complete is False else clean_rows(rows, counts)
+    rows = window(cleaned, day, now=now)
     seen = mark_seen(d, sport, rows, now)                # review 3 (E): first-seen ledger, written below whatever happens
     ptr = _pointer(d)
     cur_name = ptr.get(sport)
@@ -741,6 +777,10 @@ def daily(sport, rows, d=None, now=None, seed=None, force=False, log=None, dropp
     if counts:
         out["dropped"] = counts
     try:
+        if read_complete is False:
+            out.update(event="skip", why="settlement source unavailable")
+            st.update(last_day=day, last_event="skip")
+            return out
         if cur is not None:
             j = judge(rows, cur)
             out["judge"] = j
@@ -762,6 +802,11 @@ def daily(sport, rows, d=None, now=None, seed=None, force=False, log=None, dropp
                 st.update(last_day=day, last_event="revert", reverted=sorted(set(st.get("reverted") or []) | {cur_name}))
                 return out
             if j["verdict"] == "no_rows":
+                if not rows and cur["sport"] == sport and _expired(cur, day, cleaned, counts, read_complete):
+                    _set_pointer(d, sport, None, now, expected=ptr)
+                    out.update(event="expire", prev=cur_name, live=None, why="all settled results left the fit window")
+                    st.update(last_day=day, last_event="expire", last_error=None)
+                    return out
                 out.update(event="skip", why="no result became known since the live version's cursor")
                 st.update(last_day=day, last_event="skip")      # one check (and one log line) per game-day
                 return out
@@ -800,7 +845,9 @@ def daily(sport, rows, d=None, now=None, seed=None, force=False, log=None, dropp
         state[sport] = st
         _atomic(d / "state.json", state)
         try:
-            _atomic(_seen_path(d, sport), {"version": VERSION, "sport": sport, "at": at, "h": seen})
+            # Preserve the previous ledger when a skipped read supplies no evidence.
+            if seen or out.get("event") == "expire":
+                _atomic(_seen_path(d, sport), {"version": VERSION, "sport": sport, "at": at, "h": seen, "receipt_ids": True})
         except OSError as e:                            # a lost ledger = the known-at cursor only (never a wrong grade)
             out["seen_error"] = type(e).__name__
         _append(d / "log.jsonl", out)
@@ -845,10 +892,10 @@ def merge_remote(answer, d=None):
     for s in sorted(set(got) | set(old) | on):
         if s not in on:
             continue                                    # switched off there: dropped
+        if s in ptrs and ptrs[s] is None:
+            continue                                    # reverted or expired: even a stale block cannot override null
         if valid_block(got.get(s)) and got[s].get("sport") == s:
             out[s] = got[s]
-        elif s in ptrs and ptrs[s] is None:
-            continue                                    # reverted to the layer before auto-tune: dropped
         elif s in old:
             out[s] = old[s]                             # not answered for another reason: the last good copy stays
     return out
