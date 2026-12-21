@@ -414,3 +414,10 @@ def test_learning_scores_the_shown_chance_with_raw_beside_it(ccon, tmp_path, mon
     assert m["mean_p_side"] == round(pc if f["model_side"] == "over" else 1 - pc, 3)
     assert r["mean_p_side"] == round(max(pr, 1 - pr), 3)
     assert f"chance shown {f['cal_version']}" in d["metrics"] and f"grade {f['grade_label']}" in d["metrics"]
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

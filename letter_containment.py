@@ -62,7 +62,11 @@ SEL_BANNER = "{sport} {names} picks show as Lean: top grades there have not won 
 
 
 def sel_stats(sport):
-    """sel-1: the stats of this sport whose letters are held (CS2_SEL1, default ON)."""
+    """sel-1: the stats of this sport whose letters are held (CS2_SEL1, default ON). ga-1 (owner 2026-12-21: no test-outcome
+    holds): none while CS2_SEL1_OPEN / GRADE_ALL_OPEN are open; =0 restores sel-1 (CS2 kills A-B -> Lean, 0U) exactly."""
+    from gradecore.open_grades import is_open
+    if is_open("CS2_SEL1_OPEN"):
+        return ()
     if os.environ.get(SEL_FLAG, "1").strip().lower() in ("0", "off", "false", "no"):
         return ()
     return SEL_STATS.get(sport, ())

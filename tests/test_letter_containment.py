@@ -358,3 +358,10 @@ def test_hub_scout_cell_and_card_render_a_held_row_as_lean_0u():
     assert chip.index("s.letter_held") < chip.index("if(s.grade)") and "Lean ${sideWord(s.side)}" in chip and ">${esc(num(s.units)?s.units:0)}U<" in chip
     assert "<div class=\"h-scout-grade\">${gradeChip(r)}${P('ev_band')&&!(P('edge')&&H.showEdge)?bandChip(r):''}</div>" in js and "side===s.side?gradeChip(r)" in js
     assert "letters are held until stated chances match results." in js and "r.scout.letter_held" in js
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

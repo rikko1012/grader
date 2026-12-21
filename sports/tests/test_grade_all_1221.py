@@ -38,7 +38,9 @@ def test_every_switch_defaults_open_and_master_closes_all(monkeypatch):
     monkeypatch.setenv("SPORTS_SEL1_OPEN", "off")
     assert open_grades.state()["SPORTS_SEL1_OPEN"] is False and open_grades.is_open("SPORTS_THIN_OPEN")
     assert open_grades.key() != open_grades.key({"SPORTS_SEL1_OPEN": "1"})    # the key follows the switches
-    assert open_grades.is_open("SPORTS_SEL1_OPEN", {}) and not open_grades.is_open("X", {"GRADE_ALL_OPEN": "0"})
+    assert open_grades.is_open("SPORTS_SEL1_OPEN", {"SPORTS_SEL1_OPEN": "1"})          # a mapping that names it wins
+    assert not open_grades.is_open("SPORTS_SEL1_OPEN", {})                             # else the process env (off here)
+    assert not open_grades.is_open("X", {"GRADE_ALL_OPEN": "0"})
 
 
 # ---------------------------------------------------------------- sel-1 (#1)

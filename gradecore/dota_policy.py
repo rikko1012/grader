@@ -140,8 +140,21 @@ def owner_override(model_version, env=None):
     return bool(flag) and bool(model_version) and flag in (str(model_version), SAME_MODEL.get(str(model_version)))
 
 
+GA_OVERRIDE = "ga-1"
+
+
+def ga_open(env=None):
+    """ga-1 (owner 2026-12-21 "grade any sport, any prop ... nothing is locked"): Dota letters for ANY model version and any
+    cell without a DOTA-REL-1 / A1 artifact or a pinned owner version. SCOUT_DOTA_GRADES_OPEN=0 (or GRADE_ALL_OPEN=0)
+    restores dota-gp-1 exactly. The letter and stake still come from the shared policy on the model's own chance."""
+    from .open_grades import is_open
+    return is_open("SCOUT_DOTA_GRADES_OPEN", env)
+
+
 def status(doc, model_version, env=None):
     """{"letters": bool, "reasons": [...]} - both the artifact and the owner flag are required (or the owner override)."""
+    if ga_open(env) and model_version:
+        return {"policy": POLICY, "letters": True, "reasons": [], "override": GA_OVERRIDE}
     if owner_override(model_version, env):
         return {"policy": POLICY, "letters": True, "reasons": [], "override": "owner"}
     reasons = artifact_problems(doc, model_version) + promotion_problems(doc, env)
@@ -196,7 +209,9 @@ def grade(p_over, p_under, p_push, offered_sides, book, model_version, artifact=
     sides = tuple(s for s in ("over", "under") if s in (offered_sides or ()))
     po, pu = _decided(p_over, p_under, p_push)
     chances = {s: (po if s == "over" else pu) for s in sides}
-    if owner_override(model_version, env):
+    if ga_open(env) and model_version:
+        st = {"policy": POLICY, "letters": True, "reasons": [], "override": GA_OVERRIDE}
+    elif owner_override(model_version, env):
         st = {"policy": POLICY, "letters": True, "reasons": [], "override": "owner"}
     elif isinstance(artifact, dict) and artifact.get("schema") == A1_SCHEMA:
         # cohort c2 (amendment A1): the cell is (platform, stat, scope) of the offer plus the side the shared policy chooses

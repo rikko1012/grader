@@ -138,7 +138,37 @@ def _stat(path):
 def _file_key(path):
     from gradecore import dota_policy
     return (str(path), _stat(path), _stat(path.with_name(path.name + '-wal')), _stat(release_dir() / 'looks.json'),
-            os.environ.get(dota_policy.PROMOTE_ENV, ''), os.environ.get(dota_policy.OWNER_ENV, ''))
+            os.environ.get(dota_policy.PROMOTE_ENV, ''), os.environ.get(dota_policy.OWNER_ENV, ''), _ga_key())
+
+
+def _ga_key():
+    from gradecore import open_grades
+    return open_grades.key()
+
+
+# ga-1 keep-guard (owner 2026-12-21 opened Dota letters for every version and cell): the sports plausibility holds with the
+# same constants (sports/board_view sg-1 ratio RATIO_LOW / RATIO_HIGH / RATIO_MIN_LINE, sg-2 MU_FLOOR / CERTAIN_P). Applies only
+# to a decision the ga-1 override lettered: the owner's own pinned override and artifact paths are exactly as before.
+GA_RATIO_LOW, GA_RATIO_HIGH, GA_RATIO_MIN_LINE, GA_MU_FLOOR, GA_CERTAIN_P = 0.25, 4.0, 2.0, 0.05, 0.999
+
+
+def ga_implausible(projection, line, chances):
+    """-> 'ratio_low' / 'ratio_high' / 'floor' / 'certain' / None for one Dota forecast."""
+    try:
+        line = float(line)
+        mu = None if projection is None else float(projection)
+    except (TypeError, ValueError):
+        return 'no_line'
+    if mu is not None and line >= GA_RATIO_MIN_LINE:
+        if mu < GA_RATIO_LOW * line:
+            return 'ratio_low'
+        if mu > GA_RATIO_HIGH * line:
+            return 'ratio_high'
+    if mu is not None and mu <= GA_MU_FLOOR + 1e-9:
+        return 'floor'
+    if any(_num(c) and c >= GA_CERTAIN_P - 1e-12 for c in chances):
+        return 'certain'
+    return None
 
 
 # ------------------------------------------------------------------------------------------------------------ reasons
@@ -394,7 +424,12 @@ def _view(body, facts, artifact, decision, reasons_list):
             'reasons': reasons_list,
             'not_used': not_used(body),
             'lane': lane}
-    if not (decision.get('letters') and decision.get('letter') and decision.get('chosen_side') in sides):
+    held = None
+    if decision.get('override') == dota_policy.GA_OVERRIDE and decision.get('letters'):
+        held = ga_implausible(body.get('projection'), ident.get('line'), tuple((decision.get('chances') or {}).values()))
+        if held:
+            view['hold'] = held
+    if held or not (decision.get('letters') and decision.get('letter') and decision.get('chosen_side') in sides):
         # withheld (or a letter decision the shared policy could not grade): the withheld label and explanation, as on main
         view.update(label=dota_policy.MEMBER_LABEL, explanation=dota_policy.CARD_EXPLANATION)
         return view
