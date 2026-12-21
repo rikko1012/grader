@@ -186,6 +186,15 @@ def compact(rec):
             "grade": letter(rec), "p": round(chance(rec), 4) if chance(rec) is not None and side else None}
 
 
+def _ga_keys(recs):
+    """ga-guards-1221 (rollback SCOUT_GA_ALERT_GUARD=0 = every lettered row as before): keys of the rows workspace_alerts.ga_row
+    never alerts on."""
+    import workspace_alerts as wa
+    if not wa.ga_alert_guard_on():
+        return set()
+    return {row_key(r) for r in recs if wa.ga_row(r)}
+
+
 def summarize(sport, book, recs, now, prior=None):
     """The drop record for `recs` (new rows of one app and sport), merged into `prior` (same drop, earlier pass) when given."""
     rows = [compact(r) for r in recs]
@@ -211,8 +220,9 @@ def summarize(sport, book, recs, now, prior=None):
         if x["key"] not in keys:
             keys.append(x["key"])
     pool = {b["key"]: b for b in best}
+    ga = _ga_keys(recs)         # ga-guards-1221: a ga row is never a drop's best line (bell, Whop push text); counts unchanged
     for x in rows:
-        if x["grade"] and x["p"] is not None:
+        if x["grade"] and x["p"] is not None and x["key"] not in ga:
             pool[x["key"]] = x
     best = sorted(pool.values(), key=lambda b: (-(b["p"] or 0), str(b["player"])))[:BEST_MAX]
     top = sorted(stats.items(), key=lambda kv: (-kv[1], kv[0]))

@@ -313,9 +313,12 @@ def test_client_ga_is_never_automatable_and_manual_add_stays():
     assert on[0]["add"] is None and on[1]["add"] is None                # NBA manual Add: tracked at 0U, no EV (#499)
     assert on[2]["add"] == "Model grade only. This line is excluded from slips."      # NHL / CBB: as #499
     assert on[3]["add"] is None
-    off = _client({}, [with_flags, no_flags])                           # rollback SCOUT_GA_CLIENT_GUARD=0
-    assert [r["blocked"] for r in off] == [False, False]
-    assert off[0]["add"] == "Model grade only. This line is excluded from slips."
+    off = _client({}, [with_flags, no_flags, nhl])                      # rollback SCOUT_GA_CLIENT_GUARD=0 on its own
+    assert [r["blocked"] for r in off] == [False, False, False]
+    assert off[0]["add"] is None and off[1]["add"] is None              # manual Add still open (#499), no second rollback needed
+    assert off[2]["add"] == "Model grade only. This line is excluded from slips."
+    # SCOUT_GA_ROW_FLAGS=0 alone: no manual_track and no flags -> the NBA row is #499's exactly (Add open, slip_ok missing)
+    assert _client({"ga_guards": True}, [no_flags])[0]["add"] is None
 
 
 def test_client_automated_and_alert_paths_read_the_guard():
@@ -325,9 +328,9 @@ def test_client_automated_and_alert_paths_read_the_guard():
     assert re.search(r"function checkAlerts\(\) \{[^}]*C\.gaBlocked\(r\)", hub)
     assert "ga:r=>!!(C.gaBlocked&&C.gaBlocked(r))" in hub
     # the card keeps its Add button on a manual_track row (NBA / NFL ga, #499 manual tracking); NHL / CBB stay "View only"
-    assert "${r.research_only&&!r.slip_ok&&!(R.me.features?.ga_guards&&r.manual_track===true)?`<div class=\"h-dec-act h-dec-view\">" in hub
+    assert "${r.research_only&&!r.slip_ok&&r.manual_track!==true?`<div class=\"h-dec-act h-dec-view\">" in hub
     assert "r.slip_ok===false||(C.gaBlocked&&C.gaBlocked(r))||" in build
-    assert bell.count("(H.ga && H.ga(r))") == 2
+    assert bell.count("(H.ga && H.ga(r))") == 3          # saved-view notices, starred players, board-drop matches / best
     assert "gaRow, gaBlocked, checkGenerated" in UPG
 
 
@@ -338,3 +341,20 @@ def test_me_feature_and_rollback(monkeypatch):
     assert not api.ga_client_guard_on()
     src = (ROOT / "workspace_api.py").read_text(encoding="utf-8")
     assert '**({"ga_guards": True} if ga_client_guard_on() else {})' in src
+
+
+def test_board_drop_best_never_names_a_ga_row_and_rollback(monkeypatch):
+    import bell_feed
+    ga = _rec()[0]
+    plain = json.loads(json.dumps(_rec(PLAIN)[0]))
+    plain["offer"]["offer_id"] = "other"
+    for r in (ga, plain):
+        assert bell_feed.letter(r) and bell_feed.chance(r) is not None
+    doc = bell_feed.summarize("nba", "prizepicks", [ga, plain], NOW.timestamp())
+    assert [b["key"] for b in doc["best"]] == [bell_feed.row_key(plain)]
+    assert doc["n"] == 2 and doc["graded"] == 2 and bell_feed.row_key(ga) in doc["keys"]       # counts / keys unchanged
+    only = bell_feed.summarize("nba", "prizepicks", [_no_flags(ga)], NOW.timestamp())             # flags missing: scout.ga
+    assert only["best"] == []
+    monkeypatch.setenv("SCOUT_GA_ALERT_GUARD", "0")
+    back = bell_feed.summarize("nba", "prizepicks", [ga, plain], NOW.timestamp())
+    assert {b["key"] for b in back["best"]} == {bell_feed.row_key(ga), bell_feed.row_key(plain)}

@@ -556,12 +556,13 @@
   /* ga-guards-1221 (features.ga_guards; rollback SCOUT_GA_CLIENT_GUARD=0): a ga-1 opened letter, a grade-only 0U letter, or a
      research-only row that is not a slip pick - read from scout.ga too, so an NBA / NFL row whose slip_ok / research_only flags are
      missing still counts. Never an automated leg (Build from this view, Build around this) or an alert. The member's own Add stays
-     open where the server tracks the row (manual_track, or a row with no flags at all): 0U, no EV (#499). */
+     open where the server tracks the row (manual_track, or a row with no flags at all): 0U, no EV (#499). manual_track is read
+     whatever features.ga_guards says (it exists only under SCOUT_GA_ROW_FLAGS), so each rollback restores #499 on its own. */
   const gaGuards = () => R.me?.features?.ga_guards === true;
   const gaRow = (r) => { const s = (r && r.scout) || {}; return !!(s.ga || s.no_stake === 'grade_only' || (r && r.research_only && r.slip_ok !== true)); };
   const gaBlocked = (r) => gaGuards() && gaRow(r);
   function addRefusal(rec, side) {
-    if (rec.scout?.ga && rec.slip_ok === false && !(gaGuards() && rec.manual_track === true)) return 'Model grade only. This line is excluded from slips.';
+    if (rec.scout?.ga && rec.slip_ok === false && rec.manual_track !== true) return 'Model grade only. This line is excluded from slips.';
     if (R.boards[rec.sport]?.refreshFailed || R.boards[rec.sport]?.error)
       return "Rechecking this line. Try again when the board reconnects.";
     if (rec.inventory_only) return 'Line for research only. No tracked slip for this market.';
@@ -569,7 +570,7 @@
       return rec.scout.hold?.reason || 'This line is available for research only.';
     if (rec.scout?.reliability && rec.scout.hold?.reason) return rec.scout.hold.reason;
     if (rec.research_only && !rec.slip_ok && rec.sport === 'dota') return 'View only.';     /* dw-1211: Dota letters are live; never "needs a released forecast" */
-    if (rec.research_only && !rec.slip_ok && !(gaGuards() && rec.manual_track === true)) return 'This prop has verified history; tracked slips need a released forecast and settlement rules.';
+    if (rec.research_only && !rec.slip_ok && rec.manual_track !== true) return 'This prop has verified history; tracked slips need a released forecast and settlement rules.';
     if (started(rec)) return `${startWord(rec)} at ${when(rec.event.start_utc)}.`;
     if (!slipOffer(rec)) return `${rec.offer.platform_label} is shown for comparison. Slips cover PrizePicks and Underdog.`;
     if (oneSided(rec)) return oneSidedNote(rec);

@@ -353,7 +353,7 @@
     var out = [], H = hub(), byKey = {};
     if (H) (H.records || []).forEach(function (r) { byKey[H.key(r)] = r; });
     ((R.doc && R.doc.drops) || []).forEach(function (d) {
-      var rows = (d.keys || []).map(function (k) { return byKey[k]; }).filter(function (r) { return r && !H.unavailable(r); });
+      var rows = (d.keys || []).map(function (k) { return byKey[k]; }).filter(function (r) { return r && !H.unavailable(r) && !(H.ga && H.ga(r)); });   /* ga-guards-1221: a ga row never makes a drop match a saved view / starred player, nor its best line */
       var views = [], best = null;
       ((H && H.alerts) || []).forEach(function (a) {
         if (!a || !a.filters) return;
