@@ -20,6 +20,8 @@ _SCRIPT = re.compile(rb'<script\s+type="application/json"\s+data-js-module="matc
 _LOCK = threading.Lock()
 _WANT = OrderedDict()
 _SEEN = OrderedDict()
+_RENEW = OrderedDict()
+RENEW_LEAD_S = 120
 _SHARED = set()
 _NEXT = 0
 
@@ -75,11 +77,15 @@ def _read_archive(sid):
     return rows[0][0] if rows else None
 
 
-def _known(pid, series, now):
+def _known(pid, series, now, *, renew=False):
     for sid in series:
         expiry, owners = _SEEN.get(sid, (0, {}))
         url = owners.get(pid)
         if expiry > now and url and url.removesuffix(".webp") not in _SHARED:
+            # Only a fresh lookup from a currently verified card can request
+            # renewal. Never schedule every archived fallback or extend its TTL.
+            if renew and expiry - now <= RENEW_LEAD_S and (sid in _RENEW or len(_RENEW) < 128):
+                _RENEW[sid] = (expiry, pid)
             return ic.dltv_key(pid, url), [url]
 
 
@@ -96,7 +102,7 @@ def lookup(pid, entries):
     series = tuple(dict.fromkeys(r[0] for r in rows[:12] if isinstance(r, (tuple, list)) and r and _id(r[0])))[:3]
     now = time.monotonic()
     with _LOCK:
-        hit = _known(pid, series, now)
+        hit = _known(pid, series, now, renew=True)
         if hit:
             return hit
         for sid in series:
@@ -120,18 +126,28 @@ def run_due():
             if any(not _known(pid, series, now) for pid, series in pending.items()):
                 break
         else:
-            return
+            # A cold lookup takes precedence. Recheck only the supplying page
+            # in an idle turn and never request image bytes just to renew proof.
+            pending = {}
+            while _RENEW:
+                sid, (expiry, pid) = _RENEW.popitem(last=False)
+                if _SEEN.get(sid, (0,))[0] == expiry and _known(pid, (sid,), now):
+                    break
+            else:
+                return
         _NEXT = now + 4
     try:
         owners = extract(sid, _read_archive(sid))
     except Exception:
         with _LOCK:
             _NEXT = now + 90
-            if len(_WANT) < 128:
+            if pending and len(_WANT) < 128:
                 _WANT.setdefault(sid, pending)
         return  # no database errors or connection information in public responses or logs
     with _LOCK:
         pending.update(_WANT.pop(sid, {}))
+        _RENEW.pop(sid, None)
+        previous = _SEEN.get(sid, (0, {}))[1]
         _SEEN[sid] = (now + 3600, owners)
         _SEEN.move_to_end(sid)
         while len(_SEEN) > 128:
@@ -146,7 +162,7 @@ def run_due():
     for hit in hits:
         if hit:
             ic.register(*hit)
-    if owners:
+    if owners or previous:
         ic.bump()  # include warm disk hits and withdrawals of shared artwork
 
 
@@ -155,6 +171,7 @@ def reset():
     with _LOCK:
         _WANT.clear()
         _SEEN.clear()
+        _RENEW.clear()
         _SHARED.clear()
         _NEXT = 0
 

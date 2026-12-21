@@ -35,6 +35,81 @@ def test_archive_parser_accepts_only_exact_id_pairs():
         assert not dl.extract(123, invalid)
 
 
+def test_current_board_renews_its_verified_archive_once_before_expiry(cache, monkeypatch):
+    from types import SimpleNamespace
+    t = [10.]
+    monkeypatch.setattr(dl, 'time', SimpleNamespace(monotonic=lambda: t[0]))
+    calls = []
+    monkeypatch.setattr(dl, '_read_archive', lambda sid: calls.append(sid) or page(owner()))
+    entry = {"foo": {"id": 7, "rows": [(123, 1), (124, 2)]}}
+    assert not dl.lookup("7", entry)
+    dl.run_due()
+    t[0] += 4
+    dl.run_due()  # No need to open the second series once the first supplied the portrait.
+    assert calls == [123]
+    key = ic.dltv_key("7", URL)
+    assert ic.fetch_one(key, get=lambda u: png()) == "stored"
+    registered = []
+    monkeypatch.setattr(ic, "register", lambda *args: registered.append(args))
+    t[0] = 3550.
+    for _ in range(20):
+        assert dl.lookup("7", entry) == (key, [URL])
+    assert calls == [123]  # A member request is still memory only.
+    dl.run_due()
+    t[0] = 3611.
+    assert dl.lookup("7", entry) == (key, [URL])  # Still visible across the original one-hour cutoff.
+    assert calls == [123, 123] and not registered
+    # No more interest in the board. Do not schedule an hourly job for an old offer.
+    t[0] = 7099.
+    dl.run_due()
+    assert calls == [123, 123]
+
+
+def test_cold_player_first_then_one_renewal_per_slot_withdraws_revoked_photo(cache, monkeypatch):
+    from types import SimpleNamespace
+    t = [10.]
+    monkeypatch.setattr(dl, 'time', SimpleNamespace(monotonic=lambda: t[0]))
+    calls = []
+    pages = {123: page(owner()), 124: page(owner(8, 124, URL.replace("X", "Y")), sid=124)}
+    monkeypatch.setattr(dl, "_read_archive", lambda sid: calls.append(sid) or pages[sid])
+    entry = {"foo": {"id": 7, "rows": [(123, 1)]}}
+    assert not dl.lookup("7", entry)
+    dl.run_due()
+    t[0] = 3550.
+    assert dl.lookup("7", entry)
+    assert not dl.lookup("8", {"bar": {"id": 8, "rows": [(124, 1)]}})
+    dl.run_due()
+    dl.run_due()
+    assert calls == [123, 124]
+    pages[123] = page()
+    before = ic.version()
+    t[0] += 4
+    dl.run_due()
+    assert calls == [123, 124, 123]
+    assert not dl.lookup("7", entry) and ic.version() != before
+
+
+def test_renewal_error_cannot_extend_proof_or_skip_backoff(cache, monkeypatch):
+    from types import SimpleNamespace
+    t = [10.]
+    monkeypatch.setattr(dl, 'time', SimpleNamespace(monotonic=lambda: t[0]))
+    read = MagicMock(side_effect=[page(owner()), OSError(), page(owner())])
+    monkeypatch.setattr(dl, "_read_archive", read)
+    entry = {"foo": {"id": 7, "rows": [(123, 1)]}}
+    assert not dl.lookup("7", entry)
+    dl.run_due()
+    t[0] = 3550.
+    assert dl.lookup("7", entry)
+    dl.run_due()
+    t[0] = 3611.
+    assert not dl.lookup("7", entry)
+    dl.run_due()
+    assert read.call_count == 2
+    t[0] = 3640.
+    dl.run_due()
+    assert read.call_count == 3 and dl.lookup("7", entry)
+
+
 def test_dltv_host_and_key_binding(cache):
     key = ic.dltv_key("7", URL)
     assert ic.safe_url(URL) == URL
