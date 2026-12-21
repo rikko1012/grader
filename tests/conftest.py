@@ -18,6 +18,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 @pytest.fixture(autouse=True)
 def no_live_prizepicks(monkeypatch, tmp_path):
     """Tests never call PrizePicks itself: the direct read fails unless a test supplies a response."""
+    # feeds-noblock-1221: the shared feed gate's store is private to each test (and off unless a test turns it on)
+    import feedgate
+    monkeypatch.setenv("FEEDGATE_DB", str(tmp_path / "feedgate-request-holds.db"))
+    monkeypatch.setattr(feedgate, "_GATES", {})
     import prizepicks
 
     def offline():

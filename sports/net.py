@@ -236,7 +236,8 @@ def _body(r):
 
 def _gate_turn(fg, fgate, url, budget):
     """Take this send's turn at the service-wide gate. A hold another process set (a 429 / 403 / Retry-After) is waited
-    out when it fits the call's hold budget, exactly like _clear_to_send; otherwise HttpError(held) and nothing is sent."""
+    out only when it ends within GATE_MAX_WAIT_S and the call's hold budget (this process's own Retry-After is waited by
+    _clear_to_send as before); otherwise HttpError(held) and nothing is sent - the job skips this cycle."""
     host = urlsplit(url).hostname
     while True:
         try:
@@ -244,7 +245,7 @@ def _gate_turn(fg, fgate, url, budget):
             return
         except fg.Held as h:
             wait = h.until - time.time()
-            if h.reason == "hold" and 0 < wait <= budget[0]:
+            if h.reason == "hold" and 0 < wait <= min(budget[0], GATE_MAX_WAIT_S):
                 time.sleep(wait)
                 budget[0] -= wait
                 continue
@@ -286,9 +287,9 @@ def _request(url, params, headers, timeout, tries, ok, send):
                     _N429[host] = _N429.get(host, 0) + 1
             if fg_until and r.status_code not in ok and retry_after_s(r.headers.get("Retry-After")) is None:
                 # this call's own 403 / 429 (no Retry-After) holds the host service-wide: never sent into again in the
-                # same call - the provider's answer is raised with the hold's end (a short Retry-After keeps the old
-                # wait-and-retry-once below)
-                raise HttpError(r.status_code, url, _body(r), not_before=fg_until)
+                # same call - the provider's answer is raised as before (no Retry-After = no not_before; the callers'
+                # own pauses apply). A Retry-After keeps the old wait-and-retry-once below.
+                raise HttpError(r.status_code, url, _body(r))
             if gate and r.status_code in (429, 503):
                 ra = retry_after_s(r.headers.get("Retry-After"))
                 if r.status_code == 429 or ra is not None:

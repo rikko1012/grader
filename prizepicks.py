@@ -600,6 +600,7 @@ def _gate_blocked():
 
 def _load():
     now = time.time()
+    held_first = False
     records = status = None
     direct_err = db_err = None
     detail = {}
@@ -609,8 +610,14 @@ def _load():
         status = {"ok": True, "lines": len(records), "source": DIRECT_SOURCE, "error": None, "checked_at": now, "last_ok": now}
     except _held_types() as e:
         # feeds-noblock-1221: the shared gate sent NOTHING (a provider hold, the hourly budget, or the pace): not a
-        # failure of PrizePicks - no failure count, the next read waits the gate out in full (not capped at 600 s)
+        # failure of PrizePicks - no failure count, no error, no source switch. The board stays exactly as it is (the
+        # last direct board keeps aging into stale as usual); the next read waits the gate out in full (not capped).
+        # Only with no board at all is the scraper's copy still taken (as for any first read), never an error.
         _S.update(retry_after=max(0.0, float(getattr(e, "wait", 0) or 0)))
+        if _S["at"] or not hltv.dsn():
+            _S.update(detail=dict(detail, held=str(e)[:300], at=now), tried=now, busy=False)
+            return
+        held_first = True
         direct_err = f"not requested ({getattr(e, 'reason', 'held')})"
         detail["direct"] = str(e)[:300]
     except Exception as e:
@@ -664,7 +671,10 @@ def _load():
                              "upstream_last_ok": _utc(status.get("last_ok")), "upstream_lines": status.get("lines"),
                              "rows": len(rows), "events": dict(_count(ev))})
     except Exception as e:                       # both sources down: keep the last rows, say so
-        _S.update(tried=time.time(), error=f"{type(e).__name__}: {str(e)[:200]}")
+        if held_first:                           # nothing was asked of PrizePicks: still loading, not failed
+            _S.update(tried=time.time())
+        else:
+            _S.update(tried=time.time(), error=f"{type(e).__name__}: {str(e)[:200]}")
     finally:
         _S["busy"] = False
 

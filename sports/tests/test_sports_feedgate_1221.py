@@ -120,4 +120,31 @@ def test_a_429_without_retry_after_is_not_sent_into_again(gate_on, monkeypatch):
     monkeypatch.setattr(net.time, "sleep", lambda x: None)
     with pytest.raises(net.HttpError) as e:
         _REAL_GET(UD_URL, params={"sport_id": "ESPORTS"}, share_s=0)
-    assert e.value.status == 429 and e.value.not_before > time.time() + 50 and len(s.sent) == 1
+    assert e.value.status == 429 and len(s.sent) == 1
+    with pytest.raises(net.HttpError) as e:
+        _REAL_GET(UD_URL, params={"sport_id": "ESPORTS"}, share_s=0)
+    assert e.value.held and e.value.not_before > time.time() + 50 and len(s.sent) == 1
+
+
+def test_tight_budget_reads_never_wait_on_the_gate(gate_on, monkeypatch):
+    """Soccer / tennis PrizePicks reads run with budget=[0.0] (new-sports with [5.0]): a gate hold another process set
+    fails them at once (nothing sent, no sleep), and the gate adds no PrizePicks gap of its own in this service (the
+    existing 3 s shared pace already spaces every sports PrizePicks send)."""
+    from sports import expansion_sources
+    monkeypatch.delenv("FEEDGATE_GAP_PP", raising=False)
+    naps = []
+    monkeypatch.setattr(time, "sleep", lambda s: naps.append(s))
+    g = feedgate.gate("sports", fallback=gate_on)
+    assert feedgate.gap_s("partner-api.prizepicks.com", "sports") == 0.0
+    for _ in range(5):
+        g.before("partner-api.prizepicks.com")
+    assert naps == []
+    g.after("partner-api.prizepicks.com", 403)                         # e.g. the NBA / NFL read was refused
+    s = _Sess(_Resp(200, b'{"data": []}'))
+    monkeypatch.setattr(net, "session", lambda: s)
+    for budget in ([0.0], [5.0]):
+        with pytest.raises(net.HttpError) as e:
+            expansion_sources.pp_consumer_read("soccer", PP_URL, lambda: _REAL_GET(PP_URL, params={"league_id": 82}),
+                                               budget=budget)
+        assert e.value.held
+    assert s.sent == [] and not [x for x in naps if x > 0]

@@ -360,12 +360,32 @@ def test_cs2_prizepicks_board_keeps_its_board_while_held(on, monkeypatch):
 
 
 def test_cs2_prizepicks_load_counts_a_held_read_as_no_failure(on, monkeypatch):
+    """A gate "not now" (here a pace / hold raised inside the load, after board()'s check) changes nothing: no failure,
+    no error, no switch to the scraper copy even when that copy is newer - the last direct board stays as it was."""
     import prizepicks
-    monkeypatch.setattr(prizepicks, "_direct", lambda: (_ for _ in ()).throw(feedgate.Held(PP, time.time() + 900, "hold")))
-    monkeypatch.setattr(prizepicks.hltv, "dsn", lambda: "")
-    monkeypatch.setattr(prizepicks, "_S", dict(prizepicks._S, fails=0, retry_after=0, busy=True))
+    now = time.time()
+    monkeypatch.setattr(prizepicks, "_direct", lambda: (_ for _ in ()).throw(feedgate.Held(PP, time.time() + 900, "pace")))
+    monkeypatch.setattr(prizepicks.hltv, "dsn", lambda: "postgres://stub")
+    monkeypatch.setattr(prizepicks, "_read_db", lambda: ([{"line_id": "db"}], {"ok": True, "last_ok": now, "source": "db"}))
+    rows = [{"start": "2099-01-01T00:00:00+00:00", "id": "direct"}]
+    st = {"ok": True, "lines": 1, "source": prizepicks.DIRECT_SOURCE, "error": None, "checked_at": now - 60, "last_ok": now - 60}
+    monkeypatch.setattr(prizepicks, "_S", dict(prizepicks._S, at=now - 60, tried=0.0, rows=rows, status=st, error=None,
+                                               fails=0, retry_after=0, busy=True))
+    before = prizepicks.feed_state(now)
     prizepicks._load()
-    assert prizepicks._S["fails"] == 0 and prizepicks._S["retry_after"] > 800
+    S = prizepicks._S
+    assert S["fails"] == 0 and S["retry_after"] > 800 and S["error"] is None and not S["busy"]
+    assert S["rows"] == rows and S["status"] is st and prizepicks.feed_state(now) == before == "ok"
+
+
+def test_cs2_prizepicks_first_read_held_stays_loading(on, monkeypatch):
+    import prizepicks
+    monkeypatch.setattr(prizepicks, "_direct", lambda: (_ for _ in ()).throw(feedgate.Held(PP, time.time() + 60, "hold")))
+    monkeypatch.setattr(prizepicks.hltv, "dsn", lambda: "")
+    monkeypatch.setattr(prizepicks, "_S", dict(prizepicks._S, at=0.0, tried=0.0, rows=[], status={}, error=None, fails=0,
+                                               retry_after=0, busy=True))
+    prizepicks._load()
+    assert prizepicks.feed_state() == "loading" and prizepicks._S["error"] is None
 
 
 def test_cs2_underdog_refresh_held_is_not_a_failure(on, monkeypatch):

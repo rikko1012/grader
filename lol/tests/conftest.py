@@ -14,6 +14,10 @@ os.environ.setdefault("FEEDGATE", "0")   # feeds-noblock-1221: the shared feed g
 @pytest.fixture(autouse=True)
 def private_lol_data(monkeypatch, tmp_path):
     """Every test gets its own empty LoL data folder (cache, history, output) and no network at all."""
+    # feeds-noblock-1221: the shared feed gate's store is private to each test (and off unless a test turns it on)
+    import feedgate
+    monkeypatch.setenv("FEEDGATE_DB", str(tmp_path / "feedgate-request-holds.db"))
+    monkeypatch.setattr(feedgate, "_GATES", {})
     from lol import cache, config, net
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     monkeypatch.setattr(config, "CACHE_DB", tmp_path / "cache.db")

@@ -203,6 +203,10 @@ def ud_parse(body):
     return rows
 
 
+_READ_AT = {}                     # endpoint URL -> when the body last used was read from the provider (a shared one
+                                  # can be up to SHARE_S old): shown per book as status[book]["read_at"]
+
+
 def _get(url, params, headers, share):
     """The body of one GET (bytes). share: through the web service's shared results (feedgate), so a fresh answer of
     the same endpoint + params from the LoL center is reused (no request); FEEDGATE / FEEDGATE_SHARE=0: a plain read."""
@@ -214,8 +218,10 @@ def _get(url, params, headers, share):
         except ImportError:                    # pragma: no cover - the package ships with the app
             feedgate = None
         if feedgate is not None and feedgate.share_enabled():
-            body, _at, _reused = feedgate.gate("web").shared(feedgate.key(url, params), SHARE_S, send)
+            body, at, _reused = feedgate.gate("web").shared(feedgate.key(url, params), SHARE_S, send)
+            _READ_AT[url] = at
             return body
+    _READ_AT[url] = time.time()
     return send()
 
 
@@ -235,7 +241,8 @@ def _load():
     for book in ("prizepicks", "underdog"):
         try:
             got = _read(book)
-            status[book] = {"ok": True, "lines": len(got), "error": None}
+            status[book] = {"ok": True, "lines": len(got), "error": None,
+                            "read_at": _READ_AT.get(PP_URL if book == "prizepicks" else UD_URL)}
             archive(book, got)
         except Exception as e:          # noqa: BLE001 - one book down never hides the other
             got = [r for r in last if r["book"] == book]

@@ -52,17 +52,20 @@ from pathlib import Path
 
 HOSTS = {"partner-api.prizepicks.com": "PP", "api.underdogfantasy.com": "UD", "gamma-api.polymarket.com": "GAMMA"}
 # per tag: minimum seconds between two sends from any process of the service, and requests per rolling hour per service.
-# Budgets sit well above each service's steady state after de-duplication (web PP ~90-120/h, web UD ~55/h, web gamma
-# ~300/h; sports PP is already held to one send per 3 s by its own shared pace) and only stop runaway / restart bursts.
+# Budgets sit above each service's steady state (simulated web: PP ~117/h, UD ~53/h after de-duplication; sports from
+# its job cadences: PP ~550-600/h, UD ~210/h - estimates, not measured) and stop runaway / restart bursts.
 GAPS = {"PP": 2.0, "UD": 1.0, "GAMMA": 1.0}
-BUDGETS = {"web": {"PP": 360, "UD": 240, "GAMMA": 900}, "sports": {"PP": 1200, "UD": 900, "GAMMA": 900}}
+# The sports service already spaces EVERY PrizePicks send of every job 3 s apart through the same request-holds.db
+# (expansion_sources pace; its soccer / tennis reads may not wait at all): a second gap there would only stack waits.
+GAPS_BY_SERVICE = {"sports": {"PP": 0.0}}
+BUDGETS = {"web": {"PP": 360, "UD": 240, "GAMMA": 900}, "sports": {"PP": 900, "UD": 600, "GAMMA": 900}}
 HOUR = 3600.0
 MAX_HOLD_S = 6 * 3600.0          # a provider Retry-After is honoured in full up to this (only a garbage value is cut)
 HOLD_429_S = 60.0
 HOLD_403_S = 300.0
 LEASE_S = 60.0                   # a shared fetch in flight: other askers wait at most this for its answer
 SHARE_KEEP_S = 3600.0            # shared bodies older than this are deleted
-MEM_RETRY_S = 300.0              # after the store file failed, the in-memory fallback is used this long, then the file again
+MEM_RETRY_S = 30.0              # after the store file failed, the in-memory fallback is used this long, then the file again
 SHARE_MAX_BYTES = 64_000_000     # total shared bodies kept per service; past it a new body is simply not shared
 
 
@@ -90,9 +93,11 @@ def _env_float(name, default):
         return float(default)
 
 
-def gap_s(host):
+def gap_s(host, service="web"):
     t = tag(host)
-    return max(0.0, _env_float(f"FEEDGATE_GAP_{t}", GAPS.get(t, 1.0))) if t else 0.0
+    if not t:
+        return 0.0
+    return max(0.0, _env_float(f"FEEDGATE_GAP_{t}", GAPS_BY_SERVICE.get(service, {}).get(t, GAPS.get(t, 1.0))))
 
 
 def budget(host, service):
@@ -174,8 +179,11 @@ _SCHEMA = (
 class Gate:
     """One service's gate over one store file. clock / sleep are injectable (tests drive a fake clock)."""
 
-    def __init__(self, path, service="web", clock=time.time, sleep=time.sleep):
-        self.path, self.service, self.clock, self.sleep = Path(path), service, clock, sleep
+    def __init__(self, path, service="web", clock=None, sleep=None):
+        # resolved at call time (not bound at import), so a process-wide clock / sleep stand-in applies here too
+        self.clock = clock or (lambda: time.time())
+        self.sleep = sleep or (lambda s: time.sleep(s))
+        self.path, self.service = Path(path), service
         self._mem = None                   # the in-memory fallback connection (this process only)
         self._mem_since = 0.0
         self._mem_lock = threading.RLock()
@@ -272,7 +280,7 @@ class Gate:
         is held, its hourly budget is spent, or the slot is more than max_wait away. Returns the seconds slept."""
         if not gated(host):
             return 0.0
-        gap = gap_s(host)
+        gap = gap_s(host, self.service)
 
         def reserve(con):
             now = self.clock()
@@ -439,7 +447,7 @@ class Gate:
                     m = con.execute("SELECT reason, denied, refused, last_status FROM feedgate_meta WHERE host = ?",
                                     (host,)).fetchone() or (None, 0, 0, None)
                     out["hosts"][host] = {"held_until": h[0] if h and h[0] > now else None, "sent_last_hour": n,
-                                          "budget": budget(host, self.service), "gap_s": gap_s(host),
+                                          "budget": budget(host, self.service), "gap_s": gap_s(host, self.service),
                                           "reason": m[0], "denied": m[1], "refused": m[2], "last_status": m[3]}
                 s = con.execute("SELECT COUNT(*), COALESCE(SUM(reused), 0), COALESCE(SUM(fetched), 0), "
                                 "COALESCE(SUM(size), 0) FROM feedgate_shared").fetchone()
