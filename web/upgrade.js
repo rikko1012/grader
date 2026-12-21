@@ -271,7 +271,11 @@
   document.addEventListener('scout-board-subscribed', () => Object.keys(R.boards).forEach(publishBoard));
   async function loadBoard(sport, force) {
     const b = R.boards[sport];
-    if (b.busy) return b.busy;
+    if (b.publishing) return b;
+    if (b.busy) {
+      if (force && !b.followed && !(b.retryAt > Date.now())) b.follow = true;
+      return b.busy;
+    }
     if (b.retryAt > Date.now()) {
       if (!b.at || Date.now() < b.at || Date.now() - b.at >= BOARD_KEEP) { b.error = true; b.etag = null; }
       if (b.error) publishBoard(sport);
@@ -279,7 +283,7 @@
     }
     b.retryAt = 0;
     if (!force && !b.error && !b.refreshFailed && Date.now() - b.at < BOARD_KEEP) return b;
-    b.busy = (async () => {
+    const readOnce = async () => {
       try {
         const read = await boardRead(sport === "cs2" ? "board" : "board?sport=" + sport, b.at && !b.error ? b.etag : null);
         if (read.same) {
@@ -332,8 +336,28 @@
         b.error = !temporary || b.error || !b.at || age < 0 || age >= BOARD_KEEP;
         if (!b.at) b.at = Date.now() - BOARD_KEEP;
         if (b.error) b.etag = null;
+      }
+      return b;
+    };
+    b.busy = (async () => {
+      b.follow = false;
+      b.followed = false;
+      try {
+        await readOnce();
+        if (b.follow) {
+          b.follow = false;
+          b.followed = true;
+          if (b.retryAt > Date.now()) {
+            if (!b.at || Date.now() < b.at || Date.now() - b.at >= BOARD_KEEP) { b.error = true; b.etag = null; }
+          } else if (!b.refreshFailed) {
+            b.retryAt = 0;
+            await readOnce();
+          }
+        }
       } finally {
         b.busy = null;
+        b.follow = false;
+        b.followed = false;
         publishBoard(sport);
       }
       return b;
@@ -344,10 +368,15 @@
   // No subscriber (including the main layout) can hold the board's request lock.
   function publishBoard(sport) {
     const b = R.boards[sport];
-    if (!b || typeof document === 'undefined' || typeof CustomEvent !== 'function') return;
-    document.dispatchEvent(new CustomEvent('scout-board-committed', {detail: {
-      sport, records: b.error || b.refreshFailed ? null : b.recs
-    }}));
+    if (!b || b.publishing || typeof document === 'undefined' || typeof CustomEvent !== 'function') return;
+    b.publishing = true;
+    try {
+      document.dispatchEvent(new CustomEvent('scout-board-committed', {detail: {
+        sport, records: b.error || b.refreshFailed ? null : b.recs
+      }}));
+    } finally {
+      b.publishing = false;
+    }
   }
   async function loadHits() {                                     /* CS2 only: a board row carries L10, the shared pass adds L5 and L20 */
     if (Date.now() - R.hitsAt < (R.hitsComplete ? BOARD_KEEP : HITS_RETRY)) return;
@@ -859,12 +888,16 @@
     const until = Math.min(next, state === "current" ? built + CURRENT_MS + 1000 : Infinity);
     return { state, legs: legsOut, slips, started: nStarted, total, built_at: Number.isFinite(built) ? b.built_at : null, recheck_in: Number.isFinite(until) ? Math.max(1000, until - now) : null };
   }
-  async function useGenerated(slip) {      /* -> the recheck answer (see checkResult); throws with .check on a refusal or a failed check */
+  async function useGenerated(slip, stillValid) {      /* -> the recheck answer (see checkResult); throws with .check on a refusal or a failed check */
     if(!slip||!Array.isArray(slip.legs)||slip.legs.some(l=>!cleanLeg(l)))throw new Error('This saved lineup is invalid. Generate again.');
     const before=sig(), proposed=[...T.legs.filter(l=>l.book!==slip.platform),...slip.legs];
     if(proposed.length>MAX_LEGS)throw new Error('Your other platform entry leaves too little room. Remove picks there first.');
     const types={...T.types,[slip.platform]:slip.entry_type};
-    const res=await recheckSlip(slip,proposed,types), doc=res.doc;
+    let res;
+    try{res=await recheckSlip(slip,proposed,types);}
+    catch(err){if(typeof stillValid==='function'&&!stillValid())return null;throw err;}
+    if(typeof stillValid==='function'&&!stillValid())return null;
+    const doc=res.doc;
     if(sig()!==before)throw refusal(Object.assign({},res,{ok:false,text:'Your working draft changed. Review it and try again.'}),'');
     if(!res.ok)throw refusal(res,res.changed.length?'A line changed. Generate again.':'This entry no longer passes recheck.');
     T.legs=proposed;T.types=types;slipChanged();T.check=doc;T.checkSig=sig();T.checkErr=null;paintTray();
@@ -886,10 +919,15 @@
   }
   const scheduleAdvice = debounce(runAdvice, 900);
   async function replaceLeg(id) {
-    const adv = T.advice && T.advice.sig === sig() ? T.advice.legs[id] : null, rep = adv && adv.replacement, i = T.legs.findIndex((l) => l.id === id);
-    if (!rep || i < 0) return;
+    const before = sig(), adv = T.advice && T.advice.sig === before ? T.advice.legs[id] : null, rep = adv && adv.replacement;
+    if (!rep || !T.legs.some((l) => l.id === id)) return;
     await loadBoard(rep.sport);
-    const rec = R.boards[rep.sport].recs.get(offerKey(rep.book, rep.row_id));
+    const i = T.legs.findIndex((l) => l.id === id);
+    if (sig() !== before || i < 0 || !T.advice || T.advice.sig !== before) {
+      say("Your slip changed. Review it and try again.");
+      return;
+    }
+    const rec = R.boards[rep.sport]?.recs?.get(offerKey(rep.book, rep.row_id));
     if (!rec || started(rec)) { say("That line has left the board."); return; }
     if (gaGuards() && (gaRow(rec) || !rec.offer[rep.side]?.offered || rec.scout?.offer_fact?.actionable === false)) {
       say("That replacement is no longer eligible. Refresh your slip."); return;
@@ -980,13 +1018,18 @@
     if(!res.ok)throw refusal(res,'A line changed or is no longer available. Generate again.');
     return res;
   }
-  async function openGenerated(slip){      /* -> the recheck answer once the book dialog is open; throws with .check (after saying why) otherwise */
-    if(!slip||T.openBusy)return null;
+  let openRun = null;
+  async function openGenerated(slip, stillValid){      /* -> the recheck answer once the book dialog is open; throws with .check (after saying why) otherwise */
+    if(!slip)return null;
+    if(T.openBusy&&(!openRun?.stillValid||openRun.stillValid()))return null;
+    const run={stillValid};
+    openRun=run;
     T.openBusy=true;
     try{
       let res;
       try{res=await recheckSlip(slip,slip.legs,{[slip.platform]:slip.entry_type});}
-      catch(err){say('The line check failed. No book was opened. Try again.');throw err;}
+      catch(err){if(openRun!==run||(typeof stillValid==='function'&&!stillValid()))return null;say('The line check failed. No book was opened. Try again.');throw err;}
+      if(openRun!==run||(typeof stillValid==='function'&&!stillValid()))return null;
       const e=res.entry;
       if(!res.ok||!e?.open||!safeBookLink(e.open.url,slip.platform)){const msg=res.text?`Not opened: ${res.text} No picks were sent.`:'These picks could not be opened. Recheck the current lines; no picks were sent.';say(msg);throw refusal(res,msg);}
       let dialog=$('u-book-open');
@@ -996,7 +1039,7 @@
       dialog.showModal();
       return res;
     }
-    finally{T.openBusy=false;}
+    finally{if(openRun===run){openRun=null;T.openBusy=false;}}
   }
   function entryText(e) {
     const lines = [`${e.label} entry`];

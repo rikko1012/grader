@@ -145,58 +145,225 @@ def test_card_line_first_screen_and_book_mark(browser, env, monkeypatch, width):
         context.close()
 
 
-@pytest.mark.parametrize("width", [320, 390, 1280])
-def test_series_and_book_changes_keep_the_reading_position(browser, env, monkeypatch, width):
-    setup(env, monkeypatch, "dark")
-    context, page = l3_page(browser, env, {"width": width, "height": 844}, "dark")
+@pytest.mark.parametrize("width,theme", [
+    (320, "dark"),
+    (390, "dark"), (390, "light"),
+    (430, "dark"), (430, "light"),
+    (1280, "dark"), (1280, "light"),
+])
+def test_series_and_book_changes_keep_the_reading_position(browser, env, monkeypatch, width, theme):
+    setup(env, monkeypatch, theme)
+    context, page = l3_page(browser, env, {"width": width, "height": 844}, theme)
     try:
         open3(page, "cs2", "vargo")
         page.evaluate("document.fonts.ready")
         card = page.locator("#hub-detail")
-        bar = card.locator(".v3p-c2__bar").nth(3)
-        bar.evaluate("el=>el.scrollIntoView({block:'center'})")
-        page.wait_for_timeout(150)
-        y = bar.bounding_box()["y"]
-        bar.click()
-        page.wait_for_function("document.querySelectorAll('.v3p-c2__bar')[3].getAttribute('aria-pressed')==='true'")
-        page.wait_for_timeout(150)
-        assert abs(bar.bounding_box()["y"] - y) < 5
+        initial_id = card.get_attribute("data-id")
+        # Series bar taps must hold the exact reading position across repeated selections.
+        for idx in (3, 1):
+            bar = card.locator(".v3p-c2__bar").nth(idx)
+            bar.evaluate("el=>el.scrollIntoView({block:'center'})")
+            page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+            y = bar.bounding_box()["y"]
+            bar.click()
+            page.wait_for_function(
+                "i => document.querySelectorAll('#hub-detail .v3p-c2__bar')[i]?.getAttribute('aria-pressed')==='true'",
+                arg=idx,
+            )
+            page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+            assert abs(bar.bounding_box()["y"] - y) < 4, (width, theme, idx, bar.bounding_box()["y"], y)
+
+        def controls_state():
+            return page.evaluate("""() => {
+                const box = document.querySelector('#hub-detail');
+                const btns = [...(box?.querySelectorAll('#hub-decision .h-dec-act button,[data-hub="detail-add"],[data-v3p="add"]') || [])];
+                const busy = [...(box?.querySelectorAll('.h-line-shop [aria-busy="true"]') || [])].map(b => b.dataset.id);
+                return {
+                    count: btns.length,
+                    allInert: btns.length > 0 && btns.every(b => b.inert === true),
+                    anyInert: [...(box?.querySelectorAll('[inert]') || [])].some(b => b.inert === true),
+                    busy,
+                };
+            }""")
+
         tab3(page, "lines")
         choices = card.locator('[data-hub="detail-line"]')
         line = choices.filter(has_text="34.5").first
+        line_a_id = line.get_attribute("data-id")
         line.evaluate("el=>el.scrollIntoView({block:'center'})")
-        page.wait_for_timeout(150)
+        page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
         y = line.bounding_box()["y"]
-        # A slow request must leave the table on screen. The member may
-        # choose a different offer before the original answer arrives.
+        mine_before = context.request.get(env.url + "/api/upgrade/mine").json()
+        slip_before = page.locator("#hub-slip-count").inner_text()
+        # A slow request must leave the table on screen and disable add actions.
+        # Rapidly choosing another offer supersedes the first (latest tap wins).
         waiting = []
         page.route("**/api/upgrade/line?*", lambda route: waiting.append(route))
-        line.click()
+        with page.expect_request("**/api/upgrade/line?*"):
+            line.click()
         page.wait_for_function("document.querySelector('.h-line-shop [aria-busy=true]')!==null")
         assert abs(line.bounding_box()["y"] - y) < 4
         assert card.get_attribute("data-v3tab") == "lines"
-        if width == 390:
+        st_a = controls_state()
+        assert st_a["allInert"] and st_a["busy"] == [line_a_id], st_a
+        if width in (390, 430, 1280):
             other = choices.filter(has_text="42.5").first
-            other.click()
+            with page.expect_request("**/api/upgrade/line?*"):
+                other.click()
             page.wait_for_function("document.querySelector('.h-line-shop [aria-busy=true]')?.textContent.includes('42.5')")
             line = other
-        page.wait_for_timeout(150)
-        assert len(waiting) == (2 if width == 390 else 1)
+            st_b = controls_state()
+            assert st_b["allInert"] and st_b["busy"] == [line.get_attribute("data-id")], st_b
+        assert len(waiting) == (2 if width in (390, 430, 1280) else 1)
         want = line.get_attribute("data-id")
         before = line.bounding_box()["y"]
-        waiting[-1].continue_()
-        page.wait_for_function("id => document.querySelector('#hub-detail').dataset.id === id", arg=want)
+        b_url = waiting[-1].request.url
+        with page.expect_response(lambda r: r.url == b_url):
+            waiting[-1].continue_()
+        page.wait_for_function(
+            "id => document.querySelector('#hub-detail')?.dataset.id === id && !document.querySelector('.h-line-shop [aria-busy=true]')",
+            arg=want,
+        )
+        page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        st_after_b = controls_state()
+        assert not st_after_b["anyInert"] and st_after_b["busy"] == [], st_after_b
+
+        def card_snapshot():
+            return page.evaluate("""() => {
+                const card = document.querySelector('#hub-detail');
+                const rec = card?.querySelector('.h-card-head')?.__v3Card?.doc?.record || null;
+                const row = card?.querySelector('#hub-decision .h-dec-chance');
+                const pick = row?.querySelector(':scope > :is(.v3p-lean,.h-dec-pick,.v3p-nog)')?.textContent?.trim() || '';
+                const chance = row?.querySelector(':scope > b')?.textContent?.trim() || '';
+                return {
+                    id: card?.dataset.id || null,
+                    tab: card?.dataset.v3tab || null,
+                    docKey: rec ? [rec.sport, rec.offer.platform, rec.offer.offer_id].join('|') : null,
+                    docGrade: rec?.scout?.grade || null,
+                    docLine: rec?.offer?.line ?? null,
+                    pick,
+                    chance,
+                };
+            }""")
+
+        expected = card_snapshot()
+        assert expected["id"] == want and expected["docKey"] == want, expected
+        assert expected["chance"] and expected["pick"], expected
         if len(waiting) == 2:
-            waiting[0].continue_()
-        page.wait_for_timeout(350)
+            a_url = waiting[0].request.url
+            with page.expect_response(lambda r: r.url == a_url):
+                waiting[0].continue_()
+            page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        assert card.get_attribute("data-id") == want
+        assert card.locator('.h-line-shop [aria-pressed="true"]').get_attribute("data-id") == want
         assert line.get_attribute("aria-pressed") == "true"
         assert card.get_attribute("data-v3tab") == "lines"
+        assert card_snapshot() == expected
+        assert not controls_state()["anyInert"]
+        assert context.request.get(env.url + "/api/upgrade/mine").json() == mine_before
+        assert page.locator("#hub-slip-count").inner_text() == slip_before
         drift, top, remaining = card.evaluate("""(box, y) => {
             const current=box.querySelector('.h-line-shop [aria-pressed=true]');
             return [current.getBoundingClientRect().top-y,box.scrollTop,box.scrollHeight-box.clientHeight-box.scrollTop];
         }""", before)
         assert top > 0
         assert abs(drift) < 5 or (remaining <= 2 and 0 < drift < 60), (drift, top, remaining)
+        if width in (390, 430, 1280):
+            # Pick an uncached sibling book offer to verify failed-response recovery and in-flight tab changes.
+            used_ids = {initial_id, line_a_id, want}
+            third_id = page.evaluate(
+                """used => {
+                    const btn = [...document.querySelectorAll('#hub-detail .h-line-shop [data-hub="detail-line"]')]
+                        .find(b => !used.includes(b.dataset.id));
+                    return btn ? btn.dataset.id : null;
+                }""",
+                list(used_ids),
+            )
+            assert third_id, used_ids
+            third = card.locator(f'.h-line-shop [data-hub="detail-line"][data-id="{third_id}"]')
+            third.evaluate("el=>el.scrollIntoView({block:'center'})")
+            page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+            third_y = third.bounding_box()["y"]
+
+            # 1) Failed response recovers disabled controls, keeps reading position, and preserves last valid grade.
+            page.unroute("**/api/upgrade/line?*")
+            failed = []
+            page.route("**/api/upgrade/line?*", lambda route: failed.append(route))
+            with page.expect_request("**/api/upgrade/line?*"):
+                third.click()
+            page.wait_for_function("document.querySelector('.h-line-shop [aria-busy=true]')!==null")
+            assert controls_state()["allInert"]
+            fail_url = failed[0].request.url
+            with page.expect_response(lambda r: r.url == fail_url):
+                failed[0].fulfill(status=503, content_type="application/json", body='{"error":"unavailable"}')
+            page.wait_for_function("!document.querySelector('.h-line-shop [aria-busy=true]')")
+            page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+            st_fail = controls_state()
+            assert not st_fail["anyInert"] and st_fail["busy"] == [], st_fail
+            assert card_snapshot() == expected
+            assert abs(third.bounding_box()["y"] - third_y) < 5
+            assert "unavailable" in page.locator("#u-toast").inner_text().casefold()
+
+            # 2) An intentional tab change while a line request is in flight recovers controls and stays on the chosen tab.
+            page.unroute("**/api/upgrade/line?*")
+            late = []
+            page.route("**/api/upgrade/line?*", lambda route: late.append(route))
+            with page.expect_request("**/api/upgrade/line?*"):
+                third.click()
+            page.wait_for_function("document.querySelector('.h-line-shop [aria-busy=true]')!==null")
+            assert len(late) == 1 and controls_state()["allInert"]
+            card.locator('.v3p-tabs3 [data-v3p-tab="results"]').click()
+            page.wait_for_function("document.querySelector('#hub-detail')?.dataset.v3tab === 'results'")
+            assert not controls_state()["anyInert"]
+            late_url = late[0].request.url
+            with page.expect_response(lambda r: r.url == late_url):
+                late[0].continue_()
+            page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+            after_tab = card_snapshot()
+            assert after_tab["tab"] == "results", after_tab
+            assert after_tab["id"] == want and after_tab["docKey"] == want, after_tab
+            assert after_tab["pick"] == expected["pick"] and after_tab["chance"] == expected["chance"], after_tab
+            assert not controls_state()["anyInert"]
+            assert context.request.get(env.url + "/api/upgrade/mine").json() == mine_before
+            assert page.locator("#hub-slip-count").inner_text() == slip_before
+        assert not page.errors
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("width,theme", [(390, "light"), (430, "dark"), (1280, "light")])
+def test_card_line_select_preserves_tab_and_scroll_position(browser, env, monkeypatch, width, theme):
+    setup(env, monkeypatch, theme)
+    context, page = l3_page(browser, env, {"width": width, "height": 844}, theme)
+    try:
+        open3(page, "cs2", "vargo")
+        page.evaluate("document.fonts.ready")
+        card = page.locator("#hub-detail")
+        tab3(page, "maps")
+        assert card.get_attribute("data-v3tab") == "maps"
+        card.evaluate("el => { el.scrollTop = Math.min(260, Math.max(80, el.scrollHeight - el.clientHeight)); }")
+        page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        before_top = card.evaluate("el => el.scrollTop")
+        assert before_top >= 60
+        sel = card.locator("#hub-card-line")
+        target_val = sel.locator("option").filter(has_text="42.5").first.get_attribute("value")
+        assert target_val and target_val != card.get_attribute("data-id")
+        with page.expect_response("**/api/upgrade/line?*"):
+            sel.select_option(value=target_val)
+        page.wait_for_function(
+            "id => document.querySelector('#hub-detail')?.dataset.id === id && document.querySelector('#hub-detail>.h-card-head')?.__v3Card?.doc?.record",
+            arg=target_val,
+        )
+        page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        after = card.evaluate("""el => ({
+            id: el.dataset.id,
+            tab: el.dataset.v3tab,
+            top: el.scrollTop,
+            line: el.querySelector('.h-card-head')?.__v3Card?.doc?.record?.offer?.line ?? null,
+        })""")
+        assert after["id"] == target_val and after["line"] == 42.5, after
+        assert after["tab"] == "maps", after
+        assert abs(after["top"] - before_top) < 8, (after, before_top)
         assert not page.errors
     finally:
         context.close()

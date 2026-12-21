@@ -2197,6 +2197,9 @@
     drop(box, 'v3p-res2');
     var lead = put(box, 'v3p-lead', matchHtml(r, doc) + metaHtml(r, doc), head);
     var dec = box.querySelector(':scope > #hub-decision'), hubTabs = box.querySelector(':scope > .h-card-tabs');
+    if (!T3[id] && last.id && T3[last.id] && last.id !== id && head.__v3Card && (head.__v3Card.offers || []).some(function (o) { return keyOf(o) === last.id; })) {
+      T3[id] = T3[last.id];
+    }
     var cur = T3[id] || 'results', g = gameOf(r, doc);
     var study = null, panels = {}, side = sideOf(r, st);
     var focusedTab = box.contains(document.activeElement) && document.activeElement.getAttribute('data-v3p-tab');
@@ -2370,10 +2373,12 @@
     try { likelyMaps(box, r, doc); } catch (e) { /* the hub's own line stays */ }
     try { linesTab(box); } catch (e) { /* the hub's own table stays */ }
     put(box, 'v3p-dock sc-dock', dockHtml(r, doc, st, id), null);
+    var dockAdd = box.querySelector(':scope > .v3p-dock [data-v3p="add"]'), hubAdd = box.querySelector('#hub-decision [data-hub="detail-add"]');
+    if (dockAdd && hubAdd) dockAdd.inert = !!hubAdd.inert;
     watchAdd(box);
     /* the hub repainted the whole card: keep the member where they were (a tab change keeps the tabs in view) */
     var tab = box.dataset.tab;
-    if (keepTop !== null && keepView === box.dataset.v3tab && Math.abs(box.scrollTop - keepTop) > 2) {
+    if (keepTop !== null && keepView === box.dataset.v3tab && Math.abs(box.scrollTop - keepTop) > 0.5) {
       box.scrollTop = keepTop;
     } else if (last.id === id && box.__v3pPainted !== box.firstElementChild) {
       var want = last.tab === tab ? last.top : Math.min(last.top, tabsTop(box));
@@ -2465,8 +2470,15 @@
       return;
     }
     if (t.hasAttribute('data-v3p-bar')) {
-      var bi = +t.getAttribute('data-v3p-bar'); CHSEL[id] = bi; paint();
-      var nb = box.querySelector('[data-v3p-bar="' + bi + '"]'); if (nb) nb.focus({preventScroll: true});
+      var bi = +t.getAttribute('data-v3p-bar'), barY = t.getBoundingClientRect().top;
+      CHSEL[id] = bi; paint();
+      var nb = box.querySelector('[data-v3p-bar="' + bi + '"]');
+      if (nb) {
+        var dy = nb.getBoundingClientRect().top - barY;
+        if (Math.abs(dy) > 0.5) box.scrollTop += dy;
+        last.top = box.scrollTop;
+        nb.focus({preventScroll: true});
+      }
       return;
     }
     if (t.hasAttribute('data-v3p-map')) {
