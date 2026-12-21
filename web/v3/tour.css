@@ -40,6 +40,17 @@ html[data-ui-v3] .sc-tour__go{background:var(--sc-cta-bg);color:var(--sc-cta-ink
 html[data-ui-v3] .sc-tour__go svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round}
 html[data-ui-v3] .sc-tour__btn:focus-visible,html[data-ui-v3] .sc-tour__skip:focus-visible,html[data-ui-v3] .sc-tour__x:focus-visible{outline:2px solid var(--sc-accent);outline-offset:2px}
 html[data-ui-v3] .sc-tour__live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+html[data-ui-v3] .sc-tour__b.sc-tour__continues{-webkit-mask-image:linear-gradient(#000 calc(100% - 20px),transparent);mask-image:linear-gradient(#000 calc(100% - 20px),transparent)}
+html[data-ui-v3] .sc-tour__b:focus-visible{outline:2px solid var(--sc-accent);outline-offset:2px}
+html[data-ui-v3] .sc-tour__card .sc-tour__ul li>b:first-child{color:var(--sc-accent);font-family:PGBoardStrong,var(--sc-font)}
+html[data-ui-v3] .sc-tour__card .sc-tour__t{font:750 21px/1.24 PGBoardDisplay,var(--sc-font)}
+/* A board key that follows the row on small laptops. The controls stay outside its scroll area. */
+@media (min-width:640px){
+  html[data-ui-v3] .sc-tour__card[data-step="row"] .sc-tour__ul{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:2px}
+  html[data-ui-v3] .sc-tour__card[data-step="row"] .sc-tour__ul li{flex:1 1 178px;padding:12px 14px;font-size:14px;line-height:1.46;overflow-wrap:anywhere}
+  html[data-ui-v3] .sc-tour__card[data-step="row"] .sc-tour__ul li>b:first-child{display:block;margin:0 0 6px;line-height:1.3;font-size:16px;letter-spacing:-.012em}
+  html[data-ui-v3] .sc-tour__card[data-step="row"] .sc-tour__t{margin-bottom:12px}
+}
 @media (max-width:639px){
   html[data-ui-v3] .sc-tour__card{padding:16px 16px 12px;max-height:min(52vh,calc(100vh - 140px))}
   /* Keep the highlighted row clear of the scrollable explanation, including its add button. */

@@ -15,7 +15,8 @@ When a fixture can reach extra time, the platform's settlement rule decides what
   included) is what settles; the model for it is the regulation predictive (walk-forward below: on 161 fixtures that
   could reach extra time, box totals INCLUDING extra time came in 7.4% under the regulation projection, 95% CI
   -15.6% .. -0.6%, and a regulation + 30-minute mixture lost on log loss, +0.0063, CI +0.0050 .. +0.0079);
-- Underdog: regulation incl. stoppage time; extra time and shootouts do not count -> the regulation total itself.
+- Underdog fantasy Pick'em full-match player totals include tournament extra time but exclude shootouts.
+  Prediction Picks, half markets and the last-15-minute goals allowed market are outside this rule.
 
 Nothing here requests a provider or opens a database: inputs are the history job's catalogs and its stages.json.
 """
@@ -27,18 +28,15 @@ from pathlib import Path
 
 VERSION = 'sg-scope-1'
 # Settlement rules, with where they were read. Same pattern as expansion_formats.SOURCES.
-# Neither page could be opened directly on 2026-11-20 (X returned 402, the Underdog help page 403): 'cited' records
-# where each rule comes from (the 2026-11-20 grade audit for PrizePicks; a search excerpt of Underdog's pick'em soccer
-# scoring page, plus Underdog's soccer prediction-picks article). With ET_SHARE 0 the PrizePicks rule changes no
-# chance: it only decides which box total (extra-time first) a model review compares against.
+# PrizePicks remains sourced from the 2026-11-20 grade audit. Underdog's separate Prediction Picks
+# article (16075565) describes provider-specific markets, not these FIFA fantasy player lines.
 PLATFORM_RULES = {
     'prizepicks': {'extra_time_counts': True, 'shootout_counts': False, 'verified': False,
                    'cited': 'https://x.com/PrizePicks/status/2071589350358278620 (PrizePicks, 2026-06-29: extra-time '
                             'stats count except Goals Allowed; shootouts do not), via the 2026-11-20 grade audit'},
-    'underdog': {'extra_time_counts': False, 'shootout_counts': False, 'verified': False,
-                 'cited': 'https://help.underdogsports.com/en/articles/11006231-pick-em-scoring-soccer-fifa (search '
-                          'excerpt: extra-time stats are not counted) and /14127572-prediction-picks-soccer (90 minutes '
-                          'plus stoppage time; extra time and penalties excluded)'},
+    'underdog': {'extra_time_counts': True, 'shootout_counts': False, 'verified': True,
+                 'cited': 'https://help.underdogsports.com/en/articles/11006231-pick-em-scoring-soccer-fifa '
+                          '(2026-07-09, Player Availability: tournament extra time counts, shootouts excluded)'},
 }
 ET_STATUSES = frozenset({'STATUS_FINAL_AET', 'STATUS_FINAL_PEN', 'STATUS_END_OF_EXTRATIME', 'STATUS_SHOOTOUT',
                          'STATUS_FIRST_HALF_EXTRA_TIME', 'STATUS_SECOND_HALF_EXTRA_TIME', 'STATUS_HALFTIME_ET'})
@@ -185,11 +183,21 @@ def rule(competition, match, stages):
             'p_basis': basis, 'p_finals': n}
 
 
-def settlement(platform, extra_time):
+def settlement(platform, extra_time, offer=None):
     """-> 'regulation' (the book line equals the regulation total) or 'regulation_plus_extra_time', or None for a
     platform without a registered rule."""
     if extra_time == 'none':
         return 'regulation'
+    if platform == 'underdog':
+        # Require the source-native player market, not a platform name or a line type.
+        # A future period, bespoke prop or different product needs independent review.
+        from .expansion_offers import UD_SOCCER_MARKETS
+        row = offer or {}
+        stat = row.get('pickem_stat')
+        if (extra_time != 'possible' or row.get('sport') != 'soccer' or row.get('platform') != platform
+                or row.get('scope') != 'full_game' or not isinstance(stat, str)
+                or stat not in UD_SOCCER_MARKETS or UD_SOCCER_MARKETS[stat] != row.get('stat')):
+            return None
     rule_ = PLATFORM_RULES.get(platform)
     if not rule_:
         return None

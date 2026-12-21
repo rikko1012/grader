@@ -3,6 +3,32 @@ import hashlib
 from pathlib import Path
 
 
+def without_soccer_1221(raw):
+    """Independently verify the eight reviewed soccer changes before checking the prior model."""
+    lines = raw.replace(b"\r\n", b"\n").splitlines(keepends=True)
+    # Zero-based slices of the reviewed file, paired with their exact pre-change bytes.
+    edits = (
+        (30, 32, b"                 'goals', 'assists', 'crosses', 'clearances', 'fouls', 'attempted_dribbles', 'shots_assisted'}\n"),
+        (369, 371, b""),  # require recorded same-competition counts
+        (430, 439, b""),  # verified period and product
+        (441, 442, b"                # sg-scope: decided per fixture (expansion_scope): no extra time possible -> the line is the\n"
+                   b"                # regulation total; extra time possible -> the platform rule (PrizePicks counts extra time: mixture\n"
+                   b"                # model below; Underdog does not: regulation total). REGULATION_LEAGUES keep their unchanged path.\n"),
+        (443, 444, b"                settle_as = expansion_scope.settlement(offer['platform'], scope_rule.get('extra_time'))\n"),
+        (448, 449, b"                    if not isinstance(extra_time_p, (int, float)) or not 0 <= extra_time_p < 1:\n"),
+        (714, 716, b""),  # save exact contract on new extra-time forecasts
+        (1039, 1052, b""),  # block stale cached grades during rollout
+    )
+    changed = b"".join(b"".join(lines[start:end]) for start, end, _ in edits)
+    assert hashlib.sha256(changed).hexdigest() == (
+        "a55d5ab69cb4631bc6d4c65a7d492106636abe6078780b2e54f33ab02dfaa892")
+    for start, end, prior in reversed(edits):
+        lines[start:end] = prior.splitlines(keepends=True)
+    old = b"".join(lines)
+    assert hashlib.sha1(b"blob %d\x00" % len(old) + old).hexdigest() == "f63d468e64ad24f494158ab0b62b07c583c3ebaa"
+    return old
+
+
 def without_tennis_sides(raw):
     """tennis-sides-1 (2026-12-17): its two calls in publish(), pinned byte for byte, then removed. Every check below still
     reads the module as it was reviewed before them."""
@@ -17,7 +43,7 @@ def without_tennis_sides(raw):
 
 
 def check_reviewed_schedule_guards(raw):
-    raw = without_tennis_sides(raw)
+    raw = without_tennis_sides(without_soccer_1221(raw))
     # The old model, the insertions, and the helper must ALL match. Keeping
     # the old digest here prevents moving a formula with an exclusion change.
     raw = raw.replace(b"\r\n", b"\n")
@@ -40,9 +66,12 @@ def test_old_model_and_new_holds_are_separately_frozen():
     data = (folder / "expansion_forecasts.py").read_bytes()
     check_reviewed_schedule_guards(data)
     # Negative controls. Even one changed comparison or line of code fails.
-    for edited in (data.replace(b"if conflict(offer, facts)", b"if False"),
+    for edited in (data.replace(b"period_1_2_fouls_for", b"period_1_2_fouls_against"),
+                   data.replace(b"eligible.discard(k)", b"pass"),
+                   data.replace(b"if conflict(offer, facts)", b"if False"),
                    data.replace(b"1-fitted['p_push']", b"1.0"),
                    data.replace(b"tennis_sides.second_pass(fc, c, current,", b"tennis_sides.second_pass(fc, c, {},")):
+        assert edited != data
         with pytest.raises(AssertionError):
             check_reviewed_schedule_guards(edited)
     helper = (folder / "tennis_schedule.py").read_bytes().replace(b"\r\n", b"\n")

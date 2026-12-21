@@ -555,6 +555,27 @@ def _take(db, rows, skipped):
                        (key, sport, written, rid, json.dumps(data, separators=(",", ":"))))
 
 
+def _league_page(con, sport, pos, page, pending):
+    """Batch ordered IDs, never payloads. forecast_offer starts with sport, not (sport, rowid):
+    a one-league ORDER BY rowid otherwise re-sorts the remaining full receipts on every page.
+    Keep at most 4,096 integers across pages. Only a committed page advances the durable cursor.
+    The source retains its highest rowid and forbids updates, so a vanished receipt means a
+    rotation. Restart from the previous commit; the manifest carries the rotated receipts.
+    """
+    if not pending:
+        pending.extend(r[0] for r in con.execute(
+            "SELECT rowid FROM forecasts WHERE sport=? AND rowid>? ORDER BY rowid LIMIT 4096", (sport, pos)))
+    ids = pending[:page]
+    if not ids:
+        return []
+    del pending[:len(ids)]
+    sql = "SELECT rowid,id,payload FROM forecasts NOT INDEXED WHERE rowid IN (%s) ORDER BY rowid"
+    rows = con.execute(sql % ",".join("?" * len(ids)), ids).fetchall()
+    if len(ids) != len(rows):
+        raise sqlite3.OperationalError("forecast archive rotated during release read")
+    return rows
+
+
 def update_index(root, db, *, deadline, clock=time.monotonic, page=None, sports=SPORTS):
     """Live forecast rows past the rowid cursor, then every sealed forecast segment not yet read (once each: segments are
     immutable; rows the live pass already saw are re-read idempotently). -> state 'behind' until both are done."""
@@ -571,9 +592,13 @@ def update_index(root, db, *, deadline, clock=time.monotonic, page=None, sports=
     read = 0
     with closing(sqlite3.connect(src.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as con:
         con.execute("PRAGMA busy_timeout=500")
+        pending = []
         while clock() < deadline:
-            rows = con.execute(f"SELECT rowid,id,payload FROM forecasts WHERE rowid>? AND sport IN ({placeholders}) ORDER BY rowid LIMIT ?",
-                               (pos, *sports, page)).fetchall()
+            if len(sports) == 1:
+                rows = _league_page(con, sports[0], pos, page, pending)
+            else:
+                rows = con.execute(f"SELECT rowid,id,payload FROM forecasts WHERE rowid>? AND sport IN ({placeholders}) ORDER BY rowid LIMIT ?",
+                                   (pos, *sports, page)).fetchall()
             if not rows:
                 break
             with db:
@@ -582,7 +607,11 @@ def update_index(root, db, *, deadline, clock=time.monotonic, page=None, sports=
                 _take(db, [(rid, payload) for _, rid, payload in rows], skipped)
                 db.execute("INSERT OR REPLACE INTO meta VALUES('cursor',?)", (json.dumps(pos),))
                 db.execute("INSERT OR REPLACE INTO meta VALUES('skipped',?)", (json.dumps(dict(skipped)),))
-        more = con.execute(f"SELECT 1 FROM forecasts WHERE rowid>? AND sport IN ({placeholders}) LIMIT 1", (pos, *sports)).fetchone()
+        if len(sports) == 1:
+            # Covering index only. Counts are receipts, not unique offers or eligible selections.
+            more = con.execute("SELECT COUNT(*) FROM forecasts WHERE sport=? AND rowid>?", (sports[0], pos)).fetchone()[0]
+        else:
+            more = con.execute(f"SELECT 1 FROM forecasts WHERE rowid>? AND sport IN ({placeholders}) LIMIT 1", (pos, *sports)).fetchone()
         segs = [e for e in ra.manifest(con, "forecasts") if e.get("segment_id") not in done_segs]
     seg_read, seg_pos = 0, dict(_meta(db, "segment_cursor", {}))
     for e in segs:                                      # sealed captures (archived before the first pass or while it was off)
@@ -614,7 +643,10 @@ def update_index(root, db, *, deadline, clock=time.monotonic, page=None, sports=
             break
         seg_read += 1
     behind = bool(more) or seg_read < len(segs)
-    return {"state": "behind" if behind else "current", "read": read, "cursor": pos, "segments_read": seg_read}
+    info = {"state": "behind" if behind else "current", "read": read, "cursor": pos, "segments_read": seg_read}
+    if len(sports) == 1:
+        info.update(live_remaining=more, segments_remaining=len(segs) - seg_read)
+    return info
 
 
 # ---------------------------------------------------------------- settlement join

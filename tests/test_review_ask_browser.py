@@ -215,6 +215,28 @@ def test_slip_saved_after_the_card_moved_the_state_revision(browser, asked, monk
         c.close()
 
 
+@pytest.mark.parametrize("size", [DESK, PHONE], ids=["1440", "390"])
+def test_late_noninteractive_toast_clears_the_review_card(browser, asked, monkeypatch, size):
+    monkeypatch.setenv("SCOUT_UI_V3", "0")
+    c, p = open_app(browser, asked, size)
+    try:
+        p.wait_for_selector("#pg-ra:not([hidden])")
+        p.wait_for_timeout(500)  # after initial settling, with no click or resize to trigger a new placement
+        p.evaluate("""() => {
+          const t = document.getElementById('u-toast'), r = document.getElementById('pg-ra').getBoundingClientRect();
+          t.textContent = 'Slip saved';
+          t.style.cssText = 'pointer-events:none!important;transition:none;position:fixed;bottom:' +
+            (innerHeight - r.bottom + 12) + 'px;left:' + (r.left + r.width / 2) + 'px';
+          t.classList.add('on');
+        }""")
+        p.wait_for_selector('#u-toast.on')
+        p.wait_for_function("document.querySelector('#pg-ra').getBoundingClientRect().bottom < document.querySelector('#u-toast').getBoundingClientRect().top")
+        assert not overlaps(p), overlaps(p)
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
 def open_player(p):
     p.locator("#hub-rows tr[data-record] .h-player").first.click()
     p.wait_for_selector("#hub-card:not([hidden]) #hub-detail .h-why", timeout=20000)

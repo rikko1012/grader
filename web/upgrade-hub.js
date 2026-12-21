@@ -906,7 +906,7 @@ export function mount(C) {
   // These probability bands are descriptive. Only the validated grade can rank a pick or authorise a slip.
   function estimateBand(r) {
     const s=r.scout;
-    if(!r.research_only||r.slip_ok!==false||r.extra||s.grade||s.chance_withheld||s.rotation_split||
+    if(!r.research_only||r.slip_ok!==false||r.extra||s.grade||s.chance_withheld||s.rotation_split||s.letter_held||s.reliability||
        !['cbb','cfb','nhl','mlb','wnba','valorant','cod'].includes(r.sport)||
        s.hold?.short!=='Model estimate'||!['over','under'].includes(s.side)||r.offer[s.side]?.offered!==true||
        !num(s.p_side)||s.p_side<=0.5||s.p_side>=1||s.offer_fact?.actionable===false||
@@ -2728,6 +2728,12 @@ export function mount(C) {
     const quoteText=(q,sd)=>{
       const o=q.offer[sd];
       if(!o.offered)return 'Not offered';
+      // Primary contracts use side asks, not decimal payouts. The picker also
+      // checks identity, freshness and trading status and arms the expiry timer.
+      if(exchanges.has(q.offer.platform)){
+        const ex=H.research?.exchange;
+        return ex?.matches(q,sd)?ex.quotePrice(q,sd):'Price unavailable';
+      }
       const P=C.PLATFORMS[q.offer.platform]||{},kind=P.kind;
       if(P.price_comparable===false)return num(o.price)?(P.price_label||'App price')+' '+(P.price_chance?(o.price*100).toFixed(1)+'%':o.price.toFixed(2)):'Listed';   /* Splash: a chance, 0.1% format */   /* Dabble: its own unit, never odds */
       if(kind==='decimal')return num(o.payout)?o.payout.toFixed(2):'Odds unavailable';

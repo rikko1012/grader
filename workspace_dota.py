@@ -109,7 +109,7 @@ def _player_src(rows, saved):
             # A unique nickname can supply history, never a cross-book portrait.
             key = platform_key(r)
             photos = getattr(_TL, 'portrait_sources', None)
-            if photos and key and saved.get(alias_key(key)) is entry and entry.get('id'):
+            if isinstance(photos, dict) and key and saved.get(alias_key(key)) is entry and entry.get('id'):
                 photos.setdefault('verified', {})[r['player']['id']] = str(entry['id'])
 
 

@@ -33,7 +33,8 @@ TENNIS_PATHS = {
     "static.flashscore.com": r"/res/image/data/[A-Za-z0-9]{8}-[A-Za-z0-9]{8}\.png",
     "www.atptour.com": r"/-/media/alias/player-headshot/[A-Z0-9]{4}",
 }
-ALLOWED_HOSTS = frozenset((*TENNIS_PATHS, "a.espncdn.com", "static.prizepicks.com", "img-cdn.hltv.org",
+DLTV_PLAYER = re.compile(r"https://dltv\.org/uploads/players/[A-Za-z0-9]{32}\.png(?:\.webp)?")
+ALLOWED_HOSTS = frozenset((*TENNIS_PATHS, "dltv.org", "a.espncdn.com", "static.prizepicks.com", "img-cdn.hltv.org",
                            "static.lolesports.com", "assets.nhle.com", "img.mlbstatic.com", "assets.underdogfantasy.com",
                            "owcdn.net", "dfpiiufxcciujugzjvgx.supabase.co"))
 # known "no real picture" art: a URL carrying one of these is treated as no image (the sampler's list, 2026-11-20; HLTV's
@@ -126,6 +127,8 @@ def safe_url(url):
         return None
     if s.netloc.lower() != s.hostname:                 # no userinfo / odd authority forms
         return None
+    if s.hostname == "dltv.org" and not DLTV_PLAYER.fullmatch(url):
+        return None
     if s.hostname in TENNIS_PATHS and (not url.startswith("https://") or s.query or s.fragment
                                          or not re.fullmatch(TENNIS_PATHS[s.hostname], s.path)):
         return None
@@ -173,7 +176,8 @@ def shared_urls(pairs):
 # ---------------------------------------------------------------------------------------------------------------- state
 _LOCK = threading.Lock()
 _SRC = {}                                  # (kind, sport, token) -> tuple of candidate upstream URLs (registered from boards)
-_MISS = {}                                 # key -> retry-after epoch
+_MISS = {}                                 # key -> earliest retry when every current URL has failed
+_SOURCE_WAIT = {}                          # key -> recent per-URL failures, under _LOCK
 _READY = {}                                # key -> (etag, mtime, size): on disk
 _MEM = OrderedDict()                       # key -> (bytes, etag)
 _MEM_SIZE = [0]
@@ -190,9 +194,16 @@ _SCANNED = [False]
 STATS = {"fetched": 0, "stored": 0, "missed": 0, "failed": 0, "served": 0, "served_304": 0, "not_ready": 0, "refused": 0}
 
 
+def dltv_key(player_id, url):
+    """Bind the private portrait to this exact DLTV player and archive asset."""
+    return "p", "dota", "dl" + player_id + "-" + hashlib.sha256(url.encode()).hexdigest()[:16]
+
+
 def key_ok(kind, sport, token):
     if not (kind in KINDS and sport in SPORTS and isinstance(token, str) and bool(TOKEN_RE.match(token))):
         return False
+    if sport == "dota" and kind == "p" and re.fullmatch(r"dl[1-9][0-9]{0,18}-[a-f0-9]{16}", token):
+        return True
     if sport in ("lol", "dota"):
         return kind == "p" and bool(re.fullmatch(r"(?:pp|riot)[0-9]{1,24}", token))
     return sport not in NUMERIC_TOKEN or (token.isascii() and token.isdigit() and len(token) <= 9 and token[0] != "0")
@@ -208,22 +219,47 @@ def url_path(key, etag=None):
     return f"/img/{kind}/{sport}/{token}.webp" + (f"?v={etag[:10]}" if etag else "")
 
 
+def _cooldowns_locked(key, failed=None):
+    """A fallback switch must not block a new source or retry the same failed source.
+    Keep only recent failures for this exact key. A feed can remove and restore a URL.
+    """
+    if key not in _SOURCE_WAIT and not failed:
+        return
+    now = time.time()
+    waits = {u: t for u, t in _SOURCE_WAIT.get(key, {}).items() if t > now}
+    if failed:
+        waits.update((u, now + seconds) for u, seconds in failed.items())
+    if waits:
+        # Board candidates are a handful of images. Bound history across roster changes.
+        if len(waits) > 8:
+            waits = dict(list(waits.items())[-8:])
+        _SOURCE_WAIT[key] = waits
+    else:
+        _SOURCE_WAIT.pop(key, None)
+    until = min((waits.get(u, 0) for u in _SRC.get(key, ())), default=0)
+    if until:
+        _MISS[key] = until
+    else:
+        _MISS.pop(key, None)
+
+
 def register(key, urls):
     """Remember where this exact id's picture may come from (first good URL wins) and queue it when it is not on disk yet."""
     if not key_ok(*key):
         return False
     good = tuple(dict.fromkeys(u for u in (safe_url(x) for x in urls) if u))
+    if key[:2] == ("p", "dota") and key[2].startswith("dl"):
+        player_id = key[2][2:].partition("-")[0]
+        good = tuple(u for u in good if DLTV_PLAYER.fullmatch(u) and dltv_key(player_id, u) == key)
+    else:
+        good = tuple(u for u in good if not u.startswith("https://dltv.org/"))
     if key[:2] != ("p", "tennis"):
         good = tuple(u for u in good if urlsplit(u).hostname not in TENNIS_PATHS)
     if not good:
         return False
     with _LOCK:
-        old = _SRC.get(key)
-        if old and set(old) < set(good):
-            # A previous 404 only covered the old URLs. New player-specific
-            # fallback artwork can be tried immediately on the existing warmer.
-            _MISS.pop(key, None)
         _SRC[key] = good
+        _cooldowns_locked(key)
     if ready(key) is None or _stale(key):
         enqueue(key)
     return True
@@ -340,7 +376,7 @@ def _http_get(url):
     exceptions for transient trouble."""
     import requests
     host = urlsplit(url).hostname
-    if host not in ALLOWED_HOSTS or (host in TENNIS_PATHS and safe_url(url) != url):
+    if host not in ALLOWED_HOSTS or ((host in TENNIS_PATHS or host == "dltv.org") and safe_url(url) != url):
         raise Refused("host")
     r = requests.get(url, timeout=TIMEOUT, allow_redirects=False, stream=True, headers={"User-Agent": UA, "Accept": "image/*"})
     try:
@@ -530,9 +566,12 @@ def fetch_one(key, get=None):
     """Fetch, encode and store one registered key (the warmer's step; tests call it directly). -> 'stored' | 'miss' | 'fail'."""
     get = get or _http_get
     with _LOCK:
-        urls = _SRC.get(key) or ()
+        _cooldowns_locked(key)
+        waits = _SOURCE_WAIT.get(key, {})
+        urls = [u for u in _SRC.get(key, ()) if u not in waits]
     if not urls:
         return "miss"
+    failed = {}
     transient = False
     for url in urls:
         _pace(url)
@@ -541,18 +580,22 @@ def fetch_one(key, get=None):
             STATS["fetched"] += 1
             data = encode(raw, key[0], duo=True) if key[2].startswith("duo") else encode(raw, key[0])
         except Refused:
+            failed[url] = MISS_S
             continue
         except Exception:                              # noqa: BLE001 - timeout / 5xx / network
             transient = True
+            failed[url] = FAIL_S
             continue
         if _write(key, data):
             STATS["stored"] += 1
             with _LOCK:
                 _MISS.pop(key, None)
+                _SOURCE_WAIT.pop(key, None)
             return "stored"
         transient = True
+        failed[url] = FAIL_S
     with _LOCK:
-        _MISS[key] = time.time() + (FAIL_S if transient else MISS_S)
+        _cooldowns_locked(key, failed)
     STATS["failed" if transient else "missed"] += 1
     return "fail" if transient else "miss"
 
@@ -667,6 +710,7 @@ def status():
 def reset():
     """Tests: forget everything held in memory (disk files stay)."""
     with _LOCK:
+        _SOURCE_WAIT.clear()
         _SRC.clear(); _MISS.clear(); _READY.clear(); _MEM.clear(); _QUEUE.clear(); _QUEUED.clear(); _HOST_AT.clear()
         _MEM_SIZE[0] = 0
         _PUBLISHED[0], _PUBLISHED[1] = _VERSION[0], 0.0

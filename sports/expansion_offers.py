@@ -374,7 +374,11 @@ def underdog_soccer(body, observed_at):
             # fresh model input. Never re-label an archived quote or receipt.
             role_fact = {"role_basis": "ud-fifa-md-1217", "source_role": role}
             role = "Midfielder"
-        rows.append(finish({"sport": "soccer", "platform": "underdog", "offer_id": str(line["id"]),
+        # Only the FIFA over_under_lines player_prop parser can attest this Pick'em product.
+        # Include its full-match stat in the immutable revision. A regulation-only forecast
+        # from before the scoring correction must never reattach on the next feed refresh.
+        pickem = {"pickem_stat": st["stat"]} if ud_scope == "full_game" else {}
+        rows.append(finish({"sport": "soccer", "platform": "underdog", "offer_id": str(line["id"]), **pickem,
             "event_id": f"soccer:underdog:{game['id']}", "player_id": f"soccer:underdog:{p['id']}",
             "player": " ".join(x for x in (p.get("first_name"), p.get("last_name")) if x),
             "role": role, **role_fact, "team": full[mine], "match": game.get("title"),

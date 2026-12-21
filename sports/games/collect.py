@@ -459,9 +459,12 @@ def tick(db, leagues=LEAGUES, now=None, clock=None, *, player_window=None):
                 info["context"] = _context(db, lg, games, now, clock)
                 if (_due(db, f"kalshi:{key}", EVERY_MIN["kalshi"], now)
                         and _due(db, f"kalshi-share:{key}", EVERY_MIN["kalshi"], now)):
-                    anchors = _share_games(db, key, games, now) if player_window else {}
+                    # Decide whether this scheduled read can include players only
+                    # after context work. The transport still enforces every hold.
+                    window = player_window() if callable(player_window) else player_window
+                    anchors = _share_games(db, key, games, now) if window else {}
                     if anchors:
-                        info["kalshi"] = _shared_prices(db, lg, games, now, clock, player_window, anchors)
+                        info["kalshi"] = _shared_prices(db, lg, games, now, clock, window, anchors)
                         # This is a budget timestamp, not a game success or full discovery marker.
                         _mark(db, f"kalshi-share:{key}", now)
                     else:

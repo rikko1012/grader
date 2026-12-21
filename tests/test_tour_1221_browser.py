@@ -43,6 +43,8 @@ def guide_checks(p, tag):
     toc = p.evaluate("[...document.querySelectorAll('#sc-guide [data-guide-jump]')].map(b => b.getAttribute('data-guide-jump'))")
     assert "research" in toc and "notify" in toc, toc
     sec = lambda sid: p.evaluate(f"document.getElementById('sc-guide-{sid}').innerText")       # noqa: E731
+    assert "open lines" in sec("sports")
+    assert "Model grade" in sec("grades") and "0U" in sec("grades")
     research = sec("research")
     for t in ("Props", "Form", "Model vs. market", "Line gaps", "Games", "Players", "Defense", "Community", "Refine", "Copy link",
               "Since you last looked", "never change a grade"):
@@ -178,6 +180,38 @@ def test_never_opens_by_itself_over_a_shared_research_view(browser, env, monkeyp
         p.wait_for_timeout(4500)
         assert p.locator(".sc-tour:not([hidden])").count() == 0
         assert p.evaluate("localStorage.getItem('scout-tour-v1')") is None
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("engine, size", [("chromium", DESK), ("webkit", PHONE390)])
+def test_first_step_explains_and_highlights_the_active_sport_picker(browser, webkit, env, monkeypatch, engine, size):
+    """The catalog may include empty leagues. Teach the actual control, without promising one tab per league."""
+    polish(monkeypatch)
+    phone = engine == "webkit"
+    c, p = member(webkit if phone else browser, env, size, phone=phone)
+    try:
+        board(p, env)
+        p.wait_for_selector(".sc-tour:not([hidden]) [data-step=sports]:not([aria-busy])", timeout=15000)
+        p.wait_for_selector(".rx-sport-list:visible", timeout=10000)
+        p.wait_for_timeout(400)
+        if SHOTS.parts:
+            SHOTS.mkdir(parents=True, exist_ok=True)
+            p.screenshot(path=str(SHOTS / f"{engine}-sports-intro.png"), scale="css")
+        b = p.locator("#sc-tour-b").inner_text()
+        assert "sport count" in b and "open lines" in b and "Your board covers" not in b, b
+        target = p.locator(".sc-tour__spot").bounding_box()
+        for selector in (".rx-sport-list", "#hub-sports"):
+            tab = p.locator(selector).bounding_box()
+            assert target and tab and target["x"] <= tab["x"] + 1
+            assert target["x"] + target["width"] >= min(size["width"] - 4, tab["x"] + tab["width"]) - 1
+        p.locator(".sc-tour__card .sc-tour__skip").click()
+        p.locator(".rx-sport-list").click()
+        p.wait_for_selector(".rx-sports-menu", timeout=5000)
+        assert p.locator(".rx-sports-menu [data-rx=chooseSport]").count() == p.locator(
+            '#hub-sports button[data-hub="sport"][data-id]:not([hidden]):not(:disabled)').count()
+        no_h_scroll(p)
         assert not p.errors, p.errors
     finally:
         c.close()

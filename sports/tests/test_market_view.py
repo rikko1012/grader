@@ -275,6 +275,28 @@ def test_board_quotes_carry_book_prices_and_scout_first_preference(built):
     assert all(f.get("k") in ("scout", "market", "informed") for f in b["fc"].values())
 
 
+def test_extra_books_share_only_explicit_market_coverage_reasons(built, monkeypatch):
+    monkeypatch.delenv("NBA_STATS8", raising=False)
+    stamp = "2026-10-23T20:55:00Z"
+    con = store.connect()
+    try:
+        for stat in ("pra", "blocks", "assists"):
+            store.put(con, book("fanduel", "fd:" + stat, stat=stat, observed_at=stamp))
+        store.put(con, h.offer(oid="pp:pra", stat="pra", observed_at=stamp))
+        snapshots.build(con, "nba", now="2026-10-23T21:00:00Z")
+    finally:
+        con.close()
+    rows = _load(built, "board.json")["markets"] + _load(built, "board_more.json")["markets"]
+    quotes = {(m["st"], q["p"]): q for m in rows for q in m["q"]}
+    assert quotes["pra", "fanduel"]["nf"] == quotes["pra", "prizepicks"]["nf"]
+    for stat in ("pra", "blocks"):
+        q = quotes[stat, "fanduel"]
+        assert q["nf"].startswith("Market not supported by the Grader model")
+        assert q["d"] == [1.80, 2.05] and not q.get("f") and not q.get("lr")
+    # A supported stat without a matching target forecast keeps the original book-only wording.
+    assert "nf" not in quotes["assists", "fanduel"]
+
+
 # ---------------------------------------------------------------- item 9: mapping audit + the Polymarket date fix
 def test_polymarket_slug_utc_date_resolves_by_the_markets_own_us_start_date():
     from sports.books import sources

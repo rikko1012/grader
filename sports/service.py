@@ -618,7 +618,10 @@ def kalshi_alerts(o, jobs, now=None):
         age = None if ok is None else now - ok
         if age is None or age > lim:
             tried = row.get("attempted")
+            price = row.get("last_player_price")
+            price_age = round(now - price) if type(price) in (int, float) and math.isfinite(price) and 0 < price <= now else None
             out.append({"level": "warn", "code": "kalshi_props_stale", "detail": {
+                "last_partial_price_age_s": price_age,
                 "league": lg, "last_series_ok_age_s": None if age is None else round(age),
                 "attempted_age_s": round(now - tried) if type(tried) in (int, float) and math.isfinite(tried) else None,
                 "latest_ok": row.get("latest_ok"), "series": row.get("series"), "limit_s": lim,
@@ -1641,6 +1644,40 @@ def apply_default_flags(env=os.environ):
             env.setdefault(flag, "1")
 
 
+_WARM_LOCK = threading.Lock()
+_WARM_STARTED = False
+
+
+def start_record_warmer():
+    """Only the HTTP process starts this thread. Keep imports and reads off startup.
+    A full record read can outlast the hub timeout. Refresh one sport at a time
+    before expiry, sharing the HTTP single-flight lock.
+    """
+    global _WARM_STARTED
+    if os.environ.get("SPORTS_RECORD_WARM_1221", "1") == "0":
+        return
+
+    def run():
+        time.sleep(2)
+        while True:
+            for sport in ("tennis", "soccer"):
+                try:
+                    from . import expansion_settle
+                    if expansion_settle.boards.enabled(sport):
+                        expansion_settle._record_response(sport, warm=True)
+                except Exception as exc:
+                    sys.stderr.write(f"record warm failed {sport} {type(exc).__name__}\n")
+            time.sleep(45)
+
+    with _WARM_LOCK:
+        if not _WARM_STARTED:
+            try:
+                threading.Thread(target=run, daemon=True, name="sports-record-warm").start()
+                _WARM_STARTED = True
+            except RuntimeError:
+                sys.stderr.write("record warmer unavailable, serving on demand\n")
+
+
 def main(argv=None):
     apply_default_flags()
     p = argparse.ArgumentParser(prog="python -m sports.service")
@@ -1667,6 +1704,7 @@ def main(argv=None):
         print(json.dumps(rep))
         raise SystemExit(0 if ok else 1)
     srv = serve(a.host, a.port)
+    start_record_warmer()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

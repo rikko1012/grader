@@ -66,6 +66,23 @@ def test_real_nhl_roster_requires_matching_official_id(tmp_path):
     assert images.for_board(tmp_path, "nhl", [row(12, "nhl:nhl:12", "nhl")]) == {}
 
 
+@pytest.mark.parametrize("sport,name,filename", [
+    ("nhl", "Jonathan Lekkerimäki", "Jonathan_Lekkerimaki.png"),
+    ("cfb", "Cam'ron Lacy", "Cam'ron Lacy.png"),
+])
+def test_manual_player_veto_preserves_latin_letters_and_exact_player_id(tmp_path, sport, name, filename):
+    url = "https://static.prizepicks.com/images/manual/" + filename
+    player = pp("101", url, sport, name=name)
+    rows = [row(101, sport=sport), row(102, sport=sport)]
+    images.remember(tmp_path, sport, "prizepicks", {"included": [player]})
+    assert images.for_board(tmp_path, sport, rows) == {f"{sport}:prizepicks:101": url}
+    images.remember(tmp_path, sport, "prizepicks", {"included": [player, pp(102, url, sport, name="Someone Else")]})
+    assert images.for_board(tmp_path, sport, rows) == {}
+    for bad in ("Another_Team.png", "../bad.png", "bad%20name.png", filename + "?redirect=a"):
+        images.remember(tmp_path, sport, "prizepicks", {"included": [pp(101, url.replace(filename, bad), sport, name=name)]})
+        assert images.for_board(tmp_path, sport, rows) == {}
+
+
 def test_sidecar_refresh_updates_cached_member_response_only(tmp_path):
     fixtures.clock()
     offer = fixtures.offer("cbb", player_id="cbb:prizepicks:81")

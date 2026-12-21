@@ -710,7 +710,7 @@ def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
         kb, failed, progress = adapters.Batch(), [], []
         fair=tuple(sources)==("kalshi",) and kalshi_cycle.enabled()
         series_list=kalshi.SERIES[league]
-        known = kalshi_window.targets(league, time.time()) if fair else {}
+        known = kalshi_window.targets(league, time.time()) if fair and not prop_plan else {}
         work = kalshi_cycle.order(league, series_list) if fair else series_list.items()
         if known:
             # One extra recovery pass, strictly a partial observation. An empty
@@ -728,7 +728,10 @@ def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
         work = list(work)
         shared = None
         if fair and not known and prop_plan and kalshi_window.pace.player_window():
-            # The serial worker reuses one response across both leagues, with one fewer discovery slot.
+            # The serial worker reuses one response across both leagues. During a
+            # one-shot recovery no additional series may run, even after errors.
+            if prop_plan.get("recovery_only"):
+                work = []
             # Keep the received time for both. Never rebuild an unavailable batch or count a guessed success.
             if "read" not in prop_plan and "error" not in prop_plan:
                 work = work[:-1]
@@ -809,12 +812,22 @@ def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
         out["books"] = _ingest_books(con, lg, resolver)
     if "games" in sources:
         from . import kalshi_window
-        window = None
-        if CONCURRENCY <= 1 and "espn" in sources and "kalshi" not in sources and kalshi_window.stalled(league, time.time()):
-            wanted = kalshi_window.listed(league, time.time(), resolver)
-            if wanted:
-                window = {"wanted": wanted}
-        out["games"] = _ingest_games(lg, window) if window else _ingest_games(lg)
+        window = {}
+
+        def at_game_slot():
+            # Roster, injury and ESPN context work can outlast a provider hold.
+            # Check eligibility at the already due games read, once. Only local
+            # hints and the in-memory resolver here; canonical writes stay below.
+            at = time.time()
+            if kalshi_window.stalled(league, at):
+                wanted = kalshi_window.listed(league, at, resolver)
+                if wanted:
+                    window["wanted"] = wanted
+                    return window
+            return None
+
+        share = CONCURRENCY <= 1 and "espn" in sources and "kalshi" not in sources
+        out["games"] = _ingest_games(lg, at_game_slot) if share else _ingest_games(lg)
         # The game lease, store and collection lock have all been released before touching the canonical store.
         if window and "read" in window:
             out["player_prices"] = _save_player_batch(con, lg, resolver, window["read"])

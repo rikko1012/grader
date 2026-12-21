@@ -139,3 +139,61 @@ def test_disabled_switches_do_no_work(tmp_path):
     assert tick(tmp_path, env={gate.SWITCH["mlb"]: "0"}) == "recent"
     assert tick(tmp_path, ("valorant", "cod")) == "recent"
     assert not list(tmp_path.iterdir())
+
+
+def test_league_index_batches_keys_not_payloads_and_keeps_sql_order(tmp_path):
+    with closing(forecast._connect(tmp_path / forecast.DB_NAME)) as con:
+        con.executemany("INSERT INTO forecasts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        ((str(i), "test", "nhl" if i % 3 else "cbb", "underdog", str(6500-i),
+                          None, None, None, None, None, "a", "b", "c", "ok", "{}") for i in range(6500)))
+        ref = con.execute("SELECT rowid,id,payload FROM forecasts WHERE sport='nhl' AND rowid>5 ORDER BY rowid").fetchall()
+        scans = []
+        con.set_trace_callback(lambda sql: scans.append(sql) if sql.startswith("SELECT rowid FROM") else None)
+        pending, found = [], []
+        pos = 5
+        while True:
+            rows = core._league_page(con, "nhl", pos, 100, pending)
+            assert len(rows) <= 100 and len(pending) <= 4096
+            if not rows:
+                break
+            found.extend(rows)
+            pos = rows[-1][0]
+        assert found == ref
+        assert len(scans) <= 3   # thousands of rows, not a remaining-league sort per 100 receipts
+
+
+def test_held_progress_resumes_after_restart_and_rotation(tmp_path, monkeypatch):
+    from sports.new_sports import receipt_archive as ra
+    population(tmp_path, 0, 117)
+    joined(tmp_path, *market("cbb", "prizepicks"))
+    now = int(time.time())
+    monkeypatch.setattr(run, "time", SimpleNamespace(time=lambda: now, gmtime=time.gmtime, strftime=time.strftime))
+    clock = iter((0, 0, 0, 5))
+    assert tick(tmp_path, seconds=6, clock=lambda: next(clock, 5))["state"] == "behind"
+    pending = gate.read(tmp_path)["mlb"]
+    assert pending["index"] == {"read": 100, "live_remaining": 17, "segments_read": 0, "segments_remaining": 0}
+    assert not pending["complete"] and not (tmp_path / gate.LOOKS).exists()
+    assert tick(tmp_path) == "recent"
+    # The source archives already-read AND not-yet-read rows while the evaluator is stopped.
+    monkeypatch.setattr(ra, "_candidates", lambda *args: (list(range(1, 111)), 10_000, 0))
+    assert ra.rotate(tmp_path, "forecasts", max_rows=150)["status"] == "archived"
+    now += core.HELD_RETRY_S + 1
+    clock = iter((0, 0, 0, 5))
+    assert tick(tmp_path, seconds=6, clock=lambda: next(clock, 5))["state"] == "behind"
+    assert gate.read(tmp_path)["mlb"]["index"] == {
+        "read": 7, "live_remaining": 0, "segments_read": 0, "segments_remaining": 1}
+    now += core.HELD_RETRY_S + 1
+    assert tick(tmp_path)["state"] == "published"
+    status = gate.read(tmp_path)["mlb"]
+    assert status["index"] == {"read": 110, "live_remaining": 0, "segments_read": 1, "segments_remaining": 0}
+    doc = json.loads((tmp_path / gate.LOOKS / "mlb.prizepicks.standard.hits.full_game.json").read_text())
+    assert doc["counts"]["selected"] == doc["counts"]["settled_offers"] == 117
+    assert status["letters_authorised"] == 0
+
+
+def test_ops_progress_cannot_expose_cursors_or_malformed_data(tmp_path):
+    core._write_json(gate.summary_path(tmp_path, "cbb"), {
+        "producer": gate.TAG, "state": "behind",
+        "index": {"read": 32, "cursor": 132, "payload": {"secret": "omitted"}, "live_remaining": True,
+                  "segments_remaining": -1, "segments_read": "private"}})
+    assert gate.read(tmp_path)["cbb"]["index"] == {"read": 32}
