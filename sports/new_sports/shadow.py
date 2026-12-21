@@ -1137,6 +1137,16 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
             report["valcod_release"] = valcod_evaluate(root, seconds=min(20, left - 4), clock=clock, env=env)
         except Exception as exc:
             report["valcod_release"] = type(exc).__name__
+    # One physical league per pass. Only after ingestion, settlement and the existing release check.
+    left = budget_s + SUMMARY_SLACK_S - (clock() - t0)
+    if (not supplied and not stop and report["status"] in ("ok", "budget") and left >= 10
+            and env.get("SCOUT_PHYSICAL_RELEASE", "1") == "1"):
+        try:
+            from .physical_evaluation import run_due
+            report["physical_release"] = run_due(root, env, sports, seconds=min(15, left - 5),
+                                                  clock=clock, rss=rss, max_rss_mb=max_rss_mb)
+        except Exception as exc:
+            report["physical_release"] = type(exc).__name__
     # Counts-1 uses only spare time after required work and earlier trials.
     left = budget_s + SUMMARY_SLACK_S - (clock() - t0)
     if (not supplied and not stop and report["status"] in ("ok", "budget") and left >= 8

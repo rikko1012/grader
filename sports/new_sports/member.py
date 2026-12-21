@@ -448,12 +448,17 @@ def history_of(r, line):
     return games, {f"l{n}": tally(n) for n in (5, 10, 20)}
 
 
-def _policy(sport, offer, r, env, root=None):    # valcod-1220: root names the cohort artifacts
+def _release_env(root, sport, offer, env):
+    from . import physical_release, valcod_release
+    gate = physical_release if sport in physical_release.SPORTS else valcod_release
+    return gate.env_for(root, sport, offer, env)
+
+
+def _policy(sport, offer, r, env, root=None):
     """gradecore.new_sports_policy.grade for this row's exact cohort (the receipt's own model version and artifact)."""
     from gradecore import new_sports_policy as nsp
     p = r["outcome_probs"]
-    from .valcod_release import env_for                 # valcod-1220: VAL_GRADES / COD_GRADES (this cohort's own artifact)
-    env = env_for(root, sport, offer, env)
+    env = _release_env(root, sport, offer, env)
     try:
         g = nsp.grade(sport, p["over"], p["under"], p["push"], tuple(offer["sides"]), offer["platform"], r["version"],
                       env=env, variant=offer["variant"], stat=offer["stat"], scope=offer["scope"],
@@ -467,7 +472,7 @@ def _policy(sport, offer, r, env, root=None):    # valcod-1220: root names the c
     # the best OFFERED side, so an Over-only line where the model favours Under reads "Lean Over" at 30%. The model's own side
     # is the larger of its two decided chances (a tie = no side); when that side is not offered there is no pick on this line:
     # no letter, no Lean, no stake, never a slip leg. A Lean on the model's own (offered) side stays a Lean. Remove only.
-    if ((r.get("identity") or {}).get("proof") or {}).get("roster_basis"):
+    if r.get("shown_model", r["version"]) != r["version"] or ((r.get("identity") or {}).get("proof") or {}).get("roster_basis"):
         return _withheld(out)
     if out["letters"] and model_side(p["over"], p["under"]) not in (None, *offer["sides"]):
         out = _withheld(out)
@@ -1016,12 +1021,11 @@ def regate(doc, env=None):
             o, f = row["offer"], row["forecast"]
             k = (doc["sport"], o["platform"], o["variant"], o["stat"], o["scope"], f["version"], f["artifact_sha256"])
             if k not in memo:
-                from .valcod_release import env_for     # valcod-1220: the same per-cohort env as _policy (root via env)
-                cenv = env_for(None, k[0], {"platform": k[1], "variant": k[2], "stat": k[3], "scope": k[4]}, env)
+                cenv = _release_env(None, k[0], o, env)
                 memo[k] = nsp.status(k[0], k[5], cenv, platform=k[1], variant=k[2], stat=k[3], scope=k[4],
                                      model_artifact_sha256=k[6])
             gate = memo[k]
-            keep = gate["letters"]
+            keep = gate["letters"] and f.get("shown_model", f["version"]) == f["version"]
             # NHL's tested minimum is per cohort, but chosen_p is the individual
             # offer's decided-side chance. Withdraw a superseded grade outright:
             # only a new snapshot can award a different letter or a new Lean.
@@ -1047,7 +1051,9 @@ def board(root, sport, env=None, now=None):
     if doc is None:
         return 503, {"error": "board_unavailable"}
     from .valcod_release import board_env, board_key as valcod_board_key    # valcod-1220
+    from . import physical_release
     env = board_env(root, sport, env)                   # valcod-1220: regate reads THIS root's cohort artifacts
+    env = physical_release.board_env(root, sport, env)
     from gradecore import new_sports_policy as nsp
     art = (env.get(nsp.ARTIFACT_ENV) or "").strip()
     if art:
@@ -1056,6 +1062,8 @@ def board(root, sport, env=None, now=None):
     key = (doc["built_at"], id(doc), str(root), art, nsp._cache.get("key") if art else None, research_on)
     hit = _BOARD.get(sport)
     key += valcod_board_key(root, sport, env)           # valcod-1220: a new / changed / expired cohort artifact re-gates
+    physical_key = physical_release.board_key(root, sport, env)
+    key += physical_key
     if sport == "nhl":
         nhl_key = nsp.nhl_board_key(env)
         key += (nhl_key,)
@@ -1067,7 +1075,7 @@ def board(root, sport, env=None, now=None):
         public.pop("research_boxes", None)
         public.pop("research_weather", None)
     body = _canon(public).encode("utf-8")
-    if sport == "nhl" and nhl_key != nsp.nhl_board_key(env):
+    if (sport == "nhl" and nhl_key != nsp.nhl_board_key(env)) or physical_key != physical_release.board_key(root, sport, env):
         # Keep research available during an atomic table swap. Do not cache
         # the interim response or carry a grade across a policy change.
         public["rows"] = [dict(row, policy=_withheld(row["policy"])) if (row.get("policy") or {}).get("letters")
@@ -1130,7 +1138,8 @@ def validate(root, sport, q, env=None, now=None):
         problems.append("variant")
     pol = _policy(sport, o, {"outcome_probs": {"over": row["forecast"]["p_over"], "under": row["forecast"]["p_under"],
                                                "push": row["forecast"]["p_push"]},
-                             "version": row["forecast"]["version"], "artifact_sha256": row["forecast"]["artifact_sha256"]},
+                             "version": row["forecast"]["version"], "artifact_sha256": row["forecast"]["artifact_sha256"],
+                             "shown_model": row["forecast"].get("shown_model", row["forecast"]["version"])},
                   env, root)                            # valcod-1220
     stored = row.get("policy") or {}
     if pol is None or not pol["slip_ok"] or not stored.get("slip_ok") or pol["letter"] != stored.get("letter") \

@@ -419,6 +419,45 @@ def _meta(db, k, default=None):
     return json.loads(row[0]) if row else default
 
 
+def _physical_inputs(r, offer, prefix):
+    """The full-game baseline must use only this source's pregame, distinct game observations."""
+    from . import forecast, settle
+    ident = r["identity"]
+    checked = protocol._t(ident["checked_at"])
+    if any((checked - protocol._t(ident["proof"][k])).total_seconds() > settle.IDENTITY_MAX_AGE_S
+           for k in ("event_observed_at", "player_observed_at")):
+        return False
+    provider = f'{r["sport"]}:{r["platform"]}:'
+    if any(not offer[k].startswith(provider) or not offer[k][len(provider):].strip()
+           for k in ("event_id", "player_id")):
+        return False
+    field, units = forecast.exposure_field(r["sport"], r["market"])
+    if units is None or len(r["prior"]) != 1 or not r["inputs"]:
+        return False
+    prior, = r["prior"]
+    if (prior["exposure_field"] != field or prior["mode"] is not None
+            or protocol._t(prior["last_start"]) >= protocol._t(r["forecast_at"])):
+        return False
+    seen = {ident["event_id"]}
+    through = protocol._t(prior["known_through"])
+    for row in r["inputs"]:
+        event = row["event_id"]
+        known = protocol._t(row["known_at"])
+        if (not event.startswith(prefix) or not event[len(prefix):].strip() or event in seen
+                or row["scope"] != "full_game" or row["mode"] is not None or "rate" not in row["used_for"]
+                or not _num(row["value"]) or row["value"] < 0
+                or not protocol._t(row["start"]) < protocol._t(row["observed_at"]) <= known):
+            return False
+        seen.add(event)
+        through = max(through, known)
+    # inputs_hash covers the inputs, not the probabilities. Check the saved distribution as well.
+    pmf = r["pmf"]
+    if (not pmf or not all(_num(p) and 0 <= p <= 1 for p in pmf) or abs(sum(pmf) - 1) > 1e-6
+            or through != protocol._t(r["inputs_known_through"]) or through != protocol._t(r["fitted_through"])):
+        return False
+    return all(abs(r["outcome_probs"][k] - p) <= 1e-6 for k, p in forecast.at_line(pmf, r["line"]).items())
+
+
 def _capture_proof(r, offer):
     """Keep the source and provider identities that the offer id alone cannot prove.
 
@@ -427,12 +466,13 @@ def _capture_proof(r, offer):
     """
     from . import forecast, member, settle
     sport = r["sport"]
-    source = {"valorant": "vlr", "cod": "breakingpoint"}[sport]
+    source = {"valorant": "vlr", "cod": "breakingpoint", "cbb": "espn", "cfb": "espn",
+              "wnba": "espn", "nhl": "nhl", "mlb": "mlb"}[sport]
     ident = r["identity"]
     made, written = protocol._t(r["forecast_at"]), protocol._t(r["captured_at"])
     if (member.join_problem(offer, r, written) or ident.get("source") != source
             or settle.identity_problem(offer, ident, at=made, max_age_s=settle.IDENTITY_MAX_AGE_S)
-            or ident["proof"].get("roster_basis") or not settle.positions(r["period"])
+            or ident["proof"].get("roster_basis") or bool(settle.positions(r["period"])) != (sport in settle.ESPORTS)
             or r["platform"] not in settle.PLATFORMS or r["market"] not in settle.MARKETS[sport]
             or not offer["sides"] or set(offer["sides"]) - {"over", "under"}
             or not offer["variant"] or not offer["revision"] or not _num(r["line"])):
@@ -442,6 +482,8 @@ def _capture_proof(r, offer):
            for k in ("event_id", "player_id")):
         return None
     if any(not isinstance(offer[k], str) or not offer[k].strip() for k in ("event_id", "player_id")):
+        return None
+    if sport not in settle.ESPORTS and not _physical_inputs(r, offer, prefix):
         return None
     start, source_start = protocol._t(r["start_at"]), protocol._t(ident["source_start"])
     if (min(start, source_start) - written).total_seconds() < protocol.MIN_LEAD_S:
@@ -511,10 +553,12 @@ def _take(db, rows, skipped):
                        (key, sport, written, rid, json.dumps(data, separators=(",", ":"))))
 
 
-def update_index(root, db, *, deadline, clock=time.monotonic, page=None):
+def update_index(root, db, *, deadline, clock=time.monotonic, page=None, sports=SPORTS):
     """Live forecast rows past the rowid cursor, then every sealed forecast segment not yet read (once each: segments are
     immutable; rows the live pass already saw are re-read idempotently). -> state 'behind' until both are done."""
     from . import forecast, receipt_archive as ra
+    # Callers use an independent index and cursor per physical league.
+    placeholders = ",".join("?" for _ in sports)
     page = page or PAGE
     src = Path(root) / forecast.DB_NAME
     if not src.exists():
@@ -526,8 +570,8 @@ def update_index(root, db, *, deadline, clock=time.monotonic, page=None):
     with closing(sqlite3.connect(src.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as con:
         con.execute("PRAGMA busy_timeout=500")
         while clock() < deadline:
-            rows = con.execute("SELECT rowid,id,payload FROM forecasts WHERE rowid>? AND sport IN (?,?) ORDER BY rowid LIMIT ?",
-                               (pos, *SPORTS, page)).fetchall()
+            rows = con.execute(f"SELECT rowid,id,payload FROM forecasts WHERE rowid>? AND sport IN ({placeholders}) ORDER BY rowid LIMIT ?",
+                               (pos, *sports, page)).fetchall()
             if not rows:
                 break
             with db:
@@ -536,7 +580,7 @@ def update_index(root, db, *, deadline, clock=time.monotonic, page=None):
                 _take(db, [(rid, payload) for _, rid, payload in rows], skipped)
                 db.execute("INSERT OR REPLACE INTO meta VALUES('cursor',?)", (json.dumps(pos),))
                 db.execute("INSERT OR REPLACE INTO meta VALUES('skipped',?)", (json.dumps(dict(skipped)),))
-        more = con.execute("SELECT 1 FROM forecasts WHERE rowid>? AND sport IN (?,?) LIMIT 1", (pos, *SPORTS)).fetchone()
+        more = con.execute(f"SELECT 1 FROM forecasts WHERE rowid>? AND sport IN ({placeholders}) LIMIT 1", (pos, *sports)).fetchone()
         segs = [e for e in ra.manifest(con, "forecasts") if e.get("segment_id") not in done_segs]
     seg_read, seg_pos = 0, dict(_meta(db, "segment_cursor", {}))
     for e in segs:                                      # sealed captures (archived before the first pass or while it was off)
@@ -547,8 +591,8 @@ def update_index(root, db, *, deadline, clock=time.monotonic, page=None):
         with closing(ra._open_segment(ra._root_of(src), e)) as seg:
             while clock() < deadline:                   # paged by _rowid, the deadline checked per page
                 after = int(seg_pos.get(sid, 0))
-                rows = seg.execute("SELECT _rowid,id,payload FROM seg_rows WHERE _rowid>? AND sport IN (?,?)"
-                                   " ORDER BY _rowid LIMIT ?", (after, *SPORTS, page)).fetchall()
+                rows = seg.execute(f"SELECT _rowid,id,payload FROM seg_rows WHERE _rowid>? AND sport IN ({placeholders})"
+                                   " ORDER BY _rowid LIMIT ?", (after, *sports, page)).fetchall()
                 with db:
                     if rows:
                         # idempotent for rows the live pass saw (not_selected may count them twice)
@@ -636,6 +680,37 @@ def decided_facts(data, latest):
     return value, sorted(bases)
 
 
+def _physical_rules(data, last):
+    """Require the exact rule sequence of the ns-settle-1 full-game branch, including push evidence."""
+    from . import settle
+    sport, platform, stat = data["sport"], data["platform"], data["stat"]
+    if ("settle_overlay" in last or last.get("participation") is not None
+            or data["scope"] != "full_game" or stat not in settle.MARKETS[sport]):
+        return False
+    names = ["played"]
+    starter = stat in settle.STARTER_STATS.get(sport, ())
+    if sport == "nhl" and platform == "underdog":
+        if stat == "shots_on_goal":
+            names.append("nhl_shots_definition")
+        if starter:
+            names.append("nhl_goalie_started")
+        names.append("nhl_ice_time")
+    elif starter:
+        return False  # no verified pitcher / goalie start rule for this platform
+    names.append("overtime_in_box_total")
+    rules = settle.RULES[platform]
+    if (any(rules[n]["outcome"] != settle.GRADE for n in names)
+            or last["rules_applied"] != [{"rule": n, **rules[n]} for n in names]):
+        return False
+    expected = (None, None, None, None)
+    if last["status"] == "push":
+        tie = rules["tie_on_line"]
+        if tie["outcome"] != settle.PUSH:
+            return False
+        expected = ("tie_on_line", "tie_on_line", tie["basis"], tie["ref"])
+    return (last["reason"], last["rule"], last["rule_basis"], last["rule_ref"]) == expected
+
+
 def _verified(data, side, last, as_of):
     """The latest side receipt must prove this precise pregame forecast and a known, post-start result."""
     from . import settle, valcod_settle
@@ -660,12 +735,16 @@ def _verified(data, side, last, as_of):
         # The settlement engine names every scoped map and the rules used. Reject missing or mixed map evidence,
         # old or missing overlay stamps and assumptions no longer recognised by this rule set.
         revisions = last["revisions"]
-        if [x["scope"] for x in revisions] != [f"map{n}" for n in settle.positions(data["scope"])]:
+        esports = data["sport"] in settle.ESPORTS
+        scopes = [f"map{n}" for n in settle.positions(data["scope"])] if esports else ["full_game"]
+        if [x["scope"] for x in revisions] != scopes:
             return False
         for x in revisions:
             observed, known = (protocol._t(x[k]).timestamp() for k in ("observed_at", "known_at"))
             if not isinstance(x["revision"], str) or not x["revision"] or not data["start"] < observed <= known <= at:
                 return False
+        if not esports:
+            return _physical_rules(data, last)
         rules = last["rules_applied"]
         names = [r["rule"] for r in rules]
         if not {"played", "esports_scope_exact"} <= set(names):
@@ -705,7 +784,10 @@ def outcome_of(data, latest, *, as_of=None, env=None):
         if st in ("win", "loss", "push"):
             if not _verified(data, side, last, as_of):
                 return "settlement_conflict", None
-            evidence.add((last["value"], tuple(x["revision"] for x in last["revisions"])))
+            revisions = tuple(x["revision"] for x in last["revisions"])
+            if data["sport"] not in settle.ESPORTS:
+                revisions = tuple((x["revision"], x["observed_at"], x["known_at"]) for x in last["revisions"])
+            evidence.add((last["value"], revisions))
             outs.add(last.get("outcome"))
             status.append(st)
             continue
