@@ -295,8 +295,11 @@ def verify(con, adir, stamp=True):
     adir = Path(adir)
     out = {"files": 0, "rows": 0, "bad": [], "mb": 0.0}
     try:
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='exp_archive'").fetchone():
+            return out  # a fresh store need not have started archiving
         listed = con.execute("SELECT file, rows, sha256, bytes FROM exp_archive ORDER BY id").fetchall()
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        out["bad"].append({"error": "manifest_unreadable", "kind": type(exc).__name__})
         return out
     for name, rows, sha, size in listed:
         try:
