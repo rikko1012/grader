@@ -106,3 +106,57 @@ def test_old_seen_ledger_upgrades_without_rejudging_old_rows(tmp_path):
     ledger = at._read_json(at._seen_path(tmp_path, "cbb"))
     assert ledger["receipt_ids"] and ledger["h"] == {at._rid(row): old}
     assert at._rid(row) != at._rid(dict(row, y=0))
+
+
+@pytest.mark.parametrize("missing", ["learning", "inputs", "store", "soccer", "tennis", "forecast", "settlement"])
+def test_missing_source_is_not_evidence_of_an_empty_window(tmp_path, monkeypatch, missing):
+    from sports import expansion_board
+    counts = {}
+    if missing in ("learning", "inputs", "store"):
+        def source(name):
+            if name == missing:
+                return None
+            c = sqlite3.connect(":memory:")
+            c.execute("CREATE TABLE scorecard(forecast_id, league, stat, event_id, platform, line, "
+                      "p_over, p_under, status, value, forecast_at, settled_at, superseded, model_version)")
+            return c
+        monkeypatch.setattr(job, "_ro", source)
+        rows = job.sm1_rows("learning", "inputs", "nba", NOW, store="store", counts=counts)
+    elif missing in ("soccer", "tennis"):
+        monkeypatch.setattr(expansion_board, "root", lambda sport: tmp_path)
+        rows = job.expansion_rows(missing, NOW, counts=counts)
+    else:
+        (tmp_path / (fc.DB_NAME if missing == "settlement" else settle.DB_NAME)).touch()
+        rows = job.new_sport_rows(tmp_path, "cbb", NOW, counts=counts)
+    assert rows == [] and counts.get("source_unavailable")
+
+
+def test_job_marks_complete_empty_reads_only_when_store_available(tmp_path, monkeypatch):
+    monkeypatch.setattr(job, "_paths", lambda: (tmp_path, {}))
+    monkeypatch.setattr(job, "sports_list", lambda: ["cbb", "nhl"])
+    monkeypatch.setenv("AUTO_TUNE_DIR", str(tmp_path / "tune"))
+    monkeypatch.setenv("AUTO_TUNE", "1")
+    for sport in ("CBB", "NHL"):
+        monkeypatch.setenv("AUTO_TUNE_" + sport, "1")
+    seen = {}
+    def read(root, sport, now, counts):
+        counts["archive_mismatch"] = 0
+        if sport == "nhl":
+            counts["source_unavailable"] = 1
+        return []
+    def record(sport, rows, **kw):
+        seen[sport] = kw.get("read_complete")
+        return {"event": "skip"}
+    monkeypatch.setattr(job, "new_sport_rows", read)
+    monkeypatch.setattr(at, "daily", record)
+    job.run(now=NOW, force=True, log=None)
+    assert seen == {"cbb": True, "nhl": False}
+
+
+def test_empty_read_cannot_erase_a_live_versions_seen_ledger(tmp_path):
+    row = dict(key="points|full_game", side="over", p=.60, y=1, t=(NOW - timedelta(days=2)).isoformat(),
+               known=(NOW - timedelta(hours=1)).isoformat(), ev="cbb:e", rid="receipt1")
+    at.daily("cbb", [row], d=tmp_path, now=NOW)
+    saved = at._seen_path(tmp_path, "cbb").read_bytes()
+    result = at.daily("cbb", [], d=tmp_path, now=NOW + timedelta(days=1))
+    assert result["event"] == "skip" and at._seen_path(tmp_path, "cbb").read_bytes() == saved

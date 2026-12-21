@@ -104,10 +104,13 @@ def sm1_rows(learning, inputs, league, now, store=None, counts=None):
     counts = {} if counts is None else counts
     lcon = _ro(learning)
     if lcon is None:
+        at._count(counts, "source_unavailable")
         return []
     from .model.cal import _offer_id
     icon = _ro(inputs)
     scon = _ro(store) if store else None
+    if icon is None or scon is None:
+        at._count(counts, "source_unavailable")
     if scon is not None:
         scon.row_factory = sqlite3.Row
     memo = {}
@@ -178,6 +181,7 @@ def expansion_rows(sport, now, counts=None):
     counts = {} if counts is None else counts
     con = _ro(boards.root(sport) / "forecasts.db")
     if con is None:
+        at._count(counts, "source_unavailable")
         return []
     last = {}
     try:
@@ -271,6 +275,7 @@ def _hot_and_sealed(path, table, cols, where, params, counts):
     out, bad = {}, set()
     con = _ro(path)
     if con is None:
+        at._count(counts, "source_unavailable")
         return out
     try:
         con.execute("BEGIN")
@@ -342,6 +347,7 @@ def new_sport_rows(root, sport, now, counts=None):
     root = Path(root)
     fpath, spath = root / "forecast-receipts.db", root / settle.DB_NAME
     if not fpath.exists() or not spath.exists():
+        at._count(counts, "source_unavailable")
         return []
     lo = (now - timedelta(days=at.WINDOW_DAYS + 31)).strftime("%Y-%m-%d")   # a lenient text pre-filter; parsed below
     fz = _hot_and_sealed(fpath, "forecasts", "id, payload", "sport = ? AND status = 'ok' AND forecast_at >= ?", (sport, lo),
@@ -588,7 +594,9 @@ def run(now=None, force=False, log=print):
         except Exception as e:                          # noqa: BLE001 - one sport's read never stops the others
             out["sports"][sport] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
             continue
-        res = at.daily(sport, rows, d=d, now=now, seed=seed, force=force, dropped=dropped)
+        # An absent source cannot certify that this sport has no history left.
+        res = at.daily(sport, rows, d=d, now=now, seed=seed, force=force, dropped=dropped,
+                       read_complete=not dropped.get("source_unavailable"))
         out["sports"][sport] = {k: res.get(k) for k in ("event", "live", "prev", "rows", "why", "error", "reverted", "dropped")
                                 if res.get(k) is not None}
         if res.get("judge"):

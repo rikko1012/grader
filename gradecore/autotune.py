@@ -844,7 +844,9 @@ def daily(sport, rows, d=None, now=None, seed=None, force=False, log=None, dropp
         state[sport] = st
         _atomic(d / "state.json", state)
         try:
-            _atomic(_seen_path(d, sport), {"version": VERSION, "sport": sport, "at": at, "h": seen, "receipt_ids": True})
+            # Preserve the previous ledger when a skipped read supplies no evidence.
+            if seen or out.get("event") == "expire":
+                _atomic(_seen_path(d, sport), {"version": VERSION, "sport": sport, "at": at, "h": seen, "receipt_ids": True})
         except OSError as e:                            # a lost ledger = the known-at cursor only (never a wrong grade)
             out["seen_error"] = type(e).__name__
         _append(d / "log.jsonl", out)
