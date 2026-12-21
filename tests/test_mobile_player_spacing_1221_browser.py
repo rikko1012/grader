@@ -103,3 +103,43 @@ def test_tablet_cards_keep_tappable_controls_and_aligned_grades(browser, env, mo
         clean(page)
     finally:
         context.close()
+
+
+@pytest.mark.parametrize("width", [320, 390, 768, 1024, 1440])
+def test_card_line_first_screen_and_book_mark(browser, env, monkeypatch, width):
+    """Use the loaded quote and keep side changes on the native card controls."""
+    monkeypatch.setenv("SCOUT_RESEARCH_1220", "1")
+    setup(env, monkeypatch, "dark")
+    context, page = l3_page(browser, env, {"width": width, "height": 844})
+    try:
+        open3(page, "cs2", WANT["cs2"][0])
+        page.evaluate("document.fonts.ready")
+        details = page.locator("#hub-detail")
+        before = details.evaluate("""d => {
+            const rec=d.querySelector('.h-card-head').__v3Card.doc.record,
+                q=s=>d.querySelector(s), rect=s=>q(s)?.getBoundingClientRect(),
+                source=rect('.h-dec-line>.pg-book-logo'), select=rect('#hub-card-line'),
+                price=rect('.h-dec-chance>b'), pick=rect('.h-side-toggle'),
+                share=rect('.h-share'), star=rect('.h-star'), name=rect('#hub-card-title');
+            return {
+                book:rec.offer.platform,
+                logo:q('.h-dec-line>.pg-book-logo')?.dataset.book,
+                quote:q('#hub-card-line').value,
+                positioned:source && source.left>select.left && source.right<select.left+parseFloat(getComputedStyle(q('#hub-card-line')).paddingLeft),
+                decisions:price.bottom < pick.top && price.bottom < select.top,
+                actions:share.right<=star.left && (share.bottom<=name.top || name.right<=share.left),
+                portrait:rect('.h-card-head .u-face,.h-card-head .v3p-avatar')?.width || 0
+            };
+        }""")
+        assert before.get("logo") == before["book"] and before["positioned"], before
+        assert before["decisions"] and before["actions"] and before["portrait"] >= 50, before
+        alternate = details.locator('.h-side-toggle button[aria-pressed="false"]').first
+        alternate.click()
+        page.wait_for_selector("#hub-decision .h-dec-line>.pg-book-logo")
+        assert details.locator("#hub-card-line").input_value() == before["quote"]
+        assert details.locator(".h-dec-line>.pg-book-logo").count() == 1
+        assert details.locator(".h-dec-line>.pg-book-logo").get_attribute("data-book") == before["book"]
+        clean(page)
+        assert not page.errors
+    finally:
+        context.close()

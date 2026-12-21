@@ -1152,6 +1152,15 @@
     dec.classList.add('v3p-line');
     addIn(dec, 'v3p-lh', lineHeadHtml(r), sel, true);
     addIn(dec, 'v3p-lmeta', lineMetaHtml(r), sel, false);
+    if (L3) {
+      // The native picker keeps the exact app, line, keyboard control and focus.
+      // Decorate only a loaded record whose own option is still selected.
+      var select = sel.querySelector('select'), logo = sel.querySelector(':scope > .pg-book-logo');
+      var book = r.offer.platform, currentKey = [r.sport, book, r.offer.offer_id].join('|');
+      var mark = V.bookLogo && select && select.value === currentKey && currentKey === box.dataset.id ? V.bookLogo(book) : '';
+      if (logo && (!mark || logo.dataset.book !== book)) { logo.remove(); logo = null; }
+      if (mark && !logo) select.insertAdjacentHTML('beforebegin', mark);
+    }
     var act = dec.querySelector(':scope > .h-dec-act');
     addIn(dec, 'v3p-facts', L3 ? '' : factsHtml(r, doc, st), act, !L2);
     addIn(dec, 'v3p-cmp3', L3 ? cmp3Html(r, doc, st) : '', act, false);
@@ -1793,7 +1802,31 @@
   }
   function sel3Html(r, st) {
     var side = st && st.side ? st.side : '', line = r.offer.line;
-    return '<p class="v3p-sel3__eb">Selected line</p><h4 class="sc-num">' + esc((side ? side + ' ' : '') + (line != null ? line : '')) + '</h4><p class="v3p-sel3__mk">' + esc([stat3(r), per3(r)].filter(Boolean).join(' · ')) + '</p>';
+    var stat = stat3(r), period = per3(r);
+    // Some esports sources send "Kills on Maps 1+2" for a Maps 1-2 offer.
+    // Only shorten an exact contiguous sequence. Keep other map numbers intact.
+    var pair = /^(.*\S)\s+on maps\s+([1-9])\s*\+\s*([1-9])$/i.exec(stat);
+    if (pair && +pair[3] === +pair[2] + 1 &&
+        period.toLowerCase().replace(/\s+/g, '').replace('–', '-') === 'maps' + pair[2] + '-' + pair[3]) stat = pair[1];
+    return '<p class="v3p-sel3__eb">Selected line</p><h4 class="sc-num">' + esc((side ? side + ' ' : '') + (line != null ? line : '')) + '</h4>'
+      + '<p class="v3p-sel3__mk"><span>' + esc(stat) + '</span>' + (period ? '<span>' + esc(period) + '</span>' : '') + '</p>';
+  }
+
+  // A long player market list should open on the selected market. Move its
+  // own scroller once, never the card, and leave later manual browsing alone.
+  function locateMarket(box) {
+    var rail = box.querySelector(':scope > .h-player-markets');
+    if (!rail || rail.__placed) return;
+    var active = rail.querySelector('button[aria-pressed=true]');
+    if (!active) return;
+    rail.__placed = true;
+    requestAnimationFrame(function () {
+      if (!rail.isConnected || !active.isConnected || !rail.clientWidth) return;
+      var outer = rail.getBoundingClientRect(), item = active.getBoundingClientRect();
+      if (item.left < outer.left || item.right > outer.right) {
+        rail.scrollLeft += item.left - outer.left - Math.max(0, (outer.width - item.width) / 2);
+      }
+    });
   }
   /* projection against the line on one labelled scale, then the book-implied chance, fenced off: a market price, not the estimate */
   function cmp3Html(r, doc, st) {
@@ -1809,6 +1842,9 @@
     if (mc) out += '<div class="v3p-mkt3"><b class="sc-num">' + esc(mc.v) + '</b><span>Book-implied chance' + (side ? ' of ' + esc(cap1(side)) : '') + '</span><small>' + esc((mc.full || mc.src) + ' · a market price, not the Grader’s estimate') + '</small></div>';
     if (!out) return '';
     var sumr = [num(proj) ? '<b class="sc-num">' + esc(proj.toFixed(1)) + '</b> projected' : '', mc ? 'book-implied <b class="sc-num">' + esc(mc.v) + '</b>' : ''].filter(Boolean).join(' · ');
+    if (num(proj) && ln != null && !mc) {
+      sumr += ' · ' + (gap === 0 ? 'at the line' : esc(Math.abs(gap).toFixed(1)) + (gap > 0 ? ' above' : ' below'));
+    }
     return '<details class="v3p-fold3"' + (FOLD3 || !window.matchMedia || !window.matchMedia('(max-width:899px)').matches ? ' open' : '') + '><summary data-v3p-fold><span>' + sumr + '</span></summary>' + out + '</details>';
   }
 
@@ -2273,6 +2309,7 @@
       drop(box, 'v3p-market-links'); drop(box, 'v3p-extra');
     }
     if (!head) return;
+    if (L3 && doc) locateMarket(box);
     var id = box.dataset.id, r = doc ? doc.record : null;
     if (!r || r.sport !== 'cs2' || !L3) drop(box, 'v3p-duo');
     /* a record missing a part (no event / player / market block) still gets the v3 blocks, with dashes, never a thrown paint */
