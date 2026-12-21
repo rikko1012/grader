@@ -1925,7 +1925,7 @@ def get_game_books(h, srv, q, member, scratch, name):
         return h.send(404, {"error": "not found"})
     import workspace_game_books
     status, body = workspace_game_books.priced(srv, league)
-    return h.send(status, body)
+    return h.send_shared(("ws_game_books", league), status, body, keep=60)
 
 
 def get_market_tools(h, srv, q, member, scratch, name):

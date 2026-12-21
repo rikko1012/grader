@@ -201,6 +201,7 @@ def test_offline_price_path_and_withdrawal(db, league, tmp_path, monkeypatch):
     monkeypatch.setattr(workspace_books, "records", lambda *a: ([base], {}))
     srv = SimpleNamespace(shared=lambda key, compute, **kw: compute())
     handler = SimpleNamespace(send=lambda status, body, *a: (status, json.loads(body)))
+    handler.send_shared = lambda key, status, body, **kw: handler.send(status, body)
 
     def read():
         assert game_books.refresh(db, league, now) == {"events": 1}
