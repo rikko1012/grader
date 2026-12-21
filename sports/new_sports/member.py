@@ -1152,28 +1152,12 @@ def _withheld(pol):
                 label="Model estimate")
 
 
-def _fit_current(sport, row, block):
-    """A new fit can withdraw an earlier decision, never grant a new one here.
-    Untouched markets remain available while a different table is published."""
-    from gradecore import autotune as at
-    saved = row["policy"].get("auto_tune")
-    if saved is not None:
-        return bool(block and isinstance(saved, dict) and saved.get("v") == at.tag(block))
-    if not block:
-        return True
-    o, f = row["offer"], row["forecast"]
-    key = at.ns_key(o["stat"], o["scope"], f["version"], f["artifact_sha256"])
-    return at.adjust_three(sport, key, f.get("p_over"), f.get("p_under"), f.get("p_push"),
-                           block=block, cls=o["variant"]) is None
-
-
 def regate(doc, env=None):
     """A copy whose rows keep a letter / stake / slip_ok only where the CURRENT policy still authorises that row's exact
     cohort (remove only: nothing is ever added here)."""
     from gradecore import new_sports_policy as nsp
     env = os.environ if env is None else env
-    from gradecore import autotune as at
-    block = at.policy_block(doc.get("sport"))
+    current_fit = nsp.saved_fit_checker(doc.get("sport"))
     memo, rows = {}, []
     for row in doc.get("rows") or []:
         pol = row.get("policy") or {}
@@ -1204,7 +1188,7 @@ def regate(doc, env=None):
             if k[0] == "nhl" and gate.get("min_chance") is not None and pol.get("letter") != "Lean":
                 p = pol.get("chosen_p")
                 keep = keep and _num(p) and gate["min_chance"] <= p <= 1
-            if not keep or not _fit_current(k[0], row, block):
+            if not keep or not current_fit(pol, o, f):
                 previous = row
                 row = dict(previous, policy=_withheld(pol))
                 if previous.get("workload") and pol.get("ga"):
@@ -1290,8 +1274,7 @@ def board(root, sport, env=None, now=None):
     key += esports_key           # valcod-1220: a new / changed / expired cohort artifact re-gates
     physical_key = physical_release.board_key(root, sport, env)
     key += physical_key
-    from gradecore import autotune as at
-    tune_key = at.tag(at.policy_block(sport))
+    tune_key = nsp.fit_revision(sport)
     key += (tune_key,)
     if sport == "nhl":
         nhl_key = nsp.nhl_board_key(env)
@@ -1321,7 +1304,7 @@ def board(root, sport, env=None, now=None):
         public.pop("research_boxes", None)
         public.pop("research_weather", None)
     body = _canon(public).encode("utf-8")
-    if (tune_key != at.tag(at.policy_block(sport))
+    if (tune_key != nsp.fit_revision(sport)
             or (sport == "nhl" and nhl_key != nsp.nhl_board_key(env))
             or physical_key != physical_release.board_key(root, sport, env)
             or esports_key != valcod_board_key(root, sport, env)):
@@ -1385,8 +1368,8 @@ def validate(root, sport, q, env=None, now=None):
         problems.append("side")
     if (q.get("variant") not in (None, "") and q.get("variant") != o["variant"]) or o["variant"] not in VARIANTS:
         problems.append("variant")
-    from gradecore import autotune as at
-    tune_key = at.tag(at.policy_block(sport))
+    from gradecore import new_sports_policy as nsp
+    tune_key = nsp.fit_revision(sport)
     pol = _policy(sport, o, {"outcome_probs": {"over": row["forecast"]["p_over"], "under": row["forecast"]["p_under"],
                                                "push": row["forecast"]["p_push"]},
                              "version": row["forecast"]["version"], "artifact_sha256": row["forecast"]["artifact_sha256"],
@@ -1395,7 +1378,7 @@ def validate(root, sport, q, env=None, now=None):
     stored = row.get("policy") or {}
     same = bool(pol and pol["slip_ok"] and stored.get("slip_ok")
                 and all(pol.get(k) == stored.get(k) for k in ("letter", "chosen_side", "chosen_p", "stake_units", "auto_tune"))
-                and tune_key == at.tag(at.policy_block(sport)))
+                and tune_key == nsp.fit_revision(sport))
     if not same:
         problems.append("withheld")
     return 200, {"ok": not problems, "problems": problems,

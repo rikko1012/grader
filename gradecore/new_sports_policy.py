@@ -225,3 +225,28 @@ def _lower_grade(g, gt):
     if stt > sr or (lr is None and lt is not None) or (lr == policy.LEAN and lt not in (None, policy.LEAN)):
         return False
     return True
+
+
+def fit_revision(sport):
+    """Opaque revision for member cache invalidation and validation races."""
+    return autotune.tag(autotune.policy_block(sport))
+
+
+def saved_fit_checker(sport):
+    """Freeze one policy revision for a snapshot. Only withdraw stale decisions.
+    No tables or adjusted probabilities are returned to the member service.
+    """
+    block = autotune.policy_block(sport)
+    revision = autotune.tag(block)
+
+    def current(policy_record, offer, forecast):
+        saved = policy_record.get("auto_tune")
+        if saved is not None:
+            return bool(block and isinstance(saved, dict) and saved.get("v") == revision)
+        if not block:
+            return True
+        key = autotune.ns_key(offer["stat"], offer["scope"], forecast["version"], forecast["artifact_sha256"])
+        return autotune.adjust_three(sport, key, forecast.get("p_over"), forecast.get("p_under"),
+                                     forecast.get("p_push"), block=block, cls=offer["variant"]) is None
+
+    return current

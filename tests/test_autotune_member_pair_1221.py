@@ -1,13 +1,17 @@
 """A member sees the pair used for their decision, regardless of the direction of a candidate table."""
 import pytest
-from sports.tests import test_new_sports_member_1211 as sample
 import workspace_newsports as web
 
 
 def _row(side="over", chosen=.58, candidate=.58, one_side=False):
     other = "under" if side == "over" else "over"
-    o = sample.offer(sport="cbb", platform="underdog", sides=(side,) if one_side else (side, other))
-    record = sample.receipt(o, p_over=.54 if side == "over" else .36, p_push=.1)
+    # Fixed web-service contract fixture, independent of sports implementation.
+    o = {"sport": "cbb", "platform": "underdog", "stat": "points", "scope": "full_game",
+         "variant": "standard", "line": 14.5, "player": "Player", "team": "ABC", "opponent": "XYZ",
+         "start": "2026-12-21T18:00:00Z", "observed_at": "2026-12-21T15:00:00Z", "revision": "r1",
+         "sides": {k: {} for k in ((side,) if one_side else (side, other))}}
+    record = {"identity": {"event_id": "cbb:event", "player_id": "cbb:player"},
+              "version": "ns-base-3", "forecast_at": o["observed_at"]}
     sides = lambda p: {k: v for k, v in ((side, p), (other, 1-p)) if k in o["sides"]}
     raw = sides(.60)
     return {"offer": o, "row_id": "n-"+"a"*24, "identity": record["identity"],
