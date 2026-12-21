@@ -2609,7 +2609,7 @@ export function mount(C) {
     const b=bestOf(r), x=mxRow(r);
     if(!mxDoc(r))return '';
     const cell=(sd)=>{const v=b?.[sd];if(!v)return `<tr><th scope="row">${sideWord(sd)}</th><td colspan="3">No book lists this side now</td></tr>`;
-      return `<tr><th scope="row">${sideWord(sd)}</th><td><b>${esc(v.line)}</b> <small>${globalThis.ScoutV3?.bookLogo?.(v.book)||''}${esc(v.label)}</small></td><td>${esc(v.price||(!num(v.needs)?'—':v.book==='underdog'?'Standard':v.book==='prizepicks'?'Power 2-pick':'—'))}</td><td>${num(v.needs)?pct(v.needs):'—'}</td></tr>`;};
+      return `<tr><th scope="row">${sideWord(sd)}</th><td><b>${esc(v.line)}</b> <small>${globalThis.ScoutResearch?.bookLogo?.(v.book)||''}${esc(v.label)}</small></td><td>${esc(v.price||(!num(v.needs)?'—':v.book==='underdog'?'Standard':v.book==='prizepicks'?'Power 2-pick':'—'))}</td><td>${num(v.needs)?pct(v.needs):'—'}</td></tr>`;};
     const edges=[x?.fav,x?.scout].filter(v=>v&&num(v.p));
     const edgeLine=v=>`<li><b class="h-medge${num(v.edge)&&v.edge>0?' positive':''}">${sideWord(v.side)} ${num(v.edge)?ptsText(v.edge)+' pts':'—'}</b> <span>${esc(mxSay(v))}${v===x?.scout?' (Grader’s side)':''}.</span></li>`;
     const why=x?.fav?'':`<p class="h-history-note">${esc(mxWhy(r))}</p>`;

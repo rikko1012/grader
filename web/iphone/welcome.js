@@ -41,7 +41,9 @@
     prizepicks:['PP','#9743ff'],underdog:['UD','#f6d04b'],fanduel:['FD','#1874dc'],draftkings:['DK','#228854'],
     sleeper:['SL','#338b99'],dabble:['DB','#7047e8'],splash:['SP','#2274db'],hotstreak:['HS','#de4c27'],
     epick:['EP','#25726c'],unibet_au:['UA','#16843e'],betrivers:['BR','#385a96'],
-    hardrockbet:['HR','#884fc3'],thunderpick:['TP','#b94b18'],kalshi:['K','#007960'],polymarket:['PM','#225de7']
+    hardrockbet:['HR','#884fc3'],thunderpick:['TP','#b94b18'],kalshi:['K','#007960'],polymarket:['PM','#225de7'],
+    novig:['NV','#1b2732'],betmgm:['MG','#715c39'],caesars:['CZ','#17524a'],
+    fanatics:['FA','#ad333c'],bet365:['365','#167352'],thescore:['SB','#213266']
   };
   const badge = (id, label) => {
     const [letters, color] = brand[id] || [label.slice(0,2).toUpperCase(),'#436183'];
@@ -74,9 +76,17 @@
   const countFor = (z, q) => q.side === 'under' ? z.lower : z.upper;
   const lineName = q => sideText(q)+' '+q.line.toFixed(1);
   function tell(s){$('announce').textContent=s;}
+  // Portraits in the published matchup image, matched by name rather than
+  // carousel position. An unfamiliar name gets initials, never another face.
+  const savedPortraits=new Map([
+    ['salazar',[126,62,158]],['MartinezSa',[126,431,158]],
+    ['susp',[49,286,524]],['Chr1zN',[49,481,524]],
+    ['nilo',[49,140,656]],['Brollan',[49,432,656]]
+  ]);
   function photo(k,name) {
-    const [file,diam,x,y,w] = {nfl:['tablet',58,15,121,860],nba:['card',89,22,94,620],
-      cs2:['h2h',136,57,154,620],opponent:['h2h',136,426,154,620]}[k]||[];
+    const frame=(k==='cs2'||k==='opponent')&&savedPortraits.get(name);
+    const [file,diam,x,y,w] = frame?['h2h',...frame,620]:
+      ({nfl:['tablet',58,15,121,860],nba:['card',89,22,94,620]}[k]||[]);
     const img=file?'<img alt="" draggable="false" src="/landing/multi3-'+file+'.webp" style="width:'+(w/diam*100)+'%;left:'+(-x/diam*100)+'%;top:'+(-y/diam*100)+'%">':'';
     return '<span class="avatar" aria-hidden="true">'+esc(name.split(' ').map(s=>s[0]).join('').slice(0,2).toUpperCase())+img+'</span>';
   }
@@ -255,8 +265,8 @@
     const who=(player,key)=>'<div class="versus">'+photo(key,player.name)+'<b>'+esc(player.name)+'</b><span>'+esc(player.role)+'</span><small>'+esc(player.team)+'</small></div>';
     return '<article class="ticket duel"><div class="duo">'+who(c,'cs2')+'<div><small>Map wins</small><strong>'+
       (x.met?'<i>'+x.won+'</i> : <i>'+(x.met-x.won)+'</i>':'VS')+'</strong><small>Last 365 days</small></div>'+
-      who(x,rival===0?'opponent':'')+'</div><div class="duel-body"><h2>Choose an opponent <small>'+esc(x.team)+'</small></h2><div class="rivals">'+
-      duo.rivals.map((p,i)=>button('rival',esc(p.name)+'<small>'+esc(p.role)+'</small>','','data-id="'+i+'" aria-pressed="'+(i===rival)+'"')).join('')+
+      who(x,'opponent')+'</div><div class="duel-body"><h2>Choose an opponent <small>'+esc(x.team)+'</small></h2><div class="rivals">'+
+      duo.rivals.map((p,i)=>button('rival',photo('opponent',p.name)+esc(p.name)+'<small>'+esc(p.role)+'</small>','','data-id="'+i+'" aria-pressed="'+(i===rival)+'"')).join('')+
       '</div><div class="form-title"><strong>Individual form</strong><span>'+duo.days+' days</span></div>'+
       '<p class="map-sample">'+duo.maps+' maps<span>'+x.maps+' maps</span></p>'+stats+'</div></article>'+
       '<p class="footnote">The top score counts maps they played against each other. The bars compare each player’s own recent maps. Form covers the same '+duo.days+' days for both players.</p>';
@@ -347,8 +357,114 @@
           'data-id="'+id+'" aria-pressed="'+checked(id,apps)+'"')).join('')+'</div></section>';
     }).join('');
     stage.innerHTML=heading('Compare <em>apps.</em>','apps',apps)+list+
-      (data.apps.some(x=>x[2]==='exchange')?'<p class="footnote">Exchange prices are shown in cents.</p>':'');
+      (data.apps.some(x=>x[2]==='exchange')?'<p class="footnote cents">Exchange prices are shown in cents.</p>':'')+manualEntry();
     dock.innerHTML=button('continue','Preview my setup '+icon('right'),'primary');
+  }
+  // An optional research example, separate from the preferred apps. These
+  // labels never enter the board, login URL, preferences or a published price.
+  const manualLabels = new Map([
+    ['novig','Novig'],['betmgm','BetMGM'],['caesars','Caesars'],
+    ['fanatics','Fanatics'],['bet365','bet365'],['thescore','theScore Bet']
+  ]);
+  function demoMarket(){
+    const usable=k=>['nba','nfl'].includes(k) && cards[k]?.games?.length>=10 &&
+      cards[k].games.slice(-10).every(g=>Array.isArray(g)&&Number.isFinite(g[1])) &&
+      cards[k].lines?.some(q=>q.side&&Number.isFinite(q.line));
+    return cards[sports.find(usable)||[prioritize(),'nfl','nba'].find(usable)];
+  }
+  function manualEntry(){
+    if(!demoMarket())return '';
+    const icons=['novig','betmgm','caesars'].map(k=>badge(k,manualLabels.get(k))).join('');
+    return button('experiment','<span class="stack">'+icons+'</span><span><b>Try your own line</b>'+
+      '<small>Novig and 5 more · Manual</small></span>'+icon('next'),'try-line');
+  }
+  let returnTop=0;
+  function returnToApps(){
+    show('apps');
+    if(editing)dock.innerHTML=button('continue','Done '+icon('ok'),'primary');
+    stage.scrollTop=returnTop;
+    stage.querySelector('[data-do="experiment"]')?.focus({preventScroll:true});
+  }
+  function experiment(){
+    const c=demoMarket();
+    if(!c){returnToApps();return;}
+    const q=c.lines.find(v=>v.side&&Number.isFinite(v.line));
+    const labels=Array.from(manualLabels,([k,title])=>button('source',
+      badge(k,title)+'<span>'+esc(title)+'</span><i aria-hidden="true">'+icon('ok')+'</i>','try-source',
+      'data-id="'+k+'" aria-pressed="false"')).join('');
+    stage.innerHTML='<div class="kicker">'+esc(c.sport.toUpperCase())+' · Saved Dec 17, 2026</div>'+
+      '<h1 tabindex="-1">Replay <em>your line.</em></h1>'+
+      '<section class="panel lab-panel">'+sampleHeader(c,c.per)+
+      '<div class="trial-row"><label for="trial-input">Your line<span id="trial-source"></span></label>'+
+        '<div class="trial-stepper">'+button('decrease',icon('minus'),'','aria-label="Lower by half"')+
+        '<input type="text" inputmode="decimal" enterkeyhint="done" maxlength="10" id="trial-input" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="trial-help trial-error" placeholder="'+q.line.toFixed(1)+'">'+
+        button('increase',icon('more'),'','aria-label="Raise by half"')+'</div></div>'+
+        '<p id="trial-help">Type a line or tap − / + to adjust by 0.5.</p>'+
+        '<p id="trial-error" role="alert"></p><div id="trial-output" aria-live="polite" aria-atomic="true"></div>'+
+      '</section><section class="manual-pick"><h2>Source <span>· Optional</span></h2>'+
+        '<p>Label your line. Prices aren’t imported.</p>'+
+        '<div class="try-grid" role="group" aria-label="Manual source labels">'+labels+'</div>'+
+      '</section>';
+    dock.innerHTML=button('back',icon('back')+' Back to apps','primary');
+    const input=$('trial-input'),error=$('trial-error'),output=$('trial-output');
+    const lower=stage.querySelector('[data-do="decrease"]'), higher=stage.querySelector('[data-do="increase"]');
+    let label='';
+    const read=()=>{
+      const text=input.value.trim().replace(',','.');
+      if(!text)return null;
+      return /^(?:[0-9]{1,6}(?:\.[0-9]{1,3})?|\.[0-9]{1,3})$/.test(text) ? Number(text):NaN;
+    };
+    const display=n=>Number.isInteger(n)?n.toFixed(1):String(n);
+    function paint(){
+      const v=read(), manual=Number.isFinite(v);
+      input.toggleAttribute('data-long',input.value.length>6);
+      if(Number.isNaN(v)){
+        error.textContent='Enter a number from 0 to 999999.999.';
+        input.setAttribute('aria-invalid','true');
+        output.replaceChildren();
+        lower.disabled=higher.disabled=true;
+        return;
+      }
+      input.removeAttribute('aria-invalid');
+      error.textContent='';
+      const at=manual?v:q.line, z=stats(c,at,10);
+      const line=badge(q.app,q.label)+'Saved · '+esc(q.label);
+      // Each game counts once. A line equal to the result is a separate
+      // outcome, without inferring any app's payout or settlement rules.
+      let changes=0;
+      const values=z.games.map(([date,x])=>{
+        const result=compareAt(x,at),changed=manual&&result!==compareAt(x,q.line);
+        if(changed)changes++;
+        return '<span role="img" data-status="'+result+'"'+(changed?' class="diff"':'')+
+          ' aria-label="'+esc(date)+', '+x+', '+result+(changed?', changed':'')+'">'+x+'</span>';
+      });
+      const info=!manual?'Last 10 games · Oldest to newest':v===q.line?'Same as the saved line':
+        (changes===1?'1 game changes':changes+' of 10 games change')+' at '+display(at);
+      output.innerHTML='<div class="trial-caption"><span>'+line+'</span><b>'+display(q.line)+'</b></div>'+
+        '<div class="trial-scores" role="group" aria-label="Last ten games, oldest to newest">'+values.join('')+'</div>'+
+        '<div class="trial-scoreline"><span data-status="Under">'+z.lower+' Under</span>'+
+        '<span data-status="Tied">'+z.ties+' tied</span><span data-status="Over">'+z.upper+' Over</span></div>'+
+        '<p class="trial-note">'+info+'</p>';
+      lower.disabled=at<.5;
+      higher.disabled=at>999999.499;
+    }
+    input.addEventListener('input',paint);
+    input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();if(!Number.isNaN(read()))input.blur();}});
+    const adjustBy=delta=>{
+      const next=(read()??q.line)+delta;
+      if(!Number.isFinite(next)||next<0||next>999999.999)return;
+      input.value=display(Number(next.toFixed(3)));
+      paint();
+    };
+    lower.onclick=()=>adjustBy(-.5);
+    higher.onclick=()=>adjustBy(.5);
+    const sources=stage.querySelectorAll('[data-do="source"]');
+    for(const b of sources)b.onclick=()=>{
+      label=b.dataset.id===label?'':b.dataset.id;
+      for(const other of sources)other.setAttribute('aria-pressed',String(other.dataset.id===label));
+      $('trial-source').innerHTML=label?badge(label,manualLabels.get(label))+esc(manualLabels.get(label)):'';
+    };
+    paint();
   }
   function prioritize(){
     const first=sports.find(x=>cards[x]);
@@ -414,7 +530,7 @@
     root.dataset.art=next==='home'?'nfl':next==='detail'?sport:next;
     replaying=false;
     header();
-    ({home,library,goals,sports:selectSports,apps:selectApps,ready,detail,error:errorPage})[next]();
+    ({home,library,goals,sports:selectSports,apps:selectApps,experiment,ready,detail,error:errorPage})[next]();
     if(['sports','apps'].includes(next))rankChoices();
     refreshLogin();
     if(!initial){
@@ -427,6 +543,7 @@
   }
   let editing=false, originalSetup=null;
   function back(){
+    if(page==='experiment'){returnToApps();return;}
     if(page==='error'){show('home');return;}
     if(page==='detail'){show(source);return;}
     if(editing){
@@ -504,6 +621,7 @@
     if(!el)return;
     const {do:key,id}=el.dataset;
     switch(key){
+    case 'experiment':returnTop=stage.scrollTop;show('experiment');break;
     case 'start': editing=false;show('goals');break;
     case 'back': back();break;
     case 'library':show('library');break;

@@ -200,6 +200,13 @@ def test_all_five_cs2_comparisons_keep_teams_windows_and_scores_separate(phone, 
     tap(p, "detail", "cs2")
     card = CARDS["cs2"]
     assert control(p, "rival").count() == len(card["duo"]["rivals"]) == 5
+    portraits = p.locator(".rivals .avatar img")
+    assert portraits.count() == 5
+    assert portraits.evaluate_all("""async imgs => {
+        await Promise.all(imgs.map(img=>img.decode()));
+        return new Set(imgs.map(img=>img.style.cssText)).size===5 &&
+          imgs.every(img=>img.getAttribute('src')==='/landing/multi3-h2h.webp');
+    }""")
     for i in (1, 2, 3, 4, 0):
         other = card["duo"]["rivals"][i]
         tap(p, "rival", i)
@@ -207,6 +214,8 @@ def test_all_five_cs2_comparisons_keep_teams_windows_and_scores_separate(phone, 
         assert control(p, "rival", i).get_attribute("aria-pressed") == "true"
         assert p.locator(".rivals [aria-pressed=true]").count() == 1
         assert p.locator(".versus b").all_text_contents() == [card["name"], other["name"]]
+        assert p.locator(".versus .avatar img").count() == 2
+        assert p.locator(".versus:last-child img").get_attribute("style") == portraits.nth(i).get_attribute("style")
         assert p.locator(".versus small").all_text_contents() == [card["team"], other["team"]]
         assert p.locator(".duel-body h2 small").inner_text() == card["opp"] == "HEROIC"
         assert "365 days" in p.locator(".duo").inner_text()
@@ -431,3 +440,101 @@ def test_preview_changes_immediately_and_provider_artwork_and_priorities_survive
     assert control(p, "app", "kalshi").get_attribute("aria-label") == "Kalshi"
     tap(p, "back")
     assert p.locator(".summary-row .appstrip .brand img").count() == 2
+
+
+@pytest.mark.parametrize("width,sport,saved,line,counts,changed", [
+    (320, "nfl", "5.0", "5.5", [8, 0, 2], [0, 6]),
+    (390, "nba", "5.5", "6.0", [4, 4, 2], [0, 1, 4, 9]),
+])
+def test_manual_replay_only_changes_the_example(phone, width, sport, saved, line, counts, changed):
+    p = phone(width)
+    tap(p, "start")
+    tap(p, "continue")
+    tap(p, "sport", sport)
+    tap(p, "continue")
+    tap(p, "app", "underdog")
+    tap(p, "app", "kalshi")
+    expected = destination(p)
+    assert not control(p, "app", "novig").count()
+    tap(p, "experiment")
+    layout(p, "experiment")
+    assert CARDS[sport]["name"] in p.locator(".lab-panel").inner_text()
+    assert p.locator(".trial-caption b").inner_text() == saved
+    assert p.locator("#trial-input").input_value() == ""
+    sources = control(p, "source")
+    assert sources.evaluate_all("a=>a.map(e=>e.dataset.id)") == [
+        "novig", "betmgm", "caesars", "fanatics", "bet365", "thescore"]
+    logos = sources.locator("img")
+    assert logos.count() == 6
+    assert logos.evaluate_all("""async a => {
+      await Promise.all(a.map(img=>img.decode()));
+      return a.every(img=>img.naturalWidth>20 && img.alt==='' &&
+          img.getAttribute('src')==='/book-logos/v1/'+img.closest('button').dataset.id);
+    }""")
+    tap(p, "source", "novig")
+    assert p.locator("#trial-source").inner_text().endswith("Novig")
+    assert not p.locator("#trial-input").input_value()
+    tap(p, "increase")
+    assert p.locator("#trial-input").input_value() == line
+    assert p.locator(".trial-caption b").inner_text() == saved
+    assert "Novig" not in p.locator(".trial-caption").inner_text()
+    scores = p.locator(".trial-scores span")
+    assert scores.evaluate_all("a=>a.map(e=>Number(e.textContent))") == [g[1] for g in CARDS[sport]["games"][-10:]]
+    assert scores.evaluate_all("a=>a.flatMap((e,i)=>e.classList.contains('diff')?[i]:[])") == changed
+    assert p.locator(".trial-scoreline span").all_text_contents() == [
+        f"{counts[0]} Under", f"{counts[1]} tied", f"{counts[2]} Over"]
+    assert p.locator(".trial-note").inner_text() == f"{len(changed)} of 10 games change at {line}"
+    assert destination(p) == expected
+    tap(p, "source", "betmgm")
+    assert control(p, "source", "novig").get_attribute("aria-pressed") == "false"
+    assert p.locator("#trial-input").input_value() == line
+    tap(p, "source", "betmgm")
+    assert not p.locator("#trial-source").inner_text()
+    tap(p, "decrease")
+    assert p.locator("#trial-input").input_value() == saved and not p.locator(".trial-scores .diff").count()
+    tap(p, "back")
+    layout(p, "apps")
+    assert destination(p) == expected
+    tap(p, "continue")
+    assert destination(p, "#enter") == expected
+    assert not p.context.cookies()
+
+
+def test_manual_replay_validates_without_changing_signin_or_losing_edits(phone):
+    p = phone(390)
+    tap(p, "start")
+    for _ in range(3):
+        tap(p, "continue")
+    tap(p, "edit", "apps")
+    tap(p, "app", "polymarket")
+    expected = destination(p)
+    tap(p, "experiment")
+    tap(p, "source", "novig")
+    field = p.locator("#trial-input")
+    field.fill("5,5")
+    assert p.locator(".trial-scores .diff").count() == 2
+    for value in ["-1", "1e3", ".5.5", "3.1234", "9999999", "NaN"]:
+        field.fill(value)
+        assert field.get_attribute("aria-invalid") == "true"
+        assert p.locator("#trial-error").inner_text() and not p.locator("#trial-output").inner_text()
+        assert control(p, "decrease").is_disabled() and control(p, "increase").is_disabled()
+    field.fill("0")
+    assert not p.locator("#trial-error").inner_text()
+    assert control(p, "decrease").is_disabled()
+    assert p.locator(".trial-scoreline span").all_text_contents() == ["0 Under", "1 tied", "9 Over"]
+    field.fill("999999.999")
+    assert control(p, "increase").is_disabled()
+    layout(p, "experiment")
+    field.fill(".5")
+    field.press("Enter")
+    tap(p, "decrease")
+    assert field.input_value() == "0.0"
+    field.press("Escape")
+    assert control(p, "continue").inner_text().strip() == "Done"
+    assert destination(p) == expected
+    tap(p, "experiment")
+    assert not field.input_value() and not p.locator("#trial-source").inner_text()
+    p.locator("#actions [data-do=back]").tap()
+    tap(p, "continue")
+    assert destination(p, "#enter") == expected
+    assert not p.evaluate("localStorage.length + sessionStorage.length")
