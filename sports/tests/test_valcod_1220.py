@@ -319,6 +319,9 @@ def test_board_cache_follows_the_default_root(tmp_path, monkeypatch):
     monkeypatch.setattr(member, '_default_root', lambda: tmp_path)
     assert vr.fingerprint(None, 'valorant', {}) == ()
     (tmp_path / vr.FOLDER).mkdir()
+    # clock 1 s on: Windows time.time() ticks every 15.6 ms, so a file stat'd in the tick it was written can read ~0.2 us
+    # in the future and _fresh (0 <= age) rejects it (~10% of local runs); this test is about the root, not freshness
+    monkeypatch.setattr(vr, '_wall', lambda: time.time() + 1)
     (tmp_path / vr.FOLDER / 'valorant.prizepicks.standard.kills.maps1_2.json').write_text('{}')
     vr._PRINTS.clear()
     assert vr.fingerprint(None, 'valorant', {})[0][0] == 'valorant.prizepicks.standard.kills.maps1_2.json'
