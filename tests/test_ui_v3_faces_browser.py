@@ -101,6 +101,7 @@ def shot(p, name):
 
 
 def same_origin_only(p):
+    assert not p.external_portraits, p.external_portraits
     srcs = p.evaluate("[...document.querySelectorAll('.v3f img, .v3f-team')].map(i => i.getAttribute('src'))")
     assert srcs and all(s.startswith("/img/") for s in srcs), srcs
     assert p.evaluate("![...document.querySelectorAll('.v3f img')].some(i => /espncdn|bo3\\.gg|prizepicks/.test(i.src))")
@@ -116,16 +117,22 @@ def no_cs2_pictures(p, scope):
 
 def track_img(p):
     p.img_requests = []
+    # Check attempted image requests too. A blocked hotlink might be gone by the first settled render.
+    p.external_portraits = []
+    p.on("request", lambda r: p.external_portraits.append(r.url) if r.resource_type == "image" and
+         re.match(r"^https?://(?:[^/]+\.)?(?:espncdn\.com|bo3\.gg|prizepicks\.com|hltv\.org)/", r.url) else None)
     p.on("request", lambda r: p.img_requests.append(r.url) if "/img/" in r.url else None)
 
 
-def board(browser, env, size, theme, sport):
+def board(browser, env, size, theme, sport, *, delay_nba=None):
     c = context(browser, env, size)
     c.add_init_script(f"try{{localStorage.setItem('scout-theme','{theme}')}}catch(e){{}}")
     p = c.new_page()
     p.errors = []
     p.on("pageerror", lambda e: p.errors.append(str(e)))
     track_img(p)
+    if delay_nba:
+        p.route(env.url + "/img/p/nba/**", delay_nba)
     p.goto(env.url + "/#all-sports")
     p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)
     p.wait_for_function("document.querySelector('#hub-sports').textContent.includes('NFL')")
@@ -154,7 +161,8 @@ def test_v3_board_rows_cs2_monogram_nba_exact_picture(browser, env, monkeypatch,
         p.wait_for_function("[...document.querySelectorAll('#hub-rows tr[data-record]')].every(r => r.dataset.record.startsWith('nba|'))")
         p.wait_for_selector("#hub-rows .u-face .v3f-img.is-in", state="attached", timeout=15000)
         p.wait_for_selector("#hub-rows .u-face .v3f-badge.is-in", state="attached", timeout=15000)
-        assert p.evaluate("!document.querySelector('#hub-rows img[src*=\"espncdn\"]')")    # the hotlinks were swapped
+        assert not p.external_portraits, p.external_portraits
+        assert p.evaluate("!document.querySelector('#hub-rows img[src*=\"espncdn\"]')")
         rows = p.evaluate("""[...document.querySelectorAll('#hub-rows .u-face[data-v3f-pid]')].map(f => [f.getAttribute('data-v3f-pid'),
             f.querySelector('.v3f-img') && f.querySelector('.v3f-img').getAttribute('src')])""")
         assert rows
@@ -305,6 +313,35 @@ def test_v3_soccer_and_tennis_pictures(browser, env, monkeypatch, tmp_path, size
         c.close()
 
 
+def test_v3_mobile_initials_until_first_party_photo_arrives(browser, env, monkeypatch, tmp_path):
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
+    seed_pictures(monkeypatch, tmp_path)
+    waiting = []
+    hold = True
+
+    def delay(route):
+        if hold:
+            waiting.append(route)
+        else:
+            route.continue_()
+
+    c, p = board(browser, env, PHONE, "dark", "nba", delay_nba=delay)
+    try:
+        face = '#hub-rows .u-face[data-v3f-pid^="nba:player:espn:"]'
+        p.wait_for_selector(face + " > .v3f-img", state="attached", timeout=15000)
+        mono = p.locator(face + " > i").first
+        assert waiting and mono.is_visible() and mono.text_content().strip()
+        assert not p.locator(face + " > .v3f-img.is-in").count()
+        hold = False
+        for route in waiting:
+            route.continue_()
+        p.wait_for_selector(face + " > .v3f-img.is-in", state="visible", timeout=15000)
+        same_origin_only(p)
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
 def test_v3_a_picture_that_fails_is_removed(browser, env, monkeypatch, tmp_path):
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     seed_pictures(monkeypatch, tmp_path)
@@ -319,6 +356,9 @@ def test_v3_a_picture_that_fails_is_removed(browser, env, monkeypatch, tmp_path)
         got = p.evaluate(f"""[...document.querySelectorAll('#hub-rows td.h-c-player')].filter(td => td.querySelector('.u-face[data-v3f-pid="{pid}"]'))
             .map(td => [!!td.querySelector('.v3f-img'), !!td.querySelector('.h-player')])""")
         assert got and all(g == [False, True] for g in got), got        # the failed picture is gone; the row is whole
+        mono = p.locator(f'#hub-rows .u-face[data-v3f-pid="{pid}"] > i').first
+        assert mono.is_visible() and mono.text_content().strip()
+        assert not p.external_portraits, p.external_portraits
         assert not p.errors, p.errors
     finally:
         c.close()

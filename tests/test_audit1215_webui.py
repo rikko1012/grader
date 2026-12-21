@@ -303,14 +303,16 @@ console.log(JSON.stringify(out));
 # ---------------------------------------------------------------------------------------------------- #40 My picks older pages
 def test_40_my_picks_reads_older_pages_and_keeps_them_while_the_picks_do_not_move():
     up = _src("upgrade.js")
-    fns = _slice(up, "  async function loadMine() {", "\n  /* audit 2026-11-05 S5/A9")
+    fns = _slice(up, "  let mineRead =", "\n  /* audit 2026-11-05 S5/A9")
     js = r"""
+const R = {me: {member: 'member-a'}};
 const T = {mineState: 'idle', mine: null}; const said = []; const say = m => said.push(m); const paintTray = () => {};
 const rcp = (id, slip, sport) => ({id, slip_id: slip, sport, status: 'hit'});
 const PAGES = {
   '': {rev: 7, receipts: [rcp('r1', 's1', 'nba'), rcp('r2', 's1', 'nba')], slips: [{slip_id: 's1'}], next_before: 't2'},
   't2': {rev: 7, receipts: [rcp('r3', 's2', 'cs2')], slips: [{slip_id: 's2'}], next_before: 't3'},
   't3': {rev: 7, receipts: [rcp('r4', 's3', 'lol')], slips: [{slip_id: 's3'}], next_before: null}};
+for (const page of Object.values(PAGES)) page.member = 'member-a';
 let fail = false, asked = [];
 const api = async path => { asked.push(path); if (fail) throw new Error('x'); const b = path.startsWith('mine?before=') ? decodeURIComponent(path.slice(12)) : '';
   return JSON.parse(JSON.stringify(PAGES[b])); };
@@ -328,6 +330,15 @@ const api = async path => { asked.push(path); if (fail) throw new Error('x'); co
   PAGES[''].rev = 8; await loadMine();                     // the picks moved: back to the newest page
   out.moved = T.mine.receipts.map(r => r.id); out.movedNext = T.mine.next_before;
   fail = true; await loadOlderMine(); out.said = said; out.afterFail = T.mine.receipts.length;
+  // A valid cursor and matching revision still cannot attach somebody else's page.
+  fail = false; PAGES.t2.rev = 8; PAGES.t2.member = 'member-b';
+  await loadOlderMine(); out.mismatched = [T.mine, T.mineState, T.olderBusy];
+  PAGES.t2.member = 'member-a';
+  await loadMine();
+  const prior = T.mine, reading = loadOlderMine();
+  R.me.member = 'member-b';
+  await reading;
+  out.changed = [mineDoc(), prior.receipts.map(r => r.id), T.olderBusy];
   console.log(JSON.stringify(out));
 })();
 """
@@ -338,29 +349,36 @@ const api = async path => { asked.push(path); if (fail) throw new Error('x'); co
     assert got["third"] == ["r1", "r2", "r3", "r4"] and got["end"] is None and got["noMore"]
     assert got["moved"] == ["r1", "r2"] and got["movedNext"] == "t2"
     assert got["said"] == ["Older picks did not load. Press again in a moment."] and got["afterFail"] == 2
+    assert got["mismatched"] == [None, "unavailable", False]
+    assert got["changed"] == [None, ["r1", "r2"], False]
 
 
 def test_40_hub_my_picks_offers_older_picks_while_the_server_has_more():
     hub = _src("upgrade-hub.js")
-    fn = _slice(hub, "  function paintPicks() {", "  /* Slips page: three tabs.")
+    fn = _slice(hub, "  function paintTickets()", "  function refreshSlip()")
+    fn += _slice(hub, "  function currentMine() {", "  /* Slips page: three tabs.")
     js = r"""
+const window = {}, R = {me: {member: 'member-a'}};
 const box = {innerHTML: ''}, filters = {hidden: false};
 const $ = id => id === 'hub-picks-body' ? box : {querySelector: () => filters};
 const esc = s => String(s), when = s => String(s);
 const H = {section: 'picks', pickSport: 'all', pickStatus: 'all'};
 const C = {picksTab: () => '', PLATFORMS: {}, receiptHtml: r => '<i>' + r.id + '</i>'};
-const T = {mine: {receipts: [{id: 'r1', slip_id: 's1', sport: 'nba', status: 'hit'}], slips: [{slip_id: 's1', platform: 'prizepicks'}], next_before: 't2'}};
+const T = {mine: {member: 'member-a', receipts: [{id: 'r1', slip_id: 's1', sport: 'nba', status: 'hit'}], slips: [{slip_id: 's1', platform: 'prizepicks'}], next_before: 't2'}};
 """ + fn + r"""
 const out = [];
 paintPicks(); out.push(box.innerHTML);
 H.pickSport = 'cs2'; paintPicks(); out.push(box.innerHTML);              // a sport only on older pages: the empty view offers them
 H.pickSport = 'all'; T.mine.next_before = null; paintPicks(); out.push(box.innerHTML);
+T.mine.next_before = 't2'; R.me.member = 'member-b'; paintPicks();
+out.push([box.innerHTML, filters.hidden, box.__v3Mine()]);
 console.log(JSON.stringify(out));
 """
-    more, empty, done = _node(js)
+    more, empty, done, switched = _node(js)
     assert 'data-hub="pick-older"' in more and "Older picks" in more and "Public Record" in more
     assert 'data-hub="pick-older"' in empty and "No picks in this view" in empty
     assert "pick-older" not in done
+    assert switched == ["", True, None]
     assert "'pick-older'(){C.loadOlderMine?.().then(paintPicks);}" in hub
 
 

@@ -530,8 +530,12 @@ def _build_both():
     rows, held = _hold_cold(rows, feeds, {**histories, **ud_hist})
     _history_points(pp_rows, feeds, histories)
     _history_points(ud_rows, feeds, ud_hist)
-    _recent_trends(pp_rows, histories)
-    _recent_trends(ud_rows, ud_hist)
+    # Keep the Dota display rollback byte-identical, including its history.
+    # The optional board summaries belong to the enabled presentation only.
+    import dota_estimates
+    if dota_estimates.show_enabled():
+        _recent_trends(pp_rows, histories)
+        _recent_trends(ud_rows, ud_hist)
     body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,'platforms':PLATFORMS}).encode()
     snap = {'at':now,'body':body,'index':{(r['offer']['platform'],r['offer']['offer_id']):r for r in rows},'feeds':feeds,
             'ud_ids':ud_ids if ud_rows else {},

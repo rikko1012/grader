@@ -45,8 +45,13 @@
   const initialsOf = (n) => String(n || "").split(/\s+/).filter(Boolean).map((x) => x[0]).slice(0, 2).join("").toUpperCase();
   function faceHtml(sport, o) {
     if (!FACE_LG[sport]) return "";
-    const size = o.size || 32, shot = headshotUrl(sport, o.id, o.key), logo = logoUrl(sport, o.team), team = String(o.team || "").toUpperCase();
-    return `<span class="u-face${o.cls ? " " + o.cls : ""}" style="--face:${size}px"><i aria-hidden="true">${esc(initialsOf(o.name))}</i>`
+    // V3 resolves the exact id through its first-party image index. A src added even briefly
+    // can start a third-party request before the board's MutationObserver can replace it.
+    const local = document.documentElement.dataset.uiV3 === "1";
+    const id = local && espnIdOf(sport, o.id, o.key);
+    const pid = id ? ` data-v3f-pid="${sport}:player:espn:${id}"` : "";
+    const size = o.size || 32, shot = !local && headshotUrl(sport, o.id, o.key), logo = !local && logoUrl(sport, o.team), team = String(o.team || "").toUpperCase();
+    return `<span class="u-face${o.cls ? " " + o.cls : ""}"${pid} style="--face:${size}px"><i aria-hidden="true">${esc(initialsOf(o.name))}</i>`
       + (shot ? `<img class="u-face-shot" src="${esc(shot)}" alt="${esc(o.name)} headshot" width="${size}" height="${size}" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-face>` : "")
       + (logo ? `<img class="u-face-logo" src="${esc(logo)}" alt="${esc(team)} logo" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-face>` : "") + "</span>";
   }

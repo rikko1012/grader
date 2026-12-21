@@ -49,14 +49,21 @@ def _hits(base):
     return json.loads(get(base, "/api/upgrade/hits", "good-u1")[1])["rows"]
 
 
-def test_cs2_flag_off_keeps_me_and_hits_as_before(env, monkeypatch):
+@pytest.mark.parametrize("research", ["0", "1"])
+def test_cs2_flag_off_keeps_me_and_hits_as_before(env, monkeypatch, research):
+    monkeypatch.setenv("SCOUT_RESEARCH_1220", research)
     monkeypatch.delenv("SCOUT_BOARD_H2H", raising=False)
     monkeypatch.setattr(hltv, "recent_series", lambda *a, **k: series([24] * 20))
     assert "board_h2h" not in _me(env.url)["features"]
     rows = _hits(env.url)
     # since e0270658 (Nov 22 sweep) each row also carries the HLTV L10 count so the v3 CS2 row matches the card;
     # flag off must still add no H2H / Season columns
-    assert rows and all(set(r) == {"line", "l5", "l10", "l20"} for r in rows.values())
+    # Research uses the same HLTV series, independent of the H2H/season switch.
+    keys = {"line", "l5", "l10", "l20"}
+    if research == "1":
+        keys.add("trend")
+        assert all(len(r["trend"]) == 5 and r["trend"][3] == 15 for r in rows.values())
+    assert rows and all(set(r) == keys for r in rows.values())
     assert not any({"h2h", "season"} & set(r) for r in rows.values())
 
 

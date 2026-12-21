@@ -108,7 +108,7 @@ def test_consensus_filters_and_locked_prices(browser, env, monkeypatch, width, t
         ctx.close()
 
 
-def _paired_board(route, sample=None):
+def _paired_board(route, *, sample=None):
     """A single prop with different standard quotes on two eligible apps."""
     import copy
     response = route.fetch()
@@ -155,7 +155,7 @@ def test_every_platform_and_current_price_sheet(browser, env, monkeypatch, width
         monkeypatch.setenv(flag, '1')
     c = context(browser, env, dict(width=width, height=844))
     c.add_init_script(f"localStorage.setItem('scout-theme','{theme}')")
-    c.route("**/api/upgrade/board?sport=nba*", _paired_board)
+    c.route("**/api/upgrade/board?sport=nba*", lambda route: _paired_board(route))
     c.route("**/api/record?sport=nba*", lambda r: r.fulfill(json=dict(status={}, bands=[
         dict(name="50-55%", wins=5, losses=4), dict(name="60-65%", wins=2, losses=2)])))
     p = c.new_page()
@@ -253,7 +253,7 @@ def test_discovery_rank_never_recovers_small_or_moved_groups(browser, env, monke
     c = context(browser, env, dict(width=size, height=854))
     c.add_init_script(f"localStorage.setItem('scout-theme','{theme}')")
     sample = {}
-    c.route('**/api/upgrade/board?sport=nba*', lambda route: _paired_board(route, sample))
+    c.route('**/api/upgrade/board?sport=nba*', lambda route: _paired_board(route, sample=sample))
 
     def aggregate(route):
         rows = [['nba','prizepicks','test-row-'+str(i),16.5 if i==4 else 15.5,

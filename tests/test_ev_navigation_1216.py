@@ -21,8 +21,10 @@ def test_only_shared_gets_have_a_longer_budget_and_aborted_json_is_not_a_success
         got = p.evaluate("""async () => {
           const SESSION = {}, TOKEN = null, API = '', noteServerTime = () => {}, timers = [], cleared = [];
           const setTimeout = (_,ms) => timers.push(ms), clearTimeout = id => cleared.push(id);
+          const R = {me:{member:'fixture-member'}}, guarded=[];
           let abort = false;
-          const fetch = async () => ({ok:true, json:async () => {
+          const fetch = async (path, options) => ({ok:true, json:async () => {
+            if(options.headers['X-Upgrade-Member']) guarded.push([path,options.headers['X-Upgrade-Member'],options.redirect]);
             if (abort) throw new DOMException('body timed out','AbortError');
             return {};
           }});
@@ -31,8 +33,9 @@ def test_only_shared_gets_have_a_longer_budget_and_aborted_json_is_not_a_success
           for (const path of ['market-tools','auto-slips','generate']) await apiOnce(path,{});
           abort = true;
           const error = await apiOnce('market-tools').then(()=>'unexpected success', e=>e.name);
-          return {timers,cleared,error};
+          return {timers,cleared,error,guarded};
         }""")
+        assert got["guarded"] == [["mine", "fixture-member", "error"]]
         assert got["timers"] == [30000, 30000, 15000, 7000, 15000, 15000, 15000, 15000, 30000]
         assert got["error"] == "AbortError" and got["cleared"] == list(range(1, 10))
     finally:

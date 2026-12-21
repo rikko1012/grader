@@ -90,8 +90,27 @@ def open_first(p, sport):
     ready3(p)
 
 
-@pytest.mark.parametrize("size", SIZES, ids=IDS)
-def test_tennis_and_soccer_card_quick_wins(browser, env, expansion, monkeypatch, size):  # noqa: F811
+def research_handler(route):
+    """The new optional history request must describe the same old three results.
+
+    The default tennis fixture answers yesterday's results. Overriding /line
+    alone would correctly replace the old chart with the newer results.
+    """
+    response = route.fetch()
+    data = response.json()
+    if (data.get('identity') or {}).get('sport') == 'tennis':
+        assert data.get("series")
+        old = {"history": {"series": data["series"]}}
+        _old(old, 100)
+        data["series"] = old["history"]["series"]
+    headers = {k: v for k, v in response.headers.items()
+               if k.lower() not in ("etag", "content-length", "content-encoding")}
+    route.fulfill(status=response.status, headers=headers, json=data)
+
+
+@pytest.mark.parametrize("size,newer", [(PHONE, False), (DESK, False), (PHONE, True)],
+                         ids=IDS + ["390-newer-research"])
+def test_tennis_and_soccer_card_quick_wins(browser, env, expansion, monkeypatch, size, newer):  # noqa: F811
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     c = context(browser, env, size)
     c.add_init_script(INIT % "dark")
@@ -99,6 +118,8 @@ def test_tennis_and_soccer_card_quick_wins(browser, env, expansion, monkeypatch,
     p.errors = []
     p.on("pageerror", lambda e: p.errors.append(str(e)))
     p.route("**/api/upgrade/line?*", handler)
+    if not newer:
+        p.route("**/api/upgrade/player-research?*", research_handler)
     for sp in ("soccer", "tennis"):
         p.route(f"**/api/upgrade/board?sport={sp}*", board_handler)
     try:
@@ -135,8 +156,14 @@ def test_tennis_and_soccer_card_quick_wins(browser, env, expansion, monkeypatch,
         g = text(p, "#hub-detail > .v3p-game3")
         assert "Player context" in g and "Surface and format" not in g, g   # main 7f14314a names the panel for what it holds
         assert g.index("Aces") < g.index("Bp Chances"), g
-        thru = text(p, "#hub-detail [data-v3p-thru]")
-        assert "History through " in thru, thru
+        if newer:
+            # A current matching research feed replaces the old chart only.
+            p.locator('#hub-detail .v3p-c2__bars[data-n="10"]').first.wait_for(timeout=10000)
+            assert "Last 10 of 20" in text(p, "#hub-detail .v3p-c2")
+            assert not p.locator("#hub-detail [data-v3p-thru]").count()
+        else:
+            thru = text(p, "#hub-detail [data-v3p-thru]")
+            assert "History through " in thru, thru
         assert "through" in text(p, "#hub-detail .v3p-ev3")      # the evidence sample says how far back it reaches
         no_h_scroll(p)
         if os.environ.get("V3_SHOTS"):

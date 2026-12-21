@@ -5,21 +5,28 @@ from urllib.parse import urlsplit
 
 import pytest
 
+import whop_auth
 from tests.test_upgrade_browser import browser, context, env, no_h_scroll, open_page  # noqa: F401
 
 
 STORE = """()=>Object.keys(localStorage).filter(k=>k.startsWith('scout-visit-v1:'))
     .map(k=>JSON.parse(localStorage.getItem(k)))"""
 PREFIX = ".ru-stream"
+USER_A = "synthetic-account-A"
+
+
+def switch_member(ctx, env, user):
+    # Use the same fixture session for /me and the guarded /state and /mine reads.
+    ctx.add_cookies([{"name": whop_auth.COOKIE, "value": "good-" + user, "url": env.url}])
 
 
 def configure(browser, env, monkeypatch, width):
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     monkeypatch.setenv("SCOUT_RESEARCH_1220", "1")
-    c = context(browser, env, {"width": width, "height": 844})
+    c = context(browser, env, {"width": width, "height": 844}, user=USER_A)
     c.route("https://**/*", lambda route: route.abort())
     c.add_init_script("localStorage.setItem('scout-theme','" + ("dark" if width < 600 else "light") + "')")
-    state = {"grade": "B", "member": "synthetic-account-A", "scratch": False}
+    state = {"grade": "B", "scratch": False}
 
     def answers(route):
         path = urlsplit(route.request.url).path
@@ -28,7 +35,9 @@ def configure(browser, env, monkeypatch, width):
         response = route.fetch()
         body = response.json()
         if path == "/api/upgrade/me":
-            body.update(member=state["member"], scratch=state["scratch"])
+            state["member"] = body["member"]
+            if state["scratch"]:
+                body["scratch"] = True
         elif any(r.get("sport") == "cs2" for r in body.get("records") or []):
             selected = None
             for row in body.get("records") or []:
@@ -68,7 +77,7 @@ def test_visit_reload_open_correct_current_prop_then_clean_next_visit(browser, e
         assert not page.locator(PREFIX).count() and not page.errors
         initial = page.evaluate(STORE)
         assert "player" in state, state
-        assert len(initial) == 1 and all(k not in str(initial) for k in (state["member"], state["player"], state["book"]))
+        assert len(initial) == 1 and all(k not in str(initial) for k in (USER_A, state["member"], state["player"], state["book"]))
         page.close()
         state["grade"] = "A-"
         page = visit(ctx, env)
@@ -109,16 +118,21 @@ def test_member_change_scratch_and_disabled_storage_never_show_previous_book(bro
         page = visit(ctx, env)
         page.wait_for_function("()=>(" + STORE + ")().some(d=>d.cuts.cs2?.rows?.length)")
         page.close()
-        state.update(grade="A-", member="synthetic-account-B")
+        member_a = state["member"]
+        state["grade"] = "A-"
+        switch_member(ctx, env, "synthetic-account-B")
         page = visit(ctx, env)
         page.wait_for_function("()=>Object.keys(sessionStorage).some(k=>k.startsWith('scout-visit-v1:'))")
+        assert state["member"] != member_a
         assert not page.locator(PREFIX).count()
         observed = page.evaluate(STORE)
         assert len(observed) == 2
         page.close()
-        state.update(scratch=True, member="synthetic-account-A")
+        state["scratch"] = True
+        switch_member(ctx, env, USER_A)
         page = visit(ctx, env)
         page.wait_for_timeout(450)
+        assert state["member"] == member_a
         assert not page.locator(PREFIX).count()
         assert observed == page.evaluate(STORE)
         page.close()
