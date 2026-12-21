@@ -192,6 +192,42 @@ def test_served_route_follows_the_sports_switches(monkeypatch):
     assert job.http_served(None)[1]["sports"] == {}
 
 
+def test_expansion_loader_round_trip_through_the_real_store_and_hook(monkeypatch, tmp_path):
+    from sports import expansion_forecasts as ef
+    from offer_contracts import expansion_cal_tier as hook, expansion_reliability as reliability
+    monkeypatch.setenv("SCOUT_EXPANSION_DATA_DIR", str(tmp_path / "exp"))
+    c = ef.connect("soccer")                                               # the store's own DDL
+
+    def put(fid, pid, made, po, outcome, actual):
+        f = {"id": fid, "sport": "soccer", "stat": "shots", "scope": "full_game", "platform": "prizepicks", "line": 1.5,
+             "identity": {"event_id": "e1", "player_id": pid, "competition": "epl"}, "made_at": made,
+             "p_over": po, "p_under": round(0.95 - po, 4), "p_push": 0.05, "side": "over" if po >= 0.475 else "under",
+             "p_side": max(po, 0.95 - po), "projection": 2.0, "model_version": "test-model", "grade": "B"}
+        c.execute("INSERT INTO forecasts VALUES (?,?,?,?,?,?)", (fid, fid, "epl", "e1", made, ef.encode(f)))
+        c.execute("INSERT INTO reviews VALUES (?,?,?,?)", ("r" + fid, fid, made, ef.encode({"outcome": outcome, "actual": actual})))
+        return f
+    t = (NOW - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    t2 = (NOW - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    put("a1", "p1", t, 0.70, "over", 3.0)                                  # shown, then a later revision is held
+    put("a2", "p1", t2, 0.71, "over", 3.0)
+    put("b1", "p2", t, 0.30, "under", 0.0)                                 # shown Under
+    put("c1", "p3", t, 0.66, "push", 1.5)                                  # push: never a row
+    c.commit()
+    c.close()
+    real = reliability.applies
+    monkeypatch.setattr(reliability, "applies", lambda f: f.get("id") == "a2" or real(f))
+    rows = job.expansion_rows("soccer", NOW)
+    assert [(r["key"], r["side"], r["y"], r["actual"]) for r in rows] == [("shots|full_game", "under", 1, 0.0)]
+    assert rows[0]["p"] == pytest.approx(0.65 / 0.95)                       # the raw (pre-map) chance of the side
+    # the hook reads the fitted side table under the loader's key
+    rs = rows * 400
+    assert at.daily("soccer", [dict(r, t=NOW.isoformat()) for r in rs], d=at.default_dir(), now=NOW)["event"] == "fit"
+    monkeypatch.setenv("AUTO_TUNE", "1")
+    at.reset_cache()
+    tables = at.live("soccer")["tables"]
+    assert "shots|full_game|under" in tables
+
+
 # ------------------------------------------------------------------------------------------------------------ scheduler
 def _intervals(res):
     open_, out = {}, []
@@ -218,7 +254,14 @@ def test_trigger_fires_once_a_day_and_retries_at_most_every_30_min(monkeypatch, 
     assert not job.trigger(now=noon + timedelta(minutes=29)) and job.trigger(now=noon + timedelta(minutes=31))
     job._mark_run(noon + timedelta(minutes=31), "2026-12-21")              # every sport done today
     assert not job.trigger(now=late) and job.trigger(now=late + timedelta(days=1))
-    job._TRIG.update(t=0.0)
+    monkeypatch.setattr(job, "_T0", 0.0)                                   # past the boot quiet: the live path (no now=)
+    job._TRIG.update(t=0.0, v=False)
+    monkeypatch.setattr(job, "datetime", type("D", (datetime,), {"now": classmethod(lambda cls, tz=None: late + timedelta(days=1))}))
+    assert job.trigger() is True
+    job._mark_run(late + timedelta(days=1))                                # the child started: the very next ask is False
+    assert job.trigger() is False and job.trigger() is False                # (True is never memoised; False is, 10 s)
+    monkeypatch.setattr(job, "datetime", datetime)
+    job._TRIG.update(t=0.0, v=False)
     monkeypatch.setattr(job, "_T0", __import__("time").time())
     assert job.trigger() is False                                          # quiet in the scheduler's first 30 min
     job._TRIG.update(t=0.0)

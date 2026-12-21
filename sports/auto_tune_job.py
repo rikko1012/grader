@@ -153,29 +153,39 @@ def expansion_rows(sport, now):
                 if f.get("letter_basis") == "chance_payout_unknown":
                     continue                            # the hook never maps a line whose payout is not published
                 ident = f.get("identity") or {}
-                key = (ident.get("event_id"), ident.get("player_id"), f.get("stat"), f.get("scope"), f.get("platform"),
-                       f.get("line"))
+                key = "\x1f".join(map(str, (ident.get("event_id"), ident.get("player_id"), f.get("stat"), f.get("scope"),
+                                            f.get("platform"), f.get("line"))))   # one flat string: ~3x less memory
                 old = last.get(key)
                 if old is not None and str(old[0]) >= str(f.get("made_at")):
                     continue
                 try:
                     g = expansion_px.correct(f, lambda p: None)
-                    if reliability.protected(g) or reliability.applies(g):
-                        continue                        # the hook never maps a row the reliability hold withholds
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if reliability.protected(g) or reliability.applies(g):
+                    last[key] = (f.get("made_at"), None)    # the hook never maps a row the reliability hold withholds (and
+                    continue                                # the latest revision decides: an older shown one is not used)
+                try:
                     po, pu = float(g["p_over"]), float(g["p_under"])
                 except (KeyError, TypeError, ValueError):
                     continue
-                last[key] = (f.get("made_at"), f.get("stat"), f.get("scope"), po, pu, outcome, g.get("projection"), actual)
+                fv = _favoured(po, pu)
+                if fv is None:
+                    last[key] = (f.get("made_at"), None)
+                    continue
+                last[key] = (f.get("made_at"), (sys.intern(f"{f.get('stat')}|{f.get('scope')}"), fv[0] == "over", fv[1],
+                                                outcome == fv[0], g.get("projection"), actual))
     finally:
         con.close()
     out = []
-    for made, stat, scope, po, pu, outcome, proj, actual in last.values():
-        fv = _favoured(po, pu)
-        if fv is None:
+    while last:                                         # popped as built: the dedupe map and the rows never both peak
+        made, row = last.popitem()[1]
+        if row is None:
             continue
-        side, p = fv
-        out.append({"key": f"{stat}|{scope}", "side": side, "p": p, "y": 1 if outcome == side else 0, "t": made,
+        key, over, p, won, proj, actual = row
+        out.append({"key": key, "side": "over" if over else "under", "p": p, "y": 1 if won else 0, "t": made,
                     "proj": proj, "actual": actual})
+    out.reverse()
     return out
 
 
@@ -287,8 +297,9 @@ def trigger(now=None):
     run marker in auto_tune/state.json is not today's, no attempt in the last RETRY_S, and today's grades-daily finished or
     it is past AUTO_TUNE_AFTER_UTC_H. Two tiny json reads, memoised TRIGGER_MEMO_S. Never raises."""
     t = time.time()
-    if now is None and t - _TRIG["t"] < TRIGGER_MEMO_S:
-        return _TRIG["v"]
+    if now is None and not _TRIG["v"] and t - _TRIG["t"] < TRIGGER_MEMO_S:
+        return False                                    # only "not owed" is memoised: True is re-read every time, so a
+                                                        # child that just wrote its run marker is never started again
     v = False
     if now is None and t - _T0 < BOOT_QUIET_S:
         _TRIG.update(t=t, v=False)

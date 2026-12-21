@@ -23,9 +23,12 @@
   - **Sports service:** scheduler job `auto-tune` (python -m sports.auto_tune_job run), on demand. Its trigger fires once per game-day, after today's grades-daily or 13:00 UTC, never in the scheduler's first 30 min, and retries at most every 30 min while the child finds it not due (grades-daily fitting, scorecard behind).
     - It is heavy, cap 250 MB, and shares the model-daily lock, so it never runs beside grades-daily / settle-post / model-report, and never beside the exclusive model-forward. It yields to settle.
     - Scheduler change (opt-in `trigger_ages`, only this job): an on-demand job ages from the tick its trigger fired. Without it, the job sat queued for the whole replay.
-    - Replay (6 h, Nov 9 and default tables, 2 seeds, owed at +2 h / +4 h, 30 s run): it started 27-90 min after it was owed. Longest gap vs without it: grades-daily +0.0 min, model-forward within +/-2.7 min, settle within +/-0.8 min, settle-post +6.8 min in one case. Owed at boot, it perturbed model-report (+160 min in one case), hence the 30 min boot quiet.
+    - Replay (6 h, Nov 9 and default tables, 2 seeds, owed at +30 min / +1 h / +2 h / +4 h, 30 s run): it started 27-105 min after it was owed. Longest gap vs without it: grades-daily +0.0 min, model-forward within +/-3.8 min, settle -1.8 to +5.5 min, settle-post up to +6.8 min.
+    - model-report's longest gap moved both ways (+100 to -156 min); it is a starved maintenance job in these tables. Owed at boot, it perturbed model-report (+160 min in one case), hence the 30 min boot quiet.
+    - The boot quiet and the ageing restart with every deploy, so a refit needs about 2 h of uninterrupted uptime after it is owed.
+    - With `AUTO_TUNE` off the job is not in the table at all, so every existing replay is unchanged. Those replays never fire it; the evidence is the auto-tune replays (sports/tests/test_auto_tune_job_1221.py).
   - **Web service:** the auto_tune_web thread spawns a nice 15 child once an hour, after 12:00 UTC, gated by membudget, under a file lock.
-  - Measured on synthetic production scale (2 x 84k settled rows in the window): peak +90 MB, 23 s.
+  - Measured on synthetic stores: sm-1 NBA + NFL at 2 x 84k settled rows, peak +90 MB, 23 s; soccer at 300k settled forecasts, peak +141 MB, 11 s (cap 250 MB). The new-sports loader was not measured at scale.
 - **Visible:**
   - /admin/auto_tune (web, owner token): every sport's version, before / after map, Over / Under share and hit, the judge, and the log.
   - /api/sports/admin/auto_tune and admin_learning.json `auto_tune` (sports).
