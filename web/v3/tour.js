@@ -195,10 +195,15 @@
   var STEPS = [
     {id: 'sports', title: 'Pick a sport', has: function () { return !!D.querySelector('#hub-sports'); },
       prep: function () { closeCard(); return ensureBoard(); },
-      target: function () { return first(['#hub-sports']); },
+      target: function () {
+        var tabs = first(['#hub-sports']), menu = first(['.rx-sport-list']);
+        return tabs && menu ? [tabs, menu] : tabs || menu;
+      },
       body: function () {
-        var n = sportNames(me());
-        return '<p>These tabs switch the board between your sports. <b>All</b> shows every sport at once.</p>' + (n.length ? '<p>Your board covers ' + esc(list(n)) + '.</p>' : '');
+        var picker = first(['.rx-sport-list']), all = first(['#hub-sports button[data-hub="sport"][data-id="all"]:not(:disabled)']);
+        var lead = picker ? 'Open the <b>sport count</b> to see the full list of sports and esports.' : 'Choose a tab to see lines for that sport.';
+        return '<p>' + lead + '</p><p>Tabs appear when a sport has open lines.' +
+          (all ? ' Choose <b>All</b> to see them together.' : '') + '</p>';
       }},
     {id: 'row', title: 'Read a board row', has: function () { return !!D.querySelector('#hub-rows>tr[data-record]'); },
       prep: function () { closeCard(); return ensureBoard(); },
@@ -651,9 +656,9 @@
       (has('nba') || has('nfl') ? 'NBA and NFL use A, B and C.' : '');
     var S = [];
     S.push({id: 'sports', h: 'Sports covered', show: names.length > 0,
-      html: '<p>Your board covers ' + esc(list(names)) + '. Each sport has its own tab on the board, and <b>All</b> shows them together.</p>'});
+      html: '<p>Your board covers ' + esc(list(names)) + '. A sport appears on the board when it has open lines for the apps you selected.</p>'});
     S.push({id: 'board', h: 'Board', show: true, html: dl([
-      ['Sport tabs', 'Switch the board between your sports. All shows every sport at once.'],
+      ['Sport tabs', 'Choose a sport or select All to see the active boards together.' + (rx ? ' Open the sport count for the full list of sports and esports.' : '')],
       ['Search', 'Find a player, team or game. The magnifier in the header jumps straight to it.'],
       ['App buttons', 'Show the lines of one app (PP is PrizePicks, UD is Underdog), with how many lines it has on this board.'],
       extras.length ? ['Other apps and books', 'Your board also has ' + list(extras.map(function (b) { return String(b.label); })) + '. Each has its own button with its own lines.' +
@@ -696,6 +701,7 @@
     S.push({id: 'grades', h: 'Grades, chances, units and Lean', show: true, html: dl([
       ['Grader chance', 'The model\u2019s estimate of the chance Grader\u2019s side comes in at this line. It is labelled Model estimate.'],
       ['Grade letter', ('How strong that chance is: the higher the letter, the higher the chance. ' + letters).trim()],
+      ['Model grade', 'A letter marked Model estimate describes the estimated chance at this line. These grades carry 0U and stay out of Auto-build.'],
       ['Stake', 'The units Grader puts on the pick, such as 0.5U or 1U. A graded pick can show Stake 0U when a stake rule holds it at zero; the card says why.'],
       ['Lean Over / Lean Under', 'Grader\u2019s side and chance on a line that does not earn a letter: the chance is below the letter range or does not clear what the entry needs, or that kind of pick has not earned letters on past results. Its stake shows beside it.'],
       ['Held lines', 'When Grader holds a line, a few words in place of the letter say why, and the card gives the full reason. When Grader withholds the chance itself, no number shows. Rows marked Form only or No grade show recent form, not a graded pick.'],
