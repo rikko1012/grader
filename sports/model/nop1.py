@@ -49,6 +49,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import research_recorders
 from . import dists, fwdrec, rush_efficiency, rvs2, trial_queue
 from .fwdrec import _dt, _iso, _ts
 
@@ -99,7 +100,7 @@ def _sha(obj):
 
 def enabled():
     """Private forward capture on Render only. Local tests or replays must opt in."""
-    default = "1" if fwdrec.environment() == "production" else "0"
+    default = research_recorders.default() if fwdrec.environment() == "production" else "0"
     return os.environ.get(ENV, default).strip().lower() in _ON
 
 

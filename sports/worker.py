@@ -1540,6 +1540,23 @@ def _closings_counters(lc):
     return {lg: {k: r.get(k) for k in LC_KEYS if k in r} for lg, r in lc.items() if isinstance(r, dict)}
 
 
+SHADOW_PAYLOAD_S = 40.0                 # storage-diet-1221: slice of each settle-post run (SPORTS_SHADOW_PAYLOAD_S)
+
+
+def _shadow_payload(deadline):
+    """storage-diet-1221: move research texts older than the kept days of model/shadow.db into its compressed table, from this pass's
+    unused budget only and after everything else. Never fails or extends a settle-post run."""
+    try:
+        from .model import shadow_payload
+        most = float(os.environ.get("SPORTS_SHADOW_PAYLOAD_S") or SHADOW_PAYLOAD_S)
+        left = min(most, deadline - time.time() - 5.) if deadline else most
+        if left < 2.:
+            return None
+        return shadow_payload.run(budget_s=left)
+    except Exception as exc:                        # noqa: BLE001 - upkeep is never a settlement dependency
+        return {"state": "error", "type": type(exc).__name__}
+
+
 def _price_evidence(deadline, scored):
     """Low-priority recovery after both scorecards, only from unused time in this pass.
 
@@ -1596,6 +1613,12 @@ def _post_settle(leagues, con, stage_s, t0, stages_name, budget_s=None, ledger=T
         if recovered is not None:
             counters["paired_prices"] = out["paired_prices"] = recovered
             stage_s.append(["paired_prices", round(time.time() - t0, 1)])
+        _write_stages(stages_name, stage_s, finished=False, extra=counters)
+        moved = _shadow_payload(deadline)
+        if moved is not None:
+            counters["shadow_payload"] = out["shadow_payload"] = moved
+            if moved.get("texts"):
+                stage_s.append(["shadow_payload", round(time.time() - t0, 1)])
         _write_stages(stages_name, stage_s, extra=counters)
         return out
     _write_stages(stages_name, stage_s, finished=False, extra=counters)

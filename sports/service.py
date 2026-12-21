@@ -42,7 +42,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import authtoken, flags, service_life, web
+from . import authtoken, flags, research_recorders, service_life, web
 
 VERSION = "svc-1"
 
@@ -1012,7 +1012,7 @@ def _ro1_summary_read(path=None):
     except ValueError:
         budget = None
     out = {"schema": "ro1-summary-1", "recorder_switch_on":
-           os.environ.get("SPORTS_SHADOW_RO1", "1").strip().lower() not in _OFF_WORDS,
+           os.environ.get("SPORTS_SHADOW_RO1", research_recorders.default()).strip().lower() not in _OFF_WORDS,
            "read_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "cache_ttl_s": RO1_SUMMARY_TTL_S,
            "budget_bytes": budget, "leagues": {}}
     files = {}

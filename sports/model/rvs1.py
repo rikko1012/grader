@@ -44,7 +44,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from .. import config
+from .. import config, research_recorders
 from . import dists
 
 VERSION = "rvs-1"
@@ -75,7 +75,7 @@ _STATUS = {"out": "out", "injured reserve": "injured_reserve", "suspension": "su
 
 
 def enabled():
-    return os.environ.get("SPORTS_SHADOW_RVS1", "1").strip().lower() in _ON
+    return os.environ.get("SPORTS_SHADOW_RVS1", research_recorders.default()).strip().lower() in _ON
 
 
 def _sha(obj):

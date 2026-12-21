@@ -18,8 +18,8 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import config
-from . import dists, evaluate, grade_policy, model, study
+from .. import config, research_recorders
+from . import dists, evaluate, grade_policy, model, shadow_payload, study
 
 VERSION = "sn-1"
 SPORT = "nfl"
@@ -39,7 +39,7 @@ def _sha(obj):
 
 
 def enabled():
-    return os.environ.get("SPORTS_SHADOW_SN1", "1").strip().lower() in _ON
+    return os.environ.get("SPORTS_SHADOW_SN1", research_recorders.default()).strip().lower() in _ON
 
 
 # ------------------------------------------------------------------------------------------------------------- fit
@@ -206,7 +206,11 @@ def _rows(hcon, shadow_path=None):
         k = (r[10], r[11], r[0], float(r[1]))
         if k not in last or r[3] > last[k][3]:
             last[k] = r
-    con.close()
+    try:                                          # storage-diet-1221: a PMF may live in shadow_blobs_v1
+        last = {k: (*r[:9], shadow_payload.resolve(con, r[9]), *r[10:13], shadow_payload.resolve(con, r[13]), *r[14:])
+                for k, r in last.items()}
+    finally:
+        con.close()
     final = {g for (g,) in hcon.execute("SELECT game_id FROM games WHERE league = 'nfl' AND status = 'final'")}
     col = {"rec": "rec", "rec_yds": "rec_yds"}
     out = []
