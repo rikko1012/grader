@@ -156,6 +156,8 @@ def test_slip_pool_and_tracked_picks_run_on_the_base_rules(monkeypatch):
 
 def test_containment_verdict_opens_for_letters_owner_switch_kept(monkeypatch):
     monkeypatch.setattr(containment, "pc_held", lambda lg: True)
+    assert bv.contain_reason("wnba", "points") is not None
+    assert bv.contain_reason("wnba", "points", display=True) is None
     assert containment.contained("wnba", "points") is False
     assert _base(containment.contained, "wnba", "points") is True
     monkeypatch.setenv("SPORTS_CONTAIN_NBA", "1")                            # the owner's kill switch always contains

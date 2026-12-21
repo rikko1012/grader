@@ -96,13 +96,21 @@ def research_grade(p_side, league=None, stat=None):
     return "Lean" if g != "Lean" and points_noletter(league, stat) else g
 
 
-def contain_reason(league, stat):
+def contain_reason(league, stat, *, display=False):
     """The contained-league hold text (GATE_TEXT, the existing wording) when this market's letters are contained, else
     None. THE one source: sports/containment.py (env SPORTS_CONTAIN_<LG>=1 > owner release ct-1b (NBA + NFL since
     2026-11-08) > pc-1 held-out failure > daily A9 5 decision > committed seed > the legacy VG_CONTAIN_LEAN +
     failed-gate rule) - REGISTER A9a 4 / A9b."""
     from . import containment
-    if not containment.contained(league, stat):
+    # Saved history, worksheets and pick selection retain the original
+    # decision. Only the live quote comparison requests the display rule.
+    from gradecore import open_grades
+    if display:
+        held = containment.contained(league, stat)
+    else:
+        with open_grades.base():
+            held = containment.contained(league, stat)
+    if not held:
         return None
     return GATE_TEXT.format(LG=(league or "").upper() or "Grader")
 
@@ -1327,7 +1335,7 @@ def _quote_x_gates(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=N
     own_po = P(Over) from its own two prices (own_chance) for cap-3; model_pp = the model's push chance at this line (the
     shown chance's pp: push conditioning + n4s-1, see signal); calfb = the cf-1 reason (cal_unfitted) when the shown
     chance is not a calibrated one. -> (x, sanity code or None; cap-3 is not a sanity code)."""
-    held = contain_reason(league, stat)                # A9a 4: the one containment source, both leagues
+    held = contain_reason(league, stat, display=True)  # A9a 4: the one containment source, both leagues
     if held:
         return {"b": "gate", "t": held, "v": GATE_VERSION}, None
     gate = gate_reason(league, stat)
