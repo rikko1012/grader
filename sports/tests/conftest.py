@@ -1,5 +1,6 @@
 import os
 os.environ.setdefault("SCOUT_UI_V3", "0")   # pin the classic esports pages in tests (live default is v3 ON since Nov 20)
+os.environ.setdefault("FEEDGATE", "0")   # feeds-noblock-1221: the shared feed gate (live default ON) is turned on by its own tests
 import json
 import sys
 import threading

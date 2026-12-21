@@ -313,10 +313,44 @@ def record(con, platform, offers, observed_at, poll_id, raw_id):
     return n
 
 
-def fetch(platform, timeout=30):
+SHARE_S = float(os.environ.get("LOL_MARKETS_SHARE_S", "20"))   # feeds-noblock-1221: an answer this fresh from another
+                                                                # poller of the same endpoint is reused (no request)
+
+
+def _plain_fetch(platform, timeout):
     req = urllib.request.Request(URLS[platform], headers=HEADERS[platform])
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.status, r.read()
+
+
+def fetch(platform, timeout=30):
+    """One read of a platform's LoL board -> (HTTP status, raw body). feeds-noblock-1221: through the web service's
+    shared gate (feedgate: one hold / gap / hourly budget per host for every poller; a "not now" raises feedgate.Held and
+    nothing is sent) and its shared results (the same endpoint read by lol/lines within SHARE_S is reused). FEEDGATE=0:
+    exactly the plain read as before."""
+    from urllib.parse import urlsplit
+    try:
+        import feedgate
+    except ImportError:                                   # pragma: no cover - the package ships with the app
+        return _plain_fetch(platform, timeout)
+    host = urlsplit(URLS[platform]).hostname
+    if not feedgate.gated(host):
+        return _plain_fetch(platform, timeout)
+    g = feedgate.gate("web")
+    got = {}
+
+    def send():
+        g.before(host)
+        try:
+            status, raw = _plain_fetch(platform, timeout)
+        except urllib.error.HTTPError as e:
+            g.after(host, e.code, e.headers.get("Retry-After") if e.headers else None)
+            raise
+        g.after(host, status)
+        got["status"] = status
+        return raw
+    raw, _at, _reused = g.shared(feedgate.key(URLS[platform]), SHARE_S, send)
+    return got.get("status", 200), raw
 
 
 WRITE_TRIES = 3          # a poll's writes wait out a long build transaction on the same file (busy timeout 60 s per try)
@@ -334,6 +368,11 @@ def poll(con, platform, fetcher=None):
     t0 = time.time()
     fetched = _fetch_parse(platform, fetcher)
     ra = _RETRY_AFTER.pop(platform, None)
+    held = _HELD.pop(platform, None)
+    if held is not None:
+        # feeds-noblock-1221: the shared gate sent nothing (a provider hold, the hourly budget or the pace). Not a poll:
+        # no market_polls row, no failure count - the worker looks again when the gate opens
+        return {"ok": False, "held": True, "retry_after": held, "error": fetched[3]}
     for attempt in range(WRITE_TRIES):
         try:
             out = _write(con, platform, t0, *fetched)
@@ -349,6 +388,7 @@ def poll(con, platform, fetcher=None):
 
 
 _RETRY_AFTER = {}         # audit-1215 #66: platform -> the provider's Retry-After (s) from this poll's refused fetch
+_HELD = {}                # feeds-noblock-1221: platform -> seconds until the shared gate lets a read go (nothing was sent)
 
 
 def _retry_after_s(value):
@@ -371,6 +411,7 @@ def _fetch_parse(platform, fetcher):
     at = store.now_iso()
     http, raw, err = None, None, None
     _RETRY_AFTER.pop(platform, None)
+    _HELD.pop(platform, None)
     try:
         http, raw = (fetcher or fetch)(platform)
         body = json.loads(raw)
@@ -389,6 +430,8 @@ def _fetch_parse(platform, fetcher):
         if ra:
             _RETRY_AFTER[platform] = ra
     except Exception as e:
+        if getattr(e, "held", False) and hasattr(e, "until"):
+            _HELD[platform] = max(1.0, float(getattr(e, "wait", 0) or 0))
         err = f"{type(e).__name__}: {str(e)[:200]}"
     return at, http, raw, err, (offers if not err else None)
 

@@ -8,6 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
+os.environ.setdefault("FEEDGATE", "0")   # feeds-noblock-1221: the shared feed gate (live default ON) is turned on by its own tests
 
 
 @pytest.fixture(autouse=True)

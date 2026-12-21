@@ -4,6 +4,7 @@ import os
 # source. The image fixtures call fetch_one with local bytes. Worker tests
 # explicitly enable startup around a controlled target.
 os.environ["SCOUT_IMG_WARM"] = "0"
+os.environ.setdefault("FEEDGATE", "0")   # feeds-noblock-1221: the shared feed gate (live default ON) is turned on by its own tests
 os.environ.setdefault("SCOUT_UI_V3", "0")   # tests pin the classic pages unless a test turns v3 on (live default is ON)
 os.environ.setdefault("SCOUT_DOTA_FORECAST_SHOW", "0")   # tests pin Dota estimates off unless a test turns them on (live default is ON)
 import os

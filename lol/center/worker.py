@@ -338,7 +338,14 @@ def markets_loop():
             ok, ra = False, None
             try:
                 with stage(f"markets:{platform}"):
-                    STATE["markets"][platform] = dict(markets.poll(con, platform), at=store.now_iso())
+                    res = markets.poll(con, platform)
+                if res.get("held"):
+                    # feeds-noblock-1221: the shared gate sent nothing - not a failed poll (no failure count); the
+                    # last poll's state stays shown and this platform waits until the gate opens
+                    b = MKT_BACKOFF.setdefault(platform, {"fails": 0, "next": 0.0})
+                    b["next"] = max(b["next"], time.time() + float(res.get("retry_after") or 0))
+                    continue
+                STATE["markets"][platform] = dict(res, at=store.now_iso())
                 ok = bool(STATE["markets"][platform].get("ok"))
                 ra = STATE["markets"][platform].get("retry_after")
             except Exception as e:                 # a failure of one poll never stops the archive

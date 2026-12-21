@@ -313,8 +313,10 @@ def stamp(t=None):
 def _refresh():
     global _IDS
     import requests
+    import feedgate
     try:
-        r = requests.get(URL, headers=HEADERS, timeout=25)
+        # feeds-noblock-1221: through the web service's shared Underdog gate (FEEDGATE=0 = the plain read as before)
+        r = feedgate.wrap_get(requests.get, "web")(URL, headers=HEADERS, timeout=25)
         r.raise_for_status()
         body = r.json()
         rows = parse(body)
@@ -335,6 +337,11 @@ def _refresh():
             _IDS = ids                                  # one swap: a reader sees the old or the new map, never half
     except Exception as e:                              # keep the last board; the next read waits next_wait()
         with _LOCK:
+            if getattr(e, "held", False) and hasattr(e, "until"):
+                # feeds-noblock-1221: the shared gate sent nothing (hold / budget / pace) - not a failed read
+                _BOARD["tried"] = time.time()
+                _BOARD["retry_after"] = max(0.0, float(e.wait))
+                return
             _BOARD.update(error=f"{type(e).__name__}: {str(e)[:160]}", at=_BOARD["at"] or 0.0)
             _BOARD["tried"] = time.time()
             _BOARD["fails"] = _BOARD.get("fails", 0) + 1

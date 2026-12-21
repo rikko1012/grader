@@ -309,7 +309,10 @@ DIRECT_MAX_PAGES = 5
 
 def _direct():
     import requests
-    return _direct_read(requests.get)
+    import feedgate
+    # feeds-noblock-1221: every send goes through the web service's shared PrizePicks gate (one hold / gap / hourly
+    # budget for CS2, Dota and LoL; FEEDGATE=0 = exactly the plain requests.get as before)
+    return _direct_read(feedgate.wrap_get(requests.get, "web"))
 
 
 def _direct_page(get, page):
@@ -576,6 +579,25 @@ def _provider_delay(exc, now):
     return min(600, max(0, delay))
 
 
+def _held_types():
+    try:
+        import feedgate
+        return (feedgate.Held,)
+    except ImportError:                          # pragma: no cover - the package ships with the app
+        return ()
+
+
+def _gate_blocked():
+    """(until, reason) while the shared PrizePicks gate would refuse a send (hold / spent budget), else None."""
+    try:
+        import feedgate
+        if not feedgate.gated("partner-api.prizepicks.com"):
+            return None
+        return feedgate.gate("web").blocked("partner-api.prizepicks.com")
+    except Exception:                            # noqa: BLE001 - the gate's bookkeeping never stops a read
+        return None
+
+
 def _load():
     now = time.time()
     records = status = None
@@ -585,6 +607,12 @@ def _load():
         body = _direct()
         records = parse_direct(body, datetime.fromtimestamp(now, timezone.utc))
         status = {"ok": True, "lines": len(records), "source": DIRECT_SOURCE, "error": None, "checked_at": now, "last_ok": now}
+    except _held_types() as e:
+        # feeds-noblock-1221: the shared gate sent NOTHING (a provider hold, the hourly budget, or the pace): not a
+        # failure of PrizePicks - no failure count, the next read waits the gate out in full (not capped at 600 s)
+        _S.update(retry_after=max(0.0, float(getattr(e, "wait", 0) or 0)))
+        direct_err = f"not requested ({getattr(e, 'reason', 'held')})"
+        detail["direct"] = str(e)[:300]
     except Exception as e:
         _S.update(fails=min(4, _S.get("fails", 0) + 1), retry_after=_provider_delay(e, now))
         direct_err = _safe_err(e)
@@ -667,6 +695,11 @@ def board(now=None, wait=False):
         start = now - max(_S["at"], _S["tried"]) >= next_wait(now) and not _S["busy"]
         if start:
             _S["busy"] = True
+    if start:
+        stop = _gate_blocked()                         # feeds-noblock-1221: held / budget spent = keep the last board,
+        if stop:                                       # no load, no failure; look again when the gate opens
+            _S.update(busy=False, tried=now, retry_after=max(0.0, stop[0] - now))
+            start = False
     if start:
         if wait and not _S["at"]:
             _load()
