@@ -1042,7 +1042,8 @@ def _model_band(sport, row):
     """Describe the current estimate only. Never write to the receipt, snapshot or decision.
     The member output counts series for esports, while ns-base-3 checks the underlying map sample.
     """
-    from gradecore import new_sports_protocol as protocol, new_sports_policy as nsp, policy
+    from gradecore import new_sports_protocol as protocol
+    from gradecore import new_sports_policy as nsp
     from . import forecast
     try:
         f, o, pol = row["forecast"], row["offer"], row["policy"]
@@ -1068,7 +1069,7 @@ def _model_band(sport, row):
         checked = pol["chances"].get(side)
         if 0.5 < p < 1 and _num(checked) and 0.5 < checked < 1 and abs(p - checked) <= 1e-6:
             # The decision engine conditions on over + under. Match its exact value at band boundaries.
-            return policy.letter_for(checked)
+            return nsp.estimate_band(checked)
     except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
         pass
     return None
