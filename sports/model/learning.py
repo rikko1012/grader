@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import heapq
+import os
 import itertools
 from contextlib import ExitStack, closing
 from operator import itemgetter
@@ -73,6 +74,79 @@ def event_sig(scon, ev):
                                    (kind, ev)).fetchone()
         out.append(f"{n}:{top}:{tot}")
     return "projection-review-1|" + "|".join(out)
+
+
+# No new table or job. Walk the existing sorted index once per event instead of
+# visiting every settlement to discover the few hundred events on both scorecards.
+_SETTLED_EVENTS = """
+WITH RECURSIVE events(id) AS (
+    SELECT MIN(event_id) FROM records INDEXED BY records_event
+    WHERE kind='settlement' AND event_id IS NOT NULL
+  UNION ALL
+    SELECT (SELECT MIN(event_id) FROM records INDEXED BY records_event
+            WHERE kind='settlement' AND event_id > events.id)
+    FROM events WHERE events.id IS NOT NULL
+)
+SELECT id FROM events
+WHERE id IS NOT NULL AND EXISTS (
+    SELECT 1 FROM records INDEXED BY records_event
+    WHERE kind='settlement' AND event_id=events.id AND known_at>=?
+)"""
+
+
+def _read_once():
+    return os.getenv("SPORTS_SETTLE_READ_ONCE_1221", "1").strip().lower() in ("1", "true", "on", "yes")
+
+
+def _settled_events(con, cutoff):
+    if _read_once():
+        try:
+            return {ev for ev, in con.execute(_SETTLED_EVENTS, (cutoff,))}
+        except sqlite3.OperationalError as exc:
+            if "no such index" not in str(exc).lower():
+                raise
+    return {ev for ev, in con.execute(
+        "SELECT DISTINCT event_id FROM records WHERE kind='settlement' AND known_at >= ? "
+        "AND event_id IS NOT NULL", (cutoff,))}
+
+
+class _SharedSignatures:
+    """One on_settled invocation, one canonical connection, no payloads.
+
+    Both scorecards need the same event fingerprint. Reuse the first query only
+    while every record visible to the connection is unchanged. SQLite data_version
+    tracks commits on other connections, total_changes includes this connection's
+    own writes. Never populate from an open transaction (including a savepoint).
+    """
+    LIMIT = 512
+
+    def __init__(self, con):
+        self.con = con
+        self.values = {}
+        self.hits = 0
+        self.enabled = _read_once() and isinstance(con, sqlite3.Connection)
+
+    def _stamp(self):
+        if self.con.in_transaction:
+            return None
+        row = self.con.execute("PRAGMA main.data_version").fetchone()
+        return (row[0], self.con.total_changes) if row else None
+
+    def get(self, con, ev):
+        if not self.enabled or con is not self.con or not isinstance(ev, str) or len(ev) > 256:
+            return event_sig(con, ev)
+        before = self._stamp()
+        if before is None:
+            self.values.clear()
+            return event_sig(con, ev)
+        cached = self.values.get(ev)
+        if cached and before == cached[0]:
+            self.hits += 1
+            return cached[1]
+        result = event_sig(con, ev)
+        if len(self.values) < self.LIMIT and self._stamp() == before:
+            self.values[ev] = (before, result)
+        return result
 
 
 _CHECK_PAGE = 4096
@@ -243,6 +317,7 @@ def on_settled(scon, log=None, now=None, days=30, deadline=None, shadow_share=SH
     "partial", learn_meta empty, the window back to `days`), the next run starts a new sweep. A run with no
     deadline walks every event (not only the sweep's remaining arc) and completes it."""
     lcon = db()
+    signatures = _SharedSignatures(scon)
     icon = forward.inputs_db()
     t_start = time.time()
     main_deadline = None if deadline is None else t_start + max(0.0, deadline - t_start) * (1.0 - shadow_share)
@@ -274,9 +349,7 @@ def on_settled(scon, log=None, now=None, days=30, deadline=None, shadow_share=SH
         if pending is None:
             left = 1                                    # discovery saved its cursor; keep the current sweep
         else:
-            evs = sorted(pending.union(r[0] for r in scon.execute(
-                "SELECT DISTINCT event_id FROM records WHERE kind='settlement' AND known_at >= ? "
-                "AND event_id IS NOT NULL", (cutoff,))))
+            evs = sorted(pending.union(_settled_events(scon, cutoff)))
         k = next((j for j, e in enumerate(evs) if e >= resume), len(evs)) if resume else 0
         order = evs[k:] + evs[:k]
         # settlepost-1120 review: a sweep may span runs. It began at sweep_start; this run walks the events from where
@@ -299,7 +372,7 @@ def on_settled(scon, log=None, now=None, days=30, deadline=None, shadow_share=SH
             # already in the scorecard against its current settlement, so the body below would add nothing. The mark
             # is committed with the event's rows, so a run killed mid-way keeps what it finished (settle 1,500 s
             # timeouts, 2026-11-08: each run re-decoded every forecast of the season before its already-scored check).
-            sig = event_sig(scon, ev)
+            sig = signatures.get(scon, ev)
             if ev not in pending and done.get(ev) == sig:
                 n_skip += 1
                 continue
@@ -393,7 +466,8 @@ def on_settled(scon, log=None, now=None, days=30, deadline=None, shadow_share=SH
     _write_state(bool(left), left, now_utc())
     try:                                                # sm-2 shadow scorecard (REGISTER A5); never blocks sm-1
         from . import shadow
-        out["shadow"] = shadow.settle(scon, deadline=deadline, fired=lambda: fired[0])
+        out["shadow"] = shadow.settle(scon, deadline=deadline, fired=lambda: fired[0], signatures=signatures)
+        out["signature_reuses"] = signatures.hits
     except Exception as e:                              # noqa: BLE001 (an interrupted statement lands here too)
         out["shadow"] = {"error": f"{type(e).__name__}: {str(e)[:120]}"}
     finally:
