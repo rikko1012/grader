@@ -12,6 +12,12 @@ from urllib.parse import quote_plus
 MAX_ITEMS = 8  # sports.picks.MAX_PER_REQUEST
 MAX_QUERY = 6000
 COLLECT_S = 0.010
+BATCH_QUEUE_S = 2.0
+
+
+def total_budget(timeout):
+    """Original collection + slot wait + network budget shared by leader and followers."""
+    return COLLECT_S + 1.0 + timeout
 
 
 class _Group:
@@ -89,7 +95,7 @@ def verify(key, item, slots, send, timeout, enabled):
     if leader:
         try:
             group.full.wait(COLLECT_S)
-            if not slots.acquire(timeout=1.0):
+            if not slots.acquire(timeout=min(BATCH_QUEUE_S, timeout)):
                 return None
             try:
                 _detach(key, group)
@@ -99,6 +105,6 @@ def verify(key, item, slots, send, timeout, enabled):
         finally:
             _detach(key, group)
             group.done.set()
-    elif not group.done.wait(timeout + 1.0 + COLLECT_S + 0.25):
+    elif not group.done.wait(total_budget(timeout) + 0.25):
         return None
     return group.results[index] if index < len(group.results) else None

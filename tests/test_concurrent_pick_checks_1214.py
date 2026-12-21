@@ -120,7 +120,7 @@ def test_slots_unavailable_never_send_and_backlog_drains(monkeypatch, service):
 
     class Held:
         def acquire(self, timeout):
-            assert timeout == 1.0
+            assert timeout == checks.BATCH_QUEUE_S
             return False
 
     with monkeypatch.context() as mp:
@@ -154,3 +154,38 @@ def test_explicit_rollback_keeps_per_leg_check(monkeypatch, service):
     monkeypatch.setenv("SCOUT_SPORTS_CHECK_BATCH", "0")
     assert len(burst(12)) == len(service.calls) == 12
     assert all(len(k) == 1 for k in service.calls)
+
+
+@pytest.mark.parametrize("wait", [1.5, 5.0])
+def test_busy_batch_uses_remaining_network_budget_only(monkeypatch, service, wait):
+    import workspace_pick_checks as checks
+    from types import SimpleNamespace
+
+    now = [10.0]
+    issued = []
+
+    class Busy:
+        def acquire(self, timeout):
+            if timeout < 1.5:
+                return False
+            now[0] += wait
+            return True
+
+        def release(self):
+            issued.append("released")
+
+    def timed_call(*args, timeout):
+        issued.append(timeout)
+        return service(*args, timeout=timeout)
+
+    monkeypatch.setattr(sports, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(sports, "_CHECK", Busy())
+    monkeypatch.setattr(sports, "call", timed_call)
+    answer = sports.live_check(TestServer, "nba", pick(0), "over")
+    if wait == 1.5:
+        assert answer["ok"] and answer["forecast_id"] == "fc-0"
+        assert issued == [pytest.approx(checks.total_budget(sports.CHECK_TIMEOUT) - wait), "released"]
+    else:
+        assert answer == {"state": "retry"}
+        assert issued == ["released"] and not service.calls
+    assert not checks._open

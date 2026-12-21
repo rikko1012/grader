@@ -1854,9 +1854,15 @@ def live_check(srv, lg, x, side):
         item = {"platform": x["p"], "record_id": x["r"], "side": side, "forecast_id": x["fid"], "surface": "board",
                 "shown": {"p_over": x["po"], "p_under": x["pu"], "p_push": x["pp"]} if x["fid"] else None}
 
+        deadline = time.monotonic() + checks.total_budget(CHECK_TIMEOUT)
+
         def send(items):
+            # A busy batch can borrow from the network timeout, never add to it.
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise Down("pick verification deadline")
             doc, _ = call(srv, "/api/sports/picks/check", {"picks": json.dumps(items, separators=(",", ":"))},
-                          timeout=CHECK_TIMEOUT)
+                          timeout=min(CHECK_TIMEOUT, remaining))
             return doc
 
         try:
