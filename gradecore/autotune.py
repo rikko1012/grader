@@ -81,7 +81,7 @@ KEEP = 30
 CHECK_S = 30.0
 REVERT_Z = 2.0                                          # review 2026-12-21: a revert needs the paired loss gap > 2 SE
 REVERT_MIN_CLUSTERS = 5                                 # ... over at least 5 distinct row times (one match / slate = one)
-FUTURE_SLACK_H = 1.0                                    # a row timed past now + this is dropped (never freezes the judge)
+FUTURE_SLACK_H = 0.0                                    # never consume evidence dated after the fit
 SEED_POOLED = "\x00other"                               # the old layer's answer for a market it has no own table for
 KEEP_ABOVE = 0.95                                       # review 3: a chance at or above this (potd / slip_quality DEGENERATE_P,
                                                         # the extreme-chance guards) is never moved - lowering it could take a
@@ -377,7 +377,7 @@ def _day_end(day):
 
 def _known(r):
     """When the row's result became known (settlement / review receipt time); the row's own time when the reader has none."""
-    return _t(r.get("known")) or _t(r.get("t"))
+    return _t(r["known"]) if r.get("known") is not None else _t(r.get("t"))
 
 
 def clean_rows(rows, counts=None):
@@ -407,7 +407,7 @@ def _count(counts, why, n=1):
 
 def window(rows, day, days=WINDOW_DAYS, now=None):
     """Rows whose result became known in the fit window (review 2, E: selected by known-at, so a late arrival or a
-    correction of an old forecast is in); with now, rows known after now + FUTURE_SLACK_H are dropped (a future-dated row
+    correction of an old forecast is in); with now, rows known after now are dropped (a future-dated row
     would set the cursor past every later row and the judge would never see a new row again)."""
     lo = _day_end(day) - timedelta(days=days)
     hi = None if now is None else now + timedelta(hours=FUTURE_SLACK_H)
@@ -603,10 +603,14 @@ def _cursor(doc):
     return _t(doc.get("known_to")) if doc.get("known_to") else _t(doc.get("data_to"))
 
 
-def _rid(r):
-    """A settled row's identity INCLUDING its outcome (a correction is a new row)."""
-    return hashlib.sha256(json.dumps([r.get("key"), r.get("side"), r.get("cls") or STD, str(r.get("ev")), str(r.get("t")),
-                                      round(float(r["p"]), 6), int(r["y"])]).encode()).hexdigest()[:16]
+def _rid(r, *, legacy=False):
+    """A receipt is distinct from a different player's identical prediction on the same event.
+    Keep the event as the judge's cluster, and keep the outcome so a correction is new evidence."""
+    key = [r.get("key"), r.get("side"), r.get("cls") or STD, str(r.get("ev")), str(r.get("t")),
+           round(float(r["p"]), 6), int(r["y"])]
+    if not legacy and r.get("rid") is not None:
+        key.append(str(r["rid"]))
+    return hashlib.sha256(json.dumps(key).encode()).hexdigest()[:16]
 
 
 def _seen_path(d, sport):
@@ -626,6 +630,9 @@ def mark_seen(d, sport, rows, now):
     for r in rows:
         k = _rid(r)
         s = (old or {}).get(k)
+        if s is None and old and r.get("rid") is not None and not doc.get("receipt_ids"):
+            # Upgrade an existing ledger once without rejudging the entire training set.
+            s = old.get(_rid(r, legacy=True))
         if not isinstance(s, str) or _t(s) is None:
             s = at_s if old is not None else _iso(min(_known(r), now))
         led[k] = s
@@ -806,7 +813,7 @@ def daily(sport, rows, d=None, now=None, seed=None, force=False, log=None, dropp
         state[sport] = st
         _atomic(d / "state.json", state)
         try:
-            _atomic(_seen_path(d, sport), {"version": VERSION, "sport": sport, "at": at, "h": seen})
+            _atomic(_seen_path(d, sport), {"version": VERSION, "sport": sport, "at": at, "h": seen, "receipt_ids": True})
         except OSError as e:                            # a lost ledger = the known-at cursor only (never a wrong grade)
             out["seen_error"] = type(e).__name__
         _append(d / "log.jsonl", out)

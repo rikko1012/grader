@@ -278,8 +278,8 @@ def _hot_and_sealed(path, table, cols, where, params, counts):
         try:
             sealed = _segment_rows(con, path, table, cols, where, params)
         except receipt_archive.ArchiveCorrupt:
-            sealed = []
             at._count(counts, "archive_unreadable")
+            raise  # A missing sealed correction can turn a hot loss into a win. Retry this sport only.
         for row in list(live) + list(sealed):
             rid = row[0]
             if rid in out and out[rid] != row:
@@ -298,6 +298,31 @@ def _inst(v):
         return at._t(v) if v else None
     except Exception:                                   # noqa: BLE001
         return None
+
+
+def _receipt_problem(r, made, start, now):
+    """Recheck the same version, evidence clock, identity and probability mass as the member join.
+    Rebuild the recorded offer, never consult today's lines. A valid hash alone cannot bind provider IDs."""
+    from .new_sports import forecast, member, settle
+    q = r.get("quote")
+    if not isinstance(q, dict) or not isinstance(q.get("sides"), dict) or not q.get("offer_id"):
+        return "malformed_quote"
+    captured = _inst(r.get("captured_at"))
+    if captured is None or not made <= captured < start or captured > now:
+        return "not_prospective"
+    offer = dict(q, sport=r["sport"], observed_at=r.get("quote_known_at"))
+    try:
+        quote, digest, _ = forecast.quote_of(offer, made)
+        if not quote["fresh"] or q.get("fresh") is not True or digest != r.get("quote_hash"):
+            return "stale_or_changed_quote"
+        problem = member.join_problem(offer, r, made)
+        if problem:
+            return problem
+        if settle.identity_problem(offer, r["identity"], at=made):
+            return "identity_not_bound"
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        return "malformed_forecast"
+    return None
 
 
 def new_sport_rows(root, sport, now, counts=None):
@@ -328,6 +353,9 @@ def new_sport_rows(root, sport, now, counts=None):
         except ValueError:
             at._count(counts, "malformed_forecast")
             continue
+        if not isinstance(r, dict):
+            at._count(counts, "malformed_forecast")
+            continue
         made, start = _inst(r.get("forecast_at")), _inst(r.get("start_at"))
         ident = r.get("identity") if isinstance(r.get("identity"), dict) else {}
         if r.get("sport") != sport or r.get("status", "ok") != "ok" or made is None or start is None:
@@ -339,7 +367,7 @@ def new_sport_rows(root, sport, now, counts=None):
         quote = r.get("quote") if isinstance(r.get("quote"), dict) else {}
         variant = quote.get("variant") if quote.get("variant") is not None else r.get("variant")
         ident_t = (ident.get("event_id"), ident.get("player_id"), r.get("market"), r.get("period"), r.get("version"),
-                   r.get("artifact_sha256"), at.line_class(variant))
+                   r.get("artifact_sha256"), at.line_class(variant), start, quote.get("event_id"), quote.get("player_id"))
         if None in (r.get("platform"), r.get("line")) or None in ident_t[:5]:
             at._count(counts, "identity_incomplete")
             continue
@@ -347,7 +375,13 @@ def new_sport_rows(root, sport, now, counts=None):
         key = (r.get("platform"), str(r.get("offer_id")), number(r.get("line")))
         old = last.get(key)
         if old is None or made > old[0] or (made == old[0] and str(fid) > str(old[1])):
-            p = r.get("outcome_probs") or {}
+            problem = _receipt_problem(r, made, start, now)
+            if problem:
+                at._count(counts, problem)
+                # Never let an older valid forecast stand in for the last invalid one.
+                last[key] = (made, fid, None, None, None)
+                continue
+            p = r["outcome_probs"]
             last[key] = (made, fid, ident_t, (p.get("over"), p.get("under")), tuple(sorted(quote.get("sides") or ()))
                          if isinstance(quote.get("sides"), dict) else None)
     fz = None
@@ -363,7 +397,9 @@ def new_sport_rows(root, sport, now, counts=None):
     sz = None
     out = []
     for (plat, oid, line), (made, fid, ident_t, probs, sides) in last.items():
-        ev, pid, stat, period, ver, art, cls = ident_t
+        if ident_t is None:
+            continue
+        ev, pid, stat, period, ver, art, cls, start, provider_event, provider_player = ident_t
         fv = _favoured(*probs)
         if fv is None:
             at._count(counts, "no_chance")
@@ -386,6 +422,7 @@ def new_sport_rows(root, sport, now, counts=None):
         if (rec.get("sport") != sport or rec.get("platform") != plat or str(rec.get("offer_id")) != oid
                 or rec.get("side") != side or number(rec.get("line")) != line or rec.get("event_id") != ev
                 or rec.get("player_id") != pid or rec.get("stat") != stat or rec.get("scope") != period
+                or rec.get("provider_event_id") != provider_event or rec.get("provider_player_id") != provider_player
                 or rec.get("offer_key", okey) != okey):
             at._count(counts, "identity_mismatch")
             continue
@@ -401,6 +438,9 @@ def new_sport_rows(root, sport, now, counts=None):
         settled = _inst(rec.get("settled_at"))
         if settled is None or not settled > made:
             at._count(counts, "settled_before_forecast")
+            continue
+        if settled < start or settled > now:
+            at._count(counts, "settlement_out_of_window")
             continue
         # review 3 (C): the market key carries the forecast's model version and artifact (gradecore.autotune.ns_key, the
         # key new_sports_policy.grade looks up), so one version's results never tune another version's chances
@@ -543,6 +583,8 @@ def run(now=None, force=False, log=print):
                 rows, seed = expansion_rows(sport, now, counts=dropped), cal_tier_seed(sport)
             else:
                 rows, seed = new_sport_rows(Path(base) / "new_sports", sport, now, counts=dropped), None
+                if dropped.get("archive_mismatch"):
+                    raise ValueError("inconsistent sealed receipt copy")
         except Exception as e:                          # noqa: BLE001 - one sport's read never stops the others
             out["sports"][sport] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
             continue

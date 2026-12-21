@@ -45,7 +45,7 @@ CASES = [(st, po, pu, pp) for st in ("points", "rebounds") for po, pu, pp in
 
 
 def _all(league="nba", mkc=None):
-    return [json.dumps(board_view.calibrated(league, st, po, pu, pp, "sm-1", mkc), sort_keys=True) for st, po, pu, pp in CASES]
+    return [json.dumps(board_view.calibrated(league, st, po, pu, pp, "sm-1", mkc, cls="standard"), sort_keys=True) for st, po, pu, pp in CASES]
 
 
 def test_board_hook_off_is_byte_identical_and_on_keeps_side_and_push(monkeypatch):
@@ -54,7 +54,7 @@ def test_board_hook_off_is_byte_identical_and_on_keeps_side_and_push(monkeypatch
     assert _all() == base                                                   # AUTO_TUNE unset
     monkeypatch.setenv("AUTO_TUNE", "1")
     at.reset_cache()
-    on = [board_view.calibrated("nba", st, po, pu, pp, "sm-1", None) for st, po, pu, pp in CASES]
+    on = [board_view.calibrated("nba", st, po, pu, pp, "sm-1", None, cls="standard") for st, po, pu, pp in CASES]
     for (st, po, pu, pp), ca, b in zip(CASES, on, base):
         b = json.loads(b)
         if not (ca and ca.get("src") == "auto"):
@@ -67,14 +67,14 @@ def test_board_hook_off_is_byte_identical_and_on_keeps_side_and_push(monkeypatch
         fav = 0 if ref[0] >= ref[1] else 1
         assert (ca["po"], ca["pu"])[fav] / (ca["po"] + ca["pu"]) <= ref[fav] / (ref[0] + ref[1]) + 1e-9
     assert sum(1 for ca in on if ca and ca.get("src") == "auto") >= 6
-    assert board_view.calibrated("nba", "steals", 0.62, 0.33, 0.05, "sm-1", None) == \
+    assert board_view.calibrated("nba", "steals", 0.62, 0.33, 0.05, "sm-1", None, cls="standard") == \
         board_view.calibrated_base("nba", "steals", 0.62, 0.33, 0.05, "sm-1", None)   # no own rows: never moved
     assert _all("nfl") == [json.dumps(board_view.calibrated_base("nfl", st, po, pu, pp, "sm-1", None), sort_keys=True)
                            for st, po, pu, pp in CASES]                     # no NFL version: as before
-    assert board_view.calibrated("nba", "points", 0.6, 0.4, 0, "mi-1", None) is None   # market-only views never change
+    assert board_view.calibrated("nba", "points", 0.6, 0.4, 0, "mi-1", None, cls="standard") is None   # market-only views never change
     from sports.model import cal
     monkeypatch.setattr(cal, "market_on", lambda lg, st, weights=None: st == "points")
-    assert board_view.calibrated("nba", "points", 0.62, 0.33, 0.05, "sm-1", None) == \
+    assert board_view.calibrated("nba", "points", 0.62, 0.33, 0.05, "sm-1", None, cls="standard") == \
         board_view.calibrated_base("nba", "points", 0.62, 0.33, 0.05, "sm-1", None)     # a cal-mi ON market keeps cal-mi
     monkeypatch.setenv("AUTO_TUNE_NBA", "0")
     assert _all() == base
@@ -161,7 +161,7 @@ def test_sm1_loader_keeps_the_window_the_league_and_the_last_forecast(tmp_path):
 
 
 def _ns_store(root, cases, sealed=()):
-    from sports.new_sports import settle
+    from sports.new_sports import forecast, settle
     root.mkdir(parents=True, exist_ok=True)
     f = sqlite3.connect(root / "forecast-receipts.db")
     f.execute("CREATE TABLE forecasts(id TEXT PRIMARY KEY, version TEXT, sport TEXT, platform TEXT, offer_id TEXT, event_id TEXT,"
@@ -173,18 +173,29 @@ def _ns_store(root, cases, sealed=()):
     for c in cases:
         oid, po = c["oid"], c["po"]
         fat, start = c.get("fat", NOW - timedelta(days=2)), NOW - timedelta(days=1)
-        pl = {"sport": "nhl", "status": "ok", "platform": "prizepicks", "offer_id": oid, "line": 2.5, "market": "shots",
-              "period": "full_game", "forecast_at": fat.isoformat(), "start_at": start.isoformat(), "version": "v",
-              "artifact_sha256": "a", "identity": {"event_id": "E1", "player_id": "P1"},
-              "quote": {"sides": c.get("sides", {"over": {}, "under": {}}), "variant": "standard"},
-              "outcome_probs": {"over": po, "under": 1 - po, "push": 0.0}}
+        seen = (fat - timedelta(seconds=5)).isoformat()
+        offer = dict(sport="nhl", platform="prizepicks", offer_id=oid, event_id="nhl:prizepicks:E", player_id="nhl:prizepicks:P",
+                     stat="shots", scope="full_game", line=2.5, start=start.isoformat(), variant="standard", revision="r1",
+                     observed_at=seen, sides=c.get("sides", {"over": {}, "under": {}}))
+        proof = dict(provider_event_id=offer["event_id"], provider_player_id=offer["player_id"],
+                     event_observed_at=seen, player_observed_at=seen)
+        ident = dict(resolved=True, sport="nhl", source="espn", event_id="nhl:espn:E1", player_id="nhl:espn:P1",
+                     checked_at=fat.isoformat(), proof=proof, source_start=offer["start"])
+        quote, digest, _ = forecast.quote_of(offer, fat)
+        pl = dict(version=forecast.VERSION, artifact_sha256=forecast.ARTIFACT_SHA256, availability_mode="observed",
+                  evidence="prospective", sport="nhl", platform="prizepicks", offer_id=oid, event_id=ident["event_id"],
+                  player_id=ident["player_id"], identity=ident, market="shots", period="full_game", line=2.5,
+                  start_at=offer["start"], forecast_at=fat.isoformat(), quote_known_at=seen, quote=quote,
+                  quote_hash=digest, projection=2.7, outcome_probs={"over": po, "under": 1-po, "push": 0.0},
+                  status="ok", shadow={"clock": "wall"}, captured_at=fat.isoformat())
         f.execute("INSERT INTO forecasts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                  (f"f-{oid}", "v", "nhl", "prizepicks", oid, "E1", "P1", "shots", "full_game", 2.5, fat.isoformat(),
-                   start.isoformat(), None, "ok", json.dumps(pl)))
+                  (f"f-{oid}", forecast.VERSION, "nhl", "prizepicks", oid, ident["event_id"], ident["player_id"], "shots",
+                   "full_game", 2.5, fat.isoformat(), start.isoformat(), None, "ok", json.dumps(pl)))
         for seq, (side, status, outcome, sat, extra) in enumerate(c["receipts"], 1):
             key = f"nhl|prizepicks|{oid}|{side}|2.5"
             rec = {"settle_version": settle.VERSION, "sport": "nhl", "platform": "prizepicks", "offer_id": oid, "side": side,
-                   "line": 2.5, "stat": "shots", "scope": "full_game", "event_id": "E1", "player_id": "P1",
+                   "line": 2.5, "stat": "shots", "scope": "full_game", "event_id": ident["event_id"], "player_id": ident["player_id"],
+                   "provider_event_id": offer["event_id"], "provider_player_id": offer["player_id"],
                    "status": status, "outcome": outcome, "settled_at": sat.isoformat(), "offer_key": key, "seq": seq, **extra}
             s.execute("INSERT INTO receipts VALUES (?,?,?,?,?,?,?)",
                       (f"r-{oid}-{side}-{seq}", key, seq, None, sat.isoformat(), status, json.dumps(rec)))
@@ -214,19 +225,21 @@ def test_new_sports_loader_requires_the_full_identity_and_counts_every_drop(monk
     root = tmp_path / "ns"
     _ns_store(root, cases)
     # one sealed (archived) settlement and a sealed copy of a hot receipt with different bytes (archive parity)
-    sealed_rec = {"settle_version": "ns-settle-1", "sport": "nhl", "platform": "prizepicks", "offer_id": "sealed",
-                  "side": "over", "line": 2.5, "stat": "shots", "scope": "full_game", "event_id": "E1", "player_id": "P1",
-                  "status": "win", "outcome": "over", "settled_at": S.isoformat()}
-    f = sqlite3.connect(root / "forecast-receipts.db")
-    pl = json.loads(f.execute("SELECT payload FROM forecasts WHERE id='f-good-over'").fetchone()[0])
+    from sports.new_sports import forecast, settle
+    archive = tmp_path / "sealed"
+    _ns_store(archive, [{"oid": "sealed", "po": 0.7, "receipts": [ok]}])
+    f = sqlite3.connect(archive / forecast.DB_NAME)
+    sealed_f = f.execute("SELECT id,payload FROM forecasts").fetchone()
     f.close()
-    sealed_f = ("f-sealed", json.dumps(dict(pl, offer_id="sealed")))
+    s = sqlite3.connect(archive / settle.DB_NAME)
+    sealed_rec = s.execute("SELECT payload FROM receipts").fetchone()[0]
+    s.close()
     real = job._segment_rows
 
     def seg(con, path, table, cols, where, params):
         if table == "forecasts":
             return [sealed_f]
-        return [("r-sealed", "nhl|prizepicks|sealed|over|2.5", 1, json.dumps(sealed_rec)),
+        return [("r-sealed", "nhl|prizepicks|sealed|over|2.5", 1, sealed_rec),
                 ("r-good-under-under-1", "nhl|prizepicks|good-under|under|2.5", 1, "{}")]   # same id, other bytes
     monkeypatch.setattr(job, "_segment_rows", seg)
     counts = {}
@@ -235,7 +248,8 @@ def test_new_sports_loader_requires_the_full_identity_and_counts_every_drop(monk
     got = {(r["side"], round(r["p"], 2), r["y"]) for r in rows}
     assert sorted(r["rid"] for r in rows) == ["r-corrected-over-2", "r-good-over-over-1", "r-sealed"]
     assert got == {("over", 0.7, 1)}
-    assert all(r["key"] == "shots|full_game" and r["ev"] == "nhl:E1" and r["cls"] == "std" for r in rows)
+    expected = at.ns_key("shots", "full_game", forecast.VERSION, forecast.ARTIFACT_SHA256)
+    assert all(r["key"] == expected and r["ev"] == "nhl:nhl:espn:E1" and r["cls"] == "std" for r in rows)
     corrected = [r for r in rows if r["rid"] == "r-corrected-over-2"][0]
     assert corrected["known"] == (NOW - timedelta(hours=1)).isoformat()            # the correction's own time
     assert counts == {"identity_mismatch": 4, "settled_before_forecast": 1, "withdrawn_rule": 1, "settle_version": 1,
