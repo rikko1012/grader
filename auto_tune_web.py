@@ -137,9 +137,6 @@ def run(now=None, force=False):
         except Exception as e:                          # noqa: BLE001 - one sport's read never stops the other
             out["sports"][sport] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
             continue
-        if not rows:
-            out["sports"][sport] = {"skip": "no settled rows"}
-            continue
         res = at.daily(sport, rows, d=d, now=now, seed=seed_for(sport), force=force)
         out["sports"][sport] = {k: res.get(k) for k in ("event", "live", "prev", "rows", "why", "error", "reverted")
                                 if res.get(k) is not None}

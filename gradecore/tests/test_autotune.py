@@ -164,11 +164,14 @@ def test_corrupt_or_missing_files_never_raise_and_serve_nothing(monkeypatch, tmp
 def test_remote_copy_keeps_the_last_good_one(monkeypatch, tmp_path):
     src = tmp_path / "src"
     r = at.daily("soccer", rows_for(keys=("saves|full_game",)), d=src, now=NOW)
+    assert at.served_blocks(("soccer", "tennis"), d=src) == {}             # AUTO_TUNE off: nothing handed over
+    monkeypatch.setenv("AUTO_TUNE", "1")
     blocks = at.served_blocks(("soccer", "tennis"), d=src)
     assert list(blocks) == ["soccer"] and "diag" not in blocks["soccer"]
-    monkeypatch.setenv("AUTO_TUNE", "1")
     assert at.write_remote(blocks) == ["soccer"]
     assert at.tag(at.live("soccer")).startswith(r["live"])
+    mt = (tmp_path / "remote.json").stat().st_mtime_ns
+    assert at.write_remote(blocks) == ["soccer"] and (tmp_path / "remote.json").stat().st_mtime_ns == mt   # unchanged: no write
     assert at.write_remote(None) is None                                   # a failed read writes nothing
     assert at.live("soccer") is not None
     at.write_remote({"soccer": dict(blocks["soccer"], sha="bad")})          # an invalid answer never serves

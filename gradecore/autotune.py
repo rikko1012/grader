@@ -163,10 +163,10 @@ def _mtime(p):
 def _load(force=False):
     """{sport: live version doc} for this service's dir (local current.json first, then remote.json). Cached; the two small
     files are re-checked at most every CHECK_S seconds, the immutable version files only when current.json changes."""
-    d = default_dir()
     now = time.time()
-    if not force and _cache["dir"] == str(d) and now - _cache["t"] < CHECK_S:
-        return _cache["blocks"]
+    if not force and _cache["dir"] is not None and now - _cache["t"] < CHECK_S:
+        return _cache["blocks"]                         # the hot path: no path, no stat, no env read
+    d = default_dir()
     key = (_mtime(d / "current.json"), _mtime(d / "remote.json"))
     if not force and _cache["dir"] == str(d) and key == _cache["key"]:
         _cache["t"] = now
@@ -528,11 +528,11 @@ def daily(sport, rows, d=None, now=None, seed=None, force=False, log=None):
                 return out
             if j["verdict"] == "no_rows":
                 out.update(event="skip", why="nothing new settled since the live version's data cut")
-                st.update(last_check=at)
+                st.update(last_day=day, last_event="skip")      # one check (and one log line) per game-day
                 return out
         if not rows:
             out.update(event="skip", why="no settled rows in the window")
-            st.update(last_check=at)
+            st.update(last_day=day, last_event="skip")
             return out
         if cur is not None:
             prev_tables, prev_name = cur["tables"], cur_name
@@ -571,10 +571,13 @@ def daily(sport, rows, d=None, now=None, seed=None, force=False, log=None):
 def write_remote(sports_blocks, d=None, now=None):
     """The web service's copy of the sports service's versions (soccer / tennis). Invalid blocks are dropped; an empty
     answer keeps the last good copy (a failed read never changes a grade)."""
-    good = {s: b for s, b in (sports_blocks or {}).items() if valid_block(b) and b.get("sport") == s}
-    if not good and sports_blocks is None:
+    if sports_blocks is None:
         return None
+    good = {s: b for s, b in sports_blocks.items() if valid_block(b) and b.get("sport") == s}
     d = Path(d or default_dir())
+    old = _read_json(d / "remote.json") or {}
+    if isinstance(old, dict) and old.get("sports") == good:
+        return sorted(good)                             # unchanged: no rewrite (the runtime fingerprint stays put)
     _atomic(d / "remote.json", {"version": VERSION, "sports": good,
                                 "fetched_at": (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")})
     reset_cache()
@@ -586,7 +589,7 @@ def served_blocks(sports, d=None):
     d = Path(d or default_dir())
     out = {}
     for s, name in _pointer(d).items():
-        if s in sports and name:
+        if s in sports and name and enabled(s):
             doc = read_version(d, name)
             if doc:
                 out[s] = {k: v for k, v in doc.items() if k != "diag"}

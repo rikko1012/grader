@@ -225,21 +225,31 @@ def mark_live(data_dir, now=None):
     the record maps exactly the forecasts logged under it. Existing entries are never changed."""
     configure(data_dir)
     obj = _obj()
-    if not obj:
-        return None
     p = _live_path()
     try:
         doc = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         doc = {"version": cc.VERSION, "tags": []}
-    tag = _tag(obj)
-    if "_at" in obj:                                     # auto-tune-1221: a new entry whenever the live daily version changes
-        if (doc.get("tags") or [{}])[-1].get("tag") == tag:  # (a revert re-adds the older version with its new start)
+    last = (doc.get("tags") or [{}])[-1]
+    # auto-tune-1221: while the last entry is a daily version, ANY change of the shown layer gets a new entry (another daily
+    # version, a revert to an older one, back to ec-1 / cal-tier, or nothing: kind "none" = the logged chance), so rows
+    # logged after it are never mapped through a version that no longer serves
+    switched = last.get("kind") == "auto" or (obj is not None and "_at" in obj)
+    if not obj:
+        if last.get("kind") != "auto":
+            return None
+        tag = "none"
+    else:
+        tag = _tag(obj)
+    if switched:
+        if last.get("tag") == tag:
             return doc
     elif any(e.get("tag") == tag for e in doc.get("tags") or []):
         return doc
     at_s = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%S+00:00")
-    if "_at" in obj:
+    if not obj:
+        doc.setdefault("tags", []).append({"tag": "none", "from": at_s, "kind": "none"})
+    elif "_at" in obj:
         doc.setdefault("tags", []).append({"tag": tag, "from": at_s, "kind": "auto",
                                            "cs2": {"tables": obj["_at"].get("tables"), "name": obj["_at"].get("name")}})
     elif "_ct" in obj:                                     # cal-tier-1220: the CS2 tables and tested keys that went live
@@ -276,7 +286,7 @@ def live_doc():
 def forward_export(export, doc=None):
     """The stored P1 export with each row LOGGED after the layer went live printed at the calibrated chance that was shown
     (the tables live at its logging time); earlier rows keep their logged chance. p_raw keeps the model's own. A new dict."""
-    doc = doc if doc is not None else (live_doc() if (at.live("cs2") or cc.enabled() or ct.live("cs2")) else None)
+    doc = doc if doc is not None else (live_doc() if (at.enabled("cs2") or cc.enabled() or ct.live("cs2")) else None)
     tags = sorted((doc or {}).get("tags") or [], key=lambda e: e.get("from") or "")
     if not tags or not isinstance(export, dict):
         return export
@@ -290,7 +300,7 @@ def forward_export(export, doc=None):
 
     def one(r):
         e = entry(r.get("logged"))
-        if e is None or r.get("p") is None:
+        if e is None or r.get("p") is None or e.get("kind") == "none":
             return r
         if e.get("kind") == "auto":
             pr = None

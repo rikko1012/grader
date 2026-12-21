@@ -8,18 +8,22 @@
   - **Bounded:** each shown chance moves at most `AUTO_TUNE_MAX_STEP` (0.02, cap 0.05) a day, and the first version steps from today's shown layer. It never prints under 50%, so no side flips, and it never prints over 99%.
   - **Over / Under balance:** Over and Under get separate maps. A side that won less than it stated shrinks toward 50% without forcing an Over.
   - Projection bias (projection - actual) is logged where the rows carry a projection (soccer / tennis).
+- **Record (CS2):** every change of the shown layer adds an entry to the forward record's go-live list: a new daily version, a revert, or back to the older layer (kind `none` = as logged). Rows are never mapped through a version that no longer served.
 - **Automatic revert:** before each refit, the rows settled after the live version's data cut are scored under the live map and under the map it replaced, using mean log loss on the same raw chances.
   - If the live map is worse, the pointer goes back: to the previous version, or to none, which means the layer that served before. The revert is logged, and no new version is written that day.
   - A tie, or no new rows, keeps the version.
 - **Where it applies** (one layer per quote; letters re-read by each sport's own rule, stakes never raised, raw values kept):
   - **NBA / NFL:** sports/board_view.calibrated: auto first, replacing pc-1 / cal-tier / ac-2. A cal-mi ON market keeps cal-mi, because it uses the market price, which the map never saw. Today cal-mi is ON for all 4 NBA markets, so NBA changes only where cal-mi is off.
   - **CS2:** esports_cal (board, card, posts, and the record's forward rows: a new go-live entry per daily version, a revert re-enters the older one).
-  - **LoL:** lol/cal.auto, ahead of lc-1 / ec-1 (applied when a forecast is saved).
-  - **Soccer / tennis:** offer_contracts/expansion_cal_tier, after px-1, standard lines, every reliability-hold guard unchanged. The web service pulls the sports service's versions every 10 min; a failed read keeps the last good copy.
+  - **LoL:** lol/cal.auto, where no lc-1 market is on, ahead of ec-1 (applied when a forecast is saved). An lc-1 ON market keeps lc-1.
+  - **Soccer / tennis:** offer_contracts/expansion_cal_tier, after px-1, standard lines, every reliability-hold guard unchanged. The fit skips rows the reliability hold withholds, as the hook does. The web service pulls the sports service's versions every 10 min; a failed read keeps the last good copy.
   - **NHL / MLB / WNBA / CBB / CFB / Valorant / CoD:** gradecore/new_sports_policy.grade remaps the chances before the unchanged gate.
   - **Dota:** not wired (no settled-row loader on the server yet).
 - **Jobs:**
-  - **Sports service:** scheduler job `auto-tune` (python -m sports.auto_tune_job run). It is heavy, cap 250 MB, and shares the model-daily lock, so it never runs beside grades-daily / settle-post / model-report, and never beside the exclusive model-forward. It runs after today's grades-daily or 13:00 UTC, and never while grades-daily fits or the scorecard is behind.
+  - **Sports service:** scheduler job `auto-tune` (python -m sports.auto_tune_job run), on demand. Its trigger fires once per game-day, after today's grades-daily or 13:00 UTC, never in the scheduler's first 30 min, and retries at most every 30 min while the child finds it not due (grades-daily fitting, scorecard behind).
+    - It is heavy, cap 250 MB, and shares the model-daily lock, so it never runs beside grades-daily / settle-post / model-report, and never beside the exclusive model-forward. It yields to settle.
+    - Scheduler change (opt-in `trigger_ages`, only this job): an on-demand job ages from the tick its trigger fired. Without it, the job sat queued for the whole replay.
+    - Replay (6 h, Nov 9 and default tables, 2 seeds, owed at +2 h / +4 h, 30 s run): it started 27-90 min after it was owed. Longest gap vs without it: grades-daily +0.0 min, model-forward within +/-2.7 min, settle within +/-0.8 min, settle-post +6.8 min in one case. Owed at boot, it perturbed model-report (+160 min in one case), hence the 30 min boot quiet.
   - **Web service:** the auto_tune_web thread spawns a nice 15 child once an hour, after 12:00 UTC, gated by membudget, under a file lock.
   - Measured on synthetic production scale (2 x 84k settled rows in the window): peak +90 MB, 23 s.
 - **Visible:**

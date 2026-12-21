@@ -215,16 +215,15 @@ def reset_cache():
 def adjust(rec, weights=None):
     """THE serving function. rec: a forecast record (raw p_over / p_under / p_push, stat, platform, line, lambda, nb_size,
     sides, odds_type, scope). -> {"po", "pu", "pp", "v": "lc-1:<sha>", "src"} or None (off / market OFF / no raw chance)."""
+    serving = weights is None
     if weights is None:
-        a = auto(rec)                                    # auto-tune-1221: the daily self-fitted LoL map wins when live
-        if a:
-            return a
         weights, src = load()
     else:
         src = "given"
     p = ((weights or {}).get("params") or {}).get(f"{rec.get('stat')}:{rec.get('platform')}")
     if not weights or not p or not p.get("on"):
-        return ec1(rec)                                  # no lc-1 market on: the ec-1 calibration (owner 2026-11-05)
+        a = auto(rec) if serving else None              # auto-tune-1221: the daily LoL map where no lc-1 market is on (an
+        return a or ec1(rec)                            # lc-1 market uses features the map never saw, as cal-mi on NBA)                                  # no lc-1 market on: the ec-1 calibration (owner 2026-11-05)
     x = features(rec)
     if x is None:
         return None

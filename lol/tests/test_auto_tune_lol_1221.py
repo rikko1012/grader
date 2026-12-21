@@ -46,3 +46,14 @@ def test_off_is_byte_identical_and_on_keeps_side_and_push(monkeypatch):
     monkeypatch.setenv("AUTO_TUNE_LOL", "0")
     assert [json.dumps(cal.adjust(r), sort_keys=True) for r in RECS] == before
     assert not cal.version_enabled("auto-lol-2026-12-21:abc")
+
+
+def test_an_lc1_market_that_is_on_keeps_lc1(monkeypatch):
+    monkeypatch.setenv("AUTO_TUNE", "1")
+    at.reset_cache()
+    on = {"params": {"kills:prizepicks": {"on": True, "theta": [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]}}, "sha": "s"}
+    monkeypatch.setattr(cal, "load", lambda *a, **k: (on, "test"))
+    monkeypatch.setattr(cal, "features", lambda rec: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    monkeypatch.setattr(cal, "q_of", lambda theta, x: 0.6)
+    assert cal.adjust(RECS[0])["v"] == f"{cal.VERSION}:s"                 # kills: lc-1 ON -> lc-1
+    assert cal.adjust(RECS[3])["src"] == "auto"                           # assists: no lc-1 market -> the daily map

@@ -768,15 +768,18 @@ def default_jobs():
         "grades-daily": dict(argv=_py("-m", "sports.model.daily", "run"), every_s=1800, timeout_s=3600,
                              flag="SPORTS_INGEST", cap_mb=300, cls=HEAVY, prio=6, locks=("model-daily",)),
         # auto-tune-1221 (gradecore/autotune.py, owner 2026-12-21): the daily self-refit of the shown chances per sport from
-        # settled results (bounded 0.02 / day, reverted automatically when the next results score worse). The child exits at
-        # once unless due (once per game-day per sport, after today's grades-daily or 13:00 UTC, scorecard not behind, not
-        # while grades-daily fits). Shares the model-daily lock (never beside grades-daily / settle-post / model-report) and
-        # yields as model-report does (not to grades-daily, which often waits for a drain: yielding to it starved this job in
-        # the replay); heavy, so never beside the exclusive model-forward. Reads learning.db / forecasts.db / the expansion
+        # settled results (bounded 0.02 / day, reverted automatically when the next results score worse). ON DEMAND: the
+        # trigger (auto_tune_job.trigger, two tiny json reads at most every 10 s) fires once per game-day after today's
+        # grades-daily or 13:00 UTC, and at most every 30 min while the child finds it not due (scorecard behind, grades-daily
+        # fitting) - so it takes a heavy slot about once a day, not every half hour (a periodic spec perturbed the replays).
+        # Shares the model-daily lock (never beside grades-daily / settle-post / model-report); heavy, so never beside the
+        # exclusive model-forward. Reads learning.db / forecasts.db / the expansion
         # and new-sports receipt stores read-only over a 60-day window; writes only auto_tune/. AUTO_TUNE=0 = no job.
-        "auto-tune": dict(argv=_py("-m", "sports.auto_tune_job", "run"), every_s=1800, timeout_s=900,
+        "auto-tune": dict(argv=_py("-m", "sports.auto_tune_job", "run"), every_s=None, trigger="auto_tune_due", trigger_ages=True, timeout_s=900,
                           flag="AUTO_TUNE", cap_mb=250, cls=HEAVY, prio=8, locks=("model-daily", "auto-tune"),
-                          yields_to=("settle", "settle-post", "history")),
+                          # yields to settle only (member-facing, shares model-daily); settle-post / history queue for
+                          # hours on a busy day and a yield to them starved the daily run (replay: never started)
+                          yields_to=("settle",)),
         # forward forecasts, INFERENCE ONLY (sports/model/fwd.py): frozen hash-verified artifacts, no fit / learn /
         # retrain. SPORTS_FORECAST - independent of SPORTS_TRAIN (owner 2026-10-24). Exclusive: never beside ingestion.
         "model-forward": dict(argv=_py("-m", "sports.model.fwd", "run", *lg), every_s=1800, timeout_s=900,
@@ -1003,6 +1006,10 @@ def default_jobs():
         # Snapshots still run in budget, independently of the network readers.
         if "new-sports-member" in J and combined:
             J["new-sports-member"]["starve_after_s"] = 30
+    # auto-tune-1221: the job exists only with AUTO_TUNE on (the service's DEFAULT_ON sets it before the table is built), so
+    # with it off the table - and every replay - is exactly the one before this release
+    if not _flag_on("AUTO_TUNE", False):
+        J.pop("auto-tune", None)
     return J
 
 
@@ -1084,7 +1091,13 @@ def assistant_queued():
         return False
 
 
-TRIGGERS = {"assistant_queued": assistant_queued}
+def auto_tune_due():
+    """auto-tune-1221: the daily self-refit is owed today (sports/auto_tune_job.trigger; cheap, memoised 10 s)."""
+    from . import auto_tune_job
+    return auto_tune_job.trigger()
+
+
+TRIGGERS = {"assistant_queued": assistant_queued, "auto_tune_due": auto_tune_due}
 
 
 def _job_on(flag):
@@ -1195,6 +1208,7 @@ class Scheduler:
         self.yield_aging = yield_aging_on()
         self.yield_max_s = _env_num("SPORTS_JOB_YIELD_MAX_S", 600.0)
         self.triggers = triggers or TRIGGERS
+        self._trig_since = {}                           # auto-tune-1221: trigger_ages jobs, when their trigger fired
         self._hold_pass = {}                            # sched-launch-1210: job -> exclusive wait it passed (hold_max_s)
         self.launch = launch_1210_on()                  # sched-launch-1210: due() turn for a build owing a fresh read
         # hist-starve-1211 (CARRY_* above): starve anchors carried over a restart, written beside the run-times file
@@ -1752,7 +1766,15 @@ class Scheduler:
                 trig = self.triggers.get(spec.get("trigger"))
                 ns = st["next_start"]
                 if trig and (ns is None or t >= ns) and trig():
+                    if spec.get("trigger_ages") and name not in self._trig_since:
+                        # auto-tune-1221 (opt-in): an on-demand job ages from the tick its trigger fired, like a periodic
+                        # job from its next_start - without it, it never gained priority and sat queued behind the
+                        # backlog for hours (replay); a job without trigger_ages (assistant) is unchanged
+                        self._trig_since[name] = t
+                        st["next_start"] = t
                     out.append(name)
+                else:
+                    self._trig_since.pop(name, None)
             elif t >= st["next_start"]:
                 if name == "ingest-kalshi":
                     from . import kalshi_window
@@ -1930,6 +1952,7 @@ class Scheduler:
         self.running[name] = (p, t)
         self._carry.pop(name, None)                     # hist-starve-1211: the carried wait ends at the first start
         self._next_drain.pop(name, None)                # sched-sweep-1212: so does the carried drain clock
+        self._trig_since.pop(name, None)
         st.update(pid=p.pid, starts=st["starts"] + 1, last_start=t, queued_since=None, rss_mb=None,
                   last_peak_rss_mb=0.0, late_s=late, late_max_s=max(late, st.get("late_max_s") or 0.0))
         with _LOCK:

@@ -4,6 +4,7 @@ tennis and the new sports (NHL, MLB, WNBA, CBB, CFB, Valorant, CoD), as the sche
     python -m sports.auto_tune_job run [--force]   what the scheduler runs (exits 0 at once unless due)
     python -m sports.auto_tune_job status          the admin view (also GET /api/sports/admin/auto_tune)
 
+Started ON DEMAND by the scheduler (trigger(): once per game-day, retried at most every 30 min while not due).
 Due: AUTO_TUNE on; once per game-day per sport (autotune.daily keeps the per-sport day); after today's grades-daily finished
 (model/daily_state.json last_day = today) or after AUTO_TUNE_AFTER_UTC_H (13) UTC; never while grades-daily's calibration
 attempt is running or the model scorecard is behind (sports.model.daily.scorecard_hold). The scheduler never runs it beside
@@ -128,7 +129,7 @@ def sm1_seed(league):
 # ------------------------------------------------------------------------------------------------------- soccer / tennis
 def expansion_rows(sport, now):
     from . import expansion_board as boards
-    from offer_contracts import expansion_px
+    from offer_contracts import expansion_px, expansion_reliability as reliability
     con = _ro(boards.root(sport) / "forecasts.db")
     if con is None:
         return []
@@ -159,6 +160,8 @@ def expansion_rows(sport, now):
                     continue
                 try:
                     g = expansion_px.correct(f, lambda p: None)
+                    if reliability.protected(g) or reliability.applies(g):
+                        continue                        # the hook never maps a row the reliability hold withholds
                     po, pu = float(g["p_over"]), float(g["p_under"])
                 except (KeyError, TypeError, ValueError):
                     continue
@@ -189,6 +192,7 @@ def cal_tier_seed(sport):
 
 # ------------------------------------------------------------------------------------------------------------ new sports
 def new_sport_rows(root, sport, now):
+    from .new_sports.history import number              # the line as settlement receipts key it (member.settle_answers)
     fcon = _ro(Path(root) / "forecast-receipts.db")
     scon = _ro(Path(root) / "settlement-receipts.db")
     if fcon is None or scon is None:
@@ -207,7 +211,7 @@ def new_sport_rows(root, sport, now):
                 continue
             if not r.get("forecast_at") or not r.get("start_at") or str(r["forecast_at"]) >= str(r["start_at"]):
                 continue
-            key = (r.get("platform"), str(r.get("offer_id")), r.get("line"))
+            key = (r.get("platform"), str(r.get("offer_id")), number(r.get("line")))
             old = last.get(key)
             if old is None or str(r["forecast_at"]) > str(old["forecast_at"]):
                 last[key] = {k: r.get(k) for k in ("platform", "offer_id", "line", "market", "period", "forecast_at",
@@ -263,6 +267,61 @@ def due(now, dp=None):
     return True, None
 
 
+RETRY_S = 1800
+TRIGGER_MEMO_S = 10.0
+BOOT_QUIET_S = 1800.0                                   # no refit in the scheduler's first 30 min (the deploy catch-up rush;
+_T0 = time.time()                                       # replay: a refit owed at boot perturbed model-report / settle)
+_TRIG = {"t": 0.0, "v": False}
+
+
+def _age_s(iso, now):
+    try:
+        t = datetime.strptime(str(iso), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+    return (now - t).total_seconds()
+
+
+def trigger(now=None):
+    """The scheduler's on-demand check (sports/scheduler.auto_tune_due): True when today's refit is owed - AUTO_TUNE on, the
+    run marker in auto_tune/state.json is not today's, no attempt in the last RETRY_S, and today's grades-daily finished or
+    it is past AUTO_TUNE_AFTER_UTC_H. Two tiny json reads, memoised TRIGGER_MEMO_S. Never raises."""
+    t = time.time()
+    if now is None and t - _TRIG["t"] < TRIGGER_MEMO_S:
+        return _TRIG["v"]
+    v = False
+    if now is None and t - _T0 < BOOT_QUIET_S:
+        _TRIG.update(t=t, v=False)
+        return False
+    try:
+        if at.enabled():
+            from . import config
+            now = now or datetime.now(timezone.utc)
+            day = at.game_day(now)
+            run = (at._read_json(at.default_dir() / "state.json") or {}).get("_run") or {}
+            age = _age_s(run.get("at"), now)
+            if run.get("day") != day and (age is None or age >= RETRY_S):
+                ds = at._read_json(config.DATA_DIR / "model" / "daily_state.json") or {}
+                v = ds.get("last_day") == day or now.hour >= after_hour()
+    except Exception:                                   # noqa: BLE001 - a trigger never breaks the scheduler
+        v = False
+    _TRIG.update(t=t, v=v)                              # stays True until the child writes its run marker (a child that
+    return v                                            # dies first is backed off by the scheduler, 30 s doubling to 15 min)
+
+
+def _mark_run(now, day=None):
+    """auto_tune/state.json "_run": when the last child started (the trigger waits RETRY_S after it) and the game-day whose
+    refit finished for every sport (the trigger is then quiet until the next game-day)."""
+    d = at.default_dir()
+    state = at._read_json(d / "state.json") or {}
+    run = dict(state.get("_run") or {})
+    run["at"] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    if day:
+        run["day"] = day
+    state["_run"] = run
+    at._atomic(d / "state.json", state)
+
+
 def sports_list():
     lg = [x for x in os.environ.get("SPORTS_LEAGUES", "nba nfl").split() if x in ("nba", "nfl")]
     return lg + ["soccer", "tennis"] + list(NEW_SPORTS)
@@ -273,6 +332,7 @@ def run(now=None, force=False, log=print):
     if not at.enabled():
         return {"ran": False, "why": "AUTO_TUNE off"}
     ok, why = (True, None) if force else due(now)
+    _mark_run(now)
     if not ok:
         return {"ran": False, "why": why}
     base, dp = _paths()
@@ -298,9 +358,6 @@ def run(now=None, force=False, log=print):
         except Exception as e:                          # noqa: BLE001 - one sport's read never stops the others
             out["sports"][sport] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
             continue
-        if not rows:
-            out["sports"][sport] = {"skip": "no settled rows in the window"}
-            continue
         res = at.daily(sport, rows, d=d, now=now, seed=seed, force=force)
         out["sports"][sport] = {k: res.get(k) for k in ("event", "live", "prev", "rows", "why", "error", "reverted")
                                 if res.get(k) is not None}
@@ -308,6 +365,8 @@ def run(now=None, force=False, log=print):
             out["sports"][sport]["judge"] = res["judge"].get("verdict")
         del rows
     out["run_s"] = round(time.time() - t0, 1)
+    if not any("error" in v for v in out["sports"].values()):
+        _mark_run(now, day)                             # every sport done for this game-day: the trigger rests until tomorrow
     return out
 
 
@@ -324,8 +383,11 @@ def http_served(req):
     """GET /api/sports/auto_tune: the live soccer / tennis versions (tables only) the web service applies to member rows.
     Read every 10 min by the web service's auto-tune thread, never by a member page."""
     from . import web
-    return 200, web.cached(("auto_tune_served", at._mtime(at.default_dir() / "current.json")),
-                           lambda: {"version": at.VERSION, "sports": at.served_blocks(("soccer", "tennis"))}, ttl=60)
+    if not at.enabled():
+        return 200, {"version": at.VERSION, "sports": {}}  # off here = off on the web service too
+    on = tuple(s for s in ("soccer", "tennis") if at.enabled(s))
+    return 200, web.cached(("auto_tune_served", on, at._mtime(at.default_dir() / "current.json")),
+                           lambda: {"version": at.VERSION, "sports": at.served_blocks(on)}, ttl=60)
 
 
 def main(argv=None):

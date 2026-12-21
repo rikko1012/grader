@@ -171,11 +171,25 @@ def test_run_end_to_end_writes_a_version_per_league_once_a_day(monkeypatch, tmp_
     monkeypatch.setenv("SPORTS_LEAGUES", "nba nfl")
     out = job.run(now=NOW)
     assert out["sports"]["nba"]["event"] == "fit" and out["sports"]["nfl"]["event"] == "fit"
-    assert out["sports"]["soccer"]["skip"] and out["sports"]["nhl"]["skip"]
-    assert job.run(now=NOW)["sports"]["nba"] == {"skip": "done today"}
+    assert out["sports"]["soccer"]["event"] == "skip" and out["sports"]["nhl"]["event"] == "skip"
+    again = job.run(now=NOW)["sports"]
+    assert all(v == {"skip": "done today"} for v in again.values())      # one read and one log line per sport per day
+    log = (at.default_dir() / "log.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(log) == len(out["sports"])
     assert at.live("nba")["name"] == "auto-nba-2026-12-21"
     code, doc = job.http_admin(None)
     assert code == 200 and doc["live"]["nba"]["version"] == "auto-nba-2026-12-21"
+
+
+def test_served_route_follows_the_sports_switches(monkeypatch):
+    at.daily("soccer", _rows(("saves|full_game",)), d=at.default_dir(), now=NOW)
+    monkeypatch.setenv("AUTO_TUNE", "1")
+    assert list(job.http_served(None)[1]["sports"]) == ["soccer"]
+    monkeypatch.setenv("AUTO_TUNE_SOCCER", "0")
+    assert job.http_served(None)[1]["sports"] == {}
+    monkeypatch.delenv("AUTO_TUNE_SOCCER")
+    monkeypatch.setenv("AUTO_TUNE", "0")
+    assert job.http_served(None)[1]["sports"] == {}
 
 
 # ------------------------------------------------------------------------------------------------------------ scheduler
@@ -190,21 +204,55 @@ def _intervals(res):
     return out
 
 
-def test_job_spec_and_it_never_runs_beside_grades_daily_or_model_forward():
+def test_trigger_fires_once_a_day_and_retries_at_most_every_30_min(monkeypatch, tmp_path):
+    from sports import config
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    (tmp_path / "model").mkdir()
+    noon, late = datetime(2026, 12, 21, 11, tzinfo=timezone.utc), datetime(2026, 12, 21, 14, tzinfo=timezone.utc)
+    assert not job.trigger(now=late)                                       # AUTO_TUNE off
+    monkeypatch.setenv("AUTO_TUNE", "1")
+    assert not job.trigger(now=noon) and job.trigger(now=late)             # before 13:00 UTC only after grades-daily
+    (tmp_path / "model" / "daily_state.json").write_text(json.dumps({"last_day": "2026-12-21"}), encoding="utf-8")
+    assert job.trigger(now=noon)
+    job._mark_run(noon)                                                    # a child started (not due yet)
+    assert not job.trigger(now=noon + timedelta(minutes=29)) and job.trigger(now=noon + timedelta(minutes=31))
+    job._mark_run(noon + timedelta(minutes=31), "2026-12-21")              # every sport done today
+    assert not job.trigger(now=late) and job.trigger(now=late + timedelta(days=1))
+    job._TRIG.update(t=0.0)
+    monkeypatch.setattr(job, "_T0", __import__("time").time())
+    assert job.trigger() is False                                          # quiet in the scheduler's first 30 min
+    job._TRIG.update(t=0.0)
+    monkeypatch.setattr(job, "trigger", lambda now=None: True)
+    assert scheduler.auto_tune_due() is True and scheduler.TRIGGERS["auto_tune_due"] is scheduler.auto_tune_due
+
+
+def test_job_spec_and_it_never_runs_beside_grades_daily_or_model_forward(monkeypatch):
     J = sim.prod_env()
     spec = None
     with sim._Patched(scheduler, dict(J, AUTO_TUNE="1")):
         spec = scheduler.default_jobs()["auto-tune"]
+    with sim._Patched(scheduler, J):
+        assert "auto-tune" not in scheduler.default_jobs()                 # off: the table is the one before this release
     assert spec["flag"] == "AUTO_TUNE" and spec["cls"] == scheduler.HEAVY and "model-daily" in spec["locks"]
-    assert "settle" in spec["yields_to"] and spec["argv"][-2:] == ["sports.auto_tune_job", "run"]
-    run_s = dict(sim.NOV9_RUN_S, **{"auto-tune": 240, "grades-daily": 600})
-    on = sim.simulate(scheduler, hours=6.0, run_s=run_s, env={"AUTO_TUNE": "1"})
-    off = sim.simulate(scheduler, hours=6.0, run_s=run_s)
-    assert on["starts"].get("auto-tune") and "auto-tune" not in off["starts"]
-    iv = _intervals(on)
-    for other in ("grades-daily", "model-forward", "settle-post", "model-report"):
-        assert not [(a, b) for x, s1, e1 in iv for y, s2, e2 in iv if x == "auto-tune" and y == other and s1 < e2 and s2 < e1], other
-    assert on["reserved_ok"] and on["heavy_ok"]
-    for n in ("grades-daily", "model-forward", "settle"):
-        assert len(on["starts"].get(n, [])) >= len(off["starts"].get(n, [])) - 1, n
-        assert on["max_gap"][n] <= off["max_gap"][n] + 900, (n, on["max_gap"][n], off["max_gap"][n])
+    assert spec["every_s"] is None and spec["trigger"] == "auto_tune_due"
+    assert spec["yields_to"] == ("settle",) and spec["trigger_ages"] and spec["argv"][-2:] == ["sports.auto_tune_job", "run"]
+    for fire_at in (2 * 3600.0, 4 * 3600.0):                               # owed mid-replay (13:00 UTC / after grades-daily;
+        for at_s in (5, 240):                                              # the real trigger is quiet for 30 min after boot)
+            clock = {"n": 0}
+
+            def due(fire_at=fire_at, clock=clock):                         # owed until it starts once (the real one: until
+                clock["n"] += 1                                            # the child writes its marker, once a game-day)
+                return clock["n"] >= fire_at and scheduler.JOBS["auto-tune"]["last_start"] is None
+            monkeypatch.setitem(scheduler.TRIGGERS, "auto_tune_due", due)
+            run_s = dict(sim.NOV9_RUN_S, **{"auto-tune": at_s, "grades-daily": 600})
+            on = sim.simulate(scheduler, hours=6.0, run_s=run_s, env={"AUTO_TUNE": "1"})
+            off = sim.simulate(scheduler, hours=6.0, run_s=run_s)
+            assert len(on["starts"].get("auto-tune", [])) == 1 and "auto-tune" not in off["starts"]
+            iv = _intervals(on)
+            for other in ("grades-daily", "model-forward", "settle-post", "model-report"):
+                assert not [(a, b) for x, s1, e1 in iv for y, s2, e2 in iv
+                            if x == "auto-tune" and y == other and s1 < e2 and s2 < e1], other
+            assert on["reserved_ok"] and on["heavy_ok"]
+            for n in ("grades-daily", "model-forward", "settle", "settle-post"):
+                assert len(on["starts"].get(n, [])) >= len(off["starts"].get(n, [])) - 1, n
+                assert on["max_gap"][n] <= off["max_gap"][n] + at_s + 120, (fire_at, at_s, n, on["max_gap"][n], off["max_gap"][n])

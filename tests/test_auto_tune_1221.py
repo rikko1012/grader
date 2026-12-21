@@ -163,11 +163,34 @@ def test_web_runner_fits_cs2_once_a_day_and_records_the_go_live(monkeypatch, tmp
     _on(monkeypatch)
     assert auto_tune_web.run(now=NOW.replace(hour=5))["ran"] is False  # before the hour
     out = auto_tune_web.run(now=NOW)
-    assert out["sports"]["cs2"]["event"] == "fit" and out["sports"]["lol"] == {"skip": "no settled rows"}
-    assert auto_tune_web.run(now=NOW)["sports"]["cs2"] == {"skip": "done today"}
+    assert out["sports"]["cs2"]["event"] == "fit" and out["sports"]["lol"]["event"] == "skip"
+    assert auto_tune_web.run(now=NOW)["sports"] == {"cs2": {"skip": "done today"}, "lol": {"skip": "done today"}}
     assert at.live("cs2")["name"] == "auto-cs2-2026-12-21"
     esports_cal.configure(tmp_path / "data")
     assert esports_cal.live_doc()["tags"][-1]["tag"] == at.tag(at.live("cs2"))
+
+
+def test_record_gets_an_entry_on_every_switch_of_the_live_layer(monkeypatch, tmp_path):
+    import esports_cal
+    d = at.default_dir()
+    rows = _rows(("hs|12", "kills|12"))
+    at.daily("cs2", rows, d=d, now=NOW)
+    _on(monkeypatch)
+    t1 = at.tag(at.live("cs2"))
+    esports_cal.mark_live(tmp_path, now=NOW)
+    later = (NOW + timedelta(days=1, hours=1)).isoformat()
+    bad = [{"key": "hs|12", "side": "under", "p": 0.8, "y": 1, "t": later} for _ in range(60)]
+    assert at.daily("cs2", rows + bad, d=d, now=NOW + timedelta(days=1))["event"] == "revert"
+    at.reset_cache()
+    doc = esports_cal.mark_live(tmp_path, now=NOW + timedelta(days=1))
+    assert [e["kind"] for e in doc["tags"]] == ["auto", "none"] and doc["tags"][0]["tag"] == t1
+    ex = {"rows": [{"p": 0.7, "prop": "hs", "scope": "12", "logged": (NOW + timedelta(hours=2)).isoformat()},
+                   {"p": 0.7, "prop": "hs", "scope": "12", "logged": (NOW + timedelta(days=1, hours=2)).isoformat()}],
+          "pushes": []}
+    fx = esports_cal.forward_export(ex)
+    assert fx["rows"][0]["cal_v"] == t1 and fx["rows"][1] == ex["rows"][1]     # after the revert: as logged
+    esports_cal.mark_live(tmp_path, now=NOW + timedelta(days=1, hours=3))   # a restart with nothing live adds nothing
+    assert len(esports_cal.live_doc()["tags"]) == 2
 
 
 def test_admin_page_renders(monkeypatch):
