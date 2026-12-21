@@ -966,6 +966,13 @@ export function mount(C) {
   // These probability bands are descriptive. Only the validated grade can rank a pick or authorise a slip.
   function estimateBand(r) {
     const s=r.scout;
+    // A policy letter with no recommendation uses the same band as the
+    // equivalent saved forecast. Never derive a letter from a UI percentage.
+    if(s.ga==='ga-1' && r.slip_ok===false && !r.extra && !s.units && !s.hold &&
+       !s.chance_withheld && !s.rotation_split && !s.letter_held &&
+       ['over','under'].includes(s.side) && r.offer[s.side]?.offered===true &&
+       num(s.p_side) && s.p_side>0.5 && s.p_side<1 && s.offer_fact?.actionable!==false &&
+       ['A+','A','A-','B+','B','B-','C+','C','C-'].includes(s.grade))return s.grade;
     if(!r.research_only||r.slip_ok!==false||r.extra||s.grade||s.chance_withheld||s.rotation_split||s.letter_held||s.reliability||
        !['cbb','cfb','nhl','mlb','wnba','valorant','cod'].includes(r.sport)||
        s.hold?.short!=='Model estimate'||!['over','under'].includes(s.side)||r.offer[s.side]?.offered!==true||
@@ -979,7 +986,7 @@ export function mount(C) {
     if(notOffered(r)) return `<span class="h-grade-text h-not-offered" title="${esc(notOfferedWhy(r))}">${esc(nfText(r))}</span>`;
     const band=estimateBand(r);
     if(band){
-      const desc='Model estimate '+band+' for '+sideWord(s.side)+'. Research only. No stake. '+(s.hold.reason||'');
+      const desc='Model estimate '+band+' for '+sideWord(s.side)+'. Research only. No stake. '+(s.hold?.reason||'');
       return '<span class="h-model-band" title="'+esc(desc)+'" aria-label="'+esc(desc)+'">'+
         (detail?'':'<small>Model estimate</small>')+'<b>'+esc(band)+'</b></span>';
     }
