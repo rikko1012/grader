@@ -67,6 +67,7 @@ PRIOR = 30.0
 KEEP = 30
 CHECK_S = 30.0
 REVERT_Z = 2.0                                          # review 2026-12-21: a revert needs the paired loss gap > 2 SE
+REVERT_MIN_CLUSTERS = 5                                 # ... over at least 5 distinct row times (one match / slate = one)
 FUTURE_SLACK_H = 1.0                                    # a row timed past now + this is dropped (never freezes the judge)
 SEED_POOLED = "\x00other"                               # the old layer's answer for a market it has no own table for
 EPS = 1e-6
@@ -466,19 +467,25 @@ def judge(rows, doc):
     # review 2026-12-21: "worse" = the paired per-row log-loss gap is above REVERT_Z standard errors, not any gap. A one-day
     # step of at most MAX_STEP is mostly noise on a day's rows: the bare rule reverted ~half of all days on perfectly
     # calibrated synthetic rows (29 of 60) and walked the pointer backwards through history.
-    diffs = []
+    # Rows sharing a time (the same match / slate, the same prop on two platforms) are one cluster: the standard error is
+    # cluster-robust and at least REVERT_MIN_CLUSTERS clusters are needed (duplicated rows on a thin day reverted ~22% of
+    # days without it).
+    clusters = {}
     for r in new:
         a = side_chance(None, r["key"], r["side"], float(r["p"]), {"tables": doc["tables"]})
         b = side_chance(None, r["key"], r["side"], float(r["p"]), {"tables": prev_tables})
         a = float(r["p"]) if a is None else a
         b = float(r["p"]) if b is None else b
-        diffs.append(_ll(a, float(r["y"])) - _ll(b, float(r["y"])))
-    n = len(diffs)
-    mean = sum(diffs) / n
-    se = math.sqrt(sum((x - mean) ** 2 for x in diffs) / (n - 1) / n) if n > 1 else None
-    z = None if not se else mean / se
-    worse = n > 1 and mean > 1e-9 and (z is None or z > REVERT_Z)
-    return {"verdict": "worse" if worse else "keep", "n": n, "current": cur, "previous": prev,
+        c = clusters.setdefault(_t(r["t"]), [0.0, 0])
+        c[0] += _ll(a, float(r["y"])) - _ll(b, float(r["y"]))
+        c[1] += 1
+    n, g = len(new), len(clusters)
+    mean = sum(c[0] for c in clusters.values()) / n
+    se = (math.sqrt(sum((c[0] - mean * c[1]) ** 2 for c in clusters.values()) * g / (g - 1)) / n) if g > 1 else 0.0
+    z = mean / se if se > 0 else None
+    worse = g >= REVERT_MIN_CLUSTERS and mean > 1e-9 and (se == 0 or z > REVERT_Z)   # zero spread over >= 5 clusters
+                                                                                       # = every cluster agrees: worse
+    return {"verdict": "worse" if worse else "keep", "n": n, "clusters": g, "current": cur, "previous": prev,
             "gap": round(mean, 6), "z": None if z is None else round(z, 3), "z_needed": REVERT_Z}
 
 

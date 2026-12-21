@@ -286,14 +286,8 @@ def live_doc():
 def forward_export(export, doc=None):
     """The stored P1 export with each row LOGGED after the layer went live printed at the calibrated chance that was shown
     (the tables live at its logging time); earlier rows keep their logged chance. p_raw keeps the model's own. A new dict."""
-    if doc is None:
-        doc = live_doc() if (at.enabled("cs2") or cc.enabled() or ct.live("cs2")) else None
-        if doc is None:
-            # review 2026-12-21: once a daily version has served, the record keeps printing rows logged under it at the
-            # chance members saw, whichever switches are on now (AUTO_TUNE=0 alone used to drop them back to raw while
-            # cal-tier-on kept them: two answers for the same rows). Never served -> unchanged (doc None, as before).
-            d = live_doc()
-            doc = d if d and any(e.get("kind") == "auto" for e in d.get("tags") or []) else None
+    doc = doc if doc is not None else (live_doc() if (at.enabled("cs2") or cc.enabled() or ct.live("cs2")) else None)
+    auto_on = at.enabled("cs2")
     tags = sorted((doc or {}).get("tags") or [], key=lambda e: e.get("from") or "")
     if not tags or not isinstance(export, dict):
         return export
@@ -309,6 +303,9 @@ def forward_export(export, doc=None):
         e = entry(r.get("logged"))
         if e is None or r.get("p") is None or e.get("kind") == "none":
             return r
+        if e.get("kind") == "auto" and not auto_on:
+            return r                                    # AUTO_TUNE=0: rows logged under a daily version print as logged,
+                                                        # whichever other layer is on (review 2026-12-21: off is exact)
         if e.get("kind") == "auto":
             pr = None
             if r.get("p") is not None:

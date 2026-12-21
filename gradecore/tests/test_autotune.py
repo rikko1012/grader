@@ -98,8 +98,8 @@ def test_daily_writes_a_version_and_the_judge_keeps_or_reverts(tmp_path):
     r2 = at.daily("nba", rows, d=tmp_path, now=NOW + timedelta(days=1))
     assert r2["event"] == "skip" and r2["judge"]["verdict"] == "no_rows" and at._pointer(tmp_path)["nba"] == r1["live"]
     # day 3: new results that the new map scores worse on (Unders that all won) -> automatic revert, no new version that day
-    later = (NOW + timedelta(days=2, hours=1)).isoformat()
-    bad = [{"key": "pts|full_game", "side": "under", "p": 0.8, "y": 1, "t": later} for _ in range(50)]
+    bad = [{"key": "pts|full_game", "side": "under", "p": 0.8, "y": 1,                # 50 matches (distinct times)
+            "t": (NOW + timedelta(days=2) - timedelta(minutes=i + 1)).isoformat()} for i in range(50)]
     r3 = at.daily("nba", rows + bad, d=tmp_path, now=NOW + timedelta(days=2))
     assert r3["event"] == "revert" and r3["judge"]["verdict"] == "worse" and r3["reverted"] == r1["live"]
     assert at._pointer(tmp_path)["nba"] is None                            # back to the layer that served before
