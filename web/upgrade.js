@@ -102,7 +102,8 @@
       const opt = { signal: ctl.signal, credentials: "same-origin", headers };
       // The cookie still authenticates the request. Send only the opaque
       // account handle on the same-origin reads and writes that need it.
-      const expected = /^(?:state|mine|track)(?:\?|$)/.test(path) && R.me?.member;
+      const distinct = /^(?:pick-events|my-review|slip-explain|genie-slip)(?:\?|$)/.test(path);
+      const expected = (distinct || /^(?:state|mine|track)(?:\?|$)/.test(path)) && R.me?.member;
       if (expected) {
         headers["X-Upgrade-Member"] = expected;
         opt.redirect = "error";
@@ -118,7 +119,7 @@
           (r.ok && doc?.member != null && doc.member !== expected)))) throw accountChanged();
       if (!r.ok) {
         const err = await failed(r.status, doc);
-        throw path.startsWith("sport-lines?") ? withRetryTime(r, err) : err;
+        throw distinct || path.startsWith("sport-lines?") ? withRetryTime(r, err) : err;
       }
       return doc;
     } finally { if (path === "slip-advice") adviceReads.delete(ctl); clearTimeout(t); }

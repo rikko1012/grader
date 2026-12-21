@@ -14,7 +14,7 @@
   const stamp = t => /(?:Z|[+-]\d\d:\d\d)$/i.test(text(t)) ? Date.parse(t) : NaN;
   const metric = m => JSON.stringify([m.metric, m.metric_id, m.metric_type, m.metric_subtype, m.stat_subtype,
     m.subtype, m.unit, m.scope, m.scoring_system, M.fold(m.stat_label)]);
-  let serial = 0, expiry;
+  let serial = 0, expiry, testExpiry;
 
   function same(r, q) {
     if (!q?.market || !q.player || !q.event || !q.offer || M.lineKey(r) !== M.lineKey(q) ||
@@ -204,6 +204,156 @@
       render(panel,s);
     });
   }
+
+  // A typed threshold belongs only to this open card. Never make an offer
+  // object for it, send it to the server, or include it in a selection.
+  const tests = new WeakMap(), manualBooks = new Map([
+    ['novig','Novig'],['betmgm','BetMGM'],['caesars','Caesars'],
+    ['fanatics','Fanatics'],['bet365','bet365'],['thescore','theScore Bet']
+  ]);
+  const mark = id => manualBooks.has(id) ?
+    '<i class="pg-book-logo" data-book="' + id + '" aria-hidden="true"></i>' : '';
+  const trialKey = ({r,side}) => JSON.stringify([M.lineKey(r),revision(r),side,metric(r.market)]);
+  const trialSide = c => c.head.parentElement?.querySelector('#hub-decision .h-side-toggle [aria-pressed=true]')?.dataset.id;
+  function snapshot(c) {
+    const {head,r,doc,header,side} = c;
+    if (!head.isConnected || !header.member || head.__v3Card !== header || doc.record !== r ||
+        header.doc !== doc || !Array.isArray(header.offers) || trialSide(c) !== side ||
+        !['over','under'].includes(side) || !num(r.offer.line) || r.offer.line < 0) return;
+    const now = header.now?.() ?? Date.now(), set = offersFor(c,now);
+    if (!set) return;
+    const games = gamesFor(c,now);
+    if (!games.length) return;
+    return {games, ttl:Math.max(100,available(r,side,now) - now + 5)};
+  }
+  function trialBody(c, games, value, book) {
+    const {r,side} = c, base = r.offer.line;
+    const {a,b,n,changed} = M.replay(games,base,value,side);
+    const stat = side === 'under' ? 'Under' : 'Over';
+    const item = (title,x,col) => '<div><span>' + title + '</span><b>' + stat + ' ' + number(x) + '</b>' +
+      '<small>' + col.hit + ' of ' + n + ' ' + side + ' · ' + col.push + ' tied</small></div>';
+    const notes = changed.map(({row:g}) =>
+      '<li><span><time datetime="' + g.day + '">' + formatDay.format(new Date(g.day)) + '</time>' +
+      esc(g.opponent) + '</span><b>' + esc(g.value) + '</b><span>' + compare(g.value,base) +
+      ' <span aria-hidden="true">→</span><span class="lr-reader">to</span> ' + compare(g.value,value) + '</span></li>');
+    return '<div class="ml-results" tabindex="-1" role="group" aria-label="Results at each line">' +
+      item((window.ScoutResearch?.bookLogo?.(r.offer.platform)||'')+esc(label(r)),base,a) +
+      item(mark(book)+'Your line'+(book?' · '+esc(manualBooks.get(book)):''),value,b) + '</div>' +
+      '<strong class="ml-count" role="status">' + (base === value ? 'Same line. ' : '') + changed.length +
+      ' of ' + n + (n===1?' result':' results') + (changed.length===1?' changes':' change') + '</strong>' +
+      (notes.length?'<ol aria-label="Changed results, newest first">' + notes.join('') + '</ol>':'') +
+      '<p>Historical comparison only. App rules can differ. Your entry stays on this card and leaves the grade and slip unchanged.</p>';
+  }
+  function syncTest(el,s) {
+    const {c} = s, member = c.header.member;
+    if (tests.get(c.doc) !== s || !el.isConnected) return;
+    const sample = s.member === member && s.key === trialKey(c) && snapshot(c);
+    clearTimeout(testExpiry);
+    if (!sample) {
+      tests.delete(c.doc);
+      el.hidden = true;
+      el.replaceChildren();
+      return;
+    }
+    testExpiry = setTimeout(() => syncTest(el,s), sample.ttl);
+    const output = el.querySelector('.ml-answer');
+    const html = s.value === null ? '' : trialBody(c,sample.games,s.value,s.book);
+    if (output.__html !== html) output.innerHTML = output.__html = html;
+    for (const btn of el.querySelectorAll('[data-ml-book]')) {
+      const state = String(btn.dataset.mlBook === s.book);
+      if (btn.getAttribute('aria-pressed') !== state) btn.setAttribute('aria-pressed', state);
+    }
+  }
+  function recheckTest() {
+    const el = document.querySelector('#hub-detail [data-ml-test]');
+    if (el?.__test && !el.hidden) syncTest(el,el.__test);
+  }
+  window.addEventListener('pageshow', recheckTest);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) recheckTest(); });
+  function bindTest(el,s) {
+    const input = el.querySelector('input'), error = el.querySelector('.ml-error');
+    input.value = s.text;
+    function reset() {
+      s.value = null;
+      s.text = input.value;
+      error.textContent = '';
+      input.removeAttribute('aria-invalid');
+    }
+    function apply() {
+      reset();
+      const raw = s.text.trim().replace(',', '.');
+      if (!/^(?:[0-9]{1,6}(?:\.[0-9]{1,3})?|\.[0-9]{1,3})$/.test(raw)) {
+        error.textContent = 'Enter one number, like 5.5.';
+        input.setAttribute('aria-invalid','true');
+        input.focus({preventScroll:true});
+      } else s.value = Number(raw);
+      syncTest(el,s);
+      if (s.value !== null) {
+        const answer = el.querySelector('.ml-results');
+        if (answer) {
+          input.blur();
+          answer.focus({preventScroll:true});
+          const box = answer.getBoundingClientRect();
+          const height = window.visualViewport?.height || innerHeight;
+          if (box.bottom + 116 > height || box.top < 120) {
+            answer.scrollIntoView({block:'center',inline:'nearest'});
+          }
+        }
+      }
+    }
+    el.addEventListener('toggle', () => {
+      s.open = el.open;
+      if (el.open) syncTest(el,s);
+    });
+    el.addEventListener('click', ev => {
+      const target = ev.target.closest('button');
+      if (!target) return;
+      const id = target.dataset.mlBook;
+      if (manualBooks.has(id)) {
+        s.book = s.book === id ? '' : id;
+        syncTest(el,s);
+      } else if (target.matches('[data-ml-run]')) apply();
+    });
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.isComposing) {e.preventDefault(); apply();}
+    });
+    input.addEventListener('input', () => {reset(); syncTest(el,s);});
+    el.open = !!s.open;
+  }
+  V.testLine = function(c) {
+    if (!snapshot(c)) return '';
+    const {r,doc,header} = c, key = trialKey(c);
+    let s = tests.get(doc);
+    if (!s || s.key !== key || s.member !== header.member) {
+      if (s) clearTimeout(testExpiry);
+      s = {token:++serial, key, member:header.member, value:null, text:'', book:''};
+      tests.set(doc,s);
+    }
+    s.c = c;
+    queueMicrotask(() => {
+      if (s.c !== c || !c.head.isConnected || tests.get(doc) !== s) return;
+      const el = c.head.parentElement.querySelector('[data-ml-test="' + s.token + '"]');
+      if (!el) return;
+      if (el.__test !== s) {el.__test=s; bindTest(el,s);}
+      syncTest(el,s);
+    });
+    const err = 'ml-error-' + s.token;
+    return '<details class="rx-panel lr-test" data-ml-test="'+s.token+'"><summary>' +
+      '<span>Check another line</span><small>Manual</small></summary>' +
+      '<div class="ml-body"><p><b>' + esc(r.market.stat_label || r.market.stat) + '</b> · ' +
+      esc(r.market.period_label || r.market.period) + ' · ' + esc(label(r)) + ' ' + number(r.offer.line) + '</p>' +
+      '<p>Use the same stat and period.</p>' +
+      '<div class="ml-fields"><label>Your line<input type="text" inputmode="decimal" maxlength="12" autocomplete="off" '+
+      'autocapitalize="off" spellcheck="false" aria-describedby="'+err+'"></label>'+
+      '<button type="button" data-ml-run>Compare</button></div>' +
+      '<span id="'+err+'" class="ml-error" role="alert"></span>' +
+      '<p class="ml-label">Source <span>· Optional</span></p>' +
+      '<div class="ml-books" role="group" aria-label="Manual source label, no live connection">' +
+      Array.from(manualBooks,([id,title]) => '<button type="button" data-ml-book="'+id+'" aria-pressed="false">' +
+        mark(id) + esc(title) + '</button>').join('') + '</div>' +
+      '<p class="ml-hint">Labels only. You enter the line.</p>' +
+      '<div class="ml-answer" aria-live="polite"></div></div></details>';
+  };
 
   V.lineReplay = function(ctx) {
     const {r,doc,head,header,side} = ctx;

@@ -604,6 +604,11 @@ def _record(row, sport, shared=None):
         if (row.get("workload") or sibling) and sport in ("nhl", "cbb"):
             _use_workload(row, rec, sibling)
         _estimate(rec, f, o.get("sides") or {})
+        # mw-1220 (mlb-wnba-1220): an MLB / WNBA row whose shown chance is mw-1 names that model and its matchup inputs
+        if f.get("shown_model"):
+            rec["scout"].update(projection_model=f["shown_model"], projection_at=f["forecast_at"],
+                                **({"matchup": f["matchup"]} if isinstance(f.get("matchup"), dict) and f["matchup"] else {}))
+        # /mw-1220
         if (sport == "cbb" and rec["scout"].get("rotation")) or rec["scout"].get("workload_games"):
             _college_split(rec)
         if row.get("inferred_roster"):
@@ -829,6 +834,23 @@ def line_doc(srv, sport, book, rid, snap=None):
                {"label": "Forecast sample", "value": f"{f.get('sample') or 0} completed {unit}", "group": "Used in forecast"}]
     if r["player"]["role"]:
         context.append({"label": "Role", "value": r["player"]["role"], "group": "Player"})
+    # mw-1220 (mlb-wnba-1220): the matchup that moved an mw-1 chance (unknown parts are absent, never shown as 0)
+    mu = f.get("matchup") if f.get("shown_model") and isinstance(f.get("matchup"), dict) else {}
+    for label, k in (("Opposing starter", "opp_sp_name"), ("Opponent", "opp")):
+        if isinstance(mu.get(k), str) and mu[k]:
+            context.append({"label": label, "value": mu[k], "group": "Used in forecast"})
+    for label, k in (("Opponent adjustment", "opp_factor"), ("Park adjustment", "park_factor")):
+        if _num(mu.get(k)) and mu[k] > 0:
+            context.append({"label": label, "value": f"{(mu[k] - 1) * 100:+.1f}%", "group": "Used in forecast"})
+    hands = {"R": "Right", "L": "Left"}
+    if mu.get("opp_sp_throws") in hands:
+        context.append({"label": "Opposing starter throws", "value": hands[mu["opp_sp_throws"]], "group": "Matchup research"})
+    for h in ("R", "L"):                                  # research beside the chance (weight 0), known hands only
+        x = (mu.get("split") or {}).get(h) if isinstance(mu.get("split"), dict) else None
+        if isinstance(x, dict) and _num(x.get("avg")) and isinstance(x.get("games"), int) and x["games"] > 0:
+            context.append({"label": f"vs {h}HP", "value": f"{x['avg']:.2f} per game in {x['games']} starts",
+                            "group": "Matchup research"})
+    # /mw-1220
     pk = (r["event"]["id"], r["player"]["key"], r["market"]["stat"], r["market"]["period"])
     books = []
     for k in snap["props"].get(pk, []):
@@ -843,6 +865,7 @@ def line_doc(srv, sport, book, rid, snap=None):
              if sport == "cbb" and sc.get("rotation") else {}),
           **({k: sc[k] for k in ("projection", "projection_model", "projection_at", "workload_games")}
              if sc.get("workload_games") else {}),
+          **({k: sc[k] for k in ("projection_model", "matchup") if k in sc} if f.get("shown_model") else {}),  # mw-1220
           # the card prints a chance exactly where the board shows one (a lettered row, or a model estimate on the model's side)
           **({"p_side": sc["p_side"]} if sc["p_side"] is not None else {})}
     doc = {"record": r, "forecast": fc,

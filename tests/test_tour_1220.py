@@ -46,6 +46,8 @@ def test_tour_is_the_last_part_of_the_member_bundles_only():
 
 @pytest.mark.parametrize("name", ["member.js", "member.css"])
 def test_flag_off_bundle_is_the_bundle_without_the_tour(monkeypatch, name):
+    monkeypatch.setattr(ui_v3, "_distinct_on", lambda: False)        # int-1220g: distinct-1220 / changelog-bell-1220 parts follow the
+    monkeypatch.setenv("SCOUT_WB_POLISH", "0")                         # tour in the bundle; this test compares the tour alone
     monkeypatch.setenv("SCOUT_TOUR", "1")
     on = ui_v3.bundle(name)
     assert b"/* ---- web/v3/tour." in on and on.startswith(without_tour(name))

@@ -247,7 +247,8 @@ def test_rollbacks_and_damaged_example_keep_browser_login(request_page, monkeypa
 
 def test_book_logos_are_public_static_art_only(request_page):
     names = set("prizepicks underdog sleeper dabble splash epick hotstreak draftkings unibet_au "
-                "fanduel betrivers bovada hardrockbet thunderpick kalshi polymarket".split())
+                "fanduel betrivers bovada hardrockbet thunderpick kalshi polymarket "
+                "novig betmgm caesars fanatics bet365 thescore".split())
     prefix = "/book-logos/v1/"
     assert set(server.BOOK_LOGOS) == {prefix + name for name in names}
     for path, (asset, ct) in server.BOOK_LOGOS.items():

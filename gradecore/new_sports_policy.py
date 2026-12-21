@@ -13,6 +13,8 @@ environment variable SCOUT_NEWSPORTS_EVAL_ARTIFACT names a release-evaluation ar
 Anything malformed fails closed to withheld (never raises). Then the letter, stake and side come from the shared
 policy.grade_offer, unchanged. There is no owner-override switch here (unlike dota_policy): member visibility is decided
 separately by the owner through the per-sport board flags. Nothing in this module imports sports code.
+grades-nhl-1220: NHL has a second path - gradecore/nhl_grades.py (switch SPORTS_NHL_GRADES) letters only the exact cohorts
+in its walk-forward pass table (empty on 2026-12-20); anything else still needs NS-REL-3 above.
 """
 import json
 import math
@@ -36,6 +38,7 @@ CARD_EXPLANATION = ("Predictions for this sport are being evaluated against upco
 CHECK_S = 30.0
 
 _cache = {"key": None, "doc": None, "t": 0.0}
+_by_path = {}                                           # str(path) -> (stat key, doc, read time); valcod-1220
 body_digest = protocol.body_digest
 
 
@@ -71,20 +74,42 @@ def load(path):
         key = (str(p), st.st_mtime_ns, st.st_size)
     except OSError:
         key = (str(p), None, None)
-    if key == _cache["key"] and now - _cache["t"] < CHECK_S:
-        return _cache["doc"]
+    # valcod-1220: one slot per path (Valorant / CoD name one artifact per cohort) and the caller gets its OWN read, never
+    # whatever another thread just put in the shared slot. _cache keeps the last read for member.board's cache key; resetting
+    # _cache (t=0.0, as tests do) still forces a re-read.
+    hit = _by_path.get(str(p))
+    if hit is not None and hit[0] == key and now - hit[2] < CHECK_S and _cache["t"]:
+        _cache.update(key=key, doc=hit[1], t=hit[2])     # _cache always names the path just loaded
+        return hit[1]
     doc = None
     if key[1] is not None and key[2] <= 8 * 1024 * 1024:
         try:
             doc = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             doc = None
-    _cache.update(key=key, doc=doc if isinstance(doc, dict) else None, t=now)
-    return _cache["doc"]
+    doc = doc if isinstance(doc, dict) else None
+    if len(_by_path) >= 64:
+        _by_path.clear()
+    _by_path[str(p)] = (key, doc, now)
+    _cache.update(key=key, doc=doc, t=now)
+    return doc
+
+
+def nhl_board_key(env=None):
+    """Member-board cache dependency for the NHL path of status()."""
+    from . import nhl_grades
+    return nhl_grades.board_key(env)
 
 
 def status(sport, model_version, env=None, **cohort_kw):
     env = os.environ if env is None else env
+    # grades-nhl-1220 >>> NHL: letters for markets that passed nhl-g-1220 (gradecore/nhl_grades.py; SPORTS_NHL_GRADES=0 = off)
+    if sport == "nhl":
+        from . import nhl_grades
+        nhl = nhl_grades.status(model_version, env, **cohort_kw)
+        if nhl is not None:
+            return nhl
+    # <<< grades-nhl-1220
     path = (env.get(ARTIFACT_ENV) or "").strip()
     if not path:
         return {"policy": POLICY, "letters": False, "reasons": ["no registered evaluation named"]}
@@ -120,7 +145,12 @@ def grade(sport, p_over, p_under, p_push, offered_sides, book, model_version, en
     g = policy.grade_offer(po, pu, sides, book, variant=variant, flags=flags)
     gr = g["grade"]
     letter = gr.letter if gr is not None else None
+    stake, label = (gr.stake_units if gr is not None else 0.0), g["label"]
+    # grades-nhl-1220 >>> below the tested band of a passing NHL market: Lean, 0U (the chance and side are unchanged)
+    if st.get("min_chance") is not None and letter not in (None, policy.LEAN) and (g["chosen_p"] or 0) < st["min_chance"]:
+        letter, stake, label = policy.LEAN, 0.0, f"{policy.LEAN} {g['chosen_side'].capitalize()}"
+    # <<< grades-nhl-1220
     return {**base, "letters": True, "withheld": [], "chosen_side": g["chosen_side"], "chosen_p": g["chosen_p"],
-            "letter": letter, "stake_units": gr.stake_units if gr is not None else 0.0, "slip_ok": letter is not None,
-            "label": g["label"] if letter is not None else MEMBER_LABEL,
+            "letter": letter, "stake_units": stake, "slip_ok": letter is not None,
+            "label": label if letter is not None else MEMBER_LABEL,
             "reasons": list(gr.reasons) if gr is not None else [], "shared_policy": g["policy"]}

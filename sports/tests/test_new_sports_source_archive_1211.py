@@ -421,6 +421,7 @@ def test_rowid_cursor_audit_every_reader_is_listed():
         "sports/new_sports/cod_maps.py",           # latest revision tie-break across source_archive.view, tested below
         "sports/new_sports/shadow_population.py",  # same tie-break via source_archive.view, verified across rotation
         "sports/new_sports/settle.py",          # same (event_rows)
+        "sports/new_sports/mlbwnba.py",         # mw-1220: latest-revision tie-break inside source_archive.view (= forecast.py)
         "sports/new_sports/import_history.py",  # rowid of the INCOMING snapshot + pending table, never the live store
         # Row IDs live only inside one read transaction. The count model defers
         # if any archive overlaps. See the two archive tests in test_counts_trial.

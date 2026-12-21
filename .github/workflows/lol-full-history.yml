@@ -175,15 +175,19 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r requirements-test.txt playwright==1.63.0
-      - run: python -m playwright install --with-deps chromium
+      - run: python -m playwright install --with-deps chromium webkit
       - name: Exercise the member research surface with real clicks
         run: >-
           python -m pytest -q --junitxml=test-results/browser-research.xml
+          tests/test_changelog_bell_1220_browser.py
+          tests/test_distinct_1220_browser.py
+          tests/test_tour_1220_browser.py
           tests/test_player_splits_browser.py
           tests/test_player_round_flags_browser.py
           tests/test_iphone_welcome_browser.py
           tests/test_iphone_welcome_member_browser.py
           tests/test_member_line_replay_browser.py
+          tests/test_research_manual_line_browser.py
           tests/test_exchange_filters_1221_browser.py
           tests/test_book_logos_browser.py
           tests/test_player_research_calls_browser.py

@@ -40,7 +40,7 @@ PAGES = {"cs2": ("member", "cs2"), "lol": ("member", "lol"), "sports": ("member"
 ART = frozenset(("dust2", "mirage", "inferno", "nuke", "ancient", "anubis", "train", "overpass", "cache", "nba", "nba-home", "nfl", "soccer",
                  "tennis-hard", "tennis-clay", "tennis-grass", "tennis-indoor", "rift-blue", "rift-red"))
 # cl-1 (2026-12-03): the player card's two self-hosted fonts (web/v3/font, SIL OFL 1.1, LICENSE.txt beside them). Fixed names only.
-FONT = frozenset(("inter-latin", "inter-latin-ext", "manrope-latin", "manrope-latin-ext"))
+FONT = frozenset(("inter-latin", "inter-latin-ext", "manrope-latin", "manrope-latin-ext", "board-display"))
 # cl-4 (2026-12-03): CS2 map photos on the card's map tiles (web/v3/photo, manifest.json beside them records source and basis).
 PHOTO = frozenset(f"map-{m}-{w}" for m in ("dust2", "mirage", "inferno", "nuke", "ancient", "anubis", "train", "overpass", "cache", "vertigo")
                   for w in (320, 640))
@@ -111,6 +111,10 @@ def route(path):
         name = m.group(4)
         if name not in FONT:
             return None
+        if name == "board-display":
+            # Static 790 cut of our own Manrope. Keep all board faces on the
+            # same font route so a client can disable them as a group.
+            return _file(V3.parent / "iphone" / "PGWDisplay-ExtraBold.woff2"), CTYPE[".woff2"], ("v3", "font", name)
         return _file(V3 / "font" / (name + ".woff2")), CTYPE[".woff2"], ("v3", "font", name)
     name = f"{m.group(1)}.{m.group(2)}"
     return bundle(name), CTYPE["." + m.group(2)], ("v3", name)
@@ -128,8 +132,26 @@ def tour_on():
     return os.environ.get("SCOUT_TOUR", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+# changelog-bell-1220 (WAVE_B_SPEC S22, bell_feed.py): the bell, What's new, Share to Discord (bell.*) and the per-page tours on the
+# walkthrough engine (page-tours.js, after tour.js) - appended to the member bundles only while SCOUT_WB_POLISH=1 (server DEFAULT_ON;
+# Render "0" = the bundles' earlier bytes). Kept out of BUNDLES so that table stays one line per bundle for the other tracks.
+POLISH_PARTS = {"member.css": ("bell.css",), "member.js": ("bell.js", "page-tours.js")}
+
+# distinct-1220 (distinct_api.py): the slip check, Explain this slip, tracked-pick updates, My picks review and share card are the
+# member bundles' own parts (web/v3/distinct.css, distinct.js), so they need no route or page tag. With every SCOUT_WB_* flag of
+# that track at "0" the member bundles are the earlier bytes.
+DISTINCT_PARTS = ("distinct.css", "distinct.js")
+
+
+def _distinct_on():
+    import distinct_api
+    return distinct_api.any_on()
+
+
 def bundle(name):
     parts = BUNDLES[name]
+    if name.startswith("member."):                                              # distinct-1220
+        parts = (parts + ((DISTINCT_PARTS[0],) if name.endswith(".css") else (DISTINCT_PARTS[1],))) if _distinct_on() else parts
     if name.startswith("member.") and os.environ.get("SCOUT_CS2_COMPARE") == "0":
         parts = tuple(p for p in parts if p not in ("duos.css", "duos.js", "duo-card.js"))
     if name.startswith("member.") and os.environ.get("SCOUT_RESEARCH_1220") == "0":
@@ -139,6 +161,10 @@ def bundle(name):
         parts = tuple(p for p in parts if not p.startswith("research-tickets."))
     if not tour_on():
         parts = tuple(p for p in parts if p not in TOUR_PARTS)
+    # --- changelog-bell-1220 (SCOUT_WB_POLISH, server DEFAULT_ON): bell + What's new + Share to Discord + page tours, last ---
+    if name in POLISH_PARTS and os.environ.get("SCOUT_WB_POLISH", "").strip() == "1":
+        parts = tuple(parts) + POLISH_PARTS[name]
+    # --- /changelog-bell-1220 ---
     mtimes = tuple((V3 / p).stat().st_mtime for p in parts)
     hit = _BUNDLE.get(name)
     if hit and hit[0] == mtimes:

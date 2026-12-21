@@ -77,6 +77,24 @@ export function mount(C) {
   /* tour-1220: what this page's /me answer already said (features, sports), read only, for the walkthrough and guide. No request.
      Defined only while /me says the tour is on (SCOUT_TOUR): with the flag off the page has no getter at all. */
   if(R.me?.features?.tour===true)window.GraderMe=()=>({features:JSON.parse(JSON.stringify(R.me?.features||{})),sports:allowed(),labels:{...SPORTS},alerts:ALERT_WORD});
+  /* Only rows the checked open path can resolve. Exchange-only quotes live in a separate, local detail sheet.
+     Bell reads use the same session checks as My picks, including the /mine account handle. */
+  window.GraderBell=()=>({records:isExchange(H.book)?H.records:boardSource(),notices:H.notices.slice(),alerts:H.alerts.slice(),watch:H.watch.slice(),
+    member:R.me?.member,read:path=>['mine','bell','potd'].includes(path)?api(path):Promise.resolve(null),
+    matches:(r,f)=>matches(r,{sport:'all',book:'all',side:'all',minGrade:'all',...f}),key,playerKey,graded:r=>graded(r),
+    unavailable:r=>!!unavailableReason(r)||C.started(r),
+    edge:r=>{const v=edgeValue(r);if(v==null)return null;const ev=P('edge')&&!!evOf(r),par=ev?evOf(r):edgeBe(r);   /* the board's own Edge cell */
+      return {v,kind:ev?'ev':'pts',entry:par?(par.entry||''):(COLS?.entry||'Underdog standard')+' entry'};},
+    open:k=>{H.pendingOpen=String(k||'').slice(0,300);openPending();}});
+
+  /* The member bundle reads local copies of the legs and receipts. Only its four named actions
+     can use this bridge to the account-checked API, including the quota-bearing Genie question. */
+  function distinctRequest(path,body) {
+    const routes=body===undefined?['pick-events','my-review']:['slip-explain','genie-slip'];
+    if(!R.me?.member||!routes.includes(path))return Promise.reject(new Error('Unavailable action'));
+    return api(path,body);
+  }
+  window.GraderDistinct=(()=>{let ref=null,n=0;return Object.freeze({request:distinctRequest,legs:()=>T.legs.map(l=>({id:l.id,sport:l.sport,book:l.book,row_id:l.row_id,side:l.side,line:l.line,player:l.player,team:l.team,event_id:l.event_id,player_key:l.player_key,stat:l.stat,period:l.period,stat_label:l.stat_label,line_type:l.line_type||l.gen?.line_type||R.boards[l.sport]?.recs?.get(C.offerKey(l.book,l.row_id))?.market?.line_type||null})),mine:()=>T.mine?JSON.parse(JSON.stringify(T.mine)):null,rev:()=>T.mine?T.mine.rev:null,stamp:()=>{if(T.mine!==ref){ref=T.mine;n++;}return T.mine?n+'|'+(T.mine.receipts||[]).length+'|'+(T.mine.slips||[]).length:null;}});})();   /* review-1220: line_type + rev/stamp (copy the doc only when it changed) */
   /* owner 2026-11-05: a book shows in the Platform toggle only on a sport tab where it has lines right now. Extra books: the shared
      /book-lines counts (null until the first read, so extra buttons start hidden; a failed read keeps the last good copy). PrizePicks /
      Underdog: a row on the board for that sport (shown while the sport is still loading). */

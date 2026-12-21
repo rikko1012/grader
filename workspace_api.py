@@ -4289,6 +4289,11 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
     fn = (GET if method == "GET" else POST).get(name)
     if fn is None and name == "review-ask" and os.environ.get("SCOUT_REVIEW_ASK", "").strip() == "1":
         fn = REVIEW_ASK["GET" if method == "GET" else "POST"]
+    # --- changelog-bell-1220 (bell_feed.py, SCOUT_WB_POLISH): GET bell, POST tour-step; off = the unknown-route answer ---
+    if fn is None and name in ("bell", "tour-step") and os.environ.get("SCOUT_WB_POLISH", "").strip() == "1":
+        import bell_feed
+        fn = bell_feed.route(method, name)
+    # --- /changelog-bell-1220 ---
     if fn is None and name == "genie" and os.environ.get("SCOUT_GENIE") == "1":
         fn = GENIE["GET" if method == "GET" else "POST"]
     if (fn is None and method == "GET" and name in ("player-research", "player-split", "research-index", "community", "research-games")
@@ -4337,6 +4342,10 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
     if fn is None and method == "GET" and name in ("research", "research-split", "defense-rankings"):
         import research_api                          # research-1220 (RESEARCH_TABS_1220, on unless "0"): off = the unknown route
         fn = research_api.ROUTES[name] if research_api.on() else None
+
+    if fn is None:                                   # distinct-1220 (distinct_api.py, SCOUT_WB_* each on unless "0"): off = the unknown-route answer
+        import distinct_api
+        fn = distinct_api.route(method, name)
     if fn is None:
         if method == "GET":
             return h.send(404, {"error": "not found"})
@@ -4354,7 +4363,7 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
     # An older browser tab may still have a draft after another tab signed
     # into a different account. The signed-in session alone grants access.
     # This optional consistency check can only refuse a mismatched request.
-    if name in ("state", "mine", "track"):
+    if name in ("state", "mine", "track", "pick-events", "my-review", "slip-explain", "genie-slip"):
         expected = getattr(h, "headers", {}).get("X-Upgrade-Member")
         if expected is not None and expected != member:
             if method == "POST":

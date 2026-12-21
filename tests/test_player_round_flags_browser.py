@@ -48,6 +48,10 @@ def test_only_known_round_scores_enter_member_splits(browser, env, ns, monkeypat
         page.goto(env.url + "/#/board?sport=" + sport)
         page.locator("#hub-rows tr[data-record]").filter(has_text="Kaito").locator(".h-player").first.click()
         log = page.locator(".v3s-log")
+        # The saved five-row summary can render before the map-score response.
+        # Keep the whole assertion, but wait for the enriched header before
+        # opening the details so the response cannot replace an open table.
+        log.locator("thead").filter(has_text="Flags").wait_for(state="attached")
         log.locator("summary").filter(has_text="5 results").click()
         assert log.locator("thead").inner_text().lower().count("flags") == 1
         assert "overtime" not in log.locator("thead").inner_text().lower()

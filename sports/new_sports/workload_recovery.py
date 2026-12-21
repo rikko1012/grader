@@ -246,6 +246,9 @@ def _reconcile(root, end_time, clock, *, single=False, journal=None, hints=None)
                 checked.append(ref)
                 if not r or r["status"] not in settle.DECIDED:
                     continue
+                if r.get("settle_overlay"):             # valcod-1220: overlay-decided receipts feed no trial
+                    rejected += 1
+                    continue
                 shadow = r.get("shadow") or {}
                 if (r["side"] != side or settle.offer_key(r) != key or shadow.get("clock") != "wall"
                         or [r["event_id"],r["player_id"],r["stat"],r["scope"]] != [event,player,stat,scope]

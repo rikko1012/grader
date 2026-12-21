@@ -63,6 +63,120 @@ No model tag change. Nothing below moves a forecast, chance, side, letter or sta
   - A flag at a gap of 5 pts or more.
 - **kes-1** (`SCOUT_KALSHI_ESPORTS_STATS`): admin-only discovery of Kalshi esports player-stat series. It feeds nothing.
 
+## 2026-12-20 · grades-nhl-1220: NHL letter gate nhl-g-1220 (no NHL letters today) + nhl-g1 projection (not live)
+
+- **Gate** `gradecore/nhl_grades.py`, switch `SPORTS_NHL_GRADES` (ON by default, `=0` off). An NHL row gets a letter only when
+  its exact cohort (platform, stat, full game, standard, ns-base-3 + artifact `e0ca1d26...`) is in `gradecore/nhl_grades_1220.json`;
+  the entry's tested band is the lowest chance that may carry a letter (below it: Lean, 0U). Hook: two delimited
+  `grades-nhl-1220` hunks in `gradecore/new_sports_policy.py` (`status`, `grade`); every other cohort keeps the NS-REL-3 path.
+- **Test** (protocol frozen in commit 36aab7e5d before scoring, sha `fa610991...`; runner `scripts/nhl_grades_wf_1220.py`;
+  evidence `gradecore/reports/nhl_grades_wf_1220.json`): 3,946 props, 44 games, game-days Dec 14-19, last ns-base-3 receipt
+  before the start, settled from NHL box scores. Selection Dec 14-16, test Dec 17-19, bands 57% / 60%, pass = test lower bound
+  (game-grouped 95%) above 54.2% + selection >= 56% + beats the majority-side rule. **Result: zero markets pass, the table is
+  empty, no NHL row changes.** Nearest: PrizePicks shots on goal at 57%+ won 58.3% of 144 [50.8, 65.5]. Underdog cannot pass:
+  per-side payouts (often 0.6-0.8x on 0.5 Unders) were not saved with the receipts.
+- **nhl-g1** (`sports/new_sports/nhl_proj.py`): TOI x shrunk rate x opponent allowance, goalie saves = shots against x save
+  rate, negative binomial. Scored on the same rows; no market shows a win-rate gain over ns-base-3 whose interval excludes 0
+  (e.g. PrizePicks hits +3.3 pts [-0.6, +7.4], shots on goal -1.7 [-6.4, +3.0]); Brier lower on 11 of 12 markets (PrizePicks
+  points higher; blocked shots equal to 4 decimals). Not wired: the board keeps printing ns-base-3 chances.
+- **Review fixes (same day, remove-only, no row changes).** Addendum `gradecore/nhl_grades_protocol_1220_addendum.md` (written
+  after scoring; frozen protocol and its pass untouched): a market enters the table only if it passes AND its test half is not
+  >= 90% one side, its stated chance is within 5 points of its won rate, and EVERY pre-start revision (8,401 settled rows, not
+  only the last) also clears 54.2% game-grouped. The runner now writes the table itself from `passing_L` (CI checks equality),
+  stores the receipts folder relative to the ops folder, and adds a settlement cross-check: receipts' own results vs box
+  scores, per (game, player, stat): **1,436 of 1,440 match; 4 later corrections, all box +1 (3 shots on goal, 1 blocked
+  shots)** (the earlier 1,437 / 3 was off by one). Rerun: every pre-existing evidence field identical apart from `run_at` and
+  the folder name; still zero markets admitted. The live model's stated chances run high: PrizePicks shots on goal at 57%+
+  stated 64.6%, won 58.3%. Switch visible as `new.nhl_grades` in the sports runtime flags; `=0` rollback tested through
+  `member._policy` and `member.regate`.
+- **Caveats.** The test half was not fully unseen: Dec 17 is in it, and the proj-1217 study of Dec 15-17 lines was read before
+  the freeze. nhl-g1 (evidence only) builds its population as of game-day 10:00 UTC, which can include games after an earlier
+  receipt's time, and uses the latest stat correction; the next protocol fixes both and scores every revision as primary.
+
+## 2026-12-20 · valcod-1220: Valorant / CoD settlement rules + NS-REL-3 evaluator + VAL_GRADES / COD_GRADES
+
+Branch `claude/grades-valcod-1220`. **No letter, chance, side or stake moves today**: no Valorant or CoD cohort is near
+NS-REL-3's 300 settled offers / 60 events. No CS2, LoL, Dota or other new-sport code path changes; ns-base-3 (forecast.py,
+research.MARKETS) and settle.py are not edited, so the model artifact sha and the settle source hashes are unchanged.
+
+- **valcod-settle-1220** (sports/new_sports/valcod_settle.py; the shadow runner's one settle call goes through it). Valorant
+  and CoD lines that ns-settle-1 held as `rule_unverified` now settle:
+  - `SCOUT_VALCOD_UD_RULES` (default on, `=0` rollback): Underdog Valorant overtime counts. Basis: Underdog's official
+    esports scoring page (U1 in research/cs2_accuracy_2y/PLATFORM_RULES.md), "For CS and Valorant, overtime stats ... DO count".
+  - `SCOUT_VALCOD_PP_RULES` (default on, `=0` rollback): PrizePicks Maps 1-2 / 1-3 count their named maps only, and Valorant
+    overtime counts. PrizePicks publishes no esports page, so this is a **registered assumption**: the same A1 assumption that
+    settles PrizePicks Dota, and the CS2 board's practice. Every receipt names the rule and the basis `registered_assumption`.
+    Member-visible: member Track results (member.settle_answers) read these receipts, so tracked Valorant / CoD lines that
+    were held as unverified now settle.
+  - A receipt an overlay rule decided is stamped `settle_overlay = valcod-settle-1220:<sha12>`; others are unchanged.
+    Private trials (counts-1, deployment-2, opponent / workload trials, residual challenger, workload recovery) skip stamped
+    receipts, so their versions (which hash settle.py) keep meaning what they did.
+  - Rollback reaches earlier results: with a platform's switch at `0`, its stamped receipts read as `rule_unverified` in the
+    evaluator and leave member Track (set it on worker AND web). Receipts are append-only and stay; the ops side record
+    still counts them.
+  - Why: the Valorant 46-26 standard record was a biased subset. On 32,918 VLR Maps 1-2 player-series, a line settled only when
+    no map 3 was played and neither map went to overtime (46.7% of series, mean 27.6 kills against 29.2 for all series), so
+    the scored lines leaned Under by construction. 242 of 318 Valorant and 227 of 241 CoD selected lines were unverified.
+- **valcod-release-1220** (sports/new_sports/valcod_release.py): the first producer of NS-REL-3 artifacts. Every 30 min in
+  the shadow worker (`SCOUT_VALCOD_RELEASE`, default on; held passes retry after 5 min), each Valorant / CoD
+  cohort is scored on its own forward captures (live store + sealed segments), exactly as the frozen protocol says. The
+  summary is in ops `valcod_release`, with what is still missing per cohort.
+  - Evaluator release rule (constants STREAK_K=3, STREAK_GAP_S=24 h, STREAK_NEW=50, STALE_S=6 h): a cohort's artifact reaches
+    the gate folder only after 3 consecutive complete eligible looks, each >= 24 h and >= 50 settled offers after the
+    previous counted one; a failing look resets it and removes the file; a gate file older than 6 h authorises nothing.
+    This limits letters from one lucky look; it is not a formal repeated-looks correction.
+  - Reported, not gated: Brier difference on offers an assumed rule helped settle vs the rest.
+- **VAL_GRADES / COD_GRADES** (default on, `=0` rollback): a Valorant / CoD row's policy reads its own cohort's artifact.
+  gradecore.new_sports_policy re-derives every threshold, so a letter appears only for a cohort that passes NS-REL-3 on its
+  forward record. A failing or missing artifact leaves the row exactly as today ("Model estimate", no letter). The
+  protocol verdict says "eligible_for_owner_review"; with the switch on there is no separate owner review of the
+  artifact. Members still see the sport only with `SCOUT_NEWSPORT_MEMBER_VALORANT` / `SCOUT_NEWSPORT_MEMBER_COD`.
+  `SCOUT_VALCOD_RELEASE=0` also stops letters.
+
+## 2026-12-20 · mw-1 (mlb-wnba-1220): MLB / WNBA shown chance before the seasons (branch claude/mlb-wnba-1220, NOT merged)
+
+- **What:** `sports/new_sports/mlbwnba.py`. On the markets that passed a frozen walk-forward test on the 2026 seasons, the member
+  row of a hidden new sport shows mw-1's chance instead of the ns-base-3 receipt's: MLB hits, hits+runs+RBIs, runs, RBIs, home
+  runs, pitcher strikeouts, hits allowed; WNBA PRA, P+A, P+R, assists. Every other market keeps ns-base-3. mw-1 = starts-only
+  history (spring training / WBC / preseason / All-Star dropped), rate shrunk to the role prior, opposing probable starter
+  (hitters) / opposing lineup (pitchers) / opponent allowed per minute (WNBA), MLB park, the frozen ns-base-3 count helpers.
+- **Letters:** none. No MLB / WNBA line has been captured, so no market can pass a real-line test; letters stay the runbook's
+  ns-gp-1 gate, and a row whose chance mw-1 replaced never keeps a letter, stake or slip (its authority was evaluated on
+  ns-base-3's chances). Frozen real-line letter rule: cs2_scout_ops/logs/upgrade_1220/mlb_wnba/PROTOCOL.md (sha 46c4932c).
+- **Evidence:** REPORT.md beside the protocol. Test windows MLB 2026-07-01..10-29, WNBA 07-15..11-01; ranked probability score
+  vs ns-base-3 with game-grouped CIs, e.g. MLB hits -0.0074 [-0.0089, -0.0059], pitcher strikeouts -0.0254 [-0.0395, -0.0104],
+  WNBA PRA -0.0412 [-0.0613, -0.0215]; proxy-line log loss / ECE / side checks held. Projection evidence, not results at lines.
+- **Switches:** `SPORTS_MLB` / `SPORTS_WNBA` (default on, `0` = the ns-base-3 rows as before). They never publish a sport:
+  tabs stay `SCOUT_NEWSPORT_MEMBER_<SPORT>` (default off) and show only while the snapshot has rows (hidden until lines post).
+  The receipt id / model version on each row are unchanged (forecast.base keeps ns-base-3's numbers, forecast.shown_model =
+  "mw-1"). No CS2 / LoL / Dota / NBA / NFL code or model tag changes.
+- **Serving (review fixes 2026-12-20):** population tables are rebuilt by the member job right after the boards are written,
+  only for a sport whose member switch is on and whose board has rows, only when the file is > 6 h old, and only when 1.25x
+  the last measured refit fits before `job_deadline` (scheduler kill 90 s - 20 s); one archive open per sport, the row loop and
+  the SQLite query stop at the deadline (31 ms past it on the real 2026 MLB store; full refit 4.3 s plain / 11.3 s with the
+  archive union forced, this PC), attempt marker written before the refit (cool-down 15 min x 2^(attempts-1), <= 6 h).
+  By hand: `python -m sports.new_sports.mlbwnba`. The member build only reads that file (up to 24 h old), reads schedule facts
+  once per (event, team), projects SHOWN rows (8 s cap, projections cached 30 min in `<sport>/mw1-proj.json`) and records each
+  shown mw-1 chance once in `<sport>/mw1-shown.db` for the later real-line score. Rows whose chance mw-1 replaced are not
+  sampled by the published-workload-1 shadow journal (its receipt-equality check).
+- **Scope gates (only remove mw-1 rows, never add):** a line outside the tested games (spring training / WBC / preseason by the
+  receipt's own event id and start; an opponent that is not a club in the tables, e.g. All-Star) keeps ns-base-3; WNBA All-Star
+  games never enter a player's history. **Hitter markets are conditional on starting:** the test scored starts only; on
+  regular starters (>= 10 starts in the 14 days before the forecast, defined before computing) the SHOWN hitter markets still
+  beat ns-base-3 with every settled appearance counted (hits -0.0048 [-0.0065, -0.0029], H+R+RBI -0.0111 [-0.0149, -0.0072]);
+  on all hitters with >= 5 starts, hits and H+R+RBI did not (CI crosses 0; non-start rows +0.05 / +0.09, both models biased
+  high there). So an MLB hitter row shows mw-1 only for a regular starter; others keep ns-base-3 (`mw1_not_regular`).
+  The gate is a subgroup chosen after the all-hitter result failed and is used only to remove rows; the sensitivity window
+  (July-October) never covered the season's first weeks. Consequence: for about the first two weeks of the season (and after
+  an injury return) no hitter qualifies, so MLB hitter rows stay ns-base-3 exactly when the tab first opens. WNBA project()
+  change (All-Star games out of histories) reproduces the study's WNBA test rows byte for byte (sha256 0e539df4...).
+- **Card data:** `forecast.sample` = mw-1's own starts; `forecast.matchup` = opponent / park adjustment, opposing probable
+  starter (name, throwing hand), and an MLB hitter's per-game average vs RHP / LHP starters (research only, weight 0: no
+  walk-forward test has scored the hand split; it never moves the chance; hands come from the existing roster read, now
+  `hydrate=person`). workspace_newsports names the model (`scout.projection_model`) and lists these rows. Hands come only
+  from the current active rosters of teams with offers, so early on most past opposing starters have no known hand and the
+  split covers few games; no split yet for total bases (not SHOWN) or pitcher strikeouts.
+
 ## 2026-12-20 · unpark-0-1220: CS2 correctness holds ON by default + settle-2399658 (owner: "No more shadow tests")
 
 - **CS2_NO_LEGACY** (cs2_holds.no_legacy) is ON by default: an old-pipeline grade made because the performance model failed for a non-transient reason is held like an HLTV blip (board keeps the last grade or hides the line, nothing logged). `CS2_NO_LEGACY=0` rolls back; a blank value keeps it on. Replay of the latest 1,000 saved forecasts (2026-12-19 06:27 to 12-20 00:58 UTC): perf-cm2 935, perf-2 58, perf-2-bo3 7, legacy 0, so no logged line changes today.

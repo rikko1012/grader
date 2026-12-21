@@ -248,7 +248,8 @@
   ];
 
   /* ------------------------------------------------------------------ the overlay */
-  var T = {on: false, i: -1, list: [], seq: 0, el: null, card: null, spot: null, live: null, from: null, rowKey: null, openedCard: false, raf: 0, auto: false};
+  var T = {on: false, i: -1, list: [], seq: 0, el: null, card: null, spot: null, live: null, from: null, rowKey: null, openedCard: false, raf: 0, auto: false,
+    page: null, seen: [], done: false};   /* changelog-bell-1220: page = the page tour's id (null = the walkthrough) */
   function build() {
     if (T.el) return;
     var o = D.createElement('div');
@@ -276,12 +277,16 @@
       var a = b.getAttribute('data-tour');
       if (a === 'next') go(1);
       else if (a === 'back') go(-1);
-      else if (a === 'skip' || a === 'finish') close();
+      else if (a === 'skip' || a === 'finish') { T.done = a === 'finish'; close(); }   /* changelog-bell-1220: T.done */
       else if (a === 'guide') { close(); openGuide(); }
     });
   }
   function acts(step, k, n) {
     var back = k > 0 ? '<button type="button" class="sc-tour__btn" data-tour="back">Back</button>' : '';
+    /* --- changelog-bell-1220: a page tour (start({id, steps})) ends on Done, not on the guide --- */
+    if (T.page && k === n - 1) return '<button type="button" class="sc-tour__skip" data-tour="skip">Close</button><span class="sc-tour__sp"></span>' + back +
+      '<button type="button" class="sc-tour__btn sc-tour__go" data-tour="finish">Done</button>';
+    /* --- /changelog-bell-1220 --- */
     if (step.last || k === n - 1) {
       return '<button type="button" class="sc-tour__skip" data-tour="finish">Finish</button><span class="sc-tour__sp"></span>' + back +
         '<button type="button" class="sc-tour__btn sc-tour__go" data-tour="guide">' + ICON_GUIDE + 'Open the guide</button>';
@@ -398,6 +403,7 @@
         return show(nk, dir < 0 && k === 0 ? 1 : dir);
       }
       T.i = k;
+      if (T.seen.indexOf(step.id) < 0) T.seen.push(step.id);   /* changelog-bell-1220: the steps shown, for scout:tour-end */
       var n = T.list.length;
       D.getElementById('sc-tour-n').textContent = 'Step ' + (k + 1) + ' of ' + n;
       T.card.querySelector('.sc-tour__bar i').style.width = Math.round((k + 1) / n * 100) + '%';
@@ -429,9 +435,12 @@
     T.auto = !!o.auto; T.rowKey = null; T.openedCard = false;
     var hc = $('hub-center');                                /* the board's place, given back on close (not another section's) */
     T.scroll = boardShown() && !G.on ? [hc ? hc.scrollTop : 0, window.scrollX, window.scrollY] : null;
-    T.list = STEPS.filter(function (s) { try { return s.has(); } catch (e) { return false; } });
-    if (!T.list.length) return false;
-    markSeen();
+    /* --- changelog-bell-1220: start({id, steps}) runs a page tour (web/v3/page-tours.js) on this engine; it never writes KEY --- */
+    T.page = o.id && Array.isArray(o.steps) ? String(o.id) : null; T.seen = []; T.done = false;
+    T.list = (T.page ? o.steps : STEPS).filter(function (s) { try { return s.has(); } catch (e) { return false; } });
+    if (!T.list.length) { T.page = null; T.scroll = null; return false; }
+    if (!T.page) markSeen();
+    /* --- /changelog-bell-1220 --- */
     T.on = true; T.i = -1;
     T.el.hidden = false;
     root.classList.add('sc-tour-on');
@@ -448,7 +457,12 @@
     T.openedCard = false;
     var sc = T.scroll; T.scroll = null;                       /* where the member was before the tour scrolled to its targets */
     if (sc) { var hc = $('hub-center'); if (hc) hc.scrollTop = sc[0]; window.scrollTo(sc[1], sc[2]); }
-    markSeen();
+    /* --- changelog-bell-1220: which steps were shown and whether Done was pressed (page-tours.js counts them; no member id) --- */
+    var endId = T.page || 'walkthrough', endSeen = T.seen.slice(), endDone = T.done;
+    if (!T.page) markSeen();
+    T.page = null;
+    try { D.dispatchEvent(new CustomEvent('scout:tour-end', {detail: {id: endId, seen: endSeen, done: endDone}})); } catch (e) { /* old browser */ }
+    /* --- /changelog-bell-1220 --- */
     T.live.textContent = 'Tour closed.';
     var f = T.from; T.from = null;
     if (f && f.isConnected && f !== D.body && vis(f)) { try { f.focus({preventScroll: true}); } catch (e) { /* not focusable */ } }
@@ -697,5 +711,8 @@
     guideRoute();
     autoOpen();
   });
-  window.scoutTour = {start: function () { return start({}); }, close: close, guide: openGuide, key: KEY};
+  window.scoutTour = {start: function () { return start({}); }, close: close, guide: openGuide, key: KEY,
+    /* changelog-bell-1220: page tours (web/v3/page-tours.js) and the helpers their steps share */
+    run: function (o) { return start(o || {}); }, on: function () { return T.on; }, wait: wait, vis: vis, first: first, ensureBoard: ensureBoard,
+    openCard: openCard, closeCard: closeCard, cardOpen: cardOpen};
 })();

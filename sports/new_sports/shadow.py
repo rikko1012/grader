@@ -873,13 +873,22 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     settled += 1
                     decided = True
                     for side in sorted(offer["sides"]):
-                        receipt = settle.settle_from_history(root, offer, r.get("identity"), side,
-                                                             settled_at=at_iso, event_reader=event_reader)
+                        # valcod-1220: Valorant / CoD rule overlay (valcod_settle; every other sport = settle.py unchanged)
+                        from .valcod_settle import settle_from_history as _settle_side
+                        receipt = _settle_side(root, offer, r.get("identity"), side, env=env,
+                                               settled_at=at_iso, event_reader=event_reader)
                         receipt["shadow"] = {"runner": RUNNER, "clock": clock_name,
                                              "forecast_inputs_hash": r.get("inputs_hash")}
                         if writer is None:
                             writer = handles.enter_context(closing(settle._connect(spath)))
                         res = settle.record(spath, receipt, _connection=writer)
+                        if receipt.get("settle_overlay"):
+                            # valcod-1220: decided by a valcod_settle overlay rule. No private trial reads it (their versions
+                            # hash settle.py only): no arrival hint, opponent / workload outcome or residual feedback.
+                            counter[f"{res}:{receipt['status']}" + (f":{receipt['reason']}"
+                                                                    if receipt["status"] == "pending" else "")] += 1
+                            decided = decided and (receipt["status"] in settle.DECIDED or res == "kept")
+                            continue
                         if (not supplied and receipt["status"] in settle.DECIDED and len(arrival_hints) < 300
                                 and res in ("inserted", "correction")):
                             try:
@@ -1117,6 +1126,17 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
             report["side_counts"] = "budget"
         except Exception as exc:
             report["side_counts"] = type(exc).__name__
+    # valcod-1220: NS-REL-3 release evaluation of Valorant / CoD cohorts (valcod_release; every 30 min; rollback
+    # SCOUT_VALCOD_RELEASE=0). Spare time only, after the required work and the side record.
+    left = budget_s + SUMMARY_SLACK_S - (clock() - t0)
+    if (not supplied and not stop and report["status"] in ("ok", "budget") and left >= 8
+            and env.get("SCOUT_VALCOD_RELEASE", "1") == "1"
+            and any(not sports or sp in sports for sp in ("valorant", "cod"))):
+        try:
+            from .valcod_release import evaluate as valcod_evaluate
+            report["valcod_release"] = valcod_evaluate(root, seconds=min(20, left - 4), clock=clock, env=env)
+        except Exception as exc:
+            report["valcod_release"] = type(exc).__name__
     # Counts-1 uses only spare time after required work and earlier trials.
     left = budget_s + SUMMARY_SLACK_S - (clock() - t0)
     if (not supplied and not stop and report["status"] in ("ok", "budget") and left >= 8

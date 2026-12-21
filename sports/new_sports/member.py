@@ -448,10 +448,12 @@ def history_of(r, line):
     return games, {f"l{n}": tally(n) for n in (5, 10, 20)}
 
 
-def _policy(sport, offer, r, env):
+def _policy(sport, offer, r, env, root=None):    # valcod-1220: root names the cohort artifacts
     """gradecore.new_sports_policy.grade for this row's exact cohort (the receipt's own model version and artifact)."""
     from gradecore import new_sports_policy as nsp
     p = r["outcome_probs"]
+    from .valcod_release import env_for                 # valcod-1220: VAL_GRADES / COD_GRADES (this cohort's own artifact)
+    env = env_for(root, sport, offer, env)
     try:
         g = nsp.grade(sport, p["over"], p["under"], p["push"], tuple(offer["sides"]), offer["platform"], r["version"],
                       env=env, variant=offer["variant"], stat=offer["stat"], scope=offer["scope"],
@@ -687,7 +689,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 unjoined("forecast_stale")
                 continue
             line = number(o["line"])
-            pol = _policy(sport, o, r, env)
+            pol = _policy(sport, o, r, env, root)       # valcod-1220
             if pol is None:
                 count("probabilities_invalid")
                 unjoined()
@@ -769,6 +771,17 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     fit_rows(doc, max_rows, max_bytes)
     counts["rows"] = len(rows)
     counts["rows_joined"] = sum(1 for r in rows if "forecast" in r)
+    # mw-1220 (mlb-wnba-1220): MLB / WNBA mw-1 shown chance on walk-forward-passed markets, no letter on those rows
+    # (sports/new_sports/mlbwnba.py, SPORTS_MLB / SPORTS_WNBA, default on, "0" = the ns-base-3 rows as before). Reads the
+    # tables file only (refit runs after publication, below in main). Optional: never blocks the board.
+    if sport in ("mlb", "wnba") and rows:
+        try:
+            from . import mlbwnba
+            mlbwnba.attach(root, sport, doc, now, env, max_bytes - len(_canon(doc).encode()) - 256,
+                           max(0.0, budget_s - (clock() - t0)), counts, clock)
+        except Exception as exc:
+            counts["mw1_unavailable"] = type(exc).__name__
+    # /mw-1220
     if rotation:
         try:
             cbb_rotation.attach(root / sport / "history.db", doc, rotation,
@@ -1003,9 +1016,19 @@ def regate(doc, env=None):
             o, f = row["offer"], row["forecast"]
             k = (doc["sport"], o["platform"], o["variant"], o["stat"], o["scope"], f["version"], f["artifact_sha256"])
             if k not in memo:
-                memo[k] = nsp.status(k[0], k[5], env, platform=k[1], variant=k[2], stat=k[3], scope=k[4],
-                                     model_artifact_sha256=k[6])["letters"]
-            if not memo[k]:
+                from .valcod_release import env_for     # valcod-1220: the same per-cohort env as _policy (root via env)
+                cenv = env_for(None, k[0], {"platform": k[1], "variant": k[2], "stat": k[3], "scope": k[4]}, env)
+                memo[k] = nsp.status(k[0], k[5], cenv, platform=k[1], variant=k[2], stat=k[3], scope=k[4],
+                                     model_artifact_sha256=k[6])
+            gate = memo[k]
+            keep = gate["letters"]
+            # NHL's tested minimum is per cohort, but chosen_p is the individual
+            # offer's decided-side chance. Withdraw a superseded grade outright:
+            # only a new snapshot can award a different letter or a new Lean.
+            if k[0] == "nhl" and gate.get("min_chance") is not None and pol.get("letter") != "Lean":
+                p = pol.get("chosen_p")
+                keep = keep and _num(p) and gate["min_chance"] <= p <= 1
+            if not keep:
                 row = dict(row, policy=_withheld(pol))
         rows.append(row)
     return dict(doc, rows=rows)
@@ -1023,6 +1046,8 @@ def board(root, sport, env=None, now=None):
     doc = current(root, sport, env, now)
     if doc is None:
         return 503, {"error": "board_unavailable"}
+    from .valcod_release import board_env, board_key as valcod_board_key    # valcod-1220
+    env = board_env(root, sport, env)                   # valcod-1220: regate reads THIS root's cohort artifacts
     from gradecore import new_sports_policy as nsp
     art = (env.get(nsp.ARTIFACT_ENV) or "").strip()
     if art:
@@ -1030,6 +1055,10 @@ def board(root, sport, env=None, now=None):
     research_on = env.get("SCOUT_RESEARCH_1220") != "0"
     key = (doc["built_at"], id(doc), str(root), art, nsp._cache.get("key") if art else None, research_on)
     hit = _BOARD.get(sport)
+    key += valcod_board_key(root, sport, env)           # valcod-1220: a new / changed / expired cohort artifact re-gates
+    if sport == "nhl":
+        nhl_key = nsp.nhl_board_key(env)
+        key += (nhl_key,)
     if hit is not None and hit[0] == key:
         return 200, hit[1]
     public = regate(doc, env)
@@ -1038,6 +1067,12 @@ def board(root, sport, env=None, now=None):
         public.pop("research_boxes", None)
         public.pop("research_weather", None)
     body = _canon(public).encode("utf-8")
+    if sport == "nhl" and nhl_key != nsp.nhl_board_key(env):
+        # Keep research available during an atomic table swap. Do not cache
+        # the interim response or carry a grade across a policy change.
+        public["rows"] = [dict(row, policy=_withheld(row["policy"])) if (row.get("policy") or {}).get("letters")
+                          else row for row in public["rows"]]
+        return 200, _canon(public).encode("utf-8")
     _BOARD[sport] = (key, body)
     return 200, body
 
@@ -1096,7 +1131,7 @@ def validate(root, sport, q, env=None, now=None):
     pol = _policy(sport, o, {"outcome_probs": {"over": row["forecast"]["p_over"], "under": row["forecast"]["p_under"],
                                                "push": row["forecast"]["p_push"]},
                              "version": row["forecast"]["version"], "artifact_sha256": row["forecast"]["artifact_sha256"]},
-                  env)
+                  env, root)                            # valcod-1220
     stored = row.get("policy") or {}
     if pol is None or not pol["slip_ok"] or not stored.get("slip_ok") or pol["letter"] != stored.get("letter") \
             or pol["chosen_side"] != stored.get("chosen_side"):
@@ -1188,7 +1223,10 @@ def settle_answers(root, sport, ids):
                     or last.get("stat") != r.get("market") or last.get("scope") != r.get("period") \
                     or number(last.get("line")) != line:
                 continue
-            sides[side] = {"status": last["status"], "value": last.get("value"), "outcome": last.get("outcome"),
+            from .valcod_settle import withdrawn        # valcod-1220: a rolled-back overlay rule's results leave Track
+            if withdrawn(last):
+                continue
+            sides[side] ={"status": last["status"], "value": last.get("value"), "outcome": last.get("outcome"),
                            "receipt_id": last.get("id"), "seq": last.get("seq"), "settled_at": last.get("settled_at")}
         if sides:
             out[fid] = {"line": line, "sides": sides}
@@ -1224,6 +1262,21 @@ def main(argv=None):
                 print(json.dumps({"period_research": result},sort_keys=True))
         except Exception as exc:
             print(json.dumps({"period_research":type(exc).__name__}))
+        # mw-1220 (mlb-wnba-1220) refit: MLB / WNBA mw-1 tables (sports/new_sports/mlbwnba.py refit), after the boards are
+        # written and after the unguarded listed_research step (its own 11 s budget); only for a sport whose member switch is
+        # on and whose board has rows, only when the file is > 6 h old, and only when 1.25x the last measured refit fits
+        # before mlbwnba.job_deadline (scheduler kill - 20 s). Never changes a board.
+        if report.get("status") == "ok":
+            try:
+                from . import mlbwnba
+                due = [s for s in mlbwnba.SPORTS if member_on(s) and ((report.get("sports") or {}).get(s) or {}).get("rows")]
+                if due:
+                    output = mlbwnba.refit(a.root or _default_root(), sports=due, deadline=mlbwnba.job_deadline(started))
+                    if any(v in ("refit", "timeout", "deferred") for v in output.values()):
+                        print(json.dumps({"mw1_tables": output}, sort_keys=True))
+            except Exception as exc:
+                print(json.dumps({"mw1_tables": type(exc).__name__}))
+        # /mw-1220 refit
         # PG-09 pass is read-only on all normal stores and runs after both publications.
         spare = 68 - (time.monotonic() - started)
         if spare >= 3 and report["status"] == "ok":

@@ -24,3 +24,14 @@ Sources checked December 21, 2026.
 | `kalshi.jpg` | [Kalshi](https://apps.apple.com/us/app/id1632713844) · iOS icon |
 | `polymarket.png` | [Polymarket](https://polymarket.com/) · site icon |
 | `bovada.png` | [Bovada](https://www.bovada.lv/) · site icon |
+
+## Optional source labels for manual comparisons
+
+These icons identify a member’s own input. They do not add an automated feed.
+
+- [Novig](https://apps.apple.com/us/app/id6443958997) · `novig.jpg`
+- [BetMGM](https://apps.apple.com/us/app/id1430875409) · `betmgm.jpg`
+- [Caesars](https://apps.apple.com/us/app/id1413099571) · `caesars.jpg`
+- [Fanatics](https://apps.apple.com/us/app/id1616738407) · `fanatics.jpg`
+- [bet365](https://apps.apple.com/us/app/id1465717844) · `bet365.jpg`
+- [theScore Bet](https://apps.apple.com/us/app/id6463805689) · `thescore.jpg`

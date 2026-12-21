@@ -247,6 +247,7 @@
    try{matches=matchup(r,research,header.now?.()??Date.now());}catch{}
    try{const extra=V.matchFocus?.({r,doc,head,header,research});if(extra)matches='<div class="rx-detail">'+extra+'</div>'+matches;}catch{}
    try{news=V.lineReplay?.({r,doc,head,header,side,offers,sample,local:rows=>replay(r,side,rows,sample)}) ?? replay(r,side,offers,sample);}catch{}
+   try{news+=V.testLine?.({r,doc,head,header,side,sample}) || '';}catch{}
    try{news+=V.researchTape?.({r,doc,head,header,side,offers,research}) ?? timeline(r,doc,offers);}catch{try{news+=timeline(r,doc,offers);}catch{}}
    try{news+=V.researchCalls?.({r,doc,head,header,side,offers,research,sample})||'';}catch{}
    return {matchup:matches,markets:links,history:news?'<div class="rx-detail">'+news+'</div>':''};

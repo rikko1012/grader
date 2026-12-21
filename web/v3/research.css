@@ -1252,10 +1252,13 @@ html[data-ui-v3] dialog.rx-sheet .rx-exchange>div strong{font:720 22px/1.2 var(-
 /* Static weights for small screens where variable-font painting loses emphasis.
    These are the same local, cached title and label faces as the iPhone welcome. */
 @media screen and (max-width:480px){
-  @font-face{font-family:PGBoardDisplay;src:url("/iphone/PGWDisplay-ExtraBold.woff2") format("woff2");font-weight:700 800;font-style:normal;font-display:swap}
+  @font-face{font-family:PGBoardDisplay;src:url("/v3/font/board-display.woff2") format("woff2");font-weight:700 800;font-style:normal;font-display:swap}
+  @font-face{font-family:Manrope;src:url("/v3/font/board-display.woff2") format("woff2");font-weight:790;font-style:normal;font-display:swap}
   @font-face{font-family:PGBoardStrong;src:url("/iphone/PGWSans-Semibold.woff2") format("woff2");font-weight:600 750;font-style:normal;font-display:swap}
+  html[data-ui-v3][data-v3-page] #u-hub #hub-table .h-player b{
+    font-family:var(--pg-title)!important;font-weight:790!important
+  }
   html[data-ui-v3][data-v3-page] .sc-v3-bar .sc-brand,
-  html[data-ui-v3][data-v3-page] #u-hub #hub-table .h-player b,
   html[data-ui-v3][data-v3-page] body dialog.rx-sheet[data-kind=books] .rx-inner h2{
     font-family:PGBoardDisplay,var(--pg-title)!important
   }
@@ -1264,6 +1267,21 @@ html[data-ui-v3] dialog.rx-sheet .rx-exchange>div strong{font:720 22px/1.2 var(-
   html[data-ui-v3][data-v3-page] #u-hub #hub-sports button[aria-pressed=true],
   html[data-ui-v3][data-v3-page] #u-hub #hub-table>tbody>tr[data-record] :is(td.h-c-line>b,td.h-c-proj,.h-direction>span),
   html[data-ui-v3][data-v3-page] body dialog.rx-sheet .rx-book-menu button strong{
+    font-family:PGBoardStrong,var(--sc-font)!important
+  }
+}
+
+/* Keep names and the two numbers in a comparison readable at phone widths.
+   Use the same local type as the board and leave desktop layout untouched. */
+@media screen and (max-width:480px){
+  html[data-ui-v3][data-v3-page] body dialog.rx-sheet .rx-inner h2,
+  html[data-ui-v3][data-v3-page] #u-hub #hub-board-section .rx-body>header h2,
+  html[data-ui-v3][data-v3-page] #u-hub #hub-detail :is(.lr-heading h3,.lr-test summary>span){
+    font-family:PGBoardDisplay,var(--pg-title)!important
+  }
+  html[data-ui-v3][data-v3-page] #u-hub #hub-board-section .rx-body :is(h2,h3,.rx-person>span:last-child b,.rx-price>strong,.rx-track>b),
+  html[data-ui-v3][data-v3-page] body dialog.rx-sheet :is(.rx-game-name strong,.rx-offer>b,.rx-sports-menu section h3,footer button[data-rx=apply]),
+  html[data-ui-v3][data-v3-page] #u-hub #hub-detail :is(.lr-offer strong,.lr-offer>b,.lr-status strong,.lr-test b,.ml-count,.ml-fields label,.ml-fields input,.ml-fields button,.ml-books button){
     font-family:PGBoardStrong,var(--sc-font)!important
   }
 }

@@ -120,6 +120,9 @@ def roster(body,sport,team_id,observed):
             if not person.get('id') or not person.get('fullName'):continue
             players.append({'id':f'mlb:mlb:{person["id"]}','sport':sport,'team_id':team_id,
                 'name':person['fullName'],'aliases':[],'role':(p.get('position') or {}).get('abbreviation'),
-                'observed_at':observed,'context':{'status':p.get('status'),'jersey':p.get('jerseyNumber')}})
+                'observed_at':observed,'context':{'status':p.get('status'),'jersey':p.get('jerseyNumber'),
+                    # mw-1220 (mlb-wnba-1220): handedness when the roster read hydrates person (L / R / S), else absent
+                    **{k:(person.get(src) or {}).get('code') for k,src in (('bats','batSide'),('throws','pitchHand'))
+                       if (person.get(src) or {}).get('code') in ('L','R','S')}}})
     else:raise ValueError('unsupported roster source')
     return players
