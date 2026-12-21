@@ -55,6 +55,16 @@ def test_one_pass_anonymous_decimal_units_and_no_double_count(tmp_path, monkeypa
     assert sizes["writer_books_quotes"] == 2 and sizes["writer_books_ledger"] == 5
 
 
+def test_private_pregame_archive_counts_anonymously(tmp_path):
+    # A private job's database and live WAL occupy space without exposing
+    # an archive-specific key to the service.
+    _file(tmp_path, "pregame_news.db", 2_000_000)
+    _file(tmp_path, "pregame_news.db-wal", 100_000)
+    inv = storage_inventory.sample(tmp_path)
+    assert inv["data_mb"] == {"other": 2.1}
+    assert "pregame_news" not in json.dumps(inv)
+
+
 def test_unknown_until_a_day_of_samples_no_new_limits(tmp_path, monkeypatch):
     clock = [1797465600]
     monkeypatch.setenv("SCOUT_STORAGE_RUNWAY", "1")

@@ -19,7 +19,7 @@ _FILES = {**_DATABASES, **{p + "-wal": n + "_wal" for p, n in _DATABASES.items()
 _AREAS = frozenset((
     "canonical", "books", "model", "new_sports", "archive", "expansion", "games",
     "line_usual", "snapshots", "hardrock_spool", "results_public_cache", "ledger_cache",
-    "cache", "sports", "assistant", "book_heads", "picks", "lab", "pregame_news",
+    "cache", "sports", "assistant", "book_heads", "picks", "lab",
 ))
 
 
