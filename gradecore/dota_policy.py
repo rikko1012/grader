@@ -228,7 +228,7 @@ def grade(p_over, p_under, p_push, offered_sides, book, model_version, artifact=
         else:
             st["reasons"] = ["no cell for an amendment A1 evaluation"]
     else:
-        st = _base_status(artifact, model_version, env)
+        st = status(artifact, model_version, env)       # base first, the ga-1 fallback inside (one seam for both)
     if not st["letters"] and model_version and ga_open(env):
         st = {"policy": POLICY, "letters": True, "reasons": [], "override": GA_OVERRIDE}   # ga-1: letter only (below)
     base = {"policy": POLICY, "model_version": model_version, "offered_sides": list(sides), "chances": chances,

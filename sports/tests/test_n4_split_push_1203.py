@@ -417,7 +417,8 @@ console.log(JSON.stringify({pb: row(XPB), n4: row(XN4), none: row(undefined), te
     assert abs(pb["shown"]["pu"] - 0.463 / (1 - 0.1698)) < 1e-9 and pb["shown"]["basis"] == "excl_push"
     assert "Chance excluding pushes · push 17.0%" in pb["cell"] and "U 55.8%" in pb["cell"]
     assert pb["ns"] == "push_basis" and out["n4"]["ns"] == "no_edge" and out["none"]["ns"] is None
-    assert out["text"] == {"no_edge": board_view.N4_STAKE_TEXT, "push_basis": board_view.PB_STAKE_TEXT}
+    assert out["text"] == {"no_edge": board_view.N4_STAKE_TEXT, "push_basis": board_view.PB_STAKE_TEXT,
+                           "grade_only": "No stake on this grade."}         # ga-1 (2026-12-21): = workspace_sports.GA_STAKE_TEXT
     nl = out["none"]                                                           # no server x: the page's own fallback
     assert nl["lean"] == "under" and abs(nl["mLean"] - want) < 1e-9 and abs((nl["pLean"] - nl["mLean"]) * 100 - nl["edge"]) < 1e-6
 
@@ -432,7 +433,7 @@ def test_board_legend_hub_copy_and_hub_sort_name_the_0u_sides():
     assert '(lg === "nba" ? " · 0U where the market prices the side at least as high, or where the grade holds only when pushes are excluded · whole-number lines show the chance excluding pushes"' in app
     assert "x.pe === false" in app and "x.pb === true" in app and "NO_STAKE_TEXT" in app
     assert "A side stakes 0U when the market prices it at least as high, or when its grade holds only when pushes are excluded. Whole-number lines show the chance excluding pushes." in hub
-    assert "const noStakeTier=r=>r.scout&&(r.scout.no_stake||r.scout.uncalibrated)?1:0;" in hub     # qa-boards-1210: + cf-1 rows
+    assert "const noStakeTier=r=>r.scout&&(r.scout.no_stake||r.scout.uncalibrated||r.scout.ga)?1:0;" in hub     # qa-boards-1210: + cf-1 rows; ga-1 opened letters
     edge = re.search(r"if\(H\.sortBy==='edge'\)\{.*?\n.*?\n", hub).group(0)
     chance = re.search(r"if\(H\.sortBy==='chance'\)\{.*?\n.*?\n", hub).group(0)
     for body in (edge, chance):                    # the tier sits before the value compare, outside the asc / desc flip

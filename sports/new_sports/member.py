@@ -1252,8 +1252,10 @@ def board(root, sport, env=None, now=None):
         active = {p for p in ("prizepicks", "underdog") if gate._platform_on(p, env)}
         # A withdrawn decision must never reappear as a band. Only use unreleased forecasts.
         for i, row in enumerate(public["rows"]):
+            built = doc["rows"][i].get("policy") or {}
+            # ga-1: a letter only the open gate gave was never a released decision - its rollback shows the band at once
             if ("forecast" in row and (row.get("offer") or {}).get("platform") in active
-                    and not (doc["rows"][i].get("policy") or {}).get("letters")):
+                    and (not built.get("letters") or (built.get("ga") and not (row.get("policy") or {}).get("letters")))):
                 band = _model_band(sport, row)
                 if band:
                     public["rows"][i] = dict(row, model_grade=band)

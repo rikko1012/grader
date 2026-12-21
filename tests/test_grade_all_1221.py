@@ -10,6 +10,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from gradecore import open_grades
+from tests.test_workspace_all_sports import env  # noqa: F401 (fixture)
+from tests.test_workspace_newsports_1211 import ns  # noqa: F401 (fixture)
 
 NOW = datetime(2026, 12, 21, 18, tzinfo=timezone.utc)
 
@@ -237,6 +239,35 @@ def test_new_sports_opened_letter_is_0u_never_slip_ok_with_or_without_model_band
     assert r2["scout"]["units"] == 1.5 and r2["slip_ok"] is True and "ga" not in r2["scout"]   # a released row: unchanged
     forged = dict(OPENED_POLICY, stake_units=2.0)                               # an opened marker never carries a stake
     assert wn._record(_ns_row(forged), "wnba")["scout"]["grade"] is None
+
+
+def test_new_sports_http_board_card_and_recheck_with_model_bands(ns, monkeypatch):
+    """Codex #485 SCOUT_MODEL_BANDS=1 with ga-1 over the real member service: the opened WNBA row shows its letter at 0U (no band
+    beside it), the card agrees, the slip check refuses it as a leg; GRADE_ALL_OPEN=0 gives the band row exactly."""
+    from tests.test_workspace_newsports_1211 import _job, codes, fresh, offer, recheck, recs, wire
+    from tests.test_workspace_all_sports import API
+    from tests.test_workspace_api import call
+    monkeypatch.setenv("SCOUT_MODEL_BANDS", "1")
+    joined = offer("wnba", "joined")
+    _job(ns, monkeypatch, "wnba", [joined], [(joined, .65)])
+    rec = next(iter(recs(ns, "wnba").values()))
+    sc = rec["scout"]
+    assert sc["grade"] == "A-" and sc["units"] == 0.0 and sc["ga"] == "ga-1" and "model_grade" not in sc and not rec["slip_ok"]
+    _not_a_pick(rec, "nba")
+    rid = rec["offer"]["offer_id"]
+    status, card = call(ns, "GET", API + f"line?sport=wnba&book=prizepicks&id={rid}")
+    assert status == 200 and card["record"]["scout"]["grade"] == "A-" and card["record"]["scout"]["units"] == 0.0
+    leg = wire(rec, "over")
+    status, check = recheck(ns, [leg])
+    assert status == 200 and codes(check, leg)                      # never accepted as a leg
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")
+    fresh()
+    b = recs(ns, "wnba")[rid]["scout"]                             # read-time rollback, before any new snapshot
+    assert b["model_grade"] == "A-" and b["grade"] is None and b["units"] is None and "ga" not in b
+    from tests.test_workspace_newsports_1211 import member
+    assert member.run(ns.root, sports=["wnba"])["sports"]["wnba"]["status"] == "ok"   # a snapshot built with the gate closed
+    fresh()
+    assert recs(ns, "wnba")[rid]["scout"] == b
 
 
 # ---------------------------------------------------------------- Dota (gradecore/dota_policy, dota_estimates, workspace_dota)
