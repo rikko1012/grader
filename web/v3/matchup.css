@@ -380,3 +380,10 @@ html[data-ui-v3][data-v3-page] #u-hub .sc-v3-edge button.sc-pill[aria-current="p
     column-gap:6px!important;
   }
 }
+
+/* Research-only: two aligned lines for the sample window and the Over/Under label. */
+@media(max-width:419px){
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-strip .h-strip-cell[data-label$=" O-U"]::before{
+    white-space:normal!important;text-align:center;line-height:1.2!important;max-width:24px;margin-inline:0!important
+  }
+}
