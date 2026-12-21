@@ -539,3 +539,10 @@ def test_dw1211_graded_rows_unchanged_and_ungraded_rows_never_say_unpublished(sh
         assert r['scout']['hold'] == {'short': 'No forecast', 'reason': 'Grader has no forecast for this line.'}
         st, doc = d.line_doc(None, 'dota', r['offer']['platform'], r['offer']['offer_id'])
         assert st == 200 and 'not published' not in json.dumps(doc) and 'Player research' not in json.dumps(doc)
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

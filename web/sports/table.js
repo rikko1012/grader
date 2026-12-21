@@ -155,7 +155,8 @@
   var PUSH_COND_LEAGUES = ["nba"], N4_SPLIT_LEAGUES = ["nba"];   // = board_view N4_SPLIT_LEAGUES (n4s-1)
   // n4s-1 / pb-1 (sports/board_view N4_STAKE_TEXT / PB_STAKE_TEXT, the hub's stake_reason): the side shows, at 0U
   var NO_STAKE_TEXT = {no_edge: "No stake: the market prices this side at least as high.",
-                       push_basis: "No stake: this side's grade holds only when pushes are excluded."};
+                       push_basis: "No stake: this side's grade holds only when pushes are excluded.",
+                       grade_only: "No stake on this grade."};   // ga-1 (server x.ga, = workspace_sports.GA_STAKE_TEXT)
   var CHANCE_EXCL_LABEL = "Chance excluding pushes";             // = sports/board_view.CHANCE_EXCL_LABEL (pb-2)
   function pushCond(lg, sc) { return !!(sc && lg && PUSH_COND_LEAGUES.indexOf(lg) >= 0 && nn(sc.pp) && sc.pp > 0 && sc.pp < 1); }
   function sideChances(sc, lg) { return pushCond(lg, sc) ? {po: sc.po / (1 - sc.pp), pu: sc.pu / (1 - sc.pp)} : {po: sc.po, pu: sc.pu}; }
@@ -270,6 +271,7 @@
       r.pLean = nn(X.pd) ? X.pd : nn(X.pl) ? X.pl : null;      // pb-2: the displayed chance (x.pd on an excl_push row)
       r.posEdge = X.pe === true || X.pe === false ? X.pe : null;   // n4s-1: false = no positive edge (Lean, 0U, no slip leg)
       r.pushBasis = X.pb === true;          // pb-1: side / letter only on the no-push basis (0U, no slip leg)
+      r.gradeOnly = typeof X.ga === "string" && X.ga !== "";   // ga-1: an opened letter (0U, no slip leg)
       // pb-2: the row's ONE basis is the server's x.pbasis. "excl_push" (NBA whole line, x.pp the push chance): the Grader
       // cell, the lean chance and the market side all print excluding pushes, so Grader - Market = edge (x.e); a board built
       // before pb-2 (x.pp without x.pbasis) prints as given. Else the market chance as given (main).
@@ -455,7 +457,7 @@
     return '<span class="sw-p over" title="' + esc(t) + '" data-basis="excl_push">O ' + S.pct0(r.shown.po) + '</span> <span class="sw-p under" title="' + esc(t) + '" data-basis="excl_push">U ' + S.pct0(r.shown.pu) + "</span>" +
       '<span class="sw-tb-note" data-push="' + r.pushP + '">' + esc(CHANCE_EXCL_LABEL) + " · push " + S.pct0(r.pushP) + "</span>";
   }
-  function noStakeKind(r) { return r.posEdge === false ? "no_edge" : r.pushBasis ? "push_basis" : null; }
+  function noStakeKind(r) { return r.gradeOnly ? "grade_only" : r.posEdge === false ? "no_edge" : r.pushBasis ? "push_basis" : null; }
   function noStakeNote(r) {
     var k = noStakeKind(r);
     return k ? '<span class="sw-tb-note" data-nostake="' + k + '" title="' + esc(NO_STAKE_TEXT[k]) + '">No stake</span>' : "";

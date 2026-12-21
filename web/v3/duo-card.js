@@ -95,8 +95,8 @@
         return btn('rival',p.id,portrait(p,'mini')+'<b>'+esc(p.name)+(alt?'*':'')+'</b><small>'+esc(p.role || 'Unlisted role')+'</small>',
           p.id === b.id,' aria-label="'+esc(p.name + ', ' + (p.role || 'unlisted role') + ', ' + (alt?'latest lineup, ':'') + nMaps(r.h2h.length)+' against '+a.name)+'"');
       }).join('') + '</div>' +
-      (recent.length ? '<p class="d-note">* From the ' + esc(date(recent[0].player.seen,false)) + ' lineup. The lineup for this match may differ.</p>' : '') +
-      (match.rivals.length < 5 ? '<p class="d-note">Remaining opponents haven’t been linked yet.</p>' : '') +
+      (recent.length ? '<p class="d-note">* From the ' + esc(date(recent[0].player.seen,false)) + ' lineup. Historical roster only.</p>' : '') +
+      (match.rivals.length < 5 ? '<p class="d-note">Only linked opponents appear here.</p>' : '') +
       (sel && !rival.shared ? '<p class="d-note">' + (rival.gap == null ?
         'No role match and too few comparable maps to suggest a similar player.' :
         'No matching role listed. The suggestion uses playing style across the last 90 days.') + '</p>' : '') +
@@ -276,7 +276,7 @@
       bars(stats,state.hs ? ['hpm','hsRate'] : ['kpm','kpr']) + performance(stats,state) + '</section>' +
       '<section class="d-path"><div class="d-between"><h4>Form trend</h4>' +
       segment('Trend stat','trend',state.trend,[['rating','Rating'],['k','Kills'],['hs','HS']]) + '</div>' +
-      '<p class="d-note">Rolling five-map average, aligned by most recent map. The two players may have played on different dates.</p>' +
+      '<p class="d-note">Rolling five-map average. Each player’s latest map appears last, regardless of date.</p>' +
       '<div class="d-graph">' + chart(rows,state,players) + '</div>' + spread(players,stats) + '</section>';
   }
   function byMap(players, state) {
@@ -418,7 +418,7 @@
       if (!active(ctx)) return;
       ctx.match = core.matchups(data.players,ctx.pid);
       if (!ctx.match) {
-        message(ctx,'Lineups pending','There isn’t a verified opponent for this player yet.',true);
+        message(ctx,'No verified opponent','Head-to-head requires a matched opponent.',true);
         return;
       }
       ctx.asOf = data.asOf; ctx.maxMaps = data.maxMaps;

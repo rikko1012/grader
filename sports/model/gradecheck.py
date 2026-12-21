@@ -19,6 +19,7 @@ changes a letter, a flag or a stake.
 """
 from __future__ import annotations
 
+from gradecore import open_grades
 import json
 import math
 import os
@@ -324,12 +325,13 @@ def score_rows(rows, cal_q=None, label="cal-mi", labels=None, cf1=None):
             mkc = {"po": r["pm"], "pu": 1 - r["pm"], "n": r.get("n_src") or 1}
             r["mk_side"] = mkc["po"] if lean == "over" else mkc["pu"]
             r["n4"] = (p_un - r["mk_side"]) <= 0
-        r["sg_ratio"] = board_view.sanity_check(mean, r["line"], None, None,           # sg-2 floor / certain too
-                                                chances=(po, pu, r["po"], r["pu"]), role=False)    # rg-1203: not on history
-        rg = board_view.role_check(mean, r["line"], (po, pu, r["po"], r["pu"]))   # reported apart, never "not shown"
-        if rg:
-            r["rg_role"] = rg
-        r["sg_l10"] = (board_view.sanity_check(None, r["line"], lean, r["l10"]) if r.get("l10") else None)
+        with open_grades.base():        # ga-1 (letters only): the grade check reviews the base holds
+            r["sg_ratio"] = board_view.sanity_check(mean, r["line"], None, None,           # sg-2 floor / certain too
+                                                    chances=(po, pu, r["po"], r["pu"]), role=False)    # rg-1203: not on history
+            rg = board_view.role_check(mean, r["line"], (po, pu, r["po"], r["pu"]))   # reported apart, never "not shown"
+            if rg:
+                r["rg_role"] = rg
+            r["sg_l10"] = (board_view.sanity_check(None, r["line"], lean, r["l10"]) if r.get("l10") else None)
         # cap-2 (owner 2026-11-06): a stored one-sided Underdog line is not graded on the live board - never "as shown"
         r["one_sided"] = r.get("variant") == "one_sided"
         held = bool(r.get("n4")) or bool(r["sg_ratio"]) or bool(r["sg_l10"]) or r["one_sided"]
@@ -675,10 +677,11 @@ def _containment(league):
         return {"error": type(e).__name__}
 
 
-def cal_mi_compact(lcon, icon, league):
+def cal_mi_compact(lcon, icon, league, rows=None):
     """cal-mi-1 walk-forward with A8a (cal.run_eval, unchanged) - compact per market."""
     try:
-        rows = cal.rows_from_learning(lcon, icon, league=league)     # = the full result filtered to the league
+        if rows is None:
+            rows = cal.rows_from_learning(lcon, icon, league=league)  # = the full result filtered to the league
         rep = cal.run_eval(rows)
     except Exception as e:                              # noqa: BLE001
         return {"error": f"{type(e).__name__}: {str(e)[:120]}"}
@@ -796,7 +799,7 @@ def _daily_receipts(rows, lg, root):
 
 
 def run(learning, inputs=None, store_path=None, history=None, games=None, league=None, days=None, now=None,
-        quality_root=None):
+        quality_root=None, replay=None):
     lcon = _ro(learning)
     if lcon is None:
         return {"version": VERSION, "register": REGISTER, "error": f"learning.db not found: {learning}"}
@@ -817,6 +820,8 @@ def run(learning, inputs=None, store_path=None, history=None, games=None, league
                       "containment": "sports/containment.py (A9a 4); per league in leagues.<lg>.guards"},
            "leagues": {}}
     try:
+        if replay is not None:
+            replay.prepare()  # before loading enriched rows, after recording the true report start
         for lg in (league,) if league else LEAGUES:
             rows, meta = load_rows(lcon, icon, scon, lg, days, now)
             if not rows:
@@ -847,7 +852,8 @@ def run(learning, inputs=None, store_path=None, history=None, games=None, league
             # The independent A8a replay reads its own cohort. Release the
             # enriched board rows before loading those inputs into memory.
             del rows
-            rep["cal_mi"]["walk_forward_a8a"] = cal_mi_compact(lcon, icon, lg)
+            cached = replay.get(lg) if replay is not None and icon is not None else None
+            rep["cal_mi"]["walk_forward_a8a"] = cached if cached is not None else cal_mi_compact(lcon, icon, lg)
             out["leagues"][lg] = rep
     finally:
         for c in (lcon, icon, scon, hcon):

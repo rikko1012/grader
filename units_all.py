@@ -53,12 +53,20 @@ def key():
     elig-1s (soccer / tennis held rows at 0U) joins the same way: nothing at its default."""
     import offer_sides
     from offer_contracts import expansion_reliability
-    return (("ua", enabled()) + offer_sides.key() + (() if expansion_reliability.enabled() else (("st-rel", False),)) + (() if elig_zero_stake_on() else (("e1s", False),)) +
+    return (("ua", enabled()) + offer_sides.key() + _ga_key() + (() if expansion_reliability.enabled() else (("st-rel", False),)) + (() if elig_zero_stake_on() else (("e1s", False),)) +
             (() if elig_display_on() else (("e1d", False),)) + (() if elig_passed_stake_on() else (("e1p", False),)) +
             (() if expansion_chance_withhold_on() else (("ecw", False),)) +
             (() if elig_failed_thin_on() else (("e1f", False),)) + ((("xrg", True),) if ratio_guard_on() else ()) +
             ((("e1u", True),) if elig_unpassed_thin_on() else ()) + ((("e1dz", True),) if elig_doubles_zero_on() else ()) +
             (() if elig_component_stake_on() else (("e1c", False),)))
+
+
+def _ga_key():
+    """ga-1 (gradecore/open_grades): the grade-all switches join the key only when one is set away from its default (open),
+    so the key at the defaults reads as before and any toggle rebuilds every cached body once."""
+    from gradecore import open_grades
+    st = open_grades.state()
+    return () if all(st.values()) else (("ga", open_grades.key()),)
 
 
 ELIG_ZERO_VERSION = "elig-1s"
@@ -174,7 +182,7 @@ def approved(x):
     """Fail closed on a zero from EITHER policy, also for cached legacy reads."""
     if not isinstance(x, dict) or any(x.get(k) for k in
             ("no_stake", "hold", "chance_withheld", "letter_held", "unavailable", "side_unavailable",
-             "shadow", "hltv_retry")) or x.get("available") is False or x.get("state") == "UNAVAILABLE":
+             "shadow", "hltv_retry", "ga")) or x.get("available") is False or x.get("state") == "UNAVAILABLE":
         return False
     return positive(model_units(x)) and positive(x.get("units"))
 

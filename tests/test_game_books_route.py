@@ -21,9 +21,15 @@ def test_game_prices_pass_only_valid_league_to_shared_cache(monkeypatch):
         calls.append(league)
         return 200, b'{"events":[]}'
     monkeypatch.setattr(workspace_game_books, "shared", shared)
-    h = SimpleNamespace(send=lambda status, body: (status, body))
-    assert workspace_api.get_game_books(h, None, {"league": "nfl"}, None, None, None)[0] == 200
-    assert calls == ["nfl"]
+    encoded = []
+    def send_shared(key, status, body, keep):
+        encoded.append((key, body, keep))
+        return status, body
+    h = SimpleNamespace(send_shared=send_shared)
+    for league in ("nfl", "nba"):
+        assert workspace_api.get_game_books(h, None, {"league": league}, None, None, None)[0] == 200
+    assert calls == ["nfl", "nba"]
+    assert encoded == [(("ws_game_books", league), b'{"events":[]}', 60) for league in calls]
 
 def test_bridge_wrong_league(monkeypatch):
     import workspace_game_books as bridge

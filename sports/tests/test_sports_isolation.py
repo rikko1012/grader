@@ -30,6 +30,14 @@ _CONTRACTS = {
         "sports.expansion_odds.kambi_event", "sports.net", "sports.worker"},
     "tests/test_draftkings_price_path.py": _GAME_PRICES | {"sports.games.espn_props"},
     "tests/test_ev_two_books.py": {"sports.game_books"},
+    # Exercise the actual feed -> member payload -> local portrait index path.
+    # These import lists are exact. Production module boundaries never change.
+    "tests/test_new_sports_images_1221.py": {
+        "sports.new_sports.member", "sports.new_sports.offers", "sports.new_sports.player_images",
+        "sports.tests.test_new_sports_member_1211"},
+    "tests/test_portrait_expansion_1221.py": {
+        "sports.expansion_images", "sports.expansion_offers", "sports.tests.test_expansion_offers"},
+    "tests/test_combo_portraits_1221.py": {"sports.board_images", "sports.tests.conftest.fixture"},
     "tests/test_tennis_quote_wire_1221.py": {
         "sports.expansion", "sports.expansion_history", "sports.expansion_offers"},
     "sports/tests/test_research_athlete_boxes.py": _BOX_ADAPTERS,

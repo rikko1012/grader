@@ -448,12 +448,24 @@ def history_of(r, line):
     return games, {f"l{n}": tally(n) for n in (5, 10, 20)}
 
 
-def _policy(sport, offer, r, env, root=None):    # valcod-1220: root names the cohort artifacts
+def _release_env(root, sport, offer, env):
+    from . import physical_release, valcod_release
+    gate = physical_release if sport in physical_release.SPORTS else valcod_release
+    out = gate.env_for(root, sport, offer, env)
+    # ga-1: the open policy (SCOUT_NEWSPORTS_OPEN) still obeys the sport's own letter switch (SCOUT_<S>_GRADES / VAL_GRADES /
+    # COD_GRADES / the release switch = 0): an owner kill switch keeps the sport fail-closed.
+    e = env if env is not None else os.environ
+    if not gate.grades_on(sport, e) or not isinstance(offer, dict) or not gate._platform_on(offer.get("platform"), e):
+        # also a paused platform / collector / settlement rule (the same authority env_for withdraws)
+        out = {**dict(out if out is not None else os.environ), "SCOUT_NEWSPORTS_OPEN": "0"}
+    return out
+
+
+def _policy(sport, offer, r, env, root=None):
     """gradecore.new_sports_policy.grade for this row's exact cohort (the receipt's own model version and artifact)."""
     from gradecore import new_sports_policy as nsp
     p = r["outcome_probs"]
-    from .valcod_release import env_for                 # valcod-1220: VAL_GRADES / COD_GRADES (this cohort's own artifact)
-    env = env_for(root, sport, offer, env)
+    env = _release_env(root, sport, offer, env)
     try:
         g = nsp.grade(sport, p["over"], p["under"], p["push"], tuple(offer["sides"]), offer["platform"], r["version"],
                       env=env, variant=offer["variant"], stat=offer["stat"], scope=offer["scope"],
@@ -462,16 +474,67 @@ def _policy(sport, offer, r, env, root=None):    # valcod-1220: root names the c
         return None
     out = {"policy": g["policy"], "letters": bool(g["letters"]), "letter": g["letter"], "stake_units": g["stake_units"],
            "slip_ok": bool(g["slip_ok"]), "chosen_side": g["chosen_side"], "chosen_p": g["chosen_p"],
-           "label": g["label"], "chances": g["chances"]}
+           "label": g["label"], "chances": g["chances"], **({"ga": g["ga"]} if g.get("ga") else {})}
     # review 2026-12-11 (os-3 model_side_not_offered, as offer_sides.classify on every other sport): the shared policy grades
     # the best OFFERED side, so an Over-only line where the model favours Under reads "Lean Over" at 30%. The model's own side
     # is the larger of its two decided chances (a tie = no side); when that side is not offered there is no pick on this line:
     # no letter, no Lean, no stake, never a slip leg. A Lean on the model's own (offered) side stays a Lean. Remove only.
-    if ((r.get("identity") or {}).get("proof") or {}).get("roster_basis"):
+    if r.get("shown_model", r["version"]) != r["version"] or ((r.get("identity") or {}).get("proof") or {}).get("roster_basis"):
         return _withheld(out)
     if out["letters"] and model_side(p["over"], p["under"]) not in (None, *offer["sides"]):
         out = _withheld(out)
+    if out["letters"] and out.get("ga"):
+        # ga-1 keep-guard: only on a letter the open policy alone gives (a released cohort's rows are exactly as before).
+        # The opened cohort is the one Codex's model band describes: a standard PrizePicks / Underdog line from a forecast
+        # with its model's own minimum sample (no letter from a role / population prior), never a hold-type row.
+        n = len({i.get("event_id") for i in r.get("inputs") or [] if "rate" in (i.get("used_for") or ())})   # = row sample
+        if not _ga_cohort(sport, offer, n, r):
+            return _withheld(out)
+        why = implausible(r.get("projection"), offer.get("line"), (p.get("over"), p.get("under")), env)
+        if why:
+            out = dict(_withheld(out), hold=why)
     return out
+
+
+def _ga_cohort(sport, offer, sample, *fields):
+    """ga-1: the cohort an opened letter may reach = the one Codex's model band describes (standard PrizePicks / Underdog line,
+    the model's own minimum sample - never a role / population prior - and no hold-type field)."""
+    from . import forecast
+    return (offer.get("variant") == "standard" and offer.get("platform") in ("prizepicks", "underdog")
+            and type(sample) is int and sample >= (1 if sport in ("cod", "valorant") else forecast.MIN_GAMES)
+            and not any(f.get(k) for f in fields for k in ("hold", "chance_withheld", "reliability", "letter_held", "no_stake")))
+
+
+def implausible(mu, line, chances, env=None):
+    """ga-1 keep-guard for the opened new-sports letters: the NBA/NFL plausibility holds (sports/board_view sg-1 ratio,
+    sg-2 floor / certain, rg-1203 role) with the same constants -> a reason code, or None. Runs whenever
+    SCOUT_NEWSPORTS_OPEN is open (the rollback =0 is exactly the policy as before). Never lowers or raises a chance:
+    a held row keeps its chance and shows no letter, stake or slip."""
+    from gradecore.open_grades import is_open
+    if not is_open("SCOUT_NEWSPORTS_OPEN", env):
+        return None
+    from .. import board_view as bv
+    try:
+        line = float(line)
+        mu = None if mu is None else float(mu)
+    except (TypeError, ValueError):
+        return "no_line"
+    if mu is not None and line >= bv.RATIO_MIN_LINE:
+        if mu < bv.RATIO_LOW * line:
+            return "ratio_low"
+        if mu > bv.RATIO_HIGH * line:
+            return "ratio_high"
+    if mu is not None and mu <= bv.MU_FLOOR + 1e-9:
+        return "floor"
+    # Whole lines show a chance conditional on a decided outcome. Both the
+    # certainty and the role checks must see the same number the card shows.
+    if not all(_num(c) and 0 <= c <= 1 for c in chances) or not 0 < sum(chances) <= 1 + 1e-6:
+        return "chances"
+    decided = sum(chances)
+    chances = (*chances, *(c / decided for c in chances))
+    if any(c >= bv.CERTAIN_P - 1e-12 for c in chances):
+        return "certain"
+    return bv._role_code(mu, line, chances)
 
 
 def model_side(p_over, p_under):
@@ -504,6 +567,40 @@ def coverage(sport, stat, scope):
     return "stat_not_graded" if kind in ("distribution_unsupported", "missing_exposure") else "no_forecast"
 
 
+def _history_requirement(o, r, now, source_at):
+    """Only the model's own recent refusal count. Displayed logs need not equal its usable sample."""
+    from . import forecast
+    from .settle import identity_problem
+    n, minimum = r.get("usable_games"), r.get("min_games")
+    if (r.get("status") != "insufficient_history" or type(n) is not int or type(minimum) is not int
+            or minimum != forecast.MIN_GAMES or not 0 <= n < minimum
+            or any(r.get(k) is not None for k in ("projection", "outcome_probs", "pmf"))):
+        return None
+    # Caller already required newest exact quote, current artifact and prospective wall clock.
+    # The forecast_not_ok path exits join_problem before the identity and timing checks.
+    try:
+        ident = r["identity"]
+        made, written = _instant(r["forecast_at"]), _instant(r["captured_at"])
+        if (not made <= written <= now or identity_problem(o, ident, at=made, max_age_s=forecast.IDENTITY_MAX_AGE_S)
+                or (r["player_id"], r["event_id"]) != (ident["player_id"], ident["event_id"])
+                or (r["platform"], r["offer_id"], r["market"], r["period"], r["line"], r["start_at"]) !=
+                   (o["platform"], str(o["offer_id"]), o["stat"], o["scope"], o["line"], o["start"])
+                or r["quote"].get("fresh") is not True or r["quote_hash"] != forecast._digest(r["quote"])):
+            return None
+        if o["sport"] == "cbb" and "cbb_number" in ident["proof"]:
+            from .cbb_roster import bound
+            if not bound(o, ident["proof"]):
+                return None
+        until = min(_instant(o["start"]), _instant(ident["source_start"]),
+                    made + timedelta(seconds=FORECAST_MAX_AGE_S),
+                    datetime.fromtimestamp(source_at, timezone.utc) + timedelta(seconds=SOURCE_MAX_AGE_S))
+        if now < until:
+            return {"usable_games": n, "min_games": minimum, "until": _iso(until)}
+    except (KeyError, TypeError, ValueError, OverflowError, AttributeError):
+        pass  # optional detail only, never suppress an otherwise current quote
+    return None
+
+
 def _bare_row(sport, rid, o, now, *, pending=False):
     """An unjoined row: the offer and its quote ages only (no forecast, identity, join or policy). Never a chance or a leg."""
     seen = _instant(o["observed_at"])
@@ -525,6 +622,13 @@ def fit_rows(doc, max_rows, max_bytes):
         del rows[max_rows:]
     size = len(_canon(doc).encode())
     if size > max_bytes:
+        # Reconciled quotes can carry optional refusal detail. Never evict a line for it.
+        for i, row in enumerate(rows):
+            if "history_requirement" in row.get("quote", {}):
+                q = dict(row["quote"])
+                size -= len(_canon({"history_requirement": q.pop("history_requirement")}).encode()) - 1
+                rows[i] = dict(row, quote=q)
+    if size > max_bytes:
         rows.sort(key=lambda row: "forecast" not in row)
         # Only remove the actual overflow, not ten percent of the board
         # each time a single row would have brought it under the cap.
@@ -542,7 +646,8 @@ def add_weather(doc, data, max_bytes):
             doc["research_weather"] = data
 
 
-def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_BYTES, budget_s=BUDGET_S, clock=time.monotonic):
+def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_BYTES, budget_s=BUDGET_S, clock=time.monotonic,
+          form_deadline=None):
     """-> the snapshot doc of one sport (not written). Pure read of the offer files and the forecast receipts."""
     if sport not in NEW_SPORTS:
         raise ValueError("unknown new sport")
@@ -597,6 +702,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     offers = keep
     offers.sort(key=lambda po: (str(po[1]["start"]), str(po[1]["platform"]), str(po[1]["offer_id"])))
     rows, bare, seen = [], [], set()
+    gaps = {}
     rescheduled = []
     check_val = (sport == "valorant" and env.get("SCOUT_NEWSPORT_CURRENT_QUOTES", "1") != "0"
                  and env.get("SPORTS_VAL_RESCHEDULE_FORM", "1") == "1")
@@ -629,7 +735,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             seen.add(rid)
             latest = None
 
-            def unjoined(why=None):
+            def unjoined(why=None, refusal=None):
                 # ns-sweep-1212: a transient failure of an offer that HAS a current-model ok forecast hides the line (counted
                 # under its reason, as before); it never becomes a "No forecast" row
                 if why in TRANSIENT and has_ok_receipt(con, sport, platform, o["offer_id"]):
@@ -649,6 +755,11 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                     bare.append(_bare_row(sport, rid, o, now))
                     if why in ("quote_differs", "forecast_stale", "forecast_not_ok", "other_model", "identity_not_bound"):
                         bare[-1]["quote"]["missing_reason"] = why
+                    if refusal is not None and bare[-1]["no_forecast"] == "no_forecast":
+                        gap = _history_requirement(o, refusal, now, src)
+                        if gap:
+                            key = f"{sport}|{platform}|{o['offer_id']}|{o['line']}"
+                            gaps[rid] = (gap, refusal["player_id"], refusal["event_id"], key, refusal["quote_hash"])
             if not src_ok:
                 unjoined(src_why)
                 continue
@@ -679,7 +790,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 break
             if chosen is None:
                 count(why)
-                unjoined(why)
+                unjoined(why, r if why == "forecast_not_ok" else None)
                 continue
             fid, r = chosen
             confirmed = confirmed_at(ledger, o, r)
@@ -742,6 +853,21 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 cbb_rotation.prepare(rotation, rows[-1], r, now)
             if rate_rows is not None:
                 member_rate.prepare(rate_rows, rows[-1], r, now, env)
+        # A re-observed older receipt can conflict with the latest stored refusal.
+        # Do this only after all offer joins and never wait on an optional ledger read.
+        if gaps and lpath.exists():
+            try:
+                if ledger is None:
+                    gaps.clear()
+                else:
+                    ledger.execute("PRAGMA busy_timeout=0")
+                    for rid, (_, _, _, key, qhash) in list(gaps.items()):
+                        latest = ledger.execute("SELECT status FROM capture_outcomes WHERE offer_key=? AND quote_hash=?",
+                                                (key, qhash)).fetchone()
+                        if latest and latest[0] != "insufficient_history":
+                            del gaps[rid]
+            except sqlite3.Error:
+                gaps.clear()
     finally:
         if con is not None:
             con.close()
@@ -796,7 +922,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             from . import member_research
             n = member_research.attach(root / sport, sport, rows, _iso(now),
                                        max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock() - t0),
-                                       **({"metrics":counts} if sport in ("nhl", "cfb") else {}),
+                                       **({"metrics":counts, "form_deadline":form_deadline} if sport in ("nhl", "cfb") else {}),
                                        **({"map_logs":map_logs} if sport in ("valorant", "cod") and
                                           env.get("SCOUT_RESEARCH_1220") != "0" else {}),
                                        **({"box_logs":box_logs} if sport in ("wnba","cbb","cfb","nhl","mlb") and
@@ -854,6 +980,22 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 research_maps.attach(doc, data, max_bytes, _canon)
         except Exception:
             pass  # Optional labels never displace or block offers.
+    if gaps and budget_s - (clock() - t0) > .25:
+        # The receipt and current game log must still be the same player in the same fixture.
+        # Allocate these optional details last so no offer or research log is displaced.
+        room = max_bytes - len(_canon(doc).encode()) - 128
+        for row in rows:
+            if row["row_id"] not in gaps or "forecast" in row:
+                continue
+            gap, pid, eid, _, _ = gaps[row["row_id"]]
+            if any((x.get("player_id", pid), x.get("event_id", eid)) != (pid, eid)
+                   for x in (row.get("link") or {}, row.get("research_log") or {})):
+                continue
+            extra = {"history_requirement": gap}
+            room -= len(_canon(extra).encode())
+            if room < 0:
+                break
+            row["quote"].update(extra)
     return doc
 
 
@@ -891,6 +1033,9 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
     root = Path(root) if root is not None else _default_root()
     fixed = _instant(now) if now is not None else None
     report = {"job": VERSION, "status": "ok", "sports": {}}
+    # Only use spare time early in this 90 s job. Leave at least 48 s for
+    # remaining sports, writes and the independent listed-research pass.
+    form_deadline = time.monotonic() + 42 if env.get("SCOUT_FORM_WAIT_1221", "1") == "1" else None
     for sport in sports or NEW_SPORTS:
         if not (root / sport).is_dir():
             report["sports"][sport] = {"status": "no_data"}
@@ -898,7 +1043,7 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
         try:
             # An offer captured during an earlier sport is not from the future.
             now = fixed or datetime.now(timezone.utc)
-            doc = build(root, sport, now=now, env=env, **kw)
+            doc = build(root, sport, now=now, env=env, form_deadline=form_deadline, **kw)
             n = write(root / sport / SNAPSHOT_NAME, doc)
             rows, counts, built = len(doc["rows"]), doc["counts"], doc["built_at"]
             del doc  # release the full board before parsing its read-back
@@ -1000,6 +1145,7 @@ def _load_snapshot(root, sport, *, cache=True):
 
 
 def _withheld(pol):
+    pol = {k: v for k, v in pol.items() if k != "ga"}
     return dict(pol, letters=False, letter=None, stake_units=0.0, slip_ok=False, chosen_side=None, chosen_p=None,
                 label="Model estimate")
 
@@ -1016,12 +1162,23 @@ def regate(doc, env=None):
             o, f = row["offer"], row["forecast"]
             k = (doc["sport"], o["platform"], o["variant"], o["stat"], o["scope"], f["version"], f["artifact_sha256"])
             if k not in memo:
-                from .valcod_release import env_for     # valcod-1220: the same per-cohort env as _policy (root via env)
-                cenv = env_for(None, k[0], {"platform": k[1], "variant": k[2], "stat": k[3], "scope": k[4]}, env)
+                cenv = _release_env(None, k[0], o, env)
                 memo[k] = nsp.status(k[0], k[5], cenv, platform=k[1], variant=k[2], stat=k[3], scope=k[4],
                                      model_artifact_sha256=k[6])
             gate = memo[k]
-            keep = gate["letters"]
+            keep = gate["letters"] and f.get("shown_model", f["version"]) == f["version"]
+            if keep and gate.get("open"):
+                # Check both formerly staked rows and previously opened cached letters.
+                # Neither may bypass a new hold on the same forecast.
+                if (implausible(f.get("projection"), o.get("line"), (f.get("p_over"), f.get("p_under")), env)
+                        or not _ga_cohort(doc["sport"], o, f.get("sample"), f, row)):
+                    keep = False
+                elif not pol.get("ga"):
+                    pol = dict(pol, stake_units=0.0, slip_ok=False, ga=gate["open"])
+                    row = dict(row, policy=pol)
+            elif keep and pol.get("ga") and not gate.get("open"):
+                # a release now authorises this cohort: the row was built at 0U, so it waits for a new snapshot (remove only)
+                keep = False
             # NHL's tested minimum is per cohort, but chosen_p is the individual
             # offer's decided-side chance. Withdraw a superseded grade outright:
             # only a new snapshot can award a different letter or a new Lean.
@@ -1029,9 +1186,57 @@ def regate(doc, env=None):
                 p = pol.get("chosen_p")
                 keep = keep and _num(p) and gate["min_chance"] <= p <= 1
             if not keep:
-                row = dict(row, policy=_withheld(pol))
+                previous = row
+                row = dict(previous, policy=_withheld(pol))
+                if previous.get("workload") and pol.get("ga"):
+                    from history_point import rate_projection
+                    # A policy rollback changes a field covered by the point's
+                    # seal. Rebind only after validating the original join
+                    # and point, without modifying the saved snapshot.
+                    if rate_projection.checked(previous, doc["sport"]):
+                        point = previous["workload"][0]
+                        row["workload"] = [point, rate_projection.seal(row, point)]
+                    else:
+                        row.pop("workload", None)
         rows.append(row)
     return dict(doc, rows=rows)
+
+
+def _model_band(sport, row):
+    """Describe the current estimate only. Never write to the receipt, snapshot or decision.
+    The member output counts series for esports, while ns-base-3 checks the underlying map sample.
+    """
+    from gradecore import new_sports_protocol as protocol
+    from gradecore import new_sports_policy as nsp
+    from . import forecast
+    try:
+        f, o, pol = row["forecast"], row["offer"], row["policy"]
+        if (pol.get("policy") != nsp.POLICY or pol.get("letters") is not False or pol.get("letter") is not None
+                or pol.get("stake_units") != 0 or pol.get("slip_ok") is not False or pol.get("chosen_side")
+                or row.get("inferred_roster") or any(source.get(key) for source in (row, f, pol)
+                    for key in ("hold", "chance_withheld", "reliability", "letter_held", "no_stake"))
+                or o["sport"] != sport or o["variant"] != "standard" or o["platform"] not in ("prizepicks", "underdog")
+                or f["version"] != protocol.MODEL_VERSION or f["artifact_sha256"] != protocol.MODEL_ARTIFACT_SHA256
+                or type(f["sample"]) is not int or f["sample"] < (1 if sport in ("cod", "valorant") else forecast.MIN_GAMES)
+                or not _num(f["projection"]) or coverage(sport, o["stat"], o["scope"]) != "no_forecast"):
+            return None
+        if f.get("shown_model"):
+            from . import mlbwnba
+            if f["shown_model"] != mlbwnba.VERSION or o["stat"] not in mlbwnba.SHOWN.get(sport, ()):
+                return None
+        po, pu, pp = f["p_over"], f["p_under"], f["p_push"]
+        side = model_side(po, pu)
+        if (not side or not isinstance(o["sides"].get(side), dict) or not (_num(pp) and 0 <= pp < 1)
+                or abs(po + pu + pp - 1) > 1e-6 or min(po, pu) <= 0):
+            return None
+        p = max(po, pu) / (1 - pp)
+        checked = pol["chances"].get(side)
+        if 0.5 < p < 1 and _num(checked) and 0.5 < checked < 1 and abs(p - checked) <= 1e-6:
+            # The decision engine conditions on over + under. Match its exact value at band boundaries.
+            return nsp.estimate_band(checked)
+    except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
+        pass
+    return None
 
 
 _BOARD = {}
@@ -1043,31 +1248,60 @@ def board(root, sport, env=None, now=None):
     if not member_on(sport, env):
         return 404, {"error": "not found"}
     from .current_quotes import current
+    from . import player_images
     doc = current(root, sport, env, now)
     if doc is None:
         return 503, {"error": "board_unavailable"}
     from .valcod_release import board_env, board_key as valcod_board_key    # valcod-1220
+    from . import physical_release
     env = board_env(root, sport, env)                   # valcod-1220: regate reads THIS root's cohort artifacts
+    env = physical_release.board_env(root, sport, env)
     from gradecore import new_sports_policy as nsp
     art = (env.get(nsp.ARTIFACT_ENV) or "").strip()
     if art:
         nsp.load(art)                                   # stat per call (re-read when the file changes): the key below follows it
     research_on = env.get("SCOUT_RESEARCH_1220") != "0"
     key = (doc["built_at"], id(doc), str(root), art, nsp._cache.get("key") if art else None, research_on)
+    from . import valcod_release
+    gate = physical_release if sport in physical_release.SPORTS else valcod_release
+    bands = env.get("SCOUT_MODEL_BANDS", "1") == "1" and gate.grades_on(sport, env)
+    key += (player_images.stamp(Path(root) / sport), bands)
     hit = _BOARD.get(sport)
-    key += valcod_board_key(root, sport, env)           # valcod-1220: a new / changed / expired cohort artifact re-gates
+    esports_key = valcod_board_key(root, sport, env)
+    key += esports_key           # valcod-1220: a new / changed / expired cohort artifact re-gates
+    physical_key = physical_release.board_key(root, sport, env)
+    key += physical_key
     if sport == "nhl":
         nhl_key = nsp.nhl_board_key(env)
         key += (nhl_key,)
+    from gradecore import open_grades                   # ga-1: a toggle of SCOUT_NEWSPORTS_OPEN / GRADE_ALL_OPEN re-gates
+    key += (open_grades.key(env),)
     if hit is not None and hit[0] == key:
         return 200, hit[1]
     public = regate(doc, env)
+    if bands:
+        # The same inputs form part of the physical/esports board keys above.
+        active = {p for p in ("prizepicks", "underdog") if gate._platform_on(p, env)}
+        # A withdrawn decision must never reappear as a band. Only use unreleased forecasts.
+        for i, row in enumerate(public["rows"]):
+            built = doc["rows"][i].get("policy") or {}
+            # ga-1: a letter only the open gate gave was never a released decision - its rollback shows the band at once
+            if ("forecast" in row and (row.get("offer") or {}).get("platform") in active
+                    and (not built.get("letters") or (built.get("ga") and not (row.get("policy") or {}).get("letters")))):
+                band = _model_band(sport, row)
+                if band:
+                    public["rows"][i] = dict(row, model_grade=band)
+    images = player_images.for_board(Path(root) / sport, sport, public["rows"])
+    if images:
+        public["images"] = images
     if not research_on:  # Also honor rollback while the file is still from the previous build.
         public.pop("research_maps", None)
         public.pop("research_boxes", None)
         public.pop("research_weather", None)
     body = _canon(public).encode("utf-8")
-    if sport == "nhl" and nhl_key != nsp.nhl_board_key(env):
+    if ((sport == "nhl" and nhl_key != nsp.nhl_board_key(env))
+            or physical_key != physical_release.board_key(root, sport, env)
+            or esports_key != valcod_board_key(root, sport, env)):
         # Keep research available during an atomic table swap. Do not cache
         # the interim response or carry a grade across a policy change.
         public["rows"] = [dict(row, policy=_withheld(row["policy"])) if (row.get("policy") or {}).get("letters")
@@ -1130,7 +1364,8 @@ def validate(root, sport, q, env=None, now=None):
         problems.append("variant")
     pol = _policy(sport, o, {"outcome_probs": {"over": row["forecast"]["p_over"], "under": row["forecast"]["p_under"],
                                                "push": row["forecast"]["p_push"]},
-                             "version": row["forecast"]["version"], "artifact_sha256": row["forecast"]["artifact_sha256"]},
+                             "version": row["forecast"]["version"], "artifact_sha256": row["forecast"]["artifact_sha256"],
+                             "shown_model": row["forecast"].get("shown_model", row["forecast"]["version"])},
                   env, root)                            # valcod-1220
     stored = row.get("policy") or {}
     if pol is None or not pol["slip_ok"] or not stored.get("slip_ok") or pol["letter"] != stored.get("letter") \

@@ -23,6 +23,7 @@ from pathlib import Path
 from .model.grade_policy import STATES as _gp_states
 from .model.grade_policy import VERSION as GRADE_POLICY
 from .model.grade_policy import band as _band
+from gradecore.open_grades import is_open as _ga_open   # ga-1 (owner 2026-12-21): evidence-only gates open, =0 restores
 
 VERSION = "bv-1"
 WINDOWS = (10, 5)
@@ -95,13 +96,21 @@ def research_grade(p_side, league=None, stat=None):
     return "Lean" if g != "Lean" and points_noletter(league, stat) else g
 
 
-def contain_reason(league, stat):
+def contain_reason(league, stat, *, display=False):
     """The contained-league hold text (GATE_TEXT, the existing wording) when this market's letters are contained, else
     None. THE one source: sports/containment.py (env SPORTS_CONTAIN_<LG>=1 > owner release ct-1b (NBA + NFL since
     2026-11-08) > pc-1 held-out failure > daily A9 5 decision > committed seed > the legacy VG_CONTAIN_LEAN +
     failed-gate rule) - REGISTER A9a 4 / A9b."""
     from . import containment
-    if not containment.contained(league, stat):
+    # Saved history, worksheets and pick selection retain the original
+    # decision. Only the live quote comparison requests the display rule.
+    from gradecore import open_grades
+    if display:
+        held = containment.contained(league, stat)
+    else:
+        with open_grades.base():
+            held = containment.contained(league, stat)
+    if not held:
         return None
     return GATE_TEXT.format(LG=(league or "").upper() or "Grader")
 
@@ -586,7 +595,10 @@ def sanity_check(mu, line, lean, l10=None, chances=(), last_at=None, now=None, p
     code = role_check(mu, line, chances) if role else None     # role=False: gradecheck's history (not shown then)
     if code:
         return code
-    if (played is not None and played < THIN_MIN) or (l10 is not None and l10[3] < THIN_MIN):
+    if (played is not None and played <= 0) or (l10 is not None and l10[3] <= 0):
+        return "thin"
+    if ((played is not None and played < THIN_MIN) or (l10 is not None and l10[3] < THIN_MIN)) \
+            and not _ga_open("SPORTS_THIN_OPEN"):      # ga-1: a minimum-games hold (rollback SPORTS_THIN_OPEN=0)
         return "thin"
     if last_at and now:
         gap = _days_between(last_at, now)
@@ -595,7 +607,7 @@ def sanity_check(mu, line, lean, l10=None, chances=(), last_at=None, now=None, p
     if mu is not None and line < RATIO_MIN_LINE and mu < RATIO_LOW * line and l10 and l10[3] >= L10_MIN_N \
             and l10[0] >= SMALL_OVER_SHARE * l10[3] - 1e-9:
         return "small_low"
-    if lean and l10 and l10[3] >= L10_MIN_N:
+    if lean and l10 and l10[3] >= L10_MIN_N and not _ga_open("SPORTS_L10_OPEN"):   # ga-1 (rollback SPORTS_L10_OPEN=0)
         opp = l10[0] if lean == "under" else l10[1]
         if opp >= L10_CONTRA_SHARE * l10[3] - 1e-9:
             return "l10_contra"
@@ -1057,6 +1069,8 @@ def price_cap(platform, lean, own_po=None, mkc=None):
     m = side_market_chance(lean, own_po, mkc)
     if m is not None and m <= MAX_SIDE_MARKET + 1e-12:
         return None
+    if m is None and _ga_open("SPORTS_CAP3_NOPRICE_OPEN"):   # ga-1: no price to judge -> grade from the model chance;
+        return None                                       # the priced-long arm (owner rule Nov 8) stays (rollback =0)
     return {"b": "cap", "t": CAP_TEXT, "v": CAP_VERSION}
 
 
@@ -1217,7 +1231,7 @@ def cal_unfitted(league, stat, po, pu, pp, model, ca):
 def mark_cal_unfitted(x, why):
     """Apply cf-1 to one quote's signal x in place: letter -> Lean (side, chance and projection kept). -> True when a
     letter was demoted. A held quote (x["b"]) or one with no side has no letter to change and is left as it is."""
-    if not why or not x or x.get("b") or not x.get("ln"):
+    if not why or not x or x.get("b") or not x.get("ln") or _ga_open("SPORTS_CALFB_OPEN"):   # ga-1 (rollback =0)
         return False
     x["cfb"] = why
     x["cr"] = CALFB_VERSION
@@ -1264,15 +1278,64 @@ def quote_x(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, vi
     return x, code
 
 
+GA_MARK_KEYS = ("gr", "b", "ln", "cr", "mr", "pe", "pb", "n4", "v")    # the base quote's own marks an opened quote carries
+
+
 def quote_x_base(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, view=None, now=None, platform=None,
                  own_po=None, model_pp=None, calfb=None):
+    """_quote_x_gates with ga-1 (gradecore/open_grades, owner 2026-12-21, LETTERS ONLY). With every grade-all gate closed
+    (GRADE_ALL_OPEN=0) this IS _quote_x_gates. Open: the quote is built twice - with the gates as on 2026-12-20 (base) and
+    open. Identical -> the base quote. Different (a thin / stale / l10 / cap-3 no-price / containment / cf-1 gate held or
+    demoted it) -> the open quote (letter and chance) marked x.ga = "ga-1" with the base quote's marks in x.ga0, and the
+    BASE sanity code: sanity.json, tracked picks, the slip pool and grade_marks read the base decision, so the quote gets no
+    stake (workspace_sports no_stake "grade_only"), no slip leg and no POTD - exactly as before."""
+    args = (league, stat, po, pu, mu, line, mkc, l10, iv)
+    kw = dict(raw=raw, view=view, now=now, platform=platform, own_po=own_po, model_pp=model_pp, calfb=calfb)
+    if not _ga_any():
+        return _quote_x_gates(*args, **kw)
+    from gradecore import open_grades
+    with open_grades.base():
+        bx, bcode = _quote_x_gates(*args, **kw)
+    # A malformed distribution is never a valid fallback forecast. Some
+    # providers omit push mass, so only enforce the upper bound in that case.
+    probs = (po, pu) if model_pp is None else (po, pu, model_pp)
+    if (any(not _num(p) or p < 0 or p > 1 for p in probs)
+            or sum(probs) > 1.0002 or (model_pp is not None and sum(probs) < 0.9998)
+            or str(calfb or "").startswith("invalid-input")):
+        if bx.get("gr") in ("A", "B", "C"):
+            return {"b": "invalid", "t": "Invalid forecast", "v": SANITY_VERSION}, None
+        return bx, bcode
+    x, code = _quote_x_gates(*args, **kw)
+    if x == bx and code == bcode:
+        return bx, bcode
+    if not x.get("ln") or x.get("b") or x.get("gr") not in ("A", "B", "C"):
+        # the open gate gave no letter (a Lean or another hold): nothing to show beyond the base quote
+        return bx, bcode
+    if not bx.get("b") and bx.get("gr") in ("A", "B", "C"):
+        return bx, bcode            # lettered before: the base quote, its stake and every mark exactly as on 2026-12-20
+    x = dict(x, ga=open_grades.MARK, ga0={k: bx[k] for k in GA_MARK_KEYS if k in bx})
+    for k in ("e", "s", "g", "c", "cw"):   # edges, confidence and the edge rank are never added by ga-1 (A9 5 strip stays)
+        if k not in bx:
+            x.pop(k, None)
+        elif k in ("c", "cw"):
+            x[k] = bx[k]
+    return x, bcode
+
+
+def _ga_any():
+    from gradecore import open_grades
+    return open_grades.any_open()
+
+
+def _quote_x_gates(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, view=None, now=None, platform=None,
+                   own_po=None, model_pp=None, calfb=None):
     """The q.x a snapshot / sheet quote carries: a hold {"b", "t", "v"} (vg-1 gate, then sg-2 sanity, then cap-3 near-even
     price), else the cf-2 signal. raw = the uncalibrated (po, pu) when cal-mi changed the shown chance; view = the bv-1
     row summary (its "to10" dates the newest game with the stat); now = snapshot time; platform = the quote's platform and
     own_po = P(Over) from its own two prices (own_chance) for cap-3; model_pp = the model's push chance at this line (the
     shown chance's pp: push conditioning + n4s-1, see signal); calfb = the cf-1 reason (cal_unfitted) when the shown
     chance is not a calibrated one. -> (x, sanity code or None; cap-3 is not a sanity code)."""
-    held = contain_reason(league, stat)                # A9a 4: the one containment source, both leagues
+    held = contain_reason(league, stat, display=True)  # A9a 4: the one containment source, both leagues
     if held:
         return {"b": "gate", "t": held, "v": GATE_VERSION}, None
     gate = gate_reason(league, stat)

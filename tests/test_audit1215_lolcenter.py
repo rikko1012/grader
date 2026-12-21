@@ -104,3 +104,44 @@ def test_19_pass_status_file_carries_the_platform_clock(tmp_path, monkeypatch):
     assert est.read_pass()['ok_at_by_platform'] == {'underdog': '2026-12-14T09:00:00Z'}
     (tmp_path / 'pass_status.json').write_text(json.dumps({'ok_at': '2026-12-14T10:00:00Z'}))
     assert est.read_pass().get('ok_at_by_platform') is None
+
+
+@pytest.mark.parametrize('book,other', [('underdog', 'prizepicks'), ('prizepicks', 'underdog')])
+def test_slip_rechecks_both_clocks_after_snapshot(monkeypatch, book, other):
+    """A successful pass for the other app cannot renew a cached letter during a slip check."""
+    import esports_stale
+    import workspace_dota as board
+
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    monkeypatch.setattr(esports_stale, 'clock', lambda: now.timestamp())
+    monkeypatch.setenv(FLAG, '1')
+    index, rec = _index_and_row(book)
+    rec.update(slip_ok=True, scout={'p_over': 0.61, 'read_rev': 'f1', 'side': 'over'})
+    rec['player'].update(key='p1', name='Player')
+    snapshot = {'at': now.timestamp() - 30, 'index': {(book, 'o1'): rec},
+                'feeds': {book: {'state': 'ok'}},
+                'estimates': {(book, 'o1'): {'letter': 'B', 'forecast_id': 'f1'}}}
+    monkeypatch.setattr(board, 'snapshot', lambda *_: snapshot)
+    leg = dict(book=book, side='over', row_id='o1', line=9.5, rev='r1', read_rev='f1', shown_p=0.61)
+
+    def check():
+        return board.check_leg(None, leg, 'dota', now)
+
+    limit = esports_stale.DOTA_PASS_MAX_AGE_S
+    before = iso(now - timedelta(seconds=limit - 1))
+    after = iso(now - timedelta(seconds=limit + 1))
+    _set_pass({'ok_at': iso(now), 'ok_at_by_platform': {other: iso(now), book: before}})
+    assert check()['ok']
+    _set_pass({'ok_at': iso(now), 'ok_at_by_platform': {other: iso(now), book: after}})
+    assert est.estimate_for(rec, index) is None
+    result = check()
+    assert not result['ok']
+    assert [(p['code'], p.get('retry')) for p in result['problems']] == [('forecast_old', True)]
+    monkeypatch.delenv(FLAG)
+    assert check()['ok']  # rollback uses the global clock only
+    monkeypatch.setenv(FLAG, '1')
+    _set_pass({'ok_at': before})  # legacy worker
+    assert check()['ok']
+    _set_pass({'ok_at': after, 'ok_at_by_platform': {book: iso(now)}})
+    result = check()
+    assert not result['ok'] and result['problems'][0]['code'] == 'forecast_old'

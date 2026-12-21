@@ -958,3 +958,10 @@ def test_quote_change_hides_only_lines_that_had_a_forecast(tmp_path):
     doc = member.build(tmp_path, "wnba", env={}, now=iso(NOW))
     assert joined(doc) == [] and unjoined(doc, 1) and doc["rows"][0]["offer"]["offer_id"] == "b1", doc["rows"]
     assert doc["counts"].get("withheld_transient") == 1, doc["counts"]
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

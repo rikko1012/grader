@@ -6,7 +6,7 @@
    - Pictures come from Grader's own origin (/img/..., img_cache.py), never from a third-party host. Which board player has a READY
      picture is read from /img/index/<sport>.json (exact ids from the board snapshot; a name maps only when one board player has it).
    - A picture needs the card's sport, read from the card itself (the row's record key, the open card's record key, the leg's or
-     slip card's sport tag, the receipt's sport): a sport without pictures (LoL) or an unknown sport keeps the monogram, and a name
+     slip card's sport tag, the receipt's sport): a sport without pictures or an unknown sport keeps the monogram, and a name
      is never looked up in another sport's list (review 2026-11-20: a LoL nick equal to a CS2 nick showed the CS2 face).
    - CS2 (owner 2026-12-03 "HLTV photos and logos"): the server lists a CS2 picture only for the exact HLTV player / team id it
      resolved for that board player (img_hltv.py); the list stays keyed by the record's own player id, the file is named by the
@@ -25,9 +25,11 @@
   if (!window.ScoutV3) return;
   var D = document, root = D.documentElement;
   var PAGE = root.getAttribute('data-v3-page') || '';
-  var SPORT_OF = {CS2: 'cs2', NBA: 'nba', NFL: 'nfl', Soccer: 'soccer', Tennis: 'tennis', LoL: 'lol', League: 'lol'};
-  /* CS2: HLTV photos / logos by exact HLTV id (owner 2026-12-03), never BO3.gg (owner 2026-11-20). LoL keeps the monogram. */
-  var WITH = {nba: 1, nfl: 1, soccer: 1, tennis: 1, cs2: 1};
+  var SPORT_OF = {CS2: 'cs2', NBA: 'nba', NFL: 'nfl', Soccer: 'soccer', Tennis: 'tennis', LoL: 'lol', League: 'lol',
+    Dota: 'dota', 'Dota 2': 'dota', DOTA: 'dota', CBB: 'cbb', CFB: 'cfb', NHL: 'nhl', WNBA: 'wnba', MLB: 'mlb',
+    Valorant: 'valorant', VAL: 'valorant', VALORANT: 'valorant', CoD: 'cod', COD: 'cod', 'Call of Duty': 'cod'};
+  var WITH = Object.create(null);
+  Object.keys(SPORT_OF).forEach(function (label) { WITH[SPORT_OF[label]] = 1; });
   var IDX = {}, LOADING = {}, SEEN = {}, LAST = {}, REFRESH_MS = 90000;
   var CARDS = {}, CARD_KEYS = [];                          /* the hub's teed line docs: record key -> exact player id + sport */
   var EMPTY_RETRY_MS = 15000;                              /* a list that came back empty (a cold server) is asked again sooner */
@@ -35,7 +37,7 @@
   /* ---------------------------------------------------------------- the ready-picture lists */
   // A restart can return a team logo minutes before its player's photo. Only
   // recheck a visible missing CS2 face, never fetch an unverified file by name.
-  var csCheck = 0, csRechecks = 0;
+  var csCheck = 0, csRechecks = 0, retry = {}, attempts = {};
   function missingCS2Photo() {
     var selector = '#hub-detail[data-id^="cs2|"] .v3p-avatar, ' +
       '#hub-detail[data-id^="cs2|"] .h-card-head > .u-face, ' +
@@ -56,15 +58,31 @@
     csRechecks++;
     want('cs2', true);
   }
-  function want(sport, visibleCS2) {
+  // A new index can contain badges before portraits. Retry only while a visible player is missing.
+  function retryVisible(sport) {
+    if (D.hidden || sport === 'cs2' || retry[sport] || attempts[sport] >= 4) return;
+    retry[sport] = setTimeout(function () {
+      retry[sport] = 0;
+      if (D.hidden || LOADING[sport]) return;
+      var sel = '#hub-rows tr[data-record^="' + sport + '|"] .h-c-player, #hub-detail[data-id^="' + sport +
+        '|"] .h-card-head, .h-player-head[data-v3f-sport="' + sport + '"], .u-face[data-rx-portrait="' + sport + '"]';
+      if (!Array.prototype.some.call(D.querySelectorAll(sel), function (el) {
+        var r = el.getBoundingClientRect();
+        return r.width && r.height && r.top < innerHeight && r.bottom > 0 && !el.querySelector('.v3f-img,.u-face-shot');
+      })) return;
+      attempts[sport] = (attempts[sport] || 0) + 1;
+      want(sport, true);
+    }, 22500);
+  }
+  function want(sport, visibleMissing) {
     if (!WITH[sport] || PAGE === 'landing' || PAGE === 'record') return;
     SEEN[sport] = 1;
     if (sport === 'cs2' && !csCheck && csRechecks < 4 && !D.hidden) {
       csCheck = setTimeout(checkCS2, 22500);
     }
-    var refresh = sport === 'cs2' && visibleCS2 === true ? EMPTY_RETRY_MS : REFRESH_MS;
+    var refresh = visibleMissing === true ? EMPTY_RETRY_MS : REFRESH_MS;
     if (LOADING[sport] || (LAST[sport] && Date.now() - LAST[sport] < refresh)) return;
-    LOADING[sport] = 1;
+    LOADING[sport] = 1; retryVisible(sport);
     fetch('/img/index/' + sport + '.json', {credentials: 'same-origin'}).then(function (r) {
       return r.ok ? r.json() : null;
     }).then(function (d) {
@@ -81,16 +99,22 @@
   function bySport(sport, name, pid) {
     var d = IDX[sport];
     if (!d) return null;
-    var id = pid ? pid : (name ? d.n[name] : null);
+    // A roster alias or a newly-added league needs an exact ID, even for a currently unique name.
+    var byName = /^(nba|nfl|soccer|tennis|cs2)$/.test(sport);
+    var id = pid || (byName && name && Object.prototype.hasOwnProperty.call(d.n, name) ? d.n[name] : null);
     var f = id && Object.prototype.hasOwnProperty.call(d.p, id) && d.p[id];
     return f ? {i: f[0] || '', t: f[1] || '', team: f[2] || ''} : null;
   }
   function face(sport, name, pid) {
     if (!sport || !WITH[sport]) return null;               /* unknown sport / a sport without pictures: the monogram */
     want(sport);
-    return bySport(sport, String(name || '').trim(), pid ? String(pid) : '');
+    var match = bySport(sport, String(name || '').trim(), pid ? String(pid) : '');
+    // A retry may have expired with this sport filtered out or the app hidden.
+    // Re-arm for an incomplete visible face even when the index itself is fresh.
+    if (LAST[sport] && (!match || !match.i)) retryVisible(sport);
+    return match;
   }
-  function sportOfKey(k) { var s = String(k || '').split('|')[0]; return /^(cs2|lol|nba|nfl|soccer|tennis)$/.test(s) ? s : ''; }
+  function sportOfKey(k) { var s = String(k || '').split('|')[0]; return WITH[s] ? s : ''; }
   /* a sport whose board has pictures gives every row an avatar (the monogram where there is no picture), so names stay aligned */
   function anyPics(sport) { var d = IDX[sport]; if (!d) return false; if (d.__any == null) d.__any = Object.keys(d.p).length > 0; return d.__any; }
   function teamLogo(sport, team) {
@@ -237,6 +261,7 @@
       var name = b ? b.textContent.trim() : '', bits = sp ? sp.textContent.split(' · ') : [];
       var sport = SPORT_OF[(bits[bits.length - 1] || '').trim()] || '';
       if (!WITH[sport] || !name) return;
+      if (h.dataset && h.dataset.v3fSport !== sport) h.dataset.v3fSport = sport;
       var box = h.querySelector(':scope > .u-face'), f = face(sport, name, recordPid(box, h.dataset && h.dataset.faceId));
       if (!box) { if (!anyPics(sport)) return; box = newBox(name, 24, 'h-face'); h.insertBefore(box, h.firstChild); }
       paint(box, f);
@@ -249,7 +274,7 @@
     var title = head.querySelector('#hub-card-title'), name = ownText(title), detail = head.closest('#hub-detail');
     var k = detail ? detail.getAttribute('data-id') || '' : '', sport = sportOfKey(k), c = CARDS[k];
     var box = head.querySelector(':scope > .u-face, :scope > .v3p-avatar');
-    if (!WITH[sport]) { if (box) clear(box); return; }         /* LoL / unknown: the monogram, never another sport's face */
+    if (!WITH[sport]) { if (box) clear(box); return; }         /* Unknown sport: the monogram, never another sport's face */
     /* the card is one exact record: its line doc's player id (or the NBA / NFL hotlink id) or no picture - never its name */
     var pid = recordPid(box, head.__v3Card ? head.__v3Card.pid : c && c.sport === sport && c.id);
     if (box) paint(box, pid ? face(sport, name, pid) : null);
@@ -345,6 +370,7 @@
       }
     }).observe(D.documentElement, {childList: true, subtree: true});
   }
+  D.addEventListener('visibilitychange', function () { if (!D.hidden) schedule(); });
   setInterval(function () {
     if (D.hidden) return;
     Object.keys(SEEN).forEach(want);

@@ -302,8 +302,14 @@ def test_frozen_files_untouched():
     # f63d468e: the comment on the first of those lines only (hidden recording is now the default; 0 = off).
     # Match context 1220. test_workspace_api reconstructs the exact pre-1220 inputs.
     reviewed = {"cs2_match_context.py": "6319df77abc29bc5fbc15511a13ae2dfcec6fa05",
-                "sports/expansion_forecasts.py": "f63d468e64ad24f494158ab0b62b07c583c3ebaa",
-                "sports/expansion_elig.py": "a93eb42b79365472e30e9cbd8f8183adba14266e",
+                # PR #487. Verified FIFA Pick'em product identity, extra-time reviews and the
+                # regulation Fouls Drawn market. test_tennis_schedule_freeze_1213 separately
+                # verifies these eight edits and reconstructs the entire old f63d468e file.
+                "sports/expansion_forecasts.py": "ee326d3f0da201282b6faa86eaf0c75e1bde787b",
+                # ga-1 (owner 2026-12-21, grade-all, LETTERS ONLY): EXPANSION_OPEN post-layer - a letter only elig-1f / hc-1 B2
+                # took to Lean is published with units 0.0 and 'ga'; xrg-1 always holds an opened letter; elig-1 / B3 / caps
+                # unchanged. EXPANSION_OPEN=0 (or GRADE_ALL_OPEN=0) = a93eb42b's behaviour (sports/tests/test_grade_all_1221.py).
+                "sports/expansion_elig.py": "ca3816edde3664471dab354d12d2bfe2fdcde37e",
                 # hltv-only-1205 (owner order 2026-12-05, BO3.gg removed; tag c1cbd15d33, MODEL_VERSIONS.md)
                 # CS2 checked inputs 1215, a230d06d. SHA-256 checks of all current AND prior contents
                 # relative to 4297647d are in test_workspace_api. See MODEL_VERSIONS.md for the

@@ -473,6 +473,9 @@ def test_board_cache_follows_the_default_root(tmp_path, monkeypatch):
     monkeypatch.setattr(member, '_default_root', lambda: tmp_path)
     assert vr.fingerprint(None, 'valorant', {}) == ()
     (tmp_path / vr.FOLDER).mkdir()
+    # clock 1 s on: Windows time.time() ticks every 15.6 ms, so a file stat'd in the tick it was written can read ~0.2 us
+    # in the future and _fresh (0 <= age) rejects it (~10% of local runs); this test is about the root, not freshness
+    monkeypatch.setattr(vr, '_wall', lambda: time.time() + 1)
     (tmp_path / vr.FOLDER / 'valorant.prizepicks.standard.kills.maps1_2.json').write_text('{}')
     vr._PRINTS.clear()
     assert vr.fingerprint(None, 'valorant', {}) == ()           # not a valid authority, even with a fresh mtime
@@ -598,7 +601,10 @@ def test_an_expired_gate_file_gives_no_letter_through_the_cached_board(tmp_path,
     assert not any(r['policy'].get('letters') for r in json.loads(body)['rows'] if 'policy' in r)
     auth = next((tmp_path / vr.FOLDER).glob('*.json'))
     original = json.loads(auth.read_text())
-    for change in ({'evaluated_at': M.iso(M.NOW - timedelta(hours=7))}, {'producer': 'valcod-release-1220'},
+    future_count = [*original['passing_looks'][:-1],
+                    [original['passing_looks'][-1][0], original['counts']['settled_offers'] + 1]]
+    for change in ({'passing_looks': future_count},
+                   {'evaluated_at': M.iso(M.NOW - timedelta(hours=7))}, {'producer': 'valcod-release-1220'},
                    {'passing_looks': original['passing_looks'][:2]}, {'settle_rules': 'obsolete'},
                    {'evaluated_at': M.iso(M.NOW + timedelta(hours=1))}):
         changed = {**original, **change}
@@ -680,3 +686,10 @@ def test_gate_cache_returns_each_path_its_own_artifact(tmp_path):
     assert nsp.load(a) == {'n': 'a'} and nsp.load(b)['n'] == 'b'
     assert nsp.load(a) == {'n': 'a'} and nsp._cache['key'][0] == str(a)  # the hit names the path just loaded
     assert nsp.load(b)['n'] == 'b' and nsp._cache['doc']['n'] == 'b'
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

@@ -68,12 +68,16 @@ def test_component_model_letter_basis_keeps_the_tier_stake_reason():
 
 
 @pytest.mark.parametrize('platform,extra_time,expect_scopes', [
-    ('prizepicks', 'none', None), ('underdog', 'possible', None),
+    ('prizepicks', 'none', None), ('underdog', 'none', None),
+    ('underdog', 'possible', ['full_game', 'regulation']),
     ('prizepicks', 'possible', ['full_game', 'regulation'])])
 def test_component_model_uses_the_scope_rule(platform, extra_time, expect_scopes):
     offer, facts = facts_with([1, 0, 2, 0, 1, 0, 0, 1], ESPN_GA, comp='mex.1')
     offer.update(stat='goals_assists', line=0.5, platform=platform)
     facts['scope_rule'] = {'version': 'sg-scope-1', 'extra_time': extra_time, 'basis': 'test', 'p_extra_time': 0.2}
+    if platform == 'underdog' and extra_time == 'possible':
+        assert model.fit(offer, facts, NOW) == (None, 'extra_time_scope_unverified')
+        offer['pickem_stat'] = 'period_1_2_goals_assists'
     fitted, reason = model.fit(offer, facts, NOW)
     assert reason is None
     assert fitted['scope_rule']['extra_time'] == extra_time
@@ -700,3 +704,10 @@ def test_atomic_json_retries_a_sharing_violation_then_raises(tmp_path, monkeypat
     with pytest.raises(PermissionError):
         history.atomic_json(target, {'a': 2})
     assert _json.loads(target.read_text(encoding='utf-8')) == {'a': 1}
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

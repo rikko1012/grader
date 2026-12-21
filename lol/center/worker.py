@@ -338,7 +338,14 @@ def markets_loop():
             ok, ra = False, None
             try:
                 with stage(f"markets:{platform}"):
-                    STATE["markets"][platform] = dict(markets.poll(con, platform), at=store.now_iso())
+                    res = markets.poll(con, platform)
+                if res.get("held"):
+                    # feeds-noblock-1221: the shared gate sent nothing - not a failed poll (no failure count); the
+                    # last poll's state stays shown and this platform waits until the gate opens
+                    b = MKT_BACKOFF.setdefault(platform, {"fails": 0, "next": 0.0})
+                    b["next"] = max(b["next"], time.time() + float(res.get("retry_after") or 0))
+                    continue
+                STATE["markets"][platform] = dict(res, at=store.now_iso())
                 ok = bool(STATE["markets"][platform].get("ok"))
                 ra = STATE["markets"][platform].get("retry_after")
             except Exception as e:                 # a failure of one poll never stops the archive
@@ -535,6 +542,13 @@ def build_loop():
                     # es-stale-1211: the last SUCCESSFUL forecast cycle's own time (STATE keeps it when a cycle fails; None until
                     # this worker's first cycle succeeds). Members' pages stop acting on rows once it is too old (esports_stale.py).
                     b["forecasts_at"] = (STATE.get("forecasts") or {}).get("at")
+                    try:
+                        from . import portraits
+                        photos = portraits.sources(con)
+                        if photos:
+                            b["portrait_sources"] = photos  # private only, outside the forecast and market records
+                    except Exception:
+                        pass
                     _step(con, "board_write", lambda: _write("board.json", b))
                 _step(con, "learning", lambda: _write("learning.json", learning.dashboard(con)))
                 _step(con, "slips_preview", lambda: _write("slips.json", {
@@ -677,7 +691,8 @@ def main():
     threading.Thread(target=build_loop, daemon=True, name="lol-build").start()
     threading.Thread(target=refit_loop, daemon=True, name="lol-refit").start()
     if os.environ.get("LOL_LE", "1") != "0":
-        from . import riot
+        from . import riot, portraits
+        threading.Thread(target=portraits.loop, daemon=True, name="lol-portraits").start()
         threading.Thread(target=riot.loop, args=(STATE["riot"], stage), daemon=True, name="lol-riot").start()
     while True:
         try:

@@ -4,6 +4,8 @@ Rules (FTC consumer-review rule; owner 2026-11-15): every review is posted strai
 hidden only for spam, slurs/abuse or personal info - the reason is recorded (mod_log) and the same rule applies to every
 rating. The average and the star breakdown are computed from every published review. One review per member, editable, the
 edit date shown. No incentives. user_id is stored only to tie a review to its author and is never returned by any API.
+Signed-in readers can report a public review, including its photos. Only a moderator may hide content or suspend
+publication. Neither a report nor a suspension changes visibility. A former member can still remove their own review.
 
 Storage: reviews.db (its own SQLite file, WAL) and review_photos/ in workspace_api.data_dir(). Reads never create the
 database: with no review written yet every read answers an empty page. Photos are re-encoded server-side (Pillow, imported
@@ -47,6 +49,8 @@ MIN_FREE_BYTES = 800 * 1024 * 1024      # the /data disk keeps this much free
 ORPHAN_S = 24 * 3600                    # an uploaded photo never attached to a review is removed after this
 UPLOADS_PER_HOUR = 10
 WRITES_PER_HOUR = 30
+REPORTS_PER_HOUR = 10
+MAX_PENDING_PER_REVIEW = 250
 UPLOAD_SLOTS = 2                        # uploads whose body may be in memory at once
 HIDE_REASONS = {"spam": "Spam", "abuse": "Slurs or abuse", "personal_info": "Personal info"}
 SORTS = {"new": "created_at DESC, id DESC", "high": "stars DESC, created_at DESC, id DESC",
@@ -140,6 +144,7 @@ _RATE, _RATE_LOCK = {}, threading.Lock()
 _BLOCKED = {"gen": None, "ids": frozenset()}
 _SWEEP = {"at": 0.0}
 _INIT = set()
+_INIT_LOCK = threading.Lock()
 
 
 class Refused(Exception):
@@ -223,6 +228,30 @@ CREATE TABLE IF NOT EXISTS photos(
 CREATE INDEX IF NOT EXISTS photos_user ON photos(user_id);
 CREATE TABLE IF NOT EXISTS mod_log(
   ts INTEGER NOT NULL, review_id INTEGER NOT NULL, action TEXT NOT NULL, reason TEXT, note TEXT, stars INTEGER);
+-- Additive migration. Existing reviews keep their ids, timestamps, ratings, moderation state and photos.
+CREATE TABLE IF NOT EXISTS review_keys(
+  review_id INTEGER PRIMARY KEY, report_id TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))),
+  revision INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS review_reports(
+  review_id INTEGER NOT NULL, reporter BLOB NOT NULL, reason TEXT NOT NULL, reported_at INTEGER NOT NULL,
+  revision INTEGER NOT NULL, resolved_at INTEGER, PRIMARY KEY(review_id, reporter));
+CREATE INDEX IF NOT EXISTS review_reports_pending ON review_reports(review_id, reason) WHERE resolved_at IS NULL;
+CREATE TABLE IF NOT EXISTS review_blocks(
+  review_id INTEGER PRIMARY KEY, author BLOB NOT NULL UNIQUE, reason TEXT NOT NULL, blocked_at INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS review_key_insert AFTER INSERT ON reviews BEGIN
+  INSERT INTO review_keys(review_id) VALUES(NEW.id);
+END;
+CREATE TRIGGER IF NOT EXISTS review_key_edit AFTER UPDATE ON reviews
+WHEN OLD.title <> NEW.title OR OLD.body <> NEW.body OR OLD.photos <> NEW.photos
+     OR OLD.display_name <> NEW.display_name OR OLD.stars <> NEW.stars BEGIN
+  UPDATE review_keys SET revision=revision+1 WHERE review_id=NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS review_key_delete AFTER DELETE ON reviews BEGIN
+  DELETE FROM review_keys WHERE review_id=OLD.id;
+  DELETE FROM review_reports WHERE review_id=OLD.id;
+END;
+INSERT INTO review_keys(review_id)
+  SELECT id FROM reviews WHERE NOT EXISTS (SELECT 1 FROM review_keys WHERE review_id=reviews.id);
 """
 
 
@@ -238,9 +267,15 @@ def _connect(create=False):
     con.execute("PRAGMA busy_timeout=10000")
     key = str(p)
     if key not in _INIT:
-        con.execute("PRAGMA journal_mode=WAL")
-        con.executescript(SCHEMA)
-        _INIT.add(key)
+        with _INIT_LOCK:
+            if key not in _INIT:
+                try:
+                    con.execute("PRAGMA journal_mode=WAL")
+                    con.executescript(SCHEMA)
+                    _INIT.add(key)
+                except Exception:
+                    con.close()
+                    raise
     return con
 
 
@@ -361,8 +396,11 @@ def storage_ok():
             used = con.execute("SELECT COALESCE(SUM(bytes),0) FROM photos").fetchone()[0]
         finally:
             con.close()
-    if used >= PHOTOS_CAP_BYTES:
-        return False
+    return used < PHOTOS_CAP_BYTES and _disk_room()
+
+
+def _disk_room():
+    """Reports respect the same free-space reserve as uploads, independently of the photo-only quota."""
     try:
         d = data_dir()
         d.mkdir(parents=True, exist_ok=True)
@@ -395,11 +433,13 @@ def save_photo(user_id, data):
     d.mkdir(parents=True, exist_ok=True)
     f_full, f_thumb = _photo_files(pid)
     with _WRITE:
-        _write_file(f_full, full)
-        _write_file(f_thumb, thumb)
         con = _connect(create=True)
         try:
             with con:
+                con.execute("BEGIN IMMEDIATE")
+                _require_publisher(con, user_id)
+                _write_file(f_full, full)
+                _write_file(f_thumb, thumb)
                 con.execute("INSERT OR IGNORE INTO photos(id,user_id,bytes,created_at) VALUES(?,?,?,?)",
                             (pid, user_id, len(full) + len(thumb), _now()))
         finally:
@@ -472,9 +512,13 @@ def photo_bytes(pid, thumb):
 
 
 # ---------------------------------------------------------------- reviews
+_WITH_KEY = "SELECT reviews.*, k.report_id FROM reviews JOIN review_keys k ON k.review_id=reviews.id"
+
+
 def _public(r):
     edited = r["updated_at"] if r["updated_at"] and r["updated_at"] > r["created_at"] else None
-    out = {"id": r["id"], "name": r["display_name"], "stars": r["stars"], "title": r["title"] or "", "body": r["body"],
+    out = {"id": r["id"], "report_id": r["report_id"], "name": r["display_name"], "stars": r["stars"],
+           "title": r["title"] or "", "body": r["body"],
            "photos": [photo_urls(p) for p in _photo_list(r["photos"])], "created": _iso(r["created_at"]),
            "edited": _iso(edited), "verified": True,
            "reply": {"name": OWNER_NAME, "text": r["owner_reply"], "at": _iso(r["owner_reply_at"])} if r["owner_reply"] else None}
@@ -505,7 +549,7 @@ def public_page(sort="new", page=0):
         return {"summary": summary(None), "reviews": [], "sort": sort, "page": page, "more": False}
     try:
         s = summary(con)
-        rows = con.execute(f"SELECT * FROM reviews WHERE hidden=0 ORDER BY {SORTS[sort]} LIMIT ? OFFSET ?",
+        rows = con.execute(f"{_WITH_KEY} WHERE hidden=0 ORDER BY {SORTS[sort]} LIMIT ? OFFSET ?",
                            (PAGE_SIZE + 1, page * PAGE_SIZE)).fetchall()
     finally:
         con.close()
@@ -518,7 +562,7 @@ def own_review(user_id):
     if con is None:
         return None
     try:
-        r = con.execute("SELECT * FROM reviews WHERE user_id=?", (user_id,)).fetchone()
+        r = con.execute(_WITH_KEY + " WHERE user_id=?", (user_id,)).fetchone()
     finally:
         con.close()
     if not r:
@@ -573,6 +617,8 @@ def upsert(user_id, whop_name, d):
     with _WRITE:
         con = _connect(create=True)
         try:
+            con.execute("BEGIN IMMEDIATE")
+            _require_publisher(con, user_id)
             mine = own_photo_ids(con, user_id)
             if any(p not in mine or not _photo_files(p)[0].exists() for p in f["photos"]):
                 raise Refused(400, "A photo is missing - add it again.")
@@ -645,34 +691,111 @@ def delete_own_photo(user_id, pid):
     return True
 
 
+# ---------------------------------------------------------------- reporting and publishing limits
+def _member_tag(scope, user_id):
+    """A private deduplication key. A reporter has a different key on every review."""
+    return hashlib.sha256((scope + "\0" + user_id).encode("utf-8")).digest()
+
+
+def _is_blocked(con, user_id):
+    return con.execute("SELECT 1 FROM review_blocks WHERE author=?", (_member_tag("publisher", user_id),)).fetchone() is not None
+
+
+def publishing_blocked(user_id):
+    con = _connect()
+    if con is None:
+        return False
+    try:
+        return _is_blocked(con, user_id)
+    finally:
+        con.close()
+
+
+def _require_publisher(con, user_id):
+    # Check again under the write transaction. The moderator can act while an upload is being decoded.
+    if _is_blocked(con, user_id):
+        raise Refused(403, "Publishing is suspended for this account.")
+
+
+def report_review(user_id, d):
+    """Accept a reason only. No free text, reporter details, or votes affecting public visibility."""
+    if not isinstance(d, dict) or set(d) != {"report_id", "reason"}:
+        raise Refused(400, "Choose a review and a reason.")
+    key, reason = d["report_id"], d["reason"]
+    if (not isinstance(key, str) or not ID_RE.fullmatch(key)
+            or not isinstance(reason, str) or reason not in HIDE_REASONS):
+        raise Refused(400, "Choose a review and a reason.")
+    reporter = _member_tag(key, user_id)
+    with _WRITE:
+        con = _connect()
+        if con is None:
+            raise Refused(404, "Review unavailable.")
+        try:
+            with con:
+                con.execute("BEGIN IMMEDIATE")
+                row = con.execute("SELECT r.id, r.user_id, k.revision FROM review_keys k JOIN reviews r ON r.id=k.review_id"
+                                  " WHERE k.report_id=? AND r.hidden=0", (key,)).fetchone()
+                if not row:
+                    raise Refused(404, "Review unavailable.")
+                if row["user_id"] == user_id:
+                    raise Refused(400, "You can remove your own review instead.")
+                rid = row["id"]
+                previous = con.execute("SELECT revision, resolved_at FROM review_reports WHERE review_id=? AND reporter=?",
+                                       (rid, reporter)).fetchone()
+                # Repeated taps cannot raise the count or reopen a resolved report on unchanged content.
+                if previous and (previous["resolved_at"] is None or previous["revision"] == row["revision"]):
+                    return {"ok": True, "duplicate": True}
+                count = con.execute("SELECT COUNT(*) FROM review_reports WHERE review_id=? AND resolved_at IS NULL",
+                                    (rid,)).fetchone()[0]
+                if count >= MAX_PENDING_PER_REVIEW:
+                    raise Refused(429, "This review is already awaiting moderation.")
+                con.execute("INSERT INTO review_reports(review_id,reporter,reason,reported_at,revision) VALUES(?,?,?,?,?)"
+                            " ON CONFLICT(review_id,reporter) DO UPDATE SET reason=excluded.reason,"
+                            " reported_at=excluded.reported_at, revision=excluded.revision, resolved_at=NULL",
+                            (rid, reporter, reason, _now(), row["revision"]))
+        finally:
+            con.close()
+    # Public caches remain identical, regardless of who reported the review.
+    return {"ok": True, "duplicate": False}
+
+
 # ---------------------------------------------------------------- owner tools
 def admin_list():
     con = _connect()
     if con is None:
-        return {"summary": summary(None), "reviews": [], "log": []}
+        return {"summary": summary(None), "reviews": [], "log": [], "blocked": [], "reasons": HIDE_REASONS}
     try:
-        rows = con.execute("SELECT * FROM reviews ORDER BY created_at DESC, id DESC").fetchall()
-        log = con.execute("SELECT * FROM mod_log ORDER BY ts DESC LIMIT 200").fetchall()
+        con.execute("BEGIN")
+        rows = con.execute(_WITH_KEY + " ORDER BY created_at DESC, id DESC").fetchall()
+        log = con.execute("SELECT * FROM mod_log ORDER BY ts DESC, rowid DESC LIMIT 200").fetchall()
+        blocked = {b["review_id"]: {"id": b["review_id"], "reason": b["reason"], "at": _iso(b["blocked_at"])}
+                   for b in con.execute("SELECT review_id,reason,blocked_at FROM review_blocks ORDER BY blocked_at DESC")}
+        reports = {}
+        for item in con.execute("SELECT review_id, reason, COUNT(*) n, MAX(reported_at) latest FROM review_reports"
+                                " WHERE resolved_at IS NULL GROUP BY review_id, reason ORDER BY latest DESC, reason"):
+            reports.setdefault(item["review_id"], []).append(
+                {"reason": item["reason"], "count": item["n"], "last_at": _iso(item["latest"])})
         s = summary(con)
     finally:
         con.close()
     out = []
     for r in rows:
         x = _public(r)
-        x.update(hidden=bool(r["hidden"]), hidden_reason=r["hidden_reason"], hidden_note=r["hidden_note"],
+        x.update(blocked=r["id"] in blocked, reports=reports.get(r["id"], []),
+                 hidden=bool(r["hidden"]), hidden_reason=r["hidden_reason"], hidden_note=r["hidden_note"],
                  hidden_at=_iso(r["hidden_at"]), name_style=r["name_style"])
         out.append(x)
-    return {"summary": s, "reviews": out, "reasons": HIDE_REASONS,
+    return {"summary": s, "reviews": out, "reasons": HIDE_REASONS, "blocked": list(blocked.values()),
             "log": [{"at": _iso(l["ts"]), "review": l["review_id"], "action": l["action"], "reason": l["reason"],
                      "note": l["note"], "stars": l["stars"]} for l in log]}
 
 
 def admin_action(d):
-    """Owner JSON {action: reply|hide|unhide|remove_photo, id, ...} -> {"ok": True}."""
+    """Owner moderation. Blocking publication and changing the visibility of an existing review are separate actions."""
     if not isinstance(d, dict):
         raise Refused(400, "Bad request.")
     action, rid = d.get("action"), d.get("id")
-    if isinstance(rid, bool) or not isinstance(rid, int):
+    if isinstance(rid, bool) or not isinstance(rid, int) or not 0 < rid < 2**63:
         raise Refused(400, "Bad review id.")
     now = _now()
     with _WRITE:
@@ -680,12 +803,31 @@ def admin_action(d):
         if con is None:
             raise Refused(404, "No such review.")
         try:
+            con.execute("BEGIN IMMEDIATE")
             r = con.execute("SELECT * FROM reviews WHERE id=?", (rid,)).fetchone()
-            if not r:
+            if not r and action != "unblock":
                 raise Refused(404, "No such review.")
             gone = []
             with con:
-                if action == "reply":
+                if action == "unblock":
+                    # A block survives deletion of the original review, and can still be reversed from the owner's list.
+                    if not con.execute("DELETE FROM review_blocks WHERE review_id=?", (rid,)).rowcount:
+                        raise Refused(404, "No active suspension.")
+                    con.execute("INSERT INTO mod_log VALUES(?,?,?,?,?,?)", (now, rid, action, None, None, r["stars"] if r else None))
+                elif action == "block":
+                    reason = d.get("reason")
+                    if not isinstance(reason, str) or reason not in HIDE_REASONS:
+                        raise Refused(400, "Choose a reason: spam, slurs/abuse or personal info.")
+                    author = _member_tag("publisher", r["user_id"])
+                    if not con.execute("INSERT OR IGNORE INTO review_blocks VALUES(?,?,?,?)", (rid, author, reason, now)).rowcount:
+                        raise Refused(409, "Publishing is already suspended.")
+                    con.execute("INSERT INTO mod_log VALUES(?,?,?,?,?,?)", (now, rid, action, reason, None, r["stars"]))
+                elif action == "resolve_reports":
+                    n = con.execute("UPDATE review_reports SET resolved_at=? WHERE review_id=? AND resolved_at IS NULL",
+                                    (now, rid)).rowcount
+                    if n:
+                        con.execute("INSERT INTO mod_log VALUES(?,?,?,?,?,?)", (now, rid, action, None, str(n), r["stars"]))
+                elif action == "reply":
                     text = clean_body(d.get("text") if isinstance(d.get("text"), str) else "")
                     if len(text) > REPLY_MAX:
                         raise Refused(400, f"Keep the reply to {REPLY_MAX} characters.")
@@ -719,7 +861,8 @@ def admin_action(d):
             con.close()
         for p in gone:
             _unlink_photo(p)
-        _bump()
+        if action not in ("block", "unblock", "resolve_reports"):
+            _bump()
     return {"ok": True}
 
 
@@ -764,7 +907,7 @@ def _writer(h):
     if not h.allowed():
         return None
     sess = h.member() or {}
-    return (sess["user"], sess.get("name") or "") if sess.get("user") else None
+    return (sess["user"], sess.get("name") or "") if sess.get("user") and sess.get("ok") else None
 
 
 def _refuse(h, status, body):
@@ -847,20 +990,24 @@ def me(h):
     import whop_auth
     sess = h.member() if whop_auth.enabled() else None
     w = _writer(h)
-    out = {"signed_in": bool(sess), "member": bool(w), "write_on": write_on(), "photos_on": photos_on(),
-           "can_write": bool(w) and write_on(), "max_photos": MAX_PHOTOS, "body_min": BODY_MIN, "body_max": BODY_MAX,
-           "title_max": TITLE_MAX, "sign_in": "/auth/login?next=reviews", "join": plans.join_url(), "review": None}
+    user = (sess or {}).get("user")
+    mine = own_review(user) if user else None
+    blocked = bool(user) and publishing_blocked(user)
+    writable = write_on()
+    out = {"signed_in": bool(user), "member": bool(w), "write_on": writable, "photos_on": photos_on(),
+           "can_write": bool(w) and writable and not blocked, "can_delete": writable and mine is not None,
+           "publishing_blocked": blocked, "max_photos": MAX_PHOTOS, "body_min": BODY_MIN, "body_max": BODY_MAX,
+           "title_max": TITLE_MAX, "sign_in": "/auth/login?next=reviews", "join": plans.join_url(), "review": mine}
     if sess and not w:                 # a signed-in visitor without access: the plan options under Join (plans.py, no Whop call)
         out["plans"] = plans.public_list()
     if w:
         out["names"] = names(w[1])
-        out["review"] = own_review(w[0])
     return out
 
 
 def handles_post(path):
     return path in ("/api/reviews", "/api/reviews/delete", "/api/reviews/photo", "/api/reviews/photo/delete",
-                    "/admin/reviews/action")
+                    "/api/reviews/report", "/admin/reviews/action")
 
 
 def _read_json(h, n):
@@ -896,11 +1043,29 @@ def handle_post(h, srv, path, n):
     if not write_on():
         return _refuse(h, 403, {"error": "reviews_closed", "message": "Reviews are closed for new posts right now."})
     w = _writer(h)
-    if not w:
+    user = (h.member() or {}).get("user")
+    # A session identifies the reporter or the author removing their own review. Other changes still require a paid member.
+    if not user or (not w and path not in ("/api/reviews/report", "/api/reviews/delete")):
         return _members_only(h)
     if not same_origin(h):
         return _refuse(h, 403, {"error": "cross_origin"})
-    user, name = w
+    if path == "/api/reviews/report":
+        if not rate_ok("report", user, REPORTS_PER_HOUR):
+            return _refuse(h, 429, {"error": "rate_limited", "message": "Too many reports. Please try again later."})
+        if not _disk_room():
+            return _refuse(h, 507, {"error": "storage_full", "message": "Reports are paused. Please try again later."})
+        d, sent = _read_json(h, n)
+        if sent is not None:
+            return sent
+        try:
+            return h.send(200, report_review(user, d))
+        except Refused as e:
+            return h.send(e.status, {"error": e.msg})
+    if path == "/api/reviews/delete":
+        if not w and not own_review(user):
+            return _members_only(h)
+    elif publishing_blocked(user):
+        return _refuse(h, 403, {"error": "publishing_blocked", "message": "Publishing is suspended for this account."})
     if path == "/api/reviews/photo":
         return _upload(h, user, n)
     if not rate_ok("write", user, WRITES_PER_HOUR):
@@ -910,10 +1075,12 @@ def handle_post(h, srv, path, n):
         return sent
     try:
         if path == "/api/reviews":
-            review, created = upsert(user, name, d)
+            review, created = upsert(user, w[1], d)
             sweep_orphans()
             return h.send(201 if created else 200, {"ok": True, "review": review})
         if path == "/api/reviews/delete":
+            if d != {}:
+                raise Refused(400, "Only your own review can be removed.")
             return h.send(200, {"ok": True, "deleted": delete_own(user)})
         if path == "/api/reviews/photo/delete":
             pid = d.get("id") if isinstance(d, dict) else None

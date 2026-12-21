@@ -15,7 +15,7 @@ import os
 import re
 import time
 
-from . import markets, pp_wager
+from . import board_images, markets, pp_wager
 
 
 LEAGUES = ("nba", "nfl")
@@ -185,6 +185,7 @@ def _pregame_league(game):
 class Observer:
     def __init__(self, app):
         self.app = app
+        self.pictures = board_images.Inventory(app)
         self.failed = False
         self.buffer = []
         self.apps = {}
@@ -254,6 +255,8 @@ class Observer:
             )
         elif k == "included":
             name = r["type"]
+            if name == "new_player":
+                self.pictures.accept(r)
             pair = name, str(r["id"])
             if pair not in self.refs:
                 return
@@ -296,6 +299,7 @@ class Observer:
                 r.get("full_team_names_title"),
             )
         elif k == "players" and r.get("sport_id") in ("NBA", "NFL"):
+            self.pictures.accept(r)
             self.players[str(r["id"])] = (
                 r["sport_id"].lower(),
                 " ".join(filter(None, [r.get("first_name"), r.get("last_name")])),
@@ -499,6 +503,9 @@ def save(observer, root, at):
     try:
         for lg, rows in observer.records(at):
             doc = dict(v=1, league=lg, book=observer.app, at=at, rows=rows, skipped=dict(observer.drops))
+            images = observer.pictures.images(lg, rows)
+            if images:
+                doc["images"] = images
             try:
                 write(root, lg, observer.app, doc)
             except (OSError, ValueError, TypeError) as exc:
@@ -516,6 +523,8 @@ def save(observer, root, at):
 def write(root, lg, book, doc):
     path = _path(root, lg, book)
     raw = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
+    if len(raw) > MAX_BYTES and "images" in doc:
+        raw = json.dumps({k: v for k, v in doc.items() if k != "images"}, separators=(",", ":"), allow_nan=False).encode()
     if len(raw) > MAX_BYTES:
         raise ValueError("oversize inventory")
     tmp = path.with_suffix(".part")

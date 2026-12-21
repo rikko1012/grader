@@ -339,6 +339,7 @@ def _build(srv):
               # "Behind the grade" (card_grade_inputs.py, server side only - never in the board body): the saved forecast's own inputs
               "gi": r.get("gi") or {}, "lean": str(x.get("grade") or "").startswith("Lean"),
               "fresh_board": fresh_board}      # es-stale-1211: the board's forecast-cycle time, for check_leg's actionable rule
+        ix["portrait_linked"] = r["link"].get("status") == "matched" and r.get("market_type") == "single"
         lu = _line_usual(r.get("lu"), x, r.get("fid"))
         if lu:
             ix["lu"] = lu                      # lu-1 card block, server side only (never in the board body)
@@ -355,9 +356,10 @@ def _build(srv):
             age = None if _ts(t) is None else (datetime.now(timezone.utc) - _ts(t)).total_seconds()
             feeds[p] = {"state": "stale" if age is None or age > QUOTE_MAX_AGE_S else "ok", "at": t, "error": None}
     out = json.dumps({"sport": "lol", "version": None, "board_at": at, "feeds": feeds, "records": records}, default=str, separators=(",", ":")).encode()
-    if _SNAP["body"] == out:
+    if _SNAP["body"] == out and _SNAP.get("portrait_sources") == (bdoc.get("portrait_sources") or {}):
         out = _SNAP["body"]
-    _SNAP.update(at=time.time(), mtime=mt, body=out, index=index, props=props, feeds=feeds, series=series, gen=_SNAP["gen"] + 1, ua=_ua_key(), src=body)
+    _SNAP.update(at=time.time(), mtime=mt, body=out, index=index, props=props, feeds=feeds, series=series, gen=_SNAP["gen"] + 1, ua=_ua_key(), src=body,
+                 portrait_sources=bdoc.get("portrait_sources") or {})
     return 200, out
 
 

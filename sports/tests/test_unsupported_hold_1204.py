@@ -521,3 +521,10 @@ def test_one_price_age_parser_for_books_text_and_po_hold(seen, expected):
     assert not hasattr(bv, "_age_s") and bv.PRICE_CLAMP_S == bv.CLAMP_S == 300
     assert bv.FRESH_S == 900 and bv.PRICE_MAX_AGE_S == 30 * 60
     assert bv.price_age_s(seen, "2026-12-04T12:00:00Z") == expected
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

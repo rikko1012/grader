@@ -1,9 +1,10 @@
 # Hard Rock GitHub collector
 
-GitHub Actions fetches the public feed; sports does not contact Hard Rock in relay mode.
-No PC, proxy, login cookie or location override. Verified format currently covers NFL full-game
-player props only. Unverified NBA types are not invented. Existing parser, identity matching,
-odds storage and freshness rules remain in use. No grading policy changes.
+When enabled, GitHub Actions fetches the public feed. In relay mode the sports service
+reads the captures. The parser supports verified NFL and NBA full-game player props.
+A supported format alone does not imply a working feed. Check for a successful recent
+capture and matched, unexpired lines for the league before counting it as available.
+The collector requires no PC, proxy, login cookie or location override.
 
 Enable after the tested commit is deployed:
 

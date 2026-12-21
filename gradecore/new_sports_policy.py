@@ -101,8 +101,24 @@ def nhl_board_key(env=None):
     return nhl_grades.board_key(env)
 
 
+OPEN_REASON = "ga-1"
+
+
 def status(sport, model_version, env=None, **cohort_kw):
+    """The cohort's release decision. ga-1 (owner 2026-12-21 "grade any sport, any prop ... no ... thresholds", LETTERS
+    ONLY): only when this base decision gives no letters, an open SCOUT_NEWSPORTS_OPEN letters the cohort with "open": "ga-1"
+    - grade() then gives the shared policy's letter and chance at 0U, never slip_ok. A cohort the base decision letters is
+    unchanged (its stake, slip_ok and NHL minimum). Rollback SCOUT_NEWSPORTS_OPEN=0 (or GRADE_ALL_OPEN=0) = fail closed."""
     env = os.environ if env is None else env
+    st = _base_status(sport, model_version, env, **cohort_kw)
+    if not st["letters"] and sport in SPORTS:
+        from .open_grades import is_open
+        if is_open("SCOUT_NEWSPORTS_OPEN", env):
+            return {"policy": POLICY, "letters": True, "reasons": [], "open": OPEN_REASON}
+    return st
+
+
+def _base_status(sport, model_version, env, **cohort_kw):
     # grades-nhl-1220 >>> NHL: letters for markets that passed nhl-g-1220 (gradecore/nhl_grades.py; SPORTS_NHL_GRADES=0 = off)
     if sport == "nhl":
         from . import nhl_grades
@@ -125,6 +141,13 @@ def _decided(p_over, p_under, p_push):
         raise ValueError("chances must sum to 1")
     d = p_over + p_under
     return (None, None) if d <= 0 else (p_over / d, p_under / d)
+
+
+def estimate_band(chance):
+    """Describe an already checked forecast. No offer, release, stake or slip decision."""
+    if type(chance) not in (int, float) or not 0.5 < chance < 1.0:
+        return None
+    return policy.letter_for(chance)
 
 
 def grade(sport, p_over, p_under, p_push, offered_sides, book, model_version, env=None,
@@ -150,7 +173,10 @@ def grade(sport, p_over, p_under, p_push, offered_sides, book, model_version, en
     if st.get("min_chance") is not None and letter not in (None, policy.LEAN) and (g["chosen_p"] or 0) < st["min_chance"]:
         letter, stake, label = policy.LEAN, 0.0, f"{policy.LEAN} {g['chosen_side'].capitalize()}"
     # <<< grades-nhl-1220
+    if st.get("open"):                  # ga-1 opened cohort: the letter and chance only - 0U, never a slip leg
+        stake = 0.0
     return {**base, "letters": True, "withheld": [], "chosen_side": g["chosen_side"], "chosen_p": g["chosen_p"],
-            "letter": letter, "stake_units": stake, "slip_ok": letter is not None,
+            **({"ga": st["open"]} if st.get("open") else {}),
+            "letter": letter, "stake_units": stake, "slip_ok": letter is not None and not st.get("open"),
             "label": label if letter is not None else MEMBER_LABEL,
             "reasons": list(gr.reasons) if gr is not None else [], "shared_policy": g["policy"]}

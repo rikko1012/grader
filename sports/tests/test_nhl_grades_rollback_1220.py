@@ -54,3 +54,10 @@ def test_runtime_flag_matches_gate(v, want):
     assert nhl_grades.enabled(env) is want and mirrored is want
     src = (ROOT / "sports" / "grader_runtime.py").read_text(encoding="utf-8")
     assert 'os.environ.get("SPORTS_NHL_GRADES", "1").strip().lower() not in ("0", "false", "no", "off")' in src
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

@@ -372,6 +372,32 @@ def _better(a, b, side):
     return na < nb - 1e-12
 
 
+def _best_quote(x):
+    return {"book": x[2], "label": x[3], "short": _short(x[2], x[3]), "line": x[1], "price": x[4],
+            "needs": None if x[5] is None else round(x[5], 6)}
+
+
+def _after_expiry(best, offers, deadlines):
+    """Only send a replacement if a winning quote actually expires. Keep the
+    server's original order, tie rules, side availability and payout precision."""
+    replacements = {}
+    for side, winner in best.items():
+        while (winner[2], winner[1]) in deadlines:
+            until = deadlines[winner[2], winner[1]]
+            next_best = None
+            for key, candidates in offers.items():
+                if deadlines.get(key, float("inf")) <= until:
+                    continue
+                for candidate in candidates:
+                    if candidate[0] == side and (next_best is None or _better(candidate, next_best, side)):
+                        next_best = candidate
+            if next_best is None:
+                break
+            replacements.setdefault(side, []).append(_best_quote(next_best))
+            winner = next_best
+    return replacements
+
+
 def best_lines(srv, sport, recs, s, now):
     """{prop key: {"over": best, "under": best, "ls": [[label, line, book], ...] standard lines, "n": books,
     "bk": [[label, line, book, Over price, Under price], ...] every book and line counted in n (site audit N8: the card listed
@@ -424,11 +450,12 @@ def best_lines(srv, sport, recs, s, now):
             continue
         # QA 2026-12-10 books-4: the card's Books and lines row for a Sleeper / Dabble line printed Grader "—" and Seen "—" although
         # that book's own tab grades the line; its read (as that tab prints it) and seen time ride along as the row's 6th element
-        facts[(prop_key(r), o.get("platform"), float(line))] = _fact(r)
-        if o.get("platform") == "dabble" and o.get("expires_at"):
-            if (wb._ts(o["expires_at"]) or 0) <= now:
+        fact = _fact(r)
+        if o.get("platform") == "dabble":
+            if (wb._ts(o.get("expires_at")) or 0) <= now:
                 continue
-            facts[(prop_key(r), "dabble", float(line))]["expires_at"] = o["expires_at"]
+            fact["expires_at"] = o["expires_at"]
+        facts[(prop_key(r), o.get("platform"), float(line))] = fact
         offers = []
         for side in ("over", "under"):
             v = o.get(side) or {}
@@ -460,8 +487,7 @@ def best_lines(srv, sport, recs, s, now):
                     std[(x[2], x[1])] = x[3]
         if not best:
             continue
-        ent = {side: {"book": x[2], "label": x[3], "short": _short(x[2], x[3]), "line": x[1], "price": x[4],
-                      "needs": None if x[5] is None else round(x[5], 6)} for side, x in best.items()}
+        ent = {side: _best_quote(x) for side, x in best.items()}
         ent["ls"] = sorted(([lab, ln, bk] for (bk, ln), lab in std.items()), key=lambda v: (v[1], v[0]))
         ent["n"] = len({bk for bk, _ln in d})
         rows = {}
@@ -469,12 +495,18 @@ def best_lines(srv, sport, recs, s, now):
             for x in offers:
                 row = rows.setdefault((bk, ln), [x[3], ln, bk, None, None])
                 row[3 if x[0] == "over" else 4] = x[4] or row[3 if x[0] == "over" else 4] or ""
+        deadlines = {}
         for (bk, ln), row in rows.items():
             f = facts.get((pk, bk, ln))
             if f:
                 row.append(f)
                 if f.get("expires_at"):
-                    ent["expires_at"] = min(f["expires_at"], ent.get("expires_at", f["expires_at"]))
+                    deadlines[bk, ln] = wb._ts(f["expires_at"])
+        if deadlines:
+            ent["expires_at"] = facts[(pk, *min(deadlines, key=deadlines.get))]["expires_at"]
+            changes = _after_expiry(best, d, deadlines)
+            if changes:
+                ent["after_expiry"] = changes
         ent["bk"] = sorted(rows.values(), key=lambda v: (v[1], v[0]))
         out[pk] = ent
     return out

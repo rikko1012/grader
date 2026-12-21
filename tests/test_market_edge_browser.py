@@ -174,3 +174,63 @@ def test_sport_tabs_market_edge_and_best_lines_at_every_width(browser, live, wid
         assert not p.errors, p.errors
     finally:
         p.ctx.close()
+
+
+def test_expired_extra_price_leaves_independent_edge_and_next_best_price(browser, live, monkeypatch):
+    """A tab wakes up twice while the same market comparison is on screen."""
+    original = wme.best_lines
+    def with_dabble(srv, sport, recs, state, now):
+        rows = original(srv, sport, recs, state, now)
+        if sport == "nba":
+            for b in rows.values():
+                if b.get("over", {}).get("line") != 6.5:
+                    continue
+                def quote(line):
+                    return dict(book="dabble", label="Dabble", short="DAB", line=line, price=None, needs=None)
+                b["after_expiry"] = {"over": [quote(5.5), b["over"]]}
+                b["over"] = quote(4.5)
+                b["expires_at"] = wb._iso(now + 120)
+                for n, line in enumerate((4.5, 5.5), 1):
+                    b["bk"].append(["Dabble", line, "dabble", "", None, {"expires_at": wb._iso(now + 120*n)}])
+                    b["ls"].append(["Dabble", line, "dabble"])
+                b["n"] += 1
+        return rows
+    monkeypatch.setattr(wme, "best_lines", with_dabble)
+    p = open_hub(browser, live, 1280)
+    try:
+        pick(p, "nba")
+        p.locator("#hub-q").fill("Deni Avdija")
+        if p.locator("#hub-rows .h-prop-toggle[aria-expanded=false]").count():
+            p.locator("#hub-rows .h-prop-toggle").first.click()
+        row = p.locator('#hub-rows tr[data-record^="nba|underdog|"]', has_text="Deni Avdija").first
+        row.wait_for(state="visible", timeout=10000)
+        before = row.locator(".h-medge b").first.inner_text()
+        assert before and "4.5" in row.locator(".h-best-over").first.inner_text()
+        # Keep the fixture's HTTP clock in step with the phone. Resume also
+        # refreshes the board and synchronizes the clock using the Date header.
+        p.evaluate("""() => {
+            const old = Date.now, get = Headers.prototype.get;
+            window.elapsed = 0;
+            Date.now = () => old() + window.elapsed;
+            Headers.prototype.get = function(name) {
+                const value = get.call(this, name);
+                return name.toLowerCase() === 'date' && value ?
+                    new Date(Date.parse(value) + window.elapsed).toUTCString() : value;
+            };
+        }""")
+        for token in ("5.5", "6.5"):
+            p.evaluate("""() => {
+                window.elapsed += 125000;
+                document.dispatchEvent(new Event("visibilitychange"));
+            }""")
+            assert token in row.locator(".h-best-over").first.inner_text(timeout=3000)
+            assert row.locator(".h-medge b").first.inner_text() == before
+            assert "7.5" in row.locator(".h-best-under").first.inner_text()
+        assert "Dabble" not in row.locator(".h-compare").first.get_attribute("title")
+        row.locator(".h-compare").first.click()
+        tabs = p.locator("#hub-detail .h-best-lines")
+        tabs.wait_for(state="visible", timeout=10000)
+        assert "Dabble" not in tabs.inner_text() and "Underdog" in tabs.inner_text()
+        assert not p.errors
+    finally:
+        p.ctx.close()

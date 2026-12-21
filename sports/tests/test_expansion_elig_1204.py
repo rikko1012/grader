@@ -1111,3 +1111,10 @@ def test_ir1_declaration_strips_nothing_that_existed_and_borrowed_rows_only_get_
     borrowed = native + [{'event_id': 'x1', 'source': 'fotmob', 'competition': 'esp.1', 'value': 9}]
     assert ingest.strip(borrowed, frozenset({'fotmob'})) == native
     assert model.XCOMP_PASSED_TARGETS == frozenset()
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

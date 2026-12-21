@@ -243,10 +243,66 @@ def test_heldout_rows_identical_with_dedupe_on_and_off(tmp_path, monkeypatch, mo
         a, b = sn1._rows(h, out["1"]), sn1._rows(h, out["0"])
     elif model == "sm-nfl-2":
         a, b = nflv2.book_rows(h, out["1"], "2026-11-01T00:00:00Z"), nflv2.book_rows(h, out["0"], "2026-11-01T00:00:00Z")
-    else:       # nrm1._rows selects f.mean, a column shadow_forecasts does not have (pre-existing; reported, not changed)
-        return
+    else:
+        a, b = nrm1._rows(h, out["1"]), nrm1._rows(h, out["0"])
+        assert a[1] == RUNS[0]
+        assert sorted((r["line"], r["mean"], r["sm1_mean"], r["p_over"], r["y"]) for r in a[0]) == [
+            (3.5, 4.9, 4.0, P["D"], 6.0), (4.5, 4.9, 4.0, P["A"], 6.0)]
+    h.close()
     assert a[0] if isinstance(a, tuple) else a                    # the readers really return rows
     assert _norm(a) == _norm(b)
+
+
+@pytest.mark.parametrize("model", ["sn-1", "nrm-1", "sm-nfl-2"])
+def test_compact_shadow_json_preserves_ids_hashes_scores_and_companion_rows(tmp_path, monkeypatch, model):
+    legacy, current = tmp_path / "legacy.db", tmp_path / "current.db"
+    with monkeypatch.context() as m:
+        m.setattr(shadow, "_compact_pmf", lambda values, _: values)
+        _record_runs(legacy, model)
+    _record_runs(current, model)
+    h = _hcon()
+    try:
+        read = {"sn-1": sn1._rows, "nrm-1": nrm1._rows, "sm-nfl-2": nflv2.book_rows}[model]
+        assert _norm(read(h, legacy)) == _norm(read(h, current))
+    finally:
+        h.close()
+    a, b = sqlite3.connect(legacy), sqlite3.connect(current)
+    try:
+        q = "SELECT * FROM shadow_last ORDER BY model_version, offer_record_id"
+        assert a.execute(q).fetchall() == b.execute(q).fetchall()
+        queries = ["SELECT shadow_id, pmf_json FROM shadow_forecasts ORDER BY shadow_id"]
+        if model in ("sn-1", "nrm-1"):
+            table = "sn1_inputs" if model == "sn-1" else "nrm1_inputs"
+            queries.append(f"SELECT shadow_id, sm1_pmf_json FROM {table} ORDER BY shadow_id")
+        for q in queries:
+            original, compact = a.execute(q).fetchall(), b.execute(q).fetchall()
+            assert len(original) == len(compact) == 8
+            for (sid, raw), (cid, stored) in zip(original, compact):
+                assert sid == cid and len(stored) < len(raw)
+                assert json.dumps(json.loads(stored)) == raw
+                assert b.execute("SELECT json_type(?), json_array_length(?)", (stored, stored)).fetchone() == ("array", 4)
+    finally:
+        a.close()
+        b.close()
+
+
+def test_pmf_whitespace_preserves_signed_zeros_tails_and_non_numeric_strings():
+    raw = json.dumps([0.0, -0.0, 1e-12, 0.123456789123] + [0.0] * 667)
+    stored = shadow._compact_pmf((raw,), 0)[0]
+    assert len(stored) == len(raw) - 670
+    assert json.dumps(json.loads(stored)) == raw
+    for other in (None, '[1, "a, b"]', '{"a": "b, c"}'):
+        assert shadow._compact_pmf((other,), 0)[0] == other
+
+
+def test_nrm1_reader_closes_even_on_query_error(tmp_path, monkeypatch):
+    p = tmp_path / "shadow.db"
+    con = shadow.db(p)      # missing nrm1_inputs
+    monkeypatch.setattr(nrm1, "db", lambda _: con)
+    with pytest.raises(sqlite3.OperationalError, match="nrm1_inputs"):
+        nrm1._rows(None, p)
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        con.execute("SELECT 1")
 
 
 def _last_per_key(p):

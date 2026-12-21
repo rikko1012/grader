@@ -39,6 +39,104 @@
     return api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
   }
 
+  /* Only opaque public review references are saved. No names, photo URLs or sign-in details. */
+  var HIDDEN = "pg.hidden-reviews.v1", hidden = new Set(), reported = new Set();
+  var pendingControls = [], meReady = false, reporting = null, photoReview = null, reportButtons = new WeakMap();
+  function reference(value) { return typeof value === "string" && /^[0-9a-f]{32}$/.test(value); }
+  try {
+    var ids = JSON.parse(localStorage.getItem(HIDDEN) || "[]");
+    if (Array.isArray(ids)) hidden = new Set(ids.filter(reference));
+  } catch (_) {}
+  function own(r) { return !!(S.me && S.me.signed_in && S.me.review && S.me.review.report_id === r.report_id); }
+  function setHidden(r, node, hide) {
+    if (hide) hidden.add(r.report_id); else hidden.delete(r.report_id);
+    var saved = true;
+    try { localStorage.setItem(HIDDEN, JSON.stringify(Array.from(hidden))); } catch (_) { saved = false; }
+    var next = card(r);
+    node.replaceWith(next);
+    if (!saved) next.appendChild(el("p", { role: "status", text: "This preference only applies until you reload the page." }));
+    var target = next.querySelector(".rv-hide, .rv-undo");
+    if (target) target.focus();
+  }
+  function hiddenCard(r) {
+    var node = el("article", { class: "review local-hide" }, [
+      el("p", { text: "Review and photos hidden on this device." }),
+      el("button", { type: "button", class: "rv-undo", text: "Undo", "aria-label": "Undo hiding this review",
+        onclick: function () { setHidden(r, node, false); } })
+    ]);
+    return node;
+  }
+  function reportLabel(r) { return r.photos && r.photos.length ? "Report review or photo" : "Report review"; }
+  function reviewControls(r, node) {
+    if (!reference(r.report_id) || own(r)) return;
+    var button = el("button", { type: "button", text: reportLabel(r), "aria-haspopup": "dialog",
+      "aria-label": reportLabel(r) + " by " + r.name, onclick: function () { openReport(r, button); } });
+    button.hidden = !S.me || !S.me.write_on;
+    reportButtons.set(r, button);
+    if (reported.has(r.report_id)) markReported(button);
+    node.appendChild(el("div", { class: "review-tools" }, [
+      button,
+      el("button", { type: "button", class: "rv-hide", text: "Hide review", "aria-label": "Hide review by " + r.name + " on this device",
+        onclick: function () { setHidden(r, node, true); } })
+    ]));
+  }
+  function markReported(button) {
+    button.textContent = "Reported";
+    button.removeAttribute("aria-label");
+    button.setAttribute("aria-disabled", "true");
+  }
+  function reportMessage(text, bad) {
+    var status = $("report-status");
+    status.textContent = text;
+    status.className = "msg" + (bad ? " bad" : "");
+  }
+  function openReport(r, opener) {
+    if (reporting || !S.me || !S.me.write_on || !reference(r.report_id) || own(r) || reported.has(r.report_id)) return;
+    reporting = { review: r, opener: opener, busy: false };
+    $("report-form").reset();
+    $("report-title").textContent = reportLabel(r);
+    $("report-reasons").disabled = false;
+    $("report-cancel").textContent = "Cancel";
+    $("report-send").disabled = false;
+    var signed = S.me && S.me.signed_in;
+    $("report-login").hidden = !!signed;
+    $("report-reasons").hidden = $("report-send").hidden = !signed;
+    reportMessage(signed ? "" : "Sign in to send a report.");
+    $("report-dialog").showModal();
+    (signed ? $("report-reasons").querySelector("input") : $("report-login")).focus();
+  }
+  function submitReport(ev) {
+    ev.preventDefault();
+    var state = reporting, reason = $("report-form").querySelector("input:checked");
+    if (!state || state.busy || !reason || $("report-send").hidden || !S.me || !S.me.signed_in) return;
+    var id = state.review.report_id;
+    state.busy = true;
+    $("report-reasons").disabled = $("report-send").disabled = true;
+    $("report-cancel").textContent = "Close";
+    reportMessage("Sending report…");
+    function result(d) {
+      var ok = d._status === 200 && d.ok === true;
+      if (ok) {
+        reported.add(id);
+        if (state.opener.isConnected) markReported(state.opener);
+        if (photoReview === state.review) markReported($("lb-report"));
+        if (reportButtons.has(state.review)) markReported(reportButtons.get(state.review));
+      }
+      if (state !== reporting) return;
+      state.busy = false;
+      var login = d._status === 401, unavailable = d._status === 404 || d._status === 400;
+      $("report-login").hidden = !login;
+      $("report-reasons").disabled = $("report-send").disabled = false;
+      $("report-reasons").hidden = $("report-send").hidden = ok || login || unavailable;
+      $("report-cancel").textContent = ok ? "Done" : "Close";
+      reportMessage(ok ? (d.duplicate ? "You already reported this review." : "Report sent. Thank you.") :
+        login ? "Sign in again to send a report." : unavailable ? "This review can no longer be reported." :
+        d._status === 429 ? "Too many reports. Please try again later." : "Couldn’t send the report. Try again.", !ok);
+      $("report-status").focus();
+    }
+    post("/api/reviews/report", { report_id: id, reason: reason.value }).then(result, function () { result({}); });
+  }
+
   /* ---------------------------------------------------------------- summary + list */
   function showSummary(s) {
     var box = $("summary");
@@ -60,6 +158,7 @@
   }
 
   function card(r) {
+    if (hidden.has(r.report_id) && !own(r)) return hiddenCard(r);
     var when = el("span", { class: "when", text: day(r.created) + (r.edited ? " · edited " + day(r.edited) : "") });
     var head = el("header", null, [stars(r.stars), el("span", { class: "who", text: r.name }),
       r.verified ? el("span", { class: "badge", text: "Verified member" }) : null, when]);
@@ -69,12 +168,15 @@
     if (r.photos && r.photos.length) {
       kids.push(el("div", { class: "thumbs" }, r.photos.map(function (p, i) {
         return el("button", { type: "button", "aria-label": "Open photo " + (i + 1) + " of " + r.photos.length + " from " + r.name,
-          onclick: function (ev) { openPhoto(p.full, ev.currentTarget); } },
+          onclick: function (ev) { openPhoto(p.full, ev.currentTarget, r); } },
           [el("img", { src: p.thumb, alt: "", loading: "lazy", decoding: "async", width: "96", height: "96" })]);
       })));
     }
     if (r.reply && r.reply.text) kids.push(el("div", { class: "reply" }, [el("b", { text: r.reply.name + " replied" + (r.reply.at ? " · " + day(r.reply.at) : "") }), el("p", { text: r.reply.text })]));
-    return el("article", { class: "review", "aria-label": r.stars + " star review by " + r.name }, kids);
+    var node = el("article", { class: "review", "aria-label": r.stars + " star review by " + r.name }, kids);
+    if (meReady) reviewControls(r, node);
+    else pendingControls.push(function () { if (node.isConnected) reviewControls(r, node); });
+    return node;
   }
 
   function load(append) {
@@ -93,15 +195,22 @@
       $("more").hidden = !d.more;
     }).catch(function () {
       if (seq !== S.seq) return;
+      $("reviews").removeAttribute("aria-busy");
       list.textContent = "";
       list.appendChild(el("p", { class: "error", text: "Reviews couldn't load. Refresh to try again." }));
     });
   }
 
   /* ---------------------------------------------------------------- lightbox */
-  function openPhoto(src, opener) {
+  function openPhoto(src, opener, review) {
     var d = $("lightbox");
     S.opener = opener || null;
+    photoReview = review;
+    var report = $("lb-report");
+    report.hidden = !S.me || !S.me.write_on || !reference(review.report_id) || own(review);
+    report.removeAttribute("aria-disabled");
+    report.textContent = "Report photo";
+    if (reported.has(review.report_id)) markReported(report);
     $("lb-img").src = src;
     $("lb-img").alt = "Member photo";
     if (d.showModal) d.showModal(); else d.setAttribute("open", "");
@@ -112,24 +221,51 @@
   /* ---------------------------------------------------------------- write form */
   function msg(text, bad) { var m = $("form-msg"); if (m) { m.textContent = text || ""; m.className = "msg" + (bad ? " bad" : ""); } }
 
+  function reviewToolsError() {
+    // The list is public. A failed account read should never look like a membership decision.
+    $("write").hidden = false;
+    $("write-title").textContent = "Review tools unavailable";
+    var body = $("write-body");
+    body.textContent = "";
+    body.appendChild(el("p", { role: "status", text: "We couldn’t load your account. Reload to manage your review or send a report." }));
+    body.appendChild(el("button", { id: "rv-retry-tools", type: "button", text: "Reload reviews", onclick: function () { location.reload(); } }));
+  }
+
   function writeBox() {
     var me = S.me, box = $("write"), body = $("write-body");
     body.textContent = "";
+    $("write-title").textContent = "Write a review";
     if (!me || !me.write_on) { box.hidden = true; return; }
     box.hidden = false;
     if (!me.signed_in) {
-      body.appendChild(el("p", { text: "Grader members: sign in to write a review." }));
+      body.appendChild(el("p", { text: "Sign in with Whop to write a review, remove yours or report a problem." }));
       /* ra-1210: the direct link (/reviews#write) comes back to the open form after signing in (reviews.safe_next allows the fragment) */
       body.appendChild(el("a", { class: "btn primary", href: wantsWrite() ? "/auth/login?next=" + encodeURIComponent("/reviews#write") : me.sign_in, text: "Sign in with Whop" }));
       return;
     }
+    if (!me.can_write && me.review && me.can_delete) {
+      $("write-title").textContent = "Your review";
+      body.appendChild(el("p", { text: me.publishing_blocked ? "Publishing is blocked. You can still delete your review." :
+        "You can delete your review and photos even after your membership ends." }));
+      body.appendChild(el("div", { class: "review" }, [stars(me.review.stars),
+        me.review.title ? el("h3", { text: me.review.title }) : null, el("p", { class: "body", text: me.review.body }),
+        me.review.hidden ? el("p", { text: "This review is no longer public." }) : null]));
+      body.appendChild(el("div", { class: "actions" }, [deleteButton()]));
+      body.appendChild(el("p", { class: "msg", id: "form-msg", role: "status" }));
+    } else if (me.publishing_blocked) {
+      $("write-title").textContent = "Review publishing";
+      body.appendChild(el("p", { text: "Publishing reviews is blocked for this account." }));
+    }
     if (!me.member) {
+      body.appendChild(el("p", { class: "review-tools" }, [
+        el("a", { href: "/contact", text: "Request account data deletion through support" })
+      ]));
       body.appendChild(el("p", { text: "Reviews are written by paying Prop Grader members." }));
       body.appendChild(el("a", { class: "btn", href: me.join, text: "Join on Whop" }));
       planOpts(body, me.plans);
       return;
     }
-    body.appendChild(form(me));
+    if (me.can_write) body.appendChild(form(me));
   }
 
   // owner 2026-11-30: a signed-in visitor without access also sees every plan (the server's plans.py list: name, price, checkout)
@@ -182,7 +318,7 @@
     }
     var postBtn = el("button", { type: "submit", class: "primary", id: "rv-post", text: r ? "Save changes" : "Post review" });
     var acts = el("div", { class: "actions" }, [postBtn]);
-    if (r) acts.appendChild(el("button", { type: "button", class: "danger", id: "rv-delete", text: "Delete my review", onclick: del }));
+    if (r && me.can_delete) acts.appendChild(deleteButton());
     f.appendChild(acts);
     f.appendChild(el("p", { class: "msg", id: "form-msg", role: "status" }));
     f.addEventListener("submit", submit);
@@ -248,7 +384,7 @@
 
   function submit(ev) {
     ev.preventDefault();
-    if (S.busy) return;
+    if (S.busy || !S.me || !S.me.can_write) return;
     var f = ev.target, st = f.querySelector("input[name=stars]:checked"), body = $("rv-body").value.trim();
     if (!st) { msg("Pick 1 to 5 stars.", true); return; }
     if (body.length < S.me.body_min) { msg("Write at least " + S.me.body_min + " characters.", true); $("rv-body").focus(); return; }
@@ -258,17 +394,35 @@
       photos: S.photos.map(function (p) { return p.id; }) }).then(function (d) {
       S.busy = false;
       if (d._status === 200 || d._status === 201) {
-        S.me.review = d.review; writeBox(); msg(d._status === 201 ? "Thanks - your review is posted." : "Saved."); S.page = 0; load();
+        S.me.review = d.review; S.me.can_delete = true; $("rv-owner-status").textContent = "";
+        writeBox(); msg(d._status === 201 ? "Thanks - your review is posted." : "Saved."); S.page = 0; load();
       } else { $("rv-post").disabled = false; msg(d.error && d.error !== "members_only" ? (d.message || d.error) : (d.message || "Sign in again to post."), true); }
     }, function () { S.busy = false; $("rv-post").disabled = false; msg("Couldn't post - check your connection and try again.", true); });
   }
 
+  function deleteButton() {
+    return el("button", { type: "button", class: "danger", id: "rv-delete", text: "Delete my review", onclick: del });
+  }
   function del() {
-    if (!window.confirm("Delete your review? This can't be undone.")) return;
+    if (S.busy || !S.me || !S.me.signed_in || !S.me.can_delete || !S.me.review) return;
+    if (!window.confirm("Delete your review and its photos? This can’t be undone.")) return;
+    S.busy = true;
+    $("rv-delete").disabled = true;
+    if ($("rv-post")) $("rv-post").disabled = true;
+    msg("Deleting…");
+    function failed() {
+      S.busy = false;
+      $("rv-delete").disabled = false;
+      if ($("rv-post")) $("rv-post").disabled = false;
+      msg("Couldn’t delete your review. Sign in again or retry.", true);
+    }
     post("/api/reviews/delete", {}).then(function (d) {
-      if (d._status === 200) { S.me.review = null; writeBox(); S.page = 0; load(); }
-      else msg(d.message || "Couldn't delete - try again.", true);
-    });
+      if (d._status !== 200 || d.ok !== true) { failed(); return; }
+      S.busy = false;
+      S.me.review = null; S.me.can_delete = false; writeBox(); S.page = 0; load();
+      $("rv-owner-status").textContent = d.deleted ? "Your review has been deleted." : "Your review is already gone.";
+      $("rv-owner-status").focus();
+    }, failed);
   }
 
   /* ---------------------------------------------------------------- direct link: /reviews#write opens the form */
@@ -300,11 +454,31 @@
     });
     $("more").addEventListener("click", function () { S.page += 1; load(true); });
     $("lb-close").addEventListener("click", closePhoto);
+    $("lb-report").addEventListener("click", function () { if (photoReview) openReport(photoReview, this); });
+    $("report-form").addEventListener("submit", submitReport);
+    $("report-cancel").addEventListener("click", function () { $("report-dialog").close(); });
+    $("report-dialog").addEventListener("close", function () {
+      if (reporting && reporting.opener.isConnected) reporting.opener.focus();
+      reporting = null;
+    });
     var d = $("lightbox");
     d.addEventListener("click", function (ev) { if (ev.target === d) closePhoto(); });
-    d.addEventListener("close", function () { $("lb-img").removeAttribute("src"); if (S.opener) S.opener.focus(); S.opener = null; });
+    d.addEventListener("close", function () { $("lb-img").removeAttribute("src"); if (S.opener) S.opener.focus(); S.opener = photoReview = null; });
     load();
-    api("/api/reviews/me").then(function (me) { if (me._status === 200) { S.me = me; writeBox(); openWrite(); } }).catch(function () {});
+    api("/api/reviews/me").then(function (me) {
+      if (me._status !== 200 || typeof me.signed_in !== "boolean" || typeof me.write_on !== "boolean") {
+        reviewToolsError();
+        return;
+      }
+      S.me = me;
+      writeBox();
+      openWrite();
+    }, reviewToolsError).then(function () {
+      meReady = true;
+      pendingControls.forEach(function (add) { add(); });
+      pendingControls = [];
+      if (photoReview) $("lb-report").hidden = !S.me || !S.me.write_on || !reference(photoReview.report_id) || own(photoReview);
+    });
     window.addEventListener("hashchange", function () { if (S.me && wantsWrite()) { if (!S.me.signed_in) writeBox(); openWrite(); } });   /* a typed review is never redrawn */
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();

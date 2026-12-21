@@ -51,6 +51,38 @@ def _pf(quotes, alternates, forecasts, ladder=None):
 EV = {"e1": {"start_utc": "2099-01-01T00:00:00Z"}}
 
 
+def test_only_players_with_future_full_game_rows_need_history(monkeypatch, tmp_path):
+    root = tmp_path / 'nba'
+    board = {"events": {**EV, "started": {"start_utc": NOW}, "pending": {}}}
+    snapshots._write(root / "board.json", board)
+    pf = _pf([_q("pp", 20.5), _q("ud", 20.5, plat="underdog")], [], [])
+    current = pf["markets"][0]
+    excluded = [dict(current, event_id=e) for e in ("started", "pending", "removed")]
+    excluded.append(dict(current, scope="first_half"))
+    games = [{"participation": "played", "values": {"points": 25}}] * 10
+    for i, rows in enumerate([[], *([r] for r in excluded), [*excluded, current]]):
+        snapshots._write(root / "players" / f"{i}.json", dict(pf, markets=rows))
+        snapshots._write(root / "history" / f"{i}.json", {"games": games})
+    loaded = []
+    read = sheets._load
+
+    def observe(path):
+        if path.parent.name == "history":
+            loaded.append(path.name)
+        return read(path)
+
+    monkeypatch.setattr(sheets, "_load", observe)
+    summary = sheets.build("nba", NOW, base=tmp_path)
+    assert loaded == ["5.json"] and summary["players"] == 6
+    for name in sheets.SHEETS:
+        output = read(root / "sheets" / (name + ".json"))
+        assert summary[name] == output["count"] == 1
+        if name == "consistent":
+            assert output["rows"][0]["l10"]["o"] == 10
+        else:
+            assert output["markets"][0]["e"] == "e1"
+
+
 def test_sheet_markets_use_the_board_format_and_one_distribution():
     lad = [{"line": 17.5, "p_over": 0.71, "p_under": 0.29, "p_push": 0.0},
            {"line": 20.5, "p_over": 0.55, "p_under": 0.45, "p_push": 0.0}]

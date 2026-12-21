@@ -1,0 +1,207 @@
+"""Display-only headshots from provider and official roster reads already made by the workers.
+
+Store each writer's images separately. Never add image fields to offers, identity
+proofs, roster facts, or forecast inputs. The board returns only on-slate IDs.
+"""
+import json
+import os
+import re
+import threading
+from collections import defaultdict
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from offer_contracts import research_portraits
+
+from ..expansion_images import PLACEHOLDER_MARKS
+from ..pp_portraits import filename_letters
+from .offers import PP_LEAGUES
+
+SOURCES = {"cbb": "espn", "cfb": "espn", "wnba": "espn", "nhl": "nhl",
+           "mlb": "mlb", "valorant": "vlr", "cod": "breakingpoint"}
+ESPN = {"cbb": "mens-college-basketball", "cfb": "college-football", "wnba": "wnba"}
+FILES = ("roster", "prizepicks", "underdog")
+KEEP = 8000
+MAX_FILE = 2 * 1024 * 1024
+MAX_RESPONSE = 512 * 1024
+
+
+def _id(value):
+    return isinstance(value, (str, int)) and not isinstance(value, bool) and re.fullmatch(
+        r"[A-Za-z0-9_-]{1,96}", str(value)) is not None
+
+
+def _valid(sport, source, pid, url):
+    if not _id(pid) or not isinstance(url, str) or len(url) > 500 or not url.isascii():
+        return False
+    if (not url.startswith("https://") or any(ord(c) < 32 or ord(c) == 127 for c in url)
+            or any(mark in url.lower() for mark in (*PLACEHOLDER_MARKS, "placeholder", "default", "logo", "fallback"))):
+        return False
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    path = parts.path
+    if source == "prizepicks" and path.startswith("/images/manual/"):
+        return (parts.netloc == "static.prizepicks.com" and not parts.query and not parts.fragment
+                and ".." not in path and re.fullmatch(r"/images/manual/[A-Za-z0-9_ .'-]+\.(?:png|webp|jpg|jpeg)",
+                                                      path, re.I) is not None)
+    if (parts.query or parts.fragment or ".." in path
+            or not re.fullmatch(r"/[A-Za-z0-9_./-]+\.(?:png|webp|jpg|jpeg)", path, re.I)):
+        return False
+    if source == "prizepicks":
+        return parts.netloc == "static.prizepicks.com" and path.startswith(("/images/players/", "/images/manual/"))
+    if source == "underdog":
+        # Generic esport badges (e.g. esports/Valorant.png) are never players.
+        league = {"cod": "esports", "valorant": "val"}.get(sport, sport)
+        return (parts.netloc == "assets.underdogfantasy.com" and path.startswith(f"/player-images/{league}/")
+                and re.search(r"[a-f0-9]{8}-[a-f0-9-]{27}\.", path, re.I) is not None)
+    if source == "roster" and sport in ESPN:
+        return (parts.netloc == "a.espncdn.com"
+                and path == f"/i/headshots/{ESPN[sport]}/players/full/{pid}.png")
+    if source == "roster" and sport == "nhl":
+        return (parts.netloc == "assets.nhle.com"
+                and re.fullmatch(r"/mugs/nhl/[0-9]{8}/[A-Z]{2,3}/" + re.escape(str(pid)) + r"\.png", path) is not None)
+    return False
+
+
+def _pairs(body, sport, source, owners):
+    if source == "prizepicks":
+        for row in body.get("included", ()):
+            if not isinstance(row, dict) or row.get("type") != "new_player":
+                continue
+            a = row.get("attributes")
+            if not isinstance(a, dict) or str(a.get("league_id")) != str(PP_LEAGUES[sport]) or a.get("combo"):
+                continue
+            url = a.get("image_url")
+            if isinstance(url, str) and "/images/manual/" in url:
+                if len(url) <= 500:
+                    owners[url].add(str(row.get("id")))  # even a mismatched filename can prove shared artwork
+                # Manual esports artwork often identifies a team even when only one line is listed.
+                stem = re.sub("[^a-z0-9]", "", Path(url).stem.lower())
+                if not stem or stem != filename_letters(a.get("name") or ""):
+                    continue
+            yield row.get("id"), url
+    elif source == "underdog":
+        from .underdog import SPORT_IDS
+        for row in body.get("players", ()):
+            if (isinstance(row, dict) and row.get("sport_id") == SPORT_IDS.get(sport) and sport in SPORT_IDS
+                    and (sport != "cod" or row.get("first_name") == "CoD:")):
+                yield row.get("id"), row.get("image_url")
+    elif sport == "nhl":
+        for group in ("forwards", "defensemen", "goalies"):
+            for player in body.get(group, ()):
+                yield player.get("id"), player.get("headshot")
+    elif sport in ESPN:
+        for group in body.get("athletes", ()):
+            for player in group.get("items", [group]):
+                yield player.get("id"), (player.get("headshot") or {}).get("href")
+
+
+def _path(directory, source):
+    return Path(directory) / f"images-{source}.json"
+
+
+def _read(path):
+    try:
+        with path.open("rb") as f:
+            raw = f.read(MAX_FILE + 1)
+        doc = json.loads(raw) if len(raw) <= MAX_FILE else None
+        return doc if isinstance(doc, dict) and len(doc) <= KEEP else {}
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
+def remember(directory, sport, source, body):
+    """Keep only unique, player-specific images. Corrupt or absent art must never interrupt collection."""
+    try:
+        if sport not in SOURCES or source not in FILES:
+            return
+        path = _path(directory, source)
+        by_id, by_url = defaultdict(set), defaultdict(set)
+        for pid, url in _pairs(body, sport, source, by_url):
+            if _valid(sport, source, pid, url):
+                by_id[str(pid)].add(url)
+                by_url[url].add(str(pid))
+        fresh = {pid: url for pid, urls in by_id.items() if len(urls) == 1 for url in urls if len(by_url[url]) == 1}
+        old = _read(path)
+        # Rosters arrive one team at a time. Provider responses are complete league snapshots.
+        if source == "roster":
+            fresh = {**{k: v for k, v in old.items() if k not in by_id}, **fresh}
+        if fresh == old:
+            return
+        raw = json.dumps(dict(list(fresh.items())[-KEEP:]), separators=(",", ":")).encode()
+        if len(raw) > MAX_FILE:
+            return
+        temp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        temp.write_bytes(raw)
+        temp.replace(path)
+    except Exception:
+        return
+
+
+def stamp(directory):
+    result = []
+    for source in FILES:
+        try:
+            st = _path(directory, source).stat()
+            result.append((st.st_ino, st.st_mtime_ns, st.st_size))
+        except OSError:
+            result.append(None)
+    return tuple(result)
+
+
+def for_board(directory, sport, rows):
+    """Resolve existing links only. A provider key that maps to two different people is withheld."""
+    try:
+        available, aliases = {}, defaultdict(set)
+        for source in FILES:
+            prefix = SOURCES[sport] if source == "roster" else source
+            for pid, url in _read(_path(directory, source)).items():
+                if _valid(sport, source, pid, url):
+                    available[f"{sport}:{prefix}:{pid}"] = url
+        if not available:
+            return {}
+        roster = set()
+        for row in rows:
+            offer = row.get("offer") or {}
+            platform, pid = offer.get("platform"), offer.get("player_id")
+            if (offer.get("sport") != sport or platform not in ("prizepicks", "underdog")
+                    or not isinstance(pid, str) or not pid.startswith(f"{sport}:{platform}:")
+                    or not _id(pid.split(":", 2)[-1]) or offer.get("stat") == "combo_kills"):
+                continue
+            ids = aliases[pid]
+            resolved = (row.get("identity") or row.get("link") or {}).get("player_id")
+            if (isinstance(resolved, str) and resolved.startswith(f"{sport}:{SOURCES[sport]}:")
+                    and _id(resolved.split(":", 2)[-1])):
+                ids.add(resolved)
+            elif row.get("research_log"):
+                official = research_portraits.roster_id(sport, row)
+                if official in available and pid not in available:
+                    roster.add(official)
+        groups = defaultdict(list)
+        for pid, ids in aliases.items():
+            if len(ids) <= 1:
+                groups[next(iter(ids), pid)].append(pid)
+        out, size = {}, 0
+        for canonical, providers in groups.items():
+            url = available.get(canonical) or next((available[p] for p in sorted(providers) if p in available), None)
+            if url:
+                for key in dict.fromkeys([canonical, *providers]):
+                    # Give each exact app its own fallback when the official roster
+                    # URL is unavailable. Canonical-only data still covers siblings.
+                    own = available.get(key, url)
+                    size += len(key) + len(own) + 6
+                    if size > MAX_RESPONSE:
+                        return out
+                    out[key] = own
+        # Keep provider identities unchanged. Only send the existing roster
+        # URL under its own official key, after all ordinary photos fit.
+        for key in sorted(roster - out.keys()):
+            size += len(key) + len(available[key]) + 6
+            if size > MAX_RESPONSE:
+                break
+            out[key] = available[key]
+        return out
+    except Exception:
+        return {}

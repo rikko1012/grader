@@ -99,13 +99,18 @@ def _psrc():
 
 def _player_src(rows, saved):
     """Remember which shared per-player DLTV entry each row's card reads (no copy: one entry per player per refresh)."""
-    from dota_history import card_data_enabled, entry_for, norm_name
+    from dota_history import card_data_enabled, entry_for, norm_name, platform_key, alias_key
     if not card_data_enabled():
         return                      # flag off: no card data, so no entry outlives the build (origin/main's memory)
     for r in rows:
         entry = entry_for(r, saved)
         if entry:
             _psrc()[(r['offer']['platform'], r['offer']['offer_id'])] = {norm_name(r['player']['name']): entry}
+            # A unique nickname can supply history, never a cross-book portrait.
+            key = platform_key(r)
+            photos = getattr(_TL, 'portrait_sources', None)
+            if isinstance(photos, dict) and key and saved.get(alias_key(key)) is entry and entry.get('id'):
+                photos.setdefault('verified', {})[r['player']['id']] = str(entry['id'])
 
 
 # ------------------------------------------------------------------------------------- model estimates (SCOUT_DOTA_FORECAST_SHOW)
@@ -237,6 +242,10 @@ def settleable(rec, est):
     return rec['offer']['platform'] in ('prizepicks', 'underdog')
 
 
+GA_MARK = 'ga-1'                                  # = gradecore.open_grades.MARK / dota_policy.GA_OVERRIDE
+GA_STAKE_TEXT = 'No stake on this grade.'         # = workspace_sports.GA_STAKE_TEXT
+
+
 def _graded(r, est):
     import board_parity
     import offer_sides
@@ -250,8 +259,13 @@ def _graded(r, est):
               units=stake, stake_reason=None, model_version=est.get('model_version'), forecast_at=est.get('made_at'), hold=None,
               validation={'kind': 'live'})
     units_all.dota_apply(sc)        # ua-1 (owner 2026-11-30 "Every prop, Leans 0.5U"), routed as CS2 / LoL
+    ga = est.get('override') == GA_MARK
+    if ga:
+        # ga-1 (gradecore.dota_policy.ga_open, owner 2026-12-21, LETTERS ONLY): a letter no owner override / release artifact
+        # authorises - shown with its chance at 0U, never a slip leg, POTD or alert pick
+        sc.update(units=0.0, units_model=0.0, stake_reason=GA_STAKE_TEXT, ga=GA_MARK)
     r['research_only'] = False
-    r['slip_ok'] = bool(est.get('slip_ok')) and settleable(r, est)
+    r['slip_ok'] = bool(est.get('slip_ok')) and settleable(r, est) and not ga
     offer_sides.apply(r)            # os-3: Grader's side not offered / the model favours the side the app leaves out: no stake, no add
     if (sc.get('offer_fact') or {}).get('actionable') is False:
         r['slip_ok'] = False
@@ -286,6 +300,8 @@ def _pp_part():
         feed, state = None, dota_history.feed_state(observed, datetime.now(timezone.utc))
     now = time.time()
     rows = normalize(doc, now)
+    import img_esports
+    _TL.portrait_sources = img_esports.dota_sources(doc)
     saved = dota_history.read(rows)
     histories = {r['offer']['offer_id']: dota_history.attach(r, saved) for r in rows}
     _player_src(rows, saved)
@@ -332,6 +348,7 @@ def _history_points(rows, feeds, histories):
 
 def _build():
     global _SNAP
+    _TL.portrait_sources = {}
     _psrc().clear()
     _pest().clear()
     _udg().clear()
@@ -350,6 +367,7 @@ def _build():
                       'platforms':{'prizepicks':{'label':'PrizePicks','kind':'pickem'}}}).encode()
     snap = {'at':now,'body':body,'index':{('prizepicks',r['offer']['offer_id']):r for r in rows},'feeds':feeds,'histories':histories,
             'lane_contexts':lanes,'player_src':dict(_psrc())}
+    snap['portrait_sources'] = getattr(_TL, 'portrait_sources', {})
     if held:
         snap['held'] = held
         snap['warming'] = {k: snap['index'].pop(k) for k in held if k in snap['index']}
@@ -540,6 +558,7 @@ def _build_both():
     snap = {'at':now,'body':body,'index':{(r['offer']['platform'],r['offer']['offer_id']):r for r in rows},'feeds':feeds,
             'ud_ids':ud_ids if ud_rows else {},
             'histories':{**histories, **ud_hist},'lane_contexts':lanes,'player_src':dict(_psrc())}
+    snap['portrait_sources'] = getattr(_TL, 'portrait_sources', {})
     if held:
         snap['held'] = held
         snap['warming'] = {k: snap['index'].pop(k) for k in held if k in snap['index']}
@@ -740,9 +759,11 @@ def check_leg(srv, leg, sport, now):
         problems.append(_pr(1, 'board_failed', 'Grader could not read the Dota board just now.', retry=True))
     import dota_estimates
     import esports_stale
-    if est.get('letter') and not dota_estimates.forecasts_fresh(esports_stale.clock()):
-        # es-stale-1211: the forecast worker has had no successful pass within its limit (the snapshot may predate that moment)
-        problems.append(_pr(1, 'forecast_old', "Grader's forecast for this line has not been re-checked recently.", retry=True))
+    if est.get('letter'):
+        # Either clock can expire after the snapshot. A new pass may have seen only the other platform.
+        checked_at = esports_stale.clock()
+        if not dota_estimates.forecasts_fresh(checked_at) or not dota_estimates.platform_fresh(book, checked_at):
+            problems.append(_pr(1, 'forecast_old', "Grader's forecast for this line has not been re-checked recently.", retry=True))
     try:
         lock = datetime.fromisoformat(str(r['event'].get('lock_utc') or r['event'].get('start_utc')).replace('Z', '+00:00'))
     except ValueError:

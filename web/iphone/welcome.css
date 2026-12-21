@@ -45,7 +45,7 @@ h2{font:760 1.04rem/1.22 var(--head);letter-spacing:-.025em}
 .featured{padding:clamp(14px,4.1vw,21px) clamp(12px,3.9vw,20px) 1px;box-shadow:0 21px 46px #0004,inset 0 1px #ffffff0d;background:radial-gradient(125% 77% at 9% -20%,#24527d88,transparent),linear-gradient(120deg,#142338,#0e1a2a 51%,#0e1725) padding-box,linear-gradient(139deg,#79c6ff8a,#405266 43%,#20364e 80%,#3c566b) border-box}
 .player{display:flex;align-items:center;gap:11px}
 .avatar{flex:none;width:48px;height:48px;display:grid;place-items:center;position:relative;overflow:hidden;border-radius:50%;background:linear-gradient(146deg,#36506b,#14233c);font-weight:720;color:white;font-size:1rem;box-shadow:0 0 0 1px #95ceff66}
-.avatar img{position:absolute;max-width:none;height:auto;pointer-events:none}
+.avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:linear-gradient(145deg,#36506b,#14233c);pointer-events:none}
 .who{flex:1;min-width:0;line-height:1.28}
 .who strong{display:block;font:800 clamp(1rem,4.6vw,1.27rem)/1.26 var(--head);letter-spacing:-.045em}
 .who>span{display:block;color:#b9cee5;margin-top:4px;font-size:.785rem;letter-spacing:-.02em}
@@ -614,4 +614,20 @@ table .brand{display:inline-flex;width:19px;height:19px;margin-right:6px;vertica
   .lab-panel{margin-top:13px}
   .manual-pick{margin-top:15px}
   .try-source{padding-block:8px}
+}
+
+/* The native Line Lab and sign-in share the first row in the installed app. */
+#top:has(.native-lab){gap:6px}
+.native-lab{min-height:44px;min-width:44px;margin-inline-start:auto;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;color:#9bd9ff;font-size:.815rem;border-radius:24px;padding:0 7px}
+.native-lab .pgicon{width:16px;height:16px;stroke-width:2.4}
+.native-lab:active{background:rgba(88,171,252,.16)}
+.native-lab+.login{padding-inline:12px;white-space:nowrap}
+@container phone (max-width:375px){
+  .native-lab{padding-inline:4px}
+  .native-lab+.login{padding-inline:11px}
+  .native-lab+.login svg{display:none}
+}
+@container phone (max-width:340px){
+  .native-lab .pgicon{display:none}
+  #top:has(.native-lab) .wordmark{font-size:1rem}
 }

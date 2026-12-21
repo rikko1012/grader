@@ -122,7 +122,11 @@ def _record(sport, r, q, end):
 
 
 def build(sport, records, quotes, now):
-    games = Fixtures(sport, records, now)
+    games = records if isinstance(records, Fixtures) else Fixtures(sport, records, now)
+    return _matched(sport, games, quotes, now)
+
+
+def _matched(sport, games, quotes, now):
     ids = Counter((q["book"], q["source_id"]) for q in quotes if isinstance(q, dict)
                   and isinstance(q.get("book"), str) and isinstance(q.get("source_id"), str))
     found, deadlines = {}, {}
@@ -195,7 +199,12 @@ def _inputs(sport, now):
         secondary = supplemental_books.publication(sport, now)
     except Exception:
         secondary = None
-    return _switches(), pickem, secondary, os.getenv("SCOUT_NEWSPORT_MEMBER_" + sport.upper())
+    try:
+        import sleeper_extra
+        sleeper = sleeper_extra.publication(sport, now)
+    except Exception:
+        sleeper = ()
+    return _switches(), pickem, secondary, os.getenv("SCOUT_NEWSPORT_MEMBER_" + sport.upper()), sleeper
 
 
 def _switches():
@@ -278,9 +287,36 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
     if data:
         quotes.extend(novig_quotes.offers(sport, now, data))
     rows, result, tail = [], body, b""
-    if quotes:
-        records = record_iter(sport, snap, body)
-        rows, expiry = build(sport, records, quotes, now)
+    sleeper = flags[-1]
+    if quotes or sleeper:
+        records, meetings = record_iter(sport, snap, body), None
+        # An already-indexed board can establish the meeting history before
+        # Sleeper has a publication. Never read an extra board to warm it.
+        observe = False
+        if not sleeper and sport in ("nba", "nfl", "cfb"):
+            try:
+                import sleeper_extra
+                observe = sport in sleeper_extra.leagues()
+            except Exception:
+                pass
+        if sleeper or observe:
+            try:
+                import sleeper_links
+                records, meetings = sleeper_links.watch(sport, records)   # every meeting, locked/started included
+            except Exception:
+                pass
+        games = Fixtures(sport, records, now)
+        if sleeper or observe:
+            # Resolve against exactly the same fixture generation as
+            # the other books. A failure here cannot drop their rows.
+            try:
+                import sleeper_extra
+                import sleeper_links
+                candidates = sleeper_extra.candidates(sport, now) if sleeper else ()
+                quotes.extend(sleeper_links.link(sport, games, candidates, now, meetings))
+            except Exception:
+                pass
+        rows, expiry = build(sport, games, quotes, now)
         hard = min(hard, expiry)
         if len(rows) > MAX_ROWS:
             _observed(sport, now, now, quotes, error="row_budget")

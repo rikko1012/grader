@@ -75,6 +75,21 @@ def _scheduled(matches, comps):
     return [m for m in matches if m.get('competition') in comps and m.get('status') == 'scheduled' and m.get('start')]
 
 
+def _upcoming_competitions(matches, now):
+    """All four joins need a scheduled fixture with a start. Keep uncertain times eligible."""
+    upcoming = set()
+    for m in matches:
+        if m.get('status') != 'scheduled' or not m.get('start'):
+            continue
+        try:
+            if parse_utc(m['start']) <= now:
+                continue
+        except (ValueError, TypeError, AttributeError):
+            pass  # Leave validation to the original join.
+        upcoming.add(m.get('competition'))
+    return upcoming
+
+
 def kalshi_soccer(event, comp, matches, checked_at):
     """One Kalshi soccer game event -> (event_id, entry) or None."""
     day = event_date(event.get('event_ticker'))
@@ -286,6 +301,14 @@ def collect(sport, get, directory, catalogs, recent=None, *, report_budget=False
     jobs.sort(key=lambda j: (not any(c in recent for c in comps_of(j[2])) and sport == 'soccer',
                              state.get(f'{j[0]}:{j[1]}', ''), str(j[1])))
     result = {'requests': 0, 'events': 0, 'logged': 0, 'errors': []}
+    # No catalog at all means schedule coverage is unknown. With a loaded
+    # schedule, save the shared request budget for competitions we can price.
+    # Retain the full match list for identity and ambiguity checks.
+    if catalogs:
+        upcoming = _upcoming_competitions(matches, now)
+        eligible = [j for j in jobs if not upcoming.isdisjoint(comps_of(j[2]))]
+        result['skipped_no_fixture'] = len(jobs) - len(eligible)
+        jobs = eligible
     skip_kalshi = False
     try:
         for venue, key, comp in jobs:

@@ -371,6 +371,9 @@ def test_epick_match_is_the_game_never_a_later_one_or_a_namesake():
     s = next(o for o in bp.parse_splash(load("splash_nba.json"), NOW, splash_stats(), {"nba": "nba"})[0] if o["player"] == "Trae Young" and o["stat"] == "points")
     ty = board_rec("Trae Young", "WAS", "2026-12-10T10:00:00+00:00", 16.5)
     srule = bp.providers()["splash"]["match"]
+    # Splash's IND/WAS game starts Dec 11 at 00:00 UTC. Same clubs 14 hours earlier is not the fixture.
+    assert wb.match(wb.subjects([ty]), s, srule) == (None, "another match")
+    ty = board_rec("Trae Young", "WAS", "2026-12-11T00:00:00+00:00", 16.5)
     assert wb.match(wb.subjects([ty]), s, srule) == ([ty], None)
     assert wb.match(wb.subjects([dict(ty, player=dict(ty["player"], team="ATL"))]), s, srule) == (None, "team does not match")
 

@@ -17,7 +17,8 @@ a failed read refuses the leg (fail closed). Tracked legs settle from the sports
 ns-all-lines-1212 (owner 2026-12-12): every fresh offer of a switched-on sport is a row. An offer the snapshot could not join to a
 forecast reads as main's ungraded rows ("No forecast" / "Stat not graded" / "Line not graded", workspace_sports.no_forecast): no
 chance, view only. A joined row the policy gives no letter shows the model's own side and chances as soccer / tennis "Model
-estimate" rows do (_estimate); letters, stakes and slips stay the policy's alone.
+estimate" rows do (_estimate); letters, stakes and slips stay the policy's alone. The separate model_grade is only a
+description of a shown probability. SCOUT_MODEL_BANDS=0 on either service rolls it back.
 """
 import hashlib
 import json
@@ -93,6 +94,11 @@ def inventory(srv, sports, budget=1.5):
     retry = bool(pending)
     for sport,future in reads.items():
         if future not in done:
+            # The member deadline is shorter than a remote rebuild. Keep a tab
+            # backed by an open, in-date offer while discovery finishes. Never
+            # resurrect an empty, withdrawn, expired or switched-off snapshot.
+            if sport in _SNAP and visible(sport):
+                listed.add(sport)
             continue
         try:
             if future.result() is None:
@@ -222,16 +228,30 @@ def _row_problem(row, sport, now):
     return None
 
 
+GA_MARK = "ga-1"                                  # = gradecore.open_grades.MARK (the sports service's policy["ga"])
+GA_STAKE_TEXT = "No stake on this grade."         # = workspace_sports.GA_STAKE_TEXT
+
+
 def _graded(row):
     """(letter, stake, side, p_side, slip_ok) only when the policy authorised this row, its side is offered AND the model's own
     side is offered (os-3 model_side_not_offered: offer_sides.model_side on the forecast's two chances); else None."""
     pol, o, f = row["policy"], row["offer"], row["forecast"]
     side = pol.get("chosen_side")
-    if not (pol.get("letters") and pol.get("letter") and pol.get("slip_ok") and side in (o.get("sides") or {})
+    opened = pol.get("ga") == GA_MARK and not pol.get("slip_ok") and pol.get("stake_units") == 0
+    if not (pol.get("letters") and pol.get("letter") and (pol.get("slip_ok") or opened) and side in (o.get("sides") or {})
             and _num(pol.get("chosen_p")) and _num(pol.get("stake_units"))):
         return None
     ms, _ = offer_sides.model_side({"p_over": f.get("p_over"), "p_under": f.get("p_under")})
     if ms is not None and ms not in (o.get("sides") or {}):
+        return None
+    # A policy cannot supply its own probability independently of the
+    # joined forecast. The policy excludes pushes when selecting a side.
+    if pol.get("ga") and not opened:
+        return None
+    po, pu = f["p_over"], f["p_under"]
+    if (side not in ("over", "under") or (ms and side != ms) or po + pu <= 0
+            or not 0 <= pol["chosen_p"] <= 1
+            or abs(pol["chosen_p"] - (po if side == "over" else pu) / (po + pu)) > 1e-6):
         return None
     return pol["letter"], float(pol["stake_units"]), side, float(pol["chosen_p"])
 
@@ -318,6 +338,22 @@ def _event_teams(o):
     return sorted(pair, key=str.casefold)
 
 
+def _history_reason(row, sport, fallback):
+    # Preserved separately from the price clock. Seeing the same quote again does not
+    # extend a sample's lifetime, and a research log never supplies this count.
+    quote = row.get("quote") or {}
+    gap = quote.get("history_requirement")
+    if quote.get("missing_reason") != "forecast_not_ok" or not isinstance(gap, dict):
+        return fallback
+    n, minimum = gap.get("usable_games"), gap.get("min_games")
+    if (type(n) is not int or type(minimum) is not int or not 0 <= n < minimum
+            or (_ts(gap.get("until")) or 0) <= time.time()):
+        return fallback
+    unit = "map" if sport in ("cod", "valorant") else "game"
+    context = "in one mode" if sport == "cod" else "for this stat"
+    return f"{n} usable {unit}{'' if n == 1 else 's'} {context}. The model needs {minimum}."
+
+
 def _bare_record(row, sport):
     """ns-all-lines-1212: an offer with no forecast, worded as main's ungraded rows (workspace_sports.no_forecast): "No forecast"
     / "Stat not graded" / "Line not graded". Point-only research cannot supply a chance, letter, stake or slip."""
@@ -333,6 +369,7 @@ def _bare_record(row, sport):
             "other_model": "This offer has no forecast from the current model.",
             "identity_not_bound": "The player and matchup could not be verified for this offer.",
         }.get((row.get("quote") or {}).get("missing_reason"), reason)
+        reason = _history_reason(row, sport, reason)
 
     def side(name):
         v = (o.get("sides") or {}).get(name)
@@ -422,11 +459,13 @@ def _estimate(rec, f, sides):
 
 def _college_projection(row, sc):
     """An expected total only. The policy and chance still come from the original receipt."""
+    from history_point.rate_projection import descriptive_letter
     p, o, f = row.get("rotation"), row["offer"], row["forecast"]
     if (not isinstance(p, dict) or p.get("model") != "workload-1@ef187d29fe1a87f618c0"
             or f.get("version") != "ns-base-3" or o.get("sport") != "cbb"
             or o.get("stat") not in ("points", "pra", "pa", "pr") or o.get("scope") != "full_game"
-            or o.get("variant") != "standard" or row.get("inferred_roster") or row["policy"].get("letters")
+            or o.get("variant") != "standard" or row.get("inferred_roster")
+            or (row["policy"].get("letters") and not descriptive_letter(row["policy"]))
             or not _num(p.get("mean")) or not 0 < p["mean"] <= 200
             or not _num(p.get("minutes")) or not 0 < p["minutes"] <= 70
             or type(p.get("games")) is not int or not 3 <= p["games"] <= 20
@@ -548,6 +587,11 @@ def _use_workload(row, rec, sibling=None):
     total, n, rev = measured
     source = "Ice time and recent performance" if rec["sport"] == "nhl" else "Playing time and recent performance"
     msg = f"{source} across {n} games inform this total. The chance uses a separate distribution."
+    # rr-1221: read_rev follows what the card shows, not the sealed digest. The seal binds join.evaluated_at /
+    # expires_at / *_age_s, which every renewal of an unchanged quote rewrites (~20 s snapshots vs a 60 s board
+    # poll), so the card refused its own board row as "offer changed". SCOUT_NS_READREV_STABLE=0 = old digest.
+    if os.environ.get("SCOUT_NS_READREV_STABLE", "1") != "0":
+        rev = hashlib.sha256(json.dumps([version, n, total], sort_keys=True).encode()).hexdigest()
     sc.update(projection=total, projection_model=version, projection_at=row["forecast"]["forecast_at"],
               workload_games=n, read_rev=row["forecast"]["id"] + "-" + rev[:16])
     sc["hold"]["reason"] = sc["validation"]["detail"] = msg
@@ -592,11 +636,19 @@ def _record(row, sport, shared=None):
                                     "detail": f"Model estimate from {sample} completed {unit} at the same stat and period."}},
            "history": {**tally, **research_trends.fields(h.get("games"), o["line"], tally["l10"]), "avg": h.get("avg"), "recent": None, "scope": o["scope"], "scope_label": period_label(o["scope"])},
            "market_chance": None, "state": {"kind": "ok", "reason": None}, "research_only": True, "slip_ok": False}
-    if g is not None:
+    # An opened research grade must not replace a verified point projection
+    # with the original distribution mean or hide a disagreement on the card.
+    workload_grade = g is not None and sport in ("cbb", "nhl") and row["policy"].get("ga") == GA_MARK
+    if g is not None and not workload_grade:
         letter, stake, s, p = g
         rec["scout"].update(side=s, p_side=p, grade=letter, units=stake, stake_reason=f"Stake {stake:g}U", hold=None,
                             p_over=f["p_over"] / decided, p_under=f["p_under"] / decided, p_push=f["p_push"])
         rec["slip_ok"] = True
+        if row["policy"].get("ga") == GA_MARK:
+            # ga-1 (owner 2026-12-21, LETTERS ONLY): a letter only the open policy gives - shown with its chance at 0U, never a
+            # slip leg, POTD, alert pick or staked row
+            rec["scout"].update(units=0.0, stake_reason=GA_STAKE_TEXT, ga=GA_MARK)
+            rec["slip_ok"] = False
     else:
         if sport == "cbb" and row.get("rotation"):
             _college_projection(row, rec["scout"])
@@ -614,7 +666,44 @@ def _record(row, sport, shared=None):
         if row.get("inferred_roster"):
             rec["scout"]["hold"]["reason"] = "Roster inferred from PrizePicks and the last completed lineup. Research only."
             rec["scout"]["validation"]["detail"] = rec["scout"]["hold"]["reason"]
+        sc = rec["scout"]
+        if workload_grade:
+            from history_point.rate_projection import descriptive_letter
+            sc.update(ga=GA_MARK, units=0.0, stake_reason=GA_STAKE_TEXT)
+            # The original hold and both numbers survive disagreement. Never
+            # convert a failed identity, unavailable side or withheld reading.
+            if (descriptive_letter(row["policy"]) and not row.get("inferred_roster")
+                    and sc.get("side") == g[2] and rec["offer"][g[2]]["offered"]
+                    and (sc.get("hold") or {}).get("short") == "Model estimate"
+                    and not any(sc.get(k) for k in ("rotation_split", "chance_withheld", "reliability", "letter_held"))
+                    and (sc.get("offer_fact") or {}).get("actionable") is not False
+                    and _num(sc.get("p_side")) and 0.5 < g[3] < 1
+                    and abs(f["p_" + g[2]] / decided - g[3]) < 1e-6):
+                sc.update(grade=g[0], hold=None)
+        if (os.environ.get("SCOUT_MODEL_BANDS", "1") == "1"
+                and row.get("model_grade") in ("A+", "A", "A-", "B+", "B", "Lean")
+                and row["policy"].get("letters") is False and not row.get("inferred_roster")
+                and (sc.get("hold") or {}).get("short") == "Model estimate"
+                and not any(sc.get(k) for k in ("rotation_split", "chance_withheld", "reliability", "letter_held"))
+                and sc.get("side") in ("over", "under") and rec["offer"][sc["side"]]["offered"]
+                and (sc.get("offer_fact") or {}).get("actionable") is not False
+                and _num(sc.get("p_side")) and sc["p_side"] > 0.5):
+            sc["model_grade"] = row["model_grade"]
     return rec
+
+
+def _tab_deadline(row):
+    """Last instant this already-validated offer can keep its sport in the picker."""
+    offer = row["offer"]
+    joined = "forecast" in row
+    meta = row["join" if joined else "quote"]
+    deadline = min(_ts(offer["start"]), _ts(meta["expires_at"]), _ts(offer["observed_at"]) + QUOTE_MAX_AGE_S)
+    if joined:
+        deadline = min(deadline, _ts(meta["forecast_confirmed_at"]) + FORECAST_MAX_AGE_S,
+                       _ts(meta["source_checked_at"]) + SOURCE_MAX_AGE_S)
+    if row.get("source_lock"):
+        deadline = min(deadline, _ts(row["source_lock"]) or 0)
+    return deadline
 
 
 def _build(srv, sport):
@@ -633,6 +722,7 @@ def _build(srv, sport):
         import supplemental_books
         supplemental_books.observe(sport, doc)
     records, index, props, left = [], {}, {}, {}
+    open_until = 0
     shown, expired = {}, {}                  # per book: rows on the board / rows that aged out (newest observed_at)
     checked = [(row, _row_problem(row, sport, now)) for row in (doc.get("rows") or [])[:MAX_ROWS]]
     shared = _shared_workload([row for row, why in checked if not why], sport)
@@ -657,6 +747,7 @@ def _build(srv, sport):
         if k in index:
             continue
         records.append(rec)
+        open_until = max(open_until, _tab_deadline(row))
         index[k] = {"rec": rec, "row": row, "offer": row["offer"]}
         pk = (rec["event"]["id"], rec["player"]["key"], rec["market"]["stat"], rec["market"]["period"])
         props.setdefault(pk, []).append(k)
@@ -682,10 +773,12 @@ def _build(srv, sport):
                        "platforms": {k: {"label": v, "kind": "pickem"} for k, v in remote.LABEL.items()}},
                       separators=(",", ":")).encode()
     _SNAP[sport] = {"body": body, "index": index, "props": props, "at": now, "built_at": built, "feeds": feeds,
+                    # Private input for /img/index only. Neither the offer nor the public card includes upstream URLs.
+                    "images": doc["images"] if isinstance(doc.get("images"), dict) else {},
                     **({"research_weather": doc["research_weather"]} if sport == "cfb" and doc.get("research_weather") else {}),
                     **({"research_maps": doc["research_maps"]} if sport in ("valorant", "cod") and doc.get("research_maps") else {}),
                     **({"research_boxes": doc["research_boxes"]} if sport in ("wnba","cbb","nhl","mlb","cfb") and doc.get("research_boxes") else {}),
-                    "rows": len(records), "left": left}
+                    "rows": len(records), "left": left, "open_until": open_until}
     return 200, body
 
 
@@ -709,7 +802,8 @@ def visible(sport):
     """The tab may show: switch on, and the last good read is recent, current and not empty (in memory only, no I/O)."""
     s = _SNAP.get(sport)
     now = time.time()
-    return (sport in enabled() and s is not None and s["rows"] > 0 and 0 <= now - s["at"] <= SHOW_MAX_AGE_S
+    return (sport in enabled() and s is not None and s["rows"] > 0 and now < s.get("open_until", 0)
+            and 0 <= now - s["at"] <= SHOW_MAX_AGE_S
             and 0 <= now - s["built_at"] <= SNAPSHOT_MAX_AGE_S)
 
 

@@ -1693,3 +1693,20 @@ section.h-odds{min-width:0;margin:0 0 16px}
 #u-hub .h-pair-form li strong{font-size:20px;letter-spacing:-.02em}
 #u-hub .h-pair-total{border-top-color:color-mix(in srgb,currentColor 35%,transparent);font-size:16px;font-weight:600}
 #u-hub .h-pair-total strong{font-size:26px;letter-spacing:-.03em}
+
+/* Shared member entry, including members without an ESPN league. */
+#u-hub .h-ml-entry{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px;padding:16px 18px;
+  border:1px solid var(--sc-edge,var(--h-line,currentColor));border-radius:var(--sc-r-md,14px);color:inherit;text-decoration:none;
+  background:color-mix(in srgb,var(--sc-accent,#57b5fe) 7%,transparent)}
+#u-hub .h-ml-entry strong{display:block;font-size:18px;letter-spacing:-.025em}
+#u-hub .h-ml-entry small{display:block;margin-top:4px;color:var(--sc-muted,inherit);font-size:14px;line-height:1.4}
+#u-hub .h-ml-entry>span:last-child{font-size:23px;color:var(--sc-accent,inherit)}
+#u-hub .h-ml-entry:is(:hover,:focus-visible){border-color:var(--sc-accent,currentColor)}
+#u-hub #hub-book-board[hidden]{display:none}
+
+/* Keep a forecast band visually distinct from actionable grades. */
+#u-hub .h-model-band{display:inline-flex;align-items:center;gap:5px;max-width:100%;line-height:1.18}
+#u-hub #hub-table .h-model-band small{color:var(--sc-muted,inherit);font-size:11px;min-width:0;white-space:normal!important;overflow:visible!important;text-align:right}
+#u-hub .h-model-band b{display:inline-block;flex:none;padding:4px 6px;border-radius:6px;font-size:14px;font-weight:650;
+  border:1px solid color-mix(in srgb,currentColor 25%,transparent);color:var(--sc-text,inherit);white-space:nowrap}
+#u-hub .h-dec-pick .h-model-band b{font-size:16px}

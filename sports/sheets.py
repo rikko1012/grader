@@ -94,6 +94,13 @@ def full_game(row):
     return (row.get("scope") or (row.get("key") or "").rsplit("|", 1)[-1] or "full_game") == "full_game"
 
 
+def _sheet_event(row, events, now):
+    """All three sheets exclude started games, missing events and partial-game lines."""
+    ev = events.get(row.get("event_id"))
+    if ev and ev.get("start_utc") and ev["start_utc"] > now and full_game(row):
+        return ev
+
+
 # ------------------------------------------------------------------------------------------------------ builders
 def _compact_fc(f):
     """The board's compact forecast (snapshots.compact_forecasts format) for one full forecast view."""
@@ -113,11 +120,9 @@ def sheet_markets(player_file, history_games, platform, events, now):
     fdetail = pf.get("forecast_detail") or {}
     markets_out, fc, view = [], {}, {}
     for row in pf.get("markets") or []:
-        ev = events.get(row.get("event_id"))
-        if not ev or not ev.get("start_utc") or ev["start_utc"] <= now:
-            continue                                  # started games leave the sheet
-        if not full_game(row):
-            continue                                  # S1/S2: quarter / half lines are a different market
+        ev = _sheet_event(row, events, now)
+        if not ev:
+            continue
         lines = [q for q in (row.get("quotes") or []) + (row.get("alternates") or [])
                  if isinstance(q, dict) and q.get("platform") == platform and not q.get("promotional")
                  and q.get("availability", "open") == "open"]
@@ -229,11 +234,8 @@ def headline_line(row):
 def consistent_rows(player_file, history_games, events, now):
     out = []
     for row in player_file.get("markets") or []:
-        ev = events.get(row.get("event_id"))
-        if not ev or not ev.get("start_utc") or ev["start_utc"] <= now:
+        if not _sheet_event(row, events, now):
             continue
-        if not full_game(row):
-            continue                                  # S1/S2: a 1Q / 1H line is never compared with full-game history
         plat, line = headline_line(row)
         if plat is None:
             continue
@@ -274,9 +276,14 @@ def build(league, now=None, base=None):
         pf = _load(pf_path)
         if not pf:
             continue
+        players += 1
+        # Files for past slates remain on disk. Avoid reading a player's entire history
+        # when no sheet can use it. Keep the player count and inspect every event.
+        if not any(_sheet_event(row, events, now) for row in pf.get("markets") or ()):
+            del pf
+            continue
         hist = _load(root / "history" / pf_path.name) or {}
         games = (hist.get("games") or []) if hist else None       # None = no history file: sg-2 history rules skip
-        players += 1
         for plat in PLATFORMS:
             m, f, v = sheet_markets(pf, games, plat, events, now)
             rows[plat] += m

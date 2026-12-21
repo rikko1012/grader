@@ -248,6 +248,8 @@ def test_flag_off_writes_no_canonical_forecast_only_the_shadow(tmp_path, monkeyp
         assert rows[0]["platform"] == "prizepicks" and rows[0]["sides"] == "over,under"
         assert rows[0]["chosen_side"] in ("over", "under") and abs(rows[0]["p_over"] + rows[0]["p_under"]
                                                                    + rows[0]["p_push"] - 1) < 1e-9
+        pmf = rows[0]["pmf_json"]
+        assert ", " not in pmf and sum(json.loads(pmf)) == pytest.approx(1.0)
         # a second run with the same inputs keeps ONE row with the same id (shadow_id has no forecast_at). In this
         # Jan-2026 world the sm-2 recorder's 180-day retention may drop and re-insert it; in production it is ignored.
         sid = rows[0]["shadow_id"]
@@ -440,3 +442,10 @@ def test_nba8_forecast_is_never_shared_or_read_at_another_line():
         assert snapshots.same_line_forecasts(row, fcs) == (1 if shared else 0), mv
         snapshots.scout_line_reads(row, fcs)
         assert bool(row["quotes"][2].get("line_read")) is shared, (mv, row["quotes"][2])
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

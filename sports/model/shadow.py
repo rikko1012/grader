@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import config
-from . import dists, featurize2, grade_policy
+from . import dists, featurize2, grade_policy, shadow_archive
 
 VERSION = "sm-2"
 ART_DIR = Path(__file__).resolve().parent / "artifacts"
@@ -189,6 +189,7 @@ def db(path=None):
     con.execute("""CREATE TABLE IF NOT EXISTS shadow_last (model_version TEXT NOT NULL, offer_record_id TEXT NOT NULL,
         content_sha TEXT NOT NULL, shadow_id TEXT NOT NULL, forecast_at TEXT, confirmed_at TEXT,
         PRIMARY KEY (model_version, offer_record_id))""")
+    shadow_archive.install(con)
     con.commit()
     return con
 
@@ -215,6 +216,16 @@ def _content_sha(row, inputs):
     return hashlib.sha256(json.dumps(body, separators=(",", ":"), default=str).encode("utf-8")).hexdigest()[:32]
 
 
+def _compact_pmf(values, index):
+    """Only drop separator spaces in numeric arrays. Preserve the JSON type, precision and full support."""
+    text = values[index]
+    if not isinstance(text, str) or not text.startswith("[") or '"' in text or ", " not in text:
+        return values
+    out = list(values)
+    out[index] = text.replace(", ", ",")
+    return out
+
+
 def put_row(con, row, inputs=()):
     """Write one shadow_forecasts row (the 24-column tuple every recorder builds, shadow_id first, model_version 2nd,
     offer_record_id 8th, forecast_at 11th) and its inputs rows [(table, tuple)], unless the latest row of the same
@@ -231,8 +242,15 @@ def put_row(con, row, inputs=()):
             con.execute("UPDATE shadow_last SET confirmed_at = ? WHERE model_version = ? AND offer_record_id = ? "
                         "AND (confirmed_at IS NULL OR confirmed_at < ?)", (at, mv, rid, at))
             return False
+    # Keep _content_sha based on the original recorder strings across upgrades and rollbacks.
+    # Only compact new writes, including the corresponding baseline PMFs. No change to row/factor JSON.
+    row = _compact_pmf(row, 22)
     con.execute("INSERT OR IGNORE INTO shadow_forecasts VALUES (" + ",".join("?" * len(row)) + ")", row)
     for table, vals in inputs:
+        if table == "sn1_inputs":
+            vals = _compact_pmf(vals, 6)
+        elif table == "nrm1_inputs":
+            vals = _compact_pmf(vals, 7)
         con.execute(f"INSERT OR IGNORE INTO {table} VALUES (" + ",".join("?" * len(vals)) + ")", vals)
     if rid is not None:
         con.execute("INSERT OR REPLACE INTO shadow_last (model_version, offer_record_id, content_sha, shadow_id, "
@@ -253,10 +271,13 @@ class Recorder:
         self.written, self.skipped, self.unchanged = 0, {}, 0
         self.context, self.gdb = {}, None
         self.con = db(path) if self.art else None
+        self.retention = None
         if self.con is not None:
-            self.con.execute("DELETE FROM shadow_forecasts WHERE forecast_at < datetime('now', ?)",
-                             (f"-{RETENTION_DAYS} days",))
-            self.con.commit()          # release the write lock now (a second shadow recorder shares shadow.db)
+            try:
+                self.retention = shadow_archive.rotate(self.con, forecast_at, RETENTION_DAYS)
+            except Exception as exc:  # keep all hot rows and surface the failure independently of model recording
+                self.con.rollback()
+                self.retention = {"state": "error", "error": type(exc).__name__, "rotated": 0}
 
     @classmethod
     def for_league(cls, scon, hcon, league, forecast_at, absences, up, gdb=None):
@@ -335,7 +356,7 @@ class Recorder:
             self.con.close()
         return {"model_version": VERSION, "artifact": (self.art or {}).get("sha"), "written": self.written,
                 "unchanged": self.unchanged, "skipped": self.skipped, "enabled": enabled(),
-                "markets": sorted((self.art or {}).get("markets", {}))}
+                "markets": sorted((self.art or {}).get("markets", {})), "retention": self.retention}
 
 
 REPORT_MAX_AGE_H = 24
@@ -559,7 +580,7 @@ def _event_ids(con):
     return ids
 
 
-def settle(scon, path=None, now=None, deadline=None, fired=None):
+def settle(scon, path=None, now=None, deadline=None, fired=None, signatures=None):
     """Score shadow forecasts whose offer has a settlement (same rule as learning._score_one: the forecast's OWN line
     and chosen side), each under its OWN model_version (sm-2, sm-nfl-2). Idempotent.
     A corrected settlement (new settlement_id) SUPERSEDES the forecast's earlier row (superseded=1) instead of adding a
@@ -633,7 +654,8 @@ def settle(scon, path=None, now=None, deadline=None, fired=None):
         # 1,500 s timeouts, 2026-11-08 - the closing 'settled_known_at' mark was never written) keeps its progress
         f_n, f_top, f_tot = con.execute("SELECT COUNT(*), MAX(rowid), SUM(rowid) FROM shadow_forecasts "
                                         "WHERE event_id = ?", (ev,)).fetchone()
-        sig = f"{event_sig(scon, ev)}|{f_n}:{f_top}:{f_tot}"
+        source_sig = signatures.get(scon, ev) if signatures is not None else event_sig(scon, ev)
+        sig = f"{source_sig}|{f_n}:{f_top}:{f_tot}"
         if ev not in pending and done.get(ev) == sig:
             continue
         resume_sig = sig + "|current" if ev in pending else sig

@@ -275,7 +275,7 @@ def ensure_quote_history(directory, sport):
         pass        # record_quote_history records the database failure
 
 
-def save(sport, rows, sources, observed_at, directory=None, game_odds=None):
+def save(sport, rows, sources, observed_at, directory=None, game_odds=None, *, ud_portraits=None):
     directory = Path(directory) if directory else root(sport)
     game_odds=game_odds or []
     if any(r.get("sport") != sport for r in rows+game_odds):
@@ -308,7 +308,7 @@ def save(sport, rows, sources, observed_at, directory=None, game_odds=None):
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
-    record_quote_history(directory, history_rows, observed_at)
+    record_quote_history(directory, history_rows, observed_at, ud_portraits=ud_portraits)
     return snapshot
 
 
@@ -374,7 +374,7 @@ def _scheduled_archive(directory, status, history_rows, live, cap, budget_s, now
     return arch
 
 
-def record_quote_history(directory, history_rows, observed_at, now=None, budget_s=None):
+def record_quote_history(directory, history_rows, observed_at, now=None, budget_s=None, *, ud_portraits=None):
     """Append changed quote revisions, then (when due) move cold revisions to verified archive files. Never raises:
     at the cap the revisions are skipped (state 'paused_at_cap', ops alerts), a database error is recorded - the board
     is already written. -> the status dict (also saved as quotes-history.json for ops)."""
@@ -383,6 +383,10 @@ def record_quote_history(directory, history_rows, observed_at, now=None, budget_
     db = directory / "quotes.db"
     status = _read_status(directory)
     out = {"at": observed_at, "state": "ok", "written": 0, "cap_mb": QUOTES_CAP_MB}
+    if ud_portraits is not None:
+        from .expansion_images import checked_counts
+        if checked_counts(ud_portraits):
+            out["underdog_portraits"] = ud_portraits
     cap = QUOTES_CAP_MB * 1024 * 1024
     live = xa.live_bytes(db)
     # The board is written before this function runs. On a busy store,
@@ -1984,6 +1988,7 @@ def collect(sport):
     from .expansion_sources import get_json
     rows, sources = [], {}
     private_terms = None
+    ud_portraits = None
     pp = lambda league: (PP_URL, {"league_id": league, "per_page": 1000, "single_stat": "true", "game_mode": "pickem"})
     leagues_path = sport == "soccer" and pp_leagues_on()
     shared = _shared_pp(sport)
@@ -2028,6 +2033,12 @@ def collect(sport):
                 remember(body, sport, root(sport))      # v3 card pictures only; never fails the read
             else:
                 found = adapters.underdog(body, observed) if sport == "tennis" else adapters.underdog_soccer(body, observed)
+                from .expansion_images import remember
+                if sport == "soccer":
+                    ud_portraits = {}
+                    remember(body, sport, root(sport), offers=found, report=ud_portraits)
+                else:
+                    remember(body, sport, root(sport))
                 if sport == "tennis" and os.getenv("SCOUT_TENNIS_BO3_RECONCILE", "1") == "1":
                     try:
                         from . import tennis_bo3_terms_1215
@@ -2062,7 +2073,7 @@ def collect(sport):
     else:
         odds, odds_sources=collect_odds(sport,lambda url,**kw:get_json(sport,url,**kw),directory)
     sources.update(odds_sources)
-    snapshot = save(sport, rows, sources, now_utc(),game_odds=odds)
+    snapshot = save(sport, rows, sources, now_utc(), game_odds=odds, ud_portraits=ud_portraits)
     if private_terms is not None:
         try:
             tennis_bo3_terms_1215.save(directory, private_terms)

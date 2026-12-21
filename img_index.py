@@ -8,8 +8,8 @@ Per sport, from the board snapshot members already get (read only; nothing in th
           player.id (what the card's line doc carries); the picture file is named by the HLTV id. Both teams' logos.
   nba/nfl player.id "nba:player:espn:<id>" -> the ESPN headshot; player.team_abbr (the ESPN abbreviation) -> the ESPN logo.
   soccer  ESPN headshot only for a resolved "soccer:player:espn:<id>"; then the PrizePicks picture for the offer's own
-  tennis  PrizePicks player id (the sports service sends a per-player map, placeholders and shared art already removed).
-  lol     none (lolesports images await the owner's call).
+  tennis  PrizePicks / Underdog player id (the sports service sends a per-player map, placeholders and shared art already removed).
+  lol/dota  exact IDs and provider-specific art from img_esports.
 
 index(srv, sport) -> JSON bytes: {"p": {player.id: [headshot url, team logo url, team text]}, "n": {name: player.id}, "tn": {team: logo url}}
 ("" where not ready) with READY pictures only, so a card never asks for a file that is not there. A name maps only when exactly one board player has
@@ -22,10 +22,12 @@ import threading
 import time
 
 import img_cache as ic
+import img_newsports
 import img_restart
 
 ESPN_ID = re.compile(r"^(nba|nfl|soccer|tennis):player:espn:(\d{1,12})$")
 PP_ID = re.compile(r"^(soccer|tennis):prizepicks:(\d{1,12})$")
+UD_ID = re.compile(r"^(soccer|tennis):underdog:([0-9]{1,12}|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$")
 SOCCER_TEAM = re.compile(r"^soccer:team:espn:(\d{1,10})$")
 MIN_REBUILD_S = 15
 
@@ -37,7 +39,21 @@ _MEMO = {}                                 # sport -> (body id, picture version,
 # ---------------------------------------------------------------------------------------------------------------- per sport
 def _snap(srv, sport):
     import workspace_api
-    return workspace_api.snapshot(srv) if sport == "cs2" else workspace_api._adapter(sport).snapshot(srv, sport)
+    if sport == "lol":
+        return workspace_api._adapter(sport).snapshot(srv)
+    if sport == "cs2":
+        return workspace_api.snapshot(srv)
+    snap = workspace_api._adapter(sport).snapshot(srv, sport)
+    if sport in ("nba", "nfl"):
+        # The primary feed omits period and provider-only rows. Reuse the already-built
+        # member view, never initiate an additional inventory call from an image request.
+        import workspace_listings
+        view = workspace_listings.LIVE.get(sport) if workspace_listings.enabled() else None
+        if view and view.get("body") and view.get("gen") == (snap or {}).get("gen") and view.get("stop", 0) > time.time():
+            images = dict(view.get("images") or {})
+            images.update((snap or {}).get("images") or {})
+            return dict(snap or {}, body=view["body"], images=images, period_portraits=view.get("period_portraits"))
+    return snap
 
 
 def _records(srv, sport):
@@ -53,34 +69,71 @@ def _records(srv, sport):
     return body, recs, snap
 
 
+def _duo(sport, pid, links):
+    """Composite art has its own cache namespace, never an individual athlete ID."""
+    import hashlib
+    if (pid.startswith(sport + ":prizepicks:") and isinstance(links, list) and len(links) == 1
+            and isinstance(links[0], str) and re.fullmatch(
+                r"https://static\.prizepicks\.com/images/players/CMBO_group_[A-Za-z0-9_-]{12,80}\.webp", links[0])):
+        token = "duo" + hashlib.sha256((pid + "|" + links[0]).encode()).hexdigest()[:32]
+        return ("p", sport, token), links
+    return None, None
+
+
 def _candidates(sport, rec, extra):
     """-> (player key, [urls]), (team key, [urls], team text) for one record. Exact ids only."""
     pl = rec.get("player") or {}
     pid = str(pl.get("id") or "")
     pkey = purls = tkey = turls = None
     tname = pl.get("team") or ""
-    if sport not in ic.SPORTS:                         # LoL: no picture source (monogram)
+    if sport not in ic.SPORTS:
         pass
+    elif sport in ("lol", "dota"):
+        pkey, purls = (extra or {}).get(pid) or (None, None)
     elif sport == "cs2":                               # exact HLTV ids: _cs2() (build() never comes here for CS2)
         pass
+    elif sport in img_newsports.SPORTS:
+        pkey, purls = img_newsports.candidates(sport, pid, extra, pl.get("name"))
     elif sport in ("nba", "nfl"):
         m = ESPN_ID.match(pid)
         if m and m.group(1) == sport:
             pkey, purls = ("p", sport, m.group(2)), [ic.espn_headshot(sport, m.group(2))]
+        pair = " + " in str(pl.get("name") or "")
+        if pair:
+            return _duo(sport, pid, (extra or {}).get(pid)), (None, None, tname)
+        if pid.startswith(sport + ":"):
+            links = (extra or {}).get(pid)
+            if isinstance(links, list):
+                links = [u for u in links[:2] if isinstance(u, str) and "cmbo_group" not in u.lower() and
+                         (u.startswith(("https://static.prizepicks.com/", "https://assets.underdogfantasy.com/player-images/" + sport + "/"))
+                          or (not pkey and pid.startswith((sport + ":underdog:", sport + ":prizepicks:"))
+                              and re.fullmatch(r"https://a\.espncdn\.com/i/headshots/" + sport + r"/players/full/[1-9][0-9]{0,11}\.png", u)))
+                         and ic.safe_url(u)]
+                if links:
+                    if not pkey:
+                        # Keep different providers' opaque identifiers distinct, including across refreshes.
+                        import hashlib
+                        pkey = ("p", sport, "src" + hashlib.sha256(pid.encode()).hexdigest()[:32])
+                    purls = (purls or []) + links
         ab = str(pl.get("team_abbr") or "").lower()
         if re.fullmatch(r"[a-z]{2,4}", ab):
             tkey, turls = ("t", sport, ab), [ic.espn_logo(sport, ab)]
     else:                                              # soccer / tennis
+        if sport == "soccer" and (rec.get("market") or {}).get("stat") == "goalie_saves_combo":
+            links = [url for source, url in (extra or {}).get(pid, ()) if source == pid]
+            return _duo(sport, pid, links), (None, None, tname)
         urls, token = [], None
         m = ESPN_ID.match(pid)
         if m and m.group(1) == sport:
             urls.append(ic.espn_headshot(sport, m.group(2)))
             token = "e" + m.group(2)
-        pp = (extra or {}).get(rec.get("_pp_id") or "")
-        if pp:
-            urls.append(pp)
+        for source, url in (extra or {}).get(pid, ()):
+            if "cmbo_group" in url.lower():
+                continue
+            urls.append(url)
             if token is None:
-                token = "pp" + PP_ID.match(rec["_pp_id"]).group(2)
+                pp = PP_ID.fullmatch(source)
+                token = "pp" + pp[2] if pp else "ud" + UD_ID.fullmatch(source)[2]
         if urls and token:
             pkey, purls = ("p", sport, token), urls
         tm = SOCCER_TEAM.match(str(rec.get("_team_id") or ""))
@@ -129,9 +182,10 @@ def _cs2(rec, memo):
 
 
 def _expansion_extra(snap, recs):
-    """soccer / tennis: the PrizePicks player id and ESPN team id behind each record (from the offer index the snapshot keeps),
-    and the per-player PrizePicks picture map the sports service sends (workspace_expansion keeps it as snap['images'])."""
-    images = {k: v for k, v in ((snap or {}).get("images") or {}).items() if isinstance(k, str) and PP_ID.match(k)}
+    """Join strictly by offer platform, sport and displayed athlete. Reject shared or ambiguous artwork."""
+    images = (snap or {}).get("images")
+    images = images if isinstance(images, dict) else {}
+    links, owners, sources = {}, {}, {}
     index = (snap or {}).get("index") or {}
     # The public offer id hashes the source id alone. Legacy cards without
     # a platform can use it only when exactly one source owns the id.
@@ -147,14 +201,46 @@ def _expansion_extra(snap, recs):
         pid = (r.get("player") or {}).get("id")
         if not pid or (identity.get("player_id") and identity["player_id"] != pid):
             continue
-        pp = (it.get("offer") or {}).get("player_id")
-        m = isinstance(pp, str) and PP_ID.fullmatch(pp)
-        if platform == "prizepicks" and m and m[1] == r.get("sport") and (not PP_ID.match(str(pid)) or pid == pp):
-            r["_pp_id"] = pp
+        source = (it.get("offer") or {}).get("player_id")
+        sport = r.get("sport")
+        rule = {"prizepicks": PP_ID, "underdog": UD_ID}.get(platform)
         team = identity.get("team_id")
         if team:
             r["_team_id"] = team
-    return images
+        m = rule and isinstance(source, str) and rule.fullmatch(source)
+        if not m or m[1] != sport or not isinstance(pid, str) or not pid.startswith(sport + ":"):
+            continue
+        if source != pid:
+            if PP_ID.match(pid) or UD_ID.match(pid):
+                continue
+            if identity.get("player_id") != pid and not ESPN_ID.match(pid):
+                continue
+        url = ic.safe_url(images.get(source))
+        if not url:
+            continue
+        if "cmbo_group" in url.lower():
+            if (sport != "soccer" or platform != "prizepicks" or source != pid
+                    or (it.get("offer") or {}).get("stat") != "goalie_saves_combo"
+                    or (r.get("market") or {}).get("stat") != "goalie_saves_combo"
+                    or not re.fullmatch(r"[^+]{1,80} \+ [^+]{1,80}", str((r.get("player") or {}).get("name") or ""))):
+                continue
+        if platform == "underdog":
+            folder = "fifa" if sport == "soccer" else "tennis"
+            if not url.startswith(f"https://assets.underdogfantasy.com/player-images/{folder}/"):
+                continue
+        elif not url.startswith("https://static.prizepicks.com/images/"):
+            if sport != "tennis" or not url.startswith(("https://static.flashscore.com/", "https://www.atptour.com/")):
+                continue
+        owners.setdefault(url.split("?")[0], set()).add(pid)
+        sources.setdefault(source, set()).add(pid)
+        links.setdefault((pid, platform), set()).add((source, url))
+    out = {}
+    for (pid, _), pairs in links.items():
+        if len(pairs) == 1:
+            source, url = next(iter(pairs))
+            if len(owners[url.split("?")[0]]) == len(sources[source]) == 1:
+                out.setdefault(pid, []).append((source, url))
+    return {pid: sorted(pairs) for pid, pairs in out.items()}
 
 
 def warm_cs2(srv):
@@ -198,19 +284,64 @@ def warm_cs2(srv):
         return False
 
 
+def _period_faces(sport, observed, links, ready):
+    """A worker-bound period ID may reuse a photo already ready on this fixture.
+
+    Name, club and position may veto a mismatch but never select a photo.
+    No extra lookup, registration, offer link, form or forecast.
+    """
+    for pid, ref in links.items():
+        if (not isinstance(ref, tuple) or len(ref) != 2 or not isinstance(pid, str)
+                or not pid.startswith((sport + ":prizepicks:", sport + ":underdog:"))):
+            continue
+        athlete, event = ref
+        if (not isinstance(athlete, str) or not ESPN_ID.fullmatch(athlete) or not athlete.startswith(sport + ":")
+                or not isinstance(event, str) or not event.startswith(sport + ":espn:")):
+            continue
+        left, right = observed.get(pid), observed.get(athlete)
+        if (not left or not right or left[0] != event or left[:3] != right[:3]
+                or not all(left) or not all(right) or "+" in left[1]):
+            continue
+        if left[3] != right[3] and not (sport == "nba" and right[3] in ("G", "F")
+                                         and left[3] in ("SG", "PG", "PF", "SF") and left[3][-1] == right[3]):
+            continue
+        src, dst = ready.get(athlete), ready.get(pid)
+        if src and src[0] and not (dst and dst[0]):
+            ready[pid] = [src[0], dst[1] if dst else "", dst[2] if dst else left[2]]
+
+
 def build(srv, sport):
     body, recs, snap = _records(srv, sport)
     if body is None:
         return None, EMPTY
     extra = _expansion_extra(snap, recs) if sport in ("soccer", "tennis") else None
+    if sport in ("nba", "nfl"):
+        extra = (snap or {}).get("images")
+    if sport in ("lol", "dota"):
+        import img_esports
+        extra = img_esports.candidates(sport, snap, recs)
+    roster_refs = {}
+    if sport in img_newsports.SPORTS:
+        extra = img_newsports.sources(sport, snap, ready_refs=roster_refs)
+        roster_refs.update(img_newsports.college_siblings(sport, snap, extra))
     p, tn, names, memo = {}, {}, {}, {}
     registered = {}
+    refs = (snap or {}).get("period_portraits") if sport in ("nba", "nfl") else None
+    if not isinstance(refs, dict) or len(refs) > 2048:
+        refs = {}
+    observed = {}
     restored = img_restart.portraits(img_restart.observe(recs)) if sport == "cs2" else {}
     for r in recs:
         if r.get("sport") and r["sport"] != sport:
             continue
         pl = r.get("player") or {}
         pid, name = str(pl.get("id") or ""), str(pl.get("name") or "").strip()
+        if refs and (pid in refs or ESPN_ID.fullmatch(pid)):
+            ev = r.get("event") or {}
+            label = (ev.get("id") if isinstance(ev, dict) else None, name.casefold(),
+                     pl.get("team_abbr"), pl.get("role"))
+            if observed.setdefault(pid, label) != label:
+                observed[pid] = None
         img = logo = ""
         if sport == "cs2":
             tname, opp = str(pl.get("team") or "").strip(), str(pl.get("opponent") or "").strip()
@@ -227,7 +358,7 @@ def build(srv, sport):
                 names.setdefault(name, set()).add(pid or ("?" + name))
             continue
         (pkey, purls), (tkey, turls, tname) = _candidates(sport, r, extra)
-        if pkey and purls:
+        if pkey and (purls or sport in ("valorant", "cod")):
             # register replaces the whole candidate list. Another market
             # for this athlete may have ESPN only, without the PP fallback.
             if len(purls) > registered.get(pkey, 0):
@@ -250,6 +381,12 @@ def build(srv, sport):
             p[pid] = [img, logo, tname]
         if name:
             names.setdefault(name, set()).add(pid or ("?" + name))
+    if refs:
+        _period_faces(sport, observed, refs, p)
+    for pid, official in roster_refs.items():
+        src, dst = p.get(official), p.get(pid)
+        if src and src[0] and not (dst and dst[0]):
+            p[pid] = [src[0], dst[1] if dst else "", dst[2] if dst else ""]
     n = {name: next(iter(ids)) for name, ids in names.items() if len(ids) == 1 and next(iter(ids)) in p}
     out = {"p": p, "n": n, "tn": {k: next(iter(v)) for k, v in tn.items() if len(v) == 1}}
     return body, json.dumps(out, separators=(",", ":"), sort_keys=True).encode()
@@ -320,6 +457,9 @@ def index(srv, sport):
 
 
 def reset():
+    import img_dota
+    img_dota.reset()
     img_restart.reset()
+    img_newsports.img_profiles.reset()
     with _LOCK:
         _MEMO.clear()

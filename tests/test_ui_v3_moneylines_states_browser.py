@@ -118,8 +118,9 @@ def test_hung_feed_never_blocks_other_sports_and_refresh_restarts_it(browser, en
     try:
         p.wait_for_selector(".v3x-division[aria-label=NBA] .v3x-ml")                          # NBA did not wait for NFL
         p.wait_for_selector(".v3x-division[aria-label=CS2] .v3x-ml")
+        p.locator(".v3x-availability summary").first.click()
         assert "Loading prices" in section(p, "NFL").inner_text() and busy(p)
-        p.locator("[data-v3x-sport=nfl]").click()
+        assert p.locator("[data-v3x-sport=nfl]").is_hidden()
         shot(p, f"fixture-ml-hung-nfl-{w}-dark-loading")
         p.locator("[data-v3x-sport=all]").click()
         p.clock.run_for(2000)
@@ -141,7 +142,7 @@ def test_hung_feed_never_blocks_other_sports_and_refresh_restarts_it(browser, en
         p.wait_for_timeout(300)
         assert f.hits["nfl"] == n_nfl + 2                                                    # one retry, never more
         no_h_scroll(p)
-        p.locator("[data-v3x-sport=nfl]").click()
+        assert p.locator("[data-v3x-sport=nfl]").is_hidden()
         shot(p, f"fixture-ml-hung-nfl-{w}-dark-outage")
         assert not p.errors, p.errors
     finally:
@@ -180,10 +181,11 @@ def test_failed_refresh_keeps_last_prices_with_their_age_until_each_limit(browse
         p.clock.run_for(6000)
         s = section(p, "Soccer")
         p.wait_for_function("document.querySelectorAll('.v3x-division[aria-label=Soccer] .v3x-ml').length === 0", timeout=5000)
+        p.locator(".v3x-availability > summary").click()
         txt = s.inner_text()
         assert "have expired" in txt and "showing the prices" not in txt, txt
         assert section(p, "NBA").locator(".v3x-ml").count() >= 1                              # NBA odds last 30 min
-        p.locator("[data-v3x-sport=soccer]").click()
+        assert p.locator("[data-v3x-sport=soccer]").is_hidden()
         no_h_scroll(p)
         shot(p, f"fixture-ml-soccer-{w}-light-kept-then-expired")
         assert not p.errors, p.errors
@@ -202,6 +204,7 @@ def test_outage_empty_pending_then_signed_out_are_distinct_and_401_stops_polling
         p.clock.run_for(2000)
         p.wait_for_selector(".v3x-division[aria-label=CS2] .v3x-ml")
         p.wait_for_function("!document.querySelector('[data-v3x=ml-refresh][aria-busy]')", timeout=5000)
+        p.locator(".v3x-availability > summary").click()
         nba, nfl, lol = (section(p, k).inner_text() for k in ("NBA", "NFL", "LoL"))
         assert "Prices could not be refreshed: the price source is not answering" in nba, nba
         assert "No current pre-game prices." in nfl and "could not" not in nfl, nfl

@@ -154,7 +154,102 @@ def test_batch_provider_hold_blocks_both_leagues_and_preserves_cursors(clk, monk
     assert len(clk.sent) == 2 and not window.stalled("nba", clk.t)
 
 
-def test_real_mixed_game_and_player_batch_worker(clk, monkeypatch):
+@pytest.mark.parametrize("provider_limit", [False, True])
+def test_cold_game_recovery_keeps_only_winner_identity_after_later_hold(clk, monkeypatch, provider_limit):
+    """A later blocked page cannot invalidate a completed winner discovery or publish its price."""
+    monkeypatch.setenv("SCOUT_KALSHI_RECOVERY_1214", "1")
+    for delay in (61, 121):
+        with pytest.raises(net.HttpError):
+            clk.call(429)
+        clk.t += delay
+    now = games.dt(h.T0) + timedelta(seconds=182)
+    scheduled = [{"id": "1", "start": h.START, "away": h.NBA_TEAMS[0], "home": h.NBA_TEAMS[1]}]
+    league = config.league("nba")
+    events = captures()
+    winner = events[1]["event_ticker"]
+    def get(url, params, **kw):
+        series = params.get("series_ticker")
+        clk.call(429 if provider_limit and series == "KXNBASPREAD" else 200)
+        if series:
+            return {"events": [e for e in events[1:] if e["series_ticker"] == series], "cursor": ""}
+        assert set(params["tickers"].split(",")) == {winner, events[0]["event_ticker"]}
+        return {"events": events[:2], "cursor": ""}
+    monkeypatch.setattr(net, "get_json", get)
+    with closing(games.connect()) as db:
+        assert "error" in collect._kalshi(db, league, scheduled, now, lambda: now)
+        collect._mark(db, "kalshi:nba", now)
+        fetch = db.one("SELECT ok, http_status FROM sports_game_fetches WHERE kind='kalshi'")
+        assert fetch["ok"] == 0 and fetch["http_status"] == 429
+        assert not db.all("SELECT * FROM sports_game_market_lines")
+        assert len(clk.sent) == (4 if provider_limit else 6)
+        assert not cycle.price_times()
+    clk.t = now.timestamp() + 900
+    later = now + timedelta(minutes=15)
+    with closing(games.connect()) as db:
+        assert not collect._share_games(db, "nba", [dict(scheduled[0], id="2")], later)
+        assert not collect._share_games(db, "nba", scheduled * 2, later)
+        anchors = collect._share_games(db, "nba", scheduled, later)
+        assert anchors == {winner: ("KXNBAGAME", "1")}
+        batch = {"wanted": {events[0]["event_ticker"]: "KXNBAPTS"}}
+        result = collect._shared_prices(db, league, scheduled, later, lambda: later, batch, anchors)
+        assert result["requests"] == 1 and result["matched"] == 2
+        assert batch["read"]["events"]["KXNBAPTS"]
+        assert len(clk.sent) == (5 if provider_limit else 7)
+    with store.opened() as con:
+        saved = worker._save_player_batch(con, league, h.resolver(), batch["read"])
+        assert saved["repriced"] == saved["inserted"] == 7 and not saved["removed"]
+        assert cycle.price_times()["nba"] == clk.t
+
+
+@pytest.mark.parametrize("mode", ["cursor", "child", "status", "teams", "series", "disabled", "superseded",
+                                  "expired", "future", "different_date", "corrupt", "other_match", "nfl"])
+def test_cold_winner_anchors_require_complete_current_matching_discovery(clk, monkeypatch, mode):
+    now = games.dt(h.T0)
+    game = {"id": "1", "start": h.START, "away": h.NBA_TEAMS[0], "home": h.NBA_TEAMS[1]}
+    event = captures()[1]
+    if mode == "child":
+        event["markets"][0]["event_ticker"] = "KXNBAGAME-26OCT23MINDET"
+    if mode == "status":
+        event["markets"][0]["status"] = "closed"
+    if mode == "teams":
+        event["markets"][0]["ticker"] = event["event_ticker"] + "-DET"
+    if mode == "series":
+        event.pop("series_ticker")
+    if mode == "disabled":
+        monkeypatch.setenv("SPORTS_KALSHI_PLAYERS_1221", "0")
+    if mode == "expired":
+        now -= timedelta(hours=25)
+    if mode == "other_match":
+        game["home"] = h.NBA_TEAMS[2]
+    league = "nba"
+    if mode == "nfl":
+        league = "nfl"
+        game["away"], game["home"] = {"id": "1", "abbr": "MIN"}, {"id": "2", "abbr": "DET"}
+        event = {"series_ticker": "KXNFLGAME", "event_ticker": "KXNFLGAME-26OCT23MINDET",
+                 "markets": [{"ticker": "KXNFLGAME-26OCT23MINDET-" + t, "status": "active"} for t in ("MIN", "DET")]}
+    def get(url, params, **kw):
+        if params["series_ticker"].endswith("GAME") and not params.get("cursor"):
+            return {"events": [event], "cursor": "more" if mode == "cursor" else ""}
+        raise net.HttpError(429, url)
+    monkeypatch.setattr(net, "get_json", get)
+    with closing(games.connect()) as db:
+        assert "error" in collect._kalshi(db, config.league(league), [game], now, lambda: now)
+        collect._mark(db, "kalshi:" + league, now)
+        if mode == "superseded":
+            collect._mark(db, "kalshi:nba", now + timedelta(minutes=15))
+        if mode == "different_date":
+            game["start"] = "2026-10-24T23:00:00Z"
+        if mode == "other_match":
+            game["home"] = h.NBA_TEAMS[1]
+        if mode == "corrupt":
+            games.set_setting(db, "kalshi-winners:nba", "{")
+        at = games.dt(h.T0) + timedelta(minutes=-15 if mode == "future" else 30)
+        result = collect._share_games(db, league, [game], at)
+        assert result == ({"KXNFLGAME-26OCT23MINDET": ("KXNFLGAME", "1")} if mode == "nfl" else {})
+
+
+@pytest.mark.parametrize("hold_s", [0, 26, 65])
+def test_real_mixed_game_and_player_batch_worker(clk, monkeypatch, hold_s):
     setup_past(clk)
     events = captures()
     stub_cache(monkeypatch, events[0])
@@ -174,14 +269,28 @@ def test_real_mixed_game_and_player_batch_worker(clk, monkeypatch):
         assert not collect._share_games(db, league, [dict(schedule[0], start=h.T0)], now)
         assert not collect._share_games(db, league, schedule * 2, now)
     calls = []
+    if hold_s:
+        # A peer has imposed a hold at worker entry. Context work below takes 30s.
+        clk.t -= 30
+        with pytest.raises(net.HttpError):
+            clk.call(429, str(hold_s))
+        assert window.waiting({}, clk.t)
+    sent = len(clk.sent)
+    def context(*a):
+        if hold_s:
+            clk.t += 30
+        return {}
     def get(url, params, **kw):
+        clk.call()  # real pacing code, fake HTTP response
+        if "series_ticker" in params:
+            return {"events": [e for e in events[1:] if e["series_ticker"] == params["series_ticker"]], "cursor": ""}
         assert kw["tries"] == 1 and kw["timeout"] == 15
         assert set(params["tickers"].split(",")) == {e["event_ticker"] for e in events}
         calls.append(params)
         return {"events": events, "cursor": ""}
     monkeypatch.setattr(collect, "_now", lambda: now)
     monkeypatch.setattr(collect, "_games_window", lambda *a: schedule)
-    monkeypatch.setattr(collect, "_context", lambda *a: {})
+    monkeypatch.setattr(collect, "_context", context)
     monkeypatch.setattr(net, "get_json", get)
     from sports import game_books
     monkeypatch.setattr(game_books, "refresh", lambda *a: {})
@@ -192,6 +301,13 @@ def test_real_mixed_game_and_player_batch_worker(clk, monkeypatch):
     monkeypatch.setattr(worker, "_store_offers", save)
     with store.opened() as con:
         result = worker.ingest_league(con, league, ("espn", "games"))
+    if hold_s > 30:
+        assert len(clk.sent) == sent and not calls
+        assert "player_prices" not in result and not cycle.price_times()
+        assert window.waiting({}, clk.t)
+        return
+    assert (len(clk.sent) - sent, result.get("player_prices", {}).get("repriced", 0)) == (1, 7)
+    monkeypatch.setattr(collect, "_context", lambda *a: {})
     assert result["games"][league]["kalshi"] == {"matched": 102, "new_rows": 0, "requests": 1, "partial": True}
     assert result["player_prices"]["repriced"] == result["player_prices"]["inserted"] == 7
     assert len(calls) == 1 and not window.stalled(league, clk.t)

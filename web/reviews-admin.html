@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Prop Grader | Reviews (owner)</title><style>
 :root{color-scheme:dark;font-family:Arial,sans-serif;background:#0c1016;color:#eef3fb}*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0}main{max-width:1000px;margin:auto;padding:24px 16px}
 h1{font-size:28px;margin:0 0 6px}p{color:#a8b5c8;line-height:1.5}a{color:#8bb8ff}
-button,select{font:inherit;min-height:40px;border:1px solid #344256;background:#182230;color:#dce8f8;border-radius:7px;padding:8px 14px;cursor:pointer}
+button,select{font:inherit;min-height:44px;max-width:100%;border:1px solid #344256;background:#182230;color:#dce8f8;border-radius:7px;padding:8px 14px;cursor:pointer}
 .primary{background:#2471ed;border-color:#2471ed;color:#fff}.danger{border-color:#7e4c4c;background:#2a1717;color:#ffd6d6}
 textarea,input[type=text]{width:100%;font:inherit;color:#eef3fb;background:#0f151e;border:1px solid #344256;border-radius:7px;padding:10px}textarea{min-height:80px}
 .rv{background:#121924;border:1px solid #29313d;border-radius:10px;padding:16px;margin:12px 0}.rv.hidden{border-color:#7e4c4c;opacity:.85}
@@ -9,10 +9,20 @@ textarea,input[type=text]{width:100%;font:inherit;color:#eef3fb;background:#0f15
 .body{white-space:pre-line;overflow-wrap:anywhere;color:#cfd9e6}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
 .thumbs{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}.thumbs figure{margin:0;width:110px}.thumbs img{width:110px;height:110px;object-fit:cover;border-radius:6px;display:block}.thumbs button{width:100%;margin-top:4px;font-size:12px;padding:4px}
 .msg{min-height:1.3em;color:#dce8f8}.msg.bad{color:#ffb3b3}details{margin-top:18px;color:#a8b5c8}table{border-collapse:collapse;font-size:13px}td,th{padding:6px 8px;border-bottom:1px solid #29313d;text-align:left}
+button:focus-visible,select:focus-visible,summary:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid #8bb8ff;outline-offset:3px}
+.rv,.meta,td{overflow-wrap:anywhere}.rv h3{font-size:17px}.rv h3,.rv p{margin:12px 0 6px}.rv input{min-height:44px}
+.reports{border-left:3px solid #68a1ff;border-radius:5px;background:#101e30;margin:14px 0;padding:12px}
+.reports h3,.publishing p{margin:0}.reports ul{padding-left:18px;line-height:1.6;margin:8px 0}.reports li,.publishing p{font-size:14px;color:#cfd9e6}
+.publishing{border-top:1px solid #344256;padding-top:14px;margin-top:16px}.publishing p{margin-top:6px}
+summary{min-height:44px;padding:12px 0;cursor:pointer}#log{overflow:auto}.blocked-row{border-bottom:1px solid #344256;justify-content:space-between;padding-bottom:10px}
+#blocked-list{margin-bottom:14px}.queue{font-size:16px;color:#dce8f8;margin:16px 0 0}.rv:focus-visible{outline:2px solid #8bb8ff}
+@media(max-width:520px){.row>*{flex:1 1 auto}.rv{padding:14px}.meta span{max-width:100%}}
 </style></head><body><main>
 <h1>Member reviews (owner)</h1>
 <p>Every review is published straight away. Hide one only for <b>spam</b>, <b>slurs or abuse</b>, or <b>personal info</b>, whatever its rating; the reason is logged. Replies show as "1Time (owner)". <a href="/reviews">Open the public page</a></p>
-<p id="sum" class="meta"></p><p id="msg" class="msg" role="status"></p>
+<p id="sum" class="meta"></p>
+<details id="blocked" hidden><summary id="blocked-title">Publishing blocks</summary><div id="blocked-list"></div></details>
+<h2 id="queue" class="queue"></h2><p id="msg" class="msg" role="status" tabindex="-1"></p>
 <div id="list">Loading…</div>
 <details><summary>Moderation log</summary><div id="log"></div></details>
 </main><script>
@@ -22,7 +32,7 @@ textarea,input[type=text]{width:100%;font:inherit;color:#eef3fb;background:#0f15
      in the X-Admin-Token header, never in a URL. */
   var TOKEN = new URLSearchParams(location.search).get("token") || "";
   try { if (location.search) history.replaceState(null, "", location.pathname); } catch (_) {}
-  var REASONS = {};
+  var REASONS = {}, busy = false;
   function $(id) { return document.getElementById(id); }
   function el(tag, attrs, kids) {
     var e = document.createElement(tag);
@@ -39,16 +49,59 @@ textarea,input[type=text]{width:100%;font:inherit;color:#eef3fb;background:#0f15
     if (body) { o.method = "POST"; o.headers["Content-Type"] = "application/json"; o.body = JSON.stringify(body); }
     return fetch(path, o).then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { d._status = r.status; return d; }); });
   }
-  function act(body, done) {
+  function act(body) {
+    if (busy) return;
+    busy = true;
+    say("Saving…");
     call("/admin/reviews/action", body).then(function (d) {
-      if (d._status === 200) { say("Saved."); load(); } else say(d.error || "Failed", true);
-    });
+      if (d._status !== 200 || !d.ok) { say(d.error || "Couldn’t save this change.", true); $("msg").focus(); return; }
+      say("Saved.");
+      return load(body.id);
+    }).catch(function () { say("Couldn’t confirm this change. Reload before trying again.", true); $("msg").focus(); })
+      .finally(function () { busy = false; });
+  }
+  function reasonChoice(label, prompt) {
+    return el("select", { "aria-label": label }, [el("option", { value: "", text: prompt })].concat(
+      Object.keys(REASONS).map(function (key) { return el("option", { value: key, text: REASONS[key] }); })));
+  }
+  function unblock(id) {
+    return el("button", { type: "button", text: "Unblock publishing", "aria-label": "Unblock publishing for author of review " + id,
+      onclick: function () {
+        if (window.confirm("Allow this author to publish reviews again? Hidden reviews will stay hidden.")) act({ action: "unblock", id: id });
+      } });
+  }
+  function publishing(r) {
+    var choice = reasonChoice("Reason to block publishing for review " + r.id, "Block for…");
+    return el("section", { class: "publishing", "aria-label": "Publishing access for review " + r.id }, [
+      el("strong", { text: r.blocked ? "Publishing blocked" : "Author access" }),
+      el("p", { text: "A block stops new posts and edits. It leaves this review’s visibility unchanged." }),
+      el("div", { class: "row" }, r.blocked ? [unblock(r.id)] : [choice,
+        el("button", { type: "button", class: "danger", text: "Block publishing", onclick: function () {
+          if (!choice.value) { say("Choose a reason for blocking first.", true); choice.focus(); return; }
+          if (window.confirm("Block this author from posting or editing reviews? The current review will stay " + (r.hidden ? "hidden." : "public.")))
+            act({ action: "block", id: r.id, reason: choice.value });
+        } })])
+    ]);
+  }
+  function reports(r) {
+    return el("section", { class: "reports", "aria-label": "Pending reports for review " + r.id }, [
+      el("h3", { text: "Pending reports" }),
+      el("ul", null, r.reports.map(function (group) {
+        return el("li", { text: (REASONS[group.reason] || "Other") + " · " + group.count +
+          (group.count === 1 ? " report" : " reports") + (group.last_at ? " · Latest " + group.last_at : "") });
+      })),
+      el("button", { type: "button", text: "Resolve reports", onclick: function () {
+        if (window.confirm("Mark all pending reports for this review as resolved? Its visibility and publishing access will stay the same."))
+          act({ action: "resolve_reports", id: r.id });
+      } })
+    ]);
   }
   function card(r) {
     var meta = el("div", { class: "meta" }, [el("b", { text: "#" + r.id + " · " + r.stars + "★" }), el("span", { text: r.name + " (" + r.name_style + ")" }),
       el("span", { text: "posted " + (r.created || "") }), r.edited ? el("span", { text: "edited " + r.edited }) : null,
       r.hidden ? el("span", { class: "flag", text: "HIDDEN: " + (REASONS[r.hidden_reason] || r.hidden_reason) + (r.hidden_note ? " - " + r.hidden_note : "") }) : null]);
     var kids = [meta];
+    if (r.reports && r.reports.length) kids.push(reports(r));
     if (r.title) kids.push(el("h3", { text: r.title }));
     kids.push(el("p", { class: "body", text: r.body }));
     if (r.photos.length) kids.push(el("div", { class: "thumbs" }, r.photos.map(function (p) {
@@ -65,29 +118,46 @@ textarea,input[type=text]{width:100%;font:inherit;color:#eef3fb;background:#0f15
     if (r.hidden) {
       kids.push(el("div", { class: "row" }, [el("button", { type: "button", text: "Unhide (publish again)", onclick: function () { act({ action: "unhide", id: r.id }); } })]));
     } else {
-      var sel = el("select", { "aria-label": "Reason to hide review " + r.id }, [el("option", { value: "", text: "Hide for…" })].concat(Object.keys(REASONS).map(function (k) { return el("option", { value: k, text: REASONS[k] }); })));
+      var sel = reasonChoice("Reason to hide review " + r.id, "Hide for…");
       var note = el("input", { type: "text", placeholder: "Note (optional)", maxlength: "300", "aria-label": "Hide note" });
       kids.push(el("div", { class: "row" }, [sel, note, el("button", { type: "button", class: "danger", text: "Hide", onclick: function () {
-        if (!sel.value) { say("Choose a reason first.", true); return; }
+        if (!sel.value) { say("Choose a reason first.", true); sel.focus(); return; }
         act({ action: "hide", id: r.id, reason: sel.value, note: note.value });
       } })]));
     }
-    return el("article", { class: "rv" + (r.hidden ? " hidden" : "") }, kids);
+    kids.push(publishing(r));
+    return el("article", { id: "review-" + r.id, tabindex: "-1", class: "rv" + (r.hidden ? " hidden" : ""), "aria-label": "Review " + r.id }, kids);
   }
-  function load() {
-    call("/admin/reviews.json").then(function (d) {
-      if (d._status !== 200) { $("list").textContent = "Not signed in as the owner - open this page from the owner link."; return; }
+  function load(focusId) {
+    return call("/admin/reviews.json").then(function (d) {
+      if (d._status !== 200 || !Array.isArray(d.reviews)) {
+        ["sum", "queue", "log", "blocked-list"].forEach(function (id) { $(id).textContent = ""; });
+        $("blocked").hidden = true;
+        $("list").textContent = "Couldn’t load reviews. Reopen the owner link and try again."; return;
+      }
       REASONS = d.reasons || {};
       var s = d.summary;
       $("sum").textContent = s.count ? ("Published: " + s.count + " · average " + s.average + " · 5★ " + s.breakdown["5"] + " · 4★ " + s.breakdown["4"] + " · 3★ " + s.breakdown["3"] + " · 2★ " + s.breakdown["2"] + " · 1★ " + s.breakdown["1"] + " · total incl. hidden: " + d.reviews.length) : "No published reviews yet.";
       $("list").textContent = "";
       if (!d.reviews.length) $("list").textContent = "No reviews yet.";
-      d.reviews.forEach(function (r) { $("list").appendChild(card(r)); });
+      var blocks = d.blocked || [];
+      $("blocked").hidden = !blocks.length;
+      $("blocked-title").textContent = "Publishing blocks (" + blocks.length + ")";
+      $("blocked-list").textContent = "";
+      blocks.forEach(function (b) {
+        $("blocked-list").appendChild(el("div", { class: "row blocked-row" }, [
+          el("span", { text: "Review #" + b.id + " · " + (REASONS[b.reason] || "Blocked") + (b.at ? " · " + b.at : "") }), unblock(b.id)]));
+      });
+      var waiting = d.reviews.filter(function (r) { return r.reports && r.reports.length; });
+      $("queue").textContent = waiting.length ? waiting.length + (waiting.length === 1 ? " review has" : " reviews have") + " pending reports" : "No pending reports";
+      waiting.concat(d.reviews.filter(function (r) { return !r.reports || !r.reports.length; }))
+        .forEach(function (r) { $("list").appendChild(card(r)); });
       var t = el("table", null, [el("tr", null, ["When", "Review", "Stars", "Action", "Reason", "Note"].map(function (h) { return el("th", { text: h }); }))]);
       (d.log || []).forEach(function (l) { t.appendChild(el("tr", null, [l.at, "#" + l.review, String(l.stars || ""), l.action, l.reason || "", l.note || ""].map(function (x) { return el("td", { text: x }); }))); });
       $("log").textContent = ""; $("log").appendChild(t);
+      if (focusId) ($("review-" + focusId) || $("msg")).focus();
     });
   }
-  load();
+  load().catch(function () { $("list").textContent = "Couldn’t load reviews. Check your connection and reload."; });
 })();
 </script></body></html>

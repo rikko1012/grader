@@ -114,8 +114,10 @@ def test_moneylines_v3_view_reads_the_real_answers(browser, env, monkeypatch, si
         assert sum(map(int, parts.values())) == int(m.group(1)) and set(parts) >= {"CS2", "NBA"}, count
         for sp, n in parts.items():
             assert re.search(rf"· {n}$", p.locator(f".v3x-division[aria-label={sp}] h2 small").inner_text()), (sp, n)
-        heads = p.locator(".v3x-division h2").all_inner_texts()
-        assert [h.split("\n")[0].split("Full")[0].split("Series")[0].strip() for h in heads] == ["NBA", "NFL", "LoL", "CS2"], heads
+        assert p.locator("[data-v3x-sport=lol]").is_hidden()
+        assert p.locator(".v3x-availability .v3x-division[aria-label=LoL]").count() == 1
+        heads = p.locator(".v3x-ml-list > .v3x-division h2").all_inner_texts()
+        assert [h.split("\n")[0].split("Full")[0].split("Series")[0].strip() for h in heads] == ["NBA", "NFL", "CS2"], heads
         # soccer / tennis answer 404 here: their pills are hidden, as the classic tab hides them
         assert p.locator("[data-v3x-sport=soccer]").is_hidden() and p.locator("[data-v3x-sport=tennis]").is_hidden()
         assert p.locator("[data-v3x-sport=nba]").is_visible() and p.locator("[data-v3x-sport=cs2]").is_visible()
@@ -199,7 +201,9 @@ def test_moneylines_open_from_more_close_on_nav_and_keep_open_details(browser, e
         # search narrows every section and says so
         p.locator("#v3-ml-section input[type=search]").fill("zzzz-no-team")
         p.wait_for_function("document.querySelectorAll('#v3-ml-section .v3x-ml').length === 0")
-        assert "No match for" in p.locator(".v3x-division[aria-label=CS2]").inner_text()
+        assert "No matching games." in p.locator(".v3x-ml-list").inner_text()
+        assert p.locator("[data-v3x-sport=cs2]").is_visible()
+        assert p.locator(".v3x-ml-list > .v3x-division").count() == 0
         p.locator("#v3-ml-section input[type=search]").fill("")
         # the board tab / nav closes the view and shows the board
         p.locator(".sc-v3-tabs [data-v3-nav=board]" if size is PHONE else ".sc-v3-bar .sc-nav [data-v3-nav=board]").click()
@@ -218,6 +222,7 @@ def test_moneylines_errors_and_hidden_leagues(browser, env, monkeypatch):
     c, p, _ = open_ml(browser, env, monkeypatch, PHONE, "light", cs2_status=503, games_status={"nfl": 500})
     try:
         p.wait_for_function("document.querySelector('.v3x-division[aria-label=CS2]')?.textContent.includes('could not be refreshed')")
+        p.locator(".v3x-availability > summary").click()
         assert "Prices could not be refreshed" in p.locator(".v3x-division[aria-label=NFL]").inner_text()
         assert p.locator(".v3x-division[aria-label=NBA] .v3x-ml").count() >= 1
         # CS2 down no longer empties the count line: the sports that answered are still counted (2026-11-30)

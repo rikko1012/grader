@@ -18,6 +18,7 @@ from ..expansion_sources import pp_consumer_read
 from ..expansion_board import record_quote_history,ensure_quote_history
 from .offers import PP_LEAGUES,prizepicks
 from .archive import save
+from . import player_images
 
 
 def held_retry_on():
@@ -154,6 +155,7 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
             ensure_quote_history(directory,sport)
             board=_inventory(sport,platform,observed,parsed)
             save(directory/('offers.json' if platform=='prizepicks' else 'underdog-offers.json'),board)
+            player_images.remember(directory,sport,platform,body)
             # Quotes cannot disappear because history archival is temporarily busy.
             history_error=None
             try:
@@ -221,10 +223,13 @@ def _inventory(sport, platform, observed, parsed):
 def _publish_series(root, sport, snap, platform, league, parser, prefix):
     """One failed league cannot suppress another. Archive only verified records."""
     directory = root/sport
-    parsed = parser(snap.league(league),sport,snap.observed)
+    body = snap.league(league)
+    parsed = parser(body,sport,snap.observed)
     observed = snap.observed
     directory.mkdir(parents=True,exist_ok=True)
     save(directory/(prefix+'offers.json'),_inventory(sport,platform,observed,parsed))
+    player_images.remember(directory,sport,platform,body)
+    del body
     problem = None
     try:
         ensure_quote_history(directory,sport)

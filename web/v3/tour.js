@@ -15,7 +15,16 @@
 
    What this member has comes from what the page already loaded: window.GraderMe() (upgrade-hub.js: the /me features and sports, read
    only) and the hub's own nodes (sidebar sections, quick filters, POTD entry). Nothing is fetched. Overlay nodes outside the hub are kept
-   live (ScoutV3._keepLive): the open hub makes every other child of <body> inert. */
+   live (ScoutV3._keepLive): the open hub makes every other child of <body> inert.
+
+   tour-update-1221: the features added since 8d2a06431, each gated on what this page loaded (read only, never written):
+   - steps "Research views" (the board's .rx-bar, window.ScoutResearch) and "Notifications and help" (the header bell / "?",
+     window.scoutBell / scoutPageTours, SCOUT_WB_POLISH); the Research tabs step names each card tab on its own (no generic text);
+     the Slip step names Slip check / Explain this slip when distinct.css is in the bundle (cssHas: ui_v3.bundle adds it iff on).
+   - guide: "Research views", "Notifications, What's new and Community", card tabs, slip check, My picks additions, Sportsbook slip,
+     Price research, exchange and extra app buttons, the "?" button.
+   - a shared research view (/?research=...#/board?..., research.js share()) is a deep link: the tour never opens by itself over it.
+   bell.js, page-tours.js and distinct.js load after this file: they are read inside has / target / guideSections only. */
 (function () {
   'use strict';
   var V = window.ScoutV3;
@@ -62,6 +71,27 @@
     var news = m.features.new_sports && typeof m.features.new_sports === 'object' ? m.features.new_sports : {};
     return m.sports.map(function (s) { return String(news[s] || m.labels[s] || s.toUpperCase()); });
   }
+  /* tour-update-1221: a part this page's /v3/member.css carries (ui_v3.bundle adds distinct.css only while its flags are on); a hit is
+     kept, a miss is read again (the sheet may still be loading) */
+  var CSS_HIT = {};
+  function cssHas(sel) {
+    if (CSS_HIT[sel]) return true;
+    var hit = false;
+    try {
+      hit = [].some.call(D.styleSheets, function (s) {
+        if (!s.href || s.href.indexOf('/v3/member.css') < 0) return false;
+        var r = null;
+        try { r = s.cssRules; } catch (e) { r = null; }
+        return !!r && [].some.call(r, function (x) { return !!x.selectorText && x.selectorText.indexOf(sel) >= 0; });
+      });
+    } catch (e) { hit = false; }
+    if (hit) CSS_HIT[sel] = true;
+    return hit;
+  }
+  function distinctOn() { return cssHas('.dx-card'); }
+  function bellOn() { return !!window.scoutBell; }
+  function helpBtn() { var b = D.querySelector('.sc-v3-bar [data-v3-help]'); return vis(b) ? b : null; }
+  function researchOn() { return !!(window.ScoutResearch && root.hasAttribute('data-ui-v3')); }
   function seen() { try { return localStorage.getItem(KEY); } catch (e) { return 'blocked'; } }
   function markSeen() { try { localStorage.setItem(KEY, 'seen'); } catch (e) { /* storage blocked: it never opened by itself either */ } }
 
@@ -71,6 +101,12 @@
     var ev = f.pickem_ev === true ? 'Pick\u2019em legs whose chance from the books beats what the entry needs.' : '';
     if (f.market_tools === true) ev += (ev ? ' ' : '') + 'Sportsbook prices above their fair chance are listed too.';
     if (hubBtn('ev') && ev) out.push(['EV', ev]);
+    if (f.market_tools === true && window.ScoutPricing && (hubBtn('ev') || hubBtn('arb'))) {   /* tour-update-1221: pricing.js worksheets (EV: ev; Arbitrage: arb + middles) */
+      var pr = [];
+      if (hubBtn('ev')) pr.push('In EV, Advanced EV shows the fair price with the bookmaker\u2019s cut taken out and the expected return; its Kelly size is labelled Kelly and is separate from Grader\u2019s stake.');
+      if (hubBtn('arb')) pr.push('In Arbitrage, a Stake calculator splits a total across the two sides, and Middles lists two books\u2019 lines far enough apart that both sides can win.');
+      out.push(['Price research', pr.join(' ')]);
+    }
     if (hubBtn('arb')) out.push(['Arbitrage', 'Lines where two books price the two sides of the same line differently enough to take one side at each.']);
     if ($('hub-movedOnly')) out.push(['Line moves', 'Lines that moved from where they opened; each row shows the line it moved from.']);
     if ($('hub-diff')) out.push(['Lines differ', 'Another book lists a different line for the same player, stat and maps or game. For an Over the lower line is the easier one, for an Under the higher one; payouts can differ.']);
@@ -103,7 +139,17 @@
     lines: 'Every app and book with this player and stat, line by line.',
     stats: 'The saved stats behind the projection, with their sample sizes.',
     ask: 'The evidence guide for this line.',
-    game: 'Splits and setting for this sport: sides, roles, lanes or game parts.'
+    game: 'Splits and setting for this sport: sides, roles, lanes or game parts.',
+    /* tour-update-1221: the card's extra tabs (player.js EXTRA_TABS; research-card.js, research-focus.js, line-replay.js,
+       research-tape.js, research-calls.js, splits.js panels). Each shows only when the card has data for it; none changes the grade. */
+    matchup: 'Tonight\u2019s opponent: team and map form, what this opponent allows and how similar players did against it, plus Series length, Against this team and Role & results where offered. Research only.',
+    history: 'Line Replay compares two lines over the same past results, Line movement shows how the line moved on each app, and for CS2 Past calls lists Grader\u2019s earlier calls on this exact line with the line then, Grader\u2019s read then and the result.',
+    odds: 'Past results grouped by the team\u2019s pregame win chance, with tonight\u2019s group marked. Context only; the grade is unchanged.',
+    role: 'The player\u2019s role, share of the team\u2019s numbers and averages, and the stat as a starter or off the bench and in wins or losses, from recorded results. Context only; the grade is unchanged.',
+    lineups: 'Soccer match details: the listed lineups, recent team form, shots and possession where the source has them. Research only.',
+    shooting: 'NBA shooting by zone beside what tonight\u2019s opponent allows there, or tracked plays. Research only; the grade is unchanged.',
+    court: 'Tennis: the two players side by side (rank, form, head-to-head and surface records) and the stat by opponent rank. Research only; the grade is unchanged.',
+    weather: 'Game weather at the venue: temperature, wind and precipitation. Research only; the grade is unchanged.'
   };
 
   /* ------------------------------------------------------------------ board and card helpers (the hub's own controls) */
@@ -149,24 +195,43 @@
   var STEPS = [
     {id: 'sports', title: 'Pick a sport', has: function () { return !!D.querySelector('#hub-sports'); },
       prep: function () { closeCard(); return ensureBoard(); },
-      target: function () { return first(['#hub-sports']); },
+      target: function () {
+        var tabs = first(['#hub-sports']), menu = first(['.rx-sport-list']);
+        return tabs && menu ? [tabs, menu] : tabs || menu;
+      },
       body: function () {
-        var n = sportNames(me());
-        return '<p>These tabs switch the board between your sports. <b>All</b> shows every sport at once.</p>' + (n.length ? '<p>Your board covers ' + esc(list(n)) + '.</p>' : '');
+        var picker = first(['.rx-sport-list']), all = first(['#hub-sports button[data-hub="sport"][data-id="all"]:not(:disabled)']);
+        var lead = picker ? 'Open the <b>sport count</b> to see the full list of sports and esports.' : 'Choose a tab to see lines for that sport.';
+        return '<p>' + lead + '</p><p>Tabs appear when a sport has open lines.' +
+          (all ? ' Choose <b>All</b> to see them together.' : '') + '</p>';
       }},
     {id: 'row', title: 'Read a board row', has: function () { return !!D.querySelector('#hub-rows>tr[data-record]'); },
       prep: function () { closeCard(); return ensureBoard(); },
       target: function () { return pickRow(); },
       body: function (el) {
         var dir = el && el.querySelector('.h-direction'), g = el && el.querySelector('.h-grade'), st = el && el.querySelector('.sc-stake'), ln = el && el.querySelector('.h-c-line>b');
-        var lines = [];
-        var sd = dir ? (txt(dir.querySelector('b')) || txt(dir)).replace(/[\u25b2\u25bc]/g, '').trim() + ' ' + txt(dir.querySelector('span')) : '';
-        lines.push('<li><b>' + esc(sd.trim() || 'Over / Under %') + '</b> Grader\u2019s side and its model estimate of the chance that side comes in at this line.</li>');
-        lines.push('<li><b>' + esc(g ? txt(g) : 'Letter') + '</b> The grade: the higher the letter, the higher the chance. <b>Lean Over</b> or <b>Lean Under</b> is Grader\u2019s side on a line that does not earn a letter.</li>');
-        lines.push('<li><b>' + esc(st ? txt(st) : 'Stake') + '</b> The units Grader puts on the pick. A letter can show 0U when a stake rule holds it; the card says why.</li>');
-        lines.push('<li><b>' + esc(ln ? (ln.firstChild && ln.firstChild.nodeType === 3 ? ln.firstChild.nodeValue.trim() : txt(ln)) : 'Line') + '</b> The line, the app it is on and when Grader last checked it. <b>Proj.</b> is Grader\u2019s projection.</li>');
+        var lines = [], band = el && el.querySelector('.h-model-band b');
+        var side = txt(dir && dir.querySelector('b')).replace(/[\u25b2\u25bc\u2197\u2198]/g, '').trim();
+        var chance = txt(dir && dir.querySelector('span'));
+        if (side && chance) lines.push('<li><b>' + esc(side + ' ' + chance) + '</b> The model\u2019s chance for this side at the listed line.</li>');
+        else if (side) lines.push('<li><b>' + esc(side) + '</b> Open the player card to check the evidence for this side.</li>');
+        if (band) {
+          lines.push('<li><b>Model estimate ' + esc(txt(band)) + '</b> The letter groups similar probabilities. Use it for research only.</li>');
+          lines.push('<li><b>Stake 0U</b> This estimate carries no stake and stays out of Auto-build.</li>');
+        } else if (g || st) {
+          lines.push('<li><b>' + esc(txt(g) || 'Grade') + '</b> Higher letters mean higher estimates. <b>Lean Over</b> and <b>Lean Under</b> show a side without a letter.</li>');
+          if (st) lines.push('<li><b>' + esc(txt(st)) + '</b> Units show the suggested stake. A grade can still have 0U. The card explains why.</li>');
+        } else {
+          lines.push('<li><b>Research</b> Open the player card to see what data is available for this line.</li>');
+        }
+        lines.push('<li><b>' + esc(ln ? (ln.firstChild && ln.firstChild.nodeType === 3 ? ln.firstChild.nodeValue.trim() : txt(ln)) : 'Line') + '</b> The app sets the line. <b>Proj.</b> is the estimate beside it.</li>');
         var h2h = el && el.querySelector('.h-s-h2h'), szn = el && el.querySelector('.h-s-season');
-        if (el && el.querySelector('.h-strip')) lines.push('<li><b>L5 \u00b7 L10 \u00b7 L20' + (h2h ? ' \u00b7 H2H' : '') + (szn ? ' \u00b7 SZN' : '') + '</b> The share of past results at this line that went Grader\u2019s side (pushes left out).</li>');
+        if (el && el.querySelector('.h-strip')) {
+          var windows = ['L5', 'L10', 'L20'];
+          if (h2h) windows.push('H2H');
+          if (szn) windows.push('SZN');
+          lines.push('<li><b>Past results</b> ' + list(windows) + ' use this line and exclude pushes.</li>');
+        }
         return '<ul class="sc-tour__ul">' + lines.join('') + '</ul>';
       }},
     {id: 'chips', title: 'Line chips', has: function () { return !!D.querySelector('#hub-rows .h-bump, #hub-rows .h-gap'); },
@@ -177,6 +242,18 @@
         if (D.querySelector('#hub-rows .h-bump')) out.push('<li><b>\u25b2 / \u25bc Bump</b> The app opened this line at another number and moved it. The chip shows how far and where it opened.</li>');
         if (D.querySelector('#hub-rows .h-gap')) out.push('<li><b>\u2260 Book line</b> Another book lists a different line for the same player and stat. For an Over the lower line is the easier one, for an Under the higher one; payouts can differ.</li>');
         return '<ul class="sc-tour__ul">' + out.join('') + '</ul>';
+      }},
+    /* tour-update-1221: the board's research bar (research.js, Codex markup, read only); on a phone its Explore button */
+    {id: 'research', title: 'Research views', has: researchOn,
+      prep: function () { closeCard(); return ensureBoard(); },
+      target: function () { return first(['#hub-board-section .rx-bar .rx-explore', '#hub-board-section .rx-bar .rx-tabs']); },
+      body: function (el) {
+        var bar = el && el.closest('.rx-bar'), names = [];
+        [].slice.call(bar ? bar.querySelectorAll('[data-rx="pane"]') : []).forEach(function (b) { var t = txt(b); if (t && names.indexOf(t) < 0) names.push(t); });
+        var phone = !!(el && el.classList.contains('rx-explore')), build = !!(bar && bar.querySelector('[data-rx="use-view"]'));
+        return '<p>' + (phone ? '<b>Explore</b> switches' : 'These tabs switch') + ' the board between research views' + (names.length ? ': ' + esc(list(names)) : '') + '.</p>' +
+          '<p><b>Refine</b> narrows the view' + (build ? ', <b>Build from view</b> runs Auto-build on the lines in it' : '') +
+          ' and the link button copies a link that reopens this view on any signed-in device. Research views never change a grade.</p>';
       }},
     {id: 'card', title: 'Open a player card', has: function () { return !!D.querySelector('#hub-rows>tr[data-record] .h-player'); },
       prep: function () { return openCard(); },
@@ -192,8 +269,8 @@
         var g = me().features.genie === true, items = [];
         [].slice.call((el || D).querySelectorAll('[data-v3p-tab], [data-hub="card-tab"]')).forEach(function (b) {
           var k = b.getAttribute('data-v3p-tab') || b.getAttribute('data-id') || '', name = txt(b);
-          var t = k === 'ask' && g ? 'Ask a question about this line. Answers use its saved Grader data only.' : TAB_TEXT[k] || TAB_TEXT.game;
-          if (name && !items.some(function (x) { return x[0] === name; })) items.push([name, t]);
+          var t = k === 'ask' && g ? 'Ask a question about this line. Answers use its saved Grader data only.' : Object.prototype.hasOwnProperty.call(TAB_TEXT, k) ? TAB_TEXT[k] : '';
+          if (name && t && !items.some(function (x) { return x[0] === name; })) items.push([name, t]);   /* tour-update-1221: a tab without its own text is left out */
         });
         return '<ul class="sc-tour__ul">' + items.map(function (x) { return '<li><b>' + esc(x[0]) + '</b> ' + esc(x[1]) + '</li>'; }).join('') + '</ul>';
       }},
@@ -204,6 +281,7 @@
         var m = me(), ms = modes(m), link = m.features.book_links === true;
         return '<p>Lines you add land on your slip, one entry per app. <b>Track</b> saves it to My picks at that line and chance; slip legs are rechecked before tracking. <b>Copy</b> copies the picks' +
           (link ? '; <b>Open in PrizePicks</b> or <b>Open in Underdog</b> takes you to that app.' : '.') + '</p>' +
+          (distinctOn() ? '<p>With two or more legs, <b>Slip check</b> counts legs that share a match, a team or a player, and <b>Explain this slip</b> shows how they go together and what changed since you added them.</p>' : '') +
           '<p><b>Auto-build</b> makes whole slips from graded picks for the app, sports and size you choose' + (ms.length ? ': ' + esc(list(ms.map(function (k) { return BM_NAME[k]; }))) : '') + '. Review each slip before you use it.</p>';
       }},
     {id: 'edge', title: 'Edge tools', has: function () { return edgeTools().length > 0; },
@@ -236,6 +314,19 @@
         var inMore = el && el.getAttribute('data-v3') === 'more';
         return '<p>Grader\u2019s stated chances beside actual outcomes, sport by sport.' + (inMore ? ' It is in More, under Grader.' : '') + '</p>';
       }},
+    /* tour-update-1221: the header bell (bell.js) and the "?" button (page-tours.js), both SCOUT_WB_POLISH; read only */
+    {id: 'notify', title: 'Notifications and help', has: bellOn,
+      prep: function () { closeCard(); return Promise.resolve(true); },
+      target: function () {
+        var b = D.querySelector('.sc-v3-bar [data-v3-bell]'), h = helpBtn(), out = [];
+        if (vis(b)) out.push(b);
+        if (h) out.push(h);
+        return out.length ? out : null;
+      },
+      body: function () {
+        return '<p>The <b>bell</b> lists what changed for you, each with Grader\u2019s number: Pick of the Day, your tracked picks as they settle, moved lines on your open picks, saved-view matches and new lines for starred players. <b>What\u2019s new</b> lists new features by date.</p>' +
+          (helpBtn() ? '<p><b>?</b> explains the page on screen: tour it, take this walkthrough again or open the full guide.</p>' : '');
+      }},
     {id: 'more', title: 'More', last: true, has: function () { return true; },
       prep: function () { return Promise.resolve(true); },
       target: function () { return first(['.sc-v3-bar [data-v3="more"]', '.sc-v3-tabs [data-v3="more"]']); },
@@ -243,7 +334,7 @@
         var desk = vis(D.querySelector('.sc-v3-bar .sc-nav [data-v3-nav="tools"]'));
         return '<p>More holds everything not in the bar: ' + esc(me().alerts) + ', By game, Tracked slips, the classic board and the legal pages. ' +
           (desk ? '<b>Tools</b> in the header' : '<b>All tools</b> in More') + ' holds your account and preferences.</p>' +
-          '<p>Under <b>Help</b> in More: <b>Take the tour</b> again, or <b>What everything does</b> for the full guide.</p>';
+          '<p>Under <b>Help</b> in More' + (helpBtn() ? ' or the <b>?</b> button in the header' : '') + ': <b>Take the tour</b> again, or <b>What everything does</b> for the full guide.</p>';
       }}
   ];
 
@@ -342,12 +433,30 @@
     if (!T.on) return;
     var step = T.list[T.i], t = step && step.target(), r = t && rectOf(t);
     var vw = innerWidth, vh = innerHeight, pad = 6;
+    /* After a resize the same table can become stacked player cards. Keep the *row*
+       in the viewport before calculating its spotlight, even when the old rect has
+       only a sliver left on screen. Do not scroll when the row is already visible. */
+    if (r && vw >= 640 && step.id === 'row') {
+      var safe = bars(), room = safe.bottom - safe.top - 24;
+      if (r.bottom - r.top <= room && (r.bottom > safe.bottom - 8 || r.top < safe.top + 8)) {
+        var pane = scroller(t);
+        if (pane) {
+          pane.scrollTop += Math.ceil(r.bottom - (safe.bottom - 12));
+          r = rectOf(t);
+        }
+      }
+    }
     if (r) {
       var L = Math.max(4, r.left - pad), Tp = Math.max(4, r.top - pad), R = Math.min(vw - 4, r.right + pad), B = Math.min(vh - 4, r.bottom + pad);
       T.spot.hidden = B <= Tp || R <= L;
       T.spot.style.cssText = 'left:' + L + 'px;top:' + Tp + 'px;width:' + Math.max(0, R - L) + 'px;height:' + Math.max(0, B - Tp) + 'px';
     } else T.spot.hidden = true;
     var c = T.card, cw = Math.min(400, vw - 24), b = bars();
+    /* The first row usually spans the whole board. Lay its key across the available width,
+       then keep only the explanations scrollable when a short viewport has less room. */
+    var isKey = vw >= 640 && step && step.id === 'row' && !!r;
+    if (isKey) cw = Math.min(1096, vw - 48);
+    c.style.maxHeight = isKey ? Math.max(238, Math.floor(Math.max(vh - r.bottom, r.top) - 32)) + 'px' : '';
     c.style.width = cw + 'px';
     var ch = c.offsetHeight, left, top;
     if (vw < 640) {
@@ -376,7 +485,7 @@
         at = fit();
         if (!at) { cw = cw0; ch = ch0; c.style.width = cw + 'px'; }
       }
-      if (at) { left = at[0]; top = at[1]; }
+      if (at) { left = isKey ? (vw - cw) / 2 : at[0]; top = at[1]; }
       else {                                                 /* no room beside it: the corner that covers the least of it */
         var best = null, y0 = Math.max(16, b.top + 12);
         [[16, y0], [vw - cw - 16, y0], [16, vh - ch - 16], [vw - cw - 16, vh - ch - 16]].forEach(function (p) {
@@ -386,6 +495,9 @@
         left = best[0]; top = best[1];
       }
     }
+    var copy = c.querySelector('.sc-tour__b'), remaining = copy.scrollHeight - copy.clientHeight;
+    copy.tabIndex = remaining > 2 ? 0 : -1;
+    copy.classList.toggle('sc-tour__continues', remaining - copy.scrollTop > 2);
     c.style.left = Math.round(Math.max(8, left)) + 'px';
     c.style.top = Math.round(Math.max(8, Math.min(vh - ch - 8, top))) + 'px';
   }
@@ -410,6 +522,9 @@
       D.getElementById('sc-tour-t').textContent = step.title;
       D.getElementById('sc-tour-b').innerHTML = step.body(Array.isArray(t) ? t[0] : t);
       T.card.querySelector('.sc-tour__acts').innerHTML = acts(step, k, n);
+      T.card.style.maxHeight = '';
+      T.card.style.width = '';
+      T.card.querySelector('.sc-tour__b').scrollTop = 0;
       reveal(t);                                             /* after the body is drawn: the card's real height decides the room */
       T.card.setAttribute('data-step', step.id);
       T.card.removeAttribute('aria-busy');
@@ -472,7 +587,7 @@
     if (!T.on) return;
     if (e.key === 'Escape' || e.key === 'Esc') { e.preventDefault(); e.stopImmediatePropagation(); close(); return; }
     if (e.key === 'Tab') {
-      var f = [].slice.call(T.card.querySelectorAll('button:not([disabled]), a[href]')).filter(vis);
+      var f = [].slice.call(T.card.querySelectorAll('button:not([disabled]), a[href], .sc-tour__b[tabindex="0"]')).filter(vis);
       if (f.length) {
         var a = D.activeElement, i = f.indexOf(a);
         if (i < 0 || (e.shiftKey && i === 0) || (!e.shiftKey && i === f.length - 1)) { e.preventDefault(); (e.shiftKey ? f[f.length - 1] : f[0]).focus(); }
@@ -494,7 +609,7 @@
 
   /* ------------------------------------------------------------------ opens by itself once per device, over the plain board only */
   function boardHash(h) {
-    if (/[?&](?:open|tab|v3)=/.test(h)) return false;
+    if (/[?&](?:open|tab|v3|research)=/.test(h)) return false;            /* tour-update-1221: a shared research view (research.js route) */
     return h === '' || h === '#' || h === '#all-sports' || /^#board(?:\/(?:all|prizepicks|underdog))?$/.test(h) || /^#\/board(?:\?[^#]*)?$/.test(h);
   }
   function quiet() {
@@ -504,7 +619,7 @@
       !!D.querySelector('#hub-rows>tr[data-record][data-sc="1"]') && boardHash(location.hash);
   }
   function autoOpen() {
-    if (V.page === 'sports-results' || seen() !== null || !boardHash(START_HASH) || /[?&](?:token|view|player|open|slip|p|bv)=/.test(START_SEARCH)) return;   /* upgrade-hub.js route(): a shared prop, a slip, classic */
+    if (V.page === 'sports-results' || seen() !== null || !boardHash(START_HASH) || /[?&](?:token|view|player|open|slip|p|bv|research)=/.test(START_SEARCH)) return;   /* upgrade-hub.js route(): a shared prop, a slip, classic; research.js share(): a shared view */
     var end = Date.now() + 60000, calm = 0;
     (function tick() {
       if (T.on || seen() !== null || root.hasAttribute('data-pg-setup-complete') || Date.now() > end || !boardHash(location.hash)) return;
@@ -521,20 +636,34 @@
   function dl(items) {
     return '<dl class="sc-guide__dl">' + items.filter(Boolean).map(function (x) { return '<div><dt>' + esc(x[0]) + '</dt><dd>' + esc(x[1]) + '</dd></div>'; }).join('') + '</dl>';
   }
+  function dlIf(items) { return items.filter(Boolean).length ? dl(items) : ''; }       /* tour-update-1221: no empty list */
   function guideSections() {
     var m = me(), f = m.features, names = sportNames(m), cs2 = m.sports.indexOf('cs2') >= 0, ms = modes(m), edge = edgeTools();
     var par = f.parity && typeof f.parity === 'object' ? f.parity : {}, h2hCols = !!f.board_h2h, quick = !!(f.ui_1209 && f.ui_1209.board), mx = !!f.market_edge;
     var l3 = cardLayout3(), genie = f.genie === true, bg = m.alerts === 'Alerts', links = f.book_links === true, desk = vis(D.querySelector('.sc-v3-bar .sc-nav [data-v3-nav="tools"]'));
     var has = function (k) { return m.sports.indexOf(k) >= 0; };
+    /* tour-update-1221: what this page loaded for the features added since 8d2a06431 (read only) */
+    var rx = researchOn(), dx = distinctOn(), bell = bellOn(), tickets = !!window.ScoutTickets, pageTours = !!window.scoutPageTours;
+    var extras = (Array.isArray(f.extra_books) ? f.extra_books : []).filter(function (b) {
+      return b && b.label && (!Array.isArray(b.sports) || b.sports.some(function (s) { return has(s); }));
+    });
+    var tp = extras.some(function (b) { return b.id === 'thunderpick'; }) && cs2;
+    var arch = f.archive_1220 && typeof f.archive_1220 === 'object' && f.archive_1220.by_sport && typeof f.archive_1220.by_sport === 'object' ? f.archive_1220.by_sport : {};
+    var calls = cs2 && Array.isArray(arch.cs2) && arch.cs2.indexOf('calls') >= 0;
+    var viewBuild = Array.isArray(f.view_build) && f.view_build.length > 0;
+    var discord = !!D.querySelector('#sc-v3-more [data-v3-bell-group] a[href]');
     var letters = (has('cs2') || has('lol') ? 'CS2 and LoL use A+, A, A-, B+, B and B-. ' : '') + (has('dota') || has('soccer') || has('tennis') ? 'Dota 2, soccer and tennis use A+, A, A-, B+ and B. ' : '') +
       (has('nba') || has('nfl') ? 'NBA and NFL use A, B and C.' : '');
     var S = [];
     S.push({id: 'sports', h: 'Sports covered', show: names.length > 0,
-      html: '<p>Your board covers ' + esc(list(names)) + '. Each sport has its own tab on the board, and <b>All</b> shows them together.</p>'});
+      html: '<p>Your board covers ' + esc(list(names)) + '. A sport appears on the board when it has open lines for the apps you selected.</p>'});
     S.push({id: 'board', h: 'Board', show: true, html: dl([
-      ['Sport tabs', 'Switch the board between your sports. All shows every sport at once.'],
+      ['Sport tabs', 'Choose a sport or select All to see the active boards together.' + (rx ? ' Open the sport count for the full list of sports and esports.' : '')],
       ['Search', 'Find a player, team or game. The magnifier in the header jumps straight to it.'],
       ['App buttons', 'Show the lines of one app (PP is PrizePicks, UD is Underdog), with how many lines it has on this board.'],
+      extras.length ? ['Other apps and books', 'Your board also has ' + list(extras.map(function (b) { return String(b.label); })) + '. Each has its own button with its own lines.' +
+        (tp ? ' Thunderpick shows CS2 player kill lines with Thunderpick\u2019s prices.' : '')] : null,
+      f.exchange_filters === true ? ['KA \u00b7 PM', 'Kalshi and Polymarket on the NBA and NFL boards: prediction-market contract asks, marked Contract ask and View only. No grade or slip is available for a contract.'] : null,
       ['Filters', 'Narrow the board by stat, league, side, grade and more.'],
       ['Views', 'Save your filters and sort to use again, and set up line ' + (bg ? 'alerts' : 'highlights') + '.'],
       quick ? ['Quick filters', 'A grades, Starts within 1h and Line moved narrow the board in one tap; the number is how many lines match.'] : null,
@@ -553,9 +682,26 @@
       quick ? ['\u25b2 / \u25bc Bump', 'The app opened this line at another number and moved it. The chip shows how far it moved and where it opened.'] : null,
       mx ? ['\u2260 Book line', 'Another book lists a different line for the same player and stat. For an Over the lower line is the easier one, for an Under the higher one; payouts can differ.'] : null
     ])});
+    /* tour-update-1221: research.js panes (its own summaries), research-defense.js, research-updates.js, research-room.js */
+    S.push({id: 'research', h: 'Research views', show: rx, html: '<p>The tabs above the board switch it between research views. On a phone, <b>Explore</b> opens them. Research views never change a grade.</p>' + dl([
+      ['Props', 'All open lines, grades and projections.'],
+      ['Form', 'Averages, streaks and results at each line.'],
+      ['Model vs. market', 'Compare the grade to the fair price and entry cost.'],
+      ['Line gaps', 'Find where two apps set different lines.'],
+      ['Games', 'Match odds, game props and Auto-build.'],
+      ['Players', 'Find and follow a player, even between games.'],
+      window.ScoutDefense ? ['Defense', 'Opponent rankings: what each opponent allows for a stat, like-for-like only, from teams with enough completed games. Rank 1 allows the most.'] : null,
+      ['Community', 'See where tracked picks and the model differ.' +
+        (f.onetime_room === true && cs2 ? ' When the owner has posted picks in the past 48 hours, the 1Time Room shows them with the numbers saved at posting.' : '')],
+      ['Refine', 'Narrows the view with filters and ranges. Results use the exact line on Grader\u2019s side.'],
+      viewBuild ? ['Build from view', 'Runs Auto-build on the lines in the view.'] : null,
+      ['Copy link', 'The link button copies a link that reopens this view on any signed-in device.'],
+      window.ScoutUpdates ? ['Since you last looked', 'Above the board: what changed since your previous visit in this browser. New A grades, new lines for starred players, grade changes, and moved lines on your tracked picks and watchlist. Open a row for the latest line.'] : null
+    ])});
     S.push({id: 'grades', h: 'Grades, chances, units and Lean', show: true, html: dl([
       ['Grader chance', 'The model\u2019s estimate of the chance Grader\u2019s side comes in at this line. It is labelled Model estimate.'],
       ['Grade letter', ('How strong that chance is: the higher the letter, the higher the chance. ' + letters).trim()],
+      ['Model grade', 'A letter marked Model estimate describes the estimated chance at this line. These grades carry 0U and stay out of Auto-build.'],
       ['Stake', 'The units Grader puts on the pick, such as 0.5U or 1U. A graded pick can show Stake 0U when a stake rule holds it at zero; the card says why.'],
       ['Lean Over / Lean Under', 'Grader\u2019s side and chance on a line that does not earn a letter: the chance is below the letter range or does not clear what the entry needs, or that kind of pick has not earned letters on past results. Its stake shows beside it.'],
       ['Held lines', 'When Grader holds a line, a few words in place of the letter say why, and the card gives the full reason. When Grader withholds the chance itself, no number shows. Rows marked Form only or No grade show recent form, not a graded pick.'],
@@ -566,11 +712,18 @@
         ['Evidence', TAB_TEXT.evidence], ['Lines', TAB_TEXT.lines], ['Stats', TAB_TEXT.stats]])
       : [['Overview', TAB_TEXT.overview], ['Lines', TAB_TEXT.lines], ['Stats', TAB_TEXT.stats]];
     tabs.push(['Ask', genie ? 'Ask a question about this line. Answers use its saved Grader data only.' : TAB_TEXT.ask]);
+    /* tour-update-1221: the card's extra tabs (layout 3 only: player.js tabs3Html), each shown when the card has data for it */
+    var more = !l3 || !rx ? [] : [['Matchup', TAB_TEXT.matchup],
+      ['Line history', calls ? TAB_TEXT.history : 'Line Replay compares two lines over the same past results, and Line movement shows how the line moved on each app.'],
+      ['Odds', TAB_TEXT.odds], ['Role', TAB_TEXT.role]].concat(
+      has('soccer') ? [['Lineups, Teams or Shots (soccer)', TAB_TEXT.lineups]] : [], has('nba') ? [['Shooting or Tracking (NBA)', TAB_TEXT.shooting]] : [],
+      has('tennis') ? [['Opponent or Profile (tennis)', TAB_TEXT.court]] : [], has('nfl') || has('cfb') ? [['Weather (' + (has('nfl') && has('cfb') ? 'NFL and college football' : has('nfl') ? 'NFL' : 'college football') + ')', TAB_TEXT.weather]] : [],
+      [['Splits and Test line', 'On Results, Splits narrows the past results by setting, such as tonight\u2019s. Test line shows the model\u2019s estimate at another number (Test line estimate), or on the results you picked (Sample estimate). The letter and stake stay with the line the app offers.']]);
     S.push({id: 'card', h: 'Player card', show: true, html: '<p>Tap a player on the board to open the card: the match and start time, the line on each app, Grader\u2019s side, chance, letter or Lean, stake and projection.</p>' + dl([
       ['Add', 'Puts the side on screen on your slip.'],
       ms.indexOf('around') >= 0 ? ['Build around this', 'Builds slips that all include this pick.'] : null,
       ['Team odds', 'The match banner shows each team\u2019s match price while a current one is available, until the match starts. It never changes a grade.']
-    ].concat(tabs))});
+    ].concat(tabs)) + (more.length ? '<p>More tabs show when the card has data for them. They are research only and never change the grade, chance or stake.</p>' + dl(more) : '')});
     S.push({id: 'cs2', h: 'Head-to-head and map history (CS2)', show: cs2, html: dl([
       ['H2H', 'A past series counts as head-to-head when at least 3 of tonight\u2019s opponent\u2019s current players were on the other side, whatever the team was called then. Meetings with the same team count too.'],
       ['Two maps combined', (l3 ? 'On the Maps tab' : 'On Overview') + ', pick two maps to see the player\u2019s numbers on that pair. Research only: picking maps does not change the grade, chance or stake.'],
@@ -582,25 +735,46 @@
       ['Track', 'Saves the slip to My picks with each line and chance as they were when you tracked.'],
       ['Copy', 'Copies the picks to paste into the app.'],
       links ? ['Open in PrizePicks / Underdog', 'Takes you to that app from a checked slip.'] : null,
-      ['Tracked slips', 'The slips you tracked, in More under Slips.']
+      ['Tracked slips', 'The slips you tracked, in More under Slips.'],
+      /* tour-update-1221: distinct.js (slip check, Explain this slip, Genie slip) and research-tickets.js (Sportsbook slip) */
+      dx ? ['Slip check', 'With two or more legs on your slip: legs that share a side in one match, a team or a player, and each leg\u2019s Grader read now.'] : null,
+      dx ? ['Explain this slip', 'How the legs go together, what changed since you added each leg, and Grader\u2019s strongest leg. From Grader\u2019s saved board data.'] : null,
+      dx && genie ? ['Ask the Genie about this slip', 'Four set questions answered from the same saved data. Each answer counts toward your daily Genie questions.'] : null,
+      tickets ? ['Sportsbook slip', 'In Games, the star on a moneyline price adds it to the Sportsbook slip. Recheck price, then Track price saves it to My picks. Tracking records a price and never places a bet.'] : null
     ])});
     S.push({id: 'autobuild', h: 'Auto-build', show: true, html: '<p>Auto-build makes whole slips from PrizePicks and Underdog lines for the sports and entry size you choose. Review each slip before you add it.</p>' +
       dl(ms.map(function (k) { return [BM_NAME[k], BM_TEXT[k]]; }).concat([['Line rule', 'Your goblin and demon rule (No goblins unless you change it) applies to every slip Grader builds or suggests.']])) +
       (ms.indexOf('corr') >= 0 ? '<p>Linked picks tend to hit together and miss together.</p>' : '')});
     S.push({id: 'edge', h: 'Edge tools', show: edge.length > 0, html: dl(edge)});
     S.push({id: 'potd', h: 'Pick of the Day', show: potdOn(), html: '<p>Up to one standard PrizePicks line per sport each day, chosen by a fixed rule from graded lines with a positive stake. It stays fixed once posted and shows the result when the game is final.</p>'});
-    S.push({id: 'picks', h: 'My picks', show: true, html: '<p>Your tracked picks, with the line and chance saved when you tracked. Each settles at that line; pushes are counted apart.</p>'});
+    S.push({id: 'picks', h: 'My picks', show: true, html: '<p>Your tracked picks, with the line and chance saved when you tracked. Each settles at that line; pushes are counted apart.</p>' + dlIf([
+      /* tour-update-1221: distinct.js (SCOUT_WB_TRACK_WATCH / MYPICKS / SHARE_CARD, the share card also needs SCOUT_WB_POLISH = the bell) */
+      dx ? ['Updates on your tracked picks', 'Changes before lock: the line moved, Grader\u2019s side changed or the app pulled the line.'] : null,
+      dx ? ['Line seen vs close', 'How many of your tracked lines were better than the closing line, and a Close chip on each pick.'] : null,
+      dx ? ['My tendencies', 'Private counts of the picks you tracked, such as sides and sports. Results stay in your receipts.'] : null,
+      dx ? ['Review this slip', 'On a settled slip: each leg\u2019s model estimate when tracked, the line seen against the close, and the final.'] : null,
+      dx && bell ? ['Share', 'An image or text card for one pick, built from its saved forecast: player, line, side, Grader\u2019s letter and model estimate, and when it was made. No result or money on it.'] : null,
+      tickets ? ['Sportsbook picks', 'The moneyline prices you tracked from the Sportsbook slip, with the final score once it is verified.'] : null
+    ])});
     S.push({id: 'record', h: 'Public Record', show: !!hubBtn('record'), html: '<p>Grader\u2019s stated chances beside actual outcomes. Different sport cohorts stay separate, and each card says its counting rule.</p>' +
       (f.public_record ? '<p>It also has a shareable page.</p>' : '')});
     S.push({id: 'genie', h: 'Genie', show: genie, html: '<p>On a player card, <b>Ask</b> takes a question about that line. Answers use the line\u2019s saved Grader data only. Questions have a daily limit that resets at midnight UTC.</p>'});
     S.push({id: 'alerts', h: m.alerts, show: true, html: bg
       ? '<p>Save a filter and Grader highlights new matching lines and line changes. You can also opt in to personal Whop notifications while Grader is closed; they use your Whop account for delivery and the consent expires after 30 days.</p>'
       : '<p>Save a filter and Grader highlights new matching lines and line changes while this screen is open. Nothing is sent when it is closed.</p>'});
+    /* tour-update-1221: bell.js (SCOUT_WB_POLISH + SCOUT_WB_ALERTS) and page-tours.js ("?") */
+    S.push({id: 'notify', h: 'Notifications, What\u2019s new and Community', show: bell, html: dl([
+      ['Bell', 'In the header: one list of what changed for you, each with Grader\u2019s number. Pick of the Day, your tracked picks as they settle, moved lines on your open picks, saved-view matches, new lines for starred players, and new batches of PrizePicks or Underdog lines that include a saved view or a starred player. Never a win, loss or money total.'],
+      ['What\u2019s new', 'New features with their date, in the bell\u2019s second tab.'],
+      ['Share', 'On a bell item, Share (Copy for Discord) copies the pick\u2019s saved numbers (line, side, letter, model estimate and forecast time) with a link to the prop.'],
+      ['Community', 'In More: What\u2019s new' + (discord ? ' and the Discord invite' : '') + '.'],
+      pageTours ? ['?', 'Beside the bell: Tour this page walks through the page on screen, plus the full tour, What everything does and What\u2019s new.'] : null
+    ])});
     S.push({id: 'more', h: 'More, account and help', show: true, html: dl([
       ['More', 'Everything not in the bar: Auto-build, Tracked slips, By game, ' + m.alerts + ', the classic board and the legal pages (Terms, Privacy, Contact).'],
       [desk ? 'Tools' : 'All tools', 'Your account (signed in with Whop, Sign out) and preferences, plus every research tool outside the board.'],
       ['Theme', 'The sun or moon button switches between light and dark.'],
-      ['Help', 'Take the tour and What everything does, in More, any time.']
+      ['Help', 'Take the tour and What everything does, in More' + (pageTours ? ' or the ? button in the header' : '') + ', any time.']
     ])});
     return S.filter(function (s) { return s.show; });
   }

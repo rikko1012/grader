@@ -423,3 +423,39 @@ def test_small_desktop_walk_and_getter_on_every_member_page(browser, env, monkey
         assert not p.errors, p.errors
     finally:
         c.close()
+
+
+def test_desktop_webkit_row_keeps_the_full_player_and_actions_visible(webkit, env, monkeypatch):
+    """A 400px column of definitions used to cover the player's name and apps on a 768px-tall desktop."""
+    flags(monkeypatch)
+    c, p = member(webkit, env, {"width": 1366, "height": 768})
+    try:
+        board(p, env)
+        p.wait_for_selector('.sc-tour__card[data-step="sports"]:not([aria-busy])', timeout=20000)
+        press(p, ".sc-tour__card [data-tour=next]", False)
+        p.wait_for_selector('.sc-tour__card[data-step="row"]:not([aria-busy])', timeout=15000)
+        for width, height in ((1366, 768), (1024, 720)):
+            p.set_viewport_size({"width": width, "height": height})
+            p.wait_for_timeout(850)
+            s = p.evaluate(STATE)
+            assert s["step"] == "row" and s["spot"] and not s["small"], s
+            x, y, right, bottom = s["card"]
+            _, top, _, h = s["spot"]
+            assert h >= 60, s  # only a sliver of the player row was visible after a resize
+            assert p.evaluate('''() => {
+                const links = document.querySelector(".sc-v3-bar .sc-nav");
+                const user = document.querySelector(".sc-v3-bar .sc-appbar__end");
+                return links.getBoundingClientRect().right <= user.getBoundingClientRect().left
+                    && (links.scrollWidth <= links.clientWidth + 1 || getComputedStyle(links).overflowX === "auto");
+            }''')
+            assert 0 <= x < right <= width and 0 <= y < bottom <= height, s
+            assert bottom <= top or y >= top + h, s
+            copy = p.locator(".sc-tour__b")
+            assert copy.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+            assert copy.evaluate("e => e.scrollHeight <= e.clientHeight + 2 || e.tabIndex === 0")
+            assert p.locator(".sc-tour__card [data-tour=next]").is_visible()
+            shot(p, f"webkit-row-{width}")
+        p.keyboard.press("Escape")
+        assert not p.errors, p.errors
+    finally:
+        c.close()

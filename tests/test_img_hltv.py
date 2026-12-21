@@ -428,7 +428,7 @@ def test_cs2_routes_take_numeric_hltv_ids_only(cache):
         assert not ic.key_ok("p", "cs2", bad), bad
         assert ic.answer(f"/img/p/cs2/{bad}.webp") is None, bad          # not a picture route: the unknown-route answer
     assert ic.answer("/img/p/cs2/101.webp")[0] == 404                    # a route, nothing stored: fast "not ready"
-    assert ic.INDEX_ROUTE.match("/img/index/cs2.json") and not ic.INDEX_ROUTE.match("/img/index/lol.json")
+    assert ic.INDEX_ROUTE.match("/img/index/cs2.json") and not ic.INDEX_ROUTE.match("/img/index/unknown.json")
     assert not ic.register(("p", "cs2", "abc"), [f"{CDN}/playerbodyshot/PhotoKey0101.png?s=1"])
     assert not ic.register(("t", "cs2", "800"), [f"{CDN}/teamlogo/BetaKey00001.svg?s=1"])     # SVG: nothing to fetch
     assert "img-cdn.hltv.org" in ic.ALLOWED_HOSTS and "www.hltv.org" not in ic.ALLOWED_HOSTS

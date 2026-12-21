@@ -1,5 +1,6 @@
 """Owner 2026-12-17 "Dota is graded": the letters ordered on 2026-12-11 ended when a memory-only edit renamed the model. The running
 version must keep the owner's order while its numbers are the approved ones, and lose it when they are not."""
+import pytest
 import hashlib
 import json
 import random
@@ -77,3 +78,10 @@ def test_letters_come_back_for_the_running_version():
     g = dp.grade(.62, .38, 0.0, ["over", "under"], "prizepicks", worker.model_version(), env={dp.OWNER_ENV: APPROVED})
     assert g["letters"] and g["letter"] and g["chosen_side"] == "over" and g["override"] == "owner"
     assert not dp.grade(.62, .38, 0.0, ["over", "under"], "prizepicks", worker.model_version(), env={})["letters"]
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

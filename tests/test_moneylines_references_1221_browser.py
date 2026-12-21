@@ -65,6 +65,12 @@ def open_refs(browser, env, monkeypatch, width, theme="dark", *, clock=False, al
     legacy = payloads()
     for sport in ("soccer", "tennis"):
         legacy[sport] = expansion_doc(sport)[0]
+    # The archived LoL response has no games. Give the fourteen-league
+    # interaction test a priced fixture instead of counting an empty tab.
+    legacy["lol"] = {"league": "lol", "observed_at": now.isoformat(), "games": [{
+        "id": "lol:demo", "teams": ["Blue", "Red"], "start": (now + timedelta(hours=4)).isoformat(),
+        "seen_at": now.isoformat(), "quotes": [{"kind": "midpoint", "source": "Polymarket", "prices": [0.4, 0.6]}]
+    }]}
     feeds = Feeds(legacy)
     c.route("**/api/moneyline-games?*", feeds.handle)
     c.route("**/api/moneylines", feeds.handle)
@@ -110,7 +116,9 @@ def test_all_fourteen_and_each_reference(browser, env, monkeypatch, width, theme
     try:
         visit(p, env)
         p.wait_for_function("document.querySelectorAll('.v3x-division').length === 14")
+        p.wait_for_function("document.querySelectorAll('.v3x-division .v3x-ml').length && document.querySelectorAll('.v3x-division:has(.v3x-ml)').length===14")
         assert p.locator("[data-v3x-sport]:visible").count() == 15
+        assert p.locator(PICK + " optgroup").evaluate_all("xs=>xs.map(x=>x.label)") == ["Sports", "Esports"]
         assert len(data.reads) == 8 and set(data.reads) == set(SPORTS)
         assert not data.hits
         assert p.locator(".v3x-division[aria-label=NHL] .v3x-reference").count() == 3

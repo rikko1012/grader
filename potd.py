@@ -324,6 +324,8 @@ def exclusion(sport, rec, now, day):
         return "held"
     if __import__("self_audit").held_record(sport, rec):
         return "held"                                  # sa-1221: the self-audit holds this line (no hold = no change)
+    if sc.get("ga"):                                # ga-1 (owner 2026-12-21, letters only): an opened letter is never a POTD
+        return "stake"
     if rec.get("research_only") and sport == "dota":
         return "grade"
     if not _letter(sc.get("grade")):

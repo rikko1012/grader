@@ -1179,8 +1179,11 @@ def build(con, league, now=None, base=None, history=True, results=True):
             if scout_chance.is_scout_chance(q, forecasts, False):
                 q["sc"] = 1
         row["sc"] = sum(1 for q in row["quotes"] if q.get("sc"))
+        # Extra books can share the market's explicit coverage reason. Their lack of
+        # an individual forecast never implies a failed, stale or late target run.
+        uncovered = row.get("capability") in ("research_only", "unsupported")
         for q in row["quotes"]:
-            if q["platform"] in market_view.TARGET_BOARDS and not q.get("forecast_id") and not q.get("line_read"):
+            if (uncovered or q["platform"] in market_view.TARGET_BOARDS) and not q.get("forecast_id") and not q.get("line_read"):
                 q["no_fc"] = no_forecast_reason(row, q, run)
         if mv:
             mv_stats["rows"] += 1
@@ -1497,7 +1500,10 @@ def build(con, league, now=None, base=None, history=True, results=True):
     # board files AFTER the player pass: each quote carries its guard result (x) computed with the player's history
     prim = [r for r in board_rows if r["primary"]]
     sec = [r for r in board_rows if not r["primary"]]
+    from . import board_images
+    images = board_images.for_board(league, board_rows)
     sizes["board"] = _write(root / "board.json", {**board_meta, "part": "primary",
+                                                    **({"images": images} if images else {}),
                                                     "secondary_markets": len(sec),
                                                     "markets": [compact_row(r, league) for r in prim],
                                                     "fc": compact_forecasts(forecasts, prim)})
@@ -1844,7 +1850,8 @@ def as_shown_entries(league, board_rows, forecasts, shown_at):
                                           ("hold", x.get("v") if held else None), ("n4", x.get("n4")),
                                           ("pbasis", board_view.PBASIS_VERSION if x.get("pbasis") else None),
                                           ("pb", board_view.PB_VERSION if x.get("pb") else None), ("cf", x.get("cr")),
-                                          ("cal", (ca or {}).get("v")), ("gp", x.get("gp")), ("cw", x.get("wh"))) if v}
+                                          ("cal", (ca or {}).get("v")), ("gp", x.get("gp")), ("cw", x.get("wh")),
+                                          ("ga", x.get("ga"))) if v}
             out.append({"forecast_id": fid, "record_id": rid, "platform": q.get("platform"), "league": league,
                         "stat": r.get("stat"), "line": q.get("line"), "source": "board", "side": side, "grade": grade,
                         "chance": (x.get("pd") if x.get("pd") is not None else x.get("pl")) if side else None,

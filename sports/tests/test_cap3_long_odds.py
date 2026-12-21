@@ -291,3 +291,10 @@ def test_slip_pool_never_takes_a_book_or_exchange_leg():
     for p in ("polymarket", "kalshi", "fanduel", "betrivers"):
         reason, leg = pool._evaluate("r", None, p, {}, {}, {}, None, NOW, "member")
         assert reason == "not a pick'em platform" and leg is None
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

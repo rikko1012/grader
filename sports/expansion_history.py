@@ -561,6 +561,32 @@ def _confirmed_time(offer, game):
     return _PRIOR_KICKOFFS.get(token) == offer["start"]
 
 
+# PrizePicks 187639, 2026-12-21 14:45Z. SPL rescheduled matchweek 9, match 76:
+# https://www.spl.com.sa/en/news/rsl-schedule-2026-27
+# https://www.espn.com/soccer/match/_/gameId/401900900/al-hilal-al-riyadh
+# Both labels are shortened. Neither is a standalone alias. Reuse only
+# for the same two ESPN clubs, source names, competition and exact kickoff.
+_RIYADH_HILAL = {
+    ('soccer:team:espn:21965', 'Al Riyadh'): 'Riyadh',
+    ('soccer:team:espn:929', 'Al Hilal'): 'Hilal',
+}
+
+
+def _saudi_pair_label(p, offer, match):
+    if (match.get('competition') != 'ksa.1' or offer.get('platform') != 'prizepicks'
+            or not pinned(offer, 'ksa.1') or offer.get('start') != match.get('start')
+            or not re.fullmatch(r'soccer:prizepicks:[0-9]+', str(offer.get('event_id')))
+            or not re.fullmatch(r'soccer:espn:ksa\.1:[0-9]+:[0-9]+', str(match.get('event_id')))
+            or not _schedule_id(match) or len(match['participants']) != 2):
+        return None
+    teams = offer.get('teams') or []
+    if len(teams) != 2 or set(teams) != set(_RIYADH_HILAL.values()) or offer.get('team') not in teams:
+        return None
+    if {(t['id'], t.get('name')) for t in match['participants']} != _RIYADH_HILAL.keys():
+        return None
+    return _RIYADH_HILAL.get((p.get('id'), p.get('name')))
+
+
 def participant_names(p, offer=None, match=None):
     """ESPN's name / abbreviation / short name plus the checked book labels of that team."""
     club = _CLUB_1213.get(p.get('id'))
@@ -570,6 +596,9 @@ def participant_names(p, offer=None, match=None):
                                         p.get('id'), p.get('name')))
         if alias and _confirmed_time(offer, match):
             extra.add(normalized(alias))
+        paired = _saudi_pair_label(p, offer, match)
+        if paired:
+            extra.add(normalized(paired))
     # PP 204079 alternates "Crystal Palace" and "Palace" without a new
     # game ID. This verifies a label on the GAME, never a player's unmatched
     # short team name. Keep the player's own full-name check for that case.
@@ -1317,6 +1346,20 @@ def remember_formats(folder, matches, today):
     return kept
 
 
+def _deferred_relinks(prior):
+    """Count only unfinished members the previous pass could actually resolve.
+
+    An old unlinked placeholder counts as present in member_missing. Ordinary
+    unresolved offers and deferred alternate lines alone do not qualify. These
+    counters grant time only: every new pass must prove the identity again.
+    """
+    total, unlinked, deferred, found, done = (
+        prior.get(k) for k in ("member_markets", "member_unlinked", "deferred_by_time",
+                               "relinked_candidates", "relinked"))
+    return (all(type(n) is int and n >= 0 for n in (total, unlinked, deferred, found, done))
+            and deferred > 0 and found <= total and 0 < found - done <= unlinked <= total)
+
+
 def research_budget(sport, previous, remaining):
     """Briefly reuse idle time on a crowded soccer slate with outstanding
     research. Leave room for normal upkeep, serialization and scheduler exit.
@@ -1327,7 +1370,7 @@ def research_budget(sport, previous, remaining):
         # Until the first run with explicit counters, a large gap between
         # offers and cached markets also qualifies for a recovery pass.
         if "member_missing" in prior:
-            backlog = prior["member_missing"] > 0
+            backlog = prior["member_missing"] > 0 or _deferred_relinks(prior)
         else:
             backlog = prior.get("offers", 0) - prior.get("markets", 0) >= 100
     except (AttributeError, TypeError, ValueError):
@@ -1856,6 +1899,10 @@ def quotes_history_status(directory):
            # soccer-board-1125: demon / goblin revisions left out of the last run because the store is past 80% of its cap
            'alt_skipped': q.get('alt_skipped'),
            'archive': {k: (q.get('archive') or {}).get(k) for k in ('rows', 'parts', 'pending', 'error', 'archived', 'cold_h')}}
+    if 'underdog_portraits' in q:
+        from .expansion_images import checked_counts
+        if checked_counts(q['underdog_portraits']):
+            out['underdog_portraits'] = q['underdog_portraits']
     samples = [s for s in q.get('samples') or [] if isinstance(s, list) and len(s) == 2]
     try:
         if len(samples) >= 2 and q.get('live_mb') is not None and q.get('cap_mb'):

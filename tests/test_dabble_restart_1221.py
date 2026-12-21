@@ -10,7 +10,7 @@ import dabble_resume as resume
 import workspace_api as api
 import workspace_books as wb
 import workspace_market_edge as wme
-from tests.test_pickem_readers import CS2_ID, Fake, NOW
+from tests.test_pickem_readers import dabble_mode, CS2_ID, Fake, NOW
 from tests.test_tp_props_1220 import _board_rec
 from tests.test_workspace_api import call, env  # noqa: F401
 
@@ -134,7 +134,9 @@ def test_switch_off_and_disk_failure_leave_the_normal_poller_intact(tmp_path, mo
     assert not resume.path(tmp_path).exists()
 
 
-def test_new_empty_feed_supersedes_saved_prices(tmp_path):
+@pytest.mark.parametrize("polite", [False, True])
+def test_new_empty_feed_supersedes_saved_prices(tmp_path, monkeypatch, polite):
+    dabble_mode(monkeypatch, polite)    # feeds-noblock-1221: rollback path and polite mode (flat 180 s ladder)
     src = Fake()
     assert tick(tmp_path, NOW, src)["offers"]
     for doc in src.details.values():
@@ -148,7 +150,9 @@ def test_new_empty_feed_supersedes_saved_prices(tmp_path):
     assert not old.calls and not s["offers"] and s["at"] == t
 
 
-def test_partial_refusal_never_resurrects_a_suspended_fixture(tmp_path):
+@pytest.mark.parametrize("polite", [False, True])
+def test_partial_refusal_never_resurrects_a_suspended_fixture(tmp_path, monkeypatch, polite):
+    dabble_mode(monkeypatch, polite)    # feeds-noblock-1221: rollback path and polite mode (flat 180 s ladder)
     src = Fake()
     tick(tmp_path, NOW, src)
     first, second = [url.rsplit("/", 1)[-1] for url, _ in src.calls if "/details/" in url]

@@ -270,6 +270,7 @@ class Fixtures:
         self.labels = defaultdict(lambda: defaultdict(set))
         self.players, self.names = defaultdict(set), defaultdict(set)
         self.rows = {}
+        self.roles = defaultdict(set)
         self.end = {}
         self.ids = defaultdict(set)
         self.conflicts = set()
@@ -299,6 +300,12 @@ class Fixtures:
                 self.ids[key].add((row["player"]["key"], _stat_label(sport, m), text(m["period_label"])))
                 self.end[key] = min(self.end.get(key, lock), lock)
                 self.rows[key] = row
+                # rows keeps one representative per market. Position checks
+                # must see every eligible platform and line, in either order.
+                if sport in ("nba", "nfl", "cfb", "cbb", "nhl"):
+                    role = row["player"].get("role")
+                    if isinstance(role, str) and role.strip():
+                        self.roles[eid, pid].add(role.strip().upper())
             except (KeyError, ValueError, TypeError, AttributeError, OverflowError, OSError):
                 continue
         self.games = {eid: next(iter(g)) for eid, g in games.items() if len(g) == 1}

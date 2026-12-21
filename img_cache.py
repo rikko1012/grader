@@ -7,7 +7,7 @@ How a picture reaches a card:
      it, the upstream URL(s) it may come from: ESPN athlete / team id (NBA, NFL, soccer, tennis), the PrizePicks
      player id (soccer, tennis), the exact HLTV player / team id (CS2, owner 2026-12-03 "HLTV photos and logos": img_hltv.py
      finds the signed img-cdn.hltv.org URL in a match page the HLTV scraper stored - in the background, never on a request).
-     LoL has no pictures (monograms). BO3.gg is not a source (owner 2026-11-20). Never a name match, never a URL from a request.
+     LoL and Dota use verified roster or offer identities. BO3.gg is not a source (owner 2026-11-20). Never a name match, never a URL from a request.
   2. One background thread (the warmer) fetches each registered key once, re-encodes it small (WEBP, 160 px headshot / 128 px
      logo, Pillow) and writes it atomically under .cache/img. Paced per host, https only, exact host allowlist, no redirects,
      byte and pixel caps, short timeouts. Misses are remembered (404: 6 h, other failures: 10 min).
@@ -29,18 +29,27 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 # owner 2026-11-20 ("stop using BO3.gg, we have HLTV"): no BO3.gg host. owner 2026-12-03 ("HLTV photos and logos"): HLTV's image
 # CDN, for CS2 only, by exact HLTV id (img_hltv.py). www.hltv.org itself is NOT a host (its /img/static art is placeholders).
-ALLOWED_HOSTS = frozenset(("a.espncdn.com", "static.prizepicks.com", "img-cdn.hltv.org"))
+TENNIS_PATHS = {
+    "static.flashscore.com": r"/res/image/data/[A-Za-z0-9]{8}-[A-Za-z0-9]{8}\.png",
+    "www.atptour.com": r"/-/media/alias/player-headshot/[A-Z0-9]{4}",
+}
+DLTV_PLAYER = re.compile(r"https://dltv\.org/uploads/players/[A-Za-z0-9]{32}\.png(?:\.webp)?")
+ALLOWED_HOSTS = frozenset((*TENNIS_PATHS, "dltv.org", "a.espncdn.com", "static.prizepicks.com", "img-cdn.hltv.org",
+                           "static.lolesports.com", "assets.nhle.com", "img.mlbstatic.com", "assets.underdogfantasy.com",
+                           "owcdn.net", "dfpiiufxcciujugzjvgx.supabase.co"))
 # known "no real picture" art: a URL carrying one of these is treated as no image (the sampler's list, 2026-11-20; HLTV's
 # silhouette, 2026-12-03)
 PLACEHOLDER_MARKS = ("placeholder.png", "player_avatar.png", "default_headshot", "/images/teams/", "jersey",
                      "player_silhouette", "/img/static/player", "blankplayer")
-SPORTS = ("nba", "nfl", "soccer", "tennis", "cs2")     # LoL: monograms (no route, no list, nothing stored or served)
+SPORTS = ("nba", "nfl", "soccer", "tennis", "cs2", "lol", "dota", "cbb", "cfb", "nhl",
+          "wnba", "mlb", "valorant", "cod")
+_SPORT_PATTERN = "|".join(map(re.escape, SPORTS))
 NUMERIC_TOKEN = frozenset(("cs2",))                    # CS2 tokens are the numeric HLTV player / team ids, nothing else
 KINDS = ("p", "t")                         # p = player headshot, t = team logo
 SIZE = {"p": 160, "t": 128}                # output box (2x the largest card avatar / badge)
 TOKEN_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
-ROUTE = re.compile(r"^/img/(p|t)/(nba|nfl|soccer|tennis|cs2)/([a-z0-9][a-z0-9_-]{0,47})\.webp$")   # + key_ok (CS2: digits only)
-INDEX_ROUTE = re.compile(r"^/img/index/(nba|nfl|soccer|tennis|cs2)\.json$")
+ROUTE = re.compile(r"^/img/(p|t)/(" + _SPORT_PATTERN + r")/([a-z0-9][a-z0-9_-]{0,47})\.webp$")   # + key_ok (CS2: digits only)
+INDEX_ROUTE = re.compile(r"^/img/index/(" + _SPORT_PATTERN + r")\.json$")
 
 MAX_FETCH_BYTES = 4_000_000                # upstream answer cap (BO3.gg team art is ~60 KB, ESPN headshots ~260 KB)
 # decoded-size cap, checked from the header before any pixel is decoded (every format; see the JPEG note below). 2048 x 2048
@@ -81,6 +90,7 @@ MAX_FILES = 20_000
 MAX_BYTES = 200_000_000
 MEM_BYTES = 6_000_000
 REFRESH_S = 7 * 86400                      # a stored picture is fetched again after a week (kept and served meanwhile)
+SOCCER_FRAMING_S = 1797850800              # 2026-12-21 11:00 UTC, known clipped single-player soccer thumbnails
 MISS_S = 6 * 3600                          # upstream said 404 / not an image: not asked again for 6 h
 FAIL_S = 600                               # timeout / 5xx / network: not asked again for 10 min
 HOST_GAP_S = 0.35                          # polite pacing per upstream host
@@ -107,15 +117,31 @@ def safe_url(url):
     if not isinstance(url, str) or not url or len(url) > 600:
         return None
     u = url.strip()
-    if u.startswith("http://") and urlsplit(u).hostname in ALLOWED_HOSTS:
-        u = "https://" + u[7:]
     try:
+        if u.startswith("http://") and urlsplit(u).hostname in ALLOWED_HOSTS:
+            u = "https://" + u[7:]
         s = urlsplit(u)
+        port = s.port
     except ValueError:
         return None
-    if s.scheme != "https" or s.hostname not in ALLOWED_HOSTS or s.port not in (None, 443) or s.username or s.password:
+    if s.scheme != "https" or s.hostname not in ALLOWED_HOSTS or port not in (None, 443) or s.username or s.password:
         return None
     if s.netloc.lower() != s.hostname:                 # no userinfo / odd authority forms
+        return None
+    if s.hostname == "dltv.org" and not DLTV_PLAYER.fullmatch(url):
+        return None
+    if s.hostname in TENNIS_PATHS and (not url.startswith("https://") or s.query or s.fragment
+                                         or not re.fullmatch(TENNIS_PATHS[s.hostname], s.path)):
+        return None
+    # Restrict the two profile CDNs to actual raster player assets.
+    if s.hostname == "owcdn.net" and not re.fullmatch(r"/img/[A-Za-z0-9_-]+[.](?:png|jpe?g|webp)", s.path, re.I):
+        return None
+    if s.hostname == "dfpiiufxcciujugzjvgx.supabase.co" and (
+            not s.path.startswith("/storage/v1/render/image/public/players/") or s.query != "width=384&quality=85" or
+            ".." in s.path or
+            not re.fullmatch(r"[a-zA-Z0-9/_ .-]+[.](?:png|webp|jpe?g)", s.path.replace("%20", " "))):
+        return None
+    if s.hostname == "assets.underdogfantasy.com" and not s.path.startswith("/player-images/"):
         return None
     low = u.lower()
     if any(m in low for m in PLACEHOLDER_MARKS):
@@ -151,7 +177,8 @@ def shared_urls(pairs):
 # ---------------------------------------------------------------------------------------------------------------- state
 _LOCK = threading.Lock()
 _SRC = {}                                  # (kind, sport, token) -> tuple of candidate upstream URLs (registered from boards)
-_MISS = {}                                 # key -> retry-after epoch
+_MISS = {}                                 # key -> earliest retry when every current URL has failed
+_SOURCE_WAIT = {}                          # key -> recent per-URL failures, under _LOCK
 _READY = {}                                # key -> (etag, mtime, size): on disk
 _MEM = OrderedDict()                       # key -> (bytes, etag)
 _MEM_SIZE = [0]
@@ -168,9 +195,18 @@ _SCANNED = [False]
 STATS = {"fetched": 0, "stored": 0, "missed": 0, "failed": 0, "served": 0, "served_304": 0, "not_ready": 0, "refused": 0}
 
 
+def dltv_key(player_id, url):
+    """Bind the private portrait to this exact DLTV player and archive asset."""
+    return "p", "dota", "dl" + player_id + "-" + hashlib.sha256(url.encode()).hexdigest()[:16]
+
+
 def key_ok(kind, sport, token):
     if not (kind in KINDS and sport in SPORTS and isinstance(token, str) and bool(TOKEN_RE.match(token))):
         return False
+    if sport == "dota" and kind == "p" and re.fullmatch(r"dl[1-9][0-9]{0,18}-[a-f0-9]{16}", token):
+        return True
+    if sport in ("lol", "dota"):
+        return kind == "p" and bool(re.fullmatch(r"(?:pp|riot)[0-9]{1,24}", token))
     return sport not in NUMERIC_TOKEN or (token.isascii() and token.isdigit() and len(token) <= 9 and token[0] != "0")
 
 
@@ -184,15 +220,47 @@ def url_path(key, etag=None):
     return f"/img/{kind}/{sport}/{token}.webp" + (f"?v={etag[:10]}" if etag else "")
 
 
+def _cooldowns_locked(key, failed=None):
+    """A fallback switch must not block a new source or retry the same failed source.
+    Keep only recent failures for this exact key. A feed can remove and restore a URL.
+    """
+    if key not in _SOURCE_WAIT and not failed:
+        return
+    now = time.time()
+    waits = {u: t for u, t in _SOURCE_WAIT.get(key, {}).items() if t > now}
+    if failed:
+        waits.update((u, now + seconds) for u, seconds in failed.items())
+    if waits:
+        # Board candidates are a handful of images. Bound history across roster changes.
+        if len(waits) > 8:
+            waits = dict(list(waits.items())[-8:])
+        _SOURCE_WAIT[key] = waits
+    else:
+        _SOURCE_WAIT.pop(key, None)
+    until = min((waits.get(u, 0) for u in _SRC.get(key, ())), default=0)
+    if until:
+        _MISS[key] = until
+    else:
+        _MISS.pop(key, None)
+
+
 def register(key, urls):
     """Remember where this exact id's picture may come from (first good URL wins) and queue it when it is not on disk yet."""
     if not key_ok(*key):
         return False
     good = tuple(dict.fromkeys(u for u in (safe_url(x) for x in urls) if u))
+    if key[:2] == ("p", "dota") and key[2].startswith("dl"):
+        player_id = key[2][2:].partition("-")[0]
+        good = tuple(u for u in good if DLTV_PLAYER.fullmatch(u) and dltv_key(player_id, u) == key)
+    else:
+        good = tuple(u for u in good if not u.startswith("https://dltv.org/"))
+    if key[:2] != ("p", "tennis"):
+        good = tuple(u for u in good if urlsplit(u).hostname not in TENNIS_PATHS)
     if not good:
         return False
     with _LOCK:
         _SRC[key] = good
+        _cooldowns_locked(key)
     if ready(key) is None or _stale(key):
         enqueue(key)
     return True
@@ -225,7 +293,15 @@ def ready(key):
 
 def _stale(key):
     hit = _READY.get(key)
-    return bool(hit) and time.time() - hit[1] > REFRESH_S
+    if not hit:
+        return False
+    now = time.time()
+    # One paced refresh for existing clipped thumbnails. Serve the previous
+    # bytes until a replacement succeeds. Do not invalidate all sports.
+    return now - hit[1] > REFRESH_S or (
+        key[:2] == ("p", "soccer") and not key[2].startswith("duo")
+        and hit[1] < SOCCER_FRAMING_S <= now
+    )
 
 
 def enqueue(key):
@@ -309,7 +385,7 @@ def _http_get(url):
     exceptions for transient trouble."""
     import requests
     host = urlsplit(url).hostname
-    if host not in ALLOWED_HOSTS:
+    if host not in ALLOWED_HOSTS or ((host in TENNIS_PATHS or host == "dltv.org") and safe_url(url) != url):
         raise Refused("host")
     r = requests.get(url, timeout=TIMEOUT, allow_redirects=False, stream=True, headers={"User-Agent": UA, "Accept": "image/*"})
     try:
@@ -366,9 +442,9 @@ def _jpeg_single_scan_baseline(raw, im):
     return False
 
 
-def encode(raw, kind):
-    """Upstream bytes -> a small WEBP (bytes). Players: a square from the top centre (faces sit high in ESPN / BO3.gg art),
-    160 px. Logos: the whole mark centred on a transparent 128 px square. Raises Refused for anything that is not a picture."""
+def encode(raw, kind, *, duo=False, wide_cutout=False):
+    """Upstream bytes -> a small WEBP (bytes). Players: 160 px, preserving portrait height.
+    Logos: the whole mark centred on a transparent 128 px square. Raises Refused for anything that is not a picture."""
     from PIL import Image
     box = SIZE[kind]
     try:
@@ -405,12 +481,25 @@ def encode(raw, kind):
         im = im.reduce(f)
         w, h = im.size
     im = im.convert("RGBA")
-    if kind == "p":
-        # portrait art (BO3.gg 354x455) and landscape art (ESPN 600x436): a top-centre square; square art (PrizePicks) whole
-        # (measured on real art 2026-11-20: 80% of the short side keeps head and shoulders, the face reads at 32 px)
-        side = int(min(w, h) * (0.8 if h >= w * 1.05 or w >= h * 1.05 else 1.0))
-        left, top = (w - side) // 2, 0
-        im = im.crop((left, top, left + side, top + side)).resize((box, box), Image.LANCZOS)
+    if kind == "p" and duo:
+        # Keep both heads inside the same round mask. A single-player crop cuts off the outer faces.
+        im.thumbnail((box, box), Image.LANCZOS)
+        canvas = Image.new("RGBA", (box, box))
+        canvas.paste(im, ((box - im.width) // 2, (box - im.height) // 2))
+        im = canvas
+    elif kind == "p" and h > w:
+        # A top square of 80% of the width discarded nearly half a 300x436
+        # face. Preserve the entire portrait and pad only its sides.
+        width = round(w * box / h)
+        canvas = Image.new("RGBA", (box, box))
+        canvas.paste(im.resize((width, box), Image.LANCZOS), ((box - width) // 2, 0))
+        im = canvas
+    elif kind == "p":
+        # ESPN's wide basketball/football cutouts have high faces and extra
+        # jersey below. Other sources keep their full vertical extent.
+        side = int(h * .8) if wide_cutout and w >= h * 1.05 else h
+        left = (w - side) // 2
+        im = im.crop((left, 0, left + side, side)).resize((box, box), Image.LANCZOS)
     else:
         im = logo_disc(im, box)
     out = io.BytesIO()
@@ -493,29 +582,40 @@ def fetch_one(key, get=None):
     """Fetch, encode and store one registered key (the warmer's step; tests call it directly). -> 'stored' | 'miss' | 'fail'."""
     get = get or _http_get
     with _LOCK:
-        urls = _SRC.get(key) or ()
+        _cooldowns_locked(key)
+        waits = _SOURCE_WAIT.get(key, {})
+        urls = [u for u in _SRC.get(key, ()) if u not in waits]
     if not urls:
         return "miss"
+    failed = {}
     transient = False
     for url in urls:
         _pace(url)
         try:
             raw = get(url)
             STATS["fetched"] += 1
-            data = encode(raw, key[0])
+            # Use the successful URL, not the key. Even ESPN IDs can have
+            # PrizePicks or Underdog fallback art with a different framing.
+            wide = key[1] in ("nba", "wnba", "nfl", "cbb", "cfb") and url.startswith(
+                "https://a.espncdn.com/i/headshots/")
+            data = encode(raw, key[0], duo=key[2].startswith("duo"), wide_cutout=wide)
         except Refused:
+            failed[url] = MISS_S
             continue
         except Exception:                              # noqa: BLE001 - timeout / 5xx / network
             transient = True
+            failed[url] = FAIL_S
             continue
         if _write(key, data):
             STATS["stored"] += 1
             with _LOCK:
                 _MISS.pop(key, None)
+                _SOURCE_WAIT.pop(key, None)
             return "stored"
         transient = True
+        failed[url] = FAIL_S
     with _LOCK:
-        _MISS[key] = time.time() + (FAIL_S if transient else MISS_S)
+        _cooldowns_locked(key, failed)
     STATS["failed" if transient else "missed"] += 1
     return "fail" if transient else "miss"
 
@@ -630,6 +730,7 @@ def status():
 def reset():
     """Tests: forget everything held in memory (disk files stay)."""
     with _LOCK:
+        _SOURCE_WAIT.clear()
         _SRC.clear(); _MISS.clear(); _READY.clear(); _MEM.clear(); _QUEUE.clear(); _QUEUED.clear(); _HOST_AT.clear()
         _MEM_SIZE[0] = 0
         _PUBLISHED[0], _PUBLISHED[1] = _VERSION[0], 0.0

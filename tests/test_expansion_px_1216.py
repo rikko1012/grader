@@ -43,3 +43,10 @@ def test_the_letter_rule_is_the_stored_one():
     import workspace_expansion as we
     o = {"platform": "prizepicks", "variant": "standard", "sides": {"over": {}, "under": {}}}
     assert we._letter_at(0.58, o, "over") == "B" and we._letter_at(0.56, o, "over") == "Lean"   # PrizePicks break-even 57.7%
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

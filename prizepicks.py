@@ -309,7 +309,10 @@ DIRECT_MAX_PAGES = 5
 
 def _direct():
     import requests
-    return _direct_read(requests.get)
+    import feedgate
+    # feeds-noblock-1221: every send goes through the web service's shared PrizePicks gate (one hold / gap / hourly
+    # budget for CS2, Dota and LoL; FEEDGATE=0 = exactly the plain requests.get as before)
+    return _direct_read(feedgate.wrap_get(requests.get, "web"))
 
 
 def _direct_page(get, page):
@@ -576,8 +579,17 @@ def _provider_delay(exc, now):
     return min(600, max(0, delay))
 
 
+def _held_types():
+    try:
+        import feedgate
+        return (feedgate.Held,)
+    except ImportError:                          # pragma: no cover - the package ships with the app
+        return ()
+
+
 def _load():
     now = time.time()
+    held_first = False
     records = status = None
     direct_err = db_err = None
     detail = {}
@@ -585,6 +597,17 @@ def _load():
         body = _direct()
         records = parse_direct(body, datetime.fromtimestamp(now, timezone.utc))
         status = {"ok": True, "lines": len(records), "source": DIRECT_SOURCE, "error": None, "checked_at": now, "last_ok": now}
+    except _held_types() as e:
+        # feeds-noblock-1221: the shared gate sent NOTHING (a provider hold, the hourly budget, or the pace): not a
+        # failure of PrizePicks - no failure count, no error state. Only the direct read is skipped: the scraper's copy
+        # is read exactly as after any unanswered direct read (a NEWER copy replaces the board, an older one never does),
+        # so a long hold / spent budget never starves the board. The normal cadence continues (no extra wait): every
+        # attempt while held sends nothing - the gate refuses it.
+        _S.update(retry_after=0)
+        held_first = True
+        direct_err = f"not requested ({getattr(e, 'reason', 'held')})"
+        detail["direct"] = str(e)[:300]
+        detail["held"] = str(e)[:300]
     except Exception as e:
         _S.update(fails=min(4, _S.get("fails", 0) + 1), retry_after=_provider_delay(e, now))
         direct_err = _safe_err(e)
@@ -605,7 +628,8 @@ def _load():
             if records is None:
                 records = db_records
                 status = dict(db_status, source=f"{db_status.get('source') or 'prizepicks'} via the HLTV scraper "
-                                                f"(direct read failed: {direct_err})")
+                                                + (f"(direct read {direct_err})" if held_first else
+                                                   f"(direct read failed: {direct_err})"))
         except Exception as e:
             db_err = _safe_err(e, db=True)
             detail["database"] = f"{type(e).__name__}: {str(e)[:300]}"
@@ -636,7 +660,10 @@ def _load():
                              "upstream_last_ok": _utc(status.get("last_ok")), "upstream_lines": status.get("lines"),
                              "rows": len(rows), "events": dict(_count(ev))})
     except Exception as e:                       # both sources down: keep the last rows, say so
-        _S.update(tried=time.time(), error=f"{type(e).__name__}: {str(e)[:200]}")
+        if held_first:                           # nothing was asked of PrizePicks: still loading, not failed
+            _S.update(tried=time.time())
+        else:
+            _S.update(tried=time.time(), error=f"{type(e).__name__}: {str(e)[:200]}")
     finally:
         _S["busy"] = False
 
