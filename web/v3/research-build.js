@@ -15,7 +15,7 @@
       for(const r of offers){
         const {offer:o,scout:s,sport}=r,side=M.pick(r), app=o?.platform;
         if(!Object.hasOwn(byApp,app)||!supported().includes(sport)||unavailable(r)||category(r)!=='standard'||
-          !side||s.hold||s.chance_withheld||s.letter_held||r.slip_ok===false||!s.read_rev||!o.revision||
+          !side||s.hold||s.chance_withheld||s.letter_held||r.slip_ok===false||(C.gaBlocked&&C.gaBlocked(r))||!s.read_rev||!o.revision||
           M.chance(r,side,C.serverNow())==null||!Number.isFinite(o.line))continue;
         byApp[app].set(JSON.stringify([sport,o.offer_id]),[sport,o.offer_id,o.revision,s.read_rev,side,o.line]);
       }

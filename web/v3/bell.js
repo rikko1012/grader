@@ -313,7 +313,7 @@
     (H.records || []).forEach(function (r) { byKey[H.key(r)] = r; });
     (H.notices || []).forEach(function (n) {
       var r = byKey[n.id];
-      if (!r || H.unavailable(r)) return;
+      if (!r || H.unavailable(r) || (H.ga && H.ga(r))) return;
       var x = numbers(r, H);
       keep({id: 'view:' + n.id + ':' + (r.offer.revision || ''), kind: 'view', at: n.at || Date.now(), head: 'Your view \u00b7 ' + (n.view || 'Saved view'),
         title: [x.player, x.side ? sideWord(x.side) : '', fmtLine(x.line), x.stat].filter(Boolean).join(' '), sub: x.app || '', n: x, go: {key: n.id}});
@@ -334,7 +334,7 @@
         cur[pk].forEach(function (r) {
           var k = H.key(r), known = Object.prototype.hasOwnProperty.call(st, k);
           st[k] = now;
-          if (known || first[pk] || H.unavailable(r)) return;      /* a held or started line is known, never announced */
+          if (known || first[pk] || H.unavailable(r) || (H.ga && H.ga(r))) return;      /* a held or started line is known, never announced; ga-guards-1221: nor a ga row */
           var x = numbers(r, H);
           keep({id: 'follow:' + k, kind: 'follow', at: now, head: 'Starred player \u00b7 new line',
             title: [x.player, x.side ? sideWord(x.side) : '', fmtLine(x.line), x.stat].filter(Boolean).join(' '), sub: x.app || '', n: x, go: {key: k}});

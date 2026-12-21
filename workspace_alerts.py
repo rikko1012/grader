@@ -159,9 +159,25 @@ def actionable(r):
     return not (side in ('over','under') and ((r.get('offer') or {}).get(side) or {}).get('offered') is False)
 
 
+GA_ALERT_FLAG='SCOUT_GA_ALERT_GUARD'      # ga-guards-1221 rollback: "0" = a ga row is refused only under a minimum-grade rule, as before
+
+
+def ga_alert_guard_on():
+    return os.environ.get(GA_ALERT_FLAG,'1').strip().lower() not in ('0','false','off','no')
+
+
+def ga_row(r):
+    """ga-guards-1221: a row that is never a member alert in ANY mode (minimum grade, side, 'all', watched, moved, soon, diff):
+    a ga-1 opened letter (scout.ga), a grade-only 0U letter (scout.no_stake 'grade_only'), or a research-only row that is not a
+    slip pick (research_only and slip_ok not True; a new-sport letter the policy staked keeps slip_ok True and still alerts)."""
+    sc=r.get('scout') or {}
+    return bool(sc.get('ga') or sc.get('no_stake')=='grade_only' or (r.get('research_only') and r.get('slip_ok') is not True))
+
+
 def match(r,f,watch,rows,now,differences=None):
     try:
         from datetime import datetime
+        if ga_alert_guard_on() and ga_row(r):return False
         start=datetime.fromisoformat(r['event']['start_utc'].replace('Z','+00:00')).timestamp()
         if start<=now or r['state']['kind'] not in ('fresh','ok','ready','live'):return False
         minimum=f.get('minGrade','all')

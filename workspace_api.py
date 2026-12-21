@@ -1072,8 +1072,10 @@ def _open_link(srv, platform, entry_legs, results):
     return {"url": srv.pplink.UD_HOME, "label": "Open Underdog", "legs": links if any(links) else None}
 
 
-def _check_one(srv, l, snap, feeds, now, allowed):
-    """One leg by its sport. A sport this member cannot see answers like a line that is not on the board."""
+def _check_one(srv, l, snap, feeds, now, allowed, *, automated=False):
+    """One leg by its sport. A sport this member cannot see answers like a line that is not on the board.
+    automated (ga-guards-1221): the leg was chosen by Grader (POTD, generated slips), not by the member - an NBA / NFL ga letter
+    is refused (workspace_sports.check_leg); a member's own tracking passes False (#499: 0U, no EV)."""
     if allowed is not None and not allowed.get(l["sport"]):
         return {"ok": False, "problems": [_pr(1, "gone", "This line is no longer on the board.")], "current": None}
     if l["sport"] == "cs2":
@@ -1082,6 +1084,8 @@ def _check_one(srv, l, snap, feeds, now, allowed):
         return check_leg(srv, l, snap, feeds, now)
     if l["sport"] == "lol":
         return _adapter("lol").check_leg(srv, l, now)
+    if automated and l["sport"] in ("nba", "nfl"):
+        return _adapter(l["sport"]).check_leg(srv, l, l["sport"], now, automated=True)
     return _adapter(l["sport"]).check_leg(srv, l, l["sport"], now)
 
 
@@ -1705,6 +1709,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({"ui_tokens": True} if os.getenv('SCOUT_UI_TOKENS', '').strip() == '1' else {}),
                                      **({"genie": True} if os.environ.get("SCOUT_GENIE") == "1" else {}),
                                      **({"tour": True} if _tour_on() else {}),   # tour-1220: absent when SCOUT_TOUR=0, so /me is as before
+                                     **({"ga_guards": True} if ga_client_guard_on() else {}),   # ga-guards-1221: rollback SCOUT_GA_CLIENT_GUARD=0
                                      **({"genie_persona": True} if os.environ.get("SCOUT_GENIE") == "1" and os.environ.get("SCOUT_GENIE_PERSONA") == "1" else {}),
                                      **__import__("archive_api").features(),   # [arch-1 line-timeline-1220] archive_1220
                                      **_extra_books(), **board_parity.features(), **ui_1209_features(), **build_modes.features(sports),
@@ -1717,6 +1722,14 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({"pickem_ev": True} if os.getenv("SCOUT_PICKEM_EV", "").strip() == "1" else {}),
                                      **(workspace_market_edge.features() if workspace_market_edge.enabled() else {}),
                                      **({"board_h2h": _board_columns(srv)} if workspace_h2h.board_enabled() else {})}})
+
+
+def ga_client_guard_on():
+    """ga-guards-1221 (default on; rollback SCOUT_GA_CLIENT_GUARD=0 = /me without features.ga_guards, the page as #499 left it):
+    the page never puts a ga row (scout.ga, a grade-only 0U letter, or research-only and not slip_ok - flags present or not) on an
+    automated path (Build from this view, Build around this) or in a Live highlight / bell alert. A member's own Add stays open
+    where the server tracks the row (manual_track, or no flags at all), at 0U with no EV."""
+    return os.environ.get("SCOUT_GA_CLIENT_GUARD", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 def _tour_on():

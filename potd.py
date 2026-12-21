@@ -524,7 +524,7 @@ def verify(srv, sport, rec, now, snap=None):
     else:
         snap = None
     STATUS["checks"] += 1
-    res = workspace_api._check_one(srv, leg, snap, {}, now, None)
+    res = workspace_api._check_one(srv, leg, snap, {}, now, None, automated=True)     # ga-guards-1221: Grader's own pick
     if not res or not res.get("ok"):
         return failure(res), res, None
     if sport != "cs2":

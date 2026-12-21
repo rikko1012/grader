@@ -86,6 +86,58 @@ PBASIS_EXCL, PBASIS_INCL, CHANCE_EXCL_LABEL = "excl_push", "incl_push", "Chance 
 # (sports x.ga) shows with its chance at 0U and is never an Auto-build leg, POTD or staked pick. = web/sports/table.js
 GA_STAKE_TEXT = "No stake on this grade."
 NO_STAKE_TEXT = {"no_edge": N4_STAKE_TEXT, "push_basis": PB_STAKE_TEXT, "grade_only": GA_STAKE_TEXT}
+
+
+def _env_on(name):
+    return os.environ.get(name, "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def ga_row_flags_on():
+    """ga-guards-1221 (default on; rollback SCOUT_GA_ROW_FLAGS=0): an NBA / NFL ga row carries slip_ok False + research_only True
+    as the new-sport (NHL / CBB) ga rows do (workspace_newsports._record), plus manual_track True: the member's own tracking of the
+    line stays open exactly as #499 left it (check_leg: no stake, no EV); every automated path refuses it."""
+    return _env_on("SCOUT_GA_ROW_FLAGS")
+
+
+def ga_units0_on():
+    """ga-guards-1221 (default on; rollback SCOUT_GA_UNITS0=0): a ga row's displayed units read 0, never null (a letter on a side
+    the app does not offer kept units None). Display / record layer only: receipts and the pick log are never rewritten."""
+    return _env_on("SCOUT_GA_UNITS0")
+
+
+def ga_auto_refuse_on():
+    """ga-guards-1221 (default on; rollback SCOUT_GA_AUTO_REFUSE=0): check_leg(automated=True) refuses a ga leg."""
+    return _env_on("SCOUT_GA_AUTO_REFUSE")
+
+
+GA_AUTO_TEXT = "Model grade only. This line is excluded from slips."     # = web/upgrade.js addRefusal
+
+
+def _ga_x(x):
+    """The index row is a ga letter: its own x.ga mark (set from scout.ga whenever the record has one), or the record it carries."""
+    if x.get("ga"):
+        return True
+    rec = x.get("rec")
+    if isinstance(rec, str):
+        try:
+            rec = json.loads(rec)
+        except ValueError:
+            rec = None
+    sc = (rec or {}).get("scout") or {} if isinstance(rec, dict) else {}
+    return bool(sc.get("ga") or sc.get("no_stake") == "grade_only")
+
+
+def ga_guard_record(rec):
+    """ga-guards-1221 on a record marked scout.ga. Grade, side, chances, read_rev and the offer revision are untouched."""
+    s = rec["scout"]
+    if ga_units0_on():
+        if s.get("units") is None:
+            s["units"] = 0
+        if s.get("units_model") is None:
+            s["units_model"] = 0
+    if ga_row_flags_on():
+        rec.update(slip_ok=False, research_only=True, manual_track=True)
+    return rec
 # qa-boards-1210 (boards-6): cf-1 rows (the stat has no fitted calibration; x.cr) - why the stake is 0, in members' words
 CF1_STAKE_TEXT = "No stake: this stat's chances have no fitted calibration, so no stake is drawn from them."
 HOLD_DETAIL = "{LG} grades are switched off."     # only under the owner's kill switch SPORTS_CONTAIN_<LG>=1 (ct-1b)
@@ -900,6 +952,8 @@ def record_of(lg, doc, m, q, view):
         # combined-1204 fix 1a: withheld AFTER os-3 (= workspace_expansion's ecw-1), so a held line keeps the os-3 kind /
         # actionable / "Only X offered" fact it has with the flag off; withhold_record scrubs every chance os-3 printed
         withhold_record(rec)
+    if rec["scout"].get("ga"):
+        ga_guard_record(rec)
     if not sc and not wh and held is None and not signal.get("b") and not q.get("f") and v.get("point"):
         import workspace_points
         workspace_points.attach(rec, v["point"])
@@ -1900,8 +1954,11 @@ def live_check(srv, lg, x, side):
     return srv.shared(key, compute, ttl=CHECK_TTL)[1]
 
 
-def check_leg(srv, leg, lg, now):
-    """One NBA or NFL leg: the snapshot first, then the sports check itself. -> {ok, problems, current} plus what the entry needs."""
+def check_leg(srv, leg, lg, now, *, automated=False):
+    """One NBA or NFL leg: the snapshot first, then the sports check itself. -> {ok, problems, current} plus what the entry needs.
+    automated (ga-guards-1221): True for a leg Grader picks itself (POTD, generated / Auto-build / Studio / EV slips) - a ga
+    letter is refused there. A member's own tracking (post_track / post_recheck) passes False and keeps #499's rule: tracked at
+    0U with no EV."""
     from workspace_api import SIDE_WORD, _n, _pr, DISPLAY_MAX_GAP
     snap = snapshot(srv, lg)
     book, side = leg["book"], leg["side"]
@@ -1934,6 +1991,8 @@ def check_leg(srv, leg, lg, now):
         problems.append(_pr(1, "not_gradable", f"{one_sided_label({'v': 'one_sided', 'o': x['o']})}: Grader grades lines that offer both sides."))
     elif not x["g"]:
         problems.append(_pr(1, "not_gradable", "Grader cannot settle this line."))
+    if automated and ga_auto_refuse_on() and _ga_x(x):
+        problems.append(_pr(2, "not_gradable", GA_AUTO_TEXT))
     if not x["fid"]:
         problems.append(_pr(2, "no_forecast", "No saved forecast for this line, so it cannot be tracked."))
     elif x.get("wh"):                            # cw-1204: no chance is shown on this held line, so none can be frozen into a pick
