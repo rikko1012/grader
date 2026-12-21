@@ -535,6 +535,13 @@ def build_loop():
                     # es-stale-1211: the last SUCCESSFUL forecast cycle's own time (STATE keeps it when a cycle fails; None until
                     # this worker's first cycle succeeds). Members' pages stop acting on rows once it is too old (esports_stale.py).
                     b["forecasts_at"] = (STATE.get("forecasts") or {}).get("at")
+                    try:
+                        from . import portraits
+                        photos = portraits.sources(con)
+                        if photos:
+                            b["portrait_sources"] = photos  # private only, outside the forecast and market records
+                    except Exception:
+                        pass
                     _step(con, "board_write", lambda: _write("board.json", b))
                 _step(con, "learning", lambda: _write("learning.json", learning.dashboard(con)))
                 _step(con, "slips_preview", lambda: _write("slips.json", {
@@ -677,7 +684,8 @@ def main():
     threading.Thread(target=build_loop, daemon=True, name="lol-build").start()
     threading.Thread(target=refit_loop, daemon=True, name="lol-refit").start()
     if os.environ.get("LOL_LE", "1") != "0":
-        from . import riot
+        from . import riot, portraits
+        threading.Thread(target=portraits.loop, daemon=True, name="lol-portraits").start()
         threading.Thread(target=riot.loop, args=(STATE["riot"], stage), daemon=True, name="lol-riot").start()
     while True:
         try:

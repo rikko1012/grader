@@ -375,6 +375,12 @@ def _fetch_parse(platform, fetcher):
         http, raw = (fetcher or fetch)(platform)
         body = json.loads(raw)
         offers = PARSERS[platform](body)
+        if platform == "prizepicks":
+            try:
+                from . import portraits
+                portraits.remember_pp(body)
+            except Exception:
+                pass  # optional player art never changes a quote or the poll outcome
         if platform == "underdog" and body.get("over_under_lines") and not offers:
             raise ValueError("lines present but none parsed - format change?")
     except urllib.error.HTTPError as e:

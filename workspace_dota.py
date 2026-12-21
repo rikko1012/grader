@@ -99,13 +99,18 @@ def _psrc():
 
 def _player_src(rows, saved):
     """Remember which shared per-player DLTV entry each row's card reads (no copy: one entry per player per refresh)."""
-    from dota_history import card_data_enabled, entry_for, norm_name
+    from dota_history import card_data_enabled, entry_for, norm_name, platform_key, alias_key
     if not card_data_enabled():
         return                      # flag off: no card data, so no entry outlives the build (origin/main's memory)
     for r in rows:
         entry = entry_for(r, saved)
         if entry:
             _psrc()[(r['offer']['platform'], r['offer']['offer_id'])] = {norm_name(r['player']['name']): entry}
+            # A unique nickname can supply history, never a cross-book portrait.
+            key = platform_key(r)
+            photos = getattr(_TL, 'portrait_sources', None)
+            if photos and key and saved.get(alias_key(key)) is entry and entry.get('id'):
+                photos.setdefault('verified', {})[r['player']['id']] = str(entry['id'])
 
 
 # ------------------------------------------------------------------------------------- model estimates (SCOUT_DOTA_FORECAST_SHOW)
@@ -286,6 +291,8 @@ def _pp_part():
         feed, state = None, dota_history.feed_state(observed, datetime.now(timezone.utc))
     now = time.time()
     rows = normalize(doc, now)
+    import img_esports
+    _TL.portrait_sources = img_esports.dota_sources(doc)
     saved = dota_history.read(rows)
     histories = {r['offer']['offer_id']: dota_history.attach(r, saved) for r in rows}
     _player_src(rows, saved)
@@ -332,6 +339,7 @@ def _history_points(rows, feeds, histories):
 
 def _build():
     global _SNAP
+    _TL.portrait_sources = {}
     _psrc().clear()
     _pest().clear()
     _udg().clear()
@@ -350,6 +358,7 @@ def _build():
                       'platforms':{'prizepicks':{'label':'PrizePicks','kind':'pickem'}}}).encode()
     snap = {'at':now,'body':body,'index':{('prizepicks',r['offer']['offer_id']):r for r in rows},'feeds':feeds,'histories':histories,
             'lane_contexts':lanes,'player_src':dict(_psrc())}
+    snap['portrait_sources'] = getattr(_TL, 'portrait_sources', {})
     if held:
         snap['held'] = held
         snap['warming'] = {k: snap['index'].pop(k) for k in held if k in snap['index']}
@@ -540,6 +549,7 @@ def _build_both():
     snap = {'at':now,'body':body,'index':{(r['offer']['platform'],r['offer']['offer_id']):r for r in rows},'feeds':feeds,
             'ud_ids':ud_ids if ud_rows else {},
             'histories':{**histories, **ud_hist},'lane_contexts':lanes,'player_src':dict(_psrc())}
+    snap['portrait_sources'] = getattr(_TL, 'portrait_sources', {})
     if held:
         snap['held'] = held
         snap['warming'] = {k: snap['index'].pop(k) for k in held if k in snap['index']}
