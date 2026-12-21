@@ -11,6 +11,8 @@ from collections import defaultdict
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from offer_contracts import research_portraits
+
 from ..expansion_images import PLACEHOLDER_MARKS
 from ..pp_portraits import filename_letters
 from .offers import PP_LEAGUES
@@ -160,6 +162,7 @@ def for_board(directory, sport, rows):
                     available[f"{sport}:{prefix}:{pid}"] = url
         if not available:
             return {}
+        roster = set()
         for row in rows:
             offer = row.get("offer") or {}
             platform, pid = offer.get("platform"), offer.get("player_id")
@@ -172,6 +175,10 @@ def for_board(directory, sport, rows):
             if (isinstance(resolved, str) and resolved.startswith(f"{sport}:{SOURCES[sport]}:")
                     and _id(resolved.split(":", 2)[-1])):
                 ids.add(resolved)
+            elif row.get("research_log"):
+                official = research_portraits.roster_id(sport, row)
+                if official in available and pid not in available:
+                    roster.add(official)
         groups = defaultdict(list)
         for pid, ids in aliases.items():
             if len(ids) <= 1:
@@ -188,6 +195,13 @@ def for_board(directory, sport, rows):
                     if size > MAX_RESPONSE:
                         return out
                     out[key] = own
+        # Keep provider identities unchanged. Only send the existing roster
+        # URL under its own official key, after all ordinary photos fit.
+        for key in sorted(roster - out.keys()):
+            size += len(key) + len(available[key]) + 6
+            if size > MAX_RESPONSE:
+                break
+            out[key] = available[key]
         return out
     except Exception:
         return {}

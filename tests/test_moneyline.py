@@ -361,7 +361,7 @@ def test_adapters_send_user_agent_and_bounded_timeouts(monkeypatch, batch, calls
     assert len(kraw["books"]) == 10 and not kraw["book_errors"]
 
 
-def test_book_timeouts_degrade_but_listing_timeout_fails_refresh():
+def test_book_timeouts_degrade_but_listing_timeout_fails_refresh(gate_clock):   # gate_clock: no real gamma pacing wait
     s = _Session(timeout_on=("/orderbook", "clob.polymarket.com"))
     kraw = kalshi.fetch(s, now=NOW)
     assert len(kraw["book_errors"]) == 10

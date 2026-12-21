@@ -40,7 +40,7 @@ def test_tuned_record_keeps_raw_and_tuned_chances_and_passes_the_model_band(monk
     at.daily("cbb", rows, d=tmp_path, now=NOW)
     po, pu, pp = 0.54, 0.36, 0.10                                           # decided Over chance 0.60
     args = ("cbb", po, pu, pp, ("over", "under"), "prizepicks", protocol.MODEL_VERSION)
-    kw = dict(env={}, stat="rebounds", scope="full_game", model_artifact_sha256=protocol.MODEL_ARTIFACT_SHA256)
+    kw = dict(env={"SCOUT_NEWSPORTS_OPEN": "0"}, stat="rebounds", scope="full_game", model_artifact_sha256=protocol.MODEL_ARTIFACT_SHA256)
     off = nsp.grade(*args, **kw)
     assert member._model_band("cbb", _row(off, po, pu, pp)) == policy.letter_for(0.60) == "B+"
     monkeypatch.setenv("AUTO_TUNE", "1")

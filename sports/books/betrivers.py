@@ -17,7 +17,7 @@ import re
 
 from .. import net
 from ..lines import utc_iso
-from .base import ALTERNATE, PROMO, STANDARD, Event, FetchResult, Provider, make_offer
+from .base import ALTERNATE, PROMO, STANDARD, Event, FetchResult, Provider, kambi_404_withdrawn, make_offer
 
 BASE = "https://eu-offering-api.kambicdn.com/offering/v2018"
 PATHS = {"nba": "basketball/nba", "nfl": "american_football/nfl"}
@@ -137,6 +137,9 @@ class BetRivers(Provider):
                                 params={**PARAMS, "includeParticipants": "true"}, tries=1)
             res.requests, res.http_status, res.offers = 1, 200, parse_props(body, lg, event)
         except net.HttpError as e:
+            if e.status == 404 and not e.held and kambi_404_withdrawn():     # this event is gone, the book is fine
+                res.requests, res.http_status, res.offers, res.withdrawn = 1, 404, [], True
+                return res
             res.requests, res.http_status, res.error, res.blocked = int(not e.held), e.status, str(e), e.status in (401, 403)
             res.not_before = e.not_before_iso
         except (ValueError, KeyError, TypeError, AttributeError) as e:   # non-JSON 200 / bad odds (make_offer) (bug #37)

@@ -1226,6 +1226,8 @@ class Scheduler:
         self._handoff_since = {}                        # job held by a hand-off -> (its scheduled start, held since)
         # sched-boot-1220: (1) the Kalshi turn, (2) core ingest before the archive after a boot (flags above)
         self.kalshi_turn = kalshi_turn_on()
+        self.daily_fill = _flag_on("SPORTS_SCHED_DAILY_FILL", True)
+        self._sheets_catchup_until = 0.
         self.core_first = core_first_on()
         self._kalshi_pass = None                        # (1): the exclusive wait Kalshi last took its turn before
         self._kalshi_hold = None                        # (1): the exclusive job held for while Kalshi's turn runs
@@ -1618,6 +1620,11 @@ class Scheduler:
         # protected above crowd out the very logs those cards depend on.
         if name in ("history", "settle-post") and self._member_until and self.now() < self._member_until:
             own = min(900., float(own or 900.))
+        # After the long writer, an exclusive and a backlog of maintenance
+        # can take the next 20+ minutes. Age sheets after one missed cycle
+        # for this recovery window. No bump to ordinary or startup work.
+        if name == "sheets" and self.now() < self._sheets_catchup_until:
+            own = min(300., float(own or 300.))
         return min(self.starve_s, float(own)) if own else self.starve_s
 
     def _draining(self, due, t):
@@ -1656,6 +1663,90 @@ class Scheduler:
         rec = JOBS[name].get("recent_ran_s")
         return (self.specs[name]["cls"] == HEAVY and bool(rec) and bool(names)
                 and max(rec) + self.tick_s < self._left_s(names))
+
+    def _daily_fills(self, due, t):
+        """Bounded exceptions to a waiting reservation, never to a running job's gates.
+
+        The cheap grades-daily check took 3-4 s, the full pass 1,539 s. After 4 s
+        _left_s predicted zero spare time for the entire pass. A waiting exclusive
+        or settlement (same model-daily lock) then left a heavy slot idle. During
+        a confirmed overrun only, allow short, late board work beside the writer.
+        The reservation may wait for the tail of a fill if daily ends first. A
+        slow fill loses eligibility on its next turn. Never speculate on a first
+        run, or close to the daily timeout. No change to any job's next_start.
+        """
+        daily = self.running.get("grades-daily")
+        if not daily or not self.daily_fill:
+            return ()
+        elapsed = t - daily[1]
+        history = JOBS["grades-daily"].get("recent_ran_s")
+        if elapsed < 150 or not history or elapsed < min(history) + 120:
+            return ()
+        # Allow the maintenance backlog two hourly cycles to clear. This
+        # changes queue priority only. No recovery state persists over boot.
+        self._sheets_catchup_until = t + 7200.
+        remaining = self.specs["grades-daily"]["timeout_s"] - elapsed
+        member = JOBS.get("new-sports-member") or {}
+        last = member.get("last_start")
+        aged = (member.get("enabled") and "new-sports-member" not in self.running
+                and last is not None and t - last >= 90)
+        eligible = {}
+        for n in due:
+            if n not in ("ui-snapshots-nba", "ui-snapshots-nfl", "ingest-nba", "ingest-nfl",
+                         "sheets", "new-sports-shadow"):
+                continue
+            if aged and n in ("ui-snapshots-nba", "ui-snapshots-nfl", "new-sports-shadow"):
+                continue
+            rec = JOBS[n].get("recent_ran_s")
+            late = self._overdue(n, t)
+            if late >= 120 and rec and max(rec) + self.tick_s <= 150 and max(rec) + self.tick_s < remaining:
+                eligible[n] = late
+        # A 640 MB NBA build beside the 540 MB writer has only 20 MB
+        # spare. Leave the next gap between lights for an aging board.
+        # Only these extra fills yield here. Ordinary starts are unchanged.
+        oldest = max((v for n, v in eligible.items() if n.startswith("ui-snapshots-") or n == "sheets"), default=0)
+        return tuple(n for n, v in eligible.items() if oldest <= 240 or v >= oldest)
+
+    def _settlement_turn(self, waiting, t):
+        """Recover one measured pair after the writer blocked settlement.
+
+        The success deadline is 2,700 s. A 517 s model-forward plus 190 s
+        settle and 178 s post can exhaust the last 1,050 s. Use the age
+        of actual success (uptime on boot), not the already-delayed due
+        time. Never spend an exclusive wait on unknown or long estimates.
+        """
+        post = "settle-post"
+        if t >= self._sheets_catchup_until or post not in waiting or "grades-daily" in self.running:
+            return False
+        success = JOBS[post].get("last_ok_at")
+        if t - (self.boot_t if success is None else success) < 1650:
+            return False
+        for name in ("settle", post):
+            state = JOBS.get(name) or {}
+            history = state.get("recent_ran_s")
+            if state.get("failures_in_a_row") or not history or max(history) + self.tick_s > 240:
+                return False
+        return True
+
+    def _shadow_during_recovery(self, waiting, t, excl=None):
+        """Let an overdue forecast finish in a measured window. Use the
+        running follow-up or a protected follow-up waiting on its prerequisite.
+        After two missed cycles also use the exclusive drain when the shortest
+        measured remaining blocker outlasts the longest forecast plus a tick.
+        """
+        name = "new-sports-shadow"
+        if t >= self._sheets_catchup_until or self._overdue(name, t) < 300:
+            return False
+        rec = JOBS[name].get("recent_ran_s")
+        if JOBS[name].get("failures_in_a_row") or not rec or max(rec) + self.tick_s > 150:
+            return False
+        left = self._left_s(["settle-post"])
+        if "settle" in self.running and self._settlement_turn(waiting, t):
+            left = min(JOBS["settle-post"]["recent_ran_s"])
+        if excl and self._overdue(name, t) >= 600:
+            measured = [n for n in self._blocking(excl) if JOBS[n].get("recent_ran_s")]
+            left = max(left, self._left_s(measured))
+        return max(rec) + self.tick_s < left
 
     def _blocking(self, name):
         """The running jobs `name` cannot start beside (an exclusive job: every non-beside one; a heavy job: a shared
@@ -2089,11 +2180,15 @@ class Scheduler:
         held = None                                     # an urgent job waiting for a slot
         due = self.due()
         waiting = set(due)
+        settlement = self._settlement_turn(waiting, t)
+        if settlement:
+            due.sort(key=lambda n: n not in ("settle", "settle-post"))
         # an exclusive job waiting for everything else to finish; one that has waited drain_s holds every start from
         # the top of the queue (urgent ones too), not only the starts after it
         excl = self._draining(due, t)
         excl_gate = "drain" if excl is not None else None   # r9-1204 telemetry: which hold (never read by admission)
         handoff = self._handoff_target(due, t)          # sched-sweep-1212 (2): None with the flag off
+        daily_fills = self._daily_fills(due, t)
         kh = self._kalshi_hold                          # sched-boot-1220 (1): the exclusive job Kalshi's turn went before
         kr = self.running.get("ingest-kalshi")
         if kh is not None and (kh in self.running or kh not in waiting
@@ -2167,12 +2262,32 @@ class Scheduler:
                     JOBS[name]["queued_since"] = t
                 self._deferred(name, "handoff")
                 continue
+            if name in daily_fills and (excl is not None or (held and "grades-daily" in self._blocking(held))) \
+                    and self._fits(name):
+                self.start(name)
+                continue
+            if ((settlement and name in ("settle", "settle-post"))
+                    or (name == "new-sports-shadow" and self._shadow_during_recovery(waiting, t, excl))) and self._fits(name):
+                self.start(name)
+                continue
             if excl is not None and name != excl:
                 # behind a waiting exclusive job only a job that may run beside it (books, the light jobs) may start,
                 # and only if the exclusive job still fits beside every such job once the others (which it waits for
                 # anyway) are done - so neither ever starves the other
                 beside = sum(self.specs[n]["cap_mb"] for n in self.running
                              if self._beside(self.specs[n]) and n not in self.lane)     # r9-1204: lane left out
+                # Shadow is LIGHT but cannot overlap model-forward (400 + 850 MB).
+                # Both shadow and the writer must leave before the exclusive fits.
+                # For priority lights only, reserve against the surviving jobs.
+                # _fits still counts *all* incumbents against the real budget.
+                if self.daily_fill and "new-sports-shadow" in self.running \
+                        and ("grades-daily" in self.running or (t < self._sheets_catchup_until
+                             and ("settle" in self.running or "settle-post" in self.running))) \
+                        and "new-sports-shadow" not in self.lane and name in (
+                            "new-sports-member", "books", "picks-ingest", "slips-ingest", "picks-settle", "slips-settle"):
+                    shadow_mb = self.specs["new-sports-shadow"]["cap_mb"]
+                    if shadow_mb + self.specs[excl]["cap_mb"] > self.budget:
+                        beside -= shadow_mb
                 if self._beside(spec) and self._fits(name) and \
                         beside + spec["cap_mb"] + self.specs[excl]["cap_mb"] <= self.budget:
                     self.start(name)

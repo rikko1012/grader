@@ -334,3 +334,10 @@ def test_gradecheck_scores_the_walk_forward_pc1_chance_without_look_ahead(tmp_pa
     chance_cal.weights_path().unlink()
     chance_cal.reset_cache()
     assert _run(w)["counts"]["chance_pc1"] == 0                        # pc-1 off: the previous rule
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

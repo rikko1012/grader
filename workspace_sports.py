@@ -82,7 +82,10 @@ PB_STAKE_TEXT = "No stake: this side's grade holds only when pushes are excluded
 PBASIS_EXCL, PBASIS_INCL, CHANCE_EXCL_LABEL = "excl_push", "incl_push", "Chance excluding pushes"
 # record["scout"]["no_stake"] (present only when set): "no_edge" (n4s-1, x.pe False) or "push_basis" (pb-1, x.pb) - the
 # one key the stake, the card ("Behind the grade"), the hub sort tier and Auto-build (slip_quality) read
-NO_STAKE_TEXT = {"no_edge": N4_STAKE_TEXT, "push_basis": PB_STAKE_TEXT}
+# ga-1 (gradecore/open_grades, owner 2026-12-21 "grade any prop", LETTERS ONLY): a letter a closed gate held or demoted before
+# (sports x.ga) shows with its chance at 0U and is never an Auto-build leg, POTD or staked pick. = web/sports/table.js
+GA_STAKE_TEXT = "No stake on this grade."
+NO_STAKE_TEXT = {"no_edge": N4_STAKE_TEXT, "push_basis": PB_STAKE_TEXT, "grade_only": GA_STAKE_TEXT}
 # qa-boards-1210 (boards-6): cf-1 rows (the stat has no fitted calibration; x.cr) - why the stake is 0, in members' words
 CF1_STAKE_TEXT = "No stake: this stat's chances have no fitted calibration, so no stake is drawn from them."
 HOLD_DETAIL = "{LG} grades are switched off."     # only under the owner's kill switch SPORTS_CONTAIN_<LG>=1 (ct-1b)
@@ -115,6 +118,12 @@ _BREAK = {"until": 0.0}
 # A timed-out optional panel or empty cold board cannot trip every other
 # sport on sign-in. Only bounded, known keys are allowed into this map.
 _BOARD_BREAK = {
+    # A failed member research read cannot answer whether a different slip
+    # can be tracked. Keep real validation outages on their own cooldown.
+    # NBA/NFL use one shared endpoint. No per-pick keys or payloads here.
+    ("/api/sports/picks/check", "", ""): {"until": 0.0},
+    **{("/api/sports/newsports/validate", sport, ""): {"until": 0.0}
+       for sport in ("mlb", "nhl", "wnba", "cfb", "cbb", "cod", "valorant")},
     **{("/api/sports/board", league, part): {"until": 0.0}
        for league in LEAGUES for part in ("primary", "more", "view", "inventory", "prices")},
     **{("/api/sports/expansion/board", sport, part): {"until": 0.0}
@@ -133,7 +142,9 @@ _BOARD_BREAK = {
 
 def _hold(path, query):
     q = query or {}
-    if path == "/api/sports/board":
+    if path == "/api/sports/picks/check":
+        key = (path, "", "")
+    elif path == "/api/sports/board":
         key = (path, q.get("league"), q.get("part", "primary"))
     elif path == "/api/sports/archive":
         key = (path, q.get("league"), "")
@@ -784,6 +795,12 @@ def record_of(lg, doc, m, q, view):
     # n4s-1 / pb-1 (sports/board_view): a shown side with no stake (precedence no_edge > push_basis; a cf-1 calibration
     # fallback Lean carries no stake block at all, see below)
     no_stake = None if not (lean and grade) else "no_edge" if signal.get("pe") is False else "push_basis" if signal.get("pb") else None
+    # A cached pre-marker forecast can still carry the calibration failure on ca.
+    # Keep the displayed side and grade, but never apply a legacy stake floor.
+    if lg == "nfl" and lean and grade in ("A", "B", "C") and (q.get("ca") or {}).get("calfb"):
+        signal = dict(signal, ga="ga-1")
+    if lean and grade and signal.get("ga"):
+        no_stake = "grade_only"     # ga-1: an opened letter - 0U, never a leg (no_edge / push_basis never mark such a quote)
     # pb-2 display basis: keyed on the SERVER's x.pbasis / x.pp (a board built before pb-2 has neither - then every chance
     # prints as before), and only when x.pp is the record's own push chance (x.pp is rounded to 4 dp)
     pp_, xpp = (sc.get("pp") if sc else None), signal.get("pp")
@@ -831,6 +848,8 @@ def record_of(lg, doc, m, q, view):
                                               target["projection"], target["rotation"])
     if no_stake:
         rec["scout"]["no_stake"] = no_stake
+    if lean and grade and signal.get("ga"):
+        rec["scout"]["ga"] = signal["ga"]      # ga-1 marker: POTD, alerts, Auto-build and units_all.approved read it
     if sc:
         rec["scout"]["chance_basis"] = PBASIS_EXCL if excl else PBASIS_INCL
     if shown:
@@ -893,6 +912,8 @@ def record_of(lg, doc, m, q, view):
          "lean": lean, "start": ev.get("start_utc"), "started": bool(ev.get("started") or ev.get("locked")), "e": m.get("e"), "pid": m.get("pid"), "name": m.get("n") or "", "team": team, "st": m.get("st"),
          "scope": scope, "rev": rec["offer"]["revision"], "read_rev": rec["scout"]["read_rev"], "rid": rid, "pkey": pkey, "variant":q.get('v'),
          "line_type": rec["market"]["line_type"], "oid": oid}
+    if rec["scout"].get("ga"):
+        x["ga"] = rec["scout"]["ga"]
     if str(signal.get("b") or "").startswith("av_"):
         # fix-labels-1220 (D7): server-side only (never in the board body) - workspace_listings names the same fact on period rows
         x["av"], x["av_t"] = signal["b"], signal.get("t")
@@ -1395,7 +1416,10 @@ def _sided_rank(doc, m, q):
     0 a letter A / B / C, 1 Lean, 2 a side without a letter or an n4s-1 side with no positive edge (0U), 3 no side - from
     _read_of, the same read record_of shows."""
     _, _, _, lean, _, grade = _read_of(doc, m, q)
-    if lean and ((q.get("x") or {}).get("pe") is False or (q.get("x") or {}).get("pb")):
+    x_ = q.get("x") or {}
+    if lean and x_.get("ga") and isinstance(x_.get("ga0"), dict):
+        return 3 if x_["ga0"].get("b") else 1   # ga-1: an opened letter keeps the base quote's place (held / Lean)
+    if lean and (x_.get("pe") is False or x_.get("pb")):
         return 2                            # n4s-1 / pb-1: a side kept with no stake (0U) ranks with unlettered sides
     if grade in ("A", "B", "C"):
         return 0
@@ -1933,7 +1957,7 @@ def check_leg(srv, leg, lg, now):
             "_x": x, "_ident": {"nick": x["pkey"], "prop": x["st"], "scope": x["scope"], "match_slug": x["e"], "match_key": x["e"], "platform": book, "line": x["l"], "side": side},
             "_rule": {"sport": lg, "book": book, "team": f"{lg}:{x['team']}" if x["team"] else "", "nick": x["name"], "side": side, "event": x["e"]},
             "_ev": {"name": x["name"], "sport": lg, "match": x["e"], "line": x["l"], "multiplier": offered, "on_side": side == x["lean"],
-                    "p": None if x["po"] is None else (x["po"] if side == "over" else x["pu"]), "tag": x["model"], "prop": x["st"], "scope": x["scope"]}}
+                    "p": None if x.get("ga") or x["po"] is None else (x["po"] if side == "over" else x["pu"]), "tag": x["model"], "prop": x["st"], "scope": x["scope"]}}
 
 
 def payload(x, leg, res, e):

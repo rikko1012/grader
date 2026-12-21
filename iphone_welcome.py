@@ -11,7 +11,21 @@ from functools import lru_cache
 
 APP_UA = re.compile(r"(?:^|\s)PropGraderApp/1\.0(?=\s|$)")
 PREFIX = "/iphone/"
+# Original 160px portraits from the same 17 Dec board captures as the
+# examples. Only these versioned local files are public. Never import a path
+# from a row or request the live member image index for a guest.
+_PORTRAITS = {
+    ("cs2", "BBL", "salazar"): "sample-cs2-salazar-e09f982325.webp",
+    ("cs2", "HEROIC", "MartinezSa"): "sample-cs2-martinezsa-c567b66ed8.webp",
+    ("cs2", "HEROIC", "susp"): "sample-cs2-susp-43618c82a1.webp",
+    ("cs2", "HEROIC", "Chr1zN"): "sample-cs2-chr1zn-0573184a1c.webp",
+    ("cs2", "HEROIC", "nilo"): "sample-cs2-nilo-96a36f85c0.webp",
+    ("cs2", "HEROIC", "Brollan"): "sample-cs2-brollan-a06c1077ed.webp",
+    ("nfl", "LAC", "Ladd McConkey"): "sample-nfl-mcconkey-f39f4eaf2d.webp",
+    ("nba", "PHI", "LeBron James"): "sample-nba-james-2b344f870c.webp",
+}
 ASSETS = {
+    **{name: "image/webp" for name in _PORTRAITS.values()},
     "field.webp": "image/webp",
     "PGWDisplay-ExtraBold.woff2": "font/woff2",
     "PGWSans-Semibold.woff2": "font/woff2",
@@ -65,10 +79,20 @@ def _pick(obj, keys):
     return {key: obj[key] for key in keys.split() if key in obj}
 
 
+def _portrait(row, sport):
+    key = (sport, row.get("team"), row.get("name"))
+    if all(isinstance(v, str) for v in key):
+        asset = _PORTRAITS.get(key)
+        if asset:
+            row["portrait"] = asset
+
+
 def example(source, sport, approved):
     """Project only the fields the published examples actually use."""
     c = source["cards"][sport]
     card = _pick(c, "sport name team opp role stat per app line side p g proj")
+    if card.get("sport") == sport:
+        _portrait(card, sport)
     card["lines"] = [_pick(r, "app label line side p g from") for r in c["lines"] if r["app"] in approved]
     card["hist"] = {k: _pick(t, "n over under") for k, t in c["hist"].items()
                     if k in ("l5", "l10", "l20", "h2h", "szn")}
@@ -78,6 +102,8 @@ def example(source, sport, approved):
         card["duo"]["rivals"] = []
         for r in duo["rivals"]:
             row = _pick(r, "name role team maps met won series")
+            if card.get("sport") == sport and row.get("team") == card.get("opp"):
+                _portrait(row, sport)
             row["stats"] = [[label, a, b] for label, a, b in r["stats"]]
             card["duo"]["rivals"].append(row)
     else:

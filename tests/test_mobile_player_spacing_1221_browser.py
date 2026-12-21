@@ -103,3 +103,100 @@ def test_tablet_cards_keep_tappable_controls_and_aligned_grades(browser, env, mo
         clean(page)
     finally:
         context.close()
+
+
+@pytest.mark.parametrize("width", [320, 390, 768, 1024, 1440])
+def test_card_line_first_screen_and_book_mark(browser, env, monkeypatch, width):
+    """Use the loaded quote and keep side changes on the native card controls."""
+    monkeypatch.setenv("SCOUT_RESEARCH_1220", "1")
+    setup(env, monkeypatch, "dark")
+    context, page = l3_page(browser, env, {"width": width, "height": 844})
+    try:
+        open3(page, "cs2", WANT["cs2"][0])
+        page.evaluate("document.fonts.ready")
+        details = page.locator("#hub-detail")
+        before = details.evaluate("""d => {
+            const rec=d.querySelector('.h-card-head').__v3Card.doc.record,
+                q=s=>d.querySelector(s), rect=s=>q(s)?.getBoundingClientRect(),
+                source=rect('.h-dec-line>.pg-book-logo'), select=rect('#hub-card-line'),
+                price=rect('.h-dec-chance>b'), pick=rect('.h-side-toggle'),
+                share=rect('.h-share'), star=rect('.h-star'), name=rect('#hub-card-title');
+            return {
+                book:rec.offer.platform,
+                logo:q('.h-dec-line>.pg-book-logo')?.dataset.book,
+                quote:q('#hub-card-line').value,
+                positioned:source && source.left>select.left && source.right<select.left+parseFloat(getComputedStyle(q('#hub-card-line')).paddingLeft),
+                decisions:price.bottom < pick.top && price.bottom < select.top,
+                actions:share.right<=star.left && (share.bottom<=name.top || name.right<=share.left),
+                portrait:rect('.h-card-head .u-face,.h-card-head .v3p-avatar')?.width || 0
+            };
+        }""")
+        assert before.get("logo") == before["book"] and before["positioned"], before
+        assert before["decisions"] and before["actions"] and before["portrait"] >= 50, before
+        alternate = details.locator('.h-side-toggle button[aria-pressed="false"]').first
+        alternate.click()
+        page.wait_for_selector("#hub-decision .h-dec-line>.pg-book-logo")
+        assert details.locator("#hub-card-line").input_value() == before["quote"]
+        assert details.locator(".h-dec-line>.pg-book-logo").count() == 1
+        assert details.locator(".h-dec-line>.pg-book-logo").get_attribute("data-book") == before["book"]
+        clean(page)
+        assert not page.errors
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("width", [320, 390, 1280])
+def test_series_and_book_changes_keep_the_reading_position(browser, env, monkeypatch, width):
+    setup(env, monkeypatch, "dark")
+    context, page = l3_page(browser, env, {"width": width, "height": 844}, "dark")
+    try:
+        open3(page, "cs2", "vargo")
+        page.evaluate("document.fonts.ready")
+        card = page.locator("#hub-detail")
+        bar = card.locator(".v3p-c2__bar").nth(3)
+        bar.evaluate("el=>el.scrollIntoView({block:'center'})")
+        page.wait_for_timeout(150)
+        y = bar.bounding_box()["y"]
+        bar.click()
+        page.wait_for_function("document.querySelectorAll('.v3p-c2__bar')[3].getAttribute('aria-pressed')==='true'")
+        page.wait_for_timeout(150)
+        assert abs(bar.bounding_box()["y"] - y) < 5
+        tab3(page, "lines")
+        choices = card.locator('[data-hub="detail-line"]')
+        line = choices.filter(has_text="34.5").first
+        line.evaluate("el=>el.scrollIntoView({block:'center'})")
+        page.wait_for_timeout(150)
+        y = line.bounding_box()["y"]
+        # A slow request must leave the table on screen. The member may
+        # choose a different offer before the original answer arrives.
+        waiting = []
+        page.route("**/api/upgrade/line?*", lambda route: waiting.append(route))
+        line.click()
+        page.wait_for_function("document.querySelector('.h-line-shop [aria-busy=true]')!==null")
+        assert abs(line.bounding_box()["y"] - y) < 4
+        assert card.get_attribute("data-v3tab") == "lines"
+        if width == 390:
+            other = choices.filter(has_text="42.5").first
+            other.click()
+            page.wait_for_function("document.querySelector('.h-line-shop [aria-busy=true]')?.textContent.includes('42.5')")
+            line = other
+        page.wait_for_timeout(150)
+        assert len(waiting) == (2 if width == 390 else 1)
+        want = line.get_attribute("data-id")
+        before = line.bounding_box()["y"]
+        waiting[-1].continue_()
+        page.wait_for_function("id => document.querySelector('#hub-detail').dataset.id === id", arg=want)
+        if len(waiting) == 2:
+            waiting[0].continue_()
+        page.wait_for_timeout(350)
+        assert line.get_attribute("aria-pressed") == "true"
+        assert card.get_attribute("data-v3tab") == "lines"
+        drift, top, remaining = card.evaluate("""(box, y) => {
+            const current=box.querySelector('.h-line-shop [aria-pressed=true]');
+            return [current.getBoundingClientRect().top-y,box.scrollTop,box.scrollHeight-box.clientHeight-box.scrollTop];
+        }""", before)
+        assert top > 0
+        assert abs(drift) < 5 or (remaining <= 2 and 0 < drift < 60), (drift, top, remaining)
+        assert not page.errors
+    finally:
+        context.close()

@@ -228,14 +228,20 @@ def _row_problem(row, sport, now):
     return None
 
 
+GA_MARK = "ga-1"                                  # = gradecore.open_grades.MARK (the sports service's policy["ga"])
+GA_STAKE_TEXT = "No stake on this grade."         # = workspace_sports.GA_STAKE_TEXT
+
+
 def _graded(row):
     """(letter, stake, side, p_side, slip_ok) only when the policy authorised this row, its side is offered AND the model's own
     side is offered (os-3 model_side_not_offered: offer_sides.model_side on the forecast's two chances); else None."""
     pol, o, f = row["policy"], row["offer"], row["forecast"]
     side = pol.get("chosen_side")
-    if not (pol.get("letters") and pol.get("letter") and pol.get("slip_ok") and side in (o.get("sides") or {})
+    opened = pol.get("ga") == GA_MARK and not pol.get("slip_ok") and pol.get("stake_units") == 0
+    if not (pol.get("letters") and pol.get("letter") and (pol.get("slip_ok") or opened) and side in (o.get("sides") or {})
             and _num(pol.get("chosen_p")) and _num(pol.get("stake_units"))):
         return None
+    raw = pol["chosen_p"]
     tuning = pol.get("auto_tune")
     if tuning is not None:
         if (not isinstance(tuning, dict) or not isinstance(tuning.get("v"), str) or not tuning["v"]
@@ -245,11 +251,21 @@ def _graded(row):
         raw, adjusted = tuning["raw_chances"].get(side), tuning["chances"].get(side)
         mass = f["p_over"] + f["p_under"]
         if (not _num(raw) or not _num(adjusted) or not 0 <= adjusted <= 1 or not 0 <= raw <= 1
-                or mass <= 0 or abs(f["p_" + side] / mass - raw) > 1e-6
-                or pol["chosen_p"] not in (raw, adjusted) or pol["chosen_p"] > raw):
+                or mass <= 0
+                or pol["chosen_p"] not in (raw, adjusted) or pol["chosen_p"] > raw
+                or (pol["chosen_p"] != raw and pol["chosen_p"] < .5)):
             return None
     ms, _ = offer_sides.model_side({"p_over": f.get("p_over"), "p_under": f.get("p_under")})
     if ms is not None and ms not in (o.get("sides") or {}):
+        return None
+    # A policy cannot supply its own probability independently of the
+    # joined forecast. The policy excludes pushes when selecting a side.
+    if pol.get("ga") and not opened:
+        return None
+    po, pu = f["p_over"], f["p_under"]
+    if (side not in ("over", "under") or (ms and side != ms) or po + pu <= 0
+            or not 0 <= pol["chosen_p"] <= 1
+            or abs(raw - (po if side == "over" else pu) / (po + pu)) > 1e-6):
         return None
     return pol["letter"], float(pol["stake_units"]), side, float(pol["chosen_p"])
 
@@ -336,6 +352,22 @@ def _event_teams(o):
     return sorted(pair, key=str.casefold)
 
 
+def _history_reason(row, sport, fallback):
+    # Preserved separately from the price clock. Seeing the same quote again does not
+    # extend a sample's lifetime, and a research log never supplies this count.
+    quote = row.get("quote") or {}
+    gap = quote.get("history_requirement")
+    if quote.get("missing_reason") != "forecast_not_ok" or not isinstance(gap, dict):
+        return fallback
+    n, minimum = gap.get("usable_games"), gap.get("min_games")
+    if (type(n) is not int or type(minimum) is not int or not 0 <= n < minimum
+            or (_ts(gap.get("until")) or 0) <= time.time()):
+        return fallback
+    unit = "map" if sport in ("cod", "valorant") else "game"
+    context = "in one mode" if sport == "cod" else "for this stat"
+    return f"{n} usable {unit}{'' if n == 1 else 's'} {context}. The model needs {minimum}."
+
+
 def _bare_record(row, sport):
     """ns-all-lines-1212: an offer with no forecast, worded as main's ungraded rows (workspace_sports.no_forecast): "No forecast"
     / "Stat not graded" / "Line not graded". Point-only research cannot supply a chance, letter, stake or slip."""
@@ -351,6 +383,7 @@ def _bare_record(row, sport):
             "other_model": "This offer has no forecast from the current model.",
             "identity_not_bound": "The player and matchup could not be verified for this offer.",
         }.get((row.get("quote") or {}).get("missing_reason"), reason)
+        reason = _history_reason(row, sport, reason)
 
     def side(name):
         v = (o.get("sides") or {}).get(name)
@@ -440,11 +473,13 @@ def _estimate(rec, f, sides):
 
 def _college_projection(row, sc):
     """An expected total only. The policy and chance still come from the original receipt."""
+    from history_point.rate_projection import descriptive_letter
     p, o, f = row.get("rotation"), row["offer"], row["forecast"]
     if (not isinstance(p, dict) or p.get("model") != "workload-1@ef187d29fe1a87f618c0"
             or f.get("version") != "ns-base-3" or o.get("sport") != "cbb"
             or o.get("stat") not in ("points", "pra", "pa", "pr") or o.get("scope") != "full_game"
-            or o.get("variant") != "standard" or row.get("inferred_roster") or row["policy"].get("letters")
+            or o.get("variant") != "standard" or row.get("inferred_roster")
+            or (row["policy"].get("letters") and not descriptive_letter(row["policy"]))
             or not _num(p.get("mean")) or not 0 < p["mean"] <= 200
             or not _num(p.get("minutes")) or not 0 < p["minutes"] <= 70
             or type(p.get("games")) is not int or not 3 <= p["games"] <= 20
@@ -566,6 +601,11 @@ def _use_workload(row, rec, sibling=None):
     total, n, rev = measured
     source = "Ice time and recent performance" if rec["sport"] == "nhl" else "Playing time and recent performance"
     msg = f"{source} across {n} games inform this total. The chance uses a separate distribution."
+    # rr-1221: read_rev follows what the card shows, not the sealed digest. The seal binds join.evaluated_at /
+    # expires_at / *_age_s, which every renewal of an unchanged quote rewrites (~20 s snapshots vs a 60 s board
+    # poll), so the card refused its own board row as "offer changed". SCOUT_NS_READREV_STABLE=0 = old digest.
+    if os.environ.get("SCOUT_NS_READREV_STABLE", "1") != "0":
+        rev = hashlib.sha256(json.dumps([version, n, total], sort_keys=True).encode()).hexdigest()
     sc.update(projection=total, projection_model=version, projection_at=row["forecast"]["forecast_at"],
               workload_games=n, read_rev=row["forecast"]["id"] + "-" + rev[:16])
     sc["hold"]["reason"] = sc["validation"]["detail"] = msg
@@ -610,17 +650,19 @@ def _record(row, sport, shared=None):
                                     "detail": f"Model estimate from {sample} completed {unit} at the same stat and period."}},
            "history": {**tally, **research_trends.fields(h.get("games"), o["line"], tally["l10"]), "avg": h.get("avg"), "recent": None, "scope": o["scope"], "scope_label": period_label(o["scope"])},
            "market_chance": None, "state": {"kind": "ok", "reason": None}, "research_only": True, "slip_ok": False}
-    if g is not None:
+    # An opened research grade must not replace a verified point projection
+    # with the original distribution mean or hide a disagreement on the card.
+    workload_grade = g is not None and sport in ("cbb", "nhl") and row["policy"].get("ga") == GA_MARK
+    if g is not None and not workload_grade:
         letter, stake, s, p = g
         rec["scout"].update(side=s, p_side=p, grade=letter, units=stake, stake_reason=f"Stake {stake:g}U", hold=None,
                             p_over=f["p_over"] / decided, p_under=f["p_under"] / decided, p_push=f["p_push"])
-        tuning = row["policy"].get("auto_tune")
-        if tuning:
-            # Only the chosen chance was admitted. The alternate may have been rejected
-            # because it raised a grade. Keep the raw forecast and its push mass intact.
-            rec["scout"].update(p_over=p if s == "over" else 1 - p, p_under=p if s == "under" else 1 - p,
-                                auto_tune_version=tuning["v"])
         rec["slip_ok"] = True
+        if row["policy"].get("ga") == GA_MARK:
+            # ga-1 (owner 2026-12-21, LETTERS ONLY): a letter only the open policy gives - shown with its chance at 0U, never a
+            # slip leg, POTD, alert pick or staked row
+            rec["scout"].update(units=0.0, stake_reason=GA_STAKE_TEXT, ga=GA_MARK)
+            rec["slip_ok"] = False
     else:
         if sport == "cbb" and row.get("rotation"):
             _college_projection(row, rec["scout"])
@@ -639,6 +681,21 @@ def _record(row, sport, shared=None):
             rec["scout"]["hold"]["reason"] = "Roster inferred from PrizePicks and the last completed lineup. Research only."
             rec["scout"]["validation"]["detail"] = rec["scout"]["hold"]["reason"]
         sc = rec["scout"]
+        if workload_grade:
+            from history_point.rate_projection import descriptive_letter
+            sc.update(ga=GA_MARK, units=0.0, stake_reason=GA_STAKE_TEXT)
+            # The original hold and both numbers survive disagreement. Never
+            # convert a failed identity, unavailable side or withheld reading.
+            tuning = row["policy"].get("auto_tune")
+            raw_p = tuning["raw_chances"][g[2]] if tuning else g[3]
+            if (descriptive_letter(row["policy"]) and not row.get("inferred_roster")
+                    and sc.get("side") == g[2] and rec["offer"][g[2]]["offered"]
+                    and (sc.get("hold") or {}).get("short") == "Model estimate"
+                    and not any(sc.get(k) for k in ("rotation_split", "chance_withheld", "reliability", "letter_held"))
+                    and (sc.get("offer_fact") or {}).get("actionable") is not False
+                    and _num(sc.get("p_side")) and 0.5 < g[3] < 1
+                    and abs(f["p_" + g[2]] / decided - raw_p) < 1e-6):
+                sc.update(grade=g[0], hold=None)
         if (os.environ.get("SCOUT_MODEL_BANDS", "1") == "1"
                 and row.get("model_grade") in ("A+", "A", "A-", "B+", "B", "Lean")
                 and row["policy"].get("letters") is False and not row.get("inferred_roster")
@@ -648,6 +705,13 @@ def _record(row, sport, shared=None):
                 and (sc.get("offer_fact") or {}).get("actionable") is not False
                 and _num(sc.get("p_side")) and sc["p_side"] > 0.5):
             sc["model_grade"] = row["model_grade"]
+    if g is not None and rec["scout"].get("grade") and row["policy"].get("auto_tune"):
+        # Only after the raw forecast and any workload guards passed, expose the
+        # chosen pair, leaving the source forecast and push probability intact.
+        _, _, side_name, p = g
+        rec["scout"].update(p_side=p, p_over=p if side_name == "over" else 1 - p,
+                            p_under=p if side_name == "under" else 1 - p,
+                            auto_tune_version=row["policy"]["auto_tune"]["v"])
     return rec
 
 

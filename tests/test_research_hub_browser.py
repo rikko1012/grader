@@ -333,20 +333,47 @@ def test_malformed_saved_filters_cannot_break_the_board(ctx, env):
     assert not p.errors
 
 
+def _stale_board(route):
+    response=route.fetch(headers={**route.request.headers, 'if-none-match': ''})
+    d=response.json()
+    # The NBA fixture also has a FanDuel listing without a feed summary.
+    # Mark every offered source so this models a complete outage.
+    for r in d['records']:
+        d['feeds'].setdefault(r['offer']['platform'], {})
+    for f in d['feeds'].values():
+        f['state']='stale'
+    route.fulfill(response=response,json=d)
+
+
 def test_successful_response_with_stale_source_is_not_presented_as_current(ctx, env):
-    def stale(route):
-        h=dict(route.request.headers);h.pop('if-none-match',None)
-        response=route.fetch(headers=h)
-        d=response.json()
-        for f in d['feeds'].values():
-            f['state']='stale'
-        route.fulfill(response=response,json=d)
     p=hub(ctx, env)
-    p.route('**/api/upgrade/board',stale)
-    p.locator('#hub-sports [data-id=cs2]').click()
+    p.locator('#hub-rows .h-add:not([disabled])').first.wait_for()
+    p.route('**/api/upgrade/board*', _stale_board)
     p.locator('.h-toolbar [data-hub=refresh]').click()
-    p.wait_for_function("!document.querySelector('#hub-rows .h-add')")      # stale lines are left off, never labelled
+    p.locator('#hub-empty').filter(has_text='No current lines').wait_for()
+    p.wait_for_function("!document.querySelector('#hub-rows .h-add')")
+    assert not p.locator('#hub-rows [data-record]').count()
     assert p.locator('#hub-rows .h-add:not([disabled])').count()==0 and 'stale' not in p.locator('#hub-health').inner_text().lower()
+    assert 'Auto-build' in p.locator('#hub-sources').inner_text()
+    assert p.locator('#hub-empty [data-hub=refresh]').is_visible()
+
+
+def test_selected_stale_source_exits_to_other_current_sports(ctx, env):
+    p=hub(ctx, env)
+    p.route('**/api/upgrade/board',_stale_board)
+    p.locator('#hub-sports [data-id=cs2]').click()
+    p.locator('#hub-rows [data-record^="cs2|"] .h-add').first.wait_for()
+    p.locator('.h-toolbar [data-hub=refresh]').click()
+    # A selected sport with no current lines exits to All. Other sports
+    # remain usable, but no row or action from the stale source can survive.
+    p.locator('#hub-sports [data-id=cs2]').wait_for(state='detached')
+    p.locator('#hub-sports [data-id=all][aria-pressed=true]').wait_for()
+    p.locator('#hub-rows .h-add:not([disabled])').first.wait_for()
+    assert p.locator('#hub-rows [data-record^="cs2|"], #hub-rows .h-add[data-id^="cs2|"]').count()==0
+    assert 'stale' not in p.locator('#hub-health').inner_text().lower()
+    message=p.locator('#hub-sources').inner_text()
+    assert 'CS2' in message and 'Auto-build' in message
+    assert p.locator('#hub-empty').is_hidden() and not p.locator('#hub-empty button').count()
 
 
 def test_phone_keeps_filters_available_without_covering_first_prop(ctx, env):

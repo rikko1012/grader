@@ -125,16 +125,27 @@ def mvlean_active(league, forecast_at):
 
 
 def sel_on(league=None, stat=None):
-    """SPORTS_SEL1 (default ON): sel-1 shows this league's listed stats as Lean."""
+    """SPORTS_SEL1 (default ON): sel-1 shows this league's listed stats as Lean. (The display letter of ga-1's
+    SPORTS_SEL1_OPEN is mark_sel's; this answer - read by the manifest and every stake path - is unchanged.)"""
     return _on("SPORTS_SEL1", "1") and (league is None or (stat is None and league in SEL_STATS)
                                         or stat in SEL_STATS.get(league, ()))
 
 
 def mark_sel(league, row, x):
     """sel-1: an A-C letter on a stat that did not win above break-even on later results -> Lean (side and chance kept).
-    Uses the mvlean-1 mark fields, so marks_of / letter_for / the as-shown record read it like any board Lean."""
+    Uses the mvlean-1 mark fields, so marks_of / letter_for / the as-shown record read it like any board Lean.
+    ga-1 (SPORTS_SEL1_OPEN, owner 2026-12-21, letters only): the letter stays on the quote, marked x.ga with the Lean marks
+    sel-1 gives in x.ga0 - grade_marks, the slip pool, tracked picks and the stake read that Lean (0U, never a leg)."""
     if not x or not x.get("ln") or x.get("gr") not in ("A", "B", "C") or not sel_on(league, row.get("stat")):
         return False
+    from gradecore import open_grades
+    if open_grades.is_open("SPORTS_SEL1_OPEN") and not x.get("ga"):
+        base = {k: x[k] for k in ("b", "ln", "cr", "pe", "pb", "n4", "v") if k in x}
+        x["ga"] = open_grades.MARK
+        x["ga0"] = dict(base, gr="Lean", mr=SEL_VERSION)
+        return False
+    if x.get("ga"):
+        return False                # already an opened letter (its base marks say held / Lean)
     x["gr0"] = x["gr"]
     x["gr"] = "Lean"
     x["mr"] = SEL_VERSION
@@ -454,8 +465,8 @@ def feature_best(league, rows):
             x = q.get("x") or {}
             if x.get("b") or not x.get("ln") or x.get("gr") not in _LETTER_RANK or q.get("platform") not in PICKEM:
                 continue
-            if x.get("pb"):                     # pb-1 (board_view): a letter only on the no-push basis is 0U - never featured
-                continue
+            if x.get("pb") or x.get("ga"):      # pb-1 (board_view): a letter only on the no-push basis is 0U - never featured
+                continue                        # ga-1: an opened letter is 0U - never featured either
             if x["ln"] not in offered_sides(q):
                 continue
             pl = x.get("pl")
@@ -481,6 +492,11 @@ def marks_of(rows):
     for r in rows:
         for q in r.get("quotes") or ():
             x = q.get("x") or {}
+            if q.get("record_id") and x.get("ga") and isinstance(x.get("ga0"), dict):
+                # ga-1: an opened letter - the readers (slip pool, tracked picks) get the BASE quote's marks (held / Lean)
+                out[q["record_id"]] = {**{k: v for k, v in x["ga0"].items() if k in ("gr", "b", "ln", "cr", "mr", "pe", "n4", "pb")},
+                                       "ga": x["ga"]}
+                continue
             if q.get("record_id") and (x.get("mr") or x.get("bp") or x.get("b") == "side" or x.get("cr")
                                        or x.get("pe") is False or x.get("pb")):
                 keys = ("gr", "bp", "mr", "b", "ln", "cr") + (("pe", "n4", "pb") if x.get("pe") is False or x.get("pb")
@@ -717,6 +733,8 @@ def letter_for(league, rid, side, letter):
     m = marks(league).get(rid)
     if not m or m.get("ln") not in (None, side):
         return letter
+    if m.get("ga"):                              # ga-1: an opened letter - the base decision: held -> None, else Lean
+        return None if m.get("b") else ("Lean" if letter in _LETTER_RANK else letter)
     if m.get("b") == "side":
         return None
     if (m.get("mr") or m.get("cr")) and letter in _LETTER_RANK:    # mvlean-1 / cf-1 (calibration fallback): Lean

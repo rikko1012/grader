@@ -152,3 +152,10 @@ def test_the_registered_protocols_are_in_the_repo_and_match_their_pinned_hashes(
     assert hashlib.sha256((d / "EVAL_PROTOCOL.md").read_bytes()).hexdigest() == dp.PROTOCOL_SHA256
     assert hashlib.sha256((d / "DEV_PROTOCOL.md").read_bytes()).hexdigest() == \
         "d488282b774742791df8192cc8f91e26d85f136294639528cb5820c8c0f3d5d7"
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

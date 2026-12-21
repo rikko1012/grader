@@ -18,6 +18,7 @@ Kinds: "line" (a "Total ..." market), "milestone" (an "N+" ladder rung -> over N
 its period ("1h", "1q") and is never matched to a full-game line. Types with no target (touchdown scorers, double
 doubles) carry no line and are skipped.
 """
+import os
 import re
 import json
 import math
@@ -130,6 +131,7 @@ def parse(body, league, family, event_id, provider_id, provider_name, athletes=N
         price = american(_value(it.get("odds"), "american"))
         if sig in seen:                                  # the other side-unidentified price: keep the later update time
             r0 = seen[sig]
+            r0["_items"] += 1
             if price is not None: r0["_prices"].add(price)
             r0["provider_updated_at"] = max(x for x in (r0["provider_updated_at"], upd) if x) if (upd or
                                                                                                 r0["provider_updated_at"]) else None
@@ -143,7 +145,8 @@ def parse(body, league, family, event_id, provider_id, provider_name, athletes=N
                      "kind": "milestone" if milestone else "line", "raw_type_id": typ.get("id"), "raw_type": name,
                      "line": line, "line_open": (float(opened) - 0.5 if milestone else float(opened))
                      if opened is not None else None, "price_over": None, "price_under": None,
-                     "provider_updated_at": upd, "status": "open", "_prices": {price} if price is not None else set(), "_who": aid or f"team{tid}"})
+                     "provider_updated_at": upd, "status": "open", "_prices": {price} if price is not None else set(), "_who": aid or f"team{tid}",
+                     "_items": 1})
         seen[sig] = rows[-1]
     # prop identity: a standard line moves (same key, new history row); a milestone rung is its own prop. Two distinct
     # standard lines for one player and type at once (rare) are told apart by line.
@@ -152,9 +155,16 @@ def parse(body, league, family, event_id, provider_id, provider_name, athletes=N
         if r["kind"] == "line":
             k = (r["_who"], r["raw_type_id"])
             count[k] = count.get(k, 0) + 1
+    rung_over = dk and os.environ.get("SPORTS_DK_MILESTONE_OVER", "1") != "0"
     for r in rows:
         prices = sorted(r.pop("_prices"))
+        items = r.pop("_items")
         r["reported_prices"] = json.dumps(prices, separators=(",", ":")) if 0 < len(prices) <= 2 else None
+        # feeds-noblock-1221: an "N+" milestone rung is ONE item whose only price is the Over at N - 0.5 by definition (there is
+        # no Under rung). Only a signature seen exactly once with exactly one price gets a side; a pair, or a rung listed twice,
+        # stays unordered. Reference only, as before (never a consensus, EV or grade input). SPORTS_DK_MILESTONE_OVER=0 = off.
+        if rung_over and r["kind"] == "milestone" and items == 1 and len(prices) == 1:
+            r["price_over"] = prices[0]
         k = (r["_who"], r["raw_type_id"])
         tail = f":{r['line']}" if r["kind"] == "milestone" or count.get(k, 0) > 1 else ""
         r["prop_key"] = f"{league}:{event_id}:{provider_id}:{r.pop('_who')}:{r['raw_type_id']}{tail}"

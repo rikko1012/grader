@@ -52,6 +52,10 @@ html[data-ui-v3] .sc-tour__card .sc-tour__t{font:750 21px/1.24 PGBoardDisplay,va
   html[data-ui-v3] .sc-tour__card[data-step="row"] .sc-tour__t{margin-bottom:12px}
 }
 @media (max-width:639px){
+  /* A full-width coach has no route around its target. Commit the
+     geometry together so even the first tappable frame is clear.
+     The progress bar still animates between steps. */
+  html[data-ui-v3] .sc-tour__spot,html[data-ui-v3] .sc-tour__card{transition:none}
   html[data-ui-v3] .sc-tour__card{padding:16px 16px 12px;max-height:min(52vh,calc(100vh - 140px))}
   /* Keep the highlighted row clear of the scrollable explanation, including its add button. */
   html[data-ui-v3] .sc-tour__card[data-step="row"]{max-height:min(clamp(280px,46vh,52vh),calc(100vh - 140px))}

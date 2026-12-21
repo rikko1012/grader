@@ -206,3 +206,10 @@ def test_doubles_do_not_bypass_extreme_guard():
     o, facts, f = case("tennis", source("tennis"), .96)
     f.update(model_version="doubles-1", sample=0, doubles_model={"tier": "passed"})
     assert wx._record(o, facts, f)["scout"]["chance_withheld"]
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

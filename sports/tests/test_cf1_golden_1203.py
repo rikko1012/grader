@@ -9,6 +9,7 @@ tests/test_cf1_golden_records_1203.py.
 NBA after #110 (n4s-1 / pb-2, review 2026-12-03 step 1): main's golden is kept unchanged; the branch's NBA output must equal
 a regenerated, reviewed branch golden byte for byte (sports/tests/fixtures/n4push_golden_nba_branch.json), and the main ->
 branch diff must be exactly the reviewed key classes recorded beside it (repairs_1203b/n4push GOLDEN_DIFF.md)."""
+import pytest
 import json
 from pathlib import Path
 
@@ -201,3 +202,10 @@ def test_price_age_hold_changes_only_old_non_pickem_quotes(tmp_path, monkeypatch
             assert on[k] == off[k], k
         if changed == 0:
             assert on == off
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

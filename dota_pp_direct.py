@@ -72,10 +72,12 @@ def reset():
 def _fetch():
     """The one network call (tests replace it): prizepicks' complete-board read with the Dota league."""
     import requests
+    import feedgate
+    send = feedgate.wrap_get(requests.get, "web")     # feeds-noblock-1221: the web service's shared PrizePicks gate
 
     def get(url, params=None, **kw):
         kw["timeout"] = TIMEOUT
-        return requests.get(url, params=dict(params or {}, league_id=LEAGUE), **kw)
+        return send(url, params=dict(params or {}, league_id=LEAGUE), **kw)
     return prizepicks._direct_read(get)
 
 
@@ -187,6 +189,10 @@ def _refresh(gen):
             STATS["lines_errors"] += 1
     except Exception as e:                              # keep the last good board; the next read waits next_wait()
         with _LOCK:
+            if gen == _B["gen"] and getattr(e, "held", False) and hasattr(e, "until"):
+                # feeds-noblock-1221: the shared gate sent nothing (hold / budget / pace) - not a failed read
+                _B["retry_after"] = max(0.0, float(e.wait))
+                return
             if gen == _B["gen"]:
                 _B["error"] = f"{type(e).__name__}: {str(e)[:160]}"
                 _B["fails"] = _B.get("fails", 0) + 1

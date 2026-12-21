@@ -686,3 +686,10 @@ def test_gate_cache_returns_each_path_its_own_artifact(tmp_path):
     assert nsp.load(a) == {'n': 'a'} and nsp.load(b)['n'] == 'b'
     assert nsp.load(a) == {'n': 'a'} and nsp._cache['key'][0] == str(a)  # the hit names the path just loaded
     assert nsp.load(b)['n'] == 'b' and nsp._cache['doc']['n'] == 'b'
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

@@ -224,7 +224,41 @@ def identities(db, lg, rows, at, *, rosters=(), participants=None, related=None,
     return wanted, proof
 
 
-def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=None, nba_cache=None):
+def _photo_links(data, lg, sources, verified, published, deadline):
+    """Preserve a verified identity when a specific period has no usable form.
+
+    Private lookup for reusing a *current board* photo. No rows, history,
+    or estimates depend on it. Bind to app, quote, fixture and player.
+    """
+    if not verified or os.environ.get("SCOUT_PERIOD_PORTRAITS", "1") == "0":
+        return data
+    try:
+        links = {}
+        for app, rows in sources.items():
+            for i, r in enumerate(rows):
+                if i % 64 == 0 and time.monotonic() >= deadline:
+                    return data
+                if r[14] or not r[7]:
+                    continue
+                key = binding(lg, r)
+                pid = verified.get(key)
+                if key in published or not pid or not pid.isascii() or not pid.isdigit() or len(pid) > 12:
+                    continue
+                raw = json.dumps([lg, app, *r[:9], r[10]], separators=(",", ":")).encode()
+                token = hashlib.sha256(raw).hexdigest()[:24]
+                if links.setdefault(token, pid) != pid or len(links) > 2048:
+                    return data
+        if links and data.endswith(b"}"):
+            suffix = b',"photo_ids":' + json.dumps(links, separators=(",", ":")).encode() + b"}"
+            if len(data) - 1 + len(suffix) <= WIRE_LIMIT:
+                return data[:-1] + suffix
+    except (AttributeError, ValueError, TypeError, IndexError, KeyError):
+        pass
+    return data
+
+
+def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=None, nba_cache=None,
+            photo_ids=None):
     participants = {} if _share() else None
     generation = db.execute('PRAGMA data_version').fetchone()[0] if participants is not None else None
     related = {} if lg == "nfl" and supporting is not None and nfl_context.on() else None
@@ -239,6 +273,8 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
         raise OverflowError("too many research bindings")
     if not wanted:
         return {}
+    if photo_ids is not None:
+        photo_ids.update((key, val) for key, val in proof.items() if key not in prior_only)
     if nba_cache is not None:
         nba_cache.bind(proof)
     boxes_needed = {
@@ -434,7 +470,7 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
     return results
 
 
-def _prepare(root, lg, at, stats, final):
+def _prepare(root, lg, at, stats, final, photo_rows=None):
     from . import pp_slate, research_keys
 
     inputs = []
@@ -454,6 +490,8 @@ def _prepare(root, lg, at, stats, final):
             ):
                 stats["inputs"][book] = len(capture["rows"])
                 inputs.extend(capture["rows"])
+                if photo_rows is not None:
+                    photo_rows[book] = capture["rows"]
                 source_times.extend([capture["at"]] * len(capture["rows"]))
                 if lg == "nba" and book == "prizepicks" and nba_forms.enabled():
                     nba_cache = nba_forms.Pregame(capture["rows"], binding)
@@ -529,11 +567,12 @@ def run(root, at=None, seconds=11):
         stats = metrics[lg] = {"inputs": {}}
         final = root / ("listed-" + lg + "-stats.json")
         try:
-            plan = _prepare(root, lg, at, stats, final)
+            photo_rows = {}
+            plan = _prepare(root, lg, at, stats, final, photo_rows)
             if plan == "current":
                 report[lg] = "current"
             elif plan:
-                pending[lg] = plan
+                pending[lg] = plan, photo_rows
         except Exception as exc:
             report[lg] = type(exc).__name__
         stats.update(state=report.get(lg), seconds=round(time.monotonic() - begin, 3))
@@ -541,7 +580,7 @@ def run(root, at=None, seconds=11):
     # Reserve NFL's share if both need work. Otherwise the sole pending
     # league gets the unused time within the original combined budget.
     for lg in list(pending):
-        inputs, active, token, rosters, nba_cache = pending.pop(lg)
+        (inputs, active, token, rosters, nba_cache), photo_rows = pending.pop(lg)
         final = root / ("listed-" + lg + "-stats.json")
         tmp = final.with_suffix(".part")
         periods = None
@@ -560,9 +599,9 @@ def run(root, at=None, seconds=11):
                 db.execute("PRAGMA cache_size=-2048")
                 db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 5000)
                 with research_periods.Summaries(root, lg) as periods:
-                    context = {}
+                    context, photo_ids = {}, {}
                     out = compute(db, lg, inputs, at, deadline, rosters=rosters, periods=periods,
-                                  supporting=context, nba_cache=nba_cache)
+                                  supporting=context, nba_cache=nba_cache, photo_ids=photo_ids)
             regular = dict(v=1, league=lg, at=at, token=token, series=out)
             context = {k: v for k, v in context.items() if k in active}
             data = json.dumps(dict(regular, supporting=context) if context else regular,
@@ -583,6 +622,7 @@ def run(root, at=None, seconds=11):
                 raise ValueError("oversize research cache")
             if nba_cache is not None:
                 data = nba_cache.append(data, out, at, WIRE_LIMIT, deadline)
+            data = _photo_links(data, lg, photo_rows, photo_ids, out, deadline)
             tmp.write_bytes(data)
             os.replace(tmp, final)
             stats.update(ready=len(out.keys() & active), file_bytes=len(data), age=0)

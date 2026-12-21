@@ -554,6 +554,7 @@
     if (T.legs.length) { scheduleCheck(); scheduleAdvice(); }
   }
   function addRefusal(rec, side) {
+    if (rec.scout?.ga && rec.slip_ok === false) return 'Model grade only. This line is excluded from slips.';
     if (R.boards[rec.sport]?.refreshFailed || R.boards[rec.sport]?.error)
       return "Rechecking this line. Try again when the board reconnects.";
     if (rec.inventory_only) return 'Line for research only. No tracked slip for this market.';

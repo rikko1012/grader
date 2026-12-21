@@ -56,7 +56,9 @@ def reset():
 def _fetch():
     """The one network call (tests replace it)."""
     import requests
-    r = requests.get(URL, headers=HEADERS, timeout=TIMEOUT)
+    import feedgate
+    # feeds-noblock-1221: through the web service's shared Underdog gate (FEEDGATE=0 = the plain read as before)
+    r = feedgate.wrap_get(requests.get, "web")(URL, headers=HEADERS, timeout=TIMEOUT)
     r.raise_for_status()
     body = r.json()
     if not isinstance(body, dict) or not isinstance(body.get("over_under_lines"), list):
@@ -78,7 +80,8 @@ def _refresh(gen):
                 _B.update(at=now, body=body, seen=stamp(now), error=None)
     except Exception as e:                  # keep the last good board; the next read waits REFRESH
         with _LOCK:
-            if gen == _B["gen"]:
+            if gen == _B["gen"] and not (getattr(e, "held", False) and hasattr(e, "until")):
+                # (feeds-noblock-1221: a shared-gate "not now" sent nothing and is not a failed read)
                 _B["error"] = f"{type(e).__name__}: {str(e)[:160]}"
     finally:
         with _LOCK:

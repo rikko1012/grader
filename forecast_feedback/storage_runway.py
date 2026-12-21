@@ -190,6 +190,11 @@ def sports_limits(o, trial_cap, pg04_cap, markets_cap):
     for name, mb in areas.items():       # each area's growth, to explain the total (no limit of its own)
         if isinstance(mb, (int, float)) and mb >= 50:
             sizes["area_" + name] = mb
+    # Decimal MB, fixed aliases from the metadata pass. These are already
+    # counted in data_dir. They must never add a second limit or alert.
+    for name, mb in (feeds.get("writer_mb") or {}).items():
+        if type(mb) in (int, float) and 0 <= mb <= 1e10:
+            sizes["writer_" + name] = mb
     return sizes, limits
 
 

@@ -64,6 +64,18 @@ def _number(x):
     return type(x) in (int, float) and math.isfinite(x)
 
 
+def descriptive_letter(policy):
+    """An opened zero-unit research letter is still a research estimate."""
+    return (
+        policy.get("ga") == "ga-1"
+        and policy.get("letters") is True
+        and bool(policy.get("letter"))
+        and policy.get("slip_ok") is False
+        and _number(policy.get("stake_units"))
+        and policy["stake_units"] == 0
+    )
+
+
 def supported(row, env=None):
     try:
         o, f, g = row["offer"], row["forecast"], row["policy"]
@@ -76,10 +88,11 @@ def supported(row, env=None):
             and o["scope"] == "full_game"
             and o["platform"] in ("prizepicks", "underdog")
             and sorted(o["sides"]) == ["over", "under"]
-            and g["letters"] is False
-            and not g.get("letter")
-            and not g.get("slip_ok")
-            and not g.get("stake_units")
+            and (
+                (g["letters"] is False and not g.get("letter")
+                 and not g.get("slip_ok") and not g.get("stake_units"))
+                or descriptive_letter(g)
+            )
             and not row.get("inferred_roster")
             and not row.get("rotation")
             and i["event_id"].startswith(sp + ":")

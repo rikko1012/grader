@@ -570,6 +570,7 @@ def _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared=None):
                 if getattr(failed[n], "hung", False):
                     budget.skip(n, key, failed[n].error)
         timed_out = {}                                  # provider -> why its remaining games of the league wait
+        gone, read_ok = {}, {}                          # feeds-noblock-1221: 404-withdrawn / real event reads per provider
         done = set()                                    # (provider, game) read in this run
         last_game = None
         for wi, (_k, name, prov, ladder, info, ev, event_key) in enumerate(work):
@@ -612,10 +613,14 @@ def _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared=None):
                 new, removed = store.save_offers(db, fid, name, key, ev.provider_event_id, event_key, res.offers,
                                                  complete, now=seen)
                 store.finish_fetch(db, fid, res, len(res.offers), new, removed, now=now)
+                withdrawn = complete and getattr(res, "withdrawn", False)
                 if complete:
-                    store.note_result(db, name, res, now=now)
+                    if not withdrawn:                           # feeds-noblock-1221: a 404 event proves nothing about the
+                        store.note_result(db, name, res, now=now)   # book: no failure, and no success (streak / last ok)
                     nd = schedule.next_due(ladder, ev.start, now)
-                    if not res.offers and prov.kind != "feed":      # props not posted yet (night before): a free
+                    if withdrawn:                               # feeds-noblock-1221: a 404 event waits its rung
+                        gone[name] = gone.get(name, 0) + 1
+                    elif not res.offers and prov.kind != "feed":      # props not posted yet (night before): a free
                         nd = min(nd, now + timedelta(minutes=NOT_POSTED_RECHECK_MIN))  # feed is re-checked soon, not
                     # at a long rung. The next due time is written BEFORE the sink (arbfresh-1130 review): a sink that
                     # raised (canonical store locked) left it unset, so the same game was read again on every run,
@@ -639,11 +644,22 @@ def _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared=None):
                     if getattr(res, "hung", False):
                         budget.skip(name, key, res.error, sum(1 for w in work[wi + 1:] if w[1] == name))
                 continue
+            if not withdrawn:
+                read_ok[name] = read_ok.get(name, 0) + 1
             if sink is not None:
                 sink(name, lg, event_key, res.offers, True, iso(seen))
-            _ok_at(db, name, key, seen, now)
+            if not withdrawn:
+                _ok_at(db, name, key, seen, now)
             if budget is not None:
                 budget.spent(name, key, fetch_s=t1 - t0, write_s=budget.clock() - t1, reads=1)
+            if withdrawn and gone[name] >= GONE_STOP and not read_ok.get(name):
+                # review: a broken route answers 404 for every event; stop after GONE_STOP of them (the base rule stopped
+                # after one) instead of asking every due event of the league before failing
+                failed[name] = FetchResult(requests=gone[name], http_status=404,
+                                           error=f"every event read answered 404 ({gone[name]})")
+        for name, n in gone.items():                    # every event read of this league answered 404: the route, not the
+            if n >= 2 and not read_ok.get(name) and name not in failed:          # events, is broken -> a provider failure
+                failed[name] = FetchResult(requests=n, http_status=404, error=f"every event read answered 404 ({n})")
         for name, why in timed_out.items():             # not a failure: no backoff, the games stay due (read first
             left = sum(1 for w in work if w[1] == name and (name, w[5].provider_event_id) not in done)   # next run)
             budget.skip(name, key, why, left)
@@ -651,6 +667,9 @@ def _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared=None):
                 if g[0] == name:
                     g[3].setdefault("time_skipped", {})[key] = why
     return failed
+
+
+GONE_STOP = 3                                       # feeds-noblock-1221 review: 404s in a row (no good read) -> provider fails
 
 
 def run_once(db, leagues=LEAGUES, now=None, provs=None, probe=True, sink=None, tiers=None, budget=None, until=None):

@@ -148,7 +148,7 @@ def test_new_sports_gate_reads_the_daily_map_only_when_on(monkeypatch):
     from gradecore import new_sports_policy as nsp
     _fit("nhl", (at.ns_key("points", "full_game", "nhl-mv", "x"),))   # review 3: keyed by model version + artifact
     args = ("nhl", 0.62, 0.33, 0.05, ("over", "under"), "prizepicks", "nhl-mv")
-    kw = dict(env={}, stat="points", scope="full_game", model_artifact_sha256="x")
+    kw = dict(env={"SCOUT_NEWSPORTS_OPEN": "0"}, stat="points", scope="full_game", model_artifact_sha256="x")
     off = json.dumps(nsp.grade(*args, **kw), sort_keys=True)
     _on(monkeypatch)
     on = nsp.grade(*args, **kw)

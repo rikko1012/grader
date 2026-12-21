@@ -160,16 +160,33 @@ export function mount(C) {
     requestAnimationFrame(()=>{const c=new MessageChannel();c.port1.onmessage=()=>{c.port1.close();go();};c.port2.postMessage(0);});
     setTimeout(go,400);                                        /* a hidden tab draws no frame */
   }
+  // v3 prints the stake beside the hub's cells. A new stake or offer revision always means a new row.
+  function boardPart(html,r){
+    return {html,sig:FAST?html+(r?'\u0000'+r.scout.units+'|'+r.offer.revision:''):''};
+  }
   /* parts: [{html, sig}] in order, each one or more <tr>; the same sig keeps the same nodes (with the v3 look already on them) */
   function putRows(box,parts){
     if(!FAST){box.innerHTML=parts.map(p=>p.html).join('');return;}
-    const had=new Map();
-    for(const p of box.__parts||[]){if(p.nodes.some(n=>n.parentNode!==box||n.__changed))continue;const l=had.get(p.sig);if(l)l.push(p);else had.set(p.sig,[p]);}
+    // A sport switch is one atomic board replacement. Only reconcile within
+    // a sport, where keeping an unchanged prop connected protects a press.
+    const switching=box.__sport!==H.sport,had=new Map();
+    const changed=n=>n.parentNode!==box||n.__changed||
+      (n.hasAttribute('data-prop')&&n.querySelector('.h-player')?.dataset.id!==n.dataset.record);
+    if(!switching)for(const p of box.__parts||[]){
+      if(p.nodes.some(changed))continue;
+      const l=had.get(p.sig);if(l)l.push(p);else had.set(p.sig,[p]);
+    }
     const next=[],fresh=[];
     for(const p of parts){const old=had.get(p.sig)?.shift(),q={sig:p.sig,nodes:old?old.nodes:[]};if(!old)fresh.push([q,p.html]);next.push(q);}
     if(fresh.length){                                          /* one parse for every new row; a marker row ends each part */
       const t=document.createElement('template');t.innerHTML='<table><tbody>'+fresh.map(([,h])=>h+'<tr data-cut></tr>').join('')+'</tbody></table>';
       let i=0;for(const tr of [...t.content.firstChild.tBodies[0].rows]){if(tr.hasAttribute('data-cut'))i++;else fresh[i][0].nodes.push(tr);}
+    }
+    if(switching){
+      box.replaceChildren(...next.flatMap(q=>q.nodes));
+      box.__parts=next;
+      box.__sport=H.sport;
+      return;
     }
     const keep=new Set(next.flatMap(q=>q.nodes));
     for(const n of [...box.childNodes])if(!keep.has(n))n.remove();
@@ -368,7 +385,7 @@ export function mount(C) {
   /* n4s-1 / pb-1 (workspace_sports record.scout.no_stake, NBA): a side kept at 0U - the market prices it at least as high, or its
      letter reads the chance if no push - sorts after every staked row in the Edge and Grader chance sorts, in either direction */
   /* qa-boards-1210 (boards-6): a cf-1 row (scout.uncalibrated: the stat's chance is the raw model estimate, 0U) sorts there too */
-  const noStakeTier=r=>r.scout&&(r.scout.no_stake||r.scout.uncalibrated)?1:0;
+  const noStakeTier=r=>r.scout&&(r.scout.no_stake||r.scout.uncalibrated||r.scout.ga)?1:0;   /* ga-1: an opened letter (0U) sorts with them */
   /* pb-2 (Codex decision 2026-12-03 A; workspace_sports scout.shown): an "excl_push" record (NBA whole line) PRINTS its chances
      excluding pushes, with the push chance beside them (title / aria); scout.p_side / p_over / p_under stay the raw chances the
      break-even / EV code reads with the platform's push rule. disp(s) = the chances to print; chanceSpan = one printed chance. */
@@ -468,13 +485,25 @@ export function mount(C) {
   const slateHints=new Map(), hintBusy=new Set();
   // Empty expansion sports are intentionally absent from the boot response.
   // Rediscover them without forcing a reload or switching the current selection.
-  let discoveryAt=Date.now(), discovering=false, discoveryTimer=0, discoveryAttempts=0;
+  let discoveryAt=Date.now(), discovering=false, discoveryTimer=0, discoveryAttempts=0, discoveryDeferred=false;
   function discoverAgain(){
     if(discoveryTimer||discoveryAttempts>=3)return;
-    discoveryTimer=setTimeout(()=>{
-      discoveryTimer=0;
-      if(!document.hidden&&isOpen()&&H.section==='board')discoverSports(true);
-    },[4100,9500,19000][discoveryAttempts++]);
+    discoveryTimer=setTimeout(discoveryDue,[4100,9500,19000][discoveryAttempts++]);
+  }
+  // A retry can fall due while the phone is locked or the board is covered.
+  // Resume that one already-budgeted check, respecting the manual refresh gap.
+  function discoveryDue(){
+    discoveryTimer=0;
+    if(discovering)return; // The active request owns the next retry.
+    discoveryDeferred=true;
+    resumeDiscovery();
+  }
+  function resumeDiscovery(){
+    if(!discoveryDeferred||discoveryTimer||discovering||document.hidden||!isOpen()||H.section!=='board')return;
+    discoveryDeferred=false;
+    const wait=3000-(Date.now()-discoveryAt);
+    if(wait>0)discoveryTimer=setTimeout(discoveryDue,Math.min(3000,wait));
+    else discoverSports(true);
   }
   let waitingSport=null;
   const waitForSport=s=>R.me.features?.discovery_pending&&/^[a-z]{2,12}$/.test(s)&&
@@ -486,7 +515,11 @@ export function mount(C) {
     discoveryAt=Date.now();discovering=true;
     try{
       const next=await api('me');
-      if(!next||next.member!==R.me.member||!isOpen()||H.section!=='board'||document.hidden)return;
+      if(!next||next.member!==R.me.member)return;
+      if(!isOpen()||H.section!=='board'||document.hidden){
+        if(R.me.features.discovery_pending)discoverAgain();
+        return;
+      }
       const added=C.registerSports(next);
       R.me.features.discovery_pending=Boolean(next.features?.discovery_pending);
       if(waitingSport&&allowed().includes(waitingSport)&&H.sport==='all'&&!H.detail){
@@ -509,7 +542,7 @@ export function mount(C) {
       const changed=[...new Set([...added,...revived])];
       if(next.features?.discovery_pending)discoverAgain();
       else{
-        clearTimeout(discoveryTimer);discoveryTimer=0;discoveryAttempts=0;
+        clearTimeout(discoveryTimer);discoveryTimer=0;discoveryAttempts=0;discoveryDeferred=false;
       }
       if(changed.length){
         // Keep the prior dated book hint until a good replacement arrives.
@@ -523,8 +556,30 @@ export function mount(C) {
     }catch{discoverAgain();}
     finally{
       discovering=false;
-      if(!discoveryTimer&&H.research?.awaitingDiscovery?.())paintBoard();
+      if(!discoveryTimer&&!discoveryDeferred&&H.research?.awaitingDiscovery?.())paintBoard();
     }
+  }
+  // Successful reads can still be warming. Share one bounded recheck budget
+  // between the lightweight inventory on a sport tab and the full All board.
+  // A warm-up never authorizes a tab or row. Only the next real read can.
+  const warmingSports=new Map();
+  function observeWarmup(s,warming){
+    const old=warmingSports.get(s);
+    if(!warming){
+      if(old)clearTimeout(old.timer);
+      warmingSports.delete(s);
+      return;
+    }
+    if(old&&!old.due)return;
+    const n=old?.n||0, state={n:n+1,due:false};
+    warmingSports.set(s,state);
+    if(n>=3)return; // normal polling only until the feed finishes
+    state.timer=setTimeout(function checkWarmup(){
+      state.due=true;
+      if(!isOpen()||H.section!=='board'||document.hidden)return;
+      if(visibleSports().includes(s))load(true,[s]);
+      else refreshHints([s]);
+    },[5300,11000,23000][n]+Math.random()*500);
   }
   const hintFailures=new Map(), hintAttempts=new Map(), watchingReads=new WeakSet();
   function retryHint(sport,error){
@@ -567,16 +622,21 @@ export function mount(C) {
         continue;
       }
       if(b?.retryAt>began)continue;
-      if(!force.includes(sport)&&began-Math.max(b?.at||0,last?.at||0)<(b?.error?10000:60000))continue;
+      if(!force.includes(sport)&&!warmingSports.get(sport)?.due&&began-Math.max(b?.at||0,last?.at||0)<(b?.error?10000:60000))continue;
       if((hintFailures.get(sport)||0)>began)continue;
       hintBusy.add(sport);
       api('sport-lines?sport='+encodeURIComponent(sport)).then(d=>{
         if(d?.sport!==sport||!Array.isArray(d.books))throw new Error('Invalid sport inventory');
-        if((b?.at||0)<=began)slateHints.set(sport,{books:d.books,at:began});
-        hintFailures.delete(sport);hintAttempts.delete(sport);
+        if((b?.at||0)>began)return; // a newer full board owns the next check
+        slateHints.set(sport,{books:d.books,at:began});
+        observeWarmup(sport,d.warming===true);
+        hintFailures.delete(sport);
+        if(!d.warming)hintAttempts.delete(sport);
       }).catch(error=>{
+        if((b?.at||0)>began)return;
         // A failed check gives no information about whether the book emptied.
         // Keep only a recent good hint and never move its check time forward.
+        observeWarmup(sport,false);
         retryHint(sport,error);
       }).finally(()=>{
         hintBusy.delete(sport);
@@ -906,6 +966,13 @@ export function mount(C) {
   // These probability bands are descriptive. Only the validated grade can rank a pick or authorise a slip.
   function estimateBand(r) {
     const s=r.scout;
+    // A policy letter with no recommendation uses the same band as the
+    // equivalent saved forecast. Never derive a letter from a UI percentage.
+    if(s.ga==='ga-1' && r.slip_ok===false && !r.extra && !s.units && !s.hold &&
+       !s.chance_withheld && !s.rotation_split && !s.letter_held &&
+       ['over','under'].includes(s.side) && r.offer[s.side]?.offered===true &&
+       num(s.p_side) && s.p_side>0.5 && s.p_side<1 && s.offer_fact?.actionable!==false &&
+       ['A+','A','A-','B+','B','B-','C+','C','C-'].includes(s.grade))return s.grade;
     if(!r.research_only||r.slip_ok!==false||r.extra||s.grade||s.chance_withheld||s.rotation_split||s.letter_held||s.reliability||
        !['cbb','cfb','nhl','mlb','wnba','valorant','cod'].includes(r.sport)||
        s.hold?.short!=='Model estimate'||!['over','under'].includes(s.side)||r.offer[s.side]?.offered!==true||
@@ -919,7 +986,7 @@ export function mount(C) {
     if(notOffered(r)) return `<span class="h-grade-text h-not-offered" title="${esc(notOfferedWhy(r))}">${esc(nfText(r))}</span>`;
     const band=estimateBand(r);
     if(band){
-      const desc='Model estimate '+band+' for '+sideWord(s.side)+'. Research only. No stake. '+(s.hold.reason||'');
+      const desc='Model estimate '+band+' for '+sideWord(s.side)+'. Research only. No stake. '+(s.hold?.reason||'');
       return '<span class="h-model-band" title="'+esc(desc)+'" aria-label="'+esc(desc)+'">'+
         (detail?'':'<small>Model estimate</small>')+'<b>'+esc(band)+'</b></span>';
     }
@@ -1170,7 +1237,7 @@ export function mount(C) {
        note where "Research estimate" sits on any other view-only row (owner 2026-11-12: "looks like the other ones") */
     /* owner 2026-11-13: a DraftKings line with Grader's saved grade at the exact same line reads like every other book (below); the
        reported-odds cell is left only for a line with no saved chance */
-    if(r.extra?.reference_only&&!s.side&&!(num(s.p_over)&&num(s.p_under)))return `<div class="h-scout"><div class="h-direction-options" aria-label="Reported odds"><span>Odds <b>${esc(reportedOdds(r)||'not supplied')}</b></span></div><div class="h-scout-grade"><span class="h-grade-text h-reported">Reference · side not supplied</span></div></div>`;
+    if(r.extra?.reference_only&&!s.side&&!(num(s.p_over)&&num(s.p_under)))return `<div class="h-scout"><div class="h-direction-options" aria-label="Reported odds"><span>Odds <b>${esc(reportedOdds(r)||'not supplied')}</b></span></div><div class="h-scout-grade"><span class="h-grade-text h-reported">${r.offer?.price_side_known?'Reference':'Reference · side not supplied'}</span></div></div>`;
     if((r.format_note||r.forecast_pending)&&s.hold) {
       const avail=r.offer.over?.offered===false?'Under only':r.offer.under?.offered===false?'Over only':'Research';
       return '<div class="h-scout"><div class="h-direction-options"><span>'+avail+'</span></div><div class="h-scout-grade">'+holdChip(s)+'</div></div>';
@@ -1420,7 +1487,14 @@ export function mount(C) {
       const k=tr.dataset.id,p=tr.dataset.prop;
       const open=!!k&&(want===k||H.detail===k||(!!p&&!!H.detail&&(LINES_OF.get(p)||[]).includes(H.detail)));
       if(open&&want===k)found=true;
-      if(tr.classList.contains('is-expanded')!==open){tr.classList.toggle('is-expanded',open);tr.__changed=true;}
+      // Only the expanded marker and its paired aria attribute change in place on a prop row.
+      // Closing after opening restores the exact rendered state, so the next route paint can reuse it.
+      const expanded=tr.classList.contains('is-expanded');
+      if(expanded!==open){
+        tr.__renderedOpen??=expanded;
+        tr.classList.toggle('is-expanded',open);
+        tr.__changed=tr.__renderedOpen!==open;
+      }
       const b=tr.querySelector('.h-player');if(b&&b.getAttribute('aria-expanded')!==String(open))b.setAttribute('aria-expanded',String(open));
     });
     box.querySelectorAll('tr[data-line]').forEach(tr=>{const o=!!H.detail&&tr.dataset.line===H.detail;if(tr.classList.contains('is-open')!==o){tr.classList.toggle('is-open',o);const own=tr.closest('#hub-rows>tr');if(own)own.__changed=true;}});
@@ -1432,9 +1506,20 @@ export function mount(C) {
     const page=units.slice(H.page*size,(H.page+1)*size);
     let last=null;
     LINES_OF.clear();
-    const prop=(g,inPlayer)=>{g.prepare?.();g.inPlayer=inPlayer;LINES_OF.set(g.key,g.lines.map(key));return row(g.main,null,g)+(openLadders.has(g.key)&&g.total>1?ladderHtml(g,cols):'');};
-    $('hub-rows').innerHTML=page.map(u=>{const r=players?u.first:u.main,gk=gameKey(r),head=headers&&gk!==last?gameRow(r,list,cols):'';last=gk;
-      return head+(players?playerRow(u,cols)+u.props.map(g=>prop(g,true)).join(''):prop(u,false));}).join('');
+    // A late preferences or slip response must not detach an unchanged row during a press.
+    // Reuse the same reconciler as the classic board. Keep the open ladder with its prop.
+    const parts=[],part=(html,r)=>parts.push(boardPart(html,r));
+    const prop=g=>{
+      g.prepare?.();g.inPlayer=players;LINES_OF.set(g.key,g.lines.map(key));
+      part(row(g.main,null,g)+(openLadders.has(g.key)&&g.total>1?ladderHtml(g,cols):''),g.main);
+    };
+    for(const u of page){
+      const r=players?u.first:u.main,gk=gameKey(r);
+      if(headers&&gk!==last)part(gameRow(r,list,cols));
+      last=gk;
+      if(players){part(playerRow(u,cols));u.props.forEach(prop);}else prop(u);
+    }
+    putRows($('hub-rows'),parts);
     $('hub-table').classList.toggle('h-by-player',players);
     const nPlayers=new Set(groups.map(g=>g.player)).size;
     $('hub-count').textContent=`${plural(nPlayers,'player')} · ${plural(groups.length,'prop')} · ${plural(list.length,'line')}`;
@@ -1576,7 +1661,9 @@ export function mount(C) {
     if(!had&&!H.extraRecs.length)return;   /* nothing published and nothing to publish (first paint, a fresh empty list): no event, no v3 re-run */
     document.dispatchEvent(new CustomEvent('scout-board-committed',{detail:{sport:'extra:books',records:H.extraRecs.length?new Map(H.extraRecs.map(r=>[key(r),r])):null}}));
   }
-  const someOpen=recs=>{for(const r of recs.values())if(!C.started(r))return true;return false;};
+  // Match the unfiltered tab inventory. A stale or expired record cannot
+  // keep a missing tab selected. Search, book and member filters still can.
+  const someOpen=recs=>{for(const r of recs.values())if(!C.started(r)&&!unavailableReason(r))return true;return false;};
   function paintBoard() {
     if(FAST&&!LIVE){LIVE=new Map();try{return paintBoard();}finally{LIVE=null;}}
     publishExtra();
@@ -1612,7 +1699,7 @@ export function mount(C) {
     setText($('hub-sort-note'),sortNote);
     let last=null,nx=null;
     if(NEXT)nx=paintRowsNext(list,cols,headers);
-    else{const parts=[],part=(html,r)=>parts.push({html,sig:FAST?html+(r?'\u0000'+r.scout.units+'|'+r.offer.revision:''):''});   /* the v3 look prints the stake beside the hub's cells, so a changed stake is a changed row */
+    else{const parts=[],part=(html,r)=>parts.push(boardPart(html,r));
       for(const group of page){const r=group[0],g=gameKey(r);if(headers&&g!==last)part(gameRow(r,list,cols));last=g;
         part(row(r,group),r);if(openPlayers.has(boardPlayerKey(r)))for(const x of group.slice(1))part(row(x),x);}
       putRows($('hub-rows'),parts);}
@@ -1634,9 +1721,15 @@ export function mount(C) {
     $('hub-games-body').hidden=!games;
     if(games&&(!list.length||!H.research))paintGames(list);
     if(H.research)try{H.research.paint(list);}catch(e){H.research.resetUI();if(games)paintGames(list);console.warn('Could not show additional board tools.');}
-    $('hub-empty').hidden=games||list.length>0;
-    if(H.loading)$('hub-empty').textContent='Loading the available boards…';
-    else if(!list.length)$('hub-empty').innerHTML=emptyReasons();
+    // Retire the old search action while hidden. Publish only the current status when the board empties again.
+    const empty=$('hub-empty');
+    if(games||list.length){
+      empty.hidden=true;
+      setHtml(empty,'');
+    }else{
+      setHtml(empty,H.loading?'Loading the available boards…':emptyReasons());
+      empty.hidden=false;
+    }
     if(nx)$('hub-pagination').innerHTML=games||!nx.n?'':`<span>${H.page*nx.size+1}–${Math.min((H.page+1)*nx.size,nx.n)} of ${nx.n.toLocaleString()} ${nx.word}</span><button data-hub="page" data-id="-1" ${H.page===0?'disabled':''}>Previous</button><button data-hub="page" data-id="1" ${H.page===nx.pages-1?'disabled':''}>Next</button>`;
     else setHtml($('hub-pagination'),games||!players.length?'':`<span>${H.page*size+1}–${Math.min((H.page+1)*size,players.length)} of ${players.length} players</span><button data-hub="page" data-id="-1" ${H.page===0?'disabled':''}>Previous</button><button data-hub="page" data-id="1" ${H.page===pages-1?'disabled':''}>Next</button>`);
     /* QOL 2026-11-07: with nothing saved the menu says so and looks disabled (it offered "Choose a saved view" with nothing to choose) */
@@ -1719,7 +1812,7 @@ export function mount(C) {
     const since=x?.at?checkedAgo(Date.parse(x.at)):'';
     const msg={stale:`${label}${since?` · ${since}`:''}. Lines older than ${label}'s freshness limit stay off this tab until the next good read.`,
       starting:`${label} lines are being read for the first time. Check again in a minute.`,
-      failing:`${label} lines could not be read just now. Grader retries on its own schedule.`,error:`${label} lines could not be loaded. Use Refresh to try again.`,
+      failing:`${label} lines are unavailable. Grader retries automatically.`,error:`${label} lines are unavailable. Refresh to retry.`,
       backoff:`${label} asked Grader to slow down. Lines return after its retry time.`,empty:noLinesText(),not_offered:noLinesText()}[x.state];
     return msg?{loading:false,text:msg,none:x.state==='empty'||x.state==='not_offered'}:null;
   }
@@ -1909,6 +2002,7 @@ export function mount(C) {
     const task=Promise.resolve().then(()=>C.loadBoard(s,force||freshInventory)).finally(()=>{
       boardRequests.delete(s);
       H.polledAt[s]=Date.now();
+      observeWarmup(s,!b.retry&&!b.error&&Object.values(b.feeds||{}).some(f=>f?.state==='loading'));
       retryBoard(s);
       setBoardBusy();
       // Cold all-sports loads can finish seconds apart. Commit completed
@@ -1954,10 +2048,10 @@ export function mount(C) {
          the old one stays on screen until it lands (same tab and scroll). Only a line that left the board says it changed. */
       if(shown&&(!current||current.offer.revision!==shown.offer.revision||current.scout.read_rev!==shown.scout.read_rev)){
         const want=current?current.offer.revision+'|'+current.scout.read_rev:null;
-        if(!current){H.detailDoc=null;H.detailState='error';H.detailSeq++;paintDetail();}
+        if(!current){H.detailDoc=null;H.detailIssue='removed';H.detailState='error';H.detailSeq++;paintDetail();}
         else if(H.detailReload!==want){H.detailReload=want;const seq=++H.detailSeq,id=H.detail;paintDetail();
           C.researchDoc(current).then(doc=>{if(seq!==H.detailSeq||H.detail!==id)return;H.detailDoc=doc;H.detailState='ready';H.detailReload=null;paintDetail();},
-            ()=>{if(seq!==H.detailSeq||H.detail!==id)return;H.detailDoc=null;H.detailState='error';H.detailReload=null;paintDetail();});}
+            e=>{if(seq!==H.detailSeq||H.detail!==id)return;H.detailDoc=null;H.detailIssue=researchIssue(e);H.detailState='error';H.detailReload=null;paintDetail();});}
       }
     }
     if(!unchanged)paintBoard();
@@ -2168,6 +2262,64 @@ export function mount(C) {
     const back=id&&document.querySelector(`#hub-rows .h-player[data-id="${CSS.escape(id)}"]`);
     (back||(H.cardFrom?.isConnected?H.cardFrom:null)||$('hub-q')).focus({preventScroll:true});
   }
+  // Keep the current comparison in place until the requested line resolves.
+  // A skeleton here discards the table, clamps the scroll position and jumps
+  // to the header. A second tap supersedes the first, even on the same row.
+  function researchIssue(e) {
+    if(e?.message==='offer_changed')return 'changed';
+    return e?.status===429?'limit':'offline';
+  }
+  function researchMessage(issue) {
+    if(issue==='removed')return 'This line left the board.';
+    if(issue==='changed')return 'This line changed. Refresh the board for the latest data.';
+    if(issue==='limit')return 'Research request limit reached. Retry in a minute.';
+    return 'Research unavailable for this line.';
+  }
+  let pendingLine=null;
+  async function chooseCardLine(id, button) {
+    const r=rec(id), parent=rec(H.expanded), box=$('hub-detail');
+    if(!r||!parent||!box.contains(button)||!C.siblings(parent).some(x=>key(x)===id))return;
+    const seq=H.detailSeq, request={};
+    pendingLine=request;
+    const controls=Array.from(box.querySelectorAll('#hub-decision [data-hub="detail-add"],[data-v3p="add"]'));
+    const busy=box.querySelector('[data-hub="detail-line"][aria-busy]');
+    busy?.removeAttribute('aria-busy');
+    button.setAttribute('aria-busy','true');
+    for(const el of controls)el.inert=true;
+    let doc,issue;
+    try {doc=await C.researchDoc(r);}
+    catch(e){doc=null;issue=researchIssue(e);}
+    if(pendingLine!==request)return;
+    pendingLine=null;
+    button.removeAttribute('aria-busy');
+    for(const el of controls)el.inert=false;
+    if(seq!==H.detailSeq||!button.isConnected||!cardOpen()||H.cardTab!=='lines')return;
+    const fresh=rec(id);
+    if(!fresh||fresh.offer.revision!==r.offer.revision||fresh.scout.read_rev!==r.scout.read_rev)return;
+    // Capture immediately before painting so a user can scroll while waiting.
+    const y=button.getBoundingClientRect().top, left=button.closest('.h-scroll-x')?.scrollLeft||0;
+    const focus=document.activeElement===button;
+    const accepted=++H.detailSeq;
+    H.detail=id;H.detailDoc=doc;H.detailIssue=issue;H.detailState=doc?'ready':'error';H.detailReload=null;
+    if(!markOpen())paintBoard();
+    paintDetail();
+    // The enhanced card builds its header in a mutation observer. Restore
+    // before paint there, or at the next frame for the plain card.
+    const model=box.querySelector('.h-card-head')?.__v3Card;
+    function restore(){
+      if(model)delete model.restoreLine;
+      if(accepted!==H.detailSeq||H.detail!==id||H.cardTab!=='lines'||!cardOpen())return;
+      const row=box.querySelector('.h-line-shop [data-hub="detail-line"][aria-pressed="true"]');
+      if(!row||row.dataset.id!==id)return;
+      const rail=row.closest('.h-scroll-x'), body=$('hub-card-body');
+      if(rail)rail.scrollLeft=left;
+      if(body&&body.scrollHeight>body.clientHeight)body.scrollTop+=row.getBoundingClientRect().top-y;
+      box.scrollTop+=row.getBoundingClientRect().top-y;
+      if(focus)row.focus({preventScroll:true});
+    }
+    if(model)model.restoreLine=restore;
+    requestAnimationFrame(()=>{if(!model||model.restoreLine===restore)restore();});
+  }
   async function selectDetail(id) {
     const r=rec(id), parent=rec(H.expanded);
     if(!r||!parent||!C.siblings(parent).some(x=>key(x)===id))return;
@@ -2179,7 +2331,7 @@ export function mount(C) {
       const doc=await pending;
       if(seq!==H.detailSeq)return;
       H.detailDoc=doc;H.detailState='ready';
-    } catch(e){if(seq!==H.detailSeq)return;H.detailState='error';}
+    } catch(e){if(seq!==H.detailSeq)return;H.detailIssue=researchIssue(e);H.detailState='error';}
     paintDetail();
   }
   /* card helpers: windows, head-to-head, grouped stats, the chart, HLTV map chances */
@@ -2302,9 +2454,10 @@ export function mount(C) {
   function rotationHtml(r) {
     const p=r.scout?.rotation, college=r.sport==='cbb';
     const s=r.scout;
-    if((college||r.sport==='nhl')&&num(s?.workload_games)&&num(s.projection)&&!s.chance_withheld&&s.hold?.reason){
+    const workloadNote=s?.hold?.reason||(s?.ga==='ga-1'&&s.validation?.detail);
+    if((college||r.sport==='nhl')&&num(s?.workload_games)&&num(s.projection)&&!s.chance_withheld&&workloadNote){
       const title=s.rotation_split?'Models differ':(college?'Playing time':'Ice time')+' · '+s.workload_games+' games';
-      return '<div class="h-rotation h-rotation-split" role="note"><b>'+esc(title)+'</b> '+esc(s.hold.reason)+'</div>';
+      return '<div class="h-rotation h-rotation-split" role="note"><b>'+esc(title)+'</b> '+esc(workloadNote)+'</div>';
     }
     if ((!college&&r.sport!=='nba')||!p||!num(p.minutes)||!num(p.games)||!num(r.scout.projection))return '';
     // A cached card may predate a lineup change. This clock belongs to the estimate.
@@ -2823,7 +2976,7 @@ export function mount(C) {
     } finally {if(G.seq===tok){G.busy=false;paintBody();}}
   }
   function tabHtml(r) {
-    const warn=H.detailState==='error'?`<p class="h-warning">This offer changed or research is unavailable. <button data-hub="detail-retry">Retry research</button> <button data-hub="refresh">Refresh board</button></p>`:'';
+    const warn=H.detailState==='error'?`<p class="h-warning">${researchMessage(H.detailIssue)} <button data-hub="detail-retry">Retry research</button> <button data-hub="refresh">Refresh board</button></p>`:'';
     return warn+(H.cardTab==='lines'?linesHtml(r):H.cardTab==='stats'?statsTabHtml(r):H.cardTab==='ask'?askHtml(r):workloadHtml(r,H.detailDoc)+overviewHtml(r));
   }
   /* H2: the card's player-markets strip, one button per stat + period. It kept the LAST record of the card's own app per stat (Bovada's
@@ -2955,7 +3108,7 @@ export function mount(C) {
     if(u)box.querySelector(`[data-u="${CSS.escape(u)}"]${id==null?'':`[data-id="${CSS.escape(id)}"]`}`)?.focus({preventScroll:true});
     if($('hub-slip-history'))$('hub-slip-history').innerHTML=C.picksTab();
     $('hub-studio-tab-n').textContent=String(T.legs.length);
-    $('hub-studio-sync').textContent=T.saveFail?'Not yet synced. Your changes remain on this device.':T.pending||T.saving?'Saving your changes…':'Saved to your account · available on your other devices';
+    $('hub-studio-sync').textContent=T.saveFail?'Sync failed. Your changes are saved on this device.':T.pending||T.saving?'Saving your changes…':'Saved to your account · available on your other devices';
   }
   function generationOptions(sports){
     return Object.assign({platform:$('hub-generation-book').value,count:Number($('hub-generation-slips').value),size:Number($('hub-generation-count').value),entryType:$('hub-generation-type').value,
@@ -3415,7 +3568,7 @@ export function mount(C) {
     if(id==='soon'){panel.hidden=false;panel.dataset.for='soon';soonPanel();}else{panel.hidden=true;panel.innerHTML='';}
     paintModes(note);
     if(id==='watch'&&!preferencesReady){paintModes('Reading your watchlist…');await ensurePreferences();if(H.bm.id!=='watch'||H.generating)return;
-      if(!preferencesReady){paintModes('Your watchlist could not be read just now. Try again.');return;}paintModes('');}
+      if(!preferencesReady){paintModes('Watchlist unavailable. Retry to load your players.');return;}paintModes('');}
     if(id==='watch'&&!H.watch.length){H.bmStars=true;paintModes('You have not starred any players yet. Open the board, tap the star on a player, then build from your watchlist.');return;}
     return id==='corr'?corrBuild():generate();
   }
@@ -3489,7 +3642,7 @@ export function mount(C) {
     if(mode!=='watch')return;
     for(let i=0;i<60&&H.saveBusy;i++)await new Promise(r=>setTimeout(r,100));
     if(H.saveError)await savePreferences();
-    if(H.saveBusy||H.saveError)throw new Error('Your watchlist could not be saved, so nothing was built. Try again.');
+    if(H.saveBusy||H.saveError)throw new Error('Watchlist save failed. Retry before building.');
   }
   /* a short batch from a build: the member's own settings that can fill it, one tap each. Nothing changes without that tap. */
   function bmFixHtml(b,o){
@@ -3665,7 +3818,7 @@ export function mount(C) {
   const sportList=ss=>ss.map(s=>SPORTS[s]||s.toUpperCase()).join(', ').replace(/, ([^,]*)$/,' or $1');
   function covReason(label,states,sportsHere,n){
     if(states.includes('stale'))return `Lines older than ${label}'s freshness limit stay off the board until the next good read.`;
-    if(states.includes('failing')||states.includes('error'))return `${label} lines could not be read just now. Grader retries on its own schedule.`;
+    if(states.includes('failing')||states.includes('error'))return `${label} lines are unavailable. Grader retries automatically.`;
     if(states.includes('backoff'))return `${label} asked Grader to slow down. Lines return after its retry time.`;
     if(states.includes('starting'))return `${label} lines are being read for the first time. Check again in a minute.`;
     if(n===0)return `${label} lists no open lines for ${sportList(sportsHere)} right now.`;
@@ -3759,7 +3912,7 @@ export function mount(C) {
     const sided=rows.some(p=>p.price_side_known===true);
     if(!rows.length)return '';
     const periods={game:'Full game','1h':'First half','2h':'Second half','1q':'First quarter'};
-    return `<section class="h-reference-props"><span class="h-eyebrow">REFERENCE FEED</span><h3>DraftKings player lines <small>via ESPN · reference${sided?'':', side not supplied'}</small></h3><p>DraftKings prices reported by ESPN. ${sided?'Sides are labeled only when ESPN identifies them.':'ESPN does not identify which price belongs to Over or Under, so prices are listed without assigning a side.'} These remain separate from executable book comparisons.</p><label>Find a player or stat <input type="search" data-gb-search placeholder="Search player, points, yards…" aria-label="Search DraftKings reference props"></label><p data-gb-reference-count role="status">${rows.length} reference lines</p>${events.filter(e=>e.reference_props?.length).map(e=>`<details class="h-book-game"><summary>${esc(e.away)} at ${esc(e.home)} · ${e.reference_props.length} lines</summary><div class="h-table-wrap" tabindex="0" role="region" aria-label="DraftKings reference lines"><table class="h-table h-book-table"><thead><tr><th>Player</th><th>Stat / period</th><th>Threshold</th><th>Reported odds${sided?'':'<small>Side not supplied</small>'}</th><th>Last observed</th></tr></thead><tbody>${e.reference_props.map(p=>`<tr data-gb-reference="${esc((p.player+' '+p.label+' '+p.market).toLowerCase())}"><th scope="row">${esc(p.player)}</th><td>${esc(p.label)}<small>${esc(periods[p.period]||p.period)}</small></td><td>${esc(p.kind==='milestone'?(p.line+0.5)+'+':p.line)}</td><td>${esc(dkOdds(p))}</td><td>${esc(when(p.seen_at))}</td></tr>`).join('')}</tbody></table></div></details>`).join('')}</section>`;
+    return `<section class="h-reference-props"><span class="h-eyebrow">REFERENCE FEED</span><h3>DraftKings player lines <small>via ESPN · reference${sided?'':', side not supplied'}</small></h3><p>DraftKings prices reported by ESPN. ${sided?'Sides are labeled only when ESPN identifies them.':'ESPN does not identify which price belongs to Over or Under, so prices are listed without assigning a side.'} These remain separate from executable book comparisons.</p><label>Find a player or stat <input type="search" data-gb-search placeholder="Search player, points, yards…" aria-label="Search DraftKings reference props"></label><p data-gb-reference-count role="status">${rows.length} reference lines</p>${events.filter(e=>e.reference_props?.length).map(e=>`<details class="h-book-game"><summary>${esc(e.away)} at ${esc(e.home)} · ${e.reference_props.length} lines</summary><div class="h-table-wrap" tabindex="0" role="region" aria-label="DraftKings reference lines"><table class="h-table h-book-table"><thead><tr><th>Player</th><th>Stat / period</th><th>Threshold</th><th>Reported odds${sided?'':'<small>Side not supplied</small>'}</th><th>Last observed</th></tr></thead><tbody>${e.reference_props.map(p=>`<tr data-gb-reference="${esc((p.player+' '+p.label+' '+p.market).toLowerCase())}"><th scope="row">${esc(p.player)}</th><td>${esc(p.label)}<small>${esc(periods[p.period]||p.period)}</small></td><td>${esc(p.kind==='milestone'?(p.line+0.5)+'+':p.line)}</td><td>${esc(dkOdds(p))}${sided&&p.price_side_known!==true&&(p.reported_prices||[]).length?'<small>side not supplied</small>':''}</td><td>${esc(when(p.seen_at))}</td></tr>`).join('')}</tbody></table></div></details>`).join('')}</section>`;
   }
   async function gameBooks(box,league,book='draftkings'){
     const request=box._request=(box._request||0)+1;
@@ -4015,10 +4168,10 @@ export function mount(C) {
     const head=H.marketError?`<p class="h-mt-state h-warning" role="status">Prices could not be refreshed. Showing the sheet built ${Number.isFinite(builtAge)?ageText(Math.max(0,builtAge))+' ago':'earlier'}. Use Refresh prices to try again.</p>`
       :Number.isFinite(builtAge)&&builtAge>120?`<p class="h-mt-state" role="status">These prices were built ${ageText(builtAge)} ago. Refresh prices for the current sheet.</p>`:'';
     const ready=sports.filter(s=>d.sports[s]?.state!=='unavailable');
-    if(sports.length&&!ready.length)return head+'<p class="h-mt-state" role="status">Prices could not be read just now. Use Refresh prices to try again.</p>';
+    if(sports.length&&!ready.length)return head+'<p class="h-mt-state" role="status">Prices unavailable. Select Refresh prices to retry.</p>';
     /* C7 (2026-11-30): one sport that could not be read is named, never dropped silently */
     const down=sports.filter(s=>!ready.includes(s)),names=a=>a.map(s=>SPORTS[s]||s).join(', ');
-    const partial=down.length?`<p class="h-mt-state h-warning" role="status">Prices for ${esc(names(down))} could not be read just now; showing ${esc(names(ready))}. Use Refresh prices to try again.</p>`:'';
+    const partial=down.length?`<p class="h-mt-state h-warning" role="status">Prices unavailable for ${esc(names(down))}. Showing ${esc(names(ready))}. Select Refresh prices to retry.</p>`:'';
     let agedN=0,agedMin=Infinity;   /* audit-ev-1210: rows the age rules below removed, and the newest of them (for "Prices too old") */
     let ev=[],arb=[],near=[],comparisons=[],pairs=[],model=[],all=0,quotes=0,lines=0,legQ=0,legL=0,legKnown=mode==='arb',altHidden=0;
     /* the server's own age limits, applied again on every draw: a sheet left open never shows a pair or price it would no longer
@@ -4322,6 +4475,10 @@ export function mount(C) {
     const from=H.section,center=$('hub-center');
     if(from==='board'&&name!=='board'&&center){H.boardScroll=center.scrollTop;H.boardScrollGames=H.lastGames;}
     H.section=name;
+    if(name==='board'){
+      resumeDiscovery();
+      if(from!=='board'&&[...warmingSports.values()].some(w=>w.due))queueMicrotask(pollBoards);
+    }
     const games=name==='board'&&H.view==='games';if(name==='board')H.lastGames=games;
     if(navigate){const hash=(V2?'#/'+(games?'games':({studio:'slips'}[name]||name)):'#scout/'+(games?'games':name))+(name==='board'&&!games?'?sport='+H.sport:'');if(location.hash!==hash)history.pushState(null,'',hash);H.routeHash=location.pathname+location.hash;}
     for(const n of SECTIONS)$('hub-'+n+'-section').hidden=n!==name;
@@ -4481,7 +4638,7 @@ export function mount(C) {
     'card-close'(){closeCard();},
     'card-tab'(id){if(!CARD_TABS.some(t=>t[0]===id))return;H.cardTab=id;paintDetail();$('hub-card-body').scrollTop=0;$('hub-tab-'+id)?.focus({preventScroll:true});},
     'genie-ask'(q){genieAsk(q);},
-    'detail-line':selectDetail,'detail-retry'(){selectDetail(H.detail);},'history-side'(id){H.histSide=id==='under'?'under':'over';paintDetail();},'history-window'(id){H.histN=Number(id);paintDetail();},'dota-games'(){H.dotaAll=!H.dotaAll;paintBody();},
+    'detail-line':chooseCardLine,'detail-retry'(){selectDetail(H.detail);},'history-side'(id){H.histSide=id==='under'?'under':'over';paintDetail();},'history-window'(id){H.histN=Number(id);paintDetail();},'dota-games'(){H.dotaAll=!H.dotaAll;paintBody();},
     'detail-add-other'(){const r=rec(H.detail);if(!r||r.extra||C.oneSided(r)||!r.scout.side||notOffered(r))return;const o=r.scout.side==='over'?'under':'over';
       if(C.onSlip(r))return revealSlip(r);if(H.detailState!=='ready'||unavailableReason(r)||C.started(r)||!r.offer[o]?.offered||r.offer[r.scout.side]?.offered)return;C.addLeg(r,o);refreshSlip();},
     'add-alt'(id){const r=rec(id),a=offeredAlt(r);if(!a)return;if(C.onSlip(a))return revealSlip(a);C.addLeg(a,nfSide(r));refreshSlip();paintBoard();if(cardOpen())paintDetail();},
@@ -4868,12 +5025,14 @@ export function mount(C) {
   const POLL_MS={nba:120000,nfl:120000}, POLL_DEFAULT=60000;
   function pollDue(){
     const active=visibleSports(), now=Date.now();discoverSports();refreshHints();
-    return active.filter(s=>!boardRequests.has(s)&&now-(H.polledAt[s]||0)>=(POLL_MS[s]||POLL_DEFAULT)-1500);
+    return active.filter(s=>!boardRequests.has(s)&&(warmingSports.get(s)?.due||
+      now-(H.polledAt[s]||0)>=(POLL_MS[s]||POLL_DEFAULT)-1500));
   }
   function pollBoards(){if(!isOpen()||document.hidden||H.section!=='board')return;const due=pollDue();if(due.length)load(true,due);}
   setInterval(pollBoards,30000);
   function resumeBoards(){
     if(!isOpen()||document.hidden||H.section!=='board')return;
+    resumeDiscovery();
     const due=new Set(pollDue());
     visibleSports().filter(s=>R.boards[s]?.retry&&!boardRequests.has(s)).forEach(s=>due.add(s));
     if(due.size)load(true,[...due]);
@@ -4931,7 +5090,7 @@ export function mount(C) {
     try{
     H.research=window.ScoutResearch.create({H,R,C,SPORTS,api,esc,when,allowed,gradeOrder,SORT_KEYS,EXTRA,key,boardFilter,matches,ready:()=>preferencesReady,
       welcome,exchanges,noteDeadline,openBoardLines:()=>liveOf(boardSource()),
-      checkingSport:s=>!!(discovering||discoveryTimer)&&waitForSport(s),
+      checkingSport:s=>!!(discovering||discoveryTimer||discoveryDeferred)&&waitForSport(s),
       gameKey,playerKey,mxRow,section,unavailableReason,refresh:paintBoard,filters,savePreferences,openCard,actions,cardOpen,
       async buildView(rows,options,progress,present,label){
         if(bmBusy())return;

@@ -57,6 +57,15 @@ class FetchResult:
     budget_denied: str = None       # a metered call NOT made because the quota guard said no (not a provider failure)
     unmapped: list = field(default_factory=list)   # provider market names that mapped to no stat (shown in health)
     observed_at: str = None         # external collector's original observation; never the upload/replay time
+    withdrawn: bool = False         # feeds-noblock-1221: the book answered 404 for this one event (gone), not a failure
+
+
+def kambi_404_withdrawn():
+    """feeds-noblock-1221: a Kambi 404 on ONE event's betoffer read = that event was withdrawn (a complete read with no offers,
+    due again at its ladder rung), never a provider failure that cools the whole book down and re-asks the dead event every
+    pass. SPORTS_KAMBI_404_WITHDRAWN=0 = the old rule (any 404 fails and cools down the provider)."""
+    import os
+    return os.environ.get("SPORTS_KAMBI_404_WITHDRAWN", "1") != "0"
 
 
 class Provider:

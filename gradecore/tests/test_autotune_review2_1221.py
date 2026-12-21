@@ -163,6 +163,7 @@ def test_a_a_lowered_chance_lowers_the_gate_chance_and_never_the_side(monkeypatc
 
 
 def test_a_withheld_row_keeps_raw_checked_chances_beside_the_tuned_ones(monkeypatch, tmp_path):
+    monkeypatch.setenv("SCOUT_NEWSPORTS_OPEN", "0")  # exercise the withheld cohort explicitly
     # no release artifact: withheld. "chances" stays the raw decided chance (what member._model_band compares with the
     # forecast), the tuned chance and version ride along - and nothing is ever a pick
     _cbb_version(tmp_path)

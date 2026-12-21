@@ -150,7 +150,7 @@
       rows.slice(0, more && !s.all ? 4 : n).join('') + '</tbody></table>' +
       (more ? '<button class="lr-more" type="button" data-lr="all" aria-controls="' + tableId + '" aria-expanded="' + s.all + '">' +
         (s.all ? 'Show fewer ' + plural : 'Show all ' + n + ' ' + plural) + '</button>' : '') +
-      '<div class="lr-note">Past results at these two lines. Ties count separately. App rules may differ.</div>';
+      '<div class="lr-note">Past results at these two lines. Ties count separately. Check the app’s rules for ties.</div>';
   }
 
   function current(s) {

@@ -17,6 +17,7 @@ For 700 members: one build per (sport, book) every TTL s through srv.shared; mem
 import copy
 import hashlib
 import json
+import math
 import statistics
 import threading
 import time
@@ -134,19 +135,45 @@ def subjects(recs):
     return out
 
 
+# Full names and abbreviations listed together in the Dabble CS2/LoL
+# details fixtures. Only compare opponents here, never expand a player name.
+_CLUB_CODES = {"cs2": {"navi": "natusvincere", "prv": "parivision"},
+               "lol": {"blg": "bilibiligaming", "dk": "dpluskia"}}
+
+
+def _event_team(sport, team):
+    if sport in ALIAS_SPORTS and team:
+        from workspace_sports import team_code
+        return team_code(sport, team).lower()
+    return _CLUB_CODES.get(sport, {}).get(team, team)
+
+
 def _same_event(recs, o, tol):
-    """The offer's fixture is the board record's match: the same two teams, or the same start within tol seconds."""
-    teams = set(o.get("event_teams") or ())
+    """Every row we might copy must agree on the fixture, including its clock."""
     start = o.get("event_start")
+    if type(start) not in (int, float) or not math.isfinite(start):
+        return False
+    sport = o.get("sport")
+    teams = {_event_team(sport, t) for t in o.get("event_teams") or () if t}
+    clubs = teams.copy()
     for r in recs:
         e = r.get("event") or {}
-        board = {bp.norm(t) for t in e.get("teams") or () if bp.norm(t)}
-        if len(teams) == 2 and board == teams:
-            return True
         t = _ts(e.get("start_utc"))
-        if start is not None and t is not None and abs(t - start) <= tol:
-            return True
-    return False
+        if (t is None or not math.isfinite(t) or (sport and r.get("sport") and r["sport"] != sport)):
+            return False
+        board = {_event_team(sport, bp.norm(v)) for v in e.get("teams") or () if v}
+        clubs.update(board)
+        clubs.add(_event_team(sport, bp.norm(r["player"].get("team"))))
+        # A missing opponent can use the team and clock. A contradictory
+        # opponent must not match, even if both fixtures start together.
+        if len(clubs) > 2:
+            return False
+        # Existing matchid.WINDOW_H and lol.odds.MATCH_WINDOW_H permit
+        # a delayed series only with affirmative evidence of both teams.
+        delay = 3 * 3600 if sport in ("cs2", "lol") and len(teams) == 2 and teams == board else tol
+        if abs(t - start) > delay:
+            return False
+    return bool(recs)
 
 
 def match(subj, o, rule=None):
@@ -160,8 +187,9 @@ def match(subj, o, rule=None):
         # dfs-2 (EPICK lists no player team): the board player's team must be one of the offer's game's two teams AND that game
         # must be the board's match (NFL slates share kickoffs: a start alone never decides); two board players of that name
         # in that match are left out (never a guess between them)
-        teams = set(o.get("event_teams") or ())
-        in_game = {k: v for k, v in found.items() if k[1] and k[1] in teams}
+        sport = o.get("sport")
+        teams = {_event_team(sport, t) for t in o.get("event_teams") or () if t}
+        in_game = {k: v for k, v in found.items() if k[1] and _event_team(sport, k[1]) in teams}
         if not in_game:
             return None, "team not in this game"
         same = [v for v in in_game.values() if _same_event(v, o, rule.get("start_tolerance_s", 5400))]

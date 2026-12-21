@@ -22,7 +22,7 @@ def test_late_matches_do_not_fall_off_a_large_board(sport, tmp_path, monkeypatch
     monkeypatch.setattr(b, "ensure_quote_history", lambda *args: None)
     b.root(sport).mkdir(exist_ok=True, parents=True)
     saved = []
-    monkeypatch.setattr(b, "record_quote_history", lambda directory, rows, observed_at: saved.append(rows))
+    monkeypatch.setattr(b, "record_quote_history", lambda directory, rows, observed_at, *, ud_portraits=None: saved.append(rows))
     rows = [
         dict(
             sport=sport,

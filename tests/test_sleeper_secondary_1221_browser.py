@@ -86,7 +86,10 @@ def test_same_sport_sleeper_mixed_prices(phone, env, sleeper, monkeypatch, width
     assert "1 view-only comparison" in row.inner_text()
     assert "Grades on eligible lines" in row.inner_text()
     assert "Research only" in row.inner_text()
-    row.scroll_into_view_if_needed()
+    # the books page may re-render its coverage rows after the first paint (CI 50814680887: element detached
+    # mid-scroll at 320 px) - scroll whatever row is current instead of a handle resolved before the refresh
+    p.evaluate("s=>document.querySelector(s)?.scrollIntoView({block:'center'})", COVERAGE)
+    p.locator(COVERAGE).wait_for()
     shot(p, f"sleeper-mixed-coverage-{width}")
     no_h_scroll(p)
     assert not p.errors

@@ -120,7 +120,7 @@ def test_tennis_lean_at_a_high_chance_says_why():
 def test_cf1_rows_sort_with_the_no_stake_rows():
     """boards-6 (NFL): a cf-1 row (scout.uncalibrated) sorts after every staked row in the Edge and Grader chance sorts."""
     hub = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
-    assert "const noStakeTier=r=>r.scout&&(r.scout.no_stake||r.scout.uncalibrated)?1:0;" in hub
+    assert "const noStakeTier=r=>r.scout&&(r.scout.no_stake||r.scout.uncalibrated||r.scout.ga)?1:0;" in hub   # ga-1: opened letters (0U)
     assert hub.count("(noStakeTier(a)-noStakeTier(b))") == 2
 
 

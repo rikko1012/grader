@@ -40,3 +40,20 @@ def test_invalid_fit_metadata_never_publishes_a_staked_letter(invalid):
     row["policy"]["auto_tune"] = invalid
     rec = web._record(row, "cbb")
     assert rec["slip_ok"] is False and rec["scout"]["grade"] is None and not rec["scout"]["units"]
+
+
+def test_open_grade_with_active_fit_stays_research_only(monkeypatch):
+    from gradecore import autotune as at, new_sports_policy as nsp
+    row = _row()
+    monkeypatch.setattr(at, "live", lambda sport: {"sport": sport})
+    monkeypatch.setattr(at, "tag", lambda block: "daily:fit")
+    monkeypatch.setattr(at, "adjust_three", lambda *a, **kw: (.522, .378, .1))
+    pol = nsp.grade("cbb", .54, .36, .1, ["over", "under"], "underdog",
+                    row["forecast"]["version"], env={"SCOUT_NEWSPORTS_OPEN": "1"},
+                    stat="points", scope="full_game")
+    assert pol["ga"] == web.GA_MARK and pol["chosen_p"] == pytest.approx(.58)
+    assert pol["stake_units"] == 0 and not pol["slip_ok"]
+    rec = web._record(dict(row, policy=pol), "cbb")
+    assert rec["scout"]["grade"] == pol["letter"] == "B"
+    assert rec["scout"]["auto_tune_version"] == "daily:fit"
+    assert rec["scout"]["units"] == 0 and not rec["slip_ok"]

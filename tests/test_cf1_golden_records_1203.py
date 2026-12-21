@@ -6,6 +6,7 @@ After #110 (pb-2, review 2026-12-03 step 1): on main's own compact quotes, x and
 record differs from main's by exactly one added key, scout.chance_basis = "incl_push" (every row carries its probability
 basis); on the branch's own compact quotes, every item equals the regenerated, reviewed branch golden
 (sports/tests/fixtures/n4push_golden_nba_branch.json; GOLDEN_DIFF.md in repairs_1203b/n4push)."""
+import pytest
 import hashlib
 import json
 from pathlib import Path
@@ -83,3 +84,10 @@ def test_binding_default_changes_only_the_thirteen_legacy_stakes_and_their_wordi
             card["stake"].update(units=0, rule="Stakes remain 0.")
         assert sorted(saved) == [0.5] * 11 + [1.0] * 2
         assert actual == expected
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

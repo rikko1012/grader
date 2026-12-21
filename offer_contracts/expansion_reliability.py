@@ -48,13 +48,36 @@ def failed_band(sport, model, probability, platform=None, stat=None, scope=None)
     return model == COUNT and probability >= UPPER and (sport, platform, stat, scope) in FAILED
 
 
-def applies(f):
+GA_MARK = "ga-1"                     # = gradecore.open_grades.MARK
+
+
+def _ga_open():
+    """= gradecore.open_grades.is_open("EXPANSION_OPEN") (this shared contract uses the standard library only)."""
+    off = ("0", "false", "no", "off")
+    return all(os.environ.get(k, "").strip().lower() not in off for k in ("GRADE_ALL_OPEN", "EXPANSION_OPEN"))
+
+
+def _base_applies(f):
     if f.get("calibrated") is True or not enabled():
         return False
     # Non-extreme cohort evidence excluded population fits and unknown payouts.
     grouped = not (f.get("thin_model") or f.get("letter_basis") or f.get("lean_cap"))
     return failed_band(f.get("sport"), f.get("model_version"), f.get("p_side"),
                        f.get("platform") if grouped else None, f.get("stat"), f.get("scope"))
+
+
+def ga_opened(f):
+    """ga-1 (owner 2026-12-21, LETTERS ONLY; EXPANSION_OPEN / GRADE_ALL_OPEN, =0 restores): a forecast held ONLY by the
+    failed-cohort arm (a test outcome) - not the >= 85% tail, which stays - keeps its letter and chance; the member layer
+    shows it at 0U and never as a slip leg (workspace_expansion)."""
+    if not isinstance(f, dict) or not _ga_open() or not _base_applies(f):
+        return False
+    p = f.get("p_side")
+    return not (isinstance(p, (int, float)) and p >= EXTREME and f.get("model_version") in RAW_MODELS)
+
+
+def applies(f):
+    return _base_applies(f) and not ga_opened(f)
 
 
 def protected(f):

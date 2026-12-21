@@ -704,3 +704,10 @@ def test_atomic_json_retries_a_sharing_violation_then_raises(tmp_path, monkeypat
     with pytest.raises(PermissionError):
         history.atomic_json(target, {'a': 2})
     assert _json.loads(target.read_text(encoding='utf-8')) == {'a': 1}
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

@@ -1850,7 +1850,8 @@ def as_shown_entries(league, board_rows, forecasts, shown_at):
                                           ("hold", x.get("v") if held else None), ("n4", x.get("n4")),
                                           ("pbasis", board_view.PBASIS_VERSION if x.get("pbasis") else None),
                                           ("pb", board_view.PB_VERSION if x.get("pb") else None), ("cf", x.get("cr")),
-                                          ("cal", (ca or {}).get("v")), ("gp", x.get("gp")), ("cw", x.get("wh"))) if v}
+                                          ("cal", (ca or {}).get("v")), ("gp", x.get("gp")), ("cw", x.get("wh")),
+                                          ("ga", x.get("ga"))) if v}
             out.append({"forecast_id": fid, "record_id": rid, "platform": q.get("platform"), "league": league,
                         "stat": r.get("stat"), "line": q.get("line"), "source": "board", "side": side, "grade": grade,
                         "chance": (x.get("pd") if x.get("pd") is not None else x.get("pl")) if side else None,

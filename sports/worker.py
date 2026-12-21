@@ -1488,7 +1488,7 @@ def _write_stages(name, stage_s, finished=True, extra=None):
 
 LEARNING_COUNTERS = ("events_read", "events_unchanged", "events_scored", "partial", "events_left", "interrupted",
                      "forecasts_read", "forecasts_already_scored", "offers_read", "scorecard_rows_added",
-                     "diagnostics_added", "window_from", "main_s")
+                     "diagnostics_added", "window_from", "main_s", "signature_reuses")
 
 
 def _learning_counters(res):

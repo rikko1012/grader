@@ -275,3 +275,10 @@ def test_ud_chance_letter_off_by_default_and_payout_agnostic_with_the_flag(monke
     offer['platform'] = 'prizepicks'                                  # other books untouched
     offer['sides'] = {'over': {}, 'under': {}}
     assert 'ud_chance' not in model.make_forecast(offer, facts, NOW)[0]
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

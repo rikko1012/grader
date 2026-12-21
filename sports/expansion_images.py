@@ -17,9 +17,37 @@ HOST = "static.prizepicks.com"
 PLACEHOLDER_MARKS = ("placeholder.png", "player_avatar.png", "default_headshot", "/images/teams/", "jersey")
 KEEP = 8000
 _LOCK = threading.Lock()
+_UD_GENERIC = (*PLACEHOLDER_MARKS, "avatar", "logo", "default", "placeholder")
+_UD_COUNTS = ("eligible", "no_image", "generic", "combo", "other_path", "other_format", "shared_or_conflicting", "invalid_id")
 
 
-def _pairs(body, sport):
+def checked_counts(report):
+    """The private ops file carries only fixed counters, never source IDs, URLs or arbitrary values."""
+    if (isinstance(report, dict) and report.keys() == {"players", *_UD_COUNTS}
+            and all(type(v) is int and v >= 0 for v in report.values())
+            and sum(report[k] for k in _UD_COUNTS) == report["players"]):
+        return report
+
+
+def _ud_rejection(player, league):
+    url = player.get("image_url")
+    if player.get("combo"):
+        return "combo"
+    if not isinstance(url, str) or not url:
+        return "no_image"
+    if len(url) > 500:
+        return "other_format"
+    if any(m in url.lower() for m in _UD_GENERIC):
+        return "generic"
+    prefix = "https://assets.underdogfantasy.com/player-images/" + league.lower() + "/"
+    if not url.startswith(prefix):
+        return "other_path"
+    if not re.fullmatch(r"[a-zA-Z0-9_-]*[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}\.(?:png|jpg|jpeg|webp)",
+                        url[len(prefix):]):
+        return "other_format"
+
+
+def _pairs(body, sport, rejected=None):
     if sport not in ("soccer", "tennis") or not isinstance(body, dict):
         return
     league = "FIFA" if sport == "soccer" else "TENNIS"
@@ -31,13 +59,10 @@ def _pairs(body, sport):
             continue
         key = f"{sport}:underdog:{uid}"
         # Reject generic balls, jerseys, flags and league logos even when listed for just one player.
-        if (isinstance(url, str) and len(url) <= 500 and not player.get("combo")
-                and not any(m in url.lower() for m in (*PLACEHOLDER_MARKS, "avatar", "logo", "default", "placeholder"))
-                and re.fullmatch(r"https://assets\.underdogfantasy\.com/player-images/" + league.lower()
-                                 + r"/[a-zA-Z0-9_-]*[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}\.(?:png|jpg|jpeg|webp)", url)):
-            yield key, url
-        else:
-            yield key, None
+        reason = _ud_rejection(player, league)
+        if reason and rejected is not None:
+            rejected[key] = reason if rejected.get(key, reason) == reason else "shared_or_conflicting"
+        yield key, None if reason else url
     for x in body.get("included") or ():
         if not isinstance(x, dict) or x.get("type") != "new_player" or not re.fullmatch(r"[0-9]{1,12}", str(x.get("id"))):
             continue
@@ -88,13 +113,25 @@ def from_body(body, sport):
     return _unique(_pairs(body, sport))
 
 
-def remember(body, sport, directory):
+def remember(body, sport, directory, *, offers=None, report=None):
     """Merge one answer's pictures into <directory>/images.json (atomic, bounded). Never raises: pictures are optional."""
     try:
-        pairs = list(_pairs(body, sport))
+        rejected = {} if report is not None else None
+        pairs = list(_pairs(body, sport, rejected))
+        found = _unique(pairs)
+        if report is not None:
+            # Count the current feed's distinct offered athletes, not markets or past cache hits.
+            # Eligible means a unique permitted link in this response, not that the CDN served it.
+            offered = {r["player_id"] for r in offers if r["platform"] == "underdog"}
+            candidates = {k for k, url in pairs if url}
+            counts = dict.fromkeys(_UD_COUNTS, 0)
+            for key in offered:
+                reason = ("eligible" if key in found else "shared_or_conflicting" if key in candidates
+                          else rejected.get(key, "invalid_id"))
+                counts[reason] += 1
+            report.update(counts, players=len(offered))
         if not pairs:
             return 0
-        found = _unique(pairs)
         path = Path(directory) / FILE
         with _LOCK:
             try:

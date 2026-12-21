@@ -92,7 +92,8 @@ def series_market(ev):
 # ---------------------------------------------------------------- fetch (network)
 
 def fetch_events(session=None, days_back=1):
-    get = (session or requests).get
+    import feedgate
+    get = feedgate.wrap_get((session or requests).get, "web", max_wait=5.0)   # feeds-noblock-1221: shared gamma gate
     since = (datetime.now(timezone.utc) - timedelta(days=days_back)).strftime("%Y-%m-%dT%H:%M:%SZ")
     events, offset = [], 0
     for _ in range(MAX_PAGES):

@@ -210,6 +210,9 @@ def contained(league, stat):
         return True
     if league in OWNER_RELEASE:                         # ct-1b: released; the daily / pc-1 verdicts are logged only
         return False
+    from gradecore.open_grades import is_open           # ga-1 (owner 2026-12-21): no test-verdict containment; the
+    if is_open("SPORTS_CONTAIN_OPEN"):                  # owner's SPORTS_CONTAIN_<LG>=1 above still contains (rollback =0)
+        return False
     if pc_held(league):                                 # pc-1: a league whose held-out calibration test failed
         return True
     if st["source"] != "legacy":

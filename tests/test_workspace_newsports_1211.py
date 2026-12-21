@@ -1076,7 +1076,8 @@ def test_worker_to_member_estimate(tmp_path, sport, market, monkeypatch):
         assert card["forecast"][key] == sc[key]
     assert card["record"]["scout"] == sc
     assert card["forecast"]["id"] == row["forecast"]["id"]
-    assert sc["read_rev"].endswith(digest[:16])
+    stable = hashlib.sha256(json.dumps([sc["projection_model"], n, value], sort_keys=True).encode()).hexdigest()  # rr-1221
+    assert sc["read_rev"].endswith(stable[:16])
     # With a stale offer the remembered card must not present any prospective forecast.
     from types import SimpleNamespace
 
@@ -1092,7 +1093,24 @@ def test_worker_to_member_estimate(tmp_path, sport, market, monkeypatch):
         assert sc["projection_model"] == contract.ROTATION
     else:
         assert sc["projection_model"] == history_fit_1217.VERSION == contract.VERSION
-    assert sc["read_rev"] == row["forecast"]["id"] + "-" + digest[:16]
+    assert sc["read_rev"] == row["forecast"]["id"] + "-" + stable[:16]
+    # rr-1221: a renewal of the unchanged quote (new join times, re-sealed point) keeps the card identity; a new
+    # number changes it; SCOUT_NS_READREV_STABLE=0 is the old sealed digest exactly.
+    renewed = deepcopy(row)
+    for k in [k for k in renewed["join"] if k.endswith("_age_s")]:
+        renewed["join"][k] = (renewed["join"][k] or 0) + 7
+    renewed["join"]["rr_1221_renewal"] = 1
+    renewed["workload"][1] = contract.seal(renewed, renewed["workload"][0])
+    assert contract.checked(renewed, sport) and renewed["workload"][1] != digest
+    assert wn._record(renewed, sport)["scout"]["read_rev"] == sc["read_rev"]
+    moved = deepcopy(row)
+    moved["workload"][0]["mean"] = round(moved["workload"][0]["mean"] + 0.5, 3)
+    moved["workload"][1] = contract.seal(moved, moved["workload"][0])
+    if contract.checked(moved, sport):
+        assert wn._record(moved, sport)["scout"]["read_rev"] != sc["read_rev"]
+    monkeypatch.setenv("SCOUT_NS_READREV_STABLE", "0")
+    assert wn._record(json.loads(json.dumps(row)), sport)["scout"]["read_rev"] == row["forecast"]["id"] + "-" + digest[:16]
+    monkeypatch.delenv("SCOUT_NS_READREV_STABLE")
     baseline = wn._record(base, sport)["scout"]
     for field in (
         "side",
@@ -1166,7 +1184,7 @@ def test_identical_line_and_forecast_show_one_projection(ns4_world, monkeypatch)
     if ud["scout"]["side"] == pp["scout"]["side"]:
         assert ud["scout"]["hold"] == pp["scout"]["hold"]
     value, n, digest = _ns4_contract.checked(row, "cbb")
-    assert ud["scout"]["projection"] == value and ud["scout"]["read_rev"] == twin["forecast"]["id"] + "-" + digest[:16]
+    assert ud["scout"]["projection"] == value and ud["scout"]["read_rev"] == twin["forecast"]["id"] + "-" + hashlib.sha256(json.dumps([row["workload"][0]["version"], n, value], sort_keys=True).encode()).hexdigest()[:16]  # rr-1221
     # Chance, side, letter, stake and slip state equal the Underdog row's own, unshared reading.
     monkeypatch.setenv("SCOUT_CBB_SHARED_WORKLOAD", "0")
     own = _ns4_board(doc, monkeypatch)[("underdog", twin["row_id"])]
@@ -1254,3 +1272,230 @@ def test_picker_uses_the_earliest_deadline_of_each_independent_offer():
     joined = dict(bare, forecast={}, join={"forecast_confirmed_at": "2030-02-01T06:51:00Z",
                                            "source_checked_at": seen, "expires_at": start})
     assert wn._tab_deadline(joined) == wn._ts(stop)
+
+
+# Exact sample counts from current, prospective short-history receipts.
+_REQUIREMENT_MARKETS = {
+    "cfb": ("pass_td", "pass_td", "pass_att"),
+    "cbb": ("points", "pts", "min"),
+    "wnba": ("rebounds", "reb", "min"),
+    "nhl": ("shots_on_goal", "shots_on_goal", "minutes"),
+    "mlb": ("hits", "hits", "plate_appearances"),
+    "cod": ("kills", "kills", "rounds"),
+    "valorant": ("kills", "kills", "rounds"),
+}
+
+
+def _requirement_sample(sport, count, *, exposure=15):
+    S.clock()
+    stat, target, field = _REQUIREMENT_MARKETS[sport]
+    scope = "map1" if sport in ("cod", "valorant") else "full_game"
+    o = S.offer(sport=sport, stat=stat, scope=scope)
+    proof = S.proof(o)
+    now = S.NOW
+    games = [{"sport": sport, "player_id": proof["player_id"], "event_id": f"{sport}:past:{i}",
+              "scope": scope, "start": S.iso(now - timedelta(days=i + 2)),
+              "known_at": S.iso(now - timedelta(days=i + 1)), "stats": {target: 1, field: exposure},
+              "context": {"mode": fc.SND, "title_id": "A"}} for i in range(count)]
+    r = fc.forecast(o, proof, games, [], forecast_at=now, title_id="A")
+    r.update(shadow={"clock": "wall"}, captured_at=S.iso(now))
+    return o, r
+
+
+def _requirement_snapshot(tmp_path, o, *receipts, conflict=False):
+    """Exercise the real receipt queries on small, in-memory SQLite S."""
+    from contextlib import ExitStack, closing
+
+    S.offers_file(tmp_path, o["sport"], [o], source=False)
+    path = tmp_path / fc.DB_NAME
+    path.touch()
+    with ExitStack() as stack, pytest.MonkeyPatch.context() as mp:
+        db = stack.enter_context(closing(fc._connect(":memory:")))
+        stores = {path: db}
+        for i, r in enumerate(receipts):
+            db.execute("INSERT INTO forecasts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (str(i), r["version"], r["sport"], r["platform"], r["offer_id"], r["event_id"],
+                        r["player_id"], r["market"], r["period"], r["line"], r["forecast_at"], r["start_at"],
+                        r.get("inputs_hash"), r["status"], json.dumps(r)))
+        if conflict:
+            ledger = tmp_path / member.LEDGER_DB
+            ledger.touch()
+            con = stores[ledger] = stack.enter_context(closing(S.shadow._ledger(":memory:")))
+            key = f"cfb|{o['platform']}|{o['offer_id']}|{o['line']}"
+            con.execute("INSERT INTO capture_outcomes VALUES(?,?,?,?)",
+                        (key, receipts[-1]["quote_hash"], "ok", S.iso(S.NOW)))
+        mp.setattr(member, "source_success", lambda *_: S.NOW.timestamp())
+        mp.setattr(member, "_ro", stores.__getitem__)
+        return member.build(tmp_path, o["sport"], now=S.NOW, env={})
+
+
+@pytest.mark.parametrize("sport", _REQUIREMENT_MARKETS)
+def test_history_requirement_prospective_receipt_only_on_board_and_card(tmp_path, sport):
+    n = 1 if sport in ("cbb", "valorant", "cod") else 3
+    o, r = _requirement_sample(sport, n)
+    assert r["status"] == "insufficient_history", r
+    doc = _requirement_snapshot(tmp_path, o, r)
+    row, = doc["rows"]
+    assert row["quote"]["missing_reason"] == "forecast_not_ok"
+    assert row["quote"]["history_requirement"]["usable_games"] == n
+    unit = "map" if sport in ("cod", "valorant") else "game"
+    where = "in one mode" if sport == "cod" else "for this stat"
+    message = f"{n} usable {unit}{'s' if n != 1 else ''} {where}. The model needs {fc.MIN_GAMES}."
+    rec = wn._record(row, sport)
+    snap = {"index": {(o["platform"], row["row_id"]): {"row": row, "rec": rec}}}
+    status, card = wn.line_doc(None, sport, o["platform"], row["row_id"], snap)
+    assert status == 200 and card["forecast"] is None
+    for view in (rec, card["record"]):
+        scout = view["scout"]
+        assert scout["hold"] == {"short": "No forecast", "reason": message}
+        assert scout["validation"]["detail"] == message
+        assert view["research_only"] and not view["slip_ok"]
+        assert all(scout.get(k) is None for k in ("p_side", "side", "projection", "grade", "model_grade", "units"))
+
+
+@pytest.mark.parametrize("case", ["event", "player", "proof", "identity", "period", "side", "clock",
+                                  "stale", "future", "prior_model", "false_n", "minimum", "at_minimum",
+                                  "negative", "inactive", "probability", "no_exposure"])
+def test_history_requirement_cannot_explain_a_different_or_invalid_refusal(tmp_path, case):
+    o, r = _requirement_sample("cfb", 3, exposure=None if case == "no_exposure" else 20)
+    if case == "event":
+        r["quote"]["event_id"] += "2"
+    elif case == "player":
+        r["quote"]["player_id"] += "2"
+    elif case == "proof":
+        r["identity"]["proof"]["provider_event_id"] += "2"
+    elif case == "identity":
+        r["identity"]["resolved"] = False
+    elif case == "period":
+        r["period"] = "q1"
+    elif case == "side":
+        r["quote"]["sides"] = {"over": {}}
+    elif case == "clock":
+        r["shadow"]["clock"] = "replay"
+    elif case == "stale":
+        r["forecast_at"] = S.iso(S.NOW - timedelta(seconds=member.FORECAST_MAX_AGE_S+1))
+        r["identity"]["checked_at"] = r["forecast_at"]
+        for k in ("event_observed_at", "player_observed_at"):
+            r["identity"]["proof"][k] = r["forecast_at"]
+    elif case == "future":
+        r["forecast_at"] = S.iso(S.NOW + timedelta(seconds=1))
+    elif case == "prior_model":
+        r["artifact_sha256"] = "old"
+    elif case == "false_n":
+        r["usable_games"] = True
+    elif case == "minimum":
+        r["min_games"] += 1
+    elif case == "at_minimum":
+        r["usable_games"] = r["min_games"]
+    elif case == "negative":
+        r["usable_games"] = -1
+    elif case == "inactive":
+        o["start"] = S.iso(S.NOW)
+    elif case == "probability":
+        r["outcome_probs"] = {"over": .9}
+    elif case == "no_exposure":
+        assert r["status"] == "missing_exposure"
+    doc = _requirement_snapshot(tmp_path, o, r)
+    assert len(doc["rows"]) == (case != "inactive")
+    assert all("history_requirement" not in row["quote"] for row in doc["rows"])
+
+
+def test_history_requirement_newer_conflicting_refusal_wins(tmp_path):
+    o, r = _requirement_sample("cfb", 3)
+    newer = dict(r, status="missing_exposure")
+    row, = _requirement_snapshot(tmp_path, o, r, newer)["rows"]
+    assert row["quote"]["missing_reason"] == "forecast_not_ok"
+    assert "history_requirement" not in row["quote"]
+
+
+def test_history_requirement_quote_renewal_cannot_rejuvenate_detail_or_displace_a_line(tmp_path):
+    o, r = _requirement_sample("cfb", 3)
+    doc = _requirement_snapshot(tmp_path, o, r)
+    original = json.loads(json.dumps(doc["rows"][0]))
+    assert "history_requirement" in original["quote"]
+    member.fit_rows(doc, 5, len(member._canon(doc).encode()) - 1)
+    row, = doc["rows"]
+    assert "history_requirement" not in row["quote"]
+    original["quote"]["history_requirement"]["until"] = S.iso(S.NOW - timedelta(seconds=1))
+    assert "usable" not in wn._record(original, "cfb")["scout"]["hold"]["reason"]
+
+
+def test_history_requirement_conflicting_reconfirmation_is_not_evidence_of_this_count(tmp_path):
+    o, r = _requirement_sample("cfb", 1)
+    row, = _requirement_snapshot(tmp_path, o, r, conflict=True)["rows"]
+    assert row["quote"]["missing_reason"] == "forecast_not_ok"
+    assert "history_requirement" not in row["quote"]
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")
+
+
+@pytest.mark.parametrize("sport,market", [
+    ("cbb", "points"), ("nhl", "shots_on_goal"), ("nhl", "assists")
+])
+def test_open_research_grade_preserves_playing_time_and_rollback(tmp_path, sport, market, monkeypatch):
+    """Run both UI states on the same worker receipts. No additional provider reads."""
+    from sports.tests.test_basketball_projection_1215 import college_world
+    from sports.tests.test_member_rate_1217 import hockey, result
+    from sports.tests import test_new_sports_member_1211 as board
+    from history_point import rate_projection
+
+    if sport == "nhl":
+        hockey(tmp_path, market)
+    else:
+        college_world(tmp_path)
+    monkeypatch.setenv("GRADE_ALL_OPEN", "1")
+    monkeypatch.setenv("SCOUT_NEWSPORTS_OPEN", "1")
+    env = dict(board.on(sport), GRADE_ALL_OPEN="1", SCOUT_NEWSPORTS_OPEN="1")
+    off = dict(env, GRADE_ALL_OPEN="0")
+    doc = member.build(tmp_path, sport, env=env)
+    closed = member.build(tmp_path, sport, env=off)
+    wire = json.dumps(doc, sort_keys=True, allow_nan=False)
+    reopened = json.loads(wire)
+    row = result(reopened, market)
+    assert row["policy"].get("ga") == "ga-1"
+    rec = wn._record(row, sport)
+    baseline = wn._record(result(closed, market), sport)
+    sc, prior = rec["scout"], baseline["scout"]
+    assert (sc.get("rotation") or sc.get("workload_games")) and sc.get("ga") == "ga-1"
+    assert sc["units"] == 0 and rec["slip_ok"] is False and sc.get("model_grade") is None
+    for key in ("projection", "projection_model", "projection_at", "rotation", "workload_games",
+                "side", "p_side", "p_push", "p_over", "p_under", "rotation_split"):
+        assert sc.get(key) == prior.get(key), key
+    assert sc["projection"] != row["forecast"]["projection"]
+    if sc.get("rotation_split"):
+        assert sc["hold"]["short"] == "Models differ" and sc.get("grade") is None
+    else:
+        assert sc["grade"] == row["policy"]["letter"] and not sc.get("hold")
+    if sport == "cbb":
+        # An aligned scoring market must keep its extra context and letter.
+        aligned = wn._record(result(reopened, "pra"), sport)["scout"]
+        assert aligned.get("rotation") and aligned.get("grade") and aligned.get("units") == 0
+    else:
+        assert rate_projection.checked(row, sport)
+        assert not rate_projection.supported(dict(row, policy=dict(row["policy"], stake_units=0.5)))
+        assert not rate_projection.supported(dict(row, policy=dict(row["policy"], slip_ok=True)))
+    monkeypatch.setattr(wn, "_SNAP", {})
+    monkeypatch.setattr(wn.remote, "call", lambda *args, **kwargs: (json.loads(wire), {}))
+    status, body = wn._build(None, sport)
+    assert status == 200
+    served = next(x for x in json.loads(body)["records"] if x["offer"]["offer_id"] == row["row_id"])
+    status, card = wn.line_doc(None, sport, row["offer"]["platform"], row["row_id"])
+    assert status == 200 and card["record"]["scout"] == served["scout"] == sc
+    assert card["forecast"]["projection"] == sc["projection"]
+    assert card["forecast"]["model_version"] == row["forecast"]["version"]
+    rollback = result(member.regate(reopened, off), market)
+    restored = wn._record(rollback, sport)["scout"]
+    assert restored.get("grade") is None and not restored.get("ga")
+    assert restored["projection"] == prior["projection"] and not restored.get("units")
+    assert json.dumps(reopened, sort_keys=True, allow_nan=False) == wire
+    if sport == "nhl":
+        row["workload"][0]["mean"] += 0.1
+        assert not rate_projection.checked(row, sport)
+        reverted = result(member.regate(reopened, off), market)
+        assert "workload" not in reverted
+        assert wn._record(reverted, sport)["scout"]["projection"] == row["forecast"]["projection"]

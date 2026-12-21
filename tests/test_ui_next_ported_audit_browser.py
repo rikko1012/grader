@@ -249,6 +249,68 @@ def test_a_side_below_break_even_keeps_its_wording_and_says_so(ctx, env, monkeyp
     assert not p.errors
 
 
+@pytest.mark.parametrize("fast", ["0", "1"])
+def test_clear_search_retires_its_status_and_action(ctx, env, monkeypatch, fast):
+    monkeypatch.setenv("SCOUT_FAST_PAGES", fast)
+    p = board(ctx, env, DESK)
+    status = p.locator("#hub-empty")
+    for term in ("zzzz-first", "zzzz-second"):
+        p.locator("#hub-q").fill(term)
+        clear = status.locator("[data-hub=clear-filters]")
+        clear.wait_for(state="visible")
+        assert term in status.text_content()
+        clear.click()
+        p.wait_for_selector("#hub-rows tr[data-record]")
+        assert status.is_hidden() and not status.text_content() and not clear.count()
+    assert not p.errors
+
+
+@pytest.mark.parametrize('size', SIZES, ids=['1440', '390'])
+def test_late_preferences_keep_the_pressed_board_row(ctx, env, monkeypatch, size):
+    """An unchanged board can receive account preferences between pointer down and up."""
+    from gradecore import payouts
+    real = payouts.break_even
+    monkeypatch.setattr(payouts, "break_even", lambda b, t, n: 0.60 if (b, t, n) == ("underdog", "standard", 2) else real(b, t, n))
+    monkeypatch.setenv("SCOUT_FAST_PAGES", "1")
+    ctx.add_init_script("""(() => {
+      const read = window.fetch;
+      const pending = new Promise(done => window.resumePrefs = done);
+      window.waitingPrefs = 0;
+      window.fetch = async function(...args) {
+        const resp = await read.call(this, ...args);
+        if (new URL(resp.url).pathname === '/api/upgrade/state') {
+          window.waitingPrefs++;
+          await pending;
+        }
+        return resp;
+      };
+    })()""")
+    p = board(ctx, env, size)
+    p.wait_for_function('window.waitingPrefs > 0')
+    row = p.locator('#hub-rows tr.h-row[data-record]', has=p.locator('.h-below:visible')).first
+    button = row.locator('.h-player')
+    button.scroll_into_view_if_needed()
+    chip = row.locator('.h-below:visible').element_handle()
+    pt = button.bounding_box()
+    p.mouse.move(pt['x'] + pt['width'] / 2, pt['y'] + pt['height'] / 2)
+    p.mouse.down()
+    try:
+        p.evaluate("""() => {
+          const observer = new MutationObserver(() => {
+            window.boardUpdated = true;
+            observer.disconnect();
+          });
+          observer.observe(document.querySelector('#hub-count'), {childList: true});
+          window.resumePrefs();
+        }""")
+        p.wait_for_function('window.boardUpdated')
+        assert chip.evaluate("e => e.isConnected && e.getBoundingClientRect().width > 20")
+    finally:
+        p.mouse.up()
+    p.wait_for_selector('#hub-card:not([hidden]) #hub-detail .h-card-head')
+    assert not p.errors
+
+
 # ---------------------------------------------------------------------------------------------------------- A14: phone hit chips
 
 

@@ -206,7 +206,23 @@ def test_a_broken_holds_store_never_stops_or_changes_the_read(pp, monkeypatch, t
 
 
 def test_rollback_is_the_read_before(pp, monkeypatch):
+    # SPORTS_PP_SHARED_HOLDS=0 with the shared feed gate at its live default (ON, feeds-noblock-1221): the plain net read,
+    # but a 429 with no Retry-After holds PrizePicks for the whole sports service - it is raised at once, never re-sent
     monkeypatch.setenv('SPORTS_PP_SHARED_HOLDS', '0')
+    pp['answers'] += [R(429), R(200, {'data': [8]})]
+    with pytest.raises(net.HttpError) as e:
+        lines._fetch_pp(LG)
+    assert e.value.status == 429 and not e.value.held            # the provider's own 429
+    assert pp['sent'] == [7] and events() == [('nba_nfl', 1)]    # one send, reported afterwards
+    with pytest.raises(net.HttpError) as e:                      # the next read inside the gate's 60 s hold
+        lines._fetch_pp(LG)
+    assert e.value.held and pp['sent'] == [7]                    # nothing sent into the hold
+    assert 3.0 not in pp['slept']                                # no shared pace
+
+
+def test_rollback_with_the_feed_gate_off_is_exactly_the_read_before(pp, monkeypatch):
+    monkeypatch.setenv('SPORTS_PP_SHARED_HOLDS', '0')
+    monkeypatch.setenv('FEEDGATE', '0')                          # feeds-noblock-1221 rollback: no gate at all
     pp['answers'] += [R(429), R(200, {'data': [8]})]
     assert lines._fetch_pp(LG) == {'data': [8]}
     assert pp['sent'] == [7, 7] and events() == [('nba_nfl', 1)]   # net's own retry, reported afterwards
