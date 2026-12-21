@@ -9,6 +9,7 @@ A limit is the point where recording really stops (a write stop, an ingestion pa
   page : under PAGE_DAYS days left, or past PAGE_SHARE
 SCOUT_STORAGE_RUNWAY=0 turns the checks, the alerts and the sample file off. No grade, price, forecast or settlement reads this."""
 import json
+import math
 import os
 import statistics
 import threading
@@ -96,6 +97,16 @@ def check(samples, limits):
         out[name] = {"mb": mb, "limit_mb": round(limit, 1), "share": round(share, 3), "mb_per_day": rate, "days_left": days,
                      "full_on": time.strftime("%Y-%m-%d", time.gmtime(now + days * DAY)) if days is not None and days < 3650 else None,
                      "state": state, "stops": stops}
+    if "rewrite_reserve" in out and all(k in cur for k in (
+            "largest_file", "rewrite_mb", "physical_headroom_mb", "worker_headroom_mb")):
+        # The largest file can change identity. Growth is measured on the
+        # actual per-snapshot maximum, never estimated from a whole directory.
+        row = out["rewrite_reserve"]
+        row.update(largest_file_mb=cur["largest_file"],
+                   largest_file_mb_per_day=mb_per_day(samples, "largest_file"),
+                   rewrite_mb=cur["rewrite_mb"], physical_headroom_mb=cur["physical_headroom_mb"],
+                   worker_headroom_mb=cur["worker_headroom_mb"],
+                   basis="measured_growth" if row["mb_per_day"] is not None else "current_size_only")
     return out
 
 
@@ -116,6 +127,24 @@ def sports_limits(o, trial_cap, pg04_cap, markets_cap):
     cap, disk, areas = feeds.get("store_cap") or {}, feeds.get("disk") or {}, feeds.get("data_mb") or {}
     put("data_dir", sum(v for v in areas.values() if isinstance(v, (int, float))) or None, cap.get("cap_mb"), "every sports feed (ingestion pause)")
     put("disk", disk.get("used_mb"), (disk.get("total_mb") or 0) - (cap.get("free_floor_mb") or 0), "every sports feed (free-space floor)")
+    # Track how fast the rewrite margin itself is disappearing. The ordinary
+    # data_dir estimate holds today's worker cap fixed. That cap falls as the
+    # largest file grows. Use the stricter of the logical and physical room,
+    # so reserved filesystem blocks and unrelated files cannot inflate it.
+    # An explicit cap is a different policy and never implies this margin.
+    if cap.get("rule") == "disk_minus_rewrite_room" and "data_dir" in sizes:
+        fields = [cap.get(k) for k in ("disk_total_mb", "free_mb", "free_floor_mb",
+                                        "largest_file_mb", "rewrite_factor")]
+        if all(type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in fields):
+            total, free, floor, largest, factor = fields
+            if floor < total and free <= total and factor > 0 and 0 < largest <= total:
+                reserve = largest * factor
+                logical = cap["cap_mb"] - sizes["data_dir"]
+                physical = free - floor - reserve
+                sizes.update(largest_file=largest, rewrite_mb=reserve,
+                             worker_headroom_mb=logical, physical_headroom_mb=physical)
+                put("rewrite_reserve", total - floor - min(physical, logical), total - floor,
+                    "rewrite room exhausted or sports ingestion paused, whichever comes first")
     for sport, st in (o.get("expansion_storage") or {}).items():
         if not isinstance(st, dict) or not st.get("enabled"):
             continue
@@ -141,5 +170,6 @@ def sports_limits(o, trial_cap, pg04_cap, markets_cap):
 
 
 def alerts(rows):
-    return [{"level": r["state"], "code": "storage_runway", "detail": dict(r, store=name)}
+    return [{"level": r["state"], "code": "storage_rewrite_reserve" if name == "rewrite_reserve" else "storage_runway",
+             "detail": dict(r, store=name)}
             for name, r in sorted(rows.items()) if r["state"] != "ok"]
