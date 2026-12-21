@@ -90,3 +90,110 @@ def test_combined_fallback_keeps_both_sources_and_retries_only_new_art(cache, mo
     assert not ic.missing(key)
     assert ic._SRC[key] == (ic.espn_headshot("soccer", 57), pp_url, ud_url)
     assert ic.fetch_one(key, get=lambda url: png() if url == ud_url else b"") == "stored"
+
+
+@pytest.mark.parametrize("restore", [False, True])
+def test_replacement_source_after_miss_uses_only_the_same_players_new_url(cache, monkeypatch, restore):
+    pid = "nfl:player:espn:57"
+    key = ("p", "nfl", "57")
+    old = "https://static.prizepicks.com/images/players/nfl/57.png"
+    new = f"https://assets.underdogfantasy.com/player-images/nfl/20260123_01-{UID}.png"
+    official = ic.espn_headshot("nfl", 57)
+    rows, snap = [_rec("nfl", pid)], {"images": {pid: [old]}}
+    monkeypatch.setattr(ix, "_records", lambda *args: (b"fixture", rows, snap))
+    seen = []
+
+    def get(url):
+        seen.append(url)
+        if url == new:
+            return png(80, 80)
+        raise ic.Refused("404")
+
+    ix.build(None, "nfl")
+    assert ic._next() == key and ic.fetch_one(key, get=get) == "miss"
+    assert ic.missing(key) and seen == [official, old]
+    # Losing an app or re-adding the same missed URL must not cause a second fetch.
+    if restore:
+        snap["images"] = {}
+        ix.build(None, "nfl")
+        assert ic._next() is None
+        snap["images"] = {pid: [old]}
+        ix.build(None, "nfl")
+        assert ic._next() is None
+    # A different verified app replaces the previous source at the next snapshot.
+    snap["images"] = {pid: [new]}
+    ix.build(None, "nfl")
+    assert not ic.missing(key)
+    assert ic._next() == key and ic.fetch_one(key, get=get) == "stored"
+    assert seen == [official, old, new]
+    assert json.loads(ix.build(None, "nfl")[1])["p"][pid][0].startswith("/img/p/nfl/57.webp?")
+
+
+def test_fresh_exact_source_does_not_inherit_a_replaced_sources_miss(cache):
+    key = ("p", "nhl", "nhl17")
+    league = "https://assets.nhle.com/mugs/nhl/latest/17.png"
+    roster = "https://assets.nhle.com/mugs/nhl/20262027/BOS/17.png"
+    ic.register(key, [league])
+    assert ic._next() == key
+    assert ic.fetch_one(key, get=lambda url: b"") == "miss"
+    ic.register(key, [roster, league])
+    assert ic._next() == key
+    calls = []
+    assert ic.fetch_one(key, get=lambda url: calls.append(url) or b"") == "miss"
+    assert calls == [roster]
+    replacement = "https://assets.nhle.com/mugs/nhl/20262027/NYR/17.png"
+    ic.register(key, [replacement, league])
+    assert ic._next() == key
+    assert not ic.missing(key)
+    ic.register(key, [league, roster])
+    assert ic.missing(key)
+    assert ic._next() is None
+
+
+def test_image_attempt_in_flight_cannot_hide_new_source(cache):
+    key = ("p", "nfl", "57")
+    first = ic.espn_headshot("nfl", 57)
+    alternate = "https://static.prizepicks.com/images/players/nfl/57.png"
+    ic.register(key, [first])
+    assert ic._next() == key
+
+    def change_candidates(url):
+        assert url == first
+        ic.register(key, [first, alternate])
+        raise ic.Refused("404")
+
+    assert ic.fetch_one(key, get=change_candidates) == "miss"
+    assert ic._next() == key and not ic.missing(key)
+    calls = []
+    assert ic.fetch_one(key, get=lambda url: calls.append(url) or png(72, 72)) == "stored"
+    assert calls == [alternate]
+
+
+def test_mixed_failures_retry_only_the_due_source(cache, monkeypatch):
+    from types import SimpleNamespace
+    now = [1000]
+    monkeypatch.setattr(ic, "time", SimpleNamespace(time=lambda: now[0]))
+    key = ("p", "nfl", "57")
+    first = ic.espn_headshot("nfl", 57)
+    alternate = "https://static.prizepicks.com/images/players/nfl/57.png"
+    ic.register(key, [first, alternate])
+    assert ic._next() == key
+
+    def fail(url):
+        if url == first:
+            raise ic.Refused("404")
+        raise TimeoutError()
+
+    assert ic.fetch_one(key, get=fail) == "fail"
+    now[0] += ic.FAIL_S + 1
+    ic.register(key, [alternate, first])
+    assert ic._next() == key
+    calls = []
+    assert ic.fetch_one(key, get=lambda url: calls.append(url) or b"") == "miss"
+    assert calls == [alternate]
+    assert ic.missing(key)
+    now[0] += ic.MISS_S + 1
+    ic.register(key, [first, alternate])
+    assert ic._next() == key
+    assert ic.fetch_one(key, get=lambda url: calls.append(url) or png(72, 72)) == "stored"
+    assert calls == [alternate, first]

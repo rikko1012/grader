@@ -173,7 +173,8 @@ def shared_urls(pairs):
 # ---------------------------------------------------------------------------------------------------------------- state
 _LOCK = threading.Lock()
 _SRC = {}                                  # (kind, sport, token) -> tuple of candidate upstream URLs (registered from boards)
-_MISS = {}                                 # key -> retry-after epoch
+_MISS = {}                                 # key -> earliest retry when every current URL has failed
+_SOURCE_WAIT = {}                          # key -> recent per-URL failures, under _LOCK
 _READY = {}                                # key -> (etag, mtime, size): on disk
 _MEM = OrderedDict()                       # key -> (bytes, etag)
 _MEM_SIZE = [0]
@@ -208,6 +209,30 @@ def url_path(key, etag=None):
     return f"/img/{kind}/{sport}/{token}.webp" + (f"?v={etag[:10]}" if etag else "")
 
 
+def _cooldowns_locked(key, failed=None):
+    """A fallback switch must not block a new source or retry the same failed source.
+    Keep only recent failures for this exact key. A feed can remove and restore a URL.
+    """
+    if key not in _SOURCE_WAIT and not failed:
+        return
+    now = time.time()
+    waits = {u: t for u, t in _SOURCE_WAIT.get(key, {}).items() if t > now}
+    if failed:
+        waits.update((u, now + seconds) for u, seconds in failed.items())
+    if waits:
+        # Board candidates are a handful of images. Bound history across roster changes.
+        if len(waits) > 8:
+            waits = dict(list(waits.items())[-8:])
+        _SOURCE_WAIT[key] = waits
+    else:
+        _SOURCE_WAIT.pop(key, None)
+    until = min((waits.get(u, 0) for u in _SRC.get(key, ())), default=0)
+    if until:
+        _MISS[key] = until
+    else:
+        _MISS.pop(key, None)
+
+
 def register(key, urls):
     """Remember where this exact id's picture may come from (first good URL wins) and queue it when it is not on disk yet."""
     if not key_ok(*key):
@@ -218,12 +243,8 @@ def register(key, urls):
     if not good:
         return False
     with _LOCK:
-        old = _SRC.get(key)
-        if old and set(old) < set(good):
-            # A previous 404 only covered the old URLs. New player-specific
-            # fallback artwork can be tried immediately on the existing warmer.
-            _MISS.pop(key, None)
         _SRC[key] = good
+        _cooldowns_locked(key)
     if ready(key) is None or _stale(key):
         enqueue(key)
     return True
@@ -530,9 +551,12 @@ def fetch_one(key, get=None):
     """Fetch, encode and store one registered key (the warmer's step; tests call it directly). -> 'stored' | 'miss' | 'fail'."""
     get = get or _http_get
     with _LOCK:
-        urls = _SRC.get(key) or ()
+        _cooldowns_locked(key)
+        waits = _SOURCE_WAIT.get(key, {})
+        urls = [u for u in _SRC.get(key, ()) if u not in waits]
     if not urls:
         return "miss"
+    failed = {}
     transient = False
     for url in urls:
         _pace(url)
@@ -541,18 +565,22 @@ def fetch_one(key, get=None):
             STATS["fetched"] += 1
             data = encode(raw, key[0], duo=True) if key[2].startswith("duo") else encode(raw, key[0])
         except Refused:
+            failed[url] = MISS_S
             continue
         except Exception:                              # noqa: BLE001 - timeout / 5xx / network
             transient = True
+            failed[url] = FAIL_S
             continue
         if _write(key, data):
             STATS["stored"] += 1
             with _LOCK:
                 _MISS.pop(key, None)
+                _SOURCE_WAIT.pop(key, None)
             return "stored"
         transient = True
+        failed[url] = FAIL_S
     with _LOCK:
-        _MISS[key] = time.time() + (FAIL_S if transient else MISS_S)
+        _cooldowns_locked(key, failed)
     STATS["failed" if transient else "missed"] += 1
     return "fail" if transient else "miss"
 
@@ -667,6 +695,7 @@ def status():
 def reset():
     """Tests: forget everything held in memory (disk files stay)."""
     with _LOCK:
+        _SOURCE_WAIT.clear()
         _SRC.clear(); _MISS.clear(); _READY.clear(); _MEM.clear(); _QUEUE.clear(); _QUEUED.clear(); _HOST_AT.clear()
         _MEM_SIZE[0] = 0
         _PUBLISHED[0], _PUBLISHED[1] = _VERSION[0], 0.0
