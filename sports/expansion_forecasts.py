@@ -28,7 +28,8 @@ MAX_BYTES = 128 * 1024 * 1024
 # playoff and international schedules are deliberately not inferred from names.
 REGULATION_LEAGUES = {'eng.1', 'esp.1', 'ger.1', 'ita.1', 'fra.1', 'bra.1', 'por.1', 'sco.1', 'tur.1'}
 SOCCER_COUNTS = {'shots', 'shots_on_target', 'passes_attempted', 'tackles', 'saves',
-                 'goals', 'assists', 'crosses', 'clearances', 'fouls', 'attempted_dribbles', 'shots_assisted'}
+                 'goals', 'assists', 'crosses', 'clearances', 'fouls', 'fouls_suffered',
+                 'attempted_dribbles', 'shots_assisted'}
 
 
 def _inputs():
@@ -366,6 +367,8 @@ def tennis_full_support(stat, best_of):
 def history_input_kept(g, ident, sport, stat, scope, context, support):
     """fit()'s clock-free input filters (research counts th-depth-1 room with the same rule)."""
     value = g.get('value')
+    if stat == 'fouls_suffered' and (g.get('zero_filled') or g.get('competition')):
+        return False  # only explicit, same-competition fouls drawn, including reported zeros
     if (game_competition(g, ident), g.get('source'), stat) not in FORECAST_INPUTS:
         return False   # weight 0: research-only source / competition / stat (grade leak guard; xc-1: the game's own)
     if (g['event_id'] == ident['event_id'] or isinstance(value, bool) or
@@ -425,6 +428,14 @@ def fit(offer, facts, now):
     if sport == 'soccer':
         if stat not in SOCCER_COUNTS:
             return None, 'stat_not_modelled'
+        if stat == 'fouls_suffered':
+            # Underdog period_1_2_fouls_for only. Pick'em article 11006231 counts tournament
+            # extra time, unlike the historical platform default below. Require a regulation fixture.
+            if offer.get('platform') != 'underdog' or scope != 'full_game':
+                return None, 'stat_or_period_not_modelled'
+            default = 'none' if ident['competition'] in REGULATION_LEAGUES else None
+            if (facts.get('scope_rule') or {}).get('extra_time', default) != 'none':
+                return None, 'extra_time_scope_unverified'
         if scope == 'full_game':
             if ident['competition'] not in REGULATION_LEAGUES:
                 # sg-scope: decided per fixture (expansion_scope): no extra time possible -> the line is the
