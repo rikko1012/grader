@@ -1440,7 +1440,14 @@ export function mount(C) {
       const k=tr.dataset.id,p=tr.dataset.prop;
       const open=!!k&&(want===k||H.detail===k||(!!p&&!!H.detail&&(LINES_OF.get(p)||[]).includes(H.detail)));
       if(open&&want===k)found=true;
-      if(tr.classList.contains('is-expanded')!==open){tr.classList.toggle('is-expanded',open);tr.__changed=true;}
+      // Only the expanded marker and its paired aria attribute change in place on a prop row.
+      // Closing after opening restores the exact rendered state, so the next route paint can reuse it.
+      const expanded=tr.classList.contains('is-expanded');
+      if(expanded!==open){
+        tr.__renderedOpen??=expanded;
+        tr.classList.toggle('is-expanded',open);
+        tr.__changed=tr.__renderedOpen!==open;
+      }
       const b=tr.querySelector('.h-player');if(b&&b.getAttribute('aria-expanded')!==String(open))b.setAttribute('aria-expanded',String(open));
     });
     box.querySelectorAll('tr[data-line]').forEach(tr=>{const o=!!H.detail&&tr.dataset.line===H.detail;if(tr.classList.contains('is-open')!==o){tr.classList.toggle('is-open',o);const own=tr.closest('#hub-rows>tr');if(own)own.__changed=true;}});

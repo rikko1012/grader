@@ -169,6 +169,9 @@ def test_open_and_close_mark_rows_without_rebuilding_the_board(browser, env, mon
         assert not any(cls or aria == "true" for _, cls, aria in p.evaluate(state))
         # the same row elements: nothing rebuilt the board on open, switch or close
         assert p.evaluate("window.__rows.every((tr, i) => tr.isConnected && document.querySelectorAll('#hub-rows tr[data-record]')[i] === tr)")
+        # A late navigation event can repaint the now-closed board. The open markers were already undone.
+        p.evaluate("window.dispatchEvent(new PopStateEvent('popstate', {state: history.state}))")
+        assert p.evaluate("window.__rows.every((tr, i) => tr.isConnected && document.querySelectorAll('#hub-rows tr[data-record]')[i] === tr)")
         assert not errs, errs
     finally:
         c.close()
