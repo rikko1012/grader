@@ -428,3 +428,16 @@ def test_release_off_switch_restores_the_480_read(tmp_path, monkeypatch):
     feed.status = 304
     feed.poll(tmp_path, NOW + 120)
     assert feed.lines[-1] == (cfg()["lines_url"] + "&sports[]=nhl&sports[]=cbb&sports[]=cfb", None)
+
+
+@pytest.mark.parametrize("sport", ["nba", "nfl", "cfb"])
+def test_rematch_not_hidden_by_unsupported_market_or_missing_roster(sport):
+    gid, home, away, _, _ = CASES[sport]
+    rows = game(sport)
+    assert se._league(sport, rows, NOW, {})
+    other = str(int(gid) + 1)
+    for stat in ("fantasy_points", None):
+        hidden = [quote(sport, str(i), team=t, stat=stat, game=other)
+                  for i, t in enumerate((home, away), 101)]
+        assert not se._league(sport, rows + hidden, NOW, {})
+        assert not se._league(sport, hidden + rows, NOW, {})

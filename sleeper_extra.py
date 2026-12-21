@@ -162,6 +162,14 @@ def _league(sport, rows, now, primary):
         by_id[key] = r if key not in by_id or by_id[key] == r else None
     games = {gid: tuple(sorted(codes)) for gid, codes in teams.items()
              if len(seasons[gid]) == 1 and _teams_ok(sport, gid, codes)}
+    if sport in ("nba", "nfl", "cfb"):
+        # Detect competing IDs before market selection and roster lookups can
+        # hide one side of a rematch. Never use either ID as date evidence.
+        from quote_identity import club
+        slots = {gid: (next(iter(seasons[gid])), frozenset(club(sport, t) for t in codes))
+                 for gid, codes in games.items()}
+        counts = Counter(slots.values())
+        games = {gid: codes for gid, codes in games.items() if counts[slots[gid]] == 1}
     return tuple(dict(r, teams=games[r["game_id"]]) for r in by_id.values()
                  if r and r["game_id"] in games and len(subjects[r["game_id"], r["subject_id"]]) == 1)
 

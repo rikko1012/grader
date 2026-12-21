@@ -290,20 +290,29 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
     sleeper = flags[-1]
     if quotes or sleeper:
         records, meetings = record_iter(sport, snap, body), None
-        if sleeper:
+        # An already-indexed board can establish the meeting history before
+        # Sleeper has a publication. Never read an extra board to warm it.
+        observe = False
+        if not sleeper and sport in ("nba", "nfl", "cfb"):
+            try:
+                import sleeper_extra
+                observe = sport in sleeper_extra.leagues()
+            except Exception:
+                pass
+        if sleeper or observe:
             try:
                 import sleeper_links
                 records, meetings = sleeper_links.watch(sport, records)   # every meeting, locked/started included
             except Exception:
                 pass
         games = Fixtures(sport, records, now)
-        if sleeper:
+        if sleeper or observe:
             # Resolve against exactly the same fixture generation as
             # the other books. A failure here cannot drop their rows.
             try:
                 import sleeper_extra
                 import sleeper_links
-                candidates = sleeper_extra.candidates(sport, now)
+                candidates = sleeper_extra.candidates(sport, now) if sleeper else ()
                 quotes.extend(sleeper_links.link(sport, games, candidates, now, meetings))
             except Exception:
                 pass

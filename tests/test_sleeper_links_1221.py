@@ -19,6 +19,7 @@ ROLES = {"nhl": ("C", "D"), "cbb": ("G", "F"), "cfb": ("QB", "WR"), "nba": ("G",
 def fresh_meetings(monkeypatch):
     # a process that has watched boards long enough (the restart hold has its own test)
     monkeypatch.setattr(sleeper_links, "_SINCE", {s: T - 86400 for s in sleeper_links.OPAQUE})
+    monkeypatch.setattr(sleeper_links, "_BOUND", {})
     sleeper_links._SEEN.clear()
     yield
     sleeper_links._SEEN.clear()
@@ -170,7 +171,9 @@ def test_opaque_rematch_with_locked_or_started_first_meeting_never_binds(sport):
     assert not run(sport, later, [x, y], now=T + 600)
     # once meeting 1 is long past (beyond the late pre-game window) meeting 2 binds again
     now = K + sleeper_links.REMATCH_BACK_S + 60
-    assert len(run(sport, later, [dict(q, seen=now - 1, expires=now + 899) for q in (x, y)], now=now)) == 2
+    refreshed = [dict(q, seen=now - 1, expires=now + 899) for q in (x, y)]
+    assert not run(sport, later, refreshed, now=now)  # the same Sleeper ID still belongs to meeting 1
+    assert len(run(sport, later, [dict(q, game_id="1389873413210456643") for q in refreshed], now=now)) == 2
 
 
 @pytest.mark.parametrize("sport", ["cfb", "nfl", "nba"])
@@ -247,3 +250,64 @@ def test_position_must_agree_on_every_board_row_and_without_espn_id_in_pro_leagu
     assert len(run("nba", nba, [a, b])) == 2
     assert not run("nba", nba, [dict(a, position="C"), b])
     assert not run("nba", nba, [dict(a, position=None), b])
+
+
+@pytest.mark.parametrize("sport", ["nba", "cfb", "nfl"])
+def test_same_event_id_cannot_hide_ambiguous_clocks(sport):
+    recs, quotes = pair(sport)
+    bad = deepcopy(recs[0])
+    bad["event"].update(locked=True, start_utc="2026-12-22T04:00:00Z")
+    assert not run(sport, [bad] + recs, quotes)
+    assert not run(sport, recs, quotes)  # conflicting earlier board retained in the meeting window
+    sleeper_links._SEEN.clear()
+    bad["event"].update(start_utc="broken")
+    assert not run(sport, [bad] + recs, quotes)
+
+
+@pytest.mark.parametrize("sport", ["nba", "cbb"])
+def test_all_valid_same_market_positions_checked_before_deduplication(sport):
+    recs, (x, y) = pair(sport)
+    x.pop("espn_id", None)
+    recs[0]["player"]["role"] = "G-F"
+    assert not any(q["player"]["name"] == x["player"] for q in run(sport, recs, [x, y]))
+    other = deepcopy(recs[0])
+    other["player"]["role"] = "SG"
+    assert len(run(sport, [other] + recs, [x, y])) == 2
+    assert len(run(sport, recs + [other], [x, y])) == 2
+    for role in ("F", "F-C", "C", "unknown"):
+        recs[0]["player"]["role"] = role
+        assert not any(q["player"]["name"] == x["player"] for q in run(sport, recs + [other], [x, y]))
+    recs[0]["player"]["role"] = ""
+    other["view_only"] = True
+    assert not any(q["player"]["name"] == x["player"] for q in run(sport, recs + [other], [x, y]))
+
+
+def test_exact_defensive_position_only():
+    recs, (x, y) = pair("nfl")
+    x.pop("espn_id")
+    recs[0]["player"]["role"] = "CB"
+    assert len(run("nfl", recs, [dict(x, position="CB"), y])) == 2
+    assert not run("nfl", recs, [dict(x, position="DB"), y])
+
+
+def test_first_valid_board_warms_without_waiting_for_player_lookups(monkeypatch):
+    recs, quotes = pair("nba")
+    raw = json.dumps({"records": recs}).encode()
+    state = {"active": False}
+    source = SimpleNamespace(leagues=lambda: ("nba",),
+                             publication=lambda *_: ("generation",) if state["active"] else (),
+                             candidates=lambda _, now: [dict(q, seen=now - 1, expires=now + 899) for q in quotes])
+    monkeypatch.setitem(sys.modules, "sleeper_extra", source)
+    monkeypatch.setattr(prices, "_other", lambda *_: [{"book": "unusable"}])
+    monkeypatch.setattr(prices, "CACHE", {})
+    monkeypatch.setattr(prices, "_STATUS", {})
+    monkeypatch.setattr(prices.novig_quotes, "snapshot", lambda *_: None)
+    monkeypatch.setattr(sleeper_links, "_SINCE", {})
+    assert prices.attach("nba", {"at": T}, raw, lambda: T) is raw
+    assert sleeper_links._SINCE == {"nba": T}
+    state["active"] = True
+    now = T + sleeper_links.COLD_HOLD_S - 60
+    assert prices.attach("nba", {"at": now}, raw, lambda: now) is raw
+    now += 60
+    body = prices.attach("nba", {"at": now}, raw, lambda: now)
+    assert len(json.loads(body)["comparison_rows"]) == 2
