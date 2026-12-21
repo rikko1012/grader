@@ -8,7 +8,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Verify public sports identifiers and completed hockey game stat labels
+      - name: Verify calendar and consistency of player and event identifiers
         shell: python
         run: |
           import json, urllib.request, urllib.error, re, gzip
@@ -31,7 +31,9 @@ jobs:
               rows=[r for r in data if isinstance(r,dict) and r.get('sport')==k and r.get('status')=='active' and r.get('game_status')=='pre_game' and r.get('subject_type')=='player' and r.get('outcome_type')=='over_under' and r.get('line_type')=='normal']
               if not rows:continue
               import time
-              import time
+              print("catalog-alignment",k,Counter(key for r in rows for o in r['options']if o.get("status")=="active" for key in ('sport','game_id','market_type','season_type','season','subject_id','subject_type','line_type','wager_type','game_status','outcome_type') if r.get(key)!=o.get(key)))
+              print("catalog-format",k,Counter('ok' if r['market_type']==r['wager_type']+'_over_under_player_'+str(r['subject_id']) else 'other' for r in rows),Counter(type(r['updated_at']).__name__ for r in rows))
+              print("catalog-payout",k,Counter('greater' if float(o['payout_multiplier'])>1 else 'small' for r in rows for o in r['options'] if o.get('status')=='active' and o.get('payout_multiplier')))
               print("catalog-period",k,Counter((str(r.get("season")),str(r.get("season_type"))) for r in rows))
               if k=='nhl': targets=[x for x in rows if x['wager_type']=='shots'][:3]
               else: targets=rows[:1]
