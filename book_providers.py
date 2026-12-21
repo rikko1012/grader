@@ -1058,9 +1058,18 @@ def poll_dabble(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
     if len(offers) > feed["max_offers"]:
         skipped["over the row cap"] = len(offers) - feed["max_offers"]
         offers = offers[:feed["max_offers"]]
+    newest = max([c["at"] for c in cache.values() if c.get("at") is not None]
+                 + ([st["fixtures_at"]] if st.get("fixtures_at") is not None else []), default=None) if polite else now
+    if polite and newest is None:
+        # feeds-noblock-1221: nothing read yet and no request budget this poll (e.g. a restart inside a spent hour): no
+        # publication, no "ok" for reads that never happened; the next poll tries again.
+        st.update(skipped=skipped, read_phase=None, next_at=now + feed["poll_s"])
+        return st
     st.update(offers=offers, skipped=skipped, parsed_at=now, fixtures_read=len(live),
               deadlines=_dabble_deadlines(offers, feed), resumed_at=None, read_phase=None, last_status=None)
     on_success(st, feed, now)
+    if polite:
+        st["at"] = min(now, newest)          # the newest real read, never a poll that read nothing
     if polite:
         st["ramp_step"] = None if step is None or step + 1 >= len(ramp) else step + 1
     if pickem_extra.enabled():

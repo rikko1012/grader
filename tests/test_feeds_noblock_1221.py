@@ -281,3 +281,29 @@ def test_health_reports_the_request_budget(tmp_path):
     row = next(h for h in bp.health(NOW + 30) if h["id"] == "dabble")
     assert row["requests_per_hour_cap"] == 300 and row["requests_per_poll_cap"] == 15
     assert 0 < row["requests_last_hour"] <= 15 and row["polite"] is True and row["probe_pending"] is False
+
+
+def test_a_poll_that_reads_nothing_publishes_nothing(tmp_path, monkeypatch):
+    """A restart inside a spent hour sends nothing and never shows 'ok' for reads that did not happen."""
+    monkeypatch.setenv("SCOUT_DABBLE_REQ_PER_H", "5")
+    src = Slate(per_sport=3)
+    run(tmp_path, src, NOW, 30)
+    bp.reset()
+    n = len(src.calls)
+    st = run(tmp_path, src, NOW + 200, 30)
+    assert len(src.calls) == n and st["at"] is None and not st["offers"]
+    assert next(h for h in bp.health(NOW + 230) if h["id"] == "dabble")["state"] != "ok"
+
+
+def test_at_is_the_newest_real_read(tmp_path):
+    src = Slate(per_sport=2, first=20 * HOUR)               # every fixture far (13 requests: one poll reads all)
+    run(tmp_path, src, NOW, 30)
+    st = run(tmp_path, src, NOW + 180, 5)
+    assert st["at"] == NOW                                  # a poll with nothing due does not pretend to have read
+    assert bp.offers("dabble", now=NOW + 185) == st["offers"] and st["offers"]
+
+
+def test_empty_slate_is_ok_after_the_lists_are_read(tmp_path):
+    src = Slate(per_sport=0)
+    st = run(tmp_path, src, NOW, 5)
+    assert st["at"] == NOW and st["failures"] == 0 and st["offers"] == []
