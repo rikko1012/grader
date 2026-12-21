@@ -19,7 +19,8 @@ Rows (read-only, last WINDOW_DAYS days, the RAW chance each hook receives):
               the layer offer_contracts.expansion_cal_tier receives); lines whose payout is not published skipped (the hook
               never maps them); projection - actual logged as the projection bias.
   new sports  new_sports/forecast-receipts.db + settlement-receipts.db, hot AND sealed (receipt_archive), full identity
-              and the favoured side's own receipt only (new_sport_rows; review 2); key "<market>|<period>".
+              and the favoured side's own receipt only (new_sport_rows; review 2); key "<market>|<period>@<version>~<artifact>"
+              (gradecore.autotune.ns_key, review 3).
 Every row carries ev (the real event id), known (when its result became known) and cls (its line class); a reader's
 refused rows are counted by reason and logged with the day's step (review 2).
 Writes only <SPORTS_DATA_DIR>/auto_tune/ (gradecore.autotune.default_dir).
@@ -401,7 +402,9 @@ def new_sport_rows(root, sport, now, counts=None):
         if settled is None or not settled > made:
             at._count(counts, "settled_before_forecast")
             continue
-        out.append({"key": f"{stat}|{period}", "side": side, "p": q, "y": 1 if rec["outcome"] == side else 0,
+        # review 3 (C): the market key carries the forecast's model version and artifact (gradecore.autotune.ns_key, the
+        # key new_sports_policy.grade looks up), so one version's results never tune another version's chances
+        out.append({"key": at.ns_key(stat, period, ver, art), "side": side, "p": q, "y": 1 if rec["outcome"] == side else 0,
                     "t": made.isoformat(), "known": settled.isoformat(), "ev": f"{sport}:{ev}", "cls": cls,
                     "rid": hit[1]})
     return out

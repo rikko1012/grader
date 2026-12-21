@@ -34,7 +34,8 @@ def _row(g, po, pu, pp):
 
 
 def test_tuned_record_keeps_raw_and_tuned_chances_and_passes_the_model_band(monkeypatch, tmp_path):
-    rows = [{"key": "rebounds|full_game", "side": "over", "p": 0.60, "y": 1, "ev": f"g{i}",
+    key = at.ns_key("rebounds", "full_game", protocol.MODEL_VERSION, protocol.MODEL_ARTIFACT_SHA256)   # review 3
+    rows = [{"key": key, "side": "over", "p": 0.60, "y": 1, "ev": f"g{i}",
              "t": (NOW - timedelta(hours=1 + i)).isoformat()} for i in range(300)]
     at.daily("cbb", rows, d=tmp_path, now=NOW)
     po, pu, pp = 0.54, 0.36, 0.10                                           # decided Over chance 0.60
@@ -49,3 +50,23 @@ def test_tuned_record_keeps_raw_and_tuned_chances_and_passes_the_model_band(monk
     assert on["auto_tune"]["v"].startswith("auto-cbb-") and on["auto_tune"]["chances"]["over"] > 0.60
     assert on["auto_tune"]["raw_chances"]["over"] == pytest.approx(0.60) == on["chances"]["over"]
     assert member._model_band("cbb", _row(on, po, pu, pp)) == "B+"          # the tuned record passes the band check
+
+
+def test_released_then_regated_tuned_row_still_passes_the_model_band(monkeypatch, tmp_path):
+    # review 3 (G): a released row the map LOWERED, later withheld by member.regate (_withheld keeps its "chances"): the
+    # chances stay the raw checked pair, so the unchanged model band still accepts it
+    key = at.ns_key("rebounds", "full_game", protocol.MODEL_VERSION, protocol.MODEL_ARTIFACT_SHA256)
+    rows = [{"key": key, "side": "over", "p": 0.60, "y": 0, "ev": f"g{i}", "t": (NOW - timedelta(hours=1 + i)).isoformat()}
+            for i in range(300)]
+    at.daily("cbb", rows, d=tmp_path, now=NOW)
+    po, pu, pp = 0.54, 0.36, 0.10
+    monkeypatch.setattr(nsp, "status", lambda *a, **k: {"policy": nsp.POLICY, "letters": True, "reasons": []})
+    args = ("cbb", po, pu, pp, ("over", "under"), "prizepicks", protocol.MODEL_VERSION)
+    kw = dict(env={}, stat="rebounds", scope="full_game", model_artifact_sha256=protocol.MODEL_ARTIFACT_SHA256)
+    monkeypatch.setenv("AUTO_TUNE", "1")
+    at.reset_cache()
+    on = nsp.grade(*args, **kw)
+    assert on["letters"] and on["chosen_p"] < 0.60 and on["chances"]["over"] == pytest.approx(0.60)
+    held = _row(on, po, pu, pp)
+    held["policy"] = member._withheld(held["policy"])
+    assert member._model_band("cbb", held) == "B+"

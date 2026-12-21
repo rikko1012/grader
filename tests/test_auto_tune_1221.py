@@ -146,7 +146,7 @@ def test_expansion_hook_off_is_byte_identical_and_on_never_raises_a_letter(monke
 # ------------------------------------------------------------------------------------------------------------ new sports
 def test_new_sports_gate_reads_the_daily_map_only_when_on(monkeypatch):
     from gradecore import new_sports_policy as nsp
-    _fit("nhl", ("points|full_game",))
+    _fit("nhl", (at.ns_key("points", "full_game", "nhl-mv", "x"),))   # review 3: keyed by model version + artifact
     args = ("nhl", 0.62, 0.33, 0.05, ("over", "under"), "prizepicks", "nhl-mv")
     kw = dict(env={}, stat="points", scope="full_game", model_artifact_sha256="x")
     off = json.dumps(nsp.grade(*args, **kw), sort_keys=True)

@@ -64,8 +64,9 @@ def _side_chance(obj, prop, scope, side, p, cls=at.STD):
         # else the raw chance) - the letter here is read from the shown chance, so a raised one could turn a Lean into a pick
         c = at.side_chance("cs2", f"{prop}|{scope or '12'}", side, p, block=obj["_at"]) if cls == at.STD else None
         b = _side_chance(obj["_base"], prop, scope, side, p) if obj.get("_base") else None
-        if c is not None and c > (p if b is None else b) + 1e-12:
-            c = None
+        ref = p if b is None else b
+        if c is not None and at.no_higher((c, 1 - c, 0.0), (ref, 1 - ref, 0.0)) is None:
+            c = None                                     # higher than the layer below, or that layer at / above KEEP_ABOVE
         return b if c is None else c
     if "_ct" in obj:
         return ct.side_chance("cs2", f"{prop}|{scope or '12'}", p, block=obj["_ct"])
@@ -234,6 +235,26 @@ def configure(data_dir):
     _live.update(path=Path(data_dir) / LIVE_FILE, doc=None, mt=None)
 
 
+def _layer_entry(obj, tag, at_s):
+    """The record entry of a non-auto layer (cal-tier-1220 or ec-1) that went live at at_s."""
+    if "_ct" in obj:                                     # cal-tier-1220: the CS2 tables and tested keys that went live
+        return {"tag": tag, "from": at_s, "kind": "cal-tier",
+                "cs2": {"tables": obj["_ct"].get("tables"), "keys": obj["_ct"].get("keys"),
+                        "verdict": obj["_ct"].get("verdict")}}
+    return {"tag": tag, "from": at_s, "games": {g: {"tables": d.get("tables"), "letters": d.get("letters")}
+                                                for g, d in obj["games"].items()}}
+
+
+def _entry_pair(e, r):
+    """(P(Over), P(Under)) of record row r under a non-auto entry e, or None (the logged chance)."""
+    if not e or r.get("p") is None:
+        return None
+    if e.get("kind") == "cal-tier":
+        c = ct.side_chance("cs2", f"{r.get('prop')}|{r.get('scope') or '12'}", float(r["p"]), block=e.get("cs2") or {})
+        return None if c is None else (c, 1 - c)
+    return cc.pair("cs2", r.get("prop"), float(r["p"]), None, {"games": e["games"]})
+
+
 def mark_live(data_dir, now=None):
     """Called once when the server starts with the layer on: records when THIS artifact first went live, with its tables, so
     the record maps exactly the forecasts logged under it. Existing entries are never changed."""
@@ -255,8 +276,12 @@ def mark_live(data_dir, now=None):
         tag = "none"
     else:
         tag = _tag(obj)
+    base_obj = obj.get("_base") if obj and "_at" in obj else None
+    base_tag = _tag(base_obj) if base_obj else None
     if switched:
-        if last.get("tag") == tag:
+        # review 3: a daily-version entry also records the layer below it (the record applies no_higher against it), so a
+        # change of that layer while the daily version stays is a new entry too
+        if last.get("tag") == tag and (tag == "none" or last.get("base_tag") == base_tag):
             return doc
     elif any(e.get("tag") == tag for e in doc.get("tags") or []):
         return doc
@@ -265,14 +290,11 @@ def mark_live(data_dir, now=None):
         doc.setdefault("tags", []).append({"tag": "none", "from": at_s, "kind": "none"})
     elif "_at" in obj:
         doc.setdefault("tags", []).append({"tag": tag, "from": at_s, "kind": "auto",
-                                           "cs2": {"tables": obj["_at"].get("tables"), "name": obj["_at"].get("name")}})
-    elif "_ct" in obj:                                     # cal-tier-1220: the CS2 tables and tested keys that went live
-        doc.setdefault("tags", []).append({"tag": tag, "from": at_s, "kind": "cal-tier",
-                                           "cs2": {"tables": obj["_ct"].get("tables"), "keys": obj["_ct"].get("keys"),
-                                                   "verdict": obj["_ct"].get("verdict")}})
+                                           "cs2": {"tables": obj["_at"].get("tables"), "name": obj["_at"].get("name")},
+                                           "base_tag": base_tag,
+                                           "base": _layer_entry(base_obj, base_tag, at_s) if base_obj else None})
     else:
-        doc.setdefault("tags", []).append({"tag": tag, "from": at_s, "games": {g: {"tables": d.get("tables"), "letters": d.get("letters")}
-                                                                             for g, d in obj["games"].items()}})
+        doc.setdefault("tags", []).append(_layer_entry(obj, tag, at_s))
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(doc, indent=1), encoding="utf-8")
@@ -320,18 +342,21 @@ def forward_export(export, doc=None):
         if e.get("kind") == "auto" and not auto_on:
             return r                                    # AUTO_TUNE=0: rows logged under a daily version print as logged,
                                                         # whichever other layer is on (review 2026-12-21: off is exact)
+        tag = e["tag"]
         if e.get("kind") == "auto":
-            pr = None
-            if r.get("p") is not None:
-                c = at.side_chance("cs2", f"{r.get('prop')}|{r.get('scope') or '12'}", "over", float(r["p"]),
-                                   block=e.get("cs2") or {})
-                pr = None if c is None else (c, 1 - c)
-        elif e.get("kind") == "cal-tier":
-            c = ct.side_chance("cs2", f"{r.get('prop')}|{r.get('scope') or '12'}", float(r["p"]), block=e.get("cs2") or {})
-            pr = None if c is None else (c, 1 - c)
+            # review 3: exactly what served (_pair): the daily map only where it is not higher than the layer below it (that
+            # layer at / above KEEP_ABOVE is never moved); else that layer (its own tag), else the logged chance
+            pb = _entry_pair(e.get("base"), r)
+            q = float(r["p"])
+            ref = pb if pb is not None else (q, 1 - q)
+            c = at.side_chance("cs2", f"{r.get('prop')}|{r.get('scope') or '12'}", "over", q, block=e.get("cs2") or {})
+            if c is None or at.no_higher((c, 1 - c, 0.0), (ref[0], ref[1], 0.0)) is None:
+                pr, tag = pb, ((e.get("base") or {}).get("tag") or tag)
+            else:
+                pr = (c, 1 - c)
         else:
-            pr = cc.pair("cs2", r.get("prop"), float(r["p"]), None, {"games": e["games"]})
-        return r if pr is None else dict(r, p=round(pr[0], 4), p_raw=r["p"], cal_v=e["tag"])
+            pr = _entry_pair(e, r)
+        return r if pr is None else dict(r, p=round(pr[0], 4), p_raw=r["p"], cal_v=tag)
     return dict(export, rows=[one(r) for r in export.get("rows") or []], pushes=[one(r) for r in export.get("pushes") or []])
 
 

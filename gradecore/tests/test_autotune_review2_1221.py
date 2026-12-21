@@ -109,7 +109,7 @@ def test_f_special_lines_never_share_a_table_with_standard_lines():
 
 
 # ------------------------------------------------------------------------------------------------------------ A
-def _cbb_version(tmp_path, overs_win=True, key="points|full_game"):
+def _cbb_version(tmp_path, overs_win=True, key=at.ns_key("points", "full_game", "m", None)):
     # Overs at .60 that keep winning: the tuned map raises the shown .60 Over
     rows = [_row(key, "over", (0.53, 0.55, 0.60)[i % 3], int(overs_win or i % 3 == 0), NOW - timedelta(hours=1 + i), f"g{i}")
             for i in range(600)]
@@ -138,13 +138,14 @@ def test_a_a_raised_shown_chance_never_raises_the_stake_or_eligibility(monkeypat
     monkeypatch.setenv("AUTO_TUNE", "1")
     at.reset_cache()
     g = _grade()
-    assert g["auto_tune"]["chances"]["over"] > 0.60 and g["chances"]["over"] == g["auto_tune"]["chances"]["over"]
-    assert g["stake_units"] == raw["stake_units"] and g["slip_ok"] == raw["slip_ok"]       # Codex: was A- 1U
-    assert g["chosen_p"] == raw["chosen_p"] and g["chosen_side"] == raw["chosen_side"]
+    assert g["auto_tune"]["chances"]["over"] > 0.60                         # the tuned chance rides along ...
+    # ... and changes nothing a member sees or a slip reads (Codex: was A- 1U; review 3: the shown letter must match the
+    # chosen chance members are shown, so no raised letter either)
+    assert {k: v for k, v in g.items() if k != "auto_tune"} == raw
     assert g["auto_tune"]["raw_chances"]["over"] == pytest.approx(0.60) and g["auto_tune"]["v"].startswith("auto-cbb-")
     lean = _lean()                                                           # a Lean stays a Lean at 0U
     assert lean["auto_tune"]["chances"]["over"] > 0.545
-    assert lean["letter"] == policy.LEAN and lean["stake_units"] == 0.0 and lean["chosen_p"] == raw_lean["chosen_p"]
+    assert {k: v for k, v in lean.items() if k != "auto_tune"} == raw_lean
     # an unseen stat has no own table: byte-identical (Codex: it moved to .612497 through the pooled map)
     assert json.dumps(_grade("rebounds"), sort_keys=True) == json.dumps(raw_reb, sort_keys=True)
 

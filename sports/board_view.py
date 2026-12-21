@@ -1151,8 +1151,8 @@ def auto_tune_view(league, stat, po, pu, pp, model, base=None, cls=None):
     review 2 (A): this one chance is both what members see and what the letter, stake and holds read (quote_x), so the daily
     map may only LOWER the favoured side's chance against `base` (calibrated_base, the chance without auto-tune; else the
     raw one): a tuned chance above it -> None (base serves). A market with no own rows has no table -> None as well."""
-    if model not in CAL_MODELS or po is None or pu is None:
-        return None
+    if model not in CAL_MODELS or po is None or pu is None or cls is None:
+        return None                                     # review 3 (F): a quote whose line class is not known is never mapped
     try:
         from gradecore import autotune
         block = autotune.live(league)

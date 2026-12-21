@@ -32,8 +32,13 @@ demon / goblin / alt / any named special type). Rows without an event id are dro
                        board, LoL, soccer / tennis) the tuned favoured chance may only be LOWER than the layer without it
                        (no_higher); CS2 keeps its own rule (units = min(model stake, units at the shown chance)).
 
-Judge (automatic revert): before each new fit, the rows whose result became known AFTER the live version's known-at cursor
-(late arrivals and corrections included) are scored under the live map and under the map it replaced, same raw chances, mean log
+review 3: the map can only LOWER what drives a stake everywhere (the new-sports gate grades raw and tuned and keeps the lower
+grade on the chosen side; a higher tuned chance is carried in the record's auto_tune field only), never moves a chance at or
+above KEEP_ABOVE (the 95% POTD / slip guard), and new-sports keys carry the model version and artifact (ns_key).
+
+Judge (automatic revert): before each new fit, the rows whose result became known AFTER the live version's known-at cursor,
+or that this service FIRST SAW after the version was fitted (<dir>/seen/<sport>.json, review 3: a result stored late with an
+older as-of time, a corrected outcome, a reader with no settlement time - CS2 / LoL), are scored under the live map and under the map it replaced, same raw chances, mean log
 loss; one EVENT is one cluster (review 2, D). A paired gap over REVERT_Z cluster-robust SE across >= REVERT_MIN_CLUSTERS events
 -> the pointer goes back to the previous version (None = the layer that served before auto-tune, exactly).
 
@@ -78,6 +83,9 @@ REVERT_Z = 2.0                                          # review 2026-12-21: a r
 REVERT_MIN_CLUSTERS = 5                                 # ... over at least 5 distinct row times (one match / slate = one)
 FUTURE_SLACK_H = 1.0                                    # a row timed past now + this is dropped (never freezes the judge)
 SEED_POOLED = "\x00other"                               # the old layer's answer for a market it has no own table for
+KEEP_ABOVE = 0.95                                       # review 3: a chance at or above this (potd / slip_quality DEGENERATE_P,
+                                                        # the extreme-chance guards) is never moved - lowering it could take a
+                                                        # row under a guard that keeps it out of POTD / Auto-build
 EPS = 1e-6
 _OFF = ("0", "false", "no", "off")
 _cache = {"dir": None, "t": 0.0, "key": None, "blocks": {}, "reads": 0}
@@ -329,7 +337,18 @@ def no_higher(tuned, base):
     fav_over = bo >= bu
     t_fav = (to if fav_over else tu) / (to + tu)
     b_fav = (bo if fav_over else bu) / (bo + bu)
+    if b_fav >= KEEP_ABOVE - 1e-12:
+        return None                                     # review 3: never moved out from under a high-chance guard
     return tuned if t_fav <= b_fav + 1e-12 else None
+
+
+def ns_key(stat, scope, model_version, artifact_sha256):
+    """review 3 (C): the new-sports market key carries the forecast's model version and artifact, so a version's map is fitted
+    only on that version's own settled forecasts and serves only that version (the reader and the gate build the same key)."""
+    def clean(v, n=None):
+        s = str(v if v is not None else "-").replace("|", "_").replace("#", "_").replace("@", "_")
+        return s[:n] if n else s
+    return f"{stat}|{scope}@{clean(model_version)}~{clean(artifact_sha256, 16)}"
 
 
 # ============================================================================================================ fitting
@@ -573,11 +592,43 @@ def _cursor(doc):
     return _t(doc.get("known_to")) if doc.get("known_to") else _t(doc.get("data_to"))
 
 
+def _rid(r):
+    """A settled row's identity INCLUDING its outcome (a correction is a new row)."""
+    return hashlib.sha256(json.dumps([r.get("key"), r.get("side"), r.get("cls") or STD, str(r.get("ev")), str(r.get("t")),
+                                      round(float(r["p"]), 6), int(r["y"])]).encode()).hexdigest()[:16]
+
+
+def _seen_path(d, sport):
+    return Path(d) / "seen" / f"{sport}.json"
+
+
+def mark_seen(d, sport, rows, now):
+    """review 3 (E): when this service FIRST saw each settled row (<dir>/seen/<sport>.json, pruned to today's rows). A row
+    read for the first time after a version was fitted is new evidence for the judge whatever its known-at says (a result
+    stored late with an as-of time before the cursor, a corrected outcome, a reader with no settlement time - CS2 / LoL).
+    Sets r["seen"] on each row and returns the ledger to write. No / unreadable ledger = every row's own known-at (capped
+    at now), i.e. exactly the known-at cursor."""
+    doc = _read_json(_seen_path(d, sport))
+    old = doc.get("h") if isinstance(doc, dict) and isinstance(doc.get("h"), dict) else None
+    at_s = _iso(now)
+    led = {}
+    for r in rows:
+        k = _rid(r)
+        s = (old or {}).get(k)
+        if not isinstance(s, str) or _t(s) is None:
+            s = at_s if old is not None else _iso(min(_known(r), now))
+        led[k] = s
+        r["seen"] = s
+    return led
+
+
 def judge(rows, doc):
-    """The live version vs the map it replaced on rows whose result became known after its cursor (late arrivals and
-    corrections included). -> {"verdict": keep|worse|no_rows, ...}."""
+    """The live version vs the map it replaced on rows whose result became known after its cursor, or that were first
+    seen after it was fitted (late arrivals and corrections included). -> {"verdict": keep|worse|no_rows, ...}."""
     cut = _cursor(doc)
-    new = [r for r in rows if cut is None or _known(r) > cut]
+    seen_to = _t(doc.get("seen_to")) if doc.get("seen_to") else None
+    new = [r for r in rows if cut is None or _known(r) > cut
+           or (seen_to is not None and _t(r.get("seen")) is not None and _t(r["seen"]) > seen_to)]
     if not new:
         return {"verdict": "no_rows", "n": 0}
     base = doc.get("base_tables") or {}
@@ -615,6 +666,7 @@ def build(sport, day, rows, prev_tables, prev_name, now=None, step=None, name=No
            "data_from": _iso(min((_t(r["t"]) for r in rows), default=None)),
            "data_to": _iso(max((_t(r["t"]) for r in rows), default=None)),     # parsed, not a string max (mixed formats)
            "known_to": _iso(max(known, default=None)),                          # the judge's cursor (known-at, parsed)
+           "seen_to": _iso(now or datetime.now(timezone.utc)),                  # ... and first-seen (review 3, E)
            "rows": len(rows), "events": len({r["ev"] for r in rows}),
            "max_step": max_step() if step is None else step, "window_days": WINDOW_DAYS,
            "half_life_days": HALF_LIFE_DAYS, "prior": PRIOR, "prior_rule": "fixed baseline + leave-market-out pool",
@@ -676,6 +728,7 @@ def daily(sport, rows, d=None, now=None, seed=None, force=False, log=None, dropp
         return {"sport": sport, "ran": False, "why": f"already ran for game-day {day}"}
     counts = dict(dropped or {})
     rows = window(clean_rows(rows, counts), day, now=now)
+    seen = mark_seen(d, sport, rows, now)                # review 3 (E): first-seen ledger, written below whatever happens
     ptr = _pointer(d)
     cur_name = ptr.get(sport)
     cur = read_version(d, cur_name) if cur_name else None
@@ -741,6 +794,10 @@ def daily(sport, rows, d=None, now=None, seed=None, force=False, log=None, dropp
         state = _read_json(d / "state.json") or {}
         state[sport] = st
         _atomic(d / "state.json", state)
+        try:
+            _atomic(_seen_path(d, sport), {"version": VERSION, "sport": sport, "at": at, "h": seen})
+        except OSError as e:                            # a lost ledger = the known-at cursor only (never a wrong grade)
+            out["seen_error"] = type(e).__name__
         _append(d / "log.jsonl", out)
         reset_cache()
         if log:
