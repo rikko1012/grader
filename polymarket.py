@@ -111,10 +111,8 @@ def upcoming_events(days_back=1):
 def _fetch_events(days_back):
     since = (datetime.now(timezone.utc) - timedelta(days=days_back)).strftime("%Y-%m-%dT%H:%M:%SZ")
     events, offset = [], 0
-    import feedgate
-    get = feedgate.wrap_get(requests.get, "web", max_wait=5.0)   # feeds-noblock-1221: the web service's shared gamma gate
     while True:
-        r = get(f"{GAMMA}/events", timeout=20, params={
+        r = requests.get(f"{GAMMA}/events", timeout=20, params={
             "series_id": CS2_SERIES, "closed": "false", "end_date_min": since,
             "limit": 100, "offset": offset})
         r.raise_for_status()
