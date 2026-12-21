@@ -81,6 +81,8 @@ def test_corruption_fails_closed_at_rotation_and_restore(tmp_path, monkeypatch):
     with closing(shadow.db(path)) as con:
         _insert(con, "a")
         _insert(con, "b")
+        # Simulate disk tampering independently of ordinary SQL guard tests below.
+        con.execute("DROP TRIGGER shadow_cold_v1_no_update")
         con.execute("""CREATE TRIGGER bad AFTER INSERT ON shadow_cold_v1 WHEN NEW.shadow_id='b'
                        BEGIN UPDATE shadow_cold_v1 SET digest=x'00' WHERE shadow_id='b'; END""")
         con.commit()
@@ -113,3 +115,80 @@ def test_disk_guards_clock_and_unrecognized_schema_leave_originals(tmp_path, mon
     rec = shadow.Recorder("nfl", None, NOW, path=path)
     assert _counts(rec.con) == (1, 0) and not rec.con.in_transaction
     assert rec.close()["retention"] == {"state": "error", "error": "ValueError", "rotated": 0}
+
+
+@pytest.mark.usefixtures("room")
+@pytest.mark.parametrize("table", ["shadow_cold_v1", "shadow_cold_batches_v1"])
+def test_append_only_even_with_replace(tmp_path, table):
+    with closing(shadow.db(tmp_path / "archive.db")) as con:
+        _insert(con, "first")
+        con.commit()
+        cold.rotate(con, NOW, 180)
+        con.execute("PRAGMA recursive_triggers=OFF")
+        before = con.execute(f"SELECT * FROM {table}").fetchall()
+        assert len(before) == 1
+        for statement in (f"UPDATE {table} SET raw_bytes=1", f"DELETE FROM {table}",
+                          f"INSERT OR REPLACE INTO {table} SELECT * FROM {table}"):
+            with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+                con.execute(statement)
+            con.rollback()
+            assert con.execute(f"SELECT * FROM {table}").fetchall() == before
+
+
+@pytest.mark.usefixtures("room")
+@pytest.mark.parametrize("omission", ["one", "all", "batch"])
+def test_refuse_damaged_backup_even_if_every_surviving_digest_passes(tmp_path, omission):
+    src, backup, dst = (tmp_path / f"{p}.db" for p in ("src", "backup", "restored"))
+    _record_runs(src, "sn-1")
+    with closing(shadow.db(src)) as con:
+        con.execute("UPDATE shadow_forecasts SET forecast_at='2023-'||substr(forecast_at,6)")
+        con.commit()
+        assert cold.rotate(con, NOW, 180)["rotated"] == 8
+        with closing(sqlite3.connect(backup)) as copy:
+            con.backup(copy)
+            if omission == "batch":
+                copy.execute("DROP TRIGGER shadow_cold_batches_v1_no_delete")
+                copy.execute("DELETE FROM shadow_cold_batches_v1")
+            else:
+                copy.execute("DROP TRIGGER shadow_cold_v1_no_delete")
+                clause = " WHERE shadow_id=(SELECT max(shadow_id) FROM shadow_cold_v1)" if omission == "one" else ""
+                copy.execute("DELETE FROM shadow_cold_v1" + clause)
+            copy.commit()
+            assert copy.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+    with pytest.raises(ValueError, match="batch totals"):
+        cold.restore_copy(backup, dst)
+    assert not dst.exists()
+    assert cold.restore_copy(src, dst) == 8
+
+
+@pytest.mark.usefixtures("room")
+def test_archive_receipt_and_retirement_are_atomic(tmp_path):
+    with closing(shadow.db(tmp_path / "atomic.db")) as con:
+        _insert(con, "first")
+        con.commit()
+        con.execute("""CREATE TRIGGER omit BEFORE INSERT ON shadow_cold_batches_v1
+                       BEGIN SELECT RAISE(IGNORE); END""")
+        with pytest.raises(ValueError, match="receipt"):
+            cold.rotate(con, NOW, 180)
+        assert _counts(con) == (1, 0) and not con.in_transaction
+        assert not con.execute("SELECT 1 FROM shadow_cold_batches_v1").fetchone()
+
+
+@pytest.mark.usefixtures("room")
+@pytest.mark.parametrize("kind", ["sqlite", "json"])
+def test_oversized_earliest_row_is_preserved_and_reported_without_blocking_next(tmp_path, kind):
+    oversized = "1" * (cold.MAX_RECORD + 1) if kind == "sqlite" else "é" * (cold.MAX_RECORD // 4)
+    with closing(shadow.db(tmp_path / "large.db")) as con:
+        _insert(con, "huge")
+        con.execute("UPDATE shadow_forecasts SET factors_json=?", (oversized,))
+        _insert(con, "small", "2023-01-02T00:00:00Z")
+        con.commit()
+        old = con.getlimit(sqlite3.SQLITE_LIMIT_LENGTH)
+        assert cold.rotate(con, NOW, 180) == {
+            "state": "behind", "rotated": 1, "reason": "oversized_record", "oversized_in_window": 1}
+        assert _counts(con) == (1, 1)
+        assert cold.rotate(con, NOW, 180) == {
+            "state": "blocked", "rotated": 0, "reason": "oversized_record", "oversized_in_window": 1}
+        assert con.getlimit(sqlite3.SQLITE_LIMIT_LENGTH) == old
+        assert con.execute("SELECT shadow_id,factors_json FROM shadow_forecasts").fetchone() == ("huge", oversized)
+        assert con.execute("SELECT shadow_id FROM shadow_cold_v1").fetchone() == ("small",)

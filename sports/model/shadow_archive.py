@@ -35,6 +35,19 @@ def install(con):
     con.execute("""CREATE TABLE IF NOT EXISTS shadow_cold_v1 (
         shadow_id TEXT PRIMARY KEY, source_rowid INTEGER NOT NULL, digest BLOB NOT NULL, raw_bytes INTEGER NOT NULL, payload BLOB NOT NULL
         ) WITHOUT ROWID""")
+    # Independent durable totals. One receipt per committed batch; never infer an expected count from
+    # whichever compressed rows survived. SUM is offline only, no live scan as the archive grows.
+    con.execute("""CREATE TABLE IF NOT EXISTS shadow_cold_batches_v1 (
+        batch INTEGER PRIMARY KEY, moved INTEGER NOT NULL CHECK(moved>0), raw_bytes INTEGER NOT NULL CHECK(raw_bytes>0)
+        )""")
+    for table, key in (("shadow_cold_v1", "shadow_id"), ("shadow_cold_batches_v1", "batch")):
+        for operation in ("update", "delete"):
+            con.execute(f"""CREATE TRIGGER IF NOT EXISTS {table}_no_{operation} BEFORE {operation} ON {table}
+                BEGIN SELECT RAISE(ABORT, 'shadow archive is append-only'); END""")
+        # REPLACE can bypass DELETE triggers when recursive_triggers=OFF, SQLite's default.
+        con.execute(f"""CREATE TRIGGER IF NOT EXISTS {table}_no_replace BEFORE INSERT ON {table}
+            WHEN EXISTS (SELECT 1 FROM {table} WHERE {key}=NEW.{key})
+            BEGIN SELECT RAISE(ABORT, 'shadow archive is append-only'); END""")
     # Older binaries used a blanket DELETE. No row can retire until its matching cold copy exists.
     con.execute("""CREATE TRIGGER IF NOT EXISTS shadow_require_copy BEFORE DELETE ON shadow_forecasts
         WHEN NOT EXISTS (SELECT 1 FROM shadow_cold_v1 WHERE shadow_id=OLD.shadow_id AND source_rowid=OLD.rowid)
@@ -87,14 +100,26 @@ def rotate(con, at, days):
     with con:
         con.execute("BEGIN IMMEDIATE")
         _schema(con)
-        rows, total = [], 0
+        rows, total, oversized = [], 0, 0
         prev = con.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_RECORD)
         try:
-            with closing(con.execute("SELECT rowid,*" + query + " LIMIT ?", (cutoff, MAX_ROWS))) as cur:
-                for row in cur:
+            # Walk the covering index first. An oversized row must not abort the whole result cursor,
+            # erase itself or starve ordinary rows later in this same bounded window.
+            with closing(con.execute("SELECT rowid" + query + " LIMIT ?", (cutoff, MAX_ROWS))) as cur:
+                for (rid,) in cur:
+                    try:
+                        row = con.execute("SELECT rowid,* FROM shadow_forecasts WHERE rowid=?", (rid,)).fetchone()
+                    except sqlite3.DataError as exc:
+                        if getattr(exc, "sqlite_errorcode", None) != sqlite3.SQLITE_TOOBIG:
+                            raise
+                        oversized += 1
+                        continue
                     raw = json.dumps(list(row), separators=(",", ":"), allow_nan=False).encode()
-                    if not row[1] or len(raw) > MAX_RECORD:
-                        raise ValueError("invalid or oversized shadow forecast")
+                    if not row[1]:
+                        raise ValueError("invalid shadow forecast")
+                    if len(raw) > MAX_RECORD:
+                        oversized += 1
+                        continue
                     if total + len(raw) > MAX_BYTES:
                         break
                     total += len(raw)
@@ -109,9 +134,19 @@ def rotate(con, at, days):
                                      [(sid, rid) for sid, rid, _, _, _ in rows])
             if retired.rowcount != len(rows):
                 raise ValueError("shadow archive retirement mismatch")
+            if rows:
+                batch = con.execute("INSERT INTO shadow_cold_batches_v1 (moved,raw_bytes) VALUES (?,?)",
+                                    (len(rows), total))
+                receipt = con.execute("SELECT moved,raw_bytes FROM shadow_cold_batches_v1 WHERE batch=?",
+                                      (batch.lastrowid,)).fetchone()
+                if batch.rowcount != 1 or not receipt or tuple(receipt) != (len(rows), total):
+                    raise ValueError("unverified shadow archive receipt")
         finally:
             con.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, prev)
         more = bool(con.execute("SELECT 1" + query + " LIMIT 1", (cutoff,)).fetchone())
+    if oversized:
+        return {"state": "behind" if rows else "blocked", "rotated": len(rows),
+                "reason": "oversized_record", "oversized_in_window": oversized}
     return {"state": "behind" if more else "current", "rotated": len(rows)}
 
 
@@ -123,6 +158,11 @@ def restore_copy(snapshot, destination):
     with closing(sqlite3.connect(src.as_uri() + "?mode=ro", uri=True)) as source:
         _schema(source)
         n, size = source.execute("SELECT count(*),coalesce(sum(raw_bytes),0) FROM shadow_cold_v1").fetchone()
+        batches, high, expected, expected_size = source.execute(
+            "SELECT count(*),coalesce(max(batch),0),coalesce(sum(moved),0),coalesce(sum(raw_bytes),0) "
+            "FROM shadow_cold_batches_v1").fetchone()
+        if batches != high or (n, size) != (expected, expected_size):
+            raise ValueError("shadow archive batch totals mismatch")
         if shutil.disk_usage(dst.parent).free < 2 * src.stat().st_size + 4 * (size + n * 1024) + 5000 * 10**6:
             raise ValueError("insufficient restore space")
         if dst.exists():
@@ -141,7 +181,7 @@ def restore_copy(snapshot, destination):
                     for saved in copy.execute("SELECT * FROM shadow_cold_v1"):
                         copy.execute(sql, _verify(*saved)[1:])
                         restored += 1
-                    if restored != n:
+                    if restored != expected:
                         raise ValueError("incomplete shadow restore")
                 if copy.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                     raise ValueError("damaged shadow backup")
