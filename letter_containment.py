@@ -123,7 +123,7 @@ def banner(sport, st=None):
     if st.get("stats"):
         names = " and ".join(STAT_LABEL.get(s, s) for s in st["stats"])
         if st.get("source") == SEL_VERSION:
-            return SEL_BANNER.format(sport=LABEL[sport], names=names)
+            return None                         # owner 2026-12-21: sel-1 Lean rows carry no banner
         return f"{LABEL[sport]} {names} letters are held until stated chances match results."
     return None
 
@@ -132,7 +132,7 @@ def hold_info(sport, st=None):
     """{"sport", "contained", "stats", "banner"} when anything is held, else None (the member payload's letter_hold)."""
     st = state(sport) if st is None else st
     b = banner(sport, st)
-    return None if b is None else {"sport": sport, "contained": bool(st.get("contained")), "stats": list(st.get("stats") or []),
+    return None if not (st.get("contained") or st.get("stats")) else {"sport": sport, "contained": bool(st.get("contained")), "stats": list(st.get("stats") or []),
                                    "banner": b, "rule": VERSION}
 
 
