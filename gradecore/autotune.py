@@ -180,11 +180,11 @@ def _mtime(p):
         return None
 
 
-def _load(force=False):
+def _load(force=False, *, check_pointer=False):
     """{sport: live version doc} for this service's dir (local current.json first, then remote.json). Cached; the two small
     files are re-checked at most every CHECK_S seconds, the immutable version files only when current.json changes."""
     now = time.time()
-    if not force and _cache["dir"] is not None and now - _cache["t"] < CHECK_S:
+    if not force and not check_pointer and _cache["dir"] is not None and now - _cache["t"] < CHECK_S:
         return _cache["blocks"]                         # the hot path: no path, no stat, no env read
     d = default_dir()
     key = (_mtime(d / "current.json"), _mtime(d / "remote.json"))
@@ -208,6 +208,17 @@ def _load(force=False):
 
 def reset_cache():
     _cache.update(dir=None, t=0.0, key=None, blocks={})
+
+
+def policy_block(sport):
+    """Recheck the two file pointers once per member decision, not once per row.
+    A worker can publish between the snapshot and a slip check inside CHECK_S."""
+    if not enabled(sport):
+        return None
+    try:
+        return _load(check_pointer=True).get(sport)
+    except Exception:
+        return None
 
 
 def live(sport):

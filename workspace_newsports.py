@@ -236,6 +236,18 @@ def _graded(row):
     if not (pol.get("letters") and pol.get("letter") and pol.get("slip_ok") and side in (o.get("sides") or {})
             and _num(pol.get("chosen_p")) and _num(pol.get("stake_units"))):
         return None
+    tuning = pol.get("auto_tune")
+    if tuning is not None:
+        if (not isinstance(tuning, dict) or not isinstance(tuning.get("v"), str) or not tuning["v"]
+                or side not in ("over", "under") or not isinstance(tuning.get("raw_chances"), dict)
+                or not isinstance(tuning.get("chances"), dict)):
+            return None
+        raw, adjusted = tuning["raw_chances"].get(side), tuning["chances"].get(side)
+        mass = f["p_over"] + f["p_under"]
+        if (not _num(raw) or not _num(adjusted) or not 0 <= adjusted <= 1 or not 0 <= raw <= 1
+                or mass <= 0 or abs(f["p_" + side] / mass - raw) > 1e-6
+                or pol["chosen_p"] not in (raw, adjusted) or pol["chosen_p"] > raw):
+            return None
     ms, _ = offer_sides.model_side({"p_over": f.get("p_over"), "p_under": f.get("p_under")})
     if ms is not None and ms not in (o.get("sides") or {}):
         return None
@@ -602,6 +614,12 @@ def _record(row, sport, shared=None):
         letter, stake, s, p = g
         rec["scout"].update(side=s, p_side=p, grade=letter, units=stake, stake_reason=f"Stake {stake:g}U", hold=None,
                             p_over=f["p_over"] / decided, p_under=f["p_under"] / decided, p_push=f["p_push"])
+        tuning = row["policy"].get("auto_tune")
+        if tuning:
+            # Only the chosen chance was admitted. The alternate may have been rejected
+            # because it raised a grade. Keep the raw forecast and its push mass intact.
+            rec["scout"].update(p_over=p if s == "over" else 1 - p, p_under=p if s == "under" else 1 - p,
+                                auto_tune_version=tuning["v"])
         rec["slip_ok"] = True
     else:
         if sport == "cbb" and row.get("rotation"):
