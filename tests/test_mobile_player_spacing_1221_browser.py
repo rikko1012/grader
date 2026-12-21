@@ -1,6 +1,7 @@
 """Geometry regressions for the mobile player sheet (real app, fixture offers)."""
 import pytest
 
+from tests.test_ui_v3_board_browser import ROW, open_board
 from tests.test_ui_v3_card_layout3_browser import (
     WANT, browser, clean, env, flags, l3_page, open3, setup, tab3,
 )
@@ -42,5 +43,24 @@ def test_player_selection_and_grade_fit_without_collisions(browser, env, monkeyp
             a, b = [page.locator(".v3p-tiles3 .v3p-t3").nth(i).bounding_box() for i in range(2)]
             assert a["x"] + a["width"] + 14 <= b["x"]
             clean(page)
+    finally:
+        context.close()
+
+
+def test_long_hold_never_covers_projection(browser, env, monkeypatch):
+    context, page = open_board(browser, env, monkeypatch, "/sports#/board", {"width": 360, "height": 800}, "dark")
+    try:
+        # Reproduce the longer explanation shown on low-history soccer markets.
+        row = page.locator(ROW).filter(has=page.locator(".h-scout-grade .sc-stake")).first
+        geometry = row.evaluate("""r => {
+            const grade = r.querySelector(".h-scout-grade");
+            grade.innerHTML = '<span class="h-grade-text sc-lean">Model used 0 past games</span>' +
+                '<span class="sc-stake">Stake <b>0U</b></span>';
+            const proj = r.querySelector(".h-c-proj").getBoundingClientRect();
+            const reason = grade.firstElementChild.getBoundingClientRect();
+            return [proj.width, proj.right, reason.left, reason.right, r.getBoundingClientRect().right];
+        }""")
+        width, end, start, right, limit = geometry
+        assert width > 0 and end < start and right < limit, geometry
     finally:
         context.close()
