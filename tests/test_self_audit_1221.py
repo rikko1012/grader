@@ -373,3 +373,61 @@ def test_get_board_end_to_end_serves_the_held_body(monkeypatch):
     workspace_api.get_board(H(), None, {"sport": "nba"}, "m", False, "n")
     s = _shown(sent[-1], "u1")["scout"]
     assert s["grade"] is None and s["p_side"] is None and _shown(sent[-1], "g1") == good
+
+
+# ---------------------------------------------------------------------------------------------------------- review fixes
+def test_sibling_card_books_table_names_no_held_chance():
+    bad = rec("u1", **RATIO_UNDER)
+    sa.run_once(None, now=NOW.timestamp(), snapshots={"nba": board(bad)})
+    sib = rec("ud9", book="underdog", p=0.6, side="under", po=0.4, pu=0.6, proj=5.0, line=4.5)
+    books = [{"platform": "prizepicks", "row_id": "u1", "line": 12.5, "scout_side": "under", "p_side": 0.91, "grade": "A"},
+             {"platform": "underdog", "row_id": "ud9", "line": 4.5, "scout_side": "under", "p_side": 0.6, "grade": None}]
+    # a nested record of ANOTHER prop of the same player comes after the card's own record: the card's prop is still its own
+    other = rec("o7", book="underdog", stat="rebounds", line=12.5, p=0.6, side="over", po=0.6, pu=0.4)
+    ladder = [{"line": 4.5, "p_over": 0.4, "p_under": 0.6}, {"line": 12.5, "p_over": 0.09, "p_under": 0.91}]
+    card = json.dumps({"record": sib, "books": books, "strip": [other], "detail": {"ladder": ladder}}).encode()
+    out = json.loads(sa.card_body("nba", "underdog", "ud9", card))
+    assert out["books"][0]["p_side"] is None and out["books"][0]["grade"] is None and out["books"][0]["scout_side"] is None
+    assert out["books"][1] == books[1] and out["record"] == sib and out["strip"] == [other]
+    assert out["detail"]["ladder"] == [ladder[0]]
+
+
+def test_card_name_gate_matches_unescaped_utf8_names():
+    bad = rec("u1", player="Müller", **RATIO_UNDER)
+    sa.run_once(None, now=NOW.timestamp(), snapshots={"nba": board(bad)})
+    sib = rec("ud9", book="underdog", player="Müller", p=0.6, side="under", po=0.4, pu=0.6, proj=5.0, line=4.5)
+    ladder = [{"line": 12.5, "p_over": 0.09, "p_under": 0.91}]
+    card = json.dumps({"record": sib, "detail": {"ladder": ladder}}, ensure_ascii=False).encode("utf-8")
+    assert json.loads(sa.card_body("nba", "underdog", "ud9", card))["detail"]["ladder"] == []
+
+
+def test_shared_parsed_board_hides_held_lines_and_reparses_per_hold_change(monkeypatch):
+    import workspace_books
+    bad, good = rec("u1", **RATIO_UNDER), rec("g1", p=0.6, side="over", po=0.6, pu=0.4, proj=21.0)
+    snap = board(bad, good)
+    monkeypatch.setattr(workspace_books, "snap", lambda srv, sport: snap)
+    workspace_books.reset()
+    recs, _ = workspace_books.records(None, "nba")
+    assert recs[0]["scout"]["p_side"] == 0.91
+    assert workspace_books.records(None, "nba")[0] is recs          # cached per body
+    sa.run_once(None, now=NOW.timestamp(), snapshots={"nba": snap})
+    held, _ = workspace_books.records(None, "nba")
+    assert held is not recs and held[0]["scout"]["p_side"] is None and held[0]["scout"]["grade"] is None
+    assert held[1] == good
+    monkeypatch.setenv("SCOUT_SELF_AUDIT", "0")
+    off, _ = workspace_books.records(None, "nba")
+    assert off[0]["scout"]["p_side"] == 0.91                       # switch off: the board as today
+    workspace_books.reset()
+
+
+def test_bell_uses_the_summarized_sport_when_the_record_names_none():
+    import bell_feed
+    r = rec("u1", **RATIO_UNDER)
+    sa.run_once(None, now=NOW.timestamp(), snapshots={"nba": board(r)})
+    r.pop("sport")
+    assert bell_feed.compact(r, "nba")["p"] is None and bell_feed.compact(r, "nba")["grade"] is None
+
+
+def test_board_at_read_from_the_body_head_when_the_snapshot_has_none():
+    assert sa._body_board_at(b'{"version":"v","board_at":"2026-12-21T17:55:00Z","feeds":{}}') == "2026-12-21T17:55:00Z"
+    assert sa._body_board_at(b'{"records":[]}') is None and sa._body_board_at(None) is None

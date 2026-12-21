@@ -744,10 +744,14 @@ def board_body(sport, body, snap=None):
 
 
 def _card_prop(doc):
-    """The prop (pkey) of a card doc: its first embedded display record."""
-    stack = [doc]
+    """The prop (pkey) of a card doc: its own record (doc["record"], every card builder's shape), else the first embedded display
+    record (breadth first, in document order - never a sibling record nested further down)."""
+    own = doc.get("record") if isinstance(doc, dict) else None
+    if isinstance(own, dict) and isinstance(own.get("scout"), dict) and isinstance(own.get("offer"), dict):
+        return pkey(own)
+    stack = collections.deque([doc])
     while stack:
-        v = stack.pop()
+        v = stack.popleft()
         if isinstance(v, dict):
             if isinstance(v.get("scout"), dict) and isinstance(v.get("offer"), dict) and isinstance(v.get("market"), dict):
                 return pkey(v)
@@ -755,6 +759,28 @@ def _card_prop(doc):
         elif isinstance(v, list):
             stack.extend(v)
     return None
+
+
+def _scrub_siblings(v, h):
+    """A non-held card that NAMES held lines: an embedded display record of a held line is hidden; a books-table entry of a held
+    line ({"platform", "row_id", "p_side", "grade", "scout_side"} - every card builder's "books" list) loses its chance, letter and
+    side. -> how many were changed."""
+    n = 0
+    if isinstance(v, dict):
+        if isinstance(v.get("scout"), dict) and isinstance(v.get("offer"), dict) and rkey(v) in h:
+            hide(v, h[rkey(v)])
+            return 1
+        if "row_id" in v and "platform" in v and (str(v.get("platform")), str(v.get("row_id"))) in h:
+            for k in _CARD_NULL + ("scout_side", "side", "lean"):
+                if v.get(k) is not None:
+                    v[k] = None
+            return 1
+        for x in v.values():
+            n += _scrub_siblings(x, h)
+    elif isinstance(v, list):
+        for x in v:
+            n += _scrub_siblings(x, h)
+    return n
 
 
 def _drop_rungs(v, lines):
@@ -781,7 +807,11 @@ def card_body(sport, book, rid, body):
     if not h or not isinstance(body, (bytes, bytearray)):
         return body
     if k not in h:
-        names = {json.dumps(i.get("player") or "")[1:-1].encode() for i in h.values() if i.get("player")}
+        names = set()
+        for i in h.values():
+            if i.get("player"):                        # both spellings a card body may use (ASCII-escaped or raw UTF-8)
+                names.add(json.dumps(i["player"])[1:-1].encode())
+                names.add(json.dumps(i["player"], ensure_ascii=False)[1:-1].encode("utf-8"))
         if not any(n and n in body for n in names):
             return body                                # no held player on this card: not parsed
 
@@ -794,10 +824,29 @@ def card_body(sport, book, rid, body):
             _scrub_doc(doc, {k: h[k]})
         else:
             lines = {i.get("line") for i in h.values() if i.get("prop") and i.get("prop") == _card_prop(doc)}
-            if not lines or not _drop_rungs(doc, lines):
+            n = _scrub_siblings(doc, h)                # the books table / embedded records naming a held line
+            if lines:
+                n += _drop_rungs(doc, lines)
+            if not n:
                 return body
         return json.dumps(doc, default=str, separators=(",", ":")).encode()
     return _cached(("card", sport, k[0], k[1]), body, make)
+
+
+def gen():
+    """The hold generation (None with the switch off): a parsed-board cache keyed on it re-parses once per hold change."""
+    return _STATE["gen"] if enabled() else None
+
+
+def hide_records(sport, recs):
+    """The shared parsed board (workspace_books.records - extra-book tabs, EV, markets, DraftKings, distinct): held lines hidden in
+    place, so a same-line copy on another app never carries the held chance or letter. No hold = the list untouched."""
+    h = holds_of(sport)
+    if h and isinstance(recs, list):
+        for r in recs:
+            if isinstance(r, dict) and isinstance(r.get("offer"), dict) and rkey(r) in h:
+                hide(r, h[rkey(r)])
+    return recs
 
 
 def drop_legs(sport, legs):
@@ -876,6 +925,18 @@ def records_of(sport, snap):
             yield rec
 
 
+_BOARD_AT = re.compile(rb'"board_at":"([^"]{10,40})"')
+
+
+def _body_board_at(body):
+    """The board body's own board_at (CS2 / LoL snapshots carry no as_of; extreme_check reads the body's board_at), from its head
+    only - never a parse of the body."""
+    if not isinstance(body, (bytes, bytearray)):
+        return None
+    m = _BOARD_AT.search(bytes(body[:512]))
+    return m.group(1).decode("ascii", "replace") if m else None
+
+
 def run_once(srv, now=None, snapshots=None):
     """One audit of every sport. snapshots: {sport: snapshot or None} for tests (else read live). -> the run's record."""
     if not enabled():
@@ -902,7 +963,7 @@ def run_once(srv, now=None, snapshots=None):
                     unread.append(sport)
                     per[sport] = {"state": "unread", "kept_holds": len(holds_of(sport))}
                     continue
-                board_at = snap.get("as_of") or snap.get("board_at")
+                board_at = snap.get("as_of") or snap.get("board_at") or _body_board_at(snap.get("body"))
                 res = audit_records(sport, records_of(sport, snap), board_at if isinstance(board_at, str) else None,
                                     kept=holds_of(sport))
                 if sport == "dota":

@@ -177,11 +177,11 @@ def _live(rec, now):
     return start > now
 
 
-def compact(rec):
+def compact(rec, sport=None):
     """One row as the bell names it: player, side, line, stat, letter or Lean, chance (None = not shown)."""
     sc, o = rec.get("scout") or {}, rec.get("offer") or {}
     side = sc.get("side") if sc.get("side") in ("over", "under") else None
-    if __import__("self_audit").held_record(str(rec.get("sport") or ""), rec):     # sa-1221: a held line names no letter or chance
+    if __import__("self_audit").held_record(str(sport or rec.get("sport") or ""), rec):     # sa-1221: a held line names no letter or chance
         return {"key": row_key(rec), "player": (rec.get("player") or {}).get("name"), "side": None, "line": o.get("line"),
                 "stat": (rec.get("market") or {}).get("stat_label") or (rec.get("market") or {}).get("stat"), "grade": None, "p": None}
     return {"key": row_key(rec), "player": (rec.get("player") or {}).get("name"), "side": side, "line": o.get("line"),
@@ -191,7 +191,7 @@ def compact(rec):
 
 def summarize(sport, book, recs, now, prior=None):
     """The drop record for `recs` (new rows of one app and sport), merged into `prior` (same drop, earlier pass) when given."""
-    rows = [compact(r) for r in recs]
+    rows = [compact(r, sport) for r in recs]
     if prior:
         n = int(prior.get("n") or 0) + len(rows)
         graded = int(prior.get("graded") or 0) + sum(1 for x in rows if x["grade"])
