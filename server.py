@@ -6487,7 +6487,6 @@ class Handler(BaseHTTPRequestHandler):
                          **({"last_build_error": _DIAG_BUILD["error"]} if _DIAG_BUILD.get("error") else {})}
                 if os.environ.get("SCOUT_CLOSING_LINES") == "1":
                     extra["closing_lines"] = closing_lines_status()
-                extra["self_audit"] = __import__("self_audit").status()   # sa-1221: owner record of the self-audit
                 return self.send(200, dict(data, map1_results=map1_results_status(), map_chance_check=map_chance_check_status(),
                                            letter_containment=letter_containment.snapshot(), chance_calibration=esports_cal.status(),
                                            dota_release=dota_release_status(), dota_estimates=dota_estimates_status(),
