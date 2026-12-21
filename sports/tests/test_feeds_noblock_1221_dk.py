@@ -83,3 +83,16 @@ def test_side_reaches_the_reference_read_as_known(tmp_path):
         assert out and out[0]["price_side_known"] is True and out[0]["price_over"] == -150 and out[0]["kind"] == "milestone"
     finally:
         db.close()
+
+
+def test_one_rung_split_by_opening_line_gets_no_side():
+    """Review: the signature includes the opening line, so one rung listed twice with different `open` values makes two rows
+    of one item each. Neither may be labelled Over: both write the same revision key, so the existing DK rule drops both."""
+    items = [i for i in _recorded()["items"] if "Milestone" in i["type"]["name"]]
+    a, b = copy.deepcopy(items[0]), copy.deepcopy(items[0])
+    a["odds"], b["odds"] = {"american": {"value": "-150"}}, {"american": {"value": "+120"}}
+    b["open"] = copy.deepcopy(a.get("open") or a["current"])
+    b["open"]["target"]["value"] = a["current"]["target"]["value"] + 1
+    a["open"] = copy.deepcopy(a["current"])
+    rows = _parse([a, b])
+    assert rows == []

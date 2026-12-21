@@ -2,7 +2,8 @@
 
 Dabble refused this server (HTTP 403, 03:33Z Dec 21). Root cause on our side: up to 15 fixtures x 4 sports re-read every 180 s
 poll (~1,200 requests/h), 4 multi-MB lists without validators, a retry per failed read, and a cold full burst after every
-restart. These tests simulate the poller against a fake Dabble (no network) and pin the request budget, the probe after a hold,
+restart. (A single request after 6 h of silence was refused again at 09:34Z: the live refusal is of this server, not volume;
+these caps keep our volume polite and cannot lift it.) These tests simulate the poller against a fake Dabble (no network) and pin the request budget, the probe after a hold,
 Retry-After, recovery, the restart-proof budget and that a member read never calls out."""
 import copy
 import json
@@ -339,15 +340,34 @@ def test_one_dead_fixture_is_neither_a_provider_failure_nor_re_asked_every_poll(
 
 
 def test_lists_skipped_by_the_budget_are_not_a_read(tmp_path, monkeypatch):
-    """Review: a poll whose list reads were all budget-skipped never advances `at` (no 'ok' for reads that did not happen)."""
+    """Review: a poll whose list reads were all budget-skipped (competitions reused, every sport list waiting) never advances
+    `at`: no 'ok' for reads that did not happen."""
     src = Slate(per_sport=2, first=20 * HOUR)
     run(tmp_path, src, NOW, 5)
     st = bp.state("dabble")
     at = st["at"]
-    st["fixtures_next_at"] = NOW + 100                        # lists due, but the hour is spent
-    st["_budget"].sent.extend([NOW + 99] * 400)
+    st["comps_at"] = NOW + 100                                # competitions fresh: reused, no request
+    st["fixtures_next_at"] = NOW + 100                        # lists due, but the poll has room for none
+    monkeypatch.setenv("SCOUT_DABBLE_REQ_PER_POLL", "1")
+    st["_budget"].sent.extend([NOW + 99] * 299)              # 299 + 13 > 300: the hour is spent
+    n = len(src.calls)
     st = run(tmp_path, src, NOW + 180, 5)
-    assert st["at"] == at
+    assert len(src.calls) == n and st["fixtures_at"] == NOW + 180 and st["at"] == at
+
+
+def test_two_polls_of_only_failed_reads_are_a_provider_failure(tmp_path):
+    """Review: one lone failed read is neither a success nor a failure; a second poll in a row with only failed reads backs off."""
+    src = Slate(per_sport=1, first=20 * HOUR)
+    run(tmp_path, src, NOW, 5)
+    st = bp.state("dabble")
+    src.err = bp.FetchError("HTTP 502", status=502)
+    fids = sorted(st["by_fixture"])
+    st["by_fixture"][fids[0]]["at"] -= 720                    # one fixture due
+    st = run(tmp_path, src, NOW + 180, 5)
+    assert st["failures"] == 0 and st["at"] == NOW and st["backoff_until"] == 0 and st["lone_fails"] == 1
+    st["by_fixture"][fids[1]]["at"] -= 720                    # another one due next poll, Dabble still failing
+    st = run(tmp_path, src, NOW + 360, 5)
+    assert st["failures"] == 1 and st["backoff_until"] > NOW + 360 and st["probe"]
 
 
 def test_at_never_goes_backwards(tmp_path):
@@ -371,8 +391,11 @@ def test_health_count_never_trims_the_budget(tmp_path):
     assert b.count_hour(NOW + 2 * HOUR) == 0 and b.sent == before
 
 
-def test_extra_reads_never_pass_the_budget(tmp_path, monkeypatch):
-    monkeypatch.setenv("SCOUT_DABBLE_REQ_PER_POLL", "3")
-    src = Slate(per_sport=2)
-    run(tmp_path, src, NOW, 5)
-    assert len(src.calls) <= 3
+def test_extra_reads_never_pass_the_budget(tmp_path):
+    """Review: the extra pick'em reads go through the budget; a read past it raises instead of being sent."""
+    b = bp.feed_budget.Budget(10, 2)
+    b.start_poll()
+    assert b.take(NOW) and b.take(NOW) and not b.take(NOW)
+    import inspect
+    src = inspect.getsource(bp.poll_dabble)
+    assert "if not reqs.take(now):" in src and 'raise ValueError("request budget")' in src

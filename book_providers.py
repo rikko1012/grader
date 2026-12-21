@@ -212,7 +212,7 @@ def on_failure(st, feed, now, err, rand=random.random):
     st.update(backoff_until=now + wait, next_at=now + max(wait, feed["poll_s"]), last_error=str(err)[:80],
               last_status=getattr(err, "status", None))
     if st.get("id") == "dabble":            # feeds-noblock-1221: the next Dabble poll is one probe request (_dabble_probe)
-        st.update(probe=True, ramp_step=None)
+        st.update(probe=True, ramp_step=None, lone_fails=0)
 
 
 def freshness(st, feed, now):
@@ -1062,6 +1062,12 @@ def poll_dabble(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
         # is not a provider failure (it waits its rung, above); two or more reads all failing is
         if (attempted >= 2 if polite else live) and not ok:
             raise FetchError("every fixture read failed")
+        if polite and attempted and not ok:                       # one lone failed read: no success, no failure yet; a
+            st["lone_fails"] = st.get("lone_fails", 0) + 1        # second poll in a row with only failed reads is one
+            if st["lone_fails"] >= 2:
+                raise FetchError("fixture reads failed on 2 polls in a row")
+        elif polite and ok:
+            st["lone_fails"] = 0
     except FetchError as e:
         _dabble_withdrawn(st, feed, now)
         hold(e)
@@ -1085,6 +1091,11 @@ def poll_dabble(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
     prev_at = st.get("at")
     st.update(offers=offers, skipped=skipped, parsed_at=now, fixtures_read=len(live),
               deadlines=_dabble_deadlines(offers, feed), resumed_at=None, read_phase=None, last_status=None)
+    if polite and attempted and not ok:
+        # review: a poll whose only read failed is not a success (failures / backoff untouched, `at` unchanged); the held
+        # reads stay until each one's own expiry, and the next poll is at the ordinary interval
+        st["next_at"] = now + feed["poll_s"]
+        return st
     on_success(st, feed, now)
     if polite:
         # the newest real read, never a poll that read nothing; never backwards (a newest-read fixture that started and left the

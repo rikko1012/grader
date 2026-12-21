@@ -1170,7 +1170,7 @@ export function mount(C) {
        note where "Research estimate" sits on any other view-only row (owner 2026-11-12: "looks like the other ones") */
     /* owner 2026-11-13: a DraftKings line with Grader's saved grade at the exact same line reads like every other book (below); the
        reported-odds cell is left only for a line with no saved chance */
-    if(r.extra?.reference_only&&!s.side&&!(num(s.p_over)&&num(s.p_under)))return `<div class="h-scout"><div class="h-direction-options" aria-label="Reported odds"><span>Odds <b>${esc(reportedOdds(r)||'not supplied')}</b></span></div><div class="h-scout-grade"><span class="h-grade-text h-reported">Reference · side not supplied</span></div></div>`;
+    if(r.extra?.reference_only&&!s.side&&!(num(s.p_over)&&num(s.p_under)))return `<div class="h-scout"><div class="h-direction-options" aria-label="Reported odds"><span>Odds <b>${esc(reportedOdds(r)||'not supplied')}</b></span></div><div class="h-scout-grade"><span class="h-grade-text h-reported">${r.offer?.price_side_known?'Reference':'Reference · side not supplied'}</span></div></div>`;
     if((r.format_note||r.forecast_pending)&&s.hold) {
       const avail=r.offer.over?.offered===false?'Under only':r.offer.under?.offered===false?'Over only':'Research';
       return '<div class="h-scout"><div class="h-direction-options"><span>'+avail+'</span></div><div class="h-scout-grade">'+holdChip(s)+'</div></div>';
