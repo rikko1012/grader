@@ -1683,6 +1683,47 @@ class Scheduler:
         oldest = max((v for n, v in eligible.items() if n.startswith("ui-snapshots-") or n == "sheets"), default=0)
         return tuple(n for n, v in eligible.items() if oldest <= 240 or v >= oldest)
 
+    def _settlement_turn(self, waiting, t):
+        """Recover one measured pair after the writer blocked settlement.
+
+        The success deadline is 2,700 s. A 517 s model-forward plus 190 s
+        settle and 178 s post can exhaust the last 1,050 s. Use the age
+        of actual success (uptime on boot), not the already-delayed due
+        time. Never spend an exclusive wait on unknown or long estimates.
+        """
+        post = "settle-post"
+        if t >= self._sheets_catchup_until or post not in waiting or "grades-daily" in self.running:
+            return False
+        success = JOBS[post].get("last_ok_at")
+        if t - (self.boot_t if success is None else success) < 1650:
+            return False
+        for name in ("settle", post):
+            state = JOBS.get(name) or {}
+            history = state.get("recent_ran_s")
+            if state.get("failures_in_a_row") or not history or max(history) + self.tick_s > 240:
+                return False
+        return True
+
+    def _shadow_during_recovery(self, waiting, t, excl=None):
+        """Let an overdue forecast finish in a measured window. Use the
+        running follow-up or a protected follow-up waiting on its prerequisite.
+        After two missed cycles also use the exclusive drain when the shortest
+        measured remaining blocker outlasts the longest forecast plus a tick.
+        """
+        name = "new-sports-shadow"
+        if t >= self._sheets_catchup_until or self._overdue(name, t) < 300:
+            return False
+        rec = JOBS[name].get("recent_ran_s")
+        if JOBS[name].get("failures_in_a_row") or not rec or max(rec) + self.tick_s > 150:
+            return False
+        left = self._left_s(["settle-post"])
+        if "settle" in self.running and self._settlement_turn(waiting, t):
+            left = min(JOBS["settle-post"]["recent_ran_s"])
+        if excl and self._overdue(name, t) >= 600:
+            measured = [n for n in self._blocking(excl) if JOBS[n].get("recent_ran_s")]
+            left = max(left, self._left_s(measured))
+        return max(rec) + self.tick_s < left
+
     def _blocking(self, name):
         """The running jobs `name` cannot start beside (an exclusive job: every non-beside one; a heavy job: a shared
         store lock, the same league's collector / board build, or a running exclusive job)."""
@@ -2106,6 +2147,9 @@ class Scheduler:
         held = None                                     # an urgent job waiting for a slot
         due = self.due()
         waiting = set(due)
+        settlement = self._settlement_turn(waiting, t)
+        if settlement:
+            due.sort(key=lambda n: n not in ("settle", "settle-post"))
         # an exclusive job waiting for everything else to finish; one that has waited drain_s holds every start from
         # the top of the queue (urgent ones too), not only the starts after it
         excl = self._draining(due, t)
@@ -2189,6 +2233,10 @@ class Scheduler:
                     and self._fits(name):
                 self.start(name)
                 continue
+            if ((settlement and name in ("settle", "settle-post"))
+                    or (name == "new-sports-shadow" and self._shadow_during_recovery(waiting, t, excl))) and self._fits(name):
+                self.start(name)
+                continue
             if excl is not None and name != excl:
                 # behind a waiting exclusive job only a job that may run beside it (books, the light jobs) may start,
                 # and only if the exclusive job still fits beside every such job once the others (which it waits for
@@ -2196,10 +2244,12 @@ class Scheduler:
                 beside = sum(self.specs[n]["cap_mb"] for n in self.running
                              if self._beside(self.specs[n]) and n not in self.lane)     # r9-1204: lane left out
                 # Shadow is LIGHT but cannot overlap model-forward (400 + 850 MB).
-                # Both shadow and daily must leave before the exclusive fits.
+                # Both shadow and the writer must leave before the exclusive fits.
                 # For priority lights only, reserve against the surviving jobs.
                 # _fits still counts *all* incumbents against the real budget.
-                if self.daily_fill and "grades-daily" in self.running and "new-sports-shadow" in self.running \
+                if self.daily_fill and "new-sports-shadow" in self.running \
+                        and ("grades-daily" in self.running or (t < self._sheets_catchup_until
+                             and ("settle" in self.running or "settle-post" in self.running))) \
                         and "new-sports-shadow" not in self.lane and name in (
                             "new-sports-member", "books", "picks-ingest", "slips-ingest", "picks-settle", "slips-settle"):
                     shadow_mb = self.specs["new-sports-shadow"]["cap_mb"]

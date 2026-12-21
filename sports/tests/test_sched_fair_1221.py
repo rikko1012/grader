@@ -120,3 +120,41 @@ def test_daily_fills_are_bounded(monkeypatch):
         assert not sch._daily_fills(due, sim.T0 + 300)
         sch.daily_fill = False
         assert not sch._daily_fills(due, sim.T0 + 800)
+
+
+def test_settlement_recovery_is_measured_and_never_bypasses_writer(monkeypatch):
+    with sim._Patched(m, sim.prod_env(LIVE_1212B_ENV)):
+        t = sim.T0
+        sch = m.Scheduler(now=lambda: t)
+        waiting = {"settle", "settle-post", "new-sports-shadow", "model-forward"}
+        for n in waiting:
+            m.JOBS[n]["recent_ran_s"] = list(RUNS[n])
+        t = sim.T0 + 1900
+        assert not sch._settlement_turn(waiting, t)
+        sch._sheets_catchup_until = t + 7200
+        sch.running["grades-daily"] = (None, sim.T0 + 600)
+        assert not sch._settlement_turn(waiting, t)
+        sch.running.clear()
+        assert sch._settlement_turn(waiting, t)
+        sch.running["settle"] = (None, t)
+        assert not sch._fits("settle-post")
+        assert sch._shadow_during_recovery(waiting, t)
+        sch.running.clear()
+        post = m.JOBS["settle-post"]
+        post["last_ok_at"] = t - 900
+        assert not sch._settlement_turn(waiting, t)
+        post["last_ok_at"] = None
+        post["failures_in_a_row"] = 1
+        assert not sch._settlement_turn(waiting, t)
+        post["failures_in_a_row"] = 0
+        post["recent_ran_s"] = []
+        assert not sch._settlement_turn(waiting, t)
+        post["recent_ran_s"] = [300]
+        assert not sch._settlement_turn(waiting, t)
+        sch.running["prebuilt"] = (None, t)
+        m.JOBS["prebuilt"]["recent_ran_s"] = []
+        assert not sch._shadow_during_recovery(waiting, t, "model-forward")
+        m.JOBS["prebuilt"]["recent_ran_s"] = [80, 180]
+        assert not sch._shadow_during_recovery(waiting, t, "model-forward")
+        m.JOBS["prebuilt"]["recent_ran_s"] = [152, 180]
+        assert sch._shadow_during_recovery(waiting, t, "model-forward")
