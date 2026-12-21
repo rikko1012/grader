@@ -8,16 +8,17 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-os.environ.setdefault("FEEDGATE", "0")   # feeds-noblock-1221: the shared feed gate (live default ON) is turned on by its own tests
 
 
 @pytest.fixture(autouse=True)
 def private_lol_data(monkeypatch, tmp_path):
     """Every test gets its own empty LoL data folder (cache, history, output) and no network at all."""
-    # feeds-noblock-1221: the shared feed gate's store is private to each test (and off unless a test turns it on)
+    # feeds-noblock-1221: the shared feed gate runs at its live default (ON); its store is private to each test
     import feedgate
     monkeypatch.setenv("FEEDGATE_DB", str(tmp_path / "feedgate-request-holds.db"))
     monkeypatch.setattr(feedgate, "_GATES", {})
+    for k in ("FEEDGATE", "FEEDGATE_SHARE"):          # a workstation's saved rollback never leaks in: tests run the live default
+        monkeypatch.delenv(k, raising=False)
     from lol import cache, config, net
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     monkeypatch.setattr(config, "CACHE_DB", tmp_path / "cache.db")

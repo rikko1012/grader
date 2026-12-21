@@ -103,9 +103,18 @@ class _Sess:
 
 
 @pytest.fixture
-def naps(monkeypatch):
-    out = []
-    monkeypatch.setattr(net.time, "sleep", lambda s: out.append(s))
+def naps(monkeypatch, tmp_path):
+    """Every sleep is recorded (nothing really sleeps) and advances one fake clock that the shared feed gate (live
+    default ON) also reads, so a Retry-After hold the gate records ends exactly when net's own wait does."""
+    import feedgate
+    out, clock = [], [time.time()]
+
+    def nap(s):
+        out.append(s)
+        clock[0] += max(0.0, s)
+    monkeypatch.setattr(net.time, "sleep", nap)
+    g = feedgate.Gate(tmp_path / "gate-request-holds.db", "web", clock=lambda: clock[0], sleep=nap)
+    monkeypatch.setattr(net, "_gate", lambda host: g if feedgate.gated(host) else None)
     return out
 
 

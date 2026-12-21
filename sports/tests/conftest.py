@@ -1,6 +1,5 @@
 import os
 os.environ.setdefault("SCOUT_UI_V3", "0")   # pin the classic esports pages in tests (live default is v3 ON since Nov 20)
-os.environ.setdefault("FEEDGATE", "0")   # feeds-noblock-1221: the shared feed gate (live default ON) is turned on by its own tests
 import json
 import sys
 import threading
@@ -15,10 +14,12 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 @pytest.fixture(autouse=True)
 def private_sports_data(monkeypatch, tmp_path):
     """Every test gets its own empty sports data folder (cache, forecast log, lines archive) and no network at all."""
-    # feeds-noblock-1221: the shared feed gate's store is private to each test (and off unless a test turns it on)
+    # feeds-noblock-1221: the shared feed gate runs at its live default (ON); its store is private to each test
     import feedgate
     monkeypatch.setenv("FEEDGATE_DB", str(tmp_path / "feedgate-request-holds.db"))
     monkeypatch.setattr(feedgate, "_GATES", {})
+    for k in ("FEEDGATE", "FEEDGATE_SHARE"):          # a workstation's saved rollback never leaks in: tests run the live default
+        monkeypatch.delenv(k, raising=False)
     from sports import cache, config, net
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     monkeypatch.setattr(config, "CACHE_DB", tmp_path / "cache.db")
