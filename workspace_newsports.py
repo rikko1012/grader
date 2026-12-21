@@ -571,6 +571,11 @@ def _use_workload(row, rec, sibling=None):
     total, n, rev = measured
     source = "Ice time and recent performance" if rec["sport"] == "nhl" else "Playing time and recent performance"
     msg = f"{source} across {n} games inform this total. The chance uses a separate distribution."
+    # rr-1221: read_rev follows what the card shows, not the sealed digest. The seal binds join.evaluated_at /
+    # expires_at / *_age_s, which every renewal of an unchanged quote rewrites (~20 s snapshots vs a 60 s board
+    # poll), so the card refused its own board row as "offer changed". SCOUT_NS_READREV_STABLE=0 = old digest.
+    if os.environ.get("SCOUT_NS_READREV_STABLE", "1") != "0":
+        rev = hashlib.sha256(json.dumps([version, n, total], sort_keys=True).encode()).hexdigest()
     sc.update(projection=total, projection_model=version, projection_at=row["forecast"]["forecast_at"],
               workload_games=n, read_rev=row["forecast"]["id"] + "-" + rev[:16])
     sc["hold"]["reason"] = sc["validation"]["detail"] = msg
