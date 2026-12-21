@@ -16,7 +16,9 @@ ROLES = {"nhl": ("C", "D"), "cbb": ("G", "F"), "cfb": ("QB", "WR"), "nba": ("G",
 
 
 @pytest.fixture(autouse=True)
-def fresh_meetings():
+def fresh_meetings(monkeypatch):
+    # a process that has watched boards long enough (the restart hold has its own test)
+    monkeypatch.setattr(sleeper_links, "_SINCE", {s: T - 86400 for s in sleeper_links.OPAQUE})
     sleeper_links._SEEN.clear()
     yield
     sleeper_links._SEEN.clear()
@@ -195,6 +197,7 @@ def test_rematch_runs_through_attach(monkeypatch):
     monkeypatch.setattr(prices, "CACHE", {})
     monkeypatch.setattr(prices, "_STATUS", {})
     monkeypatch.setattr(prices.novig_quotes, "snapshot", lambda *_: None)
+    monkeypatch.setattr(sleeper_links, "_SINCE", {"nba": T - 86400})
     for board, expect in ((recs, 2), (first + later, 0)):
         prices.CACHE.clear()
         sleeper_links._SEEN.clear()
@@ -217,3 +220,30 @@ def test_name_only_identity_needs_agreeing_position():
     assert not run("cbb", cbb, [dict(c, position="C")])
     linked = run("cbb", cbb, [c])
     assert linked and "position" not in json.dumps(linked[0]["offer"])
+
+
+@pytest.mark.parametrize("sport", ["cfb", "nfl", "nba"])
+def test_opaque_binding_waits_after_a_restart(sport, monkeypatch):
+    """Started games leave the board: a fresh process cannot know a meeting that already started, so it holds."""
+    recs, (x, y) = pair(sport)
+    monkeypatch.setattr(sleeper_links, "_SINCE", {})
+    assert not run(sport, recs, [x, y])
+    now = T + sleeper_links.COLD_HOLD_S
+    assert len(run(sport, recs, [dict(q, seen=now - 1, expires=now + 899) for q in (x, y)], now=now)) == 2
+    assert len(run("nhl", *pair("nhl"))) == 2                      # dated ids carry their own day: no hold
+
+
+def test_position_must_agree_on_every_board_row_and_without_espn_id_in_pro_leagues():
+    recs, (x, y) = pair("nhl")
+    extra = deepcopy(recs[0])
+    extra["market"].update(stat="goals", stat_label="goals")
+    extra["key"] += "g"
+    extra["player"]["role"] = "D"                                  # another platform lists him as a defenseman
+    assert not run("nhl", recs + [extra], [x])
+    extra["player"]["role"] = ""                                   # an empty role adds nothing
+    assert len(run("nhl", recs + [extra], [x])) == 1
+    nba, (a, b) = pair("nba")
+    a, b = dict(a, espn_id=None), dict(b, espn_id=None)            # no ESPN cross-check: positions decide
+    assert len(run("nba", nba, [a, b])) == 2
+    assert not run("nba", nba, [dict(a, position="C"), b])
+    assert not run("nba", nba, [dict(a, position=None), b])

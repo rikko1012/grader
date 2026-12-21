@@ -31,7 +31,7 @@ STATS = {
             "extra_point_made": "extra_points", "kicking_points": "kicking_points"},
 }
 _PRIMARY = ("nba", "nfl")
-MAX_ROWS = 4096                     # per league: added-stat rows only (mapped, not covered by the primary map)
+MAX_ROWS = 1024                     # per league: added-stat rows only (mapped, not covered by the primary map)
 MAX_SCAN = 20000                    # per league: every pre-game player row read (team-pair corroboration); above it, blank
 MAX_INACTIVE = 1024                 # additional verified roster entries, in memory only
 MAX_SECONDS = 18                    # no extra name lookups after this poll budget
