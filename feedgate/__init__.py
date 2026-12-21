@@ -48,6 +48,7 @@ import os
 import sqlite3
 import threading
 import time
+import uuid
 from pathlib import Path
 
 HOSTS = {"partner-api.prizepicks.com": "PP", "api.underdogfantasy.com": "UD", "gamma-api.polymarket.com": "GAMMA"}
@@ -357,46 +358,65 @@ class Gate:
     def _body_path(self, key):
         return self.path.parent / "feedgate-bodies" / (hashlib.sha1(key.encode("utf-8")).hexdigest() + ".bin")
 
+    def _file_for(self, key, name):
+        """Only the original cache name or an immutable generation for this key."""
+        base = self._body_path(key)
+        if name == base.name:
+            return base
+        if isinstance(name, str) and name.startswith(base.stem + ".") and name.endswith(".bin"):
+            token = name[len(base.stem) + 1:-4]
+            if len(token) == 32 and all(c in "0123456789abcdef" for c in token):
+                return base.with_name(name)
+        return None
+
+    def _read_generation(self, key, name, size):
+        file = self._file_for(key, name)
+        try:
+            if file and isinstance(size, int) and 0 <= size <= SHARE_MAX_BYTES and file.stat().st_size == size:
+                body = file.read_bytes()
+                if len(body) == size:
+                    return body
+        except OSError:
+            pass
+        return None
+
     def shared(self, key, max_age, fetch, wait_s=LEASE_S, poll_s=0.25):
-        """-> (body bytes, fetched_at epoch, reused bool). Askers of the same key within max_age seconds share ONE
-        fetch: a fresh stored body is returned without a request; while another process / thread is fetching the key
-        this one waits (up to wait_s) for that answer. fetch() -> body bytes, or raises (nothing is stored; the error is
-        this caller's). Only successful bodies are shared."""
+        """Share successful public reads. A waiter that times out takes a new lease before it sends.
+        A slow response from an older lease cannot overwrite a more recent read, even in one thread."""
         if not share_enabled() or max_age <= 0:
             return fetch(), self.clock(), False
-        me = f"{os.getpid()}:{threading.get_ident()}"
-        file = self._body_path(key)
+        me = uuid.uuid4().hex
         deadline = self.clock() + max(0.0, wait_s)
-        seen_at = None
+        missing = None
         while True:
-            now = self.clock()
-
             def look(con):
-                row = con.execute("SELECT fetched_at, file, lease_until, lease_owner FROM feedgate_shared WHERE key = ?",
+                # A second process may publish while we wait to take the database lock.
+                now = self.clock()
+                row = con.execute("SELECT fetched_at, file, lease_until, size FROM feedgate_shared WHERE key = ?",
                                   (key,)).fetchone()
-                if row and row[0] and now - row[0] <= max_age and row[1]:
+                if row and row[0] and 0 <= now - row[0] <= max_age and row[1] and row[1] != missing:
                     con.execute("UPDATE feedgate_shared SET reused = reused + 1 WHERE key = ?", (key,))
-                    return ("fresh", row[0])
-                if row and row[2] > now and row[3] != me:
-                    return ("wait", row[0])
+                    return "fresh", row
+                if row and row[2] > now and now < deadline:
+                    return "wait", None
                 con.execute("INSERT INTO feedgate_shared(key, lease_until, lease_owner) VALUES (?, ?, ?) ON CONFLICT(key) "
                             "DO UPDATE SET lease_until = excluded.lease_until, lease_owner = excluded.lease_owner",
                             (key, now + LEASE_S, me))
-                return ("mine", row[0] if row else None)
+                return "mine", row
             try:
-                state, at = self._txn(look)
+                state, row = self._txn(look)
             except sqlite3.Error:
                 return fetch(), self.clock(), False
             if state == "fresh":
-                try:
-                    return file.read_bytes(), at, True
-                except OSError:
-                    state = "mine"             # the file went away: fetch it ourselves (lease not taken: harmless)
-            if state == "wait" and now < deadline:
-                seen_at = at if seen_at is None else seen_at
-                self.sleep(poll_s)
+                body = self._read_generation(key, row[1], row[3])
+                if body is not None:
+                    return body, row[0], True
+                missing = row[1]  # generation missing or changed during a read: re-check the pointer / take a lease
                 continue
-            break                               # our lease (or the other fetch took too long): fetch ourselves
+            if state == "wait":
+                self.sleep(max(0.0, min(max(0.01, poll_s), deadline - self.clock())))
+                continue
+            break
         try:
             body = fetch()
         except BaseException:
@@ -407,36 +427,64 @@ class Gate:
                 pass
             raise
         at = self.clock()
-        self._store(key, file, body, at, me)
-        return body, at, False
+        return self._store(key, body, at, me, row[1] if row else None, max_age)
 
-    def _store(self, key, file, body, at, me):
+    def _store(self, key, body, at, me, previous, max_age):
+        # Write a unique generation outside SQLite. Only its committed pointer makes it visible.
+        # Admission, expiry and the byte check share a single transaction across all writers.
+        base = self._body_path(key)
+        file = base.with_suffix("." + me + ".bin")
+        staged = False
+        published = False
         try:
-            total = self._txn(lambda con: con.execute("SELECT COALESCE(SUM(size), 0) FROM feedgate_shared "
-                                                      "WHERE key != ?", (key,)).fetchone()[0])
-            if total + len(body) > SHARE_MAX_BYTES:
-                self._txn(lambda con: con.execute("UPDATE feedgate_shared SET lease_until = 0, fetched_at = 0 "
-                                                  "WHERE key = ?", (key,)))
-                return
-            file.parent.mkdir(parents=True, exist_ok=True)
-            tmp = file.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
-            tmp.write_bytes(body)
-            os.replace(tmp, file)
-
-            def done(con):
-                con.execute("UPDATE feedgate_shared SET fetched_at = ?, file = ?, size = ?, lease_until = 0, "
-                            "fetched = fetched + 1 WHERE key = ?", (at, file.name, len(body), key))
-                old = con.execute("SELECT key, file FROM feedgate_shared WHERE fetched_at < ? AND lease_until < ?",
-                                  (at - SHARE_KEEP_S, at)).fetchall()
-                con.executemany("DELETE FROM feedgate_shared WHERE key = ?", [(k,) for k, _ in old])
-                return [f for _, f in old if f]
-            for name in self._txn(done):
+            if len(body) <= SHARE_MAX_BYTES:
                 try:
-                    (file.parent / name).unlink()
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_bytes(body)
+                    staged = True
                 except OSError:
                     pass
+
+            def done(con):
+                current = con.execute("SELECT lease_owner, file, fetched_at, size FROM feedgate_shared WHERE key = ?",
+                                      (key,)).fetchone()
+                if not current or current[0] != me:
+                    return False, [], current
+                old = con.execute("SELECT key, file FROM feedgate_shared WHERE key != ? AND fetched_at < ? "
+                                  "AND lease_until <= ?", (key, at - SHARE_KEEP_S, at)).fetchall()
+                con.executemany("DELETE FROM feedgate_shared WHERE key = ?", [(k,) for k, _ in old])
+                if current[1]:
+                    old.append((key, current[1]))
+                used = con.execute("SELECT COALESCE(SUM(size), 0) FROM feedgate_shared WHERE key != ?", (key,)).fetchone()[0]
+                if not staged or used + len(body) > SHARE_MAX_BYTES:
+                    con.execute("UPDATE feedgate_shared SET lease_until = 0, fetched_at = 0, file = NULL, size = 0 "
+                                "WHERE key = ?", (key,))
+                    return False, old, None
+                con.execute("UPDATE feedgate_shared SET fetched_at = ?, file = ?, size = ?, lease_until = 0, "
+                            "fetched = fetched + 1 WHERE key = ?", (at, file.name, len(body), key))
+                return True, old, None
+
+            published, old, newer = self._txn(done)
+            for k, name in old:
+                retired = self._file_for(k, name)
+                if retired:
+                    try:
+                        retired.unlink()
+                    except OSError:
+                        pass
+            if newer and newer[1] and newer[1] != previous and 0 <= self.clock() - newer[2] <= max_age:
+                current = self._read_generation(key, newer[1], newer[3])
+                if current is not None:
+                    return current, newer[2], True
         except (sqlite3.Error, OSError):
-            pass                                # sharing is an optimisation: a failure never fails the read
+            pass  # failure to share cannot fail the network read
+        finally:
+            if not published:
+                try:
+                    file.unlink()
+                except OSError:
+                    pass
+        return body, at, False
 
     # ------------------------------------------------------------------ ops
     def status(self):

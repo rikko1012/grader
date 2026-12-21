@@ -452,3 +452,96 @@ def test_dota_readers_share_the_web_gate(on, monkeypatch):
     assert sent == []                                                    # Dota PrizePicks honours the CS2 refusal
     dota_underdog._fetch()
     assert len(sent) == 1                                                # Underdog is another host: not held
+
+
+# ------------------------------------------------------------------ overlapping sends / bounded result cache
+
+@pytest.mark.parametrize("wait", [0, 15, feedgate.LEASE_S])
+def test_late_first_send_cannot_replace_faster_second_send(on, wait):
+    # Two service clients on one store. The sports reader may time out its wait before the lease expires.
+    c = Clock()
+    a, b = two_gates(on, c)
+    latest = []
+
+    def stalled():
+        c.sleep(1)
+        latest.append(b.shared("lines", 150, lambda: b"current", wait_s=wait))
+        c.sleep(1)
+        return b"old"
+
+    got = a.shared("lines", 150, stalled)
+    assert latest[0][0::2] == (b"current", False)
+    assert b.shared("lines", 150, lambda: pytest.fail("re-fetched")) == (*latest[0][:2], True)
+    assert got == (*latest[0][:2], True)  # a slow caller must not re-publish its obsolete prices either
+    assert [p.read_bytes() for p in a._body_path("lines").parent.iterdir()] == [b"current"]
+
+
+def test_at_capacity_expired_keys_free_space_before_admission(on, monkeypatch):
+    c = Clock()
+    a, b = two_gates(on, c)
+    monkeypatch.setattr(feedgate, "SHARE_MAX_BYTES", 5)
+    a.shared("expired", 60, lambda: b"12345")
+    c.sleep(feedgate.SHARE_KEEP_S + 1)
+    assert b.shared("new", 60, lambda: b"abcde")[0] == b"abcde"
+    assert a.shared("new", 60, lambda: b"unnecessary")[0::2] == (b"abcde", True)
+    assert [p.read_bytes() for p in a._body_path("new").parent.iterdir()] == [b"abcde"]
+
+
+def test_oversize_replacement_cannot_pin_old_bytes_or_invalidate_newer_lease(on, monkeypatch):
+    c = Clock()
+    a, b = two_gates(on, c)
+    monkeypatch.setattr(feedgate, "SHARE_MAX_BYTES", 4)
+    a.shared("old", 1, lambda: b"xxxx")
+    c.sleep(2)
+    assert a.shared("old", 1, lambda: b"too large")[0::2] == (b"too large", False)
+    b.shared("other", 1, lambda: b"abcd")
+    assert a.shared("other", 1, lambda: b"retry")[0::2] == (b"abcd", True)
+    paths = list(a._body_path("old").parent.iterdir())
+    assert len(paths) == 1 and paths[0].read_bytes() == b"abcd"
+
+
+def test_unreadable_generation_takes_a_new_lease_and_future_entries_are_not_reused(on):
+    c = Clock()
+    a, b = two_gates(on, c)
+    a.shared("key", 60, lambda: b"1234")
+    stored, = a._body_path("key").parent.iterdir()
+    stored.write_bytes(b"incomplete")
+    assert b.shared("key", 60, lambda: b"fresh")[0::2] == (b"fresh", False)
+    c.t -= 1
+    assert a.shared("key", 60, lambda: b"after clock correction")[0::2] == (b"after clock correction", False)
+
+
+def test_concurrent_writer_does_not_charge_bytes_twice(on, monkeypatch):
+    # Admit two writes that fit individually, but never simultaneously.
+    c = Clock()
+    a, b = two_gates(on, c)
+    monkeypatch.setattr(feedgate, "SHARE_MAX_BYTES", 4)
+    write = Path.write_bytes
+    writing = []
+
+    def interleave(path, data):
+        if data == b"aaaa" and not writing:
+            writing.append(True)
+            assert b.shared("B", 60, lambda: b"bbbb")[0] == b"bbbb"
+        return write(path, data)
+
+    monkeypatch.setattr(Path, "write_bytes", interleave)
+    assert a.shared("A", 60, lambda: b"aaaa")[0] == b"aaaa"
+    assert writing
+    assert a.shared("B", 60, lambda: b"new")[0::2] == (b"bbbb", True)
+    assert [f.read_bytes() for f in a._body_path("B").parent.iterdir()] == [b"bbbb"]
+
+
+def test_time_of_answer_is_checked_after_acquiring_the_store(on, monkeypatch):
+    c = Clock()
+    a, b = two_gates(on, c)
+    txn = a._txn
+
+    def waited(fn):
+        monkeypatch.setattr(a, "_txn", txn)
+        c.sleep(0.05)
+        b.shared("slate", 30, lambda: b"won the lock")
+        return txn(fn)
+
+    monkeypatch.setattr(a, "_txn", waited)
+    assert a.shared("slate", 30, lambda: b"unneeded")[0::2] == (b"won the lock", True)
