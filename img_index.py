@@ -52,7 +52,7 @@ def _snap(srv, sport):
         if view and view.get("body") and view.get("gen") == (snap or {}).get("gen") and view.get("stop", 0) > time.time():
             images = dict(view.get("images") or {})
             images.update((snap or {}).get("images") or {})
-            return dict(snap or {}, body=view["body"], images=images)
+            return dict(snap or {}, body=view["body"], images=images, period_portraits=view.get("period_portraits"))
     return snap
 
 
@@ -284,6 +284,32 @@ def warm_cs2(srv):
         return False
 
 
+def _period_faces(sport, observed, links, ready):
+    """A worker-bound period ID may reuse a photo already ready on this fixture.
+
+    Name, club and position may veto a mismatch but never select a photo.
+    No extra lookup, registration, offer link, form or forecast.
+    """
+    for pid, ref in links.items():
+        if (not isinstance(ref, tuple) or len(ref) != 2 or not isinstance(pid, str)
+                or not pid.startswith((sport + ":prizepicks:", sport + ":underdog:"))):
+            continue
+        athlete, event = ref
+        if (not isinstance(athlete, str) or not ESPN_ID.fullmatch(athlete) or not athlete.startswith(sport + ":")
+                or not isinstance(event, str) or not event.startswith(sport + ":espn:")):
+            continue
+        left, right = observed.get(pid), observed.get(athlete)
+        if (not left or not right or left[0] != event or left[:3] != right[:3]
+                or not all(left) or not all(right) or "+" in left[1]):
+            continue
+        if left[3] != right[3] and not (sport == "nba" and right[3] in ("G", "F")
+                                         and left[3] in ("SG", "PG", "PF", "SF") and left[3][-1] == right[3]):
+            continue
+        src, dst = ready.get(athlete), ready.get(pid)
+        if src and src[0] and not (dst and dst[0]):
+            ready[pid] = [src[0], dst[1] if dst else "", dst[2] if dst else left[2]]
+
+
 def build(srv, sport):
     body, recs, snap = _records(srv, sport)
     if body is None:
@@ -298,12 +324,22 @@ def build(srv, sport):
         extra = img_newsports.sources(sport, snap)
     p, tn, names, memo = {}, {}, {}, {}
     registered = {}
+    refs = (snap or {}).get("period_portraits") if sport in ("nba", "nfl") else None
+    if not isinstance(refs, dict) or len(refs) > 2048:
+        refs = {}
+    observed = {}
     restored = img_restart.portraits(img_restart.observe(recs)) if sport == "cs2" else {}
     for r in recs:
         if r.get("sport") and r["sport"] != sport:
             continue
         pl = r.get("player") or {}
         pid, name = str(pl.get("id") or ""), str(pl.get("name") or "").strip()
+        if refs and (pid in refs or ESPN_ID.fullmatch(pid)):
+            ev = r.get("event") or {}
+            label = (ev.get("id") if isinstance(ev, dict) else None, name.casefold(),
+                     pl.get("team_abbr"), pl.get("role"))
+            if observed.setdefault(pid, label) != label:
+                observed[pid] = None
         img = logo = ""
         if sport == "cs2":
             tname, opp = str(pl.get("team") or "").strip(), str(pl.get("opponent") or "").strip()
@@ -343,6 +379,8 @@ def build(srv, sport):
             p[pid] = [img, logo, tname]
         if name:
             names.setdefault(name, set()).add(pid or ("?" + name))
+    if refs:
+        _period_faces(sport, observed, refs, p)
     n = {name: next(iter(ids)) for name, ids in names.items() if len(ids) == 1 and next(iter(ids)) in p}
     out = {"p": p, "n": n, "tn": {k: next(iter(v)) for k, v in tn.items() if len(v) == 1}}
     return body, json.dumps(out, separators=(",", ":"), sort_keys=True).encode()
