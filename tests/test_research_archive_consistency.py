@@ -18,6 +18,8 @@ def board(monkeypatch):
     cache, called = {}, []
     handler = SimpleNamespace(send=lambda code, body, **kw: (code, json.loads(body) if isinstance(body, bytes) else body))
 
+    handler.send_shared = lambda key, code, body, **kw: handler.send(code, body)
+
     def shared(key, make, **kw):
         if key not in cache:
             cache[key] = make()

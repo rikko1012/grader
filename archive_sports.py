@@ -3,7 +3,8 @@
 tab=line: the sports service's stored history of the prop (sports/api_archive.py: every app's and every sportsbook's line + prices
 over time from the canonical store's offer revisions, and every saved forecast of the player / stat / game), turned into the same
 member shape as CS2 (archive_cs2): apps / books with open times and points, the move list, the first platform to move
-("first_to_move", sportsbooks included - only when the next move came more than POLL_S later), and the Grader's chance at each
+("first_to_move", sportsbooks included - only when every other platform has a stored reading at its old line after that
+move: READ_GAP_S), and the Grader's chance at each
 saved forecast of each listed line. The chance trail is shown only when it VERIFIES: the newest saved forecast at the row's own
 line, under the model the row prints, must give exactly the chance the row prints (else a display layer stands between the two
 and no trail is shown - never a number members were not shown). tab=calls / tab=odds: {"available": false, "reason"}.
@@ -15,9 +16,12 @@ import time
 
 import archive_cs2 as A
 
-POLL_S = 600                 # sportsbooks are read every few minutes: two moves closer than this are not ordered
-NO_CALLS = ("The Grader's past NBA / NFL calls per player are not in the archive yet; the Public Record lists them by chance "
-            "band.")
+# review #4: no platform here has a bounded gap between reads (app lines come from the ingest job, 600 / 900 s on schedule but
+# up to 55 min - and 117-152 min across deploys - when the scheduler is saturated; sportsbook reads run through the same
+# scheduler), so a leader is named only when every other platform was READ at its old line after the move (a stored revision:
+# a price or payout change at the old line). No time window alone ever orders two moves.
+READ_GAP_S = {}
+NO_CALLS = "The Grader's past NBA / NFL calls are listed on the Public Record by chance band."
 NO_ODDS = "No series or exact-score price history is stored for NBA / NFL games; tonight's team odds are on the card."
 
 
@@ -112,7 +116,7 @@ def build(srv, lg, x, now=None):
                  "apps": [a for a in apps if a["kind"] != "book"], "books": {"available": bool(books), "series": books,
                                                                              **({} if books else {"reason": "No sportsbook line is stored for this prop."})},
                  "now": nowpt, "chance_available": bool(ok and any(a["chance"] for a in apps)),
-                 "events": A.events(apps), "first_to_move": A.first_to_move(apps, POLL_S),
+                 "events": A.events(apps), "first_to_move": A.first_to_move(apps, READ_GAP_S, now),
                  "complete": bool(doc.get("complete")),
                  "limits": {"points_per_series": A.MAX_POINTS, "events": A.MAX_EVENTS},
                  "basis": {"chance": "The Grader's saved forecast at each regrade of each listed line, shown only when the newest one "

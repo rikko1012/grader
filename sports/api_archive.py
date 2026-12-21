@@ -107,9 +107,10 @@ def series_of(revs):
 
 
 def read(con, league, event_id, player_id, stat, scope):
+    # newest first, then put back in time order: a busy prop over the cap loses its OLDEST revisions, never its newest moves
     rows = con.execute("SELECT source_key, platform, known_at, late, payload FROM records WHERE kind = 'offer' AND player_id = ? "
-                       "AND stat = ? AND event_id = ? ORDER BY known_at, rid LIMIT ?",
-                       (player_id, stat, event_id, OFFER_ROWS)).fetchall()
+                       "AND stat = ? AND event_id = ? ORDER BY known_at DESC, rid DESC LIMIT ?",
+                       (player_id, stat, event_id, OFFER_ROWS)).fetchall()[::-1]
     complete = len(rows) < OFFER_ROWS
     groups = {}
     for r in rows:
@@ -127,11 +128,12 @@ def read(con, league, event_id, player_id, stat, scope):
         pts = series_of(revs)
         if not pts:
             continue
-        opened = next(({"at": p["at"], "line": p["line"]} for p in pts if p["line"] is not None), None)
+        # the first stored sighting is the open time only when every revision was read
+        opened = next(({"at": p["at"], "line": p["line"]} for p in pts if p["line"] is not None), None) if complete else None
         series.append({"platform": platform, "kind": _kind(platform), "variant": variant, "opened": opened,
                        "moves": sum(1 for p in pts if p["kind"] == "move"), "points": downsample(pts)})
     fc = con.execute("SELECT known_at, payload FROM records WHERE kind = 'forecast' AND player_id = ? AND stat = ? AND event_id = ? "
-                     "AND late = 0 ORDER BY known_at, rid LIMIT ?", (player_id, stat, event_id, FC_ROWS)).fetchall()
+                     "AND late = 0 ORDER BY known_at DESC, rid DESC LIMIT ?", (player_id, stat, event_id, FC_ROWS)).fetchall()[::-1]
     complete = complete and len(fc) < FC_ROWS
     by_line = {}
     for r in fc:
@@ -162,13 +164,15 @@ def read(con, league, event_id, player_id, stat, scope):
 
 
 def view(req):
+    # review #12: the flags first (off = not found whatever the input), then validation. This service reads its OWN env:
+    # rollback = SCOUT_ARCHIVE_1220=0 (or SCOUT_WB_MOVEMENT=0) here AND on the esports web service.
+    if any(os.environ.get(f, "1").strip().lower() in ("0", "off", "false", "no") for f in ("SCOUT_ARCHIVE_1220", "SCOUT_WB_MOVEMENT")):
+        return 404, {"error": "not_found"}
     q = req.query or {}
     lg, ev, pid, st = q.get("league"), q.get("event"), q.get("player"), q.get("stat")
     scope = q.get("scope") or "full_game"
     if lg not in LEAGUES or not all(isinstance(v, str) and _ID_RE.match(v) for v in (ev, pid, st, scope)):
         return 400, {"error": "bad_request"}
-    if os.environ.get("SCOUT_ARCHIVE_1220", "1").strip() == "0":
-        return 404, {"error": "not_found"}
 
     def load():
         with web.store_ro() as con:

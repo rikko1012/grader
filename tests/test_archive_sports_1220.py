@@ -58,8 +58,9 @@ def test_verified_trail_books_and_first_to_move(svc):
     assert doc["books"]["available"] and doc["books"]["series"][0]["platform"] == "fanduel"
     assert doc["books"]["series"][0]["chance"] == [{"at": "2026-10-23T12:02:00Z", "line": 20.5, "side": "over", "p": 0.56},
                                                    {"at": "2026-10-23T12:32:00Z", "line": 21.5, "side": "over", "p": 0.51}]
-    f = doc["first_to_move"]
-    assert f["platform"] == "fanduel" and f["toward"] == "over" and f["followed"][0]["platform"] == "prizepicks"
+    # review #4: no read gap is bounded on the sports service - PrizePicks has no stored reading at 20.5 after FanDuel's 12:10
+    # move, so nobody is named
+    assert doc["first_to_move"] is None
     assert doc["now"]["p"] == 0.47 and doc["events"][0]["at"] == "2026-10-23T13:30:00Z"
     body = json.dumps(doc).lower()
     assert "sharp" not in body and "hit rate" not in body
@@ -92,3 +93,16 @@ def test_other_tabs_say_so(monkeypatch):
     monkeypatch.setattr(S, "_row", lambda srv, lg, q: _x(_rec()))
     S.handle(H(), None, {"book": "prizepicks", "id": "pp:1"}, "nba", "calls", None, {"line": 60})
     assert sent[0][0] == 200 and sent[0][1]["available"] is False and "hit rate" not in sent[0][1]["reason"].lower()
+
+
+def test_first_to_move_needs_a_reading_at_the_old_line(monkeypatch):
+    """review #4: FanDuel moved at 12:10; PrizePicks was read at its old 20.5 at 12:20 (a payout change) and moved at 12:30 -
+    FanDuel moved first, provably."""
+    import copy
+    doc2 = copy.deepcopy(DOC)
+    doc2["series"][0]["points"].insert(1, {"at": "2026-10-23T12:20:00Z", "line": 20.5, "kind": "payout"})
+    monkeypatch.setattr(ws, "call", lambda srv, path, query=None, **k: (doc2, None))
+    st, doc = S.build(None, "nba", _x(_rec()))
+    f = doc["first_to_move"]
+    assert f["platform"] == "fanduel" and f["toward"] == "over" and f["followed"][0]["platform"] == "prizepicks"
+    assert f["followed"][0]["lag_s"] == 1200
