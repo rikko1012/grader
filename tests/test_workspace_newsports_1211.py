@@ -1076,7 +1076,8 @@ def test_worker_to_member_estimate(tmp_path, sport, market, monkeypatch):
         assert card["forecast"][key] == sc[key]
     assert card["record"]["scout"] == sc
     assert card["forecast"]["id"] == row["forecast"]["id"]
-    assert sc["read_rev"].endswith(digest[:16])
+    stable = hashlib.sha256(json.dumps([sc["projection_model"], n, value], sort_keys=True).encode()).hexdigest()  # rr-1221
+    assert sc["read_rev"].endswith(stable[:16])
     # With a stale offer the remembered card must not present any prospective forecast.
     from types import SimpleNamespace
 
@@ -1092,7 +1093,24 @@ def test_worker_to_member_estimate(tmp_path, sport, market, monkeypatch):
         assert sc["projection_model"] == contract.ROTATION
     else:
         assert sc["projection_model"] == history_fit_1217.VERSION == contract.VERSION
-    assert sc["read_rev"] == row["forecast"]["id"] + "-" + digest[:16]
+    assert sc["read_rev"] == row["forecast"]["id"] + "-" + stable[:16]
+    # rr-1221: a renewal of the unchanged quote (new join times, re-sealed point) keeps the card identity; a new
+    # number changes it; SCOUT_NS_READREV_STABLE=0 is the old sealed digest exactly.
+    renewed = deepcopy(row)
+    for k in [k for k in renewed["join"] if k.endswith("_age_s")]:
+        renewed["join"][k] = (renewed["join"][k] or 0) + 7
+    renewed["join"]["rr_1221_renewal"] = 1
+    renewed["workload"][1] = contract.seal(renewed, renewed["workload"][0])
+    assert contract.checked(renewed, sport) and renewed["workload"][1] != digest
+    assert wn._record(renewed, sport)["scout"]["read_rev"] == sc["read_rev"]
+    moved = deepcopy(row)
+    moved["workload"][0]["mean"] = round(moved["workload"][0]["mean"] + 0.5, 3)
+    moved["workload"][1] = contract.seal(moved, moved["workload"][0])
+    if contract.checked(moved, sport):
+        assert wn._record(moved, sport)["scout"]["read_rev"] != sc["read_rev"]
+    monkeypatch.setenv("SCOUT_NS_READREV_STABLE", "0")
+    assert wn._record(json.loads(json.dumps(row)), sport)["scout"]["read_rev"] == row["forecast"]["id"] + "-" + digest[:16]
+    monkeypatch.delenv("SCOUT_NS_READREV_STABLE")
     baseline = wn._record(base, sport)["scout"]
     for field in (
         "side",
@@ -1166,7 +1184,7 @@ def test_identical_line_and_forecast_show_one_projection(ns4_world, monkeypatch)
     if ud["scout"]["side"] == pp["scout"]["side"]:
         assert ud["scout"]["hold"] == pp["scout"]["hold"]
     value, n, digest = _ns4_contract.checked(row, "cbb")
-    assert ud["scout"]["projection"] == value and ud["scout"]["read_rev"] == twin["forecast"]["id"] + "-" + digest[:16]
+    assert ud["scout"]["projection"] == value and ud["scout"]["read_rev"] == twin["forecast"]["id"] + "-" + hashlib.sha256(json.dumps([row["workload"][0]["version"], n, value], sort_keys=True).encode()).hexdigest()[:16]  # rr-1221
     # Chance, side, letter, stake and slip state equal the Underdog row's own, unshared reading.
     monkeypatch.setenv("SCOUT_CBB_SHARED_WORKLOAD", "0")
     own = _ns4_board(doc, monkeypatch)[("underdog", twin["row_id"])]
