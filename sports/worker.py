@@ -53,6 +53,7 @@ import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -652,7 +653,19 @@ def _ud_read_complete(body, batch):
     return isinstance(links, dict) and not any(links.get(k) for k in ("next", "previous", "prev"))
 
 
-def ingest_league(con, league, sources=SOURCES):
+def _save_player_batch(con, lg, resolver, read):
+    """A partial observation only. Never infer withdrawals, mark series complete or claim an empty price read."""
+    from . import kalshi_cycle, kalshi_window
+    batch = kalshi_window.resolved(read, lg, resolver, time.time())
+    received = read["received"]
+    result = _store_offers(con, "kalshi", lg["key"], batch, received, False)
+    result["repriced"] = 0 if result.get("invalid") else kalshi_window.tradable(batch)
+    if result["repriced"]:
+        kalshi_cycle.priced(lg["key"], parse_utc(received).timestamp())
+    return result
+
+
+def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
     _check_budget()
     lg = config.league(league)
     observed_at = now_utc()
@@ -701,7 +714,8 @@ def ingest_league(con, league, sources=SOURCES):
             # or denied batch must not cost 10 more calls or remove other rows.
             work = ()
             try:
-                fresh = kalshi_window.fresh(known)
+                with kalshi_window.pace.player_turn():
+                    fresh = kalshi_window.fresh(known)
                 received = now_utc()
                 for series, events in fresh.items():
                     kb.extend(adapters.kalshi_offers(events, lg, received, series_list[series], resolver))
@@ -709,16 +723,38 @@ def ingest_league(con, league, sources=SOURCES):
                 kb = adapters.Batch()
                 failed.append("event recovery unavailable")
         work = list(work)
+        shared = None
+        if fair and not known and prop_plan and kalshi_window.pace.player_window():
+            # The serial worker reuses one response across both leagues, with one fewer discovery slot.
+            # Keep the received time for both. Never rebuild an unavailable batch or count a guessed success.
+            if "read" not in prop_plan and "error" not in prop_plan:
+                work = work[:-1]
+                try:
+                    prop_plan["read"] = kalshi_window.player_batch(prop_plan["wanted"])
+                except (net.HttpError, ValueError) as e:
+                    prop_plan["error"] = net.error_label(e)
+                    prop_plan["blocked"] = getattr(e, "status", None) == 429 or getattr(e, "not_before", None) is not None
+            if "error" in prop_plan:
+                failed.append("player batch: " + prop_plan["error"])
+                if prop_plan["blocked"]:
+                    work = []
+            else:
+                shared = _save_player_batch(con, lg, resolver, prop_plan["read"])
         # svc-1220 (D8): per-league counts of why series were not read - held by the shared pace gate (no request sent,
         # not recorded as an attempt), the sweep stopped by a 429 / hold, and series never reached - so a league that
         # goes hours without a read can be explained from the ingest output. Counting only: no request, order or gate
         # changes.
         why = {"held": 0, "blocked_at": None, "not_reached": 0}
+        if prop_plan and prop_plan.get("blocked"):
+            why.update(blocked_at="player_batch", not_reached=len(series_list))
+        elif shared is not None and len(work) < len(series_list):
+            why["batch_replaced"] = len(series_list) - len(work)
         for i, (series, market) in enumerate(work):
             attempted=time.time()
             try:
-                evs = cache.fetch("kalshi:events", series, kalshi.REFRESH_S, lambda s=series: kalshi._events(s),
-                                  refresh=True)
+                with kalshi_window.pace.player_turn() if fair and not i and not prop_plan else nullcontext():
+                    evs = cache.fetch("kalshi:events", series, kalshi.REFRESH_S, lambda s=series: kalshi._events(s),
+                                      refresh=True)
             except (net.HttpError, ValueError) as e:
                 failed.append(f"{series}: {e}")
                 blocked=(getattr(e,"status",None)==429 or getattr(e,"not_before",None) is not None)
@@ -736,7 +772,10 @@ def ingest_league(con, league, sources=SOURCES):
             progress.append((series,attempted,"ok",len(one.records)))
             kb.extend(one)
         out["kalshi"] = _store_offers(con, "kalshi", league, kb, now_utc(),
-                                       not known and not failed and not kb.quarantine)
+                                       not known and not failed and not kb.quarantine and shared is None)
+        if shared is not None:
+            out["kalshi"]["window"] = shared
+            out["kalshi"]["repriced"] = shared["repriced"]
         if known:
             usable = sum(r.availability == "open" and any(q.offered for q in r.sides) for r in kb.records)
             out["kalshi"]["repriced"] = usable if not out["kalshi"].get("invalid") else 0
@@ -766,7 +805,25 @@ def ingest_league(con, league, sources=SOURCES):
     if "books" in sources:
         out["books"] = _ingest_books(con, lg, resolver)
     if "games" in sources:
-        out["games"] = _ingest_games(lg)
+        from . import kalshi_window
+        window = None
+        if CONCURRENCY <= 1 and "espn" in sources and "kalshi" not in sources and kalshi_window.stalled(league, time.time()):
+            wanted = kalshi_window.listed(league, time.time(), resolver)
+            if wanted:
+                window = {"wanted": wanted}
+        out["games"] = _ingest_games(lg, window) if window else _ingest_games(lg)
+        # The game lease, store and collection lock have all been released before touching the canonical store.
+        if window and "read" in window:
+            out["player_prices"] = _save_player_batch(con, lg, resolver, window["read"])
+            # At most one more of the replaced game slots, and only after both primary reads succeeded.
+            # Never spend a player retry or extend the worker deadline.
+            try:
+                from sports import supplemental_exchanges
+                prices = out["games"].get(league, {}).get("kalshi", {})
+                out["supplemental"] = supplemental_exchanges.collect(
+                    league, prices, out["player_prices"], parse_utc(observed_at).timestamp() + JOB_TIMEOUT_S - 30)
+            except (ImportError, OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
+                out["supplemental"] = {"state": "failed", "error": type(exc).__name__}
     return out
 
 
@@ -868,13 +925,17 @@ def cmd_books(a, con):
     budget = book_worker.TimeBudget()
     resolvers = _BookResolvers(con, now_utc())
     leagues = list(a.leagues)
-    if os.environ.get("SPORTS_HARDROCK_RELAY") == "1" and "nfl" in leagues:
+    if os.environ.get("SPORTS_HARDROCK_RELAY") == "1":
         # Local, bounded transport import before any external book call. Keep its report separate
         # so an empty/failed relay cannot suppress the normal pair/other league passes.
-        try:
-            out["hardrock_relay"] = books_league(con, "nfl", tiers=(-1,), resolvers=resolvers, probe=False)
-        except Exception as e:
-            out["hardrock_relay"] = {"state": "failed", "error": f"{type(e).__name__}: {str(e)[:200]}"}
+        for lg, report in (("nfl", "hardrock_relay"), ("nba", "hardrock_relay_nba")):
+            if lg not in leagues or budget.over():
+                continue
+            try:
+                out[report] = books_league(con, lg, tiers=(-1,), resolvers=resolvers, probe=False,
+                                           budget=budget, until=budget.share(1, 16))
+            except Exception as e:
+                out[report] = {"state": "failed", "error": f"{type(e).__name__}: {str(e)[:200]}"}
     plan = [(phase, lg) for phase, order in (("pair", leagues), ("other", leagues[::-1])) for lg in order]
     for i, (phase, lg) in enumerate(plan):
         tiers = (book_worker.PAIR_TIER,) if phase == "pair" else book_worker.OTHER_TIERS
@@ -908,6 +969,19 @@ def cmd_books(a, con):
             for k in ("espn_events", "espn_rosters"):
                 if k in r and k not in prev:
                     prev[k] = r[k]
+    # Only unused time after both regular passes. No new job, resolver or offer-store writes.
+    if (leagues and not budget.over() and not budget.skipped and os.getenv("SPORTS_SUPPLEMENTAL_BOOKS") != "0"
+            and os.getenv("SCOUT_RESEARCH_1220") != "0"):
+        try:
+            from .books import supplemental_leagues
+            if supplemental_leagues.active(supplemental_leagues.successful_primary(out)):
+                # A complete primary read already checked this job's store cap and disk floor.
+                resolvers.resolver = None   # no more primary passes; release the roster before a league response
+                gc.collect()
+                with _COLLECT_LOCK:
+                    out["supplemental_books"] = supplemental_leagues.tick(budget, out)
+        except Exception as exc:
+            out["supplemental_books"] = {"state": "unavailable", "reason": type(exc).__name__}
     out["resolver_builds"] = resolvers.builds
     out["time"] = budget.report()
     out["rss_mb"] = rss_mb()
@@ -917,12 +991,12 @@ def cmd_books(a, con):
     return out
 
 
-def _ingest_games(lg):
+def _ingest_games(lg, player_window=None):
     from .games import collect, store as game_store
     with _COLLECT_LOCK:
         gdb = game_store.connect()
         try:
-            result = collect.tick(gdb, (lg["key"],))
+            result = collect.tick(gdb, (lg["key"],), **({"player_window": player_window} if player_window else {}))
             if not result.get("busy"):
                 from . import game_books
                 result["game_books"] = game_books.refresh(gdb, lg["key"])
@@ -1263,9 +1337,12 @@ def cmd_ingest(a, con):
             # audit-1215 #34: one league at a time, and nothing runs beside a timed-out league's thread (still writing
             # on this connection) - the rest are not_run and main() ends the process, as cmd_settle does
             ordering = list(ordering)
+            from . import kalshi_window
+            plan = kalshi_window.scheduled(ordering, started) if fair else None
+            kwargs = {"prop_plan": plan} if plan else {}
             for i, lg in enumerate(ordering):
                 results[lg] = ex.submit(jobs.run, f"ingest:{lg}:{','.join(srcs)}:{bucket(a.bucket_min)}", "ingest",
-                                        lambda ctx, lg=lg: ingest_league(con, lg, srcs)).result()
+                                        lambda ctx, lg=lg: ingest_league(con, lg, srcs, **kwargs)).result()
                 if results[lg].get("still_running"):
                     for rest in ordering[i + 1:]:
                         results[rest] = {"state": "not_run", "error": f"{lg} ingest still running after its timeout"}

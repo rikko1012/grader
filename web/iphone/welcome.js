@@ -376,7 +376,7 @@
     if(!demoMarket())return '';
     const icons=['novig','betmgm','caesars'].map(k=>badge(k,manualLabels.get(k))).join('');
     return button('experiment','<span class="stack">'+icons+'</span><span><b>Try your own line</b>'+
-      '<small>Novig and 5 more · Manual</small></span>'+icon('next'),'try-line');
+      '<small>Replay a saved game · Manual</small></span>'+icon('next'),'try-line');
   }
   let returnTop=0;
   function returnToApps(){
@@ -402,7 +402,7 @@
         '<p id="trial-help">Type a line or tap − / + to adjust by 0.5.</p>'+
         '<p id="trial-error" role="alert"></p><div id="trial-output" aria-live="polite" aria-atomic="true"></div>'+
       '</section><section class="manual-pick"><h2>Source <span>· Optional</span></h2>'+
-        '<p>Label your line. Prices aren’t imported.</p>'+
+        '<p>This label applies only to the line you enter here.</p>'+
         '<div class="try-grid" role="group" aria-label="Manual source labels">'+labels+'</div>'+
       '</section>';
     dock.innerHTML=button('back',icon('back')+' Back to apps','primary');

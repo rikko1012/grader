@@ -242,17 +242,18 @@ def match_events(fixtures, games, rejected, skew):
     return matches
 
 
-def market_key(m, sport):
+def market_key(m, sport, *, stats=None):
+    table = STATS[sport] if stats is None else stats[sport]
     kind = m["marketType"]
     require(isinstance(kind, str) and "PROTECTED" not in kind and not m.get("protected"), "protected")
-    require(kind in STATS[sport], "unsupported_market")
+    require(kind in table, "unsupported_market")
     require(m["status"] == "OPEN" and m["voids"] == "FMV", "closed_or_unknown_terms")
     require(m.keys() <= MARKET_FIELDS, "unsupported_variant")
     name, mark, stat = m["description"].rsplit(" ", 2)
     line = number(m["strike"], "invalid_strike")
     require(stat == kind and number(mark, "invalid_strike") == line and line % 1 == Decimal(".5"),
             "invalid_strike")
-    return ident(m["eventId"]), name_key(name), STATS[sport][kind][0], line
+    return ident(m["eventId"]), name_key(name), (table[kind][0] if stats is None else table[kind]), line
 
 
 def check_bids(m, line, outcome_ids):
@@ -267,14 +268,15 @@ def check_bids(m, line, outcome_ids):
         require(word == SIDES[side] and number(strike, "invalid_outcomes") == line, "invalid_outcomes")
         b = out.get("bid")
         require(isinstance(b, dict) and set(b) == {"price", "qty"}, "missing_or_unknown_bid")
-        # Quantity is in hundredths of a contract. Require one whole contract
-        # in BOTH directions. A last trade is not an order.
+        # A contract pays one cent. Require at least a dollar of potential
+        # payout on BOTH sides. A last trade is not a resting order.
         require(type(b["qty"]) is int and b["qty"] >= 100, "insufficient_size")
         bid = number(b["price"], "invalid_bid")
         require(0 < bid < 1, "invalid_bid")
         bids[side] = bid
     # Over's executable ask is 1 minus Under's bid (and vice versa).
     require(bids["OVER"] + bids["UNDER"] < 1, "crossed_or_locked")
+    return bids
 
 
 def analyze(sport, markets, events, board, *, markets_at, events_at, board_at, as_of,

@@ -1,9 +1,17 @@
 """The exchange picker reads current player contracts on the ordinary member board only."""
 from copy import deepcopy
+import time
+
+import pytest
+import novig_quotes as nv
+import supplemental_quotes as sq
+from tests.test_workspace_newsports_1211 import ns  # noqa: F401
+from tests.test_workspace_newsports_1211_browser import fixture_board
+from tests.test_comparison_prices_1221 import quote as price_fixture
 from datetime import datetime, timedelta, timezone
 
 from tests.test_upgrade_browser import browser, env, no_h_scroll  # noqa: F401
-from tests.test_iphone_welcome_member_browser import APPS, ROW, phone, settled, check_clean  # noqa: F401
+from tests.test_iphone_welcome_member_browser import APPS, ROW, phone, settled, check_clean, shot  # noqa: F401
 from tests.test_research_hub_browser import saved_state
 from tests.workspace_other_fixture import iso, quote
 
@@ -99,7 +107,10 @@ def test_bad_identity_status_lock_and_expiry_cannot_join_a_contract(phone, env):
 
     p = phone("/#/board?sport=nba", setup=lambda page: page.route("**/api/upgrade/board?sport=nba", edit))
     settled(p, "nba")
-    assert not p.locator(APPS + "[data-id=novig]").count()
+    assert p.locator(APPS + "[data-id=novig]").is_hidden()
+    p.locator(".rx-book-list").click()
+    assert p.locator('dialog[open] .rx-book-menu [data-rid="novig"]').count() == 0
+    p.keyboard.press("Escape")
     choose(p, "polymarket")
     assert p.locator(ROW).count() == 1
     assert "other-" not in p.locator(ROW).get_attribute("data-record")
@@ -181,7 +192,10 @@ def test_exchange_opt_out_server_and_picker(phone, env, monkeypatch):
         monkeypatch.setenv(flag, "0")
         assert "exchange_filters" not in features()
         monkeypatch.setenv(flag, "1")
-    monkeypatch.setattr(workspace_api, "access", lambda *a: {"cs2": True})
+    for sport in ("nhl", "soccer", "cs2", "cbb", "tennis", "mlb", "cfb", "wnba", "valorant", "cod", "lol", "dota"):
+        monkeypatch.setattr(workspace_api, "access", lambda *a: {sport: True})
+        assert features().get("exchange_filters") is True
+    monkeypatch.setattr(workspace_api, "access", lambda *a: {"cs2": False})
     assert "exchange_filters" not in features()
     assert not p.errors
 
@@ -300,3 +314,139 @@ def test_open_ladder_quote_disappears_when_its_ask_expires(phone, env):
     assert "61¢" not in sheet.inner_text()
     assert p.locator(APPS + "[data-id=kalshi]").is_hidden()
     assert not p.errors and not p.writes
+
+
+# Supplemental lines use the same comparison picker and expire independently.
+@pytest.fixture
+def isolate_prices(monkeypatch):
+    monkeypatch.setenv("SCOUT_MARKET_COLUMN", "1")
+    monkeypatch.setenv("SCOUT_BOOK_NOVIG", "1")
+    monkeypatch.setattr(sq, "CACHE", {})
+    monkeypatch.setattr(nv, "SLOTS", {s: {} for s in nv.LEAGUES})
+
+
+def price(sport, name, teams, start, seen, *, life=165, line=19.5, **kw):
+    defaults = dict(sport=sport, player=name, teams=teams, start=start, seen=seen, expires=seen+life,
+                    kind="ask", line=line, book="novig", over=.515, under=.505)
+    return price_fixture(**dict(defaults, **kw))
+
+
+def supply(monkeypatch, rows):
+    monkeypatch.setattr(sq, "_other", lambda s, t:[x for x in rows if x["sport"] == s])
+
+
+def nba(env, monkeypatch, life=165):
+    stamp = env.sports.boards["nba"][0]["events"]["nba:espn:1"]["start_utc"]
+    start = datetime.fromisoformat(stamp.replace("Z","+00:00")).timestamp()
+    supply(monkeypatch, [price("nba", "Karl Anders", ["NYK", "BOS"], start, time.time()-1, life=life)])
+
+
+@pytest.mark.parametrize("width", [320, 390, 1280])
+@pytest.mark.usefixtures("isolate_prices")
+def test_novig_click_price_sheet_and_no_slip(phone, env, monkeypatch, width):
+    nba(env, monkeypatch)
+    p = phone("/#/board?sport=nba", width=width)
+    settled(p, "nba")
+    d = p.request.get(env.url+"/api/upgrade/board?sport=nba", headers={"User-Agent":p.evaluate("navigator.userAgent")}).json()
+    assert len(d.get("novig_rows", [])) == 1
+    assert all(r["offer"]["platform"] != "novig" for r in d["records"])
+    choose(p, "novig")
+    rows = p.locator(ROW)
+    assert rows.count() == 1 and "Karl Anders" in rows.first.inner_text()
+    assert "51.5¢" in rows.first.inner_text() and "50.5¢" in rows.first.inner_text()
+    assert not rows.locator(".h-add:not(.h-add-info):not([disabled])").count()
+    no_h_scroll(p)
+    shot(p,"nv-"+str(width))
+    rows.locator(".h-player").first.click()
+    dlg = p.locator("dialog[open][data-kind=contract]")
+    dlg.wait_for()
+    assert "before fees" in dlg.inner_text() and "51.5¢" in dlg.inner_text()
+    assert dlg.locator('.pg-book-logo[data-book="novig"]').count()
+    assert not dlg.locator("[data-hub=add]").count()
+    assert dlg.locator(".rx-exchange").evaluate("""e=>[e.querySelector('h3'),e.querySelector('div span')].every(
+          x=>getComputedStyle(x).color===getComputedStyle(e.querySelector('div strong')).color)""")
+    shot(p,"quote-"+str(width))
+    p.keyboard.press("Escape")
+    assert not p.errors
+
+
+@pytest.mark.usefixtures("isolate_prices")
+def test_price_lifetime_expires_while_viewing_sheet(phone, env, monkeypatch):
+    nba(env, monkeypatch, 10)
+    p = phone("/#/board?sport=nba")
+    settled(p, "nba")
+    choose(p, "novig")
+    p.locator(ROW+" .h-player").first.click()
+    p.locator("dialog[open] .rx-exchange").wait_for()
+    p.wait_for_selector(APPS+"[data-id=novig]",state="hidden",timeout=13000)
+    assert "51.5¢" not in p.locator("dialog[open]").inner_text()
+    assert not p.errors
+
+
+@pytest.mark.parametrize("width", [320, 390, 1280])
+@pytest.mark.usefixtures("isolate_prices")
+def test_other_league_book_and_player_card_quotes(phone, ns, monkeypatch, tmp_path, width):
+    fixture_board(ns, monkeypatch, tmp_path)
+    monkeypatch.setenv("SCOUT_BOOK_DABBLE", "1")
+    now = time.time()
+    args = ("wnba", "Jordan Avery-Holloway", ["AAA", "BBB"], now+21600, now-2)
+    supply(monkeypatch, [price(*args, line=15.5), price(*args, line=14.5, kind="raw", book="dabble",
+                                                      source_id="two", over=1.71, under=None)])
+    p = phone("/#/board?sport=wnba", width=width)
+    settled(p, "wnba")
+    p.locator(ROW).filter(has_text="Jordan Avery-Holloway").locator(".h-player").first.click()
+    p.locator("#hub-tab-lines").click()
+    details = p.locator("#hub-card .h-compare-sources")
+    details.wait_for()
+    body = details.inner_text()
+    assert "Novig" in body and "Dabble" in body and "1.71" in body and "51.5¢" in body
+    assert details.locator(".h-comparison-row").count()==2
+    assert details.locator(".h-side-price").count()==3
+    assert details.evaluate("e=>e.scrollWidth<=e.clientWidth+2")
+    details.scroll_into_view_if_needed()
+    shot(p, "wnba-lines-"+str(width))
+    p.locator("#hub-detail [data-hub=card-close]").first.click()
+    choose(p,"dabble")
+    assert p.locator(ROW).count() == 1 and "1.71" in p.locator(ROW).first.inner_text()
+    assert "1.71x" not in p.locator(ROW).first.inner_text()
+    choose(p,"novig")
+    assert p.locator(ROW).count() == 1 and "51.5¢" in p.locator(ROW).first.inner_text()
+    no_h_scroll(p)
+    assert not p.errors
+
+@pytest.mark.usefixtures("isolate_prices")
+def test_research_only_sport_does_not_get_graded_or_ev_labels_in_coverage(phone, ns, monkeypatch, tmp_path):
+    fixture_board(ns, monkeypatch, tmp_path)
+    for key in ("SCOUT_BOOK_DABBLE", "SCOUT_BOOK_FANDUEL", "SCOUT_BOOK_LINES", "SCOUT_MARKET_TOOLS"):
+        monkeypatch.setenv(key, "1")
+    now = time.time()
+    args = ("wnba", "Jordan Avery-Holloway", ["AAA", "BBB"], now+21600, now-2)
+    supply(monkeypatch, [price(*args, line=15.5), price(*args, line=14.5, kind="raw", book="dabble",
+                     source_id="one", over=1.71, under=None),
+                     price(*args, line=14.5, kind="decimal", book="fanduel", source_id="two", over=1.8, under=2.1)])
+    def setup(p):
+        p.emulate_media(color_scheme="dark")
+        p.route("**/api/upgrade/book-lines", lambda x: x.fulfill(json={
+            "books": {"dabble":{"nba":0}, "fanduel":{"nba":0}},
+            "about":{"fanduel":{"group":"sportsbook","priced":["nba","nfl"]}}}))
+    p = phone("/#/board?sport=wnba", setup=setup)
+    settled(p,"wnba")
+    p.evaluate("location.hash='#/books'")
+    for book in ("fanduel","dabble","novig"):
+        row = p.locator('[data-cov-id="'+book+'"]')
+        row.wait_for(timeout=8000)
+        label = row.inner_text()
+        assert "WNBA" in label and "Research only" in label and "Graded" not in label
+        assert "Arbitrage" not in label and "EV" not in label
+    shot(p,"comparison-coverage")
+    p.locator('[data-cov-id=fanduel] .h-cov-open').click()
+    p.wait_for_selector(ROW+".h-comparison-offer",timeout=5000)
+    assert "-125" in p.locator(ROW).first.inner_text()
+    shot(p,"fd-390")
+    p.locator(ROW+" .h-player").first.click()
+    sheet = p.locator('dialog[open] .rx-exchange')
+    sheet.wait_for(timeout=5000)
+    assert "American odds" in sheet.inner_text() and "+110" in sheet.inner_text()
+    no_h_scroll(p)
+    shot(p,"fd-quote-390")
+    assert not p.errors

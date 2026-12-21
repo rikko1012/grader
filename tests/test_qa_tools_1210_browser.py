@@ -127,6 +127,10 @@ def test_sportsbooks_page_is_one_coverage_table_and_opens_a_book(browser, env, m
         strip = p.locator("#hub-books-strip:not([hidden])")
         strip.wait_for(timeout=30000)
         p.wait_for_function("document.querySelector('#hub-cov-table tr[data-cov-id=\"fanduel\"] .h-cov-open')", timeout=30000)
+        active = dict(cov_rows(p))
+        assert "fanduel" in active["sportsbook"] and "unibet_au" not in active["sportsbook"]
+        assert not active.get("reference")
+        p.locator("#hub-cov-toggle").click()
         groups = dict(cov_rows(p))
         assert {"unibet_au", "fanduel", "betrivers"} <= set(groups["sportsbook"]), groups     # (+ Bovada: on by default, server.DEFAULT_ON)
         assert groups["reference"] == ["draftkings"] and "prizepicks" in groups["pickem"] and "underdog" in groups["pickem"], groups
@@ -175,6 +179,8 @@ def test_sportsbooks_page_kept_count_shows_the_reason_not_the_old_number(browser
         c.route("**/api/upgrade/book-board?**", lambda r: r.fulfill(json={"records": [], "feed": {"state": "ok", "at": AT}}))
         p = opened(c, env, "/#/books")
         p.wait_for_function("document.querySelector('#hub-cov-table tr[data-cov-id=\"fanduel\"] .h-cov-open')", timeout=30000)
+        assert not p.locator('#hub-cov-table tr[data-cov-id="betrivers"]').count()
+        p.locator("#hub-cov-toggle").click()
         br = p.locator('#hub-cov-table tr[data-cov-id="betrivers"]').inner_text()
         assert "625" not in br and "352" not in br and "freshness limit" in br and "min ago" in br, br
         assert p.locator('[data-hub="book-open"][data-id="betrivers"]').count() == 0

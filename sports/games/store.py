@@ -322,15 +322,18 @@ def save_market_lines(db, rows, now=None):
 
 
 def save_prop_lines(db, rows, now=None):
-    """ESPN-supplied DraftKings prop lines -> new immutable rows when a prop's line, opening line or reported prices change."""
+    """Record price-only moves (including a swap or removal) without changing the digest of legacy unpriced lines."""
+    def prices(r):
+        reported = (r["reported_prices"],) if r.get("reported_prices") else ()
+        sides = (r.get("price_over"), r.get("price_under"))
+        return reported + (sides if sides != (None, None) else ())
+
     return _save_lines(db, "sports_game_prop_lines", PROP_COLS, rows,
                        lambda r: f"prop:{r['source']}:{r['prop_key']}",
-                       lambda r: (r.get("line"), r.get("line_open"), r.get("status")) +
-                                  ((r["reported_prices"],) if r.get("reported_prices") else ()), now,
+                       lambda r: (r.get("line"), r.get("line_open"), r.get("status")) + prices(r), now,
                        srcf=lambda r: r.get("provider_updated_at"),
                        legacyf=lambda r: (r.get("line"), r.get("line_open"), r.get("status"),
-                                          r.get("provider_updated_at")) +
-                                         ((r["reported_prices"],) if r.get("reported_prices") else ()))
+                                          r.get("provider_updated_at")) + prices(r))
 
 
 def save_athletes(db, league, rows, now=None):

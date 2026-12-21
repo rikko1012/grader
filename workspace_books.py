@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import book_providers as bp
+import dabble_resume
 
 TTL = 30
 PICKEM = ("underdog", "prizepicks")
@@ -546,6 +547,11 @@ def build(srv, sport, pid, now=None):
             if got is None:
                 miss(why)
                 continue
+            if pid == "dabble":
+                deadline = dabble_resume.expiry(o, stale_after)
+                if now >= deadline:
+                    cov["stale"] += 1
+                    continue
             cov["matched"] += 1
             if "ladder" in o:
                 # hs-1 (HotStreak): a ladder of alternate lines per player and stat - the rung at the board's own standard line
@@ -556,6 +562,8 @@ def build(srv, sport, pid, now=None):
                 cov[k_] = cov.get(k_, 0) + 1
             r = derive(pid, label, kind, sport, got, o["line"], o["over"], o["under"], o.get("source_at"), o["observed_at"],
                        (o["subject_id"], o["raw_stat"], o["line"], o["game_id"]), read=read, **({"dfs": dfs} if dfs else {}))
+            if pid == "dabble":
+                r["offer"]["expires_at"] = _iso(deadline)
             cov["line_chance"] = cov.get("line_chance", 0) + bool(r["extra"].get("line_chance"))
             cov["with_history"] = cov.get("with_history", 0) + bool((r.get("history") or {}).get("l5"))
             cov["same_line"] += r["extra"]["same_line_as"] is not None
@@ -1037,6 +1045,8 @@ def line_doc(srv, sport, pid, oid):
                                                     "scout_side": rec["scout"].get("side"), "p_side": rec["scout"].get("p_side"),
                                                     # dfs-1: a graded platform row's card shows the board row's own letter
                                                     "grade": rec["scout"].get("grade") if (rec.get("extra") or {}).get("graded") else None}]
+    if o.get("expires_at"):
+        doc["books"][-1]["expires_at"] = o["expires_at"]
     doc["market"] = {"available": False, "reason": f"{o['platform_label']} prices are not used for a market chance."}
     doc["record"] = rec
     doc.pop("grade_inputs", None)                  # "Behind the grade" is the board line's own block: this line has no letter or stake
@@ -1053,6 +1063,9 @@ def _lock_epoch(r):
     if e.get("status") == "started":
         return 0.0
     t = _ts(e.get("lock_utc") or e.get("start_utc"))
+    expires = _ts((r.get("offer") or {}).get("expires_at"))
+    if expires is not None:
+        return min(t, expires) if t is not None else expires
     return t
 
 
@@ -1074,7 +1087,10 @@ def board(srv, sport, pid):
     import dfs_platforms
     import units_all
     # bt-1210 rollback (SCOUT_BOOK_TAB_OWN=0) builds under its own key, so a toggle never serves the other copy
-    return srv.shared(("ws_books", sport, pid, units_all.key()) + (() if own_on() else ("own-off",)) + dfs_platforms.key(pid), compute, ttl=TTL)     # ua-1 / dfs-1 change the copied records
+    key = ("ws_books", sport, pid, units_all.key()) + (() if own_on() else ("own-off",)) + dfs_platforms.key(pid)
+    if pid == "dabble":
+        return bp.shared_with_dabble(srv, key, compute, (sport,), ttl=TTL)
+    return srv.shared(key, compute, ttl=TTL)
 
 
 def open_lines(srv, sport, pid, now=None):

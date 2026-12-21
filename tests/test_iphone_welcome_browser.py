@@ -419,7 +419,7 @@ def test_preview_changes_immediately_and_provider_artwork_and_priorities_survive
     tap(p, "continue")
     choices = p.locator(".applist .choice")
     images = choices.locator(".brand img")
-    assert choices.count() == images.count() == 15
+    assert choices.count() == images.count() == 16
     assert images.evaluate_all("""async imgs => {
         await Promise.all(imgs.map(img => img.decode()));
         return imgs.every(img => img.naturalWidth > 20 && img.alt === "" &&
@@ -455,7 +455,8 @@ def test_manual_replay_only_changes_the_example(phone, width, sport, saved, line
     tap(p, "app", "underdog")
     tap(p, "app", "kalshi")
     expected = destination(p)
-    assert not control(p, "app", "novig").count()
+    assert control(p, "app", "novig").count() == 1
+    assert control(p, "app", "novig").get_attribute("aria-pressed") == "false"
     tap(p, "experiment")
     layout(p, "experiment")
     assert CARDS[sport]["name"] in p.locator(".lab-panel").inner_text()

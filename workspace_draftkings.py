@@ -1,20 +1,17 @@
 """ESPN DraftKings reference lines in the existing board, never executable prices."""
 import json
-import math
 import time
 import copy
 
+from price_contracts import draftkings_prices
 import workspace_books as wb
 import workspace_game_books
 
 
 def _implied(a):
     """American odds -> implied chance, or None."""
-    try:
-        a = float(a)
-    except (TypeError, ValueError):
-        return None
-    if not math.isfinite(a) or -100 < a < 100:
+    a = draftkings_prices.american(a)
+    if a is None:
         return None
     return 100.0 / (a + 100.0) if a > 0 else -a / (-a + 100.0)
 
@@ -49,43 +46,43 @@ def build(srv, sport, now=None):
     if status != 200:
         return status, {'error': 'draftkings_unavailable'}
     doc = json.loads(body)
-    if doc.get('league') != sport:
+    if doc.get('league') != sport or doc.get('source', 'ESPN') != 'ESPN':
         return 503, {'error': 'snapshot_identity'}
+    current = draftkings_prices.current(doc, sport, now)
     index = {}
     for r in recs:
+        if r.get('sport') != sport or r['event'].get('status', 'scheduled') != 'scheduled':
+            continue
+        start = draftkings_prices.timestamp(r['event'].get('start_utc'))
+        if start is None or start <= now:
+            continue
         key = (r['event']['id'], r['player']['id'], r['market']['stat'], wb._per(r['market']['period']))
-        index.setdefault(key, []).append(r)
+        index.setdefault(key, []).append((start, r))
     out, seen, stale, newest, no_price = [], set(), 0, None, 0
     read_at = None                  # health-1 (qa-1210): the newest quote read at all, so a stale board says since when
     for e in doc.get('events', []):
-        start = wb._ts(e.get('start_utc'))
-        if start is None or start <= now or not str(e.get('id', '')).startswith('espn:'):
+        if not isinstance(e, dict):
             continue
-        for p in e.get('reference_props', []):
-            at = wb._ts(p.get('seen_at'))
+        start = draftkings_prices.timestamp(e.get('start_utc'))
+        for p, at, expired in draftkings_prices.references(e, sport, now):
             if at is not None and at <= now:
                 read_at = max(read_at or at, at)
-            if doc.get('stale') or at is None or not 0 <= now-at <= 5400:
+            if not current or expired:
                 stale += 1
                 continue
             key = (sport+':'+e['id'], f"{sport}:player:espn:{p.get('player_id')}", p.get('market'), wb._per(p.get('period')))
-            bases = index.get(key)
-            if not bases or p.get('kind') not in ('line', 'milestone'):
+            # A reused id or a rescheduled game must not inherit the saved read.
+            # One minute allows for feeds that omit seconds from the same tip.
+            bases = [r for t, r in index.get(key, ()) if abs(t - start) <= 60]
+            if not bases:
                 continue
-            if not [a for a in list(p.get('reported_prices') or []) + [p.get('price_over'), p.get('price_under')] if _implied(a) is not None]:
-                # QA 2026-12-10 books-5: ESPN's DraftKings NFL player lines come with no odds (live 2026-12-10: 1,808 of 1,808 with
-                # reported_prices [] and no price_over / price_under; NBA's carry them): a reference line with no price is left off,
-                # so a sport with none counts 0 and its tab is hidden
+            if not p['reported_prices']:
+                # books-5: an ESPN threshold without a price never opens a book tab.
                 no_price += 1
                 continue
-            try:
-                line = float(p.get('line'))
-            except (ValueError, TypeError):
-                continue
-            if not math.isfinite(line) or line < 0:
-                continue
+            line = float(p['line'])
             identity = (key, line, p['kind'])
-            if line is None or identity in seen:
+            if identity in seen:
                 continue
             seen.add(identity)
             unknown = {'offered': False, 'price': None, 'payout': None}
@@ -108,8 +105,11 @@ def build(srv, sport, now=None):
                 r['scout'].pop('units_model', None)
             r['market_chance'] = None
             r['market']['line_type'] = 'alternate' if p['kind'] == 'milestone' else 'book line'
-            r['offer'].update(reported_prices=p.get('reported_prices') or [],
-                              price_side_known=False, reference_kind=p['kind'],
+            # American reference prices have their own fields. Never copy them
+            # into the executable decimal offer, a payout, or a slip.
+            r['offer'].update(reported_prices=p['reported_prices'],
+                              price_over=p['price_over'], price_under=p['price_under'],
+                              price_side_known=p['price_side_known'], reference_kind=p['kind'],
                               revision=str(p.get('revision_id') or r['offer']['revision']))
             r['extra'].update(reference_only=True, price_comparable=False, source='ESPN-supplied DraftKings')
             out.append(r)

@@ -13,28 +13,39 @@ from sports.books import hardrock as hr
 from sports.books.hardrock_relay import pack
 
 
+class _StopRedirect(urllib.request.HTTPRedirectHandler):
+    """Never forward collector credentials or retry a provider on a new URL."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def request(url, headers=None, data=None):
     headers = {"User-Agent": "sports_scout/0.1 (player-prop research tool)", **(headers or {})}
     if data is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, headers=headers, data=json.dumps(data).encode() if data is not None else None)
-    with urllib.request.urlopen(req, timeout=25) as response:
+    with urllib.request.build_opener(_StopRedirect).open(req, timeout=25) as response:
         raw = response.read(hr.MAX_BYTES + 1)
         if len(raw) > hr.MAX_BYTES:
             raise ValueError("response too large")
         return json.loads(raw)
 
 
-def compact(event, prices=None, now=None):
+def compact(event, prices=None, now=None, league="nfl"):
     """Keep all importable selections and two original rungs to preserve alternate identity."""
     keep = None
     if prices is not None:
-        ev = hr.event_of(event, "nfl", now or datetime.now(timezone.utc))
-        keep = {r["provider_selection_id"] for r in hr.parse_props(event, ev, "nfl", prices)}
+        ev = hr.event_of(event, league, now or datetime.now(timezone.utc))
+        if ev is None:
+            raise ValueError("wrong competition or unavailable game")
+        keep = {r["provider_selection_id"] for r in hr.parse_props(event, ev, league, prices)}
     out = {k: event.get(k) for k in ("id", "compId", "sport", "inplay", "outright", "name", "eventTime")}
+    if league == "nba":
+        out["displayed"] = event.get("displayed")
     out["markets"] = []
     for market in event.get("markets") or []:
-        if market.get("type") not in hr.STATS["nfl"]:
+        if market.get("type") not in hr.STATS[league]:
             continue
         m = {k: market.get(k) for k in ("id", "type", "name", "state", "displayed")}
         selections = market.get("selection") or []
@@ -57,33 +68,71 @@ def compact(event, prices=None, now=None):
     return out
 
 
+def _supported(state):
+    """Only an authenticated receiver status can opt into NBA.
+    The pre-upgrade receiver supplied the writer counters but no capabilities."""
+    if (not isinstance(state, dict) or "error" in state or state.get("queue_full")
+            or not all(type(state.get(k)) is int and state[k] >= 0 for k in ("queue", "queued", "written", "errors"))):
+        raise RuntimeError("collector receiver unavailable")
+    leagues = state.get("supported_leagues", ["nfl"])
+    if not isinstance(leagues, list) or "nfl" not in leagues or not all(isinstance(v, str) for v in leagues):
+        raise RuntimeError("incompatible collector receiver")
+    return set(hr.RELAY_LEAGUES).intersection(leagues)
+
+
+def _pages(supported=("nfl",)):
+    """Use the same 40-page ceiling, gap and per-page root ladder across
+    both leagues. NFL goes first. Any rejection stops this run immediately."""
+    used = 0
+    for league in hr.RELAY_LEAGUES:
+        for offset in range(hr.MAX_PAGES - used):
+            if league not in supported:
+                break
+            if used:
+                time.sleep(1)
+            used += 1
+            observed = datetime.now(timezone.utc).isoformat()
+            ladder = request(hr.BASE + hr.LADDER_PATH)
+            prices = hr.ladder(ladder)
+            params = {"compIds": hr.COMP[league], "segment": hr.state(), "region": "us", "language": "enus",
+                      "outright": "false", "inplay": "false", "limit": 1, "offset": offset}
+            count, rows = hr.page_events(request(hr.BASE + hr.EVENTS_PATH + "?" + urllib.parse.urlencode(params)))
+            if type(count) is not int or count < 0 or len(rows) > 1:
+                raise ValueError("invalid event count")
+            yield league, observed, ladder, prices, rows
+            if not rows or offset + 1 >= count:
+                break
+
+
 def main():
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        raise RuntimeError("Run only in the existing GitHub collector")
     headers = {"X-Hardrock-Token": os.environ["HARDROCK_COLLECTOR_TOKEN"]}
     target = "https://scout-sports-api.onrender.com/api/sports/admin/hardrock/collect"
-    observed = datetime.now(timezone.utc).isoformat()
-    ladder = request(hr.BASE + hr.LADDER_PATH)
-    prices = hr.ladder(ladder)
+    _collect(target, headers)
+
+
+def _collect(target, headers):
+    # One preflight to the same authenticated status route before any book
+    # contact. Later acknowledgements can narrow this run, never expand it.
+    supported = _supported(request(target, headers))
     seen, uploaded, offers = set(), 0, 0
-    for offset in range(hr.MAX_PAGES):
-        params = {"compIds": hr.COMP["nfl"], "segment": hr.state(), "region": "us", "language": "enus",
-                  "outright": "false", "inplay": "false", "limit": 1, "offset": offset}
-        count, rows = hr.page_events(request(hr.BASE + hr.EVENTS_PATH + "?" + urllib.parse.urlencode(params)))
-        if not isinstance(count, int) or count < 0:
-            raise ValueError("invalid event count")
+    for league, observed, ladder, prices, rows in _pages(supported):
         for event in rows:
             now = datetime.now(timezone.utc)
-            ev = hr.event_of(event, "nfl", now)
-            if ev is None or ev.provider_event_id in seen:
+            ev = hr.event_of(event, league, now)
+            if ev is None or (league, ev.provider_event_id) in seen:
                 continue
-            seen.add(ev.provider_event_id)
-            trimmed = compact(event, prices, now)
-            parsed = hr.parse_props(trimmed, ev, "nfl", prices)
-            payload = pack({"observed_at": observed, "league": "nfl", "state": hr.state(),
+            seen.add((league, ev.provider_event_id))
+            trimmed = compact(event, prices, now, league)
+            parsed = hr.parse_props(trimmed, ev, league, prices)
+            payload = pack({"observed_at": observed, "league": league, "state": hr.state(),
                             "ladder": ladder, "event": trimmed})
             accepted = request(target, headers, payload)
             # 202 is queued, not a durable acknowledgement. Wait for the single writer.
             for _ in range(15):
                 state = request(target, headers)
+                supported.intersection_update(_supported(state))
                 if state.get("last_id") == accepted["id"]:
                     break
                 time.sleep(.3)
@@ -91,14 +140,7 @@ def main():
                 raise RuntimeError("upload was not confirmed written")
             uploaded += 1
             offers += len(parsed)
-            print(json.dumps({"event": ev.provider_event_id, "offers": len(parsed), "stored": True}), flush=True)
-        if not rows or offset + 1 >= count:
-            break
-        # Fresh ladder per page keeps timestamps conservative without aging long runs.
-        time.sleep(1)
-        observed = datetime.now(timezone.utc).isoformat()
-        ladder = request(hr.BASE + hr.LADDER_PATH)
-        prices = hr.ladder(ladder)
+            print(json.dumps({"league": league, "event": ev.provider_event_id, "offers": len(parsed), "stored": True}), flush=True)
     print(json.dumps({"games_uploaded": uploaded, "priced_sides": offers}), flush=True)
 
 

@@ -1,7 +1,7 @@
-"""Use one scheduled recovery slot for a read of already listed events.
+"""Refresh known exchange events within the ordinary worker and request budgets.
 
-The normal NBA and NFL discovery sweeps are unchanged. An early retry is
-incremental and has no authority to infer removals or advance an entire series.
+An incremental read can never infer removals or advance an entire series.
+The cache supplies exact event IDs only. Every actual price is read at the provider.
 """
 
 import math
@@ -65,6 +65,15 @@ def targets(league, now):
     when = stamp.get("next_retry", 0)
     if stamp.get("state") != "deferred" or not 0 < when <= now < when + 1800:
         return {}
+    return listed(league, now)
+
+
+def listed(league, now, resolver=None):
+    """One upcoming event per series before a second. Resolved schedules outrank the ticker date."""
+    from . import identity
+    from .contracts import parse_utc
+    if league not in ("nba", "nfl"):
+        return {}
     # Never reuse quote data or estimate open status from the cache. The
     # previous local evening is eligible around UTC midnight.
     floor = (datetime.fromtimestamp(now, UTC) - timedelta(hours=8)).date().isoformat()
@@ -81,14 +90,111 @@ def targets(league, now):
             if not isinstance(key, str) or not re.fullmatch(series + r"-[A-Z0-9]{7,64}", key):
                 continue
             day = kalshi.event_date(key)
-            if day and day >= floor:
-                tickers.add((day, key))
+            if not day or day < floor:
+                continue
+            if resolver is not None:
+                try:
+                    away, home = identity.parse_game(row.get("sub_title"))
+                    eid, _ = resolver.event(day, away, home)
+                    game = resolver.index.events.get(eid)
+                    if game is None or game.status != "scheduled":
+                        continue
+                    start = parse_utc(game.start_utc).timestamp()
+                    if start <= now:
+                        continue
+                except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+                    continue
+            else:
+                start = day
+            tickers.add((start, key))
         # One upcoming event from every series before a second from any.
         items.extend((rank, day, ticker, series) for rank, (day, ticker) in enumerate(sorted(tickers)))
     return {ticker: series for _, _, ticker, series in sorted(items)[:20]}
 
 
-def fresh(wanted):
+def scheduled(leagues, now):
+    """A *replacement* for one discovery request after an interrupted pass. No additional retry or poll.
+    Keep the old, single recovery path after a completely held sweep. One shared read covers both leagues.
+    """
+    if not pace.player_window() or len(leagues) != 2 or set(leagues) != {"nba", "nfl"}:
+        return None
+    previous = cycle.last_cycle()
+    if previous.get("state") != "partial" or not 900 <= now - previous.get("checked_at", now) <= 86400:
+        return None
+    # A supplemental read does not turn the worker into a permanently partial poll. Return to all 20 series
+    # as soon as the last run finished without hitting a limit.
+    limits = cycle._read("SELECT last_limit FROM kalshi_gate WHERE id=1", [])
+    if (not limits or type(limits[0][0]) not in (float, int)
+            or not 0 < limits[0][0] <= now or limits[0][0] < previous["checked_at"] - 900):
+        return None
+    pools = [list(listed(lg, now).items()) for lg in leagues]
+    if not all(pools):
+        return None
+    wanted = {}
+    for i in range(20):
+        for pool in pools:
+            if i < len(pool) and len(wanted) < 20:
+                k, series = pool[i]
+                wanted[k] = series
+    return {"wanted": wanted}
+
+
+def player_batch(wanted, *, game_tickers=()):
+    """One bounded read. Never replace missing events, partial pages or failed reads with saved prices."""
+    from .contracts import now_utc
+    if not 1 <= len(wanted) <= 20:
+        raise ValueError("outside player request budget")
+    with pace.player_turn():
+        events = fresh(wanted, game_tickers=game_tickers)
+        return {"events": events, "received": now_utc()}
+
+
+def resolved(read, lg, resolver, now):
+    """Saved IDs are discovery hints, never prices. Require independent schedule and roster resolution."""
+    from . import adapters, identity
+    from .contracts import parse_utc
+    from .games.kalshi_lines import teams_of
+    batch = adapters.Batch()
+    if resolver is None or resolver.league != lg["key"]:
+        return batch
+    received = read["received"]
+    if not 0 <= now - parse_utc(received).timestamp() <= 900:
+        return batch
+    for series, market in kalshi.SERIES[lg["key"]].items():
+        for ev in read["events"].get(series, ()):
+            ticker = ev["event_ticker"]
+            day = kalshi.event_date(ticker)
+            away, home = identity.parse_game(ev.get("sub_title"))
+            if not day or not away or not home or teams_of(ticker) != away + home:
+                continue
+            eid, _ = resolver.event(day, away, home)
+            game = resolver.index.events.get(eid)
+            if not game or game.status != "scheduled" or parse_utc(game.start_utc).timestamp() <= now:
+                continue
+            one = adapters.kalshi_offers([ev], lg, received, market, resolver)
+            one.records[:] = [r for r in one.records if r.event_id == eid and r.player_id and r.team in (away, home)]
+            batch.extend(one)
+    return batch
+
+
+def tradable(batch):
+    return sum(r.availability == "open" and any(q.offered and q.ask and 0 < q.ask < 1 for q in r.sides)
+               for r in batch.records)
+
+
+def stalled(league, now):
+    """Only a previous real sweep can qualify for sharing. A new or unreadable store keeps normal discovery."""
+    if not pace.player_window() or league not in ("nba", "nfl") or waiting({}, now):
+        return False
+    sport = cycle.summary().get("sports", {}).get(league) or {}
+    stamps = [sport.get("last_player_price") or 0, sport.get("last_series_ok") or 0]
+    if not all(type(t) in (int, float) and math.isfinite(t) for t in stamps):
+        return False
+    latest = max(stamps)
+    return bool(latest and 900 <= now - latest <= 86400)
+
+
+def fresh(wanted, *, game_tickers=()):
     params = {"tickers": ",".join(wanted), "status": "open", "with_nested_markets": "true", "limit": 200}
     doc = net.get_json(kalshi.API + "/events", params=params, tries=1, timeout=15, max_bytes=8_000_000)
     if (
@@ -116,7 +222,9 @@ def fresh(wanted):
                 not isinstance(tick, str)
                 or tick in seen
                 or not tick.startswith(key + "-")
-                or market.get("event_ticker") != key
+                # Archived game series may omit the child event field. Still require a full exact ticker
+                # prefix, verified game-store anchor and a separate ESPN matchup check before writing.
+                or market.get("event_ticker", key if key in game_tickers else None) != key
             ):
                 raise ValueError("unexpected exchange market")
             seen.add(tick)

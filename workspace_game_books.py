@@ -1,7 +1,11 @@
 """File-backed game quotes, shared across members; no bookmaker requests in the web process."""
 import json
 import math
+import threading
+import time
 from datetime import datetime, timezone
+
+from price_contracts import draftkings_prices
 
 import esports_stale
 from gradecore import winner
@@ -114,6 +118,61 @@ def shared(srv, league):
         except Exception:
             return 503, b'{"error":"game_prices_unavailable"}'
     return srv.shared(("ws_game_books", league), compute, ttl=30)
+
+
+def _priced(body, league, now):
+    """Filter only the member copy. Preserve games, game odds, finals and diagnostics upstream."""
+    doc = json.loads(body)
+    current = draftkings_prices.current(doc, league, now)
+    for event in doc.get("events") or ():
+        if not isinstance(event, dict) or "reference_props" not in event:
+            continue
+        event["reference_props"] = [
+            p for p, _, stale in draftkings_prices.references(event, league, now)
+            if not stale and p["reported_prices"]
+        ] if current else []
+    return json.dumps(doc, separators=(",", ":")).encode()
+
+
+# prices-fix-1221: one filtered copy per league, reused while the shared source body is the same object (srv.shared keeps it
+# 30 s) and for at most PRICED_TTL_S seconds, built by one caller at a time (lru_cache keyed on the multi-MB body and the
+# current second rebuilt every second and let every concurrent miss parse the document). A started game or an aged
+# reference price can therefore be listed up to PRICED_TTL_S seconds longer than an exact per-second filter (was <= 1 s).
+PRICED_TTL_S = 5.0
+_PRICED = {}                                    # league -> (source body, built at, filtered body)
+_PRICED_LOCKS = {"nba": threading.Lock(), "nfl": threading.Lock()}
+
+
+def _priced_hit(league, body, now):
+    hit = _PRICED.get(league)
+    if hit and hit[0] is body and 0 <= now - hit[1] < PRICED_TTL_S:
+        return hit[2]
+    return None
+
+
+def priced(srv, league):
+    status, body = shared(srv, league)
+    if status != 200 or b'"reference_props"' not in body:
+        return status, body
+    now = time.time()
+    out = _priced_hit(league, body, now)
+    if out is not None:
+        return status, out
+    lock = _PRICED_LOCKS[league]
+    if not lock.acquire(blocking=False):
+        prev = _PRICED.get(league)
+        if prev and 0 <= now - prev[1] < PRICED_TTL_S:
+            return status, prev[2]          # the previous snapshot's copy (<= PRICED_TTL_S old) while one caller builds
+        lock.acquire()
+    try:
+        now = time.time()
+        out = _priced_hit(league, body, now)
+        if out is None:
+            out = _priced(body, league, now)
+            _PRICED[league] = (body, now, out)
+    finally:
+        lock.release()
+    return status, out
 
 
 def moneylines(srv, league):

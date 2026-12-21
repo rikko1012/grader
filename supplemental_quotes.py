@@ -1,0 +1,313 @@
+"""Price-only quotes for the v3 board and player comparison.
+
+All reads are in memory. This module never writes to any index, cache of
+canonical props, grading, alerts, slip pool, or settlement path. Ordinary
+records always survive collector errors, partial matches, or price expiry.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import threading
+import time
+from collections import Counter
+from datetime import datetime, timezone
+
+import book_providers
+import novig_quotes
+from quote_identity import Fixtures, SPORTS, numeric, record_iter
+
+_LABELS = {"novig": "Novig", "kalshi": "Kalshi", "polymarket": "Polymarket"}
+_PRICE = {"novig": "ask", "kalshi": "ask", "polymarket": "ask",
+          "dabble": "raw", "sleeper": "multiplier", "splash": "chance", "hotstreak": "multiplier", "epick": "decimal",
+          "betrivers": "decimal", "fanduel": "decimal", "bovada": "decimal",
+          "hardrockbet": "decimal", "draftkings": "decimal"}
+_AGE = {"novig": 180, "kalshi": 900, "polymarket": 900, "dabble": 900,
+        "sleeper": 900, "splash": 900, "hotstreak": 1200, "epick": 1200}
+_LOCKS = {s: threading.Lock() for s in SPORTS}
+CACHE = {}
+_GUARD = threading.Lock()
+_BUILDING = {}                      # sport -> Event of the one running attach build
+WAIT_S = 2.0                        # a reader with no usable copy waits at most this long for the running build
+NEGATIVE_S = 10.0                   # a fail-closed outcome (board returned as it is) is kept this long
+CHANGED_S = 2.0                     # ... except inputs that changed during the build: rebuilt after this long
+_STATUS = {}
+MAX_ROWS = 4096
+MAX_BYTES = 6_000_000
+
+
+def _iso(ts):
+    return datetime.fromtimestamp(ts, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _hash(*parts):
+    return hashlib.sha256(json.dumps(parts, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def _label(book):
+    return _LABELS.get(book) or book_providers.providers()[book]["label"]
+
+
+def _valid(q, sport, now):
+    signed = (isinstance(q, dict) and sport == "nhl" and q.get("book") == "hotstreak"
+              and q.get("stat") == "plus_minus" and q.get("period") == "full_game")
+    if (not isinstance(q, dict) or q.get("sport") != sport
+            or type(q.get("source_id")) is not str or not 0 < len(q["source_id"].strip()) <= 240
+            or type(q.get("book")) is not str or q["book"] not in _PRICE
+            or _PRICE[q["book"]] != q.get("kind") or q.get("closed") or q.get("suspended")
+            or q.get("protected") or q.get("promo") or q.get("live") or q.get("locked")
+            or not all(numeric(q.get(k)) for k in ("seen", "start", "expires", "line"))
+            or not q["seen"] <= now < min(q["start"], q["expires"])
+            or not 0 <= now-q["seen"] < _AGE.get(q["book"], 1800)
+            or not (-100 if signed else 0) <= q["line"] <= 1_000_000 or not q.get("period") or not q.get("stat")):
+        return False
+    prices = [q[side] for side in ("over", "under") if q.get(side) is not None]
+    if not prices or not all(numeric(p) and 0 < p <= 1_000_000 for p in prices):
+        return False
+    if q["kind"] == "ask":
+        if any(p >= 1 for p in prices) or (len(prices) == 2 and sum(prices) < 1 - 1e-9):
+            return False
+        return q["book"] != "novig" or len(prices) == 2 and sum(prices) > 1 + 1e-9
+    if q["kind"] == "chance":
+        return max(prices) < 1
+    if q["kind"] == "decimal":
+        return min(prices) > 1
+    return True
+
+
+def _line_key(r, strike):
+    # Keep the adapter's own spelling (dots / pipes, integer / decimal lines)
+    # when possible. No lookup in the ordinary card index uses this key.
+    sep = "|" if "|" in r["key"] else "."
+    m = r["market"]
+    eid, player = r["event"]["id"], r["player"]["key"]
+    prefix = [eid, player, m["stat"], m["period"]]
+    if sep == ".":
+        prefix.insert(0, r["sport"])
+    return sep.join([*prefix, str(strike)])
+
+
+def _record(sport, r, q, end):
+    e, p, m = r["event"], r["player"], r["market"]
+    line, book, kind = float(q["line"]), q["book"], q["kind"]
+    oid = _hash(book, sport, e["id"], p["id"], m["stat"], q["period"], line, q["source_id"])[:24]
+    rev = _hash(oid, kind, q.get("over"), q.get("under"))[:16]
+
+    def side(price):
+        x = {"offered": price is not None, "price": None, "payout": None}
+        if price is not None:
+            x[{"ask": "ask", "decimal": "price", "raw": "price", "chance": "price", "multiplier": "payout"}[kind]] = price
+        return x
+
+    def select(obj, fields):
+        return {k: obj[k] for k in fields.split() if k in obj}
+
+    return {
+        "sport": sport, "exchange_only": True, "comparison_only": True, "slip_ok": False,
+        "key": _line_key(r, line),
+        "event": select(e, "id id_kind label teams competition competition_label start_utc lock_utc status"),
+        "player": select(p, "id key name team opponent role team_abbr"),
+        "market": dict(select(m, "stat stat_label period period_label"), line_type="alternate"),
+        "offer": {"platform": book, "platform_label": _label(book), "offer_id": "s-" + oid,
+                  "revision": "d-" + rev, "revision_kind": "exact", "line": line, "seen_at": _iso(q["seen"]),
+                  "expires_at": _iso(end), "price_kind": kind, "source_period": q["period"],
+                  "over": side(q.get("over")), "under": side(q.get("under"))},
+        "state": {"kind": "ok", "reason": None},
+        "scout": {"side": None, "grade": None, "units": None, "p_side": None, "model_version": None,
+                  "hold": {"label": "View only", "short": "View only", "reason": "Price for comparison only."}},
+        "history": {"l5": None, "l10": None, "l20": None, "avg": None, "recent": None},
+        "market_chance": None,
+    }
+
+
+def build(sport, records, quotes, now):
+    games = Fixtures(sport, records, now)
+    ids = Counter((q["book"], q["source_id"]) for q in quotes if isinstance(q, dict)
+                  and isinstance(q.get("book"), str) and isinstance(q.get("source_id"), str))
+    found, deadlines = {}, {}
+    for q in quotes:
+        try:
+            if not _valid(q, sport, now) or ids[q["book"], q["source_id"]] != 1:
+                continue
+            hit = games.find(q)
+            # In these round-robin league fixtures full time is regulation.
+            # Do not use this equivalence in knockout / extra-time markets.
+            if hit is None and sport == "soccer" and q["period"] == "regulation":
+                hit = games.find(dict(q, period="full_game"))
+                if hit and hit[0]["event"]["competition"] not in ("eng.1", "esp.1", "ita.1", "ger.1", "fra.1"):
+                    hit = None
+            if hit is None:
+                continue
+            r, lock = hit
+            end = min(lock, q["expires"], q["seen"] + _AGE.get(q["book"], 1800))
+            if now >= end:
+                continue
+            row = _record(sport, r, q, end)
+            k = q["book"], row["key"]
+            found[k] = row if k not in found else None
+            deadlines[k] = end
+        except (ValueError, TypeError, KeyError, AttributeError, OSError, OverflowError):
+            continue
+    rows = [r for r in found.values() if r is not None]
+    return rows, min(deadlines.values(), default=float("inf"))   # no row: no row deadline (inputs still invalidate)
+
+
+def _other(sport, now):
+    # Independent failure boundaries: a broken source cannot evict another.
+    try:
+        import pickem_extra
+        yield from pickem_extra.offers(sport, now)
+    except Exception:
+        pass
+    try:
+        import supplemental_books
+        yield from supplemental_books.offers(sport, now)
+    except Exception:
+        pass
+
+
+def health(now):
+    """Last attachment attempt for each sport. No event, player or member fields."""
+    return {s: dict(v, expired=now >= v["until"]) for s, v in _STATUS.copy().items()}
+
+
+def _observed(sport, now, until, quotes=(), rows=(), error=None):
+    def by_source(items):
+        return dict(Counter(b for b in items if isinstance(b, str) and b in _PRICE))
+    _STATUS[sport] = {
+        "at": now, "until": until, "error": error,
+        "received": by_source(q.get("book") for q in quotes if isinstance(q, dict)),
+        "matched": by_source(r["offer"]["platform"] for r in rows),
+    }
+
+
+def _inputs(sport, now):
+    # A replacement snapshot or withdrawal invalidates the body immediately,
+    # including when the underlying board and the price have different clocks.
+    try:
+        import pickem_extra
+        pickem = pickem_extra.publication(sport, now)
+    except Exception:
+        pickem = None
+    try:
+        import supplemental_books
+        secondary = supplemental_books.publication(sport, now)
+    except Exception:
+        secondary = None
+    return _switches(), pickem, secondary, os.getenv("SCOUT_NEWSPORT_MEMBER_" + sport.upper())
+
+
+def _switches():
+    return (tuple(k for k in _PRICE if k not in _LABELS and book_providers.enabled(k)),
+            tuple(os.getenv(k) for k in ("SCOUT_PICKEM_EXTRA", "SCOUT_SUPPLEMENTAL_BOOKS",
+                                        "SCOUT_SUPPLEMENTAL_EXCHANGES", "SCOUT_BOOK_KALSHI",
+                                        "SCOUT_BOOK_POLYMARKET", "SCOUT_BOOK_NOVIG")))
+
+
+def _keep(sport, body, data, flags, now, until, result, hard=None, tail=None):
+    # (board body, Novig snapshot, switches/publications, built at, refresh at, attached body, stale-serving deadline, rows bytes)
+    CACHE[sport] = (body, data, flags, now, until, result, until if hard is None else hard, tail)
+
+
+def _fresh(current, body, data, flags, now):
+    return (current and current[0] is body and current[1] is data and current[2] == flags
+            and current[3] <= now < current[4])
+
+
+def attach(sport, snap, body, clock=time.time):
+    """The board body with price-only comparison rows appended. prices-fix-1221: one build per sport at a time (single
+    flight). While it runs, other readers get the last attached body for the same board bytes and switches (never past its
+    earliest row expiry or board age limit), else wait at most WAIT_S for it, else get the board as it is. Every fail-closed
+    outcome (budgets, unavailable board, an error) is kept NEGATIVE_S s (inputs changed mid-build: CHANGED_S), so it is not
+    rebuilt per request; an unchanged result keeps its bytes object (send_shared's ETag / compressed copy stay valid)."""
+    if (not snap or sport not in _LOCKS or not isinstance(body, bytes)
+            or os.getenv("SCOUT_RESEARCH_1220") == "0" or os.getenv("SCOUT_PRICE_COMPARISON") == "0"):
+        return body
+    data = flags = now = None
+    try:
+        now = clock()
+        data = novig_quotes.snapshot(sport, now)
+        flags = _inputs(sport, now)
+        current = CACHE.get(sport)
+        if _fresh(current, body, data, flags, now):
+            return current[5]
+        stale = (current[5] if current and current[0] is body and current[2] == flags and current[3] <= now < current[6]
+                 else None)
+        with _GUARD:
+            ev = _BUILDING.get(sport)
+            leader = ev is None
+            if leader:
+                ev = _BUILDING[sport] = threading.Event()
+        if not leader:
+            if stale is not None:
+                return stale
+            ev.wait(WAIT_S)
+            current = CACHE.get(sport)
+            return current[5] if _fresh(current, body, data, flags, clock()) else body
+        try:
+            return _attach(sport, snap, body, clock, now, data, flags, current)
+        finally:
+            with _GUARD:
+                if _BUILDING.get(sport) is ev:
+                    _BUILDING.pop(sport, None)
+            ev.set()
+    except Exception:
+        # A comparison outage must not take the board down.
+        now = time.time() if now is None else now
+        _observed(sport, now, now, error="attachment_failed")
+        try:
+            _keep(sport, body, data, flags, now, now + NEGATIVE_S, body)
+        except Exception:
+            pass
+        return body
+
+
+def _attach(sport, snap, body, clock, now, data, flags, previous):
+    until = now + 45
+    stamp = snap.get("at")
+    if sport in ("nba", "nfl") and snap.get("as_of"):
+        from scripts.novig_coverage import timestamp
+        stamp = timestamp(snap["as_of"]).timestamp()
+    if not numeric(stamp) or not 0 <= now-stamp < 900 or body[:1] != b"{" or body[-1:] != b"}":
+        _observed(sport, now, now, error="board_unavailable")
+        _keep(sport, body, data, flags, now, now + NEGATIVE_S, body)
+        return body
+    hard = stamp + 900
+    quotes = list(_other(sport, now))
+    if data:
+        quotes.extend(novig_quotes.offers(sport, now, data))
+    rows, result, tail = [], body, b""
+    if quotes:
+        records = record_iter(sport, snap, body)
+        rows, expiry = build(sport, records, quotes, now)
+        hard = min(hard, expiry)
+        if len(rows) > MAX_ROWS:
+            _observed(sport, now, now, quotes, error="row_budget")
+            _keep(sport, body, data, flags, now, now + NEGATIVE_S, body)
+            return body
+        if rows:
+            chunks = []
+            for field, is_novig in ((b"novig_rows", True), (b"comparison_rows", False)):
+                part = [r for r in rows if (r["offer"]["platform"] == "novig") == is_novig]
+                if part:
+                    raw = json.dumps(part, separators=(",", ":"), allow_nan=False).encode()
+                    chunks.extend((b',"'+field+b'":', raw))
+            tail = b"".join(chunks)
+            if len(tail) > MAX_BYTES:
+                _observed(sport, now, now, quotes, error="byte_budget")
+                _keep(sport, body, data, flags, now, now + NEGATIVE_S, body)
+                return body
+            if previous and previous[0] is body and previous[7] == tail:
+                result = previous[5]            # same rows on the same board: keep the bytes object
+            else:
+                result = body[:-1] + tail + b"}"
+    until = min(until, hard)
+    finish = clock()
+    later = novig_quotes.snapshot(sport, finish)
+    if not now <= finish < until or later is not data or _inputs(sport, finish) != flags:
+        _keep(sport, body, later, _inputs(sport, finish), finish, finish + CHANGED_S, body)
+        return body
+    _observed(sport, now, until, quotes, rows)
+    _keep(sport, body, data, flags, now, until, result, hard, tail)
+    return result

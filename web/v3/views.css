@@ -24,6 +24,25 @@ html[data-ui-v3][data-theme="light"] #u-hub #v3-ml-section .sc-pill[aria-pressed
 html[data-ui-v3] #u-hub #v3-ml-section .sc-pill[hidden]{display:none}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-pills{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:2px;margin:0 -2px}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-pills::-webkit-scrollbar{display:none}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-sport-row{display:flex;align-items:center;gap:10px;min-width:0}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-sport-row .v3x-pills{min-width:0;
+  mask-image:linear-gradient(to right,transparent,#000 var(--v3x-left,0px),#000 calc(100% - var(--v3x-right,0px)),transparent)}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-pills.is-left{--v3x-left:18px}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-pills.is-right{--v3x-right:18px}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-sport-row .sc-pill{min-height:44px;padding-inline:12px;flex:none}
+/* The hub sets a fixed dark select background with !important. Use the current theme for native options too. */
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-choose{flex:none;width:6.8em;max-width:44%;height:44px;border:1px solid var(--sc-edge);border-radius:var(--sc-r-md);
+  font:500 16px/1.35 var(--sc-font);padding:0 6px;cursor:pointer;appearance:auto}
+html[data-ui-v3] #u-hub #v3-ml-section :is(.v3x-choose,.v3x-choose option,.v3x-choose optgroup){background-color:var(--sc-s1)!important;color:var(--sc-text)!important}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-choose[hidden]{display:none}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-choose:focus-visible{outline:2px solid var(--sc-accent);outline-offset:2px}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-ref-note{display:block;margin-bottom:5px;color:var(--sc-text);font-weight:500}
+@media(max-width:650px){
+  html[data-ui-v3] #u-hub #v3-ml-section .v3x-lit__in{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
+  html[data-ui-v3] #u-hub #v3-ml-section .v3x-lit__in>div{display:contents}
+  html[data-ui-v3] #u-hub #v3-ml-section .sc-lit__meta{grid-row:2;grid-column:1/-1;margin:0}
+  html[data-ui-v3] #u-hub #v3-ml-section .v3x-lit__in .sc-btn{grid-column:2;grid-row:1}
+}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-top:12px}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-search{flex:1 1 280px;min-width:0;display:block}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-search input{appearance:none;-webkit-appearance:none;width:100%!important;min-height:44px!important;padding:0 14px!important;border:0!important;
@@ -141,6 +160,19 @@ html[data-ui-v3] #u-hub #v3-ml-section .v3x-badge{display:inline-flex;align-item
   html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt--3 col.c-px{width:5.6em}
   html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt--3 :is(th,td){padding-left:8px;padding-right:10px}
 }
+
+/* Matched game and series midpoints. Both percentages are quoted by the exchange. */
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-ref-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,23rem),1fr));gap:12px}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-ref-grid .v3x-reference{display:flex;flex-direction:column;gap:14px;margin:0;padding:16px}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-ref-info{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;color:var(--sc-muted);font:400 13px/1.35 var(--sc-font)}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-ref-info b{font-size:14px;font-weight:600;color:var(--sc-text)}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-ref-info>span{margin-left:auto}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-ref-sides{flex:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;
+  margin:0;color:var(--sc-text);font:500 16px/1.25 var(--sc-font);overflow-wrap:anywhere}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-ref-sides span{display:flex;flex-direction:column;gap:8px}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-ref-sides span+span{text-align:right}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-ref-sides strong{margin-top:auto;font:600 23px/1.1 var(--sc-font);letter-spacing:-.025em;font-variant-numeric:tabular-nums}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-reference .v3x-split__bar{height:6px;gap:3px}
 
 /* ---------------------------------------------------------------- Line moves / Lines differ: the board with the hub's own quick filter */
 html[data-ui-v3] #u-hub #hub-board-section .v3x-note{margin:10px 0 4px;color:var(--sc-muted);font:400 15px/1.5 var(--sc-font);max-width:72ch}

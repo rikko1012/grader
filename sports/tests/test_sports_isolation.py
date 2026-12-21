@@ -24,6 +24,14 @@ def _imports(path):
 _BOX_ADAPTERS = {"workspace_newsports", "player_research"}
 _GAME_PRICES = {"sports.game_books", "sports.games.store"}
 _CONTRACTS = {
+    "tests/test_supplemental_books.py": {
+        "sports.api_newsports", "sports.books.store", "sports.books.supplemental_leagues",
+        "sports.books.supplemental_sources", "sports.books.worker", "sports.config",
+        "sports.expansion_odds.kambi_event", "sports.net", "sports.worker"},
+    "tests/test_draftkings_price_path.py": _GAME_PRICES | {"sports.games.espn_props"},
+    "tests/test_ev_two_books.py": {"sports.game_books"},
+    "tests/test_tennis_quote_wire_1221.py": {
+        "sports.expansion", "sports.expansion_history", "sports.expansion_offers"},
     "sports/tests/test_research_athlete_boxes.py": _BOX_ADAPTERS,
     "sports/tests/test_player_research_maps.py": _BOX_ADAPTERS,
     "tests/test_player_research.py": {
@@ -49,6 +57,12 @@ def _assert_contract(path, other):
         elif isinstance(n, ast.ImportFrom) and n.level == 0 and n.module and n.module.split(".")[0] in other:
             imports.update(n.module + "." + a.name for a in n.names)
     assert imports == _CONTRACTS[path.relative_to(ROOT).as_posix()], path
+
+
+def test_shared_price_contracts_have_no_service_dependencies():
+    allowed = {"hashlib", "json", "math", "re", "datetime", "__future__"}
+    for path in (ROOT / "price_contracts").rglob("*.py"):
+        assert _imports(path) <= allowed, path
 
 
 def test_sports_imports_no_cs2_or_lol_module():

@@ -27,6 +27,7 @@ import os
 import time
 
 import workspace_books as wb
+import book_providers as bp
 import workspace_ev as we
 
 FLAG = "SCOUT_MARKET_EDGE"
@@ -424,6 +425,10 @@ def best_lines(srv, sport, recs, s, now):
         # QA 2026-12-10 books-4: the card's Books and lines row for a Sleeper / Dabble line printed Grader "—" and Seen "—" although
         # that book's own tab grades the line; its read (as that tab prints it) and seen time ride along as the row's 6th element
         facts[(prop_key(r), o.get("platform"), float(line))] = _fact(r)
+        if o.get("platform") == "dabble" and o.get("expires_at"):
+            if (wb._ts(o["expires_at"]) or 0) <= now:
+                continue
+            facts[(prop_key(r), "dabble", float(line))]["expires_at"] = o["expires_at"]
         offers = []
         for side in ("over", "under"):
             v = o.get(side) or {}
@@ -468,6 +473,8 @@ def best_lines(srv, sport, recs, s, now):
             f = facts.get((pk, bk, ln))
             if f:
                 row.append(f)
+                if f.get("expires_at"):
+                    ent["expires_at"] = min(f["expires_at"], ent.get("expires_at", f["expires_at"]))
         ent["bk"] = sorted(rows.values(), key=lambda v: (v[1], v[0]))
         out[pk] = ent
     return out
@@ -491,4 +498,4 @@ def shared(srv, sport):
     def compute():
         st, doc = build(srv, sport)
         return st, json.dumps(doc, default=str, separators=(",", ":")).encode()
-    return srv.shared(("ws_market_edge", sport), compute, ttl=TTL, wait=WAIT, stale=STALE_S)
+    return bp.shared_with_dabble(srv, ("ws_market_edge", sport), compute, (sport,), ttl=TTL, wait=WAIT, stale=STALE_S)

@@ -18,6 +18,8 @@ _SCHEMA = """CREATE TABLE IF NOT EXISTS prop_series_progress (
   PRIMARY KEY(league,series))"""
 _CYCLE = """CREATE TABLE IF NOT EXISTS prop_series_cycle (
   id INTEGER PRIMARY KEY CHECK(id=1), finished REAL, state TEXT, retry REAL, last_retry REAL)"""
+_PRICES = """CREATE TABLE IF NOT EXISTS prop_price_reads (
+  league TEXT PRIMARY KEY, received REAL NOT NULL)"""
 
 
 def enabled():
@@ -131,6 +133,25 @@ def last_cycle():
     return dict(zip(("checked_at","state","next_retry"),a[0]))
 
 
+def priced(league, observed):
+    """An actual persisted, resolved, open quote. Independent of the discovery cursor and retry counters."""
+    if not pace.player_window() or league not in ("nba", "nfl") or not math.isfinite(observed):
+        return
+    try:
+        with closing(pace._open()) as c, c:
+            c.execute(_PRICES)
+            c.execute("""INSERT INTO prop_price_reads VALUES(?,?)
+                         ON CONFLICT(league) DO UPDATE SET received=MAX(received,excluded.received)""",
+                      (league, observed))
+    except (OSError, sqlite3.Error):
+        pass  # Only a timing hint. Never affect the successfully persisted prices.
+
+
+def price_times():
+    return {lg: t for lg, t in _read("SELECT league,received FROM prop_price_reads LIMIT 4", [])
+            if type(t) in (int, float) and math.isfinite(t)}
+
+
 def recovery(now, started, normal):
     """Read only the just-finished worker. Never let a stale hint cause a loop."""
     last=last_cycle()
@@ -149,4 +170,7 @@ def summary():
                           "series":total,"latest_ok":ok} for lg,done,tried,total,ok in _read(
         """SELECT league,MAX(complete),MAX(attempt),COUNT(*),SUM(state='ok')
            FROM prop_series_progress GROUP BY league LIMIT 8""",[])}
+    for lg, at in price_times().items():
+        if lg in result["sports"]:
+            result["sports"][lg]["last_player_price"] = at
     return result

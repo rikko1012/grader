@@ -20,6 +20,7 @@ One tick at a time (an expiring lease in sports_game_settings). Polite pacing pe
 """
 import json
 import os
+import re
 import socket
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -364,7 +365,71 @@ def _injuries(db, lg, now):
     return store.save_snapshot(db, lg["key"], "league", "injuries", "espn", rows, now=now)
 
 
-def tick(db, leagues=LEAGUES, now=None, clock=None):
+def _share_games(db, league, games, now):
+    """At most one shared slot between ordinary full game reads. No guessed event identifiers.
+
+    A previous attempt at full game discovery is mandatory. When even the games are starved we only
+    share if exact pregame winner anchors can participate in the same poll. Price state is never reused.
+    """
+    full = dt(store.setting(db, f"at:kalshi:{league}"))
+    prior = dt(store.setting(db, f"at:kalshi-share:{league}"))
+    if not full or (prior and (full <= prior or now - prior < timedelta(minutes=30))):
+        return {}
+    wanted = {}
+    series = kalshi_lines.SERIES.get(league, {})
+    scheduled = sorted((g for g in games if g.get("start") and dt(g["start"]) > now), key=lambda g: g["start"])
+    for g in scheduled[:8]:
+        eid = str(g["id"])
+        rows = db.all(
+            "SELECT DISTINCT m.provider_event_id, m.series FROM sports_game_market_lines m "
+            "JOIN sports_game_line_state s ON s.key='mkt:kalshi:' || m.provider_market_id AND s.last_id=m.id "
+            "WHERE m.league=? AND m.event_id=? AND m.source='kalshi' AND m.late=0 "
+            "AND s.last_seen_at>=? AND s.last_seen_at<=? ORDER BY m.series LIMIT 32",
+            (league, eid, iso(now - timedelta(hours=24)), iso(now)))
+        for r in rows:
+            key, code = r["provider_event_id"], r["series"]
+            if (code in series and series[code][1] == "game" and isinstance(key, str)
+                    and re.fullmatch(code + r"-[A-Z0-9]{7,64}", key)):
+                wanted[key] = (code, eid)
+    # Reject outdated or mismatched anchors before they can displace ordinary game discovery.
+    references = [{"ticker": k, "_date": kalshi_lines.event_date(k), "_codes": kalshi_lines.teams_of(k),
+                   "team_code": None, "event_id": None} for k in wanted]
+    matched = kalshi_lines.match(references, league, scheduled)
+    wanted = {r["ticker"]: wanted[r["ticker"]] for r in matched
+              if r["event_id"] == wanted[r["ticker"]][1]}
+    if not any(series[code][0] == "winner" for code, _ in wanted.values()):
+        return {}
+    # Keep winner and spread anchors first, across upcoming events. Leave room for all ten player series.
+    order = {"winner": 0, "margin_over": 1, "total_over": 2}
+    return dict(sorted(wanted.items(), key=lambda pair: order.get(series[pair[1][0]][0], 3))[:10])
+
+
+def _shared_prices(db, lg, games, now, clock, window, anchors):
+    from .. import kalshi_window
+    key = lg["key"]
+    wanted = {ticker: code for ticker, (code, _) in anchors.items()}
+    wanted.update(list(window["wanted"].items())[:20 - len(wanted)])
+    fid = store.start_fetch(db, "kalshi-window", key, now=now)
+    try:
+        read = kalshi_window.player_batch(wanted, game_tickers=anchors)
+        at = dt(read["received"])
+        upcoming = [g for g in games if g.get("start") and dt(g["start"]) > at]
+        events = [ev for series, entries in read["events"].items() if series in kalshi_lines.SERIES[key]
+                  for ev in entries]
+        rows = kalshi_lines.match(kalshi_lines.parse(events, key), key, upcoming)
+        rows = [r for r in rows if r["event_id"] and r["event_id"] == anchors[r["provider_event_id"]][1]]
+        # Partial game and player observations have separate stores, completed reads and provenance.
+        new = store.save_market_lines(db, rows, now=at) if rows else 0
+        window["read"] = read
+        store.finish_fetch(db, fid, bool(rows), new, error=None if rows else "no matched game quotes", now=at)
+        return {"matched": len(rows), "new_rows": new, "requests": 1, "partial": True}
+    except (net.HttpError, ValueError) as err:
+        store.finish_fetch(db, fid, False, http_status=getattr(err, "status", None),
+                           error=net.error_label(err), now=clock())
+        return {"error": net.error_label(err), "partial": True, "requests": int(not getattr(err, "held", False))}
+
+
+def tick(db, leagues=LEAGUES, now=None, clock=None, *, player_window=None):
     """One scheduled pass -> summary. {"busy": True} when another tick holds the lease. `now` decides what is due;
     `clock` stamps observations (default: the real clock; tests pass a fixed one)."""
     clock = clock or ((lambda: now) if now else _now)
@@ -392,9 +457,16 @@ def tick(db, leagues=LEAGUES, now=None, clock=None):
                     _mark(db, f"injuries:{key}", now)
                 games = _games_window(lg, now, 0, 8)
                 info["context"] = _context(db, lg, games, now, clock)
-                if _due(db, f"kalshi:{key}", EVERY_MIN["kalshi"], now):
-                    info["kalshi"] = _kalshi(db, lg, games, now, clock)
-                    _mark(db, f"kalshi:{key}", now)
+                if (_due(db, f"kalshi:{key}", EVERY_MIN["kalshi"], now)
+                        and _due(db, f"kalshi-share:{key}", EVERY_MIN["kalshi"], now)):
+                    anchors = _share_games(db, key, games, now) if player_window else {}
+                    if anchors:
+                        info["kalshi"] = _shared_prices(db, lg, games, now, clock, player_window, anchors)
+                        # This is a budget timestamp, not a game success or full discovery marker.
+                        _mark(db, f"kalshi-share:{key}", now)
+                    else:
+                        info["kalshi"] = _kalshi(db, lg, games, now, clock)
+                        _mark(db, f"kalshi:{key}", now)
             except Exception as e:                       # one league's failure never stops the other
                 info["error"] = f"{type(e).__name__}: {str(e)[:200]}"
             take_lease(db, now)

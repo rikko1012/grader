@@ -50,7 +50,7 @@
  // Provider IDs, never artwork URLs or untrusted labels from a quote. Optional
  // decoration only: every name, abbreviation, price and action stays in place.
  const logoIds=new Set(['prizepicks','underdog','sleeper','dabble','splash','epick','hotstreak','draftkings',
-   'unibet_au','fanduel','betrivers','hardrockbet','thunderpick','kalshi','polymarket','bovada']);
+   'unibet_au','fanduel','betrivers','hardrockbet','thunderpick','kalshi','polymarket','novig','bovada']);
  function bookLogo(id){
    return logoIds.has(id)?'<i class="pg-book-logo" data-book="'+id+'" aria-hidden="true"></i>':'';
  }
@@ -105,28 +105,82 @@
    const openQuote=x=>trading(x)&&
      (x.status==null||['open','active','trading'].includes(x.status));
    const hasAsk=x=>openQuote(x)&&x.offered===true&&finite(x.ask)&&x.ask>0&&x.ask<1;
+   const quoteKinds={novig:'ask',kalshi:'ask',polymarket:'ask',fanduel:'decimal',betrivers:'decimal',
+     bovada:'decimal',hardrockbet:'decimal',draftkings:'decimal',epick:'decimal',dabble:'raw',
+     splash:'chance',sleeper:'multiplier',hotstreak:'multiplier'};
+   const supportedQuote=id=>env.exchanges?.has(id)||(env.EXTRA||[]).some(x=>x.id===id);
+   function priced(r,sd){
+     const o=r.offer,x=o[sd],kind=o.price_kind||'ask';
+     if(!openQuote(x)||x.offered!==true)return false;
+     if(kind==='ask')return hasAsk(x)&&x.price==null&&x.payout==null;
+     if(x.ask!=null)return false;
+     if(kind==='multiplier')return finite(x.payout)&&x.payout>0&&x.price==null;
+     return finite(x.price)&&x.price>0&&x.payout==null&&
+       (kind==='raw'||(kind==='decimal'&&x.price>1)||(kind==='chance'&&x.price<1));
+   }
+   function quotePrice(r,sd){
+     if(!priced(r,sd))return '';
+     const x=r.offer[sd],kind=r.offer.price_kind;
+     if(kind==='raw')return x.price.toFixed(2);
+     if(kind==='multiplier')return x.payout.toFixed(2)+'x';
+     if(kind==='chance')return (x.price*100).toFixed(1)+'%';
+     if(kind==='decimal'){
+       if(r.offer.platform==='epick')return x.price.toFixed(2);
+       const a=x.price>=2?Math.round((x.price-1)*100):-Math.round(100/(x.price-1));
+       return (a>0?'+':'')+a;
+     }
+     return Math.round(x.ask*10000)/100+'¢';
+   }
+   function quoteUnit(r){
+     const o=r.offer;
+     if(o.platform==='epick')return 'EPICK decimal price after fees';
+     if(o.price_kind==='raw')return 'Dabble price';
+     if(o.price_kind==='multiplier')return 'Side multiplier';
+     if(o.price_kind==='chance')return 'Implied chance';
+     return o.price_kind==='decimal'?'American odds':'Contract asks';
+   }
+   const comparisonKey=r=>JSON.stringify([r.sport,r.event?.id,r.player?.id,r.player?.key,r.market?.stat,
+     r.market?.period,Date.parse(r.event?.start_utc)]);
+   function validIdentity(r){
+     const p=r.player,t=r.event,m=r.market,o=r.offer;
+     if(![p?.key,t?.id,m?.stat,m?.period,o.offer_id,o.revision].every(v=>typeof v==='string'&&v.trim())||
+       !(typeof p.id==='string'&&p.id.trim()||Number.isSafeInteger(p.id)&&p.id>0))return false;
+     const fixed=r.comparison_only===true;
+     // Original NBA / NFL exchange strikes keep the sports adapter's strict format.
+     if(!fixed||r.sport==='nba'||r.sport==='nfl'){
+       if(!t.id.startsWith(r.sport+':')||typeof p.id!=='string'||!p.id.startsWith(r.sport+':')||
+        p.id.toLowerCase().replace(/[^a-z0-9]/g,'')!==p.key)return false;
+     }
+     const fields=[t.id,p.key,m.stat,m.period,''];
+     const prefixes=[[r.sport,...fields].join('.')];
+     if(fixed)prefixes.push(fields.join('|'));
+     return prefixes.some(pre=>{
+       const line=typeof r.key==='string'&&r.key.startsWith(pre)?r.key.slice(pre.length):'';
+       return /^-?\d+(?:\.\d+)?$/.test(line)&&Number(line)===o.line;
+     });
+   }
    function exchangeUntil(r,now){
-     const o=r.offer,p=r.player,t=r.event,m=r.market;
-     if(!env.exchanges?.has(o.platform)||r.extra||r.state?.kind!=='ok'||t?.status!=='scheduled'||t.started||!trading(t)||
-        !openQuote(o)||!openQuote(m)||!openQuote(r.state)||!finite(o.line)||o.line<0||o.revision_kind!=='exact'||
-        ![p?.id,p?.key,t.id,m.stat,m.period,o.offer_id,o.revision].every(v=>typeof v==='string'&&v.trim())||
-        !t.id.startsWith(r.sport+':')||!p.id.startsWith(r.sport+':')||
-        p.id.toLowerCase().replace(/[^a-z0-9]/g,'')!==p.key)return;
-     // workspace_sports.record_of binds the event, player, stat, period and exact line.
-     const prefix=[r.sport,t.id,p.key,m.stat,m.period,''].join('.');
-     const line=typeof r.key==='string'&&r.key.startsWith(prefix)?r.key.slice(prefix.length):'';
-     if(!/^\d+(?:\.\d+)?$/.test(line)||Number(line)!==o.line)return;
+     const o=r.offer,t=r.event,m=r.market,secondary=r.comparison_only===true;
+     if(!(secondary?supportedQuote(o?.platform):env.exchanges?.has(o?.platform))||
+        r.extra||r.state?.kind!=='ok'||t?.status!=='scheduled'||t.started||!trading(t)||
+        !openQuote(o)||!openQuote(m)||!openQuote(r.state)||!finite(o.line)||o.revision_kind!=='exact'||
+        (o.line<0&&!(secondary&&r.sport==='nhl'&&o.platform==='hotstreak'&&m?.stat==='plus_minus'&&m.period==='full_game'&&o.line>=-100))||
+        !validIdentity(r))return;
+     if(secondary&&(!r.exchange_only||!quoteKinds[o.platform]||o.price_kind!==quoteKinds[o.platform]))return;
      if([o.over,o.under].some(x=>typeof x?.offered!=='boolean'))return;
-     const offered=[o.over,o.under].filter(x=>x.offered);
-     if(!offered.length||!offered.every(hasAsk))return;
+     const offered=['over','under'].filter(sd=>o[sd].offered);
+     if(!offered.length||!offered.every(sd=>secondary?priced(r,sd):hasAsk(o[sd])))return;
      const seen=Date.parse(o.seen_at),limit=M.quoteUntil(r,now);
      if(!limit||!(seen<=now))return;
-     // market_column.FRESH_S applies to displayed readings. No consensus or fair value is computed here.
-     let end=Math.min(limit,seen+900000);
-     for(const x of [o,m,t,r.state,...offered])if(x.expires_at!=null)end=Math.min(end,Date.parse(x.expires_at));
+     if(o.platform==='novig'&&(!secondary||offered.length!==2||o.over.ask+o.under.ask<=1||
+           Math.abs(o.line%1)!==.5))return;
+     const life=o.platform==='novig'?180000:(!secondary||o.price_kind==='ask'||o.platform==='dabble'||o.platform==='splash'||o.platform==='sleeper'?900000:1800000);
+     let end=Math.min(limit,seen+life);
+     for(const x of [o,m,t,r.state,...offered.map(sd=>o[sd])])if(x.expires_at!=null)end=Math.min(end,Date.parse(x.expires_at));
      if(now<end)return end;
    }
    function expireExchanges(until,now){
+     env.noteDeadline?.(until);
      if(until>=nextExchange)return;
      nextExchange=until;clearTimeout(exchangeTimer);
      exchangeTimer=setTimeout(()=>{
@@ -136,12 +190,12 @@
    }
    // Additional strikes are quotes only. They have no card in the ordinary
    // indexes. Require the producer's exact revision, expiry and neutral read.
-   function ladderQuote(r,sport){
+   function ladderQuote(r,sport,platform='kalshi'){
      const o=r?.offer,m=r?.market,s=r?.scout;
-     return r?.exchange_only===true&&r.sport===sport&&o?.platform==='kalshi'&&r.state?.kind==='ok'&&
+     return r?.exchange_only===true&&r.sport===sport&&o?.platform===platform&&r.state?.kind==='ok'&&
        typeof o.offer_id==='string'&&/^s-[a-f0-9]{24}$/.test(o.offer_id)&&
        typeof o.revision==='string'&&/^d-[a-f0-9]{16}$/.test(o.revision)&&
-       typeof o.expires_at==='string'&&m?.line_type==='alternate'&&m.period==='full_game'&&
+       typeof o.expires_at==='string'&&m?.line_type==='alternate'&&(m.period==='full_game'||r.comparison_only===true)&&
        typeof r.player?.name==='string'&&r.player.name.trim()&&r.event?.id_kind==='canonical'&&
        typeof r.key==='string'&&r.history&&s&&typeof s==='object'&&!Array.isArray(s)&&
        !r.slip_ok&&r.market_chance==null&&!r.parity&&!r.payout&&!s.offer_fact&&
@@ -149,14 +203,14 @@
    }
    function exchangeIndex(sport,now){
      const b=R.boards[sport];
-     if(!['nba','nfl'].includes(sport)||!b?.at||b.error||b.refreshFailed||!b.recs)return;
+     if(!allowed().includes(sport)||!b?.at||b.error||b.refreshFailed||!b.recs)return;
      // The hub replaces the record map atomically. A tab, counter and saved filter all
      // consult the same cached set until a new response arrives or the first quote expires.
      let index=exchangeBoards.get(b.recs);
      if(index&&index.at<=now&&now<index.until){expireExchanges(index.until,now);return index;}
      index={at:now,until:Infinity,rows:new Set(),counts:new Map(),ladders:new Map()};
      const accept=r=>{
-       if(r.sport!==sport||!env.exchanges?.has(r.offer.platform)||r.state?.kind!=='ok'||env.unavailableReason(r))return;
+       if(r.sport!==sport||!(r.comparison_only?supportedQuote(r.offer?.platform):env.exchanges?.has(r.offer?.platform))||r.state?.kind!=='ok'||env.unavailableReason(r))return;
        const end=exchangeUntil(r,now);
        if(!end)return;
        index.rows.add(r);
@@ -167,7 +221,7 @@
      const extra=b.exchangeRows||[], seen=new Set(), conflicts=new Set();
      const track=id=>seen.has(id)?conflicts.add(id):seen.add(id);
      for(const r of b.recs.values()){
-       if(r.exchange_only)continue;
+       if(r.exchange_only||r.comparison_only||r.offer?.platform==='novig')continue;
        if(extra.length&&r.offer.platform==='kalshi'){track(key(r));track(r.key);}
        accept(r);
      }
@@ -176,33 +230,74 @@
        for(const r of candidates){track(key(r));track(r.key);}
        for(const r of candidates)if(!conflicts.has(key(r))&&!conflicts.has(r.key))accept(r);
      }
+     // Only use comparison-only rows when the same board still carries a
+     // canonical anchor for this exact event, player, stat and period.
+     const supplemental=[...(b.novigRows||[]).filter(x=>x?.offer?.platform==='novig'),
+       ...(b.comparisonRows||[]).filter(x=>x?.offer?.platform!=='novig')];
+     if(supplemental.length){
+       const anchors=new Map();
+       for(const r of b.recs.values()){
+         if(r.sport!==sport||r.exchange_only||r.inventory_only||r.view_only||r.event?.id_kind!=='canonical'||
+           r.event?.status!=='scheduled'||r.state?.kind!=='ok'||!r.player?.name||env.unavailableReason(r))continue;
+         const k=comparisonKey(r), a=anchors.get(k)||[];
+         a.push(r);anchors.set(k,a);
+       }
+       const candidates=supplemental.filter(r=>{
+         const id=r?.offer?.platform;
+         if(!r?.comparison_only||!supportedQuote(id)||!ladderQuote(r,sport,id))return false;
+         const keyPeriod=r.offer.source_period;
+         if(keyPeriod!==r.market.period&&!(sport==='soccer'&&keyPeriod==='regulation'&&
+           r.market.period==='full_game'&&['eng.1','esp.1','ita.1','ger.1','fra.1'].includes(r.event.competition)))return false;
+         return anchors.get(comparisonKey(r))?.some(a=>a.player.name===r.player.name&&
+           a.player.team===r.player.team&&a.player.opponent===r.player.opponent&&
+           a.market.stat_label===r.market.stat_label&&a.event.competition===r.event.competition&&
+           Date.parse(a.event.lock_utc)===Date.parse(r.event.lock_utc));
+       });
+       const slot=r=>r.offer.platform+'|'+r.key;
+       for(const r of candidates){track(key(r));track(slot(r));}
+       for(const r of candidates)if(!conflicts.has(key(r))&&!conflicts.has(slot(r)))accept(r);
+     }
      exchangeBoards.set(b.recs,index);
      expireExchanges(index.until,now);
      return index;
    }
    let openQuoteRow=null,quoteReturn=null;
    function localQuote(id){
-     if(H.book!=='kalshi'||typeof id!=='string')return;
+     if(!supportedQuote(H.book)||typeof id!=='string')return;
      const sport=id.split('|',1)[0];
      if((H.sport!=='all'&&H.sport!==sport)||!allowed().includes(sport))return;
-     return exchangeIndex(sport,C.serverNow())?.ladders.get(id);
+     const row=exchangeIndex(sport,C.serverNow())?.ladders.get(id);
+     return row?.offer.platform===H.book?row:undefined;
+   }
+   function quoteHtml(r){
+     const o=r.offer,m=r.market;
+     const prices=['over','under'].filter(k=>priced(r,k)).map(k=>
+       '<div><span>'+(k==='over'?'Over':'Under')+' '+e(o.line)+'</span><strong>'+e(quotePrice(r,k))+'</strong></div>').join('');
+     return '<h2 id="rx-title">'+e(r.player.name)+'</h2><p>'+e(m.stat_label||m.stat)+' · '+
+       e(o.source_period==='regulation'?'Regulation time':m.period_label||m.period)+'</p>'+
+       '<p>'+e(r.event.label||[r.player.team,r.player.opponent].filter(Boolean).join(' vs '))+' · '+e(when(r.event.start_utc))+'</p>'+
+       '<section class="rx-exchange"><h3>'+bookLogo(o.platform)+e(display(o.platform))+' · '+e(quoteUnit(r))+'</h3>'+prices+'</section>'+
+       (o.platform==='novig'?'<p>Price per $1 payout before fees. Both sides use the opposite resting bid.</p>':'')+
+       (o.platform==='dabble'?'<p>Dabble sets the final payout for the complete entry.</p>':'')+
+       '<p>Checked '+e(when(o.seen_at))+'. View only. No grade or slip is available for this '+(o.price_kind&&o.price_kind!=='ask'?'line':'contract')+'.</p>';
    }
    function quoteSheet(id){
      const r=localQuote(id);
      if(!r)return false;
-     const o=r.offer,m=r.market;
-     const asks=['over','under'].filter(k=>hasAsk(o[k])).map(k=>
-       '<div><span>'+(k==='over'?'Over':'Under')+' '+e(o.line)+'</span><strong>'+e(Math.round(o[k].ask*10000)/100)+'¢</strong></div>').join('');
      openQuoteRow=r;quoteReturn=document.activeElement;
-     openSheet('<h2 id="rx-title">'+e(r.player.name)+'</h2><p>'+e(m.stat_label||m.stat)+' · '+e(m.period_label||m.period)+'</p>'+
-       '<p>'+e(r.event.label||[r.player.team,r.player.opponent].filter(Boolean).join(' vs '))+' · '+e(when(r.event.start_utc))+'</p>'+
-       '<section class="rx-exchange"><h3>'+bookLogo(o.platform)+e(display(o.platform))+' · Contract asks</h3>'+asks+'</section>'+
-       '<p>Checked '+e(when(o.seen_at))+'. View only. No grade or slip is available for this contract.</p>',
-       button('close','Done','','class="rx-primary"'),'contract');
+     openSheet(quoteHtml(r),button('close','Done','','class="rx-primary"'),'contract');
      return true;
    }
    const exchange={
-     localQuote,quoteSheet,
+     localQuote,quoteSheet,quotePrice,quoteUnit,bookName:id=>display(id),
+     forPlayer(r){
+       const q=exchangeIndex(r.sport,C.serverNow());
+       if(!q)return [];
+       const ident=comparisonKey(r);
+       return [...q.ladders.values()].filter(x=>comparisonKey(x)===ident)
+         .sort((a,b)=>Math.abs(r.offer.line-a.offer.line)-Math.abs(r.offer.line-b.offer.line)||
+           a.offer.platform.localeCompare(b.offer.platform)||a.offer.line-b.offer.line);
+     },
      rows(id,sports){
        const now=C.serverNow(),rows=[];
        for(const sport of sports)for(const r of exchangeIndex(sport,now)?.rows||[])if(r.offer.platform===id)rows.push(r);
@@ -214,7 +309,7 @@
      },
      matches(r,side){
        return exchangeIndex(r.sport,C.serverNow())?.rows.has(r)&&
-         (side==='all'||(['over','under'].includes(side)&&hasAsk(r.offer[side])));
+         (side==='all'||(['over','under'].includes(side)&&priced(r,side)));
      }
    };
    const host=$('hub-board-section'), title=host.querySelector('.h-table-title');
@@ -468,7 +563,7 @@
      return true;
    }
    const ids=()=>[...new Set(['prizepicks','underdog',...(env.EXTRA||[]).map(x=>x.id),...Array.from($('hub-platform')?.querySelectorAll('[data-hub="book"]')||[],b=>b.dataset.id).filter(x=>x!=='all')])];
-   const display=id=>({prizepicks:'PrizePicks',underdog:'Underdog',fanduel:'FanDuel',betrivers:'BetRivers',unibet_au:'Unibet AU',hardrockbet:'Hard Rock Bet',kalshi:'Kalshi',polymarket:'Polymarket'}[id]||(env.EXTRA||[]).find(x=>x.id===id)?.label||pool.find(r=>r.offer.platform===id)?.offer.platform_label||id);
+   const display=id=>({prizepicks:'PrizePicks',underdog:'Underdog',fanduel:'FanDuel',betrivers:'BetRivers',unibet_au:'Unibet AU',hardrockbet:'Hard Rock Bet',kalshi:'Kalshi',polymarket:'Polymarket',novig:'Novig'}[id]||(env.EXTRA||[]).find(x=>x.id===id)?.label||pool.find(r=>r.offer.platform===id)?.offer.platform_label||id);
    function setApps(a){
      if(appsEdited||!a)return;
      order=M.strings(a.order,40).filter(id=>ids().includes(id));
@@ -614,7 +709,7 @@
      }
    }
    const bookBar=$('hub-platform');
-   if(bookBar&&allowed().some(s=>s==='nba'||s==='nfl'))for(const [id,short] of env.exchanges||[]){
+   if(bookBar&&allowed().length)for(const [id,short] of env.exchanges||[]){
      const b=document.createElement('button');
      b.type='button';b.dataset.hub='book';b.dataset.id=id;b.hidden=true;b.textContent=short;
      b.setAttribute('aria-pressed','false');b.title=display(id)+' · Exchange contract asks (research only)';
@@ -669,7 +764,7 @@
      const mode=H.view==='games'?'games':pane;
      const count=Object.keys(f).filter(x=>!['asc','periods','role'].includes(x)).length;
      const tabs=Object.entries(panes).map(([id,label])=>button('pane',label,id,'aria-pressed="'+(id===mode)+'" title="'+labels[id]+'"')).join('');
-     const links=(!env.exchanges?.has(H.book)&&buildFrom?.allows(mode)?button('use-view','Build<span> from view</span>','','aria-label="Build from this view" aria-haspopup="dialog" title="Auto-build from these lines"'):'')+button('share',icon('link'),'','aria-label="Copy link to this view" title="Copy link to this view"');
+     const links=(!env.exchanges?.has(H.book)&&!(list.length&&list.every(r=>r.comparison_only))&&buildFrom?.allows(mode)?button('use-view','Build<span> from view</span>','','aria-label="Build from this view" aria-haspopup="dialog" title="Auto-build from these lines"'):'')+button('share',icon('link'),'','aria-label="Copy link to this view" title="Copy link to this view"');
      const mobile=button('more',(mode==='board'||mode==='form'?'Explore':compact[mode]||panes[mode])+icon('down',14),'','aria-haspopup="dialog" aria-label="Explore research views" class="rx-explore" aria-expanded="'+(dlg.open&&dlg.dataset.kind==='pages')+'" aria-pressed="'+!['board','form'].includes(mode)+'"');
      const markup='<div class="rx-tabs">'+tabs+mobile+'</div><div class="rx-actions">'+links+button('filters',icon('filters')+' Refine'+(count?'<b>'+count+'</b>':''),'','aria-haspopup="dialog" aria-expanded="'+(dlg.open&&dlg.dataset.kind==='filters')+'"')+'</div>';
      setMarkup(bar,markup);
@@ -1151,11 +1246,11 @@
      }).join('')+'</div>',24)+'<p class="rx-foot">Entry is the break-even chance from the listed payout. Every comparison keeps the original grade, stake and restrictions.</p>';
    }
    function paint(shown){
-     list=shown;selectedForBuild=env.exchanges?.has(H.book)?[]:shown;
+     list=shown;selectedForBuild=env.exchanges?.has(H.book)?[]:shown.filter(r=>!r.comparison_only);
      if(dlg.open&&dlg.dataset.kind==='contract'&&openQuoteRow&&localQuote(key(openQuoteRow))!==openQuoteRow){
-       const box=dlg.querySelector('.rx-inner');
-       if(box)box.innerHTML='<h2 id="rx-title">Quote unavailable</h2><p role="status">Check the current lines on the board.</p>';
-       openQuoteRow=null;
+       const box=dlg.querySelector('.rx-inner'),next=localQuote(key(openQuoteRow));
+       if(box)box.innerHTML=next?quoteHtml(next):'<h2 id="rx-title">Quote unavailable</h2><p role="status">Check the current lines on the board.</p>';
+       openQuoteRow=next||null;
      }
      let initialGaps;
      if(entry?.pending&&focus){

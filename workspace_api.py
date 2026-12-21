@@ -1673,7 +1673,7 @@ def get_me(h, srv, q, member, scratch, name):
                         "owner": bool(scratch) or bool(h._sports_owner()),
                         "features": {"workspace_v2": os.environ.get("SCOUT_WORKSPACE_V2") == "1",
                                      **({"iphone_welcome": True} if welcome else {}),
-                                     **({"exchange_filters": True} if (sports.get("nba") or sports.get("nfl"))
+                                     **({"exchange_filters": True, **({"novig_quotes": True} if __import__("novig_quotes").enabled() else {})} if any(sports.values())
                                         and os.getenv("SCOUT_RESEARCH_1220") != "0" and market_column.enabled()
                                         and _v3_request(h) else {}),
                                      **({'expansion_sports': expansion} if expansion else {}),
@@ -1859,6 +1859,11 @@ def _book_lines(srv, sports):
                 if at:
                     _BOOK_LINES_AT[(pid, sport)] = at
                 f = {k: v for k, v in (("state", state), ("at", at or _BOOK_LINES_AT.get((pid, sport)))) if v}
+                if pid == "dabble" and n:
+                    ends = book_providers.state("dabble").get("deadlines") or {}
+                    end = next((d for d in ends.get(sport, ()) if d > now), None)
+                    if end:
+                        f["expires_at"] = datetime.fromtimestamp(end, timezone.utc).isoformat()
                 if f:
                     feeds.setdefault(pid, {})[sport] = f
                 if n is not None:
@@ -1877,7 +1882,8 @@ def _book_lines(srv, sports):
         if kept:
             doc["kept"] = kept
         return 200, json.dumps(doc, separators=(",", ":")).encode()
-    return srv.shared(("ws_book_lines", tuple(sports)), compute, ttl=BOOK_LINES_TTL, stale=BOOK_LINES_STALE_S)
+    return book_providers.shared_with_dabble(srv, ("ws_book_lines", tuple(sports)), compute, sports,
+                                              ttl=BOOK_LINES_TTL, stale=BOOK_LINES_STALE_S)
 
 
 def get_book_lines(h, srv, q, member, scratch, name):
@@ -1918,7 +1924,7 @@ def get_game_books(h, srv, q, member, scratch, name):
     if not access(h, srv, q).get(league):
         return h.send(404, {"error": "not found"})
     import workspace_game_books
-    status, body = workspace_game_books.shared(srv, league)
+    status, body = workspace_game_books.priced(srv, league)
     return h.send(status, body)
 
 
@@ -2053,6 +2059,22 @@ def get_sport_lines(h, srv, q, member, scratch, name):
     return h.send(200, {"sport": sport, "books": sorted(books)})
 
 
+def _comparison_body(h, sport, snap, body):
+    # Keep separate quotes off all ordinary record, grade, card and slip indexes.
+    if not snap or not _v3_request(h) or os.getenv("SCOUT_RESEARCH_1220") == "0":
+        return body
+    if sport in ("nba", "nfl") and not snap.get("exchange_on"):
+        return body
+    import market_column
+    if not market_column.enabled():
+        return body
+    try:
+        import supplemental_quotes
+        return supplemental_quotes.attach(sport, snap, body)
+    except Exception:
+        return body
+
+
 def get_board(h, srv, q, member, scratch, name):
     sport = _sport_q(h, srv, q)
     if sport is None:
@@ -2061,16 +2083,18 @@ def get_board(h, srv, q, member, scratch, name):
         snap = snapshot(srv)
         if snap is None:
             return h.send(503, {"error": "board_unavailable"})
-        return h.send_shared(("ws_board",), 200, snap["body"], keep=60)
+        return h.send_shared(("ws_board",), 200, _comparison_body(h, sport, snap, snap["body"]), keep=60)
     snap = _adapter("lol").snapshot(srv) if sport == "lol" else _adapter(sport).snapshot(srv, sport)
     if sport in ("nba","nfl"):
         import workspace_listings
         listing=workspace_listings.view(srv,sport,snap)
-        if listing:
-            return h.send_shared(("ws_board",sport),200,listing["body"],keep=60)
+        if listing or snap:
+            body = (listing or snap)["body"]
+            body = _comparison_body(h, sport, snap, body)
+            return h.send_shared(("ws_board", sport), 200, body, keep=60)
     if snap is None:
         return h.send(503, {"error": "board_unavailable"})
-    return h.send_shared(("ws_board", sport), 200, snap["body"], keep=60)
+    return h.send_shared(("ws_board", sport), 200, _comparison_body(h, sport, snap, snap["body"]), keep=60)
 
 
 def _line_shared(h, srv, q):
@@ -2165,7 +2189,10 @@ def _line_for(srv, sport, book, rid):
                 return st, body, LINE_BUSY_TTL         # open reads the year instead of a chartless copy)
         return st, body
     import dfs_platforms                           # dfs-1 changes an extra book's line doc: its flag joins the key (() while off)
-    return srv.shared(("ws_line", sport, book, rid) + dfs_platforms.key(book) + state, compute, ttl=LINE_TTL)
+    key = ("ws_line", sport, book, rid) + dfs_platforms.key(book) + state
+    if book == "dabble":
+        return book_providers.shared_with_dabble(srv, key, compute, (sport,), ttl=LINE_TTL)
+    return srv.shared(key, compute, ttl=LINE_TTL)
 
 
 def get_line(h, srv, q, member, scratch, name):

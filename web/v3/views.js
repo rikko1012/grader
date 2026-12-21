@@ -10,6 +10,7 @@
       the server-clock anchor (X-Served-At) for Thunderpick quote ages, a Thunderpick price only while current and before the start,
       exchange prices oriented to the card's first team (Kalshi's other YES contract kept apart), only usable, not-started matches,
       a league whose feed answers 404 is hidden, older NBA / NFL odds only on request. Open details and focus survive each repaint.
+      Other leagues use only saved /research-games midpoints. Only an explicit league check can read /team-odds.
    2. Line moves (bump = a line moved from its opening) and 3. Lines differ (discrepancy = books list different lines): the board
       with the hub's own quick filter on (#hub-movedOnly, #hub-diff), as the approved mocks build them: a note above the chips, the
       chip named as the button, entries in Views and More, and a #/board?v3=moves|differ link. In Lines differ every row also states
@@ -39,7 +40,10 @@
 
   /* ================================================================ 1. Moneylines */
   var LEAGUES = ['nba', 'nfl', 'lol', 'soccer', 'tennis'];
-  var NAMES = {cs2: 'CS2', lol: 'LoL', nba: 'NBA', nfl: 'NFL', soccer: 'Soccer', tennis: 'Tennis'};
+  var REFERENCES = ['dota', 'valorant', 'cod', 'nhl', 'wnba', 'mlb', 'cbb', 'cfb'];
+  var ML_SPORTS = ['cs2'].concat(LEAGUES, REFERENCES);
+  var NAMES = {cs2: 'CS2', lol: 'LoL', nba: 'NBA', nfl: 'NFL', soccer: 'Soccer', tennis: 'Tennis',
+    dota: 'Dota 2', valorant: 'Valorant', cod: 'CoD', nhl: 'NHL', wnba: 'WNBA', mlb: 'MLB', cbb: 'CBB', cfb: 'CFB'};
   var PLAT = {polymarket: 'Polymarket', kalshi: 'Kalshi'};
   /* Loading (2026-11-30, finding B): every feed loads on its own - one hung or failed sport never holds the others. Each request
      has a deadline (DEADLINE_MS, aborted) and at most one retry after a short wait with jitter (401 / 404 never retried),
@@ -52,6 +56,9 @@
   var ML = {data: null, at: 0, served: null, err: null, failedAt: 0}, FEEDS = {}, AUTH = null, INFLIGHT = {};
   var ST = {sport: 'all', older: false, q: '', more: {}, loading: false, checked: 0};
   var sec = null, list = null, mlOn = false, opening = false;
+  var refs = {}, refExpiry = null, refChoice = '', refNote = '', refIndex = null;
+  var refTimer = null, refQueue = [], refJobs = 0, refBlocked = false;
+  var REF_MAX_MS = 600000, REF_CHECK_MS = 120000;  /* team_odds.POLY_LIMIT_S and POLY_EVERY_S */
 
   /* -- the classic tab's rules (web/index.html ML_RENDER block), unchanged */
   function agoMs(ms) {
@@ -425,6 +432,108 @@
       '<p><b>Exchanges.</b> Polymarket and Kalshi: each platform’s bid/ask midpoint for the first team, shown to 0.1%, when the quote is open, current and tight. A last trade is never used as a price.</p>' +
       '<p>Expand the Grader pick to see which factors favour each team. The pick carries no stake or recommendation to wager.</p></div></details>')};
   }
+  /* The directory already matched the winner market to a board id. A cached board can supply
+     kickoff and veto a changed event. Never infer the start from expiry or join on a team name. */
+  function refEvent(sport, id) {
+    if (!refIndex) {
+      refIndex = new Map();
+      var records = V.boardRecs ? V.boardRecs() : {};
+      Object.keys(records).forEach(function (key) {
+        var r = records[key], e = r.event;
+        if (!e || REFERENCES.indexOf(r.sport) < 0) return;
+        var k = r.sport + '|' + e.id, prev = refIndex.get(k);
+        if (e.status !== 'scheduled' || !Array.isArray(e.teams) || e.teams.length !== 2 ||
+            (prev && (prev.start_utc !== e.start_utc || !e.teams.every(function (t) { return prev.teams.includes(t); })))) {
+          refIndex.set(k, false);
+        } else if (!refIndex.has(k)) refIndex.set(k, e);
+      });
+    }
+    return refIndex.get(sport + '|' + id);
+  }
+  function references(sport) {
+    var doc = refs[sport] && refs[sport].doc, m = window.ScoutMetrics;
+    if (!doc || !m || !m.price || AUTH) return [];
+    var now = feedNow(doc), out = [], seen = new Set();
+    Object.keys(doc.events).forEach(function (id) {
+      var q = doc.events[id];
+      if (!id || id.length > 256 || id.includes(':combo:') ||
+          !((id.startsWith(sport + ':') && id.length > sport.length + 1) || (sport === 'dota' && /^(pp|ud)-.+/.test(id))) ||
+          !q || q.source !== 'Polymarket' || q.kind !== 'chance' || q.draw != null ||
+          q.suspended || q.started || q.stale || q.closed || q.in_play || q.active === false ||
+          !Array.isArray(q.prices) || !Array.isArray(q.teams) ||
+          !q.teams.every(function (t) { return typeof t === 'string' && t.length <= 120; }) ||
+          typeof q.seen_at !== 'string' || typeof q.expires_at !== 'string' ||
+          !(Date.parse(q.seen_at) <= doc._served)) return;
+      var p = m.price(q, now);
+      if (!p || Date.parse(p.at) > now || Math.abs(p.quotes[0] + p.quotes[1] - 1) > 0.00011) return;
+      var e = refEvent(sport, id), start = e ? e.start_utc : q.start;
+      if (e === false || (e && !p.teams.every(function (t) { return e.teams.includes(t); })) ||
+          ((e || q.start != null) && !(typeof start === 'string' && Date.parse(start) > now)) ||
+          (e && q.start != null && Date.parse(q.start) !== Date.parse(start))) {
+        delete doc.events[id];  /* a rejected event cannot reappear from this private copy after a board is cleared */
+        return;
+      }
+      var until = Math.min(Date.parse(p.until), Date.parse(p.at) + REF_MAX_MS, start ? Date.parse(start) : Infinity);
+      if (!(until > now)) return;
+      /* Two prop apps can carry the same quoted sides in different order. Count an identical display once. */
+      var sides = p.teams.map(function (t, i) { return [t, p.quotes[i]]; });
+      var unique = JSON.stringify([start, sides.slice().sort()]);
+      if (seen.has(unique)) return;
+      seen.add(unique);
+      out.push({id: id, sides: sides, at: p.at, now: now, start: start, until: until});
+    });
+    return out.sort(function (a, b) { return (Date.parse(a.start) || Infinity) - (Date.parse(b.start) || Infinity); });
+  }
+  function referenceSection(sport, rows, term) {
+    var scope = ['dota', 'valorant', 'cod'].includes(sport) ? 'Series winner' : 'Game winner';
+    var shown = rows.filter(function (g) {
+      return !term || [NAMES[sport], 'Polymarket', g.sides[0][0], g.sides[1][0]].some(function (t) { return fold(t).includes(term); });
+    });
+    var cap = ST.sport === 'all' && !ST.more[sport] ? 3 : Infinity;
+    var cards = shown.slice(0, cap).map(function (g) {
+      var teams = g.sides.map(function (side) {
+        return '<span><bdi>' + esc(side[0]) + '</bdi><strong>' + pct(side[1]) + '</strong></span>';
+      }).join('');
+      return '<article class="v3x-ml v3x-reference" tabindex="-1" data-ml-game="' + esc(JSON.stringify([sport, g.id])) + '">' +
+        '<div class="v3x-ref-info"><b>Polymarket</b>' +
+        (g.start ? '<time datetime="' + esc(g.start) + '"><span class="sc-sr">Starts </span>' + esc(when(g.start)) + '</time>' : '') +
+        '<span>Read ' + esc(ago(g.at, g.now) + clock(g.at)) + '</span></div>' +
+        '<h3 class="v3x-ref-sides">' + teams + '</h3><div class="v3x-split__bar" aria-hidden="true">' +
+        '<i class="a" style="width:' + pct(g.sides[0][1]) + '"></i><i class="b" style="flex:1"></i></div></article>';
+    }).join('');
+    var more = shown.length > cap ? '<button type="button" class="sc-btn v3x-more" data-v3x-more="' + sport + '">Show ' +
+      (shown.length - cap) + ' more ' + (shown.length - cap === 1 ? 'game' : 'games') + '</button>' : '';
+    var note = '<p class="v3x-sub">Exchange midpoints for reference only. Available trade prices can differ.</p>';
+    var html = cards ? division(NAMES[sport], scope + ' · ' + shown.length, '<div class="v3x-ref-grid">' + cards + '</div>' + more, note)
+      : ST.sport === sport ? emptyP('No matching games.') : '';
+    return {n: shown.length, all: rows.length, html: html};
+  }
+  function paintReferences() {
+    var visible = {}, next = Infinity, pick = sec.querySelector('.v3x-choose');
+    clearTimeout(refExpiry);
+    REFERENCES.forEach(function (sport) {
+      var rows = references(sport);
+      if (rows.length) visible[sport] = rows;
+      rows.forEach(function (g) { next = Math.min(next, g.until - g.now); });
+    });
+    if (next < Infinity) refExpiry = setTimeout(paintML, next + 1);
+    if (REFERENCES.includes(ST.sport) && !visible[ST.sport]) {
+      refNote = NAMES[ST.sport] + ' prices are no longer current. Showing all sports.';
+      ST.sport = 'all';
+      sec.querySelector('.v3x-pills').scrollLeft = 0;
+    }
+    var available = ML_SPORTS.filter(function (s) { return REFERENCES.includes(s) ? visible[s] : !(FEEDS[s] && FEEDS[s].hidden); });
+    var checks = REFERENCES.filter(function (s) { return !visible[s] && refs[s] && refs[s].enabled; });
+    pick.hidden = !!AUTH || (!checks.length && !Object.keys(visible).length);
+    if (!pick.hidden) {
+      var opt = function (s) { return '<option value="' + s + '">' + NAMES[s] + '</option>'; };
+      var options = '<option value="" disabled selected>Leagues</option><option value="all">All</option>' + available.map(opt).join('') +
+        (checks.length ? '<optgroup label="Check prices">' + checks.map(opt).join('') + '</optgroup>' : '');
+      if (pick._choices !== options) { pick.innerHTML = options; pick._choices = options; }
+      pick.value = '';
+    }
+    return visible;
+  }
   /* the count line: what the sections below list - the selected sport, the search, current prices only */
   function countLine(term, counts) {
     var keys = Object.keys(counts);
@@ -437,7 +546,7 @@
       var c = counts[ST.sport] || {n: 0}, unit = ST.sport === 'cs2' ? 'match' : 'game', pl = unit === 'match' ? 'matches' : 'games';
       return '<b>' + srch + NAMES[ST.sport] + ' · ' + c.n + ' ' + (c.n === 1 ? unit : pl) + ' with prices</b>' + (st ? ' · ' + esc(st) : '');
     }
-    var parts = ['cs2'].concat(LEAGUES).filter(function (k) { return counts[k] && counts[k].n; }).map(function (k) { return NAMES[k] + ' ' + counts[k].n; });
+    var parts = ML_SPORTS.filter(function (k) { return counts[k] && counts[k].n; }).map(function (k) { return NAMES[k] + ' ' + counts[k].n; });
     return '<b>' + srch + n + ' upcoming with prices</b>' + (parts.length ? ' · ' + esc(parts.join(' · ')) : '') + (st ? ' · ' + esc(st) : '');
   }
   /* owner 2026-11-30: a signed-in visitor without access also sees every plan (the server's plans.py list in the 401 answer) */
@@ -468,11 +577,13 @@
   function paintML() {
     if (!sec || !mlOn) return;
     if (FEEDS[ST.sport] && FEEDS[ST.sport].hidden) ST.sport = 'all';
+    var visible = paintReferences();
     sec.querySelectorAll('[data-v3x-sport]').forEach(function (b) {
-      var k = b.getAttribute('data-v3x-sport'), hide = !!(FEEDS[k] && FEEDS[k].hidden);
+      var k = b.getAttribute('data-v3x-sport'), hide = REFERENCES.includes(k) ? !visible[k] : !!(FEEDS[k] && FEEDS[k].hidden);
       if (b.hidden !== hide) b.hidden = hide;
       b.setAttribute('aria-pressed', String(ST.sport === k));
     });
+    sportEdges();
     var older = sec.querySelector('.v3x-older');
     older.hidden = !(ST.sport === 'all' || ST.sport === 'nba' || ST.sport === 'nfl') || !!(FEEDS.nba && FEEDS.nba.hidden && FEEDS.nfl && FEEDS.nfl.hidden);
     var term = fold(ST.q.trim()), counts = {}, html = '';
@@ -482,8 +593,14 @@
         var s = leagueSection(k, term); counts[k] = s; if (ST.sport !== 'cs2') html += s.html;
       });
       if (ST.sport === 'all' || ST.sport === 'cs2') { var c = cs2Section(term); counts.cs2 = c; html += c.html; }
+      Object.keys(visible).forEach(function (k) {
+        if (ST.sport !== 'all' && ST.sport !== k) return;
+        var s = referenceSection(k, visible[k], term);
+        counts[k] = s; html += s.html;
+      });
     }
     var cl = AUTH ? '' : countLine(term, counts), cEl = sec.querySelector('.v3x-ml-count');
+    if (!AUTH && refNote) cl = '<span class="v3x-ref-note">' + esc(refNote) + '</span>' + cl;
     if (cEl.innerHTML !== cl) cEl.innerHTML = cl;
     if (!ML.at && ST.loading && !Object.keys(FEEDS).length && !AUTH) { V.state(list, 'loading', {rows: 4, label: 'Loading prices'}); list._mlHtml = null; return; }
     if (list._mlHtml === html) return;                    /* nothing changed: leave the page as it is */
@@ -561,7 +678,7 @@
     var url = key === 'cs2' ? '/api/moneylines' : '/api/moneyline-games?league=' + key;
     fetchFeed(url, f).then(function (x) {
       if (f.cancelled) return;
-      if (x.status === 401) { AUTH = {signed_in: !!(x.doc && x.doc.signed_in), join: x.doc && x.doc.join, plans: x.doc && x.doc.plans}; failed(key, 'auth'); return; }
+      if (x.status === 401) { stopReferences(); AUTH = {signed_in: !!(x.doc && x.doc.signed_in), join: x.doc && x.doc.join, plans: x.doc && x.doc.plans}; failed(key, 'auth'); return; }
       if (x.status === 404 && key !== 'cs2') { FEEDS[key] = {hidden: true}; return; }
       var ok = x.status === 200 && x.doc && (key === 'cs2' ? Array.isArray(x.doc.matches) : x.doc.league === key && Array.isArray(x.doc.games));
       if (!ok) { failed(key, 'outage'); return; }
@@ -572,6 +689,84 @@
       if (INFLIGHT[key] === f) delete INFLIGHT[key];
       if (!f.cancelled) settle();
     }, function () { if (INFLIGHT[key] === f) delete INFLIGHT[key]; settle(); });
+  }
+  /* No producer reads on page load or on the minute timer. The member directory only
+     returns saved prices. One explicit league check at a time, shared with Refresh,
+     with the same per-sport cooldown as the server's provider cache, no retry. */
+  function selectSport(sport) {
+    refChoice = refNote = '';
+    ST.sport = sport;
+    paintML();
+    var b = sec.querySelector('[data-v3x-sport="' + ST.sport + '"]'), strip = sec.querySelector('.v3x-pills');
+    if (b && strip.scrollWidth > strip.clientWidth) {
+      var rect = b.getBoundingClientRect(), view = strip.getBoundingClientRect();
+      if (rect.left < view.left || rect.right > view.right) strip.scrollLeft += rect.left - view.left - (view.width - rect.width) / 2;
+    }
+  }
+  function stopReferences() {
+    refBlocked = true; refQueue = []; refs = {}; refChoice = refNote = '';
+    clearTimeout(refExpiry); clearTimeout(refTimer);
+  }
+  function readReference(sport, check) {
+    if (AUTH || refBlocked || !mlOn || document.hidden) return;
+    var state = refs[sport] || (refs[sport] = {}), now = Date.now();
+    if (check) {
+      if (!state.enabled) return;
+      if (REFERENCES.some(function (s) { return refs[s] && refs[s].check; }) || now < state.retry) {
+        refNote = now < state.retry ? 'Recently checked ' + NAMES[sport] + '. Allow two minutes between checks.' :
+          'A price check is in progress. Please wait for it to finish.';
+        paintML(); return;
+      }
+      /* A background directory read cannot consume the member's explicit selection.
+         Retire its token before aborting, so a late pending response cannot win. */
+      if (state.reading) {
+        var prev = state;
+        state = refs[sport] = Object.assign({}, prev);
+        if (prev.ctl) prev.ctl.abort();
+      }
+      state.retry = now + REF_CHECK_MS;
+      refChoice = sport; refNote = 'Checking ' + NAMES[sport] + ' prices…';
+      paintML();
+    } else if (state.reading || now < state.next) return;
+    state.reading = true; state.check = check; state.next = now + 55000;
+    return attempt('/api/upgrade/' + (check ? 'team-odds' : 'research-games') + '?sport=' + sport, state)
+      .catch(function () { return {}; }).then(function (x) {
+        state.reading = state.check = false;
+        if (refs[sport] !== state || AUTH) return;
+        var d = x.doc, ok = x.status === 200 && num(x.served) && d && d.sport === sport &&
+          d.events && typeof d.events === 'object' && !Array.isArray(d.events);
+        if (x.status === 401 || x.status === 403) stopReferences();
+        else if (x.status === 404) { state.enabled = false; state.doc = null; state.next = Date.now() + 300000; }
+        else if (ok) {
+          state.enabled = true;
+          if (!d.pending) state.doc = {events: d.events, _at: Date.now(), _served: x.served};
+        }
+        if (check && refChoice === sport && mlOn) {
+          refChoice = '';
+          if (ok && references(sport).length) { selectSport(sport); return; }
+          refNote = ok ? 'No current ' + NAMES[sport] + ' prices.' : 'Could not check ' + NAMES[sport] + ' prices.';
+        }
+        paintML();
+      });
+  }
+  function drainReferences() {
+    while (refJobs < 2 && refQueue.length && !refBlocked && !AUTH && mlOn && !document.hidden) {
+      var task = readReference(refQueue.shift(), false);
+      if (task) {
+        refJobs++;
+        task.finally(function () { refJobs--; drainReferences(); });
+      }
+    }
+  }
+  function savedReferences() {
+    if (!window.ScoutMetrics || !window.ScoutMetrics.price || AUTH || refBlocked || !mlOn || document.hidden) return;
+    clearTimeout(refTimer);
+    /* Let all six original requests start first. The hub may still be discovering member sports. */
+    refTimer = setTimeout(function () {
+      var allowed = typeof window.GraderMe === 'function' && window.GraderMe().sports;
+      refQueue = REFERENCES.filter(function (s) { return !Array.isArray(allowed) || allowed.includes(s); });
+      drainReferences();
+    }, 180);
   }
   function busyMark() {
     var b = sec && sec.querySelector('[data-v3x="ml-refresh"]');
@@ -586,7 +781,9 @@
   }
   /* mode: 'force' = Refresh (restarts a feed still waiting), 'open' = the view opens (30 s throttle), 'poll' = the minute re-read */
   function loadML(mode) {
-    if (mode === 'open' && Date.now() - ST.checked < 30000) { paintML(); return; }
+    if (mode === 'open' && Date.now() - ST.checked < 30000) { savedReferences(); paintML(); return; }
+    if (mode === 'force' && REFERENCES.includes(ST.sport)) readReference(ST.sport, true);
+    savedReferences();
     ['cs2'].concat(LEAGUES).forEach(function (k) {
       var f = INFLIGHT[k];
       if (f && (mode !== 'force' || Date.now() - f.t0 < 1500)) return;
@@ -603,27 +800,42 @@
     if (!mlOn || document.visibilityState !== 'visible') return;
     paintML();
     if (!AUTH && Date.now() - ST.checked > 60000) loadML('poll');
+    else savedReferences();
   });
 
+  function sportEdges() {
+    if (!mlOn || !sec) return;
+    var strip = sec.querySelector('.v3x-pills');
+    strip.classList.toggle('is-left', strip.scrollLeft > 3);
+    strip.classList.toggle('is-right', strip.scrollWidth - strip.clientWidth - strip.scrollLeft > 3);
+  }
   function buildML(h) {
     var center = h.querySelector('#hub-center');
     if (!center || $('v3-ml-section')) return;
     sec = document.createElement('section');
     sec.id = 'v3-ml-section'; sec.className = 'v3x-ml-sec'; sec.hidden = true; sec.setAttribute('aria-labelledby', 'v3-ml-title');
     var pills = '<button type="button" class="sc-pill" data-v3x-sport="all" aria-pressed="true">All</button><button type="button" class="sc-pill" data-v3x-sport="cs2" aria-pressed="false">CS2</button>' +
-      LEAGUES.map(function (k) { return '<button type="button" class="sc-pill" data-v3x-sport="' + k + '" aria-pressed="false">' + NAMES[k] + '</button>'; }).join('');
+      LEAGUES.concat(REFERENCES).map(function (k) { return '<button type="button" class="sc-pill" data-v3x-sport="' + k + '" aria-pressed="false"' + (REFERENCES.includes(k) ? ' hidden' : '') + '>' + NAMES[k] + '</button>'; }).join('');
     sec.innerHTML = '<div class="sc-lit v3x-lit"><div class="sc-lit__in v3x-lit__in"><div><h1 class="sc-lit__title" id="v3-ml-title" tabindex="-1">Moneylines</h1>' +
-      '<p class="sc-lit__meta">Series and game winners: compare upcoming games by team, source and time.</p></div>' +
+      '<p class="sc-lit__meta">Compare game and series winners by team, source and start time.</p></div>' +
       '<button type="button" class="sc-btn v3x-refresh" data-v3x="ml-refresh">Refresh</button></div></div>' +
-      '<div class="v3x-ml-body"><div class="v3x-pills" role="group" aria-label="Moneyline sport">' + pills + '</div>' +
-      '<div class="v3x-bar"><label class="v3x-search"><span class="sc-sr">Search moneylines</span><input type="search" placeholder="Search moneylines by team or event" aria-label="Search moneylines by team or event"></label>' +
+      '<div class="v3x-ml-body"><div class="v3x-sport-row"><div class="v3x-pills" role="group" aria-label="Moneyline sport">' + pills + '</div>' +
+      '<select hidden class="v3x-choose" aria-label="Choose a moneyline league or check prices"></select></div>' +
+      '<div class="v3x-bar"><label class="v3x-search"><span class="sc-sr">Search moneylines</span><input type="search" placeholder="Search by team or event" aria-label="Search moneylines by team or event"></label>' +
       '<label class="v3x-older"><input type="checkbox"> Include older game odds</label></div>' +
       '<p class="v3x-ml-count" role="status"></p><div class="v3x-ml-list"></div></div>';
     center.appendChild(sec);
     list = sec.querySelector('.v3x-ml-list');
+    sec.querySelector('.v3x-pills').addEventListener('scroll', sportEdges, {passive: true});
+    window.addEventListener('resize', sportEdges);
+    sec.querySelector('.v3x-choose').addEventListener('change', function (e) {
+      var k = e.target.value;
+      if (REFERENCES.includes(k) && !references(k).length) readReference(k, true);
+      else if (k === 'all' || ML_SPORTS.includes(k)) selectSport(k);
+    });
     sec.addEventListener('click', function (e) {
       var b = e.target.closest('[data-v3x-sport]');
-      if (b) { ST.sport = b.getAttribute('data-v3x-sport'); paintML(); return; }
+      if (b) { selectSport(b.getAttribute('data-v3x-sport')); return; }
       var m = e.target.closest('[data-v3x-more]');
       if (m) {                                /* Show more: focus moves to the first card it revealed */
         var k = m.getAttribute('data-v3x-more'), dv = m.closest('.v3x-division'), lbl = dv && dv.getAttribute('aria-label');
@@ -646,6 +858,7 @@
     if (!h || !sec) return;
     on = !!on && !!toolsSec() && !toolsSec().hidden;
     mlOn = on;
+    if (!on) { refChoice = refNote = ''; refQueue = []; clearTimeout(refExpiry); clearTimeout(refTimer); }
     h.classList.toggle('v3x-ml-on', on);
     if (sec.hidden === on) sec.hidden = !on;
     if (on) {
@@ -698,7 +911,14 @@
       (PROPS[key] || (PROPS[key] = [])).push(r);
     });
   }
-  document.addEventListener('scout-v3-recs', function () { PROPS = null; if (viewOn('differ')) soon(); });
+  document.addEventListener('scout-v3-recs', function () {
+    PROPS = refIndex = null;
+    if (viewOn('differ')) soon();
+    if (mlOn) { savedReferences(); if (Object.keys(refs).length) paintML(); }
+  });
+  document.addEventListener('scout:session-ended', function () {
+    stopReferences(); paintML();
+  });
   var SHORT = {prizepicks: 'PP', underdog: 'UD', sleeper: 'SL', dabble: 'DB', splash: 'SP', epick: 'EP', hotstreak: 'HS'};
   function fmtLine(x) { return x == null || x === '' ? DASH : String(x); }
   function booksLine(r) {                     /* "Lines: UD 33.5 · PP 34.5": every platform's line(s) for this prop, this row's first */

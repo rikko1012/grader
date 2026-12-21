@@ -378,8 +378,32 @@ def test_price_check_rows_carry_the_independent_book_count(monkeypatch):
 def test_draftkings_reference_lines_are_line_only_and_never_reach_the_price_tools():
     """PR #64: ESPN-supplied DraftKings player thresholds are written into the game-books document with no price; PR #62's
     DraftKings game quotes are game lines there too. Neither tool reads that document."""
-    src = (Path(book_rules.__file__).parent.parent / "sports" / "game_books.py").read_text(encoding="utf-8")
-    assert "'price_over':None, 'price_under':None" in src
+    # A line can itself look like moneyline odds. Exercise the actual output
+    # with and without an explicitly reported side, not the source spelling.
+    from sports import game_books
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    row = dict(player="Test Player", id="a", athlete_id="4", market="pass_yds", period="game",
+               raw_type="Passing yards", kind="line", line=174.5, last_seen_at=now.isoformat(),
+               reported_prices=None, price_over=None, price_under=None)
+
+    class Fixture:
+        def all(self, sql, args):
+            return [row]
+
+    def read():
+        prop, = game_books.reference_props(Fixture(), "nfl", "123", now)
+        return prop
+
+    first = read()
+    assert first["line"] == 174.5 and first["reported_prices"] == []
+    assert first["price_over"] is first["price_under"] is None and not first["price_side_known"]
+    row["reported_prices"] = "[-120, 100]"
+    reported = read()
+    assert reported["reported_prices"] == [-120, 100]
+    assert reported["price_over"] is reported["price_under"] is None and not reported["price_side_known"]
+    row["price_under"] = -120
+    sided = read()
+    assert sided["price_under"] == -120 and sided["price_over"] is None and sided["price_side_known"]
     for mod in ("workspace_ev.py", "workspace_markets.py", "workspace_market_edge.py", "workspace_books.py"):
         assert "game_books" not in (Path(book_rules.__file__).parent.parent / mod).read_text(encoding="utf-8"), mod
 
