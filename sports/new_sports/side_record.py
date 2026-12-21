@@ -13,7 +13,7 @@ import math
 import os
 import time
 from collections import Counter, defaultdict
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 
 from gradecore.new_sports_protocol import MODEL_VERSION, PROTOCOL_SHA256, _t, select_captures
@@ -286,14 +286,83 @@ def aggregate(records, receipts, asof, check):
     return stats
 
 
+def _cursor_matches(live, root, entries, saved, check):
+    from . import receipt_archive as arc
+
+    n, ident, protocol = saved
+    if protocol != PROTOCOL_SHA256:
+        return False
+    hot = live.execute("SELECT id FROM forecasts WHERE rowid=?", (n,)).fetchone()
+    if hot:
+        return hot == (ident,)
+    # The receipt may have rotated between runs. Ranges can overlap.
+    for ent in entries:
+        bounds = ent["key_range"]
+        if bounds["rowid_lo"] <= n <= bounds["rowid_hi"]:
+            check()
+            with closing(arc._open_segment(root, ent)) as seg:
+                if seg.execute("SELECT id FROM seg_rows WHERE _rowid=?", (n,)).fetchone() == (ident,):
+                    return True
+    return False
+
+
+def _forecast_batches(live, root, entries, pos, check, now):
+    """Merge by original receipt rowid, holding one archive and <=128 lite rows.
+
+    Each heap item is a lower bound for one source's next unread row. Seek
+    past sparse gaps and visit every intersecting source before committing a
+    window, including at its upper boundary. Never stage raw payloads.
+    """
+    import heapq
+    from . import receipt_archive as arc
+
+    pending = [(pos + 1, -1, None)]
+    for i, ent in enumerate(entries):
+        bounds = ent["key_range"]
+        lo, hi = bounds["rowid_lo"], bounds["rowid_hi"]
+        if type(lo) is not int or type(hi) is not int or not 0 < lo <= hi:
+            raise ValueError("receipt range")
+        if hi > pos:
+            pending.append((max(pos + 1, lo), i, ent))
+    heapq.heapify(pending)
+    while pending:
+        end = pending[0][0] + 127
+        rows = {}
+        while pending and pending[0][0] <= end:
+            lower, i, ent = heapq.heappop(pending)
+            check()
+            if ent is None:
+                source = nullcontext(live)
+                sql = "SELECT rowid,id,payload FROM forecasts WHERE rowid>? ORDER BY rowid"
+            else:
+                source = closing(arc._open_segment(root, ent))
+                sql = "SELECT _rowid,id,payload FROM seg_rows WHERE _rowid>? ORDER BY _rowid"
+            with source as conn:
+                if ent is not None:
+                    conn.execute("PRAGMA cache_size=-256")
+                for n, ident, payload in conn.execute(sql, (lower - 1,)):
+                    if n > end:
+                        heapq.heappush(pending, (n, i, ent))
+                        break
+                    if n in rows or n < lower:
+                        raise ValueError("receipt order")
+                    if len(rows) % 16 == 0:
+                        check()
+                    f = json.loads(payload)
+                    f["id"] = ident
+                    rows[n] = (ident, _lite(f))
+        if rows:
+            last = max(rows)
+            batch = [r for n in sorted(rows) if (r := rows[n][1]) and r[2] >= now - WINDOW]
+            yield batch, last, rows[last][0]
+
+
 def _update_index(db, path, check, now):
     """Immutable ordered source rows keep their rowids in sealed segments.
 
     Save a cursor only with a committed batch. Replay the last receipt ID to
     detect a restored database. A timeout never publishes partial counts.
     """
-    import heapq
-    from contextlib import ExitStack
     from . import receipt_archive as arc
 
     db.execute("PRAGMA cache_size=-1024")
@@ -303,62 +372,23 @@ def _update_index(db, path, check, now):
         "CREATE TABLE IF NOT EXISTS selected_v1(written REAL, rid TEXT PRIMARY KEY, start REAL, data TEXT)"
     )
     saved = db.execute("SELECT * FROM cursor_v1").fetchone()
-    with ExitStack() as stack:
-        live = stack.enter_context(closing(arc._ro(path)))
+    with closing(arc._ro(path)) as live:
         live.execute("PRAGMA busy_timeout=80")
         live.execute("PRAGMA cache_size=-1024")
         live.execute("BEGIN")
         entries = arc.manifest(live, "forecasts")
-        if len(entries) > 32:
-            raise TimeoutError
-        src = [(live, "forecasts", "rowid")]
-        for ent in entries:
-            check()
-            seg = stack.enter_context(closing(arc._open_segment(path.parent, ent)))
-            seg.execute("PRAGMA cache_size=-256")
-            src.append((seg, "seg_rows", "_rowid"))
-        if saved and (
-            saved[2] != PROTOCOL_SHA256
-            or not any(
-                c.execute(f"SELECT id FROM {t} WHERE {rid}=?", (saved[0],)).fetchone() == (saved[1],)
-                for c, t, rid in src
-            )
-        ):
+        if saved and not _cursor_matches(live, path.parent, entries, saved, check):
             with db:
                 db.execute("DELETE FROM selected_v1")
                 db.execute("DELETE FROM cursor_v1")
             saved = None
         pos = saved[0] if saved else 0
-        streams = [
-            c.execute(f"SELECT {rid},id,payload FROM {t} WHERE {rid}>? ORDER BY {rid}", (pos,))
-            for c, t, rid in src
-        ]
-
-        def commit(rows, n, ident):
+        for rows, n, ident in _forecast_batches(live, path.parent, entries, pos, check, now):
             with db:
                 db.executemany("INSERT INTO selected_v1 VALUES (?,?,?,?)", rows)
                 db.execute("DELETE FROM cursor_v1")
                 db.execute("INSERT INTO cursor_v1 VALUES (?,?,?)", (n, ident, PROTOCOL_SHA256))
 
-        count = 0
-        batch = []
-        for n, rid, payload in heapq.merge(*streams, key=lambda r: r[0]):
-            if count % 16 == 0:
-                check()
-            if n <= pos:
-                raise ValueError("receipt order")
-            pos = n
-            f = json.loads(payload)
-            f["id"] = rid
-            r = _lite(f)
-            if r and r[2] >= now - WINDOW:
-                batch.append(r)
-            count += 1
-            if not count % 128:
-                commit(batch, n, rid)
-                batch = []
-        if count % 128:
-            commit(batch, n, rid)
     with db:
         db.execute("DELETE FROM selected_v1 WHERE start<?", (now - WINDOW,))
     check()
