@@ -106,7 +106,7 @@ jobs:
       - run: pip install -r requirements-test.txt playwright==1.63.0
       - run: python -m playwright install --with-deps chromium
       - name: Original pages and four-sport research flows (isolated fixtures)
-        run: python -m pytest tests/test_upgrade_browser.py tests/test_reviews_browser.py tests/test_research_hub_browser.py tests/test_workspace_v2_browser.py tests/test_ui_usability_1111_browser.py tests/test_ui_next_browser.py tests/test_books_visibility_browser.py tests/test_price_slips_browser.py sports/tests/test_expansion_browser.py tests/test_expansion_main_board.py tests/test_expansion_reliability.py tests/test_board_h2h.py tests/test_arb_books_browser.py tests/test_build_notice_browser.py tests/test_landing_words_browser.py tests/test_landing_pro.py tests/test_landing_features.py tests/test_v3_names_matrix_browser.py tests/test_ui_next_draftkings_browser.py -q -p no:cacheprovider -vv -o faulthandler_timeout=90 --junitxml=test-results/browser.xml
+        run: python -m pytest tests/test_upgrade_browser.py tests/test_reviews_browser.py tests/test_review_ask_browser.py tests/test_review_moderation_browser.py tests/test_research_hub_browser.py tests/test_workspace_v2_browser.py tests/test_ui_usability_1111_browser.py tests/test_ui_next_browser.py tests/test_books_visibility_browser.py tests/test_price_slips_browser.py sports/tests/test_expansion_browser.py tests/test_expansion_main_board.py tests/test_expansion_reliability.py tests/test_board_h2h.py tests/test_arb_books_browser.py tests/test_build_notice_browser.py tests/test_landing_words_browser.py tests/test_landing_pro.py tests/test_landing_features.py tests/test_v3_names_matrix_browser.py tests/test_ui_next_draftkings_browser.py -q -p no:cacheprovider -vv -o faulthandler_timeout=90 --junitxml=test-results/browser.xml
       - name: Preserve test results even when checks fail
         if: always()
         uses: actions/upload-artifact@v4
@@ -120,7 +120,7 @@ jobs:
   # unnoticed (32 failures found 2026-11-30). Their own job, in parallel, so member-browser-tests stays under its 20-minute limit.
   member-browser-tests-ported:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -129,7 +129,7 @@ jobs:
       - run: pip install -r requirements-test.txt playwright==1.63.0
       - run: python -m playwright install --with-deps chromium
       - name: Redesign ports, v3 shell and landing, hub structure (isolated fixtures)
-        run: python -m pytest tests/test_ui_next_ported_shell_market_browser.py tests/test_ev_navigation_1216.py tests/test_ui_next_ported_audit_browser.py tests/test_ui_next_ported_research_roles_browser.py tests/test_ui_next_ported_structure_browser.py tests/test_ui_next_ported_cards_browser.py tests/test_hub_structure_browser.py tests/test_card_and_chips_browser.py tests/test_ui_v3_browser.py tests/test_ui_v3_integration_browser.py tests/test_cs2_matchups.py tests/test_cs2_matchups_browser.py tests/test_matchup_record_browser.py sports/tests/test_nba_starter_classic_1216.py tests/test_ui_v3_org_browser.py::test_edge_tools_are_one_tap_apart tests/test_ui_v3_moneylines_market_browser.py tests/test_landing_multi3_browser.py -q -p no:cacheprovider --junitxml=test-results/browser-ported.xml
+        run: python -m pytest tests/test_ui_next_ported_shell_market_browser.py tests/test_market_edge_browser.py tests/test_sleeper_secondary_1221_browser.py tests/test_moneyline_access_1221_browser.py tests/test_moneylines_references_1221_browser.py tests/test_ev_navigation_1216.py tests/test_ui_next_ported_audit_browser.py tests/test_ui_next_ported_research_roles_browser.py tests/test_ui_next_ported_structure_browser.py tests/test_ui_next_ported_cards_browser.py tests/test_hub_structure_browser.py tests/test_card_and_chips_browser.py tests/test_ui_v3_browser.py tests/test_ui_v3_integration_browser.py tests/test_cs2_matchups.py tests/test_cs2_matchups_browser.py tests/test_matchup_record_browser.py sports/tests/test_nba_starter_classic_1216.py tests/test_ui_v3_org_browser.py::test_edge_tools_are_one_tap_apart tests/test_ui_v3_moneylines_market_browser.py tests/test_landing_multi3_browser.py -q -p no:cacheprovider --junitxml=test-results/browser-ported.xml
       - name: Preserve test results even when checks fail
         if: always()
         uses: actions/upload-artifact@v4
@@ -154,7 +154,7 @@ jobs:
       - name: Phone overlap, ladders and touch targets (isolated fixtures)
         env:
           FIX_SHOTS: test-results/mobile-screenshots
-        run: python -m pytest tests/test_ui_next_mobile_overlap_browser.py tests/test_bugfix_1216_browser.py tests/test_team_odds_1216_browser.py tests/test_ui_v3_two_map_history_browser.py tests/test_audit_cards_1210_browser.py tests/test_ui_v3_card_layout3_browser.py tests/test_ui_v3_faces_browser.py tests/test_ui_v3_card_assets_load700.py tests/test_card_speed_1204_browser.py tests/test_qa_boards_1210_browser.py tests/test_qa_boards_books_1210_browser.py tests/test_ui_qol_1216_browser.py tests/test_research_routes_1220.py -q -p no:cacheprovider --junitxml=test-results/browser-mobile.xml
+        run: python -m pytest tests/test_ui_next_mobile_overlap_browser.py tests/test_mobile_player_spacing_1221_browser.py tests/test_model_bands_1221_browser.py tests/test_all_sport_portraits_1221_browser.py tests/test_bugfix_1216_browser.py tests/test_team_odds_1216_browser.py tests/test_ui_v3_two_map_history_browser.py tests/test_audit_cards_1210_browser.py tests/test_ui_v3_card_layout3_browser.py tests/test_ui_v3_faces_browser.py tests/test_ui_v3_card_assets_load700.py tests/test_card_speed_1204_browser.py tests/test_qa_boards_1210_browser.py tests/test_qa_boards_books_1210_browser.py tests/test_ui_qol_1216_browser.py tests/test_research_routes_1220.py -q -p no:cacheprovider --junitxml=test-results/browser-mobile.xml
       - name: Preserve test results even when checks fail
         if: always()
         uses: actions/upload-artifact@v4
@@ -182,6 +182,7 @@ jobs:
           tests/test_changelog_bell_1220_browser.py
           tests/test_distinct_1220_browser.py
           tests/test_tour_1220_browser.py
+          tests/test_tour_1221_browser.py
           tests/test_player_splits_browser.py
           tests/test_player_round_flags_browser.py
           tests/test_iphone_welcome_browser.py
