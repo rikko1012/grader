@@ -122,7 +122,10 @@ def _record(sport, r, q, end):
 
 
 def build(sport, records, quotes, now):
-    games = Fixtures(sport, records, now)
+    return _matched(sport, Fixtures(sport, records, now), quotes, now)
+
+
+def _matched(sport, games, quotes, now):
     ids = Counter((q["book"], q["source_id"]) for q in quotes if isinstance(q, dict)
                   and isinstance(q.get("book"), str) and isinstance(q.get("source_id"), str))
     found, deadlines = {}, {}
@@ -195,7 +198,12 @@ def _inputs(sport, now):
         secondary = supplemental_books.publication(sport, now)
     except Exception:
         secondary = None
-    return _switches(), pickem, secondary, os.getenv("SCOUT_NEWSPORT_MEMBER_" + sport.upper())
+    try:
+        import sleeper_extra
+        sleeper = sleeper_extra.publication(sport, now)
+    except Exception:
+        sleeper = ()
+    return _switches(), pickem, secondary, os.getenv("SCOUT_NEWSPORT_MEMBER_" + sport.upper()), sleeper
 
 
 def _switches():
@@ -278,9 +286,20 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
     if data:
         quotes.extend(novig_quotes.offers(sport, now, data))
     rows, result, tail = [], body, b""
-    if quotes:
-        records = record_iter(sport, snap, body)
-        rows, expiry = build(sport, records, quotes, now)
+    sleeper = flags[-1]
+    if quotes or sleeper:
+        games = Fixtures(sport, record_iter(sport, snap, body), now)
+        if sleeper:
+            # Resolve against exactly the same fixture generation as
+            # the other books. A failure here cannot drop their rows.
+            try:
+                import sleeper_extra
+                import sleeper_links
+                candidates = sleeper_extra.candidates(sport, now)
+                quotes.extend(sleeper_links.link(sport, games, candidates, now))
+            except Exception:
+                pass
+        rows, expiry = _matched(sport, games, quotes, now)
         hard = min(hard, expiry)
         if len(rows) > MAX_ROWS:
             _observed(sport, now, now, quotes, error="row_budget")
