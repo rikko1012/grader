@@ -451,7 +451,12 @@ def history_of(r, line):
 def _release_env(root, sport, offer, env):
     from . import physical_release, valcod_release
     gate = physical_release if sport in physical_release.SPORTS else valcod_release
-    return gate.env_for(root, sport, offer, env)
+    out = gate.env_for(root, sport, offer, env)
+    # ga-1: the open policy (SCOUT_NEWSPORTS_OPEN) still obeys the sport's own letter switch (SCOUT_<S>_GRADES / VAL_GRADES /
+    # COD_GRADES / the release switch = 0): an owner kill switch keeps the sport fail-closed.
+    if not gate.grades_on(sport, env if env is not None else os.environ):
+        out = {**dict(out if out is not None else os.environ), "SCOUT_NEWSPORTS_OPEN": "0"}
+    return out
 
 
 def _policy(sport, offer, r, env, root=None):
@@ -476,7 +481,37 @@ def _policy(sport, offer, r, env, root=None):
         return _withheld(out)
     if out["letters"] and model_side(p["over"], p["under"]) not in (None, *offer["sides"]):
         out = _withheld(out)
+    if out["letters"]:
+        why = implausible(r.get("projection"), offer.get("line"), (p.get("over"), p.get("under")), env)
+        if why:
+            out = dict(_withheld(out), hold=why)
     return out
+
+
+def implausible(mu, line, chances, env=None):
+    """ga-1 keep-guard for the opened new-sports letters: the NBA/NFL plausibility holds (sports/board_view sg-1 ratio,
+    sg-2 floor / certain, rg-1203 role) with the same constants -> a reason code, or None. Runs whenever
+    SCOUT_NEWSPORTS_OPEN is open (the rollback =0 is exactly the policy as before). Never lowers or raises a chance:
+    a held row keeps its chance and shows no letter, stake or slip."""
+    from gradecore.open_grades import is_open
+    if not is_open("SCOUT_NEWSPORTS_OPEN", env):
+        return None
+    from .. import board_view as bv
+    try:
+        line = float(line)
+        mu = None if mu is None else float(mu)
+    except (TypeError, ValueError):
+        return "no_line"
+    if mu is not None and line >= bv.RATIO_MIN_LINE:
+        if mu < bv.RATIO_LOW * line:
+            return "ratio_low"
+        if mu > bv.RATIO_HIGH * line:
+            return "ratio_high"
+    if mu is not None and mu <= bv.MU_FLOOR + 1e-9:
+        return "floor"
+    if any(_num(c) and c >= bv.CERTAIN_P - 1e-12 for c in chances):
+        return "certain"
+    return bv._role_code(mu, line, chances)
 
 
 def model_side(p_over, p_under):
@@ -1109,6 +1144,8 @@ def board(root, sport, env=None, now=None):
     if sport == "nhl":
         nhl_key = nsp.nhl_board_key(env)
         key += (nhl_key,)
+    from gradecore import open_grades                   # ga-1: a toggle of SCOUT_NEWSPORTS_OPEN / GRADE_ALL_OPEN re-gates
+    key += (open_grades.key(env),)
     if hit is not None and hit[0] == key:
         return 200, hit[1]
     public = regate(doc, env)

@@ -101,8 +101,17 @@ def nhl_board_key(env=None):
     return nhl_grades.board_key(env)
 
 
+OPEN_REASON = "ga-1"
+
+
 def status(sport, model_version, env=None, **cohort_kw):
     env = os.environ if env is None else env
+    # ga-1 (owner 2026-12-21 "grade any sport, any prop ... no ... thresholds"): letters for every cohort of the seven sports
+    # without an NS-REL-3 artifact, pass table or tested NHL minimum. The letter, side and stake still come from the shared
+    # policy on the model's own chance (never raised). Rollback SCOUT_NEWSPORTS_OPEN=0 (or GRADE_ALL_OPEN=0) = fail closed.
+    from .open_grades import is_open
+    if sport in SPORTS and is_open("SCOUT_NEWSPORTS_OPEN", env):
+        return {"policy": POLICY, "letters": True, "reasons": [], "open": OPEN_REASON}
     # grades-nhl-1220 >>> NHL: letters for markets that passed nhl-g-1220 (gradecore/nhl_grades.py; SPORTS_NHL_GRADES=0 = off)
     if sport == "nhl":
         from . import nhl_grades
