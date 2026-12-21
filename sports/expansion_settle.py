@@ -73,6 +73,9 @@ def record_visible_only_on(sport="tennis"):
 
 
 _RECORD = {}
+_RECORD_SOURCE = {}
+_RECORD_REV = {}
+_REV_LOCK = threading.Lock()
 _RECORD_BUSY = set()
 _RECORD_LOCK = threading.Lock()
 _RECORD_DONE = {}          # audit-1215 #43: sport -> Event set when the running computation ends (cold-cache waiters)
@@ -432,14 +435,67 @@ def http_settle(req):
 
 
 def http_record(req):
-    """One read per sport per RECORD_TTL, computed outside the lock: while it runs, other callers get the last answer."""
+    """Share one current record per sport. Callers wait only when no valid answer exists."""
     sport = _sport(req)
     if sport is None:
         return 404, {"error": "not found"}
+    try:
+        return _record_response(sport)
+    except _WrongStore:
+        return 503, {"error": "record_wrong_store", "sport": sport}
+
+
+class _WrongStore(ValueError):
+    pass
+
+
+def _record_source(sport):
+    """A replaced store or a different visibility policy cannot reuse an old tally."""
+    from . import expansion_record_links
+    path = boards.root(sport) / "forecasts.db"
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    # Reviews (including corrected outcomes) and links are append-only. Check
+    # their indexed high-water marks once after a DB/WAL change. An unrelated
+    # archive or new unsettled quote must not force a large record rebuild.
+    try:
+        wal = Path(str(path) + "-wal").stat()
+        stamp = (wal.st_ino, wal.st_size, wal.st_mtime_ns)
+    except FileNotFoundError:
+        stamp = None
+    store = (str(path), st.st_dev, st.st_ino)
+    signature = (store, st.st_size, st.st_mtime_ns, stamp)
+    with _REV_LOCK:
+        prior, revision = _RECORD_REV.get(sport, (None, None))
+        if prior != signature:
+            c = _reader(sport)
+            if c is None:
+                return None
+            with closing(c):
+                c.execute("BEGIN")
+                if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner'").fetchone():
+                    if [r[0] for r in c.execute("SELECT sport FROM owner")] != [sport]:
+                        raise _WrongStore(sport)
+                reviews = c.execute("SELECT max(rowid) FROM reviews").fetchone()[0]
+                has_links = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='record_corrections'").fetchone()
+                links = c.execute("SELECT max(rowid) FROM record_corrections").fetchone()[0] if has_links else None
+                revision = (reviews, links)
+            _RECORD_REV[sport] = signature, revision
+    return (store, revision, record_visible_only_on(sport), expansion_record_links.dedupe_on())
+
+
+def _record_response(sport, warm=False):
+    source = _record_source(sport)
+    if warm and (source is None or not record_stream_on()):
+        return
     with _RECORD_LOCK:
-        hit = _RECORD.get(sport)
-        if hit is not None and (time.monotonic() - hit[0] <= RECORD_TTL or sport in _RECORD_BUSY):
+        hit = _RECORD.get(sport) if source == _RECORD_SOURCE.get(sport) else None
+        if hit is not None and time.monotonic() - hit[0] <= RECORD_TTL * (.8 if warm else 1):
             return 200, {"sport": sport, **hit[1]}
+        if warm and sport in _RECORD_BUSY:
+            return
         done = _RECORD_DONE.get(sport) if sport in _RECORD_BUSY else None
         mine = done is None
         if mine:
@@ -447,15 +503,27 @@ def http_record(req):
             done = _RECORD_DONE[sport] = threading.Event()
     if not mine:                # audit-1215 #43: no answer yet and one computing - wait for it, never a second scan
         done.wait(RECORD_WAIT_S)
+        source = _record_source(sport)
         with _RECORD_LOCK:
-            hit = _RECORD.get(sport)
-        if hit is None:         # it failed (nothing cached) or is still running
+            hit = _RECORD.get(sport) if source == _RECORD_SOURCE.get(sport) else None
+        if hit is None or time.monotonic() - hit[0] > RECORD_TTL:  # it failed (nothing cached) or is still running
             return 503, {"error": "record_not_ready", "sport": sport}
         return 200, {"sport": sport, **hit[1]}
     try:
+        if warm:
+            # Never background-run the memory-heavy legacy fallback on an old store.
+            c = _reader(sport)
+            if c is None:
+                return
+            with closing(c):
+                if not _review_index(c):
+                    return
         hit = (time.monotonic(), record(sport))
+        if source != _record_source(sport):
+            return 503, {"error": "record_not_ready", "sport": sport}
         with _RECORD_LOCK:
             _RECORD[sport] = hit
+            _RECORD_SOURCE[sport] = source
     finally:
         with _RECORD_LOCK:
             if _RECORD_DONE.get(sport) is done:        # only the computing caller clears its own flag

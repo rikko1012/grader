@@ -75,6 +75,17 @@ def live_bytes(path):
             return extra
 
 
+def _recent_low_yield(path, before, unused):
+    """A VACUUM cannot always combine pages, even with 10% unused space."""
+    try:
+        marker = json.loads(path.with_suffix('.reclaim.json').read_bytes())
+        st = path.stat()
+        return (marker['file'] == [st.st_dev, st.st_ino] and 0 <= time.time() - marker['at'] < 3600
+                and abs(before - marker['size']) < 1048576 and unused < marker['unused'] + 524288)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def reclaim_space(path, cap_bytes, budget_s=2):
     """Bounded background-only repack of fragmented pages; never delete records.
 
@@ -87,6 +98,9 @@ def reclaim_space(path, cap_bytes, budget_s=2):
     path = Path(path)
     if not path.exists() or budget_s <= 0:
         return {'state': 'not_due'}
+    # The smaller learning stop is twice the soft alert. Use that
+    # conservative lower bound even where storage_room allows more.
+    hard_bytes = 2 * cap_bytes if path.name == 'learning.db' else None
     before = live_bytes(path)
     if before < cap_bytes * .8:
         return {'state': 'not_due', 'before_bytes': before}
@@ -110,8 +124,11 @@ def reclaim_space(path, cap_bytes, budget_s=2):
         # unused). Keep the same disk reserve, writer lock and time budget.
         minimum_unused = .1 if before >= cap_bytes * .95 else .2
         if total and unused >= total * minimum_unused and live_bytes(path) >= cap_bytes * .8:
-            c.execute('VACUUM')
-            result['state'] = 'repacked'
+            if hard_bytes and before < .9 * hard_bytes and _recent_low_yield(path, before, unused):
+                result['state'] = 'recent_low_yield'
+            else:
+                c.execute('VACUUM')
+                result['state'] = 'repacked'
         c.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
     except sqlite3.Error as e:
         result.update(state='deferred', error=str(e)[:160])
@@ -120,6 +137,16 @@ def reclaim_space(path, cap_bytes, budget_s=2):
             c.set_progress_handler(None, 0)
             c.close()
     result['after_bytes'] = live_bytes(path)
+    if hard_bytes and result['state'] == 'repacked' and result['after_bytes'] >= .995 * before:
+        # A tiny disposable hint, never read for archive eligibility or disk limits.
+        # A growing file, more reclaimable bytes or an urgent cap ignores it.
+        try:
+            from .expansion_history import atomic_json
+            st = path.stat()
+            atomic_json(path.with_suffix('.reclaim.json'), {'file': [st.st_dev, st.st_ino], 'at': time.time(),
+                                                          'size': result['after_bytes'], 'unused': unused})
+        except OSError:
+            pass
     return result
 
 
