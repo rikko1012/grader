@@ -29,6 +29,7 @@ import sqlite3
 import sys
 import time
 from collections import deque
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -182,9 +183,66 @@ def hysteresis(rep, prev_params, fails):
     return out
 
 
-def autofit(p, day, state, log=print):
+class _Replay:
+    """One child, one fit, no persisted cache. Keep an idle read-only watcher on each source from BEFORE
+    reading the fit cohort. SQLite data_version is comparable only on the very same connection. A commit
+    (including a WAL-only correction) or file replacement invalidates reuse. No long-lived read transaction.
+    """
+    def __init__(self):
+        self.watchers = {}
+        self.rows = None
+        self.reports = {}
+
+    def close(self):
+        self.rows = None
+        self.reports.clear()
+        for con, _ in self.watchers.values():
+            con.close()
+        self.watchers.clear()
+
+    @staticmethod
+    def _stamp(path, con):
+        st = path.stat()
+        return st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size, con.execute("PRAGMA data_version").fetchone()[0]
+
+    def watch(self, lp, ip):
+        try:
+            for p in (lp, ip):
+                path = Path(p).absolute()  # keep the original link so a retarget is visible to stat()
+                con = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0)
+                self.watchers[path] = con, None
+                self.watchers[path] = con, self._stamp(path, con)
+        except (OSError, sqlite3.Error):
+            self.close()
+
+    def current(self):
+        try:
+            return len(self.watchers) == 2 and all(
+                self._stamp(path, con) == stamp for path, (con, stamp) in self.watchers.items())
+        except (OSError, sqlite3.Error):
+            return False
+
+    def prepare(self):
+        from . import gradecheck
+        # A8a's daily cutoffs are per league, unlike autofit's all-league cutoffs. Recompute the two
+        # reports independently, in original row order. Only compact reports survive into A9.
+        rows, self.rows = self.rows, None
+        if not rows or not self.current():
+            return
+        for lg in gradecheck.LEAGUES:
+            cohort = [r for r in rows if r["league"] == lg]
+            self.reports[lg] = gradecheck.cal_mi_compact(None, None, lg, cohort)
+            del cohort
+
+    def get(self, league):
+        return self.reports.get(league) if self.current() else None
+
+
+def autofit(p, day, state, log=print, replay=None):
     from . import cal
     lp, ip = p["learning"], p["inputs"]
+    if replay is not None and gradecheck_on():
+        replay.watch(lp, ip)
     lcon = sqlite3.connect(Path(Path(lp).as_posix()).resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
     icon = sqlite3.connect(Path(Path(ip).as_posix()).resolve().as_uri() + "?mode=ro", uri=True, timeout=30) if Path(ip).exists() else None
     try:
@@ -195,6 +253,8 @@ def autofit(p, day, state, log=print):
             icon.close()
     if not rows:
         return {"skipped": "no cal-mi rows"}
+    if replay is not None and replay.current():
+        replay.rows = rows  # no copy, released before loading any enriched board rows
     rep = cal.run_eval(rows)
     prev, prev_src = cal.load(force=True)
     pp = (prev or {}).get("params") or {}
@@ -321,6 +381,11 @@ def admin_view():
 
 
 def run(now=None, force=False, log=print):
+    with closing(_Replay()) as replay:
+        return _run(now, force, log, replay)
+
+
+def _run(now, force, log, replay):
     now = now or datetime.now(timezone.utc)
     p = paths()
     state = _read_json(p["state"]) or {}
@@ -363,7 +428,7 @@ def run(now=None, force=False, log=print):
         state.update(attempt_day=day, cal_attempt={"at": _iso(now), "status": "running"})
         _atomic(p["state"], json.dumps(state, indent=1, default=float))
         try:
-            out["cal"] = autofit(p, day, state, log)
+            out["cal"] = autofit(p, day, state, log, replay)
             state["cal_fails"] = (out["cal"] or {}).get("fails") or {}
         except Exception as e:                          # noqa: BLE001 - a failed fit keeps yesterday's weights
             out["cal"] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
@@ -379,7 +444,7 @@ def run(now=None, force=False, log=print):
         from .. import containment
         try:
             res = gradecheck.run(p["learning"], p["inputs"], p["store"], p["history"], p["games"],
-                                 None, None, None, p["learning"].parent)
+                                 None, None, None, p["learning"].parent, replay)
         except Exception as e:  # report reads retry through scheduler backoff; no second calibration decision
             res = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
         if res.get("error"):
