@@ -1530,6 +1530,8 @@
      tileLabel:()=>inlineLook==='none'?'':'<span class="rx-inline-title">'+(inlineLook==='form'?'Recent form':'Lines · Start')+'</span>',
      setApps,ordered,preference,gradeLink,startBoard,sportPriority,awaitingDiscovery:()=>discovery&&entry.pending};
  }
+ // Register the optional mark with the shared shell. Its base board also ships without research.
+ if (W.ScoutV3) W.ScoutV3.bookLogo=bookLogo;
  W.ScoutResearch={create,bookLogo};
  W.dispatchEvent(new Event('scout:research-ready'));
 })(window);
