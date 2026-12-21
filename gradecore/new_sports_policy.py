@@ -150,10 +150,11 @@ def grade(sport, p_over, p_under, p_push, offered_sides, book, model_version, en
     # forecast - and carries the tuned ones beside them ("auto_tune").
     tuned = None
     if po is not None:
-        three = autotune.adjust_three(sport, f"{stat}|{scope}", p_over, p_under, p_push, cls=variant)
+        block = autotune.live(sport)
+        three = autotune.adjust_three(sport, f"{stat}|{scope}", p_over, p_under, p_push, block=block, cls=variant) \
+            if block is not None else None
         if three is not None and abs(sum(three) - 1) <= 1e-6:
             tpo, tpu = _decided(three[0], three[1], three[2])
-            block = autotune.live(sport)
             tuned = {"v": autotune.tag(block), "chances": {"over": tpo, "under": tpu},
                      "raw_chances": {"over": po, "under": pu}}
     # <<< auto-tune-1221

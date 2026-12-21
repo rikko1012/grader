@@ -46,11 +46,13 @@ def test_b_one_win_is_counted_once_no_drift_over_60_days(tmp_path):
         r = at.daily("cbb", rows, d=tmp_path, now=now)
         assert r["event"] in ("fit", "skip", "revert")
         doc = at.read_version(tmp_path, at._pointer(tmp_path)["cbb"]) if at._pointer(tmp_path).get("cbb") else None
-        shown[day] = at.side_chance(None, "pts|full_game", "over", 0.60, doc) if doc else 0.60
+        c = at.side_chance(None, "pts|full_game", "over", 0.60, doc) if doc else None
+        shown[day] = 0.60 if c is None else c                                # no own table: the base layer (raw here)
     assert shown[1] < 0.62                                                   # one win moves it less than a step
     for a, b in zip(range(1, 60), range(2, 61)):
         assert shown[b] <= shown[a] + 1e-9, (a, shown[a], shown[b])          # never compounds upward
     assert shown[60] <= shown[1] and shown[30] < 0.615 and shown[60] < 0.61
+    assert shown[60] == 0.60                                                 # its row left the window: back to the base
 
 
 # ------------------------------------------------------------------------------------------------------------ D

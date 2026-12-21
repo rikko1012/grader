@@ -487,10 +487,8 @@ def fit_tables(rows, day, prev_tables, step=None, prior=PRIOR, base_tables=None,
     review 2 (B): the PRIOR is fixed - the baseline (base_tables: the pre-auto-tune layer, or the raw chance) for the pooled
     map, and for a market the baseline pulled toward a LEAVE-MARKET-OUT pool (the same side and line class, every other
     market's rows in the window). Yesterday's map (prev_tables) is used ONLY to bound the step, so a result is counted once
-    (in the window it sits in) and never re-enters as yesterday's fit. Only markets with own rows in the window get a new
-    table; a market with an own table but no rows today keeps it unchanged; a market that never had own rows has none
-    (served by the layer before auto-tune). carry: the live version's tables (None for a first version, whose prev_tables
-    is the baseline itself and has no own markets)."""
+    (in the window it sits in) and never re-enters as yesterday's fit. Only markets with own rows in the window have a
+    table; any other market has none (served by the layer before auto-tune). carry: unused (kept for callers)."""
     step = max_step() if step is None else step
     end = _day_end(day)
     acc = _accumulate(rows, end)
@@ -520,9 +518,8 @@ def fit_tables(rows, day, prev_tables, step=None, prior=PRIOR, base_tables=None,
         prior_served, _ = _shrink(lmo, base_served(g), prior)
         ys, wts = _shrink(cells, prior_served, prior)
         out[g] = {"x": list(GRID), "y": _bounded([v - TIE * (x - FLOOR) for v, x in zip(ys, GRID)], prev_of(g), wts, step)}
-    for g, t in (carry or {}).items():                  # a market with its own table but no rows today: kept unchanged
-        if g not in out and not g.startswith("*") and ct._table_ok(t):
-            out[g] = _monotone(t)
+    # a market whose rows have all left the window has no table any more: the layer before auto-tune answers for it again
+    # (its map had already decayed toward that baseline - the prior - as its rows aged; carry is kept for the signature only)
     return out
 
 

@@ -1131,17 +1131,17 @@ def price_age_hold(league, x, platform, seen, now):
 CAL_MODELS = ("sm-1",)                                 # mi-1 already uses the market; market-only views never change
 
 
-def calibrated(league, stat, po, pu, pp, model, mkc):
+def calibrated(league, stat, po, pu, pp, model, mkc, cls=None):
     """THE displayed Grader chance at one quote: auto-tune-1221's daily self-fitted map first (auto_tune_view), else the
     tested layers below (calibrated_base). Returns the same shape ({"po", "pu", "pp", "v", ...}) or None (raw shown)."""
     base = calibrated_base(league, stat, po, pu, pp, model, mkc)
-    ca = auto_tune_view(league, stat, po, pu, pp, model, base)
+    ca = auto_tune_view(league, stat, po, pu, pp, model, base, cls)
     if ca:
         return ca
     return base
 
 
-def auto_tune_view(league, stat, po, pu, pp, model, base=None):
+def auto_tune_view(league, stat, po, pu, pp, model, base=None, cls=None):
     """auto-tune-1221 (gradecore/autotune.py, owner 2026-12-21 "improve ... autonomously every day"): the league's daily
     version, fitted by the sports service's auto-tune job on the RAW sm-1 chance of settled picks (per stat and side, bounded
     0.02 a day, reverted automatically when the next results score worse). It replaces pc-1 / cal-tier / ac-2 for that league
@@ -1161,7 +1161,7 @@ def auto_tune_view(league, stat, po, pu, pp, model, base=None):
         from .model import cal
         if cal.market_on(league, stat):
             return None
-        three = autotune.adjust_three(league, f"{stat}|full_game", po, pu, pp, block=block)
+        three = autotune.adjust_three(league, f"{stat}|full_game", po, pu, pp, block=block, cls=cls)   # the quote's line class
         ref = (base["po"], base["pu"], base.get("pp", pp)) if base else (po, pu, pp)
         if autotune.no_higher(three, ref) is None:
             return None

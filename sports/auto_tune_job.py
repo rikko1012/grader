@@ -73,27 +73,27 @@ def _favoured(po, pu):
 
 # ------------------------------------------------------------------------------------------------------------ NBA / NFL
 def _variant_of(scon, rid, memo):
-    """The offer record's line class (standard / goblin / demon / balanced / alternate ...) from the canonical store, or None."""
+    """The offer record's stored line type (OfferSnapshot.variant: standard / goblin / demon / balanced / alternate /
+    one_sided ...) through sports.store.get (hot or archived), or None when it cannot be read (= class unknown)."""
     if scon is None or not rid:
         return None
     if rid in memo:
         return memo[rid]
     v = None
     try:
-        x = scon.execute("SELECT payload FROM records WHERE record_id = ?", (rid,)).fetchone()
-        if x:
-            import zlib
-            body = x[0]
-            try:
-                body = zlib.decompress(body)
-            except (zlib.error, TypeError):
-                pass
-            doc = json.loads(body)
-            v = doc.get("variant") or doc.get("odds_type") or "standard"
-    except (sqlite3.Error, ValueError, TypeError, AttributeError):
-        v = None
-    memo[rid] = v
-    return v
+        from . import store
+        rec = store.get(scon, rid)
+        v = rec.get("variant") if isinstance(rec, dict) else getattr(rec, "variant", None)
+    except Exception:                                   # noqa: BLE001 - not a typed record: read the stored dict itself
+        try:
+            from . import store
+            x = scon.execute("SELECT payload FROM records WHERE record_id = ?", (rid,)).fetchone()
+            doc = store._unpack(x[0]) if x else None
+            v = doc.get("variant") if isinstance(doc, dict) else None
+        except Exception:                               # noqa: BLE001
+            v = None
+    memo[rid] = v if isinstance(v, str) and v else None
+    return memo[rid]
 
 
 def sm1_rows(learning, inputs, league, now, store=None, counts=None):
@@ -107,6 +107,8 @@ def sm1_rows(learning, inputs, league, now, store=None, counts=None):
     from .model.cal import _offer_id
     icon = _ro(inputs)
     scon = _ro(store) if store else None
+    if scon is not None:
+        scon.row_factory = sqlite3.Row
     memo = {}
     last = {}
     try:
@@ -317,7 +319,7 @@ def new_sport_rows(root, sport, now, counts=None):
         return []
     lo = (now - timedelta(days=at.WINDOW_DAYS + 31)).strftime("%Y-%m-%d")   # a lenient text pre-filter; parsed below
     fz = _hot_and_sealed(fpath, "forecasts", "id, payload", "sport = ? AND status = 'ok' AND forecast_at >= ?", (sport, lo),
-                         counts)
+                         counts)                        # payloads are parsed one by one and reduced to a small tuple
     last = {}
     for fid, payload in fz.values():
         try:
@@ -335,18 +337,23 @@ def new_sport_rows(root, sport, now, counts=None):
             continue
         quote = r.get("quote") if isinstance(r.get("quote"), dict) else {}
         variant = quote.get("variant") if quote.get("variant") is not None else r.get("variant")
-        key = (r.get("platform"), str(r.get("offer_id")), number(r.get("line")), ident.get("event_id"), ident.get("player_id"),
-               r.get("market"), r.get("period"), r.get("version"), r.get("artifact_sha256"), at.line_class(variant))
-        if None in (key[0], key[2], key[3], key[4], key[5], key[6], key[7]):
+        ident_t = (ident.get("event_id"), ident.get("player_id"), r.get("market"), r.get("period"), r.get("version"),
+                   r.get("artifact_sha256"), at.line_class(variant))
+        if None in (r.get("platform"), r.get("line")) or None in ident_t[:5]:
             at._count(counts, "identity_incomplete")
             continue
+        # one settled offer is one row: the LAST pre-start forecast of (platform, offer, line) - whatever its model version
+        key = (r.get("platform"), str(r.get("offer_id")), number(r.get("line")))
         old = last.get(key)
         if old is None or made > old[0] or (made == old[0] and str(fid) > str(old[1])):
-            last[key] = (made, fid, {"outcome_probs": r.get("outcome_probs"), "sides": quote.get("sides")})
+            p = r.get("outcome_probs") or {}
+            last[key] = (made, fid, ident_t, (p.get("over"), p.get("under")), tuple(sorted(quote.get("sides") or ()))
+                         if isinstance(quote.get("sides"), dict) else None)
     fz = None
     prefix = f"{sport}|"
-    sz = _hot_and_sealed(spath, "receipts", "id, offer_key, seq, payload", "offer_key >= ? AND offer_key < ?",
-                         (prefix, sport + "}"), counts)
+    sz = _hot_and_sealed(spath, "receipts", "id, offer_key, seq, payload", "offer_key >= ? AND offer_key < ? AND settled_at >= ?",
+                         (prefix, sport + "}", lo), counts)     # receipts are never backdated: the latest seq of a key in
+                                                                # the window is its latest
     latest = {}
     for rid, okey, seq, payload in sz.values():
         cur = latest.get(okey)
@@ -354,15 +361,14 @@ def new_sport_rows(root, sport, now, counts=None):
             latest[okey] = (seq, rid, payload)
     sz = None
     out = []
-    for key, (made, fid, f) in last.items():
-        plat, oid, line, ev, pid, stat, period, ver, art, cls = key
-        p = f.get("outcome_probs") or {}
-        fv = _favoured(p.get("over"), p.get("under"))
+    for (plat, oid, line), (made, fid, ident_t, probs, sides) in last.items():
+        ev, pid, stat, period, ver, art, cls = ident_t
+        fv = _favoured(*probs)
         if fv is None:
             at._count(counts, "no_chance")
             continue
         side, q = fv
-        if not isinstance(f.get("sides"), dict) or side not in f["sides"]:
+        if not sides or side not in sides:
             at._count(counts, "side_not_offered")       # the exact offered side, never the other side's receipt
             continue
         okey = settle.offer_key({"sport": sport, "platform": plat, "offer_id": oid, "side": side, "line": line})

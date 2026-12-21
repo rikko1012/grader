@@ -60,10 +60,13 @@ def _tag(obj):
 def _side_chance(obj, prop, scope, side, p, cls=at.STD):
     """The shown chance of the model's side (p = its no-push chance) under auto-tune, ec-1 or cal-tier-1220, or None."""
     if "_at" in obj:
+        # review 2 (A): the daily map may only LOWER the model side's chance against the layer below it (ec-1 / cal-tier,
+        # else the raw chance) - the letter here is read from the shown chance, so a raised one could turn a Lean into a pick
         c = at.side_chance("cs2", f"{prop}|{scope or '12'}", side, p, block=obj["_at"]) if cls == at.STD else None
-        if c is None and obj.get("_base"):
-            return _side_chance(obj["_base"], prop, scope, side, p)
-        return c
+        b = _side_chance(obj["_base"], prop, scope, side, p) if obj.get("_base") else None
+        if c is not None and c > (p if b is None else b) + 1e-12:
+            c = None
+        return b if c is None else c
     if "_ct" in obj:
         return ct.side_chance("cs2", f"{prop}|{scope or '12'}", p, block=obj["_ct"])
     return cc.side_chance("cs2", prop, side, p, obj)
@@ -72,9 +75,11 @@ def _side_chance(obj, prop, scope, side, p, cls=at.STD):
 def _pair(obj, prop, scope, q_over, side, cls=at.STD):
     if "_at" in obj:
         c = at.side_chance("cs2", f"{prop}|{scope or '12'}", "over", q_over, block=obj["_at"]) if cls == at.STD else None
-        if c is None and obj.get("_base"):
-            return _pair(obj["_base"], prop, scope, q_over, side)
-        return None if c is None else (c, 1 - c)
+        b = _pair(obj["_base"], prop, scope, q_over, side) if obj.get("_base") else None
+        ref = b if b is not None else (q_over, 1 - q_over)
+        if c is not None and at.no_higher((c, 1 - c, 0.0), (ref[0], ref[1], 0.0)) is None:
+            c = None                                     # review 2 (A): never higher than the layer below
+        return b if c is None else (c, 1 - c)
     if "_ct" in obj:
         c = ct.side_chance("cs2", f"{prop}|{scope or '12'}", q_over, block=obj["_ct"])
         return None if c is None else (c, 1 - c)

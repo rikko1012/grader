@@ -248,3 +248,15 @@ def test_review2_unseen_markets_keep_the_layer_below_on_cs2_and_tennis(monkeypat
     assert esports_cal._side_chance(esports_cal._obj(), "hs", "12", "under", 0.66) is None
     f = _f(0.7, "aces", "full_game")
     assert ect.correct(f, lambda p: "B", "standard") is f
+
+
+def test_review2_cs2_never_raises_a_shown_chance_so_a_lean_stays_a_lean(monkeypatch):
+    # review 2 (A): CS2 reads its letter from the shown chance; a raised map would turn a 0.5U Lean into a lettered pick
+    import esports_cal
+    rows = [{"key": "hs|12", "side": "under", "p": 0.56, "y": 1, "ev": f"m{i}", "t": (NOW - timedelta(hours=1 + i)).isoformat()}
+            for i in range(400)]
+    at.daily("cs2", rows, d=at.default_dir(), now=NOW)
+    _on(monkeypatch)
+    assert at.side_chance("cs2", "hs|12", "under", 0.56) > 0.56            # the map itself would raise it
+    x = _row(0.56, "hs", "LEAN", 0.5)
+    assert esports_cal.cs2_rows([x])[0] == x                               # never served higher: exactly as before
