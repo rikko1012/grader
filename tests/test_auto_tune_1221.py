@@ -92,6 +92,28 @@ def test_cs2_card_and_record_use_the_live_daily_version(monkeypatch, tmp_path):
     assert fx["rows"][0] == ex["rows"][0] and fx["rows"][1]["cal_v"].startswith("auto-cs2-") and fx["rows"][1]["p_raw"] == 0.7
 
 
+def test_cs2_record_keeps_daily_rows_after_auto_tune_is_switched_off(monkeypatch, tmp_path):
+    # review 2026-12-21: AUTO_TUNE=0 must not print rows logged while a daily version served at raw in one setup and at the
+    # daily chance in another (cal-tier on); never-on stays as before (no doc)
+    import esports_cal
+    ex = {"rows": [{"p": 0.7, "prop": "hs", "scope": "12", "logged": "2026-12-22T10:00:00+00:00"},
+                   {"p": 0.7, "prop": "hs", "scope": "12", "logged": "2026-12-24T10:00:00+00:00"}], "pushes": []}
+    esports_cal.configure(tmp_path)
+    assert esports_cal.forward_export(ex) is ex                         # never on: unchanged
+    _fit("cs2", ("hs|12", "kills|12"))
+    _on(monkeypatch)
+    esports_cal.mark_live(tmp_path, now=NOW)
+    on = esports_cal.forward_export(ex)
+    monkeypatch.setenv("AUTO_TUNE", "0")
+    at.reset_cache()
+    assert esports_cal._obj() is None and esports_cal.cs2_rows([_row()])[0] == _row()   # live chances: as before
+    esports_cal.mark_live(tmp_path, now=NOW + timedelta(days=2))        # the switch-off is entered ("none")
+    assert esports_cal.live_doc()["tags"][-1]["kind"] == "none"
+    off = esports_cal.forward_export(ex)
+    assert off["rows"][0] == on["rows"][0] and off["rows"][0]["cal_v"].startswith("auto-cs2-")
+    assert off["rows"][1] == ex["rows"][1]                              # logged after the switch-off: as logged
+
+
 # ------------------------------------------------------------------------------------------------------------ soccer / tennis
 def _f(p=0.72, stat="games_won", scope="set1", sport="tennis", side="under", grade="A", **k):
     from offer_contracts import expansion_reliability as rel

@@ -66,6 +66,9 @@ HALF_LIFE_DAYS = 21.0
 PRIOR = 30.0
 KEEP = 30
 CHECK_S = 30.0
+REVERT_Z = 2.0                                          # review 2026-12-21: a revert needs the paired loss gap > 2 SE
+FUTURE_SLACK_H = 1.0                                    # a row timed past now + this is dropped (never freezes the judge)
+SEED_POOLED = "\x00other"                               # the old layer's answer for a market it has no own table for
 EPS = 1e-6
 _OFF = ("0", "false", "no", "off")
 _cache = {"dir": None, "t": 0.0, "key": None, "blocks": {}, "reads": 0}
@@ -296,9 +299,17 @@ def clean_rows(rows):
     return out
 
 
-def window(rows, day, days=WINDOW_DAYS):
+def window(rows, day, days=WINDOW_DAYS, now=None):
+    """Rows in the fit window; with now, rows timed after now + FUTURE_SLACK_H are dropped (a future-dated row would set the
+    data cut past every later row and the judge would never see a new row again)."""
     lo = _day_end(day) - timedelta(days=days)
-    return [r for r in rows if _t(r["t"]) >= lo]
+    hi = None if now is None else now + timedelta(hours=FUTURE_SLACK_H)
+    return [r for r in rows if _t(r["t"]) >= lo and (hi is None or _t(r["t"]) <= hi)]
+
+
+def _iso(x):
+    # full precision: a cut truncated to the second would re-judge the newest fitted row as "new" (leakage)
+    return None if x is None else x.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def _weight(r, end):
@@ -343,15 +354,20 @@ def _monotone(t):
 def seed_tables(keys, seed=None):
     """The map of today's shown layer, sampled on GRID: seed(key, side, q) -> its shown chance of that side (or None = raw)."""
     out = {}
-    for key in [None] + sorted(k for k in keys if k is not None):
+    extra = set()
+    try:
+        extra = {k for k in (getattr(seed, "keys", None) or ()) if isinstance(k, str)}
+    except Exception:                                   # noqa: BLE001
+        extra = set()
+    for key in [None] + sorted({k for k in keys if k is not None} | extra):
         for side in ("over", "under"):
             name = f"{'*' if key is None else key}|{side}"
             ys = []
             for x in GRID:
                 v = None
                 if seed is not None:
-                    try:
-                        v = seed(key, side, x)
+                    try:                                # the pooled table = the old layer's answer for a market it has no
+                        v = seed(SEED_POOLED if key is None else key, side, x)    # table for (review 2026-12-21)
                     except Exception:                   # noqa: BLE001 - an unreadable layer seeds the raw chance
                         v = None
                 v = v if _num(v) and 0.0 <= v <= 1.0 else x
@@ -445,10 +461,25 @@ def judge(rows, doc):
     new = [r for r in rows if cut is None or _t(r["t"]) > cut]
     if not new:
         return {"verdict": "no_rows", "n": 0}
-    cur, prev = score(new, doc["tables"]), score(new, doc.get("prev_tables") or {"*|over": identity_table(),
-                                                                                  "*|under": identity_table()})
-    worse = cur["log_loss"] > prev["log_loss"] + 1e-9
-    return {"verdict": "worse" if worse else "keep", "n": len(new), "current": cur, "previous": prev}
+    prev_tables = doc.get("prev_tables") or {"*|over": identity_table(), "*|under": identity_table()}
+    cur, prev = score(new, doc["tables"]), score(new, prev_tables)
+    # review 2026-12-21: "worse" = the paired per-row log-loss gap is above REVERT_Z standard errors, not any gap. A one-day
+    # step of at most MAX_STEP is mostly noise on a day's rows: the bare rule reverted ~half of all days on perfectly
+    # calibrated synthetic rows (29 of 60) and walked the pointer backwards through history.
+    diffs = []
+    for r in new:
+        a = side_chance(None, r["key"], r["side"], float(r["p"]), {"tables": doc["tables"]})
+        b = side_chance(None, r["key"], r["side"], float(r["p"]), {"tables": prev_tables})
+        a = float(r["p"]) if a is None else a
+        b = float(r["p"]) if b is None else b
+        diffs.append(_ll(a, float(r["y"])) - _ll(b, float(r["y"])))
+    n = len(diffs)
+    mean = sum(diffs) / n
+    se = math.sqrt(sum((x - mean) ** 2 for x in diffs) / (n - 1) / n) if n > 1 else None
+    z = None if not se else mean / se
+    worse = n > 1 and mean > 1e-9 and (z is None or z > REVERT_Z)
+    return {"verdict": "worse" if worse else "keep", "n": n, "current": cur, "previous": prev,
+            "gap": round(mean, 6), "z": None if z is None else round(z, 3), "z_needed": REVERT_Z}
 
 
 def build(sport, day, rows, prev_tables, prev_name, now=None, step=None, name=None):
@@ -457,7 +488,8 @@ def build(sport, day, rows, prev_tables, prev_name, now=None, step=None, name=No
     name = name or f"auto-{sport}-{day}"
     doc = {"version": VERSION, "name": name, "sport": sport, "day": day,
            "fitted_at": (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-           "data_from": min((r["t"] for r in rows), default=None), "data_to": max((r["t"] for r in rows), default=None),
+           "data_from": _iso(min((_t(r["t"]) for r in rows), default=None)),
+           "data_to": _iso(max((_t(r["t"]) for r in rows), default=None)),     # parsed, not a string max (mixed formats)
            "rows": len(rows), "max_step": max_step() if step is None else step, "window_days": WINDOW_DAYS,
            "half_life_days": HALF_LIFE_DAYS, "prior": PRIOR, "prev": prev_name, "prev_tables": prev_tables,
            "tables": tables, "diag": diagnostics(rows, prev_tables, tables)}
@@ -511,7 +543,7 @@ def daily(sport, rows, d=None, now=None, seed=None, force=False, log=None):
     st = dict(state.get(sport) or {})
     if st.get("last_day") == day and not force:
         return {"sport": sport, "ran": False, "why": f"already ran for game-day {day}"}
-    rows = window(clean_rows(rows), day)
+    rows = window(clean_rows(rows), day, now=now)
     ptr = _pointer(d)
     cur_name = ptr.get(sport)
     cur = read_version(d, cur_name) if cur_name else None
@@ -520,8 +552,19 @@ def daily(sport, rows, d=None, now=None, seed=None, force=False, log=None):
         if cur is not None:
             j = judge(rows, cur)
             out["judge"] = j
+            if j["verdict"] == "worse" and st.get("last_event") == "revert":
+                # review 2026-12-21: no back-to-back reverts - the day after a revert the restored version refits instead of
+                # being judged again (a chain of reverts would walk the pointer back through history on noise)
+                j["verdict"] = "keep"
+                j["note"] = "worse, but the day after a revert: refit from the restored version"
             if j["verdict"] == "worse":
-                back = cur.get("prev") if read_version(d, cur.get("prev")) else None
+                prev_name = cur.get("prev")
+                if prev_name and not read_version(d, prev_name):
+                    # the version to go back to is unreadable: keep the live one rather than jump to the pre-auto layer
+                    j["verdict"] = "keep"
+                    j["note"] = f"worse, but {prev_name} is unreadable: kept"
+            if j["verdict"] == "worse":
+                back = cur.get("prev") or None
                 _set_pointer(d, sport, back, now)
                 out.update(event="revert", reverted=cur_name, live=back)
                 st.update(last_day=day, last_event="revert", reverted=sorted(set(st.get("reverted") or []) | {cur_name}))
@@ -569,8 +612,9 @@ def daily(sport, rows, d=None, now=None, seed=None, force=False, log=None):
 
 
 def write_remote(sports_blocks, d=None, now=None):
-    """The web service's copy of the sports service's versions (soccer / tennis). Invalid blocks are dropped; an empty
-    answer keeps the last good copy (a failed read never changes a grade)."""
+    """The web service's copy of the sports service's versions (soccer / tennis). Invalid blocks are dropped; None (a failed
+    read) keeps the last good copy; merge_remote decides which sports an answer may drop (a failed read never changes a
+    grade)."""
     if sports_blocks is None:
         return None
     good = {s: b for s, b in sports_blocks.items() if valid_block(b) and b.get("sport") == s}
@@ -582,6 +626,34 @@ def write_remote(sports_blocks, d=None, now=None):
                                 "fetched_at": (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")})
     reset_cache()
     return sorted(good)
+
+
+def merge_remote(answer, d=None):
+    """The blocks to keep from one answer of the sports service's GET /api/sports/auto_tune (review 2026-12-21: the transient-
+    failure rule). The answer lists the sports switched on there ("on") and their pointers ("pointers": sport -> version or
+    null). A sport is dropped only when the answer says so (switched off there, or its pointer is null = reverted to the
+    layer before auto-tune); a sport whose version is missing from the answer for any other reason (an unreadable file, a
+    pointer read that failed) keeps the last good copy, so a blip on the sports service never changes a grade. An answer
+    without "on" (an older sports service) is taken as it is."""
+    if not isinstance(answer, dict) or not isinstance(answer.get("sports"), dict):
+        return None
+    got = answer["sports"]
+    if not isinstance(answer.get("on"), list):
+        return got
+    on = set(answer["on"])
+    ptrs = answer.get("pointers") if isinstance(answer.get("pointers"), dict) else {}
+    old = ((_read_json(Path(d or default_dir()) / "remote.json") or {}).get("sports") or {})
+    out = {}
+    for s in sorted(set(got) | set(old) | on):
+        if s not in on:
+            continue                                    # switched off there: dropped
+        if valid_block(got.get(s)) and got[s].get("sport") == s:
+            out[s] = got[s]
+        elif s in ptrs and ptrs[s] is None:
+            continue                                    # reverted to the layer before auto-tune: dropped
+        elif s in old:
+            out[s] = old[s]                             # not answered for another reason: the last good copy stays
+    return out
 
 
 def served_blocks(sports, d=None):

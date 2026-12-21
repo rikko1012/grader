@@ -299,3 +299,29 @@ def test_job_spec_and_it_never_runs_beside_grades_daily_or_model_forward(monkeyp
             for n in ("grades-daily", "model-forward", "settle", "settle-post"):
                 assert len(on["starts"].get(n, [])) >= len(off["starts"].get(n, [])) - 1, n
                 assert on["max_gap"][n] <= off["max_gap"][n] + at_s + 120, (fire_at, at_s, n, on["max_gap"][n], off["max_gap"][n])
+
+
+def test_a_failing_sport_gets_at_most_max_tries_runs_a_day(monkeypatch, tmp_path):
+    # review 2026-12-21: one sport that keeps failing must not relaunch the heavy job every 30 min all day
+    _learning(tmp_path)
+    monkeypatch.setenv("AUTO_TUNE", "1")
+    _daily_state(tmp_path, last_day="2026-12-21")
+    monkeypatch.setenv("SPORTS_LEAGUES", "nba")
+
+    def boom(*a, **k):
+        raise RuntimeError("store unreadable")
+    monkeypatch.setattr(job, "new_sport_rows", boom)
+    day = at.game_day(NOW)
+    for i in range(1, job.MAX_TRIES + 1):
+        out = job.run(now=NOW + timedelta(minutes=31 * i))
+        assert out["try"] == i and "error" in out["sports"]["nhl"]
+        run = (at._read_json(at.default_dir() / "state.json") or {})["_run"]
+        assert (run.get("day") == day) == (i == job.MAX_TRIES)             # the day closes only after the last try
+
+
+def test_served_route_names_its_switches_and_pointers(monkeypatch):
+    at.daily("soccer", _rows(("saves|full_game",)), d=at.default_dir(), now=NOW)
+    monkeypatch.setenv("AUTO_TUNE", "1")
+    doc = job.http_served(None)[1]
+    assert doc["on"] == ["soccer", "tennis"] and doc["pointers"] == {"soccer": "auto-soccer-2026-12-21"}
+    assert at.merge_remote(doc) == doc["sports"]

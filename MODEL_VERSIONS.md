@@ -11,6 +11,14 @@
 - **Record (CS2):** every change of the shown layer adds an entry to the forward record's go-live list: a new daily version, a revert, or back to the older layer (kind `none` = as logged). Rows are never mapped through a version that no longer served.
 - **Automatic revert:** before each refit, the rows settled after the live version's data cut are scored under the live map and under the map it replaced, using mean log loss on the same raw chances.
   - If the live map is worse, the pointer goes back: to the previous version, or to none, which means the layer that served before. The revert is logged, and no new version is written that day.
+  - **Review 2026-12-21 (tightened):** "worse" means the paired per-row log-loss gap is above 2 standard errors (`REVERT_Z`), not any gap; the bare rule reverted 29 of 60 days on perfectly calibrated synthetic rows (now 1-3). No two reverts in a row: the day after a revert, the restored version refits. If the version to go back to is unreadable, the live one is kept (never a jump to the pre-auto layer).
+  - **Review 2026-12-21, other fixes:**
+    - The data cut is parsed from the row times, not taken as a string max over mixed formats, so the judge only scores rows the fit never saw.
+    - A row timed more than 1 h after the run is dropped, so a future-dated row cannot freeze the judge.
+    - The first version's pooled table now starts from the old layer's answer for a market it has no own table for. Every market cal-tier serves gets its own first table, even with no row in the window.
+    - A sport that keeps failing gets at most 3 runs per game-day (`MAX_TRIES`), not one every 30 min.
+    - The web copy of soccer / tennis drops a sport only when the sports service says so: switched off there, or its pointer is null. A version missing for any other reason keeps the last good copy.
+    - The CS2 record keeps rows logged under a daily version at the chance shown, whether or not AUTO_TUNE or cal-tier is on later.
   - A tie, or no new rows, keeps the version.
 - **Where it applies** (one layer per quote; letters re-read by each sport's own rule, stakes never raised, raw values kept):
   - **NBA / NFL:** sports/board_view.calibrated: auto first, replacing pc-1 / cal-tier / ac-2. A cal-mi ON market keeps cal-mi, because it uses the market price, which the map never saw. Today cal-mi is ON for all 4 NBA markets, so NBA changes only where cal-mi is off.

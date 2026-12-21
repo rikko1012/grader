@@ -123,6 +123,12 @@ def sm1_seed(league):
             return None
         live = ca["po"] + ca["pu"]
         return None if live <= 0 else (ca["po"] / live if side == "over" else ca["pu"] / live)
+    try:                                                # the markets cal-tier serves on its own (review 2026-12-21)
+        from gradecore import cal_tier
+        block = cal_tier.live(league)
+        seed.keys = tuple((block or {}).get("keys") or ())
+    except Exception:                                   # noqa: BLE001
+        seed.keys = ()
     return seed
 
 
@@ -197,6 +203,7 @@ def cal_tier_seed(sport):
 
     def seed(key, side, q):
         return cal_tier.side_chance(sport, key, q, block=block) if key else None
+    seed.keys = tuple(block.get("keys") or ())          # every market cal-tier serves gets its own first table
     return seed
 
 
@@ -278,6 +285,8 @@ def due(now, dp=None):
 
 
 RETRY_S = 1800
+MAX_TRIES = 3                                           # review 2026-12-21: a sport that keeps failing gets 3 runs a game-day,
+                                                        # not a heavy run every 30 min all day (the rest wait for tomorrow)
 TRIGGER_MEMO_S = 10.0
 BOOT_QUIET_S = 1800.0                                   # no refit in the scheduler's first 30 min (the deploy catch-up rush;
 _T0 = time.time()                                       # replay: a refit owed at boot perturbed model-report / settle)
@@ -331,6 +340,20 @@ def _mark_run(now, day=None):
         run["day"] = day
     state["_run"] = run
     at._atomic(d / "state.json", state)
+    return run
+
+
+def _count_try(now):
+    """One more full attempt for this game-day (a due run). -> the count."""
+    d = at.default_dir()
+    state = at._read_json(d / "state.json") or {}
+    run = dict(state.get("_run") or {})
+    day = at.game_day(now)
+    n = int(run.get("tries", 0)) + 1 if run.get("tries_day") == day else 1
+    run.update(tries_day=day, tries=n)
+    state["_run"] = run
+    at._atomic(d / "state.json", state)
+    return n
 
 
 def sports_list():
@@ -347,10 +370,11 @@ def run(now=None, force=False, log=print):
     if not ok:
         return {"ran": False, "why": why}
     base, dp = _paths()
+    tries = _count_try(now)
     d = at.default_dir()
     state = at._read_json(d / "state.json") or {}
     day = at.game_day(now)
-    out = {"ran": True, "day": day, "sports": {}}
+    out = {"ran": True, "day": day, "sports": {}, "try": tries}
     t0 = time.time()
     for sport in sports_list():
         if not at.enabled(sport):
@@ -376,8 +400,9 @@ def run(now=None, force=False, log=print):
             out["sports"][sport]["judge"] = res["judge"].get("verdict")
         del rows
     out["run_s"] = round(time.time() - t0, 1)
-    if not any("error" in v for v in out["sports"].values()):
-        _mark_run(now, day)                             # every sport done for this game-day: the trigger rests until tomorrow
+    errors = any("error" in v for v in out["sports"].values())
+    if not errors or tries >= MAX_TRIES:
+        _mark_run(now, day)                             # every sport done (or MAX_TRIES used): the trigger rests until tomorrow
     return out
 
 
@@ -395,10 +420,14 @@ def http_served(req):
     Read every 10 min by the web service's auto-tune thread, never by a member page."""
     from . import web
     if not at.enabled():
-        return 200, {"version": at.VERSION, "sports": {}}  # off here = off on the web service too
+        return 200, {"version": at.VERSION, "sports": {}, "on": []}  # off here = off on the web service too
     on = tuple(s for s in ("soccer", "tennis") if at.enabled(s))
-    return 200, web.cached(("auto_tune_served", on, at._mtime(at.default_dir() / "current.json")),
-                           lambda: {"version": at.VERSION, "sports": at.served_blocks(on)}, ttl=60)
+
+    def build():
+        ptr = at._pointer(at.default_dir())
+        return {"version": at.VERSION, "sports": at.served_blocks(on), "on": list(on),
+                "pointers": {s: ptr[s] for s in on if s in ptr}}   # null = reverted: the web service drops it (merge_remote)
+    return 200, web.cached(("auto_tune_served", on, at._mtime(at.default_dir() / "current.json")), build, ttl=60)
 
 
 def main(argv=None):

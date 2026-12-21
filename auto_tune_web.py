@@ -103,6 +103,7 @@ def seed_for(sport):
         if block:
             def seed(key, side, q):
                 return ct.side_chance("cs2", key, q, block=block) if key else None
+            seed.keys = tuple(block.get("keys") or ())      # every market cal-tier serves gets its own first table
             return seed
     return None
 
@@ -159,7 +160,7 @@ def pull_remote(srv):
         doc, _ = workspace_sports.call(srv, "/api/sports/auto_tune")
         if not isinstance(doc, dict) or not isinstance(doc.get("sports"), dict):
             raise ValueError("not an auto-tune answer")
-        STATE["pulled"] = at.write_remote(doc["sports"])
+        STATE["pulled"] = at.write_remote(at.merge_remote(doc))   # a sport missing for a blip keeps its last copy
         STATE.update(pulled_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), pull_error=None)
     except Exception as e:                              # noqa: BLE001 - the transient-failure rule: keep the last grade
         STATE["pull_error"] = f"{type(e).__name__}: {str(e)[:120]}"
