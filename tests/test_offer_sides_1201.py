@@ -303,7 +303,10 @@ def test_frozen_files_untouched():
     # Match context 1220. test_workspace_api reconstructs the exact pre-1220 inputs.
     reviewed = {"cs2_match_context.py": "6319df77abc29bc5fbc15511a13ae2dfcec6fa05",
                 "sports/expansion_forecasts.py": "f63d468e64ad24f494158ab0b62b07c583c3ebaa",
-                "sports/expansion_elig.py": "a93eb42b79365472e30e9cbd8f8183adba14266e",
+                # ga-1 (owner 2026-12-21, grade-all): EXPANSION_OPEN / EXPANSION_STAKE_OPEN post-layer (thin-3 / doubles-1 caps
+                # undone, elig-1 / hc-1 B2 / elig-1f open, xrg-1 on, quarter-Kelly stake); EXPANSION_OPEN=0 + EXPANSION_STAKE_OPEN=0
+                # (or GRADE_ALL_OPEN=0) = a93eb42b's behaviour (sports/tests/test_expansion_elig_1204.py pins the rollback).
+                "sports/expansion_elig.py": "1f02c2dbcb63178286f10582b748eceb903090a0",
                 # hltv-only-1205 (owner order 2026-12-05, BO3.gg removed; tag c1cbd15d33, MODEL_VERSIONS.md)
                 # CS2 checked inputs 1215, a230d06d. SHA-256 checks of all current AND prior contents
                 # relative to 4297647d are in test_workspace_api. See MODEL_VERSIONS.md for the
