@@ -958,17 +958,29 @@ export function mount(C) {
     return `<small class="h-below" title="${esc(t)}" aria-label="${esc(t)}">Below break‑even</small>`;
   }
   /* ---- SCOUT_MARKET_EDGE: display of the server's numbers only ---- */
-  const mxDoc = r => {
-    const doc=MX&&!r.exchange_only?H.mx[r.sport]||null:null;
-    if(!doc)return null;
-    const prop=doc.props?.[propKeyOf(r)];
-    if(prop?.expires_at){
-      const t=Date.parse(prop.expires_at);
-      if(!(C.serverNow()<t))return null;
-      noteDeadline(t);
-    }
-    return doc;
-  };
+  // The fair prices in rows are computed separately from the extra book quotes.
+  // Expiring one extra line must never hide that independent comparison.
+  const mxDoc = r => MX&&!r.exchange_only?H.mx[r.sport]||null:null;
+  function currentBest(prop){
+    if(!prop?.expires_at)return prop||null;
+    const now=C.serverNow(), first=Date.parse(prop.expires_at);
+    if(!Number.isFinite(first))return null;
+    if(now<first){noteDeadline(first);return prop;}
+    // Old snapshots without a deadline per quote cannot safely be split.
+    if(!Array.isArray(prop.bk)||!prop.bk.some(row=>row[5]?.expires_at))return null;
+    const bk=prop.bk.filter(row=>{
+      const until=row[5]?.expires_at;
+      if(!until)return row[2]!=='dabble';
+      const t=Date.parse(until);
+      if(!(now<t))return false;
+      noteDeadline(t);return true;
+    });
+    if(!bk.length)return null;
+    const has=(book,line,slot)=>bk.some(row=>row[2]===book&&row[1]===line&&(slot==null||row[slot]!=null));
+    const choose=(sd,slot)=>[prop[sd],...(prop.after_expiry?.[sd]||[])].find(x=>x&&has(x.book,x.line,slot));
+    return {bk,n:new Set(bk.map(row=>row[2])).size,ls:(prop.ls||[]).filter(([,line,book])=>has(book,line)),
+      over:choose('over',3),under:choose('under',4)};
+  }
   const mxRow = r => unpricedPP(r)?{why:'No published break-even for this pick’s payout.'}:mxDoc(r)?.rows?.[r.offer.platform+'|'+r.offer.offer_id]||null;
   const mxValue = r => {const v=mxRow(r)?.fav;return v&&num(v.edge)?v.edge*100:null;};
   const ptsText = e => `${e>0?'+':e<0?'−':'±'}${Math.abs(e*100).toFixed(1)}`;
@@ -1007,7 +1019,7 @@ export function mount(C) {
   }
   /* best line and price per side across every book (Over: the lowest line, then the payout needing the lowest chance; Under: the highest) */
   const propKeyOf = r => [r.event.id,r.player.key,r.market.stat,r.market.period].join('|');
-  const bestOf = r => mxDoc(r)?.props?.[propKeyOf(r)]||null;
+  const bestOf = r => currentBest(mxDoc(r)?.props?.[propKeyOf(r)]);
   const bestText = (x,sd) => `${sd==='over'?'O':'U'}\u2009${x.line} ${x.short}${x.price?'\u2009'+x.price:''}`;   /* thin spaces: the price fits the 90px button */
   const bestSay = (x,sd) => `Best ${sideWord(sd)}: ${x.label} ${x.line}${x.price?` at ${x.price}`:''}${num(x.needs)?` (needs ${pct(x.needs)} a pick)`:''}`;
   /* line discrepancy (owner 2026-10-19, CS2 chip ca84528, now every sport): another book's standard line for the same player, stat and

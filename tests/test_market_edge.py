@@ -174,3 +174,30 @@ def test_imports_no_sports_or_lol_package():
             "or m.startswith('lol.')]; print(bad); sys.exit(1 if bad else 0)")
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=str(wb.__file__).rsplit("workspace_books", 1)[0])
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_extra_price_ttl_preserves_alternatives_and_valid_sides(monkeypatch):
+    now = time.time()
+    base = rec("p", 6.5, app="underdog")
+
+    def extra(line, seconds, side):
+        r = rec("p", line, app="dabble")
+        r["offer"].update(seen_at=wb._iso(now-10), expires_at=wb._iso(now+seconds))
+        r["offer"]["under" if side == "over" else "over"]["offered"] = False
+        return r, False, "pickem", "App price"
+
+    quotes = [extra(4.5, 90, "over"), extra(5.5, 180, "over"), extra(10.5, 45, "under"),
+              extra(1.5, 0, "over"), extra(15.5, 0, "under")]
+    del quotes[-1][0]["offer"]["expires_at"]
+    monkeypatch.setattr(wme, "_extra_records", lambda *_: quotes)
+    def snapshot(secs):
+        return wme.best_lines(None, "nba", [base], {}, now + secs)[wme.prop_key(base)]
+    b = snapshot(0)
+    assert b["n"] == 2 and len(b["bk"]) == 4
+    assert b["over"]["line"] == 4.5 and b["under"]["line"] == 10.5
+    assert b["expires_at"] == wb._iso(now+45)
+    assert b["after_expiry"]["over"] == [snapshot(91)["over"], snapshot(181)["over"]]
+    assert b["after_expiry"]["under"] == [snapshot(46)["under"]]
+    assert snapshot(46)["over"] == b["over"]
+    assert "after_expiry" not in snapshot(181)
+    assert snapshot(181)["n"] == 1 and snapshot(181)["over"]["book"] == "underdog"
