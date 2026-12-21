@@ -140,20 +140,18 @@ def test_seen_ledger_bootstraps_to_known_at_and_is_written_daily(tmp_path):
     assert len(led2) == 51 and sorted(led2.values())[-1] == at._iso(NOW)
 
 
-def test_drift_schedule_with_a_baseline_layer_never_compounds(tmp_path):
-    # B again, with a non-identity baseline (the layer before auto-tune shrinks every chance) and other markets' Overs AND
-    # Unders arriving daily: the lone .60 Over never climbs day after day
+def _drift_schedule(tmp_path, y0):
     t0 = datetime(2026, 10, 1, 15, tzinfo=timezone.utc)
-    rows = [_row("pts|full_game", "over", 0.60, 1, t0, "e0")]
+    rows = [_row("pts|full_game", "over", 0.60, y0, t0, "e0")]
     rnd = random.Random(7)
 
     def seed(key, side, q):
-        return 0.5 + (q - 0.5) * 0.8
+        return 0.5 + (q - 0.5) * 0.8                                     # the layer before auto-tune shrinks every chance
 
     shown = []
     for day in range(61):
         now = t0 + timedelta(days=day, hours=1)
-        if day:
+        if day:                                                          # other markets' Overs AND Unders, every day
             rows += [_row("reb|full_game", rnd.choice(("over", "under")), rnd.uniform(0.5, 0.8), rnd.randint(0, 1),
                           now - timedelta(hours=2), f"d{day}-{i % 4}") for i in range(20)]
         at.daily("cbb", rows, d=tmp_path, now=now, seed=seed)
@@ -161,5 +159,14 @@ def test_drift_schedule_with_a_baseline_layer_never_compounds(tmp_path):
         doc = at.read_version(tmp_path, name) if name else None
         c = at.side_chance(None, "pts|full_game", "over", 0.60, doc) if doc else None
         shown.append(seed(None, "over", 0.60) if c is None else c)
-    ups = [b - a for a, b in zip(shown[1:], shown[2:]) if b > a + 1e-9]
-    assert max(shown[1:]) < 0.60 and sum(ups) < 0.01, (shown, ups)          # never above the raw .60, no ratchet
+    return shown
+
+
+def test_drift_schedule_with_a_baseline_layer_never_compounds(tmp_path):
+    # B again, with a non-identity baseline and other markets' rows of both sides: the effect of the ONE settled .60 Over
+    # (won vs lost, everything else equal) is largest the day it arrives and never grows - it is counted once, never
+    # re-entered as yesterday's fit - and is gone once the row leaves the window
+    won, lost = _drift_schedule(tmp_path / "won", 1), _drift_schedule(tmp_path / "lost", 0)
+    effect = [a - b for a, b in zip(won, lost)]
+    assert effect[0] > 0.01 and all(e <= effect[0] + 1e-9 for e in effect), effect
+    assert effect[-1] == pytest.approx(0.0, abs=1e-9) and max(won) < 0.60

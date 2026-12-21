@@ -45,7 +45,7 @@ CASES = [(st, po, pu, pp) for st in ("points", "rebounds") for po, pu, pp in
 
 
 def _all(league="nba", mkc=None):
-    return [json.dumps(board_view.calibrated(league, st, po, pu, pp, "sm-1", mkc), sort_keys=True) for st, po, pu, pp in CASES]
+    return [json.dumps(board_view.calibrated(league, st, po, pu, pp, "sm-1", mkc, "standard"), sort_keys=True) for st, po, pu, pp in CASES]
 
 
 def test_board_hook_off_is_byte_identical_and_on_keeps_side_and_push(monkeypatch):
@@ -54,7 +54,7 @@ def test_board_hook_off_is_byte_identical_and_on_keeps_side_and_push(monkeypatch
     assert _all() == base                                                   # AUTO_TUNE unset
     monkeypatch.setenv("AUTO_TUNE", "1")
     at.reset_cache()
-    on = [board_view.calibrated("nba", st, po, pu, pp, "sm-1", None) for st, po, pu, pp in CASES]
+    on = [board_view.calibrated("nba", st, po, pu, pp, "sm-1", None, "standard") for st, po, pu, pp in CASES]   # the quote's class
     for (st, po, pu, pp), ca, b in zip(CASES, on, base):
         b = json.loads(b)
         if not (ca and ca.get("src") == "auto"):
@@ -67,14 +67,14 @@ def test_board_hook_off_is_byte_identical_and_on_keeps_side_and_push(monkeypatch
         fav = 0 if ref[0] >= ref[1] else 1
         assert (ca["po"], ca["pu"])[fav] / (ca["po"] + ca["pu"]) <= ref[fav] / (ref[0] + ref[1]) + 1e-9
     assert sum(1 for ca in on if ca and ca.get("src") == "auto") >= 6
-    assert board_view.calibrated("nba", "steals", 0.62, 0.33, 0.05, "sm-1", None) == \
+    assert board_view.calibrated("nba", "steals", 0.62, 0.33, 0.05, "sm-1", None, "standard") == \
         board_view.calibrated_base("nba", "steals", 0.62, 0.33, 0.05, "sm-1", None)   # no own rows: never moved
     assert _all("nfl") == [json.dumps(board_view.calibrated_base("nfl", st, po, pu, pp, "sm-1", None), sort_keys=True)
                            for st, po, pu, pp in CASES]                     # no NFL version: as before
     assert board_view.calibrated("nba", "points", 0.6, 0.4, 0, "mi-1", None) is None   # market-only views never change
     from sports.model import cal
     monkeypatch.setattr(cal, "market_on", lambda lg, st, weights=None: st == "points")
-    assert board_view.calibrated("nba", "points", 0.62, 0.33, 0.05, "sm-1", None) == \
+    assert board_view.calibrated("nba", "points", 0.62, 0.33, 0.05, "sm-1", None, "standard") == \
         board_view.calibrated_base("nba", "points", 0.62, 0.33, 0.05, "sm-1", None)     # a cal-mi ON market keeps cal-mi
     monkeypatch.setenv("AUTO_TUNE_NBA", "0")
     assert _all() == base
@@ -235,7 +235,7 @@ def test_new_sports_loader_requires_the_full_identity_and_counts_every_drop(monk
     got = {(r["side"], round(r["p"], 2), r["y"]) for r in rows}
     assert sorted(r["rid"] for r in rows) == ["r-corrected-over-2", "r-good-over-over-1", "r-sealed"]
     assert got == {("over", 0.7, 1)}
-    assert all(r["key"] == "shots|full_game" and r["ev"] == "nhl:E1" and r["cls"] == "std" for r in rows)
+    assert all(r["key"] == at.ns_key("shots", "full_game", "v", "a") and r["ev"] == "nhl:E1" and r["cls"] == "std" for r in rows)
     corrected = [r for r in rows if r["rid"] == "r-corrected-over-2"][0]
     assert corrected["known"] == (NOW - timedelta(hours=1)).isoformat()            # the correction's own time
     assert counts == {"identity_mismatch": 4, "settled_before_forecast": 1, "withdrawn_rule": 1, "settle_version": 1,
