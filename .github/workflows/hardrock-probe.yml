@@ -8,39 +8,31 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Check public league and market dictionaries, never individual quotes
+      - name: Verify Sleeper league and player market names without exporting prices
         shell: python
         run: |
-          import json, urllib.request, urllib.error, re, time
+          import json, urllib.request, urllib.error, re, gzip
           from collections import Counter
-          base = 'https://api.novig.com/v3/public/'
-          def read(path):
-              time.sleep(1.5)
-              req = urllib.request.Request(base + path, headers={'User-Agent':'PropGrader/1.0 (+https://propsgrader.com)', 'Accept':'application/json'})
-              try:
-                  with urllib.request.urlopen(req,timeout=12) as r:
-                      data = json.loads(r.read(10_000_000))
-                      print('catalog-http',path.split('?')[0],r.status,r.headers.get('Content-Type'), bool(r.headers.get('Date')))
-                      return data
-              except urllib.error.HTTPError as e:
-                  print('catalog-http',path.split('?')[0],e.code)
-                  raise SystemExit(0)
-          v=read('catalog/events?limit=5000')
-          groups={}
-          for a in v.get('items',[]):
-              if a.get('status')!='OPEN_PREGAME':continue
-              s=a.get('league','')
-              n=a.get('description','')
-              if s not in ('NHL','EPL','La Liga','ATP','WTA','NCAAB','NCAAF','Dota 2'):continue
-              if not isinstance(n,str) or len(n)>100 or not re.fullmatch(r"[\w @.,’'&()-]+",n):continue
-              if s in ('ATP','WTA','Dota 2'):
-                  n=' vs '.join('participant'for _ in n.split(' @ '))
-              groups.setdefault(s,[]).append(n)
-          for s,g in groups.items():
-              print('mapping',s,sorted(set(g))[:18])
-          import urllib.parse
-          for group in ('NHL,EPL,La Liga','NCAAB,NCAAF,MLB,WNBA,ATP,WTA'):
-              p=urllib.parse.urlencode(dict(league=group,marketType='POINTS,SHOTS_ON_GOAL,SHOTS_ON_TARGET,PLAYER_GOALS,ASSISTS,PASSING_YARDS,PLAYER_ACES',eventStatus='OPEN_PREGAME',limit=5000))
-              got=read('catalog/markets?'+p)
-              print('inventory',group,len(got['items']),bool(got.get('next')),dict(Counter(m['marketType'] for m in got['items']if re.fullmatch('[A-Z_]+',m.get('marketType','')))))
-
+          groups='nhl mlb wnba cbb cfb ncaab ncaaf soccer tennis valorant dota2 cod cs lol nba nfl'.split()
+          url='https://api.sleeper.app/lines/available?'+'&'.join('sports[]='+s for s in groups)
+          req = urllib.request.Request(url, headers={'User-Agent':'PropGrader/1.0 (+https://propsgrader.com)', 'Accept':'application/json','Accept-Encoding':'gzip'})
+          try:
+              with urllib.request.urlopen(req,timeout=25) as r:
+                  body=r.read(24_000_000)
+                  if r.headers.get('Content-Encoding')=='gzip':body=gzip.decompress(body)
+                  print('catalog-http',r.status, r.headers.get('Content-Type'), len(body))
+                  data=json.loads(body)
+          except urllib.error.HTTPError as e:
+              print('catalog-http',e.code)
+              raise SystemExit(0)
+          if not isinstance(data,list):print('catalog-type',type(data).__name__);raise SystemExit(0)
+          print('catalog-count',Counter(r.get('sport') for r in data if isinstance(r,dict)))
+          for k in groups:
+              rows=[r for r in data if isinstance(r,dict) and r.get('sport')==k and r.get('status')=='active' and r.get('game_status')=='pre_game' and r.get('subject_type')=='player' and r.get('outcome_type')=='over_under' and r.get('line_type')=='normal']
+              if not rows:continue
+              print('catalog-terms',k,Counter(a.get('wager_type')for a in rows).most_common(55))
+              r=rows[0]
+              print('catalog-fields',k, sorted(r),sorted(r.get('options',[{}])[0]))
+              print('catalog-info',k,{x:str(r[x])[:56] for x in ('game_id','game_date','game_time','date','match_id','league','season_type','starts_at','start_time','sport_league') if x in r})
+              print('catalog-types',k, {x:type(r.get(x)).__name__ for x in ('game_id','subject_id','updated','created','start_time','game_time')})
+              print('catalog-shape',k,Counter((bool(r.get('game_id')),bool(r.get('subject_id')),any(o.get('subject_team') for o in r['options'])) for r in rows))
