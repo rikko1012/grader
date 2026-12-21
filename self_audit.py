@@ -20,9 +20,8 @@ MIN_LINE 1.0, FRESH_S 900):
   report only displayed_extremes (unflagged side rows >= 85%), soccer / tennis ratio-only flags (RUNBOOK 3b KNOWN OWNER CALL: xrg-1
               stays off by evidence - held only with SCOUT_SELF_AUDIT_X_RATIO=1), Dota feed / estimate health (dota_fail), and the
               book-check exclusions.
-  NOT ported (still need the PC script or a card read): the card ladder leak, NFL sm-1 outside_validated_population (both read up to
-              300 line cards per league), the Dota capture supervisor status, and NBA / NFL period-listing rows (i- ids, not in the
-              snapshot index). The admin record lists them as not checked - never as clean.
+  Card ladder and NFL outside-population checks are sampled on the same snapshot. Card-only findings,
+  worker and memory warnings are diagnostic only. External uptime and out-of-index period rows still need separate monitoring.
 
 Holds: {sport: {(book, row id): info}}. A sport whose snapshot could not be read keeps its holds (an unread board is never clean).
 Saved in <data dir>/self_audit.json (survive restarts); each run appends one line to self_audit_log.jsonl (capped).
@@ -948,7 +947,121 @@ def _body_board_at(body):
     return m.group(1).decode("ascii", "replace") if m else None
 
 
-def run_once(srv, now=None, snapshots=None):
+def card_checks(sport, snap, records, reader, *, limit=300, budget=90):
+    """One representative per prop. Read pre-audit cards against their pinned snapshot.
+    Never infer a clean card from a timeout, missing file or quota. No member-facing mutation."""
+    props = {}
+    for r in records:
+        sc, line = r.get("scout") or {}, r["offer"].get("line")
+        code = hold_code(sc.get("hold"))
+        hidden = bool(sc.get("chance_withheld")) or code == "price_old"
+        hot = sport == "nfl" and any(p >= P_MIN - 1e-12 for _, _, p in printed(r))
+        role = code in ("role_low", "role_high", "unsupported")
+        g = props.setdefault(pkey(r), {"hidden": set(), "free": set(), "role": False, "tier": 5})
+        g["role"] |= role
+        if hidden:
+            g["hidden"].add(line)
+        elif not sports_hold(code) and any(_num(sc.get(k)) for k in ("p_over", "p_under")):
+            g["free"].add(line)
+        tier = 0 if role else 1 if hot else 2 if hidden and code != "price_old" else 3 if hidden else 5
+        if tier < g["tier"]:
+            g.update(tier=tier, key=rkey(r))
+        if hot:
+            g["hot"] = rkey(r)
+    targets = sorted((g for g in props.values() if g["tier"] < 5), key=lambda g: g["tier"])
+    deadline = time.monotonic() + budget
+    out = {"targets": len(targets), "read": 0, "failed": 0, "unread": 0, "ladder_leak": 0,
+           "outside_validated_population": 0, "examples": []}
+    for g in targets[:limit]:
+        if time.monotonic() >= deadline or not enabled():
+            break
+        key = g.get("hot", g["key"])
+        try:
+            code, doc = reader(*key, snap=snap)
+            card = doc.get("sports_card") or {}
+            detail, fc = card.get("detail"), card.get("forecast")
+            if code != 200 or rkey(doc["record"]) != key or not isinstance(detail, dict):
+                raise ValueError("card unreadable")
+            why = []
+            if "hot" in g:
+                reasons = (fc or {}).get("reasons")
+                if not isinstance(reasons, list):
+                    raise ValueError("missing forecast reasons")
+                if "outside_validated_population" in reasons:
+                    why.append("outside_validated_population")
+            for rung in detail["ladder"]:
+                if rung.get("p_over") is None and rung.get("p_under") is None:
+                    continue
+                line = rung["line"]
+                if (doc["record"]["scout"].get("chance_withheld") or
+                        (line not in g["free"] and (line in g["hidden"] or (sport == "nfl" and g["role"])))):
+                    why.append("ladder_leak")
+                    break
+            out["read"] += 1
+            for reason in why:
+                out[reason] += 1
+                if len(out["examples"]) < 30:
+                    out["examples"].append({"key": list(key), "reason": reason})
+        except Exception:  # one unavailable player must not suppress board checks
+            out["failed"] += 1
+        if PAUSE_S:
+            time.sleep(0.1)
+    out["unread"] = len(targets) - out["read"]
+    return out
+
+
+def health_checks(ops, capture, memory, now):
+    """Only return identifiers and counts. Never include raw worker errors or request data."""
+    issues = []
+    if scheduler_state(ops)[0] == "unknown":
+        issues.append("sports_ops_unread")
+    else:
+        if ops.get("scheduler_alive") is False:
+            issues.append("sports_scheduler_stopped")
+        if ops.get("draining"):
+            issues.append("sports_draining")
+        for name, job in ops["scheduler"]["jobs"].items():
+            if isinstance(job, dict) and job.get("enabled") is not False and job.get("failures_in_a_row"):
+                issues.append("sports_job_failed:" + str(name)[:80])
+        for a in ops.get("alerts") or []:
+            if isinstance(a, dict) and a.get("level") == "page":
+                issues.append("sports_page:" + str(a.get("code"))[:80])
+    if capture is None:
+        issues.append("capture_unread")
+    else:
+        st = capture.get("status") or {}
+        if not (capture.get("supervisor") or {}).get("running"):
+            issues.append("capture_supervisor_not_running")
+        if (st.get("capture") or {}).get("last_error"):
+            issues.append("capture_last_error")
+        try:
+            age = now - _t(st["last_pass"]["finished_at"]).timestamp()
+        except (KeyError, ValueError, TypeError, OverflowError, OSError):
+            age = None
+        if age is None or not -300 <= age <= 5400:
+            issues.append("capture_stale")
+    kills = (memory.get("container_events") or {}).get("oom_kill")
+    if kills is None:
+        issues.append("container_oom_unread")
+    elif kills:
+        issues.append("container_oom_kills:" + str(kills))
+    return sorted(set(issues))
+
+
+def service_checks(ops, now):
+    try:
+        import dota_forecast_worker
+        capture = dota_forecast_worker.admin_status()
+    except Exception:
+        capture = None
+    try:
+        import membudget
+        return health_checks(ops, capture, membudget.process_memory(), now)
+    except Exception:
+        return ["health_check_failed"]
+
+
+def run_once(srv, now=None, snapshots=None, *, ops=None):
     """One audit of every sport. snapshots: {sport: snapshot or None} for tests (else read live). -> the run's record."""
     if not enabled():
         return None
@@ -960,6 +1073,8 @@ def run_once(srv, now=None, snapshots=None):
         _STATE["running"] = True
     t0 = time.monotonic()
     per, unread, changed, new_keys = {}, [], False, []
+    health = service_checks(ops, now) if snapshots is None else []
+    cards = {}
     try:
         for sport in SPORTS:
             try:
@@ -977,6 +1092,14 @@ def run_once(srv, now=None, snapshots=None):
                 board_at = snap.get("as_of") or snap.get("board_at") or _body_board_at(snap.get("body"))
                 res = audit_records(sport, records_of(sport, snap), board_at if isinstance(board_at, str) else None,
                                     kept=holds_of(sport))
+                if sport in CW_LEAGUES and snapshots is None:
+                    try:
+                        from functools import partial
+                        import workspace_sports
+                        cards[sport] = card_checks(sport, snap, records_of(sport, snap),
+                                                   partial(workspace_sports.line_doc, srv, sport))
+                    except Exception:
+                        health.append(sport + "_cards_unread")
                 if sport == "dota":
                     res["counts"]["dota_fail"] = len(dota_failures(snap.get("feeds"), res["dota_health"], now))
                     res["report"]["dota_fail"] = dota_failures(snap.get("feeds"), res["dota_health"], now)
@@ -1023,10 +1146,11 @@ def run_once(srv, now=None, snapshots=None):
             _CACHE.clear()
         entry = {"at": _iso(now), "version": VERSION, "seconds": round(time.monotonic() - t0, 1), "unread": unread,
                  "held": sum(len(v) for v in _STATE["holds"].values()), "new_holds": new_keys[:60],
-                 "clean": not unread and not any(_STATE["holds"].values()),
-                 "not_checked": ["card ladder leak", "NFL outside_validated_population (card reason)",
-                                 "Dota capture supervisor", "NBA / NFL period-listing rows",
-                                 "service health (crash / OOM, sports job failures)"],
+                 "clean": not unread and not health and not any(_STATE["holds"].values())
+                          and not any(c["unread"] or c["ladder_leak"] or c["outside_validated_population"] for c in cards.values())
+                          and not per.get("dota", {}).get("counts", {}).get("dota_fail"),
+                 "health": health, "cards": cards,
+                 "not_checked": ["NBA / NFL period-listing rows", "external outages and Render restart history"],
                  "guard": _STATE.get("guard"), "sports": per}
         _STATE["last"] = entry
         _STATE["last_run_at"] = now
@@ -1058,7 +1182,8 @@ def tick(srv, now=None, ops_reader=read_ops):
         nxt = _STATE["next_at"] = due(now, _STATE["last_run_at"], _STATE.get("started_at") or now)
     if now < nxt:
         return "wait"
-    state, why = scheduler_state(ops_reader(srv))
+    ops = ops_reader(srv)
+    state, why = scheduler_state(ops)
     if state == "busy" or (state == "unknown" and _STATE["deferred"] < UNKNOWN_MAX_DEFERS):
         _STATE["deferred"] += 1
         _STATE["guard"] = {"state": state, "why": why, "at": _iso(now), "deferred": _STATE["deferred"]}
@@ -1068,7 +1193,7 @@ def tick(srv, now=None, ops_reader=read_ops):
                        **({"note": "ran with the sports scheduler state unreadable"} if state == "unknown" else {})}
     _STATE["deferred"] = 0
     try:
-        run_once(srv, now)
+        run_once(srv, now, ops=ops)
     finally:
         _STATE["next_at"] = (_STATE["last_run_at"] or now) + every_s()
     return "ran"

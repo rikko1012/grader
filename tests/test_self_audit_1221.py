@@ -232,7 +232,7 @@ def test_scheduler_state_guard():
 
 def test_tick_never_runs_during_grades_daily_or_model_forward(monkeypatch):
     ran = []
-    monkeypatch.setattr(sa, "run_once", lambda srv, now=None: (ran.append(now), sa._STATE.update(last_run_at=now)))
+    monkeypatch.setattr(sa, "run_once", lambda srv, now=None, ops=None: (ran.append(now), sa._STATE.update(last_run_at=now)))
     t0 = NOW.timestamp()
     sa._STATE["started_at"] = t0
     assert sa.tick(None, now=t0, ops_reader=lambda s: _ops()) == "wait"            # first run FIRST_S after the start
@@ -249,7 +249,7 @@ def test_tick_never_runs_during_grades_daily_or_model_forward(monkeypatch):
 
 def test_tick_unknown_state_bounded_then_runs(monkeypatch):
     ran = []
-    monkeypatch.setattr(sa, "run_once", lambda srv, now=None: (ran.append(now), sa._STATE.update(last_run_at=now)))
+    monkeypatch.setattr(sa, "run_once", lambda srv, now=None, ops=None: (ran.append(now), sa._STATE.update(last_run_at=now)))
     t = NOW.timestamp()
     sa._STATE.update(started_at=t - sa.first_s())
     for _ in range(sa.UNKNOWN_MAX_DEFERS):
@@ -463,3 +463,56 @@ def test_reworded_orig_side_label_is_reported_not_held():
     r = rec("n1", sport="nfl", po=0.55, pu=0.45, proj=20.0, line=19.5, hold=h)
     res = sa.audit_records("nfl", [r], ISO)
     assert not res["holds"] and res["counts"]["held_printing_unverified"] == 1
+
+
+def test_card_checks_exact_snapshot_and_ladder_rules():
+    hot = rec("hot", sport="nfl", **RATIO_UNDER)
+    withheld = rec("held", line=11.5, withheld=True, hold=SANITY_HOLD)
+    snap = board(hot, withheld)
+    def reader(book, rid, *, snap):
+        assert (book, rid) == ("prizepicks", "hot") and len(snap["index"]) == 2
+        return 200, {"record": hot, "sports_card": {
+            "forecast": {"reasons": ["outside_validated_population"]},
+            "detail": {"ladder": [{"line": 7.5, "p_under": 0.5}]}}}
+    checks = sa.card_checks("nfl", snap, [hot, withheld], reader)
+    assert checks["read"] == 1 and checks["unread"] == 0
+    assert checks["outside_validated_population"] == checks["ladder_leak"] == 1
+    assert sa.card_checks("nfl", snap, [hot], reader, budget=0)["unread"] == 1
+    assert sa.card_checks("nfl", snap, [hot], lambda *a, **kw: (404, {}))["failed"] == 1
+
+
+def test_card_free_line_and_opened_held():
+    held = rec("held", withheld=True)
+    free = rec("free", p=0.6, side="over", po=0.6, pu=0.4, line=20.5)
+    def reader(*a, **kw):
+        return 200, {"record": held, "sports_card": {"detail": {"ladder": [{"line": 20.5, "p_over": 0.7}]}}}
+    assert sa.card_checks("nba", {}, [held, free], reader)["ladder_leak"] == 1
+    assert sa.card_checks("nba", {}, [held], reader, limit=0)["unread"] == 1
+
+
+def test_service_and_capture_alerts_do_not_echo_raw_errors():
+    cap = {"supervisor": {"running": True}, "status": {"last_pass": {"finished_at": ISO}}}
+    memory = {"container_events": {"oom_kill": 0}}
+    assert sa.health_checks(_ops(), cap, memory, NOW.timestamp()) == []
+    ops = _ops()
+    ops["scheduler"]["jobs"]["grades-daily"]["failures_in_a_row"] = 2
+    ops["scheduler_alive"] = False
+    cap["status"]["capture"] = {"last_error": "PRIVATE"}
+    issues = sa.health_checks(ops, cap, {"container_events": {"oom_kill": 1}}, NOW.timestamp() + 5500)
+    assert issues == sorted(["capture_last_error", "capture_stale", "container_oom_kills:1",
+                             "sports_job_failed:grades-daily", "sports_scheduler_stopped"])
+    assert "capture_unread" in sa.health_checks(None, None, {}, NOW.timestamp())
+
+def test_tick_uses_one_ops_read_and_health_is_diagnostic(monkeypatch):
+    import workspace_sports
+    reads = []
+    monkeypatch.setattr(sa, "SPORTS", ("nba",))
+    monkeypatch.setattr(sa, "service_checks", lambda ops, now: [ops["test_issue"]])
+    r = rec("unavailable", withheld=True)
+    monkeypatch.setattr(sa, "snapshot_of", lambda srv, sport: (board(r), None))
+    monkeypatch.setattr(workspace_sports, "line_doc", lambda *a, **kw: (404, {}))
+    sa._STATE["next_at"] = NOW.timestamp()
+    assert sa.tick(None, now=NOW.timestamp(), ops_reader=lambda srv: reads.append(1) or dict(_ops(), test_issue="warning")) == "ran"
+    run = sa.status()["last"]
+    assert reads == [1] and run["health"] == ["warning"] and run["cards"]["nba"]["failed"] == 1
+    assert not run["clean"] and not run["held"]
