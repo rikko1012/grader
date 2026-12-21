@@ -143,3 +143,60 @@ def test_card_line_first_screen_and_book_mark(browser, env, monkeypatch, width):
         assert not page.errors
     finally:
         context.close()
+
+
+@pytest.mark.parametrize("width", [320, 390, 1280])
+def test_series_and_book_changes_keep_the_reading_position(browser, env, monkeypatch, width):
+    setup(env, monkeypatch, "dark")
+    context, page = l3_page(browser, env, {"width": width, "height": 844}, "dark")
+    try:
+        open3(page, "cs2", "vargo")
+        page.evaluate("document.fonts.ready")
+        card = page.locator("#hub-detail")
+        bar = card.locator(".v3p-c2__bar").nth(3)
+        bar.evaluate("el=>el.scrollIntoView({block:'center'})")
+        page.wait_for_timeout(150)
+        y = bar.bounding_box()["y"]
+        bar.click()
+        page.wait_for_function("document.querySelectorAll('.v3p-c2__bar')[3].getAttribute('aria-pressed')==='true'")
+        page.wait_for_timeout(150)
+        assert abs(bar.bounding_box()["y"] - y) < 5
+        tab3(page, "lines")
+        choices = card.locator('[data-hub="detail-line"]')
+        line = choices.filter(has_text="34.5").first
+        line.evaluate("el=>el.scrollIntoView({block:'center'})")
+        page.wait_for_timeout(150)
+        y = line.bounding_box()["y"]
+        # A slow request must leave the table on screen. The member may
+        # choose a different offer before the original answer arrives.
+        waiting = []
+        page.route("**/api/upgrade/line?*", lambda route: waiting.append(route))
+        line.click()
+        page.wait_for_function("document.querySelector('.h-line-shop [aria-busy=true]')!==null")
+        assert abs(line.bounding_box()["y"] - y) < 4
+        assert card.get_attribute("data-v3tab") == "lines"
+        if width == 390:
+            other = choices.filter(has_text="42.5").first
+            other.click()
+            page.wait_for_function("document.querySelector('.h-line-shop [aria-busy=true]')?.textContent.includes('42.5')")
+            line = other
+        page.wait_for_timeout(150)
+        assert len(waiting) == (2 if width == 390 else 1)
+        want = line.get_attribute("data-id")
+        before = line.bounding_box()["y"]
+        waiting[-1].continue_()
+        page.wait_for_function("id => document.querySelector('#hub-detail').dataset.id === id", arg=want)
+        if len(waiting) == 2:
+            waiting[0].continue_()
+        page.wait_for_timeout(350)
+        assert line.get_attribute("aria-pressed") == "true"
+        assert card.get_attribute("data-v3tab") == "lines"
+        drift, top, remaining = card.evaluate("""(box, y) => {
+            const current=box.querySelector('.h-line-shop [aria-pressed=true]');
+            return [current.getBoundingClientRect().top-y,box.scrollTop,box.scrollHeight-box.clientHeight-box.scrollTop];
+        }""", before)
+        assert top > 0
+        assert abs(drift) < 5 or (remaining <= 2 and 0 < drift < 60), (drift, top, remaining)
+        assert not page.errors
+    finally:
+        context.close()

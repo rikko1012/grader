@@ -2309,6 +2309,10 @@
       drop(box, 'v3p-market-links'); drop(box, 'v3p-extra');
     }
     if (!head) return;
+    // WebKit clamps scrollTop while the chart is briefly detached during a
+    // same-card repaint. Read the actual position before any layout work.
+    var keepTop = L3 && doc && box.__v3pPainted === box.firstElementChild ? box.scrollTop : null;
+    var keepView = box.dataset.v3tab;
     if (L3 && doc) locateMarket(box);
     var id = box.dataset.id, r = doc ? doc.record : null;
     if (!r || r.sport !== 'cs2' || !L3) drop(box, 'v3p-duo');
@@ -2369,12 +2373,15 @@
     watchAdd(box);
     /* the hub repainted the whole card: keep the member where they were (a tab change keeps the tabs in view) */
     var tab = box.dataset.tab;
-    if (last.id === id && box.__v3pPainted !== box.firstElementChild) {
+    if (keepTop !== null && keepView === box.dataset.v3tab && Math.abs(box.scrollTop - keepTop) > 2) {
+      box.scrollTop = keepTop;
+    } else if (last.id === id && box.__v3pPainted !== box.firstElementChild) {
       var want = last.tab === tab ? last.top : Math.min(last.top, tabsTop(box));
       if (Math.abs(box.scrollTop - want) > 2) box.scrollTop = want;
     }
     box.__v3pPainted = box.firstElementChild;
     last.id = id; last.tab = tab;
+    if (head.__v3Card && head.__v3Card.restoreLine) head.__v3Card.restoreLine();
   }
   /* where the card's tab row sits in the scrolled card. Layout 3 hides the hub's own row (its offsetTop reads 0, which threw a phone back
      to the top of the card on every tab press) and its own row is sticky, so it is measured unstuck. */

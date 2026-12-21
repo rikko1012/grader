@@ -2255,6 +2255,54 @@ export function mount(C) {
     const back=id&&document.querySelector(`#hub-rows .h-player[data-id="${CSS.escape(id)}"]`);
     (back||(H.cardFrom?.isConnected?H.cardFrom:null)||$('hub-q')).focus({preventScroll:true});
   }
+  // Keep the current comparison in place until the requested line resolves.
+  // A skeleton here discards the table, clamps the scroll position and jumps
+  // to the header. A second tap supersedes the first, even on the same row.
+  let pendingLine=null;
+  async function chooseCardLine(id, button) {
+    const r=rec(id), parent=rec(H.expanded), box=$('hub-detail');
+    if(!r||!parent||!box.contains(button)||!C.siblings(parent).some(x=>key(x)===id))return;
+    const seq=H.detailSeq, request={};
+    pendingLine=request;
+    const controls=Array.from(box.querySelectorAll('#hub-decision [data-hub="detail-add"],[data-v3p="add"]'));
+    const busy=box.querySelector('[data-hub="detail-line"][aria-busy]');
+    busy?.removeAttribute('aria-busy');
+    button.setAttribute('aria-busy','true');
+    for(const el of controls)el.inert=true;
+    let doc;
+    try {doc=await C.researchDoc(r);}
+    catch(e){doc=null;}
+    if(pendingLine!==request)return;
+    pendingLine=null;
+    button.removeAttribute('aria-busy');
+    for(const el of controls)el.inert=false;
+    if(seq!==H.detailSeq||!button.isConnected||!cardOpen()||H.cardTab!=='lines')return;
+    const fresh=rec(id);
+    if(!fresh||fresh.offer.revision!==r.offer.revision||fresh.scout.read_rev!==r.scout.read_rev)return;
+    // Capture immediately before painting so a user can scroll while waiting.
+    const y=button.getBoundingClientRect().top, left=button.closest('.h-scroll-x')?.scrollLeft||0;
+    const focus=document.activeElement===button;
+    const accepted=++H.detailSeq;
+    H.detail=id;H.detailDoc=doc;H.detailState=doc?'ready':'error';H.detailReload=null;
+    if(!markOpen())paintBoard();
+    paintDetail();
+    // The enhanced card builds its header in a mutation observer. Restore
+    // before paint there, or at the next frame for the plain card.
+    const model=box.querySelector('.h-card-head')?.__v3Card;
+    function restore(){
+      if(model)delete model.restoreLine;
+      if(accepted!==H.detailSeq||H.detail!==id||H.cardTab!=='lines'||!cardOpen())return;
+      const row=box.querySelector('.h-line-shop [data-hub="detail-line"][aria-pressed="true"]');
+      if(!row||row.dataset.id!==id)return;
+      const rail=row.closest('.h-scroll-x'), body=$('hub-card-body');
+      if(rail)rail.scrollLeft=left;
+      if(body&&body.scrollHeight>body.clientHeight)body.scrollTop+=row.getBoundingClientRect().top-y;
+      box.scrollTop+=row.getBoundingClientRect().top-y;
+      if(focus)row.focus({preventScroll:true});
+    }
+    if(model)model.restoreLine=restore;
+    requestAnimationFrame(()=>{if(!model||model.restoreLine===restore)restore();});
+  }
   async function selectDetail(id) {
     const r=rec(id), parent=rec(H.expanded);
     if(!r||!parent||!C.siblings(parent).some(x=>key(x)===id))return;
@@ -4572,7 +4620,7 @@ export function mount(C) {
     'card-close'(){closeCard();},
     'card-tab'(id){if(!CARD_TABS.some(t=>t[0]===id))return;H.cardTab=id;paintDetail();$('hub-card-body').scrollTop=0;$('hub-tab-'+id)?.focus({preventScroll:true});},
     'genie-ask'(q){genieAsk(q);},
-    'detail-line':selectDetail,'detail-retry'(){selectDetail(H.detail);},'history-side'(id){H.histSide=id==='under'?'under':'over';paintDetail();},'history-window'(id){H.histN=Number(id);paintDetail();},'dota-games'(){H.dotaAll=!H.dotaAll;paintBody();},
+    'detail-line':chooseCardLine,'detail-retry'(){selectDetail(H.detail);},'history-side'(id){H.histSide=id==='under'?'under':'over';paintDetail();},'history-window'(id){H.histN=Number(id);paintDetail();},'dota-games'(){H.dotaAll=!H.dotaAll;paintBody();},
     'detail-add-other'(){const r=rec(H.detail);if(!r||r.extra||C.oneSided(r)||!r.scout.side||notOffered(r))return;const o=r.scout.side==='over'?'under':'over';
       if(C.onSlip(r))return revealSlip(r);if(H.detailState!=='ready'||unavailableReason(r)||C.started(r)||!r.offer[o]?.offered||r.offer[r.scout.side]?.offered)return;C.addLeg(r,o);refreshSlip();},
     'add-alt'(id){const r=rec(id),a=offeredAlt(r);if(!a)return;if(C.onSlip(a))return revealSlip(a);C.addLeg(a,nfSide(r));refreshSlip();paintBoard();if(cardOpen())paintDetail();},

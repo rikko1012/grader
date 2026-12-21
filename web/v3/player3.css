@@ -803,3 +803,6 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 {
     & > #hub-decision > .h-rotation{order:6;margin-top:12px}
   }
 }
+
+/* Keep the comparison visible while the selected offer is checked. */
+#hub-detail .h-line-shop button[aria-busy=true] {cursor:progress;text-decoration:underline dotted;text-underline-offset:4px}
