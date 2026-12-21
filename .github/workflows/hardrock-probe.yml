@@ -25,35 +25,22 @@ jobs:
               except urllib.error.HTTPError as e:
                   print('catalog-http',path.split('?')[0],e.code)
                   raise SystemExit(0)
-          def names(d):
-              if type(d) is dict:
-                  print('fields', [k for k in d if re.fullmatch('[A-Za-z_]+',k)][:12])
-                  d=next((v for v in d.values() if type(v) is list),[])
-              return [str(x) for x in d if re.fullmatch('[A-Z0-9_ -]{2,70}',str(x))]
-          for k in ('leagues','markets'):
-              v=read('types/'+k)
-              if not isinstance(v,(dict,list)):break
-              print('dictionary',k,' '.join(names(v))[:11000])
           v=read('catalog/events?limit=5000')
-          events={a['eventId']:(a['league'],a['sport']) for a in v.get('items',[]) if a.get('status')=='OPEN_PREGAME' and all(re.fullmatch('[A-Za-z0-9_ .-]{2,52}',str(a.get(k,''))) for k in ('league','sport'))}
-          print('events',dict(Counter(events.values())),bool(v.get('next')))
+          groups={}
+          for a in v.get('items',[]):
+              if a.get('status')!='OPEN_PREGAME':continue
+              s=a.get('league','')
+              n=a.get('description','')
+              if s not in ('NHL','EPL','La Liga','ATP','WTA','NCAAB','NCAAF','Dota 2'):continue
+              if not isinstance(n,str) or len(n)>100 or not re.fullmatch(r"[\w @.,’'&()-]+",n):continue
+              if s in ('ATP','WTA','Dota 2'):
+                  n=' vs '.join('participant'for _ in n.split(' @ '))
+              groups.setdefault(s,[]).append(n)
+          for s,g in groups.items():
+              print('mapping',s,sorted(set(g))[:18])
           import urllib.parse
-          from datetime import datetime,timezone
-          for sport in ('ICE_HOCKEY','HOCKEY','BASKETBALL','FOOTBALL','BASEBALL','SOCCER','TENNIS','ESPORTS'):
-              leagues=sorted({lg for lg,s in events.values() if s==sport and lg not in ('NBA','NFL')})
-              if not leagues:continue
-              q=urllib.parse.urlencode(dict(league=','.join(leagues[:32]),eventStatus='OPEN_PREGAME',limit=5000,startsBefore=int((time.time()+86400*5)*1000)))
-              v=read('catalog/markets?'+q)
-              types=Counter(x['marketType'] for x in v.get('items',[]) if re.fullmatch('[A-Z0-9_]{2,68}',str(x.get('marketType',''))))
-              print('supported-market-types',sport,dict(types.most_common(80)),bool(v.get('next')))
-              formats=Counter()
-              for m in v.get('items',[]):
-                  if 'PROTECTED' in str(m.get('marketType')) or 'strike' not in m:continue
-                  if {x.get('side') for x in m.get('outcomes',[])} != {'OVER','UNDER'}:continue
-                  if m.get('eventId') not in events:continue
-                  slug=str(m.get('marketType'))
-                  if not re.fullmatch('[A-Z0-9_]{2,68}',slug):continue
-                  if not str(m.get('description','')).endswith(' '+str(m.get('strike'))+' '+slug):continue
-                  if m.get('voids')!='FMV':continue
-                  formats[slug]+=1
-              print('standard-pair-format',sport,dict(formats.most_common(55)))
+          for group in ('NHL,EPL,La Liga','NCAAB,NCAAF,MLB,WNBA,ATP,WTA'):
+              p=urllib.parse.urlencode(dict(league=group,marketType='POINTS,SHOTS_ON_GOAL,SHOTS_ON_TARGET,PLAYER_GOALS,ASSISTS,PASSING_YARDS,PLAYER_ACES',eventStatus='OPEN_PREGAME',limit=5000))
+              got=read('catalog/markets?'+p)
+              print('inventory',group,len(got['items']),bool(got.get('next')),dict(Counter(m['marketType'] for m in got['items']if re.fullmatch('[A-Z_]+',m.get('marketType','')))))
+
