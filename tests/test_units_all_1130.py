@@ -262,7 +262,6 @@ def test_flag_off_workspace_records_are_the_base_commits(env, monkeypatch):
     monkeypatch.setenv("SCOUT_UNITS_ALL", "0"); monkeypatch.setenv("SCOUT_SIDE_FACTS", "0")      # os-3 too: the full rollback = the base output
     monkeypatch.setattr(server, "PP_OPEN_LINK", False)        # unpark-1220: the links are on by default; PP_OPEN_LINK=0 is part of the base
     monkeypatch.setenv("SCOUT_PAYOUT_MODIFIERS", "0")          # pmod-1 (coverage-1220) adds a payout block per record; =0 is part of the base
-    monkeypatch.setenv("GRADE_ALL_OPEN", "0")                 # ga-1 (2026-12-21) stakes NBA/NFL letters; =0 is part of the base
     gold = json.loads(GOLDEN.read_text(encoding="utf-8"))
     for sp in ("nba", "nfl", "lol"):
         st, doc = get(env, f"board?sport={sp}")
@@ -304,7 +303,6 @@ def test_lol_and_nba_receipts_keep_every_base_field(env, monkeypatch, flag):
     """Receipts are stored for good: whatever the flag, a new receipt carries every field the base commit's payload() wrote
     (base 0ea6178a / c66ad86d: workspace_lol / workspace_sports payload keys), and with the flag off nothing more."""
     monkeypatch.setenv("SCOUT_UNITS_ALL", flag)
-    monkeypatch.setenv("GRADE_ALL_OPEN", "0")                 # ga-1 stakes NBA/NFL letters (units_model); =0 = the base commits
     base = {"player", "team", "opponent", "matchup", "competition", "stat_label", "period_label", "platform_label", "scout_side", "on_side",
             "displayed_p", "grade", "units", "stake_reason", "projection", "forecast_p", "forecast_at", "forecast_grade", "forecast_units",
             "l10", "feed_at", "rules_version", "entry_type"}

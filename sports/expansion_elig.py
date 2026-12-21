@@ -30,25 +30,14 @@ took to Lean keeps its bytes and id, and from expansion_forecasts.publish's carr
 """
 import os
 
-# ga-1 (owner 2026-12-21: "grade any sport, any prop ... no minimum games, sample-size requirements, data thresholds"):
-#   EXPANSION_OPEN (default open; rollback EXPANSION_OPEN=0 or GRADE_ALL_OPEN=0 = every hold below exactly as before)
-#     - undoes make_forecast's thin-3 (soccer 0-game) and doubles-1 (failed population tier) Lean caps: the letter is the
-#       model letter the cap recorded (lean_cap.model_letter), from the same chance
-#     - elig-1 (0 player games), hc-1 coverage (B2) and elig-1f (failed thin tier) no longer hold a letter. hc-1 B3 (the
-#       research read of the player's facts did not finish or errored) STAYS: that is a failed read, not an evidence gate
-#     - xrg-1 (the ratio plausibility guard, rg-1203 constants) is ON in its place: a >= 85% letter whose projection is over
-#       2x / under half the line is still held
-#   EXPANSION_STAKE_OPEN (default open): a soccer / tennis PrizePicks standard letter gets the shared policy's quarter-Kelly
-#     stake against the published standard break-even (gradecore.policy.stake_for), instead of the walk-forward tier's 0U. A
-#     line whose payout is not published (letter_basis chance_payout_unknown) stays 0U with that factual reason; an Underdog
-#     line keeps its 0U (its per-side multiplier is not in the forecast result, so the break-even is not exact here).
-# tt-cap-1 (TENNIS_THIN_LEAN_CAP, default OFF) and the owner's own switches are untouched. This module stays a post-layer of
-# the frozen expansion_forecasts.make_forecast (that file is not edited); new forecast ids follow from the new payloads.
+# ga-1 (gradecore/open_grades EXPANSION_OPEN, owner 2026-12-21 "grade any sport, any prop ... no minimum games", LETTERS
+# ONLY): a letter that hc-1 B2 (stored-input coverage) or elig-1f (failed thin tier) alone would take to Lean is published
+# with its letter and chance, units 0.0 and 'ga': 'ga-1' (the member layer: never a stake or slip leg). Every other hold is
+# exactly as below: elig-1 (no player game: a role / population prior is never lettered), hc-1 B3 (the facts read did not
+# finish), thin-3 / doubles-1 / tt-cap-1 (make_forecast's own caps), and xrg-1 - which an opened letter ALWAYS meets (the
+# >= 85% ratio guard, extreme_check rule (a)). A row these rules lettered before keeps its bytes, id and stake.
+# Rollback EXPANSION_OPEN=0 or GRADE_ALL_OPEN=0: this module exactly as a93eb42b.
 GA_VERSION = 'ga-1'
-UNCAP_VERSIONS = ('thin-3-lean-cap',)          # expansion_forecasts.LEAN_CAP_VERSION (thin-3 and doubles-1 share it)
-UNCAP_REASONS = ('Lean: no past games at this stat.', 'Lean: population model missed its test.')
-GA_STAKE_PLATFORMS = ('prizepicks',)          # fixed standard payout (no per-side multiplier): the break-even is exact
-GA_STAKE_REASON = 'Stake from the shared policy: quarter Kelly on the model chance against the published break-even.'
 
 ZERO_VERSION = 'elig-1'
 COVERAGE_VERSION = 'hc-1'
@@ -72,38 +61,21 @@ def _on(name, default='1'):
     return os.environ.get(name, default).strip().lower() not in ('0', 'false', 'off', 'no')
 
 
-def ga_open():
-    """ga-1: the expansion holds are open (EXPANSION_OPEN / GRADE_ALL_OPEN, default open; =0 restores them)."""
-    from gradecore.open_grades import is_open
-    return is_open('EXPANSION_OPEN')
-
-
-def ga_stake_open():
-    from gradecore.open_grades import is_open
-    return is_open('EXPANSION_STAKE_OPEN')
-
-
 def _opt_in(name):
     """A default-OFF switch: on only for an explicit 1 / true / on / yes (an empty or blank value stays OFF)."""
     return os.environ.get(name, '').strip().lower() in ('1', 'true', 'on', 'yes')
 
 
 def zero_on():
-    return _on('EXPANSION_ELIG_1') and not ga_open()
+    return _on('EXPANSION_ELIG_1')
 
 
 def coverage_on():
-    """hc-1 B2 (coverage gap). ga-1 open: off (B3, an incomplete read, is checked separately: incomplete_on)."""
-    return _on('EXPANSION_COVERAGE_HOLD') and not ga_open()
-
-
-def incomplete_on():
-    """hc-1 B3: the player's facts read did not finish / errored -> held (a failed read; kept under ga-1)."""
     return _on('EXPANSION_COVERAGE_HOLD')
 
 
 def failed_on():
-    return _on('EXPANSION_ELIG_FAILED_THIN') and not ga_open()
+    return _on('EXPANSION_ELIG_FAILED_THIN')
 
 
 def unpassed_on():
@@ -112,13 +84,8 @@ def unpassed_on():
 
 
 def ratio_on():
-    """xrg-1: default OFF (no tested basis; combined-1204 POLICY_EVIDENCE.md). EXPANSION_RATIO_GUARD=1 turns it on.
-    ga-1: ON while EXPANSION_OPEN is open (the plausibility guard that replaces the removed evidence holds); an explicit
-    EXPANSION_RATIO_GUARD=0 still turns it off."""
-    v = os.environ.get('EXPANSION_RATIO_GUARD', '').strip().lower()
-    if v in ('0', 'false', 'off', 'no'):
-        return False
-    return _opt_in('EXPANSION_RATIO_GUARD') or ga_open()
+    """xrg-1: default OFF (no tested basis; combined-1204 POLICY_EVIDENCE.md). EXPANSION_RATIO_GUARD=1 turns it on."""
+    return _opt_in('EXPANSION_RATIO_GUARD')
 
 
 def doubles_zero_on():
@@ -210,14 +177,12 @@ def _apply_step4(result, fitted, facts, inputs, min_games):
     if zero_on() and zero_history(fitted) and (doubles_zero_on() or not doubles_passed(fitted)):
         return _held(result, {'version': ZERO_VERSION, 'model_letter': grade}, ZERO_REASON)
     thin = fitted.get('thin_model') or {}
-    if not ((coverage_on() or incomplete_on()) and thin and not fitted.get('doubles_model') and
-            isinstance(thin.get('games'), int) and thin['games'] < min_games):
+    if not (coverage_on() and thin and not fitted.get('doubles_model') and isinstance(thin.get('games'), int) and
+            thin['games'] < min_games):
         return result
     if facts_incomplete(facts):
         return _held(result, {'version': COVERAGE_VERSION, 'model_letter': grade, 'games': thin['games'],
                               'base_games': None, 'facts': 'incomplete'}, INCOMPLETE_REASON)
-    if not coverage_on():
-        return result
     base = base_appearances(facts, inputs)
     if base >= min_games and stored_input_rows(facts, result.get('stat'), inputs) < min_games:
         return _held(result, {'version': COVERAGE_VERSION, 'model_letter': grade, 'games': thin['games'],
@@ -225,56 +190,33 @@ def _apply_step4(result, fitted, facts, inputs, min_games):
     return result
 
 
+def ga_open():
+    """ga-1: EXPANSION_OPEN / GRADE_ALL_OPEN (default open; =0 restores a93eb42b exactly)."""
+    from gradecore.open_grades import is_open
+    return is_open('EXPANSION_OPEN')
+
+
+def _ga_opens(cap):
+    """The evidence-only holds ga-1 opens: elig-1f, and hc-1's coverage arm (B2) - never B3 (an incomplete facts read)."""
+    v = (cap or {}).get('version')
+    return v == FAILED_VERSION or (v == COVERAGE_VERSION and cap.get('facts') != 'incomplete')
+
+
 def apply(result, fitted, facts, inputs, min_games):
+    """_apply_base, then ga-1: a letter only elig-1f / hc-1 B2 took to Lean is published with its letter at 0.0 units and the
+    'ga' marker (xrg-1's ratio guard still holds it). Every other row is _apply_base's, byte for byte."""
+    out = _apply_base(result, fitted, facts, inputs, min_games)
+    if (out is result or not ga_open() or out.get('grade') != LEAN or result.get('grade') in (None, LEAN)
+            or not _ga_opens(out.get('lean_cap')) or ratio_extreme(result)):
+        return out
+    # the base holds after B2 on the unheld letter: elig-1f (opened as well) and xrg-1 (always on an opened row, above)
+    return {**result, 'units': 0.0, 'ga': GA_VERSION, 'ga_hold': out['lean_cap']['version']}
+
+
+def _apply_base(result, fitted, facts, inputs, min_games):
     """The held forecast dict (a new dict) or `result` itself when no hold applies. elig-1, hc-1 (step 4, unchanged), then
-    elig-1f and xrg-1 (round 2) on a row still lettered: rows the step-4 holds take keep their bytes and ids.
-    ga-1 (open): the thin-3 / doubles-1 caps are undone first and the stake comes from the shared policy last."""
-    if ga_open():
-        result = uncap(result)
+    elig-1f and xrg-1 (round 2) on a row still lettered: rows the step-4 holds take keep their bytes and ids."""
     out = _apply_step4(result, fitted, facts, inputs, min_games)
-    if ga_stake_open():
-        return _ga_stake(_apply_round2(out, fitted, min_games))
-    return _apply_round2(out, fitted, min_games)
-
-
-def uncap(result):
-    """ga-1: a letter make_forecast capped at Lean for evidence (thin-3 0-game soccer, doubles-1 failed tier) gets back the
-    model letter it recorded. The chance and side were never changed by the cap."""
-    cap = result.get('lean_cap') or {}
-    if result.get('grade') != LEAN or cap.get('version') not in UNCAP_VERSIONS or not cap.get('model_letter'):
-        return result
-    out = {k: v for k, v in result.items() if k != 'lean_cap'}
-    out['grade'] = cap['model_letter']
-    out['grade_reason'] = [r for r in result.get('grade_reason', []) if r not in UNCAP_REASONS]
-    out['ga'] = GA_VERSION
-    return out
-
-
-def _ga_stake(result):
-    """ga-1 stake: quarter Kelly on the side's chance against the platform's published standard break-even (the shared
-    gradecore.policy rule; Lean 0U). A payout-unknown line, a held row or an unknown break-even keeps its 0U and reason."""
-    grade = result.get('grade')
-    if grade in (None, LEAN) or result.get('lean_cap') or result.get('letter_basis') == 'chance_payout_unknown':
-        return result
-    if result.get('platform') not in GA_STAKE_PLATFORMS:
-        # Underdog prices each side with its own multiplier; make_forecast graded with it but the result does not carry it, so
-        # this layer cannot size that stake exactly: the row keeps its letter and its tier's 0U.
-        return result
-    from gradecore import payouts, policy
-    try:
-        p = float(result['p_side'])
-        be = payouts.break_even(result.get('platform'), None, 2, payouts.STANDARD_VARIANT)
-    except (KeyError, TypeError, ValueError):
-        return result
-    if be is None:
-        return result
-    units = policy.stake_for(p, be, grade)
-    if units == result.get('units'):
-        return result
-    return {**result, 'units': units, 'stake_reason': GA_STAKE_REASON, 'ga_stake': GA_VERSION}
-
-
-def _apply_round2(out, fitted, min_games):
     grade = out.get('grade')
     if grade in (None, LEAN):
         return out
@@ -292,15 +234,15 @@ def carry_ok(entry, facts, inputs, min_games):
     """Addendum 2 section 5: may publish() carry this previous publication? False when it holds a letter the holds above
     would now take to Lean (facts: the offer's current research entry, or None when the offer is not on the board - then
     elig-1, elig-1f and xrg-1 can decline it from the stored entry alone). Every flag off: always True (main's carry).
-    ga-1 (open): an entry held by a cap or hold ga-1 opened is never carried (it is re-made on the next run with its letter)."""
-    if ga_open() and isinstance(entry, dict):
-        cap = entry.get('lean_cap') or {}
-        if cap.get('version') in UNCAP_VERSIONS + (ZERO_VERSION, FAILED_VERSION) or (
-                cap.get('version') == COVERAGE_VERSION and cap.get('facts') != 'incomplete'):
-            return False
+    ga-1: judged on the base rules (a carried letter keeps its old stake only where they keep it); an opened letter is never
+    carried, and while EXPANSION_OPEN is open an entry elig-1f / hc-1 B2 held at Lean is re-made (with its opened letter)."""
+    if ga_open() and isinstance(entry, dict) and entry.get('grade') == LEAN and _ga_opens(entry.get('lean_cap')):
+        return False
+    if isinstance(entry, dict) and entry.get('ga') == GA_VERSION:
+        return False                                # an opened letter is never carried: re-made from current inputs
     if (not isinstance(entry, dict) or entry.get('grade') in (None, LEAN) or
             not (zero_on() or coverage_on() or failed_on() or ratio_on())):
         return True
     probe = {'grade': entry['grade'], 'stat': entry.get('stat'), 'grade_reason': [],
              **{k: entry.get(k) for k in ('p_side', 'projection', 'line', 'side')}}
-    return apply(probe, entry, facts if isinstance(facts, dict) else None, inputs, min_games)['grade'] == entry['grade']
+    return _apply_base(probe, entry, facts if isinstance(facts, dict) else None, inputs, min_games)['grade'] == entry['grade']

@@ -228,12 +228,17 @@ def _row_problem(row, sport, now):
     return None
 
 
+GA_MARK = "ga-1"                                  # = gradecore.open_grades.MARK (the sports service's policy["ga"])
+GA_STAKE_TEXT = "No stake on this grade."         # = workspace_sports.GA_STAKE_TEXT
+
+
 def _graded(row):
     """(letter, stake, side, p_side, slip_ok) only when the policy authorised this row, its side is offered AND the model's own
     side is offered (os-3 model_side_not_offered: offer_sides.model_side on the forecast's two chances); else None."""
     pol, o, f = row["policy"], row["offer"], row["forecast"]
     side = pol.get("chosen_side")
-    if not (pol.get("letters") and pol.get("letter") and pol.get("slip_ok") and side in (o.get("sides") or {})
+    opened = pol.get("ga") == GA_MARK and not pol.get("slip_ok") and pol.get("stake_units") == 0
+    if not (pol.get("letters") and pol.get("letter") and (pol.get("slip_ok") or opened) and side in (o.get("sides") or {})
             and _num(pol.get("chosen_p")) and _num(pol.get("stake_units"))):
         return None
     ms, _ = offer_sides.model_side({"p_over": f.get("p_over"), "p_under": f.get("p_under")})
@@ -620,6 +625,11 @@ def _record(row, sport, shared=None):
         rec["scout"].update(side=s, p_side=p, grade=letter, units=stake, stake_reason=f"Stake {stake:g}U", hold=None,
                             p_over=f["p_over"] / decided, p_under=f["p_under"] / decided, p_push=f["p_push"])
         rec["slip_ok"] = True
+        if row["policy"].get("ga") == GA_MARK:
+            # ga-1 (owner 2026-12-21, LETTERS ONLY): a letter only the open policy gives - shown with its chance at 0U, never a
+            # slip leg, POTD, alert pick or staked row
+            rec["scout"].update(units=0.0, stake_reason=GA_STAKE_TEXT, ga=GA_MARK)
+            rec["slip_ok"] = False
     else:
         if sport == "cbb" and row.get("rotation"):
             _college_projection(row, rec["scout"])

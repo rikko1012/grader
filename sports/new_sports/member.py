@@ -474,7 +474,7 @@ def _policy(sport, offer, r, env, root=None):
         return None
     out = {"policy": g["policy"], "letters": bool(g["letters"]), "letter": g["letter"], "stake_units": g["stake_units"],
            "slip_ok": bool(g["slip_ok"]), "chosen_side": g["chosen_side"], "chosen_p": g["chosen_p"],
-           "label": g["label"], "chances": g["chances"]}
+           "label": g["label"], "chances": g["chances"], **({"ga": g["ga"]} if g.get("ga") else {})}
     # review 2026-12-11 (os-3 model_side_not_offered, as offer_sides.classify on every other sport): the shared policy grades
     # the best OFFERED side, so an Over-only line where the model favours Under reads "Lean Over" at 30%. The model's own side
     # is the larger of its two decided chances (a tie = no side); when that side is not offered there is no pick on this line:
@@ -483,7 +483,8 @@ def _policy(sport, offer, r, env, root=None):
         return _withheld(out)
     if out["letters"] and model_side(p["over"], p["under"]) not in (None, *offer["sides"]):
         out = _withheld(out)
-    if out["letters"]:
+    if out["letters"] and out.get("ga"):
+        # ga-1 keep-guard: only on a letter the open policy alone gives (a released cohort's rows are exactly as before)
         why = implausible(r.get("projection"), offer.get("line"), (p.get("over"), p.get("under")), env)
         if why:
             out = dict(_withheld(out), hold=why)
@@ -1124,6 +1125,7 @@ def _load_snapshot(root, sport, *, cache=True):
 
 
 def _withheld(pol):
+    pol = {k: v for k, v in pol.items() if k != "ga"}
     return dict(pol, letters=False, letter=None, stake_units=0.0, slip_ok=False, chosen_side=None, chosen_p=None,
                 label="Model estimate")
 
@@ -1145,6 +1147,17 @@ def regate(doc, env=None):
                                      model_artifact_sha256=k[6])
             gate = memo[k]
             keep = gate["letters"] and f.get("shown_model", f["version"]) == f["version"]
+            if keep and gate.get("open") and not pol.get("ga"):
+                # ga-1: the release that staked this row is gone and only the open policy letters it now - letter only, and
+                # the opened-letter keep-guard applies to it as to a newly built one
+                if implausible(f.get("projection"), o.get("line"), (f.get("p_over"), f.get("p_under")), env):
+                    keep = False
+                else:
+                    pol = dict(pol, stake_units=0.0, slip_ok=False, ga=gate["open"])
+                    row = dict(row, policy=pol)
+            elif keep and pol.get("ga") and not gate.get("open"):
+                # a release now authorises this cohort: the row was built at 0U, so it waits for a new snapshot (remove only)
+                keep = False
             # NHL's tested minimum is per cohort, but chosen_p is the individual
             # offer's decided-side chance. Withdraw a superseded grade outright:
             # only a new snapshot can award a different letter or a new Lean.

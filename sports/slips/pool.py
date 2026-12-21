@@ -415,6 +415,14 @@ def lean_mismatch(po, pu, mean, line, side, league=None, pp=None):
 
 
 def guard_reason(f, league, rid=None, held=(), chances=()):
+    """_guard_reason with every ga-1 gate closed (gradecore.open_grades.base): a slip leg follows the 2026-12-20 holds
+    (owner 2026-12-21: grade-all is letters only - an opened letter is never a leg)."""
+    from gradecore import open_grades
+    with open_grades.base():
+        return _guard_reason(f, league, rid, held, chances)
+
+
+def _guard_reason(f, league, rid=None, held=(), chances=()):
     """vg-1 / sg-2 for one forecast as a slip leg -> exclusion text or None (member policy). held = the board's
     {(record_id, forecast_id): reason} (or a set of pairs); chances = the leg's shown chances (cal-mi) beside the raw."""
     if isinstance(held, dict):                          # av-1: the board held the player's line (ruled out / inactive)

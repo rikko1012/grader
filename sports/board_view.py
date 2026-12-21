@@ -109,7 +109,7 @@ def contain_reason(league, stat):
 
 def gate_reason(league, stat):
     """None when the market's Grader model passed its registered gate, else the member text (projection only)."""
-    if gate_state(stat) in GATE_PASSED or _ga_open("SPORTS_VALIDATION_OPEN"):   # ga-1: validation status no gate
+    if gate_state(stat) in GATE_PASSED:
         return None
     return GATE_TEXT.format(LG=(league or "").upper() or "Grader")
 
@@ -1268,8 +1268,48 @@ def quote_x(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, vi
     return x, code
 
 
+GA_MARK_KEYS = ("gr", "b", "ln", "cr", "mr", "pe", "pb", "n4", "v")    # the base quote's own marks an opened quote carries
+
+
 def quote_x_base(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, view=None, now=None, platform=None,
                  own_po=None, model_pp=None, calfb=None):
+    """_quote_x_gates with ga-1 (gradecore/open_grades, owner 2026-12-21, LETTERS ONLY). With every grade-all gate closed
+    (GRADE_ALL_OPEN=0) this IS _quote_x_gates. Open: the quote is built twice - with the gates as on 2026-12-20 (base) and
+    open. Identical -> the base quote. Different (a thin / stale / l10 / cap-3 no-price / containment / cf-1 gate held or
+    demoted it) -> the open quote (letter and chance) marked x.ga = "ga-1" with the base quote's marks in x.ga0, and the
+    BASE sanity code: sanity.json, tracked picks, the slip pool and grade_marks read the base decision, so the quote gets no
+    stake (workspace_sports no_stake "grade_only"), no slip leg and no POTD - exactly as before."""
+    args = (league, stat, po, pu, mu, line, mkc, l10, iv)
+    kw = dict(raw=raw, view=view, now=now, platform=platform, own_po=own_po, model_pp=model_pp, calfb=calfb)
+    if not _ga_any():
+        return _quote_x_gates(*args, **kw)
+    from gradecore import open_grades
+    with open_grades.base():
+        bx, bcode = _quote_x_gates(*args, **kw)
+    x, code = _quote_x_gates(*args, **kw)
+    if x == bx and code == bcode:
+        return bx, bcode
+    if not x.get("ln") or x.get("b") or x.get("gr") not in ("A", "B", "C"):
+        # the open gate gave no letter (a Lean or another hold): nothing to show beyond the base quote
+        return bx, bcode
+    if not bx.get("b") and bx.get("gr") in ("A", "B", "C"):
+        return bx, bcode            # lettered before: the base quote, its stake and every mark exactly as on 2026-12-20
+    x = dict(x, ga=open_grades.MARK, ga0={k: bx[k] for k in GA_MARK_KEYS if k in bx})
+    for k in ("e", "s", "g", "c", "cw"):   # edges, confidence and the edge rank are never added by ga-1 (A9 5 strip stays)
+        if k not in bx:
+            x.pop(k, None)
+        elif k in ("c", "cw"):
+            x[k] = bx[k]
+    return x, bcode
+
+
+def _ga_any():
+    from gradecore import open_grades
+    return open_grades.any_open()
+
+
+def _quote_x_gates(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, view=None, now=None, platform=None,
+                   own_po=None, model_pp=None, calfb=None):
     """The q.x a snapshot / sheet quote carries: a hold {"b", "t", "v"} (vg-1 gate, then sg-2 sanity, then cap-3 near-even
     price), else the cf-2 signal. raw = the uncalibrated (po, pu) when cal-mi changed the shown chance; view = the bv-1
     row summary (its "to10" dates the newest game with the stat); now = snapshot time; platform = the quote's platform and

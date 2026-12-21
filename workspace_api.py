@@ -452,12 +452,24 @@ def read_rev(x):
     return "r-" + hashlib.sha256(json.dumps(fields, default=str).encode()).hexdigest()[:16]
 
 
+GA_MARK = "ga-1"                                  # = gradecore.open_grades.MARK
+GA_STAKE_TEXT = "No stake on this grade."         # = workspace_sports.GA_STAKE_TEXT
+
+
 def _shown_grade(x):
     """The letter the member sees on this row: none while CS2 letters are held (letter_containment lc-1, display only) - the
     read's identity then carries no letter either, so the hash never encodes a held letter."""
     if x.get("side") and x.get("state") != "SCOUT" and lc.contained("cs2", x.get("prop")):
         return "held"
     return x.get("model_grade") or x.get("grade")
+
+
+def _sel_opened(x):
+    """ga-1 (gradecore/open_grades CS2_SEL1_OPEN, owner 2026-12-21, LETTERS ONLY): True when this row's letter is held ONLY by
+    sel-1 (letter_containment.SEL_STATS, CS2 kills) and the gate is open - the card shows the letter and chance at 0U, never a
+    leg, rating, EV, POTD or staked pick (every other lc.contained reader still holds it). Containment of the whole sport or
+    the stat by the calibration file / owner switch is never opened."""
+    return bool(x.get("side") and x.get("state") != "SCOUT" and lc.sel_opened("cs2", x.get("prop")))
 
 
 def _nick(x):
@@ -576,6 +588,9 @@ def record_of(x):
     teams, nick = _teams(x), _nick(x)
     grade = _shown_grade(x)
     held = grade == "held"                      # lc-1: no letter, 0U; the chance and the side stay
+    ga = held and _sel_opened(x)                # ga-1: a sel-1-only hold shows the letter at 0U (never a leg)
+    if ga:
+        held, grade = False, x.get("model_grade") or x.get("grade")
     p = x.get("p")
     n, over, push = x.get("l10_n"), x.get("l10_over"), x.get("l10_push") or 0
     l10 = {"over": over, "under": n - over, "push": push, "n": n + push} if n and over is not None else None
@@ -597,11 +612,11 @@ def record_of(x):
             "scout": {"side": side, "read_rev": read_rev(x), "p_side": p, "p_over": p if side == "over" else None, "p_under": p if side == "under" else None, "p_push": _push(x),
                       **({"p_raw": x["p_raw"]} if x.get("cal_v") and x.get("p_raw") is not None else {}),
                       "projection": x.get("proj"), "range80": None, "grade": grade if grade in ("A+", "A", "A-", "B+", "B", "B-") else None,
-                      "units": (units_all.FLOOR if units_all.enabled() and "units_model" in x else 0.0) if held else units_all.current_units(x),
+                      "units": (units_all.FLOOR if units_all.enabled() and "units_model" in x else 0.0) if held else 0.0 if ga else units_all.current_units(x),
                       # ua-1: the model's own stake beside the shown one (selection and My Picks checks read it)
-                      **({"units_model": 0.0 if held else x["units_model"]} if "units_model" in x else {}),
-                      "stake_reason": None if held else x.get("stake_reason") or x.get("cap_reason"), "hold": None, "model_version": x.get("graded_model"), "forecast_at": x.get("graded_at"),
-                      "validation": {"kind": "live"}, **({"letter_held": True} if held else {})},
+                      **({"units_model": 0.0 if held or ga else x["units_model"]} if "units_model" in x else {}),
+                      "stake_reason": None if held else GA_STAKE_TEXT if ga else x.get("stake_reason") or x.get("cap_reason"), "hold": None, "model_version": x.get("graded_model"), "forecast_at": x.get("graded_at"),
+                      "validation": {"kind": "live"}, **({"letter_held": True} if held else {}), **({"ga": GA_MARK} if ga else {})},
             "history": {"l5": None, "l10": l10, "l20": None, "avg": x.get("l10_avg"), "recent": None}, "market_chance": None,
             "state": {"kind": "ok" if not x.get("unavailable") and not x.get("hltv_retry") else "held",
                       "reason": x.get("unavailable") if isinstance(x.get("unavailable"), str) else None}}), x)   # os-3: grader values untouched
@@ -4047,7 +4062,7 @@ def _payload(x, leg, res, e):
             "stake_reason": rec["scout"]["stake_reason"], "projection": rec["scout"]["projection"], "forecast_p": fc.get("p_pick"), "forecast_at": fc.get("logged_at"),
             # lc-1: while the letter is held the member's receipt keeps no letter or stake (the pick log keeps both)
             "forecast_grade": "LEAN" if rec["scout"].get("letter_held") else fc.get("grade"),
-            "forecast_units": 0.0 if rec["scout"].get("letter_held") else fc.get("units"), "l10": rec["history"]["l10"], "feed_at": rec["offer"]["seen_at"],
+            "forecast_units": 0.0 if rec["scout"].get("letter_held") or rec["scout"].get("ga") else fc.get("units"), "l10": rec["history"]["l10"], "feed_at": rec["offer"]["seen_at"],
             "rules_version": e.get("rules_version"), "entry_type": e.get("entry_type")}
 
 

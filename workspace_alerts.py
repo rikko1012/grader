@@ -173,6 +173,7 @@ def match(r,f,watch,rows,now,differences=None):
             order=('B-','B','B+','A-','A','A+')
             grade=r['scout'].get('grade')
             if minimum not in order or grade not in order or r['scout'].get('hold') or order.index(grade)<order.index(minimum):return False
+            if r['scout'].get('ga'):return False   # ga-1 (owner 2026-12-21, letters only): an opened letter never alerts as a pick
         for k,v in (('sport',r['sport']),('book',r['offer']['platform']),('side',r['scout']['side']),
                     ('stat',r['sport']+'|'+r['market']['stat']),('game',r['sport']+'|'+r['event']['id'])):
             if f.get(k,'all') not in ('all',v):return False

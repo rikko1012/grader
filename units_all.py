@@ -53,23 +53,17 @@ def key():
     elig-1s (soccer / tennis held rows at 0U) joins the same way: nothing at its default."""
     import offer_sides
     from offer_contracts import expansion_reliability
-    # ga-1: the per-switch entries read each switch's OWN value (as before 2026-12-21); the grade-all state joins as one entry
-    # only when it is away from its default (open), so the key at the defaults is unchanged and any toggle changes it.
-    return (("ua", enabled()) + offer_sides.key() + _ga_key() + (() if _env_on("EXPANSION_RELIABILITY") else (("st-rel", False),)) + (() if _env_on("EXPANSION_ELIG_ZERO_STAKE") else (("e1s", False),)) +
-            (() if _env_on("EXPANSION_ELIG_DISPLAY") else (("e1d", False),)) + (() if _env_on("EXPANSION_ELIG_PASSED_STAKE") else (("e1p", False),)) +
+    return (("ua", enabled()) + offer_sides.key() + _ga_key() + (() if expansion_reliability.enabled() else (("st-rel", False),)) + (() if elig_zero_stake_on() else (("e1s", False),)) +
+            (() if elig_display_on() else (("e1d", False),)) + (() if elig_passed_stake_on() else (("e1p", False),)) +
             (() if expansion_chance_withhold_on() else (("ecw", False),)) +
-            (() if _env_on("EXPANSION_ELIG_FAILED_THIN") else (("e1f", False),)) + ((("xrg", True),) if _opt_in("EXPANSION_RATIO_GUARD") else ()) +
+            (() if elig_failed_thin_on() else (("e1f", False),)) + ((("xrg", True),) if ratio_guard_on() else ()) +
             ((("e1u", True),) if elig_unpassed_thin_on() else ()) + ((("e1dz", True),) if elig_doubles_zero_on() else ()) +
-            (() if _env_on("EXPANSION_ELIG_COMPONENT_STAKE") else (("e1c", False),)))
-
-
-def _env_on(name):
-    """A default-ON switch's own value (0 / false / off / no = off)."""
-    return os.environ.get(name, "1").strip().lower() not in ("0", "false", "off", "no")
+            (() if elig_component_stake_on() else (("e1c", False),)))
 
 
 def _ga_key():
-    """ga-1 (owner 2026-12-21): the grade-all switches join the key only when one is set away from its default (open)."""
+    """ga-1 (gradecore/open_grades): the grade-all switches join the key only when one is set away from its default (open),
+    so the key at the defaults reads as before and any toggle rebuilds every cached body once."""
     from gradecore import open_grades
     st = open_grades.state()
     return () if all(st.values()) else (("ga", open_grades.key()),)
@@ -82,7 +76,7 @@ def elig_zero_stake_on():
     """elig-1s (expansion-elig-1204): soccer / tennis rows whose model used no player game, or that elig-1 / hc-1 held at Lean,
     show a 0U stake (not the Lean floor). Default ON as a containment hold (binding mandate "Lean, 0U"; it overrides ua-1's
     "Leans 0.5U" for these rows only - an open owner call). EXPANSION_ELIG_ZERO_STAKE=0 restores ua-1 exactly."""
-    return os.environ.get("EXPANSION_ELIG_ZERO_STAKE", "1").strip().lower() not in ("0", "false", "off", "no") and not _ga_expansion()
+    return os.environ.get("EXPANSION_ELIG_ZERO_STAKE", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 def elig_failed_thin_on():
@@ -90,16 +84,14 @@ def elig_failed_thin_on():
     tier failed its registered walk-forward test (any tier not passed with EXPANSION_ELIG_UNPASSED_THIN=1) is a held line here too (Lean, 0U, no chance), including a letter carried from before the release.
     Default ON. Rollback of elig-1f = EXPANSION_ELIG_FAILED_THIN=0 on BOTH services (worker: the forecast keeps its letter;
     web: such a line is no longer treated as held)."""
-    return os.environ.get("EXPANSION_ELIG_FAILED_THIN", "1").strip().lower() not in ("0", "false", "off", "no") and not _ga_expansion()
+    return os.environ.get("EXPANSION_ELIG_FAILED_THIN", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 def ratio_guard_on():
     """xrg-1 on the member page (= the worker's sports.expansion_elig.ratio_on, same variable): a >= 85% line with the
     projection over 2x / under half the line is a held line here too. Default OFF since the combined-1204 policy pass (no
     tested basis: cs2_scout_ops/logs/combined_1204/POLICY_EVIDENCE.md); EXPANSION_RATIO_GUARD=1 on BOTH services turns it on."""
-    if os.environ.get("EXPANSION_RATIO_GUARD", "").strip().lower() in ("0", "false", "off", "no"):
-        return False
-    return _opt_in("EXPANSION_RATIO_GUARD") or _ga_expansion()     # ga-1: ON while EXPANSION_OPEN is open (= the worker)
+    return _opt_in("EXPANSION_RATIO_GUARD")
 
 
 def elig_unpassed_thin_on():
@@ -116,14 +108,6 @@ def elig_doubles_zero_on():
     return _opt_in("EXPANSION_ELIG_DOUBLES_ZERO")
 
 
-def _ga_expansion():
-    """ga-1 (owner 2026-12-21): the soccer / tennis evidence holds are open (EXPANSION_OPEN / GRADE_ALL_OPEN, default open;
-    =0 restores elig-1s / elig-1f / elig-1p / elig-1c / elig-1d exactly). Same variable as the worker
-    (sports.expansion_elig.ga_open), so both services agree."""
-    from gradecore.open_grades import is_open
-    return is_open("EXPANSION_OPEN")
-
-
 def _opt_in(name):
     """A default-OFF switch: on only for an explicit 1 / true / on / yes (an empty or blank value stays OFF)."""
     return os.environ.get(name, "").strip().lower() in ("1", "true", "on", "yes")
@@ -137,7 +121,7 @@ def elig_passed_stake_on():
     """elig-1p (expansion-elig-1204 round 2, PREREG_ADDENDUM_3 section 2): a soccer / tennis letter on a thin line with 1-4 player
     games whose walk-forward tier passed (synthetic lines only) keeps its letter and shows the tested stake rule's 0U ("stakes
     wait for settled real lines"), not ua-1's table stake. Default ON; EXPANSION_ELIG_PASSED_STAKE=0 restores ua-1 for these rows."""
-    return os.environ.get("EXPANSION_ELIG_PASSED_STAKE", "1").strip().lower() not in ("0", "false", "off", "no") and not _ga_expansion()
+    return os.environ.get("EXPANSION_ELIG_PASSED_STAKE", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 ELIG_COMPONENT_VERSION = "elig-1c"
@@ -147,7 +131,7 @@ def elig_component_stake_on():
     """elig-1c (expansion-elig-1204, PREREG_ADDENDUM_4 section 2): a soccer / tennis component-model line (not thin, not doubles)
     whose walk-forward tier is failed / close / untested shows its stored 0U (main's own stake text), not ua-1's table stake; the
     letter and chance stay. Default ON; EXPANSION_ELIG_COMPONENT_STAKE=0 restores ua-1 for these rows."""
-    return os.environ.get("EXPANSION_ELIG_COMPONENT_STAKE", "1").strip().lower() not in ("0", "false", "off", "no") and not _ga_expansion()
+    return os.environ.get("EXPANSION_ELIG_COMPONENT_STAKE", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 def expansion_chance_withhold_on():
@@ -198,7 +182,7 @@ def approved(x):
     """Fail closed on a zero from EITHER policy, also for cached legacy reads."""
     if not isinstance(x, dict) or any(x.get(k) for k in
             ("no_stake", "hold", "chance_withheld", "letter_held", "unavailable", "side_unavailable",
-             "shadow", "hltv_retry")) or x.get("available") is False or x.get("state") == "UNAVAILABLE":
+             "shadow", "hltv_retry", "ga")) or x.get("available") is False or x.get("state") == "UNAVAILABLE":
         return False
     return positive(model_units(x)) and positive(x.get("units"))
 
@@ -403,4 +387,4 @@ def elig_display_on():
     """elig-1d (expansion-elig-1204): on a soccer / tennis line whose model used no player game, a carried pre-elig letter is shown as
     Lean and the stake reason states the model's own sample. Default ON (containment). Independent of elig-1s (the 0U choice), so
     "Leans 0.5U" can be restored with EXPANSION_ELIG_ZERO_STAKE=0 alone. EXPANSION_ELIG_DISPLAY=0 restores main's display."""
-    return os.environ.get("EXPANSION_ELIG_DISPLAY", "1").strip().lower() not in ("0", "false", "off", "no") and not _ga_expansion()
+    return os.environ.get("EXPANSION_ELIG_DISPLAY", "1").strip().lower() not in ("0", "false", "off", "no")

@@ -62,11 +62,7 @@ SEL_BANNER = "{sport} {names} picks show as Lean: top grades there have not won 
 
 
 def sel_stats(sport):
-    """sel-1: the stats of this sport whose letters are held (CS2_SEL1, default ON). ga-1 (owner 2026-12-21: no test-outcome
-    holds): none while CS2_SEL1_OPEN / GRADE_ALL_OPEN are open; =0 restores sel-1 (CS2 kills A-B -> Lean, 0U) exactly."""
-    from gradecore.open_grades import is_open
-    if is_open("CS2_SEL1_OPEN"):
-        return ()
+    """sel-1: the stats of this sport whose letters are held (CS2_SEL1, default ON)."""
     if os.environ.get(SEL_FLAG, "1").strip().lower() in ("0", "off", "false", "no"):
         return ()
     return SEL_STATS.get(sport, ())
@@ -158,13 +154,48 @@ def _cs2_lean(r):
     return units_all.held_row(x)
 
 
+GA_MARK = "ga-1"                                  # = gradecore.open_grades.MARK
+GA_STAKE_TEXT = "No stake on this grade."         # = workspace_sports.GA_STAKE_TEXT
+
+
+def sel_opened(sport, prop, st=None):
+    """ga-1 (gradecore/open_grades CS2_SEL1_OPEN, owner 2026-12-21 "grade any prop", LETTERS ONLY): True when this market's
+    letter is held ONLY by sel-1 (SEL_STATS) and the gate is open: the member sees the letter and chance at 0U - never a leg,
+    POTD, alert pick or staked row (units_all.approved / slip_quality read the 'ga' marker). Containment of the sport, the
+    calibration hold (ec-1) and the containment check's own stats are never opened. GRADE_ALL_OPEN=0 / CS2_SEL1_OPEN=0: False."""
+    from gradecore import open_grades
+    if prop is None or not open_grades.is_open("CS2_SEL1_OPEN") or prop not in sel_stats(sport):
+        return False
+    st = state(sport) if st is None else st
+    if st.get("contained"):
+        return False
+    if enabled():
+        from gradecore import containment as gc
+        if prop in (gc.state(sport).get("stats") or ()):
+            return False
+    return True
+
+
+def _cs2_opened(r):
+    """A copy of one CS2 verdict / board row / ladder chip whose sel-1 hold ga-1 opened: the letter and chance stay, 0 units
+    (model and shown), the 'ga' marker; units_all.cs2_apply leaves it as it is (units_model present)."""
+    x = dict(r)
+    for k in ("units_full", "cap_n", "cap_reason"):
+        x.pop(k, None)
+    x.update(units=0.0, units_model=0.0, stake_reason=GA_STAKE_TEXT, ga=GA_MARK)
+    return x
+
+
 def _cs2_maskable(r):
     return isinstance(r, dict) and bool(r.get("side")) and r.get("state") != "SCOUT" and not r.get("shadow")
 
 
 def cs2_row(r, st, prop=None):
-    if not _cs2_maskable(r) or not held(st, prop if prop is not None else r.get("prop")):
+    prop = prop if prop is not None else r.get("prop") if isinstance(r, dict) else None
+    if not _cs2_maskable(r) or not held(st, prop):
         return r
+    if sel_opened("cs2", prop, st):
+        return _cs2_opened(r)                   # ga-1: the letter only (0U, never a leg)
     return _cs2_lean(r)
 
 
@@ -197,6 +228,22 @@ def cs2_card(res):
     prop = g.get("prop")
     if not held(st, prop):
         return res
+    if sel_opened("cs2", prop, st):
+        # ga-1: the letters stay, every stake on the card is 0U (never a leg); no letter_hold (no letter is held)
+        out = dict(res)
+        if _cs2_maskable(res.get("verdict")):
+            out["verdict"] = _cs2_opened(res["verdict"])
+        if g:
+            g2 = dict(g, ga=GA_MARK)
+            for k in ("units", "units_less"):
+                if k in g2:
+                    g2[k] = 0.0
+            for k in ("units_free", "units_free_less"):
+                g2.pop(k, None)
+            out["grade"] = g2
+        if isinstance(res.get("ladder"), list):
+            out["ladder"] = [_cs2_opened(x) if _cs2_maskable(x) else x for x in res["ladder"]]
+        return out
     out = dict(res, letter_hold=hold_info("cs2", st))
     if _cs2_maskable(res.get("verdict")):
         out["verdict"] = _cs2_lean(res["verdict"])

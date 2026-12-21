@@ -32,14 +32,6 @@ LOL_STAKE_RESTRICTION = ("0U - LoL projections are not yet validated at real off
                          "across 60+ series, lol/EVALUATION.md); the grade is the model's, the stake is held at 0")
 
 
-def ga_stake_open():
-    """ga-1 (owner 2026-12-21: no sample-size or validation thresholds): a LoL letter carries its published stake (BANDS units)
-    instead of the 300-settled restriction's 0U, and a player with no stored history (role prior) is a slip leg like any other.
-    Rollback LOL_STAKE_OPEN=0 (or GRADE_ALL_OPEN=0) = 0U with LOL_STAKE_RESTRICTION, exactly as before."""
-    from gradecore.open_grades import is_open
-    return is_open("LOL_STAKE_OPEN")
-
-
 def grade_and_units(p):
     """Published bands on the chosen side's probability -> (grade, units by the published policy). Under 55%: Lean."""
     for cut, g, u in BANDS:
@@ -595,10 +587,9 @@ def forecast_one(con, h, offer, link, now=None, market=None):
                sid=link["sid"], pid=pid, tid=tid, opp_tid=opp, role=role, best_of=bo, series_start=start.strftime("%Y-%m-%dT%H:%M:%SZ"),
                model_version=pj.get("version") or m.VERSION, fit_sha=fit_sha(), form=pj.get("form"), **{"lambda": round(lam_shown, 4)},
                nb_size=pj["nb_size"], p_over=po, p_under=pu, p_push=push, model_side=side, side_offered=offered, grade=grade,
-               grade_label=sh["grade_label"], units_policy=units_policy,
-               units=float(units_policy or 0.0) if ga_stake_open() and offered == 1 else 0.0,
+               grade_label=sh["grade_label"], units_policy=units_policy, units=0.0,
                cal_version=ca and ca["v"], cal_p_over=ca and ca["po"], cal_p_under=ca and ca["pu"], cal_p_push=ca and ca["pp"],
-               stake_restriction=LOL_STAKE_RESTRICTION if units_policy > 0 and not ga_stake_open() else None,
+               stake_restriction=LOL_STAKE_RESTRICTION if units_policy > 0 else None,
                inputs={k: (round(v, 4) if isinstance(v, float) else v) for k, v in pj.items()
                        if k in ("lambda_game", "player_rate", "team_factor", "opp_factor", "strength_factor", "p_win",
                                 "history_games", "history_weight", "data_quality", "role_prior", "form")} | {
@@ -720,10 +711,10 @@ def slip_eligibility(rec):
         why.append(ONE_SIDED_REASON)
     elif rec["side_offered"] != 1:
         why.append("the model's side is not offered on this line" if rec["side_offered"] == 0 else "offered sides not confirmed by the feed")
-    if any(f.startswith("no history") for f in rec["flags"]) and not ga_stake_open():
+    if any(f.startswith("no history") for f in rec["flags"]):
         why.append("no stored history for the player")
     if rec.get("units", 0) <= 0:
-        why.append("stake 0U (no letter)" if ga_stake_open() else "stake 0U (LoL projections not yet validated at real lines)")
+        why.append("stake 0U (LoL projections not yet validated at real lines)")
     return (not why), why
 
 

@@ -1,236 +1,220 @@
 """ga-1 (owner 2026-12-21: "grade any sport, any prop ... no minimum games, sample-size requirements, data thresholds").
+Release scope (Codex, 2026-12-21): LETTERS ONLY.
 
-Each opened gate: with its flag at the default the row keeps / gets its letter (or stake); with the rollback (the gate's own
-flag =0, or GRADE_ALL_OPEN=0) it is held exactly as before. The keep-guards (ratio / floor / certain / role, price age,
-one-sided) still fire with every gate open."""
+For every opened gate:
+  - a row lettered only because the gate is open shows the letter and chance, carries the `ga` marker, 0 units and is never a
+    slip leg / tracked letter (the stake and eligibility paths read the base decision);
+  - a row lettered before is byte-identical with the gate open or closed (same letter, stake, marks, sanity code);
+  - the rollback (the gate's own flag =0, or GRADE_ALL_OPEN=0) gives the 2026-12-20 output exactly.
+The keep-guards (ratio / floor / certain / role, price, one-sided, elig-1 0-game, hc-1 B3, xrg-1) fire with every gate open.
+Web-side surfaces (workspace_*, slip_quality, potd, units_all): tests/test_grade_all_1221.py (no sports import there)."""
+import json
+from types import SimpleNamespace
+
 import pytest
 
 from gradecore import open_grades
 from sports import board_view as bv
-from sports import capabilities, containment, grade_rules
+from sports import containment, grade_rules
 
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
-    monkeypatch.delenv("GRADE_ALL_OPEN", raising=False)
-    for k in open_grades.SWITCHES:
+    for k in ("GRADE_ALL_OPEN", *open_grades.SWITCHES, "NBA_STATS8", "SPORTS_SEL1_OPEN"):
         monkeypatch.delenv(k, raising=False)
-    monkeypatch.delenv("NBA_STATS8", raising=False)
     monkeypatch.setenv("SPORTS_SEL1", "1")
 
 
-def _rollback(monkeypatch, flag):
-    """Both rollbacks restore the gate: its own flag, and the master switch."""
+def _modes(monkeypatch, flag):
+    """open (default), then each rollback: the gate's own flag, and the master switch."""
+    yield "open"
     for name in (flag, "GRADE_ALL_OPEN"):
         monkeypatch.setenv(name, "0")
         yield name
         monkeypatch.delenv(name)
 
 
+def _base(fn, *a, **kw):
+    with open_grades.base():
+        return fn(*a, **kw)
+
+
 # ---------------------------------------------------------------- the switch module
 
-def test_every_switch_defaults_open_and_master_closes_all(monkeypatch):
+def test_switches_letters_only_and_master_closes_all(monkeypatch):
     assert all(open_grades.state().values())
+    # no switch opens a stake or an eligibility rule (Codex review 2026-12-21)
+    for gone in ("SPORTS_STAKE_OPEN", "LOL_STAKE_OPEN", "EXPANSION_STAKE_OPEN", "SPORTS_VALIDATION_OPEN", "SPORTS_NBA8_OPEN"):
+        assert gone not in open_grades.SWITCHES
     monkeypatch.setenv("GRADE_ALL_OPEN", "0")
-    assert not any(open_grades.state().values())
-    monkeypatch.setenv("GRADE_ALL_OPEN", "")
-    assert all(open_grades.state().values())          # empty keeps the default
-    monkeypatch.setenv("SPORTS_SEL1_OPEN", "off")
-    assert open_grades.state()["SPORTS_SEL1_OPEN"] is False and open_grades.is_open("SPORTS_THIN_OPEN")
-    assert open_grades.key() != open_grades.key({"SPORTS_SEL1_OPEN": "1"})    # the key follows the switches
-    assert open_grades.is_open("SPORTS_SEL1_OPEN", {"SPORTS_SEL1_OPEN": "1"})          # a mapping that names it wins
-    assert not open_grades.is_open("SPORTS_SEL1_OPEN", {})                             # else the process env (off here)
-    assert not open_grades.is_open("X", {"GRADE_ALL_OPEN": "0"})
+    assert not any(open_grades.state().values()) and not open_grades.any_open()
+    monkeypatch.delenv("GRADE_ALL_OPEN")
+    with open_grades.base():
+        assert not open_grades.any_open() and not open_grades.is_open("SPORTS_THIN_OPEN")
+    assert open_grades.is_open("SPORTS_THIN_OPEN")
+    monkeypatch.setenv("SPORTS_THIN_OPEN", "off")
+    assert not open_grades.is_open("SPORTS_THIN_OPEN") and open_grades.is_open("SPORTS_L10_OPEN")
+    assert open_grades.is_open("X", {"X": "1"}) and not open_grades.is_open("X", {"GRADE_ALL_OPEN": "0"})
 
 
-# ---------------------------------------------------------------- sel-1 (#1)
+# ---------------------------------------------------------------- NBA / NFL quotes (quote_x_base differential)
 
-@pytest.mark.parametrize("league,stat", [("nba", "points"), ("nfl", "rec_yds"), ("nfl", "rush_att"), ("nfl", "rush_yds")])
-def test_sel1_open_keeps_letters_rollback_restores(league, stat, monkeypatch):
-    x = {"ln": "over", "gr": "A", "pl": 0.62}
-    assert not grade_rules.mark_sel(league, {"stat": stat}, x) and x["gr"] == "A"
-    for _ in _rollback(monkeypatch, "SPORTS_SEL1_OPEN"):
-        y = {"ln": "over", "gr": "A", "pl": 0.62}
-        assert grade_rules.mark_sel(league, {"stat": stat}, y) and y["gr"] == "Lean" and y["mr"] == "sel-1"
-
-
-# ---------------------------------------------------------------- sg-2 thin / stale, l10_contra (#2-4)
-
-def test_thin_open_and_rollback(monkeypatch):
-    assert bv.sanity_check(8.0, 7.5, "over", played=1) is None
-    for _ in _rollback(monkeypatch, "SPORTS_THIN_OPEN"):
-        assert bv.sanity_check(8.0, 7.5, "over", played=1) == "thin"
+LINE, MU = 7.5, 9.0
+CASES = {   # flag -> (quote_x_base kwargs, expected base hold code / mark)
+    "SPORTS_THIN_OPEN": dict(view={"played": 1}),
+    "SPORTS_STALE_OPEN": dict(view={"played": 20, "to10": "2024-01-01T00:00:00Z"}, now="2026-12-21T00:00:00Z"),
+    "SPORTS_L10_OPEN": dict(l10=[2, 8, 0, 10]),
+    "SPORTS_CAP3_NOPRICE_OPEN": dict(platform="fanduel"),
+    "SPORTS_CALFB_OPEN": dict(calfb="identity-prior"),
+}
 
 
-def test_stale_open_and_rollback(monkeypatch):
-    kw = dict(last_at="2024-01-01T00:00:00Z", now="2026-12-21T00:00:00Z", played=10)
-    assert bv.sanity_check(8.0, 7.5, "over", **kw) is None
-    for _ in _rollback(monkeypatch, "SPORTS_STALE_OPEN"):
-        assert bv.sanity_check(8.0, 7.5, "over", **kw) == "stale"
+def _q(**kw):
+    return bv.quote_x_base("nba", "rebounds", 0.66, 0.34, MU, LINE, None, kw.pop("l10", None), **kw)
 
 
-def test_l10_contra_open_and_rollback(monkeypatch):
-    l10 = [2, 8, 0, 10]                                   # lean Over, 8 of 10 Unders
-    assert bv.sanity_check(8.0, 7.5, "over", l10=l10) is None
-    for _ in _rollback(monkeypatch, "SPORTS_L10_OPEN"):
-        assert bv.sanity_check(8.0, 7.5, "over", l10=l10) == "l10_contra"
+@pytest.mark.parametrize("flag", sorted(CASES))
+def test_opened_quote_gets_the_letter_marked_and_the_base_code(flag, monkeypatch):
+    kw = CASES[flag]
+    base_x, base_code = _base(_q, **kw)
+    assert base_x.get("b") or base_x.get("gr") == "Lean"           # the 2026-12-20 hold / demotion
+    for mode in _modes(monkeypatch, flag):
+        x, code = _q(**kw)
+        if mode == "open":
+            assert x["gr"] == "A" and x["ln"] == "over" and x["pl"] == 0.66 and not x.get("b")   # chance never raised
+            assert x["ga"] == open_grades.MARK and x["ga0"] == {k: base_x[k] for k in bv.GA_MARK_KEYS if k in base_x}
+            assert code == base_code                                # sanity.json / picks / pool read the base hold
+            assert not ({"e", "s", "g"} & set(x)) or {"e", "s", "g"} <= set(base_x)   # no edge / rank added
+        else:
+            assert (x, code) == (base_x, base_code)                 # rollback: byte-identical
 
 
-def test_plausibility_guards_still_fire_with_everything_open():
-    assert bv.sanity_check(0.5, 11.5, "under") == "ratio_low"
-    assert bv.sanity_check(60.0, 11.5, "over") == "ratio_high"
-    assert bv.sanity_check(0.05, 0.5, "under") == "floor"
-    assert bv.sanity_check(1.0, 0.5, "over", chances=(0.9995, 0.0005)) == "certain"
-    assert bv.sanity_check(0.6, 1.5, "under", l10=[0, 10, 0, 10]) is None   # small_low needs Overs: none here
-    assert bv.sanity_check(0.2, 1.5, "under", l10=[8, 2, 0, 10]) == "small_low"
+def test_lettered_quotes_are_identical_open_or_closed(monkeypatch):
+    for kw in (dict(view={"played": 20}), dict(view={"played": 20}, platform="prizepicks"),
+               dict(l10=[7, 3, 0, 10]), dict(view={"played": 20}, platform="fanduel", own_po=0.55)):
+        base = _base(_q, **kw)
+        assert base[0].get("gr") in ("A", "B", "C")
+        assert _q(**kw) == base
 
 
-# ---------------------------------------------------------------- cap-3 no-price arm (#10) vs priced-long arm (#9 KEEP)
-
-def test_cap3_no_price_open_and_rollback(monkeypatch):
-    assert bv.price_cap("fanduel", "over") is None
-    for _ in _rollback(monkeypatch, "SPORTS_CAP3_NOPRICE_OPEN"):
-        assert bv.price_cap("fanduel", "over")["b"] == "cap"
-
-
-def test_cap3_priced_long_arm_still_holds():
-    assert bv.price_cap("fanduel", "over", own_po=0.80)["b"] == "cap"
-    assert bv.price_cap("fanduel", "over", own_po=0.55) is None
-    assert bv.price_cap("prizepicks", "over") is None
+def test_plausibility_guards_hold_an_opened_quote():
+    # ratio / floor / certain / role (rg-1203) are not grade-all gates: held with every gate open, thin or not
+    for mu, line, ch in ((0.5, 11.5, (0.2, 0.8)), (60.0, 11.5, (0.9, 0.1)), (0.04, 0.5, (0.1, 0.9)), (1.0, 0.5, (0.9995, 0.0005))):
+        x, code = bv.quote_x_base("nba", "rebounds", ch[0], ch[1], mu, line, None, view={"played": 1})
+        assert x.get("b") and code and code != "thin" and "ga" not in x
 
 
-# ---------------------------------------------------------------- vg-1 validation (#11), containment (#12), cf-1 (#13)
+def test_sel1_opened_letter_marks_the_base_lean(monkeypatch):
+    for mode in _modes(monkeypatch, "SPORTS_SEL1_OPEN"):
+        x = {"ln": "over", "gr": "A", "pl": 0.62, "v": "cf-2"}
+        demoted = grade_rules.mark_sel("nba", {"stat": "points"}, x)
+        if mode == "open":
+            assert not demoted and x["gr"] == "A" and x["ga"] == open_grades.MARK
+            assert x["ga0"] == {"ln": "over", "v": "cf-2", "gr": "Lean", "mr": "sel-1"}
+        else:
+            assert demoted and x == {"ln": "over", "gr": "Lean", "gr0": "A", "pl": 0.62, "v": "cf-2", "mr": "sel-1",
+                                     "mw": grade_rules.SEL_WHY}
+    y = {"ln": "over", "gr": "A"}
+    assert not grade_rules.mark_sel("nba", {"stat": "rebounds"}, y) and y == {"ln": "over", "gr": "A"}   # not a sel stat
 
-def test_validation_gate_open_and_rollback(monkeypatch):
-    assert bv.gate_reason("nfl", "rec_yds") is None
-    for _ in _rollback(monkeypatch, "SPORTS_VALIDATION_OPEN"):
-        assert bv.gate_reason("nfl", "rec_yds") == bv.GATE_TEXT.format(LG="NFL")
+
+def test_marks_and_letter_for_give_the_base_decision(monkeypatch):
+    held_x, _ = _q(**CASES["SPORTS_THIN_OPEN"])
+    sel_x = {"ln": "over", "gr": "A", "pl": 0.62}
+    grade_rules.mark_sel("nba", {"stat": "points"}, sel_x)
+    marks = grade_rules.marks_of([{"quotes": [{"record_id": "r1", "x": held_x}, {"record_id": "r2", "x": sel_x}]}])
+    assert marks["r1"] == {"b": "thin", "ga": "ga-1"} and marks["r2"]["gr"] == "Lean" and marks["r2"]["mr"] == "sel-1"
+    monkeypatch.setattr(grade_rules, "marks", lambda league: marks)
+    assert grade_rules.letter_for("nba", "r1", "over", "A") is None          # held before: no letter for a leg / track
+    assert grade_rules.letter_for("nba", "r2", "over", "A") == "Lean"        # sel-1 Lean before: Lean, 0U
+    assert grade_rules.feature_best("nba", [{"quotes": [{"record_id": "r2", "platform": "prizepicks", "x": dict(sel_x, pl=0.7)}]}]) == 0
 
 
-def test_containment_verdicts_open_owner_switch_kept(monkeypatch):
+def test_slip_pool_and_tracked_picks_run_on_the_base_rules(monkeypatch):
+    from sports import picks
+    from sports.slips import pool
+    seen = []
+    real = bv.sanity_check
+
+    def spy(*a, **kw):
+        seen.append(open_grades.any_open())
+        return real(*a, **kw)
+    monkeypatch.setattr(bv, "sanity_check", spy)
+    f = SimpleNamespace(model_version=bv.scout_models()[0], stat="rebounds", chosen_side="over", projection_mean=9.0, line=7.5,
+                        p_over=0.66, p_under=0.34, p_push=0.0, forecast_id="f", reason_codes=())
+    pool.guard_reason(f, "nba", "r1", {("r1", "f"): "thin"})
+    picks.research_grade(f, "over", "nba")
+    assert seen and not any(seen)                                            # every gate closed inside both
+
+
+def test_containment_verdict_opens_for_letters_owner_switch_kept(monkeypatch):
     monkeypatch.setattr(containment, "pc_held", lambda lg: True)
     assert containment.contained("wnba", "points") is False
-    for _ in _rollback(monkeypatch, "SPORTS_CONTAIN_OPEN"):
-        assert containment.contained("wnba", "points") is True
-    monkeypatch.setenv("SPORTS_CONTAIN_NBA", "1")                 # the owner's kill switch always contains
+    assert _base(containment.contained, "wnba", "points") is True
+    monkeypatch.setenv("SPORTS_CONTAIN_NBA", "1")                            # the owner's kill switch always contains
     assert containment.contained("nba", "points") is True
 
 
-def test_cf1_open_keeps_letter_rollback_demotes(monkeypatch):
-    x = {"ln": "over", "gr": "A"}
-    assert not bv.mark_cal_unfitted(x, "identity-prior") and x == {"ln": "over", "gr": "A"}
-    for _ in _rollback(monkeypatch, "SPORTS_CALFB_OPEN"):
-        y = {"ln": "over", "gr": "A"}
-        assert bv.mark_cal_unfitted(y, "identity-prior") and y["gr"] == "Lean" and y["cr"] == "cf-1"
+def test_nba8_and_validation_are_not_opened():
+    from sports import capabilities
+    assert capabilities.nba_stats8_markets() == frozenset()                  # NBA_STATS8 unset: as on 2026-12-20
+    assert bv.gate_reason("nfl", "rec_yds") == bv.GATE_TEXT.format(LG="NFL")  # edge / rank strip unchanged
 
 
-# ---------------------------------------------------------------- nba8 (#15)
+# ---------------------------------------------------------------- new sports (WNBA, CBB, CFB, MLB, NHL, Valorant, CoD)
 
-def test_nba8_all_stats_every_platform_open_and_rollback(monkeypatch):
-    assert capabilities.nba_stats8_markets() == frozenset(capabilities.NBA_STATS8_ALL)
-    assert capabilities.classify("nba", "pra").gradable and capabilities.classify("nba", "turnovers").gradable
-    offer = {"platform": "fanduel", "variant": "standard", "scope": "full_game", "promotional": False, "event_id": "e",
-             "sides": [{"side": "over", "offered": True}, {"side": "under", "offered": True}]}
-    assert capabilities.nba8_tested(offer)
-    one = dict(offer, sides=[{"side": "over", "offered": True}])
-    assert not capabilities.nba8_tested(one)                       # one-sided rule kept
-    for _ in _rollback(monkeypatch, "SPORTS_NBA8_OPEN"):
-        assert capabilities.nba_stats8_markets() == frozenset()
-        assert not capabilities.classify("nba", "pra").gradable and not capabilities.nba8_tested(offer)
-
-
-# ---------------------------------------------------------------- slip pool (#25) follows vg-1
-
-def test_slip_guard_follows_validation_switch(monkeypatch):
-    from types import SimpleNamespace
-    from sports.slips import pool
-    monkeypatch.setattr(containment, "released", lambda lg: False)
-    f = SimpleNamespace(model_version=bv.scout_models()[0], stat="rec_yds", chosen_side="over", projection_mean=60.0,
-                        line=55.5, p_over=0.6, p_under=0.4, forecast_id="f", reason_codes=())
-    assert pool.guard_reason(f, "nfl") is None
-    for _ in _rollback(monkeypatch, "SPORTS_VALIDATION_OPEN"):
-        assert pool.guard_reason(f, "nfl") == "model not validated for this market: projection only"
-
-
-# ---------------------------------------------------------------- new sports policy (#26-28) + keep-guard
-
-def _ns_grade(env):
+def _ns_grade(env, sport="nhl"):
     from gradecore import new_sports_policy as nsp
-    return nsp.grade("nhl", 0.70, 0.30, 0.0, ("over", "under"), "prizepicks", "ns-base-3", env=env,
-                     stat="shots", scope="full_game", model_artifact_sha256="x")
+    return nsp.grade(sport, 0.70, 0.30, 0.0, ("over", "under"), "prizepicks", "ns-base-3", env=env,
+                     stat="shots_on_goal", scope="full_game", model_artifact_sha256="x")
 
 
-def test_new_sports_letters_open_and_rollback():
-    g = _ns_grade({})
-    assert g["letters"] and g["letter"] not in (None, "Lean") and g["chosen_side"] == "over" and g["slip_ok"]
-    assert g["chances"]["over"] == pytest.approx(0.70)              # the model's chance, never raised
+@pytest.mark.parametrize("sport", ["wnba", "cbb", "cfb", "mlb", "nhl", "valorant", "cod"])
+def test_new_sports_opened_letter_is_0u_and_never_slip_ok(sport):
+    g = _ns_grade({}, sport)
+    assert g["letters"] and g["letter"] not in (None, "Lean") and g["chosen_side"] == "over"
+    assert g["stake_units"] == 0.0 and g["slip_ok"] is False and g["ga"] == "ga-1"
+    assert g["chances"]["over"] == pytest.approx(0.70)                        # the model's chance, never raised
     for env in ({"SCOUT_NEWSPORTS_OPEN": "0"}, {"GRADE_ALL_OPEN": "0"}):
-        w = _ns_grade(env)
-        assert not w["letters"] and w["letter"] is None and w["stake_units"] == 0 and not w["slip_ok"]
+        w = _ns_grade(env, sport)
+        assert not w["letters"] and w["letter"] is None and w["stake_units"] == 0 and not w["slip_ok"] and "ga" not in w
 
 
-def test_new_sports_keep_guard_and_owner_switch(monkeypatch):
+def test_new_sports_released_cohort_is_unchanged(monkeypatch):
+    from gradecore import new_sports_policy as nsp
+    monkeypatch.setattr(nsp, "_base_status", lambda *a, **k: {"policy": nsp.POLICY, "letters": True, "reasons": []})
+    opened, closed = _ns_grade({}), _ns_grade({"GRADE_ALL_OPEN": "0"})
+    assert opened == closed and opened["slip_ok"] and opened["stake_units"] > 0 and "ga" not in opened
+
+
+def test_new_sports_keep_guard_only_on_opened_rows(monkeypatch):
     from sports.new_sports import member
     assert member.implausible(0.5, 11.5, (0.2, 0.8)) == "ratio_low"
     assert member.implausible(3.0, 2.5, (0.9995, 0.0005)) == "certain"
     assert member.implausible(0.04, 0.5, (0.1, 0.9)) == "floor"
     assert member.implausible(2.8, 2.5, (0.6, 0.4)) is None
-    assert member.implausible(0.5, 11.5, (0.2, 0.8), {"SCOUT_NEWSPORTS_OPEN": "0"}) is None   # rollback = policy as before
+    assert member.implausible(0.5, 11.5, (0.2, 0.8), {"SCOUT_NEWSPORTS_OPEN": "0"}) is None
     from sports.new_sports import physical_release
     env = member._release_env(None, "nhl", {"platform": "prizepicks"}, {physical_release.SWITCH["nhl"]: "0"})
-    assert env["SCOUT_NEWSPORTS_OPEN"] == "0"                     # the sport's own letter switch keeps it closed
+    assert env["SCOUT_NEWSPORTS_OPEN"] == "0"                                # the sport's own letter switch keeps it closed
 
 
-# ---------------------------------------------------------------- expansion (#37-47)
+def _ns_board(tmp_path, sport, stat, scope, p_over, oid="ga"):
+    from sports.new_sports import member
+    from sports.tests import test_new_sports_member_1211 as M
+    M.clock()
+    env = M.on(sport)
+    o = M.offer(sport, oid, stat=stat, scope=scope)
+    M.offers_file(tmp_path, sport, [o])
+    M.put(tmp_path, M.receipt(o, p_over=p_over))
+    member.run(tmp_path, env=env, sports=[sport])
 
-def _exp_result(**kw):
-    r = {"grade": "Lean", "sport": "soccer", "stat": "shots", "platform": "prizepicks", "p_side": 0.64, "side": "over",
-         "projection": 2.1, "line": 1.5, "units": 0.0, "stake_reason": "0U", "grade_reason": ["Lean: no past games at this stat."],
-         "lean_cap": {"version": "thin-3-lean-cap", "model_letter": "A-"}}
-    r.update(kw)
-    return r
+    def row(config):
+        status, body = member.board(tmp_path, sport, env=config)
+        assert status == 200
+        return M.joined(json.loads(body))[0]
+    return env, row
 
-
-def _fitted(games=0, tier="failed"):
-    return {"thin_model": {"games": games, "tier": tier, "version": "thin-1"}, "sample": games}
-
-
-def test_expansion_uncaps_and_stakes_open(monkeypatch):
-    from sports import expansion_elig as ee
-    out = ee.apply(_exp_result(), _fitted(0), {}, frozenset(), 5)
-    assert out["grade"] == "A-" and "lean_cap" not in out and out["units"] > 0 and out["ga_stake"] == "ga-1"
-    assert out["p_side"] == 0.64                                       # chance unchanged
-
-
-def test_expansion_rollback_restores_holds(monkeypatch):
-    from sports import expansion_elig as ee
-    for name in ("EXPANSION_OPEN", "GRADE_ALL_OPEN"):
-        monkeypatch.setenv(name, "0")
-        r = _exp_result()
-        assert ee.apply(r, _fitted(0), {}, frozenset(), 5) is r       # thin-3 cap kept, no hold added on a Lean
-        lettered = _exp_result(grade="A-", lean_cap=None, grade_reason=[])
-        held = ee.apply(lettered, _fitted(0), {}, frozenset(), 5)
-        assert held["grade"] == "Lean" and held["lean_cap"]["version"] == "elig-1" and held["units"] == 0.0
-        failed = ee.apply(lettered, _fitted(2), {}, frozenset(), 5)
-        assert failed["grade"] == "Lean" and failed["lean_cap"]["version"] == "elig-1f"
-        monkeypatch.delenv(name)
-
-
-def test_expansion_keep_guards(monkeypatch):
-    from sports import expansion_elig as ee
-    extreme = _exp_result(grade="A+", lean_cap=None, p_side=0.9, projection=4.0, line=1.5, grade_reason=[])
-    held = ee.apply(extreme, _fitted(8, "passed"), {}, frozenset(), 5)
-    assert held["grade"] == "Lean" and held["lean_cap"]["version"] == "xrg-1"      # xrg-1 ON under ga-1
-    inc = ee.apply(_exp_result(grade="A-", lean_cap=None, grade_reason=[]), _fitted(2, "passed"),
-                   {"stats_complete": False}, frozenset(), 5)
-    assert inc["grade"] == "Lean" and inc["lean_cap"].get("facts") == "incomplete"  # hc-1 B3 (a failed read) kept
-    unknown = ee.apply(_exp_result(grade="A-", lean_cap=None, letter_basis="chance_payout_unknown"),
-                       _fitted(8, "passed"), {}, frozenset(), 5)
-    assert unknown["units"] == 0.0                                                   # payout unknown stays 0U
-
-
-
-# ---------------------------------------------------------------- new sports end to end (member.run -> member.board)
 
 @pytest.mark.parametrize("sport,stat,scope,switch", [
     ("wnba", "points", "full_game", "SCOUT_NEW_SPORTS_PRIZEPICKS"),
@@ -238,43 +222,104 @@ def test_expansion_keep_guards(monkeypatch):
     ("valorant", "kills", "maps1_2", "SCOUT_VALCOD_PP_RULES"),
     ("cod", "kills", "map1", "SCOUT_NEW_SPORTS_PRIZEPICKS"),
 ])
-def test_new_sports_board_letters_at_default_and_a_pause_withdraws_them(tmp_path, sport, stat, scope, switch):
-    import json
+def test_new_sports_board_letter_only_and_pause_rollback_withdraw(tmp_path, sport, stat, scope, switch):
+    env, row = _ns_board(tmp_path, sport, stat, scope, .60)
+    pol = row(env)["policy"]
+    assert pol["letters"] and pol["letter"] not in (None, "Lean") and pol["chosen_side"] == "over"
+    assert pol["stake_units"] == 0.0 and pol["slip_ok"] is False and pol["ga"] == "ga-1"
+    for off in ({switch: "0"}, {"SCOUT_NEWSPORTS_OPEN": "0"}, {"GRADE_ALL_OPEN": "0"}):
+        w = row({**env, **off})["policy"]
+        assert not w["letters"] and w["letter"] is None and w["stake_units"] == 0 and not w["slip_ok"] and "ga" not in w
+
+
+def test_new_sports_board_holds_an_implausible_opened_row(tmp_path):
+    env, row = _ns_board(tmp_path, "wnba", "points", "full_game", .9996, "ga-x")
+    pol = row(env)["policy"]
+    assert not pol["letters"] and pol["letter"] is None and pol.get("hold") == "certain" and "ga" not in pol
+
+
+def test_new_sports_bands_and_open_letters_never_both(tmp_path):
+    """Codex #485 SCOUT_MODEL_BANDS with ga-1: an opened row shows its policy letter and no model_grade; the rollback gives
+    the band path exactly as on the base branch."""
+    env, row = _ns_board(tmp_path, "wnba", "points", "full_game", .60, "band")
+    on = row({**env, "SCOUT_MODEL_BANDS": "1"})
+    assert on["policy"]["letters"] and "model_grade" not in on
+    off = row({**env, "SCOUT_MODEL_BANDS": "1", "GRADE_ALL_OPEN": "0"})
+    assert not off["policy"]["letters"] and off["policy"]["letter"] is None
+
+
+def test_regate_turns_a_lost_release_into_a_letter_only_row(monkeypatch):
+    from gradecore import new_sports_policy as nsp
     from sports.new_sports import member
-    from sports.tests import test_new_sports_member_1211 as M
-    M.clock()
-    env = M.on(sport)
-    o = M.offer(sport, "ga", stat=stat, scope=scope)
-    M.offers_file(tmp_path, sport, [o])
-    M.put(tmp_path, M.receipt(o, p_over=.60))
-    member.run(tmp_path, env=env, sports=[sport])
-
-    def row(config):
-        status, body = member.board(tmp_path, sport, env=config)
-        assert status == 200
-        return M.joined(json.loads(body))[0]
-
-    active = row(env)
-    pol = active["policy"]
-    assert pol["letters"] and pol["letter"] not in (None, "Lean") and pol["chosen_side"] == "over" and pol["slip_ok"]
-    paused = row({**env, switch: "0"})["policy"]                  # a paused platform / collector / rule: no letter
-    assert not paused["letters"] and paused["letter"] is None and paused["stake_units"] == 0 and not paused["slip_ok"]
-    rolled = row({**env, "SCOUT_NEWSPORTS_OPEN": "0"})["policy"]
-    assert not rolled["letters"] and rolled["letter"] is None
-    assert row(env)["policy"]["letters"]
+    monkeypatch.setattr(nsp, "status", lambda *a, **k: {"policy": nsp.POLICY, "letters": True, "reasons": [], "open": "ga-1"})
+    pol = {"policy": nsp.POLICY, "letters": True, "letter": "A", "stake_units": 1.5, "slip_ok": True, "chosen_side": "over",
+           "chosen_p": 0.62, "label": "A Over", "chances": {"over": 0.62}}
+    row = {"offer": {"platform": "prizepicks", "variant": "standard", "stat": "points", "scope": "full_game", "line": 14.5},
+           "forecast": {"version": "v", "artifact_sha256": "s", "projection": 15.6, "p_over": 0.62, "p_under": 0.38}, "policy": pol}
+    out = member.regate({"sport": "wnba", "rows": [row]}, {})["rows"][0]["policy"]
+    assert out["letter"] == "A" and out["stake_units"] == 0.0 and out["slip_ok"] is False and out["ga"] == "ga-1"
+    implausible = dict(row, forecast=dict(row["forecast"], projection=1.0))
+    gone = member.regate({"sport": "wnba", "rows": [implausible]}, {})["rows"][0]["policy"]
+    assert not gone["letters"] and gone["stake_units"] == 0.0
 
 
-def test_new_sports_board_holds_an_implausible_row(tmp_path):
-    import json
-    from sports.new_sports import member
-    from sports.tests import test_new_sports_member_1211 as M
-    M.clock()
-    env = M.on("wnba")
-    o = M.offer("wnba", "ga-x", stat="points", scope="full_game")
-    M.offers_file(tmp_path, "wnba", [o])
-    r = M.receipt(o, p_over=.9996)
-    M.put(tmp_path, r)
-    member.run(tmp_path, env=env, sports=["wnba"])
-    status, body = member.board(tmp_path, "wnba", env=env)
-    pol = M.joined(json.loads(body))[0]["policy"]
-    assert not pol["letters"] and pol["letter"] is None and pol.get("hold") == "certain"
+# ---------------------------------------------------------------- soccer / tennis worker (sports/expansion_elig)
+
+def _exp(**kw):
+    r = {"grade": "A-", "sport": "soccer", "stat": "shots", "platform": "prizepicks", "p_side": 0.64, "side": "over",
+         "projection": 2.1, "line": 1.5, "units": 0.5, "grade_reason": []}
+    r.update(kw)
+    return r
+
+
+def _fit(games, tier="passed"):
+    return {"thin_model": {"games": games, "tier": tier, "version": "thin-1"}, "sample": games}
+
+
+B2_FACTS = {"identity": {"competition": "EPL"}, "stats": [{"stat": "shots", "games": 8}], "games": []}
+B2_INPUTS = frozenset({("EPL", "espn", "shots")})
+
+
+@pytest.mark.parametrize("name,fitted,facts,inputs,hold", [
+    ("elig-1f", _fit(2, "failed"), {}, frozenset(), "elig-1f"),
+    ("hc-1 B2", _fit(2, "passed"), B2_FACTS, B2_INPUTS, "hc-1"),
+])
+def test_expansion_opened_letter_is_0u_and_marked(name, fitted, facts, inputs, hold, monkeypatch):
+    from sports import expansion_elig as ee
+    base = _base(ee.apply, _exp(), fitted, facts, inputs, 5)
+    assert base["grade"] == "Lean" and base["lean_cap"]["version"] == hold and base["units"] == 0.0
+    for mode in _modes(monkeypatch, "EXPANSION_OPEN"):
+        out = ee.apply(_exp(), fitted, facts, inputs, 5)
+        if mode == "open":
+            assert out["grade"] == "A-" and out["units"] == 0.0 and out["ga"] == "ga-1" and out["ga_hold"] == hold
+            assert out["p_side"] == 0.64 and "lean_cap" not in out
+        else:
+            assert out == base
+
+
+def test_expansion_holds_that_stay(monkeypatch):
+    from sports import expansion_elig as ee
+    # elig-1: no player game (a role / population prior) is never lettered; thin-3's 0-game Lean cap is untouched
+    zero = ee.apply(_exp(), _fit(0, "failed"), {}, frozenset(), 5)
+    assert zero["grade"] == "Lean" and zero["lean_cap"]["version"] == "elig-1" and "ga" not in zero
+    capped = _exp(grade="Lean", units=0.0, lean_cap={"version": "thin-3-lean-cap", "model_letter": "A-"},
+                  grade_reason=["Lean: no past games at this stat."])
+    assert ee.apply(capped, _fit(0), {}, frozenset(), 5) is capped
+    # hc-1 B3: an incomplete facts read is held
+    inc = ee.apply(_exp(), _fit(2), {"stats_complete": False}, frozenset(), 5)
+    assert inc["lean_cap"].get("facts") == "incomplete" and "ga" not in inc
+    # xrg-1 on an opened letter: >= 85% with the projection over twice the line stays held
+    ext = ee.apply(_exp(p_side=0.9, projection=4.0), _fit(2, "failed"), {}, frozenset(), 5)
+    assert ext["grade"] == "Lean" and "ga" not in ext
+    # a row lettered before is the same object (bytes, id and stake unchanged)
+    ok = _exp()
+    assert ee.apply(ok, _fit(8, "passed"), {}, frozenset(), 5) is ok
+
+
+def test_expansion_carry_follows_the_base_rules():
+    from sports import expansion_elig as ee
+    held = _base(ee.apply, _exp(), _fit(2, "failed"), {}, frozenset(), 5)
+    assert ee.carry_ok(held, None, frozenset(), 5) is False                 # re-made with its opened letter
+    opened = ee.apply(_exp(), _fit(2, "failed"), {}, frozenset(), 5)
+    assert ee.carry_ok(dict(opened, **_fit(2, "failed")), None, frozenset(), 5) is False
+    assert ee.carry_ok(dict(_exp(), **_fit(8, "passed")), None, frozenset(), 5) is True

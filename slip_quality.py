@@ -286,6 +286,8 @@ def exclusion(rec, now, feeds=None, research_ok=False):
         return "held"
     if sc.get("letter_held"):                       # letter containment lc-1: a held letter has no rating, never a leg
         return "contained"
+    if sc.get("ga"):                                # ga-1 (owner 2026-12-21, letters only): an opened letter is 0U, never a leg
+        return "no_stake"
     if feeds is not None and ((feeds or {}).get(book) or {}).get("state") != "ok":
         return "feed"
     ev = rec.get("event") or {}

@@ -144,17 +144,24 @@ GA_OVERRIDE = "ga-1"
 
 
 def ga_open(env=None):
-    """ga-1 (owner 2026-12-21 "grade any sport, any prop ... nothing is locked"): Dota letters for ANY model version and any
-    cell without a DOTA-REL-1 / A1 artifact or a pinned owner version. SCOUT_DOTA_GRADES_OPEN=0 (or GRADE_ALL_OPEN=0)
-    restores dota-gp-1 exactly. The letter and stake still come from the shared policy on the model's own chance."""
+    """ga-1 (owner 2026-12-21 "grade any sport, any prop ... nothing is locked", LETTERS ONLY): a Dota letter for ANY model
+    version and any cell the base policy (owner override, DOTA-REL-1 / A1 artifact) does not letter - at 0U and never
+    slip_ok. SCOUT_DOTA_GRADES_OPEN=0 (or GRADE_ALL_OPEN=0) restores dota-gp-1 exactly. The letter comes from the shared policy
+    on the model's own chance; a row the base policy letters keeps its letter, stake and slip_ok unchanged."""
     from .open_grades import is_open
     return is_open("SCOUT_DOTA_GRADES_OPEN", env)
 
 
 def status(doc, model_version, env=None):
-    """{"letters": bool, "reasons": [...]} - both the artifact and the owner flag are required (or the owner override)."""
-    if ga_open(env) and model_version:
+    """{"letters": bool, "reasons": [...]} - both the artifact and the owner flag are required (or the owner override). ga-1:
+    only when that base answer is no letter, an open SCOUT_DOTA_GRADES_OPEN letters it (override "ga-1": 0U, no slip)."""
+    st = _base_status(doc, model_version, env)
+    if not st["letters"] and model_version and ga_open(env):
         return {"policy": POLICY, "letters": True, "reasons": [], "override": GA_OVERRIDE}
+    return st
+
+
+def _base_status(doc, model_version, env=None):
     if owner_override(model_version, env):
         return {"policy": POLICY, "letters": True, "reasons": [], "override": "owner"}
     reasons = artifact_problems(doc, model_version) + promotion_problems(doc, env)
@@ -209,9 +216,7 @@ def grade(p_over, p_under, p_push, offered_sides, book, model_version, artifact=
     sides = tuple(s for s in ("over", "under") if s in (offered_sides or ()))
     po, pu = _decided(p_over, p_under, p_push)
     chances = {s: (po if s == "over" else pu) for s in sides}
-    if ga_open(env) and model_version:
-        st = {"policy": POLICY, "letters": True, "reasons": [], "override": GA_OVERRIDE}
-    elif owner_override(model_version, env):
+    if owner_override(model_version, env):
         st = {"policy": POLICY, "letters": True, "reasons": [], "override": "owner"}
     elif isinstance(artifact, dict) and artifact.get("schema") == A1_SCHEMA:
         # cohort c2 (amendment A1): the cell is (platform, stat, scope) of the offer plus the side the shared policy chooses
@@ -223,7 +228,9 @@ def grade(p_over, p_under, p_push, offered_sides, book, model_version, artifact=
         else:
             st["reasons"] = ["no cell for an amendment A1 evaluation"]
     else:
-        st = status(artifact, model_version, env)
+        st = _base_status(artifact, model_version, env)
+    if not st["letters"] and model_version and ga_open(env):
+        st = {"policy": POLICY, "letters": True, "reasons": [], "override": GA_OVERRIDE}   # ga-1: letter only (below)
     base = {"policy": POLICY, "model_version": model_version, "offered_sides": list(sides), "chances": chances,
             "label": MEMBER_LABEL, "explanation": CARD_EXPLANATION, "letter": None, "stake_units": 0.0,
             "slip_ok": False, "chosen_side": None, "chosen_p": None, "letters": False}
@@ -232,10 +239,11 @@ def grade(p_over, p_under, p_push, offered_sides, book, model_version, artifact=
     g = policy.grade_offer(po, pu, sides, book, variant=variant, flags=flags)
     gr = g["grade"]
     letter = gr.letter if gr is not None else None
-    return {**base, **({"override": st["override"]} if st.get("override") else {}),
+    ga = st.get("override") == GA_OVERRIDE        # ga-1 opened: the letter and chance only - 0U, never a slip leg
+    return {**base, **({"override": st["override"]} if st.get("override") else {}), **({"ga": GA_OVERRIDE} if ga else {}),
             "letters": True, "withheld": [], "chosen_side": g["chosen_side"], "chosen_p": g["chosen_p"],
-            "letter": letter, "stake_units": gr.stake_units if gr is not None else 0.0,
-            "slip_ok": letter is not None, "label": g["label"] if letter is not None else MEMBER_LABEL,
+            "letter": letter, "stake_units": 0.0 if ga else gr.stake_units if gr is not None else 0.0,
+            "slip_ok": letter is not None and not ga, "label": g["label"] if letter is not None else MEMBER_LABEL,
             "reasons": list(gr.reasons) if gr is not None else [], "shared_policy": g["policy"]}
 
 

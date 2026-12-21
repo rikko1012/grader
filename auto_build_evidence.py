@@ -165,6 +165,7 @@ def selection(rec, table, bands, p, q, prior):
         or sc.get("uncalibrated")
         or sc.get("hold")
         or sc.get("no_stake")
+        or sc.get("ga")
         or m.get("line_type") != "standard"
         or m.get("period") != "full_game"
         or not _prob(push)

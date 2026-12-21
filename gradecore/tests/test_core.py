@@ -173,14 +173,6 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
                 assert nodes and all(n.module == 'gradecore' and [a.name for a in n.names] == ['policy'] for n in nodes)
                 assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
                 continue
-            if p.relative_to(ROOT).as_posix() == 'sports/expansion_elig.py':
-                # ga-1 (owner 2026-12-21): the soccer / tennis post-layer sizes an opened letter's stake with the shared
-                # policy's quarter Kelly against the published break-even. Policy + payout table only; never capture.
-                tree = ast.parse(_src(p))
-                nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
-                assert nodes and all(n.module == 'gradecore' and [a.name for a in n.names] == ['payouts', 'policy'] for n in nodes)
-                assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
-                continue
             if p.relative_to(ROOT).as_posix() == 'sports/new_sports/valcod_release.py':
                 # valcod-1220: the NS-REL-3 evaluator reads the frozen protocol, the new-sports gate's artifact env name and
                 # the event-clustered interval. Never capture, engine, calibration, stakes or another sport's policy.

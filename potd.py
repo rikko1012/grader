@@ -322,6 +322,8 @@ def exclusion(sport, rec, now, day):
         return "line_type"
     if (rec.get("state") or {}).get("kind", "ok") != "ok" or sc.get("hold") or sc.get("letter_held") or sc.get("chance_withheld"):
         return "held"
+    if sc.get("ga"):                                # ga-1 (owner 2026-12-21, letters only): an opened letter is never a POTD
+        return "stake"
     if rec.get("research_only") and sport == "dota":
         return "grade"
     if not _letter(sc.get("grade")):
