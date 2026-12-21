@@ -12,6 +12,15 @@ import supplemental_quotes as prices
 from quote_identity import Fixtures
 from tests.test_comparison_prices_1221 import seed, T, K
 
+ROLES = {"nhl": ("C", "D"), "cbb": ("G", "F"), "cfb": ("QB", "WR"), "nba": ("G", "F"), "nfl": ("QB", "WR")}
+
+
+@pytest.fixture(autouse=True)
+def fresh_meetings():
+    sleeper_links._SEEN.clear()
+    yield
+    sleeper_links._SEEN.clear()
+
 
 def pair(sport="nhl"):
     _, _, r = seed(sport)
@@ -31,13 +40,19 @@ def pair(sport="nhl"):
     other["player"].update(name="Other Skater", id=oid, key=oid.replace(":", "") if sport in ("nba","nfl") else oid,
                            team=b, opponent=a, team_abbr=b)
     y = dict(x, subject_id="823", source_id="spx:two", player="Other Skater", team=b)
+    # positions on both feeds; NBA/NFL rows carry the ESPN cross-check instead
+    r["player"]["role"], other["player"]["role"] = ROLES[sport]
+    x["position"], y["position"] = ROLES[sport]
+    if sport in ("nba", "nfl"):
+        x["espn_id"], y["espn_id"] = r["player"]["id"].split(":")[-1], "42"
     return [r, other], [x,y]
 
 
-def run(sport, records, candidates):
-    games = Fixtures(sport, ((r,{}) for r in records), T)
-    rows = sleeper_links.link(sport, games, candidates, T)
-    return prices._matched(sport, games, rows, T)[0]
+def run(sport, records, candidates, now=T):
+    records, meetings = sleeper_links.watch(sport, ((r,{}) for r in records))
+    games = Fixtures(sport, records, now)
+    rows = sleeper_links.link(sport, games, candidates, now, meetings)
+    return prices._matched(sport, games, rows, now)[0]
 
 
 @pytest.mark.parametrize("sport", ["nhl", "cbb", "cfb", "nba", "nfl"])
@@ -127,3 +142,78 @@ def test_member_cache_immediately_drops_withdrawn_quotes(monkeypatch):
     source.candidates = lambda *_: 1/0
     state["q"] = [dict(xs[0],over=1.7)]
     assert read() is raw
+
+
+# --- review fixes (release 2) ---
+
+@pytest.mark.parametrize("sport", ["cfb", "nfl", "nba"])
+def test_opaque_rematch_with_locked_or_started_first_meeting_never_binds(sport):
+    """Meeting 1 locked/started (dropped from the fixture index) + meeting 2 open: Sleeper's one opaque game id is
+    meeting 1's - never shown on meeting 2."""
+    recs, (x, y) = pair(sport)
+    assert len(run(sport, recs, [x, y])) == 2
+    later = deepcopy(recs)
+    for r in later:
+        r["event"].update(id=r["event"]["id"] + "9", start_utc="2026-12-22T04:00:00Z", lock_utc="2026-12-22T04:00:00Z")
+    for flag in ({"locked": True}, {"started": True}, {"status": "in_progress"}):
+        first = deepcopy(recs)
+        for r in first:
+            r["event"].update(flag)
+        sleeper_links._SEEN.clear()
+        assert not run(sport, first + later, [x, y])
+    # meeting 1 already off the board (started games leave it): the meeting seen on an earlier board still blocks
+    sleeper_links._SEEN.clear()
+    both = run(sport, recs + later, [x, y])            # both open: ambiguous anyway, but both meetings are noted
+    assert not both
+    assert not run(sport, later, [x, y], now=T + 600)
+    # once meeting 1 is long past (beyond the late pre-game window) meeting 2 binds again
+    now = K + sleeper_links.REMATCH_BACK_S + 60
+    assert len(run(sport, later, [dict(q, seen=now - 1, expires=now + 899) for q in (x, y)], now=now)) == 2
+
+
+@pytest.mark.parametrize("sport", ["cfb", "nfl", "nba"])
+def test_opaque_without_meeting_scan_or_with_unreadable_start_fails_closed(sport):
+    recs, (x, y) = pair(sport)
+    games = Fixtures(sport, ((r, {}) for r in recs), T)
+    assert sleeper_links.link(sport, games, [x, y], T) == []          # no meetings -> nothing bound
+    odd = deepcopy(recs[0])
+    odd["event"].update(id="other", start_utc="not a time", locked=True)
+    assert not run(sport, recs + [odd], [x, y])
+
+
+def test_rematch_runs_through_attach(monkeypatch):
+    recs, xs = pair("nba")
+    later = deepcopy(recs)
+    for r in later:
+        r["event"].update(id=r["event"]["id"] + "9", start_utc="2026-12-22T04:00:00Z", lock_utc="2026-12-22T04:00:00Z")
+    first = deepcopy(recs)
+    for r in first:
+        r["event"]["locked"] = True
+    source = SimpleNamespace(publication=lambda *_: ("p",), candidates=lambda *_: xs)
+    monkeypatch.setitem(sys.modules, "sleeper_extra", source)
+    monkeypatch.setattr(prices, "_other", lambda *_: [])
+    monkeypatch.setattr(prices, "CACHE", {})
+    monkeypatch.setattr(prices, "_STATUS", {})
+    monkeypatch.setattr(prices.novig_quotes, "snapshot", lambda *_: None)
+    for board, expect in ((recs, 2), (first + later, 0)):
+        prices.CACHE.clear()
+        sleeper_links._SEEN.clear()
+        raw = json.dumps({"records": board}).encode()
+        out = json.loads(prices.attach("nba", {"at": T}, raw, lambda: T))
+        assert len(out.get("comparison_rows", [])) == expect
+
+
+def test_name_only_identity_needs_agreeing_position():
+    """VAN's two Elias Petterssons: the board lists the forward, Sleeper only the defenseman (no ESPN cross-check)."""
+    recs, (x, y) = pair("nhl")
+    assert len(run("nhl", recs, [x])) == 1
+    assert not run("nhl", recs, [dict(x, position="D")])
+    assert not run("nhl", recs, [dict(x, position=None)])
+    recs[0]["player"]["role"] = ""
+    assert not run("nhl", recs, [x])
+    recs[0]["player"]["role"] = "LW"                     # same coarse group (forward) as Sleeper's C
+    assert len(run("nhl", recs, [x])) == 1
+    cbb, (c, _) = pair("cbb")
+    assert not run("cbb", cbb, [dict(c, position="C")])
+    linked = run("cbb", cbb, [c])
+    assert linked and "position" not in json.dumps(linked[0]["offer"])

@@ -122,7 +122,8 @@ def _record(sport, r, q, end):
 
 
 def build(sport, records, quotes, now):
-    return _matched(sport, Fixtures(sport, records, now), quotes, now)
+    games = records if isinstance(records, Fixtures) else Fixtures(sport, records, now)
+    return _matched(sport, games, quotes, now)
 
 
 def _matched(sport, games, quotes, now):
@@ -288,7 +289,14 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
     rows, result, tail = [], body, b""
     sleeper = flags[-1]
     if quotes or sleeper:
-        games = Fixtures(sport, record_iter(sport, snap, body), now)
+        records, meetings = record_iter(sport, snap, body), None
+        if sleeper:
+            try:
+                import sleeper_links
+                records, meetings = sleeper_links.watch(sport, records)   # every meeting, locked/started included
+            except Exception:
+                pass
+        games = Fixtures(sport, records, now)
         if sleeper:
             # Resolve against exactly the same fixture generation as
             # the other books. A failure here cannot drop their rows.
@@ -296,10 +304,10 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
                 import sleeper_extra
                 import sleeper_links
                 candidates = sleeper_extra.candidates(sport, now)
-                quotes.extend(sleeper_links.link(sport, games, candidates, now))
+                quotes.extend(sleeper_links.link(sport, games, candidates, now, meetings))
             except Exception:
                 pass
-        rows, expiry = _matched(sport, games, quotes, now)
+        rows, expiry = build(sport, games, quotes, now)
         hard = min(hard, expiry)
         if len(rows) > MAX_ROWS:
             _observed(sport, now, now, quotes, error="row_budget")

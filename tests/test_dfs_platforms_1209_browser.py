@@ -32,7 +32,8 @@ def test_sleeper_same_line_keeps_grade_and_zero_stake(browser, env, sleeper, mon
         dec = p.locator('#hub-decision').inner_text()
         # A funded reference makes this catch accidental copying in either direction.
         assert ud['units'] > 0
-        assert 'Sleeper 38.5' in dec and 'View only' in dec
+        # WebKit leaves a native <select>'s text out of innerText: read the chosen option itself
+        assert 'Sleeper 38.5' in p.locator('#hub-card-line option:checked').text_content() and 'View only' in dec
         assert ud['grade'] in dec.splitlines()
         assert re.findall(r'\bStake\s+([^\s]+)U\b', dec) == ['0']
         assert not re.search(r'\bStake\s+(?!0(?:\.0+)?U\b)\d', row)
