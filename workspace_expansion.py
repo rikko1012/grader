@@ -1126,7 +1126,8 @@ def _build(srv, sport):
     # v3 card pictures (img_index.py): the sports service's per-player PrizePicks picture map, kept beside the board (never in it)
     images = doc.get('images') if isinstance(doc.get('images'), dict) else {}
     _SNAP[sport] = {'body': body, 'index': index, 'props': props, 'at': now, 'images': images, 'feeds': feeds,   # feeds: slip pool + recheck
-                    'ua': units_all.key(), 'pending': pending, 'pending_cards': cards}
+                    'ua': units_all.key(), 'pending': pending, 'pending_cards': cards,
+                    'research_at': doc.get('research_at')}
     _watch(sport, {'current_offers': eligible, 'with_history': len(records)-shown_view, 'no_identity': no_identity,
                    'no_history': no_history}, now)
     return 200, body
@@ -1180,36 +1181,107 @@ def member_forecast(f):
     return {k: f[k] for k in MEMBER_FORECAST if k in f} if isinstance(f, dict) else None
 
 
+def _soccer_stamp(t):
+    d = datetime.fromisoformat(t.replace('Z', '+00:00'))
+    if d.tzinfo is None:
+        raise ValueError
+    return d.timestamp()
+
+
+def _soccer_log_binding(item, now):
+    o, q, r = item['offer'], item['research'], item['rec']
+    i, p = q['identity'], r['player']
+    if (o['scope'] != 'full_game' or q['scope'] != 'regulation'
+            or o['stat'] not in {'passes_attempted', 'shots', 'shots_on_target', 'saves',
+                                 'goals', 'assists', 'tackles', 'clearances', 'fouls'}
+            or not _eligible(o, 'soccer', now) or not q.get('event') or not _soccer_fixture(o, q, now)
+            or q.get('stats_complete') is not True or any(q.get(k) for k in
+                ('error', 'ingest_ramp', 'component_model', 'gated_link'))
+            or r['event']['id_kind'] != 'canonical' or r['event']['id'] != i['event_id']
+            or not i['event_id'].startswith('soccer:espn:' + i['competition'] + ':')
+            or not i['player_id'].startswith('soccer:player:espn:')
+            or not i['player_id'].split(':')[-1].isdigit() or p['id'] != i['player_id']
+            or not all(p.get(k) for k in ('team', 'opponent', 'role', 'name'))
+            or p['team'] != o['team'] or _soccer_stamp(q['event']['start']) != _soccer_stamp(o['start'])):
+        raise ValueError
+    return (i, q['event'], o['stat'], p['team'], p['opponent'], p['role'], p['name'])
+
+
+def _soccer_log_games(q, ident, stat, earliest, latest):
+    checked = _soccer_stamp(q['checked_at'])
+    games = member_games(q)
+    if (not earliest <= checked <= latest or not _history_ok(q) or len(games) != len(q['games'])):
+        raise ValueError
+    seen = {ident['event_id']}
+    previous = checked
+    for g in games:
+        date = _soccer_stamp(g['date'])
+        if (g['event_id'] in seen or not g['event_id'].startswith('soccer:espn:' + ident['competition'] + ':')
+                or not date < previous or not date < _soccer_stamp(g['known_at']) <= checked
+                or g['source'] not in ('espn', 'fotmob') or g['value'] < 0 or g.get('zero_filled')
+                or g.get('scope', 'regulation') != 'regulation' or g.get('stat', stat) != stat
+                or g.get('player_id', ident['player_id']) != ident['player_id']):
+            raise ValueError
+        seen.add(g['event_id'])
+        previous = date
+    return games
+
+
 def _keeper_context(snap, offer, now):
-    """Two independent player summaries at the same fixture. Never line
-    up unrelated past matches to invent a hit rate at the combined line."""
+    """Separate regulation logs, never a combined line history or a prediction."""
     if offer.get("stat") != "goalie_saves_combo" or offer.get("platform") != "prizepicks":
         return []
     names = str(offer.get("player") or "").split(" + ")
-    if len(names) != 2 or len(set(names)) != 2:
+    if (len(names) != 2 or len({n.strip().casefold() for n in names if n.strip()}) != 2
+            or offer.get('scope') != 'full_game' or not _eligible(offer, 'soccer', now)):
         return []
-    rows = [{"group": "Goalkeeper saves", "label": "How it works",
-             "value": "Both goalkeepers' saves count together. Each average below is individual."}]
-    matched = {name: {} for name in names}
-    for item in snap.get("index", {}).values():
-        o = item["offer"]
-        if (o.get("stat") != "saves" or o.get("player") not in matched
-                or any(o.get(k) != offer.get(k) for k in ("sport", "platform", "event_id", "start", "scope"))
-                or o.get("teams") != offer.get("teams") or not _eligible(o, "soccer", now)):
-            continue
-        facts = item["research"]
-        history = member_games(facts)[:10]
-        ident = (facts.get("identity") or {}).get("player_id")
-        if ident and history and facts.get("scope") in ("regulation", "full_game"):
-            matched[o["player"]][ident] = (history, facts["scope"])
-    for name, candidates in matched.items():
-        if len(candidates) != 1:
-            continue
-        history, scope = next(iter(candidates.values()))
-        n = len(history)
-        mean = sum(g["value"] for g in history) / n
-        rows.append({"label": name, "group": "Goalkeeper saves",
-                     "value": f"{mean:.2f} saves per match ({n} {'matches' if n != 1 else 'match'}, {PERIODS[scope].lower()})"})
+    rows = [{"group": "Goalkeeper saves", "label": "Before comparing",
+             "value": "Check that both keepers start. Individual results only. No combined forecast."}]
+    try:
+        teams = offer['teams']
+        published = _soccer_stamp(snap['research_at'])
+        if (not offer['event_id'] or len(teams) != 2 or len(set(teams)) != 2
+                or not 0 <= now - published < PUBLICATION_FRESH_S):
+            return rows
+        matched = {}
+        for item in snap['index'].values():
+            o = item["offer"]
+            if (o.get("stat") != "saves" or o.get("player") not in names
+                    or any(o.get(k) != offer.get(k) for k in ("sport", "platform", "event_id", "start", "scope"))
+                    or o.get("teams") != teams or not _eligible(o, "soccer", now)):
+                continue
+            ident, event, stat, _, opponent, role, name = _soccer_log_binding(item, now)
+            # Resolve the other club from the provider's two team slots, including
+            # verified aliases. A free-text opponent alone is not proof.
+            if (role.casefold() not in ('goalkeeper', 'gk') or name != shown_name(o['player'])
+                    or not o['player_id'] or o['player_id'] == offer['player_id']
+                    or opponent != _display_opponent(dict(o, opponent=None)) or opponent not in teams):
+                return rows
+            games = _soccer_log_games(item['research'], ident, stat, now - PUBLICATION_FRESH_S, published)
+            if not games or any(not float(g['value']).is_integer() for g in games):
+                return rows
+            hit = dict(ident=ident, event=event, provider_id=o['player_id'], opponent=opponent, games=games)
+            if matched.setdefault(o['player'], hit) != hit:
+                return rows
+        if len(matched) != 2:
+            return rows
+        a, b = (matched[n] for n in names)
+        if (a['event'] != b['event'] or a['ident']['competition'] != b['ident']['competition']
+                or a['ident']['player_id'] == b['ident']['player_id'] or a['provider_id'] == b['provider_id']
+                or a['opponent'] == b['opponent']):
+            return rows
+        for name in names:
+            opponent, games = matched[name]['opponent'], matched[name]['games']
+            recent = games[:10]
+            mean = sum(g['value'] for g in recent) / len(recent)
+            last = ', '.join(str(int(g['value'])) for g in recent[:5])
+            count = f"{len(games)} regulation {'matches' if len(games) != 1 else 'match'}"
+            rows.append({"label": f"{shown_name(name)} vs {opponent}", "group": "Goalkeeper saves",
+                         "value": f"{mean:.2f} saves per match · last {len(recent)} of {count}"})
+            rows.append({"label": f"{shown_name(name)} · saves, latest first", "group": "Goalkeeper saves",
+                         "value": last})
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError):
+        return rows[:1]
     return rows
 
 
@@ -1219,59 +1291,21 @@ def _soccer_card_log(snap, x, keys, now):
     Only reuse whole matching logs from the current snapshot. Never copy a
     forecast, a book's tally, or a game rejected by the member-history gates.
     """
-    def stamp(t):
-        d = datetime.fromisoformat(t.replace('Z', '+00:00'))
-        if d.tzinfo is None:
-            raise ValueError
-        return d.timestamp()
-
-    def binding(item):
-        o, q, r = item['offer'], item['research'], item['rec']
-        i, p = q['identity'], r['player']
-        if (o['scope'] != 'full_game' or q['scope'] != 'regulation'
-                or o['stat'] not in {'passes_attempted', 'shots', 'shots_on_target', 'saves',
-                                     'goals', 'assists', 'tackles', 'clearances', 'fouls'}
-                or not _eligible(o, 'soccer', now) or not q.get('event') or not _soccer_fixture(o, q, now)
-                or q.get('stats_complete') is not True or any(q.get(k) for k in
-                    ('error', 'ingest_ramp', 'component_model', 'gated_link'))
-                or r['event']['id_kind'] != 'canonical' or r['event']['id'] != i['event_id']
-                or not i['event_id'].startswith('soccer:espn:' + i['competition'] + ':')
-                or not i['player_id'].startswith('soccer:player:espn:')
-                or not i['player_id'].split(':')[-1].isdigit() or p['id'] != i['player_id']
-                or not all(p.get(k) for k in ('team', 'opponent', 'role', 'name'))
-                or p['team'] != o['team'] or stamp(q['event']['start']) != stamp(o['start'])):
-            raise ValueError
-        return (i, q['event'], o['stat'], p['team'], p['opponent'], p['role'], p['name'])
-
     try:
         if not 2 <= len(keys) <= 12:
             return []
-        wanted = binding(x)
+        wanted = _soccer_log_binding(x, now)
         ident = wanted[0]
-        target_at = stamp(x['research']['checked_at'])
+        target_at = _soccer_stamp(x['research']['checked_at'])
         log = []
         for k in keys:
             other = snap['index'][k]
             q = other['research']
-            if not q.get('games') or binding(other) != wanted:
+            if not q.get('games') or _soccer_log_binding(other, now) != wanted:
                 continue
-            checked = stamp(q['checked_at'])
-            games = member_games(q)
-            if (not target_at <= checked <= now or not _history_ok(q) or len(games) != len(q['games'])
-                    or (log and log != games)):
+            games = _soccer_log_games(q, ident, wanted[2], target_at, now)
+            if log and log != games:
                 return []
-            seen = {ident['event_id']}
-            previous = checked
-            for g in games:
-                date = stamp(g['date'])
-                if (g['event_id'] in seen or not g['event_id'].startswith('soccer:espn:' + ident['competition'] + ':')
-                        or not date < previous or not date < stamp(g['known_at']) <= checked
-                        or g['source'] not in ('espn', 'fotmob') or g['value'] < 0 or g.get('zero_filled')
-                        or g.get('scope', 'regulation') != 'regulation' or g.get('stat', wanted[2]) != wanted[2]
-                        or g.get('player_id', ident['player_id']) != ident['player_id']):
-                    return []
-                seen.add(g['event_id'])
-                previous = date
             log = games
         return log
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError):
