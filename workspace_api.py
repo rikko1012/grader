@@ -1676,6 +1676,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({"genie": True} if os.environ.get("SCOUT_GENIE") == "1" else {}),
                                      **({"tour": True} if _tour_on() else {}),   # tour-1220: absent when SCOUT_TOUR=0, so /me is as before
                                      **({"genie_persona": True} if os.environ.get("SCOUT_GENIE") == "1" and os.environ.get("SCOUT_GENIE_PERSONA") == "1" else {}),
+                                     **__import__("archive_api").features(),   # [arch-1 line-timeline-1220] archive_1220
                                      **_extra_books(), **board_parity.features(), **ui_1209_features(), **build_modes.features(sports),
                                      **({"pickem_ev": True} if os.getenv("SCOUT_PICKEM_EV", "").strip() == "1" else {}),
                                      **(workspace_market_edge.features() if workspace_market_edge.enabled() else {}),
@@ -4077,6 +4078,11 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
         fn = get_player_series                       # tm-1, v3 + flag only: off, "player-series" is the unknown-route answer
     if fn is None and method == "GET" and name == "potd" and os.environ.get("SCOUT_POTD", "").strip() == "1":
         fn = get_potd                                # potd-1 (SCOUT_POTD): off, "potd" is the unknown-route answer
+    # [arch-1 line-timeline-1220] SCOUT_ARCHIVE_1220 (on unless "0"): off, "archive" is the unknown-route answer
+    if fn is None and method == "GET" and name == "archive":
+        import archive_api
+        fn = archive_api.get_archive if archive_api.on() else None
+    # [/arch-1]
     if fn is None and method == "GET" and name == "team-odds" and _v3_request(h):
         import team_odds
         fn = get_team_odds if team_odds.on() else None   # to-1 (SCOUT_TEAM_ODDS): off, "team-odds" is the unknown-route answer

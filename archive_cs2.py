@@ -1,0 +1,787 @@
+"""arch-1 (PLAN B5 / WAVE_B_SPEC S13 + S14, SCOUT_ARCHIVE_1220, on unless "0"): the deep line archive of one CS2 board row - DATA
+ONLY (Codex's member UI draws it). Contract: cs2_scout_ops/logs/upgrade_1220/archive_api.md. Routes: archive_api.py.
+
+Three answers, each built from what Grader already stored (no new source, no provider request, nothing written):
+
+  line   every app's line (and Underdog payout) over time with its open time (lh-1's tailed move stores: PrizePicks
+         pp_lines.jsonl, Underdog ud_moves.db; the row's own open_line / first_seen / moved_at where they hold nothing), the
+         Grader's STATED chance at each saved regrade of each app's offer (pick log forecasts: what Grader said then, at the line
+         it graded then - never a re-read of an old line with today's model; ec-1 rows mapped to the calibrated chance members
+         were shown, through esports_cal.forward_export, the Record's own mapping), the move list (newest first, with the
+         direction it moved the line: down = toward Under) and the first app to move (only among apps whose every move is
+         stored, and only when every other app is proven to have still stood at its old line when that move was read -
+         first_to_move - otherwise none is named).
+  calls  the Grader's past calls on this player beside the results, read from the Public Record's own stored P1 export with the
+         Record's own filters (results_stated: rec-b1 hidden rows, the Map 1 hold, the 57% rule; pushes apart), so the calls
+         counted here are exactly the ones the Record counts. Leans ride along marked counted=false. Closing line per call
+         from closing_lines (saved at lock); POTD calls flagged from potd.json. A summary only from 5 counted calls (counts).
+  odds   this match's series prices over time (moneyline ml_quotes: Polymarket / Kalshi, per team, change points only) and the
+         exchange baseline chance logged before the start (ml_forecasts, ml-baseline-1). Exact-score prices: none are stored.
+
+Bounds: <= MAX_POINTS points per series (downsampled; every line / side change kept), <= MAX_EVENTS moves, <= MAX_CALLS calls,
+one bounded read per answer inside the route's shared single flight (archive_api: 700 members = one build). Never a grade
+input: nothing here is read by the grader, stakes, forecasts, settlement or the record."""
+import json
+import os
+import re
+import sys
+import threading
+import time
+from collections import namedtuple
+from datetime import datetime, timezone
+
+VERSION = "arch-1"
+MAX_POINTS = 200            # per series (spec: bounded payload, <= 200 points per series)
+MAX_EVENTS = 200
+MAX_CALLS = 200
+PICKS_MAX = 40              # lines of one app's offer read (newest first)
+FC_MAX = 2000               # forecast rows read across them
+# review #4: a move is stamped with Grader's READ time, so it happened up to one read gap earlier. The longest gap between two
+# reads of each CS2 feed: PrizePicks REFRESH 120 s, up to 600 s on failures (prizepicks.next_wait / _provider_delay cap);
+# Underdog REFRESH 300 s, up to BACKOFF_MAX 600 s. 60 s slack for the refresh thread itself.
+READ_GAP_S = {"prizepicks": 660, "underdog": 660}
+SUMMARY_MIN = 5             # spec S14: the summary only from 5 settled counted calls
+CALLS_CHECK_S = 300         # the P1 export is looked at again at most this often
+QUOTES_MAX = 20000          # ml_quotes rows read for one match
+BASELINE_MAX = 4000
+NO_EXACT_SCORE = "No book exact-score prices are stored."
+
+_READ_SLOTS = threading.BoundedSemaphore(2)     # pick-log reads of archive builds (review #10: not the card's _FC_SLOTS)
+
+LABEL = {"underdog": "Underdog", "prizepicks": "PrizePicks"}
+_LT_LABEL = {"goblin": "Goblin", "demon": "Demon"}
+_SIDE = {"More": "over", "Less": "under", "over": "over", "under": "under", "Over": "over", "Under": "under"}
+
+
+def _num(v):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if f == f and f not in (float("inf"), float("-inf")) else None
+
+
+def _ts(s):
+    if s is None or s == "":
+        return None
+    if isinstance(s, (int, float)):
+        return float(s)
+    try:
+        d = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
+
+
+def _iso(t):
+    return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z") if t is not None else None
+
+
+def _norm(s):
+    return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
+
+
+def _hltv_key(mid):
+    s = str(mid or "")
+    m = re.fullmatch(r"hltv[-:](\d+)", s)
+    return f"hltv:{m.group(1)}" if m else s or None
+
+
+def _label(book, lt):
+    return LABEL.get(book, book) + (f" {_LT_LABEL[lt]}" if lt in _LT_LABEL else "")
+
+
+# ================================================================================================================ downsampling
+
+def downsample(points, cap=MAX_POINTS, keys=("line", "side")):
+    """Oldest-first points -> at most cap of them. Always kept: the first, the last, and every point whose `keys` differ from the
+    point before it (a line move or a side flip is never dropped while there is room). The rest are spread evenly."""
+    pts = list(points)
+    if len(pts) <= cap:
+        return pts
+    must = {0, len(pts) - 1}
+    for i in range(1, len(pts)):
+        if any(pts[i - 1].get(k) != pts[i].get(k) for k in keys):
+            must.add(i)
+    if len(must) >= cap:                                    # more changes than room: the newest changes win, the first stays
+        keep = sorted(must - {0})[-(cap - 1):]
+        return [pts[0]] + [pts[i] for i in keep]
+    rest = [i for i in range(len(pts)) if i not in must]
+    room = cap - len(must)
+    step = len(rest) / room
+    picked = {rest[int(k * step)] for k in range(room)}
+    return [pts[i] for i in sorted(must | picked)]
+
+
+# ================================================================================================================ chance trail
+
+def rows_to_points(rows):
+    """Forecast rows (logged_at, line, pick, p_pick[, ...]), any order -> points oldest first {at, line, side, p, p_over}.
+    A row without a time, a line, a side or a chance strictly inside (0, 1) is left out (missing is never 0).
+    p_over is ALWAYS the logged side chance read from the Over (p_pick, or 1 - p_pick for an Under) - never the logged p_more:
+    on a whole-number line the push share makes 1 - p_more differ from the p_pick members were shown (review #5: a 26.0 Under
+    logged at 58.0% with p_more 0.36 must print 58.0%, not 64.0%)."""
+    out = []
+    for r in rows:
+        at, line, side, p = r[0], _num(r[1]), _SIDE.get(r[2]), _num(r[3])
+        if not at or line is None or side is None or p is None or not 0 < p < 1:
+            continue
+        po = p if side == "over" else 1 - p
+        out.append({"at": str(at), "line": line, "side": side, "p": p, "p_over": po})
+    out.sort(key=lambda p: (_ts(p["at"]) or 0, p["at"]))
+    return out
+
+
+def printed(points, prop, mapper=None):
+    """ec-1: each point at the chance members were shown when it was logged (esports_cal.forward_export, the Record's own
+    mapping: rows logged after the calibration layer went live get the calibrated chance of the SAME side; earlier rows keep
+    their logged chance). Off / no artifact: unchanged. -> new points {at, line, side, p} with p rounded to 0.1%."""
+    if mapper is None:
+        try:
+            import esports_cal
+            mapper = esports_cal.forward_export
+        except Exception:                                   # noqa: BLE001 - no layer = the logged chance, as the Record reads it
+            mapper = None
+    rows = [{"logged": p["at"], "prop": prop, "p": p["p_over"]} for p in points]
+    if mapper is None:
+        mapped = rows
+    else:
+        try:
+            mapped = (mapper({"rows": rows}) or {}).get("rows")
+        except Exception:                                   # noqa: BLE001 - the layer is there but failed: no trail at all
+            return []
+        if mapped is None or len(mapped) != len(points):
+            return []
+    out = []
+    for p, m in zip(points, mapped):
+        po = _num(m.get("p"))
+        if po is None or not 0 < po < 1:
+            continue
+        side_p = po if p["side"] == "over" else 1 - po
+        if m.get("cal_v") is None and abs(side_p - p["p"]) > 5e-4:
+            continue                                        # not calibrated, yet not the logged side chance: never printed
+        out.append({"at": p["at"], "line": p["line"], "side": p["side"], "p": round(side_p, 3)})
+    return out
+
+
+# review #11: the band reads board grades only (recap.board_line: test 2, or test 0 with board provenance - a member-typed line
+# is never in it) of exactly this platform (no COALESCE: a NULL-book member row is not an Underdog board grade)
+_BOARD_SQL = "(test = 2 OR (test = 0 AND (on_board IN (1, 2) OR on_board IS NULL)))"
+
+
+def read_chance(con, slug, player_id, prop, scope, line_type, book):
+    """One bounded read of the pick log: every saved forecast of this app's offer (any line it posted) -> raw points."""
+    picks = con.execute("SELECT id FROM picks WHERE match_slug = ? AND player_id = ? AND prop = ? AND COALESCE(scope, '12') = ? "
+                        f"AND COALESCE(line_type, 'standard') = ? AND book = ? AND {_BOARD_SQL} "
+                        "ORDER BY id DESC LIMIT ?", (slug, player_id, prop, scope, line_type, book, PICKS_MAX)).fetchall()
+    ids = [p[0] for p in picks]
+    if not ids:
+        return []
+    q = ",".join("?" * len(ids))
+    rows = con.execute(f"SELECT logged_at, line, pick, p_pick FROM forecasts WHERE pick_id IN ({q}) "
+                       f"ORDER BY id DESC LIMIT ?", (*ids, FC_MAX)).fetchall()
+    return rows_to_points([tuple(r) for r in rows])
+
+
+# ================================================================================================================ app series
+
+def _app(x, now):
+    """One app's offer: its series (lh-1 app_series), whether every move of it is stored, its opening."""
+    import workspace_linehist as lh
+    pts = lh.app_series(x, now)
+    full = bool(lh._stored(x))                             # the move store holds this offer (else only open / last are known)
+    book, lt = lh._book(x), lh._line_type(x)
+    opened = next(({"at": p["at"], "line": p["line"]} for p in pts if p.get("line") is not None), None)
+    series = [{"at": p["at"], "line": p.get("line"), "kind": p.get("kind"),
+               **({k: p[k] for k in ("higher", "lower") if p.get(k) is not None})} for p in pts]
+    return {"platform": book, "line_type": lt, "label": _label(book, lt), "row_id": str(x.get("id")), "current": _num(x.get("line")),
+            "opened": opened, "full_series": full, "points": downsample(series, keys=("line", "kind", "higher", "lower")),
+            "moves": sum(1 for p in pts if p.get("kind") == "move")}
+
+
+def events(apps):
+    """Every line change of every app, newest first: {at, platform, label, kind (open / move / pulled / payout), from, to,
+    dir (up / down), toward (over / under: a line moved up moves toward Over)}."""
+    out = []
+    for a in apps:
+        prev = None
+        for p in a["points"]:
+            line, kind = p.get("line"), p.get("kind")
+            e = {"at": p["at"], "platform": a["platform"], "line_type": a["line_type"], "label": a["label"], "kind": kind, "from": prev, "to": line}
+            if kind == "move" and prev is not None and line is not None and line != prev:
+                e["dir"] = "up" if line > prev else "down"
+                e["toward"] = "over" if line > prev else "under"
+            elif kind in ("payout", "price"):               # same line, new payout (Underdog) or price (a sportsbook)
+                e.update({k: p[k] for k in ("higher", "lower", "over", "under") if p.get(k) is not None})
+            elif kind not in ("open", "pulled", "seen"):
+                continue
+            out.append(e)
+            if line is not None:
+                prev = line
+    out.sort(key=lambda e: (_ts(e["at"]) or 0), reverse=True)
+    return out[:MAX_EVENTS]
+
+
+def _proven_after(a, first, t0, prev_line, gap, now):
+    """True when app a's line provably still stood at its old line when the leader's move was read (t0): a stored reading of a at
+    that old line at or after t0 (an Underdog payout change, a sportsbook price change - a read that saw the old line), or -
+    where the platform's longest read gap is known - its own first move read more than that gap after t0 (no move: now more
+    than that gap after t0). A move is stamped with the time Grader READ it, so it happened up to one read gap earlier."""
+    t_move = _ts(first[0]["at"]) if first else None
+    for p in a["points"]:
+        t = _ts(p.get("at"))
+        if t is None or t < t0 or (t_move is not None and t >= t_move):
+            continue
+        if p.get("line") is not None and p["line"] == prev_line:
+            return True
+    if gap is None:
+        return False
+    if t_move is not None:
+        return t_move - t0 > gap
+    return now is not None and now - t0 > gap
+
+
+def first_to_move(apps, gaps=None, now=None):
+    """The app whose line moved first, or None. Only each platform's own standard line counts (two distinct platforms needed),
+    only apps whose every move is stored count (full_series), each must have been seen open before that first move, and EVERY
+    other compared app must be proven to have still stood at its old line when the leader's move was read (_proven_after:
+    a stored reading at the old line after it, or a first move later than that platform's longest read gap; gaps =
+    {platform: seconds}, a platform without a known bound needs the stored reading). Otherwise none is named.
+    {platform, line_type, label, at, from, to, dir, toward, followed: [{platform, label, at, lag_s}], basis}."""
+    gaps = READ_GAP_S if gaps is None else gaps
+    firsts, platforms = [], set()
+    for a in apps:
+        # one series per platform: its own standard line (a Goblin / Demon line of the same app is not another book)
+        if not a.get("full_series") or (a.get("line_type") or "standard") != "standard" or a["platform"] in platforms:
+            continue
+        platforms.add(a["platform"])
+        prev, first = None, None
+        for p in a["points"]:
+            if p.get("kind") == "move" and prev is not None and p.get("line") is not None and p["line"] != prev:
+                first = (p, prev)
+                break
+            if p.get("line") is not None:
+                prev = p["line"]
+        firsts.append((a, first))
+    moved = sorted([(a, f) for a, f in firsts if f], key=lambda t: _ts(t[1][0]["at"]) or 0)
+    if not moved:
+        return None
+    lead, (p, prev) = moved[0]
+    t0 = _ts(p["at"])
+    if t0 is None:
+        return None
+    # compared = the apps already listed when the first move came (an app that opened later could not have moved first)
+    firsts = [(a, f) for a, f in firsts if (_ts((a.get("opened") or {}).get("at")) or float("inf")) <= t0]
+    if len(firsts) < 2:
+        return None
+    for a, f in firsts:
+        if a is lead:
+            continue
+        old = f[1] if f else next((q["line"] for q in reversed(a["points"]) if q.get("line") is not None
+                                   and (_ts(q.get("at")) or 0) <= t0), None)
+        if old is None or not _proven_after(a, f, t0, old, gaps.get(a["platform"]), now):
+            return None
+    return {"platform": lead["platform"], "line_type": lead["line_type"], "label": lead["label"], "at": p["at"], "from": prev,
+            "to": p["line"], "dir": "up" if p["line"] > prev else "down", "toward": "over" if p["line"] > prev else "under",
+            "followed": [{"platform": a["platform"], "line_type": a["line_type"], "label": a["label"], "at": f[0]["at"],
+                          "lag_s": int((_ts(f[0]["at"]) or 0) - t0)} for a, f in moved[1:]],
+            "basis": f"First stored line move among {len(firsts)} apps; every other app was still read at its old line after "
+                     f"it, or moved later than its longest gap between reads."}
+
+
+# ================================================================================================================ line answer
+
+def _held(rec):
+    sc = (rec or {}).get("scout") or {}
+    return bool(sc.get("hold") or sc.get("chance_withheld"))
+
+
+def verify(rec, x, band):
+    """True when the newest saved point at the row's own line is the chance the row prints now (same side, same 0.1%). A row
+    that prints no chance, or prints one the saved trail does not end on (a later display layer, a member-typed line in the
+    log, a calibration table changed since), gets no band - never a number members were not shown."""
+    sc = (rec or {}).get("scout") or {}
+    if sc.get("p_side") is None or sc.get("side") not in ("over", "under"):
+        return False
+    line = _num(x.get("line"))
+    mine = [p for p in band if p["line"] == line]
+    return bool(mine) and mine[-1]["side"] == sc["side"] and abs(mine[-1]["p"] - round(float(sc["p_side"]), 3)) < 6e-4
+
+
+def line_doc(srv, x, siblings, now=None, reader=None):
+    """tab=line for one CS2 board row. siblings = every app's row of this prop and maps (the row itself included or not)."""
+    import workspace_api as wa
+    import workspace_linehist as lh
+    now = time.time() if now is None else now
+    lh.refresh(now)
+    rows = []
+    for o in [x] + [s for s in siblings or [] if s is not None and s is not x]:
+        if not any(r.get("id") == o.get("id") and lh._book(r) == lh._book(o) for r in rows):
+            rows.append(o)
+    rec = wa.record_of(x)
+    held = _held(rec)
+    apps, seen = [], set()
+    for o in rows:
+        k = (lh._book(o), lh._line_type(o))
+        if k in seen:
+            continue
+        seen.add(k)
+        a = _app(o, now)
+        a["selected"] = o is x
+        a["chance"] = []
+        apps.append((o, a))
+    chance_ok = not held
+    if chance_ok:
+        con = None
+        # review #10: the archive's OWN two read slots - never one of the card's shared /line slots (wa._FC_SLOTS), so archive
+        # builds cannot make /line answer "busy" or card warm skip
+        if not _READ_SLOTS.acquire(timeout=1.0):           # busy: a retry, never a band-less answer
+            raise RuntimeError("pick log read slots busy")
+        try:
+            con = reader() if reader else srv.picklog._read_db()
+            for o, a in apps:
+                orec = wa.record_of(o)
+                if _held(orec) or o.get("state") == "SCOUT":
+                    continue
+                pts = read_chance(con, wa._slug_of(o), o.get("player_id"), o.get("prop"), str(o.get("scope") or "12"),
+                                  wa.line_type_of(o), wa._book(o))
+                posted = {p["line"] for p in a["points"] if p.get("line") is not None} | {a["current"]}
+                band = [p for p in printed(pts, o.get("prop")) if p["line"] in posted]
+                a["chance"] = downsample(band) if verify(orec, o, band) else []
+        except Exception:                                   # noqa: BLE001 - no read = no band, never a guessed one
+            chance_ok = False
+            for _, a in apps:
+                a["chance"] = []
+        finally:
+            if con is not None:
+                con.close()
+            _READ_SLOTS.release()
+    sc = rec["scout"]
+    nowpt = None if held or sc.get("p_side") is None else {"at": _iso(now), "line": _num(x.get("line")), "side": sc.get("side"),
+                                                            "p": round(float(sc["p_side"]), 3), "grade": sc.get("grade"),
+                                                            "platform": wa._book(x)}
+    app_docs = [a for _, a in apps]
+    return {"sport": "cs2", "version": VERSION, "tab": "line", "as_of": _iso(now),
+            "prop": {"book": wa._book(x), "id": str(x.get("id")), "player": rec["player"]["name"], "player_id": x.get("player_id"),
+                     "stat": x.get("prop"), "stat_label": rec["market"]["stat_label"], "period": rec["market"]["period"],
+                     "period_label": rec["market"]["period_label"], "line": _num(x.get("line")), "line_type": wa.line_type_of(x),
+                     "start": rec["event"]["start_utc"], "lock": rec["event"]["lock_utc"], "event_id": rec["event"]["id"]},
+            "apps": app_docs, "now": nowpt, "chance_available": bool(chance_ok and any(a["chance"] for a in app_docs)),
+            "events": events(app_docs), "first_to_move": first_to_move(app_docs, READ_GAP_S, now),
+            "books": {"available": False, "series": [], "reason": "No sportsbook player-prop prices are stored for CS2."},
+            "limits": {"points_per_series": MAX_POINTS, "events": MAX_EVENTS},
+            "basis": {"chance": "The Grader's saved forecast at each regrade of each app's line (the chance members were shown "
+                                "then), never recomputed; shown only when the newest one is the chance the row prints now.",
+                      "lines": "Every app's stored line moves; an app without a stored move log shows its opening and current line."}}
+
+
+# ================================================================================================================ calls (P1 index)
+
+_IDX = {"key": None, "checked": 0.0, "by_id": {}, "at": None, "rule": None, "lock": threading.Lock()}
+
+# sel-1 (letter_containment, CS2_SEL1, live main 003d64298 since 2026-12-18 03:02 UTC): CS2 kills letters show as Lean on the board.
+# A display layer (the logged grade keeps the model's letter), so a call logged after it is shown as Lean - by its logged time,
+# never by today's flag. Counting is unchanged (the Record counts by the chance, not the letter).
+SEL1_FROM = "2026-12-18T03:02:00+00:00"
+_HLTVP = re.compile(r"hltvp-(\d+)")
+
+
+def reset():
+    with _IDX["lock"]:
+        _IDX.update(key=None, checked=0.0, by_id={}, at=None, rule=None)
+
+
+def _filtered(export):
+    """The Record's own row filters (results_stated.rule_picks): rec-b1 hidden rows out, the Map 1 hold. -> (rows, pushes)."""
+    import results_stated as rs
+    rows = [r for r in (export or {}).get("rows") or [] if not rs.hidden_from_members(r)]
+    pushes = list((export or {}).get("pushes") or [])
+    if rs.map1_staked_settled(export) < rs.MAP1_RESULTS_MIN_STAKED:
+        rows = [r for r in rows if (r.get("scope") or "12") != "1"]
+        pushes = [r for r in pushes if (r.get("scope") or "12") != "1"]
+    return rows, pushes
+
+
+def _sel1_held(prop, logged):
+    try:
+        import letter_containment as lc
+        stats = lc.SEL_STATS.get("cs2", ())
+    except Exception:                                       # noqa: BLE001
+        stats = ("kills",)
+    return prop in stats and str(logged or "") >= SEL1_FROM
+
+
+def _saved_grade(g):
+    """The letter logged with the forecast (the verdict's grade), member wording: a non-letter is Lean."""
+    g = str(g or "").strip().upper()
+    return g if re.fullmatch(r"[AB][+-]?", g) else "Lean" if g else None
+
+
+def _call(r, push, meta):
+    """One call row from one P1 row (+ its pick-log identity)."""
+    import results_stated as rs
+    from grader import grade_from_p
+    p = _num(r.get("p"))
+    side = None if p is None else ("over" if p >= 0.5 else "under")
+    side_p = None if p is None else max(p, 1 - p)
+    letter = None if side_p is None else grade_from_p(side_p)
+    held = _sel1_held(r.get("prop"), r.get("logged"))
+    if held and letter not in (None, "C"):
+        letter = "C"                                        # review #14: the board showed this call as Lean (sel-1)
+    grade = _saved_grade(meta.get("grade"))
+    if held and grade is not None:
+        grade = "Lean"
+    line = _num(r.get("line")) if not push else _num(meta.get("line"))
+    actual = _num(r.get("actual")) if not push else line
+    if push:
+        result, won = "push", None
+    elif r.get("over") in (0, 1):
+        result = "over" if r["over"] else "under"
+        won = None if side is None else (result == side)
+    else:
+        result, won = None, None
+    counted = side_p is not None and side_p >= rs.RULE and (push or r.get("over") in (0, 1))
+    return {"date": str(r.get("start") or "")[:10], "start": r.get("start"), "match": r.get("match"), "opponent": meta.get("opponent") or None,
+            "team": meta.get("team") or None, "stat": r.get("prop"), "scope": r.get("scope") or "12",
+            "market": f"{rs.STAT.get(r.get('prop'), r.get('prop'))} {rs.SCOPE.get(r.get('scope') or '12', r.get('scope'))}",
+            "book": r.get("book") or meta.get("book"), "line_type": meta.get("line_type") or "standard", "line": line, "actual": actual,
+            "side": side, "p": None if side_p is None else round(side_p, 3), "letter": None if letter is None else (letter if letter != "C" else "Lean"),
+            "grade": grade, "result": result, "grader_side_won": won, "counted": bool(counted), "pick_id": meta.get("pick_id"),
+            "forecast_id": r.get("forecast_id"), "player_id": meta.get("player_id"), "nick": meta.get("nick"), "logged": r.get("logged")}
+
+
+def _meta_for(con, fids):
+    """forecast id -> pick-log identity (player id + slug, nick, team, opponent, book, line type, line, logged grade, pick id):
+    primary-key reads in chunks."""
+    out, fids = {}, [f for f in fids if f is not None]
+    for i in range(0, len(fids), 500):
+        part = fids[i:i + 500]
+        q = ",".join("?" * len(part))
+        for fid, line, grade, pid, slug, nick, team, opp, book, lt, pk in con.execute(
+                f"SELECT f.id, f.line, f.grade, p.player_id, p.slug, p.player, p.team, p.opponent, p.book, p.line_type, p.id "
+                f"FROM forecasts f JOIN picks p ON p.id = f.pick_id WHERE f.id IN ({q})", part):
+            out[fid] = {"line": line, "grade": grade, "player_id": pid, "slug": slug, "nick": nick, "team": team, "opponent": opp,
+                        "book": book, "line_type": lt, "pick_id": pk}
+    return out
+
+
+_CALL_FIELDS = ("date", "start", "match", "opponent", "team", "stat", "scope", "market", "book", "line_type", "line", "actual",
+                "side", "p", "letter", "grade", "result", "grader_side_won", "counted", "pick_id", "forecast_id", "player_id", "nick",
+                "logged")
+CallT = namedtuple("CallT", _CALL_FIELDS)        # ~17k Record rows on live (Dec 20): one compact tuple each, shared strings
+
+
+def _compact(c):
+    for k in ("date", "stat", "scope", "market", "book", "line_type", "result", "side", "letter", "grade"):
+        if isinstance(c.get(k), str):
+            c[k] = sys.intern(c[k])
+    return CallT(**c)
+
+
+def call_dict(t):
+    """The member row of one indexed call."""
+    d = t._asdict()
+    side, p, letter, grade = d.pop("side"), d.pop("p"), d.pop("letter"), d.pop("grade")
+    d["call"] = None if side is None else {"side": side, "p": p, "letter": letter, "grade": grade, "grade_saved": grade is not None}
+    return d
+
+
+def player_key(player_id, nick):
+    """The index key of one HLTV player: his HLTV id AND his nick (review #1: pick-log ids before the HLTV-only switch
+    (2026-12-05, a4bbe12c) are BO3.gg ids from another number space - only rows keyed hltvp-<id> are HLTV ids, and the nick
+    must agree too, so a namesake or an id that collides across the two spaces never attaches another player's calls)."""
+    n = _norm(nick)
+    return f"{player_id}|{n}" if player_id is not None and str(player_id).isdigit() and n else None
+
+
+def build_index(export, reader):
+    """{player_key: [calls]} (newest first) from the Record's export. reader() -> a pick-log read connection. Rows logged under
+    a BO3.gg id (a slug that is not hltvp-<player id>) are left out: an under-count, never another player's call."""
+    rows, pushes = _filtered(export)
+    con = reader()
+    try:
+        meta = _meta_for(con, [r.get("forecast_id") for r in rows + pushes])
+    finally:
+        con.close()
+    by_id = {}
+    for r, push in [(r, False) for r in rows] + [(r, True) for r in pushes]:
+        m = meta.get(r.get("forecast_id"))
+        if not m:
+            continue
+        hit = _HLTVP.fullmatch(str(m.get("slug") or ""))
+        if not hit or str(m.get("player_id")) != hit.group(1):
+            continue
+        k = player_key(hit.group(1), m.get("nick"))
+        if k is None:
+            continue
+        by_id.setdefault(k, []).append(_compact(_call(r, push, m)))
+    for v in by_id.values():
+        v.sort(key=lambda c: (str(c.start or ""), str(c.logged or "")), reverse=True)
+    return by_id
+
+
+# review #6: only the fields the calls index reads, pulled in SQLite (json_each + one multi-path json_extract per row), never the
+# whole ~29 MB export loaded into Python (~97 MB of objects at the live 17k rows of ~1.7 KB). Fields: the Record's filters
+# (results_stated.hidden_from_members: lm0 live_source + logged; map1_staked_settled: scope, units, forecast_id), the ec-1
+# mapping (logged, prop, p) and the call row itself.
+_ROW_PATHS = ("match", "p", "over", "actual", "line", "prop", "scope", "start", "logged", "units", "forecast_id", "book")
+_PUSH_PATHS = ("match", "p", "prop", "scope", "start", "logged", "units", "forecast_id", "book")
+
+
+def thin_export(path):
+    """The stored P1 export (learning meta 'p1_units') with only the fields above: {"at", "rows", "pushes"} or {}."""
+    import sqlite3
+    from pathlib import Path
+    path = Path(path)
+    if not path.exists():
+        return {}
+    con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
+    try:
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone():
+            return {}
+        at = con.execute("SELECT json_extract(v, '$.at') FROM meta WHERE k = 'p1_units'").fetchone()
+        if at is None:
+            return {}
+        out = {"at": at[0]}
+        for key, paths in (("rows", _ROW_PATHS), ("pushes", _PUSH_PATHS)):
+            sel = ", ".join(f"'$.{k}'" for k in paths)
+            lst = []
+            for vals, lt, lv in con.execute(
+                    f"SELECT json_extract(j.value, {sel}), json_type(j.value, '$.lm0'), "
+                    f"CASE json_type(j.value, '$.lm0') WHEN 'object' THEN json_extract(j.value, '$.lm0.live_source') "
+                    f"WHEN 'text' THEN json_extract(j.value, '$.lm0') END "
+                    f"FROM meta, json_each(meta.v, '$.{key}') j WHERE meta.k = 'p1_units'"):
+                d = dict(zip(paths, json.loads(vals)))
+                if lt == "object":
+                    d["lm0"] = {"live_source": lv}
+                elif lt == "text":
+                    d["lm0"] = lv
+                lst.append(d)
+            out[key] = lst
+        return out
+    finally:
+        con.close()
+
+
+def _load_export(srv):
+    """The thin export at the chance members were shown (ec-1: esports_cal.forward_export, the Record's own mapping)."""
+    import learning
+    import esports_cal
+    return esports_cal.forward_export(thin_export(learning.DB_PATH))
+
+
+def _export_key(srv):
+    """(at, bytes) of the stored export, read in SQLite (json_extract) without loading it into Python, or None (then the export
+    itself is read). The index is rebuilt only when this changes: once per learning cycle, never per request."""
+    try:
+        import learning
+        from pathlib import Path
+        path = Path(learning.DB_PATH)
+        if not path.exists():
+            return None
+        import sqlite3
+        con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
+        try:
+            r = con.execute("SELECT json_extract(v, '$.at'), length(v) FROM meta WHERE k = 'p1_units'").fetchone()
+        finally:
+            con.close()
+        return tuple(r) if r and r[0] else None
+    except Exception:                                       # noqa: BLE001
+        return None
+
+
+def p1_index(srv, reader=None, now=None):
+    """The per-process call index, rebuilt only when the Record's export changes (looked at every CALLS_CHECK_S, one builder;
+    other callers use the index as it stands)."""
+    now = time.time() if now is None else now
+    if now - _IDX["checked"] < CALLS_CHECK_S and _IDX["key"] is not None:
+        return _IDX
+    # built once already: a rebuild in progress never holds a caller - the index as it stands is the answer
+    if not (_IDX["lock"].acquire(blocking=False) if _IDX["key"] is not None else _IDX["lock"].acquire(timeout=20)):
+        if _IDX["key"] is None:                            # never built: a retry (503), never an empty list as an answer
+            raise RuntimeError("calls index is being built")
+        return _IDX
+    try:
+        if now - _IDX["checked"] < CALLS_CHECK_S and _IDX["key"] is not None:
+            return _IDX
+        key = _export_key(srv)
+        if key is None or key != _IDX["key"]:
+            export = _load_export(srv)
+            if key is None:
+                key = ("loaded", (export or {}).get("at"), len((export or {}).get("rows") or []), len((export or {}).get("pushes") or []))
+            if key != _IDX["key"]:
+                by_id = build_index(export, reader or srv.picklog._read_db)
+                import results_stated as rs
+                _IDX.update(key=key, by_id=by_id, at=(export or {}).get("at"),
+                            rule=f"The favoured side when its printed chance was {round(rs.RULE * 100)}% or more")
+            del export
+        _IDX["checked"] = now
+        return _IDX
+    finally:
+        _IDX["lock"].release()
+
+
+def _potd_keys(reader):
+    """{(hltv match key, stat, maps, player id)} of the frozen CS2 Picks of the Day (potd.json; resolved through their pick ids).
+    The match is keyed hltv:<id> on both sides (review #3: the pick log says hltv-<id>, the Record's export hltv:<id>)."""
+    try:
+        import potd
+        ids = [((p.get("settle") or {}).get("pick_id")) for p in potd.picks("cs2")]
+    except Exception:                                       # noqa: BLE001
+        return set()
+    ids = [i for i in ids if isinstance(i, int)]
+    if not ids:
+        return set()
+    con = reader()
+    try:
+        q = ",".join("?" * len(ids))
+        return {(_hltv_key(m), pr, s or "12", str(pid)) for m, pr, s, pid in
+                con.execute(f"SELECT match_slug, prop, scope, player_id FROM picks WHERE id IN ({q})", ids)}
+    finally:
+        con.close()
+
+
+def _closing_by(nick, calls):
+    """{(hltv key, stat, maps, book): closing line} for the markets these calls cover (closing_lines.rows_for: one indexed,
+    bounded read per player / stat / maps / app; a stale closing is left off)."""
+    try:
+        import closing_lines as cl
+    except Exception:                                       # noqa: BLE001
+        return {}
+    out = {}
+    for prop, scope, book in sorted({(c["stat"], c["scope"], c.get("book") or "underdog") for c in calls})[:8]:
+        for r in cl.rows_for(cl.norm(nick), prop, scope, book, "standard"):
+            k = (_hltv_key(r.get("event_id")), prop, scope, book)
+            if k not in out and _num(r.get("line")) is not None and not cl.is_stale(r):
+                out[k] = {"closing": _num(r["line"]), "opened": _num(r.get("open_line"))}
+    return out
+
+
+def summary_of(calls, stat, scope):
+    """Spec S14: counts only, from SUMMARY_MIN settled counted calls OF THIS MARKET (review #2: one stat and one maps scope -
+    an average over Kills Maps 1-2 and HS Map 1 together is no number at all)."""
+    mine = [c for c in calls if c["counted"] and c["stat"] == stat and c["scope"] == scope]
+    settled = [c for c in mine if c["result"] in ("over", "under")]
+    if len(settled) < SUMMARY_MIN:
+        return None
+    lines = [c["line"] for c in settled if c["line"] is not None]
+    acts = [c["actual"] for c in settled if c["actual"] is not None]
+    return {"stat": stat, "scope": scope, "calls": len(settled), "grader_side": sum(1 for c in settled if c["grader_side_won"]),
+            "other_side": sum(1 for c in settled if c["grader_side_won"] is False),
+            "pushes": sum(1 for c in mine if c["result"] == "push"),
+            "avg_line": round(sum(lines) / len(lines), 2) if lines else None,
+            "avg_result": round(sum(acts) / len(acts), 2) if acts else None}
+
+
+def calls_doc(srv, x, reader=None, now=None):
+    """tab=calls for the board row's own player. Every call of the player is listed (each with its own stat / scope / app /
+    line type and same_market); the summary counts the board row's own market only."""
+    import workspace_api as wa
+    idx = p1_index(srv, reader, now)
+    pid, nick = x.get("player_id"), wa._nick(x)
+    stat, scope = x.get("prop"), str(x.get("scope") or "12")
+    k = player_key(pid, nick)
+    got = idx["by_id"].get(k, []) if k else []
+    calls = [call_dict(c) for c in sorted(got, key=lambda c: (str(c.start or ""), str(c.logged or "")), reverse=True)]
+    rd = reader or srv.picklog._read_db
+    potd = _potd_keys(rd)
+    closing = _closing_by(nick, calls[:MAX_CALLS])
+    out = []
+    for c in calls[:MAX_CALLS]:
+        d = {kk: v for kk, v in c.items() if kk != "nick"}
+        d["player_source"] = "hltv"
+        d["same_market"] = c["stat"] == stat and c["scope"] == scope
+        d["potd"] = (_hltv_key(c.get("match")), c.get("stat"), c.get("scope"), str(c.get("player_id"))) in potd
+        cl = closing.get((_hltv_key(c.get("match")), c.get("stat"), c.get("scope"), c.get("book") or "underdog"))
+        d["closing"] = cl["closing"] if cl else None
+        d["opened"] = cl["opened"] if cl and cl.get("opened") is not None and cl["opened"] != cl["closing"] else None
+        out.append(d)
+    return {"sport": "cs2", "version": VERSION, "tab": "calls", "as_of": idx.get("at"), "player": {"id": pid, "name": nick},
+            "market": {"stat": stat, "scope": scope}, "rule": idx.get("rule"), "calls": out, "total": len(calls),
+            "trimmed": max(0, len(calls) - MAX_CALLS), "summary": summary_of(calls, stat, scope), "summary_min": SUMMARY_MIN,
+            "record": {"sport": "cs2", "path": "/record"},
+            "basis": "The Public Record's own stored calls (same rows, same rule, pushes apart); a call under the rule is shown "
+                     "as counted=false. Closing line = the app's line saved at lock. Calls are linked by HLTV player id, "
+                     "from Dec 5, 2026 on."}
+
+
+# ================================================================================================================ odds (series)
+
+def _ml_db():
+    try:
+        import moneyline
+        return moneyline.db_path()
+    except Exception:                                       # noqa: BLE001
+        from pathlib import Path
+        return Path(os.environ.get("CS2_DATA_DIR") or Path(__file__).resolve().parent) / ".cache" / "ml_snapshots.db"
+
+
+def _ro(path):
+    import sqlite3
+    if not path.exists():
+        return None
+    return sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+
+
+def quote_series(rows):
+    """ml_quotes rows (platform, received_ts, team_name, prob, bid, ask, usable) oldest first -> {(platform, team): [{at, p}]}:
+    usable rows only, p = the quote's chance (else the bid / ask midpoint), change points only."""
+    out = {}
+    for platform, at, team, prob, bid, ask, usable in rows:
+        if not usable or not team:
+            continue
+        p = _num(prob)
+        if p is None and _num(bid) is not None and _num(ask) is not None:
+            p = (float(bid) + float(ask)) / 2
+        if p is None or not 0 < p < 1:
+            continue
+        s = out.setdefault((platform, team), [])
+        p = round(p, 3)
+        if s and s[-1]["p"] == p:
+            continue
+        s.append({"at": at, "p": p})
+    return out
+
+
+def odds_doc(srv, x, now=None, path=None):
+    """tab=odds: this match's series prices over time + the exchange baseline logged before the start."""
+    import workspace_api as wa
+    now = time.time() if now is None else now
+    mid, kind = wa.event_id(x)
+    rec = wa.record_of(x)
+    doc = {"sport": "cs2", "version": VERSION, "tab": "odds", "as_of": _iso(now), "match_id": mid if kind == "canonical" else None,
+           "teams": rec["event"]["teams"], "start": rec["event"]["start_utc"], "series": [], "baseline": [],
+           "exact_score": {"available": False, "reason": NO_EXACT_SCORE},
+           "limits": {"points_per_series": MAX_POINTS}}
+    if kind != "canonical":
+        doc["reason"] = "No stored exchange prices are tied to this match."
+        return doc
+    con = _ro(path or _ml_db())
+    if con is None:
+        return doc
+    try:
+        # review #7: newest first, usable rows only, then back in time order - a match listed for days loses its OLDEST quotes
+        # past the cap, never the newest ("now") price; complete=false says the cap was reached
+        rows = con.execute("SELECT platform, received_ts, team_name, prob, bid, ask, usable FROM ml_quotes WHERE match_id = ? "
+                           "AND usable = 1 ORDER BY received_ts DESC LIMIT ?", (mid, QUOTES_MAX)).fetchall()[::-1]
+        doc["complete"] = len(rows) < QUOTES_MAX
+        base = con.execute("SELECT logged_ts, prob_a, team_a, team_b, platform, available FROM ml_forecasts WHERE match_id = ? "
+                           "AND model_version = 'ml-baseline-1' ORDER BY logged_ts LIMIT ?", (mid, BASELINE_MAX)).fetchall()
+    finally:
+        con.close()
+    start = _ts(rec["event"]["start_utc"])
+    for (platform, team), pts in sorted(quote_series(rows).items()):
+        doc["series"].append({"platform": platform, "label": {"polymarket": "Polymarket", "kalshi": "Kalshi"}.get(platform, platform),
+                              "team": team, "points": downsample(pts, keys=("p",))})
+    bl = []
+    for at, pa, ta, tb, platform, avail in base:
+        p = _num(pa)
+        if not avail or p is None or not 0 < p < 1 or (start is not None and (_ts(at) or 0) > start):
+            continue
+        if bl and bl[-1]["p_a"] == round(p, 3) and bl[-1]["team_a"] == ta:
+            continue
+        bl.append({"at": at, "team_a": ta, "team_b": tb, "p_a": round(p, 3), "platform": platform})
+    doc["baseline"] = downsample(bl, keys=("p_a", "team_a"))
+    doc["basis"] = ("Exchange prices saved for this match (each team's own market, change points only) and the exchange "
+                    "baseline chance logged before the start. Not a Grader grade.")
+    return doc
