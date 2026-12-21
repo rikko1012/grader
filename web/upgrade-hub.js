@@ -468,13 +468,25 @@ export function mount(C) {
   const slateHints=new Map(), hintBusy=new Set();
   // Empty expansion sports are intentionally absent from the boot response.
   // Rediscover them without forcing a reload or switching the current selection.
-  let discoveryAt=Date.now(), discovering=false, discoveryTimer=0, discoveryAttempts=0;
+  let discoveryAt=Date.now(), discovering=false, discoveryTimer=0, discoveryAttempts=0, discoveryDeferred=false;
   function discoverAgain(){
     if(discoveryTimer||discoveryAttempts>=3)return;
-    discoveryTimer=setTimeout(()=>{
-      discoveryTimer=0;
-      if(!document.hidden&&isOpen()&&H.section==='board')discoverSports(true);
-    },[4100,9500,19000][discoveryAttempts++]);
+    discoveryTimer=setTimeout(discoveryDue,[4100,9500,19000][discoveryAttempts++]);
+  }
+  // A retry can fall due while the phone is locked or the board is covered.
+  // Resume that one already-budgeted check, respecting the manual refresh gap.
+  function discoveryDue(){
+    discoveryTimer=0;
+    if(discovering)return; // The active request owns the next retry.
+    discoveryDeferred=true;
+    resumeDiscovery();
+  }
+  function resumeDiscovery(){
+    if(!discoveryDeferred||discoveryTimer||discovering||document.hidden||!isOpen()||H.section!=='board')return;
+    discoveryDeferred=false;
+    const wait=3000-(Date.now()-discoveryAt);
+    if(wait>0)discoveryTimer=setTimeout(discoveryDue,Math.min(3000,wait));
+    else discoverSports(true);
   }
   let waitingSport=null;
   const waitForSport=s=>R.me.features?.discovery_pending&&/^[a-z]{2,12}$/.test(s)&&
@@ -486,7 +498,11 @@ export function mount(C) {
     discoveryAt=Date.now();discovering=true;
     try{
       const next=await api('me');
-      if(!next||next.member!==R.me.member||!isOpen()||H.section!=='board'||document.hidden)return;
+      if(!next||next.member!==R.me.member)return;
+      if(!isOpen()||H.section!=='board'||document.hidden){
+        if(R.me.features.discovery_pending)discoverAgain();
+        return;
+      }
       const added=C.registerSports(next);
       R.me.features.discovery_pending=Boolean(next.features?.discovery_pending);
       if(waitingSport&&allowed().includes(waitingSport)&&H.sport==='all'&&!H.detail){
@@ -509,7 +525,7 @@ export function mount(C) {
       const changed=[...new Set([...added,...revived])];
       if(next.features?.discovery_pending)discoverAgain();
       else{
-        clearTimeout(discoveryTimer);discoveryTimer=0;discoveryAttempts=0;
+        clearTimeout(discoveryTimer);discoveryTimer=0;discoveryAttempts=0;discoveryDeferred=false;
       }
       if(changed.length){
         // Keep the prior dated book hint until a good replacement arrives.
@@ -523,7 +539,7 @@ export function mount(C) {
     }catch{discoverAgain();}
     finally{
       discovering=false;
-      if(!discoveryTimer&&H.research?.awaitingDiscovery?.())paintBoard();
+      if(!discoveryTimer&&!discoveryDeferred&&H.research?.awaitingDiscovery?.())paintBoard();
     }
   }
   const hintFailures=new Map(), hintAttempts=new Map(), watchingReads=new WeakSet();
@@ -1576,7 +1592,9 @@ export function mount(C) {
     if(!had&&!H.extraRecs.length)return;   /* nothing published and nothing to publish (first paint, a fresh empty list): no event, no v3 re-run */
     document.dispatchEvent(new CustomEvent('scout-board-committed',{detail:{sport:'extra:books',records:H.extraRecs.length?new Map(H.extraRecs.map(r=>[key(r),r])):null}}));
   }
-  const someOpen=recs=>{for(const r of recs.values())if(!C.started(r))return true;return false;};
+  // Match the unfiltered tab inventory. A stale or expired record cannot
+  // keep a missing tab selected. Search, book and member filters still can.
+  const someOpen=recs=>{for(const r of recs.values())if(!C.started(r)&&!unavailableReason(r))return true;return false;};
   function paintBoard() {
     if(FAST&&!LIVE){LIVE=new Map();try{return paintBoard();}finally{LIVE=null;}}
     publishExtra();
@@ -4322,6 +4340,7 @@ export function mount(C) {
     const from=H.section,center=$('hub-center');
     if(from==='board'&&name!=='board'&&center){H.boardScroll=center.scrollTop;H.boardScrollGames=H.lastGames;}
     H.section=name;
+    if(name==='board')resumeDiscovery();
     const games=name==='board'&&H.view==='games';if(name==='board')H.lastGames=games;
     if(navigate){const hash=(V2?'#/'+(games?'games':({studio:'slips'}[name]||name)):'#scout/'+(games?'games':name))+(name==='board'&&!games?'?sport='+H.sport:'');if(location.hash!==hash)history.pushState(null,'',hash);H.routeHash=location.pathname+location.hash;}
     for(const n of SECTIONS)$('hub-'+n+'-section').hidden=n!==name;
@@ -4874,6 +4893,7 @@ export function mount(C) {
   setInterval(pollBoards,30000);
   function resumeBoards(){
     if(!isOpen()||document.hidden||H.section!=='board')return;
+    resumeDiscovery();
     const due=new Set(pollDue());
     visibleSports().filter(s=>R.boards[s]?.retry&&!boardRequests.has(s)).forEach(s=>due.add(s));
     if(due.size)load(true,[...due]);
@@ -4931,7 +4951,7 @@ export function mount(C) {
     try{
     H.research=window.ScoutResearch.create({H,R,C,SPORTS,api,esc,when,allowed,gradeOrder,SORT_KEYS,EXTRA,key,boardFilter,matches,ready:()=>preferencesReady,
       welcome,exchanges,noteDeadline,openBoardLines:()=>liveOf(boardSource()),
-      checkingSport:s=>!!(discovering||discoveryTimer)&&waitForSport(s),
+      checkingSport:s=>!!(discovering||discoveryTimer||discoveryDeferred)&&waitForSport(s),
       gameKey,playerKey,mxRow,section,unavailableReason,refresh:paintBoard,filters,savePreferences,openCard,actions,cardOpen,
       async buildView(rows,options,progress,present,label){
         if(bmBusy())return;
