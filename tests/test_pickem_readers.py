@@ -240,6 +240,7 @@ def test_fixture_list_keeps_open_fixtures_inside_the_horizon():
 # ---------------------------------------------------------------------------------------------------------- polling
 
 def test_poll_rate_limit_etag_fixture_refresh_and_health(tmp_path, monkeypatch):
+    monkeypatch.setenv("SCOUT_DABBLE_POLITE", "0")    # feeds-noblock-1221: the old read schedule (the rollback path)
     monkeypatch.setenv("SCOUT_BOOK_DABBLE", "1")
     feed = bp.providers()["dabble"]["feed"]
     fake = Fake()
@@ -297,6 +298,7 @@ def test_a_refusal_is_recorded_and_waits_long_never_worked_around(tmp_path, monk
 
 
 def test_one_fixture_failing_keeps_its_last_read_until_stale_all_failing_is_a_failure(tmp_path, monkeypatch):
+    monkeypatch.setenv("SCOUT_DABBLE_POLITE", "0")    # feeds-noblock-1221: the old read schedule (the rollback path)
     monkeypatch.setenv("SCOUT_BOOK_DABBLE", "1")
     feed = bp.providers()["dabble"]["feed"]
     fake = Fake()

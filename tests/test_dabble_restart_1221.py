@@ -134,7 +134,8 @@ def test_switch_off_and_disk_failure_leave_the_normal_poller_intact(tmp_path, mo
     assert not resume.path(tmp_path).exists()
 
 
-def test_new_empty_feed_supersedes_saved_prices(tmp_path):
+def test_new_empty_feed_supersedes_saved_prices(tmp_path, monkeypatch):
+    monkeypatch.setenv("SCOUT_DABBLE_POLITE", "0")    # feeds-noblock-1221: the old read schedule (the rollback path)
     src = Fake()
     assert tick(tmp_path, NOW, src)["offers"]
     for doc in src.details.values():
@@ -148,7 +149,8 @@ def test_new_empty_feed_supersedes_saved_prices(tmp_path):
     assert not old.calls and not s["offers"] and s["at"] == t
 
 
-def test_partial_refusal_never_resurrects_a_suspended_fixture(tmp_path):
+def test_partial_refusal_never_resurrects_a_suspended_fixture(tmp_path, monkeypatch):
+    monkeypatch.setenv("SCOUT_DABBLE_POLITE", "0")    # feeds-noblock-1221: the old read schedule (the rollback path)
     src = Fake()
     tick(tmp_path, NOW, src)
     first, second = [url.rsplit("/", 1)[-1] for url, _ in src.calls if "/details/" in url]

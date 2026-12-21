@@ -150,6 +150,7 @@ def tick(path, now, source):
 
 
 def test_primary_first_and_no_member_side_effects(tmp_path, monkeypatch):
+    monkeypatch.setenv("SCOUT_DABBLE_POLITE", "0")    # feeds-noblock-1221: the old read schedule (the rollback path)
     src = Recorded()
     st = tick(tmp_path, NOW, src)
     assert len(st["offers"]) == 5 and {r["sport"] for r in st["offers"]} == {"cs2", "lol"}
@@ -193,29 +194,15 @@ def test_supplemental_refusal_stops_the_same_provider_across_restart(tmp_path, s
     assert not extra.offers("nhl", NOW + wait - 1)
 
 
-def test_migration_refusal_is_live_only_and_expires(tmp_path, monkeypatch):
+def test_no_hard_coded_refusal_window_any_more(tmp_path, monkeypatch):
+    """feeds-noblock-1221: the one-off 2026-12-21 03:33-09:34Z migration guard (a faked 403 on any Render restart inside the
+    window) is gone. A restart with no saved hold reads as usual, within the request budget."""
     start = bp._iso_ts("2026-12-21T03:33:16Z")
-    end = bp._iso_ts("2026-12-21T09:34:00Z")
-    src = Fake()
-    monkeypatch.delenv("RENDER", raising=False)
-    tick(tmp_path, start + 1, src)
-    assert src.calls  # no scheduled migration hold outside Render
     monkeypatch.setenv("RENDER", "true")
-    bp.reset()
+    assert not hasattr(bp, "_DABBLE_NOT_BEFORE") and not hasattr(bp, "_DABBLE_REFUSED")
     src = Fake()
     st = tick(tmp_path, start + 1, src)
-    assert not src.calls and st["attempt_at"] is None and st["last_status"] == 403
-    assert st["backoff_until"] == st["next_at"] == end
-    assert next(h for h in bp.health(start + 1) if h["id"] == "dabble")["state"] == "refused"
-    bp.reset()
-    tick(tmp_path, end - 0.1, src)
-    assert not src.calls
-    tick(tmp_path, end, src)
-    assert src.calls
-    bp.reset()
-    src = Fake()
-    tick(tmp_path, end + 1, src)
-    assert src.calls
+    assert src.calls and st["last_status"] != 403 and st["failures"] == 0
 
 
 def test_do_not_shorten_long_retry_after_or_reset_from_poll_start(tmp_path, monkeypatch):
