@@ -261,7 +261,7 @@
       var name = b ? b.textContent.trim() : '', bits = sp ? sp.textContent.split(' · ') : [];
       var sport = SPORT_OF[(bits[bits.length - 1] || '').trim()] || '';
       if (!WITH[sport] || !name) return;
-      if (h.dataset.v3fSport !== sport) h.dataset.v3fSport = sport;
+      if (h.dataset && h.dataset.v3fSport !== sport) h.dataset.v3fSport = sport;
       var box = h.querySelector(':scope > .u-face'), f = face(sport, name, recordPid(box, h.dataset && h.dataset.faceId));
       if (!box) { if (!anyPics(sport)) return; box = newBox(name, 24, 'h-face'); h.insertBefore(box, h.firstChild); }
       paint(box, f);
