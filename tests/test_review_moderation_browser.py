@@ -243,9 +243,24 @@ def test_account_read_failure_leaves_reviews_readable_and_retry_restores_reporti
     seed(srv)
     p = page_for(browser, srv, "user_retry_read")
     try:
+        # The public list and account state load independently. Force the account error to arrive first.
+        p.add_init_script("""(() => {
+          if (sessionStorage.getItem('list-first-check')) return;
+          sessionStorage.setItem('list-first-check', '1');
+          const get = window.fetch.bind(window);
+          window.fetch = function (path, opts) {
+            if (String(path).startsWith('/api/reviews?')) {
+              return new Promise(resolve => { window.releaseList = () => resolve(get(path, opts)); });
+            }
+            return get(path, opts);
+          };
+        })();""")
         p.route("**/api/reviews/me", lambda route: route.fulfill(status=503, json={}), times=1)
         p.reload()
         p.locator("#rv-retry-tools").wait_for()
+        p.locator('#reviews[aria-busy="true"]').wait_for(state="attached")
+        p.evaluate("window.releaseList()")
+        p.locator("#list .review").wait_for()
         assert p.locator("#list .review").is_visible()
         assert not p.locator("#rv-post,#rv-delete,.review-tools button[aria-haspopup=dialog]:visible").count()
         layout(p)
