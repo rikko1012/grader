@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import config
-from . import dists, featurize2, grade_policy
+from . import dists, featurize2, grade_policy, shadow_archive
 
 VERSION = "sm-2"
 ART_DIR = Path(__file__).resolve().parent / "artifacts"
@@ -189,6 +189,7 @@ def db(path=None):
     con.execute("""CREATE TABLE IF NOT EXISTS shadow_last (model_version TEXT NOT NULL, offer_record_id TEXT NOT NULL,
         content_sha TEXT NOT NULL, shadow_id TEXT NOT NULL, forecast_at TEXT, confirmed_at TEXT,
         PRIMARY KEY (model_version, offer_record_id))""")
+    shadow_archive.install(con)
     con.commit()
     return con
 
@@ -270,10 +271,13 @@ class Recorder:
         self.written, self.skipped, self.unchanged = 0, {}, 0
         self.context, self.gdb = {}, None
         self.con = db(path) if self.art else None
+        self.retention = None
         if self.con is not None:
-            self.con.execute("DELETE FROM shadow_forecasts WHERE forecast_at < datetime('now', ?)",
-                             (f"-{RETENTION_DAYS} days",))
-            self.con.commit()          # release the write lock now (a second shadow recorder shares shadow.db)
+            try:
+                self.retention = shadow_archive.rotate(self.con, forecast_at, RETENTION_DAYS)
+            except Exception as exc:  # keep all hot rows and surface the failure independently of model recording
+                self.con.rollback()
+                self.retention = {"state": "error", "error": type(exc).__name__, "rotated": 0}
 
     @classmethod
     def for_league(cls, scon, hcon, league, forecast_at, absences, up, gdb=None):
@@ -352,7 +356,7 @@ class Recorder:
             self.con.close()
         return {"model_version": VERSION, "artifact": (self.art or {}).get("sha"), "written": self.written,
                 "unchanged": self.unchanged, "skipped": self.skipped, "enabled": enabled(),
-                "markets": sorted((self.art or {}).get("markets", {}))}
+                "markets": sorted((self.art or {}).get("markets", {})), "retention": self.retention}
 
 
 REPORT_MAX_AGE_H = 24
