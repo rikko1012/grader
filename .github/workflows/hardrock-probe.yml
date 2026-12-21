@@ -8,7 +8,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Compare completed stat histories to the league game logs
+      - name: Validate skater totals and athlete key formats
         shell: python
         run: |
           import json, urllib.request, urllib.error, re, gzip
@@ -35,7 +35,20 @@ jobs:
               print("catalog-format",k,Counter('ok' if r['market_type']==r['wager_type']+'_over_under_player_'+str(r['subject_id']) else 'other' for r in rows),Counter(type(r['updated_at']).__name__ for r in rows))
               print("catalog-payout",k,Counter('greater' if float(o['payout_multiplier'])>1 else 'small' for r in rows for o in r['options'] if o.get('status')=='active' and o.get('payout_multiplier')))
               print("catalog-period",k,Counter((str(r.get("season")),str(r.get("season_type"))) for r in rows))
-              if k!='nhl':continue
+              if k!='nhl':
+                  r=rows[0];sid=str(r['subject_id'])
+                  if not re.fullmatch('[a-zA-Z0-9_-]{1,32}',sid):continue
+                  time.sleep(1.1)
+                  req=urllib.request.Request('https://api.sleeper.app/players/'+k+'/'+sid,headers={'User-Agent':'PropGrader/1.0 (+https://propsgrader.com)', 'Accept':'application/json'})
+                  try:
+                      with urllib.request.urlopen(req,timeout=12) as rr:p=json.loads(rr.read(100000))
+                  except urllib.error.HTTPError as err:
+                      print('catalog-player-http',k,err.code)
+                      if err.code in (401,403,429):raise SystemExit(0)
+                      continue
+                  if isinstance(p,dict):
+                      print("catalog-player-check",k,'types',{f:type(p.get(f)).__name__ for f in ('espn_id','player_id','team','sport','first_name','last_name','active')},p.get('team'),p.get('sport'),r['options'][0].get('subject_team'),str(p.get('player_id'))==sid,'sidTypes',Counter('numeric' if re.fullmatch('[0-9]+',str(i['subject_id'])) else 'other' for i in rows))
+                  continue
               ids={'1266':8482077,'1268':8481598,'1339':8477495}
               for r in rows:
                   if r['wager_type']!='shots' or r['subject_id'] not in ids:continue
