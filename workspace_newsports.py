@@ -94,6 +94,11 @@ def inventory(srv, sports, budget=1.5):
     retry = bool(pending)
     for sport,future in reads.items():
         if future not in done:
+            # The member deadline is shorter than a remote rebuild. Keep a tab
+            # backed by an open, in-date offer while discovery finishes. Never
+            # resurrect an empty, withdrawn, expired or switched-off snapshot.
+            if sport in _SNAP and visible(sport):
+                listed.add(sport)
             continue
         try:
             if future.result() is None:
@@ -628,6 +633,20 @@ def _record(row, sport, shared=None):
     return rec
 
 
+def _tab_deadline(row):
+    """Last instant this already-validated offer can keep its sport in the picker."""
+    offer = row["offer"]
+    joined = "forecast" in row
+    meta = row["join" if joined else "quote"]
+    deadline = min(_ts(offer["start"]), _ts(meta["expires_at"]), _ts(offer["observed_at"]) + QUOTE_MAX_AGE_S)
+    if joined:
+        deadline = min(deadline, _ts(meta["forecast_confirmed_at"]) + FORECAST_MAX_AGE_S,
+                       _ts(meta["source_checked_at"]) + SOURCE_MAX_AGE_S)
+    if row.get("source_lock"):
+        deadline = min(deadline, _ts(row["source_lock"]) or 0)
+    return deadline
+
+
 def _build(srv, sport):
     query = {"sport": sport}
     if sport in ("nhl", "mlb", "wnba") and os.getenv("SCOUT_RESEARCH_1220") != "0":
@@ -644,6 +663,7 @@ def _build(srv, sport):
         import supplemental_books
         supplemental_books.observe(sport, doc)
     records, index, props, left = [], {}, {}, {}
+    open_until = 0
     shown, expired = {}, {}                  # per book: rows on the board / rows that aged out (newest observed_at)
     checked = [(row, _row_problem(row, sport, now)) for row in (doc.get("rows") or [])[:MAX_ROWS]]
     shared = _shared_workload([row for row, why in checked if not why], sport)
@@ -668,6 +688,7 @@ def _build(srv, sport):
         if k in index:
             continue
         records.append(rec)
+        open_until = max(open_until, _tab_deadline(row))
         index[k] = {"rec": rec, "row": row, "offer": row["offer"]}
         pk = (rec["event"]["id"], rec["player"]["key"], rec["market"]["stat"], rec["market"]["period"])
         props.setdefault(pk, []).append(k)
@@ -698,7 +719,7 @@ def _build(srv, sport):
                     **({"research_weather": doc["research_weather"]} if sport == "cfb" and doc.get("research_weather") else {}),
                     **({"research_maps": doc["research_maps"]} if sport in ("valorant", "cod") and doc.get("research_maps") else {}),
                     **({"research_boxes": doc["research_boxes"]} if sport in ("wnba","cbb","nhl","mlb","cfb") and doc.get("research_boxes") else {}),
-                    "rows": len(records), "left": left}
+                    "rows": len(records), "left": left, "open_until": open_until}
     return 200, body
 
 
@@ -722,7 +743,8 @@ def visible(sport):
     """The tab may show: switch on, and the last good read is recent, current and not empty (in memory only, no I/O)."""
     s = _SNAP.get(sport)
     now = time.time()
-    return (sport in enabled() and s is not None and s["rows"] > 0 and 0 <= now - s["at"] <= SHOW_MAX_AGE_S
+    return (sport in enabled() and s is not None and s["rows"] > 0 and now < s.get("open_until", 0)
+            and 0 <= now - s["at"] <= SHOW_MAX_AGE_S
             and 0 <= now - s["built_at"] <= SNAPSHOT_MAX_AGE_S)
 
 

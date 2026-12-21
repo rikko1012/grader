@@ -1215,3 +1215,42 @@ def test_never_on_lettered_rows_other_sports_or_two_points(ns4_world, monkeypatc
     assert wn._shared_workload([row, other], "cbb") == {}
     monkeypatch.setenv("SCOUT_CBB_SHARED_WORKLOAD", "0")
     assert wn._shared_workload([row], "cbb") == {}
+
+
+def test_pending_inventory_retains_only_still_open_tabs(ns, monkeypatch):
+    from concurrent.futures import Future
+    publish(ns, monkeypatch, "wnba", [offer()])
+    monkeypatch.setenv(SW["wnba"], "1")
+    assert recs(ns, "wnba")
+    current = wn._SNAP["wnba"]
+    t = wn.time.time()
+    assert t < current["open_until"]
+    pending = Future()
+    monkeypatch.setattr(wn, "_INVENTORY", {"wnba": pending})
+    monkeypatch.setattr(wn, "_SNAP", {})
+    def check(**kw):
+        wn._SNAP["wnba"] = {**current, "at": t - wn.SNAP_TTL - 1, **kw}
+        return wn.inventory(None, ["wnba"], budget=0)
+    assert check() == ({"wnba"}, True)
+    assert check(rows=0) == (set(), True)
+    assert check(open_until=t) == (set(), True)
+    assert check(open_until=t, at=t) == (set(), False)
+    assert check(at=t - wn.SHOW_MAX_AGE_S - 1) == (set(), True)
+    assert check(built_at=t - wn.SNAPSHOT_MAX_AGE_S - 1) == (set(), True)
+    # A completed empty refresh wins, including over an earlier positive result.
+    wn._SNAP["wnba"] = {**current, "at": t, "rows": 0, "open_until": 0}
+    pending.set_result(wn._SNAP["wnba"])
+    assert wn.inventory(None, ["wnba"], 0) == (set(), False)
+
+
+def test_picker_uses_the_earliest_deadline_of_each_independent_offer():
+    start = "2030-02-01T10:00:00Z"
+    seen = "2030-02-01T09:50:00Z"
+    stop = "2030-02-01T09:51:00Z"
+    bare = {"offer": {"start": start, "observed_at": seen}, "quote": {"expires_at": start}}
+    assert wn._tab_deadline(bare) == wn._ts(seen) + wn.QUOTE_MAX_AGE_S
+    assert wn._tab_deadline(dict(bare, source_lock=stop)) == wn._ts(stop)
+    assert wn._tab_deadline(dict(bare, quote={"expires_at": stop})) == wn._ts(stop)
+    joined = dict(bare, forecast={}, join={"forecast_confirmed_at": "2030-02-01T06:51:00Z",
+                                           "source_checked_at": seen, "expires_at": start})
+    assert wn._tab_deadline(joined) == wn._ts(stop)
