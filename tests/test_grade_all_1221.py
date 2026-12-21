@@ -335,3 +335,51 @@ def test_ga_letter_rechecks_the_decided_side_and_chance(side, chance, expected):
     card = wn._record(row, "wnba")
     assert bool(card["scout"]["grade"]) is expected
     assert not card["slip_ok"] and not card["scout"].get("units")
+
+
+@pytest.mark.parametrize("legacy", ["0", "1"])
+def test_cached_nfl_raw_letter_never_regains_stake(monkeypatch, legacy):
+    from tests.test_cal_fit_provenance_stake_1203 import _rec, PLAIN_A, FB
+    monkeypatch.setenv("SCOUT_UNITS_ALL", legacy)
+    rec, row = _rec(PLAIN_A, ca=FB)
+    assert rec["scout"]["grade"] == "A" and row["ga"] == open_grades.MARK
+    _not_a_pick(rec, "nfl")
+
+
+@pytest.mark.parametrize("switch", ["GRADE_ALL_OPEN", "EXPANSION_OPEN"])
+def test_cached_soccer_grade_cannot_turn_into_pick_on_rollback(monkeypatch, switch):
+    offer, research, forecast = _exp_setup(grade="A", sample=7, stake_tier="passed", ga="ga-1", ga_hold="hc-1")
+    monkeypatch.setenv(switch, "0")
+    rec = _exp_rec(offer, research, forecast)
+    assert rec["scout"]["grade"] == "Lean" and not rec["slip_ok"]
+    _not_a_pick(rec)
+
+
+def test_personal_tracking_keeps_receipt_but_cannot_price_entry(cs2):
+    import json
+    import types
+    from unittest.mock import patch
+    import workspace_api as api
+    import workspace_sports as ws
+    doc,m,q = _ws_doc(X_OPEN)
+    q["g"] = 1
+    nba,x = ws.record_of("nba",doc,m,q,{})
+    x["rec"] = json.dumps(nba)
+    leg = dict(book="prizepicks",side="over",row_id=x["rid"],rev=x["rev"],line=x["l"],read_rev=x["read_rev"],shown_p=.66)
+    snap = {"index":{(leg["book"],leg["row_id"]):x},"at":NOW.timestamp(),"feeds":{leg["book"]:{"state":"ok"}}}
+    with patch.object(ws,"snapshot",return_value=snap), patch.object(ws,"live_check",return_value={"ok":True}):
+        res = ws.check_leg(None,leg,"nba",NOW)
+        assert res["ok"] and res["_ev"]["p"] is None
+        assert ws.payload(x, leg, res, {})["forecast_units"] == 0
+        _not_a_pick(nba)
+    x = _cs2_row(graded_line=30.5)
+    cs = api.record_of(x)
+    fc = dict(state="ok",pick_status="open",line=x["line"],pick=x["side"],model_version=x["graded_model"],logged_at=x["graded_at"],
+              p_pick=x["p"],units=x["units"],grade=x["grade"])
+    leg = dict(book=x["book"],side="over",row_id=x["id"],rev=api.offer_rev(x),line=x["line"],read_rev=api.read_rev(x),shown_p=.61)
+    srv = types.SimpleNamespace(shared=lambda *a,**kw:(True,fc),slip_leg_check=lambda *a,**kw:None)
+    snap = {"index":{(x["book"],x["id"]):x},"at":NOW.timestamp(),"feeds":{x["book"]:{"state":"ok"}}}
+    res = api.check_leg(srv,leg,snap,{},NOW)
+    assert res["ok"] and res["_ev"]["p"] is None
+    assert api._payload(x, leg, res, {})["forecast_units"] == 0
+    _not_a_pick(cs)

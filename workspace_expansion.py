@@ -661,10 +661,13 @@ def _record(o, research, forecast=None):
         record['slip_ok'] = (f.get('settlement_scope') != 'regulation_plus_extra_time' and
                              f.get('component_model') not in _unsettled_components() and
                              not (o['sport'] == 'soccer' and f.get('history_scope') in UNSETTLED_SOCCER_SCOPES))
-        if ga:
+        # A cached worker-only grade retains its restriction through a web-first rollback.
+        if ga or f.get('ga') == GA_MARK:
             # ga-1 (owner 2026-12-21 "grade any prop", LETTERS ONLY): the letter and chance show; 0U, never a slip leg, POTD or
             # alert pick
             sc_ = record['scout']
+            if not ga and not held:
+                sc_['grade'] = 'Lean'
             sc_.update(units=0.0 if sc_.get('units') is not None else None, stake_reason=GA_STAKE_TEXT, ga=GA_MARK)
             if 'units_model' in sc_:
                 sc_['units_model'] = 0.0

@@ -854,6 +854,8 @@ def check_leg(srv, leg, snap, feeds, now):
     label = LABEL.get(book, book)
     if x is None:
         return {"ok": False, "problems": [_pr(1, "gone", "This line is no longer on the board.")], "current": None}
+    # Personal tracking remains available, but a research letter cannot price an entry.
+    grade_only = _shown_grade(x) == "held" and _sel_opened(x)
     problems = []
     feed = (snap.get("feeds") or {}).get(book) or {}
     if feed.get("state") in ("failed", "stale") or now.timestamp() - snap["at"] > SNAP_MAX_AGE_S:
@@ -895,7 +897,7 @@ def check_leg(srv, leg, snap, feeds, now):
             "_ident": {"nick": _nick(x), "prop": x.get("prop"), "scope": x.get("scope") or "12", "match_slug": _slug_of(x), "match_key": event_id(x)[0], "platform": _book(x), "line": x.get("line"), "side": side},
             "_rule": {"sport": "cs2", "book": book, "team": x.get("team_name") or x.get("team"), "nick": _nick(x), "side": side, "event": event_id(x)[0]},
             "_ev": {"name": _nick(x), "sport": "cs2", "match": event_id(x)[0], "line": x.get("line"), "multiplier": x.get("higher") if side == "over" else x.get("lower"), "on_side": side == _side(x),
-                    "p": x.get("p"), "tag": x.get("graded_model"), "prop": x.get("prop"), "scope": x.get("scope") or "12", "line_type": line_type_of(x)}}
+                    "p": None if grade_only else x.get("p"), "tag": x.get("graded_model"), "prop": x.get("prop"), "scope": x.get("scope") or "12", "line_type": line_type_of(x)}}
 
 
 def _n(x):

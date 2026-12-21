@@ -795,6 +795,10 @@ def record_of(lg, doc, m, q, view):
     # n4s-1 / pb-1 (sports/board_view): a shown side with no stake (precedence no_edge > push_basis; a cf-1 calibration
     # fallback Lean carries no stake block at all, see below)
     no_stake = None if not (lean and grade) else "no_edge" if signal.get("pe") is False else "push_basis" if signal.get("pb") else None
+    # A cached pre-marker forecast can still carry the calibration failure on ca.
+    # Keep the displayed side and grade, but never apply a legacy stake floor.
+    if lg == "nfl" and lean and grade in ("A", "B", "C") and (q.get("ca") or {}).get("calfb"):
+        signal = dict(signal, ga="ga-1")
     if lean and grade and signal.get("ga"):
         no_stake = "grade_only"     # ga-1: an opened letter - 0U, never a leg (no_edge / push_basis never mark such a quote)
     # pb-2 display basis: keyed on the SERVER's x.pbasis / x.pp (a board built before pb-2 has neither - then every chance
@@ -908,6 +912,8 @@ def record_of(lg, doc, m, q, view):
          "lean": lean, "start": ev.get("start_utc"), "started": bool(ev.get("started") or ev.get("locked")), "e": m.get("e"), "pid": m.get("pid"), "name": m.get("n") or "", "team": team, "st": m.get("st"),
          "scope": scope, "rev": rec["offer"]["revision"], "read_rev": rec["scout"]["read_rev"], "rid": rid, "pkey": pkey, "variant":q.get('v'),
          "line_type": rec["market"]["line_type"], "oid": oid}
+    if rec["scout"].get("ga"):
+        x["ga"] = rec["scout"]["ga"]
     if str(signal.get("b") or "").startswith("av_"):
         # fix-labels-1220 (D7): server-side only (never in the board body) - workspace_listings names the same fact on period rows
         x["av"], x["av_t"] = signal["b"], signal.get("t")
@@ -1951,7 +1957,7 @@ def check_leg(srv, leg, lg, now):
             "_x": x, "_ident": {"nick": x["pkey"], "prop": x["st"], "scope": x["scope"], "match_slug": x["e"], "match_key": x["e"], "platform": book, "line": x["l"], "side": side},
             "_rule": {"sport": lg, "book": book, "team": f"{lg}:{x['team']}" if x["team"] else "", "nick": x["name"], "side": side, "event": x["e"]},
             "_ev": {"name": x["name"], "sport": lg, "match": x["e"], "line": x["l"], "multiplier": offered, "on_side": side == x["lean"],
-                    "p": None if x["po"] is None else (x["po"] if side == "over" else x["pu"]), "tag": x["model"], "prop": x["st"], "scope": x["scope"]}}
+                    "p": None if x.get("ga") or x["po"] is None else (x["po"] if side == "over" else x["pu"]), "tag": x["model"], "prop": x["st"], "scope": x["scope"]}}
 
 
 def payload(x, leg, res, e):
