@@ -1047,6 +1047,7 @@ def board(root, sport, env=None, now=None):
     if not member_on(sport, env):
         return 404, {"error": "not found"}
     from .current_quotes import current
+    from . import player_images
     doc = current(root, sport, env, now)
     if doc is None:
         return 503, {"error": "board_unavailable"}
@@ -1060,6 +1061,7 @@ def board(root, sport, env=None, now=None):
         nsp.load(art)                                   # stat per call (re-read when the file changes): the key below follows it
     research_on = env.get("SCOUT_RESEARCH_1220") != "0"
     key = (doc["built_at"], id(doc), str(root), art, nsp._cache.get("key") if art else None, research_on)
+    key += (player_images.stamp(Path(root) / sport),)
     hit = _BOARD.get(sport)
     key += valcod_board_key(root, sport, env)           # valcod-1220: a new / changed / expired cohort artifact re-gates
     physical_key = physical_release.board_key(root, sport, env)
@@ -1070,6 +1072,9 @@ def board(root, sport, env=None, now=None):
     if hit is not None and hit[0] == key:
         return 200, hit[1]
     public = regate(doc, env)
+    images = player_images.for_board(Path(root) / sport, sport, public["rows"])
+    if images:
+        public["images"] = images
     if not research_on:  # Also honor rollback while the file is still from the previous build.
         public.pop("research_maps", None)
         public.pop("research_boxes", None)

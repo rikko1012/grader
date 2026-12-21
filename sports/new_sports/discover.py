@@ -4,7 +4,7 @@ import hashlib
 import os
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
-from . import entities,facts
+from . import entities,facts,player_images
 from .collect import Client,ESPN
 from .archive import save
 from .identity import key,instant,team_keys,offer_team_keys
@@ -172,6 +172,8 @@ def batch(sport,day,root,max_details=4,client=None):
         facts.append(directory,sport,'roster',t['id'],{'team':t,'players':players},seen)
         save(p,{'observed_at':seen,'team':t,'players':players,
                 **({'requested_limit':500} if sport=='cfb' else {})});completed+=1
+        if sport != 'mlb':
+            player_images.remember(directory,sport,'roster',body)
         done.add(str(t['id']))
         save(state_path,_calendar_state(dates,offset,extra,done,at,False) if priority else
              {'date_index':offset,'date':str(date),'done_teams':sorted(done),'checked_at':at})
