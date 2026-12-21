@@ -117,3 +117,29 @@ def test_readers_only_treat_the_event_read_as_withdrawn(monkeypatch):
     monkeypatch.setattr(betrivers.net, "get_json", refused)
     r = betrivers.BetRivers().props(lg, ev)
     assert r.error and r.blocked and not r.withdrawn
+
+
+def test_withdrawn_reads_never_reset_the_failure_streak(db, monkeypatch):
+    """A book whose every event 404s escalates its backoff across passes (60 s, 120 s, ...): the 404s are no success."""
+    monkeypatch.setattr(betrivers.net, "get_json", Net({"g1", "g2"}))
+    prov = Rivers([_game("g1", 600), _game("g2", 900)])
+    t, waits = NOW, []
+    for _ in range(3):
+        s = book_worker.run_once(db, ("nba",), t, {"betrivers": prov}, probe=False)
+        until = datetime.fromisoformat(s["providers"]["betrivers"]["cooling_down_until"].replace("Z", "+00:00"))
+        waits.append((until - t).total_seconds())
+        for g in ("g1", "g2"):                                   # make both games due again for the next pass
+            store.set_due(db, "betrivers", "nba", g, until)
+        t = until + timedelta(seconds=1)
+    assert waits[0] < waits[1] < waits[2], waits
+    st = store.provider_state(db, "betrivers")
+    assert st["failures"] == 3 and not st["last_ok_at"]
+    assert store.setting(db, "ok_at:betrivers:nba") is None
+
+
+def test_one_withdrawn_event_never_counts_as_a_last_ok_read(db, monkeypatch):
+    monkeypatch.setattr(betrivers.net, "get_json", Net({"g1"}))
+    prov = Rivers([_game("g1", 60)])
+    book_worker.run_once(db, ("nba",), NOW, {"betrivers": prov}, probe=False)
+    st = store.provider_state(db, "betrivers")
+    assert st["failures"] == 0 and not st["cooldown_until"] and not st["last_ok_at"]

@@ -613,10 +613,12 @@ def _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared=None):
                 new, removed = store.save_offers(db, fid, name, key, ev.provider_event_id, event_key, res.offers,
                                                  complete, now=seen)
                 store.finish_fetch(db, fid, res, len(res.offers), new, removed, now=now)
+                withdrawn = complete and getattr(res, "withdrawn", False)
                 if complete:
-                    store.note_result(db, name, res, now=now)
+                    if not withdrawn:                           # feeds-noblock-1221: a 404 event proves nothing about the
+                        store.note_result(db, name, res, now=now)   # book: no failure, and no success (streak / last ok)
                     nd = schedule.next_due(ladder, ev.start, now)
-                    if getattr(res, "withdrawn", False):        # feeds-noblock-1221: a 404 event waits its rung
+                    if withdrawn:                               # feeds-noblock-1221: a 404 event waits its rung
                         gone[name] = gone.get(name, 0) + 1
                     elif not res.offers and prov.kind != "feed":      # props not posted yet (night before): a free
                         nd = min(nd, now + timedelta(minutes=NOT_POSTED_RECHECK_MIN))  # feed is re-checked soon, not
@@ -642,11 +644,12 @@ def _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared=None):
                     if getattr(res, "hung", False):
                         budget.skip(name, key, res.error, sum(1 for w in work[wi + 1:] if w[1] == name))
                 continue
-            if not getattr(res, "withdrawn", False):
+            if not withdrawn:
                 read_ok[name] = read_ok.get(name, 0) + 1
             if sink is not None:
                 sink(name, lg, event_key, res.offers, True, iso(seen))
-            _ok_at(db, name, key, seen, now)
+            if not withdrawn:
+                _ok_at(db, name, key, seen, now)
             if budget is not None:
                 budget.spent(name, key, fetch_s=t1 - t0, write_s=budget.clock() - t1, reads=1)
         for name, n in gone.items():                    # every event read of this league answered 404: the route, not the

@@ -10,7 +10,7 @@ import pytest
 
 import book_providers as bp
 import pickem_extra as extra
-from tests.test_pickem_readers import CS2_ID, Fake, NOW, load
+from tests.test_pickem_readers import dabble_mode, CS2_ID, Fake, NOW, load
 
 
 @pytest.fixture(autouse=True)
@@ -149,15 +149,18 @@ def tick(path, now, source):
     return bp.state("dabble")
 
 
-def test_primary_first_and_no_member_side_effects(tmp_path, monkeypatch):
-    monkeypatch.setenv("SCOUT_DABBLE_POLITE", "0")    # feeds-noblock-1221: the old read schedule (the rollback path)
+@pytest.mark.parametrize("polite", [False, True])
+def test_primary_first_and_no_member_side_effects(tmp_path, monkeypatch, polite):
+    dabble_mode(monkeypatch, polite)    # feeds-noblock-1221: rollback path and polite mode (flat 180 s ladder)
     src = Recorded()
     st = tick(tmp_path, NOW, src)
     assert len(st["offers"]) == 5 and {r["sport"] for r in st["offers"]} == {"cs2", "lol"}
     assert len(src.calls) == 9 and src.event[1] in src.calls[-2][0] and src.event[0] in src.calls[-1][0]
     assert all(kw["tries"] == 1 and kw["timeout"] <= 5 for _, _, kw in src.attempts[-2:])
     assert "nhl" not in bp.providers()["dabble"]["sports"] and not bp.offers("dabble", "nhl", NOW)
-    assert not list(tmp_path.iterdir())
+    # polite mode keeps only the request budget's send times (no URL, header, body or price)
+    files = sorted(str(f.relative_to(tmp_path)).replace("\\", "/") for f in tmp_path.rglob("*") if f.is_file())
+    assert files == ([".cache/feed-budget-dabble.json"] if polite else [])
     row, = extra.offers("nhl", NOW)
     row["teams"].clear()
     assert len(extra.offers("nhl", NOW)[0]["teams"]) == 2
