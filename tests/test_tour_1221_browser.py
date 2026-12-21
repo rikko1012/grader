@@ -59,7 +59,7 @@ def guide_checks(p, tag):
     notify = sec("notify")
     assert "Bell" in notify and "What\u2019s new" in notify and "Never a win, loss or money total" in notify and "?" in notify, notify
     assert "? button in the header" in sec("more")
-    assert "Price research" in sec("edge")
+    assert "Price research" in sec("edge") and "In Arbitrage, a Stake calculator" in sec("edge") and "In EV: Advanced EV" not in sec("edge")
     text = p.evaluate("document.getElementById('sc-guide').innerText")
     for bad in BANNED:
         assert not re.search(bad, text, re.I), bad

@@ -83,3 +83,13 @@ def test_key_and_flag_off_unchanged():
 def test_css_probe_matches_the_distinct_stylesheet():
     css = (ROOT / "web" / "v3" / "distinct.css").read_text(encoding="utf-8")
     assert "html[data-ui-v3] .dx-card{" in css                              # distinctOn() reads this rule from /v3/member.css
+
+
+def test_price_research_names_each_worksheet_under_its_own_view():
+    """pricing.js: the EV view gets Advanced EV only; Arbitrage gets the Stake calculator and Middles (never all three under EV)."""
+    pricing = (ROOT / "web" / "v3" / "pricing.js").read_text(encoding="utf-8")
+    assert "const tabs = (ctx?.mode === 'ev' ? ['ev'] : ['arb','middles'])" in pricing
+    assert "const panes = {ev: 'Advanced EV', arb: 'Stake calculator', middles: 'Middles'};" in pricing
+    assert "In EV: Advanced EV" not in CODE
+    assert "if (hubBtn('ev')) pr.push('In EV, Advanced EV " in CODE
+    assert "if (hubBtn('arb')) pr.push('In Arbitrage, a Stake calculator " in CODE
