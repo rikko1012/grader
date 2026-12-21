@@ -1701,16 +1701,28 @@ export function mount(C) {
     const p=EXTRA.find(e=>e.id===H.book);
     return `${esc(p?.label||H.book)} lists no lines for ${H.sport==='all'?'these games':esc(SPORTS[H.sport]||H.sport)} right now.`;
   }
+  const comparisonLabel=n=>`${n.toLocaleString()} view-only comparison${n===1?'':'s'}`;
   function extraBanner() {
-    if(H.extraState?.secondary||additionalCount(H.book,visibleSports())&&!H.extraRecs.length)return '';
+    const comparisons=additionalCount(H.book,visibleSports());
+    if(H.extraState?.secondary||comparisons&&!H.extraRecs.some(r=>r.offer.platform===H.book&&
+      (H.sport==='all'||H.sport===r.sport)&&!C.started(r)&&!unavailableReason(r)))return '';
     const x=H.extraState,p=EXTRA.find(e=>e.id===H.book),label=esc(p?.label||H.book),u=extraUnready();
     if(u)return `<p class="h-extra-state${u.loading?'':' h-warning'}" role="status">${u.text}</p>`;
-    if(isReference(H.book))return `<details class="h-extra-state"><summary>${label} lines${x?.at?` · read ${esc(age(x.at))}`:''} · reference, side not supplied</summary><p>${label} player lines via ESPN, with the American odds ESPN reports. The feed does not say which side each price belongs to, so no price is assigned to Over or Under. Reference only: never in EV, Arbitrage or a slip; slips stay PrizePicks or Underdog entries.</p></details>`;
+    if(!comparisons&&isReference(H.book))return `<details class="h-extra-state"><summary>${label} lines${x?.at?` · read ${esc(age(x.at))}`:''} · reference, side not supplied</summary><p>${label} player lines via ESPN, with the American odds ESPN reports. The feed does not say which side each price belongs to, so no price is assigned to Over or Under. Reference only: never in EV, Arbitrage or a slip; slips stay PrizePicks or Underdog entries.</p></details>`;
     /* QA 2026-12-10 books-9: the member-facing rule text (book_providers.json rules.member: no field names, repo paths or hedges), one
        period per sentence, and only a public https source is linked (an internal path is never shown) */
     const r=p?.rules||{},m=r.member||null,src=(r.sources||[]).filter(s=>/^https:\/\//.test(s.url||'')).map(s=>`<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url.replace(/^https:\/\//,'').replace(/[?#].*$/,''))}</a>`).join(' · ');
     const dot=s=>esc(String(s).trim().replace(/\.+$/,''))+'.',pick=m?m.pick_price:r.pick_price,pay=m?m.entry_payout:r.entry_payout,flex=m?m.flex:r.flex;
     const facts=`${pick?`<p>Price: ${dot(pick)}</p>`:''}${pay?`<p>Entry payout: ${dot(pay)}</p>`:''}${flex?`<p>Flex: ${dot(flex)}</p>`:''}${m?.line?`<p>Lines: ${dot(m.line)}</p>`:''}${m?.push?`<p>Push: ${dot(m.push)}</p>`:''}${src?`<p>Rules source: ${src}</p>`:''}`;
+    /* A single league can have both ordinary lines and independent comparisons.
+       The main feed's timestamp and grading policy only describe its own rows. */
+    if(comparisons){
+      const scope=isReference(H.book)?'ESPN reports the other prices without identifying a side.':
+        x.graded?'Grades apply only to eligible lines. Check each line for its grade or hold.':
+        'Check each line for its available tools.';
+      const stamp=x.at?checkedAgo(Date.parse(x.at)):'';
+      return `<details class="h-extra-state"><summary>${label} · ${comparisonLabel(comparisons)}</summary><p>Comparison prices have no grade or stake and cannot be added to a slip. ${scope}</p>${stamp?`<p>Other ${label} lines · ${esc(stamp)}</p>`:''}${facts}</details>`;
+    }
     /* the CS2 sentence only where the tab can show a CS2 or LoL line */
     const esp=(H.sport==='all'?(p?.sports||[]):[H.sport]).some(s=>s==='cs2'||s==='lol');
     /* dfs-1 (SCOUT_DFS_<PLATFORM>): the platform's rows are graded by the PrizePicks / Underdog rules; slips stay PrizePicks or Underdog */
@@ -3625,13 +3637,14 @@ export function mount(C) {
     if(n===0)return `${label} lists no open lines for ${sportList(sportsHere)} right now.`;
     return H.bookLinesAt&&H.bookLines?`${label} lines could not be counted just now. Grader retries on its own schedule.`:`Counting ${label} lines…`;
   }
-  function covTools({group,id,primary=[],sports=[]}){
+  function covTools({group,id,primary=[],sports=[],comparisons=0}){
     if(group==='reference')return {text:'Research only',title:'Reference prices are excluded from EV, Arbitrage and slips'};
     if(id==='prizepicks'||id==='underdog')return {text:['Slip',EVB?'EV':''].filter(Boolean).join(' · ')};
     const priced=(H.bookAbout?.[id]?.priced||[]).filter(s=>primary.includes(s));
     const tools=group==='sportsbook'&&priced.length?[EV_ON?'EV':'',ARB_ON?'Arbitrage':''].filter(Boolean):[];
     if(!tools.length)return {text:'Research only'};
-    return {text:tools.join(' · ')+(priced.length<sports.length?` (${priced.map(s=>SPORTS[s]||s).join(', ')})`:'')};
+    return {text:tools.join(' · ')+(priced.length<sports.length?` (${priced.map(s=>SPORTS[s]||s).join(', ')})`:'')+
+      (comparisons?' · eligible lines only':'')};
   }
   function coverageRows(){
     const sp=allowed(),rows=[];
@@ -3653,8 +3666,13 @@ export function mount(C) {
       const states=[...here.map(s=>f[s]?.state).filter(Boolean),...(kept?['stale']:[])];
       const at=Math.max(0,...here.map(s=>Date.parse(f[s]?.at)).filter(Number.isFinite),
         ...supplemental(x.id,here).map(r=>Date.parse(r.offer.seen_at)).filter(Number.isFinite));
-      const primary=pos.filter(([s,n])=>n>additionalCount(x.id,[s])).map(([s])=>s);
-      rows.push({id:x.id,label:x.label,group:covGroup(x),primary,sports:pos.length?pos.map(([s])=>s):here,by:pos,n:known.length?pos.reduce((a,[,v])=>a+v,0):null,at,states,graded:!!x.graded&&primary.length>0});
+      const primary=[];let comparisons=0;
+      for(const [s,n] of pos){
+        const extra=additionalCount(x.id,[s]);
+        comparisons+=extra;
+        if(n>extra)primary.push(s);
+      }
+      rows.push({id:x.id,label:x.label,group:covGroup(x),primary,comparisons,sports:pos.length?pos.map(([s])=>s):here,by:pos,n:known.length?pos.reduce((a,[,v])=>a+v,0):null,at,states,graded:!!x.graded&&primary.length>0});
     }
     for(const [id] of exchanges){
       const by=sp.map(s=>[s,additionalCount(id,[s])]).filter(([,n])=>n>0);
@@ -3676,10 +3694,12 @@ export function mount(C) {
     const row=b=>{
       const t=covTools(b),checked=checkedAgo(b.at),why=b.n>0?'':b.app&&b.n==null?`Counting ${b.label} lines…`:covReason(b.label,b.states,b.sports,b.n);
       const name=b.n>0?`<button type="button" class="h-cov-open" data-hub="book-open" data-id="${esc(b.id)}" aria-label="${esc(`${b.label}: ${plural(b.n,'open prop')}. Open on the board`)}"><b>${esc(b.label)}</b> <span aria-hidden="true">→</span></button>`:`<b>${esc(b.label)}</b>`;
-      const tag=b.group==='reference'?'<small class="h-cov-tag h-cov-ref">'+(b.n>0?'Reference':'Reference · side not supplied')+'</small>':b.graded?'<small class="h-cov-tag">Graded'+(b.primary.length<b.sports.length?' · '+esc(b.primary.map(s=>SPORTS[s]||s).join(', ')):'')+'</small>':'';
+      const grade=b.comparisons?'Grades on eligible lines':'Graded';
+      const tag=b.group==='reference'?'<small class="h-cov-tag h-cov-ref">'+(b.n>0?'Reference':'Reference · side not supplied')+'</small>':b.graded?'<small class="h-cov-tag">'+grade+(b.primary.length<b.sports.length?' · '+esc(b.primary.map(s=>SPORTS[s]||s).join(', ')):'')+'</small>':'';
+      const mixed=b.comparisons&&b.primary.length?`<small>${comparisonLabel(b.comparisons)}</small>`:'';
       const search=[b.label,COV_GROUPS.find(g=>g[0]===b.group)[1],t.text,...b.sports.map(s=>SPORTS[s]||s),b.group==='reference'?'reference':''].join(' ').toLowerCase();
       return `<tr data-cov="${esc(search)}" data-cov-id="${esc(b.id)}"><td class="h-cov-book" data-label="Book">${H.research?.bookLogo?.(b.id)||''}${name}${tag}</td><td data-label="Sports">${esc(b.sports.map(s=>SPORTS[s]||s).join(' · ')||'—')}</td>`
-        +`<td data-label="Open props" class="h-cov-n">${b.n>0?`<b>${b.n.toLocaleString()}</b>${b.by.length>1?`<small>${b.by.map(([s,n])=>`${n.toLocaleString()} ${esc(SPORTS[s]||s)}`).join(' · ')}</small>`:''}`:b.n===0?'<b>0</b>':'<b>—</b>'}${why?`<small class="h-cov-why">${esc(why)}</small>`:''}</td>`
+        +`<td data-label="Open props" class="h-cov-n">${b.n>0?`<b>${b.n.toLocaleString()}</b>${b.by.length>1?`<small>${b.by.map(([s,n])=>`${n.toLocaleString()} ${esc(SPORTS[s]||s)}`).join(' · ')}</small>`:''}`:b.n===0?'<b>0</b>':'<b>—</b>'}${mixed}${why?`<small class="h-cov-why">${esc(why)}</small>`:''}</td>`
         +`<td data-label="Tools"${t.title?` title="${esc(t.title)}"`:''}>${esc(t.text)}</td><td data-label="Last check">${checked?esc(checked.replace(/^c/,'C')):'—'}</td></tr>`;
     };
     box.innerHTML=`<div class="h-section-head"><div><span class="h-eyebrow">BOOKS / COVERAGE</span><h2 id="hub-books-strip-title">Books and exchanges</h2><p>Choose a source to see its current player lines.</p></div></div>

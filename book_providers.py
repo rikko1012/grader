@@ -47,6 +47,7 @@ from pathlib import Path
 import dabble_resume
 import pickem_extra
 import pickem_pages
+import sleeper_extra
 
 CONFIG_PATH = Path(__file__).with_name("book_providers.json")
 UA = "1TimeScout/1.0 (+https://cs2-scout.onrender.com; partner line reader)"
@@ -311,29 +312,39 @@ def poll_sleeper(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=tim
     st["attempt_at"] = now
     if not st["players"]:
         st["players"] = load_players(data_dir)
+    active = sleeper_extra.leagues()
+    url = sleeper_extra.lines_url(st, feed["lines_url"], active)
+    started = clock() if active else None
     try:
         st["requests"] += 1
-        status, raw, etag = fetch(feed["lines_url"], etag=st["etag"], timeout=feed["timeout_s"], tries=feed["tries"])
+        status, raw, etag = fetch(url, etag=st["etag"], timeout=feed["timeout_s"], tries=feed["tries"])
         st["last_status"] = status
         if status == 304:
-            if st.get("_body") is None:
+            if st.get("_body") is None or (active and (not st["etag"] or "_extra_source" not in st)):
                 st["etag"] = None
                 raise FetchError("not modified, but no copy is held")
             st["not_modified"] += 1
             body = st["_body"]
         else:
             body = json.loads(raw)
+            if active:
+                sleeper_extra.capture(st, body, active, now, p["stats"])
             st["etag"] = etag
             # keep only our sports' rows without the history arrays (a few hundred KB), never the whole answer
             drop = ("recent_performance", "pick_stats")
             st["_body"] = [{k: v for k, v in r.items() if k not in drop} for r in body
-                           if isinstance(r, dict) and r.get("sport") in SLEEPER_SPORT] if isinstance(body, list) else []
+                           if isinstance(r, dict) and isinstance(r.get("sport"), str)
+                           and r["sport"] in SLEEPER_SPORT] if isinstance(body, list) else []
             del raw
             body = st["_body"]
     except FetchError as e:
         on_failure(st, feed, now, e)
         return st
-    except ValueError:
+    except (TypeError, ValueError):
+        if active:
+            st["extra_rows"] = {}
+            st.pop("_extra_source", None)
+            st["etag"] = None
         on_failure(st, feed, now, FetchError("unreadable answer"))
         return st
     stats = p["stats"]
@@ -342,13 +353,24 @@ def poll_sleeper(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=tim
     # audit-1215 #11: a refused lookup (429 / 403 / Retry-After) holds the name LOOKUPS only (st["lookups_until"]); the
     # lines poll keeps its own cadence and freshness. Players without a name stay unshown, as before.
     looked, changed = 0, False
-    for sport, sid in sorted(wanted):
+    keep_s = feed["player_cache_days"] * 86400
+    # Supplemental identities use only the unneeded tail of the same lookup budget.
+    extra = sleeper_extra.lookup_order(st, now, keep_s, wanted, feed["player_lookups_per_poll"]) if active else []
+    for sport, sid in sorted(wanted) + extra:
         if looked >= feed["player_lookups_per_poll"] or now < (st.get("lookups_until") or 0.0):
             break
+        secondary = (sport, sid) not in wanted
+        code, timeout = SLEEPER_CODE.get(sport, sport), feed["timeout_s"]
+        if secondary:
+            left = sleeper_extra.MAX_SECONDS - (clock() - started) - feed["player_lookup_gap_s"]
+            if left < 1:
+                break
+            timeout = min(left, timeout, sleeper_extra.MAX_FETCH)
+            sleeper_extra.attempt(st, sport, sid)
         looked += 1
         try:
             st["requests"] += 1
-            _, raw, _ = fetch(feed["player_url"].format(sport=SLEEPER_CODE[sport], id=sid), timeout=feed["timeout_s"], tries=1)
+            _, raw, _ = fetch(feed["player_url"].format(sport=code, id=sid), timeout=timeout, tries=1)
             doc = json.loads(raw) if raw else None
         except FetchError as e:
             if e.status in (403, 429) or e.retry_after:
@@ -357,13 +379,15 @@ def poll_sleeper(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=tim
                         min(feed["backoff_max_s"], feed["backoff_base_s"] * 2 ** (st["lookup_failures"] - 1)))
                 if e.status == 403:   # a refusal is never worked around: the provider path's 403 floor (on_failure)
                     wait = max(wait, feed.get("refused_backoff_s", feed["backoff_max_s"]))
-                st["lookups_until"] = now + wait
+                st["lookups_until"] = now + wait + (max(0, clock() - started) if secondary else 0)
                 st["lookup_status"], st["lookup_error"] = e.status, ("player lookups refused: " + str(e))[:80]
                 break
             doc = None
         except ValueError:
             doc = None
-        if isinstance(doc, dict) and doc.get("player_id"):
+        if sport in active and sleeper_extra.remember(st, sport, sid, doc, now):
+            st["lookup_failures"], st["lookup_error"] = 0, None
+        if not secondary and isinstance(doc, dict) and doc.get("player_id"):
             st["players"].setdefault(sport, {})[sid] = {"name": player_name(doc, sport), "team": doc.get("team"), "at": now}
             st["lookup_failures"], st["lookup_error"] = 0, None
             changed = True
@@ -375,10 +399,11 @@ def poll_sleeper(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=tim
         except OSError:
             pass
         offers, skipped, _ = parse_sleeper(body, now, _names(st["players"]), stats)
-    keep_s = feed["player_cache_days"] * 86400
     for sport in list(st["players"]):
         st["players"][sport] = {k: v for k, v in st["players"][sport].items() if now - (v.get("at") or 0) <= keep_s}
     st.update(offers=offers, skipped=skipped, parsed_at=now)
+    if active:
+        sleeper_extra.publish(st, now, feed)
     on_success(st, feed, now)
     # the admin status names a lookup refusal while its hold lasts; the lines read stays a success (no failure, backoff or stale)
     if st.get("lookup_error") and now < (st.get("lookups_until") or 0.0):
@@ -1646,7 +1671,8 @@ def health(now=None):
             if row["enabled"] and st.get("extra_status") and pickem_extra.enabled(pid):
                 row.update(extra_status=st["extra_status"],
                            extra_rows={s: sum(r["seen"] <= now < r["expires"] for r in rows)
-                                       for s, rows in st.get("extra_rows", {}).items()})
+                                       for s, rows in st.get("extra_rows", {}).items()
+                                       if pid != "sleeper" or s in sleeper_extra.leagues()})
         elif p.get("source") == "thunderpick":           # tp-props-1: read from the Thunderpick poller, never polled here
             row.update(state="off" if not row["enabled"] else "via Thunderpick poller", stale_after_s=p["feed"]["stale_after_s"],
                        note=p["feed"].get("note"))
