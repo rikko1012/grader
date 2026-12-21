@@ -440,19 +440,35 @@ def update_index(root, db, *, deadline, clock=time.monotonic, page=None):
                 db.execute("INSERT OR REPLACE INTO meta VALUES('skipped',?)", (json.dumps(dict(skipped)),))
         more = con.execute("SELECT 1 FROM forecasts WHERE rowid>? AND sport IN (?,?) LIMIT 1", (pos, *SPORTS)).fetchone()
         segs = [e for e in ra.manifest(con, "forecasts") if e.get("segment_id") not in done_segs]
-    seg_read = 0
-    for e in segs:                                      # sealed captures (archived before the first pass or while off)
+    seg_read, seg_pos = 0, dict(_meta(db, "segment_cursor", {}))
+    for e in segs:                                      # sealed captures (archived before the first pass or while it was off)
         if more or clock() >= deadline:
             break
+        sid = e["segment_id"]
+        finished = False
         with closing(ra._open_segment(ra._root_of(src), e)) as seg:
-            rows = seg.execute("SELECT id,payload FROM seg_rows WHERE sport IN (?,?)", SPORTS).fetchall()
-        with db:
-            _take(db, rows, skipped)                    # idempotent for rows the live pass saw (not_selected may count twice)
-            done_segs.add(e["segment_id"])
-            db.execute("INSERT OR REPLACE INTO meta VALUES('segments',?)", (json.dumps(sorted(done_segs)),))
-            db.execute("INSERT OR REPLACE INTO meta VALUES('skipped',?)", (json.dumps(dict(skipped)),))
+            while clock() < deadline:                   # paged by _rowid, the deadline checked per page
+                after = int(seg_pos.get(sid, 0))
+                rows = seg.execute("SELECT _rowid,id,payload FROM seg_rows WHERE _rowid>? AND sport IN (?,?)"
+                                   " ORDER BY _rowid LIMIT ?", (after, *SPORTS, page)).fetchall()
+                with db:
+                    if rows:
+                        # idempotent for rows the live pass saw (not_selected may count them twice)
+                        _take(db, [(rid, payload) for _, rid, payload in rows], skipped)
+                        seg_pos[sid] = rows[-1][0]
+                        read += len(rows)
+                    if len(rows) < page:
+                        finished = True
+                        done_segs.add(sid)
+                        seg_pos.pop(sid, None)
+                        db.execute("INSERT OR REPLACE INTO meta VALUES('segments',?)", (json.dumps(sorted(done_segs)),))
+                    db.execute("INSERT OR REPLACE INTO meta VALUES('segment_cursor',?)", (json.dumps(seg_pos),))
+                    db.execute("INSERT OR REPLACE INTO meta VALUES('skipped',?)", (json.dumps(dict(skipped)),))
+                if finished:
+                    break
+        if not finished:
+            break
         seg_read += 1
-        read += len(rows)
     behind = bool(more) or seg_read < len(segs)
     return {"state": "behind" if behind else "current", "read": read, "cursor": pos, "segments_read": seg_read}
 

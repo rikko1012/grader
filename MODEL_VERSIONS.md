@@ -25,7 +25,7 @@ research.MARKETS) and settle.py are not edited, so the model artifact sha and th
     no map 3 was played and neither map went to overtime (46.7% of series, mean 27.6 kills against 29.2 for all series), so
     the scored lines leaned Under by construction. 242 of 318 Valorant and 227 of 241 CoD selected lines were unverified.
 - **valcod-release-1220** (sports/new_sports/valcod_release.py): the first producer of NS-REL-3 artifacts. Every 30 min in
-  the shadow worker after counts-1 (`SCOUT_VALCOD_RELEASE`, default on; held passes retry after 5 min), each Valorant / CoD
+  the shadow worker (`SCOUT_VALCOD_RELEASE`, default on; held passes retry after 5 min), each Valorant / CoD
   cohort is scored on its own forward captures (live store + sealed segments), exactly as the frozen protocol says. The
   summary is in ops `valcod_release`, with what is still missing per cohort.
   - Evaluator release rule (constants STREAK_K=3, STREAK_GAP_S=24 h, STREAK_NEW=50, STALE_S=6 h): a cohort's artifact reaches

@@ -440,30 +440,72 @@ def test_an_expired_gate_file_gives_no_letter_through_the_cached_board(tmp_path,
     assert not any(r['policy'].get('letters') for r in json.loads(body)['rows'] if 'policy' in r)
 
 
-def test_sealed_forecast_segments_are_indexed_once(tmp_path, monkeypatch):
-    from sports.new_sports import receipt_archive as ra
-    _cohort_receipts(tmp_path, 4, 4)
-    seg_rows = []
-    with sqlite3.connect(tmp_path / 'forecast-receipts.db') as con:
-        seg_rows = con.execute("SELECT id,payload FROM forecasts").fetchall()
-    # pretend the live store is empty and every capture sits in one sealed segment
-    with sqlite3.connect(tmp_path / 'forecast-receipts.db') as con:
-        con.execute("DROP TRIGGER IF EXISTS forecasts_no_delete")
-        con.execute("DELETE FROM forecasts")
-
-    class Seg:
-        def execute(self, q, params):
-            assert 'seg_rows' in q and tuple(params) == vr.SPORTS
-            return type('C', (), {'fetchall': lambda self: list(seg_rows)})()
-
-        def close(self):
-            pass
+def test_sealed_forecast_segments_are_indexed_in_pages(tmp_path, monkeypatch):
+    """A REAL sealed segment (receipt_archive.rotate): captures moved out of the live store are still indexed, page by page
+    under the deadline, each segment once."""
+    from sports.new_sports import forecast, receipt_archive as ra
+    _cohort_receipts(tmp_path, 7, 7)
+    with sqlite3.connect(tmp_path / forecast.DB_NAME) as con:
+        rowids = [r[0] for r in con.execute('SELECT rowid FROM forecasts ORDER BY rowid')]
+    monkeypatch.setattr(ra, '_candidates', lambda root, store, now, limit: (rowids[:-1], 10_000, 0))  # newest stays live
+    assert ra.rotate(tmp_path, 'forecasts', max_rows=50)['status'] == 'archived'
+    with sqlite3.connect(tmp_path / forecast.DB_NAME) as con:
+        assert con.execute('SELECT COUNT(*) FROM forecasts').fetchone()[0] == 1     # 6 sealed, 1 live
+    monkeypatch.setattr(vr, 'PAGE', 3)
     opened = []
-    monkeypatch.setattr(ra, 'manifest', lambda con, table=None: [{'segment_id': 's1'}] if table == 'forecasts' else [])
-    monkeypatch.setattr(ra, '_open_segment', lambda root, e: opened.append(e['segment_id']) or Seg())
+    real_open = ra._open_segment
+    monkeypatch.setattr(ra, '_open_segment', lambda root, e: opened.append(e['segment_id']) or real_open(root, e))
     st = vr.evaluate(tmp_path, force=True)
     name = vr.cohort_name('valorant', 'prizepicks', 'standard', 'kills', 'maps1_2')
-    assert st['state'] == 'published' and st['index']['segments_read'] == 1
-    assert vr.read(tmp_path)['cohorts'][name]['settled_offers'] == 4
+    assert st['state'] == 'published' and st['index']['segments_read'] == 1 and st['index']['read'] == 7
+    assert vr.read(tmp_path)['cohorts'][name]['settled_offers'] == 7
     vr.evaluate(tmp_path, force=True)
-    assert opened == ['s1']                                                # immutable segment: read once
+    assert len(opened) == 1                                                # an immutable segment is read once
+    # a deadline mid-segment keeps the page cursor and holds (never a verdict from part of the record)
+    (tmp_path / vr.INDEX).unlink()
+    t = iter(range(0, 10000))
+    held = vr.evaluate(tmp_path, force=True, seconds=9, clock=lambda: next(t) * 1.0)  # 1 s per clock read: one page
+    assert held['state'] == 'indexing'
+    with sqlite3.connect(tmp_path / vr.INDEX) as db:
+        assert json.loads(db.execute("SELECT v FROM meta WHERE k='segment_cursor'").fetchone()[0])
+    while not vr.read(tmp_path).get('complete'):
+        vr.evaluate(tmp_path, force=True)
+    assert vr.read(tmp_path)['cohorts'][name]['settled_offers'] == 7
+
+
+def test_workload_recovery_skips_stamped_receipts(tmp_path, monkeypatch):
+    """workload_recovery resolves counts-1 / deployment-2 outcomes straight from the latest receipt: a stamped one is
+    rejected, an unstamped one still settles (the counts-1 test's own setup)."""
+    from sports.tests import test_counts_trial as CT
+    monkeypatch.setenv('RENDER_SERVICE_ID', 'test-service')               # the counts-1 test's own switches
+    for k in ('SCOUT_OPPORTUNITY_TRIALS', 'SCOUT_SETTLED_FEEDBACK', 'SCOUT_OPPORTUNITY_VALORANT', 'SCOUT_OPPORTUNITY_COD',
+              'SCOUT_NS_COUNTS_TRIAL', 'SCOUT_NS_COUNTS_VALORANT', 'SCOUT_NS_COUNTS_COD'):
+        monkeypatch.setenv(k, '1')
+    monkeypatch.setenv('SCOUT_LINE_FEEDBACK', '0')
+    controls = CT.setup_offers(tmp_path, 'valorant')
+    assert CT.trial.capture(tmp_path, room=lambda: True)['valorant']['saved']['forecast'] == 2
+    f = controls['deaths']
+    at = CT.op.ts(f['forecast_at'])
+    CT.event_clock.log_schedule(tmp_path, 'valorant', [dict(sport='valorant', source=CT.model.SOURCE['valorant'],
+                                id=f['event_id'], start=f['start_at'], status='scheduled',
+                                observed_at=CT.op.iso(at + 200))], clock=lambda: at + 210)
+    receipt = dict(settle_version=settle.VERSION, sport='valorant', platform=f['platform'], offer_id=f['offer_id'],
+                   line=f['line'], event_id=f['event_id'], player_id=f['player_id'], stat=f['market'], scope=f['period'],
+                   side='over', value=29, status='win', settled_at=CT.op.iso(at + 4500), outcome=1, revisions=[],
+                   reason=None, rule=None, shadow=dict(clock='wall', forecast_inputs_hash=f['inputs_hash']),
+                   settle_overlay=vs.OVERLAY_ID)
+    settle.record(tmp_path / settle.DB_NAME, receipt)
+    res = CT.retry.recover(tmp_path, budget=4, clock=lambda: at + 4600)['results']
+    assert res.get('settled', 0) == 0 and res['rejected'] == 1
+    plain = {k: v for k, v in receipt.items() if k != 'settle_overlay'}
+    settle.record(tmp_path / settle.DB_NAME, dict(plain, value=30, settled_at=CT.op.iso(at + 4700)))
+    assert CT.retry.recover(tmp_path, budget=4, clock=lambda: at + 9000)['results']['settled'] == 1
+
+
+def test_gate_cache_returns_each_path_its_own_artifact(tmp_path):
+    a, b = tmp_path / 'a.json', tmp_path / 'b.json'
+    a.write_text(json.dumps({'n': 'a'}))
+    b.write_text(json.dumps({'n': 'b', 'pad': 1}))
+    assert nsp.load(a) == {'n': 'a'} and nsp.load(b)['n'] == 'b'
+    assert nsp.load(a) == {'n': 'a'} and nsp._cache['key'][0] == str(a)  # the hit names the path just loaded
+    assert nsp.load(b)['n'] == 'b' and nsp._cache['doc']['n'] == 'b'

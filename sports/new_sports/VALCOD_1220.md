@@ -86,7 +86,7 @@ construction. For CoD Maps 1-2, 96% of series play a map 3 (Bo5), so almost noth
      `letters_authorised` and **what is missing** per cohort (settled offers short of 300, events short of 60).
    - **Partial passes:** a pass that runs out of time (index behind, settlement read or scoring over budget) writes the
      summary with that state (`complete: false`). It keeps the last complete look and retries after 5 minutes. A partial
-     index is never scored. It runs after counts-1 in the shadow worker.
+     index is never scored. It runs before counts-1 in the shadow worker, in spare time.
 3. **VAL_GRADES / COD_GRADES**: each Valorant / CoD row's policy names its own cohort artifact.
    - The frozen gate (gradecore.new_sports_policy, ns-gp-1) re-derives every threshold, digest, protocol sha, cohort and model
      artifact.
@@ -106,7 +106,7 @@ construction. For CoD Maps 1-2, 96% of series play a map 3 (Bo5), so almost noth
    - Slip-time validation uses the same per-cohort artifact.
 4. **Card filter data: dropped in review.** It added fields to `/line` (WAVE_B_SPEC F6: `/line` bytes must not change) and
    duplicated Codex's `offer_contracts/research_maps.py` (maps, agents, modes, rounds, `high_round` via
-   `/api/upgrade/player-research`). Definitions handed to Codex for `research_maps._add_segments`:
+   `/api/upgrade/player-research`). Definitions for Codex (to relay) for `research_maps._add_segments`:
    - Valorant overtime: a map with more than 24 rounds (regulation ends at 13-11 = 24).
    - Valorant blowout: a map with 18 rounds or fewer (13-5 or wider, the CS2 card's 8+ margin).
    - CoD Search & Destroy: high-round = 10 or more rounds; blowout = 7 or fewer. Other modes have no round count.

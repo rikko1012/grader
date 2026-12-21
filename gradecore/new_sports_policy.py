@@ -77,6 +77,7 @@ def load(path):
     # _cache (t=0.0, as tests do) still forces a re-read.
     hit = _by_path.get(str(p))
     if hit is not None and hit[0] == key and now - hit[2] < CHECK_S and _cache["t"]:
+        _cache.update(key=key, doc=hit[1], t=hit[2])     # _cache always names the path just loaded
         return hit[1]
     doc = None
     if key[1] is not None and key[2] <= 8 * 1024 * 1024:
