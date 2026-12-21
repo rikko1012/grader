@@ -37,7 +37,7 @@ def test_exact_nfl_candidates():
 
 def test_player_photo_hosts():
     for url in ("https://owcdn.net/img/66193fcfde2a8.png",
-                "https://dfpiiufxcciujugzjvgx.supabase.co/storage/v1/object/public/players/2026/m1/CleanX.webp"):
+                "https://dfpiiufxcciujugzjvgx.supabase.co/storage/v1/render/image/public/players/2026/m1/CleanX.webp?width=384&quality=85"):
         assert ic.safe_url(url) == url
     for url in ("https://owcdn.net/team/p.png", "https://owcdn.net/img/a.svg",
                 "https://dfpiiufxcciujugzjvgx.supabase.co/storage/v1/object/public/teams/logo.png",

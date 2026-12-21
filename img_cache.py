@@ -126,7 +126,8 @@ def safe_url(url):
     if s.hostname == "owcdn.net" and not re.fullmatch(r"/img/[A-Za-z0-9_-]+[.](?:png|jpe?g|webp)", s.path, re.I):
         return None
     if s.hostname == "dfpiiufxcciujugzjvgx.supabase.co" and (
-            not s.path.startswith("/storage/v1/object/public/players/") or ".." in s.path or
+            not s.path.startswith("/storage/v1/render/image/public/players/") or s.query != "width=384&quality=85" or
+            ".." in s.path or
             not re.fullmatch(r"[a-zA-Z0-9/_ .-]+[.](?:png|webp|jpe?g)", s.path.replace("%20", " "))):
         return None
     if s.hostname == "assets.underdogfantasy.com" and not s.path.startswith("/player-images/"):
