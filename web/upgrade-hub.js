@@ -167,13 +167,26 @@ export function mount(C) {
   /* parts: [{html, sig}] in order, each one or more <tr>; the same sig keeps the same nodes (with the v3 look already on them) */
   function putRows(box,parts){
     if(!FAST){box.innerHTML=parts.map(p=>p.html).join('');return;}
-    const had=new Map();
-    for(const p of box.__parts||[]){if(p.nodes.some(n=>n.parentNode!==box||n.__changed))continue;const l=had.get(p.sig);if(l)l.push(p);else had.set(p.sig,[p]);}
+    // A sport switch is one atomic board replacement. Only reconcile within
+    // a sport, where keeping an unchanged prop connected protects a press.
+    const switching=box.__sport!==H.sport,had=new Map();
+    const changed=n=>n.parentNode!==box||n.__changed||
+      (n.hasAttribute('data-prop')&&n.querySelector('.h-player')?.dataset.id!==n.dataset.record);
+    if(!switching)for(const p of box.__parts||[]){
+      if(p.nodes.some(changed))continue;
+      const l=had.get(p.sig);if(l)l.push(p);else had.set(p.sig,[p]);
+    }
     const next=[],fresh=[];
     for(const p of parts){const old=had.get(p.sig)?.shift(),q={sig:p.sig,nodes:old?old.nodes:[]};if(!old)fresh.push([q,p.html]);next.push(q);}
     if(fresh.length){                                          /* one parse for every new row; a marker row ends each part */
       const t=document.createElement('template');t.innerHTML='<table><tbody>'+fresh.map(([,h])=>h+'<tr data-cut></tr>').join('')+'</tbody></table>';
       let i=0;for(const tr of [...t.content.firstChild.tBodies[0].rows]){if(tr.hasAttribute('data-cut'))i++;else fresh[i][0].nodes.push(tr);}
+    }
+    if(switching){
+      box.replaceChildren(...next.flatMap(q=>q.nodes));
+      box.__parts=next;
+      box.__sport=H.sport;
+      return;
     }
     const keep=new Set(next.flatMap(q=>q.nodes));
     for(const n of [...box.childNodes])if(!keep.has(n))n.remove();
