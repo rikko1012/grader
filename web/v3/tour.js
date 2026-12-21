@@ -101,8 +101,12 @@
     var ev = f.pickem_ev === true ? 'Pick\u2019em legs whose chance from the books beats what the entry needs.' : '';
     if (f.market_tools === true) ev += (ev ? ' ' : '') + 'Sportsbook prices above their fair chance are listed too.';
     if (hubBtn('ev') && ev) out.push(['EV', ev]);
-    if (hubBtn('ev') && f.market_tools === true && window.ScoutPricing)              /* tour-update-1221: pricing.js, the market-tools view */
-      out.push(['Price research', 'In EV: Advanced EV (the fair price with the bookmaker\u2019s cut taken out, and the expected return), a Stake calculator and Middles (two books\u2019 lines far enough apart to take both sides). Its Kelly size is labelled Kelly and is separate from Grader\u2019s stake.']);
+    if (f.market_tools === true && window.ScoutPricing && (hubBtn('ev') || hubBtn('arb'))) {   /* tour-update-1221: pricing.js worksheets (EV: ev; Arbitrage: arb + middles) */
+      var pr = [];
+      if (hubBtn('ev')) pr.push('In EV, Advanced EV shows the fair price with the bookmaker\u2019s cut taken out and the expected return; its Kelly size is labelled Kelly and is separate from Grader\u2019s stake.');
+      if (hubBtn('arb')) pr.push('In Arbitrage, a Stake calculator splits a total across the two sides, and Middles lists two books\u2019 lines far enough apart that both sides can win.');
+      out.push(['Price research', pr.join(' ')]);
+    }
     if (hubBtn('arb')) out.push(['Arbitrage', 'Lines where two books price the two sides of the same line differently enough to take one side at each.']);
     if ($('hub-movedOnly')) out.push(['Line moves', 'Lines that moved from where they opened; each row shows the line it moved from.']);
     if ($('hub-diff')) out.push(['Lines differ', 'Another book lists a different line for the same player, stat and maps or game. For an Over the lower line is the easier one, for an Under the higher one; payouts can differ.']);
@@ -139,9 +143,9 @@
     /* tour-update-1221: the card's extra tabs (player.js EXTRA_TABS; research-card.js, research-focus.js, line-replay.js,
        research-tape.js, research-calls.js, splits.js panels). Each shows only when the card has data for it; none changes the grade. */
     matchup: 'Tonight\u2019s opponent: team and map form, what this opponent allows and how similar players did against it, plus Series length, Against this team and Role & results where offered. Research only.',
-    history: 'Line Replay compares two lines over the same past results, Line movement shows how the line moved on each app, and Past calls lists Grader\u2019s earlier calls on this exact line with the line then, Grader\u2019s read then and the result.',
+    history: 'Line Replay compares two lines over the same past results, Line movement shows how the line moved on each app, and for CS2 Past calls lists Grader\u2019s earlier calls on this exact line with the line then, Grader\u2019s read then and the result.',
     odds: 'Past results grouped by the team\u2019s pregame win chance, with tonight\u2019s group marked. Context only; the grade is unchanged.',
-    role: 'The player\u2019s role and the stat by role, from recorded results. Context only; the grade is unchanged.',
+    role: 'The player\u2019s role, share of the team\u2019s numbers and averages, and the stat as a starter or off the bench and in wins or losses, from recorded results. Context only; the grade is unchanged.',
     lineups: 'Soccer match details: the listed lineups, recent team form, shots and possession where the source has them. Research only.',
     shooting: 'NBA shooting by zone beside what tonight\u2019s opponent allows there, or tracked plays. Research only; the grade is unchanged.',
     court: 'Tennis: the two players side by side (rank, form, head-to-head and surface records) and the stat by opponent rank. Research only; the grade is unchanged.',
@@ -668,8 +672,8 @@
     var more = !l3 || !rx ? [] : [['Matchup', TAB_TEXT.matchup],
       ['Line history', calls ? TAB_TEXT.history : 'Line Replay compares two lines over the same past results, and Line movement shows how the line moved on each app.'],
       ['Odds', TAB_TEXT.odds], ['Role', TAB_TEXT.role]].concat(
-      has('soccer') ? [['Lineups (soccer)', TAB_TEXT.lineups]] : [], has('nba') ? [['Shooting (NBA)', TAB_TEXT.shooting]] : [],
-      has('tennis') ? [['Opponent (tennis)', TAB_TEXT.court]] : [], has('nfl') || has('cfb') ? [['Weather (NFL)', TAB_TEXT.weather]] : [],
+      has('soccer') ? [['Lineups, Teams or Shots (soccer)', TAB_TEXT.lineups]] : [], has('nba') ? [['Shooting or Tracking (NBA)', TAB_TEXT.shooting]] : [],
+      has('tennis') ? [['Opponent or Profile (tennis)', TAB_TEXT.court]] : [], has('nfl') || has('cfb') ? [['Weather (' + (has('nfl') && has('cfb') ? 'NFL and college football' : has('nfl') ? 'NFL' : 'college football') + ')', TAB_TEXT.weather]] : [],
       [['Splits and Test line', 'On Results, Splits narrows the past results by setting, such as tonight\u2019s. Test line shows the model\u2019s estimate at another number (Test line estimate), or on the results you picked (Sample estimate). The letter and stake stay with the line the app offers.']]);
     S.push({id: 'card', h: 'Player card', show: true, html: '<p>Tap a player on the board to open the card: the match and start time, the line on each app, Grader\u2019s side, chance, letter or Lean, stake and projection.</p>' + dl([
       ['Add', 'Puts the side on screen on your slip.'],
@@ -716,7 +720,7 @@
       : '<p>Save a filter and Grader highlights new matching lines and line changes while this screen is open. Nothing is sent when it is closed.</p>'});
     /* tour-update-1221: bell.js (SCOUT_WB_POLISH + SCOUT_WB_ALERTS) and page-tours.js ("?") */
     S.push({id: 'notify', h: 'Notifications, What\u2019s new and Community', show: bell, html: dl([
-      ['Bell', 'In the header: one list of what changed for you, each with Grader\u2019s number. Pick of the Day, your tracked picks as they settle, moved lines on your open picks, saved-view matches, new lines for starred players, and new PrizePicks or Underdog lines that include them. Never a win, loss or money total.'],
+      ['Bell', 'In the header: one list of what changed for you, each with Grader\u2019s number. Pick of the Day, your tracked picks as they settle, moved lines on your open picks, saved-view matches, new lines for starred players, and new batches of PrizePicks or Underdog lines that include a saved view or a starred player. Never a win, loss or money total.'],
       ['What\u2019s new', 'New features with their date, in the bell\u2019s second tab.'],
       ['Share', 'On a bell item, Share (Copy for Discord) copies the pick\u2019s saved numbers (line, side, letter, model estimate and forecast time) with a link to the prop.'],
       ['Community', 'In More: What\u2019s new' + (discord ? ' and the Discord invite' : '') + '.'],
