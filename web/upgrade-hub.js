@@ -3587,7 +3587,7 @@ export function mount(C) {
     const a=(href,label)=>`<a href="${esc(href)}">${esc(label)} <span aria-hidden="true">↗</span></a>`;
     const leagues=['nba','nfl'].filter(s=>sports.includes(s));
     const classic=[sports.includes('cs2')&&a('/?view=classic#board','CS2 classic board'),sports.includes('lol')&&a('/lol?view=classic','LoL classic board'),leagues.length&&a('/sports?view=classic#/board','NBA / NFL classic board')].filter(Boolean).join('');
-    $('hub-tools-body').innerHTML=`<div class="h-tool-grid">${card('MARKETS','Moneylines','Compare available game markets in the moneyline workspace.',a('/?view=classic#moneylines','Open moneylines'))}
+    $('hub-tools-body').innerHTML=`<div class="h-tool-grid">${card('MARKETS','Moneylines','Compare game and series winners across sports and esports.',a('/?view=classic#moneylines','Open moneylines'))}
       ${card('RESEARCH','Single prop grader','Inspect a player and line with the grading tools.',a('/?view=classic#one','Open grader'))}
       ${card('RESEARCH','Match research','Team and map research for an upcoming CS2 match.',a('/?view=classic#matches','Open match research'))}
       ${leagues.length?card('NBA · NFL','Sheets and Compare','Stat sheets, player comparison and with/without splits from the sports pages.',leagues.map(l=>a(`/sports?view=classic#/sheets?lg=${l}`,`${SPORTS[l]} sheets`)+a(`/sports?view=classic#/compare?lg=${l}`,`${SPORTS[l]} compare`)).join('')):''}
@@ -3749,7 +3749,7 @@ export function mount(C) {
       const total=(m,s)=>Number.isFinite(m?.total)&&Number.isFinite(m?.[s+'Odds'])?`${s==='over'?'Over':'Under'} ${esc(m.total)} <small>${price(m[s+'Odds'])}</small>`:'—';
       const selected=events.filter(e=>book==='all'||e.books[book]);
       const quoteState=e=>{const age=Date.now()-Date.parse(e.seen_at);return !Number.isFinite(age)||age< -60000?'Quote age unavailable':age>1800000?'Older prices':'Collected recently';};
-      box.innerHTML=`<div class="h-section-head"><div><span class="h-eyebrow">NBA · NFL / GAME MARKETS</span><h2>Game lines</h2><p>DraftKings moneylines, spreads and totals via ${esc(d.source||'ESPN')}. These are full-game prices, separate from player props.</p></div></div>
+      box.innerHTML=`<div class="h-section-head"><div><span class="h-eyebrow">FULL GAME / ESPN</span><h2>Game lines</h2><p>Moneylines, spreads and totals from ${esc(d.source||'ESPN')}. Choose a league and book.</p></div></div>
       <div class="h-book-controls"><label>League <select data-gb="league">${allowed().filter(s=>['nba','nfl'].includes(s)).map(s=>`<option value="${s}"${s===league?' selected':''}>${SPORTS[s]}</option>`).join('')}</select></label>
       <label>Book <select data-gb="book"><option value="all"${book==='all'?' selected':''}>All books</option>${[...books].map(([id,label])=>`<option value="${esc(id)}"${id===book?' selected':''}>${esc(label)}</option>`).join('')}</select></label><button data-gb="refresh">Refresh prices</button><span class="h-book-count">${plural(selected.length,'game')}</span></div>
       <p class="h-book-status" role="status">${d.pending?'Waiting for the first collected prices.':stale?'Older snapshot — recheck prices at your book.':'Snapshot built '+esc(when(d.observed_at))+'.'} Books’ own update times are not supplied. Availability varies by location.</p>
@@ -4246,7 +4246,7 @@ export function mount(C) {
   const MT_ON=R.me.features?.market_tools===true, EV_ON=EVB||MT_ON, ARB_ON=MT_ON;   /* both designs since 2026-11-13 */
   const mtMode=()=>H.section==='arb'?'arb':H.section==='ev'?'ev':'all';
   const mtSection=()=>H.section==='tools'||(MT_ON&&(H.section==='ev'||H.section==='arb'));
-  const BOOKS_ON=allowed().some(s=>['nba','nfl'].includes(s));
+  const BOOKS_ON=allowed().length>0;
   const SECTIONS=['board','studio','record','alerts','picks','tools',...(BOOKS_ON?['books']:[]),...(EV_ON?['ev']:[]),...(ARB_ON?['arb']:[])];
   const TITLES={books:'Sportsbooks',tools:'Tools',record:'Public Record',picks:'My picks',alerts:ALERT_WORD,studio:'Slips',ev:'EV',arb:'Arbitrage'};
   async function generateEV(options){
@@ -4302,7 +4302,10 @@ export function mount(C) {
     $('hub-title').textContent=TITLES[name]||'Player props';hubTitle();
     if(name==='board'){paintBoard();edgeIfStale();if(from!=='board'&&H.boardScroll!=null&&center){if(!!H.boardScrollGames===games)center.scrollTop=H.boardScroll;H.boardScroll=null;}}else if(name==='studio'){paintStudio();paintBatch();C.loadMine();}else if(name==='record')showRecord();else if(name==='picks'){paintPicks();C.loadMine();}else if(name==='tools'){paintTools();paintMarkets(true);paintAlerts();}else if(name==='ev'){paintEv();paintMarkets(true);}else if(name==='arb')paintMarkets(true);else if(name==='books'){paintBookStrip();loadBookLines();
       /* audit-books-1210: PrizePicks / Underdog rows count every sport's board (the All tab's own reads, kept BOARD_KEEP) */
-      Promise.allSettled(allowed().map(s=>C.loadBoard(s))).then(()=>{if(H.section==='books')paintBookStrip();});gameBooks($('hub-book-board'),H.gameBookLeague||allowed().find(s=>['nba','nfl'].includes(s)),H.gameBook||'draftkings');}else paintAlerts();
+      Promise.allSettled(allowed().map(s=>C.loadBoard(s))).then(()=>{if(H.section==='books')paintBookStrip();});
+      const rich=allowed().filter(s=>['nba','nfl'].includes(s)),panel=$('hub-book-board');
+      panel.hidden=!rich.length;
+      if(rich.length)gameBooks(panel,rich.includes(H.gameBookLeague)?H.gameBookLeague:rich[0],H.gameBook||'draftkings');}else paintAlerts();
   }
   /* old Sports links (site audit 2026-11-06): /sports#/board?lg=nba opened the board on All. A route's sport= wins, then the old
      lg= (nba / nfl), then, for a bare board link on /sports, NBA as the classic sports page opened; else the tab kept */
@@ -4537,7 +4540,7 @@ export function mount(C) {
         <div data-studio-panel="tracked" role="tabpanel" aria-label="Tracked" hidden><section class="h-tracked-slips"><header><div><h2>Tracked slips</h2><p>Exact saved lines, grouped by entry. Each leg keeps its settlement receipt.</p></div><button data-hub="receipts">My picks →</button></header><div id="hub-slip-history"></div></section></div></section>
       <section id="hub-picks-section" hidden><div class="h-section-head"><div><p>Your tracked picks, with the line and chance saved when you tracked. Each settles at that line; pushes are counted apart.</p></div><div class="h-pick-filters" hidden><label>Sport<select id="hub-pick-sport"><option value="all">All sports</option>${allowed().map(s=>`<option value="${s}">${SPORTS[s]}</option>`).join('')}</select></label><label>Status<select id="hub-pick-status">${pickStatus.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></label></div></div><div id="hub-picks-body"></div></section>
       <section id="hub-record-section" hidden><div class="h-section-head"><div><h2>Public Record</h2><p>Stated chances beside actual outcomes. Different sport cohorts stay separate.</p></div><select id="hub-record-sport" aria-label="Public Record sport"><option value="all">All sports</option>${allowed().filter(hasRecord).map(s=>`<option value="${s}">${SPORTS[s]}</option>`).join('')}</select></div><div id="hub-record-body"></div></section>
-      ${BOOKS_ON?'<section id="hub-books-section" hidden><section id="hub-books-strip" class="h-books-strip" aria-labelledby="hub-books-strip-title" hidden></section><section id="hub-book-board" class="h-market-tools"></section></section>':''}<section id="hub-tools-section" hidden><div class="h-section-head"><div><p>Every research tool outside the board, in one place.</p></div></div><div id="hub-tools-body"></div></section>
+      ${BOOKS_ON?'<section id="hub-books-section" hidden><a class="h-ml-entry" href="/?view=classic#moneylines"><span><strong>Moneylines</strong><small>Compare game and series winners across sports and esports</small></span><span aria-hidden="true">→</span></a><section id="hub-books-strip" class="h-books-strip" aria-labelledby="hub-books-strip-title" hidden></section><section id="hub-book-board" class="h-market-tools"></section></section>':''}<section id="hub-tools-section" hidden><div class="h-section-head"><div><p>Every research tool outside the board, in one place.</p></div></div><div id="hub-tools-body"></div></section>
       <section id="hub-alerts-section" hidden><div id="hub-alerts-body"></div></section>${EV_ON?'<section id="hub-ev-section" hidden><div id="hub-ev-body"></div><div id="hub-ev-priced"></div></section>':''}${ARB_ON?'<section id="hub-arb-section" hidden><div id="hub-arb-body"></div></section>':''}
     </div><aside class="h-slip" aria-label="Slip"><header><h2>Slip <span id="hub-slip-count">0</span></h2><button data-hub="receipts">My picks →</button></header><p id="hub-save-status" class="h-sync" aria-live="polite"></p><div id="hub-slip-content" tabindex="-1"></div><footer>One entry per platform. Rechecked against current offers before tracking.</footer></aside>
     <nav class="h-tabbar" aria-label="Sections"><button data-hub="section" data-id="board">Board</button><button id="hub-tab-slip" data-hub="section" data-id="studio">Slip <span id="hub-tab-slip-n" class="h-count-badge">0</span></button><button data-hub="section" data-id="picks">My picks</button><button data-hub="section" data-id="record">Public Record</button><button id="hub-more-toggle" data-hub="more" aria-expanded="false" aria-controls="hub-more">More <span id="hub-alert-count-m" class="h-count-badge" aria-label="New filter matches"></span></button></nav>

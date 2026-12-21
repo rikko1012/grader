@@ -41,7 +41,9 @@
   /* ================================================================ 1. Moneylines */
   var LEAGUES = ['nba', 'nfl', 'lol', 'soccer', 'tennis'];
   var REFERENCES = ['dota', 'valorant', 'cod', 'nhl', 'wnba', 'mlb', 'cbb', 'cfb'];
-  var ML_SPORTS = ['cs2'].concat(LEAGUES, REFERENCES);
+  var FIELD = ['nba','nfl','nhl','mlb','wnba','cbb','cfb','soccer','tennis'];
+  var ESPORTS = ['cs2','lol','dota','valorant','cod'];
+  var ML_SPORTS = FIELD.concat(ESPORTS);
   var NAMES = {cs2: 'CS2', lol: 'LoL', nba: 'NBA', nfl: 'NFL', soccer: 'Soccer', tennis: 'Tennis',
     dota: 'Dota 2', valorant: 'Valorant', cod: 'CoD', nhl: 'NHL', wnba: 'WNBA', mlb: 'MLB', cbb: 'CBB', cfb: 'CFB'};
   var PLAT = {polymarket: 'Polymarket', kalshi: 'Kalshi'};
@@ -349,18 +351,28 @@
   var PRICES_ONLY = ' Prices only: Grader winner picks cover CS2, LoL, NBA and NFL.';
   var SCOPE = {lol: 'Series winner', nba: 'Full game', nfl: 'Full game', soccer: 'Match result (90 min + stoppage)', tennis: 'Match winner (book retirement rules)'};
   /* -> {html, n (current games shown, before "Show more"), all (current games, no search)} */
-  function leagueSection(league, term) {
+  function leagueSection(league, term, inventoryOnly) {
     var doc = FEEDS[league], exchange = league === 'lol', expansion = league === 'soccer' || league === 'tennis';
     var limit = LIMIT_S[league] * 1000, now = feedNow(doc);
     var age = function (t) { return now - Date.parse(t); };
     var fresh = function (t) { var a = age(t); return a >= -60000 && a <= limit; };
-    var upcoming = ((doc && doc.games) || []).filter(function (g) { return Date.parse(g.start) > now; });
+    var upcoming = ((doc && doc.games) || []).filter(function (g) {
+      return g && Date.parse(g.start) > now && Array.isArray(g.teams) && g.teams.length === (league === 'soccer' ? 3 : 2) &&
+        Array.isArray(g.quotes) && !g.started && !g.suspended && !g.closed;
+    }).map(function (g) {
+      var quotes = g.quotes.filter(function (q) {
+        return q && !q.closed && !q.suspended && !q.stale && Array.isArray(q.prices) &&
+          q.prices.length === g.teams.length && q.prices.some(num);
+      });
+      return quotes.length === g.quotes.length ? g : Object.assign({}, g, {quotes: quotes});
+    }).filter(function (g) { return g.quotes.length; });
     var qSeen = function (g, q) { return q.seen_at || g.seen_at; };
     /* current = the feed and at least one of the game's quotes within the limit; only those quotes are listed */
     var current = function (g) { return fresh(doc.observed_at) && (g.quotes || []).some(function (q) { return fresh(qSeen(g, q)); }); };
     var showOlder = !expansion && !exchange && ST.older;
     var older = function (g) { var a = age(g.seen_at); return showOlder && a >= 0 && a <= 86400000; };
     var games = upcoming.filter(function (g) { return current(g) || older(g); });
+    if (inventoryOnly) return games.length > 0;
     var nCur = games.filter(current).length;
     var hay = function (g) { return [g.label, g.competition].concat(g.teams || [], (g.quotes || []).map(function (x) { return x.source; })); };
     var shown = games.filter(function (g) { return !term || hay(g).some(function (s) { return s && fold(s).indexOf(term) >= 0; }); });
@@ -376,10 +388,10 @@
       : freshP('no_games', {detail: 'No current pre-game prices. No upcoming ' + NAMES[league] + ' game is listed with prices.'});
     var cap = ST.sport === 'all' && !ST.more[league] ? 3 : Infinity;
     var cards = shown.slice(0, cap).map(function (g) {
-      var c = current(g), teams = g.teams || [], exp = Infinity;
+      var c = current(g), teams = g.teams || [], exp = c ? limit - age(doc.observed_at) + 1 : 86400000 - age(g.seen_at) + 1;
       var qs = (g.quotes || []).filter(function (q) { return !c || fresh(qSeen(g, q)); });
       var rows = qs.map(function (q) {
-        if (c) exp = Math.min(exp, limit - age(qSeen(g, q)) + 1000);
+        if (c) exp = Math.min(exp, limit - age(qSeen(g, q)) + 1);
         return {source: q.source, type: q.description || (q.kind === 'midpoint' ? 'Exchange midpoint' : 'American odds via ESPN'),
           age: (c ? 'Read ' : 'Older quote · read ') + ago(qSeen(g, q), now) + clock(qSeen(g, q)),
           values: (q.prices || []).map(function (v) { return !num(v) ? null : q.kind === 'midpoint' ? (100 * v).toFixed(1) + '%' : (v > 0 ? '+' : '') + v; })};
@@ -399,12 +411,12 @@
     var nOld = shown.length - shownCur;
     var small = SCOPE[league] + (shownCur ? ' · ' + shownCur : '') + (nOld ? ' · ' + nOld + ' older' : '');
     var sub = expansion && cards ? '<p class="v3x-sub">' + (league === 'soccer' ? SOCCER_NOTE : TENNIS_NOTE) + PRICES_ONLY + '</p>' : '';
-    return {n: shownCur, all: nCur, html: division(NAMES[league], small, kept + (cards ? cards + more : emptyHtml), sub)};
+    return {n: shownCur, all: nCur, older: nOld, html: division(NAMES[league], small, kept + (cards ? cards + more : emptyHtml), sub)};
   }
   function cs2Section(term) {
     var d = ML.data;
     if (!d) return {n: 0, all: 0, html: division('CS2', 'Series winner', emptyP(ML.err ? OUTAGE : 'Loading series prices…'))};
-    var matches = (d.matches || []).map(liveM);
+    var matches = (d.matches || []).filter(Boolean).map(liveM);
     var found = matches.filter(function (m) { var t = m.teams || {}; return !term || [t.a, t.b, m.event].some(function (x) { return fold(x).indexOf(term) >= 0; }); });
     var byStart = function (a, b) {
       var ta = Number.isFinite(Date.parse(a.start)) ? Date.parse(a.start) : Infinity, tb = Number.isFinite(Date.parse(b.start)) ? Date.parse(b.start) : Infinity;
@@ -508,7 +520,7 @@
       : ST.sport === sport ? emptyP('No matching games.') : '';
     return {n: shown.length, all: rows.length, html: html};
   }
-  function paintReferences() {
+  function paintReferences(active) {
     var visible = {}, next = Infinity, pick = sec.querySelector('.v3x-choose');
     clearTimeout(refExpiry);
     REFERENCES.forEach(function (sport) {
@@ -517,17 +529,22 @@
       rows.forEach(function (g) { next = Math.min(next, g.until - g.now); });
     });
     if (next < Infinity) refExpiry = setTimeout(paintML, next + 1);
-    if (REFERENCES.includes(ST.sport) && !visible[ST.sport]) {
+    var available = ML_SPORTS.filter(function (s) { return REFERENCES.includes(s) ? visible[s] : active[s]; });
+    if (ST.sport !== 'all' && !available.includes(ST.sport)) {
       refNote = NAMES[ST.sport] + ' prices are no longer current. Showing all sports.';
       ST.sport = 'all';
       sec.querySelector('.v3x-pills').scrollLeft = 0;
     }
-    var available = ML_SPORTS.filter(function (s) { return REFERENCES.includes(s) ? visible[s] : !(FEEDS[s] && FEEDS[s].hidden); });
     var checks = REFERENCES.filter(function (s) { return !visible[s] && refs[s] && refs[s].enabled; });
     pick.hidden = !!AUTH || (!checks.length && !Object.keys(visible).length);
     if (!pick.hidden) {
       var opt = function (s) { return '<option value="' + s + '">' + NAMES[s] + '</option>'; };
-      var options = '<option value="" disabled selected>Leagues</option><option value="all">All</option>' + available.map(opt).join('') +
+      var group = function (label, sports) {
+        var html = sports.filter(function (k) { return available.includes(k); }).map(opt).join('');
+        return html ? '<optgroup label="' + label + '">' + html + '</optgroup>' : '';
+      };
+      var options = '<option value="" disabled selected>Leagues</option><option value="all">All</option>' +
+        group('Sports', FIELD) + group('Esports', ESPORTS) +
         (checks.length ? '<optgroup label="Check prices">' + checks.map(opt).join('') + '</optgroup>' : '');
       if (pick._choices !== options) { pick.innerHTML = options; pick._choices = options; }
       pick.value = '';
@@ -577,9 +594,18 @@
   function paintML() {
     if (!sec || !mlOn) return;
     if (FEEDS[ST.sport] && FEEDS[ST.sport].hidden) ST.sport = 'all';
-    var visible = paintReferences();
+    var active = {};
+    LEAGUES.forEach(function (k) {
+      active[k] = leagueSection(k, '', true);
+    });
+    active.cs2 = !!(ML.data && ML.data.matches.some(function (m) {
+      if (!m || mlStarted(m)) return false;
+      var game = liveM(m);
+      return mlUsable(game) && (!game.thunderpick_only || tpLive(game.thunderpick, game));
+    }));
+    var visible = paintReferences(active);
     sec.querySelectorAll('[data-v3x-sport]').forEach(function (b) {
-      var k = b.getAttribute('data-v3x-sport'), hide = REFERENCES.includes(k) ? !visible[k] : !!(FEEDS[k] && FEEDS[k].hidden);
+      var k = b.getAttribute('data-v3x-sport'), hide = REFERENCES.includes(k) ? !visible[k] : k !== 'all' && !active[k];
       if (b.hidden !== hide) b.hidden = hide;
       b.setAttribute('aria-pressed', String(ST.sport === k));
     });
@@ -589,15 +615,28 @@
     var term = fold(ST.q.trim()), counts = {}, html = '';
     if (AUTH) html = authHtml();
     else {
-      LEAGUES.filter(function (k) { return (ST.sport === 'all' || ST.sport === k) && !(FEEDS[k] && FEEDS[k].hidden); }).forEach(function (k) {
-        var s = leagueSection(k, term); counts[k] = s; if (ST.sport !== 'cs2') html += s.html;
-      });
-      if (ST.sport === 'all' || ST.sport === 'cs2') { var c = cs2Section(term); counts.cs2 = c; html += c.html; }
-      Object.keys(visible).forEach(function (k) {
+      var quiet = [], hasCards = false;
+      ML_SPORTS.forEach(function (k) {
         if (ST.sport !== 'all' && ST.sport !== k) return;
-        var s = referenceSection(k, visible[k], term);
-        counts[k] = s; html += s.html;
+        var entry;
+        if (REFERENCES.includes(k)) {
+          if (!visible[k]) return;
+          entry = referenceSection(k, visible[k], term);
+        } else {
+          if (FEEDS[k] && FEEDS[k].hidden) return;
+          entry = k === 'cs2' ? cs2Section(term) : leagueSection(k, term);
+          if (!active[k]) {
+            if (!term) quiet.push(entry.html);
+            return;
+          }
+        }
+        counts[k] = entry;
+        if (term && ST.sport === 'all' && !entry.n && !entry.older) return;
+        html += entry.html;
+        hasCards = true;
       });
+      if (!hasCards) html = emptyP(ST.loading ? 'Loading prices…' : term ? 'No matching games.' : 'No current pre-game prices. Prices refresh automatically.');
+      if (quiet.length) html += '<details data-k="availability" class="v3x-availability"><summary>Price availability</summary>' + quiet.join('') + '</details>';
     }
     var cl = AUTH ? '' : countLine(term, counts), cEl = sec.querySelector('.v3x-ml-count');
     if (!AUTH && refNote) cl = '<span class="v3x-ref-note">' + esc(refNote) + '</span>' + cl;
@@ -615,7 +654,10 @@
     }
     var anchor = null, sp = scroller(list);
     var spTop = sp === document.scrollingElement || sp === document.documentElement ? 0 : sp.getBoundingClientRect().top;
-    var cards = list.querySelectorAll('[data-ml-game]');
+    // A league can arrive before the one above it. Never nudge the page
+    // past its heading until the reader has actually scrolled into the games.
+    var cards = sp.scrollTop > 0 && list.getBoundingClientRect().top <= spTop + 1
+      ? list.querySelectorAll('[data-ml-game]') : [];
     for (var i = 0; i < cards.length; i++) { var r = cards[i].getBoundingClientRect(); if (r.bottom > spTop + 1) { anchor = [cards[i].getAttribute('data-ml-game'), r.top]; break; } }
     list.innerHTML = html;
     list._mlHtml = html;
@@ -814,8 +856,8 @@
     if (!center || $('v3-ml-section')) return;
     sec = document.createElement('section');
     sec.id = 'v3-ml-section'; sec.className = 'v3x-ml-sec'; sec.hidden = true; sec.setAttribute('aria-labelledby', 'v3-ml-title');
-    var pills = '<button type="button" class="sc-pill" data-v3x-sport="all" aria-pressed="true">All</button><button type="button" class="sc-pill" data-v3x-sport="cs2" aria-pressed="false">CS2</button>' +
-      LEAGUES.concat(REFERENCES).map(function (k) { return '<button type="button" class="sc-pill" data-v3x-sport="' + k + '" aria-pressed="false"' + (REFERENCES.includes(k) ? ' hidden' : '') + '>' + NAMES[k] + '</button>'; }).join('');
+    var pills = '<button type="button" class="sc-pill" data-v3x-sport="all" aria-pressed="true">All</button>' +
+      ML_SPORTS.map(function (k) { return '<button type="button" class="sc-pill" data-v3x-sport="' + k + '" aria-pressed="false"' + (REFERENCES.includes(k) ? ' hidden' : '') + '>' + NAMES[k] + '</button>'; }).join('');
     sec.innerHTML = '<div class="sc-lit v3x-lit"><div class="sc-lit__in v3x-lit__in"><div><h1 class="sc-lit__title" id="v3-ml-title" tabindex="-1">Moneylines</h1>' +
       '<p class="sc-lit__meta">Compare game and series winners by team, source and start time.</p></div>' +
       '<button type="button" class="sc-btn v3x-refresh" data-v3x="ml-refresh">Refresh</button></div></div>' +

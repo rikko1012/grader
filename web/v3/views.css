@@ -193,3 +193,8 @@ html[data-ui-v3] #u-hub #hub-views-pop .v3x-views .sc-pill[hidden]{display:none}
 @media (max-width:1023px){
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record]>td .v3x-lines{grid-column:1/-1;grid-row:-1/span 1;margin-top:0}
 }
+
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-availability{border-top:1px solid var(--sc-edge);margin-top:24px}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-availability>summary{padding:15px 0;cursor:pointer;color:var(--sc-muted);font-weight:600;font-size:14px}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-availability .v3x-division{margin-top:12px}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-availability .v3x-division h2{font-size:16px}
