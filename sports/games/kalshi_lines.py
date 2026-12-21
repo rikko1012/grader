@@ -121,24 +121,56 @@ def match(rows, league, espn_games, extra_codes=()):
     return rows
 
 
+def _winner_ids(events, series):
+    """Identity only. Do not use partial pages, inferred series or mixed game/child ticker families."""
+    for ev in events:
+        key = ev.get("event_ticker")
+        if (ev.get("series_ticker") != series or not isinstance(key, str)
+                or not re.fullmatch(series + r"-[A-Z0-9]{7,64}", key)):
+            continue
+        teams = set()
+        for m in ev.get("markets") or []:
+            ticker = m.get("ticker")
+            if (not isinstance(ticker, str) or not re.fullmatch(key + r"-[A-Z]{2,4}", ticker)
+                    or m.get("event_ticker", key) != key):
+                break
+            if m.get("status") == "active":
+                teams.add(ticker.rsplit("-", 1)[1])
+        else:
+            if len(teams) == 2 and set(split_codes(teams_of(key) or "", teams) or ()) == teams:
+                yield key
+
+
 def fetch(league):
     """-> (rows, requests). Open events of every series for the league, 200 a page."""
     rows, n = [], 0
-    for series in SERIES.get(league, {}):
+    winners = []
+    for series, kind in SERIES.get(league, {}).items():
         cursor = None
         for _ in range(10):
             params = {"series_ticker": series, "status": "open", "with_nested_markets": "true", "limit": 200}
             if cursor:
                 params["cursor"] = cursor
-            body = net.get_json(f"{API}/events", params=params)
+            try:
+                body = net.get_json(f"{API}/events", params=params)
+            except net.HttpError as err:
+                # In recovery there may be fewer slots than series. Preserve only identifiers of
+                # completed winner discovery, never a quote or success marker for the failed pass.
+                if err.status == 429 and winners and kind != ("winner", "game"):
+                    err.winner_ids = tuple(winners)
+                raise
             n += 1
             evs = body.get("events") or []
+            if kind == ("winner", "game"):
+                winners.extend(_winner_ids(evs, series))
             for e in evs:
                 e.setdefault("series_ticker", series)
             rows += parse(evs, league)
             cursor = body.get("cursor")
             if not cursor or not evs:
                 break
+        if kind == ("winner", "game") and cursor:
+            winners.clear()
     return rows, n
 
 

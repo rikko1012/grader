@@ -326,6 +326,17 @@ def _kalshi(db, lg, games, now, clock):
                 "requests": n}
     except net.HttpError as err:
         store.finish_fetch(db, fid, False, http_status=err.status, error=str(err), now=now)
+        if getattr(err, "winner_ids", ()):
+            from .. import kalshi_pace
+            if kalshi_pace.player_window():
+                league = lg["key"]
+                upcoming = [g for g in games if g.get("start") and dt(g["start"]) > now]
+                matches = _match_tickers(err.winner_ids, league, upcoming)
+                if matches:
+                    # Keep a bounded hint for this attempt only. A new full attempt supersedes it,
+                    # and any future shared read has to resolve the exact same game again.
+                    hints = dict(list(matches.items())[:32])
+                    store.set_setting(db, f"kalshi-winners:{league}", json.dumps([iso(now), hints]), now=now)
         return {"error": str(err)}
 
 
@@ -365,6 +376,12 @@ def _injuries(db, lg, now):
     return store.save_snapshot(db, lg["key"], "league", "injuries", "espn", rows, now=now)
 
 
+def _match_tickers(tickers, league, games):
+    references = [{"ticker": k, "_date": kalshi_lines.event_date(k), "_codes": kalshi_lines.teams_of(k),
+                   "team_code": None, "event_id": None} for k in tickers]
+    return {r["ticker"]: r["event_id"] for r in kalshi_lines.match(references, league, games) if r["event_id"]}
+
+
 def _share_games(db, league, games, now):
     """At most one shared slot between ordinary full game reads. No guessed event identifiers.
 
@@ -391,12 +408,21 @@ def _share_games(db, league, games, now):
             if (code in series and series[code][1] == "game" and isinstance(key, str)
                     and re.fullmatch(code + r"-[A-Z0-9]{7,64}", key)):
                 wanted[key] = (code, eid)
+    if not any(series[c][0] == "winner" for c, _ in wanted.values()) and now - timedelta(hours=24) <= full <= now:
+        try:
+            stamp, hints = json.loads(store.setting(db, f"kalshi-winners:{league}", "[null,{}]"))
+        except (TypeError, ValueError):
+            return {}
+        if stamp == iso(full) and isinstance(hints, dict):
+            soon = {str(g["id"]) for g in scheduled[:8]}
+            for ticker, eid in hints.items():
+                code = ticker.partition("-")[0]
+                if (series.get(code) == ("winner", "game") and re.fullmatch(code + r"-[A-Z0-9]{7,64}", ticker)
+                        and isinstance(eid, str) and eid in soon):
+                    wanted[ticker] = (code, eid)
     # Reject outdated or mismatched anchors before they can displace ordinary game discovery.
-    references = [{"ticker": k, "_date": kalshi_lines.event_date(k), "_codes": kalshi_lines.teams_of(k),
-                   "team_code": None, "event_id": None} for k in wanted]
-    matched = kalshi_lines.match(references, league, scheduled)
-    wanted = {r["ticker"]: wanted[r["ticker"]] for r in matched
-              if r["event_id"] == wanted[r["ticker"]][1]}
+    matched = _match_tickers(wanted, league, scheduled)
+    wanted = {k: v for k, v in wanted.items() if matched.get(k) == v[1]}
     if not any(series[code][0] == "winner" for code, _ in wanted.values()):
         return {}
     # Keep winner and spread anchors first, across upcoming events. Leave room for all ten player series.
