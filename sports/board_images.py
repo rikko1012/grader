@@ -7,6 +7,7 @@ import re
 from collections import defaultdict
 
 from . import cache, config
+from .pp_portraits import filename_letters, pair as _pair
 
 
 PROVIDERS = ("underdog", "prizepicks")
@@ -49,22 +50,11 @@ def _portrait(league, platform, player):
     if "/images/manual/" in url:
         # Manual photos sometimes repeat the last letter or end in a number.
         # The filename can veto team art, never establish an identity.
-        name = re.sub("[^a-z0-9]", "", str(player.get("name") or player.get("display_name") or "").lower())
+        name = filename_letters(player.get("name") or player.get("display_name") or "")
         stem = re.sub("[^a-z0-9]", "", url.rsplit("/", 1)[-1].rsplit(".", 1)[0].lower())
         if not name or not re.fullmatch(name + name[-1] + r"?\d*", stem):
             return None
     return url
-
-
-def _pair(player):
-    """Only the exact two-player PP composite. Never attach a teammate or a team badge."""
-    key = player.get("ppid")
-    name = player.get("display_name") or player.get("name")
-    url = player.get("image_url")
-    if (player.get("combo") is True and isinstance(key, str) and re.fullmatch(r"CMBO_group_[A-Za-z0-9_-]{12,80}", key)
-            and isinstance(name, str) and re.fullmatch(r"[^+]{1,80} \+ [^+]{1,80}", name)
-            and url == f"https://static.prizepicks.com/images/players/{key}.webp"):
-        return url
 
 
 class Inventory:
@@ -100,9 +90,11 @@ class Inventory:
             url = _portrait(league, self.platform, player)
             if self.platform == "prizepicks" and player.get("combo"):
                 url = _pair(player)
-            if url:
-                if self.owner.setdefault(url, key) != key:
-                    self.owner[url] = None
+            # A second record can reveal shared art even if its filename
+            # failed the name check and it could never itself be displayed.
+            raw = player.get("image_url")
+            if isinstance(raw, str) and 0 < len(raw) <= 500 and self.owner.setdefault(raw, key) != key:
+                self.owner[raw] = None
             if key in self.photos:
                 self.ambiguous.add(key)
             self.photos[key] = url

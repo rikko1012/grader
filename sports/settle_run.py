@@ -70,6 +70,30 @@ def event_exists(con, event_id):
                        (event_id,)).fetchone() is not None
 
 
+def _known_times(con, event_id, rids, hot_count):
+    """Avoid a payload-page seek per winning offer when the event index is smaller.
+
+    records_event already stores both the rid and known_at. Read it again at
+    selection time so a concurrent move to the archive still forces the full
+    selection. Highly revised games and sparse selections keep the old seeks.
+    """
+    # Leave small selections on a single primary-key batch. On cold data the
+    # scan wins through roughly eight revisions per returned time. Beyond
+    # that point reading every reprice can cost more than the primary seeks.
+    if (len(rids) >= 128 and hot_count <= 8 * len(rids)
+            and os.getenv("SPORTS_SETTLE_READ_ONCE_1221", "1").strip().lower() in ("1", "true", "on", "yes")):
+        need = set(rids)
+        return {rid: at for rid, at in con.execute(
+            "SELECT rid, known_at FROM main.records INDEXED BY records_event WHERE kind='offer' AND event_id=?",
+            (event_id,)) if rid in need}
+    known = {}
+    for i in range(0, len(rids), 400):
+        part = rids[i:i + 400]
+        known.update((r[0], r[1]) for r in con.execute(
+            f"SELECT rid, known_at FROM main.records NOT INDEXED WHERE rid IN ({','.join('?' * len(part))})", part))
+    return known
+
+
 class Run:
     def __init__(self, con, event_ids, allow_source):
         self.con, self.allow = con, allow_source
@@ -217,11 +241,8 @@ class Run:
                 if have is None or rev > have[0]:
                     best[(source, key)] = (rev, rid, known)
         hot = {k: v for k, v in self.heads[event_id].items() if k not in best or v[0] > best[k][0]}
-        rids, known = sorted(v[1] for v in hot.values()), {}
-        for i in range(0, len(rids), 400):
-            part = rids[i:i + 400]
-            known.update((r[0], r[1]) for r in con.execute(
-                f"SELECT rid, known_at FROM main.records NOT INDEXED WHERE rid IN ({','.join('?' * len(part))})", part))
+        rids = sorted(v[1] for v in hot.values())
+        known = _known_times(con, event_id, rids, self.hot[event_id])
         if len(known) != len(rids):                     # archived meanwhile
             self.stats["other"] += 1
             return None

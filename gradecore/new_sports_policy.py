@@ -136,6 +136,13 @@ def _decided(p_over, p_under, p_push):
     return (None, None) if d <= 0 else (p_over / d, p_under / d)
 
 
+def estimate_band(chance):
+    """Describe an already checked forecast. No offer, release, stake or slip decision."""
+    if type(chance) not in (int, float) or not 0.5 < chance < 1.0:
+        return None
+    return policy.letter_for(chance)
+
+
 def grade(sport, p_over, p_under, p_push, offered_sides, book, model_version, env=None,
           variant=payouts.STANDARD_VARIANT, flags=(), *, stat=None, scope=None, model_artifact_sha256=None):
     """One new-sport offer. Chances shown are conditional on a decided result, for offered sides only. `book` is the

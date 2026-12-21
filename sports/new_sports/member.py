@@ -546,6 +546,40 @@ def coverage(sport, stat, scope):
     return "stat_not_graded" if kind in ("distribution_unsupported", "missing_exposure") else "no_forecast"
 
 
+def _history_requirement(o, r, now, source_at):
+    """Only the model's own recent refusal count. Displayed logs need not equal its usable sample."""
+    from . import forecast
+    from .settle import identity_problem
+    n, minimum = r.get("usable_games"), r.get("min_games")
+    if (r.get("status") != "insufficient_history" or type(n) is not int or type(minimum) is not int
+            or minimum != forecast.MIN_GAMES or not 0 <= n < minimum
+            or any(r.get(k) is not None for k in ("projection", "outcome_probs", "pmf"))):
+        return None
+    # Caller already required newest exact quote, current artifact and prospective wall clock.
+    # The forecast_not_ok path exits join_problem before the identity and timing checks.
+    try:
+        ident = r["identity"]
+        made, written = _instant(r["forecast_at"]), _instant(r["captured_at"])
+        if (not made <= written <= now or identity_problem(o, ident, at=made, max_age_s=forecast.IDENTITY_MAX_AGE_S)
+                or (r["player_id"], r["event_id"]) != (ident["player_id"], ident["event_id"])
+                or (r["platform"], r["offer_id"], r["market"], r["period"], r["line"], r["start_at"]) !=
+                   (o["platform"], str(o["offer_id"]), o["stat"], o["scope"], o["line"], o["start"])
+                or r["quote"].get("fresh") is not True or r["quote_hash"] != forecast._digest(r["quote"])):
+            return None
+        if o["sport"] == "cbb" and "cbb_number" in ident["proof"]:
+            from .cbb_roster import bound
+            if not bound(o, ident["proof"]):
+                return None
+        until = min(_instant(o["start"]), _instant(ident["source_start"]),
+                    made + timedelta(seconds=FORECAST_MAX_AGE_S),
+                    datetime.fromtimestamp(source_at, timezone.utc) + timedelta(seconds=SOURCE_MAX_AGE_S))
+        if now < until:
+            return {"usable_games": n, "min_games": minimum, "until": _iso(until)}
+    except (KeyError, TypeError, ValueError, OverflowError, AttributeError):
+        pass  # optional detail only, never suppress an otherwise current quote
+    return None
+
+
 def _bare_row(sport, rid, o, now, *, pending=False):
     """An unjoined row: the offer and its quote ages only (no forecast, identity, join or policy). Never a chance or a leg."""
     seen = _instant(o["observed_at"])
@@ -567,6 +601,13 @@ def fit_rows(doc, max_rows, max_bytes):
         del rows[max_rows:]
     size = len(_canon(doc).encode())
     if size > max_bytes:
+        # Reconciled quotes can carry optional refusal detail. Never evict a line for it.
+        for i, row in enumerate(rows):
+            if "history_requirement" in row.get("quote", {}):
+                q = dict(row["quote"])
+                size -= len(_canon({"history_requirement": q.pop("history_requirement")}).encode()) - 1
+                rows[i] = dict(row, quote=q)
+    if size > max_bytes:
         rows.sort(key=lambda row: "forecast" not in row)
         # Only remove the actual overflow, not ten percent of the board
         # each time a single row would have brought it under the cap.
@@ -584,7 +625,8 @@ def add_weather(doc, data, max_bytes):
             doc["research_weather"] = data
 
 
-def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_BYTES, budget_s=BUDGET_S, clock=time.monotonic):
+def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_BYTES, budget_s=BUDGET_S, clock=time.monotonic,
+          form_deadline=None):
     """-> the snapshot doc of one sport (not written). Pure read of the offer files and the forecast receipts."""
     if sport not in NEW_SPORTS:
         raise ValueError("unknown new sport")
@@ -639,6 +681,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     offers = keep
     offers.sort(key=lambda po: (str(po[1]["start"]), str(po[1]["platform"]), str(po[1]["offer_id"])))
     rows, bare, seen = [], [], set()
+    gaps = {}
     rescheduled = []
     check_val = (sport == "valorant" and env.get("SCOUT_NEWSPORT_CURRENT_QUOTES", "1") != "0"
                  and env.get("SPORTS_VAL_RESCHEDULE_FORM", "1") == "1")
@@ -671,7 +714,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             seen.add(rid)
             latest = None
 
-            def unjoined(why=None):
+            def unjoined(why=None, refusal=None):
                 # ns-sweep-1212: a transient failure of an offer that HAS a current-model ok forecast hides the line (counted
                 # under its reason, as before); it never becomes a "No forecast" row
                 if why in TRANSIENT and has_ok_receipt(con, sport, platform, o["offer_id"]):
@@ -691,6 +734,11 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                     bare.append(_bare_row(sport, rid, o, now))
                     if why in ("quote_differs", "forecast_stale", "forecast_not_ok", "other_model", "identity_not_bound"):
                         bare[-1]["quote"]["missing_reason"] = why
+                    if refusal is not None and bare[-1]["no_forecast"] == "no_forecast":
+                        gap = _history_requirement(o, refusal, now, src)
+                        if gap:
+                            key = f"{sport}|{platform}|{o['offer_id']}|{o['line']}"
+                            gaps[rid] = (gap, refusal["player_id"], refusal["event_id"], key, refusal["quote_hash"])
             if not src_ok:
                 unjoined(src_why)
                 continue
@@ -721,7 +769,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 break
             if chosen is None:
                 count(why)
-                unjoined(why)
+                unjoined(why, r if why == "forecast_not_ok" else None)
                 continue
             fid, r = chosen
             confirmed = confirmed_at(ledger, o, r)
@@ -784,6 +832,21 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 cbb_rotation.prepare(rotation, rows[-1], r, now)
             if rate_rows is not None:
                 member_rate.prepare(rate_rows, rows[-1], r, now, env)
+        # A re-observed older receipt can conflict with the latest stored refusal.
+        # Do this only after all offer joins and never wait on an optional ledger read.
+        if gaps and lpath.exists():
+            try:
+                if ledger is None:
+                    gaps.clear()
+                else:
+                    ledger.execute("PRAGMA busy_timeout=0")
+                    for rid, (_, _, _, key, qhash) in list(gaps.items()):
+                        latest = ledger.execute("SELECT status FROM capture_outcomes WHERE offer_key=? AND quote_hash=?",
+                                                (key, qhash)).fetchone()
+                        if latest and latest[0] != "insufficient_history":
+                            del gaps[rid]
+            except sqlite3.Error:
+                gaps.clear()
     finally:
         if con is not None:
             con.close()
@@ -838,7 +901,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             from . import member_research
             n = member_research.attach(root / sport, sport, rows, _iso(now),
                                        max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock() - t0),
-                                       **({"metrics":counts} if sport in ("nhl", "cfb") else {}),
+                                       **({"metrics":counts, "form_deadline":form_deadline} if sport in ("nhl", "cfb") else {}),
                                        **({"map_logs":map_logs} if sport in ("valorant", "cod") and
                                           env.get("SCOUT_RESEARCH_1220") != "0" else {}),
                                        **({"box_logs":box_logs} if sport in ("wnba","cbb","cfb","nhl","mlb") and
@@ -896,6 +959,22 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 research_maps.attach(doc, data, max_bytes, _canon)
         except Exception:
             pass  # Optional labels never displace or block offers.
+    if gaps and budget_s - (clock() - t0) > .25:
+        # The receipt and current game log must still be the same player in the same fixture.
+        # Allocate these optional details last so no offer or research log is displaced.
+        room = max_bytes - len(_canon(doc).encode()) - 128
+        for row in rows:
+            if row["row_id"] not in gaps or "forecast" in row:
+                continue
+            gap, pid, eid, _, _ = gaps[row["row_id"]]
+            if any((x.get("player_id", pid), x.get("event_id", eid)) != (pid, eid)
+                   for x in (row.get("link") or {}, row.get("research_log") or {})):
+                continue
+            extra = {"history_requirement": gap}
+            room -= len(_canon(extra).encode())
+            if room < 0:
+                break
+            row["quote"].update(extra)
     return doc
 
 
@@ -933,6 +1012,9 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
     root = Path(root) if root is not None else _default_root()
     fixed = _instant(now) if now is not None else None
     report = {"job": VERSION, "status": "ok", "sports": {}}
+    # Only use spare time early in this 90 s job. Leave at least 48 s for
+    # remaining sports, writes and the independent listed-research pass.
+    form_deadline = time.monotonic() + 42 if env.get("SCOUT_FORM_WAIT_1221", "1") == "1" else None
     for sport in sports or NEW_SPORTS:
         if not (root / sport).is_dir():
             report["sports"][sport] = {"status": "no_data"}
@@ -940,7 +1022,7 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
         try:
             # An offer captured during an earlier sport is not from the future.
             now = fixed or datetime.now(timezone.utc)
-            doc = build(root, sport, now=now, env=env, **kw)
+            doc = build(root, sport, now=now, env=env, form_deadline=form_deadline, **kw)
             n = write(root / sport / SNAPSHOT_NAME, doc)
             rows, counts, built = len(doc["rows"]), doc["counts"], doc["built_at"]
             del doc  # release the full board before parsing its read-back
@@ -1079,7 +1161,8 @@ def _model_band(sport, row):
     """Describe the current estimate only. Never write to the receipt, snapshot or decision.
     The member output counts series for esports, while ns-base-3 checks the underlying map sample.
     """
-    from gradecore import new_sports_protocol as protocol, new_sports_policy as nsp, policy
+    from gradecore import new_sports_protocol as protocol
+    from gradecore import new_sports_policy as nsp
     from . import forecast
     try:
         f, o, pol = row["forecast"], row["offer"], row["policy"]
@@ -1105,7 +1188,7 @@ def _model_band(sport, row):
         checked = pol["chances"].get(side)
         if 0.5 < p < 1 and _num(checked) and 0.5 < checked < 1 and abs(p - checked) <= 1e-6:
             # The decision engine conditions on over + under. Match its exact value at band boundaries.
-            return policy.letter_for(checked)
+            return nsp.estimate_band(checked)
     except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
         pass
     return None

@@ -22,6 +22,16 @@ def test_player_selection_and_grade_fit_without_collisions(browser, env, monkeyp
         def bounds(selector):
             return decision.locator(selector).first.bounding_box()
 
+        # Keep real contrast between numbers and secondary labels on mobile WebKit.
+        # Confirm both the static board face and the original Manrope title are present.
+        type_check = page.evaluate("""() => {
+            const name = getComputedStyle(document.querySelector('#hub-detail .h-card-head h3'));
+            const line = getComputedStyle(document.querySelector('#hub-decision .v3p-sel3 h4'));
+            const price = getComputedStyle(document.querySelector('#hub-decision .v3p-sk b'));
+            return [name.fontWeight, line.fontWeight, price.fontFamily.split(',')[0].trim().replace(/"/g, ''),
+                [...document.fonts].some(f => f.family.replace(/"/g, '') === 'PGBoardStrong' && f.status === 'loaded')];
+        }""")
+        assert type_check == ["790", "790", "PGBoardStrong", True]
         selected = bounds(".v3p-sel3 h4")
         market = bounds(".v3p-sel3__mk")
         assert selected["x"] + selected["width"] + 8 <= market["x"]

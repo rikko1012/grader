@@ -282,8 +282,37 @@
   }
 
 
+  // Build 3 formerly inserted its control in the ordinary site's footer. This
+  // page has its own navigation. Only show the tool inside the installed app.
+  function nativeLab() {
+    const channel=window.webkit?.messageHandlers?.propGraderResearch;
+    return window.top===window && typeof channel?.postMessage==='function'?channel:null;
+  }
+  function openSavedLab(el) {
+    const c=cards.nfl, q=lineOf(c);
+    try {
+      const channel=nativeLab();
+      if(channel) {
+        // Use precisely the ten bars on screen. A dated sample deliberately
+        // lacks live share-link keys and cannot enter the board or a slip.
+        const samples=c.games.slice(-10).map(([label,value])=>({label,value}));
+        channel.postMessage({action:'lab',study:{
+          title:c.name, subtitle:c.stat+' · '+q.label,
+          historyNote:'Saved example · Dec 17, 2026', target:q.line, samples
+        }});
+        return;
+      }
+    } catch (_) { /* A returning web view can briefly lose its handler. */ }
+    el.remove();
+    tell('Line Lab is unavailable. You can still compare both saved lines.');
+  }
   function header() {
-    if(page==='home'){top.innerHTML=original;return;}
+    if(page==='home'){
+      top.innerHTML=original;
+      if(nativeLab())top.querySelector('.login').insertAdjacentHTML('beforebegin',
+        button('lab',icon('form')+'Line Lab','native-lab','aria-label="Line Lab"'));
+      return;
+    }
     const progress=['goals','sports','apps'].includes(page)?'<div class="progress" aria-label="Step '+step+' of 3">'+
       '<span>'+step+' of 3</span><div aria-hidden="true">'+[1,2,3].map(i=>'<i class="'+(i<=step?'done':'')+'"></i>').join('')+'</div></div>':'';
     top.innerHTML=button('back',icon('back'),'back','aria-label="Back"')+progress+
@@ -622,6 +651,7 @@
     const {do:key,id}=el.dataset;
     switch(key){
     case 'experiment':returnTop=stage.scrollTop;show('experiment');break;
+    case 'lab':if(e.isTrusted && page==='home')openSavedLab(el);break;
     case 'start': editing=false;show('goals');break;
     case 'back': back();break;
     case 'library':show('library');break;

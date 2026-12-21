@@ -74,6 +74,7 @@
     if (mo || !window.MutationObserver) return;
     mo = new MutationObserver(function (recs) {
       for (var i = 0; i < recs.length; i++) {
+        if (recs[i].target.id === 'u-toast') { place(); continue; }
         if (recs[i].target.id !== 'hub-card') continue;
         if (pending) { if (!away()) { var d = pending; pending = null; show(d); } }
         else { place(); setTimeout(place, 400); }
@@ -81,6 +82,9 @@
       }
     });
     mo.observe(D.body, {attributes: true, attributeFilter: ['hidden'], subtree: true});
+    // A slip save can finish after the click timers. Watch only the shared toast for that case.
+    var toast = D.getElementById('u-toast');
+    if (toast) mo.observe(toast, {attributes: true, attributeFilter: ['class']});
   }
 
   /* ---- placement: above any fixed bar or control at the bottom (phone tab bar, Slip tray, a toast, the update notice) */
@@ -105,6 +109,15 @@
     if (a || !card.getClientRects().length) return;                         /* stepped aside: no box to measure */
     var vh = window.innerHeight, base = window.innerWidth <= 640 ? 12 : 24, bottom = base;
     card.style.right = window.innerWidth > 640 ? sideOf(vh, base) + 'px' : '';   /* a phone keeps the stylesheet's 12px edges */
+    // A short toast between sample points can be invisible to hit testing.
+    // Reserve its box even while it fades in and ignores pointer events.
+    var toast = D.querySelector('#u-toast.on');
+    if (toast && toast.getClientRects().length && getComputedStyle(toast).position === 'fixed') {
+      var tr = toast.getBoundingClientRect(), cr = card.getBoundingClientRect();
+      if (tr.left < cr.right && tr.right > cr.left && tr.top > cr.height + GAP) {
+        bottom = Math.max(bottom, Math.ceil(vh - tr.top + GAP));
+      }
+    }
     for (var k = 0; k < 6; k++) {
       card.style.bottom = 'calc(' + bottom + 'px + env(safe-area-inset-bottom, 0px))';
       var r = card.getBoundingClientRect(), lift = 0;

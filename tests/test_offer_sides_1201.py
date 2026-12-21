@@ -302,7 +302,10 @@ def test_frozen_files_untouched():
     # f63d468e: the comment on the first of those lines only (hidden recording is now the default; 0 = off).
     # Match context 1220. test_workspace_api reconstructs the exact pre-1220 inputs.
     reviewed = {"cs2_match_context.py": "6319df77abc29bc5fbc15511a13ae2dfcec6fa05",
-                "sports/expansion_forecasts.py": "f63d468e64ad24f494158ab0b62b07c583c3ebaa",
+                # PR #487. Verified FIFA Pick'em product identity, extra-time reviews and the
+                # regulation Fouls Drawn market. test_tennis_schedule_freeze_1213 separately
+                # verifies these eight edits and reconstructs the entire old f63d468e file.
+                "sports/expansion_forecasts.py": "ee326d3f0da201282b6faa86eaf0c75e1bde787b",
                 # ga-1 (owner 2026-12-21, grade-all): EXPANSION_OPEN / EXPANSION_STAKE_OPEN post-layer (thin-3 / doubles-1 caps
                 # undone, elig-1 / hc-1 B2 / elig-1f open, xrg-1 on, quarter-Kelly stake); EXPANSION_OPEN=0 + EXPANSION_STAKE_OPEN=0
                 # (or GRADE_ALL_OPEN=0) = a93eb42b's behaviour (sports/tests/test_expansion_elig_1204.py pins the rollback).

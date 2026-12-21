@@ -281,6 +281,9 @@ def workspace_run():
 
     tls = threading.local()
 
+    from tests.audit_track_reasons import TrackRefusals
+    refusals = TrackRefusals()
+
     def req(method, name, member, body=None):
         """One request. allsports keeps one connection per member, as a browser does: 23 requests a member on a new connection each
         would run a Windows machine out of client ports before the server is under any load."""
@@ -305,6 +308,8 @@ def workspace_run():
             tls.c = c
         else:
             c.close()
+        if name == "track" and r.status != 200:
+            refusals.note(body, r.status, raw, enc)
         return r.status, time.time() - t0, len(raw), enc, raw
 
     st, _, _, _, raw = req("GET", "board", "warm")
@@ -379,6 +384,7 @@ def workspace_run():
            "routes": {}}
     if other:
         rep["sports_service_calls"] = other["sports"].calls
+    rep["track_refusals"] = refusals.summary()
     for p in sorted({x[0] for x in res}):
         rows = [x for x in res if x[0] == p]
         codes = {}

@@ -71,3 +71,12 @@ def test_board_card_rollback_and_no_slip(ns, monkeypatch):
     monkeypatch.setenv("SCOUT_MODEL_BANDS", "0")
     fresh()
     assert recs(ns, "wnba")[rid]["scout"] == {k: v for k, v in sc.items() if k != "model_grade"}
+
+
+
+def test_description_only_uses_checked_finite_chances_and_preserves_policy_cuts():
+    from gradecore import new_sports_policy as gate
+    for invalid in (None, True, '0.61', 0.0, 0.5, float('nan'), float('inf'), 1.0, 1.12, 10**400):
+        assert gate.estimate_band(invalid) is None
+    for p in (0.5000001, 0.55, 0.61, 0.67, 0.71, 0.79, 0.89, 0.999):
+        assert gate.estimate_band(p) == policy.letter_for(p)

@@ -94,6 +94,11 @@ def inventory(srv, sports, budget=1.5):
     retry = bool(pending)
     for sport,future in reads.items():
         if future not in done:
+            # The member deadline is shorter than a remote rebuild. Keep a tab
+            # backed by an open, in-date offer while discovery finishes. Never
+            # resurrect an empty, withdrawn, expired or switched-off snapshot.
+            if sport in _SNAP and visible(sport):
+                listed.add(sport)
             continue
         try:
             if future.result() is None:
@@ -319,6 +324,22 @@ def _event_teams(o):
     return sorted(pair, key=str.casefold)
 
 
+def _history_reason(row, sport, fallback):
+    # Preserved separately from the price clock. Seeing the same quote again does not
+    # extend a sample's lifetime, and a research log never supplies this count.
+    quote = row.get("quote") or {}
+    gap = quote.get("history_requirement")
+    if quote.get("missing_reason") != "forecast_not_ok" or not isinstance(gap, dict):
+        return fallback
+    n, minimum = gap.get("usable_games"), gap.get("min_games")
+    if (type(n) is not int or type(minimum) is not int or not 0 <= n < minimum
+            or (_ts(gap.get("until")) or 0) <= time.time()):
+        return fallback
+    unit = "map" if sport in ("cod", "valorant") else "game"
+    context = "in one mode" if sport == "cod" else "for this stat"
+    return f"{n} usable {unit}{'' if n == 1 else 's'} {context}. The model needs {minimum}."
+
+
 def _bare_record(row, sport):
     """ns-all-lines-1212: an offer with no forecast, worded as main's ungraded rows (workspace_sports.no_forecast): "No forecast"
     / "Stat not graded" / "Line not graded". Point-only research cannot supply a chance, letter, stake or slip."""
@@ -334,6 +355,7 @@ def _bare_record(row, sport):
             "other_model": "This offer has no forecast from the current model.",
             "identity_not_bound": "The player and matchup could not be verified for this offer.",
         }.get((row.get("quote") or {}).get("missing_reason"), reason)
+        reason = _history_reason(row, sport, reason)
 
     def side(name):
         v = (o.get("sides") or {}).get(name)
@@ -628,6 +650,20 @@ def _record(row, sport, shared=None):
     return rec
 
 
+def _tab_deadline(row):
+    """Last instant this already-validated offer can keep its sport in the picker."""
+    offer = row["offer"]
+    joined = "forecast" in row
+    meta = row["join" if joined else "quote"]
+    deadline = min(_ts(offer["start"]), _ts(meta["expires_at"]), _ts(offer["observed_at"]) + QUOTE_MAX_AGE_S)
+    if joined:
+        deadline = min(deadline, _ts(meta["forecast_confirmed_at"]) + FORECAST_MAX_AGE_S,
+                       _ts(meta["source_checked_at"]) + SOURCE_MAX_AGE_S)
+    if row.get("source_lock"):
+        deadline = min(deadline, _ts(row["source_lock"]) or 0)
+    return deadline
+
+
 def _build(srv, sport):
     query = {"sport": sport}
     if sport in ("nhl", "mlb", "wnba") and os.getenv("SCOUT_RESEARCH_1220") != "0":
@@ -644,6 +680,7 @@ def _build(srv, sport):
         import supplemental_books
         supplemental_books.observe(sport, doc)
     records, index, props, left = [], {}, {}, {}
+    open_until = 0
     shown, expired = {}, {}                  # per book: rows on the board / rows that aged out (newest observed_at)
     checked = [(row, _row_problem(row, sport, now)) for row in (doc.get("rows") or [])[:MAX_ROWS]]
     shared = _shared_workload([row for row, why in checked if not why], sport)
@@ -668,6 +705,7 @@ def _build(srv, sport):
         if k in index:
             continue
         records.append(rec)
+        open_until = max(open_until, _tab_deadline(row))
         index[k] = {"rec": rec, "row": row, "offer": row["offer"]}
         pk = (rec["event"]["id"], rec["player"]["key"], rec["market"]["stat"], rec["market"]["period"])
         props.setdefault(pk, []).append(k)
@@ -698,7 +736,7 @@ def _build(srv, sport):
                     **({"research_weather": doc["research_weather"]} if sport == "cfb" and doc.get("research_weather") else {}),
                     **({"research_maps": doc["research_maps"]} if sport in ("valorant", "cod") and doc.get("research_maps") else {}),
                     **({"research_boxes": doc["research_boxes"]} if sport in ("wnba","cbb","nhl","mlb","cfb") and doc.get("research_boxes") else {}),
-                    "rows": len(records), "left": left}
+                    "rows": len(records), "left": left, "open_until": open_until}
     return 200, body
 
 
@@ -722,7 +760,8 @@ def visible(sport):
     """The tab may show: switch on, and the last good read is recent, current and not empty (in memory only, no I/O)."""
     s = _SNAP.get(sport)
     now = time.time()
-    return (sport in enabled() and s is not None and s["rows"] > 0 and 0 <= now - s["at"] <= SHOW_MAX_AGE_S
+    return (sport in enabled() and s is not None and s["rows"] > 0 and now < s.get("open_until", 0)
+            and 0 <= now - s["at"] <= SHOW_MAX_AGE_S
             and 0 <= now - s["built_at"] <= SNAPSHOT_MAX_AGE_S)
 
 

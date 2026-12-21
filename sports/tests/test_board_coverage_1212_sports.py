@@ -34,7 +34,14 @@ def test_underdog_rows_carry_link_ids_outside_the_revision():
     s['over_under_lines'][0]['over_under_id'] = OU
     row = offers.underdog_soccer(s, NOW)[0]
     assert row['ud_ids'] == [OU, 9, None] and row['revision'] == _old_revision(row)
-    assert row['revision'] == '4f7fa19697ecb052fb19ccb78e8fdb56ec7af8295896490a208fcdc59a579ab0'
+    # 1221: soccer's verified scoring scope must break revision identity with
+    # the old regulation-only product. The optional share link never does.
+    assert row['revision'] == offers.underdog_soccer(ud_soccer(), NOW)[0]['revision']
+    assert row['revision'] == '815925004ad4b2a67bd91e3e0a7eb340c56fb4180d69080dfb9b3c6e29402339'
+    previous = dict(row)
+    assert previous.pop('pickem_stat') == 'period_1_2_shots_attempted'
+    assert _old_revision(previous) == '4f7fa19697ecb052fb19ccb78e8fdb56ec7af8295896490a208fcdc59a579ab0'
+    assert _old_revision(previous) != row['revision']
     # Underdog listed no over_under id: no ids (never a made-up link), the row is otherwise the same
     assert 'ud_ids' not in offers.underdog(ud_tennis(), NOW)[0]
 

@@ -477,6 +477,47 @@
       gradedHtml(x.n) + (x.sub ? '<div class="sc-bi__s">' + esc(x.sub) + '</div>' : '') + '</div>' +
       (shareBtn ? '<div class="sc-bi__a">' + shareBtn + '</div>' : '') + '</article>';
   }
+  /* Bell, picks and the daily pick finish separately. Keep an unchanged alert
+     attached through those replies, including when another alert moves above it.
+     The action table is always rebuilt from the *current* items in paint(). */
+  function updateRows(root, list, markup) {
+    var keys = list.map(function (x) { return x.kind + '|' + x.id; });
+    var last = root._bellRows;
+    root._bellRows = {keys: keys, member: R.member, tab: B.tab};
+    if (!last || last.member !== R.member || last.tab !== B.tab || !keys.length || !last.keys.length ||
+        last.keys.length !== root.children.length || new Set(keys).size !== keys.length ||
+        new Set(last.keys).size !== last.keys.length) {
+      root.innerHTML = markup;
+      if (last && (last.member !== R.member || last.tab !== B.tab)) root.scrollTop = 0;
+      return;
+    }
+    var old = new Map(), probe = D.createElement('div');
+    probe.innerHTML = markup;
+    if (probe.children.length !== keys.length) { root.innerHTML = markup; return; }
+    last.keys.forEach(function (key, i) { old.set(key, root.children[i]); });
+    var nodes = Array.from(probe.children), active = D.activeElement;
+    var anchor = null, offset;
+    if (root.scrollTop > 0) {
+      var top = root.getBoundingClientRect().top;
+      anchor = Array.from(root.children).find(function (el) { return el.getBoundingClientRect().bottom > top; });
+      if (anchor) offset = anchor.getBoundingClientRect().top;
+    }
+    old.forEach(function (el, key) { if (keys.indexOf(key) < 0) el.remove(); });
+    nodes.forEach(function (fresh, i) {
+      var el = old.get(keys[i]);
+      if (el) {
+        var go = el.querySelector('[data-bell-go]');
+        if (go && go.getAttribute('data-bell-go') !== 'g' + i) go.setAttribute('data-bell-go', 'g' + i);
+        if (!el.isEqualNode(fresh)) {
+          el.className = fresh.className;
+          el.replaceChildren.apply(el, Array.from(fresh.childNodes));
+        }
+      } else el = fresh;
+      if (root.children[i] !== el) root.insertBefore(el, root.children[i] || null);
+    });
+    if (active && root.contains(active) && active !== D.activeElement) active.focus({preventScroll: true});
+    if (anchor && root.contains(anchor)) root.scrollTop += anchor.getBoundingClientRect().top - offset;
+  }
   function paint() {
     var a = alertItems(), nw = newsItems();
     var ua = unread(a).length, un = unread(nw).length, n = ua + un;
@@ -493,11 +534,13 @@
       t.querySelector('b').textContent = k ? String(k) : '';
     });
     var list = B.tab === 'news' ? nw : a, L = B.panel.querySelector('.sc-bell__list');
-    L.innerHTML = list.length ? list.map(itemHtml).join('') : '<div class="sc-bell__empty"><b>' + (B.tab === 'news' ? 'Nothing new yet' : 'All caught up') + '</b><p>' +
+    var markup = list.length ? list.map(itemHtml).join('') : '<div class="sc-bell__empty"><b>' + (B.tab === 'news' ? 'Nothing new yet' : 'All caught up') + '</b><p>' +
       (B.tab === 'news' ? 'New features land here with their date.' : 'Pick of the Day, settled picks, line moves on your open picks, saved-view matches, starred players and new boards show here with Grader\u2019s number.') + '</p></div>';
+    updateRows(L, list, markup);
     var w = R.doc && R.doc.whatsnew || {}, H = hub();
-    B.panel.querySelector('.sc-bell__foot').innerHTML = (B.tab === 'alerts' ? '<a href="#/tools" data-bell="close">' + (H && H.alerts && H.alerts.length ? 'Manage saved views' : 'Save a view to get matches here') + '</a>' : '<span>Updates also post in the Discord.</span>') +
+    var footer = B.panel.querySelector('.sc-bell__foot'), links = (B.tab === 'alerts' ? '<a href="#/tools" data-bell="close">' + (H && H.alerts && H.alerts.length ? 'Manage saved views' : 'Save a view to get matches here') + '</a>' : '<span>Updates also post in the Discord.</span>') +
       (w.discord ? '<a class="sc-bell__dc" href="' + esc(w.discord) + '" target="_blank" rel="noopener">' + ICON.chat + 'Discord</a>' : '');
+    if (footer._links !== links) { footer.innerHTML = links; footer._links = links; }
   }
   addEventListener('resize', function () { if (B.open) place(); }, {passive: true});
   D.addEventListener('click', function (e) {                     /* a click outside the open panel (desktop) closes it */

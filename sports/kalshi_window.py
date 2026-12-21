@@ -114,12 +114,23 @@ def listed(league, now, resolver=None):
 
 def scheduled(leagues, now):
     """A *replacement* for one discovery request after an interrupted pass. No additional retry or poll.
-    Keep the old, single recovery path after a completely held sweep. One shared read covers both leagues.
+    After a completely held sweep, combine both leagues' existing one-shot recovery
+    into a single read. Once the hourly retry credit is spent, use only the normal
+    scheduled sweep, replacing one discovery request if both leagues have known events.
     """
     if not pace.player_window() or len(leagues) != 2 or set(leagues) != {"nba", "nfl"}:
         return None
     previous = cycle.last_cycle()
-    if previous.get("state") != "partial" or not 900 <= now - previous.get("checked_at", now) <= 86400:
+    state = previous.get("state")
+    when = previous.get("next_retry", 0)
+    recovery = state == "deferred" and 0 < when <= now < when + 1800
+    elapsed = now - previous.get("checked_at", now)
+    if state not in ("partial", "deferred") or when > now or not 0 <= elapsed <= 86400:
+        return None
+    # Hot runs can start every 600 s. A 900 s wait after every *attempt*
+    # would never end. Reuse a normal slot early only if both leagues have
+    # had no successful observation for 900 s and the shared hold has ended.
+    if not recovery and elapsed < 900 and not all(stalled(lg, now) for lg in leagues):
         return None
     # A supplemental read does not turn the worker into a permanently partial poll. Return to all 20 series
     # as soon as the last run finished without hitting a limit.
@@ -136,7 +147,7 @@ def scheduled(leagues, now):
             if i < len(pool) and len(wanted) < 20:
                 k, series = pool[i]
                 wanted[k] = series
-    return {"wanted": wanted}
+    return {"wanted": wanted, "recovery_only": recovery}
 
 
 def player_batch(wanted, *, game_tickers=()):

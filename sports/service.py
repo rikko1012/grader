@@ -618,7 +618,10 @@ def kalshi_alerts(o, jobs, now=None):
         age = None if ok is None else now - ok
         if age is None or age > lim:
             tried = row.get("attempted")
+            price = row.get("last_player_price")
+            price_age = round(now - price) if type(price) in (int, float) and math.isfinite(price) and 0 < price <= now else None
             out.append({"level": "warn", "code": "kalshi_props_stale", "detail": {
+                "last_partial_price_age_s": price_age,
                 "league": lg, "last_series_ok_age_s": None if age is None else round(age),
                 "attempted_age_s": round(now - tried) if type(tried) in (int, float) and math.isfinite(tried) else None,
                 "latest_ok": row.get("latest_ok"), "series": row.get("series"), "limit_s": lim,
@@ -668,14 +671,59 @@ def scorecard_alerts(o, jobs):
 EXPANSION_FORECASTS_STALE_S = 1800      # soccer / tennis grades (forecasts.json) older than this page (learning: 180 s)
 
 
+def _expansion_run_alerts(sport, run):
+    """Keep price failures visible without reporting a failed player-history read.
+
+    collect() appends every phase error to the worker's flat errors list.
+    Subtract only the occurrences accounted for by optional exchange pricing.
+    """
+    from .expansion_exchanges import KALSHI_SERIES
+
+    def labels(value):
+        return value if isinstance(value, list) else ([value] if value else [])
+
+    def obj(value):
+        return value if isinstance(value, dict) else {}
+
+    exchange = obj(obj(run.get("sources")).get("exchanges"))
+    prices = labels(exchange.get("errors"))
+    errors = list(labels(run.get("errors")))
+    for error in prices:
+        if error in errors:
+            errors.remove(error)
+    errors.extend(labels(run.get("error")))
+    out = []
+    common = {"sport": sport, "at": run.get("finished_at")}
+    if errors:
+        # Some older error labels include a source path. Never publish it.
+        known = {"HttpError", "PageError", "TypeError", "KeyError", "ValueError", "OSError", "OperationalError",
+                 "AttributeError", "IndexError", "status_too_large", "invalid_status", "unreadable_status"}
+        safe = [e.split(":", 1)[0] if isinstance(e, str) else "" for e in errors[:12]]
+        out.append({"level": "warn", "code": "expansion_history_partial", "detail": {
+            **common, "records": run.get("records"), "errors": [e if e in known else "history_error" for e in safe]}})
+    if prices:
+        failures = []
+        for item in labels(obj(exchange.get("detail")).get("failures"))[:12]:
+            venue = obj(item).get("venue")
+            if venue not in ("kalshi", "poly-tag", "poly-series"):
+                continue
+            row = {"venue": "kalshi" if venue == "kalshi" else "polymarket"}
+            series, status = item.get("series"), item.get("status")
+            if venue == "kalshi" and isinstance(series, str) and series in KALSHI_SERIES.get(sport, {}):
+                row["series"] = series
+            if type(status) is int and 100 <= status < 600:
+                row["status"] = status
+            if row not in failures:
+                failures.append(row)
+        out.append({"level": "warn", "code": "expansion_exchange_prices_partial", "detail": {
+            **common, "error_count": len(prices), "failures": failures}})
+    return out
+
+
 def expansion_side_alerts(sport, st):
     """sg-stability 2026-11-20: soccer / tennis side stores and archives - before anything fills or goes dark."""
-    out = []
     run = st.get('history_run') or {}
-    if run.get('error') or run.get('errors'):
-        out.append({'level': 'warn', 'code': 'expansion_history_partial', 'detail': {
-            'sport': sport, 'at': run.get('finished_at'), 'records': run.get('records'),
-            'errors': run.get('errors') or [run.get('error')]}})
+    out = _expansion_run_alerts(sport, run)
     q = st.get("quotes_history") or {}
     cap = q.get("cap_mb") or st.get("quotes_cap_mb", 250)
     live = q.get("live_mb") if q.get("live_mb") is not None else st.get("quotes_mb")
@@ -1638,6 +1686,40 @@ def apply_default_flags(env=os.environ):
             env.setdefault(flag, "1")
 
 
+_WARM_LOCK = threading.Lock()
+_WARM_STARTED = False
+
+
+def start_record_warmer():
+    """Only the HTTP process starts this thread. Keep imports and reads off startup.
+    A full record read can outlast the hub timeout. Refresh one sport at a time
+    before expiry, sharing the HTTP single-flight lock.
+    """
+    global _WARM_STARTED
+    if os.environ.get("SPORTS_RECORD_WARM_1221", "1") == "0":
+        return
+
+    def run():
+        time.sleep(2)
+        while True:
+            for sport in ("tennis", "soccer"):
+                try:
+                    from . import expansion_settle
+                    if expansion_settle.boards.enabled(sport):
+                        expansion_settle._record_response(sport, warm=True)
+                except Exception as exc:
+                    sys.stderr.write(f"record warm failed {sport} {type(exc).__name__}\n")
+            time.sleep(45)
+
+    with _WARM_LOCK:
+        if not _WARM_STARTED:
+            try:
+                threading.Thread(target=run, daemon=True, name="sports-record-warm").start()
+                _WARM_STARTED = True
+            except RuntimeError:
+                sys.stderr.write("record warmer unavailable, serving on demand\n")
+
+
 def main(argv=None):
     apply_default_flags()
     p = argparse.ArgumentParser(prog="python -m sports.service")
@@ -1664,6 +1746,7 @@ def main(argv=None):
         print(json.dumps(rep))
         raise SystemExit(0 if ok else 1)
     srv = serve(a.host, a.port)
+    start_record_warmer()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

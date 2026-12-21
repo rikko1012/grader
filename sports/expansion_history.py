@@ -561,6 +561,32 @@ def _confirmed_time(offer, game):
     return _PRIOR_KICKOFFS.get(token) == offer["start"]
 
 
+# PrizePicks 187639, 2026-12-21 14:45Z. SPL rescheduled matchweek 9, match 76:
+# https://www.spl.com.sa/en/news/rsl-schedule-2026-27
+# https://www.espn.com/soccer/match/_/gameId/401900900/al-hilal-al-riyadh
+# Both labels are shortened. Neither is a standalone alias. Reuse only
+# for the same two ESPN clubs, source names, competition and exact kickoff.
+_RIYADH_HILAL = {
+    ('soccer:team:espn:21965', 'Al Riyadh'): 'Riyadh',
+    ('soccer:team:espn:929', 'Al Hilal'): 'Hilal',
+}
+
+
+def _saudi_pair_label(p, offer, match):
+    if (match.get('competition') != 'ksa.1' or offer.get('platform') != 'prizepicks'
+            or not pinned(offer, 'ksa.1') or offer.get('start') != match.get('start')
+            or not re.fullmatch(r'soccer:prizepicks:[0-9]+', str(offer.get('event_id')))
+            or not re.fullmatch(r'soccer:espn:ksa\.1:[0-9]+:[0-9]+', str(match.get('event_id')))
+            or not _schedule_id(match) or len(match['participants']) != 2):
+        return None
+    teams = offer.get('teams') or []
+    if len(teams) != 2 or set(teams) != set(_RIYADH_HILAL.values()) or offer.get('team') not in teams:
+        return None
+    if {(t['id'], t.get('name')) for t in match['participants']} != _RIYADH_HILAL.keys():
+        return None
+    return _RIYADH_HILAL.get((p.get('id'), p.get('name')))
+
+
 def participant_names(p, offer=None, match=None):
     """ESPN's name / abbreviation / short name plus the checked book labels of that team."""
     club = _CLUB_1213.get(p.get('id'))
@@ -570,6 +596,9 @@ def participant_names(p, offer=None, match=None):
                                         p.get('id'), p.get('name')))
         if alias and _confirmed_time(offer, match):
             extra.add(normalized(alias))
+        paired = _saudi_pair_label(p, offer, match)
+        if paired:
+            extra.add(normalized(paired))
     # PP 204079 alternates "Crystal Palace" and "Palace" without a new
     # game ID. This verifies a label on the GAME, never a player's unmatched
     # short team name. Keep the player's own full-name check for that case.

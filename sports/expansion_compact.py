@@ -220,24 +220,35 @@ SIDE_STORES = (("quotes", "quotes.db", "archive/quotes"), ("learning", "learning
 
 def _verify_one(sport_dir, name):
     """Re-read every archive file of one store (a competition's result archive or a side store's). -> result dict."""
-    from . import archive, expansion_archive as xa, store
+    from . import archive, expansion_archive as xa
     t0 = time.monotonic()
     side = {n: (db, sub) for n, db, sub in SIDE_STORES}
-    if name.startswith("side:"):
+    is_side = name.startswith("side:")
+    if is_side:
         db, sub = side[name[5:]]
         path = Path(sport_dir) / db
-        con = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
-        try:
-            r = xa.verify(con, Path(sport_dir) / sub, stamp=False)
-        finally:
-            con.close()
+        adir = Path(sport_dir) / sub
     else:
         path = Path(sport_dir) / name / "canonical.db"
-        con = store.connect(path)
-        try:
-            r = archive.verify(con, archive_dir(path))
-        finally:
-            con.close()
+        adir = archive_dir(path)
+    # No creation or migration while checking a missing store. Only canonical
+    # verification updates timestamps. The side stores belong to other writers.
+    mode = "ro" if is_side else "rw"
+    con = sqlite3.connect(path.resolve().as_uri() + "?mode=" + mode, uri=True, timeout=1)
+    try:
+        table = "exp_archive" if is_side else "archive_files"
+        exists = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
+        if not exists or not con.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+            return {"empty": True, "manifest": bool(exists)}
+        if not any(adir.glob("*.jsonl.xz")):
+            return {"error": "missing_expected_archive", "n_bad": 1, "expected": True}
+        r = xa.verify(con, adir, stamp=False) if is_side else archive.verify(con, adir)
+        if not r["files"] and not r["bad"]:
+            # A populated manifest with no verified files is not a clean pass
+            # (e.g. canonical index tables inaccessible during verification).
+            r["bad"].append({"error": "manifest_unreadable"})
+    finally:
+        con.close()
     return {"at": datetime.now(timezone.utc).strftime(TS), "files": r["files"], "rows": r["rows"],
             "bad": r["bad"][:5], "n_bad": len(r["bad"]), "seconds": round(time.monotonic() - t0, 2)}
 
@@ -246,7 +257,7 @@ def stores_with_archives(sport_dir):
     sport_dir = Path(sport_dir)
     out = sorted({p.parent.parent.parent.name for p in sport_dir.glob("*/archive/records/*.jsonl.xz")})
     for n, db, sub in SIDE_STORES:
-        if (sport_dir / db).exists() and any((sport_dir / sub).glob(f"{n}-*.jsonl.xz")):
+        if any((sport_dir / sub).glob(f"{n}-*.jsonl.xz")):
             out.append("side:" + n)
     return out
 
@@ -263,32 +274,58 @@ def verify_round(sport_dir, budget_s, now=None, every_h=VERIFY_EVERY_H):
     try:
         state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
         stores = state.get("stores") if isinstance(state.get("stores"), dict) else {}
+        empty = state.get("empty_checked") if isinstance(state.get("empty_checked"), dict) else {}
     except (OSError, ValueError, AttributeError):
-        stores = {}
-    names = stores_with_archives(sport_dir)
-    stores = {k: v for k, v in stores.items() if k in names and isinstance(v, dict)}
+        stores, empty = {}, {}
+    # Discover from both directions. A vanished final segment must not erase
+    # a store from the audit. Probe even on first boot, under the same budget.
+    segments = set(stores_with_archives(sport_dir))
+    dbs = {p.parent.name for p in sport_dir.glob("*/canonical.db")}
+    dbs.update("side:" + n for n, db, _ in SIDE_STORES if (sport_dir / db).is_file())
+    stores = {k: v for k, v in stores.items() if isinstance(v, dict)}
+    empty = {n: t for n, t in empty.items() if n in dbs and n not in segments and n not in stores}
+    candidates = segments | dbs | set(stores)
 
     def age_h(n):
-        at = _parse((stores.get(n) or {}).get("at"))
+        prev = stores.get(n) or {}
+        if n in stores and not prev.get("n_bad") and (n not in segments or n not in dbs):
+            return float("inf")  # recheck the disappearance without waiting another day
+        at = _parse(prev.get("at") or empty.get(n))
         return float("inf") if at is None else (now - at).total_seconds() / 3600
-    due = sorted((n for n in names if age_h(n) >= every_h), key=lambda n: -age_h(n))
+    due = sorted((n for n in candidates if age_h(n) >= every_h),
+                 key=lambda n: (n not in stores and n not in segments, -age_h(n), n))
     done, slowest = [], 0.0
     for n in due:
-        if time.monotonic() - t0 + slowest > budget_s:
+        if time.monotonic() - t0 + slowest >= budget_s:
             break
+        expected = n in segments or bool(stores.get(n, {}).get("expected", n in stores))
         try:
-            stores[n] = _verify_one(sport_dir, n)
+            # A stale report alone must never supply a filesystem path.
+            result = _verify_one(sport_dir, n) if n in dbs else {"error": "archive_database_missing", "n_bad": 1}
         except (OSError, sqlite3.Error, ValueError, EOFError) as e:
-            stores[n] = {"at": now.strftime(TS), "error": f"{type(e).__name__}: {str(e)[:160]}", "n_bad": 1}
-        slowest = max(slowest, stores[n].get("seconds") or 0.0)
+            result = {"error": "manifest_unreadable: " + type(e).__name__, "n_bad": 1}
         done.append(n)
+        if result.get("empty"):
+            if expected and not result["manifest"]:
+                result = {"error": "manifest_missing", "n_bad": 1}
+            else:
+                # Never archived, or retention cleared the manifest itself.
+                # No manifest references means no files are required.
+                stores.pop(n, None)
+                empty[n] = now.strftime(TS)
+                continue
+        empty.pop(n, None)
+        stores[n] = dict(result, at=now.strftime(TS), expected=expected or bool(result.get("files") or result.get("expected")))
+        slowest = max(slowest, result.get("seconds") or 0.0)
+    names = sorted(set(stores) | (segments - set(empty)))
     summary = {"at": now.strftime(TS), "stores": stores, "archived_stores": len(names),
+               "empty_checked": empty,
                "n_bad": sum(int(v.get("n_bad") or 0) for v in stores.values()),
                "never_verified": [n for n in names if n not in stores],
                "oldest_at": min((v.get("at") for v in stores.values() if v.get("at")), default=None)}
     from .expansion_history import atomic_json
     atomic_json(path, summary)
-    return {"verified": done, "n_bad": summary["n_bad"], "pending": max(0, len(due) - len(done)),
+    return {"verified": [n for n in done if n in stores], "n_bad": summary["n_bad"], "pending": max(0, len(due) - len(done)),
             "seconds": round(time.monotonic() - t0, 2)}
 
 

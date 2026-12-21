@@ -85,6 +85,31 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
                 "sports/grader_runtime.py": ("new_sports_policy", {"SPORTS", "ARTIFACT_ENV"}),
             }
             path = p.relative_to(ROOT).as_posix()
+            if path in ("sports/new_sports/physical_evaluation.py", "sports/new_sports/physical_release.py"):
+                # These two release jobs can verify the frozen cohort and load a receipt.
+                # No model, grade, capture, stake or artifact writer access from gradecore.
+                if path.endswith("/physical_evaluation.py"):
+                    allowed_modules = {"protocol": ("new_sports_protocol", {
+                        "COHORT_KEYS", "ELIGIBLE", "MODEL_ARTIFACT_SHA256", "PROTOCOL_SHA256", "artifact_problems"})}
+                else:
+                    allowed_modules = {"protocol": ("new_sports_protocol", {"MIN_SETTLED", "_t"}),
+                                       "policy": ("new_sports_policy", {"ARTIFACT_ENV", "load"})}
+                tree = ast.parse(p.read_text(encoding="utf-8"))
+                parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+                direct = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+                          and (n.module or "").startswith("gradecore")]
+                assert len(direct) == len(allowed_modules), path
+                assert all(n.level == 0 and n.module == "gradecore" and len(n.names) == 1 for n in direct), path
+                assert {(a.name, a.asname) for n in direct for a in n.names} == {
+                    (mod, alias) for alias, (mod, _) in allowed_modules.items()}, path
+                assert not any(isinstance(n, ast.Import) and any(a.name.startswith("gradecore") for a in n.names)
+                               for n in ast.walk(tree)), path
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Name) and node.id in allowed_modules:
+                        attr = parents[node]
+                        assert isinstance(attr, ast.Attribute) and attr.value is node and isinstance(attr.ctx, ast.Load), path
+                        assert attr.attr in allowed_modules[node.id][1], (path, attr.attr)
+                continue
             if path == "sports/new_sports/side_record.py":
                 # The private scorecard must use the registered selection
                 # and exact version. No import of a grader, writer or policy.

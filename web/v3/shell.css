@@ -18,6 +18,21 @@ html[data-ui-v3] .sc-v3-bar .sc-brand{display:inline-flex;align-items:center;gap
 html[data-ui-v3] .sc-v3-bar .sc-iconbtn svg,html[data-ui-v3] .sc-v3-tabs svg{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 html[data-ui-v3] .sc-v3-bar .sc-nav__a{background:none;border:0;cursor:pointer}
 html[data-ui-v3] .sc-v3-bar .sc-nav__a[hidden]{display:none}
+/* The research nav shares a line with the search, slip and account actions. Avoid
+   drawing the final links underneath them, including on tablets in landscape. */
+@media (min-width:1024px){
+  html[data-ui-v3] .sc-v3-bar .sc-appbar__end{flex:none}
+  html[data-ui-v3] .sc-v3-bar .sc-nav{overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:thin}
+  html[data-ui-v3] .sc-v3-bar .sc-nav__a{flex:none}
+  html[data-ui-v3] .sc-v3-bar .sc-nav__a[aria-current=page]::after{bottom:0}
+}
+@media (min-width:1024px) and (max-width:1279px){
+  html[data-ui-v3] .sc-appbar.sc-v3-bar{gap:12px;padding-inline:12px}
+  html[data-ui-v3] .sc-v3-bar .sc-nav__a{padding-inline:clamp(5px,calc(3vw - 26px),12px);font-size:13px}
+  html[data-ui-v3] .sc-v3-bar .sc-nav__a[aria-current=page]::after{left:5px;right:5px}
+  html[data-ui-v3] .sc-v3-bar .sc-appbar__end{gap:0}
+  html[data-ui-v3] .sc-v3-bar .sc-slip{padding-inline:8px;gap:5px}
+}
 html[data-ui-v3] .sc-nav__n:not(:empty){display:inline-grid;place-items:center;min-width:18px;height:18px;margin-left:6px;padding:0 4px;border-radius:var(--sc-r-xs);
   background:color-mix(in srgb,var(--sc-accent-fill) 16%,transparent);color:var(--sc-accent);font:600 11px/1 var(--sc-font);box-shadow:inset 0 0 0 1px var(--sc-sel-edge)}
 html[data-ui-v3] .sc-tabbar.sc-v3-tabs{z-index:95;font-family:var(--sc-font)}

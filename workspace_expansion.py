@@ -1213,13 +1213,89 @@ def _keeper_context(snap, offer, now):
     return rows
 
 
+def _soccer_card_log(snap, x, keys, now):
+    """Read-only recovery when one platform's research refresh is behind.
+
+    Only reuse whole matching logs from the current snapshot. Never copy a
+    forecast, a book's tally, or a game rejected by the member-history gates.
+    """
+    def stamp(t):
+        d = datetime.fromisoformat(t.replace('Z', '+00:00'))
+        if d.tzinfo is None:
+            raise ValueError
+        return d.timestamp()
+
+    def binding(item):
+        o, q, r = item['offer'], item['research'], item['rec']
+        i, p = q['identity'], r['player']
+        if (o['scope'] != 'full_game' or q['scope'] != 'regulation'
+                or o['stat'] not in {'passes_attempted', 'shots', 'shots_on_target', 'saves',
+                                     'goals', 'assists', 'tackles', 'clearances', 'fouls'}
+                or not _eligible(o, 'soccer', now) or not q.get('event') or not _soccer_fixture(o, q, now)
+                or q.get('stats_complete') is not True or any(q.get(k) for k in
+                    ('error', 'ingest_ramp', 'component_model', 'gated_link'))
+                or r['event']['id_kind'] != 'canonical' or r['event']['id'] != i['event_id']
+                or not i['event_id'].startswith('soccer:espn:' + i['competition'] + ':')
+                or not i['player_id'].startswith('soccer:player:espn:')
+                or not i['player_id'].split(':')[-1].isdigit() or p['id'] != i['player_id']
+                or not all(p.get(k) for k in ('team', 'opponent', 'role', 'name'))
+                or p['team'] != o['team'] or stamp(q['event']['start']) != stamp(o['start'])):
+            raise ValueError
+        return (i, q['event'], o['stat'], p['team'], p['opponent'], p['role'], p['name'])
+
+    try:
+        if not 2 <= len(keys) <= 12:
+            return []
+        wanted = binding(x)
+        ident = wanted[0]
+        target_at = stamp(x['research']['checked_at'])
+        log = []
+        for k in keys:
+            other = snap['index'][k]
+            q = other['research']
+            if not q.get('games') or binding(other) != wanted:
+                continue
+            checked = stamp(q['checked_at'])
+            games = member_games(q)
+            if (not target_at <= checked <= now or not _history_ok(q) or len(games) != len(q['games'])
+                    or (log and log != games)):
+                return []
+            seen = {ident['event_id']}
+            previous = checked
+            for g in games:
+                date = stamp(g['date'])
+                if (g['event_id'] in seen or not g['event_id'].startswith('soccer:espn:' + ident['competition'] + ':')
+                        or not date < previous or not date < stamp(g['known_at']) <= checked
+                        or g['source'] not in ('espn', 'fotmob') or g['value'] < 0 or g.get('zero_filled')
+                        or g.get('scope', 'regulation') != 'regulation' or g.get('stat', wanted[2]) != wanted[2]
+                        or g.get('player_id', ident['player_id']) != ident['player_id']):
+                    return []
+                seen.add(g['event_id'])
+                previous = date
+            log = games
+        return log
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError):
+        return []
+
+
+def _soccer_prior(f):
+    thin = f.get('thin_model') or {}
+    if (f.get('sport') == 'soccer' and thin.get('version') in ('thin-1', 'thin-2')
+            and _model_games(f) == 0 and f.get('sample') == 0 and f.get('projection') is not None):
+        return {'M': 'midfielder', 'F': 'forward', 'D': 'defender', 'G': 'goalkeeper'}.get(thin.get('group'))
+
+
 def line_doc(srv, sport, book, rid, snap=None):
     snap = (_SNAP.get(sport) or {}) if snap is None else snap
     x = snap.get('index', {}).get((book, rid)) or snap.get('pending_cards', {}).get((book, rid))
     if not x or not _eligible(x['offer'], sport, time.time()):
         return 404, {'error': 'offer_unavailable'}
     r, research = x['rec'], x['research']
-    games = [{**g, 'opponent': g.get('opponent') or '', 'date': g['date'][:10]} for g in member_games(research)]
+    pk = (r['event']['id'], r['player']['key'], r['market']['stat'], r['market']['period'])
+    recovered = (_soccer_card_log(snap, x, snap['props'].get(pk, []), time.time())
+                 if sport == 'soccer' and not research.get('games') else [])
+    games = [{**g, 'opponent': g.get('opponent') or '', 'date': g['date'][:10]}
+             for g in recovered or member_games(research)]
     context = [{'label': 'History period', 'value': PERIODS.get(research['scope'], research['scope']), 'group': 'Game log'},
                {'label': 'Verified results', 'value': len(games), 'group': 'Game log'},
                {'label': 'Sources', 'value': ', '.join(sorted({g['source'] for g in games})), 'group': 'Game log'}]
@@ -1236,23 +1312,31 @@ def line_doc(srv, sport, book, rid, snap=None):
         context.append({'label': f"{stat['stat'].replace('_', ' ').title()} · last {stat['games']}",
                         'value': round(stat['average'], 2),
                         'group': PERIODS.get(stat['scope'], stat['scope']) + ' averages'})
-    pk = (r['event']['id'], r['player']['key'], r['market']['stat'], r['market']['period'])
     books = []
     for k in snap['props'].get(pk, []):
         item = snap['index'][k]['rec']
         books.append({**item['offer'], 'row_id': item['offer']['offer_id'], 'key': item['key'],
                       'line_type': item['market']['line_type'], 'scout_side': item['scout']['side'],
                       'p_side': item['scout']['p_side'], 'grade': item['scout']['grade']})
+    prior = _soccer_prior(x.get('forecast') or {}) if sport == 'soccer' else None
     if x.get('forecast'):
         f=x['forecast']
         # the board record's own unit (tennis counts matches; sweep 2026-11-23 ST-3: the card said "games" for tennis)
         tennis = r['sport'] == 'tennis'
+        method = (prior.capitalize() + ' average' if prior else
+                  ('Match-to-match' if tennis else 'Game-to-game')+' variation and historical scoring rate')
         context.extend([{'label':'Forecast sample','value':f"{f['sample']} completed {'matches' if tennis else 'games'}",'group':'Used in forecast'},
-                        {'label':'Prediction method','value':('Match-to-match' if tennis else 'Game-to-game')+' variation and historical scoring rate','group':'Used in forecast'}])
+                        {'label':'Prediction method','value':method,'group':'Used in forecast'}])
         context.extend({'label':'Surface' if k=='surface' else 'Match format',
                         'value':v if k=='surface' else f'Best of {v} sets','group':'Used in forecast'}
                        for k,v in f.get('context_used',{}).items())
     hist = {'series': games, 'tally': r['history']['l10'], 'avg': r['history']['avg'], 'scope': research['scope']}
+    if recovered:
+        hist.update(tally=_tally(games, x['offer']['line'], 10),
+                    avg=sum(g['value'] for g in games[:10]) / len(games[:10]),
+                    research_note='Recent games are shown for research only.')
+    if games and prior and r['scout'].get('projection') is not None:
+        hist['research_note'] = f'Recent games are shown for research. The estimate uses the {prior} average.'
     mt = card_sample.matching(games)                    # ar-1130: the research list is the whole read (newest first, 20 at most)
     if mt:
         hist['matching'] = mt

@@ -38,6 +38,8 @@ from __future__ import annotations
 import json
 import os
 import time
+import shutil
+import zlib
 from contextlib import closing
 
 from . import expansion_board as boards
@@ -249,6 +251,77 @@ def identity_links(cats, offered):
 
 
 # ------------------------------------------------------------------------------------------------ worker step
+PAGE_SIZE = 256
+PAGE_LIMIT = 16 * 1048576
+_FIELDS = """json_extract(payload,'$.platform'), json_extract(payload,'$.offer_id'),
+             json_extract(payload,'$.identity.event_id'), json_extract(payload,'$.identity.player_id'),
+             json_extract(payload,'$.made_at'), json_extract(payload,'$.stat'), json_extract(payload,'$.scope')"""
+
+
+def _correction_rows(c, sport, deadline):
+    """Resume on a complete page, never infer identity from a partial scan.
+
+    The seven fields are in SLIM_REQUIRED, immutable even after archive/repack.
+    Forecast rowids are stable (also required by settlement exports). Store only
+    compressed pages of these keys in the same DB so backups travel together.
+    No reviews, outcomes or catalog evidence are cached. Recompute the exact
+    ordered relinks and re-check the full catalogs on every successful pass.
+    """
+    from . import expansion_archive as xa, expansion_forecasts as fc
+    target = c.execute('SELECT coalesce(max(rowid),0) FROM forecasts').fetchone()[0]
+    def raw():
+        return c.execute(f'SELECT {_FIELDS} FROM forecasts WHERE rowid<=? ORDER BY rowid', (target,)).fetchall(), 0, target
+    if target < PAGE_SIZE or os.environ.get('SPORTS_RECORD_PAGES_1221', '1') == '0':
+        return raw()
+
+    path = boards.root(sport) / 'forecasts.db'
+    # The original read-only scan remains available when a derived index would
+    # compete with captures for disk. Neither guard changes the capture caps.
+    reserve = 2 * PAGE_LIMIT
+    if (shutil.disk_usage(path.parent).free < xa.DISK_FLOOR_MB * 1048576 + reserve
+            or xa.live_bytes(path) + reserve >= fc.HARD_BYTES):
+        return raw()
+    c.execute('CREATE TABLE IF NOT EXISTS record_inputs_v1(lo INTEGER PRIMARY KEY, hi INTEGER, data BLOB)')
+    cursor, used = c.execute('SELECT coalesce(max(hi),0), coalesce(sum(length(data)),0) FROM record_inputs_v1').fetchone()
+    if cursor > target or used >= PAGE_LIMIT:
+        return raw()
+    tail = []
+    while cursor < target:
+        if time.monotonic() >= deadline:
+            return None, cursor, target
+        page = c.execute(f'SELECT rowid, {_FIELDS} FROM forecasts WHERE rowid>? AND rowid<=? ORDER BY rowid LIMIT ?',
+                         (cursor, target, PAGE_SIZE)).fetchall()
+        if not page:
+            return raw()
+        tail = [r[1:] for r in page]
+        if len(tail) < PAGE_SIZE:
+            break
+        blob = zlib.compress(json.dumps(tail, separators=(',', ':')).encode(), 1)
+        used += len(blob)
+        if used > PAGE_LIMIT:
+            return raw()
+        stop = page[-1][0]
+        c.execute('INSERT OR IGNORE INTO record_inputs_v1 VALUES (?,?,?)', (cursor, stop, blob))
+        c.commit()
+        cursor, tail = stop, []
+
+    if time.monotonic() >= deadline:
+        return None, cursor, target
+    rows, expected = [], 0
+    for lo, hi, data in c.execute('SELECT lo, hi, data FROM record_inputs_v1 WHERE hi<=? ORDER BY lo', (cursor,)):
+        if lo != expected or hi <= lo:
+            return raw()
+        try:
+            rows.extend(json.loads(zlib.decompress(data)))
+        except (ValueError, zlib.error):
+            return raw()
+        expected = hi
+    if expected != cursor:
+        return raw()
+    rows.extend(tail)
+    return rows, cursor, target
+
+
 def append_corrections(sport, now=None, budget_s=3, force=False):
     """Append the corrections the evidence supports now. Tennis only; at most one run per RUN_EVERY_S."""
     if sport != 'tennis':
@@ -265,11 +338,10 @@ def append_corrections(sport, now=None, budget_s=3, force=False):
                     return {'state': 'not_due', 'last_run': last[0]}
             except (TypeError, ValueError):
                 pass
-        rows = c.execute("SELECT json_extract(payload,'$.platform'), json_extract(payload,'$.offer_id'), "
-                         "json_extract(payload,'$.identity.event_id'), json_extract(payload,'$.identity.player_id'), "
-                         "json_extract(payload,'$.made_at'), json_extract(payload,'$.stat'), json_extract(payload,'$.scope') "
-                         "FROM forecasts").fetchall()
         added = {'offer_relink': 0, 'identity_link': 0, 'identity_unlink': 0}
+        rows, through, target = _correction_rows(c, sport, deadline)
+        if rows is None:
+            return {'state': 'budget', 'through_rowid': through, 'target_rowid': target, 'added': added}
         # one row per CHANGE of an offer's identities (review of 00794510: last_made in the key appended a row each run
         # while the offer reprinted). A new row only when the kept / superseded identities differ from the offer's newest
         # correction; the per-offer sequence keeps an offer moved back (A -> B -> A) a new record, never an ignored one.
@@ -291,7 +363,10 @@ def append_corrections(sport, now=None, budget_s=3, force=False):
                 offered.setdefault(ev, set()).add(pl)
         result = {'state': 'ok', 'forecasts': len(rows)}
         cats = None
-        if time.monotonic() < deadline:
+        if through or time.monotonic() < deadline:
+            # With compressed inputs this check is made immediately before
+            # decoding the complete index, not after: a slow final merge must
+            # not leave an already indexed store in an endless retry loop.
             # The budget is checked before the load only. Once loaded, the pairing is finished: a cut after the load
             # would never stamp a run whose load alone outlasts the budget, reloading every cycle and never linking.
             # The load is bounded by CATALOG_MAX_BYTES (4 files; at the limit 0.6 s + 1.1 s pairing on the desktop,

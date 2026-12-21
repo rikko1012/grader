@@ -51,13 +51,16 @@ const hub = fs.readFileSync(process.argv[2], "utf8").replace(/\r\n/g, "\n");
 function block(src, start, end) { const i = src.indexOf(start); if (i < 0) throw new Error("no " + start); const j = src.indexOf(end, i); return src.slice(i, j + end.length); }
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const num = v => typeof v === "number" && Number.isFinite(v);
-const code = block(hub, "  const sideWord = sd =>", ";\n") + block(hub, "  const pct1 = v =>", ";\n") + block(hub, "  function gradeChip(r) {", "\n  }\n");
+const code = block(hub, "  const sideWord = sd =>", ";\n") + block(hub, "  const pct1 = v =>", ";\n") + block(hub, "  function estimateBand(r) {", "\n  }\n") + block(hub, "  function gradeChip(r, detail=false) {", "\n  }\n");
 const stub = new Proxy({}, {has: (t, k) => !(k in globalThis), get: (t, k) => (k === Symbol.unscopables ? undefined : t[k] !== undefined ? t[k] : () => "")});
 const env = (o) => new Proxy(o, {has: (t, k) => k in t || !(k in globalThis), get: (t, k) => (k === Symbol.unscopables ? undefined : k in t ? t[k] : stub[k])});
 const make = new Function("E", "with (E) {\n" + code + "\nreturn {gradeChip, pct1};\n}");
 const F = make(env({esc, num, C: {oneSided: () => null}, notOffered: () => false, holdChip: s => "HOLD"}));
 const rec = (grade, side) => ({scout: {grade, side}});
-console.log(JSON.stringify({lean: [F.gradeChip(rec("Lean", "over")), F.gradeChip(rec("lean", "under"))], letter: F.gradeChip(rec("B+", "over")),
+const demo = {sport: 'nhl', research_only: true, slip_ok: false, offer: {under: {offered: true}},
+  scout: {side: 'under', p_side: 0.60, hold: {short: 'Model estimate'}, model_grade: 'B+', units: 0}};
+const held = {...demo, scout: {...demo.scout, letter_held: true}};
+console.log(JSON.stringify({band: F.gradeChip(demo), detail: F.gradeChip(demo,true), held: F.gradeChip(held), lean: [F.gradeChip(rec("Lean", "over")), F.gradeChip(rec("lean", "under"))], letter: F.gradeChip(rec("B+", "over")),
   noside: F.gradeChip(rec("Lean", null)), pct: [F.pct1(86), F.pct1("39"), F.pct1(45.06), F.pct1(null)]}));
 """
 
@@ -73,6 +76,9 @@ def test_lean_never_prints_bare_and_source_percents_print_to_a_tenth(tmp_path):
     assert res.returncode == 0, res.stderr
     out = json.loads(res.stdout)
     assert out["lean"] == ['<span class="h-grade h-grade-c sc-lean-word">Lean Over</span>', '<span class="h-grade h-grade-c sc-lean-word">Lean Under</span>']
+    assert "<small>Model estimate</small><b>B+</b>" in out["band"]
+    assert "<b>B+</b>" in out["detail"] and "No stake." in out["detail"]
+    assert out["held"] == "HOLD"
     assert out["letter"].startswith('<span class="h-grade h-grade-b">B+</span>')
     assert "Lean" in out["noside"] and "Over" not in out["noside"]          # no side: the letter chip as before (nothing invented)
     assert out["pct"] == ["86.0", "39.0", "45.1", ""]

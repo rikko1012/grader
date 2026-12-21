@@ -11,6 +11,8 @@ from sports.contracts import Event, StatObservation
 from sports.expansion import isolated_database, parse_scoreboard
 from sports.expansion_history import summary_queue
 from sports.tests.test_expansion_forecasts import fixture, NOW
+from sports import expansion_offers as offers
+from sports.tests.test_expansion_offers import ud_soccer
 
 
 def stored(eid, stype, code_status, scores=(1, 1), leg=None, period=2, clock="90'+4'", slug='torneo-apertura-2026'):
@@ -79,7 +81,7 @@ def test_extra_time_in_an_earlier_season_of_the_same_stage_vetoes_none(tmp_path)
 def test_platform_rules():
     assert scope.settlement('prizepicks', 'none') == scope.settlement('underdog', 'none') == 'regulation'
     assert scope.settlement('prizepicks', 'possible') == 'regulation_plus_extra_time'
-    assert scope.settlement('underdog', 'possible') == 'regulation'      # Underdog never counts extra time
+    assert scope.settlement('underdog', 'possible') is None     # platform alone cannot identify the product
     assert scope.settlement('other', 'possible') is None
 
 
@@ -116,7 +118,7 @@ def test_prizepicks_knockout_uses_the_tested_regulation_predictive():
     assert pp['settle_scopes'] == ['full_game', 'regulation'] and pp['extra_time']['share_of_regulation_rate'] == 0.0
 
 
-def test_extra_time_mixture_for_prizepicks_regulation_for_underdog(monkeypatch):
+def test_extra_time_mixture_requires_verified_product(monkeypatch):
     monkeypatch.setattr(scope, 'ET_SHARE', 1 / 3)      # the machinery kept for a re-test
     rule = {'extra_time': 'possible', 'p_extra_time': 0.3, 'basis': 'knockout_or_unseen_stage'}
     reg, _ = model.fit(*soccer(rule=dict(rule, extra_time='none')), NOW)
@@ -126,15 +128,54 @@ def test_extra_time_mixture_for_prizepicks_regulation_for_underdog(monkeypatch):
     assert pp['projection'] == pytest.approx(reg['projection'] * (1 + 0.3 / 3), rel=1e-6)
     assert pp['p_over'] > reg['p_over']
     assert sum(pp['p_' + s] for s in ('over', 'under', 'push')) == pytest.approx(1)
-    ud, _ = model.fit(*soccer(rule=rule, platform='underdog'), NOW)
-    assert ud['p_over'] == reg['p_over'] and ud['settlement_scope'] == 'regulation' and 'settle_scopes' not in ud
+    offer, facts = soccer(rule=rule, platform='underdog')
+    assert model.fit(offer, facts, NOW) == (None, 'extra_time_scope_unverified')
+    ud, _ = model.fit(dict(offer, pickem_stat='period_1_2_shots_attempted'), facts, NOW)
+    assert ud['p_over'] == pp['p_over'] and ud['settlement_scope'] == 'regulation_plus_extra_time'
     bad, why = model.fit(*soccer(rule=dict(rule, p_extra_time=None)), NOW)
     assert bad is None and why == 'extra_time_scope_unverified'
 
 
-def test_settle_prefers_extra_time_box_totals(tmp_path, monkeypatch):
+def test_only_exact_fantasy_full_game_player_lines_get_extra_time():
+    body = ud_soccer()
+    offer, = offers.underdog_soccer(body, NOW)
+    assert offer['pickem_stat'] == 'period_1_2_shots_attempted'
+    assert scope.settlement('underdog', 'possible', offer) == 'regulation_plus_extra_time'
+    legacy = {k: v for k, v in offer.items() if k not in ('revision', 'pickem_stat')}
+    assert offers.finish(legacy)['revision'] != offer['revision']
+    for change in ({'pickem_stat': None}, {'pickem_stat': 'period_1_2_goals'}, {'stat': 'goals'},
+                   {'scope': 'second_half'}, {'pickem_stat': 'goals_allowed_last_15'}, {'sport': 'tennis'}):
+        assert scope.settlement('underdog', 'possible', dict(offer, **change)) is None
+    body['over_under_lines'][0]['over_under']['category'] = 'prediction_market'
+    assert offers.underdog_soccer(body, NOW) == []
+    half, = offers.underdog_soccer(ud_soccer('period_1_goals'), NOW)
+    assert half['scope'] == 'first_half' and 'pickem_stat' not in half
+    assert scope.settlement('underdog', 'possible', half) is None
+
+
+def test_old_publication_cannot_reissue_regulation_grade_on_possible_et(tmp_path, monkeypatch):
     monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
-    offer, facts = soccer(rule={'extra_time': 'possible', 'p_extra_time': 0.3})
+    path = tmp_path / 'soccer' / 'forecasts.json'
+    path.parent.mkdir()
+    offer, facts = soccer(platform='underdog', rule={'version': scope.VERSION, 'extra_time': 'none'})
+    old, _ = model.make_forecast(offer, facts, NOW)
+    key = model.offer_key(offer)
+    for et in ('none', 'possible'):
+        old['scope_rule']['extra_time'] = et
+        path.write_text(json.dumps({'sport': 'soccer', 'forecasts': {key: old}}), encoding='utf-8')
+        before = path.read_bytes()
+        attached = model.attach('soccer', {'offers': [offer]})
+        assert (key in attached['forecasts']) == (et == 'none')
+        assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize('platform', ['underdog', 'prizepicks'])
+def test_settle_prefers_extra_time_box_totals(tmp_path, monkeypatch, platform):
+    monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
+    offer, facts = soccer(rule={'version': scope.VERSION, 'extra_time': 'possible', 'p_extra_time': 0.3},
+                          platform=platform)
+    if platform == 'underdog':
+        offer['pickem_stat'] = 'period_1_2_shots_attempted'
     ident = facts['identity'] = {'competition': 'mex.1', 'event_id': 'soccer:espn:mex.1:5:5',
                                  'player_id': 'soccer:player:espn:9'}
     facts['event']['event_id'] = ident['event_id']
@@ -142,12 +183,19 @@ def test_settle_prefers_extra_time_box_totals(tmp_path, monkeypatch):
     monkeypatch.setattr(boards, 'board', lambda req: (200, {'offers': [offer]}))
     monkeypatch.setattr(research, 'saved', lambda sport: {'players': {research.key(offer): facts}})
     assert model.publish('soccer', NOW)['published'] == 1
+    frozen = model.attach('soccer', {'offers': [offer]})['forecasts'][model.offer_key(offer)]
+    assert frozen['settle_scopes'] == ['full_game', 'regulation']
+    if platform == 'underdog':
+        from sports.projection_candidates.soccer_roles_1217 import verified_scope
+        assert verified_scope(frozen) == 'native_zero_share'
     known = '2026-11-18T21:00:00Z'
     with closing(store.connect(isolated_database(tmp_path, 'mex.1'))) as c:
         store.put_many(c, [Event(ident['event_id'], 'soccer', 2026, 'unknown', None, None, offer['start'], 'espn',
                                  status='final', observed_at=known, known_at=known),
                            StatObservation(ident['event_id'], 'soccer', ident['player_id'], 'player', 'full_game',
-                                           'yes', 'shots', 'count', 4, 'played', 'espn', '5', True, known, known)])
+                                           'yes', 'shots', 'count', 4, 'played', 'espn', '5', True, known, known),
+                           StatObservation(ident['event_id'], 'soccer', ident['player_id'], 'player', 'regulation',
+                                           'no', 'shots', 'count', 1, 'played', 'espn', '5', True, known, known)])
     assert model.settle('soccer', '2026-11-18T22:00:00Z')['added'] == 1
     with closing(model.connect('soccer')) as c:
         review = json.loads(c.execute('SELECT payload FROM reviews').fetchone()[0])

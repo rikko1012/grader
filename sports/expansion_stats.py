@@ -498,7 +498,7 @@ def fit(offer, facts, now, inputs, parse_utc, min_games):
             # extra-time mixture), so both settle paths use the regulation predictive; only the review scope differs.
             from . import expansion_scope
             scope_rule = facts.get('scope_rule') or {}
-            settle_as = expansion_scope.settlement(offer['platform'], scope_rule.get('extra_time'))
+            settle_as = expansion_scope.settlement(offer['platform'], scope_rule.get('extra_time'), offer)
             if settle_as is None:
                 return None, 'extra_time_scope_unverified'
             p_et = scope_rule.get('p_extra_time')

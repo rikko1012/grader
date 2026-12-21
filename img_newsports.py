@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 import img_cache as ic
 import img_profiles
+from offer_contracts import research_portraits
 
 ESPN = {"cbb": "mens-college-basketball", "cfb": "college-football", "wnba": "wnba"}
 SPORTS = {**dict.fromkeys(ESPN, "espn"), "nhl": "nhl", "mlb": "mlb", "valorant": "vlr", "cod": "breakingpoint"}
@@ -66,7 +67,7 @@ def sources(sport, snap):
     images = (snap or {}).get("images")
     if not isinstance(images, dict) or not images:
         return {}
-    aliases = {}
+    aliases, logs = {}, {}
     for item in (snap.get("index") or {}).values():
         row = item.get("row") or {}
         offer = row.get("offer") or {}
@@ -79,6 +80,13 @@ def sources(sport, snap):
         source = _identity(sport, provider)
         if source and source[0] == offer.get("platform") and source[0] in ("prizepicks", "underdog"):
             aliases.setdefault(provider, set()).add(pid)
+            if pid == provider and row.get("research_log"):
+                official = research_portraits.roster_id(sport, row)
+                # A positive tally on an unjoined record means the log passed
+                # workspace_newsports._past_games, including the date checks.
+                tally = ((item["rec"].get("history") or {}).get("l10") or {})
+                if official and tally.get("n"):
+                    logs.setdefault(pid, set()).add(official)
 
     by_player, owners = {}, {}
     for alias, players in aliases.items():
@@ -89,8 +97,17 @@ def sources(sport, snap):
         if url:
             owners.setdefault(url.split("?")[0], set()).add(pid)
             by_player.setdefault(pid, []).append((alias != pid, url))
-    return {pid: list(dict.fromkeys(url for _, url in sorted(urls) if len(owners[url.split("?")[0]]) == 1))
-            for pid, urls in by_player.items()}
+    out = {pid: list(dict.fromkeys(url for _, url in sorted(urls) if len(owners[url.split("?")[0]]) == 1))
+           for pid, urls in by_player.items()}
+    for pid, official_ids in logs.items():
+        if pid in out or len(official_ids) != 1 or aliases[pid] != {pid}:
+            continue
+        official = next(iter(official_ids))
+        url = _checked(sport, official, images.get(official))
+        # Never inherit another book's picture or synthesize a new URL here.
+        if url and urlsplit(url).hostname in ("a.espncdn.com", "assets.nhle.com"):
+            out[pid] = [url]
+    return out
 
 
 def candidates(sport, pid, extra, name=None):

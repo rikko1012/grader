@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from requests import HTTPError
 
-from . import settle, splits, store, source_archive
+from . import history_capacity, settle, splits, store, source_archive
 from .archive import save
 from .collect import Client
 from .identity import instant
@@ -159,7 +159,8 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
                 reason="unverified_feed"
                 facts=[]
             if facts:
-                total+=store.append(folder/"history.db",facts,max_mb=192)
+                destination = folder / "history.db"
+                total += store.append(destination, facts, max_mb=history_capacity.split_limit(destination, sport))
             else:
                 reason=reason or "unreconciled"
                 reasons[reason]+=1

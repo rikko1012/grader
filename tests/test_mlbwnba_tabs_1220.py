@@ -13,8 +13,11 @@ def test_mlb_and_wnba_tabs_hidden_until_lines_post(monkeypatch):
         for sport in ("mlb", "wnba"):
             wn._SNAP[sport] = {"rows": 0, "at": now, "built_at": now}
             assert not wn.visible(sport)                 # switch on, snapshot fresh, no lines: no tab
-            wn._SNAP[sport] = {"rows": 3, "at": now, "built_at": now}
+            wn._SNAP[sport] = {"rows": 3, "at": now, "built_at": now, "open_until": now + 30}
             assert wn.visible(sport)
+            wn._SNAP[sport]["open_until"] = now
+            assert not wn.visible(sport)                 # lock beats a fresh cached count
+            wn._SNAP[sport]["open_until"] = now + 30
         monkeypatch.setenv("SCOUT_NEWSPORT_MEMBER_MLB", "0")
         assert not wn.visible("mlb")                     # member publishing stays its own switch
     finally:

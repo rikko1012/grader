@@ -675,10 +675,11 @@ def _containment(league):
         return {"error": type(e).__name__}
 
 
-def cal_mi_compact(lcon, icon, league):
+def cal_mi_compact(lcon, icon, league, rows=None):
     """cal-mi-1 walk-forward with A8a (cal.run_eval, unchanged) - compact per market."""
     try:
-        rows = cal.rows_from_learning(lcon, icon, league=league)     # = the full result filtered to the league
+        if rows is None:
+            rows = cal.rows_from_learning(lcon, icon, league=league)  # = the full result filtered to the league
         rep = cal.run_eval(rows)
     except Exception as e:                              # noqa: BLE001
         return {"error": f"{type(e).__name__}: {str(e)[:120]}"}
@@ -796,7 +797,7 @@ def _daily_receipts(rows, lg, root):
 
 
 def run(learning, inputs=None, store_path=None, history=None, games=None, league=None, days=None, now=None,
-        quality_root=None):
+        quality_root=None, replay=None):
     lcon = _ro(learning)
     if lcon is None:
         return {"version": VERSION, "register": REGISTER, "error": f"learning.db not found: {learning}"}
@@ -817,6 +818,8 @@ def run(learning, inputs=None, store_path=None, history=None, games=None, league
                       "containment": "sports/containment.py (A9a 4); per league in leagues.<lg>.guards"},
            "leagues": {}}
     try:
+        if replay is not None:
+            replay.prepare()  # before loading enriched rows, after recording the true report start
         for lg in (league,) if league else LEAGUES:
             rows, meta = load_rows(lcon, icon, scon, lg, days, now)
             if not rows:
@@ -847,7 +850,8 @@ def run(learning, inputs=None, store_path=None, history=None, games=None, league
             # The independent A8a replay reads its own cohort. Release the
             # enriched board rows before loading those inputs into memory.
             del rows
-            rep["cal_mi"]["walk_forward_a8a"] = cal_mi_compact(lcon, icon, lg)
+            cached = replay.get(lg) if replay is not None and icon is not None else None
+            rep["cal_mi"]["walk_forward_a8a"] = cached if cached is not None else cal_mi_compact(lcon, icon, lg)
             out["leagues"][lg] = rep
     finally:
         for c in (lcon, icon, scon, hcon):

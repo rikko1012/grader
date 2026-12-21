@@ -12,7 +12,7 @@ import img_index as ix
 import workspace_listings as wl
 from sports import board_images
 from sports.tests.conftest import fixture
-from tests.test_img_cache import cache
+from tests.test_img_cache import cache, png
 from tests.test_paired_board_1214 import source
 
 

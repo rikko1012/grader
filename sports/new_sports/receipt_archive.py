@@ -506,6 +506,28 @@ def _live_rows(con, table, columns, rowids):
         yield from con.execute(f"SELECT rowid,{cols} FROM {table} WHERE rowid IN ({marks}) ORDER BY rowid", part)
 
 
+def _write_segment(seg, con, table, spec, columns, rowids, est):
+    """Write one uncommitted segment, leaving the original row and index contract intact."""
+    if (table == "forecasts" and columns[-1] == "payload" and len(rowids) >= 96
+            and os.getenv("NS_PACK_FORECAST_ARCHIVE_1221", "1") == "1"):
+        from . import receipt_packing
+        packed = receipt_packing.attempt(seg, lambda ids: _live_rows(con, table, columns, ids),
+                                         columns, rowids, spec, est, row_hash)
+        if packed is not None:
+            return packed
+    hashes, tlo, thi = [], None, None
+    ti = columns.index(spec["time"]) + 1
+    seg.execute(f"CREATE TABLE seg_rows(_rowid INTEGER PRIMARY KEY, {', '.join(columns)})")
+    for row in _live_rows(con, table, columns, rowids):
+        seg.execute(f"INSERT INTO seg_rows VALUES({','.join('?' * (len(columns) + 1))})", row)
+        hashes.append(row_hash(row))
+        tlo = row[ti] if tlo is None or row[ti] < tlo else tlo
+        thi = row[ti] if thi is None or row[ti] > thi else thi
+    for i, cols in enumerate(spec["indexes"]):
+        seg.execute(f"CREATE INDEX rows_i{i} ON seg_rows({', '.join(cols)})")
+    return hashes, tlo, thi
+
+
 def rotate(root, store, *, now=None, max_rows=SEGMENT_ROWS, reserve_bytes=RESERVE_BYTES, wait_s=0.0):
     """Seal, verify, then delete ONE bounded segment of closed rows of `store`, holding the root lock. -> report dict
     (status: archived | nothing_to_archive | disk_reserve | durability_failed | segment_mismatch | live_changed |
@@ -543,18 +565,9 @@ def _rotate(root, store, now, max_rows, reserve_bytes):
         n_seg = len(entries) + 1
         seg_id = f"{store}-{n_seg:06d}-{uuid.uuid4().hex[:8]}"      # unique even if an attempt is abandoned
         tmp, final = folder / f".tmp-{seg_id}.sqlite", folder / f"{seg_id}.sqlite"
-        hashes, tlo, thi = [], None, None
-        ti = columns.index(spec["time"]) + 1
         with closing(sqlite3.connect(tmp)) as seg:
             seg.execute("PRAGMA journal_mode=DELETE")
-            seg.execute(f"CREATE TABLE seg_rows(_rowid INTEGER PRIMARY KEY, {', '.join(columns)})")
-            for row in _live_rows(con, table, columns, rowids):
-                seg.execute(f"INSERT INTO seg_rows VALUES({','.join('?' * (len(columns) + 1))})", row)
-                hashes.append(row_hash(row))
-                tlo = row[ti] if tlo is None or row[ti] < tlo else tlo
-                thi = row[ti] if thi is None or row[ti] > thi else thi
-            for i, cols in enumerate(spec["indexes"]):
-                seg.execute(f"CREATE INDEX rows_i{i} ON seg_rows({', '.join(cols)})")
+            hashes, tlo, thi = _write_segment(seg, con, table, spec, columns, rowids, est)
             seg.commit()
         con.rollback()
     if len(hashes) != len(rowids):
