@@ -124,9 +124,13 @@ def scheduled(leagues, now):
     state = previous.get("state")
     when = previous.get("next_retry", 0)
     recovery = state == "deferred" and 0 < when <= now < when + 1800
-    minimum = 0 if recovery else 900
-    if (state not in ("partial", "deferred") or when > now
-            or not minimum <= now - previous.get("checked_at", now) <= 86400):
+    elapsed = now - previous.get("checked_at", now)
+    if state not in ("partial", "deferred") or when > now or not 0 <= elapsed <= 86400:
+        return None
+    # Hot runs can start every 600 s. A 900 s wait after every *attempt*
+    # would never end. Reuse a normal slot early only if both leagues have
+    # had no successful observation for 900 s and the shared hold has ended.
+    if not recovery and elapsed < 900 and not all(stalled(lg, now) for lg in leagues):
         return None
     # A supplemental read does not turn the worker into a permanently partial poll. Return to all 20 series
     # as soon as the last run finished without hitting a limit.

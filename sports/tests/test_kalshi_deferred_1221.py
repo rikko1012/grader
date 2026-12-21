@@ -8,8 +8,9 @@ from sports import expansion_exchanges as prices, expansion_sources, net, servic
 from sports.tests.test_kalshi_player_window_1221 import clk, pace_clock, stub_cache, captures  # noqa: F401
 
 
-def deferred(clk, credit):
-    age = 405 if credit else 2100
+def deferred(clk, credit, age=None):
+    if age is None:
+        age = 405 if credit else 2100
     clk.t -= age
     cycle.record("nba", [("KXNBAPTS", clk.t - 25000, "ok", 3)])
     cycle.record("nfl", [("KXNFLPASSYDS", clk.t - 31000, "ok", 2)])
@@ -27,9 +28,9 @@ def deferred(clk, credit):
     clk.t += age
 
 
-@pytest.mark.parametrize("credit", [True, False])
-def test_two_leagues_after_deferred_sweep(clk, monkeypatch, credit):
-    deferred(clk, credit)
+@pytest.mark.parametrize("credit,age", [(True, 405), (False, 2100), (False, 591)])
+def test_two_leagues_after_deferred_sweep(clk, monkeypatch, credit, age):
+    deferred(clk, credit, age)
     player = captures()[0]
     stub_cache(monkeypatch, player, nfl=True)
     args = SimpleNamespace(sources="kalshi", leagues=["nba", "nfl"], bucket_min=1)
@@ -59,6 +60,17 @@ def test_two_leagues_after_deferred_sweep(clk, monkeypatch, credit):
                                        {"ingest-kalshi": {"enabled": True}}, clk.t)
         assert [a["detail"]["last_partial_price_age_s"] for a in alerts] == [0, None]
         assert all(a["detail"]["last_series_ok_age_s"] > 25000 for a in alerts)
+
+
+def test_hot_slot_still_obeys_holds_and_yields_to_discovery_after_a_fresh_price(clk, monkeypatch):
+    # Default hot cadence of 600 s, 9 s in the worker, both series reads >6 h old.
+    deferred(clk, False, 591)
+    stub_cache(monkeypatch, captures()[0], nfl=True)
+    leagues = ["nba", "nfl"]
+    assert not window.scheduled(leagues, clk.t - 520)  # 120 s provider hold, only 71 s elapsed
+    assert window.scheduled(leagues, clk.t)
+    cycle.priced("nfl", clk.t - 30)
+    assert not window.scheduled(leagues, clk.t)
 
 
 def test_no_second_recovery_request_on_denial(clk, monkeypatch):
