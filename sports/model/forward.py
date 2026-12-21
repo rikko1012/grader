@@ -1056,7 +1056,8 @@ def _nba8_shadow(scon, hcon, forecast_at, idmap, events, path=None, *, rechecked
                                  (sid, nba8.VERSION, art["sha"], "nba", mk, o.event_id, o.player_id, rid, o.platform,
                                   o.line, forecast_at, ev.start_utc, mean, po, pu, pp, ",".join(sides),
                                   pol["chosen_side"], pol.get("chosen_p"), pol["band"], json.dumps(fac, default=float),
-                                  0, json.dumps([round(float(x), 12) for x in pmf]), None)).rowcount
+                                  0, json.dumps([round(float(x), 12) for x in pmf], separators=(",", ":")),
+                                  None)).rowcount
             con.commit()
     finally:
         con.close()

@@ -215,6 +215,16 @@ def _content_sha(row, inputs):
     return hashlib.sha256(json.dumps(body, separators=(",", ":"), default=str).encode("utf-8")).hexdigest()[:32]
 
 
+def _compact_pmf(values, index):
+    """Only drop separator spaces in numeric arrays. Preserve the JSON type, precision and full support."""
+    text = values[index]
+    if not isinstance(text, str) or not text.startswith("[") or '"' in text or ", " not in text:
+        return values
+    out = list(values)
+    out[index] = text.replace(", ", ",")
+    return out
+
+
 def put_row(con, row, inputs=()):
     """Write one shadow_forecasts row (the 24-column tuple every recorder builds, shadow_id first, model_version 2nd,
     offer_record_id 8th, forecast_at 11th) and its inputs rows [(table, tuple)], unless the latest row of the same
@@ -231,8 +241,15 @@ def put_row(con, row, inputs=()):
             con.execute("UPDATE shadow_last SET confirmed_at = ? WHERE model_version = ? AND offer_record_id = ? "
                         "AND (confirmed_at IS NULL OR confirmed_at < ?)", (at, mv, rid, at))
             return False
+    # Keep _content_sha based on the original recorder strings across upgrades and rollbacks.
+    # Only compact new writes, including the corresponding baseline PMFs. No change to row/factor JSON.
+    row = _compact_pmf(row, 22)
     con.execute("INSERT OR IGNORE INTO shadow_forecasts VALUES (" + ",".join("?" * len(row)) + ")", row)
     for table, vals in inputs:
+        if table == "sn1_inputs":
+            vals = _compact_pmf(vals, 6)
+        elif table == "nrm1_inputs":
+            vals = _compact_pmf(vals, 7)
         con.execute(f"INSERT OR IGNORE INTO {table} VALUES (" + ",".join("?" * len(vals)) + ")", vals)
     if rid is not None:
         con.execute("INSERT OR REPLACE INTO shadow_last (model_version, offer_record_id, content_sha, shadow_id, "
