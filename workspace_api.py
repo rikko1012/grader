@@ -4091,6 +4091,10 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
     if fn is None and method == "GET" and name in ("research", "research-split", "defense-rankings"):
         import research_api                          # research-1220 (RESEARCH_TABS_1220, on unless "0"): off = the unknown route
         fn = research_api.ROUTES[name] if research_api.on() else None
+
+    if fn is None:                                   # distinct-1220 (distinct_api.py, SCOUT_WB_* each on unless "0"): off = the unknown-route answer
+        import distinct_api
+        fn = distinct_api.route(method, name)
     if fn is None:
         if method == "GET":
             return h.send(404, {"error": "not found"})

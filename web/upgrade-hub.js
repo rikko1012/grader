@@ -81,6 +81,9 @@ export function mount(C) {
     edge:r=>{const v=edgeValue(r);if(v==null)return null;const ev=P('edge')&&!!evOf(r),par=ev?evOf(r):edgeBe(r);   /* the board's own Edge cell */
       return {v,kind:ev?'ev':'pts',entry:par?(par.entry||''):(COLS?.entry||'Underdog standard')+' entry'};},
     open:k=>{H.pendingOpen=String(k||'').slice(0,300);openPending();}});
+
+  /* distinct-1220 (distinct.js in the member bundle): read-only copies of the slip legs and the /mine doc this page already holds. No request. */
+  window.GraderDistinct=(()=>{let ref=null,n=0;return Object.freeze({legs:()=>T.legs.map(l=>({id:l.id,sport:l.sport,book:l.book,row_id:l.row_id,side:l.side,line:l.line,player:l.player,team:l.team,event_id:l.event_id,player_key:l.player_key,stat:l.stat,period:l.period,stat_label:l.stat_label,line_type:l.line_type||l.gen?.line_type||R.boards[l.sport]?.recs?.get(C.offerKey(l.book,l.row_id))?.market?.line_type||null})),mine:()=>T.mine?JSON.parse(JSON.stringify(T.mine)):null,rev:()=>T.mine?T.mine.rev:null,stamp:()=>{if(T.mine!==ref){ref=T.mine;n++;}return T.mine?n+'|'+(T.mine.receipts||[]).length+'|'+(T.mine.slips||[]).length:null;}});})();   /* review-1220: line_type + rev/stamp (copy the doc only when it changed) */
   /* owner 2026-11-05: a book shows in the Platform toggle only on a sport tab where it has lines right now. Extra books: the shared
      /book-lines counts (null until the first read, so extra buttons start hidden; a failed read keeps the last good copy). PrizePicks /
      Underdog: a row on the board for that sport (shown while the sport is still loading). */
