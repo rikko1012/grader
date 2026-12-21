@@ -28,8 +28,7 @@ def test_board_rows_kills_lean_headshots_unchanged():
     k, h = doc["rows"]
     assert k["grade"] == "LEAN" and k["model_grade"] == "LEAN" and k["letter_held"] and k["side"] == "More" and k["p"] == 0.61
     assert h == row("hs", "A-", 1.5)
-    assert doc["letter_hold"]["stats"] == ["kills"] and "Kills picks show as Lean" in doc["letter_hold"]["banner"]
-    assert "hit rate" not in doc["letter_hold"]["banner"].lower()
+    assert doc["letter_hold"]["stats"] == ["kills"] and doc["letter_hold"]["banner"] is None    # owner 2026-12-21: no sel-1 banner
 
 
 def test_card_kills_verdict_is_lean_and_headshots_card_is_untouched():
