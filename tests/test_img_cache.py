@@ -48,7 +48,7 @@ def test_only_allowed_https_hosts_and_never_placeholder_art(url):
 
 def test_allowed_urls_are_kept_and_encoded():
     assert ic.safe_url("https://a.espncdn.com/i/headshots/nba/players/full/1.png") == "https://a.espncdn.com/i/headshots/nba/players/full/1.png"
-    assert ic.safe_url("http://static.lolesports.com/x.png") is None                       # not approved (owner decision pending)
+    assert ic.safe_url("http://static.lolesports.com/x.png") == "https://static.lolesports.com/x.png"
     assert ic.safe_url("http://a.espncdn.com/i/x.png") == "https://a.espncdn.com/i/x.png"   # http upgraded on an allowed host
     got = ic.safe_url("https://static.prizepicks.com/images/manual/Jørgen Strand Larsen.png")
     assert got == "https://static.prizepicks.com/images/manual/J%C3%B8rgen%20Strand%20Larsen.png"
@@ -233,14 +233,14 @@ def test_answer_never_calls_upstream(cache, monkeypatch):
 # ------------------------------------------------------------------------------------------------ exact-id indexes
 def test_cs2_pictures_are_hltv_only_never_bo3():
     """Owner 2026-11-20 "stop using BO3.gg, we have HLTV": no BO3.gg host, no BO3.gg reader. Owner 2026-12-03 "HLTV photos and
-    logos": CS2 pictures come from HLTV's image CDN by the exact numeric HLTV id (tests/test_img_hltv.py); LoL has none."""
+    logos": CS2 pictures come from HLTV's image CDN by the exact numeric HLTV id (tests/test_img_hltv.py); other sports use separate keys."""
     assert not any("bo3" in h for h in ic.ALLOWED_HOSTS) and "img-cdn.hltv.org" in ic.ALLOWED_HOSTS
-    assert "cs2" in ic.SPORTS and "lol" not in ic.SPORTS
+    assert "cs2" in ic.SPORTS and "lol" in ic.SPORTS
     assert not any(hasattr(ix, n) for n in ("bo3_scan", "bo3_player", "bo3_team", "_bo3_take", "_BO3"))
     assert ic.ROUTE.match("/img/p/cs2/1.webp") and ic.ROUTE.match("/img/t/cs2/7.webp") and ic.INDEX_ROUTE.match("/img/index/cs2.json")
     assert ic.answer("/img/p/cs2/abc.webp") is None                    # CS2 tokens are numeric HLTV ids: anything else is no route
-    assert ic.ROUTE.match("/img/p/lol/1.webp") is None and ic.INDEX_ROUTE.match("/img/index/lol.json") is None
-    assert ic.answer("/img/p/lol/1.webp") is None and ix.index(None, "lol") is None
+    assert not ic.key_ok("p", "lol", "1") and ic.INDEX_ROUTE.match("/img/index/lol.json")
+    assert ic.answer("/img/p/lol/1.webp") is None and ix.index(None, "unknown") is None
 
 
 def _rec(sport, pid, name, team="", abbr=None, oid="o1"):
@@ -321,7 +321,8 @@ def test_img_routes_are_unknown_with_v3_off_and_gated_with_it_on(env, monkeypatc
     assert st == 200 and h["Content-Type"] == "image/webp" and "immutable" in h["Cache-Control"] and "Content-Encoding" not in h
     assert get(env.base, "/img/p/nba/1.webp", None, {"If-None-Match": h["ETag"]})[0] == 304
     assert get(env.base, "/img/p/nba/99.webp")[0] == 404
-    for path in ("/img/index/lol.json", "/img/p/lol/1.webp", "/img/p/cs2/abc.webp"):   # LoL: no pictures; CS2: numeric HLTV ids only
+    assert get(env.base, "/img/index/lol.json")[0] == 403
+    for path in ("/img/index/unknown.json", "/img/p/lol/1.webp", "/img/p/cs2/abc.webp"):   # LoL: provider-prefixed tokens; CS2: numeric HLTV ids only
         for who in ("good-u1", None):
             assert get(env.base, path, who)[:2] == unknown[:2], (path, who)
     assert get(env.base, "/img/index/nba.json")[0] == 403              # the board's player list: members only

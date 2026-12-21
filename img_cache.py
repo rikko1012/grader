@@ -29,18 +29,22 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 # owner 2026-11-20 ("stop using BO3.gg, we have HLTV"): no BO3.gg host. owner 2026-12-03 ("HLTV photos and logos"): HLTV's image
 # CDN, for CS2 only, by exact HLTV id (img_hltv.py). www.hltv.org itself is NOT a host (its /img/static art is placeholders).
-ALLOWED_HOSTS = frozenset(("a.espncdn.com", "static.prizepicks.com", "img-cdn.hltv.org"))
+ALLOWED_HOSTS = frozenset(("a.espncdn.com", "static.prizepicks.com", "img-cdn.hltv.org",
+                           "static.lolesports.com", "assets.nhle.com", "img.mlbstatic.com", "assets.underdogfantasy.com",
+                           "owcdn.net", "dfpiiufxcciujugzjvgx.supabase.co"))
 # known "no real picture" art: a URL carrying one of these is treated as no image (the sampler's list, 2026-11-20; HLTV's
 # silhouette, 2026-12-03)
 PLACEHOLDER_MARKS = ("placeholder.png", "player_avatar.png", "default_headshot", "/images/teams/", "jersey",
                      "player_silhouette", "/img/static/player", "blankplayer")
-SPORTS = ("nba", "nfl", "soccer", "tennis", "cs2")     # LoL: monograms (no route, no list, nothing stored or served)
+SPORTS = ("nba", "nfl", "soccer", "tennis", "cs2", "lol", "dota", "cbb", "cfb", "nhl",
+          "wnba", "mlb", "valorant", "cod")
+_SPORT_PATTERN = "|".join(map(re.escape, SPORTS))
 NUMERIC_TOKEN = frozenset(("cs2",))                    # CS2 tokens are the numeric HLTV player / team ids, nothing else
 KINDS = ("p", "t")                         # p = player headshot, t = team logo
 SIZE = {"p": 160, "t": 128}                # output box (2x the largest card avatar / badge)
 TOKEN_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
-ROUTE = re.compile(r"^/img/(p|t)/(nba|nfl|soccer|tennis|cs2)/([a-z0-9][a-z0-9_-]{0,47})\.webp$")   # + key_ok (CS2: digits only)
-INDEX_ROUTE = re.compile(r"^/img/index/(nba|nfl|soccer|tennis|cs2)\.json$")
+ROUTE = re.compile(r"^/img/(p|t)/(" + _SPORT_PATTERN + r")/([a-z0-9][a-z0-9_-]{0,47})\.webp$")   # + key_ok (CS2: digits only)
+INDEX_ROUTE = re.compile(r"^/img/index/(" + _SPORT_PATTERN + r")\.json$")
 
 MAX_FETCH_BYTES = 4_000_000                # upstream answer cap (BO3.gg team art is ~60 KB, ESPN headshots ~260 KB)
 # decoded-size cap, checked from the header before any pixel is decoded (every format; see the JPEG note below). 2048 x 2048
@@ -107,15 +111,25 @@ def safe_url(url):
     if not isinstance(url, str) or not url or len(url) > 600:
         return None
     u = url.strip()
-    if u.startswith("http://") and urlsplit(u).hostname in ALLOWED_HOSTS:
-        u = "https://" + u[7:]
     try:
+        if u.startswith("http://") and urlsplit(u).hostname in ALLOWED_HOSTS:
+            u = "https://" + u[7:]
         s = urlsplit(u)
+        port = s.port
     except ValueError:
         return None
-    if s.scheme != "https" or s.hostname not in ALLOWED_HOSTS or s.port not in (None, 443) or s.username or s.password:
+    if s.scheme != "https" or s.hostname not in ALLOWED_HOSTS or port not in (None, 443) or s.username or s.password:
         return None
     if s.netloc.lower() != s.hostname:                 # no userinfo / odd authority forms
+        return None
+    # Restrict the two profile CDNs to actual raster player assets.
+    if s.hostname == "owcdn.net" and not re.fullmatch(r"/img/[A-Za-z0-9_-]+[.](?:png|jpe?g|webp)", s.path, re.I):
+        return None
+    if s.hostname == "dfpiiufxcciujugzjvgx.supabase.co" and (
+            not s.path.startswith("/storage/v1/object/public/players/") or ".." in s.path or
+            not re.fullmatch(r"[a-zA-Z0-9/_ .-]+[.](?:png|webp|jpe?g)", s.path.replace("%20", " "))):
+        return None
+    if s.hostname == "assets.underdogfantasy.com" and not s.path.startswith("/player-images/"):
         return None
     low = u.lower()
     if any(m in low for m in PLACEHOLDER_MARKS):
@@ -171,6 +185,8 @@ STATS = {"fetched": 0, "stored": 0, "missed": 0, "failed": 0, "served": 0, "serv
 def key_ok(kind, sport, token):
     if not (kind in KINDS and sport in SPORTS and isinstance(token, str) and bool(TOKEN_RE.match(token))):
         return False
+    if sport in ("lol", "dota"):
+        return kind == "p" and bool(re.fullmatch(r"(?:pp|riot)[0-9]{1,24}", token))
     return sport not in NUMERIC_TOKEN or (token.isascii() and token.isdigit() and len(token) <= 9 and token[0] != "0")
 
 

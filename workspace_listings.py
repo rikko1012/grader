@@ -454,6 +454,7 @@ def build(lg, snap, src, now):
     supporting = {}
     extra = []
     allocated = 0
+    portraits = {}
     for entry in src["books"]:
         if not isinstance(entry, dict):
             continue
@@ -520,6 +521,13 @@ def build(lg, snap, src, now):
                     omit.add(orig)
                 cards[app, rid] = (blob, _dump(series))
                 extra.append(blob)
+                # Keep artwork separate from the member record, keyed by the ID we actually displayed.
+                if not r[14] and isinstance(entry.get("images"), dict):
+                    pid = rec["player"]["id"]
+                    urls = entry["images"].get(f"{lg}:{app}:{r[3]}")
+                    if isinstance(urls, list):
+                        portraits.setdefault(pid, []).extend(u for u in urls[:2] if isinstance(u, str) and len(u) <= 600
+                                                               and u not in portraits.get(pid, ()) and len(portraits[pid]) < 2)
                 counts[app] += 1
                 stop = min(stop, at + FRESH)
             except (TypeError, ValueError, IndexError, KeyError, AttributeError):
@@ -557,6 +565,7 @@ def build(lg, snap, src, now):
         body = b'{"sport":' + _dump(lg) + b',"feeds":{},"platforms":{},"records":[' + b",".join(extra) + b"]}"
     return {
         "body": body,
+        "images": portraits,
         "cards": cards,
         "supporting": supporting,
         "stop": stop,

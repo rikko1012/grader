@@ -9,7 +9,7 @@ Per sport, from the board snapshot members already get (read only; nothing in th
   nba/nfl player.id "nba:player:espn:<id>" -> the ESPN headshot; player.team_abbr (the ESPN abbreviation) -> the ESPN logo.
   soccer  ESPN headshot only for a resolved "soccer:player:espn:<id>"; then the PrizePicks picture for the offer's own
   tennis  PrizePicks player id (the sports service sends a per-player map, placeholders and shared art already removed).
-  lol     none (lolesports images await the owner's call).
+  lol/dota  exact IDs and provider-specific art from img_esports.
 
 index(srv, sport) -> JSON bytes: {"p": {player.id: [headshot url, team logo url, team text]}, "n": {name: player.id}, "tn": {team: logo url}}
 ("" where not ready) with READY pictures only, so a card never asks for a file that is not there. A name maps only when exactly one board player has
@@ -37,7 +37,21 @@ _MEMO = {}                                 # sport -> (body id, picture version,
 # ---------------------------------------------------------------------------------------------------------------- per sport
 def _snap(srv, sport):
     import workspace_api
-    return workspace_api.snapshot(srv) if sport == "cs2" else workspace_api._adapter(sport).snapshot(srv, sport)
+    if sport == "lol":
+        return workspace_api._adapter(sport).snapshot(srv)
+    if sport == "cs2":
+        return workspace_api.snapshot(srv)
+    snap = workspace_api._adapter(sport).snapshot(srv, sport)
+    if sport in ("nba", "nfl"):
+        # The primary feed omits period and provider-only rows. Reuse the already-built
+        # member view, never initiate an additional inventory call from an image request.
+        import workspace_listings
+        view = workspace_listings.LIVE.get(sport) if workspace_listings.enabled() else None
+        if view and view.get("body") and view.get("gen") == (snap or {}).get("gen") and view.get("stop", 0) > time.time():
+            images = dict(view.get("images") or {})
+            images.update((snap or {}).get("images") or {})
+            return dict(snap or {}, body=view["body"], images=images)
+    return snap
 
 
 def _records(srv, sport):
@@ -59,14 +73,28 @@ def _candidates(sport, rec, extra):
     pid = str(pl.get("id") or "")
     pkey = purls = tkey = turls = None
     tname = pl.get("team") or ""
-    if sport not in ic.SPORTS:                         # LoL: no picture source (monogram)
+    if sport not in ic.SPORTS:
         pass
+    elif sport in ("lol", "dota"):
+        pkey, purls = (extra or {}).get(pid) or (None, None)
     elif sport == "cs2":                               # exact HLTV ids: _cs2() (build() never comes here for CS2)
         pass
     elif sport in ("nba", "nfl"):
         m = ESPN_ID.match(pid)
         if m and m.group(1) == sport:
             pkey, purls = ("p", sport, m.group(2)), [ic.espn_headshot(sport, m.group(2))]
+        if pid.startswith(sport + ":"):
+            links = (extra or {}).get(pid)
+            if isinstance(links, list):
+                links = [u for u in links[:2] if isinstance(u, str) and
+                         u.startswith(("https://static.prizepicks.com/", "https://assets.underdogfantasy.com/player-images/"))
+                         and ic.safe_url(u)]
+                if links:
+                    if not pkey:
+                        # Keep different providers' opaque identifiers distinct, including across refreshes.
+                        import hashlib
+                        pkey = ("p", sport, "src" + hashlib.sha256(pid.encode()).hexdigest()[:32])
+                    purls = (purls or []) + links
         ab = str(pl.get("team_abbr") or "").lower()
         if re.fullmatch(r"[a-z]{2,4}", ab):
             tkey, turls = ("t", sport, ab), [ic.espn_logo(sport, ab)]
@@ -203,6 +231,11 @@ def build(srv, sport):
     if body is None:
         return None, EMPTY
     extra = _expansion_extra(snap, recs) if sport in ("soccer", "tennis") else None
+    if sport in ("nba", "nfl"):
+        extra = (snap or {}).get("images")
+    if sport in ("lol", "dota"):
+        import img_esports
+        extra = img_esports.candidates(sport, snap, recs)
     p, tn, names, memo = {}, {}, {}, {}
     registered = {}
     restored = img_restart.portraits(img_restart.observe(recs)) if sport == "cs2" else {}

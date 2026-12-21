@@ -1813,6 +1813,7 @@ def _build(srv, lg):
         replay = gzip.compress(json.dumps(pending, separators=(",", ":")).encode(), 1) if pending else None
         s = dict(s, starter_notices=notices, starter_replay=replay, starter_cut={})
     _SNAP[lg] = dict(s, at=time.time(), body=body, index=index, props=props, feeds=feeds, as_of=as_of, gen=s["gen"] + 1, injuries=head.get("injuries") or {},
+                     images=head.get("images") if isinstance(head.get("images"), dict) else {},
                      exchange_on=exchanges, exchange_due=_exchange_due(exchange_rows),
                      av_events=_av_events_of(head),
                      built_at=head.get("built_at"), src=src,
