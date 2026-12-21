@@ -117,6 +117,9 @@ def build(srv, sport, now=None):
     return 200, {'sport': sport, 'book': 'draftkings', 'label': 'DraftKings', 'kind': 'sportsbook',
                  'records': out, 'feed': {'state': 'ok' if out else 'stale' if stale else 'empty',
                                         'at': wb._iso(newest if out else read_at if stale else newest), 'stale_after_s': 5400},
-                 'coverage': {'matched': len(out), 'stale': stale, 'no_price': no_price},
+                 'coverage': {'matched': len(out), 'stale': stale, 'no_price': no_price,
+                              # feeds-noblock-1221: ESPN publishes these thresholds with no odds at all (line-only
+                              # references, e.g. every NFL prop on Dec 21), not a failed read
+                              'line_only': no_price},
                  'platforms': {'draftkings': {'label': 'DraftKings', 'short': 'DK', 'slip': False,
                                              'kind': 'sportsbook', 'price_comparable': False}}}
