@@ -18,6 +18,8 @@ def test_isolated_collect_and_resume_use_one_reviewed_build():
         text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf8")
         (pin,) = re.findall(r"(?m)^ +ref: ([0-9a-f]{40}) *$", text)
         revisions.append(pin)
+        assert "git grep -q 'def split_limit('" in text
+        assert pin != "ef70f1bb8f56814ebcee0850e7a30ede91ab2849"
         assert pin not in (OLD, "53a422d78fc19d7b9bdd40df4feef876bb532327")
         assert "Collector build $(git rev-parse HEAD)" in text
         assert "git grep -q 'series_format_conflict'" in text
@@ -41,6 +43,11 @@ def test_pinned_collector_has_expected_capabilities():
     text = (ROOT / ".github" / "workflows" / FLOWS[0]).read_text(encoding="utf8")
     (pin,) = re.findall(r"(?m)^ +ref: ([0-9a-f]{40}) *$", text)
     for name, needle in (
+        ("sports/new_sports/history_capacity.py", "def split_limit("),
+        ("sports/new_sports/split_collect.py", "history_capacity.split_limit"),
+        ("scripts/github_sport_backfill.py", "history_capacity.split_limit"),
+        ("sports/new_sports/handoff.py", "history_capacity.split_limit"),
+        ("sports/tests/test_nhl_split_capacity_1221.py", "test_old_limit_retry_preserves_history_and_import_clock"),
         ("sports/new_sports/cod_recovery.py", "Asia Pacific|Latin America"),
         ("sports/new_sports/cod_recovery.py", "series_score_without_map_boxes"),
         ("sports/new_sports/cod_recovery.py", "series_format_conflict"),

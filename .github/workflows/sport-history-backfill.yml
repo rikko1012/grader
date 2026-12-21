@@ -31,7 +31,7 @@ jobs:
       # silently alter the default-branch automation or enable member features.
       - uses: actions/checkout@v4
         with:
-          ref: ef70f1bb8f56814ebcee0850e7a30ede91ab2849
+          ref: f84fd773cfb57d6fe56d792e45d65f3d361b4860
       - name: Record the collector actually running
         run: |
           echo "Collector build $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
@@ -47,6 +47,9 @@ jobs:
           git grep -q 'def cbb_gaps(' -- sports/new_sports/collect.py
           git grep -q 'def cbb_confirmed_box(' -- sports/new_sports/history.py
           git grep -q 'def _calendar_queue' -- sports/new_sports/discover.py
+          git grep -q 'def split_limit(' -- sports/new_sports/history_capacity.py
+          git grep -q 'history_capacity.split_limit' -- sports/new_sports/split_collect.py
+          git grep -q 'history_capacity.split_limit' -- scripts/github_sport_backfill.py
       - name: Isolate collection from every serving database
         run: echo "SPORTS_DATA_DIR=$RUNNER_TEMP/history-$SPORT" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
