@@ -1,4 +1,5 @@
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -9,9 +10,19 @@ CORE = Path(__file__).resolve().parents[1]
 ROOT = CORE.parent
 
 
+_GA_LINE = re.compile(r"^([ \t]*)from gradecore(?:\.open_grades import [^\n]+| import open_grades\b[^\n]*)$", re.M)
+
+
+def _src(path):
+    """A file's text without its ga-1 flag-reader import (gradecore.open_grades, owner 2026-12-21). That module only reads
+    the grade-all environment switches - never a grader, capture, calibration or stake - so any file may import it and the
+    boundary checks below judge the rest of the file's gradecore imports exactly as before."""
+    return _GA_LINE.sub(lambda m: m.group(1) + "pass", path.read_text(encoding="utf-8"))
+
+
 def _imports(path):
     names = set()
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+    for node in ast.walk(ast.parse(_src(path))):
         if isinstance(node, ast.Import):
             names |= {a.name.split(".")[0] for a in node.names}
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
@@ -55,7 +66,7 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
         if 'tests' in p.parts:
             continue
         if 'gradecore' in _imports(p) and p.relative_to(ROOT).as_posix() in calibration:
-            tree = ast.parse(p.read_text(encoding='utf-8'))
+            tree = ast.parse(_src(p))
             nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')
                      and any(a.name in cal_mods for a in n.names)]
             assert nodes and all(n.module == 'gradecore' and len(n.names) == 1 and n.names[0].name in cal_mods
@@ -77,7 +88,7 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
             if path == "sports/new_sports/side_record.py":
                 # The private scorecard must use the registered selection
                 # and exact version. No import of a grader, writer or policy.
-                tree = ast.parse(p.read_text(encoding="utf-8"))
+                tree = ast.parse(_src(p))
                 direct = [node for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
                           and (node.module or "").split(".")[0] == "gradecore"]
                 assert len(direct) == 1 and direct[0].module == "gradecore.new_sports_protocol"
@@ -88,7 +99,7 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
                 continue
             if path in diagnostics:
                 policy, names = diagnostics[path]
-                tree = ast.parse(p.read_text(encoding="utf-8"))
+                tree = ast.parse(_src(p))
                 nodes = [n for n in ast.walk(tree) if isinstance(n,ast.ImportFrom)
                          and (n.module or "").startswith("gradecore")]
                 assert len(nodes)==1 and nodes[0].module=="gradecore", path
@@ -103,7 +114,7 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
             if p.relative_to(ROOT).as_posix() == 'dota_estimates.py':
                 # dota-grading-1203: the member Dota display reads saved forecasts and asks only the Dota policy for the
                 # gate (dota-gp-1, fail closed). Never capture, calibration, engine or stake code.
-                tree = ast.parse(p.read_text(encoding='utf-8'))
+                tree = ast.parse(_src(p))
                 nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
                 assert nodes and {(n.module, tuple(a.name for a in n.names)) for n in nodes} == {('gradecore', ('dota_policy',))}
                 assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
@@ -111,7 +122,7 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
             if p.relative_to(ROOT).as_posix() == 'dota_cal_export.py':
                 # DOTA-CAL-1 (2026-12-11): owner-only legs export. Reuses the release check's select / settle / pool
                 # (gradecore.dota_release) to rebuild settled legs; never capture, calibration tables, policy or stakes.
-                tree = ast.parse(p.read_text(encoding='utf-8'))
+                tree = ast.parse(_src(p))
                 nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
                 assert nodes and {(n.module, tuple(a.name for a in n.names)) for n in nodes} == {('gradecore', ('dota_release',))}
                 assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
@@ -119,7 +130,7 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
             if p.name == 'dota_projection_candidate.py':
                 # Dota's isolated research writer reuses policy, never capture or
                 # live calibration. Its behavioral tests require no public letter.
-                tree = ast.parse(p.read_text(encoding='utf-8'))
+                tree = ast.parse(_src(p))
                 nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
                 assert {(n.module, tuple(a.name for a in n.names)) for n in nodes} == {
                     ('gradecore.adapters', ('SavedProjection',)),
@@ -132,15 +143,23 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
                 # Owner 2026-11-17: new isolated sports publish model-estimate
                 # letters through the shared policy, without importing capture,
                 # calibration artifacts or models belonging to another sport.
-                tree = ast.parse(p.read_text(encoding='utf-8'))
+                tree = ast.parse(_src(p))
                 nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
                 assert nodes and all(n.module == 'gradecore' and [a.name for a in n.names] == ['policy'] for n in nodes)
+                assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
+                continue
+            if p.relative_to(ROOT).as_posix() == 'sports/expansion_elig.py':
+                # ga-1 (owner 2026-12-21): the soccer / tennis post-layer sizes an opened letter's stake with the shared
+                # policy's quarter Kelly against the published break-even. Policy + payout table only; never capture.
+                tree = ast.parse(_src(p))
+                nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
+                assert nodes and all(n.module == 'gradecore' and [a.name for a in n.names] == ['payouts', 'policy'] for n in nodes)
                 assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
                 continue
             if p.relative_to(ROOT).as_posix() == 'sports/new_sports/valcod_release.py':
                 # valcod-1220: the NS-REL-3 evaluator reads the frozen protocol, the new-sports gate's artifact env name and
                 # the event-clustered interval. Never capture, engine, calibration, stakes or another sport's policy.
-                tree = ast.parse(p.read_text(encoding='utf-8'))
+                tree = ast.parse(_src(p))
                 nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
                 assert nodes and {(n.module, tuple(a.name for a in n.names)) for n in nodes} <= {
                     ('gradecore', ('new_sports_policy',)), ('gradecore', ('new_sports_protocol',)),
@@ -151,7 +170,7 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
                 # newsports-member-1211: the background member snapshot reads SAVED ns-shadow receipts and asks only the
                 # new-sports policy (fail closed, exact cohort) and the frozen protocol identity. Never capture, engine,
                 # calibration, stakes or another sport's policy.
-                tree = ast.parse(p.read_text(encoding='utf-8'))
+                tree = ast.parse(_src(p))
                 nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
                 assert nodes and {(n.module, tuple(a.name for a in n.names)) for n in nodes} <= {
                     ('gradecore', ('new_sports_policy',)), ('gradecore', ('new_sports_protocol',))}
@@ -159,14 +178,14 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
                 continue
             if p.relative_to(ROOT).as_posix() == 'workspace_game_books.py':
                 # The member Moneylines read path can select a research winner. It has no stake or letter imports.
-                tree = ast.parse(p.read_text(encoding='utf-8'))
+                tree = ast.parse(_src(p))
                 nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
                 assert nodes and all(n.module == 'gradecore' and [a.name for a in n.names] == ['winner'] for n in nodes)
                 assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
                 continue
             if p.relative_to(ROOT).as_posix() == "market_column.py":
                 # Read the settlement contract and quote freshness only. No entry into grading.
-                tree = ast.parse(p.read_text(encoding="utf-8"))
+                tree = ast.parse(_src(p))
                 assert not any(isinstance(n, ast.Import) and any(a.name.startswith("gradecore") for a in n.names)
                                for n in ast.walk(tree))
                 imports = {(n.module, a.name, a.asname) for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
@@ -179,7 +198,7 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
                 continue
             if p.relative_to(ROOT).as_posix() in pricing:
                 # Phase 4 Tools sheet: prices book quotes (market_tools, devig) and reads containment's state; never grades or stakes.
-                tree = ast.parse(p.read_text(encoding='utf-8'))
+                tree = ast.parse(_src(p))
                 nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
                 assert nodes and all(n.module == 'gradecore' and {a.name for a in n.names} <= {'market_tools', 'devig', 'containment', 'book_rules'} for n in nodes)
                 assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
@@ -187,7 +206,7 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
             if p.relative_to(ROOT).as_posix() == 'payout_modifiers.py':
                 # pmod-1 (coverage-1220): labels each board line's payout modifier and its own published break-even from
                 # the committed payout tables only; never grades, logs, calibrates or stakes.
-                tree = ast.parse(p.read_text(encoding='utf-8'))
+                tree = ast.parse(_src(p))
                 nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
                 assert {(n.module, a.name, a.asname) for n in nodes for a in n.names} == {
                     ("gradecore", "payouts", None), ("gradecore", "parity", None)}
@@ -198,14 +217,14 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
             if p.relative_to(ROOT).as_posix() == 'workspace_auto.py':
                 # auto EV / arbitrage slips (owner 2026-11-20): price freshness, settlement rules and market tools only;
                 # never grades, logs or stakes (slips come from workspace_ev / workspace_api's generator).
-                tree = ast.parse(p.read_text(encoding='utf-8'))
+                tree = ast.parse(_src(p))
                 nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
                 assert nodes and all(n.module == 'gradecore' and {a.name for a in n.names} <= {'fair', 'book_rules', 'market_tools'} for n in nodes)
                 assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
                 continue
             if p.relative_to(ROOT).as_posix() == 'workspace_ev.py':
                 # SCOUT_PICKEM_EV board: prices pick'em legs (fair, line shift, verified payouts); never grades, logs or stakes.
-                tree = ast.parse(p.read_text(encoding='utf-8'))
+                tree = ast.parse(_src(p))
                 nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
                 assert nodes and all(n.module in ('gradecore', 'gradecore.fair') and {a.name for a in n.names} <= {'ev_board', 'fair', 'line_shift', 'payouts', 'Quote', 'book_rules'}
                                      for n in nodes)
@@ -214,35 +233,35 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
             if p.relative_to(ROOT).as_posix() == 'workspace_market_edge.py':
                 # SCOUT_MARKET_EDGE (owner site audit 2026-11-06): the books' fair chance (via workspace_ev) against the verified
                 # 2-pick break-even, and the best line per side; display only, never grades, logs or stakes.
-                tree = ast.parse(p.read_text(encoding='utf-8'))
+                tree = ast.parse(_src(p))
                 nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
                 assert nodes and all(n.module == 'gradecore' and {a.name for a in n.names} <= {'ev_board', 'fair', 'payouts'} for n in nodes)
                 assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
                 continue
             if p.relative_to(ROOT).as_posix() == 'board_parity.py':
                 # SCOUT_PARITY_* board parity (4.16): display numbers from gradecore.parity (and slip's unit share); never grades, logs or stakes.
-                tree = ast.parse(p.read_text(encoding='utf-8'))
+                tree = ast.parse(_src(p))
                 nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
                 assert nodes and all(n.module == 'gradecore' and [a.name for a in n.names] in (['parity'], ['slip']) for n in nodes)
                 assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
                 continue
             if p.relative_to(ROOT).as_posix() in scoring:
                 # The public record scores saved results (bins, match-resampled ranges); it never grades or stakes.
-                tree = ast.parse(p.read_text(encoding='utf-8'))
+                tree = ast.parse(_src(p))
                 nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
                 assert nodes and all(n.module == 'gradecore' and [a.name for a in n.names] == ['scorecard'] for n in nodes)
                 assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
                 continue
             if p.relative_to(ROOT).as_posix() == 'offer_sides.py':
                 # os-3 display / serving layer: reads the published payout table's break-even only, never grades or stakes.
-                tree = ast.parse(p.read_text(encoding='utf-8'))
+                tree = ast.parse(_src(p))
                 nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
                 assert nodes and all(n.module == 'gradecore' and [a.name for a in n.names] == ['payouts'] for n in nodes)
                 assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
                 continue
             if p.relative_to(ROOT).as_posix() == 'letter_containment.py':
                 # lc-1 display containment: reads the shared containment rule and the payout table, never grades or stakes.
-                tree = ast.parse(p.read_text(encoding='utf-8'))
+                tree = ast.parse(_src(p))
                 nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
                 assert nodes and all(n.module == 'gradecore' and [a.name for a in n.names] in (['containment'], ['payouts'], ['chance_cal'])
                                      for n in nodes)
@@ -251,7 +270,7 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
             if p.relative_to(ROOT).as_posix() in ('sports/expansion_learning.py','sports/model/learning.py'):
                 # Post-result point-error diagnostics only, not policy/calibration
                 # or live grades. Keep this boundary narrower than a core import.
-                tree = ast.parse(p.read_text(encoding='utf-8'))
+                tree = ast.parse(_src(p))
                 nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
                          and (n.module or '').startswith('gradecore')]
                 assert nodes and all(n.module == 'gradecore.projection_review' and
@@ -261,16 +280,16 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
                 continue
             if p.relative_to(ROOT).as_posix() in reporting:
                 # Shared calendar formatting cannot introduce live grading.
-                nodes = [n for n in ast.walk(ast.parse(p.read_text(encoding='utf-8')))
+                nodes = [n for n in ast.walk(ast.parse(_src(p)))
                          if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
                 assert nodes and all(n.module == 'gradecore.calendar' and
                                      [a.name for a in n.names] == ['daily_record'] for n in nodes)
                 assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names)
-                               for n in ast.walk(ast.parse(p.read_text(encoding='utf-8'))))
+                               for n in ast.walk(ast.parse(_src(p))))
                 continue
             assert p.relative_to(ROOT).as_posix() in allowed, p.name
             if p.name not in ('market_tools.py', 'workspace_api.py', 'api_model.py'):
-                assert 'SCOUT_GRADECORE_SHADOW' in p.read_text(encoding='utf-8'), p.name
+                assert 'SCOUT_GRADECORE_SHADOW' in _src(p), p.name
 
 
 def test_registry_holds_one_adapter_per_sport():
