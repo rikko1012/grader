@@ -71,29 +71,53 @@ def _serve(h, srv, key, fn, ttl):
 
 # ----------------------------------------------------------------------------------------------------------------- CS2
 
-def _cs2_row(srv, q):
+def _cs2_lookup(srv, q):
     import workspace_api as wa
     book, rid = q.get("book"), q.get("id")
     if book not in wa.BOOKS or not isinstance(rid, str) or not wa._ID_RE.match(rid):
+        return {}, None
+    # snapshot() returns a mutable publication slot. A new board can replace
+    # the index and prop map between any two lookups. Pin their references.
+    snap = dict(wa.snapshot(srv) or {})
+    return snap, (snap.get("index") or {}).get((book, rid))
+
+
+def _cs2_row(srv, q):
+    return _cs2_lookup(srv, q)[1]
+
+
+def _cs2_line_state(wa, row, rec=None):
+    if row is None:
         return None
-    if wa.snapshot(srv) is None:
-        return None
-    return wa._SNAP["index"].get((book, rid))
+    # Role/letter holds can change independently of a platform's offered line.
+    scout = (rec or wa.record_of(row)).get("scout") or {}
+    # The global generation increments even for byte-identical rebuilds.
+    # Fingerprint only the identities and evidence that can change this trace.
+    return (wa.offer_rev(row), bool(scout.get("hold") or scout.get("chance_withheld")),
+            scout.get("grade"), scout.get("side"), scout.get("p_side"),
+            str(row.get("player_id")), str(row.get("match_id")), wa._nick(row),
+            str(row.get("graded_model")), str(row.get("graded_at")), str(row.get("lock_at")),
+            str(row.get("price_higher")), str(row.get("price_lower")), str(row.get("open_line")))
 
 
 def _cs2(h, srv, q, tab):
     import archive_cs2 as A
     import workspace_api as wa
-    x = _cs2_row(srv, q)
+    if tab == "line":
+        snap, x = _cs2_lookup(srv, q)
+    else:
+        x = _cs2_row(srv, q)
     if x is None:
         return h.send(404, {"error": "not found"})
     rec = wa.record_of(x)
     if tab == "line":
         prop_key = (rec["event"]["id"], rec["player"]["key"], x.get("prop"), x.get("scope") or "12")
-        sib_keys = tuple(wa._SNAP["props"].get(prop_key, []))
-        sib = [wa._SNAP["index"].get(k) for k in sib_keys]
-        # one answer per row (the selected app and the now point differ by row); the reads are per prop and bounded
-        return _serve(h, srv, ("arch_line", wa._book(x), str(x.get("id")), wa.offer_rev(x), sib_keys),
+        sib_keys = tuple(snap["props"].get(prop_key, []))
+        sib = [snap["index"].get(k) for k in sib_keys]
+        key = ("arch_line", wa._book(x), str(x.get("id")), prop_key,
+               _cs2_line_state(wa, x, rec),
+               tuple((k, _cs2_line_state(wa, r, rec if r is x else None)) for k, r in zip(sib_keys, sib)))
+        return _serve(h, srv, key,
                       lambda: A.line_doc(srv, x, sib), TTL["line"])
     if tab == "calls":
         return _serve(h, srv, ("arch_calls", str(x.get("player_id")), wa._nick(x), x.get("book"), str(x.get("id")),

@@ -32,8 +32,10 @@ def open_page(browser, env, monkeypatch, width, path="/#all-sports", height=844)
     return c, p
 
 
-@pytest.mark.parametrize("width", [320, 360, 390, 430])
-def test_slip_actions_and_toolbar_stay_on_the_phone(browser, env, expansion, monkeypatch, width):  # noqa: F811
+@pytest.mark.parametrize("width,research", [(320, True), (360, True), (390, True), (430, True),
+                                            (320, False), (360, False), (390, False), (430, False)])
+def test_slip_actions_and_toolbar_stay_on_the_phone(browser, env, expansion, monkeypatch, width, research):  # noqa: F811
+    monkeypatch.setenv("SCOUT_RESEARCH_1220", "1" if research else "0")
     c, p = open_page(browser, env, monkeypatch, width)
     try:
         p.wait_for_selector(ROW)
@@ -42,7 +44,13 @@ def test_slip_actions_and_toolbar_stay_on_the_phone(browser, env, expansion, mon
         bar = p.evaluate(BOX, "#hub-board-section .h-toolbar > :is(#hub-platform, .h-pop-wrap, .h-refresh)")
         assert len(bar) == 4 and all(b["r"] <= width for b in bar), bar
         rows = {round((b["t"] + b["b"]) / 2 / 8) for b in bar}
-        assert len(rows) == (1 if width >= 360 else 2), bar
+        # The research switcher keeps all four on a single row down to 320.
+        # The rollback view intentionally uses two rows on that same screen.
+        assert p.locator(".rx-sport-list").is_visible() == research
+        assert len(rows) == (1 if research or width >= 360 else 2), bar
+        if research:
+            assert all(a["r"] <= b["l"] + 1 for a, b in zip(bar, bar[1:])), bar
+            assert bar[0]["t"] >= p.locator("#hub-sports").evaluate("el=>el.getBoundingClientRect().bottom") - 1
         assert bar[0]["r"] - bar[0]["l"] >= 149, bar                          # the app pills keep room (they scroll)
         p.locator(f"{ROW} [data-hub=add]:visible").first.click()
         p.goto(env.url + "/#/slips")
