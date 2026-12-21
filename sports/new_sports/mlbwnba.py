@@ -22,7 +22,8 @@ they never turn a sport on - member publishing stays SCOUT_NEWSPORT_MEMBER_<SPOR
      letter, stake or slip leg. Letters stay the runbook's ns-gp-1 gate on real lines; none can pass before MLB / WNBA lines
      are captured, and mw-1 rows need their own letter authority first (PLAN.md A5 follow-up: score mw1-shown.db).
   4. Hitter markets were tested on rows where the hitter STARTED (PROTOCOL 'Rows scored'); a pre-lineup line also settles on a
-     pinch appearance. Sensitivity on those rows: REPORT.md (review finding 7).
+     pinch appearance. The REPORT.md sensitivity (review finding 7) keeps the hitter markets only for regular starters
+     (regular_starter); other hitters keep ns-base-3. Pitcher-hand split (hand_split): research beside the chance, weight 0.
 """
 from __future__ import annotations
 
@@ -383,6 +384,27 @@ def project(sport, stat, history, tab, *, at, opp_team=None, opp_sp=None, home_t
             "f_opp": f_opp, "f_park": f_park}
 
 
+REGULAR_DAYS, REGULAR_STARTS = 14, 10
+
+
+def regular_starter(sport, history, at, env=None):
+    """Review 7 (REPORT.md sensitivity, defined before it was computed): an MLB hitter is a regular starter when he started
+    >= REGULAR_STARTS games in the REGULAR_DAYS before the forecast (games that began GAP_S before it). The hitter markets
+    were tested on starts; on regular starters they still beat ns-base-3 with every settled appearance counted (a pinch /
+    bench appearance settles the line too), on all hitters with >= 5 starts hits and hits+runs+RBIs did not. A non-regular
+    hitter keeps the ns-base-3 row. Pitcher and WNBA markets: always True."""
+    if sport != "mlb":
+        return True
+    hi = _t(at) - timedelta(seconds=GAP_S)
+    lo = _t(at) - timedelta(days=REGULAR_DAYS)
+    n = 0
+    for g in latest(history):
+        if g.get("scope", "full_game") == "full_game" and in_season(sport, g, env) and lo <= _start(g) <= hi \
+                and exposure_of(sport, "hits", g) is not None:
+            n += 1
+    return n >= REGULAR_STARTS
+
+
 def throws_of(sport_dir):
     """pitcher id -> throwing hand (L / R) from the official active rosters the collector keeps (<sport>/rosters/*.json,
     MLB StatsAPI roster read with hydrate=person). Absent hands stay absent."""
@@ -433,8 +455,8 @@ def chances(pmf, line):
 
 TABLES_FILE = "mw1-tables.json"
 PROJ_FILE = "mw1-proj.json"        # the member job is a fresh process every 60 s: the reuse cache lives beside the tables
-PROJ_VERSION = VERSION + "/p2"     # cache entry shape (mean, pmf, games, f_opp, f_park, split); an older file is ignored
-PROJ_KEYS = ("mean", "pmf", "games", "f_opp", "f_park", "split")
+PROJ_VERSION = VERSION + "/p3"     # cache entry shape (PROJ_KEYS); an older file is ignored
+PROJ_KEYS = ("mean", "pmf", "games", "f_opp", "f_park", "split", "regular")
 PROJ_TTL_S = 1800                  # a player's projection for one game is reused for 30 min across builds
 PROJ_MAX = 20000
 SHOWN_DB = "mw1-shown.db"          # append-only: the first mw-1 chance shown per (forecast, offer revision, line)
@@ -700,7 +722,7 @@ def attach(root, sport, doc, now, env=None, room=10 ** 9, seconds=60.0, counts=N
     shown = []
     clubs = tab.get("allowed") if sport == "wnba" else tab.get("team")
     clubs = clubs if isinstance(clubs, dict) else {}
-    out_scope = no_club = 0
+    out_scope = no_club = not_regular = 0
     mcache = {}
     with store.history_batch() as read:
         cache = {}
@@ -740,13 +762,17 @@ def attach(root, sport, doc, now, env=None, room=10 ** 9, seconds=60.0, counts=N
                                  home_team=home, env=env)
                     pr = pr and {"mean": pr["mean"], "pmf": [round(v, 12) for v in pr["pmf"]], "games": pr["games"],
                                  "f_opp": round(pr["f_opp"], 4), "f_park": round(pr["f_park"], 4),
-                                 "split": hand_split(sport, o["stat"], cache[pid], tab, at=at, env=env)}
+                                 "split": hand_split(sport, o["stat"], cache[pid], tab, at=at, env=env),
+                                 "regular": o["stat"] in PITCHER or regular_starter(sport, cache[pid], at, env)}
                     proj[key] = (now.timestamp(), pr)
                 ch = chances(pr["pmf"], float(o["line"])) if pr else None
             except Exception:                           # noqa: BLE001 - one bad history never blocks the rest
                 ch = None
             if ch is None:
                 skipped += 1
+                continue
+            if not pr["regular"]:                       # review 7: a hitter who is not a regular starter keeps ns-base-3
+                not_regular += 1
                 continue
             # review 6: the matchup that moved the chance, for the card (unknown parts are omitted, never 0 / placeholder)
             mu = {"opp_factor": pr["f_opp"]} if sport == "wnba" or o["stat"] in PITCHER or opp_sp else {}
@@ -800,6 +826,8 @@ def attach(root, sport, doc, now, env=None, room=10 ** 9, seconds=60.0, counts=N
         counts["mw1_out_of_season"] = out_scope
     if no_club:
         counts["mw1_no_club_opponent"] = no_club
+    if not_regular:
+        counts["mw1_not_regular"] = not_regular
     counts["mw1"] = done
     if skipped:
         counts["mw1_skipped"] = skipped

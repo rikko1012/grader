@@ -17,11 +17,26 @@
   tabs stay `SCOUT_NEWSPORT_MEMBER_<SPORT>` (default off) and show only while the snapshot has rows (hidden until lines post).
   The receipt id / model version on each row are unchanged (forecast.base keeps ns-base-3's numbers, forecast.shown_model =
   "mw-1"). No CS2 / LoL / Dota / NBA / NFL code or model tag changes.
-- **Serving:** population tables are rebuilt by the member job with its LAST spare seconds after every board is written (only
-  when the file is > 6 h old; stops at the budget, keeps the old file, 15 min cool-down after a timeout; no scheduler change;
-  by hand: `python -m sports.new_sports.mlbwnba`). The member build only reads that file (up to 24 h old), projects SHOWN rows (8 s cap, projections cached 30 min in
-  `<sport>/mw1-proj.json`) and records each shown mw-1 chance once in `<sport>/mw1-shown.db` for the later real-line score. Rows
-  whose chance mw-1 replaced are not sampled by the published-workload-1 shadow journal (its receipt-equality check).
+- **Serving (review fixes 2026-12-20):** population tables are rebuilt by the member job right after the boards are written,
+  only for a sport whose member switch is on and whose board has rows, only when the file is > 6 h old, and only when 1.25x
+  the last measured refit fits before `job_deadline` (scheduler kill 90 s - 20 s); one archive open per sport, the row loop and
+  the SQLite query stop at the deadline (31 ms past it on the real 2026 MLB store; full refit 4.3 s plain / 11.3 s with the
+  archive union forced, this PC), attempt marker written before the refit (cool-down 15 min x 2^(attempts-1), <= 6 h).
+  By hand: `python -m sports.new_sports.mlbwnba`. The member build only reads that file (up to 24 h old), reads schedule facts
+  once per (event, team), projects SHOWN rows (8 s cap, projections cached 30 min in `<sport>/mw1-proj.json`) and records each
+  shown mw-1 chance once in `<sport>/mw1-shown.db` for the later real-line score. Rows whose chance mw-1 replaced are not
+  sampled by the published-workload-1 shadow journal (its receipt-equality check).
+- **Scope gates (only remove mw-1 rows, never add):** a line outside the tested games (spring training / WBC / preseason by the
+  receipt's own event id and start; an opponent that is not a club in the tables, e.g. All-Star) keeps ns-base-3; WNBA All-Star
+  games never enter a player's history. **Hitter markets are conditional on starting:** the test scored starts only; on
+  regular starters (>= 10 starts in the 14 days before the forecast, defined before computing) the SHOWN hitter markets still
+  beat ns-base-3 with every settled appearance counted (hits -0.0048 [-0.0065, -0.0029], H+R+RBI -0.0111 [-0.0149, -0.0072]);
+  on all hitters with >= 5 starts, hits and H+R+RBI did not (CI crosses 0; non-start rows +0.05 / +0.09, both models biased
+  high there). So an MLB hitter row shows mw-1 only for a regular starter; others keep ns-base-3 (`mw1_not_regular`).
+- **Card data:** `forecast.sample` = mw-1's own starts; `forecast.matchup` = opponent / park adjustment, opposing probable
+  starter (name, throwing hand), and an MLB hitter's per-game average vs RHP / LHP starters (research only, weight 0: no
+  walk-forward test has scored the hand split; it never moves the chance; hands come from the existing roster read, now
+  `hydrate=person`). workspace_newsports names the model (`scout.projection_model`) and lists these rows.
 
 ## 2026-12-20 · unpark-0-1220: CS2 correctness holds ON by default + settle-2399658 (owner: "No more shadow tests")
 

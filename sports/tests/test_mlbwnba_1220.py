@@ -485,7 +485,7 @@ def test_mlb_rows_with_real_format_ids_are_shown(tmp_path, monkeypatch):
     """MLB end to end through attach with the production id shapes: receipt event 'mlb:mlb:<gamePk>', StatsAPI team ids
     (the same space as the history rows' team), probable starters from the real schedule parser."""
     from sports.new_sports import entities, facts
-    start = NOW - timedelta(days=60)
+    start = NOW - timedelta(days=41)                        # H1 started daily through 2 days ago: a regular starter
     rows = []
     for g in range(40):
         for h in range(12):
@@ -533,6 +533,16 @@ def test_mlb_rows_with_real_format_ids_are_shown(tmp_path, monkeypatch):
     p2 = mw.project("mlb", "hits", hist, dict(tab, throws={}, sp_of={}), at=iso(NOW), opp_sp="mlb:mlb:605400",
                     home_team=111, env={})
     assert p1["pmf"] == p2["pmf"]                                   # weight 0: the split never moves the chance
+    # review 7: a hitter without >= 10 starts in the last 14 days keeps the ns-base-3 row
+    assert mw.regular_starter("mlb", hist, iso(NOW), {})
+    assert not mw.regular_starter("mlb", hist, iso(NOW + timedelta(days=10)), {})      # last start 12 days before
+    assert mw.regular_starter("wnba", [], iso(NOW), {})
+    for f_ in (tmp_path / "mlb").glob("mw1-proj*"):
+        f_.unlink()
+    assert mw.refit(tmp_path, NOW + timedelta(days=10), env={}, sports=("mlb",)) == {"mlb": "refit"}
+    doc = _doc(stat="hits", sport="mlb", line=0.5, fid="nsf-" + "c" * 32)
+    assert mw.attach(tmp_path, "mlb", doc, NOW + timedelta(days=10), env={}) == 0, doc["counts"]
+    assert doc["counts"]["mw1_not_regular"] == 1 and "shown_model" not in doc["rows"][0]["forecast"]
     assert "mw1_no_matchup" not in doc["counts"] and "mw1_no_club_opponent" not in doc["counts"]
     # a spring-training gamePk (2026 range) on a regular-season date stays ns-base-3
     assert not mw.in_season("mlb", {"start": "2026-04-02T23:05:00+00:00", "event_id": "mlb:mlb:831752"}, {})
