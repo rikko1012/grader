@@ -18,14 +18,19 @@ they never turn a sport on - member publishing stays SCOUT_NEWSPORT_MEMBER_<SPOR
      helpers (forecast.per_unit_pmf: binomial / negative binomial over the player's recent exposures).
   3. SHOWN: the markets where mw-1's chance beat ns-base-3's on the 2026 walk-forward test (protocol
      cs2_scout_ops/logs/upgrade_1220/mlb_wnba/PROTOCOL.md sha 46c4932c). On those rows the member sees mw-1's chance through the
-     shared policy (Lean Over/Under on the model's offered side, 0U, or Model estimate), never a letter or a slip leg.
-     Letters stay the runbook's ns-gp-1 gate on real lines; none can pass before MLB / WNBA lines are captured.
+     shared policy, which without a letter authority reads "Model estimate" (gradecore.new_sports_policy.grade) - never a
+     letter, stake or slip leg. Letters stay the runbook's ns-gp-1 gate on real lines; none can pass before MLB / WNBA lines
+     are captured, and mw-1 rows need their own letter authority first (PLAN.md A5 follow-up: score mw1-shown.db).
+  4. Hitter markets were tested on rows where the hitter STARTED (PROTOCOL 'Rows scored'); a pre-lineup line also settles on a
+     pinch appearance. Sensitivity on those rows: REPORT.md (review finding 7).
 """
 from __future__ import annotations
 
 import math
 import os
+import sqlite3
 from collections import defaultdict
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
 from . import forecast as base
@@ -208,6 +213,7 @@ def tables(sport, rows, at, env=None, min_team_games=3, deadline=None, clock=Non
     sp, team, park = defaultdict(lambda: defaultdict(float)), defaultdict(lambda: defaultdict(float)), defaultdict(
         lambda: defaultdict(float))
     allowed, lg = defaultdict(lambda: defaultdict(float)), defaultdict(float)
+    sp_of = {}                                          # "<event>|<team>" -> that team's starting pitcher (hand split, weight 0)
     n_rows = 0
     for r in eligible():
         if tg.get(str(r.get("team")), 0) < min_team_games or tg.get(str(r.get("opponent")), 0) < min_team_games:
@@ -233,6 +239,8 @@ def tables(sport, rows, at, env=None, min_team_games=3, deadline=None, clock=Non
             m[5] += e * e
         s, c = r.get("stats") or {}, r.get("context") or {}
         if sport == "mlb":
+            if c.get("pitcher_started") is True:
+                sp_of[f"{r.get('event_id')}|{r.get('team')}"] = r["player_id"]
             if c.get("pitcher_started") is True and _num(s.get("batters_faced")) and s["batters_faced"] > 0:
                 d = sp[r["player_id"]]
                 d["bf"] += s["batters_faced"]
@@ -283,6 +291,7 @@ def tables(sport, rows, at, env=None, min_team_games=3, deadline=None, clock=Non
         out["sp"] = {k: dict(v) for k, v in sp.items()}
         out["team"] = {k: dict(v) for k, v in team.items()}
         out["park"] = {k: dict(v) for k, v in park.items() if k != "?"}
+        out["sp_of"] = sp_of
     else:
         out["allowed"] = {k: dict(v) for k, v in allowed.items()}
     out["lg"] = dict(lg)
@@ -342,8 +351,11 @@ def project(sport, stat, history, tab, *, at, opp_team=None, opp_sp=None, home_t
     p = dict(PARAMS[r], **(params or {}))
     cut = _t(at) - timedelta(seconds=GAP_S)
     low = cut - timedelta(days=POP_DAYS)
+    clubs = tab.get("allowed") if sport == "wnba" and tab.get("allowed") else None   # review 8: All-Star squads fail the team cut
     games = sorted((g for g in latest(history) if g.get("scope", "full_game") == "full_game" and in_season(sport, g, env)
-                    and low <= _start(g) <= cut), key=_start, reverse=True)
+                    and low <= _start(g) <= cut and (clubs is None or (str(g.get("team")) in clubs
+                                                                        and str(g.get("opponent")) in clubs))),
+                   key=_start, reverse=True)
     us = [u for g in games for u in [usable(sport, stat, g)] if u is not None][:HIST_MAX]
     if len(us) < MIN_GAMES:
         return None
@@ -367,7 +379,50 @@ def project(sport, stat, history, tab, *, at, opp_team=None, opp_sp=None, home_t
     ex = [e for _, e in us[:EXPOSURES[r]]]
     disp = (tab.get("disp") or {}).get(stat, 1.0)
     pmf = base.trim(base.per_unit_pmf(kind, rate, ex, disp))
-    return {"mean": rate * sum(ex) / len(ex), "pmf": pmf, "games": len(us), "rate": rate, "factor": f_opp * f_park}
+    return {"mean": rate * sum(ex) / len(ex), "pmf": pmf, "games": len(us), "rate": rate, "factor": f_opp * f_park,
+            "f_opp": f_opp, "f_park": f_park}
+
+
+def throws_of(sport_dir):
+    """pitcher id -> throwing hand (L / R) from the official active rosters the collector keeps (<sport>/rosters/*.json,
+    MLB StatsAPI roster read with hydrate=person). Absent hands stay absent."""
+    import json
+    from pathlib import Path
+    out = {}
+    for p in sorted((Path(sport_dir) / "rosters").glob("*.json"))[:200]:
+        try:
+            for pl in json.loads(p.read_text(encoding="utf-8")).get("players") or []:
+                h = (pl.get("context") or {}).get("throws")
+                if pl.get("role") in ("P", "TWP") and h in ("L", "R") and isinstance(pl.get("id"), str):
+                    out[pl["id"]] = h
+        except (OSError, ValueError, AttributeError):
+            continue
+    return out
+
+
+def hand_split(sport, stat, history, tab, *, at, env=None):
+    """Research only (weight 0 - it never moves the chance; no walk-forward test has scored it): an MLB hitter's per-game
+    average of `stat` in his starts against right- and left-handed starting pitchers, over the same in-season window the
+    projection reads. Games whose opposing starter's hand is unknown are left out (never guessed). -> {"R": {"games", "avg"},
+    "L": {...}} with the known hands only, or None."""
+    if sport != "mlb" or stat not in MARKETS["mlb"] or role(sport, stat) != "hitter":
+        return None
+    sp_of, throws = tab.get("sp_of") or {}, tab.get("throws") or {}
+    if not sp_of or not throws:
+        return None
+    cut = _t(at) - timedelta(seconds=GAP_S)
+    low = cut - timedelta(days=POP_DAYS)
+    agg = {"R": [0, 0.0], "L": [0, 0.0]}
+    for g in latest(history):
+        if g.get("scope", "full_game") != "full_game" or not in_season(sport, g, env) or not low <= _start(g) <= cut:
+            continue
+        u = usable(sport, stat, g)
+        h = throws.get(sp_of.get(f"{g.get('event_id')}|{g.get('opponent')}")) if u is not None else None
+        if h in agg:
+            agg[h][0] += 1
+            agg[h][1] += u[0]
+    out = {h: {"games": n, "avg": round(sy / n, 3)} for h, (n, sy) in agg.items() if n > 0}
+    return out or None
 
 
 def chances(pmf, line):
@@ -378,6 +433,8 @@ def chances(pmf, line):
 
 TABLES_FILE = "mw1-tables.json"
 PROJ_FILE = "mw1-proj.json"        # the member job is a fresh process every 60 s: the reuse cache lives beside the tables
+PROJ_VERSION = VERSION + "/p2"     # cache entry shape (mean, pmf, games, f_opp, f_park, split); an older file is ignored
+PROJ_KEYS = ("mean", "pmf", "games", "f_opp", "f_park", "split")
 PROJ_TTL_S = 1800                  # a player's projection for one game is reused for 30 min across builds
 PROJ_MAX = 20000
 SHOWN_DB = "mw1-shown.db"          # append-only: the first mw-1 chance shown per (forecast, offer revision, line)
@@ -389,12 +446,17 @@ def _load_proj(sport_dir, now):
     from pathlib import Path
     try:
         doc = json.loads((Path(sport_dir) / PROJ_FILE).read_text(encoding="utf-8"))
-        if doc.get("version") != VERSION:
+        if doc.get("version") != PROJ_VERSION:
             return {}
         t = now.timestamp()
         return {k: (v[0], v[1]) for k, v in doc.get("entries", {}).items() if 0 <= t - v[0] <= PROJ_TTL_S}
     except (OSError, ValueError, TypeError, AttributeError, IndexError, KeyError):
         return {}
+
+
+def _tmp(p):
+    """A per-process temp name beside `p` (the manual CLI refit may run while the member job writes)."""
+    return p.with_name(f"{p.name}.{os.getpid()}.tmp")
 
 
 def _save_proj(sport_dir, proj, now):
@@ -403,8 +465,8 @@ def _save_proj(sport_dir, proj, now):
     t = now.timestamp()
     keep = sorted(((k, v) for k, v in proj.items() if 0 <= t - v[0] <= PROJ_TTL_S), key=lambda kv: kv[1][0])[-PROJ_MAX:]
     p = Path(sport_dir) / PROJ_FILE
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"version": VERSION, "entries": {k: [v[0], v[1]] for k, v in keep}},
+    tmp = _tmp(p)
+    tmp.write_text(json.dumps({"version": PROJ_VERSION, "entries": {k: [v[0], v[1]] for k, v in keep}},
                               separators=(",", ":")), encoding="utf-8")
     os.replace(tmp, p)
 
@@ -430,41 +492,60 @@ def record_shown(sport_dir, items):
         return con.total_changes - before
 TABLES_MAX_AGE_S = 6 * 3600
 TABLES_STALE_MAX_S = 24 * 3600
-REFIT_BUDGET_S = 120.0             # default budget of refit() (the member job passes its own spare seconds)
-REFIT_COOLDOWN_S = 900             # after a timed-out refit, wait this long before trying that sport again
+REFIT_BUDGET_S = 120.0             # default budget of refit() by hand (the member job passes its own deadline: job_deadline)
+REFIT_COOLDOWN_S = 900             # after an unfinished refit (timeout OR killed), wait 15 min x 2^(attempts-1), <= 6 h
+REFIT_COOLDOWN_MAX_S = 6 * 3600
+REFIT_EST_S = 30.0                 # a refit's expected length before one has been measured (this PC: 17 s forced-archive MLB)
+REFIT_EST_X = 1.25                 # start only when 1.25 x the last measured refit fits before the deadline
+JOB_KILL_S = 90                    # scheduler new-sports-member timeout_s (sports/scheduler.py); the kill is a failed run
+JOB_KILL_MARGIN_S = 20             # interpreter start before main() + exit + an over-long archive open
 MAX_SECONDS = 8.0
 STORE_FIELDS = ("pts", "reb", "ast", "fg3m", "min", "plate_appearances", "batters_faced", "hits", "total_bases", "runs",
                 "rbi", "home_runs", "batter_strikeouts", "batter_walks", "pitcher_strikeouts", "hits_allowed",
                 "earned_runs", "walks_allowed", "pitcher_outs")
 
 
-def store_rows(path, sport, since, until=None):
+_ROWS_SQL = ("SELECT event, player, start, observed, payload FROM (SELECT event, player, start, observed, payload, "
+             "ROW_NUMBER() OVER (PARTITION BY event, player ORDER BY observed DESC, rowid DESC) AS rn FROM observations "
+             "WHERE sport=? AND scope='full_game' AND start>=? AND observed<=?) WHERE rn=1")
+
+
+def _rows_on(con, sport, since, until):
     """-> a callable returning a fresh generator over the latest copy (as of `until`) per (event, player) of the sport's
-    full-game rows that started at or after `since`, compact (only the fields mw-1 reads), read-only. The store ranks
-    revisions, so superseded copies are never parsed; each call re-reads (tables() reads twice and keeps no row). Sealed
-    archive segments are read too (source_archive.view), so last season stays in the priors after an archive pass."""
+    full-game rows that started at or after `since`, compact (only the fields mw-1 reads), on an open connection."""
     import json
-    from . import source_archive
 
     def gen():
-        # live + sealed archive segments, as forecast.population_rows reads them (ns-src-archive-1)
-        with source_archive.view(path, "history", "sport=? AND start>=?", (sport, since), start_from=since) as con:
-            for ev, pl, st, obs, payload in con.execute(
-                    "SELECT event, player, start, observed, payload FROM (SELECT event, player, start, observed, payload, "
-                    "ROW_NUMBER() OVER (PARTITION BY event, player ORDER BY observed DESC, rowid DESC) AS rn FROM observations "
-                    "WHERE sport=? AND scope='full_game' AND start>=? AND observed<=?) WHERE rn=1",
-                    (sport, since, until or "9999")):
-                try:
-                    r = json.loads(payload)
-                except ValueError:
-                    continue
-                s, c = r.get("stats") or {}, r.get("context") or {}
-                if c.get("did_not_play"):
-                    continue
-                yield {"event_id": ev, "player_id": pl, "start": st, "scope": "full_game",
-                       "team": r.get("team"), "opponent": r.get("opponent"),
-                       "stats": {k: s[k] for k in STORE_FIELDS if k in s},
-                       "context": {k: c[k] for k in ("position", "batting_order", "pitcher_started", "home") if k in c}}
+        for ev, pl, st, obs, payload in con.execute(_ROWS_SQL, (sport, since, until or "9999")):
+            try:
+                r = json.loads(payload)
+            except ValueError:
+                continue
+            s, c = r.get("stats") or {}, r.get("context") or {}
+            if c.get("did_not_play"):
+                continue
+            yield {"event_id": ev, "player_id": pl, "start": st, "scope": "full_game",
+                   "team": r.get("team"), "opponent": r.get("opponent"),
+                   "stats": {k: s[k] for k in STORE_FIELDS if k in s},
+                   "context": {k: c[k] for k in ("position", "batting_order", "pitcher_started", "home") if k in c}}
+    return gen
+
+
+@contextmanager
+def rows_view(path, sport, since, until=None):
+    """ONE source_archive.view (live + sealed archive segments, as forecast.population_rows reads them) for a whole refit:
+    the segment check + union copy is paid once, and both tables() passes read the same snapshot. Yields (rows, con)."""
+    from . import source_archive
+    with source_archive.view(path, "history", "sport=? AND start>=?", (sport, since), start_from=since) as con:
+        yield _rows_on(con, sport, since, until), con
+
+
+def store_rows(path, sport, since, until=None):
+    """-> a callable returning a fresh generator over the rows of rows_view, opening its own view per call (read-only; the
+    store ranks revisions, so superseded copies are never parsed). refit uses rows_view (one open)."""
+    def gen():
+        with rows_view(path, sport, since, until) as (rows, _con):
+            yield from rows()
     return gen
 
 
@@ -490,16 +571,38 @@ def tables_cached(sport_dir, sport, now, counts, env=None, refit=True, deadline=
         if not refit:
             counts["mw1_refit_deferred"] = 1
         return stale
-    rows = store_rows(hist, sport, (now - timedelta(days=POP_DAYS + 1)).isoformat(), now.isoformat())
+    import time
+    clock = clock or time.monotonic
+    t_start = clock()
+    if deadline is not None and t_start > deadline:     # review 1: never open the archive union after the deadline
+        counts["mw1_refit_timeout"] = 1
+        return stale
+    since = (now - timedelta(days=POP_DAYS + 1)).isoformat()
     try:
-        doc = tables(sport, rows, now.isoformat(), env, deadline=deadline, clock=clock)
+        with rows_view(hist, sport, since, now.isoformat()) as (rows, con):
+            counts["mw1_open_s"] = round(clock() - t_start, 2)
+            if deadline is not None:
+                # review 1: the window query itself stops at the deadline (sqlite3 aborts with 'interrupted')
+                con.set_progress_handler(lambda: 1 if clock() > deadline else 0, 20000)
+            try:
+                doc = tables(sport, rows, now.isoformat(), env, deadline=deadline, clock=clock)
+            except sqlite3.OperationalError:
+                if deadline is not None and clock() > deadline:
+                    raise TimeoutError("mw-1 table refit ran out of build time") from None
+                raise
+            finally:
+                if deadline is not None:
+                    con.set_progress_handler(None, 0)
     except TimeoutError:
         counts["mw1_refit_timeout"] = 1
         return stale                                    # the last file (<= TABLES_STALE_MAX_S old) or None
     if not doc.get("prior"):
         return None
+    if sport == "mlb":
+        doc["throws"] = throws_of(sport_dir)            # hand split (research, weight 0)
     doc["built_at"] = now.isoformat()
-    tmp = p.with_suffix(".tmp")
+    doc["refit_s"] = round(clock() - t_start, 2)        # sizes the next start (refit: REFIT_EST_X x this must fit)
+    tmp = _tmp(p)
     tmp.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
     os.replace(tmp, p)
     counts["mw1_tables_refit"] = doc["rows"]
@@ -529,9 +632,14 @@ def _receipt_identities(path, fids):
     return out
 
 
-def matchup(sport, sport_dir, ident, now):
+def matchup(sport, sport_dir, ident, now, detail=False):
     """(opp_team, opp_sp, home_team) in history-row terms, from the receipt's identity and the pregame event facts.
-    Unknown parts are None (the factor is then 1.0)."""
+    Unknown parts are None (the factor is then 1.0). detail=True adds a 4th item: the opposing probable starter's name."""
+    out = _matchup(sport, sport_dir, ident, now)
+    return out if detail else out[:3]
+
+
+def _matchup(sport, sport_dir, ident, now):
     from . import facts
     team, opp = ident.get("team_id"), ident.get("opponent_id")
     try:
@@ -541,13 +649,15 @@ def matchup(sport, sport_dir, ident, now):
     teams = ev.get("teams") or []
     if sport == "wnba":
         tag = next((t.get("history_tag") for t in teams if str(t.get("id")) == str(opp)), None)
-        return tag, None, None
+        return tag, None, None, None
     if len(teams) != 2:
-        return opp, None, None
+        return opp, None, None, None
     side = "away" if str(teams[0].get("id")) == str(team) else "home" if str(teams[1].get("id")) == str(team) else None
     pp = ((ev.get("context") or {}).get("probable_pitchers") or {})
-    sp = (pp.get({"away": "home", "home": "away"}.get(side)) or {}).get("id") if side else None
-    return opp, (f"mlb:mlb:{sp}" if sp else None), teams[1].get("id")
+    raw = (pp.get({"away": "home", "home": "away"}.get(side)) or {}) if side else {}
+    sp = raw.get("id")
+    name = raw.get("fullName") if sp and isinstance(raw.get("fullName"), str) else None
+    return opp, (f"mlb:mlb:{sp}" if sp else None), teams[1].get("id"), name
 
 
 def attach(root, sport, doc, now, env=None, room=10 ** 9, seconds=60.0, counts=None, clock=None):
@@ -588,6 +698,10 @@ def attach(root, sport, doc, now, env=None, room=10 ** 9, seconds=60.0, counts=N
     at = now.isoformat()
     proj = _load_proj(sport_dir, now)
     shown = []
+    clubs = tab.get("allowed") if sport == "wnba" else tab.get("team")
+    clubs = clubs if isinstance(clubs, dict) else {}
+    out_scope = no_club = 0
+    mcache = {}
     with store.history_batch() as read:
         cache = {}
         for row in want:
@@ -597,22 +711,36 @@ def attach(root, sport, doc, now, env=None, room=10 ** 9, seconds=60.0, counts=N
             f, o = row["forecast"], row["offer"]
             ident = idents.get(f["id"]) or {}
             pid = ident.get("player_id")
+            # review 3: only games inside what the walk-forward test scored - no spring training / WBC / preseason (the
+            # receipt's own event id and start), and a club opponent present in the tables (never an All-Star squad)
+            if not in_season(sport, {"start": ident.get("source_start") or o.get("start"),
+                                     "event_id": ident.get("event_id")}, env):
+                out_scope += 1
+                continue
             try:
-                opp_team, opp_sp, home = matchup(sport, sport_dir, ident, now)
-                if (opp_team is None) if sport == "wnba" else (
-                        home is None or (o["stat"] not in PITCHER and opp_sp is None)):
+                mk = (ident.get("event_id"), str(ident.get("team_id")), str(ident.get("opponent_id")))
+                if mk not in mcache:                    # review 2: one schedule-facts read per (event, team), not per row
+                    mcache[mk] = matchup(sport, sport_dir, ident, now, detail=True)
+                opp_team, opp_sp, home, sp_name = mcache[mk]
+                if opp_team is None or str(opp_team) not in clubs:
+                    no_club += 1
+                    continue
+                if sport == "mlb" and (home is None or (o["stat"] not in PITCHER and opp_sp is None)):
                     no_matchup += 1                     # served with factor 1.0 for the missing part
                 key = "|".join(map(str, (pid, o["stat"], opp_team, opp_sp, home, tab.get("built_at"),
                                          ident.get("event_id"))))
                 hit = proj.get(key)
-                if hit is not None and 0 <= now.timestamp() - hit[0] <= PROJ_TTL_S:
+                if (hit is not None and 0 <= now.timestamp() - hit[0] <= PROJ_TTL_S
+                        and (hit[1] is None or all(k in hit[1] for k in PROJ_KEYS))):
                     pr = hit[1]
                 else:
                     if pid not in cache:
                         cache[pid] = read(hist, sport, pid, 200, as_of=at)
                     pr = project(sport, o["stat"], cache[pid], tab, at=at, opp_team=opp_team, opp_sp=opp_sp,
                                  home_team=home, env=env)
-                    pr = pr and {"mean": pr["mean"], "pmf": [round(v, 12) for v in pr["pmf"]]}
+                    pr = pr and {"mean": pr["mean"], "pmf": [round(v, 12) for v in pr["pmf"]], "games": pr["games"],
+                                 "f_opp": round(pr["f_opp"], 4), "f_park": round(pr["f_park"], 4),
+                                 "split": hand_split(sport, o["stat"], cache[pid], tab, at=at, env=env)}
                     proj[key] = (now.timestamp(), pr)
                 ch = chances(pr["pmf"], float(o["line"])) if pr else None
             except Exception:                           # noqa: BLE001 - one bad history never blocks the rest
@@ -620,22 +748,42 @@ def attach(root, sport, doc, now, env=None, room=10 ** 9, seconds=60.0, counts=N
             if ch is None:
                 skipped += 1
                 continue
+            # review 6: the matchup that moved the chance, for the card (unknown parts are omitted, never 0 / placeholder)
+            mu = {"opp_factor": pr["f_opp"]} if sport == "wnba" or o["stat"] in PITCHER or opp_sp else {}
+            if sport == "wnba":
+                mu["opp"] = str(opp_team)
+            else:
+                if opp_sp and o["stat"] not in PITCHER:
+                    mu["opp_sp"] = opp_sp
+                    if sp_name:
+                        mu["opp_sp_name"] = sp_name[:60]
+                    hand = (tab.get("throws") or {}).get(opp_sp)
+                    if hand in ("L", "R"):
+                        mu["opp_sp_throws"] = hand
+                if pr.get("split"):
+                    mu["split"] = pr["split"]               # weight 0: research beside the chance, never in it
+                if home is not None:
+                    mu.update(park_factor=pr["f_park"], home_team=str(home))
             new_f = dict(f, p_over=ch["over"], p_under=ch["under"], p_push=ch["push"], projection=round(pr["mean"], 4),
-                         shown_model=VERSION, base={k: f.get(k) for k in ("p_over", "p_under", "p_push", "projection")})
+                         sample=pr["games"], shown_model=VERSION, matchup=mu,           # review 5: mw-1's own sample
+                         base={k: f.get(k) for k in ("p_over", "p_under", "p_push", "projection", "sample")})
             pol = member._policy(sport, o, {"outcome_probs": {"over": ch["over"], "under": ch["under"], "push": ch["push"]},
-                                            "version": f["version"], "artifact_sha256": f["artifact_sha256"]}, env)
+                                            "version": f["version"], "artifact_sha256": f["artifact_sha256"],
+                                            "identity": ident}, env)
             if pol is None:
                 skipped += 1
                 continue
             if pol.get("letters"):
                 # any letter authority (ns-gp-1 artifact) was evaluated on the receipt model's chances, not mw-1's
                 pol = member._withheld(pol)
-            cost = 160
+            # measured growth of the row (the snapshot is canonical JSON: member._canon)
+            cost = (len(member._canon(new_f)) + len(member._canon(pol)) - len(member._canon(f))
+                    - len(member._canon(row.get("policy"))) + 8)
             if cost > room:
                 counts["mw1_limited"] = 1
                 break
             row["forecast"], row["policy"] = new_f, pol
-            room -= cost
+            room -= max(0, cost)
             done += 1
             shown.append((f["id"], str(o.get("revision") or ""), str(o.get("offer_id")), o.get("platform"), o["stat"],
                           float(o["line"]), ch["over"], ch["under"], ch["push"], round(pr["mean"], 4), f.get("p_over"),
@@ -648,6 +796,10 @@ def attach(root, sport, doc, now, env=None, room=10 ** 9, seconds=60.0, counts=N
         counts["mw1_record_unavailable"] = type(exc).__name__
     if no_matchup:
         counts["mw1_no_matchup"] = no_matchup
+    if out_scope:
+        counts["mw1_out_of_season"] = out_scope
+    if no_club:
+        counts["mw1_no_club_opponent"] = no_club
     counts["mw1"] = done
     if skipped:
         counts["mw1_skipped"] = skipped
@@ -657,11 +809,44 @@ def attach(root, sport, doc, now, env=None, room=10 ** 9, seconds=60.0, counts=N
 
 # ---------------------------------------------------------------- the table refit (after publication, never inside a build)
 
-def refit(root, now=None, env=None, budget_s=REFIT_BUDGET_S, clock=None, sports=None):
+def job_deadline(started, env=None):
+    """The monotonic time by which the member job's refit must have stopped: the scheduler kills new-sports-member at its
+    timeout (90 s; a kill is a failed run whatever was printed), so the refit ends JOB_KILL_MARGIN_S before it. An env
+    override (SPORTS_JOB_NEW_SPORTS_MEMBER_TIMEOUT_S) can only shorten it."""
+    env = os.environ if env is None else env
+    kill = JOB_KILL_S
+    try:
+        kill = min(kill, float(env.get("SPORTS_JOB_NEW_SPORTS_MEMBER_TIMEOUT_S") or kill))
+    except ValueError:
+        pass
+    return started + kill - JOB_KILL_MARGIN_S
+
+
+def _fresh(d, sport, now):
+    """(fresh, last measured refit seconds) of <sport>/mw1-tables.json."""
+    import json
+    try:
+        doc = json.loads((d / TABLES_FILE).read_text(encoding="utf-8"))
+        if doc.get("version") != VERSION or doc.get("sport") != sport:
+            return False, None
+        age = (now - _t(doc["built_at"])).total_seconds()
+        est = doc.get("refit_s")
+        return 0 <= age <= TABLES_MAX_AGE_S, (float(est) if _num(est) else None)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False, None
+
+
+def refit(root, now=None, env=None, budget_s=REFIT_BUDGET_S, clock=None, sports=None, deadline=None):
     """Per switched-on sport with a history store, rebuild <sport>/mw1-tables.json when it is older than TABLES_MAX_AGE_S. Run
-    by the member job with its last spare seconds AFTER every board is written (member.main), or by hand
-    (python -m sports.new_sports.mlbwnba). Stops at the budget (the old file stays, a cooldown marker spaces the next try).
-    The member build itself only reads the file, so a slow refit can never delay or hide a board."""
+    by the member job right after the boards are written, with `deadline` = job_deadline (member.main; only for sports whose
+    member switch is on and whose board has rows), or by hand (python -m sports.new_sports.mlbwnba; budget_s).
+    Review 1 (2026-12-20) - a refit can never push the job into its scheduler kill:
+      * it starts only when REFIT_EST_X x the last measured refit (REFIT_EST_S before the first) fits before the deadline
+        ('deferred' otherwise: nothing written), the archive union opens once per sport and never after the deadline, and
+        the row loop + the SQLite query stop at the deadline (the old file stays);
+      * an attempt marker is written BEFORE the refit and removed only on success, so a killed run also cools down
+        (15 min x 2^(attempts-1), <= 6 h);
+      * after a timeout no other sport starts this run."""
     import json
     import time
     from datetime import datetime, timezone
@@ -669,26 +854,41 @@ def refit(root, now=None, env=None, budget_s=REFIT_BUDGET_S, clock=None, sports=
     env = os.environ if env is None else env
     clock = clock or time.monotonic
     now = now or datetime.now(timezone.utc)
-    t0 = clock()
+    deadline = clock() + budget_s if deadline is None else deadline
     out = {}
+    stop = False
     for sport in sports or SPORTS:
         d = Path(root) / sport
         if not on(sport, env) or not (d / "history.db").is_file():
             out[sport] = "off" if not on(sport, env) else "no_history"
             continue
+        if stop:
+            out[sport] = "deferred"
+            continue
+        fresh, est = _fresh(d, sport, now)
+        if fresh:
+            out[sport] = "fresh"
+            continue
         mark = d / "mw1-refit-timeout.json"
+        attempts = 0
         try:
-            last = json.loads(mark.read_text(encoding="utf-8"))["at"]
-            if 0 <= (now - _t(last)).total_seconds() < REFIT_COOLDOWN_S:
+            m = json.loads(mark.read_text(encoding="utf-8"))
+            attempts = max(1, int(m.get("attempts") or 1))
+            wait = min(REFIT_COOLDOWN_MAX_S, REFIT_COOLDOWN_S * 2 ** (attempts - 1))
+            if 0 <= (now - _t(m["at"])).total_seconds() < wait:
                 out[sport] = "cooldown"
                 continue
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+            attempts = 0
+        if clock() + REFIT_EST_X * (est or REFIT_EST_S) > deadline:
+            out[sport] = "deferred"                     # would not finish before the deadline: try on a later run
+            continue
+        mark.write_text(json.dumps({"at": now.isoformat(), "attempts": attempts + 1, "version": VERSION}), encoding="utf-8")
         counts = {}
-        tab = tables_cached(d, sport, now, counts, env, refit=True, deadline=t0 + budget_s, clock=clock)
+        tab = tables_cached(d, sport, now, counts, env, refit=True, deadline=deadline, clock=clock)
         if counts.get("mw1_refit_timeout"):
-            mark.write_text(json.dumps({"at": now.isoformat(), "version": VERSION}), encoding="utf-8")
-            out[sport] = "timeout"
+            out[sport] = "timeout"                      # the marker stays: cool down
+            stop = True
         else:
             mark.unlink(missing_ok=True)
             out[sport] = ("refit" if counts.get("mw1_tables_refit") else "fresh") if tab else "no_rows"

@@ -1186,6 +1186,20 @@ def main(argv=None):
         return 0
     started = time.monotonic()
     report = run(a.root, sports=a.sport)
+    # mw-1220 (mlb-wnba-1220) refit: MLB / WNBA mw-1 tables (sports/new_sports/mlbwnba.py refit), right after the boards are
+    # written, only for a sport whose member switch is on and whose board has rows, only when the file is > 6 h old, and only
+    # when the last measured refit fits before mlbwnba.job_deadline (scheduler kill - 20 s). Never changes a board.
+    if not a.sport and report.get("status") == "ok":
+        try:
+            from . import mlbwnba
+            due = [s for s in mlbwnba.SPORTS if member_on(s) and ((report.get("sports") or {}).get(s) or {}).get("rows")]
+            if due:
+                output = mlbwnba.refit(a.root or _default_root(), sports=due, deadline=mlbwnba.job_deadline(started))
+                if any(v in ("refit", "timeout") for v in output.values()):
+                    print(json.dumps({"mw1_tables": output}, sort_keys=True))
+        except Exception as exc:
+            print(json.dumps({"mw1_tables": type(exc).__name__}))
+    # /mw-1220 refit
     if not a.sport:
         # Optional exact-period research follows the normal member publication.
         # It can neither block a primary read nor change the job result.
@@ -1288,18 +1302,6 @@ def main(argv=None):
                         print(json.dumps({"nhl_power_play": output}, sort_keys=True))
                 except Exception as exc:
                     print(json.dumps({"nhl_power_play": type(exc).__name__}))
-            # mw-1220 (mlb-wnba-1220) refit: MLB / WNBA mw-1 tables from the job's LAST spare seconds, only when the file is
-            # > 6 h old (sports/new_sports/mlbwnba.py refit(); stops at the budget, keeps the old file). Never changes a board.
-            spare = 68 - (time.monotonic() - started)
-            if spare >= 8:
-                try:
-                    from . import mlbwnba
-                    output = mlbwnba.refit(a.root or _default_root(), budget_s=spare - 3)
-                    if any(v in ("refit", "timeout") for v in output.values()):
-                        print(json.dumps({"mw1_tables": output}, sort_keys=True))
-                except Exception as exc:
-                    print(json.dumps({"mw1_tables": type(exc).__name__}))
-            # /mw-1220 refit
     print(json.dumps(report, sort_keys=True))
     return exit_code(report)
 

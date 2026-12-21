@@ -34,7 +34,8 @@ def test_a_row_with_the_mw1_chance_renders_as_model_estimate():
            "identity": {"event_id": "wnba:espn:E", "player_id": "wnba:espn:P3"},
            "forecast": {"id": "nsf-" + "b" * 32, "version": "ns-base-3", "artifact_sha256": "x", "forecast_at": "2027-06-20T14:00:00+00:00",
                         "p_over": 0.4, "p_under": 0.6, "p_push": 0.0, "projection": 24.1, "shown_model": "mw-1",
-                        "base": {"p_over": 0.7, "p_under": 0.3, "p_push": 0.0, "projection": 27.0}, "sample": 10},
+                        "base": {"p_over": 0.7, "p_under": 0.3, "p_push": 0.0, "projection": 27.0}, "sample": 10,
+                        "matchup": {"opp": "BBB", "opp_factor": 0.953}},
            "policy": {"policy": "ns-gp-1", "letters": False, "letter": None, "stake_units": 0, "slip_ok": False,
                       "chosen_side": None, "chosen_p": None, "label": "Model estimate"},
            "history": {}}
@@ -43,3 +44,17 @@ def test_a_row_with_the_mw1_chance_renders_as_model_estimate():
     assert sc["grade"] is None and sc["units"] is None and rec["slip_ok"] is False
     assert sc["side"] == "under" and abs(sc["p_under"] - 0.6) < 1e-9 and sc["projection"] == 24.1
     assert "hit rate" not in json.dumps(rec).lower()
+    # review 5/6: the record names the model that made the shown chance, its own sample, and the matchup input
+    assert sc["projection_model"] == "mw-1" and sc["matchup"] == {"opp": "BBB", "opp_factor": 0.953}
+    assert sc["model_version"] == "ns-base-3"                     # the receipt join stays the receipt model
+    assert "from 10 completed games" in sc["hold"]["reason"]
+
+
+def test_mw1_matchup_context_rows_omit_unknown_parts():
+    """The detail context lists only the matchup parts mw-1 used (no placeholder, no 0)."""
+    import workspace_newsports as wn
+    src = open(wn.__file__, encoding="utf-8").read()
+    hunk = src[src.index("# mw-1220 (mlb-wnba-1220): the matchup that moved"):]
+    hunk = hunk[:hunk.index("# /mw-1220")]
+    assert '"Opposing starter"' in hunk and '"Park adjustment"' in hunk and "_num(mu.get(k)) and mu[k] > 0" in hunk
+    assert 'f"vs {h}HP"' in hunk and '"Matchup research"' in hunk
