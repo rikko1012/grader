@@ -3737,7 +3737,12 @@ export function mount(C) {
       box.insertAdjacentHTML('beforeend',referenceProps(events));
       box.oninput=e=>{if(!e.target.matches('[data-gb-search]'))return;const term=e.target.value.trim().toLowerCase();let count=0;box.querySelectorAll('[data-gb-reference]').forEach(row=>{row.hidden=!row.dataset.gbReference.includes(term);if(!row.hidden)count++;});box.querySelectorAll('.h-reference-props details').forEach(group=>{group.hidden=![...group.querySelectorAll('[data-gb-reference]')].some(row=>!row.hidden);if(term&&!group.hidden)group.open=true;});box.querySelector('[data-gb-reference-count]').textContent=count+' matching reference lines';};
       box.onchange=e=>{if(e.target.dataset.gb)gameBooks(box,box.querySelector('[data-gb="league"]').value,box.querySelector('[data-gb="book"]').value);};
-      box.onclick=e=>{if(e.target.closest('[data-gb="refresh"]'))gameBooks(box,league,book);};
+      // Safari leaves a tapped button unfocused. Keep its identity across
+      // refresh so keyboard users can keep stepping through the same controls.
+      box.onclick=e=>{
+        const button=e.target.closest('[data-gb="refresh"]');
+        if(button){button.focus({preventScroll:true});gameBooks(box,league,book);}
+      };
       if(focus)box.querySelector('[data-gb="'+focus+'"]')?.focus({preventScroll:true});
     }catch(e){if(box.isConnected&&request===box._request){/* T8: a failed league keeps the League switch, so the other league can still be picked */
         const lgs=allowed().filter(s=>['nba','nfl'].includes(s));

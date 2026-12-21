@@ -99,13 +99,19 @@ def test_draftkings_uses_the_same_components_as_the_other_books(browser, dk, wid
             assert other.first.evaluate(TOKS) == cells, (other.first.evaluate(TOKS), cells)
         meta = row.locator(".h-c-line small").first.text_content()
         assert meta.startswith("DK ·"), meta
-        txt = " ".join(row.text_content().split())
-        assert "-117 / +105" in txt or "-110 / -110" in txt
+        # The ESPN reference snapshot has no side labels. Preserve two distinct
+        # prices and show a repeated, unassigned price once. Either row may sort first.
+        dkrows = p.locator('#hub-rows tr[data-record*="draftkings"]')
+        for player, expected in (("Karl Anders", "-117 / +105"), ("Jay Brown", "-110")):
+            price = dkrows.filter(has_text=player).locator(".h-reported-odds")
+            assert price.count() == 1, player
+            assert price.text_content().strip() == "Reference " + expected
+            assert "side not supplied" in price.get_attribute("title")
+
         # owner 2026-11-13: a DraftKings line carries Grader's saved grade at the exact same line (side, chance, letter), else the
         # shared reported-odds look (h-grade-text family)
         assert row.locator(".h-c-scout .h-direction").count() == 1 or row.locator(".h-c-scout .h-reported").count() == 1
         assert row.locator(".h-c-add button").get_attribute("class").split()[:2] == ["h-add", "h-add-info"]
-        txt = txt   # like any view-only row
         no_h_scroll(p)
         # the card: the same header, decision strip and tabs as another book's card
         (row.locator(".h-player") if row.locator(".h-player").is_visible() else row.locator(".h-c-line")).click()      # a phone row opens its card by a tap anywhere
