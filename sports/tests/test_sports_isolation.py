@@ -18,10 +18,46 @@ def _imports(path):
     return names
 
 
+# Test-only contracts run real member readers against the web adapters. Keep
+# the exact imports under audit, including modules and symbols, and leave
+# every production reader subject to the original bidirectional ban.
+_BOX_ADAPTERS = {"workspace_newsports", "player_research"}
+_GAME_PRICES = {"sports.game_books", "sports.games.store"}
+_CONTRACTS = {
+    "sports/tests/test_research_athlete_boxes.py": _BOX_ADAPTERS,
+    "sports/tests/test_player_research_maps.py": _BOX_ADAPTERS,
+    "tests/test_player_research.py": {
+        "sports.player_research_boxes", "sports.new_sports.member.history_of",
+        "sports.tests.test_new_sports_member_1211.offer", "sports.tests.test_new_sports_member_1211.receipt"},
+    "tests/test_player_research_details.py": {
+        "sports.new_sports.member", "sports.tests.test_cfb_usage_1217.T", "sports.tests.test_cfb_usage_1217.build",
+        "sports.expansion_board", "sports.player_research_lineups", "sports.soccer_team_boxes",
+        "sports.tests.test_soccer_team_1215.game", "sports.tests.test_soccer_team_1215.set_stat",
+        "sports.tests.test_soccer_team_1215.PID", "sports.tests.test_soccer_team_1215.TARGET"},
+    "tests/test_player_research_limits.py": {"sports.research_publish", "sports.web"},
+    "tests/test_research_game_views_browser.py": {"sports.game_books"},
+    "tests/test_research_games_1220.py": _GAME_PRICES,
+    "tests/test_research_tickets_1220.py": _GAME_PRICES,
+}
+
+
+def _assert_contract(path, other):
+    imports = set()
+    for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(n, ast.Import):
+            imports.update(a.name for a in n.names if a.name.split(".")[0] in other)
+        elif isinstance(n, ast.ImportFrom) and n.level == 0 and n.module and n.module.split(".")[0] in other:
+            imports.update(n.module + "." + a.name for a in n.names)
+    assert imports == _CONTRACTS[path.relative_to(ROOT).as_posix()], path
+
+
 def test_sports_imports_no_cs2_or_lol_module():
     other = {p.stem for p in ROOT.glob("*.py")} | {"cs2api", "ml_models", "lol"}
     for p in SPORTS.rglob("*.py"):
         if p.name == "test_isolation_server.py":         # the isolation PROOF drives server.py on purpose
+            continue
+        if p.relative_to(ROOT).as_posix() in _CONTRACTS:
+            _assert_contract(p, other)
             continue
         assert not (_imports(p) & other), f"{p.relative_to(ROOT)} imports {_imports(p) & other}"
 
@@ -38,6 +74,9 @@ def test_cs2_and_lol_import_no_sports():
                                                          # and workspace_api.py themselves import no sports module)
         if p.name == "test_ns_sweep_1212.py":            # ns-sweep-1212: the same contract-test pattern (feed state of the web
             continue                                     # adapter over the REAL member.py), built on test_workspace_newsports_1211
+        if p.relative_to(ROOT).as_posix() in _CONTRACTS:
+            _assert_contract(p, {"sports"})
+            continue
         assert "sports" not in _imports(p), f"{p.relative_to(ROOT)} imports sports"
 
 

@@ -154,6 +154,19 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
                 assert nodes and all(n.module == 'gradecore' and [a.name for a in n.names] == ['winner'] for n in nodes)
                 assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
                 continue
+            if p.relative_to(ROOT).as_posix() == "market_column.py":
+                # Read the settlement contract and quote freshness only. No entry into grading.
+                tree = ast.parse(p.read_text(encoding="utf-8"))
+                assert not any(isinstance(n, ast.Import) and any(a.name.startswith("gradecore") for a in n.names)
+                               for n in ast.walk(tree))
+                imports = {(n.module, a.name, a.asname) for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+                           and (n.module or "").startswith("gradecore") for a in n.names}
+                assert imports == {("gradecore", "book_rules", None), ("gradecore", "fair", "prices")}
+                attrs = {(n.value.id, n.attr) for n in ast.walk(tree) if isinstance(n, ast.Attribute)
+                         and isinstance(n.value, ast.Name) and n.value.id in {"book_rules", "prices"}}
+                assert attrs == {("prices", "FRESHNESS_S")} | {
+                    ("book_rules", key) for key in ("base_book", "family_of", "for_pickem", "rule", "RELAYS", "UNLISTED")}
+                continue
             if p.relative_to(ROOT).as_posix() in pricing:
                 # Phase 4 Tools sheet: prices book quotes (market_tools, devig) and reads containment's state; never grades or stakes.
                 tree = ast.parse(p.read_text(encoding='utf-8'))
@@ -166,7 +179,10 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
                 # the committed payout tables only; never grades, logs, calibrates or stakes.
                 tree = ast.parse(p.read_text(encoding='utf-8'))
                 nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
-                assert nodes and all(n.module == 'gradecore' and {a.name for a in n.names} <= {'payouts'} for n in nodes)
+                assert {(n.module, a.name, a.asname) for n in nodes for a in n.names} == {
+                    ("gradecore", "payouts", None), ("gradecore", "parity", None)}
+                assert {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)
+                        and isinstance(n.value, ast.Name) and n.value.id == "parity"} == {"break_even"}
                 assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
                 continue
             if p.relative_to(ROOT).as_posix() == 'workspace_auto.py':

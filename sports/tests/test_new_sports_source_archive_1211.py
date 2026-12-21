@@ -412,6 +412,7 @@ def test_rowid_cursor_audit_every_reader_is_listed():
         if ("FROM observations" in text or "FROM facts" in text) and "rowid" in text:
             hits.add(p.relative_to(REPO).as_posix())
     assert hits <= {
+        "sports/research_catalog.py",          # local tie-break only; declines relevant segments (test_research_catalog)
         "sports/new_sports/store.py",           # rowid only as a ranking tie-break (read-through keeps original rowids)
         "sports/new_sports/nhl_sources.py",     # unsegmented snapshot only, tie-break only, invalidated on rotation (test_nhl_sources_1213)
         "sports/new_sports/nhl_window.py",      # batch-local tie-break/order, segmented stores use store.history (test_nhl_window_1213)
