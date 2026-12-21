@@ -7,6 +7,7 @@ import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 
 import pytest
 
@@ -302,3 +303,54 @@ def test_web_table_follows_the_same_switch(monkeypatch):
     assert bp.providers()["hardrockbet"]["sports"] == ["nfl", "nba"]
     monkeypatch.setenv("SPORTS_HARDROCK_NBA", "0")
     assert bp.providers()["hardrockbet"]["sports"] == ["nfl"]
+
+
+def test_nba_capture_in_the_spool_is_skipped_after_rollback_and_nfl_still_ingests(tmp_path, monkeypatch):
+    from scripts.collect_hardrock import compact
+    from sports.books import hardrock_relay as relay, store
+    from sports.tests.test_hardrock_1209 import F, NOW, game
+    from sports.tests.test_hardrock_nba_1221 import capture as nba_capture, sample
+    monkeypatch.delenv("SPORTS_HARDROCK_STATE", raising=False)
+    monkeypatch.setattr(relay, "root", lambda: tmp_path / "spool")
+    monkeypatch.setattr(relay, "now_utc", lambda: NOW)
+    monkeypatch.delenv("SPORTS_HARDROCK_NBA", raising=False)
+    nba = relay.decode(nba_capture(sample(), "nba"), now=NOW)           # accepted while NBA is on
+    nfl = relay.decode(relay.pack(dict(observed_at=NOW.isoformat(), league="nfl", state="oh", ladder=F["ladder"],
+                                       event=compact(game()))), now=NOW)
+    relay.flush(nba)
+    relay.flush(nfl)
+    monkeypatch.setenv("SPORTS_HARDROCK_NBA", "0")
+    with pytest.raises(ValueError):
+        relay.decode(nba_capture(sample(), "nba"), now=NOW)              # uploads refused
+    db = store.connect(path=tmp_path / "books.db", dsn="")
+    try:
+        later = NOW + timedelta(seconds=20)
+        assert len(list(relay.read_batches(db, "nfl", later))) == 1       # the NBA frame ahead of it does not stall NFL
+        assert list(relay.read_batches(db, "nba", later)) == []
+        assert not db.all("SELECT key FROM sports_book_settings WHERE key LIKE 'hardrock_relay:nba:event:%'")
+    finally:
+        db.close()
+
+
+def test_an_ordinary_dabble_poll_changes_only_the_soft_part_of_the_stamp(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from tests.test_pickem_readers import Fake, NOW as POLL
+    bp.reset()
+    monkeypatch.setenv("SCOUT_BOOK_DABBLE", "1")
+    monkeypatch.setenv("SCOUT_DABBLE_RESUME", "1")
+    monkeypatch.setattr(bp, "start", lambda *a: False)
+    src = Fake()
+
+    def tick(now):
+        bp.poll_one("dabble", lambda d: bp.poll_dabble(d, now=now, fetch=src, sleep=lambda s: None), tmp_path, now=now)
+    clock = [POLL]
+    monkeypatch.setattr(bp, "time", SimpleNamespace(time=lambda: clock[0], sleep=lambda s: None))
+    tick(POLL)
+    before = bp._dabble_key(("cs2", "lol"))
+    assert before[:2] == ("dabble", POLL)
+    clock[0] = POLL + 180
+    tick(POLL + 180)
+    after = bp._dabble_key(("cs2", "lol"))
+    assert after[1] == POLL + 180 and after != before
+    assert bp._dabble_hard(after) == bp._dabble_hard(before)              # served stale while one build runs
+    bp.reset()

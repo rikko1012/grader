@@ -31,6 +31,7 @@ _GUARD = threading.Lock()
 _BUILDING = {}                      # sport -> Event of the one running attach build
 WAIT_S = 2.0                        # a reader with no usable copy waits at most this long for the running build
 NEGATIVE_S = 10.0                   # a fail-closed outcome (board returned as it is) is kept this long
+CHANGED_S = 2.0                     # ... except inputs that changed during the build: rebuilt after this long
 _STATUS = {}
 MAX_ROWS = 4096
 MAX_BYTES = 6_000_000
@@ -218,8 +219,8 @@ def attach(sport, snap, body, clock=time.time):
     """The board body with price-only comparison rows appended. prices-fix-1221: one build per sport at a time (single
     flight). While it runs, other readers get the last attached body for the same board bytes and switches (never past its
     earliest row expiry or board age limit), else wait at most WAIT_S for it, else get the board as it is. Every fail-closed
-    outcome (budgets, unavailable board, inputs changed mid-build, an error) is kept NEGATIVE_S s, so it is not rebuilt per
-    request; an unchanged result keeps its bytes object (send_shared's ETag / compressed copy stay valid)."""
+    outcome (budgets, unavailable board, an error) is kept NEGATIVE_S s (inputs changed mid-build: CHANGED_S), so it is not
+    rebuilt per request; an unchanged result keeps its bytes object (send_shared's ETag / compressed copy stay valid)."""
     if (not snap or sport not in _LOCKS or not isinstance(body, bytes)
             or os.getenv("SCOUT_RESEARCH_1220") == "0" or os.getenv("SCOUT_PRICE_COMPARISON") == "0"):
         return body
@@ -305,7 +306,7 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
     finish = clock()
     later = novig_quotes.snapshot(sport, finish)
     if not now <= finish < until or later is not data or _inputs(sport, finish) != flags:
-        _keep(sport, body, later, _inputs(sport, finish), finish, finish + NEGATIVE_S, body)
+        _keep(sport, body, later, _inputs(sport, finish), finish, finish + CHANGED_S, body)
         return body
     _observed(sport, now, until, quotes, rows)
     _keep(sport, body, data, flags, now, until, result, hard, tail)

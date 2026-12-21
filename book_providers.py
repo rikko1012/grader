@@ -684,7 +684,9 @@ def shared_with_dabble(srv, key, compute, sports, **options):
     def built():
         out = compute()
         if stale and out and out[0] == 200:
-            _DABBLE_LAST[key] = (stamp, out[0], out[1], time.time())
+            prev = _DABBLE_LAST.get(key)
+            if not (prev and len(prev[0]) > 2 and len(stamp) > 2 and prev[0][1] > stamp[1]):   # a late older build never
+                _DABBLE_LAST[key] = (stamp, out[0], out[1], time.time())                     # replaces a newer answer
         return out
 
     if stale:
