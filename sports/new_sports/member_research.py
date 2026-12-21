@@ -3,6 +3,7 @@
 import json
 import time
 from functools import lru_cache
+from time import process_time
 
 from . import discover, identity, research, settle, store
 
@@ -73,13 +74,16 @@ def _vlr_research(o, events, players, as_of):
     return {k: result[k] for k in ("event_id","player_id","team_id","opponent_id","source","source_start")}
 
 
-def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None):
+def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
+           form_deadline=None):
     """Attach matchups for all rows and game logs for rows without forecasts. Never displace an offer or make a pick."""
     with store.history_batch(reuse_nhl=(sport == "nhl"), reuse_cfb=(sport == "cfb")) as history:
-        return _attach(directory, sport, rows, as_of, room, seconds, history, metrics, cfb_calendar, map_logs, box_logs)
+        return _attach(directory, sport, rows, as_of, room, seconds, history, metrics, cfb_calendar, map_logs, box_logs,
+                       form_deadline)
 
 
-def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None):
+def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
+            form_deadline=None):
     from . import splits
     path = directory / "history.db"
     split_db = directory / "splits" / "history.db"
@@ -89,6 +93,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     # Do not spend a longer cold-read allowance on optional H2H for
     # already-covered rows. Stay inside this sport's existing outer budget.
     started = time.monotonic()
+    cpu_start = process_time()
     usual_end = started + min(seconds, 7.0)
     cold = sport == "nhl" and len(rows) >= 24 and any("forecast" not in r for r in rows)
     large_cfb = False
@@ -96,6 +101,12 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         from . import cfb_window
         large_cfb = cfb_window.enabled() and any("forecast" not in r for r in rows)
     end = started + min(seconds, 11.0) if cold or large_cfb else usual_end
+    # Cold reads can spend most of the 11 seconds waiting on disk or
+    # scheduling. Finish the SAME pass only, never loading an older log.
+    # No extra CPU, prefetch, H2H, QB-form or caller budget. The worker
+    # supplies a separate hard stop shared across both sports.
+    wait_end = (min(form_deadline, started + min(seconds, 17.0))
+                if form_deadline is not None and (cold or large_cfb) else end)
     events, players = discover.load(directory, as_of)
     if sport == "cfb" and cfb_calendar is not None:
         cfb_calendar.extend(events[:512])  # references only, for the optional post-pass
@@ -187,7 +198,12 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 pass
     for offset, row in enumerate(ordered):
         cutoff = usual_end if "forecast" in row else end
-        if time.monotonic() >= cutoff or room < 200:
+        tick = time.monotonic()
+        waiting = (tick >= cutoff and "forecast" not in row and attached > 0 and room >= 200
+                   and tick < wait_end and process_time() - cpu_start < 11.0)
+        if waiting and metrics is not None:
+            metrics["history_wait_rechecked"] = metrics.get("history_wait_rechecked", 0) + 1
+        if (tick >= cutoff and not waiting) or room < 200:
             if metrics is not None:
                 remaining = sum("forecast" not in r for r in ordered[offset:])
                 if remaining:
