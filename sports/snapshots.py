@@ -1497,7 +1497,10 @@ def build(con, league, now=None, base=None, history=True, results=True):
     # board files AFTER the player pass: each quote carries its guard result (x) computed with the player's history
     prim = [r for r in board_rows if r["primary"]]
     sec = [r for r in board_rows if not r["primary"]]
+    from . import board_images
+    images = board_images.for_board(league, board_rows)
     sizes["board"] = _write(root / "board.json", {**board_meta, "part": "primary",
+                                                    **({"images": images} if images else {}),
                                                     "secondary_markets": len(sec),
                                                     "markets": [compact_row(r, league) for r in prim],
                                                     "fc": compact_forecasts(forecasts, prim)})

@@ -666,6 +666,7 @@ def _save_player_batch(con, lg, resolver, read):
 
 
 def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
+    from . import board_images
     _check_budget()
     lg = config.league(league)
     observed_at = now_utc()
@@ -683,6 +684,7 @@ def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
                 batch = adapters.pp_offers(body, lg, received, resolver)
                 complete = _pp_read_complete(body, batch)
                 out["prizepicks"] = _store_offers(con, "prizepicks", league, batch, received, complete)
+                board_images.remember(league, "prizepicks", body, batch)
                 if _pp_guard_on():
                     out["prizepicks"]["complete"] = complete
         except (net.HttpError, ValueError) as e:
@@ -698,6 +700,7 @@ def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
                 batch = adapters.ud_offers(body, lg, received, resolver)
                 complete = not guard or _ud_read_complete(body, batch)
                 out["underdog"] = _store_offers(con, "underdog", league, batch, received, complete)
+                board_images.remember(league, "underdog", body, batch)
                 if guard:
                     out["underdog"]["complete"] = complete
         except (net.HttpError, ValueError) as e:
