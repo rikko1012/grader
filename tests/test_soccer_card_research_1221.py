@@ -133,3 +133,29 @@ def test_recovered_log_without_prior_never_claims_position_average():
     payload = card(snap)
     assert payload['forecast'] is None
     assert payload['history']['research_note'] == 'Recent games are shown for research only.'
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_card_attributes_the_offered_line_only_when_used(monkeypatch, enabled):
+    from offer_contracts import expansion_px, expansion_reliability
+
+    monkeypatch.setenv("EXPANSION_PX1", "1" if enabled else "0")
+    snap = fixture()
+    target, donor = snap["index"].values()
+    raw = dict(target["forecast"], model_version=expansion_reliability.COUNT,
+               projection=29.7197, p_under=.60, p_over=.40, p_side=.60)
+    raw["thin_model"] = dict(raw["thin_model"], m0=raw["projection"])
+    f = expansion_px.correct(raw, lambda p: "Lean")
+    target["forecast"] = f
+    target["research"]["games"] = deepcopy(donor["research"]["games"][:8])
+    target["rec"] = wx._record(target["offer"], target["research"], f)
+    payload = card(snap)
+    context = {r["label"]: r["value"] for r in payload["context"]["rows"]}
+    assert context["Verified results"] == 8
+    assert context["Forecast sample"] == "0 completed games"
+    assert payload["forecast"]["projection"] == pytest.approx(36.663713 if enabled else 29.7197)
+    assert context["Prediction method"].startswith("Midfielder average")
+    for text in (context["Prediction method"], payload["history"]["research_note"]):
+        assert ("offered line" in text) is enabled
+    assert payload["record"]["scout"]["p_side"] is None
+    assert payload["record"]["scout"]["units"] == 0 and not payload["record"]["slip_ok"]

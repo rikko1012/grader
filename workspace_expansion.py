@@ -1319,11 +1319,16 @@ def line_doc(srv, sport, book, rid, snap=None):
                       'line_type': item['market']['line_type'], 'scout_side': item['scout']['side'],
                       'p_side': item['scout']['p_side'], 'grade': item['scout']['grade']})
     prior = _soccer_prior(x.get('forecast') or {}) if sport == 'soccer' else None
+    prior_method = f'{prior} average' if prior else None
+    # Use the marker on this exact forecast. The feature switch alone cannot
+    # say whether this offer was eligible for the line adjustment.
+    if prior_method and x['forecast'].get('px') == expansion_px.VERSION:
+        prior_method += ' adjusted toward the offered line'
     if x.get('forecast'):
         f=x['forecast']
         # the board record's own unit (tennis counts matches; sweep 2026-11-23 ST-3: the card said "games" for tennis)
         tennis = r['sport'] == 'tennis'
-        method = (prior.capitalize() + ' average' if prior else
+        method = (prior_method.capitalize() if prior_method else
                   ('Match-to-match' if tennis else 'Game-to-game')+' variation and historical scoring rate')
         context.extend([{'label':'Forecast sample','value':f"{f['sample']} completed {'matches' if tennis else 'games'}",'group':'Used in forecast'},
                         {'label':'Prediction method','value':method,'group':'Used in forecast'}])
@@ -1335,8 +1340,8 @@ def line_doc(srv, sport, book, rid, snap=None):
         hist.update(tally=_tally(games, x['offer']['line'], 10),
                     avg=sum(g['value'] for g in games[:10]) / len(games[:10]),
                     research_note='Recent games are shown for research only.')
-    if games and prior and r['scout'].get('projection') is not None:
-        hist['research_note'] = f'Recent games are shown for research. The estimate uses the {prior} average.'
+    if games and prior_method and r['scout'].get('projection') is not None:
+        hist['research_note'] = f'Recent games are shown for research. The estimate uses the {prior_method}.'
     mt = card_sample.matching(games)                    # ar-1130: the research list is the whole read (newest first, 20 at most)
     if mt:
         hist['matching'] = mt
