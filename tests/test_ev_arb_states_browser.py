@@ -266,7 +266,7 @@ def test_one_sport_unavailable_is_named(browser, env, monkeypatch, size):
     c = context(browser, env, size)
     try:
         p = mt_page(c, env, doc, path='/#/ev')
-        p.wait_for_function("document.querySelector('#hub-market-results')?.innerText.includes('could not be read')")
+        p.locator("#hub-market-results .h-mt-state.h-warning").wait_for(state="visible")
         t = p.locator('#hub-market-results').inner_text()
         assert 'Prices unavailable for NBA. Showing CS2, NFL.' in t, t
         assert 'Nfl Back' in t                                                                # the sport that was read still shows
