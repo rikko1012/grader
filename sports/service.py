@@ -671,14 +671,59 @@ def scorecard_alerts(o, jobs):
 EXPANSION_FORECASTS_STALE_S = 1800      # soccer / tennis grades (forecasts.json) older than this page (learning: 180 s)
 
 
+def _expansion_run_alerts(sport, run):
+    """Keep price failures visible without reporting a failed player-history read.
+
+    collect() appends every phase error to the worker's flat errors list.
+    Subtract only the occurrences accounted for by optional exchange pricing.
+    """
+    from .expansion_exchanges import KALSHI_SERIES
+
+    def labels(value):
+        return value if isinstance(value, list) else ([value] if value else [])
+
+    def obj(value):
+        return value if isinstance(value, dict) else {}
+
+    exchange = obj(obj(run.get("sources")).get("exchanges"))
+    prices = labels(exchange.get("errors"))
+    errors = list(labels(run.get("errors")))
+    for error in prices:
+        if error in errors:
+            errors.remove(error)
+    errors.extend(labels(run.get("error")))
+    out = []
+    common = {"sport": sport, "at": run.get("finished_at")}
+    if errors:
+        # Some older error labels include a source path. Never publish it.
+        known = {"HttpError", "PageError", "TypeError", "KeyError", "ValueError", "OSError", "OperationalError",
+                 "AttributeError", "IndexError", "status_too_large", "invalid_status", "unreadable_status"}
+        safe = [e.split(":", 1)[0] if isinstance(e, str) else "" for e in errors[:12]]
+        out.append({"level": "warn", "code": "expansion_history_partial", "detail": {
+            **common, "records": run.get("records"), "errors": [e if e in known else "history_error" for e in safe]}})
+    if prices:
+        failures = []
+        for item in labels(obj(exchange.get("detail")).get("failures"))[:12]:
+            venue = obj(item).get("venue")
+            if venue not in ("kalshi", "poly-tag", "poly-series"):
+                continue
+            row = {"venue": "kalshi" if venue == "kalshi" else "polymarket"}
+            series, status = item.get("series"), item.get("status")
+            if venue == "kalshi" and isinstance(series, str) and series in KALSHI_SERIES.get(sport, {}):
+                row["series"] = series
+            if type(status) is int and 100 <= status < 600:
+                row["status"] = status
+            if row not in failures:
+                failures.append(row)
+        out.append({"level": "warn", "code": "expansion_exchange_prices_partial", "detail": {
+            **common, "error_count": len(prices), "failures": failures}})
+    return out
+
+
 def expansion_side_alerts(sport, st):
     """sg-stability 2026-11-20: soccer / tennis side stores and archives - before anything fills or goes dark."""
-    out = []
     run = st.get('history_run') or {}
-    if run.get('error') or run.get('errors'):
-        out.append({'level': 'warn', 'code': 'expansion_history_partial', 'detail': {
-            'sport': sport, 'at': run.get('finished_at'), 'records': run.get('records'),
-            'errors': run.get('errors') or [run.get('error')]}})
+    out = _expansion_run_alerts(sport, run)
     q = st.get("quotes_history") or {}
     cap = q.get("cap_mb") or st.get("quotes_cap_mb", 250)
     live = q.get("live_mb") if q.get("live_mb") is not None else st.get("quotes_mb")
