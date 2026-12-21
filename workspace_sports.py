@@ -115,6 +115,12 @@ _BREAK = {"until": 0.0}
 # A timed-out optional panel or empty cold board cannot trip every other
 # sport on sign-in. Only bounded, known keys are allowed into this map.
 _BOARD_BREAK = {
+    # A failed member research read cannot answer whether a different slip
+    # can be tracked. Keep real validation outages on their own cooldown.
+    # NBA/NFL use one shared endpoint. No per-pick keys or payloads here.
+    ("/api/sports/picks/check", "", ""): {"until": 0.0},
+    **{("/api/sports/newsports/validate", sport, ""): {"until": 0.0}
+       for sport in ("mlb", "nhl", "wnba", "cfb", "cbb", "cod", "valorant")},
     **{("/api/sports/board", league, part): {"until": 0.0}
        for league in LEAGUES for part in ("primary", "more", "view", "inventory", "prices")},
     **{("/api/sports/expansion/board", sport, part): {"until": 0.0}
@@ -133,7 +139,9 @@ _BOARD_BREAK = {
 
 def _hold(path, query):
     q = query or {}
-    if path == "/api/sports/board":
+    if path == "/api/sports/picks/check":
+        key = (path, "", "")
+    elif path == "/api/sports/board":
         key = (path, q.get("league"), q.get("part", "primary"))
     elif path == "/api/sports/archive":
         key = (path, q.get("league"), "")
