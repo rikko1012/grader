@@ -1649,10 +1649,13 @@ def ui_1209_features():
 
 
 def get_me(h, srv, q, member, scratch, name):
+    import iphone_welcome
+    import market_column
     import research_focus
     import research_pool
     import workspace_alerts
     import workspace_market_edge
+    welcome = not scratch and member and iphone_welcome.eligible("/", "", getattr(h, "headers", {}).get("User-Agent"))
     expansion = [s for s in ('soccer', 'tennis') if os.getenv(f'SCOUT_{s.upper()}_ENABLED') == '1']
     sports, new = access(h, srv, q), {}
     discovery_pending = False
@@ -1669,6 +1672,10 @@ def get_me(h, srv, q, member, scratch, name):
     return h.send(200, {"member": member, "name": name, "scratch": scratch, "sports": sports, "rules_version": rules.RULES_VERSION,
                         "owner": bool(scratch) or bool(h._sports_owner()),
                         "features": {"workspace_v2": os.environ.get("SCOUT_WORKSPACE_V2") == "1",
+                                     **({"iphone_welcome": True} if welcome else {}),
+                                     **({"exchange_filters": True} if (sports.get("nba") or sports.get("nfl"))
+                                        and os.getenv("SCOUT_RESEARCH_1220") != "0" and market_column.enabled()
+                                        and _v3_request(h) else {}),
                                      **({'expansion_sports': expansion} if expansion else {}),
                                      **({'new_sports': new} if new else {}),
                                      **({'discovery_pending': True} if discovery_pending else {}),

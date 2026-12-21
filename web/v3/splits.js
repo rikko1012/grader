@@ -44,10 +44,24 @@
     first_serve_pct: 'First serves in (%)', sets_played: 'Sets played', sets_won: 'Sets won',
     shots_on_target: 'Shots on target', shots_on_goal: 'Shots on goal', damage: 'Damage', healing: 'Healing'
   };
+  const mapFlags = {high_round: 'Long map', overtime: 'Overtime', blowout: 'Blowout'};
+  const flagKeys = Object.keys(mapFlags);
+  const flagHints = {
+    cs2: {high_round: '24+ rounds on a selected map', blowout: 'Margin of 8+ rounds on a selected map'},
+    valorant: {
+      high_round: '24+ rounds on a selected map',
+      overtime: 'More than 24 rounds on a selected map',
+      blowout: '18 or fewer rounds on a selected map'
+    },
+    cod: {
+      high_round: '10+ rounds on a selected Search & Destroy map',
+      blowout: '7 or fewer rounds on a selected Search & Destroy map'
+    }
+  };
   const categoryLabels = {
     lan: 'Location', best_of: 'Format', maps_won: 'Maps won', maps_played: 'Maps played',
     maps: 'Maps', modes: 'Game mode', map_side: 'Game side',
-    high_round: 'Long map', blowout: 'Blowout', result: 'Result', map_one: 'Map 1 result', home: 'Venue',
+    ...mapFlags, result: 'Result', map_one: 'Map 1 result', home: 'Venue',
     opponent: 'Opponent', team: 'Team', event: 'Event', season: 'Season', role: 'Role',
     champion: 'Champion', hero: 'Hero', agent: 'Agent', surface: 'Surface', handedness: 'Handedness',
     starter: 'Starting lineup', roof: 'Roof', with_teammates: 'With teammate', without_teammates: 'Without teammate',
@@ -71,7 +85,7 @@
     if (k === 'lan') return list(bool(g.lan, 'LAN', 'Online'));
     if (k === 'home') return list(bool(g.home, 'Home', 'Away'));
     if (k === 'starter') return list(bool(g.starter, 'Starter', 'Bench'));
-    if (k === 'high_round' || k === 'blowout') return list(bool(g[k], 'Yes', 'No'));
+    if (flagKeys.includes(k)) return list(bool(g[k], 'Yes', 'No'));
     if (k === 'result') return list(({W: 'Win', L: 'Loss', D: 'Draw'})[g.result]);
     if (k === 'map_one') {
       // A series winner or a kill advantage does not identify who won map 1.
@@ -569,7 +583,7 @@
     return {label: names.join(', '), html};
   }
   function flags(g) {
-    return [g.high_round === true && 'Long map', g.blowout === true && 'Blowout'].filter(Boolean).join(' · ');
+    return flagKeys.filter(k => g[k] === true).map(k => mapFlags[k]).join(' · ');
   }
   function compareLog(x, y, dir) {
     const missingX = x == null || x === '', missingY = y == null || y === '';
@@ -607,7 +621,7 @@
     const byPriority = field => first.includes(field.key) ? first.indexOf(field.key) : first.length;
     for (const f of [...c.fields.values()].sort((a, b) => byPriority(a) - byPriority(b))) {
       const k = f.key;
-      if (['opponent', 'odds', 'high_round', 'blowout', 'value'].includes(k)) continue;
+      if (flagKeys.includes(k) || ['opponent', 'odds', 'value'].includes(k)) continue;
       if (k === 'maps') columns.push([k, f.label, g => (g.maps || []).map((m, i) => [mapName(m), num(g.values?.[i]) ? g.values[i] : ''].join(' ').trim()).join(' · ')]);
       else columns.push([k, f.label, f.numeric ? g => numberAt(g, k) : g => categories(g, k).join(', ')]);
     }
@@ -937,11 +951,12 @@
         : f.key === 'without_teammates' ? 'Each selected teammate was listed with zero minutes or did not play. Unlisted players are excluded.'
         : f.key === 'map_side' ? 'Blue or Red requires that side in every game of the selected period.'
         : f.key === 'modes' ? 'Includes series with at least one of the selected modes.'
-        : ['cs2','valorant','val'].includes(c.r.sport) && f.key === 'high_round' ? '24+ rounds on a selected map'
-        : c.r.sport === 'cs2' && f.key === 'blowout' ? 'Margin of 8+ rounds on a selected map' : '';
+        : flagHints[c.r.sport === 'val' ? 'valorant' : c.r.sport]?.[f.key] || '';
+      const hintId = 'v3s-hint-' + f.key;
       return '<details data-group="' + esc(f.key) + '"' + (open.has(f.key) || (!numerous && index < 3) ? ' open' : '') + '><summary>' + esc(f.label)
-        + '<span>' + f.values.length + '</span></summary>' + (hint ? '<p>' + esc(hint) + '</p>' : '')
-        + '<div class="v3s-options" role="group" aria-label="' + esc(f.label) + '">' + f.values.map(v =>
+        + '<span>' + f.values.length + '</span></summary>' + (hint ? '<p id="' + esc(hintId) + '">' + esc(hint) + '</p>' : '')
+        + '<div class="v3s-options" role="group" aria-label="' + esc(f.label) + '"'
+        + (hint ? ' aria-describedby="' + esc(hintId) + '"' : '') + '>' + f.values.map(v =>
           button('pick', esc(v) + '<small>' + f.counts.get(v) + '</small>', 'data-field="' + esc(f.key) + '" data-value="' + esc(v) + '"')).join('')
         + '</div></details>';
     }).join('');

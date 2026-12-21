@@ -1,0 +1,433 @@
+"""Public iPhone tour, served by the real Handler. No cookies, member pages or remote requests."""
+import json
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+import iphone_welcome
+import reviews
+import server
+from tests.test_iphone_welcome_server import ALL, APP, NEW, RETURN
+from tests.test_landing_multi import _flags
+from tests.test_upgrade_browser import browser  # noqa: F401
+from tests.test_upgrade_gate import env  # noqa: F401
+
+# Usable portrait viewport inside the app, after reserving the top and bottom insets.
+HEIGHT = {320: 568, 390: 844 - 47 - 34, 430: 932 - 59 - 34}
+DEFAULT = "/#/board?welcome=1&sports=&apps=&focus=board"
+CARDS = json.loads((server.WEB / "v3" / "landing-multi3.json").read_text(encoding="utf-8"))["cards"]
+
+
+@pytest.fixture
+def phone(browser, env, monkeypatch):
+    _flags(monkeypatch, SCOUT_LANDING_MULTI2="1", SCOUT_LANDING_MULTI3="1", SCOUT_BOOK_HARDROCK="1", SCOUT_MARKET_COLUMN="1")
+    for flag in ("SCOUT_UI_V3", "SCOUT_IPHONE_WELCOME", "SCOUT_RESEARCH_1220", "SCOUT_UPGRADE",
+                 "SCOUT_SOCCER_ENABLED", "SCOUT_TENNIS_ENABLED", "SCOUT_DOTA_ENABLED"):
+        monkeypatch.setenv(flag, "1")
+    for sport in NEW:
+        monkeypatch.setenv("SCOUT_NEWSPORT_MEMBER_" + sport.upper(), "1")
+    # An accidental fallback should fail locally, without starting the ordinary landing builder.
+    monkeypatch.setattr(server, "landing_v3_page", lambda: b"ordinary landing")
+    contexts, errors = [], []
+
+    def local(route):
+        req = route.request
+        path = urlsplit(req.url).path
+        if (req.url.startswith(env.base + "/") and req.method == "GET"
+                and (path in ("/", "/favicon-96.png", "/favicon.ico", "/icon-192.png")
+                     or path in server.BOOK_LOGOS or path.startswith(("/iphone/", "/landing/", "/v3/font/")))):
+            return route.continue_()
+        errors.append((req.method, path))
+        route.abort()
+
+    def open_phone(width=390, path="/"):
+        ctx = browser.new_context(user_agent=APP, viewport={"width": width, "height": HEIGHT[width]},
+                                  is_mobile=True, has_touch=True, reduced_motion="reduce", service_workers="block")
+        contexts.append(ctx)
+        ctx.route("**/*", local)
+        p = ctx.new_page()
+        p.set_default_timeout(5000)
+        p.on("pageerror", lambda exc: errors.append(str(exc)))
+        p.on("response", lambda r: errors.append((r.status, urlsplit(r.url).path)) if r.status >= 400 else None)
+        assert p.goto(env.base + path).status == 200
+        p.wait_for_selector("#welcome h1[tabindex]")
+        p.evaluate("document.fonts.ready")
+        assert not ctx.cookies()
+        return p
+
+    yield open_phone
+    for ctx in contexts:
+        ctx.close()
+    assert not errors
+
+
+def control(p, action, key=None):
+    return p.locator(f'[data-do="{action}"]' + (f'[data-id="{key}"]' if key is not None else ""))
+
+
+def tap(p, action, key=None):
+    control(p, action, key).first.tap()
+
+
+def destination(p, selector="#top .login"):
+    parsed = urlsplit(p.locator(selector).get_attribute("href"))
+    assert not parsed.scheme and not parsed.netloc and parsed.path == "/auth/login" and not parsed.fragment
+    query = parse_qs(parsed.query, strict_parsing=True)
+    assert list(query) == ["next"] and len(query["next"]) == 1
+    return query["next"][0]
+
+
+def layout(p, page):
+    assert p.locator("#welcome").get_attribute("data-page") == page
+    # The stage may scroll vertically. The fixed actions must never cover its content.
+    # Dense chart bars have a separate 44px previous/next control on the detail view.
+    assert p.evaluate("""() => {
+      const rect = el => el.getBoundingClientRect();
+      const stage = document.getElementById('stage'), footer = document.getElementById('actions');
+      const top = document.getElementById('top'), bad = [];
+      if (document.documentElement.scrollWidth > innerWidth+1 || stage.scrollWidth > stage.clientWidth+1)
+        bad.push('horizontal scroll');
+      if (rect(top).bottom > rect(stage).top+1 || rect(stage).bottom > rect(footer).top+1 ||
+          rect(footer).bottom > innerHeight+1 || rect(stage).height < 100) bad.push('covered content');
+      for (const el of document.querySelectorAll('button:not(.bucket),a')) {
+        if (!el.getClientRects().length) continue;
+        const b = rect(el), x = Math.round(b.left+b.width/2), y = Math.round(b.top+b.height/2);
+        if (b.width < 43.5 || b.height < 43.5 || b.left < -1 || b.right > innerWidth+1 ||
+            el.scrollWidth > el.clientWidth+1) bad.push([el.dataset.do || el.innerText,b.width,b.height]);
+        // WebKit rounds hit-test coordinates. A partly scrolled row can have
+        // its center on the first footer pixel. Check it again after scrolling.
+        const hit = document.elementFromPoint(x,y);
+        if ((!stage.contains(el) || (y >= Math.ceil(rect(stage).top) && y < Math.floor(rect(stage).bottom))) &&
+            !el.contains(hit)) bad.push(['obscured',el.dataset.do,el.dataset.id,hit?.id,hit?.className]);
+      }
+      return bad;
+    }""") == []
+
+
+def chart(p, sport, n, line):
+    games = CARDS[sport]["games"][-n:]
+    bars = control(p, "bar")
+    assert [int(x) for x in bars.all_text_contents()] == [v for _, v in games]
+    for i, (date, value) in enumerate(games):
+        where = "on the line" if value == line else "above the line" if value > line else "below the line"
+        assert bars.nth(i).get_attribute("aria-label") == f"{date}, {value:g} {CARDS[sport]['stat'].lower()}, {where}"
+    assert p.locator(".axis span").inner_text() == f"{line:.1f}"
+    # A compact phone once drew the dashed line through both 4s on the NFL chart.
+    assert p.evaluate("""() => {
+      const line = document.querySelector('.axis').getBoundingClientRect().top;
+      return [...document.querySelectorAll('.bucket .bar b')].filter(el=>{
+        const b=el.getBoundingClientRect(); return b.top < line && b.bottom > line;
+      }).map(el=>el.textContent);
+    }""") == []
+
+
+@pytest.mark.parametrize("width", HEIGHT)
+def test_first_screen_and_two_reception_lines(phone, width):
+    p = phone(width)
+    layout(p, "home")
+    assert destination(p) == "/#/board"
+    assert "Dec 17, 2026" in p.locator(".dateline").inner_text()
+    assert p.locator(".dateline").evaluate("el=>el.getBoundingClientRect().bottom<=document.getElementById('stage').getBoundingClientRect().bottom+1")
+    assert CARDS["nfl"]["name"] in p.locator(".featured").inner_text()
+    for key, app, line, hits, ties, grade, chance in (
+        ("underdog", "Underdog", 5.5, 8, 0, "A", "60.4%"),
+        ("prizepicks", "PrizePicks", 5.0, 6, 2, "Lean", "50.9%"),
+    ):
+        button = p.get_by_role("button", name=f"{app} Under {line:.1f}", exact=True)
+        if key == "prizepicks":
+            button.tap()
+            assert button.evaluate("el=>el===document.activeElement")
+            assert "2 on the line" in p.locator("#point-note").inner_text()
+        assert button.get_attribute("aria-pressed") == "true"
+        chart(p, "nfl", 10, line)
+        assert p.locator(".bucket.hit").count() == hits and p.locator(".bucket.tie").count() == ties
+        assert p.locator(".rating b").inner_text() == grade and p.locator(".readout b").inner_text() == chance
+    tap(p, "bar", 3)
+    assert "Oct 4" in p.locator("#point-note").inner_text() and "0 receptions" in p.locator("#point-note").inner_text()
+    tap(p, "detail", "nfl")
+    layout(p, "detail")
+    assert "2 tied" in p.locator(".key").inner_text()
+    assert p.locator(".numbers b").all_text_contents() == ["Under 5.0", "3.6", "50.9%"]
+    assert p.locator("tr.chosen td").all_text_contents() == ["5.0", "6/10", "2"]
+    tap(p, "line", "underdog")
+    assert p.locator(".numbers b").all_text_contents() == ["Under 5.5", "4.7", "60.4%"]
+    assert p.locator("tr.chosen td").all_text_contents() == ["4.5 → 5.5", "8/10", "0"]
+    tap(p, "back")
+    assert control(p, "line", "underdog").get_attribute("aria-pressed") == "true"
+
+
+@pytest.mark.parametrize("width", HEIGHT)
+def test_nba_windows_point_selection_and_large_tap_alternative(phone, width):
+    p = phone(width)
+    tap(p, "library")
+    layout(p, "library")
+    assert p.locator(".catalog-sport").count() == len(ALL) == 14
+    assert control(p, "detail").count() == 3
+    tap(p, "detail", "nba")
+    assert p.locator(".numbers b").all_text_contents() == ["Over 5.5", "5.8", "56.8%"]
+    assert CARDS["nba"]["name"] in p.locator(".who").inner_text()
+    assert p.locator("#point-note").get_attribute("aria-live") == "polite"
+    for n, hits in ((5, 2), (10, 6), (20, 11)):
+        tab = p.get_by_role("button", name=f"Last {n} games", exact=True)
+        tab.tap()
+        assert tab.get_attribute("aria-pressed") == "true"
+        layout(p, "detail")
+        chart(p, "nba", n, 5.5)
+        assert p.locator(".bucket.hit").count() == hits
+        assert p.locator(".bucket[aria-pressed=true]").count() == 0
+        bars = control(p, "bar")
+        games = CARDS["nba"]["games"][-n:]
+        for label, idx in (("Previous game", n - 1), ("Next game", 0), ("Next game", 1)):
+            p.get_by_role("button", name=label, exact=True).tap()
+            assert bars.nth(idx).get_attribute("aria-pressed") == "true"
+            date, value = games[idx]
+            assert p.locator("#point-note").inner_text() == f"{date} · {value:g} assists"
+        bars.nth(2).tap()
+        assert bars.nth(2).get_attribute("aria-pressed") == "true"
+        bars.nth(2).press("ArrowRight")
+        assert bars.nth(3).get_attribute("aria-pressed") == "true"
+        assert bars.nth(3).evaluate("el=>document.activeElement===el")
+        bars.nth(3).press("ArrowLeft")
+        assert bars.nth(2).get_attribute("aria-pressed") == "true"
+    p.keyboard.press("Escape")
+    layout(p, "library")
+
+
+@pytest.mark.parametrize("width", [320, 390])
+def test_all_five_cs2_comparisons_keep_teams_windows_and_scores_separate(phone, width):
+    p = phone(width)
+    tap(p, "library")
+    tap(p, "detail", "cs2")
+    card = CARDS["cs2"]
+    assert control(p, "rival").count() == len(card["duo"]["rivals"]) == 5
+    for i in (1, 2, 3, 4, 0):
+        other = card["duo"]["rivals"][i]
+        tap(p, "rival", i)
+        layout(p, "detail")
+        assert control(p, "rival", i).get_attribute("aria-pressed") == "true"
+        assert p.locator(".rivals [aria-pressed=true]").count() == 1
+        assert p.locator(".versus b").all_text_contents() == [card["name"], other["name"]]
+        assert p.locator(".versus small").all_text_contents() == [card["team"], other["team"]]
+        assert p.locator(".duel-body h2 small").inner_text() == card["opp"] == "HEROIC"
+        assert "365 days" in p.locator(".duo").inner_text()
+        assert p.locator(".duo strong").inner_text() == f"{other['won']} : {other['met']-other['won']}"
+        assert "90 days" in p.locator(".form-title").inner_text()
+        assert p.locator(".map-sample span").inner_text() == f"{other['maps']} maps"
+        for j, (label, left, right) in enumerate(other["stats"]):
+            metric = p.locator(".metric").nth(j)
+            assert metric.locator("span").inner_text() == label
+            assert [float(s.rstrip("%")) for s in metric.locator("b").all_text_contents()] == [left, right]
+        assert other["name"] in p.locator("#announce").text_content()
+    tap(p, "back")
+    tap(p, "back")
+    layout(p, "home")
+
+
+@pytest.mark.parametrize("width", [320, 390, 430])
+def test_choose_edit_cancel_preview_and_reset(phone, width):
+    p = phone(width)
+    tap(p, "start")
+    layout(p, "goals")
+    assert control(p, "focus", "board").get_attribute("aria-pressed") == "true"
+    tap(p, "focus", "form")
+    assert destination(p).endswith("&focus=form")
+    tap(p, "continue")
+    layout(p, "sports")
+    assert sorted(control(p, "sport").evaluate_all("all=>all.map(el=>el.dataset.id)")) == sorted(ALL)
+    assert "CS2" in control(p, "sport", "cs2").get_attribute("aria-label")
+    tap(p, "sport", "nba")
+    tap(p, "sport", "nfl")
+    assert p.locator("#picked").inner_text() == "2 selected"
+    assert "sports=nba,nfl" in destination(p)
+    tap(p, "continue")
+    layout(p, "apps")
+    # The server suite tests which providers are approved. This view must
+    # expose every enabled app exactly once, even as the catalog grows.
+    expected = [[key, title] for key, title, _ in iphone_welcome.catalog()[1]]
+    assert {"prizepicks", "underdog", "sleeper", "fanduel"} <= {key for key, _ in expected}
+    assert len(expected) == len(set(key for key, _ in expected))
+    assert control(p, "app").evaluate_all(
+        "all=>all.map(el=>[el.dataset.id,el.querySelector('b').textContent])"
+    ) == expected
+    tap(p, "app", "underdog")
+    tap(p, "app", "prizepicks")
+    assert destination(p) == RETURN
+    tap(p, "continue")
+    layout(p, "ready")
+    assert destination(p, "#enter") == RETURN
+    assert p.locator(".summary-row b").all_text_contents() == ["Recent form", "NBA · NFL", "Underdog · PrizePicks"]
+    tap(p, "detail", "nba")
+    assert destination(p) == RETURN
+    p.locator("#actions [data-do=back]").tap()
+    tap(p, "edit", "sports")
+    tap(p, "clear")
+    assert p.locator("#reset").is_hidden() and p.locator("#picked").inner_text() == "All sports"
+    tap(p, "sport", "cs2")
+    assert "sports=cs2" in destination(p)
+    tap(p, "back")  # Cancel the draft, including its selection order.
+    assert destination(p, "#enter") == RETURN
+    tap(p, "edit", "apps")
+    tap(p, "app", "underdog")
+    tap(p, "continue")
+    assert destination(p, "#enter") == RETURN.replace("underdog,", "")
+    tap(p, "home")
+    assert destination(p) == "/#/board"
+    tap(p, "start")
+    assert control(p, "focus", "board").get_attribute("aria-pressed") == "true"
+    for kind in ("sports", "apps"):
+        tap(p, "continue")
+        assert p.locator("#picked").inner_text() == "All " + kind
+        assert not p.locator(".choice[aria-pressed=true]").count()
+    tap(p, "continue")
+    assert destination(p, "#enter") == DEFAULT
+    assert p.evaluate("localStorage.length + sessionStorage.length") == 0
+
+
+def test_longest_setup_fits_and_survives_the_login_target_check(phone):
+    p = phone(320)
+    sports, providers = iphone_welcome.catalog()
+    apps = [key for key, _, _ in providers]
+    tap(p, "start")
+    tap(p, "focus", "gaps")
+    for action, choices in (("sport", sports), ("app", apps)):
+        tap(p, "continue")
+        for key in choices:
+            tap(p, action, key)
+        assert p.locator("#picked").inner_text() == f"{len(choices)} selected"
+        assert p.locator(".choice[aria-pressed=true]").count() == len(choices)
+    tap(p, "continue")
+    layout(p, "ready")
+    assert control(p, "edit", "apps").locator("b").text_content() == " · ".join(title for _, title, _ in providers)
+    target = destination(p, "#enter")
+    assert target == f"/#/board?welcome=1&sports={','.join(sports)}&apps={','.join(apps)}&focus=gaps"
+    assert reviews.safe_next(target) == target
+    # The many-line app summary extends below the fold on the smallest phone.
+    control(p, "edit", "apps").scroll_into_view_if_needed()
+    layout(p, "ready")
+    tap(p, "edit", "apps")
+    assert p.locator(".choice[aria-pressed=true]").count() == len(apps)
+    tap(p, "back")
+    assert destination(p, "#enter") == target
+
+
+@pytest.mark.parametrize("code,fragment,expected", [
+    ("expired", RETURN[1:], RETURN),
+    ("no_account", DEFAULT[1:], DEFAULT),
+    ("whop", "#/board?welcome=1&sports=nba,nba&apps=underdog&focus=form", "/#/board"),
+    ("failed", "#/board?welcome=1&sports=nba&apps=unknown&focus=board", "/#/board"),
+    ("no_account", RETURN[1:] + "&open=anything", "/#/board"),
+])
+def test_error_retry_keeps_only_an_exact_setup(phone, env, code, fragment, expected):
+    p = phone(320, "/?signin_error=" + code + fragment)
+    layout(p, "error")
+    assert ("expired" in p.locator("h1").inner_text().lower()) == (code == "expired")
+    assert destination(p) == destination(p, "#actions .primary") == expected
+    # Capture the actual tap at the local sign-in boundary. No OAuth request or cookie.
+    target = env.base + "/auth/login?*"
+    p.route(target, lambda route: route.fulfill(status=204))
+    with p.expect_request(target) as attempt:
+        p.locator("#actions .primary").tap()
+    assert parse_qs(urlsplit(attempt.value.url).query) == {"next": [expected]}
+    assert not p.context.cookies()
+
+
+def test_large_text_on_compact_phone_keeps_chart_values_and_rivals_readable(phone):
+    p = phone(320)
+    p.evaluate("document.documentElement.style.fontSize='125%'")
+    p.evaluate("document.fonts.ready")
+    layout(p, "home")
+    # Text can wrap and the stage can scroll at larger sizes. Require the
+    # action to stay clear of the estimate and its arrow inside the button.
+    assert p.locator(".featured").evaluate("""card=>{
+        const rect = q=>card.querySelector(q).getBoundingClientRect();
+        return rect('.readout div').right<=rect('.inline').left &&
+          rect('.inline svg').right<=rect('.inline').right+1 &&
+          rect('.inline').height>=44 && card.scrollWidth<=card.clientWidth+1;
+    }""")
+    chart(p, "nfl", 10, 5.5)
+    tap(p, "library")
+    tap(p, "detail", "nba")
+    tap(p, "sample", 20)
+    layout(p, "detail")
+    chart(p, "nba", 20, 5.5)
+    assert control(p, "bar").evaluate_all("bars=>bars.every(b=>b.scrollWidth<=b.clientWidth+1)")
+    tap(p, "back")
+    tap(p, "detail", "cs2")
+    layout(p, "detail")
+    assert p.locator(".versus b").evaluate_all("names=>names.every(n=>n.scrollWidth<=n.clientWidth+1)")
+
+
+@pytest.mark.parametrize("width", [320, 390])
+def test_replay_compares_the_same_games_and_highlights_only_changes(phone, width):
+    p = phone(width)
+    tap(p, "detail", "nfl")
+    layout(p, "detail")
+    def changed(sample):
+        return [(i, date, v) for i, (date, v) in enumerate(CARDS["nfl"]["games"][-sample:]) if v == 5]
+    for n in [10, 5, 20]:
+        if n != 10:
+            tap(p, "sample", n)
+        rows = changed(n)
+        if n == 10:
+            assert len(rows) == 2
+        assert p.locator("#inspect.isolate-on").count() == 0
+        assert p.locator(".bucket.pivot").count() == len(rows)
+        if not rows:
+            assert control(p, "replay").count() == 0
+            continue
+        tap(p, "replay")
+        assert control(p, "replay").get_attribute("aria-expanded") == "true"
+        assert p.locator("#inspect.isolate-on .bucket.pivot").count() == len(rows)
+        assert p.locator("#deltas .delta:visible").count() == len(rows)
+        for i, date, v in rows:
+            delta = control(p, "delta", i)
+            assert delta.locator("span").all_text_contents() == [f"{date} · {v:g}", "Tied", "Under"]
+        i, date, _ = rows[0]
+        tap(p, "delta", i)
+        assert date in p.locator("#point-note").inner_text()
+        assert control(p, "bar", i).get_attribute("aria-pressed") == "true"
+        tap(p, "replay")
+        assert not p.locator("#deltas").is_visible()
+        assert p.locator("#inspect.isolate-on").count() == 0
+    assert destination(p) == "/#/board"
+
+
+def test_preview_changes_immediately_and_provider_artwork_and_priorities_survive_editing(phone):
+    p = phone(320)
+    tap(p, "start")
+    preview = p.locator("#goal-sample")
+    assert preview.locator(".mini-line").count() == 1 and preview.locator(".avatar img").count() == 1
+    tap(p, "focus", "gaps")
+    assert preview.locator(".sample-sides b").all_text_contents() == ["5.0", "5.5"]
+    assert "2 games change" in preview.inner_text()
+    tap(p, "focus", "form")
+    assert preview.locator(".formbars i").count() == 10
+    assert CARDS["nba"]["name"] in preview.inner_text()
+    tap(p, "continue")
+    tap(p, "sport", "cs2")
+    tap(p, "sport", "nba")
+    assert control(p, "sport", "nba").get_attribute("aria-label").endswith("priority 2")
+    tap(p, "continue")
+    choices = p.locator(".applist .choice")
+    images = choices.locator(".brand img")
+    assert choices.count() == images.count() == 15
+    assert images.evaluate_all("""async imgs => {
+        await Promise.all(imgs.map(img => img.decode()));
+        return imgs.every(img => img.naturalWidth > 20 && img.alt === "" &&
+           img.getAttribute('src')==='/book-logos/v1/'+img.closest('button').dataset.id);
+    }""")
+    for key in ("polymarket", "draftkings", "kalshi"):
+        tap(p, "app", key)
+    tap(p, "app", "draftkings")
+    assert control(p, "app", "kalshi").get_attribute("aria-label") == "Kalshi, priority 2"
+    tap(p, "continue")
+    layout(p, "ready")
+    assert p.locator(".summary-row .appstrip .brand img").evaluate_all(
+        "nodes=>nodes.map(n=>n.src.split('/').pop())") == ["polymarket", "kalshi"]
+    assert p.locator(".summary-row .appstrip .emblem").count() == 2
+    tap(p, "edit", "apps")
+    tap(p, "clear")
+    assert not p.locator(".applist [aria-pressed=true]").count()
+    assert control(p, "app", "kalshi").get_attribute("aria-label") == "Kalshi"
+    tap(p, "back")
+    assert p.locator(".summary-row .appstrip .brand img").count() == 2

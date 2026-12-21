@@ -180,6 +180,12 @@ jobs:
         run: >-
           python -m pytest -q --junitxml=test-results/browser-research.xml
           tests/test_player_splits_browser.py
+          tests/test_player_round_flags_browser.py
+          tests/test_iphone_welcome_browser.py
+          tests/test_iphone_welcome_member_browser.py
+          tests/test_member_line_replay_browser.py
+          tests/test_exchange_filters_1221_browser.py
+          tests/test_book_logos_browser.py
           tests/test_player_research_calls_browser.py
           tests/test_player_line_tape_browser.py
           tests/test_pricing_1220_browser.py

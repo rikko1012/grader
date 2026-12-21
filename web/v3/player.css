@@ -691,3 +691,26 @@ html[data-ui-v3] #u-hub #hub-detail #hub-decision>.v3p-lmeta>span:last-child{mar
   html[data-ui-v3] #u-hub #hub-detail .h-line-shop td:first-child button{gap:6px;padding-left:0;padding-right:0}
   html[data-ui-v3] #u-hub #hub-detail .h-odds-table :is(th,td){padding-left:2px;padding-right:2px}   /* the one-line "Seen" must fit in wider fallback fonts too (2px over on Linux) */
 }
+
+/* The first card layout also appears on narrow phones. Keep the number
+   clear of the selector, and the side clear of the model percentage. */
+@media(max-width:480px){
+  html[data-ui-v3] #u-hub #hub-detail:not(.v3p-l2,.v3p-l3) .v3p-pick{
+    grid-template-columns:minmax(0,1fr) auto
+  }
+  html[data-ui-v3] #u-hub #hub-detail:not(.v3p-l2,.v3p-l3) .v3p-pick .sc-pick__side b{
+    white-space:normal;overflow-wrap:anywhere
+  }
+  html[data-ui-v3] #u-hub #hub-detail:not(.v3p-l2,.v3p-l3) .v3p-pick .sc-pick__stake{
+    grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap
+  }
+  html[data-ui-v3] #u-hub #hub-detail:not(.v3p-l2,.v3p-l3) .v3p-line>.v3p-lh{
+    grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:10px
+  }
+  html[data-ui-v3] #u-hub #hub-detail:not(.v3p-l2,.v3p-l3) .v3p-line>.v3p-lh b{
+    font-size:clamp(32px,9vw,42px)
+  }
+  html[data-ui-v3] #u-hub #hub-detail:not(.v3p-l2,.v3p-l3) .v3p-line>.v3p-lh+.h-dec-line{
+    grid-column:1/-1
+  }
+}

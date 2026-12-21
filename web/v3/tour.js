@@ -493,7 +493,7 @@
     if (V.page === 'sports-results' || seen() !== null || !boardHash(START_HASH) || /[?&](?:token|view|player|open|slip|p|bv)=/.test(START_SEARCH)) return;   /* upgrade-hub.js route(): a shared prop, a slip, classic */
     var end = Date.now() + 60000, calm = 0;
     (function tick() {
-      if (T.on || seen() !== null || Date.now() > end || !boardHash(location.hash)) return;
+      if (T.on || seen() !== null || root.hasAttribute('data-pg-setup-complete') || Date.now() > end || !boardHash(location.hash)) return;
       calm = quiet() ? calm + 1 : 0;
       if (calm >= 3) { start({auto: true}); return; }
       setTimeout(tick, 400);

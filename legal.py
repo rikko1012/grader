@@ -15,7 +15,8 @@ classic / sports views and the POTD tab, ESPN's image host a.espncdn.com (web/sp
 web/upgrade-potd.js); v3 card pictures (HLTV, ESPN, PrizePicks) are fetched by the server and served from /img (img_cache.py).
 There is no support email address anywhere in the product, so contact goes through Whop.
 
-Capacity: each page is built once per canonical origin and kept (one bytes object; send_shared keys its ETag and gzip on it).
+The iPhone welcome uses the same public legal text without the pixel. Each origin and presentation has a bounded cached
+body. send_shared keys its ETag and gzip on that body.
 Display only: nothing here is read by the grader, stakes, forecasts or settlement."""
 import html
 import threading
@@ -222,10 +223,11 @@ def _body(path, origin):
               '</footer></main></body></html>').encode("utf-8")
 
 
-def page(path):
-    """The bytes for one legal page (one object per page and canonical origin)."""
-    import landing_v3                                    # the Whop Pixel (flag SCOUT_WHOP_PIXEL): on the public pages, never a member page
-    key = (path, _origin(), landing_v3.whop_pixel_on())
+def page(path, *, iphone=False):
+    """Keep the disclosure and all links identical across the two presentations."""
+    import landing_v3
+    pixel = not iphone and landing_v3.whop_pixel_on()
+    key = (path, _origin(), iphone, pixel)
     hit = _CACHE.get(key)
     if hit is None:
         with _LOCK:
@@ -233,12 +235,17 @@ def page(path):
             if hit is None:
                 if len(_CACHE) > 16:
                     _CACHE.clear()
-                hit = _CACHE[key] = landing_v3.pixel_page(_body(path, key[1]))
+                body = _body(path, key[1])
+                hit = _CACHE[key] = landing_v3.pixel_page(body) if pixel else body
     return hit
 
 
 def handle_get(h, path):
+    import iphone_welcome
     h._seo_index = True                                 # a public page: indexable on the canonical host, noindex elsewhere
-    body = page(path)
-    return h.send_shared(("legal", path, _origin(), len(body)), 200, body, "text/html; charset=utf-8",
-                         {"Cache-Control": "public, max-age=3600"}, keep=600)
+    iphone = iphone_welcome.eligible("/", "", h.headers.get("User-Agent"))
+    body = page(path, iphone=iphone)
+    key = ("legal-iphone" if iphone else "legal", path, _origin(), len(body))
+    return h.send_shared(key, 200, body, "text/html; charset=utf-8",
+                         {"Cache-Control": "private, no-store" if iphone else "public, max-age=3600",
+                          "Vary": "Accept-Encoding, User-Agent"}, keep=600)

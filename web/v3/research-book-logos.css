@@ -1,0 +1,18 @@
+/* Official provider marks, served locally. Text and prices stay in the document. */
+.pg-book-logo{display:inline-block;flex:none;width:1.15em;height:1.15em;border-radius:23%;vertical-align:middle;background-color:var(--pg-logo-tile,transparent);background-image:var(--pg-logo,none);background-size:var(--pg-logo-size,contain);background-position:center;background-repeat:no-repeat}
+.pg-book-logo[data-book="prizepicks"]{--pg-logo:url("/book-logos/v1/prizepicks")}
+.pg-book-logo[data-book="underdog"]{--pg-logo:url("/book-logos/v1/underdog")}
+.pg-book-logo[data-book="sleeper"]{--pg-logo:url("/book-logos/v1/sleeper")}
+.pg-book-logo[data-book="dabble"]{--pg-logo:url("/book-logos/v1/dabble")}
+.pg-book-logo[data-book="splash"]{--pg-logo:url("/book-logos/v1/splash");--pg-logo-tile:#0d1f2b;--pg-logo-size:86%}
+.pg-book-logo[data-book="epick"]{--pg-logo:url("/book-logos/v1/epick");--pg-logo-tile:#0b1111;--pg-logo-size:90%}
+.pg-book-logo[data-book="hotstreak"]{--pg-logo:url("/book-logos/v1/hotstreak");--pg-logo-tile:#151922;--pg-logo-size:90%}
+.pg-book-logo[data-book="draftkings"]{--pg-logo:url("/book-logos/v1/draftkings")}
+.pg-book-logo[data-book="unibet_au"]{--pg-logo:url("/book-logos/v1/unibet_au")}
+.pg-book-logo[data-book="fanduel"]{--pg-logo:url("/book-logos/v1/fanduel")}
+.pg-book-logo[data-book="betrivers"]{--pg-logo:url("/book-logos/v1/betrivers")}
+.pg-book-logo[data-book="hardrockbet"]{--pg-logo:url("/book-logos/v1/hardrockbet")}
+.pg-book-logo[data-book="thunderpick"]{--pg-logo:url("/book-logos/v1/thunderpick")}
+.pg-book-logo[data-book="kalshi"]{--pg-logo:url("/book-logos/v1/kalshi")}
+.pg-book-logo[data-book="polymarket"]{--pg-logo:url("/book-logos/v1/polymarket")}
+.pg-book-logo[data-book="bovada"]{--pg-logo:url("/book-logos/v1/bovada")}

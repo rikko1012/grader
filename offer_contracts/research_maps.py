@@ -139,6 +139,7 @@ def _add_segments(sport, row, pos, more):
         details = [dict(n=n, name=name) for n, name in zip(pos, row["maps"])]
         row.update(values=list(parts), map_details=details)
     modes = more.get("m")
+    snd = []
     if (sport == "cod" and isinstance(modes, list) and len(modes) == len(pos) and all(map(_mode, modes))
             and all(not d.get("mode") or d["mode"] == mode for d, mode in zip(details, modes))):
         row["modes"] = list(modes)
@@ -146,16 +147,26 @@ def _add_segments(sport, row, pos, more):
             row["mode"] = modes[0]
         for d, mode in zip(details, modes):
             d["mode"] = mode
+        # Breaking Point records round scores only for Search & Destroy.
+        # Hardpoint and other respawn modes use minutes, even in a mixed series.
+        snd = [i for i, mode in enumerate(modes) if mode == "Search & Destroy"]
     rounds = more.get("r")
     if isinstance(rounds, list) and len(rounds) == len(pos):
-        counts = [_rounds(r) for r in rounds]
+        counts = [_rounds(r) if sport == "valorant" or i in snd else None for i, r in enumerate(rounds)]
         if any(d.get("rounds") is not None and d["rounds"] != n for d, n in zip(details, counts)):
             return
         for d, n in zip(details, counts):
             if n:
                 d["rounds"] = n
-        if sport == "valorant" and all(counts):
-            row.update(rounds=sum(counts), high_round=any(n >= 24 for n in counts))
+        # The flags describe individual maps in the selected scope, never a sum.
+        # A missing relevant score is unknown, not a negative observation.
+        if sport == "valorant" and counts and all(counts):
+            row.update(rounds=sum(counts), high_round=max(counts) >= 24,
+                       overtime=max(counts) > 24, blowout=min(counts) <= 18)
+        elif snd:
+            selected = [counts[i] for i in snd]
+            if all(selected):
+                row.update(high_round=max(selected) >= 10, blowout=min(selected) <= 7)
 
 
 def merge(sport, data, raw, by):

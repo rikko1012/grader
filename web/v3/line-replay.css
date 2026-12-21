@@ -1,0 +1,85 @@
+/* The active card theme owns contrast. Color marks the two columns,
+   not a recommendation, and the table always spells out the result. */
+#u-hub #hub-detail .lr-panel{
+  --lr-blue:var(--c-blue,var(--sc-accent));--lr-orange:color-mix(in srgb,#f28517 78%,var(--c-text));
+  container:lr / inline-size;max-width:100%;min-width:0;
+  color:var(--c-text);font:400 14px/1.4 var(--c-body);font-variant-numeric:tabular-nums;
+}
+#u-hub #hub-detail .lr-panel :is(.lr-heading,.lr-status,.lr-choose){display:flex;align-items:center;justify-content:space-between;gap:8px}
+#u-hub #hub-detail .lr-panel h3{margin:0}
+#u-hub #hub-detail .lr-heading span{color:var(--c-muted);font-size:13px}
+#u-hub #hub-detail .lr-intro{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin-bottom:14px}
+#u-hub #hub-detail .lr-stat{color:var(--c-muted);margin-top:3px;font-size:13px}
+#u-hub #hub-detail .lr-choose{flex-wrap:wrap;margin:0;font-size:13px;font-weight:550;color:var(--c-muted)!important}
+#u-hub #hub-detail .lr-ties{white-space:nowrap}
+#u-hub #hub-detail .lr-panel :is(button,select){
+  min-width:44px;max-width:100%;min-height:44px;touch-action:manipulation;
+  background:var(--c-raise);border:1px solid var(--c-line2);color:var(--c-text);
+  border-radius:11px;padding:8px 13px;font:600 14px/1.2 var(--c-body)
+}
+html[data-ui-v3] #u-hub #hub-detail .lr-panel select[data-lr]{
+  min-width:0;font-size:16px;font-weight:500;text-overflow:ellipsis;
+  color:var(--c-text)!important;background-color:var(--c-raise)!important;border-color:var(--c-line2)!important;
+}
+#u-hub #hub-detail .lr-panel :is(button,select):focus-visible{outline:2px solid var(--lr-blue);outline-offset:2px}
+#u-hub #hub-detail .lr-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;position:relative}
+#u-hub #hub-detail .lr-offer{
+  --lr-accent:var(--lr-blue);padding:13px 25px 13px 14px;
+  background:color-mix(in srgb,var(--lr-accent) 8%,var(--sc-s1));border-radius:13px;
+  border:1px solid color-mix(in srgb,var(--lr-accent) 26%,var(--sc-edge));min-width:0;
+  display:flex;flex-direction:column;gap:4px
+}
+#u-hub #hub-detail .lr-offer:last-child{--lr-accent:var(--lr-orange);padding:13px 14px 13px 25px;text-align:right}
+#u-hub #hub-detail .lr-offer strong{display:flex;align-items:center;gap:5px;font-size:14px;font-weight:600}
+#u-hub #hub-detail .lr-offer:last-child strong{justify-content:flex-end}
+html[data-ui-v3] #u-hub #hub-detail .lr-offer i.pg-book-logo{flex:none;margin:0;width:18px;height:18px}
+#u-hub #hub-detail .lr-offer>b{font-size:clamp(18px,5.3cqi,24px);line-height:1.22;letter-spacing:-.035em;margin-top:auto}
+#u-hub #hub-detail .lr-offer span{font-size:13px;color:var(--c-muted)}
+#u-hub #hub-detail .lr-offer span b{color:var(--c-text)}
+#u-hub #hub-detail .lr-range{display:flex;gap:0;border-radius:4px;height:6px;background:var(--c-line2);overflow:hidden;margin-top:5px}
+#u-hub #hub-detail .lr-range i:first-child{background:var(--lr-accent)}
+#u-hub #hub-detail .lr-range i+i{background:repeating-linear-gradient(120deg,var(--c-muted) 0 2px,transparent 2px 4px)}
+#u-hub #hub-detail .lr-pair button{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:50%;width:44px;height:44px;padding:0}
+#u-hub #hub-detail .lr-status{margin:10px 0;min-height:36px}
+#u-hub #hub-detail .lr-status strong{font-size:15px;font-weight:600;letter-spacing:-.02em}
+#u-hub #hub-detail .lr-status button[aria-pressed=true]{border-color:var(--lr-blue);background:color-mix(in srgb,var(--lr-blue) 15%,var(--sc-s1))}
+#u-hub #hub-detail .lr-panel table{table-layout:fixed;width:100%;border-spacing:0;border-collapse:separate}
+#u-hub #hub-detail .lr-panel table :is(th,td){
+  position:static;box-shadow:none;background:none;height:auto;border:0;border-top:1px solid var(--c-line2);
+  text-align:center;white-space:normal;overflow-wrap:anywhere;padding:9px 4px;
+  font:500 14px/1.3 var(--c-body);color:var(--c-text);font-variant-numeric:tabular-nums
+}
+#u-hub #hub-detail .lr-panel table th:first-child{width:38%;text-align:left;padding-left:9px}
+#u-hub #hub-detail .lr-panel table thead th{font-weight:600;color:var(--c-muted);font-size:13px;border-top:0;background:var(--sc-s2)}
+#u-hub #hub-detail .lr-panel table thead th:nth-child(3){box-shadow:inset 0 -2px var(--lr-blue)}
+#u-hub #hub-detail .lr-panel table thead th:nth-child(4){box-shadow:inset 0 -2px var(--lr-orange)}
+#u-hub #hub-detail .lr-panel table tr[data-changed]>*{background:color-mix(in srgb,var(--lr-blue) 8%,var(--sc-s1))}
+#u-hub #hub-detail .lr-panel table tr[data-changed] td{font-weight:650}
+#u-hub #hub-detail .lr-panel table tr[data-changed] th{box-shadow:inset 3px 0 var(--lr-blue)}
+#u-hub #hub-detail .lr-panel time{display:block;color:var(--c-muted);font-size:12px;font-weight:400}
+#u-hub #hub-detail .lr-reader{position:absolute;overflow:hidden;white-space:nowrap;clip-path:inset(50%);width:1px;height:1px}
+#u-hub #hub-detail .lr-panel .lr-more{width:100%;background:none;margin:6px 0 0}
+#u-hub #hub-detail .lr-note{font-size:12px;line-height:1.45;color:var(--c-muted);margin:10px 0 0}
+@container lr (min-width:550px){
+  #u-hub #hub-detail .lr-intro{grid-template-columns:minmax(0,1fr) minmax(260px,49%);align-items:center}
+  #u-hub #hub-detail .lr-intro .lr-heading{justify-content:flex-start;gap:14px}
+  #u-hub #hub-detail .lr-panel .lr-choose{display:grid;grid-template-columns:auto minmax(0,1fr)}
+  #u-hub #hub-detail .lr-panel .lr-choose select{width:100%}
+}
+@container lr (max-width:360px){
+  #u-hub #hub-detail .lr-panel .lr-choose{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
+  #u-hub #hub-detail .lr-panel .lr-choose select{width:100%}
+  #u-hub #hub-detail .lr-offer{padding:10px 21px 10px 8px}
+  #u-hub #hub-detail .lr-offer:last-child{padding:10px 8px 10px 21px}
+  #u-hub #hub-detail .lr-offer strong{font-size:13px}
+  html[data-ui-v3] #u-hub #hub-detail .lr-offer i.pg-book-logo{width:16px;height:16px}
+  #u-hub #hub-detail .lr-offer span{font-size:12px}
+  #u-hub #hub-detail .lr-status strong{font-size:14px}
+  #u-hub #hub-detail .lr-panel table :is(th,td){font-size:13px;padding:8px 1px}
+  #u-hub #hub-detail .lr-panel table th:first-child{width:37%;padding-left:6px}
+  #u-hub #hub-detail .lr-panel table thead th{font-size:12px}
+}
+@container lr (max-width:275px){
+  #u-hub #hub-detail .lr-ties{display:block}
+  #u-hub #hub-detail .lr-ties>span{display:none}
+}

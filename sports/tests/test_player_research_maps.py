@@ -74,12 +74,14 @@ def test_captured_maps_in_member_supplement_only(tmp_path, monkeypatch, sport, m
     if sport == "valorant":
         assert game["agent"] == "neon" and game["agents"] == ["neon", "neon"]
         assert game["values"] == [14, 23] and game["rounds"] == 37 and game["high_round"] is False
-        assert [d["rounds"] for d in game["map_details"]] == [18, 19] and "blowout" not in game
+        assert [d["rounds"] for d in game["map_details"]] == [18, 19]
+        assert game["blowout"] is True and game["overtime"] is False
     else:
         assert "agents" not in game
         assert game["modes"] == ["Hardpoint", "Search & Destroy"] and "mode" not in game
         assert [d["mode"] for d in game["map_details"]] == game["modes"]
-        assert game["values"] == [23, 6] and "rounds" not in game and "high_round" not in game
+        assert game["values"] == [23, 6] and "rounds" not in game
+        assert game["high_round"] is True and game["blowout"] is False and "overtime" not in game
         assert "rounds" not in game["map_details"][0] and game["map_details"][1]["rounds"] == 11
     assert line == before and "maps" not in line["history"]["series"][0]
     before["record"]["offer"]["revision"] = "x"
@@ -151,12 +153,74 @@ def test_map_segments_require_matching_positions_value_and_scope(tmp_path):
         labels.merge("valorant", data, row, {sid: entry})
         return entry
     values[4]["r"][0] = 24
-    assert result()["high_round"] is True
+    assert result()["high_round"] is True and result()["overtime"] is False
     values[4]["r"][1] = True
-    assert "high_round" not in result() and "rounds" not in result()
+    assert not {"high_round", "rounds", "overtime", "blowout"}.intersection(result())
     for numbers in ([37], [True, 36], [15, 23], [-1, 38]):
         values[4]["v"] = numbers
         assert "values" not in result()
     # Previous compact format remains valid, without inventing the per-map values.
     values.pop()
     assert result()["maps"] == ["Haven", "Summit"] and "values" not in result()
+    assert not {"high_round", "overtime", "blowout"}.intersection(result())
+
+
+@pytest.mark.parametrize("counts,high,ot,short", [
+    ([18], False, False, True),
+    ([19, 23], False, False, False),
+    ([24], True, False, False),
+    ([25], True, True, False),
+    ([26, 18], True, True, True),
+])
+def test_valorant_flags_are_per_selected_map(counts, high, ot, short):
+    pos = list(range(1, len(counts) + 1))
+    game = {"value": 12 * len(pos), "maps": ["Haven", "Summit"][:len(pos)]}
+    labels._add_segments("valorant", game, pos, {"r": counts, "v": [12] * len(pos)})
+    assert game["rounds"] == sum(counts)
+    assert game["high_round"] is high and game["overtime"] is ot and game["blowout"] is short
+
+
+SND = "Search & Destroy"
+
+
+@pytest.mark.parametrize("modes,counts,expected", [
+    ([SND], [7], (False, True)),
+    ([SND], [8], (False, False)),
+    ([SND], [9], (False, False)),
+    ([SND], [10], (True, False)),
+    ([SND, "Hardpoint", SND], [6, None, 11], (True, True)),
+    (["Control", SND], [7, 8], (False, False)),
+    (["Hardpoint", "Control"], [None, 11], None),
+    (["Hardpoint", SND], [10, None], None),
+    ([SND, SND], [10, None], None),
+    (["Unknown", SND], [None, 11], None),
+    ([], [10], None),
+])
+def test_cod_flags_use_only_confirmed_search_and_destroy(modes, counts, expected):
+    pos = list(range(1, len(counts) + 1))
+    game = {"value": 6 * len(pos), "maps": ["Lotus", "Coal", "Raid"][:len(pos)]}
+    labels._add_segments("cod", game, pos, {"r": counts, "v": [6] * len(pos), "m": modes})
+    assert "overtime" not in game and "rounds" not in game
+    if expected is None:
+        assert not {"high_round", "blowout"}.intersection(game)
+    else:
+        assert (game["high_round"], game["blowout"]) == expected
+    assert all("rounds" not in d for d in game["map_details"] if d.get("mode") != SND)
+
+
+@pytest.mark.parametrize("sport", ["valorant", "cod"])
+@pytest.mark.parametrize("missing", [None, False, True, "11", 0, -1, 7.5, 201, float("nan")])
+def test_invalid_or_unknown_round_counts_never_mean_no(sport, missing):
+    game = {"value": 12, "maps": ["Lotus", "Coal"]}
+    more = {"r": [missing, 11 if sport == "cod" else 26], "v": [6, 6], "m": [SND, SND]}
+    labels._add_segments(sport, game, [1, 2], more)
+    assert not {"high_round", "blowout", "overtime", "rounds"}.intersection(game)
+    assert "rounds" not in game["map_details"][0] and game["map_details"][1]["rounds"] == more["r"][1]
+
+
+def test_conflicting_modes_or_source_counts_cannot_publish_flags():
+    for existing in ({"mode": "Hardpoint"}, {"mode": SND, "rounds": 7}):
+        game = {"value": 6, "values": [6], "maps": ["Coal"], "map_details": [{"n": 2, **existing}]}
+        labels._add_segments("cod", game, [2], {"r": [10], "v": [6], "m": [SND]})
+        assert not {"high_round", "blowout", "overtime"}.intersection(game)
+        assert game["map_details"] == [{"n": 2, **existing}]

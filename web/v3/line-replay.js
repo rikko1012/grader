@@ -1,0 +1,236 @@
+/* Line Replay uses only the accepted card, its current board offers, and its
+   unfiltered game sample. A threshold comparison never becomes a new pick. */
+(function () {
+  'use strict';
+  const V = window.ScoutV3, M = window.ScoutMetrics;
+  if (!V || !M) return;
+  const states = new WeakMap();
+  const text = x => typeof x === 'string' ? x.trim() : '';
+  const esc = x => V.esc(String(x ?? ''));
+  const num = Number.isFinite;
+  const label = q => text(q.offer.platform_label) || q.offer.platform;
+  const offerKey = q => JSON.stringify([q.offer.platform, q.offer.offer_id]);
+  const revision = q => JSON.stringify([offerKey(q), q.offer.revision, q.offer.line, q.market.line_type]);
+  const stamp = t => /(?:Z|[+-]\d\d:\d\d)$/i.test(text(t)) ? Date.parse(t) : NaN;
+  const metric = m => JSON.stringify([m.metric, m.metric_id, m.metric_type, m.metric_subtype, m.stat_subtype,
+    m.subtype, m.unit, m.scope, m.scoring_system, M.fold(m.stat_label)]);
+  let serial = 0, expiry;
+
+  function same(r, q) {
+    if (!q?.market || !q.player || !q.event || !q.offer || M.lineKey(r) !== M.lineKey(q) ||
+        metric(r.market) !== metric(q.market) || r.event.id_kind !== q.event.id_kind ||
+        r.event.date !== q.event.date || r.event.best_of !== q.event.best_of ||
+        !M.consistent([r,q])) return false;
+    // A nickname without a roster ID must have matching team AND opponent.
+    const a = r.player, b = q.player;
+    if (a.id != null || b.id != null) return a.id != null && b.id != null && String(a.id) === String(b.id);
+    return !!(text(a.team) && text(b.team) && text(a.opponent) && text(b.opponent));
+  }
+
+  function available(q, side, now) {
+    const o = q.offer, s = q.scout, t = q.event;
+    if (!s || !M.active(q,side) || !text(o.platform) || o.platform !== M.fold(o.platform) ||
+        !num(stamp(o.seen_at)) || !num(stamp(t.start_utc)) || t.status !== 'scheduled' ||
+        q.forecast_pending || q.inventory_only || q.extra?.reference_only || s.chance_withheld ||
+        s.letter_held || s.rotation_split || s.offer_fact?.actionable === false || s.offer_fact?.chance_withheld ||
+        o.suspended || o[side].suspended || o[side].available === false || o.withdrawn || o.stale) return 0;
+    // Sports currently exposes these two publication-only holds as short
+    // labels, without a reason code. Fail closed for any other hold.
+    if (s.hold && !(['nba','nfl'].includes(q.sport) && !s.hold.code && s.validation?.kind === 'research' &&
+        s.hold.label === 'Model estimate' && ['Letters switched off','No grade yet'].includes(s.hold.short) &&
+        o.over?.offered === true && o.under?.offered === true)) return 0;
+    let end = M.quoteUntil(q,now);
+    for (const limit of [t.lock_utc, o.expires_at, o[side].expires_at, q.extra?.expires_at]) {
+      if (limit != null) end = Math.min(end, stamp(limit));
+    }
+    return end > now ? end : 0;
+  }
+
+  function offersFor({r,header,side}, now) {
+    if (!r.sport || !r.event.id || r.event.id_kind !== 'canonical' || !r.player.key ||
+        /fantasy|combo_kills/i.test(r.market.stat) && !r.market.scoring_system ||
+        !r.market.stat || !r.market.period || !available(r,side,now)) return;
+    const matches = new Map(), conflicts = new Set();
+    for (const q of header.offers) {
+      if (!q?.offer) continue;
+      const key = offerKey(q);
+      // A repeated board key with conflicting data is never last-write-wins.
+      if (matches.has(key)) conflicts.add(key);
+      matches.set(key,q);
+    }
+    const local = [], cross = [], seen = new Set();
+    let until = available(r,side,now);
+    for (const [key,q] of matches) {
+      if (conflicts.has(key) || !same(r,q)) continue;
+      const end = available(q,side,now);
+      if (!end) continue;
+      until = Math.min(until,end);
+      if (q.offer.platform === r.offer.platform) { local.push(q); continue; }
+      const option = JSON.stringify([q.offer.platform,q.offer.line,M.kind(q)]);
+      if (q.offer.line === r.offer.line || seen.has(option)) continue;
+      seen.add(option);
+      cross.push(q);
+    }
+    if (!local.some(q => revision(q) === revision(r))) return;
+    return {local,cross,until};
+  }
+
+  function gamesFor({r,sample,doc}, now) {
+    if (sample?.comparable !== true || !Array.isArray(sample.rows) ||
+        [r.history?.scope, doc.history?.scope].some(scope => scope && scope !== r.market.period)) return [];
+    const games = [], keys = new Set(), duplicates = new Set();
+    for (const row of sample.rows) {
+      if (!num(row?.value) || row.void || row.forfeit || row.dnp || row.cancelled || row.postponed ||
+          row.completed === false || !text(row.opponent) || /^(?:unknown|n\/a|tbd|[-—?])$/i.test(text(row.opponent)) ||
+          row.stat && row.stat !== r.market.stat || row.period && row.period !== r.market.period) continue;
+      const day = text(row.date).slice(0,10), at = Date.parse(day + 'T00:00:00Z');
+      if (!num(at) || at > now || new Date(at).toISOString().slice(0,10) !== day ||
+          row.date !== day && !(stamp(row.date) <= now)) continue;
+      const key = row.research_id || row.game_id || JSON.stringify([day,M.fold(row.opponent)]);
+      if (keys.has(key)) duplicates.add(key);
+      keys.add(key);
+      games.push({day, key, opponent:text(row.opponent), value:row.value});
+    }
+    return games.filter(g => !duplicates.has(g.key)).slice(0,10);
+  }
+
+  const formatDay = new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+  const compare = (value,line) => value === line ? 'Tied' : value > line ? 'Over' : 'Under';
+  const number = value => Number.isInteger(value) ? value.toFixed(1) : String(value);
+  const swap = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16l-4-4M20 16H4l4 4"/></svg>';
+  const option = q => label(q) + ' · ' + number(q.offer.line) + (M.kind(q) === 'standard' ? '' : ' · ' + M.kind(q));
+
+  function body(s, games, cross) {
+    const {r,side} = s.ctx, at = cross.findIndex(q => revision(q) === s.choice);
+    if (at < 0 || !games.length) return '';
+    const [a,b] = s.reverse ? [cross[at],r] : [r,cross[at]];
+    const left = a.offer.line, right = b.offer.line, n = games.length;
+    const tally = M.replay(games,left,right,side), count = tally.changed.length;
+    const isolate = s.isolate && count > 0 && count < n;
+    const sideWord = side === 'over' ? 'Over' : 'Under';
+    // Each esports row is one series total for the specified map scope.
+    // Keep Map 1 etc. in the subtitle. Never expand a row into map results.
+    const [unit,plural] = ['cs2','lol','dota','valorant','cod'].includes(r.sport) ? ['Series','series'] :
+      r.sport === 'tennis' ? ['Match','matches'] : ['Game','games'];
+    const heading = esc(r.market.stat_label || r.market.stat) + ' · ' + esc(r.market.period_label || r.market.period);
+    const picker = cross.length > 1 ? '<label class="lr-choose">Compare with<select data-lr="alt">' +
+      cross.map((q,i) => '<option value="' + i + '"' + (at === i ? ' selected' : '') + '>' + esc(option(q)) + '</option>').join('') +
+      '</select></label>' : '';
+    function summary(q,total) {
+      const score = total.hit + '/' + n;
+      const icon = window.ScoutResearch?.bookLogo?.(q.offer.platform) || '';
+      return '<div class="lr-offer"><strong>' + icon + esc(label(q)) + '</strong><b>' + sideWord + ' ' + number(q.offer.line) + '</b>' +
+        '<span><b>' + score + '</b> ' + sideWord.toLowerCase() + ' <span class="lr-ties"><span>· </span>' + total.push + ' tied</span></span>' +
+        '<div class="lr-range" aria-hidden="true"><i style="width:' + 100*total.hit/n + '%"></i><i style="width:' +
+        100*total.push/n + '%"></i></div></div>';
+    }
+    const caption = count + ' of ' + n + (n === 1 ? ' result' : ' results') + (count === 1 ? ' changes' : ' change');
+    const tableId = 'lr-log-' + s.token;
+    const controls = count > 0 && count < n ? '<button type="button" data-lr="isolate" aria-controls="' + tableId +
+      '" aria-pressed="' + isolate + '" aria-label="' + (isolate ? 'Show all ' + plural : 'Isolate ' + plural + ' that changed') + '">' +
+      (isolate ? 'Show all' : 'Isolate') + '</button>' : '';
+    const rows = games.map(g => {
+      const x = compare(g.value,left), y = compare(g.value,right);
+      if (isolate && x === y) return '';
+      return '<tr' + (x === y ? '' : ' data-changed') + '><th scope="row"><time datetime="' + g.day + '">' +
+        formatDay.format(new Date(g.day)) + '</time><span>' + esc(g.opponent) + '</span></th><td><b>' +
+        esc(g.value) + '</b></td><td>' + x + '</td><td>' + y + '</td></tr>';
+    }).filter(Boolean);
+    const more = !isolate && n > 4;
+    const col = q => '<th scope="col"><span class="lr-reader">' + esc(label(q)) + ' </span>' + number(q.offer.line) + '</th>';
+    return '<div class="lr-intro"><div><div class="lr-heading"><h3>Line Replay</h3><span>' + n + ' ' + (n === 1 ? unit.toLowerCase() : plural) + '</span></div>' +
+      '<div class="lr-stat">' + heading + '</div></div>' + picker + '</div>' +
+      '<div class="lr-pair">' + summary(a,tally.a) +
+      '<button type="button" data-lr="swap" aria-label="Swap line columns">' + swap + '</button>' + summary(b,tally.b) + '</div>' +
+      '<div class="lr-status"><strong role="status" aria-atomic="true">' + caption +
+      '<span class="lr-reader">. ' + esc(label(a)) + ' ' + number(left) + ' compared with ' + esc(label(b)) + ' ' +
+        number(right) + '. ' + (isolate ? 'Changed ' + plural + ' only.' : 'Newest ' + plural + ' first.') + '</span></strong>' + controls + '</div>' +
+      '<table id="' + tableId + '" aria-label="Historical comparisons, newest first"><thead><tr><th scope="col">' + unit + '</th>' +
+      '<th scope="col">Value</th>' + col(a) + col(b) + '</tr></thead><tbody>' +
+      rows.slice(0, more && !s.all ? 4 : n).join('') + '</tbody></table>' +
+      (more ? '<button class="lr-more" type="button" data-lr="all" aria-controls="' + tableId + '" aria-expanded="' + s.all + '">' +
+        (s.all ? 'Show fewer ' + plural : 'Show all ' + n + ' ' + plural) + '</button>' : '') +
+      '<div class="lr-note">Past results at these two lines. Ties count separately. App rules may differ.</div>';
+  }
+
+  function current(s) {
+    const {head,header,doc} = s.ctx;
+    if (!head.isConnected || head.__v3Card !== header || header.doc !== doc || states.get(doc) !== s) return;
+    return head.parentElement.querySelector('[data-line-replay="' + s.token + '"]');
+  }
+
+  // The player sheet observes child replacements. Keep its host stable and
+  // touch the HTML only when the offers, games or local controls actually change.
+  function render(panel,s) {
+    if (current(s) !== panel) return;
+    const {header} = s.ctx, now = header.now?.() ?? Date.now();
+    const set = offersFor(s.ctx,now), games = gamesFor(s.ctx,now);
+    const html = set && body(s,games,set.cross);
+    clearTimeout(expiry);
+    panel.hidden = !html;
+    if (!html) return;
+    s.options = set.cross.map(revision);
+    expiry = setTimeout(recheck,Math.max(100,set.until - now + 5));
+    if (panel.__lrHTML === html) return;
+    const focus = panel.contains(document.activeElement) && document.activeElement.dataset.lr;
+    panel.innerHTML = panel.__lrHTML = html;
+    if (focus) panel.querySelector('[data-lr="' + focus + '"]')?.focus({preventScroll:true});
+  }
+  function recheck() {
+    const panel = document.querySelector('#hub-detail [data-line-replay]');
+    if (panel?.__lr) render(panel,panel.__lr);
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) recheck(); });
+  window.addEventListener('pageshow',recheck);
+
+  function bind(panel,s) {
+    panel.__lr = s;
+    panel.addEventListener('change',ev => {
+      if (!ev.target.matches('select[data-lr="alt"]')) return;
+      const choice = s.options[ev.target.selectedIndex];
+      if (!choice) return;
+      s.choice = choice;
+      s.isolate = s.all = false;
+      render(panel,s);
+    });
+    panel.addEventListener('click',ev => {
+      const key = ev.target.closest('button[data-lr]')?.dataset.lr;
+      if (key === 'swap') s.reverse = !s.reverse;
+      else if (key === 'all') s.all = !s.all;
+      else if (key === 'isolate') {
+        s.isolate = !s.isolate;
+        s.all = !s.isolate;
+      } else return;
+      render(panel,s);
+    });
+  }
+
+  V.lineReplay = function(ctx) {
+    const {r,doc,head,header,side} = ctx;
+    if (!doc || doc.record !== r || head.__v3Card !== header || header.doc !== doc ||
+        !Array.isArray(header.offers) || !header.offers.length ||
+        head.parentElement?.querySelector('#hub-decision .h-side-toggle [aria-pressed=true]')?.dataset.id !== side) return '';
+    const now = header.now?.() ?? Date.now(), set = offersFor(ctx,now);
+    if (!set || !gamesFor(ctx,now).length) return '';
+    const key = JSON.stringify([M.lineKey(r), revision(r), side, metric(r.market)]);
+    let s = states.get(doc);
+    // Preserve existing same-app ladders, but never fall back to one after
+    // the user has been comparing a different app on this card.
+    if (!set.cross.length) return s?.key === key ? '' : ctx.local(set.local);
+    if (!s || s.key !== key || s.member !== header.member) {
+      s = {token:++serial, key, member:header.member, choice:revision(set.cross[0]), reverse:false, isolate:false, all:false};
+      states.set(doc,s);
+    }
+    s.ctx = ctx;
+    // Do not silently replace a selected quote after a move or withdrawal.
+    if (!set.cross.some(q => revision(q) === s.choice)) return '';
+    queueMicrotask(() => {
+      if (s.ctx !== ctx) return;
+      const panel = current(s);
+      if (!panel) return;
+      if (panel.__lr !== s) bind(panel,s);
+      render(panel,s);
+    });
+    return '<section class="rx-panel rx-runback lr-panel" data-line-replay="' + s.token + '" aria-label="Line Replay"></section>';
+  };
+})();

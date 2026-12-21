@@ -5199,6 +5199,26 @@ def build_stamp(body):
         return out
 
 
+# Fixed artwork only. A user-supplied path is never opened as a file.
+BOOK_LOGOS = {
+    "/book-logos/v1/prizepicks": ("book-logos/prizepicks.png", "image/png"),
+    "/book-logos/v1/underdog": ("book-logos/underdog.jpg", "image/jpeg"),
+    "/book-logos/v1/sleeper": ("book-logos/sleeper.png", "image/png"),
+    "/book-logos/v1/dabble": ("book-logos/dabble.jpg", "image/jpeg"),
+    "/book-logos/v1/splash": ("book-logos/splash.png", "image/png"),
+    "/book-logos/v1/epick": ("book-logos/epick.png", "image/png"),
+    "/book-logos/v1/hotstreak": ("book-logos/hotstreak.png", "image/png"),
+    "/book-logos/v1/draftkings": ("book-logos/draftkings.jpg", "image/jpeg"),
+    "/book-logos/v1/unibet_au": ("book-logos/unibet_au.jpg", "image/jpeg"),
+    "/book-logos/v1/fanduel": ("book-logos/fanduel.jpg", "image/jpeg"),
+    "/book-logos/v1/betrivers": ("book-logos/betrivers.png", "image/png"),
+    "/book-logos/v1/hardrockbet": ("book-logos/hardrockbet.jpg", "image/jpeg"),
+    "/book-logos/v1/thunderpick": ("book-logos/thunderpick.jpg", "image/jpeg"),
+    "/book-logos/v1/kalshi": ("book-logos/kalshi.jpg", "image/jpeg"),
+    "/book-logos/v1/polymarket": ("book-logos/polymarket.png", "image/png"),
+    "/book-logos/v1/bovada": ("book-logos/bovada.png", "image/png"),
+}
+
 SITE_ICONS = {"/favicon.ico": ("favicon.ico", "image/x-icon"), "/favicon-48.png": ("favicon-48.png", "image/png"),
               "/favicon-96.png": ("favicon-96.png", "image/png"), "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
               "/icon-192.png": ("icon-192.png", "image/png"), "/icon-512.png": ("icon-512.png", "image/png"),
@@ -5842,7 +5862,7 @@ NOT_FOUND_PAGE = (b'<!doctype html><html lang="en"><head><meta charset="utf-8"><
                   b'border-radius:10px;background:#3b6cff;color:#fff;font-weight:600;text-decoration:none}a:focus-visible{outline:2px solid #9db5ff;'
                   b'outline-offset:2px}</style></head><body><main><h1>This page is not available</h1><p>The address does not match a page '
                   b'of Prop Grader.</p><a href="/">Go to Prop Grader</a></main></body></html>')
-_NOT_PAGE = ("/api/", "/admin", "/auth/", "/upgrade/", "/v3/", "/img/", "/preview/workspace/api/", "/reviews/p/", "/health")
+_NOT_PAGE = ("/api/", "/admin", "/auth/", "/upgrade/", "/v3/", "/img/", "/book-logos/", "/iphone/", "/preview/workspace/api/", "/reviews/p/", "/health")
 
 
 def page_navigation(path, headers):
@@ -5900,7 +5920,7 @@ class Handler(BaseHTTPRequestHandler):
         # audit 2026-10-26: no type sniffing; the admin ?token= never travels in a Referer to another site. No frame
         # header on purpose: Whop shows the member pages inside its app frame.
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "same-origin")
+        self.send_header("Referrer-Policy", headers.pop("Referrer-Policy", "same-origin"))
         if BUILD_ID:                                   # the running build, for open tabs' new-version notice (web/scout-build.js)
             self.send_header("X-Scout-Build", BUILD_ID)
         if smoke_ns.active():                          # smoke-test namespace: the script proves isolation before it writes
@@ -6038,6 +6058,15 @@ class Handler(BaseHTTPRequestHandler):
                 return seo.handle_get(self, sys.modules[__name__], u.path)
             if u.path in LANDING_IMAGES:
                 return self.send(200, web_file(u.path.lstrip("/")), "image/webp", {"Cache-Control": "public, max-age=86400"})
+            if u.path in BOOK_LOGOS:
+                f, ct = BOOK_LOGOS[u.path]
+                return self.send(200, web_file(f), ct, {"Cache-Control": "public, max-age=604800"})
+            if u.path.startswith("/iphone/"):           # Exact public art/font allowlist. No account or example files.
+                import iphone_welcome as welcome
+                resource = u.path[len(welcome.PREFIX):]
+                if resource in welcome.ASSETS:
+                    return self.send_shared(("iphone", resource), 200, web_file("iphone/" + resource),
+                                            welcome.ASSETS[resource], keep=600)
             if u.path in SITE_ICONS:                        # favicon-1210: the brand mark for browser tabs + search results (public, any host)
                 f, ct = SITE_ICONS[u.path]
                 return self.send(200, web_file("icons/" + f), ct, {"Cache-Control": "public, max-age=604800"})
@@ -6114,10 +6143,29 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_shared(("page", "landing", "v3"), 200, landing_v3_page(), "text/html; charset=utf-8", keep=600)
                 return self.send_shared(("page", "landing", ui_next_default()), 200, landing_page(), "text/html; charset=utf-8", keep=600)
             if u.path in LANDING_PATHS and landing_route(u.path) and self.signed_out():     # signed-out visitors only
+                # The iOS applicationNameForUserAgent distinguishes just the signed-out launch. A valid member session,
+                # shared offer, offer link or ordinary Safari visit follows the existing route unchanged.
+                v3 = self._v3_on()
+                if v3 and u.path == "/" and not u.params:
+                    import iphone_welcome as welcome
+                    if welcome.eligible(u.path, u.query, self.headers.get("User-Agent")):
+                        try:
+                            welcome_page = welcome.page(web_file)
+                        except Exception:               # a missing example must never strand the login
+                            STATS["iphone_welcome_fallback"] = STATS.get("iphone_welcome_fallback", 0) + 1
+                        else:
+                            return self.send_shared(("page", "iphone-welcome"), 200, welcome_page,
+                                                    "text/html; charset=utf-8", keep=600, headers={
+                                                        "Cache-Control": "private, no-store",
+                                                        "Vary": "Accept-Encoding, User-Agent, Cookie",
+                                                        "X-Robots-Tag": "noindex, nofollow",
+                                                        "Referrer-Policy": "no-referrer",
+                                                    })
                 self._seo_index = u.path == "/"         # seo-1210: the landing at '/' is the public page ('/' signed in = the board)
-                if self._v3_on():
-                    return self.send_shared(("page", "landing", "v3"), 200, landing_v3_page(), "text/html; charset=utf-8", keep=600)
-                return self.send_shared(("page", "landing", ui_next_default()), 200, landing_page(), "text/html; charset=utf-8", keep=600)
+                vary = {"Vary": "Accept-Encoding, User-Agent, Cookie"} if self._seo_index else None
+                if v3:
+                    return self.send_shared(("page", "landing", "v3"), 200, landing_v3_page(), "text/html; charset=utf-8", headers=vary, keep=600)
+                return self.send_shared(("page", "landing", ui_next_default()), 200, landing_page(), "text/html; charset=utf-8", headers=vary, keep=600)
             if (u.path == "/sports" or u.path.startswith(("/sports/", "/api/sports/"))) and self._sports_on(u.path, q):
                 return self._sports_route(u, q)          # the ONE sports hook: flags off = this line does nothing
             if u.path in WORKSPACE_ROUTES and self._workspace_on(q):    # not allowed = the unknown-route answer below

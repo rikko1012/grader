@@ -297,6 +297,7 @@
         Object.entries(doc.platforms || {}).forEach(([p, v]) => { if (!own(PLATFORMS, p)) PLATFORMS[p] = v; });
         const recs = new Map(), props = new Map(), keys = new Map();
         doc.records.forEach((r) => {
+          if (r?.exchange_only) return; // Never index a display-only contract as an ordinary offer.
           if (!r || r.sport !== sport || !r.offer?.platform || r.offer.offer_id == null ||
               !r.event || !r.player || !r.market || !r.state || !r.scout || !r.history) {
             invalid++; return;
@@ -309,7 +310,11 @@
         });
         props.forEach((l) => l.sort((a, b2) => a.offer.line - b2.offer.line));
         if (invalid && !recs.size) throw new Error("No usable rows");
-        Object.assign(b, { at: Date.now(), etag: invalid ? null : read.etag, invalid,
+        // Supplemental Kalshi strikes travel outside records. Keep them out of
+        // prop/sibling, card, slip and search indexes and out of publishBoard.
+        const exchangeRows = R.me?.features?.exchange_filters === true && ["nba", "nfl"].includes(sport) &&
+          Array.isArray(doc.exchange_rows) && doc.exchange_rows.length <= 1024 ? doc.exchange_rows : [];
+        Object.assign(b, { at: Date.now(), etag: invalid ? null : read.etag, invalid, exchangeRows,
           retry: Boolean(invalid || doc.coverage?.quote_only), refreshFailed: false, recs, props, keys, feeds: doc.feeds || {}, coverage: doc.coverage || null, omitted: doc.omitted || null, error: false });   /* audit-nbacap-1210: rows the row cap left out, counted */
       } catch (e) {
         const temporary = !(e instanceof ApiError) || e.status >= 500 || e.status === 408 || e.status === 429;

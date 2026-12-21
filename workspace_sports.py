@@ -1570,11 +1570,164 @@ def cut_count(snap, platform):
     return c[1] if c else 0
 
 
+# The sports service keeps up to two nearby Kalshi contracts per player market in kn,
+# outside q. They have their own strikes and never become candidates, quotes on another
+# line, cards, movements, grades or picks. The hub cannot import the sports worker.
+EXCHANGE_ROW_LIMIT = 1024
+_KALSHI_SERIES = {
+    "nba": {"PTS": "points", "REB": "rebounds", "AST": "assists", "3PT": "threes", "PRA": "pra",
+            "PR": "pr", "PA": "pa", "RA": "ra", "STL": "steals", "BLK": "blocks"},
+    "nfl": {"PASSYDS": "pass_yds", "PASSATT": "pass_att", "PASSCOMP": "pass_cmp", "PASSTDS": "pass_td",
+            "PASSINT": "pass_int", "RSHYDS": "rush_yds", "RSHATT": "rush_att", "REC": "rec",
+            "RECYDS": "rec_yds", "RRYDS": "rush_rec_yds"},
+}
+_KALSHI_ID = re.compile(r"offer:kalshi:kalshi:KX(NBA|NFL)([A-Z0-9]+)-[0-9]{2}[A-Z]{3}[0-9]{2}[A-Z0-9]+-"
+                        r"[A-Z0-9]+-([1-9][0-9]{0,4}):r[1-9][0-9]*:[a-f0-9]{10}")
+
+
+def _exchange_on():
+    import market_column
+    import ui_v3
+    return os.getenv("SCOUT_RESEARCH_1220") != "0" and market_column.enabled() and ui_v3.ui_v3_default()
+
+
+def _exchange_time(value):
+    # Compact t is our last confirmed sighting. Never substitute the build time,
+    # a different rung's time, or Kalshi's contract metadata update time.
+    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00:00)", value):
+        return _ts(value)
+    return None
+
+
+def _exchange_row(lg, doc, m, q, now):
+    import market_column
+    event, player, stat = m["e"], m["pid"], m["st"]
+    if (not re.fullmatch(lg + r":espn:[1-9][0-9]*", event)
+            or not re.fullmatch(lg + r":player:espn:[1-9][0-9]*", player)
+            or not stat or m["k"] != f"{event}|{player}|{stat}|full_game" or not m["n"].strip()):
+        return None
+    ev = doc["events"][event]
+    if ev["status"] != "scheduled" or ev["started"] is not False or ev["locked"] is not False:
+        return None
+    teams = (ev["home"]["team_id"], ev["away"]["team_id"])
+    if not m.get("tid") or m["tid"] not in teams or teams[0] == teams[1]:
+        return None
+    club = ev["home"] if teams[0] == m["tid"] else ev["away"]
+    if m.get("tm") and club.get("abbr") and team_code(lg, m["tm"]) != team_code(lg, club["abbr"]):
+        return None
+    if (q.get("p") != "kalshi" or q.get("v") != "ladder_rung" or q.get("d") or q.get("m")
+            or str((q.get("x") or {}).get("b", "")).startswith("av_")):
+        return None
+    match = _KALSHI_ID.fullmatch(q["r"])
+    if (not match or match[1] != lg.upper() or _KALSHI_SERIES[lg].get(match[2]) != stat
+            or not _nn(q["l"]) or q["l"] != int(match[3]) - 0.5):
+        return None
+    # Sports filters for open offers before compacting. k is the YES [bid, ask],
+    # never a decimal price. A NO ask is 1 - the YES bid on this exact contract.
+    if not isinstance(q["k"], list) or not isinstance(q["o"], list):
+        return None
+    bid, ask = q["k"]
+    over, under = q["o"]
+    if (any(v is not None and (not _nn(v) or not 0 <= v <= 1 or round(v, 4) != v) for v in (bid, ask))
+            or (bid is not None and ask is not None and bid >= ask)
+            or any(type(v) is not int or v not in (0, 1) for v in (over, under)) or not (over or under)
+            or any(on and not 0 < (_exchange_ask(q["k"], i) or 0) < 1 for i, on in enumerate((over, under)))):
+        return None
+    seen, start = _exchange_time(q["t"]), _exchange_time(ev["start_utc"])
+    if not seen or seen > now or not start:
+        return None
+    end = min(start, seen + timedelta(seconds=market_column.FRESH_S))
+    for item in (ev, m, q):
+        if (item.get("active") is False or any(item.get(k) for k in ("halted", "expired", "closed", "suspended"))
+                or (item is not ev and item.get("status", "open") not in ("active", "open", "trading"))
+                or item.get("availability", "open") != "open"):
+            return None
+        for key in ("lock_utc", "expires_at", "close_time"):
+            if key in item:
+                stamp = _exchange_time(item[key])
+                if stamp is None:
+                    return None
+                end = min(end, stamp)
+    if end <= now:
+        return None
+    # Reuse the canonical identity and price encoding only. No fc, line read,
+    # signal, market consensus, payout modifiers or recommendation can cross.
+    price = {k: q[k] for k in ("r", "p", "v", "l", "o", "k", "t")}
+    rec, _ = record_of(lg, doc, dict(m, mk=None), price, {})
+    rec["exchange_only"] = True
+    rec["offer"]["expires_at"] = end.isoformat().replace("+00:00", "Z")
+    rec["offer"]["revision"] = "d-" + _hash(q["r"], q["l"], q["o"], q["k"])
+    reason = "This exchange contract is shown for price comparison only."
+    rec["scout"]["hold"] = {"label": "View only", "reason": reason, "short": "View only"}
+    rec["scout"]["validation"] = {"kind": "research", "label": "View only", "detail": reason}
+    return rec
+
+
+def _exchange_rows(lg, head, more, now):
+    """Only the service's own matched, open contracts on this build. A direct
+    Kalshi record in q wins. Ambiguous tickers or market/line pairs are dropped."""
+    rows, seen, duplicates = [], set(), set()
+    for doc in (head, more or {}):
+        if (doc.get("league") != lg or doc.get("as_of") != head.get("as_of")
+                or doc.get("built_at") != head.get("built_at")):
+            continue
+        for m in doc.get("markets") or ():
+            for q in m.get("q") or ():
+                if q.get("p") == "kalshi":
+                    duplicates.add(row_id_of("kalshi", q.get("r")))
+                    duplicates.add((m.get("k"), q.get("l")))
+            kn = m.get("kn")
+            if not (isinstance(kn, list) and 0 < len(kn) <= 2 and type(m.get("kr")) is int and len(kn) <= m["kr"]):
+                continue
+            for q in kn:
+                try:
+                    if q.get("p") != "kalshi":
+                        continue
+                    # Reject collisions before checking freshness or availability.
+                    # A conflicting closed revision cannot revive an open one.
+                    rid, line = row_id_of("kalshi", q["r"]), (m["k"], q["l"])
+                    for key in (rid, line):
+                        if key in seen:
+                            duplicates.add(key)
+                        seen.add(key)
+                    rec = _exchange_row(lg, doc, m, q, now)
+                except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+                    continue  # A bad optional contract never breaks the pick'em board.
+                if rec:
+                    rows.append((rid, line, rec))
+    return [rec for rid, line, rec in rows if rid not in duplicates and line not in duplicates][:EXCHANGE_ROW_LIMIT]
+
+
+def _exchange_due(rows):
+    return min((_ts(r["offer"]["expires_at"]).timestamp() for r in rows), default=None)
+
+
+def _expire_exchanges(lg):
+    """Even a retained board or a 304 can cross a contract's expiry. Only re-read
+    our own optional JSON tail on expiry. No provider call or full board decode."""
+    s, now = _SNAP[lg], time.time()
+    due = s.get("exchange_due")
+    if due is None:
+        return s
+    enabled = _exchange_on()
+    if enabled and now < due:
+        return s
+    prefix, key, tail = s["body"].rpartition(b',"exchange_rows":')
+    rows = ([r for r in json.loads(tail[:-1]) if _ts(r["offer"]["expires_at"]).timestamp() > now]
+            if enabled else [])
+    body = prefix + (key + json.dumps(rows, separators=(",", ":")).encode() if rows else b"") + b"}"
+    if _SNAP[lg] is s:
+        _SNAP[lg] = dict(s, body=body, exchange_due=_exchange_due(rows), exchange_on=enabled, gen=s["gen"] + 1)
+    return _SNAP[lg]
+
+
 def _build(srv, lg):
-    s = _SNAP[lg]
+    s = _expire_exchanges(lg)
+    exchanges = _exchange_on()
     fresh = _feeds(s["as_of"], list(s["feeds"]), s.get("built_at"), s.get("src"))     # sched-launch-1210: per platform (a source can age alone)
     aging = any(f["state"] == "ok" and (fresh.get(p) or {}).get("state") != "ok" for p, f in s["feeds"].items())
     aging = aging or (s["body"] is not None and s.get("ua") != units_all.key())     # ua-1 toggled: every part read again
+    aging = aging or (exchanges and s.get("exchange_on") is False)
     # po-1204: a quote on the served board has crossed the price-age limit since that build - read in full and hold it now
     aging = aging or (s["body"] is not None and s.get("price_due") is not None and price_age_hub_on() and time.time() >= s["price_due"])
     head, tag = call(srv, "/api/sports/board", {"league": lg, "part": "primary"}, etag=None if aging else s["etags"].get("primary"))    # an unchanged file that aged out is rebuilt to say so
@@ -1649,6 +1802,9 @@ def _build(srv, lg):
     out = {"sport": lg, "version": head.get("version"), "board_at": as_of, "feeds": feeds, "platforms": platforms, "records": records}
     if omitted:
         out["omitted"] = omitted                    # never silent: what the cap left out (extra-book rows only), absent when nothing was
+    exchange_rows = _exchange_rows(lg, head, more if m_at == t_read else None, now) if exchanges else []
+    if exchange_rows:
+        out["exchange_rows"] = exchange_rows        # always last, outside records, indexes, platform counts and selection
     body = json.dumps(out, default=str, separators=(",", ":")).encode()
     del out
     if s["body"] == body:
@@ -1657,6 +1813,7 @@ def _build(srv, lg):
         replay = gzip.compress(json.dumps(pending, separators=(",", ":")).encode(), 1) if pending else None
         s = dict(s, starter_notices=notices, starter_replay=replay, starter_cut={})
     _SNAP[lg] = dict(s, at=time.time(), body=body, index=index, props=props, feeds=feeds, as_of=as_of, gen=s["gen"] + 1, injuries=head.get("injuries") or {},
+                     exchange_on=exchanges, exchange_due=_exchange_due(exchange_rows),
                      av_events=_av_events_of(head),
                      built_at=head.get("built_at"), src=src,
                      ua=units_all.key(), price_due=price_due,
@@ -1673,7 +1830,7 @@ def snapshot(srv, lg):
             srv.shared(("ws_sports", lg, units_all.key(), "again", _SNAP[lg]["gen"]), lambda: _build(srv, lg), ttl=BOARD_TTL)
     except Exception:
         pass
-    return _SNAP[lg] if _SNAP[lg]["body"] is not None else None
+    return _expire_exchanges(lg) if _SNAP[lg]["body"] is not None else None
 
 
 # ---------------------------------------------------------------------------------------------------------------- checks

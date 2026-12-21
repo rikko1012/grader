@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#070c14">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Prop Grader · Set up your board</title>
+<link rel="icon" href="/favicon-96.png">
+<link rel="preload" href="/iphone/field.webp" as="image" fetchpriority="high">
+<link rel="preload" href="/iphone/PGWDisplay-ExtraBold.woff2" as="font" type="font/woff2" crossorigin>
+<style>/*WELCOME_CSS*/</style>
+</head>
+<body>
+<div id="welcome" data-page="home" data-art="nfl">
+  <div class="stadium" aria-hidden="true"></div>
+  <div class="shell">
+    <header id="top">
+      <div class="wordmark"><img alt="" src="/icon-192.png" width="33" height="33"><span>Prop Grader</span></div>
+      <a class="login" href="/auth/login?next=%2F%23%2Fboard">Sign in <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></a>
+    </header>
+    <main id="stage">
+      <div class="fallback"><h1>Every prop.<br><em>One board.</em></h1>
+      <p>Compare lines, check game logs and see how each prop is graded.</p>
+      <a href="/auth/login?next=%2F%23%2Fboard" class="primary">Sign in with Whop</a>
+      <button type="button" onclick="location.reload()">Refresh</button>
+      <a href="/contact">Get help</a></div>
+    </main>
+    <footer id="actions"></footer>
+  </div>
+</div>
+<div id="announce" role="status" aria-live="polite" aria-atomic="true" class="sr"></div>
+<script type="application/json" id="pg-examples">__WELCOME_DATA__</script>
+<script>/*WELCOME_JS*/</script>
+</body>
+</html>

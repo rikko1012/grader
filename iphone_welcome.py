@@ -1,0 +1,101 @@
+"""Signed-out iPhone welcome. The app marker selects presentation only.
+
+This module reads the same published examples and league/platform switches as
+the site. No account, paid endpoint, price API or member snapshot is read.
+"""
+
+import json
+import os
+import re
+from functools import lru_cache
+
+APP_UA = re.compile(r"(?:^|\s)PropGraderApp/1\.0(?=\s|$)")
+PREFIX = "/iphone/"
+ASSETS = {
+    "field.webp": "image/webp",
+    "PGWDisplay-ExtraBold.woff2": "font/woff2",
+    "PGWSans-Semibold.woff2": "font/woff2",
+    "pgw-OFL.txt": "text/plain; charset=utf-8",
+    "BarlowCondensed-ExtraBold.woff2": "font/woff2",
+    "BarlowCondensed-BoldItalic.woff2": "font/woff2",
+    "barlowcondensed-OFL.txt": "text/plain; charset=utf-8",
+}
+SPORT_ORDER = ("nba", "nfl", "mlb", "nhl", "wnba", "cbb", "cfb", "soccer", "tennis",
+               "cs2", "lol", "dota", "valorant", "cod")
+VERSION = "2026-12-17"
+
+
+def eligible(path, query, ua):
+    valid_query = not query or bool(re.fullmatch("signin_error=(expired|no_account|whop|failed)", query))
+    return (path == "/" and valid_query and os.environ.get("SCOUT_IPHONE_WELCOME", "1") != "0"
+            and os.environ.get("SCOUT_RESEARCH_1220", "1") != "0"
+            and APP_UA.search(ua or "") is not None)
+
+
+def catalog():
+    """Supported interests, including off-season sports. Live tabs stay source-driven."""
+    import landing_multi as first
+    import workspace_newsports
+    import ui_v3
+    have = set(first.sports(ui_v3.sports_on().split())) | set(workspace_newsports.enabled())
+    sports = tuple(s for s in SPORT_ORDER if s in have)
+    approved = {}
+    for kind, items in (("pickem", first.apps()), ("sportsbook", first.books())):
+        for key, title in items:
+            if re.fullmatch("[a-z0-9_]{1,28}", key) and title and key not in approved:
+                approved[key] = (key, title, kind)
+    # The app picker is a preference control. Only include providers served by
+    # the board, even when the marketing page highlights a smaller selection.
+    import book_providers as books
+    import market_column
+    for key in ("hardrockbet", "thunderpick"):
+        if books.enabled(key) and set(books.providers()[key]["sports"]).intersection(sports):
+            approved[key] = (key, books.providers()[key]["label"], "sportsbook")
+    if market_column.enabled() and set(sports).intersection(("nba", "nfl")):
+        for key, label in (("kalshi", "Kalshi"), ("polymarket", "Polymarket")):
+            if key in market_column.EXCHANGES:
+                approved[key] = (key, label, "exchange")
+    return sports, tuple(approved.values())
+
+
+def _pick(obj, keys):
+    return {key: obj[key] for key in keys.split() if key in obj}
+
+
+def example(source, sport, approved):
+    """Project only the fields the published examples actually use."""
+    c = source["cards"][sport]
+    card = _pick(c, "sport name team opp role stat per app line side p g proj")
+    card["lines"] = [_pick(r, "app label line side p g from") for r in c["lines"] if r["app"] in approved]
+    card["hist"] = {k: _pick(t, "n over under") for k, t in c["hist"].items()
+                    if k in ("l5", "l10", "l20", "h2h", "szn")}
+    if sport == "cs2":
+        duo = c["duo"]
+        card["duo"] = _pick(duo, "role team days maps")
+        card["duo"]["rivals"] = []
+        for r in duo["rivals"]:
+            row = _pick(r, "name role team maps met won series")
+            row["stats"] = [[label, a, b] for label, a, b in r["stats"]]
+            card["duo"]["rivals"].append(row)
+    else:
+        card["games"] = [[date, value] for date, value in c["games"][-20:]]
+    return card
+
+
+@lru_cache(maxsize=4)
+def _html(sports, apps, template, css, js, public):
+    source = json.loads(public)
+    if VERSION not in source["about"]:
+        raise ValueError("the interactive example must be checked against its source date")
+    approved = {key for key, _, _ in apps}
+    examples = {s: example(source, s, approved) for s in ("nfl", "nba", "cs2") if s in sports}
+    data = {"sports": sports, "apps": apps, "examples": examples, "date": VERSION}
+    payload = json.dumps(data, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+    payload = payload.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
+    return (template.replace(b"/*WELCOME_CSS*/", css).replace(b"/*WELCOME_JS*/", js)
+            .replace(b"__WELCOME_DATA__", payload.encode("ascii")))
+
+
+def page(web_file):
+    return _html(*catalog(), web_file("iphone/welcome.html"), web_file("iphone/welcome.css"),
+                 web_file("iphone/welcome.js"), web_file("v3/landing-multi3.json"))

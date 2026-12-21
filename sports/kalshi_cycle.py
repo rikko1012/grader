@@ -43,8 +43,27 @@ def _ages():
 
 
 def leagues(items):
-    seen=_ages()
-    return sorted(items, key=lambda lg:max((at for (k,_),at in seen.items() if k==lg),default=0))
+    # Keep the attempt-based cursor within each league. At the league boundary,
+    # a 429 on the first request of the second league is not a successful turn.
+    # Otherwise a provider admitting exactly one slate always serves the same one.
+    rows = _read("""SELECT league, MAX(attempt), MAX(complete),
+                   MAX(CASE WHEN state='limited' THEN attempt ELSE 0 END)
+                   FROM prop_series_progress GROUP BY league LIMIT 8""", [])
+    marks = {lg: (at, ok, blocked) for lg, at, ok, blocked in rows
+             if all(type(t) in (int, float) and math.isfinite(t) for t in (at, ok, blocked))}
+    ordered = sorted(items, key=lambda lg: marks.get(lg, (0,))[0])
+    if len(ordered) == 2 and set(ordered) == {"nba", "nfl"} and all(lg in marks for lg in ordered):
+        first_at, first_ok, _ = marks[ordered[0]]
+        last_at, last_ok, limited = marks[ordered[1]]
+        if last_at == limited and first_at == first_ok and last_ok < first_ok < limited:
+            # Incremental recovery also reports "partial", but only refreshes
+            # known events. Never promote a cursor that predates that retry.
+            last = _read("""SELECT finished, COALESCE(last_retry,0)
+                            FROM prop_series_cycle WHERE id=1 AND state='partial'""", [])
+            if (last and all(type(t) in (int, float) and math.isfinite(t) for t in last[0])
+                    and last[0][1] < first_ok < limited <= last[0][0]):
+                ordered.reverse()
+    return ordered
 
 
 def order(lg, mapping):
