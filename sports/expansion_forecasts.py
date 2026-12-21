@@ -438,16 +438,14 @@ def fit(offer, facts, now):
                 return None, 'extra_time_scope_unverified'
         if scope == 'full_game':
             if ident['competition'] not in REGULATION_LEAGUES:
-                # sg-scope: decided per fixture (expansion_scope): no extra time possible -> the line is the
-                # regulation total; extra time possible -> the platform rule (PrizePicks counts extra time: mixture
-                # model below; Underdog does not: regulation total). REGULATION_LEAGUES keep their unchanged path.
+                # Apply the platform and product rule only where the fixture can reach extra time.
                 scope_rule = facts.get('scope_rule') or {}
-                settle_as = expansion_scope.settlement(offer['platform'], scope_rule.get('extra_time'))
+                settle_as = expansion_scope.settlement(offer['platform'], scope_rule.get('extra_time'), offer)
                 if settle_as is None:
                     return None, 'extra_time_scope_unverified'
                 if settle_as == 'regulation_plus_extra_time':
                     extra_time_p = scope_rule.get('p_extra_time')
-                    if not isinstance(extra_time_p, (int, float)) or not 0 <= extra_time_p < 1:
+                    if isinstance(extra_time_p, bool) or not isinstance(extra_time_p, (int, float)) or not 0 <= extra_time_p < 1:
                         return None, 'extra_time_scope_unverified'
             expected_scope = 'regulation'
         if scope not in ('full_game', 'regulation', 'first_half', 'second_half'):
@@ -713,6 +711,8 @@ def make_forecast(offer, facts, now):
               'grade_policy':grade.policy, 'grade_reason':list(grade.reasons),
               'units':None, 'stake_reason':'Stakes are not assigned by this new model.',
               'probability_basis':'Conditional on a completed, non-push result; model estimate, not calibrated.'}
+    if offer['platform'] == 'underdog' and fitted.get('settlement_scope') == 'regulation_plus_extra_time':
+        result['pickem_stat'] = offer['pickem_stat']
     if fitted.get('component_model') and not fitted.get('thin_model'):
         # 0 units with a definite reason by walk-forward tier (display gd-1 keeps the letter on a 0U line).
         result.update(units=0.0, stake_reason=stats.STAKE_REASONS[fitted['stake_tier']])
@@ -1036,6 +1036,19 @@ def attach(sport, data):
         if saved.get('sport') != sport:
             return data
         eligible = {offer_key(o) for o in data['offers']}
+        if sport == 'soccer':
+            # A rolling restart may read a publication from the previous worker. Do not
+            # serve its old regulation-only grade on an ET-capable Pick'em fixture.
+            for k, f in saved['forecasts'].items():
+                if not isinstance(f, dict) or not isinstance(f.get('scope_rule') or {}, dict):
+                    eligible.discard(k)
+                    continue
+                if (k in eligible and f.get('platform') == 'underdog' and f.get('scope') == 'full_game'
+                        and (f.get('scope_rule') or {}).get('extra_time') == 'possible'
+                        and (expansion_scope.settlement('underdog', 'possible', f) != 'regulation_plus_extra_time'
+                             or f.get('settle_scopes') != ['full_game', 'regulation']
+                             or f.get('settlement_scope') != 'regulation_plus_extra_time')):
+                    eligible.discard(k)
         if sport == "tennis" and data.get("research"):
             from .tennis_schedule import conflict
             for o in data["offers"]:
