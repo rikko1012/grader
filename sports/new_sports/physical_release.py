@@ -57,6 +57,13 @@ def read(root):
                           if k in doc and isinstance(doc[k], (int, str, bool)) and len(str(doc[k])) <= 80}
             out[sport].update(cohort_count=len(cohorts) if isinstance(cohorts, dict) else 0,
                               letters_authorised=len(letters) if isinstance(letters, list) else 0)
+            idx = doc.get("index")
+            if isinstance(idx, dict):
+                # Per-league receipts and shared archive segments are distinct. Never expose IDs or payloads.
+                counters = {k: idx[k] for k in ("read", "live_remaining", "segments_read", "segments_remaining")
+                            if type(idx.get(k)) is int and 0 <= idx[k] <= 2**63 - 1}
+                if counters:
+                    out[sport]["index"] = counters
         except (OSError, ValueError, RecursionError):
             continue
     return out
