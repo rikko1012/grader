@@ -32,6 +32,25 @@ def test_pair_serves_roster_collection_then_verified_player_resolution(pair, mon
     assert not history.resolve(o, [g])
 
 
+def test_ksa_pass_log_is_not_the_forecast_sample(pair):
+    """A newly linked player can have a log before that input is approved."""
+    from .test_expansion_forecasts import fixture
+    from sports import expansion_forecasts as model
+
+    row, game = pair
+    offer, facts = fixture()
+    offer.update(row, stat='passes_attempted', line=39.5, role='Midfielder')
+    facts.update(identity=history.resolve(offer, [game]), event=game, scope_rule={'extra_time': 'none'})
+    for n, result in enumerate(facts['games']):
+        result.update(source='fotmob', value=35 + n, event_id=f'soccer:espn:ksa.1:{n}:{n}')
+    saved, reason = model.make_forecast(offer, facts, '2026-12-21T11:02:00Z')
+    assert not reason and len(facts['games']) == 10
+    assert saved['sample'] == saved['thin_model']['games'] == 0
+    assert saved['thin_model']['group'] == 'M'
+    assert saved['projection'] == pytest.approx(saved['thin_model']['m0'])
+    assert saved['grade'] == 'Lean' and saved['units'] == 0
+
+
 def test_no_single_label_shortcut_or_time_tolerance(pair):
     o, g = pair
     changed = '2026-12-21T14:46:00Z'

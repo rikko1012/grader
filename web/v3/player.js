@@ -1726,6 +1726,8 @@
     var axis = '<div class="v3p-c2__axis" aria-hidden="true"><span style="--y:100%">' + esc(raw(hi)) + '</span><span style="--y:50%">' + esc(raw(hi / 2)) + '</span><span style="--y:0%">0</span></div>';
     return '<section class="v3p-c2" aria-label="Recent results against the line">'
       + '<header><div>' + title + sub + '</div>' + seg + '</header>'
+      + (r.sport === 'soccer' && doc.history && typeof doc.history.research_note === 'string'
+        ? '<p class="v3p-c2__ctx">' + esc(doc.history.research_note) + '</p>' : '')
       + (study ? V.splits.controls(study, list) : '')
       + '<div class="v3p-c2__sum" aria-label="Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + '">' + sum.join('') + '</div>'
       + (study && n > 20 ? '<div class="v3s-scroll" tabindex="0" role="region" aria-label="All results, scroll to view older games">' : '')
