@@ -96,14 +96,34 @@ def test_alert_predicate_research_only_and_staked_new_sport_letter():
     assert wa.ga_row(zero) and not wa.match(zero, {"side": "over"}, set(), [zero], NOW.timestamp())
 
 
-def test_background_scan_and_preview_send_nothing_for_ga_rows(tmp_path):
-    """The push path (tick / preview) reads match(): a subscriber whose saved filter is 'all' gets no ga row."""
-    import workspace_alerts as wa
-    src = (ROOT / "workspace_alerts.py").read_text(encoding="utf-8")
-    assert src.count("match(") >= 2 and "def _scan" in src
-    rec = _no_flags(_rec()[0])
-    rows = [rec] * 3
-    assert [r for r in rows if wa.match(r, {}, set(), rows, NOW.timestamp())] == []
+@pytest.mark.parametrize("filters", [{"sport": "cs2", "book": "underdog"}, {"sport": "cs2", "side": "over"}, {"sport": "cs2", "minGrade": "B-"}])
+@pytest.mark.parametrize("ga_kind", ["ga", "grade_only", "research_only"])
+def test_background_push_tick_and_preview_send_nothing_for_ga_rows(tmp_path, monkeypatch, filters, ga_kind):
+    """The Whop push path (tick -> _scan -> match) and its dry run (preview): a new revision of a ga row is never sent, in any
+    saved-filter mode; the same row without the ga facts is sent (control)."""
+    import workspace_alerts as a
+    from tests.test_workspace_alerts import row, setup
+    state, sent, send = setup(tmp_path, monkeypatch)
+    state["prefs"]["researchHub"]["alerts"][0]["filters"] = filters
+
+    def ga(rev):
+        r = row(rev)
+        r["scout"].update(grade="A", side="over")
+        if ga_kind == "ga":
+            r["scout"]["ga"] = "ga-1"
+        elif ga_kind == "grade_only":
+            r["scout"]["no_stake"] = "grade_only"
+        else:
+            r.update(research_only=True, slip_ok=False)
+        return r
+    a.tick(tmp_path, lambda m: state, [ga("1")], lambda u: True, send, now=1000)
+    a.tick(tmp_path, lambda m: state, [ga("2")], lambda u: True, send, now=2000)
+    assert sent == []
+    assert not a.preview(tmp_path, lambda m: state, [ga("3")], now=3000)["payloads"][0]["would_send"]
+    monkeypatch.setenv("SCOUT_GA_ALERT_GUARD", "0")
+    if "minGrade" not in filters:                      # rollback: the old 'all' / side modes sent it
+        a.tick(tmp_path, lambda m: state, [ga("4")], lambda u: True, send, now=9000)
+        assert len(sent) == 1
 
 
 # ------------------------------------------------------------------------------------------------ (2) flags + automated refusal
@@ -189,11 +209,18 @@ def test_check_one_and_potd_pass_automated():
 
 
 def test_automated_pools_and_potd_refuse_ga_with_flags_missing():
+    """Auto-build (Top picks and every mode, Build around this), Slip Studio, Build from this view and EV slips all draw legs from
+    workspace_api._slip_pool -> slip_quality.pool -> exclusion; POTD from potd.exclusion then check_leg(automated=True)."""
     import potd
     import slip_quality
     import units_all
     rec = _no_flags(_rec()[0])
+    plain = _rec(PLAIN)[0]
     assert slip_quality.exclusion(rec, NOW, None, True) == "no_stake"
+    legs, why = slip_quality.pool([rec, plain], now=NOW, research_ok=True)
+    assert [l["row_id"] for l in legs] == [str(plain["offer"]["offer_id"])] and why.get("no_stake") == 1
+    src = (ROOT / "workspace_api.py").read_text(encoding="utf-8")
+    assert "legs, why = sq.pool(recs, feeds={sport: snap.get(\"feeds\") or {}}, research_ok=True, table=table, by_book=per)" in src
     assert potd.exclusion("nba", rec, NOW, "2026-12-21") is not None
     assert not units_all.approved(rec["scout"])
 
@@ -297,6 +324,8 @@ def test_client_automated_and_alert_paths_read_the_guard():
     bell = (ROOT / "web" / "v3" / "bell.js").read_text(encoding="utf-8")
     assert re.search(r"function checkAlerts\(\) \{[^}]*C\.gaBlocked\(r\)", hub)
     assert "ga:r=>!!(C.gaBlocked&&C.gaBlocked(r))" in hub
+    # the card keeps its Add button on a manual_track row (NBA / NFL ga, #499 manual tracking); NHL / CBB stay "View only"
+    assert "${r.research_only&&!r.slip_ok&&!(R.me.features?.ga_guards&&r.manual_track===true)?`<div class=\"h-dec-act h-dec-view\">" in hub
     assert "r.slip_ok===false||(C.gaBlocked&&C.gaBlocked(r))||" in build
     assert bell.count("(H.ga && H.ga(r))") == 2
     assert "gaRow, gaBlocked, checkGenerated" in UPG
