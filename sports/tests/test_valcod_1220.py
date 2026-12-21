@@ -601,7 +601,10 @@ def test_an_expired_gate_file_gives_no_letter_through_the_cached_board(tmp_path,
     assert not any(r['policy'].get('letters') for r in json.loads(body)['rows'] if 'policy' in r)
     auth = next((tmp_path / vr.FOLDER).glob('*.json'))
     original = json.loads(auth.read_text())
-    for change in ({'evaluated_at': M.iso(M.NOW - timedelta(hours=7))}, {'producer': 'valcod-release-1220'},
+    future_count = [*original['passing_looks'][:-1],
+                    [original['passing_looks'][-1][0], original['counts']['settled_offers'] + 1]]
+    for change in ({'passing_looks': future_count},
+                   {'evaluated_at': M.iso(M.NOW - timedelta(hours=7))}, {'producer': 'valcod-release-1220'},
                    {'passing_looks': original['passing_looks'][:2]}, {'settle_rules': 'obsolete'},
                    {'evaluated_at': M.iso(M.NOW + timedelta(hours=1))}):
         changed = {**original, **change}

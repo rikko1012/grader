@@ -1098,11 +1098,12 @@ def board(root, sport, env=None, now=None):
     research_on = env.get("SCOUT_RESEARCH_1220") != "0"
     key = (doc["built_at"], id(doc), str(root), art, nsp._cache.get("key") if art else None, research_on)
     from . import valcod_release
-    bands = (env.get("SCOUT_MODEL_BANDS", "1") == "1" and
-             (physical_release.grades_on(sport, env) or valcod_release.grades_on(sport, env)))
+    gate = physical_release if sport in physical_release.SPORTS else valcod_release
+    bands = env.get("SCOUT_MODEL_BANDS", "1") == "1" and gate.grades_on(sport, env)
     key += (player_images.stamp(Path(root) / sport), bands)
     hit = _BOARD.get(sport)
-    key += valcod_board_key(root, sport, env)           # valcod-1220: a new / changed / expired cohort artifact re-gates
+    esports_key = valcod_board_key(root, sport, env)
+    key += esports_key           # valcod-1220: a new / changed / expired cohort artifact re-gates
     physical_key = physical_release.board_key(root, sport, env)
     key += physical_key
     if sport == "nhl":
@@ -1112,9 +1113,12 @@ def board(root, sport, env=None, now=None):
         return 200, hit[1]
     public = regate(doc, env)
     if bands:
+        # The same inputs form part of the physical/esports board keys above.
+        active = {p for p in ("prizepicks", "underdog") if gate._platform_on(p, env)}
         # A withdrawn decision must never reappear as a band. Only use unreleased forecasts.
         for i, row in enumerate(public["rows"]):
-            if "forecast" in row and not (doc["rows"][i].get("policy") or {}).get("letters"):
+            if ("forecast" in row and (row.get("offer") or {}).get("platform") in active
+                    and not (doc["rows"][i].get("policy") or {}).get("letters")):
                 band = _model_band(sport, row)
                 if band:
                     public["rows"][i] = dict(row, model_grade=band)
@@ -1126,7 +1130,9 @@ def board(root, sport, env=None, now=None):
         public.pop("research_boxes", None)
         public.pop("research_weather", None)
     body = _canon(public).encode("utf-8")
-    if (sport == "nhl" and nhl_key != nsp.nhl_board_key(env)) or physical_key != physical_release.board_key(root, sport, env):
+    if ((sport == "nhl" and nhl_key != nsp.nhl_board_key(env))
+            or physical_key != physical_release.board_key(root, sport, env)
+            or esports_key != valcod_board_key(root, sport, env)):
         # Keep research available during an atomic table swap. Do not cache
         # the interim response or carry a grade across a policy change.
         public["rows"] = [dict(row, policy=_withheld(row["policy"])) if (row.get("policy") or {}).get("letters")

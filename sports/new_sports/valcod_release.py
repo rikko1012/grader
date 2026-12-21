@@ -145,8 +145,10 @@ def _authority(path, st, now):
     try:
         at = protocol._t(doc["evaluated_at"]).timestamp()
         checks = doc["passing_looks"]
-        return (0 <= now - at < STALE_S and len(checks) == STREAK_K
-                and all(type(t) is int and type(n) is int and 0 < t <= at and n >= protocol.MIN_SETTLED
+        settled = doc["counts"]["settled_offers"]
+        return (0 <= now - at < STALE_S and isinstance(checks, list) and len(checks) == STREAK_K
+                and type(settled) is int
+                and all(type(t) is int and type(n) is int and 0 < t <= at and protocol.MIN_SETTLED <= n <= settled
                         for t, n in checks)
                 and all(t1 - t0 >= STREAK_GAP_S and n1 - n0 >= STREAK_NEW
                         for (t0, n0), (t1, n1) in zip(checks, checks[1:])))
@@ -822,6 +824,9 @@ def _streak(prev, eligible, at, settled):
     if not eligible:
         return []
     prev = [list(x) for x in (prev or [])][-STREAK_K:]
+    # Retractions, re-graded voids or a clock reversal invalidate the old sample milestones.
+    if prev and (prev[-1][1] > settled or prev[-1][0] > at):
+        prev = []
     if not prev or (at - prev[-1][0] >= STREAK_GAP_S and settled - prev[-1][1] >= STREAK_NEW):
         prev.append([int(at), int(settled)])
     return prev[-STREAK_K:]
