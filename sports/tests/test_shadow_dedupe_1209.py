@@ -243,10 +243,24 @@ def test_heldout_rows_identical_with_dedupe_on_and_off(tmp_path, monkeypatch, mo
         a, b = sn1._rows(h, out["1"]), sn1._rows(h, out["0"])
     elif model == "sm-nfl-2":
         a, b = nflv2.book_rows(h, out["1"], "2026-11-01T00:00:00Z"), nflv2.book_rows(h, out["0"], "2026-11-01T00:00:00Z")
-    else:       # nrm1._rows selects f.mean, a column shadow_forecasts does not have (pre-existing; reported, not changed)
-        return
+    else:
+        a, b = nrm1._rows(h, out["1"]), nrm1._rows(h, out["0"])
+        assert a[1] == RUNS[0]
+        assert sorted((r["line"], r["mean"], r["sm1_mean"], r["p_over"], r["y"]) for r in a[0]) == [
+            (3.5, 4.9, 4.0, P["D"], 6.0), (4.5, 4.9, 4.0, P["A"], 6.0)]
+    h.close()
     assert a[0] if isinstance(a, tuple) else a                    # the readers really return rows
     assert _norm(a) == _norm(b)
+
+
+def test_nrm1_reader_closes_even_on_query_error(tmp_path, monkeypatch):
+    p = tmp_path / "shadow.db"
+    con = shadow.db(p)      # missing nrm1_inputs
+    monkeypatch.setattr(nrm1, "db", lambda _: con)
+    with pytest.raises(sqlite3.OperationalError, match="nrm1_inputs"):
+        nrm1._rows(None, p)
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        con.execute("SELECT 1")
 
 
 def _last_per_key(p):
