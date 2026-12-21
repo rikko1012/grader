@@ -4,7 +4,6 @@ from datetime import datetime
 
 import pytest
 
-from sports.tests import test_new_sports_member_1211 as fixtures
 from tests.test_exchange_filters_1221_browser import choose, isolate_prices, price, supply  # noqa: F401
 from tests.test_iphone_welcome_member_browser import APPS, ROW, phone, settled, shot  # noqa: F401
 from tests.test_phase4_browser import offer, sleeper  # noqa: F401
@@ -181,16 +180,8 @@ def test_tools_apply_only_to_the_eligible_part_of_a_mixed_sportsbook(phone, env,
 ])
 def test_one_league_of_each_type(phone, env, sleeper, ns, monkeypatch, sport, stat, line):
     setup_nba(env, sleeper, monkeypatch)
-    if sport == "nhl":
-        # The generic member fixture uses ESPN. Hockey's authoritative IDs are NHL.
-        original = fixtures.proof
-
-        def hockey(o):
-            return dict(original(o), source="nhl", player_id="nhl:nhl:P-101", event_id="nhl:nhl:E-101")
-
-        monkeypatch.setattr(fixtures, "proof", hockey)
     base = league_offer(sport, "101", stat=stat, line=line, player="Jordan Avery")
-    publish(ns, monkeypatch, sport, [base])
+    publish(ns, monkeypatch, sport, [base], identity_source="nhl" if sport == "nhl" else None)
     monkeypatch.setenv(SW[sport], "1")
     start = datetime.fromisoformat(base["start"].replace("Z", "+00:00")).timestamp()
     supply(monkeypatch, [price(sport, "Jordan Avery", ["AAA", "BBB"], start, time.time()-1, stat=stat,

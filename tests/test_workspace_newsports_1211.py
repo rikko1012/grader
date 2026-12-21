@@ -77,11 +77,17 @@ def ns(env, monkeypatch, tmp_path):
     wn.reset()
 
 
-def publish(fx, monkeypatch, sport, offers, p_over=0.72, platform="prizepicks", art=None):
+def publish(fx, monkeypatch, sport, offers, p_over=0.72, platform="prizepicks", art=None, *, identity_source=None):
     """The background job's output for `sport`: offers file + shadow receipts, then member.run (wall clock)."""
     S.offers_file(fx.root, sport, offers, platform=platform)
     for o in offers:
-        S.put(fx.root, S.receipt(o, p_over=p_over, inputs_hash="h-" + o["offer_id"] + str(o["line"])))
+        ident = None
+        if identity_source:
+            # Keep provider-specific proofs inside this real member contract fixture.
+            prefix = f"{sport}:{identity_source}"
+            ident = dict(S.proof(o), source=identity_source, player_id=f"{prefix}:P-{o['offer_id']}",
+                         event_id=f"{prefix}:E-{o['offer_id']}")
+        S.put(fx.root, S.receipt(o, p_over=p_over, ident=ident, inputs_hash="h-" + o["offer_id"] + str(o["line"])))
     if art is not None:
         monkeypatch.setenv(nsp.ARTIFACT_ENV, str(art))
     monkeypatch.setenv(member.SNAPSHOT_ENV, "1")
