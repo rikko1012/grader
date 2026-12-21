@@ -663,6 +663,9 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 {
   & > #hub-decision > .h-rotation {margin-top:10px}
   & > #hub-decision > .h-rotation summary {min-height:44px}
   & > #hub-decision > .h-rotation summary b {font-size:13px}
+  & > #hub-decision > .h-dec-chance:has(.rx-grade-link) > .v3p-sk b {
+    display:flex;align-items:center;justify-content:center;min-height:32px;
+  }
   & > #hub-decision > .h-dec-chance .h-grade.rx-grade-link {
     display:inline-flex;align-items:center;justify-content:center;
     min-width:34px;min-height:32px;padding:3px 7px;border:1px solid var(--c-line2);
