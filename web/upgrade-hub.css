@@ -1697,7 +1697,7 @@ section.h-odds{min-width:0;margin:0 0 16px}
 /* Shared member entry, including members without an ESPN league. */
 #u-hub .h-ml-entry{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px;padding:16px 18px;
   border:1px solid var(--sc-edge,var(--h-line,currentColor));border-radius:var(--sc-r-md,14px);color:inherit;text-decoration:none;
-  background:linear-gradient(105deg,color-mix(in srgb,var(--sc-accent,#57b5fe) 12%,transparent),transparent 77%)}
+  background:color-mix(in srgb,var(--sc-accent,#57b5fe) 7%,transparent)}
 #u-hub .h-ml-entry strong{display:block;font-size:18px;letter-spacing:-.025em}
 #u-hub .h-ml-entry small{display:block;margin-top:4px;color:var(--sc-muted,inherit);font-size:14px;line-height:1.4}
 #u-hub .h-ml-entry>span:last-child{font-size:23px;color:var(--sc-accent,inherit)}
