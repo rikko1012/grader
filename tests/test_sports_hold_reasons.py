@@ -1,3 +1,4 @@
+import pytest
 import json
 
 import workspace_sports as ws
@@ -131,3 +132,10 @@ def test_role_guard_holds_read_as_projection_far_from_line():
     """rg-1203: the role-change hold uses the same short reasons as the other projection-vs-line holds."""
     assert record({'b':'role_low','t':'x'})['hold']['short']=='Projection far below line'
     assert record({'b':'role_high','t':'x'})['hold']['short']=='Projection far above line'
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

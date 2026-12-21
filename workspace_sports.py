@@ -72,6 +72,14 @@ HOLD_LABEL = "Model estimate"     # sweep-1212: the approved owner wording (was 
 # ua-1 (owner 2026-11-30 "Every prop, Leans 0.5U"): a lettered line, and a side with no letter yet, carries the grade's stake. Display
 # only: the sports forecast's own stake (in its content hash) stays 0 and Auto-build keeps gating on the letter.
 UA_REASON = "Stake from the grade: " + units_all.SPORTS_TABLE_TEXT + "."
+# ga-1 (owner 2026-12-21): sports-sp-1's stake table (sports/model/grade_policy._stake) without its forward-validation gate
+GA_STAKES = {"A": 1.0, "B": 0.5, "C": 0.0}
+GA_STAKE_TEXT = "Stake from the grade: A 1U, B 0.5U, C 0U."
+
+
+def ga_stake_open():
+    from gradecore.open_grades import is_open
+    return is_open("SPORTS_STAKE_OPEN")
 N4_STAKE_TEXT = "No stake: the market prices this side at least as high."     # = sports/board_view.N4_STAKE_TEXT
 PB_STAKE_TEXT = "No stake: this side's grade holds only when pushes are excluded."     # = board_view.PB_STAKE_TEXT
 # pb-2 (= sports/board_view PBASIS_* / CHANCE_EXCL_LABEL, Codex decision 2026-12-03 A): every record states its probability
@@ -858,6 +866,12 @@ def record_of(lg, doc, m, q, view):
             elif grade and legacy:
                 s_["stake_reason"] = UA_REASON
                 s_["validation"] = dict(s_["validation"], detail="Grader grade. " + UA_REASON)
+            elif grade in GA_STAKES and ga_stake_open():
+                # ga-1 (owner 2026-12-21, sports-sp-1 open): the letter's stake from the stake policy (A 1U, B 0.5U, C 0U)
+                # without the forward-validation gate. Rollback SPORTS_STAKE_OPEN=0 (or GRADE_ALL_OPEN=0): 'Stakes remain 0.'
+                u = GA_STAKES[grade]
+                s_.update(units=u, units_model=u, stake_reason=GA_STAKE_TEXT)
+                s_["validation"] = dict(s_["validation"], detail="Grader grade. " + GA_STAKE_TEXT)
         elif grade and (units_all.enabled() or offer_sides.enabled()):
             # Grader's side is not offered on this platform right now: no pick to stake (as CS2 / LoL) - no stake drawn, and
             # never 'Stakes remain 0' words beside it

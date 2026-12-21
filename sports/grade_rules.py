@@ -125,7 +125,11 @@ def mvlean_active(league, forecast_at):
 
 
 def sel_on(league=None, stat=None):
-    """SPORTS_SEL1 (default ON): sel-1 shows this league's listed stats as Lean."""
+    """SPORTS_SEL1 (default ON): sel-1 shows this league's listed stats as Lean. ga-1 (owner 2026-12-21): OPEN by default
+    (SPORTS_SEL1_OPEN / GRADE_ALL_OPEN, rollback =0): a past win-rate test no longer demotes a letter."""
+    from gradecore.open_grades import is_open
+    if is_open("SPORTS_SEL1_OPEN"):
+        return False
     return _on("SPORTS_SEL1", "1") and (league is None or (stat is None and league in SEL_STATS)
                                         or stat in SEL_STATS.get(league, ()))
 

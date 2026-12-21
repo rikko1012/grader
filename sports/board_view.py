@@ -23,6 +23,7 @@ from pathlib import Path
 from .model.grade_policy import STATES as _gp_states
 from .model.grade_policy import VERSION as GRADE_POLICY
 from .model.grade_policy import band as _band
+from gradecore.open_grades import is_open as _ga_open   # ga-1 (owner 2026-12-21): evidence-only gates open, =0 restores
 
 VERSION = "bv-1"
 WINDOWS = (10, 5)
@@ -108,7 +109,7 @@ def contain_reason(league, stat):
 
 def gate_reason(league, stat):
     """None when the market's Grader model passed its registered gate, else the member text (projection only)."""
-    if gate_state(stat) in GATE_PASSED:
+    if gate_state(stat) in GATE_PASSED or _ga_open("SPORTS_VALIDATION_OPEN"):   # ga-1: validation status no gate
         return None
     return GATE_TEXT.format(LG=(league or "").upper() or "Grader")
 
@@ -586,16 +587,17 @@ def sanity_check(mu, line, lean, l10=None, chances=(), last_at=None, now=None, p
     code = role_check(mu, line, chances) if role else None     # role=False: gradecheck's history (not shown then)
     if code:
         return code
-    if (played is not None and played < THIN_MIN) or (l10 is not None and l10[3] < THIN_MIN):
+    if ((played is not None and played < THIN_MIN) or (l10 is not None and l10[3] < THIN_MIN)) \
+            and not _ga_open("SPORTS_THIN_OPEN"):      # ga-1: a minimum-games hold (rollback SPORTS_THIN_OPEN=0)
         return "thin"
-    if last_at and now:
+    if last_at and now and not _ga_open("SPORTS_STALE_OPEN"):   # ga-1: data-age hold (rollback SPORTS_STALE_OPEN=0)
         gap = _days_between(last_at, now)
         if gap is not None and gap > STALE_DAYS:
             return "stale"
     if mu is not None and line < RATIO_MIN_LINE and mu < RATIO_LOW * line and l10 and l10[3] >= L10_MIN_N \
             and l10[0] >= SMALL_OVER_SHARE * l10[3] - 1e-9:
         return "small_low"
-    if lean and l10 and l10[3] >= L10_MIN_N:
+    if lean and l10 and l10[3] >= L10_MIN_N and not _ga_open("SPORTS_L10_OPEN"):   # ga-1 (rollback SPORTS_L10_OPEN=0)
         opp = l10[0] if lean == "under" else l10[1]
         if opp >= L10_CONTRA_SHARE * l10[3] - 1e-9:
             return "l10_contra"
@@ -1057,6 +1059,8 @@ def price_cap(platform, lean, own_po=None, mkc=None):
     m = side_market_chance(lean, own_po, mkc)
     if m is not None and m <= MAX_SIDE_MARKET + 1e-12:
         return None
+    if m is None and _ga_open("SPORTS_CAP3_NOPRICE_OPEN"):   # ga-1: no price to judge -> grade from the model chance;
+        return None                                       # the priced-long arm (owner rule Nov 8) stays (rollback =0)
     return {"b": "cap", "t": CAP_TEXT, "v": CAP_VERSION}
 
 
@@ -1217,7 +1221,7 @@ def cal_unfitted(league, stat, po, pu, pp, model, ca):
 def mark_cal_unfitted(x, why):
     """Apply cf-1 to one quote's signal x in place: letter -> Lean (side, chance and projection kept). -> True when a
     letter was demoted. A held quote (x["b"]) or one with no side has no letter to change and is left as it is."""
-    if not why or not x or x.get("b") or not x.get("ln"):
+    if not why or not x or x.get("b") or not x.get("ln") or _ga_open("SPORTS_CALFB_OPEN"):   # ga-1 (rollback =0)
         return False
     x["cfb"] = why
     x["cr"] = CALFB_VERSION

@@ -63,8 +63,14 @@ NBA_STATS8_ALL = ("pra", "pr", "pa", "ra", "steals", "blocks", "stocks", "turnov
 
 
 def nba_stats8_on():
-    """NBA_STATS8 - default OFF; only 1/true/yes/on turns the nba8-1 letters on."""
-    return os.environ.get("NBA_STATS8", "").strip().lower() in _ON
+    """NBA_STATS8 - default OFF; only 1/true/yes/on turns the nba8-1 letters on. ga-1 (owner 2026-12-21): ON while
+    SPORTS_NBA8_OPEN / GRADE_ALL_OPEN are open (rollback SPORTS_NBA8_OPEN=0 = NBA_STATS8 alone decides, as before)."""
+    return os.environ.get("NBA_STATS8", "").strip().lower() in _ON or _ga_nba8()
+
+
+def _ga_nba8():
+    from gradecore.open_grades import is_open
+    return is_open("SPORTS_NBA8_OPEN")
 
 
 def nba_stats8_shadow_on():
@@ -77,7 +83,7 @@ def nba8_tested(offer):
     balanced, full game, not promotional, an event, and BOTH sides offered right now (a balanced Underdog line with one
     side suspended is not a two-sided line at this moment). Flag independent (the shadow uses it too)."""
     get = offer.get if isinstance(offer, dict) else (lambda k, d=None: getattr(offer, k, d))
-    if (get("platform"), variant_of(offer)) not in NBA_STATS8_TESTED:
+    if (get("platform"), variant_of(offer)) not in NBA_STATS8_TESTED and not _ga_nba8():   # ga-1: every platform/variant
         return False
     if get("scope", "full_game") != "full_game" or get("promotional") or get("event_id") is None:
         return False
@@ -92,7 +98,9 @@ def nba8_models(base):
 
 
 def nba_stats8_markets():
-    """The nba8-1 stats gradable right now (empty with NBA_STATS8=0)."""
+    """The nba8-1 stats gradable right now (empty with NBA_STATS8=0). ga-1: all 8 while SPORTS_NBA8_OPEN is open."""
+    if _ga_nba8():
+        return frozenset(NBA_STATS8_ALL)
     return NBA_STATS8_PASSED if nba_stats8_on() else frozenset()
 
 

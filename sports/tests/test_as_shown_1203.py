@@ -543,3 +543,10 @@ console.log(JSON.stringify(G.map(c => ({name: c.name, html: tc(c.po, c.pu, c.pp,
         if x.get("pbasis") == "excl_push":
             assert "Chance excluding pushes · push " in h and 'data-basis="excl_push"' in h, c["name"]
     assert n >= 12
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")
