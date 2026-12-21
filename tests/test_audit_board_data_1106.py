@@ -297,12 +297,23 @@ def test_best_lines_lists_every_book_it_counts(monkeypatch):
     extra = [(_rec("sleeper", 29.5, {"payout": 1.8}, {"payout": 1.75}, "Sleeper"), True, "pickem", None),
              (_rec("dabble", 30.5, {"price": 1.85}, {"price": 1.92}, "Dabble"), False, "pickem", "Dabble price")]
     monkeypatch.setattr(me, "_extra_records", lambda srv, sport: extra)
-    ent = me.best_lines(None, "cs2", recs, {"feeds": {}}, time.time())["e1|p1|kills|Maps 1-2"]
+    now = time.time()
+    def comparison(t):
+        return me.best_lines(None, "cs2", recs, {"feeds": {}}, t)["e1|p1|kills|Maps 1-2"]
+    assert comparison(now)["n"] == 3  # a Dabble price without an expiry is unusable
+    expiry = int(now) + 120
+    deadline = datetime.fromtimestamp(expiry, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    extra[1][0]["offer"]["expires_at"] = deadline
+    ent = comparison(now)
     assert ent["n"] == 4
     assert [(b[0], b[1]) for b in ent["bk"]] == [("PrizePicks", 28.5), ("Sleeper", 29.5), ("Underdog", 29.5), ("Dabble", 30.5)]
     by = {b[2]: b for b in ent["bk"]}
     assert by["underdog"][3:] == ["1.90", "1.90"] and by["sleeper"][3:] == ["1.80x", "1.75x"]
-    assert by["dabble"][3:] == ["Dabble price 1.85", "Dabble price 1.92"]
+    assert by["dabble"][3:5] == ["Dabble price 1.85", "Dabble price 1.92"]
+    assert by["dabble"][5]["expires_at"] == deadline
+    expired = comparison(expiry)
+    assert expired["n"] == 3
+    assert expired["bk"] == [row for row in ent["bk"] if row[2] != "dabble"]
     js = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
     assert "bestOf(r)?.bk" in js and "${moreRows}" in js           # the card's Books and lines table lists them too
 

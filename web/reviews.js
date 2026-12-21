@@ -195,6 +195,7 @@
       $("more").hidden = !d.more;
     }).catch(function () {
       if (seq !== S.seq) return;
+      $("reviews").removeAttribute("aria-busy");
       list.textContent = "";
       list.appendChild(el("p", { class: "error", text: "Reviews couldn't load. Refresh to try again." }));
     });

@@ -60,12 +60,12 @@
   }
   // A new index can contain badges before portraits. Retry only while a visible player is missing.
   function retryVisible(sport) {
-    if (sport === 'cs2' || retry[sport] || attempts[sport] >= 4) return;
+    if (D.hidden || sport === 'cs2' || retry[sport] || attempts[sport] >= 4) return;
     retry[sport] = setTimeout(function () {
       retry[sport] = 0;
       if (D.hidden || LOADING[sport]) return;
       var sel = '#hub-rows tr[data-record^="' + sport + '|"] .h-c-player, #hub-detail[data-id^="' + sport +
-        '|"] .h-card-head, .u-face[data-rx-portrait="' + sport + '"]';
+        '|"] .h-card-head, .h-player-head[data-v3f-sport="' + sport + '"], .u-face[data-rx-portrait="' + sport + '"]';
       if (!Array.prototype.some.call(D.querySelectorAll(sel), function (el) {
         var r = el.getBoundingClientRect();
         return r.width && r.height && r.top < innerHeight && r.bottom > 0 && !el.querySelector('.v3f-img,.u-face-shot');
@@ -108,7 +108,11 @@
   function face(sport, name, pid) {
     if (!sport || !WITH[sport]) return null;               /* unknown sport / a sport without pictures: the monogram */
     want(sport);
-    return bySport(sport, String(name || '').trim(), pid ? String(pid) : '');
+    var match = bySport(sport, String(name || '').trim(), pid ? String(pid) : '');
+    // A retry may have expired with this sport filtered out or the app hidden.
+    // Re-arm for an incomplete visible face even when the index itself is fresh.
+    if (LAST[sport] && (!match || !match.i)) retryVisible(sport);
+    return match;
   }
   function sportOfKey(k) { var s = String(k || '').split('|')[0]; return WITH[s] ? s : ''; }
   /* a sport whose board has pictures gives every row an avatar (the monogram where there is no picture), so names stay aligned */
@@ -257,6 +261,7 @@
       var name = b ? b.textContent.trim() : '', bits = sp ? sp.textContent.split(' · ') : [];
       var sport = SPORT_OF[(bits[bits.length - 1] || '').trim()] || '';
       if (!WITH[sport] || !name) return;
+      if (h.dataset && h.dataset.v3fSport !== sport) h.dataset.v3fSport = sport;
       var box = h.querySelector(':scope > .u-face'), f = face(sport, name, recordPid(box, h.dataset && h.dataset.faceId));
       if (!box) { if (!anyPics(sport)) return; box = newBox(name, 24, 'h-face'); h.insertBefore(box, h.firstChild); }
       paint(box, f);
@@ -365,6 +370,7 @@
       }
     }).observe(D.documentElement, {childList: true, subtree: true});
   }
+  D.addEventListener('visibilitychange', function () { if (!D.hidden) schedule(); });
   setInterval(function () {
     if (D.hidden) return;
     Object.keys(SEEN).forEach(want);

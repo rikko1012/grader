@@ -205,14 +205,28 @@
       target: function () { return pickRow(); },
       body: function (el) {
         var dir = el && el.querySelector('.h-direction'), g = el && el.querySelector('.h-grade'), st = el && el.querySelector('.sc-stake'), ln = el && el.querySelector('.h-c-line>b');
-        var lines = [];
-        var sd = dir ? (txt(dir.querySelector('b')) || txt(dir)).replace(/[\u25b2\u25bc]/g, '').trim() + ' ' + txt(dir.querySelector('span')) : '';
-        lines.push('<li><b>' + esc(sd.trim() || 'Over / Under %') + '</b> Grader\u2019s side and its model estimate of the chance that side comes in at this line.</li>');
-        lines.push('<li><b>' + esc(g ? txt(g) : 'Letter') + '</b> The grade: the higher the letter, the higher the chance. <b>Lean Over</b> or <b>Lean Under</b> is Grader\u2019s side on a line that does not earn a letter.</li>');
-        lines.push('<li><b>' + esc(st ? txt(st) : 'Stake') + '</b> The units Grader puts on the pick. A letter can show 0U when a stake rule holds it; the card says why.</li>');
-        lines.push('<li><b>' + esc(ln ? (ln.firstChild && ln.firstChild.nodeType === 3 ? ln.firstChild.nodeValue.trim() : txt(ln)) : 'Line') + '</b> The line, the app it is on and when Grader last checked it. <b>Proj.</b> is Grader\u2019s projection.</li>');
+        var lines = [], band = el && el.querySelector('.h-model-band b');
+        var side = txt(dir && dir.querySelector('b')).replace(/[\u25b2\u25bc\u2197\u2198]/g, '').trim();
+        var chance = txt(dir && dir.querySelector('span'));
+        if (side && chance) lines.push('<li><b>' + esc(side + ' ' + chance) + '</b> The model\u2019s chance for this side at the listed line.</li>');
+        else if (side) lines.push('<li><b>' + esc(side) + '</b> Open the player card to check the evidence for this side.</li>');
+        if (band) {
+          lines.push('<li><b>Model estimate ' + esc(txt(band)) + '</b> The letter groups similar probabilities. Use it for research only.</li>');
+          lines.push('<li><b>Stake 0U</b> This estimate carries no stake and stays out of Auto-build.</li>');
+        } else if (g || st) {
+          lines.push('<li><b>' + esc(txt(g) || 'Grade') + '</b> Higher letters mean higher estimates. <b>Lean Over</b> and <b>Lean Under</b> show a side without a letter.</li>');
+          if (st) lines.push('<li><b>' + esc(txt(st)) + '</b> Units show the suggested stake. A grade can still have 0U. The card explains why.</li>');
+        } else {
+          lines.push('<li><b>Research</b> Open the player card to see what data is available for this line.</li>');
+        }
+        lines.push('<li><b>' + esc(ln ? (ln.firstChild && ln.firstChild.nodeType === 3 ? ln.firstChild.nodeValue.trim() : txt(ln)) : 'Line') + '</b> The app sets the line. <b>Proj.</b> is the estimate beside it.</li>');
         var h2h = el && el.querySelector('.h-s-h2h'), szn = el && el.querySelector('.h-s-season');
-        if (el && el.querySelector('.h-strip')) lines.push('<li><b>L5 \u00b7 L10 \u00b7 L20' + (h2h ? ' \u00b7 H2H' : '') + (szn ? ' \u00b7 SZN' : '') + '</b> The share of past results at this line that went Grader\u2019s side (pushes left out).</li>');
+        if (el && el.querySelector('.h-strip')) {
+          var windows = ['L5', 'L10', 'L20'];
+          if (h2h) windows.push('H2H');
+          if (szn) windows.push('SZN');
+          lines.push('<li><b>Past results</b> ' + list(windows) + ' use this line and exclude pushes.</li>');
+        }
         return '<ul class="sc-tour__ul">' + lines.join('') + '</ul>';
       }},
     {id: 'chips', title: 'Line chips', has: function () { return !!D.querySelector('#hub-rows .h-bump, #hub-rows .h-gap'); },
@@ -414,12 +428,30 @@
     if (!T.on) return;
     var step = T.list[T.i], t = step && step.target(), r = t && rectOf(t);
     var vw = innerWidth, vh = innerHeight, pad = 6;
+    /* After a resize the same table can become stacked player cards. Keep the *row*
+       in the viewport before calculating its spotlight, even when the old rect has
+       only a sliver left on screen. Do not scroll when the row is already visible. */
+    if (r && vw >= 640 && step.id === 'row') {
+      var safe = bars(), room = safe.bottom - safe.top - 24;
+      if (r.bottom - r.top <= room && (r.bottom > safe.bottom - 8 || r.top < safe.top + 8)) {
+        var pane = scroller(t);
+        if (pane) {
+          pane.scrollTop += Math.ceil(r.bottom - (safe.bottom - 12));
+          r = rectOf(t);
+        }
+      }
+    }
     if (r) {
       var L = Math.max(4, r.left - pad), Tp = Math.max(4, r.top - pad), R = Math.min(vw - 4, r.right + pad), B = Math.min(vh - 4, r.bottom + pad);
       T.spot.hidden = B <= Tp || R <= L;
       T.spot.style.cssText = 'left:' + L + 'px;top:' + Tp + 'px;width:' + Math.max(0, R - L) + 'px;height:' + Math.max(0, B - Tp) + 'px';
     } else T.spot.hidden = true;
     var c = T.card, cw = Math.min(400, vw - 24), b = bars();
+    /* The first row usually spans the whole board. Lay its key across the available width,
+       then keep only the explanations scrollable when a short viewport has less room. */
+    var isKey = vw >= 640 && step && step.id === 'row' && !!r;
+    if (isKey) cw = Math.min(1096, vw - 48);
+    c.style.maxHeight = isKey ? Math.max(238, Math.floor(Math.max(vh - r.bottom, r.top) - 32)) + 'px' : '';
     c.style.width = cw + 'px';
     var ch = c.offsetHeight, left, top;
     if (vw < 640) {
@@ -448,7 +480,7 @@
         at = fit();
         if (!at) { cw = cw0; ch = ch0; c.style.width = cw + 'px'; }
       }
-      if (at) { left = at[0]; top = at[1]; }
+      if (at) { left = isKey ? (vw - cw) / 2 : at[0]; top = at[1]; }
       else {                                                 /* no room beside it: the corner that covers the least of it */
         var best = null, y0 = Math.max(16, b.top + 12);
         [[16, y0], [vw - cw - 16, y0], [16, vh - ch - 16], [vw - cw - 16, vh - ch - 16]].forEach(function (p) {
@@ -458,6 +490,9 @@
         left = best[0]; top = best[1];
       }
     }
+    var copy = c.querySelector('.sc-tour__b'), remaining = copy.scrollHeight - copy.clientHeight;
+    copy.tabIndex = remaining > 2 ? 0 : -1;
+    copy.classList.toggle('sc-tour__continues', remaining - copy.scrollTop > 2);
     c.style.left = Math.round(Math.max(8, left)) + 'px';
     c.style.top = Math.round(Math.max(8, Math.min(vh - ch - 8, top))) + 'px';
   }
@@ -482,6 +517,9 @@
       D.getElementById('sc-tour-t').textContent = step.title;
       D.getElementById('sc-tour-b').innerHTML = step.body(Array.isArray(t) ? t[0] : t);
       T.card.querySelector('.sc-tour__acts').innerHTML = acts(step, k, n);
+      T.card.style.maxHeight = '';
+      T.card.style.width = '';
+      T.card.querySelector('.sc-tour__b').scrollTop = 0;
       reveal(t);                                             /* after the body is drawn: the card's real height decides the room */
       T.card.setAttribute('data-step', step.id);
       T.card.removeAttribute('aria-busy');
@@ -544,7 +582,7 @@
     if (!T.on) return;
     if (e.key === 'Escape' || e.key === 'Esc') { e.preventDefault(); e.stopImmediatePropagation(); close(); return; }
     if (e.key === 'Tab') {
-      var f = [].slice.call(T.card.querySelectorAll('button:not([disabled]), a[href]')).filter(vis);
+      var f = [].slice.call(T.card.querySelectorAll('button:not([disabled]), a[href], .sc-tour__b[tabindex="0"]')).filter(vis);
       if (f.length) {
         var a = D.activeElement, i = f.indexOf(a);
         if (i < 0 || (e.shiftKey && i === 0) || (!e.shiftKey && i === f.length - 1)) { e.preventDefault(); (e.shiftKey ? f[f.length - 1] : f[0]).focus(); }

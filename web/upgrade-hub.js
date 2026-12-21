@@ -906,7 +906,7 @@ export function mount(C) {
   // These probability bands are descriptive. Only the validated grade can rank a pick or authorise a slip.
   function estimateBand(r) {
     const s=r.scout;
-    if(!r.research_only||r.slip_ok!==false||r.extra||s.grade||s.chance_withheld||s.rotation_split||
+    if(!r.research_only||r.slip_ok!==false||r.extra||s.grade||s.chance_withheld||s.rotation_split||s.letter_held||s.reliability||
        !['cbb','cfb','nhl','mlb','wnba','valorant','cod'].includes(r.sport)||
        s.hold?.short!=='Model estimate'||!['over','under'].includes(s.side)||r.offer[s.side]?.offered!==true||
        !num(s.p_side)||s.p_side<=0.5||s.p_side>=1||s.offer_fact?.actionable===false||

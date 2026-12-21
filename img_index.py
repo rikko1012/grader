@@ -399,6 +399,8 @@ def index(srv, sport):
 
 
 def reset():
+    import img_dota
+    img_dota.reset()
     img_restart.reset()
     img_newsports.img_profiles.reset()
     with _LOCK:
