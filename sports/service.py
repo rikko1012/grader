@@ -258,8 +258,6 @@ def feed_state():
         return _OPS["v"]
     out = {"store_mb": None, "platforms": {}}
     try:
-        p = web.store.db_path()
-        out["store_mb"] = round(sum(f.stat().st_size for f in p.parent.glob(p.name + "*")) / 1e6, 1)
         with web.store_ro(budget_s=10) as con:
             # drain-1119: archive manifest totals only (a small table), FIRST - the former archive.stats() COUNT of
             # every hot offer walked the whole offer index after the sightings query under this 10 s budget and was
@@ -304,34 +302,22 @@ def feed_state():
         du = shutil.disk_usage(config.DATA_DIR)
         out["disk"] = {"total_mb": round(du.total / 1e6), "used_mb": round(du.used / 1e6),
                        "used_pct": round(100.0 * du.used / du.total, 1)}
-        areas, big = {}, (0, None)
-        for f in config.DATA_DIR.iterdir():
-            if f.is_dir():
-                n = 0
-                for x in f.rglob("*"):
-                    if x.is_file():
-                        sz = x.stat().st_size
-                        n += sz
-                        if sz > big[0]:
-                            big = (sz, x.relative_to(config.DATA_DIR).as_posix())
-            else:
-                n = f.stat().st_size
-                if n > big[0]:
-                    big = (n, f.name)
-            key = f.name.split(".")[0] if f.is_file() else f.name
-            areas[key] = areas.get(key, 0) + n
-        out["data_mb"] = {k: round(v / 1e6, 1) for k, v in sorted(areas.items(), key=lambda kv: -kv[1])}
-        out["largest_file"] = {"file": big[1], "mb": round(big[0] / 1e6, 1)}
     except (OSError, ValueError):
         pass
-    try:                                                # store-cap-1210: how the ingestion-pause cap is derived
-        from .worker import store_cap_detail
-        lf = out.get("largest_file") or {}
-        d = store_cap_detail(float(os.environ.get("SPORTS_STORE_MAX_MB", "1500")),
-                             largest_mb=lf.get("mb") if lf.get("file") else None)
-        out["store_cap"] = {k: (round(v, 1) if isinstance(v, float) else v) for k, v in d.items()}
-    except Exception:                                   # noqa: BLE001 - ops never fails on it
-        pass
+    try:
+        from . import storage_inventory
+        out.update(storage_inventory.sample(config.DATA_DIR))
+    except (OSError, ValueError):
+        # A fallback walk can hide this error and publish a false reserve.
+        out["storage_incomplete"] = True
+    else:
+        try:
+            from .worker import store_cap_detail
+            d = store_cap_detail(float(os.environ.get("SPORTS_STORE_MAX_MB", "1500")),
+                                 largest_mb=out["largest_file"]["mb"])
+            out["store_cap"] = {k: (round(v, 1) if isinstance(v, float) else v) for k, v in d.items()}
+        except Exception:                               # noqa: BLE001 - ops never fails on it
+            pass
     _OPS.update(t=time.time(), v=out)
     return out
 
@@ -408,23 +394,27 @@ def alerts(o):
             lim = ALERT_RULES["kalshi_stale_min"] if plat.startswith("kalshi") else ALERT_RULES["feed_stale_min"]
             if f.get("age_min") is None or f["age_min"] > lim:
                 out.append({"level": "warn", "code": "feed_stale", "detail": {"platform": plat, **f, "limit_min": lim}})
-    # the same measure the worker pauses on: the whole data directory against store_cap_mb (2026-11-05: the alert read
-    # canonical.db alone, so ingestion paused for ~14 h with no store_full alert)
-    mb = sum(v for v in (feeds.get("data_mb") or {}).values() if isinstance(v, (int, float))) or feeds.get("store_mb")
-    try:
-        from .worker import store_cap_mb
-        lf = feeds.get("largest_file") or {}
-        stop_mb = store_cap_mb(float(os.environ.get("SPORTS_STORE_MAX_MB", "1500")), None,   # read now, as before
-                               lf.get("mb") if lf.get("file") else None)[0]   # positional: tests stub it with *a
-    except Exception:                                   # noqa: BLE001 - the alert never breaks ops
-        stop_mb = float(os.environ.get("SPORTS_STORE_MAX_MB", "1500"))
-    warn_mb = 0.8 * stop_mb
-    if ALERT_RULES["store_warn_mb"] is not None:
-        warn_mb = min(ALERT_RULES["store_warn_mb"], warn_mb)
-    if mb is not None and mb >= stop_mb:
-        out.append({"level": "page", "code": "store_full_ingest_paused", "detail": {"store_mb": mb, "max_mb": stop_mb}})
-    elif mb is not None and mb >= warn_mb:
-        out.append({"level": "warn", "code": "store_large", "detail": {"store_mb": mb, "max_mb": stop_mb}})
+    if feeds.get("storage_incomplete"):
+        out.append({"level": "warn", "code": "storage_scan_incomplete",
+                    "detail": {"reason": "Data directory usage and rewrite reserve unavailable"}})
+    else:
+        # the same measure the worker pauses on: the whole data directory against store_cap_mb (2026-11-05: the alert read
+        # canonical.db alone, so ingestion paused for ~14 h with no store_full alert)
+        mb = sum(v for v in (feeds.get("data_mb") or {}).values() if isinstance(v, (int, float))) or feeds.get("store_mb")
+        try:
+            from .worker import store_cap_mb
+            lf = feeds.get("largest_file") or {}
+            stop_mb = store_cap_mb(float(os.environ.get("SPORTS_STORE_MAX_MB", "1500")), None,   # read now, as before
+                                   lf.get("mb"))[0]   # positional: tests stub it with *a
+        except Exception:                                   # noqa: BLE001 - the alert never breaks ops
+            stop_mb = float(os.environ.get("SPORTS_STORE_MAX_MB", "1500"))
+        warn_mb = 0.8 * stop_mb
+        if ALERT_RULES["store_warn_mb"] is not None:
+            warn_mb = min(ALERT_RULES["store_warn_mb"], warn_mb)
+        if mb is not None and mb >= stop_mb:
+            out.append({"level": "page", "code": "store_full_ingest_paused", "detail": {"store_mb": mb, "max_mb": stop_mb}})
+        elif mb is not None and mb >= warn_mb:
+            out.append({"level": "warn", "code": "store_large", "detail": {"store_mb": mb, "max_mb": stop_mb}})
     disk = feeds.get("disk") or {}
     if disk.get("used_pct") is not None and disk["used_pct"] >= 90:
         out.append({"level": "page", "code": "disk_90", "detail": disk})
