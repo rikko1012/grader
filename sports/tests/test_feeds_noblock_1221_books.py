@@ -143,3 +143,15 @@ def test_one_withdrawn_event_never_counts_as_a_last_ok_read(db, monkeypatch):
     book_worker.run_once(db, ("nba",), NOW, {"betrivers": prov}, probe=False)
     st = store.provider_state(db, "betrivers")
     assert st["failures"] == 0 and not st["cooldown_until"] and not st["last_ok_at"]
+
+
+def test_a_broken_route_stops_after_three_404s_not_every_event(db, monkeypatch):
+    """Review: on base the first 404 stopped the provider (1 request). A route that answers 404 for every event must not cost a
+    request per due event before failing: it stops after GONE_STOP reads with no good one."""
+    games = [_game(f"g{i}", 60 + i) for i in range(8)]
+    fake = Net({g.provider_event_id for g in games})
+    monkeypatch.setattr(betrivers.net, "get_json", fake)
+    s = book_worker.run_once(db, ("nba",), NOW, {"betrivers": Rivers(games)}, probe=False)
+    assert len([u for u in fake.calls if "/betoffer/event/" in u]) == book_worker.GONE_STOP
+    assert "every event read answered 404" in s["providers"]["betrivers"]["error"]
+    assert store.provider_state(db, "betrivers")["failures"] == 1

@@ -720,6 +720,7 @@ def _dabble_read_lists_polite(st, p, feed, now, fetch, kw, over_budget, budget):
             st["fixtures_next_at"] = now                       # owed: read first next poll
             return
         comps = _dabble_comps(st, p, feed, now, fetch, kw)
+        st["lists_read_at"] = now                              # a real answer (200 / 304), the newest-read stamp may use it
     held = st.setdefault("fixture_lists", {})                  # sport -> (etag, [(fid, start)] all open, competition id)
     owed = st.pop("lists_owed", None)
     old, found, sk, still = st.get("fixtures") or {}, {}, {}, []
@@ -751,6 +752,7 @@ def _dabble_read_lists_polite(st, p, feed, now, fetch, kw, over_budget, budget):
                 rows, moved_ok = parse_dabble_fixtures(_json(raw), now, 10 ** 9), False
                 held[sport] = (etag, rows, comps[sport])
             del raw
+            st["lists_read_at"] = now
         except FetchError as e:
             if e.status in (403, 429) or e.retry_after:
                 raise
@@ -987,17 +989,23 @@ def poll_dabble(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
         live = kept
         # least recently read first, so a poll cut short by its time budget reads the others next time
         order = sorted(live, key=lambda x: ((cache.get(x[1]) or {}).get("at") or 0, x[0]))
+        tried = st.setdefault("detail_tried", {}) if polite else {}   # review: fid -> last FAILED read (non-refusal)
+        for fid in [f for f in tried if f not in {x[1] for x in live}]:
+            del tried[fid]
+
+        def last_try(fid):
+            return max((cache.get(fid) or {}).get("at") or 0, tried.get(fid) or 0)
         if polite:                                                 # most overdue first (never read = due now), then nearest
-            order = sorted(live, key=lambda x: (((cache.get(x[1]) or {}).get("at") or 0)
-                                                + dabble_interval(pol, feed, x[0], now), x[0]))
+            order = sorted(live, key=lambda x: (last_try(x[1]) + dabble_interval(pol, feed, x[0], now), x[0]))
         stopped = waits = 0
         for i, (start, fid, sport) in enumerate(order):
             c = cache.get(fid)
             if c and any((o["sport"], o["event_start"], o["game_id"]) != (sport, start, fid) for o in c["offers"]):
                 cache.pop(fid, None)
                 c = None
-            if polite and c and now - c["at"] < dabble_interval(pol, feed, start, now):
-                pass                                               # not due by the ladder: its last read stands (until stale)
+            if polite and last_try(fid) and now - last_try(fid) < dabble_interval(pol, feed, start, now):
+                pass                                               # not due by the ladder: its last read stands (until stale);
+                #                                                    a failed read waits its rung too (never re-asked every poll)
             elif attempted and (stopped or over_budget()):
                 stopped += 1                                       # not read this poll: its last read stays until stale
             elif polite and (waits or not reqs.take(now)):
@@ -1024,15 +1032,20 @@ def poll_dabble(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
                         c = cache[fid] = {"etag": etag, "offers": o, "skipped": sk, "at": now}
                     ok += 1
                     in_a_row = 0
+                    tried.pop(fid, None)
                 except FetchError as e:
                     if e.status in (403, 429) or e.retry_after:
                         raise
                     failed += 1
                     in_a_row += 1
+                    if polite:
+                        tried[fid] = now
                     if in_a_row >= feed["max_failures_in_a_row"]:
                         raise FetchError(f"{in_a_row} fixture reads failed in a row ({str(e)[:30]})")
                 except ValueError:
                     failed += 1
+                    if polite:
+                        tried[fid] = now
             if c and now - c["at"] <= feed["stale_after_s"]:      # a fixture not read this time keeps its last read until stale
                 offers.extend(c["offers"])
                 for k, v in c["skipped"].items():
@@ -1045,7 +1058,9 @@ def poll_dabble(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
             skipped["not read this poll (time budget)"] = stopped
         if waits:
             skipped["not read this poll (request budget)"] = waits
-        if (attempted if polite else live) and not ok:
+        # polite: a poll often reads one or two due fixtures, so ONE failed read (a withdrawn fixture still listed, a timeout)
+        # is not a provider failure (it waits its rung, above); two or more reads all failing is
+        if (attempted >= 2 if polite else live) and not ok:
             raise FetchError("every fixture read failed")
     except FetchError as e:
         _dabble_withdrawn(st, feed, now)
@@ -1058,18 +1073,23 @@ def poll_dabble(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
     if len(offers) > feed["max_offers"]:
         skipped["over the row cap"] = len(offers) - feed["max_offers"]
         offers = offers[:feed["max_offers"]]
+    # review: only a real answer counts (a fixture read or a list / competitions answer); a poll whose lists were all
+    # budget-skipped (fixtures_at still advances) is not a read
     newest = max([c["at"] for c in cache.values() if c.get("at") is not None]
-                 + ([st["fixtures_at"]] if st.get("fixtures_at") is not None else []), default=None) if polite else now
+                 + ([st["lists_read_at"]] if st.get("lists_read_at") is not None else []), default=None) if polite else now
     if polite and newest is None:
         # feeds-noblock-1221: nothing read yet and no request budget this poll (e.g. a restart inside a spent hour): no
         # publication, no "ok" for reads that never happened; the next poll tries again.
         st.update(skipped=skipped, read_phase=None, next_at=now + feed["poll_s"])
         return st
+    prev_at = st.get("at")
     st.update(offers=offers, skipped=skipped, parsed_at=now, fixtures_read=len(live),
               deadlines=_dabble_deadlines(offers, feed), resumed_at=None, read_phase=None, last_status=None)
     on_success(st, feed, now)
     if polite:
-        st["at"] = min(now, newest)          # the newest real read, never a poll that read nothing
+        # the newest real read, never a poll that read nothing; never backwards (a newest-read fixture that started and left the
+        # cache must not lower the stamp: shared_with_dabble keeps a newer stamp's answer over an older one)
+        st["at"] = max(min(now, newest), prev_at or 0) or None
     if polite:
         st["ramp_step"] = None if step is None or step + 1 >= len(ramp) else step + 1
     if pickem_extra.enabled():
@@ -1081,7 +1101,8 @@ def poll_dabble(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
             free = 0 if waits else min(free, reqs.left(now))
 
             def extra_fetch(url, **k):
-                reqs.take(now)
+                if not reqs.take(now):                     # never a request past the budget (pickem_extra: invalid answer)
+                    raise ValueError("request budget")
                 return fetch(url, **k)
         try:
             pickem_extra.refresh(st, p, now, extra_fetch, sleep, clock, t0 + budget, free)
@@ -1864,7 +1885,7 @@ def health(now=None):
                 row.update({k: st[k] for k in ("resumed_at", "resume_error", "read_phase", "budget_error") if st.get(k)})
                 if st.get("_budget") is not None:          # feeds-noblock-1221: the request budget, as ops reads it
                     b = st["_budget"]
-                    row.update(requests_last_hour=b.used_hour(now), requests_per_hour_cap=b.per_hour,
+                    row.update(requests_last_hour=b.count_hour(now), requests_per_hour_cap=b.per_hour,
                                requests_per_poll_cap=b.per_poll, probe_pending=bool(st.get("probe")),
                                ramp_step=st.get("ramp_step"), polite=_dabble_polite())
             if row["enabled"] and st.get("extra_status") and pickem_extra.enabled(pid):

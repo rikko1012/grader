@@ -40,6 +40,11 @@ class Budget:
         self._trim(now)
         return len(self.sent)
 
+    def count_hour(self, now):
+        """used_hour without trimming: safe to call from another thread (health), never changes the budget."""
+        cut = now - HOUR
+        return sum(1 for t in list(self.sent) if t > cut)
+
     def start_poll(self, cap=None):
         """A new poll: the per-poll count restarts; cap (<= per_poll) is a ramp-up limit after a hold or restart."""
         self.poll_used = 0

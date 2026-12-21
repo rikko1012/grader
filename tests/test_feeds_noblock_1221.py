@@ -307,3 +307,72 @@ def test_empty_slate_is_ok_after_the_lists_are_read(tmp_path):
     src = Slate(per_sport=0)
     st = run(tmp_path, src, NOW, 5)
     assert st["at"] == NOW and st["failures"] == 0 and st["offers"] == []
+
+
+# ------------------------------------------------------------------------------------------ review (feeds-noblock-1221)
+
+def test_one_dead_fixture_is_neither_a_provider_failure_nor_re_asked_every_poll(tmp_path):
+    """Review: polite polls often read ONE due fixture. A fixture still listed but answering 404 must not fail the whole
+    provider (backoff + probe, every Dabble line hidden), and must wait its rung instead of being asked on every poll."""
+    src = Slate(per_sport=2, first=20 * HOUR)
+    run(tmp_path, src, NOW, 5)                               # first poll reads everything
+    dead = "cs2-00"
+    real = Slate.__call__
+
+    def fetch(url, etag=None, timeout=None, tries=None):
+        if url.endswith("/" + dead):
+            src.calls.append((url, etag, tries))
+            raise bp.FetchError("HTTP 404", status=404)
+        return real(src, url, etag, timeout, tries)
+    src.details.pop(dead)
+    n0 = len(src.calls)
+    st = bp.state("dabble")
+    st["by_fixture"][dead]["at"] -= 720                       # only the dead fixture is due
+    st = run(tmp_path, fetch, NOW + 180, 5)
+    assert st["failures"] == 0 and not st.get("probe") and st["backoff_until"] == 0
+    assert st["offers"]
+    asked = [u for u, *_ in src.calls[n0:] if u.endswith("/" + dead)]
+    assert len(asked) == 1
+    run(tmp_path, fetch, NOW + 360, 5)                       # next poll: the dead fixture waits its 720 s rung
+    run(tmp_path, fetch, NOW + 540, 5)
+    assert len([u for u, *_ in src.calls[n0:] if u.endswith("/" + dead)]) == 1
+
+
+def test_lists_skipped_by_the_budget_are_not_a_read(tmp_path, monkeypatch):
+    """Review: a poll whose list reads were all budget-skipped never advances `at` (no 'ok' for reads that did not happen)."""
+    src = Slate(per_sport=2, first=20 * HOUR)
+    run(tmp_path, src, NOW, 5)
+    st = bp.state("dabble")
+    at = st["at"]
+    st["fixtures_next_at"] = NOW + 100                        # lists due, but the hour is spent
+    st["_budget"].sent.extend([NOW + 99] * 400)
+    st = run(tmp_path, src, NOW + 180, 5)
+    assert st["at"] == at
+
+
+def test_at_never_goes_backwards(tmp_path):
+    """Review: shared_with_dabble keeps a newer stamp's answer over an older one, so `at` must never decrease when the
+    newest-read fixture leaves the cache (started / withdrawn)."""
+    src = Slate(per_sport=2, first=20 * HOUR)
+    run(tmp_path, src, NOW, 5)
+    st = bp.state("dabble")
+    fid = sorted(st["by_fixture"])[0]
+    st["by_fixture"][fid]["at"] = st["at"] = NOW + 170        # as if this one fixture was read later
+    st["fixtures"].pop(fid)                                   # ... and then left the slate
+    st = run(tmp_path, src, NOW + 180, 5)                    # nothing else is due
+    assert fid not in st["by_fixture"] and st["at"] == NOW + 170
+
+
+def test_health_count_never_trims_the_budget(tmp_path):
+    src = Slate(per_sport=2)
+    run(tmp_path, src, NOW, 5)
+    b = bp.state("dabble")["_budget"]
+    before = list(b.sent)
+    assert b.count_hour(NOW + 2 * HOUR) == 0 and b.sent == before
+
+
+def test_extra_reads_never_pass_the_budget(tmp_path, monkeypatch):
+    monkeypatch.setenv("SCOUT_DABBLE_REQ_PER_POLL", "3")
+    src = Slate(per_sport=2)
+    run(tmp_path, src, NOW, 5)
+    assert len(src.calls) <= 3

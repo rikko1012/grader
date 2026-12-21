@@ -652,6 +652,11 @@ def _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared=None):
                 _ok_at(db, name, key, seen, now)
             if budget is not None:
                 budget.spent(name, key, fetch_s=t1 - t0, write_s=budget.clock() - t1, reads=1)
+            if withdrawn and gone[name] >= GONE_STOP and not read_ok.get(name):
+                # review: a broken route answers 404 for every event; stop after GONE_STOP of them (the base rule stopped
+                # after one) instead of asking every due event of the league before failing
+                failed[name] = FetchResult(requests=gone[name], http_status=404,
+                                           error=f"every event read answered 404 ({gone[name]})")
         for name, n in gone.items():                    # every event read of this league answered 404: the route, not the
             if n >= 2 and not read_ok.get(name) and name not in failed:          # events, is broken -> a provider failure
                 failed[name] = FetchResult(requests=n, http_status=404, error=f"every event read answered 404 ({n})")
@@ -662,6 +667,9 @@ def _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared=None):
                 if g[0] == name:
                     g[3].setdefault("time_skipped", {})[key] = why
     return failed
+
+
+GONE_STOP = 3                                       # feeds-noblock-1221 review: 404s in a row (no good read) -> provider fails
 
 
 def run_once(db, leagues=LEAGUES, now=None, provs=None, probe=True, sink=None, tiers=None, budget=None, until=None):
