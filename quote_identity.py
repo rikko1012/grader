@@ -12,7 +12,7 @@ import unicodedata
 from collections import defaultdict
 
 from scripts import novig_coverage as nv
-from sports.new_sports.identity import _NHL_CLUBS, _NHL_SHORT
+from price_contracts.nhl_clubs import _NHL_CLUBS, _NHL_SHORT
 
 SPORTS = ("cs2", "lol", "dota", "valorant", "cod", "nba", "nfl", "nhl", "wnba",
           "mlb", "cbb", "cfb", "soccer", "tennis")

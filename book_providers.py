@@ -80,7 +80,7 @@ def enabled(pid):
     """The provider's own flag is "1". dfs-2 boards (Splash, EPICK) also need their board flag (config "board_flag",
     SCOUT_DFS_<KEY>): either one "0" = the provider does not exist on this server (no poller, no tab, no request)."""
     p = providers().get(pid)
-    if not p or os.environ.get(p["flag"], os.environ.get(p.get("default_flag", ""), "0")) != "1":
+    if not p or not p.get("flag") or os.environ.get(p["flag"], os.environ.get(p.get("default_flag", ""), "0")) != "1":
         return False
     return not p.get("board_flag") or os.environ.get(p["board_flag"], "0") == "1"
 

@@ -818,7 +818,7 @@ def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
             # At most one more of the replaced game slots, and only after both primary reads succeeded.
             # Never spend a player retry or extend the worker deadline.
             try:
-                import supplemental_exchanges
+                from sports import supplemental_exchanges
                 prices = out["games"].get(league, {}).get("kalshi", {})
                 out["supplemental"] = supplemental_exchanges.collect(
                     league, prices, out["player_prices"], parse_utc(observed_at).timestamp() + JOB_TIMEOUT_S - 30)

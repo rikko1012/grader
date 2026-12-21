@@ -263,7 +263,7 @@ def test_full_worker_and_bounded_shared_transport(isolated, monkeypatch):
                        period="full_game", stat="shots_on_goal")
             yield dict(ask, other="must not leak", source_id=book+"-unknown")
             yield ask
-    monkeypatch.setitem(sys.modules, "supplemental_exchanges", SimpleNamespace(offers=exchange))
+    monkeypatch.setitem(sys.modules, "sports.supplemental_exchanges", SimpleNamespace(offers=exchange))
     def bridge(srv, path, query):
         assert path == "/api/sports/newsports/board" and query["supplemental"] == "1"
         status, data = api_newsports.board(SimpleNamespace(query=query))
@@ -363,7 +363,7 @@ def test_indexed_full_slate_keeps_only_real_prices_and_no_account_fields(monkeyp
         yield dict(raw, source_id="untrusted", unused="discard")
         for i in range(50_000):
             yield dict(raw, source_id=f"CAL-{i:06d}")
-    monkeypatch.setitem(sys.modules, "supplemental_exchanges", SimpleNamespace(offers=exchange))
+    monkeypatch.setitem(sys.modules, "sports.supplemental_exchanges", SimpleNamespace(offers=exchange))
     blob = job.panel("nhl", t)
     assert b"discard" not in blob and len(blob) <= job.CAP + 100
     doc = {"sport": "nhl", "supplemental_books": json.loads(blob)}

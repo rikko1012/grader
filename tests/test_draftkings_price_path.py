@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 import book_providers
-import draftkings_prices as prices
+from price_contracts import draftkings_prices as prices
 import workspace_api
 import workspace_books
 import workspace_draftkings as dk

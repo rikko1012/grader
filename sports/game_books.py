@@ -5,7 +5,7 @@ import math
 import os
 import re
 from datetime import datetime, timedelta, timezone
-import draftkings_prices
+from price_contracts import draftkings_prices
 from . import config
 from .games import imported as _imported
 

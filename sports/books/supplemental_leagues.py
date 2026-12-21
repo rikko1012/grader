@@ -12,7 +12,7 @@ import time
 from datetime import datetime, timezone
 from itertools import islice
 
-import supplemental_books as quotes
+from price_contracts import player_prices as quotes
 from .. import flags
 
 SOURCES = quotes.SPORTSBOOKS
@@ -136,7 +136,7 @@ def panel(sport, now=None):
     exchanges = {k for k in quotes.EXCHANGES if os.getenv("SCOUT_BOOK_" + k.upper()) != "0"}
     if exchanges and os.getenv("SCOUT_SUPPLEMENTAL_EXCHANGES") != "0":
         try:
-            from supplemental_exchanges import offers
+            from sports.supplemental_exchanges import offers
             batch = (r for r in islice(offers(sport, now), ROWS * 2)
                      if r.get("sport") == sport and r.get("book") in exchanges)
             chunks.extend(_compact(batch, CAP, now))

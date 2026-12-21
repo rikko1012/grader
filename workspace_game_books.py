@@ -5,7 +5,7 @@ import time
 from datetime import datetime, timezone
 from functools import lru_cache
 
-import draftkings_prices
+from price_contracts import draftkings_prices
 
 import esports_stale
 from gradecore import winner

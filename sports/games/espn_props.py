@@ -23,7 +23,7 @@ import json
 import math
 from collections import Counter
 
-from draftkings_prices import american
+from price_contracts.draftkings_prices import american
 
 from .. import markets, net
 from .espn_game import CORE, ref_id

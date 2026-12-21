@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-import supplemental_exchanges as se
+from sports import supplemental_exchanges as se
 from sports import kalshi_pace as pace, net
 from sports.new_sports import entities, member
 from sports.new_sports.archive import save

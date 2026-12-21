@@ -3,7 +3,7 @@ import json
 import time
 import copy
 
-import draftkings_prices
+from price_contracts import draftkings_prices
 import workspace_books as wb
 import workspace_game_books
 

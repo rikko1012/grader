@@ -8,7 +8,7 @@ import math
 import re
 from dataclasses import dataclass
 
-import supplemental_books as quotes
+from price_contracts import player_prices as quotes
 from . import fanduel
 
 
