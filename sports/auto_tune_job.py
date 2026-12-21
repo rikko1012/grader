@@ -18,8 +18,10 @@ Rows (read-only, last WINDOW_DAYS days, the RAW chance each hook receives):
   tennis      last per (event, player, stat, period, platform, line); the chance AFTER px-1 (offer_contracts.expansion_px,
               the layer offer_contracts.expansion_cal_tier receives); lines whose payout is not published skipped (the hook
               never maps them); projection - actual logged as the projection bias.
-  new sports  new_sports/forecast-receipts.db (status ok, made before the start; last per platform / offer / line) joined to
-              settlement-receipts.db (latest receipt of the offer); key "<market>|<period>" (new_sports_policy.grade's key).
+  new sports  new_sports/forecast-receipts.db + settlement-receipts.db, hot AND sealed (receipt_archive), full identity
+              and the favoured side's own receipt only (new_sport_rows; review 2); key "<market>|<period>".
+Every row carries ev (the real event id), known (when its result became known) and cls (its line class); a reader's
+refused rows are counted by reason and logged with the day's step (review 2).
 Writes only <SPORTS_DATA_DIR>/auto_tune/ (gradecore.autotune.default_dir).
 """
 from __future__ import annotations
@@ -70,13 +72,42 @@ def _favoured(po, pu):
 
 
 # ------------------------------------------------------------------------------------------------------------ NBA / NFL
-def sm1_rows(learning, inputs, league, now):
-    """Settled sm-1 rows of one league in the window (see the module note). Memory ~ one tuple per chosen prop."""
+def _variant_of(scon, rid, memo):
+    """The offer record's line class (standard / goblin / demon / balanced / alternate ...) from the canonical store, or None."""
+    if scon is None or not rid:
+        return None
+    if rid in memo:
+        return memo[rid]
+    v = None
+    try:
+        x = scon.execute("SELECT payload FROM records WHERE record_id = ?", (rid,)).fetchone()
+        if x:
+            import zlib
+            body = x[0]
+            try:
+                body = zlib.decompress(body)
+            except (zlib.error, TypeError):
+                pass
+            doc = json.loads(body)
+            v = doc.get("variant") or doc.get("odds_type") or "standard"
+    except (sqlite3.Error, ValueError, TypeError, AttributeError):
+        v = None
+    memo[rid] = v
+    return v
+
+
+def sm1_rows(learning, inputs, league, now, store=None, counts=None):
+    """Settled sm-1 rows of one league in the window (see the module note). Memory ~ one tuple per chosen prop. review 2:
+    each row carries its event id (ev, the judge's cluster), the settlement time (known) and its line class (cls, from the
+    offer record; a row whose class cannot be read is dropped and counted - specials are never pooled with standard lines)."""
+    counts = {} if counts is None else counts
     lcon = _ro(learning)
     if lcon is None:
         return []
     from .model.cal import _offer_id
     icon = _ro(inputs)
+    scon = _ro(store) if store else None
+    memo = {}
     last = {}
     try:
         q = ("SELECT forecast_id, league, stat, event_id, platform, line, p_over, p_under, status, value, forecast_at, "
@@ -92,20 +123,25 @@ def sm1_rows(learning, inputs, league, now):
             key = (ev, plat, _offer_id(rid, plat) if rid else fid, st, float(line))
             cur = last.get(key)
             if cur is None or (fat or "") > (cur[5] or ""):
-                last[key] = (st, float(line), po, pu, float(value), fat, sat)
+                last[key] = (st, float(line), po, pu, float(value), fat, sat, ev, rid)
+        out = []
+        for st, line, po, pu, value, fat, sat, ev, rid in last.values():
+            fv = _favoured(po, pu)
+            if fv is None:
+                continue
+            variant = _variant_of(scon, rid, memo)
+            if variant is None:
+                at._count(counts, "class_unknown")
+                continue
+            side, p = fv
+            won = (value > line) if side == "over" else (value < line)
+            out.append({"key": f"{st}|full_game", "side": side, "p": p, "y": 1 if won else 0, "t": fat or sat,
+                        "known": sat or fat, "ev": ev, "cls": at.line_class(variant), "actual": value})
     finally:
         lcon.close()
-        if icon is not None:
-            icon.close()
-    out = []
-    for st, line, po, pu, value, fat, sat in last.values():
-        fv = _favoured(po, pu)
-        if fv is None:
-            continue
-        side, p = fv
-        won = (value > line) if side == "over" else (value < line)
-        out.append({"key": f"{st}|full_game", "side": side, "p": p, "y": 1 if won else 0, "t": sat or fat,
-                    "actual": value})
+        for c in (icon, scon):
+            if c is not None:
+                c.close()
     return out
 
 
@@ -133,23 +169,27 @@ def sm1_seed(league):
 
 
 # ------------------------------------------------------------------------------------------------------- soccer / tennis
-def expansion_rows(sport, now):
+def expansion_rows(sport, now, counts=None):
     from . import expansion_board as boards
     from offer_contracts import expansion_px, expansion_reliability as reliability
+    counts = {} if counts is None else counts
     con = _ro(boards.root(sport) / "forecasts.db")
     if con is None:
         return []
     last = {}
     try:
         cur = con.cursor()
-        cur.execute("SELECT f.payload, json_extract(r.payload, '$.outcome'), json_extract(r.payload, '$.actual') "
-                    "FROM forecasts f JOIN reviews r ON r.rowid = (SELECT max(x.rowid) FROM reviews x WHERE x.forecast_id = f.id) "
-                    "WHERE json_extract(f.payload, '$.made_at') >= ?", (_cutoff(now),))
+        # review 2 (E): selected by the REVIEW's time (when the result became known), so a late review of an older forecast
+        # and a corrected review (a later row) are in; the latest review of each forecast decides
+        cur.execute("SELECT f.payload, json_extract(r.payload, '$.outcome'), json_extract(r.payload, '$.actual'), r.made_at "
+                    "FROM reviews r JOIN forecasts f ON f.id = r.forecast_id "
+                    "WHERE r.rowid = (SELECT max(x.rowid) FROM reviews x WHERE x.forecast_id = r.forecast_id) "
+                    "AND r.made_at >= ?", (_cutoff(now),))
         while True:
             batch = cur.fetchmany(500)
             if not batch:
                 break
-            for payload, outcome, actual in batch:
+            for payload, outcome, actual, known in batch:
                 if outcome not in ("over", "under"):
                     continue
                 try:
@@ -159,6 +199,12 @@ def expansion_rows(sport, now):
                 if f.get("letter_basis") == "chance_payout_unknown":
                     continue                            # the hook never maps a line whose payout is not published
                 ident = f.get("identity") or {}
+                cls = at.line_class(f.get("variant") if f.get("variant") is not None else f.get("odds_type"))
+                if cls != at.STD:
+                    continue                            # the hook maps standard lines only (STANDARD variants)
+                if not ident.get("event_id"):
+                    at._count(counts, "no_event")
+                    continue
                 key = "\x1f".join(map(str, (ident.get("event_id"), ident.get("player_id"), f.get("stat"), f.get("scope"),
                                             f.get("platform"), f.get("line"))))   # one flat string: ~3x less memory
                 old = last.get(key)
@@ -180,7 +226,8 @@ def expansion_rows(sport, now):
                     last[key] = (f.get("made_at"), None)
                     continue
                 last[key] = (f.get("made_at"), (sys.intern(f"{f.get('stat')}|{f.get('scope')}"), fv[0] == "over", fv[1],
-                                                outcome == fv[0], g.get("projection"), actual))
+                                                outcome == fv[0], g.get("projection"), actual, known,
+                                                sys.intern(str(ident.get("event_id")))))
     finally:
         con.close()
     out = []
@@ -188,9 +235,9 @@ def expansion_rows(sport, now):
         made, row = last.popitem()[1]
         if row is None:
             continue
-        key, over, p, won, proj, actual = row
+        key, over, p, won, proj, actual, known, ev = row
         out.append({"key": key, "side": "over" if over else "under", "p": p, "y": 1 if won else 0, "t": made,
-                    "proj": proj, "actual": actual})
+                    "known": known or made, "ev": f"{sport}:{ev}", "proj": proj, "actual": actual})
     out.reverse()
     return out
 
@@ -208,54 +255,149 @@ def cal_tier_seed(sport):
 
 
 # ------------------------------------------------------------------------------------------------------------ new sports
-def new_sport_rows(root, sport, now):
-    from .new_sports.history import number              # the line as settlement receipts key it (member.settle_answers)
-    fcon = _ro(Path(root) / "forecast-receipts.db")
-    scon = _ro(Path(root) / "settlement-receipts.db")
-    if fcon is None or scon is None:
-        for c in (fcon, scon):
-            if c is not None:
-                c.close()
-        return []
-    last = {}
-    out = []
+def _segment_rows(con, path, table, cols, where, params):
+    """Archived (sealed) rows of `table` matching `where`, in the segments listed by `con`'s snapshot (receipt_archive)."""
+    from .new_sports import receipt_archive
+    return receipt_archive._lookup(con, receipt_archive._root_of(path), table, cols, where, params)
+
+
+def _hot_and_sealed(path, table, cols, where, params, counts):
+    """{id: row} of the hot (live) table plus its sealed archive segments, read in ONE snapshot. review 2 (C): archive parity -
+    an id present twice with different bytes is dropped and counted (archive_mismatch), never guessed."""
+    from .new_sports import receipt_archive
+    out, bad = {}, set()
+    con = _ro(path)
+    if con is None:
+        return out
     try:
-        for payload, in fcon.execute("SELECT payload FROM forecasts WHERE sport = ? AND status = 'ok' AND forecast_at >= ?",
-                                     (sport, _cutoff(now))):
-            try:
-                r = json.loads(payload)
-            except ValueError:
-                continue
-            if not r.get("forecast_at") or not r.get("start_at") or str(r["forecast_at"]) >= str(r["start_at"]):
-                continue
-            key = (r.get("platform"), str(r.get("offer_id")), number(r.get("line")))
-            old = last.get(key)
-            if old is None or str(r["forecast_at"]) > str(old["forecast_at"]):
-                last[key] = {k: r.get(k) for k in ("platform", "offer_id", "line", "market", "period", "forecast_at",
-                                                   "outcome_probs")}
-        for (plat, oid, line), r in last.items():
-            p = r.get("outcome_probs") or {}
-            fv = _favoured(p.get("over"), p.get("under"))
-            if fv is None:
-                continue
-            side, q = fv
-            outcome, at_t = None, None
-            for s in (side, "under" if side == "over" else "over"):
-                k = "|".join(str(x) for x in (sport, plat, oid, s, line))
-                row = scon.execute("SELECT payload FROM receipts WHERE offer_key = ? ORDER BY seq DESC LIMIT 1", (k,)).fetchone()
-                if not row:
-                    continue
-                rec = json.loads(row[0])
-                if rec.get("status") in ("win", "loss") and rec.get("outcome") in ("over", "under"):
-                    outcome, at_t = rec["outcome"], rec.get("settled_at")
-                    break
-            if outcome is None:
-                continue
-            out.append({"key": f"{r.get('market')}|{r.get('period')}", "side": side, "p": q, "y": 1 if outcome == side else 0,
-                        "t": at_t or r["forecast_at"]})
+        con.execute("BEGIN")
+        live = con.execute(f"SELECT {cols} FROM {table} WHERE {where}", params).fetchall()
+        try:
+            sealed = _segment_rows(con, path, table, cols, where, params)
+        except receipt_archive.ArchiveCorrupt:
+            sealed = []
+            at._count(counts, "archive_unreadable")
+        for row in list(live) + list(sealed):
+            rid = row[0]
+            if rid in out and out[rid] != row:
+                bad.add(rid)
+            out.setdefault(rid, row)
     finally:
-        fcon.close()
-        scon.close()
+        con.close()
+    for rid in bad:
+        out.pop(rid, None)
+    at._count(counts, "archive_mismatch", len(bad))
+    return out
+
+
+def _inst(v):
+    try:
+        return at._t(v) if v else None
+    except Exception:                                   # noqa: BLE001
+        return None
+
+
+def new_sport_rows(root, sport, now, counts=None):
+    """Settled new-sport forecasts (review 2, C + E). Forecast receipts AND settlement receipts are read hot + sealed (the
+    archive read-through), for the calibration window by settlement time. A row needs the FULL identity, as
+    sports/new_sports/member.settle_answers: the forecast is the last one made before the start for its (platform, offer,
+    line, event, player, stat, period, model version / artifact, line class); its favoured side was OFFERED on the quote;
+    the latest settlement receipt OF THAT SIDE (never the other side's) names the same sport, platform, offer, side, line,
+    event, player, stat and period, is a current-version settlement (settle_version), decided win / loss with a consistent
+    outcome, not decided by a withdrawn rule, and was settled STRICTLY after the forecast (parsed instants, never strings).
+    Anything else is dropped and counted by reason (counts). The row's `known` is the settlement receipt's time, so a late
+    arrival or a correction (a new receipt, later seq) is new to the judge."""
+    from .new_sports import settle
+    from .new_sports.history import number
+    from .new_sports.valcod_settle import withdrawn
+    counts = {} if counts is None else counts
+    root = Path(root)
+    fpath, spath = root / "forecast-receipts.db", root / settle.DB_NAME
+    if not fpath.exists() or not spath.exists():
+        return []
+    lo = (now - timedelta(days=at.WINDOW_DAYS + 31)).strftime("%Y-%m-%d")   # a lenient text pre-filter; parsed below
+    fz = _hot_and_sealed(fpath, "forecasts", "id, payload", "sport = ? AND status = 'ok' AND forecast_at >= ?", (sport, lo),
+                         counts)
+    last = {}
+    for fid, payload in fz.values():
+        try:
+            r = json.loads(payload)
+        except ValueError:
+            at._count(counts, "malformed_forecast")
+            continue
+        made, start = _inst(r.get("forecast_at")), _inst(r.get("start_at"))
+        ident = r.get("identity") if isinstance(r.get("identity"), dict) else {}
+        if r.get("sport") != sport or r.get("status", "ok") != "ok" or made is None or start is None:
+            at._count(counts, "malformed_forecast")
+            continue
+        if not made < start or made > now:
+            at._count(counts, "not_prospective")
+            continue
+        quote = r.get("quote") if isinstance(r.get("quote"), dict) else {}
+        variant = quote.get("variant") if quote.get("variant") is not None else r.get("variant")
+        key = (r.get("platform"), str(r.get("offer_id")), number(r.get("line")), ident.get("event_id"), ident.get("player_id"),
+               r.get("market"), r.get("period"), r.get("version"), r.get("artifact_sha256"), at.line_class(variant))
+        if None in (key[0], key[2], key[3], key[4], key[5], key[6], key[7]):
+            at._count(counts, "identity_incomplete")
+            continue
+        old = last.get(key)
+        if old is None or made > old[0] or (made == old[0] and str(fid) > str(old[1])):
+            last[key] = (made, fid, {"outcome_probs": r.get("outcome_probs"), "sides": quote.get("sides")})
+    fz = None
+    prefix = f"{sport}|"
+    sz = _hot_and_sealed(spath, "receipts", "id, offer_key, seq, payload", "offer_key >= ? AND offer_key < ?",
+                         (prefix, sport + "}"), counts)
+    latest = {}
+    for rid, okey, seq, payload in sz.values():
+        cur = latest.get(okey)
+        if cur is None or seq > cur[0]:
+            latest[okey] = (seq, rid, payload)
+    sz = None
+    out = []
+    for key, (made, fid, f) in last.items():
+        plat, oid, line, ev, pid, stat, period, ver, art, cls = key
+        p = f.get("outcome_probs") or {}
+        fv = _favoured(p.get("over"), p.get("under"))
+        if fv is None:
+            at._count(counts, "no_chance")
+            continue
+        side, q = fv
+        if not isinstance(f.get("sides"), dict) or side not in f["sides"]:
+            at._count(counts, "side_not_offered")       # the exact offered side, never the other side's receipt
+            continue
+        okey = settle.offer_key({"sport": sport, "platform": plat, "offer_id": oid, "side": side, "line": line})
+        hit = latest.get(okey)
+        if hit is None:
+            continue                                    # not settled yet: not a row, not a mismatch
+        try:
+            rec = json.loads(hit[2])
+        except ValueError:
+            at._count(counts, "malformed_settlement")
+            continue
+        if rec.get("status") not in ("win", "loss") or rec.get("outcome") not in ("over", "under"):
+            continue                                    # pending / push / void: no row
+        if (rec.get("sport") != sport or rec.get("platform") != plat or str(rec.get("offer_id")) != oid
+                or rec.get("side") != side or number(rec.get("line")) != line or rec.get("event_id") != ev
+                or rec.get("player_id") != pid or rec.get("stat") != stat or rec.get("scope") != period
+                or rec.get("offer_key", okey) != okey):
+            at._count(counts, "identity_mismatch")
+            continue
+        if rec.get("settle_version") != settle.VERSION:
+            at._count(counts, "settle_version")
+            continue
+        if withdrawn(rec):
+            at._count(counts, "withdrawn_rule")
+            continue
+        if (rec["status"] == "win") != (rec["outcome"] == side):
+            at._count(counts, "outcome_inconsistent")
+            continue
+        settled = _inst(rec.get("settled_at"))
+        if settled is None or not settled > made:
+            at._count(counts, "settled_before_forecast")
+            continue
+        out.append({"key": f"{stat}|{period}", "side": side, "p": q, "y": 1 if rec["outcome"] == side else 0,
+                    "t": made.isoformat(), "known": settled.isoformat(), "ev": f"{sport}:{ev}", "cls": cls,
+                    "rid": hit[1]})
     return out
 
 
@@ -383,18 +525,20 @@ def run(now=None, force=False, log=print):
         if not force and (state.get(sport) or {}).get("last_day") == day:
             out["sports"][sport] = {"skip": "done today"}
             continue
+        dropped = {}
         try:
             if sport in ("nba", "nfl"):
-                rows, seed = sm1_rows(dp["learning"], dp["inputs"], sport, now), sm1_seed(sport)
+                rows = sm1_rows(dp["learning"], dp["inputs"], sport, now, store=dp.get("store"), counts=dropped)
+                seed = sm1_seed(sport)
             elif sport in ("soccer", "tennis"):
-                rows, seed = expansion_rows(sport, now), cal_tier_seed(sport)
+                rows, seed = expansion_rows(sport, now, counts=dropped), cal_tier_seed(sport)
             else:
-                rows, seed = new_sport_rows(Path(base) / "new_sports", sport, now), None
+                rows, seed = new_sport_rows(Path(base) / "new_sports", sport, now, counts=dropped), None
         except Exception as e:                          # noqa: BLE001 - one sport's read never stops the others
             out["sports"][sport] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
             continue
-        res = at.daily(sport, rows, d=d, now=now, seed=seed, force=force)
-        out["sports"][sport] = {k: res.get(k) for k in ("event", "live", "prev", "rows", "why", "error", "reverted")
+        res = at.daily(sport, rows, d=d, now=now, seed=seed, force=force, dropped=dropped)
+        out["sports"][sport] = {k: res.get(k) for k in ("event", "live", "prev", "rows", "why", "error", "reverted", "dropped")
                                 if res.get(k) is not None}
         if res.get("judge"):
             out["sports"][sport]["judge"] = res["judge"].get("verdict")

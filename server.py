@@ -8254,10 +8254,9 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               # --- changelog-bell-1220 (bell_feed.py, WAVE_B_SPEC S22): the bell, What's new, page tours, Share to Discord
               # (SCOUT_WB_POLISH) and board-drop records in the bell (SCOUT_WB_ALERTS). Render "0" = no script, no route, no pass.
               # Not here (owner account steps): SCOUT_BOARD_DROP_PUSH, SCOUT_BOARD_DROP_DISCORD ---
-              "SCOUT_WB_POLISH", "SCOUT_WB_ALERTS",
-              # auto-tune-1221 (gradecore/autotune.py, owner 2026-12-21): the daily self-refit of the shown CS2 / LoL chances and
-              # the sports service's soccer / tennis versions; Render "0" = everything as before, AUTO_TUNE_<SPORT>=0 one sport
-              "AUTO_TUNE")
+              "SCOUT_WB_POLISH", "SCOUT_WB_ALERTS")
+# NOT default-on: AUTO_TUNE (auto-tune-1221, gradecore/autotune.py) - the daily self-refit stays OFF until the owner sets
+# AUTO_TUNE=1 on Render (review 2 2026-12-21); unset / "0" = every chance, letter and stake exactly as before.
 # NOT default-on (owner 2026-11-05, "dont turn on letter containment"): SCOUT_LETTER_CONTAINMENT stays OFF, so CS2 / LoL letters
 # show exactly as before. CS2_MAP_WEIGHTED stays OFF (shadow only); SCOUT_CAL_CHANCE / SPORTS_CHANCE_CAL stay OFF.
 # SCOUT_BOOK_DABBLE (owner 2026-11-05, "simply code it we are partnered"): api.dabble.com answered 200 without credentials, so it is

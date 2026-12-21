@@ -42,8 +42,22 @@ def correct(f, regrade, variant=None):
     if live <= 0:
         return f
     key = f"{f.get('stat')}|{f.get('scope')}"
-    c_over = (autotune.side_chance(sport, key, "over", po / live, block=block) if auto is not None
-              else cal_tier.side_chance(sport, key, po / live, block=block))
+    c_over = autotune.side_chance(sport, key, "over", po / live, block=auto) if auto is not None else None
+    if c_over is not None:
+        # review 2 (A): the shown chance here is also what later stake / hold code reads, so the daily map may only LOWER
+        # the favoured side against the layer below it (cal-tier, else the forecast's own chance)
+        ctb = cal_tier.live(sport)
+        b_over = cal_tier.side_chance(sport, key, po / live, block=ctb) if ctb is not None else None
+        b_over = po / live if b_over is None else b_over
+        if autotune.no_higher((c_over, 1 - c_over, 0.0), (b_over, 1 - b_over, 0.0)) is None:
+            c_over = None
+    if c_over is None and auto is not None:
+        # review 2: a market the daily map has no own table for keeps the layer below it (cal-tier, else the forecast)
+        auto, block = None, cal_tier.live(sport)
+        if block is None:
+            return f
+    if auto is None:
+        c_over = cal_tier.side_chance(sport, key, po / live, block=block)
     if c_over is None:
         return f
     side = c_over if f.get("side") == "over" else 1 - c_over

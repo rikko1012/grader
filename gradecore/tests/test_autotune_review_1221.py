@@ -29,7 +29,8 @@ def _day_rows(rnd, now, n, true=lambda p: p, key="pts|full_game"):
     for _ in range(n):
         p = rnd.uniform(0.5, 0.8)
         out.append({"key": key, "side": rnd.choice(("over", "under")), "p": p, "y": int(rnd.random() < true(p)),
-                    "t": (now - timedelta(hours=rnd.uniform(1, 20))).strftime("%Y-%m-%dT%H:%M:%SZ")})
+                    "t": (now - timedelta(hours=rnd.uniform(1, 20))).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "ev": f"m{rnd.randrange(10 ** 12)}"})
     return out
 
 
@@ -51,7 +52,7 @@ def test_a_clearly_worse_version_is_still_reverted_and_never_twice_in_a_row(tmp_
     rows = _day_rows(rnd, NOW - timedelta(days=2), 400)
     assert at.daily("nba", rows, d=tmp_path, now=NOW - timedelta(days=2))["event"] == "fit"
     v1 = at._pointer(tmp_path)["nba"]
-    rows += _day_rows(rnd, NOW - timedelta(days=1), 400)
+    rows += _day_rows(rnd, NOW - timedelta(days=1), 400, true=lambda p: min(1.0, p + 0.25))   # v2 grows more confident
     r2 = at.daily("nba", rows, d=tmp_path, now=NOW - timedelta(days=1))
     assert r2["event"] == "fit"
     v2 = at._pointer(tmp_path)["nba"]
@@ -71,7 +72,7 @@ def test_unreadable_parent_keeps_the_live_version(tmp_path):
     rows = _day_rows(rnd, NOW - timedelta(days=2), 400)
     at.daily("nba", rows, d=tmp_path, now=NOW - timedelta(days=2))
     v1 = at._pointer(tmp_path)["nba"]
-    rows += _day_rows(rnd, NOW - timedelta(days=1), 400)
+    rows += _day_rows(rnd, NOW - timedelta(days=1), 400, true=lambda p: min(1.0, p + 0.25))   # v2 grows more confident
     assert at.daily("nba", rows, d=tmp_path, now=NOW - timedelta(days=1))["event"] == "fit"
     v2 = at._pointer(tmp_path)["nba"]
     at.version_path(tmp_path, v1).write_text("{broken", encoding="utf-8")
@@ -83,8 +84,8 @@ def test_unreadable_parent_keeps_the_live_version(tmp_path):
 def test_future_dated_row_cannot_freeze_the_judge_and_the_cut_is_parsed(tmp_path):
     rnd = random.Random(5)
     rows = _day_rows(rnd, NOW - timedelta(days=1), 200)
-    rows.append({"key": "pts|full_game", "side": "over", "p": 0.6, "y": 1, "t": "2027-06-01T00:00:00Z"})
-    rows.append({"key": "pts|full_game", "side": "over", "p": 0.6, "y": 1,
+    rows.append({"key": "pts|full_game", "side": "over", "p": 0.6, "y": 1, "t": "2027-06-01T00:00:00Z", "ev": "f1"})
+    rows.append({"key": "pts|full_game", "side": "over", "p": 0.6, "y": 1, "ev": "f2",
                  "t": (NOW - timedelta(days=1, hours=1)).strftime("%Y-%m-%d %H:%M:%S")})       # another format
     r1 = at.daily("nba", rows, d=tmp_path, now=NOW - timedelta(days=1))
     doc = at.read_version(tmp_path, r1["live"])
@@ -105,29 +106,31 @@ def test_disastrous_day_moves_no_shown_chance_past_the_step_and_flips_no_side(tm
     doc = at.build("nba", at.game_day(NOW), at.clean_rows(rows + bad), before, "x", NOW)
     for key in ("pts|full_game", "ast|full_game"):
         for side in ("over", "under"):
-            b = [at.side_chance(None, key, side, q, {"tables": before}) for q in DENSE]
-            a = [at.side_chance(None, key, side, q, {"tables": doc["tables"]}) for q in DENSE]
+            b = [at.side_chance(None, key, side, q, {"tables": before}, pooled=True) for q in DENSE]
+            a = [at.side_chance(None, key, side, q, {"tables": doc["tables"]}, pooled=True) for q in DENSE]
             assert max(abs(x - y) for x, y in zip(a, b)) <= at.MAX_STEP + 1e-6
             assert all(0.5 <= x <= 0.99 for x in a)
-            lo = [at.side_chance(None, key, side, 1 - q, {"tables": doc["tables"]}) for q in DENSE]
+            lo = [at.side_chance(None, key, side, 1 - q, {"tables": doc["tables"]}, pooled=True) for q in DENSE]
             assert all(x <= 0.5 + 1e-9 for x in lo)                           # the other side stays the other side
 
 
-def test_first_version_seeds_every_market_the_old_layer_serves(tmp_path):
+def test_first_version_steps_from_the_old_layer_and_leaves_unseen_markets_to_it(tmp_path):
     def seed(key, side, q):
         if key == "ast|full_game":                                            # a market the old layer serves on its own
             return 0.5 + 0.4 * (q - 0.5)
-        if key == at.SEED_POOLED:                                             # its answer for any other market
-            return 0.5 + 0.8 * (q - 0.5)
-        return None
+        return 0.5 + 0.8 * (q - 0.5)                                          # its answer for any other market
     seed.keys = ("ast|full_game",)
     rows = _day_rows(random.Random(8), NOW, 300)                              # rows only for pts
     at.daily("nba", rows, d=tmp_path, now=NOW, seed=seed)
-    t = at.read_version(tmp_path, at._pointer(tmp_path)["nba"])["tables"]
-    for q in DENSE:
-        for key, want in (("ast|full_game", 0.5 + 0.4 * (q - 0.5)), ("reb|full_game", 0.5 + 0.8 * (q - 0.5))):
-            got = at.side_chance(None, key, "over", q, {"tables": t})
-            assert abs(got - want) <= at.MAX_STEP + 0.006, (key, q, got, want)   # step + re-knotting between knots
+    doc = at.read_version(tmp_path, at._pointer(tmp_path)["nba"])
+    t = doc["tables"]
+    # review 2 (A): markets without own rows get no table - the old layer keeps answering for them, exactly
+    for key in ("ast|full_game", "reb|full_game"):
+        assert at.side_chance(None, key, "over", 0.7, doc) is None
+    assert doc["base_tables"]["ast|full_game|over"] and "ast|full_game|over" not in t
+    for q in at.GRID:                                                         # pts steps from the old layer's answer
+        got = at.side_chance(None, "pts|full_game", "over", q, {"tables": t})
+        assert abs(got - (0.5 + 0.8 * (q - 0.5))) <= at.MAX_STEP + 0.006, (q, got)
 
 
 def _block(sport, name, tmp_path):

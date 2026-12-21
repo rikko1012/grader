@@ -3,40 +3,48 @@ involved (owner 2026-12-21: "Nothing is ever locked. You constantly improve, upg
 / "Simply build it into our site & app").
 
 Once per game-day and per sport, a server job (sports service: sports/auto_tune_job.py; web service: auto_tune_web.py) reads the
-picks settled in the last WINDOW_DAYS days (the model's favoured side, its RAW chance as the hook receives it, won or lost; pushes
-and voids dropped) and writes a new immutable version auto-<sport>-<YYYY-MM-DD> that grading uses from the next cycle:
+picks whose result became KNOWN in the last WINDOW_DAYS days (the model's favoured side, its RAW chance as the hook receives it,
+won or lost; pushes and voids dropped) and writes a new immutable version auto-<sport>-<YYYY-MM-DD> that grading uses from the
+next cycle.
 
-    one monotone map per side ("*|over", "*|under") and one per market and side ("<stat>|<period>|<side>"), on a fixed knot GRID
-    target at a knot   = shown chance that such picks actually won there: (W x (x + mean(won - p)) + PRIOR x prior) / (W + PRIOR)
-                         W = rows near the knot weighted by a HALF_LIFE_DAYS half-life; prior = yesterday's map for the pooled
-                         side table, the new pooled side table for a market table (no sample minimum: a thin market IS the pooled
-                         table, shrinkage does what a gate did)
-    bounded            every knot moves at most AUTO_TUNE_MAX_STEP (0.02) from yesterday's map, then weighted pool-adjacent-
-                         violators (never decreasing) and [50%, 99%]; isotonic regression is non-expansive in the sup norm, so
-                         the SHOWN chance at any q moves at most MAX_STEP a day (tests/test_auto_tune_1221.py checks a dense grid)
+Row contract: key, side, p (raw favoured chance), y, t, ev (the REAL event id - a match / game / series), known (when the
+result became known: the settlement / review receipt time; a correction is a later receipt), cls (line class: standard, or
+demon / goblin / alt / any named special type). Rows without an event id are dropped and counted.
+
+    tables             one monotone map per market, side and line class ("<stat>|<period>|<side>", "<key>#<cls>|<side>")
+                       and a pooled one per side and class ("*|over", "*#demon|under"). Standard and special lines are never
+                       in one table (review 2, F).
+    target at a knot   (W x (x + mean(won - p)) + PRIOR x prior) / (W + PRIOR), W = rows near the knot weighted by a
+                       HALF_LIFE_DAYS half-life on their known-at time.
+    prior (review 2,B) FIXED: the baseline = the layer that serves without auto-tune (pc-1 / cal-tier / ec-1 sampled on the
+                       grid, rebuilt each day from that layer, else the raw chance) for the pooled map; for a market, that
+                       baseline pulled toward a LEAVE-MARKET-OUT pool (the same side and class, every other market's rows in the
+                       window). Yesterday's fit is NEVER the prior - it only bounds the step - so a result is counted once
+                       (while it sits in the window), never compounded day after day.
+    bounded            every knot moves at most AUTO_TUNE_MAX_STEP (0.02) from what served yesterday, then weighted pool-
+                       adjacent-violators (never decreasing) and [50%, 99%].
     served             gradecore.cal_tier.apply_table: + TIE x (q - 50%) keeps the board order, never under 50% (the side never
-                         flips), never over 99%. A graded side under 50% reads the other side's map: 1 - c_other(1 - p).
+                       flips), never over 99%. A graded side under 50% reads the other side's map: 1 - c_other(1 - p).
+                       ONLY a market's own table serves (review 2, A): a market with no own rows has none, and the layer that
+                       served before auto-tune answers for it, so pooled shrinkage noise never moves it.
+    stakes (review 2,A) the map may change only the SHOWN chance / letter. Where a hook can keep them apart (the new-sports
+                       gate) the stake, slip eligibility and holds read min(raw, tuned); where one number is both (NBA / NFL
+                       board, LoL, soccer / tennis) the tuned favoured chance may only be LOWER than the layer without it
+                       (no_higher); CS2 keeps its own rule (units = min(model stake, units at the shown chance)).
 
-Over / Under balance: separate Over and Under maps. If a sport's Unders win less than they state, the Under map shrinks toward
-50% (fewer Under letters) without forcing a single Over (chance_cal.py: no side-flipping balance after the NFL intercept flipped
-641 sides). Projection bias (mean projection - actual, per market and side) is logged where the rows carry a projection.
-
-Judge (automatic revert): before each new fit, the rows settled AFTER the live version's data cut are scored under the live map
-and under the map it replaced (prev_tables, stored in the version), same raw chances, mean log loss. Worse -> the pointer goes
-back to the previous version (None = the layer that served before auto-tune, exactly), the version is logged "reverted" and no
-new version is written that day. A tie or no new rows keeps it.
-
-The first version of a sport steps from today's shown layer (the caller's seed: pc-1 / ec-1 / cal-tier sampled on the grid,
-else the raw chance), so going live moves no shown chance by more than MAX_STEP either (re-knotting aside).
+Judge (automatic revert): before each new fit, the rows whose result became known AFTER the live version's known-at cursor
+(late arrivals and corrections included) are scored under the live map and under the map it replaced, same raw chances, mean log
+loss; one EVENT is one cluster (review 2, D). A paired gap over REVERT_Z cluster-robust SE across >= REVERT_MIN_CLUSTERS events
+-> the pointer goes back to the previous version (None = the layer that served before auto-tune, exactly).
 
 Files (<dir>/, dir = AUTO_TUNE_DIR, else $SPORTS_DATA_DIR/auto_tune, else $CS2_DATA_DIR/auto_tune - the same on the writer and
 every reader of one service): versions/auto-<sport>-<day>.json (immutable, sha), current.json {sport: version | null},
-log.jsonl (every fit / judge / revert with before / after), state.json, remote.json (the web service's copy of the sports
-service's soccer / tennis versions, pulled every 10 min). KEEP versions per sport are kept (plus the live one and its previous).
+log.jsonl (every fit / judge / revert with before / after and the rows each reader dropped, by reason), state.json, remote.json
+(the web service's copy of the sports service's soccer / tennis versions, pulled every 10 min). KEEP versions per sport.
 
-Switches: AUTO_TUNE=1 turns it on (both services set it in DEFAULT_ON; Render "0" = off everywhere: every live() is None, the
-jobs exit, every chance prints exactly as before). AUTO_TUNE_<SPORT>=0 turns one sport off. AUTO_TUNE_MAX_STEP (default 0.02,
-at most 0.05). Serving cost: one dict lookup + one interpolation; files are re-checked at most every CHECK_S seconds.
+Switches: DEFAULT OFF. AUTO_TUNE=1 turns it on (neither service sets it by default; unset / "0" = every live() is None, the jobs
+exit, every chance prints exactly as before). AUTO_TUNE_<SPORT>=0 turns one sport off. AUTO_TUNE_MAX_STEP (default 0.02, at
+most 0.05). Serving cost: one dict lookup + one interpolation; files are re-checked at most every CHECK_S seconds.
 
 Pure python (no numpy, no sport imports): the CS2 web server, the LoL worker, the sports service and the soccer / tennis member
 app all read it.
@@ -51,7 +59,7 @@ from pathlib import Path
 
 from . import cal_tier as ct
 
-VERSION = "auto-tune-1"
+VERSION = "auto-tune-2"
 FLAG = "AUTO_TUNE"
 STEP_ENV = "AUTO_TUNE_MAX_STEP"
 DIR_ENV = "AUTO_TUNE_DIR"
@@ -209,6 +217,30 @@ def tag(block):
 
 
 # ============================================================================================================ the map
+STD = "std"
+_STD_NAMES = ("", "std", "standard", "balanced", "none", "null")   # Underdog "balanced" = its standard line
+
+
+def line_class(v):
+    """review 2 (F): the line class of a row / an offer. Standard lines are one class; every special type (demon, goblin,
+    alt, any other named type) is its own class and is never pooled with standard lines or with another type."""
+    s = str(v if v is not None else "").strip().lower()
+    return STD if s in _STD_NAMES else s.replace("|", "_").replace("#", "_")
+
+
+def gname(key, side, cls=STD):
+    """The table name of a market (key) or of the pooled map (key "*") for one side and line class."""
+    cls = line_class(cls)
+    return f"{key}|{side}" if cls == STD else f"{key}#{cls}|{side}"
+
+
+def _gparts(g):
+    """table name -> (key, side, cls)."""
+    head, side = g.rsplit("|", 1)
+    key, _, cls = head.partition("#")
+    return key, side, (cls or STD)
+
+
 def _interp(t, q):
     """The table value at q WITHOUT the TIE term (apply_table = this + TIE x (q - 50%), clamped)."""
     q = min(max(float(q), FLOOR), 1.0)
@@ -232,34 +264,41 @@ def identity_table():
     return {"x": list(GRID), "y": [round(x - TIE * (x - FLOOR), 6) for x in GRID]}
 
 
-def table_for(tables, key, side):
-    """(name, table): the market | side table when there is one, else the pooled side table (else None)."""
-    k = f"{key}|{side}"
-    if key is not None and k in (tables or {}):
-        return k, tables[k]
-    k = f"*|{side}"
-    return k, (tables or {}).get(k)
+def table_for(tables, key, side, cls=STD, pooled=False):
+    """(name, table): the market's OWN table for this side and line class. review 2 (A): a market with no own table gets
+    None when serving (the layer that served before auto-tune answers for it, so shrinkage noise in the pooled map never
+    moves it); pooled=True (scoring / the admin view) falls back to the class's pooled map."""
+    tables = tables or {}
+    if key is not None and key != "*":
+        k = gname(key, side, cls)
+        if k in tables:
+            return k, tables[k]
+        if not pooled:
+            return k, None
+    k = gname("*", side, cls)
+    return k, tables.get(k)
 
 
 def _num(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
-def side_chance(sport, key, side, p_side, block=None):
+def side_chance(sport, key, side, p_side, block=None, cls=STD, pooled=False):
     """The shown chance of `side` ("over" / "under") given its raw no-push chance p_side, or None when the layer does not
-    apply. A side under 50% reads the other side's map from the other side: 1 - c_other(1 - p). Never flips a side."""
+    apply (off, no version, no own table for this market and line class). A side under 50% reads the other side's map
+    from the other side: 1 - c_other(1 - p). Never flips a side."""
     d = block if block is not None else live(sport)
     if not d or side not in ("over", "under") or not _num(p_side) or not 0.0 <= p_side <= 1.0:
         return None
     tables = d.get("tables") or {}
     if p_side >= 0.5:
-        _, t = table_for(tables, key, side)
+        _, t = table_for(tables, key, side, cls, pooled)
         return None if not t else round(ct.apply_table(t, p_side), 6)
-    _, t = table_for(tables, key, "under" if side == "over" else "over")
+    _, t = table_for(tables, key, "under" if side == "over" else "over", cls, pooled)
     return None if not t else round(1.0 - ct.apply_table(t, 1.0 - p_side), 6)
 
 
-def adjust_three(sport, key, po, pu, pp=0.0, block=None):
+def adjust_three(sport, key, po, pu, pp=0.0, block=None, cls=STD):
     """(P(Over), P(Under), P(push)) -> the shown three (push mass unchanged; the favoured side stays favoured), or None."""
     try:
         po, pu, pp = float(po), float(pu), float(pp or 0.0)
@@ -268,10 +307,29 @@ def adjust_three(sport, key, po, pu, pp=0.0, block=None):
     live_mass = po + pu
     if not all(math.isfinite(v) for v in (po, pu, pp)) or live_mass <= 0 or po < 0 or pu < 0:
         return None
-    c = side_chance(sport, key, "over", po / live_mass, block)
+    c = side_chance(sport, key, "over", po / live_mass, block, cls)
     if c is None:
         return None
     return live_mass * c, live_mass * (1.0 - c), pp
+
+
+def no_higher(tuned, base):
+    """review 2 (A): where one number is both the shown chance and the stake / hold / eligibility input (the NBA / NFL board,
+    LoL), the daily map may only LOWER the favoured side's chance against the layer that serves without it. tuned / base:
+    (P(Over), P(Under), P(push)) or None. -> the three to use (tuned when it is not higher, else base), or None (= base)."""
+    if tuned is None or base is None:
+        return tuned if base is None else None
+    try:
+        to, tu = float(tuned[0]), float(tuned[1])
+        bo, bu = float(base[0]), float(base[1])
+    except (TypeError, ValueError, IndexError):
+        return None
+    if to + tu <= 0 or bo + bu <= 0:
+        return None
+    fav_over = bo >= bu
+    t_fav = (to if fav_over else tu) / (to + tu)
+    b_fav = (bo if fav_over else bu) / (bo + bu)
+    return tuned if t_fav <= b_fav + 1e-12 else None
 
 
 # ============================================================================================================ fitting
@@ -287,25 +345,43 @@ def _day_end(day):
     return datetime.fromisoformat(day).replace(tzinfo=timezone.utc) + timedelta(days=1, hours=10)
 
 
-def clean_rows(rows):
-    """Keep usable rows: key str, side over / under, 0.5 <= p <= 1, y 0 / 1, a readable time t."""
+def _known(r):
+    """When the row's result became known (settlement / review receipt time); the row's own time when the reader has none."""
+    return _t(r.get("known")) or _t(r.get("t"))
+
+
+def clean_rows(rows, counts=None):
+    """Keep usable rows: key str, side over / under, 0.5 <= p <= 1, y 0 / 1, a readable time t, a real event id ev (review 2,
+    D: the judge clusters on it). Rows without one are dropped and counted (counts["no_event"]). The line class is
+    normalised (cls) and the known-at time parsed."""
     out = []
     for r in rows or []:
         p, y, side = r.get("p"), r.get("y"), r.get("side")
         if side not in ("over", "under") or not _num(p) or not 0.5 <= p <= 1.0 or y not in (0, 1, 0.0, 1.0):
+            _count(counts, "unusable")
             continue
-        if _t(r.get("t")) is None:
+        if _t(r.get("t")) is None or _known(r) is None:
+            _count(counts, "no_time")
             continue
-        out.append(r)
+        if r.get("ev") in (None, "", "None"):
+            _count(counts, "no_event")
+            continue
+        out.append(dict(r, cls=line_class(r.get("cls")), ev=str(r["ev"])))
     return out
 
 
+def _count(counts, why, n=1):
+    if counts is not None:
+        counts[why] = counts.get(why, 0) + n
+
+
 def window(rows, day, days=WINDOW_DAYS, now=None):
-    """Rows in the fit window; with now, rows timed after now + FUTURE_SLACK_H are dropped (a future-dated row would set the
-    data cut past every later row and the judge would never see a new row again)."""
+    """Rows whose result became known in the fit window (review 2, E: selected by known-at, so a late arrival or a
+    correction of an old forecast is in); with now, rows known after now + FUTURE_SLACK_H are dropped (a future-dated row
+    would set the cursor past every later row and the judge would never see a new row again)."""
     lo = _day_end(day) - timedelta(days=days)
     hi = None if now is None else now + timedelta(hours=FUTURE_SLACK_H)
-    return [r for r in rows if _t(r["t"]) >= lo and (hi is None or _t(r["t"]) <= hi)]
+    return [r for r in rows if _known(r) >= lo and (hi is None or _known(r) <= hi)]
 
 
 def _iso(x):
@@ -314,7 +390,7 @@ def _iso(x):
 
 
 def _weight(r, end):
-    age = max(0.0, (end - _t(r["t"])).total_seconds() / 86400.0)
+    age = max(0.0, (end - _known(r)).total_seconds() / 86400.0)
     return 0.5 ** (age / HALF_LIFE_DAYS)
 
 
@@ -329,11 +405,12 @@ def _split(p):
 
 
 def _accumulate(rows, end):
-    """{group: [W, S, Q] per GRID knot} for "*|side" and "<key>|side"."""
+    """{group: [W, S, Q] per GRID knot} for the pooled "*|side" (per line class) and each "<key>|side" (per line class)."""
     acc = {}
     for r in rows:
         w = _weight(r, end)
-        for g in (f"*|{r['side']}", f"{r['key']}|{r['side']}"):
+        cls = r.get("cls") or STD
+        for g in (gname("*", r["side"], cls), gname(r["key"], r["side"], cls)):
             a = acc.setdefault(g, [[0.0, 0.0, 0.0] for _ in GRID])
             for i, s in _split(float(r["p"])):
                 if i == 0 or s <= 0:
@@ -353,7 +430,9 @@ def _monotone(t):
 
 
 def seed_tables(keys, seed=None):
-    """The map of today's shown layer, sampled on GRID: seed(key, side, q) -> its shown chance of that side (or None = raw)."""
+    """The map of today's shown layer (the layer that serves without auto-tune), sampled on GRID: seed(key, side, q) -> its
+    shown chance of that side (or None = raw). Standard lines only: a special line class has no seed (its base is the raw
+    chance). Market tables equal to the pooled one are left out (the pooled one answers for them)."""
     out = {}
     extra = set()
     try:
@@ -362,7 +441,7 @@ def seed_tables(keys, seed=None):
         extra = set()
     for key in [None] + sorted({k for k in keys if k is not None} | extra):
         for side in ("over", "under"):
-            name = f"{'*' if key is None else key}|{side}"
+            name = gname("*" if key is None else key, side)
             ys = []
             for x in GRID:
                 v = None
@@ -374,8 +453,16 @@ def seed_tables(keys, seed=None):
                 v = v if _num(v) and 0.0 <= v <= 1.0 else x
                 ys.append(max(v, FLOOR) - TIE * (x - FLOOR))
             out[name] = _monotone({"x": list(GRID), "y": ys})
-    # a market whose seed equals the pooled one adds nothing
     return {k: t for k, t in out.items() if k.startswith("*|") or t != out.get(f"*|{k.rsplit('|', 1)[1]}")}
+
+
+def _base_table(base, g):
+    """The fixed baseline (the pre-auto-tune layer) of group g: its own table, else its class's pooled one, else None (raw)."""
+    base = base or {}
+    if g in base:
+        return base[g]
+    _, side, cls = _gparts(g)
+    return base.get(gname("*", side, cls))
 
 
 def _bounded(target_y, prev_t, wts, step):
@@ -385,37 +472,56 @@ def _bounded(target_y, prev_t, wts, step):
     return [round(min(max(v, FLOOR), CEIL), 6) for v in z]
 
 
-def fit_tables(rows, day, prev_tables, step=None, prior=PRIOR):
-    """{group: table} - see the module note. prev_tables: yesterday's map (or the seed). rows: clean_rows(), in the window."""
+def _shrink(cells, prior_served, prior=PRIOR):
+    """Per knot: (W x (x + mean(won - p)) + PRIOR x prior) / (W + PRIOR) and the knot weight W + PRIOR."""
+    ys, wts = [], []
+    for x, (w, s, q), pr in zip(GRID, cells, prior_served):
+        ys.append((w * (x + (s - q) / w) + prior * pr) / (w + prior) if w > 0 else pr)
+        wts.append(w + prior)
+    return ys, wts
+
+
+def fit_tables(rows, day, prev_tables, step=None, prior=PRIOR, base_tables=None, carry=None):
+    """{group: table} - see the module note.
+
+    review 2 (B): the PRIOR is fixed - the baseline (base_tables: the pre-auto-tune layer, or the raw chance) for the pooled
+    map, and for a market the baseline pulled toward a LEAVE-MARKET-OUT pool (the same side and line class, every other
+    market's rows in the window). Yesterday's map (prev_tables) is used ONLY to bound the step, so a result is counted once
+    (in the window it sits in) and never re-enters as yesterday's fit. Only markets with own rows in the window get a new
+    table; a market with an own table but no rows today keeps it unchanged; a market that never had own rows has none
+    (served by the layer before auto-tune). carry: the live version's tables (None for a first version, whose prev_tables
+    is the baseline itself and has no own markets)."""
     step = max_step() if step is None else step
     end = _day_end(day)
     acc = _accumulate(rows, end)
     prev_tables = prev_tables or {}
-    out, served_target = {}, {}
+    base_tables = base_tables if base_tables is not None else prev_tables   # a first version: prev_tables IS the baseline
+    out = {}
 
-    def target(cells, prior_served):
-        ys, wts = [], []
-        for x, (w, s, q), pr in zip(GRID, cells, prior_served):
-            r = (w * (x + (s - q) / w) + prior * pr) / (w + prior) if w > 0 else pr
-            ys.append(r)
-            wts.append(w + prior)
-        return ys, wts
+    def base_served(g):
+        t = _base_table(base_tables, g)
+        return [shown_at(t, x) for x in GRID]
 
-    for side in ("over", "under"):
-        g = f"*|{side}"
-        prev_t = prev_tables.get(g)
-        prior_served = [_interp(prev_t, x) + TIE * (x - FLOOR) if prev_t else x for x in GRID]
+    def prev_of(g):
+        # what served yesterday: the group's own table, else (a market new today) the baseline layer that answered for it
+        return prev_tables.get(g) or _base_table(base_tables, g)
+
+    pooled = sorted({g for g in acc if g.startswith("*")} | {gname("*", s) for s in ("over", "under")})
+    for g in pooled:
         cells = acc.get(g) or [[0.0, 0.0, 0.0] for _ in GRID]
-        r, wts = target(cells, prior_served)
-        served_target[side] = r
-        out[g] = {"x": list(GRID), "y": _bounded([v - TIE * (x - FLOOR) for v, x in zip(r, GRID)], prev_t, wts, step)}
-    for g in sorted(k for k in acc if not k.startswith("*|")):
-        side = g.rsplit("|", 1)[1]
-        prev_t = prev_tables.get(g) or prev_tables.get(f"*|{side}")
-        r, wts = target(acc[g], served_target[side])
-        out[g] = {"x": list(GRID), "y": _bounded([v - TIE * (x - FLOOR) for v, x in zip(r, GRID)], prev_t, wts, step)}
-    for g, t in prev_tables.items():                    # a market not seen in the window keeps its last map
-        if g not in out and ct._table_ok(t):
+        ys, wts = _shrink(cells, base_served(g), prior)
+        out[g] = {"x": list(GRID), "y": _bounded([v - TIE * (x - FLOOR) for v, x in zip(ys, GRID)], prev_of(g), wts, step)}
+    for g in sorted(k for k in acc if not k.startswith("*")):
+        _, side, cls = _gparts(g)
+        cells = acc[g]
+        pool = acc.get(gname("*", side, cls)) or [[0.0, 0.0, 0.0] for _ in GRID]
+        lmo = [[max(0.0, a - b) for a, b in zip(pc, mc)] for pc, mc in zip(pool, cells)]
+        lmo = [[w, s, q] if w > 1e-9 else [0.0, 0.0, 0.0] for w, s, q in lmo]
+        prior_served, _ = _shrink(lmo, base_served(g), prior)
+        ys, wts = _shrink(cells, prior_served, prior)
+        out[g] = {"x": list(GRID), "y": _bounded([v - TIE * (x - FLOOR) for v, x in zip(ys, GRID)], prev_of(g), wts, step)}
+    for g, t in (carry or {}).items():                  # a market with its own table but no rows today: kept unchanged
+        if g not in out and not g.startswith("*") and ct._table_ok(t):
             out[g] = _monotone(t)
     return out
 
@@ -425,58 +531,68 @@ def _ll(c, y):
     return -(y * math.log(c) + (1 - y) * math.log(1 - c))
 
 
-def score(rows, tables):
+def _chance(r, tables, base):
+    """The shown chance of a row's favoured side under `tables` (own market table), else the baseline layer (base), else raw."""
+    p = float(r["p"])
+    for tb, pooled in ((tables, False), (base, True)):
+        if tb:
+            c = side_chance(None, r["key"], r["side"], p, {"tables": tb}, r.get("cls") or STD, pooled)
+            if c is not None:
+                return c
+    return p
+
+
+def score(rows, tables, base=None):
     """Mean log loss, mean stated chance and hit rate of rows under tables (the favoured side's shown chance)."""
     if not rows:
         return None
-    b = {"tables": tables}
-    cs = [side_chance(None, r["key"], r["side"], float(r["p"]), b) for r in rows]
-    cs = [c if c is not None else float(r["p"]) for c, r in zip(cs, rows)]
+    cs = [_chance(r, tables, base) for r in rows]
     n = len(rows)
     return {"n": n, "log_loss": round(sum(_ll(c, float(r["y"])) for c, r in zip(cs, rows)) / n, 6),
             "stated": round(sum(cs) / n, 4), "hit": round(sum(float(r["y"]) for r in rows) / n, 4)}
 
 
-def diagnostics(rows, prev_tables, tables):
-    """Before / after per side (Over / Under balance) and per market | side; projection bias where rows carry one."""
+def diagnostics(rows, prev_tables, tables, base=None):
+    """Before / after per side (Over / Under balance) and per market | side | class; projection bias where rows carry one."""
     out = {"sides": {}, "markets": {}}
     n = len(rows) or 1
     for side in ("over", "under"):
         rs = [r for r in rows if r["side"] == side]
         out["sides"][side] = {"n": len(rs), "share": round(len(rs) / n, 4),
-                              "before": score(rs, prev_tables), "after": score(rs, tables)}
+                              "before": score(rs, prev_tables, base), "after": score(rs, tables, base)}
     by = {}
     for r in rows:
-        by.setdefault(f"{r['key']}|{r['side']}", []).append(r)
+        by.setdefault(gname(r["key"], r["side"], r.get("cls") or STD), []).append(r)
     for g, rs in sorted(by.items()):
         bias = [float(r["proj"]) - float(r["actual"]) for r in rs if _num(r.get("proj")) and _num(r.get("actual"))]
-        a, b = score(rs, prev_tables), score(rs, tables)
+        a, b = score(rs, prev_tables, base), score(rs, tables, base)
         out["markets"][g] = {"n": len(rs), "hit": a["hit"], "stated_before": a["stated"], "stated_after": b["stated"],
                              "projection_bias": round(sum(bias) / len(bias), 4) if bias else None}
     return out
 
 
+def _cursor(doc):
+    """The known-at cursor of a version (review 2, E): rows whose result became known after it are new to the judge."""
+    return _t(doc.get("known_to")) if doc.get("known_to") else _t(doc.get("data_to"))
+
+
 def judge(rows, doc):
-    """The live version vs the map it replaced on rows settled after its data cut. -> {"verdict": keep|worse|no_rows, ...}."""
-    cut = _t(doc.get("data_to"))
-    new = [r for r in rows if cut is None or _t(r["t"]) > cut]
+    """The live version vs the map it replaced on rows whose result became known after its cursor (late arrivals and
+    corrections included). -> {"verdict": keep|worse|no_rows, ...}."""
+    cut = _cursor(doc)
+    new = [r for r in rows if cut is None or _known(r) > cut]
     if not new:
         return {"verdict": "no_rows", "n": 0}
-    prev_tables = doc.get("prev_tables") or {"*|over": identity_table(), "*|under": identity_table()}
-    cur, prev = score(new, doc["tables"]), score(new, prev_tables)
-    # review 2026-12-21: "worse" = the paired per-row log-loss gap is above REVERT_Z standard errors, not any gap. A one-day
-    # step of at most MAX_STEP is mostly noise on a day's rows: the bare rule reverted ~half of all days on perfectly
-    # calibrated synthetic rows (29 of 60) and walked the pointer backwards through history.
-    # Rows sharing a time (the same match / slate, the same prop on two platforms) are one cluster: the standard error is
-    # cluster-robust and at least REVERT_MIN_CLUSTERS clusters are needed (duplicated rows on a thin day reverted ~22% of
-    # days without it).
+    base = doc.get("base_tables") or {}
+    prev_tables = doc.get("prev_tables") or base
+    cur, prev = score(new, doc["tables"], base), score(new, prev_tables, base)
+    # review 2026-12-21: "worse" = the paired per-row log-loss gap is above REVERT_Z standard errors, not any gap.
+    # review 2 (D): one EVENT (a match / game, by its real id) is one cluster - five props of one game, or one prop on two
+    # platforms, are one piece of evidence, never five.
     clusters = {}
     for r in new:
-        a = side_chance(None, r["key"], r["side"], float(r["p"]), {"tables": doc["tables"]})
-        b = side_chance(None, r["key"], r["side"], float(r["p"]), {"tables": prev_tables})
-        a = float(r["p"]) if a is None else a
-        b = float(r["p"]) if b is None else b
-        c = clusters.setdefault(_t(r["t"]), [0.0, 0])
+        a, b = _chance(r, doc["tables"], base), _chance(r, prev_tables, base)
+        c = clusters.setdefault(str(r["ev"]), [0.0, 0])
         c[0] += _ll(a, float(r["y"])) - _ll(b, float(r["y"]))
         c[1] += 1
     n, g = len(new), len(clusters)
@@ -489,17 +605,25 @@ def judge(rows, doc):
             "gap": round(mean, 6), "z": None if z is None else round(z, 3), "z_needed": REVERT_Z}
 
 
-def build(sport, day, rows, prev_tables, prev_name, now=None, step=None, name=None):
-    """A new version doc (validated)."""
-    tables = fit_tables(rows, day, prev_tables, step)
+def build(sport, day, rows, prev_tables, prev_name, now=None, step=None, name=None, base_tables=None, carry=None):
+    """A new version doc (validated). base_tables: the fixed baseline (the pre-auto-tune layer); None = prev_tables (a first
+    version: prev_tables IS the baseline). carry: the live version's tables (markets kept when they have no rows today)."""
+    if base_tables is None:
+        base_tables = prev_tables or {}
+    tables = fit_tables(rows, day, prev_tables, step, base_tables=base_tables, carry=carry)
     name = name or f"auto-{sport}-{day}"
+    known = [_known(r) for r in rows]
     doc = {"version": VERSION, "name": name, "sport": sport, "day": day,
            "fitted_at": (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"),
            "data_from": _iso(min((_t(r["t"]) for r in rows), default=None)),
            "data_to": _iso(max((_t(r["t"]) for r in rows), default=None)),     # parsed, not a string max (mixed formats)
-           "rows": len(rows), "max_step": max_step() if step is None else step, "window_days": WINDOW_DAYS,
-           "half_life_days": HALF_LIFE_DAYS, "prior": PRIOR, "prev": prev_name, "prev_tables": prev_tables,
-           "tables": tables, "diag": diagnostics(rows, prev_tables, tables)}
+           "known_to": _iso(max(known, default=None)),                          # the judge's cursor (known-at, parsed)
+           "rows": len(rows), "events": len({r["ev"] for r in rows}),
+           "max_step": max_step() if step is None else step, "window_days": WINDOW_DAYS,
+           "half_life_days": HALF_LIFE_DAYS, "prior": PRIOR, "prior_rule": "fixed baseline + leave-market-out pool",
+           "prev": prev_name, "prev_tables": prev_tables or {},
+           "base_tables": base_tables, "tables": tables,
+           "diag": diagnostics(rows, prev_tables, tables, base_tables)}
     doc["sha"] = _sha({"name": name, "tables": tables})
     if valid_block(doc) is None:
         raise ValueError("built an invalid version")
@@ -508,9 +632,10 @@ def build(sport, day, rows, prev_tables, prev_name, now=None, step=None, name=No
 
 def _before_after(prev_tables, tables):
     """The pooled side maps' shown chance at each knot, before and after (the admin page's table)."""
-    return {g: {"x": list(GRID), "before": [round(shown_at(table_for(prev_tables, None, g[2:])[1], x), 4) for x in GRID],
+    return {g: {"x": list(GRID), "before": [round(shown_at(prev_tables.get(g) or _base_table(prev_tables, g), x), 4)
+                                            for x in GRID],
                 "after": [round(shown_at(t, x), 4) for x in GRID]}
-            for g, t in tables.items() if g.startswith("*|")}
+            for g, t in tables.items() if g.startswith("*")}
 
 
 # ============================================================================================================ daily run
@@ -539,9 +664,11 @@ def _prune(d, sport, keep_names):
                 pass
 
 
-def daily(sport, rows, d=None, now=None, seed=None, force=False, log=None):
+def daily(sport, rows, d=None, now=None, seed=None, force=False, log=None, dropped=None):
     """One sport's daily step: judge the live version, then refit (or revert). rows: the sport's settled rows (row contract:
-    key, side, p = raw favoured chance, y, t; optional proj / actual). -> what happened (also appended to log.jsonl)."""
+    key, side, p = raw favoured chance, y, t, ev = the real event id, known = when the result became known, cls = the line
+    class; optional proj / actual). dropped: the reader's own {reason: count} of rows it refused (logged with ours).
+    -> what happened (also appended to log.jsonl)."""
     d = Path(d or default_dir())
     now = now or datetime.now(timezone.utc)
     day = game_day(now)
@@ -550,11 +677,14 @@ def daily(sport, rows, d=None, now=None, seed=None, force=False, log=None):
     st = dict(state.get(sport) or {})
     if st.get("last_day") == day and not force:
         return {"sport": sport, "ran": False, "why": f"already ran for game-day {day}"}
-    rows = window(clean_rows(rows), day, now=now)
+    counts = dict(dropped or {})
+    rows = window(clean_rows(rows, counts), day, now=now)
     ptr = _pointer(d)
     cur_name = ptr.get(sport)
     cur = read_version(d, cur_name) if cur_name else None
     out = {"sport": sport, "ran": True, "day": day, "at": at, "rows": len(rows), "live": cur_name}
+    if counts:
+        out["dropped"] = counts
     try:
         if cur is not None:
             j = judge(rows, cur)
@@ -577,28 +707,30 @@ def daily(sport, rows, d=None, now=None, seed=None, force=False, log=None):
                 st.update(last_day=day, last_event="revert", reverted=sorted(set(st.get("reverted") or []) | {cur_name}))
                 return out
             if j["verdict"] == "no_rows":
-                out.update(event="skip", why="nothing new settled since the live version's data cut")
+                out.update(event="skip", why="no result became known since the live version's cursor")
                 st.update(last_day=day, last_event="skip")      # one check (and one log line) per game-day
                 return out
         if not rows:
             out.update(event="skip", why="no settled rows in the window")
             st.update(last_day=day, last_event="skip")
             return out
+        # review 2 (B): the baseline is rebuilt every day from the layer that serves without auto-tune (fixed: never
+        # yesterday's fit); yesterday's map only bounds the step
+        base = seed_tables({r["key"] for r in rows if (r.get("cls") or STD) == STD}, seed)
         if cur is not None:
-            prev_tables, prev_name = cur["tables"], cur_name
+            prev_tables, prev_name, carry = cur["tables"], cur_name, cur["tables"]
         else:
-            prev_tables = seed_tables({r["key"] for r in rows}, seed)
-            prev_name = None
+            prev_tables, prev_name, carry = base, None, None
         name = f"auto-{sport}-{day}"
         k = 2
         while version_path(d, name).exists():
             name = f"auto-{sport}-{day}-r{k}"
             k += 1
-        doc = build(sport, day, rows, prev_tables, prev_name, now, name=name)
+        doc = build(sport, day, rows, prev_tables, prev_name, now, name=name, base_tables=base, carry=carry)
         _atomic(version_path(d, name), doc)
         _set_pointer(d, sport, name, now)
         _prune(d, sport, {name, prev_name})
-        out.update(event="fit", live=name, prev=prev_name, sha=doc["sha"], data_to=doc["data_to"],
+        out.update(event="fit", live=name, prev=prev_name, sha=doc["sha"], data_to=doc["data_to"], known_to=doc["known_to"],
                    sides={s: {"n": v["n"], "share": v["share"], "before": v["before"], "after": v["after"]}
                           for s, v in doc["diag"]["sides"].items()},
                    tables=_before_after(prev_tables, doc["tables"]))

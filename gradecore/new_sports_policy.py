@@ -141,11 +141,21 @@ def grade(sport, p_over, p_under, p_push, offered_sides, book, model_version, en
     platform; stat, scope and the forecast's model_artifact_sha256 complete the cohort (missing -> withheld)."""
     sides = tuple(s for s in ("over", "under") if s in (offered_sides or ()))
     po, pu = _decided(p_over, p_under, p_push)
-    # auto-tune-1221 >>> the sports service's daily self-fitted map for this sport (gradecore/autotune.py; AUTO_TUNE=0 or
-    # AUTO_TUNE_<SPORT>=0 = the raw chance as before). The side never flips; the push mass is kept; the gate below is unchanged.
-    three = autotune.adjust_three(sport, f"{stat}|{scope}", p_over, p_under, p_push) if po is not None else None
-    if three is not None:
-        po, pu = _decided(three[0], three[1], three[2]) if abs(sum(three) - 1) <= 1e-6 else (po, pu)
+    # auto-tune-1221 >>> the sports service's daily self-fitted map for this sport and line class (gradecore/autotune.py;
+    # AUTO_TUNE=0 / AUTO_TUNE_<SPORT>=0 / no own table for this market = exactly as before). review 2 (A): it may change only
+    # the SHOWN chance and letter. The stake, the slip / Auto-build eligibility, the chosen side and chance and the NHL tested
+    # minimum read the LOWER of the raw and the tuned favoured chance under the shared policy's own stake ceiling, so it never
+    # raises units above the raw grade, never turns a Lean or a withheld row into a pick and never lifts a hold. A withheld
+    # row keeps its raw (checked) chances in "chances" - the member model band (member._model_band) compares them with the
+    # forecast - and carries the tuned ones beside them ("auto_tune").
+    tuned = None
+    if po is not None:
+        three = autotune.adjust_three(sport, f"{stat}|{scope}", p_over, p_under, p_push, cls=variant)
+        if three is not None and abs(sum(three) - 1) <= 1e-6:
+            tpo, tpu = _decided(three[0], three[1], three[2])
+            block = autotune.live(sport)
+            tuned = {"v": autotune.tag(block), "chances": {"over": tpo, "under": tpu},
+                     "raw_chances": {"over": po, "under": pu}}
     # <<< auto-tune-1221
     chances = {s: (po if s == "over" else pu) for s in sides} if po is not None else {}
     st = status(sport, model_version, env, platform=book, variant=variant, stat=stat, scope=scope,
@@ -154,9 +164,17 @@ def grade(sport, p_over, p_under, p_push, offered_sides, book, model_version, en
             "platform": book, "variant": variant, "offered_sides": list(sides),
             "chances": chances, "label": MEMBER_LABEL, "explanation": CARD_EXPLANATION, "letter": None,
             "stake_units": 0.0, "slip_ok": False, "chosen_side": None, "chosen_p": None, "letters": False}
+    if tuned is not None:
+        base["auto_tune"] = dict(tuned, chances={s: tuned["chances"][s] for s in sides},
+                                 raw_chances={s: tuned["raw_chances"][s] for s in sides})
     if not st["letters"] or not sides or po is None:
         return {**base, "withheld": st["reasons"] or ["no decided chance"]}
-    g = policy.grade_offer(po, pu, sides, book, variant=variant, flags=flags)
+    gpo, gpu = po, pu                                   # the gate pair: raw, or tuned when it lowers the favoured side
+    if tuned is not None:
+        tpo, tpu = tuned["chances"]["over"], tuned["chances"]["under"]
+        if (tpo if po >= pu else tpu) < (po if po >= pu else pu):
+            gpo, gpu = tpo, tpu
+    g = policy.grade_offer(gpo, gpu, sides, book, variant=variant, flags=flags)
     gr = g["grade"]
     letter = gr.letter if gr is not None else None
     stake, label = (gr.stake_units if gr is not None else 0.0), g["label"]
@@ -164,7 +182,20 @@ def grade(sport, p_over, p_under, p_push, offered_sides, book, model_version, en
     if st.get("min_chance") is not None and letter not in (None, policy.LEAN) and (g["chosen_p"] or 0) < st["min_chance"]:
         letter, stake, label = policy.LEAN, 0.0, f"{policy.LEAN} {g['chosen_side'].capitalize()}"
     # <<< grades-nhl-1220
-    return {**base, "letters": True, "withheld": [], "chosen_side": g["chosen_side"], "chosen_p": g["chosen_p"],
-            "letter": letter, "stake_units": stake, "slip_ok": letter is not None,
-            "label": label if letter is not None else MEMBER_LABEL,
-            "reasons": list(gr.reasons) if gr is not None else [], "shared_policy": g["policy"]}
+    out = {**base, "letters": True, "withheld": [], "chosen_side": g["chosen_side"], "chosen_p": g["chosen_p"],
+           "letter": letter, "stake_units": stake, "slip_ok": letter is not None,
+           "label": label if letter is not None else MEMBER_LABEL,
+           "reasons": list(gr.reasons) if gr is not None else [], "shared_policy": g["policy"]}
+    # auto-tune-1221 >>> a released row shows the tuned chances; a staked letter may show the tuned letter (a higher one keeps
+    # the gate's stake, Lean stays Lean, no letter stays no letter)
+    if tuned is not None:
+        out["chances"] = dict(base["auto_tune"]["chances"])
+        if letter not in (None, policy.LEAN) and stake > 0:
+            show = policy.grade_offer(tuned["chances"]["over"], tuned["chances"]["under"], sides, book, variant=variant,
+                                      flags=flags)
+            sg = show["grade"]
+            if (sg is not None and sg.letter not in (None, policy.LEAN) and show["chosen_side"] == g["chosen_side"]
+                    and not (st.get("min_chance") is not None and (show["chosen_p"] or 0) < st["min_chance"])):
+                out.update(letter=sg.letter, label=show["label"])
+    # <<< auto-tune-1221
+    return out

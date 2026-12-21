@@ -222,8 +222,9 @@ def adjust(rec, weights=None):
         src = "given"
     p = ((weights or {}).get("params") or {}).get(f"{rec.get('stat')}:{rec.get('platform')}")
     if not weights or not p or not p.get("on"):
-        a = auto(rec) if serving else None              # auto-tune-1221: the daily LoL map where no lc-1 market is on (an
-        return a or ec1(rec)                            # lc-1 market uses features the map never saw, as cal-mi on NBA)                                  # no lc-1 market on: the ec-1 calibration (owner 2026-11-05)
+        b = ec1(rec)                                    # no lc-1 market on: the ec-1 calibration (owner 2026-11-05)
+        a = auto(rec, b) if serving else None           # auto-tune-1221: the daily LoL map where no lc-1 market is on (an
+        return a or b                                   # lc-1 market uses features the map never saw, as cal-mi on NBA)
     x = features(rec)
     if x is None:
         return None
@@ -234,12 +235,14 @@ def adjust(rec, weights=None):
             "v": f"{VERSION}:{weights['sha']}", "src": src}
 
 
-def auto(rec):
+def auto(rec, base=None):
     """auto-tune-1221 (gradecore/autotune.py, owner 2026-12-21): the web service's daily LoL version, fitted on the RAW chance
     of settled forecasts (gradecore.chance_cal.LOL_ROWS_SQL rows) per stat | scope and side, bounded 0.02 a day, reverted
     automatically when the next results score worse. -> {"po", "pu", "pp", "v": "auto-lol-<day>:<sha>", "src": "auto"} or None
     (AUTO_TUNE off / AUTO_TUNE_LOL=0 / no live version / no raw chance) -> lc-1 / ec-1 exactly as before. Push mass kept; the
-    model's side never flips."""
+    model's side never flips. review 2: standard lines only (a special odds type is its own class and keeps ec-1 / raw); a
+    market with no own rows has no table (None); and since the shown chance also sets the grade and units (shown()), the
+    map may only LOWER the favoured side against `base` (ec-1's answer, else the raw chance) - a higher one -> None."""
     try:
         from gradecore import autotune
     except Exception:                                    # noqa: BLE001
@@ -251,8 +254,11 @@ def auto(rec):
         po, pu, pp = float(rec["p_over"]), float(rec["p_under"]), float(rec.get("p_push") or 0.0)
     except (KeyError, TypeError, ValueError):
         return None
+    if autotune.line_class(rec.get("odds_type")) != autotune.STD:
+        return None
     three = autotune.adjust_three("lol", f"{rec.get('stat')}|{rec.get('scope')}", po, pu, pp, block=block)
-    if three is None:
+    ref = (base["po"], base["pu"], base["pp"]) if base else (po, pu, pp)
+    if autotune.no_higher(three, ref) is None:
         return None
     return {"po": round(three[0], 4), "pu": round(three[1], 4), "pp": round(three[2], 4), "v": autotune.tag(block), "src": "auto"}
 

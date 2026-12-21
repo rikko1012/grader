@@ -30,17 +30,17 @@ def _clean(monkeypatch, tmp_path):
 def _rows(keys=("points|full_game", "rebounds|full_game"), n=3000, seed=2):
     rnd = random.Random(seed)
     out = []
-    for _ in range(n):
+    for i in range(n):
         p = rnd.uniform(0.5, 0.85)
         side = rnd.choice(("over", "under"))
         true = 0.5 + (p - 0.5) * (0.2 if side == "under" else 0.7)
         out.append({"key": rnd.choice(keys), "side": side, "p": p, "y": int(rnd.random() < true),
-                    "t": (NOW - timedelta(days=rnd.uniform(0, 50))).isoformat()})
+                    "t": (NOW - timedelta(days=rnd.uniform(0, 50))).isoformat(), "ev": f"g{i // 4}"})
     return out
 
 
 # ------------------------------------------------------------------------------------------------------------ board hook
-CASES = [(st, po, pu, pp) for st in ("points", "rebounds", "steals") for po, pu, pp in
+CASES = [(st, po, pu, pp) for st in ("points", "rebounds") for po, pu, pp in
          ((0.62, 0.33, 0.05), (0.31, 0.69, 0.0), (0.5, 0.5, 0.0), (0.80, 0.18, 0.02))]
 
 
@@ -55,10 +55,20 @@ def test_board_hook_off_is_byte_identical_and_on_keeps_side_and_push(monkeypatch
     monkeypatch.setenv("AUTO_TUNE", "1")
     at.reset_cache()
     on = [board_view.calibrated("nba", st, po, pu, pp, "sm-1", None) for st, po, pu, pp in CASES]
-    for (st, po, pu, pp), ca in zip(CASES, on):
-        assert ca["src"] == "auto" and ca["v"].startswith("auto-nba-2026-12-21:") and ca["mode"] == "A"
+    for (st, po, pu, pp), ca, b in zip(CASES, on, base):
+        b = json.loads(b)
+        if not (ca and ca.get("src") == "auto"):
+            assert ca == b                                                  # review 2 (A): never higher -> the base layer
+            continue
+        assert ca["v"].startswith("auto-nba-2026-12-21:") and ca["mode"] == "A"
         assert ca["pp"] == pytest.approx(pp) and ca["po"] + ca["pu"] == pytest.approx(po + pu, abs=1e-5)
         assert (ca["po"] >= ca["pu"]) == (po >= pu) and ca["raw"] == [round(po, 6), round(pu, 6), round(pp, 6)]
+        ref = (b["po"], b["pu"]) if b else (po, pu)
+        fav = 0 if ref[0] >= ref[1] else 1
+        assert (ca["po"], ca["pu"])[fav] / (ca["po"] + ca["pu"]) <= ref[fav] / (ref[0] + ref[1]) + 1e-9
+    assert sum(1 for ca in on if ca and ca.get("src") == "auto") >= 6
+    assert board_view.calibrated("nba", "steals", 0.62, 0.33, 0.05, "sm-1", None) == \
+        board_view.calibrated_base("nba", "steals", 0.62, 0.33, 0.05, "sm-1", None)   # no own rows: never moved
     assert _all("nfl") == [json.dumps(board_view.calibrated_base("nfl", st, po, pu, pp, "sm-1", None), sort_keys=True)
                            for st, po, pu, pp in CASES]                     # no NFL version: as before
     assert board_view.calibrated("nba", "points", 0.6, 0.4, 0, "mi-1", None) is None   # market-only views never change
@@ -123,13 +133,26 @@ def _learning(tmp_path, n=600):
     inp.executemany("INSERT INTO inputs VALUES (?, ?)", [(f"f{i}-{rev}", f"offer:prizepicks:o{i}") for i in range(n) for rev in (0, 1)])
     inp.commit()
     inp.close()
+    import zlib                                                            # the offer records (line class: review 2, F)
+    store = sqlite3.connect(config.DATA_DIR / "canonical.db")
+    store.execute("CREATE TABLE records (record_id TEXT, payload BLOB)")
+    store.executemany("INSERT INTO records VALUES (?, ?)",
+                      [(f"offer:prizepicks:o{i}", zlib.compress(json.dumps(
+                          {"variant": "goblin" if i % 10 == 0 else "standard"}).encode())) for i in range(n) if i % 17]
+                      )                                                    # every 17th record missing: class unknown
+    store.commit()
+    store.close()
 
 
 def test_sm1_loader_keeps_the_window_the_league_and_the_last_forecast(tmp_path):
     _learning(tmp_path)
     p = config.DATA_DIR / "model"
-    rows = job.sm1_rows(p / "learning.db", p / "forecasts.db", "nba", NOW)
+    counts = {}
+    rows = job.sm1_rows(p / "learning.db", p / "forecasts.db", "nba", NOW, store=config.DATA_DIR / "canonical.db",
+                        counts=counts)
     assert rows and all(r["key"] == "points|full_game" and r["p"] >= 0.5 and r["y"] in (0, 1) for r in rows)
+    assert all(r["ev"].startswith("nba:e") and r["known"] for r in rows)    # the event (judge cluster) and when it settled
+    assert {r["cls"] for r in rows} == {"std", "goblin"} and counts.get("class_unknown", 0) > 0
     cut = NOW - timedelta(days=at.WINDOW_DAYS + 1)
     assert all(datetime.fromisoformat(r["t"].replace("Z", "+00:00")) >= cut for r in rows)
     assert all(r["p"] != 0.5 for r in rows)                                 # the later revision wins
@@ -137,31 +160,86 @@ def test_sm1_loader_keeps_the_window_the_league_and_the_last_forecast(tmp_path):
         assert r["y"] == int((r["actual"] > 15.5) == (r["side"] == "over"))
 
 
-def test_new_sports_loader_joins_forecasts_to_settlements(tmp_path):
-    root = tmp_path / "ns"
-    root.mkdir()
+def _ns_store(root, cases, sealed=()):
+    from sports.new_sports import settle
+    root.mkdir(parents=True, exist_ok=True)
     f = sqlite3.connect(root / "forecast-receipts.db")
     f.execute("CREATE TABLE forecasts(id TEXT PRIMARY KEY, version TEXT, sport TEXT, platform TEXT, offer_id TEXT, event_id TEXT,"
               " player_id TEXT, stat TEXT, scope TEXT, line REAL, forecast_at TEXT, start TEXT, inputs_hash TEXT, status TEXT,"
               " payload TEXT)")
-    s = sqlite3.connect(root / "settlement-receipts.db")
+    s = sqlite3.connect(root / settle.DB_NAME)
     s.execute("CREATE TABLE receipts(id TEXT PRIMARY KEY, offer_key TEXT, seq INTEGER, supersedes TEXT, settled_at TEXT,"
               " status TEXT, payload TEXT)")
-    for i, (po, outcome) in enumerate(((0.7, "over"), (0.3, "over"), (0.6, "push"))):
-        fat, start = (NOW - timedelta(days=2)).isoformat(), (NOW - timedelta(days=1)).isoformat()
-        pl = {"platform": "prizepicks", "offer_id": f"o{i}", "line": 2.5, "market": "shots", "period": "full_game",
-              "forecast_at": fat, "start_at": start, "outcome_probs": {"over": po, "under": 1 - po, "push": 0.0}}
+    for c in cases:
+        oid, po = c["oid"], c["po"]
+        fat, start = c.get("fat", NOW - timedelta(days=2)), NOW - timedelta(days=1)
+        pl = {"sport": "nhl", "status": "ok", "platform": "prizepicks", "offer_id": oid, "line": 2.5, "market": "shots",
+              "period": "full_game", "forecast_at": fat.isoformat(), "start_at": start.isoformat(), "version": "v",
+              "artifact_sha256": "a", "identity": {"event_id": "E1", "player_id": "P1"},
+              "quote": {"sides": c.get("sides", {"over": {}, "under": {}}), "variant": "standard"},
+              "outcome_probs": {"over": po, "under": 1 - po, "push": 0.0}}
         f.execute("INSERT INTO forecasts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                  (f"f{i}", "v", "nhl", "prizepicks", f"o{i}", "e", "p", "shots", "full_game", 2.5, fat, start, None, "ok",
-                   json.dumps(pl)))
-        st = "push" if outcome == "push" else ("win" if outcome == "over" else "loss")
-        s.execute("INSERT INTO receipts VALUES (?,?,?,?,?,?,?)",
-                  (f"r{i}", f"nhl|prizepicks|o{i}|over|2.5", 1, None, NOW.isoformat(), st,
-                   json.dumps({"status": st, "outcome": outcome, "settled_at": NOW.isoformat()})))
+                  (f"f-{oid}", "v", "nhl", "prizepicks", oid, "E1", "P1", "shots", "full_game", 2.5, fat.isoformat(),
+                   start.isoformat(), None, "ok", json.dumps(pl)))
+        for seq, (side, status, outcome, sat, extra) in enumerate(c["receipts"], 1):
+            key = f"nhl|prizepicks|{oid}|{side}|2.5"
+            rec = {"settle_version": settle.VERSION, "sport": "nhl", "platform": "prizepicks", "offer_id": oid, "side": side,
+                   "line": 2.5, "stat": "shots", "scope": "full_game", "event_id": "E1", "player_id": "P1",
+                   "status": status, "outcome": outcome, "settled_at": sat.isoformat(), "offer_key": key, "seq": seq, **extra}
+            s.execute("INSERT INTO receipts VALUES (?,?,?,?,?,?,?)",
+                      (f"r-{oid}-{side}-{seq}", key, seq, None, sat.isoformat(), status, json.dumps(rec)))
     f.commit(), s.commit(), f.close(), s.close()
-    rows = job.new_sport_rows(root, "nhl", NOW)
-    assert sorted((r["side"], round(r["p"], 2), r["y"]) for r in rows) == [("over", 0.7, 1), ("under", 0.7, 0)]
-    assert all(r["key"] == "shots|full_game" for r in rows)
+
+
+def test_new_sports_loader_requires_the_full_identity_and_counts_every_drop(monkeypatch, tmp_path):
+    # review 2 (C, E): the old join took the OTHER side's receipt, a different event / player / stat / period, and settlements
+    # made BEFORE the forecast. Every such row is now dropped and counted; corrections and sealed receipts are read.
+    S = NOW - timedelta(hours=3)
+    ok = ("over", "win", "over", S, {})
+    cases = [
+        {"oid": "good-over", "po": 0.7, "receipts": [ok]},
+        {"oid": "good-under", "po": 0.3, "receipts": [("under", "loss", "over", S, {})]},
+        {"oid": "other-side", "po": 0.3, "receipts": [ok]},                        # Under favoured, only the Over settled
+        {"oid": "wrong-event", "po": 0.7, "receipts": [("over", "win", "over", S, {"event_id": "E2"})]},
+        {"oid": "wrong-player", "po": 0.7, "receipts": [("over", "win", "over", S, {"player_id": "P9"})]},
+        {"oid": "wrong-stat", "po": 0.7, "receipts": [("over", "win", "over", S, {"stat": "goals"})]},
+        {"oid": "wrong-period", "po": 0.7, "receipts": [("over", "win", "over", S, {"scope": "p1"})]},
+        {"oid": "before", "po": 0.7, "receipts": [("over", "win", "over", NOW - timedelta(days=3), {})]},
+        {"oid": "withdrawn", "po": 0.7, "receipts": [("over", "win", "over", S, {"settle_overlay": "old-rule"})]},
+        {"oid": "old-rule", "po": 0.7, "receipts": [("over", "win", "over", S, {"settle_version": "ns-settle-0"})]},
+        {"oid": "not-offered", "po": 0.7, "sides": {"under": {}}, "receipts": [ok]},
+        {"oid": "corrected", "po": 0.7, "receipts": [("over", "loss", "under", S, {}),
+                                                      ("over", "win", "over", NOW - timedelta(hours=1), {})]},
+    ]
+    root = tmp_path / "ns"
+    _ns_store(root, cases)
+    # one sealed (archived) settlement and a sealed copy of a hot receipt with different bytes (archive parity)
+    sealed_rec = {"settle_version": "ns-settle-1", "sport": "nhl", "platform": "prizepicks", "offer_id": "sealed",
+                  "side": "over", "line": 2.5, "stat": "shots", "scope": "full_game", "event_id": "E1", "player_id": "P1",
+                  "status": "win", "outcome": "over", "settled_at": S.isoformat()}
+    f = sqlite3.connect(root / "forecast-receipts.db")
+    pl = json.loads(f.execute("SELECT payload FROM forecasts WHERE id='f-good-over'").fetchone()[0])
+    f.close()
+    sealed_f = ("f-sealed", json.dumps(dict(pl, offer_id="sealed")))
+    real = job._segment_rows
+
+    def seg(con, path, table, cols, where, params):
+        if table == "forecasts":
+            return [sealed_f]
+        return [("r-sealed", "nhl|prizepicks|sealed|over|2.5", 1, json.dumps(sealed_rec)),
+                ("r-good-under-under-1", "nhl|prizepicks|good-under|under|2.5", 1, "{}")]   # same id, other bytes
+    monkeypatch.setattr(job, "_segment_rows", seg)
+    counts = {}
+    rows = job.new_sport_rows(root, "nhl", NOW, counts)
+    monkeypatch.setattr(job, "_segment_rows", real)
+    got = {(r["side"], round(r["p"], 2), r["y"]) for r in rows}
+    assert sorted(r["rid"] for r in rows) == ["r-corrected-over-2", "r-good-over-over-1", "r-sealed"]
+    assert got == {("over", 0.7, 1)}
+    assert all(r["key"] == "shots|full_game" and r["ev"] == "nhl:E1" and r["cls"] == "std" for r in rows)
+    corrected = [r for r in rows if r["rid"] == "r-corrected-over-2"][0]
+    assert corrected["known"] == (NOW - timedelta(hours=1)).isoformat()            # the correction's own time
+    assert counts == {"identity_mismatch": 4, "settled_before_forecast": 1, "withdrawn_rule": 1, "settle_version": 1,
+                      "side_not_offered": 1, "archive_mismatch": 1}
 
 
 def test_run_end_to_end_writes_a_version_per_league_once_a_day(monkeypatch, tmp_path):

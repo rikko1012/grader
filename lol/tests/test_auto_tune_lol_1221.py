@@ -19,10 +19,10 @@ def _auto(monkeypatch, tmp_path):
     at.reset_cache()
     rnd = random.Random(4)
     rows = []
-    for _ in range(2500):
+    for i in range(2500):
         p = rnd.uniform(0.5, 0.85)
         side = rnd.choice(("over", "under"))
-        rows.append({"key": rnd.choice(("kills|12", "assists|12")), "side": side, "p": p,
+        rows.append({"key": rnd.choice(("kills|12", "assists|12")), "side": side, "p": p, "ev": f"s{i // 5}",
                      "y": int(rnd.random() < 0.5 + (p - 0.5) * 0.4), "t": (NOW - timedelta(days=rnd.uniform(0, 40))).isoformat()})
     at.daily("lol", rows, d=at.default_dir(), now=NOW)
     yield
@@ -57,3 +57,18 @@ def test_an_lc1_market_that_is_on_keeps_lc1(monkeypatch):
     monkeypatch.setattr(cal, "q_of", lambda theta, x: 0.6)
     assert cal.adjust(RECS[0])["v"] == f"{cal.VERSION}:s"                 # kills: lc-1 ON -> lc-1
     assert cal.adjust(RECS[3])["src"] == "auto"                           # assists: no lc-1 market -> the daily map
+
+
+def test_review2_a_raised_lol_chance_never_serves_and_specials_keep_the_old_layer(monkeypatch, tmp_path):
+    # the LoL shown chance also sets the grade and units: the daily map may only lower the favoured side (review 2, A)
+    d = tmp_path / "up"
+    rows = [{"key": "kills|12", "side": "over", "p": 0.6, "y": 1, "ev": f"s{i}", "t": (NOW - timedelta(hours=1 + i)).isoformat()}
+            for i in range(400)]
+    at.daily("lol", rows, d=d, now=NOW)
+    monkeypatch.setenv("AUTO_TUNE_DIR", str(d))
+    monkeypatch.setenv("AUTO_TUNE", "1")
+    at.reset_cache()
+    rec = dict(RECS[2], stat="kills", p_over=0.582, p_under=0.388)         # Over favoured 0.60 (decided)
+    assert at.side_chance("lol", "kills|12", "over", 0.60) > 0.60
+    assert cal.adjust(rec) == cal.ec1(rec)                                 # raised -> the layer below (ec-1 / raw)
+    assert cal.auto(dict(rec, odds_type="goblin")) is None                 # a special line keeps the old layer

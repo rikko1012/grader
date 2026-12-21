@@ -1006,7 +1006,7 @@ def default_jobs():
         # Snapshots still run in budget, independently of the network readers.
         if "new-sports-member" in J and combined:
             J["new-sports-member"]["starve_after_s"] = 30
-    # auto-tune-1221: the job exists only with AUTO_TUNE on (the service's DEFAULT_ON sets it before the table is built), so
+    # auto-tune-1221: the job exists only with AUTO_TUNE=1 set (default OFF; the owner sets it), so
     # with it off the table - and every replay - is exactly the one before this release
     if not _flag_on("AUTO_TUNE", False):
         J.pop("auto-tune", None)

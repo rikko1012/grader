@@ -37,14 +37,18 @@ LIVE_FILE = "chance_cal_live.json"
 _live = {"path": None, "doc": None, "mt": None}
 
 
-def _obj():
-    block = at.live("cs2")                               # auto-tune-1221: the daily self-fitted CS2 map wins when live
-    if block:
-        return {"_at": block}
+def _base_obj():
     if cc.enabled():
         return cc.load()
     block = ct.live("cs2")
     return {"_ct": block} if block else None
+
+
+def _obj():
+    block = at.live("cs2")                               # auto-tune-1221: the daily self-fitted CS2 map wins when live; a
+    if block:                                            # market it has no own table for (or a special line) keeps the
+        return {"_at": block, "_base": _base_obj()}      # layer below (review 2: no shrinkage noise on unseen markets)
+    return _base_obj()
 
 
 def _tag(obj):
@@ -53,18 +57,23 @@ def _tag(obj):
     return ct.tag() if "_ct" in obj else cc.tag(obj)
 
 
-def _side_chance(obj, prop, scope, side, p):
+def _side_chance(obj, prop, scope, side, p, cls=at.STD):
     """The shown chance of the model's side (p = its no-push chance) under auto-tune, ec-1 or cal-tier-1220, or None."""
     if "_at" in obj:
-        return at.side_chance("cs2", f"{prop}|{scope or '12'}", side, p, block=obj["_at"])
+        c = at.side_chance("cs2", f"{prop}|{scope or '12'}", side, p, block=obj["_at"]) if cls == at.STD else None
+        if c is None and obj.get("_base"):
+            return _side_chance(obj["_base"], prop, scope, side, p)
+        return c
     if "_ct" in obj:
         return ct.side_chance("cs2", f"{prop}|{scope or '12'}", p, block=obj["_ct"])
     return cc.side_chance("cs2", prop, side, p, obj)
 
 
-def _pair(obj, prop, scope, q_over, side):
+def _pair(obj, prop, scope, q_over, side, cls=at.STD):
     if "_at" in obj:
-        c = at.side_chance("cs2", f"{prop}|{scope or '12'}", "over", q_over, block=obj["_at"])
+        c = at.side_chance("cs2", f"{prop}|{scope or '12'}", "over", q_over, block=obj["_at"]) if cls == at.STD else None
+        if c is None and obj.get("_base"):
+            return _pair(obj["_base"], prop, scope, q_over, side)
         return None if c is None else (c, 1 - c)
     if "_ct" in obj:
         c = ct.side_chance("cs2", f"{prop}|{scope or '12'}", q_over, block=obj["_ct"])
@@ -116,7 +125,7 @@ def calibrate_verdict(x, prop, obj=None, tag=None, scope=None):
     if side is None:
         return x
     raw = float(x["p"])
-    c = _side_chance(obj, prop, scope or x.get("scope"), side, raw)
+    c = _side_chance(obj, prop, scope or x.get("scope"), side, raw, at.line_class(x.get("odds_type") or x.get("line_type")))
     if c is None:
         return x
     out = dict(x, p=round(c, 3), p_raw=x["p"], cal_v=tag or _tag(obj))

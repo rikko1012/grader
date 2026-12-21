@@ -26,17 +26,18 @@ def _clean(monkeypatch, tmp_path):
 def rows_for(n=4000, seed=1, now=NOW, under_slope=0.3, over_slope=0.9, keys=("pts|full_game", "reb|full_game"), days=59):
     rnd = random.Random(seed)
     out = []
-    for _ in range(n):
+    for i in range(n):
         p = rnd.uniform(0.5, 0.85)
         side = rnd.choice(("over", "under"))
         true = 0.5 + (p - 0.5) * (under_slope if side == "under" else over_slope)
         out.append({"key": rnd.choice(keys), "side": side, "p": p, "y": int(rnd.random() < true),
-                    "t": (now - timedelta(days=rnd.uniform(0, days))).isoformat()})
+                    "t": (now - timedelta(days=rnd.uniform(0, days))).isoformat(), "ev": f"s{seed}-g{i // 3}"})
     return out
 
 
 def served(tables, key, side, q):
-    return at.side_chance(None, key, side, q, {"tables": tables})
+    """The map's shown chance (the pooled map for a market without its own table: a property check of the fitted maps)."""
+    return at.side_chance(None, key, side, q, {"tables": tables}, pooled=True)
 
 
 def test_fit_is_monotone_clamped_and_moves_each_shown_chance_at_most_max_step():
@@ -75,13 +76,16 @@ def test_over_and_under_are_fitted_apart_and_the_overconfident_side_shrinks():
     assert abs(served(tables, "pts|full_game", "over", 0.7) - 0.7) < 0.03  # Overs were right: about where they were
 
 
-def test_a_thin_market_is_the_pooled_map_no_minimum_gate():
+def test_a_thin_market_leans_on_the_leave_market_out_pool_and_an_unseen_market_has_no_table():
     rows = at.clean_rows(rows_for(n=6000, keys=("pts|full_game",)))
-    rows.append({"key": "blocks|full_game", "side": "over", "p": 0.8, "y": 0, "t": NOW.isoformat()})
+    rows.append({"key": "blocks|full_game", "side": "over", "p": 0.8, "y": 0, "t": NOW.isoformat(), "ev": "b1", "cls": "std"})
     tables = at.fit_tables(rows, "2026-12-21", {})
-    assert "blocks|full_game|over" in tables                               # every market gets its own map, no gate
+    assert "blocks|full_game|over" in tables                               # every market with own rows gets its own map
     for q in DENSE:
         assert abs(served(tables, "blocks|full_game", "over", q) - served(tables, "*", "over", q)) < 0.01
+    # review 2 (A): a market with no own rows is never served from the pooled map (the layer before auto-tune answers)
+    assert "ast|full_game|over" not in tables
+    assert at.side_chance(None, "ast|full_game", "over", 0.7, {"tables": tables}) is None
 
 
 def _version(d, sport, name):
@@ -98,8 +102,8 @@ def test_daily_writes_a_version_and_the_judge_keeps_or_reverts(tmp_path):
     r2 = at.daily("nba", rows, d=tmp_path, now=NOW + timedelta(days=1))
     assert r2["event"] == "skip" and r2["judge"]["verdict"] == "no_rows" and at._pointer(tmp_path)["nba"] == r1["live"]
     # day 3: new results that the new map scores worse on (Unders that all won) -> automatic revert, no new version that day
-    bad = [{"key": "pts|full_game", "side": "under", "p": 0.8, "y": 1,                # 50 matches (distinct times)
-            "t": (NOW + timedelta(days=2) - timedelta(minutes=i + 1)).isoformat()} for i in range(50)]
+    bad = [{"key": "pts|full_game", "side": "under", "p": 0.8, "y": 1,                # 50 matches
+            "t": (NOW + timedelta(days=2) - timedelta(minutes=i + 1)).isoformat(), "ev": f"bad{i}"} for i in range(50)]
     r3 = at.daily("nba", rows + bad, d=tmp_path, now=NOW + timedelta(days=2))
     assert r3["event"] == "revert" and r3["judge"]["verdict"] == "worse" and r3["reverted"] == r1["live"]
     assert at._pointer(tmp_path)["nba"] is None                            # back to the layer that served before

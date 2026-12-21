@@ -26,12 +26,12 @@ def _clean(monkeypatch, tmp_path):
 def _rows(keys, n=3000, seed=3, under_slope=0.2, over_slope=0.6):
     rnd = random.Random(seed)
     out = []
-    for _ in range(n):
+    for i in range(n):
         p = rnd.uniform(0.5, 0.85)
         side = rnd.choice(("over", "under"))
         true = 0.5 + (p - 0.5) * (under_slope if side == "under" else over_slope)
         out.append({"key": rnd.choice(keys), "side": side, "p": p, "y": int(rnd.random() < true),
-                    "t": (NOW - timedelta(days=rnd.uniform(0, 50))).isoformat()})
+                    "t": (NOW - timedelta(days=rnd.uniform(0, 50))).isoformat(), "ev": f"m{i // 4}"})
     return out
 
 
@@ -152,8 +152,11 @@ def test_new_sports_gate_reads_the_daily_map_only_when_on(monkeypatch):
     off = json.dumps(nsp.grade(*args, **kw), sort_keys=True)
     _on(monkeypatch)
     on = nsp.grade(*args, **kw)
-    assert json.dumps(on, sort_keys=True) != off and on["chances"]["over"] >= 0.5 and not on["letters"]
-    assert on["chances"]["over"] + on["chances"]["under"] == pytest.approx(1)
+    # review 2 (G): a withheld row keeps its raw checked chances; the tuned ones and the version ride beside them
+    assert json.dumps(on, sort_keys=True) != off and not on["letters"] and on["chances"] == json.loads(off)["chances"]
+    tuned = on["auto_tune"]["chances"]
+    assert tuned["over"] >= 0.5 and tuned["over"] + tuned["under"] == pytest.approx(1)
+    assert on["auto_tune"]["raw_chances"] == on["chances"] and on["auto_tune"]["v"].startswith("auto-nhl-")
     monkeypatch.setenv("AUTO_TUNE_NHL", "0")
     assert json.dumps(nsp.grade(*args, **kw), sort_keys=True) == off
 
@@ -199,7 +202,7 @@ def test_record_gets_an_entry_on_every_switch_of_the_live_layer(monkeypatch, tmp
     _on(monkeypatch)
     t1 = at.tag(at.live("cs2"))
     esports_cal.mark_live(tmp_path, now=NOW)
-    bad = [{"key": "hs|12", "side": "under", "p": 0.8, "y": 1,                        # 60 matches (distinct times)
+    bad = [{"key": "hs|12", "side": "under", "p": 0.8, "y": 1, "ev": f"bad{i}",       # 60 matches
             "t": (NOW + timedelta(days=1) - timedelta(minutes=i + 1)).isoformat()} for i in range(60)]
     assert at.daily("cs2", rows + bad, d=d, now=NOW + timedelta(days=1))["event"] == "revert"
     at.reset_cache()
@@ -222,11 +225,26 @@ def test_admin_page_renders(monkeypatch):
     assert "auto-cs2-2026-12-21" in html and "sports status unavailable" in html and "<table>" in html
 
 
-def test_server_turns_auto_tune_on_by_default():
+def test_server_leaves_auto_tune_off_by_default():
+    # review 2: global default OFF - the owner sets AUTO_TUNE=1; nothing turns it on
     import server
     env = {}
     server.apply_default_flags(env)
-    assert env.get("AUTO_TUNE") == "1"
-    env = {"AUTO_TUNE": "0"}
+    assert "AUTO_TUNE" not in env and "AUTO_TUNE" not in server.DEFAULT_ON and not at.enabled()
+    env = {"AUTO_TUNE": "1"}
     server.apply_default_flags(env)
-    assert env["AUTO_TUNE"] == "0"
+    assert env["AUTO_TUNE"] == "1"
+
+
+def test_review2_unseen_markets_keep_the_layer_below_on_cs2_and_tennis(monkeypatch):
+    # review 2 (A): a market with no own rows has no table: the hook falls through to the layer below (here: none = as logged)
+    import esports_cal
+    from offer_contracts import expansion_cal_tier as ect
+    _fit("cs2", ("kills|12",))
+    _fit("tennis", ("games_won|set1",))
+    _on(monkeypatch)
+    hs = _row(0.66, "hs")
+    assert esports_cal.cs2_rows([hs])[0] == hs
+    assert esports_cal._side_chance(esports_cal._obj(), "hs", "12", "under", 0.66) is None
+    f = _f(0.7, "aces", "full_game")
+    assert ect.correct(f, lambda p: "B", "standard") is f

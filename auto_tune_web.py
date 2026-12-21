@@ -71,7 +71,10 @@ def cs2_rows(db=None):
     finally:
         con.close()
     rs = cc.rows_from_cs2_p1(json.loads(row[0]) if row and row[0] else {})
-    return [{"key": f"{r['stat']}|{r.get('scope') or '12'}", "side": r["side"], "p": r["p"], "y": int(r["win"]), "t": r["t"]}
+    # review 2: ev = the match (the judge's cluster); P1 rows are standard offered lines only (cls std); the export carries no
+    # settlement time, so known = the match start
+    return [{"key": f"{r['stat']}|{r.get('scope') or '12'}", "side": r["side"], "p": r["p"], "y": int(r["win"]), "t": r["t"],
+             "ev": f"cs2:{r['match']}" if r.get("match") not in (None, "", "None") else None, "cls": "std"}
             for r in rs]
 
 
@@ -87,7 +90,10 @@ def lol_rows(db=None):
         rs = []
     finally:
         con.close()
-    return [{"key": f"{r['stat']}|{r.get('scope')}", "side": r["side"], "p": r["p"], "y": int(r["win"]), "t": r["t"]}
+    # review 2: ev = the series (sid); cls = the line's odds type (specials are their own class, never pooled)
+    return [{"key": f"{r['stat']}|{r.get('scope')}", "side": r["side"], "p": r["p"], "y": int(r["win"]), "t": r["t"],
+             "ev": f"lol:{r['match']}" if r.get("match") not in (None, "", "None") else None,
+             "cls": at.line_class(r.get("odds_type"))}
             for r in rs]
 
 
