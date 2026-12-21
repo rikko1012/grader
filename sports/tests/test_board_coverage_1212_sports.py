@@ -79,7 +79,7 @@ def test_soccer_combined_board_over_three_mb_reads_back_and_carries(monkeypatch,
     now = datetime.now(timezone.utc)
     stamp = now.isoformat()
     seen = []
-    monkeypatch.setattr(board, "record_quote_history", lambda directory, history, at: seen.append(len(history)))
+    monkeypatch.setattr(board, "record_quote_history", lambda directory, history, at, *, ud_portraits=None: seen.append(len(history)))
     row = dict(offers.underdog_soccer(ud_soccer(), NOW)[0], observed_at=stamp,
                start=(now + timedelta(days=1)).isoformat(), padding="x" * 100)
     n = 3_700_000 // (len(json.dumps(row, separators=(",", ":"))) + 1)
