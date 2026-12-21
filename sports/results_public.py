@@ -672,7 +672,9 @@ class Bands:
 def _contained(league, stat):
     """vg-1 containment (board_view.VG_CONTAIN_LEAN on + the market's model failed its gate): no research letter."""
     from . import board_view
-    return bool(league) and board_view.contain_reason(league, stat) is not None
+    from gradecore import open_grades
+    with open_grades.base():            # ga-1 (letters only): the public record / grade review keeps the base containment
+        return bool(league) and board_view.contain_reason(league, stat) is not None
 
 
 def grades(rows, league=None):
