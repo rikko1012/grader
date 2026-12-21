@@ -249,6 +249,22 @@ def test_a_side_below_break_even_keeps_its_wording_and_says_so(ctx, env, monkeyp
     assert not p.errors
 
 
+@pytest.mark.parametrize("fast", ["0", "1"])
+def test_clear_search_retires_its_status_and_action(ctx, env, monkeypatch, fast):
+    monkeypatch.setenv("SCOUT_FAST_PAGES", fast)
+    p = board(ctx, env, DESK)
+    status = p.locator("#hub-empty")
+    for term in ("zzzz-first", "zzzz-second"):
+        p.locator("#hub-q").fill(term)
+        clear = status.locator("[data-hub=clear-filters]")
+        clear.wait_for(state="visible")
+        assert term in status.text_content()
+        clear.click()
+        p.wait_for_selector("#hub-rows tr[data-record]")
+        assert status.is_hidden() and not status.text_content() and not clear.count()
+    assert not p.errors
+
+
 @pytest.mark.parametrize('size', SIZES, ids=['1440', '390'])
 def test_late_preferences_keep_the_pressed_board_row(ctx, env, monkeypatch, size):
     """An unchanged board can receive account preferences between pointer down and up."""

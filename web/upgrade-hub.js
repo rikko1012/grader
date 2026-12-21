@@ -1667,9 +1667,15 @@ export function mount(C) {
     $('hub-games-body').hidden=!games;
     if(games&&(!list.length||!H.research))paintGames(list);
     if(H.research)try{H.research.paint(list);}catch(e){H.research.resetUI();if(games)paintGames(list);console.warn('Could not show additional board tools.');}
-    $('hub-empty').hidden=games||list.length>0;
-    if(H.loading)$('hub-empty').textContent='Loading the available boards…';
-    else if(!list.length)$('hub-empty').innerHTML=emptyReasons();
+    // Retire the old search action while hidden. Publish only the current status when the board empties again.
+    const empty=$('hub-empty');
+    if(games||list.length){
+      empty.hidden=true;
+      setHtml(empty,'');
+    }else{
+      setHtml(empty,H.loading?'Loading the available boards…':emptyReasons());
+      empty.hidden=false;
+    }
     if(nx)$('hub-pagination').innerHTML=games||!nx.n?'':`<span>${H.page*nx.size+1}–${Math.min((H.page+1)*nx.size,nx.n)} of ${nx.n.toLocaleString()} ${nx.word}</span><button data-hub="page" data-id="-1" ${H.page===0?'disabled':''}>Previous</button><button data-hub="page" data-id="1" ${H.page===nx.pages-1?'disabled':''}>Next</button>`;
     else setHtml($('hub-pagination'),games||!players.length?'':`<span>${H.page*size+1}–${Math.min((H.page+1)*size,players.length)} of ${players.length} players</span><button data-hub="page" data-id="-1" ${H.page===0?'disabled':''}>Previous</button><button data-hub="page" data-id="1" ${H.page===pages-1?'disabled':''}>Next</button>`);
     /* QOL 2026-11-07: with nothing saved the menu says so and looks disabled (it offered "Choose a saved view" with nothing to choose) */
