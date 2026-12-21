@@ -309,7 +309,7 @@ def x_ratio_held():
 
 def _row(sport, r, **kw):
     s, o = r.get("scout") or {}, r.get("offer") or {}
-    out = {"sport": sport, "key": list(rkey(r)), "player": (r.get("player") or {}).get("name"),
+    out = {"sport": sport, "key": list(rkey(r)), "prop": pkey(r), "player": (r.get("player") or {}).get("name"),
            "stat": (r.get("market") or {}).get("stat"), "platform": o.get("platform"), "line": o.get("line"),
            "proj": s.get("projection"), "grade": s.get("grade"), "units": s.get("units")}
     out.update(kw)
@@ -327,14 +327,19 @@ def is_candidate(sport, r):
     return bool(sport in CW_LEAGUES and allp and sports_hold(hold_code(s.get("hold") or None)))
 
 
-def audit_records(sport, records, board_at=None):
+def audit_records(sport, records, board_at=None, kept=None):
     """records: an iterable of display records (read once). -> {"holds": {key: info}, "report": {bucket: [rows]},
-    "counts": {bucket: n}, "rows": n}. Holds are the rows to hide; report rows are listed for the owner only."""
+    "counts": {bucket: n}, "rows": n}. Holds are the rows to hide; report rows are listed for the owner only.
+    kept: {key: info} held now. A row held for its BOOK price that still prints >= 85% stays held when the book check cannot run on
+    this read (no fresh / confirmed exact-line price): the rule was not evaluated, so the row is not clean."""
     sib, cands, n = collections.defaultdict(list), [], 0
+    dh = {"estimates": 0, "kills_rows": 0, "malformed": [], "stale": []}
     for r in records:
         n += 1
         if not isinstance(r, dict):
             continue
+        if sport == "dota":
+            _dota_health(r, dh)
         sib[(pkey(r), (r.get("offer") or {}).get("line"))].append(slim(r))
         if is_candidate(sport, r):
             cands.append(r)
@@ -399,6 +404,10 @@ def audit_records(sport, records, board_at=None):
                 hide_as = hide_as or "books"
         if ex:
             rep["exclusions"].append(_row(sport, r, exclusion=ex, side=side, p=round(p, 4)))
+            was = (kept or {}).get(rkey(r)) or {}
+            if not bk and was.get("hide_as") == "books":
+                bwhy.append(f"kept: the books check could not run on this read ({ex})")
+                hide_as = hide_as or "books"
         why = rwhy + bwhy
         if not why:
             if kind == "side":
@@ -414,7 +423,55 @@ def audit_records(sport, records, board_at=None):
     counts = {k: len(v) for k, v in rep.items()}
     for k in rep:
         rep[k] = rep[k][:60]                           # the owner record lists at most 60 rows per bucket (counts stay exact)
-    return {"holds": holds, "report": rep, "counts": counts, "rows": n}
+    return {"holds": holds, "report": rep, "counts": counts, "rows": n, "dota_health": dh}
+
+
+DOTA_FEED_MAX_S, DOTA_STALE_H, DOTA_MIN_ROWS, DOTA_SUM_TOL = 30 * 60, 24.0, 10, 0.02
+
+
+def _dota_health(r, dh):
+    """= extreme_check_dota.failures' per-row part (estimate malformed / stale, kills rows), counted while the rows stream."""
+    if "kills" in str((r.get("market") or {}).get("stat") or "").lower():
+        dh["kills_rows"] += 1
+    de = r.get("dota_estimate")
+    if not de:
+        return
+    dh["estimates"] += 1
+    ch, sides = de.get("chances") or {}, _offered(r)
+    vals = [ch.get(x) for x in sides]
+    ok = bool(sides) and all(_num(v) and 0 <= v <= 1 for v in vals) and _num(de.get("projection"))
+    if ok and len(sides) == 2 and abs(sum(vals) - 1) > DOTA_SUM_TOL:
+        ok = False
+    nm = f"{(r.get('player') or {}).get('name')} {(r.get('market') or {}).get('stat')} {(r.get('offer') or {}).get('line')}"
+    if not ok:
+        dh["malformed"].append(nm)
+    try:
+        if (datetime.now(timezone.utc) - _t(de.get("made_at"))).total_seconds() > DOTA_STALE_H * 3600:
+            dh["stale"].append(nm)
+    except Exception:                                  # noqa: BLE001
+        dh["stale"].append(nm + " (made_at unreadable)")
+
+
+def dota_failures(feeds, dh, now):
+    """= extreme_check_dota.failures without the capture part (report only here: a health fact, never a hold)."""
+    out = []
+    for name, f in (feeds or {}).items():
+        st = (f or {}).get("state")
+        try:
+            age = now - _t(f.get("at")).timestamp()
+        except Exception:                              # noqa: BLE001
+            age = None
+        if st != "ok" or age is None or age > DOTA_FEED_MAX_S:
+            out.append(f"feed_not_ok:{name} (state {st}, age {'?' if age is None else int(age)} s)")
+    if not feeds:
+        out.append("feed_not_ok:none (board lists no feeds)")
+    if not dh["estimates"] and dh["kills_rows"] >= DOTA_MIN_ROWS:
+        out.append(f"estimates_missing (0 estimates on {dh['kills_rows']} kills rows)")
+    if dh["malformed"]:
+        out.append(f"estimate_malformed: {len(dh['malformed'])} rows, e.g. {dh['malformed'][:3]}")
+    if dh["stale"]:
+        out.append(f"estimate_stale (> {DOTA_STALE_H:g} h): {len(dh['stale'])} rows, e.g. {dh['stale'][:3]}")
+    return out
 
 
 # ---------------------------------------------------------------------------------------------- the hold (display only)
@@ -651,17 +708,25 @@ def board_body(sport, body, snap=None):
     if not h or not isinstance(body, (bytes, bytearray)):
         return body
 
+    raw_index = (snap or {}).get("index")
+
     def make():
+        index = raw_index
+        if isinstance(index, dict) and not all(isinstance(a, str) and isinstance(b, str) for a, b in index):
+            index = {(str(a), str(b)): x for (a, b), x in list(index.items())}     # Dota / CS2 ids may be numbers
+        if isinstance(index, dict) and not any(k in index for k in h):
+            return body                                # every held line left this board: nothing to hide on it
         out, missing = bytes(body), []
-        index = (snap or {}).get("index") or {}
         for k, info in h.items():
-            x = index.get(k)
+            x = index.get(k) if isinstance(index, dict) else None
+            if isinstance(index, dict) and x is None:
+                continue                               # not on this board (never a full parse for a line that left)
             raw = x.get("rec") if isinstance(x, dict) else None
             if isinstance(raw, (bytes, bytearray)) and out.count(raw) == 1:
                 rec = json.loads(raw)
                 out = out.replace(raw, json.dumps(hide(rec, info), default=str, separators=(",", ":")).encode())
             else:
-                missing.append(k)
+                missing.append(k)                      # CS2 / Dota index rows carry no record bytes: one parse
         if missing:
             try:
                 doc = json.loads(out)
@@ -678,20 +743,59 @@ def board_body(sport, body, snap=None):
     return _cached(("board", sport), body, make)
 
 
+def _card_prop(doc):
+    """The prop (pkey) of a card doc: its first embedded display record."""
+    stack = [doc]
+    while stack:
+        v = stack.pop()
+        if isinstance(v, dict):
+            if isinstance(v.get("scout"), dict) and isinstance(v.get("offer"), dict) and isinstance(v.get("market"), dict):
+                return pkey(v)
+            stack.extend(v.values())
+        elif isinstance(v, list):
+            stack.extend(v)
+    return None
+
+
+def _drop_rungs(v, lines):
+    """Remove ladder rungs at the held lines -> how many were removed."""
+    n = 0
+    if isinstance(v, dict):
+        for k, x in v.items():
+            if k == "ladder" and isinstance(x, list):
+                v[k] = [g for g in x if not (isinstance(g, dict) and g.get("line") in lines)]
+                n += len(x) - len(v[k])
+            else:
+                n += _drop_rungs(x, lines)
+    elif isinstance(v, list):
+        for x in v:
+            n += _drop_rungs(x, lines)
+    return n
+
+
 def card_body(sport, book, rid, body):
-    """A line card's body: unchanged unless this exact line is held; then every chance, letter, stake and ladder rung in it is
-    removed (one held copy per card body and hold generation)."""
+    """A line card's body: unchanged unless it is a held line's card (every chance, letter, stake and ladder rung removed) or
+    another line's card of a prop with a held line (the held lines' ladder rungs removed). One copy per body and generation."""
     h = holds_of(sport)
     k = (str(book), str(rid))
-    if not h or k not in h or not isinstance(body, (bytes, bytearray)):
+    if not h or not isinstance(body, (bytes, bytearray)):
         return body
+    if k not in h:
+        names = {json.dumps(i.get("player") or "")[1:-1].encode() for i in h.values() if i.get("player")}
+        if not any(n and n in body for n in names):
+            return body                                # no held player on this card: not parsed
 
     def make():
         try:
             doc = json.loads(body)
         except ValueError:
             return body
-        _scrub_doc(doc, {k: h[k]})
+        if k in h:
+            _scrub_doc(doc, {k: h[k]})
+        else:
+            lines = {i.get("line") for i in h.values() if i.get("prop") and i.get("prop") == _card_prop(doc)}
+            if not lines or not _drop_rungs(doc, lines):
+                return body
         return json.dumps(doc, default=str, separators=(",", ":")).encode()
     return _cached(("card", sport, k[0], k[1]), body, make)
 
@@ -799,7 +903,11 @@ def run_once(srv, now=None, snapshots=None):
                     per[sport] = {"state": "unread", "kept_holds": len(holds_of(sport))}
                     continue
                 board_at = snap.get("as_of") or snap.get("board_at")
-                res = audit_records(sport, records_of(sport, snap), board_at if isinstance(board_at, str) else None)
+                res = audit_records(sport, records_of(sport, snap), board_at if isinstance(board_at, str) else None,
+                                    kept=holds_of(sport))
+                if sport == "dota":
+                    res["counts"]["dota_fail"] = len(dota_failures(snap.get("feeds"), res["dota_health"], now))
+                    res["report"]["dota_fail"] = dota_failures(snap.get("feeds"), res["dota_health"], now)
             except Exception as e:                     # noqa: BLE001 - one sport's failure keeps that sport's holds
                 unread.append(sport)
                 per[sport] = {"state": "error", "error": f"{type(e).__name__}: {str(e)[:160]}",
@@ -833,7 +941,8 @@ def run_once(srv, now=None, snapshots=None):
                  "held": sum(len(v) for v in _STATE["holds"].values()), "new_holds": new_keys[:60],
                  "clean": not unread and not any(_STATE["holds"].values()),
                  "not_checked": ["card ladder leak", "NFL outside_validated_population (card reason)",
-                                 "Dota capture supervisor", "NBA / NFL period-listing rows"],
+                                 "Dota capture supervisor", "NBA / NFL period-listing rows",
+                                 "service health (crash / OOM, sports job failures)"],
                  "guard": _STATE.get("guard"), "sports": per}
         _STATE["last"] = entry
         _STATE["last_run_at"] = now
@@ -918,6 +1027,8 @@ def status():
                 "last_run_at": _iso(_STATE["last_run_at"]) if isinstance(_STATE["last_run_at"], (int, float)) else None,
                 "next_at": _iso(_STATE["next_at"]) if isinstance(_STATE.get("next_at"), (int, float)) else None,
                 "running": _STATE["running"], "guard": _STATE.get("guard"),
+                "overdue": time.time() - (_STATE["last_run_at"] if isinstance(_STATE["last_run_at"], (int, float))
+                                          else _STATE.get("started_at") or time.time()) > 2 * every_s(),
                 "holds": {sp: sorted(v.values(), key=lambda r: (r.get("player") or "", str(r.get("stat"))))
                           for sp, v in _STATE["holds"].items()},
                 "held": sum(len(v) for v in _STATE["holds"].values()), "last": _STATE["last"], "history": _STATE["history"]}

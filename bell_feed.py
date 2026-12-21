@@ -181,6 +181,9 @@ def compact(rec):
     """One row as the bell names it: player, side, line, stat, letter or Lean, chance (None = not shown)."""
     sc, o = rec.get("scout") or {}, rec.get("offer") or {}
     side = sc.get("side") if sc.get("side") in ("over", "under") else None
+    if __import__("self_audit").held_record(str(rec.get("sport") or ""), rec):     # sa-1221: a held line names no letter or chance
+        return {"key": row_key(rec), "player": (rec.get("player") or {}).get("name"), "side": None, "line": o.get("line"),
+                "stat": (rec.get("market") or {}).get("stat_label") or (rec.get("market") or {}).get("stat"), "grade": None, "p": None}
     return {"key": row_key(rec), "player": (rec.get("player") or {}).get("name"), "side": side, "line": o.get("line"),
             "stat": (rec.get("market") or {}).get("stat_label") or (rec.get("market") or {}).get("stat"),
             "grade": letter(rec), "p": round(chance(rec), 4) if chance(rec) is not None and side else None}

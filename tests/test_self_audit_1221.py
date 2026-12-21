@@ -284,3 +284,92 @@ def test_700_concurrent_board_reads_make_one_held_copy(monkeypatch):
         t.join()
     assert len(outs) == 700 and len({id(o) for o in outs}) == 1 and len(calls) == 1
     assert _shown(outs[0], "u1")["scout"]["p_side"] is None
+
+
+def test_books_hold_kept_while_the_book_check_cannot_run(monkeypatch):
+    monkeypatch.setattr(sa, "_confirmed", lambda p, sport: True)
+    pick = rec("b1", p=0.9, side="over", po=0.9, pu=0.1, proj=22.0, line=20.5, grade="A", units=1)
+    book = rec("fd1", book="fanduel", over_price=2.2, under_price=1.7, proj=None)
+    sa.run_once(None, now=NOW.timestamp(), snapshots={"nba": board(pick, book)})
+    assert sa.held_key("nba", "prizepicks", "b1")
+    old = (NOW - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stale = rec("fd1", book="fanduel", over_price=2.2, under_price=1.7, proj=None, seen_at=old)
+    e = sa.run_once(None, now=NOW.timestamp() + 60, snapshots={"nba": board(pick, stale)})
+    assert sa.held_key("nba", "prizepicks", "b1") and "kept" in sa.holds_of("nba")[("prizepicks", "b1")]["why"][0]
+    assert e["held"] == 1
+    gone = dict(pick, scout=dict(pick["scout"], p_side=0.6, p_over=0.6, p_under=0.4))    # no longer prints >= 85%: released
+    sa.run_once(None, now=NOW.timestamp() + 120, snapshots={"nba": board(gone, stale)})
+    assert not sa.held_key("nba", "prizepicks", "b1")
+
+
+def test_held_line_off_this_board_costs_no_parse(monkeypatch):
+    sa.run_once(None, now=NOW.timestamp(), snapshots={"nba": board(rec("u1", **RATIO_UNDER))})
+    other = board(rec("g1", p=0.6, side="over", po=0.6, pu=0.4, proj=21.0))
+    monkeypatch.setattr(sa.json, "loads", lambda *a, **k: 1 / 0)
+    assert sa.board_body("nba", other["body"], other) is other["body"]
+
+
+def test_sibling_card_drops_the_held_lines_rung():
+    bad = rec("u1", **RATIO_UNDER)
+    sa.run_once(None, now=NOW.timestamp(), snapshots={"nba": board(bad)})
+    sib = rec("ud9", book="underdog", p=0.6, side="under", po=0.4, pu=0.6, proj=5.0, line=4.5)
+    ladder = [{"line": 4.5, "p_over": 0.4, "p_under": 0.6}, {"line": 12.5, "p_over": 0.09, "p_under": 0.91}]
+    card = json.dumps({"record": sib, "sports_card": {"detail": {"ladder": ladder}}}).encode()
+    out = json.loads(sa.card_body("nba", "underdog", "ud9", card))
+    assert out["sports_card"]["detail"]["ladder"] == [ladder[0]] and out["record"] == sib
+    stranger = json.dumps({"record": rec("x1", player="Q"), "sports_card": {"detail": {"ladder": ladder}}}).encode()
+    assert sa.card_body("nba", "prizepicks", "x1", stranger) is stranger
+
+
+def test_bell_names_no_letter_or_chance_on_a_held_line():
+    import bell_feed
+    r = rec("u1", **RATIO_UNDER)
+    assert bell_feed.compact(r)["grade"] == "A"
+    sa.run_once(None, now=NOW.timestamp(), snapshots={"nba": board(r)})
+    c = bell_feed.compact(r)
+    assert c["grade"] is None and c["p"] is None and c["side"] is None
+
+
+def test_dota_health_reported_not_held():
+    rows = [rec(f"k{i}", sport="dota", stat="Kills", proj=None, line=10.5) for i in range(12)]
+    e = sa.run_once(None, now=NOW.timestamp(), snapshots={"dota": dict(board(*rows), feeds={"prizepicks": {"state": "failed"}})})
+    fails = e["sports"]["dota"]["report"]["dota_fail"]
+    assert any(f.startswith("feed_not_ok:prizepicks") for f in fails) and any(f.startswith("estimates_missing") for f in fails)
+    assert e["held"] == 0
+
+
+def test_records_of_every_index_shape(monkeypatch):
+    import workspace_api
+    r = rec("u1", **RATIO_UNDER)
+    monkeypatch.setattr(workspace_api, "record_of", lambda x: x["_cs2"])
+    shapes = {"nba": {"rec": json.dumps(r).encode()}, "soccer": {"rec": r}, "dota": r, "cs2": {"_cs2": r}}
+    for sport, x in shapes.items():
+        got = list(sa.records_of(sport, {"index": {("prizepicks", "u1"): x}}))
+        assert got == [r], sport
+
+
+def test_get_board_end_to_end_serves_the_held_body(monkeypatch):
+    import workspace_api
+    import workspace_listings
+    bad, good = rec("u1", **RATIO_UNDER), rec("g1", p=0.6, side="over", po=0.6, pu=0.4, proj=21.0)
+    snap = board(bad, good)
+    mod = workspace_api._adapter("nba")
+    monkeypatch.setattr(mod, "snapshot", lambda srv, sp: snap)
+    monkeypatch.setattr(workspace_listings, "view", lambda srv, sp, s: None)
+    monkeypatch.setattr(workspace_api, "_sport_q", lambda h, srv, q: q.get("sport"))
+    monkeypatch.setattr(workspace_api, "_comparison_body", lambda h, sport, s, body: body)
+    sent = []
+
+    class H:
+        def send_shared(self, key, status, body, keep=60):
+            sent.append(body)
+
+        def send(self, status, body, *a, **k):
+            sent.append(body)
+    workspace_api.get_board(H(), None, {"sport": "nba"}, "m", False, "n")
+    assert sent[-1] is snap["body"]                            # no hold: the very same body object
+    e = sa.run_once(None, now=NOW.timestamp(), snapshots={"nba": snap})
+    assert e["held"] == 1
+    workspace_api.get_board(H(), None, {"sport": "nba"}, "m", False, "n")
+    s = _shown(sent[-1], "u1")["scout"]
+    assert s["grade"] is None and s["p_side"] is None and _shown(sent[-1], "g1") == good
