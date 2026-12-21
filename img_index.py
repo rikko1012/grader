@@ -320,8 +320,9 @@ def build(srv, sport):
     if sport in ("lol", "dota"):
         import img_esports
         extra = img_esports.candidates(sport, snap, recs)
+    roster_refs = {}
     if sport in img_newsports.SPORTS:
-        extra = img_newsports.sources(sport, snap)
+        extra = img_newsports.sources(sport, snap, ready_refs=roster_refs)
     p, tn, names, memo = {}, {}, {}, {}
     registered = {}
     refs = (snap or {}).get("period_portraits") if sport in ("nba", "nfl") else None
@@ -381,6 +382,10 @@ def build(srv, sport):
             names.setdefault(name, set()).add(pid or ("?" + name))
     if refs:
         _period_faces(sport, observed, refs, p)
+    for pid, official in roster_refs.items():
+        src, dst = p.get(official), p.get(pid)
+        if src and src[0] and not (dst and dst[0]):
+            p[pid] = [src[0], dst[1] if dst else "", dst[2] if dst else ""]
     n = {name: next(iter(ids)) for name, ids in names.items() if len(ids) == 1 and next(iter(ids)) in p}
     out = {"p": p, "n": n, "tn": {k: next(iter(v)) for k, v in tn.items() if len(v) == 1}}
     return body, json.dumps(out, separators=(",", ":"), sort_keys=True).encode()

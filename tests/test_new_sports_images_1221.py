@@ -180,6 +180,42 @@ def _item(provider, canonical=None):
     return {"rec": {"player": {"id": canonical or provider}}, "row": row}
 
 
+@pytest.mark.parametrize("sport,platform", [("cfb","prizepicks"), ("cbb","underdog"), ("nhl","underdog")])
+def test_ready_roster_photo_survives_an_agreeing_linked_sibling(monkeypatch, sport, platform):
+    item = _research_item(sport, platform)
+    pid = item["row"]["offer"]["player_id"]
+    log = item["row"]["research_log"]
+    official = log["player_id"]
+    linked = _item(pid, official)
+    linked["row"]["link"]["event_id"] = log["event_id"]
+    url = ("https://assets.nhle.com/mugs/nhl/20262027/ANA/711.png" if sport == "nhl"
+           else cache.espn_headshot(photos.ESPN[sport], 711))
+    records = [item["rec"], linked["rec"]]
+    snap = {"index": {1: item, 2: linked}, "images": {official:url}}
+    monkeypatch.setattr(img_index, "_records", lambda *args: (b"body", records, snap))
+    def local():
+        return json.loads(img_index.build(None, sport)[1])["p"]
+    assert not local()
+    key = ("p", sport, photos.SPORTS[sport]+"711")
+    assert cache.fetch_one(key, get=lambda _url: png()) == "stored"
+    p = local()
+    assert p[pid][0] == p[official][0] and p[pid][0].startswith("/img/p/")
+    assert set(cache._SRC) == {key}
+    # A second athlete, different event, an old log or a book photo
+    # alone is never proof, even when the other photo is already cached.
+    snap["index"][3] = _item(pid, official[:-1]+"2")
+    assert pid not in local()
+    snap["index"].pop(3)
+    linked["row"]["link"]["event_id"] = log["event_id"]+"1"
+    assert pid not in local()
+    linked["row"]["link"]["event_id"] = log["event_id"]
+    snap["images"][official] = PP
+    assert pid not in local()
+    snap["images"][official] = url
+    item["row"]["quote"]["fresh"] = False
+    assert pid not in local()
+
+
 def test_no_cross_player_art_or_placeholder_even_on_unjoined_offers():
     u = "cbb:underdog:f59c7877-3b8c-4f5c-8953-01eda822391a"
     a, b = "cbb:prizepicks:12", "cbb:prizepicks:34"

@@ -62,24 +62,28 @@ def _checked(sport, pid, url):
     return None
 
 
-def sources(sport, snap):
+def sources(sport, snap, *, ready_refs=None):
     """Map a provider photo to the exact visible player. Reject ambiguous links and URLs shared across players."""
     images = (snap or {}).get("images")
     if not isinstance(images, dict) or not images:
         return {}
-    aliases, logs = {}, {}
+    aliases, logs, events = {}, {}, {}
     for item in (snap.get("index") or {}).values():
         row = item.get("row") or {}
         offer = row.get("offer") or {}
         pid = ((item.get("rec") or {}).get("player") or {}).get("id")
         provider = offer.get("player_id")
-        linked = (row.get("identity") or row.get("link") or {}).get("player_id")
+        link = row.get("identity") or row.get("link") or {}
+        linked = link.get("player_id")
         if offer.get("sport") != sport or not _identity(sport, pid) or pid != (linked or provider):
             continue
         aliases.setdefault(pid, set()).add(pid)
         source = _identity(sport, provider)
         if source and source[0] == offer.get("platform") and source[0] in ("prizepicks", "underdog"):
             aliases.setdefault(provider, set()).add(pid)
+            if ready_refs is not None and sport in ("cbb", "cfb", "nhl") and linked and linked != provider:
+                event = link.get("event_id")
+                events.setdefault(provider, set()).add(event if isinstance(event, str) else None)
             if pid == provider and row.get("research_log"):
                 official = research_portraits.roster_id(sport, row)
                 # A positive tally on an unjoined record means the log passed
@@ -87,6 +91,7 @@ def sources(sport, snap):
                 tally = ((item["rec"].get("history") or {}).get("l10") or {})
                 if official and tally.get("n"):
                     logs.setdefault(pid, set()).add(official)
+                    events.setdefault(pid, set()).add(row["research_log"]["event_id"])
 
     by_player, owners = {}, {}
     for alias, players in aliases.items():
@@ -100,13 +105,19 @@ def sources(sport, snap):
     out = {pid: list(dict.fromkeys(url for _, url in sorted(urls) if len(owners[url.split("?")[0]]) == 1))
            for pid, urls in by_player.items()}
     for pid, official_ids in logs.items():
-        if pid in out or len(official_ids) != 1 or aliases[pid] != {pid}:
+        if pid in out or len(official_ids) != 1:
             continue
         official = next(iter(official_ids))
         url = _checked(sport, official, images.get(official))
         # Never inherit another book's picture or synthesize a new URL here.
         if url and urlsplit(url).hostname in ("a.espncdn.com", "assets.nhle.com"):
-            out[pid] = [url]
+            if aliases[pid] == {pid}:
+                out[pid] = [url]
+            elif (ready_refs is not None and aliases[pid] == {pid, official}
+                  and len(events[pid]) == 1 and out.get(official) == [url]):
+                # A linked line and its research-only sibling agree on
+                # athlete and fixture. Reuse only an already-ready photo.
+                ready_refs[pid] = official
     return out
 
 
