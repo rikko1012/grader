@@ -618,7 +618,10 @@ def kalshi_alerts(o, jobs, now=None):
         age = None if ok is None else now - ok
         if age is None or age > lim:
             tried = row.get("attempted")
+            price = row.get("last_player_price")
+            price_age = round(now - price) if type(price) in (int, float) and math.isfinite(price) and 0 < price <= now else None
             out.append({"level": "warn", "code": "kalshi_props_stale", "detail": {
+                "last_partial_price_age_s": price_age,
                 "league": lg, "last_series_ok_age_s": None if age is None else round(age),
                 "attempted_age_s": round(now - tried) if type(tried) in (int, float) and math.isfinite(tried) else None,
                 "latest_ok": row.get("latest_ok"), "series": row.get("series"), "limit_s": lim,
