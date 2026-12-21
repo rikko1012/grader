@@ -197,3 +197,10 @@ def test_ops_progress_cannot_expose_cursors_or_malformed_data(tmp_path):
         "index": {"read": 32, "cursor": 132, "payload": {"secret": "omitted"}, "live_remaining": True,
                   "segments_remaining": -1, "segments_read": "private"}})
     assert gate.read(tmp_path)["cbb"]["index"] == {"read": 32}
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

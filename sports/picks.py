@@ -122,6 +122,14 @@ GRADE_RULE = "rg-1"
 
 
 def research_grade(fc, side, league, probs=None, rid=None):
+    """_research_grade with every ga-1 gate closed (gradecore.open_grades.base): a tracked pick's letter and stake follow
+    the 2026-12-20 rules; an opened board letter (x.ga) is never a tracked letter (owner 2026-12-21: letters only)."""
+    from gradecore import open_grades
+    with open_grades.base():
+        return _research_grade(fc, side, league, probs, rid)
+
+
+def _research_grade(fc, side, league, probs=None, rid=None):
     """The board's research letter (sports/board_view rg-1) this forecast can carry on `side`: the lean rule (chance >
     50% and the mean on that side), no vg-1 hold while containment is on, no sg-2 hold (the ratio / floor / certain
     rules re-checked here, the history rules read from the board's last sanity.json for this record); else None. The

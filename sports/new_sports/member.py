@@ -451,7 +451,14 @@ def history_of(r, line):
 def _release_env(root, sport, offer, env):
     from . import physical_release, valcod_release
     gate = physical_release if sport in physical_release.SPORTS else valcod_release
-    return gate.env_for(root, sport, offer, env)
+    out = gate.env_for(root, sport, offer, env)
+    # ga-1: the open policy (SCOUT_NEWSPORTS_OPEN) still obeys the sport's own letter switch (SCOUT_<S>_GRADES / VAL_GRADES /
+    # COD_GRADES / the release switch = 0): an owner kill switch keeps the sport fail-closed.
+    e = env if env is not None else os.environ
+    if not gate.grades_on(sport, e) or not isinstance(offer, dict) or not gate._platform_on(offer.get("platform"), e):
+        # also a paused platform / collector / settlement rule (the same authority env_for withdraws)
+        out = {**dict(out if out is not None else os.environ), "SCOUT_NEWSPORTS_OPEN": "0"}
+    return out
 
 
 def _policy(sport, offer, r, env, root=None):
@@ -467,7 +474,7 @@ def _policy(sport, offer, r, env, root=None):
         return None
     out = {"policy": g["policy"], "letters": bool(g["letters"]), "letter": g["letter"], "stake_units": g["stake_units"],
            "slip_ok": bool(g["slip_ok"]), "chosen_side": g["chosen_side"], "chosen_p": g["chosen_p"],
-           "label": g["label"], "chances": g["chances"]}
+           "label": g["label"], "chances": g["chances"], **({"ga": g["ga"]} if g.get("ga") else {})}
     # review 2026-12-11 (os-3 model_side_not_offered, as offer_sides.classify on every other sport): the shared policy grades
     # the best OFFERED side, so an Over-only line where the model favours Under reads "Lean Over" at 30%. The model's own side
     # is the larger of its two decided chances (a tie = no side); when that side is not offered there is no pick on this line:
@@ -476,7 +483,38 @@ def _policy(sport, offer, r, env, root=None):
         return _withheld(out)
     if out["letters"] and model_side(p["over"], p["under"]) not in (None, *offer["sides"]):
         out = _withheld(out)
+    if out["letters"] and out.get("ga"):
+        # ga-1 keep-guard: only on a letter the open policy alone gives (a released cohort's rows are exactly as before)
+        why = implausible(r.get("projection"), offer.get("line"), (p.get("over"), p.get("under")), env)
+        if why:
+            out = dict(_withheld(out), hold=why)
     return out
+
+
+def implausible(mu, line, chances, env=None):
+    """ga-1 keep-guard for the opened new-sports letters: the NBA/NFL plausibility holds (sports/board_view sg-1 ratio,
+    sg-2 floor / certain, rg-1203 role) with the same constants -> a reason code, or None. Runs whenever
+    SCOUT_NEWSPORTS_OPEN is open (the rollback =0 is exactly the policy as before). Never lowers or raises a chance:
+    a held row keeps its chance and shows no letter, stake or slip."""
+    from gradecore.open_grades import is_open
+    if not is_open("SCOUT_NEWSPORTS_OPEN", env):
+        return None
+    from .. import board_view as bv
+    try:
+        line = float(line)
+        mu = None if mu is None else float(mu)
+    except (TypeError, ValueError):
+        return "no_line"
+    if mu is not None and line >= bv.RATIO_MIN_LINE:
+        if mu < bv.RATIO_LOW * line:
+            return "ratio_low"
+        if mu > bv.RATIO_HIGH * line:
+            return "ratio_high"
+    if mu is not None and mu <= bv.MU_FLOOR + 1e-9:
+        return "floor"
+    if any(_num(c) and c >= bv.CERTAIN_P - 1e-12 for c in chances):
+        return "certain"
+    return bv._role_code(mu, line, chances)
 
 
 def model_side(p_over, p_under):
@@ -1087,6 +1125,7 @@ def _load_snapshot(root, sport, *, cache=True):
 
 
 def _withheld(pol):
+    pol = {k: v for k, v in pol.items() if k != "ga"}
     return dict(pol, letters=False, letter=None, stake_units=0.0, slip_ok=False, chosen_side=None, chosen_p=None,
                 label="Model estimate")
 
@@ -1108,6 +1147,17 @@ def regate(doc, env=None):
                                      model_artifact_sha256=k[6])
             gate = memo[k]
             keep = gate["letters"] and f.get("shown_model", f["version"]) == f["version"]
+            if keep and gate.get("open") and not pol.get("ga"):
+                # ga-1: the release that staked this row is gone and only the open policy letters it now - letter only, and
+                # the opened-letter keep-guard applies to it as to a newly built one
+                if implausible(f.get("projection"), o.get("line"), (f.get("p_over"), f.get("p_under")), env):
+                    keep = False
+                else:
+                    pol = dict(pol, stake_units=0.0, slip_ok=False, ga=gate["open"])
+                    row = dict(row, policy=pol)
+            elif keep and pol.get("ga") and not gate.get("open"):
+                # a release now authorises this cohort: the row was built at 0U, so it waits for a new snapshot (remove only)
+                keep = False
             # NHL's tested minimum is per cohort, but chosen_p is the individual
             # offer's decided-side chance. Withdraw a superseded grade outright:
             # only a new snapshot can award a different letter or a new Lean.
@@ -1192,6 +1242,8 @@ def board(root, sport, env=None, now=None):
     if sport == "nhl":
         nhl_key = nsp.nhl_board_key(env)
         key += (nhl_key,)
+    from gradecore import open_grades                   # ga-1: a toggle of SCOUT_NEWSPORTS_OPEN / GRADE_ALL_OPEN re-gates
+    key += (open_grades.key(env),)
     if hit is not None and hit[0] == key:
         return 200, hit[1]
     public = regate(doc, env)
@@ -1200,8 +1252,10 @@ def board(root, sport, env=None, now=None):
         active = {p for p in ("prizepicks", "underdog") if gate._platform_on(p, env)}
         # A withdrawn decision must never reappear as a band. Only use unreleased forecasts.
         for i, row in enumerate(public["rows"]):
+            built = doc["rows"][i].get("policy") or {}
+            # ga-1: a letter only the open gate gave was never a released decision - its rollback shows the band at once
             if ("forecast" in row and (row.get("offer") or {}).get("platform") in active
-                    and not (doc["rows"][i].get("policy") or {}).get("letters")):
+                    and (not built.get("letters") or (built.get("ga") and not (row.get("policy") or {}).get("letters")))):
                 band = _model_band(sport, row)
                 if band:
                     public["rows"][i] = dict(row, model_grade=band)

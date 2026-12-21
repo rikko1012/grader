@@ -1006,3 +1006,10 @@ def test_sports_board_reads_prebuilt_l20_at_the_exact_line(env):
     r = recs(env, 'nba')[('Karl Anders', 'underdog')]
     assert r['history']['l20'] == {'over': 11, 'under': 8, 'push': 1, 'n': 20}
     assert recs(env, 'nba')[('Jay Brown', 'underdog')]['history']['l20'] is None
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

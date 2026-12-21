@@ -1,3 +1,4 @@
+import pytest
 from datetime import timedelta
 
 from lol.center import forecast, learning, store
@@ -58,3 +59,10 @@ def test_server_recheck_rejects_stale_quote_even_if_market_remains_open(con, tmp
     assert not any('line check' in r for r in fresh['reasons'])
     # Freshness never bypasses the existing stake/eligibility rules.
     assert not fresh['eligible']
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

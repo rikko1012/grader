@@ -80,3 +80,10 @@ def test_description_only_uses_checked_finite_chances_and_preserves_policy_cuts(
         assert gate.estimate_band(invalid) is None
     for p in (0.5000001, 0.55, 0.61, 0.67, 0.71, 0.79, 0.89, 0.999):
         assert gate.estimate_band(p) == policy.letter_for(p)
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) letters the cohorts these bands describe (letter + chance at 0U, never a leg). These tests pin
+    the rollback GRADE_ALL_OPEN=0 = the bands exactly as shipped; tests/test_grade_all_1221.py covers bands + ga-1 together."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

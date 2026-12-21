@@ -315,3 +315,10 @@ def test_results_tab_wires_head_to_head_and_binary_brier():
     assert "h2hHtml(R.head_to_head" in app and "brier_binary" in app and "Brier (3 outcomes: over / under / push)" in app
     rp = (WEB / "results_public.js").read_text(encoding="utf-8")
     assert 'if (!document.getElementById("rp-main")) return;' in rp and "h2hHtml(L.head_to_head)" in rp
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

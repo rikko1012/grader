@@ -216,6 +216,22 @@ RATIO_P_MIN, RATIO_LOW, RATIO_HIGH, RATIO_MIN_LINE = 0.85, 0.5, 2.0, 1.0
 TT_CAP_VERSION = 'tt-cap-1'                              # = sports.expansion_forecasts.TENNIS_CAP_VERSION (default OFF there)
 
 
+GA_MARK = 'ga-1'                                  # = gradecore.open_grades.MARK
+GA_STAKE_TEXT = 'No stake on this grade.'         # = workspace_sports.GA_STAKE_TEXT
+
+
+def ga_opened(forecast, f, held):
+    """ga-1 (EXPANSION_OPEN / GRADE_ALL_OPEN, owner 2026-12-21, LETTERS ONLY): True for a lettered line whose letter only an
+    evidence hold withheld - the worker's opened elig-1f / hc-1 B2 letter (f['ga']), the reliability failed-cohort arm, or this
+    layer's own elig-1f rule ('failed', not tt-cap-1). Never elig-1 / no player games ('zero'), hc-1 B3, xrg-1 ('ratio') or a
+    line printing >= 85% with the projection over 2x / under half the line."""
+    if not f or f.get('grade') in (None, 'Lean') or not reliability._ga_open() or ratio_extreme(f):
+        return False
+    if held is None:
+        return f.get('ga') == GA_MARK or reliability.ga_opened(forecast)
+    return held == 'failed' and (f.get('lean_cap') or {}).get('version') != TT_CAP_VERSION
+
+
 def elig_reason(kind, sport, units=0.0):
     """The member stake fact of a held / no-player-games line: 'zero', 'coverage', 'failed', 'passed' or 'ratio'; tennis counts
     matches."""
@@ -595,6 +611,9 @@ def _record(o, research, forecast=None):
                 # chance on it is under 50% (its side is the one not offered). No stake is drawn - never '0U' words
                 record['scout'].update(units=None, stake_reason=None)
         held = elig_hold(f) if f['grade'] else None
+        ga = ga_opened(forecast, f, held)
+        if ga:
+            held = None             # ga-1: the evidence hold is open for the LETTER only (0U, never slip_ok: below)
         hold_doc = None
         if held:
             # elig-1d (EXPANSION_ELIG_DISPLAY, default ON): a carried publication from before elig-1 that still holds a letter on a
@@ -642,6 +661,15 @@ def _record(o, research, forecast=None):
         record['slip_ok'] = (f.get('settlement_scope') != 'regulation_plus_extra_time' and
                              f.get('component_model') not in _unsettled_components() and
                              not (o['sport'] == 'soccer' and f.get('history_scope') in UNSETTLED_SOCCER_SCOPES))
+        if ga:
+            # ga-1 (owner 2026-12-21 "grade any prop", LETTERS ONLY): the letter and chance show; 0U, never a slip leg, POTD or
+            # alert pick
+            sc_ = record['scout']
+            sc_.update(units=0.0 if sc_.get('units') is not None else None, stake_reason=GA_STAKE_TEXT, ga=GA_MARK)
+            if 'units_model' in sc_:
+                sc_['units_model'] = 0.0
+            sc_.pop('elig', None)
+            record['slip_ok'] = False
         offer_sides.apply(record)       # os-3: an unavailable side is never actionable (grader values untouched)
         if hold_doc is not None:
             withhold_record(record, hold_doc)   # Keep the offer and its availability facts visible after os-3.

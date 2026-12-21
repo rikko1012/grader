@@ -30,6 +30,15 @@ took to Lean keeps its bytes and id, and from expansion_forecasts.publish's carr
 """
 import os
 
+# ga-1 (gradecore/open_grades EXPANSION_OPEN, owner 2026-12-21 "grade any sport, any prop ... no minimum games", LETTERS
+# ONLY): a letter that hc-1 B2 (stored-input coverage) or elig-1f (failed thin tier) alone would take to Lean is published
+# with its letter and chance, units 0.0 and 'ga': 'ga-1' (the member layer: never a stake or slip leg). Every other hold is
+# exactly as below: elig-1 (no player game: a role / population prior is never lettered), hc-1 B3 (the facts read did not
+# finish), thin-3 / doubles-1 / tt-cap-1 (make_forecast's own caps), and xrg-1 - which an opened letter ALWAYS meets (the
+# >= 85% ratio guard, extreme_check rule (a)). A row these rules lettered before keeps its bytes, id and stake.
+# Rollback EXPANSION_OPEN=0 or GRADE_ALL_OPEN=0: this module exactly as a93eb42b.
+GA_VERSION = 'ga-1'
+
 ZERO_VERSION = 'elig-1'
 COVERAGE_VERSION = 'hc-1'
 FAILED_VERSION = 'elig-1f'
@@ -181,7 +190,30 @@ def _apply_step4(result, fitted, facts, inputs, min_games):
     return result
 
 
+def ga_open():
+    """ga-1: EXPANSION_OPEN / GRADE_ALL_OPEN (default open; =0 restores a93eb42b exactly)."""
+    from gradecore.open_grades import is_open
+    return is_open('EXPANSION_OPEN')
+
+
+def _ga_opens(cap):
+    """The evidence-only holds ga-1 opens: elig-1f, and hc-1's coverage arm (B2) - never B3 (an incomplete facts read)."""
+    v = (cap or {}).get('version')
+    return v == FAILED_VERSION or (v == COVERAGE_VERSION and cap.get('facts') != 'incomplete')
+
+
 def apply(result, fitted, facts, inputs, min_games):
+    """_apply_base, then ga-1: a letter only elig-1f / hc-1 B2 took to Lean is published with its letter at 0.0 units and the
+    'ga' marker (xrg-1's ratio guard still holds it). Every other row is _apply_base's, byte for byte."""
+    out = _apply_base(result, fitted, facts, inputs, min_games)
+    if (out is result or not ga_open() or out.get('grade') != LEAN or result.get('grade') in (None, LEAN)
+            or not _ga_opens(out.get('lean_cap')) or ratio_extreme(result)):
+        return out
+    # the base holds after B2 on the unheld letter: elig-1f (opened as well) and xrg-1 (always on an opened row, above)
+    return {**result, 'units': 0.0, 'ga': GA_VERSION, 'ga_hold': out['lean_cap']['version']}
+
+
+def _apply_base(result, fitted, facts, inputs, min_games):
     """The held forecast dict (a new dict) or `result` itself when no hold applies. elig-1, hc-1 (step 4, unchanged), then
     elig-1f and xrg-1 (round 2) on a row still lettered: rows the step-4 holds take keep their bytes and ids."""
     out = _apply_step4(result, fitted, facts, inputs, min_games)
@@ -201,10 +233,16 @@ def apply(result, fitted, facts, inputs, min_games):
 def carry_ok(entry, facts, inputs, min_games):
     """Addendum 2 section 5: may publish() carry this previous publication? False when it holds a letter the holds above
     would now take to Lean (facts: the offer's current research entry, or None when the offer is not on the board - then
-    elig-1, elig-1f and xrg-1 can decline it from the stored entry alone). Every flag off: always True (main's carry)."""
+    elig-1, elig-1f and xrg-1 can decline it from the stored entry alone). Every flag off: always True (main's carry).
+    ga-1: judged on the base rules (a carried letter keeps its old stake only where they keep it); an opened letter is never
+    carried, and while EXPANSION_OPEN is open an entry elig-1f / hc-1 B2 held at Lean is re-made (with its opened letter)."""
+    if ga_open() and isinstance(entry, dict) and entry.get('grade') == LEAN and _ga_opens(entry.get('lean_cap')):
+        return False
+    if isinstance(entry, dict) and entry.get('ga') == GA_VERSION:
+        return False                                # an opened letter is never carried: re-made from current inputs
     if (not isinstance(entry, dict) or entry.get('grade') in (None, LEAN) or
             not (zero_on() or coverage_on() or failed_on() or ratio_on())):
         return True
     probe = {'grade': entry['grade'], 'stat': entry.get('stat'), 'grade_reason': [],
              **{k: entry.get(k) for k in ('p_side', 'projection', 'line', 'side')}}
-    return apply(probe, entry, facts if isinstance(facts, dict) else None, inputs, min_games)['grade'] == entry['grade']
+    return _apply_base(probe, entry, facts if isinstance(facts, dict) else None, inputs, min_games)['grade'] == entry['grade']

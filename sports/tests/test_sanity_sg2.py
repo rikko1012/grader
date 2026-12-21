@@ -2,6 +2,7 @@
 every surface (board quote signal, sheets, slip pool, tracked picks). Holds only: no chance is lowered and no letter of a
 row that is not held changes. Live case: Travis Hunter receptions 1.5 - projection 0.05 (the model's floor), 80% range
 [0, 0], P(Under) 1.0 shown as an A, while he cleared 1.5 in 4 of his last 10 games."""
+import pytest
 import json
 from types import SimpleNamespace
 
@@ -197,3 +198,9 @@ def test_no_sports_hold_reason_states_the_models_chance():
     assert {c for c, t in bv.SANITY_TEXT.items() if pct.search(t)} == {'ratio_low', 'small_low'}
     assert pct.search(bv.UE_BOOKS_TEXT.format(side='Over', p=52))      # a book price, named as one
 
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

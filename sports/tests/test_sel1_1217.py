@@ -69,3 +69,10 @@ def test_board_build_end_to_end(tmp_path, monkeypatch):
     assert x["gr"] == "Lean" and x["gr0"] == "A" and x["mr"] == "sel-1" and x["ln"] == "over" and x["mw"] == gr.SEL_WHY
     assert marks[r2]["gr"] == "Lean" and manifest["grade_rules"]["sel"]["on"] is True
     con.close()
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

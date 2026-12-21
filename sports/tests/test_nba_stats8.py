@@ -442,3 +442,10 @@ def test_nba8_forecast_is_never_shared_or_read_at_another_line():
         assert snapshots.same_line_forecasts(row, fcs) == (1 if shared else 0), mv
         snapshots.scout_line_reads(row, fcs)
         assert bool(row["quotes"][2].get("line_read")) is shared, (mv, row["quotes"][2])
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")
