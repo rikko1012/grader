@@ -348,7 +348,7 @@
       '<button type="button" data-ml-run>Compare</button></div>' +
       '<span id="'+err+'" class="ml-error" role="alert"></span>' +
       '<p class="ml-label">Source <span>· Optional</span></p>' +
-      '<div class="ml-books" role="group" aria-label="Manual source label, no live connection">' +
+      '<div class="ml-books" role="group" aria-label="Optional source for the line you enter">' +
       Array.from(manualBooks,([id,title]) => '<button type="button" data-ml-book="'+id+'" aria-pressed="false">' +
         mark(id) + esc(title) + '</button>').join('') + '</div>' +
       '<p class="ml-hint">Labels only. You enter the line.</p>' +

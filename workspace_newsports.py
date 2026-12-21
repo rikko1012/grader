@@ -618,7 +618,10 @@ def _record(row, sport, shared=None):
 
 
 def _build(srv, sport):
-    doc, _ = remote.call(srv, "/api/sports/newsports/board", {"sport": sport})
+    query = {"sport": sport}
+    if sport in ("nhl", "mlb", "wnba") and os.getenv("SCOUT_RESEARCH_1220") != "0":
+        query["supplemental"] = "1"
+    doc, _ = remote.call(srv, "/api/sports/newsports/board", query)
     now = time.time()
     if (not isinstance(doc, dict) or doc.get("schema") != SCHEMA or doc.get("sport") != sport
             or not isinstance(doc.get("rows"), list) or not isinstance(doc.get("feeds"), dict)):
@@ -626,6 +629,9 @@ def _build(srv, sport):
     built = _ts(doc.get("built_at"))
     if built is None or not 0 <= now - built <= SNAPSHOT_MAX_AGE_S:
         raise remote.Down("stale snapshot")
+    if "supplemental" in query:
+        import supplemental_books
+        supplemental_books.observe(sport, doc)
     records, index, props, left = [], {}, {}, {}
     shown, expired = {}, {}                  # per book: rows on the board / rows that aged out (newest observed_at)
     checked = [(row, _row_problem(row, sport, now)) for row in (doc.get("rows") or [])[:MAX_ROWS]]

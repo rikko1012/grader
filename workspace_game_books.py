@@ -1,7 +1,11 @@
 """File-backed game quotes, shared across members; no bookmaker requests in the web process."""
 import json
 import math
+import time
 from datetime import datetime, timezone
+from functools import lru_cache
+
+import draftkings_prices
 
 import esports_stale
 from gradecore import winner
@@ -114,6 +118,29 @@ def shared(srv, league):
         except Exception:
             return 503, b'{"error":"game_prices_unavailable"}'
     return srv.shared(("ws_game_books", league), compute, ttl=30)
+
+
+@lru_cache(maxsize=4)
+def _priced(body, league, now):
+    """Filter only the member copy. Preserve games, game odds, finals and diagnostics upstream."""
+    doc = json.loads(body)
+    current = draftkings_prices.current(doc, league, now)
+    for event in doc.get("events") or ():
+        if not isinstance(event, dict) or "reference_props" not in event:
+            continue
+        event["reference_props"] = [
+            p for p, _, stale in draftkings_prices.references(event, league, now)
+            if not stale and p["reported_prices"]
+        ] if current else []
+    return json.dumps(doc, separators=(",", ":")).encode()
+
+
+def priced(srv, league):
+    status, body = shared(srv, league)
+    if status != 200 or b'"reference_props"' not in body:
+        return status, body
+    # One immutable response per league / snapshot / second across all members.
+    return status, _priced(body, league, int(time.time()))
 
 
 def moneylines(srv, league):

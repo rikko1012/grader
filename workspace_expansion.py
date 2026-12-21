@@ -956,6 +956,10 @@ def _build(srv, sport):
     sources = doc.get('sources') or {}
     if not isinstance(sources, dict):
         raise remote.Down('invalid source states')
+    # Reuse the already-loaded Kambi response; never make a provider call here.
+    if sport in ("soccer", "tennis") and os.getenv("SCOUT_RESEARCH_1220") != "0":
+        import supplemental_books
+        supplemental_books.observe(sport, doc)
     carried = {k for k,v in sources.items() if isinstance(v,dict) and not v.get('ok') and v.get('carried')}
     records, index, props = [], {}, {}
     eligible = no_identity = no_history = shown_view = 0

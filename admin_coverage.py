@@ -223,7 +223,16 @@ def _extra(srv, now):
     import workspace_books as wb
     cov = wb.coverage(srv) if bp.enabled_ids() else {}
     out = []
+    import novig_quotes
+    if novig_quotes.running():
+        for sport, current in novig_quotes.health().items():
+            out.append(_row(sport.upper(), "Novig", current["state"], current["at"],
+                            current["error"] or "Two-sided catalog quotes before player matching",
+                            now, current["count"], stale_s=novig_quotes.TTL,
+                            next_poll_in_s=current["retry_in_s"], enabled=True))
     for h in bp.health(now):
+        if h.get("id") == "novig" and novig_quotes.running():
+            continue  # older, restricted app endpoints are not the public catalog
         st = h.get("state")
         st = {"via sports service": "ok"}.get(st, st)
         detail = h.get("last_error") or h.get("note") or ("flag " + h["flag"] + " is off" if not h["enabled"] and h.get("flag") else None)
@@ -235,7 +244,8 @@ def _extra(srv, now):
                         stale_s=h.get("stale_after_s") or STALE_S, flag=h["flag"], enabled=h["enabled"],
                         median_staleness_s=h.get("median_staleness_s"), failures=h.get("failures"),
                         next_poll_in_s=h.get("next_poll_in_s"), backoff_until=_iso(h.get("backoff_until")),
-                        requests=h.get("requests"), coverage=cov.get(h["id"]), skipped=h.get("skipped")))
+                        requests=h.get("requests"), coverage=cov.get(h["id"]), skipped=h.get("skipped"),
+                        **{k: h[k] for k in ("extra_rows", "extra_status", "resume_error", "read_phase") if k in h}))
     return out
 
 
@@ -263,7 +273,14 @@ def build(srv, now=None):
     counts = {}
     for r in rows:
         counts[r["state"]] = counts.get(r["state"], 0) + 1
-    return {"at": _iso(now), "summary": counts, "rows": rows}
+    doc = {"at": _iso(now), "summary": counts, "rows": rows}
+    try:
+        import supplemental_quotes
+        if supplemental_quotes.health(now):
+            doc["comparisons"] = supplemental_quotes.health(now)
+    except Exception:
+        pass
+    return doc
 
 
 def shared(srv):

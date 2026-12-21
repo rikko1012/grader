@@ -14,13 +14,14 @@ Endpoints (read from the site's own app bundle, app.hardrock.bet/dist/bundle.*.j
 Price check (2026-12-09, MIN @ NE, same lines as BetRivers/Kambi): no-vig Over chance within 0.04 of Kambi's on all 14
 shared two-sided lines (median 0.025), so rootIdx -> ladder decimal is the quoted price.
 
-Kept: NFL full-game player Over/Under "multiline" markets whose type AND name suffix both match STATS (e.g.
+Kept: NFL and relay-only NBA full-game player Over/Under "multiline" markets whose type AND name suffix both match STATS (e.g.
 "Justin Jefferson - Receiving Yards", type AMERICAN_FOOTBALL:FT:PROPRCYDSMULTILINE). Per the house rules every football
 market includes overtime unless stated, so period = "game". Every line of a market is the book's own two prices at that
 line; a market listing several lines has no main-line marker, so (as Bovada) its lines are alternates (bridge variant
 "ladder_rung"), never an invented main line; a market with one line is standard. Only lines whose two sides are both
-listed and whose own no-vig chance is inside BAND are stored (no side is invented). Market not OPEN / selection hidden / price index not on the ladder = left out. NBA: Hard Rock had posted no
-NBA player props when this was written, so no NBA type is mapped (an unseen format is never guessed); NBA is not read.
+listed and whose own no-vig chance is inside BAND are stored (no side is invented). Selection hidden / price index not on the
+ladder = left out. NBA types verified against the 2026-12-09 saved event page and root ladder. A field-goals-made market
+has no matching canonical stat and stays out. The NBA competition is never fetched by the sports service.
 Other player types (halves, quarters, ladders "X+", most-yards, touchdowns ...) are not imported; unmapped full-game
 MULTILINE types are listed in FetchResult.unmapped for review.
 
@@ -40,9 +41,10 @@ BASE = "https://api.hardrocksportsbook.com"
 EVENTS_PATH = "/java-graphql/operation/GetEvents"
 LADDER_PATH = "/sportsbook/v1/api/getRootLadder"
 # competition ids from the public event tree (/sportsbook/api/public/events/tree?segment=oh, 2026-12-09):
-# AMERICAN_FOOTBALL / USA / "NFL"; BASKETBALL / USA / "NBA" (listed for the record; NBA is not read, see above)
+# AMERICAN_FOOTBALL / USA / "NFL"; BASKETBALL / USA / "NBA" (relay only)
 COMP = {"nfl": "2295257447167426824", "nba": "7594438161586061565"}
 SPORT = {"nfl": "AMERICAN_FOOTBALL", "nba": "BASKETBALL"}
+RELAY_LEAGUES = ("nfl", "nba")
 # market type -> (name suffix after "<player> - ", canonical stat). Both must match. Observed on the live feed 2026-12-09.
 # Not mapped: "Interceptions" (PROPINTMULTILINE) - the name does not say thrown or caught, so it is never guessed.
 STATS = {
@@ -54,6 +56,16 @@ STATS = {
         "AMERICAN_FOOTBALL:FT:PROPPSTDMULTILINE": ("Passing TDs", "pass_td"),
         "AMERICAN_FOOTBALL:FT:PROPPSCMPMULTILINE": ("Pass Completions", "pass_cmp"),
         "AMERICAN_FOOTBALL:FT:PROPPSATTMULTILINE": ("Pass Attempts", "pass_att"),
+    },
+    "nba": {
+        "BASKETBALL:FT:PROPPTSMULTILINE": ("Points", "points"),
+        "BASKETBALL:FT:PROPREBMULTILINE": ("Rebounds", "rebounds"),
+        "BASKETBALL:FT:PROPASTMULTILINE": ("Assists", "assists"),
+        "BASKETBALL:FT:PROP3PMMULTILINE": ("Threes Made", "threes"),
+        "BASKETBALL:FT:PROPPPRMULTILINE": ("Points + Rebounds", "pr"),
+        "BASKETBALL:FT:PROPPPAMULTILINE": ("Points + Assists", "pa"),
+        "BASKETBALL:FT:PROPAPRMULTILINE": ("Assists + Rebounds", "ra"),
+        "BASKETBALL:FT:PROPPPAPMULTILINE": ("Points + Assists + Rebounds", "pra"),
     },
 }
 STATUS = {"OPEN": "open", "SUSPENDED": "suspended"}
@@ -103,7 +115,9 @@ def page_events(body):
 
 
 def event_of(e, league, now):
-    """A pre-game NFL game of the competition -> Event, else None (live, outright, other competition, started)."""
+    """A pre-game fixture -> Event, else None (live, outright, hidden, unsupported league or started)."""
+    if league not in RELAY_LEAGUES or (league == "nba" and e.get("displayed") is not True):
+        return None
     if str(e.get("compId")) != COMP[league] or e.get("sport") != SPORT[league] or e.get("inplay") is not False \
             or e.get("outright") is not False:
         return None
@@ -166,7 +180,10 @@ def parse_props(e, ev, league, lad, unmapped=None):
 
 class HardRock(Provider):
     name, books, kind = "hardrockbet", ("hardrockbet",), "feed_league"
-    leagues = ("nfl",)
+
+    @property
+    def leagues(self):
+        return RELAY_LEAGUES if os.environ.get("SPORTS_HARDROCK_RELAY") == "1" else ("nfl",)
 
     def configured(self):
         return enabled(), "SPORTS_HARDROCK is off"
@@ -183,6 +200,8 @@ class HardRock(Provider):
             from .hardrock_relay import read_batches
             yield from read_batches(db, league, now)
             return
+        if league != "nfl":
+            return  # no local/server fallback request for relay-only competitions
         res = FetchResult()
         params = {"compIds": COMP[league], "segment": state(), "region": "us", "language": "enus",
                   "outright": "false", "inplay": "false", "limit": 1}

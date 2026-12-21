@@ -8169,7 +8169,7 @@ def unsubscribe_page(member, token, confirm=False):
 DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBLIC_RECORD", "SCOUT_PUBLIC_RECORD_SLIPS",
               "SCOUT_RECORD_RELIABILITY", "SCOUT_RECORD_STATUS", "SCOUT_CLOSING_LINES", "SCOUT_ALERT_DEEPLINK",
               # Phase 4, no keys needed (owner: "why do i have to turn them on in render")
-              "SCOUT_BOOK_SLEEPER", "SCOUT_BOOK_DABBLE", "SCOUT_BOOK_FANDUEL", "SCOUT_BOOK_BETRIVERS", "SCOUT_MARKET_TOOLS",
+              "SCOUT_BOOK_SLEEPER", "SCOUT_BOOK_DABBLE", "SCOUT_PICKEM_EXTRA", "SCOUT_BOOK_FANDUEL", "SCOUT_BOOK_BETRIVERS", "SCOUT_MARKET_TOOLS",
               # owner 2026-12-09 "Turn on all these we are partnered with all DFS & sports books" (books-on-1209): every
               # keyless, unpaid sportsbook whose feed answered a plain honest request that day. DraftKings (ESPN-reported
               # rows), Unibet AU and Bovada already followed SCOUT_BOOK_FANDUEL (config default_flag) - now their own
@@ -8345,7 +8345,9 @@ if __name__ == "__main__":
     except Exception:
         traceback.print_exc()
     try:                                              # extra book providers' one poller (no-op with every SCOUT_BOOK_* off)
-        import book_providers, workspace_api
+        import book_providers, workspace_api, novig_quotes, market_column
+        if market_column.enabled() and ui_v3.ui_v3_default():
+            novig_quotes.arm()
         book_providers.start(workspace_api.data_dir())
     except Exception:
         traceback.print_exc()

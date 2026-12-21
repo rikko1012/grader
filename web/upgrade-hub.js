@@ -20,6 +20,7 @@ export function mount(C) {
   const isExtra = b => !!EXTRA && EXTRA.some(x => x.id === b);
   // Exchanges use the ordinary board's own records. They are never extra-book requests or slip platforms.
   const exchanges = new Map(R.me.features?.exchange_filters===true?[['kalshi','KA'],['polymarket','PM']]:[]);
+  if(exchanges.size&&R.me.features.novig_quotes===true)exchanges.set('novig','NV');
   const isExchange = id => exchanges.has(id)&&!!H.research?.exchange;
   const boardBook = id => ['all','prizepicks','underdog'].includes(id)||isExtra(id)||exchanges.has(id);
   // SCOUT_BACKGROUND_ALERTS: "Alert me" is delivered by the server job; without it the page-only feature is "Live highlight"
@@ -79,7 +80,7 @@ export function mount(C) {
   if(R.me?.features?.tour===true)window.GraderMe=()=>({features:JSON.parse(JSON.stringify(R.me?.features||{})),sports:allowed(),labels:{...SPORTS},alerts:ALERT_WORD});
   /* Only rows the checked open path can resolve. Exchange-only quotes live in a separate, local detail sheet.
      Bell reads use the same session checks as My picks, including the /mine account handle. */
-  window.GraderBell=()=>({records:isExchange(H.book)?H.records:boardSource(),notices:H.notices.slice(),alerts:H.alerts.slice(),watch:H.watch.slice(),
+  window.GraderBell=()=>({records:isExchange(H.book)?H.records:boardSource().filter(r=>!r.comparison_only),notices:H.notices.slice(),alerts:H.alerts.slice(),watch:H.watch.slice(),
     member:R.me?.member,read:path=>['mine','bell','potd'].includes(path)?api(path):Promise.resolve(null),
     matches:(r,f)=>matches(r,{sport:'all',book:'all',side:'all',minGrade:'all',...f}),key,playerKey,graded:r=>graded(r),
     unavailable:r=>!!unavailableReason(r)||C.started(r),
@@ -209,7 +210,45 @@ export function mount(C) {
   const eventTag = r => esc(SPORTS[r.sport]||r.sport)+(compOf(r)?' · '+esc(compOf(r)):'');
   const age = at => { const m = Math.max(0,Math.floor((C.serverNow()-Date.parse(at))/60000)); return Number.isFinite(m) ? m < 1 ? 'Just now' : m < 60 ? m+'m ago' : Math.floor(m/60)+'h ago' : 'Time unavailable'; };
   const different = r => C.siblings(r).some(x => x.offer.platform !== r.offer.platform && x.offer.line !== r.offer.line);
+  // An earlier fixture can expire while a newer one in the same feed is current.
+  // Wake only for visible publications, never issue a book request from a client.
+  let nextPriceExpiry=Infinity,expiryTimer=0;
+  function noteDeadline(until){
+    if(!Number.isFinite(until)||until<=C.serverNow()||until>=nextPriceExpiry)return;
+    nextPriceExpiry=until;clearTimeout(expiryTimer);
+    expiryTimer=setTimeout(expirePrices,Math.max(100,Math.min(2147483600,until-C.serverNow()+2)));
+  }
+  function expiredOffer(r){
+    const o=r?.offer;
+    if(!o||(!o.expires_at&&o.platform!=='dabble'))return false;
+    const seen=Date.parse(o.seen_at),end=Math.min(o.expires_at==null?Infinity:Date.parse(o.expires_at),
+      o.platform==='dabble'?seen+900000:Infinity,Date.parse(r.event?.start_utc),Date.parse(r.event?.lock_utc||r.event?.start_utc));
+    if(!Number.isFinite(end)||!(seen<=C.serverNow()&&C.serverNow()<end))return true;
+    noteDeadline(end);return false;
+  }
+  function expirePrices(){
+    if(document.hidden)return;
+    const t=C.serverNow();
+    if(t<nextPriceExpiry){const target=nextPriceExpiry;nextPriceExpiry=Infinity;noteDeadline(target);return;}
+    nextPriceExpiry=Infinity;clearTimeout(expiryTimer);
+    const detail=H.detail&&rec(H.detail);
+    if(detail&&expiredOffer(detail)){closeCard();C.say('This line has expired. The board has been updated.');}
+    H.extraRecs=H.extraRecs.filter(r=>!expiredOffer(r));
+    let reread=false;
+    for(const [s,f] of Object.entries(H.bookFeeds?.dabble||{})){
+      if(!f.expires_at)continue;
+      const until=Date.parse(f.expires_at);
+      if(until>t){noteDeadline(until);continue;}
+      if(H.bookFresh?.delete('dabble|'+s))reread=true;
+    }
+    if(H.section==='board')paintBoard();
+    if(H.section==='books')paintBookStrip();
+    if(cardOpen())paintDetail();
+    if(reread&&['board','books'].includes(H.section))loadBookLines(true);
+  }
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&nextPriceExpiry<=C.serverNow())expirePrices();});
   const unavailableReason = r => {
+    if(expiredOffer(r))return 'Price expired';
     const b=R.boards[r.sport], feed=b.feeds?.[r.offer.platform];
     if(b.error) return 'Refresh failed';
     if(b.refreshFailed){
@@ -249,8 +288,10 @@ export function mount(C) {
      strings, only folded (fold is defined once near the top of mount); one folded copy per record (records are replaced on every board read) */
   const SEARCH_TEXT=new WeakMap();
   const searchText=r=>{let t=SEARCH_TEXT.get(r);if(t==null){t=fold([r.player.name,r.player.team,r.event.label,r.market.stat_label,r.event.competition_label,...(Array.isArray(r.player.aka)?r.player.aka:[])].join(' '));SEARCH_TEXT.set(r,t);}return t;};
-  const boardSource=()=>isExtra(H.book)?H.extraRecs:isExchange(H.book)&&H.research.exchange.rows?
-    H.research.exchange.rows(H.book,allowed()):H.records;
+  const supplemental=(id,sports)=>H.research?.exchange?.rows?.(id,sports)||[];
+  const additionalCount=(id,sports)=>H.research?.exchange?.count?.(id,sports)||0;
+  const boardSource=()=>isExtra(H.book)?H.extraRecs.concat(supplemental(H.book,allowed())):
+    isExchange(H.book)?supplemental(H.book,allowed()):H.records;
   function rows() {
     // owner rules (no unsure labels; transient failures hide the line): a row whose source is stale, failed or held is left off, never labelled
     // games stay together: start time, then the game, then the player (a game header row opens each run)
@@ -362,16 +403,23 @@ export function mount(C) {
   /* qa-boards-1210 (boards-3): an extra book's count is today's only when the last /book-lines answer sent it fresh. A count the
      server kept from an earlier good read (its feed is stale or failing now, so the tab lists no line: "BV 609" over an empty board)
      or no longer sends is unknown here: no chip count, and the book stays hidden unless the member chose it (rule above). */
-  const bookCount=(id,s)=>H.bookFresh&&!H.bookFresh.has(id+'|'+s)?undefined:H.bookLines?.[id]?.[s];
+  const bookCount=(id,s)=>{
+    const expiry=H.bookFeeds?.[id]?.[s]?.expires_at;
+    if(expiry)noteDeadline(Date.parse(expiry));
+    const n=expiry&&!(C.serverNow()<Date.parse(expiry))||H.bookFresh&&!H.bookFresh.has(id+'|'+s)?undefined:H.bookLines?.[id]?.[s];
+    const plus=additionalCount(id,[s]);
+    return plus?(n||0)+plus:n;
+  };
   function bookLinesState(id,sport=H.sport) {
     if(id==='all')return 'yes';
     const sports=sport==='all'?visibleSports():allowed().filter(s=>s===sport);
     if(isExchange(id)){
       if(H.research.exchange.count(id,sports))return 'yes';
       // Preserve a restored filter during the first board read, without offering it to new users.
-      return sports.some(s=>['nba','nfl'].includes(s)&&!R.boards[s]?.at&&!R.boards[s]?.error)?'unknown':'no';
+      return sports.some(s=>!R.boards[s]?.at&&!R.boards[s]?.error)?'unknown':'no';
     }
     if(isExtra(id)){
+      if(additionalCount(id,sports))return 'yes';
       const p=EXTRA.find(x=>x.id===id),here=sports.filter(s=>p.sports.includes(s));
       const n=here.map(s=>bookCount(id,s));
       return n.some(v=>v>0)?'yes':n.some(v=>!Number.isInteger(v))?'unknown':'no';
@@ -544,6 +592,7 @@ export function mount(C) {
       const b=R.boards[s];
       if(isExchange(H.book))return H.research.exchange.count(H.book,[s])>0;
       if(isExtra(H.book)){
+        if(additionalCount(H.book,[s]))return true;
         if(H.extraState?.book===H.book&&H.extraState.state!=='loading'&&H.extraState.want?.split('|')[1]?.split(',').includes(s))
           return H.extraRecs.some(r=>r.sport===s&&!C.started(r)&&!unavailableReason(r));
         return bookLinesState(H.book,s)==='yes';
@@ -617,7 +666,7 @@ export function mount(C) {
       if(br.left<sr.left+8)st.scrollLeft-=sr.left+8-br.left;else if(br.right>sr.right-8)st.scrollLeft+=br.right-(sr.right-8);}}
   }
   function syncFields(opening=false) {
-    H.graded=new Set((isExchange(H.book)?boardSource():currentLines()).filter(graded).map(r=>r.sport));
+    H.graded=new Set((isExchange(H.book)||isExtra(H.book)&&additionalCount(H.book,visibleSports())?boardSource():currentLines()).filter(graded).map(r=>r.sport));
     // Use the normal, resolved All read with the same account and grade filters
     // as the tabs. No extra board requests, route change or saved settings.
     if(opening&&H.lastLoad&&!H.loading&&(!isExtra(H.book)||H.extraState?.state==='ok')){
@@ -634,7 +683,7 @@ export function mount(C) {
     $('hub-watch').setAttribute('aria-pressed',String(H.watched));
     if(V2)for(const f of ['freshOnly','soonOnly','movedOnly'])$('hub-'+f).setAttribute('aria-pressed',String(H[f]));
     syncSportTabs();
-    const sportRows=(isExchange(H.book)?boardSource():H.records).filter(r=>!C.started(r)&&(H.sport==='all'||r.sport===H.sport));
+    const sportRows=(isExchange(H.book)||isExtra(H.book)&&additionalCount(H.book,visibleSports())?boardSource():H.records).filter(r=>!C.started(r)&&(H.sport==='all'||r.sport===H.sport));
     const markets=[...new Map(sportRows.map(r=>[statKey(r),r.market.stat_label+(H.sport==='all'?' · '+SPORTS[r.sport]:'')])).entries()];
     setHtml($('hub-stat'),'<option value="all">All markets</option>'+markets.sort((a,b)=>a[1].localeCompare(b[1])).map(([id,name])=>`<option value="${esc(id)}">${esc(name)}</option>`).join(''));
     if(!FAST||$('hub-stat').value!==H.stat)$('hub-stat').value=H.stat;
@@ -773,7 +822,7 @@ export function mount(C) {
     if(isExchange(id))return H.research.exchange.count(id,visibleSports());
     /* qa-boards-1210 (boards-3) + books-3: the open extra book, once read, counts the lines its tab lists (its count and its board
        agree); when its read is not current (stale, failing ...) it prints no number - "BV 609" beside an empty tab read as broken */
-    if(isExtra(id)&&id===H.book&&H.extraState?.book===id&&H.extraState.state!=='loading')return H.extraState.state==='ok'?H.extraRecs.filter(r=>(H.sport==='all'||r.sport===H.sport)&&!C.started(r)&&!unavailableReason(r)).length:null;
+    if(isExtra(id)&&id===H.book&&H.extraState?.book===id&&H.extraState.state!=='loading')return H.extraState.state==='ok'?boardSource().filter(r=>(H.sport==='all'||r.sport===H.sport)&&!C.started(r)&&!unavailableReason(r)).length:additionalCount(id,visibleSports())||null;
     /* a count the server kept from the last good read (named under "kept": bookCount reads it as unknown) prints no number either */
     if(isExtra(id)){const sp=H.sport==='all'?visibleSports():[H.sport],v=sp.map(s=>bookCount(id,s)).filter(Number.isInteger);return v.length?v.reduce((a,b)=>a+b,0):null;}
     return currentLines().filter(r=>r.offer.platform===id&&(H.sport==='all'||r.sport===H.sport)).length;
@@ -893,7 +942,17 @@ export function mount(C) {
     return `<small class="h-below" title="${esc(t)}" aria-label="${esc(t)}">Below break‑even</small>`;
   }
   /* ---- SCOUT_MARKET_EDGE: display of the server's numbers only ---- */
-  const mxDoc = r => MX&&!r.exchange_only?H.mx[r.sport]||null:null;
+  const mxDoc = r => {
+    const doc=MX&&!r.exchange_only?H.mx[r.sport]||null:null;
+    if(!doc)return null;
+    const prop=doc.props?.[propKeyOf(r)];
+    if(prop?.expires_at){
+      const t=Date.parse(prop.expires_at);
+      if(!(C.serverNow()<t))return null;
+      noteDeadline(t);
+    }
+    return doc;
+  };
   const mxRow = r => unpricedPP(r)?{why:'No published break-even for this pick’s payout.'}:mxDoc(r)?.rows?.[r.offer.platform+'|'+r.offer.offer_id]||null;
   const mxValue = r => {const v=mxRow(r)?.fav;return v&&num(v.edge)?v.edge*100:null;};
   const ptsText = e => `${e>0?'+':e<0?'−':'±'}${Math.abs(e*100).toFixed(1)}`;
@@ -1075,7 +1134,7 @@ export function mount(C) {
   }
   function scoutCell(r) {
     const s=r.scout;
-    if(r.exchange_only)return '<div class="h-scout"><div class="h-direction-options"><span>Contract ask</span></div><div class="h-scout-grade"><span class="h-grade-text">View only</span></div></div>';
+    if(r.exchange_only)return '<div class="h-scout"><div class="h-direction-options"><span>'+esc(r.comparison_only?H.research.exchange.quoteUnit(r):'Contract ask')+'</span></div><div class="h-scout-grade"><span class="h-grade-text">View only</span></div></div>';
     if(r.dota_estimate&&!s.side)return dotaCell(r);   /* SCOUT_DOTA_FORECAST_SHOW: the offered side(s) chance as information, never a pick; a lettered / Lean Dota row (dota-grades-on-1211: scout.side set) reads like every other graded row below */
     /* an extra book's line with no saved chance: the cell stays empty (no status sentence, owner rule 2026-10-16); with both chances
        it reads like any other row without a side */
@@ -1110,7 +1169,16 @@ export function mount(C) {
     const oo=r.offer.over?.offered!==false,uo=r.offer.under?.offered!==false,one=oo!==uo,d=disp(s);
     return `<div class="h-scout"><div class="h-direction-options" aria-label="${one?'Model probability for the offered side':'Model probabilities for both sides'}">${both?(one?`<span>${oo?'Over':'Under'} ${chanceSpan(s,oo?d.p_over:d.p_under,'b')}</span><span class="h-one-side">${oo?'Over':'Under'} only</span>`:`<span>Over ${chanceSpan(s,d.p_over,'b')}</span><span>Under ${chanceSpan(s,d.p_under,'b')}</span>`):s.hold?.short||!OLD_LABELS?'':/* ml-1204 legacy */'<span>Forecast pending</span>'/* /ml-1204 legacy */}</div>${s.hold?`<div class="h-scout-grade">${holdChip(s)}</div>`:''}</div>`;
   }
-  const reportedOdds = r => (r.offer.reported_prices||[]).map(n=>n>0?'+'+n:String(n)).join(' / ');
+  const dkOdds=p=>{
+    const fmt=n=>n>0?'+'+n:String(n);
+    const listed=(p.reported_prices||[]).filter(n=>Number.isInteger(n)&&Math.abs(n)>=100);
+    if(p.price_side_known===true){
+      const parts=['over','under'].filter(sd=>listed.includes(p['price_'+sd])).map(sd=>sideWord(sd)+' '+fmt(p['price_'+sd]));
+      if(parts.length)return parts.join(' / ');
+    }
+    return listed.map(fmt).join(' / ');
+  };
+  const reportedOdds = r => dkOdds(r.offer);
   function priceSummary(q) {
     if(q.extra?.reference_only)return reportedOdds(q)||'Odds not supplied';
     const o=C.priceText(q,'over'), u=C.priceText(q,'under');
@@ -1124,7 +1192,7 @@ export function mount(C) {
      or exchange row: its own price per side (an exchange in cents). Never another line's price. Format: the member's Odds format. */
   const ODDS_SPORTS=['nba','nfl'];   /* PICKEM is the hub's own list above */
   const fmtDec = d => {if(!num(d)||d<=1)return null;if(H.par.odds==='decimal')return d.toFixed(2);const a=d>=2?Math.round((d-1)*100):-Math.round(100/(d-1));return (a>0?'+':'−')+Math.abs(a);};
-  const ownOdds = (q,sd) => {const v=q.offer[sd];if(!v?.offered)return null;if(num(v.price))return fmtDec(v.price);if(num(v.ask)&&v.ask>0&&v.ask<1)return Math.round(v.ask*100)+'¢';return null;};
+  const ownOdds = (q,sd) => {const v=q.offer[sd];if(!v?.offered)return null;if(num(v.price))return fmtDec(v.price);if(num(v.ask)&&v.ask>0&&v.ask<1)return (Math.round(v.ask*10000)/100)+'¢';return null;};
   function bookOddsAt(r) {
     const sides=r.scout.side?[r.scout.side]:['over','under'], out=[];
     for(const q of C.siblings(r)){
@@ -1148,7 +1216,7 @@ export function mount(C) {
     return {text:`Needs ${o}`,title:`${p.entry||r.offer.platform_label}: each pick needs ${pct(p.be)} (${o}) to break even, from ${r.offer.platform_label}'s published payouts`};
   }
   function oddsLine(r) {
-    if(r.offer.platform===H.book&&isExchange(H.book))return ''; // printed once in the phone and desktop price summary
+    if(r.comparison_only||r.offer.platform===H.book&&isExchange(H.book))return ''; // printed once in the phone and desktop price summary
     if(!NEXT||!ODDS_SPORTS.includes(r.sport)||r.extra)return '';     /* the redesign's rows; the previous design keeps its row height and shows the prices in its Compare cell and the card */
     /* one line that never wraps (the row keeps its height); the whole sentence is the tooltip and the screen-reader label */
     const st='display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1;margin-top:0;font-size:10px';
@@ -1212,7 +1280,17 @@ export function mount(C) {
     if(tm&&op&&op!==nm)return `${tm} vs ${op}`;
     if(!tm)return tm0&&lb&&!lb.includes(nm)&&!/\s(?:·|vs\.?|v|@|at)\s/.test(lb)?`vs ${lb}`:lb;   /* tennis PrizePicks: the label is the opponent alone */
     return !lb||lb===tm||lb.split(/\s+(?:·|vs\.?|v|@|at)\s+/).map(x=>x.trim()).includes(tm)?(lb||tm):`${tm} · ${lb}`;};
+  function quoteSides(r) {
+    const ex=H.research.exchange;
+    return '<div class="h-quote-sides">'+['over','under'].filter(sd=>ex.quotePrice(r,sd)).map(sd=>
+      `<span>${sideWord(sd)} <b>${esc(ex.quotePrice(r,sd))}</b></span>`).join('')+'</div>';
+  }
   function bookPriceSummary(r,reference=false) {
+    if(r.comparison_only&&H.research?.exchange){
+      const ex=H.research.exchange;
+      return ['over','under'].filter(sd=>ex.matches(r,sd)).map(sd=>
+        `<small class="h-book-price-summary" title="${esc(ex.quoteUnit(r))}">${sideWord(sd)} ${esc(ex.quotePrice(r,sd))}</small>`).join('');
+    }
     if(['prizepicks','underdog'].includes(r.offer.platform))return '';
     if(r.offer.platform===H.book&&isExchange(H.book)){
       return ['over','under'].filter(sd=>H.research.exchange.matches(r,sd)).map(sd=>{
@@ -1227,7 +1305,7 @@ export function mount(C) {
         const t=x.price_chance?(num(o.price)&&o.price>0&&o.price<1?`implied ${(o.price*100).toFixed(1)}%`:''):x.price_comparable===false?(num(o.price)?`${x.price_label||'App price'} ${o.price.toFixed(2)}`:''):num(o.payout)&&o.payout>1?`${o.payout.toFixed(2)}x`:'';
         return t?`<small class="h-book-price-summary" title="${esc(r.offer.platform_label)}'s own number for this side">${sideWord(sd)} ${esc(t)}</small>`:'';
       }).join('');}
-    if(r.extra?.reference_only){if(!reference)return '';const text=reportedOdds(r);return text?`<small class="h-reported-odds" title="Reference: reported American odds, side not supplied">Reference ${esc(text)}</small>`:'';}
+    if(r.extra?.reference_only){if(!reference)return '';const text=reportedOdds(r);return text?`<small class="h-reported-odds" title="Reference: reported American odds${r.offer.price_side_known?'':', side not supplied'}">Reference ${esc(text)}</small>`:'';}
     return ['over','under'].filter(sd=>r.offer[sd]?.offered&&num(r.offer[sd].price)&&r.offer[sd].price>1).map(sd=>{
       const d=r.offer[sd].price,a=d>=2?Math.round((d-1)*100):-Math.round(100/(d-1));
       return `<small class="h-book-price-summary" title="American odds">${sideWord(sd)} ${a>0?'+':''}${a}</small>`;
@@ -1244,14 +1322,14 @@ export function mount(C) {
     const add=on?['On slip ✓',`On slip: show ${name} in the slip`]:choose?['Side',`Choose a side for ${name}`]:['+ Add',`Add ${name} ${sideWord(side)} ${esc(r.offer.line)} to slip`];
     /* fix-labels-1220 review: a failed refresh keeps each row's own control, disabled - a view-only row stays "Info", never "+ Add" */
     const failedView=!!R.boards[r.sport]?.refreshFailed&&(infoOnly(r)||notOffered(r)||C.oneSided(r)||!!r.extra);
-    return `<tr data-record="${k}" data-hub="expand" data-id="${k}" data-offer-rev="${esc(r.offer.revision||'')}" data-face-id="${esc(r.player.id||'')}" class="h-row${open?' is-expanded':''}${group||(g&&!g.inPlayer)?'':' is-sub'}${noHits(r)?' h-nohits':''}${g&&openLadders.has(g.key)?' has-ladder':''}"${g?` data-prop="${esc(g.key)}"`:''}>
+    return `<tr data-record="${k}" data-hub="expand" data-id="${k}" data-offer-rev="${esc(r.offer.revision||'')}" data-face-id="${esc(r.player.id||'')}" class="h-row${r.comparison_only?' h-comparison-offer':''}${open?' is-expanded':''}${group||(g&&!g.inPlayer)?'':' is-sub'}${noHits(r)?' h-nohits':''}${g&&openLadders.has(g.key)?' has-ladder':''}"${g?` data-prop="${esc(g.key)}"`:''}>
       <td class="h-c-watch"><button class="h-star" data-hub="watch" data-id="${k}" aria-label="Watch ${name}" aria-pressed="${watched}">${watched?'★':'☆'}</button></td>
       <td class="h-c-player${['cs2','lol'].includes(r.sport)?'':' h-c-names'+(['nba','nfl'].includes(r.sport)?' h-nba-nfl'+(String(r.player.name||'').length>24?' h-long-name':''):'')}">${faceOf(r,32)}<button class="h-player" data-hub="expand" data-id="${k}" aria-haspopup="dialog" aria-expanded="${open}"><b>${name}</b><small>${rowRole(r)}<span class="h-vs">${esc(r.player.team)}${esc(vs)}</span><i>${SPORTS[r.sport]}</i></small></button>${H.research?.desktopTile?.(r)||''}</td>
       <td class="h-c-market"><div class="h-mcell"><div><b title="${esc(r.market.stat_label)}">${esc(r.market.stat_label)}</b><small>${esc(r.market.period_label)}</small><small class="h-m-vs" aria-hidden="true"> · ${esc(r.player.team)}${r.player.opponent?' vs '+esc(r.player.opponent):''}</small>${MX?gapChip(r):''}</div>${toggle}</div></td>
-      <td class="h-c-line h-number"><b>${esc(r.offer.line)}${U9B()?bumpHtml(r):''}${kindOf(r)?`<em class="u-lt u-lt-${kindOf(r).toLowerCase()}" title="PrizePicks ${kindOf(r).toLowerCase()} line">${kindOf(r)}</em>`:''}${!kindOf(r)&&r.market.line_type!=='standard'?`<em class="u-lt">${esc(C.lineLabel(r))}</em>`:''}</b><small title="${esc(`${r.offer.platform_label}${kindOf(r)?' '+kindOf(r):''} · Grader last read this line ${r.offer.seen_at||'at an unavailable time'}`)}">${esc(BOOK_SHORT[r.offer.platform]||r.offer.platform_label)} · ${esc(age(r.offer.seen_at).replace(' ago','').replace('Just now','now').replace('Time unavailable','—'))}${r.offer.moved_from!=null&&!U9B()?(NEXT?`<span class="h-was" title="The line moved from ${esc(r.offer.moved_from)} to ${esc(r.offer.line)}">was ${esc(r.offer.moved_from)}</span>`:` · was ${esc(r.offer.moved_from)}`):''}</small>${bookPriceSummary(r,!!r.extra?.reference_only&&(!!r.scout.side||num(r.scout.p_over)&&num(r.scout.p_under)))}${oddsLine(r)}</td>
+      <td class="h-c-line h-number"><b>${esc(r.offer.line)}${U9B()?bumpHtml(r):''}${kindOf(r)?`<em class="u-lt u-lt-${kindOf(r).toLowerCase()}" title="PrizePicks ${kindOf(r).toLowerCase()} line">${kindOf(r)}</em>`:''}${!r.comparison_only&&!kindOf(r)&&r.market.line_type!=='standard'?`<em class="u-lt">${esc(C.lineLabel(r))}</em>`:''}</b><small title="${esc(`${r.offer.platform_label}${kindOf(r)?' '+kindOf(r):''} · Grader last read this line ${r.offer.seen_at||'at an unavailable time'}`)}">${esc(BOOK_SHORT[r.offer.platform]||r.offer.platform_label)} · ${esc(age(r.offer.seen_at).replace(' ago','').replace('Just now','now').replace('Time unavailable','—'))}${r.offer.moved_from!=null&&!U9B()?(NEXT?`<span class="h-was" title="The line moved from ${esc(r.offer.moved_from)} to ${esc(r.offer.line)}">was ${esc(r.offer.moved_from)}</span>`:` · was ${esc(r.offer.moved_from)}`):''}</small>${bookPriceSummary(r,!!r.extra?.reference_only&&(!!r.scout.side||num(r.scout.p_over)&&num(r.scout.p_under)))}${oddsLine(r)}</td>
       <td class="h-c-proj h-number">${num(s.projection)?esc(s.projection.toFixed(1)):num(r.dota_estimate?.projection)?esc(r.dota_estimate.projection.toFixed(1)):historyProjection(r)||'—'}</td>
       <td class="h-c-scout">${scoutCell(r)}</td>
-      <td class="h-c-hits">${stripHtml(r)}</td>${H.showEdge?`<td class="h-c-edge h-number">${edgeCell(r)}${belowChip(r)}${MXC()?booksLine(r):''}</td>`:''}${MXC()?`<td class="h-c-medge h-number${mxValue(r)==null?' is-empty':''}">${mxCell(r)}</td>`:''}
+      <td class="h-c-hits">${r.comparison_only?quoteSides(r):stripHtml(r)}</td>${H.showEdge?`<td class="h-c-edge h-number">${edgeCell(r)}${belowChip(r)}${MXC()?booksLine(r):''}</td>`:''}${MXC()?`<td class="h-c-medge h-number${mxValue(r)==null?' is-empty':''}">${mxCell(r)}</td>`:''}
       <td class="h-c-compare">${g?linesCell(g):compareCell(r)}</td>
       <td class="h-c-add">${R.boards[r.sport]?.refreshFailed?/* fix-labels-1220: the add stays, disabled, never a status word */`<button class="h-add${failedView?' h-add-info':''}" data-hub="add" data-id="${k}" aria-label="${failedView?`Open ${name}'s research`:add[1]}" disabled>${failedView?'Info':add[0]}</button>`:infoOnly(r)?`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research" title="View only">Info</button>`:notOffered(r)?(offeredAlt(r)?altBtn(r,'h-add h-add-alt',true):`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research. ${esc(notOfferedWhy(r))}" title="${esc(notOfferedWhy(r))}">Info</button>`):C.oneSided(r)&&!r.extra?`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research. ${esc(C.oneSidedNote(r))}" title="${esc(C.oneSidedNote(r))}">Info</button>`:r.extra?`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research for the ${esc(r.offer.platform_label)} line" title="Research for this line. View only: slips are PrizePicks or Underdog entries">Info</button>`:`<button class="h-add${on?' is-on':choose?' selected':''}" data-hub="add" data-id="${k}" aria-label="${add[1]}" ${unavailable?'disabled':''}>${add[0]}</button>`}</td></tr>`;
   }
@@ -1596,7 +1674,7 @@ export function mount(C) {
     const chips=[];
     const add=(id,label)=>chips.push(`<button class="h-chip" data-hub="filter-remove" data-id="${id}" aria-label="${esc('Remove '+label+' filter')}"><span>${esc(label)}</span><b aria-hidden="true">×</b></button>`);
     if(H.q)add('q','Search: '+H.q);
-    if(H.book!=='all')add('book',C.PLATFORMS[H.book]?.label||EXTRA?.find(x=>x.id===H.book)?.label||H.book);
+    if(H.book!=='all')add('book',C.PLATFORMS[H.book]?.label||EXTRA?.find(x=>x.id===H.book)?.label||H.research?.exchange?.bookName?.(H.book)||H.book);
     if(H.stat!=='all')add('stat',$('hub-stat').selectedOptions[0]?.textContent||H.stat);
     if(H.league!=='all')add('league',$('hub-league')?.selectedOptions[0]?.textContent||H.league);
     if(H.side!=='all')add('side',H.side==='over'?'Over':'Under');
@@ -1624,6 +1702,7 @@ export function mount(C) {
     return `${esc(p?.label||H.book)} lists no lines for ${H.sport==='all'?'these games':esc(SPORTS[H.sport]||H.sport)} right now.`;
   }
   function extraBanner() {
+    if(H.extraState?.secondary||additionalCount(H.book,visibleSports())&&!H.extraRecs.length)return '';
     const x=H.extraState,p=EXTRA.find(e=>e.id===H.book),label=esc(p?.label||H.book),u=extraUnready();
     if(u)return `<p class="h-extra-state${u.loading?'':' h-warning'}" role="status">${u.text}</p>`;
     if(isReference(H.book))return `<details class="h-extra-state"><summary>${label} lines${x?.at?` · read ${esc(age(x.at))}`:''} · reference, side not supplied</summary><p>${label} player lines via ESPN, with the American odds ESPN reports. The feed does not say which side each price belongs to, so no price is assigned to Over or Under. Reference only: never in EV, Arbitrage or a slip; slips stay PrizePicks or Underdog entries.</p></details>`;
@@ -1646,7 +1725,12 @@ export function mount(C) {
     /* health-6 (qa-1210): only the sport tab on screen (All = every sport this member has). A DraftKings click on the NFL tab read the
        NBA DraftKings board too (16.5 MB); a sport switch reloads through load() -> loadExtra() */
     const p=EXTRA.find(x=>x.id===b),sports=visibleSports().filter(s=>p.sports.includes(s)&&H.bookLines?.[b]?.[s]!==0),want=b+'|'+sports.join(',');
-    if(!sports.length){H.book='all';H.extraState=null;H.extraRecs=[];paintBoard();return;}   // counted empty here: back to All, never an error
+    if(!sports.length){
+      H.extraCut=null;H.extraRecs=[];
+      if(additionalCount(b,visibleSports()))H.extraState={book:b,want,state:'ok',secondary:true};
+      else{H.book='all';H.extraState=null;}
+      paintBoard();return;
+    }   // counted empty here: back to All, never an error
     if(H.extraState?.book!==b||H.extraState?.want!==want){H.extraState={book:b,want,state:'loading'};H.extraRecs=[];paintBoard();}
     const res=await Promise.allSettled(sports.map(s=>api('book-board?sport='+encodeURIComponent(s)+'&book='+encodeURIComponent(b))));
     if(H.book!==b||H.extraState?.want!==want)return;   // the member moved to another book or sport tab: this read is not what is on screen
@@ -1711,7 +1795,7 @@ export function mount(C) {
   /* an extra book's line in the full card (audit 2026-11-05 A2/B4): its own prices and Grader's read at this line, above the research */
   function extraOffer(r) {
     /* DraftKings: the same block as every other book's line (heading "App · line", read age, key-value list), PR #66's facts unchanged */
-    if(r.extra?.reference_only)return `<section class="h-extra-detail"><div class="h-sec-head"><h4>${esc(r.offer.platform_label||'DraftKings')} · ${esc(r.offer.reference_kind==='milestone'?(r.offer.line+0.5)+'+':r.offer.line)}</h4><small>Read ${esc(r.offer.seen_at?age(r.offer.seen_at):'—')}</small></div><dl class="h-extra-kv"><div><dt>Reference odds</dt><dd>${esc(reportedOdds(r)||'Odds not supplied')} <small>American, via ESPN</small></dd></div><div><dt>Side of these prices</dt><dd>Not supplied by the feed</dd></div>${r.scout.side?`<div><dt>Grader</dt><dd>${esc(sideWord(r.scout.side))} ${pct(disp(r.scout).p_side)}${pushTip(r.scout)?` <small>${esc(pushTip(r.scout))}</small>`:''}${r.scout.grade?' · '+esc(r.scout.grade):''}${r.extra.same_line_as?` <small>same line and saved chance as ${esc(r.extra.same_line_as)}</small>`:''}</dd></div>`:num(r.scout.p_over)&&num(r.scout.p_under)?`<div><dt>Grader</dt><dd>Over ${pct(disp(r.scout).p_over)} · Under ${pct(disp(r.scout).p_under)}${pushTip(r.scout)?` <small>${esc(pushTip(r.scout))}</small>`:''}</dd></div>`:''}${num(r.scout.projection)?`<div><dt>Projection</dt><dd>${esc(r.scout.projection.toFixed(1))}</dd></div>`:''}</dl><p class="h-history-note">Selection sides are not supplied. These prices are not assigned to Over or Under and cannot be added to a slip.</p></section>`;
+    if(r.extra?.reference_only)return `<section class="h-extra-detail"><div class="h-sec-head"><h4>${esc(r.offer.platform_label||'DraftKings')} · ${esc(r.offer.reference_kind==='milestone'?(r.offer.line+0.5)+'+':r.offer.line)}</h4><small>Read ${esc(r.offer.seen_at?age(r.offer.seen_at):'—')}</small></div><dl class="h-extra-kv"><div><dt>Reference odds</dt><dd>${esc(reportedOdds(r)||'Odds not supplied')} <small>American, via ESPN</small></dd></div><div><dt>Side of these prices</dt><dd>${r.offer.price_side_known?'Shown with each labeled price':'Not supplied by the feed'}</dd></div>${r.scout.side?`<div><dt>Grader</dt><dd>${esc(sideWord(r.scout.side))} ${pct(disp(r.scout).p_side)}${pushTip(r.scout)?` <small>${esc(pushTip(r.scout))}</small>`:''}${r.scout.grade?' · '+esc(r.scout.grade):''}${r.extra.same_line_as?` <small>same line and saved chance as ${esc(r.extra.same_line_as)}</small>`:''}</dd></div>`:num(r.scout.p_over)&&num(r.scout.p_under)?`<div><dt>Grader</dt><dd>Over ${pct(disp(r.scout).p_over)} · Under ${pct(disp(r.scout).p_under)}${pushTip(r.scout)?` <small>${esc(pushTip(r.scout))}</small>`:''}</dd></div>`:''}${num(r.scout.projection)?`<div><dt>Projection</dt><dd>${esc(r.scout.projection.toFixed(1))}</dd></div>`:''}</dl><p class="h-history-note">${r.offer.price_side_known?'Only explicitly priced sides are shown. These reference prices cannot be added to a slip.':'Selection sides are not supplied. These prices are not assigned to Over or Under and cannot be added to a slip.'}</p></section>`;
     const o=r.offer,x=r.extra||{},price=sd=>!o[sd]?.offered?'Not offered':x.price_comparable===false?(num(o[sd].price)?esc(x.price_label||'App price')+' '+(x.price_chance?(o[sd].price*100).toFixed(1)+'%':o[sd].price.toFixed(2))+' <small>(not what an entry pays)</small>':'Listed'):num(o[sd].price)?o[sd].price.toFixed(2)+' decimal':num(o[sd].payout)?o[sd].payout.toFixed(2)+'x pick multiplier':'Price unavailable';
     /* Grader's read: the side and its chance, or both chances; nothing saved at this line = no row (no status sentence) */
     const s=r.scout,d=disp(s),both=num(s.p_over)&&num(s.p_under)?`Over ${pct(d.p_over)} · Under ${pct(d.p_under)}`:null;
@@ -2571,6 +2655,30 @@ export function mount(C) {
   }
   /* Lines: the card's Compare lines and the old drawer's Books table in one place: every book and line for this prop, its prices,
      the Grader read, when the offer was seen; then the market books and the market chance when the server has them */
+  function comparisonLines(r){
+    const ex=H.research?.exchange;
+    if(!ex)return '';
+    const rows=ex.forPlayer(r);
+    if(!rows.length)return '';
+    const render=q=>{
+      const o=q.offer, t=Date.parse(o.expires_at);
+      if(!Number.isFinite(t)||t<=C.serverNow())return '';
+      noteDeadline(t);
+      const name=esc(o.platform_label),unit=esc(ex.quoteUnit(q));
+      const side=sd=>ex.quotePrice(q,sd)?
+        `<div class="h-side-price"><span>${sideWord(sd)}</span><strong>${esc(ex.quotePrice(q,sd))}</strong></div>`:'';
+      return `<li class="h-comparison-row"><div class="h-price-source">${H.research.bookLogo(o.platform)}<div><strong>${name}</strong><small>${unit}</small></div></div>
+        <div class="h-compare-prices"><div class="h-price-mark"><span>Line</span><strong>${esc(o.line)}</strong></div>${side('over')}${side('under')}</div>
+        <small class="h-price-clock">${o.source_period==='regulation'?'Regulation time · ':''}${esc(checkedAgo(Date.parse(o.seen_at))||when(o.seen_at))}</small></li>`;
+    };
+    const first=rows.slice(0,4).map(render).join(''),rest=rows.slice(4).map(render).join('');
+    const cents=rows.some(x=>x.offer.price_kind==='ask'||x.offer.ask!=null||x.offer.over?.ask!=null||x.offer.under?.ask!=null);
+    const nv=rows.some(x=>x.offer.platform==='novig');
+    const fee=cents?' Exchange asks are cents per $1 payout.'+(nv?' Novig prices are before fees.':''):'';
+    const detail='<p class="h-history-note">View-only prices are separate from the best entry lines.'+fee+'</p>';
+    return first?`<section class="h-line-shop h-compare-sources"><div class="h-sec-head"><h4>Compare prices</h4><small>View only</small></div>
+      <ul>${first}</ul>${rest?`<details><summary>Show ${rows.length-4} more</summary><ul>${rest}</ul></details>`:''}${detail}</section>`:'';
+  }
   function linesHtml(r) {
     /* QA 2026-12-10 books-4: one row per book, line and line kind. A card opened from a sportsbook tab listed the tab's copy of a
        FanDuel line and the board's own FanDuel record of it ("FanDuel 23.5" twice); the line the card is open on wins, then the board's own */
@@ -2599,7 +2707,7 @@ export function mount(C) {
     /* books-4: a Sleeper / Dabble line's read and seen time as its own tab prints them (workspace_market_edge._fact, the row's 6th element) */
     const factRead=f=>!f?'—':f.h?(f.sd&&f.g?`${f.g} ${sideWord(f.sd)} · ${f.h}`:`No grade: ${f.h}`):!f.sd?'No lean':`${f.g||'Lean'} ${sideWord(f.sd)}${num(f.p)?' '+pct(f.p):''}`;
     const moreRows=more.map(([label,line,book,o,u,f])=>`<tr><td><span>${H.research?.bookLogo?.(base(book))||''}${esc(label)}</span> <b>${esc(line)}</b></td><td>${esc(side(o))}</td><td>${esc(side(u))}</td><td>${esc(factRead(f))}</td><td${f?.t?` title="${esc(f.t)}"`:''}>${f?.t?esc(age(f.t)):'—'}</td></tr>`).join('');
-    return `${PX().odds(r,doc,pxCtx(r))}${MX?bestLinesHtml(r):''}<section class="h-line-shop"><div class="h-sec-head"><h4>Books and lines</h4><small>Same event · stat · period</small></div><div class="h-scroll-x"><table><thead><tr><th>Book / line</th><th>Over</th><th>Under</th><th>Grader</th><th>Seen</th></tr></thead><tbody>${quotes.map(q=>`<tr class="${key(q)===H.detail?'is-selected':''}"><td><button data-hub="detail-line" data-id="${esc(key(q))}" aria-pressed="${key(q)===H.detail}"><span>${H.research?.bookLogo?.(q.offer.platform)||''}${esc(q.offer.platform_label)}${kindOf(q)?` <small>${esc(kindOf(q))}</small>`:q.market.line_type!=='standard'?` <small>${esc(C.lineLabel(q))}</small>`:''}</span><b>${esc(q.offer.line)}</b></button></td><td>${esc(quoteText(q,'over'))}</td><td>${esc(quoteText(q,'under'))}</td><td>${C.oneSided(q)?esc(C.oneSided(q)):notOffered(q)?`${offFact(q)?.kind==='model_side_not_offered'?'Model '+sideWord(nfSide(q))+' · ':''}${esc(nfText(q))}`:q.scout.hold?esc(holdText(q.scout)):esc(C.verdictText(q))}${num(nfP(q))?` <b>${pct(nfP(q))}</b>`:''}</td><td title="${esc(q.offer.seen_at||'')}">${q.offer.seen_at?esc(age(q.offer.seen_at)):'—'}</td></tr>`).join('')}${moreRows}</tbody></table></div>
+    return `${PX().odds(r,doc,pxCtx(r))}${comparisonLines(r)}${MX?bestLinesHtml(r):''}<section class="h-line-shop"><div class="h-sec-head"><h4>Books and lines</h4><small>Same event · stat · period</small></div><div class="h-scroll-x"><table><thead><tr><th>Book / line</th><th>Over</th><th>Under</th><th>Grader</th><th>Seen</th></tr></thead><tbody>${quotes.map(q=>`<tr class="${key(q)===H.detail?'is-selected':''}"><td><button data-hub="detail-line" data-id="${esc(key(q))}" aria-pressed="${key(q)===H.detail}"><span>${H.research?.bookLogo?.(q.offer.platform)||''}${esc(q.offer.platform_label)}${kindOf(q)?` <small>${esc(kindOf(q))}</small>`:q.market.line_type!=='standard'?` <small>${esc(C.lineLabel(q))}</small>`:''}</span><b>${esc(q.offer.line)}</b></button></td><td>${esc(quoteText(q,'over'))}</td><td>${esc(quoteText(q,'under'))}</td><td>${C.oneSided(q)?esc(C.oneSided(q)):notOffered(q)?`${offFact(q)?.kind==='model_side_not_offered'?'Model '+sideWord(nfSide(q))+' · ':''}${esc(nfText(q))}`:q.scout.hold?esc(holdText(q.scout)):esc(C.verdictText(q))}${num(nfP(q))?` <b>${pct(nfP(q))}</b>`:''}</td><td title="${esc(q.offer.seen_at||'')}">${q.offer.seen_at?esc(age(q.offer.seen_at)):'—'}</td></tr>`).join('')}${moreRows}</tbody></table></div>
       <p class="h-history-note">Choose a line to recount its past results. Each line is its own pick with its own forecast; payouts and availability differ.</p>
       ${extra.length||other.length?`<div class="h-sec-head"><h4>Market books</h4></div><div class="h-scroll-x"><table><thead><tr><th>Book</th><th>Over</th><th>Under</th><th>Its chance</th></tr></thead><tbody>${extra.map(b=>mrow(b,false)).join('')}${other.map(b=>mrow(b,true)).join('')}</tbody></table></div>`:''}${market}</section>`;
   }
@@ -2691,6 +2799,7 @@ export function mount(C) {
   }
   function paintDetail() {
     const box=$('hub-detail'),r=rec(H.detail);if(!box||!r||!cardOpen())return;
+    if(expiredOffer(r)){closeCard();return;}
     const restoreFocus=focusAfter(box), body=$('hub-card-body'), top=body?body.scrollTop:0, outer=box.scrollTop, wasTab=box.dataset.tab, wasId=box.dataset.id;
     const playerMarkets=marketStrip(r);
     const watched=H.watch.includes(playerKey(r));
@@ -3503,7 +3612,8 @@ export function mount(C) {
      board on it, exactly as its toggle does. */
   const COV_GROUPS=[['sportsbook','Sportsbook prices','Odds you can bet at the book itself.'],
     ['pickem',"DFS pick'em multipliers","What a pick'em app pays per pick. Slips and Auto-build use PrizePicks and Underdog entries."],
-    ['reference','Reference feeds','Reported odds with no Over or Under side: research only, never in EV, Arbitrage or a slip.']];
+    ['exchange','Exchanges','Available contract prices in cents per dollar of payout.'],
+    ['reference','Reference feeds','Reported prices for research. Only explicitly labeled sides are shown as Over or Under.']];
   const covGroup=x=>H.bookAbout?.[x.id]?.group||(x.id==='draftkings'?'reference':x.kind==='pickem'?'pickem':'sportsbook');
   const isReference=id=>!!EXTRA&&EXTRA.some(x=>x.id===id&&covGroup(x)==='reference');
   const sportList=ss=>ss.map(s=>SPORTS[s]||s.toUpperCase()).join(', ').replace(/, ([^,]*)$/,' or $1');
@@ -3515,13 +3625,13 @@ export function mount(C) {
     if(n===0)return `${label} lists no open lines for ${sportList(sportsHere)} right now.`;
     return H.bookLinesAt&&H.bookLines?`${label} lines could not be counted just now. Grader retries on its own schedule.`:`Counting ${label} lines…`;
   }
-  function covTools(group,id){
-    if(group==='reference')return {text:'Research only',title:'Reported odds with no side: never in EV, Arbitrage or a slip'};
+  function covTools({group,id,primary=[],sports=[]}){
+    if(group==='reference')return {text:'Research only',title:'Reference prices are excluded from EV, Arbitrage and slips'};
     if(id==='prizepicks'||id==='underdog')return {text:['Slip',EVB?'EV':''].filter(Boolean).join(' · ')};
-    const priced=(H.bookAbout?.[id]?.priced||[]).filter(s=>allowed().includes(s)),sup=((EXTRA||[]).find(x=>x.id===id)?.sports||[]).filter(s=>allowed().includes(s));
+    const priced=(H.bookAbout?.[id]?.priced||[]).filter(s=>primary.includes(s));
     const tools=group==='sportsbook'&&priced.length?[EV_ON?'EV':'',ARB_ON?'Arbitrage':''].filter(Boolean):[];
     if(!tools.length)return {text:'Research only'};
-    return {text:tools.join(' · ')+(priced.length<sup.length?` (${priced.map(s=>SPORTS[s]||s).join(', ')})`:'')};
+    return {text:tools.join(' · ')+(priced.length<sports.length?` (${priced.map(s=>SPORTS[s]||s).join(', ')})`:'')};
   }
   function coverageRows(){
     const sp=allowed(),rows=[];
@@ -3536,13 +3646,22 @@ export function mount(C) {
       rows.push({id,label,group:'pickem',sports:by.length?by.map(([s])=>s):seen,by,n:read?n:null,at,states,app:true});
     }
     for(const x of EXTRA||[]){
-      const here=x.sports.filter(s=>sp.includes(s));if(!here.length)continue;
+      const here=sp.filter(s=>x.sports.includes(s)||additionalCount(x.id,[s])>0);if(!here.length)continue;
       const by=here.map(s=>[s,bookCount(x.id,s)]),f=H.bookFeeds?.[x.id]||{};
       const known=by.filter(([,v])=>Number.isInteger(v)),pos=known.filter(([,v])=>v>0);
       const kept=here.some(s=>Number.isInteger(H.bookLines?.[x.id]?.[s])&&!Number.isInteger(bookCount(x.id,s)));
       const states=[...here.map(s=>f[s]?.state).filter(Boolean),...(kept?['stale']:[])];
-      const at=Math.max(0,...here.map(s=>Date.parse(f[s]?.at)).filter(Number.isFinite));
-      rows.push({id:x.id,label:x.label,group:covGroup(x),sports:here,by:pos,n:known.length?pos.reduce((a,[,v])=>a+v,0):null,at,states,graded:!!x.graded});
+      const at=Math.max(0,...here.map(s=>Date.parse(f[s]?.at)).filter(Number.isFinite),
+        ...supplemental(x.id,here).map(r=>Date.parse(r.offer.seen_at)).filter(Number.isFinite));
+      const primary=pos.filter(([s,n])=>n>additionalCount(x.id,[s])).map(([s])=>s);
+      rows.push({id:x.id,label:x.label,group:covGroup(x),primary,sports:pos.length?pos.map(([s])=>s):here,by:pos,n:known.length?pos.reduce((a,[,v])=>a+v,0):null,at,states,graded:!!x.graded&&primary.length>0});
+    }
+    for(const [id] of exchanges){
+      const by=sp.map(s=>[s,additionalCount(id,[s])]).filter(([,n])=>n>0);
+      if(!by.length)continue;
+      const label={kalshi:'Kalshi',polymarket:'Polymarket',novig:'Novig'}[id];
+      const at=supplemental(id,sp).reduce((n,r)=>Math.max(n,Date.parse(r.offer.seen_at)||0),0);
+      rows.push({id,label,group:'exchange',sports:by.map(([s])=>s),by,n:by.reduce((sum,[,n])=>sum+n,0),at,states:[]});
     }
     return rows;
   }
@@ -3550,24 +3669,26 @@ export function mount(C) {
   const sportsbookCounts=()=>coverageRows().filter(b=>b.n>0);
   function paintBookStrip(){
     const box=$('hub-books-strip');if(!box)return;
-    const rows=coverageRows(),q=$('hub-cov-q'),had=!!q&&document.activeElement===q,sel=had?[q.selectionStart,q.selectionEnd]:null;
+    const all=coverageRows(),rows=H.showInactive?all:all.filter(x=>x.n>0),q=$('hub-cov-q'),had=!!q&&document.activeElement===q,sel=had?[q.selectionStart,q.selectionEnd]:null;
     if(q)H.covQ=q.value;
-    box.hidden=!rows.length;
-    if(!rows.length){box.innerHTML='';return;}
+    box.hidden=!all.length;
+    if(!all.length){box.innerHTML='';return;}
     const row=b=>{
-      const t=covTools(b.group,b.id),checked=checkedAgo(b.at),why=b.n>0?'':b.app&&b.n==null?`Counting ${b.label} lines…`:covReason(b.label,b.states,b.sports,b.n);
+      const t=covTools(b),checked=checkedAgo(b.at),why=b.n>0?'':b.app&&b.n==null?`Counting ${b.label} lines…`:covReason(b.label,b.states,b.sports,b.n);
       const name=b.n>0?`<button type="button" class="h-cov-open" data-hub="book-open" data-id="${esc(b.id)}" aria-label="${esc(`${b.label}: ${plural(b.n,'open prop')}. Open on the board`)}"><b>${esc(b.label)}</b> <span aria-hidden="true">→</span></button>`:`<b>${esc(b.label)}</b>`;
-      const tag=b.group==='reference'?'<small class="h-cov-tag h-cov-ref">Reference · side not supplied</small>':b.graded?'<small class="h-cov-tag">Graded</small>':'';
+      const tag=b.group==='reference'?'<small class="h-cov-tag h-cov-ref">'+(b.n>0?'Reference':'Reference · side not supplied')+'</small>':b.graded?'<small class="h-cov-tag">Graded'+(b.primary.length<b.sports.length?' · '+esc(b.primary.map(s=>SPORTS[s]||s).join(', ')):'')+'</small>':'';
       const search=[b.label,COV_GROUPS.find(g=>g[0]===b.group)[1],t.text,...b.sports.map(s=>SPORTS[s]||s),b.group==='reference'?'reference':''].join(' ').toLowerCase();
-      return `<tr data-cov="${esc(search)}" data-cov-id="${esc(b.id)}"><td class="h-cov-book" data-label="Book">${name}${tag}</td><td data-label="Sports">${esc(b.sports.map(s=>SPORTS[s]||s).join(' · ')||'—')}</td>`
+      return `<tr data-cov="${esc(search)}" data-cov-id="${esc(b.id)}"><td class="h-cov-book" data-label="Book">${H.research?.bookLogo?.(b.id)||''}${name}${tag}</td><td data-label="Sports">${esc(b.sports.map(s=>SPORTS[s]||s).join(' · ')||'—')}</td>`
         +`<td data-label="Open props" class="h-cov-n">${b.n>0?`<b>${b.n.toLocaleString()}</b>${b.by.length>1?`<small>${b.by.map(([s,n])=>`${n.toLocaleString()} ${esc(SPORTS[s]||s)}`).join(' · ')}</small>`:''}`:b.n===0?'<b>0</b>':'<b>—</b>'}${why?`<small class="h-cov-why">${esc(why)}</small>`:''}</td>`
         +`<td data-label="Tools"${t.title?` title="${esc(t.title)}"`:''}>${esc(t.text)}</td><td data-label="Last check">${checked?esc(checked.replace(/^c/,'C')):'—'}</td></tr>`;
     };
-    box.innerHTML=`<div class="h-section-head"><div><span class="h-eyebrow">BOOKS / COVERAGE</span><h2 id="hub-books-strip-title">Every book Grader reads</h2><p>Open props right now for your sports, the tools that use each book and when it was last checked. Open a book to see its props on the board.</p></div></div>
+    box.innerHTML=`<div class="h-section-head"><div><span class="h-eyebrow">BOOKS / COVERAGE</span><h2 id="hub-books-strip-title">Books and exchanges</h2><p>Choose a source to see its current player lines.</p></div></div>
+      <button type="button" id="hub-cov-toggle" class="h-cov-toggle" aria-controls="hub-cov-table" aria-pressed="${!!H.showInactive}">${H.showInactive?'Show active only':'Include inactive sources'}</button>
       <label class="h-cov-search">Find a book, sport or tool <input id="hub-cov-q" type="search" placeholder="Search FanDuel, NBA, EV…" value="${esc(H.covQ||'')}" aria-controls="hub-cov-table"></label><p id="hub-cov-count" class="h-cov-count" role="status"></p>
       <div class="h-cov-wrap"><table id="hub-cov-table" class="h-cov-table"><thead><tr><th scope="col">Book</th><th scope="col">Sports</th><th scope="col">Open props</th><th scope="col">Tools</th><th scope="col">Last check</th></tr></thead>
       ${COV_GROUPS.map(([g,title,note])=>{const rs=rows.filter(b=>b.group===g);return rs.length?`<tbody data-cov-group="${g}"><tr class="h-cov-group"><td colspan="5"><b>${esc(title)}</b><small>${esc(note)}</small></td></tr>${rs.map(row).join('')}</tbody>`:'';}).join('')}</table></div>`;
     covFilter();
+    $('hub-cov-toggle').addEventListener('click',()=>{H.showInactive=!H.showInactive;paintBookStrip();$('hub-cov-toggle')?.focus({preventScroll:true});});
     const nq=$('hub-cov-q');
     nq.addEventListener('input',()=>{H.covQ=nq.value;covFilter();});
     if(had){nq.focus({preventScroll:true});try{nq.setSelectionRange(sel[0],sel[1]);}catch(e){}}
@@ -3581,9 +3702,10 @@ export function mount(C) {
   }
   function referenceProps(events){
     const rows=events.flatMap(e=>(e.reference_props||[]).map(p=>({...p,event:e})));
+    const sided=rows.some(p=>p.price_side_known===true);
     if(!rows.length)return '';
     const periods={game:'Full game','1h':'First half','2h':'Second half','1q':'First quarter'};
-    return `<section class="h-reference-props"><span class="h-eyebrow">REFERENCE FEED</span><h3>DraftKings player lines <small>via ESPN · reference, side not supplied</small></h3><p>DraftKings prices reported by ESPN. ESPN does not identify which price belongs to Over or Under, so prices are listed without assigning a side. These remain separate from executable book comparisons.</p><label>Find a player or stat <input type="search" data-gb-search placeholder="Search player, points, yards…" aria-label="Search DraftKings reference props"></label><p data-gb-reference-count role="status">${rows.length} reference lines</p>${events.filter(e=>e.reference_props?.length).map(e=>`<details class="h-book-game"><summary>${esc(e.away)} at ${esc(e.home)} · ${e.reference_props.length} lines</summary><div class="h-table-wrap" tabindex="0" role="region" aria-label="DraftKings reference lines"><table class="h-table h-book-table"><thead><tr><th>Player</th><th>Stat / period</th><th>Threshold</th><th>Reported odds<small>Side not supplied</small></th><th>Last observed</th></tr></thead><tbody>${e.reference_props.map(p=>`<tr data-gb-reference="${esc((p.player+' '+p.label+' '+p.market).toLowerCase())}"><th scope="row">${esc(p.player)}</th><td>${esc(p.label)}<small>${esc(periods[p.period]||p.period)}</small></td><td>${esc(p.kind==='milestone'?(p.line+0.5)+'+':p.line)}</td><td>${(p.reported_prices||[]).length?(p.reported_prices||[]).map(n=>esc(n>0?'+'+n:n)).join(' / '):'&mdash;'}</td><td>${esc(when(p.seen_at))}</td></tr>`).join('')}</tbody></table></div></details>`).join('')}</section>`;
+    return `<section class="h-reference-props"><span class="h-eyebrow">REFERENCE FEED</span><h3>DraftKings player lines <small>via ESPN · reference${sided?'':', side not supplied'}</small></h3><p>DraftKings prices reported by ESPN. ${sided?'Sides are labeled only when ESPN identifies them.':'ESPN does not identify which price belongs to Over or Under, so prices are listed without assigning a side.'} These remain separate from executable book comparisons.</p><label>Find a player or stat <input type="search" data-gb-search placeholder="Search player, points, yards…" aria-label="Search DraftKings reference props"></label><p data-gb-reference-count role="status">${rows.length} reference lines</p>${events.filter(e=>e.reference_props?.length).map(e=>`<details class="h-book-game"><summary>${esc(e.away)} at ${esc(e.home)} · ${e.reference_props.length} lines</summary><div class="h-table-wrap" tabindex="0" role="region" aria-label="DraftKings reference lines"><table class="h-table h-book-table"><thead><tr><th>Player</th><th>Stat / period</th><th>Threshold</th><th>Reported odds${sided?'':'<small>Side not supplied</small>'}</th><th>Last observed</th></tr></thead><tbody>${e.reference_props.map(p=>`<tr data-gb-reference="${esc((p.player+' '+p.label+' '+p.market).toLowerCase())}"><th scope="row">${esc(p.player)}</th><td>${esc(p.label)}<small>${esc(periods[p.period]||p.period)}</small></td><td>${esc(p.kind==='milestone'?(p.line+0.5)+'+':p.line)}</td><td>${esc(dkOdds(p))}</td><td>${esc(when(p.seen_at))}</td></tr>`).join('')}</tbody></table></div></details>`).join('')}</section>`;
   }
   async function gameBooks(box,league,book='draftkings'){
     const request=box._request=(box._request||0)+1;
@@ -4404,7 +4526,7 @@ export function mount(C) {
     if(!$('hub-extra-style'))document.head.insertAdjacentHTML('beforeend','<style id="hub-extra-style">#u-hub .h-add.h-add-info{font-size:12px;font-weight:500}'
       +'#u-hub .h-extra-detail{padding:12px 16px}#u-hub .h-extra-detail h3{margin:0 0 10px;font-size:15px}#u-hub .h-extra-kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 10px}'
       +'#u-hub .h-extra-kv dt{font-size:11px;color:var(--u-muted)}#u-hub .h-extra-kv dd{margin:2px 0 0}#u-hub .h-extra-state{margin:0 0 10px}#u-hub .h-extra-state summary{min-height:40px;display:flex;align-items:center;cursor:pointer}</style>');
-    $('hub-platform').insertAdjacentHTML('beforeend',EXTRA.map(x=>`<button data-hub="book" data-id="${esc(x.id)}" aria-pressed="false" hidden aria-label="${esc(x.label)}${x.id==='draftkings'?' (reference, side not supplied)':x.graded?'':' (view only)'}" title="${esc(x.label)}${x.id==='draftkings'?' · reference, side not supplied':''}">${esc(x.short||x.label)}</button>`).join(''));
+    $('hub-platform').insertAdjacentHTML('beforeend',EXTRA.map(x=>`<button data-hub="book" data-id="${esc(x.id)}" aria-pressed="false" hidden aria-label="${esc(x.label)}${x.id==='draftkings'?' (reference)':x.graded?'':' (view only)'}" title="${esc(x.label)}${x.id==='draftkings'?' · reference':''}">${esc(x.short||x.label)}</button>`).join(''));
   }
   installCols();
   /* B7: the sticky toolbar's height, so the table header pins right under it (the toolbar wraps on narrow screens) */
@@ -4746,7 +4868,7 @@ export function mount(C) {
     if(H.research||!V3UI()||!window.ScoutResearch)return;
     try{
     H.research=window.ScoutResearch.create({H,R,C,SPORTS,api,esc,when,allowed,gradeOrder,SORT_KEYS,EXTRA,key,boardFilter,matches,ready:()=>preferencesReady,
-      welcome,exchanges,openBoardLines:()=>liveOf(boardSource()),
+      welcome,exchanges,noteDeadline,openBoardLines:()=>liveOf(boardSource()),
       checkingSport:s=>!!(discovering||discoveryTimer)&&waitForSport(s),
       gameKey,playerKey,mxRow,section,unavailableReason,refresh:paintBoard,filters,savePreferences,openCard,actions,cardOpen,
       async buildView(rows,options,progress,present,label){

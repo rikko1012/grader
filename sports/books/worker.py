@@ -840,6 +840,13 @@ def ops_state(db, now=None, job=None):
     last attempt, cooldown and error, and - from the scheduler - the job's over-cap kills and last exit."""
     now = now or _now()
     out = {"lease_ttl_s": LEASE_TTL_S, "lease": None, "providers": {}}
+    try:
+        from . import supplemental_leagues
+        supplemental = supplemental_leagues.status(db)
+        if supplemental:
+            out["supplemental"] = supplemental
+    except Exception:
+        pass  # Optional diagnostics must not obscure the primary workers' health.
     row = store.lease(db)
     if row:
         exp = dt(row["expires_at"])

@@ -5,6 +5,7 @@ import math
 import os
 import re
 from datetime import datetime, timedelta, timezone
+import draftkings_prices
 from . import config
 from .games import imported as _imported
 
@@ -301,7 +302,7 @@ def refresh(db, league, now=None):
             if form:
                 e["recent_form"] = form
             e["league"] = league
-            e["reference_props"] = reference_props(db, league, e["id"].removeprefix("espn:"), now)
+            e["reference_props"] = reference_props(db, league, e["id"].removeprefix("espn:"), now, e["seen_at"])
             events.append(e)
         doc = {"league": league, "source": "ESPN", "source_time_unknown": True, "observed_at": now.isoformat(), "events": sorted(events, key=lambda e:e["start_utc"])}
         finals = recent_finals(history, now)
@@ -314,19 +315,22 @@ def refresh(db, league, now=None):
         return {"error": type(e).__name__}
 
 
-def reference_props(db, league, event_id, now):
-    """Latest non-late ESPN thresholds for this event, never a sportsbook price.
+def reference_props(db, league, event_id, now, context_seen=None):
+    """Latest non-late ESPN player thresholds and reported prices for this event.
 
     Join the current pointer rather than historical MAX timestamps. Reconfirmed
     unchanged rows retain their revision and last-seen time. Old/unmapped rows
     cannot look like newly offered markets merely because a snapshot rebuilt.
+    collect._context stamps each game's summary immediately BEFORE collecting
+    its prop pages. Rows not seen on that pass can no longer be advertised.
     """
     rows = db.all("SELECT p.*, st.last_seen_at, a.player AS roster_player FROM sports_game_prop_lines p "
         "JOIN sports_game_line_state st ON st.key=('prop:' || p.source || ':' || p.prop_key) "
         "AND st.tbl='sports_game_prop_lines' AND st.last_id=p.id "
         "LEFT JOIN sports_game_athletes a ON a.league=p.league AND a.athlete_id=p.athlete_id "
         "WHERE p.league=? AND p.event_id=? AND p.source='espn' AND p.book='draftkings' AND p.late=0 "
-        "AND p.status='open' ORDER BY p.player,p.market,p.period,p.line LIMIT 10000", (league,event_id))
+        "AND p.status='open' AND st.last_seen_at >= ? "
+        "ORDER BY p.player,p.market,p.period,p.line LIMIT 10000", (league,event_id,context_seen or ""))
     out = []
     for p in rows:
         player = p['player'] or p['roster_player']
@@ -334,14 +338,16 @@ def reference_props(db, league, event_id, now):
         line = number(p['line'])
         if line is None or p['kind'] not in ('line','milestone'): continue
         try: age = (now-datetime.fromisoformat(p['last_seen_at'].replace('Z','+00:00'))).total_seconds()
-        except (ValueError,TypeError): continue
+        except (ValueError,TypeError,AttributeError): continue
         if not 0 <= age <= 5400: continue
+        try:
+            reported = json.loads(p['reported_prices']) if p['reported_prices'] else []
+        except (TypeError, ValueError):
+            reported = []
         out.append({'revision_id':p['id'], 'player_id':p['athlete_id'], 'player':player,
                     'market':p['market'], 'period':p['period'], 'kind':p['kind'], 'line':line,
                     'label':p['raw_type'], 'seen_at':p['last_seen_at'], 'source':'ESPN-supplied DraftKings',
-                    'price_over':None, 'price_under':None,
-                    'reported_prices':json.loads(p['reported_prices']) if p['reported_prices'] else [],
-                    'price_side_known':False})
+                    **draftkings_prices.fields(reported, p['price_over'], p['price_under'])})
     return out
 
 

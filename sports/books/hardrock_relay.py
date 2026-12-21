@@ -68,25 +68,25 @@ def decode(body, now=None, max_age=120):
         d = json.loads(raw)
         captured = stamp(d["observed_at"])
         age = (now - captured).total_seconds()
-        if not -30 <= age <= max_age or d["league"] != "nfl" or d["state"] != hardrock.state():
+        if not -30 <= age <= max_age or d["league"] not in hardrock.RELAY_LEAGUES or d["state"] != hardrock.state():
             raise ValueError("capture scope/time")
         lad = hardrock.ladder(d["ladder"])
         if not all(math.isfinite(v) for v in lad.values()):
             raise ValueError("invalid odds")
-        ev = hardrock.event_of(d["event"], "nfl", now)
+        ev = hardrock.event_of(d["event"], d["league"], now)
         if ev is None or not str(ev.provider_event_id).isdigit():
             raise ValueError("invalid event")
         # Run the SAME strict parser before acceptance; quotes themselves are never trusted from the sender.
-        hardrock.parse_props(d["event"], ev, "nfl", lad)
+        hardrock.parse_props(d["event"], ev, d["league"], lad)
     except (zlib.error, UnicodeError, AttributeError, IndexError) as e:
         raise ValueError("invalid capture") from e
     return {"id": hashlib.sha256(raw).hexdigest(), "observed_at": d["observed_at"],
-            "event_id": ev.provider_event_id, "capture": s}
+            "league": d["league"], "event_id": ev.provider_event_id, "capture": s}
 
 
 def status():
     with _LOCK:
-        return dict(_STATS, queue=_Q.qsize())
+        return dict(_STATS, queue=_Q.qsize(), queue_full=_Q.full(), supported_leagues=list(hardrock.RELAY_LEAGUES))
 
 
 def spool(entry):
@@ -128,6 +128,11 @@ def _write():
             _Q.task_done()
 
 
+def _event_prefix(league):
+    # Existing NFL rows keep their keys. A coincident NBA id is independent.
+    return "hardrock_relay:event:" if league == "nfl" else "hardrock_relay:nba:event:"
+
+
 def ingest(db, now):
     """Worker only. Resumable offsets; one latest transport capture per game; immutable odds live elsewhere."""
     prefix = "hardrock_relay:"
@@ -153,14 +158,15 @@ def ingest(db, now):
                 try:
                     outer = json.loads(line)
                     validated = decode(outer, now=now, max_age=MAX_AGE)
-                    event_key = prefix + "event:" + validated["event_id"]
+                    event_key = _event_prefix(validated["league"]) + validated["event_id"]
                     old = json.loads(store.setting(db, event_key, "null"))
                     if old is None or stamp(old["observed_at"]) < stamp(validated["observed_at"]):
                         store.set_setting(db, event_key, json.dumps(validated), now=now)
                 except (ValueError, TypeError, KeyError, OverflowError):
                     pass                   # stale/bad frames cannot refresh stored odds
             store.set_setting(db, key, str(offset), now=now)
-    rows = db.all("SELECT key,value FROM sports_book_settings WHERE key LIKE ?", (prefix + "event:%",))
+    rows = db.all("SELECT key,value FROM sports_book_settings WHERE key LIKE ? OR key LIKE ?",
+                  (_event_prefix("nfl") + "%", _event_prefix("nba") + "%"))
     for row in rows:
         entry = json.loads(row["value"])
         if (now - stamp(entry["observed_at"])).total_seconds() > MAX_AGE:
@@ -169,15 +175,16 @@ def ingest(db, now):
 
 
 def read_batches(db, league, now):
-    if league != "nfl":
+    if league not in hardrock.RELAY_LEAGUES:
         return
     ingest(db, now)
     rows = db.all("SELECT value FROM sports_book_settings WHERE key LIKE ? ORDER BY key LIMIT 40",
-                  ("hardrock_relay:event:%",))
+                  (_event_prefix(league) + "%",))
     for row in rows:
         entry = json.loads(row["value"])
         try:
-            decode(entry, now=now, max_age=MAX_AGE)
+            if decode(entry, now=now, max_age=MAX_AGE)["league"] != league:
+                continue
             d = json.loads(zlib.decompress(base64.b64decode(entry["capture"])))
             ev = hardrock.event_of(d["event"], league, now)
             if ev is None:

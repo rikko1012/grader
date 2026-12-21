@@ -1233,13 +1233,15 @@ html[data-ui-v3] dialog.rx-sheet .rx-book-mark:has(>.pg-book-logo.rx-ready){
 }
 html[data-ui-v3] dialog.rx-sheet .rx-book-mark i.pg-book-logo.rx-ready{opacity:1}
 html[data-ui-v3] dialog.rx-sheet .rx-exchange{
-  margin-block:18px;border:1px solid var(--sc-edge);background:var(--sc-s2);border-radius:14px;padding:16px
+  color:var(--sc-text);margin-block:18px;border:1px solid var(--sc-edge);background:var(--sc-s2);border-radius:14px;padding:16px
 }
 html[data-ui-v3] dialog.rx-sheet .rx-exchange h3{
+  color:var(--sc-text);
   display:flex;align-items:center;margin:0 0 12px;font:620 15px/1.4 var(--sc-font)
 }
 html[data-ui-v3] dialog.rx-sheet .rx-exchange i.pg-book-logo{width:24px;height:24px;margin-right:9px}
 html[data-ui-v3] dialog.rx-sheet .rx-exchange>div{
+  color:var(--sc-text);
   display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--sc-edge);
   padding:12px 0 4px;font-variant-numeric:tabular-nums
 }
@@ -1283,5 +1285,28 @@ html[data-ui-v3] dialog.rx-sheet .rx-exchange>div strong{font:720 22px/1.2 var(-
   html[data-ui-v3][data-v3-page] body dialog.rx-sheet :is(.rx-game-name strong,.rx-offer>b,.rx-sports-menu section h3,footer button[data-rx=apply]),
   html[data-ui-v3][data-v3-page] #u-hub #hub-detail :is(.lr-offer strong,.lr-offer>b,.lr-status strong,.lr-test b,.ml-count,.ml-fields label,.ml-fields input,.ml-fields button,.ml-books button){
     font-family:PGBoardStrong,var(--sc-font)!important
+  }
+}
+
+/* Price comparisons have no model opinion. Keep the phone row for prices
+   instead of empty recent-result columns. The desktop line cell shows prices. */
+html[data-ui-v3] #u-hub #hub-table .h-comparison-offer .h-quote-sides{display:none}
+@media(max-width:1100px){
+  html[data-ui-v3][data-v3-page] #u-hub #hub-board-section #hub-table>tbody>tr.h-comparison-offer[data-record] :is(.sc-seen-px,td.h-c-edge,td.h-c-proj,td.h-c-medge){
+    display:none!important
+  }
+  html[data-ui-v3][data-v3-page] #u-hub #hub-board-section #hub-table>tbody>tr.h-comparison-offer[data-record]>td.h-c-hits{
+    display:block!important;grid-column:1/-1;justify-self:stretch;width:100%!important;max-width:none!important
+  }
+  html[data-ui-v3] #u-hub #hub-table tr.h-comparison-offer .h-quote-sides{
+    display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-block:4px 2px
+  }
+  html[data-ui-v3] #u-hub #hub-table tr.h-comparison-offer .h-quote-sides>span{
+    display:flex;justify-content:space-between;align-items:baseline;flex:1 1 114px;gap:8px;
+    padding:7px 10px;border-radius:9px;background:var(--sc-s2);border:1px solid var(--sc-edge);
+    color:var(--sc-muted);font:520 13px/1.2 var(--sc-font);text-align:left
+  }
+  html[data-ui-v3] #u-hub #hub-table tr.h-comparison-offer .h-quote-sides b{
+    font:680 16px/1.25 var(--sc-font);font-variant-numeric:tabular-nums;color:var(--sc-text)
   }
 }

@@ -51,10 +51,13 @@ def catalog():
     for key in ("hardrockbet", "thunderpick"):
         if books.enabled(key) and set(books.providers()[key]["sports"]).intersection(sports):
             approved[key] = (key, books.providers()[key]["label"], "sportsbook")
-    if market_column.enabled() and set(sports).intersection(("nba", "nfl")):
+    if sports and market_column.enabled():
         for key, label in (("kalshi", "Kalshi"), ("polymarket", "Polymarket")):
             if key in market_column.EXCHANGES:
                 approved[key] = (key, label, "exchange")
+        import novig_quotes
+        if novig_quotes.enabled():
+            approved["novig"] = ("novig", "Novig", "exchange")
     return sports, tuple(approved.values())
 
 

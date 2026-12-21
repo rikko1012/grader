@@ -31,6 +31,7 @@ This module imports no CS2, LoL or sports code."""
 from __future__ import annotations
 
 import gzip
+from bisect import bisect_right
 import json
 import math
 import os
@@ -42,6 +43,10 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+import dabble_resume
+import pickem_extra
+import pickem_pages
 
 CONFIG_PATH = Path(__file__).with_name("book_providers.json")
 UA = "1TimeScout/1.0 (+https://cs2-scout.onrender.com; partner line reader)"
@@ -60,7 +65,15 @@ def config():
 
 
 def providers():
-    return config()["providers"]
+    table = config()["providers"]
+    # Keep the original NFL-only contract on rollback. The web tier never
+    # contacts Hard Rock. Only the existing sports relay supplies NBA rows.
+    if (os.getenv("SCOUT_BOOK_HARDROCK") == "1" and os.getenv("SCOUT_PICKEM_EXTRA") == "1"
+            and os.getenv("SCOUT_RESEARCH_1220", "1") == "1"):
+        hr = table.get("hardrockbet") or {}
+        if hr.get("relay_sports"):
+            return dict(table, hardrockbet=dict(hr, sports=hr["sports"] + hr["relay_sports"]))
+    return table
 
 
 def enabled(pid):
@@ -162,7 +175,7 @@ def http_get(url, etag=None, timeout=12.0, tries=2, opener=None, sleep=time.slee
                 return 304, None, etag
             ra = _retry_after(e.headers.get("Retry-After") if e.headers else None)
             last = FetchError(f"HTTP {e.code}", e.code, ra)
-            if e.code < 500:
+            if e.code < 500 or (ra and url.startswith(providers()["dabble"]["feed"]["base_url"] + "/")):
                 raise last
         except FetchError:
             raise
@@ -187,7 +200,8 @@ def on_failure(st, feed, now, err, rand=random.random):
     st["failures"] += 1
     wait = min(feed["backoff_max_s"], feed["backoff_base_s"] * 2 ** (st["failures"] - 1)) * (0.8 + 0.4 * rand())
     if getattr(err, "retry_after", None):
-        wait = max(wait, min(err.retry_after, 6 * 3600))
+        cap = dabble_resume.MAX_UTC - now if st.get("id") == "dabble" else 6 * 3600
+        wait = max(wait, min(err.retry_after, cap))
     if getattr(err, "status", None) == 403:
         wait = max(wait, feed.get("refused_backoff_s", feed["backoff_max_s"]))
     st.update(backoff_until=now + wait, next_at=now + max(wait, feed["poll_s"]), last_error=str(err)[:80],
@@ -198,6 +212,8 @@ def freshness(st, feed, now):
     """ok / stale / starting: lines are shown only while ok."""
     if not st["at"]:
         return "starting" if not st["failures"] else "failing"
+    if st.get("id") == "dabble" and (now < st["at"] or now >= int(st["at"] + feed["stale_after_s"])):
+        return "stale"
     if now - st["at"] > feed["stale_after_s"]:
         return "stale"
     return "ok"
@@ -555,10 +571,17 @@ def _dabble_read_lists(st, p, feed, now, fetch, kw, over_budget):
     configured competitions (a changed or stripped answer is never a green 'ok' with 0 lines). One sport's list failing keeps
     that sport's previous fixture ids and is counted; the others are read as usual."""
     base = feed["base_url"]
+    st["read_phase"] = "competitions"
     st["requests"] += 1
     _, raw, _ = fetch(base + feed["competitions_path"], **kw)
-    comps = parse_dabble_competitions(_json(raw), feed["competitions"])
-    del raw
+    doc = _json(raw)
+    comps = parse_dabble_competitions(doc, feed["competitions"])
+    if pickem_extra.enabled():
+        discovered = pickem_extra.discover(doc)
+        if discovered != st.get("extra_competitions"):
+            st["extra_rows"] = {}
+        st["extra_competitions"] = discovered
+    del raw, doc
     if not comps:
         raise FetchError("no configured competition found")
     old, found, sk = st.get("fixtures") or {}, {}, {}
@@ -569,11 +592,12 @@ def _dabble_read_lists(st, p, feed, now, fetch, kw, over_budget):
             if over_budget():
                 raise FetchError("time budget")
             st["requests"] += 1
+            st["read_phase"] = "fixture list " + sport
             _, raw, _ = fetch(base + feed["fixtures_path"].format(id=comps[sport]), **kw)
             rows = parse_dabble_fixtures(_json(raw), now, feed["horizon_h"] * 3600)
             del raw
         except FetchError as e:
-            if e.status in (403, 429):
+            if e.status in (403, 429) or e.retry_after:
                 raise
             sk[f"fixture list failed: {sport}"] = 1
             found.update({f: v for f, v in old.items() if v[0] == sport})
@@ -588,11 +612,95 @@ def _dabble_read_lists(st, p, feed, now, fetch, kw, over_budget):
     st.update(fixtures=found, fixtures_at=now, fixtures_next_at=nxt, competitions=sorted(comps), list_skipped=sk)
 
 
+def _dabble_deadlines(offers, feed):
+    # Index once per publication. A cached response must expire even when another
+    # fixture was read more recently or the provider goes into a long backoff.
+    ends = {}
+    for o in offers:
+        ends.setdefault(o["sport"], set()).add(dabble_resume.expiry(o, feed["stale_after_s"]))
+    return {s: tuple(sorted(times)) for s, times in ends.items()}
+
+
+def _dabble_key(sports):
+    if not enabled("dabble"):
+        return ()
+    st = state("dabble")
+    at, now = st["at"], time.time()
+    if at is None:
+        return ("dabble", None)
+    ends = st.get("deadlines") or {}
+    return ("dabble", at, st.get("withdrawn_at"), tuple(bisect_right(ends.get(s, ()), now) for s in sports))
+
+
+def shared_with_dabble(srv, key, compute, sports, **options):
+    """Use the normal shared builds, but never carry a Dabble quote across a
+    deadline or replacement. A slow build crossing the boundary is retried once."""
+    stamp = _dabble_key(sports)
+    for _ in range(2):
+        result = srv.shared(key + stamp, compute, **options)
+        current = _dabble_key(sports)
+        if stamp == current:
+            return result
+        stamp = current
+    return 503, b'{"error":"refresh_required"}'
+
+
+# One migration guard for the live service's last pre-checkpoint refusal.
+# It has no effect outside this UTC window and never advances a later hold.
+_DABBLE_REFUSED = _iso_ts("2026-12-21T03:33:16Z")
+_DABBLE_NOT_BEFORE = _iso_ts("2026-12-21T09:34:00Z")
+
+
+def _resume_dabble(data_dir, now):
+    if not enabled("dabble"):
+        return None
+    st = state("dabble")
+    if not st.get("resume_checked"):
+        st["resume_checked"] = True
+        if st["attempt_at"] is None:
+            try:
+                p = providers()["dabble"]
+                got = dabble_resume.load(data_dir, p, now, norm)
+                if got:
+                    # Reuse only when normal discovery independently returns this
+                    # exact fixture and start. No disk value can direct a fetch.
+                    cache = {}
+                    for o in got["offers"]:
+                        c = cache.setdefault(o["game_id"], dict(at=o["observed_at"], offers=[], skipped={}, etag=None))
+                        c["offers"].append(o)
+                    got["by_fixture"] = cache
+                    st.update(got, deadlines=_dabble_deadlines(got["offers"], p["feed"]), resumed_at=now)
+            except Exception as exc:   # corrupt or unavailable cache: keep the ordinary scheduled probe
+                st["resume_error"] = type(exc).__name__
+            if (os.getenv("RENDER", "").lower() in ("true", "1") and _DABBLE_REFUSED <= now < _DABBLE_NOT_BEFORE
+                    and st["backoff_until"] < _DABBLE_NOT_BEFORE):
+                st.update(backoff_until=_DABBLE_NOT_BEFORE, next_at=max(st["next_at"], _DABBLE_NOT_BEFORE),
+                          failures=max(1, st["failures"]), last_status=403, last_error="HTTP 403")
+    return st
+
+
+def _dabble_withdrawn(st, feed, now):
+    # A later request in a partially successful poll can be refused. Never
+    # resurrect an old price after its fixture closed, moved or changed.
+    if "fixtures" not in st or not st["offers"]:
+        return
+    def signature(o):
+        return tuple(o[k] for k in ("sport", "game_id", "subject_id", "team", "raw_stat", "line")) + (
+            o["over"]["price"], o["under"]["price"])
+
+    valid = {signature(o) for c in st["by_fixture"].values() for o in c["offers"]}
+    rows = [o for o in st["offers"] if st["fixtures"].get(o["game_id"]) == (o["sport"], o["event_start"])
+            and signature(o) in valid]
+    if len(rows) != len(st["offers"]):
+        st.update(offers=rows, deadlines=_dabble_deadlines(rows, feed), withdrawn_at=now)
+
+
 def poll_dabble(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time.time):
     """One scheduled Dabble poll. Returns the provider state. Never raises. Holds only the parsed offers per fixture (no bodies)."""
     pid = "dabble"
     p = providers()[pid]
     feed, st = p["feed"], state(pid)
+    scheduled = now is None
     now = clock() if now is None else now
     if not due(st, feed, now):
         return st
@@ -601,6 +709,12 @@ def poll_dabble(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
     cache = st.setdefault("by_fixture", {})          # fixture id -> {"etag", "offers", "skipped", "at"}
     t0, budget = clock(), poll_budget_s(feed)
     over_budget = lambda: clock() - t0 > budget      # noqa: E731 - wall clock of this poll, never the injected `now`
+
+    def hold(error):
+        # Real reads can span multiple fixtures. Count the entire Retry-After
+        # from the response, without changing the time of a published quote.
+        on_failure(st, feed, max(now, clock()) if scheduled else now, error)
+
     try:
         if _dabble_list_due(st, feed, now):
             _dabble_read_lists(st, p, feed, now, fetch, kw, over_budget)
@@ -619,6 +733,9 @@ def poll_dabble(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
         stopped = 0
         for i, (start, fid, sport) in enumerate(order):
             c = cache.get(fid)
+            if c and any((o["sport"], o["event_start"], o["game_id"]) != (sport, start, fid) for o in c["offers"]):
+                cache.pop(fid, None)
+                c = None
             if i and (stopped or over_budget()):
                 stopped += 1                                       # not read this poll: its last read stays until stale
             else:
@@ -626,12 +743,12 @@ def poll_dabble(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
                     sleep(feed["detail_gap_s"])
                 try:
                     st["requests"] += 1
+                    st["read_phase"] = "fixture details " + sport
                     status, raw, etag = fetch(base + feed["details_path"].format(id=fid), etag=(c or {}).get("etag"), **kw)
-                    if status == 304 and c:
+                    if status == 304 and c and c.get("etag"):
                         st["not_modified"] += 1
-                        c["at"] = now
-                        for o in c["offers"]:
-                            o["observed_at"] = now
+                        # A later fixture may fail. Do not mutate the published generation.
+                        c = cache[fid] = dict(c, at=now, offers=[dict(o, observed_at=now) for o in c["offers"]])
                     else:
                         doc = _json(raw)
                         del raw
@@ -643,7 +760,7 @@ def poll_dabble(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
                     ok += 1
                     in_a_row = 0
                 except FetchError as e:
-                    if e.status in (403, 429):
+                    if e.status in (403, 429) or e.retry_after:
                         raise
                     failed += 1
                     in_a_row += 1
@@ -664,16 +781,34 @@ def poll_dabble(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
         if live and not ok:
             raise FetchError("every fixture read failed")
     except FetchError as e:
-        on_failure(st, feed, now, e)
+        _dabble_withdrawn(st, feed, now)
+        hold(e)
         return st
     except ValueError:
-        on_failure(st, feed, now, FetchError("unreadable answer"))
+        _dabble_withdrawn(st, feed, now)
+        hold(FetchError("unreadable answer"))
         return st
     if len(offers) > feed["max_offers"]:
         skipped["over the row cap"] = len(offers) - feed["max_offers"]
         offers = offers[:feed["max_offers"]]
-    st.update(offers=offers, skipped=skipped, parsed_at=now, fixtures_read=len(live))
+    st.update(offers=offers, skipped=skipped, parsed_at=now, fixtures_read=len(live),
+              deadlines=_dabble_deadlines(offers, feed), resumed_at=None, read_phase=None, last_status=None)
     on_success(st, feed, now)
+    if pickem_extra.enabled():
+        free = len(p["sports"]) * feed["max_fixtures_per_sport"] - len(live)
+        if failed or stopped or st.get("list_skipped"):
+            free = 0
+        try:
+            pickem_extra.refresh(st, p, now, fetch, sleep, clock, t0 + budget, free)
+        except FetchError as e:
+            # Core lines were confirmed. A supplemental refusal still stops
+            # the entire provider and is persisted by the ordinary poller.
+            hold(e)
+        except Exception as e:
+            st.update(extra_status=type(e).__name__, extra_rows={})
+    else:
+        for key in ("extra_competitions", "extra_cache", "extra_lists", "extra_rows", "extra_status", "extra_attempts"):
+            st.pop(key, None)
     return st
 
 
@@ -683,11 +818,6 @@ def _prob(v):
     except (TypeError, ValueError):
         return None
     return x if 0.0 < x < 1.0 else None
-
-
-def _over_budget(feed, clock):
-    t0, budget = clock(), poll_budget_s(feed)
-    return lambda: clock() - t0 > budget                 # wall clock of this poll, never the injected `now`
 
 
 # ----------------------------------------------------------------------------------------------------------- Splash
@@ -793,11 +923,12 @@ def poll_splash(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
     pid = "splash"
     p = providers()[pid]
     feed, st = p["feed"], state(pid)
+    scheduled = now is None
     now = clock() if now is None else now
     if not due(st, feed, now):
         return st
     st["attempt_at"] = now
-    over_budget = _over_budget(feed, clock)
+    before, deadline = st["requests"], clock() + poll_budget_s(feed)
     kw = {"timeout": feed["timeout_s"], "tries": feed["tries"]}
     offers, skipped, seen, first = [], {}, set(), True
     try:
@@ -805,7 +936,7 @@ def poll_splash(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
             offset = 0
             for page in range(feed["max_pages_per_league"]):
                 if not first:
-                    if over_budget():
+                    if clock() > deadline:
                         raise FetchError("time budget")
                     sleep(feed["page_gap_s"])
                 first = False
@@ -840,6 +971,7 @@ def poll_splash(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
         offers = offers[:feed["max_offers"]]
     st.update(offers=offers, skipped=skipped, parsed_at=now)
     on_success(st, feed, now)
+    pickem_pages.pages(st, p, pickem_pages.SPLASH, fetch, sleep, clock, deadline, st["requests"] - before, now, scheduled)
     return st
 
 
@@ -985,9 +1117,10 @@ def poll_epick(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time.
             doc = _json(raw)
             del raw
             offers, skipped = parse_epick(doc, now, p["stats"], feed["tournaments"])
-            del doc
             if skipped.get("unreadable board"):
                 raise FetchError("unreadable answer")   # never a success with no lines (nor its ETag): last good lines stay until stale
+            pickem_pages.epick_publish(st, p, doc, len(offers), now)
+            del doc
             st["etag"] = etag
     except FetchError as e:
         st["etag"] = None if "no copy" in str(e) else st["etag"]
@@ -1270,11 +1403,12 @@ def poll_hotstreak(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=t
     pid = "hotstreak"
     p = providers()[pid]
     feed, st = p["feed"], state(pid)
+    scheduled = now is None
     now = clock() if now is None else now
     if not due(st, feed, now):
         return st
     st["attempt_at"] = now
-    over_budget = _over_budget(feed, clock)
+    before, deadline = st["requests"], clock() + poll_budget_s(feed)
     kw = {"timeout": feed["timeout_s"], "tries": feed["tries"], "headers": {feed["version_header"]: str(feed["client_version"])}}
     offers, skipped, seen = [], {}, set()
     try:
@@ -1283,6 +1417,10 @@ def poll_hotstreak(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=t
         doc = _json(raw)
         del raw
         league_ids, opponents = hotstreak_games(doc, feed["leagues"])
+        try:
+            extra = pickem_pages.leagues(doc, now) if pickem_extra.enabled(pid) else {}
+        except (KeyError, AttributeError, ValueError, TypeError):
+            extra = {}
         del doc
         for league, sport in feed["leagues"].items():
             lid = league_ids.get(league)
@@ -1291,7 +1429,7 @@ def poll_hotstreak(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=t
                 continue
             opp, got = {k: v for k, v in opponents.items() if v["league"] == league}, 0
             for page in range(1, feed["max_pages_per_league"] + 1):
-                if over_budget():
+                if clock() > deadline:
                     raise FetchError("time budget")
                 sleep(feed["page_gap_s"])
                 st["requests"] += 1
@@ -1334,6 +1472,7 @@ def poll_hotstreak(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=t
         offers = offers[:feed["max_offers"]]
     st.update(offers=offers, skipped=skipped, parsed_at=now)
     on_success(st, feed, now)
+    pickem_pages.pages(st, p, extra, fetch, sleep, clock, deadline, st["requests"] - before, now, scheduled)
     return st
 
 
@@ -1345,14 +1484,21 @@ def offers(pid, sport=None, now=None):
     if not enabled(pid) or pid not in POLLERS:
         return []
     st, feed = state(pid), providers()[pid]["feed"]
-    if freshness(st, feed, time.time() if now is None else now) != "ok":
+    now = time.time() if now is None else now
+    if freshness(st, feed, now) != "ok":
         return []
+    if pid == "dabble":
+        return [o for o in st["offers"] if (sport is None or o["sport"] == sport)
+                and dabble_resume.number(o.get("observed_at")) and 0 < o["observed_at"] <= now
+                and now < int(o["observed_at"] + feed["stale_after_s"])]
     return [o for o in st["offers"] if sport is None or o["sport"] == sport]
 
 
 def poll_one(pid, fn, data_dir, now=None):
     """One poller tick of one provider. The pollers never raise; if one still does, the poller thread never dies on it AND the
     provider backs off (on_failure), so a bad answer is never re-read on every 5 s tick."""
+    checkpoint = _resume_dabble(data_dir, time.time() if now is None else now) if pid == "dabble" else None
+    before = checkpoint["attempt_at"] if checkpoint else None
     try:
         fn(data_dir)
     except Exception as e:                    # noqa: BLE001 - the poller never dies on one bad answer
@@ -1362,11 +1508,18 @@ def poll_one(pid, fn, data_dir, now=None):
             on_failure(st, providers()[pid]["feed"], time.time() if now is None else now, FetchError(type(e).__name__))
         except Exception:                     # noqa: BLE001 - a provider without backoff settings keeps the error only
             pass
+    if checkpoint and checkpoint["attempt_at"] != before:
+        try:
+            dabble_resume.save(data_dir, checkpoint, providers()[pid])
+            checkpoint.pop("resume_error", None)
+        except Exception as exc:  # disk pressure cannot change the poll result or trigger an extra request
+            checkpoint["resume_error"] = type(exc).__name__
 
 
 def start(data_dir):
     """Start the one poller thread when any direct provider is on. Idempotent; a no-op with every flag off."""
-    if not any(enabled(pid) for pid in POLLERS):
+    import novig_quotes
+    if not novig_quotes.running() and not any(enabled(pid) for pid in POLLERS):
         return False
     with _LOCK:
         t = _THREAD["t"]
@@ -1375,7 +1528,10 @@ def start(data_dir):
         _THREAD["dir"] = data_dir
 
         def run():
-            while any(enabled(pid) for pid in POLLERS):
+            _resume_dabble(_THREAD["dir"], time.time())  # before the first potentially slow Sleeper read
+            while novig_quotes.running() or any(enabled(pid) for pid in POLLERS):
+                if novig_quotes.running():
+                    novig_quotes.tick()
                 for pid, fn in POLLERS.items():
                     if enabled(pid):
                         poll_one(pid, fn, _THREAD["dir"])
@@ -1413,6 +1569,12 @@ def health(now=None):
                        poll_s=feed["poll_s"], stale_after_s=feed["stale_after_s"])
             if row["enabled"] and st["backoff_until"] > now:
                 row["state"] = "refused" if st["last_status"] == 403 else "backoff"
+            if pid == "dabble" and row["enabled"]:
+                row.update({k: st[k] for k in ("resumed_at", "resume_error", "read_phase") if st.get(k)})
+            if row["enabled"] and st.get("extra_status") and pickem_extra.enabled(pid):
+                row.update(extra_status=st["extra_status"],
+                           extra_rows={s: sum(r["seen"] <= now < r["expires"] for r in rows)
+                                       for s, rows in st.get("extra_rows", {}).items()})
         elif p.get("source") == "thunderpick":           # tp-props-1: read from the Thunderpick poller, never polled here
             row.update(state="off" if not row["enabled"] else "via Thunderpick poller", stale_after_s=p["feed"]["stale_after_s"],
                        note=p["feed"].get("note"))

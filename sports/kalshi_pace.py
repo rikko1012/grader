@@ -6,8 +6,9 @@ scheduled poll skips if its turn is too far away. No quote or player data.
 """
 import os
 import sqlite3
+import threading
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 
 from . import net
 
@@ -15,6 +16,10 @@ HOST = net.KALSHI_HOST
 HOSTS = (HOST, net.KALSHI_PREVIOUS)
 GAP = 2.0
 MAX_WAIT = 6.0
+TURN_S = 15.0
+TURN_GAP_S = 60.0
+_TURN = """CREATE TABLE IF NOT EXISTS kalshi_player_turn (
+    id INTEGER PRIMARY KEY CHECK(id=1), owner TEXT NOT NULL, started REAL NOT NULL, expires REAL NOT NULL)"""
 TABLE = """CREATE TABLE IF NOT EXISTS kalshi_gate (
     id INTEGER PRIMARY KEY CHECK(id=1), slot REAL NOT NULL DEFAULT 0, sent_at REAL NOT NULL DEFAULT 0,
     last_limit REAL NOT NULL DEFAULT 0, streak INTEGER NOT NULL DEFAULT 0,
@@ -24,6 +29,53 @@ TABLE = """CREATE TABLE IF NOT EXISTS kalshi_gate (
 
 def enabled():
     return os.environ.get('SPORTS_KALSHI_SHARED_PACE', '1').strip().lower() in ('1', 'yes', 'on', 'true')
+
+
+def player_window():
+    return (enabled() and os.getenv("SPORTS_KALSHI_RECOVERY", "1") != "0"
+            and os.getenv("SPORTS_KALSHI_WINDOW_1215", "1") == "1"
+            and os.getenv("SPORTS_KALSHI_PLAYERS_1221", "1") == "1")
+
+
+def _owner():
+    return f"{os.getpid()}:{threading.get_ident()}"
+
+
+@contextmanager
+def player_turn():
+    """Brief preference for an actual player read. Never claimed by a queued job or during a provider hold.
+
+    No DB transaction survives the reservation. An exiting worker releases it immediately. Crash recovery and a
+    minute between reservations leave other sports their turns even if several player jobs launch together.
+    """
+    token = None
+    if player_window():
+        try:
+            with closing(_open()) as c, c:
+                now = time.time()
+                last = c.execute("SELECT started FROM kalshi_player_turn WHERE id=1").fetchone()
+                if ((not last or now - last[0] >= TURN_GAP_S) and _until(c) <= now and _window(c, now) <= now):
+                    token = _owner()
+                    c.execute("INSERT OR REPLACE INTO kalshi_player_turn VALUES(1,?,?,?)", (token, now, now + TURN_S))
+        except (sqlite3.Error, OSError, TypeError):
+            token = None  # The mandatory transport check still runs.
+    try:
+        yield
+    finally:
+        if token:
+            try:
+                with closing(_open()) as c, c:
+                    c.execute("UPDATE kalshi_player_turn SET expires=0 WHERE id=1 AND owner=? AND started=?", (token, now))
+            except (sqlite3.Error, OSError):
+                pass  # The bounded reservation expires on its own.
+
+
+def _peer_turn(c, now):
+    if player_window():
+        row = c.execute("SELECT owner,started,expires FROM kalshi_player_turn WHERE id=1").fetchone()
+        if row and row[0] != _owner() and row[1] <= now < row[2] <= row[1] + TURN_S:
+            return row[2]
+    return 0
 
 
 def _path():
@@ -38,6 +90,8 @@ def _open():
     c = sqlite3.connect(path, timeout=.25, isolation_level=None)
     try:
         c.execute(TABLE)
+        if player_window():
+            c.execute(_TURN)
         c.execute("CREATE TABLE IF NOT EXISTS holds (host TEXT PRIMARY KEY, until REAL NOT NULL)")
         c.execute("BEGIN IMMEDIATE")
         c.execute("INSERT OR IGNORE INTO kalshi_gate(id) VALUES(1)")
@@ -81,7 +135,7 @@ def before(url):
     try:
         with closing(_open()) as c, c:
             now = time.time()
-            stop = max(_until(c), _window(c, now))
+            stop = max(_until(c), _window(c, now), _peer_turn(c, now))
             slot, last = c.execute("SELECT slot,last_limit FROM kalshi_gate WHERE id=1").fetchone()
             # Keep the source's gap in recovery even for overlapping workers.
             gap = max(net._GAPS.get(HOST, 0), GAP, 5 if 0 < last and 0 <= now-last < 600 else 0)
@@ -97,8 +151,8 @@ def before(url):
         if when > now:
             time.sleep(when - now)
         with closing(_open()) as c, c:
-            stop = _until(c)
             now = time.time()
+            stop = max(_until(c), _peer_turn(c, now))
             # A process suspended past its ticket must not send alongside
             # the next caller when it wakes. A missed turn is not an HTTP error.
             last_sent = c.execute("SELECT sent_at FROM kalshi_gate WHERE id=1").fetchone()[0]

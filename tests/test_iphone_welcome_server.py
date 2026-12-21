@@ -201,15 +201,19 @@ def test_catalog_tracks_real_sport_and_provider_switches(request_page, monkeypat
     expected = [[key, label, "pickem"] for key, label in landing_multi.apps()]
     expected += [[key, label, "sportsbook"] for key, label in landing_multi.books()]
     expected += [["thunderpick", "Thunderpick", "sportsbook"],
-                 ["kalshi", "Kalshi", "exchange"], ["polymarket", "Polymarket", "exchange"]]
+                 ["kalshi", "Kalshi", "exchange"], ["polymarket", "Polymarket", "exchange"],
+                 ["novig", "Novig", "exchange"]]
     assert full["apps"] == expected
     assert {"prizepicks", "underdog", "sleeper", "fanduel"} <= {a[0] for a in expected}
-    assert not {"bovada", "oddsapi", "novig", "hardrockbet"} & {a[0] for a in expected}
+    assert not {"bovada", "oddsapi", "hardrockbet"} & {a[0] for a in expected}
     monkeypatch.setenv("SCOUT_BOOK_HARDROCK", "1")
     extra = examples(request_page()[2])["apps"]
-    assert extra == expected[:-3] + [["hardrockbet", "Hard Rock Bet", "sportsbook"]] + expected[-3:]
+    assert extra == expected[:-4] + [["hardrockbet", "Hard Rock Bet", "sportsbook"]] + expected[-4:]
+    monkeypatch.setenv("SCOUT_BOOK_NOVIG", "0")
+    assert examples(request_page()[2])["apps"] == extra[:-1]
+    monkeypatch.setenv("SCOUT_BOOK_NOVIG", "1")
     monkeypatch.setenv("SCOUT_MARKET_COLUMN", "0")
-    assert examples(request_page()[2])["apps"] == extra[:-2]
+    assert examples(request_page()[2])["apps"] == extra[:-3]
     for item in book_providers.providers().values():
         monkeypatch.setenv(item["flag"], "0")
     base = examples(request_page()[2])

@@ -160,7 +160,8 @@
        !['over','under'].some(side=>active(r,side))||!['ready','fresh','live','ok'].includes(r.state?.kind)||
        ['started','locked','final','postponed','canceled','cancelled'].includes(t.status))return null;
     const seen=Math.floor(Date.parse(o.seen_at)/1000)*1000;
-    const until=Math.min(seen+1800000,Date.parse(t.start_utc),Date.parse(t.lock_utc||t.start_utc));
+    const until=Math.min(seen+(o.platform==='dabble'?900000:1800000),Date.parse(t.start_utc),
+       Date.parse(t.lock_utc||t.start_utc),o.expires_at==null?Infinity:Date.parse(o.expires_at));
     return seen<=now&&now<until?until:null;
   }
   function consistent(rows){
