@@ -1288,6 +1288,20 @@ html[data-ui-v3] dialog.rx-sheet .rx-exchange>div strong{font:720 22px/1.2 var(-
   }
 }
 
+/* Keep the name and line in the board's static Manrope weight on phones.
+   Some mobile engines paint all weights of the variable face equally thin. */
+@media screen and (max-width:480px){
+  html[data-ui-v3][data-v3-page] #u-hub #hub-detail.v3p-l3 :is(.h-card-head h3,.v3p-sel3 h4,.v3p-match .sc-matchup__team b,.v3p-c2 h3){
+    font-weight:790!important
+  }
+  html[data-ui-v3][data-v3-page] #u-hub #hub-detail.v3p-l3 #hub-decision :is(
+    .h-dec-chance.v3p-cgs>b,.v3p-sk b,.h-grade-text,.h-model-band b,.v3p-cmp3 b,
+    .h-side-toggle button[aria-pressed="true"],.h-dec-line select,.h-dec-add,.v3p-sel3__mk
+  ){
+    font-family:PGBoardStrong,var(--sc-font)!important
+  }
+}
+
 /* Price comparisons have no model opinion. Keep the phone row for prices
    instead of empty recent-result columns. The desktop line cell shows prices. */
 html[data-ui-v3] #u-hub #hub-table .h-comparison-offer .h-quote-sides{display:none}
