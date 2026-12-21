@@ -30,3 +30,5 @@ Compaction preserves all importable prices plus original rung evidence, so alter
 standard lines. Blocked requests fail the run. Missing odds never become zeroes.
 
 Rollback: SPORTS_HARDROCK=0 on both services and disable the workflow; retain all stored data.
+NBA only: SPORTS_HARDROCK_NBA=0 on sports (and web) keeps NFL. NBA leaves the relay status, so the collector
+stops paging it, and sports stops accepting or ingesting NBA captures. Default (unset) = NBA on.

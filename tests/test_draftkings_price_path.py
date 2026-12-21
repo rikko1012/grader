@@ -104,7 +104,7 @@ def test_public_filter_is_per_snapshot_validates_revision_and_preserves_game_met
     def posted(*refs, now=10005):
         body = json.dumps(dict(doc, events=[dict(event, reference_props=list(refs))])).encode()
         filtered = bridge._priced(body, "nba", now)
-        assert bridge._priced(body, "nba", now) is filtered
+        assert bridge._priced(body, "nba", now) == filtered   # pure filter; priced() holds the TTL cache (prices-fix-1221)
         result = json.loads(filtered)
         assert result["recent_finals"] == doc["recent_finals"]
         assert json.loads(body)["events"][0]["reference_props"] == list(refs)
@@ -167,7 +167,7 @@ def db(tmp_path, monkeypatch):
         yield con
     finally:
         workspace_books.reset()
-        bridge._priced.cache_clear()
+        bridge._PRICED.clear()
         con.close()
 
 

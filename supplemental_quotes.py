@@ -27,6 +27,10 @@ _AGE = {"novig": 180, "kalshi": 900, "polymarket": 900, "dabble": 900,
         "sleeper": 900, "splash": 900, "hotstreak": 1200, "epick": 1200}
 _LOCKS = {s: threading.Lock() for s in SPORTS}
 CACHE = {}
+_GUARD = threading.Lock()
+_BUILDING = {}                      # sport -> Event of the one running attach build
+WAIT_S = 2.0                        # a reader with no usable copy waits at most this long for the running build
+NEGATIVE_S = 10.0                   # a fail-closed outcome (board returned as it is) is kept this long
 _STATUS = {}
 MAX_ROWS = 4096
 MAX_BYTES = 6_000_000
@@ -145,7 +149,7 @@ def build(sport, records, quotes, now):
         except (ValueError, TypeError, KeyError, AttributeError, OSError, OverflowError):
             continue
     rows = [r for r in found.values() if r is not None]
-    return rows, min(deadlines.values(), default=now+5)
+    return rows, min(deadlines.values(), default=float("inf"))   # no row: no row deadline (inputs still invalidate)
 
 
 def _other(sport, now):
@@ -200,60 +204,109 @@ def _switches():
                                         "SCOUT_BOOK_POLYMARKET", "SCOUT_BOOK_NOVIG")))
 
 
+def _keep(sport, body, data, flags, now, until, result, hard=None, tail=None):
+    # (board body, Novig snapshot, switches/publications, built at, refresh at, attached body, stale-serving deadline, rows bytes)
+    CACHE[sport] = (body, data, flags, now, until, result, until if hard is None else hard, tail)
+
+
+def _fresh(current, body, data, flags, now):
+    return (current and current[0] is body and current[1] is data and current[2] == flags
+            and current[3] <= now < current[4])
+
+
 def attach(sport, snap, body, clock=time.time):
+    """The board body with price-only comparison rows appended. prices-fix-1221: one build per sport at a time (single
+    flight). While it runs, other readers get the last attached body for the same board bytes and switches (never past its
+    earliest row expiry or board age limit), else wait at most WAIT_S for it, else get the board as it is. Every fail-closed
+    outcome (budgets, unavailable board, inputs changed mid-build, an error) is kept NEGATIVE_S s, so it is not rebuilt per
+    request; an unchanged result keeps its bytes object (send_shared's ETag / compressed copy stay valid)."""
     if (not snap or sport not in _LOCKS or not isinstance(body, bytes)
             or os.getenv("SCOUT_RESEARCH_1220") == "0" or os.getenv("SCOUT_PRICE_COMPARISON") == "0"):
         return body
+    data = flags = now = None
     try:
-        with _LOCKS[sport]:
-            now = clock()
-            data = novig_quotes.snapshot(sport, now)
-            flags = _inputs(sport, now)
+        now = clock()
+        data = novig_quotes.snapshot(sport, now)
+        flags = _inputs(sport, now)
+        current = CACHE.get(sport)
+        if _fresh(current, body, data, flags, now):
+            return current[5]
+        stale = (current[5] if current and current[0] is body and current[2] == flags and current[3] <= now < current[6]
+                 else None)
+        with _GUARD:
+            ev = _BUILDING.get(sport)
+            leader = ev is None
+            if leader:
+                ev = _BUILDING[sport] = threading.Event()
+        if not leader:
+            if stale is not None:
+                return stale
+            ev.wait(WAIT_S)
             current = CACHE.get(sport)
-            if (current and current[0] is body and current[1] is data and current[2] == flags
-                    and current[3] <= now < current[4]):
-                return current[5]
-            until = now + 45
-            stamp = snap.get("at")
-            if sport in ("nba", "nfl") and snap.get("as_of"):
-                from scripts.novig_coverage import timestamp
-                stamp = timestamp(snap["as_of"]).timestamp()
-            if not numeric(stamp) or not 0 <= now-stamp < 900 or body[:1] != b"{" or body[-1:] != b"}":
-                CACHE.pop(sport, None)
-                _observed(sport, now, now, error="board_unavailable")
-                return body
-            until = min(until, stamp + 900)
-            quotes = list(_other(sport, now))
-            if data:
-                quotes.extend(novig_quotes.offers(sport, now, data))
-            rows, result = [], body
-            if quotes:
-                records = record_iter(sport, snap, body)
-                rows, expiry = build(sport, records, quotes, now)
-                until = min(until, expiry)
-                if len(rows) > MAX_ROWS:
-                    _observed(sport, now, now, quotes, error="row_budget")
-                    return body
-                if rows:
-                    chunks = [body[:-1]]
-                    for field, is_novig in ((b"novig_rows", True), (b"comparison_rows", False)):
-                        part = [r for r in rows if (r["offer"]["platform"] == "novig") == is_novig]
-                        if part:
-                            raw = json.dumps(part, separators=(",", ":"), allow_nan=False).encode()
-                            chunks.extend((b',"'+field+b'":', raw))
-                    if sum(map(len, chunks[1:])) > MAX_BYTES:
-                        _observed(sport, now, now, quotes, error="byte_budget")
-                        return body
-                    result = b"".join(chunks) + b"}"
-            finish = clock()
-            if (not now <= finish < until or novig_quotes.snapshot(sport, finish) is not data
-                    or _inputs(sport, finish) != flags):
-                return body
-            _observed(sport, now, until, quotes, rows)
-            CACHE[sport] = (body, data, flags, now, until, result)
-            return result
+            return current[5] if _fresh(current, body, data, flags, clock()) else body
+        try:
+            return _attach(sport, snap, body, clock, now, data, flags, current)
+        finally:
+            with _GUARD:
+                if _BUILDING.get(sport) is ev:
+                    _BUILDING.pop(sport, None)
+            ev.set()
     except Exception:
         # A comparison outage must not take the board down.
-        now = time.time()
+        now = time.time() if now is None else now
         _observed(sport, now, now, error="attachment_failed")
+        try:
+            _keep(sport, body, data, flags, now, now + NEGATIVE_S, body)
+        except Exception:
+            pass
         return body
+
+
+def _attach(sport, snap, body, clock, now, data, flags, previous):
+    until = now + 45
+    stamp = snap.get("at")
+    if sport in ("nba", "nfl") and snap.get("as_of"):
+        from scripts.novig_coverage import timestamp
+        stamp = timestamp(snap["as_of"]).timestamp()
+    if not numeric(stamp) or not 0 <= now-stamp < 900 or body[:1] != b"{" or body[-1:] != b"}":
+        _observed(sport, now, now, error="board_unavailable")
+        _keep(sport, body, data, flags, now, now + NEGATIVE_S, body)
+        return body
+    hard = stamp + 900
+    quotes = list(_other(sport, now))
+    if data:
+        quotes.extend(novig_quotes.offers(sport, now, data))
+    rows, result, tail = [], body, b""
+    if quotes:
+        records = record_iter(sport, snap, body)
+        rows, expiry = build(sport, records, quotes, now)
+        hard = min(hard, expiry)
+        if len(rows) > MAX_ROWS:
+            _observed(sport, now, now, quotes, error="row_budget")
+            _keep(sport, body, data, flags, now, now + NEGATIVE_S, body)
+            return body
+        if rows:
+            chunks = []
+            for field, is_novig in ((b"novig_rows", True), (b"comparison_rows", False)):
+                part = [r for r in rows if (r["offer"]["platform"] == "novig") == is_novig]
+                if part:
+                    raw = json.dumps(part, separators=(",", ":"), allow_nan=False).encode()
+                    chunks.extend((b',"'+field+b'":', raw))
+            tail = b"".join(chunks)
+            if len(tail) > MAX_BYTES:
+                _observed(sport, now, now, quotes, error="byte_budget")
+                _keep(sport, body, data, flags, now, now + NEGATIVE_S, body)
+                return body
+            if previous and previous[0] is body and previous[7] == tail:
+                result = previous[5]            # same rows on the same board: keep the bytes object
+            else:
+                result = body[:-1] + tail + b"}"
+    until = min(until, hard)
+    finish = clock()
+    later = novig_quotes.snapshot(sport, finish)
+    if not now <= finish < until or later is not data or _inputs(sport, finish) != flags:
+        _keep(sport, body, later, _inputs(sport, finish), finish, finish + NEGATIVE_S, body)
+        return body
+    _observed(sport, now, until, quotes, rows)
+    _keep(sport, body, data, flags, now, until, result, hard, tail)
+    return result

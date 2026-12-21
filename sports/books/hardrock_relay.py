@@ -68,7 +68,7 @@ def decode(body, now=None, max_age=120):
         d = json.loads(raw)
         captured = stamp(d["observed_at"])
         age = (now - captured).total_seconds()
-        if not -30 <= age <= max_age or d["league"] not in hardrock.RELAY_LEAGUES or d["state"] != hardrock.state():
+        if not -30 <= age <= max_age or d["league"] not in hardrock.relay_leagues() or d["state"] != hardrock.state():
             raise ValueError("capture scope/time")
         lad = hardrock.ladder(d["ladder"])
         if not all(math.isfinite(v) for v in lad.values()):
@@ -86,7 +86,7 @@ def decode(body, now=None, max_age=120):
 
 def status():
     with _LOCK:
-        return dict(_STATS, queue=_Q.qsize(), queue_full=_Q.full(), supported_leagues=list(hardrock.RELAY_LEAGUES))
+        return dict(_STATS, queue=_Q.qsize(), queue_full=_Q.full(), supported_leagues=list(hardrock.relay_leagues()))
 
 
 def spool(entry):
@@ -175,7 +175,7 @@ def ingest(db, now):
 
 
 def read_batches(db, league, now):
-    if league not in hardrock.RELAY_LEAGUES:
+    if league not in hardrock.relay_leagues():
         return
     ingest(db, now)
     rows = db.all("SELECT value FROM sports_book_settings WHERE key LIKE ? ORDER BY key LIMIT 40",

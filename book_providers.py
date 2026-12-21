@@ -68,8 +68,9 @@ def providers():
     table = config()["providers"]
     # Keep the original NFL-only contract on rollback. The web tier never
     # contacts Hard Rock. Only the existing sports relay supplies NBA rows.
+    # SPORTS_HARDROCK_NBA=0 (prices-fix-1221; same name and meaning as on scout-sports-api, set it on both) = NFL only.
     if (os.getenv("SCOUT_BOOK_HARDROCK") == "1" and os.getenv("SCOUT_PICKEM_EXTRA") == "1"
-            and os.getenv("SCOUT_RESEARCH_1220", "1") == "1"):
+            and os.getenv("SCOUT_RESEARCH_1220", "1") == "1" and os.getenv("SPORTS_HARDROCK_NBA", "1") != "0"):
         hr = table.get("hardrockbet") or {}
         if hr.get("relay_sports"):
             return dict(table, hardrockbet=dict(hr, sports=hr["sports"] + hr["relay_sports"]))
@@ -129,6 +130,8 @@ def reset():
     with _LOCK:
         _STATE.clear()
     _CFG["doc"] = None
+    _DABBLE_LAST.clear()
+    _DABBLE_BG.clear()
 
 
 # ------------------------------------------------------------------------------------------------------------ http
@@ -622,24 +625,91 @@ def _dabble_deadlines(offers, feed):
 
 
 def _dabble_key(sports):
+    """Dabble's publication stamp for these sports. () when Dabble is off, lists none of these sports, or has no current
+    offer for any of them (prices-fix-1221: a Dabble poll no longer touches answers Dabble contributes nothing to)."""
     if not enabled("dabble"):
+        return ()
+    listed = set(providers()["dabble"].get("sports") or ())
+    sports = tuple(s for s in sports if s in listed)
+    if not sports:
         return ()
     st = state("dabble")
     at, now = st["at"], time.time()
     if at is None:
         return ("dabble", None)
     ends = st.get("deadlines") or {}
+    if not any(ends.get(s) for s in sports):
+        return ()
     return ("dabble", at, st.get("withdrawn_at"), tuple(bisect_right(ends.get(s, ()), now) for s in sports))
 
 
+# prices-fix-1221: the last 200 answer of each stale-served Dabble route (base key -> (stamp, status, body, built_at)) and the
+# base keys whose next-stamp build is running in the background. Every Dabble poll (180 s) and offer deadline is a new stamp;
+# as a new srv.shared key it had no stale copy, so all members waited on one cold 8-12 s build (market edge: 503s).
+_DABBLE_LAST = {}
+_DABBLE_BG = {}                     # base key -> start time of its running background build
+_DABBLE_BG_LOCK = threading.Lock()
+DABBLE_RETRY_S = 5.0                # a failed background build is not restarted sooner than this
+
+
+def _dabble_refresh(srv, key, compute, stamp, options):
+    try:
+        srv.shared(key + stamp, compute, **options)
+    except Exception:               # noqa: BLE001 - a failed refresh keeps the last answer until its window ends
+        pass
+    finally:
+        with _DABBLE_BG_LOCK:
+            started = _DABBLE_BG.get(key)
+            if started is not None:
+                _DABBLE_BG[key] = -started          # finished: negative start = no refresh running, retry guard kept
+
+
+def _dabble_hard(stamp):
+    """The part of a stamp that removes a quote (withdrawal, an offer deadline passed): never served stale. A poll alone
+    (new 'at') only refreshes prices."""
+    return stamp[:1] + stamp[2:] if len(stamp) > 2 else stamp
+
+
 def shared_with_dabble(srv, key, compute, sports, **options):
-    """Use the normal shared builds, but never carry a Dabble quote across a
-    deadline or replacement. A slow build crossing the boundary is retried once."""
+    """Use the normal shared builds, keyed by Dabble's publication stamp so a Dabble change or deadline always rebuilds.
+    Routes with a stale window (stale=): when only a Dabble poll changed the stamp (same withdrawals, no offer deadline
+    passed), members get the previous answer at once while ONE background build makes the new one - within srv.shared's own
+    stale bound (ttl + stale after it was built), after which callers wait as before. So a poll refreshes Dabble prices
+    behind the answer, as every other book's prices are refreshed. A passed offer deadline or a withdrawal still waits for a
+    new build: a Dabble quote is never carried across it. Routes without stale= (card line, Dabble tab) are unchanged; a slow
+    build crossing a boundary is retried once."""
     stamp = _dabble_key(sports)
+    stale = options.get("stale")
+
+    def built():
+        out = compute()
+        if stale and out and out[0] == 200:
+            _DABBLE_LAST[key] = (stamp, out[0], out[1], time.time())
+        return out
+
+    if stale:
+        last = _DABBLE_LAST.get(key)
+        now = time.time()
+        ttl = options.get("ttl", getattr(srv, "RESULT_TTL", 0))
+        if (last is not None and last[0] != stamp and _dabble_hard(last[0]) == _dabble_hard(stamp)
+                and now < last[3] + ttl + stale):
+            with _DABBLE_BG_LOCK:
+                started = _DABBLE_BG.get(key)
+                go = started is None or (started < 0 and now + started >= DABBLE_RETRY_S)
+                if go:
+                    _DABBLE_BG[key] = now
+            if go:
+                try:
+                    threading.Thread(target=_dabble_refresh, args=(srv, key, built, stamp, options),
+                                     name="dabble-refresh", daemon=True).start()
+                except BaseException:                   # no thread: give the slot back; the last answer stands
+                    with _DABBLE_BG_LOCK:
+                        _DABBLE_BG[key] = -now
+            return last[1], last[2]
     for _ in range(2):
-        result = srv.shared(key + stamp, compute, **options)
+        result = srv.shared(key + stamp, built, **options)
         current = _dabble_key(sports)
-        if stamp == current:
+        if stamp == current or (stale and _dabble_hard(stamp) == _dabble_hard(current)):
             return result
         stamp = current
     return 503, b'{"error":"refresh_required"}'

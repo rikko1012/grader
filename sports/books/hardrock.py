@@ -45,6 +45,14 @@ LADDER_PATH = "/sportsbook/v1/api/getRootLadder"
 COMP = {"nfl": "2295257447167426824", "nba": "7594438161586061565"}
 SPORT = {"nfl": "AMERICAN_FOOTBALL", "nba": "BASKETBALL"}
 RELAY_LEAGUES = ("nfl", "nba")
+
+
+def relay_leagues(env=None):
+    """The relay leagues this service accepts now. SPORTS_HARDROCK_NBA (prices-fix-1221): default on; "0" = NFL only - NBA leaves
+    the relay status (so the GitHub collector stops paging it), capture decoding and ingestion, and therefore EV / Market edge
+    (stored NBA rows age out under the normal freshness rules). Read per call, never cached."""
+    env = os.environ if env is None else env
+    return tuple(lg for lg in RELAY_LEAGUES if lg != "nba" or (env.get("SPORTS_HARDROCK_NBA") or "1").strip() != "0")
 # market type -> (name suffix after "<player> - ", canonical stat). Both must match. Observed on the live feed 2026-12-09.
 # Not mapped: "Interceptions" (PROPINTMULTILINE) - the name does not say thrown or caught, so it is never guessed.
 STATS = {
@@ -183,7 +191,7 @@ class HardRock(Provider):
 
     @property
     def leagues(self):
-        return RELAY_LEAGUES if os.environ.get("SPORTS_HARDROCK_RELAY") == "1" else ("nfl",)
+        return relay_leagues() if os.environ.get("SPORTS_HARDROCK_RELAY") == "1" else ("nfl",)
 
     def configured(self):
         return enabled(), "SPORTS_HARDROCK is off"
