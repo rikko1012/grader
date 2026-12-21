@@ -387,6 +387,8 @@ def poll_sleeper(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=tim
             doc = None
         if sport in active and sleeper_extra.remember(st, sport, sid, doc, now):
             st["lookup_failures"], st["lookup_error"] = 0, None
+        elif secondary:
+            sleeper_extra.failed(st, sport, sid, doc, now)      # not asked again every poll (negative cache with a hold)
         if not secondary and isinstance(doc, dict) and doc.get("player_id"):
             st["players"].setdefault(sport, {})[sid] = {"name": player_name(doc, sport), "team": doc.get("team"), "at": now}
             st["lookup_failures"], st["lookup_error"] = 0, None

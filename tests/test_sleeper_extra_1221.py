@@ -49,7 +49,8 @@ class Feed:
             self.looked.append((sport, sid))
             if sport == "cs":
                 return 200, b'{"player_id":"7","metadata":{"username":"vargo"}}', None
-            doc = dict(active=True, player_id=sid, first_name="Test", last_name=sport.title(),
+            # one distinct name per subject (two same-named teammates are never bound by name)
+            doc = dict(active=True, player_id=sid, first_name="Test" if sid == "7" else "Test" + sid, last_name=sport.title(),
                        sport=sport, team=CASES[sport][1], espn_id=None)
             mod = self.players.get((sport, sid), {})
             if isinstance(mod, Exception):
@@ -94,7 +95,8 @@ def test_one_poll_active_sports_private_rows_no_legacy_side_effects(tmp_path):
         row, = se.candidates(s, NOW)
         assert row == dict(sport=s, book="sleeper", game_id=gid, player="Test " + s.title(), subject_id="7",
                            team=team, teams=sorted((team, opponent)), season="2026",
-                           espn_id="123" if s == "cbb" else None, raw_stat=raw, stat=canon, period="full_game",
+                           espn_id="123" if s == "cbb" else None, position=None, raw_stat=raw, stat=canon,
+                           period="full_game",
                            source_id=f"sleeper:{s}:{gid}:{raw}_over_under_player_7", kind="multiplier",
                            line=38.5, over=1.8, under=1.76, seen=NOW, source_at=NOW - 20, expires=NOW + 900)
         row["teams"].clear()
@@ -200,9 +202,14 @@ def test_primary_pressure_wall_time_and_overfull_sport_fail_closed(tmp_path, mon
     feed.poll(tmp_path, NOW + 120, clock=lambda: next(elapsed))
     assert len(feed.looked) == 1
     monkeypatch.setattr(se, "MAX_ROWS", 2)
-    feed.rows = game() + [quote(sid="8")] + game("cbb")
-    feed.poll(tmp_path, NOW + 240)
-    assert not se.candidates("nhl", NOW + 240) and se.candidates("cbb", NOW + 240)
+    # the cap counts only added-stat rows: two of them plus unmapped markets stay within it
+    feed.rows = game() + [quote(sid="8")] + [quote(sid=str(20 + i), stat="fantasy_points") for i in range(5)] + game("cbb")
+    st = feed.poll(tmp_path, NOW + 240)
+    assert st["_extra_capped"] == () and st["extra_status"] == "unmatched candidates"
+    feed.rows = game() + [quote(sid="8"), quote(sid="9")] + game("cbb")
+    st = feed.poll(tmp_path, NOW + 360)
+    assert not se.candidates("nhl", NOW + 360) and se.candidates("cbb", NOW + 360)
+    assert st["_extra_capped"] == ("nhl",) and st["extra_status"] == "unmatched candidates; row cap: nhl"
 
 
 def test_primary_profile_resolves_same_id_once_and_future_primary_market_wins(tmp_path):
@@ -355,3 +362,69 @@ def test_every_approved_map_and_only_full_game_scope(tmp_path):
         assert {r["raw_stat"]: r["stat"] for r in got} == stats
         assert all(r["period"] == "full_game" for r in got)
         assert len(set(r["source_id"] for r in got)) == len(got)
+
+
+# --- review fixes (release 2) ---
+
+def test_failed_identity_lookups_are_held_not_refetched_every_poll(tmp_path):
+    feed = Feed(game() + game("cfb"))
+    feed.players["nhl", "7"] = {"active": False}                       # fetched, fails the identity checks
+    feed.players["cfb", "7"] = bp.FetchError("gone", 404, None)        # no usable answer
+    feed.poll(tmp_path)
+    assert sorted(feed.looked) == [("cfb", "7"), ("nhl", "7")]
+    feed.status = 304
+    for i in range(1, 6):
+        feed.poll(tmp_path, NOW + 120 * i)
+    assert len(feed.looked) == 2                                       # neither asked again while held
+    t = NOW + se.UNREADABLE_S + 1
+    feed.poll(tmp_path, t)
+    assert feed.looked[2:] == [("cfb", "7")]                           # the short hold ended first
+    feed.poll(tmp_path, NOW + se.REJECTED_S + 1)
+    assert ("nhl", "7") in feed.looked[3:]
+    assert not se.candidates("nhl", NOW + se.REJECTED_S + 1)
+
+
+def test_failed_lookup_is_asked_again_when_the_row_team_changes(tmp_path):
+    feed = Feed(game())
+    feed.players["nhl", "7"] = {"team": "FLA"}                         # Sleeper says FLA, the line says STL
+    feed.poll(tmp_path)
+    feed.poll(tmp_path, NOW + 120)
+    assert feed.looked == [("nhl", "7")] and not se.candidates("nhl", NOW + 120)
+    feed.rows = [quote(team="FLA"), quote("nhl", "91", team="STL", stat="fantasy_points")]
+    feed.poll(tmp_path, NOW + 240)
+    assert feed.looked == [("nhl", "7")] * 2 and se.candidates("nhl", NOW + 240)[0]["team"] == "FLA"
+
+
+def test_refused_lookup_is_never_negative_cached(tmp_path):
+    feed = Feed(game())
+    feed.players["nhl", "7"] = bp.FetchError("slow", 429, 300)
+    st = feed.poll(tmp_path)
+    assert not st.get("_extra_failed")
+    del feed.players["nhl", "7"]
+    feed.status = 304
+    feed.poll(tmp_path, st["lookups_until"] + 1)
+    assert feed.looked == [("nhl", "7")] * 2 and se.candidates("nhl", st["lookups_until"] + 1)
+
+
+def test_same_named_sleeper_teammates_are_never_bound_by_name(tmp_path):
+    feed = Feed(game() + [quote(sid="8"), quote(sid="9")])
+    feed.players["nhl", "8"] = {"first_name": "test."}                 # "Test Nhl" twice on STL (spelling aside)
+    feed.poll(tmp_path)
+    assert [r["subject_id"] for r in se.candidates("nhl", NOW)] == ["9"]
+
+
+def test_release_off_switch_restores_the_480_read(tmp_path, monkeypatch):
+    import supplemental_quotes as sq
+    monkeypatch.setenv("SCOUT_SLEEPER_EXTRA", "0")
+    feed = Feed([line()] + [r for s in CASES for r in game(s)])
+    st = feed.poll(tmp_path)
+    assert feed.lines == [(cfg()["lines_url"], None)] and feed.looked == [("cs", "7")]
+    assert st["requests"] == 2 and "_extra_source" not in st and "extra_rows" not in st
+    assert se.leagues() == () and all(se.publication(s, NOW) == () and se.candidates(s, NOW) == [] for s in CASES)
+    assert sq._inputs("nhl", NOW)[-1] == ()
+    assert [x["sport"] for x in bp.offers("sleeper", now=NOW)] == ["cs2"]
+    assert "extra_rows" not in next(h for h in bp.health(now=NOW) if h["id"] == "sleeper")
+    monkeypatch.setenv("SCOUT_SLEEPER_EXTRA", "1")
+    feed.status = 304
+    feed.poll(tmp_path, NOW + 120)
+    assert feed.lines[-1] == (cfg()["lines_url"] + "&sports[]=nhl&sports[]=cbb&sports[]=cfb", None)
