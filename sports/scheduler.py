@@ -767,6 +767,15 @@ def default_jobs():
         # 2.5 months to the cap at that rate - a bounded walk-forward window would change the fits (owner decision)
         "grades-daily": dict(argv=_py("-m", "sports.model.daily", "run"), every_s=1800, timeout_s=3600,
                              flag="SPORTS_INGEST", cap_mb=300, cls=HEAVY, prio=6, locks=("model-daily",)),
+        # auto-tune-1221 (gradecore/autotune.py, owner 2026-12-21): the daily self-refit of the shown chances per sport from
+        # settled results (bounded 0.02 / day, reverted automatically when the next results score worse). The child exits at
+        # once unless due (once per game-day per sport, after today's grades-daily or 13:00 UTC, scorecard not behind, not
+        # while grades-daily fits). Shares the model-daily lock (never beside grades-daily / settle-post / model-report) and
+        # yields to them; heavy, so never beside the exclusive model-forward. Reads learning.db / forecasts.db / the expansion
+        # and new-sports receipt stores read-only over a 60-day window; writes only auto_tune/. AUTO_TUNE=0 = no job.
+        "auto-tune": dict(argv=_py("-m", "sports.auto_tune_job", "run"), every_s=1800, timeout_s=900,
+                          flag="AUTO_TUNE", cap_mb=250, cls=HEAVY, prio=8, locks=("model-daily", "auto-tune"),
+                          yields_to=("settle", "settle-post", "history", "grades-daily")),
         # forward forecasts, INFERENCE ONLY (sports/model/fwd.py): frozen hash-verified artifacts, no fit / learn /
         # retrain. SPORTS_FORECAST - independent of SPORTS_TRAIN (owner 2026-10-24). Exclusive: never beside ingestion.
         "model-forward": dict(argv=_py("-m", "sports.model.fwd", "run", *lg), every_s=1800, timeout_s=900,

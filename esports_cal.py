@@ -27,6 +27,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
+from gradecore import autotune as at
 from gradecore import cal_tier as ct
 from gradecore import chance_cal as cc
 
@@ -37,6 +38,9 @@ _live = {"path": None, "doc": None, "mt": None}
 
 
 def _obj():
+    block = at.live("cs2")                               # auto-tune-1221: the daily self-fitted CS2 map wins when live
+    if block:
+        return {"_at": block}
     if cc.enabled():
         return cc.load()
     block = ct.live("cs2")
@@ -44,17 +48,24 @@ def _obj():
 
 
 def _tag(obj):
+    if "_at" in obj:
+        return at.tag(obj["_at"])
     return ct.tag() if "_ct" in obj else cc.tag(obj)
 
 
 def _side_chance(obj, prop, scope, side, p):
-    """The shown chance of the model's side (p = its no-push chance) under ec-1 or cal-tier-1220, or None."""
+    """The shown chance of the model's side (p = its no-push chance) under auto-tune, ec-1 or cal-tier-1220, or None."""
+    if "_at" in obj:
+        return at.side_chance("cs2", f"{prop}|{scope or '12'}", side, p, block=obj["_at"])
     if "_ct" in obj:
         return ct.side_chance("cs2", f"{prop}|{scope or '12'}", p, block=obj["_ct"])
     return cc.side_chance("cs2", prop, side, p, obj)
 
 
 def _pair(obj, prop, scope, q_over, side):
+    if "_at" in obj:
+        c = at.side_chance("cs2", f"{prop}|{scope or '12'}", "over", q_over, block=obj["_at"])
+        return None if c is None else (c, 1 - c)
     if "_ct" in obj:
         c = ct.side_chance("cs2", f"{prop}|{scope or '12'}", q_over, block=obj["_ct"])
         return None if c is None else (c, 1 - c)
@@ -222,15 +233,21 @@ def mark_live(data_dir, now=None):
     except (OSError, ValueError):
         doc = {"version": cc.VERSION, "tags": []}
     tag = _tag(obj)
-    if any(e.get("tag") == tag for e in doc.get("tags") or []):
+    if "_at" in obj:                                     # auto-tune-1221: a new entry whenever the live daily version changes
+        if (doc.get("tags") or [{}])[-1].get("tag") == tag:  # (a revert re-adds the older version with its new start)
+            return doc
+    elif any(e.get("tag") == tag for e in doc.get("tags") or []):
         return doc
-    at = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%S+00:00")
-    if "_ct" in obj:                                     # cal-tier-1220: the CS2 tables and tested keys that went live
-        doc.setdefault("tags", []).append({"tag": tag, "from": at, "kind": "cal-tier",
+    at_s = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+    if "_at" in obj:
+        doc.setdefault("tags", []).append({"tag": tag, "from": at_s, "kind": "auto",
+                                           "cs2": {"tables": obj["_at"].get("tables"), "name": obj["_at"].get("name")}})
+    elif "_ct" in obj:                                     # cal-tier-1220: the CS2 tables and tested keys that went live
+        doc.setdefault("tags", []).append({"tag": tag, "from": at_s, "kind": "cal-tier",
                                            "cs2": {"tables": obj["_ct"].get("tables"), "keys": obj["_ct"].get("keys"),
                                                    "verdict": obj["_ct"].get("verdict")}})
     else:
-        doc.setdefault("tags", []).append({"tag": tag, "from": at, "games": {g: {"tables": d.get("tables"), "letters": d.get("letters")}
+        doc.setdefault("tags", []).append({"tag": tag, "from": at_s, "games": {g: {"tables": d.get("tables"), "letters": d.get("letters")}
                                                                              for g, d in obj["games"].items()}})
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
@@ -259,7 +276,7 @@ def live_doc():
 def forward_export(export, doc=None):
     """The stored P1 export with each row LOGGED after the layer went live printed at the calibrated chance that was shown
     (the tables live at its logging time); earlier rows keep their logged chance. p_raw keeps the model's own. A new dict."""
-    doc = doc if doc is not None else (live_doc() if (cc.enabled() or ct.live("cs2")) else None)
+    doc = doc if doc is not None else (live_doc() if (at.live("cs2") or cc.enabled() or ct.live("cs2")) else None)
     tags = sorted((doc or {}).get("tags") or [], key=lambda e: e.get("from") or "")
     if not tags or not isinstance(export, dict):
         return export
@@ -275,7 +292,13 @@ def forward_export(export, doc=None):
         e = entry(r.get("logged"))
         if e is None or r.get("p") is None:
             return r
-        if e.get("kind") == "cal-tier":
+        if e.get("kind") == "auto":
+            pr = None
+            if r.get("p") is not None:
+                c = at.side_chance("cs2", f"{r.get('prop')}|{r.get('scope') or '12'}", "over", float(r["p"]),
+                                   block=e.get("cs2") or {})
+                pr = None if c is None else (c, 1 - c)
+        elif e.get("kind") == "cal-tier":
             c = ct.side_chance("cs2", f"{r.get('prop')}|{r.get('scope') or '12'}", float(r["p"]), block=e.get("cs2") or {})
             pr = None if c is None else (c, 1 - c)
         else:
@@ -287,5 +310,6 @@ def forward_export(export, doc=None):
 def status():
     d = cc.status()
     d["cal_tier"] = ct.status()
+    d["auto_tune"] = {"on": at.enabled("cs2"), "tag": at.tag(at.live("cs2"))}
     d["live"] = [{"tag": e.get("tag"), "from": e.get("from")} for e in ((live_doc() or {}).get("tags") or [])]
     return d

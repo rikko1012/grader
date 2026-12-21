@@ -11,6 +11,14 @@ from gradecore import dota_policy, runtime_state as state
 BASE = Path(__file__).resolve().parent
 
 
+def _auto_tune_dir():
+    v = (os.environ.get("AUTO_TUNE_DIR") or "").strip()
+    if v:
+        return Path(v)
+    v = (os.environ.get("SPORTS_DATA_DIR") or "").strip()
+    return Path(v) / "auto_tune" if v else Path(os.environ.get("CS2_DATA_DIR") or BASE) / "auto_tune"
+
+
 def dota_evidence(document, latest, now):
     import esports_stale
 
@@ -172,6 +180,9 @@ def inspect(release, lol_center):
         "entry.rules": state.fingerprint(BASE / "gradecore" / "pickem_payouts.json"),
         "esports.chance": state.fingerprint(BASE / "gradecore" / "chance_cal_ec1.json"),
         "esports.chance_tier": state.fingerprint(BASE / "gradecore" / "cal_tier_1220.json"),
+        # auto-tune-1221: the live daily versions (= gradecore.autotune.default_dir(), not imported: PG-01 boundary)
+        "esports.auto_tune": state.fingerprint(_auto_tune_dir() / "current.json"),
+        "expansion.auto_tune": state.fingerprint(_auto_tune_dir() / "remote.json"),
     }
     try:
         evidence = dota_evidence(dota_forecast_worker.admin_status(), release(), time.time())

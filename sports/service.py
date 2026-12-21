@@ -1608,7 +1608,10 @@ def check(url):
 DEFAULT_ON = ("SPORTS_CONTEXT_RECONCILE", "SPORTS_MARKET_FALLBACK", "SCOUT_BOARD_H2H",
               # cal-tier-1220 (gradecore/cal_tier.py, owner PDF 2026-12-20 "calibration comes first"): the shown NBA chance per
               # grade tier from the walk-forward-passed map; Render "0" (or CAL_TIER_1220_NBA=0) = cal-mi / raw as before
-              "CAL_TIER_1220")
+              "CAL_TIER_1220",
+              # auto-tune-1221 (gradecore/autotune.py, owner 2026-12-21): the daily self-refit job + its versions on every
+              # board; Render "0" = off everywhere (every chance as before), AUTO_TUNE_<SPORT>=0 one sport
+              "AUTO_TUNE")
 
 
 # Server-only defaults. A local replay must still opt into each policy.

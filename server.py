@@ -6575,6 +6575,15 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/admin/dota/offer-trace.json" and self.authed(q.get("token")):
                 import dota_offer_trace
                 return self.send(200, dota_offer_trace.admin(), headers={"Cache-Control": "no-store"})
+            if u.path in ("/admin/auto_tune", "/admin/auto_tune.json") and self.authed(q.get("token")):
+                # auto-tune-1221 owner page: every sport's live daily version, its before / after map, Over / Under balance,
+                # the automatic judge and reverts (gradecore/autotune.py)
+                import auto_tune_web
+                doc = auto_tune_web.admin(sys.modules[__name__])
+                if u.path.endswith(".json"):
+                    return self.send(200, doc, headers={"Cache-Control": "no-store"})
+                return self.send(200, auto_tune_web.admin_html(doc).encode("utf-8"), "text/html; charset=utf-8",
+                                 headers={"Cache-Control": "no-store"})
             if u.path == "/admin/dota/capture.json" and self.authed(q.get("token")):
                 # owner tools: Dota line capture / forecast worker health (counts and timings only; never on member pages)
                 return self.send(200, __import__("dota_forecast_worker").admin_status(), headers={"Cache-Control": "no-store"})
@@ -8245,7 +8254,10 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               # --- changelog-bell-1220 (bell_feed.py, WAVE_B_SPEC S22): the bell, What's new, page tours, Share to Discord
               # (SCOUT_WB_POLISH) and board-drop records in the bell (SCOUT_WB_ALERTS). Render "0" = no script, no route, no pass.
               # Not here (owner account steps): SCOUT_BOARD_DROP_PUSH, SCOUT_BOARD_DROP_DISCORD ---
-              "SCOUT_WB_POLISH", "SCOUT_WB_ALERTS")
+              "SCOUT_WB_POLISH", "SCOUT_WB_ALERTS",
+              # auto-tune-1221 (gradecore/autotune.py, owner 2026-12-21): the daily self-refit of the shown CS2 / LoL chances and
+              # the sports service's soccer / tennis versions; Render "0" = everything as before, AUTO_TUNE_<SPORT>=0 one sport
+              "AUTO_TUNE")
 # NOT default-on (owner 2026-11-05, "dont turn on letter containment"): SCOUT_LETTER_CONTAINMENT stays OFF, so CS2 / LoL letters
 # show exactly as before. CS2_MAP_WEIGHTED stays OFF (shadow only); SCOUT_CAL_CHANCE / SPORTS_CHANCE_CAL stay OFF.
 # SCOUT_BOOK_DABBLE (owner 2026-11-05, "simply code it we are partnered"): api.dabble.com answered 200 without credentials, so it is
@@ -8338,6 +8350,10 @@ if __name__ == "__main__":
         traceback.print_exc()
     try:                                              # ec-1: when this artifact first went live (the record maps forecasts
         esports_cal.mark_live(DATA_DIR)               # logged after it at the calibrated chance; earlier ones stay as logged)
+    except Exception:
+        traceback.print_exc()
+    try:                                              # auto-tune-1221: the daily CS2 / LoL refit child + the soccer / tennis pull
+        __import__("auto_tune_web").start(sys.modules[__name__])   # (its own thread; members trigger nothing; AUTO_TUNE=0 = none)
     except Exception:
         traceback.print_exc()
     try:                                              # storage-1123 rot-1: the comparison log rotates into verified gzip

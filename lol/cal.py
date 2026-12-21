@@ -216,6 +216,9 @@ def adjust(rec, weights=None):
     """THE serving function. rec: a forecast record (raw p_over / p_under / p_push, stat, platform, line, lambda, nb_size,
     sides, odds_type, scope). -> {"po", "pu", "pp", "v": "lc-1:<sha>", "src"} or None (off / market OFF / no raw chance)."""
     if weights is None:
+        a = auto(rec)                                    # auto-tune-1221: the daily self-fitted LoL map wins when live
+        if a:
+            return a
         weights, src = load()
     else:
         src = "given"
@@ -230,6 +233,29 @@ def adjust(rec, weights=None):
     dec = 1.0 - pp
     return {"po": round(dec * q, 4), "pu": round(dec * (1 - q), 4), "pp": round(pp, 4),
             "v": f"{VERSION}:{weights['sha']}", "src": src}
+
+
+def auto(rec):
+    """auto-tune-1221 (gradecore/autotune.py, owner 2026-12-21): the web service's daily LoL version, fitted on the RAW chance
+    of settled forecasts (gradecore.chance_cal.LOL_ROWS_SQL rows) per stat | scope and side, bounded 0.02 a day, reverted
+    automatically when the next results score worse. -> {"po", "pu", "pp", "v": "auto-lol-<day>:<sha>", "src": "auto"} or None
+    (AUTO_TUNE off / AUTO_TUNE_LOL=0 / no live version / no raw chance) -> lc-1 / ec-1 exactly as before. Push mass kept; the
+    model's side never flips."""
+    try:
+        from gradecore import autotune
+    except Exception:                                    # noqa: BLE001
+        return None
+    block = autotune.live("lol")
+    if block is None:
+        return None
+    try:
+        po, pu, pp = float(rec["p_over"]), float(rec["p_under"]), float(rec.get("p_push") or 0.0)
+    except (KeyError, TypeError, ValueError):
+        return None
+    three = autotune.adjust_three("lol", f"{rec.get('stat')}|{rec.get('scope')}", po, pu, pp, block=block)
+    if three is None:
+        return None
+    return {"po": round(three[0], 4), "pu": round(three[1], 4), "pp": round(three[2], 4), "v": autotune.tag(block), "src": "auto"}
 
 
 def ec1(rec):
@@ -259,7 +285,14 @@ def ec1(rec):
 
 
 def version_enabled(v):
-    """Is the switch of the calibration that produced version tag v on? lc-1: LOL_CAL; ec-1: SCOUT_CAL_CHANCE."""
+    """Is the switch of the calibration that produced version tag v on? lc-1: LOL_CAL; ec-1: SCOUT_CAL_CHANCE; auto-tune:
+    AUTO_TUNE (+ AUTO_TUNE_LOL)."""
+    if str(v or "").startswith("auto-"):
+        try:
+            from gradecore import autotune
+            return autotune.enabled("lol")
+        except Exception:                                # noqa: BLE001
+            return False
     if str(v or "").startswith("ec-1"):
         try:
             from gradecore import chance_cal

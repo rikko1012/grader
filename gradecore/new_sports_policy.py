@@ -22,6 +22,7 @@ import os
 import time
 from pathlib import Path
 
+from . import autotune
 from . import new_sports_protocol as protocol
 from . import payouts, policy
 
@@ -133,6 +134,12 @@ def grade(sport, p_over, p_under, p_push, offered_sides, book, model_version, en
     platform; stat, scope and the forecast's model_artifact_sha256 complete the cohort (missing -> withheld)."""
     sides = tuple(s for s in ("over", "under") if s in (offered_sides or ()))
     po, pu = _decided(p_over, p_under, p_push)
+    # auto-tune-1221 >>> the sports service's daily self-fitted map for this sport (gradecore/autotune.py; AUTO_TUNE=0 or
+    # AUTO_TUNE_<SPORT>=0 = the raw chance as before). The side never flips; the push mass is kept; the gate below is unchanged.
+    three = autotune.adjust_three(sport, f"{stat}|{scope}", p_over, p_under, p_push) if po is not None else None
+    if three is not None:
+        po, pu = _decided(three[0], three[1], three[2]) if abs(sum(three) - 1) <= 1e-6 else (po, pu)
+    # <<< auto-tune-1221
     chances = {s: (po if s == "over" else pu) for s in sides} if po is not None else {}
     st = status(sport, model_version, env, platform=book, variant=variant, stat=stat, scope=scope,
                 model_artifact_sha256=model_artifact_sha256)

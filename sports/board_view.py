@@ -1132,7 +1132,43 @@ CAL_MODELS = ("sm-1",)                                 # mi-1 already uses the m
 
 
 def calibrated(league, stat, po, pu, pp, model, mkc):
-    """THE displayed Grader chance at one quote. pc-1 (sports/model/chance_cal.py, owner decision 2026-11-05) first:
+    """THE displayed Grader chance at one quote: auto-tune-1221's daily self-fitted map first (auto_tune_view), else the
+    tested layers below (calibrated_base). Returns the same shape ({"po", "pu", "pp", "v", ...}) or None (raw shown)."""
+    ca = auto_tune_view(league, stat, po, pu, pp, model)
+    if ca:
+        return ca
+    return calibrated_base(league, stat, po, pu, pp, model, mkc)
+
+
+def auto_tune_view(league, stat, po, pu, pp, model):
+    """auto-tune-1221 (gradecore/autotune.py, owner 2026-12-21 "improve ... autonomously every day"): the league's daily
+    version, fitted by the sports service's auto-tune job on the RAW sm-1 chance of settled picks (per stat and side, bounded
+    0.02 a day, reverted automatically when the next results score worse). It replaces pc-1 / cal-tier / ac-2 for that league
+    (its first version stepped from them); a market whose cal-mi chance is ON keeps cal-mi (that chance uses the market
+    price, which the auto map never saw). None when AUTO_TUNE is off, AUTO_TUNE_<LEAGUE>=0, no live version, a cal-mi ON
+    market, or unusable inputs -> calibrated_base, byte-identical to before. Push mass unchanged; the side never changes."""
+    if model not in CAL_MODELS or po is None or pu is None:
+        return None
+    try:
+        from gradecore import autotune
+        block = autotune.live(league)
+        if block is None:
+            return None
+        from .model import cal
+        if cal.market_on(league, stat):
+            return None
+        three = autotune.adjust_three(league, f"{stat}|full_game", po, pu, pp, block=block)
+        if three is None:
+            return None
+        return {"po": round(three[0], 6), "pu": round(three[1], 6), "pp": round(three[2], 6),
+                "raw": [round(float(po), 6), round(float(pu), 6), round(float(pp or 0.0), 6)],
+                "v": autotune.tag(block), "mode": "A", "src": "auto"}
+    except Exception:                                   # noqa: BLE001 - a calibration error never breaks a snapshot
+        return None
+
+
+def calibrated_base(league, stat, po, pu, pp, model, mkc):
+    """The displayed Grader chance before auto-tune-1221 (and while it is off). pc-1 (sports/model/chance_cal.py, owner decision 2026-11-05) first:
     every NBA / NFL sm-1 view (own forecast or line read) prints its chronologically fitted, held-out-tested calibrated
     chance; it supersedes cal-mi-1 for display while on. SPORTS_CHANCE_CAL=0 (or no valid pc-1 parameters) -> the
     previous rule: cal-mi-1 (sports/model/cal.py adjust) with the mv-1 market chance at that quote, then for NBA

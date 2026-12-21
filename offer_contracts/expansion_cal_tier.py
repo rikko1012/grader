@@ -10,8 +10,11 @@ it is never raised). The stored forecast, its id, its review and the PG-04F cont
 on the raw chance: a row the hold would withhold is skipped, and a mapped chance that would itself trip a hold (member_copy /
 inverse read the shown copy) keeps the unmapped forecast, so the layer never creates a hold (review 2026-12-20 MAJOR 2: two
 Underdog sets_played Unders 64.3% -> 65.9% were newly withheld). Off: CAL_TIER_1220 unset / "0", or CAL_TIER_1220_TENNIS=0 / CAL_TIER_1220_SOCCER=0 -> f itself.
+auto-tune-1221 (gradecore/autotune.py): while the sports service's daily soccer / tennis version is live (AUTO_TUNE, pulled into
+this process's auto_tune/remote.json every 10 min by auto_tune_web; a failed pull keeps the last good copy), it is the map used
+here instead of cal-tier, with every guard above unchanged. Off (AUTO_TUNE=0 / AUTO_TUNE_SOCCER=0 / _TENNIS=0) -> as before.
 """
-from gradecore import cal_tier
+from gradecore import autotune, cal_tier
 
 from . import expansion_reliability as reliability
 
@@ -26,7 +29,8 @@ def _rank(g):
 def correct(f, regrade, variant=None):
     """A copy of one validated forecast with the shown chance, or f itself. regrade(p_side) -> the policy letter at that chance."""
     sport = f.get("sport")
-    block = cal_tier.live(sport)
+    auto = autotune.live(sport)                         # auto-tune-1221: the daily self-fitted map (fitted on the post-px-1
+    block = auto if auto is not None else cal_tier.live(sport)   # chance, standard lines) replaces cal-tier while live
     if (block is None or f.get("ct") or variant not in STANDARD or f.get("letter_basis") == "chance_payout_unknown"
             or reliability.protected(f) or reliability.applies(f)):
         return f
@@ -37,11 +41,14 @@ def correct(f, regrade, variant=None):
     live = po + pu
     if live <= 0:
         return f
-    c_over = cal_tier.side_chance(sport, f"{f.get('stat')}|{f.get('scope')}", po / live, block=block)
+    key = f"{f.get('stat')}|{f.get('scope')}"
+    c_over = (autotune.side_chance(sport, key, "over", po / live, block=block) if auto is not None
+              else cal_tier.side_chance(sport, key, po / live, block=block))
     if c_over is None:
         return f
     side = c_over if f.get("side") == "over" else 1 - c_over
-    out = {**f, "p_over": live * c_over, "p_under": live * (1 - c_over), "p_side": side, "ct": cal_tier.tag(),
+    out = {**f, "p_over": live * c_over, "p_under": live * (1 - c_over), "p_side": side,
+           "ct": autotune.tag(auto) if auto is not None else cal_tier.tag(),
            "ct_raw_p_side": f.get("p_side")}
     missing = reliability.inverse(f)
     if missing and "px_withheld_inverse" not in out:
