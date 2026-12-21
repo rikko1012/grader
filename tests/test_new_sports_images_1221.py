@@ -275,6 +275,20 @@ def test_no_cross_player_art_or_placeholder_even_on_unjoined_offers():
         assert photos.candidates("cbb", pid, found) == (None, None)
 
 
+def test_vlr_profile_uses_verified_identity_for_unaccented_provider_names():
+    page = VAL_PAGE.replace("/7458/moose", "/5565/ros").replace('alt="moose"', 'alt="Rosé"')
+    assert profiles.extract("valorant", "5565", "Rosé", page) == VLR
+    assert profiles.extract("valorant", "5565", "Rose", page) == VLR
+    assert profiles.extract("valorant", "5565", "ROSE", page.replace("Rosé", "Rose\u0301")) == VLR
+    assert profiles.extract("valorant", "5555", "Rose", page) is None
+    assert profiles.extract("valorant", "5565", "R0se", page) is None
+    assert profiles.extract("valorant", "5565", "Rosè", page) is None
+    assert profiles.extract("valorant", "5565", "Rose", page.replace("Rosé", "R.o.s.e")) is None
+    assert profiles.extract("valorant", "5565", "Rose", page.replace("Rosé", "Rоse")) is None  # Cyrillic o
+    assert profiles.extract("valorant", "5565", "Rose", page.replace(VLR, "https://www.vlr.gg/img/vlr/card.png")) is None
+    assert profiles.extract("valorant", "5565", "Rose", page.replace("img/66193fcfde2a8.png\" alt", "img/ff4913ffde2a9.png\" alt")) is None
+
+
 def test_only_exact_profile_photos_and_throttled_misses(monkeypatch):
     assert not profiles.extract("valorant", "11", "moose", VAL_PAGE)
     assert not profiles.extract("valorant", "7458", "other", VAL_PAGE)

@@ -3,6 +3,7 @@ import json
 import re
 import threading
 import time
+import unicodedata
 from collections import OrderedDict
 from html.parser import HTMLParser
 
@@ -60,12 +61,24 @@ def _bp_player(text):
     return {}
 
 
+def _vlr_name(offered, displayed):
+    """Some books drop accents from an otherwise identical VLR alias. The exact
+    canonical ID and the same portrait in both page locations are still required."""
+    if offered.casefold() == displayed:
+        return True
+    if not offered.isascii() or not offered.strip():
+        return False
+    plain = "".join(c for c in unicodedata.normalize("NFD", displayed) if not unicodedata.combining(c))
+    return plain.isascii() and offered.casefold() == plain
+
+
 def extract(sport, ident, name, text):
     h = _Header()
     h.feed(text[:49152])
     if sport == "valorant":
         if (re.fullmatch(rf"https://www\.vlr\.gg/player/{ident}/[^/?#]+/?", h.canonical or "")
-                and _VLR.fullmatch(h.picture or "") and (name.casefold(), h.picture) in h.images):
+                and _VLR.fullmatch(h.picture or "")
+                and any(src == h.picture and _vlr_name(name, alt) for alt, src in h.images)):
             return h.picture
     elif sport == "cod":
         try:
