@@ -1,0 +1,141 @@
+"""The board and line card share an exact player id; only ready local portraits enter the index."""
+import json
+import time
+
+import pytest
+
+import img_cache as cache
+import img_index
+import img_newsports as photos
+import img_profiles as profiles
+import workspace_newsports as adapter
+from tests.test_img_cache import png
+
+
+PP = "https://static.prizepicks.com/images/players/Test/First.webp"
+UD = "https://assets.underdogfantasy.com/player-images/cbb/uniquefile.png"
+VLR = "https://owcdn.net/img/66193fcfde2a8.png"
+BP = "https://dfpiiufxcciujugzjvgx.supabase.co/storage/v1/object/public/players/2026/m1/CleanX.webp"
+BP_THUMB = BP.replace("/object/public/", "/render/image/public/") + "?width=384&quality=85"
+VAL_PAGE = (f'<link href="https://www.vlr.gg/player/7458/moose" rel="canonical">'
+            f'<meta property="og:image" content="{VLR}"><img src="//owcdn.net/img/66193fcfde2a8.png" alt="moose">')
+COD_PAGE = (f'<meta property="og:image" content="{BP}"><script id="__NEXT_DATA__" type="application/json">'
+            + json.dumps({"props": {"pageProps": {"player": {"id": 9, "tag": "CleanX", "headshot": BP}}}}) + "</script>")
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    monkeypatch.setenv("SCOUT_IMG_DIR", str(tmp_path / "images"))
+    monkeypatch.setenv("SCOUT_IMG_WARM", "0")
+    monkeypatch.setattr(cache, "HOST_GAP_S", 0)
+    cache.reset()
+    img_index.reset()
+    adapter.reset()
+    yield
+    cache.reset()
+    img_index.reset()
+    adapter.reset()
+
+
+@pytest.mark.parametrize("pid,name,path", [
+    ("cbb:espn:5313542", "Myles Mayfield", "/mens-college-basketball/players/full/5313542.png"),
+    ("cfb:espn:4870906", "Arch Manning", "/college-football/players/full/4870906.png"),
+    ("wnba:espn:4432830", "Jordan Horston", "/wnba/players/full/4432830.png"),
+    ("nhl:nhl:8484145", "Z. Benson", "/mugs/nhl/latest/8484145.png"),
+    ("mlb:mlb:689266", "Dylan Dodd", "/people/689266/headshot/67/current.png"),
+    ("valorant:vlr:7458", "moose", VLR),
+    ("cod:breakingpoint:9", "CleanX", BP_THUMB),
+])
+def test_real_snapshot_board_and_detail_share_photo(tmp_path, monkeypatch, pid, name, path):
+    from sports.new_sports import member
+    from sports.tests import test_new_sports_member_1211 as M
+    M.clock()
+    sport, source, number = pid.split(":")
+    provider = sport + ":prizepicks:271"
+    offer = M.offer(sport, player=name, player_id=provider)
+    identity = dict(M.proof(offer), source=source, player_id=pid, event_id=sport + ":" + source + ":1")
+    M.offers_file(tmp_path, sport, [offer])
+    M.put(tmp_path, M.receipt(offer, ident=identity))
+    doc = member.build(tmp_path, sport, env=M.on(sport))
+    monkeypatch.setattr(adapter.remote, "call", lambda *a, **kw: (doc, None))
+    st, original = adapter._build(None, sport)
+    assert st == 200
+    doc["images"] = {} if sport in ("cod", "valorant") else {provider: PP}
+    st, body = adapter._build(None, sport)
+    assert body == original and b"https://" not in body
+    record = json.loads(body)["records"][0]
+    code, detail = adapter.line_doc(None, sport, "prizepicks", record["offer"]["offer_id"])
+    assert code == 200 and detail["record"]["player"]["id"] == record["player"]["id"] == pid
+    monkeypatch.setattr(img_index, "_snap", lambda *a: adapter._SNAP[sport])
+    pages = []
+
+    def read(url, limit):
+        pages.append(url)
+        return COD_PAGE if sport == "cod" else VAL_PAGE
+
+    monkeypatch.setattr(profiles, "_read", read)
+    assert not json.loads(img_index.build(None, sport)[1])["p"]
+    assert not pages
+    profiles.run_due()
+    key = ("p", sport, source + number)
+    assert cache._SRC[key][-1].endswith(path)
+    if doc["images"]:
+        assert cache._SRC[key][0] == PP
+    assert cache.fetch_one(key, get=lambda url: png()) == "stored"
+    result = json.loads(img_index.build(None, sport)[1])
+    assert result["n"] == {name: pid}
+    local = result["p"][pid][0]
+    assert local.startswith(f"/img/p/{sport}/{source}{number}.webp?v=")
+    assert cache.answer(local.split("?")[0])[0] == 200
+
+
+def _item(provider, canonical=None):
+    sport, platform, _ = provider.split(":")
+    row = {"offer": {"sport": sport, "platform": platform, "player_id": provider}}
+    if canonical:
+        row["link"] = {"player_id": canonical}
+    return {"rec": {"player": {"id": canonical or provider}}, "row": row}
+
+
+def test_no_cross_player_art_or_placeholder_even_on_unjoined_offers():
+    u = "cbb:underdog:f59c7877-3b8c-4f5c-8953-01eda822391a"
+    a, b = "cbb:prizepicks:12", "cbb:prizepicks:34"
+    snap = {"images": {u: UD, a: PP, b: PP + "?version=2"}, "index": {k: _item(k) for k in (a, b, u)}}
+    found = photos.sources("cbb", snap)
+    assert photos.candidates("cbb", u, found)[1] == [UD]
+    assert photos.candidates("cbb", a, found) == (None, None)
+    snap["images"][b] = "https://static.prizepicks.com/images/players/placeholder.png"
+    found = photos.sources("cbb", snap)
+    assert photos.candidates("cbb", b, found) == (None, None)
+    assert photos.candidates("cbb", a, found)[1] == [PP]
+    snap["index"] = {1: _item(a, "cbb:espn:1"), 2: _item(a, "cbb:espn:2")}
+    assert not photos.sources("cbb", snap)
+    for pid in ("cbb:espn:../1", "cbb:espn:0", "cfb:espn:1", "cbb:nhl:1"):
+        assert photos.candidates("cbb", pid, found) == (None, None)
+
+
+def test_only_exact_profile_photos_and_throttled_misses(monkeypatch):
+    assert not profiles.extract("valorant", "11", "moose", VAL_PAGE)
+    assert not profiles.extract("valorant", "7458", "other", VAL_PAGE)
+    assert not profiles.extract("valorant", "7458", "moose", VAL_PAGE.replace("66193fcfde2a8.png", "base/ph/sil.png"))
+    assert not profiles.extract("cod", "10", "CleanX", COD_PAGE)
+    assert not profiles.extract("cod", "9", "other", COD_PAGE)
+    assert not profiles.extract("cod", "9", "CleanX", COD_PAGE.replace("headshot", "other"))
+    assert not profiles.extract("cod", "9", "CleanX", COD_PAGE.replace("CleanX.webp", "default.webp"))
+    assert not profiles.extract("cod", "9", "CleanX", COD_PAGE.split("headshot")[0])
+    assert profiles.run_due in cache.STEPS
+    clock = [time.monotonic()]
+    monkeypatch.setattr(profiles, "time", type("Clock", (), {"monotonic": lambda: clock[0]}))
+    calls = []
+    monkeypatch.setattr(profiles, "_read", lambda url, limit: calls.append(url) or "")
+    monkeypatch.setattr(profiles, "QUEUE_LIMIT", 2)
+    for pid in ("9", "9", "10", "11"):
+        photos.candidates("cod", "cod:breakingpoint:" + pid, {}, "CleanX")
+    assert not calls and len(profiles._WANT) == 2
+    profiles.run_due()
+    profiles.run_due()
+    assert calls == ["https://breakingpoint.gg/players/9/CleanX"]
+    clock[0] += profiles.GAP_S + 1
+    profiles.run_due()
+    photos.candidates("cod", "cod:breakingpoint:9", {}, "CleanX")
+    assert len(calls) == 2 and not profiles._WANT

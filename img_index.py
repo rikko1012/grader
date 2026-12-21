@@ -22,6 +22,7 @@ import threading
 import time
 
 import img_cache as ic
+import img_newsports
 import img_restart
 
 ESPN_ID = re.compile(r"^(nba|nfl|soccer|tennis):player:espn:(\d{1,12})$")
@@ -79,6 +80,8 @@ def _candidates(sport, rec, extra):
         pkey, purls = (extra or {}).get(pid) or (None, None)
     elif sport == "cs2":                               # exact HLTV ids: _cs2() (build() never comes here for CS2)
         pass
+    elif sport in img_newsports.SPORTS:
+        pkey, purls = img_newsports.candidates(sport, pid, extra, pl.get("name"))
     elif sport in ("nba", "nfl"):
         m = ESPN_ID.match(pid)
         if m and m.group(1) == sport:
@@ -236,6 +239,8 @@ def build(srv, sport):
     if sport in ("lol", "dota"):
         import img_esports
         extra = img_esports.candidates(sport, snap, recs)
+    if sport in img_newsports.SPORTS:
+        extra = img_newsports.sources(sport, snap)
     p, tn, names, memo = {}, {}, {}, {}
     registered = {}
     restored = img_restart.portraits(img_restart.observe(recs)) if sport == "cs2" else {}
@@ -260,7 +265,7 @@ def build(srv, sport):
                 names.setdefault(name, set()).add(pid or ("?" + name))
             continue
         (pkey, purls), (tkey, turls, tname) = _candidates(sport, r, extra)
-        if pkey and purls:
+        if pkey and (purls or sport in ("valorant", "cod")):
             # register replaces the whole candidate list. Another market
             # for this athlete may have ESPN only, without the PP fallback.
             if len(purls) > registered.get(pkey, 0):
@@ -354,5 +359,6 @@ def index(srv, sport):
 
 def reset():
     img_restart.reset()
+    img_newsports.img_profiles.reset()
     with _LOCK:
         _MEMO.clear()
