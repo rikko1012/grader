@@ -441,8 +441,9 @@ def test_member_build_hook_is_delimited_and_optional():
     text = open(src, encoding="utf-8").read()
     assert text.count("# mw-1220 (mlb-wnba-1220)") == 2 and text.count("# /mw-1220") == 2      # the build hook + the refit
     refit = text[text.index("# mw-1220 (mlb-wnba-1220) refit"):text.index("# /mw-1220 refit")]
-    # review 1: right after publication, before the other optional steps, with the kill-derived deadline and the gates
-    assert text.index("# mw-1220 (mlb-wnba-1220) refit") < text.index("listed_research.run")
+    # review 1: after publication and the unguarded listed_research step (11 s budget), before the spare-time steps,
+    # with the kill-derived deadline and the gates
+    assert text.index("listed_research.run") < text.index("# mw-1220 (mlb-wnba-1220) refit") < text.index("period_trials.run")
     assert "job_deadline(started)" in refit and "member_on(s)" in refit and '.get("rows")' in refit
     hunk = text[text.index("# mw-1220 (mlb-wnba-1220)"):text.index("# /mw-1220")]
     assert "except Exception" in hunk and 'sport in ("mlb", "wnba")' in hunk

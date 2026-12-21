@@ -33,10 +33,16 @@
   beat ns-base-3 with every settled appearance counted (hits -0.0048 [-0.0065, -0.0029], H+R+RBI -0.0111 [-0.0149, -0.0072]);
   on all hitters with >= 5 starts, hits and H+R+RBI did not (CI crosses 0; non-start rows +0.05 / +0.09, both models biased
   high there). So an MLB hitter row shows mw-1 only for a regular starter; others keep ns-base-3 (`mw1_not_regular`).
+  The gate is a subgroup chosen after the all-hitter result failed and is used only to remove rows; the sensitivity window
+  (July-October) never covered the season's first weeks. Consequence: for about the first two weeks of the season (and after
+  an injury return) no hitter qualifies, so MLB hitter rows stay ns-base-3 exactly when the tab first opens. WNBA project()
+  change (All-Star games out of histories) reproduces the study's WNBA test rows byte for byte (sha256 0e539df4...).
 - **Card data:** `forecast.sample` = mw-1's own starts; `forecast.matchup` = opponent / park adjustment, opposing probable
   starter (name, throwing hand), and an MLB hitter's per-game average vs RHP / LHP starters (research only, weight 0: no
   walk-forward test has scored the hand split; it never moves the chance; hands come from the existing roster read, now
-  `hydrate=person`). workspace_newsports names the model (`scout.projection_model`) and lists these rows.
+  `hydrate=person`). workspace_newsports names the model (`scout.projection_model`) and lists these rows. Hands come only
+  from the current active rosters of teams with offers, so early on most past opposing starters have no known hand and the
+  split covers few games; no split yet for total bases (not SHOWN) or pitcher strikeouts.
 
 ## 2026-12-20 · unpark-0-1220: CS2 correctness holds ON by default + settle-2399658 (owner: "No more shadow tests")
 

@@ -58,3 +58,39 @@ def test_mw1_matchup_context_rows_omit_unknown_parts():
     hunk = hunk[:hunk.index("# /mw-1220")]
     assert '"Opposing starter"' in hunk and '"Park adjustment"' in hunk and "_num(mu.get(k)) and mu[k] > 0" in hunk
     assert 'f"vs {h}HP"' in hunk and '"Matchup research"' in hunk
+
+
+def test_mw1_card_detail_lists_the_matchup_and_hand_split(monkeypatch):
+    """The card detail (line_doc) executes the mw-1220 hunk on an MLB mw-1 row: the probable starter, opponent / park
+    adjustment, the starter's throwing hand and the vs RHP / LHP research rows - known parts only (no L split here: none shown)."""
+    import workspace_newsports as wn
+    row = {"row_id": "n-" + "c" * 24,
+           "offer": {"sport": "mlb", "platform": "prizepicks", "offer_id": "o2", "event_id": "mlb:prizepicks:g", "player_id": "p",
+                     "player": "Hitter", "team": "NYY", "opponent": "BOS", "teams": ["NYY", "BOS"], "match": "NYY @ BOS",
+                     "stat": "hits", "label": "Hits", "scope": "full_game", "line": 0.5, "variant": "standard",
+                     "revision": "r2", "start": "2027-06-20T23:00:00+00:00", "observed_at": "2027-06-20T15:00:00+00:00",
+                     "sides": {"over": {"multiplier": None}, "under": {"multiplier": None}}},
+           "identity": {"event_id": "mlb:mlb:900001", "player_id": "mlb:mlb:H1"},
+           "forecast": {"id": "nsf-" + "c" * 32, "version": "ns-base-3", "artifact_sha256": "x",
+                        "forecast_at": "2027-06-20T14:00:00+00:00", "p_over": 0.62, "p_under": 0.38, "p_push": 0.0,
+                        "projection": 1.02, "shown_model": "mw-1", "sample": 40,
+                        "base": {"p_over": 0.58, "p_under": 0.42, "p_push": 0.0, "projection": 0.95, "sample": 52},
+                        "matchup": {"opp_factor": 1.032, "opp_sp": "mlb:mlb:605400", "opp_sp_name": "Home Starter",
+                                    "opp_sp_throws": "L", "park_factor": 0.972, "home_team": "111",
+                                    "split": {"R": {"games": 31, "avg": 0.968}}}},
+           "policy": {"policy": "ns-gp-1", "letters": False, "letter": None, "stake_units": 0, "slip_ok": False,
+                      "chosen_side": None, "chosen_p": None, "label": "Model estimate"},
+           "history": {}}
+    monkeypatch.setattr(wn, "_row_problem", lambda *a, **k: None)
+    monkeypatch.setitem(wn._SNAP, "mlb", {"props": {}, "index": {("prizepicks", row["row_id"]): {"rec": wn._record(row, "mlb"),
+                                                                                                    "row": row}}})
+    code, card = wn.line_doc(None, "mlb", "prizepicks", row["row_id"])
+    assert code == 200
+    ctx = {c["label"]: c["value"] for c in card["context"]["rows"]}
+    assert ctx["Opposing starter"] == "Home Starter" and ctx["Opposing starter throws"] == "Left"
+    assert ctx["Opponent adjustment"] == "+3.2%" and ctx["Park adjustment"] == "-2.8%"
+    assert ctx["vs RHP"] == "0.97 per game in 31 starts" and "vs LHP" not in ctx
+    assert ctx["Forecast sample"] == "40 completed games"
+    assert card["forecast"]["projection_model"] == "mw-1" and card["forecast"]["model_version"] == "ns-base-3"
+    text = json.dumps(card).lower()
+    assert "hit rate" not in text and " he " not in text and " his " not in text

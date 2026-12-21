@@ -388,8 +388,8 @@ REGULAR_DAYS, REGULAR_STARTS = 14, 10
 
 
 def regular_starter(sport, history, at, env=None):
-    """Review 7 (REPORT.md sensitivity, defined before it was computed): an MLB hitter is a regular starter when he started
-    >= REGULAR_STARTS games in the REGULAR_DAYS before the forecast (games that began GAP_S before it). The hitter markets
+    """Review 7 (REPORT.md sensitivity, defined before it was computed): an MLB hitter is a regular starter with
+    >= REGULAR_STARTS starts in the REGULAR_DAYS before the forecast (games that began GAP_S before it). The hitter markets
     were tested on starts; on regular starters they still beat ns-base-3 with every settled appearance counted (a pinch /
     bench appearance settles the line too), on all hitters with >= 5 starts hits and hits+runs+RBIs did not. A non-regular
     hitter keeps the ns-base-3 row. Pitcher and WNBA markets: always True."""
@@ -424,7 +424,7 @@ def throws_of(sport_dir):
 
 def hand_split(sport, stat, history, tab, *, at, env=None):
     """Research only (weight 0 - it never moves the chance; no walk-forward test has scored it): an MLB hitter's per-game
-    average of `stat` in his starts against right- and left-handed starting pitchers, over the same in-season window the
+    average of `stat` in starts against right- and left-handed starting pitchers, over the same in-season window the
     projection reads. Games whose opposing starter's hand is unknown are left out (never guessed). -> {"R": {"games", "avg"},
     "L": {...}} with the known hands only, or None."""
     if sport != "mlb" or stat not in MARKETS["mlb"] or role(sport, stat) != "hitter":
@@ -917,9 +917,11 @@ def refit(root, now=None, env=None, budget_s=REFIT_BUDGET_S, clock=None, sports=
         if counts.get("mw1_refit_timeout"):
             out[sport] = "timeout"                      # the marker stays: cool down
             stop = True
-        else:
+        elif tab:
             mark.unlink(missing_ok=True)
-            out[sport] = ("refit" if counts.get("mw1_tables_refit") else "fresh") if tab else "no_rows"
+            out[sport] = "refit" if counts.get("mw1_tables_refit") else "fresh"
+        else:
+            out[sport] = "no_rows"                      # the marker stays: an empty store is not re-read every run
     return out
 
 
