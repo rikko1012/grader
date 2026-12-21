@@ -1,7 +1,20 @@
 /* The active card theme owns contrast. Color marks the two columns,
    not a recommendation, and the table always spells out the result. */
+/* Use explicit colors for the two table surfaces, including when a saved
+   theme overrides the device. This keeps text contrast measurable in CSSOM. */
+#u-hub #hub-detail{
+  --lr-ice:#172737;--lr-ember:#30251e;--lr-selected:#193650;--lr-warm:#ffb275;--lr-cool:#62bbff
+}
+html[data-theme="light"] #u-hub #hub-detail{
+  --lr-ice:#ebf3fc;--lr-ember:#fcf2ea;--lr-selected:#d7ebfc;--lr-warm:#944809;--lr-cool:#065faf
+}
+@media (prefers-color-scheme:light){
+  html:not([data-theme]) #u-hub #hub-detail{
+    --lr-ice:#ebf3fc;--lr-ember:#fcf2ea;--lr-selected:#d7ebfc;--lr-warm:#944809;--lr-cool:#065faf
+  }
+}
 #u-hub #hub-detail .lr-panel{
-  --lr-blue:var(--c-blue,var(--sc-accent));--lr-orange:color-mix(in srgb,#f28517 78%,var(--c-text));
+  --lr-blue:var(--c-blue,var(--sc-accent));--lr-orange:var(--lr-warm);
   container:lr / inline-size;max-width:100%;min-width:0;
   color:var(--c-text);font:400 14px/1.4 var(--c-body);font-variant-numeric:tabular-nums;
 }
@@ -25,11 +38,11 @@ html[data-ui-v3] #u-hub #hub-detail .lr-panel select[data-lr]{
 #u-hub #hub-detail .lr-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;position:relative}
 #u-hub #hub-detail .lr-offer{
   --lr-accent:var(--lr-blue);padding:13px 25px 13px 14px;
-  background:color-mix(in srgb,var(--lr-accent) 8%,var(--sc-s1));border-radius:13px;
+  background:var(--lr-ice);border-radius:13px;
   border:1px solid color-mix(in srgb,var(--lr-accent) 26%,var(--sc-edge));min-width:0;
   display:flex;flex-direction:column;gap:4px
 }
-#u-hub #hub-detail .lr-offer:last-child{--lr-accent:var(--lr-orange);padding:13px 14px 13px 25px;text-align:right}
+#u-hub #hub-detail .lr-offer:last-child{--lr-accent:var(--lr-orange);background:var(--lr-ember);padding:13px 14px 13px 25px;text-align:right}
 #u-hub #hub-detail .lr-offer strong{display:flex;align-items:center;gap:5px;font-size:14px;font-weight:600}
 #u-hub #hub-detail .lr-offer:last-child strong{justify-content:flex-end}
 html[data-ui-v3] #u-hub #hub-detail .lr-offer i.pg-book-logo{flex:none;margin:0;width:18px;height:18px}
@@ -42,7 +55,7 @@ html[data-ui-v3] #u-hub #hub-detail .lr-offer i.pg-book-logo{flex:none;margin:0;
 #u-hub #hub-detail .lr-pair button{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:50%;width:44px;height:44px;padding:0}
 #u-hub #hub-detail .lr-status{margin:10px 0;min-height:36px}
 #u-hub #hub-detail .lr-status strong{font-size:15px;font-weight:600;letter-spacing:-.02em}
-#u-hub #hub-detail .lr-status button[aria-pressed=true]{border-color:var(--lr-blue);background:color-mix(in srgb,var(--lr-blue) 15%,var(--sc-s1))}
+#u-hub #hub-detail .lr-status button[aria-pressed=true]{border-color:var(--lr-blue);background:var(--lr-selected)}
 #u-hub #hub-detail .lr-panel table{table-layout:fixed;width:100%;border-spacing:0;border-collapse:separate}
 #u-hub #hub-detail .lr-panel table :is(th,td){
   position:static;box-shadow:none;background:none;height:auto;border:0;border-top:1px solid var(--c-line2);
@@ -53,7 +66,7 @@ html[data-ui-v3] #u-hub #hub-detail .lr-offer i.pg-book-logo{flex:none;margin:0;
 #u-hub #hub-detail .lr-panel table thead th{font-weight:600;color:var(--c-muted);font-size:13px;border-top:0;background:var(--sc-s2)}
 #u-hub #hub-detail .lr-panel table thead th:nth-child(3){box-shadow:inset 0 -2px var(--lr-blue)}
 #u-hub #hub-detail .lr-panel table thead th:nth-child(4){box-shadow:inset 0 -2px var(--lr-orange)}
-#u-hub #hub-detail .lr-panel table tr[data-changed]>*{background:color-mix(in srgb,var(--lr-blue) 8%,var(--sc-s1))}
+#u-hub #hub-detail .lr-panel table tr[data-changed]>*{background:var(--lr-ice)}
 #u-hub #hub-detail .lr-panel table tr[data-changed] td{font-weight:650}
 #u-hub #hub-detail .lr-panel table tr[data-changed] th{box-shadow:inset 3px 0 var(--lr-blue)}
 #u-hub #hub-detail .lr-panel time{display:block;color:var(--c-muted);font-size:12px;font-weight:400}
@@ -87,7 +100,7 @@ html[data-ui-v3] #u-hub #hub-detail .lr-offer i.pg-book-logo{flex:none;margin:0;
 /* The manual comparison shares the card's tones but sits outside the offered ladder. */
 #u-hub #hub-detail .lr-test{
   container:ml / inline-size;--ml-hot:var(--c-blue,var(--sc-accent));
-  --ml-alt:color-mix(in srgb,#ef8a30 78%,var(--c-text));color:var(--c-text);
+  --ml-alt:var(--lr-warm);color:var(--c-text);
   font:400 14px/1.45 var(--c-body);font-variant-numeric:tabular-nums;min-width:0
 }
 #u-hub #hub-detail .lr-test summary{display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none;min-height:44px}
@@ -106,7 +119,7 @@ html[data-ui-v3] #u-hub #hub-detail .lr-offer i.pg-book-logo{flex:none;margin:0;
 #u-hub #hub-detail .lr-test [data-ml-run]{background:var(--ml-hot);color:var(--c-blue-ink,#091320);border-color:transparent}
 #u-hub #hub-detail .lr-test .ml-books{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 #u-hub #hub-detail .lr-test .ml-books button{position:relative;display:flex;align-items:center;flex-direction:column;justify-content:center;gap:5px;padding:9px 1px;font-size:13px;overflow-wrap:anywhere}
-#u-hub #hub-detail .lr-test .ml-books button[aria-pressed=true]{background:color-mix(in srgb,var(--ml-hot) 12%,var(--c-raise));border-color:var(--ml-hot)}
+#u-hub #hub-detail .lr-test .ml-books button[aria-pressed=true]{background:var(--lr-selected);border-color:var(--ml-hot)}
 #u-hub #hub-detail .lr-test .ml-books button[aria-pressed=true]::after{content:"✓";position:absolute;right:5px;top:4px;color:var(--ml-hot)}
 #u-hub #hub-detail .lr-test .ml-books i{width:27px;height:27px}
 #u-hub #hub-detail .lr-test .ml-books button:last-child{letter-spacing:-.02em}
@@ -116,7 +129,7 @@ html[data-ui-v3] #u-hub #hub-detail .lr-offer i.pg-book-logo{flex:none;margin:0;
 #u-hub #hub-detail .lr-test .ml-label{margin-bottom:7px!important}
 #u-hub #hub-detail .lr-test .ml-results:focus{outline:0}
 #u-hub #hub-detail .lr-test .ml-results{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:16px 0 10px}
-#u-hub #hub-detail .lr-test .ml-results>div{display:flex;flex-direction:column;border-top:2px solid var(--ml-hot);padding:9px 0;gap:4px;color:var(--ml-hot)}
+#u-hub #hub-detail .lr-test .ml-results>div{display:flex;flex-direction:column;border-top:2px solid var(--ml-hot);padding:9px 0;gap:4px;color:var(--lr-cool)}
 #u-hub #hub-detail .lr-test .ml-results>div+div{border-color:var(--ml-alt);color:var(--ml-alt)}
 #u-hub #hub-detail .lr-test .ml-results span{color:var(--c-text);font-size:13px;margin-bottom:auto;overflow-wrap:anywhere}
 #u-hub #hub-detail .lr-test .ml-results b{font-size:18px;line-height:1.2;letter-spacing:-.025em;overflow-wrap:anywhere;color:inherit}
