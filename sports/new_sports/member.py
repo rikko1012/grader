@@ -1165,7 +1165,18 @@ def regate(doc, env=None):
                 p = pol.get("chosen_p")
                 keep = keep and _num(p) and gate["min_chance"] <= p <= 1
             if not keep:
-                row = dict(row, policy=_withheld(pol))
+                previous = row
+                row = dict(previous, policy=_withheld(pol))
+                if previous.get("workload") and pol.get("ga"):
+                    from history_point import rate_projection
+                    # A policy rollback changes a field covered by the point's
+                    # seal. Rebind only after validating the original join
+                    # and point, without modifying the saved snapshot.
+                    if rate_projection.checked(previous, doc["sport"]):
+                        point = previous["workload"][0]
+                        row["workload"] = [point, rate_projection.seal(row, point)]
+                    else:
+                        row.pop("workload", None)
         rows.append(row)
     return dict(doc, rows=rows)
 

@@ -21,6 +21,7 @@ COLD_MAX_SECONDS = 12.0  # only from unused CBB time, after all offers have a pl
 def prepare(pending, row, receipt, now):
     """Only called *after* an exact, fresh, prospective receipt/offer join."""
     from .member import _instant
+    from history_point.rate_projection import descriptive_letter
     try:
         o, f, i = row["offer"], row["forecast"], row["identity"]
         if (o["sport"] != "cbb" or o["stat"] not in STATS or o["scope"] != "full_game"
@@ -29,7 +30,7 @@ def prepare(pending, row, receipt, now):
                 or not receipt["quote"]["fresh"] or row.get("inferred_roster")
                 or not _instant(receipt["inputs_known_through"]) <= _instant(f["forecast_at"])
                 <= _instant(f["captured_at"]) <= now < _instant(receipt["identity"]["source_start"])
-                or row["policy"].get("letters")):
+                or (row["policy"].get("letters") and not descriptive_letter(row["policy"]))):
             return
         prior = receipt["prior"][0]["shrunk_rate"]
         inputs = [g for g in receipt["inputs"] if "rate" in g["used_for"]]

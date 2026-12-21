@@ -1414,3 +1414,70 @@ def _ga1_rollback(monkeypatch):
     """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
     must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
     monkeypatch.setenv("GRADE_ALL_OPEN", "0")
+
+
+@pytest.mark.parametrize("sport,market", [
+    ("cbb", "points"), ("nhl", "shots_on_goal"), ("nhl", "assists")
+])
+def test_open_research_grade_preserves_playing_time_and_rollback(tmp_path, sport, market, monkeypatch):
+    """Run both UI states on the same worker receipts. No additional provider reads."""
+    from sports.tests.test_basketball_projection_1215 import college_world
+    from sports.tests.test_member_rate_1217 import hockey, result
+    from sports.tests import test_new_sports_member_1211 as board
+    from history_point import rate_projection
+
+    if sport == "nhl":
+        hockey(tmp_path, market)
+    else:
+        college_world(tmp_path)
+    monkeypatch.setenv("GRADE_ALL_OPEN", "1")
+    monkeypatch.setenv("SCOUT_NEWSPORTS_OPEN", "1")
+    env = dict(board.on(sport), GRADE_ALL_OPEN="1", SCOUT_NEWSPORTS_OPEN="1")
+    off = dict(env, GRADE_ALL_OPEN="0")
+    doc = member.build(tmp_path, sport, env=env)
+    closed = member.build(tmp_path, sport, env=off)
+    wire = json.dumps(doc, sort_keys=True, allow_nan=False)
+    reopened = json.loads(wire)
+    row = result(reopened, market)
+    assert row["policy"].get("ga") == "ga-1"
+    rec = wn._record(row, sport)
+    baseline = wn._record(result(closed, market), sport)
+    sc, prior = rec["scout"], baseline["scout"]
+    assert (sc.get("rotation") or sc.get("workload_games")) and sc.get("ga") == "ga-1"
+    assert sc["units"] == 0 and rec["slip_ok"] is False and sc.get("model_grade") is None
+    for key in ("projection", "projection_model", "projection_at", "rotation", "workload_games",
+                "side", "p_side", "p_push", "p_over", "p_under", "rotation_split"):
+        assert sc.get(key) == prior.get(key), key
+    assert sc["projection"] != row["forecast"]["projection"]
+    if sc.get("rotation_split"):
+        assert sc["hold"]["short"] == "Models differ" and sc.get("grade") is None
+    else:
+        assert sc["grade"] == row["policy"]["letter"] and not sc.get("hold")
+    if sport == "cbb":
+        # An aligned scoring market must keep its extra context and letter.
+        aligned = wn._record(result(reopened, "pra"), sport)["scout"]
+        assert aligned.get("rotation") and aligned.get("grade") and aligned.get("units") == 0
+    else:
+        assert rate_projection.checked(row, sport)
+        assert not rate_projection.supported(dict(row, policy=dict(row["policy"], stake_units=0.5)))
+        assert not rate_projection.supported(dict(row, policy=dict(row["policy"], slip_ok=True)))
+    monkeypatch.setattr(wn, "_SNAP", {})
+    monkeypatch.setattr(wn.remote, "call", lambda *args, **kwargs: (json.loads(wire), {}))
+    status, body = wn._build(None, sport)
+    assert status == 200
+    served = next(x for x in json.loads(body)["records"] if x["offer"]["offer_id"] == row["row_id"])
+    status, card = wn.line_doc(None, sport, row["offer"]["platform"], row["row_id"])
+    assert status == 200 and card["record"]["scout"] == served["scout"] == sc
+    assert card["forecast"]["projection"] == sc["projection"]
+    assert card["forecast"]["model_version"] == row["forecast"]["version"]
+    rollback = result(member.regate(reopened, off), market)
+    restored = wn._record(rollback, sport)["scout"]
+    assert restored.get("grade") is None and not restored.get("ga")
+    assert restored["projection"] == prior["projection"] and not restored.get("units")
+    assert json.dumps(reopened, sort_keys=True, allow_nan=False) == wire
+    if sport == "nhl":
+        row["workload"][0]["mean"] += 0.1
+        assert not rate_projection.checked(row, sport)
+        reverted = result(member.regate(reopened, off), market)
+        assert "workload" not in reverted
+        assert wn._record(reverted, sport)["scout"]["projection"] == row["forecast"]["projection"]

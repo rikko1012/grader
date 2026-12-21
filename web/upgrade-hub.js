@@ -2437,9 +2437,10 @@ export function mount(C) {
   function rotationHtml(r) {
     const p=r.scout?.rotation, college=r.sport==='cbb';
     const s=r.scout;
-    if((college||r.sport==='nhl')&&num(s?.workload_games)&&num(s.projection)&&!s.chance_withheld&&s.hold?.reason){
+    const workloadNote=s?.hold?.reason||(s?.ga==='ga-1'&&s.validation?.detail);
+    if((college||r.sport==='nhl')&&num(s?.workload_games)&&num(s.projection)&&!s.chance_withheld&&workloadNote){
       const title=s.rotation_split?'Models differ':(college?'Playing time':'Ice time')+' · '+s.workload_games+' games';
-      return '<div class="h-rotation h-rotation-split" role="note"><b>'+esc(title)+'</b> '+esc(s.hold.reason)+'</div>';
+      return '<div class="h-rotation h-rotation-split" role="note"><b>'+esc(title)+'</b> '+esc(workloadNote)+'</div>';
     }
     if ((!college&&r.sport!=='nba')||!p||!num(p.minutes)||!num(p.games)||!num(r.scout.projection))return '';
     // A cached card may predate a lineup change. This clock belongs to the estimate.

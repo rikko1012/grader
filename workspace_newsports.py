@@ -450,11 +450,13 @@ def _estimate(rec, f, sides):
 
 def _college_projection(row, sc):
     """An expected total only. The policy and chance still come from the original receipt."""
+    from history_point.rate_projection import descriptive_letter
     p, o, f = row.get("rotation"), row["offer"], row["forecast"]
     if (not isinstance(p, dict) or p.get("model") != "workload-1@ef187d29fe1a87f618c0"
             or f.get("version") != "ns-base-3" or o.get("sport") != "cbb"
             or o.get("stat") not in ("points", "pra", "pa", "pr") or o.get("scope") != "full_game"
-            or o.get("variant") != "standard" or row.get("inferred_roster") or row["policy"].get("letters")
+            or o.get("variant") != "standard" or row.get("inferred_roster")
+            or (row["policy"].get("letters") and not descriptive_letter(row["policy"]))
             or not _num(p.get("mean")) or not 0 < p["mean"] <= 200
             or not _num(p.get("minutes")) or not 0 < p["minutes"] <= 70
             or type(p.get("games")) is not int or not 3 <= p["games"] <= 20
@@ -620,7 +622,10 @@ def _record(row, sport, shared=None):
                                     "detail": f"Model estimate from {sample} completed {unit} at the same stat and period."}},
            "history": {**tally, **research_trends.fields(h.get("games"), o["line"], tally["l10"]), "avg": h.get("avg"), "recent": None, "scope": o["scope"], "scope_label": period_label(o["scope"])},
            "market_chance": None, "state": {"kind": "ok", "reason": None}, "research_only": True, "slip_ok": False}
-    if g is not None:
+    # An opened research grade must not replace a verified point projection
+    # with the original distribution mean or hide a disagreement on the card.
+    workload_grade = g is not None and sport in ("cbb", "nhl") and row["policy"].get("ga") == GA_MARK
+    if g is not None and not workload_grade:
         letter, stake, s, p = g
         rec["scout"].update(side=s, p_side=p, grade=letter, units=stake, stake_reason=f"Stake {stake:g}U", hold=None,
                             p_over=f["p_over"] / decided, p_under=f["p_under"] / decided, p_push=f["p_push"])
@@ -648,6 +653,19 @@ def _record(row, sport, shared=None):
             rec["scout"]["hold"]["reason"] = "Roster inferred from PrizePicks and the last completed lineup. Research only."
             rec["scout"]["validation"]["detail"] = rec["scout"]["hold"]["reason"]
         sc = rec["scout"]
+        if workload_grade:
+            from history_point.rate_projection import descriptive_letter
+            sc.update(ga=GA_MARK, units=0.0, stake_reason=GA_STAKE_TEXT)
+            # The original hold and both numbers survive disagreement. Never
+            # convert a failed identity, unavailable side or withheld reading.
+            if (descriptive_letter(row["policy"]) and not row.get("inferred_roster")
+                    and sc.get("side") == g[2] and rec["offer"][g[2]]["offered"]
+                    and (sc.get("hold") or {}).get("short") == "Model estimate"
+                    and not any(sc.get(k) for k in ("rotation_split", "chance_withheld", "reliability", "letter_held"))
+                    and (sc.get("offer_fact") or {}).get("actionable") is not False
+                    and _num(sc.get("p_side")) and 0.5 < g[3] < 1
+                    and abs(f["p_" + g[2]] / decided - g[3]) < 1e-6):
+                sc.update(grade=g[0], hold=None)
         if (os.environ.get("SCOUT_MODEL_BANDS", "1") == "1"
                 and row.get("model_grade") in ("A+", "A", "A-", "B+", "B", "Lean")
                 and row["policy"].get("letters") is False and not row.get("inferred_roster")
