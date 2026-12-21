@@ -160,6 +160,10 @@ export function mount(C) {
     requestAnimationFrame(()=>{const c=new MessageChannel();c.port1.onmessage=()=>{c.port1.close();go();};c.port2.postMessage(0);});
     setTimeout(go,400);                                        /* a hidden tab draws no frame */
   }
+  // v3 prints the stake beside the hub's cells. A new stake or offer revision always means a new row.
+  function boardPart(html,r){
+    return {html,sig:FAST?html+(r?'\u0000'+r.scout.units+'|'+r.offer.revision:''):''};
+  }
   /* parts: [{html, sig}] in order, each one or more <tr>; the same sig keeps the same nodes (with the v3 look already on them) */
   function putRows(box,parts){
     if(!FAST){box.innerHTML=parts.map(p=>p.html).join('');return;}
@@ -1448,9 +1452,20 @@ export function mount(C) {
     const page=units.slice(H.page*size,(H.page+1)*size);
     let last=null;
     LINES_OF.clear();
-    const prop=(g,inPlayer)=>{g.prepare?.();g.inPlayer=inPlayer;LINES_OF.set(g.key,g.lines.map(key));return row(g.main,null,g)+(openLadders.has(g.key)&&g.total>1?ladderHtml(g,cols):'');};
-    $('hub-rows').innerHTML=page.map(u=>{const r=players?u.first:u.main,gk=gameKey(r),head=headers&&gk!==last?gameRow(r,list,cols):'';last=gk;
-      return head+(players?playerRow(u,cols)+u.props.map(g=>prop(g,true)).join(''):prop(u,false));}).join('');
+    // A late preferences or slip response must not detach an unchanged row during a press.
+    // Reuse the same reconciler as the classic board. Keep the open ladder with its prop.
+    const parts=[],part=(html,r)=>parts.push(boardPart(html,r));
+    const prop=g=>{
+      g.prepare?.();g.inPlayer=players;LINES_OF.set(g.key,g.lines.map(key));
+      part(row(g.main,null,g)+(openLadders.has(g.key)&&g.total>1?ladderHtml(g,cols):''),g.main);
+    };
+    for(const u of page){
+      const r=players?u.first:u.main,gk=gameKey(r);
+      if(headers&&gk!==last)part(gameRow(r,list,cols));
+      last=gk;
+      if(players){part(playerRow(u,cols));u.props.forEach(prop);}else prop(u);
+    }
+    putRows($('hub-rows'),parts);
     $('hub-table').classList.toggle('h-by-player',players);
     const nPlayers=new Set(groups.map(g=>g.player)).size;
     $('hub-count').textContent=`${plural(nPlayers,'player')} · ${plural(groups.length,'prop')} · ${plural(list.length,'line')}`;
@@ -1630,7 +1645,7 @@ export function mount(C) {
     setText($('hub-sort-note'),sortNote);
     let last=null,nx=null;
     if(NEXT)nx=paintRowsNext(list,cols,headers);
-    else{const parts=[],part=(html,r)=>parts.push({html,sig:FAST?html+(r?'\u0000'+r.scout.units+'|'+r.offer.revision:''):''});   /* the v3 look prints the stake beside the hub's cells, so a changed stake is a changed row */
+    else{const parts=[],part=(html,r)=>parts.push(boardPart(html,r));
       for(const group of page){const r=group[0],g=gameKey(r);if(headers&&g!==last)part(gameRow(r,list,cols));last=g;
         part(row(r,group),r);if(openPlayers.has(boardPlayerKey(r)))for(const x of group.slice(1))part(row(x),x);}
       putRows($('hub-rows'),parts);}
