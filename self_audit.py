@@ -62,6 +62,7 @@ LOG_MAX_BYTES = 2 * 1024 * 1024
 PAUSE_S = 0.002                 # a breath every PAUSE_EVERY records: members' threads come first
 PAUSE_EVERY = 400
 HISTORY_KEEP = 20
+ABSENT_KEEP_S = 24 * 3600       # a held line missing from a read keeps its hold this long after it was last read (then dropped)
 
 # ---------------------------------------------------------------------------------------------- hold-code map (= extreme_check.py)
 _HOLD_SHORT = {"cap": "Priced far from even", "gate": "Letters switched off", "ratio_low": "Projection far below line",
@@ -84,6 +85,10 @@ ORIG_SIDE_SHORT = "Original projection disagrees"
 ORIG_SIDE_REASONS = ("The original projection was on the other side of this line. The adjusted projection is for research only.",
                      "The original projection was exactly at this line. The adjusted projection is for research only.")
 HOLD_CODES.setdefault(ORIG_SIDE_SHORT, "pa1b:orig_side_unverified")
+# review 2026-12-21: extreme_check fails CLOSED on this code (an exit = the owner looks), because it means the D5 display text was
+# reworded - not that the row is held. An automatic hold on it would blank every such NFL no-side row's chance on a wording change
+# (24 rows on 2026-12-20), so here it is reported (held_printing_unverified), never held.
+REPORT_ONLY_CODES = ("pa1b:orig_side_unverified",)
 REASON_CODES = {"Held: projection is under 25% of the line": "ratio_low", "Held: projection is over 4x the line": "ratio_high",
                 "Held: last-10 results contradict the lean": "l10_contra",
                 "Held: projection is at the model's floor (no usable inputs)": "floor",
@@ -348,7 +353,7 @@ def audit_records(sport, records, board_at=None, kept=None):
     board_at = board_at or datetime.now(timezone.utc).isoformat()
     holds = {}
     rep = {k: [] for k in ("flag_picks", "flag_lean", "flag_held", "held_printing", "withheld_leak", "dota_flag",
-                           "x_ratio_report", "displayed_extremes", "dota_extremes", "exclusions")}
+                           "x_ratio_report", "held_printing_unverified", "displayed_extremes", "dota_extremes", "exclusions")}
 
     def hold(r, bucket, why, **kw):
         row = _row(sport, r, bucket=bucket, why=list(why), **kw)
@@ -370,7 +375,10 @@ def audit_records(sport, records, board_at=None, kept=None):
             lk = leaked(r)
             if lk:
                 hold(r, "withheld_leak", ["withheld leak: " + ", ".join(lk)], hold_code=code)
-        if sport in CW_LEAGUES and sports_hold(code) and allp:
+        if sport in CW_LEAGUES and sports_hold(code) and allp and code in REPORT_ONLY_CODES:
+            kind_, side_, p_ = max(allp, key=lambda x: x[2])
+            rep["held_printing_unverified"].append(_row(sport, r, printed_as=kind_, side=side_, p=round(p_, 4), hold_code=code))
+        elif sport in CW_LEAGUES and sports_hold(code) and allp:
             kind_, side_, p_ = max(allp, key=lambda x: x[2])
             hold(r, "held_printing", [f"held ({code}) row prints a chance"], printed_as=kind_, side=side_, p=round(p_, 4),
                  hold_code=code)
@@ -527,12 +535,15 @@ def hide(rec, info=None):
     if isinstance(h, dict) and hold_code(h) not in PCT_REASON_CODES and isinstance(h.get("reason"), str) and PCT.search(h["reason"]):
         s["hold"] = dict(h, reason=PCT.sub("", h["reason"]))
     rec.pop("dota_estimate", None)
+    rec.pop("parity", None)                            # board_parity's EV / band / size rest on the held chance
+    s.pop("p_raw", None)
     if "slip_ok" in rec:
         rec["slip_ok"] = False
     return rec
 
 
-_CARD_NULL = ("p_side", "p_over", "p_under", "p_push", "model_p", "grade", "letter", "units", "units_model", "chance", "chances")
+_CARD_NULL = ("p_side", "p_over", "p_under", "p_push", "model_p", "p_saved", "p_pick", "p_raw", "grade", "letter", "units",
+              "units_model", "chance", "chances")
 
 
 def _scrub_doc(v, keys):
@@ -542,7 +553,7 @@ def _scrub_doc(v, keys):
         for k in list(v):
             if k in _CARD_NULL:
                 v[k] = None
-            elif k in ("shown", "dota_estimate"):
+            elif k in ("shown", "dota_estimate", "parity"):
                 v.pop(k)
             elif k == "ladder" and isinstance(v[k], list):
                 v[k] = []
@@ -978,9 +989,21 @@ def run_once(srv, now=None, snapshots=None):
             stamp = _iso(now)
             nh = {}
             for k, info in res["holds"].items():
-                nh[k] = dict(info, since=(old.get(k) or {}).get("since") or stamp)
+                nh[k] = dict(info, since=(old.get(k) or {}).get("since") or stamp, seen=stamp)
                 if k not in old:
                     new_keys.append([sport, *k])
+            present = {(str(a), str(b)) for a, b in (snap.get("index") or {})}
+            absent = 0
+            for k, info in old.items():
+                if k in nh or k in present:
+                    continue                           # read on this board: released only because it read clean
+                try:
+                    seen = _t(info.get("seen") or info.get("since")).timestamp()
+                except Exception:                      # noqa: BLE001
+                    seen = now
+                if now - seen < ABSENT_KEEP_S:
+                    nh[k] = info                       # not on this read: kept (a line that comes back is still held)
+                    absent += 1
             released = [list(k) for k in old if k not in nh]
             with _LOCK:
                 if set(nh) != set(old) or any(nh[k].get("hide_as") != old[k].get("hide_as") for k in nh if k in old):
@@ -989,7 +1012,7 @@ def run_once(srv, now=None, snapshots=None):
                     _STATE["holds"][sport] = nh
                 else:
                     _STATE["holds"].pop(sport, None)
-            per[sport] = {"state": "read", "rows": res["rows"], "held": len(nh), "new": sum(1 for k in nh if k not in old),
+            per[sport] = {"state": "read", "rows": res["rows"], "held": len(nh), "kept_absent": absent, "new": sum(1 for k in nh if k not in old),
                           "released": released[:60], "counts": res["counts"], "report": res["report"]}
     finally:
         with _LOCK:

@@ -431,3 +431,35 @@ def test_bell_uses_the_summarized_sport_when_the_record_names_none():
 def test_board_at_read_from_the_body_head_when_the_snapshot_has_none():
     assert sa._body_board_at(b'{"version":"v","board_at":"2026-12-21T17:55:00Z","feeds":{}}') == "2026-12-21T17:55:00Z"
     assert sa._body_board_at(b'{"records":[]}') is None and sa._body_board_at(None) is None
+
+
+def test_a_held_line_missing_from_a_read_keeps_its_hold_until_read_clean_or_aged():
+    bad, good = rec("u1", **RATIO_UNDER), rec("g1", p=0.6, side="over", po=0.6, pu=0.4, proj=21.0)
+    sa.run_once(None, now=NOW.timestamp(), snapshots={"nba": board(bad, good)})
+    e = sa.run_once(None, now=NOW.timestamp() + 3 * 3600, snapshots={"nba": board(good)})      # line off the board this read
+    assert sa.held_key("nba", "prizepicks", "u1") and e["sports"]["nba"]["kept_absent"] == 1
+    clean = dict(bad, scout=dict(bad["scout"], projection=11.0))
+    sa.run_once(None, now=NOW.timestamp() + 6 * 3600, snapshots={"nba": board(clean, good)})  # back and read clean: released
+    assert not sa.held_key("nba", "prizepicks", "u1")
+    sa.run_once(None, now=NOW.timestamp() + 7 * 3600, snapshots={"nba": board(bad, good)})
+    sa.run_once(None, now=NOW.timestamp() + 7 * 3600 + sa.ABSENT_KEEP_S + 1, snapshots={"nba": board(good)})
+    assert not sa.held_key("nba", "prizepicks", "u1")                                          # gone a day: dropped
+
+
+def test_held_card_drops_saved_raw_chance_and_parity():
+    bad = dict(rec("u1", **RATIO_UNDER), parity={"ev": 0.12, "band": "A"})
+    bad["scout"]["p_raw"] = 0.93
+    sa.run_once(None, now=NOW.timestamp(), snapshots={"nba": board(bad)})
+    card = json.dumps({"record": bad, "forecast": {"id": 1, "p_saved": 0.91}}).encode()
+    out = json.loads(sa.card_body("nba", "prizepicks", "u1", card))
+    assert out["forecast"]["p_saved"] is None and "parity" not in out["record"] and out["record"]["scout"].get("p_raw") is None
+    body = sa.board_body("nba", board(bad)["body"], board(bad))
+    r = json.loads(body)["records"][0]
+    assert "parity" not in r and "p_raw" not in r["scout"]
+
+
+def test_reworded_orig_side_label_is_reported_not_held():
+    h = {"label": "Model estimate", "short": sa.ORIG_SIDE_SHORT, "reason": "Some new wording of the display-only note."}
+    r = rec("n1", sport="nfl", po=0.55, pu=0.45, proj=20.0, line=19.5, hold=h)
+    res = sa.audit_records("nfl", [r], ISO)
+    assert not res["holds"] and res["counts"]["held_printing_unverified"] == 1
