@@ -1991,7 +1991,8 @@ def check_leg(srv, leg, lg, now, *, automated=False):
         problems.append(_pr(1, "not_gradable", f"{one_sided_label({'v': 'one_sided', 'o': x['o']})}: Grader grades lines that offer both sides."))
     elif not x["g"]:
         problems.append(_pr(1, "not_gradable", "Grader cannot settle this line."))
-    if automated and ga_auto_refuse_on() and _ga_x(x):
+    grade_only = bool(x.get("ga")) or (ga_auto_refuse_on() and _ga_x(x))
+    if automated and ga_auto_refuse_on() and grade_only:
         problems.append(_pr(2, "not_gradable", GA_AUTO_TEXT))
     if not x["fid"]:
         problems.append(_pr(2, "no_forecast", "No saved forecast for this line, so it cannot be tracked."))
@@ -2016,7 +2017,7 @@ def check_leg(srv, leg, lg, now, *, automated=False):
             "_x": x, "_ident": {"nick": x["pkey"], "prop": x["st"], "scope": x["scope"], "match_slug": x["e"], "match_key": x["e"], "platform": book, "line": x["l"], "side": side},
             "_rule": {"sport": lg, "book": book, "team": f"{lg}:{x['team']}" if x["team"] else "", "nick": x["name"], "side": side, "event": x["e"]},
             "_ev": {"name": x["name"], "sport": lg, "match": x["e"], "line": x["l"], "multiplier": offered, "on_side": side == x["lean"],
-                    "p": None if x.get("ga") or x["po"] is None else (x["po"] if side == "over" else x["pu"]), "tag": x["model"], "prop": x["st"], "scope": x["scope"]}}
+                    "p": None if grade_only or x["po"] is None else (x["po"] if side == "over" else x["pu"]), "tag": x["model"], "prop": x["st"], "scope": x["scope"]}}
 
 
 def payload(x, leg, res, e):

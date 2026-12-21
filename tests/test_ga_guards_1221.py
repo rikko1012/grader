@@ -167,8 +167,7 @@ def test_check_leg_refuses_ga_on_automated_paths_only(strip):
         assert auto["problems"][0]["text"] == ws.GA_AUTO_TEXT
         manual = ws.check_leg(None, leg, "nba", NOW)             # #499: the member's own tracking, 0U and no EV
         assert manual["ok"]
-        if strip != "x_mark":                                        # the index mark x.ga keeps the leg out of EV pricing
-            assert manual["_ev"]["p"] is None
+        assert manual["_ev"]["p"] is None
         assert ws.payload(snap["index"][(leg["book"], leg["row_id"])], leg, manual, {})["forecast_units"] == 0
 
 
@@ -358,3 +357,66 @@ def test_board_drop_best_never_names_a_ga_row_and_rollback(monkeypatch):
     monkeypatch.setenv("SCOUT_GA_ALERT_GUARD", "0")
     back = bell_feed.summarize("nba", "prizepicks", [ga, plain], NOW.timestamp())
     assert {b["key"] for b in back["best"]} == {bell_feed.row_key(ga), bell_feed.row_key(plain)}
+
+
+@pytest.mark.parametrize("grade_only", [True, False])
+def test_polymarket_unavailable_under_cannot_be_recommended(grade_only):
+    import workspace_sports as ws
+    import workspace_alerts as wa
+    import bell_feed
+    import slip_quality
+    import potd
+    doc, market, quote = _ws_doc(dict(X_OPEN if grade_only else PLAIN, ln="under"), (1, 0))
+    doc["fc"]["f1"].update(po=.34, pu=.66)
+    quote["p"] = "polymarket"
+    row, idx = ws.record_of("nba", doc, market, quote, {})
+    assert row["scout"]["side"] == "under" and row["offer"]["under"]["offered"] is False
+    assert not wa.actionable(row)
+    assert not wa.match(row, {"side": "under"}, set(), [row], NOW.timestamp())
+    assert slip_quality.exclusion(row, NOW, None, True)
+    assert potd.exclusion("nba", row, NOW, "2026-12-21")
+    assert not bell_feed.summarize("nba", "polymarket", [row], NOW.timestamp())["best"]
+    if grade_only:
+        assert row["scout"]["units"] == row["scout"]["units_model"] == 0
+    leg, snap = _leg_snap(row, idx, "under")
+    leg["book"] = "polymarket"
+    snap["index"][("polymarket", idx["rid"])] = snap["index"].pop(("prizepicks", idx["rid"]))
+    snap["feeds"]["polymarket"] = {"state": "ok"}
+    with patch.object(ws, "snapshot", return_value=snap):
+        for auto in (True, False):
+            check = ws.check_leg(None, leg, "nba", NOW, automated=auto)
+            # Polymarket is comparison-only, rejected before any per-side slip validation.
+            assert not check["ok"] and check["problems"][0]["code"] == "gone"
+            assert "shown for comparison" in check["problems"][0]["text"]
+
+
+def test_bell_downgrade_evicts_earlier_best():
+    import bell_feed as bell
+    prior = bell.summarize("nba", "prizepicks", [_rec(PLAIN)[0]], NOW.timestamp())
+    assert prior["best"]
+    assert not bell.summarize("nba", "prizepicks", iter([_rec()[0]]), NOW.timestamp(), prior)["best"]
+
+
+@pytest.mark.parametrize("mode,expected", [(True, [True, True]), (["a"], [True, False]), (False, [False, False])])
+def test_generated_recheck_selects_current_legs(mode, expected):
+    import workspace_api as api
+    from unittest.mock import Mock
+    srv, h = Mock(), Mock()
+    legs = [dict(_leg_snap(*_rec())[0], id=i, book=book) for i, book in zip("ab", ("prizepicks", "underdog"))]
+    data = dict(legs=legs, idem="valid", automated=mode)
+    seen = []
+
+    def check(*args, automated=False):
+        seen.append(automated)
+        return {}
+
+    with patch.object(api, "_read_json", return_value=data), patch.object(api, "_limited", return_value=False), \
+            patch.object(api, "access", return_value=None), patch.object(api, "store"), \
+            patch.object(api, "_check_one", side_effect=check), patch.object(api, "_dup_checks", side_effect=LookupError):
+        api.post_recheck(h, srv, {}, "member", None, None, 1)
+        assert seen == expected
+        for bad in ([], ["bad"], ["a", "a"], [{}], "true"):
+            data["automated"] = bad
+            api.post_recheck(h, srv, {}, "member", None, None, 1)
+            assert h.send.call_args.args[0] == 400
+        assert seen == expected

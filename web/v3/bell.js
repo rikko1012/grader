@@ -311,6 +311,11 @@
     if (!H) return;
     var byKey = {};
     (H.records || []).forEach(function (r) { byKey[H.key(r)] = r; });
+    // Drop a previously saved local alert if its current row is now research only.
+    if (H.ga) S.items = S.items.filter(function (x) {
+      var current = x.go && byKey[x.go.key];
+      return !current || !H.ga(current);
+    });
     (H.notices || []).forEach(function (n) {
       var r = byKey[n.id];
       if (!r || H.unavailable(r) || (H.ga && H.ga(r))) return;
@@ -363,7 +368,8 @@
       var starred = rows.filter(function (r) { return (H && H.watch || []).indexOf(H.playerKey(r)) >= 0; });
       var pool = views.length ? [].concat.apply([], views.map(function (v) { return v[1]; })) : starred.length ? starred : rows;
       pool.forEach(function (r) { var x = numbers(r, H); if (x.p != null && LETTERS[x.grade] && (!best || x.p > best.p)) best = x; });
-      if (!best && d.best && d.best[0]) { var b = d.best[0]; best = {player: b.player, side: b.side, line: b.line, stat: b.stat, grade: b.grade, p: b.p, pts: null, key: b.key}; }
+      var b = d.best && d.best[0], liveBest = b && byKey[b.key];
+      if (!best && b && !(liveBest && H && H.ga && H.ga(liveBest))) { best = {player: b.player, side: b.side, line: b.line, stat: b.stat, grade: b.grade, p: b.p, pts: null, key: b.key}; }
       var match = views.map(function (v) { return v[1].length + ' match ' + v[0]; }).concat(starred.length ? [starred.length + ' starred player' + (starred.length > 1 ? 's' : '')] : []);
       out.push({id: 'drop:' + d.id, kind: 'drop', quiet: !views.length && !starred.length, at: Date.parse(d.at) || 0,
         head: 'New lines \u00b7 ' + d.book_label + ' \u00b7 ' + d.sport_label,

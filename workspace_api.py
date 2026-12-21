@@ -1089,7 +1089,7 @@ def _check_one(srv, l, snap, feeds, now, allowed, *, automated=False):
     return _adapter(l["sport"]).check_leg(srv, l, l["sport"], now)
 
 
-def run_check(srv, member, legs, entry_types, now=None, allowed=None):
+def run_check(srv, member, legs, entry_types, now=None, allowed=None, *, automated=False):
     """The five checks for every leg and entry, each leg by its own sport. Raises LookupError when a CS2 leg has no board at all."""
     now = now or datetime.now(timezone.utc)
     snap = snapshot(srv) if any(l["sport"] == "cs2" for l in legs) else None
@@ -1098,7 +1098,11 @@ def run_check(srv, member, legs, entry_types, now=None, allowed=None):
     st = store()
     feeds, results = {}, {}
     for l in legs:
-        results[l["id"]] = _check_one(srv, l, snap, feeds, now, allowed)
+        # A mixed draft can include unrelated manual legs from a second platform.
+        if automated is True or (automated and l["id"] in automated):
+            results[l["id"]] = _check_one(srv, l, snap, feeds, now, allowed, automated=True)
+        else:
+            results[l["id"]] = _check_one(srv, l, snap, feeds, now, allowed)
     _dup_checks(legs, results, st, member)
     entries = {}
     by_platform = {}
@@ -4041,8 +4045,15 @@ def post_recheck(h, srv, q, member, scratch, name, n):
         return h.send(400, {"error": "bad check"})
     if _limited(h, srv, "recheck", member, RECHECK_PER_MIN):
         return None
+    auto = d.get("automated", False)
+    if not isinstance(auto, bool):
+        ids = {leg["id"] for leg in legs}
+        if (not isinstance(auto, list) or not auto or len(auto) > len(ids)
+                or any(not isinstance(i, str) or i not in ids for i in auto) or len(set(auto)) != len(auto)):
+            return h.send(400, {"error": "bad automated leg ids"})
     try:
-        res = run_check(srv, member, legs, d.get("entry_types") if isinstance(d.get("entry_types"), dict) else {}, allowed=access(h, srv, q))
+        res = run_check(srv, member, legs, d.get("entry_types") if isinstance(d.get("entry_types"), dict) else {},
+                        allowed=access(h, srv, q), **({"automated": auto} if auto else {}))
     except LookupError:
         return h.send(503, {"error": "check_unavailable"})
     return h.send(200, public_check(res))

@@ -2197,6 +2197,11 @@ export function mount(C) {
       if(prev) for(const r of found) if(!prev.has(key(r)+'|'+r.offer.revision)) H.notices.unshift({id:key(r),name:r.player.name,text:`${r.offer.platform_label}: ${r.offer.line} ${r.market.stat_label}`,at:Date.now(),view:alert.name});
       H.seen.set(alert.id,now);
     }
+    // An earlier alert can become ineligible when a live grade changes.
+    if(H.notices.length && C.gaBlocked){
+      const blocked=new Set(H.records.filter(C.gaBlocked).map(r=>key(r)));
+      H.notices=H.notices.filter(n=>!blocked.has(n.id));
+    }
     H.notices=H.notices.slice(0,30); paintAlerts();
   }
   /* line alerts: one body, shown on the Tools page (managed right there) and on its own #/alerts route */

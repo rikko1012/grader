@@ -576,7 +576,7 @@
     if (oneSided(rec)) return oneSidedNote(rec);
     if (rec.sport==='soccer' && rec.offer.platform==='underdog' && (!rec.offer.over.offered || !rec.offer.under.offered)) return 'One side offered. Open this line in Underdog instead.';
     if (!side) return "Choose a side first.";
-    if (!rec.offer[side].offered) return `${cap(side)} is not offered on ${rec.offer.platform_label}.`;
+    if (!rec.offer[side]?.offered) return `${cap(side)} is not offered on ${rec.offer.platform_label}.`;
     if (held(rec)) return "The grade on this line is held.";
     const same = T.legs.find((l) => l.player_key === rec.player.key && l.stat === rec.market.stat && l.period === rec.market.period && l.book === rec.offer.platform && l.event_id === rec.event.id);
     if (same && !(same.side === side && same.line === rec.offer.line)) return `Conflict: ${cap(same.side)} ${same.line} on this prop is already on your ${rec.offer.platform_label} entry.`;
@@ -683,7 +683,7 @@
               || (l.stat != null && l.stat !== r.market.stat)
               || (l.period != null && l.period !== r.market.period)
               || (l.player_key != null && l.player_key !== r.player.key)
-              || r.scout?.chance_withheld) return null;
+              || r.scout?.chance_withheld || (R.me?.features?.ga_guards && gaBlocked(r))) return null;
           return r;
         });
         if (recs.some((r) => !r)) {                       /* the page's board copy is older than the server's: reload, then ask again */
@@ -703,7 +703,7 @@
         checks++;
         progress?.(`Checking slip ${picked.length + 1} of ${count}…`);
         let c;
-        try { c = await api("recheck", { idem: idem(), legs: legs.map(wireLeg), entry_types: { [platform]: entryType } }); }
+        try { c = await api("recheck", { idem: idem(), automated: true, legs: legs.map(wireLeg), entry_types: { [platform]: entryType } }); }
         catch (e) { if (!picked.length) throw e; stopped = e.status === 429 ? "Grader checks a limited number of slips a minute. Generate again in a minute for the rest." : "The server could not finish checking more combinations."; break; }
         const bad = s.legs.filter((l, i) => !c.legs?.[legs[i].id]?.ok);
         if (bad.length || !c.entries?.[platform]?.ok) {
@@ -796,7 +796,10 @@
   }
   async function recheckSlip(slip, legs, types) {
     let doc;
-    try { doc = await api("recheck", { idem: idem(), legs: legs.map(wireLeg), entry_types: types }); }
+    // Loading a generated slip retains the member's other platform draft.
+    // Only the generated legs require an automated eligibility check.
+    const automated = legs.length === slip.legs.length ? true : slip.legs.map(l => l.id);
+    try { doc = await api("recheck", { idem: idem(), automated, legs: legs.map(wireLeg), entry_types: types }); }
     catch (e) { e.check = checkResult(slip, null, true); throw e; }
     return checkResult(slip, doc, false);
   }
@@ -829,7 +832,7 @@
            percentage on held rows, Auto-build included). The held line keeps its line and the hold reason. */
         const held = !!(row && row.scout && row.scout.chance_withheld);
         if ((Number.isFinite(t) && t <= now) || (row && (row.event.status === "started" || (Number.isFinite(rowAt) && rowAt <= now))) || (got && got.state === "started")) st = "started";
-        else if (held) st = "refused";
+        else if (held || (row && R.me?.features?.ga_guards && gaBlocked(row))) st = "refused";
         else if (got && got.state === "retry") st = "unknown";      /* the server could not check this leg: nothing is claimed either way */
         else if (got) { st = got.state; from = got.from; to = got.to; }
         else if (row) {
@@ -888,6 +891,9 @@
     await loadBoard(rep.sport);
     const rec = R.boards[rep.sport].recs.get(offerKey(rep.book, rep.row_id));
     if (!rec || started(rec)) { say("That line has left the board."); return; }
+    if (gaGuards() && (gaRow(rec) || !rec.offer[rep.side]?.offered || rec.scout?.offer_fact?.actionable === false)) {
+      say("That replacement is no longer eligible. Refresh your slip."); return;
+    }
     const old = T.legs[i], next = makeLeg(rec, rep.side);
     if (T.legs.some((l, j) => j !== i && (l.id === next.id || (l.book === next.book && l.sport === next.sport && l.player_key === next.player_key)))) { say(`${next.player} is already on your slip.`); return; }
     T.legs = T.legs.map((l, j) => (j === i ? next : l));
@@ -1223,6 +1229,7 @@
   /* combined-1204 fix 1c: the draft leg's line is held now (its live record withholds the chance) */
   /* a pick Auto-build can put on a slip by its grade and stake (slip_quality.exclusion's own cut): what "Build around this" is offered on */
   const buildable = (r) => { const s = r && r.scout; if (!s || s.letter_held || s.hold || gaBlocked(r)) return false;
+    if (gaGuards() && (!r.offer?.[s.side]?.offered || s.offer_fact?.actionable === false)) return false;
     const u = r.sport === "cs2" && "units_model" in s ? s.units_model : s.units;
     return (r.sport === "nba" || r.sport === "nfl" ? ["A", "B", "C"] : ["A+", "A", "A-", "B+", "B"]).includes(String(s.grade || "").trim()) && u !== 0; };
   function legWithheld(l) {
