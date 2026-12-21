@@ -16,6 +16,29 @@ COLLEGE = 1024
 # imported this month. Same room, same free-disk rule as college basketball; SPORTS_VLR_CFB_HISTORY_ROOM=0 = 512 again.
 ROOM = {"cbb": "SPORTS_CBB_HISTORY_ROOM", "valorant": "SPORTS_VLR_CFB_HISTORY_ROOM", "cfb": "SPORTS_VLR_CFB_HISTORY_ROOM"}
 RESERVE = 4096 * MIB
+SPLITS = 192
+NHL_SPLITS = 512
+
+
+def split_limit(path, sport):
+    """One bound for NHL split facts on the collector, importer and both reports.
+
+    The first NHL season fills the original allowance before those observations
+    are old enough for archival. Keep enough room for the entire increase in
+    addition to the usual volume reserve. Never resize or prune existing files.
+    """
+    p = Path(path)
+    if (sport != "nhl" or p.name != "history.db" or p.parent.name != "splits"
+            or p.parent.parent.name != sport
+            or os.environ.get("SPORTS_NHL_SPLITS_ROOM", "1").strip() != "1"):
+        return SPLITS
+    try:
+        space = shutil.disk_usage(p.parent)
+        if space.free >= max(RESERVE, space.total // 5) + (NHL_SPLITS - SPLITS) * MIB:
+            return NHL_SPLITS
+    except OSError:
+        pass
+    return SPLITS
 
 
 def limit(path, sport):
@@ -40,8 +63,9 @@ def sizes(target, sports):
     result = {}
     for sport in sorted(sports):
         path = Path(target)/sport/"history.db"
+        split = path.parent / "splits" / "history.db"
         for f, cap, name in ((path, limit(path,sport), sport),
-                             (path.parent/"splits"/"history.db",192,sport+"_splits")):
+                             (split, split_limit(split, sport), sport+"_splits")):
             try:
                 used = f.stat().st_size
                 try:
