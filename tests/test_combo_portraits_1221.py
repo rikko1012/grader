@@ -12,13 +12,52 @@ import img_index as ix
 import workspace_listings as wl
 from sports import board_images
 from sports.tests.conftest import fixture
-from tests.test_img_cache import cache
+from tests.test_board_coverage_1212 import boards, _Srv, _offer  # noqa: F401
+from tests.test_img_cache import cache, png
 from tests.test_paired_board_1214 import source
 
 
 def pair():
     return next(p for p in fixture("pp_nba.json")["included"]
                 if p["type"] == "new_player" and p["attributes"].get("combo"))
+
+
+def test_soccer_keeper_pair_exact_art_on_view_only_board(cache, monkeypatch, boards, tmp_path):
+    import workspace_expansion as expansion
+    from sports import expansion_images
+
+    name = "Alfa + Beta"
+    group = "CMBO_group_123456789abcdefgh"
+    url = f"https://static.prizepicks.com/images/players/{group}.webp"
+    attrs = dict(league_id=14, combo=True, display_name=name, ppid=group, image_url=url)
+    player = dict(type="new_player", id="374983", attributes=attrs)
+    body = {"included": [player]}
+    pid = "soccer:prizepicks:374983"
+    for invalid in (dict(ppid=group + "x"), dict(league_id=5), dict(combo=False),
+                    dict(display_name="Alfa"), dict(image_url=url.replace("CMBO_group", "NFL_player"))):
+        assert not expansion_images.from_body({"included": [dict(player, attributes=dict(attrs, **invalid))]}, "soccer")
+    assert not expansion_images.from_body({"included": [player, dict(player, id="374984")]}, "soccer")
+    assert expansion_images.remember(body, "soccer", tmp_path) == 1
+    offer = _offer("soccer", "pair", player_id=pid, player=name, stat="goalie_saves_combo",
+                   label="Goalie Saves (Combo)", sides={"over": {"multiplier": None}})
+    doc = boards["soccer"]
+    doc.update(offers=[offer], images=expansion_images.for_board(tmp_path, [offer]), research={})
+    snap = expansion.snapshot(_Srv(), "soccer")
+    assert b"static.prizepicks" not in snap["body"]
+    records = json.loads(snap["body"])["records"]
+    row, = records
+    assert row["view_only"] and not row["slip_ok"] and row["player"]["id"] == pid
+    monkeypatch.setattr(ix, "_records", lambda *a: (snap["body"], records, snap))
+    ix.build(None, "soccer")
+    key, = ic._SRC
+    assert key[:2] == ("p", "soccer") and key[2].startswith("duo") and ic._SRC[key] == (url,)
+    assert ic.fetch_one(key, get=lambda _: png()) == "stored"
+    assert json.loads(ix.build(None, "soccer")[1])["p"][pid][0].startswith("/img/p/soccer/duo")
+    row["market"]["stat"] = "saves"
+    assert not json.loads(ix.build(None, "soccer")[1])["p"]
+    row["market"]["stat"] = "goalie_saves_combo"
+    snap["images"][pid] = "https://static.prizepicks.com/images/players/Alfa.png"
+    assert not json.loads(ix.build(None, "soccer")[1])["p"]
 
 
 def test_feed_pair_through_overlay_and_cache_with_both_faces(cache, monkeypatch):

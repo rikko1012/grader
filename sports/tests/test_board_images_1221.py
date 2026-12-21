@@ -185,3 +185,13 @@ def test_manual_name_with_spaces_can_supply_exact_fallback_only():
     url = "https://static.prizepicks.com/images/manual/Test Receiver2.png"
     assert board_images._portrait("nfl", "prizepicks", {"image_url": url, "name": "Test Receiver"}) == url
     assert not board_images._portrait("nfl", "prizepicks", {"image_url": url, "name": "Test Receiver Jr"})
+
+
+def test_manual_name_retains_the_letter_under_a_diacritic():
+    url = "https://static.prizepicks.com/images/manual/Nikola_Vucevic.png"
+    assert board_images._portrait("nba", "prizepicks", {"image_url": url, "name": "Nikola Vučević"}) == url
+    assert not board_images._portrait("nba", "prizepicks", {"image_url": url, "name": "Nikola Vuevi"})
+    inv = board_images.Inventory("prizepicks")
+    for pid, name in (("355177", "Nikola Vučević"), ("355178", "Another Player")):
+        inv.accept({"id": pid, "attributes": {"league": "NBA", "name": name, "image_url": url}})
+    assert inv.owner[url] is None

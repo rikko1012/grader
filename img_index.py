@@ -69,6 +69,17 @@ def _records(srv, sport):
     return body, recs, snap
 
 
+def _duo(sport, pid, links):
+    """Composite art has its own cache namespace, never an individual athlete ID."""
+    import hashlib
+    if (pid.startswith(sport + ":prizepicks:") and isinstance(links, list) and len(links) == 1
+            and isinstance(links[0], str) and re.fullmatch(
+                r"https://static\.prizepicks\.com/images/players/CMBO_group_[A-Za-z0-9_-]{12,80}\.webp", links[0])):
+        token = "duo" + hashlib.sha256((pid + "|" + links[0]).encode()).hexdigest()[:32]
+        return ("p", sport, token), links
+    return None, None
+
+
 def _candidates(sport, rec, extra):
     """-> (player key, [urls]), (team key, [urls], team text) for one record. Exact ids only."""
     pl = rec.get("player") or {}
@@ -89,15 +100,7 @@ def _candidates(sport, rec, extra):
             pkey, purls = ("p", sport, m.group(2)), [ic.espn_headshot(sport, m.group(2))]
         pair = " + " in str(pl.get("name") or "")
         if pair:
-            # Pair art has its own cache namespace and must never borrow a single-player ID.
-            import hashlib
-            links = (extra or {}).get(pid)
-            if (pid.startswith(sport + ":prizepicks:") and isinstance(links, list) and len(links) == 1
-                    and isinstance(links[0], str) and re.fullmatch(
-                        r"https://static\.prizepicks\.com/images/players/CMBO_group_[A-Za-z0-9_-]{12,80}\.webp", links[0])):
-                token = "duo" + hashlib.sha256((pid + "|" + links[0]).encode()).hexdigest()[:32]
-                return (("p", sport, token), links), (None, None, tname)
-            return (None, None), (None, None, tname)
+            return _duo(sport, pid, (extra or {}).get(pid)), (None, None, tname)
         if pid.startswith(sport + ":"):
             links = (extra or {}).get(pid)
             if isinstance(links, list):
@@ -116,12 +119,17 @@ def _candidates(sport, rec, extra):
         if re.fullmatch(r"[a-z]{2,4}", ab):
             tkey, turls = ("t", sport, ab), [ic.espn_logo(sport, ab)]
     else:                                              # soccer / tennis
+        if sport == "soccer" and (rec.get("market") or {}).get("stat") == "goalie_saves_combo":
+            links = [url for source, url in (extra or {}).get(pid, ()) if source == pid]
+            return _duo(sport, pid, links), (None, None, tname)
         urls, token = [], None
         m = ESPN_ID.match(pid)
         if m and m.group(1) == sport:
             urls.append(ic.espn_headshot(sport, m.group(2)))
             token = "e" + m.group(2)
         for source, url in (extra or {}).get(pid, ()):
+            if "cmbo_group" in url.lower():
+                continue
             urls.append(url)
             if token is None:
                 pp = PP_ID.fullmatch(source)
@@ -210,6 +218,12 @@ def _expansion_extra(snap, recs):
         url = ic.safe_url(images.get(source))
         if not url:
             continue
+        if "cmbo_group" in url.lower():
+            if (sport != "soccer" or platform != "prizepicks" or source != pid
+                    or (it.get("offer") or {}).get("stat") != "goalie_saves_combo"
+                    or (r.get("market") or {}).get("stat") != "goalie_saves_combo"
+                    or not re.fullmatch(r"[^+]{1,80} \+ [^+]{1,80}", str((r.get("player") or {}).get("name") or ""))):
+                continue
         if platform == "underdog":
             folder = "fifa" if sport == "soccer" else "tennis"
             if not url.startswith(f"https://assets.underdogfantasy.com/player-images/{folder}/"):

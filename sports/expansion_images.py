@@ -46,6 +46,14 @@ def _pairs(body, sport):
             continue
         key = f"{sport}:prizepicks:{x['id']}"
         url = a.get("image_url")
+        if sport == "soccer" and a.get("combo") is True:
+            # Only the provider's own two-player composite, with the exact
+            # group asset ID. Never use a keeper's individual photo for both.
+            from .pp_portraits import pair
+            from .expansion_offers import PP_SOCCER_LEAGUES
+            league = str(a.get("league_id") or "")
+            yield key, pair(a) if league in map(str, PP_SOCCER_LEAGUES) else None
+            continue
         if (a.get("combo") or not isinstance(url, str) or len(url) > 500
                 or (sport == "tennis" and (str(a.get("league_id", 5)) != "5" or "/" in str(a.get("name"))))):
             yield key, None
