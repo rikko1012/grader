@@ -8,12 +8,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Verify calendar and consistency of player and event identifiers
+      - name: Compare completed stat histories to the league game logs
         shell: python
         run: |
           import json, urllib.request, urllib.error, re, gzip
           from collections import Counter
-          groups='nhl cbb cfb'.split()
+          groups='nhl nba nfl'.split()
           url='https://api.sleeper.app/lines/available?'+'&'.join('sports[]='+s for s in groups)
           req = urllib.request.Request(url, headers={'User-Agent':'PropGrader/1.0 (+https://propsgrader.com)', 'Accept':'application/json','Accept-Encoding':'gzip'})
           try:
@@ -35,25 +35,29 @@ jobs:
               print("catalog-format",k,Counter('ok' if r['market_type']==r['wager_type']+'_over_under_player_'+str(r['subject_id']) else 'other' for r in rows),Counter(type(r['updated_at']).__name__ for r in rows))
               print("catalog-payout",k,Counter('greater' if float(o['payout_multiplier'])>1 else 'small' for r in rows for o in r['options'] if o.get('status')=='active' and o.get('payout_multiplier')))
               print("catalog-period",k,Counter((str(r.get("season")),str(r.get("season_type"))) for r in rows))
-              if k=='nhl': targets=[x for x in rows if x['wager_type']=='shots'][:3]
-              else: targets=rows[:1]
-              for r in targets:
-                  sid=str(r['subject_id'])
-                  if not re.fullmatch('[a-zA-Z0-9_-]{1,32}',sid):continue
+              if k!='nhl':continue
+              ids={'1266':8482077,'1268':8481598,'1339':8477495}
+              for r in rows:
+                  if r['wager_type']!='shots' or r['subject_id'] not in ids:continue
+                  sid=r['subject_id']
+                  red=(r.get('recent_performance') or {}).get('values')
+                  print('catalog-values',sid,type(red).__name__,len(red or []))
+                  if not isinstance(red,list) or not red:continue
+                  if isinstance(red[0],dict):print('catalog-history-columns',sid,sorted(red[0]))
+                  seq=[]
+                  for v in red:
+                      if isinstance(v,dict):
+                          v=next((v[s] for s in ('value','stat','shots','total','actual','stat_value') if s in v),None)
+                      if v is None:continue
+                      if re.fullmatch(r'[0-9]{1,2}(?:\.0+)?',str(v)):seq.append(int(float(v)))
+                  if not seq:continue
                   time.sleep(1.1)
-                  req=urllib.request.Request("https://api.sleeper.app/players/"+k+"/"+sid,headers={'User-Agent':'PropGrader/1.0 (+https://propsgrader.com)', 'Accept':'application/json'})
+                  req=urllib.request.Request("https://api-web.nhle.com/v1/player/"+str(ids[sid])+"/game-log/20262027/2",headers={'User-Agent':'PropGrader/1.0 (+https://propsgrader.com)', 'Accept':'application/json'})
                   try:
-                      with urllib.request.urlopen(req,timeout=10) as rr:p=json.loads(rr.read(100_000))
+                      with urllib.request.urlopen(req,timeout=14) as rr:p=json.loads(rr.read(800_000))
                   except urllib.error.HTTPError as err:
-                      print('catalog-player-http',k,err.code)
-                      if err.code in (401,403,429):raise SystemExit(0)
+                      print('catalog-log-http',sid,err.code)
+                      if err.code in (401,403,429):break
                       continue
-                  if not isinstance(p,dict):continue
-                  print('catalog-roster',k,{z:str(p.get(z,''))[:36] for z in ('sport','team','first_name','last_name','espn_id','player_id','stats_id')})
-                  if k!='nhl':continue
-                  h=r.get('recent_performance')
-                  print('catalog-history',k, type(h).__name__,str(list(h.keys())[:5]) if isinstance(h,dict)else len(h or []))
-                  seq=h if isinstance(h,list) else [v for v in h.values() if isinstance(v,dict)] if isinstance(h,dict) else []
-                  if len(seq)>0 and isinstance(seq[0],dict):
-                      print('catalog-stats',list(seq[0])[:32])
-                      print('catalog-results',[{z:str(x[z])[:32] for z in ('date','game_id','game_date','stat','stat_value','shots','value','opponent','stats_value','points','team','actual','total','outcome') if z in x and type(x[z]) in [int,str,float]} for x in seq[:10] if isinstance(x,dict)])
+                  actual=[x.get('shots')for x in sorted(p.get('gameLog',[]),key=lambda g:g['gameDate'],reverse=True)]
+                  print('catalog-completed',sid,'observed',seq[:10],'official shots',actual[:10], 'oriented',[seq==q[:len(seq)] or seq[::-1]==q[:len(seq)] for q in [actual,actual[1:]]])
