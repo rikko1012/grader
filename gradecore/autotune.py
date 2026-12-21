@@ -593,9 +593,14 @@ def _cursor(doc):
 
 
 def _rid(r):
-    """A settled row's identity INCLUDING its outcome (a correction is a new row)."""
-    return hashlib.sha256(json.dumps([r.get("key"), r.get("side"), r.get("cls") or STD, str(r.get("ev")), str(r.get("t")),
-                                      round(float(r["p"]), 6), int(r["y"])]).encode()).hexdigest()[:16]
+    """A settled row's identity INCLUDING its outcome (a correction is a new row): the reader's own id (rid: a forecast /
+    receipt id) when it has one, so a re-derived chance (a px-1 re-map) never makes old rows look new; else its fields."""
+    if r.get("rid"):
+        body = ["rid", str(r["rid"]), int(r["y"])]
+    else:
+        body = [r.get("key"), r.get("side"), r.get("cls") or STD, str(r.get("ev")), str(r.get("t")), round(float(r["p"]), 6),
+                int(r["y"])]
+    return hashlib.sha256(json.dumps(body).encode()).hexdigest()[:16]
 
 
 def _seen_path(d, sport):

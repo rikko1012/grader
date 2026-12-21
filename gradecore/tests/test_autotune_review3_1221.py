@@ -170,3 +170,14 @@ def test_drift_schedule_with_a_baseline_layer_never_compounds(tmp_path):
     effect = [a - b for a, b in zip(won, lost)]
     assert effect[0] > 0.01 and all(e <= effect[0] + 1e-9 for e in effect), effect
     assert effect[-1] == pytest.approx(0.0, abs=1e-9) and max(won) < 0.60
+
+
+def test_seen_ledger_keys_on_the_reader_id_so_a_remapped_chance_is_not_new(tmp_path):
+    rows = [_row("pts|full_game", "over", 0.7, i % 2, NOW - timedelta(days=3, hours=i), f"g{i}", rid=f"f{i}") for i in range(40)]
+    at.daily("soccer", rows, d=tmp_path, now=NOW - timedelta(days=1))
+    remapped = [dict(r, p=0.69) for r in rows]                             # px-1 re-derived every chance: same forecasts
+    r = at.daily("soccer", remapped, d=tmp_path, now=NOW)
+    assert r["judge"]["verdict"] == "no_rows"                               # nothing new to judge (no leakage)
+    flipped = [dict(remapped[0], y=1 - remapped[0]["y"])] + remapped[1:]     # a corrected outcome IS new
+    r = at.daily("soccer", flipped, d=tmp_path, now=NOW + timedelta(days=1))
+    assert r["judge"]["n"] == 1

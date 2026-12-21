@@ -1165,6 +1165,12 @@ def auto_tune_view(league, stat, po, pu, pp, model, base=None, cls=None):
         ref = (base["po"], base["pu"], base.get("pp", pp)) if base else (po, pu, pp)
         if autotune.no_higher(three, ref) is None:
             return None
+        # review 3: the quote holds (rg-1203 role, ue-1204 / bd-1204 / cw-1204 at ROLE_P, sg-2 at CERTAIN_P) read the shown
+        # pair and the raw one; a base layer that sits ABOVE the raw chance at or over ROLE_P may be what fires a hold, so
+        # the map never replaces it there (lowering it could release the hold)
+        top = max(ref[0], ref[1])
+        if top >= ROLE_P - 1e-12 and top > max(float(po), float(pu)) + 1e-12:
+            return None
         return {"po": round(three[0], 6), "pu": round(three[1], 6), "pp": round(three[2], 6),
                 "raw": [round(float(po), 6), round(float(pu), 6), round(float(pp or 0.0), 6)],
                 "v": autotune.tag(block), "mode": "A", "src": "auto"}

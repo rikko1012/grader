@@ -126,9 +126,9 @@ def sm1_rows(learning, inputs, league, now, store=None, counts=None):
             key = (ev, plat, _offer_id(rid, plat) if rid else fid, st, float(line))
             cur = last.get(key)
             if cur is None or (fat or "") > (cur[5] or ""):
-                last[key] = (st, float(line), po, pu, float(value), fat, sat, ev, rid)
+                last[key] = (st, float(line), po, pu, float(value), fat, sat, ev, rid, fid)
         out = []
-        for st, line, po, pu, value, fat, sat, ev, rid in last.values():
+        for st, line, po, pu, value, fat, sat, ev, rid, fid in last.values():
             fv = _favoured(po, pu)
             if fv is None:
                 continue
@@ -139,7 +139,8 @@ def sm1_rows(learning, inputs, league, now, store=None, counts=None):
             side, p = fv
             won = (value > line) if side == "over" else (value < line)
             out.append({"key": f"{st}|full_game", "side": side, "p": p, "y": 1 if won else 0, "t": fat or sat,
-                        "known": sat or fat, "ev": ev, "cls": at.line_class(variant), "actual": value})
+                        "known": sat or fat, "ev": ev, "cls": at.line_class(variant), "actual": value,
+                        "rid": f"sm1:{fid}"})             # review 3: the seen ledger keys on the forecast, not on p
     finally:
         lcon.close()
         for c in (icon, scon):
@@ -230,7 +231,7 @@ def expansion_rows(sport, now, counts=None):
                     continue
                 last[key] = (f.get("made_at"), (sys.intern(f"{f.get('stat')}|{f.get('scope')}"), fv[0] == "over", fv[1],
                                                 outcome == fv[0], g.get("projection"), actual, known,
-                                                sys.intern(str(ident.get("event_id")))))
+                                                sys.intern(str(ident.get("event_id"))), f.get("id")))
     finally:
         con.close()
     out = []
@@ -238,9 +239,10 @@ def expansion_rows(sport, now, counts=None):
         made, row = last.popitem()[1]
         if row is None:
             continue
-        key, over, p, won, proj, actual, known, ev = row
+        key, over, p, won, proj, actual, known, ev, fid = row
         out.append({"key": key, "side": "over" if over else "under", "p": p, "y": 1 if won else 0, "t": made,
-                    "known": known or made, "ev": f"{sport}:{ev}", "proj": proj, "actual": actual})
+                    "known": known or made, "ev": f"{sport}:{ev}", "proj": proj, "actual": actual,
+                    **({"rid": f"exp:{fid}"} if fid else {})})   # review 3: a px-1 re-map of p is not a new row
     out.reverse()
     return out
 

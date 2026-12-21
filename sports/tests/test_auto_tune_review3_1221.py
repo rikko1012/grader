@@ -33,3 +33,20 @@ def test_board_quote_with_no_line_class_is_never_mapped(monkeypatch):
     monkeypatch.setattr(at, "live", lambda league: calls.append(league) or {"tables": {}})
     assert board_view.auto_tune_view("nba", "points", 0.6, 0.4, 0.0, "sm-1", None, None) is None
     assert calls == []                                                           # not even looked up
+
+
+def test_board_map_never_replaces_a_base_layer_that_fires_a_role_hold(monkeypatch):
+    # the quote holds read (shown pair) + (raw pair); a base layer ABOVE the raw chance at >= ROLE_P (raw .84 -> base .87)
+    # may be what fires rg-1203 / ue-1204 / bd-1204 - lowering it would release that hold, so the base layer serves
+    from sports import board_view
+    from sports.model import cal
+    lower = {"x": list(at.GRID), "y": [max(at.FLOOR, y - 0.03) for y in at.identity_table()["y"]]}
+    block = {"name": "auto-nba-x", "sha": "0" * 16, "tables": {"*|over": at.identity_table(), "*|under": at.identity_table(),
+                                                                "points|full_game|over": lower}}
+    monkeypatch.setattr(at, "live", lambda league: block)
+    monkeypatch.setattr(cal, "market_on", lambda lg, st, weights=None: False)
+    held = {"po": 0.87, "pu": 0.13, "pp": 0.0}
+    assert board_view._top_chance((held["po"], held["pu"], 0.84, 0.16)) >= board_view.ROLE_P    # off: the hold fires
+    assert board_view.auto_tune_view("nba", "points", 0.84, 0.16, 0.0, "sm-1", held, "standard") is None
+    ok = board_view.auto_tune_view("nba", "points", 0.82, 0.18, 0.0, "sm-1", {"po": 0.80, "pu": 0.20, "pp": 0.0}, "standard")
+    assert ok["src"] == "auto" and ok["po"] < 0.80                            # an ordinary lowering still serves

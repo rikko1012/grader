@@ -63,3 +63,18 @@ def test_cs2_board_never_moves_a_chance_from_under_the_95_percent_guard(monkeypa
     out = esports_cal.cs2_rows(json.loads(json.dumps(rows)))
     assert out[0] == rows[0]                                                 # 96.5%: untouched
     assert out[1]["p"] < 0.72 and out[1]["units"] <= 1.5                     # below the guard: lowered as before
+
+
+def test_cs2_goblin_card_never_reads_the_standard_map(monkeypatch):
+    import esports_cal
+    _version(over_wins=False, under_wins=False)
+    monkeypatch.setenv("AUTO_TUNE", "1")
+    at.reset_cache()
+
+    def card(lt):
+        return {"grade": {"prop": "hs", "line_type": lt, "p_more": 0.3, "p_less": 0.7, "grade": "C", "grade_less": "B+",
+                          "units": 0.0, "units_less": 1.0},
+                "verdict": {"side": "Less", "p": 0.7, "grade": "B+", "units": 1.0, "prop": "hs"}, "scope": "12"}
+    std, gob = esports_cal.cs2_card(card("standard")), esports_cal.cs2_card(card("goblin"))
+    assert std["grade"]["p_less"] < 0.7 and std["verdict"]["p"] < 0.7                 # the standard card is lowered
+    assert gob["grade"] == card("goblin")["grade"] and gob["verdict"] == card("goblin")["verdict"]   # the goblin is not

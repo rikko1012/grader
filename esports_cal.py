@@ -121,7 +121,7 @@ def _confidence(p):
     return "high" if p >= 0.68 else "medium" if p >= 0.63 else "small" if p >= 0.57 else "low"
 
 
-def calibrate_verdict(x, prop, obj=None, tag=None, scope=None):
+def calibrate_verdict(x, prop, obj=None, tag=None, scope=None, cls=None):
     """One verdict-shaped dict (board row, card verdict, ladder chip: side More / Less, p, grade, units, reason, ...) -> a
     NEW dict with the calibrated chance, letter and stake, or x itself when the layer does not apply."""
     obj = obj if obj is not None else _obj()
@@ -131,7 +131,8 @@ def calibrate_verdict(x, prop, obj=None, tag=None, scope=None):
     if side is None:
         return x
     raw = float(x["p"])
-    c = _side_chance(obj, prop, scope or x.get("scope"), side, raw, at.line_class(x.get("odds_type") or x.get("line_type")))
+    lt = x.get("odds_type") or x.get("line_type")       # review 3: the row's own line type, else the card's (cls)
+    c = _side_chance(obj, prop, scope or x.get("scope"), side, raw, at.line_class(lt) if lt or cls is None else cls)
     if c is None:
         return x
     out = dict(x, p=round(c, 3), p_raw=x["p"], cal_v=tag or _tag(obj))
@@ -176,14 +177,14 @@ def cs2_rows(rows):
     return [cs2_row(x, obj, tag) for x in rows or []]
 
 
-def _grade_block(g, side, obj, tag, scope=None):
+def _grade_block(g, side, obj, tag, scope=None, cls=at.STD):
     """The card's Over / Under block (res["grade"]) with calibrated chances, letters and stakes; raw kept beside."""
     raw_more, raw_less = g.get("p_more"), g.get("p_less")
     if raw_more is None or raw_less is None:
         return g
     s = raw_more + raw_less
     q = raw_more / s if s > 0 else 0.5
-    pr = _pair(obj, g.get("prop"), scope, q, side)
+    pr = _pair(obj, g.get("prop"), scope, q, side, cls)
     if pr is None:
         return g
     cm, cl = pr
@@ -212,13 +213,14 @@ def cs2_card(res):
     v = res.get("verdict") if isinstance(res.get("verdict"), dict) else None
     prop = (g or {}).get("prop")
     scope = res.get("scope") or (g or {}).get("scope") or "12"
+    cls = at.line_class((g or {}).get("line_type") or res.get("line_type"))   # review 3: a goblin / demon card is its own class
     if g and "p_more" in g:
         side = SIDE.get((v or {}).get("side")) or ("over" if (g.get("p_more") or 0) >= (g.get("p_less") or 0) else "under")
-        out["grade"] = _grade_block(g, side, obj, tag, scope)
+        out["grade"] = _grade_block(g, side, obj, tag, scope, cls)
     if v:
-        out["verdict"] = calibrate_verdict(v, prop, obj, tag, scope)
+        out["verdict"] = calibrate_verdict(v, prop, obj, tag, scope, cls)
     if isinstance(res.get("ladder"), list):
-        out["ladder"] = [calibrate_verdict(x, prop, obj, tag, scope) if isinstance(x, dict) else x for x in res["ladder"]]
+        out["ladder"] = [calibrate_verdict(x, prop, obj, tag, scope, cls) if isinstance(x, dict) else x for x in res["ladder"]]
     if isinstance(res.get("dist_view"), dict):
         out["dist_view"] = dict(res["dist_view"], note="The model's own distribution for this total, before calibration to settled results")
     return out
