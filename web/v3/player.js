@@ -379,7 +379,14 @@
   }
   function toText(kind, v) {
     if (!num(v)) return '';
-    if (kind === 'chance') return v > .99 ? '>99%' : v < .01 ? '<1%' : Math.round(v * 100) + '%';
+    if (kind === 'chance') {
+      if (v > .99 || v < .01) return v > .99 ? '>99%' : '<1%';
+      // A half-point midpoint such as 40.5% has a 59.5% complement. Show the
+      // half rather than round both up. Independent contracts keep their own prices.
+      var tenths = Math.round(v * 1000);
+      if (tenths % 10 === 5 && Math.abs(tenths / 1000 - v) < 1e-9) return (tenths / 10) + '%';
+      return Math.round(v * 100) + '%';
+    }
     var dec = kind === 'decimal' ? v : v > 0 ? 1 + v / 100 : 1 - 100 / v;
     if (dec <= 1) return '';
     if (window.GraderOddsFormat && window.GraderOddsFormat() === 'decimal') return dec.toFixed(2);
