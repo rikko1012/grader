@@ -812,12 +812,22 @@ def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
         out["books"] = _ingest_books(con, lg, resolver)
     if "games" in sources:
         from . import kalshi_window
-        window = None
-        if CONCURRENCY <= 1 and "espn" in sources and "kalshi" not in sources and kalshi_window.stalled(league, time.time()):
-            wanted = kalshi_window.listed(league, time.time(), resolver)
-            if wanted:
-                window = {"wanted": wanted}
-        out["games"] = _ingest_games(lg, window) if window else _ingest_games(lg)
+        window = {}
+
+        def at_game_slot():
+            # Roster, injury and ESPN context work can outlast a provider hold.
+            # Check eligibility at the already due games read, once. Only local
+            # hints and the in-memory resolver here; canonical writes stay below.
+            at = time.time()
+            if kalshi_window.stalled(league, at):
+                wanted = kalshi_window.listed(league, at, resolver)
+                if wanted:
+                    window["wanted"] = wanted
+                    return window
+            return None
+
+        share = CONCURRENCY <= 1 and "espn" in sources and "kalshi" not in sources
+        out["games"] = _ingest_games(lg, at_game_slot) if share else _ingest_games(lg)
         # The game lease, store and collection lock have all been released before touching the canonical store.
         if window and "read" in window:
             out["player_prices"] = _save_player_batch(con, lg, resolver, window["read"])
