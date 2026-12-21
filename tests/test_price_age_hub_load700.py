@@ -205,8 +205,12 @@ def _held(s):
 def _lettered(s):
     # sm-1 allocates 0U to these synthetic NFL rows. Keep the pre-expiry
     # letter, side and chance test and require the *exact* stake in both price-age modes.
-    return (s.get("grade") in GRADES and s.get("side") in ("over", "under")
-            and s.get("units") == 0 and s.get("stake_reason") == "Stakes remain 0."
+    # ga-1 (owner 2026-12-21, SPORTS_STAKE_OPEN default open): the letter's stake from the sports-sp-1 table instead.
+    import workspace_sports as ws
+    stake = ((s.get("units") == ws.GA_STAKES.get(s.get("grade")) and s.get("stake_reason") == ws.GA_STAKE_TEXT)
+             if ws.ga_stake_open() and s.get("grade") in ws.GA_STAKES
+             else (s.get("units") == 0 and s.get("stake_reason") == "Stakes remain 0."))
+    return (s.get("grade") in GRADES and s.get("side") in ("over", "under") and stake
             and s.get("p_over") is not None and not s.get("hold"))
 
 

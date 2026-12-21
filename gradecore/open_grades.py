@@ -40,19 +40,14 @@ SWITCHES = {
     "SPORTS_NBA8_OPEN": "nba8: all 8 extra NBA stats on every platform/variant",
     # New sports (WNBA, CBB, CFB, MLB, NHL, Valorant, CoD)
     "SCOUT_NEWSPORTS_OPEN": "ns-gp-1: letters/stakes/slips without an NS-REL-3 release artifact or pass table",
-    "NS_BASE4_OPEN": "ns-base-4: forecasts with 0+ games (population prior), sport-wide/cross-league population fallback",
     # Soccer / tennis (expansion)
     "EXPANSION_OPEN": "elig-1/hc-1/elig-1f/units elig-1s,1d,1p,1c/thin-3/doubles-1/reliability FAILED+EXTREME arms off",
     "EXPANSION_STAKE_OPEN": "expansion letters get units from the gradecore stake policy",
     # CS2
     "CS2_SEL1_OPEN": "sel-1 off for CS2 kills: A-B letters and stakes kept",
-    "CS2_SAMPLE_OPEN": "Gate D: no 0U (<5 maps) / 1.5U (<10 maps) sample caps",
-    "CS2_SOFT_MARKET_OPEN": "soft-market 1.5U cap off",
     # LoL / Dota
     "LOL_STAKE_OPEN": "LoL letters get units from the stake policy (no 300-settled restriction)",
     "SCOUT_DOTA_GRADES_OPEN": "dota-gp-1: letters for any model version and any cell (no DOTA-REL-1 artifact needed)",
-    # New models for markets that had none
-    "GA_MODELS_OPEN": "ga-models-1: estimates for markets with no model (periods, priors, fantasy, binary TD)",
 }
 
 

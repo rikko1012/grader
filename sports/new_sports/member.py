@@ -454,7 +454,9 @@ def _release_env(root, sport, offer, env):
     out = gate.env_for(root, sport, offer, env)
     # ga-1: the open policy (SCOUT_NEWSPORTS_OPEN) still obeys the sport's own letter switch (SCOUT_<S>_GRADES / VAL_GRADES /
     # COD_GRADES / the release switch = 0): an owner kill switch keeps the sport fail-closed.
-    if not gate.grades_on(sport, env if env is not None else os.environ):
+    e = env if env is not None else os.environ
+    if not gate.grades_on(sport, e) or not isinstance(offer, dict) or not gate._platform_on(offer.get("platform"), e):
+        # also a paused platform / collector / settlement rule (the same authority env_for withdraws)
         out = {**dict(out if out is not None else os.environ), "SCOUT_NEWSPORTS_OPEN": "0"}
     return out
 

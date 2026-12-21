@@ -150,10 +150,16 @@ def _ga_key():
 # same constants (sports/board_view sg-1 ratio RATIO_LOW / RATIO_HIGH / RATIO_MIN_LINE, sg-2 MU_FLOOR / CERTAIN_P). Applies only
 # to a decision the ga-1 override lettered: the owner's own pinned override and artifact paths are exactly as before.
 GA_RATIO_LOW, GA_RATIO_HIGH, GA_RATIO_MIN_LINE, GA_MU_FLOOR, GA_CERTAIN_P = 0.25, 4.0, 2.0, 0.05, 0.999
+# xrg-1 / extreme_check rule (a) (= sports/expansion_elig RATIO_*): a >= 85% side whose projection is over 2x the line (Over)
+# or under half of it (Under), line >= 1
+GA_X_P, GA_X_LOW, GA_X_HIGH, GA_X_MIN_LINE = 0.85, 0.5, 2.0, 1.0
 
 
 def ga_implausible(projection, line, chances):
-    """-> 'ratio_low' / 'ratio_high' / 'floor' / 'certain' / None for one Dota forecast."""
+    """-> 'ratio_low' / 'ratio_high' / 'floor' / 'certain' / 'extreme' / None for one Dota forecast. chances = {side: p}
+    (or a tuple of chances: then the side rule cannot run)."""
+    sides = chances if isinstance(chances, dict) else {}
+    chances = tuple(sides.values()) if isinstance(chances, dict) else tuple(chances)
     try:
         line = float(line)
         mu = None if projection is None else float(projection)
@@ -168,6 +174,11 @@ def ga_implausible(projection, line, chances):
         return 'floor'
     if any(_num(c) and c >= GA_CERTAIN_P - 1e-12 for c in chances):
         return 'certain'
+    if mu is not None and line >= GA_X_MIN_LINE:
+        for side, c in sides.items():
+            if _num(c) and c >= GA_X_P - 1e-12 and ((side == 'over' and mu > GA_X_HIGH * line) or
+                                                    (side == 'under' and mu < GA_X_LOW * line)):
+                return 'extreme'
     return None
 
 
@@ -426,7 +437,7 @@ def _view(body, facts, artifact, decision, reasons_list):
             'lane': lane}
     held = None
     if decision.get('override') == dota_policy.GA_OVERRIDE and decision.get('letters'):
-        held = ga_implausible(body.get('projection'), ident.get('line'), tuple((decision.get('chances') or {}).values()))
+        held = ga_implausible(body.get('projection'), ident.get('line'), dict(decision.get('chances') or {}))
         if held:
             view['hold'] = held
     if held or not (decision.get('letters') and decision.get('letter') and decision.get('chosen_side') in sides):

@@ -228,3 +228,53 @@ def test_expansion_keep_guards(monkeypatch):
                        _fitted(8, "passed"), {}, frozenset(), 5)
     assert unknown["units"] == 0.0                                                   # payout unknown stays 0U
 
+
+
+# ---------------------------------------------------------------- new sports end to end (member.run -> member.board)
+
+@pytest.mark.parametrize("sport,stat,scope,switch", [
+    ("wnba", "points", "full_game", "SCOUT_NEW_SPORTS_PRIZEPICKS"),
+    ("cbb", "points", "full_game", "SCOUT_NEW_SPORTS_SHADOW"),
+    ("valorant", "kills", "maps1_2", "SCOUT_VALCOD_PP_RULES"),
+    ("cod", "kills", "map1", "SCOUT_NEW_SPORTS_PRIZEPICKS"),
+])
+def test_new_sports_board_letters_at_default_and_a_pause_withdraws_them(tmp_path, sport, stat, scope, switch):
+    import json
+    from sports.new_sports import member
+    from sports.tests import test_new_sports_member_1211 as M
+    M.clock()
+    env = M.on(sport)
+    o = M.offer(sport, "ga", stat=stat, scope=scope)
+    M.offers_file(tmp_path, sport, [o])
+    M.put(tmp_path, M.receipt(o, p_over=.60))
+    member.run(tmp_path, env=env, sports=[sport])
+
+    def row(config):
+        status, body = member.board(tmp_path, sport, env=config)
+        assert status == 200
+        return M.joined(json.loads(body))[0]
+
+    active = row(env)
+    pol = active["policy"]
+    assert pol["letters"] and pol["letter"] not in (None, "Lean") and pol["chosen_side"] == "over" and pol["slip_ok"]
+    paused = row({**env, switch: "0"})["policy"]                  # a paused platform / collector / rule: no letter
+    assert not paused["letters"] and paused["letter"] is None and paused["stake_units"] == 0 and not paused["slip_ok"]
+    rolled = row({**env, "SCOUT_NEWSPORTS_OPEN": "0"})["policy"]
+    assert not rolled["letters"] and rolled["letter"] is None
+    assert row(env)["policy"]["letters"]
+
+
+def test_new_sports_board_holds_an_implausible_row(tmp_path):
+    import json
+    from sports.new_sports import member
+    from sports.tests import test_new_sports_member_1211 as M
+    M.clock()
+    env = M.on("wnba")
+    o = M.offer("wnba", "ga-x", stat="points", scope="full_game")
+    M.offers_file(tmp_path, "wnba", [o])
+    r = M.receipt(o, p_over=.9996)
+    M.put(tmp_path, r)
+    member.run(tmp_path, env=env, sports=["wnba"])
+    status, body = member.board(tmp_path, "wnba", env=env)
+    pol = M.joined(json.loads(body))[0]["policy"]
+    assert not pol["letters"] and pol["letter"] is None and pol.get("hold") == "certain"

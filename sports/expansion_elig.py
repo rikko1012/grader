@@ -38,14 +38,16 @@ import os
 #       research read of the player's facts did not finish or errored) STAYS: that is a failed read, not an evidence gate
 #     - xrg-1 (the ratio plausibility guard, rg-1203 constants) is ON in its place: a >= 85% letter whose projection is over
 #       2x / under half the line is still held
-#   EXPANSION_STAKE_OPEN (default open): a soccer / tennis letter gets the shared policy's quarter-Kelly stake against the
-#     platform's published standard break-even (gradecore.policy.stake_for), instead of the walk-forward tier's 0U. A line
-#     whose payout is not published (letter_basis chance_payout_unknown) stays 0U with that factual reason.
+#   EXPANSION_STAKE_OPEN (default open): a soccer / tennis PrizePicks standard letter gets the shared policy's quarter-Kelly
+#     stake against the published standard break-even (gradecore.policy.stake_for), instead of the walk-forward tier's 0U. A
+#     line whose payout is not published (letter_basis chance_payout_unknown) stays 0U with that factual reason; an Underdog
+#     line keeps its 0U (its per-side multiplier is not in the forecast result, so the break-even is not exact here).
 # tt-cap-1 (TENNIS_THIN_LEAN_CAP, default OFF) and the owner's own switches are untouched. This module stays a post-layer of
 # the frozen expansion_forecasts.make_forecast (that file is not edited); new forecast ids follow from the new payloads.
 GA_VERSION = 'ga-1'
 UNCAP_VERSIONS = ('thin-3-lean-cap',)          # expansion_forecasts.LEAN_CAP_VERSION (thin-3 and doubles-1 share it)
 UNCAP_REASONS = ('Lean: no past games at this stat.', 'Lean: population model missed its test.')
+GA_STAKE_PLATFORMS = ('prizepicks',)          # fixed standard payout (no per-side multiplier): the break-even is exact
 GA_STAKE_REASON = 'Stake from the shared policy: quarter Kelly on the model chance against the published break-even.'
 
 ZERO_VERSION = 'elig-1'
@@ -254,6 +256,10 @@ def _ga_stake(result):
     grade = result.get('grade')
     if grade in (None, LEAN) or result.get('lean_cap') or result.get('letter_basis') == 'chance_payout_unknown':
         return result
+    if result.get('platform') not in GA_STAKE_PLATFORMS:
+        # Underdog prices each side with its own multiplier; make_forecast graded with it but the result does not carry it, so
+        # this layer cannot size that stake exactly: the row keeps its letter and its tier's 0U.
+        return result
     from gradecore import payouts, policy
     try:
         p = float(result['p_side'])
@@ -285,7 +291,13 @@ def _apply_round2(out, fitted, min_games):
 def carry_ok(entry, facts, inputs, min_games):
     """Addendum 2 section 5: may publish() carry this previous publication? False when it holds a letter the holds above
     would now take to Lean (facts: the offer's current research entry, or None when the offer is not on the board - then
-    elig-1, elig-1f and xrg-1 can decline it from the stored entry alone). Every flag off: always True (main's carry)."""
+    elig-1, elig-1f and xrg-1 can decline it from the stored entry alone). Every flag off: always True (main's carry).
+    ga-1 (open): an entry held by a cap or hold ga-1 opened is never carried (it is re-made on the next run with its letter)."""
+    if ga_open() and isinstance(entry, dict):
+        cap = entry.get('lean_cap') or {}
+        if cap.get('version') in UNCAP_VERSIONS + (ZERO_VERSION, FAILED_VERSION) or (
+                cap.get('version') == COVERAGE_VERSION and cap.get('facts') != 'incomplete'):
+            return False
     if (not isinstance(entry, dict) or entry.get('grade') in (None, LEAN) or
             not (zero_on() or coverage_on() or failed_on() or ratio_on())):
         return True

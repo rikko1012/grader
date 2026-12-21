@@ -85,3 +85,5 @@ def test_dota_keep_guard():
     assert de.ga_implausible(90.0, 20.5, (0.9, 0.1)) == "ratio_high"
     assert de.ga_implausible(21.0, 20.5, (0.9995, 0.0005)) == "certain"
     assert de.ga_implausible(21.0, 20.5, (0.55, 0.45)) is None
+    assert de.ga_implausible(1.6, 3.5, {"over": 0.12, "under": 0.88}) == "extreme"      # xrg-1 rule: >= 85% and under 0.5x
+    assert de.ga_implausible(3.2, 3.5, {"over": 0.12, "under": 0.88}) is None
