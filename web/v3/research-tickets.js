@@ -35,7 +35,7 @@
     already_tracked:'This price is already in your records. Check the archive too.',
     missing:'This record is no longer available. Refresh your records.',
     limit:'You have 100 records. Remove an archived record to make room.',
-    no_final:'No verified final is available yet. The saved price is unchanged.',
+    no_final:'No verified final score. Your saved price stays the same.',
     rate_limit:'Please wait a moment before checking again.',
     account_changed:'Your account changed. Reload to see your records.'
   };
@@ -153,7 +153,7 @@
           ${showRecords?act('reload','Refresh records','',busy)+act('archive-tab',showArchive?'Active ('+active.length+')':'Archive ('+archived.length+')','',busy):''}</div>
           <div class="rt-note" role="status"${fault?' data-error="true"':''}>${esc(note)}</div>
           ${showRecords&&history?`<div class="rt-desc">${showArchive?'Archived':'Tracked'} · ${active.length+archived.length} of 100 records used</div>
-            <div class="rt-history">${list.map(x=>row(x.offer,x,false)).join('')||'<div class="rt-empty">No records here yet.</div>'}</div>`:''}
+            <div class="rt-history">${list.map(x=>row(x.offer,x,false)).join('')||'<div class="rt-empty">No records here.</div>'}</div>`:''}
         </div>`;
       }
       return `<div class="rt-wrap"><button type="button" class="rt-head" data-rt="panel" data-rt-id="${where}" aria-expanded="${expanded}">

@@ -206,7 +206,7 @@
     const f = c.fields.get(key);
     const text = f?.numeric ? vals[0] === vals[1] ? String(vals[0]) : vals.join('–') : vals.join(key === 'maps' ? ' + ' : ', ');
     const likely = key === 'maps' && c.r.sport === 'cs2' && categories(c.research?.tonight || {}, key).join(' + ') === text;
-    return (likely ? 'Likely maps' : f?.label || fieldTitle(key)) + ' · ' + text;
+    return (likely ? 'Projected maps' : f?.label || fieldTitle(key)) + ' · ' + text;
   }
   function identity(r) {
     return {sport: r.sport, book: r.offer.platform, id: r.offer.offer_id, revision: r.offer.revision,
@@ -1367,7 +1367,7 @@
     const body = (fields.length ? '<div class="v3s-conditions">' + fields.map(([label, value, path]) =>
       '<div>' + icon(path) + '<small>' + esc(label) + '</small><b>' + esc(value) + '</b></div>').join('') + '</div>' : '')
       + (when ? '<p>' + esc(when) + '</p>' : '')
-      + (w.indoor === true && (fields.length || sky) ? '<p>Outdoor conditions may differ from conditions inside the venue.</p>' : '')
+      + (w.indoor === true && (fields.length || sky) ? '<p>Outdoor conditions only. This venue is indoors.</p>' : '')
       + explore(c, ['stats.wind_mph', 'stats.temperature_f']);
     return sportPanel(place.join(' · ') || 'Game weather', site, body, w);
   }
