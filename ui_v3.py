@@ -129,12 +129,22 @@ def tour_on():
     return os.environ.get("SCOUT_TOUR", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+# changelog-bell-1220 (WAVE_B_SPEC S22, bell_feed.py): the bell, What's new, Share to Discord (bell.*) and the per-page tours on the
+# walkthrough engine (page-tours.js, after tour.js) - appended to the member bundles only while SCOUT_WB_POLISH=1 (server DEFAULT_ON;
+# Render "0" = the bundles' earlier bytes). Kept out of BUNDLES so that table stays one line per bundle for the other tracks.
+POLISH_PARTS = {"member.css": ("bell.css",), "member.js": ("bell.js", "page-tours.js")}
+
+
 def bundle(name):
     parts = BUNDLES[name]
     if name.startswith("member.") and os.environ.get("SCOUT_CS2_COMPARE") == "0":
         parts = tuple(p for p in parts if p not in ("duos.css", "duos.js", "duo-card.js"))
     if not tour_on():
         parts = tuple(p for p in parts if p not in TOUR_PARTS)
+    # --- changelog-bell-1220 (SCOUT_WB_POLISH, server DEFAULT_ON): bell + What's new + Share to Discord + page tours, last ---
+    if name in POLISH_PARTS and os.environ.get("SCOUT_WB_POLISH", "").strip() == "1":
+        parts = tuple(parts) + POLISH_PARTS[name]
+    # --- /changelog-bell-1220 ---
     mtimes = tuple((V3 / p).stat().st_mtime for p in parts)
     hit = _BUNDLE.get(name)
     if hit and hit[0] == mtimes:

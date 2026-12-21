@@ -73,6 +73,14 @@ export function mount(C) {
   /* tour-1220: what this page's /me answer already said (features, sports), read only, for the walkthrough and guide. No request.
      Defined only while /me says the tour is on (SCOUT_TOUR): with the flag off the page has no getter at all. */
   if(R.me?.features?.tour===true)window.GraderMe=()=>({features:JSON.parse(JSON.stringify(R.me?.features||{})),sports:allowed(),labels:{...SPORTS},alerts:ALERT_WORD});
+  /* changelog-bell-1220 (the bell in the member bundle): read-only view of this page's rows, saved filters, starred players and Live highlight notices,
+     the hub's own matcher, and its checked open path (openPending: a gone or started offer says so). No request, nothing written. */
+  window.GraderBell=()=>({records:boardSource(),notices:H.notices.slice(),alerts:H.alerts.slice(),watch:H.watch.slice(),
+    matches:(r,f)=>matches(r,{sport:'all',book:'all',side:'all',minGrade:'all',...f}),key,playerKey,graded:r=>graded(r),
+    unavailable:r=>!!unavailableReason(r)||C.started(r),
+    edge:r=>{const v=edgeValue(r);if(v==null)return null;const ev=P('edge')&&!!evOf(r),par=ev?evOf(r):edgeBe(r);   /* the board's own Edge cell */
+      return {v,kind:ev?'ev':'pts',entry:par?(par.entry||''):(COLS?.entry||'Underdog standard')+' entry'};},
+    open:k=>{H.pendingOpen=String(k||'').slice(0,300);openPending();}});
   /* owner 2026-11-05: a book shows in the Platform toggle only on a sport tab where it has lines right now. Extra books: the shared
      /book-lines counts (null until the first read, so extra buttons start hidden; a failed read keeps the last good copy). PrizePicks /
      Underdog: a row on the board for that sport (shown while the sport is still loading). */

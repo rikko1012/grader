@@ -6467,6 +6467,10 @@ class Handler(BaseHTTPRequestHandler):
                 if u.path.endswith(".json"):
                     return self.send(200, doc, headers={"Cache-Control": "no-store"})
                 return self.send(200, admin_coverage.dryrun_page(doc).encode(), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+            if (u.path == "/admin/tour_steps.json" and os.environ.get("SCOUT_WB_POLISH", "").strip() == "1"
+                    and self.authed(q.get("token"))):     # changelog-bell-1220: page-tour counts + board drops; off = unknown route
+                import bell_feed
+                return self.send(200, bell_feed.admin_doc(days=qint(q, "days", 30, 1, 120)), headers={"Cache-Control": "no-store"})
             if u.path == "/admin/memprof.json" and self.authed(q.get("token")):
                 return self.send(200, memprof(q.get("action") or "report"))
             if u.path == "/admin/line_timing.json" and self.authed(q.get("token")):   # ct-1204: card build step timings (memory only)
@@ -8177,7 +8181,11 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               # tier on every sport whose walk-forward test passed (none here since v3; NBA on the sports service). Render "0" = off
               # everywhere; CAL_TIER_1220_<SPORT>=0 per sport. A failed sport (CS2, soccer, tennis) is served only if named in
               # CAL_TIER_1220_OWNER_ON
-              "CAL_TIER_1220")
+              "CAL_TIER_1220",
+              # --- changelog-bell-1220 (bell_feed.py, WAVE_B_SPEC S22): the bell, What's new, page tours, Share to Discord
+              # (SCOUT_WB_POLISH) and board-drop records in the bell (SCOUT_WB_ALERTS). Render "0" = no script, no route, no pass.
+              # Not here (owner account steps): SCOUT_BOARD_DROP_PUSH, SCOUT_BOARD_DROP_DISCORD ---
+              "SCOUT_WB_POLISH", "SCOUT_WB_ALERTS")
 # NOT default-on (owner 2026-11-05, "dont turn on letter containment"): SCOUT_LETTER_CONTAINMENT stays OFF, so CS2 / LoL letters
 # show exactly as before. CS2_MAP_WEIGHTED stays OFF (shadow only); SCOUT_CAL_CHANCE / SPORTS_CHANCE_CAL stay OFF.
 # SCOUT_BOOK_DABBLE (owner 2026-11-05, "simply code it we are partnered"): api.dabble.com answered 200 without credentials, so it is
@@ -8246,6 +8254,7 @@ if __name__ == "__main__":
     threading.Thread(target=lol_center_supervise, daemon=True, name="lol-center").start()
     import workspace_alerts
     workspace_alerts.start(sys.modules[__name__])
+    __import__("bell_feed").start(sys.modules[__name__])   # changelog-bell-1220: board-drop pass (idles unless SCOUT_WB_ALERTS)
     # ab-warm-1210 (SCOUT_AUTOBUILD_WARM): Auto-build's shared slip table / CS2 pool / EV gate built in the background after boot and kept
     # warm, so the first member's Auto-build is not the one that pays ~20 s. Its own daemon thread: /health never waits for it.
     if os.getenv("SCOUT_ROLE_AVERAGES", "1") == "1":

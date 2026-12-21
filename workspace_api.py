@@ -4061,6 +4061,11 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
     fn = (GET if method == "GET" else POST).get(name)
     if fn is None and name == "review-ask" and os.environ.get("SCOUT_REVIEW_ASK", "").strip() == "1":
         fn = REVIEW_ASK["GET" if method == "GET" else "POST"]
+    # --- changelog-bell-1220 (bell_feed.py, SCOUT_WB_POLISH): GET bell, POST tour-step; off = the unknown-route answer ---
+    if fn is None and name in ("bell", "tour-step") and os.environ.get("SCOUT_WB_POLISH", "").strip() == "1":
+        import bell_feed
+        fn = bell_feed.route(method, name)
+    # --- /changelog-bell-1220 ---
     if fn is None and name == "genie" and os.environ.get("SCOUT_GENIE") == "1":
         fn = GENIE["GET" if method == "GET" else "POST"]
     if fn is None and method == "GET" and name == "player-maps" and _v3_request(h):
