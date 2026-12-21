@@ -450,3 +450,43 @@ def test_research_only_sport_does_not_get_graded_or_ev_labels_in_coverage(phone,
     no_h_scroll(p)
     shot(p,"fd-quote-390")
     assert not p.errors
+
+
+@pytest.mark.parametrize("width,player,book,expected", [
+    (320, "Karl Anders", "polymarket", ["53¢", "56¢"]),
+    (1280, "Karl Anders", "polymarket", ["53¢", "56¢"]),
+    (320, "Jay Brown", "kalshi", ["Not offered", "61¢"]),
+])
+def test_lines_table_shows_primary_exchange_contract_asks(phone, env, width, player, book, expected):
+    attach(env)
+    p = phone("/#/board?sport=nba", width=width)
+    settled(p, "nba")
+    p.locator(ROW).filter(has_text=player).locator(".h-player").first.click()
+    p.locator("#hub-tab-lines").click()
+    row = p.locator(f'#hub-card .h-line-shop tbody tr:has([data-id^="nba|{book}|"])')
+    row.wait_for()
+    assert row.locator("td").all_inner_texts()[1:3] == expected
+    no_h_scroll(p)
+    assert not p.errors
+
+
+def test_primary_exchange_asks_expire_on_open_lines_tab(phone, env):
+    attach(env)
+
+    def age(route):
+        response = route.fetch()
+        data = response.json()
+        offer = next(r["offer"] for r in data["records"] if r["offer"]["platform"] == "polymarket")
+        offer["seen_at"] = iso(datetime.now(timezone.utc) - timedelta(minutes=14, seconds=52))
+        route.fulfill(response=response, json=data)
+
+    p = phone("/#/board?sport=nba", setup=lambda page: page.route("**/api/upgrade/board?sport=nba*", age))
+    settled(p, "nba")
+    p.locator(ROW).filter(has_text="Karl Anders").locator(".h-player").first.click()
+    p.locator("#hub-tab-lines").click()
+    row = p.locator('#hub-card .h-line-shop tbody tr:has([data-id^="nba|polymarket|"])')
+    row.wait_for()
+    assert row.locator("td").all_inner_texts()[1:3] == ["53¢", "56¢"]
+    row.locator("td").filter(has_text="Price unavailable").first.wait_for(timeout=12000)
+    assert row.locator("td").all_inner_texts()[1:3] == ["Price unavailable"] * 2
+    assert not p.errors
