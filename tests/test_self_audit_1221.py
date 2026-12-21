@@ -516,3 +516,63 @@ def test_tick_uses_one_ops_read_and_health_is_diagnostic(monkeypatch):
     run = sa.status()["last"]
     assert reads == [1] and run["health"] == ["warning"] and run["cards"]["nba"]["failed"] == 1
     assert not run["clean"] and not run["held"]
+
+
+def test_card_checks_prefers_unheld_and_retries_missing_detail():
+    held = rec("held", withheld=True, line=10)
+    unheld = rec("free", line=12, book="underdog")
+    rows = [held, unheld]
+    calls = []
+
+    def reader(book, rid, *, snap):
+        calls.append(rid)
+        if rid == "free":
+            return 200, {"record": unheld, "sports_card": {"forecast": {"reasons": []}}}
+        return 200, {"record": held, "sports_card": {"detail": {"ladder": [{"line": 10, "p_over": 0.2}]}}}
+
+    out = sa.card_checks("nba", board(*rows), rows, reader)
+    assert calls == ["free", "held"]
+    assert out["misses"] == {"missing_detail": 1}
+    assert out["recovered"] == out["read"] == out["ladder_leak"] == 1
+    assert out["failed"] == out["unread"] == 0
+    bounded = sa.card_checks("nba", board(*rows), rows, reader, limit=1)
+    assert bounded["attempts"] == bounded["unread"] == bounded["failed"] == 1
+
+
+def test_explicit_no_forecast_cannot_expose_ladder_but_ovp_needs_reasons():
+    held = rec("held", withheld=True)
+    hot = rec("hot", sport="nfl", **RATIO_UNDER)
+    for row, sport in ((held, "nba"), (hot, "nfl")):
+        snap = board(row)
+        snap["index"][sa.rkey(row)]["fid"] = None
+        out = sa.card_checks(sport, snap, [row], lambda *a, **kw: pytest.fail("no ladder available"))
+        assert out["read"] == out["attempts"] == 0
+        assert out["no_ladder"] == int(sport == "nba")
+        assert out["unread"] == int(sport == "nfl")
+
+
+def test_empty_board_requires_matching_body_and_fresh_feed_and_keeps_holds():
+    now = NOW.timestamp()
+    sa.run_once(None, now=now, snapshots={"nba": board(rec("h", **RATIO_UNDER))})
+    doc = {"sport": "nba", "records": [], "feeds": {"prizepicks": {"state": "ok", "at": ISO}}}
+    def run():
+        return sa.run_once(None, now=now + 10, snapshots={"nba": {"index": {}, "body": json.dumps(doc).encode()}})
+    assert run()["sports"]["nba"]["state"] == "empty" and sa.held_key("nba", "prizepicks", "h")
+    doc["coverage"] = {"current_offers": 3}
+    assert run()["unread"] == ["nba"]
+    doc["coverage"] = {}
+    doc["feeds"]["prizepicks"]["state"] = "failed"
+    assert run()["unread"] == ["nba"]
+    doc["feeds"] = {}
+    assert run()["unread"] == ["nba"]
+
+
+def test_no_ladder_matches_real_card_builder_even_with_other_forecasts():
+    import workspace_sports
+    x = {"st": "points", "scope": "full_game", "fid": None}
+    player = {"engine": {"label": "sample"}, "forecasts": {"other": {"reasons": []}},
+              "details": {"other": {"ladder": [{"line": 7.5, "p_under": 0.7}]}}}
+    card = workspace_sports.sports_card(x, dict(games=[{}]), player, "nba")
+    assert card["detail"] is None and card["forecast"] is None
+    x["fid"] = "other"
+    assert workspace_sports.sports_card(x, dict(games=[{}]), player, "nba")["detail"]["ladder"]

@@ -951,62 +951,102 @@ def card_checks(sport, snap, records, reader, *, limit=300, budget=90):
     """One representative per prop. Read pre-audit cards against their pinned snapshot.
     Never infer a clean card from a timeout, missing file or quota. No member-facing mutation."""
     props = {}
+    index = snap.get("index") or {}
     for r in records:
         sc, line = r.get("scout") or {}, r["offer"].get("line")
         code = hold_code(sc.get("hold"))
         hidden = bool(sc.get("chance_withheld")) or code == "price_old"
         hot = sport == "nfl" and any(p >= P_MIN - 1e-12 for _, _, p in printed(r))
         role = code in ("role_low", "role_high", "unsupported")
-        g = props.setdefault(pkey(r), {"hidden": set(), "free": set(), "role": False, "tier": 5})
+        g = props.setdefault(pkey(r), {"prop": pkey(r), "hidden": set(), "free": set(), "role": False, "tier": 5})
         g["role"] |= role
+        key = rkey(r)
+        x = index.get(key) or {}
+        # workspace_sports.scout_at can price a line using a borrowed line read (fid=None).
+        # sports_card only exposes forecast and detail when that exact card has a fid.
+        no_ladder = "fid" in x and not x["fid"]
+        rank = (not hot, hidden, {"prizepicks": 0, "underdog": 1}.get(key[0], 2),
+                line if _num(line) else math.inf)
+        g.setdefault("options", []).append((rank, key, no_ladder))
         if hidden:
             g["hidden"].add(line)
         elif not sports_hold(code) and any(_num(sc.get(k)) for k in ("p_over", "p_under")):
             g["free"].add(line)
         tier = 0 if role else 1 if hot else 2 if hidden and code != "price_old" else 3 if hidden else 5
-        if tier < g["tier"]:
-            g.update(tier=tier, key=rkey(r))
-        if hot:
-            g["hot"] = rkey(r)
+        g["tier"] = min(g["tier"], tier)
+        g["hot"] = g.get("hot", False) or hot
     targets = sorted((g for g in props.values() if g["tier"] < 5), key=lambda g: g["tier"])
     deadline = time.monotonic() + budget
     out = {"targets": len(targets), "read": 0, "failed": 0, "unread": 0, "ladder_leak": 0,
-           "outside_validated_population": 0, "examples": []}
-    for g in targets[:limit]:
-        if time.monotonic() >= deadline or not enabled():
-            break
-        key = g.get("hot", g["key"])
-        try:
-            code, doc = reader(*key, snap=snap)
-            card = doc.get("sports_card") or {}
-            detail, fc = card.get("detail"), card.get("forecast")
-            if code != 200 or rkey(doc["record"]) != key or not isinstance(detail, dict):
-                raise ValueError("card unreadable")
-            why = []
-            if "hot" in g:
-                reasons = (fc or {}).get("reasons")
-                if not isinstance(reasons, list):
-                    raise ValueError("missing forecast reasons")
-                if "outside_validated_population" in reasons:
-                    why.append("outside_validated_population")
-            for rung in detail["ladder"]:
-                if rung.get("p_over") is None and rung.get("p_under") is None:
-                    continue
-                line = rung["line"]
-                if (doc["record"]["scout"].get("chance_withheld") or
-                        (line not in g["free"] and (line in g["hidden"] or (sport == "nfl" and g["role"])))):
-                    why.append("ladder_leak")
-                    break
-            out["read"] += 1
-            for reason in why:
-                out[reason] += 1
-                if len(out["examples"]) < 30:
-                    out["examples"].append({"key": list(key), "reason": reason})
-        except Exception:  # one unavailable player must not suppress board checks
-            out["failed"] += 1
-        if PAUSE_S:
-            time.sleep(0.1)
-    out["unread"] = len(targets) - out["read"]
+           "outside_validated_population": 0, "examples": [], "no_ladder": 0, "attempts": 0,
+           "recovered": 0, "misses": {}, "skipped": 0}
+
+    def inspect_card(key, g):
+        code, doc = reader(*key, snap=snap)
+        if code != 200 or rkey(doc["record"]) != key or pkey(doc["record"]) != g["prop"]:
+            return "identity_or_status"
+        card = doc.get("sports_card") or {}
+        detail = card.get("detail")
+        if not isinstance(detail, dict) or not isinstance(detail.get("ladder"), list):
+            return "missing_detail"
+        why = []
+        if g["hot"]:
+            reasons = (card.get("forecast") or {}).get("reasons")
+            if not isinstance(reasons, list):
+                return "missing_reasons"
+            if "outside_validated_population" in reasons:
+                why.append("outside_validated_population")
+        for rung in detail["ladder"]:
+            if rung.get("p_over") is None and rung.get("p_under") is None:
+                continue
+            line = rung["line"]
+            if (doc["record"]["scout"].get("chance_withheld") or
+                    (line not in g["free"] and (line in g["hidden"] or (sport == "nfl" and g["role"])))):
+                why.append("ladder_leak")
+                break
+        for reason in why:
+            out[reason] += 1
+            if len(out["examples"]) < 30:
+                out["examples"].append({"key": list(key), "reason": reason})
+        return None
+
+    # Give each target one attempt before retries. No unbounded reads on a long alternate ladder.
+    pending = []
+    for g in targets:
+        options = [key for rank, key, absent in sorted(g["options"]) if not absent and (not g["hot"] or not rank[0])]
+        if not options:
+            if g["hot"]:
+                out["failed"] += 1
+                out["misses"]["hot_no_forecast"] = out["misses"].get("hot_no_forecast", 0) + 1
+            else:
+                out["no_ladder"] += 1
+            continue
+        pending.append((g, options))
+    for attempt in range(3):
+        for g, options in pending:
+            if attempt >= len(options) or g.get("done"):
+                continue
+            if time.monotonic() >= deadline or not enabled() or out["attempts"] >= limit:
+                break
+            out["attempts"] += 1
+            try:
+                miss = inspect_card(options[attempt], g)
+            except Exception:
+                miss = "read_error"
+            if miss:
+                out["misses"][miss] = out["misses"].get(miss, 0) + 1
+                if not attempt:
+                    out["failed"] += 1
+            else:
+                g["done"] = True
+                out["read"] += 1
+                if attempt:
+                    out["recovered"] += 1
+                    out["failed"] -= 1
+            if PAUSE_S:
+                time.sleep(0.1)
+    out["unread"] = len(targets) - out["read"] - out["no_ladder"]
+    out["skipped"] = out["unread"] - out["failed"]
     return out
 
 
@@ -1061,6 +1101,27 @@ def service_checks(ops, now):
         return ["health_check_failed"]
 
 
+def empty_board_reason(sport, snap, now):
+    """Never infer market availability from the index alone. An empty board never releases a prior hold."""
+    if not snap:
+        return "no_snapshot"
+    raw = snap.get("body")
+    if not isinstance(raw, bytes) or len(raw) > 128 * 1024:
+        return "unverified_body"
+    try:
+        doc = json.loads(raw)
+        if doc.get("sport") != sport or doc.get("records") != [] or (doc.get("coverage") or {}).get("current_offers"):
+            return "index_mismatch"
+        feeds = doc.get("feeds")
+        if not isinstance(feeds, dict) or not feeds or not all(
+                f.get("state") == "ok" and -300 <= now - _t(f["at"]).timestamp() <= DOTA_FEED_MAX_S
+                for f in feeds.values()):
+            return "feeds_unverified"
+    except (ValueError, TypeError, KeyError, OSError, OverflowError, AttributeError):
+        return "unverified_body"
+    return "empty_board_fresh_feeds"
+
+
 def run_once(srv, now=None, snapshots=None, *, ops=None):
     """One audit of every sport. snapshots: {sport: snapshot or None} for tests (else read live). -> the run's record."""
     if not enabled():
@@ -1086,8 +1147,12 @@ def run_once(srv, now=None, snapshots=None, *, ops=None):
                     per[sport] = {"state": "off"}
                     continue
                 if not snap or not snap.get("index"):
-                    unread.append(sport)
-                    per[sport] = {"state": "unread", "kept_holds": len(holds_of(sport))}
+                    reason = empty_board_reason(sport, snap, now)
+                    empty = reason == "empty_board_fresh_feeds"
+                    if not empty:
+                        unread.append(sport)
+                    per[sport] = {"state": "empty" if empty else "unread", "reason": reason,
+                                  "kept_holds": len(holds_of(sport))}
                     continue
                 board_at = snap.get("as_of") or snap.get("board_at") or _body_board_at(snap.get("body"))
                 res = audit_records(sport, records_of(sport, snap), board_at if isinstance(board_at, str) else None,
