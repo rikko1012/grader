@@ -35,6 +35,17 @@ def clean(monkeypatch):
     bp.reset()
 
 
+def dabble_mode(monkeypatch, polite):
+    """feeds-noblock-1221: run a Dabble schedule test on the rollback path (SCOUT_DABBLE_POLITE=0) or in polite mode with the
+    ladder flattened to every poll, so the same safety assertions cover the default path."""
+    if not polite:
+        monkeypatch.setenv("SCOUT_DABBLE_POLITE", "0")
+        return
+    monkeypatch.delenv("SCOUT_DABBLE_POLITE", raising=False)
+    real = bp._dabble_pol
+    monkeypatch.setattr(bp, "_dabble_pol", lambda feed: dict(real(feed), ladder=[[48, 180]]))
+
+
 def stats():
     return bp.providers()["dabble"]["stats"]
 
@@ -239,7 +250,9 @@ def test_fixture_list_keeps_open_fixtures_inside_the_horizon():
 
 # ---------------------------------------------------------------------------------------------------------- polling
 
-def test_poll_rate_limit_etag_fixture_refresh_and_health(tmp_path, monkeypatch):
+@pytest.mark.parametrize("polite", [False, True])
+def test_poll_rate_limit_etag_fixture_refresh_and_health(tmp_path, monkeypatch, polite):
+    dabble_mode(monkeypatch, polite)    # feeds-noblock-1221: rollback path and polite mode (flat 180 s ladder)
     monkeypatch.setenv("SCOUT_BOOK_DABBLE", "1")
     feed = bp.providers()["dabble"]["feed"]
     fake = Fake()
@@ -296,7 +309,9 @@ def test_a_refusal_is_recorded_and_waits_long_never_worked_around(tmp_path, monk
     assert {x["id"]: x for x in bp.health(NOW + 1)}["dabble"]["state"] == "refused"
 
 
-def test_one_fixture_failing_keeps_its_last_read_until_stale_all_failing_is_a_failure(tmp_path, monkeypatch):
+@pytest.mark.parametrize("polite", [False, True])
+def test_one_fixture_failing_keeps_its_last_read_until_stale_all_failing_is_a_failure(tmp_path, monkeypatch, polite):
+    dabble_mode(monkeypatch, polite)    # feeds-noblock-1221: rollback path and polite mode (flat 180 s ladder)
     monkeypatch.setenv("SCOUT_BOOK_DABBLE", "1")
     feed = bp.providers()["dabble"]["feed"]
     fake = Fake()

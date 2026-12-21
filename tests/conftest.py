@@ -17,6 +17,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 @pytest.fixture(autouse=True)
 def no_live_prizepicks(monkeypatch, tmp_path):
     """Tests never call PrizePicks itself: the direct read fails unless a test supplies a response."""
+    # feeds-noblock-1221: the shared feed gate runs at its live default (ON); its store is private to each test
+    import feedgate
+    monkeypatch.setenv("FEEDGATE_DB", str(tmp_path / "feedgate-request-holds.db"))
+    monkeypatch.setattr(feedgate, "_GATES", {})
+    for k in ("FEEDGATE", "FEEDGATE_SHARE"):          # a workstation's saved rollback never leaks in: tests run the live default
+        monkeypatch.delenv(k, raising=False)
     import prizepicks
 
     def offline():
@@ -37,6 +43,27 @@ def no_live_prizepicks(monkeypatch, tmp_path):
     monkeypatch.setenv("CS2_SEL1", "0")         # the CS2 half: tests/test_sel1_cs2_1217.py turns it on
     monkeypatch.setenv("SCOUT_WHOP_PIXEL", "0")  # the landing's Whop Pixel (live default ON): tests/test_whop_pixel_1218.py turns it on
     dota_pp_direct.reset()
+
+
+@pytest.fixture
+def gate_clock(monkeypatch):
+    """feeds-noblock-1221: the shared feed gate (live default ON) on a fake clock for a test that sends to a gated host
+    more than once without faking time itself: its pacing waits advance this clock instead of really sleeping."""
+    import time as _time
+    import feedgate
+    clock, gates = [_time.time()], {}
+
+    def sleep(s):
+        clock[0] += max(0.0, s)
+
+    def gate(service="web", fallback=None):
+        p = feedgate.path_for(service, fallback)          # still the test's private FEEDGATE_DB (tmp_path)
+        k = (service, str(p))
+        if k not in gates:
+            gates[k] = feedgate.Gate(p, service, clock=lambda: clock[0], sleep=sleep)
+        return gates[k]
+    monkeypatch.setattr(feedgate, "gate", gate)
+    return clock
 
 
 @pytest.fixture(autouse=True)

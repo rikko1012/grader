@@ -1,6 +1,7 @@
 """Polite HTTP for every sports source: honest user agent (browser headers only where a source needs them, as the CS2 /
 LoL board readers do), a minimum gap between requests to the same host shared by every caller in the process, and a
 short retry on 429 / 5xx / connection errors. Same idea as lol/net.py, kept separate (the isolation rule)."""
+import os
 import random
 import threading
 import time
@@ -118,7 +119,56 @@ def backoff(attempt, base=3.0, cap=30.0):
     return min(cap, base * (2 ** attempt)) * random.uniform(0.5, 1.5)
 
 
-def get(url, params=None, headers=None, timeout=30, tries=3, ok=(200,), max_bytes=None):
+# feeds-noblock-1221: PrizePicks, Underdog and Polymarket gamma go through ONE gate shared by every sports process (the
+# expansion request-holds.db the soccer / tennis / NBA-NFL / Kalshi code already shares): one hold (429 / 403 /
+# Retry-After), one minimum gap and one hourly budget per host, plus shared answers - a GET of the same endpoint +
+# params another sports poller received within SHARE_S is reused instead of sent again. FEEDGATE=0 = exactly as before;
+# FEEDGATE_SHARE=0 = no shared answers only. Kalshi keeps its own gate (kalshi_pace).
+GATE_MAX_WAIT_S = 10.0       # the longest one send waits for its gate turn (also bounded by the call's hold budget)
+
+
+def _share_s():
+    try:
+        return max(0.0, float(os.environ.get("SPORTS_FEED_SHARE_S", "20")))
+    except ValueError:
+        return 20.0
+
+
+def _feedgate(host):
+    """-> (feedgate module, Gate) when host is gated in this service, else (None, None)."""
+    try:
+        import feedgate
+    except ImportError:                       # pragma: no cover - the package ships with the app
+        return None, None
+    if not feedgate.gated(host):
+        return None, None
+    from pathlib import Path
+    root = Path(os.environ.get("SCOUT_EXPANSION_DATA_DIR") or config.DATA_DIR / "expansion")
+    return feedgate, feedgate.gate("sports", fallback=root / "request-holds.db")
+
+
+def _shared_response(url, body):
+    r = requests.models.Response()
+    r.status_code, r._content, r.url, r.encoding = 200, body, url, "utf-8"
+    r.headers = requests.structures.CaseInsensitiveDict({"Content-Type": "application/json", "X-Feedgate": "shared"})
+    return r
+
+
+def get(url, params=None, headers=None, timeout=30, tries=3, ok=(200,), max_bytes=None, share_s=None):
+    fg, gate = _feedgate(urlsplit(url).hostname)
+    share = _share_s() if share_s is None else max(0.0, float(share_s))
+    if fg is not None and share > 0 and fg.share_enabled() and tuple(ok) == (200,):
+        def send():
+            r = _get(url, params, headers, timeout, tries, ok, max_bytes)
+            return r.content
+        body, _at, _reused = gate.shared(fg.key(url, params), share, send, wait_s=min(15.0, timeout))
+        if max_bytes and len(body) > max_bytes:
+            raise ValueError("response too large")
+        return _shared_response(url, body)
+    return _get(url, params, headers, timeout, tries, ok, max_bytes)
+
+
+def _get(url, params=None, headers=None, timeout=30, tries=3, ok=(200,), max_bytes=None):
     """GET with pacing and retries -> Response for a status in `ok`; raises HttpError otherwise. A 429 / 5xx / dropped
     connection is retried with a growing, jittered pause (backoff()). A Retry-After is obeyed in full: it becomes a
     hold (hold()); a hold that fits the call's MAX_SLEEP_S wait budget is waited out, a longer one fails the call at
@@ -184,6 +234,24 @@ def _body(r):
         return ""
 
 
+def _gate_turn(fg, fgate, url, budget):
+    """Take this send's turn at the service-wide gate. A hold another process set (a 429 / 403 / Retry-After) is waited
+    out only when it ends within GATE_MAX_WAIT_S and the call's hold budget (this process's own Retry-After is waited by
+    _clear_to_send as before); otherwise HttpError(held) and nothing is sent - the job skips this cycle."""
+    host = urlsplit(url).hostname
+    while True:
+        try:
+            budget[0] -= fgate.before(host, max_wait=max(0.0, min(GATE_MAX_WAIT_S, budget[0])))
+            return
+        except fg.Held as h:
+            wait = h.until - time.time()
+            if h.reason == "hold" and 0 < wait <= min(budget[0], GATE_MAX_WAIT_S):
+                time.sleep(wait)
+                budget[0] -= wait
+                continue
+            raise HttpError(429, url, "", not_before=h.until, held=True) from None
+
+
 def _request(url, params, headers, timeout, tries, ok, send):
     host = _bucket(urlsplit(url).netloc)
     gate = None
@@ -192,11 +260,14 @@ def _request(url, params, headers, timeout, tries, ok, send):
         if kalshi_pace.enabled():
             gate = kalshi_pace
     budget = [MAX_SLEEP_S]                   # the most this call ever sleeps for holds (a source's Retry-After)
+    fg, fgate = (None, None) if gate is not None else _feedgate(urlsplit(url).hostname)
     last = None
     for attempt in range(tries):
         if gate is None:
             _wait(host)
             _clear_to_send(host, url, budget)
+            if fgate is not None:            # the service-wide turn / hold / hourly budget (feeds-noblock-1221)
+                _gate_turn(fg, fgate, url, budget)
         else:
             # The cross-process reservation includes pacing and a final hold check.
             gate.before(url)
@@ -205,9 +276,20 @@ def _request(url, params, headers, timeout, tries, ok, send):
         except (requests.ConnectionError, requests.Timeout) as e:
             last = e
         else:
+            fg_until = None
+            if fgate is not None:
+                try:
+                    fg_until = fgate.after(urlsplit(url).hostname, r.status_code, r.headers.get("Retry-After"))
+                except Exception:            # noqa: BLE001 - bookkeeping never replaces the answer
+                    fg_until = None
             if r.status_code == 429:
                 with _LOCK:
                     _N429[host] = _N429.get(host, 0) + 1
+            if fg_until and r.status_code not in ok and retry_after_s(r.headers.get("Retry-After")) is None:
+                # this call's own 403 / 429 (no Retry-After) holds the host service-wide: never sent into again in the
+                # same call - the provider's answer is raised as before (no Retry-After = no not_before; the callers'
+                # own pauses apply). A Retry-After keeps the old wait-and-retry-once below.
+                raise HttpError(r.status_code, url, _body(r))
             if gate and r.status_code in (429, 503):
                 ra = retry_after_s(r.headers.get("Retry-After"))
                 if r.status_code == 429 or ra is not None:

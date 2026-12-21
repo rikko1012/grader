@@ -239,6 +239,71 @@ def test_checked_at_is_never_fresher_than_a_carried_row(env):
 
 
 def test_lines_fetch_reports_429s_without_changing_the_answer_or_the_exception(tmp_path, monkeypatch):
+    # feeds-noblock-1221: the shared feed gate is ON (live default). A 429 with no Retry-After holds PrizePicks for the
+    # sports service, so the read raises the provider's 429 after ONE send (never re-sent into it); the report is the same.
+    from sports import lines
+
+    def fresh_gate(name):                                                  # a new private gate store (no hold carried)
+        monkeypatch.setenv('FEEDGATE_DB', str(tmp_path / 'gates' / f'{name}.db'))
+
+    class R:
+        def __init__(self, code, body=None, headers=None):
+            self.status_code, self._b, self.headers, self.text = code, body, headers or {}, ''
+
+        def json(self):
+            return self._b
+    monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
+    monkeypatch.setenv('SCOUT_SOCCER_ENABLED', '1')
+    monkeypatch.delenv('SCOUT_SOCCER_PP_LEAGUES', raising=False)
+    monkeypatch.setenv('SPORTS_PP_SHARED_HOLDS', '0')     # lines-holds-1204: the rollback path = this read exactly as before
+    monkeypatch.setattr(net, 'backoff', lambda attempt, **k: 0)
+    monkeypatch.setattr(net, '_GAPS', {}, raising=False)
+    monkeypatch.setattr(net, 'DEFAULT_GAP', 0)
+    answers = [R(429), R(200, {'data': [1]})]
+
+    class S:
+        def get(self, url, **kw):
+            return answers.pop(0)
+    monkeypatch.setattr(net, 'session', lambda: S())
+    monkeypatch.setattr(net, 'get', lambda url, params=None, headers=None, timeout=30, tries=3, ok=(200,): net._request(
+        url, params, headers, timeout, tries, ok, lambda: net.session().get(url)))     # the real get (conftest: offline)
+    lg = {'pp': 7, 'key': 'nba'}
+    fresh_gate('a')
+    with pytest.raises(net.HttpError) as e:
+        lines._fetch_pp(lg)
+    assert e.value.status == 429 and not e.value.held and len(answers) == 1   # one send, the 200 never asked for
+    assert [e['consumer'] for e in sources.pp_events_since(0)] == ['nba_nfl']
+    with pytest.raises(net.HttpError) as e:                                # inside the gate's hold: nothing sent
+        lines._fetch_pp(lg)
+    assert e.value.held and len(answers) == 1
+    assert [e['consumer'] for e in sources.pp_events_since(0)] == ['nba_nfl']
+    fresh_gate('b')
+    answers[:] = [R(429), R(429), R(429)]
+    with pytest.raises(net.HttpError) as e:
+        lines._fetch_pp(lg)
+    assert e.value.status == 429 and len(answers) == 2
+    assert sum(x['n'] for x in sources.pp_events_since(0)) == 2
+    monkeypatch.delenv('SCOUT_SOCCER_ENABLED')                             # soccer off: nothing written, no file
+    other = tmp_path / 'off'
+    monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(other))
+    fresh_gate('c')
+    answers[:] = [R(429), R(200, {'ok': 1})]
+    with pytest.raises(net.HttpError) as e:
+        lines._fetch_pp(lg)
+    assert e.value.status == 429 and not other.exists()
+    monkeypatch.setattr(sources, 'record_429', lambda *a, **k: 1 / 0)       # a broken reporter changes nothing
+    monkeypatch.setenv('SCOUT_SOCCER_ENABLED', '1')
+    fresh_gate('d')
+    answers[:] = [R(429), R(200, {'ok': 2})]
+    with pytest.raises(net.HttpError) as e:
+        lines._fetch_pp(lg)
+    assert e.value.status == 429 and not e.value.held and len(answers) == 1
+    answers[:] = [R(200, {'ok': 3})]
+    fresh_gate('e')
+    assert lines._fetch_pp(lg) == {'ok': 3}                                # a clean read answers exactly as before
+
+
+def test_lines_fetch_reports_429s_with_the_feed_gate_off_exactly_as_before(tmp_path, monkeypatch):
     from sports import lines
 
     class R:
@@ -251,6 +316,7 @@ def test_lines_fetch_reports_429s_without_changing_the_answer_or_the_exception(t
     monkeypatch.setenv('SCOUT_SOCCER_ENABLED', '1')
     monkeypatch.delenv('SCOUT_SOCCER_PP_LEAGUES', raising=False)
     monkeypatch.setenv('SPORTS_PP_SHARED_HOLDS', '0')     # lines-holds-1204: the rollback path = this read exactly as before
+    monkeypatch.setenv('FEEDGATE', '0')                   # feeds-noblock-1221 rollback: no shared feed gate at all
     monkeypatch.setattr(net, 'backoff', lambda attempt, **k: 0)
     monkeypatch.setattr(net, '_GAPS', {}, raising=False)
     monkeypatch.setattr(net, 'DEFAULT_GAP', 0)

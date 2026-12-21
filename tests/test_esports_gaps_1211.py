@@ -112,7 +112,7 @@ def test_underdog_outage_timeline_keeps_old_cadence_until_stale_and_rereads_a_re
     assert all(b - a <= ud.REFRESH + 60 for a, b in zip([ok_at[0]] + after, after))   # success reset the cadence
 
 
-def test_underdog_retry_after_is_honoured_and_capped_then_success_resets(ud, monkeypatch):
+def test_underdog_retry_after_is_honoured_and_capped_then_success_resets(ud, monkeypatch, gate_clock):
     import requests
 
     def limited(after):

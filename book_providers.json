@@ -126,6 +126,14 @@
         "backoff_max_s": 1800,
         "refused_backoff_s": 21600,
         "detail_gap_s": 0.5,
+        "polite": {
+          "ladder": [[2, 180], [6, 360], [48, 720]],
+          "requests_per_hour": 300,
+          "requests_per_poll": 15,
+          "ramp": [3, 6],
+          "tries": 1,
+          "note": "feeds-noblock-1221 (owner 2026-12-21 'These are open feeds, we should never get blocks'; Dabble 403 at 03:33Z Dec 21 after up to ~1,200 requests/h; ONE request after 6 h of silence was refused again at 09:34Z, so the refusal is of this server, not our volume: this budget keeps our volume polite, it does not lift that refusal, which needs Dabble to allow the server). SCOUT_DABBLE_POLITE=0 restores the old reads exactly (every fixture every poll_s, tries 2, no request budget, no probe). On: a fixture's details are re-read by its distance from start (ladder [hours to start, seconds between reads]; never longer than stale_after_s - poll_s), at most requests_per_hour in any rolling hour (304s counted; the send times survive a restart in data_dir/.cache/feed-budget-dabble.json) and requests_per_poll per poll; lists are conditional GETs; no retry inside a poll; after any failure or a restored hold the next poll sends ONE request (competitions) and only a 200 opens the detail reads, then ramp caps the next polls (3, then 6, then requests_per_poll). Budget: up to 15 requests per 180 s poll and 300 in any hour (was up to ~65 per poll, ~1,200 per hour); a 48 h slate of 45 fixtures needs about 280 an hour at this ladder. SCOUT_DABBLE_REQ_PER_H / SCOUT_DABBLE_REQ_PER_POLL override the two caps."
+        },
         "checked_at": "2026-11-05T19:35:00Z",
         "checked_note": "Plain GETs, honestly identified, no login, no cookies sent back: /competitions/active/, /competitions/{id}/sport-fixtures and /sportfixtures/details/{id} answered 200 from the owner's PC (Cloudflare ORD edge). cache-control public, max-age=2, stale-while-revalidate=2, weak ETag; no rate-limit or Retry-After header seen. The fixture list is heavy (NFL 4.2 MB), so it is re-read every fixtures_refresh_s; details (CS2 50 KB, NFL about 400 KB a fixture) every poll_s, conditional on the ETag. Not yet checked from the Render server's address: a 403 there is recorded as refused (backoff refused_backoff_s) and never worked around."
       },

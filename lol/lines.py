@@ -12,6 +12,7 @@ points, "Kills + Assists" and any other stat are not graded. A book's line only 
 compared with; it never changes the projection.
 """
 import json
+import os
 import re
 import threading
 import time
@@ -34,7 +35,27 @@ SCOPES = {"1": "1", "12": "12", "123": "123"}
 _PP_STAT = re.compile(r"^maps?\s+(\d(?:\s*[-+&]\s*\d)*)\s+([a-z]+)$", re.I)
 _UD_CODE = re.compile(r"^([a-z]+)_on_maps?_(\d(?:_\d)*)$")
 _BOARD = {"at": 0.0, "rows": [], "status": {}}
-_LOCK = threading.Lock()
+_LOCK = threading.Lock()          # guards _BOARD only - never held during a network read (feeds-noblock-1221)
+_START = threading.Lock()         # makes "not busy -> busy" one step: concurrent readers start ONE load
+_BUSY = [False]
+# feeds-noblock-1221: the LoL center archive (lol/center/markets.py, the worker process) reads the same Underdog endpoint
+# every ~2 min; this board reuses that answer when it is at most SHARE_S old instead of sending its own request.
+SHARE_S = float(os.environ.get("LOL_LINES_SHARE_S", str(REFRESH + 30)))
+# The center's PrizePicks read adds single_stat=true&game_mode=pickem to the query this board sends; whether both return
+# the same Kills / Assists / Deaths rows is not proven by a fixture, so the PrizePicks share is OFF unless
+# LOL_LINES_PP_SHARED=1 (then this board reads exactly the center's query and reuses its answer).
+PP_SHARED_PARAMS = {"league_id": PP_LEAGUE, "per_page": 1000, "single_stat": "true", "game_mode": "pickem"}
+
+
+def _noblock():
+    """LOL_LINES_NOBLOCK=0 restores the old board(): every reader waits on one reader's network read under _LOCK."""
+    return os.environ.get("LOL_LINES_NOBLOCK", "1") != "0"
+
+
+def _shared(book):
+    if book == "underdog":
+        return os.environ.get("LOL_LINES_UD_SHARED", "1") != "0"
+    return os.environ.get("LOL_LINES_PP_SHARED", "0") == "1"
 
 
 def _scope(maps):
@@ -182,17 +203,98 @@ def ud_parse(body):
     return rows
 
 
+_READ_AT = {}                     # endpoint URL -> when the body last used was read from the provider (a shared one
+                                  # can be up to SHARE_S old): shown per book as status[book]["read_at"]
+
+
+def _get(url, params, headers, share):
+    """The body of one GET (bytes). share: through the web service's shared results (feedgate), so a fresh answer of
+    the same endpoint + params from the LoL center is reused (no request); FEEDGATE / FEEDGATE_SHARE=0: a plain read."""
+    def send():
+        return net.get(url, params=params, headers=headers).content
+    if share:
+        try:
+            import feedgate
+        except ImportError:                    # pragma: no cover - the package ships with the app
+            feedgate = None
+        if feedgate is not None and feedgate.share_enabled():
+            body, at, _reused = feedgate.gate("web").shared(feedgate.key(url, params), SHARE_S, send)
+            _READ_AT[url] = at
+            return body
+    _READ_AT[url] = time.time()
+    return send()
+
+
 def _read(book):
     if book == "prizepicks":
-        r = net.get(PP_URL, params={"league_id": PP_LEAGUE, "per_page": 1000}, headers=PP_HEADERS)
-        return pp_parse(r.json())
-    r = net.get(UD_URL, params={"sport_id": "LOL"}, headers=UD_HEADERS)
-    return ud_parse(r.json())
+        share = _shared(book)
+        params = PP_SHARED_PARAMS if share else {"league_id": PP_LEAGUE, "per_page": 1000}
+        return pp_parse(json.loads(_get(PP_URL, params, PP_HEADERS, share)))
+    return ud_parse(json.loads(_get(UD_URL, {"sport_id": "LOL"}, UD_HEADERS, _shared(book))))
+
+
+def _load():
+    """Read both books (network OUTSIDE _LOCK) and swap the board in one step."""
+    rows, status = [], {}
+    with _LOCK:
+        last = list(_BOARD["rows"])
+    for book in ("prizepicks", "underdog"):
+        try:
+            got = _read(book)
+            status[book] = {"ok": True, "lines": len(got), "error": None,
+                            "read_at": _READ_AT.get(PP_URL if book == "prizepicks" else UD_URL)}
+            archive(book, got)
+        except Exception as e:          # noqa: BLE001 - one book down never hides the other
+            got = [r for r in last if r["book"] == book]
+            status[book] = {"ok": False, "lines": len(got), "error": f"{type(e).__name__}: {e}"[:200]}
+            if getattr(e, "held", False):
+                status[book]["held"] = True     # the shared gate sent nothing (hold / budget / pace)
+        rows += got
+    with _LOCK:
+        _BOARD.update(at=time.time(), rows=rows, status=status)
+        return dict(_BOARD)
+
+
+def _load_bg():
+    try:
+        _load()
+    finally:
+        _BUSY[0] = False
 
 
 def board(refresh=False):
     """Both books' current LoL lines: {"at", "rows", "status": {book: {ok, lines, error}}}. Re-read every REFRESH s;
-    a book that fails keeps its last rows (status says so). Every read is archived (archive())."""
+    a book that fails keeps its last rows (status says so). Every read is archived (archive()).
+    feeds-noblock-1221: a reader never waits on another reader's network read. A stale board is returned at once while
+    ONE background load runs; only the very first read of the process (nothing to show yet) or refresh=True (CLI,
+    tests) loads in the caller's own thread - and even then no other reader waits for it."""
+    if not _noblock():
+        return _board_locked(refresh)
+    now = time.time()
+    with _LOCK:
+        snap = dict(_BOARD)
+    if not refresh and snap["at"] and now - snap["at"] < REFRESH:
+        return snap
+    with _START:
+        start = not _BUSY[0]
+        if start:
+            _BUSY[0] = True
+    if start:
+        if refresh or not snap["at"]:
+            try:
+                return _load()
+            finally:
+                _BUSY[0] = False
+        try:
+            threading.Thread(target=_load_bg, daemon=True, name="lol-lines").start()
+        except Exception:                      # noqa: BLE001 - no thread: show the last board, try again next call
+            _BUSY[0] = False
+    with _LOCK:
+        return dict(_BOARD)
+
+
+def _board_locked(refresh=False):
+    """The board before feeds-noblock-1221 (LOL_LINES_NOBLOCK=0): the network read runs under _LOCK."""
     with _LOCK:
         if not refresh and _BOARD["rows"] and time.time() - _BOARD["at"] < REFRESH:
             return dict(_BOARD)

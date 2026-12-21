@@ -19,9 +19,24 @@ RETRY_AFTER_SHORT = 10   # audit-1215 #36: a 429 is retried only after a Retry-A
 
 
 class HttpError(RuntimeError):
-    def __init__(self, status, url, body="", retry_after=None):
-        super().__init__(f"HTTP {status} from {urlsplit(url).netloc}")
+    def __init__(self, status, url, body="", retry_after=None, held=False, until=None):
+        super().__init__(f"HTTP {status} from {urlsplit(url).netloc}" if not held else
+                         f"{urlsplit(url).netloc} not requested ({body}); nothing sent")
         self.status, self.url, self.body, self.retry_after = status, url, body, retry_after
+        self.held, self.until = held, until
+        self.wait = retry_after or 0.0
+
+
+GATE_MAX_WAIT = 30.0     # feeds-noblock-1221: the longest a LoL read waits for its shared-gate turn (else: not sent)
+
+
+def _gate(host):
+    """The web service's shared gate for PrizePicks / Underdog / gamma (feedgate; FEEDGATE=0 = None, as before)."""
+    try:
+        import feedgate
+    except ImportError:                    # pragma: no cover - the package ships with the app
+        return None
+    return feedgate.gate("web") if feedgate.gated(host) else None
 
 
 def _retry_after_s(value):
@@ -79,14 +94,27 @@ def post(url, data=None, headers=None, timeout=25, tries=3, ok=(200,), sess=None
 
 def _send(method, url, params=None, data=None, headers=None, timeout=25, tries=3, ok=(200,), sess=None):
     host = urlsplit(url).netloc
+    gate = _gate(urlsplit(url).hostname)
     last = None
     for attempt in range(tries):
         _wait(host)
+        if gate is not None:                  # one turn / hold / hourly budget shared by every poller of the service
+            import feedgate
+            try:
+                gate.before(urlsplit(url).hostname,
+                            max_wait=5.0 if feedgate.tag(urlsplit(url).hostname) == "GAMMA" else GATE_MAX_WAIT)
+            except feedgate.Held as h:
+                raise HttpError(429, url, h.reason, retry_after=h.wait, held=True, until=h.until) from None
         try:
             r = (sess or session()).request(method, url, params=params, data=data, headers=headers, timeout=timeout)
         except (requests.ConnectionError, requests.Timeout) as e:
             last = e
         else:
+            if gate is not None:
+                try:
+                    gate.after(urlsplit(url).hostname, r.status_code, (r.headers or {}).get("Retry-After"))
+                except Exception:             # noqa: BLE001 - bookkeeping never replaces the answer
+                    pass
             if r.status_code in ok:
                 return r
             if r.status_code not in RETRY_STATUS:

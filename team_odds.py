@@ -264,9 +264,11 @@ def poly_read(sport, now):
     tag, _ = POLY[sport]
     try:
         _HTTP = _HTTP or requests.Session()
+        import feedgate
+        get = feedgate.wrap_get(_HTTP.get, "web", max_wait=5.0)   # feeds-noblock-1221: the web service's shared gamma gate
         rows = []
         for page in range(POLY_PAGES):
-            res = _HTTP.get(POLY_URL, timeout=6, headers={"User-Agent": "prop-grader/1.0"}, params={
+            res = get(POLY_URL, timeout=6, headers={"User-Agent": "prop-grader/1.0"}, params={
                 "tag_id": tag, "sports_market_types": "moneyline", "closed": "false", "limit": 100, "offset": 100 * page,
                 "game_start_time_min": _iso(now), "order": "gameStartTime", "ascending": "true"})
             res.raise_for_status()

@@ -6,7 +6,7 @@ refused US feed. No browser, login, location override or alternative host retry.
 import os
 from datetime import datetime, timezone
 from .. import net
-from .base import Provider, FetchResult
+from .base import Provider, FetchResult, kambi_404_withdrawn
 from .betrivers import parse_events, parse_props
 
 BASE = "https://ap.offering-api.kambicdn.com/offering/v2018/ubau"
@@ -20,13 +20,16 @@ class UnibetAU(Provider):
     def configured(self):
         return os.getenv("SPORTS_UNIBET_AU", os.getenv("SPORTS_INGEST", "0")) == "1", "SPORTS_UNIBET_AU is off"
 
-    def _read(self, path, parser):
+    def _read(self, path, parser, event=False):
         res = FetchResult()
         try:
             body = net.get_json(BASE + path, params=PARAMS, tries=1, timeout=12)
             res.requests, res.http_status = 1, 200
             parser(body, res)
         except net.HttpError as e:
+            if event and e.status == 404 and not e.held and kambi_404_withdrawn():   # one event gone (base.kambi_404_withdrawn)
+                res.requests, res.http_status, res.offers, res.withdrawn = 1, 404, [], True
+                return res
             res.requests, res.http_status, res.error, res.blocked = int(not e.held), e.status, str(e), e.status in (401, 403)
             res.not_before = e.not_before_iso
         except (ValueError, KeyError, TypeError, AttributeError) as e:
@@ -44,4 +47,4 @@ class UnibetAU(Provider):
         if lg['key'] not in self.leagues: return FetchResult()
         def read(body, res):
             res.offers = parse_props(body, lg, event, provider=self.name, book=self.name, region='AU')
-        return self._read('/betoffer/event/' + event.provider_event_id + '.json', read)
+        return self._read('/betoffer/event/' + event.provider_event_id + '.json', read, event=True)
