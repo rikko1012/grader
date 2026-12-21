@@ -750,9 +750,11 @@ def check_leg(srv, leg, sport, now):
         problems.append(_pr(1, 'board_failed', 'Grader could not read the Dota board just now.', retry=True))
     import dota_estimates
     import esports_stale
-    if est.get('letter') and not dota_estimates.forecasts_fresh(esports_stale.clock()):
-        # es-stale-1211: the forecast worker has had no successful pass within its limit (the snapshot may predate that moment)
-        problems.append(_pr(1, 'forecast_old', "Grader's forecast for this line has not been re-checked recently.", retry=True))
+    if est.get('letter'):
+        # Either clock can expire after the snapshot. A new pass may have seen only the other platform.
+        checked_at = esports_stale.clock()
+        if not dota_estimates.forecasts_fresh(checked_at) or not dota_estimates.platform_fresh(book, checked_at):
+            problems.append(_pr(1, 'forecast_old', "Grader's forecast for this line has not been re-checked recently.", retry=True))
     try:
         lock = datetime.fromisoformat(str(r['event'].get('lock_utc') or r['event'].get('start_utc')).replace('Z', '+00:00'))
     except ValueError:

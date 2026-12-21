@@ -265,3 +265,36 @@ def test_book_logos_are_public_static_art_only(request_page):
         assert len(content) < 100000
     for other in ("unknown", "fanduel.jpg", "kalshi/extra", "../iphone/welcome.js", "%2e%2e/server.py"):
         assert request_page(prefix + other, ua=SAFARI)[0] == 404
+
+
+def test_saved_images_are_local_and_bound_to_only_one_archived_identity(request_page):
+    import hashlib
+    import iphone_welcome as welcome
+
+    # Match the original player images by content to catch a roster swap even
+    # if the public paths stay the same.
+    expected = {
+        "salazar": "9cdc3b4ac460b5fb75dc836988253a075974ff5198036a5bf9b8a6bb98104425",
+        "MartinezSa": "1d987d9d76794bd29978904afdbdf00b71acf38f50f04e154e99cc6c6d483e19",
+        "susp": "62f03e5ef6c1fbb5a344bf2be8441f50cc3f0b126522df6af182d860c873d962",
+        "Chr1zN": "fb26d31b364c59a9d55a6f3ec19e19ecef309c78d6f2b37d982770188903e3a8",
+        "nilo": "3a5497fd1566979a34484780c2f0fba76010eb9f0cb78a09d23896965e254ce6",
+        "Brollan": "435859da6f7beb4f4a508755b70954910cdc38ff7d7920a03fd338e7052a79f9",
+        "Ladd McConkey": "8c4433a22b420e2e1b047574abca1f6abf08c63906934a0fd508293b20eab6e3",
+        "LeBron James": "a79a26b12015a46bb9dc5206d422a7a60239405cc254b8bcf2892482853ceb31",
+    }
+    cards = examples(request_page()[2])["examples"]
+    portraits = [*cards.values(), *cards["cs2"]["duo"]["rivals"]]
+    assert len(portraits) == len(expected) and set(expected) == {row["name"] for row in portraits}
+    for row in portraits:
+        file = row["portrait"]
+        status, headers, content = request_page("/iphone/" + file, ua=SAFARI)
+        assert status == 200 and headers.get_content_type() == "image/webp" and "Set-Cookie" not in headers
+        assert hashlib.sha256(content).hexdigest() == expected[row["name"]]
+        assert request_page("/iphone/" + file + ".backup")[0] == 404
+
+    for name, team, league in [("susp", "HEROIC", "nba"), ("susp", "BBL", "cs2"),
+                               ("Unknown", "HEROIC", "cs2"), ("susp", None, "cs2")]:
+        row = {"name": name, "team": team}
+        welcome._portrait(row, league)
+        assert "portrait" not in row

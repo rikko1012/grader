@@ -616,3 +616,190 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in:is(.v3p-can-next,.v3p-
     & .v3p-g3__facts{grid-template-columns:repeat(auto-fit,minmax(155px,1fr))}
   }
 }
+
+/* Let the selected line, the native book picker and the forecast read as
+   separate groups. Keep the same markup and tap targets in every sport. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 {
+  & > .h-player-markets {
+    scrollbar-width:thin;overscroll-behavior-inline:contain;gap:8px;
+    scroll-padding-inline:8px;margin-bottom:14px;padding-block:1px 5px;
+  }
+  & > .h-player-markets button {
+    display:block;line-height:1.3;min-height:52px;padding:8px 13px;
+    font-size:14px;letter-spacing:-.01em;border-radius:12px;
+    text-align:left;max-width:min(80%,21rem);white-space:normal;
+  }
+  & > .h-player-markets button small {display:block;margin-top:3px}
+  & > .h-player-markets button b {
+    display:inline;white-space:nowrap;margin-left:3px;font-size:15px;
+    font-variant-numeric:tabular-nums;
+  }
+  & > .h-player-markets button[aria-pressed=true] {
+    background:color-mix(in srgb,var(--c-blue) 11%,var(--c-bg));
+    box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c-blue) 57%,transparent);
+  }
+  & > .h-player-markets button[aria-pressed=true] :is(b,small) {color:var(--c-blue)}
+  & > #hub-decision {
+    border-radius:19px;
+    background:linear-gradient(150deg,color-mix(in srgb,var(--c-blue) 9%,transparent),transparent 40%),var(--c-raise);
+    border:1px solid var(--c-line2);
+    box-shadow:0 12px 32px rgba(0,0,0,.055);
+  }
+  & > #hub-decision .v3p-sel3__eb {
+    color:var(--c-muted);font-weight:640;letter-spacing:.025em;font-size:12px;
+  }
+  & > #hub-decision .v3p-sel3__mk {color:var(--c-text);line-height:1.28;overflow-wrap:anywhere}
+  & > #hub-decision .v3p-sel3__mk span+span {
+    display:block;color:var(--c-muted);font:450 13px/1.35 var(--c-body);margin-top:3px;
+  }
+  & > #hub-decision > .h-dec-line {position:relative}
+  & > #hub-decision > .h-dec-line > .pg-book-logo {
+    pointer-events:none;position:absolute;top:50%;left:12px;
+    transform:translateY(-50%);width:21px;height:21px;border-radius:6px;
+  }
+  & > #hub-decision > .h-dec-line > .pg-book-logo+select {
+    padding-inline:42px 32px;border-radius:12px;font-size:15px;
+  }
+  & > #hub-decision > .h-rotation {margin-top:10px}
+  & > #hub-decision > .h-rotation summary {min-height:44px}
+  & > #hub-decision > .h-rotation summary b {font-size:13px}
+  & > #hub-decision > .h-dec-chance .h-grade.rx-grade-link {
+    display:inline-flex;align-items:center;justify-content:center;
+    min-width:34px;min-height:32px;padding:3px 7px;border:1px solid var(--c-line2);
+    border-radius:9px;background:color-mix(in srgb,var(--c-blue) 8%,var(--c-bg));
+    text-decoration-thickness:1px;text-underline-offset:3px;
+  }
+  & > #hub-decision > .h-side-toggle button[aria-pressed=true] {
+    box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c-blue) 50%,transparent);
+    background:color-mix(in srgb,var(--c-blue) 11%,var(--c-raise));
+  }
+  & > .v3p-market-links {margin-block:8px}
+  & > .v3p-market-links .rx-markets button {
+    display:flex;flex-direction:column;align-items:flex-start;gap:5px;
+    min-height:56px;text-align:left;padding:9px 13px;
+    background:var(--c-raise);color:var(--c-text);border-radius:13px;
+  }
+  & > .v3p-market-links .rx-markets small {
+    color:var(--c-muted);font-size:12px;white-space:normal;padding:0;
+    background:none;text-align:left;
+  }
+  & > .v3p-market-links .rx-markets small b {color:var(--c-blue);font-size:13px}
+  & > .v3p-market-links .rx-markets button[aria-pressed=true] {
+    background:color-mix(in srgb,var(--c-blue) 8%,var(--c-bg));
+    box-shadow:inset 0 0 0 1px var(--c-line2);
+  }
+}
+@media (max-width:1023px){
+  html[data-ui-v3][data-v3-page] #u-hub #hub-detail.v3p-l3{
+    & .v3p-sel3__eb,& .v3p-c2 .v3s-readout b,& .v3p-market-links .rx-markets button>span,
+    & .h-rotation summary b,& .h-player-markets button b,& .h-dec-chance .h-grade,
+    & .sc-matchup__clock>b,& .h-player-markets button[aria-pressed=true] {
+      font-family:PGBoardStrong,var(--c-body);
+    }
+    & .v3p-c2 h4,& .v3p-ev3 h4,& .v3p-g3 h4,& .v3p-m3 h4,& .v3p-o3 h4 {
+      font-family:PGBoardDisplay,var(--c-head);font-weight:790;letter-spacing:-.03em;
+    }
+    & > #hub-decision .v3p-sel3__mk {max-width:min(38vw,21rem);font-size:15px}
+    & > #hub-decision .v3p-sel3__mk span+span {font-family:var(--c-body)}
+    & > #hub-decision .v3p-lmeta {line-height:1.45}
+    & > #hub-decision .v3p-lmeta span:empty {display:none}
+  }
+}
+@media (min-width:1024px){
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 > #hub-decision {
+    & .v3p-sel3 {gap:3px}
+    & .v3p-sel3__mk span+span {display:inline;margin-left:9px}
+    & .v3p-lmeta {flex-wrap:wrap;gap:4px 10px;line-height:1.4}
+    & > .h-side-toggle {border-radius:12px;gap:4px;padding:3px;background:var(--c-bg);border:none}
+    & > .h-side-toggle button {border:0;border-radius:10px}
+  }
+}
+/* On a narrow screen, show the reading for the selected line before the
+   editing controls. Keep each keyboard control in its own document order. */
+@media (max-width:1023px) {
+  html[data-ui-v3][data-v3-page] #u-hub #hub-detail.v3p-l3 {
+    & > .h-card-head.v3p-head {
+      padding-block:10px 16px;gap:10px 14px;
+      background:radial-gradient(ellipse 54% 96% at 0 93%,color-mix(in srgb,var(--pg-left) 10%,transparent),transparent);
+    }
+    & > .h-card-head.v3p-head :is(.h-back,.h-share,.h-star) {
+      min-height:44px;min-width:44px;border-radius:14px;
+    }
+    & > .h-card-head.v3p-head>.h-back{background:none;box-shadow:none;padding-left:0;color:var(--c-muted)}
+    & > .h-card-head.v3p-head>.h-star{grid-row:1;grid-column:3;justify-self:end}
+    & > .h-card-head.v3p-head>.h-share{grid-column:2;grid-row:1;justify-self:end}
+    & > .h-card-head.v3p-head>.h-card-id{grid-column:2/-1;min-width:0}
+    & > .h-card-head.v3p-head>.h-back+.h-card-id{grid-column:1/-1}
+    & > .h-card-head.v3p-head>:is(.u-face,.v3p-avatar) {
+      --portrait:clamp(52px,16vw,70px);width:var(--portrait);height:var(--portrait);flex-basis:var(--portrait);
+    }
+    & > .h-card-head.v3p-head .v3p-who{font-family:PGBoardStrong,var(--c-body);color:var(--c-muted)}
+    & .sc-matchup.v3p-match .sc-matchup__clock b{font-family:PGBoardStrong,var(--c-body);font-size:16px}
+    & > #hub-decision.v3p-line{
+      position:relative;
+      background:linear-gradient(132deg,color-mix(in srgb,var(--pg-left) 8%,transparent),transparent 39%),var(--c-raise);
+      border-color:var(--c-line);box-shadow:0 10px 26px #00000009;
+    }
+    & > #hub-decision > .v3p-sel3 {order:0}
+    & .mp-form header h4, & .v3p-role h4, & .v3p-c2__tbl summary {font-family:PGBoardStrong,var(--c-body)}
+    & > #hub-decision > .h-dec-chance {order:1}
+    & > #hub-decision > .h-dec-chance.v3p-cgs:not(.is-nochance):has(>.v3p-gl){
+      margin-top:15px;padding-top:15px;row-gap:6px;
+    }
+    & > #hub-decision > .h-dec-size {order:2}
+    & > #hub-decision > .h-dec-line {order:3}
+    & > #hub-decision > .v3p-lmeta {order:4}
+    & > #hub-decision > .h-side-toggle {order:5;margin-top:14px}
+    & > #hub-decision > .h-segment.h-side-toggle button[aria-pressed=true] {
+      box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pg-left) 53%,transparent);
+      background:color-mix(in srgb,var(--pg-left) 11%,var(--c-raise));
+    }
+    & > #hub-decision > .h-rotation {order:6;margin-top:13px}
+    & > #hub-decision > .v3p-cmp3 {order:2;margin-top:12px}
+    & > #hub-decision .v3p-fold3>summary {min-height:44px;padding:5px 0;line-height:1.45}
+    & > #hub-decision .v3p-fold3[open] {padding-bottom:8px}
+    & > #hub-decision .v3p-sel3__mk>span:first-child {font-family:PGBoardStrong,var(--c-body)}
+    & > #hub-decision .v3p-sel3__eb {
+      font-family:PGBoardStrong,var(--c-body)
+    }
+    & > #hub-decision .v3p-sel3 h4{font-size:clamp(23px,7.6vw,34px)}
+    & > #hub-decision > .h-dec-chance :is(.h-grade,.v3p-sk b){font-family:PGBoardStrong,var(--c-body)}
+  }
+}
+/* Keep the athlete, match context, grade and live quote above the
+   research controls even on shorter laptop displays. */
+@media (min-width:1024px){
+  html[data-ui-v3][data-v3-page] #u-hub #hub-detail.v3p-l3 {
+    & > .h-card-head.v3p-head {
+      grid-template-columns:auto auto minmax(0,1fr) auto auto;
+      align-items:center;column-gap:18px;padding-block:20px;
+    }
+    & > .h-card-head.v3p-head > .h-back{grid-area:1/1;min-height:42px}
+    & > .h-card-head.v3p-head > :is(.u-face,.v3p-avatar){grid-area:1/2}
+    & > .h-card-head.v3p-head > .h-card-id{grid-area:1/3}
+    & > .h-card-head.v3p-head > .h-back+.h-card-id{grid-area:1/2/2/4}
+    & > .h-card-head.v3p-head > .h-share{grid-area:1/4}
+    & > .h-card-head.v3p-head > .h-star{grid-area:1/5}
+    & > #hub-decision.v3p-line {background:var(--pg-wash),var(--c-raise);border-color:var(--c-line);box-shadow:none}
+    & > #hub-decision .v3p-sel3__mk{display:flex;flex-wrap:wrap;gap:3px 10px;align-items:baseline}
+    & > #hub-decision > .h-dec-chance {order:1}
+    & > #hub-decision > .h-dec-chance.v3p-cgs:not(.is-nochance):has(>.v3p-gl) {
+      grid-template-areas:"cl gl sk" "b pick skv" "me me me" "below below below";
+      grid-template-columns:minmax(min-content,1.3fr) minmax(0,1fr) auto;
+      align-items:center;column-gap:10px;row-gap:5px;
+    }
+    & > #hub-decision > .h-dec-chance.v3p-cgs:not(.is-nochance) :is(.v3p-lean,.v3p-nog,.h-grade-text,.h-dec-pick,.v3p-gl,.v3p-sk b,.v3p-sk span){
+      min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;align-self:center;
+      justify-self:center;line-height:1.3;text-align:center;margin:0;
+    }
+    & > #hub-decision > .h-dec-chance.v3p-cgs:not(.is-nochance)>.v3p-cl{margin:0;display:block}
+    & > #hub-decision > .h-dec-chance.v3p-cgs:not(.is-nochance)>.v3p-cl::before{content:none}
+    & > #hub-decision > .h-dec-chance.v3p-cgs:not(.is-nochance)>b{font-size:34px!important}
+    & > #hub-decision > .h-dec-chance.v3p-cgs:not(.is-nochance)>.v3p-me{margin:0}
+    & > #hub-decision > .h-dec-size{order:2}
+    & > #hub-decision > .h-dec-line{order:3;margin-top:14px}
+    & > #hub-decision > .v3p-cmp3{order:2}
+    & > #hub-decision > .h-side-toggle{order:5}
+    & > #hub-decision > .h-rotation{order:6;margin-top:12px}
+  }
+}

@@ -580,7 +580,7 @@ def _event_ids(con):
     return ids
 
 
-def settle(scon, path=None, now=None, deadline=None, fired=None):
+def settle(scon, path=None, now=None, deadline=None, fired=None, signatures=None):
     """Score shadow forecasts whose offer has a settlement (same rule as learning._score_one: the forecast's OWN line
     and chosen side), each under its OWN model_version (sm-2, sm-nfl-2). Idempotent.
     A corrected settlement (new settlement_id) SUPERSEDES the forecast's earlier row (superseded=1) instead of adding a
@@ -654,7 +654,8 @@ def settle(scon, path=None, now=None, deadline=None, fired=None):
         # 1,500 s timeouts, 2026-11-08 - the closing 'settled_known_at' mark was never written) keeps its progress
         f_n, f_top, f_tot = con.execute("SELECT COUNT(*), MAX(rowid), SUM(rowid) FROM shadow_forecasts "
                                         "WHERE event_id = ?", (ev,)).fetchone()
-        sig = f"{event_sig(scon, ev)}|{f_n}:{f_top}:{f_tot}"
+        source_sig = signatures.get(scon, ev) if signatures is not None else event_sig(scon, ev)
+        sig = f"{source_sig}|{f_n}:{f_top}:{f_tot}"
         if ev not in pending and done.get(ev) == sig:
             continue
         resume_sig = sig + "|current" if ev in pending else sig

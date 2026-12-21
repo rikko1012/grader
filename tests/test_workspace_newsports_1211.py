@@ -1254,3 +1254,156 @@ def test_picker_uses_the_earliest_deadline_of_each_independent_offer():
     joined = dict(bare, forecast={}, join={"forecast_confirmed_at": "2030-02-01T06:51:00Z",
                                            "source_checked_at": seen, "expires_at": start})
     assert wn._tab_deadline(joined) == wn._ts(stop)
+
+
+# Exact sample counts from current, prospective short-history receipts.
+_REQUIREMENT_MARKETS = {
+    "cfb": ("pass_td", "pass_td", "pass_att"),
+    "cbb": ("points", "pts", "min"),
+    "wnba": ("rebounds", "reb", "min"),
+    "nhl": ("shots_on_goal", "shots_on_goal", "minutes"),
+    "mlb": ("hits", "hits", "plate_appearances"),
+    "cod": ("kills", "kills", "rounds"),
+    "valorant": ("kills", "kills", "rounds"),
+}
+
+
+def _requirement_sample(sport, count, *, exposure=15):
+    S.clock()
+    stat, target, field = _REQUIREMENT_MARKETS[sport]
+    scope = "map1" if sport in ("cod", "valorant") else "full_game"
+    o = S.offer(sport=sport, stat=stat, scope=scope)
+    proof = S.proof(o)
+    now = S.NOW
+    games = [{"sport": sport, "player_id": proof["player_id"], "event_id": f"{sport}:past:{i}",
+              "scope": scope, "start": S.iso(now - timedelta(days=i + 2)),
+              "known_at": S.iso(now - timedelta(days=i + 1)), "stats": {target: 1, field: exposure},
+              "context": {"mode": fc.SND, "title_id": "A"}} for i in range(count)]
+    r = fc.forecast(o, proof, games, [], forecast_at=now, title_id="A")
+    r.update(shadow={"clock": "wall"}, captured_at=S.iso(now))
+    return o, r
+
+
+def _requirement_snapshot(tmp_path, o, *receipts, conflict=False):
+    """Exercise the real receipt queries on small, in-memory SQLite S."""
+    from contextlib import ExitStack, closing
+
+    S.offers_file(tmp_path, o["sport"], [o], source=False)
+    path = tmp_path / fc.DB_NAME
+    path.touch()
+    with ExitStack() as stack, pytest.MonkeyPatch.context() as mp:
+        db = stack.enter_context(closing(fc._connect(":memory:")))
+        stores = {path: db}
+        for i, r in enumerate(receipts):
+            db.execute("INSERT INTO forecasts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (str(i), r["version"], r["sport"], r["platform"], r["offer_id"], r["event_id"],
+                        r["player_id"], r["market"], r["period"], r["line"], r["forecast_at"], r["start_at"],
+                        r.get("inputs_hash"), r["status"], json.dumps(r)))
+        if conflict:
+            ledger = tmp_path / member.LEDGER_DB
+            ledger.touch()
+            con = stores[ledger] = stack.enter_context(closing(S.shadow._ledger(":memory:")))
+            key = f"cfb|{o['platform']}|{o['offer_id']}|{o['line']}"
+            con.execute("INSERT INTO capture_outcomes VALUES(?,?,?,?)",
+                        (key, receipts[-1]["quote_hash"], "ok", S.iso(S.NOW)))
+        mp.setattr(member, "source_success", lambda *_: S.NOW.timestamp())
+        mp.setattr(member, "_ro", stores.__getitem__)
+        return member.build(tmp_path, o["sport"], now=S.NOW, env={})
+
+
+@pytest.mark.parametrize("sport", _REQUIREMENT_MARKETS)
+def test_history_requirement_prospective_receipt_only_on_board_and_card(tmp_path, sport):
+    n = 1 if sport in ("cbb", "valorant", "cod") else 3
+    o, r = _requirement_sample(sport, n)
+    assert r["status"] == "insufficient_history", r
+    doc = _requirement_snapshot(tmp_path, o, r)
+    row, = doc["rows"]
+    assert row["quote"]["missing_reason"] == "forecast_not_ok"
+    assert row["quote"]["history_requirement"]["usable_games"] == n
+    unit = "map" if sport in ("cod", "valorant") else "game"
+    where = "in one mode" if sport == "cod" else "for this stat"
+    message = f"{n} usable {unit}{'s' if n != 1 else ''} {where}. The model needs {fc.MIN_GAMES}."
+    rec = wn._record(row, sport)
+    snap = {"index": {(o["platform"], row["row_id"]): {"row": row, "rec": rec}}}
+    status, card = wn.line_doc(None, sport, o["platform"], row["row_id"], snap)
+    assert status == 200 and card["forecast"] is None
+    for view in (rec, card["record"]):
+        scout = view["scout"]
+        assert scout["hold"] == {"short": "No forecast", "reason": message}
+        assert scout["validation"]["detail"] == message
+        assert view["research_only"] and not view["slip_ok"]
+        assert all(scout.get(k) is None for k in ("p_side", "side", "projection", "grade", "model_grade", "units"))
+
+
+@pytest.mark.parametrize("case", ["event", "player", "proof", "identity", "period", "side", "clock",
+                                  "stale", "future", "prior_model", "false_n", "minimum", "at_minimum",
+                                  "negative", "inactive", "probability", "no_exposure"])
+def test_history_requirement_cannot_explain_a_different_or_invalid_refusal(tmp_path, case):
+    o, r = _requirement_sample("cfb", 3, exposure=None if case == "no_exposure" else 20)
+    if case == "event":
+        r["quote"]["event_id"] += "2"
+    elif case == "player":
+        r["quote"]["player_id"] += "2"
+    elif case == "proof":
+        r["identity"]["proof"]["provider_event_id"] += "2"
+    elif case == "identity":
+        r["identity"]["resolved"] = False
+    elif case == "period":
+        r["period"] = "q1"
+    elif case == "side":
+        r["quote"]["sides"] = {"over": {}}
+    elif case == "clock":
+        r["shadow"]["clock"] = "replay"
+    elif case == "stale":
+        r["forecast_at"] = S.iso(S.NOW - timedelta(seconds=member.FORECAST_MAX_AGE_S+1))
+        r["identity"]["checked_at"] = r["forecast_at"]
+        for k in ("event_observed_at", "player_observed_at"):
+            r["identity"]["proof"][k] = r["forecast_at"]
+    elif case == "future":
+        r["forecast_at"] = S.iso(S.NOW + timedelta(seconds=1))
+    elif case == "prior_model":
+        r["artifact_sha256"] = "old"
+    elif case == "false_n":
+        r["usable_games"] = True
+    elif case == "minimum":
+        r["min_games"] += 1
+    elif case == "at_minimum":
+        r["usable_games"] = r["min_games"]
+    elif case == "negative":
+        r["usable_games"] = -1
+    elif case == "inactive":
+        o["start"] = S.iso(S.NOW)
+    elif case == "probability":
+        r["outcome_probs"] = {"over": .9}
+    elif case == "no_exposure":
+        assert r["status"] == "missing_exposure"
+    doc = _requirement_snapshot(tmp_path, o, r)
+    assert len(doc["rows"]) == (case != "inactive")
+    assert all("history_requirement" not in row["quote"] for row in doc["rows"])
+
+
+def test_history_requirement_newer_conflicting_refusal_wins(tmp_path):
+    o, r = _requirement_sample("cfb", 3)
+    newer = dict(r, status="missing_exposure")
+    row, = _requirement_snapshot(tmp_path, o, r, newer)["rows"]
+    assert row["quote"]["missing_reason"] == "forecast_not_ok"
+    assert "history_requirement" not in row["quote"]
+
+
+def test_history_requirement_quote_renewal_cannot_rejuvenate_detail_or_displace_a_line(tmp_path):
+    o, r = _requirement_sample("cfb", 3)
+    doc = _requirement_snapshot(tmp_path, o, r)
+    original = json.loads(json.dumps(doc["rows"][0]))
+    assert "history_requirement" in original["quote"]
+    member.fit_rows(doc, 5, len(member._canon(doc).encode()) - 1)
+    row, = doc["rows"]
+    assert "history_requirement" not in row["quote"]
+    original["quote"]["history_requirement"]["until"] = S.iso(S.NOW - timedelta(seconds=1))
+    assert "usable" not in wn._record(original, "cfb")["scout"]["hold"]["reason"]
+
+
+def test_history_requirement_conflicting_reconfirmation_is_not_evidence_of_this_count(tmp_path):
+    o, r = _requirement_sample("cfb", 1)
+    row, = _requirement_snapshot(tmp_path, o, r, conflict=True)["rows"]
+    assert row["quote"]["missing_reason"] == "forecast_not_ok"
+    assert "history_requirement" not in row["quote"]

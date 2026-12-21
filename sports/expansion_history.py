@@ -1346,6 +1346,20 @@ def remember_formats(folder, matches, today):
     return kept
 
 
+def _deferred_relinks(prior):
+    """Count only unfinished members the previous pass could actually resolve.
+
+    An old unlinked placeholder counts as present in member_missing. Ordinary
+    unresolved offers and deferred alternate lines alone do not qualify. These
+    counters grant time only: every new pass must prove the identity again.
+    """
+    total, unlinked, deferred, found, done = (
+        prior.get(k) for k in ("member_markets", "member_unlinked", "deferred_by_time",
+                               "relinked_candidates", "relinked"))
+    return (all(type(n) is int and n >= 0 for n in (total, unlinked, deferred, found, done))
+            and deferred > 0 and found <= total and 0 < found - done <= unlinked <= total)
+
+
 def research_budget(sport, previous, remaining):
     """Briefly reuse idle time on a crowded soccer slate with outstanding
     research. Leave room for normal upkeep, serialization and scheduler exit.
@@ -1356,7 +1370,7 @@ def research_budget(sport, previous, remaining):
         # Until the first run with explicit counters, a large gap between
         # offers and cached markets also qualifies for a recovery pass.
         if "member_missing" in prior:
-            backlog = prior["member_missing"] > 0
+            backlog = prior["member_missing"] > 0 or _deferred_relinks(prior)
         else:
             backlog = prior.get("offers", 0) - prior.get("markets", 0) >= 100
     except (AttributeError, TypeError, ValueError):
@@ -1885,6 +1899,10 @@ def quotes_history_status(directory):
            # soccer-board-1125: demon / goblin revisions left out of the last run because the store is past 80% of its cap
            'alt_skipped': q.get('alt_skipped'),
            'archive': {k: (q.get('archive') or {}).get(k) for k in ('rows', 'parts', 'pending', 'error', 'archived', 'cold_h')}}
+    if 'underdog_portraits' in q:
+        from .expansion_images import checked_counts
+        if checked_counts(q['underdog_portraits']):
+            out['underdog_portraits'] = q['underdog_portraits']
     samples = [s for s in q.get('samples') or [] if isinstance(s, list) and len(s) == 2]
     try:
         if len(samples) >= 2 and q.get('live_mb') is not None and q.get('cap_mb'):

@@ -160,16 +160,33 @@ export function mount(C) {
     requestAnimationFrame(()=>{const c=new MessageChannel();c.port1.onmessage=()=>{c.port1.close();go();};c.port2.postMessage(0);});
     setTimeout(go,400);                                        /* a hidden tab draws no frame */
   }
+  // v3 prints the stake beside the hub's cells. A new stake or offer revision always means a new row.
+  function boardPart(html,r){
+    return {html,sig:FAST?html+(r?'\u0000'+r.scout.units+'|'+r.offer.revision:''):''};
+  }
   /* parts: [{html, sig}] in order, each one or more <tr>; the same sig keeps the same nodes (with the v3 look already on them) */
   function putRows(box,parts){
     if(!FAST){box.innerHTML=parts.map(p=>p.html).join('');return;}
-    const had=new Map();
-    for(const p of box.__parts||[]){if(p.nodes.some(n=>n.parentNode!==box||n.__changed))continue;const l=had.get(p.sig);if(l)l.push(p);else had.set(p.sig,[p]);}
+    // A sport switch is one atomic board replacement. Only reconcile within
+    // a sport, where keeping an unchanged prop connected protects a press.
+    const switching=box.__sport!==H.sport,had=new Map();
+    const changed=n=>n.parentNode!==box||n.__changed||
+      (n.hasAttribute('data-prop')&&n.querySelector('.h-player')?.dataset.id!==n.dataset.record);
+    if(!switching)for(const p of box.__parts||[]){
+      if(p.nodes.some(changed))continue;
+      const l=had.get(p.sig);if(l)l.push(p);else had.set(p.sig,[p]);
+    }
     const next=[],fresh=[];
     for(const p of parts){const old=had.get(p.sig)?.shift(),q={sig:p.sig,nodes:old?old.nodes:[]};if(!old)fresh.push([q,p.html]);next.push(q);}
     if(fresh.length){                                          /* one parse for every new row; a marker row ends each part */
       const t=document.createElement('template');t.innerHTML='<table><tbody>'+fresh.map(([,h])=>h+'<tr data-cut></tr>').join('')+'</tbody></table>';
       let i=0;for(const tr of [...t.content.firstChild.tBodies[0].rows]){if(tr.hasAttribute('data-cut'))i++;else fresh[i][0].nodes.push(tr);}
+    }
+    if(switching){
+      box.replaceChildren(...next.flatMap(q=>q.nodes));
+      box.__parts=next;
+      box.__sport=H.sport;
+      return;
     }
     const keep=new Set(next.flatMap(q=>q.nodes));
     for(const n of [...box.childNodes])if(!keep.has(n))n.remove();
@@ -468,13 +485,25 @@ export function mount(C) {
   const slateHints=new Map(), hintBusy=new Set();
   // Empty expansion sports are intentionally absent from the boot response.
   // Rediscover them without forcing a reload or switching the current selection.
-  let discoveryAt=Date.now(), discovering=false, discoveryTimer=0, discoveryAttempts=0;
+  let discoveryAt=Date.now(), discovering=false, discoveryTimer=0, discoveryAttempts=0, discoveryDeferred=false;
   function discoverAgain(){
     if(discoveryTimer||discoveryAttempts>=3)return;
-    discoveryTimer=setTimeout(()=>{
-      discoveryTimer=0;
-      if(!document.hidden&&isOpen()&&H.section==='board')discoverSports(true);
-    },[4100,9500,19000][discoveryAttempts++]);
+    discoveryTimer=setTimeout(discoveryDue,[4100,9500,19000][discoveryAttempts++]);
+  }
+  // A retry can fall due while the phone is locked or the board is covered.
+  // Resume that one already-budgeted check, respecting the manual refresh gap.
+  function discoveryDue(){
+    discoveryTimer=0;
+    if(discovering)return; // The active request owns the next retry.
+    discoveryDeferred=true;
+    resumeDiscovery();
+  }
+  function resumeDiscovery(){
+    if(!discoveryDeferred||discoveryTimer||discovering||document.hidden||!isOpen()||H.section!=='board')return;
+    discoveryDeferred=false;
+    const wait=3000-(Date.now()-discoveryAt);
+    if(wait>0)discoveryTimer=setTimeout(discoveryDue,Math.min(3000,wait));
+    else discoverSports(true);
   }
   let waitingSport=null;
   const waitForSport=s=>R.me.features?.discovery_pending&&/^[a-z]{2,12}$/.test(s)&&
@@ -486,7 +515,11 @@ export function mount(C) {
     discoveryAt=Date.now();discovering=true;
     try{
       const next=await api('me');
-      if(!next||next.member!==R.me.member||!isOpen()||H.section!=='board'||document.hidden)return;
+      if(!next||next.member!==R.me.member)return;
+      if(!isOpen()||H.section!=='board'||document.hidden){
+        if(R.me.features.discovery_pending)discoverAgain();
+        return;
+      }
       const added=C.registerSports(next);
       R.me.features.discovery_pending=Boolean(next.features?.discovery_pending);
       if(waitingSport&&allowed().includes(waitingSport)&&H.sport==='all'&&!H.detail){
@@ -509,7 +542,7 @@ export function mount(C) {
       const changed=[...new Set([...added,...revived])];
       if(next.features?.discovery_pending)discoverAgain();
       else{
-        clearTimeout(discoveryTimer);discoveryTimer=0;discoveryAttempts=0;
+        clearTimeout(discoveryTimer);discoveryTimer=0;discoveryAttempts=0;discoveryDeferred=false;
       }
       if(changed.length){
         // Keep the prior dated book hint until a good replacement arrives.
@@ -523,8 +556,30 @@ export function mount(C) {
     }catch{discoverAgain();}
     finally{
       discovering=false;
-      if(!discoveryTimer&&H.research?.awaitingDiscovery?.())paintBoard();
+      if(!discoveryTimer&&!discoveryDeferred&&H.research?.awaitingDiscovery?.())paintBoard();
     }
+  }
+  // Successful reads can still be warming. Share one bounded recheck budget
+  // between the lightweight inventory on a sport tab and the full All board.
+  // A warm-up never authorizes a tab or row. Only the next real read can.
+  const warmingSports=new Map();
+  function observeWarmup(s,warming){
+    const old=warmingSports.get(s);
+    if(!warming){
+      if(old)clearTimeout(old.timer);
+      warmingSports.delete(s);
+      return;
+    }
+    if(old&&!old.due)return;
+    const n=old?.n||0, state={n:n+1,due:false};
+    warmingSports.set(s,state);
+    if(n>=3)return; // normal polling only until the feed finishes
+    state.timer=setTimeout(function checkWarmup(){
+      state.due=true;
+      if(!isOpen()||H.section!=='board'||document.hidden)return;
+      if(visibleSports().includes(s))load(true,[s]);
+      else refreshHints([s]);
+    },[5300,11000,23000][n]+Math.random()*500);
   }
   const hintFailures=new Map(), hintAttempts=new Map(), watchingReads=new WeakSet();
   function retryHint(sport,error){
@@ -567,16 +622,21 @@ export function mount(C) {
         continue;
       }
       if(b?.retryAt>began)continue;
-      if(!force.includes(sport)&&began-Math.max(b?.at||0,last?.at||0)<(b?.error?10000:60000))continue;
+      if(!force.includes(sport)&&!warmingSports.get(sport)?.due&&began-Math.max(b?.at||0,last?.at||0)<(b?.error?10000:60000))continue;
       if((hintFailures.get(sport)||0)>began)continue;
       hintBusy.add(sport);
       api('sport-lines?sport='+encodeURIComponent(sport)).then(d=>{
         if(d?.sport!==sport||!Array.isArray(d.books))throw new Error('Invalid sport inventory');
-        if((b?.at||0)<=began)slateHints.set(sport,{books:d.books,at:began});
-        hintFailures.delete(sport);hintAttempts.delete(sport);
+        if((b?.at||0)>began)return; // a newer full board owns the next check
+        slateHints.set(sport,{books:d.books,at:began});
+        observeWarmup(sport,d.warming===true);
+        hintFailures.delete(sport);
+        if(!d.warming)hintAttempts.delete(sport);
       }).catch(error=>{
+        if((b?.at||0)>began)return;
         // A failed check gives no information about whether the book emptied.
         // Keep only a recent good hint and never move its check time forward.
+        observeWarmup(sport,false);
         retryHint(sport,error);
       }).finally(()=>{
         hintBusy.delete(sport);
@@ -1420,7 +1480,14 @@ export function mount(C) {
       const k=tr.dataset.id,p=tr.dataset.prop;
       const open=!!k&&(want===k||H.detail===k||(!!p&&!!H.detail&&(LINES_OF.get(p)||[]).includes(H.detail)));
       if(open&&want===k)found=true;
-      if(tr.classList.contains('is-expanded')!==open){tr.classList.toggle('is-expanded',open);tr.__changed=true;}
+      // Only the expanded marker and its paired aria attribute change in place on a prop row.
+      // Closing after opening restores the exact rendered state, so the next route paint can reuse it.
+      const expanded=tr.classList.contains('is-expanded');
+      if(expanded!==open){
+        tr.__renderedOpen??=expanded;
+        tr.classList.toggle('is-expanded',open);
+        tr.__changed=tr.__renderedOpen!==open;
+      }
       const b=tr.querySelector('.h-player');if(b&&b.getAttribute('aria-expanded')!==String(open))b.setAttribute('aria-expanded',String(open));
     });
     box.querySelectorAll('tr[data-line]').forEach(tr=>{const o=!!H.detail&&tr.dataset.line===H.detail;if(tr.classList.contains('is-open')!==o){tr.classList.toggle('is-open',o);const own=tr.closest('#hub-rows>tr');if(own)own.__changed=true;}});
@@ -1432,9 +1499,20 @@ export function mount(C) {
     const page=units.slice(H.page*size,(H.page+1)*size);
     let last=null;
     LINES_OF.clear();
-    const prop=(g,inPlayer)=>{g.prepare?.();g.inPlayer=inPlayer;LINES_OF.set(g.key,g.lines.map(key));return row(g.main,null,g)+(openLadders.has(g.key)&&g.total>1?ladderHtml(g,cols):'');};
-    $('hub-rows').innerHTML=page.map(u=>{const r=players?u.first:u.main,gk=gameKey(r),head=headers&&gk!==last?gameRow(r,list,cols):'';last=gk;
-      return head+(players?playerRow(u,cols)+u.props.map(g=>prop(g,true)).join(''):prop(u,false));}).join('');
+    // A late preferences or slip response must not detach an unchanged row during a press.
+    // Reuse the same reconciler as the classic board. Keep the open ladder with its prop.
+    const parts=[],part=(html,r)=>parts.push(boardPart(html,r));
+    const prop=g=>{
+      g.prepare?.();g.inPlayer=players;LINES_OF.set(g.key,g.lines.map(key));
+      part(row(g.main,null,g)+(openLadders.has(g.key)&&g.total>1?ladderHtml(g,cols):''),g.main);
+    };
+    for(const u of page){
+      const r=players?u.first:u.main,gk=gameKey(r);
+      if(headers&&gk!==last)part(gameRow(r,list,cols));
+      last=gk;
+      if(players){part(playerRow(u,cols));u.props.forEach(prop);}else prop(u);
+    }
+    putRows($('hub-rows'),parts);
     $('hub-table').classList.toggle('h-by-player',players);
     const nPlayers=new Set(groups.map(g=>g.player)).size;
     $('hub-count').textContent=`${plural(nPlayers,'player')} · ${plural(groups.length,'prop')} · ${plural(list.length,'line')}`;
@@ -1576,7 +1654,9 @@ export function mount(C) {
     if(!had&&!H.extraRecs.length)return;   /* nothing published and nothing to publish (first paint, a fresh empty list): no event, no v3 re-run */
     document.dispatchEvent(new CustomEvent('scout-board-committed',{detail:{sport:'extra:books',records:H.extraRecs.length?new Map(H.extraRecs.map(r=>[key(r),r])):null}}));
   }
-  const someOpen=recs=>{for(const r of recs.values())if(!C.started(r))return true;return false;};
+  // Match the unfiltered tab inventory. A stale or expired record cannot
+  // keep a missing tab selected. Search, book and member filters still can.
+  const someOpen=recs=>{for(const r of recs.values())if(!C.started(r)&&!unavailableReason(r))return true;return false;};
   function paintBoard() {
     if(FAST&&!LIVE){LIVE=new Map();try{return paintBoard();}finally{LIVE=null;}}
     publishExtra();
@@ -1612,7 +1692,7 @@ export function mount(C) {
     setText($('hub-sort-note'),sortNote);
     let last=null,nx=null;
     if(NEXT)nx=paintRowsNext(list,cols,headers);
-    else{const parts=[],part=(html,r)=>parts.push({html,sig:FAST?html+(r?'\u0000'+r.scout.units+'|'+r.offer.revision:''):''});   /* the v3 look prints the stake beside the hub's cells, so a changed stake is a changed row */
+    else{const parts=[],part=(html,r)=>parts.push(boardPart(html,r));
       for(const group of page){const r=group[0],g=gameKey(r);if(headers&&g!==last)part(gameRow(r,list,cols));last=g;
         part(row(r,group),r);if(openPlayers.has(boardPlayerKey(r)))for(const x of group.slice(1))part(row(x),x);}
       putRows($('hub-rows'),parts);}
@@ -1634,9 +1714,15 @@ export function mount(C) {
     $('hub-games-body').hidden=!games;
     if(games&&(!list.length||!H.research))paintGames(list);
     if(H.research)try{H.research.paint(list);}catch(e){H.research.resetUI();if(games)paintGames(list);console.warn('Could not show additional board tools.');}
-    $('hub-empty').hidden=games||list.length>0;
-    if(H.loading)$('hub-empty').textContent='Loading the available boards…';
-    else if(!list.length)$('hub-empty').innerHTML=emptyReasons();
+    // Retire the old search action while hidden. Publish only the current status when the board empties again.
+    const empty=$('hub-empty');
+    if(games||list.length){
+      empty.hidden=true;
+      setHtml(empty,'');
+    }else{
+      setHtml(empty,H.loading?'Loading the available boards…':emptyReasons());
+      empty.hidden=false;
+    }
     if(nx)$('hub-pagination').innerHTML=games||!nx.n?'':`<span>${H.page*nx.size+1}–${Math.min((H.page+1)*nx.size,nx.n)} of ${nx.n.toLocaleString()} ${nx.word}</span><button data-hub="page" data-id="-1" ${H.page===0?'disabled':''}>Previous</button><button data-hub="page" data-id="1" ${H.page===nx.pages-1?'disabled':''}>Next</button>`;
     else setHtml($('hub-pagination'),games||!players.length?'':`<span>${H.page*size+1}–${Math.min((H.page+1)*size,players.length)} of ${players.length} players</span><button data-hub="page" data-id="-1" ${H.page===0?'disabled':''}>Previous</button><button data-hub="page" data-id="1" ${H.page===pages-1?'disabled':''}>Next</button>`);
     /* QOL 2026-11-07: with nothing saved the menu says so and looks disabled (it offered "Choose a saved view" with nothing to choose) */
@@ -1909,6 +1995,7 @@ export function mount(C) {
     const task=Promise.resolve().then(()=>C.loadBoard(s,force||freshInventory)).finally(()=>{
       boardRequests.delete(s);
       H.polledAt[s]=Date.now();
+      observeWarmup(s,!b.retry&&!b.error&&Object.values(b.feeds||{}).some(f=>f?.state==='loading'));
       retryBoard(s);
       setBoardBusy();
       // Cold all-sports loads can finish seconds apart. Commit completed
@@ -4322,6 +4409,10 @@ export function mount(C) {
     const from=H.section,center=$('hub-center');
     if(from==='board'&&name!=='board'&&center){H.boardScroll=center.scrollTop;H.boardScrollGames=H.lastGames;}
     H.section=name;
+    if(name==='board'){
+      resumeDiscovery();
+      if(from!=='board'&&[...warmingSports.values()].some(w=>w.due))queueMicrotask(pollBoards);
+    }
     const games=name==='board'&&H.view==='games';if(name==='board')H.lastGames=games;
     if(navigate){const hash=(V2?'#/'+(games?'games':({studio:'slips'}[name]||name)):'#scout/'+(games?'games':name))+(name==='board'&&!games?'?sport='+H.sport:'');if(location.hash!==hash)history.pushState(null,'',hash);H.routeHash=location.pathname+location.hash;}
     for(const n of SECTIONS)$('hub-'+n+'-section').hidden=n!==name;
@@ -4868,12 +4959,14 @@ export function mount(C) {
   const POLL_MS={nba:120000,nfl:120000}, POLL_DEFAULT=60000;
   function pollDue(){
     const active=visibleSports(), now=Date.now();discoverSports();refreshHints();
-    return active.filter(s=>!boardRequests.has(s)&&now-(H.polledAt[s]||0)>=(POLL_MS[s]||POLL_DEFAULT)-1500);
+    return active.filter(s=>!boardRequests.has(s)&&(warmingSports.get(s)?.due||
+      now-(H.polledAt[s]||0)>=(POLL_MS[s]||POLL_DEFAULT)-1500));
   }
   function pollBoards(){if(!isOpen()||document.hidden||H.section!=='board')return;const due=pollDue();if(due.length)load(true,due);}
   setInterval(pollBoards,30000);
   function resumeBoards(){
     if(!isOpen()||document.hidden||H.section!=='board')return;
+    resumeDiscovery();
     const due=new Set(pollDue());
     visibleSports().filter(s=>R.boards[s]?.retry&&!boardRequests.has(s)).forEach(s=>due.add(s));
     if(due.size)load(true,[...due]);
@@ -4931,7 +5024,7 @@ export function mount(C) {
     try{
     H.research=window.ScoutResearch.create({H,R,C,SPORTS,api,esc,when,allowed,gradeOrder,SORT_KEYS,EXTRA,key,boardFilter,matches,ready:()=>preferencesReady,
       welcome,exchanges,noteDeadline,openBoardLines:()=>liveOf(boardSource()),
-      checkingSport:s=>!!(discovering||discoveryTimer)&&waitForSport(s),
+      checkingSport:s=>!!(discovering||discoveryTimer||discoveryDeferred)&&waitForSport(s),
       gameKey,playerKey,mxRow,section,unavailableReason,refresh:paintBoard,filters,savePreferences,openCard,actions,cardOpen,
       async buildView(rows,options,progress,present,label){
         if(bmBusy())return;

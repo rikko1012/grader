@@ -324,6 +324,22 @@ def _event_teams(o):
     return sorted(pair, key=str.casefold)
 
 
+def _history_reason(row, sport, fallback):
+    # Preserved separately from the price clock. Seeing the same quote again does not
+    # extend a sample's lifetime, and a research log never supplies this count.
+    quote = row.get("quote") or {}
+    gap = quote.get("history_requirement")
+    if quote.get("missing_reason") != "forecast_not_ok" or not isinstance(gap, dict):
+        return fallback
+    n, minimum = gap.get("usable_games"), gap.get("min_games")
+    if (type(n) is not int or type(minimum) is not int or not 0 <= n < minimum
+            or (_ts(gap.get("until")) or 0) <= time.time()):
+        return fallback
+    unit = "map" if sport in ("cod", "valorant") else "game"
+    context = "in one mode" if sport == "cod" else "for this stat"
+    return f"{n} usable {unit}{'' if n == 1 else 's'} {context}. The model needs {minimum}."
+
+
 def _bare_record(row, sport):
     """ns-all-lines-1212: an offer with no forecast, worded as main's ungraded rows (workspace_sports.no_forecast): "No forecast"
     / "Stat not graded" / "Line not graded". Point-only research cannot supply a chance, letter, stake or slip."""
@@ -339,6 +355,7 @@ def _bare_record(row, sport):
             "other_model": "This offer has no forecast from the current model.",
             "identity_not_bound": "The player and matchup could not be verified for this offer.",
         }.get((row.get("quote") or {}).get("missing_reason"), reason)
+        reason = _history_reason(row, sport, reason)
 
     def side(name):
         v = (o.get("sides") or {}).get(name)

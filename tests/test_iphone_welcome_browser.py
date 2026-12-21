@@ -204,8 +204,9 @@ def test_all_five_cs2_comparisons_keep_teams_windows_and_scores_separate(phone, 
     assert portraits.count() == 5
     assert portraits.evaluate_all("""async imgs => {
         await Promise.all(imgs.map(img=>img.decode()));
-        return new Set(imgs.map(img=>img.style.cssText)).size===5 &&
-          imgs.every(img=>img.getAttribute('src')==='/landing/multi3-h2h.webp');
+        return new Set(imgs.map(img=>img.getAttribute('src'))).size===5 &&
+          imgs.every(img=>img.getAttribute('src').startsWith('/iphone/sample-cs2-') &&
+              img.naturalWidth===160 && img.clientWidth*2<=img.naturalWidth);
     }""")
     for i in (1, 2, 3, 4, 0):
         other = card["duo"]["rivals"][i]
@@ -215,7 +216,10 @@ def test_all_five_cs2_comparisons_keep_teams_windows_and_scores_separate(phone, 
         assert p.locator(".rivals [aria-pressed=true]").count() == 1
         assert p.locator(".versus b").all_text_contents() == [card["name"], other["name"]]
         assert p.locator(".versus .avatar img").count() == 2
-        assert p.locator(".versus:last-child img").get_attribute("style") == portraits.nth(i).get_attribute("style")
+        hero = p.locator(".versus:last-child img")
+        assert hero.get_attribute("src") == portraits.nth(i).get_attribute("src")
+        assert hero.get_attribute("src").startswith("/iphone/sample-cs2-" + other["name"].lower() + "-")
+        assert hero.evaluate("async img=>{await img.decode();return img.naturalWidth >= img.clientWidth*2}")
         assert p.locator(".versus small").all_text_contents() == [card["team"], other["team"]]
         assert p.locator(".duel-body h2 small").inner_text() == card["opp"] == "HEROIC"
         assert "365 days" in p.locator(".duo").inner_text()

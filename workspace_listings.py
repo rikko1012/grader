@@ -428,6 +428,23 @@ def _skip(x, r, at, snap, book):
     return _ts(old["offer"]["seen_at"]) >= at
 
 
+def _period_portrait(verified, lg, app, row, rec, evidence):
+    """Index photo references privately. Do not change the offer or its research identity."""
+    pid = rec["player"]["id"]
+    if pid != f"{lg}:{app}:{row[3]}" or row[14] or not row[7]:
+        return
+    ev = rec["event"]["id"]
+    if not ev.startswith(lg + ":espn:"):
+        return
+    token = hashlib.sha256(_dump([lg, app, *row[:9], row[10]])).hexdigest()[:24]
+    athlete = evidence.get(token)
+    if not isinstance(athlete, str) or not athlete.isascii() or not athlete.isdigit() or not 1 <= len(athlete) <= 12:
+        return
+    link = (lg + ":player:espn:" + athlete, ev)
+    if verified.setdefault(pid, link) != link:
+        verified[pid] = None
+
+
 def build(lg, snap, src, now):
     """Create once per refresh. Reuse the canonical bytes of every unaffected record."""
     if not isinstance(src, dict) or not isinstance(src.get("books"), list):
@@ -455,6 +472,11 @@ def build(lg, snap, src, now):
     extra = []
     allocated = 0
     portraits = {}
+    verified = {}
+    evidence = proof.get("photo_ids")
+    if (not isinstance(evidence, dict) or len(evidence) > 2048
+            or os.environ.get("SCOUT_PERIOD_PORTRAITS", "1") == "0"):
+        evidence = {}
     for entry in src["books"]:
         if not isinstance(entry, dict):
             continue
@@ -529,6 +551,11 @@ def build(lg, snap, src, now):
                         portraits.setdefault(pid, []).extend(u for u in urls[:2] if isinstance(u, str) and len(u) <= 600
                                                                and bool(r[14]) == ("/CMBO_group_" in u)
                                                                and u not in portraits.get(pid, ()) and len(portraits[pid]) < 2)
+                if evidence:
+                    try:
+                        _period_portrait(verified, lg, app, r, rec, evidence)
+                    except (TypeError, ValueError, IndexError, KeyError, AttributeError):
+                        pass  # Optional art cannot cost a row or compromise its expiry.
                 counts[app] += 1
                 stop = min(stop, at + FRESH)
             except (TypeError, ValueError, IndexError, KeyError, AttributeError):
@@ -567,6 +594,7 @@ def build(lg, snap, src, now):
     return {
         "body": body,
         "images": portraits,
+        "period_portraits": verified,
         "cards": cards,
         "supporting": supporting,
         "stop": stop,

@@ -76,22 +76,16 @@
   const countFor = (z, q) => q.side === 'under' ? z.lower : z.upper;
   const lineName = q => sideText(q)+' '+q.line.toFixed(1);
   function tell(s){$('announce').textContent=s;}
-  // Portraits in the published matchup image, matched by name rather than
-  // carousel position. An unfamiliar name gets initials, never another face.
-  const savedPortraits=new Map([
-    ['salazar',[126,62,158]],['MartinezSa',[126,431,158]],
-    ['susp',[49,286,524]],['Chr1zN',[49,481,524]],
-    ['nilo',[49,140,656]],['Brollan',[49,432,656]]
-  ]);
-  function photo(k,name) {
-    const frame=(k==='cs2'||k==='opponent')&&savedPortraits.get(name);
-    const [file,diam,x,y,w] = frame?['h2h',...frame,620]:
-      ({nfl:['tablet',58,15,121,860],nba:['card',89,22,94,620]}[k]||[]);
-    const img=file?'<img alt="" draggable="false" src="/landing/multi3-'+file+'.webp" style="width:'+(w/diam*100)+'%;left:'+(-x/diam*100)+'%;top:'+(-y/diam*100)+'%">':'';
-    return '<span class="avatar" aria-hidden="true">'+esc(name.split(' ').map(s=>s[0]).join('').slice(0,2).toUpperCase())+img+'</span>';
+  // Keep the initial underneath if a saved image cannot load. The server
+  // seals the portrait choice to the exact player in the archived example.
+  function photo({name,portrait}) {
+    const initials=esc(name.trim().split(/\s+/).map(s=>s[0]).join('').slice(0,2).toUpperCase());
+    const img=/^sample-(?:nba|nfl|cs2)-[a-z0-9]+-[a-f0-9]{10}\.webp$/.test(portrait||'') ?
+      '<img alt="" draggable="false" width="160" height="160" src="/iphone/'+esc(portrait)+'">' : '';
+    return '<span class="avatar" aria-hidden="true">'+initials+img+'</span>';
   }
   function intro(c,q) {
-    return '<div class="player">'+photo(c.sport,c.name)+'<div class="who"><strong>'+esc(c.name)+'</strong><span>'+
+    return '<div class="player">'+photo(c)+'<div class="who"><strong>'+esc(c.name)+'</strong><span>'+
       esc(c.team)+' · '+esc(c.role)+' · '+esc(c.stat)+'</span></div><div class="rating"><b>'+esc(q.g)+'</b><span>Grade</span></div></div>';
   }
   function offers(c) {
@@ -154,7 +148,7 @@
       '<div class="home-note">'+button('library','Explore '+data.sports.length+' sports &amp; esports '+icon('next'),'quiet')+'</div>';
   }
   const more=(id,label,note)=>'<article class="pick '+id+'">'+button('detail',
-    photo(id,cards[id].name)+'<span><small>'+labels[id]+' · '+esc(cards[id].stat)+'</small><strong>'+esc(label)+'</strong><span>'+esc(note)+'</span></span>'+icon('next'),
+    photo(cards[id])+'<span><small>'+labels[id]+' · '+esc(cards[id].stat)+'</small><strong>'+esc(label)+'</strong><span>'+esc(note)+'</span></span>'+icon('next'),
     'mini','data-id="'+id+'"')+'</article>';
   function library(){
     stage.innerHTML='<div class="kicker">Research preview</div><h1 tabindex="-1">Inside the <em>board.</em></h1>'+
@@ -262,11 +256,11 @@
       return '<div class="metric"><b>'+fmt(left)+'</b><span>'+esc(label)+'</span><b>'+fmt(right)+'</b></div>'+
       '<div class="tracks" aria-hidden="true"><i style="width:'+left/widest*48+'%"></i><i style="width:'+right/widest*48+'%"></i></div>';
     }).join('');
-    const who=(player,key)=>'<div class="versus">'+photo(key,player.name)+'<b>'+esc(player.name)+'</b><span>'+esc(player.role)+'</span><small>'+esc(player.team)+'</small></div>';
-    return '<article class="ticket duel"><div class="duo">'+who(c,'cs2')+'<div><small>Map wins</small><strong>'+
+    const who=player=>'<div class="versus">'+photo(player)+'<b>'+esc(player.name)+'</b><span>'+esc(player.role)+'</span><small>'+esc(player.team)+'</small></div>';
+    return '<article class="ticket duel"><div class="duo">'+who(c)+'<div><small>Map wins</small><strong>'+
       (x.met?'<i>'+x.won+'</i> : <i>'+(x.met-x.won)+'</i>':'VS')+'</strong><small>Last 365 days</small></div>'+
-      who(x,'opponent')+'</div><div class="duel-body"><h2>Choose an opponent <small>'+esc(x.team)+'</small></h2><div class="rivals">'+
-      duo.rivals.map((p,i)=>button('rival',photo('opponent',p.name)+esc(p.name)+'<small>'+esc(p.role)+'</small>','','data-id="'+i+'" aria-pressed="'+(i===rival)+'"')).join('')+
+      who(x)+'</div><div class="duel-body"><h2>Choose an opponent <small>'+esc(x.team)+'</small></h2><div class="rivals">'+
+      duo.rivals.map((p,i)=>button('rival',photo(p)+esc(p.name)+'<small>'+esc(p.role)+'</small>','','data-id="'+i+'" aria-pressed="'+(i===rival)+'"')).join('')+
       '</div><div class="form-title"><strong>Individual form</strong><span>'+duo.days+' days</span></div>'+
       '<p class="map-sample">'+duo.maps+' maps<span>'+x.maps+' maps</span></p>'+stats+'</div></article>'+
       '<p class="footnote">The top score counts maps they played against each other. The bars compare each player’s own recent maps. Form covers the same '+duo.days+' days for both players.</p>';
@@ -322,7 +316,7 @@
     return '<h1 tabindex="-1">'+title+'</h1><p class="sub">'+note+'</p>';
   }
   function sampleHeader(c,tag) {
-    return '<div class="sample-tag">'+photo(c.sport,c.name)+'<span><strong>'+esc(c.name)+'</strong>'+esc(c.stat)+'</span><b>'+esc(tag)+'</b></div>';
+    return '<div class="sample-tag">'+photo(c)+'<span><strong>'+esc(c.name)+'</strong>'+esc(c.stat)+'</span><b>'+esc(tag)+'</b></div>';
   }
   function goalSample(){
     const c=cards.nfl;
