@@ -35,7 +35,19 @@ FIELDS = ("id", "identity", "sport", "platform", "stat", "scope", "line", "side"
 PROBS = ("p_side", "p_push", "p_over", "p_under")
 
 
+def _ga_open():
+    """= gradecore.open_grades.is_open("EXPANSION_OPEN") (this shared contract uses the standard library only)."""
+    off = ("0", "false", "no", "off")
+    return all(os.environ.get(k, "").strip().lower() not in off for k in ("GRADE_ALL_OPEN", "EXPANSION_OPEN"))
+
+
 def enabled():
+    """ga-1 (owner 2026-12-21): both arms (the failed-cohort table and the blanket >= 85% tail) withheld a letter and chance
+    for test-outcome / evidence reasons only - OFF while EXPANSION_OPEN / GRADE_ALL_OPEN are open (rollback =0 restores this
+    rule exactly). The plausibility guard that replaces the >= 85% arm is xrg-1 (sports/expansion_elig.ratio_on, ON under
+    ga-1): a >= 85% letter whose projection is over 2x / under half the line is still held."""
+    if _ga_open():
+        return False
     return os.environ.get("EXPANSION_RELIABILITY", "1").strip().lower() not in ("0", "false", "off", "no")
 
 

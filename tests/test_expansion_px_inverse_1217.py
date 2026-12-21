@@ -75,3 +75,10 @@ def test_raw_hold_stays_on_with_display_rollback_or_already_redacted_input(monke
         assert wx._record(o, facts, member)["scout"]["p_under"] is None
     monkeypatch.setenv("EXPANSION_PX1", "0")
     assert not rel.inverse(f)
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")

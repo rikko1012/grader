@@ -242,3 +242,10 @@ def test_st2_a_moved_line_is_superseded_not_carried(tmp_path, monkeypatch):
     assert 'carried_off_board' not in out['pending']
     saved = json.loads((tmp_path / 'soccer' / 'forecasts.json').read_text(encoding='utf-8'))['forecasts']
     assert all(v['offer_revision'] == 'moved' for v in saved.values())
+
+
+@pytest.fixture(autouse=True)
+def _ga1_rollback(monkeypatch):
+    """ga-1 (owner 2026-12-21) opened the evidence gates these tests pin. They now pin the rollback GRADE_ALL_OPEN=0, which
+    must restore the 2026-12-20 behaviour exactly; the opened defaults are covered by test_grade_all_1221.py."""
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")
