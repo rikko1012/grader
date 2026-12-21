@@ -244,6 +244,15 @@ def _graded(row):
     ms, _ = offer_sides.model_side({"p_over": f.get("p_over"), "p_under": f.get("p_under")})
     if ms is not None and ms not in (o.get("sides") or {}):
         return None
+    # A policy cannot supply its own probability independently of the
+    # joined forecast. The policy excludes pushes when selecting a side.
+    if pol.get("ga") and not opened:
+        return None
+    po, pu = f["p_over"], f["p_under"]
+    if (side not in ("over", "under") or (ms and side != ms) or po + pu <= 0
+            or not 0 <= pol["chosen_p"] <= 1
+            or abs(pol["chosen_p"] - (po if side == "over" else pu) / (po + pu)) > 1e-6):
+        return None
     return pol["letter"], float(pol["stake_units"]), side, float(pol["chosen_p"])
 
 

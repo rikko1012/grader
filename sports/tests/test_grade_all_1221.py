@@ -369,3 +369,19 @@ def test_empty_and_expired_stat_samples_stay_held(view):
 def test_invalid_mass_never_opens_a_letter(pu, pp):
     x, _ = bv.quote_x_base("nba", "assists", .75, pu, 9., 5.5, None, view={"played": 1}, model_pp=pp)
     assert x.get("gr") in (None, "Lean") and not x.get("ga")
+
+
+@pytest.mark.parametrize("po,push", [(.9, .0998), (.0002, .0998)])
+def test_ga_conditional_certainty_withholds_fresh_and_cached_letters(po, push):
+    from sports.new_sports import member
+    from sports.tests import test_new_sports_member_1211 as ns
+    o = ns.offer("wnba", "ga-whole", line=14)
+    env = ns.on("wnba")
+    r = ns.receipt(o, p_over=po, p_push=push)
+    assert not member._policy("wnba", o, r, env)["letters"]
+    old = member._policy("wnba", o, ns.receipt(o, p_over=.63), env)
+    assert old["letters"] and old["ga"]
+    f = dict(version=r["version"], artifact_sha256=r["artifact_sha256"], projection=15.2, sample=8,
+             p_over=po, p_under=1-po-push, p_push=push)
+    doc = dict(sport="wnba", rows=[dict(offer=o, forecast=f, policy=old)])
+    assert not member.regate(doc, env)["rows"][0]["policy"]["letters"]

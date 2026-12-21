@@ -526,7 +526,13 @@ def implausible(mu, line, chances, env=None):
             return "ratio_high"
     if mu is not None and mu <= bv.MU_FLOOR + 1e-9:
         return "floor"
-    if any(_num(c) and c >= bv.CERTAIN_P - 1e-12 for c in chances):
+    # Whole lines show a chance conditional on a decided outcome. Both the
+    # certainty and the role checks must see the same number the card shows.
+    if not all(_num(c) and 0 <= c <= 1 for c in chances) or not 0 < sum(chances) <= 1 + 1e-6:
+        return "chances"
+    decided = sum(chances)
+    chances = (*chances, *(c / decided for c in chances))
+    if any(c >= bv.CERTAIN_P - 1e-12 for c in chances):
         return "certain"
     return bv._role_code(mu, line, chances)
 
@@ -1161,13 +1167,13 @@ def regate(doc, env=None):
                                      model_artifact_sha256=k[6])
             gate = memo[k]
             keep = gate["letters"] and f.get("shown_model", f["version"]) == f["version"]
-            if keep and gate.get("open") and not pol.get("ga"):
-                # ga-1: the release that staked this row is gone and only the open policy letters it now - letter only, and
-                # the opened-letter keep-guard applies to it as to a newly built one
+            if keep and gate.get("open"):
+                # Check both formerly staked rows and previously opened cached letters.
+                # Neither may bypass a new hold on the same forecast.
                 if (implausible(f.get("projection"), o.get("line"), (f.get("p_over"), f.get("p_under")), env)
                         or not _ga_cohort(doc["sport"], o, f.get("sample"), f, row)):
                     keep = False
-                else:
+                elif not pol.get("ga"):
                     pol = dict(pol, stake_units=0.0, slip_ok=False, ga=gate["open"])
                     row = dict(row, policy=pol)
             elif keep and pol.get("ga") and not gate.get("open"):

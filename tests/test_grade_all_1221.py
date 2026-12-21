@@ -321,3 +321,17 @@ def test_units_key_unchanged_at_default_and_follows_a_rollback(monkeypatch):
     assert not any(isinstance(x, tuple) and x and x[0] == "ga" for x in base)
     monkeypatch.setenv("SPORTS_THIN_OPEN", "0")
     assert units_all.key() != base
+
+
+@pytest.mark.parametrize("side,chance,expected", [
+    ("over", .62, True), ("over", .496, False), ("over", .95, False),
+    ("over", 1.01, False), ("under", .38, False), ("under", .62, False),
+])
+def test_ga_letter_rechecks_the_decided_side_and_chance(side, chance, expected):
+    import workspace_newsports as wn
+    row = _ns_row(dict(OPENED_POLICY, chosen_side=side, chosen_p=chance))
+    row["forecast"].update(p_over=.496, p_under=.304, p_push=.2)
+    row["offer"]["line"] = 14
+    card = wn._record(row, "wnba")
+    assert bool(card["scout"]["grade"]) is expected
+    assert not card["slip_ok"] and not card["scout"].get("units")
