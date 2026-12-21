@@ -327,10 +327,14 @@ def test_board_cache_follows_the_default_root(tmp_path, monkeypatch):
 
 def test_shadow_runner_runs_the_evaluator_on_the_wall_clock(tmp_path):
     from sports.new_sports import shadow
-    out = shadow.run(tmp_path, env={shadow.ENV_FLAG: '1'}, sports=['valorant'])
+    # rss pinned: the default guard reads THIS pytest process (VmRSS), which passes MAX_RSS_MB late in a full CI run and
+    # stops the runner with status 'memory' (the guard has its own tests in test_new_sports_shadow_1211)
+    out = shadow.run(tmp_path, env={shadow.ENV_FLAG: '1'}, sports=['valorant'], rss=lambda: 50.0)
     assert out['status'] in ('ok', 'budget'), out
     assert isinstance(out.get('valcod_release'), dict), out.get('valcod_release')
-    off = shadow.run(tmp_path, env={shadow.ENV_FLAG: '1', 'SCOUT_VALCOD_RELEASE': '0'}, sports=['valorant'])
+    off = shadow.run(tmp_path, env={shadow.ENV_FLAG: '1', 'SCOUT_VALCOD_RELEASE': '0'}, sports=['valorant'],
+                     rss=lambda: 50.0)
+    assert off['status'] in ('ok', 'budget'), off                       # the flag, not a memory stop, drops the evaluator
     assert 'valcod_release' not in off
 
 
@@ -362,9 +366,11 @@ def test_stamped_receipts_feed_no_trial(tmp_path, monkeypatch):
         return r
     monkeypatch.setattr(vs, 'settle_from_history', stamped)
     S.build(tmp_path, [S.offer()])
-    shadow.run(tmp_path, env=S.ON, now=S.iso(S.NOW))
+    # rss pinned (see test_shadow_runner_runs_the_evaluator_on_the_wall_clock): a memory stop would skip capture + settle
+    first = shadow.run(tmp_path, env=S.ON, now=S.iso(S.NOW), rss=lambda: 50.0)
+    assert first['status'] != 'memory', first
     store.append(tmp_path / 'wnba' / 'history.db', [S.game('p1', 0, pts=19, event='wnba:espn:E1', start=S.START)])
-    out = shadow.run(tmp_path, env=S.ON, now=S.iso(S.START + timedelta(hours=5)))
+    out = shadow.run(tmp_path, env=S.ON, now=S.iso(S.START + timedelta(hours=5)), rss=lambda: 50.0)
     got = S.receipts(tmp_path, 'receipts', settle.DB_NAME)
     assert {r['status'] for r in got} == {'win', 'loss'} and all(r['settle_overlay'] == vs.OVERLAY_ID for r in got)
     assert sum(out['settle'].values()) == 2 and 'feedback' not in out    # unstamped, this run learns 1 (shadow test)
