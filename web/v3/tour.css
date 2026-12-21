@@ -42,6 +42,8 @@ html[data-ui-v3] .sc-tour__btn:focus-visible,html[data-ui-v3] .sc-tour__skip:foc
 html[data-ui-v3] .sc-tour__live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 @media (max-width:639px){
   html[data-ui-v3] .sc-tour__card{padding:16px 16px 12px;max-height:min(52vh,calc(100vh - 140px))}
+  /* Keep the highlighted row clear of the scrollable explanation, including its add button. */
+  html[data-ui-v3] .sc-tour__card[data-step="row"]{max-height:min(clamp(280px,46vh,52vh),calc(100vh - 140px))}
   html[data-ui-v3] .sc-tour__t{font-size:var(--sc-fs-20,20px)}
   html[data-ui-v3] .sc-tour__b{font-size:14px}
   html[data-ui-v3] .sc-tour__ul{gap:6px}
