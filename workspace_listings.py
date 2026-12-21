@@ -522,11 +522,12 @@ def build(lg, snap, src, now):
                 cards[app, rid] = (blob, _dump(series))
                 extra.append(blob)
                 # Keep artwork separate from the member record, keyed by the ID we actually displayed.
-                if not r[14] and isinstance(entry.get("images"), dict):
+                if isinstance(entry.get("images"), dict):
                     pid = rec["player"]["id"]
                     urls = entry["images"].get(f"{lg}:{app}:{r[3]}")
                     if isinstance(urls, list):
                         portraits.setdefault(pid, []).extend(u for u in urls[:2] if isinstance(u, str) and len(u) <= 600
+                                                               and bool(r[14]) == ("/CMBO_group_" in u)
                                                                and u not in portraits.get(pid, ()) and len(portraits[pid]) < 2)
                 counts[app] += 1
                 stop = min(stop, at + FRESH)

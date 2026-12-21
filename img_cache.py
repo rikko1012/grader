@@ -397,7 +397,7 @@ def _jpeg_single_scan_baseline(raw, im):
     return False
 
 
-def encode(raw, kind):
+def encode(raw, kind, *, duo=False):
     """Upstream bytes -> a small WEBP (bytes). Players: a square from the top centre (faces sit high in ESPN / BO3.gg art),
     160 px. Logos: the whole mark centred on a transparent 128 px square. Raises Refused for anything that is not a picture."""
     from PIL import Image
@@ -436,7 +436,13 @@ def encode(raw, kind):
         im = im.reduce(f)
         w, h = im.size
     im = im.convert("RGBA")
-    if kind == "p":
+    if kind == "p" and duo:
+        # Keep both heads inside the same round mask. A single-player crop cuts off the outer faces.
+        im.thumbnail((box, box), Image.LANCZOS)
+        canvas = Image.new("RGBA", (box, box))
+        canvas.paste(im, ((box - im.width) // 2, (box - im.height) // 2))
+        im = canvas
+    elif kind == "p":
         # portrait art (BO3.gg 354x455) and landscape art (ESPN 600x436): a top-centre square; square art (PrizePicks) whole
         # (measured on real art 2026-11-20: 80% of the short side keeps head and shoulders, the face reads at 32 px)
         side = int(min(w, h) * (0.8 if h >= w * 1.05 or w >= h * 1.05 else 1.0))
@@ -533,7 +539,7 @@ def fetch_one(key, get=None):
         try:
             raw = get(url)
             STATS["fetched"] += 1
-            data = encode(raw, key[0])
+            data = encode(raw, key[0], duo=True) if key[2].startswith("duo") else encode(raw, key[0])
         except Refused:
             continue
         except Exception:                              # noqa: BLE001 - timeout / 5xx / network

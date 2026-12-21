@@ -56,6 +56,17 @@ def _portrait(league, platform, player):
     return url
 
 
+def _pair(player):
+    """Only the exact two-player PP composite. Never attach a teammate or a team badge."""
+    key = player.get("ppid")
+    name = player.get("display_name") or player.get("name")
+    url = player.get("image_url")
+    if (player.get("combo") is True and isinstance(key, str) and re.fullmatch(r"CMBO_group_[A-Za-z0-9_-]{12,80}", key)
+            and isinstance(name, str) and re.fullmatch(r"[^+]{1,80} \+ [^+]{1,80}", name)
+            and url == f"https://static.prizepicks.com/images/players/{key}.webp"):
+        return url
+
+
 class Inventory:
     """Collect the separate, unresolved provider IDs directly from the validated multi-league stream."""
 
@@ -86,6 +97,8 @@ class Inventory:
                 return
             key = league, pid
             url = _portrait(league, self.platform, player)
+            if self.platform == "prizepicks" and player.get("combo"):
+                url = _pair(player)
             if url:
                 if self.owner.setdefault(url, key) != key:
                     self.owner[url] = None
@@ -101,7 +114,8 @@ class Inventory:
             pid = row[3]
             url = self.photos.get((league, pid))
             key = f"{league}:{self.platform}:{pid}"
-            if url and not row[14] and key not in result and self.owner.get(url) == (league, pid):
+            if (url and bool(row[14]) == ("/CMBO_group_" in url) and key not in result
+                    and self.owner.get(url) == (league, pid)):
                 used += len(url) + len(key) + 10
                 if used > MAX_BYTES:
                     break

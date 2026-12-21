@@ -87,10 +87,21 @@ def _candidates(sport, rec, extra):
         m = ESPN_ID.match(pid)
         if m and m.group(1) == sport:
             pkey, purls = ("p", sport, m.group(2)), [ic.espn_headshot(sport, m.group(2))]
+        pair = " + " in str(pl.get("name") or "")
+        if pair:
+            # Pair art has its own cache namespace and must never borrow a single-player ID.
+            import hashlib
+            links = (extra or {}).get(pid)
+            if (pid.startswith(sport + ":prizepicks:") and isinstance(links, list) and len(links) == 1
+                    and isinstance(links[0], str) and re.fullmatch(
+                        r"https://static\.prizepicks\.com/images/players/CMBO_group_[A-Za-z0-9_-]{12,80}\.webp", links[0])):
+                token = "duo" + hashlib.sha256((pid + "|" + links[0]).encode()).hexdigest()[:32]
+                return (("p", sport, token), links), (None, None, tname)
+            return (None, None), (None, None, tname)
         if pid.startswith(sport + ":"):
             links = (extra or {}).get(pid)
             if isinstance(links, list):
-                links = [u for u in links[:2] if isinstance(u, str) and
+                links = [u for u in links[:2] if isinstance(u, str) and "cmbo_group" not in u.lower() and
                          u.startswith(("https://static.prizepicks.com/", "https://assets.underdogfantasy.com/player-images/"))
                          and ic.safe_url(u)]
                 if links:
