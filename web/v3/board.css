@@ -897,7 +897,7 @@ html[data-ui-v3] #u-hub #hub-table .h-add:not(.h-add-info):not(.h-add-alt):not(.
   html[data-ui-v3] #u-hub #hub-board-section #hub-sort{padding-left:10px!important;padding-right:24px!important}
 }
 
-/* Member board on phones. Keep the desktop table and the two-line action fallback intact. */
+/* Member board on phones and tablets. Keep the desktop table and the two-line action fallback intact. */
 @media(min-width:301px) and (max-width:640px){
  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-toolbar{row-gap:8px!important}
  html[data-ui-v3] #u-hub #hub-board-section .rx-bar{margin:6px 0 12px;border-bottom-color:var(--sc-hair)}
@@ -907,6 +907,8 @@ html[data-ui-v3] #u-hub #hub-table .h-add:not(.h-add-info):not(.h-add-alt):not(.
     font-weight:550!important;border-color:var(--sc-hair)!important; background:transparent!important}
  html[data-ui-v3] #u-hub #hub-board-section #hub-quick9 .h-q9[aria-pressed=true]{background:color-mix(in srgb,var(--sc-accent,#58b5ff) 15%,transparent)!important}
  html[data-ui-v3] #u-hub #hub-board-section #sc-bd-legend{margin:8px 0 12px!important}
+}
+@media(min-width:301px) and (max-width:1100px){
  html[data-ui-v3] #u-hub #hub-board-section #hub-table>tbody#hub-rows>tr[data-record]{
     padding:15px 14px 12px!important;row-gap:7px!important;
     margin:0 10px 14px!important;border-radius:18px!important;
@@ -946,7 +948,7 @@ html[data-ui-v3] #u-hub #hub-table .h-add:not(.h-add-info):not(.h-add-alt):not(.
  }
 }
 
-@media(min-width:301px) and (max-width:640px){
+@media(min-width:301px) and (max-width:1100px){
  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record]:has(.h-direction){
    --side-space:clamp(96px,29vw,124px);
    & .h-c-player{grid-column:1/-1!important;min-width:0!important;margin-right:calc(var(--side-space) + 10px)!important}
@@ -968,4 +970,14 @@ html[data-ui-v3] #u-hub #hub-table .h-add:not(.h-add-info):not(.h-add-alt):not(.
    & .h-direction>span{font-size:18px!important}
    & .h-player small{gap:4px!important}
  }
+}
+
+/* Board rows are still cards through 1100px. On a tablet there is room for
+   full-size touch controls without expanding the hit boxes into each other. */
+@media (min-width:641px) and (max-width:1100px){
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record]{
+    & :is(.h-star,.h-add,.h-compare,.h-prop-toggle){min-width:44px!important;min-height:44px!important}
+    & .h-compare,& .h-prop-toggle{padding-inline:12px!important}
+    & .h-strip{gap:8px!important}
+  }
 }

@@ -539,8 +539,8 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in:is(.v3p-can-next,.v3p-
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in button{padding-inline:8px}
 }
 
-/* Player on a phone. Preserve the desktop rail and every sport's display rules. */
-@media (max-width:640px){
+/* Player on a phone or tablet. Preserve the desktop rail and every sport's display rules. */
+@media (max-width:1023px){
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3{
     & .h-card-head{row-gap:14px;column-gap:14px;padding-bottom:8px}
     & .h-card-id h3{line-height:1.18;letter-spacing:-.035em}
@@ -602,4 +602,17 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in:is(.v3p-can-next,.v3p-
 @media (max-width:359px){
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .v3p-sel3 h4{font-size:23px}
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-g3__facts>div{padding:10px}
+}
+
+/* Balance the three readings on the single-column tablet panel. */
+@media (min-width:641px) and (max-width:1023px){
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3{
+    & >#hub-decision>.h-dec-chance.v3p-cgs:not(.is-nochance):has(>.v3p-gl){
+      grid-template-columns:repeat(3,minmax(0,1fr))}
+    & >#hub-decision>.h-dec-chance.v3p-cgs:not(.is-nochance) .v3p-sk :is(span,b){justify-self:end}
+    & >#hub-decision .h-dec-act{display:flex;flex-wrap:wrap}
+    & >#hub-decision .h-dec-act>button{flex:1 1 220px!important}
+    & >#hub-decision .h-dec-act>small{flex-basis:100%}
+    & .v3p-g3__facts{grid-template-columns:repeat(auto-fit,minmax(155px,1fr))}
+  }
 }

@@ -64,3 +64,32 @@ def test_long_hold_never_covers_projection(browser, env, monkeypatch):
         assert width > 0 and end < start and right < limit, geometry
     finally:
         context.close()
+
+
+def test_tablet_cards_keep_tappable_controls_and_aligned_grades(browser, env, monkeypatch):
+    """Tablet mode uses card rows through 1100px and a full-width detail panel below 1024px."""
+    setup(env, monkeypatch, "light")
+    context, page = l3_page(browser, env, {"width": 768, "height": 1024}, "light")
+    try:
+        for width in (641, 768, 1100):
+            page.set_viewport_size({"width": width, "height": 1024})
+            for name in ("h-add", "h-star", "h-compare", "h-prop-toggle"):
+                target = page.locator(f"#hub-rows tr[data-record] .{name}:visible").first
+                box = target.bounding_box(timeout=5000)
+                assert min(box["width"], box["height"]) >= 44, (width, name, box)
+            face = page.locator("#hub-rows tr[data-record] :is(.h-face,.sc-bd-av):visible").first
+            assert face.bounding_box(timeout=5000)["width"] >= 40
+        page.set_viewport_size({"width": 768, "height": 1024})
+        open3(page, "nba", WANT["nba"][0])
+        decision = page.locator("#hub-decision")
+        labels = [decision.locator(sel).first.bounding_box() for sel in (".v3p-cl", ".v3p-gl", ".v3p-sk span")]
+        assert max(r["y"] for r in labels) - min(r["y"] for r in labels) <= 3, labels
+        frame = decision.bounding_box()
+        assert abs(labels[1]["x"] + labels[1]["width"] / 2 - frame["x"] - frame["width"] / 2) < 3
+        actions = decision.locator(".h-dec-act > button:visible")
+        assert actions.count() == 2
+        first, second = (actions.nth(i).bounding_box() for i in range(2))
+        assert first["x"] + first["width"] + 10 <= second["x"] and first["y"] == second["y"]
+        clean(page)
+    finally:
+        context.close()
