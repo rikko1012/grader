@@ -92,3 +92,27 @@ def test_recover_previous_miss_without_reusing_old_event_or_player(pair):
     rematch = dict(o, start=when, event_id='soccer:prizepicks:543210')
     assert history.resolve(rematch, [g, other])['event_id'] == other['event_id']
     assert not history.resolve(rematch, [g])
+
+
+def test_deferred_verified_markets_share_the_existing_soccer_recovery_window():
+    # A previous unlinked entry is present in the cache. It does not count as
+    # missing, even after the current roster can resolve its exact identity.
+    prior = dict(member_markets=486, member_missing=0, member_unlinked=20,
+                 deferred_by_time=1164, relinked_candidates=23, relinked=5)
+    def seconds(remaining=95, sport="soccer", **updates):
+        return history.research_budget(sport, {"research": dict(prior, **updates)}, remaining)
+
+    assert seconds() == 30
+    assert seconds(history.UPKEEP_S + 10 + 19) == 19
+    assert seconds(history.UPKEEP_S + 10) == 15
+    assert seconds(sport="tennis") == 15
+    assert seconds(relinked=23) == 15
+    assert seconds(relinked=0) == 15  # 23 remaining cannot be among 20 unresolved members
+    assert seconds(relinked=0, member_unlinked=23) == 30
+    assert seconds(relinked_candidates=0, relinked=0) == 15
+    assert seconds(deferred_by_time=0) == 15
+    assert seconds(member_unlinked=0) == 15
+    assert seconds(relinked_candidates=487) == 15
+    for field in ("member_markets", "member_unlinked", "deferred_by_time", "relinked_candidates", "relinked"):
+        for malformed in (None, "2", True, -1):
+            assert seconds(**{field: malformed}) == 15
