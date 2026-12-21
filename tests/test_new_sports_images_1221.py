@@ -89,6 +89,89 @@ def test_real_snapshot_board_and_detail_share_photo(tmp_path, monkeypatch, pid, 
     assert cache.answer(local.split("?")[0])[0] == 200
 
 
+def _research_item(sport="cfb", platform="prizepicks"):
+    from sports.new_sports import member
+    from sports.tests import test_new_sports_member_1211 as M
+    M.clock()
+    ident = "271" if platform == "prizepicks" else "75242de7-a08d-4b1e-8369-40c1c711b27a"
+    o = M.offer(sport, platform=platform, player_id=f"{sport}:{platform}:{ident}")
+    row = member._bare_row(sport, "a", o, M.NOW)
+    prefix = sport + ":" + photos.SPORTS[sport] + ":"
+    row["research_log"] = dict(player_id=prefix+"711", event_id=prefix+"888", stat=o["stat"],
+                               scope=o["scope"], games=[[prefix+"111", "2024-01-01T00:00:00Z", "Other", 16]])
+    return {"row": row, "rec": adapter._bare_record(row, sport)}
+
+
+@pytest.mark.parametrize("sport,platform", [("cbb","prizepicks"), ("cfb","prizepicks"),
+                                          ("cfb","underdog"), ("nhl","underdog")])
+def test_existing_exact_research_roster_on_provider_only_row(tmp_path, sport, platform):
+    from sports.new_sports import player_images
+    item = _research_item(sport, platform)
+    row, rec = item["row"], item["rec"]
+    pid = row["offer"]["player_id"]
+    canonical = row["research_log"]["player_id"]
+    assert rec["player"]["id"] == pid and rec["history"]["l10"]["n"] == 1
+    assert not rec["slip_ok"] and not rec["scout"]["grade"]
+    before = json.dumps(item, sort_keys=True)
+    assert not player_images.for_board(tmp_path, sport, [row])
+    if sport == "nhl":
+        url = "https://assets.nhle.com/mugs/nhl/20262027/ANA/711.png"
+        roster = {"forwards":[{"id":711, "headshot":url}]}
+    else:
+        url = cache.espn_headshot(photos.ESPN[sport], 711)
+        roster = {"athletes":[{"items":[{"id":"711", "headshot":{"href":url}}]}]}
+    player_images.remember(tmp_path, sport, "roster", roster)
+    images = player_images.for_board(tmp_path, sport, [row])
+    assert images == {canonical: url}
+    snap = {"index":{1:item}, "images":images}
+    assert photos.sources(sport, snap) == {pid:[url]}
+    assert photos.candidates(sport, pid, photos.sources(sport, snap))[1] == [url]
+    assert json.dumps(item, sort_keys=True) == before
+    # An image under a different official player ID or an app's URL cannot fill the gap.
+    for bad in (url.replace("711.png", "712.png"), PP, UD):
+        snap["images"] = {canonical:bad}
+        assert not photos.sources(sport, snap)
+    if platform == "prizepicks":
+        snap["images"] = {canonical:url, pid:PP}
+        assert photos.sources(sport, snap) == {pid:[PP]}
+
+
+@pytest.mark.parametrize("case", ["event", "stat", "scope", "stale", "cross", "missing", "future",
+                                  "conflict", "ambiguous", "unbound", "refresh"])
+def test_research_photo_never_borrows_on_bad_evidence(case):
+    from copy import deepcopy
+    item = _research_item()
+    row, snap = item["row"], {"index":{1:item}}
+    log = row["research_log"]
+    snap["images"] = {log["player_id"]:cache.espn_headshot("college-football", 711)}
+    if case == "event":
+        row["link"] = {"event_id":"cfb:espn:999"}
+    if case == "stat":
+        log["stat"] = "other"
+    if case == "scope":
+        log["scope"] = "first_half"
+    if case == "stale":
+        row["quote"]["fresh"] = False
+    if case == "cross":
+        log["event_id"] = "cbb:espn:888"
+    if case == "missing":
+        row.pop("research_log")
+    if case == "future":
+        log["games"][0][1] = row["offer"]["start"]
+        item["rec"] = adapter._bare_record(row, "cfb")
+    if case == "conflict":
+        row["link"] = {"player_id":"cfb:espn:999"}
+    if case == "ambiguous":
+        other = deepcopy(item)
+        other["row"]["research_log"]["player_id"] = "cfb:espn:712"
+        snap["index"][2] = other
+    if case == "unbound":
+        row["quote"]["missing_reason"] = "identity_not_bound"
+    if case == "refresh":
+        log["history_at"] = row["quote"]["observed_at"]
+    assert not photos.sources("cfb", snap)
+
+
 def _item(provider, canonical=None):
     sport, platform, _ = provider.split(":")
     row = {"offer": {"sport": sport, "platform": platform, "player_id": provider}}
