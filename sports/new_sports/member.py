@@ -763,6 +763,17 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     fit_rows(doc, max_rows, max_bytes)
     counts["rows"] = len(rows)
     counts["rows_joined"] = sum(1 for r in rows if "forecast" in r)
+    # mw-1220 (mlb-wnba-1220): MLB / WNBA mw-1 shown chance on walk-forward-passed markets, no letter on those rows
+    # (sports/new_sports/mlbwnba.py, SPORTS_MLB / SPORTS_WNBA, default on, "0" = the ns-base-3 rows as before). Reads the
+    # tables file only (refit runs after publication, below in main). Optional: never blocks the board.
+    if sport in ("mlb", "wnba") and rows:
+        try:
+            from . import mlbwnba
+            mlbwnba.attach(root, sport, doc, now, env, max_bytes - len(_canon(doc).encode()) - 256,
+                           max(0.0, budget_s - (clock() - t0)), counts, clock)
+        except Exception as exc:
+            counts["mw1_unavailable"] = type(exc).__name__
+    # /mw-1220
     if rotation:
         try:
             cbb_rotation.attach(root / sport / "history.db", doc, rotation,
@@ -1195,6 +1206,21 @@ def main(argv=None):
                 print(json.dumps({"period_research": result},sort_keys=True))
         except Exception as exc:
             print(json.dumps({"period_research":type(exc).__name__}))
+        # mw-1220 (mlb-wnba-1220) refit: MLB / WNBA mw-1 tables (sports/new_sports/mlbwnba.py refit), after the boards are
+        # written and after the unguarded listed_research step (its own 11 s budget); only for a sport whose member switch is
+        # on and whose board has rows, only when the file is > 6 h old, and only when 1.25x the last measured refit fits
+        # before mlbwnba.job_deadline (scheduler kill - 20 s). Never changes a board.
+        if report.get("status") == "ok":
+            try:
+                from . import mlbwnba
+                due = [s for s in mlbwnba.SPORTS if member_on(s) and ((report.get("sports") or {}).get(s) or {}).get("rows")]
+                if due:
+                    output = mlbwnba.refit(a.root or _default_root(), sports=due, deadline=mlbwnba.job_deadline(started))
+                    if any(v in ("refit", "timeout", "deferred") for v in output.values()):
+                        print(json.dumps({"mw1_tables": output}, sort_keys=True))
+            except Exception as exc:
+                print(json.dumps({"mw1_tables": type(exc).__name__}))
+        # /mw-1220 refit
         # PG-09 pass is read-only on all normal stores and runs after both publications.
         spare = 68 - (time.monotonic() - started)
         if spare >= 3 and report["status"] == "ok":

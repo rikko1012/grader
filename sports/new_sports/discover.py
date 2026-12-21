@@ -164,7 +164,8 @@ def batch(sport,day,root,max_details=4,client=None):
             abbr=t['aliases'][0]
             if not abbr.isalpha() or not 2<=len(abbr)<=3:raise ValueError('invalid NHL team abbreviation')
             url=f'https://api-web.nhle.com/v1/roster/{abbr}/current'
-        else:url=f'https://statsapi.mlb.com/api/v1/teams/{t["id"]}/roster?rosterType=active'
+        # mw-1220 (mlb-wnba-1220): hydrate=person carries batSide / pitchHand on the same request (checked 2026-12-20)
+        else:url=f'https://statsapi.mlb.com/api/v1/teams/{t["id"]}/roster?rosterType=active&hydrate=person'
         body=json.loads(client.get(url));seen=datetime.now(timezone.utc).isoformat()
         players=entities.roster(body,sport,t['id'],seen)
         if not players:raise ValueError('official roster has no players')

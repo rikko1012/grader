@@ -133,6 +133,50 @@ research.MARKETS) and settle.py are not edited, so the model artifact sha and th
   artifact. Members still see the sport only with `SCOUT_NEWSPORT_MEMBER_VALORANT` / `SCOUT_NEWSPORT_MEMBER_COD`.
   `SCOUT_VALCOD_RELEASE=0` also stops letters.
 
+## 2026-12-20 · mw-1 (mlb-wnba-1220): MLB / WNBA shown chance before the seasons (branch claude/mlb-wnba-1220, NOT merged)
+
+- **What:** `sports/new_sports/mlbwnba.py`. On the markets that passed a frozen walk-forward test on the 2026 seasons, the member
+  row of a hidden new sport shows mw-1's chance instead of the ns-base-3 receipt's: MLB hits, hits+runs+RBIs, runs, RBIs, home
+  runs, pitcher strikeouts, hits allowed; WNBA PRA, P+A, P+R, assists. Every other market keeps ns-base-3. mw-1 = starts-only
+  history (spring training / WBC / preseason / All-Star dropped), rate shrunk to the role prior, opposing probable starter
+  (hitters) / opposing lineup (pitchers) / opponent allowed per minute (WNBA), MLB park, the frozen ns-base-3 count helpers.
+- **Letters:** none. No MLB / WNBA line has been captured, so no market can pass a real-line test; letters stay the runbook's
+  ns-gp-1 gate, and a row whose chance mw-1 replaced never keeps a letter, stake or slip (its authority was evaluated on
+  ns-base-3's chances). Frozen real-line letter rule: cs2_scout_ops/logs/upgrade_1220/mlb_wnba/PROTOCOL.md (sha 46c4932c).
+- **Evidence:** REPORT.md beside the protocol. Test windows MLB 2026-07-01..10-29, WNBA 07-15..11-01; ranked probability score
+  vs ns-base-3 with game-grouped CIs, e.g. MLB hits -0.0074 [-0.0089, -0.0059], pitcher strikeouts -0.0254 [-0.0395, -0.0104],
+  WNBA PRA -0.0412 [-0.0613, -0.0215]; proxy-line log loss / ECE / side checks held. Projection evidence, not results at lines.
+- **Switches:** `SPORTS_MLB` / `SPORTS_WNBA` (default on, `0` = the ns-base-3 rows as before). They never publish a sport:
+  tabs stay `SCOUT_NEWSPORT_MEMBER_<SPORT>` (default off) and show only while the snapshot has rows (hidden until lines post).
+  The receipt id / model version on each row are unchanged (forecast.base keeps ns-base-3's numbers, forecast.shown_model =
+  "mw-1"). No CS2 / LoL / Dota / NBA / NFL code or model tag changes.
+- **Serving (review fixes 2026-12-20):** population tables are rebuilt by the member job right after the boards are written,
+  only for a sport whose member switch is on and whose board has rows, only when the file is > 6 h old, and only when 1.25x
+  the last measured refit fits before `job_deadline` (scheduler kill 90 s - 20 s); one archive open per sport, the row loop and
+  the SQLite query stop at the deadline (31 ms past it on the real 2026 MLB store; full refit 4.3 s plain / 11.3 s with the
+  archive union forced, this PC), attempt marker written before the refit (cool-down 15 min x 2^(attempts-1), <= 6 h).
+  By hand: `python -m sports.new_sports.mlbwnba`. The member build only reads that file (up to 24 h old), reads schedule facts
+  once per (event, team), projects SHOWN rows (8 s cap, projections cached 30 min in `<sport>/mw1-proj.json`) and records each
+  shown mw-1 chance once in `<sport>/mw1-shown.db` for the later real-line score. Rows whose chance mw-1 replaced are not
+  sampled by the published-workload-1 shadow journal (its receipt-equality check).
+- **Scope gates (only remove mw-1 rows, never add):** a line outside the tested games (spring training / WBC / preseason by the
+  receipt's own event id and start; an opponent that is not a club in the tables, e.g. All-Star) keeps ns-base-3; WNBA All-Star
+  games never enter a player's history. **Hitter markets are conditional on starting:** the test scored starts only; on
+  regular starters (>= 10 starts in the 14 days before the forecast, defined before computing) the SHOWN hitter markets still
+  beat ns-base-3 with every settled appearance counted (hits -0.0048 [-0.0065, -0.0029], H+R+RBI -0.0111 [-0.0149, -0.0072]);
+  on all hitters with >= 5 starts, hits and H+R+RBI did not (CI crosses 0; non-start rows +0.05 / +0.09, both models biased
+  high there). So an MLB hitter row shows mw-1 only for a regular starter; others keep ns-base-3 (`mw1_not_regular`).
+  The gate is a subgroup chosen after the all-hitter result failed and is used only to remove rows; the sensitivity window
+  (July-October) never covered the season's first weeks. Consequence: for about the first two weeks of the season (and after
+  an injury return) no hitter qualifies, so MLB hitter rows stay ns-base-3 exactly when the tab first opens. WNBA project()
+  change (All-Star games out of histories) reproduces the study's WNBA test rows byte for byte (sha256 0e539df4...).
+- **Card data:** `forecast.sample` = mw-1's own starts; `forecast.matchup` = opponent / park adjustment, opposing probable
+  starter (name, throwing hand), and an MLB hitter's per-game average vs RHP / LHP starters (research only, weight 0: no
+  walk-forward test has scored the hand split; it never moves the chance; hands come from the existing roster read, now
+  `hydrate=person`). workspace_newsports names the model (`scout.projection_model`) and lists these rows. Hands come only
+  from the current active rosters of teams with offers, so early on most past opposing starters have no known hand and the
+  split covers few games; no split yet for total bases (not SHOWN) or pitcher strikeouts.
+
 ## 2026-12-20 · unpark-0-1220: CS2 correctness holds ON by default + settle-2399658 (owner: "No more shadow tests")
 
 - **CS2_NO_LEGACY** (cs2_holds.no_legacy) is ON by default: an old-pipeline grade made because the performance model failed for a non-transient reason is held like an HLTV blip (board keeps the last grade or hides the line, nothing logged). `CS2_NO_LEGACY=0` rolls back; a blank value keeps it on. Replay of the latest 1,000 saved forecasts (2026-12-19 06:27 to 12-20 00:58 UTC): perf-cm2 935, perf-2 58, perf-2-bo3 7, legacy 0, so no logged line changes today.
