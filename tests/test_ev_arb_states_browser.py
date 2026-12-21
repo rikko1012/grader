@@ -268,7 +268,7 @@ def test_one_sport_unavailable_is_named(browser, env, monkeypatch, size):
         p = mt_page(c, env, doc, path='/#/ev')
         p.wait_for_function("document.querySelector('#hub-market-results')?.innerText.includes('could not be read')")
         t = p.locator('#hub-market-results').inner_text()
-        assert 'Prices for NBA could not be read just now; showing CS2, NFL.' in t, t
+        assert 'Prices unavailable for NBA. Showing CS2, NFL.' in t, t
         assert 'Nfl Back' in t                                                                # the sport that was read still shows
         shot(p, 'ev-one-sport-unavailable', size)
         no_h_scroll(p)

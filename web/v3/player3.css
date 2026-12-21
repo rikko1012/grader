@@ -809,3 +809,15 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 {
 
 /* Keep the comparison visible while the selected offer is checked. */
 #hub-detail .h-line-shop button[aria-busy=true] {cursor:progress;text-decoration:underline dotted;text-underline-offset:4px}
+
+/* Same footprint for linked grades, plain letters and research bands.
+   The underline identifies the grades that open the historical record. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 > #hub-decision > .h-dec-chance.v3p-cgs
+  .h-dec-pick :is(.h-grade:not(.sc-lean-word), .h-model-band b) {
+  box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center;
+  min-width:36px; min-height:32px; padding:3px 8px; border-radius:9px;
+  font:600 17px/1.2 PGBoardStrong,var(--c-body); font-variant-numeric:tabular-nums;
+  background:color-mix(in srgb,var(--c-blue) 10%,var(--c-bg));
+  color:var(--c-text); border:1px solid color-mix(in srgb,var(--c-blue) 32%,var(--c-line2));
+  vertical-align:middle;
+}

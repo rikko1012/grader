@@ -1205,7 +1205,7 @@
           if (dup) dup.classList.toggle('v3p-hide', fin && /^model estimate$/i.test(dup.textContent.trim()));
         }
       }
-      lab('v3p-gl', ch.querySelector('.h-model-band') ? 'Model grade' : 'Grade', null);
+      lab('v3p-gl', ch.querySelector('.h-model-band') || (r.scout && r.scout.ga && r.scout.side === side) ? 'Model grade' : 'Grade', null);
       lab('v3p-sk', '<span>Stake</span><b class="sc-num">' + esc(sv || '—') + '</b>', null);
       if (hubStake) hubStake.classList.add('v3p-sr');
       /* The compact held-letter grade includes its own units. On this layout
