@@ -175,6 +175,22 @@ def test_archive_receipt_and_retirement_are_atomic(tmp_path):
 
 
 @pytest.mark.usefixtures("room")
+def test_large_damaged_payload_fails_before_reaching_python(tmp_path, monkeypatch):
+    src, dst = tmp_path / "bad.db", tmp_path / "never.db"
+    with closing(shadow.db(src)) as con:
+        _insert(con, "first")
+        con.commit()
+        assert cold.rotate(con, NOW, 180)["rotated"] == 1
+        con.execute("DROP TRIGGER shadow_cold_v1_no_update")
+        con.execute("UPDATE shadow_cold_v1 SET payload=zeroblob(?)", (cold.MAX_RECORD * 16,))
+        con.commit()
+    monkeypatch.setattr(cold, "_verify", lambda *args: pytest.fail("oversized payload fetched"))
+    with pytest.raises(ValueError, match="oversized shadow archive payload"):
+        cold.restore_copy(src, dst)
+    assert not dst.exists()
+
+
+@pytest.mark.usefixtures("room")
 @pytest.mark.parametrize("kind", ["sqlite", "json"])
 def test_oversized_earliest_row_is_preserved_and_reported_without_blocking_next(tmp_path, kind):
     oversized = "1" * (cold.MAX_RECORD + 1) if kind == "sqlite" else "é" * (cold.MAX_RECORD // 4)

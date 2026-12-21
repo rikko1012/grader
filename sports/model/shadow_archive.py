@@ -178,9 +178,20 @@ def restore_copy(snapshot, destination):
                     # Retain active rowids. Restore historical IDs by shadow_id; source_rowid stays in cold metadata.
                     sql = "INSERT INTO shadow_forecasts VALUES (" + ",".join("?" for _ in COLUMNS) + ")"
                     restored = 0
-                    for saved in copy.execute("SELECT * FROM shadow_cold_v1"):
-                        copy.execute(sql, _verify(*saved)[1:])
-                        restored += 1
+                    # Enforce a bound before SQLite materializes the compressed payload in Python.
+                    # Allow room for an incompressible record, a copy of its ID and the SQLite header.
+                    previous = copy.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 3 * MAX_RECORD)
+                    try:
+                        with closing(copy.execute("SELECT * FROM shadow_cold_v1")) as cursor:
+                            for saved in cursor:
+                                copy.execute(sql, _verify(*saved)[1:])
+                                restored += 1
+                    except sqlite3.DataError as exc:
+                        if getattr(exc, "sqlite_errorcode", None) != sqlite3.SQLITE_TOOBIG:
+                            raise
+                        raise ValueError("oversized shadow archive payload") from exc
+                    finally:
+                        copy.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, previous)
                     if restored != expected:
                         raise ValueError("incomplete shadow restore")
                 if copy.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
