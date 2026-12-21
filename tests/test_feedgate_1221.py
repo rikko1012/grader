@@ -348,34 +348,62 @@ def test_cs2_prizepicks_read_goes_through_the_gate(on, monkeypatch):
 
 
 def test_cs2_prizepicks_board_keeps_its_board_while_held(on, monkeypatch):
+    """While PrizePicks is held the board still runs its load on the normal cadence (so the scraper's copy can come in),
+    but nothing is sent to PrizePicks and nothing counts as a failure."""
     import prizepicks
     feedgate.gate("web").after(PP, 429, "600")
-    loads = []
-    monkeypatch.setattr(prizepicks, "_load", lambda: loads.append(1))
+    sent = []
+    monkeypatch.setattr(prizepicks, "_direct", lambda: prizepicks._direct_read(feedgate.wrap_get(
+        lambda url, **kw: sent.append(url), "web")))
+    monkeypatch.setattr(prizepicks.hltv, "dsn", lambda: "")
     monkeypatch.setattr(prizepicks, "_S", dict(prizepicks._S, at=time.time() - 3600, tried=0.0, busy=False, fails=0,
-                                               retry_after=0, rows=[{"x": 1}], status={"last_ok": time.time() - 3600}))
-    b = prizepicks.board()
-    assert loads == [] and prizepicks._S["fails"] == 0 and not prizepicks._S["busy"]
-    assert prizepicks.next_wait() >= 590 and b["rows"]                    # waits the hold out; last rows still shown
+                                               retry_after=0, error=None, rows=[{"x": 1}],
+                                               status={"last_ok": time.time() - 3600}))
+    b = prizepicks.board(wait=False)
+    for _ in range(200):
+        if not prizepicks._S["busy"]:
+            break
+        time.sleep(0.01)
+    assert sent == [] and prizepicks._S["fails"] == 0 and not prizepicks._S["busy"] and prizepicks._S["error"] is None
+    assert prizepicks.next_wait() == prizepicks.REFRESH and b["rows"] and prizepicks._S["rows"] == [{"x": 1}]
 
 
-def test_cs2_prizepicks_load_counts_a_held_read_as_no_failure(on, monkeypatch):
-    """A gate "not now" (here a pace / hold raised inside the load, after board()'s check) changes nothing: no failure,
-    no error, no switch to the scraper copy even when that copy is newer - the last direct board stays as it was."""
+def _held_load(monkeypatch, copy_age):
     import prizepicks
     now = time.time()
-    monkeypatch.setattr(prizepicks, "_direct", lambda: (_ for _ in ()).throw(feedgate.Held(PP, time.time() + 900, "pace")))
+    monkeypatch.setattr(prizepicks, "_direct", lambda: (_ for _ in ()).throw(feedgate.Held(PP, time.time() + 900, "hold")))
     monkeypatch.setattr(prizepicks.hltv, "dsn", lambda: "postgres://stub")
-    monkeypatch.setattr(prizepicks, "_read_db", lambda: ([{"line_id": "db"}], {"ok": True, "last_ok": now, "source": "db"}))
+    rec = {"line_id": "db"}
+    monkeypatch.setattr(prizepicks, "_read_db", lambda: ([rec], {"ok": True, "last_ok": now - copy_age, "source": "db",
+                                                                 "checked_at": now - copy_age}))
+    monkeypatch.setattr(prizepicks, "rows_from", lambda records: [{"start": "2099-01-01T00:00:00+00:00", "id": "copy"}])
+    monkeypatch.setattr(prizepicks, "_first_seen", lambda rows, now, observe=False: rows)
+    monkeypatch.setattr(prizepicks, "_history", lambda *a, **k: [])
+    monkeypatch.setattr(prizepicks, "_ingest_log", lambda *a, **k: None)
     rows = [{"start": "2099-01-01T00:00:00+00:00", "id": "direct"}]
-    st = {"ok": True, "lines": 1, "source": prizepicks.DIRECT_SOURCE, "error": None, "checked_at": now - 60, "last_ok": now - 60}
-    monkeypatch.setattr(prizepicks, "_S", dict(prizepicks._S, at=now - 60, tried=0.0, rows=rows, status=st, error=None,
+    st = {"ok": True, "lines": 1, "source": prizepicks.DIRECT_SOURCE, "error": None, "checked_at": now - 600,
+          "last_ok": now - 600}
+    monkeypatch.setattr(prizepicks, "_S", dict(prizepicks._S, at=now - 600, tried=0.0, rows=rows, status=st, error=None,
                                                fails=0, retry_after=0, busy=True))
-    before = prizepicks.feed_state(now)
     prizepicks._load()
+    return prizepicks, rows, st
+
+
+def test_cs2_prizepicks_held_read_keeps_the_direct_board_over_an_older_copy(on, monkeypatch):
+    prizepicks, rows, st = _held_load(monkeypatch, copy_age=3600)
     S = prizepicks._S
-    assert S["fails"] == 0 and S["retry_after"] > 800 and S["error"] is None and not S["busy"]
-    assert S["rows"] == rows and S["status"] is st and prizepicks.feed_state(now) == before == "ok"
+    assert S["fails"] == 0 and S["retry_after"] == 0 and S["error"] is None and not S["busy"]
+    assert S["rows"] == rows and S["status"] is st
+
+
+def test_cs2_prizepicks_held_read_takes_a_newer_scraper_copy(on, monkeypatch):
+    """A long hold / spent budget never starves the board: a NEWER scraper copy comes in exactly as after any
+    unanswered direct read (no failure count, no error)."""
+    prizepicks, rows, st = _held_load(monkeypatch, copy_age=30)
+    S = prizepicks._S
+    assert S["fails"] == 0 and S["error"] is None and not S["busy"]
+    assert [r["id"] for r in S["rows"]] == ["copy"] and "not requested (hold)" in S["status"]["source"]
+    assert "failed" not in S["status"]["source"]
 
 
 def test_cs2_prizepicks_first_read_held_stays_loading(on, monkeypatch):

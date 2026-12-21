@@ -587,17 +587,6 @@ def _held_types():
         return ()
 
 
-def _gate_blocked():
-    """(until, reason) while the shared PrizePicks gate would refuse a send (hold / spent budget), else None."""
-    try:
-        import feedgate
-        if not feedgate.gated("partner-api.prizepicks.com"):
-            return None
-        return feedgate.gate("web").blocked("partner-api.prizepicks.com")
-    except Exception:                            # noqa: BLE001 - the gate's bookkeeping never stops a read
-        return None
-
-
 def _load():
     now = time.time()
     held_first = False
@@ -610,16 +599,15 @@ def _load():
         status = {"ok": True, "lines": len(records), "source": DIRECT_SOURCE, "error": None, "checked_at": now, "last_ok": now}
     except _held_types() as e:
         # feeds-noblock-1221: the shared gate sent NOTHING (a provider hold, the hourly budget, or the pace): not a
-        # failure of PrizePicks - no failure count, no error, no source switch. The board stays exactly as it is (the
-        # last direct board keeps aging into stale as usual); the next read waits the gate out in full (not capped).
-        # Only with no board at all is the scraper's copy still taken (as for any first read), never an error.
-        _S.update(retry_after=max(0.0, float(getattr(e, "wait", 0) or 0)))
-        if _S["at"] or not hltv.dsn():
-            _S.update(detail=dict(detail, held=str(e)[:300], at=now), tried=now, busy=False)
-            return
+        # failure of PrizePicks - no failure count, no error state. Only the direct read is skipped: the scraper's copy
+        # is read exactly as after any unanswered direct read (a NEWER copy replaces the board, an older one never does),
+        # so a long hold / spent budget never starves the board. The normal cadence continues (no extra wait): every
+        # attempt while held sends nothing - the gate refuses it.
+        _S.update(retry_after=0)
         held_first = True
         direct_err = f"not requested ({getattr(e, 'reason', 'held')})"
         detail["direct"] = str(e)[:300]
+        detail["held"] = str(e)[:300]
     except Exception as e:
         _S.update(fails=min(4, _S.get("fails", 0) + 1), retry_after=_provider_delay(e, now))
         direct_err = _safe_err(e)
@@ -640,7 +628,8 @@ def _load():
             if records is None:
                 records = db_records
                 status = dict(db_status, source=f"{db_status.get('source') or 'prizepicks'} via the HLTV scraper "
-                                                f"(direct read failed: {direct_err})")
+                                                + (f"(direct read {direct_err})" if held_first else
+                                                   f"(direct read failed: {direct_err})"))
         except Exception as e:
             db_err = _safe_err(e, db=True)
             detail["database"] = f"{type(e).__name__}: {str(e)[:300]}"
@@ -705,11 +694,6 @@ def board(now=None, wait=False):
         start = now - max(_S["at"], _S["tried"]) >= next_wait(now) and not _S["busy"]
         if start:
             _S["busy"] = True
-    if start:
-        stop = _gate_blocked()                         # feeds-noblock-1221: held / budget spent = keep the last board,
-        if stop:                                       # no load, no failure; look again when the gate opens
-            _S.update(busy=False, tried=now, retry_after=max(0.0, stop[0] - now))
-            start = False
     if start:
         if wait and not _S["at"]:
             _load()

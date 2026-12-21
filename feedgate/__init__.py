@@ -195,6 +195,7 @@ class Gate:
             with self._mem_lock:               # the file failed a while ago: try it again (the shared store wins)
                 self._mem, self._ready = None, False
         if self._mem is None:
+            con = None
             try:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 con = sqlite3.connect(self.path, timeout=2.0, isolation_level=None)
@@ -204,6 +205,11 @@ class Gate:
                     self._ready = True
                 return con, None
             except (sqlite3.Error, OSError):
+                if con is not None:            # a half-opened file connection is never leaked
+                    try:
+                        con.close()
+                    except sqlite3.Error:
+                        pass
                 with self._mem_lock:
                     if self._mem is None:
                         mem = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
