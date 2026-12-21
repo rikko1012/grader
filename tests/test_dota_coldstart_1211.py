@@ -178,3 +178,26 @@ def test_board_continuity_can_revert_independently(cold, monkeypatch):
     b = _board()
     assert [r['market']['stat_label'] for r in b['records']] == ['Fantasy Points']
     assert len(d._SNAP['held']) == 2 and not d._SNAP.get('warming')
+
+
+def test_cold_inventory_is_pending_not_a_real_zero(cold, monkeypatch):
+    from types import SimpleNamespace
+    import workspace_api as api
+
+    _board()
+    monkeypatch.setattr(api, "_sport_q", lambda *args: "dota")
+    monkeypatch.setattr(d, "snapshot", lambda *_: d._SNAP)
+    handler = SimpleNamespace(send=lambda status, body: (status, body))
+
+    def inventory():
+        return api.get_sport_lines(handler, None, {}, None, None, None)
+
+    assert d._SNAP["warming"]
+    assert inventory() == (200, {"sport": "dota", "books": [], "warming": True})
+    cold["gate"].set()
+    _join_est()
+    join_ud_threads()
+    _board()
+    assert inventory() == (200, {"sport": "dota", "books": ["underdog"]})
+    d._SNAP["index"] = {}
+    assert inventory() == (200, {"sport": "dota", "books": []})

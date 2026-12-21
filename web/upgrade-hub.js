@@ -546,6 +546,28 @@ export function mount(C) {
       if(!discoveryTimer&&!discoveryDeferred&&H.research?.awaitingDiscovery?.())paintBoard();
     }
   }
+  // Successful reads can still be warming. Share one bounded recheck budget
+  // between the lightweight inventory on a sport tab and the full All board.
+  // A warm-up never authorizes a tab or row. Only the next real read can.
+  const warmingSports=new Map();
+  function observeWarmup(s,warming){
+    const old=warmingSports.get(s);
+    if(!warming){
+      if(old)clearTimeout(old.timer);
+      warmingSports.delete(s);
+      return;
+    }
+    if(old&&!old.due)return;
+    const n=old?.n||0, state={n:n+1,due:false};
+    warmingSports.set(s,state);
+    if(n>=3)return; // normal polling only until the feed finishes
+    state.timer=setTimeout(function checkWarmup(){
+      state.due=true;
+      if(!isOpen()||H.section!=='board'||document.hidden)return;
+      if(visibleSports().includes(s))load(true,[s]);
+      else refreshHints([s]);
+    },[5300,11000,23000][n]+Math.random()*500);
+  }
   const hintFailures=new Map(), hintAttempts=new Map(), watchingReads=new WeakSet();
   function retryHint(sport,error){
     if([401,403,404].includes(error?.status))return;
@@ -587,16 +609,21 @@ export function mount(C) {
         continue;
       }
       if(b?.retryAt>began)continue;
-      if(!force.includes(sport)&&began-Math.max(b?.at||0,last?.at||0)<(b?.error?10000:60000))continue;
+      if(!force.includes(sport)&&!warmingSports.get(sport)?.due&&began-Math.max(b?.at||0,last?.at||0)<(b?.error?10000:60000))continue;
       if((hintFailures.get(sport)||0)>began)continue;
       hintBusy.add(sport);
       api('sport-lines?sport='+encodeURIComponent(sport)).then(d=>{
         if(d?.sport!==sport||!Array.isArray(d.books))throw new Error('Invalid sport inventory');
-        if((b?.at||0)<=began)slateHints.set(sport,{books:d.books,at:began});
-        hintFailures.delete(sport);hintAttempts.delete(sport);
+        if((b?.at||0)>began)return; // a newer full board owns the next check
+        slateHints.set(sport,{books:d.books,at:began});
+        observeWarmup(sport,d.warming===true);
+        hintFailures.delete(sport);
+        if(!d.warming)hintAttempts.delete(sport);
       }).catch(error=>{
+        if((b?.at||0)>began)return;
         // A failed check gives no information about whether the book emptied.
         // Keep only a recent good hint and never move its check time forward.
+        observeWarmup(sport,false);
         retryHint(sport,error);
       }).finally(()=>{
         hintBusy.delete(sport);
@@ -1955,6 +1982,7 @@ export function mount(C) {
     const task=Promise.resolve().then(()=>C.loadBoard(s,force||freshInventory)).finally(()=>{
       boardRequests.delete(s);
       H.polledAt[s]=Date.now();
+      observeWarmup(s,!b.retry&&!b.error&&Object.values(b.feeds||{}).some(f=>f?.state==='loading'));
       retryBoard(s);
       setBoardBusy();
       // Cold all-sports loads can finish seconds apart. Commit completed
@@ -4368,7 +4396,10 @@ export function mount(C) {
     const from=H.section,center=$('hub-center');
     if(from==='board'&&name!=='board'&&center){H.boardScroll=center.scrollTop;H.boardScrollGames=H.lastGames;}
     H.section=name;
-    if(name==='board')resumeDiscovery();
+    if(name==='board'){
+      resumeDiscovery();
+      if(from!=='board'&&[...warmingSports.values()].some(w=>w.due))queueMicrotask(pollBoards);
+    }
     const games=name==='board'&&H.view==='games';if(name==='board')H.lastGames=games;
     if(navigate){const hash=(V2?'#/'+(games?'games':({studio:'slips'}[name]||name)):'#scout/'+(games?'games':name))+(name==='board'&&!games?'?sport='+H.sport:'');if(location.hash!==hash)history.pushState(null,'',hash);H.routeHash=location.pathname+location.hash;}
     for(const n of SECTIONS)$('hub-'+n+'-section').hidden=n!==name;
@@ -4915,7 +4946,8 @@ export function mount(C) {
   const POLL_MS={nba:120000,nfl:120000}, POLL_DEFAULT=60000;
   function pollDue(){
     const active=visibleSports(), now=Date.now();discoverSports();refreshHints();
-    return active.filter(s=>!boardRequests.has(s)&&now-(H.polledAt[s]||0)>=(POLL_MS[s]||POLL_DEFAULT)-1500);
+    return active.filter(s=>!boardRequests.has(s)&&(warmingSports.get(s)?.due||
+      now-(H.polledAt[s]||0)>=(POLL_MS[s]||POLL_DEFAULT)-1500));
   }
   function pollBoards(){if(!isOpen()||document.hidden||H.section!=='board')return;const due=pollDue();if(due.length)load(true,due);}
   setInterval(pollBoards,30000);

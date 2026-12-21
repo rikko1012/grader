@@ -2056,7 +2056,12 @@ def get_sport_lines(h, srv, q, member, scratch, name):
                 books.add(book)
             if {"prizepicks","underdog"}<=books:
                 break
-    return h.send(200, {"sport": sport, "books": sorted(books)})
+    # A feed can be loading even when valid offers sit in a read-only
+    # warm-up index (Dota). Never count those offers as an available book.
+    # Request a bounded recheck instead of caching a temporary empty slate.
+    warming = any(isinstance(f, dict) and f.get("state") == "loading" and book not in books
+                  for book, f in (board.get("feeds") or {}).items())
+    return h.send(200, {"sport": sport, "books": sorted(books), **({"warming": True} if warming else {})})
 
 
 def _comparison_body(h, sport, snap, body):
