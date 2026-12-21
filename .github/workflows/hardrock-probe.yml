@@ -8,12 +8,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Verify Sleeper league and player market names without exporting prices
+      - name: Check league fixture keys and player identity shape without collecting prices
         shell: python
         run: |
           import json, urllib.request, urllib.error, re, gzip
           from collections import Counter
-          groups='nhl mlb wnba cbb cfb ncaab ncaaf soccer tennis valorant dota2 cod cs lol nba nfl'.split()
+          groups='nhl cbb cfb nba nfl'.split()
           url='https://api.sleeper.app/lines/available?'+'&'.join('sports[]='+s for s in groups)
           req = urllib.request.Request(url, headers={'User-Agent':'PropGrader/1.0 (+https://propsgrader.com)', 'Accept':'application/json','Accept-Encoding':'gzip'})
           try:
@@ -30,9 +30,26 @@ jobs:
           for k in groups:
               rows=[r for r in data if isinstance(r,dict) and r.get('sport')==k and r.get('status')=='active' and r.get('game_status')=='pre_game' and r.get('subject_type')=='player' and r.get('outcome_type')=='over_under' and r.get('line_type')=='normal']
               if not rows:continue
-              print('catalog-terms',k,Counter(a.get('wager_type')for a in rows).most_common(55))
-              r=rows[0]
-              print('catalog-fields',k, sorted(r),sorted(r.get('options',[{}])[0]))
-              print('catalog-info',k,{x:str(r[x])[:56] for x in ('game_id','game_date','game_time','date','match_id','league','season_type','starts_at','start_time','sport_league') if x in r})
-              print('catalog-types',k, {x:type(r.get(x)).__name__ for x in ('game_id','subject_id','updated','created','start_time','game_time')})
-              print('catalog-shape',k,Counter((bool(r.get('game_id')),bool(r.get('subject_id')),any(o.get('subject_team') for o in r['options'])) for r in rows))
+              import time
+              games={}
+              for r in rows:
+                  t=games.setdefault(str(r.get("game_id")),set())
+                  t.update(str(o.get('subject_team')) for o in r.get('options') or [])
+              print("catalog-games",k,{g:sorted(v) for g,v in list(games.items())[:14]})
+              fields=Counter(str(q)for r in rows for o in r['options'] for q in (o.get("metadata") or {}))
+              print("catalog-support",k,list(fields)[:32],Counter((r.get('market_type'),r.get('season_type'))for r in rows))
+              r=rows[0]; o=r['options'][0]
+              print("catalog-game",k,{q:str(v)[:40] for q,v in (o.get("metadata")or{}).items()if q in ('start_time','match_start','start','starts_at','game_date','date','match_id','home','away','opponent','team','player_name','game_time','player_id')})
+              print("catalog-identifiers",k,{q:type(v).__name__ for q,v in o.items()if q in ('line_id','subject_team','subject_id','payout_multiplier','outcome_value','game_id')}, list((r.get('pick_stats')or{}).keys())[:10] if isinstance(r.get("pick_stats"),dict) else None)
+              if k not in ('nhl','cbb','cfb'):continue
+              sid=str(r['subject_id'])
+              if not re.fullmatch('[a-zA-Z0-9_-]{1,32}',sid):continue
+              time.sleep(1)
+              req=urllib.request.Request("https://api.sleeper.app/players/"+k+"/"+sid,headers={'User-Agent':'PropGrader/1.0 (+https://propsgrader.com)', 'Accept':'application/json'})
+              try:
+                  with urllib.request.urlopen(req,timeout=10) as rr:p=json.loads(rr.read(100_000))
+              except urllib.error.HTTPError as err:
+                  print('catalog-player-http',k,err.code)
+                  if err.code in (401,403,429):break
+                  continue
+              print('catalog-player',k,sorted(p.keys()) if isinstance(p,dict) else type(p).__name__, {z:str(p.get(z,'')) for z in ('sport','team','active','status','full_name','player_id') if z in p} if isinstance(p,dict) else '-')
