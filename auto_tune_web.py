@@ -147,7 +147,7 @@ def run(now=None, force=False):
         res = at.daily(sport, rows, d=d, now=now, seed=seed_for(sport), force=force)
         out["sports"][sport] = {k: res.get(k) for k in ("event", "live", "prev", "rows", "why", "error", "reverted")
                                 if res.get(k) is not None}
-        if sport == "cs2" and res.get("event") in ("fit", "revert"):
+        if sport == "cs2" and res.get("event") in ("fit", "revert", "expire"):
             try:                                        # the public record maps rows logged from now on at this version
                 import esports_cal
                 esports_cal.mark_live(data_dir(), now)
