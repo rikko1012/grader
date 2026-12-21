@@ -104,6 +104,14 @@ def test_plausibility_guards_hold_an_opened_quote():
         assert x.get("b") and code and code != "thin" and "ga" not in x
 
 
+def test_extreme_check_rule_keeps_an_opened_quote_held():
+    # extreme_check's ratio flag (>= 85%, projection under half / over twice the line, line >= 1) = rg-1203, not a ga-1 gate
+    x, code = bv.quote_x_base("nba", "rebounds", 0.1, 0.9, 4.0, 9.5, None, view={"played": 1})
+    assert x.get("b") == "role_low" and "ga" not in x and code == "role_low"
+    y, _ = bv.quote_x_base("nba", "rebounds", 0.2, 0.8, 7.0, 9.5, None, view={"played": 1})   # 80%: opened as usual
+    assert y.get("ga") == "ga-1" and y["ln"] == "under"
+
+
 def test_sel1_opened_letter_marks_the_base_lean(monkeypatch):
     for mode in _modes(monkeypatch, "SPORTS_SEL1_OPEN"):
         x = {"ln": "over", "gr": "A", "pl": 0.62, "v": "cf-2"}
@@ -193,6 +201,7 @@ def test_new_sports_keep_guard_only_on_opened_rows(monkeypatch):
     assert member.implausible(3.0, 2.5, (0.9995, 0.0005)) == "certain"
     assert member.implausible(0.04, 0.5, (0.1, 0.9)) == "floor"
     assert member.implausible(2.8, 2.5, (0.6, 0.4)) is None
+    assert member.implausible(5.4, 2.5, (0.9, 0.1)) == "role_high"          # extreme_check's rule (= rg-1203): >= 85%, over 2x
     assert member.implausible(0.5, 11.5, (0.2, 0.8), {"SCOUT_NEWSPORTS_OPEN": "0"}) is None
     from sports.new_sports import physical_release
     env = member._release_env(None, "nhl", {"platform": "prizepicks"}, {physical_release.SWITCH["nhl"]: "0"})
@@ -248,6 +257,29 @@ def test_new_sports_bands_and_open_letters_never_both(tmp_path):
     assert not off["policy"]["letters"] and off["policy"]["letter"] is None
 
 
+def test_new_sports_opened_cohort_is_the_model_band_cohort():
+    """An opened letter needs the model's own minimum sample (no role / population prior), a standard PrizePicks / Underdog line
+    and no hold-type field - the rows Codex's model band describes."""
+    from sports.new_sports import member
+    from sports.tests import test_new_sports_member_1211 as M
+    M.clock()
+    env = M.on("wnba")
+
+    def pol(o, **r_over):
+        r = M.receipt(o, p_over=.62)
+        r.update(r_over)
+        return member._policy("wnba", o, r, env)
+    o = M.offer("wnba", "c1")
+    assert pol(o)["letter"] == "A-" and pol(o)["ga"] == "ga-1" and pol(o)["stake_units"] == 0.0
+    r = M.receipt(o, p_over=.62)
+    assert not pol(o, inputs=r["inputs"][:4])["letters"]                       # 4 games < MIN_GAMES 5
+    assert not pol(o, inputs=[])["letters"]                                     # no player game: never lettered
+    assert not pol(dict(o, variant="goblin"))["letters"]
+    assert not pol(o, chance_withheld=True)["letters"]
+    released = {**env, "GRADE_ALL_OPEN": "0"}
+    assert not member._policy("wnba", o, M.receipt(o, p_over=.62), released)["letters"]
+
+
 def test_regate_turns_a_lost_release_into_a_letter_only_row(monkeypatch):
     from gradecore import new_sports_policy as nsp
     from sports.new_sports import member
@@ -255,12 +287,15 @@ def test_regate_turns_a_lost_release_into_a_letter_only_row(monkeypatch):
     pol = {"policy": nsp.POLICY, "letters": True, "letter": "A", "stake_units": 1.5, "slip_ok": True, "chosen_side": "over",
            "chosen_p": 0.62, "label": "A Over", "chances": {"over": 0.62}}
     row = {"offer": {"platform": "prizepicks", "variant": "standard", "stat": "points", "scope": "full_game", "line": 14.5},
-           "forecast": {"version": "v", "artifact_sha256": "s", "projection": 15.6, "p_over": 0.62, "p_under": 0.38}, "policy": pol}
+           "forecast": {"version": "v", "artifact_sha256": "s", "projection": 15.6, "p_over": 0.62, "p_under": 0.38, "sample": 8},
+           "policy": pol}
     out = member.regate({"sport": "wnba", "rows": [row]}, {})["rows"][0]["policy"]
     assert out["letter"] == "A" and out["stake_units"] == 0.0 and out["slip_ok"] is False and out["ga"] == "ga-1"
     implausible = dict(row, forecast=dict(row["forecast"], projection=1.0))
     gone = member.regate({"sport": "wnba", "rows": [implausible]}, {})["rows"][0]["policy"]
     assert not gone["letters"] and gone["stake_units"] == 0.0
+    thin = dict(row, forecast=dict(row["forecast"], sample=2))                 # under the model's minimum: no opened letter
+    assert not member.regate({"sport": "wnba", "rows": [thin]}, {})["rows"][0]["policy"]["letters"]
 
 
 # ---------------------------------------------------------------- soccer / tennis worker (sports/expansion_elig)

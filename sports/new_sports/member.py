@@ -484,11 +484,25 @@ def _policy(sport, offer, r, env, root=None):
     if out["letters"] and model_side(p["over"], p["under"]) not in (None, *offer["sides"]):
         out = _withheld(out)
     if out["letters"] and out.get("ga"):
-        # ga-1 keep-guard: only on a letter the open policy alone gives (a released cohort's rows are exactly as before)
+        # ga-1 keep-guard: only on a letter the open policy alone gives (a released cohort's rows are exactly as before).
+        # The opened cohort is the one Codex's model band describes: a standard PrizePicks / Underdog line from a forecast
+        # with its model's own minimum sample (no letter from a role / population prior), never a hold-type row.
+        n = len({i.get("event_id") for i in r.get("inputs") or [] if "rate" in (i.get("used_for") or ())})   # = row sample
+        if not _ga_cohort(sport, offer, n, r):
+            return _withheld(out)
         why = implausible(r.get("projection"), offer.get("line"), (p.get("over"), p.get("under")), env)
         if why:
             out = dict(_withheld(out), hold=why)
     return out
+
+
+def _ga_cohort(sport, offer, sample, *fields):
+    """ga-1: the cohort an opened letter may reach = the one Codex's model band describes (standard PrizePicks / Underdog line,
+    the model's own minimum sample - never a role / population prior - and no hold-type field)."""
+    from . import forecast
+    return (offer.get("variant") == "standard" and offer.get("platform") in ("prizepicks", "underdog")
+            and type(sample) is int and sample >= (1 if sport in ("cod", "valorant") else forecast.MIN_GAMES)
+            and not any(f.get(k) for f in fields for k in ("hold", "chance_withheld", "reliability", "letter_held", "no_stake")))
 
 
 def implausible(mu, line, chances, env=None):
@@ -1150,7 +1164,8 @@ def regate(doc, env=None):
             if keep and gate.get("open") and not pol.get("ga"):
                 # ga-1: the release that staked this row is gone and only the open policy letters it now - letter only, and
                 # the opened-letter keep-guard applies to it as to a newly built one
-                if implausible(f.get("projection"), o.get("line"), (f.get("p_over"), f.get("p_under")), env):
+                if (implausible(f.get("projection"), o.get("line"), (f.get("p_over"), f.get("p_under")), env)
+                        or not _ga_cohort(doc["sport"], o, f.get("sample"), f, row)):
                     keep = False
                 else:
                     pol = dict(pol, stake_units=0.0, slip_ok=False, ga=gate["open"])
