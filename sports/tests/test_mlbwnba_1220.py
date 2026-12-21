@@ -2,6 +2,7 @@
 the member snapshot hook (SHOWN markets only, never a letter). The web tab rule is tests/test_mlbwnba_tabs_1220.py (isolation:
 sports tests import no web module)."""
 import json
+from pathlib import Path
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
@@ -152,6 +153,7 @@ def wnba_root(tmp_path, monkeypatch):
     _receipts(tmp_path, "nsf-" + "b" * 32, {"event_id": "wnba:espn:NEXT", "player_id": "wnba:espn:P3",
                                             "team_id": "1", "opponent_id": "2"})
     monkeypatch.setattr(mw, "SHOWN", {"mlb": frozenset(), "wnba": frozenset({"pra"})})
+    assert mw.refit(tmp_path, NOW, env={}, sports=("wnba",)) == {"wnba": "refit"}       # member.main's spare-time refit
     return tmp_path
 
 
@@ -192,16 +194,16 @@ def test_first_shown_chance_is_recorded_once_per_line(wnba_root):
     assert rows[0][3] == doc["rows"][0]["forecast"]["p_over"] and rows[0][5] == "mw-1" and rows[0][6] == iso(NOW)
 
 
-def test_refit_stops_at_the_deadline_and_keeps_the_last_file(wnba_root):
-    assert mw.attach(wnba_root, "wnba", _doc(), NOW, env={}) == 1
+def test_refit_job_stops_at_its_budget_keeps_the_last_file_and_cools_down(wnba_root):
     built = json.loads((wnba_root / "wnba" / mw.TABLES_FILE).read_text())["built_at"]
-    ticks = iter(range(0, 10 ** 6, 50))                     # every clock read = 50 s later: the refit is out of time at once
-    doc = _doc()
     later = NOW + timedelta(hours=7)                        # past 6 h: a refit is due
-    n = mw.attach(wnba_root, "wnba", doc, later, env={}, seconds=59, clock=lambda: next(ticks))
-    assert doc["counts"].get("mw1_refit_timeout") == 1
+    ticks = iter(range(0, 10 ** 6, 50))                     # every clock read = 50 s later: out of budget at once
+    assert mw.refit(wnba_root, later, env={}, budget_s=60, clock=lambda: next(ticks), sports=("wnba",)) == {"wnba": "timeout"}
     assert json.loads((wnba_root / "wnba" / mw.TABLES_FILE).read_text())["built_at"] == built
-    assert n == 0 and doc["counts"].get("mw1_limited") == 1      # no projection time left either: rows keep ns-base-3
+    assert mw.refit(wnba_root, later + timedelta(minutes=5), env={}, sports=("wnba",)) == {"wnba": "cooldown"}
+    assert mw.refit(wnba_root, later + timedelta(minutes=20), env={}, sports=("wnba",)) == {"wnba": "refit"}
+    assert mw.refit(wnba_root, later + timedelta(hours=1), env={}, sports=("wnba",)) == {"wnba": "fresh"}
+    assert mw.refit(wnba_root, later, env={"SPORTS_WNBA": "0"}, sports=("wnba",)) == {"wnba": "off"}
 
 
 def test_matchup_reads_the_real_schedule_facts(tmp_path):
@@ -255,14 +257,17 @@ def test_no_history_or_no_time_keeps_rows(tmp_path, monkeypatch):
     assert doc["counts"]["mw1_unavailable"] == "no_tables"
 
 
-def test_refit_waits_for_build_time_and_a_fresh_file_is_reused(wnba_root):
+def test_member_build_never_refits_and_reuses_a_file_up_to_24h(wnba_root):
+    (wnba_root / "wnba" / mw.TABLES_FILE).unlink()
     doc = _doc()
-    assert mw.attach(wnba_root, "wnba", doc, NOW, env={}, seconds=5) == 0          # no file + too little time: no refit
+    assert mw.attach(wnba_root, "wnba", doc, NOW, env={}) == 0                      # no file: no refit inside the build
     assert doc["counts"]["mw1_refit_deferred"] == 1 and not (wnba_root / "wnba" / mw.TABLES_FILE).exists()
-    assert mw.attach(wnba_root, "wnba", _doc(), NOW, env={}) == 1                  # enough time: refit + file
-    later = NOW + timedelta(hours=8)                                               # past 6 h, inside 24 h, short build
+    assert mw.refit(wnba_root, NOW, env={}, sports=("wnba",)) == {"wnba": "refit"}
+    later = NOW + timedelta(hours=8)                                                 # past 6 h, inside 24 h
     doc = _doc()
-    assert mw.attach(wnba_root, "wnba", doc, later, env={}, seconds=5) == 1 and "mw1_tables_refit" not in doc["counts"]
+    assert mw.attach(wnba_root, "wnba", doc, later, env={}) == 1 and "mw1_tables_refit" not in doc["counts"]
+    doc = _doc()
+    assert mw.attach(wnba_root, "wnba", doc, NOW + timedelta(hours=25), env={}) == 0      # older than 24 h: not served
 
 
 def test_streaming_tables_accept_a_list_or_a_reader():
@@ -272,10 +277,54 @@ def test_streaming_tables_accept_a_list_or_a_reader():
     assert a == b and a["rows"] == len(rows) and a["prior"]["points|G"] > 0
 
 
+def test_end_to_end_member_job_shows_mw1_and_reads_back(tmp_path, monkeypatch):
+    """The real member job (member.run -> write -> read_snapshot) on a joined WNBA receipt: the written row carries mw-1's
+    chance, the receipt's own numbers in forecast.base, the receipt id / version, and no letter / stake / slip."""
+    from sports.tests import test_new_sports_member_1211 as M
+    M.clock()
+    member._READ.clear(); member._BOARD.clear()
+    wall = M.NOW
+    rows = [wrow(f"P{p}", f"E{g}-{p // 2}", wall - timedelta(days=30 - g), team=f"T{p % 4}", opp=f"T{(p + 1) % 4}",
+                 pts=8 + p, reb=3 + p % 3, ast=2 + p % 2, mins=24 + p % 6) for p in range(12) for g in range(10)]
+    store.append(tmp_path / "wnba" / "history.db", rows)
+    assert mw.refit(tmp_path, wall, env={}, sports=("wnba",)) == {"wnba": "refit"}
+    o = M.offer(stat="pra", line=25.5)
+    ident = dict(M.proof(o), player_id="wnba:espn:P3")
+    M.put(tmp_path, M.receipt(o, p_over=0.7, ident=ident))
+    M.offers_file(tmp_path, "wnba", [o])
+    out = member.run(tmp_path, env=M.on("wnba"), sports=["wnba"])
+    assert out["sports"]["wnba"]["status"] == "ok" and out["sports"]["wnba"]["counts"].get("mw1") == 1, out
+    doc = member.read_snapshot(tmp_path, "wnba", datetime.now(timezone.utc), cache=False)
+    row = next(r for r in doc["rows"] if "forecast" in r)
+    f = row["forecast"]
+    assert f["shown_model"] == "mw-1" and f["base"]["p_over"] == 0.7 and f["p_over"] != 0.7
+    assert f["version"] == fc.VERSION and f["id"] == row["join"]["forecast_receipt_id"]
+    assert abs(f["p_over"] + f["p_under"] + f["p_push"] - 1) < 1e-9
+    pol = row["policy"]
+    assert pol["letter"] is None and pol["slip_ok"] is False and not pol.get("stake_units") and pol["label"] == "Model estimate"
+    with sqlite3.connect(tmp_path / "wnba" / mw.SHOWN_DB) as con:
+        assert con.execute("SELECT p_over, base_p_over FROM shown").fetchall() == [(f["p_over"], 0.7)]
+    member._READ.clear(); member._BOARD.clear()
+
+
+def test_archived_rows_feed_the_tables_like_live_rows(tmp_path, monkeypatch):
+    """store_rows reads through source_archive.view: the forced union copy gives the same tables as the plain live read."""
+    from sports.new_sports import source_archive as sa
+    rows = _wnba_population()
+    store.append(tmp_path / "wnba" / "history.db", rows)
+    path = tmp_path / "wnba" / "history.db"
+    plain = mw.tables("wnba", mw.store_rows(path, "wnba", "2026-01-01", iso(NOW + timedelta(days=1))), iso(NOW), {})
+    monkeypatch.setattr(sa, "FORCE_COPY", True)
+    forced = mw.tables("wnba", mw.store_rows(path, "wnba", "2026-01-01", iso(NOW + timedelta(days=1))), iso(NOW), {})
+    plain.pop("built_at", None); forced.pop("built_at", None)
+    assert plain == forced and plain["prior"]
+
+
 def test_member_build_hook_is_delimited_and_optional():
     src = (member.__file__)
     text = open(src, encoding="utf-8").read()
-    assert text.count("# mw-1220 (mlb-wnba-1220)") == 1 and text.count("# /mw-1220") == 1
+    assert text.count("# mw-1220 (mlb-wnba-1220)") == 2 and text.count("# /mw-1220") == 2      # the build hook + the refit
+    assert text.index("# mw-1220 (mlb-wnba-1220) refit") > text.index("nhl_power_play_trial.run")     # last optional step
     hunk = text[text.index("# mw-1220 (mlb-wnba-1220)"):text.index("# /mw-1220")]
     assert "except Exception" in hunk and 'sport in ("mlb", "wnba")' in hunk
 

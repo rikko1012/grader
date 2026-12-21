@@ -761,8 +761,9 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     fit_rows(doc, max_rows, max_bytes)
     counts["rows"] = len(rows)
     counts["rows_joined"] = sum(1 for r in rows if "forecast" in r)
-    # mw-1220 (mlb-wnba-1220): MLB / WNBA letter gate + mw-1 shown chance (sports/new_sports/mlbwnba.py,
-    # SPORTS_MLB / SPORTS_WNBA, default on, "0" = the ns-base-3 rows as before). Optional: never blocks the board.
+    # mw-1220 (mlb-wnba-1220): MLB / WNBA mw-1 shown chance on walk-forward-passed markets, no letter on those rows
+    # (sports/new_sports/mlbwnba.py, SPORTS_MLB / SPORTS_WNBA, default on, "0" = the ns-base-3 rows as before). Reads the
+    # tables file only (refit runs after publication, below in main). Optional: never blocks the board.
     if sport in ("mlb", "wnba") and rows:
         try:
             from . import mlbwnba
@@ -1287,6 +1288,18 @@ def main(argv=None):
                         print(json.dumps({"nhl_power_play": output}, sort_keys=True))
                 except Exception as exc:
                     print(json.dumps({"nhl_power_play": type(exc).__name__}))
+            # mw-1220 (mlb-wnba-1220) refit: MLB / WNBA mw-1 tables from the job's LAST spare seconds, only when the file is
+            # > 6 h old (sports/new_sports/mlbwnba.py refit(); stops at the budget, keeps the old file). Never changes a board.
+            spare = 68 - (time.monotonic() - started)
+            if spare >= 8:
+                try:
+                    from . import mlbwnba
+                    output = mlbwnba.refit(a.root or _default_root(), budget_s=spare - 3)
+                    if any(v in ("refit", "timeout") for v in output.values()):
+                        print(json.dumps({"mw1_tables": output}, sort_keys=True))
+                except Exception as exc:
+                    print(json.dumps({"mw1_tables": type(exc).__name__}))
+            # /mw-1220 refit
     print(json.dumps(report, sort_keys=True))
     return exit_code(report)
 

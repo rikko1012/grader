@@ -380,7 +380,6 @@ TABLES_FILE = "mw1-tables.json"
 PROJ_FILE = "mw1-proj.json"        # the member job is a fresh process every 60 s: the reuse cache lives beside the tables
 PROJ_TTL_S = 1800                  # a player's projection for one game is reused for 30 min across builds
 PROJ_MAX = 20000
-REFIT_RESERVE_S = 10.0             # build time kept back when a refit runs (the refit aborts at the deadline)
 SHOWN_DB = "mw1-shown.db"          # append-only: the first mw-1 chance shown per (forecast, offer revision, line)
 SHOWN_MAX_BYTES = 64 * 1024 * 1024
 
@@ -431,7 +430,8 @@ def record_shown(sport_dir, items):
         return con.total_changes - before
 TABLES_MAX_AGE_S = 6 * 3600
 TABLES_STALE_MAX_S = 24 * 3600
-REFIT_MIN_S = 30.0                 # build time that must be left to refit the tables inside a member build
+REFIT_BUDGET_S = 120.0             # default budget of refit() (the member job passes its own spare seconds)
+REFIT_COOLDOWN_S = 900             # after a timed-out refit, wait this long before trying that sport again
 MAX_SECONDS = 8.0
 STORE_FIELDS = ("pts", "reb", "ast", "fg3m", "min", "plate_appearances", "batters_faced", "hits", "total_bases", "runs",
                 "rbi", "home_runs", "batter_strikeouts", "batter_walks", "pitcher_strikeouts", "hits_allowed",
@@ -573,8 +573,7 @@ def attach(root, sport, doc, now, env=None, room=10 ** 9, seconds=60.0, counts=N
     root = Path(root)
     sport_dir = root / sport
     try:
-        tab = tables_cached(sport_dir, sport, now, counts, env, refit=seconds >= REFIT_MIN_S,
-                            deadline=t0 + max(0.0, seconds - REFIT_RESERVE_S), clock=clock)
+        tab = tables_cached(sport_dir, sport, now, counts, env, refit=False)     # refit = its own job (refit() below)
         idents = _receipt_identities(root / member.FORECAST_DB, {r["forecast"]["id"] for r in want})
     except Exception as exc:                            # noqa: BLE001 - mw-1 is optional; the ns-base-3 rows stand
         counts["mw1_unavailable"] = type(exc).__name__
@@ -654,3 +653,63 @@ def attach(root, sport, doc, now, env=None, room=10 ** 9, seconds=60.0, counts=N
         counts["mw1_skipped"] = skipped
     counts["mw1_ms"] = round(1000 * (clock() - t0))
     return done
+
+
+# ---------------------------------------------------------------- the table refit (after publication, never inside a build)
+
+def refit(root, now=None, env=None, budget_s=REFIT_BUDGET_S, clock=None, sports=None):
+    """Per switched-on sport with a history store, rebuild <sport>/mw1-tables.json when it is older than TABLES_MAX_AGE_S. Run
+    by the member job with its last spare seconds AFTER every board is written (member.main), or by hand
+    (python -m sports.new_sports.mlbwnba). Stops at the budget (the old file stays, a cooldown marker spaces the next try).
+    The member build itself only reads the file, so a slow refit can never delay or hide a board."""
+    import json
+    import time
+    from datetime import datetime, timezone
+    from pathlib import Path
+    env = os.environ if env is None else env
+    clock = clock or time.monotonic
+    now = now or datetime.now(timezone.utc)
+    t0 = clock()
+    out = {}
+    for sport in sports or SPORTS:
+        d = Path(root) / sport
+        if not on(sport, env) or not (d / "history.db").is_file():
+            out[sport] = "off" if not on(sport, env) else "no_history"
+            continue
+        mark = d / "mw1-refit-timeout.json"
+        try:
+            last = json.loads(mark.read_text(encoding="utf-8"))["at"]
+            if 0 <= (now - _t(last)).total_seconds() < REFIT_COOLDOWN_S:
+                out[sport] = "cooldown"
+                continue
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        counts = {}
+        tab = tables_cached(d, sport, now, counts, env, refit=True, deadline=t0 + budget_s, clock=clock)
+        if counts.get("mw1_refit_timeout"):
+            mark.write_text(json.dumps({"at": now.isoformat(), "version": VERSION}), encoding="utf-8")
+            out[sport] = "timeout"
+        else:
+            mark.unlink(missing_ok=True)
+            out[sport] = ("refit" if counts.get("mw1_tables_refit") else "fresh") if tab else "no_rows"
+    return out
+
+
+def main(argv=None):
+    import argparse
+    import json
+    p = argparse.ArgumentParser(prog="python -m sports.new_sports.mlbwnba")
+    p.add_argument("--root", default=None)
+    a = p.parse_args(argv)
+    from . import member
+    root = a.root or member._default_root()
+    try:
+        print(json.dumps({"job": "mw1-tables", "version": VERSION, "sports": refit(root)}, sort_keys=True))
+        return 0
+    except Exception as exc:                            # noqa: BLE001 - reported; the board never waits on this job
+        print(json.dumps({"job": "mw1-tables", "error": type(exc).__name__, "message": str(exc)[:200]}))
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
