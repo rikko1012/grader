@@ -32,7 +32,8 @@ def storage_check(root):
         if used>=cap*.75:
             warnings.append({'sport':path.parent.name,'store':path.name,'bytes':used,'cap_bytes':cap})
     for path in (root/'new_sports').glob('*/splits/history.db'):
-        cap=192*1024**2
+        from sports.new_sports import history_capacity
+        cap = history_capacity.split_limit(path, path.parent.parent.name) * 1024**2
         used=sum(p.stat().st_size for p in (path,Path(str(path)+'-wal')) if p.exists())
         if used>=cap*.75:
             warnings.append({'sport':path.parent.parent.name,'store':'splits/history.db','bytes':used,'cap_bytes':cap})

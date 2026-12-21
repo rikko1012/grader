@@ -206,7 +206,7 @@ def drain(directory, target, seconds=30):
                 split=packet['version']==2
                 folder=target/packet['sport']
                 destination=(folder/'splits' if split else folder)/'history.db'
-                budget=192 if split else history_capacity.limit(destination,packet['sport'])
+                budget = (history_capacity.split_limit if split else history_capacity.limit)(destination, packet['sport'])
                 merged=import_history.merge(source,destination,sport=packet['sport'],
                     sha256=hashlib.sha256(source.read_bytes()).hexdigest(),max_rows=MAX_ROWS,max_mb=budget)
                 if not merged['complete']:raise RuntimeError('incomplete packet import')
