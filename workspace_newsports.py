@@ -17,7 +17,8 @@ a failed read refuses the leg (fail closed). Tracked legs settle from the sports
 ns-all-lines-1212 (owner 2026-12-12): every fresh offer of a switched-on sport is a row. An offer the snapshot could not join to a
 forecast reads as main's ungraded rows ("No forecast" / "Stat not graded" / "Line not graded", workspace_sports.no_forecast): no
 chance, view only. A joined row the policy gives no letter shows the model's own side and chances as soccer / tennis "Model
-estimate" rows do (_estimate); letters, stakes and slips stay the policy's alone.
+estimate" rows do (_estimate); letters, stakes and slips stay the policy's alone. The separate model_grade is only a
+description of a shown probability. SCOUT_MODEL_BANDS=0 on either service rolls it back.
 """
 import hashlib
 import json
@@ -614,6 +615,16 @@ def _record(row, sport, shared=None):
         if row.get("inferred_roster"):
             rec["scout"]["hold"]["reason"] = "Roster inferred from PrizePicks and the last completed lineup. Research only."
             rec["scout"]["validation"]["detail"] = rec["scout"]["hold"]["reason"]
+        sc = rec["scout"]
+        if (os.environ.get("SCOUT_MODEL_BANDS", "1") == "1"
+                and row.get("model_grade") in ("A+", "A", "A-", "B+", "B", "Lean")
+                and row["policy"].get("letters") is False and not row.get("inferred_roster")
+                and (sc.get("hold") or {}).get("short") == "Model estimate"
+                and not any(sc.get(k) for k in ("rotation_split", "chance_withheld", "reliability", "letter_held"))
+                and sc.get("side") in ("over", "under") and rec["offer"][sc["side"]]["offered"]
+                and (sc.get("offer_fact") or {}).get("actionable") is not False
+                and _num(sc.get("p_side")) and sc["p_side"] > 0.5):
+            sc["model_grade"] = row["model_grade"]
     return rec
 
 

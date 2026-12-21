@@ -1038,6 +1038,42 @@ def regate(doc, env=None):
     return dict(doc, rows=rows)
 
 
+def _model_band(sport, row):
+    """Describe the current estimate only. Never write to the receipt, snapshot or decision.
+    The member output counts series for esports, while ns-base-3 checks the underlying map sample.
+    """
+    from gradecore import new_sports_protocol as protocol, new_sports_policy as nsp, policy
+    from . import forecast
+    try:
+        f, o, pol = row["forecast"], row["offer"], row["policy"]
+        if (pol.get("policy") != nsp.POLICY or pol.get("letters") is not False or pol.get("letter") is not None
+                or pol.get("stake_units") != 0 or pol.get("slip_ok") is not False or pol.get("chosen_side")
+                or row.get("inferred_roster") or any(source.get(key) for source in (row, f, pol)
+                    for key in ("hold", "chance_withheld", "reliability", "letter_held", "no_stake"))
+                or o["sport"] != sport or o["variant"] != "standard" or o["platform"] not in ("prizepicks", "underdog")
+                or f["version"] != protocol.MODEL_VERSION or f["artifact_sha256"] != protocol.MODEL_ARTIFACT_SHA256
+                or type(f["sample"]) is not int or f["sample"] < (1 if sport in ("cod", "valorant") else forecast.MIN_GAMES)
+                or not _num(f["projection"]) or coverage(sport, o["stat"], o["scope"]) != "no_forecast"):
+            return None
+        if f.get("shown_model"):
+            from . import mlbwnba
+            if f["shown_model"] != mlbwnba.VERSION or o["stat"] not in mlbwnba.SHOWN.get(sport, ()):
+                return None
+        po, pu, pp = f["p_over"], f["p_under"], f["p_push"]
+        side = model_side(po, pu)
+        if (not side or not isinstance(o["sides"].get(side), dict) or not (_num(pp) and 0 <= pp < 1)
+                or abs(po + pu + pp - 1) > 1e-6 or min(po, pu) <= 0):
+            return None
+        p = max(po, pu) / (1 - pp)
+        checked = pol["chances"].get(side)
+        if 0.5 < p < 1 and _num(checked) and 0.5 < checked < 1 and abs(p - checked) <= 1e-6:
+            # The decision engine conditions on over + under. Match its exact value at band boundaries.
+            return policy.letter_for(checked)
+    except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
+        pass
+    return None
+
+
 _BOARD = {}
 
 
@@ -1061,7 +1097,10 @@ def board(root, sport, env=None, now=None):
         nsp.load(art)                                   # stat per call (re-read when the file changes): the key below follows it
     research_on = env.get("SCOUT_RESEARCH_1220") != "0"
     key = (doc["built_at"], id(doc), str(root), art, nsp._cache.get("key") if art else None, research_on)
-    key += (player_images.stamp(Path(root) / sport),)
+    from . import valcod_release
+    bands = (env.get("SCOUT_MODEL_BANDS", "1") == "1" and
+             (physical_release.grades_on(sport, env) or valcod_release.grades_on(sport, env)))
+    key += (player_images.stamp(Path(root) / sport), bands)
     hit = _BOARD.get(sport)
     key += valcod_board_key(root, sport, env)           # valcod-1220: a new / changed / expired cohort artifact re-gates
     physical_key = physical_release.board_key(root, sport, env)
@@ -1072,6 +1111,13 @@ def board(root, sport, env=None, now=None):
     if hit is not None and hit[0] == key:
         return 200, hit[1]
     public = regate(doc, env)
+    if bands:
+        # A withdrawn decision must never reappear as a band. Only use unreleased forecasts.
+        for i, row in enumerate(public["rows"]):
+            if "forecast" in row and not (doc["rows"][i].get("policy") or {}).get("letters"):
+                band = _model_band(sport, row)
+                if band:
+                    public["rows"][i] = dict(row, model_grade=band)
     images = player_images.for_board(Path(root) / sport, sport, public["rows"])
     if images:
         public["images"] = images
