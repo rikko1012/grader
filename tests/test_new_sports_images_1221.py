@@ -216,6 +216,48 @@ def test_ready_roster_photo_survives_an_agreeing_linked_sibling(monkeypatch, spo
     assert pid not in local()
 
 
+@pytest.mark.parametrize("sport,platform", [("cfb","prizepicks"), ("cbb","underdog")])
+def test_fresh_quote_sibling_needs_current_app_player_fixture_and_one_verified_join(monkeypatch, sport, platform):
+    from copy import deepcopy
+    from sports.new_sports import member
+    from sports.tests import test_new_sports_member_1211 as M
+    M.clock()
+    number = "413" if platform == "prizepicks" else "30a1b7b6-21cf-4b14-b031-7267aca6bf34"
+    provider = f"{sport}:{platform}:{number}"
+    official = f"{sport}:espn:711"
+    raw = M.offer(sport, platform=platform, player_id=provider, event_id=f"{sport}:{platform}:104")
+    pending = member._bare_row(sport, "a", raw, M.NOW, pending=True)
+    linked = {"offer":dict(pending["offer"],offer_id="q2",revision="rev2",stat="other"),
+              "identity":{"event_id":f"{sport}:espn:888","player_id":official,"proof_sha256":"a"*64},
+              "forecast":{"id":"fc"}, "join":{"quote_fresh":True,"offer_revision":"rev2","forecast_receipt_id":"fc"}}
+    fresh = {"row":pending, "rec":adapter._bare_record(pending, sport)}
+    done = {"row":linked, "rec":{"player":{"id":official}}}
+    url = cache.espn_headshot(photos.ESPN[sport], 711)
+    snap = {"index":{1:fresh,2:done},"images":{official:url}}
+    baseline = deepcopy(snap)
+    monkeypatch.setattr(img_index, "_records", lambda *args: (b"body",[fresh["rec"],done["rec"]],snap))
+    def local():
+        return json.loads(img_index.build(None, sport)[1])["p"]
+    assert not local()
+    key = ("p",sport,"espn711")
+    assert cache.fetch_one(key,get=lambda _:png()) == "stored"
+    assert local()[provider][0] == local()[official][0]
+    assert set(cache._SRC) == {key} and baseline == snap
+    for field in ("player_id","event_id","player","role","team","opponent","start","platform"):
+        with monkeypatch.context() as patch:
+            patch.setitem(linked["offer"], field, "different")
+            assert provider not in local()
+    for obj, field, bad in [(pending["quote"],"fresh",False),(pending["quote"],"missing_reason","identity_not_bound"),
+                            (linked["identity"],"proof_sha256",""),(linked["join"],"quote_fresh",False),
+                            (linked["join"],"offer_revision","old"),(snap["images"],official,PP),
+                            (linked,"inferred_roster",True),(pending,"research_log",{"history_at":"old"})]:
+        with monkeypatch.context() as patch:
+            patch.setitem(obj, field, bad)
+            assert provider not in local()
+    snap["index"][3] = _item(provider, f"{sport}:espn:712")
+    assert provider not in local()
+
+
 def test_no_cross_player_art_or_placeholder_even_on_unjoined_offers():
     u = "cbb:underdog:f59c7877-3b8c-4f5c-8953-01eda822391a"
     a, b = "cbb:prizepicks:12", "cbb:prizepicks:34"

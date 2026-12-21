@@ -121,6 +121,56 @@ def sources(sport, snap, *, ready_refs=None):
     return out
 
 
+def college_siblings(sport, snap, sources):
+    """Fresh quote-only siblings of an already verified athlete in this exact provider fixture.
+
+    Only an app's own player and event IDs establish the link. Never infer from names,
+    accept conflicting rows, or use the pending line's history, forecast or art.
+    """
+    if sport not in ("cbb", "cfb") or not sources:
+        return {}
+    pending, proven, joined, blocked, labels = set(), set(), {}, set(), {}
+    for item in ((snap or {}).get("index") or {}).values():
+        row = item.get("row") or {}
+        o = row.get("offer") or {}
+        pid, app = o.get("player_id"), o.get("platform")
+        source = _identity(sport, pid)
+        if (o.get("sport") != sport or app not in ("prizepicks", "underdog")
+                or not source or source[0] != app):
+            continue
+        fields = tuple(o.get(k) for k in ("event_id", "start", "team", "opponent", "role", "player"))
+        if (not all(isinstance(v, str) and v.strip() for v in fields)
+                or not re.fullmatch(rf"{sport}:{app}:[1-9][0-9]{{0,11}}", fields[0])
+                or "+" in fields[-1] or labels.setdefault(pid, fields) != fields):
+            blocked.add(pid)
+            continue
+        displayed = ((item.get("rec") or {}).get("player") or {}).get("id")
+        if displayed == pid:
+            quote = row.get("quote") or {}
+            if (quote.get("fresh") is True and quote.get("missing_reason") == "refresh_pending"
+                    and not any(row.get(k) for k in ("link", "identity", "forecast", "research_log"))):
+                pending.add(pid)
+            else:
+                blocked.add(pid)
+            continue
+        ident, join = row.get("identity") or {}, row.get("join") or {}
+        event, athlete = ident.get("event_id"), ident.get("player_id")
+        if not ident and row.get("link"):
+            event, athlete = row["link"].get("event_id"), row["link"].get("player_id")
+        if (displayed != athlete or not _identity(sport, athlete) or not athlete.startswith(sport + ":espn:")
+                or not isinstance(event, str) or not re.fullmatch(rf"{sport}:espn:[1-9][0-9]{{0,11}}", event)
+                or joined.setdefault(pid, (athlete, event)) != (athlete, event)):
+            blocked.add(pid)
+            continue
+        if (ident and not row.get("inferred_roster") and re.fullmatch("[0-9a-f]{64}", str(ident.get("proof_sha256")))
+                and join.get("quote_fresh") is True and o.get("revision") and join.get("offer_revision") == o["revision"]
+                and join.get("forecast_receipt_id") and join["forecast_receipt_id"] == (row.get("forecast") or {}).get("id")):
+            official = _league_url(sport, athlete.split(":")[-1])
+            if sources.get(athlete) == [official]:
+                proven.add(pid)
+    return {pid: joined[pid][0] for pid in (pending & proven) - blocked}
+
+
 def candidates(sport, pid, extra, name=None):
     identity = _identity(sport, pid)
     if not identity:

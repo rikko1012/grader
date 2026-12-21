@@ -323,6 +323,7 @@ def build(srv, sport):
     roster_refs = {}
     if sport in img_newsports.SPORTS:
         extra = img_newsports.sources(sport, snap, ready_refs=roster_refs)
+        roster_refs.update(img_newsports.college_siblings(sport, snap, extra))
     p, tn, names, memo = {}, {}, {}, {}
     registered = {}
     refs = (snap or {}).get("period_portraits") if sport in ("nba", "nfl") else None
