@@ -23,13 +23,18 @@ _BAD = (KeyError, ValueError, TypeError, AttributeError, OverflowError, OSError)
 AHEAD_S = 14 * 86400                # the board window an opaque group can bind in
 SAME_MEETING_S = 6 * 3600           # starts closer than this are one meeting (sources disagree on the clock)
 REMATCH_BACK_S = 12 * 3600          # a meeting that started less than this ago still blocks the pair (late pre_game rows)
+COLD_HOLD_S = 3600                  # a started game leaves the board, so after a restart nothing opaque binds until this
+                                    # process has watched boards this long (late pre_game rows are gone by then)
 MAX_SEEN = 4096
 _SEEN = {}                          # sport -> {pair: {event id: start}}: meetings seen on recent boards, any state
+_SINCE = {}                         # sport -> first board this process watched
 # Coarse position groups where the board and Sleeper spell positions differently.
 _GROUPS = {
     "nhl": {"C": "F", "LW": "F", "RW": "F", "L": "F", "R": "F", "W": "F", "F": "F", "D": "D", "G": "G"},
     "cbb": {"G": "G", "PG": "G", "SG": "G", "F": "F", "SF": "F", "PF": "F", "C": "C"},
     "cfb": {x: x for x in ("QB", "RB", "WR", "TE", "K", "P")},
+    "nba": {"G": "G", "PG": "G", "SG": "G", "F": "F", "SF": "F", "PF": "F", "C": "C"},
+    "nfl": {x: x for x in ("QB", "RB", "WR", "TE", "K", "P")} | {"FB": "RB", "HB": "RB"},
 }
 
 
@@ -64,6 +69,7 @@ def watch(sport, records):
 def _meetings(sport, games, meetings, now):
     """Current board meetings plus those seen on recent boards (a started game leaves the board at its start)."""
     seen = _SEEN.setdefault(sport, {})
+    _SINCE.setdefault(sport, now)
     current = defaultdict(dict)
     for pair, ids in meetings.items():
         current[pair].update(ids)
@@ -73,8 +79,9 @@ def _meetings(sport, games, meetings, now):
         for eid, start in ids.items():
             if start is not None:
                 seen.setdefault(pair, {})[eid] = start
+    # over the bound, the farthest-ahead meetings go first (the recent past is what blocks a late row)
     flat = sorted(((start, pair, eid) for pair, ids in seen.items() for eid, start in ids.items()), key=lambda x: x[0])
-    for start, pair, eid in flat[:max(0, len(flat) - MAX_SEEN)] + [x for x in flat if x[0] < now - REMATCH_BACK_S]:
+    for start, pair, eid in flat[MAX_SEEN:] + [x for x in flat if x[0] < now - REMATCH_BACK_S]:
         seen.get(pair, {}).pop(eid, None)
     for pair in [p for p, ids in seen.items() if not ids]:
         del seen[pair]
@@ -93,11 +100,14 @@ def _alone(known, teams, start, now):
     return True
 
 
+def _group(sport, v):
+    return _GROUPS.get(sport, {}).get(v.strip().upper()) if isinstance(v, str) else None
+
+
 def _position(sport, board, sleeper):
-    groups = _GROUPS.get(sport, {})
-    a = groups.get(board.strip().upper()) if isinstance(board, str) else None
-    b = groups.get(sleeper.strip().upper()) if isinstance(sleeper, str) else None
-    return a is not None and a == b
+    """Every non-empty board role of the player maps to one group, and it is Sleeper's."""
+    listed = {_group(sport, r) for r in board if isinstance(r, str) and r.strip()}
+    return len(listed) == 1 and None not in listed and listed == {_group(sport, sleeper)}
 
 
 def _pair(sport, row):
@@ -134,12 +144,24 @@ def _by_game(games, sport, now, meetings=None):
         season = str(dt.year - int(dt.month < 7))
         day = dt.strftime("%Y%m%d") if sport in DATED else None
         matches[teams, day, season].append((eid, start))
+    if known is not None and now - _SINCE[sport] < COLD_HOLD_S:
+        return {}
     return {key: values[0] for key, values in matches.items() if len(values) == 1
             and now < values[0][1] <= now + AHEAD_S
             and (known is None or _alone(known, key[0], values[0][1], now))}
 
 
-def _identity(games, sport, eid, row):
+def _roles(games):
+    out = defaultdict(set)
+    for (eid, pid, _, _), r in games.rows.items():
+        try:
+            out[eid, pid].add(r["player"].get("role"))
+        except _BAD:
+            out[eid, pid].add(None)
+    return out
+
+
+def _identity(games, sport, eid, row, roles):
     sid = row["subject_id"]
     if not isinstance(sid, str) or not re.fullmatch(r"[1-9][0-9]{0,19}", sid):
         return None
@@ -158,8 +180,7 @@ def _identity(games, sport, eid, row):
     else:
         # Name + team only: the board's listed position must agree (an unlisted namesake on the
         # same team has another position, or the row is not bound).
-        listed = games.rows.get((eid, pid, row["stat"], row["period"]))
-        if not listed or not _position(sport, listed["player"].get("role"), row.get("position")):
+        if not _position(sport, roles(eid, pid), row.get("position")):
             return None
     return team, pid, sid
 
@@ -171,6 +192,12 @@ def link(sport, games, candidates, now, meetings=None):
             or (sport in OPAQUE and meetings is None)):
         return []
     events = _by_game(games, sport, now, meetings)
+    held = {}
+
+    def roles(eid, pid):                    # every board role of the player in this fixture, built once per call
+        if not held:
+            held.update(_roles(games))
+        return held.get((eid, pid), ())
     pair_ids, id_pairs = defaultdict(set), defaultdict(set)
     by_source, by_player = defaultdict(set), defaultdict(set)
     matched, invalid = [], set()
@@ -197,7 +224,7 @@ def link(sport, games, candidates, now, meetings=None):
             if slot not in events:
                 continue
             eid, start = events[slot]
-            who = _identity(games, sport, eid, row)
+            who = _identity(games, sport, eid, row, roles)
             if not who:
                 continue
             team, pid, sid = who
