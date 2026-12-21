@@ -429,9 +429,10 @@ def fit(offer, facts, now):
         if stat not in SOCCER_COUNTS:
             return None, 'stat_not_modelled'
         if stat == 'fouls_suffered':
-            # Underdog period_1_2_fouls_for only. Pick'em article 11006231 counts tournament
-            # extra time, unlike the historical platform default below. Require a regulation fixture.
-            if offer.get('platform') != 'underdog' or scope != 'full_game':
+            # Only the confirmed Pick'em product on a regulation fixture. The
+            # period identity travels with the new quote, never an old receipt.
+            if (offer.get('platform') != 'underdog' or scope != 'full_game'
+                    or offer.get('pickem_stat') != 'period_1_2_fouls_for'):
                 return None, 'stat_or_period_not_modelled'
             default = 'none' if ident['competition'] in REGULATION_LEAGUES else None
             if (facts.get('scope_rule') or {}).get('extra_time', default) != 'none':

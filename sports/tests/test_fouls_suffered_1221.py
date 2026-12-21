@@ -64,7 +64,9 @@ def test_drawn_match_denominator_and_existing_grade_rules(tmp_path, monkeypatch)
 
 def test_only_authorized_full_match_input():
     offer, facts = offer_and_facts()
-    for change in (dict(platform='prizepicks'), dict(scope='first_half'), dict(scope='second_half')):
+    assert offer['pickem_stat'] == 'period_1_2_fouls_for'
+    for change in (dict(platform='prizepicks'), dict(scope='first_half'), dict(scope='second_half'),
+                   dict(pickem_stat=None), dict(pickem_stat='period_1_2_fouls_against')):
         assert model.fit(dict(offer, **change), facts, NOW)[0] is None
     assert model.fit(offer, dict(facts, scope='full_game'), NOW)[0] is None
     assert model.fit(offer, dict(facts, scope_rule={'extra_time': 'possible'}), NOW)[0] is None
