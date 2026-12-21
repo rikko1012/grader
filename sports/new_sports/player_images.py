@@ -174,10 +174,13 @@ def for_board(directory, sport, rows):
             url = available.get(canonical) or next((available[p] for p in sorted(providers) if p in available), None)
             if url:
                 for key in dict.fromkeys([canonical, *providers]):
-                    size += len(key) + len(url) + 6
+                    # Give each exact app its own fallback when the official roster
+                    # URL is unavailable. Canonical-only data still covers siblings.
+                    own = available.get(key, url)
+                    size += len(key) + len(own) + 6
                     if size > MAX_RESPONSE:
                         return out
-                    out[key] = url
+                    out[key] = own
         return out
     except Exception:
         return {}

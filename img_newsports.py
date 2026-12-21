@@ -48,7 +48,8 @@ def _checked(sport, pid, url):
     s = urlsplit(url)
     if s.hostname == "static.prizepicks.com" and s.path.startswith(("/images/players/", "/images/manual/")):
         return url
-    if s.hostname == "assets.underdogfantasy.com" and s.path.startswith(f"/player-images/{sport}/"):
+    folder = {"cod": "esports", "valorant": "val"}.get(sport, sport)
+    if s.hostname == "assets.underdogfantasy.com" and s.path.startswith(f"/player-images/{folder}/"):
         return url
     source, ident = _identity(sport, pid)
     if source == SPORTS[sport]:

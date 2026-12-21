@@ -139,3 +139,43 @@ def test_only_exact_profile_photos_and_throttled_misses(monkeypatch):
     profiles.run_due()
     photos.candidates("cod", "cod:breakingpoint:9", {}, "CleanX")
     assert len(calls) == 2 and not profiles._WANT
+
+
+@pytest.mark.parametrize("sport,folder,sport_id", [("cod", "esports", "ESPORTS"), ("valorant", "val", "VAL")])
+def test_exact_underdog_esports_source_folder_survives_both_services(tmp_path, sport, folder, sport_id):
+    from sports.new_sports import player_images
+    uid = "f59c7877-3b8c-4f5c-8953-01eda822391a"
+    provider = f"{sport}:underdog:{uid}"
+    url = f"https://assets.underdogfantasy.com/player-images/{folder}/20261108_22-{uid}.png"
+    player = {"id": uid, "sport_id": sport_id, "first_name": "CoD:", "image_url": url}
+    player_images.remember(tmp_path, sport, "underdog", {"players": [player]})
+    item = _item(provider)
+    images = player_images.for_board(tmp_path, sport, [item["row"]])
+    found = photos.sources(sport, {"images": images, "index": {1: item}})
+    assert photos.candidates(sport, provider, found)[1] == [url]
+    images[provider] = url.replace(f"/{folder}/", "/nba/")
+    assert not photos.sources(sport, {"images": images, "index": {1: item}})
+
+
+def test_unsupported_roster_image_falls_back_to_exact_book_without_losing_it(tmp_path):
+    from sports.new_sports import player_images, offers
+    sport = "nhl"
+    canonical = "nhl:nhl:987"
+    provider = "nhl:prizepicks:1432"
+    roster = "https://assets.nhle.com/mugs/nhl/20252026/SJS/987.png"
+    player_images.remember(tmp_path, sport, "roster", {"forwards": [{"id": 987, "headshot": roster}]})
+    pp = {"type": "new_player", "id": "1432", "attributes": {"league_id": offers.PP_LEAGUES[sport], "image_url": PP}}
+    player_images.remember(tmp_path, sport, "prizepicks", {"included": [pp]})
+    item = _item(provider, canonical)
+    images = player_images.for_board(tmp_path, sport, [item["row"]])
+    found = photos.sources(sport, {"images": images, "index": {1: item}})
+    key, urls = photos.candidates(sport, canonical, found)
+    assert urls[:2] == [roster, PP]
+    cache.register(key, urls)
+
+    def fake_get(url):
+        if url == PP:
+            return png()
+        raise cache.Refused()
+
+    assert cache.fetch_one(key, get=fake_get) == "stored"
