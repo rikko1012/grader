@@ -177,7 +177,7 @@ def test_v3_board_rows_cs2_monogram_nba_exact_picture(browser, env, monkeypatch,
         no_h_scroll(p)
         shot(p, f"board-nba-{size['width']}-{theme}")
         assert not p.errors, p.errors
-        assert all(re.search(r"/img/(index/(nba|nfl|soccer|tennis|cs2)\.json|[pt]/(nba|nfl|soccer|tennis)/)", u) for u in p.img_requests), p.img_requests
+        assert all(re.search(r"/img/(index/(nba|nfl|soccer|tennis|cs2|lol)\.json|[pt]/(nba|nfl|soccer|tennis)/)", u) for u in p.img_requests), p.img_requests
     finally:
         c.close()
 
