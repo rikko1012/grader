@@ -351,7 +351,9 @@ def live_rows(srv):
         if snap:
             doc=json.loads(snap['body'])
             feeds=doc.get('feeds') or {}
-            records.extend(r for r in doc.get('records',[]) if (feeds.get(r['offer']['platform']) or {}).get('state')=='ok')
+            import self_audit  # sa-1221: a line the self-audit holds is never alerted (no hold = no change)
+            records.extend(r for r in doc.get('records',[]) if (feeds.get(r['offer']['platform']) or {}).get('state')=='ok'
+                           and not self_audit.held_record(sport,r))
     return records
 
 
