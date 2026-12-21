@@ -48,6 +48,7 @@ import math
 import os
 import sys
 from collections import Counter
+from dataclasses import fields
 from datetime import datetime, timedelta, timezone
 
 from .. import availability, board_view, capabilities, containment, grade_rules, markets, store
@@ -168,6 +169,9 @@ def _original_with_meta(con, league, platform):
         yield from chunk()
 
 
+_FORECAST_FIELDS = frozenset(field.name for field in fields(store.Forecast)) | {"kind"}
+
+
 def _forecasts_by_offer(con, league, now, event_ids=None, want=None):
     """Forecasts by the offer record id they were made for. Forecasting is incremental (LINE_CORRECTNESS.md C11): an
     unchanged offer revision keeps its first forecast however old, so forecasts are selected by the EVENTS of the
@@ -197,7 +201,24 @@ def _forecasts_by_offer(con, league, now, event_ids=None, want=None):
     by = {}
     for sql, args in queries:
         for r in con.execute(sql, args):
-            f = store._rec(r)
+            if fast and isinstance(want, (set, frozenset)):
+                # Each book reads the event's complete forecast history, including
+                # other books and old revisions. Test the exact saved offer IDs
+                # before constructing a Forecast and freezing its nested values.
+                # Multi-offer forecasts still reach every wanted ID, in SQL order.
+                payload = store._unpack(r["payload"])
+                ids = payload.get("offer_snapshot_ids") if isinstance(payload, dict) else None
+                # Nonstandard, incomplete and older payloads use the original
+                # decoder, retaining its compatibility and error behaviour.
+                if (isinstance(ids, list) and ids and all(isinstance(k, str) for k in ids)
+                        and want.isdisjoint(ids) and payload.get("kind") == "forecast"
+                        and _FORECAST_FIELDS == payload.keys()
+                        and isinstance(payload["distribution"], list)
+                        and all(isinstance(pair, list) for pair in payload["distribution"])):
+                    continue
+                f = store.from_dict(payload)
+            else:
+                f = store._rec(r)
             for rid in f.offer_snapshot_ids:
                 if want is None or rid in want:
                     by.setdefault(rid, []).append(f)
