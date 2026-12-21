@@ -1078,6 +1078,10 @@ def _check_one(srv, l, snap, feeds, now, allowed, *, automated=False):
     is refused (workspace_sports.check_leg); a member's own tracking passes False (#499: 0U, no EV)."""
     if allowed is not None and not allowed.get(l["sport"]):
         return {"ok": False, "problems": [_pr(1, "gone", "This line is no longer on the board.")], "current": None}
+    if automated:
+        import self_audit
+        if self_audit.held_key(l["sport"], l.get("book"), l.get("row_id")):
+            return {"ok": False, "problems": [_pr(2, "not_gradable", "This line is on hold.")], "current": None}
     if l["sport"] == "cs2":
         if snap is None:
             return {"ok": False, "problems": [_pr(1, "retry", "Grader could not check this line just now.", retry=True)], "current": None}
@@ -2122,18 +2126,33 @@ def get_board(h, srv, q, member, scratch, name):
         snap = snapshot(srv)
         if snap is None:
             return h.send(503, {"error": "board_unavailable"})
-        return h.send_shared(("ws_board",), 200, _comparison_body(h, sport, snap, snap["body"]), keep=60)
+        return h.send_shared(("ws_board",), 200, _comparison_body(h, sport, snap, _held_body(sport, snap["body"], snap)), keep=60)
     snap = _adapter("lol").snapshot(srv) if sport == "lol" else _adapter(sport).snapshot(srv, sport)
     if sport in ("nba","nfl"):
         import workspace_listings
         listing=workspace_listings.view(srv,sport,snap)
         if listing or snap:
-            body = (listing or snap)["body"]
+            body = _held_body(sport, (listing or snap)["body"], snap)
             body = _comparison_body(h, sport, snap, body)
             return h.send_shared(("ws_board", sport), 200, body, keep=60)
     if snap is None:
         return h.send(503, {"error": "board_unavailable"})
-    return h.send_shared(("ws_board", sport), 200, _comparison_body(h, sport, snap, snap["body"]), keep=60)
+    return h.send_shared(("ws_board", sport), 200, _comparison_body(h, sport, snap, _held_body(sport, snap["body"], snap)), keep=60)
+
+
+def _held_body(sport, body, snap):
+    """sa-1221 (self_audit, SCOUT_SELF_AUDIT): rows the self-audit holds print no letter, stake, side or chance. No hold on this
+    sport (or the switch off) = the same body object."""
+    import self_audit
+    return self_audit.board_body(sport, body, snap)
+
+
+def _held_card(sport, book, rid, got):
+    """sa-1221: a held line's card prints no letter, stake or chance. Not held = `got` itself."""
+    import self_audit
+    st, body = got
+    b = self_audit.card_body(sport, book, rid, body) if st == 200 else body
+    return got if b is body else (st, b)
 
 
 def _line_shared(h, srv, q):
@@ -2141,7 +2160,8 @@ def _line_shared(h, srv, q):
     book, rid, sport = q.get("book"), q.get("id"), _sport_q(h, srv, q)
     if sport is None or not isinstance(book, str) or not book or len(book) > 40 or not isinstance(rid, str) or not rid or not _ID_RE.match(rid):
         return None
-    return _line_for(srv, sport, book, rid)
+    got = _line_for(srv, sport, book, rid)
+    return got if got is None else _held_card(sport, book, rid, got)
 
 
 def _research_cut(snap):
@@ -3293,7 +3313,7 @@ def _slip_pool_of(snap, sport, table, books_out=None):
         if _pool_matches(hit, snap, sport) and hit[1] is table:
             if books_out is not None:
                 books_out.update(hit[4])
-            return hit[2], hit[3]
+            return _held_legs(sport, hit[2]), hit[3]
         recs, books = [], {}
         index = snap.get("index") or {}
         canon = _cs2_canon(index) if sport == "cs2" and cs2_canon_on() else {}
@@ -3340,7 +3360,13 @@ def _slip_pool_of(snap, sport, table, books_out=None):
         _SLIP_POOL[sport] = (body, table, legs, why, books, snap.get("index") if sport in ("nba", "nfl") else None)
         if books_out is not None:
             books_out.update(books)
-        return legs, why
+        return _held_legs(sport, legs), why
+
+
+def _held_legs(sport, legs):
+    """sa-1221: a line the self-audit holds is never a slip leg (no hold on this sport = the same list)."""
+    import self_audit
+    return self_audit.drop_legs(sport, legs)
 
 
 # owner 2026-11-16: "awper hs are costing alot of slips add a filter to disable them when people have cs2 enabled in slip studio".

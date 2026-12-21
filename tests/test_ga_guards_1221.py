@@ -420,3 +420,12 @@ def test_generated_recheck_selects_current_legs(mode, expected):
             api.post_recheck(h, srv, {}, "member", None, None, 1)
             assert h.send.call_args.args[0] == 400
         assert seen == expected
+
+def test_generated_recheck_observes_new_audit_hold():
+    import workspace_api as api
+    import self_audit
+    leg, _ = _leg_snap(*_rec(PLAIN))
+    with patch.object(self_audit, "held_key", return_value=True) as held:
+        result = api._check_one(None, leg, None, {}, NOW, None, automated=True)
+    held.assert_called_once_with("nba", leg["book"], leg["row_id"])
+    assert not result["ok"] and result["problems"][0]["code"] == "not_gradable"

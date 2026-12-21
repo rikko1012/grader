@@ -6487,6 +6487,7 @@ class Handler(BaseHTTPRequestHandler):
                          **({"last_build_error": _DIAG_BUILD["error"]} if _DIAG_BUILD.get("error") else {})}
                 if os.environ.get("SCOUT_CLOSING_LINES") == "1":
                     extra["closing_lines"] = closing_lines_status()
+                extra["self_audit"] = __import__("self_audit").status()   # sa-1221: owner record of the self-audit
                 return self.send(200, dict(data, map1_results=map1_results_status(), map_chance_check=map_chance_check_status(),
                                            letter_containment=letter_containment.snapshot(), chance_calibration=esports_cal.status(),
                                            dota_release=dota_release_status(), dota_estimates=dota_estimates_status(),
@@ -6505,6 +6506,8 @@ class Handler(BaseHTTPRequestHandler):
                                      {"Content-Disposition": 'attachment; filename="1time-content-book.md"'})
                 st_, body_ = shared(("content_book", units_all.key()), lambda: (200, content_book_page().encode()), ttl=60)
                 return self.send(st_, body_, "text/html; charset=utf-8")
+            if u.path == "/admin/self_audit.json" and self.authed(q.get("token")):   # sa-1221: holds + last run, owner only
+                return self.send(200, __import__("self_audit").status(), headers={"Cache-Control": "no-store"})
             if u.path == "/admin/diagnostics" and self.authed(q.get("token")):
                 return self.send(200, (WEB / "diagnostics.html").read_bytes(), "text/html; charset=utf-8")
             if u.path in ("/admin/coverage", "/admin/coverage.json") and self.authed(q.get("token")):
@@ -8327,6 +8330,9 @@ if __name__ == "__main__":
     # potd-1 (SCOUT_POTD): the Pick of the Day pass - chooses, freezes and settles each sport's POTD from the boards' own snapshots,
     # every few minutes, never on a member request (the route reads the frozen store only). Off = the thread idles.
     __import__("potd").start(sys.modules[__name__], ready=lambda: WARM_START["finished"])
+    # sa-1221 self-audit (SCOUT_SELF_AUDIT, on unless "0"): the extreme-chance audit every 3 h on this service (never while the
+    # sports scheduler runs grades-daily / model-forward); a flagged row is held from members until an audit reads it clean
+    __import__("self_audit").start(sys.modules[__name__], ready=lambda: WARM_START["finished"])
     # lc-1: the CS2 / LoL letter containment check, its own thread (reads the stored P1 export and the LoL worker's
     # learning.json every 6 h; requests only read the cached state)
     letter_containment.start(sys.modules[__name__], DATA_DIR)
