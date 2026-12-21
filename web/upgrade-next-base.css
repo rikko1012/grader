@@ -1566,6 +1566,11 @@ section.h-odds{min-width:0;margin:0 0 16px}
 #u-hub .h-ml-entry>span:last-child{font-size:23px;color:var(--sc-accent,inherit)}
 #u-hub .h-ml-entry:is(:hover,:focus-visible){border-color:var(--sc-accent,currentColor)}
 #u-hub #hub-book-board[hidden]{display:none}
+#u-hub .h-model-band{display:inline-flex;align-items:center;gap:5px;max-width:100%;line-height:1.18}
+#u-hub #hub-table .h-model-band small{color:var(--sc-muted,inherit);font-size:11px;min-width:0;white-space:normal!important;overflow:visible!important;text-align:right}
+#u-hub .h-model-band b{display:inline-block;flex:none;padding:4px 6px;border-radius:var(--n-r);font-size:14px;font-weight:650;
+  border:1px solid color-mix(in srgb,currentColor 25%,transparent);color:var(--sc-text,inherit);white-space:nowrap}
+#u-hub .h-dec-pick .h-model-band b{font-size:16px}
 /* "Behind the grade" (web/upgrade-cards.js panels().grade; data: card_grade_inputs.py -> /line doc grade_inputs).
  * New-design hub only. Tokens used: --n-bg --n-s1 --n-s2 --n-line --n-line2 --n-t1 --n-t2 --n-t3 --n-acc --n-over --n-under
  * --n-warn --n-font --n-mono. 2px radius, 1px borders, no shadows, no gradients. Numbers: right-aligned, mono, tabular. */

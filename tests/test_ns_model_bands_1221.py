@@ -2,7 +2,7 @@
 import pytest
 
 from gradecore import policy, new_sports_protocol as protocol
-from sports.new_sports import member
+from tests.test_workspace_newsports_1211 import member
 from tests.test_workspace_all_sports import API, env  # noqa: F401
 from tests.test_workspace_api import call
 from tests.test_workspace_newsports_1211 import _job, fresh, ns, offer, recs, recheck, wire, codes  # noqa: F401

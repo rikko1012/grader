@@ -45,7 +45,7 @@ html[data-ui-v3] #u-hub .sc-matchup__team>.v3f-team.is-in{opacity:1}
 }
 
 /* An original numberless shirt carries the player's initials until an exact portrait is available. */
-html[data-ui-v3] #u-hub :is(#hub-table .h-c-player,.h-card-head,.rx-body)>:is(.u-face,.sc-bd-av,.v3p-avatar):not(.v3f-on):not(:has(.u-face-shot)){
+html[data-ui-v3] #u-hub :is(#hub-table #hub-rows td.h-c-player,.h-card-head,.rx-body)>:is(.u-face,.sc-bd-av,.v3p-avatar):not(.v3f-on):not(:has(.u-face-shot)){
   background-color:#112339!important;
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='kit' x2='.28' y2='1'%3E%3Cstop stop-color='%232e6aa2'/%3E%3Cstop offset='1' stop-color='%23152642'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M22 6 9 11 0 27l11 7 3-6v36h36V28l3 6 11-7-9-16-13-5Q32 16 22 6' fill='url(%23kit)'/%3E%3Cpath d='m1 24 11 6m40 0 11-6M22 6q10 12 20 0' fill='none' stroke='%238bd2ff' stroke-width='2.3'/%3E%3Cpath d='M15 15v39m34-39v39' stroke='%2399dbff' stroke-opacity='.28'/%3E%3C/svg%3E")!important;
   background-position:center!important;background-size:cover!important;
