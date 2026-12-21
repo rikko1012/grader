@@ -47,7 +47,7 @@ def enabled():
 
 def keep_days():
     try:
-        return max(1.0, float(os.environ.get("SPORTS_SHADOW_PAYLOAD_DAYS") or 3))
+        return min(3650.0, max(1.0, float(os.environ.get("SPORTS_SHADOW_PAYLOAD_DAYS") or 3)))
     except ValueError:
         return 3.0
 

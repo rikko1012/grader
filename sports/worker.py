@@ -1545,7 +1545,8 @@ SHADOW_PAYLOAD_S = 40.0                 # storage-diet-1221: slice of each settl
 
 def _shadow_payload(deadline):
     """storage-diet-1221: move research texts older than the kept days of model/shadow.db into its compressed table, from this pass's
-    unused budget only and after everything else. Never fails or extends a settle-post run."""
+    unused budget only and after everything else. Adds up to SHADOW_PAYLOAD_S to a run while there is a backlog, never past its
+    budget; never fails a settle-post run."""
     try:
         from .model import shadow_payload
         most = float(os.environ.get("SPORTS_SHADOW_PAYLOAD_S") or SHADOW_PAYLOAD_S)

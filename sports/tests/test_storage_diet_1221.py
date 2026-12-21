@@ -11,6 +11,7 @@ from sports import capabilities, component_evidence, research_recorders, store, 
 from sports.model import (fwdrec, n8r1, nflv2, nmr1, nop1, nrm1, ro1, rvs1, rvs2, shadow, shadow_archive,
                           shadow_payload as sp, sn1)
 from sports.tests import test_learning_current_1215 as learn
+from sports.tests.test_fwd1214 import _world as fwd_world, hist, news_nfl      # noqa: F401 - fixtures
 from sports.tests.test_ro1 import _news, _world, fitted                        # noqa: F401 - fixture
 from sports.tests.test_shadow_dedupe_1209 import _hcon, _norm, _record_runs
 
@@ -257,3 +258,38 @@ def test_forecasts_inputs_and_member_board_are_byte_identical_with_the_recorders
         assert off[k] == on[k], k
     for k in ("written", "unchanged", "skipped", "no_forecast", "why_none"):
         assert off["res"][k] == on["res"][k] and off["res2"][k] == on["res2"][k], k
+
+
+def test_nfl_forecasts_and_member_board_are_byte_identical_with_every_nfl_recorder_off(tmp_path, monkeypatch, hist, news_nfl):   # noqa: F811
+    monkeypatch.setattr(shadow, "RETENTION_DAYS", 100000)
+    names = ("SPORTS_SHADOW", "SPORTS_SHADOW_NFLV2", "SPORTS_SHADOW_SN1", "SPORTS_SHADOW_NRM1", "SPORTS_SHADOW_RO1",
+             "SPORTS_SHADOW_NOP1")
+    on, off = (fwd_world(tmp_path, monkeypatch, hist, news_nfl, "nfl", f"diet{v}", v, rvs1_on=v == "1",
+                         env=[(k, v) for k in names]) for v in "10")
+    ran = {k for k in on["res"][0] if k.startswith("shadow")}
+    assert {"shadow_nflv2", "shadow_sn1", "shadow_nrm1", "shadow_ro1", "shadow_rvs1", "shadow_rvs2"} <= ran, ran
+    assert on["res"][0]["shadow_sn1"]["written"] + on["res"][0]["shadow_nflv2"]["written"] > 0
+    assert not {k for k in off["res"][0] if k.startswith("shadow")}
+    assert off["fcs"] and off["files"]
+    for k in ("fcs", "inputs", "files", "summary"):
+        assert on[k] == off[k], k
+    for a, b in zip(on["res"], off["res"]):
+        for k in ("written", "unchanged", "skipped", "no_forecast", "why_none"):
+            assert a[k] == b[k], k
+
+
+def test_nop1_rows_already_sealed_still_get_results_while_the_recorder_is_off(monkeypatch):
+    monkeypatch.setenv("RENDER_SERVICE_ID", "srv")
+    monkeypatch.delenv(research_recorders.ENV, raising=False)
+    monkeypatch.delenv("SPORTS_SHADOW_NOP1", raising=False)
+    assert not nop1.enabled() and nop1.settle_on()
+    monkeypatch.setenv("SPORTS_SHADOW_NOP1", "0")
+    assert not nop1.settle_on()
+
+
+def test_a_wrong_day_setting_never_raises(tmp_path, monkeypatch):
+    p = tmp_path / "shadow.db"
+    _record_runs(p, "sn-1")
+    for v in ("inf", "nan", "-4", "x", ""):
+        monkeypatch.setenv("SPORTS_SHADOW_PAYLOAD_DAYS", v)
+        assert 1 <= sp.keep_days() <= 3650 and sp.run(p, now="2026-11-07T00:00:00Z")["state"] == "current"

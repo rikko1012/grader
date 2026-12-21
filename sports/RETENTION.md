@@ -247,7 +247,7 @@ So a whole row cannot leave earlier than today's 180 days without changing settl
 window is unchanged. What is large is not what they read: `sports/model/shadow_payload.py` moves only the PMF texts and
 the sm-nfl-2 feature row (`shadow_inputs.row_json`, read by nothing) of rows older than SPORTS_SHADOW_PAYLOAD_DAYS (3)
 into `shadow_blobs_v1`, each distinct text once, zlib, checked by read-back before the column becomes a reference. Rows,
-rowids and every other column stay. Runs in settle-post's spare time (SPORTS_SHADOW_PAYLOAD_S, 40 s); ops
+rowids and every other column stay. Runs in settle-post's unspent budget, up to 40 s more per run (SPORTS_SHADOW_PAYLOAD_S); ops
 `settle_post_stages.shadow_payload` shows texts, MB, longest lock, rows left and free MB.
 Rollback: SPORTS_SHADOW_PAYLOAD=0 (moved texts stay readable). Full original texts: `shadow_archive.restore_copy`.
 A CODE revert after texts moved: only the one-time sn-1 score would fail to parse a reference (it reports the error);
@@ -255,8 +255,8 @@ restore a copy for it.
 
 **Recorders off by default** (`sports/research_recorders.py`; SPORTS_RESEARCH_RECORDERS=1 or each one's own switch turns
 them back on): sm-2, sm-nfl-2, sn-1, nrm-1, nba8-1 shadow, n8r-1, ro-1, rvs-1, rvs-2, nop-1. nmr-1 stays on: its in-run
-result is the NBA projection members see. Stored rows stay. nop-1 also stops settling its queued rows while off (its own
-switch gates both); the queue and the box scores stay, so results are filled in if it is turned on again.
+result is the NBA projection members see. Stored rows stay, and rows already sealed (nop-1's too) still get their results;
+only an explicit SPORTS_SHADOW_NOP1=0 stops nop-1's.
 
 The file does not shrink: freed pages are reused. Shrinking needs an owner-approved VACUUM, now much smaller.
 

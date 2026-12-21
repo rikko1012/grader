@@ -104,6 +104,12 @@ def enabled():
     return os.environ.get(ENV, default).strip().lower() in _ON
 
 
+def settle_on():
+    """Results of rows already sealed: still filled in while the recorder is off by default (storage-diet-1221, as fwdrec does
+    for its cohorts). An explicit SPORTS_SHADOW_NOP1=0 stops both, as before."""
+    return os.environ.get(ENV, "1" if fwdrec.environment() == "production" else "0").strip().lower() in _ON
+
+
 def protocol_hash(path=None):
     """sha256 of the canonical JSON of the protocol file (parsed first, so line endings cannot change it)."""
     return fwdrec.digest(json.loads(Path(path or PROTOCOL_FILE).read_text(encoding="utf-8")))
@@ -682,9 +688,9 @@ def settle(scon, now=None, path=None, budget_s=fwdrec.SETTLE_S, max_events=fwdre
            max_rows=fwdrec.SETTLE_ROWS):
     """The bounded result step of the research control (fr-1's event facts, timing bracket and box result, read by
     import). Results go to nop1_results only. Never raises; never rewrites a row."""
-    out = {"model_version": VERSION, "kind": KIND, "enabled": enabled(), "events": 0, "played": 0, "void": 0,
+    out = {"model_version": VERSION, "kind": KIND, "enabled": settle_on(), "events": 0, "played": 0, "void": 0,
            "timing_unresolved": 0, "waiting": {}, "gave_up": 0, "errors": 0, "seconds": 0.0}
-    if not enabled():
+    if not settle_on():
         return out
     t0, con = time.time(), None
     now = now or fwdrec._now()

@@ -615,7 +615,7 @@ def run(leagues=None, forecast_at=None, log=print):
         if "nfl" in leagues:
             try:
                 from . import nop1
-                if nop1.enabled():
+                if nop1.settle_on():
                     with store.opened(read_only=True) as rcon:
                         out["nop1_settle"] = nop1.settle(rcon, now=now_utc(), budget_s=1.0, max_events=4, max_rows=400)
                     shadow_s["nop1_settle"] = out["nop1_settle"].get("seconds") or 0.0
