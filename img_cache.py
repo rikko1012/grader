@@ -7,7 +7,7 @@ How a picture reaches a card:
      it, the upstream URL(s) it may come from: ESPN athlete / team id (NBA, NFL, soccer, tennis), the PrizePicks
      player id (soccer, tennis), the exact HLTV player / team id (CS2, owner 2026-12-03 "HLTV photos and logos": img_hltv.py
      finds the signed img-cdn.hltv.org URL in a match page the HLTV scraper stored - in the background, never on a request).
-     LoL has no pictures (monograms). BO3.gg is not a source (owner 2026-11-20). Never a name match, never a URL from a request.
+     LoL and Dota use verified roster or offer identities. BO3.gg is not a source (owner 2026-11-20). Never a name match, never a URL from a request.
   2. One background thread (the warmer) fetches each registered key once, re-encodes it small (WEBP, 160 px headshot / 128 px
      logo, Pillow) and writes it atomically under .cache/img. Paced per host, https only, exact host allowlist, no redirects,
      byte and pixel caps, short timeouts. Misses are remembered (404: 6 h, other failures: 10 min).
@@ -29,7 +29,11 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 # owner 2026-11-20 ("stop using BO3.gg, we have HLTV"): no BO3.gg host. owner 2026-12-03 ("HLTV photos and logos"): HLTV's image
 # CDN, for CS2 only, by exact HLTV id (img_hltv.py). www.hltv.org itself is NOT a host (its /img/static art is placeholders).
-ALLOWED_HOSTS = frozenset(("a.espncdn.com", "static.prizepicks.com", "img-cdn.hltv.org",
+TENNIS_PATHS = {
+    "static.flashscore.com": r"/res/image/data/[A-Za-z0-9]{8}-[A-Za-z0-9]{8}\.png",
+    "www.atptour.com": r"/-/media/alias/player-headshot/[A-Z0-9]{4}",
+}
+ALLOWED_HOSTS = frozenset((*TENNIS_PATHS, "a.espncdn.com", "static.prizepicks.com", "img-cdn.hltv.org",
                            "static.lolesports.com", "assets.nhle.com", "img.mlbstatic.com", "assets.underdogfantasy.com",
                            "owcdn.net", "dfpiiufxcciujugzjvgx.supabase.co"))
 # known "no real picture" art: a URL carrying one of these is treated as no image (the sampler's list, 2026-11-20; HLTV's
@@ -122,6 +126,9 @@ def safe_url(url):
         return None
     if s.netloc.lower() != s.hostname:                 # no userinfo / odd authority forms
         return None
+    if s.hostname in TENNIS_PATHS and (not url.startswith("https://") or s.query or s.fragment
+                                         or not re.fullmatch(TENNIS_PATHS[s.hostname], s.path)):
+        return None
     # Restrict the two profile CDNs to actual raster player assets.
     if s.hostname == "owcdn.net" and not re.fullmatch(r"/img/[A-Za-z0-9_-]+[.](?:png|jpe?g|webp)", s.path, re.I):
         return None
@@ -206,9 +213,16 @@ def register(key, urls):
     if not key_ok(*key):
         return False
     good = tuple(dict.fromkeys(u for u in (safe_url(x) for x in urls) if u))
+    if key[:2] != ("p", "tennis"):
+        good = tuple(u for u in good if urlsplit(u).hostname not in TENNIS_PATHS)
     if not good:
         return False
     with _LOCK:
+        old = _SRC.get(key)
+        if old and set(old) < set(good):
+            # A previous 404 only covered the old URLs. New player-specific
+            # fallback artwork can be tried immediately on the existing warmer.
+            _MISS.pop(key, None)
         _SRC[key] = good
     if ready(key) is None or _stale(key):
         enqueue(key)
@@ -326,7 +340,7 @@ def _http_get(url):
     exceptions for transient trouble."""
     import requests
     host = urlsplit(url).hostname
-    if host not in ALLOWED_HOSTS:
+    if host not in ALLOWED_HOSTS or (host in TENNIS_PATHS and safe_url(url) != url):
         raise Refused("host")
     r = requests.get(url, timeout=TIMEOUT, allow_redirects=False, stream=True, headers={"User-Agent": UA, "Accept": "image/*"})
     try:

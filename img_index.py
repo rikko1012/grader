@@ -8,7 +8,7 @@ Per sport, from the board snapshot members already get (read only; nothing in th
           player.id (what the card's line doc carries); the picture file is named by the HLTV id. Both teams' logos.
   nba/nfl player.id "nba:player:espn:<id>" -> the ESPN headshot; player.team_abbr (the ESPN abbreviation) -> the ESPN logo.
   soccer  ESPN headshot only for a resolved "soccer:player:espn:<id>"; then the PrizePicks picture for the offer's own
-  tennis  PrizePicks player id (the sports service sends a per-player map, placeholders and shared art already removed).
+  tennis  PrizePicks / Underdog player id (the sports service sends a per-player map, placeholders and shared art already removed).
   lol/dota  exact IDs and provider-specific art from img_esports.
 
 index(srv, sport) -> JSON bytes: {"p": {player.id: [headshot url, team logo url, team text]}, "n": {name: player.id}, "tn": {team: logo url}}
@@ -27,6 +27,7 @@ import img_restart
 
 ESPN_ID = re.compile(r"^(nba|nfl|soccer|tennis):player:espn:(\d{1,12})$")
 PP_ID = re.compile(r"^(soccer|tennis):prizepicks:(\d{1,12})$")
+UD_ID = re.compile(r"^(soccer|tennis):underdog:([0-9]{1,12}|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$")
 SOCCER_TEAM = re.compile(r"^soccer:team:espn:(\d{1,10})$")
 MIN_REBUILD_S = 15
 
@@ -107,11 +108,11 @@ def _candidates(sport, rec, extra):
         if m and m.group(1) == sport:
             urls.append(ic.espn_headshot(sport, m.group(2)))
             token = "e" + m.group(2)
-        pp = (extra or {}).get(rec.get("_pp_id") or "")
-        if pp:
-            urls.append(pp)
+        for source, url in (extra or {}).get(pid, ()):
+            urls.append(url)
             if token is None:
-                token = "pp" + PP_ID.match(rec["_pp_id"]).group(2)
+                pp = PP_ID.fullmatch(source)
+                token = "pp" + pp[2] if pp else "ud" + UD_ID.fullmatch(source)[2]
         if urls and token:
             pkey, purls = ("p", sport, token), urls
         tm = SOCCER_TEAM.match(str(rec.get("_team_id") or ""))
@@ -160,9 +161,10 @@ def _cs2(rec, memo):
 
 
 def _expansion_extra(snap, recs):
-    """soccer / tennis: the PrizePicks player id and ESPN team id behind each record (from the offer index the snapshot keeps),
-    and the per-player PrizePicks picture map the sports service sends (workspace_expansion keeps it as snap['images'])."""
-    images = {k: v for k, v in ((snap or {}).get("images") or {}).items() if isinstance(k, str) and PP_ID.match(k)}
+    """Join strictly by offer platform, sport and displayed athlete. Reject shared or ambiguous artwork."""
+    images = (snap or {}).get("images")
+    images = images if isinstance(images, dict) else {}
+    links, owners, sources = {}, {}, {}
     index = (snap or {}).get("index") or {}
     # The public offer id hashes the source id alone. Legacy cards without
     # a platform can use it only when exactly one source owns the id.
@@ -178,14 +180,40 @@ def _expansion_extra(snap, recs):
         pid = (r.get("player") or {}).get("id")
         if not pid or (identity.get("player_id") and identity["player_id"] != pid):
             continue
-        pp = (it.get("offer") or {}).get("player_id")
-        m = isinstance(pp, str) and PP_ID.fullmatch(pp)
-        if platform == "prizepicks" and m and m[1] == r.get("sport") and (not PP_ID.match(str(pid)) or pid == pp):
-            r["_pp_id"] = pp
+        source = (it.get("offer") or {}).get("player_id")
+        sport = r.get("sport")
+        rule = {"prizepicks": PP_ID, "underdog": UD_ID}.get(platform)
         team = identity.get("team_id")
         if team:
             r["_team_id"] = team
-    return images
+        m = rule and isinstance(source, str) and rule.fullmatch(source)
+        if not m or m[1] != sport or not isinstance(pid, str) or not pid.startswith(sport + ":"):
+            continue
+        if source != pid:
+            if PP_ID.match(pid) or UD_ID.match(pid):
+                continue
+            if identity.get("player_id") != pid and not ESPN_ID.match(pid):
+                continue
+        url = ic.safe_url(images.get(source))
+        if not url:
+            continue
+        if platform == "underdog":
+            folder = "fifa" if sport == "soccer" else "tennis"
+            if not url.startswith(f"https://assets.underdogfantasy.com/player-images/{folder}/"):
+                continue
+        elif not url.startswith("https://static.prizepicks.com/images/"):
+            if sport != "tennis" or not url.startswith(("https://static.flashscore.com/", "https://www.atptour.com/")):
+                continue
+        owners.setdefault(url.split("?")[0], set()).add(pid)
+        sources.setdefault(source, set()).add(pid)
+        links.setdefault((pid, platform), set()).add((source, url))
+    out = {}
+    for (pid, _), pairs in links.items():
+        if len(pairs) == 1:
+            source, url = next(iter(pairs))
+            if len(owners[url.split("?")[0]]) == len(sources[source]) == 1:
+                out.setdefault(pid, []).append((source, url))
+    return {pid: sorted(pairs) for pid, pairs in out.items()}
 
 
 def warm_cs2(srv):

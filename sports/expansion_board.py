@@ -2028,6 +2028,8 @@ def collect(sport):
                 remember(body, sport, root(sport))      # v3 card pictures only; never fails the read
             else:
                 found = adapters.underdog(body, observed) if sport == "tennis" else adapters.underdog_soccer(body, observed)
+                from .expansion_images import remember
+                remember(body, sport, root(sport))
                 if sport == "tennis" and os.getenv("SCOUT_TENNIS_BO3_RECONCILE", "1") == "1":
                     try:
                         from . import tennis_bo3_terms_1215
