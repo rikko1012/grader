@@ -539,3 +539,55 @@ def test_manual_replay_validates_without_changing_signin_or_losing_edits(phone):
     tap(p, "continue")
     assert destination(p, "#enter") == expected
     assert not p.evaluate("localStorage.length + sessionStorage.length")
+
+
+@pytest.mark.parametrize("width", HEIGHT)
+def test_native_line_lab_uses_current_saved_selection_without_creating_a_share_link(phone, width):
+    p = phone(width)
+    assert control(p, "lab").count() == 0  # No bridge, no unresponsive action.
+    p.add_init_script("""window.labCalls=[];
+        Object.defineProperty(window,'webkit',{value:{messageHandlers:{propGraderResearch:{
+            postMessage: payload=>window.labCalls.push(payload)
+        }}}, configurable:true})""")
+    p.reload()
+    p.wait_for_selector("#welcome h1[tabindex]")
+    p.evaluate("document.fonts.ready")
+    layout(p, "home")
+    lab = p.get_by_role("button", name="Line Lab", exact=True)
+    assert lab.count() == 1 and lab.is_visible()
+    assert p.locator("#top").evaluate("""el=> {
+        const blocks = [el.querySelector('.wordmark'), el.querySelector('[data-do="lab"]'), el.querySelector('.login')];
+        const rects = blocks.map(n=>n.getBoundingClientRect());
+        return rects[0].right <= rects[1].left && rects[1].right <= rects[2].left;
+    }""")
+    p.evaluate("document.documentElement.style.fontSize='125%'")
+    layout(p, "home")
+    assert p.locator('#top').evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+    p.evaluate("document.documentElement.style.fontSize=''")
+    lab.evaluate("el=>el.click()")
+    assert p.evaluate("window.labCalls") == []
+    for app, line in (("Underdog",5.5), ("PrizePicks",5.0)):
+        p.get_by_role("button", name=f"{app} Under {line:.1f}", exact=True).tap()
+        lab.tap()
+        msg = p.evaluate("window.labCalls.pop()")
+        assert msg["action"] == "lab"
+        doc = msg["study"]
+        assert doc["target"] == line
+        assert app in doc["subtitle"] and "Saved" in doc["historyNote"]
+        assert "Dec 17, 2026" in doc["historyNote"]
+        assert doc["title"] == CARDS["nfl"]["name"]
+        assert doc["samples"] == [{"label": d, "value": v} for d,v in CARDS["nfl"]["games"][-10:]]
+        assert set(doc) == {"title","subtitle","target","samples","historyNote"}
+        assert destination(p) == "/#/board"
+    tap(p, "start")
+    assert not lab.count()
+    tap(p, "back")
+    assert lab.count() == 1
+    lab.tap()
+    assert p.evaluate("window.labCalls.pop().study.target") == 5.0
+    p.evaluate("delete window.webkit")
+    lab.tap()
+    assert not lab.is_visible()
+    assert destination(p) == "/#/board"
+    assert p.evaluate("window.labCalls") == []
+    layout(p, "home")

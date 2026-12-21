@@ -615,3 +615,19 @@ table .brand{display:inline-flex;width:19px;height:19px;margin-right:6px;vertica
   .manual-pick{margin-top:15px}
   .try-source{padding-block:8px}
 }
+
+/* The native Line Lab and sign-in share the first row in the installed app. */
+#top:has(.native-lab){gap:6px}
+.native-lab{min-height:44px;min-width:44px;margin-inline-start:auto;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;color:#9bd9ff;font-size:.815rem;border-radius:24px;padding:0 7px}
+.native-lab .pgicon{width:16px;height:16px;stroke-width:2.4}
+.native-lab:active{background:rgba(88,171,252,.16)}
+.native-lab+.login{padding-inline:12px;white-space:nowrap}
+@container phone (max-width:375px){
+  .native-lab{padding-inline:4px}
+  .native-lab+.login{padding-inline:11px}
+  .native-lab+.login svg{display:none}
+}
+@container phone (max-width:340px){
+  .native-lab .pgicon{display:none}
+  #top:has(.native-lab) .wordmark{font-size:1rem}
+}
