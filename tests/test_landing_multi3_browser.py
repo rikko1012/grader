@@ -172,6 +172,7 @@ def test_board_card_and_sports_controls(browser, base):
         assert sum(rows.nth(i).is_visible() for i in range(rows.count())) == 3
         p.locator("#bd-t-nba").press("ArrowRight")
         assert p.locator("#bd-p-nfl").is_visible() and not p.locator("#bd-p-nba").is_visible() and p.evaluate("document.activeElement.id") == "bd-t-nfl"
+        p.locator("#cd-t-nba").click()
         card = p.locator("#cd-p-nba")
         r = DOC["cards"]["nba"]
         for n in (5, 20, 10):
@@ -249,3 +250,27 @@ def test_no_layout_shift_while_it_loads_and_plays(browser, base):
 
 def test_the_module_is_the_one_on_screen(base):
     assert landing_v3.multi3_enabled() and landing_multi3.ready()
+
+
+def test_saved_player_grade_changes_at_each_line(browser, base):
+    c, p = open_(browser, base, PHONE, reduced_motion="reduce")
+    try:
+        nfl = p.locator("#experience #cd-p-nfl")
+        assert nfl.is_visible()
+        assert nfl.locator(".cd-top img").evaluate("e=>e.complete && e.naturalWidth > 0")
+        assert nfl.locator(".swing b").inner_text() == "+9.5 pts"
+        for line, hits, pushes in (("5", 6, 2), ("5.5", 8, 0)):
+            button = nfl.locator(f'[data-line="{line}"]')
+            button.press("Enter")
+            assert button.get_attribute("aria-pressed") == "true"
+            assert nfl.locator(".cd-say").inner_text() == f"{hits} of 10"
+            assert nfl.locator(".cd-bars .pu:visible").count() == pushes
+            assert nfl.locator(".cd-bars .on:visible").count() == hits
+            assert nfl.locator(".chart-line").inner_text() == line
+        nfl.locator('[data-line="5"]').click()
+        nfl.locator('.cd-ws [data-w="5"]').click()
+        assert nfl.locator(".cd-say").inner_text() == "2 of 5"
+        assert nfl.locator(".cd-bars .pu:visible").count() == 1
+        assert not p.errs and not p.bad
+    finally:
+        c.close()

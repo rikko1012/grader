@@ -181,11 +181,31 @@ def _odds(r, bk):
     return f(p[mine]), f(p[1 - mine]), f'{o["source"]} odds' if o.get("source") else "Match odds"
 
 
+def _compare_lines(esc, r):
+    """Pair actual same-side quotes only. The historical counts never supply model probabilities."""
+    rows = sorted((x for x in r.get("lines", []) if x.get("app") in ("underdog", "prizepicks")
+                   and x.get("side") == r["side"] and x.get("g") and x.get("p") is not None), key=lambda x: x["line"])
+    if len(rows) != 2 or rows[0]["line"] == rows[1]["line"] or not any(
+            x["app"] == r["app"] and x["line"] == r["line"] and x["p"] == r["p"] for x in rows):
+        return ""
+    buttons = ""
+    for x in rows:
+        active = "true" if x["app"] == r["app"] else "false"
+        buttons += (f'<button type="button" data-line="{_num(x["line"])}" aria-pressed="{active}">'
+                    f'<small>{esc(x["label"])} · {_side(x["side"])} {_num(x["line"])}</small>'
+                    f'<b>{x["p"]}%</b><i class="gr {_gcls(x["g"])}">{esc(x["g"])}</i></button>')
+    delta = rows[1]["p"] - rows[0]["p"]
+    return (f'<div class="line-compare"><p>{esc(r["stat"])} · Projection {_num(r["proj"])}'
+            f'<span>Model estimates</span></p><div role="group" aria-label="Compare lines">{buttons}</div>'
+            f'<p class="swing">Model estimate <b>{delta:+.1f} pts</b> at {_num(rows[1]["line"])}'
+            f' vs {_num(rows[0]["line"])}.</p></div>')
+
+
 def cards(esc, doc, sp, bk):
     """(tabs, panels) of the player-card section, laid out as the member card is. NBA and NFL: the Results tab with one bar a game.
     CS2: the Head-to-head tab against each of the five opponents, the same role first."""
     tabs, panels, names = "", "", [b for _a, b in bk]
-    keys = [s for s in ("nba", "nfl", "cs2") if s in (doc.get("cards") or {}) and s in sp]
+    keys = [s for s in ("nfl", "nba", "cs2") if s in (doc.get("cards") or {}) and s in sp]
     for i, s in enumerate(keys):
         r = doc["cards"][s]
         over, line = r["side"] == "over", float(r["line"])
@@ -195,11 +215,13 @@ def cards(esc, doc, sp, bk):
         lo, hi = sorted((line, float(r["proj"])))
         pad = (hi - lo) * 0.9 or 1
         pos = lambda v: f"{(v - lo + pad) / (hi - lo + 2 * pad) * 100:.1f}"          # noqa: E731
-        top = (f'<div class="cd-top">{_av(esc, r["name"])}<p><b>{esc(r["name"])}</b><small>{esc(", ".join(x for x in (r.get("role"), r["team"]) if x))}</small></p><span class="cd-sp">{esc(m2.LABEL[s])}</span></div>'
-               f'<div class="cd-od"><p><b>{esc(r["team"])}</b>{f"<em>{a}</em>" if a else ""}</p><small>{esc(src) or "vs"}</small><p>{f"<em>{b}</em>" if b else ""}<b>{esc(opp)}</b></p></div>')
+        top = (f'<div class="cd-top">{_av(esc, r["name"])}<p><b>{esc(r["name"])}</b><small>{esc(", ".join(x for x in (r.get("role"), r["team"]) if x))}</small></p><span class="cd-sp">{esc(m2.LABEL[s])}</span></div>')
+        odds = (f'<details class="game-odds"><summary>Matchup odds</summary><div class="cd-od"><p><b>{esc(r["team"])}</b>{f"<em>{a}</em>" if a else ""}</p><small>{esc(src) or "vs"}</small><p>{f"<em>{b}</em>" if b else ""}<b>{esc(opp)}</b></p></div></details>')
         est = (f'<div class="cd-est"><div><small>{_side(r["side"])} {esc(_num(line))} {esc(r["stat"])}</small><b><span data-c="{r["p"]}">{r["p"]}</span>%</b><small>model estimate · {esc(_app(r))}</small></div>'
                f'<div class="cd-tr" role="img" aria-label="Projection {esc(_num(r["proj"]))} against the line {esc(_num(line))}"><i class="ln" style="left:{pos(line)}%"><u>Line {esc(_num(line))}</u></i><i class="pj" style="left:{pos(float(r["proj"]))}%"><u>Projection {esc(_num(r["proj"]))}</u></i></div>{_g(r["g"], r["side"])}</div>')
         if r.get("games"):
+            if s == "nfl":
+                est = _compare_lines(esc, r) or est
             g = r["games"]
             mx = max([v for _d, v in g] + [line]) or 1
             bars = "".join(f'<li class="{"pu" if v == line else "on" if (v > line) == over else "off"}" style="--v:{max(0.02, v / mx):.3f};--i:{j}"><b>{esc(_num(v))}</b><i></i><small>{esc(d)}</small></li>' for j, (d, v) in enumerate(g))
@@ -208,7 +230,7 @@ def cards(esc, doc, sp, bk):
                 h = r["hist"][k]
                 w += f'<button type="button" aria-pressed="{"true" if n == 10 else "false"}" data-w="{n}" data-say="{h[r["side"]]} of {h["n"]}">L{n}</button>'
             say = f'{r["hist"]["l10"][r["side"]]} of {r["hist"]["l10"]["n"]}'
-            body = (f'<div class="cd-rh"><p>{_side(r["side"])} {esc(_num(line))} in <b class="cd-say">{say}</b></p><div class="cd-ws" role="group" aria-label="Games counted">{w}</div></div>'
+            body = (f'<div class="cd-rh"><p>{_side(r["side"])} <span class="chart-line">{esc(_num(line))}</span> in <b class="cd-say">{say}</b></p><div class="cd-ws" role="group" aria-label="Games counted">{w}</div></div>'
                     f'<ol class="cd-bars" data-w="10" style="--ly:{line / mx:.3f}" aria-label="Past games against this line, oldest first">{bars}</ol>'
                     f'<p class="cd-lg"><i class="on"></i>{_side(r["side"])}<i class="off"></i>{"Under" if over else "Over"}<span>dashed line = {esc(_num(line))}</span></p>')
         else:
@@ -226,7 +248,7 @@ def cards(esc, doc, sp, bk):
                        f'<p class="vs-m"><small>{esc(sorted(same)[0]) + " matchup" if same else "Head-to-head"}</small><b><span>{v["won"]}</span> : <span>{v["met"] - v["won"]}</span></b><small>Map wins, 365 days</small></p>'
                        f'<p><small>{esc(v["team"])}</small><b>{esc(v["name"])}</b><em>{esc(v["role"])}</em></p></div><ul>{rows}</ul><p class="vs-w">{esc(met)} Bars: last {d["days"]} days, all opponents.</p></div>')
             body = f'<div class="cd-rh"><p>Choose the opponent</p></div><div class="vs-c" role="group" aria-label="Opponents">{chips}</div>{bl}'
-        panels += (f'<div class="cd" role="tabpanel" id="cd-p-{s}" aria-labelledby="cd-t-{s}" data-sp="{s}" tabindex="0"{" hidden" if i else ""}>{top}{est}<div class="cd-b">{body}</div></div>')
+        panels += (f'<div class="cd" role="tabpanel" id="cd-p-{s}" aria-labelledby="cd-t-{s}" data-sp="{s}" tabindex="0"{" hidden" if i else ""}>{top}{est}<div class="cd-b">{body}</div>{odds}</div>')
     return tabs, panels
 
 
