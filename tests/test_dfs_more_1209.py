@@ -604,3 +604,24 @@ def test_many_members_at_once_share_one_build_per_platform_board(env, monkeypatc
         assert builds[("cs2", pid)] == 1, builds
         docs = [r[1][1] for i, r in enumerate(out) if i % 2 == ("splash", "epick").index(pid)]
         assert all(d["platforms"][pid]["graded"] is True and d["records"][0]["offer"]["slip"] is False for d in docs)
+
+
+def test_epick_withdrawal_retires_quotes_until_new_board(tmp_path, monkeypatch):
+    all_on(monkeypatch)
+    good = (FX / "epick_board.json").read_bytes()
+
+    def read(*a, **kw):
+        return 200, good, "v1"
+
+    def gone(*a, **kw):
+        raise bp.FetchError("HTTP 410", 410)
+
+    st = bp.poll_epick(tmp_path, now=NOW, fetch=read)
+    assert st["offers"]
+    st["extra_rows"] = {"nhl": [1]}
+    bp.poll_epick(tmp_path, now=NOW + 301, fetch=gone)
+    assert not st["offers"] and not st["extra_rows"] and not st["etag"]
+    assert "epick" not in {r["id"] for r in bp.features()}
+    assert st["next_at"] >= NOW + 301 + 86400
+    bp.poll_epick(tmp_path, now=st["next_at"], fetch=read)
+    assert st["offers"] and "epick" in {r["id"] for r in bp.features()}

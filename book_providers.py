@@ -107,7 +107,7 @@ def public(pid):
 def features():
     """/me: the enabled providers, or None (flag-off pages carry no key at all)."""
     ids = enabled_ids()
-    return [public(pid) for pid in ids] or None
+    return [public(pid) for pid in ids if pid != "epick" or not state(pid).get("withdrawn")] or None
 
 
 def norm(s):
@@ -1442,6 +1442,13 @@ def poll_epick(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time.
     except FetchError as e:
         st["etag"] = None if "no copy" in str(e) else st["etag"]
         on_failure(st, feed, now, e)
+        # A retired EPICK board (410, withdrawals only) cannot reconfirm
+        # yesterday's quotes. Keep the operator flag and daily recovery poll.
+        if e.status == 410 or st.get("withdrawn"):
+            retry = max(st["next_at"], now + 86400)
+            st.update(withdrawn=True, offers=[], extra_rows={}, extra_status="withdrawn",
+                      etag=None, parsed_at=None, next_at=retry, backoff_until=retry,
+                      last_error="EPICK board withdrawn (HTTP 410)")
         return st
     except ValueError:
         on_failure(st, feed, now, FetchError("unreadable answer"))
@@ -1453,6 +1460,7 @@ def poll_epick(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time.
         skipped = dict(skipped, **{"over the row cap": len(offers) - feed["max_offers"]})
         offers = offers[:feed["max_offers"]]
     st.update(offers=offers, skipped=skipped, parsed_at=now)
+    st.pop("withdrawn", None)
     on_success(st, feed, now)
     return st
 
