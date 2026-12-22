@@ -50,13 +50,12 @@
  // Provider IDs, never artwork URLs or untrusted labels from a quote. Optional
  // decoration only: every name, abbreviation, price and action stays in place.
  const logoIds=new Set(['prizepicks','underdog','sleeper','dabble','splash','epick','hotstreak','draftkings',
-   'unibet_au','fanduel','betrivers','hardrockbet','thunderpick','kalshi','polymarket','novig','bovada',
-   'betmgm','caesars','fanatics','bet365','thescore']);
+   'unibet_au','fanduel','betrivers','hardrockbet','thunderpick','kalshi','polymarket','novig','bovada']);
  function bookLogo(id){
    return logoIds.has(id)?'<i class="pg-book-logo" data-book="'+id+'" aria-hidden="true"></i>':'';
  }
  // Game moneylines carry the source name. Only exact known brands qualify.
- const sourceLogo=s=>bookLogo(['Hard Rock Bet','Hard Rock'].includes(s)?'hardrockbet':['Unibet AU','Unibet (AU)'].includes(s)?'unibet_au':String(s).toLowerCase());
+ const sourceLogo=s=>bookLogo(s==='Hard Rock Bet'?'hardrockbet':['Unibet AU','Unibet (AU)'].includes(s)?'unibet_au':String(s).toLowerCase());
  // Only the picker replaces initials. Check once per visible brand on demand
  // and keep the original initials until the local image has actually decoded.
  const pickerImages=new Map();
@@ -471,7 +470,7 @@
    let density='standard',inlineLook='apps';
    const labelOf=id=>({prizepicks:'PP',underdog:'UD',fanduel:'FD',betrivers:'BR',draftkings:'DK',
      betmgm:'MGM',bovada:'BOV',fliff:'FL',betr:'Betr',sleeper:'SL',dabble:'DB',thunderpick:'TP',
-     hardrockbet:'HR',caesars:'CZR',unibet_au:'UA',pointsbet_au:'PA',splash:'SP',epick:'EP',hotstreak:'HS',novig:'NV'}[id]||(env.EXTRA||[]).find(x=>x.id===id)?.short||env.exchanges?.get(id)||String(display(id)).slice(0,6));
+     hardrockbet:'HR',caesars:'CZR'}[id]||env.exchanges?.get(id)||String(display(id)).slice(0,6));
    function currentSiblings(r,now=currentTime){
      if(!r?.player?.key||!r.event.id||!r.market.stat||!r.market.period)return [];
      if(!priceIndex){

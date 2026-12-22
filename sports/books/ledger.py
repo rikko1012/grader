@@ -40,21 +40,14 @@ def _path():
     return config.DATA_DIR / "books" / "ledger.db"
 
 
-_INIT_PATHS = set()
-
-
 def connect():
     p = _path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    need_init = not p.exists() or str(p) not in _INIT_PATHS
     con = sqlite3.connect(p, timeout=30, isolation_level=None, check_same_thread=False)
-    if need_init:
-        con.execute("PRAGMA journal_mode=WAL")
-        con.execute("CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT, at REAL, "
-                    "month TEXT, cost REAL, outcome TEXT, detail TEXT)")
-        con.execute("CREATE INDEX IF NOT EXISTS log_source_outcome_at ON log(source, outcome, at)")
-        con.execute("CREATE TABLE IF NOT EXISTS state (source TEXT PRIMARY KEY, cooldown_until REAL, remaining REAL)")
-        _INIT_PATHS.add(str(p))
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT, at REAL, "
+                "month TEXT, cost REAL, outcome TEXT, detail TEXT)")
+    con.execute("CREATE TABLE IF NOT EXISTS state (source TEXT PRIMARY KEY, cooldown_until REAL, remaining REAL)")
     return con
 
 
@@ -141,21 +134,12 @@ def paced(source, cost=1.0, now=None):
 
 def last_sent(source, keys):
     """{key: time of the latest SENT request whose detail contains key} (None = never) - least-recently-fetched first."""
-    keys = list(keys)
-    if not keys:
-        return {}
     con = connect()
     try:
-        rows = con.execute("SELECT detail, MAX(at) FROM log WHERE source=? AND outcome='sent' AND detail IS NOT NULL "
-                           "GROUP BY detail", (source,)).fetchall()
+        return {k: con.execute("SELECT MAX(at) FROM log WHERE source=? AND outcome='sent' AND detail LIKE ?",
+                               (source, f"%{k}%")).fetchone()[0] for k in keys}
     finally:
         con.close()
-    out = {k: None for k in keys}
-    for detail, at in rows:
-        for k in keys:
-            if k in detail and (out[k] is None or (at is not None and at > out[k])):
-                out[k] = at
-    return out
 
 
 def report(source, status=None, remaining=None):

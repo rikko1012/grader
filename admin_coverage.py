@@ -107,15 +107,7 @@ def _thunderpick(now):
     st = T.POLLER.state(now)
     m = {"ok": "ok", "not_configured": "off", "paused": "off", "rate_limited": "backoff", "auth_failed": "failing",
          "unavailable": "failing", "empty": "ok", "starting": "starting"}
-    at = None
-    if st in ("ok", "empty"):
-        sch = getattr(T.POLLER, "_sch", None)
-        if isinstance(sch, dict) and sch:
-            ts = [v.get("last_success") for v in sch.values() if isinstance(v, dict) and v.get("last_success")]
-            at = max(ts) if ts else now
-        else:
-            at = now
-    return _row("CS2", "Thunderpick", m.get(st, "unknown"), at, st, now)
+    return _row("CS2", "Thunderpick", m.get(st, "unknown"), now if st in ("ok", "empty") else None, st, now)
 
 
 def _moneyline(now):

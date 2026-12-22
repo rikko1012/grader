@@ -417,7 +417,7 @@ export function panels(X) {
   const modelWord = id => {const s = String(id || '').toLowerCase();
     return /^hs-/.test(s) ? 'Grader headshots model' : /^(perf|cm)/.test(s) ? 'Grader kills model' : /^(lpf|lol)/.test(s) ? 'Grader LoL model'
       : /^dota/.test(s) ? 'Grader Dota model' : /^expansion/.test(s) ? 'Grader match-count model' : 'Grader stat model';};
-  const PLATFORM_WORD = {prizepicks: 'PrizePicks', underdog: 'Underdog', sleeper: 'Sleeper', dabble: 'Dabble', splash: 'Splash', epick: 'EPICK', hotstreak: 'HotStreak', betr: 'Betr', parlayplay: 'ParlayPlay', thunderpick: 'Thunderpick'};
+  const PLATFORM_WORD = {prizepicks: 'PrizePicks', underdog: 'Underdog', sleeper: 'Sleeper', dabble: 'Dabble', splash: 'Splash', epick: 'EPICK', betr: 'Betr', parlayplay: 'ParlayPlay', thunderpick: 'Thunderpick'};
   const LVU_WORDS = /\b(tonight|he|she|his|her|hers|him)\b/i;    /* lu-1: no 'tonight' (rows can be days ahead), no gendered generic text */
   const okStr = s => typeof s === 'string' && s.trim() !== '' && !LVU_HEDGE.test(s) && !LVU_WORDS.test(s);
   const lvuClosing = (basis, head) => (typeof basis === 'string' && /closing/i.test(basis)) || /closing line/i.test(head || '');
@@ -459,7 +459,7 @@ export function panels(X) {
     }
     const bs = typeof b.basis === 'string' ? b.basis.trim() : '';
     return {comparison: 'usual_line', label: LVU_LABEL, headline: head, dir: b.dir, n: +b.n, asOf: lvuAsOf(b, lh, head, r?.event?.start_utc),
-      basis: okStr(bs) ? (LVU_BASIS[bs] || (bs.includes(' ') ? bs.replace(/^(prizepicks|underdog|sleeper|dabble|splash|epick|hotstreak|betr|parlayplay|thunderpick)(?= )/i, w => PLATFORM_WORD[w.toLowerCase()]) : '')) : '', reasons};
+      basis: okStr(bs) ? (LVU_BASIS[bs] || (bs.includes(' ') ? bs.replace(/^(prizepicks|underdog|sleeper|dabble|splash|epick|betr|parlayplay|thunderpick)(?= )/i, w => PLATFORM_WORD[w.toLowerCase()]) : '')) : '', reasons};
   }
   function lvuTable(v, own) {     /* own: the panel's own heading names it (no second title) */
     const li = (text, src, when) => `<li><span>${esc(text)}</span>${src || when ? `<small>${[src ? esc(src) : '', when ? esc(when) : ''].filter(Boolean).join(' · ')}</small>` : ''}</li>`;

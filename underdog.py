@@ -310,29 +310,13 @@ def stamp(t=None):
     return datetime.fromtimestamp(time.time() if t is None else t, timezone.utc).isoformat(timespec="seconds")
 
 
-_DEFAULT_REQUESTS_GET = None
-_SESSION = None
-
-
-def _http_get(url, **kw):
-    global _DEFAULT_REQUESTS_GET, _SESSION
-    import requests
-    if _DEFAULT_REQUESTS_GET is None:
-        from requests import api as _rapi
-        _DEFAULT_REQUESTS_GET = _rapi.get
-    if requests.get is _DEFAULT_REQUESTS_GET:
-        if _SESSION is None:
-            _SESSION = requests.Session()
-        return _SESSION.get(url, **kw)
-    return requests.get(url, **kw)
-
-
 def _refresh():
     global _IDS
+    import requests
     import feedgate
     try:
         # feeds-noblock-1221: through the web service's shared Underdog gate (FEEDGATE=0 = the plain read as before)
-        r = feedgate.wrap_get(_http_get, "web")(URL, headers=HEADERS, timeout=25)
+        r = feedgate.wrap_get(requests.get, "web")(URL, headers=HEADERS, timeout=25)
         r.raise_for_status()
         body = r.json()
         rows = parse(body)

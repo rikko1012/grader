@@ -985,80 +985,6 @@ html[data-ui-v3] #u-hub #hub-table .h-add:not(.h-add-info):not(.h-add-alt):not(.
   }
 }
 
-/* ---- Global Multi-Sport Board UI Upgrade (all sports, phone & desktop, dark & light) ---- */
-html[data-ui-v3] #u-hub #hub-board-section #hub-sports button[aria-pressed="true"],
-html[data-ui-v3] #u-hub #hub-board-section #hub-sports button.active {
-  background:color-mix(in srgb,var(--sc-accent,#38bdf8) 18%,var(--sc-s2))!important;
-  color:var(--sc-text)!important;
-  border-color:color-mix(in srgb,var(--sc-accent,#38bdf8) 58%,transparent)!important;
-  box-shadow:0 4px 14px -8px color-mix(in srgb,var(--sc-accent,#38bdf8) 55%,transparent);
-}
-html[data-ui-v3] #u-hub #hub-board-section #hub-books button[aria-pressed="true"],
-html[data-ui-v3] #u-hub #hub-board-section #hub-books button.active {
-  background:color-mix(in srgb,var(--sc-accent,#38bdf8) 16%,var(--sc-s2))!important;
-  border-color:color-mix(in srgb,var(--sc-accent,#38bdf8) 52%,transparent)!important;
-}
-html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] {
-  transition:background .14s ease, border-color .14s ease;
-}
-html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-grade.h-grade-a:not(.sc-lean-word) {
-  background:color-mix(in srgb,var(--sc-good) 18%,var(--sc-bg))!important;
-  border-color:color-mix(in srgb,var(--sc-good) 58%,transparent)!important;
-  color:var(--sc-good)!important;
-}
-html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-grade.h-grade-b:not(.sc-lean-word) {
-  background:color-mix(in srgb,var(--sc-link,#38bdf8) 16%,var(--sc-bg))!important;
-  border-color:color-mix(in srgb,var(--sc-link,#38bdf8) 52%,transparent)!important;
-  color:var(--sc-link,#38bdf8)!important;
-}
-html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-grade.h-grade-c:not(.sc-lean-word) {
-  background:color-mix(in srgb,#f59e0b 14%,var(--sc-bg))!important;
-  border-color:color-mix(in srgb,#f59e0b 45%,transparent)!important;
-  color:#f59e0b!important;
-}
-/* Vivid heat-map hit-rate cells (desktop & mobile) */
-html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-strip-cell:has(.sc-hit-g),
-html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-hit.sc-hit-g {
-  background:color-mix(in srgb,var(--sc-good) 15%,transparent)!important;
-  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-good) 28%,transparent);
-  border-radius:8px;
-}
-html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-strip-cell:has(.sc-hit-p),
-html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-hit.sc-hit-p {
-  background:color-mix(in srgb,var(--sc-poor) 14%,transparent)!important;
-  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-poor) 26%,transparent);
-  border-radius:8px;
-}
-html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-c-add button:not(.is-on) {
-  background:color-mix(in srgb,var(--sc-good) 14%,transparent)!important;
-  color:var(--sc-good)!important;
-  border:1px solid color-mix(in srgb,var(--sc-good) 38%,transparent)!important;
-  transition:background .14s ease, transform .12s ease;
-}
-html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-c-add button:not(.is-on):hover {
-  background:color-mix(in srgb,var(--sc-good) 24%,transparent)!important;
-}
-@media (min-width:1101px) {
-  html[data-ui-v3] #u-hub #hub-board-section #hub-table > thead th {
-    font:600 11px/1.2 var(--sc-font);
-    letter-spacing:.05em;
-    text-transform:uppercase;
-    color:var(--sc-muted);
-  }
-  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record]:hover {
-    background:color-mix(in srgb,var(--sc-accent,#38bdf8) 5%,var(--sc-s1))!important;
-  }
-}
-@media (min-width:301px) and (max-width:1100px) {
-  html[data-ui-v3] #u-hub #hub-board-section #hub-table > tbody#hub-rows > tr[data-record] {
-    border-color:var(--sc-edge)!important;
-    box-shadow:inset 0 1px 0 var(--sc-spec), 0 14px 32px -24px rgba(0,0,0,.68)!important;
-  }
-  html[data-ui-v3][data-theme=light] #u-hub #hub-board-section #hub-table > tbody#hub-rows > tr[data-record] {
-    box-shadow:0 8px 22px -18px rgba(12,18,32,.14)!important;
-  }
-}
-
 /* Signed-in iPhone launch. Preserve the board controls and the member's active view. */
 @media(max-width:760px){
  html[data-ui-v3][data-pg-iphone] #u-hub.h-board-mode .h-top.sc-bd-band{
@@ -1124,40 +1050,5 @@ html[data-ui-v3][data-pg-iphone] #u-hub .pg-board-tools{display:none}
 @media (min-width:301px) and (max-width:420px){
  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-c-line>b:has(.sc-was){
    display:flex!important;flex-wrap:wrap!important;max-width:clamp(105px,31vw,130px)!important;row-gap:3px!important
- }
-}
-
-/* Compact phone density (<= 640px): eliminate the zoomed-in/oversized card feel on mobile so ~2 cards fit comfortably */
-@media (min-width:301px) and (max-width:640px){
- html[data-ui-v3] #u-hub.h-board-mode .h-top.sc-bd-band{
-   padding:10px 14px 10px!important;
- }
- html[data-ui-v3] #u-hub.h-board-mode .h-top h1#hub-title{
-   font-size:20px!important;line-height:1.15!important;
- }
- html[data-ui-v3] #u-hub.h-board-mode .sc-bd-band .sc-bd-meta{
-   font-size:12px!important;margin-top:2px!important;
- }
- html[data-ui-v3] #u-hub #hub-board-section #hub-table>tbody#hub-rows>tr[data-record]{
-   padding:10px 12px 9px!important;
-   row-gap:4px!important;
-   margin:0 8px 10px!important;
-   border-radius:14px!important;
- }
- html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record]{
-   & .h-c-player{gap:9px!important;min-height:40px!important}
-   & .h-face,& .sc-bd-av{flex:0 0 36px!important;min-width:36px!important;max-width:36px!important;width:36px!important;height:36px!important;--face:36px!important}
-   & .h-player{min-height:38px!important;gap:2px!important}
-   & .h-player b{font-size:15.5px!important;line-height:1.18!important}
-   & .h-player small{font-size:11.5px!important;line-height:1.25!important}
-   & .h-c-market .h-mcell>div:first-child{font-size:13px!important;line-height:1.25!important}
-   & .h-c-line>b{font-size:16px!important;line-height:1.15!important}
-   & .h-c-proj{font-size:13.5px!important}
-   & .h-direction>span{font-size:17px!important}
-   & .h-c-hits{margin:3px 0 0!important}
-   & .h-strip{gap:4px!important}
-   & .h-strip-cell{padding-block:5px!important;gap:2px!important;border-radius:7px!important}
-   & .h-strip-cell .h-hit b{font-size:13.5px!important}
-   & .h-strip-cell .h-hit em{font-size:10.5px!important}
  }
 }

@@ -154,14 +154,6 @@ class MixNB:
     def __init__(self, W, M, S):
         W = np.asarray(W, dtype=float)
         self.W, self.M, self.S = W / W.sum(), np.asarray(M, dtype=float), np.asarray(S, dtype=float)
-        self._cdf_arr = None
-
-    def _ensure_cdf(self, kmax):
-        kmax = int(kmax)
-        if self._cdf_arr is None or len(self._cdf_arr) <= kmax:
-            pm = sum(w * _nb_pmf_upto(kmax, m, s) for w, m, s in zip(self.W, self.M, self.S))
-            self._cdf_arr = np.cumsum(pm)
-        return self._cdf_arr
 
     def mean(self):
         return float((self.W * self.M).sum())
@@ -169,8 +161,7 @@ class MixNB:
     def cdf(self, k):
         if k < 0:
             return 0.0
-        ki = int(k)
-        return float(self._ensure_cdf(ki)[ki])
+        return float(sum(w * _nb_pmf_upto(int(k), m, s).sum() for w, m, s in zip(self.W, self.M, self.S)))
 
     def probs(self, line):
         """(over, under, push): over = more than the line, push = exactly a whole line."""
@@ -182,7 +173,8 @@ class MixNB:
 
     def quantile(self, q):
         top = int(self.M.max() + 12 * math.sqrt(self.M.max() + self.M.max() ** 2 / max(self.S.min(), 1e-6))) + 10
-        c = self._ensure_cdf(top)
+        pm = sum(w * _nb_pmf_upto(top, m, s) for w, m, s in zip(self.W, self.M, self.S))
+        c = np.cumsum(pm)
         return int(np.searchsorted(c, q - 1e-12))
 
 

@@ -8350,8 +8350,8 @@ if __name__ == "__main__":
     except Exception:
         traceback.print_exc()
     try:                                              # extra book providers' one poller (no-op with every SCOUT_BOOK_* off)
-        import book_providers, workspace_api, novig_quotes
-        if ui_v3.ui_v3_default():
+        import book_providers, workspace_api, novig_quotes, market_column
+        if market_column.enabled() and ui_v3.ui_v3_default():
             novig_quotes.arm()
         book_providers.start(workspace_api.data_dir())
     except Exception:

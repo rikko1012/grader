@@ -176,16 +176,3 @@ html[data-ui-v3]:not(.hub-open):has(#u-tray-btn:not([hidden])) body.sc-v3-shell 
 @media (max-width:640px){html[data-ui-v3] body.sc-v3-shell:has(>.wrap>.modes) .u-tray-btn:not(.u-docked){bottom:calc(60px + env(safe-area-inset-bottom))!important}}
 /* ui-qol-1216 (D): scrolled to its end, the Edge strip's last pill rests clear of the fade */
 @media (max-width:1023px){html[data-ui-v3] #u-hub .sc-v3-edge__list{padding-right:24px}}
-
-/* App-wide compact phone density (<= 640px): consistent sleek spacing across Games, Slips, Edge, My Picks, Record & More */
-@media (max-width:640px){
-  html[data-ui-v3] .sc-v3-bar{height:48px}
-  html[data-ui-v3] #u-hub #hub-games-body .h-game-card{padding:11px 12px!important;gap:7px!important;border-radius:14px!important}
-  html[data-ui-v3] #u-hub #hub-games-body .h-game-card h2{font-size:14.5px!important;line-height:1.22!important}
-  html[data-ui-v3] #u-hub #hub-games-body .h-game-card p{font-size:12px!important}
-  html[data-ui-v3] #u-hub #hub-picks-section .h-picks-part>h3{margin:16px 0 8px;font-size:17px}
-  html[data-ui-v3] #u-hub #hub-picks-section .h-picks-group{margin:0 0 10px;border-radius:14px}
-  html[data-ui-v3] #u-hub #hub-picks-section .h-picks-group>header{padding:10px 12px 9px}
-  html[data-ui-v3] #u-hub :is(#hub-slips-section,#hub-ev-section,#hub-account-section) :is(h1,h2){font-size:20px;line-height:1.18}
-  html[data-ui-v3] #u-hub :is(#hub-slips-section,#hub-ev-section) :is(.h-slip-card,.h-ev-card,.h-auto-card,.h-gen-card){padding:11px 12px;border-radius:14px}
-}

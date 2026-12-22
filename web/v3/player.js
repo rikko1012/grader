@@ -1717,142 +1717,6 @@
       if (t.push) sum.push(kpi(t.push === 1 ? 'Push, not counted' : 'Pushes, not counted', String(t.push)));
     }
     sum.push(kpi('Average', esc(fx(avg, dp))), kpi('Median', esc(raw(med))));
-    var parlayStrip = '', parlaySignal = '';
-    if (L3 && line != null && all.length >= 3) {
-      var wantSide = side || 'over';
-      var hitOf = function (arr) {
-        var sp = split(arr, line);
-        if (!sp.dec) return null;
-        var hits = wantSide === 'under' ? sp.under : sp.over;
-        var pct = Math.round(hits / sp.dec * 100);
-        var a = arr.reduce(function (s, g) { return s + g.value; }, 0) / arr.length;
-        var tone = pct >= 60 ? 'is-good' : pct < 40 ? 'is-bad' : 'is-mid';
-        return {pct: pct, hits: hits, dec: sp.dec, avg: a, tone: tone};
-      };
-      var pCell = function (lbl, val, subTxt, tone, btnN, fillPct) {
-        var bar = fillPct != null ? '<i class="v3p-ps-bar" aria-hidden="true"><u style="width:' + Math.max(4, Math.min(100, fillPct)) + '%"></u></i>' : '';
-        if (btnN && sizes.indexOf(btnN) >= 0) {
-          var active = w.chosen === btnN;
-          return '<button type="button" class="v3p-ps-cell ' + (tone || '') + (active ? ' is-active' : '') + '" data-v3p-pn="' + btnN + '" aria-pressed="' + active + '"><small>' + esc(lbl) + '</small><b class="sc-num">' + val + '</b><span>' + subTxt + '</span>' + bar + '</button>';
-        }
-        return '<div class="v3p-ps-cell ' + (tone || '') + '"><small>' + esc(lbl) + '</small><b class="sc-num">' + val + '</b><span>' + subTxt + '</span>' + bar + '</div>';
-      };
-      var pCells = [];
-      var n5 = Math.min(5, all.length), h5 = hitOf(all.slice(0, n5));
-      if (h5) pCells.push(pCell('L' + n5, h5.pct + '%', h5.hits + '/' + h5.dec + ' · Avg ' + esc(fx(h5.avg, dp)), h5.tone, n5 === 5 ? 5 : null, h5.pct));
-      var n10 = Math.min(10, all.length), h10 = all.length >= 6 ? hitOf(all.slice(0, n10)) : null;
-      if (h10) pCells.push(pCell('L' + n10, h10.pct + '%', h10.hits + '/' + h10.dec + ' · Avg ' + esc(fx(h10.avg, dp)), h10.tone, n10 === 10 ? 10 : null, h10.pct));
-      if (all.length > 10) {
-        var n20 = Math.min(20, all.length), h20 = hitOf(all.slice(0, n20));
-        if (h20) pCells.push(pCell('L' + n20, h20.pct + '%', h20.hits + '/' + h20.dec + ' · Avg ' + esc(fx(h20.avg, dp)), h20.tone, n20 === 20 ? 20 : null, h20.pct));
-      } else {
-        var mn = Math.min.apply(null, vals), mx = Math.max.apply(null, vals);
-        pCells.push(pCell('Range', esc(raw(mn)) + '–' + esc(raw(mx)), 'Med ' + esc(raw(med)), '', null, null));
-      }
-      /* Streak on Over / Under from most recent non-push game */
-      var strkSide = null, strkN = 0;
-      for (var si = 0; si < all.length; si++) {
-        var sv = all[si].value;
-        if (sv === line) continue;
-        var sDir = sv > line ? 'over' : 'under';
-        if (!strkSide) strkSide = sDir;
-        if (sDir === strkSide) strkN++;
-        else break;
-      }
-      var strkTone = strkSide ? (strkSide === wantSide ? 'is-good' : 'is-bad') : '';
-      var h2hObj = r.history && r.history.h2h && r.history.h2h.n ? r.history.h2h : null;
-      var h2hSub = h2hObj ? 'H2H ' + (wantSide === 'under' ? h2hObj.under : h2hObj.over) + '/' + h2hObj.n : (strkSide ? (strkSide === 'over' ? 'Over' : 'Under') + ' streak' : 'No streak');
-      pCells.push(pCell('Streak', strkN ? (strkSide === 'over' ? 'O' : 'U') + ' ×' + strkN : '—', esc(h2hSub), strkTone, null, null));
-      /* Cushion (Avg vs Line) */
-      var diff = avg - line;
-      var diffPct = line > 0 ? Math.round(Math.abs(diff) / line * 100) : null;
-      var diffGood = wantSide === 'under' ? diff < -1e-9 : diff > 1e-9;
-      var diffBad = wantSide === 'under' ? diff > 1e-9 : diff < -1e-9;
-      var diffSign = diff > 1e-9 ? '+' : diff < -1e-9 ? MINUS : '';
-      pCells.push(pCell('Avg diff', diffSign + esc(fx(Math.abs(diff), dp)), (diffPct != null ? (diff > 1e-9 ? '+' : diff < -1e-9 ? MINUS : '') + diffPct + '% vs ' : 'vs ') + esc(line), diffGood ? 'is-good' : diffBad ? 'is-bad' : 'is-mid', null, null));
-      parlayStrip = '<div class="v3p-parlay-strip" aria-label="Hit rates, streak and cushion vs line">' + pCells.join('') + '</div>';
-
-      /* Prop Grader exclusive: Model vs Form parlay signal (never shown on PickFinder) */
-      var scObj = r.scout || {};
-      var pModel = wantSide === 'under' ? scObj.p_under : scObj.p_over;
-      if (!num(pModel) && num(scObj.p_side) && scObj.side === wantSide) pModel = scObj.p_side;
-      if (num(pModel) && pModel > 0 && pModel <= 1 && !scObj.chance_withheld) {
-        var mPct = Math.round(pModel * 1000) / 10;
-        var refHit = h10 ? h10.pct : (h5 ? h5.pct : null);
-        var projVal = num(scObj.projection) ? scObj.projection : null;
-        var projGap = projVal != null ? (wantSide === 'under' ? line - projVal : projVal - line) : null;
-        if (refHit != null) {
-          var sigCls = 'is-mid', sigTag = 'Model vs Form', sigDesc = 'Grader ' + fx(mPct, 1) + '% vs L' + (h10 ? n10 : n5) + ' ' + refHit + '%';
-          if (mPct >= 55 && refHit >= 60) {
-            sigCls = 'is-good'; sigTag = 'Model + Form Agree';
-          } else if (mPct >= 55 && refHit < 50) {
-            sigCls = 'is-blue'; sigTag = 'Model Leads Form';
-          } else if (mPct < 53 && refHit >= 65) {
-            sigCls = 'is-warn'; sigTag = 'Hot Form · Model Cautious';
-          }
-          if (projGap != null && Math.abs(projGap) >= 0.05) {
-            sigDesc += ' · ' + (projGap > 0 ? '+' : MINUS) + fx(Math.abs(projGap), 1) + ' proj cushion';
-          }
-          parlaySignal = '<div class="v3p-parlay-sig ' + sigCls + '" role="status"><b>' + esc(sigTag) + '</b><span>' + esc(sigDesc) + '</span></div>';
-        }
-      }
-    }
-    /* Sport-specific supporting parlay drivers (only verified real fields on file) */
-    var supportStrip = '';
-    if (L3 && list.length >= 2) {
-      var sup = [];
-      var sCell = function (lbl, val, note) {
-        sup.push('<div><small>' + esc(lbl) + '</small><b class="sc-num">' + esc(val) + '</b>' + (note ? '<span>' + esc(note) + '</span>' : '') + '</div>');
-      };
-      var avgField = function (keys) {
-        var vs = [];
-        for (var fi = 0; fi < list.length; fi++) {
-          for (var ki = 0; ki < keys.length; ki++) {
-            var fv = list[fi][keys[ki]];
-            if (num(fv)) { vs.push(fv); break; }
-          }
-        }
-        return vs.length >= 2 ? {v: vs.reduce(function (a, b) { return a + b; }, 0) / vs.length, n: vs.length} : null;
-      };
-      var mins = avgField(['minutes', 'min', 'toi']);
-      if (mins) sCell(r.sport === 'nhl' ? 'Avg TOI' : 'Avg Minutes', fx(mins.v, 1), 'L' + mins.n + ' games');
-      var tgts = avgField(['targets', 'attempts', 'rush_att', 'pass_att', 'shots', 'fga']);
-      if (tgts) sCell(r.sport === 'nfl' || r.sport === 'cfb' ? 'Avg Volume' : 'Avg Attempts', fx(tgts.v, 1), 'L' + tgts.n + ' games');
-      var rnds = avgField(['rounds']);
-      if (rnds) sCell('Avg Rounds', fx(rnds.v, 1), 'L' + rnds.n + ' maps');
-      var hv = doc.cs2_card && doc.cs2_card.hltv_v3;
-      if (hv) {
-        if (num(hv.kpr3)) sCell('KPR (3m)', fx(hv.kpr3, 2), num(hv.maps3) ? hv.maps3 + ' maps' : 'HLTV');
-        if (num(hv.hs3)) sCell('HS% (3m)', fx(hv.hs3, 1) + '%', 'HLTV');
-        if (num(hv.days)) sCell('Rest', hv.days === 0 ? 'Today' : hv.days + 'd', 'Since last map');
-      }
-      /* Home vs Away split when present */
-      var hmG = all.filter(function (g) { return g.home === true; }), awG = all.filter(function (g) { return g.home === false; });
-      if (hmG.length >= 2 && awG.length >= 2) {
-        var hAvg = hmG.reduce(function (a, g) { return a + g.value; }, 0) / hmG.length;
-        var aAvg = awG.reduce(function (a, g) { return a + g.value; }, 0) / awG.length;
-        sCell('Home / Away', fx(hAvg, 1) + ' / ' + fx(aAvg, 1), hmG.length + 'H · ' + awG.length + 'A');
-      }
-      /* Win vs Loss split when present */
-      var winG = all.filter(function (g) { return g.won === true || g.result === 'W'; });
-      var losG = all.filter(function (g) { return g.won === false || g.result === 'L'; });
-      if (winG.length >= 2 && losG.length >= 2) {
-        var wAvg = winG.reduce(function (a, g) { return a + g.value; }, 0) / winG.length;
-        var lAvg = losG.reduce(function (a, g) { return a + g.value; }, 0) / losG.length;
-        sCell('Wins / Losses', fx(wAvg, 1) + ' / ' + fx(lAvg, 1), winG.length + 'W · ' + losG.length + 'L');
-      }
-      /* Floor / Ceiling & Consistency */
-      var fMin = Math.min.apply(null, vals), fMax = Math.max.apply(null, vals);
-      if (sup.length < 4) sCell('Floor / Ceiling', raw(fMin) + ' – ' + raw(fMax), 'L' + vals.length + ' spread');
-      if (line != null && sup.length < 4) {
-        var cleared = vals.filter(function (v) { return (side === 'under' ? v < line : v > line); }).length;
-        var std = Math.sqrt(vals.reduce(function (s, v) { return s + (v - avg) * (v - avg); }, 0) / vals.length);
-        sCell('Volatility', '±' + fx(std, 1), cleared + '/' + vals.length + ' cleared');
-      }
-      if (sup.length >= 2) {
-        supportStrip = '<div class="v3p-support-strip" aria-label="Supporting context stats">' + sup.slice(0, 4).join('') + '</div>';
-      }
-    }
     var short = study ? (n === all.length ? (study.changed ? ', all matching results' : ', all available results') : '') : [5, 10, 20].indexOf(n) < 0 ? ', every result on file' : '';
     var detail;
     if (sel < 0) detail = '<div class="v3p-c2__detail is-hint" aria-live="polite"><p>Tap a bar to see that ' + esc(unitOf(r, 1)) + '.</p></div>';
@@ -1874,14 +1738,11 @@
       + (r.sport === 'soccer' && doc.history && typeof doc.history.research_note === 'string'
         ? '<p class="v3p-c2__ctx">' + esc(doc.history.research_note) + '</p>' : '')
       + (study ? V.splits.controls(study, list) : '')
-      + '<div class="v3p-c2__sum' + (parlayStrip ? ' is-compact' : '') + '" aria-label="Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + '">' + sum.join('') + '</div>'
-      + parlaySignal
-      + parlayStrip
+      + '<div class="v3p-c2__sum" aria-label="Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + '">' + sum.join('') + '</div>'
       + (study && n > 20 ? '<div class="v3s-scroll" tabindex="0" role="region" aria-label="All results, scroll to view older games">' : '')
       + '<div class="v3p-c2__plot"' + (line != null || n > 20 ? ' style="' + (line != null ? '--ln:' + (line / hi * 100).toFixed(1) + '%;' : '') + (n > 20 ? 'min-width:' + (n * 28 + 60) + 'px' : '') + '"' : '') + '>' + axis + (line != null ? '<span class="v3p-c2__line" aria-hidden="true"><em class="sc-num">' + esc(line) + '</em></span>' : '') + '<div class="v3p-c2__bars' + (n > 12 ? ' is-many' : n > 6 ? ' is-some' : '') + '" data-n="' + n + '">' + bars + '</div></div>'
       + (study && n > 20 ? '</div>' : '')
       + '<p class="v3p-c2__cap">Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + ', oldest to newest' + (line != null ? ' · dashed line = ' + esc(line) : '') + (stacked ? ' · Maps stack from the bottom.' : '') + (marked ? ' · ● Long map or blowout' : '') + '</p>'
-      + supportStrip
       + detail + (L3 && V.inspectLine && !(study && study.changed) ? V.inspectLine({r: r, doc: doc, line: line, side: side, list: list, sel: sel, stat: stat, period: per,
           grade: !r.extra && doc.grade_inputs && doc.grade_inputs.sport === r.sport && sameBlock(r, doc.grade_inputs) ? doc.grade_inputs : null}) : '')
       + (study ? V.splits.log(study, list, stat) : L3 ? '<details class="v3p-c2__tbl"><summary>View as a table</summary><div class="v3p-c2__scroll"><table><thead><tr><th>Date</th><th>Opponent</th><th>' + esc(per || 'Period') + '</th><th class="r">' + esc(stat) + '</th><th class="r">Result</th></tr></thead><tbody>'
@@ -2568,20 +2429,19 @@
 
   /* ---------------------------------------------------------------- events: map picks, clear, slip */
   function onClick(e) {
-    var t = e.target.closest && e.target.closest('[data-v3p-map],[data-v3p],[data-v3p-n],[data-v3p-pn],[data-v3p-bar],[data-v3p-pool],[data-v3p-tab],[data-v3p-fold],[data-v3p-role]');
+    var t = e.target.closest && e.target.closest('[data-v3p-map],[data-v3p],[data-v3p-n],[data-v3p-bar],[data-v3p-pool],[data-v3p-tab],[data-v3p-fold],[data-v3p-role]');
     /* the hub's own History window buttons: the chart above follows them */
     var hwb = e.target.closest && e.target.closest('#hub-detail [data-hub="history-window"]');
     if (hwb && LX) { var hid2 = document.getElementById('hub-detail').dataset.id; if (hid2) { CHN[hid2] = +hwb.getAttribute('data-id'); CHSEL[hid2] = 0; } }
     if (!t || !t.closest('#hub-detail')) return;
     var box = document.getElementById('hub-detail'), id = box && box.dataset.id;
     if (!id) return;
-    if (t.hasAttribute('data-v3p-n') || t.hasAttribute('data-v3p-pn')) {
-      var rawN = t.hasAttribute('data-v3p-n') ? t.getAttribute('data-v3p-n') : t.getAttribute('data-v3p-pn');
-      CHN[id] = rawN === 'all' ? 'all' : +rawN; CHSEL[id] = 0;
+    if (t.hasAttribute('data-v3p-n')) {
+      CHN[id] = t.getAttribute('data-v3p-n') === 'all' ? 'all' : +t.getAttribute('data-v3p-n'); CHSEL[id] = 0;
       var hw = box.querySelector('#hub-card-body [data-hub="history-window"][data-id="' + CHN[id] + '"]');
       if (hw && hw.getAttribute('aria-pressed') !== 'true') hw.click();
       paint();
-      var nn = box.querySelector((t.hasAttribute('data-v3p-pn') ? '[data-v3p-pn="' : '[data-v3p-n="') + CHN[id] + '"]'); if (nn) nn.focus({preventScroll: true});
+      var nn = box.querySelector('[data-v3p-n="' + CHN[id] + '"]'); if (nn) nn.focus({preventScroll: true});
       return;
     }
     if (t.hasAttribute('data-v3p-fold')) { e.preventDefault(); FOLD3 = !t.parentNode.open; paint(); return; }
