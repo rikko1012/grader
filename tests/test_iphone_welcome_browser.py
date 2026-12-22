@@ -129,6 +129,9 @@ def test_first_screen_and_two_reception_lines(phone, width):
     assert "Dec 17, 2026" in p.locator(".dateline").inner_text()
     assert p.locator(".dateline").evaluate("el=>el.getBoundingClientRect().bottom<=document.getElementById('stage').getBoundingClientRect().bottom+1")
     assert CARDS["nfl"]["name"] in p.locator(".featured").inner_text()
+    assert p.locator(".compare-grade").count() == 2
+    assert "9.5" in p.locator(".hero p").text_content()
+    assert p.locator(".pivot").count() == 2
     for key, app, line, hits, ties, grade, chance in (
         ("underdog", "Underdog", 5.5, 8, 0, "A", "60.4%"),
         ("prizepicks", "PrizePicks", 5.0, 6, 2, "Lean", "50.9%"),
@@ -139,6 +142,8 @@ def test_first_screen_and_two_reception_lines(phone, width):
             assert button.evaluate("el=>el===document.activeElement")
             assert "2 on the line" in p.locator("#point-note").inner_text()
         assert button.get_attribute("aria-pressed") == "true"
+        assert ("right on this line" if ties else "below this line") in p.locator(".insight").inner_text()
+        assert grade in button.inner_text() and chance in button.inner_text()
         chart(p, "nfl", 10, line)
         assert p.locator(".bucket.hit").count() == hits and p.locator(".bucket.tie").count() == ties
         assert p.locator(".rating b").inner_text() == grade and p.locator(".readout b").inner_text() == chance
@@ -594,4 +599,14 @@ def test_native_line_lab_uses_current_saved_selection_without_creating_a_share_l
     assert not lab.is_visible()
     assert destination(p) == "/#/board"
     assert p.evaluate("window.labCalls") == []
+    layout(p, "home")
+
+
+@pytest.mark.parametrize("sport", ["nba", "cs2"])
+def test_home_research_shortcuts(phone, sport):
+    p = phone()
+    tap(p, "detail", sport)
+    layout(p, "detail")
+    assert CARDS[sport]["name"] in p.locator("#inspect").inner_text()
+    tap(p, "back")
     layout(p, "home")
