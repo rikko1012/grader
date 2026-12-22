@@ -364,7 +364,7 @@ def test_http_dabble_lines_match_the_board_exactly_and_never_change_it(env, monk
     now = time.time()
     ev = {n: event_of(before[(n, "underdog")]) for n in ("vargo", "brandr")}
     bp.state("dabble").update(at=now, offers=[offer(now=now, event=ev["vargo"]), offer("brandr", "Norrland", 33.5, now=now, event=ev["brandr"]),
-                                              offer("ghost", "", 20.5, now=now), offer("varg0", "Halcyon", 38.5, now=now, event=ev["vargo"])])
+                                              offer("ghost", "", 20.5, now=now, event=ev["vargo"]), offer("varg0", "Halcyon", 38.5, now=now, event=ev["vargo"])])
     st, me = get(env, "me")
     assert [x["id"] for x in me["features"]["extra_books"]] == ["dabble"] and "api.dabble.com" not in json.dumps(me)
     assert me["features"]["extra_books"][0]["short"] == "DB" and me["features"]["extra_books"][0]["rules"]["all_in"]["2"] == 3
@@ -453,7 +453,7 @@ def test_a_later_fixture_of_the_same_player_never_copies_a_saved_read():
 
 def test_build_counts_a_namesake_and_derives_nothing_from_it(monkeypatch):
     monkeypatch.setenv("SCOUT_BOOK_DABBLE", "1")
-    o = dict(_aleksib_offer(), observed_at=time.time())
+    o = dict(_aleksib_offer(), observed_at=time.time(), event_start=time.time() + 3600)
     rec, _ = _subj()
     monkeypatch.setattr(wb, "records", lambda srv, sport: ([rec], {}))
     bp.state("dabble").update(at=time.time(), offers=[o])

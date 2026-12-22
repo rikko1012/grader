@@ -237,3 +237,36 @@ def test_no_public_checkpoint_or_prices_without_membership(env, tmp_path):
         assert call(env, "GET", "/api/upgrade/" + route, user=None)[0] in (401, 403, 404)
     for user in (None, "u1"):
         assert call(env, "GET", "/.cache/" + resume.path(tmp_path).name, user=user)[0] in (401, 403, 404)
+
+
+@pytest.mark.parametrize("resume_prices", ["0", "1"])
+def test_boot_after_refusal_expired_still_requires_one_discovery_read(tmp_path, monkeypatch, resume_prices):
+    monkeypatch.setenv("SCOUT_DABBLE_RESUME", resume_prices)
+    monkeypatch.setenv("SCOUT_DABBLE_POLITE", "1")
+    src = Fake()
+    src.err = bp.FetchError("HTTP 403", 403)
+    refused = tick(tmp_path, NOW, src)
+    assert refused["next_at"] >= NOW + 21600
+    bp.reset()
+    # A restart after the full hold expired must not silently reset the ramp.
+    recovered = Fake()
+    now = refused["next_at"] + 1
+    st = tick(tmp_path, now, recovered)
+    assert len(recovered.calls) == 1 and recovered.calls[0][0].endswith("/competitions/active/")
+    assert st["ramp_step"] == 0 and st["probe_ok_at"] == now
+    assert not bp.offers("dabble", now=now)
+    tick(tmp_path, st["next_at"], recovered)
+    assert 1 < len(recovered.calls) <= 4
+
+
+def test_prices_and_coverage_expire_at_provider_start(tmp_path):
+    st = tick(tmp_path, NOW, Fake())
+    assert len(st["offers"]) == 5
+    for o in st["offers"]:
+        if o["sport"] == "cs2":
+            o["event_start"] = NOW + 30
+    assert len(bp.offers("dabble", now=NOW + 29)) == 5
+    assert not bp.offers("dabble", "cs2", now=NOW + 30)
+    assert len(bp.offers("dabble", now=NOW + 30)) == 2
+    health = next(r for r in bp.health(NOW + 30) if r["id"] == "dabble")
+    assert health["offers"] == 2 and health["by_sport"]["cs2"] == 0
