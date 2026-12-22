@@ -297,20 +297,17 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-art--hero{width:64px;height:36px
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-art.is-sm{width:32px;height:32px;border-radius:7px}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-art em{font:600 12px/1 var(--c-body);font-style:normal}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-/* ---- phone action bar: one Add, above the app's navigation */
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-dock-add{min-height:44px;padding:0 16px;border:0;border-radius:12px;background:var(--c-blue);color:var(--c-blue-ink);font:600 15px/1.2 var(--c-body);cursor:pointer}
+/* ---- phone action bar: sleek compact floating pill above the bottom navigation (never hides .sc-tabbar) */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-dock-add{min-height:38px;padding:0 14px;border:0;border-radius:10px;background:var(--c-cta-grad,var(--c-blue));color:var(--c-cta-ink,var(--c-blue-ink));font:700 13.5px/1.2 var(--c-body);cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.3)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-dock-add.is-on{background:none;color:var(--c-text);box-shadow:inset 0 0 0 1px var(--c-line2)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-dock-add:disabled{background:none;color:var(--c-faint);box-shadow:inset 0 0 0 1px var(--c-line)}
-/* qa-boards-1210 (boards-2): the bar is the card's own raised surface, opaque (it was the page's --sc-s2 at 94% with a blur: a light-grey
-   bar on a dark card on OS light, with the card text behind it showing through), its text the card's ink */
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-dock{background:var(--c-raise);color:var(--c-text);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:0 -1px 0 var(--c-line)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-dock{bottom:8px;min-height:50px;margin:10px 10px 0;padding:7px 10px;border-radius:14px;border:1px solid var(--c-line2);background:var(--c-raise);color:var(--c-text);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:0 12px 28px -10px rgba(0,0,0,.65)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-dock .sc-dock__ctx{font-size:13.5px;line-height:1.25}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-dock .sc-dock__ctx b{color:var(--c-text)}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-dock .sc-dock__ctx small{color:var(--c-muted)}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-dock .v3p-dock-slip{color:var(--c-text);box-shadow:inset 0 0 0 1px var(--c-line2)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-dock .sc-dock__ctx small{color:var(--c-muted);font-size:11.5px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-dock .v3p-dock-slip{min-height:38px;padding:0 12px;border-radius:10px;font-size:13px;color:var(--c-text);box-shadow:inset 0 0 0 1px var(--c-line2)}
 @media (max-width:1023px){
-  /* the bar takes the bottom navigation's place while it is up: the room kept under the card for that navigation goes with it, so the
-     bar sits on the bottom edge (a sticky bar stops at the scroller's padding: a 120px empty band under it) */
-  html.v3p-dock-on[data-ui-v3] #u-hub #hub-detail.v3p-l3:has(>.v3p-dock){padding-bottom:0}
+  html.v3p-dock-on[data-ui-v3] #u-hub #hub-detail.v3p-l3:has(>.v3p-dock){padding-bottom:14px}
 }
 /* ---- wider: tiles, three quantities in a row */
 @container v3card (min-width:560px){

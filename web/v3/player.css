@@ -359,10 +359,7 @@ html[data-ui-v3] #u-hub #hub-detail .v3p-map .v3p-inp b{display:inline!important
 html[data-ui-v3] #u-hub #hub-detail .v3p-map .v3p-slot{display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media (max-width:1023px){
   html[data-ui-v3] #u-hub #hub-detail .v3p-map .v3p-inp b{display:block!important;font-size:15px;line-height:18px}
-  /* the combined bar takes the bottom nav's place while it is up (mock 05), its line under the name is one line, cut with … */
-  html.v3p-dock-on[data-ui-v3]:has(#hub-card:not([hidden]) #hub-detail>.v3p-dock) .sc-tabbar.sc-v3-tabs{display:none!important}
-  html.v3p-dock-on[data-ui-v3]:has(#hub-card:not([hidden]) #hub-detail>.v3p-dock) body.sc-v3-shell #u-hub .h-card-panel{bottom:0!important}
-  html.v3p-dock-on[data-ui-v3] #u-hub #hub-detail>.v3p-dock{padding-bottom:calc(10px + env(safe-area-inset-bottom))}
+  /* keep the bottom tabbar visible while scrolling a player card; dock sits cleanly above it */
   html[data-ui-v3] #u-hub #hub-detail .v3p-dock .sc-dock__ctx{min-width:0}
   html[data-ui-v3] #u-hub #hub-detail .v3p-dock .sc-dock__ctx small{display:block;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis}
 }
