@@ -125,7 +125,7 @@ def _write():
             flush(entry)
             with _LOCK:
                 _STATS.update(written=_STATS["written"] + 1, last_id=entry["id"],
-                              last_observed_at=validated["observed_at"])
+                              last_observed_at=entry["observed_at"])
         except Exception:
             with _LOCK:
                 _STATS["errors"] += 1
