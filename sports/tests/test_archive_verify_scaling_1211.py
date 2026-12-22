@@ -91,3 +91,29 @@ def test_manual_verify_checks_recent_files_and_new_files_are_not_falsely_stamped
     result=archive.verify(con)  # default is FULL even when verified moments ago
     assert result['files']>0 and not result['bad']
     assert con.execute("SELECT verified_at FROM archive_files WHERE file='new-unchecked'").fetchone()[0] is None
+
+
+def test_daily_recheck_still_validates_every_file_and_index(world, monkeypatch):
+    con = world[0]
+    monkeypatch.setenv("SPORTS_ARCHIVE_SPEED_1217", "1")
+    archive.run_pass(con, now=NOW)
+    assert not archive.verify(con)["bad"]
+    old = "2000-01-01T00:00:00Z"
+    con.execute("UPDATE archive_files SET verified_at=?", (old,))
+    con.commit()
+    files = con.execute("SELECT COUNT(*) FROM archive_files").fetchone()[0]
+    original = archive._read_file
+    reads = []
+    monkeypatch.setattr(archive, "_read_file", lambda path: (reads.append(path), original(path))[1])
+    result = archive.verify(con, fresh_for_s=86400)
+    assert not reads and not result["bad"] and result["files"] == files
+    con.execute("UPDATE archive_files SET verified_at=?", (old,))
+    con.execute("DELETE FROM arch_revs WHERE rid=(SELECT MIN(rid) FROM arch_revs)")
+    con.commit()
+    assert archive.verify(con, fresh_for_s=86400)["bad"]
+    assert con.execute("SELECT COUNT(*) FROM archive_files WHERE verified_at=?", (old,)).fetchone()[0] == files
+    name = con.execute("SELECT file FROM archive_files LIMIT 1").fetchone()[0]
+    path = archive.archive_dir() / name
+    path.write_bytes(lzma.compress(b"not-json\n"))
+    result = archive.verify(con, fresh_for_s=86400)
+    assert path in reads and any("error" in row for row in result["bad"])

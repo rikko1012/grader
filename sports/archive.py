@@ -654,6 +654,16 @@ def _read_checked(path):
     return n, h.hexdigest(), rids, bad
 
 
+def _recheck_digest(path):
+    """Recheck previously parsed canonical JSONL in bounded blocks, including every newline."""
+    h, n = hashlib.sha256(), 0
+    with lzma.open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(256 * 1024), b""):
+            h.update(chunk)
+            n += chunk.count(b"\n")
+    return n, h.hexdigest()
+
+
 def _read_digest(path):
     """(rows, sha256) as _read_file counts and hashes them. The bytes are proven by the hash, so no line is parsed."""
     h, n = hashlib.sha256(), 0
@@ -1433,16 +1443,40 @@ def verify(con=None, adir=None, *, fresh_for_s=0):
             # new or overdue files. A failed prior check never stamps success.
             if not manifest:
                 return out
-        # Counting once per file rescanned the complete, unindexed archive for
-        # every part. Aggregate each index once; retain the same per-file check.
-        indexed = dict(con.execute("SELECT file, COUNT(*) FROM archive_rows GROUP BY file"))
+        # Scheduled rechecks still count actual index rows. A narrow list
+        # avoids grouping an entire archive for one newly written part.
+        fast = bool(fresh_for_s and _speed_on())
+        narrow = fast and len(manifest) <= 500
+        binds = tuple(r[0] for r in manifest) if narrow else ()
+        subset = " WHERE file IN (" + ",".join("?" for _ in binds) + ")" if narrow else ""
+        indexed = dict(con.execute("SELECT file, COUNT(*) FROM archive_rows" + subset + " GROUP BY file", binds))
         if _has2(con):
-            for fid, count in con.execute(
-                    "SELECT g.file, COUNT(*) FROM arch_revs r JOIN arch_segs g ON g.id = r.seg GROUP BY g.file"):
+            if fast and con.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='arch_revs_seg'").fetchone():
+                # Count revisions through the covering index in segment order;
+                # sort one count per segment instead of every revision.
+                query = ("SELECT g.file, SUM((SELECT COUNT(*) FROM arch_revs r INDEXED BY arch_revs_seg "
+                         "WHERE r.seg=g.id)) FROM arch_segs g" + subset + " GROUP BY g.file")
+            else:
+                query = ("SELECT g.file, COUNT(*) FROM arch_revs r JOIN arch_segs g ON g.id = r.seg"
+                         + subset + " GROUP BY g.file")
+            for fid, count in con.execute(query, binds):
                 indexed[fid] = indexed.get(fid, 0) + count
-        for fid, name, rows, sha, _ in manifest:
+        for fid, name, rows, sha, prior in manifest:
             try:
-                n, d, _ = _read_file(base / name)
+                # A previous full parse validated the JSON and rids. Only
+                # byte-identical content may reuse that proof. Keep manual,
+                # first and changed checks on the original parser.
+                checked = None
+                if fast and isinstance(prior, str):
+                    try:
+                        if datetime.strptime(prior, TS).replace(tzinfo=timezone.utc) <= now:
+                            checked = _recheck_digest(base / name)
+                    except ValueError:
+                        pass
+                if checked == (rows, sha):
+                    n, d = checked
+                else:
+                    n, d, _ = _read_file(base / name)
                 idx = indexed.get(fid, 0)
                 if n != rows or d != sha or idx != rows:
                     out["bad"].append({"file": name, "rows": [rows, n, idx], "sha_ok": d == sha})
