@@ -46,7 +46,9 @@ _INIT_PATHS = set()
 def connect():
     p = _path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    need_init = not p.exists() or str(p) not in _INIT_PATHS
+    # set-up runs once per process and path, and again whenever the file is missing or EMPTY (deleted and re-created by
+    # another process before its tables were written): an empty file must never answer "no such table" (repair-1222)
+    need_init = str(p) not in _INIT_PATHS or not p.exists() or p.stat().st_size == 0
     con = sqlite3.connect(p, timeout=30, isolation_level=None, check_same_thread=False)
     if need_init:
         con.execute("PRAGMA journal_mode=WAL")

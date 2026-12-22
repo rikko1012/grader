@@ -51,7 +51,8 @@ _HEADS_INIT = set()
 
 def _open(path):
     """One short connection per call: the file is only a cache, so no fsync and no long wait."""
-    need_init = not Path(path).exists() or str(path) not in _HEADS_INIT
+    # the table is made once per process and path, and again whenever the file is missing or EMPTY (repair-1222)
+    need_init = str(path) not in _HEADS_INIT or not Path(path).exists() or Path(path).stat().st_size == 0
     side = sqlite3.connect(path, timeout=1)
     side.execute("PRAGMA synchronous=OFF")
     if need_init:
