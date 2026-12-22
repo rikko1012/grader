@@ -1321,8 +1321,9 @@ def page(srv, join_url):
     if multi2_enabled():                                # + the new sport boards' member switches and the Dota 2 letters switch
         import landing_multi2
         key += ("multi2",) + landing_multi2.switches()
-    if multi3_enabled():                                # the third pass: the same inputs, its own page
-        key += ("multi3",)
+    if multi3_enabled():                                # the third pass: the same inputs, its own page + its rating line (home-proof-1222)
+        import landing_multi3
+        key += ("multi3", landing_multi3.whop_proof())
     pg = _STATE["page"]
     if pg is None or _STATE["key"] != key:
         with _LOCK:

@@ -92,6 +92,37 @@ def test_nothing_scrolls_or_is_cut_off_sideways(browser, base, w):
         c.close()
 
 
+PROOF = """() => { const q = s => document.querySelector(s), r = e => e.getBoundingClientRect(), pill = q('.hero-t .pill');
+  const seen = [...pill.children].find(e => e.tagName === 'SPAN' && !e.classList.contains('sr-only') && !e.classList.contains('star'));
+  const m = q('#members .rv-m'), src = q('#members .rv-src');
+  return {text: seen.textContent, lines: seen.getClientRects().length, h: r(pill).height, right: r(pill).right, vw: document.documentElement.clientWidth,
+          sw: document.documentElement.scrollWidth, h1: r(q('.hero h1')).top, cta: r(q('#hero-cta')).top, ctaB: r(q('#hero-cta')).bottom,
+          row: m ? [...m.children].map(e => Math.round(r(e).top + r(e).height / 2)) : [], link: m ? r(m.querySelector('a')).height : 0,
+          src: src ? [r(src).left, r(src).right, src.scrollWidth - src.clientWidth] : null}; }"""
+
+
+@pytest.mark.parametrize("w", [320, 390, 1440])
+def test_rating_line_is_one_line_and_moves_nothing(browser, base, monkeypatch, w):
+    """home-proof-1222: the Whop rating fits on one line in the hero, and the headline and the Join button sit exactly where they
+    do with the switch off (the page of before). The reviews head keeps its link and buttons on one row; its source line stays inside."""
+    def read():
+        c, p = open_(browser, base, {"width": w, "height": 844}, reduced_motion="reduce")
+        try:
+            assert not p.errs and not p.bad, (p.errs, p.bad)
+            return p.evaluate(PROOF)
+        finally:
+            c.close()
+    monkeypatch.delenv("SCOUT_HOME_WHOP_PROOF", raising=False)
+    on = read()
+    monkeypatch.setenv("SCOUT_HOME_WHOP_PROOF", "0")
+    off = read()
+    assert on["text"].endswith("reviews on Whop") and off["text"].endswith("member reviews")
+    assert on["lines"] == 1 and on["h"] == off["h"] == 44 and on["right"] <= on["vw"] - 18 and on["sw"] == on["vw"] == w
+    assert (on["h1"], on["cta"], on["ctaB"]) == (off["h1"], off["cta"], off["ctaB"])
+    assert max(on["row"]) - min(on["row"]) <= 1 and on["link"] >= 43.5 and len(on["row"]) == 2
+    assert on["src"] and on["src"][0] >= 18 and on["src"][1] <= w - 18 and on["src"][2] <= 0 and off["src"] is None
+
+
 def test_phone_page_is_a_quarter_shorter_than_the_page_it_replaces(browser, base):
     c, p = open_(browser, base, PHONE)
     try:
