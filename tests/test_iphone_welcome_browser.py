@@ -428,7 +428,8 @@ def test_preview_changes_immediately_and_provider_artwork_and_priorities_survive
     tap(p, "continue")
     choices = p.locator(".applist .choice")
     images = choices.locator(".brand img")
-    assert choices.count() == images.count() == 16
+    assert choices.count() == images.count() == 15
+    assert not p.locator('.applist [data-id="epick"]').count()
     assert images.evaluate_all("""async imgs => {
         await Promise.all(imgs.map(img => img.decode()));
         return imgs.every(img => img.naturalWidth > 20 && img.alt === "" &&
