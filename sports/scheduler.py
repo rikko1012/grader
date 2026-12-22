@@ -1180,6 +1180,8 @@ class Scheduler:
         self.aging_s = aging_s if aging_s is not None else _env_num("SPORTS_JOB_AGING_S", 120.0)
         # stall 2026-11-09 (sports/RUNBOOK.md "Bounded waits"): 0 disables either rule
         self.drain_s = _env_num("SPORTS_JOB_EXCL_DRAIN_S", 600.0)
+        self.catchup_1222 = _flag_on("SPORTS_SCHED_CATCHUP_1222", True)
+        self.adaptive_forward = self.catchup_1222 and not os.getenv("SPORTS_JOB_EXCL_DRAIN_S")
         self.starve_s = _env_num("SPORTS_JOB_STARVE_S", 3600.0)
         # sched-1204 (module docstring "Starvation fixes"): each behind its own flag, read when the Scheduler is built
         self.yield_aging = yield_aging_on()
@@ -1591,6 +1593,13 @@ class Scheduler:
         if not self.starve_s:
             return 0.0
         own = self.specs[name].get("starve_after_s")
+        # Observed 84 / 79 min queue delays for history / Kalshi despite runs under one minute.
+        # Age only short successful jobs. No changes to due times, locks, slots or provider holds.
+        if self.catchup_1222 and name in ("history", "ingest-kalshi"):
+            job = JOBS[name]
+            recent = job.get("recent_ran_s") or ()
+            if recent and max(recent) <= 60 and (job.get("last_exit") or {}).get("code") == 0:
+                own = min(1200., float(own or 1200.))
         # While active members need the reserve, promote late history and
         # follow-up settlements after one extra cycle. Don't let the traffic
         # protected above crowd out the very logs those cards depend on.
@@ -1613,7 +1622,16 @@ class Scheduler:
             qs = JOBS[n]["queued_since"]
             if qs is not None and n in self._next_drain:   # sched-sweep-1212: a wait cut by a deploy keeps its drain
                 qs = min(qs, self._next_drain[n])           # clock (see _load_next)
-            if self.specs[n]["cls"] == EXCLUSIVE and qs is not None and t - qs >= self.drain_s:
+            threshold = self.drain_s
+            if n == "model-forward" and self.adaptive_forward:
+                # Avoid another long admission delay after a late, expensive pass. Never
+                # interrupt a running worker or overrule an explicit operator drain value.
+                job = JOBS[n]
+                recent = job.get("recent_ran_s") or ()
+                if (recent and max(recent) >= 360 and (job.get("late_s") or 0) >= 450
+                        and (job.get("last_exit") or {}).get("code") == 0):
+                    threshold = min(threshold, 450.)
+            if self.specs[n]["cls"] == EXCLUSIVE and qs is not None and t - qs >= threshold:
                 return n
         return None
 
