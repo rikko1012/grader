@@ -1971,11 +1971,21 @@ class Scheduler:
         run. The drain has already stopped every other heavy start, so the turn costs the exclusive job ~30 s and moves
         nothing else. -> True when Kalshi started."""
         k = "ingest-kalshi"
-        if not self.kalshi_turn or k not in waiting or k in self.running or k in self.lane or k not in self.specs:
+        if k not in waiting or k in self.running or k in self.lane or k not in self.specs:
             return False
         rec = JOBS[k].get("recent_ran_s")
         if not rec or max(rec) > KALSHI_TURN_RUN_MAX_S:
             return False
+        if not self.kalshi_turn:
+            # A short, wholly deferred read can otherwise lose its next open
+            # window to a long forecast. Only reorder already-due work. Keep
+            # an explicit operator opt-out and all transport gates binding.
+            job = JOBS[k]
+            if (not self.catchup_1222 or "SPORTS_SCHED_KALSHI_TURN" in os.environ
+                    or name != "model-forward" or not job.get("rate_deferred")
+                    or max(rec) > 60 or (job.get("last_exit") or {}).get("code") != 0
+                    or job.get("next_start") is None or t - job["next_start"] < 120):
+                return False
         key = (name, JOBS[name].get("next_start"))
         if self._kalshi_pass == key or self._fit_gate(k) is not None:
             return False
