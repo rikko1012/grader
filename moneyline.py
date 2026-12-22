@@ -779,6 +779,10 @@ class Source:
                 self.version += 1
         except Exception as e:          # noqa: BLE001 - keep last good data, back off
             with self.lock:
+                if getattr(e, "held", False) and hasattr(e, "until"):
+                    # Shared gate pace/hold sent nothing: keep fresh quotes current and retry after the gate wait.
+                    self.next_delay = max(1.0, float(getattr(e, "wait", 5.0) or 5.0))
+                    return False
                 self.last_ok = False
                 self.failures += 1
                 self.last_error = f"{type(e).__name__}: {str(e)[:200]}"

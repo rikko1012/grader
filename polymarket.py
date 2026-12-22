@@ -98,6 +98,11 @@ def upcoming_events(days_back=1):
         try:
             data = _fetch_events(days_back)
         except Exception as e:
+            if getattr(e, "held", False) and hasattr(e, "until"):
+                _EVENTS["retry_at"] = _t.time() + max(1.0, float(getattr(e, "wait", 5.0) or 5.0))
+                if _EVENTS["data"] is not None:
+                    return _EVENTS["data"]
+                raise
             _EVENTS.update(retry_at=_t.time() + FAIL_RETRY_S, error=type(e).__name__)
             if _EVENTS["data"] is not None:          # Polymarket hiccup: keep the last list
                 return _EVENTS["data"]

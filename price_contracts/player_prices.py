@@ -8,7 +8,7 @@ from datetime import datetime
 
 PRO = ("nhl", "mlb", "wnba")
 EXPANSION = ("soccer", "tennis")
-SPORTSBOOKS = ("fanduel", "betrivers", "bovada")
+SPORTSBOOKS = ("fanduel", "betrivers", "unibet_au", "bovada")
 EXCHANGES = ("kalshi", "polymarket")
 _WIRE_KEYS = {"sport", "book", "source_id", "player", "team", "teams", "start", "stat", "period",
               "line", "kind", "seen", "expires", "over", "under"}
@@ -98,9 +98,10 @@ def make_row(sport, book, event, market, player, teams, start, stat, period, lin
 
 def kambi_lines(m, sport):
     """The existing sports.expansion_odds shape. Full-game player markets only."""
-    if (m.get("sport") != sport or m.get("source") != "kambi" or m.get("platform") != "betrivers"
+    platform = m.get("platform")
+    if (m.get("sport") != sport or m.get("source") != "kambi" or platform not in ("betrivers", "unibet_au")
             or m.get("market_type") not in ("Player Occurrence Line", "Over/Under")
-            or not isinstance(m.get("event_id"), str) or not m["event_id"].startswith(sport + ":betrivers:")
+            or not isinstance(m.get("event_id"), str) or not m["event_id"].startswith(f"{sport}:{platform}:")
             or not m.get("offer_id") or not pair(m.get("teams"))):
         return
     seen, start = epoch(m.get("observed_at")), epoch(m.get("start"))
@@ -141,7 +142,7 @@ def kambi_lines(m, sport):
             group[which] = price
     for key, sides in groups.items():
         if key not in invalid:
-            result = make_row(sport, "betrivers", m["event_id"], m["offer_id"], key[0], m["teams"],
+            result = make_row(sport, platform, m["event_id"], m["offer_id"], key[0], m["teams"],
                               start, stat, period, key[1], sides, seen)
             if result:
                 yield result

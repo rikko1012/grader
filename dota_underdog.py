@@ -50,7 +50,8 @@ def enabled():
 
 def reset():
     with _LOCK:
-        _B.update(at=0.0, tried=0.0, body=None, seen=None, error=None, busy=0.0, gen=_B["gen"] + 1)
+        _B.update(at=0.0, tried=0.0, body=None, seen=None, error=None, busy=0.0, gen=_B["gen"] + 1,
+                  fails=0, retry_after=0.0, held=False)
 
 
 def _fetch():
@@ -70,6 +71,22 @@ def stamp(t):
     return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="seconds")
 
 
+RETRY_AFTER_MAX = 3600.0
+
+
+def _retry_after(e):
+    raw = str(((getattr(getattr(e, "response", None), "headers", None) or {}).get("Retry-After")) or 0).strip()
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        try:
+            from email.utils import parsedate_to_datetime
+            v = parsedate_to_datetime(raw).timestamp() - time.time()
+        except (TypeError, ValueError, OverflowError, OSError):
+            return 0.0
+    return max(0.0, min(v, RETRY_AFTER_MAX))
+
+
 def _refresh(gen):
     try:
         body = _fetch()
@@ -77,16 +94,31 @@ def _refresh(gen):
         with _LOCK:
             if gen == _B["gen"]:
                 now = time.time()
-                _B.update(at=now, body=body, seen=stamp(now), error=None)
-    except Exception as e:                  # keep the last good board; the next read waits REFRESH
+                _B.update(at=now, body=body, seen=stamp(now), error=None, fails=0, retry_after=0.0, held=False)
+    except Exception as e:                  # keep the last good board; the next read waits next_wait()
         with _LOCK:
-            if gen == _B["gen"] and not (getattr(e, "held", False) and hasattr(e, "until")):
-                # (feeds-noblock-1221: a shared-gate "not now" sent nothing and is not a failed read)
-                _B["error"] = f"{type(e).__name__}: {str(e)[:160]}"
+            if gen == _B["gen"]:
+                if getattr(e, "held", False) and hasattr(e, "until"):
+                    # (feeds-noblock-1221: a shared-gate "not now" sent nothing and is not a failed read)
+                    _B["held"] = True
+                    _B["retry_after"] = max(0.0, float(e.wait))
+                else:
+                    _B["held"] = False
+                    _B["fails"] = _B.get("fails", 0) + 1
+                    _B["retry_after"] = _retry_after(e)
+                    _B["error"] = f"{type(e).__name__}: {str(e)[:160]}"
     finally:
         with _LOCK:
             if gen == _B["gen"]:
                 _B["busy"] = 0.0
+
+
+def _next_wait():
+    n = _B.get("fails", 0)
+    if _B.get("held") and not n:
+        return max(1.0, _B.get("retry_after") or 0.0)
+    wait = REFRESH if n <= 1 else min(1800, REFRESH * 2 ** min(10, n - 1))
+    return max(wait, _B.get("retry_after") or 0.0)
 
 
 def board(now=None):
@@ -95,7 +127,7 @@ def board(now=None):
     now = time.time() if now is None else now
     with _LOCK:
         busy = _B["busy"] and now - _B["busy"] < BUSY_MAX
-        start = not busy and now - max(_B["at"], _B["tried"]) > REFRESH
+        start = not busy and now - max(_B["at"], _B["tried"]) > _next_wait()
         if start:
             _B["gen"] += 1
             _B.update(busy=now, tried=now)

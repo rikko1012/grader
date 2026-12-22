@@ -61,7 +61,7 @@ def _event(raw, book, sport, seen):
         if "(" in away + home or " @ " in home:
             return None
         eid, league = raw.get("eventId"), str(raw["competitionId"])
-    elif book == "betrivers":
+    elif book in ("betrivers", "unibet_au"):
         path = raw.get("path") or []
         if (raw.get("state") != "NOT_STARTED" or raw.get("sport") != FAMILIES[sport]
                 or raw.get("group") != sport.upper() or not path or path[-1].get("termKey") != sport):
@@ -98,7 +98,7 @@ def events(book, sport, body, seen, *, detail=False):
         if not detail:
             ids = {str(c["competitionId"]) for c in att["competitions"].values() if c.get("name") == sport.upper()}
             raw = [e for e in raw if str(e.get("competitionId")) in ids]
-    elif book == "betrivers":
+    elif book in ("betrivers", "unibet_au"):
         raw = body["events"] if detail else [i["event"] for i in body["events"]]
     else:
         if not isinstance(body, list):
@@ -169,7 +169,7 @@ def _fd(market, sport, event, seen):
     yield from _pairs("fanduel", sport, event, market["marketId"], player, stat, sides, seen, next(iter(teams), None))
 
 
-def _br(market, sport, event, seen):
+def _br(market, sport, event, seen, book="betrivers"):
     tags = set(market.get("tags") or [])
     # Kambi's "closed" in the captured responses is a deadline, not a boolean.
     close = quotes.epoch(market.get("closed"))
@@ -192,10 +192,10 @@ def _br(market, sport, event, seen):
                          "decimal": price / 1000, "american": _number(o.get("oddsAmerican")), "selection_id": o.get("id"),
                          "source_updated_at": o.get("changedDate")})
     for row in quotes.kambi_lines({
-        "sport": sport, "source": "kambi", "platform": "betrivers", "label": crit.get("label"),
+        "sport": sport, "source": "kambi", "platform": book, "label": crit.get("label"),
         "scope": crit.get("lifetime"), "outcomes": outcomes, "offer_id": market["id"],
         "market_type": (market.get("betOfferType") or {}).get("name"), "observed_at": seen,
-        "event_id": f"{sport}:betrivers:{event.id}", "teams": event.teams, "start": event.start}, sport):
+        "event_id": f"{sport}:{book}:{event.id}", "teams": event.teams, "start": event.start}, sport):
         if close:
             row["expires"] = min(row["expires"], close)
         yield row
@@ -237,12 +237,12 @@ def listed(book, sport, games, body, seen):
             e = live.get(str(m.get("eventId")))
             if e:
                 yield from _fd(m, sport, e, seen)
-    elif book == "betrivers":
+    elif book in ("betrivers", "unibet_au"):
         for item in body["events"]:
             e = live.get(str(item["event"].get("id")))
             if e:
                 for m in item.get("betOffers") or []:
-                    yield from _br(m, sport, e, seen)
+                    yield from _br(m, sport, e, seen, book=book)
     elif book == "bovada":
         for group in body:
             for raw in group["events"]:
@@ -260,8 +260,8 @@ def detail(book, sport, event, body, seen):
         raise ValueError("event detail identity mismatch")
     if book == "fanduel":
         return [r for market in body["attachments"]["markets"].values() for r in _fd(market, sport, event, seen)]
-    if book == "betrivers":
-        return [r for market in body["betOffers"] for r in _br(market, sport, event, seen)]
+    if book in ("betrivers", "unibet_au"):
+        return [r for market in body["betOffers"] for r in _br(market, sport, event, seen, book=book)]
     raw = [e for g in body for e in g["events"] if str(e.get("id")) == event.id]
     if len(raw) != 1:
         raise ValueError("ambiguous event")
