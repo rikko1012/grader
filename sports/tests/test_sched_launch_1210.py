@@ -170,7 +170,8 @@ def _old_scheduler():
 
 
 @pytest.mark.parametrize("seed", (1118, 2))
-def test_flag_off_starts_are_identical_to_0262f17f(mp, seed):
+def test_flag_off_starts_are_identical_to_0262f17f(mp, seed, monkeypatch):
+    monkeypatch.setenv("SPORTS_SCHED_CATCHUP_1222", "0")  # compare the original policy
     old = _old_scheduler()
     a = _replay(mp, old, "0", seed)
     b = _replay(mp, scheduler, "0", seed)

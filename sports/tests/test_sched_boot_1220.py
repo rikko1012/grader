@@ -244,7 +244,7 @@ def test_exclusive_finish_moves_the_core_reference(mini):
 # --------------------------------------------------------------------------------------------------- replays
 def _run(mod, mp, tmp, seed, due, flags):
     return sw.replay(mod, mp, tmp, seed=seed, minutes=60, run_s=RUN_1220, seed_due=due,
-                     flags=dict({"SPORTS_SCHED_NEXT_CARRY": ""}, **flags))
+                     flags=dict({"SPORTS_SCHED_NEXT_CARRY": "", "SPORTS_SCHED_CATCHUP_1222": "0"}, **flags))
 
 
 @pytest.fixture(scope="module")

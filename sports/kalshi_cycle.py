@@ -57,6 +57,14 @@ def leagues(items):
     if len(ordered) == 2 and set(ordered) == {"nba", "nfl"} and all(lg in marks for lg in ordered):
         first_at, first_ok, _ = marks[ordered[0]]
         last_at, last_ok, limited = marks[ordered[1]]
+        # A limited first request can pass the cursor to the healthy league even when the
+        # stale league has not read a series in hours. Give the next scheduled discovery
+        # to the long-stale league while the other is fresh. Never create a request, shorten
+        # a hold or monopolize the turn if both leagues are stale.
+        if last_at == limited and 0 < last_ok < first_ok and os.getenv("SPORTS_KALSHI_STALE_FIRST_1222", "1") == "1":
+            now = time.time()
+            if 0 <= now - first_ok < 7200 <= now - last_ok and last_at <= now:
+                return ordered[::-1]
         if last_at == limited and first_at == first_ok and last_ok < first_ok < limited:
             # Incremental recovery also reports "partial", but only refreshes
             # known events. Never promote a cursor that predates that retry.

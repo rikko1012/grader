@@ -253,6 +253,7 @@ def test_the_incidents_single_deploy_on_ref(mp, tmpdir_mod):
 def _no_sweep_1212(monkeypatch):
     """These pins compare the carry with REF's rules: sched-sweep-1212's own changes (lock hand-off, next-start carry;
     pinned in test_sched_sweep_1212) are off here, as later flags are in the older pins (test_sports_stall_1108)."""
+    monkeypatch.setenv("SPORTS_SCHED_CATCHUP_1222", "0")  # compare the original policy
     monkeypatch.setenv("SPORTS_SCHED_LOCK_HANDOFF", "0")
     monkeypatch.setenv("SPORTS_SCHED_NEXT_CARRY", "0")
 

@@ -268,6 +268,18 @@ backoff, so most of the time nothing waited. c31637d fixed that exit 1 - and the
 Rules now (scheduling only; no grade, chance, stake, projection or settlement change; `sports/tests/test_sports_stall_1108.py`):
 - LIGHT jobs run beside a waiting or running exclusive job whenever the reservation total still holds the exclusive job
   (like books); the exclusive job never waits for them.
+- With `SPORTS_SCHED_CATCHUP_1222` enabled by default, a successful history or Kalshi job whose
+  recent runs were all at most 60 seconds gets priority after 1,200 seconds overdue, or earlier if
+  the existing rule is tighter. The global zero setting still disables starvation priority.
+  When the last successful model-forward start was at least 450 seconds late and a recent run lasted
+  at least 360 seconds, its next drain begins after 450 seconds. An explicit `SPORTS_JOB_EXCL_DRAIN_S`
+  takes precedence. Set `SPORTS_SCHED_CATCHUP_1222=0` to revert both changes.
+- Independently, `SPORTS_KALSHI_STALE_FIRST_1222=0` restores the prior league ordering. By default, when
+  a throttled league has a previous successful series read at least two hours old and the other league
+  has a more recent success inside those two hours, the stale league leads the next scheduled read.
+  Always check both `kalshi_pacing.props.sports` timestamps and the shared rate gate. A successful job
+  exit alone does not indicate fresh prices. Neither flag changes provider limits, retry budgets, lock
+  ownership or the maximum number of concurrent workers.
 - An exclusive job that has waited `SPORTS_JOB_EXCL_DRAIN_S` (600 s) stops every other non-light start, urgent ones
   included; the running jobs finish and it starts (model-forward every ~42 min in the replay, longest wait ~15 min).
 - Fill-in (review 2026-11-09): while an exclusive job waits - and past an urgent job held on a store lock - a heavy
