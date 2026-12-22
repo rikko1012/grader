@@ -12,7 +12,6 @@ Inputs are plain lists so the same code runs on the HLTV export (training/replay
   player_maps: [(day_ordinal, kills, rounds, headshots_or_None, is_lan, hs_ok)]  - maps BEFORE the match day only
   opp_maps:    [(day_ordinal, kills_conceded_by_the_5_opponents, rounds)]
 Missing data stays missing: no history -> the shrinkage target alone, and the result says so (data_quality)."""
-import functools
 import math
 
 VERSION = "perf-2"
@@ -115,9 +114,11 @@ def kills_pmf(lam_kills, scope, c=None):
     return {k: v / tot for k, v in raw.items()}
 
 
-@functools.lru_cache(maxsize=2048)
-def _hs_pmf_items(lam_kills, scope, hs_per_kill, kappa, c):
+def hs_pmf(lam_kills, scope, hs_per_kill, kappa=HS_KAPPA, c=None):
+    """Headshots: for each kill total k (kills_pmf), HS | k ~ BetaBinomial(k, a, b) with mean hs_per_kill and
+    concentration kappa - so HS <= kills always and every kill total is averaged over. Sums to exactly 1."""
     from math import lgamma, exp
+    hs_per_kill = min(max(hs_per_kill, 1e-6), 1 - 1e-6)   # 2026-10-13 audit: exactly 0 or 1 = lgamma(0), a math domain error
     a, b = hs_per_kill * kappa, (1 - hs_per_kill) * kappa
     out = {}
     for k, pk in kills_pmf(lam_kills, scope, c).items():
@@ -126,19 +127,11 @@ def _hs_pmf_items(lam_kills, scope, hs_per_kill, kappa, c):
         tk = sum(terms)                                  # 1 up to rounding - renormalised so each k contributes exactly pk
         for y, t in enumerate(terms):
             out[y] = out.get(y, 0.0) + pk * t / tk
-    return tuple(out.items())
-
-
-def hs_pmf(lam_kills, scope, hs_per_kill, kappa=HS_KAPPA, c=None):
-    """Headshots: for each kill total k (kills_pmf), HS | k ~ BetaBinomial(k, a, b) with mean hs_per_kill and
-    concentration kappa - so HS <= kills always and every kill total is averaged over. Sums to exactly 1."""
-    hs_per_kill = min(max(hs_per_kill, 1e-6), 1 - 1e-6)   # 2026-10-13 audit: exactly 0 or 1 = lgamma(0), a math domain error
-    return dict(_hs_pmf_items(float(lam_kills), scope, float(hs_per_kill), float(kappa), None if c is None else float(c)))
+    return out
 
 
 def hs_probs(lam_kills, scope, hs_per_kill, line, kappa=HS_KAPPA, c=None):
     """(over, under, push) for a headshot line (HS | kills beta-binomial, averaged over kills)."""
-    hs_per_kill = min(max(hs_per_kill, 1e-6), 1 - 1e-6)
-    items = _hs_pmf_items(float(lam_kills), scope, float(hs_per_kill), float(kappa), None if c is None else float(c))
-    o = sum(v for y, v in items if y > line); u = sum(v for y, v in items if y < line)
-    return o, u, sum(v for y, v in items if y == line)            # exactly 0 on x.5 lines (no integer equals it)
+    pmf = hs_pmf(lam_kills, scope, hs_per_kill, kappa, c)
+    o = sum(v for y, v in pmf.items() if y > line); u = sum(v for y, v in pmf.items() if y < line)
+    return o, u, sum(v for y, v in pmf.items() if y == line)            # exactly 0 on x.5 lines (no integer equals it)
