@@ -1700,7 +1700,7 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, cou
         vpp = _view_push(q, forecasts, fid)
         ca = (nflpa.adjust(row["stat"], po, pu, vpp, mu, line, id(q) in pa_main, pa_ref)
               if pa_on and nflpa.on(league, row["stat"], model) else None)
-        ca = ca or board_view.calibrated(league, row["stat"], po, pu, vpp, model, mkc)
+        ca = ca or board_view.calibrated(league, row["stat"], po, pu, vpp, model, mkc, q.get("variant"))   # auto-tune: line class
         calfb = board_view.cal_unfitted(league, row["stat"], po, pu, vpp, model, ca)     # cf-1
         if ca:                                           # cal-mi-1 (REGISTER A8): every surface shows this chance
             ca["f"] = fid

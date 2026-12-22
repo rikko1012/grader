@@ -22,6 +22,7 @@ import os
 import time
 from pathlib import Path
 
+from . import autotune
 from . import new_sports_protocol as protocol
 from . import payouts, policy
 
@@ -156,6 +157,25 @@ def grade(sport, p_over, p_under, p_push, offered_sides, book, model_version, en
     platform; stat, scope and the forecast's model_artifact_sha256 complete the cohort (missing -> withheld)."""
     sides = tuple(s for s in ("over", "under") if s in (offered_sides or ()))
     po, pu = _decided(p_over, p_under, p_push)
+    # auto-tune-1221 >>> the sports service's daily self-fitted map for this sport, line class AND this forecast's model
+    # version / artifact (gradecore/autotune.py ns_key; AUTO_TUNE=0 / AUTO_TUNE_<SPORT>=0 / no own table = exactly as
+    # before). review 3: it can only LOWER a grade. The policy grades the raw pair and the tuned pair; the tuned grade is used
+    # only on the same side at a strictly LOWER chosen chance, with no larger stake, no letter where the raw grade had none
+    # and no staked letter where it had a Lean, and never for a raw chosen chance at or above autotune.KEEP_ABOVE (single-
+    # side offers included: the comparison is on the CHOSEN side). A higher tuned chance changes nothing members see: the
+    # letter always matches the chosen chance members are shown (chosen_p), and "chances" stays the raw checked pair
+    # (member._model_band compares it with the forecast, also after regate). The tuned pair and version ride in "auto_tune".
+    tuned = None
+    if po is not None:
+        block = autotune.live(sport)
+        three = autotune.adjust_three(sport, autotune.ns_key(stat, scope, model_version, model_artifact_sha256), p_over,
+                                      p_under, p_push, block=block, cls=variant) if block is not None else None
+        if three is not None and abs(sum(three) - 1) <= 1e-6:
+            tpo, tpu = _decided(three[0], three[1], three[2])
+            if tpo is not None:
+                tuned = {"v": autotune.tag(block), "chances": {"over": tpo, "under": tpu},
+                         "raw_chances": {"over": po, "under": pu}}
+    # <<< auto-tune-1221
     chances = {s: (po if s == "over" else pu) for s in sides} if po is not None else {}
     st = status(sport, model_version, env, platform=book, variant=variant, stat=stat, scope=scope,
                 model_artifact_sha256=model_artifact_sha256)
@@ -163,9 +183,17 @@ def grade(sport, p_over, p_under, p_push, offered_sides, book, model_version, en
             "platform": book, "variant": variant, "offered_sides": list(sides),
             "chances": chances, "label": MEMBER_LABEL, "explanation": CARD_EXPLANATION, "letter": None,
             "stake_units": 0.0, "slip_ok": False, "chosen_side": None, "chosen_p": None, "letters": False}
+    if tuned is not None:
+        base["auto_tune"] = dict(tuned, chances={s: tuned["chances"][s] for s in sides},
+                                 raw_chances={s: tuned["raw_chances"][s] for s in sides})
     if not st["letters"] or not sides or po is None:
         return {**base, "withheld": st["reasons"] or ["no decided chance"]}
     g = policy.grade_offer(po, pu, sides, book, variant=variant, flags=flags)
+    if tuned is not None:                               # auto-tune-1221 review 3: the tuned grade only where it is LOWER
+        gt = policy.grade_offer(tuned["chances"]["over"], tuned["chances"]["under"], sides, book, variant=variant,
+                                flags=flags)
+        if _lower_grade(g, gt):
+            g = gt
     gr = g["grade"]
     letter = gr.letter if gr is not None else None
     stake, label = (gr.stake_units if gr is not None else 0.0), g["label"]
@@ -180,3 +208,45 @@ def grade(sport, p_over, p_under, p_push, offered_sides, book, model_version, en
             "letter": letter, "stake_units": stake, "slip_ok": letter is not None and not st.get("open"),
             "label": label if letter is not None else MEMBER_LABEL,
             "reasons": list(gr.reasons) if gr is not None else [], "shared_policy": g["policy"]}
+
+
+def _lower_grade(g, gt):
+    """auto-tune-1221 review 3: True when the tuned grade gt may replace the raw grade g - same chosen side, a strictly lower
+    chosen chance, a raw chosen chance under autotune.KEEP_ABOVE, no larger stake, no letter where g had none and no
+    staked letter where g had a Lean."""
+    pr, pt = g.get("chosen_p"), gt.get("chosen_p")
+    if g.get("chosen_side") is None or gt.get("chosen_side") != g.get("chosen_side") or pr is None or pt is None:
+        return False
+    if not pt < pr or pr >= autotune.KEEP_ABOVE - 1e-12:
+        return False
+    gr, grt = g.get("grade"), gt.get("grade")
+    lr, lt = (gr.letter if gr is not None else None), (grt.letter if grt is not None else None)
+    sr, stt = (gr.stake_units if gr is not None else 0.0), (grt.stake_units if grt is not None else 0.0)
+    if stt > sr or (lr is None and lt is not None) or (lr == policy.LEAN and lt not in (None, policy.LEAN)):
+        return False
+    return True
+
+
+def fit_revision(sport):
+    """Opaque revision for member cache invalidation and validation races."""
+    return autotune.tag(autotune.policy_block(sport))
+
+
+def saved_fit_checker(sport):
+    """Freeze one policy revision for a snapshot. Only withdraw stale decisions.
+    No tables or adjusted probabilities are returned to the member service.
+    """
+    block = autotune.policy_block(sport)
+    revision = autotune.tag(block)
+
+    def current(policy_record, offer, forecast):
+        saved = policy_record.get("auto_tune")
+        if saved is not None:
+            return bool(block and isinstance(saved, dict) and saved.get("v") == revision)
+        if not block:
+            return True
+        key = autotune.ns_key(offer["stat"], offer["scope"], forecast["version"], forecast["artifact_sha256"])
+        return autotune.adjust_three(sport, key, forecast.get("p_over"), forecast.get("p_under"),
+                                     forecast.get("p_push"), block=block, cls=offer["variant"]) is None
+
+    return current

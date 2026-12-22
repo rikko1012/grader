@@ -72,6 +72,8 @@ ROUTES = {
     "/api/sports/admin/expansion/results": ("sports.expansion_settle:http_admin_results", ADMIN, ("GET",)),
     "/api/sports/admin/expansion/line_usual": ("sports.expansion_line_usual:http_admin", ADMIN, ("GET",)),
     "/api/sports/admin/expansion/links": ("sports.api_expansion_links:admin", ADMIN, ("GET",)),
+    "/api/sports/admin/auto_tune": ("sports.auto_tune_job:http_admin", ADMIN, ("GET",)),     # auto-tune-1221 status
+    "/api/sports/auto_tune": ("sports.auto_tune_job:http_served", MEMBER, ("GET",)),         # live soccer / tennis maps
     # ---- agent routes below: ONE line each, handler in sports/api_<NAME>.py ----
     "/api/sports/model/*": ("sports.api_model:model", MEMBER, ("GET",)),
     "/api/sports/admin/model/*": ("sports.api_model:admin_model", ADMIN, ("GET",)),

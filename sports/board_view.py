@@ -1145,8 +1145,55 @@ def price_age_hold(league, x, platform, seen, now):
 CAL_MODELS = ("sm-1",)                                 # mi-1 already uses the market; market-only views never change
 
 
-def calibrated(league, stat, po, pu, pp, model, mkc):
-    """THE displayed Grader chance at one quote. pc-1 (sports/model/chance_cal.py, owner decision 2026-11-05) first:
+def calibrated(league, stat, po, pu, pp, model, mkc, cls=None):
+    """THE displayed Grader chance at one quote: auto-tune-1221's daily self-fitted map first (auto_tune_view), else the
+    tested layers below (calibrated_base). Returns the same shape ({"po", "pu", "pp", "v", ...}) or None (raw shown)."""
+    base = calibrated_base(league, stat, po, pu, pp, model, mkc)
+    ca = auto_tune_view(league, stat, po, pu, pp, model, base, cls)
+    if ca:
+        return ca
+    return base
+
+
+def auto_tune_view(league, stat, po, pu, pp, model, base=None, cls=None):
+    """auto-tune-1221 (gradecore/autotune.py, owner 2026-12-21 "improve ... autonomously every day"): the league's daily
+    version, fitted by the sports service's auto-tune job on the RAW sm-1 chance of settled picks (per stat and side, bounded
+    0.02 a day, reverted automatically when the next results score worse). It replaces pc-1 / cal-tier / ac-2 for that league
+    (its first version stepped from them); a market whose cal-mi chance is ON keeps cal-mi (that chance uses the market
+    price, which the auto map never saw). None when AUTO_TUNE is off, AUTO_TUNE_<LEAGUE>=0, no live version, a cal-mi ON
+    market, or unusable inputs -> calibrated_base, byte-identical to before. Push mass unchanged; the side never changes.
+    review 2 (A): this one chance is both what members see and what the letter, stake and holds read (quote_x), so the daily
+    map may only LOWER the favoured side's chance against `base` (calibrated_base, the chance without auto-tune; else the
+    raw one): a tuned chance above it -> None (base serves). A market with no own rows has no table -> None as well."""
+    if model not in CAL_MODELS or po is None or pu is None or cls is None:
+        return None                                     # review 3 (F): a quote whose line class is not known is never mapped
+    try:
+        from gradecore import autotune
+        block = autotune.live(league)
+        if block is None:
+            return None
+        from .model import cal
+        if cal.market_on(league, stat):
+            return None
+        three = autotune.adjust_three(league, f"{stat}|full_game", po, pu, pp, block=block, cls=cls)   # the quote's line class
+        ref = (base["po"], base["pu"], base.get("pp", pp)) if base else (po, pu, pp)
+        if autotune.no_higher(three, ref) is None:
+            return None
+        # review 3: the quote holds (rg-1203 role, ue-1204 / bd-1204 / cw-1204 at ROLE_P, sg-2 at CERTAIN_P) read the shown
+        # pair and the raw one; a base layer that sits ABOVE the raw chance at or over ROLE_P may be what fires a hold, so
+        # the map never replaces it there (lowering it could release the hold)
+        top = max(ref[0], ref[1])
+        if top >= ROLE_P - 1e-12 and top > max(float(po), float(pu)) + 1e-12:
+            return None
+        return {"po": round(three[0], 6), "pu": round(three[1], 6), "pp": round(three[2], 6),
+                "raw": [round(float(po), 6), round(float(pu), 6), round(float(pp or 0.0), 6)],
+                "v": autotune.tag(block), "mode": "A", "src": "auto"}
+    except Exception:                                   # noqa: BLE001 - a calibration error never breaks a snapshot
+        return None
+
+
+def calibrated_base(league, stat, po, pu, pp, model, mkc):
+    """The displayed Grader chance before auto-tune-1221 (and while it is off). pc-1 (sports/model/chance_cal.py, owner decision 2026-11-05) first:
     every NBA / NFL sm-1 view (own forecast or line read) prints its chronologically fitted, held-out-tested calibrated
     chance; it supersedes cal-mi-1 for display while on. SPORTS_CHANCE_CAL=0 (or no valid pc-1 parameters) -> the
     previous rule: cal-mi-1 (sports/model/cal.py adjust) with the mv-1 market chance at that quote, then for NBA

@@ -182,7 +182,7 @@ def sheet_markets(player_file, history_games, platform, events, now):
                 ca = nflpa.adjust(row["stat"], po, pu, pp, src.get("projection_mean"), ln,
                                   tq0 is not None and nflpa.is_main(tq0) and any(z is tq0 for z in row.get("quotes") or []),
                                   nflpa.refs(row["stat"], row.get("quotes") or [], lambda z: snapshots.scout_view(z, forecasts)))
-            ca = ca or board_view.calibrated(lg, row["stat"], po, pu, pp, src.get("model_version") or "sm-1", mkc)
+            ca = ca or board_view.calibrated(lg, row["stat"], po, pu, pp, src.get("model_version") or "sm-1", mkc, cq.get("v"))
             calfb = board_view.cal_unfitted(lg, row["stat"], po, pu, pp, src.get("model_version") or "sm-1", ca)
             if ca:                                    # cal-mi-1 (REGISTER A8): the same displayed chance as the board
                 ca["f"] = src.get("forecast_id")

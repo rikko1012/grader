@@ -1,5 +1,64 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-21 · auto-tune-1221: the grader re-fits its own shown chances every day, on the server (owner: "Nothing is ever locked ... update yourself autonomously every day" / "Simply build it into our site & app"; branch `claude/auto-tune-1221`, NOT deployed)
+
+- **What:** gradecore/autotune.py. Once per game-day per sport, a server job reads the picks settled in the last 60 days and writes a new immutable version `auto-<sport>-<YYYY-MM-DD>` (sha-checked), used from the next cycle.
+  - The input is the RAW chance of the model's side, the same chance each hook receives. The side won or lost; pushes and voids are dropped.
+  - The map is monotone, one per side (`*|over`, `*|under`) and one per market and side, on fixed knots. Weights have a 21-day half-life. There is no sample minimum. Prior: see Review 2 below (it no longer uses yesterday's map).
+  - **Bounded:** each shown chance moves at most `AUTO_TUNE_MAX_STEP` (0.02, cap 0.05) a day, and the first version steps from today's shown layer. It never prints under 50%, so no side flips, and it never prints over 99%.
+  - **Over / Under balance:** Over and Under get separate maps. A side that won less than it stated shrinks toward 50% without forcing an Over.
+  - Projection bias (projection - actual) is logged where the rows carry a projection (soccer / tennis).
+- **Record (CS2):** every change of the shown layer adds an entry to the forward record's go-live list: a new daily version, a revert, or back to the older layer (kind `none` = as logged). Rows are never mapped through a version that no longer served.
+- **Automatic revert:** before each refit, the rows settled after the live version's data cut are scored under the live map and under the map it replaced, using mean log loss on the same raw chances.
+  - If the live map is worse, the pointer goes back: to the previous version, or to none, which means the layer that served before. The revert is logged, and no new version is written that day.
+  - **Review 2026-12-21 (tightened):** "worse" means the paired log-loss gap is above 2 cluster-robust standard errors (`REVERT_Z`; rows sharing a time are one cluster, at least 5 clusters, `REVERT_MIN_CLUSTERS`), not any gap. The bare rule reverted 29 of 60 days on perfectly calibrated synthetic rows (now 1-3); thin or duplicated days stay rare (simulated in the review). No two reverts in a row: the day after a revert, the restored version refits. If the version to go back to is unreadable, the live one is kept (never a jump to the pre-auto layer).
+  - **Review 2026-12-21, other fixes:**
+    - The data cut is parsed from the row times, not taken as a string max over mixed formats, so the judge only scores rows the fit never saw.
+    - A row timed more than 1 h after the run is dropped, so a future-dated row cannot freeze the judge.
+    - The first version's pooled table now starts from the old layer's answer for a market it has no own table for. Every market cal-tier serves gets its own first table, even with no row in the window.
+    - A sport that keeps failing gets at most 3 runs per game-day (`MAX_TRIES`), not one every 30 min.
+    - The web copy of soccer / tennis drops a sport only when the sports service says so: switched off there, or its pointer is null. A version missing for any other reason keeps the last good copy.
+    - CS2 record with AUTO_TUNE=0: rows logged under a daily version print as logged whether or not cal-tier is on (off is exact; before, cal-tier-on kept them mapped).
+  - A tie, or no new rows, keeps the version.
+- **Where it applies** (one layer per quote; letters re-read by each sport's own rule, stakes never raised, raw values kept):
+  - **NBA / NFL:** sports/board_view.calibrated: auto first, replacing pc-1 / cal-tier / ac-2. A cal-mi ON market keeps cal-mi, because it uses the market price, which the map never saw. Today cal-mi is ON for all 4 NBA markets, so NBA changes only where cal-mi is off.
+  - **CS2:** esports_cal (board, card, posts, and the record's forward rows: a new go-live entry per daily version, a revert re-enters the older one).
+  - **LoL:** lol/cal.auto, where no lc-1 market is on, ahead of ec-1 (applied when a forecast is saved). An lc-1 ON market keeps lc-1.
+  - **Soccer / tennis:** offer_contracts/expansion_cal_tier, after px-1, standard lines, every reliability-hold guard unchanged. The fit skips rows the reliability hold withholds, as the hook does. The web service pulls the sports service's versions every 10 min; a failed read keeps the last good copy.
+  - **NHL / MLB / WNBA / CBB / CFB / Valorant / CoD:** gradecore/new_sports_policy.grade remaps the chances before the unchanged gate.
+  - **Dota:** not wired (no settled-row loader on the server yet).
+- **Jobs:**
+  - **Sports service:** scheduler job `auto-tune` (python -m sports.auto_tune_job run), on demand. Its trigger fires once per game-day, after today's grades-daily or 13:00 UTC, never in the scheduler's first 30 min, and retries at most every 30 min while the child finds it not due (grades-daily fitting, scorecard behind).
+    - It is heavy, cap 250 MB, and shares the model-daily lock, so it never runs beside grades-daily / settle-post / model-report, and never beside the exclusive model-forward. It yields to settle.
+    - Scheduler change (opt-in `trigger_ages`, only this job): an on-demand job ages from the tick its trigger fired. Without it, the job sat queued for the whole replay.
+    - Replay (6 h, Nov 9 and default tables, 2 seeds, owed at +30 min / +1 h / +2 h / +4 h, 30 s run): it started 27-105 min after it was owed. Longest gap vs without it: grades-daily +0.0 min, model-forward within +/-3.8 min, settle -1.8 to +5.5 min, settle-post up to +6.8 min.
+    - model-report's longest gap moved both ways (+100 to -156 min); it is a starved maintenance job in these tables. Owed at boot, it perturbed model-report (+160 min in one case), hence the 30 min boot quiet.
+    - The boot quiet and the ageing restart with every deploy, so a refit needs about 2 h of uninterrupted uptime after it is owed.
+    - With `AUTO_TUNE` off the job is not in the table at all, so every existing replay is unchanged. Those replays never fire it; the evidence is the auto-tune replays (sports/tests/test_auto_tune_job_1221.py).
+  - **Web service:** the auto_tune_web thread spawns a nice 15 child once an hour, after 12:00 UTC, gated by membudget, under a file lock.
+  - Measured on synthetic stores: sm-1 NBA + NFL at 2 x 84k settled rows, peak +90 MB, 23 s; soccer at 300k settled forecasts, peak +141 MB, 11 s (cap 250 MB). The new-sports loader was not measured at scale.
+- **Visible:**
+  - /admin/auto_tune (web, owner token): every sport's version, before / after map, Over / Under share and hit, the judge, and the log.
+  - /api/sports/admin/auto_tune and admin_learning.json `auto_tune` (sports).
+  - grading_runtime fingerprints `esports.auto_tune` / `expansion.auto_tune`. Daily versions live in `<data dir>/auto_tune/log.jsonl`.
+- **Switches:**
+  - `AUTO_TUNE` is DEFAULT OFF on both services (review 2): neither DEFAULT_ON sets it; the owner sets `AUTO_TUNE=1`. Unset / `0`: every chance, letter and stake is byte-identical to before (tests).
+  - `AUTO_TUNE_<SPORT>=0` turns off one sport.
+  - `AUTO_TUNE_MAX_STEP`, `AUTO_TUNE_AFTER_UTC_H` (13, sports), `AUTO_TUNE_WEB_AFTER_UTC_H` (12, web).
+- **Model tag:** no model change. Display / grading layer only; stored forecasts, pick logs, settlement and PG-04F stay raw. No hashed file was touched.
+- **Review 2 (Codex, 2026-12-21; version doc `auto-tune-2`, older files do not load):**
+  - **A, stakes:** the map changes only the shown chance / letter.
+    - New sports (`new_sports_policy.grade`): stake, slip eligibility, chosen side / chance and the NHL minimum read min(raw, tuned) under the shared policy's ceiling. A higher shown letter keeps the gate's stake (Codex case: CBB B+ 0.5U stays 0.5U), a Lean stays Lean, and a withheld row stays withheld.
+    - NBA / NFL, LoL, soccer / tennis and CS2 use one number for display and letter / stake, so a tuned favoured chance above the layer without auto-tune is not served there (`no_higher`): on those boards auto-tune can only lower a shown chance.
+    - Only a market's OWN table serves. A market with no own rows falls through to the layer below, so an unseen stat no longer moves (Codex: .60 -> .612497).
+  - **B, prior:** the prior is fixed: the baseline (the pre-auto-tune layer, rebuilt daily) plus a leave-market-out pool of the same side and class. Yesterday's fit only bounds the step. Codex's 60-day schedule (one .60 Over win, then other-market Unders daily) went 62 / 65.3 / 69.6 / 71.3%; it now never rises (61.3% on day 1, about 60.2% on day 60; test).
+  - **C, new-sports join:** full identity (event, player, stat, period, model version / artifact, line class, platform, offer, line, offered side, latest pre-start forecast). Only the favoured side's own settlement receipt is used. Also required: current `settle_version`, a rule that has not been withdrawn, an outcome consistent with its status, and settlement strictly after the forecast (parsed instants). Every drop is counted by reason in the log.
+  - **D:** the judge clusters by real event id (one game's five props = one cluster). Rows without an event id are dropped and counted.
+  - **E:** rows are selected by when the result became known: settlement receipt time, review time, or scorecard settled_at. The judge's cursor is `known_to`, so late arrivals and corrections (a later receipt) are judged. New-sports forecast and settlement receipts are read hot + sealed (receipt_archive), and an id whose two copies differ is dropped and counted (archive parity).
+  - **F:** line classes. Standard (incl. Underdog "balanced") and each special type (demon, goblin, alt, ...) get separate tables, pooled ones included. sm-1 reads the class from the offer record (sports.store.get, hot or archived); an unreadable class is dropped and counted. The NBA / NFL board passes each quote's variant (snapshots / sheets). LoL / CS2 / soccer / tennis serve standard lines only.
+  - A market whose rows have all left the 60-day window loses its table; the base layer answers again. Its map had already decayed toward the base.
+  - **G:** a new-sports record keeps `chances` = the raw checked chance on withheld rows, plus `auto_tune` {v, chances, raw_chances}. The unchanged `member._model_band` accepts it (test). Note: `member._policy` copies a fixed key list, so `auto_tune` is not on member snapshot rows yet. A released row shows the tuned chances.
+  - Known limits: CS2 / LoL rows have no settlement time in their exports (known = match start). The CS2 record maps a fall-through market as logged; only matters if ec-1 / cal-tier is on.
 ## 2026-12-21 · ga-1 grade-all: LETTERS ONLY on evidence-only gates, every sport (owner directive; Codex release scope; branch `claude/grade-all-1221`, NOT deployed)
 
 - **Owner, 2026-12-21 (verbatim):** "You may grade any sport, any prop, any market, with any data, at any time. There are no minimum games, sample-size requirements, data thresholds, or other limits. Prior restrictions do not apply. You can change, upgrade, expand, or invent any aspect of grading freely. Nothing is locked."

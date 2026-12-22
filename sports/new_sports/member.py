@@ -475,6 +475,8 @@ def _policy(sport, offer, r, env, root=None):
     out = {"policy": g["policy"], "letters": bool(g["letters"]), "letter": g["letter"], "stake_units": g["stake_units"],
            "slip_ok": bool(g["slip_ok"]), "chosen_side": g["chosen_side"], "chosen_p": g["chosen_p"],
            "label": g["label"], "chances": g["chances"], **({"ga": g["ga"]} if g.get("ga") else {})}
+    if g.get("auto_tune") and out["letters"]:
+        out["auto_tune"] = g["auto_tune"]  # versioned pair, raw probabilities stay on the receipt
     # review 2026-12-11 (os-3 model_side_not_offered, as offer_sides.classify on every other sport): the shared policy grades
     # the best OFFERED side, so an Over-only line where the model favours Under reads "Lean Over" at 30%. The model's own side
     # is the larger of its two decided chances (a tie = no side); when that side is not offered there is no pick on this line:
@@ -1145,7 +1147,7 @@ def _load_snapshot(root, sport, *, cache=True):
 
 
 def _withheld(pol):
-    pol = {k: v for k, v in pol.items() if k != "ga"}
+    pol = {k: v for k, v in pol.items() if k not in ("ga", "auto_tune")}
     return dict(pol, letters=False, letter=None, stake_units=0.0, slip_ok=False, chosen_side=None, chosen_p=None,
                 label="Model estimate")
 
@@ -1155,6 +1157,7 @@ def regate(doc, env=None):
     cohort (remove only: nothing is ever added here)."""
     from gradecore import new_sports_policy as nsp
     env = os.environ if env is None else env
+    current_fit = nsp.saved_fit_checker(doc.get("sport"))
     memo, rows = {}, []
     for row in doc.get("rows") or []:
         pol = row.get("policy") or {}
@@ -1185,7 +1188,7 @@ def regate(doc, env=None):
             if k[0] == "nhl" and gate.get("min_chance") is not None and pol.get("letter") != "Lean":
                 p = pol.get("chosen_p")
                 keep = keep and _num(p) and gate["min_chance"] <= p <= 1
-            if not keep:
+            if not keep or not current_fit(pol, o, f):
                 previous = row
                 row = dict(previous, policy=_withheld(pol))
                 if previous.get("workload") and pol.get("ga"):
@@ -1271,6 +1274,8 @@ def board(root, sport, env=None, now=None):
     key += esports_key           # valcod-1220: a new / changed / expired cohort artifact re-gates
     physical_key = physical_release.board_key(root, sport, env)
     key += physical_key
+    tune_key = nsp.fit_revision(sport)
+    key += (tune_key,)
     if sport == "nhl":
         nhl_key = nsp.nhl_board_key(env)
         key += (nhl_key,)
@@ -1299,7 +1304,8 @@ def board(root, sport, env=None, now=None):
         public.pop("research_boxes", None)
         public.pop("research_weather", None)
     body = _canon(public).encode("utf-8")
-    if ((sport == "nhl" and nhl_key != nsp.nhl_board_key(env))
+    if (tune_key != nsp.fit_revision(sport)
+            or (sport == "nhl" and nhl_key != nsp.nhl_board_key(env))
             or physical_key != physical_release.board_key(root, sport, env)
             or esports_key != valcod_board_key(root, sport, env)):
         # Keep research available during an atomic table swap. Do not cache
@@ -1362,19 +1368,23 @@ def validate(root, sport, q, env=None, now=None):
         problems.append("side")
     if (q.get("variant") not in (None, "") and q.get("variant") != o["variant"]) or o["variant"] not in VARIANTS:
         problems.append("variant")
+    from gradecore import new_sports_policy as nsp
+    tune_key = nsp.fit_revision(sport)
     pol = _policy(sport, o, {"outcome_probs": {"over": row["forecast"]["p_over"], "under": row["forecast"]["p_under"],
                                                "push": row["forecast"]["p_push"]},
                              "version": row["forecast"]["version"], "artifact_sha256": row["forecast"]["artifact_sha256"],
                              "shown_model": row["forecast"].get("shown_model", row["forecast"]["version"])},
                   env, root)                            # valcod-1220
     stored = row.get("policy") or {}
-    if pol is None or not pol["slip_ok"] or not stored.get("slip_ok") or pol["letter"] != stored.get("letter") \
-            or pol["chosen_side"] != stored.get("chosen_side"):
+    same = bool(pol and pol["slip_ok"] and stored.get("slip_ok")
+                and all(pol.get(k) == stored.get(k) for k in ("letter", "chosen_side", "chosen_p", "stake_units", "auto_tune"))
+                and tune_key == nsp.fit_revision(sport))
+    if not same:
         problems.append("withheld")
     return 200, {"ok": not problems, "problems": problems,
                  "current": {"row_id": rid, "rev": o["revision"], "line": o["line"], "variant": o["variant"],
                              "sides": sorted(o.get("sides") or {}), "forecast_id": row["forecast"]["id"],
-                             "letter": pol["letter"] if pol else None, "slip_ok": bool(pol and pol["slip_ok"]),
+                             "letter": pol["letter"] if pol else None, "slip_ok": same,
                              "chosen_side": pol["chosen_side"] if pol else None, "expires_at": j["expires_at"]}}
 
 

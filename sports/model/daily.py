@@ -369,7 +369,14 @@ def admin_view():
     except (OSError, ValueError):
         pass
     obj, _ = containment.load()
-    return {"version": VERSION, "register": REGISTER, "headline": st.get("headline"),
+    try:                                                # auto-tune-1221: the daily self-refit's live versions + last events
+        from gradecore import autotune
+        full = autotune.status(tail=20)
+        auto = {k: full[k] for k in ("version", "flag", "state", "log")}
+        auto["live"] = {s: (v or {}).get("version") for s, v in (full.get("live") or {}).items()}
+    except Exception as e:                              # noqa: BLE001 - the admin copy never fails the job
+        auto = {"error": type(e).__name__}
+    return {"version": VERSION, "register": REGISTER, "headline": st.get("headline"), "auto_tune": auto,
             "generated_at": st.get("gradecheck_at"), "game_day": st.get("last_day"),
             "containment": containment.snapshot(), "containment_log": ((obj or {}).get("log") or [])[-20:],
             "cal_mi_log": tail, "daily": {k: st.get(k) for k in ("last_day", "last_run_at", "data_as_of", "last_skip",

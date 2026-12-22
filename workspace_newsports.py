@@ -241,6 +241,20 @@ def _graded(row):
     if not (pol.get("letters") and pol.get("letter") and (pol.get("slip_ok") or opened) and side in (o.get("sides") or {})
             and _num(pol.get("chosen_p")) and _num(pol.get("stake_units"))):
         return None
+    raw = pol["chosen_p"]
+    tuning = pol.get("auto_tune")
+    if tuning is not None:
+        if (not isinstance(tuning, dict) or not isinstance(tuning.get("v"), str) or not tuning["v"]
+                or side not in ("over", "under") or not isinstance(tuning.get("raw_chances"), dict)
+                or not isinstance(tuning.get("chances"), dict)):
+            return None
+        raw, adjusted = tuning["raw_chances"].get(side), tuning["chances"].get(side)
+        mass = f["p_over"] + f["p_under"]
+        if (not _num(raw) or not _num(adjusted) or not 0 <= adjusted <= 1 or not 0 <= raw <= 1
+                or mass <= 0
+                or pol["chosen_p"] not in (raw, adjusted) or pol["chosen_p"] > raw
+                or (pol["chosen_p"] != raw and pol["chosen_p"] < .5)):
+            return None
     ms, _ = offer_sides.model_side({"p_over": f.get("p_over"), "p_under": f.get("p_under")})
     if ms is not None and ms not in (o.get("sides") or {}):
         return None
@@ -251,7 +265,7 @@ def _graded(row):
     po, pu = f["p_over"], f["p_under"]
     if (side not in ("over", "under") or (ms and side != ms) or po + pu <= 0
             or not 0 <= pol["chosen_p"] <= 1
-            or abs(pol["chosen_p"] - (po if side == "over" else pu) / (po + pu)) > 1e-6):
+            or abs(raw - (po if side == "over" else pu) / (po + pu)) > 1e-6):
         return None
     return pol["letter"], float(pol["stake_units"]), side, float(pol["chosen_p"])
 
@@ -672,13 +686,15 @@ def _record(row, sport, shared=None):
             sc.update(ga=GA_MARK, units=0.0, stake_reason=GA_STAKE_TEXT)
             # The original hold and both numbers survive disagreement. Never
             # convert a failed identity, unavailable side or withheld reading.
+            tuning = row["policy"].get("auto_tune")
+            raw_p = tuning["raw_chances"][g[2]] if tuning else g[3]
             if (descriptive_letter(row["policy"]) and not row.get("inferred_roster")
                     and sc.get("side") == g[2] and rec["offer"][g[2]]["offered"]
                     and (sc.get("hold") or {}).get("short") == "Model estimate"
                     and not any(sc.get(k) for k in ("rotation_split", "chance_withheld", "reliability", "letter_held"))
                     and (sc.get("offer_fact") or {}).get("actionable") is not False
                     and _num(sc.get("p_side")) and 0.5 < g[3] < 1
-                    and abs(f["p_" + g[2]] / decided - g[3]) < 1e-6):
+                    and abs(f["p_" + g[2]] / decided - raw_p) < 1e-6):
                 sc.update(grade=g[0], hold=None)
         if (os.environ.get("SCOUT_MODEL_BANDS", "1") == "1"
                 and row.get("model_grade") in ("A+", "A", "A-", "B+", "B", "Lean")
@@ -689,6 +705,13 @@ def _record(row, sport, shared=None):
                 and (sc.get("offer_fact") or {}).get("actionable") is not False
                 and _num(sc.get("p_side")) and sc["p_side"] > 0.5):
             sc["model_grade"] = row["model_grade"]
+    if g is not None and rec["scout"].get("grade") and row["policy"].get("auto_tune"):
+        # Only after the raw forecast and any workload guards passed, expose the
+        # chosen pair, leaving the source forecast and push probability intact.
+        _, _, side_name, p = g
+        rec["scout"].update(p_side=p, p_over=p if side_name == "over" else 1 - p,
+                            p_under=p if side_name == "under" else 1 - p,
+                            auto_tune_version=row["policy"]["auto_tune"]["v"])
     return rec
 
 

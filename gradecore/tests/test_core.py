@@ -60,8 +60,11 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
     # committed tables); the projection, the pick log and every logged forecast stay the model's own.
     # cal-tier-1220 (owner PDF 2026-12-20): the shown chance per grade tier - the same display-only boundary, reading ONLY
     # gradecore.cal_tier (the committed tables). sports/board_view.py reads it for the NBA display chance (never capture).
-    calibration = {'esports_cal.py', 'lol/cal.py', 'lol/center/forecast.py', 'sports/board_view.py'}
-    cal_mods = {'chance_cal', 'cal_tier'}
+    # auto-tune-1221 (owner 2026-12-21): the daily self-fitted map (gradecore.autotune) - the same display-only boundary; its
+    # two runners (sports/auto_tune_job.py, auto_tune_web.py) and the grades-daily admin view read it with the committed tables.
+    calibration = {'esports_cal.py', 'lol/cal.py', 'lol/center/forecast.py', 'sports/board_view.py',
+                   'sports/auto_tune_job.py', 'auto_tune_web.py', 'sports/model/daily.py'}
+    cal_mods = {'chance_cal', 'cal_tier', 'autotune'}
     for p in list(ROOT.glob("*.py")) + list((ROOT / "sports").rglob("*.py")) + list((ROOT / "lol").rglob("*.py")):
         if 'tests' in p.parts:
             continue
