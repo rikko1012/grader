@@ -55,7 +55,7 @@ def pack(data):
     return {"capture": packed}
 
 
-def decode(body, now=None, max_age=120):
+def _decode_full(body, now=None, max_age=120):
     now = now or now_utc()
     s = body["capture"]
     if not isinstance(s, str) or len(s) > MAX_PACKED:
@@ -77,11 +77,16 @@ def decode(body, now=None, max_age=120):
         if ev is None or not str(ev.provider_event_id).isdigit():
             raise ValueError("invalid event")
         # Run the SAME strict parser before acceptance; quotes themselves are never trusted from the sender.
-        hardrock.parse_props(d["event"], ev, d["league"], lad)
+        offers = hardrock.parse_props(d["event"], ev, d["league"], lad)
     except (zlib.error, UnicodeError, AttributeError, IndexError) as e:
         raise ValueError("invalid capture") from e
-    return {"id": hashlib.sha256(raw).hexdigest(), "observed_at": d["observed_at"],
-            "league": d["league"], "event_id": ev.provider_event_id, "capture": s}
+    entry = {"id": hashlib.sha256(raw).hexdigest(), "observed_at": d["observed_at"],
+             "league": d["league"], "event_id": ev.provider_event_id, "capture": s}
+    return entry, ev, offers
+
+
+def decode(body, now=None, max_age=120):
+    return _decode_full(body, now=now, max_age=max_age)[0]
 
 
 def status():
@@ -183,13 +188,9 @@ def read_batches(db, league, now):
     for row in rows:
         entry = json.loads(row["value"])
         try:
-            if decode(entry, now=now, max_age=MAX_AGE)["league"] != league:
+            validated, ev, offers = _decode_full(entry, now=now, max_age=MAX_AGE)
+            if validated["league"] != league:
                 continue
-            d = json.loads(zlib.decompress(base64.b64decode(entry["capture"])))
-            ev = hardrock.event_of(d["event"], league, now)
-            if ev is None:
-                continue
-            offers = hardrock.parse_props(d["event"], ev, league, hardrock.ladder(d["ladder"]))
             yield FetchResult(events=[ev], offers=offers, http_status=200, observed_at=entry["observed_at"])
         except (ValueError, TypeError, KeyError, OverflowError):
             continue

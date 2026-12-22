@@ -399,12 +399,13 @@ function autoFind(id) {
 }
 async function autoAct(a, id) {
   const s = autoFind(id); if (!s || A.busy) return;
-  const k = sigOf(s);
+  const k = sigOf(s), sameAuto = () => sigOf(autoFind(id)) === k;
   A.busy = id; A.msg[k] = 'Checking current offers…'; render();
   try {
     const slip = await C.autoSlip(s);
-    if (a === 'auto-add') { await C.useGenerated(slip); A.msg[k] = 'Added. Your ' + (slip.platform === 'prizepicks' ? 'PrizePicks' : 'Underdog') + ' slip now holds these picks.'; }
-    else if (a === 'auto-open') { await C.openEV(slip); A.msg[k] = 'Current offers checked. Review the app before submitting.'; }
+    if (!sameAuto()) return;
+    if (a === 'auto-add') { const res = await C.useGenerated(slip, sameAuto); if (res && sameAuto()) A.msg[k] = 'Added. Your ' + (slip.platform === 'prizepicks' ? 'PrizePicks' : 'Underdog') + ' slip now holds these picks.'; }
+    else if (a === 'auto-open') { const res = await C.openEV(slip, sameAuto); if (res && sameAuto()) A.msg[k] = 'Current offers checked. Review the app before submitting.'; }
     else {
       await C.checkEV(slip);
       const text = [`${slip.platform === 'prizepicks' ? 'PrizePicks' : 'Underdog'} ${ENTRY[slip.entry_type] || slip.entry_type} · ${slip.legs.length} picks`,
@@ -594,20 +595,23 @@ function onClick(e) {
   if (a === 'page') { const step = Number(b.dataset.step); if (b.dataset.kind === 'market') marketPage = Math.max(0, marketPage + step); else modelPage = Math.max(0, modelPage + step); return render(); }
   if (a === 'auto-add' || a === 'auto-copy' || a === 'auto-open') return autoAct(a, id);
   if (a === 'copy-generated' || a === 'open-generated') {
-    const slip=generatedBatch?.slips[Number(id)];if(!slip||draftBusy)return;
+    const batch=generatedBatch, idx=Number(id), slip=batch?.slips[idx];if(!slip||draftBusy)return;
+    const sameBatch=()=>generatedBatch===batch&&generatedBatch?.slips[idx]===slip, evQuery=batch.options?.evQuery;
     const exp=slipExpiry(slip,S.doc);
     if(exp!=null&&exp<=nowMs()){draftMessage='The book prices behind this slip are too old. Generate again for current prices.';return render();}
     draftBusy=true;draftMessage='Checking current book prices and offers…';render();
     Promise.resolve().then(async()=>{
-      await recheckPrices(slip,generatedBatch.options.evQuery);      /* book prices first (C10), then the app's offer and entry */
+      await recheckPrices(slip,evQuery);      /* book prices first (C10), then the app's offer and entry */
+      if(!sameBatch())return;
       await C.checkEV(slip);
-      if(a==='open-generated'){await C.openEV(slip);draftMessage='Current offers checked. Review the app before submitting.';}
+      if(!sameBatch())return;
+      if(a==='open-generated'){const res=await C.openEV(slip,sameBatch);if(res&&sameBatch())draftMessage='Current offers checked. Review the app before submitting.';}
       else {
         const text=[`${slip.platform==='prizepicks'?'PrizePicks':'Underdog'} ${slip.entry_type} · ${slip.legs.length} picks`,
           ...slip.legs.map(l=>`${l.player}: ${side(l.side)} ${l.line} ${l.stat_label} · ${l.period_label} · ${l.event_label}`)].join('\n');
-        await navigator.clipboard.writeText(text);draftMessage='Rechecked and copied. No entry has been placed.';
+        await navigator.clipboard.writeText(text);if(sameBatch())draftMessage='Rechecked and copied. No entry has been placed.';
       }
-    }).catch(e=>{draftMessage=e.doc?.error||e.message||'Could not verify this slip. Generate again.';})
+    }).catch(e=>{if(sameBatch())draftMessage=e.doc?.error||e.message||'Could not verify this slip. Generate again.';})
       .finally(()=>{draftBusy=false;render();});return;
   }
   if (a === 'generate') {

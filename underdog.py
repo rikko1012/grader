@@ -310,13 +310,29 @@ def stamp(t=None):
     return datetime.fromtimestamp(time.time() if t is None else t, timezone.utc).isoformat(timespec="seconds")
 
 
+_DEFAULT_REQUESTS_GET = None
+_SESSION = None
+
+
+def _http_get(url, **kw):
+    global _DEFAULT_REQUESTS_GET, _SESSION
+    import requests
+    if _DEFAULT_REQUESTS_GET is None:
+        from requests import api as _rapi
+        _DEFAULT_REQUESTS_GET = _rapi.get
+    if requests.get is _DEFAULT_REQUESTS_GET:
+        if _SESSION is None:
+            _SESSION = requests.Session()
+        return _SESSION.get(url, **kw)
+    return requests.get(url, **kw)
+
+
 def _refresh():
     global _IDS
-    import requests
     import feedgate
     try:
         # feeds-noblock-1221: through the web service's shared Underdog gate (FEEDGATE=0 = the plain read as before)
-        r = feedgate.wrap_get(requests.get, "web")(URL, headers=HEADERS, timeout=25)
+        r = feedgate.wrap_get(_http_get, "web")(URL, headers=HEADERS, timeout=25)
         r.raise_for_status()
         body = r.json()
         rows = parse(body)
@@ -333,7 +349,7 @@ def _refresh():
         _log_moves(rows)
         _opening(rows)
         with _LOCK:
-            _BOARD.update(at=time.time(), rows=rows, error=None, fails=0, retry_after=0.0)
+            _BOARD.update(at=time.time(), rows=rows, error=None, fails=0, retry_after=0.0, held=False)
             _IDS = ids                                  # one swap: a reader sees the old or the new map, never half
     except Exception as e:                              # keep the last board; the next read waits next_wait()
         with _LOCK:
@@ -341,8 +357,9 @@ def _refresh():
                 # feeds-noblock-1221: the shared gate sent nothing (hold / budget / pace) - not a failed read
                 _BOARD["tried"] = time.time()
                 _BOARD["retry_after"] = max(0.0, float(e.wait))
+                _BOARD["held"] = True
                 return
-            _BOARD.update(error=f"{type(e).__name__}: {str(e)[:160]}", at=_BOARD["at"] or 0.0)
+            _BOARD.update(error=f"{type(e).__name__}: {str(e)[:160]}", at=_BOARD["at"] or 0.0, held=False)
             _BOARD["tried"] = time.time()
             _BOARD["fails"] = _BOARD.get("fails", 0) + 1
             _BOARD["retry_after"] = _retry_after(e)
@@ -369,6 +386,8 @@ def next_wait(now=None):
     after a success), the bounded failure backoff once it is stale; never less than a (bounded) provider Retry-After."""
     now = time.time() if now is None else now
     n = _BOARD.get("fails", 0)
+    if _BOARD.get("held") and not n:
+        return max(1.0, _BOARD.get("retry_after") or 0.0)
     fresh = bool(_BOARD.get("at")) and now - _BOARD["at"] < STALE_S
     wait = REFRESH if n <= 1 or fresh else min(BACKOFF_MAX, REFRESH * 2 ** (n - 1))
     return max(wait, _BOARD.get("retry_after") or 0.0)

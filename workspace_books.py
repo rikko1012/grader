@@ -307,7 +307,9 @@ def derive(pid, label, kind, sport, recs, line, over, under, source_at, observed
             chance, hist = read(base, line)
         except Exception:                          # noqa: BLE001 - a failed read shows the line without them, never a wrong number
             chance, hist = None, None
-    r = copy.deepcopy(base)
+    r = dict(base, market=dict(base["market"]), scout=copy.deepcopy(base["scout"]))
+    if "history" in base and isinstance(base["history"], dict):
+        r["history"] = dict(base["history"])
     # A different app has different entry terms, even when the threshold matches.
     r.pop("parity", None)
     m = r["market"]
@@ -628,12 +630,16 @@ def build(srv, sport, pid, now=None):
         read = reader(srv, sport, s)
         newest = read_at = None
         own = own_records(s, pid) if own_on() else None
+        recs_memo = {}
         for k, b, x in quotes:
             cov["offers"] += 1
             t = _ts(b.get("seen_at"))
             if t is not None and t <= now:
                 read_at = t if read_at is None or t > read_at else read_at
-            got = _recs_of(s, props, x)
+            pk = (x.get("e"), x.get("pkey"), x.get("st"), x.get("scope"))
+            got = recs_memo.get(pk)
+            if got is None:
+                got = recs_memo[pk] = _recs_of(s, props, x)
             if t is None or now - t > quote_stale_after(p["feed"], got, now):
                 cov["stale"] += 1
                 continue
@@ -771,12 +777,16 @@ def build_cut_page(srv, sport, pid, cursor, now=None, limit=CUT_PAGE):
     elig = _cut_eligible(s, pid, p, now, _shown_keys(s, pid))
     page = elig[cursor:cursor + limit]
     props, read, cov, out = s.get("props") or {}, reader(srv, sport, s), {"same_line": 0}, []
+    recs_memo = {}
     now_dt = datetime.fromtimestamp(now, timezone.utc)
     for k, d, m, q, view in page:
         q = ws.price_age_hub(sport, q, now_dt)[0] if ws.price_age_hub_on() else q    # po-1204 at this read's clock
         rec, x = ws.record_of(sport, d, m, q, view)
         ws.board_parity.attach(rec)
-        got = _recs_of(s, props, x)
+        pk = (x.get("e"), x.get("pkey"), x.get("st"), x.get("scope"))
+        got = recs_memo.get(pk)
+        if got is None:
+            got = recs_memo[pk] = _recs_of(s, props, x)
         if not got:
             continue
         o = rec["offer"]
@@ -1047,7 +1057,11 @@ def line_doc(srv, sport, pid, oid):
         return 404, {"error": "not found"}
     doc = json.loads(got[1])
     recs, s = records(srv, sport)
-    brec = next((r for r in recs or [] if r["offer"]["platform"] == base.get("platform") and str(r["offer"].get("offer_id")) == str(base.get("offer_id"))), None)
+    idx_entry = ((s or {}).get("index") or {}).get((base.get("platform"), str(base.get("offer_id"))))
+    if idx_entry and idx_entry.get("rec"):
+        brec = json.loads(idx_entry["rec"])
+    else:
+        brec = next((r for r in recs or [] if r["offer"]["platform"] == base.get("platform") and str(r["offer"].get("offer_id")) == str(base.get("offer_id"))), None)
     ser, bx = series_of(srv, sport, s, brec) if brec else (None, None)
     line, same = rec["offer"]["line"], bool((rec.get("extra") or {}).get("same_line_as"))
     h = rec.get("history") or {}
@@ -1154,7 +1168,11 @@ def coverage(srv, sports=("cs2", "lol", "nba", "nfl")):
             if sport not in sports:
                 continue
             try:
-                st, doc = build(srv, sport, pid)
+                if srv is not None and hasattr(srv, "shared"):
+                    st, body = board(srv, sport, pid)
+                    doc = json.loads(body)
+                else:
+                    st, doc = build(srv, sport, pid)
             except Exception as e:                 # noqa: BLE001 - one sport failing never hides the others
                 out.setdefault(pid, {})[sport] = {"error": type(e).__name__}
                 continue

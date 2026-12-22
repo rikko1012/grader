@@ -54,7 +54,7 @@ def hardrock_on(env=None):
     server may read. Only "1" turns it on (today's collector, unchanged); unset / anything else = off: nothing is registered
     and every table is exactly main's. The ONE reader of the flag (hardrock.enabled and SOURCES below use it)."""
     env = __import__("os").environ if env is None else env
-    return (env.get("SPORTS_HARDROCK") or "").strip() == "1"
+    return (env.get("SPORTS_HARDROCK") or "").strip() == "1" or (env.get("SPORTS_HARDROCK_RELAY") or "").strip() == "1"
 
 
 # Hard Rock Bet (books/hardrock.py, more-books-1209): listed ONLY when hardrock_on() (read at import, the worker's start), so

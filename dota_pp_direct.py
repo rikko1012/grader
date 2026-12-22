@@ -178,7 +178,7 @@ def _refresh(gen):
         with _LOCK:
             if gen != _B["gen"]:
                 return
-            _B.update(at=now, body=body, seen=seen, error=None, fails=0, retry_after=0.0)
+            _B.update(at=now, body=body, seen=seen, error=None, fails=0, retry_after=0.0, held=False)
         try:                                            # persistence never fails the read; counted instead
             _save_snapshot(body, seen)
         except Exception:
@@ -192,8 +192,10 @@ def _refresh(gen):
             if gen == _B["gen"] and getattr(e, "held", False) and hasattr(e, "until"):
                 # feeds-noblock-1221: the shared gate sent nothing (hold / budget / pace) - not a failed read
                 _B["retry_after"] = max(0.0, float(e.wait))
+                _B["held"] = True
                 return
             if gen == _B["gen"]:
+                _B["held"] = False
                 _B["error"] = f"{type(e).__name__}: {str(e)[:160]}"
                 _B["fails"] = _B.get("fails", 0) + 1
                 _B["retry_after"] = _retry_after(e)
@@ -220,6 +222,8 @@ def _retry_after(e):
 def next_wait():
     """Seconds after the last read or attempt before the next read may start (REFRESH, or the bounded failure backoff)."""
     n = _B.get("fails", 0)
+    if _B.get("held") and not n:
+        return max(1.0, _B.get("retry_after") or 0.0)
     wait = REFRESH if n <= 1 else min(BACKOFF_MAX, REFRESH * 2 ** (n - 1))
     return max(wait, _B.get("retry_after") or 0.0)
 

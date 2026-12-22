@@ -46,11 +46,17 @@ def _path(con):
     return Path(main).parent / FILE if main else None
 
 
+_HEADS_INIT = set()
+
+
 def _open(path):
     """One short connection per call: the file is only a cache, so no fsync and no long wait."""
+    need_init = not Path(path).exists() or str(path) not in _HEADS_INIT
     side = sqlite3.connect(path, timeout=1)
     side.execute("PRAGMA synchronous=OFF")
-    side.execute(_SCHEMA)
+    if need_init:
+        side.execute(_SCHEMA)
+        _HEADS_INIT.add(str(path))
     return side
 
 

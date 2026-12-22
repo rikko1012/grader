@@ -15,7 +15,7 @@ from datetime import timedelta
 from .. import config, markets
 from ..contracts import now_utc, parse_utc
 
-BOOKS = ("fanduel", "betrivers", "bovada", "hardrockbet")
+BOOKS = ("fanduel", "betrivers", "bovada", "hardrockbet", "unibet_au")
 FAMILIES = {"nba": "basketball", "nfl": "football"}
 FILE = "prices.json"
 TTL = 35 * 60

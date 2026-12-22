@@ -98,6 +98,11 @@ def upcoming_events(days_back=1):
         try:
             data = _fetch_events(days_back)
         except Exception as e:
+            if getattr(e, "held", False) and hasattr(e, "until"):
+                _EVENTS["retry_at"] = _t.time() + max(1.0, float(getattr(e, "wait", 5.0) or 5.0))
+                if _EVENTS["data"] is not None:
+                    return _EVENTS["data"]
+                raise
             _EVENTS.update(retry_at=_t.time() + FAIL_RETRY_S, error=type(e).__name__)
             if _EVENTS["data"] is not None:          # Polymarket hiccup: keep the last list
                 return _EVENTS["data"]
@@ -108,11 +113,22 @@ def upcoming_events(days_back=1):
         _EVENTS_LOCK.release()
 
 
+_DEFAULT_GET = requests.get
+_SESSION = requests.Session()
+
+
+def _http_get(url, **kw):
+    fn = _SESSION.get if requests.get is _DEFAULT_GET else requests.get
+    return fn(url, **kw)
+
+
 def _fetch_events(days_back):
+    import feedgate
+    get = feedgate.wrap_get(_http_get, "web")
     since = (datetime.now(timezone.utc) - timedelta(days=days_back)).strftime("%Y-%m-%dT%H:%M:%SZ")
     events, offset = [], 0
     while True:
-        r = requests.get(f"{GAMMA}/events", timeout=20, params={
+        r = get(f"{GAMMA}/events", timeout=20, params={
             "series_id": CS2_SERIES, "closed": "false", "end_date_min": since,
             "limit": 100, "offset": offset})
         r.raise_for_status()

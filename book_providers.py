@@ -156,36 +156,79 @@ def _retry_after(v):
         return None
 
 
+_ORIG_URLOPEN = urllib.request.urlopen
+_HTTP_LOCAL = threading.local()
+
+
+def _http_session():
+    s = getattr(_HTTP_LOCAL, "session", None)
+    if s is None:
+        import requests
+        from requests.adapters import HTTPAdapter
+        s = requests.Session()
+        adapter = HTTPAdapter(pool_connections=8, pool_maxsize=16)
+        s.mount("https://", adapter)
+        s.mount("http://", adapter)
+        _HTTP_LOCAL.session = s
+    return s
+
+
 def http_get(url, etag=None, timeout=12.0, tries=2, opener=None, sleep=time.sleep, headers=None):
     """-> (status, body bytes or None for 304, etag). Retries network errors and 5xx only; raises FetchError otherwise.
     headers: extra request headers a provider's config names (HotStreak's client version field only); the User-Agent, Accept and
     Accept-Encoding are always the repo's own and are never replaced."""
     last = None
     extra = {k: v for k, v in (headers or {}).items() if k.lower() not in ("user-agent", "accept", "accept-encoding", "cookie")}
+    use_pool = opener is None and urllib.request.urlopen is _ORIG_URLOPEN
     for attempt in range(max(1, tries)):
-        headers = {**extra, "User-Agent": UA, "Accept": "application/json", "Accept-Encoding": "gzip"}
+        req_headers = {**extra, "User-Agent": UA, "Accept": "application/json", "Accept-Encoding": "gzip"}
         if etag:
-            headers["If-None-Match"] = etag
-        req = urllib.request.Request(url, headers=headers)
-        try:
-            with (opener or urllib.request.urlopen)(req, timeout=timeout) as r:
-                raw = r.read(32 * 1024 * 1024 + 1)
-                if len(raw) > 32 * 1024 * 1024:
-                    raise FetchError("answer too large", r.status)
-                if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
-                    raw = gzip.decompress(raw)
-                return r.status, raw, r.headers.get("ETag")
-        except urllib.error.HTTPError as e:
-            if e.code == 304:
-                return 304, None, etag
-            ra = _retry_after(e.headers.get("Retry-After") if e.headers else None)
-            last = FetchError(f"HTTP {e.code}", e.code, ra)
-            if e.code < 500 or (ra and url.startswith(providers()["dabble"]["feed"]["base_url"] + "/")):
-                raise last
-        except FetchError:
-            raise
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
-            last = FetchError(type(e).__name__)
+            req_headers["If-None-Match"] = etag
+        if use_pool:
+            import requests
+            try:
+                with _http_session().get(url, headers=req_headers, timeout=timeout, stream=True) as r:
+                    st = r.status_code
+                    if st == 304:
+                        return 304, None, etag
+                    if st >= 400:
+                        ra = _retry_after(r.headers.get("Retry-After"))
+                        last = FetchError(f"HTTP {st}", st, ra)
+                        if st < 500 or (ra and url.startswith(providers()["dabble"]["feed"]["base_url"] + "/")):
+                            raise last
+                    else:
+                        buf = bytearray()
+                        cap = 32 * 1024 * 1024
+                        for chunk in r.iter_content(65536):
+                            buf.extend(chunk)
+                            if len(buf) > cap:
+                                raise FetchError("answer too large", st)
+                        return st, bytes(buf), r.headers.get("ETag")
+            except FetchError:
+                raise
+            except (requests.RequestException, TimeoutError, OSError, ValueError) as e:
+                last = FetchError(type(e).__name__)
+        else:
+            req = urllib.request.Request(url, headers=req_headers)
+            try:
+                with (opener or urllib.request.urlopen)(req, timeout=timeout) as r:
+                    raw = r.read(32 * 1024 * 1024 + 1)
+                    if len(raw) > 32 * 1024 * 1024:
+                        raise FetchError("answer too large", r.status)
+                    if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
+                        raw = gzip.decompress(raw)
+                    return r.status, raw, r.headers.get("ETag")
+            except urllib.error.HTTPError as e:
+                if e.code == 304:
+                    return 304, None, etag
+                ra = _retry_after(e.headers.get("Retry-After") if e.headers else None)
+                last = FetchError(f"HTTP {e.code}", e.code, ra)
+                if e.code < 500 or (ra and url.startswith(providers()["dabble"]["feed"]["base_url"] + "/")):
+                    raise last
+            except FetchError:
+                raise
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+                last = FetchError(type(e).__name__)
         if attempt + 1 < tries:
             sleep(0.5 * (attempt + 1))
     raise last
@@ -1846,15 +1889,29 @@ def start(data_dir):
         return False
     with _LOCK:
         t = _THREAD["t"]
+        nt = _THREAD.get("novig")
+        _THREAD["dir"] = data_dir
+        if (nt is None or not nt.is_alive()) and novig_quotes.running():
+            def run_novig():
+                while novig_quotes.running():
+                    try:
+                        novig_quotes.tick()
+                    except Exception:
+                        pass
+                    time.sleep(5)
+            _THREAD["novig"] = threading.Thread(target=run_novig, name="novig-quotes", daemon=True)
+            _THREAD["novig"].start()
         if t is not None and t.is_alive():
             return True
-        _THREAD["dir"] = data_dir
 
         def run():
             _resume_dabble(_THREAD["dir"], time.time())  # before the first potentially slow Sleeper read
             while novig_quotes.running() or any(enabled(pid) for pid in POLLERS):
-                if novig_quotes.running():
-                    novig_quotes.tick()
+                if novig_quotes.running() and (_THREAD.get("novig") is None or not _THREAD["novig"].is_alive()):
+                    try:
+                        novig_quotes.tick()
+                    except Exception:
+                        pass
                 for pid, fn in POLLERS.items():
                     if enabled(pid):
                         poll_one(pid, fn, _THREAD["dir"])

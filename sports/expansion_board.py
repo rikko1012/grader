@@ -415,12 +415,16 @@ def record_quote_history(directory, history_rows, observed_at, now=None, budget_
                 with con:
                     # Namespace native sportsbook markets so their IDs cannot collide
                     # with player-prop quotes from a future book adapter.
+                    latest = dict(con.execute(
+                        "SELECT platform || '|' || offer_id, revision FROM revisions "
+                        "WHERE id IN (SELECT MAX(id) FROM revisions GROUP BY platform, offer_id)"
+                    ).fetchall())
                     for row in kept:
-                        previous = con.execute("SELECT revision FROM revisions WHERE platform=? AND offer_id=? ORDER BY id DESC LIMIT 1",
-                                               (row['platform'], row['offer_id'])).fetchone()
-                        if not previous or previous[0] != row['revision']:
+                        rk = f"{row['platform']}|{row['offer_id']}"
+                        if latest.get(rk) != row['revision']:
                             con.execute("INSERT INTO revisions(platform,offer_id,revision,observed_at,payload) VALUES (?,?,?,?,?)",
                                         (row['platform'], row['offer_id'], row['revision'], observed_at, json.dumps(row)))
+                            latest[rk] = row['revision']
                             inserted += 1
                 out["written"] = inserted
             finally:

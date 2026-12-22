@@ -106,15 +106,37 @@ def _date(headers, now):
     return min(stamp, now - age)
 
 
-def _download(resource, params, limit):
+_DEFAULT_REQUESTS_GET = None
+_HTTP_LOCAL = threading.local()
+
+
+def _novig_get(url, **kw):
+    global _DEFAULT_REQUESTS_GET
     import requests
+    if _DEFAULT_REQUESTS_GET is None:
+        from requests import api as _rapi
+        _DEFAULT_REQUESTS_GET = _rapi.get
+    if requests.get is _DEFAULT_REQUESTS_GET:
+        s = getattr(_HTTP_LOCAL, "session", None)
+        if s is None:
+            from requests.adapters import HTTPAdapter
+            s = requests.Session()
+            adapter = HTTPAdapter(pool_connections=4, pool_maxsize=8)
+            s.mount("https://", adapter)
+            s.mount("http://", adapter)
+            _HTTP_LOCAL.session = s
+        return s.get(url, **kw)
+    return requests.get(url, **kw)
+
+
+def _download(resource, params, limit):
     import book_providers
 
     if time.monotonic() >= limit:
         raise Failure("budget")
     headers = {"Accept": "application/json", "User-Agent": "PropGrader/1.0 (+https://propsgrader.com)"}
-    with requests.get(ROOT + resource, params=params, headers=headers, allow_redirects=False, stream=True,
-                      timeout=(3, 4)) as r:
+    with _novig_get(ROOT + resource, params=params, headers=headers, allow_redirects=False, stream=True,
+                    timeout=(3, 4)) as r:
         if r.status_code != 200:
             delay = book_providers._retry_after(r.headers.get("Retry-After")) or 0
             if not math.isfinite(delay):
@@ -205,16 +227,37 @@ def _key(m, sport):
     return nv.market_key(m, sport, stats=STATS)
 
 
-def parse(sport, events, markets, observed, now):
+def _index_markets(markets):
+    ids = nv.unique(markets, "marketId")
+    outcomes = nv.unique((o for m in markets if isinstance(m, dict) and isinstance(m.get("outcomes"), list)
+                          for o in m["outcomes"]), "outcomeId")
+    by_event = defaultdict(list)
+    other = []
+    for m in markets:
+        ev = m.get("event") if isinstance(m, dict) else None
+        eid = ev.get("id") if isinstance(ev, dict) else (m.get("eventId") if isinstance(m, dict) else None)
+        if isinstance(eid, str):
+            by_event[eid].append(m)
+        else:
+            other.append(m)
+    return ids, outcomes, by_event, other
+
+
+def parse(sport, events, markets, observed, now, _indexed=None):
     """Isolate a complete response. Ambiguity never selects an arbitrary row."""
     if not 0 <= now - observed < TTL:
         raise Failure("clock")
     fixtures = _fixtures(events, sport, now)
-    ids = nv.unique(markets, "marketId")
-    outcomes = nv.unique((o for m in markets if isinstance(m, dict) and isinstance(m.get("outcomes"), list)
-                          for o in m["outcomes"]), "outcomeId")
+    if _indexed is None:
+        ids = nv.unique(markets, "marketId")
+        outcomes = nv.unique((o for m in markets if isinstance(m, dict) and isinstance(m.get("outcomes"), list)
+                              for o in m["outcomes"]), "outcomeId")
+        scan = markets
+    else:
+        ids, outcomes, by_event, other = _indexed
+        scan = [m for eid in fixtures for m in by_event.get(eid, ())] + other
     keys, contracts = Counter(), {}
-    for m in markets:
+    for m in scan:
         try:
             key = _key(m, sport)
             eid, name, stat, strike = key
@@ -326,7 +369,8 @@ def tick(fetch=None, clock=time.time):
             try:
                 subset = {s: active[s] for s in group}
                 markets, mt = _read(subset, "markets", fetch or _download, deadline)
-                data = {s: parse(s, events, markets, min(et, mt), clock()) for s in group}
+                indexed = _index_markets(markets) if len(group) > 1 else None
+                data = {s: parse(s, events, markets, min(et, mt), clock(), _indexed=indexed) for s in group}
                 _swap(group, data, None, clock())
                 del markets
             except Exception as exc:

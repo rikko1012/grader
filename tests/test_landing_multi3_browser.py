@@ -141,20 +141,18 @@ def test_auto_build_assembles_each_slip_and_ends_complete(browser, base):
         c.close()
 
 
-def test_phone_tour_shows_one_screen_at_a_time(browser, base):
-    c, p = open_(browser, base, PHONE)
+def test_hero_terminal_switches_sports_and_inspects_rows(browser, base):
+    c, p = open_(browser, base, DESK, reduced_motion="reduce")
     try:
-        p.evaluate("document.querySelector('#tour').scrollIntoView({block:'center',behavior:'instant'})")
-        p.evaluate("""() => { window.__s = { max: 0, seen: new Set(), navs: 0 }; const t = document.querySelector('#tour');
-            (function f() { const on = [...t.querySelectorAll('.tr-s')].filter(e => getComputedStyle(e).visibility === 'visible'); window.__s.max = Math.max(window.__s.max, on.length);
-              on.forEach(e => window.__s.seen.add(e.dataset.s)); window.__s.navs = Math.max(window.__s.navs, [...t.querySelectorAll('.tr-nav')].filter(e => !e.hidden).length); requestAnimationFrame(f); })(); }""")
-        p.wait_for_function("window.__s.seen.size === 4", timeout=40000)
-        assert p.evaluate("[window.__s.max, window.__s.navs]") == [1, 1]
-        p.locator(".tr-c [data-s='2']").click()                       # a picked screen stays, and the tour is paused
-        assert p.locator(".tr-p").get_attribute("aria-label") == "Play the tour"
-        p.wait_for_timeout(700)
-        assert p.evaluate("document.querySelector('.tr-s.on').dataset.s") == "2"
-        assert p.evaluate("document.querySelector('.tr-s.on img').naturalWidth") > 0
+        assert p.locator("#ht-t-nba").get_attribute("aria-selected") == "true"
+        assert p.locator("#ht-p-nba .ht-d:not([hidden])").count() == 1
+        second = p.locator("#ht-p-nba .ht-r").nth(1)
+        second.click()
+        assert second.get_attribute("aria-pressed") == "true"
+        assert p.locator("#ht-p-nba .ht-d:not([hidden])").count() == 1
+        p.locator("#ht-t-nfl").click()
+        assert p.locator("#ht-p-nfl").is_visible() and not p.locator("#ht-p-nba").is_visible()
+        assert p.locator("#ht-p-nfl .ht-d:not([hidden])").count() == 1
         assert not p.errs and not p.bad
     finally:
         c.close()

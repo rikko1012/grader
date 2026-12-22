@@ -173,17 +173,21 @@ def _other(sport, now):
 
 def health(now):
     """Last attachment attempt for each sport. No event, player or member fields."""
-    return {s: dict(v, expired=now >= v["until"]) for s, v in _STATUS.copy().items()}
+    with _GUARD:
+        snap = _STATUS.copy()
+    return {s: dict(v, expired=now >= v["until"]) for s, v in snap.items()}
 
 
 def _observed(sport, now, until, quotes=(), rows=(), error=None):
     def by_source(items):
         return dict(Counter(b for b in items if isinstance(b, str) and b in _PRICE))
-    _STATUS[sport] = {
+    entry = {
         "at": now, "until": until, "error": error,
         "received": by_source(q.get("book") for q in quotes if isinstance(q, dict)),
         "matched": by_source(r["offer"]["platform"] for r in rows),
     }
+    with _GUARD:
+        _STATUS[sport] = entry
 
 
 def _inputs(sport, now):

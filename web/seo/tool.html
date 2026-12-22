@@ -17,7 +17,7 @@
 <meta property="og:image" content="{{BASE}}/landing/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Prop Grader: grade every prop before you lock it in">
+<meta property="og:image:alt" content="Prop Grader: player stat lines, projected and graded">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{{TITLE}}">
 <meta name="twitter:description" content="{{DESC}}">
@@ -25,11 +25,8 @@
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/site.webmanifest">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&family=DM+Mono:wght@400;500&display=swap">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&family=DM+Mono:wght@400;500&display=swap" media="print" onload="this.media='all'">
-<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&family=DM+Mono:wght@400;500&display=swap"></noscript>
+<link rel="preload" as="font" type="font/woff2" href="/v3/font/manrope-latin.woff2" crossorigin>
+<link rel="preload" as="font" type="font/woff2" href="/v3/font/inter-latin.woff2" crossorigin>
 <style>{{CSS}}</style>
 </head>
 <body data-sp="cs2">
@@ -111,5 +108,9 @@
     <p class="cmp">18+ only (21+ where local law requires).<br><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/contact">Contact</a></p>
   </div>
 </footer>
+<script>(function(){try{var q=new URLSearchParams(location.search),keep=['utm_source','utm_medium','utm_campaign','utm_content','utm_term','ref'],add=[];
+keep.forEach(function(k){var v=q.get(k);if(v&&v.length<=120)add.push([k,v]);});
+if(add.length){[].forEach.call(document.querySelectorAll('a[href^="https://whop.com/"]'),function(a){
+var u=new URL(a.href);add.forEach(function(p){if(!u.searchParams.has(p[0]))u.searchParams.set(p[0],p[1]);});a.href=u.toString();});}}catch(_){}})();</script>
 </body>
 </html>

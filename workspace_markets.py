@@ -195,10 +195,14 @@ def groups(srv, sport, now):
         from workspace_live_prices import freshen
         quotes, props = wb.book_quotes(s)
         quotes = freshen(srv, sport, s, quotes, now)
+        recs_memo = {}
         for (plat, e, pkey, st, scope, line), b, x in quotes:
             g = out.get((e, pkey, st, wb._per(scope), line))
             if g is None:
-                got = wb._recs_of(s, props, x)
+                pk = (x.get("e"), x.get("pkey"), x.get("st"), x.get("scope"))
+                got = recs_memo.get(pk)
+                if got is None:
+                    got = recs_memo[pk] = wb._recs_of(s, props, x)
                 if not got:
                     continue
                 g = out[(e, pkey, st, wb._per(scope), line)] = {"recs": got, "line": line, "quotes": []}

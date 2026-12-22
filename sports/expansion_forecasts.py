@@ -816,7 +816,12 @@ def publish(sport, now=None, budget_s=8):
     status, board = boards.board(SimpleNamespace(query={'sport':sport}))
     if status != 200:
         return {'state':'quotes_unavailable'}
-    facts = research.saved(sport).get('players',{})
+    saved_research = research.saved(sport)
+    facts = saved_research.get('players',{})
+    path = boards.root(sport)/'forecasts.json'
+    if not facts and not saved_research.get('at') and board.get('offers') and path.exists():
+        # Warmup guard: board.json loaded before research.json completed its first write; preserve existing forecasts.json.
+        return {'state':'research_unavailable'}
     counts, current, detail = {}, {}, {}
     reached = set()             # F1 (sweep 2026-11-23): every offer key this run processed, published or declined
     full = storage(sport)['full']

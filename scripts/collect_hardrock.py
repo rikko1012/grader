@@ -20,12 +20,15 @@ class _StopRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+_OPENER = urllib.request.build_opener(_StopRedirect)
+
+
 def request(url, headers=None, data=None):
     headers = {"User-Agent": "sports_scout/0.1 (player-prop research tool)", **(headers or {})}
     if data is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, headers=headers, data=json.dumps(data).encode() if data is not None else None)
-    with urllib.request.build_opener(_StopRedirect).open(req, timeout=25) as response:
+    with _OPENER.open(req, timeout=25) as response:
         raw = response.read(hr.MAX_BYTES + 1)
         if len(raw) > hr.MAX_BYTES:
             raise ValueError("response too large")
@@ -81,9 +84,10 @@ def _supported(state):
 
 
 def _pages(supported=("nfl",)):
-    """Use the same 40-page ceiling, gap and per-page root ladder across
+    """Use the same 40-page ceiling, gap and shared root ladder across
     both leagues. NFL goes first. Any rejection stops this run immediately."""
     used = 0
+    ladder = prices = None
     for league in hr.RELAY_LEAGUES:
         for offset in range(hr.MAX_PAGES - used):
             if league not in supported:
@@ -92,8 +96,9 @@ def _pages(supported=("nfl",)):
                 time.sleep(1)
             used += 1
             observed = datetime.now(timezone.utc).isoformat()
-            ladder = request(hr.BASE + hr.LADDER_PATH)
-            prices = hr.ladder(ladder)
+            if ladder is None:
+                ladder = request(hr.BASE + hr.LADDER_PATH)
+                prices = hr.ladder(ladder)
             params = {"compIds": hr.COMP[league], "segment": hr.state(), "region": "us", "language": "enus",
                       "outright": "false", "inplay": "false", "limit": 1, "offset": offset}
             count, rows = hr.page_events(request(hr.BASE + hr.EVENTS_PATH + "?" + urllib.parse.urlencode(params)))

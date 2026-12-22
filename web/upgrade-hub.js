@@ -45,7 +45,7 @@ export function mount(C) {
   const MXC = () => !!MX && !H.mxOff;
   const $ = id => document.getElementById(id);
   const H = {minGrade:'all',sport:'all', book:'all', q:'', side:'all', sort:'start', stat:'all', league:'all', game:'all', onlyDiff:false, watched:false, freshOnly:false, soonOnly:false, movedOnly:false,
-    expanded:null, detail:null, detailDoc:null, detailState:'idle', detailSeq:0, histN:10, histSide:'over', dotaAll:false, pickSport:'all', pickStatus:'all',
+    expanded:null, detail:null, detailDoc:null, detailRev:null, detailState:'idle', detailSeq:0, histN:10, histSide:'over', dotaAll:false, pickSport:'all', pickStatus:'all',
     page:0, section:'board', loading:false, seq:0, records:[], views:[], watch:[], alerts:[], seen:new Map(), notices:[], saveBusy:false, generating:false, batch:null, batchSaved:false,
     cardTab:'overview', view:'list', studioTab:'slip'};
   H.pendingOpen=null;H.graded=new Set();
@@ -950,7 +950,7 @@ export function mount(C) {
   const notOffered=r=>!!r&&NOT_OFFERED_SPORTS.includes(r.sport)&&(!r.extra||!!r.extra.graded)&&!C.oneSided(r)&&(r.scout.side==='over'||r.scout.side==='under')&&(!r.offer[r.scout.side]?.offered||!!offFact(r));
   const PICKEM=['prizepicks','underdog'];
   /* qa-boards-1210 (boards-16): a book id that is a sportsbook (not PrizePicks / Underdog, not an extra pick'em book such as Sleeper) */
-  const sportsbookId=id=>!!id&&![...PICKEM,'sleeper','dabble','splash','epick','betr','parlayplay'].includes(String(id).split(':').pop().toLowerCase())&&!(EXTRA||[]).some(x=>x.id===id&&x.kind!=='sportsbook');
+  const sportsbookId=id=>!!id&&![...PICKEM,'sleeper','dabble','splash','epick','hotstreak','novig','betr','parlayplay'].includes(String(id).split(':').pop().toLowerCase())&&!(EXTRA||[]).some(x=>x.id===id&&x.kind!=='sportsbook');
   function offeredAlt(r) {
     if(!notOffered(r))return null;
     const sd=nfSide(r);
@@ -2041,17 +2041,33 @@ export function mount(C) {
     const changed=collectBoards(), unchanged=reuse&&!changed;
     if(!isOpen())return;
     // An old completion cannot close or reload an unrelated open card.
-    const detailSport=H.detailDoc?.record?.sport;
-    if(!detailSport||(!R.boards[detailSport]?.error&&!boardRequests.has(detailSport))){
+    const detailSport=H.detailDoc?.record?.sport||rec(H.detail)?.sport||(H.detail?String(H.detail).split('|')[0]:null);
+    if(H.detail&&(!detailSport||(!R.boards[detailSport]?.error&&!boardRequests.has(detailSport)))){
       const current=rec(H.detail),shown=H.detailDoc?.record;
+      const activeRev=shown?detailRev(shown):H.detailRev, want=detailRev(current);
       /* H4: the open card's line moved (or its research was re-read) during a refresh: research for the new revision loads in place,
          the old one stays on screen until it lands (same tab and scroll). Only a line that left the board says it changed. */
-      if(shown&&(!current||current.offer.revision!==shown.offer.revision||current.scout.read_rev!==shown.scout.read_rev)){
-        const want=current?current.offer.revision+'|'+current.scout.read_rev:null;
-        if(!current){H.detailDoc=null;H.detailIssue='removed';H.detailState='error';H.detailSeq++;paintDetail();}
-        else if(H.detailReload!==want){H.detailReload=want;const seq=++H.detailSeq,id=H.detail;paintDetail();
-          C.researchDoc(current).then(doc=>{if(seq!==H.detailSeq||H.detail!==id)return;H.detailDoc=doc;H.detailState='ready';H.detailReload=null;paintDetail();},
-            e=>{if(seq!==H.detailSeq||H.detail!==id)return;H.detailDoc=null;H.detailIssue=researchIssue(e);H.detailState='error';H.detailReload=null;paintDetail();});}
+      if((shown||activeRev)&&(!current||want!==activeRev)){
+        if(!current){clearPendingLine();H.detailDoc=null;H.detailRev=null;H.detailIssue='removed';H.detailState='error';H.detailReload=null;H.detailSeq++;paintDetail();}
+        else if(H.detailReload!==want){
+          clearPendingLine();H.detailReload=want;const seq=++H.detailSeq,id=H.detail;
+          if(!shown)H.detailRev=want;
+          paintDetail();
+          C.researchDoc(current).then(doc=>{
+            const fresh=rec(id);
+            if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want)return;
+            if(!doc?.record||key(doc.record)!==id||detailRev(doc.record)!==want){
+              H.detailDoc=null;H.detailRev=want;H.detailIssue='changed';H.detailState='error';H.detailReload=null;paintDetail();return;
+            }
+            H.detailDoc=doc;H.detailRev=want;H.detailIssue=null;H.detailState='ready';H.detailReload=null;paintDetail();
+          },e=>{
+            const fresh=rec(id);
+            if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want)return;
+            H.detailDoc=null;H.detailRev=want;H.detailIssue=researchIssue(e);H.detailState='error';H.detailReload=null;paintDetail();
+          });
+        }
+      } else if(want&&want===activeRev&&H.detailReload){
+        H.detailReload=null;
       }
     }
     if(!unchanged)paintBoard();
@@ -2251,7 +2267,8 @@ export function mount(C) {
   }
   function closeCard(restore=true) {
     const id=H.expanded;
-    H.expanded=null;H.detail=null;H.detailDoc=null;H.detailSeq++;
+    clearPendingLine();
+    H.expanded=null;H.detail=null;H.detailDoc=null;H.detailRev=null;H.detailReload=null;H.detailIssue=null;H.detailState='idle';H.detailSeq++;
     $('hub-card').hidden=true;$('u-hub').classList.remove('h-card-open');$('hub-detail').innerHTML='';
     /* closed in place (Back button, Escape, the row again): take the phone's extra history entry off, so Back then leaves as before.
        Closed by moving to another page: the entry stays behind as a plain board entry (Back shows the board) - its card marker is
@@ -2275,32 +2292,49 @@ export function mount(C) {
     if(issue==='limit')return 'Research request limit reached. Retry in a minute.';
     return 'Research unavailable for this line.';
   }
+  const detailRev = r => r?.offer&&r?.scout?r.offer.revision+'|'+r.scout.read_rev:null;
   let pendingLine=null;
+  function syncPendingLine(root) {
+    const box=root||$('hub-detail');if(!box)return;
+    const active=!!(pendingLine&&cardOpen()&&H.cardTab==='lines'&&H.detailSeq===pendingLine.seq&&H.detail===pendingLine.prev);
+    for(const b of box.querySelectorAll('[data-hub="detail-line"]')){
+      if(active&&(b.dataset?.id||b.getAttribute?.('data-id'))===pendingLine.id)b.setAttribute('aria-busy','true');
+      else b.removeAttribute('aria-busy');
+    }
+    for(const el of box.querySelectorAll('#hub-decision .h-dec-act button,[data-hub="detail-add"],[data-v3p="add"]'))el.inert=active;
+  }
+  function clearPendingLine() {
+    pendingLine=null;
+    syncPendingLine();
+  }
   async function chooseCardLine(id, button) {
     const r=rec(id), parent=rec(H.expanded), box=$('hub-detail');
     if(!r||!parent||!box.contains(button)||!C.siblings(parent).some(x=>key(x)===id))return;
-    const seq=H.detailSeq, request={};
+    const seq=H.detailSeq, want=detailRev(r), prev=H.detail, prevRec=rec(prev), request={id,want,seq,prev};
     pendingLine=request;
-    const controls=Array.from(box.querySelectorAll('#hub-decision [data-hub="detail-add"],[data-v3p="add"]'));
-    const busy=box.querySelector('[data-hub="detail-line"][aria-busy]');
-    busy?.removeAttribute('aria-busy');
     button.setAttribute('aria-busy','true');
-    for(const el of controls)el.inert=true;
+    syncPendingLine(box);
     let doc,issue;
     try {doc=await C.researchDoc(r);}
     catch(e){doc=null;issue=researchIssue(e);}
     if(pendingLine!==request)return;
-    pendingLine=null;
+    clearPendingLine();
     button.removeAttribute('aria-busy');
-    for(const el of controls)el.inert=false;
-    if(seq!==H.detailSeq||!button.isConnected||!cardOpen()||H.cardTab!=='lines')return;
+    if(seq!==H.detailSeq||H.detail!==prev||!cardOpen()||H.cardTab!=='lines')return;
+    const liveBtn=button.isConnected&&box.contains(button)?button:[...box.querySelectorAll('.h-line-shop [data-hub="detail-line"]')].find(b=>(b.dataset?.id||b.getAttribute?.('data-id'))===id);
+    if(!liveBtn)return;
     const fresh=rec(id);
-    if(!fresh||fresh.offer.revision!==r.offer.revision||fresh.scout.read_rev!==r.scout.read_rev)return;
+    if(!fresh||detailRev(fresh)!==want)return;
+    if(doc&&(!doc.record||key(doc.record)!==id||detailRev(doc.record)!==want)){doc=null;issue='changed';}
+    if(!doc&&H.detailDoc&&prev===H.detail&&prevRec&&detailRev(rec(prev))===detailRev(H.detailDoc.record)){
+      C.say(researchMessage(issue));
+      return;
+    }
     // Capture immediately before painting so a user can scroll while waiting.
-    const y=button.getBoundingClientRect().top, left=button.closest('.h-scroll-x')?.scrollLeft||0;
-    const focus=document.activeElement===button;
+    const y=liveBtn.getBoundingClientRect().top, left=liveBtn.closest('.h-scroll-x')?.scrollLeft||0;
+    const focus=document.activeElement===liveBtn;
     const accepted=++H.detailSeq;
-    H.detail=id;H.detailDoc=doc;H.detailIssue=issue;H.detailState=doc?'ready':'error';H.detailReload=null;
+    H.detail=id;H.detailDoc=doc;H.detailRev=want;H.detailIssue=doc?null:issue;H.detailState=doc?'ready':'error';H.detailReload=null;
     if(!markOpen())paintBoard();
     paintDetail();
     // The enhanced card builds its header in a mutation observer. Restore
@@ -2313,7 +2347,7 @@ export function mount(C) {
       if(!row||row.dataset.id!==id)return;
       const rail=row.closest('.h-scroll-x'), body=$('hub-card-body');
       if(rail)rail.scrollLeft=left;
-      if(body&&body.scrollHeight>body.clientHeight)body.scrollTop+=row.getBoundingClientRect().top-y;
+      if(body&&body.scrollHeight>body.clientHeight&&(typeof getComputedStyle!=='function'||getComputedStyle(body).overflowY!=='visible'))body.scrollTop+=row.getBoundingClientRect().top-y;
       box.scrollTop+=row.getBoundingClientRect().top-y;
       if(focus)row.focus({preventScroll:true});
     }
@@ -2323,16 +2357,40 @@ export function mount(C) {
   async function selectDetail(id) {
     const r=rec(id), parent=rec(H.expanded);
     if(!r||!parent||!C.siblings(parent).some(x=>key(x)===id))return;
-    H.detail=id;H.detailDoc=null;H.detailState='loading';H.detailReload=null;
+    const box=$('hub-detail'), want=detailRev(r);
+    const prevId=box?.dataset?.id, keepScroll=cardOpen()&&prevId&&prevId!==id&&C.siblings(parent).some(x=>key(x)===prevId)?{tab:H.cardTab,v3tab:box?.dataset?.v3tab||null,top:$('hub-card-body')?.scrollTop||0,outer:box?.scrollTop||0}:null;
+    clearPendingLine();
+    H.detail=id;H.detailDoc=null;H.detailRev=want;H.detailIssue=null;H.detailState='loading';H.detailReload=null;
     /* ct-1204c (card speed): the read starts before the board and the card repaint, so the network runs while they paint */
     const pending=C.researchDoc(r);pending.catch(()=>{});
     const seq=++H.detailSeq;if(!markOpen())paintBoard();paintDetail();
     try {
       const doc=await pending;
-      if(seq!==H.detailSeq)return;
-      H.detailDoc=doc;H.detailState='ready';
-    } catch(e){if(seq!==H.detailSeq)return;H.detailIssue=researchIssue(e);H.detailState='error';}
+      const fresh=rec(id);
+      if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want)return;
+      if(!doc?.record||key(doc.record)!==id||detailRev(doc.record)!==want){
+        H.detailDoc=null;H.detailIssue='changed';H.detailState='error';
+      } else {
+        H.detailDoc=doc;H.detailRev=want;H.detailIssue=null;H.detailState='ready';
+      }
+    } catch(e){
+      const fresh=rec(id);
+      if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want)return;
+      H.detailDoc=null;H.detailIssue=researchIssue(e);H.detailState='error';
+    }
     paintDetail();
+    if(keepScroll&&seq===H.detailSeq&&H.detail===id&&cardOpen()&&H.cardTab===keepScroll.tab&&box){
+      const applyScroll=()=>{
+        if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||H.cardTab!==keepScroll.tab)return;
+        if(keepScroll.v3tab&&box.dataset?.v3tab&&box.dataset.v3tab!==keepScroll.v3tab)return;
+        const body=$('hub-card-body');
+        if(body&&keepScroll.top)body.scrollTop=keepScroll.top;
+        if(keepScroll.outer)box.scrollTop=keepScroll.outer;
+      };
+      applyScroll();
+      const model=box.querySelector('.h-card-head')?.__v3Card;
+      if(model&&!model.restoreLine)model.restoreLine=()=>{delete model.restoreLine;applyScroll();};
+    }
   }
   /* card helpers: windows, head-to-head, grouped stats, the chart, HLTV map chances */
   const atLine = (v,line) => v===line?'Push':v>line?'Over':'Under';
@@ -3000,6 +3058,8 @@ export function mount(C) {
     const box=$('hub-detail'),r=rec(H.detail);if(!box||!r||!cardOpen())return;
     if(expiredOffer(r)){closeCard();return;}
     const restoreFocus=focusAfter(box), body=$('hub-card-body'), top=body?body.scrollTop:0, outer=box.scrollTop, wasTab=box.dataset.tab, wasId=box.dataset.id;
+    const lineRef=wasTab==='lines'&&H.cardTab==='lines'&&wasId===H.detail?(box.querySelector('.h-line-shop [data-hub="detail-line"][aria-busy="true"]')||box.querySelector('.h-line-shop [data-hub="detail-line"][aria-pressed="true"]')):null;
+    const lineAnchor=lineRef?{id:lineRef.dataset.id,y:lineRef.getBoundingClientRect().top,left:lineRef.closest('.h-scroll-x')?.scrollLeft||0}:null;
     const playerMarkets=marketStrip(r);
     const watched=H.watch.includes(playerKey(r));
     box.innerHTML=`<header class="h-card-head"><button class="h-back" data-hub="card-close" aria-label="Back to the board"><span aria-hidden="true">←</span> Back</button>
@@ -3035,14 +3095,29 @@ export function mount(C) {
       }
       box.querySelector('.h-card-head').__v3Card=model;
     }
-    if(wasTab===H.cardTab&&wasId===H.detail){$('hub-card-body').scrollTop=top;box.scrollTop=outer;}   /* H3: a short phone scrolls the whole card */
+    if(wasTab===H.cardTab&&wasId===H.detail){
+      $('hub-card-body').scrollTop=top;box.scrollTop=outer;
+      if(lineAnchor){
+        const keepLine=()=>{
+          const row=[...box.querySelectorAll('.h-line-shop [data-hub="detail-line"]')].find(b=>b.dataset.id===lineAnchor.id);
+          if(!row)return;
+          const rail=row.closest('.h-scroll-x');if(rail)rail.scrollLeft=lineAnchor.left;
+          const dy=row.getBoundingClientRect().top-lineAnchor.y;
+          if(Math.abs(dy)>0.5)box.scrollTop+=dy;
+        };
+        keepLine();
+        const model=box.querySelector('.h-card-head')?.__v3Card;
+        if(model&&!model.restoreLine)model.restoreLine=()=>{delete model.restoreLine;keepLine();};
+      }
+    }   /* H3: a short phone scrolls the whole card */
     if(H.cardTab==='overview')drawChart();
+    syncPendingLine(box);
     restoreFocus();
   }
   function paintStrip() {
     const el=$('hub-decision'), r=rec(H.detail);
     if(!el||!r||!cardOpen())return;
-    const restore=focusAfter(el);el.innerHTML=decisionHtml(r);restore();
+    const restore=focusAfter(el);el.innerHTML=decisionHtml(r);syncPendingLine();restore();
   }
   function paintBody() {
     const el=$('hub-card-body'), r=rec(H.detail);
@@ -3050,6 +3125,7 @@ export function mount(C) {
     const restore=focusAfter(el), had=document.activeElement?.id==='hub-ask-q';
     el.innerHTML=tabHtml(r);
     if(H.cardTab==='overview')drawChart();
+    syncPendingLine();
     restore();if(had)$('hub-ask-q')?.focus({preventScroll:true});
   }
   /* "On slip ✓" shows where the pick is: the slip column on desktop, the Slip tab on phone. Remove lives in the slip itself. */
@@ -3161,11 +3237,12 @@ export function mount(C) {
     try {
       for(let attempt=0;attempt<3;attempt++) {
         const state=await api('state');
-        try {await api('state',{rev:state.rev,studio:batch});H.batchSaved=H.batch===batch;break;}
+        if(H.batch!==batch)return;
+        try {await api('state',{rev:state.rev,studio:batch});if(H.batch===batch)H.batchSaved=true;break;}
         catch(e){if(e.status!==409||attempt===2)throw e;}
       }
-    } catch(e){H.batchSaved=false;}
-    paintBatch();
+    } catch(e){if(H.batch===batch)H.batchSaved=false;}
+    if(H.batch===batch)paintBatch();
   }
   /* R1 2026-11-30: a saved batch reads Current / Needs recheck / Partly started / Historical (C.batchStatus: the server's clock, the saved
      start times, this page's boards and this visit's recheck answers - never a new request). Chances and payouts are labelled as the values
@@ -3449,18 +3526,34 @@ export function mount(C) {
     H.batchMsg[i]=(what?`Not opened. ${what}`:`Not opened. ${e.message||res.text||'This entry no longer passes recheck.'}`)+' Your draft was kept.';
   }
   async function useGenerated(id) {
-    const i=Number(id), s=H.batch?.slips?.[i];if(!s||H.usingBatch)return;
-    if(['historical','partly_started'].includes(C.batchStatus?.(H.batch,undefined,H.batchCheck)?.slips?.[i]?.state))return paintBatch();   /* never sent: a started slip cannot be opened */
-    H.usingBatch=true;
-    try {const res=await C.useGenerated(s);H.batchCheck[i]=res;H.batchMsg[i]='Rechecked and opened in My slip.';paintBatch();H.studioTab='slip';refreshSlip();C.say('Rechecked and opened in My slip.');}
-    catch(e){if(e.check)slipAnswer(i,e);else H.batchMsg[i]=e.status?'Could not recheck this slip. Your draft was kept.':e.message;paintBatch();}
-    finally{H.usingBatch=false;}
+    const batch=H.batch, i=Number(id), s=batch?.slips?.[i];if(!s||H.usingBatch?.batch===batch)return;
+    const sameBatch=()=>H.batch===batch&&H.batch?.slips?.[i]===s;
+    if(['historical','partly_started'].includes(C.batchStatus?.(batch,undefined,H.batchCheck)?.slips?.[i]?.state))return paintBatch();   /* never sent: a started slip cannot be opened */
+    const run={batch};
+    H.usingBatch=run;
+    try {
+      const res=await C.useGenerated(s,sameBatch);
+      if(!res||!sameBatch())return;
+      H.batchCheck[i]=res;H.batchMsg[i]='Rechecked and opened in My slip.';paintBatch();H.studioTab='slip';refreshSlip();C.say('Rechecked and opened in My slip.');
+    }
+    catch(e){
+      if(!sameBatch())return;
+      if(e.check)slipAnswer(i,e);else H.batchMsg[i]=e.status?'Could not recheck this slip. Your draft was kept.':e.message;paintBatch();
+    }
+    finally{if(H.usingBatch===run)H.usingBatch=null;}
   }
   async function openGeneratedSlip(id){
-    const i=Number(id), s=H.batch?.slips?.[i];if(!s)return;
-    if(['historical','partly_started'].includes(C.batchStatus?.(H.batch,undefined,H.batchCheck)?.slips?.[i]?.state))return paintBatch();
-    try{const res=await C.openGenerated(s);if(res){H.batchCheck[i]=res;H.batchMsg[i]='';paintBatch();}}
-    catch(e){if(e.check)slipAnswer(i,e);else H.batchMsg[i]=e.message||'The line check failed. No book was opened. Try again.';paintBatch();}
+    const batch=H.batch, i=Number(id), s=batch?.slips?.[i];if(!s)return;
+    const sameBatch=()=>H.batch===batch&&H.batch?.slips?.[i]===s;
+    if(['historical','partly_started'].includes(C.batchStatus?.(batch,undefined,H.batchCheck)?.slips?.[i]?.state))return paintBatch();
+    try{
+      const res=await C.openGenerated(s,sameBatch);
+      if(res&&sameBatch()){H.batchCheck[i]=res;H.batchMsg[i]='';paintBatch();}
+    }
+    catch(e){
+      if(!sameBatch())return;
+      if(e.check)slipAnswer(i,e);else H.batchMsg[i]=e.message||'The line check failed. No book was opened. Try again.';paintBatch();
+    }
   }
   /* Generate a fresh batch: the saved batch's own settings, then Generate, on this explicit click only (owner default 2026-11-30) */
   async function freshBatch(){
@@ -4636,7 +4729,7 @@ export function mount(C) {
     theme(){const root=document.documentElement,t=root.dataset.theme==='light'?'dark':'light';root.dataset.theme=t;try{localStorage.setItem('scout-theme',t);}catch(e){/* storage blocked */}
       document.querySelectorAll('#u-hub [data-hub="theme"]').forEach(b=>{b.textContent=t==='light'?'Dark theme':'Light theme';b.setAttribute('aria-pressed',String(t==='light'));});if(cardOpen()&&H.cardTab==='overview')drawChart();},
     'card-close'(){closeCard();},
-    'card-tab'(id){if(!CARD_TABS.some(t=>t[0]===id))return;H.cardTab=id;paintDetail();$('hub-card-body').scrollTop=0;$('hub-tab-'+id)?.focus({preventScroll:true});},
+    'card-tab'(id){if(!CARD_TABS.some(t=>t[0]===id))return;if(id!=='lines')clearPendingLine();H.cardTab=id;paintDetail();$('hub-card-body').scrollTop=0;$('hub-tab-'+id)?.focus({preventScroll:true});},
     'genie-ask'(q){genieAsk(q);},
     'detail-line':chooseCardLine,'detail-retry'(){selectDetail(H.detail);},'history-side'(id){H.histSide=id==='under'?'under':'over';paintDetail();},'history-window'(id){H.histN=Number(id);paintDetail();},'dota-games'(){H.dotaAll=!H.dotaAll;paintBody();},
     'detail-add-other'(){const r=rec(H.detail);if(!r||r.extra||C.oneSided(r)||!r.scout.side||notOffered(r))return;const o=r.scout.side==='over'?'under':'over';

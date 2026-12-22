@@ -103,6 +103,109 @@ def _cells(r):
     return out
 
 
+def app_logos(esc, ap, bk):
+    """Real local /book-logos/v1/<id> badges for currently enabled apps & books."""
+    items = []
+    for k, name in list(ap) + list(bk):
+        if k == "bovada":
+            continue
+        items.append(f'<span><img src="/book-logos/v1/{esc(k)}" width="20" height="20" loading="eager" decoding="async" alt=""><b>{esc(name)}</b></span>')
+    return "".join(items)
+
+
+_BAD_HERO_NBA = frozenset(("LeBron James", "Jaylen Brown"))
+
+
+def _hero_rows(sport, rows, limit=4):
+    """Real roster rows for the hero terminal & ticker (skips two misattributed NBA rows; prefers letter-graded rows)."""
+    if sport == "nba":
+        clean = [r for r in rows if r.get("name") not in _BAD_HERO_NBA]
+        clean.sort(key=lambda r: (str(r.get("g", "")).startswith("L"), -float(r.get("p") or 0)))
+        if len(clean) >= limit:
+            return clean[:limit]
+    return rows[:limit]
+
+
+def ticker_items(esc, doc, sp):
+    """Kinetic broadcast ticker built strictly from dated saved board rows."""
+    sets = doc.get("sets") or {}
+    out = []
+    for s in ("nba", "nfl", "cs2"):
+        if s not in sets or s not in sp:
+            continue
+        for r in _hero_rows(s, sets[s].get("rows") or [], 3):
+            side = r["side"]
+            out.append(
+                f'<li><em>{esc(m2.LABEL[s])}</em><b>{esc(r["name"])}</b>'
+                f'<span>{_side(side)} {esc(_num(r["line"]))} {esc(r["stat"])}</span>'
+                f'<u class="{side}">{esc(r["p"])}%</u>{_g(r["g"], side)}</li>'
+            )
+    if not out:
+        return ""
+    body = "".join(out)
+    return f'<ul class="tk-tr">{body}</ul><ul class="tk-tr" aria-hidden="true">{body}</ul>'
+
+
+def hero_stage(esc, doc, sp):
+    """Interactive full-width hero terminal built from the same dated saved board rows (no tiny screenshot collage)."""
+    sets = doc.get("sets") or {}
+    keys = [s for s in ("nba", "nfl", "cs2") if s in sets and s in sp and sets[s].get("rows")]
+    tabs, panels = "", ""
+    for i, s in enumerate(keys):
+        st = sets[s]
+        rows = _hero_rows(s, st["rows"], 4)
+        tabs += (f'<button type="button" role="tab" id="ht-t-{s}" aria-controls="ht-p-{s}" '
+                 f'aria-selected="{"false" if i else "true"}"{" tabindex=-1" if i else ""} data-sp="{s}">{esc(m2.LABEL[s])}</button>')
+        list_html, detail_html = "", ""
+        for j, r in enumerate(rows):
+            side = r["side"]
+            rid = f"ht-d-{s}-{j}"
+            list_html += (
+                f'<button type="button" class="ht-r" data-sp="{s}" aria-pressed="{"false" if j else "true"}" aria-controls="{rid}">'
+                f'<span class="ht-who">{_av(esc, r["name"])}<span><b>{esc(r["name"])}</b>'
+                f'<small>{esc(r.get("role") + " · " if r.get("role") else "")}{esc(r["team"])} · {esc(r["stat"])}</small></span></span>'
+                f'<span class="ht-num"><b>{esc(_num(r["line"]))}</b><small>Proj {esc(_num(r["proj"]))}</small></span>'
+                f'<span class="ht-est"><b>{esc(r["p"])}%</b><small class="{side}">{_side(side)}</small></span>'
+                f'{_g(r["g"], side)}</button>'
+            )
+            bars = ""
+            for k, lab in (("l5", "L5"), ("l10", "L10"), ("l20", "L20")):
+                h = (r.get("hist") or {}).get(k) or {}
+                if h.get("n"):
+                    v = h[side]
+                    pct = round(100 * v / h["n"])
+                    tone = _tone(v, h["n"])
+                    bars += (f'<li><span>{lab}</span><i><u class="{tone}" style="width:{pct}%"></u></i>'
+                             f'<b class="{tone}">{v}/{h["n"]}</b></li>')
+            apps = ""
+            for x in (r.get("lines") or [])[:5]:
+                diff = x["line"] != r["line"]
+                apps += f'<span{" class=df" if diff else ""}><i>{esc(m2.SHORT.get(x["app"], x["label"][:2].upper()))}</i><b>{esc(_num(x["line"]))}</b></span>'
+            lo, hi = sorted((float(r["line"]), float(r["proj"])))
+            pad = (hi - lo) * 0.8 or 1.0
+            pos = lambda v: f"{(v - lo + pad) / (hi - lo + 2 * pad) * 100:.1f}"   # noqa: E731
+            detail_html += (
+                f'<div class="ht-d" id="{rid}" data-sp="{s}"{" hidden" if j else ""}>'
+                f'<div class="ht-dh"><div><p class="ht-dk">{esc(m2.LABEL[s])} · {esc(st["match"])}</p>'
+                f'<h3>{esc(r["name"])}</h3><p class="ht-ds">{_side(side)} {esc(_num(r["line"]))} {esc(r["stat"])} · {esc(r["per"])}</p></div>'
+                f'{_g(r["g"], side)}</div>'
+                f'<div class="ht-kpis"><div><small>Model estimate</small><b>{esc(r["p"])}%</b></div>'
+                f'<div><small>Posted line</small><b class="am">{esc(_num(r["line"]))}</b></div>'
+                f'<div><small>Projection</small><b class="bl">{esc(_num(r["proj"]))}</b></div></div>'
+                f'<div class="ht-meter" aria-hidden="true"><i class="ln" style="left:{pos(float(r["line"]))}%"></i>'
+                f'<i class="pj" style="left:{pos(float(r["proj"]))}%"></i></div>'
+                + (f'<ul class="ht-bars" aria-label="Recent games on the model’s side">{bars}</ul>' if bars else "")
+                + (f'<div class="ht-apps"><small>Lines by app</small><div>{apps}</div></div>' if apps else "")
+                + '</div>'
+            )
+        panels += (
+            f'<div class="ht-p" role="tabpanel" id="ht-p-{s}" aria-labelledby="ht-t-{s}" data-sp="{s}"{" hidden" if i else ""}>'
+            f'<div class="ht-list" role="group" aria-label="{esc(m2.LABEL[s])} saved prop rows">{list_html}</div>'
+            f'<div class="ht-insp">{detail_html}</div></div>'
+        )
+    return tabs, panels
+
+
 def board(esc, doc, sp):
     """(tabs, panels): the saved rows of one game per sport, laid out as the member board is. NBA is the open tab; on a phone each
     panel opens with three rows and a button shows the rest (script only: without script every row is there)."""
@@ -292,6 +395,9 @@ def build(srv, join_url, fetch=True):
     app_names, book_names = [b for _a, b in ap], [b for _a, b in bk]
     brands = app_names + book_names
     cs2_apps = [b for a, b in ap if a in dict(lm.BASE_APPS) or "cs2" in lm._provider_sports(a)]
+    ht_tabs, ht_panels = hero_stage(esc, doc, sp)
+    logos_html = app_logos(esc, ap, bk)
+    tick_html = ticker_items(esc, doc, sp)
     bd_tabs, bd_panels = board(esc, doc, sp)
     ab_btn, ab_pan = builds(esc, doc, ap)
     cd_tabs, cd_panels = cards(esc, doc, sp, bk)
@@ -311,7 +417,9 @@ def build(srv, join_url, fetch=True):
         "NEW_LIST": esc(_list([m2.LABEL[s] for s in est])), "NEW_LONG": esc(_list([_name(s) for s in est])), "ESTIMATE": esc(m2.ESTIMATE),
         "APP_LIST": esc(_list(app_names)), "APP_COMMA": esc(", ".join(app_names)), "BOOK_LIST": esc(_list(book_names)), "BOOK_COMMA": esc(", ".join(book_names)),
         "BRANDS": esc(_list(brands) if len(brands) < 3 else ", ".join(brands[:-1]) + " or " + brands[-1]),
-        "COVER": esc(cover), "CS2_APPS": esc(_list(cs2_apps)), "BD_TABS": bd_tabs, "BD_PANELS": bd_panels, "AB_BTN": ab_btn, "AB_PAN": ab_pan,
+        "COVER": esc(cover), "CS2_APPS": esc(_list(cs2_apps)), "HT_TABS": ht_tabs, "HT_PANELS": ht_panels, "HT_DATE": esc(date),
+        "APP_LOGOS": logos_html, "TICKER": tick_html,
+        "BD_TABS": bd_tabs, "BD_PANELS": bd_panels, "AB_BTN": ab_btn, "AB_PAN": ab_pan,
         "CD_TABS": cd_tabs, "CD_PANELS": cd_panels, "SP_TABS": sp_tabs, "SP_PANELS": sp_panels, **gp,
         "CAP": esc(_cap(date)), "CAP_C": esc(_cap(date, CHANCE)), "LINKED": LINKED, "APP_SETS": APP_SETS,
         "RV_CARDS": rv, "RV_N": str(nrv), "RV_AVG": f"{avg:.1f}" if avg is not None else "",

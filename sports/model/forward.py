@@ -297,9 +297,9 @@ def _row_dict(df, i):
     return out
 
 
-def pmf_from_row(art_m, row, market_key, sport):
+def pmf_from_row(art_m, row, market_key, sport, fitted=None):
     """The calibrated PMF for one saved row (replay path: no dataset needed)."""
-    f = study.from_config(art_m)
+    f = fitted if fitted is not None else study.from_config(art_m)
     one = Frame({k: np.array([np.nan if v is None else v], dtype=float) if isinstance(v, (int, float)) or v is None
                  else np.array([v], dtype=object) for k, v in row.items()})
     p, mu = study.pmf_for(f, one, market_key, sport)
@@ -648,6 +648,9 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     # per-market icon.commit() below stays the only inputs commit (what survives a mid-market kill is unchanged)
     heal = inputs_heal_on()
     batch, known, mi_memo = _PutBatch(scon, after_commit=icon.commit if heal else None), {}, {}
+    up_idx = {}
+    for r in up:
+        up_idx.setdefault((r["player_id"], r["start_utc"]), r)
     for mk in _ordered(league, art["markets"]):
         sh_items, sm1_probs, ro1_items = [], {}, []
         rvs1_items = []
@@ -670,7 +673,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
         tw_m = (tw or {}).get("markets", {}).get(mk)
         step("features")
         for i in upi:
-            pmf_i, mu_i = pmf_from_row(am, _row_dict(df, i), mk, league)
+            pmf_i, mu_i = pmf_from_row(am, _row_dict(df, i), mk, league, fitted=f)
             gk_i = (df["game_id"][i], df["player_id"][i])
             base_of[gk_i] = pmf_i                                  # frozen sm-1 (the shadows compare with this)
             if tw_m:
@@ -689,8 +692,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
             ev = events.get(o.event_id)
             if not ok or ev is None or ev.start_utc <= forecast_at:
                 continue
-            urow = next((r for r in up if r["player_id"] == idmap[(o.event_id, o.player_id)] and
-                         r["start_utc"] == ev.start_utc), None)
+            urow = up_idx.get((idmap[(o.event_id, o.player_id)], ev.start_utc))
             gk = (urow["game_id"], urow["player_id"]) if urow else None
             if gk not in pmf_of:
                 out["why_none"][f"{o.event_id}|{o.player_id}|{mk}"] = (

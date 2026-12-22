@@ -225,11 +225,39 @@ def _get(url, params, headers, share):
     return send()
 
 
+def _pp_read_all(params, share):
+    body = json.loads(_get(PP_URL, params, PP_HEADERS, share))
+    if share or not isinstance(body, dict):
+        return body
+    more = lambda b: bool((b.get("links") or {}).get("next")) or len(b.get("data") or []) >= 1000
+    if not more(body):
+        return body
+    data, inc = list(body.get("data") or []), list(body.get("included") or [])
+    seen = {str(p.get("id")) for p in data if isinstance(p, dict)}
+    seen_inc = {(x.get("type"), str(x.get("id"))) for x in inc if isinstance(x, dict)}
+    for page in range(2, 6):
+        nxt = json.loads(_get(PP_URL, {**params, "page": page}, PP_HEADERS, False))
+        new = [p for p in nxt.get("data") or [] if isinstance(p, dict) and str(p.get("id")) not in seen]
+        if not new:
+            break
+        data.extend(new)
+        seen.update(str(p.get("id")) for p in new)
+        for x in nxt.get("included") or []:
+            if isinstance(x, dict):
+                k = (x.get("type"), str(x.get("id")))
+                if k not in seen_inc:
+                    seen_inc.add(k)
+                    inc.append(x)
+        if not more(nxt):
+            return dict(body, data=data, included=inc, links=nxt.get("links"))
+    return dict(body, data=data, included=inc)
+
+
 def _read(book):
     if book == "prizepicks":
         share = _shared(book)
         params = PP_SHARED_PARAMS if share else {"league_id": PP_LEAGUE, "per_page": 1000}
-        return pp_parse(json.loads(_get(PP_URL, params, PP_HEADERS, share)))
+        return pp_parse(_pp_read_all(params, share))
     return ud_parse(json.loads(_get(UD_URL, {"sport_id": "LOL"}, UD_HEADERS, _shared(book))))
 
 
@@ -251,7 +279,9 @@ def _load():
                 status[book]["held"] = True     # the shared gate sent nothing (hold / budget / pace)
         rows += got
     with _LOCK:
-        _BOARD.update(at=time.time(), rows=rows, status=status)
+        any_ok = any(v.get("ok") for v in status.values())
+        at = time.time() if (rows or any_ok) else _BOARD["at"]
+        _BOARD.update(at=at, rows=rows, status=status)
         return dict(_BOARD)
 
 

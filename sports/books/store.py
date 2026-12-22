@@ -28,6 +28,7 @@ Line correctness (sports/LINE_CORRECTNESS.md, same rules as the canonical store)
 import os
 import sqlite3
 from contextlib import contextmanager
+from pathlib import Path
 from datetime import datetime, timezone
 
 from .. import config
@@ -93,13 +94,18 @@ def dt(s):
     return datetime.fromisoformat(s.replace("Z", "+00:00")) if s else None
 
 
+_STORE_INIT = set()
+
+
 class DB:
     """A thin connection wrapper: SQL is written once with '?' placeholders; rows come back as dicts."""
 
     def __init__(self, path=None, dsn=None, schema=None):
+        custom_schema = schema is not None
         schema = schema or SCHEMA
         self.pg = bool(dsn)
         self._group = False
+        need_ddl = True
         if self.pg:
             import psycopg2
             import psycopg2.extras
@@ -107,18 +113,24 @@ class DB:
             self._cursor = lambda: self.con.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
             ddl = schema.replace("{ID}", "BIGSERIAL PRIMARY KEY").replace("{REAL}", "DOUBLE PRECISION")
         else:
-            p = path or (config.DATA_DIR / "books.db")
+            p = Path(path) if path is not None else (config.DATA_DIR / "books.db")
             p.parent.mkdir(parents=True, exist_ok=True)
+            key = str(p)
+            need_ddl = custom_schema or key == ":memory:" or not p.exists() or p.stat().st_size == 0 or key not in _STORE_INIT
             self.con = sqlite3.connect(p, timeout=30)
             self.con.row_factory = sqlite3.Row
-            self.con.execute("PRAGMA journal_mode=WAL")
+            if need_ddl:
+                self.con.execute("PRAGMA journal_mode=WAL")
             self._cursor = self.con.cursor
             ddl = schema.replace("{ID}", "INTEGER PRIMARY KEY AUTOINCREMENT").replace("{REAL}", "REAL")
-        cur = self._cursor()
-        for stmt in (s.strip() for s in ddl.split(";")):
-            if stmt:
-                cur.execute(stmt)
-        self.con.commit()
+        if need_ddl:
+            cur = self._cursor()
+            for stmt in (s.strip() for s in ddl.split(";")):
+                if stmt:
+                    cur.execute(stmt)
+            self.con.commit()
+            if not self.pg and not custom_schema and str(p) != ":memory:":
+                _STORE_INIT.add(str(p))
 
     def _sql(self, sql):
         return sql.replace("?", "%s") if self.pg else sql
