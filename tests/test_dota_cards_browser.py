@@ -409,3 +409,38 @@ def test_flag_off_keeps_the_old_stats_tab_and_sentences(browser, env, monkeypatc
         assert page.locator(DOTA_NODES).count() == 0
     finally:
         c.close()
+
+
+def test_phone_dota_history_recovers(browser, env, monkeypatch):
+    """A cold first response may have lines without history. Recover with no manual navigation."""
+    import copy
+    monkeypatch.setenv("SCOUT_BOARD_H2H", "1")
+    records = board(monkeypatch,entry(series=24))
+    ready = [r for r in records if r["offer"]["platform"]=="underdog" and "Kills" in r["market"]["stat"]]
+    assert ready[0]["history"]["l20"]["n"]==20
+    waiting=copy.deepcopy(ready)
+    for r in waiting:
+        r["player"].pop("source_id",None)
+        r["history"]={key:None for key in ("l5","l10","l20","avg","recent")}
+    calls=[]
+    def respond(route):
+        calls.append(1)
+        first=len(calls)==1
+        route.fulfill(json=dict(sport="dota",records=waiting if first else ready,platforms=PLATFORMS,
+             feeds={"underdog":{"state":"ok","history_pending":first}}))
+    c=context(browser,env,PHONE)
+    try:
+        c.route("**/api/upgrade/board?sport=dota*",respond)
+        page=c.new_page()
+        page.goto(env.url+"/#/board?sport=dota")
+        row=page.locator("#hub-rows tr[data-record]").filter(has_text="MidOne").first
+        row.wait_for(timeout=12000)
+        assert len(calls) == 1
+        assert row.locator(".h-hit-wait").count()>=3
+        row.locator(".h-s-l20 .h-hit:not(.h-hit-wait):not(.empty)").wait_for(state="attached",timeout=12500)
+        expected = sum(bool(ready[0]["history"].get(k)) for k in ("l5", "l10", "l20", "h2h", "season"))
+        assert row.locator(".h-hit:not(.empty)").count() == expected
+        assert len(calls)==2 and row.locator(".h-hit-wait").count()==0
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
+    finally:
+        c.close()
