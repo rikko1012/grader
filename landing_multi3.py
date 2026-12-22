@@ -12,6 +12,7 @@ Rules (the earlier passes', kept):
   is hash-pinned in tests/test_landing_multi3.py after being read at full size.
 Display only: no board, feed or database read. The request path returns the bytes landing_v3.page() keeps."""
 import json
+import os
 import re
 from pathlib import Path
 
@@ -47,6 +48,56 @@ APP_SETS = "The app sets the payout for same-game picks."                # the a
 
 def flag_on():
     return lm._flag(FLAG)
+
+
+# home-proof-1222 (owner 2026-12-22: "We have more than 630 member reviews"): the hero's rating line and the reviews section's head
+# print the membership's rating on Whop (seo.WHOP_RATING: one dated constant, the one /start reads) instead of leading with the
+# count of reviews left on this site. Two sources, never added or blended: the Whop figure always prints as "membership reviews on
+# Whop", and the page that prints it always carries the day it was read (the reviews section's line, or the footer's when the page
+# has no reviews section); the cards stay this site's own reviews and say so; with the proof on, the site's count and average are not printed
+# beside it (they are on /reviews). JSON-LD carries no rating either way (a structured rating must be of reviews shown on the page).
+# Source: Whop product prod_lrOIT837iGaIE ("Prop Grader + 1Time Esports Plays · One Membership", the membership the Join buttons
+# sell), fields average_review_rating and published_reviews_count. Read again through the Whop connector 2026-12-22 07:49 UTC:
+# 4.83 and 670, as the constant says. To refresh: read those two fields and change all three parts of seo.WHOP_RATING together.
+# Never the "700+" of the Whop description, never another product's count. SCOUT_HOME_WHOP_PROOF=0 (default on, no server.py entry)
+# or seo.WHOP_RATING = None: the page of before, byte for byte (tests/test_home_proof_1222.py).
+PROOF_FLAG = "SCOUT_HOME_WHOP_PROOF"
+PROOF_FOR = "The Whop rating is for the whole membership, which includes Prop Grader."     # the sentence /start uses (start-v2-1221)
+PROOF_SITE = "The reviews below were left on this site by paying members."
+PROOF_ID = "rating-source"                                  # the footer line, on a page with no reviews section
+_ARROW = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg>'
+
+
+def whop_proof(env=None):
+    """(average, reviews, day read) from seo.WHOP_RATING, or None: the switch is "0", or the constant is not three plain texts."""
+    env = os.environ if env is None else env
+    if (env.get(PROOF_FLAG) or "1").strip().lower() in ("0", "false", "off", "no"):
+        return None
+    try:
+        import seo
+        w = seo.WHOP_RATING
+    except Exception:
+        return None
+    if isinstance(w, tuple) and len(w) == 3 and all(isinstance(x, str) and x.strip() for x in w):
+        return w
+    return None
+
+
+def proof_html(esc, whop, cards):
+    """(hero line, reviews-section line, footer line). The figure never prints without the day it was read and whose rating it is:
+    that sentence is the reviews section's line when the page has review cards, else the footer's (a page built before the reviews
+    are read, a site with no featured review, the reviews page off), and the hero line opens whichever one the page has. The hero
+    line says "membership reviews" in the text a visitor sees, not only in the sentence read aloud (the Whop rating is the whole
+    membership's, as /start prints it); under 360 px it breaks before "reviews on Whop": two lines inside the same 44 px."""
+    avg, n, day = (esc(x) for x in whop)
+    said = f"{n} membership reviews on Whop"
+    inner = (f'<span class="star" aria-hidden="true">★</span><span class="sr-only">Rated {avg} out of 5 from {said}</span>'
+             f'<span class="pw-t" aria-hidden="true"><span><b>{avg}</b> · {n} membership</span> <span>reviews on Whop</span></span>')
+    pill = f'<a class="pill pill-w" href="#{"members" if cards else PROOF_ID}">{inner}{_ARROW}</a>'
+    line = f'<span class="star" aria-hidden="true">★</span> <b>{avg}</b> out of 5 from {said}, read {day}. {PROOF_FOR}'
+    if cards:
+        return pill, f'<p class="rv-src">{line} {PROOF_SITE}</p>', ""
+    return pill, "", f'<p class="foot-src" id="{PROOF_ID}">{line}</p>'
 
 
 def data():
@@ -407,6 +458,8 @@ def build(srv, join_url, fetch=True):
         cover += f" {_list([m2.LONG[s] for s in rest])} {'show' if len(rest) > 1 else 'shows'} each app’s line with player history."
     if est:
         cover += f" {_list([m2.LABEL[s] for s in est])} {'show' if len(est) > 1 else 'shows'} {m2.ESTIMATE}, never a letter grade."
+    whop = whop_proof()
+    w_pill, w_src, w_foot = proof_html(esc, whop, bool(rv)) if whop else ("", "", "")
     lead = [_name(s) for s in sp[:3]]
     more = len(sp) - len(lead)
     sport_lead = (", ".join(lead) + f" and {more} more {'sports' if more > 1 else 'sport'}") if more > 0 else _list(lead)
@@ -422,10 +475,10 @@ def build(srv, join_url, fetch=True):
         "BD_TABS": bd_tabs, "BD_PANELS": bd_panels, "AB_BTN": ab_btn, "AB_PAN": ab_pan,
         "CD_TABS": cd_tabs, "CD_PANELS": cd_panels, "SP_TABS": sp_tabs, "SP_PANELS": sp_panels, **gp,
         "CAP": esc(_cap(date)), "CAP_C": esc(_cap(date, CHANCE)), "LINKED": LINKED, "APP_SETS": APP_SETS,
-        "RV_CARDS": rv, "RV_N": str(nrv), "RV_AVG": f"{avg:.1f}" if avg is not None else "",
+        "RV_CARDS": rv, "RV_N": str(nrv), "RV_AVG": f"{avg:.1f}" if avg is not None else "", "WHOP_PILL": w_pill, "WHOP_SRC": w_src, "WHOP_FOOT": w_foot,
     }
     out = _template()
-    for name, on in (("BASE", bool(base)), ("RATING", avg is not None and nrv > 0), ("RVCARDS", bool(rv)), ("PLANS", bool(grid)), ("BOOKS", bool(bk)),
+    for name, on in (("SITEPROOF", not whop), ("WHOP", bool(whop)), ("BASE", bool(base)), ("RATING", avg is not None and nrv > 0), ("RVCARDS", bool(rv)), ("PLANS", bool(grid)), ("BOOKS", bool(bk)),
                      ("BOARD", bool(bd_tabs)), ("BUILDS", bool(ab_btn)), ("CARDS", bool(cd_tabs)), ("GAP", bool(gp)), ("MOVE", bool(gp.get("MOVE"))),
                      ("SPORTS", bool(sp_tabs)), ("NEW", bool(est))):
         out = re.sub(rf"<!--if:{name}-->(.*?)<!--/if:{name}-->", (lambda m: m.group(1)) if on else "", out, flags=re.S)

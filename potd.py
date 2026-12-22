@@ -322,6 +322,8 @@ def exclusion(sport, rec, now, day):
         return "line_type"
     if (rec.get("state") or {}).get("kind", "ok") != "ok" or sc.get("hold") or sc.get("letter_held") or sc.get("chance_withheld"):
         return "held"
+    if __import__("self_audit").held_record(sport, rec):
+        return "held"                                  # sa-1221: the self-audit holds this line (no hold = no change)
     if sc.get("ga"):                                # ga-1 (owner 2026-12-21, letters only): an opened letter is never a POTD
         return "stake"
     if rec.get("research_only") and sport == "dota":
@@ -524,7 +526,7 @@ def verify(srv, sport, rec, now, snap=None):
     else:
         snap = None
     STATUS["checks"] += 1
-    res = workspace_api._check_one(srv, leg, snap, {}, now, None)
+    res = workspace_api._check_one(srv, leg, snap, {}, now, None, automated=True)     # ga-guards-1221: Grader's own pick
     if not res or not res.get("ok"):
         return failure(res), res, None
     if sport != "cs2":

@@ -17,6 +17,9 @@
   'use strict';
   if (!window.ScoutV3) return;
   var V = window.ScoutV3, root = document.documentElement;
+  // A presentation hint only. Never change member access or navigation.
+  if (/(?:^|\s)PropGraderApp\/1\.0(?:\s|$)/.test(navigator.userAgent))
+    root.setAttribute('data-pg-iphone', '');
   var PAGE_SPORT = root.dataset.scSport || 'cs2';
   /* the band scene per sport (approved A mocks, build_boards.BAND_SCENE): CS2 Nuke as an elevation, the rest as a floor plane */
   var BAND = {cs2: ['nuke', 'elev'], lol: ['rift-blue', 'plane'], nba: ['nba', 'plane'], nfl: ['nfl', 'plane'], soccer: ['soccer', 'plane'], tennis: ['tennis-hard', 'plane']};
@@ -249,6 +252,29 @@
     lg.hidden = false;
     if (lg.getAttribute('data-h') !== html) { lg.innerHTML = html; lg.setAttribute('data-h', html); }
   }
+  function phoneTools() {
+    if (!root.hasAttribute('data-pg-iphone')) return;
+    var board = $('hub-board-section'), sort = $('hub-sort');
+    if (!board || !sort || !sort.selectedOptions.length) return;
+    var title = board.querySelector('.h-table-title');
+    if (!title) return;
+    var toggle = board.querySelector('.pg-board-tools');
+    if (!toggle) {
+      toggle = document.createElement('button');
+      toggle.className = 'pg-board-tools';
+      toggle.type = 'button';
+      toggle.setAttribute('aria-expanded','false');
+      toggle.innerHTML = '<span></span><strong>Board tools</strong>';
+      toggle.addEventListener('click',function () {
+        toggle.setAttribute('aria-expanded',toggle.getAttribute('aria-expanded') === 'true' ? 'false' : 'true');
+      });
+      title.before(toggle);
+      board.addEventListener('change',function (e) { if (e.target.id === 'hub-sort') phoneTools(); });
+    }
+    var active = board.querySelector('.h-viewmode [aria-pressed=true]');
+    var label = (active && active.dataset.id === 'games' ? 'By game · ' : '') + sort.selectedOptions[0].textContent;
+    if (toggle.firstChild.textContent !== label) toggle.firstChild.textContent = label;
+  }
   function paintRows() {
     var rows = document.querySelectorAll('#hub-rows>tr[data-record]:not([data-sc="1"])');
     for (var i = 0; i < rows.length; i++) { try { decorateRow(rows[i]); } catch (e) { /* one odd row keeps the hub's own look */ } }
@@ -256,6 +282,7 @@
     for (var j = 0; j < all.length; j++) { try { paintStake(all[j]); } catch (e) { /* the hub's own cell stays */ } }
     paintLegend();
     paintMeta();
+    phoneTools();
     fitFooters();
   }
   /* ft-1209: a phone / tablet card whose line 4 (meta beside Compare, +N props, watch, add) cannot fit on one line takes the two-line
@@ -271,6 +298,12 @@
       if (!all.length) return;
     }
     if (FAST) for (var f = 0; f < all.length; f++) all[f].__fit = true;
+    // Phones always separate the book from actions. Below 360 the
+    // overflow check still selects a third row for extra-wide controls.
+    if (window.matchMedia && window.matchMedia('(min-width:360px) and (max-width:640px)').matches) {
+      for (var n = 0; n < all.length; n++) all[n].classList.add('sc-foot2');
+      return;
+    }
     for (var i = 0; i < all.length; i++) all[i].classList.remove('sc-foot2');
     for (var j = 0; j < all.length; j++) wide.push(all[j].scrollWidth > all[j].clientWidth + 1);
     for (var k = 0; k < all.length; k++) if (wide[k]) all[k].classList.add('sc-foot2');
@@ -500,7 +533,16 @@
     var hook = function () {
       var rows = $('hub-rows'), sports = $('hub-sports'), count = $('hub-count');
       if (!rows || !sports) return false;
-      var mo = new MutationObserver(soon);
+      // Count-only refreshes change the subtitle, not every player. Row changes,
+      // accepted revisions and new active sports still use the full render path.
+      var mo = new MutationObserver(function (changes) {
+        if (!FAST || changes.some(function (change) {
+          return change.target === rows || change.target === head || change.type === 'attributes';
+        })) { soon(); return; }
+        if (queued) return;
+        if (changes.some(function (change) { return sports.contains(change.target); })) paintBand();
+        paintMeta();
+      });
       mo.observe(rows, {childList: true});
       mo.observe(sports, {childList: true, subtree: true, attributes: true, attributeFilter: ['aria-pressed']});
       if (count) mo.observe(count, {childList: true, characterData: true, subtree: true});

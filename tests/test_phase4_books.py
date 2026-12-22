@@ -136,6 +136,33 @@ def rec(name="vargo", team="Halcyon", line_=38.5, platform="underdog", side="ove
             "history": {"l10": {"over": 6, "under": 4, "n": 10}}, "state": {"kind": "ok"}}
 
 
+@pytest.mark.parametrize("suffix,period", [("map_1", "map1"), ("maps_1_2", "maps12"), ("maps_1_2_3", "maps13")])
+@pytest.mark.parametrize("raw,stat", [("kills", "kills"), ("headshots", "hs")])
+def test_sleeper_cs2_exact_map_scope(suffix, period, raw, stat):
+    stats = bp.providers()["sleeper"]["stats"]
+    players = {"cs2": {"7": {"name": "vargo", "team": "Halcyon"}}}
+    wager = f"{raw}_{suffix}"
+    rows, skipped, wanted = bp.parse_sleeper(
+        [line(stat=wager), line(stat=wager + "_extra")], 1000.0, players, stats)
+    assert len(rows) == 1 and not wanted and sum(skipped.values()) == 1
+    offer = rows[0]
+    assert (offer["stat"], offer["period"]) == (stat, period)
+    assert offer["over"]["payout"] == 1.8 and offer["under"]["payout"] == 1.76
+    candidates = []
+    for market in ("kills", "hs"):
+        for scope in ("map1", "maps12", "maps13"):
+            candidate = rec()
+            candidate["market"].update(stat=market, period=scope)
+            if (market, scope) == (stat, period):
+                target = candidate
+            else:
+                candidates.append(candidate)
+    # A player with the same line on another map scope must never lend this line a grade.
+    assert wb.match(wb.subjects(candidates), offer)[0] is None
+    found, why = wb.match(wb.subjects(candidates + [target]), offer)
+    assert why is None and len(found) == 1 and found[0] is target
+
+
 def test_match_is_exact_and_ambiguous_names_need_the_team():
     subj = wb.subjects([rec(), rec(team="Other", eid="e2")])
     o = {"player_norm": "vargo", "stat": "kills", "period": "maps12", "team_norm": "halcyon"}

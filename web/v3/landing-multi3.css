@@ -79,12 +79,12 @@ html:not(.js) .tabs,html:not(.js) .sp-tabs,html:not(.js) .bd-more,html:not(.js) 
 .hero::before{content:"";position:absolute;inset:0;pointer-events:none;background-image:linear-gradient(rgba(255,255,255,.04) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.04) 1px,transparent 1px);background-size:44px 44px;-webkit-mask-image:radial-gradient(82% 72% at 50% 18%,#000 32%,transparent 100%);mask-image:radial-gradient(82% 72% at 50% 18%,#000 32%,transparent 100%)}
 .hero-in{position:relative;display:flex;flex-direction:column;align-items:center;gap:38px}
 .hero-t{width:100%;min-width:0;max-width:880px;text-align:center;display:flex;flex-direction:column;align-items:center}
-.pill{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin-bottom:20px;padding:0 16px;border-radius:999px;border:1px solid rgba(0,255,102,.28);background:rgba(12,18,28,.82);box-shadow:0 0 28px -10px rgba(0,255,102,.45);font-size:13.5px;white-space:nowrap;color:#cbd5e1;text-decoration:none;transition:border-color .16s,transform .15s}
+.pill{display:inline-flex;align-items:center;gap:7px;min-height:44px;margin-bottom:12px;font-size:14px;color:#d5dcf2;text-decoration:none}
 .live-dot{flex:none;width:8px;height:8px;border-radius:50%;background:#00ff66;box-shadow:0 0 0 4px rgba(0,255,102,.22)}
 .pill b{color:#ffffff}
 .pill .star{letter-spacing:1px;font-size:12.5px}
 .pill svg{width:14px;height:14px;color:#94a3b8}
-.pill:hover{border-color:rgba(0,255,102,.55);transform:translateY(-1px);color:#fff}
+.pill:hover{color:#fff}
 .hero h1{text-wrap:balance;font-size:clamp(42px,5.4vw,74px);letter-spacing:-.048em;line-height:1.03;color:#ffffff}
 .hero h1 span{background:linear-gradient(90deg,#2dff84,#00d664 58%,#38bdf8);-webkit-background-clip:text;background-clip:text;color:transparent}
 .hero-s{margin-top:18px;color:#9aa7bd;font-size:19px;line-height:1.58;max-width:58ch;text-wrap:pretty}
@@ -508,7 +508,7 @@ html:not(.js) .tabs,html:not(.js) .sp-tabs,html:not(.js) .bd-more,html:not(.js) 
 .fin-act .btn{margin-bottom:8px}
 .fin-wk a{display:inline-block;padding:11px 0;color:#fff;font-weight:600}
 .foot{padding:36px 0 44px;border-top:1px solid rgba(255,255,255,.08);background:#05070a;color:var(--mu)}
-.foot-in{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;font-size:13.5px}
+.foot-in{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;font-size:14px}
 .foot .brand{color:#fff;white-space:normal}
 .foot nav{display:flex;flex-wrap:wrap;gap:0 20px}
 .foot nav a{display:inline-flex;align-items:center;min-height:44px;text-decoration:none;color:var(--mu)}
@@ -561,7 +561,7 @@ html:not(.js) .tabs,html:not(.js) .sp-tabs,html:not(.js) .bd-more,html:not(.js) 
 }
 @media (max-width:679px){
 .wrap{padding:0 18px}
-.sec{padding-top:22px}
+.sec{padding-top:16px}
 .hd{margin-bottom:12px}
 .hd h2,.rv-h h2,.faq h2{font-size:clamp(26px,7.8vw,36px)}
 .hd p{font-size:15px;margin-top:6px}
@@ -586,7 +586,7 @@ html:not(.js) .tabs,html:not(.js) .sp-tabs,html:not(.js) .bd-more,html:not(.js) 
 .logo-bar img{width:16px;height:16px}
 .mid-cta,.why-cta{justify-content:center;text-align:center}
 .mid-cta .btn,.why-cta .btn{width:100%}
-.pill{margin-bottom:10px;padding:5px 12px;font-size:12px;line-height:1.3;white-space:normal}
+.pill{margin-bottom:4px}
 .ht-top{flex-direction:column;align-items:stretch;gap:8px;padding:10px 12px}
 .ht-win{display:none}
 .ht-tabs{display:grid;grid-template-columns:repeat(3,1fr)}
@@ -629,7 +629,7 @@ html:not(.js) .tabs,html:not(.js) .sp-tabs,html:not(.js) .bd-more,html:not(.js) 
 .rw-hs{padding:5px 2px}
 .rw-gr>b{font-size:18.5px}
 .rw-ap span{height:25px;padding:0 6px;font-size:12px}
-.ab{margin-top:32px;padding:28px 0 24px}
+.ab{margin-top:22px;padding:22px 0 20px}
 .ab-l{gap:7px}
 .ab-b{flex-direction:row;justify-content:flex-start;align-items:center;min-height:50px;padding:7px 10px;gap:10px;border-radius:11px}
 .ab-b>i{width:32px;height:32px}
@@ -729,7 +729,7 @@ html:not(.js) .tabs,html:not(.js) .sp-tabs,html:not(.js) .bd-more,html:not(.js) 
 .plan li{padding:4px 0;font-size:14px}
 .ai button{min-height:44px;font-size:15.5px;padding:8px 2px}
 .ap p{font-size:14.5px;padding-right:10px}
-.final{margin-top:36px;padding:34px 0 28px}
+.final{margin-top:24px;padding:28px 0 22px}
 .final .wrap{grid-template-columns:1fr;gap:22px}
 .fin-lead{font-size:15.5px}
 .fin-act,.fin-act .btn{width:100%}

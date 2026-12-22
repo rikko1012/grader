@@ -1,6 +1,7 @@
 """The third-pass landing in a real browser: nothing scrolls sideways at 268, 320, 390, 768 and 1440 px; the board, Auto-build, player-card and
 sports controls work by pointer and by keyboard; the phone tour never shows two screens at once; with reduced motion or no script
 every section is its finished frame; nothing third-party is requested. Fixture reviews only."""
+import copy
 import threading
 from http.server import ThreadingHTTPServer
 from urllib.parse import urlparse
@@ -9,10 +10,11 @@ import pytest
 
 import landing_multi3
 import landing_v3
+import seo
 import server
 from tests.test_landing_multi import _flags
 from tests.test_landing_multi3 import DOC, everything_on
-from tests.test_landing_v3 import board, seed, srv  # noqa: F401
+from tests.test_landing_v3 import REVIEWS, board, seed, srv  # noqa: F401
 
 sync_api = pytest.importorskip("playwright.sync_api")
 PHONE, DESK = {"width": 390, "height": 844}, {"width": 1440, "height": 900}
@@ -90,6 +92,72 @@ def test_nothing_scrolls_or_is_cut_off_sideways(browser, base, w):
         assert p.hosts == {"127.0.0.1"}                              # fonts and pictures are our own files
     finally:
         c.close()
+
+
+PROOF = """() => { const q = s => document.querySelector(s), r = e => e.getBoundingClientRect(), pill = q('.hero-t .pill');
+  const seen = [...pill.children].find(e => e.tagName === 'SPAN' && !e.classList.contains('sr-only') && !e.classList.contains('star'));
+  const rg = document.createRange(); rg.selectNodeContents(seen);          // the span is a flex item (one box however it wraps): count text rows
+  const tops = [...rg.getClientRects()].filter(x => x.width).map(x => x.top).sort((a, b) => a - b);
+  const m = q('#members .rv-m'), src = q('#members .rv-src'), ft = q('.foot .foot-src'), to = pill.getAttribute('href');
+  return {text: seen.textContent, lines: tops.filter((t, i) => !i || t - tops[i - 1] > 6).length, h: r(pill).height, right: r(pill).right, slack: r(pill).width - r(seen).width,
+          vw: document.documentElement.clientWidth, sw: document.documentElement.scrollWidth, h1: r(q('.hero h1')).top, cta: r(q('#hero-cta')).top,
+          ctaB: r(q('#hero-cta')).bottom, row: m ? [...m.children].map(e => Math.round(r(e).top + r(e).height / 2)) : [],
+          link: m ? r(m.querySelector('a')).height : 0, src: src ? [r(src).left, r(src).right, src.scrollWidth - src.clientWidth] : null,
+          to: to, there: to && to[0] === '#' ? document.querySelectorAll(to).length : -1,
+          foot: ft ? [r(ft).left, r(ft).right, ft.scrollWidth - ft.clientWidth, ft.textContent, ft.id, parseFloat(getComputedStyle(ft).fontSize)] : null}; }"""
+
+
+def proof(browser, base, w):
+    c, p = open_(browser, base, {"width": w, "height": 844}, reduced_motion="reduce")
+    try:
+        assert not p.errs and not p.bad, (p.errs, p.bad)
+        got = p.evaluate(PROOF)
+        got["over"] = p.evaluate(OVER)
+        return got
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("w", [268, 320, 360, 390, 1440])
+def test_rating_line_fits_and_moves_nothing(browser, base, monkeypatch, w):
+    """home-proof-1222: the Whop rating line says "membership reviews on Whop" in the text a visitor sees. It is one line from 360 px
+    up and takes two lines on a narrower phone, inside the same 44 px, so the headline and the Join button sit exactly where they
+    do with the switch off (the page of before). The reviews head keeps its link and buttons on one row; its dated source line
+    stays inside the page."""
+    monkeypatch.delenv("SCOUT_HOME_WHOP_PROOF", raising=False)
+    on = proof(browser, base, w)
+    monkeypatch.setenv("SCOUT_HOME_WHOP_PROOF", "0")
+    off = proof(browser, base, w)
+    assert on["text"].endswith(" membership reviews on Whop") and off["text"].endswith("member reviews")
+    assert on["lines"] == (1 if w >= 360 else 2) and off["lines"] == 1
+    assert on["h"] == off["h"] == 44 and on["right"] <= on["vw"] - 18 and on["sw"] == on["vw"] == w and on["over"] == []
+    assert on["slack"] <= 48                                            # two lines or one, the arrow stays beside the words
+    assert (on["h1"], on["cta"], on["ctaB"]) == (off["h1"], off["cta"], off["ctaB"])
+    assert max(on["row"]) - min(on["row"]) <= 1 and on["link"] >= 43.5 and len(on["row"]) == 2
+    assert on["src"] and on["src"][0] >= 18 and on["src"][1] <= w - 18 and on["src"][2] <= 0 and off["src"] is None
+    assert on["to"] == "#members" and on["there"] == 1 and on["foot"] is None and off["foot"] is None     # dated in the section, said once
+
+
+@pytest.mark.parametrize("w", [268, 320, 390, 1440])
+def test_rating_line_with_no_reviews_section_opens_its_dated_source(browser, base, srv, monkeypatch, w):  # noqa: F811
+    """A page with no reviews section (no featured review yet, or the page built before the reviews are read) still prints the
+    Whop figure, so its footer carries the day it was read and whose rating it is, and the hero line opens that line."""
+    doc = copy.deepcopy(REVIEWS)
+    doc["reviews"] = []
+    seed(srv, monkeypatch, None, rv=doc, recs=False)
+    landing_v3.reset()
+    monkeypatch.delenv("SCOUT_HOME_WHOP_PROOF", raising=False)
+    on = proof(browser, base, w)
+    avg, n, day = seo.WHOP_RATING
+    assert on["text"] == f"{avg} · {n} membership reviews on Whop" and on["lines"] == (1 if w >= 360 else 2) and on["h"] == 44 and on["slack"] <= 48
+    assert on["src"] is None and on["row"] == [] and on["to"] == "#rating-source" and on["there"] == 1
+    left, right, cut, said, ident, size = on["foot"]
+    assert ident == "rating-source" and left >= 18 and right <= w - 18 and cut <= 0 and size >= 14
+    assert " ".join(said.split()) == f"★ {avg} out of 5 from {n} membership reviews on Whop, read {day}. {landing_multi3.PROOF_FOR}"
+    assert on["sw"] == on["vw"] == w and on["over"] == []
+    monkeypatch.setenv("SCOUT_HOME_WHOP_PROOF", "0")                    # the page of before prints no Whop line and no footer source
+    off = proof(browser, base, w)
+    assert off["foot"] is None and off["to"] == "/reviews" and off["text"].endswith("member reviews")
 
 
 def test_phone_page_is_a_quarter_shorter_than_the_page_it_replaces(browser, base):

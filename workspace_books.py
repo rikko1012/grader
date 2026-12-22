@@ -82,11 +82,13 @@ def records(srv, sport):
     if not s or s.get("body") is None:
         return None, None
     body = s["body"]
+    import self_audit
+    g = self_audit.gen()                          # sa-1221: one re-parse per hold change (switch off: None, never changes)
     c = _PARSED.get(sport)
-    if c and c[0] is body:
+    if c and c[0] is body and (len(c) < 3 or c[2] == g):
         return c[1], s
-    recs = json.loads(body).get("records") or []
-    _PARSED[sport] = (body, recs)
+    recs = self_audit.hide_records(sport, json.loads(body).get("records") or [])   # held lines: no chance / letter on any app
+    _PARSED[sport] = (body, recs, g)
     return recs, s
 
 
@@ -1053,6 +1055,7 @@ def line_doc(srv, sport, pid, oid):
         return 404, {"error": "not found"}
     base = (rec.get("extra") or {}).get("base") or {}
     got = api._line_for(srv, sport, base.get("platform"), str(base.get("offer_id")))
+    got = got if got is None else api._held_card(sport, base.get("platform"), str(base.get("offer_id")), got)   # sa-1221
     if got is None or got[0] != 200:
         return 404, {"error": "not found"}
     doc = json.loads(got[1])

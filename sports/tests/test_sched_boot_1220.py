@@ -244,7 +244,7 @@ def test_exclusive_finish_moves_the_core_reference(mini):
 # --------------------------------------------------------------------------------------------------- replays
 def _run(mod, mp, tmp, seed, due, flags):
     return sw.replay(mod, mp, tmp, seed=seed, minutes=60, run_s=RUN_1220, seed_due=due,
-                     flags=dict({"SPORTS_SCHED_NEXT_CARRY": ""}, **flags))
+                     flags=dict({"SPORTS_SCHED_NEXT_CARRY": "", "SPORTS_SCHED_CATCHUP_1222": "0"}, **flags))
 
 
 @pytest.fixture(scope="module")
@@ -407,3 +407,23 @@ def mini(monkeypatch, tmp_path):
             m.close()
         except Exception:                                   # noqa: BLE001 - closed inside the test
             pass
+
+
+def test_overdue_deferred_turn_only_after_gate_and_short_success(mini, monkeypatch):
+    m = mini(scheduler, set(KT_RUN), KT_RUN, flags={})
+    monkeypatch.delenv("SPORTS_SCHED_KALSHI_TURN", raising=False)
+    k, f = "ingest-kalshi", "model-forward"
+    t = _due(m, k, f)
+    job = scheduler.JOBS[k]
+    job.update(rate_deferred=True, last_exit={"code": 0})
+    turn = m.sch._kalshi_before
+    assert not turn(f, {k, f}, t+119)
+    assert not turn(f, {f}, t+121)
+    monkeypatch.setenv("SPORTS_SCHED_KALSHI_TURN", "0")
+    assert not turn(f, {k, f}, t+121)
+    monkeypatch.delenv("SPORTS_SCHED_KALSHI_TURN")
+    job["recent_ran_s"] = [61]
+    assert not turn(f, {k, f}, t+121)
+    job["recent_ran_s"] = [32]
+    assert turn(f, {k, f}, t+121)
+    assert job["kalshi_turns"] == 1

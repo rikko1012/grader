@@ -106,37 +106,15 @@ def _date(headers, now):
     return min(stamp, now - age)
 
 
-_DEFAULT_REQUESTS_GET = None
-_HTTP_LOCAL = threading.local()
-
-
-def _novig_get(url, **kw):
-    global _DEFAULT_REQUESTS_GET
-    import requests
-    if _DEFAULT_REQUESTS_GET is None:
-        from requests import api as _rapi
-        _DEFAULT_REQUESTS_GET = _rapi.get
-    if requests.get is _DEFAULT_REQUESTS_GET:
-        s = getattr(_HTTP_LOCAL, "session", None)
-        if s is None:
-            from requests.adapters import HTTPAdapter
-            s = requests.Session()
-            adapter = HTTPAdapter(pool_connections=4, pool_maxsize=8)
-            s.mount("https://", adapter)
-            s.mount("http://", adapter)
-            _HTTP_LOCAL.session = s
-        return s.get(url, **kw)
-    return requests.get(url, **kw)
-
-
 def _download(resource, params, limit):
+    import requests
     import book_providers
 
     if time.monotonic() >= limit:
         raise Failure("budget")
     headers = {"Accept": "application/json", "User-Agent": "PropGrader/1.0 (+https://propsgrader.com)"}
-    with _novig_get(ROOT + resource, params=params, headers=headers, allow_redirects=False, stream=True,
-                    timeout=(3, 4)) as r:
+    with requests.get(ROOT + resource, params=params, headers=headers, allow_redirects=False, stream=True,
+                      timeout=(3, 4)) as r:
         if r.status_code != 200:
             delay = book_providers._retry_after(r.headers.get("Retry-After")) or 0
             if not math.isfinite(delay):
@@ -234,8 +212,7 @@ def _index_markets(markets):
     by_event = defaultdict(list)
     other = []
     for m in markets:
-        ev = m.get("event") if isinstance(m, dict) else None
-        eid = ev.get("id") if isinstance(ev, dict) else (m.get("eventId") if isinstance(m, dict) else None)
+        eid = m.get("eventId") if isinstance(m, dict) else None
         if isinstance(eid, str):
             by_event[eid].append(m)
         else:

@@ -311,9 +311,14 @@
     if (!H) return;
     var byKey = {};
     (H.records || []).forEach(function (r) { byKey[H.key(r)] = r; });
+    // Drop a previously saved local alert if its current row is now research only.
+    if (H.ga) S.items = S.items.filter(function (x) {
+      var current = x.go && byKey[x.go.key];
+      return !current || !H.ga(current);
+    });
     (H.notices || []).forEach(function (n) {
       var r = byKey[n.id];
-      if (!r || H.unavailable(r)) return;
+      if (!r || H.unavailable(r) || (H.ga && H.ga(r))) return;
       var x = numbers(r, H);
       keep({id: 'view:' + n.id + ':' + (r.offer.revision || ''), kind: 'view', at: n.at || Date.now(), head: 'Your view \u00b7 ' + (n.view || 'Saved view'),
         title: [x.player, x.side ? sideWord(x.side) : '', fmtLine(x.line), x.stat].filter(Boolean).join(' '), sub: x.app || '', n: x, go: {key: n.id}});
@@ -334,7 +339,7 @@
         cur[pk].forEach(function (r) {
           var k = H.key(r), known = Object.prototype.hasOwnProperty.call(st, k);
           st[k] = now;
-          if (known || first[pk] || H.unavailable(r)) return;      /* a held or started line is known, never announced */
+          if (known || first[pk] || H.unavailable(r) || (H.ga && H.ga(r))) return;      /* a held or started line is known, never announced; ga-guards-1221: nor a ga row */
           var x = numbers(r, H);
           keep({id: 'follow:' + k, kind: 'follow', at: now, head: 'Starred player \u00b7 new line',
             title: [x.player, x.side ? sideWord(x.side) : '', fmtLine(x.line), x.stat].filter(Boolean).join(' '), sub: x.app || '', n: x, go: {key: k}});
@@ -353,7 +358,7 @@
     var out = [], H = hub(), byKey = {};
     if (H) (H.records || []).forEach(function (r) { byKey[H.key(r)] = r; });
     ((R.doc && R.doc.drops) || []).forEach(function (d) {
-      var rows = (d.keys || []).map(function (k) { return byKey[k]; }).filter(function (r) { return r && !H.unavailable(r); });
+      var rows = (d.keys || []).map(function (k) { return byKey[k]; }).filter(function (r) { return r && !H.unavailable(r) && !(H.ga && H.ga(r)); });   /* ga-guards-1221: a ga row never makes a drop match a saved view / starred player, nor its best line */
       var views = [], best = null;
       ((H && H.alerts) || []).forEach(function (a) {
         if (!a || !a.filters) return;
@@ -363,7 +368,8 @@
       var starred = rows.filter(function (r) { return (H && H.watch || []).indexOf(H.playerKey(r)) >= 0; });
       var pool = views.length ? [].concat.apply([], views.map(function (v) { return v[1]; })) : starred.length ? starred : rows;
       pool.forEach(function (r) { var x = numbers(r, H); if (x.p != null && LETTERS[x.grade] && (!best || x.p > best.p)) best = x; });
-      if (!best && d.best && d.best[0]) { var b = d.best[0]; best = {player: b.player, side: b.side, line: b.line, stat: b.stat, grade: b.grade, p: b.p, pts: null, key: b.key}; }
+      var b = d.best && d.best[0], liveBest = b && byKey[b.key];
+      if (!best && b && !(liveBest && H && H.ga && H.ga(liveBest))) { best = {player: b.player, side: b.side, line: b.line, stat: b.stat, grade: b.grade, p: b.p, pts: null, key: b.key}; }
       var match = views.map(function (v) { return v[1].length + ' match ' + v[0]; }).concat(starred.length ? [starred.length + ' starred player' + (starred.length > 1 ? 's' : '')] : []);
       out.push({id: 'drop:' + d.id, kind: 'drop', quiet: !views.length && !starred.length, at: Date.parse(d.at) || 0,
         head: 'New lines \u00b7 ' + d.book_label + ' \u00b7 ' + d.sport_label,

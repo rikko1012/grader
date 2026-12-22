@@ -177,18 +177,31 @@ def _live(rec, now):
     return start > now
 
 
-def compact(rec):
+def compact(rec, sport=None):
     """One row as the bell names it: player, side, line, stat, letter or Lean, chance (None = not shown)."""
     sc, o = rec.get("scout") or {}, rec.get("offer") or {}
     side = sc.get("side") if sc.get("side") in ("over", "under") else None
+    if __import__("self_audit").held_record(str(sport or rec.get("sport") or ""), rec):     # sa-1221: a held line names no letter or chance
+        return {"key": row_key(rec), "player": (rec.get("player") or {}).get("name"), "side": None, "line": o.get("line"),
+                "stat": (rec.get("market") or {}).get("stat_label") or (rec.get("market") or {}).get("stat"), "grade": None, "p": None}
     return {"key": row_key(rec), "player": (rec.get("player") or {}).get("name"), "side": side, "line": o.get("line"),
             "stat": (rec.get("market") or {}).get("stat_label") or (rec.get("market") or {}).get("stat"),
             "grade": letter(rec), "p": round(chance(rec), 4) if chance(rec) is not None and side else None}
 
 
+def _blocked_keys(recs):
+    """ga-guards-1221 (rollback SCOUT_GA_ALERT_GUARD=0 = every lettered row as before): keys of the rows workspace_alerts.ga_row
+    never alerts on."""
+    import workspace_alerts as wa
+    if not wa.ga_alert_guard_on():
+        return set()
+    return {row_key(r) for r in recs if wa.ga_row(r) or not wa.actionable(r)}
+
+
 def summarize(sport, book, recs, now, prior=None):
     """The drop record for `recs` (new rows of one app and sport), merged into `prior` (same drop, earlier pass) when given."""
-    rows = [compact(r) for r in recs]
+    recs = list(recs)
+    rows = [compact(r, sport) for r in recs]
     if prior:
         n = int(prior.get("n") or 0) + len(rows)
         graded = int(prior.get("graded") or 0) + sum(1 for x in rows if x["grade"])
@@ -210,9 +223,12 @@ def summarize(sport, book, recs, now, prior=None):
             break
         if x["key"] not in keys:
             keys.append(x["key"])
-    pool = {b["key"]: b for b in best}
+    blocked = _blocked_keys(recs)
+    blocked.update(x["key"] for x in rows if not x["grade"] or x["p"] is None)
+    # A new quote can downgrade an earlier best row within this same drop.
+    pool = {b["key"]: b for b in best if b["key"] not in blocked}
     for x in rows:
-        if x["grade"] and x["p"] is not None:
+        if x["grade"] and x["p"] is not None and x["key"] not in blocked:
             pool[x["key"]] = x
     best = sorted(pool.values(), key=lambda b: (-(b["p"] or 0), str(b["player"])))[:BEST_MAX]
     top = sorted(stats.items(), key=lambda kv: (-kv[1], kv[0]))

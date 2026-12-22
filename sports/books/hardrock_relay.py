@@ -191,6 +191,6 @@ def read_batches(db, league, now):
             validated, ev, offers = _decode_full(entry, now=now, max_age=MAX_AGE)
             if validated["league"] != league:
                 continue
-            yield FetchResult(events=[ev], offers=offers, http_status=200, observed_at=entry["observed_at"])
+            yield FetchResult(events=[ev], offers=offers, http_status=200, observed_at=validated["observed_at"])
         except (ValueError, TypeError, KeyError, OverflowError):
             continue

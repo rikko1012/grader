@@ -198,7 +198,7 @@ def test_catalog_tracks_real_sport_and_provider_switches(request_page, monkeypat
         monkeypatch.setenv("SCOUT_" + sport + "_ENABLED", "1")
     full = examples(request_page()[2])
     assert len(full["sports"]) == 14 and set(full["sports"]) == set(ALL)
-    expected = [[key, label, "pickem"] for key, label in landing_multi.apps()]
+    expected = [[key, label, "pickem"] for key, label in landing_multi.apps() if key != "epick"]
     expected += [[key, label, "sportsbook"] for key, label in landing_multi.books()]
     expected += [["thunderpick", "Thunderpick", "sportsbook"],
                  ["kalshi", "Kalshi", "exchange"], ["polymarket", "Polymarket", "exchange"],

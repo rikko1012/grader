@@ -463,7 +463,7 @@ def test_replace_leg_rechecks_removed_and_reordered_leg_after_load_board(tmp_pat
     """Item 3b: replaceLeg rechecks source leg and draft after awaiting loadBoard;
     a removed or reordered leg never crashes or overwrites the wrong leg."""
     upg = _src("upgrade.js")
-    fn = _slice(upg, "  async function replaceLeg(id) {", "  const onSlip = ")
+    fn = _slice(upg, "  const gaGuards =", "  function addRefusal") + _slice(upg, "  async function replaceLeg(id) {", "  const onSlip = ")
     js = (
         """
 const assert = require('node:assert/strict');
@@ -490,10 +490,10 @@ const makeLeg = (rec, side) => ({
 
 const repRec = {
   sport: 'nba',
-  offer: { platform: 'prizepicks', offer_id: '999', line: 24.5 },
+  offer: { platform: 'prizepicks', offer_id: '999', line: 24.5, over: {offered: true} },
   player: { name: 'Replacement', key: 'replacement' },
 };
-const R = { boards: { nba: { recs: new Map([['prizepicks|999', repRec]]) } } };
+const R = { me:{features:{ga_guards:true}}, boards: { nba: { recs: new Map([['prizepicks|999', repRec]]) } } };
 const T = { legs: [], types: { prizepicks: 'power' }, advice: null };
 const sig = () => T.legs.map(l => [l.id, l.rev, l.read_rev, l.shown_p].join(':')).join(';') + '|' + JSON.stringify(T.types);
 let loads = [], says = [], changes = 0;
@@ -687,3 +687,34 @@ const makeRec = line => ({
     )
     got = _node(js, tmp_path, "load_board.js")
     assert got["ok"] is True and got["reads"] == 7
+
+
+def test_ev_autoslip_expired_or_replaced_during_recheck(tmp_path):
+    """Even if identical legs are priced again, old checks cannot copy or open them."""
+    src = _src("upgrade-ev.js")
+    js = """
+const assert = require('node:assert/strict');
+const A = {msg:{}}, render = () => {}, sigOf = s => s.legs[0].id;
+let current, used = 0, fetched = 0, copied = 0;
+const autoFind = () => current, fetchAuto = () => fetched++;
+const navigator = { clipboard:{writeText:async () => copied++} };
+const C = { autoSlip: async s => s, useGenerated: async () => used++ };
+""" + _slice(src, 'async function autoAct(', '/* "not enough eligible legs') + """
+(async () => {
+  for (const action of ['auto-add','auto-open','auto-copy']) {
+    for (const expire of [true,false]) {
+      const original = {platform:'prizepicks', legs:[{id:'x'}]};
+      current = original;
+      const replace = () => { current = expire ? null : {...original}; };
+      C.checkEV = async () => replace();
+      C.openEV = async (slip, valid) => { replace(); if (valid()) used++; };
+      C.autoSlip = async s => { if(action==='auto-add') replace(); return s; };
+      await autoAct(action,'0:0');
+      assert.deepEqual(A.msg,{});
+      assert.equal(A.busy,'');
+    }
+  }
+  console.log(JSON.stringify([used,fetched,copied]));
+})().catch(err=>{console.error(err);process.exitCode=1;});
+"""
+    assert _node(js, tmp_path) == [0, 0, 0]

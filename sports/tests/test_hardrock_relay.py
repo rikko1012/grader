@@ -120,3 +120,52 @@ def test_relay_import_precedes_slow_books_without_suppressing_them(monkeypatch):
     assert books._tier("hardrockbet") == -1 and books._tier("fanduel") == 0
     monkeypatch.delenv("SPORTS_HARDROCK_RELAY")
     assert books._tier("hardrockbet") == 1
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_collector_confirms_only_written_capture(tmp_path, monkeypatch, full):
+    """The real writer must publish the ID after flush, never on an unsuccessful append."""
+    import queue
+    from sports.api_hardrock import collect
+    from sports.web import Request
+
+    class SingleCapture(queue.Queue):
+        def get(self):
+            try:
+                return super().get(block=False)
+            except queue.Empty:
+                raise StopIteration from None
+
+    write = relay._write
+
+    def run_once():
+        try:
+            write()
+        except StopIteration:
+            pass
+
+    monkeypatch.setenv("SPORTS_HARDROCK_RELAY", "1")
+    monkeypatch.setenv("SPORTS_HARDROCK_STATE", "oh")
+    monkeypatch.setattr(relay, "root", lambda: tmp_path)
+    monkeypatch.setattr(relay, "now_utc", lambda: NOW)
+    monkeypatch.setattr(relay, "_Q", SingleCapture(maxsize=1))
+    monkeypatch.setattr(relay, "_WRITER", None)
+    monkeypatch.setattr(relay, "_write", run_once)
+    monkeypatch.setattr(relay, "_STATS", dict(queued=0, written=0, errors=0, last_id=None, last_observed_at=None))
+    if full:
+        monkeypatch.setattr(relay, "DAY_BYTES", 1)
+    route = "/api/sports/admin/hardrock/collect"
+    code, accepted = collect(Request(path=route, role="admin", method="POST", body=json.dumps(capture()).encode()))
+    assert code == 202 and accepted["queued"]
+    relay._WRITER.join(timeout=3)
+    assert not relay._WRITER.is_alive()
+    code, state = collect(Request(path=route, role="admin", method="GET"))
+    assert code == 200 and state["queued"] == 1 and state["queue"] == 0
+    if full:
+        assert state["errors"] == 1 and state["written"] == 0
+        assert state["last_id"] is None and state["last_observed_at"] is None
+    else:
+        stored = json.loads(next(tmp_path.glob("*.jsonl")).read_text())
+        assert state["errors"] == 0 and state["written"] == 1
+        assert state["last_id"] == stored["id"] == accepted["id"]
+        assert state["last_observed_at"] == stored["observed_at"] == NOW.isoformat()

@@ -1072,20 +1072,28 @@ def _open_link(srv, platform, entry_legs, results):
     return {"url": srv.pplink.UD_HOME, "label": "Open Underdog", "legs": links if any(links) else None}
 
 
-def _check_one(srv, l, snap, feeds, now, allowed):
-    """One leg by its sport. A sport this member cannot see answers like a line that is not on the board."""
+def _check_one(srv, l, snap, feeds, now, allowed, *, automated=False):
+    """One leg by its sport. A sport this member cannot see answers like a line that is not on the board.
+    automated (ga-guards-1221): the leg was chosen by Grader (POTD, generated slips), not by the member - an NBA / NFL ga letter
+    is refused (workspace_sports.check_leg); a member's own tracking passes False (#499: 0U, no EV)."""
     if allowed is not None and not allowed.get(l["sport"]):
         return {"ok": False, "problems": [_pr(1, "gone", "This line is no longer on the board.")], "current": None}
+    if automated:
+        import self_audit
+        if self_audit.held_key(l["sport"], l.get("book"), l.get("row_id")):
+            return {"ok": False, "problems": [_pr(2, "not_gradable", "This line is on hold.")], "current": None}
     if l["sport"] == "cs2":
         if snap is None:
             return {"ok": False, "problems": [_pr(1, "retry", "Grader could not check this line just now.", retry=True)], "current": None}
         return check_leg(srv, l, snap, feeds, now)
     if l["sport"] == "lol":
         return _adapter("lol").check_leg(srv, l, now)
+    if automated and l["sport"] in ("nba", "nfl"):
+        return _adapter(l["sport"]).check_leg(srv, l, l["sport"], now, automated=True)
     return _adapter(l["sport"]).check_leg(srv, l, l["sport"], now)
 
 
-def run_check(srv, member, legs, entry_types, now=None, allowed=None):
+def run_check(srv, member, legs, entry_types, now=None, allowed=None, *, automated=False):
     """The five checks for every leg and entry, each leg by its own sport. Raises LookupError when a CS2 leg has no board at all."""
     now = now or datetime.now(timezone.utc)
     snap = snapshot(srv) if any(l["sport"] == "cs2" for l in legs) else None
@@ -1094,7 +1102,11 @@ def run_check(srv, member, legs, entry_types, now=None, allowed=None):
     st = store()
     feeds, results = {}, {}
     for l in legs:
-        results[l["id"]] = _check_one(srv, l, snap, feeds, now, allowed)
+        # A mixed draft can include unrelated manual legs from a second platform.
+        if automated is True or (automated and l["id"] in automated):
+            results[l["id"]] = _check_one(srv, l, snap, feeds, now, allowed, automated=True)
+        else:
+            results[l["id"]] = _check_one(srv, l, snap, feeds, now, allowed)
     _dup_checks(legs, results, st, member)
     entries = {}
     by_platform = {}
@@ -1705,6 +1717,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({"ui_tokens": True} if os.getenv('SCOUT_UI_TOKENS', '').strip() == '1' else {}),
                                      **({"genie": True} if os.environ.get("SCOUT_GENIE") == "1" else {}),
                                      **({"tour": True} if _tour_on() else {}),   # tour-1220: absent when SCOUT_TOUR=0, so /me is as before
+                                     **({"ga_guards": True} if ga_client_guard_on() else {}),   # ga-guards-1221: rollback SCOUT_GA_CLIENT_GUARD=0
                                      **({"genie_persona": True} if os.environ.get("SCOUT_GENIE") == "1" and os.environ.get("SCOUT_GENIE_PERSONA") == "1" else {}),
                                      **__import__("archive_api").features(),   # [arch-1 line-timeline-1220] archive_1220
                                      **_extra_books(), **board_parity.features(), **ui_1209_features(), **build_modes.features(sports),
@@ -1717,6 +1730,14 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({"pickem_ev": True} if os.getenv("SCOUT_PICKEM_EV", "").strip() == "1" else {}),
                                      **(workspace_market_edge.features() if workspace_market_edge.enabled() else {}),
                                      **({"board_h2h": _board_columns(srv)} if workspace_h2h.board_enabled() else {})}})
+
+
+def ga_client_guard_on():
+    """ga-guards-1221 (default on; rollback SCOUT_GA_CLIENT_GUARD=0 = /me without features.ga_guards, the page as #499 left it):
+    the page never puts a ga row (scout.ga, a grade-only 0U letter, or research-only and not slip_ok - flags present or not) on an
+    automated path (Build from this view, Build around this) or in a Live highlight / bell alert. A member's own Add stays open
+    where the server tracks the row (manual_track, or no flags at all), at 0U with no EV."""
+    return os.environ.get("SCOUT_GA_CLIENT_GUARD", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 def _tour_on():
@@ -1826,20 +1847,25 @@ _BOOK_LINES_GOOD = {}                                 # (pid, sport) -> (count, 
 _BOOK_LINES_AT = {}                                   # (pid, sport) -> the last feed read time (ISO) a build reported
 
 
+def settlement_confirmed(book, sport):
+    """Shared web-side settlement registry for coverage and exact-line audits."""
+    from gradecore import book_rules
+    return book_rules.confirmed(book, sport)
+
+
 def _book_about(pid, p, sports):
     """audit-books-1210: what kind of line a book gives and which price tools may use it, from the tools' own gates (never a guess):
     group "reference" (ESPN-reported DraftKings props: no side, never a price input), "pickem" (a DFS app's multipliers / prices: shown
     on its tab, never a standalone bet, slips stay PrizePicks / Underdog) or "sportsbook". "priced" = the sports where this sportsbook's
     own prices can be a Price check single bet or a both-sides leg: a sports-service book whose price is comparable, not board-only,
     one a US member can place (workspace_markets.NOT_FOR_US) and whose own settlement rule was read (book_rules.confirmed)."""
-    from gradecore import book_rules
     import workspace_markets
     group = "reference" if p.get("source") == "espn_reference" else "pickem" if p.get("kind") == "pickem" else "sportsbook"
     priced = []
     if (group == "sportsbook" and p.get("source") == "sports_service" and p.get("price_comparable", True) is not False
             and not p.get("board_only") and pid not in workspace_markets.NOT_FOR_US):
         plats = p.get("platforms") or ([] if p.get("platform_prefix") else [pid])
-        priced = [s for s in p["sports"] if s in sports and (not plats or any(book_rules.confirmed(b, s) for b in plats))]
+        priced = [s for s in p["sports"] if s in sports and (not plats or any(settlement_confirmed(b, s) for b in plats))]
     return {"group": group, "priced": priced}
 
 
@@ -2105,18 +2131,33 @@ def get_board(h, srv, q, member, scratch, name):
         snap = snapshot(srv)
         if snap is None:
             return h.send(503, {"error": "board_unavailable"})
-        return h.send_shared(("ws_board",), 200, _comparison_body(h, sport, snap, snap["body"]), keep=60)
+        return h.send_shared(("ws_board",), 200, _comparison_body(h, sport, snap, _held_body(sport, snap["body"], snap)), keep=60)
     snap = _adapter("lol").snapshot(srv) if sport == "lol" else _adapter(sport).snapshot(srv, sport)
     if sport in ("nba","nfl"):
         import workspace_listings
         listing=workspace_listings.view(srv,sport,snap)
         if listing or snap:
-            body = (listing or snap)["body"]
+            body = _held_body(sport, (listing or snap)["body"], snap)
             body = _comparison_body(h, sport, snap, body)
             return h.send_shared(("ws_board", sport), 200, body, keep=60)
     if snap is None:
         return h.send(503, {"error": "board_unavailable"})
-    return h.send_shared(("ws_board", sport), 200, _comparison_body(h, sport, snap, snap["body"]), keep=60)
+    return h.send_shared(("ws_board", sport), 200, _comparison_body(h, sport, snap, _held_body(sport, snap["body"], snap)), keep=60)
+
+
+def _held_body(sport, body, snap):
+    """sa-1221 (self_audit, SCOUT_SELF_AUDIT): rows the self-audit holds print no letter, stake, side or chance. No hold on this
+    sport (or the switch off) = the same body object."""
+    import self_audit
+    return self_audit.board_body(sport, body, snap)
+
+
+def _held_card(sport, book, rid, got):
+    """sa-1221: a held line's card prints no letter, stake or chance. Not held = `got` itself."""
+    import self_audit
+    st, body = got
+    b = self_audit.card_body(sport, book, rid, body) if st == 200 else body
+    return got if b is body else (st, b)
 
 
 def _line_shared(h, srv, q):
@@ -2124,7 +2165,8 @@ def _line_shared(h, srv, q):
     book, rid, sport = q.get("book"), q.get("id"), _sport_q(h, srv, q)
     if sport is None or not isinstance(book, str) or not book or len(book) > 40 or not isinstance(rid, str) or not rid or not _ID_RE.match(rid):
         return None
-    return _line_for(srv, sport, book, rid)
+    got = _line_for(srv, sport, book, rid)
+    return got if got is None else _held_card(sport, book, rid, got)
 
 
 def _research_cut(snap):
@@ -3276,7 +3318,7 @@ def _slip_pool_of(snap, sport, table, books_out=None):
         if _pool_matches(hit, snap, sport) and hit[1] is table:
             if books_out is not None:
                 books_out.update(hit[4])
-            return hit[2], hit[3]
+            return _held_legs(sport, hit[2]), hit[3]
         recs, books = [], {}
         index = snap.get("index") or {}
         canon = _cs2_canon(index) if sport == "cs2" and cs2_canon_on() else {}
@@ -3323,7 +3365,13 @@ def _slip_pool_of(snap, sport, table, books_out=None):
         _SLIP_POOL[sport] = (body, table, legs, why, books, snap.get("index") if sport in ("nba", "nfl") else None)
         if books_out is not None:
             books_out.update(books)
-        return legs, why
+        return _held_legs(sport, legs), why
+
+
+def _held_legs(sport, legs):
+    """sa-1221: a line the self-audit holds is never a slip leg (no hold on this sport = the same list)."""
+    import self_audit
+    return self_audit.drop_legs(sport, legs)
 
 
 # owner 2026-11-16: "awper hs are costing alot of slips add a filter to disable them when people have cs2 enabled in slip studio".
@@ -4028,8 +4076,15 @@ def post_recheck(h, srv, q, member, scratch, name, n):
         return h.send(400, {"error": "bad check"})
     if _limited(h, srv, "recheck", member, RECHECK_PER_MIN):
         return None
+    auto = d.get("automated", False)
+    if not isinstance(auto, bool):
+        ids = {leg["id"] for leg in legs}
+        if (not isinstance(auto, list) or not auto or len(auto) > len(ids)
+                or any(not isinstance(i, str) or i not in ids for i in auto) or len(set(auto)) != len(auto)):
+            return h.send(400, {"error": "bad automated leg ids"})
     try:
-        res = run_check(srv, member, legs, d.get("entry_types") if isinstance(d.get("entry_types"), dict) else {}, allowed=access(h, srv, q))
+        res = run_check(srv, member, legs, d.get("entry_types") if isinstance(d.get("entry_types"), dict) else {},
+                        allowed=access(h, srv, q), **({"automated": auto} if auto else {}))
     except LookupError:
         return h.send(503, {"error": "check_unavailable"})
     return h.send(200, public_check(res))

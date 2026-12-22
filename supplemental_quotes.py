@@ -21,7 +21,7 @@ from quote_identity import Fixtures, SPORTS, numeric, record_iter
 _LABELS = {"novig": "Novig", "kalshi": "Kalshi", "polymarket": "Polymarket"}
 _PRICE = {"novig": "ask", "kalshi": "ask", "polymarket": "ask",
           "dabble": "raw", "sleeper": "multiplier", "splash": "chance", "hotstreak": "multiplier", "epick": "decimal",
-          "betrivers": "decimal", "fanduel": "decimal", "bovada": "decimal",
+          "betrivers": "decimal", "unibet_au": "decimal", "fanduel": "decimal", "bovada": "decimal",
           "hardrockbet": "decimal", "draftkings": "decimal"}
 _AGE = {"novig": 180, "kalshi": 900, "polymarket": 900, "dabble": 900,
         "sleeper": 900, "splash": 900, "hotstreak": 1200, "epick": 1200}

@@ -19,6 +19,7 @@ import landing_multi2
 import landing_multi3
 import landing_v3
 import plans
+import seo
 import server
 import workspace_api
 from tests.test_landing_multi import NEVER, _flags
@@ -217,7 +218,9 @@ def test_copy_keeps_the_landing_word_rules(page, monkeypatch):
         assert skip not in low
     assert not re.search(r"\b(?:he|she|his|her|him|hers)\b", rest, re.I)
     assert "—" not in w                                              # no em dashes in copy
-    assert set(re.findall(r"(?i)\b(?:dec|nov) \d{1,2}, 2026", re.sub(r"Paying member, [A-Z][a-z]+ \d+, 2026", "", w))) == {"Dec 17, 2026"}
+    dated = re.sub(r"Paying member, [A-Z][a-z]+ \d+, 2026", "", w)
+    assert dated.count(f"on Whop, read {seo.WHOP_RATING[2]}.") == 1          # home-proof-1222: the day the Whop rating was read, said once
+    assert set(re.findall(r"(?i)\b(?:dec|nov) \d{1,2}, 2026", dated.replace(f"on Whop, read {seo.WHOP_RATING[2]}.", ""))) == {"Dec 17, 2026"}
     assert w.count("Saved Dec 17, 2026. Lines move; the live board is inside.") >= 4
     assert w.count("A model estimate is a chance, not a promise.") >= 2 and "letter grade or Lean" in w
     s = raw.decode("utf-8")

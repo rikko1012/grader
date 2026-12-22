@@ -3,6 +3,7 @@
 This is not a new scheduler. Only tick() may contact an existing provider,
 under the normal worker lease, jurisdiction, refusal and Retry-After rules.
 FanDuel and BetRivers require a successful primary read in this same job.
+Unibet AU additionally requires SPORTS_UNIBET_AU=1 and shares Kambi with BetRivers.
 The optional legacy Bovada coupon path additionally requires explicit opt-in.
 The service reads only the resulting small, atomic files.
 """
@@ -45,7 +46,8 @@ def successful_primary(report):
 def _enabled(book, sport):
     switch = os.getenv("SPORTS_SUPPLEMENTAL_BOOKS")
     return (sport in quotes.PRO and book in SOURCES and switch != "0"
-            and (book in ("fanduel", "betrivers", "unibet_au") or switch == "1")
+            and (book in ("fanduel", "betrivers") or switch == "1" or book == "unibet_au")
+            and (book != "unibet_au" or os.getenv("SPORTS_UNIBET_AU") == "1")
             and os.getenv("SCOUT_RESEARCH_1220") != "0" and os.getenv("SPORTS_" + book.upper()) != "0"
             and os.getenv("SCOUT_BOOK_" + book.upper()) != "0"
             and os.getenv("SCOUT_NEWSPORT_MEMBER_" + sport.upper()) == "1")
@@ -110,7 +112,7 @@ def _save(book, sport, rows, now):
     """No raw responses, private data or odds history. An empty successful read withdraws previous lines."""
     path = _path(book, sport)
     path.parent.mkdir(exist_ok=True, parents=True)
-    rows = _compact(rows, CAP // len(SOURCES) - 128, now)
+    rows = _compact(rows, CAP // 3 - 128, now)
     temp = path.with_suffix(".tmp")
     temp.write_bytes(b'{"offers":[' + b",".join(rows) + b"]}")
     os.replace(temp, path)
@@ -124,13 +126,13 @@ def panel(sport, now=None):
         return None
     now = time.time() if now is None else now
     chunks = []
-    for book in SOURCES:
-        if not _enabled(book, sport):
-            continue
-        data = _read(_path(book, sport), CAP // len(SOURCES))
+    active = [book for book in SOURCES if _enabled(book, sport)]
+    # Keep old per-book files readable. Split the panel budget only for active feeds.
+    for book in active:
+        data = _read(_path(book, sport), CAP // 3)
         try:
             batch = (r for r in data.get("offers", []) if r.get("sport") == sport and r.get("book") == book)
-            chunks.extend(_compact(batch, CAP // len(SOURCES) - 128, now))
+            chunks.extend(_compact(batch, CAP // max(3, len(active)) - 128, now))
         except (AttributeError, TypeError, ValueError):
             continue
     exchanges = {k for k in quotes.EXCHANGES if os.getenv("SCOUT_BOOK_" + k.upper()) != "0"}
@@ -147,14 +149,7 @@ def panel(sport, now=None):
     return b'{"at":' + str(now).encode() + b',"offers":[' + b",".join(chunks) + b"]}"
 
 
-_FD_TABS = {
-    "nhl": ("player-points", "player-shots", "player-assists", "player-goals"),
-    "wnba": ("player-points", "player-rebounds", "player-assists", "player-threes", "player-combos"),
-    "mlb": ("pitcher-props", "batter-props"),
-}
-
-
-def _read_book(book, sport, event, timeout, tab=None):
+def _read_book(book, sport, event, timeout):
     """Use the same endpoints, location and headers as the existing worker. No retries or alternate hosts."""
     from .. import net
     from . import betrivers, bovada, fanduel, unibet_au, supplemental_sources as parser
@@ -179,9 +174,8 @@ def _read_book(book, sport, event, timeout, tab=None):
         if event:
             url = fanduel._base() + "/event-page"
             params = {"eventId": event.id, "_ak": fanduel.AK}
-            chosen_tab = tab or (_FD_TABS.get(sport) or (None,))[0]
-            if chosen_tab:
-                params["tab"] = chosen_tab
+            if sport in ("nhl", "wnba"):
+                params["tab"] = "player-points"
         else:
             url = fanduel._base() + "/content-managed-page"
             params = {"page": "CUSTOM", "customPageId": sport, "_ak": fanduel.AK}
@@ -254,7 +248,7 @@ def _pass(db, sports, approved, budget, end):
         now = datetime.now(timezone.utc)
         store.set_setting(db, key + ":" + sport, store.iso(now), now=now)
         log[book] = entry = {"sport": sport, "requests": 0, "events": 0, "quotes": 0}
-        event, tab, listed_games, rows = None, None, set(), []
+        event, rows = None, []
         for _ in range(2):
             left = budget.left(end)
             if left < MIN_LEFT_S:
@@ -262,7 +256,7 @@ def _pass(db, sports, approved, budget, end):
                 break
             start = budget.clock()
             timeout = min(5., left - .5)
-            result = worker._bounded(_read_book, book, sport, event, timeout, tab, timeout=timeout + .25)
+            result = worker._bounded(_read_book, book, sport, event, timeout, timeout=timeout + .25)
             entry["requests"] += result.requests
             budget.spent(book, sport, fetch_s=budget.clock() - start, reads=result.requests)
             if result.error:
@@ -279,37 +273,20 @@ def _pass(db, sports, approved, budget, end):
             if event is None and result.events:
                 entry["events"] = len(result.events)
                 entry["listed"] = len(result.offers)
-                listed_games = {(e.teams, e.start) for e in result.events}
                 rows = result.offers
                 priced = {(tuple(r["teams"]), r["start"]) for r in rows}
                 missing = [e for e in result.events if (e.teams, e.start) not in priced]
                 if missing and budget.left(end) >= MIN_LEFT_S:
                     cursor = key + ":cursor:" + sport
                     previous = store.setting(db, cursor, "")
-                    tabs = _FD_TABS.get(sport, (None,)) if book == "fanduel" else (None,)
-                    slots = [(e, t) for e in missing for t in tabs]
-                    prev_pair = previous.split("|", 1) if "|" in previous else [previous, ""]
-                    index = next((i + 1 for i, (e, t) in enumerate(slots)
-                                  if e.id == prev_pair[0] and (t or "") == prev_pair[1]), 0)
-                    event, tab = slots[index % len(slots)]
-                    store.set_setting(db, cursor, f"{event.id}|{tab}" if tab else event.id)
+                    index = next((i + 1 for i, e in enumerate(missing) if e.id == previous), 0)
+                    event = missing[index % len(missing)]
+                    store.set_setting(db, cursor, event.id)
                     continue
             elif event is None:
                 rows = []
             else:
-                prior = _read(_path(book, sport), CAP // len(SOURCES)).get("offers", []) if listed_games else []
-                fresh_ids = {r.get("source_id") for r in result.offers if isinstance(r, dict)}
-                same_game_keep = book == "fanduel" and tab is not None
-                kept = [
-                    r for r in prior
-                    if isinstance(r, dict)
-                    and r.get("sport") == sport
-                    and r.get("book") == book
-                    and (tuple(r.get("teams") or ()), r.get("start")) in listed_games
-                    and (same_game_keep or (tuple(r.get("teams") or ()), r.get("start")) != (event.teams, event.start))
-                    and r.get("source_id") not in fresh_ids
-                ]
-                rows = [*rows, *kept, *result.offers]
+                rows = [*rows, *result.offers]
             entry.update(state="checked", quotes=_save(book, sport, rows, time.time()))
             store.note_result(db, key, result, now=datetime.now(timezone.utc))
             break

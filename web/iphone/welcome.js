@@ -88,11 +88,12 @@
     return '<div class="player">'+photo(c)+'<div class="who"><strong>'+esc(c.name)+'</strong><span>'+
       esc(c.team)+' · '+esc(c.role)+' · '+esc(c.stat)+'</span></div><div class="rating"><b>'+esc(q.g)+'</b><span>Grade</span></div></div>';
   }
-  function offers(c) {
+  function offers(c, compare=false) {
     const qs=c.lines.filter(q=>q.side && Number.isFinite(q.p));
     if(qs.length<2)return '';
     return '<div class="bookswitch" role="group" aria-label="Compare archived lines">'+qs.map(q=>button('line',
-      badge(q.app,q.label)+'<span>'+esc(q.label)+'</span><b>'+q.line.toFixed(1)+'</b>','book',
+      badge(q.app,q.label)+'<span>'+esc(q.label)+'</span><b>'+q.line.toFixed(1)+'</b>'+
+      (compare?'<span class="compare-grade">'+esc(q.g)+'<span>'+sideText(q)+' '+q.p.toFixed(1)+'%</span></span>':''),'book',
       'data-id="'+q.app+'" aria-pressed="'+(q===lineOf(c))+'" aria-label="'+esc(q.label)+' '+lineName(q)+'"')).join('')+'</div>';
   }
 
@@ -117,7 +118,7 @@
       '<div class="graph n'+n+'" style="--line-at:'+(q.line/max*100).toFixed(3)+'%"><div class="axis" aria-hidden="true"><span>'+q.line.toFixed(1)+'</span></div>'+
       '<div class="columns">'+columns+'</div></div>'+
       (fullView?'<div class="stepper">'+button('prev-game',icon('back'),'jump','aria-label="Previous game"')+
-        '<div id="point-note" aria-live="polite">'+esc(z.games[0][0])+' – '+esc(z.games[z.n-1][0])+' · Avg '+z.avg+'</div>'+
+        '<div id="point-note" aria-live="polite">'+esc(z.games[0][0])+' to '+esc(z.games[z.n-1][0])+' · Avg '+z.avg+'</div>'+
         button('next-game',icon('next'),'jump','aria-label="Next game"')+'</div>':
         '<div class="axisnote"><span>'+esc(z.games[0][0])+'</span><span id="point-note" aria-live="polite">'+
         (z.ties?z.ties+' on the line':'Avg '+z.avg)+'</span><span>'+esc(z.games[z.n-1][0])+'</span></div>')+'</div>';
@@ -130,22 +131,38 @@
       '<div><span>L'+sample[c.sport]+' average</span><b>'+avg+'</b></div>')+
       '<div><span>Model estimate</span><b>'+q.p.toFixed(1)+'%</b></div></div>';
   }
+  function lineInsight(c,q){
+    const pair=replayPairs(c,10);
+    if(!pair || !pair.changes.length)return '';
+    const n=pair.changes.length;
+    if(!pair.changes.every(r=>r.v===pair.lo.line))return '';
+    const note=q===pair.lo?'right on this line':'below this line';
+    return '<div class="insight"><i aria-hidden="true"></i>'+n+(n===1?' game at ':' games at ')+pair.lo.line+' catches · '+note+'</div>';
+  }
   function homeCard(c) {
     const q=lineOf(c);
     return '<article class="ticket featured" aria-label="Archived NFL example">'+intro(c,q)+
-      '<div class="caption"><span>Receptions line</span>'+icon('swap')+'<span>Tap to compare</span></div>'+offers(c)+
-      chart(c,q,10)+
+      offers(c,true)+
+      chart(c,q,10)+lineInsight(c,q)+
       '<div class="readout"><div><span>'+lineName(q)+' estimate</span> <b>'+q.p.toFixed(1)+'%</b></div>'+
       button('detail','Breakdown '+icon('next'),'inline','data-id="nfl"')+'</div></article>';
   }
   function home(){
     const c=cards.nfl;
-    stage.innerHTML='<div class="hero"><h1 tabindex="-1">Same player.<br><em>Two lines.</em></h1>'+
-      '<p>See the difference <br>half a catch makes.</p></div>'+
+    const pair=replayPairs(c,10);
+    const split=pair&&pair.lo.g!==pair.hi.g;
+    const title=split?'Why an '+esc(pair.hi.g)+'<br>becomes a <em>'+esc(pair.lo.g)+'.</em>':'Look inside<br><em>the grade.</em>';
+    const delta=pair&&[pair.hi.p,pair.lo.p].every(Number.isFinite)?Math.abs(pair.hi.p-pair.lo.p).toFixed(1):null;
+    const hint=delta?'Tap a line. The estimate shifts '+delta+' pts.':'Explore the games behind this estimate.';
+    stage.innerHTML='<div class="hero"><div class="eyeline">'+icon('swap')+' Line replay <i></i> NFL</div>'+
+      '<h1 tabindex="-1">'+title+'</h1><p>'+hint+'</p></div>'+
       '<div class="feature-area" id="lead">'+homeCard(c)+'</div>'+
       '<div class="dateline">'+icon('clock')+' Saved example · Dec 17, 2026</div>';
     dock.innerHTML=button('start','Set up my board '+icon('right'),'primary')+
-      '<div class="home-note">'+button('library','Explore '+data.sports.length+' sports &amp; esports '+icon('next'),'quiet')+'</div>';
+      '<nav class="home-note" aria-label="Explore saved examples">'+
+        (cards.nba?button('detail',icon('nba')+'NBA form','quiet','data-id="nba"'):'')+
+        (cards.cs2?button('detail',icon('cs2')+'CS2 duels','quiet','data-id="cs2"'):'')+
+        button('library','All '+data.sports.length+' sports '+icon('next'),'quiet')+'</nav>';
   }
   const more=(id,label,note)=>'<article class="pick '+id+'">'+button('detail',
     photo(cards[id])+'<span><small>'+labels[id]+' · '+esc(cards[id].stat)+'</small><strong>'+esc(label)+'</strong><span>'+esc(note)+'</span></span>'+icon('next'),
@@ -690,7 +707,7 @@
       stage.querySelectorAll('.delta').forEach(b=>b.classList.toggle('selected',currentBar===Number(b.dataset.id)));
       stage.querySelectorAll('.bucket').forEach(b=>b.setAttribute('aria-pressed',String(currentBar===Number(b.dataset.id))));
       const summary=page==='home'?(z.ties?z.ties+' on the line':'Avg '+z.avg):
-        z.games[0][0]+' – '+z.games[z.n-1][0]+' · Avg '+z.avg;
+        z.games[0][0]+' to '+z.games[z.n-1][0]+' · Avg '+z.avg;
       $('point-note').textContent=currentBar===null?summary:
         z.games[currentBar][0]+' · '+z.games[currentBar][1]+' '+c.stat.toLowerCase();
       break;

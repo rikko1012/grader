@@ -50,32 +50,16 @@ def enabled():
 
 def reset():
     with _LOCK:
-        _B.update(at=0.0, tried=0.0, body=None, seen=None, error=None, busy=0.0, gen=_B["gen"] + 1)
-
-
-_DEFAULT_REQUESTS_GET = None
-_SESSION = None
-RETRY_AFTER_MAX = 3600.0
-
-
-def _http_get(url, **kw):
-    global _DEFAULT_REQUESTS_GET, _SESSION
-    import requests
-    if _DEFAULT_REQUESTS_GET is None:
-        from requests import api as _rapi
-        _DEFAULT_REQUESTS_GET = _rapi.get
-    if requests.get is _DEFAULT_REQUESTS_GET:
-        if _SESSION is None:
-            _SESSION = requests.Session()
-        return _SESSION.get(url, **kw)
-    return requests.get(url, **kw)
+        _B.update(at=0.0, tried=0.0, body=None, seen=None, error=None, busy=0.0, gen=_B["gen"] + 1,
+                  fails=0, retry_after=0.0, held=False)
 
 
 def _fetch():
     """The one network call (tests replace it)."""
+    import requests
     import feedgate
     # feeds-noblock-1221: through the web service's shared Underdog gate (FEEDGATE=0 = the plain read as before)
-    r = feedgate.wrap_get(_http_get, "web")(URL, headers=HEADERS, timeout=TIMEOUT)
+    r = feedgate.wrap_get(requests.get, "web")(URL, headers=HEADERS, timeout=TIMEOUT)
     r.raise_for_status()
     body = r.json()
     if not isinstance(body, dict) or not isinstance(body.get("over_under_lines"), list):
@@ -85,6 +69,9 @@ def _fetch():
 
 def stamp(t):
     return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="seconds")
+
+
+RETRY_AFTER_MAX = 3600.0
 
 
 def _retry_after(e):
@@ -130,7 +117,7 @@ def _next_wait():
     n = _B.get("fails", 0)
     if _B.get("held") and not n:
         return max(1.0, _B.get("retry_after") or 0.0)
-    wait = REFRESH if n <= 1 else min(1800, REFRESH * 2 ** (n - 1))
+    wait = REFRESH if n <= 1 else min(1800, REFRESH * 2 ** min(10, n - 1))
     return max(wait, _B.get("retry_after") or 0.0)
 
 

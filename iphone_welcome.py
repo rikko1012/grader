@@ -62,6 +62,9 @@ def catalog():
     # the board, even when the marketing page highlights a smaller selection.
     import book_providers as books
     import market_column
+    # EPICK confirmed legacy withdrawals only on 2026-12-22. Do not
+    # invite a selection while the old integration remains configured.
+    approved.pop("epick", None)
     for key in ("hardrockbet", "thunderpick"):
         if books.enabled(key) and set(books.providers()[key]["sports"]).intersection(sports):
             approved[key] = (key, books.providers()[key]["label"], "sportsbook")

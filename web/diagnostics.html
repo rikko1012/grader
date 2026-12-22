@@ -37,6 +37,7 @@ select,button{font:inherit;font-size:12px;padding:11px 14px;border-radius:9px;ba
 <div id="mlstore" class="card small" aria-label="Moneyline quote store"></div>
 <div id="sportsgrades" class="card small" aria-label="Sports grade check"></div>
 <div id="dotarelease" class="card small" aria-label="Dota release check"></div>
+<div id="selfaudit" class="card small" aria-label="Self-audit"></div>
 </div>
 <script>
 const tok = new URLSearchParams(location.search).get("token");
@@ -176,4 +177,24 @@ async function loadSportsGrades() {
       </tbody></table></div></div>`; }).join("")}`;
 }
 loadSportsGrades();
+// sa-1221 self-audit (self_audit.py): the extreme-chance audit this service runs every 3 h and the rows it holds from members
+async function loadSelfAudit() {
+  const el = $("#selfaudit");
+  let A;
+  try { const r = await fetch("/admin/self_audit.json?token=" + encodeURIComponent(tok), { cache: "no-store" }); A = await r.json(); if (!r.ok) throw new Error(A.error || r.status); }
+  catch (e) { el.textContent = "Self-audit: couldn't load (" + e.message + ")"; return; }
+  if (!A.enabled) { el.innerHTML = `<b>Self-audit</b> · switched off (${esc(A.switch)})`; return; }
+  const L = A.last || {}, held = Object.entries(A.holds || {}).flatMap(([sp, rows]) => rows.map(r => ({ sp, ...r })));
+  const per = Object.entries(L.sports || {}).map(([sp, v]) => `${esc(sp)} ${esc(v.state)}${v.state === "read" ? ` (${esc(v.rows)} rows, ${esc(v.held)} held)` : ""}`).join(" · ");
+  el.innerHTML = `<b>Self-audit</b> · last run ${esc(A.last_run_at || "not yet")} · next ${esc(A.next_at || "–")}${A.overdue ? ` · <b style="color:#f85149">OVERDUE</b>` : ""} · <b style="color:${A.held ? "#f85149" : "inherit"}">${esc(A.held)} rows held</b>${(L.unread || []).length ? ` · <b>unread: ${L.unread.map(esc).join(", ")}</b> (their holds kept)` : ""}
+    <div class="muted">${per || "no run yet"}${A.guard ? ` · sports scheduler: ${esc(A.guard.state)} ${esc(A.guard.why || "")}` : ""}</div>
+    ${(((L.sports || {}).dota || {}).report || {}).dota_fail?.length ? `<div><b>Dota health:</b> ${L.sports.dota.report.dota_fail.map(esc).join(" · ")}</div>` : ""}
+    ${L.health?.length ? `<div><b>Health alerts:</b> ${L.health.map(esc).join(" · ")}</div>` : ""}
+    ${Object.entries(L.cards || {}).map(([sport,c]) => `<div>${esc(sport)} cards: ${esc(c.read)}/${esc(c.targets)} read · ${esc(c.no_ladder || 0)} without a ladder · ${esc(c.unread)} unchecked · ${esc(c.recovered || 0)} recovered · ${esc(c.ladder_leak)} ladder leaks · ${esc(c.outside_validated_population)} outside validation</div>`).join("")}
+    <div class="muted">Not checked here: ${(L.not_checked || []).map(esc).join(", ") || "–"}</div>
+    <div class="scroll"><table><thead><tr><th>Sport</th><th>Player</th><th>Stat</th><th>Book</th><th>Line</th><th>Side</th><th>Chance</th><th>Proj</th><th>Why</th><th>Since</th></tr></thead><tbody>
+    ${held.map(r => `<tr><td>${esc(r.sp)}</td><td>${esc(r.player)}</td><td>${esc(r.stat)}</td><td>${esc(r.platform)}</td><td>${esc(r.line)}</td><td>${esc(r.side)}</td><td>${pc(r.p)}</td><td>${n2(r.proj)}</td><td style="text-align:left;white-space:normal">${esc((r.buckets || []).join(", "))}: ${esc((r.why || []).join("; "))}</td><td>${esc(r.since)}</td></tr>`).join("") || `<tr><td colspan="10">No row held</td></tr>`}</tbody></table></div>
+    <div class="muted">Last runs: ${(A.history || []).slice(-8).reverse().map(h => `${esc(h.at)} ${esc(h.held)} held${h.new ? ` (+${esc(h.new)})` : ""}${(h.unread || []).length ? " unread " + h.unread.map(esc).join("/") : ""}`).join(" · ") || "–"}</div>`;
+}
+loadSelfAudit();
 </script></body></html>

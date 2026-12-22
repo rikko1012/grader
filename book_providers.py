@@ -107,7 +107,7 @@ def public(pid):
 def features():
     """/me: the enabled providers, or None (flag-off pages carry no key at all)."""
     ids = enabled_ids()
-    return [public(pid) for pid in ids] or None
+    return [public(pid) for pid in ids if pid != "epick" or not state(pid).get("withdrawn")] or None
 
 
 def norm(s):
@@ -156,79 +156,36 @@ def _retry_after(v):
         return None
 
 
-_ORIG_URLOPEN = urllib.request.urlopen
-_HTTP_LOCAL = threading.local()
-
-
-def _http_session():
-    s = getattr(_HTTP_LOCAL, "session", None)
-    if s is None:
-        import requests
-        from requests.adapters import HTTPAdapter
-        s = requests.Session()
-        adapter = HTTPAdapter(pool_connections=8, pool_maxsize=16)
-        s.mount("https://", adapter)
-        s.mount("http://", adapter)
-        _HTTP_LOCAL.session = s
-    return s
-
-
 def http_get(url, etag=None, timeout=12.0, tries=2, opener=None, sleep=time.sleep, headers=None):
     """-> (status, body bytes or None for 304, etag). Retries network errors and 5xx only; raises FetchError otherwise.
     headers: extra request headers a provider's config names (HotStreak's client version field only); the User-Agent, Accept and
     Accept-Encoding are always the repo's own and are never replaced."""
     last = None
     extra = {k: v for k, v in (headers or {}).items() if k.lower() not in ("user-agent", "accept", "accept-encoding", "cookie")}
-    use_pool = opener is None and urllib.request.urlopen is _ORIG_URLOPEN
     for attempt in range(max(1, tries)):
-        req_headers = {**extra, "User-Agent": UA, "Accept": "application/json", "Accept-Encoding": "gzip"}
+        headers = {**extra, "User-Agent": UA, "Accept": "application/json", "Accept-Encoding": "gzip"}
         if etag:
-            req_headers["If-None-Match"] = etag
-        if use_pool:
-            import requests
-            try:
-                with _http_session().get(url, headers=req_headers, timeout=timeout, stream=True) as r:
-                    st = r.status_code
-                    if st == 304:
-                        return 304, None, etag
-                    if st >= 400:
-                        ra = _retry_after(r.headers.get("Retry-After"))
-                        last = FetchError(f"HTTP {st}", st, ra)
-                        if st < 500 or (ra and url.startswith(providers()["dabble"]["feed"]["base_url"] + "/")):
-                            raise last
-                    else:
-                        buf = bytearray()
-                        cap = 32 * 1024 * 1024
-                        for chunk in r.iter_content(65536):
-                            buf.extend(chunk)
-                            if len(buf) > cap:
-                                raise FetchError("answer too large", st)
-                        return st, bytes(buf), r.headers.get("ETag")
-            except FetchError:
-                raise
-            except (requests.RequestException, TimeoutError, OSError, ValueError) as e:
-                last = FetchError(type(e).__name__)
-        else:
-            req = urllib.request.Request(url, headers=req_headers)
-            try:
-                with (opener or urllib.request.urlopen)(req, timeout=timeout) as r:
-                    raw = r.read(32 * 1024 * 1024 + 1)
-                    if len(raw) > 32 * 1024 * 1024:
-                        raise FetchError("answer too large", r.status)
-                    if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
-                        raw = gzip.decompress(raw)
-                    return r.status, raw, r.headers.get("ETag")
-            except urllib.error.HTTPError as e:
-                if e.code == 304:
-                    return 304, None, etag
-                ra = _retry_after(e.headers.get("Retry-After") if e.headers else None)
-                last = FetchError(f"HTTP {e.code}", e.code, ra)
-                if e.code < 500 or (ra and url.startswith(providers()["dabble"]["feed"]["base_url"] + "/")):
-                    raise last
-            except FetchError:
-                raise
-            except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
-                last = FetchError(type(e).__name__)
+            headers["If-None-Match"] = etag
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with (opener or urllib.request.urlopen)(req, timeout=timeout) as r:
+                raw = r.read(32 * 1024 * 1024 + 1)
+                if len(raw) > 32 * 1024 * 1024:
+                    raise FetchError("answer too large", r.status)
+                if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
+                    raw = gzip.decompress(raw)
+                return r.status, raw, r.headers.get("ETag")
+        except urllib.error.HTTPError as e:
+            if e.code == 304:
+                return 304, None, etag
+            ra = _retry_after(e.headers.get("Retry-After") if e.headers else None)
+            last = FetchError(f"HTTP {e.code}", e.code, ra)
+            if e.code < 500 or (ra and url.startswith(providers()["dabble"]["feed"]["base_url"] + "/")):
+                raise last
+        except FetchError:
+            raise
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+            last = FetchError(type(e).__name__)
         if attempt + 1 < tries:
             sleep(0.5 * (attempt + 1))
     raise last
@@ -1485,6 +1442,13 @@ def poll_epick(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time.
     except FetchError as e:
         st["etag"] = None if "no copy" in str(e) else st["etag"]
         on_failure(st, feed, now, e)
+        # A retired EPICK board (410, withdrawals only) cannot reconfirm
+        # yesterday's quotes. Keep the operator flag and daily recovery poll.
+        if e.status == 410 or st.get("withdrawn"):
+            retry = max(st["next_at"], now + 86400)
+            st.update(withdrawn=True, offers=[], extra_rows={}, extra_status="withdrawn",
+                      etag=None, parsed_at=None, next_at=retry, backoff_until=retry,
+                      last_error="EPICK board withdrawn (HTTP 410)")
         return st
     except ValueError:
         on_failure(st, feed, now, FetchError("unreadable answer"))
@@ -1496,6 +1460,7 @@ def poll_epick(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time.
         skipped = dict(skipped, **{"over the row cap": len(offers) - feed["max_offers"]})
         offers = offers[:feed["max_offers"]]
     st.update(offers=offers, skipped=skipped, parsed_at=now)
+    st.pop("withdrawn", None)
     on_success(st, feed, now)
     return st
 
@@ -1850,7 +1815,7 @@ def offers(pid, sport=None, now=None):
     if pid == "dabble":
         return [o for o in st["offers"] if (sport is None or o["sport"] == sport)
                 and dabble_resume.number(o.get("observed_at")) and 0 < o["observed_at"] <= now
-                and now < int(o["observed_at"] + feed["stale_after_s"])]
+                and now < dabble_resume.expiry(o, feed["stale_after_s"])]
     return [o for o in st["offers"] if sport is None or o["sport"] == sport]
 
 
@@ -1883,15 +1848,14 @@ def poll_one(pid, fn, data_dir, now=None):
 
 
 def start(data_dir):
-    """Start the one poller thread when any direct provider is on. Idempotent; a no-op with every flag off."""
+    """Start the provider poller and an independent Novig reader when any direct provider is on. Idempotent; a no-op with every flag off."""
     import novig_quotes
     if not novig_quotes.running() and not any(enabled(pid) for pid in POLLERS):
         return False
     with _LOCK:
         t = _THREAD["t"]
         nt = _THREAD.get("novig")
-        _THREAD["dir"] = data_dir
-        if (nt is None or not nt.is_alive()) and novig_quotes.running():
+        if (nt is None or not nt.is_alive()) and novig_quotes.running() and os.getenv("SCOUT_NOVIG_PARALLEL") != "0":
             def run_novig():
                 while novig_quotes.running():
                     try:
@@ -1900,9 +1864,14 @@ def start(data_dir):
                         pass
                     time.sleep(5)
             _THREAD["novig"] = threading.Thread(target=run_novig, name="novig-quotes", daemon=True)
-            _THREAD["novig"].start()
+            try:
+                _THREAD["novig"].start()
+            except RuntimeError:
+                _THREAD.pop("novig", None)  # use the original serial reader
         if t is not None and t.is_alive():
             return True
+
+        _THREAD["dir"] = data_dir
 
         def run():
             _resume_dabble(_THREAD["dir"], time.time())  # before the first potentially slow Sleeper read
@@ -1950,6 +1919,10 @@ def health(now=None):
             if row["enabled"] and st["backoff_until"] > now:
                 row["state"] = "refused" if st["last_status"] == 403 else "backoff"
             if pid == "dabble" and row["enabled"]:
+                # A fixture may lock before the next detail poll or while a
+                # refusal is on hold. Count only quotes still visible to readers.
+                current = offers(pid, now=now)
+                row.update(offers=len(current), by_sport={s: sum(o["sport"] == s for o in current) for s in p["sports"]})
                 row.update({k: st[k] for k in ("resumed_at", "resume_error", "read_phase", "budget_error") if st.get(k)})
                 if st.get("_budget") is not None:          # feeds-noblock-1221: the request budget, as ops reads it
                     b = st["_budget"]

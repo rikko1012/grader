@@ -60,6 +60,7 @@ def private_sports_data(monkeypatch, tmp_path):
               "SPORTS_FIX_CRAWL_RETRY", "SPORTS_NFL_SNAPS_KEEP", "SPORTS_ATTACH_IDENTITY", "SPORTS_POOL_BOARD_MODEL",
               "SPORTS_AUDIT1215_INPUTS_HEAL"):
         monkeypatch.setenv(k, "0")
+    monkeypatch.setenv("SPORTS_RESEARCH_RECORDERS", "1")  # storage-diet-1221: live default OFF, checked in its own test
     for k in ("NBA_MVLEAN1_FROM", "SPORTS_MARKS_RETAIN"):
         monkeypatch.delenv(k, raising=False)              # mr-1 retention (default ON) is exercised as live
     for k in ("SPORTS_CONTAIN_NBA", "SPORTS_CONTAIN_NFL", "SPORTS_CAL_AUTOFIT", "SPORTS_GRADECHECK_DAILY",

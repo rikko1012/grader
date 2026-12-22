@@ -65,7 +65,7 @@ def enabled():
 def reset():
     with _LOCK:
         _B.update(at=0.0, tried=0.0, body=None, seen=None, error=None, busy=0.0, gen=_B["gen"] + 1, loaded=False, fails=0,
-                  retry_after=0.0)
+                  retry_after=0.0, held=False)
         _SEEN["by"] = None
 
 

@@ -76,6 +76,7 @@ def test_photo_report_hide_and_reversal(browser, srv):
     thumb = p.locator(".thumbs button")
     thumb.tap()
     p.locator("#lb-report").tap()
+    p.locator("#report-dialog[open]").wait_for(state="visible")
     assert p.locator("#report-title").inner_text() == "Report review or photo"
     assert p.evaluate("document.activeElement.name==='reason'")
     layout(p)

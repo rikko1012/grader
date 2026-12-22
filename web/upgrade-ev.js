@@ -399,7 +399,7 @@ function autoFind(id) {
 }
 async function autoAct(a, id) {
   const s = autoFind(id); if (!s || A.busy) return;
-  const k = sigOf(s), sameAuto = () => sigOf(autoFind(id)) === k;
+  const k = sigOf(s), sameAuto = () => autoFind(id) === s;
   A.busy = id; A.msg[k] = 'Checking current offers…'; render();
   try {
     const slip = await C.autoSlip(s);
@@ -408,12 +408,13 @@ async function autoAct(a, id) {
     else if (a === 'auto-open') { const res = await C.openEV(slip, sameAuto); if (res && sameAuto()) A.msg[k] = 'Current offers checked. Review the app before submitting.'; }
     else {
       await C.checkEV(slip);
+      if (!sameAuto()) return;
       const text = [`${slip.platform === 'prizepicks' ? 'PrizePicks' : 'Underdog'} ${ENTRY[slip.entry_type] || slip.entry_type} · ${slip.legs.length} picks`,
         ...slip.legs.map(l => `${l.player}: ${side(l.side)} ${l.line} ${l.stat_label} · ${l.period_label} · ${l.event_label}`)].join('\n');
-      await navigator.clipboard.writeText(text); A.msg[k] = 'Rechecked and copied. No entry has been placed.';
+      await navigator.clipboard.writeText(text); if (sameAuto()) A.msg[k] = 'Rechecked and copied. No entry has been placed.';
     }
-  } catch (e) { A.msg[k] = (e && (e.doc && e.doc.error || e.message)) || 'A line changed. A new slip is built within a minute.'; fetchAuto(); }
-  finally { A.busy = ''; render(); }
+  } catch (e) { if (!sameAuto()) return; A.msg[k] = (e && (e.doc && e.doc.error || e.message)) || 'A line changed. A new slip is built within a minute.'; fetchAuto(); }
+  finally { if (!sameAuto()) delete A.msg[k]; A.busy = ''; render(); }
 }
 /* "not enough eligible legs for this entry" (2026-11-30): book-priced legs that beat this entry, counted once per game (an entry
    takes one leg per game), against the entry size; '' when the count is enough or the board is not loaded */
