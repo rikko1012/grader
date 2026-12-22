@@ -560,7 +560,7 @@ def build(lg, snap, src, now):
                     except (TypeError, ValueError, IndexError, KeyError, AttributeError):
                         pass  # Optional art cannot cost a row or compromise its expiry.
                 counts[app] += 1
-                stop = min(stop, at + FRESH, _ts(rec["event"]["lock_utc"] or rec["event"]["start_utc"]))
+                stop = min(stop, at + FRESH, _ts(rec["event"].get("lock_utc") or rec["event"]["start_utc"]))
             except (TypeError, ValueError, IndexError, KeyError, AttributeError):
                 continue
     if not cards:
@@ -674,7 +674,7 @@ def line(view, book, rid):
     if not entry or time.time() >= view["stop"]:
         return None
     r = json.loads(entry[0])
-    if _ts(r["event"]["lock_utc"]) <= time.time():
+    if _ts(r["event"].get("lock_utc") or r["event"]["start_utc"]) <= time.time():
         return None
     games = [dict(date=g[0], opponent=g[1], value=g[2]) for g in json.loads(entry[1])]
     market = r["market"]
