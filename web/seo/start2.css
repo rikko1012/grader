@@ -53,6 +53,7 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 .pill{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 14px 0 12px;border-radius:999px;font-size:14.5px;color:#e8ecff;text-decoration:none;
   border:1px solid rgba(255,209,102,.34);background:linear-gradient(180deg,rgba(255,209,102,.13),rgba(255,209,102,.05))}
 .pills{display:flex;flex-wrap:wrap;gap:8px}
+.pill{white-space:nowrap}
 .pill b{font-weight:700;color:#fff}
 .pill.p2{border-color:var(--ln2);background:rgba(142,162,255,.08)}
 .pill:hover{border-color:rgba(255,209,102,.7)}
@@ -338,6 +339,7 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
   .chip{font-size:11px;padding:0 8px}
 }
 @media (max-width:345px){
+  .pill{font-size:12.5px;gap:5px;padding:0 9px 0 8px}
   .terms{white-space:normal}
   .demo-top .brand>span+span{display:none}
 }

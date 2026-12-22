@@ -234,6 +234,14 @@ def test_other_widths_fit_with_a_two_line_headline(browser, base, width):
         assert pg.evaluate("document.documentElement.scrollWidth") <= width, (width, angle)
         lh = pg.evaluate("parseFloat(getComputedStyle(document.querySelector('h1')).lineHeight)")
         assert box(pg, "h1")["height"] < 2.3 * lh, (width, angle)
+        # each rating pill is one line inside its own outline (a shrunk pill wraps its words without any sideways scroll)
+        pills = pg.evaluate("""() => [...document.querySelectorAll('.pill')].map(e => { const t = e.lastElementChild, r = e.getBoundingClientRect();
+            return [Math.round(t.getBoundingClientRect().height), e.scrollWidth - e.clientWidth, Math.round(r.height),
+                    t.getBoundingClientRect().right <= r.right && r.right <= innerWidth - 12]; })""")
+        assert len(pills) == (1 if angle == "v4_proof" else 2), (width, angle, pills)
+        assert all(text_h <= 24 and extra <= 1 and h <= 34 and inside for text_h, extra, h, inside in pills), (width, angle, pills)
+        if SHOTS.parts and angle is None and width == 320:
+            pg.screenshot(path=str(SHOTS / "v2-default-320-first.png"))
         if SHOTS.parts and angle == "v4_check" and width in (768, 1024):
             pg.screenshot(path=str(SHOTS / f"v2-v4_check-{width}-full.png"), full_page=True)
         ctx.close()
