@@ -82,7 +82,9 @@
         ]
       },
       "stats": {
-        "cs2": {"kills_maps_1_2": ["kills", "maps12"], "headshots_maps_1_2": ["hs", "maps12"]},
+        "cs2": {"kills_map_1": ["kills", "map1"], "headshots_map_1": ["hs", "map1"],
+                "kills_maps_1_2": ["kills", "maps12"], "headshots_maps_1_2": ["hs", "maps12"],
+                "kills_maps_1_2_3": ["kills", "maps13"], "headshots_maps_1_2_3": ["hs", "maps13"]},
         "nfl": {"receptions": ["rec", "game"], "receiving_yards": ["rec_yds", "game"], "rushing_yards": ["rush_yds", "game"],
                 "passing_yards": ["pass_yds", "game"], "passing_attempts": ["pass_att", "game"], "pass_completions": ["pass_cmp", "game"],
                 "passing_touchdowns": ["pass_td", "game"], "interceptions": ["pass_int", "game"], "rushing_attempts": ["rush_att", "game"],
