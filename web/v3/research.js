@@ -612,17 +612,20 @@
        .map(el=>({id:el.dataset.id,on:el.getAttribute('aria-pressed')==='true',amount:el.querySelector('span:not(.h-n-wait)')?.textContent.trim()||''}));
    }
    let lastSport='', alignFrame=0;
-   function anchorSport(){
+   // A count update is not a request to move the strip. Avoid measuring layout
+   // during mutation delivery, especially while a board is still being built.
+   function anchorSport(shown){
      if(!sportsBar||H.section!=='board'||!matchMedia('(max-width:780px)').matches)return;
-     const shown=sportsNow(),current=shown.find(x=>x.on);
+     const current=shown.find(x=>x.on);
      if(!current)return;
-     const key=current.id+'|'+shown.map(o=>o.id).join('+')+'|'+sportsBar.clientWidth;
-     if(key===lastSport||!sportsBar.clientWidth)return;
+     const key=current.id+'|'+shown.map(o=>o.id).join('+');
+     if(key===lastSport)return;
      lastSport=key;
      cancelAnimationFrame(alignFrame);
      alignFrame=requestAnimationFrame(()=>{
-       if(!sportsBar.isConnected||!sportsBar.clientWidth||sportsBar.scrollWidth<=sportsBar.clientWidth)return;
-       const entries=Array.from(sportsBar.querySelectorAll('button[data-hub=sport]')),index=entries.findIndex(b=>b.getAttribute('aria-pressed')==='true');
+       if(!sportsBar.isConnected||H.section!=='board'||!sportsBar.clientWidth){lastSport='';return;}
+       if(sportsBar.scrollWidth<=sportsBar.clientWidth)return;
+       const entries=Array.from(sportsBar.querySelectorAll('button[data-hub=sport][data-id]:not([hidden]):not(:disabled)')),index=entries.findIndex(b=>b.getAttribute('aria-pressed')==='true');
        if(index<0)return;
        // Show the selected sport next to its peers. Reserve room for the
        // whole label at either extreme and leave member-initiated scroll alone.
@@ -647,7 +650,7 @@
      sportMenu.setAttribute('aria-label','Choose a sport, '+label+' with lines'+(checking?', checking more':''));
      const content='<span>'+label+'</span>'+icon('down',15);
      if(sportMenu.dataset.html!==content){sportMenu.innerHTML=content;sportMenu.dataset.html=content;}
-     anchorSport();
+     anchorSport(all);
      if(!open)return;
      const pick=({id,on,amount})=>{
        const [title,sub,symbol]=id==='all'?['All sports','','board']:competitions[id]||[SPORTS[id]||id.toUpperCase(),'','board'];
@@ -667,6 +670,15 @@
        (digital.has(first)?arena+field:field+arena));
    }
    if(sportsBar&&typeof MutationObserver!=='undefined'){
+     if(typeof ResizeObserver!=='undefined'){
+       let lastWidth=-1;
+       new ResizeObserver(entries=>{
+         const w=entries[0].contentRect.width;
+         if(w===lastWidth)return;
+         lastWidth=w;lastSport='';
+         if(w)anchorSport(sportsNow());
+       }).observe(sportsBar);
+     }else window.addEventListener('resize',()=>{lastSport='';anchorSport(sportsNow());});
      new MutationObserver(paintSports).observe(sportsBar,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['disabled','aria-pressed','hidden']});
    }
    sportMenu.addEventListener('click',()=>{

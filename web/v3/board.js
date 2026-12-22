@@ -536,7 +536,16 @@
     var hook = function () {
       var rows = $('hub-rows'), sports = $('hub-sports'), count = $('hub-count');
       if (!rows || !sports) return false;
-      var mo = new MutationObserver(soon);
+      // Count-only refreshes change the subtitle, not every player. Row changes,
+      // accepted revisions and new active sports still use the full render path.
+      var mo = new MutationObserver(function (changes) {
+        if (!FAST || changes.some(function (change) {
+          return change.target === rows || change.target === head || change.type === 'attributes';
+        })) { soon(); return; }
+        if (queued) return;
+        if (changes.some(function (change) { return sports.contains(change.target); })) paintBand();
+        paintMeta();
+      });
       mo.observe(rows, {childList: true});
       mo.observe(sports, {childList: true, subtree: true, attributes: true, attributeFilter: ['aria-pressed']});
       if (count) mo.observe(count, {childList: true, characterData: true, subtree: true});

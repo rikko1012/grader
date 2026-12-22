@@ -378,3 +378,15 @@ def test_signed_in_launch_tools(phone,width):
     assert p.locator("#hub-sort").is_hidden()
     no_h_scroll(p)
     assert not p.errors
+
+
+def test_count_updates_do_not_force_sport_layout(phone):
+ p=phone(LINK+'board')
+ p.wait_for_timeout(750)
+ assert p.evaluate("""async()=>{
+ let b=document.querySelector('#hub-sports'), count=0;
+ let el=b.querySelector('button[aria-pressed="true"] span');
+ let get=Object.getOwnPropertyDescriptor(Element.prototype,'clientWidth').get;
+ Object.defineProperty(b,'clientWidth',{get(){count++;return get.call(this)},configurable:true});
+ for(let i=0;i<30;i++){el.textContent=el.textContent;await Promise.resolve()}
+ await new Promise(requestAnimationFrame);delete b.clientWidth;return count}""") <= 2
