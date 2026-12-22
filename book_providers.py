@@ -1815,7 +1815,7 @@ def offers(pid, sport=None, now=None):
     if pid == "dabble":
         return [o for o in st["offers"] if (sport is None or o["sport"] == sport)
                 and dabble_resume.number(o.get("observed_at")) and 0 < o["observed_at"] <= now
-                and now < int(o["observed_at"] + feed["stale_after_s"])]
+                and now < dabble_resume.expiry(o, feed["stale_after_s"])]
     return [o for o in st["offers"] if sport is None or o["sport"] == sport]
 
 
@@ -1919,6 +1919,10 @@ def health(now=None):
             if row["enabled"] and st["backoff_until"] > now:
                 row["state"] = "refused" if st["last_status"] == 403 else "backoff"
             if pid == "dabble" and row["enabled"]:
+                # A fixture may lock before the next detail poll or while a
+                # refusal is on hold. Count only quotes still visible to readers.
+                current = offers(pid, now=now)
+                row.update(offers=len(current), by_sport={s: sum(o["sport"] == s for o in current) for s in p["sports"]})
                 row.update({k: st[k] for k in ("resumed_at", "resume_error", "read_phase", "budget_error") if st.get(k)})
                 if st.get("_budget") is not None:          # feeds-noblock-1221: the request budget, as ops reads it
                     b = st["_budget"]

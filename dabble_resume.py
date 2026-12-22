@@ -132,7 +132,11 @@ def load(data_dir, p, now, norm):
             and isinstance(d["rows"], list) and len(d["rows"]) <= f["max_offers"]):
         return None
     if now >= d["next_at"] and (not at or now >= int(at + f["stale_after_s"])):
-        return None
+        if not failures:
+            return None
+        # A process can boot just after the refusal window. Preserve its recovery
+        # state for the one discovery request and gradual ramp, never stale rows.
+        at = None
     rows = []
     if at:
         for o in d["rows"]:
