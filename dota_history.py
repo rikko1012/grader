@@ -367,15 +367,16 @@ def read(records, at=None):
     return out
 
 
-def attach(record, saved):
-    entry = entry_for(record, saved)
+def scoped_series(record, saved, entry=None):
+    """Complete pre-match series, before the 20-result chart limit."""
+    entry = entry or entry_for(record, saved)
     maps = scope_numbers(record['market']['period'])
     stat = record['market']['stat'].casefold()
     columns = (3,5) if 'kills' in stat and 'assists' in stat else ((3,) if 'kills' in stat else (5,) if 'assists' in stat else (4,) if 'deaths' in stat else ())
     on = card_data_enabled()
     fantasy = on and is_ud_fantasy(record)   # Underdog fantasy points: UD_FANTASY over the same maps (never other platforms)
     if not entry or not maps or not (columns or fantasy):
-        return []
+        return None
     import dota_player_data as pdata
     ref = pdata.reference(record) if on else None          # flag off: no availability filter (origin/main)
     groups = {}
@@ -398,7 +399,22 @@ def attach(record, saved):
         games.append({'id':str(sid),'date':first[2].isoformat(),'value':value,
                       'opponent':first[12] if first[9]==first[10] else first[11], 'source':'DLTV',
                       'heroes':[rows[m][6] for m in maps]})
-    games=sorted(games,key=lambda x:x['date'],reverse=True)[:20]
+    return sorted(games,key=lambda x:x['date'],reverse=True)
+
+
+def attach(record, saved):
+    import workspace_h2h
+    entry = entry_for(record, saved)
+    series = scoped_series(record, saved, entry) if entry else None
+    if series is None:
+        return []
+    fantasy = card_data_enabled() and is_ud_fantasy(record)
+    games = series[:20]
+    if series and card_data_enabled() and workspace_h2h.board_enabled():
+        line = record['offer']['line']
+        opponent = record['player'].get('opponent')
+        record['history']['h2h'] = workspace_h2h.board_h2h(series, opponent, line)
+        record['history']['season'] = workspace_h2h.board_season(series, line)
     record['player']['role']={1:'Carry',2:'Mid',3:'Offlane',4:'Soft support',5:'Hard support'}.get(entry['role'],'')
     record['player']['source_id']=str(entry['id'])
     from workspace_expansion import _tally

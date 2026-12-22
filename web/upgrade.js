@@ -385,6 +385,7 @@
   }
   /* the shared pass has not reached this CS2 row yet (it fills a slice per request): a quiet placeholder, never a dash */
   const hitsPending = (rec) => {
+    if (rec.sport === "dota") return !rec.player.source_id && !!R.boards.dota?.feeds?.[rec.offer.platform]?.history_pending;
     if (rec.sport !== "cs2") return false;
     const saved = R.hits[offerKey(rec.offer.platform, rec.offer.offer_id)];
     return (!R.hitsAt || !R.hitsComplete) && !(saved && saved.line === rec.offer.line);

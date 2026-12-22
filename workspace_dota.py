@@ -506,6 +506,9 @@ def _ud_part(now):
         _SHORT[0] = reading
         histories = {r['offer']['offer_id']: dota_history.attach(r, saved) for r in kills}
         _player_src(rows, saved)
+        if reading and card_data_enabled() and any(not r['player'].get('source_id') for r in kills):
+            # Trigger the hub's bounded warmup without marking usable prices stale.
+            feed = dict(feed, history_pending=True)
         if feed['state'] != 'ok':
             for r in rows:
                 r['stale'] = True
@@ -702,17 +705,23 @@ def line_doc(srv, sport, book, rid, snap=None):
     # The other app's line for this prop, only when same_prop proves it (never by name alone); otherwise nothing extra.
     others = [_book_row(x, k[1]) for k, x in snap['index'].items() if k[0] != book and same_prop(rec, x)]
     doc = {'record':rec,'forecast':None}
+    meetings = None
     if card_data_enabled():
         try:
             import dota_history
-            doc['player_data'] = card_player_data(rec, dota_history.card(rec, snap.get('player_src', {}).get((book, rid))))
+            source = snap.get('player_src', {}).get((book, rid))
+            if rec['history'].get('h2h') and source:
+                import workspace_h2h
+                meetings = workspace_h2h.h2h(dota_history.scoped_series(rec, source),
+                                              rec['player']['opponent'], rec['offer']['line'])
+            doc['player_data'] = card_player_data(rec, dota_history.card(rec, source))
         except Exception:
             doc['player_data'] = None
     doc.update({'history':history,
                 'context':{'rows':[{'label':'Source','value':SOURCE.get(book, book),'group':'Line'},
                                    {'label':'Period','value':rec['market']['period_label'],'group':'Line'}] + lane_rows},
                 'books':[_book_row(rec, rid)] + others,
-                'market_books':{'same':[],'other':[]}, 'h2h':None,
+                'market_books':{'same':[],'other':[]}, 'h2h':meetings,
                 'market':{'available':False,'reason':'No matched sportsbook price.'}})
     import dota_estimates
     if not dota_estimates.show_enabled():

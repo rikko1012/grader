@@ -619,3 +619,37 @@ def test_flag_off_keeps_no_card_entries(built):
     assert not d._SNAP.get('player_src')
     built(None)
     assert len(d._SNAP['player_src']) == 4
+
+
+def test_dota_windows_include_older_meetings_and_complete_season(monkeypatch):
+    monkeypatch.setenv('SCOUT_BOARD_H2H', '1')
+    now = datetime.now(timezone.utc)
+    rec = next(r for r in ud_records() if 'Kills' in r['market']['stat'])
+    rec['player']['opponent'] = 'Opponent'
+    ent = entry(series=24)
+    rows = []
+    for i in range(23):
+        for m in (1, 2):
+            game = list(lrow(i, m, now - timedelta(minutes=i+1), 7, 2, 3, 50))
+            game[12] = 'Opponent' if i == 21 else 'Opponent Academy'
+            rows.append(tuple(game))
+    ent['rows'] = rows + [lrow(24, 1, now, 99, 1, 1, 20)]
+    snap = snapshot([rec], ent)
+    h = rec['history']
+    assert [h[k]['n'] for k in ('l5','l10','l20')] == [5,10,20]
+    assert h['h2h']['n'] == 1
+    count = sum((now - timedelta(minutes=i+1)).year == now.year for i in range(23))
+    assert (h['season'] or {}).get('n', 0) == count
+    status, doc = d.line_doc(None, 'dota', 'underdog', rec['offer']['offer_id'], snap)
+    assert status == 200 and len(doc['history']['series']) == 20
+    assert doc['h2h']['n'] == 1 and doc['h2h']['avg'] == 14
+
+
+def test_ud_history_warmup_keeps_live_lines(monkeypatch):
+    ud_loaded(one_line())
+    monkeypatch.setattr(d, '_ud_saved', lambda *a: ({}, True))
+    rows, _, feed = d._ud_part(time.time())
+    assert rows and feed['state'] == 'ok' and feed['history_pending']
+    monkeypatch.setattr(d, '_ud_saved', lambda *a: ({'midone': entry()}, False))
+    rows, _, feed = d._ud_part(time.time())
+    assert not feed.get('history_pending') and rows[0]['history']['l5']['n'] == 5
