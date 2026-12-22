@@ -1580,3 +1580,87 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rx-run[data-res="L"] {
   background:color-mix(in srgb,var(--c-miss) 18%,transparent);
   color:var(--c-miss);
 }
+
+/* Compact phone density inside opened player cards (<= 640px): eliminate zoomed-in feel while keeping >= 40px tap targets */
+@media (max-width:640px) {
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 {
+    & > .h-card-head.v3p-head {
+      padding-block:8px 10px;
+      gap:8px 10px;
+    }
+    & > .h-card-head.v3p-head > :is(.u-face,.v3p-avatar) {
+      --portrait:46px;
+      width:46px;
+      height:46px;
+      flex-basis:46px;
+    }
+    & > .h-card-head.v3p-head h3,
+    & > .h-card-head.v3p-head .h-card-id h2 {
+      font-size:18px;
+      line-height:1.18;
+    }
+    & > #hub-decision.v3p-line {
+      padding:14px 13px;
+      border-radius:16px;
+    }
+    & > #hub-decision .v3p-sel3 h4 {
+      font-size:21px;
+      line-height:1.18;
+    }
+    & > #hub-decision > .h-dec-chance.v3p-cgs:not(.is-nochance):has(>.v3p-gl) {
+      margin-top:10px;
+      padding-top:10px;
+      row-gap:4px;
+    }
+    & > #hub-decision > .h-dec-chance > b {
+      font-size:24px;
+      line-height:1.1;
+    }
+    & > #hub-decision > .h-dec-line select {
+      height:42px;
+      min-height:42px;
+      line-height:40px;
+      font-size:14px;
+    }
+    & > #hub-decision > .h-side-toggle {
+      margin-top:10px;
+    }
+    & > #hub-decision .h-dec-act {
+      margin-top:12px;
+      gap:8px;
+    }
+    & :is(.v3p-c2,.v3p-ev3,.v3p-m3,.v3p-g3,.v3p-o3,.v3p-pool) :is(h4) {
+      font-size:17px;
+      line-height:1.22;
+    }
+    & .v3p-c2__plot {
+      height:192px;
+      margin-top:12px;
+    }
+    & .v3p-parlay-strip .v3p-ps-cell {
+      padding:7px 6px 8px;
+    }
+    & .v3p-parlay-strip b {
+      font-size:16.5px;
+    }
+    & .v3p-support-strip {
+      margin:8px 0;
+    }
+    & .v3p-support-strip > div {
+      padding:8px 10px;
+    }
+    & .v3p-support-strip b {
+      font-size:15px;
+    }
+    & .rx-panel {
+      padding:14px 13px;
+      border-radius:15px;
+    }
+    & .rx-panel h3 {
+      font-size:16.5px;
+    }
+    & .rx-stats > div {
+      padding:10px 11px;
+    }
+  }
+}
