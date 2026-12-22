@@ -17,6 +17,9 @@
   'use strict';
   if (!window.ScoutV3) return;
   var V = window.ScoutV3, root = document.documentElement;
+  // A presentation hint only. Never change member access or navigation.
+  if (/(?:^|\s)PropGraderApp\/1\.0(?:\s|$)/.test(navigator.userAgent))
+    root.setAttribute('data-pg-iphone', '');
   var PAGE_SPORT = root.dataset.scSport || 'cs2';
   /* the band scene per sport (approved A mocks, build_boards.BAND_SCENE): CS2 Nuke as an elevation, the rest as a floor plane */
   var BAND = {cs2: ['nuke', 'elev'], lol: ['rift-blue', 'plane'], nba: ['nba', 'plane'], nfl: ['nfl', 'plane'], soccer: ['soccer', 'plane'], tennis: ['tennis-hard', 'plane']};
@@ -194,6 +197,15 @@
     small.classList.add('sc-bd-orig');
   }
   function decorateHits(tr) {
+    if (root.hasAttribute('data-pg-iphone')) {
+      var strip = tr.querySelector('.h-strip');
+      if (strip && strip.querySelector('.h-hit.empty') && !strip.querySelector('.h-hit:not(.empty)')) {
+        var note = document.createElement('span');
+        note.className = 'pg-empty-history';
+        note.textContent = 'No history for this line';
+        strip.appendChild(note);
+      }
+    }
     tr.querySelectorAll('.h-hit').forEach(function (h) {
       var r = parseFloat(h.style.getPropertyValue('--hit'));
       if (isFinite(r)) h.classList.add(r >= 0.6 ? 'sc-hit-g' : r >= 0.4 ? 'sc-hit-m' : 'sc-hit-p');
@@ -249,6 +261,29 @@
     lg.hidden = false;
     if (lg.getAttribute('data-h') !== html) { lg.innerHTML = html; lg.setAttribute('data-h', html); }
   }
+  function phoneTools() {
+    if (!root.hasAttribute('data-pg-iphone')) return;
+    var board = $('hub-board-section'), sort = $('hub-sort');
+    if (!board || !sort || !sort.selectedOptions.length) return;
+    var title = board.querySelector('.h-table-title');
+    if (!title) return;
+    var toggle = board.querySelector('.pg-board-tools');
+    if (!toggle) {
+      toggle = document.createElement('button');
+      toggle.className = 'pg-board-tools';
+      toggle.type = 'button';
+      toggle.setAttribute('aria-expanded','false');
+      toggle.innerHTML = '<span></span><strong>Board tools</strong>';
+      toggle.addEventListener('click',function () {
+        toggle.setAttribute('aria-expanded',toggle.getAttribute('aria-expanded') === 'true' ? 'false' : 'true');
+      });
+      title.before(toggle);
+      board.addEventListener('change',function (e) { if (e.target.id === 'hub-sort') phoneTools(); });
+    }
+    var active = board.querySelector('.h-viewmode [aria-pressed=true]');
+    var label = (active && active.dataset.id === 'games' ? 'By game · ' : '') + sort.selectedOptions[0].textContent;
+    if (toggle.firstChild.textContent !== label) toggle.firstChild.textContent = label;
+  }
   function paintRows() {
     var rows = document.querySelectorAll('#hub-rows>tr[data-record]:not([data-sc="1"])');
     for (var i = 0; i < rows.length; i++) { try { decorateRow(rows[i]); } catch (e) { /* one odd row keeps the hub's own look */ } }
@@ -256,6 +291,7 @@
     for (var j = 0; j < all.length; j++) { try { paintStake(all[j]); } catch (e) { /* the hub's own cell stays */ } }
     paintLegend();
     paintMeta();
+    phoneTools();
     fitFooters();
   }
   /* ft-1209: a phone / tablet card whose line 4 (meta beside Compare, +N props, watch, add) cannot fit on one line takes the two-line

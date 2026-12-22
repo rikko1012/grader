@@ -118,7 +118,7 @@
       '<div class="graph n'+n+'" style="--line-at:'+(q.line/max*100).toFixed(3)+'%"><div class="axis" aria-hidden="true"><span>'+q.line.toFixed(1)+'</span></div>'+
       '<div class="columns">'+columns+'</div></div>'+
       (fullView?'<div class="stepper">'+button('prev-game',icon('back'),'jump','aria-label="Previous game"')+
-        '<div id="point-note" aria-live="polite">'+esc(z.games[0][0])+' – '+esc(z.games[z.n-1][0])+' · Avg '+z.avg+'</div>'+
+        '<div id="point-note" aria-live="polite">'+esc(z.games[0][0])+' to '+esc(z.games[z.n-1][0])+' · Avg '+z.avg+'</div>'+
         button('next-game',icon('next'),'jump','aria-label="Next game"')+'</div>':
         '<div class="axisnote"><span>'+esc(z.games[0][0])+'</span><span id="point-note" aria-live="polite">'+
         (z.ties?z.ties+' on the line':'Avg '+z.avg)+'</span><span>'+esc(z.games[z.n-1][0])+'</span></div>')+'</div>';
@@ -707,7 +707,7 @@
       stage.querySelectorAll('.delta').forEach(b=>b.classList.toggle('selected',currentBar===Number(b.dataset.id)));
       stage.querySelectorAll('.bucket').forEach(b=>b.setAttribute('aria-pressed',String(currentBar===Number(b.dataset.id))));
       const summary=page==='home'?(z.ties?z.ties+' on the line':'Avg '+z.avg):
-        z.games[0][0]+' – '+z.games[z.n-1][0]+' · Avg '+z.avg;
+        z.games[0][0]+' to '+z.games[z.n-1][0]+' · Avg '+z.avg;
       $('point-note').textContent=currentBar===null?summary:
         z.games[currentBar][0]+' · '+z.games[currentBar][1]+' '+c.stat.toLowerCase();
       break;

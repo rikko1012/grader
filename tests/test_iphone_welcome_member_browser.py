@@ -361,3 +361,20 @@ def test_setup_handoff_does_not_open_another_automatic_tour(phone, monkeypatch):
     normal = phone("/#/board", ua="Mozilla/5.0 AppleWebKit/605.1 Safari/605.1")
     normal.wait_for_selector(".sc-tour__card")
     assert not normal.errors
+
+
+@pytest.mark.parametrize("width", [320,390,430])
+def test_signed_in_launch_tools(phone,width):
+    p = phone(LINK + "board", width=width)
+    settled(p,"nba")
+    tools = p.locator(".pg-board-tools")
+    assert tools.is_visible()
+    assert tools.get_attribute("aria-expanded") == "false"
+    assert p.locator("#hub-sort").is_hidden()
+    tools.click()
+    assert p.locator("#hub-sort").is_visible()
+    assert p.locator("#sc-bd-legend").is_visible()
+    tools.click()
+    assert p.locator("#hub-sort").is_hidden()
+    no_h_scroll(p)
+    assert not p.errors
