@@ -1840,21 +1840,39 @@ def poll_one(pid, fn, data_dir, now=None):
 
 
 def start(data_dir):
-    """Start the one poller thread when any direct provider is on. Idempotent; a no-op with every flag off."""
+    """Start the provider poller and an independent Novig reader when any direct provider is on. Idempotent; a no-op with every flag off."""
     import novig_quotes
     if not novig_quotes.running() and not any(enabled(pid) for pid in POLLERS):
         return False
     with _LOCK:
         t = _THREAD["t"]
+        nt = _THREAD.get("novig")
+        if (nt is None or not nt.is_alive()) and novig_quotes.running() and os.getenv("SCOUT_NOVIG_PARALLEL") != "0":
+            def run_novig():
+                while novig_quotes.running():
+                    try:
+                        novig_quotes.tick()
+                    except Exception:
+                        pass
+                    time.sleep(5)
+            _THREAD["novig"] = threading.Thread(target=run_novig, name="novig-quotes", daemon=True)
+            try:
+                _THREAD["novig"].start()
+            except RuntimeError:
+                _THREAD.pop("novig", None)  # use the original serial reader
         if t is not None and t.is_alive():
             return True
+
         _THREAD["dir"] = data_dir
 
         def run():
             _resume_dabble(_THREAD["dir"], time.time())  # before the first potentially slow Sleeper read
             while novig_quotes.running() or any(enabled(pid) for pid in POLLERS):
-                if novig_quotes.running():
-                    novig_quotes.tick()
+                if novig_quotes.running() and (_THREAD.get("novig") is None or not _THREAD["novig"].is_alive()):
+                    try:
+                        novig_quotes.tick()
+                    except Exception:
+                        pass
                 for pid, fn in POLLERS.items():
                     if enabled(pid):
                         poll_one(pid, fn, _THREAD["dir"])

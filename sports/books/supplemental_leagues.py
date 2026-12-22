@@ -3,6 +3,7 @@
 This is not a new scheduler. Only tick() may contact an existing provider,
 under the normal worker lease, jurisdiction, refusal and Retry-After rules.
 FanDuel and BetRivers require a successful primary read in this same job.
+Unibet AU additionally requires SPORTS_UNIBET_AU=1 and shares Kambi with BetRivers.
 The optional legacy Bovada coupon path additionally requires explicit opt-in.
 The service reads only the resulting small, atomic files.
 """
@@ -45,7 +46,8 @@ def successful_primary(report):
 def _enabled(book, sport):
     switch = os.getenv("SPORTS_SUPPLEMENTAL_BOOKS")
     return (sport in quotes.PRO and book in SOURCES and switch != "0"
-            and (book in ("fanduel", "betrivers") or switch == "1")
+            and (book in ("fanduel", "betrivers") or switch == "1" or book == "unibet_au")
+            and (book != "unibet_au" or os.getenv("SPORTS_UNIBET_AU") == "1")
             and os.getenv("SCOUT_RESEARCH_1220") != "0" and os.getenv("SPORTS_" + book.upper()) != "0"
             and os.getenv("SCOUT_BOOK_" + book.upper()) != "0"
             and os.getenv("SCOUT_NEWSPORT_MEMBER_" + sport.upper()) == "1")
@@ -124,13 +126,13 @@ def panel(sport, now=None):
         return None
     now = time.time() if now is None else now
     chunks = []
-    for book in SOURCES:
-        if not _enabled(book, sport):
-            continue
+    active = [book for book in SOURCES if _enabled(book, sport)]
+    # Keep old per-book files readable. Split the panel budget only for active feeds.
+    for book in active:
         data = _read(_path(book, sport), CAP // 3)
         try:
             batch = (r for r in data.get("offers", []) if r.get("sport") == sport and r.get("book") == book)
-            chunks.extend(_compact(batch, CAP // 3 - 128, now))
+            chunks.extend(_compact(batch, CAP // max(3, len(active)) - 128, now))
         except (AttributeError, TypeError, ValueError):
             continue
     exchanges = {k for k in quotes.EXCHANGES if os.getenv("SCOUT_BOOK_" + k.upper()) != "0"}
@@ -150,7 +152,7 @@ def panel(sport, now=None):
 def _read_book(book, sport, event, timeout):
     """Use the same endpoints, location and headers as the existing worker. No retries or alternate hosts."""
     from .. import net
-    from . import betrivers, bovada, fanduel, supplemental_sources as parser
+    from . import betrivers, bovada, fanduel, unibet_au, supplemental_sources as parser
     from .base import FetchResult
     params, headers = {}, None
     if book == "betrivers":
@@ -158,6 +160,13 @@ def _read_book(book, sport, event, timeout):
         url = (f"{base}/betoffer/event/{event.id}.json" if event else
                f"{base}/listView/{parser.KAMBI_PATHS[sport]}.json")
         params = dict(betrivers.PARAMS)
+        if event:
+            params["includeParticipants"] = "true"
+    elif book == "unibet_au":
+        base = unibet_au.BASE
+        url = (f"{base}/betoffer/event/{event.id}.json" if event else
+               f"{base}/listView/{parser.KAMBI_PATHS[sport]}.json")
+        params = dict(unibet_au.PARAMS)
         if event:
             params["includeParticipants"] = "true"
     elif book == "fanduel":

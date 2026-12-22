@@ -225,11 +225,41 @@ def _get(url, params, headers, share):
     return send()
 
 
+def _pp_read_all(params, share):
+    body = json.loads(_get(PP_URL, params, PP_HEADERS, share))
+    if not isinstance(body, dict) or not (body.get("links") or {}).get("next"):
+        return body
+    # Follow only an explicit continuation, using the fixed provider URL and the
+    # same shared request gate. A partial read must not replace a complete one.
+    oldest = _READ_AT.get(PP_URL)
+    data, inc = {}, {}
+    for page in range(1, 6):
+        if page > 1:
+            body = json.loads(_get(PP_URL, {**params, "page": page}, PP_HEADERS, share))
+            if oldest is not None:
+                oldest = min(oldest, _READ_AT.get(PP_URL, oldest))
+        if not isinstance(body, dict) or not isinstance(body.get("data"), list):
+            raise ValueError("invalid PrizePicks page")
+        before = len(data)
+        for batch, dest in ((body["data"], data), (body.get("included") or [], inc)):
+            for row in batch:
+                key = (row["type"], str(row["id"]))
+                if dest.setdefault(key, row) != row:
+                    raise ValueError("PrizePicks changed during pagination")
+        if not (body.get("links") or {}).get("next"):
+            if oldest is not None:
+                _READ_AT[PP_URL] = oldest
+            return dict(body, data=list(data.values()), included=list(inc.values()))
+        if before == len(data):
+            break
+    raise ValueError("incomplete PrizePicks pages")
+
+
 def _read(book):
     if book == "prizepicks":
         share = _shared(book)
         params = PP_SHARED_PARAMS if share else {"league_id": PP_LEAGUE, "per_page": 1000}
-        return pp_parse(json.loads(_get(PP_URL, params, PP_HEADERS, share)))
+        return pp_parse(_pp_read_all(params, share))
     return ud_parse(json.loads(_get(UD_URL, {"sport_id": "LOL"}, UD_HEADERS, _shared(book))))
 
 
@@ -251,7 +281,10 @@ def _load():
                 status[book]["held"] = True     # the shared gate sent nothing (hold / budget / pace)
         rows += got
     with _LOCK:
-        _BOARD.update(at=time.time(), rows=rows, status=status)
+        any_ok = any(v.get("ok") for v in status.values())
+        at = time.time() if any_ok else _BOARD["at"]
+        _BOARD["retry_at"] = 0 if any_ok else time.time() + 15
+        _BOARD.update(at=at, rows=rows, status=status)
         return dict(_BOARD)
 
 
@@ -273,7 +306,7 @@ def board(refresh=False):
     now = time.time()
     with _LOCK:
         snap = dict(_BOARD)
-    if not refresh and snap["at"] and now - snap["at"] < REFRESH:
+    if not refresh and (now < snap.get("retry_at", 0) or (snap["at"] and now - snap["at"] < REFRESH)):
         return snap
     with _START:
         start = not _BUSY[0]

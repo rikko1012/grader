@@ -205,16 +205,36 @@ def _key(m, sport):
     return nv.market_key(m, sport, stats=STATS)
 
 
-def parse(sport, events, markets, observed, now):
+def _index_markets(markets):
+    ids = nv.unique(markets, "marketId")
+    outcomes = nv.unique((o for m in markets if isinstance(m, dict) and isinstance(m.get("outcomes"), list)
+                          for o in m["outcomes"]), "outcomeId")
+    by_event = defaultdict(list)
+    other = []
+    for m in markets:
+        eid = m.get("eventId") if isinstance(m, dict) else None
+        if isinstance(eid, str):
+            by_event[eid].append(m)
+        else:
+            other.append(m)
+    return ids, outcomes, by_event, other
+
+
+def parse(sport, events, markets, observed, now, _indexed=None):
     """Isolate a complete response. Ambiguity never selects an arbitrary row."""
     if not 0 <= now - observed < TTL:
         raise Failure("clock")
     fixtures = _fixtures(events, sport, now)
-    ids = nv.unique(markets, "marketId")
-    outcomes = nv.unique((o for m in markets if isinstance(m, dict) and isinstance(m.get("outcomes"), list)
-                          for o in m["outcomes"]), "outcomeId")
+    if _indexed is None:
+        ids = nv.unique(markets, "marketId")
+        outcomes = nv.unique((o for m in markets if isinstance(m, dict) and isinstance(m.get("outcomes"), list)
+                              for o in m["outcomes"]), "outcomeId")
+        scan = markets
+    else:
+        ids, outcomes, by_event, other = _indexed
+        scan = [m for eid in fixtures for m in by_event.get(eid, ())] + other
     keys, contracts = Counter(), {}
-    for m in markets:
+    for m in scan:
         try:
             key = _key(m, sport)
             eid, name, stat, strike = key
@@ -326,7 +346,8 @@ def tick(fetch=None, clock=time.time):
             try:
                 subset = {s: active[s] for s in group}
                 markets, mt = _read(subset, "markets", fetch or _download, deadline)
-                data = {s: parse(s, events, markets, min(et, mt), clock()) for s in group}
+                indexed = _index_markets(markets) if len(group) > 1 else None
+                data = {s: parse(s, events, markets, min(et, mt), clock(), _indexed=indexed) for s in group}
                 _swap(group, data, None, clock())
                 del markets
             except Exception as exc:
