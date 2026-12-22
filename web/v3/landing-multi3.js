@@ -76,63 +76,11 @@
   /* player card: games counted, opponents */
   $$('.cd').forEach(function (c) {
     safe(function () {
-      /* The exact saved example portraits. A changed example keeps its initials. */
-      var portrait = {
-        'nba|PHI|LeBron James': 'sample-nba-james-2b344f870c.webp',
-        'nfl|LAC|Ladd McConkey': 'sample-nfl-mcconkey-f39f4eaf2d.webp',
-        'cs2|BBL|salazar': 'sample-cs2-salazar-e09f982325.webp'
-      }[[c.dataset.sp, $('.cd-od b', c).textContent, $('.cd-top b', c).textContent].join('|')];
-      if (portrait) {
-        var face = D.createElement('img');
-        face.alt = '';
-        face.onload = function () { $('.av', c).replaceChildren(face); };
-        face.src = '/iphone/' + portrait;
-      }
-      var summary = $('.cd-say', c);
-      if (summary) summary.setAttribute('aria-live', 'polite');
-      var choices = $$('.line-compare button', c);
-      function lineChart() {
-        if (!choices.length) return;
-        var n = Number($('.cd-bars', c).dataset.w);
-        var line = Number($('.line-compare button[aria-pressed=true]', c).dataset.line);
-        var over = $('.cd-rh p', c).textContent.trim().indexOf('Over') === 0;
-        var bars = $$('.cd-bars li', c), hits = 0, mx = 0;
-        bars.forEach(function (bar, i) {
-          var result = Number($('b', bar).textContent);
-          mx = Math.max(mx, result);
-          bar.className = result === line ? 'pu' : (result > line) === over ? 'on' : 'off';
-          if (i >= bars.length - n) {
-            if (bar.className === 'on') hits++;
-          }
-        });
-        $('.chart-line', c).textContent = line;
-        $('.cd-bars', c).style.setProperty('--ly', Math.min(1, line / (mx || 1)));
-        $('.cd-lg span', c).textContent = 'dashed line = ' + line;
-        summary.textContent = hits + ' of ' + Math.min(n, bars.length);
-        var note = $('.push-note', c);
-        if (!note) {
-          note = D.createElement('p');
-          note.className = 'push-note';
-          note.setAttribute('aria-live', 'polite');
-          $('.cd-b', c).appendChild(note);
-        }
-        var low = Number(choices[0].dataset.line), high = Number(choices[1].dataset.line);
-        var count = bars.slice(-n).filter(function (bar) { return Number($('b', bar).textContent) === low; }).length;
-        note.textContent = count ? count + (count === 1 ? ' game landed' : ' games landed') + ' on ' + low + '. ' +
-          (line === low ? 'A push at ' + low + '.' : 'Below the ' + high + ' line.') : 'No games landed on ' + low + ' in this stretch.';
-      }
-      choices.forEach(function (choice) {
-        choice.addEventListener('click', function () {
-          choices.forEach(function (b) { b.setAttribute('aria-pressed', b === choice ? 'true' : 'false'); });
-          lineChart();
-        });
-      });
-      lineChart();
       $$('.cd-ws button', c).forEach(function (b) {
         b.addEventListener('click', function () {
           $$('.cd-ws button', c).forEach(function (x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
           $('.cd-bars', c).setAttribute('data-w', b.getAttribute('data-w'));
-          if (choices.length) lineChart(); else summary.textContent = b.getAttribute('data-say');
+          $('.cd-say', c).textContent = b.getAttribute('data-say');
           replay(c);
         });
       });
