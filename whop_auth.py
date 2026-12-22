@@ -36,7 +36,7 @@ TOKEN = "https://api.whop.com/oauth/token"
 USERINFO = "https://api.whop.com/oauth/userinfo"
 ACCESS = "https://api.whop.com/api/v1/users/{user}/access/{resource}"
 SESSION_DAYS = 7
-RECHECK_H = 6            # paid members re-checked every 6 h (a cancelled plan loses access within 6 h)
+PAID_RECHECK_S = 300     # next protected request after five minutes
 COOKIE = "cs2s"
 PKCE_COOKIE = "cs2s_pkce"
 _ACCESS_CACHE, _LOCK = {}, threading.Lock()
@@ -64,10 +64,10 @@ LIVE_STATUSES = {"active", "trialing", "canceling"}
 PAID_PRODUCTS = {"prod_lrOIT837iGaIE"}
 LIFETIME_PLAN = "plan_ZSpLGB3mTmagK"                         # lifetime memberships show "completed"          # canceling = paid until the period ends
 MEMBERSHIPS = "https://api.whop.com/api/v1/memberships"
-NO_RECHECK_MIN = 1       # "no access" re-checked every minute: a new member gets in ~1 min after paying
-UNCLEAR_KEEP_MIN = 3     # Whop gave no clear answer (5xx / timeout): the last known answer is kept this long before asking again
+NO_RECHECK_S = 30        # short negative cache for people returning from checkout
+UNCLEAR_KEEP_S = 180     # Whop gave no clear answer (5xx / timeout): the last known answer is kept this long before asking again
 WHOP_DOWN_S = 30         # after an unclear answer, routine re-checks of OTHER members ask Whop one at a time for this long
-WHOP_PARALLEL = 8        # routine re-checks sent to Whop at once (a restart puts every member signed in 6+ h ago due together)
+WHOP_PARALLEL = 8        # routine re-checks sent to Whop at once (a restart puts every member signed in 5+ minutes ago due together)
 JOIN_URL = "https://whop.com/1timeesports/exp_W6a3m1Ps4dxbCG/app/"
 
 
@@ -255,9 +255,12 @@ def _row_product(m):
 def _row_paid(m):
     """A live membership on a paid plan, or any live membership on a paid product (free trials included), or a paid
     one-time lifetime."""
-    if m.get("plan_id") == LIFETIME_PLAN and m.get("status") == "completed":
+    plan = m.get("plan_id") or m.get("variant_id") or m.get("plan")
+    if isinstance(plan, dict):
+        plan = plan.get("id")
+    if plan == LIFETIME_PLAN and m.get("status") == "completed":
         return True
-    return m.get("status") in LIVE_STATUSES and (m.get("plan_id") in paid_plans() or _row_product(m) in paid_products())
+    return m.get("status") in LIVE_STATUSES and (plan in paid_plans() or _row_product(m) in paid_products())
 
 
 def plan_access(user_id):
@@ -283,14 +286,14 @@ def _row_user(m):
 
 def has_access(user_id, force=False, last_known=None):
     """True if the user can use the grader: a live membership on any paid plan, OR Whop says they can
-    open the paid Plays experience (owner/team 'admin' included). A 'yes' is kept RECHECK_H hours,
-    a 'no' NO_RECHECK_MIN minutes. Only a clear answer from Whop counts: if Whop errors, times out or
+    open the paid Plays experience (owner/team 'admin' included). A 'yes' is kept PAID_RECHECK_S seconds,
+    a 'no' NO_RECHECK_S seconds. Only a clear answer from Whop counts: if Whop errors, times out or
     rate-limits, the member keeps their last known access (never locked out by a Whop hiccup)."""
     with _LOCK:
         hit = _ACCESS_CACHE.get(user_id)
         if hit and not force:
             age = time.time() - hit[0]
-            if age < (RECHECK_H * 3600 if hit[1] else NO_RECHECK_MIN * 60):
+            if age < (PAID_RECHECK_S if hit[1] else NO_RECHECK_S):
                 return hit[1]
         kept = _UNCLEAR.get(user_id)
         if kept and not force and time.time() < kept[0]:
@@ -363,12 +366,12 @@ def has_access(user_id, force=False, last_known=None):
 def _keep_unclear(user_id, hit, last_known):
     """No clear answer from Whop: the member keeps what we knew - for a few minutes (2026-10-13 audit: nothing was kept,
     so while Whop was slow every request of the member asked again, inside the request). A kept "no" is asked again after
-    NO_RECHECK_MIN, as before; a kept "yes" is only ever the member's own last known access - Whop never said no."""
+    NO_RECHECK_S, as before; a kept "yes" is only ever the member's own last known access - Whop never said no."""
     prev = hit[1] if hit else bool(last_known)
     with _LOCK:
         if len(_UNCLEAR) > 100000:
             _UNCLEAR.clear()
-        _UNCLEAR[user_id] = (time.time() + (UNCLEAR_KEEP_MIN if prev else NO_RECHECK_MIN) * 60, prev)
+        _UNCLEAR[user_id] = (time.time() + (UNCLEAR_KEEP_S if prev else NO_RECHECK_S), prev)
     return prev
 
 
@@ -398,21 +401,25 @@ def cookie_user(cookie_value):
 
 
 def session(cookie_value):
-    """-> {'user', 'name', 'ok'} for a valid session cookie, else None. Re-checks access every RECHECK_H hours.
+    """-> {'user', 'name', 'ok'} for a valid session cookie, else None. Re-checks access every PAID_RECHECK_S seconds.
     After a CLEAR answer from Whop newer than the cookie's own check, 'renew' = (new cookie value, max-age s) carrying
     that answer and its time (2026-10-13 audit: 'chk' was never refreshed, so after a restart a member signed in more than
-    6 h ago was re-checked with Whop on every request); the caller re-issues the cookie."""
+    five minutes ago was re-checked with Whop on every request); the caller re-issues the cookie."""
     s = _unsign(cookie_value)
     if not s or time.time() > s.get("exp", 0):
         return None
     ok = s.get("ok", False)
     out = {"user": s["u"], "name": s.get("n", "")}
-    if time.time() - s.get("chk", 0) > RECHECK_H * 3600 or not ok:
+    # A newer decision from another tab or device must take precedence.
+    with _LOCK:
+        latest = _ACCESS_CACHE.get(s["u"])
+    changed = latest and latest[0] >= s.get("chk", 0) and latest[1] != ok
+    if changed or time.time() - s.get("chk", 0) >= PAID_RECHECK_S or not ok:
         ok = has_access(s["u"], last_known=s.get("ok"))
         with _LOCK:
             hit = _ACCESS_CACHE.get(s["u"])
             unclear = s["u"] in _UNCLEAR
-        if hit and not unclear and hit[1] == ok and int(hit[0]) > s.get("chk", 0):
+        if hit and not unclear and hit[1] == ok and (int(hit[0]) > s.get("chk", 0) or changed):
             out["renew"] = (_sign(dict(s, chk=int(hit[0]), ok=bool(ok))), max(0, int(s.get("exp", 0) - time.time())))
     out["ok"] = ok
     return out

@@ -105,3 +105,50 @@ def test_free_trial_and_every_plays_plan_get_access_1120(monkeypatch):
     assert wa.plan_access("u1") is True
     monkeypatch.setattr(wa.requests, "get", lambda *a, **k: R([dict(user_id="someone_else", plan_id="plan_trial", product_id="prod_lrOIT837iGaIE", status="trialing")]))
     assert wa.plan_access("u1") is False                                                         # only this member's rows
+
+
+def test_whop_join_cancel_rejoin_same_session(monkeypatch):
+    state = _whop(monkeypatch)
+    now = [1700000000]
+    monkeypatch.setattr(w.time, "time", lambda: now[0])
+    cookie = w._sign(dict(u="sub", exp=now[0]+86400, chk=now[0], ok=False))
+    assert not w.session(cookie)["ok"]
+    row = dict(user_id="sub", product_id="prod_lrOIT837iGaIE", status="active")
+    state["memberships"] = [row]
+    now[0] += 30
+    joined = w.session(cookie)
+    assert joined["ok"]
+    paid = joined["renew"][0]
+    row["cancel_at_period_end"] = True
+    now[0] += 300
+    current = w.session(paid)
+    assert current["ok"]
+    paid = current["renew"][0]
+    row["status"] = "canceled"
+    now[0] += 300
+    left = w.session(paid)
+    assert not left["ok"]
+    row["status"] = "active"
+    now[0] += 30
+    assert w.session(left["renew"][0])["ok"]
+
+
+def test_second_device_receives_confirmed_removal(monkeypatch):
+    state = _whop(monkeypatch, [dict(user_id="two", plan_id=WEEKLY, status="active")])
+    now = int(time.time())
+    assert w.has_access("two", force=True)
+    cookie = w._sign(dict(u="two", exp=now+86400, chk=now, ok=True))
+    state["memberships"] = []
+    assert not w.has_access("two", force=True)
+    denied = w.session(cookie)
+    assert not denied["ok"]
+    assert not w._unsign(denied["renew"][0])["ok"]
+
+
+def test_lifetime_shapes_and_replacement_plan(monkeypatch):
+    for fields in [dict(variant_id=LIFETIME), dict(plan=dict(id=LIFETIME))]:
+        assert w._row_paid(dict(status="completed", **fields))
+        assert not w._row_paid(dict(status="expired", **fields))
+    _whop(monkeypatch, [dict(user_id="renew", status="canceled", plan_id=WEEKLY),
+                        dict(user_id="renew", status="active", plan_id="plan_8d2GVuU7671mD")])
+    assert w.has_access("renew", force=True)
