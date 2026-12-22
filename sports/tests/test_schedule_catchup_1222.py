@@ -88,7 +88,10 @@ def test_mixed_schedule_at_dec22_observed_durations(tmp_path):
 
 @pytest.mark.parametrize("name,delay", [("sheets", 900), ("prebuilt", 1800), ("ingest-kalshi", 300)])
 def test_recovery_only_after_due_bounded_success(mini, name, delay):
-    m = mini(scheduler, {name}, {name: 40})
+    m = mini(scheduler, {name, "archive-verify"}, {name: 40})
+    m.sch.start("archive-verify")
+    scheduler.JOBS["archive-verify"]["recent_ran_s"] = [200.]
+    m.clock[0] += 900
     j = scheduler.JOBS[name]
     now = m.clock[0]
     j.update(next_start=now - delay, recent_ran_s=[40.], rate_deferred=name == "ingest-kalshi")
@@ -109,12 +112,18 @@ def test_recovery_only_after_due_bounded_success(mini, name, delay):
 
 def test_long_board_ages_from_read_only_after_fresh_ingest(mini):
     name, source = "ui-snapshots-nfl", "ingest-nfl"
-    m = mini(scheduler, {name, source}, {name: 130, source: 180})
+    m = mini(scheduler, {name, source, "archive-verify"}, {name: 130, source: 180})
+    m.sch.start("archive-verify")
+    m.clock[0] += 900
     t = m.clock[0]
     scheduler.JOBS[name].update(last_start=t - 600, last_exit={"code": 0, "ran_s": 130, "at": t - 470})
     scheduler.JOBS[source]["last_ok_at"] = t - 610
     assert not m.sch._build_owed(name, t)
     scheduler.JOBS[source]["last_ok_at"] = t - 50
+    assert not m.sch._build_owed(name, t)
+    scheduler.JOBS["archive-verify"]["recent_ran_s"] = [1500.]
+    assert not m.sch._build_owed(name, t)
+    scheduler.JOBS["archive-verify"]["recent_ran_s"] = [200.]
     assert not m.sch._build_owed(name, t - 1)
     assert m.sch._build_owed(name, t)
     scheduler.JOBS[name]["last_exit"].update(at=t - 200, ran_s=400)
@@ -131,6 +140,7 @@ def test_slow_verify_reserves_board_space_for_at_most_two_minutes(mini):
              flags={"SCOUT_NEWSPORT_SHADOW": "1"})
     before = m.clock[0]
     m.sch.start(arch)
+    scheduler.JOBS[arch]["recent_ran_s"] = [200.]
     m.clock[0] += 601
     scheduler.JOBS[name].update(last_start=before, last_exit={"code": 0, "ran_s": 110, "at": before + 110})
     scheduler.JOBS[source]["last_ok_at"] = before + 400

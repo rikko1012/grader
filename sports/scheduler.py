@@ -1585,6 +1585,14 @@ class Scheduler:
             return "starved"
         return None
 
+    def _verify_overrun(self, t):
+        """Only a measured short verifier now taking more than twice its budgeted history."""
+        run = self.running.get("archive-verify")
+        if not self.catchup_1222 or not run or t - run[1] < 600:
+            return False
+        recent = JOBS["archive-verify"].get("recent_ran_s") or ()
+        return bool(recent and max(recent) <= 300)
+
     def _starve_after(self, name):
         """Seconds overdue after which a non-exclusive job counts as starved: SPORTS_JOB_STARVE_S (0 = the rule is off),
         or the job's own shorter starve_after_s (heavy-1118, ARCHIVE_STARVE_S: the archive shares the canonical lock with
@@ -1607,7 +1615,7 @@ class Scheduler:
         # Sheets waited 35+ minutes after a 16s pass. Age only successful,
         # bounded readers after three missed cycles. Keep the normal first run
         # and never compete early following a timeout or long read.
-        if self.catchup_1222 and name in ("sheets", "prebuilt"):
+        if name in ("sheets", "prebuilt") and self._verify_overrun(self.now()):
             job = JOBS[name]
             recent = job.get("recent_ran_s") or ()
             limit = 60. if name == "sheets" else 120.
@@ -1785,7 +1793,7 @@ class Scheduler:
             # Never delay member builds, live collectors, or a running child.
             if self.launch and self.catchup_1222 and name == "new-sports-shadow" and "archive-verify" in self.running:
                 now = self.now()
-                if (now - self.running["archive-verify"][1] >= 600 and self._build_owed(held, now)
+                if (self._verify_overrun(now) and self._build_owed(held, now)
                         and self.reserved() + spec["cap_mb"] + want["cap_mb"] > self.budget):
                     first = JOBS[name].setdefault("board_wait_since", now)
                     if now - first < 120:
@@ -2033,7 +2041,7 @@ class Scheduler:
         # Long builds read the slate at startup. Waiting another full turn
         # after completion counted those minutes twice. When fresh data is
         # waiting, measure from that read with at least five minutes of rest.
-        if (self.catchup_1222 and done is not None and st is not None
+        if (self._verify_overrun(t) and done is not None and st is not None
                 and le.get("ran_s", 0) >= 90 and t - done >= 300):
             return t - st >= LAUNCH_BUILD_TURN_S
         return done is None or t - done >= LAUNCH_BUILD_TURN_S
