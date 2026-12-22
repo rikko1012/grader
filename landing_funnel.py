@@ -149,17 +149,31 @@ def private(headers):
     return (headers.get("Sec-GPC") or "").strip() == "1" or (headers.get("DNT") or "").strip() == "1"
 
 
+def _host(h):
+    """A host as seo._host reads it: lower case, no trailing dot, no :443."""
+    h = (h or "").strip().lower().rstrip(".")
+    return h[:-4] if h.endswith(":443") else h
+
+
 def same_origin(headers):
-    """False when the request names another site as its origin (a browser always sends Origin with a beacon)."""
+    """False when the request names another site as its origin (a browser always sends Origin with a beacon). Ours: the host the
+    request came to (Host, or X-Forwarded-Host behind a proxy that rewrites it) and the canonical origin (seo.base())."""
     if (headers.get("Sec-Fetch-Site") or "same-origin").strip().lower() not in ("same-origin", "none"):
         return False
     origin = (headers.get("Origin") or "").strip()
     if not origin:
         return True
     try:
-        return urlsplit(origin).netloc.lower() == (headers.get("Host") or "").strip().lower()
+        got = _host(urlsplit(origin).netloc)
     except ValueError:
         return False
+    ours = {_host(headers.get("Host")), _host(headers.get("X-Forwarded-Host"))}
+    try:
+        import seo
+        ours.add(_host(urlsplit(seo.base()).netloc))
+    except Exception:
+        pass
+    return bool(got) and got in ours
 
 
 def record(body, ip, headers):

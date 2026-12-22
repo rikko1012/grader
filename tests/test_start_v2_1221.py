@@ -213,7 +213,10 @@ def test_headline_follows_the_angle_and_the_query_value_is_never_printed(angle):
 def test_title_and_description_are_the_2026_12_19_pages(monkeypatch):
     monkeypatch.setenv("SCOUT_WHOP_PIXEL", "0")
     head = lambda s: re.search(r"(?s)<title>.*?<meta name=\"description\"[^>]*>", s).group(0)   # noqa: E731
-    assert head(build()) == head(seo._build_start(JOIN, None).decode("utf-8"))
+    foot = lambda s: re.search(r"(?s)<footer\b.*?</footer>", s).group(0)                        # noqa: E731
+    before = seo._build_start(JOIN, None).decode("utf-8")
+    assert head(build()) == head(before)
+    assert foot(build()) == foot(before) and "18+ only (21+ where local law requires)." in foot(before)   # the legal line, unchanged
 
 
 # ------------------------------------------------------------------------------------------------------------------ wording
@@ -515,6 +518,13 @@ def test_daily_totals_only_and_privacy_signals_origins_and_junk_are_dropped(tmp_
     assert rec(json.dumps(ev("view")).encode(), "10.0.0.3", {"DNT": "0"}) == "ok"
     assert rec(json.dumps(ev("view")).encode(), "10.0.0.3", {"Host": "propsgrader.com", "Origin": "https://evil.example"}) == "origin"
     assert rec(json.dumps(ev("view")).encode(), "10.0.0.3", {"Sec-Fetch-Site": "cross-site"}) == "origin"
+    # the same site under its other names is not "another origin": the canonical host, a port-443 or mixed-case Host, a proxy's Host
+    for hdr in ({"Host": "cs2-scout.onrender.com", "Origin": "https://propsgrader.com"}, {"Host": "PropsGrader.com:443", "Origin": "https://propsgrader.com"},
+                {"Host": "10.2.3.4:10000", "X-Forwarded-Host": "cs2-scout.onrender.com", "Origin": "https://cs2-scout.onrender.com"}):
+        assert landing_funnel.same_origin(hdr), hdr
+    for hdr in ({"Host": "propsgrader.com", "Origin": "https://propsgrader.com.evil.example"}, {"Host": "propsgrader.com", "Origin": "null"},
+                {"Host": "propsgrader.com", "Origin": "https://[bad"}):
+        assert not landing_funnel.same_origin(hdr), hdr
     for junk in (b"", b"{", b"\xff\xfe", b"[" * 200, b'{"e":"view","v":"v2","a":"none","pos":"","plan":"","x":"' + b"y" * 100 + b'"}'):
         assert rec(junk, "10.0.0.4", {}) == "bad"
     assert landing_funnel.flush() is True

@@ -1,7 +1,8 @@
 """start-v2-1221: the rebuilt /start in a real browser. First screen of an in-app ad browser (390 x 664) for every ad angle: rating,
 two-line headline, the priced Weekly button and the Monthly link all above the fold with the demo card starting under them; no
 sideways scroll; the sport tabs, "Show n more", the phone Join bar's show rule and the page's own counter (what it sends, and that
-Global Privacy Control sends nothing); two columns at 1440; every row shown with script off.
+Global Privacy Control sends nothing); two columns at 1440; the page under SCOUT_CSP=1 (no blocked script, style or beacon); with
+script off the first sport shows every row and the Join bar stays on screen (the other sports need script, as on the page of before).
 START_SHOTS=<folder> keeps first-screen and full-page pictures of each angle and of the home page at both sizes;
 START_REVIEWS=<file> uses a saved /api/reviews answer instead of the fixture reviews. Skipped where Playwright or Chromium is
 missing. Not in CI's default set: run by hand through heavy.py."""
@@ -14,6 +15,7 @@ from urllib.parse import urlparse
 
 import pytest
 
+import landing_funnel
 import landing_v3
 import seo
 import server
@@ -50,6 +52,8 @@ def base(srv, monkeypatch):  # noqa: F811
     monkeypatch.setattr(seo, "_CACHE", {})
     monkeypatch.setattr(seo, "_START2_FAIL", [0.0, 0.0])
     monkeypatch.setattr(start_v2, "_RV", [(object(), None)])
+    monkeypatch.setattr(landing_funnel, "_schedule", lambda: None)   # no file write from a timer after the test's data dir is gone
+    landing_funnel.reset()
     landing_v3.reset()
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
     httpd.daemon_threads = True
@@ -57,6 +61,7 @@ def base(srv, monkeypatch):  # noqa: F811
     yield f"http://127.0.0.1:{httpd.server_address[1]}"
     httpd.shutdown()
     landing_v3.reset()
+    landing_funnel.reset()
 
 
 def open_page(browser, base, size, angle=None, script=True, init=None, path="/start"):
@@ -66,8 +71,9 @@ def open_page(browser, base, size, angle=None, script=True, init=None, path="/st
     if init:
         ctx.add_init_script(init)
     pg = ctx.new_page()
-    pg.errors, pg.beacons = [], []
+    pg.errors, pg.beacons, pg.console = [], [], []
     pg.on("pageerror", lambda e: pg.errors.append(str(e)))
+    pg.on("console", lambda m: pg.console.append(m.text) if m.type in ("error", "warning") else None)
     pg.on("request", lambda r: pg.beacons.append(json.loads(r.post_data)) if r.url.endswith("/api/landing_funnel") else None)
     pg.goto(base + path + (f"?angle={angle}" if angle else ""), wait_until="load")
     if script:
@@ -220,7 +226,27 @@ def test_other_widths_fit_with_a_two_line_headline(browser, base, width):
         ctx.close()
 
 
-def test_without_script_every_row_shows(browser, base):
+def test_under_the_content_security_policy_nothing_is_blocked_and_the_counter_counts(browser, base, monkeypatch):
+    monkeypatch.setenv("SCOUT_CSP", "1")
+    for size in (PHONE, DESK):
+        ctx, pg = open_page(browser, base, size, "v4_check")         # open_page also waits for the page's own fonts
+        policy = pg.evaluate("fetch(location.href).then(r => r.headers.get('content-security-policy'))")
+        assert policy and "script-src 'self' 'unsafe-inline'" in policy and "connect-src 'self'" in policy
+        assert pg.evaluate("document.documentElement.classList.contains('js')")                   # the inline script ran
+        assert pg.evaluate("getComputedStyle(document.querySelector('.btn-xl')).height") == "56px"   # the inline style applied
+        assert pg.evaluate("getComputedStyle(document.querySelector('.mark')).backgroundImage").endswith('/favicon-96.png")')
+        pg.locator("#st-t-nfl").click()
+        assert pg.locator("#st-p-nfl").is_visible()
+        pg.wait_for_timeout(200)
+        assert [b["e"] for b in pg.beacons] == ["view", "sport_tap"]
+        assert not [m for m in pg.console + pg.errors if "content security policy" in m.lower() or "refused to" in m.lower()], pg.console
+        assert pg.console == [] and pg.errors == []
+        ctx.close()
+    totals = landing_funnel.admin_view()["totals"]                   # and the server counted them: the beacon was not blocked
+    assert totals == {"view": 2, "sport_tap": 2}, totals
+
+
+def test_without_script_the_first_sport_shows_every_row(browser, base):
     ctx, pg = open_page(browser, base, PHONE, script=False)
     assert pg.locator("#st-p-nba").is_visible() and not pg.locator("#st-p-nba .all-b").is_visible()   # as on the page of before
     assert pg.locator("#st-r-nba > li.r:visible").count() == 5 and pg.locator("#dock").is_visible()

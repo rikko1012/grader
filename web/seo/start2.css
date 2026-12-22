@@ -54,7 +54,7 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
   border:1px solid rgba(255,209,102,.34);background:linear-gradient(180deg,rgba(255,209,102,.13),rgba(255,209,102,.05))}
 .pill b{font-weight:700;color:#fff}
 .pill:hover{border-color:rgba(255,209,102,.7)}
-.hero h1{margin-top:22px;font-size:clamp(42px,4.1vw,58px);letter-spacing:-.045em;line-height:1.03;text-wrap:wrap}
+.hero h1{margin-top:22px;font-size:clamp(42px,4.17vw,60px);letter-spacing:-.045em;line-height:1.03;text-wrap:wrap}
 .hero h1 span{display:block;padding-bottom:.08em;background:linear-gradient(95deg,#8fdcff,#8ea2ff 60%,#c39bff);-webkit-background-clip:text;background-clip:text;color:transparent}
 .lead{margin-top:22px;max-width:46ch;font-size:19px;line-height:1.55;color:#c9d1ec;text-wrap:pretty}
 .hq{margin-top:18px;max-width:46ch;padding-left:14px;border-left:3px solid #ffd166;font-size:16px;line-height:1.45;color:#eef1ff}
