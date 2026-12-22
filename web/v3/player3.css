@@ -1182,7 +1182,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__tbl summary {
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__tbl summary:hover {
   color:var(--c-blue);
 }
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__tbl[open] .v3p-c2__scroll {
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__tbl[open]:not(.v3s-log) .v3p-c2__scroll {
   margin:4px 0 12px;
   border-radius:12px;
   border:1px solid var(--c-line);

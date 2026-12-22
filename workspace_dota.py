@@ -506,7 +506,8 @@ def _ud_part(now):
         _SHORT[0] = reading
         histories = {r['offer']['offer_id']: dota_history.attach(r, saved) for r in kills}
         _player_src(rows, saved)
-        if reading and card_data_enabled() and any(not r['player'].get('source_id') for r in kills):
+        import workspace_h2h
+        if reading and workspace_h2h.board_enabled() and card_data_enabled() and any(not r['player'].get('source_id') for r in kills):
             # Trigger the hub's bounded warmup without marking usable prices stale.
             feed = dict(feed, history_pending=True)
         if feed['state'] != 'ok':

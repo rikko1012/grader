@@ -1147,7 +1147,7 @@ html[data-ui-v3][data-pg-iphone] #u-hub .pg-board-tools{display:none}
  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record]{
    & .h-c-player{gap:9px!important;min-height:40px!important}
    & .h-face,& .sc-bd-av{flex:0 0 36px!important;min-width:36px!important;max-width:36px!important;width:36px!important;height:36px!important;--face:36px!important}
-   & .h-player{min-height:38px!important;gap:2px!important}
+   & .h-player{min-height:44px!important;gap:2px!important}
    & .h-player b{font-size:15.5px!important;line-height:1.18!important}
    & .h-player small{font-size:11.5px!important;line-height:1.25!important}
    & .h-c-market .h-mcell>div:first-child{font-size:13px!important;line-height:1.25!important}

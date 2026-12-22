@@ -646,6 +646,7 @@ def test_dota_windows_include_older_meetings_and_complete_season(monkeypatch):
 
 
 def test_ud_history_warmup_keeps_live_lines(monkeypatch):
+    monkeypatch.setenv('SCOUT_BOARD_H2H', '1')
     ud_loaded(one_line())
     monkeypatch.setattr(d, '_ud_saved', lambda *a: ({}, True))
     rows, _, feed = d._ud_part(time.time())
