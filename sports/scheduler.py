@@ -1628,7 +1628,11 @@ class Scheduler:
                 # interrupt a running worker or overrule an explicit operator drain value.
                 job = JOBS[n]
                 recent = job.get("recent_ran_s") or ()
-                if (recent and max(recent) >= 360 and (job.get("late_s") or 0) >= 450
+                # On busy canonical workloads early drains lengthen collector and board
+                # gaps. Require observed headroom on both competing canonical readers.
+                light_reads = all(max(JOBS.get(k, {}).get("recent_ran_s") or [61]) <= 60
+                                  for k in ("history", "ingest-kalshi"))
+                if (light_reads and recent and max(recent) >= 360 and (job.get("late_s") or 0) >= 450
                         and (job.get("last_exit") or {}).get("code") == 0):
                     threshold = min(threshold, 450.)
             if self.specs[n]["cls"] == EXCLUSIVE and qs is not None and t - qs >= threshold:

@@ -272,7 +272,8 @@ Rules now (scheduling only; no grade, chance, stake, projection or settlement ch
   recent runs were all at most 60 seconds gets priority after 1,200 seconds overdue, or earlier if
   the existing rule is tighter. The global zero setting still disables starvation priority.
   When the last successful model-forward start was at least 450 seconds late and a recent run lasted
-  at least 360 seconds, its next drain begins after 450 seconds. An explicit `SPORTS_JOB_EXCL_DRAIN_S`
+  at least 360 seconds, its next drain begins after 450 seconds only when both history and Kalshi
+  have recent runs of at most one minute each. An explicit `SPORTS_JOB_EXCL_DRAIN_S`
   takes precedence. Set `SPORTS_SCHED_CATCHUP_1222=0` to revert both changes.
 - Independently, `SPORTS_KALSHI_STALE_FIRST_1222=0` restores the prior league ordering. By default, when
   a throttled league has a previous successful series read at least two hours old and the other league
