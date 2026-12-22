@@ -39,19 +39,20 @@
 </div></header>
 
 <main id="main">
-<section class="hero" id="experience"><div class="wrap hero-in">
+<section class="hero" id="experience">
+<svg class="court" viewBox="0 0 840 800" aria-hidden="true" fill="none">
+<path d="M70 20H770V810H70Z M305 20V266H535V20M305 266A115 115 0 0 0 535 266M105 20V158A320 320 0 0 0 735 158V20M70 674H770M390 70H450M408 90a12 12 0 1 1 24 0a12 12 0 1 1-24 0"/>
+<circle cx="420" cy="674" r="104"/><circle cx="420" cy="674" r="76"/>
+</svg><div class="wrap hero-in">
 <div class="hero-t"><!--if:RATING--><a class="pill" href="/reviews"><span class="star" aria-hidden="true">★</span><span class="sr-only">Rated </span><b>{{RV_AVG}}</b><span class="sr-only"> out of 5 </span><span>from {{RV_N}} member reviews</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></a><!--/if:RATING-->
-<h1>Every player prop. Every app.<br><span>One graded board.</span></h1>
-<p class="hero-s"><span translate="no">Prop Grader</span> puts player props for {{SPORT_LEAD}} from {{APP_N}} pick’em apps on one board. <span class="more">Each graded line shows the projection, a model estimate and a letter grade or Lean, with the reasons behind it.</span></p>
+<h1>Same prop.<br><span>New grade.</span></h1>
+<p class="hero-s">Half a catch can turn a Lean into an A. Switch lines to see which games make the difference.</p>
 <div class="act" id="hero-cta"><a class="btn btn-lg" href="{{JOIN_URL}}">Join Prop Grader <span aria-hidden="true">→</span></a><a class="sec-l" href="#board">See the board <span aria-hidden="true">↓</span></a></div>
-<p class="micro">Monthly {{PRICE_M}}/mo · Cancel anytime<!--if:PLANS--> · <a href="#plans">All plans</a><!--/if:PLANS--><span class="more"> · Member? <a href="/auth/login">Sign in</a></span></p>
+<p class="micro">{{PRICE_M}}/month · Cancel anytime<!--if:PLANS--> · <a href="#plans">All plans</a><!--/if:PLANS--><span class="more"> · Member? <a href="/auth/login">Sign in</a></span></p>
 <p id="signin-error" class="err" role="alert" hidden></p></div>
-<div class="dv"><div class="dv-st">
-<div class="dv-lap"><div class="dv-scr"><img src="/landing/multi3-laptop.webp" width="1440" height="1400" loading="eager" decoding="async" alt="The Prop Grader board on a laptop: sport tabs, app chips with line counts, and NBA player props with the line, projection, side, model estimate, a letter grade or Lean and past results at that line."></div><i class="dv-base" aria-hidden="true"></i></div>
-<div class="dv-tab"><div class="dv-scr"><img src="/landing/multi3-tablet.webp" width="860" height="1175" loading="eager" decoding="async" alt="A Prop Grader player card on a tablet: the odds for both teams, the selected line, the model estimate, the grade and the projection."></div></div>
-<div class="dv-ph"><div class="dv-scr" id="tour"><img src="/landing/multi3-bar.webp" width="620" height="89" loading="eager" decoding="async" class="tr-bar" alt=""><div class="tr-vp"><div class="tr-s on" data-s="0"><img src="/landing/multi3-board.webp" width="620" height="2114" loading="eager" fetchpriority="high" decoding="async" alt="The NBA board on a phone: each player prop with its line, projection, side, model estimate and grade."></div><div class="tr-s" data-s="1"><img data-src="/landing/multi3-card.webp" width="620" height="2257" decoding="async" alt="A player card on a phone: team odds, the selected line, the model estimate and recent results."></div><div class="tr-s" data-s="2"><img data-src="/landing/multi3-h2h.webp" width="620" height="1749" decoding="async" alt="The CS2 head-to-head view on a phone: two AWPers side by side with the five opponents to choose from."></div><div class="tr-s" data-s="3"><img data-src="/landing/multi3-build.webp" width="620" height="1351" decoding="async" alt="The Auto-build page on a phone: seven one-tap builds with Correlated first."></div></div><img src="/landing/multi3-nav.webp" width="620" height="95" loading="eager" decoding="async" class="tr-nav" alt=""><img class="tr-nav n2" data-src="/landing/multi3-nav2.webp" width="620" height="95" alt="" hidden></div></div>
-</div><div class="tr-c" role="group" aria-label="Screens on the phone"><button type="button" aria-pressed="true" data-s="0">Board</button><button type="button" aria-pressed="false" data-s="1">Player card</button><button type="button" aria-pressed="false" data-s="2">Head-to-head</button><button type="button" aria-pressed="false" data-s="3">Auto-build</button><button type="button" class="tr-p" aria-label="Pause the tour"><i aria-hidden="true"></i></button></div>
-</div>
+<!--if:CARDS--><section class="pc" id="inside" aria-label="Interactive player card">
+<div class="preview-strip"><span>Saved example</span><div class="tabs" role="tablist" aria-label="Saved example player cards by sport">{{CD_TABS}}</div></div>
+{{CD_PANELS}}<p class="cap">{{CAP_C}}</p></section><!--/if:CARDS-->
 </div></section>
 
 <section class="pf" aria-label="Prop Grader at a glance"><div class="wrap"><ul>
@@ -65,8 +66,14 @@
 <div class="ab-in"><div class="ab-l" role="group" aria-label="One-tap builds">{{AB_BTN}}</div><div class="ab-r" id="ab-r">{{AB_PAN}}</div></div>
 <p class="cap">Real Auto-build drafts, not suggestions for today. {{CAP}}</p></div></section><!--/if:BUILDS-->
 
-<!--if:CARDS--><section class="sec pc" id="inside" aria-labelledby="inside-h"><div class="wrap"><div class="hd"><h2 id="inside-h">Tap a player. See&nbsp;the&nbsp;whole&nbsp;case.</h2><p>Team odds, the projection against your line and past results. In CS2, head-to-head by role.</p></div>
-<div class="tabs" role="tablist" aria-label="Saved example player cards by sport">{{CD_TABS}}</div>{{CD_PANELS}}<p class="cap">{{CAP_C}}</p></div></section><!--/if:CARDS-->
+<section class="sec walkthrough" aria-labelledby="tour-heading"><div class="wrap">
+<div class="hd"><h2 id="tour-heading">From the board to your slip.</h2><p>Explore the player card, compare opponents and see how Auto-build puts a slip together.</p></div>
+<div class="dv"><div class="dv-st">
+<div class="dv-lap"><div class="dv-scr"><img src="/landing/multi3-laptop.webp" width="1440" height="1400" loading="lazy" decoding="async" alt="The Prop Grader board on a laptop: sport tabs, app chips with line counts, and NBA player props with the line, projection, side, model estimate, a letter grade or Lean and past results at that line."></div><i class="dv-base" aria-hidden="true"></i></div>
+<div class="dv-tab"><div class="dv-scr"><img src="/landing/multi3-tablet.webp" width="860" height="1175" loading="lazy" decoding="async" alt="A Prop Grader player card on a tablet: the odds for both teams, the selected line, the model estimate, the grade and the projection."></div></div>
+<div class="dv-ph"><div class="dv-scr" id="tour"><img src="/landing/multi3-bar.webp" width="620" height="89" loading="lazy" decoding="async" class="tr-bar" alt=""><div class="tr-vp"><div class="tr-s on" data-s="0"><img src="/landing/multi3-board.webp" width="620" height="2114" loading="lazy" decoding="async" alt="The NBA board on a phone: each player prop with its line, projection, side, model estimate and grade."></div><div class="tr-s" data-s="1"><img data-src="/landing/multi3-card.webp" width="620" height="2257" decoding="async" alt="A player card on a phone: team odds, the selected line, the model estimate and recent results."></div><div class="tr-s" data-s="2"><img data-src="/landing/multi3-h2h.webp" width="620" height="1749" decoding="async" alt="The CS2 head-to-head view on a phone: two AWPers side by side with the five opponents to choose from."></div><div class="tr-s" data-s="3"><img data-src="/landing/multi3-build.webp" width="620" height="1351" decoding="async" alt="The Auto-build page on a phone: seven one-tap builds with Correlated first."></div></div><img src="/landing/multi3-nav.webp" width="620" height="95" loading="lazy" decoding="async" class="tr-nav" alt=""><img class="tr-nav n2" data-src="/landing/multi3-nav2.webp" width="620" height="95" alt="" hidden></div></div>
+</div><div class="tr-c" role="group" aria-label="Screens on the phone"><button type="button" aria-pressed="true" data-s="0">Board</button><button type="button" aria-pressed="false" data-s="1">Player card</button><button type="button" aria-pressed="false" data-s="2">Head-to-head</button><button type="button" aria-pressed="false" data-s="3">Auto-build</button><button type="button" class="tr-p" aria-label="Pause the tour"><i aria-hidden="true"></i></button></div>
+</div></div></section>
 
 <section class="sec ln-sec" aria-label="Lines and slips"><div class="wrap duo">
 <!--if:GAP--><article class="pn gap" id="f-lines"><h2>Half a point is a different bet.</h2><p>One prop, one night, {{GAP_NC}} different numbers. You see where each line opened, and the grade follows the line you play.</p>
@@ -110,7 +117,7 @@
 <section class="final" id="final" aria-label="Join Prop Grader">
   <div class="wrap">
     <div class="fin-copy"><h2 id="final-title">Know the grade<br>before you play it.</h2><p class="fin-lead">{{SPORT_N}} sports, {{APP_N}} pick’em apps, one board. You decide what to play.</p></div>
-    <div class="fin-act"><a class="btn btn-lg" href="{{JOIN_URL}}">Join Prop Grader</a><p class="terms">Monthly {{PRICE_M}}/mo · Cancel anytime</p><!--if:PLANS--><p class="fin-wk"><a href="#plans">See every plan</a></p><!--/if:PLANS--><p class="fin-sm">Grades are chances, not certainties.</p></div>
+    <div class="fin-act"><a class="btn btn-lg" href="{{JOIN_URL}}">Join Prop Grader</a><p class="terms">{{PRICE_M}}/month · Cancel anytime</p><!--if:PLANS--><p class="fin-wk"><a href="#plans">See every plan</a></p><!--/if:PLANS--><p class="fin-sm">Grades are chances, not certainties.</p></div>
   </div>
 </section>
 </main>
