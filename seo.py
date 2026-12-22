@@ -240,8 +240,17 @@ DISCORD_MEMBERS = "4,600+"                                          # Discord AP
 # (average, published reviews, the day it was read). No code path reads Whop for it, so it is a dated constant: refresh all three
 # together. None = the page shows the site's own rating only.
 WHOP_RATING = ("4.83", "670", "Dec 21, 2026")
+# The only member words /start may print (start-v2-1221 review: a review publishes the moment a paying member posts it, and no word
+# list can know every athlete, team, app or book name or every way to claim a result). Each entry is (review id, the words quoted,
+# start_v2.review_digest of that review as it was read): a person read the whole review on 2026-12-21. The page prints an entry only
+# while that review is still published with exactly the stars, title and text it had that day and no photo; an edited, hidden or
+# removed review prints nothing, and no other review ever takes its place. Cards print in this order. () = the rating tiles only.
+# To add one: read the whole review, check it against the ad copy rules, add it here with its digest and the day in this comment.
+START_QUOTES = ((10, "Not gonna ever find a tool like this anywhere else.", "a5594c3ee5ee1c76f000"),
+                (5, "Love the stats n reasons behind each prop.", "d7a5af122cdb07a0730c"))
+START_HERO_QUOTE = 5                                # the v4_proof ad's own headline (ads_v4/pg_proof_4x5.png); must be in START_QUOTES
 # The ad pages' word rule, the same pattern as tests/test_ad_page_1218.WORDS (tests/test_start_v2_1221.py holds the two equal):
-# a member review that matches it is never quoted on /start.
+# a listed quote that matches it is still never printed on /start (a second check on the list above, never the first).
 AD_WORDS = re.compile(r"\b(picks?|slips?|bets?|betting|wager\w*|sportsbooks?|pick.?em|gambl\w*|parlay\w*|payouts?|prizepicks|underdog|"
                       r"hit rate|win rate|profit\w*|guarantee\w*|lock\w*)\b", re.I)
 ROLE = {"C": "Center", "PF": "Power forward", "SF": "Small forward", "PG": "Point guard", "SG": "Shooting guard", "G": "Guard", "F": "Forward",

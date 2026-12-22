@@ -52,7 +52,9 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 .hero-l{position:sticky;top:36px;padding-top:34px}
 .pill{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 14px 0 12px;border-radius:999px;font-size:14.5px;color:#e8ecff;text-decoration:none;
   border:1px solid rgba(255,209,102,.34);background:linear-gradient(180deg,rgba(255,209,102,.13),rgba(255,209,102,.05))}
+.pills{display:flex;flex-wrap:wrap;gap:8px}
 .pill b{font-weight:700;color:#fff}
+.pill.p2{border-color:var(--ln2);background:rgba(142,162,255,.08)}
 .pill:hover{border-color:rgba(255,209,102,.7)}
 .hero h1{margin-top:22px;font-size:clamp(42px,4.17vw,60px);letter-spacing:-.045em;line-height:1.03;text-wrap:wrap}
 .hero h1 span{display:block;padding-bottom:.08em;background:linear-gradient(95deg,#8fdcff,#8ea2ff 60%,#c39bff);-webkit-background-clip:text;background-clip:text;color:transparent}
@@ -60,6 +62,7 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 .hq{margin-top:18px;max-width:46ch;padding-left:14px;border-left:3px solid #ffd166;font-size:16px;line-height:1.45;color:#eef1ff}
 .hq b{font-weight:600}
 .hq span{display:block;margin-top:2px;font-size:13.5px;color:var(--fa)}
+.hq span+span{margin-top:0}
 .hero .btn-xl{margin-top:30px;width:100%;max-width:420px}
 .terms{margin-top:14px;font-size:14px;color:var(--mu)}
 .hero .alt{margin-top:4px}
@@ -88,6 +91,9 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 .js .all-b{display:block}
 .js .rows.all+.all-b{display:none}
 .leg{margin-top:12px;font-size:12.5px;color:var(--fa)}
+.key{margin-top:12px;font-size:12.5px;line-height:1.55;color:var(--mu)}
+.key em{font-style:normal;font-weight:600;color:var(--fa)}
+.key b{font-weight:700;color:var(--tx);white-space:nowrap}
 .r{padding:14px 15px;border:1px solid var(--ln);border-radius:18px;background:linear-gradient(180deg,rgba(24,32,68,.9),rgba(14,19,44,.92))}
 .r-t{display:flex;justify-content:space-between;gap:12px}
 .who{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-weight:700;font-size:15px}
@@ -266,6 +272,7 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
   .top .mark{width:28px;height:28px;border-radius:8px}
   .hero{padding:12px 0 52px}
   .hero .wrap{gap:20px}
+  .pills{gap:6px}
   .pill{height:30px;font-size:13.5px;padding:0 12px 0 10px}
   .hero h1{margin-top:12px;font-size:min(36px,9.2vw);line-height:1.05}
   .lead{margin-top:12px;font-size:15.5px;line-height:1.45}

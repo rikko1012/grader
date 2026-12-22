@@ -22,7 +22,7 @@ import server
 import start_v2
 from tests.test_landing_multi import _flags
 from tests.test_landing_v3 import board, seed, srv  # noqa: F401
-from tests.test_start_v2_1221 import RV, production_flags
+from tests.test_start_v2_1221 import PINS, RV, production_flags
 
 sync_api = pytest.importorskip("playwright.sync_api")
 SHOTS = Path(os.environ.get("START_SHOTS") or "")
@@ -51,7 +51,10 @@ def base(srv, monkeypatch):  # noqa: F811
     seed(srv, monkeypatch, board(), rv=json.loads(Path(saved).read_text(encoding="utf-8")) if saved else RV, recs=False)
     monkeypatch.setattr(seo, "_CACHE", {})
     monkeypatch.setattr(seo, "_START2_FAIL", [0.0, 0.0])
-    monkeypatch.setattr(start_v2, "_RV", [(object(), None)])
+    monkeypatch.setattr(start_v2, "_RV", [(object(), None, None)])
+    if not saved:                                                    # the fixture reviews' own list; a saved live answer is read
+        monkeypatch.setattr(seo, "START_QUOTES", PINS)               # with the shipped list (seo.START_QUOTES names live reviews)
+        monkeypatch.setattr(seo, "START_HERO_QUOTE", 3)
     monkeypatch.setattr(landing_funnel, "_schedule", lambda: None)   # no file write from a timer after the test's data dir is gone
     landing_funnel.reset()
     landing_v3.reset()
@@ -109,6 +112,16 @@ def test_first_screen_of_an_in_app_browser(browser, base, angle):
     assert box(pg, ".terms")["height"] < 24                          # one line
     assert words(pg, ".hero .alt") == "Prefer monthly? $24.99 a month →"
     assert pg.locator(".hq").count() == (1 if angle == "v4_proof" else 0)
+    # the rating names the membership; the site's own figure (the ads' number) is a second pill, or sits under the member quote
+    assert words(pg, ".pill [aria-hidden=true]:not(.star)") == "4.83 · 670 membership reviews on Whop"
+    assert box(pg, ".pill")["x"] + box(pg, ".pill")["width"] <= PHONE["width"] - 16 and box(pg, ".pill")["height"] <= 34
+    if angle == "v4_proof":
+        assert pg.locator(".pill").count() == 1 and words(pg, ".hq span + span").endswith("member reviews on this site")
+    else:
+        assert pg.locator(".pill").count() == 2 and words(pg, ".pill.p2 [aria-hidden=true]:not(.star)").endswith("member reviews on this site")
+        assert box(pg, ".pill.p2")["y"] + box(pg, ".pill.p2")["height"] <= h1["y"]
+    key = box(pg, "#st-p-nba .key")                                  # the first row's figures are named right over it
+    assert words(pg, "#st-p-nba .key").startswith("Reading the first row:") and key["y"] + key["height"] <= box(pg, "#st-r-nba > li.r")["y"]
     assert not pg.locator("#dock").is_visible() or pg.evaluate("getComputedStyle(document.getElementById('dock')).opacity") == "0"
     assert pg.errors == []
     if SHOTS.parts:

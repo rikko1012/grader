@@ -8,7 +8,10 @@ counter (landing_funnel.py).
 - research wording only: no banned word anywhere in the served page (markup, labels, script and style included), no athlete,
   team, app or book name, every % is a saved row's own chance to 0.1%;
 - the saved rows shown carry the letter today's cut-offs give their chance, and none is in a group the live model holds (sel-1);
-- reviews: the Whop rating is a dated constant, the site's rating and quotes come from the published reviews, word for word;
+- reviews: the Whop rating is a dated constant named as the membership's; the site's rating comes from the published reviews;
+  only reviews listed in seo.START_QUOTES are quoted, word for word, while each is still published exactly as it was read - a
+  new review, whatever it says, never prints, and the v4_proof quote is its ad's own or nothing;
+- the template is checked before it is filled, so braces in a member's words cannot switch the page off;
 - the counter keeps daily totals only, drops Global Privacy Control / Do Not Track, unknown values, other origins and floods,
   survives a corrupt file and a read-only data dir, and never loses a count under 700 at once;
 - 700 visitors at once get one body per angle and build nothing."""
@@ -58,6 +61,17 @@ RV = {"summary": {"count": 15, "average": 5.0, "breakdown": {"5": 15, "4": 0, "3
     review(4, "markup", "The cards explain every lean and the map numbers are easy to read on my phone. <script>x</script>", stars=4),
 ]}
 QUOTE = "Love the stats and reasons behind each prop."
+MARKUP = "The cards explain every lean and the map numbers are easy to read on my phone. <script>x</script>"
+PLAIN = "Never going to find a tool like this anywhere else."
+
+
+def pin(r, quote=None):
+    """A seo.START_QUOTES entry for a fixture review as it is now."""
+    return (r["id"], quote or r["body"], start_v2.review_digest(r))
+
+
+# The fixture list the page is allowed to quote (the shipped list names live review ids; test_shipped_list_... checks that one).
+PINS = (pin(RV["reviews"][3]), pin(RV["reviews"][1]), pin(RV["reviews"][2], QUOTE))
 
 
 class Srv:
@@ -87,7 +101,9 @@ def _fresh(monkeypatch, tmp_path):
     monkeypatch.setenv("LANDING_WEEKLY_URL", WEEK)
     monkeypatch.setattr(seo, "_CACHE", {})
     monkeypatch.setattr(seo, "_START2_FAIL", [0.0, 0.0])
-    monkeypatch.setattr(start_v2, "_RV", [(object(), None)])
+    monkeypatch.setattr(start_v2, "_RV", [(object(), None, None)])
+    monkeypatch.setattr(seo, "START_QUOTES", PINS)                      # the fixture reviews' own list
+    monkeypatch.setattr(seo, "START_HERO_QUOTE", 3)
     monkeypatch.setattr(landing_funnel, "_schedule", lambda: None)      # no timer threads in tests; flush() is called by hand
     landing_funnel.reset()
     yield
@@ -282,7 +298,12 @@ def test_weekly_is_the_first_ask_monthly_the_second_and_every_link_is_plain_and_
     assert "Monthly $24.99 /month Renews monthly until you cancel. Join monthly" in t
     assert "$9.99/week · Cancel anytime Join weekly" in t                                  # the phone bar
     assert "Weekly is $9.99 a week. Monthly is $24.99 a month. Both open the same Prop Grader" in t
-    assert "Check out on Whop Weekly or Monthly. Cancel anytime from your Whop account." in t
+    # the checkout is titled for the membership, not for Prop Grader: said by the plan cards, in step 1 and in the cost answer
+    assert "Check out on Whop Weekly or Monthly. The checkout is named for the 1Time Esports membership, which includes Prop Grader. " \
+           "Cancel anytime from your Whop account." in t
+    assert "Join monthly Checkout is on Whop under the 1Time Esports membership, which includes Prop Grader. The checkout shows the " \
+           "final terms before you pay." in t
+    assert "Checkout is on Whop under the 1Time Esports membership, which includes Prop Grader, and it shows the final terms" in t
     assert f"The 1Time Esports Discord is free to join. {seo.DISCORD_MEMBERS} members. Open the free Discord" in t
     assert set(re.findall(r"\$\d[\d,.]*", t)) == {"$9.99", "$24.99"}                       # no other price, no per-day figure
     for p in plans.PLANS:
@@ -347,6 +368,26 @@ def test_rows_are_the_saved_rows_the_card_row_first_with_its_own_last_ten_games(
     assert "Which sport do you follow most?" in t and "L5 · L10 · L20: recent games on the model’s side of the line." in t
 
 
+def test_each_sport_names_the_figures_of_its_first_row():
+    """The row markup is the 2026-12-19 page's and labels nothing; one line over each sport's rows says what its first row's line,
+    projection, estimate and grade are, from that row's own saved values."""
+    doc = m3.data()
+    s = build()
+    for sp in seo.START_SPORTS:
+        start = s.index(f'id="st-p-{sp}"')
+        panel = s[start:s.index("</ul>", start)]
+        r = start_v2._ordered(doc, sp)[0][0]
+        side = "Over" if r["side"] == "over" else "Under"
+        key = text(panel[panel.index('<p class="key">'):panel.index("</p>") + 4]).strip()
+        assert key == (f'Reading the first row: {lm._num(r["line"])} is the line, Proj. {lm._num(r["proj"])} is where the model expects '
+                       f'the stat, {side} {r["p"]}% is the model estimate for that side, and {r["g"]} is the grade.'), (sp, key)
+        assert panel.index('<p class="key">') < panel.index('<ul class="rows') and panel.count('<p class="key">') == 1
+        assert panel[panel.index("<ul"):].startswith(panel[panel.index("<ul"):panel.index(">", panel.index("<ul")) + 1] + seo._start_row(landing_v3.esc, r))
+    lean = {"line": 3.5, "proj": 3.8, "side": "over", "p": 51.7, "g": "Lean"}                 # a Lean first row keeps the Lean wording
+    assert text(start_v2._key(landing_v3.esc, lean)).strip().endswith("Over 51.7% is the model estimate for that side, and Lean Over means the "
+                                                                       "estimate is short of the cut-off for a letter grade.")
+
+
 def test_chart_is_left_out_when_it_could_disagree_with_its_row():
     doc = m3.data()
     rows, card = start_v2._ordered(doc, "nba")
@@ -381,56 +422,235 @@ def test_every_shown_letter_is_what_todays_cut_offs_give_its_saved_chance():
 
 # ----------------------------------------------------------------------------------------------------------------- reviews
 
-def test_review_quotes_follow_the_rule_and_print_word_for_word():
+def test_review_quotes_are_the_listed_ones_word_for_word():
     bits = start_v2.review_bits(RV)
     assert bits["n"] == 15 and bits["avg"] == 5.0
-    assert [c[1] for c in bits["cards"]] == ["The cards explain every lean and the map numbers are easy to read on my phone. <script>x</script>",
-                                              "Never going to find a tool like this anywhere else.", QUOTE]
+    assert [c[1] for c in bits["cards"]] == [MARKUP, PLAIN, QUOTE]                        # the list's order, not the reviews'
     assert [c[3] for c in bits["cards"]] == [False, False, True] and bits["quote"] == (QUOTE, "Nov 16, 2026")
     assert all(not WORDS.search(c[1]) for c in bits["cards"])
     s = build("v4_proof")
     t = text(s[s.index('id="reviews"') - 20:s.index("</section>", s.index('id="reviews"'))])
     assert "<script>x</script>" not in s and "&lt;script&gt;x&lt;/script&gt;" in s          # a member's text is escaped, never run
     assert "gambling" not in s
-    assert "Member reviews What members say. ★★★★★ 4.83 out of 5 670 reviews on Whop Read Dec 21, 2026" in t
+    assert "Member reviews What members say. ★★★★★ 4.83 out of 5 670 membership reviews on Whop Read Dec 21, 2026" in t
     assert "★★★★★ 5.0 out of 5 15 member reviews on this site Read all 15 reviews" in t
     assert f"Rated 5 out of 5 “{QUOTE}” Paying member, Nov 16, 2026 Full review" in t and "Rated 4 out of 5 “The cards explain" in t
     assert t.rstrip().endswith("The Whop rating is for the whole membership, which includes Prop Grader. Quotes are from this site’s "
                                "published reviews, word for word.")
-    pill = text(s[s.index('class="pill"') - 3:s.index("<h1")])
-    assert pill.strip() == "★ Rated 4.83 out of 5 from 670 reviews on Whop 4.83 · 670 reviews on Whop" and 'class="pill" href="#reviews"' in s
-    # with nothing dropped by the word rule, the cards are landing_v3.wall's own markup
+    # with every fixture review listed, the cards are landing_v3.wall's own markup
     plain = {"summary": RV["summary"], "reviews": RV["reviews"][1:]}
     cards = "".join(start_v2._card(landing_v3.esc, *c) for c in start_v2.review_bits(plain)["cards"])
-    assert cards == landing_v3.wall(plain, stars=True)[1] and cards.count("<li>") == 3
-    # the hero quote: the most product words among quotes of 90 characters or fewer; none qualifies = no line
-    long = {"summary": RV["summary"], "reviews": [RV["reviews"][3]]}
-    assert start_v2.review_bits(long)["quote"] is None and 'class="hq"' not in build("v4_proof", long)
-    assert 'class="hq"' not in build("v4_check")
+    assert sorted(re.findall(r"<li>.*?</li>", cards)) == sorted(re.findall(r"<li>.*?</li>", landing_v3.wall(plain, stars=True)[1]))
+    assert cards.count("<li>") == 3
+
+
+def test_first_screen_rating_names_the_membership_and_repeats_the_ads_own_figure():
+    """The Whop figure rates the whole membership, so the pill and the tile say 'membership reviews'; the ads print the site's
+    '5.0 · 15 member reviews', so the first screen carries that too: a second pill, or under the member quote on v4_proof."""
+    for angle in (None, "v4_check", "v4_byhand"):
+        s = build(angle)
+        pills = text(s[s.index('<p class="pills">'):s.index("<h1")]).strip()
+        assert pills == ("★ Rated 4.83 out of 5 from 670 membership reviews on Whop 4.83 · 670 membership reviews on Whop "
+                         "★ Rated 5.0 out of 5 from 15 member reviews on this site 5.0 · 15 member reviews on this site"), (angle, pills)
+        assert s.count('class="pill" href="#reviews"') == 1 and s.count('class="pill p2" href="#reviews"') == 1 and 'class="hq"' not in s
+    s = build("v4_proof")
+    pills = text(s[s.index('<p class="pills">'):s.index("<h1")]).strip()
+    assert pills == "★ Rated 4.83 out of 5 from 670 membership reviews on Whop 4.83 · 670 membership reviews on Whop"
+    hq = text(s[s.index('<p class="hq">'):s.index('<a class="btn btn-xl"')]).strip()
+    assert hq == f"“{QUOTE}” Paying member, Nov 16, 2026 5.0 from 15 member reviews on this site"       # as the ad prints it
+    for angle in ANGLES + (None,):                                                             # never the bare figure, anywhere
+        t = text(build(angle))
+        assert "670 reviews" not in t and t.count("670 membership reviews on Whop") >= 3
+    few = {"summary": {"count": 4, "average": 5.0}, "reviews": RV["reviews"]}                # under 10 reviews: no site figure
+    s = build("v4_proof", few)
+    assert 'class="pill p2"' not in s and "member reviews on this site" not in text(s) and f"“{QUOTE}” Paying member, Nov 16, 2026 Join for" in text(s)
+
+
+# What a member could post tomorrow (the reviewers' own probes): app and book names, an athlete, teams, a record, an accuracy
+# figure, income, results. Every one passes the home page's ranking and most pass the ad word rule; none may print on /start.
+CLAIMS = (
+    "The stats and breakdowns for DraftKings and FanDuel lines are great and easy to read.",
+    "Great stats on LeBron James props and the breakdowns are easy to read on my phone.",
+    "The stats and breakdowns are great and I went 5-0 last night using the grades.",
+    "The stats and breakdowns are great, about 80% accuracy on the A grades.",
+    "The stats and breakdowns are great and my income from props tripled.",
+    "I check the stats and breakdowns before every Sleeper and Dabble entry I make.",
+    "The stats and breakdowns keep hitting for me every night this week.",
+    "The stats and breakdowns are great for NaVi and FaZe matches.",
+    "This tool is so accurate, the grades hit most nights and I am up a lot.",
+    "The cards explain the stats and the projection data clearly.",
+)
+
+
+def test_a_review_that_is_not_listed_never_prints_whatever_it_says():
+    new = [review(100 + i, "new", body) for i, body in enumerate(CLAIMS)]
+    assert sum(1 for _r, q, _c, _o in landing_v3._ranked({"summary": RV["summary"], "reviews": new})
+               if not seo.AD_WORDS.search(q)) >= 8                                             # the word rules would have let them through
+    crowd = {"summary": {"count": 25, "average": 5.0}, "reviews": new + RV["reviews"]}        # newest first, as the page gives them
+    was, now = start_v2.review_bits(RV), start_v2.review_bits(crowd)
+    assert now["cards"] == was["cards"] and now["quote"] == was["quote"] == (QUOTE, "Nov 16, 2026")   # same cards, same hero quote
+    for angle in ANGLES + (None,):
+        s = build(angle, crowd)
+        for body in CLAIMS:
+            assert body not in s and landing_v3.esc(body) not in s, (angle, body)
+        for word in ("DraftKings", "FanDuel", "LeBron", "5-0", "80%", "income", "Sleeper", "Dabble", "hitting", "NaVi", "FaZe", "accurate"):
+            assert word not in s, (angle, word)
+        assert s.count("Paying member, ") == (4 if angle == "v4_proof" else 3)
+    alone = {"summary": {"count": 25, "average": 5.0}, "reviews": new}                         # only unlisted reviews: no quote at all
+    bits = start_v2.review_bits(alone)
+    assert bits["cards"] == [] and bits["quote"] is None
+    s = build("v4_proof", alone)
+    assert "Paying member" not in s and 'class="hq"' not in s and "word for word" not in text(s) and "25 member reviews on this site" in text(s)
+
+
+@pytest.mark.parametrize("change", ["words", "title", "stars", "photo", "gone", "other_id"])
+def test_a_listed_review_prints_only_while_it_is_published_exactly_as_it_was_read(change):
+    rv = json.loads(json.dumps(RV))
+    r = rv["reviews"][2]                                                                      # the hero quote's review (id 3)
+    if change == "words":
+        r["body"] += " I went 5-0 last night."                                                # the quoted sentence is still in it
+    elif change == "title":
+        r["title"] = "Up a lot"
+    elif change == "stars":
+        r["stars"] = 1
+    elif change == "photo":
+        r["photos"] = [{"id": "a"}]
+    elif change == "gone":
+        del rv["reviews"][2]                                                                  # hidden by a moderator or removed
+    else:
+        r["id"] = 77                                                                          # the same words under another id
+    bits = start_v2.review_bits(rv)
+    assert [c[1] for c in bits["cards"]] == [MARKUP, PLAIN] and bits["quote"] is None       # dropped; nothing takes its place
+    s = build("v4_proof", rv)
+    assert QUOTE not in s and 'class="hq"' not in s and "5-0" not in s and "Up a lot" not in s
+    assert 'class="pill p2"' in s                                                             # the site figure moves back to a pill
+
+
+def test_the_list_is_the_only_way_in_and_a_bad_entry_is_still_refused(monkeypatch):
+    monkeypatch.setattr(seo, "START_QUOTES", ())                                              # empty list: the rating tiles only
+    bits = start_v2.review_bits(RV)
+    assert bits["cards"] == [] and bits["quote"] is None and bits["avg"] == 5.0
+    s = build("v4_proof")
+    t = text(s)
+    assert "Paying member" not in t and "word for word" not in t and 'class="hq"' not in s and 'class="rvs"' not in s
+    assert "670 membership reviews on Whop" in t and "15 member reviews on this site" in t
+    # an entry whose words match the ad word rule or the home page's sentence rule never prints, even though it is listed
+    bad = [review(31, "a", "The stats are great for every slip I build."), review(32, "b", "The stats are great and I won big."),
+           review(33, "c", "Stats are great. Reasons are clear. Cards are easy.")]
+    doc = {"summary": RV["summary"], "reviews": bad}
+    monkeypatch.setattr(seo, "START_QUOTES", (pin(bad[0]), pin(bad[1]), pin(bad[2], "Stats are great. Cards are easy."),
+                                              pin(bad[2], "Reasons are clear. Cards are easy.")))
+    assert [c[1] for c in start_v2.review_bits(doc)["cards"]] == ["Reasons are clear. Cards are easy."]   # one run of whole sentences
+    # the hero quote is one fixed review: with it unlisted the line is gone, never another quote
+    monkeypatch.setattr(seo, "START_QUOTES", PINS[:2])
+    assert start_v2.review_bits(RV)["quote"] is None and 'class="hq"' not in build("v4_proof")
+    monkeypatch.setattr(seo, "START_QUOTES", PINS)
+    monkeypatch.setattr(seo, "START_HERO_QUOTE", 4)                                           # too long for the hero: no line
+    assert len(MARKUP) > start_v2.QUOTE_MAX and start_v2.review_bits(RV)["quote"] is None
+
+
+# The two reviews the shipped list names, as https://propsgrader.com/api/reviews published them on 2026-12-21 (ids 10 and 5).
+LIVE = {"summary": {"count": 15, "average": 5.0}, "reviews": [
+    {**review(10, "", "Not gonna ever find a tool like this anywhere else.", "Best Thing Ever"), "created": "2026-11-16T19:30:55Z"},
+    {**review(5, "", "Love the stats n reasons behind each prop. Nothing guaranteed but this da go to when you need a slip im telln ya twin!",
+              "Best tool on da market"), "created": "2026-11-16T19:18:56Z"}]}
+
+
+def test_shipped_list_matches_the_reviews_as_read_and_the_hero_quote_is_the_ads(monkeypatch):
+    monkeypatch.undo()                                                                        # the shipped constants, not the fixture's
+    assert [(i, q) for i, q, _d in seo.START_QUOTES] == [(10, "Not gonna ever find a tool like this anywhere else."),
+                                                         (5, "Love the stats n reasons behind each prop.")]
+    assert seo.START_HERO_QUOTE == 5 and len({i for i, _q, _d in seo.START_QUOTES}) == len(seo.START_QUOTES) <= start_v2.CARDS_N
+    bits = start_v2.review_bits(LIVE)
+    assert bits["cards"] == [(5, "Not gonna ever find a tool like this anywhere else.", "Nov 16, 2026", False),
+                             (5, "Love the stats n reasons behind each prop.", "Nov 16, 2026", True)]
+    assert bits["quote"] == ("Love the stats n reasons behind each prop.", "Nov 16, 2026")   # ads_v4/pg_proof_4x5.png's headline
+    for _i, q, _d in seo.START_QUOTES:
+        assert not WORDS.search(q) and not landing_v3._MONEY.search(q) and not re.search(r"\d|%|\$", q)
+
+
+def test_a_listed_review_older_than_the_newest_page_is_read_by_id(srv, monkeypatch):  # noqa: F811
+    """The shared reviews answer holds the newest reviews.PAGE_SIZE only. A listed review that has scrolled off it is read by id
+    (one shared read), still only while published and unchanged; 30 newer reviews of any wording change nothing."""
+    import reviews
+    monkeypatch.setattr(reviews, "page_on", lambda: True)
+    old, _new = reviews.upsert("u-old", "Old Member", {"stars": 5, "title": "Best Thing Ever", "body": "The stats and reasons are easy to read."})
+    for i, body in enumerate(CLAIMS * 3):
+        reviews.upsert(f"u-{i}", f"Member {i}", {"stars": 5, "body": body})
+    page = reviews.public_page("new", 0)
+    assert page["more"] and old["id"] not in {r["id"] for r in page["reviews"]}
+    got = reviews.public_by_ids([old["id"], 99999])
+    assert [r["id"] for r in got] == [old["id"]] and "user_id" not in got[0] and got[0]["body"] == old["body"]
+    assert reviews.public_by_ids([]) == []
+    monkeypatch.setattr(seo, "START_QUOTES", (pin(got[0]),))
+    monkeypatch.setattr(seo, "START_HERO_QUOTE", old["id"])
+    reads, real = [], reviews.public_by_ids
+    monkeypatch.setattr(reviews, "public_by_ids", lambda ids: reads.append(tuple(ids)) or real(ids))
+    bits = start_v2._reviews(srv)
+    assert [c[1] for c in bits["cards"]] == [old["body"]] and bits["quote"][0] == old["body"] and bits["n"] == 31
+    assert start_v2._reviews(srv) is bits and reads == [(old["id"],)]                         # one read, kept
+    body = seo.start2_page(srv, "v4_proof")[1].decode()
+    assert old["body"] in body and all(c not in body for c in CLAIMS)
+    # the member edits it: the next reviews answer drops the quote (a write is seen at once: reviews.GEN is in both keys)
+    reviews.upsert("u-old", "Old Member", {"stars": 5, "title": "Best Thing Ever", "body": "The stats and reasons are easy to read. I went 5-0."})
+    bits = start_v2._reviews(srv)
+    assert bits["cards"] == [] and bits["quote"] is None and "5-0" not in seo.start2_page(srv, "v4_proof")[1].decode()
+    # hidden by a moderator: not returned at all
+    con = reviews._connect()
+    con.execute("UPDATE reviews SET hidden=1 WHERE id=?", (old["id"],))
+    con.commit()
+    con.close()
+    assert reviews.public_by_ids([old["id"]]) == []
+
+
+def test_braces_in_a_members_words_cannot_switch_the_page_off(monkeypatch):
+    """The template is checked before it is filled. Before this, one quoted review with '{{' made every build raise, and every
+    visitor of every angle got the page of before."""
+    r = review(41, "braces", "The stats and breakdowns {{ are }} great and {{TITLE}} the cards explain every lean.")
+    doc = {"summary": RV["summary"], "reviews": [r]}
+    monkeypatch.setattr(seo, "START_QUOTES", (pin(r),))
+    monkeypatch.setattr(seo, "START_HERO_QUOTE", 41)
+    for angle in ANGLES + (None,):
+        s = build(angle, doc)
+        assert s.count("{{ are }} great and {{TITLE}} the cards") == (2 if angle == "v4_proof" else 1), angle   # printed as written
+        assert 'data-v="v2"' in s
+    # a broken template still fails the build (and the route then serves the page of before)
+    good = start_v2.FILES["html"].read_text(encoding="utf-8")
+    for broken in (good.replace("{{SUB}}", "{{NO_SUCH_MARK}}"), good.replace("{{SUB}}", "{{sub}}"), good.replace("{{SUB}}", "SUB}}"),
+                   good.replace("<!--/if:DEMO-->", ""), good.replace("<!--if:SECOND-->", "", 1)):
+        class F:
+            read_text = staticmethod(lambda encoding=None, b=broken: b)
+        monkeypatch.setitem(start_v2.FILES, "html", F)
+        with pytest.raises((ValueError, KeyError)):
+            build("v4_check")
+    monkeypatch.setitem(start_v2.FILES, "html", seo.WEB / "start2.html")
+    assert 'data-v="v2"' in build("v4_check")
 
 
 def test_review_empty_states(monkeypatch):
     few = {"summary": {"count": 4, "average": 5.0}, "reviews": RV["reviews"]}
     s, t = build(doc=few), text(build(doc=few))                                              # under 10 reviews: no site average
-    assert "670 reviews on Whop" in t and "member reviews on this site" not in t and "Never going to find" in t
+    assert "670 membership reviews on Whop" in t and "member reviews on this site" not in t and "Never going to find" in t
     s, t = build(doc=None), text(build(doc=None))                                            # no reviews at all: the Whop tile only
-    assert 'id="reviews"' in s and "670 reviews on Whop" in t and "Paying member" not in t and "word for word" not in t
+    assert 'id="reviews"' in s and "670 membership reviews on Whop" in t and "Paying member" not in t and "word for word" not in t
     assert t.count("The Whop rating is for the whole membership, which includes Prop Grader.") == 1
     monkeypatch.setattr(seo, "WHOP_RATING", None)
     s = build(doc=RV)
     t = text(s)                                                                              # no Whop constant: the 2026-12-19 pill
     assert "on Whop Read" not in t and "Whop rating" not in t and "★ Rated 5.0 out of 5 from 15 member reviews" in t
     assert "15 member reviews on this site" in t and "Quotes are from this site’s published reviews, word for word." in t
+    assert s.count('<a class="pill') == 1
     s = build("v4_proof", None)                                                              # nothing at all: no pill, no section
-    assert 'id="reviews"' not in s and 'class="pill"' not in s and 'class="hq"' not in s and "Check the numbers first." in s
+    assert 'id="reviews"' not in s and 'class="pill' not in s and 'class="hq"' not in s and "Check the numbers first." in s
+    assert '<p class="pills">' not in s
 
 
 # ------------------------------------------------------------------------------------------------- one body per angle, kept
 
 def test_one_kept_body_per_angle_key_and_a_new_one_when_the_reviews_change(srv, monkeypatch):  # noqa: F811
     seed(srv, monkeypatch, None, rv=RV, recs=False)
-    ranked, real = [], landing_v3._ranked
-    monkeypatch.setattr(landing_v3, "_ranked", lambda doc: ranked.append(1) or real(doc))
+    ranked, real = [], start_v2.review_bits
+    monkeypatch.setattr(start_v2, "review_bits", lambda *a: ranked.append(1) or real(*a))
     k1, b1 = seo.start2_page(srv, "v4_check")
     k2, b2 = seo.start2_page(srv, "v4_proof")
     assert b1 != b2 and k1 != k2 and seo.start2_page(srv, "v4_check")[1] is b1
@@ -452,9 +672,9 @@ def test_one_kept_body_per_angle_key_and_a_new_one_when_the_reviews_change(srv, 
 
 
 def test_700_visitors_across_the_angles_get_one_body_each_and_build_nothing(live, monkeypatch):
-    builds, ranked, reads, real, rk = [], [], [], start_v2.build, landing_v3._ranked
+    builds, ranked, reads, real, rk = [], [], [], start_v2.build, start_v2.review_bits
     monkeypatch.setattr(start_v2, "build", lambda *a, **k: builds.append(1) or real(*a, **k))
-    monkeypatch.setattr(landing_v3, "_ranked", lambda doc: ranked.append(1) or rk(doc))
+    monkeypatch.setattr(start_v2, "review_bits", lambda *a: ranked.append(1) or rk(*a))
     monkeypatch.setattr(workspace_api, "snapshot", lambda *a, **k: reads.append(1) or {"body": None})
     paths = ["/start", "/start?angle=v4_check", "/start?angle=v4_byhand", "/start?angle=v4_proof", "/start?angle=zzz"]
     want = {}
@@ -608,6 +828,37 @@ def test_the_timer_writes_the_file_once_after_counting(tmp_path, monkeypatch):
         time.sleep(0.02)
     assert sum(json.loads((tmp_path / landing_funnel.FILE).read_text())["days"].popitem()[1].values()) == 20
     landing_funnel.reset()
+
+
+def test_a_timer_that_could_not_start_or_never_ran_is_started_again_by_the_next_event(tmp_path, monkeypatch):
+    """Before this, one failed Timer.start ('can't start new thread' under a thread spike) left the pending flag set for good:
+    no later event scheduled a write, and every count was lost at the next restart."""
+    calls = []
+
+    def schedule():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("can't start new thread")
+    monkeypatch.setattr(landing_funnel, "_schedule", schedule)
+    one = json.dumps(ev("view")).encode()
+    assert landing_funnel.record(one, "10.0.0.1", {}) == "ok" and total("view") == 1          # counted, and said so
+    assert landing_funnel._ST["timer"] is False and "can't start new thread" in landing_funnel.admin_view()["storage"]["error"]
+    assert landing_funnel.record(one, "10.0.0.1", {}) == "ok" and len(calls) == 2              # the next event tries again
+    assert landing_funnel._ST["timer"] is True
+    for _ in range(5):
+        landing_funnel.record(one, "10.0.0.1", {})
+    assert len(calls) == 2 and total("view") == 7                                              # one pending write, not one per event
+    landing_funnel._timed()                                                                    # the timer fires: the file has them all
+    assert sum(json.loads((tmp_path / landing_funnel.FILE).read_text())["days"].popitem()[1].values()) == 7
+    assert landing_funnel.admin_view()["storage"]["error"] is None and landing_funnel._ST["timer"] is False
+    # a timer that was started but never ran (its thread died): overdue by more than 4 x FLUSH_S, the next event starts another
+    landing_funnel.record(one, "10.0.0.1", {})
+    assert len(calls) == 3
+    landing_funnel.record(one, "10.0.0.1", {})
+    assert len(calls) == 3
+    landing_funnel._ST["timer_at"] -= 4 * landing_funnel.FLUSH_S + 1
+    landing_funnel.record(one, "10.0.0.1", {})
+    assert len(calls) == 4 and total("view") == 10
 
 
 def test_post_route_body_cap_switches_privacy_headers_and_admin_read(live, monkeypatch):

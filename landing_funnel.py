@@ -19,7 +19,8 @@ origin; more than PER_MIN events a minute from one address; the owner's load tes
 Storage: counters live in memory and are written to <data dir>/landing_funnel.json at most every FLUSH_S seconds (one-shot
 timer, only after something was counted; a temp file then os.replace, so a reader never sees half a file). On start the file's
 totals are read back first, so a deploy does not zero the day. A read-only data dir or a corrupt file never raises: counting
-goes on in memory, the admin answer says what failed, and the page itself never depends on this module.
+goes on in memory, the admin answer says what failed, and the page itself never depends on this module. A timer that could
+not be started (no thread to spare) or that never ran is started again by the next counted event.
 Display only: nothing here is read by the grader, stakes, forecasts or settlement."""
 import json
 import os
@@ -49,7 +50,7 @@ _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 _LOCK = threading.Lock()            # the counters
 _IO = threading.Lock()              # one file write at a time
-_ST = {"path": None, "days": {}, "loaded": False, "dirty": False, "timer": False, "flushed_at": None, "error": None,
+_ST = {"path": None, "days": {}, "loaded": False, "dirty": False, "timer": False, "timer_at": 0.0, "flushed_at": None, "error": None,
        "set_aside": None, "read_after": 0.0}
 _RATE = {"minute": 0, "hits": {}}
 
@@ -197,11 +198,17 @@ def record(body, ip, headers):
             k = "|".join(key)
             day[k] = day.get(k, 0) + 1
             _ST["dirty"] = True
-            start = not _ST["timer"]
+            now = time.monotonic()                        # a write is pending already, unless its timer is long overdue (it died)
+            start = not _ST["timer"] or now - _ST["timer_at"] > 4 * FLUSH_S
             if start:
-                _ST["timer"] = True
+                _ST["timer"], _ST["timer_at"] = True, now
         if start:
-            _schedule()
+            try:
+                _schedule()
+            except Exception as e:                        # no thread to spare right now: the event IS counted; the next one tries again
+                with _LOCK:
+                    _ST["timer"] = False
+                    _ST["error"] = f"write not scheduled: {type(e).__name__}: {str(e)[:120]}"
         return "ok"
     except Exception as e:                                # the counter is never worth a failed request
         _ST["error"] = f"{type(e).__name__}: {str(e)[:120]}"
@@ -224,7 +231,7 @@ def _timed():
 def reset():
     """Forget everything in memory (tests; the file is left alone)."""
     with _LOCK:
-        _ST.update(path=None, days={}, loaded=False, dirty=False, timer=False, flushed_at=None, error=None, set_aside=None, read_after=0.0)
+        _ST.update(path=None, days={}, loaded=False, dirty=False, timer=False, timer_at=0.0, flushed_at=None, error=None, set_aside=None, read_after=0.0)
         _RATE.update(minute=0, hits={})
 
 
