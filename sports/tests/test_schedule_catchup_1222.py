@@ -150,3 +150,24 @@ def test_slow_verify_reserves_board_space_for_at_most_two_minutes(mini):
     assert m.sch._may_pass(shadow, name)
     m.sch.start(shadow)
     assert "board_wait_since" not in scheduler.JOBS[shadow]
+
+
+@pytest.mark.parametrize("league", ["nba", "nfl"])
+def test_fresh_books_can_wake_overdue_snapshot_without_new_pickem(mini, league):
+    board, source = "ui-snapshots-" + league, "ingest-" + league
+    m = mini(scheduler, {board, source, "books"}, {board: 100, source: 150, "books": 60})
+    t = m.clock[0] + 2000
+    scheduler.JOBS[source]["last_ok_at"] = t - 1200
+    scheduler.JOBS[board].update(last_start=t - 900, last_exit={"code": 0, "ran_s": 100, "at": t - 800})
+    book = scheduler.JOBS["books"]
+    book.update(enabled=True, last_ok_at=t - 20, last_exit={"code": 0})
+    assert not m.sch._build_owed(board, t - 1)
+    assert m.sch._build_owed(board, t)
+    book["last_exit"]["code"] = 1
+    assert not m.sch._build_owed(board, t)
+    book["last_exit"]["code"] = 0
+    book["last_ok_at"] = t - 301
+    assert not m.sch._build_owed(board, t)
+    book["last_ok_at"] = t - 20
+    m.sch.catchup_1222 = False
+    assert not m.sch._build_owed(board, t)

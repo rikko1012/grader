@@ -2044,6 +2044,19 @@ class Scheduler:
         if col is None:
             return False
         ok, st = JOBS[col].get("last_ok_at"), JOBS[name].get("last_start")
+        # The same snapshot serves book prices too. A newer successful
+        # books pass used to wait for a separate PP/UD ingestion even when
+        # the board was more than 15 minutes behind. Only advance a due,
+        # previously successful board after a recent completed books pass.
+        if (self.catchup_1222 and st is not None and t - st >= 900
+                and name in ("ui-snapshots-nba", "ui-snapshots-nfl")
+                and (JOBS[name].get("last_exit") or {}).get("code") == 0
+                and "books" in self.specs):
+            books = JOBS.get("books") or {}
+            fetched = books.get("last_ok_at")
+            if (books.get("enabled") and fetched is not None and st < fetched <= t
+                    and t - fetched <= 300 and (books.get("last_exit") or {}).get("code") == 0):
+                ok = fetched
         if ok is None or (st is not None and st >= ok):
             return False
         le = JOBS[name].get("last_exit") or {}
