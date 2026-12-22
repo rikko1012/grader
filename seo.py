@@ -26,9 +26,11 @@ import html
 import json
 import os
 import re
+import sys
 import threading
+import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import landing_v3
 import plans
@@ -234,6 +236,14 @@ START_PATH = "/start"
 START_SPORTS = ("nba", "nfl", "cs2")
 START_HELD = {("nba", "Points"), ("nfl", "Receiving yards"), ("nfl", "Rush yards"), ("nfl", "Rush attempts"), ("cs2", "Kills")}   # = sel-1 (test ties them)
 DISCORD_MEMBERS = "4,600+"                                          # Discord API, 2026-12-19: ~4,684 members
+# start-v2-1221: the Whop rating of the whole membership ("Prop Grader + 1Time Esports Plays"), read on Whop 2026-12-21 (owner brief):
+# (average, published reviews, the day it was read). No code path reads Whop for it, so it is a dated constant: refresh all three
+# together. None = the page shows the site's own rating only.
+WHOP_RATING = ("4.83", "670", "Dec 21, 2026")
+# The ad pages' word rule, the same pattern as tests/test_ad_page_1218.WORDS (tests/test_start_v2_1221.py holds the two equal):
+# a member review that matches it is never quoted on /start.
+AD_WORDS = re.compile(r"\b(picks?|slips?|bets?|betting|wager\w*|sportsbooks?|pick.?em|gambl\w*|parlay\w*|payouts?|prizepicks|underdog|"
+                      r"hit rate|win rate|profit\w*|guarantee\w*|lock\w*)\b", re.I)
 ROLE = {"C": "Center", "PF": "Power forward", "SF": "Small forward", "PG": "Point guard", "SG": "Shooting guard", "G": "Guard", "F": "Forward",
         "WR": "Wide receiver", "RB": "Running back", "FB": "Fullback", "TE": "Tight end", "QB": "Quarterback"}
 
@@ -316,6 +326,28 @@ def _build_start(join_url, rv=None):
     if "{{" in out or "<!--if:" in out:
         raise ValueError("unfilled start page template")
     return out.encode("utf-8")
+
+
+START2_RETRY_S = 5                                  # after a failed build the page of before serves this long before another try
+_START2_FAIL = [0.0, 0.0]                           # when the failure was last logged, when the build last failed
+
+
+def start2_on():
+    """SCOUT_START_V2 (default on): /start serves the 2026-12-21 rebuild (start_v2.py). "0", or ?v=1 on the link, serves the
+    2026-12-19 page above byte for byte; so does any failure while building the new one."""
+    return (os.environ.get("SCOUT_START_V2") or "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def start2_page(srv, angle=None):
+    """(shared-response key, body) of the rebuilt /start for one ad angle. angle is the raw ?angle= value: it only selects one of
+    start_v2.ANGLES (anything else = the default pair) and is never printed or kept in a key."""
+    import start_v2
+    return start_v2.page(srv, angle)
+
+
+def _build_start2(srv, angle=None, doc=None):
+    import start_v2
+    return start_v2.build(srv, start_v2.angle_key(angle), start_v2.review_bits(doc))
 
 
 def handles(path):
@@ -604,6 +636,18 @@ def handle_get(h, srv, path):
     if path == AD_PATH:                                 # the ad destination: public, never indexed (h._seo_index stays False)
         return h.send_shared(("seo", "adpage"), 200, ad_page(srv.landing_monthly_url()), "text/html; charset=utf-8", keep=600)
     if path == START_PATH:                              # the ad-entry page: public, never indexed
+        q = parse_qs(urlsplit(h.path).query)
+        if start2_on() and (q.get("v") or [""])[0] != "1" and time.time() - _START2_FAIL[1] >= START2_RETRY_S:
+            v2 = None
+            try:                                        # start-v2-1221; a failed build serves the page of before, below
+                v2 = start2_page(srv, (q.get("angle") or [None])[0])
+            except Exception as e:
+                _START2_FAIL[1] = time.time()           # 700 visitors do not each retry a build that just failed
+                if time.time() - _START2_FAIL[0] > 60:  # one log line a minute, however many visitors
+                    _START2_FAIL[0] = time.time()
+                    sys.stderr.write(f"  start v2 not built, serving the page of before: {type(e).__name__}: {str(e)[:200]}\n")
+            if v2:
+                return h.send_shared(v2[0], 200, v2[1], "text/html; charset=utf-8", keep=600)
         rv = None
         try:
             import reviews

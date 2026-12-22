@@ -14,6 +14,9 @@ Do Not Track) and the optional Google / Bing site-verification meta tags (seo.VE
 classic / sports views and the POTD tab, ESPN's image host a.espncdn.com (web/sports/table.js, web/upgrade.js,
 web/upgrade-potd.js); v3 card pictures (HLTV, ESPN, PrizePicks) are fetched by the server and served from /img (img_cache.py).
 There is no support email address anywhere in the product, so contact goes through Whop.
+Since 2026-12-21 the offer page (/start, start_v2.py) counts its own page views and button taps (landing_funnel.py): daily
+totals per page variant, ad angle, event and button, with no IP address, user agent, cookie, referrer or per-visit row, and
+nothing counted for Global Privacy Control / Do Not Track (checked in the page and again on the server).
 
 The iPhone welcome uses the same public legal text without the pixel. Each origin and presentation has a bounded cached
 body. send_shared keys its ETag and gzip on that body.
@@ -21,7 +24,7 @@ Display only: nothing here is read by the grader, stakes, forecasts or settlemen
 import html
 import threading
 
-UPDATED = "December 18, 2026"
+UPDATED = "December 21, 2026"
 WHOP_STORE = "https://whop.com/1timeesports/"
 PATHS = ("/terms", "/privacy", "/contact")
 
@@ -138,7 +141,9 @@ PRIVACY = [
         "ads; for that it adds a visitor identifier to the Join links that open Whop's checkout. Whop receives your IP address, browser details and the page address, and the script can store an identifier "
         "in your browser. It is not loaded when your browser sends a Global Privacy Control or Do Not Track signal, and the "
         "member pages (the board, cards, slips and your account) never load it. Prop Grader runs no other advertising "
-        "trackers and no analytics scripts.",
+        "trackers and no third-party analytics scripts. Our offer page counts page views and button taps as anonymous daily "
+        "totals: no IP address, cookie or per-visit record is saved, and nothing is counted when your browser sends a Global "
+        "Privacy Control or Do Not Track signal.",
         "The home page can carry Google and Bing "
         "site-verification tags, which only prove we own the site and do not track visitors. Some pages load fonts from Google "
         "Fonts, and some NBA and NFL views load player photos and team logos from ESPN's image server (a.espncdn.com); those "
