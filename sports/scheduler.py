@@ -1599,7 +1599,22 @@ class Scheduler:
             job = JOBS[name]
             recent = job.get("recent_ran_s") or ()
             if recent and max(recent) <= 60 and (job.get("last_exit") or {}).get("code") == 0:
-                own = min(1200., float(own or 1200.))
+                # A wholly deferred Kalshi read has a finite recovery window after
+                # next_start. Age it earlier, still subject to kalshi_window.waiting,
+                # canonical lock and all transport cooldowns. No new requests.
+                delay = 300. if name == "ingest-kalshi" and job.get("rate_deferred") else 1200.
+                own = min(delay, float(own or delay))
+        # Sheets waited 35+ minutes after a 16s pass. Age only successful,
+        # bounded readers after three missed cycles. Keep the normal first run
+        # and never compete early following a timeout or long read.
+        if self.catchup_1222 and name in ("sheets", "prebuilt"):
+            job = JOBS[name]
+            recent = job.get("recent_ran_s") or ()
+            limit = 60. if name == "sheets" else 120.
+            if (recent and recent[-1] <= limit and max(recent) <= 240
+                    and (job.get("last_exit") or {}).get("code") == 0):
+                delay = 900. if name == "sheets" else 1800.
+                own = min(delay, float(own or delay))
         # While active members need the reserve, promote late history and
         # follow-up settlements after one extra cycle. Don't let the traffic
         # protected above crowd out the very logs those cards depend on.
@@ -1764,6 +1779,17 @@ class Scheduler:
         (review 2026-11-09) `held` waits on a store lock / an exclusive job that runs longer than `name` will."""
         spec, want = self.specs[name], self.specs[held]
         if spec["cls"] == LIGHT:
+            # A 400 MB shadow run is a light job for lock purposes but can take
+            # the last board reservation during a slow archive verification.
+            # Give a fresh board one bounded chance to claim that memory.
+            # Never delay member builds, live collectors, or a running child.
+            if self.launch and self.catchup_1222 and name == "new-sports-shadow" and "archive-verify" in self.running:
+                now = self.now()
+                if (now - self.running["archive-verify"][1] >= 600 and self._build_owed(held, now)
+                        and self.reserved() + spec["cap_mb"] + want["cap_mb"] > self.budget):
+                    first = JOBS[name].setdefault("board_wait_since", now)
+                    if now - first < 120:
+                        return False
             return True
         if spec.get("slotless") and not want.get("hold_max_s"):
             return True     # sched-launch-1210: a pick'em collector is never held behind a maintenance job
@@ -1992,7 +2018,7 @@ class Scheduler:
     def _build_owed(self, name, t):
         """sched-launch-1210: the board build `name` (hold_max_s, not a collector) owes members a fresh pick'em read - its
         league's collector ended OK after the build's last start - and its last good build ended LAUNCH_BUILD_TURN_S ago
-        or more (so the turn is taken at most once per that interval, leaving slots to settle and the rest)."""
+        or more (for long builds the catch-up rule counts from their slate read)."""
         spec = self.specs[name]
         if not spec.get("hold_max_s") or spec.get("collector") or not spec.get("league"):
             return False
@@ -2004,6 +2030,12 @@ class Scheduler:
             return False
         le = JOBS[name].get("last_exit") or {}
         done = le.get("at") if le.get("code") == 0 else None
+        # Long builds read the slate at startup. Waiting another full turn
+        # after completion counted those minutes twice. When fresh data is
+        # waiting, measure from that read with at least five minutes of rest.
+        if (self.catchup_1222 and done is not None and st is not None
+                and le.get("ran_s", 0) >= 90 and t - done >= 300):
+            return t - st >= LAUNCH_BUILD_TURN_S
         return done is None or t - done >= LAUNCH_BUILD_TURN_S
 
     @staticmethod
@@ -2031,6 +2063,7 @@ class Scheduler:
         ns = st["next_start"] if spec["every_s"] is not None else st["queued_since"]
         late = round(max(0.0, t - ns), 3) if ns is not None else 0.0
         self.running[name] = (p, t)
+        st.pop("board_wait_since", None)
         self._carry.pop(name, None)                     # hist-starve-1211: the carried wait ends at the first start
         self._next_drain.pop(name, None)                # sched-sweep-1212: so does the carried drain clock
         st.update(pid=p.pid, starts=st["starts"] + 1, last_start=t, queued_since=None, rss_mb=None,
