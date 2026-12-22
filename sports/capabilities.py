@@ -20,6 +20,8 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
+from . import research_recorders
+
 SUPPORTED = {
     "nba": ("points", "rebounds", "assists", "threes"),
     "nfl": ("pass_yds", "rush_yds", "rec_yds", "rush_att", "rec"),
@@ -42,7 +44,7 @@ CAPABILITY_VERSION = "cap-2"
 # Underdog stopped offering on Nov 19; on PrizePicks standard steals went 148-134 (52.5%, CI 47.2-57.9) - below the
 # pass rule. Only NBA_STATS8=1/true/yes/on letters the passed stats (0U, rg-1 letter, tested population only - see
 # nba8_tested); unset / anything else = cap-2 unchanged, member board / slips / record identical to before.
-# The forward SHADOW (NBA_STATS8_SHADOW, default on, rollback NBA_STATS8_SHADOW=0) records nba8-1 for all 8 stats in
+# The forward SHADOW (NBA_STATS8_SHADOW, OFF by default since 2026-12-21, =1 records again) records nba8-1 for all 8 stats in
 # model/shadow.db only (never the canonical store, never a member page) so PrizePicks-standard evidence accumulates
 # for a forward re-test (100+ rows, 20+ games, CI low > 50%) before anyone sets NBA_STATS8=1.
 # The failed stats stay research_only with their existing reason. Frozen list: never edited without a new test.
@@ -68,8 +70,8 @@ def nba_stats8_on():
 
 
 def nba_stats8_shadow_on():
-    """NBA_STATS8_SHADOW - default ON (shadow.db only, never shown); 0/false/off/no stops the shadow recording."""
-    return os.environ.get("NBA_STATS8_SHADOW", "1").strip().lower() not in ("0", "false", "off", "no")
+    """NBA_STATS8_SHADOW - default OFF since storage-diet-1221 (research_recorders.default); 1 records in shadow.db."""
+    return os.environ.get("NBA_STATS8_SHADOW", research_recorders.default()).strip().lower() not in ("0", "false", "off", "no")
 
 
 def nba8_tested(offer):

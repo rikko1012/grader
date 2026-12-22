@@ -226,3 +226,47 @@ still holds the old small value, and a downward override would pause ingestion o
 the largest file grows. The 5,000 MB free-disk floor still pauses ingestion before the disk fills, whatever the cap.
 Ops shows the derivation under `feeds.store_cap` and the largest file under `feeds.largest_file`; storage_report
 projects days-to-cap against the same cap.
+
+## 11. storage-diet-1221: long texts stored once, research recorders off (2026-12-21)
+
+Owner: "we should never lose data but also not be storing pointless data".
+
+**Who reads `shadow_forecasts`, and how far back**
+
+| Reader | Columns | Reach |
+|---|---|---|
+| `shadow.settle` (settle-post) | rowid, ids, line, side, p_side, p_push | every stored event, any age (a late correction re-scores old rows; per-event COUNT / MAX / SUM(rowid) signature) |
+| `sn1.progress` + `sn1._rows`, `nrm1._rows` / `progress`, `nflv2.book_rows` | chances, times, ids; **`pmf_json` + `sm1_pmf_json` only in `sn1._rows`** | from the model's first row (MIN(forecast_at)) |
+| `learning.grade_band_report`, `shadow.scorecard_rows` | `shadow_scorecard` only | - |
+| `shadow.l2_score` | none (rebuilt from history.db) | - |
+| `component_evidence` (nba8-1), `opportunity_evidence` -> `opportunity_shadow.read` | plain columns + `factors_json` | any day / any forecast id asked for |
+| `forward._nba8_shadow`, `n8r1` | row id, plain columns, `factors_json` | games not started |
+| `put_row` unchanged check | `shadow_last` only | - |
+
+So a whole row cannot leave earlier than today's 180 days without changing settlement or a held-out score, and that
+window is unchanged. What is large is not what they read: `sports/model/shadow_payload.py` moves only the PMF texts and
+the sm-nfl-2 feature row (`shadow_inputs.row_json`, read by nothing) of rows older than SPORTS_SHADOW_PAYLOAD_DAYS (3)
+into `shadow_blobs_v1`, each distinct text once, zlib, checked by read-back before the column becomes a reference. Rows,
+rowids and every other column stay. Runs in settle-post's unspent budget, up to 40 s more per run (SPORTS_SHADOW_PAYLOAD_S); ops
+`settle_post_stages.shadow_payload` shows texts, MB, longest lock, rows left and free MB.
+Rollback: SPORTS_SHADOW_PAYLOAD=0 (moved texts stay readable). Full original texts: `shadow_archive.restore_copy`.
+A CODE revert after texts moved: only the one-time sn-1 score would fail to parse a reference (it reports the error);
+restore a copy for it.
+
+**Recorders off by default** (`sports/research_recorders.py`; SPORTS_RESEARCH_RECORDERS=1 or each one's own switch turns
+them back on): sm-2, sm-nfl-2, sn-1, nrm-1, nba8-1 shadow, n8r-1, ro-1, rvs-1, rvs-2, nop-1. nmr-1 stays on: its in-run
+result is the NBA projection members see. Stored rows stay, and rows already sealed (nop-1's too) still get their results;
+only an explicit SPORTS_SHADOW_NOP1=0 stops nop-1's.
+
+The file does not shrink: freed pages are reused. Shrinking needs an owner-approved VACUUM, now much smaller.
+
+**Next lossless steps, not built** (growth measured 2026-12-21)
+- books 268 MB/day (books.db 8.8 GB): `sports_book_quotes` is plain text, 28 columns + 2 indexes per price change, and is
+  never compacted. The current views read `last_quote_id` rows only. Next: verified lzma parts (as sports/archive.py) of
+  quotes whose game started days ago and that are not an offer's last quote.
+- new_sports 265 MB/day: forecast receipts are the largest store (1.5 GB). Their archive waits FORECAST_DAYS = 14 after
+  the start and had sealed 0 MB; segments are SQLite, packed but not compressed. Next: compress sealed segments, then a
+  shorter floor.
+- canonical 117 MB/day (16.7 GB): cold offers already move after 72 h, 24 M rows; at most 6.3 M rows are hot. Next:
+  measure bytes per kind with `python -m sports.storage_report` on the service before choosing (forecast records and the
+  archive's own index are the candidates).

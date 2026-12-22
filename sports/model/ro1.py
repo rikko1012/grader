@@ -104,7 +104,7 @@ from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from .. import config
+from .. import config, research_recorders
 
 VERSION = "ro-1"
 INPUTS_VERSION = "ro1-inputs-2"   # -2: source_at on every input, box observed_at = ro-1 ledger first sight (not deployed: -1)
@@ -133,7 +133,7 @@ _clock = time.monotonic       # one seam for the budget tests
 
 
 def enabled():
-    return os.environ.get("SPORTS_SHADOW_RO1", "1").strip().lower() not in _OFF
+    return os.environ.get("SPORTS_SHADOW_RO1", research_recorders.default()).strip().lower() not in _OFF
 
 
 def max_bytes():

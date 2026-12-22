@@ -10,7 +10,7 @@ the shadow). Markets without an sm-2 artifact (no round-2 factor passed) cost no
 
 Never displayed: shadow rows are not store records (the member snapshot reads store forecasts only), the shadow table
 is read only by the admin learning report (grade bands / scorecard) and the L2 locked-test scorer.
-Off switch: SPORTS_SHADOW=0. Memory: one market's added columns (~30 float columns x frame rows) at a time.
+OFF by default since storage-diet-1221 (sports/research_recorders.py); SPORTS_SHADOW=1 records again. Memory: one market's added columns (~30 float columns x frame rows) at a time.
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import config
+from .. import config, research_recorders
 from . import dists, featurize2, grade_policy, shadow_archive
 
 VERSION = "sm-2"
@@ -37,7 +37,7 @@ def _sha(obj):
 
 
 def enabled():
-    return os.environ.get("SPORTS_SHADOW", "1").strip().lower() in _ON
+    return os.environ.get("SPORTS_SHADOW", research_recorders.default()).strip().lower() in _ON
 
 
 def art_path(sport):

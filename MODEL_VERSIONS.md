@@ -277,7 +277,7 @@ Keep each trial paired with the same offered line, side, event, period, observat
 - **What**: `sports/model/rvs1.py`, registered in `sports/research/REGISTER.md` A16 before the artifact was fitted. E[carries] = team carries expected in this game (frozen Poisson log-linear: recent EW team carries and plays, carries the opponent allowed, home, spread / implied total when a game line is stored; no line -> separately fitted no-line coefficients + flag `line_missing`) x the back's share (rotation shares on the games he appeared in; a definite-Out rotation back's share is redistributed: rho 0.55 to the remaining rotation backs in proportion to their shares, blended with the team's own games without him, capped at 0.857, the rest unassigned). PMF = negative binomial (alpha 0.30) on the sm-1 0..50 grid.
 - **Artifact**: `sports/model/artifacts/rvs1_nfl.json` sha `8d9dbe8c8d8ae108`, fitted on packaged ds-1 box scores only, cutoff 2026-10-23T00:00:00Z. The prop line is never an input. Training game lines are nflverse closing lines.
 - **Availability**: archive rows with observed_at <= the forecast time only, judged by `availability.ruling`; raw ESPN game number join (PR #335). No league-report read within 24 h and no lineup flags = UNKNOWN (own share, flagged, no redistribution), never "everyone healthy".
-- **Recorder** (`SPORTS_SHADOW_RVS1`, default ON, `0` = off): inside the forward job after sm-1 wrote rush_att. One row per PrizePicks / Underdog rush_att offer with a stored sm-1 forecast, in `shadow.db` `rvs1_rows` (append-only triggers), pregame by wall clock only, abstentions stored with `candidate` NULL and a `missing` reason. Each run's rows are sealed as one batch in `rvs1_seals` (contract digest), one log line without player info. Forward protocol `rvs-1-rush-att-dec14-v1`. Probabilities are raw research values (`raw_baseline_over` / `raw_candidate_over`); no as-shown baseline is claimed.
+- **Recorder** (`SPORTS_SHADOW_RVS1`, default OFF since storage-diet-1221, `1` = on): inside the forward job after sm-1 wrote rush_att. One row per PrizePicks / Underdog rush_att offer with a stored sm-1 forecast, in `shadow.db` `rvs1_rows` (append-only triggers), pregame by wall clock only, abstentions stored with `candidate` NULL and a `missing` reason. Each run's rows are sealed as one batch in `rvs1_seals` (contract digest), one log line without player info. Forward protocol `rvs-1-rush-att-dec14-v1`. Probabilities are raw research values (`raw_baseline_over` / `raw_candidate_over`); no as-shown baseline is claimed.
 - **Serving switch**: NOT built (see the PR). sm-1 forecasts, saved inputs and every board file are byte-identical with the recorder off, on, or raising (`sports/tests/test_rvs1.py`).
 - **Limits**: QB scrambles and kneel-downs are inside team carries and not separated; ESPN-box replays have no snap counts; the Dec 13 replay is a seen case, not evidence, and it did not catch the misses: Monangai 7.8 before Swift's Out was observed (below sm-1's 11.4) and 12.1 after it (82% Under 18.5; actual 21); Taylor 13.2 at his saved forecast time, 16.6 once McGowan's ruling counted (first observed Dec 12 17:41Z; actual 31); Hubbard 21.4 (actual 31). Team volume was 27.7 / 28.7 / 27.0 against 31 / 44 / 42 actual: the Taylor and Hubbard misses are team-volume misses the model does not see. Every replay row is `line_missing` (no timestamped pregame game line at hand).
 - **Cost / storage**: 0.04 s added per run on the test fixture (4 offers); 0.08 s for 84 backs against a 41,800-row archive (workstation). About 2.8 KB per stored row, rows only when the content changes, at most 2,000 per run and 100,000 in total (`SPORTS_RVS1_MAX_ROWS`), own 2 s lock wait. Stamped in `_run.shadow_s.nfl_rvs1`.
@@ -489,7 +489,7 @@ Keep each trial paired with the same offered line, side, event, period, observat
   `ro1_capture` (`error`), no longer indistinguishable from switched off. Any error is skipped and counted; the
   forecast run is unaffected (byte-identity test: capture off / on / on with the snapshot, the ledger, the cursor load or
   the cursor save raising).
-- **Switch:** `SPORTS_SHADOW_RO1` (default ON, capture only; `=0` stops the capture). No grade, chance, stake, board, card or
+- **Switch:** `SPORTS_SHADOW_RO1` (capture only; default OFF since storage-diet-1221, `=1` captures again). No grade, chance, stake, board, card or
   member page reads the ro-1 tables. Step-0 per-prop coverage is not yet measured (needs deploy, then
   `python -m sports.model.ro1 audit`).
 
@@ -1505,6 +1505,8 @@ Still open (not fixed live or in fix_v2):
 
 
 ## Supplemental forecasts, 14 December 2026
+
+n8r-1 and nop-1 are off by default since 21 December (storage-diet-1221; way back: sports/RETENTION.md section 11).
 
 | Version | Sport and purpose | Reversible setting | Member effect |
 | --- | --- | --- | --- |

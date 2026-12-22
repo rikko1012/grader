@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import config
+from .. import config, research_recorders
 from . import dists, evaluate, featurize2, grade_policy, model, study
 from .frame import Frame, ew_prior, group_starts, gshift
 
@@ -54,7 +54,7 @@ def _sha(obj):
 
 
 def enabled():
-    return os.environ.get("SPORTS_SHADOW_NFLV2", "1").strip().lower() in _ON
+    return os.environ.get("SPORTS_SHADOW_NFLV2", research_recorders.default()).strip().lower() in _ON
 
 
 # ------------------------------------------------------------------------------------------- participation columns

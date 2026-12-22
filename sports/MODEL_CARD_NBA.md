@@ -208,7 +208,7 @@ TEST / 112-103 DEV, 148-134 together (52.5%, game CI 47.2-57.9): fails pass rule
   origin/main 7be1957 on the same seeded store (timing fields excluded), also with leftover nba8-1 forecasts stored.
   Slip pool and public record matched too, but that seed had no legs / settled rows (their code reads the same
   model lists as main).
-- Forward shadow (NBA_STATS8_SHADOW, default on; rollback NBA_STATS8_SHADOW=0): every forecast run records nba8-1 for
+- Forward shadow (NBA_STATS8_SHADOW; OFF by default since storage-diet-1221, `=1` records again): every forecast run records nba8-1 for
   all 8 stats on the walk-forward population (PrizePicks standard / Underdog balanced, both sides offered, full game, not
   promotional, game not started) into model/shadow.db shadow_forecasts only - never the canonical store or a member
   route. The worker settles every PrizePicks / Underdog offer with a settlement spec (steals / blocks / combos included,

@@ -60,7 +60,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from .. import config
+from .. import config, research_recorders
 from . import trial_queue
 from forecast_feedback import recheck_results
 
@@ -460,7 +460,8 @@ class Recorder:
 
     @classmethod
     def enabled(cls):
-        return os.environ.get(cls.ENV, "1").strip().lower() in _ON
+        default = research_recorders.default() if cls.ENV in research_recorders.FWDREC_ENVS else "1"
+        return os.environ.get(cls.ENV, default).strip().lower() in _ON
 
     @classmethod
     def protocol(cls, market):

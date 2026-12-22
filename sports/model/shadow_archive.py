@@ -20,6 +20,7 @@ import tempfile
 import zlib
 
 from .. import config
+from . import shadow_payload
 
 MAX_ROWS = 1024
 MAX_BYTES = 2 * 1024 * 1024
@@ -163,7 +164,7 @@ def restore_copy(snapshot, destination):
             "FROM shadow_cold_batches_v1").fetchone()
         if batches != high or (n, size) != (expected, expected_size):
             raise ValueError("shadow archive batch totals mismatch")
-        if shutil.disk_usage(dst.parent).free < 2 * src.stat().st_size + 4 * (size + n * 1024) + 5000 * 10**6:
+        if shutil.disk_usage(dst.parent).free < 2 * src.stat().st_size + 4 * (size + n * 1024) + 2 * shadow_payload.raw_bytes(source) + 5000 * 10**6:
             raise ValueError("insufficient restore space")
         if dst.exists():
             raise FileExistsError(dst)
@@ -194,6 +195,7 @@ def restore_copy(snapshot, destination):
                         copy.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, previous)
                     if restored != expected:
                         raise ValueError("incomplete shadow restore")
+                    shadow_payload.restore(copy)         # texts moved to shadow_blobs_v1 back in their columns
                 if copy.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                     raise ValueError("damaged shadow backup")
                 if copy.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:

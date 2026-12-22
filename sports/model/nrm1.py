@@ -24,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import config
+from .. import config, research_recorders
 from . import dists, grade_policy
 from .frame import ew_prior, group_starts
 
@@ -46,7 +46,7 @@ def _sha(obj):
 
 
 def enabled():
-    return os.environ.get("SPORTS_SHADOW_NRM1", "1").strip().lower() in _ON
+    return os.environ.get("SPORTS_SHADOW_NRM1", research_recorders.default()).strip().lower() in _ON
 
 
 # ---------------------------------------------------------------------------------------------------------- inputs
