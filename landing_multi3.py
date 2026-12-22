@@ -52,8 +52,9 @@ def flag_on():
 
 # home-proof-1222 (owner 2026-12-22: "We have more than 630 member reviews"): the hero's rating line and the reviews section's head
 # print the membership's rating on Whop (seo.WHOP_RATING: one dated constant, the one /start reads) instead of leading with the
-# count of reviews left on this site. Two sources, never added or blended: the Whop figure always prints with "on Whop" and the day
-# it was read; the cards stay this site's own reviews and say so; with the proof on, the site's count and average are not printed
+# count of reviews left on this site. Two sources, never added or blended: the Whop figure always prints as "membership reviews on
+# Whop", and the page that prints it always carries the day it was read (the reviews section's line, or the footer's when the page
+# has no reviews section); the cards stay this site's own reviews and say so; with the proof on, the site's count and average are not printed
 # beside it (they are on /reviews). JSON-LD carries no rating either way (a structured rating must be of reviews shown on the page).
 # Source: Whop product prod_lrOIT837iGaIE ("Prop Grader + 1Time Esports Plays · One Membership", the membership the Join buttons
 # sell), fields average_review_rating and published_reviews_count. Read again through the Whop connector 2026-12-22 07:49 UTC:
@@ -63,6 +64,7 @@ def flag_on():
 PROOF_FLAG = "SCOUT_HOME_WHOP_PROOF"
 PROOF_FOR = "The Whop rating is for the whole membership, which includes Prop Grader."     # the sentence /start uses (start-v2-1221)
 PROOF_SITE = "The reviews below were left on this site by paying members."
+PROOF_ID = "rating-source"                                  # the footer line, on a page with no reviews section
 _ARROW = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg>'
 
 
@@ -81,17 +83,21 @@ def whop_proof(env=None):
     return None
 
 
-def proof_html(esc, whop, cards, site_n):
-    """(hero line, reviews-section line). The hero line opens this page's reviews section when it has cards, else /reviews when the
-    site has reviews, else it is plain text (no dead link). Read aloud as one sentence that names the membership and Whop."""
+def proof_html(esc, whop, cards):
+    """(hero line, reviews-section line, footer line). The figure never prints without the day it was read and whose rating it is:
+    that sentence is the reviews section's line when the page has review cards, else the footer's (a page built before the reviews
+    are read, a site with no featured review, the reviews page off), and the hero line opens whichever one the page has. The hero
+    line says "membership reviews" in the text a visitor sees, not only in the sentence read aloud (the Whop rating is the whole
+    membership's, as /start prints it); under 360 px it breaks before "reviews on Whop": two lines inside the same 44 px."""
     avg, n, day = (esc(x) for x in whop)
-    inner = (f'<span class="star" aria-hidden="true">★</span><span class="sr-only">Rated {avg} out of 5 from {n} membership reviews on Whop</span>'
-             f'<span aria-hidden="true"><b>{avg}</b> · {n} reviews on Whop</span>')
-    href = "#members" if cards else "/reviews" if site_n else ""
-    pill = f'<a class="pill pill-w" href="{href}">{inner}{_ARROW}</a>' if href else f'<p class="pill pill-w">{inner}</p>'
-    src = (f'<p class="rv-src"><span class="star" aria-hidden="true">★</span> <b>{avg}</b> out of 5 from {n} membership reviews on Whop, '
-           f'read {day}. {PROOF_FOR} {PROOF_SITE}</p>')
-    return pill, src
+    said = f"{n} membership reviews on Whop"
+    inner = (f'<span class="star" aria-hidden="true">★</span><span class="sr-only">Rated {avg} out of 5 from {said}</span>'
+             f'<span class="pw-t" aria-hidden="true"><span><b>{avg}</b> · {n} membership</span> <span>reviews on Whop</span></span>')
+    pill = f'<a class="pill pill-w" href="#{"members" if cards else PROOF_ID}">{inner}{_ARROW}</a>'
+    line = f'<span class="star" aria-hidden="true">★</span> <b>{avg}</b> out of 5 from {said}, read {day}. {PROOF_FOR}'
+    if cards:
+        return pill, f'<p class="rv-src">{line} {PROOF_SITE}</p>', ""
+    return pill, "", f'<p class="foot-src" id="{PROOF_ID}">{line}</p>'
 
 
 def data():
@@ -347,7 +353,7 @@ def build(srv, join_url, fetch=True):
     if est:
         cover += f" {_list([m2.LABEL[s] for s in est])} {'show' if len(est) > 1 else 'shows'} {m2.ESTIMATE}, never a letter grade."
     whop = whop_proof()
-    w_pill, w_src = proof_html(esc, whop, bool(rv), nrv) if whop else ("", "")
+    w_pill, w_src, w_foot = proof_html(esc, whop, bool(rv)) if whop else ("", "", "")
     lead = [_name(s) for s in sp[:3]]
     more = len(sp) - len(lead)
     sport_lead = (", ".join(lead) + f" and {more} more {'sports' if more > 1 else 'sport'}") if more > 0 else _list(lead)
@@ -361,7 +367,7 @@ def build(srv, join_url, fetch=True):
         "COVER": esc(cover), "CS2_APPS": esc(_list(cs2_apps)), "BD_TABS": bd_tabs, "BD_PANELS": bd_panels, "AB_BTN": ab_btn, "AB_PAN": ab_pan,
         "CD_TABS": cd_tabs, "CD_PANELS": cd_panels, "SP_TABS": sp_tabs, "SP_PANELS": sp_panels, **gp,
         "CAP": esc(_cap(date)), "CAP_C": esc(_cap(date, CHANCE)), "LINKED": LINKED, "APP_SETS": APP_SETS,
-        "RV_CARDS": rv, "RV_N": str(nrv), "RV_AVG": f"{avg:.1f}" if avg is not None else "", "WHOP_PILL": w_pill, "WHOP_SRC": w_src,
+        "RV_CARDS": rv, "RV_N": str(nrv), "RV_AVG": f"{avg:.1f}" if avg is not None else "", "WHOP_PILL": w_pill, "WHOP_SRC": w_src, "WHOP_FOOT": w_foot,
     }
     out = _template()
     for name, on in (("SITEPROOF", not whop), ("WHOP", bool(whop)), ("BASE", bool(base)), ("RATING", avg is not None and nrv > 0), ("RVCARDS", bool(rv)), ("PLANS", bool(grid)), ("BOOKS", bool(bk)),
