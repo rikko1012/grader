@@ -197,15 +197,6 @@
     small.classList.add('sc-bd-orig');
   }
   function decorateHits(tr) {
-    if (root.hasAttribute('data-pg-iphone')) {
-      var strip = tr.querySelector('.h-strip');
-      if (strip && strip.querySelector('.h-hit.empty') && !strip.querySelector('.h-hit:not(.empty)')) {
-        var note = document.createElement('span');
-        note.className = 'pg-empty-history';
-        note.textContent = 'No history for this line';
-        strip.appendChild(note);
-      }
-    }
     tr.querySelectorAll('.h-hit').forEach(function (h) {
       var r = parseFloat(h.style.getPropertyValue('--hit'));
       if (isFinite(r)) h.classList.add(r >= 0.6 ? 'sc-hit-g' : r >= 0.4 ? 'sc-hit-m' : 'sc-hit-p');
