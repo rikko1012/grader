@@ -35,18 +35,6 @@
     });
   });
 
-  /* ad attribution: forward safe UTM/ref parameters from the landing URL onto Whop checkout links */
-  safe(function () {
-    var q = new URLSearchParams(location.search), keep = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'ref'], add = [];
-    keep.forEach(function (k) { var v = q.get(k); if (v && v.length <= 120) add.push([k, v]); });
-    if (!add.length) return;
-    $$('a[href*="whop.com/checkout/"]').forEach(function (a) {
-      var u = new URL(a.href);
-      add.forEach(function (p) { if (!u.searchParams.has(p[0])) u.searchParams.set(p[0], p[1]); });
-      a.href = u.toString();
-    });
-  });
-
   /* tab lists: board, player cards, sports */
   function replay(el) { if (!MOTION || !el) return; el.classList.remove('go'); void el.offsetWidth; el.classList.add('go'); }
   $$('[role=tablist]').forEach(function (list) {
@@ -72,33 +60,6 @@
           pick(tabs[(k + tabs.length) % tabs.length], true);
         });
       });
-    });
-  });
-
-  /* hero interactive terminal: click any row to inspect its live breakdown */
-  $$('.ht-p').forEach(function (panel) {
-    safe(function () {
-      var rows = $$('.ht-r', panel);
-      rows.forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          rows.forEach(function (x) {
-            var on = x === btn;
-            x.setAttribute('aria-pressed', on ? 'true' : 'false');
-            var d = D.getElementById(x.getAttribute('aria-controls'));
-            if (d) d.hidden = !on;
-          });
-        });
-      });
-    });
-  });
-
-  /* ad message match: ?sp=<sport> pre-selects that sport across hero, board, card, and sports sections */
-  safe(function () {
-    var sp = (new URLSearchParams(location.search).get('sp') || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (!sp) return;
-    ['ht-t-', 'bd-t-', 'cd-t-', 'sp-t-'].forEach(function (p) {
-      var b = D.getElementById(p + sp);
-      if (b && b.getAttribute('aria-selected') !== 'true') b.click();
     });
   });
 
@@ -184,8 +145,6 @@
       if (r.top > W.innerHeight * 0.62) W.scrollBy({ top: r.top - W.innerHeight * 0.4, behavior: MOTION ? 'smooth' : 'auto' });
     }
     tiles.forEach(function (b) { b.addEventListener('click', function () { pick(b); }); });
-    var bq = (new URLSearchParams(location.search).get('build') || '').toLowerCase().replace(/[^a-z]/g, '');
-    if (bq) { var bt = $('.ab-b[data-b="' + bq + '"]', sec); if (bt) pick(bt); }
     $$('.ab-why li', sec).forEach(function (li) {             /* the reason under the pointer lights its two picks */
       var p = li.closest('.ab-p');
       function lit(on) {

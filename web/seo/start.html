@@ -45,11 +45,6 @@
       <p class="lead">A projection, a model estimate and a letter grade or Lean on each graded line, with the player’s recent results at that exact number. {{N_SPORTS}} sports and esports on one board.</p>
       <div class="acts"><a class="btn btn-lg" id="hero-join" href="{{JOIN_URL}}">Join Prop Grader<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a><!--if:DEMO--><a class="ghost" href="#demo">See the rows<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M4 9l4 4 4-4"/></svg></a><!--/if:DEMO--></div>
       <p class="terms"><b>{{PRICE_M}}/mo</b> · Cancel anytime · Every sport included</p>
-      <ul class="trust" aria-label="Membership details">
-        <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Instant browser access</li>
-        <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>No extra password</li>
-        <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Phone &amp; desktop</li>
-      </ul>
       <ul class="facts">
         <li><b>{{N_SPORTS}}</b><span>sports and esports</span></li>
         <li><b>{{DISCORD_N}}</b><span>in the free Discord</span></li>
@@ -85,31 +80,6 @@
   </div>
 </section>
 
-<section class="sec" aria-labelledby="cmp-h">
-  <div class="wrap">
-    <p class="k">Why researchers switch</p>
-    <h2 id="cmp-h">Stop guessing from surface averages.</h2>
-    <div class="vs">
-      <div class="vs-c">
-        <p class="vs-k">Checking by hand</p>
-        <ul>
-          <li><span class="x" aria-hidden="true">×</span>Season averages hide matchup pace and recent role shifts</li>
-          <li><span class="x" aria-hidden="true">×</span>Only seeing a 5-game sample instead of 10 and 20 games at the exact line</li>
-          <li><span class="x" aria-hidden="true">×</span>No transparent probability estimate or clear cut-off</li>
-        </ul>
-      </div>
-      <div class="vs-c pg">
-        <p class="vs-k">With Prop Grader</p>
-        <ul>
-          <li><span class="ok" aria-hidden="true">✓</span>Model projection printed directly beside every posted number</li>
-          <li><span class="ok" aria-hidden="true">✓</span>Last 5, 10, and 20 game counts measured against that exact stat line</li>
-          <li><span class="ok" aria-hidden="true">✓</span>Clear letter grade or Lean with plain-English reasoning on every row</li>
-        </ul>
-      </div>
-    </div>
-  </div>
-</section>
-
 <section class="sec" aria-labelledby="how-h">
   <div class="wrap">
     <p class="k">After you join</p>
@@ -141,7 +111,7 @@
     <div class="fin-in">
       <h2 id="fin-h">Check the numbers first.</h2>
       <p>A projection, a model estimate and a letter grade or Lean on every graded line, with the reason.</p>
-      <a class="btn btn-lg" id="fin-join" href="{{JOIN_URL}}">Join Prop Grader<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
+      <a class="btn btn-lg" href="{{JOIN_URL}}">Join Prop Grader<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
       <p class="sm">{{PRICE_M}} a month · Cancel anytime</p>
     </div>
   </div>
@@ -167,15 +137,8 @@ b.addEventListener('keydown',function(e){var k=e.key,j=k==='ArrowRight'?i+1:k===
 e.preventDefault();on(t[(j+t.length)%t.length].getAttribute('data-sp'),1);});});
 [].forEach.call(document.querySelectorAll('.all-b'),function(b){b.addEventListener('click',function(){b.previousElementSibling.classList.add('all');b.setAttribute('aria-expanded','true');});});
 var m=/[?&]sp=([a-z0-9]+)/.exec(location.search);if(m&&document.getElementById('st-p-'+m[1]))on(m[1]);
-try{var q=new URLSearchParams(location.search),keep=['utm_source','utm_medium','utm_campaign','utm_content','utm_term','ref'],add=[];
-keep.forEach(function(k){var v=q.get(k);if(v&&v.length<=120)add.push([k,v]);});
-if(add.length){[].forEach.call(document.querySelectorAll('a[href^="https://whop.com/"]'),function(a){
-var u=new URL(a.href);add.forEach(function(p){if(!u.searchParams.has(p[0]))u.searchParams.set(p[0],p[1]);});a.href=u.toString();});}}catch(_){}
-var d=document.querySelector('.dock'),h=document.getElementById('hero-join'),fj=document.getElementById('fin-join');
-if(d&&h&&'IntersectionObserver' in window){var vis={h:true,f:false};
-new IntersectionObserver(function(es){es.forEach(function(e){if(e.target===h)vis.h=e.isIntersecting||e.boundingClientRect.top>0;else if(e.target===fj)vis.f=e.isIntersecting;});
-d.classList.toggle('off',vis.h||vis.f);}).observe(h);
-if(fj)new IntersectionObserver(function(es){vis.f=es[0].isIntersecting;d.classList.toggle('off',vis.h||vis.f);}).observe(fj);}
+var d=document.querySelector('.dock'),h=document.getElementById('hero-join');
+if(d&&h&&'IntersectionObserver' in window){new IntersectionObserver(function(e){d.classList.toggle('off',e[0].isIntersecting||e[0].boundingClientRect.top>0);}).observe(h);}
 else if(d){d.classList.remove('off');}})();</script>
 </body>
 </html>
