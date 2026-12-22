@@ -20,6 +20,15 @@ def test_wnba_model_band_in_board_and_card(browser, env, ns, monkeypatch, width)
         assert "model estimate" in band.inner_text().lower()
         assert not row.locator(".h-grade").count()
         no_h_scroll(page)
+        if width < 640:
+            boxes = row.evaluate("""r => {
+                const box = s => r.querySelector(s).getBoundingClientRect();
+                const proj = box('.h-c-proj'), grade = box('.h-model-band b');
+                return [box('.sc-seen').bottom <= box('.h-c-add').top + 1,
+                        proj.height <= 26, Math.abs(grade.y - box('.sc-stake').y) < 10,
+                        proj.right < grade.left];
+            }""")
+            assert all(boxes), boxes
         shot(page, f"model-board-{width}")
         info = row.locator("button.h-add").first
         assert "Info" in (info.text_content() + (info.get_attribute("title") or ""))

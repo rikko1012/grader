@@ -307,6 +307,12 @@
       if (!all.length) return;
     }
     if (FAST) for (var f = 0; f < all.length; f++) all[f].__fit = true;
+    // Phones always separate the book from actions. Below 360 the
+    // overflow check still selects a third row for extra-wide controls.
+    if (window.matchMedia && window.matchMedia('(min-width:360px) and (max-width:640px)').matches) {
+      for (var n = 0; n < all.length; n++) all[n].classList.add('sc-foot2');
+      return;
+    }
     for (var i = 0; i < all.length; i++) all[i].classList.remove('sc-foot2');
     for (var j = 0; j < all.length; j++) wide.push(all[j].scrollWidth > all[j].clientWidth + 1);
     for (var k = 0; k < all.length; k++) if (wide[k]) all[k].classList.add('sc-foot2');
