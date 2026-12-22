@@ -241,6 +241,8 @@ def test_snapshot_is_consistent_while_a_writer_keeps_committing(bk, monkeypatch)
     monkeypatch.setattr(eb, "RATE_MB_S", 40.0)                              # slow enough that many commits land mid-copy
     stop, lat, wrote = threading.Event(), [], [0]
 
+    first_commit = threading.Event()
+
     def writer():
         w = sqlite3.connect(str(src), timeout=10)
         while not stop.is_set():
@@ -249,12 +251,14 @@ def test_snapshot_is_consistent_while_a_writer_keeps_committing(bk, monkeypatch)
             w.commit()
             lat.append(time.perf_counter() - t0)
             wrote[0] += 1
+            if wrote[0] == 1:
+                first_commit.set()
             time.sleep(0.002)
         w.close()
     th = threading.Thread(target=writer)
     th.start()
     try:
-        time.sleep(0.1)
+        assert first_commit.wait(10), "writer never committed before snapshot"
         st, body = eb.start({"name": "lol/lol.db"})
         assert st == 202 and body["state"] == "running"
         assert eb.start({"name": "lol/lol.db"})[0] == 429                   # one snapshot at a time
