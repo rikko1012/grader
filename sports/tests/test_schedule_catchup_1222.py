@@ -40,9 +40,14 @@ def test_only_short_recent_successes_age_early(mini, name):
 
 def test_model_forward_drain_only_after_slow_late_success(mini):
     name = "model-forward"
-    m = mini(scheduler, {name}, {name: 450})
+    m = mini(scheduler, {name, "history", "ingest-kalshi"}, {name: 450, "history": 30, "ingest-kalshi": 35})
     j = scheduler.JOBS[name]
     j.update(recent_ran_s=[400., 510., 650.], last_exit={"code": 0}, late_s=690., queued_since=m.clock[0])
+    assert m.sch._draining([name], m.clock[0] + 450) is None
+    scheduler.JOBS["history"]["recent_ran_s"] = [30]
+    scheduler.JOBS["ingest-kalshi"]["recent_ran_s"] = [120]
+    assert m.sch._draining([name], m.clock[0] + 450) is None
+    scheduler.JOBS["ingest-kalshi"]["recent_ran_s"] = [35]
     assert m.sch._draining([name], m.clock[0] + 449) is None
     assert m.sch._draining([name], m.clock[0] + 450) == name
     j["late_s"] = 0
