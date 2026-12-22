@@ -17,6 +17,9 @@ import workspace_points
 
 
 LIVE = {}
+# Keep just the same compressed inventory already held by shared(), one per league.
+# A 304 saves a potentially multi-MB transfer. It never extends an offer's lifetime.
+_SOURCES = {}
 APPS = ("prizepicks", "underdog")
 FRESH = 225
 MAX_COUNT = 16000
@@ -557,7 +560,7 @@ def build(lg, snap, src, now):
                     except (TypeError, ValueError, IndexError, KeyError, AttributeError):
                         pass  # Optional art cannot cost a row or compromise its expiry.
                 counts[app] += 1
-                stop = min(stop, at + FRESH)
+                stop = min(stop, at + FRESH, _ts(rec["event"]["lock_utc"] or rec["event"]["start_utc"]))
             except (TypeError, ValueError, IndexError, KeyError, AttributeError):
                 continue
     if not cards:
@@ -612,12 +615,21 @@ def view(srv, lg, snap):
     gen = (snap or {}).get("gen")
 
     def fetch():
-        src, _ = core.call(srv, "/api/sports/board", {"league": lg, "part": "inventory"}, timeout=2)
+        tag, prior = _SOURCES.get(lg, (None, None))
+        src, got = core.call(srv, "/api/sports/board", {"league": lg, "part": "inventory"}, etag=tag, timeout=2)
+        if src is core._NOT_MODIFIED and tag and prior is not None:
+            return 200, prior
         if not isinstance(src, dict) or not isinstance(src.get("books"), list):
             # An older server can return a different board part. No usable
             # inventory. Negative-cache it for the normal polling interval.
+            _SOURCES.pop(lg, None)
             return 404, b""
-        return 200, gzip.compress(_dump(src), compresslevel=1)
+        raw = gzip.compress(_dump(src), compresslevel=1)
+        if got:
+            _SOURCES[lg] = (got, raw)
+        else:
+            _SOURCES.pop(lg, None)
+        return 200, raw
 
     def refresh():
         try:
@@ -634,6 +646,10 @@ def view(srv, lg, snap):
         current = LIVE.get(lg)
         if current and (current["gen"] or 0) > (gen or 0) and current["stop"] > time.time():
             return 503, b""
+        # Always publish new metadata and expiry checks. Preserve byte identity
+        # only for exact matches so board comparisons, holds and gzip stay warm.
+        if current and new and current["body"] == new["body"]:
+            new["body"] = current["body"]
         LIVE[lg] = new
         return 200, b""
 

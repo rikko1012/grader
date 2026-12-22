@@ -275,3 +275,59 @@ def test_nba_back_to_back_different_opponents_same_utc_day(monkeypatch):
         assert lists._history("nba", rows()[0], {"series": {key: ["778", invalid, point]}}, FIXTURE) == (None, [], None)
     fkey = lists._binding("nfl", rows()[0])
     assert lists._history("nfl", rows()[0], {"series": {fkey: rec}}, FIXTURE) == (None, [], None)
+
+
+def test_inventory_revalidates_reuses_bytes_and_rebinds(monkeypatch):
+    ready(monkeypatch)
+    monkeypatch.setattr(lists, "_SOURCES", {})
+    requests = []
+
+    def source(*args, etag=None, **kwargs):
+        requests.append(etag)
+        if len(requests) == 2:
+            return ws._NOT_MODIFIED, etag
+        doc = document()
+        if len(requests) == 3:
+            doc["books"][0]["rows"][0][11] = 9.5
+            return doc, '"new"'
+        return doc, '"old"'
+
+    monkeypatch.setattr(ws, "call", source)
+    first = lists.view(fake(), "nba", {"gen": 1})
+    monkeypatch.setattr(time, "time", lambda: FIXTURE + 22)
+    second = lists.view(fake(), "nba", {"gen": 2})
+    assert second["body"] is first["body"]
+    assert second["gen"] == 2 and second["at"] == FIXTURE + 22
+    assert second["stop"] == first["stop"] == FIXTURE + lists.FRESH
+    third = lists.view(fake(), "nba", {"gen": 3})
+    assert third["body"] != first["body"]
+    assert json.loads(third["body"])["records"][0]["offer"]["line"] == 9.5
+    assert requests == [None, '"old"', '"old"']
+
+
+def test_early_lock_drops_only_expired_row_inside_inventory_window(monkeypatch):
+    ready(monkeypatch)
+    monkeypatch.setattr(lists, "_SOURCES", {})
+    doc = document()
+    doc["books"][0]["rows"][0].append(FIXTURE + 4)
+    calls = []
+    cached = {}
+
+    def source(*args, **kw):
+        calls.append(time.time())
+        return doc, '"unchanged"'
+
+    def shared(key, fn, ttl):
+        if key not in cached:
+            cached[key] = fn()
+        return cached[key]
+
+    monkeypatch.setattr(ws, "call", source)
+    srv = SimpleNamespace(shared=shared)
+    first = lists.view(srv, "nba", None)
+    assert len(first["cards"]) == 2
+    monkeypatch.setattr(time, "time", lambda: FIXTURE + 4)
+    second = lists.view(srv, "nba", None)
+    assert len(second["cards"]) == 1
+    assert json.loads(second["body"])["records"][0]["offer"]["line"] == 11
+    assert calls == [FIXTURE + 1]
