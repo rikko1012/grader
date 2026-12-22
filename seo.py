@@ -263,49 +263,23 @@ def start_rows(doc, sport):
 
 def _start_row(esc, r):
     """One saved row as the member board's phone card: role, stat, the model's side and chance, the line, the projection, the grade
-    or Lean, the last 5 / 10 / 20 games on the model's side, and a tap-to-read plain-English breakdown. No player, team, matchup or app."""
+    or Lean, and the last 5 / 10 / 20 games on the model's side. No player, team, matchup or app."""
     import landing_multi as lm
     import landing_multi2 as m2
     side = "over" if str(r.get("side")).lower() == "over" else "under"
-    side_word = lm._side(side)
     role = ROLE.get(r.get("role"), r.get("role") or "")
     cells = ""
-    hist_notes = []
     for k, lab in (("l5", "L5"), ("l10", "L10"), ("l20", "L20")):
         h = (r.get("hist") or {}).get(k) or {}
         if h.get("n"):
             v = h.get(side, 0)
             cells += f'<span>{lab}<b class="{m2._tone(v, h["n"])}">{v}<small>/{h["n"]}</small></b></span>'
-            if k == "l10":
-                hist_notes.append(f'{v} of the last {h["n"]} games landed {side_word.lower()} this number')
-    szn = (r.get("hist") or {}).get("szn") or {}
-    if szn.get("n"):
-        sv = szn.get(side, 0)
-        hist_notes.append(f'{sv} of {szn["n"]} on the season')
-    line_num, proj_num = r.get("line"), r.get("proj")
-    gap_html = ""
-    gap_note = ""
-    if isinstance(line_num, (int, float)) and isinstance(proj_num, (int, float)):
-        diff = round(float(proj_num) - float(line_num), 1)
-        if abs(diff) >= 0.05:
-            sign = "+" if diff > 0 else ""
-            gcls = "hi" if (diff > 0 and side == "over") or (diff < 0 and side == "under") else "mu"
-            gap_html = f'<em class="gap {gcls}">{sign}{lm._num(diff)}</em>'
-            rel = "above" if diff > 0 else "below"
-            gap_note = f'Model projection sits {lm._num(abs(diff))} {rel} the posted {lm._num(line_num)} line. '
-    grade_txt = lm._grade(r.get("g"), side)
-    is_lean = not r.get("g")
-    grade_note = (f'Estimate is {r.get("p")}% {side_word}, short of the letter cut-off, so the row stays {grade_txt}.'
-                  if is_lean else
-                  f'Estimate is {r.get("p")}% {side_word} at this exact line, earning a {grade_txt} grade.')
-    why_text = gap_note + grade_note + ((" " + " · ".join(hist_notes).capitalize() + ".") if hist_notes else "")
     return (f'<li class="r"><div class="r-t"><div><p class="who"><em>{esc(m2.LABEL.get(r.get("sport"), ""))}</em>{esc(role)}</p>'
             f'<p class="mk">{esc(r.get("stat", ""))} · {esc(r.get("per", ""))}</p></div>'
-            f'<p class="est"><small class="{side}">{side_word}</small><b>{esc(r.get("p"))}%</b></p></div>'
-            f'<div class="r-m"><p class="ln"><b>{esc(lm._num(line_num))}</b><span>Proj. <b>{esc(lm._num(proj_num))}</b>{gap_html}</span></p>'
-            f'<i class="gr {lm._gcls(r.get("g"))}">{esc(grade_txt)}</i></div>'
-            + (f'<p class="hs" aria-label="Recent games on the model’s side of this line">{cells}</p>' if cells else "")
-            + f'<details class="why-d"><summary>Read the breakdown</summary><p>{esc(why_text)}</p></details>' + "</li>")
+            f'<p class="est"><small class="{side}">{lm._side(side)}</small><b>{esc(r.get("p"))}%</b></p></div>'
+            f'<div class="r-m"><p class="ln"><b>{esc(lm._num(r.get("line")))}</b><span>Proj. <b>{esc(lm._num(r.get("proj")))}</b></span></p>'
+            f'<i class="gr {lm._gcls(r.get("g"))}">{esc(lm._grade(r.get("g"), side))}</i></div>'
+            + (f'<p class="hs" aria-label="Recent games on the model’s side of this line">{cells}</p>' if cells else "") + "</li>")
 
 
 def _build_start(join_url, rv=None):

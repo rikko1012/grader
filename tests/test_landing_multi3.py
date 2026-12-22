@@ -246,7 +246,7 @@ def test_head_plans_checkout_and_legal_links_are_the_earlier_pages(page, monkeyp
     DISCORD = '<a href="https://discord.gg/EDS8SapbtH" target="_blank" rel="noopener">Free Discord</a>'
     assert new.count(DISCORD) == 2 and DISCORD not in old
     assert foot(new).replace(DISCORD, "") == foot(old) and "Not affiliated with" in new and "1-800-GAMBLER" in new
-    assert set(re.findall(r'href="(https?://[^"]+)"', new)) - {"https://discord.gg/EDS8SapbtH", "https://whop.com/1timeesports/about/"} == set(re.findall(r'href="(https?://[^"]+)"', old)) - {u for u in re.findall(r'href="(https?://[^"]+)"', old) if "fonts.g" in u}
+    assert set(re.findall(r'href="(https?://[^"]+)"', new)) - {"https://discord.gg/EDS8SapbtH"} == set(re.findall(r'href="(https?://[^"]+)"', old)) - {u for u in re.findall(r'href="(https?://[^"]+)"', old) if "fonts.g" in u}
     assert plans.words() in re.sub(r"&#x27;", "'", new)
 
 
@@ -341,11 +341,11 @@ def test_device_pictures_are_the_checked_ones(rel):
 def test_only_checked_pictures_ship_and_the_page_weighs_less_than_before(page):
     have = sorted(f"web/landing/{f.name}" for f in (ROOT / "web" / "landing").glob("multi3-*"))
     assert have == sorted(CHECKED_PICTURES)
-    s = text(page)
-    assert 'class="ht"' in s and 'id="ht-t-nba"' in s
+    used = set(re.findall(r"/landing/(multi3-[a-z0-9-]+\.webp)", text(page)))
+    assert used == {f.rsplit("/", 1)[1] for f in have}
     fonts = sum((ROOT / "web" / "v3" / "font" / f).stat().st_size for f in ("inter-latin.woff2", "manrope-latin.woff2"))
-    total = fonts + len(build(page))
-    assert total <= 762_000, total                                    # interactive hero terminal: lighter than screenshot collage
+    total = sum((ROOT / f).stat().st_size for f in have) + fonts + len(build(page))
+    assert total <= 762_000, total                                    # uncompressed page and all: under the earlier page's transfer
 
 
 def test_one_self_contained_page(page):
