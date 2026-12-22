@@ -1616,9 +1616,16 @@
   function researchDoc(rec) {
     try { return researchShared(rec); } catch (e) { return Promise.reject(e); }   /* always a promise, as when it was async */
   }
+  // Same exact identity for prefetched, in-flight and already returned cards.
+  const researchKey = rec => JSON.stringify([rec.sport, rec.offer.platform, rec.offer.offer_id, rec.offer.revision,
+    rec.scout.read_rev, rec.event.id, rec.player.key, rec.market.stat, rec.market.period, rec.offer.line]);
+  function cachedResearch(rec, k = researchKey(rec)) {
+    const had = R.lines[k], age = had && Date.now() - had.at;
+    return had && age >= 0 && age < 15000 && researchKey(had.doc.record) === k ? had.doc : null;
+  }
   function researchShared(rec) {
-    const k = [rec.sport, rec.offer.platform, rec.offer.offer_id, rec.offer.revision, rec.scout.read_rev].join('|'), had = R.lines[k];
-    if (had && Date.now() - had.at < 15000) return Promise.resolve(had.doc);
+    const k = researchKey(rec), doc = cachedResearch(rec, k);
+    if (doc) return Promise.resolve(doc);
     if (LINE_INFLIGHT[k]) return LINE_INFLIGHT[k];
     const p = researchRead(rec, k);
     LINE_INFLIGHT[k] = p;
@@ -2187,7 +2194,7 @@
       await window.scoutStylesReady;
       const hub = await import("/upgrade/hub.js");
       HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        research, researchDoc, chartSvg, addLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, gaRow, gaBlocked, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        research, researchDoc, cachedResearch, chartSvg, addLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, gaRow, gaBlocked, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     await loadState();

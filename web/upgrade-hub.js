@@ -2366,11 +2366,15 @@ export function mount(C) {
     const prevId=box?.dataset?.id, keepScroll=cardOpen()&&prevId&&prevId!==id&&C.siblings(parent).some(x=>key(x)===prevId)?{tab:H.cardTab,v3tab:box?.dataset?.v3tab||null,top:$('hub-card-body')?.scrollTop||0,outer:box?.scrollTop||0}:null;
     clearPendingLine();
     H.detail=id;H.detailDoc=null;H.detailRev=want;H.detailIssue=null;H.detailState='loading';H.detailReload=null;
-    /* ct-1204c (card speed): the read starts before the board and the card repaint, so the network runs while they paint */
-    const pending=C.researchDoc(r);pending.catch(()=>{});
-    const seq=++H.detailSeq;if(!markOpen())paintBoard();paintDetail();
+    // A fresh exact hit paints the finished card synchronously, preserving title focus.
+    const seq=++H.detailSeq, cached=C.cachedResearch?.(r);
     try {
-      const doc=await pending;
+      let doc=cached;
+      if(!cached){
+        const pending=C.researchDoc(r);pending.catch(()=>{});
+        if(!markOpen())paintBoard();paintDetail();
+        doc=await pending;
+      } else if(!markOpen())paintBoard();
       const fresh=rec(id);
       if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want)return;
       if(!doc?.record||key(doc.record)!==id||detailRev(doc.record)!==want){
@@ -3052,10 +3056,22 @@ export function mount(C) {
       const g=x.market.stat+'|'+x.market.period;if(!groups.has(g))groups.set(g,[]);groups.get(g).push(x);});
     return [...groups.entries()].map(([g,list])=>{
       if(g===r.market.stat+'|'+r.market.period)return r;
-      const lines=[...new Set(list.map(x=>Number(x.offer.line)))].sort((a,b)=>a-b),mid=lines[Math.floor((lines.length-1)/2)];
-      const score=l=>{const at=list.filter(x=>Number(x.offer.line)===l);return [new Set(at.map(x=>x.offer.platform)).size,at.some(pk)?1:0,-Math.abs(l-mid)];};
-      const best=lines.reduce((a,l)=>{const sa=score(a),sl=score(l);for(let i=0;i<3;i++){if(sl[i]!==sa[i])return sl[i]>sa[i]?l:a;}return a;},lines[0]);
-      const at=list.filter(x=>Number(x.offer.line)===best);
+      // Index each line once. Preserve platform count, standard, median and lower-line tie breaks.
+      const byLine=new Map();
+      for(const x of list){
+        const line=Number(x.offer.line);
+        if(!byLine.has(line))byLine.set(line,[]);
+        byLine.get(line).push(x);
+      }
+      const lines=[...byLine.keys()].sort((a,b)=>a-b),mid=lines[Math.floor((lines.length-1)/2)];
+      let at, best;
+      for(const line of lines){
+        const rows=byLine.get(line);
+        const score=[new Set(rows.map(x=>x.offer.platform)).size,rows.some(pk)?1:0,-Math.abs(line-mid)];
+        if(!best||score[0]>best[0]||score[0]===best[0]&&(score[1]>best[1]||score[1]===best[1]&&score[2]>best[2])){
+          at=rows;best=score;
+        }
+      }
       return at.find(x=>x.offer.platform===r.offer.platform)||at.find(pk)||at[0];
     });
   }
