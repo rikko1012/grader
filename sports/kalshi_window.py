@@ -46,7 +46,7 @@ def waiting(job, now):
             # entire sweep. Read but never mutate this budget from the scheduler.
             if os.getenv("SCOUT_KALSHI_RECOVERY_1214", "1") == "1":
                 last, streak = db.execute("SELECT last_limit,streak FROM kalshi_gate WHERE id=1").fetchone()
-                if last > 0 and streak >= 2 and 0 <= now - last < 600:
+                if last > 0 and streak >= 2 and 0 <= now - last < pace.recovery_seconds(streak):
                     n, first = db.execute(
                         "SELECT COUNT(*),MIN(at) FROM kalshi_recent WHERE at>?", (now - 60,)
                     ).fetchone()
@@ -123,7 +123,13 @@ def scheduled(leagues, now):
     previous = cycle.last_cycle()
     state = previous.get("state")
     when = previous.get("next_retry", 0)
-    recovery = state == "deferred" and 0 < when <= now < when + 1800
+    # An already-earned retry can sit behind the archive or a model job for
+    # 30+ minutes. Within the original hourly credit, use just the shared
+    # single batch rather than falling through to 19 more discovery reads.
+    deadline = when + 1800
+    if pace.resume_enabled():
+        deadline = max(deadline, previous.get("checked_at", when) + 3600)
+    recovery = state == "deferred" and 0 < when <= now < deadline
     elapsed = now - previous.get("checked_at", now)
     if state not in ("partial", "deferred") or when > now or not 0 <= elapsed <= 86400:
         return None

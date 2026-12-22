@@ -106,6 +106,17 @@ def _until(c):
     return max((row[0] or 0) if row else 0, net.holds().get(HOST, 0))
 
 
+def resume_enabled():
+    return os.getenv("SPORTS_KALSHI_RESUME_1222", "1") == "1"
+
+
+def recovery_seconds(streak):
+    # Repeated throttles were followed by a fresh burst at the next 10-minute
+    # hot sweep. Keep the existing four-per-minute ceiling for two more hot
+    # cycles after a third rejection. Never shorten a provider hold.
+    return 1800 if streak >= 3 and resume_enabled() else 600
+
+
 def _window(c, now, sent=False):
     """After repeated limits, share four sends per minute across all workers.
 
@@ -118,7 +129,7 @@ def _window(c, now, sent=False):
         return 0
     last, streak = c.execute("SELECT last_limit, streak FROM kalshi_gate WHERE id=1").fetchone()
     archive = os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("SCOUT_HISTORY_PACE_1214") == "1"
-    if not archive and not (streak >= 2 and 0 < last and 0 <= now-last < 600):
+    if not archive and not (streak >= 2 and 0 < last and 0 <= now-last < recovery_seconds(streak)):
         return 0
     c.execute("CREATE TABLE IF NOT EXISTS kalshi_recent(at REAL PRIMARY KEY)")
     c.execute("DELETE FROM kalshi_recent WHERE at <= ?", (now - 60.,))
@@ -136,9 +147,9 @@ def before(url):
         with closing(_open()) as c, c:
             now = time.time()
             stop = max(_until(c), _window(c, now), _peer_turn(c, now))
-            slot, last = c.execute("SELECT slot,last_limit FROM kalshi_gate WHERE id=1").fetchone()
+            slot, last, streak = c.execute("SELECT slot,last_limit,streak FROM kalshi_gate WHERE id=1").fetchone()
             # Keep the source's gap in recovery even for overlapping workers.
-            gap = max(net._GAPS.get(HOST, 0), GAP, 5 if 0 < last and 0 <= now-last < 600 else 0)
+            gap = max(net._GAPS.get(HOST, 0), GAP, 5 if 0 < last and 0 <= now-last < recovery_seconds(streak) else 0)
             when = max(now, slot + gap) if slot and slot <= now + 30 else now
             if stop > now or when - now > MAX_WAIT:
                 c.execute("UPDATE kalshi_gate SET deferred=deferred+1 WHERE id=1")

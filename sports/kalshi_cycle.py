@@ -61,9 +61,14 @@ def leagues(items):
         # stale league has not read a series in hours. Give the next scheduled discovery
         # to the long-stale league while the other is fresh. Never create a request, shorten
         # a hold or monopolize the turn if both leagues are stale.
-        if last_at == limited and 0 < last_ok < first_ok and os.getenv("SPORTS_KALSHI_STALE_FIRST_1222", "1") == "1":
+        if last_at == limited and os.getenv("SPORTS_KALSHI_STALE_FIRST_1222", "1") == "1":
             now = time.time()
-            if 0 <= now - first_ok < 7200 <= now - last_ok and last_at <= now:
+            # The NFL can have current, persisted game-window quotes while
+            # both discovery passes are many hours old. Use real price times
+            # for scheduling only, never to claim discovery success.
+            prices = price_times() if pace.resume_enabled() and pace.player_window() else {}
+            fresh = [max(marks[lg][1], prices.get(lg, 0)) for lg in ordered]
+            if 0 < fresh[1] < fresh[0] and 0 <= now - fresh[0] < 7200 <= now - fresh[1] and last_at <= now:
                 return ordered[::-1]
         if last_at == limited and first_at == first_ok and last_ok < first_ok < limited:
             # Incremental recovery also reports "partial", but only refreshes
@@ -77,8 +82,24 @@ def leagues(items):
 
 
 def order(lg, mapping):
-    seen=_ages()
-    return sorted(mapping.items(),key=lambda pair:seen.get((lg,pair[0]),0))
+    if not pace.resume_enabled():
+        seen = _ages()
+        return sorted(mapping.items(), key=lambda pair: seen.get((lg, pair[0]), 0))
+    # A rejected series goes to the back immediately. Once a peer has
+    # succeeded, restore its position based on the last real completion.
+    # Never-attempted siblings still go first. A second rejection sends the
+    # series back again, so it cannot monopolize a one-request window.
+    rows = _read("SELECT league,series,attempt,complete,state FROM prop_series_progress LIMIT 64", [])
+    history = {series: (at, ok, state) for league, series, at, ok, state in rows
+               if league == lg and series in mapping and all(
+                   type(v) in (int, float) and math.isfinite(v) for v in (at, ok))}
+    newest = max((ok for at, ok, state in history.values()), default=0)
+
+    def priority(pair):
+        at, ok, state = history.get(pair[0], (0, 0, None))
+        return (ok if state == "limited" and at < newest else at, at)
+
+    return sorted(mapping.items(), key=priority)
 
 
 def record(lg, results):
