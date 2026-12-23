@@ -1547,7 +1547,9 @@ export function mount(C) {
   /* every app and sportsbook with this prop, for Grader's side: this card's own app first, then the best one, marked; another app's easier
      line is named. Which one is best is the server's answer (props[key][side]) and nothing here re-ranks it; a line on the row's own number
      shows no second number. */
-  function cardBooks(r) {
+  /* the footer's room for books: the card's inner width less the props link, the star and the add button */
+  const cardRoom=(more,sub)=>{const w=Math.min(innerWidth,1100);return (w>=700?(w-30)/2:w-20)-(w<390?16:20)-(more?emOf(`+${more} props`)*12.5+8:0)-(sub?24:40)-44;};
+  function cardBooks(r,room=212) {
     const cmp=compareCell(r), tag=/^<button [^>]*>/.exec(cmp)[0].replace('class="h-compare','class="pc-books h-compare'), count=/<b[^>]*>([^<]*)<\/b>/.exec(cmp)?.[1]||'';
     const own=r.offer.platform, L=Number(r.offer.line), b=bestOf(r), sd=r.scout.side?nfSide(r):null, list=[], seen=new Set();
     const mine=(q,x)=>{const v=q.offer[x];return !v?.offered?null:num(v.price)?String(v.price):num(v.ask)?String(v.ask):num(v.payout)&&Math.abs(v.payout-1)>1e-9?v.payout.toFixed(2)+'x':'';};
@@ -1558,11 +1560,21 @@ export function mount(C) {
     const mineAt=x=>x.book===own&&x.line===L, rank=x=>mineAt(x)?0:top(x)?1:PICKEM.includes(x.book)?2:x.line===L?3:4;
     if(!r.comparison_only&&!list.some(mineAt))list.push({book:own,label:BOOK_SHORT[own]||r.offer.platform_label,line:L,over:'',under:''});
     list.sort((x,y)=>rank(x)-rank(y));
-    const one=x=>{const px=sd?cardPrice(x.book,sd==='over'?x.over:x.under):[['O',x.over],['U',x.under]].map(([n,v])=>v==null?'':(t=>t&&n+' '+t)(cardPrice(x.book,v))).filter(Boolean).join(' · ');
-      return `<span class="pc-b${mineAt(x)?' is-own':''}${top(x)?' is-best':''}">${H.research?.bookLogo?.(x.book)||''}${mineAt(x)||!H.research?.bookLogo?.(x.book)?`<i class="pc-nologo">${esc(x.label)}</i>`:''}${x.line!==L?`<i class="pc-ln">${esc(x.line)}</i>`:''}${px?`<em>${esc(px)}</em>`:''}${top(x)?`<i class="pc-mark">${better?'Better line':'Best'}</i>`:''}</span>`;};
+    const priceOf=x=>sd?cardPrice(x.book,sd==='over'?x.over:x.under):[['O',x.over],['U',x.under]].map(([n,v])=>v==null?'':(t=>t&&n+' '+t)(cardPrice(x.book,v))).filter(Boolean).join(' · ');
+    const logoOf=x=>H.research?.bookLogo?.(x.book)||'', markOf=(x,short)=>top(x)?better?short?'Better':'Better line':'Best':'';
+    const one=(x,short)=>{const px=short?'':priceOf(x), logo=logoOf(x);
+      return `<span class="pc-b${mineAt(x)?' is-own':''}${top(x)?' is-best':''}">${logo}${mineAt(x)||!logo?`<i class="pc-nologo">${esc(x.label)}</i>`:''}${x.line!==L?`<i class="pc-ln">${esc(x.line)}</i>`:''}${px?`<em>${esc(px)}</em>`:''}${top(x)?`<i class="pc-mark">${markOf(x,short)}</i>`:''}</span>`;};
+    const wideOf=(x,short)=>[x.line!==L?String(x.line):'',short?'':priceOf(x),markOf(x,short)].filter(Boolean).reduce((s,t)=>s+5+emOf(t)*12.5,logoOf(x)?18:emOf(x.label)*12.5);
     const quote=r.comparison_only||r.exchange_only?`<span class="pc-b">${H.research?.bookLogo?.(own)||`<i class="pc-nologo">${esc(BOOK_SHORT[own]||r.offer.platform_label)}</i>`}${bookPriceSummary(r)}</span>`:'';
     const n=Math.max(/^(\d+) books?$/.exec(count)?.[1]||0,new Set(list.map(x=>x.book)).size), read=age(r.offer.seen_at).replace(' ago','').replace('Just now','now').replace('Time unavailable','');
-    return `${tag}<span class="pc-list">${quote||list.map(one).join('')}</span><strong>${[n>1?n+' books':quote||H.research?.bookLogo?.(own)?esc(r.offer.platform_label):'',read].filter(Boolean).join(' · ')}</strong></button>`;
+    const say=[n>1?n+' books':quote||H.research?.bookLogo?.(own)?r.offer.platform_label:'',read].filter(Boolean).join(' · ');
+    if(quote)return `${tag}<span class="pc-list">${quote}</span><strong>${esc(say)}</strong></button>`;
+    /* what fits, in this order: this row's app, the best one, the count with the time of the last read, further books */
+    const lead=list.filter((x,i)=>!i||top(x)), short=lead.reduce((s,x)=>s+10+wideOf(x),-10)>room, shown=new Set(lead);
+    let left=room-lead.reduce((s,x)=>s+10+wideOf(x,short&&!mineAt(x)),-10);
+    const counted=emOf(say)*12.5+10<=left;if(counted)left-=emOf(say)*12.5+10;
+    if(counted)for(const x of list)if(!shown.has(x)&&wideOf(x)+10<=left){shown.add(x);left-=wideOf(x)+10;}
+    return `${tag}<span class="pc-list">${list.filter(x=>shown.has(x)).map(x=>one(x,short&&!mineAt(x))).join('')}</span>${counted?`<strong>${esc(say)}</strong>`:''}</button>`;
   }
   /* today: the hour; the next six days: the weekday; later: the date */
   function cardWhen(iso) {
@@ -1601,7 +1613,7 @@ export function mount(C) {
         `<span class="pc-l2"><small>${meta}</small><span class="pc-stat">${kd?`<i class="pc-kind">${esc(kd)}</i>`:''}${esc(r.market.stat_label)}${per?` <i>${esc(per)}</i>`:''}</span></span></button></td>`+
       `<td class="pc h-c-scout"><div class="pc-seal">${seal.html}</div>${own.join('')}</td>`+
       (past.length?`<td class="pc h-c-hits">${past.join('')}</td>`:'')+
-      `<td class="pc h-c-compare">${cardBooks(r)}${more?`<button class="h-prop-toggle" data-hub="player-props" data-id="${esc(bk)}" aria-expanded="${propsOpen}" aria-label="${propsOpen?'Hide':'Show'} ${more} more ${more===1?'prop':'props'} for ${name}">${propsOpen?'−':'+'}${more} ${more===1?'prop':'props'}</button>`:''}`+
+      `<td class="pc h-c-compare">${cardBooks(r,cardRoom(more,sub))}${more?`<button class="h-prop-toggle" data-hub="player-props" data-id="${esc(bk)}" aria-expanded="${propsOpen}" aria-label="${propsOpen?'Hide':'Show'} ${more} more ${more===1?'prop':'props'} for ${name}">${propsOpen?'−':'+'}${more} ${more===1?'prop':'props'}</button>`:''}`+
         `${sub?'':`<button class="h-star" data-hub="watch" data-id="${k}" aria-label="Watch ${name}" aria-pressed="${watched}">${watched?'★':'☆'}</button>`}${addControl(r)}</td></tr>`;
   }
   /* UI_NEXT: the row's Lines cell. One line = the app's name; more = a button that opens the ladder under the row, with the number
