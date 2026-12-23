@@ -26,7 +26,6 @@ import json
 import os
 import time
 
-import grade_every
 import workspace_books as wb
 import book_providers as bp
 import workspace_ev as we
@@ -231,7 +230,7 @@ def edges(srv, sport, recs, now):
             evidence = _comparison_evidence(r, sides, priced, priced_at, now)
             if evidence:
                 row["evidence"] = evidence
-        sd = grade_every.shown_side(sport, app, o.get("offer_id")) or s.get("side")     # ap-1: the side the member's row shows
+        sd = s.get("side")
         if sd in ("over", "under") and sd != fav["side"]:
             if sd in got:
                 row["scout"] = got[sd]

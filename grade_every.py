@@ -1019,12 +1019,6 @@ def mark(sport):
     return (_OUT.get((sport, None)) or {}).get("id") if enabled() else None
 
 
-def shown_side(sport, app, rid):
-    """Grader's side members see on a line graded here (the last board made), or None: a dict read, nothing is graded again."""
-    got = ((_OUT.get((sport, None)) or {}).get("rows") or {}).get((str(app), str(rid))) if enabled() else None
-    return got[2] if got else None
-
-
 def member_row(sport, rec):
     """One board or tab record with the grade and stake the board shows, for the card's list of every app's line."""
     base = _OUT.get((sport, None)) if enabled() else None
