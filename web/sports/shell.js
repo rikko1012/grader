@@ -48,20 +48,21 @@
 
   // owner 2026-11-30: a signed-in visitor without access also sees every plan (the esports server's /auth/me 'plans' list:
   // name, price, checkout link). Plain links to Whop checkout.
+  function payPage(u) { return typeof u === "string" && /^\/pay\?plan=[a-z]+$/.test(u) ? u : ""; }       // our own pay page (Whop's form in it), when the server names it
   function planOpts(list) {
     var ps = (Array.isArray(list) ? list : []).filter(function (p) {
       return p && typeof p.checkout === "string" && /^https:\/\/whop\.com\/[^\s"<>]*$/.test(p.checkout);
     }).slice(0, 12);
     if (!ps.length) return "";
     return '<div class="sw-plans"><p>Or choose a plan on Whop</p><div class="sw-plans-l">' + ps.map(function (p) {
-      return '<a class="sw-plan' + (p.featured ? " ft" : "") + '" href="' + esc(p.checkout) + '"><b>' + esc(p.name) + "</b><span>" +
+      return '<a class="sw-plan' + (p.featured ? " ft" : "") + '" href="' + esc(payPage(p.pay) || p.checkout) + '"><b>' + esc(p.name) + "</b><span>" +
         esc(p.price) + (p.per ? " <i>" + esc(p.per) + "</i>" : "") + "</span>" + (p.note ? "<small>" + esc(p.note) + "</small>" : "") + "</a>";
     }).join("") + "</div></div>";
   }
 
   function gate(el, info) {
     // review 2026-11-30: 'join' (the Monthly checkout), never 'upgrade' (the Whop app page); only a whop.com link is drawn
-    var up = info && typeof info.join === "string" && /^https:\/\/whop\.com\/[^\s"<>]*$/.test(info.join) ? info.join : "";
+    var up = info && payPage(info.join_pay) || (info && typeof info.join === "string" && /^https:\/\/whop\.com\/[^\s"<>]*$/.test(info.join) ? info.join : "");
     el.innerHTML = '<section class="sw-gate" aria-labelledby="sw-gate-h"><h1 id="sw-gate-h">Prop Grader Sports is for members</h1>' +
       "<p>Sign in with your Prop Grader membership to open the NBA and NFL workspace.</p>" +
       '<p><a class="sw-btn sw-btn-primary" href="/auth/login">Sign in</a>' +

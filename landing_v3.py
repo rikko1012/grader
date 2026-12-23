@@ -1056,6 +1056,12 @@ def _seo_on():
 # A browser that sends Global Privacy Control or Do Not Track loads nothing. SCOUT_WHOP_PIXEL=0 = the page of before.
 WHOP_PIXEL_ACCOUNT = "biz_DUcXFafFOEEKqo"
 WHOP_PIXEL_HOST = "https://t.whop.tw"
+# The pixel links its visitor to a whop.com page by itself, never to a page of ours. A tap on a plan button that leads to our pay page hands the same
+# id over (pay.py takes it from there), so an ad is credited with a sale made there too. The address is as before half a second later.
+PIXEL_PAY = ('document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest(\'a[href^="/pay?"]\'),'
+             'm=/(?:^|; )_wuid=(wuid_[A-Za-z0-9_-]{1,128})(?:;|$)/.exec(document.cookie),h=a&&a.getAttribute("href");'
+             'if(!h||!m||h.indexOf("wuid=")>0)return;a.setAttribute("href",h+"&wuid="+m[1]);'
+             'setTimeout(function(){a.setAttribute("href",h)},500)},true);')
 WHOP_PIXEL = ('<script>if(!(navigator.globalPrivacyControl||navigator.doNotTrack==="1"||window.doNotTrack==="1")){'
               '!function(w,d,s,u,n,a,b){if(w[n])return;a=w[n]={q:[],t:+new Date,s:[],o:u,track:function(){a.q.push([+new Date]'
               '.concat([].slice.call(arguments)))},setScope:function(){a.s=[].slice.call(arguments).filter(function(x){return '
@@ -1063,7 +1069,7 @@ WHOP_PIXEL = ('<script>if(!(navigator.globalPrivacyControl||navigator.doNotTrack
               'return{track:function(){a.q.push([+new Date].concat([].slice.call(arguments)).concat([{__scope:c}]))}}}};'
               'b=d.createElement(s);b.async=1;b.src=u+"/s.js";d.getElementsByTagName(s)[0].parentNode.insertBefore(b,'
               'd.getElementsByTagName(s)[0])}(window,document,"script","%s","whop");'
-              'whop.setScope("%s");whop.track("page");}</script>' % (WHOP_PIXEL_HOST, WHOP_PIXEL_ACCOUNT))
+              'whop.setScope("%s");whop.track("page");%s}</script>' % (WHOP_PIXEL_HOST, WHOP_PIXEL_ACCOUNT, PIXEL_PAY))
 
 
 def whop_pixel_on(env=None):

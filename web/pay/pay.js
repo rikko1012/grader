@@ -28,12 +28,30 @@
       'whop-CheckoutTotal': {width: '100%', textAlign: 'left', fontSize: '20px', lineHeight: '25px'},
       'whop-CheckoutPriceContext': {display: 'block', textAlign: 'left', fontSize: '12.5px', lineHeight: '17px', color: '#a3adbb'},
       'whop-EmailInput': {fontSize: '16px', backgroundColor: '#1c2026', borderRadius: '12px'},
+      // A buyer Whop knows: "Welcome back" with "Not you?", or the code from their email. Whop writes these at 12 pixels; they are what tells
+      // somebody whose card is about to pay. (EmailNotYou is in the form's own list of names, read Dec 24, 2026, and not yet in Whop's docs.)
+      ...Object.fromEntries(['EmailNotYou', 'EmailSignOut', 'EmailSignIn'].map(n => ['whop-' + n, {color: '#72c6ff', fontSize: '14px', fontWeight: '600', minHeight: '44px'}])),
+      'whop-EmailCodeHint': {fontSize: '14px', lineHeight: '20px', color: '#cbd4e0'},
+      'whop-EmailSignInError': {fontSize: '13px', lineHeight: '18px'},
       'whop-PaymentMethods': {backgroundColor: 'transparent', borderRadius: '14px'},
       'whop-CardFieldGroup': {backgroundColor: '#1c2026', borderRadius: '12px'},
       'whop-AddressGroup': {backgroundColor: '#1c2026', borderRadius: '12px'},
       'whop-CheckoutPayButton': {backgroundColor: '#5cb1ff', color: '#071019', borderRadius: '14px', fontWeight: '700', boxShadow: 'inset 0 1px 0 rgba(255,255,255,.5), 0 10px 26px rgba(50,140,255,.2)'},
     },
   };
+  /* Which ad brought a buyer is known by the Whop Pixel's visitor id. On our own address that id lives in the pixel's cookie; this page is on
+     another address, so our plan button sent it along (landing_v3.PIXEL_PAY). It goes where the pixel looks for it and out of the address bar.
+     Nobody is followed who asks not to be, and never in the app. */
+  const quiet = Boolean(navigator.globalPrivacyControl || navigator.doNotTrack === '1' || window.doNotTrack === '1'), pixel = D.pixel === true && !quiet;
+  const here = new URL(location.href), visitor = here.searchParams.get('wuid');
+  if (visitor !== null) {
+    here.searchParams.delete('wuid');
+    history.replaceState(history.state, '', here);
+    if (pixel && /^wuid_[\w-]{1,128}$/.test(visitor)) try {
+      document.cookie = '_wuid=' + visitor + '; path=/; max-age=63072000; SameSite=Lax; Secure';
+      localStorage.setItem('_wuid', visitor);
+    } catch { /* storage is blocked: the pixel starts with a new visitor */ }
+  }
   const say = text => { $('#say').textContent = text; };
   let plan = D.plans.find(p => p.key === D.plan), run = 0, whop, checkout, script, timer, pause;
 
@@ -81,7 +99,7 @@
       back.searchParams.set('plan', plan.key);
       if (D.place !== 'site') back.searchParams.set('from', 'app');
       for (const [k, v] of tags) from[UTM[k]] = v;
-      whop = whop || window.WhopElements({appearance: LOOK, skipPixel: true});
+      whop = whop || window.WhopElements({appearance: LOOK, skipPixel: !pixel});
       checkout = whop.checkout.create({plan: plan.plan, returnUrl: back.href, attribution: from, onComplete: r => now() && done(r)});
       const box = $('#whop').appendChild(document.createElement('div'));
       checkout.create('checkout', {

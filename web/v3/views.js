@@ -567,6 +567,7 @@
     return '<b>' + srch + n + ' upcoming with prices</b>' + (parts.length ? ' · ' + esc(parts.join(' · ')) : '') + (st ? ' · ' + esc(st) : '');
   }
   /* owner 2026-11-30: a signed-in visitor without access also sees every plan (the server's plans.py list in the 401 answer) */
+  function payPage(u) { return typeof u === 'string' && /^\/pay\?plan=[a-z]+$/.test(u) ? u : ''; }       // our own pay page (Whop's form in it), when the server names it
   function planOpts(list) {
     var ps = (Array.isArray(list) ? list : []).filter(function (p) {
       return p && typeof p.checkout === 'string' && /^https:\/\/whop\.com\/[^\s"<>]*$/.test(p.checkout);
@@ -574,11 +575,11 @@
     if (!ps.length) return '';
     return '<span class="v3x-plans">' + ps.map(function (p) {
       var terms = p.text ? ': ' + p.text + (p.note && !p.featured ? '. ' + p.note : '') : ' ' + (p.price || '') + (p.per ? ' ' + p.per : '');
-      return '<a class="v3x-link" href="' + esc(p.checkout) + '">' + esc(p.name + terms) + '</a>';
+      return '<a class="v3x-link" href="' + esc(payPage(p.pay) || p.checkout) + '">' + esc(p.name + terms) + '</a>';
     }).join(' ') + '</span>';
   }
   function authHtml() {
-    var up = AUTH && /^https:\/\/whop\.com\/[^\s"<>]*$/.test(AUTH.join || '') ? AUTH.join : '';     // the Monthly checkout, never the app page
+    var up = AUTH && payPage(AUTH.join_pay) || (AUTH && /^https:\/\/whop\.com\/[^\s"<>]*$/.test(AUTH.join || '') ? AUTH.join : '');     // the Monthly checkout, never the app page
     return '<p class="v3x-empty v3x-auth" role="alert">' + (AUTH.signed_in
       ? 'This Whop account does not include the Grader, so prices are not loaded.' + (up ? ' <a class="v3x-link" href="' + esc(up) + '">Join on Whop</a>' : '') +
         (AUTH.plans ? ' ' + planOpts(AUTH.plans) : '')
