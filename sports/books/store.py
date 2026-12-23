@@ -6,6 +6,7 @@ so a shared database never collides with HLTV / LoL tables. Times are UTC ISO st
 
   sports_book_quotes          IMMUTABLE history: a row when an offer is first seen, when its price or status changes,
                               and a 'removed' row when a complete fetch of its game no longer lists it. Never updated.
+                              prev_seen_at: when the price it replaces was last seen (the cheap mark that ends each run)
   sports_book_offer_state     per offer: its latest quote and when it was last SEEN (observation time - this is what
                               staleness is measured from; a quote unchanged for an hour was still seen a minute ago)
   sports_book_events          provider game -> canonical game (ESPN event id), as listed
@@ -13,6 +14,7 @@ so a shared database never collides with HLTV / LoL tables. Times are UTC ISO st
   sports_book_provider_state  health + backoff per provider: cooldown, failure streak, last success / error, credits
   sports_book_schedule        when each provider's game is next due
   sports_book_lease           one worker at a time (an expiring lease, taken atomically)
+  sports_book_archive         finished games' quote + state rows, compressed and verified (quote_archive.py)
 
 Line correctness (sports/LINE_CORRECTNESS.md, same rules as the canonical store):
   - an offer's CURRENT quote = sports_book_offer_state.last_quote_id; a quote row is written only when price / status
@@ -72,6 +74,9 @@ CREATE TABLE IF NOT EXISTS sports_book_settings (key TEXT PRIMARY KEY, value TEX
 MIGRATIONS = (                                     # additive columns, applied by connect() when missing
     ("sports_book_quotes", "late", "INTEGER NOT NULL DEFAULT 0"),
     ("sports_book_offer_state", "last_provider_updated_at", "TEXT"),
+    # storage-room-1222: when the offer's PREVIOUS quote was last seen. The state's last_seen_at moves on with a change, so
+    # without this the end of every earlier price's run was lost (quote_archive.as_of). NULL on older rows.
+    ("sports_book_quotes", "prev_seen_at", "TEXT"),
 )
 QUOTE_COLS = ("offer_key", "observed_at", "fetch_id", "provider", "book", "jurisdiction", "league", "event_key",
               "provider_event_id", "event_name", "home", "away", "start", "player", "player_key", "provider_player_id",
@@ -272,6 +277,8 @@ def _quote_row(o, fid, t, event_key, status=None, removed=False):
 
 _INSERT_Q = (f"INSERT INTO sports_book_quotes ({', '.join(QUOTE_COLS)}) "
              f"VALUES ({', '.join('?' for _ in QUOTE_COLS)})")
+_INSERT_NEXT = (f"INSERT INTO sports_book_quotes ({', '.join(QUOTE_COLS)}, prev_seen_at) "
+                f"VALUES ({', '.join('?' for _ in QUOTE_COLS)}, ?)")
 
 
 _INSERT_LATE = (f"INSERT INTO sports_book_quotes ({', '.join(QUOTE_COLS)}, late) "
@@ -335,7 +342,7 @@ def save_offers(db, fid, provider, league, provider_event_id, event_key, offers,
                     db.insert(_INSERT_LATE,
                               _quote_row(o, fid, t, event_key))
                     continue
-            qid = db.insert(_INSERT_Q, _quote_row(o, fid, t, event_key))
+            qid = db.insert(_INSERT_NEXT, (*_quote_row(o, fid, t, event_key), st["last_seen_at"] if st is not None else None))
             new += 1
             db.execute("INSERT INTO sports_book_offer_state (offer_key, provider, provider_event_id, league, event_key, "
                        "player_key, market, last_quote_id, last_status, first_seen_at, last_seen_at, last_fetch_id, "
@@ -347,14 +354,14 @@ def save_offers(db, fid, provider, league, provider_event_id, event_key, offers,
                        (k, provider, provider_event_id, league, event_key, o["player_key"], o["market"], qid,
                         o["status"], t, t, fid, src))
         if complete:
-            gone = db.all("SELECT s.offer_key, s.last_quote_id FROM sports_book_offer_state s WHERE s.provider = ? AND "
+            gone = db.all("SELECT s.offer_key, s.last_quote_id, s.last_seen_at FROM sports_book_offer_state s WHERE s.provider = ? AND "
                           "s.provider_event_id = ? AND s.last_status != 'removed' AND s.last_seen_at <= ?",
                           (provider, provider_event_id, t))
             for g in gone:
                 if g["offer_key"] in seen:
                     continue
                 last = db.one("SELECT * FROM sports_book_quotes WHERE id = ?", (g["last_quote_id"],))
-                qid = db.insert(_INSERT_Q, _quote_row(last, fid, t, event_key, removed=True))
+                qid = db.insert(_INSERT_NEXT, (*_quote_row(last, fid, t, event_key, removed=True), g["last_seen_at"]))
                 db.execute("UPDATE sports_book_offer_state SET last_quote_id = ?, last_status = 'removed', "
                            "last_seen_at = ?, last_fetch_id = ?, last_provider_updated_at = NULL WHERE offer_key = ?",
                            (qid, t, fid, g["offer_key"]))

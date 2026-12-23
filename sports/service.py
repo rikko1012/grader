@@ -974,8 +974,9 @@ def storage_runway_state(o):
         from forecast_feedback import opportunity, storage_runway as sr
         if not sr.on():
             return None
-        from . import expansion_exchanges, storage_room
+        from . import disk_room, expansion_exchanges, storage_room
         from .config import DATA_DIR
+        disk_room.fit_trials(DATA_DIR / "new_sports")     # the limit the writers apply (storage-room-1222)
         sizes, limits = sr.sports_limits(o, opportunity.CAP, storage_room.pg04_cap(DATA_DIR), expansion_exchanges.DB_MAX_BYTES)
         if not sizes:
             return None

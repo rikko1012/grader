@@ -998,6 +998,7 @@ def cmd_books(a, con):
                     out["supplemental_books"] = supplemental_leagues.tick(budget, out)
         except Exception as exc:
             out["supplemental_books"] = {"state": "unavailable", "reason": type(exc).__name__}
+    out["quote_archive"] = _archive_books(budget)
     out["resolver_builds"] = resolvers.builds
     out["time"] = budget.report()
     out["rss_mb"] = rss_mb()
@@ -1005,6 +1006,28 @@ def cmd_books(a, con):
     if a.leagues and all("ingestion paused" in str((out.get(lg) or {}).get("error") or "") for lg in a.leagues):
         raise SystemExit(3)
     return out
+
+
+def _archive_books(budget):
+    """storage-room-1222: a few seconds of moving finished games' prices into verified blocks (books/quote_archive.py), last in
+    the books job and under its lease. It never fails the job, and it also runs while ingestion is paused, when space matters most."""
+    from .books import quote_archive, store as book_store, worker as book_worker
+    if not quote_archive.on() or budget.over():
+        return {"state": "off" if not quote_archive.on() else "no time"}
+    try:
+        db = book_store.connect()
+        try:
+            if db.pg or not book_store.take_lease(db, book_worker.HOLDER, book_worker.LEASE_TTL_S):
+                return {"state": "busy"}
+            try:
+                left = budget.left()
+                return quote_archive.run(db, budget_s=quote_archive.SLICE_S if left is None else min(quote_archive.SLICE_S, left))
+            finally:
+                book_store.release_lease(db, book_worker.HOLDER)
+        finally:
+            db.close()
+    except Exception as exc:                            # noqa: BLE001 - prices were already read and stored
+        return {"state": "failed", "error": f"{type(exc).__name__}: {str(exc)[:160]}"}
 
 
 def _ingest_games(lg, player_window=None):

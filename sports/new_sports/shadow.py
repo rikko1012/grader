@@ -372,6 +372,7 @@ def _run_limits(root, env, explicit):
     if explicit is not None or str(env.get("NS_RECEIPT_HEADROOM_1215", "1")).strip().lower() in {
             "0", "off", "no", "false"}:
         return caps
+    from .. import disk_room
     try:
         usage = shutil.disk_usage(root)
     except OSError:
@@ -381,8 +382,20 @@ def _run_limits(root, env, explicit):
     # A shrinking or unknown volume automatically loses the extension.
     if (0 < usage.free <= usage.total
             and usage.free - max(8_000_000_000, usage.total * 0.2) >= sum(HOT_CAPS_MB.values()) * 1e6):
-        return HOT_CAPS_MB.copy()
+        caps = HOT_CAPS_MB.copy()
+    # storage-room-1222: a share of the real disk. The step above went from 6144 MB straight back to 512 when the room fell
+    # under it; this one slides down to the size already stored.
+    space = disk_room.room(root, env)
+    if space[0]:
+        for store, name in _store_files().items():
+            live = _live_mb(Path(root) / name) or 0.0
+            caps[store] = round(max(caps[store], disk_room.limit(live * 1e6, store, space) / 1e6), 3)
     return caps
+
+
+def _store_files():
+    from . import forecast, settle
+    return {"forecasts": forecast.DB_NAME, "settlements": settle.DB_NAME, "ledger": LEDGER}
 
 
 # ---------------------------------------------------------------- the run
@@ -393,10 +406,12 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
     env = os.environ if env is None else env
     if env.get(ENV_FLAG) != "1":
         return {"job": RUNNER, "status": "disabled"}
+    from .. import disk_room
     from . import discover, forecast, identity, settle, shadow_population
     from .catalog import NEW_SPORTS
     root = Path(root)
     caps = _run_limits(root, env, store_caps_mb)
+    disk_room.fit_trials(root, env)
     t0 = clock()
     supplied = now is not None
     at = identity.instant(now) if supplied else datetime.now(timezone.utc)

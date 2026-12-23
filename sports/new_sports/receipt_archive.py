@@ -511,8 +511,12 @@ def _write_segment(seg, con, table, spec, columns, rowids, est):
     if (table == "forecasts" and columns[-1] == "payload" and len(rowids) >= 96
             and os.getenv("NS_PACK_FORECAST_ARCHIVE_1221", "1") == "1"):
         from . import receipt_packing
-        packed = receipt_packing.attempt(seg, lambda ids: _live_rows(con, table, columns, ids),
-                                         columns, rowids, spec, est, row_hash)
+        read = lambda ids: _live_rows(con, table, columns, ids)                  # noqa: E731
+        packed = None
+        if os.getenv("NS_PACK_FORECAST_SHARED_1222", "1") == "1":                # storage-room-1222: every repeated part once
+            packed = receipt_packing.attempt_shared(seg, read, columns, rowids, spec, row_hash)
+        if packed is None:
+            packed = receipt_packing.attempt(seg, read, columns, rowids, spec, est, row_hash)
         if packed is not None:
             return packed
     hashes, tlo, thi = [], None, None

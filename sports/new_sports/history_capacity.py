@@ -52,7 +52,10 @@ def limit(path, sport):
     try:
         space = shutil.disk_usage(p.parent)
         if space.free >= max(RESERVE, space.total//5) + (COLLEGE-DEFAULT)*MIB:
-            return COLLEGE
+            # storage-room-1222: the full 1 GiB is only the start; with real room left the limit follows the disk
+            from .. import disk_room
+            stored = p.stat().st_size if p.exists() else 0
+            return max(COLLEGE, disk_room.limit(stored, "history", disk_room.room(p.parent), disk_room.HISTORY_MOST) // MIB)
     except OSError:
         pass
     return DEFAULT

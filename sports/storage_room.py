@@ -53,7 +53,8 @@ def apply(directory, sport=None):
     """Called once when the learning job starts (one sport per process), before it opens a store."""
     if not on(directory):
         return False
-    from . import expansion_forecasts, pregame_calibration
+    from . import disk_room, expansion_forecasts, pregame_calibration
+    disk_room.fit_trials(directory)                       # storage-room-1222: the trial journals' limit follows the disk
     expansion_forecasts.HARD_BYTES = max(expansion_forecasts.HARD_BYTES, FORECASTS_HARD)
     pregame_calibration.CAP = max(pregame_calibration.CAP, PG04_CAP)
     if sport == "soccer":
