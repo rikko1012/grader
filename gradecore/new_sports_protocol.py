@@ -13,6 +13,8 @@ import json
 import math
 from datetime import datetime, timezone
 
+from . import autoswitch
+
 PROTOCOL = "NS-REL-3"
 ARTIFACT_SCHEMA = "ns-release-eval-1"
 ELIGIBLE = "eligible_for_owner_review"
@@ -33,6 +35,8 @@ MODEL_REGISTRATION = {"commit": "77fc5975edff8b011bac4b118815523754179c78",
                                      "note": "never scored; its receipts stay ns-base-2 (other_model), not relabelled"}}
 MIN_LEAD_S = 600
 QUOTE_FRESH_S = 1800                 # per offer: quote age at forecast_at (forecast_at - quote_known_at)
+# Registered figures: part of PROTOCOL_DOC, whose hash names every forecast scored under it, so they stay. They are information,
+# not a wait (owner 2026-12-22): better() and calibrated() below count a small sample by its size.
 MIN_SETTLED, MIN_EVENTS = 300, 60
 CAL_REGION, CAL_TOL, CAL_MIN_REGION, CAL_MIN_BIN = 0.57, 0.05, 100, 30
 CAL_BINS = [[0.57, 0.62], [0.62, 0.67], [0.67, 0.72], [0.72, 1.0]]
@@ -202,6 +206,23 @@ def _ci(v):
     return isinstance(v, (list, tuple)) and len(v) == 2 and all(_num(x) for x in v) and v[0] <= v[1]
 
 
+def better(mean, ci, events):
+    """The model beat the baseline: its Brier interval, widened for few matches (Student t), still lies below 0. No number of
+    offers or matches has to pass first, and two or three good matches do not pass."""
+    b = autoswitch.widen(mean, ci, events)
+    return bool(b) and b[1] < 0
+
+
+def calibrated(pooled, bins):
+    """Stated against won at 57% and up, within CAL_TOL, the pooled gap counted by its size. Bins of CAL_MIN_BIN and more are
+    judged on their own as before."""
+    if not (_num(pooled.get("n")) and pooled["n"] > 0 and _num(pooled.get("gap"))
+            and abs(autoswitch.shrink(pooled["gap"], pooled["n"])) <= CAL_TOL):
+        return False
+    return all(b["n"] < CAL_MIN_BIN or (_num(b.get("gap")) and abs(b["gap"]) <= CAL_TOL and _ci(b.get("ci95"))
+                                        and b["ci95"][0] <= CAL_TOL and b["ci95"][1] >= -CAL_TOL) for b in bins)
+
+
 def artifact_problems(doc, cohort):
     """-> [] when `doc` is an intact, passing NS-REL-3 evaluation of exactly `cohort` (dict with COHORT_KEYS plus
     model_version and model_artifact_sha256), else the reasons. Never raises: anything malformed is a reason."""
@@ -241,27 +262,19 @@ def _problems(doc, cohort):
         out.append("release evaluation has not passed")
     counts = doc.get("counts") if isinstance(doc.get("counts"), dict) else {}
     settled, events = counts.get("settled_offers"), counts.get("events")
-    if not (_num(settled) and settled >= MIN_SETTLED and _num(events) and events >= MIN_EVENTS):
-        out.append("under the minimum sample")
+    if not (_num(settled) and settled > 0 and _num(events) and events > 0):
+        out.append("no settled result")
     m = doc.get("metrics") if isinstance(doc.get("metrics"), dict) else {}
     brier = m.get("brier_delta") if isinstance(m.get("brier_delta"), dict) else {}
-    if not (_ci(brier.get("ci95")) and brier["ci95"][1] < 0):
+    if not (_ci(brier.get("ci95")) and _num(events) and better(brier.get("mean"), brier["ci95"], events)):
         out.append("Brier difference interval does not exclude zero")
     cal = m.get("calibration") if isinstance(m.get("calibration"), dict) else {}
     pooled = cal.get("pooled") if isinstance(cal.get("pooled"), dict) else {}
     bins = cal.get("bins")
-    cal_ok = (_num(pooled.get("n")) and pooled["n"] >= CAL_MIN_REGION and _num(pooled.get("gap"))
-              and abs(pooled["gap"]) <= CAL_TOL and isinstance(bins, list) and len(bins) == len(CAL_BINS))
-    if cal_ok:
-        for b, edges in zip(bins, CAL_BINS):
-            if not isinstance(b, dict) or b.get("low") != edges[0] or b.get("high") != edges[1] or not _num(b.get("n")):
-                cal_ok = False
-                break
-            if b["n"] >= CAL_MIN_BIN and not (_num(b.get("gap")) and abs(b["gap"]) <= CAL_TOL and _ci(b.get("ci95"))
-                                              and b["ci95"][0] <= CAL_TOL and b["ci95"][1] >= -CAL_TOL):
-                cal_ok = False
-                break
-    if not cal_ok:
+    shaped = (isinstance(bins, list) and len(bins) == len(CAL_BINS)
+              and all(isinstance(b, dict) and b.get("low") == lo and b.get("high") == hi and _num(b.get("n"))
+                      for b, (lo, hi) in zip(bins, CAL_BINS)))
+    if not (shaped and calibrated(pooled, bins)):
         out.append("calibration in the >= 57% region not shown within 5 points")
     sides = m.get("sides") if isinstance(m.get("sides"), dict) else {}
     if not all(isinstance(sides.get(s), dict) for s in ("over", "under")):

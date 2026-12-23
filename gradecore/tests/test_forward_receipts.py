@@ -108,7 +108,8 @@ def test_forward_without_historical_win(tmp_path,monkeypatch,probs):
     out=evaluate(paths+paths,receipts+receipts,results)[0]
     assert out['played']==600 and out['projection_review']
     assert out['probability_review']==probs and not out['automatic_release']
-    assert not evaluate(paths,receipts,results[:-1])[0]['projection_review']
+    one_open=evaluate(paths,receipts,results[:-1])[0]                 # an unsettled forecast is counted, it blocks nothing
+    assert one_open['pending']==1 and one_open['projection_review']
     with pytest.raises(ValueError):
         evaluate(paths,receipts,results+[results[0]])
     results[0]['revision']='other'

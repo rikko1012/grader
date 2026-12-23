@@ -1,12 +1,13 @@
 """The sports service starts with the switch values it had before scout_flags (frozen from b2f81d9f2) plus APPROVED."""
-from sports import expansion_forecasts, flags, service
+from sports import expansion_forecasts, flags, service, tennis_sides
 from sports.model import ac2
+from sports.new_sports import cfb_role
 from sports.tests.test_service import _auth, _get, svc  # noqa: F401  (svc = the shared fixture)
 
 # Turned on for this service by the owner on 2026-12-22; until then they were set only on cs2-scout, which never reads them.
 # TENNIS_POP_SHRINK stays off here: the same method's letters went 45-57 on settled props, the live ones 93-83.
-APPROVED = ["NBA_ASSISTS_CAL2", "TENNIS_THIN_LEAN_CAP"]
-VALUES = {"SCOUT_TENNIS_SIDES": "c3"}                   # models-1222: every other switch starts as "1"
+APPROVED = ["NBA_ASSISTS_CAL2", "TENNIS_THIN_LEAN_CAP", "SPORTS_CFB_ROLE"]
+VALUES = {"SCOUT_TENNIS_SIDES": "c6"}                 # on 2026-12-22: the averaged tennis chance; every other switch is "1"
 MODELS_1222 = ["SCOUT_TENNIS_SIDES", "SPORTS_BOOK_AGREES_1222"]
 START = APPROVED + MODELS_1222 + ["SPORTS_CONTEXT_RECONCILE", "SPORTS_MARKET_FALLBACK", "SCOUT_BOARD_H2H", "CAL_TIER_1220"]
 SOCCER = ["SOCCER_FM_ZERO_FILL", "SOCCER_GA_PRIOR", "SOCCER_FM_LINK_1203", "SOCCER_HALF_THIN_GUARD"]
@@ -50,10 +51,16 @@ def test_admin_switches_read_needs_an_admin_and_never_prints_a_value(svc, monkey
 
 def test_approved_switches_reach_their_readers_and_zero_rolls_each_back(monkeypatch):
     readers = {"NBA_ASSISTS_CAL2": ac2.enabled,
-               "TENNIS_THIN_LEAN_CAP": expansion_forecasts.tennis_thin_cap_on}
+               "TENNIS_THIN_LEAN_CAP": expansion_forecasts.tennis_thin_cap_on,
+               "SPORTS_CFB_ROLE": cfb_role.on}
     for off in (None, *APPROVED):
         env = {off: "0"} if off else {}
         service.apply_default_flags(env)
         for k in APPROVED:
             monkeypatch.setenv(k, env[k])
         assert {k: on() for k, on in readers.items()} == {k: k != off for k in APPROVED}
+    for value, mode in ((None, "c6"), ("0", ""), ("shadow", "shadow")):
+        env = {} if value is None else {"SCOUT_TENNIS_SIDES": value}
+        service.apply_default_flags(env)
+        monkeypatch.setenv("SCOUT_TENNIS_SIDES", env["SCOUT_TENNIS_SIDES"])
+        assert tennis_sides.mode() == mode

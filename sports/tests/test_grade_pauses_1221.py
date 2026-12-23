@@ -34,7 +34,7 @@ def test_pause_suppresses_band_on_a_warm_board(tmp_path, sport, stat, scope, swi
 
 def test_a_correction_or_clock_reversal_restarts_the_streak():
     day = vr.STREAK_GAP_S
-    history = [[day, 320], [day * 2, 370], [day * 3, 420]]
+    history = [[day * 3, 420]]
     assert vr._streak(history, True, day * 4, 419) == [[day * 4, 419]]
     assert vr._streak(history, True, day * 3 - 1, 430) == [[day * 3 - 1, 430]]
     assert vr._streak(history, True, day * 4, 420) == history

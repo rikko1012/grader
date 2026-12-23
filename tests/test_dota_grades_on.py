@@ -37,14 +37,17 @@ def mv():
 
 # ------------------------------------------------------------------------------------------------------- the policy
 
-def test_override_needs_the_exact_non_empty_model_version():
+def test_override_covers_every_named_version_and_off_means_off():
     args = (0.62, 0.38, 0.0, ('over', 'under'), 'underdog')
     off = dota_policy.grade(*args, 'cohort-x', env={})
     assert off['letters'] is False and off['letter'] is None and off['stake_units'] == 0.0 and off['label'] == 'Model estimate'
     assert off['explanation'] == EXPLANATION and off['slip_ok'] is False and 'override' not in off
-    # any other value, an empty one, or an empty model version never letters (no "" == "" match)
-    for env, version in (({OWNER: 'cohort-y'}, 'cohort-x'), ({OWNER: ''}, 'cohort-x'), ({OWNER: ' '}, ''), ({OWNER: ''}, ''),
-                         ({OWNER: '1'}, 'cohort-x'), ({OWNER: 'true'}, 'cohort-x')):
+    # owner 2026-12-22: a new model version is graded at once, whatever version the switch was set for
+    for flag in ('cohort-x', 'cohort-y', '1'):
+        assert dota_policy.grade(*args, 'cohort-x', env={OWNER: flag})['letter'] is not None
+    # off, an empty value or a forecast without a model version never letters
+    for env, version in (({OWNER: '0'}, 'cohort-x'), ({OWNER: 'off'}, 'cohort-x'), ({OWNER: ''}, 'cohort-x'), ({OWNER: ' '}, ''),
+                         ({OWNER: ''}, ''), ({OWNER: '1'}, '')):
         assert dota_policy.grade(*args, version, env=env) == dota_policy.grade(*args, version, env={})
         assert dota_policy.status(None, version, env)['letters'] is False
     # the promotion path is unchanged: the flag alone is still no letter
@@ -101,8 +104,8 @@ def _board_and_cards(monkeypatch, mod, emod, show, body):
         sys.modules['workspace_dota'], sys.modules['dota_estimates'] = keep
 
 
-@pytest.mark.parametrize('flag', [None, 'dota-lane-1+000000000000', '1'])
-def test_rollback_unset_or_another_value_is_byte_identical_to_main(show, monkeypatch, flag):
+@pytest.mark.parametrize('flag', [None, '0', 'off'])
+def test_rollback_unset_or_zero_is_byte_identical_to_main(show, monkeypatch, flag):
     T = time.time()
     monkeypatch.setattr(time, 'time', lambda: T)
     body = show['body']

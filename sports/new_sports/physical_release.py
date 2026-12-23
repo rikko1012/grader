@@ -70,7 +70,7 @@ def read(root):
 
 
 def _authority(path, st, now):
-    """Require three independently spaced passing looks and both clocks to be fresh.
+    """Require a passing look and both clocks to be fresh.
     Policy.grade / status separately validates the digest, exact model, cohort, sample and every threshold.
     """
     if not 0 <= now - st.st_mtime < STALE_S:
@@ -84,7 +84,7 @@ def _authority(path, st, now):
         settled = doc["counts"]["settled_offers"]
         return (0 <= now - at < STALE_S and isinstance(checks, list) and len(checks) == STREAK_K
                 and type(settled) is int
-                and all(type(t) is int and type(n) is int and 0 < t <= at and protocol.MIN_SETTLED <= n <= settled
+                and all(type(t) is int and type(n) is int and 0 < t <= at and 0 < n <= settled
                         for t, n in checks)
                 and all(t1 - t0 >= STREAK_GAP_S and n1 - n0 >= STREAK_NEW
                         for (t0, n0), (t1, n1) in zip(checks, checks[1:])))

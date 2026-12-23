@@ -31,14 +31,13 @@ import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import containment, payouts, policy, release, scorecard
+from . import autoswitch, containment, payouts, policy, release, scorecard
 from .dota_policy import ARTIFACT_SCHEMA, ELIGIBLE, PROTOCOL, PROTOCOL_SHA256, body_digest
 
 SCHEMA = ARTIFACT_SCHEMA
-MIN_DAYS = 7
-MIN_LEGS = 500
-LOOK_STEP = 250
-MAX_LOOKS = 4
+# Owner 2026-12-22: no 7 days, no 500 legs, no last look. Rows 1 and 2 count and never block; a small sample widens the interval
+# (autoswitch.widen) and shrinks a calibration gap instead. A look is written every LOOK_STEP new results, for good.
+LOOK_STEP = 50
 LEVEL = 0.9875                       # threshold 3: Bonferroni 0.05 / 4 looks, two-sided
 SELECT_BEFORE = timedelta(minutes=30)
 WITHDRAWN_WINDOW = timedelta(minutes=60)
@@ -318,10 +317,10 @@ def thresholds(pool, first_made, now, evidence_until=None):
     until = min(now, evidence_until) if evidence_until else now
     days = max(0.0, (until - first_made).total_seconds() / 86400) if first_made else 0.0
     d = [x for x in pool if x["status"] in ("win", "loss")]
-    rows = [{"id": 1, "rule": f">= {MIN_DAYS} days since the cohort's first captured forecast", "value": round(days, 2),
-             "pass": days >= MIN_DAYS},
-            {"id": 2, "rule": f">= {MIN_LEGS} settled distinct prospective legs, pooled", "value": len(d),
-             "pass": len(d) >= MIN_LEGS}]
+    rows = [{"id": 1, "rule": "days since the cohort's first captured forecast (counted, no minimum)", "value": round(days, 2),
+             "pass": first_made is not None},
+            {"id": 2, "rule": "settled distinct prospective legs, pooled (counted, no minimum)", "value": len(d),
+             "pass": bool(d)}]
     return rows, d
 
 
@@ -330,18 +329,19 @@ def full_thresholds(rows, d):
     c1 = m.get("c1") or {}
     ci = c1.get("ci9875")
     full = c1.get("n", 0) == len(d)
+    wide = autoswitch.widen(c1.get("log_loss_diff_engine_minus_c1"), ci, len({x["match_key"] for x in d}))
     rows.append({"id": 3, "rule": "log-loss difference engine minus C1: upper bound of the match-clustered 98.75% "
-                                  "interval below 0, on every decided leg (each needs a frozen C1 chance)",
+                                  "interval, widened for few matches, below 0, on every decided leg (each needs a frozen C1 chance)",
                  "value": {"ci9875": ci, "legs_with_c1": c1.get("n", 0), "decided_legs": len(d)},
-                 "pass": full and bool(ci) and ci[1] < 0})
+                 "pass": full and bool(wide) and wide[1] < 0})
     bins = (m["score"].get("reliability") or [])
-    worst = max((abs(b["gap"]) for b in bins), default=None)
-    rows.append({"id": 4, "rule": "every 5-point bin of the picked population within 3 points", "value": worst,
+    worst = max((abs(autoswitch.shrink(b["gap"], b["n"])) for b in bins), default=None)
+    rows.append({"id": 4, "rule": "every 5-point bin of the picked population within 3 points, each gap counted by its size", "value": worst,
                  "pass": bool(bins) and worst <= MAX_BIN_GAP})
     ct = containment.verdict([{k: x[k] for k in ("p", "status", "match_key", "break_even", "side")} for x in d],
-                             min_legs=CT3_WINDOW)
-    rows.append({"id": 5, "rule": "ct-3 on the last 300 decided legs (gap <= 2.5 pts, EV interval above 0, >= 60 decided "
-                                  "legs and gap <= 2.5 pts on EACH side)", "value": {k: ct.get(k) for k in
+                             min_legs=max(1, min(CT3_WINDOW, len(d))), min_side=0)
+    rows.append({"id": 5, "rule": "ct-3 on the last 300 decided legs, or all of them (gap <= 2.5 pts overall and on each side, "
+                                  "EV interval above 0)", "value": {k: ct.get(k) for k in
                                                                                        ("verdict", "why", "n", "gap", "ev_ci", "sides")},
                  "pass": ct.get("verdict") == "release"})
     failed = []
@@ -437,7 +437,7 @@ def evaluate_cohort(rows, cohort, now, looks, now_source="wall_clock"):
     doc = {"schema": SCHEMA, "kind": "progress", "protocol": PROTOCOL, "protocol_sha256": PROTOCOL_SHA256,
            "cohort": {"id": cohort, "model_version": model_version}, "generated_at": now.isoformat(), "now_source": now_source,
            "progress": progress, "development_note": DEVELOPMENT_NOTE, "release_allowed": False,
-           "note": "Owner tools only. A passing look makes letters eligible for owner review; promotion is the owner's decision."}
+           "note": "Owner tools only: how Dota is doing. Dota letters do not wait for a look (SCOUT_DOTA_GRADES_OWNER_ON)."}
     readiness_hist = {"historical_gate_pass": False, "baseline_stage": "none: Dota has no saved published chances",
                       "candidate": {"reliability": []}}
     unregistered = sum(1 for r in fs if r.get("cohort_registered") is not True)
@@ -453,17 +453,15 @@ def evaluate_cohort(rows, cohort, now, looks, now_source="wall_clock"):
                                                                 "unique_forecasts": len(d)}, now.isoformat()))
         return _finalise(doc), None
     last = looks[-1] if looks else None
-    terminal = last and last.get("verdict") in (ELIGIBLE, FAILED)
-    due = (not last) or (not terminal and len(looks) < MAX_LOOKS and len(d) >= last["decided"] + LOOK_STEP)
+    due = (not last) or len(d) >= last["decided"] + LOOK_STEP
     if not due:
         doc.update(verdict=last["verdict"], look=last["look"], thresholds=trows,
-                   note_look=f"No new look: next look at {last['decided'] + LOOK_STEP} decided legs"
-                   if not terminal and len(looks) < MAX_LOOKS else "Cohort closed for looks.")
+                   note_look=f"No new look: next look at {last['decided'] + LOOK_STEP} decided legs")
         return _finalise(doc), None
     look = len(looks) + 1
     m, ct = full_thresholds(trows, d)
     passed = all(r["pass"] for r in trows)
-    verdict = ELIGIBLE if passed else (FAILED if look == MAX_LOOKS else NOT_PASSED)
+    verdict = ELIGIBLE if passed else NOT_PASSED
     groups = {}
     for keys in (("platform",), ("stat",), ("scope",), ("line_kind",), ("platform", "stat", "scope")):
         groups["|".join(keys)] = {k: metrics(v) for k, v in sorted(_group(settled, *keys).items())}
@@ -474,9 +472,7 @@ def evaluate_cohort(rows, cohort, now, looks, now_source="wall_clock"):
                                                             "delta_ci": (m.get("c1") or {}).get("ci9875"),
                                                             "side_balance_pass": ct.get("side_balance_pass")},
                                            now.isoformat()),
-               readiness_note="readiness() keeps 'Comparison against saved published chances is incomplete': Dota has "
-                              "none. C1 stands in only as this protocol's comparator; whether that is acceptable is the "
-                              "owner's call.")
+               readiness_note="Dota has no saved published chances; C1 stands in as this protocol's comparator.")
     return _finalise(doc), {"look": look, "decided": len(d), "at": now.isoformat(), "verdict": verdict}
 
 

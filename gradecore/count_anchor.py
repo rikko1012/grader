@@ -169,7 +169,7 @@ def _learn(examples, market):
     z = np.asarray([a.features(market) for a, r in examples], dtype=float)
     center, scale = standardize(z)
     x = design(z, center, scale)
-    project = np.linalg.solve(x.T @ x + np.diag([0.0] + [12.0] * (x.shape[1] - 1)), x.T)
+    project = np.linalg.solve(x.T @ x + np.diag([12.0] * x.shape[1]), x.T)
     coef = project @ target
     errors = target - x @ coef
     amp = project @ np.log1p(np.abs(errors))

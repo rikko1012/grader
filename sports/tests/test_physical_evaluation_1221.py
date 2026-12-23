@@ -68,22 +68,19 @@ def population(root, first, stop, *, fail=False):
                     key, key, 1, None, result["settled_at"], result["status"], json.dumps(result)))
 
 
-def test_three_spaced_successes_then_a_failure_withdraws_approval(tmp_path, monkeypatch):
+def test_a_first_success_is_approved_and_a_failure_withdraws_it(tmp_path, monkeypatch):
     now = int(time.time()) + 1
     monkeypatch.setattr(run, "time", SimpleNamespace(time=lambda: now, gmtime=time.gmtime, strftime=time.strftime))
     monkeypatch.setattr(gate, "_wall", lambda: now)
     group = ("mlb", "prizepicks", "standard", "hits", "full_game")
     path = gate.artifact_path(tmp_path, *group)
     offer = dict(zip(protocol.COHORT_KEYS, group))
-    for i, (lo, hi) in enumerate(((0, 300), (300, 350), (350, 400))):
-        population(tmp_path, lo, hi)
-        now += core.STREAK_GAP_S
-        assert tick(tmp_path) == {"sport": "mlb", "state": "published", "approved": int(i == 2)}
-        assert path.exists() == (i == 2)
-        assert tick(tmp_path) == "recent"
+    population(tmp_path, 0, 200)
+    assert tick(tmp_path) == {"sport": "mlb", "state": "published", "approved": 1}
+    assert path.exists() and tick(tmp_path) == "recent"
     os.utime(path, (now, now))
     doc = json.loads(path.read_text())
-    assert [n for _, n in doc["passing_looks"]] == [300, 350, 400]
+    assert [n for _, n in doc["passing_looks"]] == [200]
     assert not protocol.artifact_problems(doc, doc["cohort"])
     env = gate.env_for(tmp_path, "mlb", offer, {})
     assert env[policy.ARTIFACT_ENV] == str(path)
@@ -91,7 +88,7 @@ def test_three_spaced_successes_then_a_failure_withdraws_approval(tmp_path, monk
                          scope="full_game", model_artifact_sha256=protocol.MODEL_ARTIFACT_SHA256)["letters"]
     assert policy.ARTIFACT_ENV not in gate.env_for(tmp_path, "mlb", dict(offer, stat="runs"), {})
     now += core.CYCLE_S + 1
-    population(tmp_path, 400, 500, fail=True)
+    population(tmp_path, 200, 300, fail=True)
     assert tick(tmp_path) == {"sport": "mlb", "state": "published", "approved": 0}
     assert not path.exists()
     assert not policy.status("mlb", protocol.MODEL_VERSION, gate.env_for(tmp_path, "mlb", offer, env),
@@ -188,7 +185,7 @@ def test_held_progress_resumes_after_restart_and_rotation(tmp_path, monkeypatch)
     assert status["index"] == {"read": 110, "live_remaining": 0, "segments_read": 1, "segments_remaining": 0}
     doc = json.loads((tmp_path / gate.LOOKS / "mlb.prizepicks.standard.hits.full_game.json").read_text())
     assert doc["counts"]["selected"] == doc["counts"]["settled_offers"] == 117
-    assert status["letters_authorised"] == 0
+    assert status["letters_authorised"] == 1                       # a clear lead over 117 offers is enough: no 300 minimum
 
 
 def test_ops_progress_cannot_expose_cursors_or_malformed_data(tmp_path):

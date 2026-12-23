@@ -170,8 +170,7 @@ def test_small_cohort_writes_a_failing_artifact_and_missing_counts(tmp_path):
     assert doc['counts']['settled_offers'] == 12 and doc['counts']['events'] == 4
     assert proto.artifact_problems(doc, {**doc['cohort']})                # the gate refuses it
     s = vr.read(tmp_path)
-    assert s['cohorts'][name]['missing'] == {'settled_offers': 288, 'events': 56}
-    assert 1 in s['cohorts'][name]['failed'] and 2 in s['cohorts'][name]['failed']
+    assert s['cohorts'][name]['failed'] == [3]                            # not the count: four matches prove no difference
     assert s['complete'] is True and s['letters_authorised'] == []
     assert set(doc['metrics']) >= {'brier_delta', 'log_loss', 'projection', 'calibration', 'sides'}
 
@@ -202,18 +201,10 @@ def test_evaluate_is_incremental_and_respects_the_cycle(tmp_path):
 
 
 def _passing(tmp_path, monkeypatch):
-    """Three complete eligible looks 24 h apart with 50 more settled offers each (the release streak); the last look at the
-    real wall clock so the gate file is fresh."""
-    base = time.time()
-    offers = _cohort_receipts(tmp_path, 320, 320)
+    """One complete passing look puts a cohort on (no 300 offers, no three looks a day apart); the look is at the real wall
+    clock so the gate file is fresh."""
+    offers = _cohort_receipts(tmp_path, 200, 200)
     name = vr.cohort_name('valorant', 'prizepicks', 'standard', 'kills', 'maps1_2')
-    gate = tmp_path / vr.FOLDER / (name + '.json')
-    for k, at in enumerate((base - 2 * 86400, base - 86400)):
-        monkeypatch.setattr(vr, '_wall', lambda at=at: at)
-        vr.evaluate(tmp_path, force=True)
-        assert not gate.exists() and vr.read(tmp_path)['cohorts'][name]['passing_looks'] == k + 1
-        offers += _cohort_receipts(tmp_path, 50, 50, start=320 + 50 * k)
-    monkeypatch.setattr(vr, '_wall', time.time)
     vr.evaluate(tmp_path, force=True)
     return offers, json.loads((tmp_path / vr.LOOKS / (name + '.json')).read_text())
 
@@ -224,7 +215,7 @@ def test_a_cohort_that_passes_every_threshold_is_eligible_and_gate_accepted(tmp_
     gate = tmp_path / vr.FOLDER / (vr.cohort_name('valorant', 'prizepicks', 'standard', 'kills', 'maps1_2') + '.json')
     auth = json.loads(gate.read_text())
     assert auth['digest'] == proto.body_digest(auth) and auth['settle_rules'] == vs.OVERLAY_ID
-    assert [n for _, n in auth['passing_looks']] == [320, 370, 420]
+    assert [n for _, n in auth['passing_looks']] == [200]
     assert all(auth[k] == v for k, v in doc.items() if k != 'digest')
     assert vr.read(tmp_path)['letters_authorised'] == [gate.stem]
     assert doc['metrics']['brier_delta']['ci95'][1] < 0
@@ -557,17 +548,11 @@ def test_rollback_withdraws_stamped_results_from_the_evaluator_and_track(tmp_pat
     assert member.settle_answers(tmp_path, 'valorant', ['x']) == {} and os.environ[vs.PP_SWITCH] == '0'
 
 
-def test_streak_needs_three_spaced_passing_looks_and_a_fail_resets_it():
-    day, k = vr.STREAK_GAP_S, vr.STREAK_NEW
-    s = vr._streak([], True, 0, 300)
-    s = vr._streak(s, True, day - 1, 400)                                  # too soon: not counted
-    assert s == [[0, 300]]
-    s = vr._streak(s, True, day, 300 + k - 1)                              # too few new settled offers: not counted
-    assert len(s) == 1
-    s = vr._streak(vr._streak(s, True, day, 300 + k), True, 2 * day, 300 + 2 * k)
-    assert len(s) == vr.STREAK_K == 3
-    assert len(vr._streak(s, True, 3 * day, 300 + 3 * k)) == 3             # stays capped and published
-    assert vr._streak(s, False, 3 * day, 999) == []                        # any complete failing look resets
+def test_the_first_passing_look_is_enough_and_a_failing_look_withdraws():
+    s = vr._streak([], True, 0, 40)
+    assert s == [[0, 40]] and len(s) == vr.STREAK_K == 1
+    assert len(vr._streak(s, True, 60, 45)) == 1                           # stays published
+    assert vr._streak(s, False, 60, 45) == []                              # any complete failing look withdraws
 
 
 def test_a_supplied_clock_never_reaches_the_gate(tmp_path):
@@ -605,7 +590,7 @@ def test_an_expired_gate_file_gives_no_letter_through_the_cached_board(tmp_path,
                     [original['passing_looks'][-1][0], original['counts']['settled_offers'] + 1]]
     for change in ({'passing_looks': future_count},
                    {'evaluated_at': M.iso(M.NOW - timedelta(hours=7))}, {'producer': 'valcod-release-1220'},
-                   {'passing_looks': original['passing_looks'][:2]}, {'settle_rules': 'obsolete'},
+                   {'passing_looks': []}, {'settle_rules': 'obsolete'},
                    {'evaluated_at': M.iso(M.NOW + timedelta(hours=1))}):
         changed = {**original, **change}
         changed['digest'] = proto.body_digest(changed)

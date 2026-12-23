@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from offer_contracts import expansion_px, expansion_reliability
-from sports import board_view, expansion_archive as xa, expansion_board as board, expansion_forecasts as fc
+from sports import expansion_archive as xa, expansion_board as board, expansion_forecasts as fc
 from sports import expansion_research as research, expansion_settle as settle, tennis_sides as ts
 from sports.tests.test_expansion_forecasts import fixture
 
@@ -184,18 +184,15 @@ def test_serving(root, monkeypatch, flag):
     want['c'] = .62
     out, doc, rows = run(root, monkeypatch, flag)
     doc = doc['forecasts']
-    assert set(doc) == set(live)                                                               # tennis-live-1222: every line stays
-    other = 0
+    assert len(doc) == len(live)                                                               # no line is taken off the board
     for f in rows.values():
         was = plain[f['id']]
         if ts.RECORD not in f:
             assert f == was
             continue
         assert f['side'] == 'over' and f['p_side'] == .62 and ts.live_view({k: v for k, v in f.items() if k != ts.RECORD}) == was
-        other += board_view.lean_of(.62, .38, f['projection'], f['line']) != 'over'            # projection on the other side: lettered too
         assert f['grade'] and f['offered_payout']['side'] == 'over'
         assert len(fc.encode(f[ts.LIVE])) <= fc.SLIM_KEEP_BYTES
-    assert other
     for k, f in doc.items():
         if f.get('px'):
             assert f['px'] == ts.MARK + flag and f['grade'] and f['p_side'] == .62 and ts.RECORD not in f and 'inputs' not in f

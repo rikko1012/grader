@@ -1,8 +1,9 @@
 """Stated chance -> honest chance, per (sport, market, side), from settled forecasts.
 
-Identity under MIN_N settled legs. Platt (logistic on the logit, slope never below 0) from MIN_N to ISOTONIC_MIN_N, where
-isotonic would mostly fit noise. Isotonic (pool adjacent violators) from there on, falling back to Platt when the fit has
-under MIN_STEPS steps. Output never falls as the input rises.
+No minimum number of settled legs (owner 2026-12-22). Every fit starts from "the stated chance is right", worth SHRINK_N legs
+that won exactly as often as stated, so 10 legs barely move a chance and 1,000 decide it. Platt (logistic on the logit, slope
+never below 0) carries the small samples; isotonic (pool adjacent violators) takes over by n / (n + ISOTONIC_N) once the fit has
+MIN_STEPS steps. Output never falls as the input rises.
 
 Each fit is a plain dict (kind, n, fit_date, data_hash, + knots or a/b), and a sport's fits live in one JSON document,
 artifacts/calibration_<sport>.json. fit_date is supplied by the caller. Only wins and losses are fitted: a push or void
@@ -15,9 +16,9 @@ from pathlib import Path
 
 import numpy as np
 
-VERSION = "cal-1"
-MIN_N = 300
-ISOTONIC_MIN_N = 1000
+VERSION = "cal-2"
+SHRINK_N = 100          # legs the stated chance itself is worth
+ISOTONIC_N = 1000       # legs at which the step fit and the smooth fit count the same
 MIN_BLOCK_N = 30        # a step resting on fewer legs is merged into its neighbour: no 100% from a handful of picks
 MIN_STEPS = 3
 CLIP = (0.01, 0.99)
@@ -74,11 +75,14 @@ def _loss(a, b, x, y):
     return float(-(y * np.log(q) + (1 - y) * np.log(1 - q)).mean())
 
 
-def fit_platt(p, y):
-    """-> (a, b) of logit(p_cal) = a*logit(p) + b, by damped Newton from the identity. None when y has one class."""
+def fit_platt(p, y, prior=0):
+    """-> (a, b) of logit(p_cal) = a*logit(p) + b, by damped Newton from the identity. prior = legs added at the same chances
+    that won exactly as often as stated (they pull toward a = 1, b = 0). None when y has one class and there is no prior."""
     p, y = _clean(p, y)
-    if y.min() == y.max():
+    if not len(y) or (y.min() == y.max() and not prior):
         return None
+    k = prior / len(y)
+    y = (y + k * np.clip(p, EPS, 1 - EPS)) / (1 + k)        # the prior legs as a share of every leg's result: same optimum
     c = np.clip(p, EPS, 1 - EPS)
     x = np.log(c / (1 - c))
     a, b = 1.0, 0.0
@@ -103,19 +107,20 @@ def fit_platt(p, y):
     return float(a), float(b)
 
 
-def fit(p, y, key="", fit_date=None, min_n=MIN_N):
+def fit(p, y, key="", fit_date=None, prior=SHRINK_N):
     p, y = _clean(p, y)
     out = {"version": VERSION, "key": key, "n": int(len(y)), "fit_date": fit_date, "data_hash": data_hash(p, y)}
-    if len(y) < min_n or y.min() == y.max():
-        return {**out, "kind": "identity"}
-    if len(y) >= ISOTONIC_MIN_N:
-        kx, ky = fit_isotonic(p, y)
-        if len(kx) >= MIN_STEPS:
-            return {**out, "kind": "isotonic", "x": kx, "y": [min(max(v, CLIP[0]), CLIP[1]) for v in ky]}
-    ab = fit_platt(p, y)
+    ab = fit_platt(p, y, prior)
     if ab is None:
         return {**out, "kind": "identity"}
-    return {**out, "kind": "platt", "a": ab[0], "b": ab[1]}
+    platt = {**out, "kind": "platt", "a": ab[0], "b": ab[1]}
+    kx, ky = fit_isotonic(p, y)
+    if len(kx) < MIN_STEPS:
+        return platt
+    t = len(y) / (len(y) + ISOTONIC_N)
+    grid = [i / 100 for i in range(101)]
+    return {**out, "kind": "isotonic", "x": grid,
+            "y": [min(max(t * float(np.interp(x, kx, ky)) + (1 - t) * apply(platt, x), CLIP[0]), CLIP[1]) for x in grid]}
 
 
 def apply(art, p):
@@ -137,7 +142,7 @@ def table_key(market, side):
     return f"{market}|{side}"
 
 
-def build(rows, sport, fit_date=None, min_n=MIN_N):
+def build(rows, sport, fit_date=None, prior=SHRINK_N):
     """rows: {"market", "side", "p", "status"}. -> the sport's document, one fit per (market, side). Only win / loss rows
     enter; "dropped" counts the rest."""
     groups, dropped = {}, 0
@@ -149,7 +154,7 @@ def build(rows, sport, fit_date=None, min_n=MIN_N):
         g[0].append(r["p"])
         g[1].append(1.0 if r["status"] == "win" else 0.0)
     return {"version": VERSION, "sport": sport, "fit_date": fit_date, "dropped": dropped,
-            "tables": {k: fit(p, y, f"{sport}|{k}", fit_date, min_n) for k, (p, y) in sorted(groups.items())}}
+            "tables": {k: fit(p, y, f"{sport}|{k}", fit_date, prior) for k, (p, y) in sorted(groups.items())}}
 
 
 def lookup(doc, market, side):

@@ -12,13 +12,13 @@ TENNIS_LIVE_1222 = ('SCOUT_TENNIS_SIDES', 'TENNIS_THIN_LEAN_CAP')
 def test_the_sports_service_starts_with_c3_and_the_thin_cap(monkeypatch):
     env = {}
     service.apply_default_flags(env)
-    assert env['SCOUT_TENNIS_SIDES'] == 'c3' and env['TENNIS_THIN_LEAN_CAP'] == '1'
+    assert env['SCOUT_TENNIS_SIDES'] == 'c6' and env['TENNIS_THIN_LEAN_CAP'] == '1'
     assert 'TENNIS_POP_SHRINK' not in env                                          # worse than c3 on the same rows
     row = {s['name']: s['on'] for s in scout_flags.effective('sports', env)['switches']}
-    assert row['SCOUT_TENNIS_SIDES'] is True                                       # the admin read: "c3" counts as on
+    assert row['SCOUT_TENNIS_SIDES'] is True                                       # the admin read: "c6" counts as on
     for k in TENNIS_LIVE_1222:
         monkeypatch.setenv(k, env[k])
-    assert ts.mode() == 'c3' and fc.tennis_thin_cap_on() and not thin.shrink_on()
+    assert ts.mode() == 'c6' and fc.tennis_thin_cap_on() and not thin.shrink_on()
 
 
 @pytest.mark.parametrize('sides,cap', [('shadow', '0'), ('c6', '1'), ('0', '0')])

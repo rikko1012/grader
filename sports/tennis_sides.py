@@ -1,19 +1,18 @@
 """tennis-sides-1: a joint win model (C3) and its average with the live chance (C6) for tennis singles lines.
 
 Frozen protocol 111b3450 (cs2_scout_ops/logs/proj_1217/tennis_build/PROTOCOL_tennis-sides-1.md), fitted 2026-12-17 on settled lines
-of Nov 18 - Dec 16. Win rate on 3,530 walk-forward props: live 57.5%, C3 62.2%, C6 60.2%. Those rows had been looked at before, so
-this is not a confirmation: that can only come from matches that start after the protocol's time.
+of Nov 18 - Dec 16. Win rate on 3,530 walk-forward props: live 57.5%, C3 62.2%, C6 60.2%. Those rows had been looked at before. On
+matches that started after the protocol's time (Dec 17-20, 266 props, 37 matches): live 153 won, C6 160, C3 167; against the numbers members
+saw (px-1), the same 252 props went 143 -> 152 with C6, +3.6 [+1.7, +5.7]. cs2_scout_ops/logs/ungate_1222/tennis_sides.txt.
 
 SCOUT_TENNIS_SIDES
   0          nothing is computed, stored or shown.
-  shadow     (the default since 2026-12-17) each NEW forecast is stored with its C3 and C6 chance, the live chance, both payouts and the version (RECORD). No member
+  shadow     (this module's own default) each NEW forecast is stored with its C3 and C6 chance, the live chance, both payouts and the version (RECORD). No member
              field, stored side, settlement value or px-1 value changes.
-  c6 / c3    that chance replaces the live one in the forecast, before px-1 and the reliability holds. The stored side is the one
+  c6 / c3    (c6 for the sports service since 2026-12-22, scout_flags) that chance replaces the live one in the forecast, before px-1 and the reliability holds. The stored side is the one
              members see (settlement and the record read it); the live values stay beside it (LIVE). px-1 is skipped: it was fitted on
-             the live chance. The 65% / 85% holds read the new chance. A side with the average projection on the other side of the
-             line keeps its letter and stays on the board, as it does on the live chance (21% of lines; 48% under c3): those won
-             334/544 on Dec 10-20, and hiding them (the rule until tennis-live-1222) would empty half the board. The sports
-             service starts with c3 (sports/flags.py TENNIS_LIVE_1222); a bare import keeps `shadow`.
+             the live chance. The 65% / 85% holds read the new chance. Every line keeps its side and letter, as with the live chance.
+             c3 wins more, but 46% of its picks go against the printed projection (c6 30%, live 24%), so c6 is served.
 
 The chance is computed once, in the run that issues the forecast, from what the store held then; later runs never change it. Anything
 missing or broken (artifact, history still being read, one side offered, alternate line, best of five, doubles) keeps the live value.
@@ -305,14 +304,11 @@ def live_view(f):
 
 
 def _member(f, which):
-    """One published entry: the served chance while this mode is on, else the live one. None: a "No lean" row saved before
-    tennis-live-1222, not published."""
+    """One published entry: the served chance while this mode is on, else the live one."""
     if RECORD not in f and LIVE not in f:
         return f
     if f.get('px') != MARK + which or not which:
         f = live_view(f)
-    elif f['grade'] is None:
-        return None
     # LIVE stays on a served entry so a later run can put it back without a read (member routes name their own fields)
     return {k: v for k, v in f.items() if k not in (RECORD, 'inputs', 'offered_payout')}
 
@@ -391,5 +387,4 @@ def current_mode(entries, m=None):
     which = m if m in ('c6', 'c3') else ''
     if not any(RECORD in f or LIVE in f for f in entries.values()):
         return entries
-    out = {k: _member(f, which) for k, f in entries.items()}
-    return {k: f for k, f in out.items() if f is not None}
+    return {k: _member(f, which) for k, f in entries.items()}

@@ -178,7 +178,7 @@ def test_live_grades_unchanged_by_candidate_code():
 
 def test_hs_candidate_distribution():
     for lamk, phs, line in ((30.0, 0.5, 15.5), (20.0, 0.35, 7.5), (40.0, 0.6, 24.0), (8.0, 0.5, 3.5), (3.0, 0.4, 1.0)):
-        kp = perf.kills_pmf(lamk, "12")
+        kp = perf.kills_pmf(lamk, "12", perf.HS_KILLS_SPREAD["12"])                        # the spread a headshot forecast uses
         assert abs(sum(kp.values()) - 1) < 1e-12 and min(kp) == 0                          # conditioned on kills >= 0
         pmf = perf.hs_pmf(lamk, "12", phs)
         assert abs(sum(pmf.values()) - 1) < 1e-9 and min(pmf) >= 0 and max(pmf) <= max(kp)   # strict; HS <= kills
@@ -206,3 +206,17 @@ def test_odd_decimal_lines_have_no_push_and_count_correctly():
         assert pu == 0.0 and abs(o + u - 1) < 1e-12
     assert grader._cuts(30.0) == (30.5, 29.5)                                       # whole line: push band unchanged
     assert abs(perf.probs(30.0, 7.0, 30.2)[1] - perf.probs(30.0, 7.0, 30.5)[1]) < 1e-12   # 30 is an Under of 30.2, as of 30.5
+
+
+def test_perf3_wide_kills_spread_never_reaches_a_headshot_forecast():
+    """2026-12-22: the 3.5 kills spread cut the kills distribution at 0 and moved every Maps 1-3 headshot projection up by about 1."""
+    for scope in ("1", "12", "123"):
+        pm, om = [(700000 + i, 18, 21, 9, True, True) for i in range(40)], [(700000 + i, 70, 21) for i in range(40)]
+        hs, k = (perf.project(pm, om, True, 700050, scope, p) for p in ("hs", "kills"))
+        assert hs["spread_c_kills"] == perf.HS_KILLS_SPREAD[scope] and k["spread_c_kills"] == perf.SPREAD[("kills", scope)]
+        assert perf.kills_c(hs, scope) == perf.kills_c({"version": perf.VERSION}, scope) == perf.HS_KILLS_SPREAD[scope]
+        pmf = perf.hs_pmf(hs["lambda_kills"], scope, hs["hs_per_kill"], c=perf.kills_c(hs, scope))
+        assert abs(sum(y * v for y, v in pmf.items()) - hs["lambda"]) < 0.05       # the shown projection is the model's own
+        assert pmf == perf.hs_pmf(hs["lambda_kills"], scope, hs["hs_per_kill"])
+        g7 = perf.project(pm, om, True, 700050, scope, "hs", perf.PARAMS_PERF1, perf.SPREAD_PERF1, "perf-1")
+        assert g7["spread_c_kills"] == perf.SPREAD_PERF1[("kills", scope)]

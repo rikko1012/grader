@@ -160,9 +160,13 @@ def replay(record, f, inputs):
         and (not om[0] or saved.get("hltv_opp_team") == oid),
         "forecast_identity",
     )
-    _require(saved["version"] in ("perf-2", "perf-cm2") and pm[0], "fallback_route")
+    _require(saved["version"] in ("perf-3", "perf-2", "perf-cm2") and pm[0], "fallback_route")
+    # a saved forecast is replayed with the spread it was made with
+    name = saved["version"] if saved["version"] != "perf-cm2" else saved["perf2"].get("version") or "perf-2"
+    spread = perf.SPREAD if name == perf.VERSION else perf.SPREAD_PERF2
     projections = [
-        perf.project(pm[i], om[i], None if env is None else env == "lan", day, gi["scope"], gi["prop"])
+        perf.project(pm[i], om[i], None if env is None else env == "lan", day, gi["scope"], gi["prop"],
+                     spread=spread, version=name)
         for i in range(2)
     ]
     expected = saved["perf2"] if saved["version"] == "perf-cm2" else saved

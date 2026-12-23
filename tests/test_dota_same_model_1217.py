@@ -60,18 +60,12 @@ def test_the_running_model_gives_the_approved_models_numbers():
     assert _numbers() == NUMBERS
 
 
-def test_the_owner_order_follows_the_same_model_and_nothing_else():
+def test_every_model_version_is_graded_while_dota_grading_is_on():
+    """Owner 2026-12-22: a new version is graded at once, it does not wait for its name to be typed into the switch."""
     env = {dp.OWNER_ENV: APPROVED}
-    assert dp.owner_override(APPROVED, env)
-    for new, old in dp.SAME_MODEL.items():
-        assert old == APPROVED and dp.owner_override(new, env) and not dp.owner_override(new, {}) and not dp.owner_override(new, {dp.OWNER_ENV: "x"})
-    assert not any(dp.owner_override(v, env) for v in ("dota-lane-2+000000000000", "dota-lane-3+f66c4a53a572", "", None))
-
-
-def test_a_renamed_model_never_drops_the_letters_silently():
-    """Fails when an engine edit renames the model. Same numbers (the test above still passes): add the new name to
-    dota_policy.SAME_MODEL. Different numbers: it is a new model, and the owner decides about its letters."""
-    assert dp.owner_override(worker.model_version(), {dp.OWNER_ENV: APPROVED}), worker.model_version()
+    assert all(dp.owner_override(v, env) for v in (APPROVED, worker.model_version(), "dota-lane-3+000000000000"))
+    assert not any(dp.owner_override(v, env) for v in ("", None))
+    assert not any(dp.owner_override(APPROVED, {dp.OWNER_ENV: v}) for v in ("", "0", "off", "No", "false")) and not dp.owner_override(APPROVED, {})
 
 
 def test_letters_come_back_for_the_running_version():
