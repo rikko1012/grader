@@ -229,6 +229,7 @@ def test_desktop_card_line_meta_does_not_break_mid_phrase(browser, env, expansio
 
 
 # ------------------------------------------------------------------ 6 phone tap targets
+@pytest.mark.usefixtures("old_card")
 def test_phone_tap_targets(browser, env, expansion, monkeypatch):  # noqa: F811
     setup(env, monkeypatch, "dark")
     c, p = member(browser, env, PHONE)
@@ -422,6 +423,7 @@ LEFT_EDGE = """() => { const seen = """ + SEEN + """; const c = document.querySe
   return e ? Math.round(e.getBoundingClientRect().left) : null; }"""
 
 
+@pytest.mark.usefixtures("old_card")
 def test_sections_share_the_boards_left_edge(browser, env, expansion, ev_on, monkeypatch):  # noqa: F811
     import potd
     from tests.test_potd_browser import pick as potd_pick
@@ -484,6 +486,7 @@ def test_ev_selects_and_edge_strip(browser, env, ev_on, monkeypatch):  # noqa: F
             c.close()
 
 
+@pytest.mark.usefixtures("old_card")
 def test_phone_sort_row_stays_one_line_and_add_icon_is_centred(browser, env, expansion, monkeypatch):  # noqa: F811
     """List / By game sits beside Sort at 390px, and the icon-only add button keeps its icon in the middle."""
     c, p = member(browser, env, PHONE)
