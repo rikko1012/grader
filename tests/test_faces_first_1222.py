@@ -20,7 +20,7 @@ import server
 from tests.test_img_cache import cache, png, _rec  # noqa: F401
 from tests.test_ui_v3_browser import DESK, PHONE
 from tests.test_ui_v3_faces_browser import flags, seed_pictures, track_img  # noqa: F401
-from tests.test_upgrade_browser import browser, context, env  # noqa: F401
+from tests.test_upgrade_browser import context, env, sync_api  # noqa: F401
 
 EMPTY = {"p": {}, "n": {}, "tn": {}}
 
@@ -166,6 +166,17 @@ def test_picture_store_limits_are_unchanged():
 
 
 # ------------------------------------------------------------------------------------------------------------------------- the page
+@pytest.fixture(scope="module", params=["chromium", "webkit"])
+def browser(request):
+    with sync_api.sync_playwright() as pw:
+        try:
+            b = getattr(pw, request.param).launch()
+        except sync_api.Error as e:
+            pytest.skip(f"{request.param} missing: {e}")
+        yield b
+        b.close()
+
+
 LOG = """(() => { window.__log = []; const t0 = performance.now();
   const d = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
   Object.defineProperty(HTMLImageElement.prototype, 'src', {...d, set(v) { if (/^\\/img\\//.test(v)) __log.push(['ask', v, this.fetchPriority]); d.set.call(this, v); }});
