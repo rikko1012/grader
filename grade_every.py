@@ -1247,8 +1247,8 @@ def mark(sport):
 
 def shown_side(sport, app, rid):
     """Grader's side members see on a line graded here (the last board made), or None: a dict read, nothing is graded again."""
-    sc = ((_OUT.get((sport, None)) or {}).get("rows") or {}).get((str(app), str(rid))) if enabled() else None
-    return (sc or {}).get("side")
+    kept = ((_OUT.get((sport, None)) or {}).get("rows") or {}).get((str(app), str(rid))) if enabled() else None
+    return kept[2] if kept else None                         # (grade, p_side, side): _build keeps these three
 
 
 def member_row(sport, rec):
