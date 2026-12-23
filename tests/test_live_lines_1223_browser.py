@@ -22,6 +22,8 @@ ROW = "#hub-rows>tr[data-record][data-sc]"
 SHOWN = """()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(tr=>[tr.dataset.record,(tr.querySelector('.h-c-line').textContent.match(/[\\d.]+/)||[''])[0]])"""
 TOP = """()=>{const c=document.getElementById('hub-center'),s=c&&c.scrollHeight>c.clientHeight+2&&getComputedStyle(c).overflowY!=='visible'?c:document.scrollingElement,t=s===c?c.getBoundingClientRect().top:0;
  const r=[...document.querySelectorAll('#hub-rows>tr[data-record]')].find(x=>x.getBoundingClientRect().bottom>t+1);return [r.dataset.record,Math.round(r.getBoundingClientRect().top),Math.round(s.scrollTop)]}"""
+DRAWN = """async()=>{await new Promise(r=>{requestAnimationFrame(()=>requestAnimationFrame(r));setTimeout(r,300)});const h=innerHeight;
+ return [...document.querySelectorAll('#hub-rows>tr[data-record]')].filter(r=>{const b=r.getBoundingClientRect();return b.bottom>0&&b.top<h}).every(r=>r.querySelector('.h-c-line').checkVisibility({contentVisibilityAuto:true}))}"""
 DOWN = """()=>{const c=document.getElementById('hub-center'),s=c&&c.scrollHeight>c.clientHeight+2&&getComputedStyle(c).overflowY!=='visible'?c:document.scrollingElement;s.scrollTop=900}"""
 
 
@@ -100,11 +102,13 @@ class Page:
                                  arg=[rid, line], timeout=ms)
 
     def still(self):
-        """Until the parts above the list have all arrived (they push it down as they come, with or without this change)."""
-        last, since = None, time.time()
+        """Until the parts above the list have all arrived and the rows on screen are really drawn: headless Safari can leave them at their
+        stand-in height (content-visibility) for seconds after a jump, and moves the page itself when it draws them."""
+        last, since, end = None, time.time(), time.time() + 20
         while time.time() - since < 2:
-            now = self.p.evaluate(TOP)
-            if now != last:
+            now = self.p.evaluate(DRAWN), self.p.evaluate(TOP)
+            assert time.time() < end, now
+            if now != last or not now[0]:
                 last, since = now, time.time()
             self.p.wait_for_timeout(100)
 
