@@ -2313,15 +2313,14 @@
     addEventListener("online", () => location.reload(), { once: true });
     return true;
   }
-  /* start-1223: a page opened while the server restarts asks again for the app's file after short, growing pauses (about 50 s in all) with
-     its loading screen up; it gave up at once and showed the old page. (Who the member is: askMe() above.) */
-  const START_PAUSES = [1000, 2000, 4000, 7000, 10000, 12000, 14000];
+  /* start-1223: the app's file is asked for again after short, growing pauses with the loading screen up; the page gave up at once and
+     showed the old one. How long the server may take to come back is askMe()'s part, above: it waits as long as that lasts. */
+  const START_PAUSES = [1000, 2000, 4000];
   async function patiently(read, again) {
-    const end = Date.now() + 60000;
     for (let i = 0; ; i++) {
       try { return await read(i); }
       catch (e) {
-        if (i >= START_PAUSES.length || !again(e) || Date.now() + START_PAUSES[i] >= end) throw e;
+        if (i >= START_PAUSES.length || !again(e)) throw e;
         clearTimeout(window.scoutBootTimer);                       /* scoutBootDone() below takes the loading screen away */
         await new Promise((r) => setTimeout(r, START_PAUSES[i] * (1 + Math.random() * .3)));
       }
@@ -2344,7 +2343,7 @@
         try { return n ? await import("/upgrade/hub.js?r=" + n) : await import("/upgrade/hub.js"); }
         catch (e) { if (!n) window.scoutBuild?.assetFailed?.(); throw e; }
       }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
-      if (!hub && lostApp()) return;
+      if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
       HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
         research, researchDoc, cachedResearch, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, gaRow, gaBlocked, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
