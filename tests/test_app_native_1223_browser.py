@@ -209,6 +209,7 @@ def test_every_start_has_its_own_first_frame(phone, path, want):
 SAME = {".a-bar": ".sc-v3-bar", ".a-bar img": ".sc-v3-bar .sc-brand img", ".a-h b span": ".af-t span", ".a-h i span": ".af-s span", ".a-apps": ".rx-book-list", ".a-ic:nth-last-child(2)": '.sc-v3-bar [data-v3="search"]',
         ".a-ic:last-child": ".sc-v3-bar [data-v3-bell]", ".a-sp b": "#hub-sports .af-now", '[data-b="all"]': '#hub-platform [data-id="all"]', '[data-b="prizepicks"]': '#hub-platform [data-id="prizepicks"]',
         '[data-b="underdog"]': '#hub-platform [data-id="underdog"]', ".a-re": ".af-refine", ".a-rows>div": "#hub-rows .sc-skrow,.sc-bd-skel .sc-skrow", ".a-tabs": ".sc-v3-tabs",
+        ".a-vw b": '.rx-tabs [data-rid="board"]', ".a-vw .a-c": '.rx-tabs [data-rid="community"]', ".a-vw .a-x": ".rx-tabs .rx-explore",
         ".a-tabs a:nth-child(1)": '.sc-v3-tabs [data-v3-nav="board"]', ".a-tabs a:nth-child(5)": '.sc-v3-tabs [data-v3="more"]'}
 PLACES = """qs => qs.map(q => { const n = document.querySelector(q); if (!n) return q; const r = n.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(x => Math.round(x * 2) / 2); })"""
 
@@ -232,6 +233,15 @@ def test_the_page_takes_over_without_a_move(phone, w, h):
     p.let()
     p.wait_for_selector(ROW)
     assert p.evaluate("document.querySelector('#hub-rows').contains(document.elementFromPoint(200, 300))") and not p.errors
+
+
+def test_without_community_the_first_frame_has_no_word_of_it(phone, monkeypatch):
+    seen = "[...document.querySelectorAll('#af-first .a-vw>*')].filter(n => n.getClientRects().length).map(n => n.innerText.trim())"
+    for on, words in (("1", ["Props", "Form", "Community", ""]), ("0", ["Props", "Form", "Explore"])):      # "" = Explore as an icon, as on the page
+        monkeypatch.setenv("SCOUT_COMMUNITY_SLIPS", on)
+        p = phone("/#/board?sport=nba", setup=hold, wait=None, until="commit")
+        p.wait_for_function(PAINTED)
+        assert p.evaluate(seen) == words, on
 
 
 def test_a_tab_pressed_in_the_first_frame_is_where_it_opens(phone):
