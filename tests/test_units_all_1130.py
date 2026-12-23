@@ -386,7 +386,7 @@ def test_extra_book_copies_carry_no_stake_words_and_the_flag_joins_their_key(ua_
     keys = []
 
     class Srv:
-        def shared(self, k, fn, ttl=None, stale=0):
+        def shared(self, k, fn, ttl=None, stale=0, **kw):
             keys.append(k)
             return 200, b"{}"
     workspace_books.board(Srv(), "nba", "fanduel")
