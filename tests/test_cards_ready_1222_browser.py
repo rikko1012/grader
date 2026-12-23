@@ -228,6 +228,7 @@ def test_a_card_that_does_not_match_its_row_is_dropped_and_read_again(browser, e
 
 
 def test_a_row_that_changed_since_drops_its_early_copy(browser, env, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("SCOUT_LIVE_LINES", "0")          # the changed row below is put into the whole board on its way
     c, p = phone(browser, env, monkeypatch)
     try:
         sport(p, "nba")
