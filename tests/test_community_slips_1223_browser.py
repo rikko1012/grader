@@ -5,6 +5,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -12,10 +13,10 @@ import pytest
 import community_slips as cs
 import server
 import whop_auth
-from tests.test_app_frame_1222_browser import SAFARI, webkit  # noqa: F401
+from tests.test_app_frame_1222_browser import SAFARI
 from tests.test_research_views_browser import select_view
 from tests.test_ui_v3_board_browser import PROD_FLAGS, ROW
-from tests.test_upgrade_browser import browser, context, env, no_h_scroll  # noqa: F401
+from tests.test_upgrade_browser import browser, context, env, no_h_scroll, sync_api  # noqa: F401
 from tests.test_workspace_api import fresh
 
 SHOTS = os.environ.get("COMMUNITY_SHOTS")
@@ -247,11 +248,36 @@ def test_the_owner_stops_a_member_and_allows_it_again(browser, site, monkeypatch
         c.close()
 
 
-@pytest.mark.parametrize("engine", ["browser", "webkit"])
+def in_safari(work):
+    """work(browser) with Safari's engine, in a thread of its own: Playwright runs one engine a thread and this one may have Chromium."""
+    def run():
+        with sync_api.sync_playwright() as pw:
+            try:
+                b = pw.webkit.launch()
+            except sync_api.Error as e:
+                return f"webkit missing: {e}"
+            try:
+                return work(b)
+            finally:
+                b.close()
+    with ThreadPoolExecutor(1) as pool:
+        missing = pool.submit(run).result()
+    if missing:
+        pytest.skip(missing)
+
+
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
 def test_no_frame_around_a_sheets_title(request, site, engine):
     """The title takes the focus when a sheet opens, so that a screen reader starts there. Safari drew the page's own focus ring around it."""
     sid = seed(site, "u1", "vargo", "orlo", first=True)
-    c, p = open_as(request.getfixturevalue(engine), site, "ben", {"width": 402, "height": 700}, ua=SAFARI if engine == "webkit" else None)
+    if engine == "webkit":
+        in_safari(lambda b: no_frame(b, site, sid, engine))
+    else:
+        no_frame(request.getfixturevalue("browser"), site, sid, engine)
+
+
+def no_frame(browser, site, sid, engine):
+    c, p = open_as(browser, site, "ben", {"width": 402, "height": 700}, ua=SAFARI if engine == "webkit" else None)
     look = """() => { const h = document.activeElement, s = getComputedStyle(h); return [h.id, h.matches(':focus-visible'), s.outlineStyle]; }"""
     try:
         select_view(p, "community")
@@ -271,7 +297,7 @@ def test_no_frame_around_a_sheets_title(request, site, engine):
         menu.focus()
         p.keyboard.press("Enter")
         p.locator("dialog.cs-sheet #cs-title").wait_for()
-        if engine == "browser":                                                                 # every control of the sheet keeps its ring
+        if engine == "chromium":                                                                # every control of the sheet keeps its ring
             p.keyboard.press("Tab")
             assert p.evaluate(look)[1:] == [True, "solid"]
     finally:
