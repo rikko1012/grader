@@ -24,6 +24,22 @@ from . import store
 from .names import norm, page_key, role
 
 SRC_PAGE, SRC_MATCH, SRC_GAME, SRC_RIOT = "leaguepedia:page", "leaguepedia:match", "leaguepedia:game", "riot:platform_game"
+# The fields a build reads from each source table (store.each_row): a row held during the build keeps only these.
+KEEP = {
+    "Teams": ("OverviewPage", "Name", "Short"),
+    "Players": ("OverviewPage", "ID"),
+    "Tournaments": ("OverviewPage", "Name", "League"),
+    "MatchSchedule": ("MatchId", "OverviewPage", "BestOf", "Team1", "Team2", "Team1Score", "Team2Score", "Winner", "FF", "IsNullified",
+                      "DateTime_UTC"),
+    "MatchScheduleGame": ("MatchId", "GameId", "N_GameInMatch", "RiotPlatformGameId", "IsRemake", "IsChronobreak", "FF"),
+    "ScoreboardGames": ("GameId", "MatchId", "OverviewPage", "Team1", "Team2", "N_GameInMatch", "RiotPlatformGameId", "DateTime_UTC",
+                        "Patch", "Team1Kills", "Team2Kills", "Winner", "Gamelength_Number"),
+    "LE:Match": ("match_id", "teams", "games", "start", "best_of", "league", "league_slug"),
+    "LE:Game": ("match_id", "game_id", "number", "start", "patch", "duration_s", "blue_team_id", "red_team_id", "blue_kills", "red_kills",
+                "winner_side", "winner_basis"),
+    "LE:PlayerGame": ("match_id", "game_id", "number", "player_id", "name", "team_id", "side", "role", "champion", "kills", "deaths",
+                      "assists", "cs", "gold"),
+}
 
 
 def _int(v):
@@ -57,9 +73,9 @@ def _iso(s):
 
 
 def team_resolver(con, at):
-    teams = {page_key(r["OverviewPage"]): r for r in store.current_rows(con, "Teams") if r.get("OverviewPage")}
+    teams = {page_key(r["OverviewPage"]): r for r in store.each_row(con, "Teams", KEEP["Teams"]) if r.get("OverviewPage")}
     redirect = defaultdict(set)
-    for r in store.current_rows(con, "TeamRedirects"):
+    for r in store.each_row(con, "TeamRedirects"):
         tgt = page_key(r.get("Page"))
         if tgt in teams and r.get("AllName"):
             redirect[page_key(r["AllName"])].add(tgt)
@@ -107,10 +123,10 @@ def _variants_of(con, page):
 
 
 def player_resolver(con, at):
-    pages = {page_key(r["OverviewPage"]): r for r in store.current_rows(con, "Players") if r.get("OverviewPage")}
+    pages = {page_key(r["OverviewPage"]): r for r in store.each_row(con, "Players", KEEP["Players"]) if r.get("OverviewPage")}
     redirect = defaultdict(set)
     ids = {}
-    for r in store.current_rows(con, "PlayerRedirects"):
+    for r in store.each_row(con, "PlayerRedirects"):
         if r.get("AllName") and r.get("OverviewPage"):
             redirect[page_key(r["AllName"])].add(page_key(r["OverviewPage"]))
             if r.get("ID"):
@@ -131,7 +147,7 @@ def player_resolver(con, at):
     for p in pages:
         ci[fold(p)].add(p)
     teams_of = defaultdict(set)
-    for r in store.current_rows(con, "ScoreboardPlayers"):
+    for r in store.each_row(con, "ScoreboardPlayers"):
         if r.get("Link") and r.get("Team"):
             teams_of[page_key(r["Link"])].add(page_key(r["Team"]))
     cache = {}
@@ -302,6 +318,15 @@ def _attach(con, kind, source, skey, target, at):
     return 1
 
 
+def _by_match(con, tbl, overlaps):
+    """LoL Esports rows of the matches both sources hold, by match id (no other match is looked up there)."""
+    want, out = {mid for mid, _, _ in overlaps}, defaultdict(list)
+    for r in store.each_row(con, tbl, KEEP[tbl]):
+        if r["match_id"] in want:
+            out[r["match_id"]].append(r)
+    return out
+
+
 def crosscheck(con, overlaps, at):
     """Data check on every real series both sources hold: game numbers, winners, team kills, and each player's kills /
     deaths / assists (players paired by game number, team and role). Every comparison is a row in `crosscheck`
@@ -311,11 +336,7 @@ def crosscheck(con, overlaps, at):
     recon = []
     if not overlaps:
         return {}
-    lg, lpg = defaultdict(list), defaultdict(list)
-    for r in store.current_rows(con, "LE:Game"):
-        lg[r["match_id"]].append(r)
-    for r in store.current_rows(con, "LE:PlayerGame"):
-        lpg[r["match_id"]].append(r)
+    lg, lpg = _by_match(con, "LE:Game", overlaps), _by_match(con, "LE:PlayerGame", overlaps)
     rows = []
     for mid, m, s in overlaps:
         tmap = {}
@@ -405,9 +426,7 @@ def link_overlaps(con, overlaps, at):
     player at the same (game number, team, role) - in every game, or the pair is quarantined, never guessed."""
     if not overlaps:
         return 0
-    lpg = defaultdict(list)
-    for r in store.current_rows(con, "LE:PlayerGame"):
-        lpg[r["match_id"]].append(r)
+    lpg = _by_match(con, "LE:PlayerGame", overlaps)
     changed = 0
     team_votes, player_votes = defaultdict(Counter), defaultdict(Counter)
     for mid, m, s in overlaps:
@@ -487,15 +506,15 @@ def _lolesports(con, at, series, games, pgs, checks, overlaps=None):
     """LoL Esports rows -> canonical series / games / player games (Riot ids, schedule game numbers). An LE match is
     left out when a Leaguepedia series with the same two teams (exact aliases) is on the same day: one source per
     real series. Remakes and forfeits are not reported by this source (flagged, left unknown)."""
-    matches = {r["match_id"]: r for r in store.current_rows(con, "LE:Match") if r.get("match_id")}
+    matches = {r["match_id"]: r for r in store.each_row(con, "LE:Match", KEEP["LE:Match"]) if r.get("match_id")}
     out = Counter()
     if not matches:
         return dict(out)
     lg = defaultdict(list)
-    for r in store.current_rows(con, "LE:Game"):
+    for r in store.each_row(con, "LE:Game", KEEP["LE:Game"]):
         lg[r["match_id"]].append(r)
     lpg = defaultdict(list)
-    for r in store.current_rows(con, "LE:PlayerGame"):
+    for r in store.each_row(con, "LE:PlayerGame", KEEP["LE:PlayerGame"]):
         lpg[r["game_id"]].append(r)
     lp_times = defaultdict(dict)                       # LP series id -> {game number: start}
     for g in games:
@@ -743,21 +762,28 @@ def split_wrong_merges(con, at):
                 n += 1
     return n
 
-def build(con, at=None, _again=True):
+def build(con, at=None):
     """Rebuild the canonical tables. Returns counts and check results. When the cross-source pass links or merges ids,
-    the tables are rebuilt once more so every row carries the final ids."""
-    t0 = time.time()
+    the tables are rebuilt once more so every row carries the final ids. The first pass is over, and everything it held is
+    freed, before the second begins."""
     at = at or store.now_iso()
+    out, linked = _pass(con, at, True)
+    return dict(_pass(con, at, False)[0], cross_source_links=linked) if linked else out
+
+
+def _pass(con, at, _again):
+    """One build of the canonical tables -> (counts and checks, ids linked across the sources)."""
+    t0 = time.time()
     wrong_merges = split_wrong_merges(con, at)
     tid, teams = team_resolver(con, at)
     pid, players = player_resolver(con, at)
-    tours = {page_key(r["OverviewPage"]): r for r in store.current_rows(con, "Tournaments") if r.get("OverviewPage")}
-    ms = {r["MatchId"]: r for r in store.current_rows(con, "MatchSchedule") if r.get("MatchId")}
+    tours = {page_key(r["OverviewPage"]): r for r in store.each_row(con, "Tournaments", KEEP["Tournaments"]) if r.get("OverviewPage")}
+    ms = {r["MatchId"]: r for r in store.each_row(con, "MatchSchedule", KEEP["MatchSchedule"]) if r.get("MatchId")}
     msg = defaultdict(list)
-    for r in store.current_rows(con, "MatchScheduleGame"):
+    for r in store.each_row(con, "MatchScheduleGame", KEEP["MatchScheduleGame"]):
         if r.get("MatchId"):
             msg[r["MatchId"]].append(r)
-    sg = [r for r in store.current_rows(con, "ScoreboardGames") if r.get("GameId")]
+    sg = [r for r in store.each_row(con, "ScoreboardGames", KEEP["ScoreboardGames"]) if r.get("GameId")]
     checks = Counter()
 
     # ---- series: one id per MatchId; a re-keyed MatchId keeps its id when exactly one gone series matches it
@@ -765,7 +791,8 @@ def build(con, at=None, _again=True):
     for r in con.execute("SELECT r.data FROM lp_current c JOIN lp_rows r ON r.tbl = c.tbl AND r.skey = c.skey AND r.rev = c.rev "
                          "WHERE c.tbl = 'MatchSchedule' AND c.gone_at IS NOT NULL"):
         d = json.loads(r[0])
-        gone[(page_key(d.get("OverviewPage")), frozenset({page_key(d.get("Team1")), page_key(d.get("Team2"))}))].append(d)
+        gone[(page_key(d.get("OverviewPage")), frozenset({page_key(d.get("Team1")), page_key(d.get("Team2"))}))].append(
+            {k: d[k] for k in ("MatchId", "DateTime_UTC") if k in d})
 
     def sid_for(match_id, row):
         eid = store.find_entity(con, "series", SRC_MATCH, match_id)
@@ -790,6 +817,7 @@ def build(con, at=None, _again=True):
                            score2=_int(r.get("Team2Score")), winner=_int(r.get("Winner")), ff=_int(r.get("FF")),
                            nullified=int(_truthy(r.get("IsNullified"))), scheduled_utc=_iso(r.get("DateTime_UTC")), flags=[],
                            source="leaguepedia", source_match_id=mid)
+    ms = None                                              # every schedule row is in `series` now
     for r in sg:                                           # scoreboards without a schedule row
         mid = r.get("MatchId")
         if mid and mid not in series:
@@ -978,6 +1006,4 @@ def build(con, at=None, _again=True):
     elif not linked and store.get_meta(con, RELINK_META) is not None:
         store.set_meta(con, RELINK_META, None)
     con.commit()
-    if linked and _again:
-        return dict(build(con, at, _again=False), cross_source_links=linked)
-    return out
+    return out, linked
