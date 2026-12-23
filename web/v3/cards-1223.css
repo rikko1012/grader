@@ -27,7 +27,7 @@ tr.pg-card.pc-under:not(#_#_#_#_#_){--pc-side:var(--pc-under)}
 
 /* the stub: Grader's decision, tinted by the grade */
 tr.pg-card:not(#_#_#_#_#_)::before{content:""!important;grid-area:1/1/5/2;margin-bottom:-7px;background:radial-gradient(130% 70% at 0 0,color-mix(in srgb,var(--pc-tint) 46%,transparent),transparent 72%),linear-gradient(180deg,color-mix(in srgb,var(--pc-tint) 24%,var(--pc-stub)),color-mix(in srgb,var(--pc-tint) 9%,var(--pc-stub)));border-right:1px dashed color-mix(in srgb,var(--pc-tint) 42%,var(--pc-groove))}
-tr.pg-card:not(#_#_#_#_#_)>td.h-c-scout{grid-area:seal!important;position:relative!important;display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:3px!important;padding:10px 6px 4px!important;text-align:center!important}
+tr.pg-card:not(#_#_#_#_#_)>td.h-c-scout{grid-area:seal!important;position:relative!important;display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:flex-start!important;gap:3px!important;padding:10px 6px 4px!important;text-align:center!important}
 tr.pg-card.pc-no-edge:not(#_#_#_#_#_)>td.h-c-scout{grid-row:1/5!important;justify-content:flex-start!important;padding:10px 6px 8px!important}
 tr.pg-card:not(#_#_#_#_#_) .h-scout{display:flex!important;flex-direction:column!important;align-items:center!important;gap:3px!important}
 tr.pg-card:not(#_#_#_#_#_) .h-scout :is(.h-direction,.h-scout-grade){display:contents!important}
