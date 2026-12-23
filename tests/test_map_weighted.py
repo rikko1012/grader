@@ -29,7 +29,6 @@ from tests.test_audit13_grader import _base, _hs
 ROOT = Path(__file__).resolve().parent.parent
 NOW = tv.NOW
 CAP, START = tv.CAP, tv.START
-FROZEN_TAG = "36b31540b4"          # match context 1220, prior 3fb51dd470 roster rank 1217, prior 8764d0528c checked inputs 1215, prior b0560d95c5 scoped N0 1215, prior tag ecfd065ea4, n0-resume-1210 (2026-12-10): perf_live.py N0 fix; 78646dfa25 since rr-1205, 7cea16b4e9 before
 HASHED = ("grader.py", "sim.py", "cs2_scout.py", "hltv.py", "perf.py", "perf_live.py", "perf_n0_2400942.py", "scope.py", "hltv_store.py",
           "market_odds.py", "thunderpick.py", "pick_verdict.py", "bo3.py", "roles.py", "polymarket.py", "oddspapi.py",
           "cm1.py", "cm2.py", "cm2_model.json", "cs2_match_context.py", "cs2_source.py", "hltv_source.py")
@@ -281,9 +280,9 @@ def test_flag_on_wiring_runs_the_weighting_inside_the_real_grade_call_chain(db, 
     assert getattr(mw._CTX, "res", None) is None                               # the context never leaks to the next grade
 
 
-def test_model_hash_files_untouched_and_frozen_tag():
-    # (until awp-hs-1 this also required no diff against origin/main; the pinned tag below is the same guard and holds
-    # on a release branch that carries an owner-approved model-tag change)
+def test_the_model_version_is_written_down():
+    """Any CS2 change may ship (owner 2026-12-22: no frozen files). What stays is the record of which version made each forecast:
+    the tag Render builds from the committed files, with default switches, has an entry in MODEL_VERSIONS.md."""
     import hashlib
     h = hashlib.sha1()
     for f in HASHED:
@@ -291,7 +290,8 @@ def test_model_hash_files_untouched_and_frozen_tag():
         if blob.returncode != 0:
             pytest.skip("git blobs not available")
         h.update(blob.stdout)
-    assert h.hexdigest()[:10] == FROZEN_TAG                                      # as Render builds it from the committed blobs
+    tag = h.hexdigest()[:10]
+    assert tag in (ROOT / "MODEL_VERSIONS.md").read_text(encoding="utf-8"), f"write version {tag} into MODEL_VERSIONS.md"
     assert not set(mw.TAG_FILES) & set(HASHED)
 
 
