@@ -8,6 +8,7 @@ import gzip
 import json
 import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -46,51 +47,54 @@ def get(out, name, url, params=None, headers=None):
 
 
 def run_fanduel(out):
+    """Second pass (2026-12-22): the first one showed that a listed game carries no inPlay field at all."""
     base = fanduel._base()
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     for lg, (page, pid) in FD_PAGES.items():
+        if lg in ("wnba", "mlb", "tennis"):
+            continue                                          # no game listed today
         params = {"page": page, "_ak": fanduel.AK, ("customPageId" if page == "CUSTOM" else "eventTypeId"): pid}
         doc = get(out, f"fd_{lg}_list", base + "/content-managed-page", params, fanduel.HEADERS)
-        ev = [e for e in (((doc or {}).get("attachments") or {}).get("events") or {}).values()
-              if e.get("inPlay") is False and any(s in (e.get("name") or "") for s in (" @ ", " v ", " vs "))
-              and "(" not in e["name"]]
+        att = (doc or {}).get("attachments") or {}
+        names = {str(c.get("competitionId")): c.get("name") for c in (att.get("competitions") or {}).values()}
+        ev = [e for e in (att.get("events") or {}).values()
+              if not e.get("inPlay") and str(e.get("openDate")) > now and "(" not in e["name"]
+              and any(s in e["name"] for s in (" @ ", " v "))
+              and (lg != "soccer" or names.get(str(e.get("competitionId"))) == "English Premier League")]
         ev.sort(key=lambda e: str(e.get("openDate")))
         if not ev:
+            LOG.append({"name": f"fd_{lg}", "events": 0, "competitions": sorted(map(str, names.values()))[:40]})
             continue
         eid = ev[0]["eventId"]
         doc = get(out, f"fd_{lg}_event", base + "/event-page", {"eventId": eid, "_ak": fanduel.AK}, fanduel.HEADERS)
-        tabs = (((doc or {}).get("layout") or {}).get("tabs") or {})
-        names = [str(t.get("title") or "") for t in tabs.values()] if isinstance(tabs, dict) else []
-        want = [n for n in names if any(w in n.lower() for w in ("player", "prop", "goal", "shot", "point", "assist", "td",
-                "touchdown", "rush", "receiv", "pass", "save", "strikeout", "batter", "ace", "defen", "rebound", "three"))]
-        for n in want[:7]:
-            tab = n.lower().replace(" / ", "-").replace("/", "-").replace(" ", "-")
+        tabs = ((doc or {}).get("layout") or {}).get("tabs") or {}
+        titles = [str(t.get("title") or "") for t in (tabs.values() if isinstance(tabs, dict) else tabs)]
+        LOG.append({"name": f"fd_{lg}_tabs", "event": ev[0]["name"], "tabs": titles})
+        want = [n for n in titles if any(w in n.lower() for w in ("player", "prop", "goal", "shot", "point", "assist", "td",
+                "touchdown", "rush", "receiv", "pass", "save", "defen", "rebound", "three", "combo", "steal", "block", "sog"))]
+        for n in want[:8]:
+            tab = "-".join(n.lower().replace("/", " ").replace("&", " ").split())
             get(out, f"fd_{lg}_tab_{tab}", base + "/event-page", {"eventId": eid, "tab": tab, "_ak": fanduel.AK},
                 fanduel.HEADERS)
 
 
-def run_kambi(out):
-    for book, base, params in (("br", f"{betrivers.BASE}/{betrivers.operator()}", betrivers.PARAMS),
-                               ("ub", unibet_au.BASE, unibet_au.PARAMS)):
-        for lg, path in KAMBI.items():
-            doc = get(out, f"{book}_{lg}_list", f"{base}/listView/{path}.json", dict(params))
-            ev = [i["event"] for i in (doc or {}).get("events") or [] if (i.get("event") or {}).get("state") == "NOT_STARTED"]
-            ev.sort(key=lambda e: (-(e.get("nonLiveBoCount") or 0), str(e.get("start"))))
-            for k, e in enumerate(ev[:2 if lg in ("soccer", "nhl") else 1]):
-                get(out, f"{book}_{lg}_event{k}", f"{base}/betoffer/event/{e['id']}.json",
-                    {**params, "includeParticipants": "true"})
-
-
 def run_bovada(out):
-    for lg, path in BOVADA.items():
+    now = datetime.now(timezone.utc).timestamp() * 1000
+    for lg, path in (("cbb", "/basketball/college-basketball"), ("soccer", "/soccer/europe/england/premier-league")):
         doc = get(out, f"bv_{lg}_list", bovada.BASE + path,
                   {"marketFilterId": "def", "preMatchOnly": "true", "lang": "en"})
         try:
-            rows = [e for e in bovada.event_rows(doc) if e.get("link") and not e.get("live")]
+            rows = [e for e in bovada.event_rows(doc) if e.get("link") and not e.get("live") and e["startTime"] > now]
         except (ValueError, TypeError):
             rows = []
         rows.sort(key=lambda e: -(e.get("numMarkets") or 0))
         for e in rows[:1]:
             get(out, f"bv_{lg}_event", bovada.BASE + e["link"])
+
+
+def run_more(out):
+    get(out, "nv_markets_Dota2", "https://api.novig.com/v3/public/catalog/markets",
+        {"limit": 5000, "eventStatus": "OPEN_PREGAME", "league": "Dota 2"})
 
 
 def run_exchanges(out):
@@ -114,7 +118,7 @@ def main():
         raise SystemExit("Run only in GitHub Actions")
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
-    for f in (run_fanduel, run_kambi, run_bovada, run_exchanges):
+    for f in (run_fanduel, run_bovada, run_more):
         try:
             f(out)
         except Exception as e:                               # noqa: BLE001
