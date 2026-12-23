@@ -278,7 +278,7 @@ def test_a_long_figure_keeps_clear_of_the_next_one(browser, v3, width):
 
 @pytest.mark.parametrize("width", [320, 351, 360, 390, 402, 700])
 def test_the_stake_is_whole_on_every_phone(browser, v3, width):
-    """at 360 px a card read "Stake 0...", and so did the smaller cards of a player's other props at every width"""
+    """on phones up to 374 px and on 700 px wide screens a card read "Stake 0..."; the smaller cards of a player's other props are checked too"""
     c, p = nba(browser, v3, width)
     try:
         for sub in (False, True):
