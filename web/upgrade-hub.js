@@ -2187,9 +2187,10 @@ export function mount(C) {
   /* ---- live-1223 (SCOUT_LIVE_LINES, web/v3/live-lines.js asks): a line an app moved is on screen seconds after the server knows it. Only the
      rows that changed are drawn again, each where it stands: the order on screen holds until the member sorts, filters, refreshes or is back
      at the top of the list, and what is being read keeps its place on the screen. ---- */
-  let boardOrder=null,orderHeld=false,pressedAt=-1e6,scrolledAt=-1e6;
+  let boardOrder=null,orderHeld=false,pressedAt=-1e6,scrolledAt=-1e6,movedAt=-1e6;
   const LINES_ON=()=>!!window.ScoutLive;
-  for(const t of ['pointerdown','keydown'])document.addEventListener(t,()=>{pressedAt=performance.now();},{passive:true,capture:true});
+  for(const t of ['pointerdown','keydown'])document.addEventListener(t,()=>{pressedAt=movedAt=performance.now();},{passive:true,capture:true});
+  for(const t of ['wheel','touchmove'])document.addEventListener(t,()=>{movedAt=performance.now();},{passive:true,capture:true});
   document.addEventListener('scroll',()=>{scrolledAt=performance.now();},{passive:true,capture:true});
   const scroller=()=>{const c=$('hub-center');return c&&c.scrollHeight>c.clientHeight+2&&getComputedStyle(c).overflowY!=='visible'?c:document.scrollingElement;};
   function holdOrder(list){
@@ -2214,7 +2215,9 @@ export function mount(C) {
     const fix=()=>{for(const [id,y] of marks){const n=document.querySelector(`#hub-rows>tr[data-record="${CSS.escape(id)}"]`);if(!n)continue;
       const d=n.getBoundingClientRect().top-y;if(Math.abs(d)>.5)c.scrollTop+=d;return;}};
     fix();
-    const seen=scrolledAt;requestAnimationFrame(()=>{if(scrolledAt===seen||performance.now()-pressedAt>1000)fix();});      /* v3 finishes its rows before this frame */
+    /* v3 finishes its rows, and Safari measures the ones off screen, a few frames later: held until then, never against the member's own finger */
+    const from=performance.now(),again=()=>{if(movedAt<from)fix();};
+    requestAnimationFrame(again);for(const ms of [60,150,300])setTimeout(again,ms);
   }
   const light=moved=>{for(const n of document.querySelectorAll('#hub-rows>tr[data-record]'))if(moved.has(n.dataset.record)){
     n.classList.add('sc-live');setTimeout(()=>n.classList.remove('sc-live'),1900);}};
