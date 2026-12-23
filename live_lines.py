@@ -44,7 +44,7 @@ _B = {}                          # key -> _Board
 _QUEUE = collections.OrderedDict()                   # key -> (body, version): the newest answer not compared yet
 _WAKE = threading.Event()
 _WORKER, _PUMP = [None], [None]
-_ASKED, _DUE, _MAKING = {}, {}, set()
+_ASKED, _DUE, _TOOK, _MAKING = {}, {}, {}, set()
 _ANSWERS = collections.OrderedDict()                 # (key, since, to, coding) -> bytes
 _ANSWERS_B = [0]
 _MAKE = threading.Lock()
@@ -75,7 +75,7 @@ def total_limit():
 
 def reset():
     with _L:
-        for d in (_B, _QUEUE, _ASKED, _DUE, _MAKING, _ANSWERS):
+        for d in (_B, _QUEUE, _ASKED, _DUE, _TOOK, _MAKING, _ANSWERS):
             d.clear()
         _ANSWERS_B[0] = 0
 
@@ -606,7 +606,9 @@ def _make(srv, make, key):
         STATS["pump_ms"][key] = round(took * 1000, 1)
         with _L:
             _MAKING.discard(key)
-            _DUE[key] = time.time() + max(PUMP_S, min(60.0, 4 * took))       # a slow board rests four times as long as it took
+            _TOOK[key] = took
+            # it rests three times as long as all boards asked for take together: this never fills more than a third of one processor
+            _DUE[key] = time.time() + max(PUMP_S, min(60.0, 3 * sum(_TOOK.get(k, 0) for k in {key, *_ASKED})))
 
 
 # ------------------------------------------------------------------------------------------------------------------------- the route

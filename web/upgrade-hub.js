@@ -1968,9 +1968,10 @@ export function mount(C) {
     }
     if(H.book!==b||H.extraState?.want!==want)return;
     H.extraCut=cut;
+    const lines=live&&new Map(H.extraRecs.map(r=>[key(r),r.offer.line]));
     H.extraRecs=dedupeOffers(docs.flatMap(d=>Array.isArray(d.records)?d.records:[]).concat(paged));
     H.extraState={book:b,want,state:!docs.length?'error':states.includes('ok')?'ok':states.find(x=>x&&x!=='not_offered')||'empty',at:docs.map(d=>d.feed?.at).filter(Boolean).sort().pop()||null,...(docs.some(d=>d.platforms?.[b]?.graded)?{graded:true}:{})};   /* dfs-1 */
-    if(live)keepPlace(paintBoard);else paintBoard();
+    if(live){keepPlace(paintBoard);light(new Set(H.extraRecs.filter(r=>lines.has(key(r))&&lines.get(key(r))!==r.offer.line).map(key)));}else paintBoard();
   }
   const cutPath=(b,sp,cur)=>'book-board?sport='+encodeURIComponent(sp)+'&book='+encodeURIComponent(b)+'&cursor='+encodeURIComponent(cur);
   const dedupeOffers=list=>{const seen=new Set();return list.filter(r=>{const k=r.offer?.platform+'|'+r.offer?.offer_id;if(seen.has(k))return false;seen.add(k);return true;});};
@@ -2215,6 +2216,8 @@ export function mount(C) {
     fix();
     const seen=scrolledAt;requestAnimationFrame(()=>{if(scrolledAt===seen||performance.now()-pressedAt>1000)fix();});      /* v3 finishes its rows before this frame */
   }
+  const light=moved=>{for(const n of document.querySelectorAll('#hub-rows>tr[data-record]'))if(moved.has(n.dataset.record)){
+    n.classList.add('sc-live');setTimeout(()=>n.classList.remove('sc-live'),1900);}};
   const keepPlaceIfHeld=draw=>orderHeld?keepPlace(draw):draw();
   function showLive(sports,before){
     const moved=new Set(),props=new Set();let changed=false;
@@ -2234,8 +2237,7 @@ export function mount(C) {
     if(!changed)return;                                        /* only read times moved: the next timed paint prints them */
     orderHeld=true;
     keepPlace(paintBoard);
-    for(const n of document.querySelectorAll('#hub-rows>tr[data-record]'))if(moved.has(n.dataset.record)){
-      n.classList.add('sc-live');setTimeout(()=>n.classList.remove('sc-live'),1900);}
+    light(moved);
     document.dispatchEvent(new CustomEvent('scout-live-moved',{detail:{props}}));
     checkAlerts();
     edgeIfStale(sports);
