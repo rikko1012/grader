@@ -13,6 +13,11 @@ import Foundation
         precondition(Site.showsBack(URL(string:"https://propsgrader.com/?view=classic#moneylines")!))
         precondition(!Site.showsBack(Site.board()))
         precondition(!Site.showsBack(Site.login(for:"board")))
+        let intent="/#/board?welcome=1&sports=nba,nfl&apps=underdog,prizepicks&focus=form"
+        precondition(Site.purchasedBoard(intent).absoluteString=="https://cs2-scout.onrender.com"+intent)
+        for invalid in ["https://example.com/", "/auth/callback", "//example.org", intent+"&redirect=x", intent+"\n", "/#/board?welcome=1&sports=&apps=&focus=%2f"]{
+            precondition(Site.purchasedBoard(invalid)==Site.board())
+        }
         precondition(Site.board("slips").fragment=="/slips?tab=build")
         for name in ["board","slips","edge","picks"] {
             let next=URLComponents(url:Site.login(for:name),resolvingAgainstBaseURL:false)!.queryItems!.first!

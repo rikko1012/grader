@@ -23,6 +23,14 @@ enum Site {
         parts.fragment=shortcuts[route] ?? shortcuts["board"]
         return parts.url!
     }
+    // Allow only a local board fragment from the onboarding page, never a host or callback.
+    static func purchasedBoard(_ intent:String?) -> URL {
+        guard let intent, intent.utf8.count < 600,
+              intent.range(of:#"\A/#/board\?welcome=1&sports=[a-z0-9,]*&apps=[a-z0-9_,]*&focus=(board|gaps|form)\z"#,options:.regularExpression) != nil,
+              var parts=URLComponents(url:memberRoot,resolvingAgainstBaseURL:false) else{return board()}
+        parts.fragment=String(intent.dropFirst(2))
+        return parts.url ?? board()
+    }
     static func login(for route:String) -> URL {
         var p=URLComponents(url:memberRoot.appendingPathComponent("auth/login"),resolvingAgainstBaseURL:false)!
         p.queryItems=[.init(name:"next",value:"/#"+(shortcuts[route] ?? shortcuts["board"]!))]

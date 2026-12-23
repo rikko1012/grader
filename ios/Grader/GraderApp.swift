@@ -48,6 +48,7 @@ final class PhoneScene:NSObject,UIWindowSceneDelegate {
                 }
                 .onChange(of:phase){_,p in
                     if p == .active,started,live.issue != nil{live.retry()}
+                    if p == .active,started{Task{await live.refreshApple()}}
                 }
         }
     }
@@ -101,6 +102,7 @@ struct SessionView:View {
             }
             if phase != .active{Ink.base.ignoresSafeArea().accessibilityHidden(true)}
         }
+        .sheet(isPresented:$live.showPlans){SubscriptionSheet(access:live.subscriptions)}
         .sheet(item:$live.study){study in ResearchSheet(study:study)}
         .sheet(isPresented:Binding(get:{live.share != nil},set:{if !$0{live.share=nil}}),onDismiss:{
             if let file=fileToRemove {try? FileManager.default.removeItem(at:file);fileToRemove=nil}
@@ -108,6 +110,8 @@ struct SessionView:View {
         .confirmationDialog("On this iPhone",isPresented:$live.options,titleVisibility:.visible){
             Button("Refresh"){live.refresh()}
             Button("Open Line Lab"){live.study = .empty}
+            Button("Manage Apple subscription"){live.appleAction("manage")}
+            Button("Restore Apple purchases"){live.appleAction("restore")}
             Button("My picks"){Task{await live.quickAction("picks")}}
             Button("Sign out and clear website data",role:.destructive){clear=true}
             Button("Cancel",role:.cancel){}

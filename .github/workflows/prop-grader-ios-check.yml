@@ -1,7 +1,7 @@
 name: Prop Grader iPhone build
 on:
   push:
-    branches: [codex/prop-grader-ios-1220]
+    branches: [codex/prop-grader-ios-1220, codex/apple-subscription]
     paths:
       - 'ios/**'
       - '.github/workflows/prop-grader-ios-check.yml'

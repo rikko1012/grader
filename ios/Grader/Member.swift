@@ -8,10 +8,17 @@ import UniformTypeIdentifiers
     weak var owner:GraderSession?
     init(_ owner:GraderSession) {self.owner=owner}
     func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage) {
-        guard let owner, message.name==PhoneBridge.name, message.webView === owner.web,
+        guard let owner, message.webView === owner.web,
               message.frameInfo.isMainFrame, let source=message.frameInfo.request.url,
               (Site.firstParty(source) || Site.testOrigin(source)),source.host==owner.web.url?.host,
               let body=message.body as? [String:Any] else{return}
+        if message.name=="pgPurchase" {
+            guard Site.firstParty(source),Site.firstParty(owner.web.url),
+                  let action=body["action"] as? String else{return}
+            owner.appleAction(action, intent:body["next"] as? String, fromWeb:true)
+            return
+        }
+        guard message.name==PhoneBridge.name else{return}
         if body["action"] as? String=="gesture"{owner.noteGesture();return}
         if body["action"] as? String=="settings"{owner.options=true;return}
         guard body["action"] as? String=="lab" else{return}
@@ -23,6 +30,8 @@ import UniformTypeIdentifiers
 }
 
 @MainActor final class GraderSession:NSObject,ObservableObject,WKNavigationDelegate,WKUIDelegate {
+    @Published var showPlans=false
+    lazy var subscriptions=SubscriptionAccess(owner:self)
     @Published var options=false
     @Published var study:Study?
     @Published var loading=true
@@ -62,6 +71,7 @@ import UniformTypeIdentifiers
         config.allowsInlineMediaPlayback=true
         config.applicationNameForUserAgent="PropGraderApp/1.0"
         config.userContentController.add(WeakBridge(self),name:PhoneBridge.name)
+        config.userContentController.add(WeakBridge(self),name:"pgPurchase")
         PhoneBridge.start(on:config.userContentController)
         let w=WKWebView(frame:.zero,configuration:config)
         w.allowsBackForwardNavigationGestures=true
@@ -97,8 +107,10 @@ import UniformTypeIdentifiers
         let launchRoute=route ?? "home"
 #endif
         ready=true
+        subscriptions.observe()
         if let line=inbound{inbound=nil;openShared(line);return}
         await quickAction(launchRoute)
+        await refreshApple()
     }
     private func hasMemberSession()async ->Bool {
         // Only check existence. WebKit owns the secure cookie and performs every authenticated request.
@@ -195,6 +207,7 @@ import UniformTypeIdentifiers
 
     func reset()async {
         guard !clearing else{return}
+        cancelApple()
         clearing=true;logoutNeeded=false;signingOut=true
         discardExport();abandonAuth();generation=UUID();inbound=nil;retryLine=nil;edgeTask?.cancel()
         web.stopLoading()
@@ -254,6 +267,7 @@ import UniformTypeIdentifiers
     }
     private func beginLogin(_ request:URL){
         guard !inFlightLogin,!signingOut,Site.firstParty(request),request.path=="/auth/login" else{return}
+        cancelApple()
         let start=Site.signInTarget(request,for:web.url), id=UUID()
         generation=UUID()
         issue=nil;attempt=id;signingIn=true;inFlightLogin=true;lastGesture=nil
@@ -351,6 +365,7 @@ import UniformTypeIdentifiers
             // The server expires its own cookie. An ordinary sign-out must preserve preferences
             // and drafts. Replace just the navigation history after the server confirms sign-out.
             if u.path=="/auth/logout" {
+                cancelApple()
                 abandonAuth();generation=UUID();retryLine=nil;lastSiteURL=nil;pending=nil;lastGesture=nil
                 signingOut=true;logoutNeeded=true;loading=true
                 edgeTask?.cancel();dismissSiteDialog();discardExport();study=nil
@@ -470,5 +485,68 @@ import UniformTypeIdentifiers
 extension GraderSession:ASWebAuthenticationPresentationContextProviding {
     func presentationAnchor(for session:ASWebAuthenticationSession) -> ASPresentationAnchor {
         anchor ?? web.window ?? ASPresentationAnchor()
+    }
+}
+
+extension GraderSession {
+    private var canUseApple:Bool { ready && !inFlightLogin && !signingOut && !logoutNeeded && !clearing }
+    private func cancelApple() {
+        showPlans=false
+        subscriptions.cancel()
+    }
+    func appleAction(_ action:String, intent:String?=nil, fromWeb:Bool=false) {
+        guard canUseApple,!showPlans,!subscriptions.busy else{return}
+        if fromWeb {
+            guard let tap=lastGesture,Date().timeIntervalSince(tap)<2 else{return}
+            lastGesture=nil
+        }
+        if action=="manage" {
+            subscriptions.manage()
+            return
+        }
+        guard action=="subscribe" || action=="restore" else{return}
+        subscriptions.prepare(destination:Site.purchasedBoard(intent),restore:action=="restore")
+        showPlans=true
+    }
+    func refreshApple() async {
+        guard canUseApple,!showPlans else{return}
+        await subscriptions.refresh()
+    }
+    func memberCookie() async -> HTTPCookie? {
+        let cookies=await dataStore.httpCookieStore.allCookies()
+        return cookies.first{$0.name=="cs2s" && $0.domain==Site.callbackHost && $0.path=="/" &&
+            $0.isHTTPOnly && $0.isSecure && ($0.expiresDate ?? .distantFuture)>Date()}
+    }
+    func installApple(_ cookie:HTTPCookie, destination:URL?, operation:UUID) async throws {
+        let store=dataStore.httpCookieStore
+        let previous=await memberCookie()
+        guard canUseApple,operation==subscriptions.operation,
+              previous?.value.hasPrefix("apple.") != false,
+              destination != nil || previous != nil else{throw AccessIssue.conflict}
+        await store.setCookie(cookie)
+        let current=await memberCookie()
+        guard canUseApple,operation==subscriptions.operation,current?.value==cookie.value else{
+            if current?.value==cookie.value {await store.delete(cookie)}
+            throw AccessIssue.interrupted
+        }
+        if let destination {
+            showPlans=false
+            web.stopLoading()
+            web.navigationDelegate=nil;web.uiDelegate=nil
+            replaceBrowser()
+            loading=true
+            load(destination)
+        }
+    }
+    func expireApple(_ prior:HTTPCookie, operation:UUID) async {
+        let current=await memberCookie()
+        guard canUseApple,operation==subscriptions.operation,current?.value==prior.value,
+              prior.value.hasPrefix("apple.") else{return}
+        await dataStore.httpCookieStore.delete(prior)
+        guard canUseApple,operation==subscriptions.operation else{return}
+        web.stopLoading();web.navigationDelegate=nil;web.uiDelegate=nil
+        replaceBrowser()
+        loading=true
+        load(Site.publicRoot)
     }
 }

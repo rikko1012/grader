@@ -2,7 +2,7 @@ import Foundation
 
 // Use only the login challenge the live site issued. The redirect to Whop is opened by the
 // system authentication browser, never by URLSession. No existing account cookies are sent.
-private final class FirstRedirect:NSObject,URLSessionTaskDelegate,@unchecked Sendable {
+final class FirstRedirect:NSObject,URLSessionTaskDelegate,@unchecked Sendable {
     func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,
                     newRequest request:URLRequest,completionHandler:@escaping @Sendable (URLRequest?)->Void){
         completionHandler(nil)
