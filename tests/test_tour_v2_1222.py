@@ -57,17 +57,24 @@ def test_tour_mobile_full_flow_390px(browser, env):
         assert "2 of 5" in p.locator("#stage").inner_text()
         p.locator("[data-act='next']").tap()
 
-        # Step 3: sports & apps
+        # Step 3: sports & apps -> kinetic board builder -> Step 4
         p.wait_for_selector("#tour[data-step='3'] h1")
         p.locator("[data-act='sport']").first.tap()
         p.locator("[data-act='app']").first.tap()
         assert p.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
-        p.locator("[data-act='next']").tap()
+        p.locator("[data-act='build-preview']").tap()
 
-        # Step 4: interactive board preview + expand 10-game log
-        p.wait_for_selector("#tour[data-step='4'] h1")
-        p.locator("[data-act='expand']").first.tap()
+        # Step 4: 4-pillar product showcase (Auto-Build default -> Line Edge -> Graded Cards -> Alerts + AI)
+        p.wait_for_selector("#tour[data-step='4'] h1", timeout=5000)
+        p.locator("[data-act='slip-mode'][data-id='3f']").tap()
+        p.locator("[data-act='tab'][data-id='edge']").tap()
+        assert p.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+        p.locator("[data-act='tab'][data-id='board']").tap()
+        p.locator("[data-act='expand'][data-id='nfl']").tap()
         assert p.locator(".bars-box").count() >= 1
+        p.locator("[data-act='bar']").first.tap()
+        p.locator("[data-act='tab'][data-id='tools']").tap()
+        assert p.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
         p.locator("[data-act='next']").tap()
 
         # Step 5: purchase plans with UTM forwarding

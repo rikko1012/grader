@@ -47,8 +47,9 @@ def _render(sports, apps, tpl: bytes, css: bytes, js: bytes, public: bytes, plan
         if sp in source.get("cards", {}):
             examples[sp] = iphone_welcome.example(source, sp, approved)
     quotes = [{"text": q[0], "by": q[1]} for q in start_v2.QUOTES[:3]]
+    live_sports = [s for s in start_v2.SPORTS if s in set(sports)] or list(sports)
     payload = {
-        "sports": list(sports),
+        "sports": live_sports,
         "apps": [list(a) for a in apps],
         "examples": examples,
         "store": list(seo.WHOP_RATING) if seo.WHOP_RATING else [],
