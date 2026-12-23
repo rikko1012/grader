@@ -345,8 +345,8 @@ export function mount(C) {
         return x==null&&y==null?byStart(a,b):x==null?1:y==null?-1:(noStakeTier(a)-noStakeTier(b))||byValue(x,y)||byStart(a,b);}
       if(H.sortBy==='line'||WINDOWS.has(H.sortBy)) return byValue(sortValue(a,H.sortBy),sortValue(b,H.sortBy))||byStart(a,b);
       if(H.sortBy==='medge') return byValue(mxValue(a),mxValue(b))||byStart(a,b);   /* rows with no market edge last, in either direction */
-      if(H.sortBy==='edge'){const x=edgeValue(a),y=edgeValue(b),ea=P('edge')&&!!evOf(a),eb=P('edge')&&!!evOf(b);   /* rated EV % first, then points */
-        return x==null&&y==null?byStart(a,b):x==null?1:y==null?-1:(noStakeTier(a)-noStakeTier(b))||(eb-ea)||(asc?x-y:y-x)||byStart(a,b);}
+      if(H.sortBy==='edge'){const x=edgeValue(a),y=edgeValue(b),ea=P('edge')&&!!evOf(a),eb=P('edge')&&!!evOf(b);   /* rated EV % first, then points, then sharp-book Market edge tie-break */
+        return x==null&&y==null?byStart(a,b):x==null?1:y==null?-1:(noStakeTier(a)-noStakeTier(b))||(eb-ea)||(asc?x-y:y-x)||byValue(mxValue(a),mxValue(b))||byStart(a,b);}
       /* SCOUT_PARITY_HIT_SORT: hit rate minus break-even (the server's key); a line whose hit rate is under its break-even sorts after
          every line above it, and a line with no key after both, so 100% hit rates at a price that cannot pay never flood the top */
       if(H.sortBy==='hit'){const x=parOf(a)?.hit,y=parOf(b)?.hit,rk=h=>!h?2:h.below?1:0;return rk(x)-rk(y)||(x&&y?y.key-x.key:0)||byStart(a,b);}
@@ -359,13 +359,15 @@ export function mount(C) {
     const by=H.sortBy, win=by==='line'||WINDOWS.has(by), useEv=P('edge');
     const rows=list.map(r=>{const gk=gameKey(r);return {r,t:start(r),gk,re:researched.size&&researched.has(gk)?1:0,vo:r.view_only?1:0,n:r.player.name,
       v:by==='chance'?sortValue(r,'chance'):win?sortValue(r,by):by==='medge'?mxValue(r):by==='edge'?edgeValue(r):null,
+      mx:by==='edge'?mxValue(r):null,
       tier:by==='chance'||by==='edge'?noStakeTier(r):0, ev:by==='edge'&&useEv&&evOf(r)?1:0, h:by==='hit'?parOf(r)?.hit:null};});
     const byStart=(a,b)=>a.t-b.t||b.re-a.re||(a.gk===b.gk?0:a.gk.localeCompare(b.gk))||a.vo-b.vo||(a.n===b.n?0:a.n.localeCompare(b.n));
     const byValue=(x,y)=>x==null&&y==null?0:x==null?1:y==null?-1:(asc?x-y:y-x);
     const rk=h=>!h?2:h.below?1:0;
     const cmp=by==='start'?(a,b)=>asc?byStart(a,b):byStart(b,a)
       :by==='player'?(a,b)=>(asc?1:-1)*a.n.localeCompare(b.n)||byStart(a,b)
-      :by==='chance'||by==='edge'?(a,b)=>a.v==null&&b.v==null?byStart(a,b):a.v==null?1:b.v==null?-1:(a.tier-b.tier)||(b.ev-a.ev)||(asc?a.v-b.v:b.v-a.v)||byStart(a,b)
+      :by==='chance'?(a,b)=>a.v==null&&b.v==null?byStart(a,b):a.v==null?1:b.v==null?-1:(a.tier-b.tier)||(b.ev-a.ev)||(asc?a.v-b.v:b.v-a.v)||byStart(a,b)
+      :by==='edge'?(a,b)=>a.v==null&&b.v==null?byStart(a,b):a.v==null?1:b.v==null?-1:(a.tier-b.tier)||(b.ev-a.ev)||(asc?a.v-b.v:b.v-a.v)||byValue(a.mx,b.mx)||byStart(a,b)
       :win||by==='medge'?(a,b)=>byValue(a.v,b.v)||byStart(a,b)
       :by==='hit'?(a,b)=>rk(a.h)-rk(b.h)||(a.h&&b.h?b.h.key-a.h.key:0)||byStart(a,b):byStart;
     return rows.sort(cmp).map(x=>x.r);

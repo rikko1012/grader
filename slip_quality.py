@@ -59,6 +59,48 @@ LOL_GRADES = ("A+", "A", "A-", "B+", "B")
 EXPANSION_GRADES = ("A+", "A", "A-", "B+", "B")    # gradecore.policy letters; a "Lean" is not a quality leg
 DOTA_GRADES = ("A+", "A", "A-", "B+", "B")         # dota-grades-on-1211: the shared gradecore.policy letters, as LoL; a Lean is not a leg
 RESEARCH_GRADES = ("A", "B", "C")                   # a research "Lean" is not a quality leg
+RESEARCH_GRADES_V2 = ("A+", "A", "A-", "B+", "B")   # SLIP_QUALITY_V2: drop negative-EV C coin flips from NBA/NFL Auto-build
+# Six settled ~50% zero-signal markets excluded by SLIP_QUALITY_V2 (see 2026-12-22 settled-record deep dive)
+ZERO_SIGNAL_MARKETS = (
+    ("nfl", "pass_yds", None),
+    ("cs2", "kills", "1"),
+    ("cs2", "kills", "map1"),
+    ("soccer", "passes_attempted", None),
+    ("tennis", "games_played", "full_game"),
+    ("tennis", "sets_played", "full_game"),
+    ("tennis", "games_won", "set1"),
+)
+SHARP_DISAGREE_EDGE = -3.0                          # exclude leg if sharp books disagree by > 3.0 pts below break-even
+SHARP_DISAGREE_FAIR_P = 0.47                        # exclude leg if sharp-book devigged consensus on our side < 47%
+SHARP_AGREE_BOOST_CAP = 0.04                        # max +4 pts rank boost when sharp books agree with model
+
+
+def quality_v2_on():
+    """SLIP_QUALITY_V2 (default OFF in library, ON in server.DEFAULT_ON; =0 rolls back):
+    drops C-grade NBA/NFL coin flips, blocks 6 settled ~50% zero-signal markets,
+    applies sharp-book agreement/disagreement gating, and promotes monotone slip_rank_c1 ranking."""
+    import os
+    return os.environ.get("SLIP_QUALITY_V2", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _is_zero_signal(sport, stat, period):
+    s, st, pr = str(sport or "").lower(), str(stat or "").lower(), str(period or "").lower()
+    for zs, zst, zpr in ZERO_SIGNAL_MARKETS:
+        if s == zs and st == zst and (zpr is None or pr == zpr):
+            return True
+    return False
+
+
+def _sharp_edge(rec):
+    """Extract (edge_pts, fair_p) on Grader's side from optional _market_edge / market_edge attachment."""
+    me = rec.get("_market_edge") if isinstance(rec, dict) else None
+    if not isinstance(me, dict):
+        me = rec.get("market_edge") if isinstance(rec, dict) else None
+    if not isinstance(me, dict):
+        return None, None
+    edge = me.get("edge")
+    fair_p = me.get("fair_p")
+    return (float(edge) if _num(edge) else None), (float(fair_p) if _num(fair_p) else None)
 # Stake gate per sport, explicit (audit 2026-11-28; behaviour unchanged). A leg needs its sport's published letter (the GRADES lists
 # above) and, where the sport publishes stakes, a stake:
 #   cs2   "staked": units > 0, or a 0U whose only reason is the same-match exposure cap (the line itself is staked). A 0U from the
@@ -327,6 +369,14 @@ def exclusion(rec, now, feeds=None, research_ok=False):
         return "team"
     if sport == "cs2" and (rec.get("market") or {}).get("stat") == "hs" and (rec.get("player") or {}).get("role_change"):
         return "role_change"                        # rf-1205: his headshot projection still rests on games in his old role
+    v2 = quality_v2_on()
+    if v2:
+        mkt = rec.get("market") or {}
+        if _is_zero_signal(sport, mkt.get("stat"), mkt.get("period")):
+            return "zero_signal"
+        s_edge, s_fair = _sharp_edge(rec)
+        if (s_edge is not None and s_edge < SHARP_DISAGREE_EDGE) or (s_fair is not None and s_fair < SHARP_DISAGREE_FAIR_P):
+            return "sharp_disagree"
     grade = sc.get("grade")
     if sport == "cs2":
         if (sc.get("validation") or {}).get("kind") != "live" or grade not in CS2_GRADES:
@@ -346,7 +396,8 @@ def exclusion(rec, now, feeds=None, research_ok=False):
         if not research_ok:
             return "research"
     else:
-        if grade not in RESEARCH_GRADES:
+        allowed_grades = RESEARCH_GRADES_V2 if v2 else RESEARCH_GRADES
+        if grade not in allowed_grades:
             return "grade"
         if sc.get("no_stake"):
             return "no_stake"                       # n4s-1 / pb-1 (workspace_sports): a 0U side is never an Auto-build leg
@@ -416,6 +467,15 @@ def make_leg(rec, table):
         table = table["cs2_periods"].get(m["period"])
     push = 0.0 if dota or typed or decided_cs2 else sc.get("p_push")
     q, band = ranked_chance(rec["sport"], m["stat"], side, p_rank, push, research, table)
+    if quality_v2_on():
+        if research:
+            import slip_rank_c1
+            q_mono = slip_rank_c1.rank_p(rec["sport"], p_rank, 0.0, table)
+            if q_mono is not None:
+                q = q_mono
+        s_edge, _ = _sharp_edge(rec)
+        if s_edge is not None and s_edge > 0:
+            q = min(0.99, q + min(SHARP_AGREE_BOOST_CAP, 0.25 * (s_edge / 100.0)))
     if typed or decided_cs2:
         q *= 1 - (sc.get("p_push") or 0.0)
     elif (dota or rec["sport"] in EXPANSION_SPORTS) and _num(sc.get("p_push")) and 0 < sc["p_push"] < 1:

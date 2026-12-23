@@ -8247,7 +8247,9 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               # --- changelog-bell-1220 (bell_feed.py, WAVE_B_SPEC S22): the bell, What's new, page tours, Share to Discord
               # (SCOUT_WB_POLISH) and board-drop records in the bell (SCOUT_WB_ALERTS). Render "0" = no script, no route, no pass.
               # Not here (owner account steps): SCOUT_BOARD_DROP_PUSH, SCOUT_BOARD_DROP_DISCORD ---
-              "SCOUT_WB_POLISH", "SCOUT_WB_ALERTS")
+              "SCOUT_WB_POLISH", "SCOUT_WB_ALERTS",
+              # owner 2026-12-22: enable walk-forward validated calibrations + Slip Builder v2 accuracy upgrades (Render "0" rolls back)
+              "NBA_ASSISTS_CAL2", "SOCCER_GA_PRIOR", "TENNIS_POP_SHRINK", "TENNIS_THIN_LEAN_CAP", "SLIP_QUALITY_V2")
 # NOT default-on (owner 2026-11-05, "dont turn on letter containment"): SCOUT_LETTER_CONTAINMENT stays OFF, so CS2 / LoL letters
 # show exactly as before. CS2_MAP_WEIGHTED stays OFF (shadow only); SCOUT_CAL_CHANCE / SPORTS_CHANCE_CAL stay OFF.
 # SCOUT_BOOK_DABBLE (owner 2026-11-05, "simply code it we are partnered"): api.dabble.com answered 200 without credentials, so it is

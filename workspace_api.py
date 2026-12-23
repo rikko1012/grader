@@ -3173,7 +3173,7 @@ def _slip_pool(srv, sport, table, snap_at=None, stages=None, sources=None, *, vi
     if snap_at is not None and isinstance(snap.get("at"), (int, float)):
         snap_at[sport] = _iso(snap["at"])
     books, aged = {}, {}
-    got = _slip_pool_of(snap, sport, table, books)
+    got = _slip_pool_of(snap, sport, table, books, srv=srv)
     if sport in AGED_SPORTS and aged_out_on():
         got = _aged_out(snap, sport, *got, by_book=aged)
     elif sport in AGED_MORE and pool_age_more_on():
@@ -3310,7 +3310,25 @@ def _pool_matches(hit, snap, sport):
     return sport not in ("nba", "nfl") or (len(hit) > 5 and hit[5] is snap.get("index"))
 
 
-def _slip_pool_of(snap, sport, table, books_out=None):
+def _cached_market_edges(srv, sport):
+    """Non-blocking peek at workspace_market_edge's shared cache for sharp-book agreement gating in SLIP_QUALITY_V2."""
+    if srv is None or sport not in ("nba", "nfl"):
+        return None
+    try:
+        res = getattr(srv, "_RESULTS", None)
+        if not isinstance(res, dict):
+            return None
+        hit = res.get(smoke_ns.shared_key(("ws_market_edge", sport)))
+        if not hit or hit[1] != 200 or time.time() - hit[0] > 180:
+            return None
+        doc = json.loads(hit[2])
+        rows = doc.get("rows")
+        return rows if isinstance(rows, dict) else None
+    except Exception:                               # noqa: BLE001 - optional cache peek never blocks pool build
+        return None
+
+
+def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
     """The cached pool of one snapshot build. books_out receives the per-platform counts of that same build."""
     body = snap["body"]
     with _SLIP_LOCKS[sport]:
@@ -3322,6 +3340,7 @@ def _slip_pool_of(snap, sport, table, books_out=None):
         recs, books = [], {}
         index = snap.get("index") or {}
         canon = _cs2_canon(index) if sport == "cs2" and cs2_canon_on() else {}
+        me_rows = _cached_market_edges(srv, sport) if sq.quality_v2_on() else None
         empty = lambda: {"source": 0, "invalid": 0, "why": {}, "untrack": {}}       # noqa: E731
         for (book, _rid), x in list(index.items()):
             if book not in sq.PLATFORMS:
@@ -3332,6 +3351,15 @@ def _slip_pool_of(snap, sport, table, books_out=None):
                 rec = record_of(x) if sport == "cs2" else x if sport == "dota" else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"])
                 if sport in ("nba", "nfl") and x.get("ab_profile"):
                     rec = dict(rec, _ab_profile=x["ab_profile"])
+                if me_rows:
+                    oid = (rec.get("offer") or {}).get("offer_id")
+                    me = me_rows.get(f"{book}|{oid}")
+                    side = (rec.get("scout") or {}).get("side")
+                    if isinstance(me, dict) and side in ("over", "under"):
+                        srow = me.get("scout") if isinstance(me.get("scout"), dict) and me["scout"].get("side") == side else (
+                            me.get("fav") if isinstance(me.get("fav"), dict) and me["fav"].get("side") == side else None)
+                        if isinstance(srow, dict):
+                            rec = dict(rec, _market_edge={"edge": srow.get("edge"), "fair_p": srow.get("p")})
                 if canon:
                     eid, kind = event_id(x)
                     if kind == "derived" and canon.get(eid):
