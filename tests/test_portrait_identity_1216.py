@@ -105,14 +105,15 @@ def test_exact_league_hotlink_and_local_image_swap():
     base = (root / "upgrade.js").read_text(encoding="utf8")
     faces = (root / "v3" / "faces.js").read_text(encoding="utf8")
     code = base[base.index("const FACE_LG =") : base.index("const headshotUrl =")]
-    code += faces[faces.index("  function img(") : faces.index("  function newBox(")]
+    code += faces[faces.index("  function loaded(") : faces.index("  function newBox(")]
     code += faces[faces.index("  function boardRows(") : faces.index("  function playerCard(")]
     code += r"""
 const assert = require('node:assert/strict');
-const D = {createElement() {return {events:{},classList:{add(){}},setAttribute(){},
+const FIRST = false;
+const D = {createElement() {return {events:{},classList:{add(){},contains(){return true;}},setAttribute(){},
   addEventListener(k,f){this.events[k]=f;},remove(){this.parentNode=null;}};}};
 const native = {present:true,remove(){this.present=false;}};
-const box = {classList:{add(){},remove(){}},getAttribute(){return '';},setAttribute(){},
+const box = {classList:{add(){},remove(){},contains(){return true;}},getAttribute(){return '';},setAttribute(){},
   querySelectorAll(s){return s.includes('img.u-face-shot') ? [native] : [];},
   appendChild(n){this.local=n; n.parentNode=this;}};
 paint(box,{i:'/img/p/nba/1.webp',t:''});
