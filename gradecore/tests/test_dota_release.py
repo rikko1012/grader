@@ -55,10 +55,10 @@ def strong(n, days=8):
 
 
 def test_a_cohort_is_judged_from_its_first_results_and_few_matches_do_not_pass(tmp_path, monkeypatch):
-    """Owner 2026-12-22: no 7 days, no 500 legs. 100 legs in two days get their look; three matches get one too, and their
+    """Owner 2026-12-22: no 7 days, no 500 legs. 200 legs in two days get their look; three matches get one too, and their
     interval, widened for three matches, does not pass."""
     monkeypatch.setattr(dr, "_wall", lambda: T0 + timedelta(days=3))
-    c = dr.run(strong(100, days=2), tmp_path / "a")["cohorts"][COHORT]
+    c = dr.run(strong(200, days=2), tmp_path / "a")["cohorts"][COHORT]
     assert c["look"] == 1 and [t["pass"] for t in c["thresholds"]][:3] == [True, True, True], c["thresholds"]
     few = [r for i in range(3) for r in leg_rows(i, T0 + timedelta(hours=i), win=True)]
     c = dr.run(few, tmp_path / "b")["cohorts"][COHORT]

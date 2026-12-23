@@ -293,7 +293,7 @@ def test_slip_header_flex_has_no_per_leg_ev():
 @pytest.mark.parametrize("kw,gate", [
     ({"platform": "prizepicks"}, None),                          # payout unknown
     ({"legs": [ev_leg(i=0, line=30.0), ev_leg(i=1)]}, None),     # a push is possible
-    ({}, good_gate(matches=120)),                                # chances not validated
+    ({}, good_gate(observed=0.52, ci=(0.49, 0.55))),             # chances not validated
     ({"legs": [ev_leg(i=0, match="same"), ev_leg(i=1, match="same")]}, None),
 ])
 def test_slip_header_absent_unless_payout_verified_and_chances_validated(kw, gate):
