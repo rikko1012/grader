@@ -1145,7 +1145,8 @@ html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] 
  }
 }
 @media(min-width:301px) and (max-width:640px){
- html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record].h-nohits td.h-c-hits{
+ /* a view-only quote row (Sleeper, Novig, ...) prints its price in this cell: it stays */
+ html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record].h-nohits:not(.h-comparison-offer) td.h-c-hits{
    display:none!important
  }
  /* zero-dash-cards-1223: never show empty '—' hit boxes or empty 'Edge —' on mobile cards */

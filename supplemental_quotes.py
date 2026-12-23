@@ -324,11 +324,12 @@ def _tail(rows):
 
 def _body_rows(sport, rows, size):
     """What the board body itself carries. The card reads every row (c[7], card_books); the board keeps the rows it always had, plus the
-    new exchange lines within BODY_SHARE of its size. A sportsbook's rows are on the card and on its own tab, not in every board load."""
-    old, new = [], []
+    new exchange lines within BODY_SHARE of its size. A sportsbook's rows are on the card and on its own tab, not in every board load;
+    NBA / NFL keep theirs here, because FanDuel's tab of those two leagues adds them from the board (book_tabs serves the others)."""
+    old, new, own_tab = [], [], sport not in ("nba", "nfl")
     for r in rows:
         o = r["offer"]
-        if o["platform"] in SPORTSBOOKS or r.get("book_only"):
+        if r.get("book_only") or own_tab and o["platform"] in SPORTSBOOKS:
             continue
         two = o["over"]["offered"] and o["under"]["offered"]
         (new if o["platform"] == "novig" and (not two or r["market"]["stat"] == "first_goal_scorer") else old).append(r)
