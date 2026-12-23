@@ -49,6 +49,10 @@
   var SPORT = {cs2: 'CS2', lol: 'LoL', nba: 'NBA', nfl: 'NFL', soccer: 'Soccer', tennis: 'Tennis', dota: 'Dota 2',
     wnba: 'WNBA', cbb: 'CBB', cfb: 'CFB', mlb: 'MLB', nhl: 'NHL', valorant: 'Valorant', cod: 'CoD'};   /* ns-member-1: shown only while the server lists the sport */
 
+  /* cardswitch-1223 (SCOUT_CARD_SWITCH): the open player's card stays the same card from prop to prop (web/upgrade-hub.js patchCard).
+     Here: the tab, the sample (L5 / L10), the picked maps and the opened folds go along, every figure comes from the new prop's own
+     document, and what is above the tabs may grow or shrink without moving what the member is reading. */
+  var SWITCH = document.documentElement.getAttribute('data-pg-switch') === '1';
   /* ---------------------------------------------------------------- the hub's own line docs (teed, never re-fetched) */
   var DOCS = {}, ORDER = [];
   var keyOf = function (r) { return [r.sport, r.offer.platform, r.offer.offer_id].join('|'); };
@@ -214,10 +218,22 @@
     if (!u) return {state: 'skip'};
     return hmStart(u);
   }
+  /* the player-maps address of the card that is open, when u asks for the same player at the same match */
+  function hmOwn(u) {
+    var head = document.querySelector('#hub-detail > .h-card-head'), m = head && head.__v3Card, r = m && m.rec, book = /[?&]book=([^&]*)/.exec(u), id = /[?&]id=([^&]*)/.exec(u);
+    if (!r || r.sport !== 'cs2' || !book || !id) return null;
+    var at = decodeURIComponent(book[1]) + '|' + decodeURIComponent(id[1]);
+    var q = (m.markets || []).filter(function (x) { return x.offer.platform + '|' + x.offer.offer_id === at; })[0];
+    return q && q.player.key === r.player.key && q.player.team === r.player.team && q.event.id === r.event.id ? hmUrl(r, m.doc) : null;
+  }
   /* the one read of a player-maps URL (kept; a failed read is tried again after 15 s); e.done settles when it does */
   function hmStart(u) {
     var e = HM[u];
     if (e && !(e.state === 'error' && Date.now() - e.at > 15000)) return e;
+    if (!e && SWITCH) {      /* the server's answer is the player's (name, team, match), not the prop's: his other props share it */
+      var own = hmOwn(u);
+      if (own && own !== u && HM[own] && HM[own].state !== 'error') { HM_ORDER.push(u); return HM[u] = HM[own]; }
+    }
     e = HM[u] = {state: 'loading', at: Date.now(), doc: null};
     HM_ORDER.push(u);
     while (HM_ORDER.length > 40) delete HM[HM_ORDER.shift()];
@@ -340,7 +356,7 @@
     if (!d) return {box: box, doc: null};
     var sel = document.getElementById('hub-card-line'), opt = sel && sel.options[sel.selectedIndex];
     /* the select's option names the line as a whole token ("Underdog 2.5"): "2.5" must not match "12.5" */
-    if (opt && d.record.offer.line != null && (' ' + opt.textContent.replace(/\s+/g, ' ') + ' ').indexOf(' ' + String(d.record.offer.line) + ' ') < 0) return {box: box, doc: null};
+    if (!(SWITCH && keyOf(d.record) === box.dataset.id) && opt && d.record.offer.line != null && (' ' + opt.textContent.replace(/\s+/g, ' ') + ' ').indexOf(' ' + String(d.record.offer.line) + ' ') < 0) return {box: box, doc: null};
     return {box: box, doc: d};
   }
   function series(doc) { return ((doc && doc.history && doc.history.series) || []).filter(function (g) { return g && num(g.value); }); }
@@ -1275,11 +1291,23 @@
          Replacing a research tab must leave that action and its listener intact. */
       if (cls === 'v3p-tabs3' && n.childElementCount > 1 && n.firstElementChild.classList.contains('v3p-tabs3__in')) {
         n.firstElementChild.replaceWith(el('', html).firstElementChild);
-      } else n.innerHTML = html;
+      } else if (SWITCH) swap(n, html);
+      else n.innerHTML = html;
       n.__html = html;
     }
     if (after) { if (n.previousElementSibling !== after) after.after(n); } else if (box.lastElementChild !== n) box.appendChild(n);
     return n;
+  }
+  /* new figures into a block that is on screen: the folds the member opened stay open, the pressed control keeps the focus, a row scrolled
+     sideways stays where it was */
+  function swap(n, html) {
+    var at = function (d, i) { return d.className + '|' + i; }, rows = '.rx-markets,.v3p-pool__strip';
+    var open = [].map.call(n.querySelectorAll('details'), function (d, i) { return [at(d, i), d.open]; }), f = document.activeElement, side = [].map.call(n.querySelectorAll(rows), function (e) { return e.scrollLeft; });
+    var id = f && n.contains(f) && f.dataset.id && f.dataset.hub ? [f.dataset.hub, f.dataset.id] : null;
+    n.innerHTML = html;
+    if (open.length) { var had = {}; open.forEach(function (o) { had[o[0]] = o[1]; }); [].forEach.call(n.querySelectorAll('details'), function (d, i) { var w = had[at(d, i)]; if (w != null && d.open !== w) d.open = w; }); }
+    if (side.length) [].forEach.call(n.querySelectorAll(rows), function (e, i) { if (side[i]) e.scrollLeft = side[i]; });
+    if (id) [].some.call(n.querySelectorAll('[data-hub][data-id]'), function (b) { if (b.dataset.hub !== id[0] || b.dataset.id !== id[1]) return false; b.focus({preventScroll: true}); return true; });
   }
   function drop(box, cls) { var n = box.querySelector(':scope > .' + cls); if (n) n.remove(); }
   /* Native overflow picker. Keep the tablist, pointer gestures, hub routing and
@@ -2351,15 +2379,25 @@
     if (!T3[id] && last.id && T3[last.id] && last.id !== id && head.__v3Card && (head.__v3Card.offers || []).some(function (o) { return keyOf(o) === last.id; })) {
       T3[id] = T3[last.id];
     }
+    var moved = SWITCH && last.id && last.id !== id && head.__v3Card && last.card === head.__v3Card.card;
+    if (moved) {
+      var from = last.id, bar = CHSEL[from], g0 = bar >= 0 && series(last.doc)[bar], g1 = bar >= 0 && series(doc)[bar];
+      if (T3[from]) T3[id] = T3[from];
+      if (CHN[from]) CHN[id] = CHN[from]; else delete CHN[id];
+      if (CHOSEN[from]) { CHOSEN[id] = true; SEL[id] = (SEL[from] || []).slice(); }
+      delete SAID[id];
+      if (g0 && g1 && g0.date === g1.date) CHSEL[id] = bar; else delete CHSEL[id];
+    }
     var cur = T3[id] || 'results', g = gameOf(r, doc);
     var study = null, panels = {}, side = sideOf(r, st);
+    if (head.__v3Card) last.card = head.__v3Card.card;
     var focusedTab = box.contains(document.activeElement) && document.activeElement.getAttribute('data-v3p-tab');
     /* Only enhance the accepted header doc. Prefetches and a previous offer must never
        supply a player's comparisons. A failed extension cannot remove the base card. */
     if (head.__v3Card && doc && doc === head.__v3Card.doc && keyOf(r) === id) {
       if (V.splits) {
         try {
-          study = V.splits.prepare({box: box, head: head, r: r, doc: doc, id: id, side: side, line: lineNum(r.offer.line),
+          study = V.splits.prepare({box: box, head: head, card: head.__v3Card.card, r: r, doc: doc, id: id, side: side, line: lineNum(r.offer.line),
             source: series(doc), stat: stat3(r), period: per3(r), unit: unitOf(r, 2), fetch: nativeFetch,
             teamOdds: TO[r.sport], priceText: toText, selectedIndex: CHSEL[id],
             redraw: function (reset, showAll, selected) {
@@ -2384,6 +2422,14 @@
         } catch (e) { /* the core research tabs remain accessible */ }
       }
     } else if (V.splits) V.splits.release();
+    /* the deeper research of the new prop is still on its way: its tabs stay in the row and the open one keeps its height, empty */
+    if (SWITCH && study && head.__v3Card && last.tabs && last.card === head.__v3Card.card) {
+      if (study.researchState === 'loading') EXTRA_TABS.forEach(function (t) {
+        if (panels[t[0]] || !last.tabs[t[0]]) return;
+        var was = t[0] === cur && box.querySelector(':scope > .v3p-extra');
+        panels[t[0]] = '<div class="v3p-hold3" aria-busy="true" style="height:' + (was ? Math.round(was.offsetHeight) : 0) + 'px"></div>'; panels[t[0] + 'Label'] = last.tabs[t[0]];
+      });
+    }
     if (isExtraTab(cur) && !panels[cur]) cur = 'results';
     if (cur === 'maps' && r.sport !== 'cs2') cur = 'results';
     if (cur === 'duo' && (r.sport !== 'cs2' || !V.duos)) cur = 'results';
@@ -2404,6 +2450,7 @@
     if (panels.markets) aboveTabs = put(box, 'v3p-market-links', panels.markets, aboveTabs);
     else drop(box, 'v3p-market-links');
     var tabs = put(box, 'v3p-tabs3', tabs3Html(box, r, cur, g, panels), aboveTabs);
+    if (!study || study.researchState !== 'loading') { last.tabs = {}; EXTRA_TABS.forEach(function (t) { if (panels[t[0]]) last.tabs[t[0]] = panels[t[0] + 'Label'] || t[1]; }); }
     tabPicker3(tabs);
     tabSeen3(tabs, strip0, left0);
     if (focusedTab && strip0 !== tabs.firstElementChild) {
@@ -2413,7 +2460,9 @@
     var afterTabs = tabs;
     if (cur === 'duo') {
       afterTabs = put(box, 'v3p-duo', '', tabs);
-      V.duos.mount(afterTabs, r, hmUrl(r, doc), nativeFetch);
+      var duoUrl = hmUrl(r, doc), one = SWITCH && head.__v3Card && head.__v3Card.card;
+      if (one) { if (last.duo && last.duo[0] === one) duoUrl = last.duo[1]; else last.duo = [one, duoUrl]; }   /* the match's one comparison, whatever prop is open */
+      V.duos.mount(afterTabs, r, duoUrl, nativeFetch);
     } else drop(box, 'v3p-duo');
     if (isExtraTab(cur) && panels[cur]) {
       afterTabs = put(box, 'v3p-extra', panels[cur], afterTabs);
@@ -2457,15 +2506,47 @@
       if (th) put(box, 'v3p-tmh', th, anchor); else drop(box, 'v3p-tmh');
     } else { drop(box, 'v3p-maps'); drop(box, 'v3p-tmh'); }
   }
+  /* where the member is, taken before the hub writes a new prop into the card: the scroll, and where the tabs stand in it */
+  var held = null;
+  function hold(box) { return SWITCH && L3 && box.querySelector(':scope > .v3p-tabs3') ? {top: box.scrollTop, tabs: tabsTop(box), view: box.dataset.v3tab} : null; }
+  function settle(box, h) {
+    if (!h || h.view !== box.dataset.v3tab) return false;
+    var now = tabsTop(box), to = h.top;
+    if (isFinite(now) && isFinite(h.tabs) && h.top >= h.tabs - 1) to += now - h.tabs;      /* reading below the tabs: they stay where they are */
+    if (Math.abs(box.scrollTop - to) > 0.5) box.scrollTop = to;
+    return true;
+  }
+  /* the new prop's results are not in yet: its own line, chance, grade and stake are on screen (the board knows them), everything that
+     comes from its document is out of sight at its old height (player3.css, data-v3wait), so no old figure stands under the new name */
+  function paintWait(box, head, m) {
+    var r = m.rec, st = strip(), h = held || hold(box);
+    held = null;
+    if (V.splits) V.splits.release();
+    box.setAttribute('data-v3wait', '');
+    paintLine(box, r, null, st);
+    box.querySelectorAll(':scope > .v3p-market-links [data-hub="player-market"]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.id === box.dataset.id)); });
+    if (V.bookLines && box.querySelector(':scope > .v3p-lines')) {
+      var books = V.bookLines(r, m, sideOf(r, st), toText, schedule);
+      if (books) put(box, 'v3p-lines', books, box.querySelector(':scope > #hub-decision')); else drop(box, 'v3p-lines');
+    }
+    put(box, 'v3p-dock sc-dock', dockHtml(r, null, st, box.dataset.id), null);
+    var add = box.querySelector(':scope > .v3p-dock [data-v3p="add"]'); if (add) add.inert = true;
+    settle(box, h);
+  }
   function paint() {
     var cur = current();
+    var hw = cur && cur.box.querySelector(':scope > .h-card-head'), mw = hw && hw.__v3Card;
+    if (mw && mw.wait && L3 && !cur.doc && cur.box.querySelector(':scope > .v3p-tabs3')) { paintWait(cur.box, hw, mw); return; }
+    var stay = cur && cur.doc && mw && last.card === mw.card ? held || hold(cur.box) : null;
+    held = null;
+    if (cur) cur.box.removeAttribute('data-v3wait');
     if (!cur) { if (V.splits) V.splits.release(); return; }
     var box = cur.box, doc = cur.doc, head = box.querySelector(':scope > .h-card-head');
     if (!head || !doc) {
       if (V.splits) V.splits.release();
       drop(box, 'v3p-market-links'); drop(box, 'v3p-extra');
     }
-    if (!head) return;
+    if (!head) { last.card = last.tabs = last.duo = null; return; }      /* closed: the next card starts fresh */
     // WebKit clamps scrollTop while the chart is briefly detached during a
     // same-card repaint. Read the actual position before any layout work.
     var keepTop = L3 && doc && box.__v3pPainted === box.firstElementChild ? box.scrollTop : null;
@@ -2534,14 +2615,16 @@
     watchAdd(box);
     /* the hub repainted the whole card: keep the member where they were (a tab change keeps the tabs in view) */
     var tab = box.dataset.tab;
-    if (keepTop !== null && keepView === box.dataset.v3tab && Math.abs(box.scrollTop - keepTop) > 0.5) {
+    if (stay && settle(box, stay)) {
+      last.top = box.scrollTop;
+    } else if (keepTop !== null && keepView === box.dataset.v3tab && Math.abs(box.scrollTop - keepTop) > 0.5) {
       box.scrollTop = keepTop;
     } else if (last.id === id && box.__v3pPainted !== box.firstElementChild) {
       var want = last.tab === tab ? last.top : Math.min(last.top, tabsTop(box));
       if (Math.abs(box.scrollTop - want) > 2) box.scrollTop = want;
     }
     box.__v3pPainted = box.firstElementChild;
-    last.id = id; last.tab = tab;
+    last.id = id; last.tab = tab; last.doc = doc;
     if (head.__v3Card && head.__v3Card.restoreLine) head.__v3Card.restoreLine();
   }
   /* where the card's tab row sits in the scrolled card. Layout 3 hides the hub's own row (its offsetTop reads 0, which threw a phone back
@@ -2669,6 +2752,7 @@
        Replacing a sorted table here can reset the reader's scroll position. */
     if (changes.some(function (m) { return !m.target.closest || !m.target.closest('.v3s-modal,.v3s-log'); })) schedule();
   }) : null;
+  if (SWITCH) { V.paintCard = function () { schedule(); }; V.holdCard = function (box) { if (!held) held = hold(box); }; }
   V.onHub(function () {
     var box = document.getElementById('hub-detail');
     if (!box || box.__v3p) return;

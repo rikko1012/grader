@@ -154,6 +154,13 @@ def cards_on():
     return os.environ.get("SCOUT_CARDS_1223", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+def switch_on():
+    """cardswitch-1223 (owner 2026-12-23: "make sure player cards don't refresh after switching a different prop so people can check maps
+    easily"): the open card stays one card from prop to prop; the page's head marks it (data-pg-switch), web/upgrade-hub.js and
+    web/v3/player.js do the rest. ON unless SCOUT_CARD_SWITCH=0 / false / off / no (read per request, no deploy)."""
+    return os.environ.get("SCOUT_CARD_SWITCH", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 def qol_on():
     """qol-1223: the small helps on the board, the slip and My picks (features.qol for upgrade.js and the hub, web/v3/qol-1223.* for the rest):
     ON unless SCOUT_QOL_1223=0 / false / off / no (read per request, no deploy). Off = the pages work as before; the repairs in upgrade.js, upgrade-hub.js
@@ -289,7 +296,8 @@ def head(name):
     lay = card_layout()
     return (b'<script>(function(){var r=document.documentElement,t=null;window.scoutV3=true;'
             + (b"window.scoutCardDefault='" + lay.encode() + b"';" if lay != "1" else b"")
-            + (b"r.dataset.pgCards='1';" if stem == "member" and cards_on() else b"") +
+            + (b"r.dataset.pgCards='1';" if stem == "member" and cards_on() else b"")
+            + (b"r.dataset.pgSwitch='1';" if stem == "member" and switch_on() else b"") +
             b"try{t=localStorage.getItem('scout-theme');}catch(e){}if(t==='light'||t==='dark')r.dataset.theme=t;"
             + (APP_MARK if stem == "member" and app_feel_on() else b"") + b"})();</script>"
             b'<link rel="stylesheet" href="/v3/' + stem.encode() + b'.css">'
@@ -313,7 +321,7 @@ def page(body, name, app=False):
     """The v3 copy of a page's bytes (already upgraded or not). Memoised per body OBJECT, as upgrade_page is (and per sport list on
     the landing page, two env reads). app = the iPhone app's own copy (for_app)."""
     sp = sports_on() if name == "landing" else ""
-    key = (id(body), name, sp, card_layout(), cards_on(), app_feel_on(), app and community_on(), app)
+    key = (id(body), name, sp, card_layout(), cards_on(), switch_on(), app_feel_on(), app and community_on(), app)
     hit = _PAGE.get(key)
     if hit is not None and hit[0] is body:
         return hit[1]

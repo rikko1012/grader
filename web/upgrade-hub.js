@@ -2552,7 +2552,7 @@ export function mount(C) {
   }
   function closeCard(restore=true) {
     const id=H.expanded;
-    clearPendingLine();
+    clearPendingLine();stopSwitch();
     H.expanded=null;H.detail=null;H.detailDoc=null;H.detailRev=null;H.detailReload=null;H.detailIssue=null;H.detailState='idle';H.detailSeq++;H.cardRecs=null;
     $('hub-card').hidden=true;$('u-hub').classList.remove('h-card-open');$('hub-detail').innerHTML='';hubTitle();
     /* closed in place (Back button, Escape, the row again): take the phone's extra history entry off, so Back then leaves as before.
@@ -2565,6 +2565,89 @@ export function mount(C) {
     if(slip){H.studioTab=slip.tab;section('studio');$('hub-center').scrollTop=slip.top;return;}
     const back=id&&document.querySelector(`#hub-rows .h-player[data-id="${CSS.escape(id)}"]`);
     (back||(H.cardFrom?.isConnected?H.cardFrom:null)||$('hub-q')).focus({preventScroll:true});
+  }
+  /* cardswitch-1223: another prop, map, period or app of the player that is open. What is kept is shown at once. A read that takes
+     longer than a quarter second shows the new prop's own line, chance, grade and stake from the board, with the results out of sight
+     until they are in. A read that fails before that leaves the card as it was. The last tap wins. Null = not this card, open it. */
+  const WAIT_MS=250;
+  function markSwitch(){
+    const box=$('hub-detail'),id=H.going?.id;if(!box)return;
+    for(const b of box.querySelectorAll('[data-hub="player-market"],[data-hub="card-line"]')){if(id&&b.dataset.id===id)b.setAttribute('aria-busy','true');else if(b.hasAttribute('aria-busy'))b.removeAttribute('aria-busy');}
+    if(!pendingLine)for(const b of box.querySelectorAll('#hub-decision .h-dec-act button,[data-v3p="add"]'))b.inert=!!id;
+    const pick=$('hub-card-line');if(!id&&pick&&H.detail&&pick.value!==H.detail)pick.value=H.detail;
+  }
+  function stopSwitch(){clearTimeout(H.going?.slow);H.going=null;H.cardWait=false;clearTimeout(ahead.t);ahead={who:null};}
+  function switchProp(id){
+    const r=rec(id), was=rec(H.detail), box=$('hub-detail');
+    if(!SWITCH()||!r||!was||!cardOpen()||cardWho(r)!==cardWho(was)||box.__card!==cardWho(r)||!(H.detailDoc||H.cardWait))return null;
+    clearTimeout(H.going?.slow);H.going=null;clearPendingLine();
+    if(id===H.detail&&!H.cardWait){markSwitch();return Promise.resolve();}
+    return goProp(id,r,0);
+  }
+  async function goProp(id,r,again){
+    const want=detailRev(r), go=H.going={id,want}, seq=++H.detailSeq, kept=C.keptResearch?.(r);
+    H.detailReload=null;
+    const mine=()=>H.going===go&&cardOpen();
+    /* the card is this prop's from here on */
+    const take=(doc,state,issue)=>{
+      const parent=rec(H.expanded);
+      if(H.detail!==id){
+        if(!parent||propKeyOf(parent)!==propKeyOf(r)){
+          H.expanded=H.lastCard=id;H.histSide=sideFor(r);hubTitle();setTimeout(()=>edgeIfStale([r.sport]),0);
+        }
+        H.dotaAll=false;
+      }
+      H.awaitingHistory=waitingHistory(r);H.detail=id;H.detailDoc=doc;H.detailRev=want;H.detailIssue=issue||null;H.detailState=state;H.detailReload=null;
+      H.cardWait=state==='loading';
+      if(!H.cardWait){clearTimeout(go.slow);H.going=null;H.detailSeq++;ahead.keen=true;}
+      if(!markOpen())paintBoard();
+      paintDetail();
+    };
+    if(kept&&key(kept.doc.record)===id){
+      take(kept.doc,'ready');
+      if(Date.now()-kept.at>60000){   /* shown from what was read before: look again quietly, the figures change in place */
+        const at=H.detailSeq;
+        C.researchDoc(r).then(doc=>{const now=rec(id);if(at!==H.detailSeq||H.detail!==id||!cardOpen()||!now||detailRev(now)!==want||!doc?.record||key(doc.record)!==id||detailRev(doc.record)!==want)return;H.detailDoc=doc;paintDetail();},()=>{});
+      }
+      return;
+    }
+    markSwitch();
+    go.slow=setTimeout(()=>{if(mine()&&box3())take(null,'loading');},WAIT_MS);
+    let doc=null,issue=null;
+    try{doc=await cardRead(C.researchDoc(r),r,seq,mine);}catch(e){issue=researchIssue(e);}
+    if(!mine())return;
+    const fresh=rec(id);
+    if(fresh&&detailRev(fresh)!==want&&again<2){clearTimeout(go.slow);return goProp(id,fresh,again+1);}
+    if(doc&&(!fresh||!doc.record||key(doc.record)!==id||detailRev(doc.record)!==want)){doc=null;issue=fresh?'changed':'removed';}
+    if(doc)return take(doc,'ready');
+    if(H.cardWait)return take(null,'error',issue);
+    clearTimeout(go.slow);H.going=null;markSwitch();C.say(researchMessage(issue));
+  }
+  const box3=()=>$('hub-detail').classList.contains('v3p-l3');
+  /* the side a card opens on (openCard, above): Grader's side, else the likelier printed one, else the one the app offers */
+  function sideFor(r){
+    const sd=offFact(r)?.model_side||r.scout.side, dd=disp(r.scout);
+    const hi=num(dd?.p_over)&&num(dd?.p_under)&&r.offer.over?.offered&&r.offer.under?.offered&&dd.p_over!==dd.p_under?(dd.p_under>dd.p_over?'under':'over'):null;
+    return sd==='over'||sd==='under'?sd:hi||(r.offer.over.offered?'over':r.offer.under.offered?'under':'over');
+  }
+  /* The open player's nearest props are read ahead, one at a time: two a second after the card is up, four more once the member reaches
+     for the row of props. Each is one small line read, at most once, never while the page is hidden; closing the card ends it. */
+  let ahead={who:null};
+  function aheadSoon(ms){clearTimeout(ahead.t);if(cardOpen()&&H.detailState==='ready')ahead.t=setTimeout(aheadStep,ms);}
+  function aheadStep(){
+    const r=rec(H.detail);
+    if(!SWITCH()||!r||!cardOpen()||document.hidden||navigator.connection?.saveData||H.going||ahead.busy||H.detailState!=='ready')return;
+    if(ahead.who!==cardWho(r))ahead={who:cardWho(r),n:0,tried:new Set(),keen:!ahead.who&&ahead.keen};
+    if(ahead.off||ahead.n>=(ahead.keen?6:2))return;
+    const pills=[...$('hub-detail').querySelectorAll('[data-hub="player-market"]')].filter(b=>b.getClientRects().length), at=pills.findIndex(b=>b.getAttribute('aria-pressed')==='true');
+    const props=new Set([propKeyOf(r)]);let next=null;
+    for(const b of pills.map((b,i)=>[Math.abs(i-at)+(i<at?.5:0),b]).sort((x,y)=>x[0]-y[0]).map(x=>x[1])){
+      const x=rec(b.dataset.id),k=x&&propKeyOf(x);if(!x||props.has(k))continue;props.add(k);
+      if(!ahead.tried.has(b.dataset.id)&&!C.keptResearch?.(x)){next=x;break;}
+    }
+    if(!next)return;
+    const a=ahead;a.busy=true;a.n++;a.tried.add(key(next));
+    C.researchDoc(next).then(()=>{a.busy=false;if(ahead===a)aheadSoon(60);},()=>{a.busy=false;a.off=true;});
   }
   // Keep the current comparison in place until the requested line resolves.
   // A skeleton here discards the table, clamps the scroll position and jumps
@@ -2611,7 +2694,7 @@ export function mount(C) {
     const r=rec(id), parent=rec(H.expanded), box=$('hub-detail');
     if(!r||!parent||!box.contains(button)||!C.siblings(parent).some(x=>key(x)===id))return;
     const seq=H.detailSeq, want=detailRev(r), prev=H.detail, prevRec=rec(prev), request={id,want,seq,prev};
-    pendingLine=request;
+    pendingLine=request;H.going=null;
     button.setAttribute('aria-busy','true');
     syncPendingLine(box);
     let doc,issue;
@@ -2659,7 +2742,7 @@ export function mount(C) {
     if(!r||!parent||!(C.siblings(parent).some(x=>key(x)===id)||H.cardRecs?.has(id)))return;
     const box=$('hub-detail'), want=detailRev(r);
     const prevId=box?.dataset?.id, keepScroll=cardOpen()&&prevId&&prevId!==id&&C.siblings(parent).some(x=>key(x)===prevId)?{tab:H.cardTab,v3tab:box?.dataset?.v3tab||null,top:$('hub-card-body')?.scrollTop||0,outer:box?.scrollTop||0}:null;
-    clearPendingLine();
+    clearPendingLine();H.going=null;H.cardWait=false;
     H.detail=id;H.detailDoc=null;H.detailRev=want;H.detailIssue=null;H.detailState='loading';H.detailReload=null;
     const seq=++H.detailSeq, cached=C.cachedResearch?.(r);
     try {
@@ -3369,6 +3452,50 @@ export function mount(C) {
       return at.find(x=>x.offer.platform===r.offer.platform)||at.find(pk)||at[0];
     });
   }
+  /* cardswitch-1223: the card's parts, written once: a new card is built from them, the open card is patched with them */
+  const cardHeadHtml=(r,watched)=>`<header class="h-card-head"><button class="h-back" data-hub="card-close" aria-label="Back to the board"><span aria-hidden="true">←</span> Back</button>
+        ${faceOf(r,48)}<div class="h-card-id"><h3 id="hub-card-title" tabindex="-1">${esc(r.player.name)} <span>${esc(r.market.stat_label)} · ${esc(r.market.period_label)}</span></h3><p>${cardRole(r)?`<i class="h-role">${esc(cardRole(r))}</i>`:''}${esc(cardMatch(r))}${compOf(r)?`${cardMatch(r)?' · ':''}${esc(compOf(r))}`:''}${cardMatch(r)||compOf(r)?' · ':''}${esc(when(r.event.start_utc))} ${countdownHtml(r)}${r.offer.moved_from!=null?` · moved from ${esc(r.offer.moved_from)}`:''}</p></div>
+        ${V3UI()?`<button class="h-share" data-hub="copy-link" data-id="${esc(key(r))}" aria-label="Copy a link to ${esc(r.player.name)} ${esc(r.market.stat_label)} ${esc(r.market.period_label)}" title="Copy link"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8.5 11.5a3 3 0 004.2 0l2.6-2.6a3 3 0 00-4.2-4.2l-1 1M11.5 8.5a3 3 0 00-4.2 0l-2.6 2.6a3 3 0 004.2 4.2l1-1"/></svg></button>`:''}
+        <button class="h-star" data-hub="watch" data-id="${esc(key(r))}" aria-label="Watch ${esc(r.player.name)}" aria-pressed="${watched}">${watched?'★':'☆'}</button></header>`;
+  const marketsHtml=(list,r)=>list.length>1?`<nav class="h-player-markets" aria-label="Player markets">${list.map(x=>`<button data-hub="player-market" data-id="${esc(key(x))}" aria-pressed="${x.market.stat===r.market.stat&&x.market.period===r.market.period&&Number(x.offer.line)===Number(r.offer.line)}">${esc(x.market.stat_label)} <b>${esc(x.offer.line)}</b><small>${esc(x.market.period_label)}</small></button>`).join('')}</nav>`:'';
+  /* cardswitch-1223 (SCOUT_CARD_SWITCH): the open card of one player at one match stays one card. A prop, line, map, side or price
+     change writes only what differs into the nodes that are there: the head and its picture, the row of props with its place, the tabs,
+     the scroll and the opened folds stay. False = the card has another shape, build it new. */
+  const SWITCH=()=>document.documentElement.dataset.pgSwitch==='1';
+  const cardWho=r=>[r.sport,r.event.id,r.player.key,r.player.name].join('|');
+  const attrsOf=(el,to)=>{for(const a of [...el.attributes])if(!to.hasAttribute(a.name)&&a.name!=='aria-busy')el.removeAttribute(a.name);
+    for(const a of to.attributes)if(el.getAttribute(a.name)!==a.value)el.setAttribute(a.name,a.value);};
+  function write(el,html){
+    if(el.__h===html)return;
+    const open=new Map([...el.querySelectorAll('details')].map((d,i)=>[d.dataset.fx||d.className+i,d]));
+    el.innerHTML=html;el.__h=html;
+    if(open.size)el.querySelectorAll('details').forEach((d,i)=>{const was=open.get(d.dataset.fx||d.className+i);if(!was)return;if(was.open!==d.open)d.open=was.open;d.__v3pFx=was.__v3pFx;});
+  }
+  function patchCard(box,r,list,watched){
+    const own=q=>box.querySelector(':scope>'+q), head=own('.h-card-head'), dec=own('#hub-decision'), body=own('#hub-card-body'), t=document.createElement('template');
+    let nav=own('.h-player-markets');
+    if(!head||!dec||!body)return false;
+    t.innerHTML=cardHeadHtml(r,watched)+marketsHtml(list,r);
+    const [nHead,nNav]=t.content.children, h3=head.querySelector('#hub-card-title'), n3=nHead.querySelector('#hub-card-title');
+    const p=head.querySelector('.h-card-id>p:not(.v3p-who)'), np=nHead.querySelector('.h-card-id>p');
+    if(!h3||!p||h3.firstChild?.data!==n3.firstChild.data||!h3.querySelector('span')||['.h-share','.h-star'].some(q=>!head.querySelector(q)!==!nHead.querySelector(q)))return false;
+    const h=h3.querySelector('span'), nh=n3.querySelector('span');if(h.textContent!==nh.textContent)h.textContent=nh.textContent;
+    if(p.innerHTML!==np.innerHTML)p.innerHTML=np.innerHTML;
+    for(const q of ['.h-share','.h-star']){const b=head.querySelector(q),nb=nHead.querySelector(q);if(!b)continue;attrsOf(b,nb);if(q==='.h-star'&&b.textContent!==nb.textContent)b.textContent=nb.textContent;}
+    if(!nNav)nav?.remove();
+    else if(!nav)(own('.v3p-lead')||head).after(nNav);
+    else{
+      const a=[...nav.children],b=[...nNav.children];
+      b.forEach((x,i)=>{const y=a[i];if(!y)nav.append(x);else{attrsOf(y,x);if(y.innerHTML!==x.innerHTML)y.innerHTML=x.innerHTML;}});
+      a.slice(b.length).forEach(x=>x.remove());
+    }
+    write(dec,decisionHtml(r));
+    const pick=$('hub-card-line');if(pick&&pick.value!==key(r))pick.value=key(r);
+    for(const b of box.querySelectorAll(':scope>.h-card-tabs [role=tab]')){const on=b.dataset.id===H.cardTab;b.setAttribute('aria-selected',String(on));b.tabIndex=on?0:-1;}
+    body.setAttribute('aria-labelledby','hub-tab-'+H.cardTab);
+    if(!H.cardWait)write(body,tabHtml(r));   /* waiting for this prop's results: the old ones are out of sight (data-v3wait), never under its name */
+    return true;
+  }
   function paintDetail() {
     const box=$('hub-detail'),r=rec(H.detail);if(!box||!cardOpen())return;
     if(!r){
@@ -3377,24 +3504,29 @@ export function mount(C) {
       return;
     }
     if(expiredOffer(r)){closeCard();return;}
+    if(H.detailState!=='loading')H.cardWait=false;
     const restoreFocus=focusAfter(box), body=$('hub-card-body'), top=body?body.scrollTop:0, outer=box.scrollTop, wasTab=box.dataset.tab, wasId=box.dataset.id;
     const lineRef=wasTab==='lines'&&H.cardTab==='lines'&&wasId===H.detail?(box.querySelector('.h-line-shop [data-hub="detail-line"][aria-busy="true"]')||box.querySelector('.h-line-shop [data-hub="detail-line"][aria-pressed="true"]')):null;
     const lineAnchor=lineRef?{id:lineRef.dataset.id,y:lineRef.getBoundingClientRect().top,left:lineRef.closest('.h-scroll-x')?.scrollLeft||0}:null;
     const playerMarkets=marketStrip(r);
     const watched=H.watch.includes(playerKey(r));
-    box.innerHTML=`<header class="h-card-head"><button class="h-back" data-hub="card-close" aria-label="Back to the board"><span aria-hidden="true">←</span> Back</button>
-        ${faceOf(r,48)}<div class="h-card-id"><h3 id="hub-card-title" tabindex="-1">${esc(r.player.name)} <span>${esc(r.market.stat_label)} · ${esc(r.market.period_label)}</span></h3><p>${cardRole(r)?`<i class="h-role">${esc(cardRole(r))}</i>`:''}${esc(cardMatch(r))}${compOf(r)?`${cardMatch(r)?' · ':''}${esc(compOf(r))}`:''}${cardMatch(r)||compOf(r)?' · ':''}${esc(when(r.event.start_utc))} ${countdownHtml(r)}${r.offer.moved_from!=null?` · moved from ${esc(r.offer.moved_from)}`:''}</p></div>
-        ${V3UI()?`<button class="h-share" data-hub="copy-link" data-id="${esc(key(r))}" aria-label="Copy a link to ${esc(r.player.name)} ${esc(r.market.stat_label)} ${esc(r.market.period_label)}" title="Copy link"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8.5 11.5a3 3 0 004.2 0l2.6-2.6a3 3 0 00-4.2-4.2l-1 1M11.5 8.5a3 3 0 00-4.2 0l-2.6 2.6a3 3 0 004.2 4.2l1-1"/></svg></button>`:''}
-        <button class="h-star" data-hub="watch" data-id="${esc(key(r))}" aria-label="Watch ${esc(r.player.name)}" aria-pressed="${watched}">${watched?'★':'☆'}</button></header>
-      ${playerMarkets.length>1?`<nav class="h-player-markets" aria-label="Player markets">${playerMarkets.map(x=>`<button data-hub="player-market" data-id="${esc(key(x))}" aria-pressed="${x.market.stat===r.market.stat&&x.market.period===r.market.period&&Number(x.offer.line)===Number(r.offer.line)}">${esc(x.market.stat_label)} <b>${esc(x.offer.line)}</b><small>${esc(x.market.period_label)}</small></button>`).join('')}</nav>`:''}
+    if(SWITCH())window.ScoutV3?.holdCard?.(box);   /* where the member is in the card, before anything moves */
+    const who=cardWho(r), inPlace=SWITCH()&&box.__card===who&&patchCard(box,r,playerMarkets,watched);
+    if(!inPlace){
+    box.innerHTML=`${cardHeadHtml(r,watched)}
+      ${marketsHtml(playerMarkets,r)}
       <div class="h-decision" id="hub-decision" role="group" aria-label="Your pick">${decisionHtml(r)}</div>
       <div class="h-card-tabs" role="tablist" aria-label="Player research">${CARD_TABS.map(([t,l])=>`<button role="tab" id="hub-tab-${t}" data-hub="card-tab" data-id="${t}" aria-selected="${H.cardTab===t}" aria-controls="hub-card-body" tabindex="${H.cardTab===t?0:-1}">${l}</button>`).join('')}</div>
       <div class="h-card-body" id="hub-card-body" role="tabpanel" aria-labelledby="hub-tab-${H.cardTab}" tabindex="0">${tabHtml(r)}</div>`;
+    box.__card=who;H.cardWait=false;
+    $('hub-decision').__h=null;$('hub-card-body').__h=null;
+    }
     box.dataset.tab=H.cardTab;box.dataset.id=H.detail;
     // Use only the document accepted by researchRead for this open card. A hover
     // or rejected revision of the same offer can also reach the fetch observers.
     if(V3UI()){
       const model={pid:r.player.id,doc:H.detailState==='ready'?H.detailDoc:null};
+      if(SWITCH()){model.card=who;model.rec=r;model.wait=!!H.cardWait;}
       if(window.ScoutResearch){
         const same=x=>x.sport===r.sport&&x.event.id===r.event.id&&x.player.key===r.player.key&&
           (x.player.id==null||r.player.id==null||String(x.player.id)===String(r.player.id));
@@ -3416,7 +3548,7 @@ export function mount(C) {
       }
       box.querySelector('.h-card-head').__v3Card=model;
     }
-    if(wasTab===H.cardTab&&wasId===H.detail){
+    if(wasTab===H.cardTab&&(wasId===H.detail||inPlace)){
       $('hub-card-body').scrollTop=top;box.scrollTop=outer;
       if(lineAnchor){
         const keepLine=()=>{
@@ -3431,20 +3563,21 @@ export function mount(C) {
         if(model&&!model.restoreLine)model.restoreLine=()=>{delete model.restoreLine;keepLine();};
       }
     }   /* H3: a short phone scrolls the whole card */
-    if(H.cardTab==='overview')drawChart();
+    if(H.cardTab==='overview'&&!H.cardWait)drawChart();
     syncPendingLine(box);
+    if(SWITCH()){markSwitch();window.ScoutV3?.paintCard?.();aheadSoon(900);}
     restoreFocus();
   }
   function paintStrip() {
     const el=$('hub-decision'), r=rec(H.detail);
     if(!el||!r||!cardOpen())return;
-    const restore=focusAfter(el);el.innerHTML=decisionHtml(r);syncPendingLine();restore();
+    const restore=focusAfter(el);el.innerHTML=el.__h=decisionHtml(r);syncPendingLine();restore();
   }
   function paintBody() {
     const el=$('hub-card-body'), r=rec(H.detail);
     if(!el||!r||!cardOpen())return;
     const restore=focusAfter(el), had=document.activeElement?.id==='hub-ask-q';
-    el.innerHTML=tabHtml(r);
+    el.innerHTML=el.__h=tabHtml(r);
     if(H.cardTab==='overview')drawChart();
     syncPendingLine();
     restore();if(had)$('hub-ask-q')?.focus({preventScroll:true});
@@ -5020,7 +5153,7 @@ export function mount(C) {
       if(!r||key(r)!==id||propKeyOf(r)!==propKeyOf(parent))return C.say('This line changed. Refresh the board for the latest data.');
       (H.cardRecs||(H.cardRecs=new Map())).set(id,r);
     }
-    return selectDetail(id);
+    return switchProp(id)||selectDetail(id);
   }
   const actions={
     'card-line':cardLine,
@@ -5046,7 +5179,7 @@ export function mount(C) {
     'build-mode':buildMode, 'build-window':buildWindow, 'build-game':buildGame, 'build-around':buildAround,
     quick9(id){if(!U9B())return;if(id==='grade')H.minGrade=H.minGrade==='A-'?'all':'A-';else if(['soonOnly','movedOnly','watched'].includes(id))H[id]=!H[id];else return;H.page=0;paintBoard();document.querySelector(`#hub-quick9 [data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});},
     generate, 'use-generated':useGenerated, 'open-generated':openGeneratedSlip, 'fresh-batch':freshBatch, 'open-line':()=>C.openLine(rec(H.detail),H.histSide), 'save-batch':saveBatch,
-    'player-market'(id){if(rec(id))openCard(id,H.cardTab);},
+    'player-market'(id){if(rec(id))switchProp(id)||openCard(id,H.cardTab);},
     /* QOL 2026-11-07: Done inside the pop-over hands focus back to the Filters button (it stayed on the hidden Done button) */
     filters(id,el){togglePop('filter');if(el?.closest('.h-pop'))$('hub-filters-toggle').focus({preventScroll:true});}, 'views-menu'(){togglePop('views');}, more(){togglePop('more');},
     book(id){if(!boardBook(id)||!bookHasLines(id))return;deferredBook=null;H.book=id;H.page=0;paintBoard();if(isExtra(id))loadExtra();else loadMore();},
@@ -5362,7 +5495,7 @@ export function mount(C) {
     if(inMore)togglePop(null);
   });
   $('hub-more').addEventListener('click',e=>{if(e.target.closest('a'))togglePop(null);});
-  $('u-hub').addEventListener('change',e=>{if(e.target.id==='hub-card-line'&&rec(e.target.value))selectDetail(e.target.value);});
+  $('u-hub').addEventListener('change',e=>{if(e.target.id==='hub-card-line'&&rec(e.target.value))switchProp(e.target.value)||selectDetail(e.target.value);});
   $('u-hub').addEventListener('submit',e=>{if(e.target.id==='hub-ask'){e.preventDefault();genieAsk();}});
   $('u-hub').addEventListener('input',e=>{if(e.target.id==='hub-ask-q')G.q=e.target.value;});
   /* ct-1204 (card speed): read a CS2 row's card before the click lands - after a short mouse hover over the row, and on a press of
@@ -5381,6 +5514,7 @@ export function mount(C) {
     document.addEventListener('pointercancel',unpress,{passive:true});
     document.addEventListener('scroll',unpress,{passive:true,capture:true});
   }
+  for(const k of ['pointerover','pointerdown'])$('hub-detail').addEventListener(k,e=>{if(!SWITCH()||ahead.keen||!e.target.closest?.('.h-player-markets,.rx-markets'))return;ahead.keen=true;aheadStep();},{passive:true});
   document.addEventListener('pointerdown',e=>{if(isOpen()&&openPop()&&!e.target.closest('.h-pop-wrap,#hub-more,#hub-more-toggle'))togglePop(null);});
   let chartWidth=0;window.addEventListener('resize',()=>{const el=document.querySelector('#hub-detail [data-hub-chart]');if(el&&Math.abs(el.clientWidth-chartWidth)>24){chartWidth=el.clientWidth;drawChart();}});
   for(const f of ['q','side','stat','league']) $('hub-'+f).addEventListener(f==='q'?'input':'change',()=>{H[f]=$('hub-'+f).value;H.page=0;paintBoard();});
