@@ -414,3 +414,75 @@ def test_contract_conflicts_cannot_disappear_during_publication(isolated,field):
 def test_sports_job_uses_normal_ingest_switch(switch, isolated, monkeypatch):
     monkeypatch.setenv("SPORTS_INGEST",switch)
     assert "nhl" in job.active({"fanduel"},isolated)
+
+
+# ------------------------------------------------------------------------------------------------------- books-turn-1223
+def well(t, *books, **bad):
+    """The ordinary reader's saved state: answered a minute ago, no failure."""
+    db = store.connect()
+    try:
+        for b in books:
+            store.note_result(db, b, SimpleNamespace(error=None, credits_remaining=None, blocked=False), now=datetime.fromtimestamp(t - 60, timezone.utc))
+        for b, (error, blocked) in bad.items():
+            store.note_result(db, b, SimpleNamespace(error=None, credits_remaining=None, blocked=False), now=datetime.fromtimestamp(t - 90, timezone.utc))
+            store.note_result(db, b, SimpleNamespace(error=error, credits_remaining=None, blocked=blocked), now=datetime.fromtimestamp(t - 60, timezone.utc),
+                              cooldown_until=iso(t + 600))
+    finally:
+        db.close()
+
+
+def listing(isolated, calls):
+    def get(url, **kwargs):
+        calls.append(url.rsplit("/", 1)[-1])
+        if url.endswith("betoffer/event/10.json"):
+            return provider(isolated, "betrivers")
+        assert url.endswith("listView/ice_hockey/nhl.json"), url
+        return {"events": [{"event": event(isolated), "betOffers": [market(isolated)]}]}
+    return get
+
+
+def test_a_night_full_of_nba_and_nfl_still_reads_the_other_leagues_first(monkeypatch, isolated):
+    from sports import worker as host
+    calls = []
+    def busy(con, league, budget=None, **kw):
+        calls.append(league)
+        budget.skip("fanduel", league, "run time budget", 3)          # the job has no time left over: tick() stays away
+        return {"due": True, "books": {}}
+    monkeypatch.setattr(net, "get_json", listing(isolated, calls))
+    monkeypatch.setattr(host, "_print", lambda *a: None)
+    monkeypatch.setattr(host, "books_league", busy)
+    well(isolated, "betrivers")
+    out = host.cmd_books(SimpleNamespace(leagues=["nba", "nfl"]), None)
+    assert calls[:2] == ["nhl.json", "10.json"] and calls[2:] == ["nba", "nfl", "nfl", "nba"]
+    assert out["supplemental_turn"]["betrivers"]["quotes"] == 1 and "supplemental_books" not in out
+    calls.clear()
+    out = host.cmd_books(SimpleNamespace(leagues=["nba", "nfl"]), None)           # a minute later: the ordinary passes first again
+    assert calls == ["nba", "nfl", "nfl", "nba"] and "supplemental_turn" not in out
+    monkeypatch.setattr(job, "TURN_S", 0)
+    monkeypatch.setenv("SPORTS_SUPPLEMENTAL_BOOKS", "0")
+    assert "supplemental_turn" not in host.cmd_books(SimpleNamespace(leagues=["nba"]), None)
+
+
+def test_the_turn_leaves_out_a_book_whose_own_reader_failed_or_went_quiet(monkeypatch, isolated):
+    calls = []
+    monkeypatch.setattr(net, "get_json", listing(isolated, calls))
+    assert job.turn(worker.TimeBudget(seconds=60)) is None and not calls              # no book has answered yet
+    well(isolated - job.SEEN_OK_S, "fanduel", "betrivers", "bovada")
+    assert job.turn(worker.TimeBudget(seconds=60)) is None and not calls              # last heard too long ago
+    well(isolated, "betrivers", fanduel=("HTTP 403", True), bovada=("HTTP 429", False))
+    out = job.turn(worker.TimeBudget(seconds=60))
+    assert set(out) == {"betrivers"} and calls == ["nhl.json", "10.json"]
+
+
+def test_a_full_store_stops_the_turn_too(monkeypatch, isolated):
+    from sports import worker as host
+    calls = []
+    monkeypatch.setattr(net, "get_json", listing(isolated, calls))
+    monkeypatch.setattr(host, "_print", lambda *a: None)
+    monkeypatch.setattr(host, "books_league", lambda *a, **k: {"due": False, "books": {}})
+    def full():
+        raise host.BudgetExceeded("ingestion paused")
+    monkeypatch.setattr(host, "_check_budget", full)
+    well(isolated, "betrivers")
+    assert host.cmd_books(SimpleNamespace(leagues=["nba"]), None)["supplemental_turn"] == {"state": "unavailable", "reason": "BudgetExceeded"}
+    assert not calls
