@@ -347,7 +347,7 @@ def _leg(rec, side):
     lock = core.lock_of(rec)
     out = {"sport": rec.get("sport"), "id": str(of.get("offer_id")), "side": side, "line": of.get("line"),
            "kind": m.get("line_type") if m.get("line_type") in ("goblin", "demon") else None,
-           "player": str(pl.get("name") or ""), "pid": pl.get("id"), "pkey": pl.get("key"), "team": pl.get("team"), "abbr": pl.get("team_abbr"),
+           "player": str(pl.get("name") or "").strip(), "pid": pl.get("id"), "pkey": pl.get("key"), "team": pl.get("team"), "abbr": pl.get("team_abbr"),
            "opp": pl.get("opponent"), "stat": m.get("stat"), "stat_label": m.get("stat_label") or m.get("stat"), "period": m.get("period"),
            "period_label": m.get("period_label"), "event": str(ev.get("id")), "match": ev.get("label"),
            "start": _iso(start if start is not None else lock), "lock": lock, "grade": letter or ("Lean" if lean else None),
@@ -365,6 +365,11 @@ def _answered(sport, app, snap, now):
     if state not in ("ok", "empty") and not (state is None and sport == "lol"):
         return False
     return core.num(at) and now - at <= (wa.SNAP_MAX_AGE_S if sport == "cs2" else BOARD_AGE)
+
+
+def _whole(leg):
+    """A pick on a slip has a player's name and a number. A board row without one of them is on no slip (_leg leaves out what is missing)."""
+    return bool(leg.get("player")) and core.num(leg.get("line"))
 
 
 def _row(board, sport, app, oid):
@@ -410,10 +415,10 @@ def _draft(srv, acc, raw):
         rec = _row(boards[sport], sport, app, oid)
         leg = _leg(rec, side) if rec else None
         why = _why_not(rec, side, now) if rec else ("unknown", "this line is not on the board now.")
-        if why is None and not (leg["player"] and core.num(leg.get("line"))):
+        if why is None and not _whole(leg):
             why = ("unknown", "this line is not on the board now.")
         if why:
-            problems.append({"pick": i, "player": leg["player"] if leg else None, "code": why[0], "text": why[1]})
+            problems.append({"pick": i, "player": leg.get("player") if leg else None, "code": why[0], "text": why[1]})
             continue
         team = sq.slip_team(rec)
         legs.append(leg)
@@ -522,7 +527,7 @@ def _leg_now(leg, lines, feeds_ok, now):
     rec, state = core.resolve_leg({"sport": leg["sport"], "book": leg["app"], "row_id": leg["id"], "line": leg["line"], "event_id": leg["event"],
                                    "player_key": leg.get("pkey"), "stat": leg.get("stat"), "period": leg.get("period"),
                                    "line_type": leg.get("kind") or "standard"}, have[0], now, feeds_ok)
-    if rec is not None and core.norm((rec.get("player") or {}).get("name")) != core.norm(leg["player"]):
+    if rec is not None and core.norm((rec.get("player") or {}).get("name")) != core.norm(leg.get("player")):
         return {}
     if state == "started":
         return {"st": "started"}
@@ -625,7 +630,10 @@ def _ours(st, lines, feeds_ok, now):
                 rec = _row(have[0], sport, app, oid) if have else None
                 if rec is None or core.scout_side(rec) != side or (rec.get("offer") or {}).get("line") != line or _why_not(rec, side, now):
                     break
-                legs.append(dict(_leg(rec, side), app=app))
+                leg = _leg(rec, side)
+                if not _whole(leg):
+                    break
+                legs.append(dict(leg, app=app))
             if len(legs) >= LEGS_MIN and len(legs) == len(picks):
                 c = _Card()
                 sports = list(dict.fromkeys(l["sport"] for l in legs))

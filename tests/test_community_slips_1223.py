@@ -733,6 +733,32 @@ def bank(monkeypatch, fx):
     return built
 
 
+@pytest.mark.parametrize("name", ["", "   ", None])
+def test_a_board_row_without_a_name_is_refused_and_does_not_break_the_tab(fx, monkeypatch, name):
+    """Feeds do send one now and then. It cannot go on a slip, and one such row must not take Community away from everybody."""
+    import distinct_api
+    bank(monkeypatch, fx)
+    assert get(fx, BUILD)[0] == 200                                                         # Prop Grader's slip: vargo and orlo
+    a, b = share(fx, "u3"), share(fx, "u4", picks=(("brandr", "under"), ("raiko", "over")))
+    ls = legs(fx, *PAIR)
+    real = distinct_api.board
+
+    def board(*args, **kw):
+        held, snap = real(*args, **kw)
+        for r in held.by_offer.values():
+            if r["player"].get("name") == "vargo":
+                r["player"]["name"] = name
+        return held, snap
+    monkeypatch.setattr(distinct_api, "board", board)
+    rebuild()
+    for action in ("preview", "share"):
+        st, out = say(fx, action, legs=ls, proof="x")
+        assert (st, out["message"]) == (422, "Pick 1: this line is not on the board now.") and out["problems"][0]["player"] is None
+    d = feed(fx)
+    assert ids(d) == [b, a] and [l["player"] for l in d["slips"][1]["legs"]] == ["vargo", "orlo"]
+    assert [l["player"] for l in d["ours"]["legs"]] == ["brandr", "orlo"]                   # the next remembered slip whose rows are whole
+
+
 def test_the_first_card_is_auto_builds_top_slip_and_no_visit_builds_one(fx, monkeypatch):
     built = bank(monkeypatch, fx)
     assert feed(fx)["ours"] is None and built == []                                         # nothing remembered: an honest empty tab, no build
