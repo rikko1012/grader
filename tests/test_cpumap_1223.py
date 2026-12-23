@@ -89,6 +89,17 @@ def test_task_times_reads_the_systems_own_numbers(tmp_path, monkeypatch):
     assert cpumap.task_times(str(tmp_path / "none")) == {}
 
 
+def test_the_containers_own_numbers(tmp_path):
+    (tmp_path / "cpu.stat").write_text("usage_usec 5000000\nnr_periods 10\nnr_throttled 2\nthrottled_usec 300000\n")
+    (tmp_path / "cpu.max").write_text("200000 100000\n")
+    (tmp_path / "io.pressure").write_text("some avg10=1.00 avg60=2.50 avg300=0.10 total=7000000\nfull avg10=0.00 avg60=0.25 avg300=0.00 total=1000000\n")
+    d = cpumap.container(str(tmp_path))
+    assert d["used_s"] == 5 and d["held_back_s"] == .3 and d["processors"] == 2.0
+    assert d["waited"] == {"io_some": {"minute": 2.5, "s": 7.0}, "io_full": {"minute": .25, "s": 1.0}}
+    (tmp_path / "stat").write_text("7 (a b) c) S 1 2 3 4 5 6 7 8 42 10 11")
+    assert cpumap.faults(str(tmp_path / "stat")) == 42 and cpumap.container(str(tmp_path / "none")) is None
+
+
 def test_answers_are_counted_by_route_without_who_asked_or_for_what():
     now = time.time()
     cpumap.answer("GET", "/api/upgrade/board?sport=nba&cursor=9&token=SECRET", 200, now - 2.0, 12.0)

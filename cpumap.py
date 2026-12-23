@@ -187,8 +187,33 @@ def container(root="/sys/fs/cgroup"):
                "held_back_times": int(d.get("nr_throttled", 0)), "periods": int(d.get("nr_periods", 0))}
         with open(f"{root}/cpu.max") as f:
             quota, period = f.read().split()
-        return dict(out, processors=None if quota == "max" else round(int(quota) / int(period), 2))
+        return dict(out, processors=None if quota == "max" else round(int(quota) / int(period), 2), waited=pressure(root), faults=faults())
     except (OSError, ValueError):
+        return None
+
+
+def pressure(root="/sys/fs/cgroup"):
+    """Linux's own answer to "what do programs here wait for": share of the last minute (%) in which at least one / every program stood
+    still for a processor, for memory or for the disk, and the seconds so far."""
+    out = {}
+    for what in ("cpu", "memory", "io"):
+        try:
+            with open(f"{root}/{what}.pressure") as f:
+                for line in f:
+                    kind_, *kv = line.split()
+                    d = dict(x.split("=") for x in kv)
+                    out[f"{what}_{kind_}"] = {"minute": float(d["avg60"]), "s": round(int(d["total"]) / 1e6, 1)}
+        except (OSError, ValueError, KeyError):
+            continue
+    return out
+
+
+def faults(path="/proc/self/stat"):
+    """Pages this process had to read back from the disk since its start (major faults): many = memory is too short."""
+    try:
+        with open(path, "rb") as f:
+            return int(f.read().rpartition(b")")[2].split()[9])
+    except (OSError, ValueError, IndexError):
         return None
 
 
