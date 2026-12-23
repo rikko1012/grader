@@ -133,7 +133,7 @@ def test_one_series_per_turn_through_the_shared_gate_and_a_hold_keeps_what_was_r
     assert len({u for u in sent}) == n and all(u.startswith(kalshi.API + "/markets?") for u in sent)
     st = turn(); assert len(sent) == n + 1 and st["next_at"] == t0 + 300       # every series once, then rest
     clock[0] = t0 + 300; turn(); assert len(sent) == n + 2 and sent[-1] == sent[0]
-    assert len(bp.offers("kalshi_props", "nba", t0 + 1204)) == 3 and len(bp.offers("kalshi_props", "nba", t0 + 1211)) == 2      # each by its own age
+    assert [len(bp.offers("kalshi_props", "nba", t0 + x)) for x in (1204, 1206, 1211)] == [4, 3, 2]       # each leaves on its own age
     kalshi.COOL.update(until=0.0, hits=0)
     bp.reset()
 
