@@ -327,6 +327,7 @@ def test_an_idle_slip_pool_raises_no_alert_and_the_research_pass_still_runs(monk
     monkeypatch.setenv("_SCOUT_RESEARCH_WINDOW", f"{time.monotonic() + 600}|288")
     ran = []
     monkeypatch.setattr(research_publish, "after_snapshots", lambda: ran.append(1))
+    monkeypatch.setattr(service, "apply_default_flags", lambda: None)      # it sets os.environ for the whole process
     with pytest.raises(SystemExit) as e:
         service.main(["snapshots"])
     assert e.value.code == 0 and ran == [1]
