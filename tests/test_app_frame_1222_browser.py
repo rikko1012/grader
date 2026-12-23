@@ -295,6 +295,45 @@ def test_the_first_frame_has_its_final_places(app):
     assert not p.errors
 
 
+def test_less_movement_means_none(app):
+    p = app(h=600, reduce=True)
+    move = "y => { document.querySelector('#hub-center').scrollTop = y }"
+    moving = "q => { const n = document.querySelector(q); return [getComputedStyle(n).transitionDuration, n.getAnimations({subtree: true}).length] }"
+    p.evaluate(move, 90)
+    p.wait_for_timeout(60)
+    p.evaluate(move, 260)
+    p.wait_for_function("document.querySelector('.af-controls').classList.contains('af-away')")
+    assert p.evaluate(moving, ".af-controls") == ["0s", 0]
+    assert p.locator(".af-controls").bounding_box()["y"] + p.locator(".af-controls").bounding_box()["height"] <= 53      # there at once
+    p.evaluate(move, 0)
+    p.wait_for_function("!document.querySelector('.af-controls').classList.contains('af-away')")
+    refine(p)
+    assert p.evaluate(moving, "dialog.af-filters")[1] == 0
+    p.keyboard.press("Escape")
+    p.locator(ROW + " .h-player").first.click()
+    p.locator(".af-cardbar").wait_for(state="visible")
+    p.wait_for_timeout(400)
+    p.evaluate("document.querySelector('#hub-detail').scrollTop = 260")
+    p.wait_for_function("document.querySelector('.af-cardbar').classList.contains('af-named')")
+    assert p.evaluate(moving, ".af-cardbar .af-name") == ["0s", 0]
+    assert not p.errors
+
+
+def test_the_classic_page_keeps_every_control_too(app):
+    p = app(path="/?view=classic", wait=False)
+    p.wait_for_selector(".sc-v3-bar .af-title")
+    p.wait_for_timeout(800)
+    assert p.locator(".af-t").inner_text() == "Prop Grader"
+    for q in ('.sc-v3-bar [data-v3="search"]', ".sc-v3-bar [data-v3-bell]"):
+        assert p.locator(q).is_visible()
+    tray = p.locator(".u-tray-btn:visible").first.bounding_box()
+    assert round(tray["y"] + tray["height"]) == p.locator(".sc-v3-tabs").bounding_box()["y"]                # no gap over the slimmer bar
+    p.locator('.sc-v3-tabs [data-v3="more"]').click()
+    for row in ("help", "theme"):
+        assert p.locator(f'#sc-v3-more [data-af="{row}"]').is_visible()
+    assert not p.errors
+
+
 def test_a_wide_window_gets_the_page_back(app):
     p = app()
     p.set_viewport_size({"width": 900, "height": 800})

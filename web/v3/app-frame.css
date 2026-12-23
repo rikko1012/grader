@@ -256,13 +256,19 @@ html[data-app-feel] #u-hub#u-hub #v3-ml-section .v3x-lit{position:absolute;top:2
 html[data-app-feel] #u-hub#u-hub #v3-ml-section .v3x-lit::before,html[data-app-feel] #u-hub#u-hub #v3-ml-section .v3x-lit::after{display:none!important}
 html[data-app-feel] #u-hub#u-hub #v3-ml-section .v3x-lit__in{display:block;min-height:0;padding:0}
 html[data-app-feel] #u-hub#u-hub #v3-ml-section .v3x-sport-row{margin-right:100px}
-html[data-app-feel] #u-hub#u-hub #sc-guide{padding-top:0}
+html[data-app-feel] #u-hub#u-hub :is(#sc-guide,#potd-section){padding-top:0;padding-left:4px;padding-right:4px}
+html[data-app-feel] #u-hub#u-hub #potd-section .pd-head{margin:0}
 /* browser marks: the triangle of a <details>, the arrow that means "another page" */
 html[data-app-feel] #u-hub#u-hub #hub-center summary{list-style:none}
 html[data-app-feel] #u-hub#u-hub #hub-center summary::-webkit-details-marker{display:none}
 html[data-app-feel] #u-hub#u-hub :is(.v3x-availability,.ev-elig,#hub-record-body details)>summary::after{content:"";display:inline-block;width:6px;height:6px;margin:0 0 3px 8px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
 html[data-app-feel] #u-hub#u-hub :is(.v3x-availability,.ev-elig,#hub-record-body details)[open]>summary::after{margin-bottom:0;transform:rotate(225deg)}
 html[data-app-feel] #u-hub#u-hub #hub-tools-body .h-tool-grid a>span[aria-hidden=true]{display:none}
+html[data-app-feel] #u-hub#u-hub #hub-books-section :is(.h-ml-entry,.h-cov-open)>span[aria-hidden=true]{font-size:0}
+html[data-app-feel] #u-hub#u-hub #hub-books-section :is(.h-ml-entry,.h-cov-open)>span[aria-hidden=true]::after{content:"";display:inline-block;width:7px;height:7px;margin:0 2px 1px;border:solid currentColor;border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
+/* the classic page's own Slip tray rests on the slimmer bottom bar */
+html[data-app-feel]:has(body.sc-v3-shell>.wrap>.modes){--u-tray-lift:var(--af-tabs)!important}
+html[data-app-feel] body.sc-v3-shell:has(>.wrap>.modes) .u-tray-btn:not(.u-docked){bottom:var(--af-tabs)!important}
 html[data-app-feel] #u-hub#u-hub .sc-v3-edge:not([hidden]){margin:0 -16px;padding:0 0 8px}
 html[data-app-feel] #u-hub#u-hub:not(.h-board-mode) .sc-v3-edge:not([hidden]){margin:0 -12px}
 html[data-app-feel] #u-hub#u-hub .sc-v3-edge__h{display:none}
