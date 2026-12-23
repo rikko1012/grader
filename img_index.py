@@ -15,6 +15,9 @@ index(srv, sport) -> JSON bytes: {"p": {player.id: [headshot url, team logo url,
 ("" where not ready) with READY pictures only, so a card never asks for a file that is not there. A name maps only when exactly one board player has
 it. Built once per board body / picture version (single flight per sport, never waited on: while one request builds, the others
 get the last list, or an empty one before the first build) and served with the board's own ETag rules.
+
+first(srv, sport, records, snap) -> the same three maps for the first page's players only, read from the built list or, right after
+a start, from the files on disk. It never builds, registers or queues anything (instant-1222).
 """
 import json
 import os
@@ -493,6 +496,122 @@ def _index(srv, sport):
         return out
     finally:
         lock.release()
+
+
+# ------------------------------------------------------------------------------------------- the first page's pictures (instant-1222)
+FIRST_PARSE_MAX = 4_000_000                # largest board body read whole on the after-a-start path (soccer 1.5 MB on Dec 22)
+
+
+def faces_first_on():
+    """SCOUT_FACES_FIRST (default on): the small first board carries its players' picture addresses. "0" = they wait for the list."""
+    return os.environ.get("SCOUT_FACES_FIRST", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def first(srv, sport, records, snap):
+    """-> {"p", "n", "tn"} as in the list, for the players and teams of `records` only, or {} when nothing is known.
+
+    From the list already built. After a start, before the first list, from the files on disk under the very keys build() uses; a
+    name is never mapped then (one player per name needs the whole board). Read only: no list is built, nothing is registered, no
+    lookup or download is queued, no socket is opened and no build is waited for."""
+    if not faces_first_on() or sport not in ic.SPORTS or not records:
+        return {}
+    try:
+        out = _first_listed(sport, records)
+        if out is None:
+            out = _first_disk(sport, records, snap)
+        return out if out["p"] or out["tn"] else {}
+    except Exception:                                  # noqa: BLE001 - pictures are optional: the list brings them, as before
+        return {}
+
+
+def _first_listed(sport, records):
+    hit = _MEMO.get(sport)
+    if not hit or hit[3] is EMPTY:
+        return None
+    if sport == "cs2" and hit[1][1][1] != img_restart.removals():      # as last(): a portrait was taken back since this list
+        return None
+    d = json.loads(hit[3])
+    out = {"p": {}, "n": {}, "tn": {}}
+    for r in records:
+        pl = r.get("player") or {}
+        pid, name = str(pl.get("id") or ""), str(pl.get("name") or "").strip()
+        if pid in d["p"]:
+            out["p"][pid] = d["p"][pid]
+            if d["n"].get(name) == pid:
+                out["n"][name] = pid
+        for team in (pl.get("team"), pl.get("opponent")):
+            team = str(team or "").strip()
+            if team in d["tn"]:
+                out["tn"][team] = d["tn"][team]
+    return out
+
+
+def _first_disk(sport, records, snap):
+    out, logos, snap = {"p": {}, "n": {}, "tn": {}}, {}, snap or {}
+    if sport == "cs2":                                 # portraits verified again since the start; an identity lookup would be queued
+        rows = [r for r in records if img_restart.native(r)]
+        faces = img_restart.portraits(img_restart._roster(rows, False))
+        for r in rows:
+            pid = str(r["player"].get("id") or "")
+            if pid in faces:
+                out["p"][pid] = [faces[pid], "", str(r["player"].get("team") or "").strip()]
+        return out
+    if sport == "dota":                                # its keys come from a lookup that queues a read
+        return out
+    wanted = [str((r.get("player") or {}).get("id") or "") for r in records]
+    extra = None
+    if sport in ("nba", "nfl"):
+        extra = snap.get("images")
+        import workspace_listings
+        view = workspace_listings.LIVE.get(sport) if workspace_listings.enabled() else None
+        if view and view.get("gen") == snap.get("gen") and view.get("stop", 0) > time.time():   # period and provider-only rows, as _snap()
+            extra = {**(view.get("images") or {}), **(extra or {})}
+    elif sport in img_newsports.SPORTS:
+        extra = img_newsports.sources(sport, snap)
+    else:                                              # soccer, tennis, LoL: art shared by two players shows only on the whole board
+        body = snap.get("body")
+        if not body or len(body) > FIRST_PARSE_MAX:
+            return out
+        records = json.loads(body).get("records") or []
+        if sport == "lol":
+            import img_esports
+            extra = img_esports.candidates(sport, snap, records)
+        else:
+            extra = _expansion_extra(snap, records)
+        rank = {pid: i for i, pid in reversed(list(enumerate(wanted)))}
+        records = sorted((r for r in records if str((r.get("player") or {}).get("id") or "") in rank),
+                         key=lambda r: rank[str(r["player"]["id"])])
+    seen = {}
+
+    def url(key):
+        if key not in seen:
+            meta = ic.ready(key)
+            seen[key] = ic.url_path(key, meta[0]) if meta else ""
+        return seen[key]
+
+    for r in records:
+        if r.get("sport") and r["sport"] != sport:
+            continue
+        pid = str((r.get("player") or {}).get("id") or "")
+        if sport in ("valorant", "cod"):               # candidates() would queue a profile lookup for the same key
+            who, team = img_newsports._identity(sport, pid), (None, None, (r.get("player") or {}).get("team") or "")
+            known = who and (who[0] == img_newsports.SPORTS[sport] or (extra or {}).get(pid))
+            pkey = ("p", sport, who[0] + who[1]) if known else None
+        else:
+            (pkey, purls), team = _candidates(sport, r, extra)
+            pkey = pkey if purls else None
+        tkey, turls, tname = team
+        img = url(pkey) if pkey else ""
+        logo = url(tkey) if tkey and turls else ""
+        if logo and tname:
+            logos.setdefault(tname, set()).add(logo)
+        if pid and (img or logo):
+            prev = out["p"].get(pid)
+            if prev and prev[2] == tname:
+                img, logo = img or prev[0], logo or prev[1]
+            out["p"][pid] = [img, logo, tname]
+    out["tn"] = {k: next(iter(v)) for k, v in logos.items() if len(v) == 1}
+    return out
 
 
 def reset():
