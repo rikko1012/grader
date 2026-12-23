@@ -532,3 +532,17 @@ def shared(srv, sport):
         st, doc = build(srv, sport)
         return st, json.dumps(doc, default=str, separators=(",", ":")).encode()
     return bp.shared_with_dabble(srv, ("ws_market_edge", sport), compute, (sport,), ttl=TTL, wait=WAIT, stale=STALE_S)
+
+
+def peek(srv, sport):
+    """(body bytes, until when it may be shown) of the answer shared() would send without a build, or None. Never builds, waits or reads a
+    source (board-instant 1222: the small first page carries its own rows of it)."""
+    if not enabled():
+        return None
+    last, stamp, now = bp._DABBLE_LAST.get(("ws_market_edge", sport)), bp._dabble_key((sport,)), time.time()
+    if last is None or last[1] != 200 or bp._dabble_hard(last[0]) != bp._dabble_hard(stamp):
+        return None
+    ends = [last[3] + TTL + STALE_S]
+    if stamp:
+        ends += [t for t in (bp.state("dabble").get("deadlines") or {}).get(sport, ()) if t > now][:1]      # sorted: the next one
+    return (last[2], min(ends)) if now < min(ends) else None

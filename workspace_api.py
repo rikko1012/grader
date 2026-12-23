@@ -327,6 +327,8 @@ def reset():
             _ST[k] = None
         _ST["srv"] = None
         _ST["sports"] = False
+    if "board_first" in sys.modules:
+        sys.modules["board_first"].reset()
     _PRIVATE.clear()
     _SNAP.update(at=0.0, body=None, index={}, props={}, last={}, doc=None, gen=0, feeds={})
     _HITS_DOC.update(body=None, at=0.0, ttl=HITS_TTL, key=None, cursor=0, rows={}, sigs={}, open=None, built_for=None, published=None)
@@ -2134,27 +2136,104 @@ def get_board(h, srv, q, member, scratch, name):
     if sport is None:
         return h.send(404, {"error": "not found"})
     if sport == "cs2":
+        before = _first_before(h, sport)
         snap = snapshot(srv)
         if snap is None:
             return h.send(503, {"error": "board_unavailable"})
-        return h.send_shared(("ws_board",), 200, _comparison_body(h, sport, snap, _held_body(sport, snap["body"], snap)), keep=60)
+        body = _held_body(sport, snap["body"], snap)
+        _first_note(srv, sport, body, snap, before)
+        return h.send_shared(("ws_board",), 200, _comparison_body(h, sport, snap, body), keep=60)
     import workspace_ready
     if sport in workspace_ready.SPORTS and workspace_ready.on() and _v3_request(h):   # speed-1222: the finished answer, kept ready
         got = workspace_ready.answer(srv, sport, _league_board)
         if got is None:
             return h.send(503, {"error": "board_unavailable"})
         return h.send_shared(("ws_board", sport), 200, got["body"], keep=60, **({"made": (got["etag"], got["br"])} if got["br"] else {}))
+    before = _first_before(h, sport)
     snap = _adapter("lol").snapshot(srv) if sport == "lol" else _adapter(sport).snapshot(srv, sport)
     if sport in ("nba","nfl"):
         import workspace_listings
         listing=workspace_listings.view(srv,sport,snap)
         if listing or snap:
             body = _held_body(sport, (listing or snap)["body"], snap)
+            _first_note(srv, sport, body, snap, before, (listing or {}).get("stop"))
             body = _comparison_body(h, sport, snap, body)
             return h.send_shared(("ws_board", sport), 200, body, keep=60)
     if snap is None:
         return h.send(503, {"error": "board_unavailable"})
-    return h.send_shared(("ws_board", sport), 200, _comparison_body(h, sport, snap, _held_body(sport, snap["body"], snap)), keep=60)
+    body = _held_body(sport, snap["body"], snap)
+    _first_note(srv, sport, body, snap, before)
+    return h.send_shared(("ws_board", sport), 200, _comparison_body(h, sport, snap, body), keep=60)
+
+
+def _first_before(h, sport):
+    """board-instant 1222 (board_first): the holds, switches and price sources as they stand BEFORE this board body is put together.
+    None = no pack is made from this read (switch off, or not a v3 page)."""
+    import board_first
+    if not board_first.on() or (h is not None and not _v3_request(h)):
+        return None
+    import workspace_ready
+    return workspace_ready._sources(sport, time.time())
+
+
+def _first_note(srv, sport, body, snap, before, until=None):
+    if before is None or not snap:
+        return
+    import board_first
+    try:
+        board_first.note(srv, sport, body, dict(snap), before, until)       # dict(): CS2 and LoL publish into the same mapping
+    except Exception:                                # noqa: BLE001 - the board itself never fails because of its first page
+        board_first.STATS["errors"] += 1
+
+
+def _first_board(srv, sport):
+    """One board brought in the background for its pack, through the calls get_board makes for a member; the pack is made from it."""
+    import workspace_ready
+    if sport in workspace_ready.SPORTS and workspace_ready.on():
+        return workspace_ready.refresh(srv, sport, _league_board)            # ends in keep(), which notes the body
+    before = _first_before(None, sport)
+    if sport in ("nba", "nfl"):
+        import workspace_listings
+        snap = _adapter(sport).snapshot(srv, sport)
+        listing = workspace_listings.view(srv, sport, snap)
+        if not (listing or snap):
+            return None
+        _first_note(srv, sport, _held_body(sport, (listing or snap)["body"], snap), snap, before, (listing or {}).get("stop"))
+        return True
+    snap = snapshot(srv) if sport == "cs2" else _adapter("lol").snapshot(srv) if sport == "lol" else _adapter(sport).snapshot(srv, sport)
+    if snap is None:
+        return None
+    _first_note(srv, sport, _held_body(sport, snap["body"], snap), snap, before)
+    return True
+
+
+def get_board_first(h, srv, q, member, scratch, name):
+    """board-instant 1222 (board_first, SCOUT_BOARD_FIRST): the first page of a board as a small answer. Kept bytes only: no board is
+    built, waited for or parsed on this request. No pack in hand = {"first": null} at once and one background make."""
+    import board_first
+    if q.get("sport") == "all":
+        acc = access(h, srv, q)
+        e, missing = board_first.get_all(srv, tuple(s for s in read_sports() if s == "cs2" or acc.get(s)))
+        want, empty = tuple(s for s in missing if s != "dota"), {"sport": "all", "first": None}    # Dota is brought only when it is asked for
+    else:
+        sport = _sport_q(h, srv, q)
+        if sport is None:
+            return h.send(404, {"error": "not found"})
+        e = board_first.get(srv, sport)
+        want, empty = () if e else (sport,), {"sport": sport, "first": None}
+    if want:
+        board_first.ask(srv, want, _first_board)
+    head = {"Cache-Control": "private, no-store"}
+    if e is None:
+        board_first.STATS["empty"] += 1
+        return h.send(200, empty, headers=head)
+    board_first.STATS["served"] += 1
+    accept, head["Vary"] = h.headers.get("Accept-Encoding"), "Accept-Encoding"
+    if e["br"] and srv.accepts_brotli(accept):
+        return h.send(200, e["br"], headers={**head, "Content-Encoding": "br"})
+    if srv.accepts_gzip(accept):
+        return h.send(200, board_first.gzipped(e), headers={**head, "Content-Encoding": "gzip"})
+    return h.send(200, e["raw"], headers=head)
 
 
 def _league_board(srv, sport):
@@ -4444,6 +4523,9 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
         if team_odds.on():
             import research_tickets
             fn = research_tickets.get_tickets if method == "GET" else research_tickets.post_tickets
+    if fn is None and method == "GET" and name == "board-first" and q.get("sport") and _v3_request(h):
+        import board_first
+        fn = get_board_first if board_first.on() else None      # board-instant 1222: off, "board-first" is the unknown-route answer
     if fn is None and method == "GET" and name == "player-maps" and _v3_request(h):
         fn = get_player_maps                         # v3 only: off, "player-maps" is the unknown-route answer
     if (fn is None and method == "GET" and name == "player-compare" and _v3_request(h)
