@@ -941,12 +941,16 @@ def board_body(sport, body, book=None, wait=False):
     key = (sport, book)
     hit = _OUT.get(key)
     if hit and hit["src"] is body:
+        hit["seen"] = time.time()                            # this board is still the current one
         return hit["body"]
     with _LOCK:
         lk = _LOCKS.setdefault(key, threading.Lock())
         old_ok = False
         if hit is not None and not (wait or _wait()):        # from the moment the next board arrived, not from when this one was made
-            old_ok = time.time() - hit.setdefault("next_at", time.time()) < SERVE_OLD_S
+            # boards-1223: and only a copy whose board was current moments ago. After a quiet hour the first reader was handed the
+            # board of an hour before.
+            old_ok = (time.time() - hit.setdefault("next_at", time.time()) < SERVE_OLD_S
+                      and time.time() - hit.get("seen", hit["at"]) < SERVE_OLD_S)
         kick = old_ok and key not in _BUSY
         if kick:
             _BUSY.add(key)

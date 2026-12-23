@@ -416,7 +416,8 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
             if previous and previous[0] is body and previous[7] == tail:
                 result = previous[5]            # same rows on the same board: keep the bytes object
             else:
-                result = body[:-1] + (tail if shown is rows else _tail(shown)) + b"}"
+                more = tail if shown is rows else _tail(shown)
+                result = body[:-1] + more + b"}" if more else body     # every row is on the cards only: the board is the same object
                 if previous and previous[0] is body and previous[5] == result:
                     result = previous[5]        # only card rows changed: the board's own bytes object stays
     until = min(until, hard)
