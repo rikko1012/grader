@@ -681,6 +681,7 @@ def test_ending_a_worker_really_ends_it_and_the_job_it_had_started(monkeypatch):
         killed, kill = [], os.kill
         monkeypatch.setattr(sw.os, "kill", lambda pid, sig: (killed.append(pid), kill(pid, sig)))
         assert sw.end_worker(worker) is True and worker.poll() is not None
+        killed = [p for p in killed if p != worker.pid]  # on Linux ending the worker itself goes through os.kill too
         assert killed == [kid.pid], "a number that belongs to another process by now is left alone"
         assert kid.wait(10) is not None
         assert sw.end_worker(worker) is False and sw.end_worker(None) is False
@@ -688,6 +689,24 @@ def test_ending_a_worker_really_ends_it_and_the_job_it_had_started(monkeypatch):
         for p in (worker, kid):
             if p.poll() is None:
                 p.kill()
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc, as on Render")
+def test_on_linux_a_worker_and_its_real_job_both_end():
+    code = "import subprocess, sys, time; print(subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']).pid, flush=True); time.sleep(60)"
+    worker = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+    try:
+        kid = int(worker.stdout.readline())
+        assert [p for p, _ in sw._children_of(worker.pid)] == [kid]
+        assert sw.end_worker(worker) is True and worker.poll() is not None
+        gone = lambda: not os.path.exists(f"/proc/{kid}") or open(f"/proc/{kid}/stat").read().rsplit(")", 1)[1].split()[0] == "Z"      # noqa: E731
+        for _ in range(100):
+            if gone():
+                break
+            time.sleep(.05)
+        assert gone()
+    finally:
+        worker.kill()
 
 
 def test_a_worker_that_ignores_the_request_is_ended_anyway(monkeypatch):
