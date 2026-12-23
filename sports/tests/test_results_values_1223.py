@@ -58,11 +58,11 @@ def test_nfl_defensive_zero_needs_the_team_box(tmp_path, monkeypatch):
     db = game_db(tmp_path / "games.db")
     db.execute("CREATE TABLE sports_game_teams (league,event_id,team_id,opp_id,stats)")
     db.execute("UPDATE sports_game_games SET league='nfl'")
-    db.execute("UPDATE sports_game_players SET league='nfl',stats=?", (json.dumps({"receiving_yards": 41, "receptions": 3}),))
+    db.execute("UPDATE sports_game_players SET league='nfl',stats=?", (json.dumps({"receiving.receivingYards": 41, "receiving.receptions": 3}),))
     db.commit()
     db.close()
     item = lambda stat: ("prizepicks", "nfl:espn:1", "nfl:player:espn:77", stat, "full_game", "2026-12-01T00:00:00Z")
-    box = lr.scores.box("nfl", {"receiving_yards": 41, "receptions": 3})
+    box = lr.scores.box("nfl", {"receiving.receivingYards": 41, "receiving.receptions": 3})
     for stat in box:
         got = ask("nfl", item(stat))[0]
         if stat in ("defensive_ints", "fumbles_lost"):
