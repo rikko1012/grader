@@ -70,7 +70,7 @@ html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.h-toolbar{posi
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.h-toolbar>:is(.h-ev-link,.h-pop-wrap,.h-refresh,.h-search,.af-cancel){display:none!important}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls #hub-sports{grid-area:1/1/2/3;order:0;box-sizing:border-box;height:44px;min-width:0;max-width:none!important;width:auto!important;border:0!important;box-shadow:none!important;margin:0 28px 0 -16px!important;padding:0 20px 0 16px!important;gap:2px;background:none!important;align-items:center;overflow-x:auto;overflow-y:hidden;scroll-padding:0 24px 0 16px;
   -webkit-mask-image:linear-gradient(90deg,transparent 2px,#000 15px,#000 calc(100% - 24px),transparent);mask-image:linear-gradient(90deg,transparent 2px,#000 15px,#000 calc(100% - 24px),transparent)}
-html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls #hub-sports>button{position:relative;height:34px;min-height:34px!important;padding:0 11px!important;border-radius:10px!important;font-size:14px!important}
+html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls #hub-sports>button{position:relative;overflow:visible!important;height:34px;min-height:34px!important;padding:0 11px!important;border-radius:10px!important;font-size:14px!important}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls #hub-sports>button::after{content:"";position:absolute;inset:-5px 0}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls #hub-sports>button[aria-pressed=true]{color:var(--sc-text)!important;background:color-mix(in srgb,var(--sc-accent) 16%,var(--sc-bg))!important;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-accent) 46%,transparent)!important}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls #hub-sports>button>span{display:none!important}
@@ -81,7 +81,7 @@ html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls .rx-sport-list>
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls .rx-sport-list svg{width:18px;height:18px}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls #hub-platform{grid-area:2/1;order:0;box-sizing:border-box;height:44px;min-width:0!important;max-width:none!important;width:auto;margin:0 0 0 -16px!important;padding:0 24px 0 16px!important;gap:6px;align-items:center;overflow-x:auto;overflow-y:hidden;scroll-padding:0 28px 0 16px;
   -webkit-mask-image:linear-gradient(90deg,transparent 2px,#000 15px,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,transparent 2px,#000 15px,#000 calc(100% - 28px),transparent)}
-html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls #hub-platform>button{position:relative;height:32px;min-height:32px!important}
+html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls #hub-platform>button{position:relative;overflow:visible!important;height:32px;min-height:32px!important}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls #hub-platform>button::after{content:"";position:absolute;inset:-6px 0}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls .af-refine{grid-area:2/2;position:relative;box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;height:32px;min-height:32px;margin:0 0 0 8px;padding:0 12px 0 10px;border:0;border-radius:10px;background:var(--sc-s2);box-shadow:inset 0 0 0 1px var(--sc-edge);
   color:var(--sc-text);font:600 13px/1 var(--sc-font);white-space:nowrap}
@@ -232,6 +232,7 @@ html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-band{display:flex;flex-
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-band:is(::before,::after),html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-band::before,html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-band::after{display:none}
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-band .h-studio-intro>button{flex:1 1 auto;min-height:44px;margin:0 0 12px}
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-band .h-sync.af-bad{flex:1 1 100%;margin:0 0 12px}
+html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-band .h-sync.af-bad::before{background:#f0a13a}
 html[data-app-feel] #u-hub#u-hub :is(#hub-picks-section,#hub-record-section,#hub-tools-section)>.h-section-head{margin:0!important;padding:0!important;gap:0}
 html[data-app-feel] #u-hub#u-hub .h-market-tools>.h-section-head{display:grid;gap:12px;justify-items:start;margin:0 0 16px;padding:0}
 html[data-app-feel] #u-hub#u-hub .h-market-tools>.h-section-head h2{margin:0}

@@ -104,7 +104,8 @@
     else if (sc === 'slips') {
       var sync = $('hub-studio-sync');
       s = text(sync) || 'Saved to your account';
-      if (sync) sync.classList.toggle('af-bad', /fail/i.test(s));      /* a failed save stays on the page in full */
+      if (sync) sync.classList.toggle('af-bad', /fail/i.test(s));      /* a failed save stays on the page in full, here its first words */
+      if (/fail/i.test(s)) s = s.split('. ')[0];
     }
     if (!ready) {                                               /* no number stands in the frame before the first lines are in */
       ready = !!sc && !!text($('hub-count')) && !/^Loading/.test(text($('hub-count')));
