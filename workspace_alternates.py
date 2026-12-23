@@ -8,7 +8,7 @@ sports service found), the line's own number, side and kind (goblin / demon), so
 grade_every then gives it a side, a grade and a stake like any other one-sided line. Never a slip leg: no model letter is made for it.
 
 MEMORY. The rows live in the board's answer only. An index entry (Line) keeps the prop and the line's five values and makes its row
-when somebody opens it, so 2,600 college football lines hold about 1.5 MB beside the answer. Off: SCOUT_PP_ALL_LINES=0 (both services)."""
+when somebody opens it, so 2,600 college football lines hold about 3 MB beside the answer. Off: SCOUT_PP_ALL_LINES=0 (both services)."""
 import time
 from datetime import datetime, timezone
 
@@ -76,21 +76,32 @@ class Line(dict):
         return [self[k] for k in self.KEYS]
 
 
+_LAST = (None, None)
+
+
 class Prop:
     """One player's stat in one match: what its lines share."""
-    __slots__ = ("sport", "o", "at", "expires", "link", "log", "meetings", "base", "games")
+    __slots__ = ("sport", "o", "at", "expires", "link", "log", "meetings", "lock")
 
-    def __init__(self, sport, o, at, expires, link, log, meetings):
-        import workspace_newsports as wn
+    def __init__(self, sport, o, at, expires, link, log, meetings, lock):
         self.sport, self.o, self.at, self.expires = sport, o, at, expires
-        self.link, self.log, self.meetings = link, log, meetings
-        first = [o.get("offer_id") or "", 0.0, "demon", 1, ""]
-        self.games = wn._past_games(self.row(first), sport)
-        self.base = wn._bare_record(self.row(first), sport)
-        reason, short = (("Past results at this stat and period.", "Research") if self.games
-                         else ("The app lists this line.", "Line only"))
-        self.base["scout"].update(hold={"short": short, "reason": reason},
-                                  validation={"kind": "no_forecast", "label": short, "detail": reason})
+        self.link, self.log, self.meetings, self.lock = link, log, meetings, lock
+
+    def shared(self):
+        """(checked past games, the row its lines are copies of). Only the last prop's is kept: a prop's lines stand together."""
+        global _LAST
+        last = _LAST
+        if last[0] is self:
+            return last[1]
+        import workspace_newsports as wn
+        row = self.row(["", 0.0, "demon", 1, ""])
+        games, base = wn._past_games(row, self.sport), wn._bare_record(row, self.sport)
+        reason, short = (("Past results at this stat and period.", "Research") if games else ("The app lists this line.", "Line only"))
+        base["scout"].update(hold={"short": short, "reason": reason}, validation={"kind": "no_forecast", "label": short, "detail": reason})
+        if self.lock:
+            base["event"]["lock_utc"] = self.lock
+        _LAST = (self, (games, base))
+        return games, base
 
     def offer(self, x):
         rid, line, variant, sides, rev = x
@@ -111,14 +122,14 @@ class Prop:
     def rec(self, x):
         import workspace_newsports as wn
         rid, line, variant, sides, rev = x
-        b, open_ = self.base, _SIDES[sides]
+        (games, b), open_ = self.shared(), _SIDES[sides]
         key = b["key"].rsplit("|", 1)[0] + "|" + str(line)
         out = {**b, "key": key, "event": dict(b["event"]), "player": dict(b["player"]), "market": dict(b["market"], line_type=variant),
                "offer": dict(b["offer"], offer_id=wn.row_id(self.sport, "prizepicks", rid), revision=rev, line=line,
                              over={"offered": "over" in open_, "payout": None, "price": None},
                              under={"offered": "under" in open_, "payout": None, "price": None}),
                "scout": dict(b["scout"], hold=dict(b["scout"]["hold"]), validation=dict(b["scout"]["validation"])),
-               "history": tally(self.games, line, self.o["scope"], b["market"]["period_label"]), "state": dict(b["state"])}
+               "history": tally(games, line, self.o["scope"], b["market"]["period_label"]), "state": dict(b["state"])}
         return out
 
 
@@ -181,9 +192,9 @@ def add(sport, doc, records, index, props, now=None):
             if end <= now:
                 out("expired", len(p["l"]))
                 continue
-            prop = Prop(sport, dict(o), alt["at"], datetime.fromtimestamp(end, timezone.utc).isoformat(), link, sib or log, meets)
-            if ids[0] in lock:
-                prop.base["event"]["lock_utc"] = lock[ids[0]]
+            prop = Prop(sport, dict(o), alt["at"], datetime.fromtimestamp(end, timezone.utc).isoformat(), link, sib or log, meets,
+                        lock.get(ids[0]))
+            prop.shared()                                                  # a prop that cannot be read is left out here, with its reason
             pk = ids[0], ids[1], o["stat"], o["scope"]
         except (KeyError, TypeError, ValueError, AttributeError, IndexError):
             out("malformed", len(p["l"]) if isinstance(p, dict) and isinstance(p.get("l"), list) else 1)
