@@ -253,6 +253,9 @@ def send_more(h, srv, sport):
         st, body = srv.shared(("ws_more_props", sport), compute, ttl=60, wait=10, stale=120)
     except Exception:                            # noqa: BLE001 - the board stays usable without them
         st = 503
+    if st == 200:
+        import grade_every
+        body = grade_every.board_body(sport, body, "more")      # ap-1: a grade and a stake on these too
     return h.send_shared(("ws_more_props", sport), 200, body, keep=60) if st == 200 else h.send(503, {"error": "more_props_unavailable"})
 
 
