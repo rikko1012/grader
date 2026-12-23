@@ -317,9 +317,11 @@ tr.pc-form:not(#_#_#_#_#_)>td:nth-child(17)::before{content:"vs needs"!important
 #hub-board-section:not([hidden],#_#_#_#_#_) :is(.rx-sport-list,.rx-book-list,.pg-board-tools,.rx-actions>button)::after{content:"";position:absolute;inset:-6px -3px}
 /* row 2 */
 #hub-board-section:not([hidden],#_#_#_#_#_)>.rx-bar{grid-area:2/1/3/4!important;position:relative;z-index:1;display:flex!important;align-items:center;gap:6px;height:44px;min-height:0;margin:0!important;padding:0!important;border:0!important;background:none!important;box-shadow:none!important}
+#hub-board-section.rx-replace:not([hidden],#_#_#_#_#_)>.rx-bar{grid-column:1/-1!important}
+#hub-board-section.rx-replace:not([hidden],#_#_#_#_#_)>.pg-board-tools{display:none!important}
 #hub-board-section:not([hidden],#_#_#_#_#_)>.rx-bar::before,#hub-board-section:not([hidden],#_#_#_#_#_)>.rx-bar::after{content:none!important}
-#hub-board-section:not([hidden],#_#_#_#_#_) .rx-tabs{flex:1 1 auto;display:flex;align-items:center;gap:0!important;height:44px;min-width:0;margin-left:-7px;padding:0!important;overflow-x:auto;scrollbar-width:none}
-#hub-board-section:not([hidden],#_#_#_#_#_) .rx-tabs>button:is([data-rid=board],[data-rid=form],.rx-explore){position:relative;flex:none;display:inline-flex;align-items:center;gap:3px;height:44px;min-height:44px;margin:0;padding:0 7px;border:0;background:none;box-shadow:none;color:var(--ph-soft);font:600 14px/1 var(--pc-strong,Inter);letter-spacing:-.012em}
+#hub-board-section:not([hidden],#_#_#_#_#_) .rx-tabs{flex:1 1 0;display:flex;align-items:center;gap:0!important;height:44px;min-width:0;margin-left:-7px;padding:0!important;overflow-x:auto;scrollbar-width:none}
+#hub-board-section:not([hidden],#_#_#_#_#_) .rx-tabs>button:is([data-rid=board],[data-rid=form],[data-rid=community],.rx-explore){position:relative;flex:none;display:inline-flex;align-items:center;gap:3px;height:44px;min-height:44px;margin:0;padding:0 7px;border:0;background:none;box-shadow:none;color:var(--ph-soft);font:600 14px/1 var(--pc-strong,Inter);letter-spacing:-.012em}
 #hub-board-section:not([hidden],#_#_#_#_#_) .rx-tabs>button[aria-pressed=true]{color:var(--ph-hi)}
 #hub-board-section:not([hidden],#_#_#_#_#_) .rx-tabs>button::after{content:none}
 #hub-board-section:not([hidden],#_#_#_#_#_) .rx-tabs>button[aria-pressed=true]::after{content:"";position:absolute;inset:auto 7px 5px;height:3px;border-radius:2px;background:var(--sc-accent,#4aa8ff);box-shadow:0 0 12px var(--sc-accent,#4aa8ff)}
@@ -394,7 +396,7 @@ html[data-theme=light] #hub-board-section:not([hidden],#_#_#_#_#_){--ph-btn:#fff
 #hub-board-section:not([hidden],#_#_#_#_#_) .rx-actions,#hub-board-section:not([hidden],#_#_#_#_#_)>.rx-bar{gap:4px}
 #hub-board-section:not([hidden],#_#_#_#_#_) .rx-actions>button{padding:0 8px}
 #hub-board-section:not([hidden],#_#_#_#_#_) .rx-tabs{margin-left:-5px}
-#hub-board-section:not([hidden],#_#_#_#_#_) .rx-tabs>button:is([data-rid=board],[data-rid=form],.rx-explore){padding:0 5px;gap:1px;font-size:13px}
+#hub-board-section:not([hidden],#_#_#_#_#_) .rx-tabs>button:is([data-rid=board],[data-rid=form],[data-rid=community],.rx-explore){padding:0 5px;gap:1px;font-size:13px}
 #hub-board-section:not([hidden],#_#_#_#_#_) .rx-tabs>button[aria-pressed=true]::after{inset:auto 5px 5px}
 #hub-board-section:not([hidden],#_#_#_#_#_) .h-toolbar>.rx-sport-list:not([hidden]),#hub-board-section:not([hidden],#_#_#_#_#_)>.rx-book-list:not([hidden]){padding:0 7px 0 8px!important;font-size:12.5px;gap:3px}
 }
