@@ -232,7 +232,9 @@ def test_backup_targets_are_a_fixed_allowlist(bk):
     assert eb.target_path("lol/lol.db").parent == server.LOL_CENTER          # the grader's own LoL center folder
 
 
-def test_snapshot_is_consistent_while_a_writer_keeps_committing(bk, monkeypatch):
+@pytest.mark.parametrize("packed", ["1", "0"])
+def test_snapshot_is_consistent_while_a_writer_keeps_committing(bk, monkeypatch, tmp_path, packed):
+    monkeypatch.setenv("ESPORTS_BACKUP_PACKED", packed)
     eb, data = bk
     src = data / "lol" / "center" / "lol.db"
     con = _wal_db(src, n=20000, pad=400)                                    # ~10 MB, several hundred backup steps
@@ -268,7 +270,8 @@ def test_snapshot_is_consistent_while_a_writer_keeps_committing(bk, monkeypatch)
         th.join()
     assert j["state"] == "ready", j
     assert j["restarts"] == 0 and j["quick_check"] == "ok" and wrote[0] > 50
-    snap = eb.snapshot_path()
+    snap = tmp_path / "raw.db"
+    eb.unpack_to(snap)
     ids = [r[0] for r in sqlite3.connect(sqlite_uri(snap), uri=True).execute("SELECT id FROM ev ORDER BY id")]
     assert ids == list(range(1, len(ids) + 1)) and len(ids) == j["tables"]["ev"]   # one point in time: a contiguous prefix
     assert 20000 < len(ids) < 20000 + wrote[0] + 1

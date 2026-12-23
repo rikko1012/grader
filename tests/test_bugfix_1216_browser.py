@@ -32,6 +32,7 @@ def open_page(browser, env, monkeypatch, width, path="/#all-sports", height=844)
     return c, p
 
 
+@pytest.mark.usefixtures("old_card")
 @pytest.mark.parametrize("width,research", [(320, True), (360, True), (390, True), (430, True),
                                             (320, False), (360, False), (390, False), (430, False)])
 def test_slip_actions_and_toolbar_stay_on_the_phone(browser, env, expansion, monkeypatch, width, research):  # noqa: F811
@@ -105,6 +106,7 @@ def test_ev_empty_title_stands_on_its_own_line(browser, env, ev_on, monkeypatch)
         c.close()
 
 
+@pytest.mark.usefixtures("old_card")
 @pytest.mark.parametrize("width", [360, 375])
 def test_phone_toolbar_key_and_view_switch_fit(browser, env, expansion, monkeypatch, width):  # noqa: F811
     """List / By game beside Sort, and the colour key whole (it was cut at "60%")"""

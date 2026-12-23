@@ -27,12 +27,26 @@ and every saved repo fixture sends a string or no key - never null, a list, an u
                read it as goblin / demon - owner-pending, SHAPES.md).
   other variant (an odds_type that is not standard / goblin / demon): the feed's sides when known, otherwise no side.
 No project imports here: sports must not import CS2 / LoL modules (test_sports_isolation)."""
+import os
 import threading
 
 KNOWN = ("over", "under")
 ONE_SIDED = ("goblin", "demon")
 UNREADABLE = ("unknown", "conflicting")
 _ABSENT = object()
+
+
+def is_combo(flag, name, team, away, home, stat):
+    """Is this PrizePicks player record really several people? feeds-1223: its record 355177 ("Nikola Vučević", ORL, CHA @ ORL) carries
+    combo = true, so his own points, rebounds and assists lines were filed as a combo of one: no player id, no results, no link to
+    the other books' lines of the same number. A flagged record is one person when it has one name, one club, that club plays in this one
+    game and the stat is not a "(Combo)". Real combos read "A + B" and "GSW/MEM". SPORTS_PP_ONE_PERSON=0: the flag decides, as before."""
+    if not flag or os.environ.get("SPORTS_PP_ONE_PERSON", "1").strip().lower() in ("0", "false", "off", "no"):
+        return bool(flag)
+    texts = [str(x or "").strip() for x in (name, team, away, home)]
+    who, club, away, home = texts
+    return not (all(texts) and away != home and club in (away, home) and not any(c in who for c in "+/&,")
+                and len(who.split()) >= 2 and "combo" not in str(stat or "").lower())
 
 
 def classify(raw=_ABSENT):

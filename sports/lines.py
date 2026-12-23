@@ -57,13 +57,14 @@ def pp_parse(body, lg):
         ptype = inc.get(("projection_type", rid("projection_type")), {}).get("name")
         dur = inc.get(("duration", rid("duration")), {}).get("name")
         player = inc.get(("new_player", rid("new_player")), {})
-        if (not mk or ptype not in (None, "Single Stat") or dur not in (None, "Full") or a.get("is_promo")
-                or a.get("flash_sale_line_score") is not None or a.get("in_game") or a.get("is_live")
-                or a.get("status") not in (None, "pre_game") or player.get("combo") or a.get("line_score") is None):
-            continue
         game = inc.get(("game", rid("game")), {})
         teams = ((game.get("metadata") or {}).get("game_info") or {}).get("teams") or {}
         away, home = (teams.get("away") or {}).get("abbreviation"), (teams.get("home") or {}).get("abbreviation")
+        if (not mk or ptype not in (None, "Single Stat") or dur not in (None, "Full") or a.get("is_promo")
+                or a.get("flash_sale_line_score") is not None or a.get("in_game") or a.get("is_live")
+                or a.get("status") not in (None, "pre_game") or a.get("line_score") is None
+                or pp_wager.is_combo(player.get("combo"), player.get("display_name") or player.get("name"), player.get("team"), away, home, stat)):
+            continue
         # wl-1 (2026-12-03) + Codex decision 5: the same rule as adapters.pp_offers (sports/pp_wager.py) - an unknown or
         # conflicting allowed_wager_types is quarantined on every variant (counted + logged, no side); a standard line with
         # the field absent / known offers both sides (owner 2026-12-01); goblin / demon keep the feed's sides (More only
