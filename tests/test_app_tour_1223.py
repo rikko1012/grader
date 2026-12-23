@@ -249,12 +249,10 @@ def test_the_way_in_is_the_existing_one(site):
 
 
 # ---------------------------------------------------------------- the screens
-sync_api = pytest.importorskip("playwright.sync_api")
-
-
 @pytest.fixture(scope="module")
 def kit():
     """WebKit, as in the app. A PC that only has Chromium runs the same checks there."""
+    sync_api = pytest.importorskip("playwright.sync_api")  # asked for here, so the server's half above also runs where there is no browser
     with sync_api.sync_playwright() as pw:
         b = None
         for engine in (pw.webkit, pw.chromium):
