@@ -96,7 +96,8 @@ def test_700_members_share_one_brotli_copy(site, monkeypatch):
     httpd = type("Srv", (ThreadingHTTPServer,), {"request_queue_size": 2048, "daemon_threads": True})(("127.0.0.1", 0), server.Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     paths = ("/", "/upgrade/hub.js", "/upgrade/upgrade.js", "/upgrade/hub.css", "/v3/member.js", "/v3/member.css", API + "me",
-             API + "market-edge?sport=nba", API + "board?sport=nba", API + "board?sport=nfl", API + "board")
+             API + "market-edge?sport=nba", API + "board?sport=nba", API + "board?sport=nfl", API + "board",
+             API + "board-first?sport=nba", API + "board-first?sport=cs2", API + "board-first?sport=all")
 
     def member(i):
         out, c = [], http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=120)
@@ -132,4 +133,6 @@ def test_700_members_share_one_brotli_copy(site, monkeypatch):
     assert not bad, bad[:5]
     assert all(x[2] == ("gzip" if x[0] == "/" else "br") for x in rows if x[3])
     bodies = {(x[0], x[3]) for x in rows if x[3] and x[0] != "/"}
-    assert len(made) <= len(bodies) + 2, (len(made), len(bodies))                   # shared, never once per member
+    import board_first                                                              # board-instant 1222: each first page is compressed once when it
+    firsts = board_first.STATS["made"] + 4                                          # is made, and "all" once per set of them in hand
+    assert len(made) <= len(bodies) + 2 + firsts < 40, (len(made), len(bodies), firsts)      # shared, never once per member

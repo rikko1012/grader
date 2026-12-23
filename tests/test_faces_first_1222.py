@@ -202,13 +202,14 @@ def pack(sport):
 @pytest.fixture
 def pics(monkeypatch, tmp_path):
     monkeypatch.setenv("SCOUT_UI_V3", "1")
+    monkeypatch.setenv("SCOUT_BOARD_FIRST", "0")                         # the stand-in sends the pictures here; the real copy: test_board_instant_1222
     seed_pictures(monkeypatch, tmp_path)
 
 
-def opened(browser, env, size=PHONE, *, flags_js="{first:1,faces:1,idle:1}", first=None, extra="", sport="nba"):   # noqa: F811
+def opened(browser, env, size=PHONE, *, flags_js="{first:0,faces:1,idle:1}", first=None, extra="", sport="nba"):   # noqa: F811
     """One sport opened with its board and its picture list held back: -> context, page, {"board": release, "list": release}."""
     c = context(browser, env, size)
-    c.add_init_script("try{localStorage.setItem('scout-theme','dark')}catch(e){}\n" + LOG + f"window.scoutFlags={flags_js};" + extra
+    c.add_init_script("try{localStorage.setItem('scout-theme','dark')}catch(e){}\n" + LOG + f"Object.defineProperty(window, 'scoutFlags', {{value: {flags_js}}});" + extra     # over the page head's own
                       + (f"window.scoutFirstPics={json.dumps(first)};" if first else ""))
     p = c.new_page()
     p.errors = []
@@ -281,7 +282,7 @@ def test_the_rows_equal_todays_and_the_switch_gives_todays_page(browser, env, pi
     if sport == "cs2":                                                   # its rows get their avatar box from faces.js, not from the hub
         seed_cs2_hltv(monkeypatch, tmp_path, "vargo")
     x, seen = pack(sport), {}
-    for name, flag in (("on", "{first:1,faces:1,idle:1}"), ("off", "{first:1,faces:0,idle:1}"), ("none", "undefined")):
+    for name, flag in (("on", "{first:0,faces:1,idle:1}"), ("off", "{first:0,faces:0,idle:1}"), ("none", "undefined")):
         c, p, release = opened(browser, env, size, flags_js=flag, first={sport: x}, sport=sport)
         try:
             if name != "on":
