@@ -38,6 +38,7 @@ _READY, _RUNNING, _ASKED, _FAILED, _ENDED = {}, {}, {}, {}, {}
 _TRIED = {}              # when the first pass a reader asked for was over (start-1223)
 WAITED = {}              # why a reader had to wait for a board -> how often (admin page)
 _GUARD = threading.Lock()
+_BEHIND = threading.local()
 _KEEP = {s: threading.Lock() for s in SPORTS}    # one hash + compression per new answer, however many readers made it at once
 STATS = {"served": 0, "late": 0, "carried": 0, "inline": 0, "refreshed": 0, "same": 0, "errors": 0, "last_s": None}
 
@@ -234,11 +235,17 @@ def _run(srv, sport, make, token, first=False):
         token.set()
 
 
+def behind():
+    """True inside a background pass: it may wait for work a reader never waits for."""
+    return getattr(_BEHIND, "on", False)
+
+
 def refresh(srv, sport, make):
     """One pass: the current board (a build that is due is waited for here, not by a member), then the answer. A failure keeps the
     last answer until its own limits end (transient-failure rule)."""
     import workspace_sports as ws
     t0 = time.time()
+    _BEHIND.on = True
     try:
         snap = ws.snapshot(srv, sport)
         seen = snap["at"] if snap else 0                            # a number: an unchanged board's own dict gets its new time in place
@@ -259,6 +266,7 @@ def refresh(srv, sport, make):
         _FAILED[sport] = time.time() + FAIL_S
         return False
     finally:
+        _BEHIND.on = False
         _ENDED[sport] = time.time()
 
 
@@ -290,8 +298,9 @@ def warm_once(srv, make, now=None):
 
 def state(srv):
     """For the admin page: how often a reader had to wait for a board, why, and the kept answers of this moment."""
+    import supplemental_quotes as sq
     now = time.time()
-    return {"on": on(), "warm": warm_on(), **STATS, "waited": dict(WAITED),
+    return {"on": on(), "warm": warm_on(), **STATS, "waited": dict(WAITED), "without_prices": dict(sq.BARE),
             "kept": {s: {"age_s": round(now - e["at"]), "board_age_s": round(now - e["snap_at"]), "ends_in_s": round(_end(srv, e) - now),
                          "servable": _why_not(srv, s, e, now) or "yes"} for s, e in list(_READY.items())}}
 

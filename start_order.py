@@ -4,7 +4,7 @@ The order (SCOUT_START_ORDER, default on; "0" = everything at once, as before). 
 and shared two processors with the first boards: the first NBA answer took up to 75 s. Now the port answers first, then the boards
 members open are made, then pictures, and whatever only the server itself wants starts one after another: a step begins when the one
 before it says it is done, or after that step's own limit, so nothing can hold the rest back for ever. state() shows on the admin page
-when each step began, how long it was waited for and how much processor time each thread has used.
+when each step began and how long it was waited for; memprof.json?action=cpu shows the processor time of every thread.
 
 The stop. Python is the container's first process, and Linux ignores SIGTERM for a first process that has no handler: every release
 waited until Render killed it, and nothing could be saved. on_signal() asks for the stop, stop() writes what the next process can use
@@ -114,27 +114,9 @@ def pictures(srv):
                 pass
 
 
-def cpu_by_thread():
-    """{thread name: processor seconds} of this process (Linux; {} elsewhere)."""
-    out = {}
-    try:
-        hz = os.sysconf("SC_CLK_TCK")
-        names = {t.native_id: t.name for t in threading.enumerate()}
-        for tid in os.listdir("/proc/self/task"):
-            with open(f"/proc/self/task/{tid}/stat") as f:
-                p = f.read().rsplit(")", 1)[1].split()
-            name = names.get(int(tid), "other")
-            if "process_request_thread" in name:
-                name = "requests"
-            out[name] = round(out.get(name, 0) + (int(p[11]) + int(p[12])) / hz, 1)
-    except (OSError, ValueError, AttributeError, IndexError):
-        pass
-    return dict(sorted(out.items(), key=lambda x: -x[1]))
-
-
 def state():
     import board_handoff
-    return {"on": on(), **STATE, "cpu_s": cpu_by_thread(), "handoff": board_handoff.state()}
+    return {"on": on(), **STATE, "handoff": board_handoff.state()}
 
 
 def on_signal():
