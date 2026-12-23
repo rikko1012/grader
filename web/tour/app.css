@@ -1,0 +1,117 @@
+/* The iPhone app's own screens (tour_v2.app_page): the opening screen, the way in, and the app's plan step. Comes after tour.css. */
+[data-app]{--slide:cubic-bezier(.32,.72,0,1)}
+/* the phone's own bars above and below the page are one flat colour: the light is gone before it reaches them */
+[data-app] .sky::after{content:"";position:absolute;inset:0;background:linear-gradient(#0b0c10,rgba(11,12,16,0) 112px),linear-gradient(rgba(11,12,16,0) calc(100% - 210px),#0b0c10 calc(100% - 20px))}
+.frame{transition:transform .4s var(--slide),opacity .4s var(--slide)}
+[data-open=in] .frame{transform:translate3d(-24%,0,0);opacity:.4}
+[data-open=tour] .frame{visibility:hidden}                 /* a page that comes back in the middle of the tour shows no opening screen first */
+[data-quick] :is(.frame,#in){transition:none!important}
+#tour[data-app][data-scene="0"] :is(.brand,#signin){display:none}
+#tour[data-app][data-scene="0"] .back{display:grid}
+#tour[data-app][data-scene="0"] #skip{display:inline-flex}
+#tour[data-app][data-scene="0"] .mid{opacity:1}
+
+/* ---------------------------------------------------------------- the opening screen: who, the line, what it is, one button */
+[data-stage=door] .frame{grid-template-rows:auto auto minmax(0,1fr) auto auto;grid-template-areas:"top" "who" "field" "head" "dock"}
+[data-stage=door] :is(#slip,#more){display:none}
+#tour[data-scene=door] #top{grid-template-columns:minmax(0,1fr);justify-items:center;padding:0 var(--pad)}
+#tour[data-scene=door] #top :is(.mid,nav,.back){display:none}
+#tour[data-scene=door] .brand{display:flex}
+[data-stage=door] #who{margin-top:8px;--f:46px}
+[data-stage=door] #who :is(.who-t,.who-r,.face){animation:in .34s var(--e) both}
+[data-stage=door] #field{margin-top:6px;touch-action:none}
+[data-stage=door] #head{min-height:0;padding:16px var(--pad) 0;text-align:center}
+[data-stage=door] h1{font-size:31px;line-height:36px}
+[data-stage=door] #head p{margin-top:5px;font-size:15px;line-height:21px}
+[data-stage=door] #dock{padding:18px 16px 0}
+[data-stage=door] .cta{height:52px;font-size:16.5px}
+.have{width:100%;height:46px;display:flex;align-items:center;justify-content:center;gap:5px;color:var(--mut);font:500 15px/1 var(--body);white-space:nowrap}
+.have b{color:var(--text);font-weight:700}
+.law{color:var(--dim);font:400 11px/15px var(--body);text-align:center;text-wrap:balance}
+.law a{color:var(--mut);white-space:nowrap;padding:15px 6px;margin:-15px -6px}
+.links{display:flex;justify-content:center;gap:2px}
+.links a{height:44px;margin:-2px 0;padding:0 11px;display:inline-flex;align-items:center;color:var(--mut);font:500 12.5px/1 var(--body);white-space:nowrap}
+:is(.have,.links a,.law a,.fine button):active{opacity:.55}
+.again,.vd,.pull{display:none}
+[data-stage=door] .again{display:block;position:absolute;inset:0;z-index:3;cursor:grab;touch-action:none}
+[data-stage=door] .pull{display:block;position:absolute;left:0;right:0;bottom:0;text-align:center;color:var(--dim);font:400 12.5px/17px var(--body)}
+[data-stage=door] .legend{bottom:20px;justify-content:center;font-size:13.5px}
+[data-stage=door] .vd{display:block;position:absolute;left:0;right:0;z-index:1;pointer-events:none}
+.vd>div{display:flex;align-items:center;justify-content:center;gap:14px;opacity:0;transition:opacity .2s}
+.vd>.on{opacity:1}
+.vd[data-side=over]{bottom:calc(100% - var(--ly) + var(--far))}
+.vd[data-side=under]{top:calc(var(--ly) + var(--far))}
+.vd .g{min-width:62px;height:62px;border-radius:18px;font-size:34px;font-weight:800;background:#1d2229}
+.vd .g.A{background:#0e2a1d;box-shadow:inset 0 0 0 1.5px rgba(30,232,130,.62),0 12px 34px rgba(30,232,130,.2)}
+.vd .g.B{background:#102536;box-shadow:inset 0 0 0 1.5px rgba(114,198,255,.62),0 12px 34px rgba(114,198,255,.2)}
+.vd .g.C{background:#2b2010;box-shadow:inset 0 0 0 1.5px rgba(245,165,36,.55),0 12px 34px rgba(245,165,36,.16)}
+.vd .g.L{font-size:19px;padding:0 12px}
+.vd b{display:block;font:800 36px/38px var(--head);letter-spacing:-.035em;font-feature-settings:"tnum";white-space:nowrap}
+.vd em{margin-left:7px;font:600 15px/1 var(--body);letter-spacing:0;color:rgba(255,255,255,.72);font-style:normal}
+.vd small{display:block;margin-top:1px;color:rgba(255,255,255,.8);font:500 14.5px/20px var(--body);white-space:nowrap}
+.vd i{font-style:normal;font-weight:700;color:var(--under)}.vd i.o{color:var(--over)}
+/* the side the grader did not take keeps its name, so the two sides of the line explain themselves */
+#field[data-mode=door] .half{transition:opacity .35s}
+#field[data-mode=door][data-take=over] .half.under,#field[data-mode=door][data-take=under] .half.over{opacity:.42;transform:none}
+#field[data-mode=door] .half svg{display:none}
+#field[data-mode=door] .half b{font-size:22px;line-height:27px}
+@container (max-height:259px){[data-stage=door] .legend,#field[data-mode=door] .half small{display:none}#field[data-mode=door] .half b{font-size:19px}}
+
+/* ---------------------------------------------------------------- the way in */
+#in{position:absolute;inset:0;z-index:6;display:flex;flex-direction:column;overflow:hidden;background:#0b0c10;transform:translate3d(100%,0,0);visibility:hidden;
+  transition:transform .4s var(--slide),visibility 0s .4s;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+[data-open=in] #in{transform:none;visibility:visible;transition:transform .4s var(--slide)}
+#in header{position:relative;flex:none;height:48px;padding:0 14px 0 var(--pad)}
+#in .back{display:grid}
+#in{--line:215px}
+#in .light{position:absolute;inset:0}
+#in .light::after{content:"";position:absolute;inset:0;background:linear-gradient(#0b0c10,rgba(11,12,16,0) 112px)}
+#in .light i{position:absolute;left:0;right:0}
+#in .light i:first-child{top:0;height:var(--line);background:radial-gradient(110% 82% at 50% 100%,rgba(255,138,48,.46),rgba(240,112,32,.2) 52%,transparent 84%),linear-gradient(to top,rgba(240,112,32,.3),rgba(226,96,28,.1) 46%,transparent 84%)}
+#in .light i:last-of-type{top:var(--line);height:420px;background:radial-gradient(110% 66% at 50% 0,rgba(48,156,255,.56),rgba(28,122,246,.2) 52%,transparent 84%),linear-gradient(to bottom,rgba(28,122,246,.42),rgba(24,96,220,.16) 42%,transparent 82%)}
+.wire{position:absolute;left:0;right:0;top:var(--line);height:0}
+.wire svg{position:absolute;left:0;top:0;width:100%;height:1px;overflow:visible;stroke:#f4f8ff;stroke-width:2.5}
+.wire img{position:absolute;left:50%;top:-32px;margin-left:-32px;border-radius:16px;box-shadow:0 0 0 4px #0b0c10,0 14px 34px rgba(0,0,0,.55)}
+.hello{position:relative;margin-top:calc(var(--line) + 4px);padding:0 calc(var(--pad) + 6px);text-align:center}
+.hello h2{font:800 30px/35px var(--head);letter-spacing:-.03em;text-wrap:balance}
+.hello p{margin-top:7px;color:var(--mut);font:400 15.5px/22px var(--body);text-wrap:balance}
+#in .known,[data-known] #in .new,#in .nomem,[data-account] #in :is(.new,.known,.any){display:none}
+[data-known]:not([data-account]) #in .known{display:inline}
+[data-account] #in span.nomem{display:inline}[data-account] #in p.nomem{display:block}[data-account] #in .alt.nomem{display:flex}
+[data-account] #in h2{font-size:26px;line-height:31px}
+#note{padding:20px 16px 0}
+#note:empty{display:none}
+#note>div{flex:1}
+#note{display:flex;align-items:flex-start;gap:11px;margin:20px 16px 0;padding:13px 14px;border-radius:16px;background:rgba(255,180,118,.1);box-shadow:inset 0 0 0 1px rgba(255,180,118,.34)}
+#note svg{flex:none;width:21px;height:21px;color:var(--over)}
+#note b{display:block;font:700 15px/21px var(--body)}
+#note p{margin-top:2px;color:var(--mut);font:400 14px/19px var(--body)}
+.go{margin-top:auto;padding:14px 16px 2px}
+.go .cta{height:52px;font-size:16.5px}
+.go .alt{width:100%;margin-top:9px}
+#in[data-from=tour] .have{display:none}
+.go .links{margin-top:2px}
+
+/* ---------------------------------------------------------------- the app's plan step: two ways to pay, and the way in for who already did */
+[data-app][data-stage=last] .acts{flex-direction:column;gap:9px}
+[data-app][data-stage=last] :is(.cta,.alt){width:100%;flex:none}
+[data-app][data-stage=last] #dock{padding:10px 16px 0}
+[data-app][data-stage=last] .have{height:44px}
+[data-app][data-stage=last] #dock .fine{margin-top:0;color:var(--mut);font-size:12.5px}
+[data-app][data-stage=last] .fine button{color:var(--text);font-weight:600;padding:10px 4px;margin:-10px 0}
+[data-app][data-stage=last] #more .voice{padding:11px 14px!important}
+@media (max-height:829px){[data-app][data-stage=last] #more .voice :is(blockquote,figcaption){display:none}[data-app][data-stage=last] #more .voice figcaption+p{margin:0;padding:0;border:0}}
+@media (max-height:745px){[data-app][data-stage=last] #more .logos{display:none}}
+
+/* ---------------------------------------------------------------- other phones */
+@media (max-width:899px) and (max-height:690px){
+  [data-stage=door] #who{margin-top:2px;--f:40px}[data-stage=door] h1{font-size:27px;line-height:31px}[data-stage=door] #head p{margin-top:3px;font-size:14px;line-height:19px}
+  [data-stage=door] #dock{padding-top:10px}[data-stage=door] .cta,.go .cta{height:48px}.have{height:44px}.links a{margin:-5px 0}.vd .g{min-width:50px;height:50px;border-radius:15px;font-size:28px}.vd b{font-size:29px;line-height:31px}.vd small{font-size:13.5px;line-height:18px}
+  .hello h2{font-size:26px;line-height:30px}.hello p{font-size:14.5px;line-height:20px}#note{margin-top:14px;padding:11px 13px}[data-stage=door] .legend{font-size:13px}
+}
+@media (max-width:359px){[data-stage=door] h1{font-size:26px}.links a{padding:0 9px}[data-app][data-stage=field] .acts svg{display:none}[data-app][data-stage=last] #dock .fine{font-size:12px}}
+@media (max-height:640px){[data-app][data-stage=last] #more :is(.names,.voice){display:none}}
+@media (min-width:900px){
+  [data-stage=door] .frame{width:min(560px,100vw);grid-template-columns:minmax(0,1fr)!important}[data-stage=door] #field{grid-area:field;height:auto;margin-bottom:0!important}[data-stage=door] .sky{-webkit-mask:none;mask:none}[data-stage=door] .sky i{left:50%}
+  .hello,.go,#note{width:min(480px,100%);margin-left:auto;margin-right:auto}
+}
