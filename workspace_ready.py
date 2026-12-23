@@ -21,7 +21,7 @@ import threading
 import time
 
 SPORTS = ("nba", "nfl")
-FRESH_S = 5.0            # an answer older than this is served and made again behind it
+FRESH_S = 15.0           # an answer older than this is served and made again behind it (5 s kept one of the two processors busy, Dec 23)
 ASKED_S = 1800           # how long after the last ask a sport stays warm
 WARM_AGE_S = 45.0        # the warm pass makes an answer again at this age (the snapshot may be served until 80 s)
 WARM_EVERY_S = 10.0
