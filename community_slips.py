@@ -261,6 +261,7 @@ def _leave(st, sid):
 # three reports or the owner take such a name off its member (_shown_first).
 # Every letter may stand there more than once: "Kiike" and "Fuuuck" are read as the word they stretch, and "Conn" is not "coon".
 _stretched = lambda words: re.sub("[a-z]", r"\g<0>+", words)
+_IS_A_NAME = frozenset("jaap tiit whoopi".split())      # first names that only the stretching would catch
 _NOT_A_NAME = re.compile(_stretched("|".join((
     # who runs the place, and claims a name must not make
     "anonymous bot prop props mod mods headmod themod modteam team member members user guest null none system http https www "
@@ -300,7 +301,7 @@ def first_name(name):
     if w.isupper() or w.islower():
         w = w.capitalize().replace("i\u0307", "i")          # a Turkish capital I with a dot leaves its dot behind
     plain = _plain(w) if w.isalpha() and 2 <= len(w) <= 16 else ""      # measured as it will be shown: some letters become two as a capital
-    return w if plain and not _NOT_A_NAME.fullmatch(plain) and not _NEVER.search(plain) else None
+    return w if plain and (plain in _IS_A_NAME or not _NOT_A_NAME.fullmatch(plain) and not _NEVER.search(plain)) else None
 
 
 def _number(con, member):

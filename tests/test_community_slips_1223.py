@@ -325,7 +325,7 @@ def test_no_slur_foul_word_staff_name_or_claim_is_a_first_name(words):
 
 def test_real_first_names_that_contain_such_a_word_are_shown():
     """Dick, Isis, Adolf and Semen are real first names too: they are shown on purpose, and three reports or the owner take a name off."""
-    real = ("Nazir Shital Harshit Stafford STAFFORD Staffan Sheila Neil Analia Analise Janus Titus Fukuko Dickson Dickie Assane Cassandra Hassan Cumali Cumhur Kunta Randi Fanny Nigar Nigel Modou Modesto "
+    real = ("Nazir Shital Harshit Jaap Tiit Whoopi Stafford STAFFORD Staffan Sheila Neil Analia Analise Janus Titus Fukuko Dickson Dickie Assane Cassandra Hassan Cumali Cumhur Kunta Randi Fanny Nigar Nigel Modou Modesto "
             "Mahmod Killian Spike Raphael Hoang Slaven Fagan Conn Arsen Arsène Winston Freeman Freddie Locksley Lockett Bosse Bossidy Manaeva Teamur Botond Propst Dick Isis Adolf Semen Jihad Pansy Gypsy Aaliyah").split()
     assert [w for w in real if cs.first_name(w) != (w.capitalize() if w.isupper() else w)] == []
 
