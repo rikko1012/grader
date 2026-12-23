@@ -463,6 +463,7 @@ def test_a_banks_own_page_becomes_a_safari_button_inside_the_app(browser, env):
     p = v.state("form")
     assert v.forms()[0]["returnUrl"] == env.base + "/pay/done?plan=monthly&from=app" and v.forms()[0]["attribution"] == {"source": "propsgrader-app"}
     assert p.locator("#side").inner_text().split("\n")[0].startswith("Bank asks you to confirm?") and "Finish in Safari" in p.locator("#side").inner_text()
+    p.locator("#plans a", has_text="Monthly").tap()                                           # a tap on a link that stays here is not a way out
     p.evaluate("u => location.assign(u)", bank)                                              # what Whop's own script does for an off-site step
     v.state("done")
     assert p.url.startswith(env.base) and v.outside == []                                     # nothing left the app by itself
