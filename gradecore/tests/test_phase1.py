@@ -141,6 +141,10 @@ def test_fit_weight_starts_at_the_model_and_moves_with_the_sample():
     assert blend.fit_weight([], [], []) is None
 
 
+def test_a_wide_market_moves_nothing_until_a_test_has_won():
+    assert blend.WIDTH_TOWARD is None and blend.effective_weight(0.8, 0.40) == 0.8
+
+
 def test_fit_weight_refuses_pushes():
     with pytest.raises(ValueError):
         blend.fit_weight([0.6] * 300, [0.5] * 300, [0.5] * 300)
