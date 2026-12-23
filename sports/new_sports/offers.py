@@ -47,8 +47,9 @@ def period(sport,label,duration):
     return None,None
 
 
-def prizepicks(body,sport,observed_at):
-    now=utc(observed_at)
+def prizepicks(body,sport,observed_at,league=None):
+    """league: the number the rows are listed under when PrizePicks moved this sport (pp_slate.moved); else the known one."""
+    now=utc(observed_at);want=str(league or PP_LEAGUES.get(sport))
     if sport not in PP_LEAGUES or not now or not isinstance(body.get('data'),list):
         raise ValueError('invalid source index/sport/time')
     inc={(x.get('type'),str(x.get('id'))):x for x in body.get('included',[])}
@@ -71,7 +72,7 @@ def prizepicks(body,sport,observed_at):
         def item(k):
             r=ref(k);return (inc.get((r.get('type'),str(r.get('id')))) or {}).get('attributes') or {}
         player=item('new_player');game=item('game');duration=item('duration').get('name')
-        if str(ref('league').get('id'))!=str(PP_LEAGUES[sport]) or str(player.get('league_id'))!=str(PP_LEAGUES[sport]):skip('league_mismatch');continue
+        if str(ref('league').get('id'))!=want or str(player.get('league_id'))!=want:skip('league_mismatch');continue
         stat,scope=period(sport,a.get('stat_type',''),duration)
         combo=(sport=='cod' and player.get('combo') is True and a.get('stat_type')=='MAPS 1-2 Kills (Combo)'
                and duration=='MAPS 1-2' and len(str(player.get('display_name') or player.get('name') or '').split(' + '))==2)

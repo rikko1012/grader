@@ -39,6 +39,43 @@ def location():
     return DATA_DIR/"new_sports"/FILE
 
 
+# pp-left-out-1223 (owner 2026-12-23: "PrizePicks 100% has lines up" / "NHL"): the list was split by league NUMBER and
+# every other number was dropped without a trace, so a league that moved, or that the list leaves out, looked like "no
+# lines". The header now names every league in the list; a known name under a new number is followed from the next read.
+NAMES = {"mlb":"MLB","nhl":"NHL","wnba":"WNBA","cbb":"CBB","cfb":"CFB","valorant":"VAL","cod":"COD"}
+LISTED_MAX = 120
+
+
+def moved(header):
+    """{sport: number} for a league the list carries under its exact name but not under the number we know."""
+    from .new_sports.offers import PP_LEAGUES
+    out, seen = {}, (header or {}).get("listed") or {}
+    for sport, name in NAMES.items():
+        if (seen.get(str(PP_LEAGUES[sport])) or [None,0])[1]:
+            continue
+        same = [lid for lid, (n, rows) in seen.items() if n==name and rows and lid.isdigit()]
+        if len(same)==1:
+            out[sport] = int(same[0])
+    return out
+
+
+def last_header(path=None):
+    """The header of the last complete list, whatever its age; {} when there is none."""
+    try:
+        with zipfile.ZipFile(path or location()) as z:
+            if z.getinfo("capture").file_size>10000:
+                return {}
+            return json.loads(z.read("capture"))
+    except (OSError,KeyError,ValueError,zipfile.BadZipFile):
+        return {}
+
+
+def listed_now(path=None):
+    """For ops: what the last list held, league by league -> {at, received, leagues: {number: [name, rows]}, moved}."""
+    head = last_header(path)
+    return {"at":head.get("observed"),"received":head.get("received"),"leagues":head.get("listed") or {},"moved":moved(head)}
+
+
 def chunks(response):
     size = 0
     deadline = time.monotonic()+28
@@ -74,13 +111,14 @@ def save_stream(path, blocks, at, wanted=None):
     """Require complete pagination and references. A truncated 200 is never a clear."""
     from . import listed
     observer = listed.watch('prizepicks') if wanted is None else None
-    wanted = leagues() if wanted is None else wanted
+    wanted = leagues() | set(moved(last_header(path)).values()) if wanted is None else wanted
     parts = {str(i):_Part() for i in wanted}
     seen, ids, refs, got = set(),set(),defaultdict(set),set()
     # Team resources can precede the game. Keep the display fields and the bounded
     # provider ID required by college_fixture, even for opponents without lines.
     # Missing or conflicting links must never invalidate an entire league.
     team_names, by_team = {}, defaultdict(set)
+    rows_of, name_of = defaultdict(int), {}
     meta = None
     sent = 0
     for k,array,r in jsonstream.members(blocks):
@@ -105,6 +143,7 @@ def save_stream(path, blocks, at, wanted=None):
             lid = str(rel["league"]["data"]["id"])
             if not lid.isdigit():
                 raise ValueError("invalid league")
+            rows_of[lid] += 1
             if lid not in parts:
                 continue
             rid = str(r["id"])
@@ -123,6 +162,9 @@ def save_stream(path, blocks, at, wanted=None):
             parts[lid].add(k,r)
         elif k=="included":
             ref = r["type"],str(r["id"])
+            if ref[0] == "league" and len(name_of) < 1000:
+                name = str((r.get("attributes") or {}).get("name") or "")
+                name_of[ref[1]] = "".join(c for c in name if " "<=c<="~" and c not in '"\\')[:24]
             if ref[0] == "team":
                 fields = r.get("attributes")
                 if ref in team_names:
@@ -157,16 +199,18 @@ def save_stream(path, blocks, at, wanted=None):
                 if idx not in college_parts and "ppid" in attributes:
                     attributes = {k: v for k, v in attributes.items() if k != "ppid"}
                 parts[idx].add("included", {"type": "team", "id": ref[1], "attributes": attributes})
-    header = _publish(path,parts,at,sent)
+    seen_leagues = {lid:[name_of.get(lid,""),n] for lid,n in sorted(rows_of.items(),key=lambda x:-x[1])[:LISTED_MAX]}
+    header = _publish(path,parts,at,sent,seen_leagues)
     listed.save(observer,Path(path).parent,at)
     return header
 
 
-def _publish(path,parts,at,sent):
+def _publish(path,parts,at,sent,seen_leagues=None):
     allocated = 0
     path = Path(path)
     target = path.with_name("."+path.name+".tmp")
-    header = {"schema":1,"observed":at,"received":sent,"counts":{k:v.count for k,v in parts.items()}}
+    header = {"schema":1,"observed":at,"received":sent,"counts":{k:v.count for k,v in parts.items()},
+              **({"listed":seen_leagues} if seen_leagues is not None else {})}
     try:
         # The quote collector's single-writer lease owns this fixed temporary file.
         with zipfile.ZipFile(target,"w",compression=zipfile.ZIP_STORED) as z:
@@ -190,6 +234,16 @@ def fetch(path):
                                     headers=PP_HEADERS,timeout=20,tries=1)) as response:
             return save_stream(path,chunks(response),time.time())
     return pp_consumer_read("new_sports_slate",PP_URL,send,budget=[5.])
+
+
+def fetch_one(path,league):
+    """One league read on its own, without the list's filters (every row is still checked by the league's own parser)."""
+    from .expansion_sources import pp_consumer_read
+    def send():
+        with closing(net.get_stream(PP_URL, params={"league_id":league,"per_page":1000},
+                                    headers=PP_HEADERS,timeout=20,tries=1)) as response:
+            return save_stream(path,chunks(response),time.time(),{league})
+    return pp_consumer_read("new_sports_one",PP_URL,send,budget=[5.])
 
 
 class Current:

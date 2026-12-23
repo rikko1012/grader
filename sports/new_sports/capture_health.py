@@ -60,9 +60,9 @@ def status(root, *, env=None, now=None):
                     # Empty source polls are valid results, but still need refresh.
                     empty = data.get('received') == 0
                     limit = 600
-                    if data.get('source')=='combined':
+                    if data.get('source') in ('combined','own'):    # own = left out of the one list, read on its own
                         limit = MEMBER_TTL_S
-                        row['source']='combined'
+                        row['source']=data['source']
                     elif empty and platform == 'prizepicks' and env.get('SCOUT_NEW_SPORTS_EMPTY_BACKOFF', '1') != '0':
                         limit = EMPTY_LIMIT_S       # nsx-empty-1212: an off-season league is rechecked every 15 min
                     row.update(state='stale' if age > limit else ('empty' if empty else 'fresh'), limit_s=limit)

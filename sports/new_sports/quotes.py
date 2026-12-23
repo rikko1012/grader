@@ -220,11 +220,83 @@ def _inventory(sport, platform, observed, parsed):
             'inventory_v': 1, 'inventory_rows': len(parsed['offers']), 'member_ready': False}
 
 
+# pp-left-out-1223: the one PrizePicks list can leave a league out (NHL, 2026-12-23: 0 rows under its number while
+# Underdog listed the games). Such a league is read on its own, inside the send budget the per-league schedule reserved:
+# the list takes SEND_WINDOW_S / 120 s = 15 of the 28 sends of a window, these reads at most OWN_CAP. Nothing is asked for a
+# league no other app lists. SCOUT_NEW_SPORTS_OWN_READ=0 = the one list alone, as before.
+OWN_EVERY_S=180         # while its own read has rows (inside the 300 s member TTL)
+OWN_EMPTY_S=900         # while its own read is empty too
+OWN_CAP=12
+OWN_FILE='own-prizepicks.zip'
+
+
+def own_read_on():
+    import os
+    return os.environ.get('SCOUT_NEW_SPORTS_OWN_READ','1')!='0'
+
+
+def _other_app_lists(root,sport,now):
+    """True when Underdog's last good read (at most 15 min old) had rows of this league."""
+    try:
+        with open(Path(root)/sport/'underdog-quote-status.json','rb') as f:data=json.loads(f.read(65537))
+        return data.get('status')=='captured' and (data.get('received') or 0)>0 and 0<=now-data['checked_at']<=900
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+        return False
+
+
+def _own_table(db):
+    db.execute('CREATE TABLE IF NOT EXISTS own_reads(sport TEXT PRIMARY KEY,due REAL,rows INTEGER,at REAL)')
+
+
+def _own_live(db,now):
+    """Leagues whose own read had rows within the member TTL: the list's empty answer must not clear them."""
+    return {r[0] for r in db.execute('SELECT sport FROM own_reads WHERE rows>0 AND at>?',(now-MEMBER_TTL_S,))}
+
+
+def _own_due(db,now):
+    if not own_read_on():return None
+    row=db.execute('SELECT sport FROM own_reads WHERE due<=? ORDER BY due LIMIT 1',(now,)).fetchone()
+    if not row or row[0] not in PP_LEAGUES:return None
+    used=db.execute("SELECT count(*) FROM sends WHERE token LIKE 'own-%' AND at>?",(now-SEND_WINDOW_S,)).fetchone()[0]
+    return row[0] if used<min(OWN_CAP,max(0,send_cap()-SEND_WINDOW_S//120-1)) else None
+
+
+def _own_read(db,root,sport,token,now,clock,reader):
+    """Read one left-out league and publish it like any other. An empty or failed read changes no file."""
+    from .. import pp_slate
+    league=PP_LEAGUES[sport];path=root/sport/OWN_FILE;rows,at,error,refund=0,None,None,False
+    due=now+OWN_EMPTY_S
+    try:
+        path.parent.mkdir(parents=True,exist_ok=True)
+        (reader or pp_slate.fetch_one)(path,league)
+        with pp_slate.Current(path,clock()) as snap:
+            rows=snap.header['counts'][str(league)]
+            if rows:
+                report={**_publish_series(root,sport,snap,'prizepicks',league,prizepicks,''),'source':'own'}
+                save(root/sport/'quote-status.json',report)
+                at=snap.at;due=at+OWN_EVERY_S
+    except Exception as exc:
+        rows=0;refund=bool(getattr(exc,'held',False))
+        status=getattr(exc,'status',None)
+        error='HttpError held' if refund else (f'HTTP {status}' if status else type(exc).__name__)
+        due=max(clock()+(60 if status or refund else OWN_EMPTY_S),(getattr(exc,'not_before',None) or 0)+1)
+    db.execute('BEGIN IMMEDIATE')
+    if not db.execute('SELECT 1 FROM lease WHERE token=?',(token,)).fetchone():
+        db.rollback();return {'status':'lease_lost'}
+    # a failed read keeps the last good one in force for the rest of its member TTL
+    db.execute('UPDATE own_reads SET due=?,rows=CASE WHEN ? THEN rows ELSE ? END,at=COALESCE(?,at) WHERE sport=?',
+               (due,error is not None and (refund or error.startswith('HTTP')),rows,at,sport))
+    if refund:db.execute('DELETE FROM sends WHERE token=?',(token,))
+    db.execute('DELETE FROM lease WHERE token=?',(token,));db.commit()
+    return {'status':'captured' if rows else 'empty' if not error else 'retry_scheduled','sport':sport,'source':'own',
+            'received':rows,'error':error,'retry_at':due}
+
+
 def _publish_series(root, sport, snap, platform, league, parser, prefix):
     """One failed league cannot suppress another. Archive only verified records."""
     directory = root/sport
     body = snap.league(league)
-    parsed = parser(body,sport,snap.observed)
+    parsed = parser(body,sport,snap.observed,**({'league':league} if platform=='prizepicks' and league!=PP_LEAGUES[sport] else {}))
     observed = snap.observed
     directory.mkdir(parents=True,exist_ok=True)
     save(directory/(prefix+'offers.json'),_inventory(sport,platform,observed,parsed))
@@ -244,7 +316,7 @@ def _publish_series(root, sport, snap, platform, league, parser, prefix):
             **({'excluded_markets':parsed['excluded_markets']} if parsed.get('excluded_markets') else {})}
 
 
-def combined(root, *, platform="prizepicks", clock=time.time, reader=None):
+def combined(root, *, platform="prizepicks", clock=time.time, reader=None, own_reader=None):
     """Spend one reserved send on all leagues. Share the existing lease, budget,
     network holds and member TTL. The regular per-league scheduler is the fallback.
     """
@@ -271,14 +343,19 @@ def combined(root, *, platform="prizepicks", clock=time.time, reader=None):
         db.execute('CREATE TABLE IF NOT EXISTS pacing(id INTEGER PRIMARY KEY,next_at REAL)')
         db.execute('CREATE TABLE IF NOT EXISTS jobs(sport TEXT PRIMARY KEY,due REAL,last_ok REAL,error TEXT)')
         db.execute('CREATE TABLE IF NOT EXISTS combined(id INTEGER PRIMARY KEY,due REAL,fallback REAL,error TEXT)')
+        _own_table(db)
         db.commit()
         db.execute('BEGIN IMMEDIATE')
         row = db.execute('SELECT due,fallback FROM combined WHERE id=1').fetchone()
         if row and row[1]>now:
             db.commit()
             return tick(root,platform=platform)
+        own = None
         if row and row[0]>now:
-            return {'status':'paced','retry_at':row[0]}
+            own = _own_due(db,now) if platform=='prizepicks' else None
+            if not own:
+                return {'status':'paced','retry_at':row[0]}
+            token = 'own-'+token
         if db.execute('SELECT 1 FROM lease WHERE expires>?',(now,)).fetchone():
             return {'status':'busy'}
         if db.execute('SELECT 1 FROM pacing WHERE next_at>?',(now,)).fetchone():
@@ -291,15 +368,33 @@ def combined(root, *, platform="prizepicks", clock=time.time, reader=None):
         db.execute('INSERT OR REPLACE INTO pacing VALUES(1,?)',(now+30,))
         db.execute('INSERT INTO sends VALUES(?,?)',(token,now))
         db.commit()
+        if own:
+            return _own_read(db,root,own,token,now,clock,own_reader)
         error, fallback, refund, reports = None,0,False,{}
+        kept = _own_live(db,now) if platform=='prizepicks' and own_read_on() else set()
+        left_out, listed = [], []
         try:
             path = root/provider.FILE
             (reader or provider.fetch)(path)
             with provider.Current(path,clock()) as snap:
                 due=snap.at + provider.REFRESH
+                now_at = provider.moved(snap.header) if platform=='prizepicks' else {}
                 for sport in leagues:
+                    if platform=='prizepicks':
+                        league = now_at.get(sport)
+                        if str(league) not in snap.header['counts']:    # found in this very list: its rows are kept from the next one
+                            league = leagues[sport]
+                        rows = snap.header['counts'].get(str(league),0)
+                        if rows:
+                            listed.append(sport); kept.discard(sport)
+                        elif sport in kept:
+                            continue            # its own read is still good: the list's silence does not clear it
+                        elif own_read_on() and _other_app_lists(root,sport,now):
+                            left_out.append(sport)
+                    else:
+                        league = leagues[sport]
                     try:
-                        report = _publish_series(root,sport,snap,platform,leagues[sport],parser,prefix)
+                        report = _publish_series(root,sport,snap,platform,league,parser,prefix)
                     except Exception as exc:
                         report = dict(status='retry_scheduled',sport=sport,platform=platform,source='combined',error=type(exc).__name__,
                                       checked_at=clock(),retry_at=due)
@@ -319,7 +414,7 @@ def combined(root, *, platform="prizepicks", clock=time.time, reader=None):
                 # next paced tick, and automatically probe the fast path later.
                 fallback = clock()+900
             for sport in leagues:
-                if sport not in reports:
+                if sport not in reports and sport not in kept:
                     report=dict(status='retry_scheduled',platform=platform,source='combined',
                                 sport=sport,error=error,checked_at=now,retry_at=due)
                     try:
@@ -338,6 +433,10 @@ def combined(root, *, platform="prizepicks", clock=time.time, reader=None):
                        (sport,int(bool(report['received'])),int(not report['received'])))
         if refund:
             db.execute('DELETE FROM sends WHERE token=?',(token,))
+        for sport in listed:
+            db.execute('DELETE FROM own_reads WHERE sport=?',(sport,))
+        for sport in left_out:
+            db.execute('INSERT OR IGNORE INTO own_reads VALUES(?,?,0,NULL)',(sport,now))
         db.execute('INSERT OR REPLACE INTO combined VALUES(1,?,?,?)',(due,fallback,error))
         db.execute('DELETE FROM lease WHERE token=?',(token,))
         db.commit()

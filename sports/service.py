@@ -951,6 +951,11 @@ def ops_with_alerts():
     except Exception:
         o["physical_release"] = {}
     o["new_sports_capture"] = capture_status(DATA_DIR / "new_sports")
+    try:                                                # pp-left-out-1223: every league in PrizePicks' last list, by name
+        from .pp_slate import listed_now
+        o["prizepicks_listed"] = listed_now()
+    except Exception:
+        o["prizepicks_listed"] = {}
     if os.environ.get("SCOUT_NEW_SPORTS_IMPORT", "0") == "1":
         o["new_sports_import"] = settle_stages("new_sports_handoff/last-drain.json")
     if os.environ.get("SCOUT_NEW_SPORTS_HISTORY", "0") == "1":
