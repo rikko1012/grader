@@ -19,7 +19,7 @@ import workspace_api
 ROOT = Path(__file__).resolve().parents[1]
 HASHED = ("grader.py", "sim.py", "cs2_scout.py", "hltv.py", "perf.py", "perf_live.py", "perf_n0_2400942.py", "scope.py", "hltv_store.py", "market_odds.py",
           "thunderpick.py", "pick_verdict.py", "bo3.py", "roles.py", "polymarket.py", "oddspapi.py", "cm1.py", "cm2.py", "cm2_model.json", "cs2_match_context.py", "cs2_source.py", "hltv_source.py")
-FROZEN_TAG_LF = "b446625869"          # perf-3 (2026-12-22: settled P1 spread calibration), prior 36b31540b4 match context 1220
+FROZEN_TAG_LF = "c51186b3e0"          # perf-3 with the headshot kills spread restored (2026-12-22), prior b446625869 perf-3, 36b31540b4 match context 1220
 
 
 def hrow(team, roles_, igl=False, team_match=True, wiki=None):
