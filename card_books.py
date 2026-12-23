@@ -35,6 +35,7 @@ FLAG = "SCOUT_BOOKS_ON_CARDS"
 TTL, STALE_S, WAIT = 30, 60, 10
 READY_S, WARM_S, AGAIN_S = 300, 200, 4           # ready-1223: ready() below
 LASTS_S = 600
+ROWS_S = 45                                      # price rows the board matched this recently are the card's too: no second build for them
 MAX_OTHER = 24                                   # other rungs sent with a card, nearest to the main lines first
 OK_STATES = (None, "ok", "fresh", "ready", "live")
 EXCHANGES = ("novig", "kalshi", "polymarket")
@@ -367,7 +368,10 @@ def attached(srv, sport, s):
     import workspace_api as api
     if not s or s.get("body") is None:
         return None
-    shown = s
+    c = sq.CACHE.get(sport)
+    if c and len(c) > 7 and c[7] and 0 <= time.time() - c[3] < ROWS_S and time.time() < c[6]:
+        return c[7]                              # Dec 23, 2026: matched seconds ago for the board itself. Not once more for the card: that
+    shown = s                                    # build named the board of before and held up the next board's own prices
     if sport in ("nba", "nfl"):
         if not s.get("exchange_on"):
             return None
