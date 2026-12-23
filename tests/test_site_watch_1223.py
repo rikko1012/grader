@@ -1178,13 +1178,14 @@ def test_the_memory_numbers_are_the_ones_the_site_reports(monkeypatch):
     import collections
 
     import membudget
-    monkeypatch.setattr(membudget, "HISTORY", collections.deque(maxlen=1440))
-    monkeypatch.setattr(membudget, "process_memory", lambda: {"container_anon_mb": 3900.0, "container_mb": 4290.0, "container_limit_mb": 4295.0})
     monkeypatch.setattr(membudget, "processes", dict)
-    for _ in range(20):
-        membudget.sample()
-    got = sw._memory()
-    assert len(got["samples"]) == 12 and sw.read_memory(got, time.time()).level == "wrong"
+    for held, level in ((3900.0, "wrong"), (3000.0, "good")):        # the total is always near the limit: files the system keeps at hand
+        monkeypatch.setattr(membudget, "HISTORY", collections.deque(maxlen=1440))
+        monkeypatch.setattr(membudget, "process_memory", lambda: {"container_anon_mb": held, "container_mb": 4290.0, "container_limit_mb": 4295.0})
+        for _ in range(20):
+            membudget.sample()
+        got = sw._memory()
+        assert len(got["samples"]) == 12 and sw.read_memory(got, time.time()).level == level
 
 
 def test_nothing_that_tidies_the_disk_touches_the_record(tmp_path):
