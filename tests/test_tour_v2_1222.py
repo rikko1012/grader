@@ -294,7 +294,7 @@ def test_the_tag_can_be_pulled_to_a_side(browser, env):
 
 
 def test_a_link_can_open_the_plans_on_one_plan(browser, env):
-    """The app's own link to our site: /tour?plan=yearly#plan. An unknown plan is the site's own first one, and the answer is the
+    """/tour?plan=yearly#plan opens the last step on that plan. An unknown plan is the site's own first one, and the answer is the
     website's page for the app's web view too."""
     ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, user_agent="PropGraderApp/1.0")
     p, errors = ctx.new_page(), []

@@ -34,7 +34,7 @@
 
   // ---- what the visitor did. It lives in this tab's history entry: a reload, or Back from the checkout, opens the same place.
   const LAST = 4, FIRST = Last.door ? -1 : 0;                // the app has its opening screen in front of the first step
-  const S = {step: FIRST, calls: {}, app: '', k: 1, mode: '', sport: 'all', plan: '', door: 0, in: false};
+  const S = {step: FIRST, calls: {}, app: '', k: 1, mode: '', sport: 'all', plan: '', door: 0, in: false, out: ''};
   const saved = history.state && history.state.pgTour;
   if (saved) for (const k in S) if (typeof saved[k] === typeof S[k]) S[k] = saved[k];
   const store = () => history.replaceState({pgTour: JSON.parse(JSON.stringify(S)), inside: Boolean(history.state && history.state.inside)}, '');

@@ -1,7 +1,9 @@
 /* What the iPhone app adds to the tour. It comes after plans.js, before tour.js, and only into the app's page (tour_v2.app_page).
    - the opening screen (step -1): the same line; every pull on its tag brings the next saved prop, which then takes its grade;
    - the way in: one button that leaves for Whop. Nothing here gives anybody a session, and no name or address is kept on the phone;
-   - the plan step: our site first, then /pay if the server says that page is there, then Apple if the server and the shell both have it;
+   - the plan step: the plan's own page on Whop first, then /pay if the server says that page is there, then Apple if the server and the shell
+     both have it. The shell keeps every link to propsgrader.com inside the app, so a link to our own site could not open the browser: Whop's
+     can. Whoever comes back from it finds the sign-in on top;
    - the shell's own calls (haptics, Line Lab, Apple). Each goes out only if its handler is there, so the page never waits for one. */
 (() => {
   'use strict';
@@ -106,7 +108,7 @@
     if (S.in) return;
     from = document.activeElement; T.store(); S.in = true;
     history.pushState({pgTour: JSON.parse(JSON.stringify(S)), inside: true}, '');
-    tick('light'); slide(); $('in-title').focus({preventScroll: true});
+    slide(); $('in-title').focus({preventScroll: true});
   }
   function leave() {
     if (history.state && history.state.inside) { mine = true; history.back(); return; }
@@ -125,11 +127,12 @@
 
   // ---- the plan step
   function dock() {
-    const {esc} = T, p = Last.plan(), key = encodeURIComponent(p.key);
-    T.dock.innerHTML = '<div class="acts"><a class="cta" href="' + esc(D.site + '?plan=' + key + '#plan') + '">Subscribe on propsgrader.com' + OUT + '</a>' +
-      (D.pay ? '<a class="alt" href="/pay?plan=' + key + '&amp;from=app">Pay here in the app</a>' : '') +
+    const {esc} = T, p = Last.plan(), here = '/pay?plan=' + encodeURIComponent(p.key) + '&amp;from=app', been = S.out === p.key;
+    const whop = look => '<a class="' + look + '" data-out href="' + esc(Last.checkout(p)) + '" aria-label="Subscribe on Whop, opens in your browser">Subscribe on Whop' + OUT + '</a>';
+    T.dock.innerHTML = '<div class="acts">' + (been ? '<a class="cta" data-login href="' + LOGIN + '">I paid, sign me in</a>' + whop('alt') : whop('cta') +
+      (D.pay ? '<a class="alt" href="' + here + '">Pay here in the app</a>' : '')) +
       (apple() ? '<button type="button" class="alt" data-act="apple">Subscribe with Apple</button>' : '') + '</div>' +
-      '<a class="have" data-login href="' + LOGIN + '">Already paid? <b>Sign in</b></a>' +
+      (!been ? '<a class="have" data-login href="' + LOGIN + '">Already paid? <b>Sign in</b></a>' : D.pay ? '<a class="have" href="' + here + '">Not yet? <b>Pay here in the app</b></a>' : '') +
       '<p class="fine">' + esc(p.text) + '. ' + esc(p.terms) + (apple() ? ' <button type="button" data-act="restore">Restore an Apple purchase</button>' : '') + '</p>' +
       '<nav class="links" aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Support</a></nav>';
   }
@@ -145,7 +148,13 @@
       T.field.insertAdjacentHTML('beforeend', '<div class="vd" aria-hidden="true"><div></div></div><p class="pull">' + T.day + ' replay. Pull the tag for the next one.</p><button type="button" class="again" data-act="again" aria-label="Show the next saved prop"></button>');
       T.F.rider = T.field.querySelector('.vd');
       opening = !T.saved && !T.calm && !S.in;
-      T.root.addEventListener('click', e => { const a = e.target.closest('a[data-login]'); if (a) { e.preventDefault(); openIn(); } });
+      T.root.addEventListener('click', e => {
+        const a = e.target.closest('a[data-login], a[data-out]');
+        if (!a) return;
+        tick('light');
+        if ('out' in a.dataset) { S.out = Last.plan().key; T.store(); } else { e.preventDefault(); openIn(); }       // kept with the page: the phone may close it while the browser is in front
+      });
+      document.addEventListener('visibilitychange', () => { if (!document.hidden && S.out && S.step === T.LAST) dock(); });
       $('whop').addEventListener('click', () => { tick('light'); remember(); });
       addEventListener('pointerdown', forget, true);
       addEventListener('keydown', e => { if (e.key === 'Escape' && S.in) leave(); });

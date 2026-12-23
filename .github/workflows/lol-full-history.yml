@@ -188,6 +188,8 @@ jobs:
           tests/test_iphone_welcome_browser.py
           tests/test_iphone_welcome_member_browser.py
           tests/test_app_tour_1223.py
+          tests/test_app_way_1223.py
+          tests/test_pay_1223.py
           tests/test_tour_v2_1222.py
           tests/test_member_line_replay_browser.py
           tests/test_research_manual_line_browser.py

@@ -5,18 +5,18 @@ const Last = (() => {
   let T;
   const plan = () => T.D.plans.find(p => p.key === T.S.plan) || T.D.plans[0];
   const per = p => p.text.replace(p.price, '').trim();     // "a month", in the registry's own words
-  function checkout(p) {                                  // the ad's own utm tags go on to the checkout, nothing else does
+  function checkout(p) {                                   // the ad's own utm tags go on to the checkout, nothing else does
     const tags = new URLSearchParams([...new URLSearchParams(location.search)].filter(([k]) => /^utm_(source|medium|campaign|term|content)$/.test(k))).toString();
     return tags ? p.url + (p.url.includes('?') ? '&' : '?') + tags : p.url;
   }
   const tag = () => T.setKnob('', plan().text);
   return {
     enter: 'Get the live board',
-    plan,
+    plan, checkout,
     start(t) {
       T = t;
       const {S, D} = T, has = k => D.plans.some(p => p.key === k), want = new URLSearchParams(location.search).get('plan');
-      if (!T.saved && has(want)) S.plan = want;            // /tour?plan=yearly#plan opens here, on that plan: the app's own link to the site
+      if (!T.saved && has(want)) S.plan = want;            // /tour?plan=yearly#plan opens here, on that plan
       if (!T.saved && location.hash === '#plan') S.step = T.LAST;
       if (!has(S.plan)) S.plan = (D.plans.find(p => p.key === (D.pick || 'weekly')) || D.plans[0]).key;
     },

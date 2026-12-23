@@ -107,7 +107,7 @@ def test_safari_members_and_the_website_never_see_it(site, monkeypatch):
         assert "Set-Cookie" not in member[1] and "Set-Cookie" not in before[1]
     assert site.asked == []
     tour = get(site, "/tour", ua=SAFARI)[2]
-    assert get(site, "/tour?plan=yearly", ua=APP)[2] == tour and b"data-app" not in tour       # the app's own link to our site
+    assert get(site, "/tour?plan=yearly", ua=APP)[2] == tour and b"data-app" not in tour
 
 
 def test_an_account_without_a_membership_is_told_so(site, monkeypatch):
@@ -213,13 +213,13 @@ def test_it_only_says_what_is_true(site, monkeypatch):
     said = re.sub(r"data:[a-z/0-9]+;base64,[A-Za-z0-9+/=]+", "", html).lower()
     for word in ("hit rate", "guarantee", "win rate", "no bet", "free trial", "coming soon", "beta", "trusted by", "best price", " he ", " she "):
         assert word not in said, word
-    assert "whop.com/checkout" not in said and "/api/" not in said and "t.whop.tw" not in said
-    assert set(re.findall(r"https?://[a-z0-9.\-]+", said)) == {"https://propsgrader.com"}      # nothing is loaded from anyone else
+    assert "/api/" not in said and "t.whop.tw" not in said
+    assert set(re.findall(r"https?://[a-z0-9.\-]+", said)) == {"https://whop.com"} and len(re.findall(r"https?://", said)) == 3      # the three plans' own pages, as links; nothing is loaded from anyone else
     assert legal.AGE_LINE in html and "4.83" in said
     assert [(p["key"], p["price"], p["text"]) for p in data["plans"]] == [
         (k, plans.money(plans.get(k).price_cents), plans.price_text(plans.get(k))) for k in plans.DEFAULT_SHOWN]
     assert [p["price"] for p in data["plans"]] == ["$9.99", "$24.99", "$249.99"] and data["pick"] == plans.FEATURED
-    assert all("url" not in p for p in data["plans"]) and data["site"] == "https://propsgrader.com/tour"
+    assert [p["url"] for p in data["plans"]] == [plans.checkout(k) for k in plans.DEFAULT_SHOWN] and "site" not in data
     assert "purchases" not in data                         # Apple only once the server itself says so
     day = json.loads(server.web_file("tour/day.json"))
     rows = {(sp, r["name"], r["stat"]): r for sp, s in json.loads(server.web_file("v3/landing-multi3.json"))["sets"].items() for r in s["rows"]}
@@ -503,17 +503,17 @@ def test_the_phone_keeps_a_yes_and_a_day_and_nothing_else(phone):
         assert show(ctx).evaluate("document.documentElement.dataset.open") == "", value
 
 
-def test_the_plan_step_sends_people_to_our_site_first(phone, monkeypatch):
+def test_the_plan_step_opens_the_plans_own_page_on_whop_first(phone, monkeypatch):
     monkeypatch.setattr(tour_v2, "pay_on", lambda: True)
     make, show = phone
     p = show(make(state={"step": 4}))
     names = lambda: p.locator("#dock .acts > *").all_inner_texts()
     links = lambda: p.locator("#dock .acts a").evaluate_all("l => l.map(a => a.getAttribute('href'))")
-    assert names() == ["Subscribe on propsgrader.com", "Pay here in the app"]
-    assert links() == ["https://propsgrader.com/tour?plan=monthly#plan", "/pay?plan=monthly&from=app"]
+    assert names() == ["Subscribe on Whop", "Pay here in the app"]
+    assert links() == [plans.checkout("monthly"), "/pay?plan=monthly&from=app"]
     for key, text in (("weekly", "$9.99 a week"), ("monthly", "$24.99 a month"), ("yearly", "$249.99 a year")):
         p.locator(f"[data-act='plan'][data-id='{key}']").tap()
-        assert links() == [f"https://propsgrader.com/tour?plan={key}#plan", f"/pay?plan={key}&from=app"]
+        assert links() == [plans.checkout(key), f"/pay?plan={key}&from=app"]
         assert p.locator(".stop[aria-checked='true']").count() == 1 and text in p.locator("#dock .fine").inner_text()
         assert plans.terms(plans.get(key)) in p.locator("#dock .fine").inner_text() and text in p.locator(".knob").inner_text()
     assert p.evaluate("getComputedStyle(document.querySelector('#dock .cta')).backgroundImage") != "none"      # the first one is the loud one
@@ -527,7 +527,7 @@ def test_the_plan_step_sends_people_to_our_site_first(phone, monkeypatch):
     assert links()[1] == "/pay?plan=yearly&from=app"
     monkeypatch.setattr(tour_v2, "pay_on", lambda: False)
     q = show(make(state={"step": 4}))
-    assert q.locator("#dock .acts > *").all_inner_texts() == ["Subscribe on propsgrader.com"] and "/pay" not in q.locator("#dock").inner_html()
+    assert q.locator("#dock .acts > *").all_inner_texts() == ["Subscribe on Whop"] and "/pay" not in q.locator("#dock").inner_html()
 
 
 def test_apple_only_when_the_server_and_the_app_both_have_it(phone, monkeypatch):
@@ -597,7 +597,7 @@ def test_no_membership_leads_to_the_plans_or_another_account(phone, site):
     assert p.locator("#in").get_by_text("New to Prop Grader?").is_hidden()
     p.locator("[data-act='offers']").tap()
     p.wait_for_selector("#tour[data-scene='4']")
-    assert "Subscribe on propsgrader.com" in p.locator("#dock").inner_text()
+    assert "Subscribe on Whop" in p.locator("#dock").inner_text()
     p.locator("[data-act='back']").first.tap()             # back is back to where the plans were asked for
     p.wait_for_function("document.documentElement.dataset.open === 'in'")
     p.locator("#whop").tap()

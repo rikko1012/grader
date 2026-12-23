@@ -80,12 +80,11 @@ def pay_on() -> bool:
     return bool(pay.on())
 
 
-def _plans_payload(app=False):
-    """The plans on sale, in the registry's own words (plans.py): never a price Whop does not show. The app gets no checkout link of its
-    own: its plan step goes to our site or to /pay."""
+def _plans_payload():
+    """The plans on sale, in the registry's own words (plans.py): never a price Whop does not show."""
     rows = [p for p in plans.visible() if p.key in plans.DEFAULT_SHOWN] or [plans.get(k) for k in plans.DEFAULT_SHOWN]
     return [{"key": p.key, "label": p.label, "price": plans.money(p.price_cents), "text": plans.price_text(p), "terms": plans.terms(p),
-             **({} if app else {"url": plans.checkout(p.key)})} for p in rows]
+             "url": plans.checkout(p.key)} for p in rows]
 
 
 def _keep(row, keys):
@@ -200,7 +199,7 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
         raise ValueError("no saved prop is left for the tour: its sports or apps are switched off")
     parts = dict.fromkeys(PARTS, "")
     if app:
-        data.update(door=_door(board), pay=pay, site="https://propsgrader.com" + PATH, pick=plans.FEATURED)
+        data.update(door=_door(board), pay=pay, pick=plans.FEATURED)
         data["face"][DOOR[0][1]] = _uri(files["tour/door-face.webp"], "image/webp")
         parts = dict(re.findall(r"<!--part:([a-z]+)-->\s*(.*?)\s*(?=<!--part:|\Z)", files["tour/app.html"].decode("utf-8"), re.S))
         icon = _uri(files["tour/door-mark.webp"], "image/webp")
@@ -240,7 +239,7 @@ def _build(web_file, app: bool, account: bool = False) -> bytes:
     names += ["tour/app.html", "tour/app.css", "tour/app.js", "tour/door-face.webp", "tour/door-mark.webp"] if app else []
     files = tuple((n, web_file(n)) for n in (*names, *(v[0] for v in INLINE.values())))
     face = web_file("iphone/" + iphone_welcome._PORTRAITS[("nfl", "LAC", "Ladd McConkey")])
-    args = (sports, apps, files, web_file("v3/landing-multi3.json"), face, json.dumps(_plans_payload(app), separators=(",", ":")),
+    args = (sports, apps, files, web_file("v3/landing-multi3.json"), face, json.dumps(_plans_payload(), separators=(",", ":")),
             app, account, app and pay_on())
     with _LOCK:                                             # a crowd at a cold start waits for one build; after that this is a lookup
         if _FAILED.get(args, 0) > time.monotonic():         # and one that failed is not tried again by every visitor
