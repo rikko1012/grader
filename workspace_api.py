@@ -4471,6 +4471,10 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
         if research_room.enabled():
             fn = {("GET", "onetime-room"): research_room.get_room, ("GET", "onetime-drafts"): research_room.get_drafts,
                   ("POST", "onetime-room"): research_room.post_room}.get((method, name))
+    if fn is None and name == "community-slips" and _v3_request(h):
+        import community_slips
+        if community_slips.enabled():
+            fn = community_slips.get_slips if method == "GET" else community_slips.post_slips
     if (fn is None and name == "research-tickets" and method in ("GET", "POST")
             and os.environ.get("SCOUT_RESEARCH_1220") != "0"
             and os.environ.get("SCOUT_RESEARCH_TICKETS") != "0" and _v3_request(h)):

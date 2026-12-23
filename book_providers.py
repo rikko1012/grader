@@ -207,7 +207,7 @@ def on_failure(st, feed, now, err, rand=random.random):
     if getattr(err, "retry_after", None):
         cap = dabble_resume.MAX_UTC - now if st.get("id") == "dabble" else 6 * 3600
         wait = max(wait, min(err.retry_after, cap))
-    if getattr(err, "status", None) == 403:
+    if getattr(err, "status", None) in (403, 410):
         wait = max(wait, feed.get("refused_backoff_s", feed["backoff_max_s"]))
     st.update(backoff_until=now + wait, next_at=now + max(wait, feed["poll_s"]), last_error=str(err)[:80],
               last_status=getattr(err, "status", None))
