@@ -409,7 +409,6 @@ def read_sports_doc(doc, mem, now, up=False):
         return {**{r.id: UNKNOWN for r in RULES if r.side == _S},
                 "sports_down": Seen("look", None, "It answers, but its own report does not load") if up else Seen("wrong"),
                 "sports_checks": by_age("sports_checks", max(0.0, now - mem.setdefault("sports_read", now)))}
-    mem["sports_read"] = now
     jobs, feeds, builds = _d(doc["scheduler"].get("jobs")), _d(doc.get("feeds")), _d(doc.get("board_builds"))
     alive = doc.get("scheduler_alive")
     out = {"sports_down": Seen("good"), "sports_checks": by_age("sports_checks", 0.0),
@@ -481,6 +480,7 @@ def read_sports_doc(doc, mem, now, up=False):
     saved("results_page", _d(_d(doc.get("results_stages")).get("last_ok")).get("started_at"), "results-public")
     _books(out, doc, jobs, feeds, [lg for lg in LEAGUES if playing[lg] is not False], now)
     _stores(out, doc, feeds)
+    mem["sports_read"] = now
     return out
 
 
@@ -546,13 +546,22 @@ def _stores(out, doc, feeds):
 
 # ------------------------------------------------------------------------------------------------------------- one look, judged (pure)
 
+def _part(read, doc, *rest):
+    """One report judged. A report of a shape nobody expected counts as not read, and the rest of the look goes on."""
+    try:
+        return read(doc, *rest)
+    except Exception:                                   # noqa: BLE001
+        traceback.print_exc()
+        return read(None, *rest)
+
+
 def judge(facts, state, now):
     """{row id: Seen} for every row of RULES. facts: what gather() read. Pure apart from state["mem"]."""
     up_s, mem, prev, cur = facts.get("up_s") or 0.0, state["mem"], state["counts"], _d(facts.get("counts"))
-    seen = {**read_checks(facts.get("checks"), mem, now, up_s), **read_apps(facts.get("apps"), mem, now, up_s),
-            **read_site_jobs(facts.get("jobs"), mem, now, up_s)}
+    seen = {**_part(read_checks, facts.get("checks"), mem, now, up_s), **_part(read_apps, facts.get("apps"), mem, now, up_s),
+            **_part(read_site_jobs, facts.get("jobs"), mem, now, up_s)}
     if facts.get("sports"):
-        seen.update(read_sports_doc(facts.get("ops"), mem, now, facts.get("sports_up")))
+        seen.update(_part(read_sports_doc, facts.get("ops"), mem, now, facts.get("sports_up")))
         seen["sports_errors"] = errors_seen(prev.get("sports"), cur.get("sports"))
     else:
         seen.update({r.id: Seen("off", None, "No sports service here") for r in RULES if r.side == _S or r.id in ("sports_down", "sports_checks")})
@@ -569,6 +578,13 @@ def judge(facts, state, now):
 def fresh_state():
     return {"version": VERSION, "looked_at": None, "looks": 0, "open": {}, "over": {}, "mem": {}, "counts": {}, "repairs": {}, "log": [],
             "outside_at": None, "seen": {}}
+
+
+def _effect(rid, rows):
+    """Is this row only the effect of a bigger problem that is there as well? Then the bigger one is told, once."""
+    if rid in PARENTS:
+        return False
+    return ((BY_ID[rid].side == _S or rid == "sports_checks") and any(x in rows for x in PARENTS)) or (rid.startswith("book_") and "books_all" in rows)
 
 
 def update(state, seen, now, repairs=False):
@@ -594,10 +610,8 @@ def update(state, seen, now, repairs=False):
     held = {rid for k, r in state["repairs"].items() if repairs and k in HELPS and now - max(r["times"], default=0) < REPAIR_HOLD_S for rid in HELPS[k]}
     for rid, p in rows.items():
         r = BY_ID[rid]
-        if p["told"] is not None or p.get("good") or not r.wrong or rid in held:
-            continue
-        if r.side == _S and rid not in PARENTS and any(x in rows for x in PARENTS):
-            continue                                    # the effect of a bigger problem that is already being told
+        if p["told"] is not None or not r.wrong or rid in held or _effect(rid, rows) or seen.get(rid, UNKNOWN).level != "wrong":
+            continue                                    # told only on a look that read it as wrong once more, never on time alone
         if now - p["first"] >= (max(r.wait_s, AGAIN_WAIT_S) if now - state["over"].get(rid, 0) < AGAIN_S else r.wait_s):
             p["told"] = now
             events.append(("wrong", rid))
@@ -638,18 +652,18 @@ def due_repairs(seen, state, now, up_s, running):
     return [x for x in out if now - max(_d(state["repairs"].get(x[0])).get("times") or [0]) >= REPAIR_EVERY_S][:REPAIRS_PER_DAY - len(done)]
 
 
-def _proc_stat(pid):
+def _proc_stat(pid, root="/proc"):
     """(parent pid, start time) of a process on Linux, else None."""
     try:
-        f = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        f = (Path(root) / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()
         return int(f[1]), f[19]
     except (OSError, ValueError, IndexError):
         return None
 
 
-def _children_of(pid):
+def _children_of(pid, root="/proc"):
     try:
-        got = [(int(p.name), _proc_stat(p.name)) for p in Path("/proc").iterdir() if p.name.isdigit()]
+        got = [(int(p.name), _proc_stat(p.name, root)) for p in Path(root).iterdir() if p.name.isdigit()]
     except OSError:
         return []
     return [(p, s[1]) for p, s in got if s and s[0] == pid]
@@ -693,7 +707,7 @@ def _running(srv, now):
 
 
 def repair(srv, rid, why):
-    """Do one repair. -> the line for the log. May raise: the caller writes that down too."""
+    """Do one repair. -> the line for the log, if it does not write its own. May raise: the caller writes that down too."""
     name = BY_ID[rid].name
     if rid in WORKERS:
         sup, report = _worker(srv, rid)
@@ -703,16 +717,17 @@ def repair(srv, rid, why):
         return f"{name} {WHY[why]}: " + ("ended, and a fresh one starts by itself" if ended else "it was no longer running")
     if rid == "cs2_results":
         threading.Thread(target=_settle_once, args=(srv,), daemon=True, name="site-watch-settle").start()
-        return "A CS2 settling run was missed: one was asked for"
+        return None                                     # it writes its own lines: what it does and what came of it
     raise KeyError(rid)
 
 
 def _settle_once(srv):
+    note("repair", "cs2_results", "A CS2 settling run was missed: asking for one")
     try:
         n = srv.settle_pass()                           # behind the loop's own lock: None = a run is going already
-        note("repair", "cs2_results", "CS2 settling: a run was going already" if n is None else f"CS2 settling run finished: {n} picks settled")
+        note("repair", "cs2_results", "A CS2 settling run was going already" if n is None else f"The CS2 settling run finished: {n} picks settled")
     except Exception as e:                              # noqa: BLE001
-        note("repair", "cs2_results", f"CS2 settling run failed: {type(e).__name__}")
+        note("repair", "cs2_results", f"The CS2 settling run failed ({type(e).__name__})")
 
 
 # ------------------------------------------------------------------------------------------------------------------- record and log
@@ -1013,9 +1028,11 @@ def look(srv, now=None):
     lines = []
     for rid, why in asked:
         try:
-            lines.append(("repair", rid, repair(srv, rid, why)))
+            text = repair(srv, rid, why)
         except Exception as e:                          # noqa: BLE001 - a repair that fails is a line in the log, never a crash
-            lines.append(("repair", rid, f"{BY_ID[rid].name}: the repair failed ({type(e).__name__})"))
+            text = f"{BY_ID[rid].name}: the repair failed ({type(e).__name__})"
+        if text:
+            lines.append(("repair", rid, text))
     with _LOCK:
         # rows read from the site's checks count only when those checks are new: one reading is never taken for two
         news = {k: s for k, s in seen.items() if facts["checks_new"] or k not in SITE_ROWS}
