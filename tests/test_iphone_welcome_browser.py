@@ -126,8 +126,9 @@ def test_first_screen_and_two_reception_lines(phone, width):
     p = phone(width)
     layout(p, "home")
     assert destination(p) == "/#/board"
-    assert "Dec 17, 2026" in p.locator(".dateline").inner_text()
-    assert p.locator(".dateline").evaluate("el=>el.getBoundingClientRect().bottom<=document.getElementById('stage').getBoundingClientRect().bottom+1")
+    assert "saved example" not in p.locator("body").inner_text().lower()
+    assert p.locator(".hero p").is_visible() and p.locator(".eyeline").is_visible()
+    assert p.locator("#lead").evaluate("el=>el.getBoundingClientRect().bottom<=document.getElementById('stage').getBoundingClientRect().bottom+1")
     assert CARDS["nfl"]["name"] in p.locator(".featured").inner_text()
     assert p.locator(".compare-grade").count() == 2
     assert "9.5" in p.locator(".hero p").text_content()
@@ -151,6 +152,7 @@ def test_first_screen_and_two_reception_lines(phone, width):
     assert "Oct 4" in p.locator("#point-note").inner_text() and "0 receptions" in p.locator("#point-note").inner_text()
     tap(p, "detail", "nfl")
     layout(p, "detail")
+    assert "DEC 17, 2026" in p.locator(".kicker").inner_text().upper()
     assert "2 tied" in p.locator(".key").inner_text()
     assert p.locator(".numbers b").all_text_contents() == ["Under 5.0", "3.6", "50.9%"]
     assert p.locator("tr.chosen td").all_text_contents() == ["5.0", "6/10", "2"]
@@ -583,7 +585,7 @@ def test_native_line_lab_uses_current_saved_selection_without_creating_a_share_l
         assert msg["action"] == "lab"
         doc = msg["study"]
         assert doc["target"] == line
-        assert app in doc["subtitle"] and "Saved" in doc["historyNote"]
+        assert app in doc["subtitle"] and "replay" in doc["historyNote"]
         assert "Dec 17, 2026" in doc["historyNote"]
         assert doc["title"] == CARDS["nfl"]["name"]
         assert doc["samples"] == [{"label": d, "value": v} for d,v in CARDS["nfl"]["games"][-10:]]
