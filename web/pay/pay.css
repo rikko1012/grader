@@ -1,0 +1,129 @@
+/* The pay page. The plan sits on the tour's own line, the price tag slides along it, and everything under the line is the payment.
+   Same faces, colours and scale as web/tour. Whop's form lives in its own frames: web/pay/pay.js hands it these colours. */
+@font-face{font-family:PGHead;src:url(__FONT_HEAD__) format('woff2');font-weight:600 800;font-display:block}
+@font-face{font-family:PGBody;src:url(__FONT_BODY__) format('woff2');font-weight:400 700;font-display:block}
+:root{color-scheme:dark;--bg:#0c0e11;--s1:#14171c;--s2:#1c2026;--s3:#272c34;--hair:rgba(255,255,255,.085);--text:#f2f5f9;--mut:#a3adbb;--dim:#8590a0;
+  --under:#72c6ff;--good:#1ee882;--warn:#f5a524;--ink:#071019;--head:PGHead,system-ui,sans-serif;--body:PGBody,system-ui,sans-serif;
+  --e:cubic-bezier(.2,.8,.2,1);--pad:20px;--in:14px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html{background:var(--bg);-webkit-text-size-adjust:100%}
+body{position:relative;isolation:isolate;min-height:100vh;min-height:100dvh;margin:0;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);overflow-x:hidden;overflow-x:clip;
+  display:flex;flex-direction:column;background:var(--bg);color:var(--text);font:400 15px/1.4 var(--body);-webkit-font-smoothing:antialiased;touch-action:manipulation}
+h1,h2,p{margin:0}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+svg{display:block;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+:focus{outline:0}
+:focus-visible:not(h1,h2){outline:2px solid var(--under);outline-offset:3px;border-radius:10px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.light{position:absolute;z-index:-1;inset:0;overflow:hidden;pointer-events:none}
+.light b{position:absolute;inset:0;opacity:.05;background:url(__GRAIN__)}
+.inapp,[data-place=app] .onsite{display:none}
+[data-place=app] .inapp{display:inline}
+
+header{height:48px;padding:0 12px 0 var(--pad);display:flex;align-items:center;justify-content:space-between}
+.brand{height:44px;display:flex;align-items:center;gap:9px;font:700 16px/1 var(--head);letter-spacing:-.015em;white-space:nowrap}
+.brand img{border-radius:7px}
+.link{min-height:44px;padding:0 8px;display:inline-flex;align-items:center;justify-content:center;color:var(--mut);font:600 14px/1 var(--body);transition:color .15s}
+h1{font:800 27px/32px var(--head);letter-spacing:-.028em;text-wrap:balance}
+
+/* ---------------------------------------------------------------- the plan on the line */
+.pick h1{padding:4px var(--pad) 0}
+.plans{--at:1;position:relative;height:92px;margin-top:14px;padding:0 var(--in);display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.plans[data-plan=weekly]{--at:0}.plans[data-plan=yearly]{--at:2}
+.plans::before{content:"";position:absolute;z-index:-1;left:50%;top:48px;width:max(150vw,900px);height:760px;transform:translateX(-50%);pointer-events:none;opacity:.8;
+  background:radial-gradient(56% 34% at 50% 0,rgba(48,156,255,.66),transparent 72%),linear-gradient(to bottom,rgba(28,122,246,.52),rgba(24,96,220,.24) 22%,rgba(20,80,200,.08) 44%,transparent 66%)}
+.plans::after{content:"";position:absolute;z-index:0;left:-50vw;right:-50vw;top:46.5px;height:3px;background:#f4f8ff;box-shadow:0 0 0 3px rgba(255,255,255,.16);pointer-events:none}
+.plans a{position:relative;z-index:1;text-align:center;color:var(--mut);transition:color .2s}
+.plans a b{display:block;font:700 14.5px/20px var(--head)}
+.plans a i{position:absolute;left:50%;top:42px;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:var(--bg);box-shadow:inset 0 0 0 2px #dfeaf8}
+.plans a small{position:absolute;left:-8px;right:-8px;top:73px;font:400 12.5px/18px var(--body);white-space:nowrap;color:rgba(255,255,255,.7)}
+.plans a em{display:none;font-style:normal}
+.plans a[aria-current]{color:var(--text)}
+.plans a[aria-current] em{display:inline}
+.plans a[aria-current] span,.plans a[aria-current] i{display:none}
+.price{position:absolute;z-index:2;left:calc(var(--in) + (100% - 2*var(--in))*(var(--at)*2 + 1)/6);top:30px;height:36px;padding:0 13px;display:flex;align-items:center;transform:translateX(-50%);
+  border-radius:12px;background:#fff;color:var(--ink);font:800 18px/1 var(--head);letter-spacing:-.02em;font-feature-settings:"tnum";white-space:nowrap;box-shadow:0 10px 26px rgba(0,0,0,.5);pointer-events:none;transition:left .45s var(--e)}
+.next{margin-top:11px;padding:0 var(--pad);text-align:center;color:rgba(255,255,255,.78);font:400 13.5px/18px var(--body);text-wrap:balance}
+
+/* ---------------------------------------------------------------- the form */
+.card{position:relative;display:grid;margin:13px 10px 0;border-radius:18px;background:var(--s1);box-shadow:inset 0 0 0 1px var(--hair),0 24px 60px rgba(0,0,0,.34)}
+.card>*{grid-area:1/1;min-width:0;padding:16px 14px}
+#whop{opacity:0;pointer-events:none;transition:opacity .3s}
+[data-state=form] #whop{opacity:1;pointer-events:auto}
+[data-state=stuck] #whop{position:absolute;left:0;right:0;top:0;height:0;padding-top:0;padding-bottom:0;overflow:hidden}
+:is([data-state=form],[data-state=stuck]) .outline{display:none}
+.outline i{display:block;border-radius:12px;background:var(--s2);animation:breathe 1.5s ease-in-out infinite}
+.outline .s{width:92px;height:12px;margin:18px 0 9px;border-radius:6px;background:var(--s3)}
+.outline .s:first-child{width:52px;margin-top:4px}
+.outline .f{height:46px;box-shadow:inset 0 0 0 1px var(--hair)}
+.outline .f+.f,.outline .f+div{margin-top:8px}
+.outline div{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.outline div .f+.f{margin-top:0}
+.outline .b{height:50px;margin-top:20px;border-radius:14px;background:linear-gradient(#345a78,#244f79)}
+@keyframes breathe{50%{opacity:.55}}
+.stuck{display:none;text-align:center}
+[data-state=stuck] .stuck{display:block}
+.stuck h2{padding-top:6px;font:700 19px/25px var(--head);letter-spacing:-.015em}
+.stuck p{margin:5px auto 16px;max-width:330px;color:var(--mut);font:400 14px/20px var(--body);text-wrap:balance}
+.stuck .link{margin-top:6px}
+.side{margin-top:4px;padding:0 var(--pad);display:flex;flex-wrap:wrap;align-items:center;justify-content:center;column-gap:7px;color:var(--mut);font:400 13.5px/18px var(--body)}
+.side a{min-height:44px;display:inline-flex;align-items:center;gap:4px;color:var(--under);font-weight:600}
+.side svg{width:17px;height:17px}
+[data-state=stuck] .side{visibility:hidden}
+.cta,.alt{height:50px;padding:0 18px;border-radius:14px;display:flex;align-items:center;justify-content:center;gap:7px;font:700 15.5px/1 var(--body);letter-spacing:-.005em;white-space:nowrap;transition:transform .12s var(--e),filter .12s}
+.cta{color:var(--ink);background:linear-gradient(#83c9ff,#4aa8ff);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 10px 26px rgba(50,140,255,.2)}
+.alt{color:var(--text);background:var(--s2);box-shadow:inset 0 0 0 1px var(--hair)}
+.cta svg,.alt svg{width:19px;height:19px}
+:is(.cta,.alt):active{transform:scale(.975);filter:brightness(1.12)}
+:is(.link,.plans a,.side a):active{opacity:.72}
+
+footer{margin-top:auto;padding:10px var(--pad) 20px;text-align:center;color:var(--dim);font:400 12px/17px var(--body)}
+footer a{display:inline-flex;align-items:center;min-height:44px;padding:0 9px;color:var(--mut)}
+
+/* ---------------------------------------------------------------- how it ended */
+#in{flex:1;display:flex;flex-direction:column;justify-content:center;padding:0 var(--pad) 8vh}
+.end{--glow:48,156,255;width:100%;max-width:420px;margin:0 auto;text-align:center}
+.end[data-end=succeeded]{--glow:30,214,122}
+.end[data-end=failed]{--glow:236,150,40}
+.tag{position:relative;height:56px;display:grid;place-items:center}
+.tag::before{content:"";position:absolute;z-index:-1;left:50%;top:50%;width:max(150vw,900px);height:520px;transform:translateX(-50%);opacity:.72;
+  background:radial-gradient(50% 44% at 50% 0,rgba(var(--glow),.6),transparent 72%),linear-gradient(to bottom,rgba(var(--glow),.34),rgba(var(--glow),.12) 26%,transparent 62%)}
+.tag::after{content:"";position:absolute;left:50%;width:200vw;margin-left:-100vw;top:26.5px;height:3px;background:#f4f8ff;box-shadow:0 0 0 3px rgba(255,255,255,.16)}
+.tag span{position:relative;z-index:1;width:72px;height:50px;border-radius:15px;display:grid;place-items:center;background:#fff;color:var(--ink);box-shadow:0 12px 30px rgba(0,0,0,.5);animation:land .5s cubic-bezier(.2,1.3,.4,1) both}
+.tag svg{width:28px;height:28px;stroke-width:2.8}
+[data-end=succeeded] .tag span{background:var(--good);color:#04160c}
+@keyframes land{from{opacity:0;transform:translateY(-16px) scale(.86)}}
+.end h1{margin-top:22px;font-size:29px;line-height:35px}
+.end p{max-width:330px;margin:9px auto 0;color:rgba(255,255,255,.78);font:400 15.5px/22px var(--body);text-wrap:balance}
+.acts{max-width:340px;margin:24px auto 0;display:grid;gap:9px}
+
+/* ---------------------------------------------------------------- inside the app the shell already draws a bar with our name and Back */
+[data-place=app] header{position:absolute;z-index:3;right:0;top:env(safe-area-inset-top);padding-left:0}
+[data-place=app] .brand{display:none}
+[data-place=app] #buy .pick h1{padding-top:9px;padding-right:90px}
+
+@media (max-width:389px){.price{font-size:17px;padding:0 11px}}
+@media (max-width:359px){:root{--pad:16px;--in:10px}h1{font-size:24px;line-height:29px}.price{font-size:15.5px;height:34px;top:31px;padding:0 9px}.plans a small{font-size:11.5px}.plans a b{font-size:14px}.card{margin:13px 8px 0}.card>*{padding:14px 11px}.end h1{font-size:25px;line-height:30px}}
+@media (min-width:600px){.pay{width:100%;max-width:520px;margin:0 auto}.plans{max-width:560px;margin-left:auto;margin-right:auto}.pick h1{text-align:center}.card>*{padding:20px}
+  [data-place=app] #buy .pick h1{padding-right:var(--pad)}}
+
+/* ---------------------------------------------------------------- desktop: the line comes in from the left edge of the window and runs into the form */
+@media (min-width:900px){
+  :root{--pad:0px;--in:0px;--gap:56px}
+  header{width:min(1120px,calc(100vw - 72px));height:72px;margin:0 auto;padding:0}.brand{font-size:18px;gap:11px}.brand img{width:30px;height:30px}
+  #buy{width:min(1120px,calc(100vw - 72px));margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr) 480px;column-gap:var(--gap);align-items:start;padding-top:18px}
+  .pick{position:sticky;top:26px;padding-top:44px}.pick h1{text-align:left;font-size:38px;line-height:43px;padding:0!important}
+  .plans{max-width:none;height:112px;margin-top:26px}
+  .plans::before{left:-60vw;top:57px;width:220vw;height:820px;transform:none;background:radial-gradient(40% 40% at 42% 0,rgba(48,156,255,.55),transparent 72%),linear-gradient(to bottom,rgba(28,122,246,.42),rgba(24,96,220,.18) 24%,rgba(20,80,200,.06) 46%,transparent 66%)}
+  .plans::after{left:-100vw;right:calc(var(--gap)*-1);top:55.5px}
+  .plans a b{font-size:16px}.plans a i{top:50px;width:14px;height:14px;margin-left:-7px}.plans a small{top:90px;font-size:14px}
+  .price{top:35px;height:44px;padding:0 16px;border-radius:14px;font-size:22px}
+  .next{margin-top:20px;text-align:left;font-size:15.5px;line-height:22px}
+  .pay{max-width:none}.card{margin:0;border-radius:22px}.card>*{padding:24px}
+  footer{width:min(1120px,calc(100vw - 72px));margin:28px auto 0;padding:0 0 26px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 22px;font-size:13px}
+  .end h1{font-size:38px;line-height:44px}.end p{max-width:400px;font-size:17px;line-height:25px}.end{max-width:520px}.tag span{width:84px;height:58px;border-radius:17px}.tag{height:64px}.tag::after{top:30.5px}
+}
+@media (hover:hover){.link:hover,.plans a:hover{color:var(--text)}.cta:hover{filter:brightness(1.07)}.alt:hover{background:var(--s3)}.side a:hover,footer a:hover{text-decoration:underline;text-underline-offset:3px}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

@@ -5939,8 +5939,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("X-Scout-Build", BUILD_ID)
         if smoke_ns.active():                          # smoke-test namespace: the script proves isolation before it writes
             self.send_header(smoke_ns.HEADER, "1")
+        own = "Content-Security-Policy" in headers     # /pay brings the policy its payment form needs: two policies would both count
         for k, v in csp_headers():                     # SCOUT_CSP / SCOUT_HSTS switches: off = nothing added here
-            self.send_header(k, v)
+            if not (own and k in CSP_MODES.values()):
+                self.send_header(k, v)
         if seo.on() and not any(str(k).lower() == "x-robots-tag" for k in headers):
             # seo-1210: public pages indexable on the canonical host only; member / app / admin / api answers never (any host)
             tag = seo.robots_header(urlparse(self.path).path, self.headers.get("Host"), code, getattr(self, "_seo_index", False))
@@ -6106,6 +6108,10 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/tour":
                 import tour_v2
                 return tour_v2.handle_get(self, sys.modules[__name__])
+            if u.path in ("/pay", "/pay/done"):            # pay-1223: Whop's own checkout form in our look; SCOUT_PAY=0 = unknown route (404)
+                import pay
+                if pay.on():
+                    return pay.handle_get(self, sys.modules[__name__], u.path, q)
             if u.path.startswith("/iphone/"):           # Exact public art/font allowlist. No account or example files.
                 import iphone_welcome as welcome
                 resource = u.path[len(welcome.PREFIX):]
