@@ -104,7 +104,7 @@ def test_a_line_graded_beside_the_model_also_gets_the_books_number_for_its_side(
     monkeypatch.setattr(ev, "_LEGS", {})
     monkeypatch.setattr(ev, "_FAIR", {})
     app, rid = r["offer"]["platform"], str(r["offer"]["offer_id"])
-    monkeypatch.setattr(grade_every, "_OUT", {("nba", None): {"rows": {(app, rid): {"side": "under"}}}})
+    monkeypatch.setattr(grade_every, "_OUT", {("nba", None): {"rows": {(app, rid): ("C", .5, "under")}}})
     monkeypatch.setenv("SCOUT_GRADE_EVERY", "1")
     got = edge.edges(None, "nba", [r], time.time())[f"{app}|{rid}"]
     assert got["fav"]["side"] == "over" and got["scout"]["side"] == "under"
