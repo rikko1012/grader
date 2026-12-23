@@ -463,6 +463,8 @@ def alerts(o):
             out.append({"level": "page", "code": "job_over_cap", "detail": {"job": name, "cap_mb": j.get("cap_mb"),
                                                                            "last_exit": j.get("last_exit")}})
         qs = j.get("queued_since")
+        if qs and not j.get("starts") and j.get("starve_carry"):
+            qs = min(qs, j["starve_carry"])             # turns-1223: a wait that began before the restart
         if qs and time.time() - qs > max(1800, 2 * (j.get("every_s") or 0)):
             out.append({"level": "warn", "code": "job_starved", "detail": {"job": name, "waiting_s": round(time.time() - qs)}})
     if o["flags"].get("SPORTS_API"):
