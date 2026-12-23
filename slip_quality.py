@@ -125,15 +125,15 @@ def book_floor(sport, book, line_type="standard"):
     return max(SHARP_DISAGREE_FAIR_P, need - SHARP_DISAGREE_PTS) if need else SHARP_DISAGREE_FAIR_P
 
 
-def book_disagrees(rec):
-    """True when the books' own chance for Grader's side at this exact line is under book_floor. No book price = False."""
+def book_disagrees(rec, relaxed=False):
+    """relaxed: the plain 47% rule on every app. True when the books' own chance for Grader's side at this exact line is under book_floor. No book price = False."""
     side = (rec.get("scout") or {}).get("side")
     mc = rec.get("market_chance") or {}
     p, other = mc.get("p_" + str(side)), mc.get("p_under" if side == "over" else "p_over")
     if not all(_num(x) and 0 < x < 1 for x in (p, other)) or p + other > 1.001:
         return False
     # a whole-number line carries the push in what is left of 1 (0.4648 / 0.3815 = 54.9% of decided results): a push is returned
-    return p / (p + other) < book_floor(rec.get("sport"), (rec.get("offer") or {}).get("platform"), (rec.get("market") or {}).get("line_type"))
+    return p / (p + other) < SHARP_DISAGREE_FAIR_P if relaxed else p / (p + other) < book_floor(rec.get("sport"), (rec.get("offer") or {}).get("platform"), (rec.get("market") or {}).get("line_type"))
 
 
 def page_rules():
@@ -359,9 +359,9 @@ def slip_team(rec):
     return p.get("team") or ""
 
 
-def exclusion(rec, now, feeds=None, research_ok=False, grades=None):
+def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
     """None when this record is a pool leg, else the reason it is not. feeds: {platform: {"state"}} of the record's sport.
-    grades: the NBA / NFL letters to accept (None = the ones in force; pool asks again with C for its reserve)."""
+    relaxed: also accept an NBA / NFL C letter and a side the books put between 47% and the app's own floor (pool's reserve only)."""
     sport, sc, offer = rec.get("sport"), rec.get("scout") or {}, rec.get("offer") or {}
     book, side = offer.get("platform"), sc.get("side")
     if book not in PLATFORMS:
@@ -418,7 +418,7 @@ def exclusion(rec, now, feeds=None, research_ok=False, grades=None):
     mkt = rec.get("market") or {}
     if part_on("markets") and _is_zero_signal(sport, mkt.get("stat"), mkt.get("period")):
         return "zero_signal"
-    if part_on("books") and book_disagrees(rec):
+    if part_on("books") and book_disagrees(rec, relaxed):
         return "sharp_disagree"
     grade = sc.get("grade")
     if sport == "cs2":
@@ -439,7 +439,7 @@ def exclusion(rec, now, feeds=None, research_ok=False, grades=None):
         if not research_ok:
             return "research"
     else:
-        if grade not in (grades or research_grades()):
+        if grade not in (RESEARCH_GRADES if relaxed else research_grades()):
             return "grade"
         if sc.get("no_stake"):
             return "no_stake"                       # n4s-1 / pb-1 (workspace_sports): a 0U side is never an Auto-build leg
@@ -544,8 +544,8 @@ def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(
     """(legs ranked best first, {reason: count}). feeds: {sport: {platform: {"state"}}} or None to skip the feed check.
     by_book: an optional dict that also receives the counts per platform ({book: {reason: count}}), so Auto-build can say why legs of
     the member's own platform were left out (2026-11-30, display only: the legs and the totals are the same with or without it).
-    reserve: an optional list that receives the NBA / NFL legs whose only fault is a C letter (SLIP_DROP_C). They are counted as left
-    out here; the route uses them only when a batch would otherwise be empty."""
+    reserve: an optional list that receives the NBA / NFL legs whose only fault is a C letter (SLIP_DROP_C) or a books' chance
+    between 47% and the app's own floor (SLIP_BOOK_CHECK). They carry "reserve": the reason, and are counted as left out here; the route uses them only when a batch would otherwise be empty."""
     now = now or datetime.now(timezone.utc)
     skip = set(exclude or ())
     legs, why = [], {}
@@ -559,10 +559,10 @@ def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(
                 leg = make_leg(rec, table)
             except (KeyError, TypeError, AttributeError, ValueError):     # one malformed row never takes the sport's pool down
                 leg, r = None, "invalid"
-        if r == "grade" and reserve is not None and rec["sport"] in ("nba", "nfl") and part_on("c"):
+        if r in ("grade", "sharp_disagree") and reserve is not None and rec["sport"] in ("nba", "nfl"):
             try:
-                if exclusion(rec, now, None if feeds is None else feeds.get(rec.get("sport")) or {}, research_ok, RESEARCH_GRADES) is None:
-                    reserve.append(make_leg(rec, table))
+                if exclusion(rec, now, None if feeds is None else feeds.get(rec.get("sport")) or {}, research_ok, relaxed=True) is None:
+                    reserve.append(dict(make_leg(rec, table), reserve=r))
             except (KeyError, TypeError, AttributeError, ValueError):
                 pass
         if r is None:

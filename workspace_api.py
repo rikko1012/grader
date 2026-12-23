@@ -3010,7 +3010,7 @@ GEN_TTL, CAL_TTL = 20, 900
 EXCLUDE_MAX = 60
 SLIP_SCOPE = {"map1": "1", "maps12": "12", "maps13": "123"}
 _SLIP_POOL = {}
-_SLIP_RESERVE = {}      # sport: (the pool's own leg list, the NBA / NFL legs left out only for a C letter): slip_quality.pool's reserve
+_SLIP_RESERVE = {}      # sport: (the pool's own leg list, the NBA / NFL legs left out only by a rule that may give way): slip_quality.pool's reserve
 _SLIP_LOCKS = {s: threading.Lock() for s in SLIP_SPORTS}
 LOL_SETTLED_SQL = (
     "SELECT f.stat, f.p_over, f.p_under, f.model_side, f.sid, f.series_start, s.over_hit, f.platform, f.sides FROM lol_forecasts f "
@@ -3375,7 +3375,7 @@ def _slip_pool_of(snap, sport, table, books_out=None):
 
 
 def _reserve_legs(sources):
-    """The C-letter NBA / NFL legs of the snapshots a batch was built from, under the pool's own holds and age rule; [] when the pool has moved on."""
+    """The reserve legs (slip_quality.pool) of the snapshots a batch was built from, under the pool's own holds and age rule; [] when the pool has moved on."""
     out = []
     for sport in AGED_SPORTS:
         snap, hit, spare = sources.get(sport), _SLIP_POOL.get(sport), _SLIP_RESERVE.get(sport)
@@ -3528,20 +3528,20 @@ def _stages(o, stages, _filtered_by_book, before_ev, legs, ev):
     return out
 
 
-RESERVE_NOTE = "C letters are included because too few A and B picks fit this build right now."
+RESERVE_NOTE = "Too few of Grader's first-choice picks fit this build right now, so it also uses C letters or picks with a closer sportsbook price."
 
 
 def _with_reserve(stages, spare):
-    """The stage counts of a batch that used the reserve: those legs were counted as left out for their grade. Copies: the pool's own counts are shared."""
+    """The stage counts of a batch that used the reserve: those legs were counted as left out. Copies: the pool's own counts are shared."""
     out = dict(stages)
     for l in spare:
         st = dict(out.get(l["sport"]) or {})
         books = dict(st.get("books") or {})
         bk = dict(books.get(l["book"]) or {})
         why = dict(bk.get("why") or {})
-        why["grade"] = why.get("grade", 0) - 1
-        if why["grade"] <= 0:
-            why.pop("grade")
+        why[l["reserve"]] = why.get(l["reserve"], 0) - 1
+        if why[l["reserve"]] <= 0:
+            why.pop(l["reserve"])
         out[l["sport"]] = dict(st, books=dict(books, **{l["book"]: dict(bk, why=why)}))
     return out
 
@@ -3770,7 +3770,8 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
     build = lambda pool_: build_modes.build(pool_, dict(o, filtered=filtered), mode, anchor_out) if mode else sq.build(pool_, dict(o, filtered=filtered))
     b = build(legs)
     if not b["slips"] and ev_doc is None and not b.get("blocked"):
-        # never an empty batch while good legs exist: C letters are left out by choice (SLIP_DROP_C), so they fill one that has nothing else
+        # never an empty batch while usable legs exist: C letters and NBA PrizePicks sides the books put just under what the pick needs are
+        # left out by choice, so they fill a build that has nothing else
         spare = [l for l in _reserve_legs(sources) if l["book"] == o["platform"] and left_out(l) is None]
         if spare:
             more = _ranked(legs + spare)

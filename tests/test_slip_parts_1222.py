@@ -1,5 +1,5 @@
 """SLIP_QUALITY_V2 as four parts (2026-12-22): each has its own off switch, the page is told the rules in force, and a build is never empty
-while an NBA / NFL C letter could fill it (the batch then says so and its stage counts still add up)."""
+while an NBA / NFL C letter, or a side the books put just under the NBA PrizePicks floor, could fill it (the batch then says so and its stage counts still add up)."""
 import json
 from datetime import datetime, timezone
 
@@ -104,6 +104,24 @@ def test_the_members_filters_and_the_age_rule_still_apply(monkeypatch):
     workspace_api._SLIP_POOL.clear()
     _board(monkeypatch, "ABCC", age=600)
     assert not _gen(_opts(size=4))["slips"]
+
+
+def test_sides_just_under_the_book_floor_fill_an_empty_build_but_47_is_firm(monkeypatch):
+    """Saved board of Dec 23 01:35Z: the 54.7% floor alone took NBA PrizePicks 4-picks from 8 slips to none."""
+    for books, want in ((0.50, 1), (0.46, 0)):
+        snap = _board(monkeypatch, "ABBB")
+        for (_b, rid), x in snap["index"].items():
+            r = x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"])
+            if rid in ("r2", "r3"):
+                side, other = r["scout"]["side"], "under" if r["scout"]["side"] == "over" else "over"
+                r["market_chance"] = {"p_" + side: books, "p_" + other: 1 - books, "sources": 2}
+            x["rec"] = json.dumps(r)
+        workspace_api._SLIP_POOL.clear()
+        doc = _gen(_opts(size=4, count=2))
+        assert len(doc["slips"]) == want
+        st = {s["key"]: s for s in doc["pool"]["stages"]}
+        assert st["eligible"]["dropped"] == ({} if want else {"sharp_disagree": 2}) and st["line_rule"]["kept"] == doc["pool"]["legs"]
+        assert set(_letters(_gen(_opts(size=2, count=1)))) == {"r0", "r1"}
 
 
 def test_off_switch_and_other_sports_keep_no_reserve(monkeypatch):
