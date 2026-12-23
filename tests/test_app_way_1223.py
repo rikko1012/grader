@@ -61,6 +61,15 @@ class Way:
     def paid(self, result):
         self.page.evaluate("r => window.__whop.forms.at(-1).done(r)", result)
 
+    def left(self, browser=(), whop=()):
+        """Exactly these addresses were handed on: awaited, then a moment longer, so that one too many would show."""
+        for _ in range(200):
+            if (self.browser, self.whop) == (list(browser), list(whop)):
+                break
+            self.page.wait_for_timeout(40)
+        self.page.wait_for_timeout(120)
+        assert (self.browser, self.whop) == (list(browser), list(whop))
+
     def came_back(self):
         """The person is in the app again: iOS tells the page so."""
         self.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -93,8 +102,7 @@ def test_from_the_first_screen_to_paid_in_the_app_and_signed_in(way, size):
     assert "Sign in with the same Whop account to open your board." in p.locator("#in").inner_text()
     assert whop_auth.COOKIE not in {c["name"] for c in w.ctx.cookies()} and w.whop == []       # paying opened nothing
     w.tap("#in .cta")
-    p.wait_for_timeout(200)
-    assert w.whop == [LOGIN] and w.browser == []           # Whop's sign-in, once, and nothing ever left the app
+    w.left(whop=[LOGIN])                                   # Whop's sign-in, once, and nothing ever left the app
 
 
 @pytest.mark.parametrize("key", plans.DEFAULT_SHOWN)
@@ -107,8 +115,7 @@ def test_the_first_button_really_leaves_the_app(way, key):
     assert url.geturl() == plans.checkout(key) and plans.get(key).plan_id in url.path and a.inner_text().strip() == "Subscribe on Whop"
     assert a.get_attribute("aria-label") == "Subscribe on Whop, opens in your browser" and a.get_attribute("target") is None
     a.tap()
-    w.page.wait_for_function("history.state.pgTour.out")
-    assert w.browser == [plans.checkout(key)] and w.whop == []
+    w.left(browser=[plans.checkout(key)])
 
 
 def test_whoever_comes_back_from_paying_outside_finds_the_sign_in_on_top(way):
@@ -128,8 +135,7 @@ def test_whoever_comes_back_from_paying_outside_finds_the_sign_in_on_top(way):
     w.tap("[data-act='plan'][data-id='monthly']")
     w.tap("#dock .cta")
     w.on("html[data-open='in']")
-    w.tap("#whop"); w.page.wait_for_timeout(200)
-    assert w.whop == [LOGIN]
+    w.tap("#whop"); w.left(browser=[plans.checkout("monthly")], whop=[LOGIN])
     w.tap("#in .back"); w.on("html[data-open='']")
     assert w.names(ACTS)[0] == "I paid, sign me in"
 
@@ -182,10 +188,9 @@ def test_a_form_that_does_not_open_offers_the_same_plan_outside(way):
     p = w.on("body[data-state='stuck']")
     w.fits()
     assert p.locator("#finish").inner_text().strip() == "Finish in Safari"
-    w.tap("#finish"); p.wait_for_timeout(200)
-    assert w.browser == [plans.checkout("yearly")] and p.url.endswith("/pay?plan=yearly&from=app")
-    p.locator("header .link").tap(); p.wait_for_timeout(200)
-    assert w.whop == [LOGIN]
+    w.tap("#finish"); w.left(browser=[plans.checkout("yearly")])
+    assert p.url.endswith("/pay?plan=yearly&from=app")
+    p.locator("header .link").tap(); w.left(browser=[plans.checkout("yearly")], whop=[LOGIN])
 
 
 @pytest.mark.parametrize("code", whop_auth.SIGNIN_ERROR_CODES)
@@ -193,8 +198,7 @@ def test_every_sign_in_error_has_a_next_step_that_works(way, code):
     w = way("/?signin_error=" + code)
     w.on("html[data-open='in']")
     assert w.page.locator("#note").inner_text() and w.names("#in .cta") == ["Continue with Whop"]
-    w.tap("#whop"); w.page.wait_for_timeout(200)
-    assert w.whop == [LOGIN]
+    w.tap("#whop"); w.left(whop=[LOGIN])
     w.tap("#in [data-act='start']"); w.scene(0)            # or it is somebody who never paid: the tour, and the plans one tap on
     w.tap("#skip"); w.scene(4)
     w.tap("#dock .alt"); w.on("body[data-state='form']")
