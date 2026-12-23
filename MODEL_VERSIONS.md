@@ -16,6 +16,7 @@
 | CS2 | 30/99 -> 33/99 | 19/95 -> 23/95 | 10/77 -> 7/77 | 3/62 -> 3/62 | 1/48 -> 1/49 | 63/381 -> 67/382 |
 | Soccer | 36/87 -> 38/84 | 21/84 -> 24/81 | 9/72 -> 10/69 | 6/72 -> 7/64 | 5/59 -> 5/49 | 77/374 -> 84/347 |
 
+- **Back per 1.00 at the full payout table,** main page, Dec 5-21: 2-picks 0.94 -> 1.16; all five sizes weighted the same 1.10 -> 0.97, because 5-picks went from 8 won to 1.
 - **Read it as:** more 2-picks won on the main page, all sizes together level, 4- and 5-picks fewer, NBA alone no better. The 2-pick gain could still be chance: about 30 settings were
   compared on Nov 22 - Dec 4 (there 29/93 -> 38/98, all sizes 65/441 -> 76/455), and the later dates had been seen before this one was picked.
 - C letters back without the new order: 2-picks 39/124 -> 40/127, all sizes 88/579 -> 88/585, and 65/441 -> 57/439 on the earlier dates. So one switch holds both, and a missing or
