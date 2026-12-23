@@ -224,11 +224,19 @@ def mark_gone(con, tbl, lo, hi, sweep_started, at):
     return cur.rowcount
 
 
-def current_rows(con, tbl, where="", args=()):
-    """The latest revision of every row of a source table still present upstream (dicts)."""
+def each_row(con, tbl, keep=None, where="", args=()):
+    """current_rows one row at a time, in the same order; keep = the only fields the caller reads (a table of 11,000 games or
+    113,000 player rows held whole took this worker past 1 GB every half hour, Dec 23, 2026)."""
     q = ("SELECT r.data FROM lp_current c JOIN lp_rows r ON r.tbl = c.tbl AND r.skey = c.skey AND r.rev = c.rev "
          "WHERE c.tbl = ? AND c.gone_at IS NULL" + (" AND " + where if where else ""))
-    return [json.loads(x[0]) for x in con.execute(q, (tbl,) + tuple(args))]
+    for x in con.execute(q, (tbl,) + tuple(args)):
+        d = json.loads(x[0])
+        yield d if keep is None else {k: d[k] for k in keep if k in d}
+
+
+def current_rows(con, tbl, where="", args=()):
+    """The latest revision of every row of a source table still present upstream (dicts)."""
+    return list(each_row(con, tbl, None, where, args))
 
 
 # ---------------------------------------------------------------- internal identities
