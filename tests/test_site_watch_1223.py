@@ -300,6 +300,7 @@ def test_a_row_without_an_age_turns(rid):
         if change:
             f, state = facts(T0 + LOOK), sw.fresh_state()
             state["counts"] = facts(T0)["counts"]
+            state["mem"]["served"] = [T0, 40]               # people who were served up to the look before
             change(f, T0 + LOOK)
             assert judged(f, T0 + LOOK, state)[rid].level == want
     assert (wrong is None) == (not sw.BY_ID[rid].wrong)
@@ -1408,6 +1409,7 @@ def test_strangers_never_read_how_close_a_server_is_to_its_limits(watch):
         for rid in broken:
             BROKEN[rid][1](f, now)
         f["ops"]["restarts"] = [{"at": sw._iso(now - H), "commit": "bbb"}, {"at": sw._iso(now - 60), "commit": "bbb"}]
+    watch.look()
     watch.broken = everything
     watch.look(8)
     pub = sw.public(60, watch.now)
@@ -1690,9 +1692,10 @@ def test_the_pulse_is_a_real_question_at_the_front_door(monkeypatch):
 
 
 def test_people_who_are_turned_away_are_counted_as_people():
-    level = lambda n, away: sw.read_away({"all": n, "away": away}).level      # noqa: E731
-    assert level(40, 2) == "good" and level(40, 16) == "look" and level(40, 32) == "wrong" and level(7, 7) == "good", "at night seven old sign-ins say nothing"
-    assert sw.read_away(None).level == "unknown"
+    level = lambda n, away, had=40, t=T0 - LOOK: sw.read_away({"all": n, "away": away}, {"served": [t, had]}, T0).level      # noqa: E731
+    assert level(40, 2) == "good" and level(40, 16) == "look" and level(40, 32) == "wrong" and level(7, 7) == "good", "seven people say nothing"
+    assert level(40, 32, had=30) == "look" and level(40, 40, had=7) == "look" and level(40, 40, t=T0 - 2 * D) == "look", "nobody was served before either"
+    assert sw.read_away(None, {}, T0).level == "unknown"
     sw.answered("a", 401)
     assert sw._people() is None, "nothing is counted before the watch runs"
     for _ in range(500):
@@ -1701,6 +1704,23 @@ def test_people_who_are_turned_away_are_counted_as_people():
         sw.answered(who, code)
     assert sw._people() == {"all": 5, "away": 2}, "b got answers as well, and one tab is one person"
     assert sw._people() == {"all": 0, "away": 0}
+
+
+def test_old_sign_ins_at_night_are_no_alarm_and_a_release_that_breaks_the_sign_in_is(watch):
+    """Twelve people with an old sign-in stay on the site all night while the members go to bed. Then a release turns everybody away."""
+    box = SimpleNamespace(served=60)
+    watch.broken = lambda f, now: f.update(people=box.served if isinstance(box.served, (dict, type(None))) else {"all": box.served + 12, "away": 12})
+    for box.served in (60, 40, 25, 14, 9, 6, 3, 1, 0, 0, 1, 2, 5, 9, 20, 45, 80):
+        assert watch.look()["web_refused"].level in ("good", "look")
+    sw.reset()                                              # the release: a new process, its record comes from the disk
+    box.served = None                                       # ... whose first look only begins to count
+    assert watch.look()["web_refused"].level == "unknown"
+    box.served = {"all": 75, "away": 74}
+    watch.look(3)
+    assert [(k, i) for k, i, _ in watch.told()] == [("wrong", "web_refused")]
+    box.served = 70
+    watch.look(3)
+    assert [(k, i) for k, i, _ in watch.told()] == [("wrong", "web_refused"), ("over", "web_refused")]
 
 
 def test_seven_hundred_people_at_once_are_counted_right_and_cost_nothing():

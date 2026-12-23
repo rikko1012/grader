@@ -92,8 +92,10 @@ PACE_KEEP_S = 6 * M             # ... of this long: one look to the next
 SHARE_LOOK, SHARE_WRONG = 0.3, 0.6      # of the /api/ answers of the last two looks took over 1.5 s. Dec 23, 19 to 20 h UTC, by the five
                                 # minutes: 3 to 21%, and once 65% that was over five minutes later. So ten minutes, and not one bad moment
 FEW = 40                        # fewer answers than this say nothing about a share
-AWAY_LOOK, AWAY_WRONG = 0.4, 0.8        # of the people who had signed in before got nothing but refusals since the last look
-FEW_PEOPLE = 8                  # fewer people than this say nothing: at night a few old sign-ins are most of the visitors
+AWAY_LOOK, AWAY_WRONG = 0.4, 0.8        # of the people with a sign-in got nothing but refusals since the last look ...
+SERVED_LEFT = 0.25              # ... and no more than this share of the last look's served people is left: at night a few old sign-ins are
+                                # most of the visitors, and nobody is being turned away
+FEW_PEOPLE = 8                  # fewer people than this say nothing
 PEOPLE_MAX = 5000               # counted between two looks (one small number each)
 
 MIN_GAMES = 3                   # a board with this many games never ends in one step: lists end game by game
@@ -473,14 +475,18 @@ def read_pace(doc, now):
     return Seen("wrong" if over(PACE_WRONG, SHARE_WRONG) else "look" if over(PACE_LOOK, SHARE_LOOK) else "good", None, ", ".join(note))
 
 
-def read_away(doc):
+def read_away(doc, mem, now):
     """People whose browser carries our sign-in and who got nothing but refusals (401, 403, 429) since the last look. An old sign-in ends that
-    way too, so a few of them are every day's business. doc: {"all", "away"} people, None = not counted yet."""
+    way too, so it is wrong only when the people who were served until now are gone as well. doc: {"all", "away"} people, None = not counted
+    yet. mem["served"]: [time, people] of the last look that was fine; it is on the disk, so a release that breaks the sign-in is seen."""
     n, away = _num(_d(doc).get("all")), _num(_d(doc).get("away"))
     if n is None or away is None:
         return Seen("unknown", None, "Counting since the last look")
-    share = away / n if n >= FEW_PEOPLE else 0
-    return Seen("wrong" if share >= AWAY_WRONG else "look" if share >= AWAY_LOOK else "good", None,
+    share, (t, had) = away / n if n >= FEW_PEOPLE else 0, mem.get("served") or (0, 0)
+    gone = had >= FEW_PEOPLE and now - t < DAY and n - away <= SERVED_LEFT * had
+    if not (gone and share >= AWAY_WRONG):
+        mem["served"] = [now, int(n - away)]
+    return Seen("wrong" if gone and share >= AWAY_WRONG else "look" if share >= AWAY_LOOK else "good", None,
                 f"{int(away)} of {int(n)} people with a sign-in got only refusals since the last look" if away else "")
 
 
@@ -774,7 +780,7 @@ def judge(facts, state, now):
     else:
         seen.update({r.id: Seen("off", None, "No sports service here") for r in RULES if r.side == _S or r.id in ("sports_down", "sports_checks")})
     seen["web_errors"] = errors_seen(prev.get("site"), cur.get("site"), facts.get("failing") or "")
-    seen["web_refused"] = _part(read_away, facts.get("people"))
+    seen["web_refused"] = _part(read_away, facts.get("people"), mem, now)
     seen["site_slow"] = _part(read_pace, {"pulses": facts.get("pulses"), "before": prev.get("pace_before"), "after": cur.get("pace")}, now)
     seen["self_check"] = _part(read_audit, facts.get("audit"), now)
     o = _past(state.get("outside_at"), now)
@@ -877,6 +883,8 @@ def forget_future(st, now):
             mem[part] = {k: t for k, t in _d(mem[part]).items() if was(t)}
     if "had" in mem:
         mem["had"] = {k: v for k, v in _d(mem["had"]).items() if isinstance(v, list) and len(v) == 2 and was(v[0]) and _num(v[1]) is not None}
+    if "served" in mem and not (isinstance(mem["served"], list) and len(mem["served"]) == 2 and was(mem["served"][0]) and _num(mem["served"][1]) is not None):
+        del mem["served"]
     if "old_open" in mem:
         mem["old_open"] = {k: n for k, n in _d(mem["old_open"]).items() if str(k).isdigit() and _num(n) is not None}
     if "sports_read" in mem and not was(mem["sports_read"]):

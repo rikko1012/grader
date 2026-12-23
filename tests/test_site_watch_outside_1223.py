@@ -232,8 +232,10 @@ def test_what_goes_on_is_always_told_and_what_is_urgent_never_waits(hub):
     assert "Wrong now: The site does not answer" in hub.titles() and hub.mails[-1][0] - down <= out.TRIES * out.GAP_S, "on the first run that sees it"
 
 
-@pytest.mark.parametrize("rid", sorted(out.URGENT - {"drill"}))
+@pytest.mark.parametrize("rid", ["site_down", "domain_down", "sports_down", "too_slow", "watch_stopped", "keeper_down", "site_attention", "storage_attention"])
 def test_every_urgent_row_is_told_at_once_on_the_worst_day(hub, rid):
+    """site_attention stands for restarts, memory, errors, a slow site and people turned away (site_watch.BEHIND)."""
+    assert rid in out.URGENT
     hub.issues = [{"number": n + 1, "state": "closed", "title": "Over: x", "body": f"<!-- site-watch: {k} {T0 - 60 * n} -->", "labels": [out.LABEL], "assignees": [],
                    "user": {"login": out.BOT}, "created_at": iso(T0 - H), "closed_at": iso(T0 - 60), "updated_at": iso(T0 - 60)} for n, k in enumerate(SMALL[:30])]
     bad = {"site_down": lambda: hub.up.update(site=False), "domain_down": lambda: hub.up.update(domain=False), "sports_down": lambda: hub.up.update(sports=False),
@@ -290,6 +292,19 @@ def test_an_issue_the_owner_closes_is_not_opened_again_that_day(hub):
     hub.doc = lambda: hub.inside({"slip_list": 600})
     hub.look()
     assert hub.titles() == ["Wrong now: " + SLIPS] and len(hub.mails) == 2 and len(hub.issues) == 1
+
+
+def test_a_further_restart_is_told_although_the_owner_closed_the_issue(hub):
+    began = hub.now - 60
+    hub.doc = lambda: hub.inside({"site_attention": (hub.now - began, hub.now - began, 1)})
+    hub.look()
+    hub.close(1)
+    hub.look()
+    assert len(hub.mails) == 1
+    again = hub.now
+    hub.doc = lambda: hub.inside({"site_attention": (hub.now - began, hub.now - again, 2)})
+    hub.look()
+    assert hub.titles() == ["Wrong now: The site needs attention"] and hub.mails[1][1].startswith("Again, the 2nd time in 24 hours: ")
 
 
 def test_an_outage_the_owner_closed_is_told_when_the_next_one_comes(hub):
@@ -400,11 +415,10 @@ def test_a_comment_that_is_refused_becomes_a_new_issue(hub):
     hub.fail.clear()
     hub.look()
     assert "Told: Again, the 3rd time in 24 hours: The site needs attention" in hub.said
-    mails = len(hub.mails)
     for _ in range(3):
         hub.doc = hub.inside({"site_attention": (hub.now, hub.now - hub.mails[-1][0] + 60, 3)})
         hub.look()
-    assert len(hub.mails) == mails and len(hub.issues) == 2, "the old issue, still open and locked, does not speak up again at every run"
+    assert len(hub.mails) == 3 and len(hub.issues) == 2, "the old issue, still open and locked, does not speak up as well"
 
 
 def test_words_come_from_our_own_table(hub):
@@ -482,6 +496,15 @@ def test_a_watch_that_answers_or_looks_again_during_the_run_is_fine(hub):
         hub.doc = lambda: hub.inside() if hub.now > t0 + 200 else first
         hub.look()
         assert hub.issues == [] and hub.now >= t0 + 3 * out.GAP_S
+
+
+def test_a_site_that_came_back_during_the_run_is_given_time(hub):
+    """A release: three tries without an answer, then the site is there and its watch is not ready yet."""
+    back = hub.now + 3 * out.GAP_S - 1
+    hub.up["site"] = hub.up["domain"] = lambda: hub.now >= back
+    hub.doc = (503, None)
+    hub.look()
+    assert hub.issues == [] and "could not be read (2 tries, the last answer HTTP 503)" in hub.said
 
 
 def test_a_site_that_does_not_know_the_watch_yet_is_a_release_on_its_way(hub):
