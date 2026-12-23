@@ -23,7 +23,7 @@ SHOWN = """()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(t
 TOP = """()=>{const c=document.getElementById('hub-center'),s=c&&c.scrollHeight>c.clientHeight+2&&getComputedStyle(c).overflowY!=='visible'?c:document.scrollingElement,t=s===c?c.getBoundingClientRect().top:0;
  const r=[...document.querySelectorAll('#hub-rows>tr[data-record]')].find(x=>x.getBoundingClientRect().bottom>t+1);return [r.dataset.record,Math.round(r.getBoundingClientRect().top),Math.round(s.scrollTop)]}"""
 DRAWN = """async()=>{await new Promise(r=>{requestAnimationFrame(()=>requestAnimationFrame(r));setTimeout(r,300)});const h=innerHeight;
- return [...document.querySelectorAll('#hub-rows>tr[data-record]')].filter(r=>{const b=r.getBoundingClientRect();return b.bottom>0&&b.top<h}).every(r=>r.querySelector('.h-c-line').checkVisibility({contentVisibilityAuto:true}))}"""
+ return [...document.querySelectorAll('#hub-rows>tr[data-record]')].filter(r=>{const b=r.getBoundingClientRect();return b.bottom>0&&b.top<h}).every(r=>r.querySelector('.h-player').checkVisibility({contentVisibilityAuto:true}))}"""
 DOWN = """()=>{const c=document.getElementById('hub-center'),s=c&&c.scrollHeight>c.clientHeight+2&&getComputedStyle(c).overflowY!=='visible'?c:document.scrollingElement;s.scrollTop=900}"""
 
 
