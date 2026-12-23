@@ -315,6 +315,52 @@ def test_the_filters_in_use_stand_over_the_cards(browser, v3):
         c.close()
 
 
+@pytest.mark.parametrize("width", [320, 402])
+def test_the_star_and_every_tool_take_a_thumb(browser, v3, width):
+    """the star was 31 px high under the next row's cell; the line of counts lay over Refresh and took its taps; the tools were 36 px high"""
+    c, p = nba(browser, v3, width)
+    try:
+        star = p.evaluate(TAP, ["tr.pg-card .h-star"])
+        assert star and all(w >= 43 and h >= 43 for _, w, h in star), star
+        p.locator(".pg-board-tools").click()
+        for sel in (".h-refresh", "#hub-filters-toggle", "#hub-views-toggle", "#hub-sort-dir", ".h-viewmode>button"):
+            taps = p.evaluate(TAP, ["#hub-board-section " + sel])
+            assert taps and all(w >= 35 and h >= 40 for _, w, h in taps), (sel, taps)
+        assert p.locator("#hub-platform>button").first.bounding_box()["width"] >= 44
+        sent = p.sent.count("board")
+        p.locator("#hub-board-section .h-refresh").click()                                         # its middle, not a script's click
+        p.wait_for_timeout(1500)
+        assert p.sent.count("board") > sent
+    finally:
+        c.close()
+
+
+def test_a_wide_edge_stays_in_its_strip_on_the_narrowest_phone(browser, v3):
+    c, p = nba(browser, v3, 320)
+    try:
+        got = p.evaluate("""()=>{const e=document.querySelector('tr.pg-card .h-edge'),b=e.querySelector('b'),strip=e.closest('td').getBoundingClientRect();b.textContent='+10.0';
+          const r=e.getBoundingClientRect();return [r.left-strip.left,strip.right-r.right]}""")
+        assert min(got) >= 1, got
+    finally:
+        c.close()
+
+
+def test_undo_stands_beside_the_message(browser, v3):
+    """a message of three lines ran under its own Undo button"""
+    c, p = nba(browser, v3, 402)
+    try:
+        for name in ("Marlon Reyes", "Teo Lindqvist"):
+            card(p, name).locator(".h-add").click()
+            p.wait_for_function("document.querySelector('#u-toast.on .u-toast-undo')")
+            p.wait_for_timeout(300)
+        got = p.evaluate("""()=>{const t=document.getElementById('u-toast'),u=t.querySelector('.u-toast-undo').getBoundingClientRect(),box=t.getBoundingClientRect(),r=document.createRange();
+          r.selectNodeContents([...t.childNodes].find(n=>n.nodeType===3&&n.textContent.trim()));const l=[...r.getClientRects()];
+          return {lines:l.length,under:l.filter(q=>q.right>u.left+1&&q.bottom>u.top+1&&q.top<u.bottom-1).length,inside:u.top>=box.top&&u.bottom<=box.bottom&&u.right<=box.right,h:u.height}}""")
+        assert got["lines"] >= 2 and got["under"] == 0 and got["inside"] and got["h"] >= 44, got
+    finally:
+        c.close()
+
+
 def test_search_opens_from_the_top_bar_and_filters_the_cards(browser, v3):
     """Dec 23: the two-row head hid the field, so the top bar's search button did nothing"""
     c, p = nba(browser, v3, 390)
@@ -339,13 +385,26 @@ def test_a_new_stake_reaches_the_card_on_the_next_read(browser, v3):
         stake = f"document.querySelector('#hub-rows>tr[data-record=\"{key}\"] .pc-stake')?.textContent"
         assert p.evaluate(stake) != "Stake 0.3U"
 
-        def change(route):
-            got = route.fetch()
-            doc = got.json()
-            for r in doc.get("records", []):
+        def change(route):                                                                       # the board's next answer: the same lines, one stake changed
+            box = []
+
+            class Kept:
+                request = route.request
+
+                @staticmethod
+                def fulfill(**k):
+                    box.append(json.loads(k["body"]))
+
+                @staticmethod
+                def fallback():
+                    box.append(None)
+            answers([])(Kept)
+            if not box or box[0] is None:
+                return route.fallback()
+            for r in box[0]["records"]:
                 if "|".join((r["sport"], r["offer"]["platform"], str(r["offer"]["offer_id"]))) == key:
                     r["scout"]["units"] = 0.3
-            route.fulfill(response=got, json=doc)
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(dict(box[0], version="t2")))
         p.route("**/api/upgrade/board?*", change)
         p.evaluate("document.querySelector('.h-toolbar [data-hub=refresh]').click()")
         p.wait_for_function(stake + "==='Stake 0.3U'", timeout=15000)
