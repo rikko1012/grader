@@ -2163,7 +2163,7 @@ def _comparison_body(h, sport, snap, body):
     return _with_comparison(sport, snap, body)
 
 
-def _with_comparison(sport, snap, body):
+def _with_comparison(sport, snap, body, ahead=0.0):
     if os.getenv("SCOUT_RESEARCH_1220") == "0":
         return body
     if sport in ("nba", "nfl") and not snap.get("exchange_on"):
@@ -2173,7 +2173,7 @@ def _with_comparison(sport, snap, body):
         return body
     try:
         import supplemental_quotes
-        return supplemental_quotes.attach(sport, snap, body)
+        return supplemental_quotes.attach(sport, snap, body, ahead=ahead)
     except Exception:
         return body
 
@@ -2210,13 +2210,14 @@ def _league_board(srv, sport):
     """(board body, its snapshot, its listing view) of NBA / NFL as a v3 member reads it; (None, None, None) with no board. The same
     steps, in the same order, as get_board's own path; it runs behind the readers, so each grading step is waited for here."""
     import workspace_listings
+    import workspace_ready
     snap = _adapter(sport).snapshot(srv, sport)
     listing = workspace_listings.view(srv, sport, snap)
     if not (listing or snap):
         return None, None, None
     body = grade_every.board_body(sport, _held_body(sport, (listing or snap)["body"], snap), wait=True)
     if snap:
-        body = grade_every.tail_body(sport, body, _with_comparison(sport, snap, body), wait=True)
+        body = grade_every.tail_body(sport, body, _with_comparison(sport, snap, body, workspace_ready.LEAD_S), wait=True)
     return body, snap, listing
 
 

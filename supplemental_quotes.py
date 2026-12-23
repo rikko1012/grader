@@ -25,7 +25,7 @@ _PRICE = {"novig": "ask", "kalshi": "ask", "polymarket": "ask",
           "dabble": "raw", "sleeper": "multiplier", "splash": "chance", "hotstreak": "multiplier", "epick": "decimal",
           "betrivers": "decimal", "unibet_au": "decimal", "fanduel": "decimal", "bovada": "decimal",
           "hardrockbet": "decimal", "draftkings": "decimal"}
-_AGE = {"novig": 180, "kalshi": 900, "polymarket": 900, "dabble": 900,
+_AGE = {"novig": novig_quotes.TTL, "kalshi": 900, "polymarket": 900, "dabble": 900,
         "sleeper": 900, "splash": 900, "hotstreak": 1200, "epick": 1200}
 _LOCKS = {s: threading.Lock() for s in SPORTS}
 CACHE = {}
@@ -43,6 +43,7 @@ BOARD_AGE = 1800
 CARD_ROWS = 7000                    # rows of one sport kept for its cards (c[7]); the board body gets far fewer (_body_rows)
 BODY_SHARE = 0.03                   # what the rows this release adds may grow a board body by
 MARGIN_S = 15.0                     # a price that ends sooner than this is left out of a build (60 s for prices kept over 10 minutes)
+LATE_S = 8.0                        # a finished build with less life left than this is cut again: only the prices that ended leave
 
 
 def keep_on():
@@ -272,9 +273,13 @@ def _keep(sport, body, data, flags, now, until, result, hard=None, tail=None):
     CACHE[sport] = (body, data, flags, now, until, result, until if hard is None else hard, tail)
 
 
-def _fresh(current, body, data, flags, now):
+def _fresh(current, body, data, flags, now, ahead=0.0):
     return (current and current[0] is body and current[1] is data and current[2] == flags
-            and current[3] <= now < current[4])
+            and current[3] <= now and now + ahead < current[4])
+
+
+def _row_end(r):
+    return datetime.fromisoformat(r["offer"]["expires_at"].replace("Z", "+00:00")).timestamp()
 
 
 def _limit(sport, snap):
@@ -322,12 +327,14 @@ def _carry(sport, snap, body, data, flags, now, current):
     return CACHE[sport]                 # refresh time = now: served only while the build runs
 
 
-def attach(sport, snap, body, clock=time.time):
+def attach(sport, snap, body, clock=time.time, ahead=0.0):
     """The board body with price-only comparison rows appended. prices-fix-1221: one build per sport at a time (single
     flight). While it runs, other readers get the last attached body for the same board bytes and switches (never past its
     earliest row expiry or board age limit), else wait at most WAIT_S for it, else get the board as it is. Every fail-closed
     outcome (budgets, unavailable board, an error) is kept NEGATIVE_S s (inputs changed mid-build: CHANGED_S), so it is not
-    rebuilt per request; an unchanged result keeps its bytes object (send_shared's ETag / compressed copy stay valid)."""
+    rebuilt per request; an unchanged result keeps its bytes object (send_shared's ETag / compressed copy stay valid).
+    ahead: a background pass (workspace_ready) makes rows that end within this many seconds again now. It used to get the old rows back
+    as fresh until the second they ended, so the next answer could never be ready in time and a reader waited for the build."""
     if (not snap or sport not in _LOCKS or not isinstance(body, bytes)
             or os.getenv("SCOUT_RESEARCH_1220") == "0" or os.getenv("SCOUT_PRICE_COMPARISON") == "0"):
         return body
@@ -337,7 +344,7 @@ def attach(sport, snap, body, clock=time.time):
         data = novig_quotes.snapshot(sport, now)
         flags = _inputs(sport, now)
         current = CACHE.get(sport)
-        if _fresh(current, body, data, flags, now):
+        if _fresh(current, body, data, flags, now, ahead):
             return current[5]
         stale = _last(current, body, data, flags, now)
         with _GUARD:
@@ -474,8 +481,15 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
                 result = body[:-1] + (tail if shown is rows else _tail(shown)) + b"}"
                 if previous and previous[0] is body and previous[5] == result:
                     result = previous[5]        # only card rows changed: the board's own bytes object stays
-    until = min(until, hard)
     finish = clock()
+    if rows and keep_on() and now <= finish < stamp + age and hard - finish < LATE_S:
+        # Dec 23, 2026: on a busy server a build of 33 s outlived its first price, and the board went out without one of 4,096 rows.
+        rows = [r for r in rows if _row_end(r) > finish + LATE_S]
+        hard = min([stamp + age] + [_row_end(r) for r in rows])
+        shown = _body_rows(sport, rows, len(body)) if prop_lines_all.on() else rows
+        tail = _tail(rows) if rows else b""
+        result = body[:-1] + (tail if shown is rows else _tail(shown)) + b"}" if rows else body
+    until = min(until, hard)
     later = novig_quotes.snapshot(sport, finish)
     if not now <= finish < until or later is not data or _inputs(sport, finish) != flags:
         newer = _inputs(sport, finish)

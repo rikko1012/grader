@@ -119,8 +119,8 @@ def test_carried_prices_end_at_their_own_time_and_with_the_switch(monkeypatch):
     cur, new = sq.CACHE["nba"], raw[:-1] + b',"made":2}'
     args = "nba", dict(snap, body=new), new, None, flags()
     data = cur[1]
-    assert sq._carry(*args[:3], data, flags(), T + 178, cur)[0] is new
-    assert sq._carry(*args[:3], data, flags(), T + 179, cur) is cur                          # Novig: 180 s after its read
+    assert sq._carry(*args[:3], data, flags(), T - 2 + n.TTL, cur)[0] is new
+    assert sq._carry(*args[:3], data, flags(), T - 1 + n.TTL, cur) is cur                    # Novig: TTL s after its read
     assert sq._carry(*args[:3], None, flags(), T + 5, cur) is cur                            # withdrawn
     assert sq._carry(*args[:3], data, flags(switches=(("fanduel",), ("0",))), T + 5, cur) is cur
 
@@ -139,6 +139,46 @@ def test_one_price_about_to_end_does_not_end_the_others(monkeypatch):
     assert sq.CACHE["nba"][6] >= T + 100 or sq.CACHE["nba"][6] == pytest.approx(T + 100)
 
 
+def _two(ends, stays):
+    """A board with one NBA line and two Kalshi prices of it that end at these times."""
+    e, m, r = seed("nba")
+    raw, snap = board(r)
+    ev = json.loads(raw)["records"][0]["event"]
+    from tests.test_comparison_prices_1221 import quote
+    first = quote("nba", source_id="k:1", book="kalshi", kind="ask", teams=ev["teams"], start=n.nv.timestamp(ev["start_utc"]).timestamp(), line=5.5,
+                  over=.5, under=.52, expires=ends)
+    return raw, snap, [first, dict(first, source_id="k:2", line=6.5, expires=stays)]
+
+
+def test_a_build_that_outlives_its_first_price_keeps_all_the_others(monkeypatch):
+    """Live, December 23 17:53Z: a build took 33 s on the busy server and the NFL board came without one of its 4,096 price rows."""
+    raw, snap, quotes = _two(T + 20, T + 500)
+    monkeypatch.setattr(sq, "_other", lambda *a: quotes)
+    monkeypatch.setattr(sq, "_inputs", lambda s, now: flags())
+    clock = iter([T] + [T + 33] * 9)
+    got = json.loads(sq.attach("nba", snap, raw, lambda: next(clock)))
+    assert [r["offer"]["line"] for r in got["comparison_rows"]] == [6.5] and sq.CACHE["nba"][6] == T + 500
+    assert T + 33 < sq.CACHE["nba"][4] <= T + 45
+    sq.CACHE.clear()
+    clock = iter([T] + [T + 1000] * 9)                                          # every price ended meanwhile: none is shown
+    assert sq.attach("nba", snap, raw, lambda: next(clock)) is raw
+    sq.CACHE.clear()
+    monkeypatch.setenv("SCOUT_PRICE_ROWS_KEEP", "0")
+    clock = iter([T] + [T + 33] * 9)
+    assert sq.attach("nba", snap, raw, lambda: next(clock)) is raw              # as it was
+
+
+def test_the_background_pass_makes_rows_again_before_they_end(monkeypatch):
+    raw, snap, quotes = _two(T + 40, T + 500)
+    monkeypatch.setattr(sq, "_other", lambda *a: quotes)
+    monkeypatch.setattr(sq, "_inputs", lambda s, now: flags())
+    first = sq.attach("nba", snap, raw, lambda: T)
+    assert sq.CACHE["nba"][6] == T + 40 and sq.attach("nba", snap, raw, lambda: T + 30) is first      # a reader: still fresh
+    assert sq.attach("nba", snap, raw, lambda: T + 20, ahead=12.0) is first                         # a pass long before the end: too
+    later = sq.attach("nba", snap, raw, lambda: T + 30, ahead=12.0)
+    assert [r["offer"]["line"] for r in json.loads(later)["comparison_rows"]] == [6.5] and sq.CACHE["nba"][6] == T + 500
+
+
 def test_one_slow_novig_read_keeps_the_last_prices_until_their_own_end():
     e, m, _ = seed()
     held = n.SLOTS["nba"]["data"] = n.parse("nba", [e], [m], T - 1, T)
@@ -151,7 +191,7 @@ def test_one_slow_novig_read_keeps_the_last_prices_until_their_own_end():
     slot = n.SLOTS["nba"]
     assert n.snapshot("nba", T) is held and held["at"] == T - 1                 # its own read time, never a new one
     assert n.snapshot("nba", T - 1 + n.TTL) is None
-    assert slot["next"] == T + n.POLL and n.health()["nba"]["error"] == "budget"
+    assert slot["next"] == T + 30 and n.health()["nba"]["error"] == "budget"     # once more soon: the next turn may come too late
     for i in range(5):                                                          # our own clock: the ordinary turn, not 48 minutes
         n._swap(("nba",), {}, n.Failure("budget"), T)
     assert n.SLOTS["nba"]["next"] == T + n.POLL
