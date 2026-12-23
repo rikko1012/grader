@@ -34,6 +34,7 @@ from urllib.parse import parse_qs, quote, urlparse
 import time
 from datetime import datetime, timedelta, timezone
 
+import cpumap                   # what keeps this process busy (admin page only)
 import live_offer_controls
 import scout_flags
 
@@ -3250,7 +3251,9 @@ def memprof(action):
     if action == "exceptions":
         return {"memory": _memory_report(), **_scan_exceptions()}
     if action == "map":                           # Dec 23, 2026: what holds the memory, store by store (made in the background)
-        return __import__("memmap").view(str(BASE))
+        return dict(__import__("memmap").view(str(BASE)), spent=__import__("spent").STATS)
+    if action == "cpu":                           # ... and what the processor time went into: threads, places in the code, routes
+        return cpumap.view()
     if action == "containers":
         return {"memory": _memory_report(), "containers": _scan_containers()}
     if action == "stop":
@@ -5912,6 +5915,8 @@ class Handler(BaseHTTPRequestHandler):
         data = body if isinstance(body, bytes) else json.dumps(body, default=str).encode()
         STATS["requests"] += 1
         STATS["ms_total"] += (time.time() - getattr(self, "_t0", time.time())) * 1000
+        if hasattr(self, "_c0"):
+            cpumap.answer(getattr(self, "command", None), self.path, code, self._t0, (time.thread_time() - self._c0) * 1000)
         if self.path.startswith("/api/search"):        # server-side seconds: request received -> response sent
             SEARCH_TIMES.append(round(time.time() - getattr(self, "_t0", time.time()), 3))
         if code >= 500:
@@ -6067,7 +6072,7 @@ class Handler(BaseHTTPRequestHandler):
         if ai_shield.enabled():
             ok, retry_after, reason = ai_shield.check(self.client_ip(), urlparse(self.path).path)
             if not ok and not self._shield_exempt(reason):
-                self._t0 = time.time()
+                self._t0, self._c0 = time.time(), time.thread_time()
                 if reason == "cooldown":
                     return self.send(429, {"error": "Too many requests"}, headers={"Retry-After": str(retry_after)})
                 return self.send(404, {"error": "not found"})
@@ -6085,7 +6090,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             path = urlparse(self.path).path
             if path.startswith("/auth/") or path == "/admin" or path.startswith("/admin/"):
-                self._t0 = time.time()
+                self._t0, self._c0 = time.time(), time.thread_time()
                 return self.send(405, {"error": "method not allowed"}, headers={"Allow": "GET"})
             return self.do_GET()
         finally:
@@ -6098,7 +6103,7 @@ class Handler(BaseHTTPRequestHandler):
         return sfx if sfx and self.load_test() else None
 
     def _do_get(self):
-        self._t0 = time.time()
+        self._t0, self._c0 = time.time(), time.thread_time()
         REQUESTS_SEEN[0] += 1
         self._sess, self._renew = False, None           # per request (a kept-alive connection reuses this handler)
         self._sent = False
@@ -7982,7 +7987,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         """Same failure handling as do_GET (audit 54: an exception here dropped the connection with no response)."""
-        self._t0 = time.time()                          # bug sweep 2026-11-06 #26: per request, as do_GET (kept-alive
+        self._t0, self._c0 = time.time(), time.thread_time()   # bug sweep 2026-11-06 #26: per request, as do_GET (kept-alive
         self._sent = False                              # handler: server time was measured from the previous request)
         self._seo_index = False                         # seo-1210: a POST answer is never a public page
         REQUESTS_SEEN[0] += 1
@@ -8332,6 +8337,9 @@ if __name__ == "__main__":
                                                                            __import__("workspace_api")._league_snapshot),
                      kwargs={"ready": lambda: WARM_START["finished"]}, daemon=True, name="leagues-ready").start()
     threading.Thread(target=__import__("workspace_api").autobuild_warm_forever, args=(sys.modules[__name__],), daemon=True, name="autobuild-warm").start()
+    # spent-1223 (SCOUT_SPENT): copies made from a board that has been replaced leave memory within half a minute, not when somebody asks again
+    threading.Thread(target=__import__("spent").run_forever, args=(sys.modules[__name__],), daemon=True, name="spent-copies").start()
+    threading.Thread(target=cpumap.run_forever, daemon=True, name="cpu-map").start()
     # potd-1 (SCOUT_POTD): the Pick of the Day pass - chooses, freezes and settles each sport's POTD from the boards' own snapshots,
     # every few minutes, never on a member request (the route reads the frozen store only). Off = the thread idles.
     __import__("potd").start(sys.modules[__name__], ready=lambda: WARM_START["finished"])

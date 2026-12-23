@@ -2209,7 +2209,8 @@ def _ready_board(srv, sport):
     if sport in ("cs2", "lol"):
         snap = dict(snap)                               # their one snapshot slot is overwritten in place by the next build
     body = grade_every.board_body(sport, _held_body(sport, snap["body"], snap), wait=True)
-    return grade_every.tail_body(sport, body, _with_comparison(sport, snap, body, workspace_ready.LEAD_S), wait=True), snap
+    return grade_every.tail_body(sport, body, _with_comparison(sport, snap, body, workspace_ready.LEAD_S if workspace_ready.behind() else 0.0),
+                                 wait=True), snap
 
 
 def _league_board(srv, sport):
@@ -2223,7 +2224,7 @@ def _league_board(srv, sport):
         return None, None, None
     body = grade_every.board_body(sport, _held_body(sport, (listing or snap)["body"], snap), wait=True)
     if snap:
-        body = grade_every.tail_body(sport, body, _with_comparison(sport, snap, body, workspace_ready.LEAD_S), wait=True)
+        body = grade_every.tail_body(sport, body, _with_comparison(sport, snap, body, workspace_ready.LEAD_S if workspace_ready.behind() else 0.0), wait=True)
     return body, snap, listing
 
 

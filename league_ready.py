@@ -266,6 +266,7 @@ def refresh(srv, sport, make, snapshot):
     """One pass for one league: its board (a build that is due is waited for here, not by a member), then the finished answer. Nothing
     changed = only the time moves on. A failure keeps the last answer until its own limits end."""
     t0 = time.time()
+    wr._BEHIND.on = True                                            # workspace_ready.behind(): work a reader never waits for
     try:
         if sport == "cs2" and _feeds_due(srv):
             return False
@@ -292,6 +293,7 @@ def refresh(srv, sport, make, snapshot):
         STATS["errors"] += 1
         return False
     finally:
+        wr._BEHIND.on = False
         _DUE.discard(sport)
 
 
