@@ -1,0 +1,31 @@
+<!--part:hero--><section class="hero" id="experience"><div class="wrap hero-in">
+<div class="hero-t"><!--if:SITEPROOF--><!--if:RATING--><a class="pill" href="/reviews"><span class="star" aria-hidden="true">★</span><span class="sr-only">Rated </span><b>{{RV_AVG}}</b><span class="sr-only"> out of 5 </span><span>from {{RV_N}} member reviews</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></a><!--/if:RATING--><!--/if:SITEPROOF-->{{WHOP_PILL}}
+<h1><b>Every player prop.</b> <b>Every app.</b> <span>One graded board.</span></h1>
+<p class="hero-s">{{SPORT_LEAD}}. Tap a line for its projection, its chance and its grade.</p>
+<div class="act" id="hero-cta"><a class="btn btn-lg" href="{{JOIN_URL}}">Join Prop Grader</a></div>
+<p class="micro">Monthly {{PRICE_M}}/mo · Cancel anytime<!--if:PLANS--> · <a href="#plans">All plans</a><!--/if:PLANS--></p>
+<p id="signin-error" class="err" role="alert" hidden></p></div>
+<div class="stage" id="stage">
+<div class="deck"><picture><source media="(min-width:1180px)" srcset="/landing/home-board-1180.webp 1x, /landing/home-board-2360.webp 2x"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" width="1180" height="518" decoding="async" alt="The same board on a computer: seven CS2 headshots lines, each with its side, chance, grade, past results and edge."></picture></div>
+<div class="phone" id="phone">
+<i class="ph-shadow" aria-hidden="true"></i>
+<i class="ph-btn b1" aria-hidden="true"></i><i class="ph-btn b2" aria-hidden="true"></i><i class="ph-btn b3" aria-hidden="true"></i><i class="ph-btn b4" aria-hidden="true"></i>
+<div class="ph-metal" aria-hidden="true"><i class="ant a1"></i><i class="ant a2"></i><i class="ant a3"></i><i class="ant a4"></i><i class="ant a5"></i><i class="ant a6"></i></div>
+<div class="ph-glass" aria-hidden="true"></div>
+<div class="ph-screen">
+<svg class="ph-status" viewBox="0 0 402 50" aria-hidden="true" focusable="false"><rect width="402" height="50" fill="#0c0e11"/><rect x="139" y="11" width="124" height="35" rx="17.5" fill="#000"/><circle cx="245" cy="28.5" r="5.2" fill="#0a0d16"/><circle cx="245" cy="28.5" r="3" fill="#0e1424"/><circle cx="244" cy="27.5" r="1" fill="#33456f" opacity=".7"/><text class="ph-time" x="71" y="34.6" text-anchor="middle">9:41</text><g fill="#fff"><rect x="299" y="30.6" width="3.2" height="4.4" rx="1"/><rect x="303.9" y="28.2" width="3.2" height="6.8" rx="1"/><rect x="308.8" y="25.6" width="3.2" height="9.4" rx="1"/><rect x="313.7" y="23" width="3.2" height="12" rx="1"/></g><g transform="translate(8 0)"><g fill="none" stroke="#fff" stroke-width="2.5"><path d="M318.2 27.4A12.4 12.4 0 0 1 335.8 27.4"/><path d="M321.2 30.4A8.2 8.2 0 0 1 332.8 30.4"/></g><path d="M327 36.2l-3-3a4.2 4.2 0 0 1 6 0z" fill="#fff"/><rect x="343.5" y="23" width="24" height="12" rx="3.7" fill="none" stroke="#fff" stroke-opacity=".42"/><rect x="345.5" y="25" width="20" height="8" rx="2.1" fill="#fff"/><path d="M369.2 27v4a2.2 2.2 0 0 0 0-4z" fill="#fff" fill-opacity=".45"/></g></svg>
+<div class="vid" id="vid-box">
+<img class="vid-still" src="/landing/board-first-poster.webp" width="804" height="1592" decoding="async" fetchpriority="high" alt="The member app on a phone, open on its main board. The first line is a CS2 player’s Headshots, Under 29.5: a 58.1% chance, grade B and a projection of 28.2, with past results under it. Saved Dec 22, 2026.">
+<video class="vid-v" id="vid" width="600" height="1188" muted loop playsinline preload="none" aria-label="The member app in use, saved Dec 22, 2026. One tap on the first line opens its card: Under 29.5, a 58.1% chance, grade B, a projection of 28.2, then the chart of its last ten results. Then back to the board."><source src="/landing/board-first.mp4" type="video/mp4"><source src="/landing/board-first.webm" type="video/webm"></video>
+<i class="tap" id="tap" aria-hidden="true"></i>
+</div>
+<div class="ph-home" id="ph-home" aria-hidden="true"><i></i></div>
+<i class="ph-shine" aria-hidden="true"></i>
+</div>
+</div>
+<button type="button" class="ph-pause" id="ph-pause" aria-pressed="false"><i aria-hidden="true"></i><span>Pause</span></button>
+</div>
+</div></section><!--/part:hero-->
+<!--part:strip--><section class="pf" aria-label="Prop Grader at a glance"><div class="wrap"><ul>
+<li><b>{{SPORT_N}}</b><em>sports and esports</em><small>{{SPORT_SHORT}}</small></li><li><b>{{APP_N}}</b><em>pick’em apps</em><small>Each app’s own line, side by side</small></li><li><b>1</b><em>graded board</em><small><!--if:BOOKS-->Sportsbook prices beside NBA and NFL props<!--/if:BOOKS--></small></li>
+</ul></div></section><!--/part:strip-->

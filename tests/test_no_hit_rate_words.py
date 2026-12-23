@@ -26,7 +26,7 @@ ADMIN_ONLY = {"diagnostics.html", "lol_admin.html", "learning.html", "reviews-ad
 # and SEO builders, POTD, the two-map history block, LoL slips)
 MEMBER_PY = ("landing_v3.py", "landing_multi.py", "landing_multi2.py", "landing_multi3.py", "seo.py", "public_record.py", "records.py", "potd.py", "ui_v3.py", "workspace_lol.py",
              "workspace_sports.py", "workspace_expansion.py", "workspace_api.py", "slip_quality.py", "two_map_history.py",
-             "sports/results_public.py", "sports/picks.py", "lol/center/slips.py")
+             "sports/results_public.py", "sports/picks.py", "lol/center/slips.py", "home_hero.py")
 PY_ALLOW = {
     ("potd.py", "hit rate|unconfirmed|not confirmed|unverified|line moved"),      # potd.BANNED: the ban list itself
     ("workspace_api.py", "  hit rates: a row could not be filled: "),              # a server log line (stderr), never on a page

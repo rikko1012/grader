@@ -67,6 +67,7 @@ import whop_auth
 import plans                    # membership plans shown on the site (display only; access stays whop_auth)
 import reviews                  # member reviews (/reviews): its own SQLite file + photo store; never grades
 import ui_v3                    # v3 interface, SCOUT_UI_V3 / owner preview only (web/UI_V3.md); display only, off = nothing changes
+import landing_media            # home-hero-1222: the public pages' recording of the app, with byte ranges
 import legal                    # legal-1210: /terms /privacy /contact (static public pages, always on)
 import ai_shield
 import seo                      # seo-1210: robots / sitemap / icons / sport pages / X-Robots-Tag (SCOUT_SEO; off = nothing changes)
@@ -6097,6 +6098,8 @@ class Handler(BaseHTTPRequestHandler):
                 return seo.handle_get(self, sys.modules[__name__], u.path)
             if u.path in LANDING_IMAGES:
                 return self.send(200, web_file(u.path.lstrip("/")), "image/webp", {"Cache-Control": "public, max-age=86400"})
+            if landing_media.handles(u.path):           # the public pages' recording of the app: byte ranges, or an iPhone never plays it
+                return landing_media.handle_get(self, sys.modules[__name__], u.path)
             if u.path in BOOK_LOGOS:
                 f, ct = BOOK_LOGOS[u.path]
                 return self.send(200, web_file(f), ct, {"Cache-Control": "public, max-age=604800"})
