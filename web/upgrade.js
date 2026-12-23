@@ -1619,7 +1619,9 @@
   }
   // Same exact identity for prefetched, in-flight and already returned cards.
   const researchKey = rec => JSON.stringify([rec.sport, rec.offer.platform, rec.offer.offer_id, rec.offer.revision,
-    rec.scout.read_rev, rec.event.id, rec.player.key, rec.market.stat, rec.market.period, rec.offer.line]);
+    rec.scout.read_rev, rec.event.id, rec.player.key, rec.market.stat, rec.market.period, rec.offer.line,
+    // A warm board can have the same price and forecast as the cold response.
+    rec.sport === "dota" && !!rec.history?.l5?.n]);
   function cachedResearch(rec, k = researchKey(rec)) {
     const had = R.lines[k], age = had && Date.now() - had.at;
     return had && age >= 0 && age < 15000 && researchKey(had.doc.record) === k ? had.doc : null;

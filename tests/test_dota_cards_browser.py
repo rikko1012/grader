@@ -411,7 +411,8 @@ def test_flag_off_keeps_the_old_stats_tab_and_sentences(browser, env, monkeypatc
         c.close()
 
 
-def test_phone_dota_history_recovers(browser, env, monkeypatch):
+@pytest.mark.parametrize("mode", ["board", "open", "removed"])
+def test_phone_dota_history_recovers(browser, env, monkeypatch, mode):
     """A cold first response may have lines without history. Recover with no manual navigation."""
     import copy
     monkeypatch.setenv("SCOUT_BOARD_H2H", "1")
@@ -426,10 +427,23 @@ def test_phone_dota_history_recovers(browser, env, monkeypatch):
     def respond(route):
         calls.append(1)
         first=len(calls)==1
-        route.fulfill(json=dict(sport="dota",records=waiting if first else ready,platforms=PLATFORMS,
+        route.fulfill(json=dict(sport="dota",records=waiting if first else ([] if mode=="removed" else ready),platforms=PLATFORMS,
              feeds={"underdog":{"state":"ok","history_pending":first}}))
     c=context(browser,env,PHONE)
     try:
+        reads=[]
+        def line(route):
+            reads.append(len(calls))
+            if len(reads)==1:
+                route.fulfill(status=502,body="upstream busy")
+                return
+            doc=route.fetch().json()
+            if len(calls)==1:
+                doc["record"]=waiting[0]
+                doc["history"]={"series":[],"tally":None,"avg":None}
+                doc["player_data"]=None
+            route.fulfill(json=doc)
+        c.route("**/api/upgrade/line?*",line)
         c.route("**/api/upgrade/board?sport=dota*",respond)
         page=c.new_page()
         page.goto(env.url+"/#/board?sport=dota")
@@ -437,6 +451,19 @@ def test_phone_dota_history_recovers(browser, env, monkeypatch):
         row.wait_for(timeout=12000)
         assert len(calls) == 1
         assert row.locator(".h-hit-wait").count()>=3
+        if mode!="board":
+            with page.expect_response(lambda r: "/api/upgrade/line?" in r.url and r.status==200,timeout=4500):
+                row.locator(".h-player").first.click()
+            page.locator("#hub-card-title").wait_for(timeout=4000)
+            page.locator("#hub-card .h-history-panel").wait_for(timeout=4000)
+            assert reads==[1,1]
+            if mode=="removed":
+                page.locator("#hub-card").wait_for(state="hidden",timeout=13000)
+                assert page.locator("#hub-detail [data-hub=detail-add]").count()==0
+                return
+            page.locator("#hub-card .h-dota-games").first.wait_for(state="attached",timeout=13000)
+            assert reads==[1,1,2]
+            fits(page)
         row.locator(".h-s-l20 .h-hit:not(.h-hit-wait):not(.empty)").wait_for(state="attached",timeout=12500)
         expected = sum(bool(ready[0]["history"].get(k)) for k in ("l5", "l10", "l20", "h2h", "season"))
         assert row.locator(".h-hit:not(.empty)").count() == expected
