@@ -481,3 +481,33 @@ def test_a_dota_board_is_never_built_here(monkeypatch):
 def test_eight_cards_at_most_in_one_read():
     items = cr.parse({"items": ",".join(f"nba:underdog:{i}" for i in range(20))})
     assert len(items) == cr.ITEMS_MAX == 8
+
+
+def test_making_and_sending_copies_writes_no_row_in_any_database(env):  # noqa: F811
+    """No view, no open, no tracked pick, no forecast: every table of every database under the data folders, before and after."""
+    import sqlite3
+    from pathlib import Path
+
+    import picklog
+
+    def rows():
+        out = {}
+        for root in {Path(env.tmp), Path(picklog.DB).parent, Path(workspace_api.data_dir())}:
+            for f in root.rglob("*"):
+                if not f.is_file() or f.read_bytes()[:15] != b"SQLite format 3":
+                    continue
+                con = sqlite3.connect(f"file:{f.as_posix()}?mode=ro", uri=True)
+                try:
+                    for (t,) in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall():
+                        out[f.name, t] = con.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0]
+                finally:
+                    con.close()
+        return out
+    keys = cards(env, "cs2", 4) + cards(env, "nba", 4)
+    before = rows()
+    assert before.get((Path(picklog.DB).name, "picks"))                     # the pick log is among them, and has rows
+    make(keys[1:])
+    cr.want(keys[0])
+    assert cr.step(server, sleep=lambda s: None)
+    assert batch(env, keys)[0] == 200
+    assert rows() == before
