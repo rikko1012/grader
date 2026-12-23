@@ -3,7 +3,7 @@ side, stake, projection or payload changes: every check below is about where som
 
 1 logo: the Prop Grader meter mark (the site icon) replaces the old text tile        6 phone tap targets reach 40px
 2 a card still reading its line draws chance / grade / stake like the loaded card   7 an empty search says it is the search, one clear action
-3 phone dock: the pick name keeps to two lines, both buttons 44px                   8 a board hold reason carries its full text
+3 phone dock: one 56px row (dock-1222), both buttons 44px                            8 a board hold reason carries its full text
 4 phone tab strip: the active tab is scrolled into view                             9 "Market edge" heading has room above it
 5 table values do not break mid-number
 Batch 2: A the older landing variants and the sport pages draw the same mark        C desktop: Board / My picks / Slips / POTD / Edge share one left edge
@@ -185,11 +185,11 @@ def test_phone_card_dock_tabs_tables(browser, env, expansion, monkeypatch):  # n
         p.evaluate("(() => { const d = document.getElementById('hub-detail'); const s = [d, ...d.querySelectorAll('*')].find(e => e.scrollHeight > e.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(e).overflowY)); if (s) s.scrollTop = s.scrollHeight; else scrollTo(0, 1e6); })()")
         p.wait_for_function("document.documentElement.classList.contains('v3p-dock-on')", timeout=8000)
         p.wait_for_timeout(400)
-        d = p.evaluate("""(() => { const k = document.querySelector('#hub-detail > .v3p-dock'), w = k.querySelector('.v3p-dock-who'), s = k.querySelector('small'), cs = getComputedStyle(w), lh = parseFloat(cs.lineHeight);
-          return {lines: w.getBoundingClientRect().height / lh, text: w.textContent, clip: cs.overflow, small: s ? [s.scrollWidth - s.clientWidth, s.scrollHeight - s.clientHeight, getComputedStyle(s).textOverflow, getComputedStyle(s).webkitLineClamp] : null,
+        # dock-1222: one row - the pick (no player name: it is the card's own), the slip, one Add (geometry: test_card_dock_1222_browser.py)
+        d = p.evaluate("""(() => { const k = document.querySelector('#hub-detail > .v3p-dock'), w = k.querySelector('.v3p-dock-pick > span');
+          return {text: w.textContent, h: k.getBoundingClientRect().height, cut: w.scrollWidth - w.clientWidth,
                   btn: [...k.querySelectorAll('button')].map(b => Math.round(b.getBoundingClientRect().height)), in: k.getBoundingClientRect().right <= innerWidth + 0.5}; })()""")
-        assert d["lines"] <= 2.05 and "vargo" in d["text"] and "38.5" in d["text"] and d["clip"] == "hidden", d
-        assert d["small"] is None or d["small"][1] <= 1 or d["small"][3] == "2" or d["small"][2] == "ellipsis", d
+        assert "38.5" in d["text"] and d["h"] <= 56.5 and d["cut"] <= 1, d
         assert len(d["btn"]) == 2 and min(d["btn"]) >= 44 and d["in"], d
         assert not p.errors, p.errors
     finally:
