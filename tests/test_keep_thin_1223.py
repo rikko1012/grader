@@ -319,3 +319,34 @@ def test_a_books_offers_share_their_repeated_parts():
     bp.on_success(st, {"poll_s": 60}, NOW)
     a, b = st["offers"]
     assert st["offers"] == was and a["player"] is b["player"] and a["over"] is b["over"] and a is not b
+
+
+# ------------------------------------------------------------------------------------------------ the board build
+@pytest.mark.parametrize("cap", [None, 500])
+def test_the_board_is_put_together_from_its_records_own_bytes(monkeypatch, cap):
+    """The same text json.dumps() writes for the whole board, without writing every record a second time."""
+    import time
+    import types
+    import workspace_sports as ws
+    from tests.test_boardfix_cap_1130 import _build, _docs
+    monkeypatch.setattr(g.time, "time", time.time)
+    whole = []
+
+    def dumps(o, **k):
+        whole.append(isinstance(o, dict) and "records" in o)
+        return json.dumps(o, **k)
+    monkeypatch.setattr(ws, "json", types.SimpleNamespace(dumps=dumps, loads=json.loads, JSONDecodeError=json.JSONDecodeError))
+    try:
+        doc, snap = _build(monkeypatch, *_docs(n_props=60), **({"cap": cap} if cap else {}))
+        if cap:
+            assert doc["omitted"]
+        assert snap["body"] == json.dumps(doc, separators=(",", ":")).encode()
+        assert list(doc)[:6] == ["sport", "version", "board_at", "feeds", "platforms", "records"]
+        rows = list(snap["index"].values())
+        assert len(rows) == len(doc["records"]) and [json.loads(x["rec"]) for x in rows] == doc["records"]
+        assert whole and not any(whole)
+        for k in ("e", "pid", "start"):
+            texts = [x[k] for x in rows if x.get(k)]
+            assert texts and len({id(t) for t in texts}) == len(set(texts))
+    finally:
+        ws.reset()
