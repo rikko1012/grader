@@ -1,0 +1,270 @@
+"""std-2 (owner, Dec 23 2026: "make sure we are grading off standard line for all sports not demons, goblins or alt lines"): the places that
+read the model's untouched copy of a board, beside the board itself: alerts, the bell, the slip explanation, posts, the classic pages, the
+card's book list, the arbitrage sheet, the public page, the Genie, a tracked pick. None prints, picks, counts, posts or shares a letter on
+another line than the prop's standard one, or one that ignores a low payout; each with the switches at 0 is as it was."""
+import json
+import shutil
+import subprocess
+import time
+import types
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+import bell_feed
+import distinct_api
+import distinct_core
+import grade_every as g
+import letter_containment as lc
+import posts
+import potd
+import workspace_alerts
+import workspace_api as wa
+import workspace_books
+import workspace_genie
+import workspace_lol
+import workspace_market_edge as me
+from tests.test_grade_every_1223 import NOW, on  # noqa: F401
+from tests.test_standard_line_1223 import at, defaults, own  # noqa: F401
+from tests.test_posts_lc1 import add, db, row as post_row  # noqa: F401
+
+ROOT = Path(__file__).resolve().parents[1]
+OFF = ("SCOUT_STD_LINE", "SCOUT_LETTER_PAYS")
+STAKED = {"no_stake": None, "units_model": 1.0}
+
+
+def prop(player="p1", first=1, sport="nba"):
+    """A prop as the snapshots hold it: standard B+, a demon the model gives A+, and Underdog's line that pays 0.62x with an A+."""
+    kw = {"sport": sport, "player": player}
+    return [at(first, 6.5, scout=own(.62, "B+", **STAKED), **kw), at(first + 1, 9.5, kind="demon", scout=own(.81, "A+", **STAKED), **kw),
+            at(first + 2, 6.5, "underdog", over=.62, under=1.3, scout=own(.80, "A+", **STAKED), **kw)]
+
+
+def off(monkeypatch):
+    for k in OFF:
+        monkeypatch.setenv(k, "0")
+
+
+# --------------------------------------------------------------------------------------------------------------------------- alerts
+def alert_rows(monkeypatch, recs):
+    body = json.dumps({"feeds": {"prizepicks": {"state": "ok"}, "underdog": {"state": "ok"}}, "records": recs}).encode()
+    monkeypatch.setenv("SPORTS_UI", "1")
+    monkeypatch.setattr(wa, "SPORTS", ("nba",))
+    monkeypatch.setattr(wa, "_adapter", lambda sport: types.SimpleNamespace(snapshot=lambda *a: {"body": body}))
+    return {r["offer"]["offer_id"]: r for r in workspace_alerts.live_rows(None)}
+
+
+def test_an_alert_rule_never_matches_a_side_line_or_a_letter_before_its_payout(monkeypatch):
+    rule = {"minGrade": "B+"}
+    hit = lambda rows: {k for k, r in rows.items() if workspace_alerts.match(r, rule, [], list(rows.values()), NOW)}  # noqa: E731
+    got = alert_rows(monkeypatch, prop())
+    assert got["o1"]["scout"]["grade"] == "B+" and got["o2"]["scout"]["grade"] is None and got["o2"]["scout"]["hold"]
+    assert got["o3"]["scout"]["grade"] == "Lean" and "o2" not in hit(got) and "o3" not in hit(got)
+    off(monkeypatch)
+    was = alert_rows(monkeypatch, prop())
+    assert [r["scout"]["grade"] for r in was.values()] == ["B+", "A+", "A+"]
+
+
+# ------------------------------------------------------------------------------------------------------------------------- the bell
+def test_a_drop_counts_and_names_the_letters_members_read(monkeypatch, tmp_path):
+    monkeypatch.setattr(bell_feed, "_WATCH", {"w": bell_feed.Watcher(drop_min=3)})
+    monkeypatch.setattr(bell_feed, "push_on", lambda: True)
+    pushed = []
+    monkeypatch.setattr(bell_feed, "push_drop", lambda doc, recs, now: pushed.extend(recs))
+    std, demon, low = prop()
+    more = [at(n, 5.5, scout=own(.51, "Lean"), player=f"q{n}") for n in (20, 21)]
+    units = lambda pp, ud: {("nba", "prizepicks"): (True, pp), ("nba", "underdog"): (True, ud)}  # noqa: E731
+    assert bell_feed.pass_once(None, NOW, tmp_path, units([], [])) == []
+    one, = bell_feed.pass_once(None, NOW + 60, tmp_path, units([std, demon, *more], [low]))
+    assert (one["n"], one["graded"], one["bplus"]) == (4, 1, 1) and [b["key"] for b in one["best"]] == ["nba|prizepicks|o1"]
+    assert "B+" in bell_feed.drop_text(one) and "A+" not in bell_feed.drop_text(one)
+    assert {r["offer"]["offer_id"]: r["scout"]["grade"] for r in pushed}["o2"] is None
+
+
+def test_a_demon_that_arrives_later_is_read_beside_its_standard_line():
+    std, demon, low = prop()
+    units = {("nba", "prizepicks"): (True, [std, demon]), ("nba", "underdog"): (True, [low])}
+    new, = bell_feed.as_shown("nba", [demon], units)
+    assert new["scout"]["hold"]["short"] == "Standard line 6.5" and new["scout"]["grade"] is None and demon["scout"]["grade"] == "A+"
+    assert bell_feed.as_shown("nba", [std], units) == [std]
+
+
+def test_a_drop_that_cannot_be_read_names_no_letter(monkeypatch):
+    monkeypatch.setattr(g, "for_slips", lambda *a: 1 / 0)
+    new, = bell_feed.as_shown("nba", prop()[:1], {})
+    assert new["scout"]["grade"] is None
+
+
+# --------------------------------------------------------------------------------------------------- slip explanation, pick events
+def test_the_slip_explanation_prints_no_letter_on_a_side_line(monkeypatch):
+    recs = prop()
+    monkeypatch.setattr(workspace_books, "records", lambda srv, sport: (recs, {}))
+    monkeypatch.setattr(distinct_api, "_BOARDS", {})
+    board, _ = distinct_api.board(None, "nba")
+    std, demon, low = (board.by_offer[(a, o)] for a, o in (("prizepicks", "o1"), ("prizepicks", "o2"), ("underdog", "o3")))
+    assert [distinct_core.letter(r) for r in (std, demon, low)] == ["B+", None, None]
+    assert distinct_core.read_text(demon) == "Over \u00b7 81.0%" and distinct_core.std_note(demon) == "Standard line 6.5"
+    assert distinct_core.read_text(low).startswith("Lean Over") and distinct_core.std_note(low) is None
+    assert distinct_api.board(None, "nba")[0] is board                 # still one index per board
+
+
+# ---------------------------------------------------------------------------------------------------------- CS2 rows, posts, classic
+def raw(n, line, grade="B+", p=.63, book="prizepicks", kind=None, side="More", higher=None, lower=None, units=1.0, **kw):
+    start = (datetime.now(timezone.utc) + timedelta(hours=8)).isoformat()
+    return {"id": str(n), "book": book, "player_id": 7, "nick": "tester", "player": "tester", "match_slug": "m1", "match_id": "m1", "prop": "kills", "scope": "12",
+            "line": line, "graded_line": line, "side": side, "p": p, "grade": grade, "model_grade": grade, "units": units, "units_model": units, "start": start,
+            "odds_type": kind, "line_type": kind or "standard", "higher": higher, "lower": lower, "over_available": True, "under_available": True,
+            "team_name": "Alpha", "opp_name": "Bravo", **kw}
+
+
+def test_the_cs2_rows_whose_letter_members_do_not_read(monkeypatch):
+    std, demon = raw(1, 30.5), raw(2, 36.5, "A+", .8, kind="demon")
+    ud = [raw(3, 30.5, "A", .7, "underdog", higher=1.0, lower=1.0), raw(4, 24.5, "A+", .85, "underdog", higher=.6, lower=1.5)]
+    assert set(wa.shown_letters([std, demon])) == {id(demon)} and set(wa.shown_letters(ud)) == {id(ud[1])}
+    assert wa.shown_letters([std]) == {} and wa.shown_letters([]) == {} and wa.shown_letters(None) == {}
+    low = raw(5, 30.5, "A+", .72, "underdog", higher=.85, lower=1.1, units=3.0)
+    sc = wa.shown_letters([low])[id(low)]
+    assert sc["grade"] != "A+" and not sc.get("std") and low["grade"] == "A+"
+    off(monkeypatch)
+    assert wa.shown_letters([std, demon, *ud, low]) == {}
+
+
+def test_a_post_is_never_drafted_from_a_side_line_or_a_letter_before_its_payout(db, monkeypatch):  # noqa: F811
+    add(db, 1, "good", "kills", 27.5, "underdog", "More", 0.608, "B", 0.5)
+    add(db, 2, "cheap", "kills", 27.5, "underdog", "More", 0.608, "B", 0.5)
+    add(db, 3, "two", "kills", 21.5, "underdog", "More", 0.608, "B", 0.5)
+    rows = [post_row(1, "good", "kills", 27.5, "underdog", "More", "B", 0.5, id="1", higher=1.0, lower=1.0, p=.608),
+            post_row(2, "cheap", "kills", 27.5, "underdog", "More", "B", 0.5, id="2", higher=.7, lower=1.4, p=.608),
+            post_row(3, "two", "kills", 21.5, "underdog", "More", "B", 0.5, id="3", higher=.98, lower=1.6, p=.608)]
+    other = post_row(3, "two", "kills", 27.5, "underdog", "More", "LEAN", 0.0, id="4", higher=1.0, lower=1.0, p=.52)
+    for r in rows + [other]:
+        r.update(over_available=True, under_available=True)
+    out = posts.drafts(rows, "underdog", db, lines=rows + [other])
+    assert [d["player"] for d in out["drafts"]] == ["good"]
+    why = {s["line"].split()[0]: s["why"] for s in out["skipped"]}
+    assert "pays less than a standard pick" in why["cheap"] and "standard line, 27.5" in why["two"]
+    off(monkeypatch)
+    assert {d["player"] for d in posts.drafts(rows, "underdog", db)["drafts"]} == {"good", "cheap", "two"}
+
+
+def test_the_classic_cs2_board_and_slip_studio_rows(monkeypatch):
+    monkeypatch.setattr(lc, "state", lambda sport: {"contained": False, "stats": [], "source": "flag off"})
+    std, demon, low = raw(1, 30.5), raw(2, 36.5, "A+", .8, kind="demon"), raw(5, 30.5, "A+", .72, "underdog", higher=.85, lower=1.1, units=3.0)
+    doc = {"rows": [std, demon], "updated": 1}
+    a, b = lc.cs2_board(doc)["rows"]
+    assert a is std and (b["grade"], b["units"]) == ("LEAN", 0.0) and "standard line, 30.5" in b["stake_reason"] and b["p"] == .8
+    c, = lc.cs2_rows([low])
+    assert c["grade"] in lc.LETTERS and c["grade"] != "A+" and c["units"] <= 3.0
+    assert doc["rows"][1]["grade"] == "A+"
+    plain = {"rows": [std]}
+    assert lc.cs2_board(plain) is plain                                # nothing to change: the same object
+    off(monkeypatch)
+    assert lc.cs2_board(doc) is doc
+
+
+def test_the_classic_cs2_card_and_its_nearby_lines(monkeypatch):
+    rows = [raw(1, 30.5), raw(2, 36.5, "A+", .8, kind="demon")]
+    res = {"grade": {"prop": "kills", "scope": "12", "grade": "A+", "grade_less": "LEAN", "units": 3.0}, "player_block": {"player": {"nick": "Tester"}},
+           "verdict": {"side": "More", "grade": "A+", "model_grade": "A+", "units": 3.0, "p": .8, "match_id": "m1"},
+           "ladder": [{"line": n, "side": "More", "grade": "A", "model_grade": "A", "units": 1.0, "p": .7} for n in (29.5, 30.5, 31.5)]}
+    side = lc.std_card(res, rows, 36.5, "demon")
+    assert side["verdict"]["grade"] == "LEAN" and side["verdict"]["units"] == 0.0 and side["verdict"]["p"] == .8 and side["grade"]["grade"] == "LEAN"
+    main = lc.std_card(res, rows, 30.5, "standard")
+    assert main["verdict"] is res["verdict"] and [x["grade"] for x in main["ladder"]] == ["LEAN", "A", "LEAN"]
+    assert lc.std_card(res, [], 30.5, "standard") == res               # a line no board lists: as before
+    off(monkeypatch)
+    assert lc.std_card(res, rows, 36.5, "demon") is res
+
+
+def lol_line(line, kind="Standard", app="prizepicks", grade="A", pay=None, **kw):
+    return {"platform": app, "line_type": kind, "line": line, "grade": grade, "pick_side": "Over", "p_over": .7, "p_under": .3, "p_push": 0.0, "projection": 9.0,
+            "sides": [{"side": "Over", "offered": True, "payout": pay}, {"side": "Under", "offered": True, "payout": pay and 1.3}], **kw}
+
+
+def test_the_classic_lol_board(monkeypatch):
+    who = {"player": "A", "team": "T1", "opponent": "GEN", "match": "GEN vs T1", "start": "2027-01-02T00:00:00Z", "stat": "kills", "stat_name": "Kills", "scope": "Maps 1-2",
+           "units": 1.0, "units_model": 0.0, "stake_reason": "x", "best_of": 3, "event": "LCK", "pick_offered": True}
+    rows = [dict(lol_line(5.5, grade="B"), key="a", **who), dict(lol_line(8.5, "Demon", grade="A+"), key="b", **who), dict(lol_line(5.5, app="underdog", grade="A+", pay=.6), key="c", **who)]
+    table = [lol_line(5.5, app="PrizePicks", grade="B"), lol_line(8.5, "Demon", "PrizePicks", "A+")]
+    slips = {"PrizePicks": {"recommended": [{"legs": [{"key": "a"}, {"key": "b"}]}, {"legs": [{"key": "a"}]}]}}
+    body = json.dumps({"rows": rows, "match_tables": [{"markets": [{"player": "A", "team": "T1", "stat_name": "Kills", "scope": "Maps 1-2", "lines": table}]}],
+                       "slips": slips}).encode()
+    out = json.loads(workspace_lol.shown_board(body))
+    a, b, c = out["rows"]
+    assert a == json.loads(body)["rows"][0] and b["grade"] is None and b["units"] is None and b["p_over"] == .7 and "standard line, 5.5" in b["stake_reason"]
+    assert c["grade"] not in lc.LETTERS
+    assert [x["grade"] for x in out["match_tables"][0]["markets"][0]["lines"]] == ["B", None]
+    assert out["slips"]["PrizePicks"]["recommended"] == [{"legs": [{"key": "a"}]}]
+    same = json.dumps({"rows": rows[:1]}).encode()
+    assert workspace_lol.shown_board(same) is same and workspace_lol.shown_board(None) is None
+    off(monkeypatch)
+    assert workspace_lol.shown_board(body) is body
+
+
+# ----------------------------------------------------------------------------------------------- the card's other books, the sheet
+def test_a_book_list_row_names_the_standard_line(monkeypatch):
+    std, demon, _low = prop()
+    side, near = at(8, 9.5, "sleeper", "alternate", scout=own(.7, "A"), ask=None), at(9, 6.5, "sleeper", scout=own(.62, "B+"))
+    fact = lambda r: me._fact(g.for_slips("nba", [std, demon, side, near])[r])  # noqa: E731
+    assert "g" not in fact(2) and fact(2)["h"] == "Standard line 6.5" and fact(2)["st"] is True
+    assert fact(3)["g"] == "B+" and "h" not in fact(3) and "st" not in fact(3)
+    src = (ROOT / "workspace_market_edge.py").read_text(encoding="utf-8")
+    assert "grade_every.for_slips(sport, " in src and "f.st?f.h:" in (ROOT / "web/upgrade-hub.js").read_text(encoding="utf-8")
+
+
+# ------------------------------------------------------------------------------------------------------- the Genie, a tracked pick
+def test_the_genie_and_the_receipt_say_the_same_as_the_board():
+    g.reset()
+    std, demon, _low = prop()
+    b = json.dumps({"sport": "nba", "records": [std, demon], "feeds": {}}).encode()
+    shown = {r["offer"]["offer_id"]: r for r in json.loads(g.board_body("nba", b))["records"]}
+    assert workspace_genie._verdict(shown["o2"], "over") == "Graded at 6.5 \u00b7 B+"
+    assert workspace_genie._read(shown["o2"], "over").startswith("Grader grades the standard line, 6.5.")
+    assert workspace_genie._read(shown["o1"], "over") == "Grader's read is B+ Over" + (" \u00b7 Research grade." if "Research" in workspace_genie._read(shown["o1"], "over") else ".")
+    pay = {"on_side": True, "scout_side": "over", "grade": "A+", "units": 1.0, "displayed_p": .81, "forecast_grade": "A+", "forecast_units": 1.0}
+    got = g.receipt("nba", pay, demon)
+    assert (got["grade"], got["units"], got["std"]) == (None, 0.0, {"line": 6.5, "grade": "B+", "text": "Graded at 6.5 \u00b7 B+"})
+    assert got["forecast_grade"] == "A+" and "std" not in g.receipt("nba", dict(pay, grade="B+"), std)
+
+
+def test_best_prop_goes_when_its_letter_does():
+    std, _demon, low = prop()
+    for r in (std, low):
+        r["scout"]["featured"] = True
+    a, b = g.for_slips("nba", [std, low])
+    assert a is std and a["scout"]["featured"] and b["scout"]["grade"] == "Lean" and "featured" not in b["scout"] and low["scout"]["featured"]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_the_shared_picture_of_a_tracked_pick():
+    src = (ROOT / "web/v3/distinct.js").read_text(encoding="utf-8")
+    fn = src[src.index("  function shareFacts(r) {"):src.index("  function shareText(f) {")]
+    code = ("var SIDE={over:'Over',under:'Under'},num=Number.isFinite,lineTxt=String;" + fn +
+            "var base={on_side:true,scout_side:'over',side:'over',player:'P',line:9.5,forecast_grade:'A+',displayed_p:.8};"
+            "console.log(JSON.stringify([{grade:null,std:{text:'Graded at 6.5 \u00b7 C'}},{grade:'B'},{grade:'Lean'},{grade:null},{}].map(x=>{var f=shareFacts(Object.assign({},base,x));return [f.read,f.letter]})))")
+    out = subprocess.run(["node", "-e", code], capture_output=True, text=True, encoding="utf-8", check=True).stdout
+    assert json.loads(out) == [["Graded at 6.5 \u00b7 C", None], ["B Over", "B"], ["Lean Over", "Lean"], ["Lean Over", "Lean"], ["A+ Over", "A+"]]
+
+
+# ------------------------------------------------------------------------------------------------------ right already: held in place
+def test_the_prop_of_the_day_reads_a_line_whose_letter_never_changes():
+    """PrizePicks' own standard line at its standard payout: std-1 has nothing to change there."""
+    std, demon, low = prop()
+    assert potd.BOOK == "prizepicks" and g.for_slips("nba", [std, demon, low])[0] is std
+    src = (ROOT / "potd.py").read_text(encoding="utf-8")
+    assert "line_type" in src
+
+
+def test_every_reader_goes_through_the_boards_own_functions():
+    """No second rule: none of them decides by a line's name, number or payout itself."""
+    for name in ("workspace_alerts.py", "bell_feed.py", "distinct_api.py", "landing_v3.py", "workspace_market_edge.py", "workspace_markets.py", "workspace_api.py", "workspace_lol.py"):
+        assert "for_slips(" in (ROOT / name).read_text(encoding="utf-8"), name
+    assert "shown_letters(" in (ROOT / "posts.py").read_text(encoding="utf-8") and "shown_letters(" in (ROOT / "letter_containment.py").read_text(encoding="utf-8")
+
+
+def test_nothing_is_kept_and_a_full_board_is_quick():
+    rows = [r for i in range(400) for r in (raw(i * 3, 30.5, player_id=i), raw(i * 3 + 1, 36.5, "A", .7, kind="demon", player_id=i), raw(i * 3 + 2, 24.5, "A", .7, kind="goblin", player_id=i))]
+    t = time.perf_counter()
+    assert len(wa.shown_letters(rows)) == 800
+    assert time.perf_counter() - t < 3

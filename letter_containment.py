@@ -199,7 +199,28 @@ def cs2_row(r, st, prop=None):
     return _cs2_lean(r)
 
 
+def _std_rows(rows):
+    """std-1: the letters members read, on the board's own row shape: Lean, 0U on another line than the prop's standard one, the lower
+    letter where the side pays less than a standard pick. The same list where nothing changes."""
+    import workspace_api
+    got = workspace_api.shown_letters(rows)
+    if not got:
+        return rows
+    out = []
+    for r in rows:
+        sc = got.get(id(r))
+        if sc is not None and sc.get("grade") in LETTERS:
+            r = dict(r, grade=sc["grade"], model_grade=sc["grade"], units=sc["units"])
+        elif sc is not None:
+            r = _cs2_lean(r)
+            if sc.get("std"):
+                r.update(units=0.0, stake_reason=sc["hold"]["reason"])
+        out.append(r)
+    return out
+
+
 def cs2_rows(rows, st=None):
+    rows = _std_rows(rows)
     st = state("cs2") if st is None else st
     if not held(st) and not st.get("stats"):
         return rows
@@ -211,6 +232,9 @@ def cs2_board(doc):
     logged forecasts and BOARD are untouched (a new dict)."""
     if not isinstance(doc, dict):
         return doc
+    rows = _std_rows(doc.get("rows"))
+    if rows is not doc.get("rows"):
+        doc = dict(doc, rows=rows)
     st = state("cs2")
     info = hold_info("cs2", st)
     if info is None:
@@ -260,6 +284,56 @@ def cs2_card(res):
         out["grade"] = g2
     if isinstance(res.get("ladder"), list):
         out["ladder"] = [_cs2_lean(x) if _cs2_maskable(x) else x for x in res["ladder"]]
+    return out
+
+
+STD_REASON = "Grader grades the standard line{at}. This is another line for the same prop, so it shows its own chance only."
+
+
+def std_card(res, rows, line, line_type="standard"):
+    """std-1 for the classic card (/api/grade), after every other display step: the letter and the stake only at one of the prop's
+    standard numbers, for the pick itself and for each "Nearby lines" chip, and the lower letter where the listed side pays less than a
+    standard pick. rows: both apps' board rows. The answer itself where nothing changes; the pick log row was built before this."""
+    import grade_every as ge
+    import standard_line
+    import workspace_api as wa
+    g = res.get("grade") if isinstance(res, dict) and isinstance(res.get("grade"), dict) else {}
+    if not g.get("prop") or not ge.enabled() or not ge.reread("cs2"):
+        return res
+    v = res.get("verdict") if isinstance(res.get("verdict"), dict) else {}
+    nick = str((((res.get("player_block") or {}).get("player") or {}).get("nick")) or "").lower()
+    mine = [x for x in rows or () if nick and str(x.get("nick") or x.get("player") or "").lower() == nick and x.get("prop") == g["prop"]
+            and (x.get("scope") or "12") == (g.get("scope") or "12")]
+    mine = [x for x in mine if v.get("match_id") and x.get("match_id") == v["match_id"]] or mine
+    numbers, lower = set(), {}
+    if mine:
+        lines = standard_line.Lines([standard_line.entry(wa.record_of(x)) for x in mine])
+        numbers = lines.numbers()
+        for bk in {wa._book(x) for x in mine}:
+            own = [x for x in mine if wa._book(x) == bk]
+            got = wa.shown_letters(own)
+            lower.update({float(x["line"]): got[id(x)] for x in own if id(x) in got and got[id(x)].get("grade") in LETTERS})
+    named = str(line_type or "standard").lower() in standard_line.NAMED
+
+    def side_line(n):
+        return standard_line.on() and bool(numbers) and float(n) not in numbers
+    why = STD_REASON.format(at="".join(f", {n:g}" for n in sorted(numbers)[:1]) if len(numbers) == 1 else "")
+
+    def bare(x):
+        return dict(_cs2_lean(x), units=0.0, stake_reason=why)
+    out = dict(res)
+    if standard_line.on() and named or line is not None and side_line(line):
+        if _cs2_maskable(v):
+            out["verdict"] = bare(v)
+        g2 = {k: 0.0 if k in ("units", "units_less") else x for k, x in g.items() if k not in ("units_free", "units_free_less")}
+        out["grade"] = dict(g2, **{k: "LEAN" for k in ("grade", "grade_less") if g2.get(k) in LETTERS + ("C",)})
+    elif line is not None and _cs2_maskable(v) and float(line) in lower and v.get("grade") in LETTERS:
+        sc = lower[float(line)]
+        if LETTERS.index(sc["grade"]) > LETTERS.index(v["grade"]):
+            out["verdict"] = dict(v, grade=sc["grade"], model_grade=sc["grade"], units=min(sc["units"], v.get("units") or 0.0))
+    if isinstance(res.get("ladder"), list):
+        out["ladder"] = [bare(x) if _cs2_maskable(x) and x.get("line") is not None
+                         and (standard_line.on() and named or side_line(x["line"])) else x for x in res["ladder"]]
     return out
 
 

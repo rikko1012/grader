@@ -700,7 +700,8 @@ def _counted(rec, sc, read=None):
         new["grade"] = name
     if not new:
         return sc
-    return dict({k: v for k, v in sc.items() if k != "shown" or "p_side" not in new}, **new)
+    no_best = new.get("grade") in ("Lean", "D")               # "Best prop" is the best of the lettered lines
+    return dict({k: v for k, v in sc.items() if (k != "shown" or "p_side" not in new) and not (no_best and k == "featured")}, **new)
 
 
 def _short(rec, side):
@@ -1316,7 +1317,8 @@ def receipt(sport, payload, rec=None):
         s, own = view(rec, read).get("scout") or {}, rec.get("scout") or {}
         if s.get("side") == payload["scout_side"] and any(s.get(k) != own.get(k) for k in ("grade", "p_side", "units")):
             return dict(payload, displayed_p=s.get("p_side"), grade=s.get("grade"), units=s.get("units") or 0.0,
-                        units_model=s.get("units_model") or 0.0, stake_reason=s.get("stake_reason") or (s.get("hold") or {}).get("reason"))
+                        units_model=s.get("units_model") or 0.0, stake_reason=s.get("stake_reason") or (s.get("hold") or {}).get("reason"),
+                        **({"std": dict(s["std"], text=s["hold"]["short"])} if s.get("std") and s.get("hold") else {}))
     if _num(payload.get("units")) and payload["units"] > 0:
         return payload
     name = payload.get("grade")

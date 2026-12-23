@@ -2819,6 +2819,7 @@ def lol_member_board():
         return _lol_member_rebuild(path, mt)
 
 
+LOL_SHOWN_S = 5                                   # /api/lol/board's member letters (workspace_lol.shown_board): one build for everybody
 LOL_PLATFORM = {"underdog": "Underdog", "prizepicks": "PrizePicks"}
 LOL_STAT = {"kills": "Kills", "assists": "Assists", "deaths": "Deaths", "fantasy_points": "Fantasy points"}
 LOL_SCOPE_GAMES = {"Map 1": "game 1 only", "Maps 1-2": "games 1 and 2 added", "Maps 1-3": "games 1, 2 and 3 added"}
@@ -6344,8 +6345,12 @@ class Handler(BaseHTTPRequestHandler):
                     sess = self.member()
                     return self.send(401, {"error": "members_only", "signed_in": bool(sess), "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(),
                                            "plans": plans.public_list()})
-                body = lol_member_board()
-                return self.send_shared(("lolboard",), 200, body, keep=300) if body else self.send(503, {"error": "lol board not ready"})
+                raw_ = lol_member_board()
+                if not raw_:
+                    return self.send(503, {"error": "lol board not ready"})
+                import workspace_lol                       # std-1: the letters members read on the main board, made once per LOL_SHOWN_S
+                st_, body = shared(("lolboard_shown",), lambda: (200, workspace_lol.shown_board(lol_member_board() or raw_)), ttl=LOL_SHOWN_S)
+                return self.send_shared(("lolboard",), st_, body, keep=300)
             # ---- Sign in with Whop (paid product only). Off until the WHOP_* variables are set.
             if u.path == "/auth/me":
                 sess = self.member()
@@ -7865,6 +7870,10 @@ class Handler(BaseHTTPRequestHandler):
             res["map_chances"] = card_map_chances(res)   # HLTV map chances (display only, weight 0; after the pick log)
             res = letter_containment.cs2_card(res)       # lc-1: after the pick log - a held market reads Lean, 0U (display only)
             res = units_all.cs2_card(res)                # ua-1: last - the card's stake as the board shows it (display only)
+            try:                                         # std-1: a letter only at the prop's standard line (display only)
+                res = letter_containment.std_card(res, _bs_rows(), line, lt)
+            except Exception:
+                traceback.print_exc()
             t0 = time.time()
             body = card_body(res)
             tm["json"] = round(time.time() - t0, 2)
