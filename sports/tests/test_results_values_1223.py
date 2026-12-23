@@ -121,7 +121,7 @@ def test_one_game_is_read_once_and_the_memory_is_bounded(tmp_path, monkeypatch):
     assert len(ask("nba", *(nba(i, "points") for i in range(40)))) == 40 and len(calls) <= 2 + rv.GAMES        # the rest is asked again later
     for i in range(100, 100 + 2 * rv.KEEP, rv.GAMES):
         ask("nba", *(nba(j, "points") for j in range(i, i + rv.GAMES)))
-    assert len(rv._CACHE) <= rv.KEEP
+    assert len(rv._CACHE) <= rv.KEEP and all(type(v[1]) is bytes for v in rv._CACHE.values())
 
 
 @pytest.mark.parametrize("query", [{}, {"sport": "nba"}, {"sport": "soccer", "items": '[["a","b","c","d","e","f"]]'}, {"sport": "nba", "items": "[]"},

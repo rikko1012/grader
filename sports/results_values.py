@@ -6,7 +6,8 @@ and the new sports go through new_sports.settle's own rules. Anything short of a
 a missing box row is never zero and never a did-not-play.
 
 items: JSON [[platform, event id, player id, stat, period, start], ...], at most 40, at most 12 games a call (the rest answer "open" and
-are asked again on the settler's next pass). Read only; one game is worked out once and kept for a while (KEEP games)."""
+are asked again on the settler's next pass). Read only; one game is worked out once and kept packed for a while (KEEP games, some 20 KB
+each; unpacked an NFL game is 2 MB)."""
 import collections
 import json
 import math
@@ -14,6 +15,7 @@ import re
 import sqlite3
 import threading
 import time
+import zlib
 from contextlib import closing
 from datetime import datetime, timezone
 
@@ -110,50 +112,58 @@ def _league_game(lg, eid):
         db.execute("PRAGMA cache_size=-2048")
         stop = time.monotonic() + 3
         db.set_progress_handler(lambda: int(time.monotonic() >= stop), 5000)
-        return game(db, lg, eid)
+        got = game(db, lg, eid)
+    return got and {"at": got["at"], "out": sorted(got["out"]),
+                    "values": {p: {f"{scope}|{stat}": v for (scope, stat), v in mine.items()} for p, mine in got["values"].items()}}
 
 
-def _cached(key, make):
-    now = time.time()
-    with _LOCK:
-        hit = _CACHE.get(key)
-        if hit and hit[0] > now:
-            _CACHE.move_to_end(key)
-            return hit[1]
-    with _BUILD:                                              # one game at a time: the settler asks, no member waits for this
+def _cached(key, make, held):
+    """One game's numbers. held: what this call already unpacked, dropped with its answer."""
+    if key in held:
+        return held[key]
+
+    def kept():
         with _LOCK:
             hit = _CACHE.get(key)
-        if hit and hit[0] > time.time():
-            return hit[1]
-        got = make()
-        with _LOCK:
-            _CACHE[key] = (time.time() + (FINAL_S if got else OPEN_S), got)
-            _CACHE.move_to_end(key)
-            while len(_CACHE) > KEEP:
-                _CACHE.popitem(last=False)
-        return got
+            if hit and hit[0] > time.time():
+                _CACHE.move_to_end(key)
+                return hit[1]
+    packed = kept()
+    if packed is None:
+        with _BUILD:                                          # one game at a time: the settler asks, no member waits for this
+            packed = kept()
+            if packed is None:
+                got = make()
+                packed = zlib.compress(json.dumps(got, separators=(",", ":")).encode())
+                with _LOCK:
+                    _CACHE[key] = (time.time() + (FINAL_S if got else OPEN_S), packed)
+                    _CACHE.move_to_end(key)
+                    while len(_CACHE) > KEEP:
+                        _CACHE.popitem(last=False)
+    held[key] = json.loads(zlib.decompress(packed))
+    return held[key]
 
 
-def _league_value(lg, event, player, stat, scope):
+def _league_value(lg, event, player, stat, scope, held):
     e, p = _LEAGUE[lg].match(event), _LEAGUE[lg].match(player)
     if not e or not p:
         return OPEN
-    got = _cached((lg, e[1]), lambda: _league_game(lg, e[1]))
+    got = _cached((lg, e[1]), lambda: _league_game(lg, e[1]), held)
     if not got:
         return OPEN
     if p[1] in got["out"]:
         return {"status": "void", "at": got["at"]}
-    v = (got["values"].get(p[1]) or {}).get((scope, stat))
+    v = (got["values"].get(p[1]) or {}).get(f"{scope}|{stat}")
     return {"status": "final", "value": v, "at": got["at"]} if v is not None else OPEN
 
 
-def _sport_value(root, sport, platform, event, player, stat, scope, start, now):
+def _sport_value(root, sport, platform, event, player, stat, scope, start, now, held):
     from .new_sports import research, settle, splits, store
     path = root / sport / "history.db"
     if scope != "full_game" and not splits.supported(sport, {"scope": scope, "stat": stat}):
         return OPEN
     at = _iso(now)
-    rows = _cached((sport, event), lambda: settle.event_rows(path, sport, event, at))
+    rows = _cached((sport, event), lambda: settle.event_rows(path, sport, event, at), held)
     mine = next((r for r in rows or () if r.get("player_id") == player and r.get("scope") == "full_game"), None)
     if mine is None:
         return OPEN
@@ -188,7 +198,7 @@ def answers(sport, items, *, root=None, now=None):
     if root is None:
         from . import config
         root = config.DATA_DIR / "new_sports"
-    out, games = [], set()
+    out, games, held = [], set(), {}
     for platform, event, player, stat, scope, start in items:
         games.add(event)
         if len(games) > GAMES:
@@ -196,8 +206,8 @@ def answers(sport, items, *, root=None, now=None):
             out.append(OPEN)
             continue
         try:
-            out.append(_league_value(sport, event, player, stat, scope) if sport in _LEAGUE else
-                       _sport_value(root, sport, platform, event, player, stat, scope, start, now))
+            out.append(_league_value(sport, event, player, stat, scope, held) if sport in _LEAGUE else
+                       _sport_value(root, sport, platform, event, player, stat, scope, start, now, held))
         except (KeyError, TypeError, ValueError):             # one odd row stays open; a store that cannot be read raises (no result moves)
             out.append(OPEN)
     return out
