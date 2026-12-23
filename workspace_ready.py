@@ -77,6 +77,7 @@ def answer(srv, sport, make):
     """-> {"body", "etag", "br"} to send ("br" None = not made here), or None = there is no board."""
     now = time.time()
     _ASKED[sport] = now
+    _cards(srv, sport)
     e = _READY.get(sport)
     if e is None or not _usable(srv, sport, e, now):
         STATS["inline"] += 1
@@ -89,6 +90,16 @@ def answer(srv, sport, make):
         _start(srv, sport, make)
     STATS["served"] += 1
     return e
+
+
+def _cards(srv, sport):
+    """ready-1223: whoever opens a board opens a card next, so its Lines block is made ready with it (card_books, own switch and own
+    thread: neither the board's answer nor the next pass waits for it)."""
+    try:
+        import card_books
+        card_books.prepare(srv, sport, card_books.WARM_S)
+    except Exception:                                               # noqa: BLE001 - the card makes it itself, as before
+        pass
 
 
 def keep(srv, sport, body, snap, listing, src):
@@ -189,6 +200,8 @@ def warm_once(srv, make, now=None):
         except Exception:                                           # noqa: BLE001 - pictures are optional
             pass
         done.append(sport)
+    for sport in done:                                              # after every board: a card is opened from one
+        _cards(srv, sport)
     return done
 
 
