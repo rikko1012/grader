@@ -12,11 +12,12 @@ import cpumap
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
-    for name in ("THREADS", "CODE"):
+    for name in ("THREADS", "CODE", "DOING", "WAITS"):
         monkeypatch.setattr(cpumap, name, collections.Counter())
     monkeypatch.setattr(cpumap, "ROUTES", {})
     monkeypatch.setattr(cpumap, "SLOW", collections.deque(maxlen=120))
     monkeypatch.setattr(cpumap, "MINUTES", collections.deque(maxlen=120))
+    monkeypatch.setattr(cpumap, "LATE", collections.deque(maxlen=120))
     monkeypatch.setattr(cpumap, "_LAST", {})
 
 
@@ -41,9 +42,37 @@ def test_the_time_goes_to_the_thread_and_the_place_that_used_it():
     assert cpumap.THREADS["grade-every-nba"] == pytest.approx(.9) and cpumap.THREADS["outside Python"] == pytest.approx(.5)
     place = [k for k in cpumap.CODE]
     assert len(place) == 1 and place[0].startswith("grade-every-nba: test_cpumap_1223.work")     # this thread hardly worked: no place
+    assert list(cpumap.DOING)[0].startswith("Lib/threading.wait") or "threading" in list(cpumap.DOING)[0]      # Python's own function shows
     doc = cpumap.view()
     json.dumps(doc)
     assert doc["threads"][0][0] == "grade-every-nba" and doc["minutes"][-1]["s"] == pytest.approx(1.4, abs=.05)
+
+
+def test_an_answer_that_waits_shows_where_and_an_idle_connection_does_not():
+    stop, ready = threading.Event(), threading.Barrier(3)
+
+    def do_GET():
+        ready.wait(5)
+        stop.wait(10)
+
+    def process_request_thread():
+        do_GET()
+
+    def handle_one_request():
+        ready.wait(5)
+        stop.wait(10)
+    ts = [threading.Thread(target=f, name=f"Thread-{i} (process_request_thread)") for i, f in enumerate((process_request_thread, handle_one_request))]
+    [t.start() for t in ts]
+    ready.wait(5)
+    time.sleep(.1)
+    try:
+        for at in (1.0, 2.0, 3.0):
+            cpumap.look(at, {t.native_id: 1.0 for t in ts})             # neither works: only the one making an answer is counted
+    finally:
+        stop.set()
+        [t.join() for t in ts]
+    places = cpumap.view()["answers_stand_at"]["places"]
+    assert len(places) == 1 and places[0][1] == 2 and "threading.wait" in places[0][0] and "test_cpumap_1223.do_GET" in places[0][0]
 
 
 def test_request_threads_are_one_kind():
@@ -58,6 +87,17 @@ def test_task_times_reads_the_systems_own_numbers(tmp_path, monkeypatch):
         (tmp_path / tid / "stat").write_text(line)
     assert cpumap.task_times(str(tmp_path)) == {7: 3.0}
     assert cpumap.task_times(str(tmp_path / "none")) == {}
+
+
+def test_the_containers_own_numbers(tmp_path):
+    (tmp_path / "cpu.stat").write_text("usage_usec 5000000\nnr_periods 10\nnr_throttled 2\nthrottled_usec 300000\n")
+    (tmp_path / "cpu.max").write_text("200000 100000\n")
+    (tmp_path / "io.pressure").write_text("some avg10=1.00 avg60=2.50 avg300=0.10 total=7000000\nfull avg10=0.00 avg60=0.25 avg300=0.00 total=1000000\n")
+    d = cpumap.container(str(tmp_path))
+    assert d["used_s"] == 5 and d["held_back_s"] == .3 and d["processors"] == 2.0
+    assert d["waited"] == {"io_some": {"minute": 2.5, "s": 7.0}, "io_full": {"minute": .25, "s": 1.0}}
+    (tmp_path / "stat").write_text("7 (a b) c) S 1 2 3 4 5 6 7 8 42 10 11")
+    assert cpumap.faults(str(tmp_path / "stat")) == 42 and cpumap.container(str(tmp_path / "none")) is None
 
 
 def test_answers_are_counted_by_route_without_who_asked_or_for_what():
@@ -92,6 +132,24 @@ def test_a_look_is_cheap_and_the_switch_ends_it(monkeypatch):
     assert (time.thread_time() - t0) / 200 < .004                   # under half a percent of one processor at one look a second
     monkeypatch.setenv("SCOUT_CPU_MAP", "0")
     cpumap.run_forever(sleep=lambda s: pytest.fail("off"))
+
+
+def test_late_turns_are_counted_by_minute():
+    for ms in (0.2, 1.9, 2, 30, 4000):
+        cpumap.late(ms, "10:00")
+    cpumap.late(7, "10:01")
+    m = cpumap.view()["late"]["minutes"]
+    assert [x["at"] for x in m] == ["10:00", "10:01"] and m[0]["steps"] == [2, 1, 0, 0, 1, 0, 0, 0, 0, 1] and m[0]["worst_ms"] == 4000
+    clock = iter([0.0, 0.0605, 0.1, 0.15]).__next__
+    waits = []
+
+    def sleep(s):
+        waits.append(s)
+        if len(waits) == 2:
+            raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        cpumap.turns_forever(sleep=sleep, clock=clock)
+    assert waits == [0.05, 0.05] and sum(x["n"] for x in cpumap.LATE) == 7
 
 
 def test_the_admin_page_and_every_answer_use_it():
