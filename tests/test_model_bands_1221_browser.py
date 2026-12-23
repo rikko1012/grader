@@ -29,6 +29,27 @@ def test_wnba_model_band_in_board_and_card(browser, env, ns, monkeypatch, width)
                         proj.right < grade.left];
             }""")
             assert all(boxes), boxes
+        # repair-1222: on the board the chip is drawn exactly like a grade chip of the same letter, in both themes, and
+        # every letter reads at 4.5:1 or better on its own badge (the amber C once measured 1.8:1 in light theme)
+        look = page.evaluate("""() => {
+            const cell = document.querySelector('#hub-table tr[data-record] .h-model-band').parentElement, root = document.documentElement, was = root.dataset.theme;
+            const ctx = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true});
+            const flat = list => { ctx.clearRect(0, 0, 1, 1); list.forEach(c => { ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); }); return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+            const lum = c => { const [r, g, b] = c.map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+            const read = e => { const s = getComputedStyle(e), under = []; for (let a = e; a; a = a.parentElement) under.unshift(getComputedStyle(a).backgroundColor);
+                const x = lum(flat(under)), y = lum(flat([...under, s.color]));
+                return {look: [s.color, s.backgroundColor, s.boxShadow, s.borderColor, s.borderWidth, s.borderRadius, s.font, s.height, s.padding], ratio: (Math.max(x, y) + .05) / (Math.min(x, y) + .05)}; };
+            const out = [];
+            for (const theme of ['dark', 'light']) { root.dataset.theme = theme;
+                for (const k of ['a', 'b', 'c']) {
+                    const grade = Object.assign(document.createElement('span'), {className: 'h-grade h-grade-' + k, textContent: k.toUpperCase()});
+                    const band = Object.assign(document.createElement('span'), {className: 'h-model-band', innerHTML: '<b class="h-band-' + k + '">' + k.toUpperCase() + '</b>'});
+                    cell.append(grade, band); out.push([theme, k, read(grade), read(band.firstChild)]); grade.remove(); band.remove(); } }
+            root.dataset.theme = was; return out; }""")
+        assert band.locator("b").get_attribute("class") == "h-band-a"
+        for theme, letter, grade, model in look:
+            assert grade["look"] == model["look"], (theme, letter)
+            assert grade["ratio"] >= 4.5, (theme, letter, grade)
         shot(page, f"model-board-{width}")
         info = row.locator("button.h-add").first
         assert "Info" in (info.text_content() + (info.get_attribute("title") or ""))

@@ -988,7 +988,7 @@ export function mount(C) {
     if(band){
       const desc='Model estimate '+band+' for '+sideWord(s.side)+'. Research only. No stake. '+(s.hold?.reason||'');
       return '<span class="h-model-band" title="'+esc(desc)+'" aria-label="'+esc(desc)+'">'+
-        (detail?'':'<small>Model estimate</small>')+'<b>'+esc(band)+'</b></span>';
+        (detail?'':'<small>Model estimate</small>')+'<b'+(/^[ABC]/.test(band)?' class="h-band-'+band[0].toLowerCase()+'"':'')+'>'+esc(band)+'</b></span>';   /* repair-1222: the letter class, so the board draws this chip exactly like a grade chip */
     }
     if(s.hold) return holdChip(s);
     if(s.letter_held&&s.side) return `<span class="h-grade-text">Lean ${sideWord(s.side)}</span><small class="h-grade-tag rx-unit-tag">${esc(num(s.units)?s.units:0)}U</small>`;   /* lc-1: held letter (ua-1: its Lean stake) */
