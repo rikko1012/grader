@@ -88,7 +88,7 @@ def test_after_the_longest_wait_a_job_starts_beside_only_with_clear_room(anon):
     ask = lambda at: mb.take_turn("dota-pass", 350, max_wait_s=600, urgent=True, now=t + at)
     assert ask(1) is None and ask(599) is None
     anon["mb"] = LIMIT * .88 - 800                            # room for the pass, not for the whole learning peak too
-    assert ask(602) is None and "no room beside it" in mb.jobs(t + 602)["dota-pass"]["reason"] or ask(630) is None
+    assert ask(602) is None and ask(630) is None and "no room beside it" in mb.jobs(t + 630)["dota-pass"]["reason"]
     anon["mb"] = LIMIT * .88 - 900
     b = ask(640)
     assert b.how == "beside" and b.waited_s > 600
@@ -118,6 +118,16 @@ def test_what_members_see_goes_first_and_a_forgotten_wait_does_not_count(anon):
     assert mb.take_turn("learning", 500, max_wait_s=3600, now=t + 2) is None                    # the pass is before it
     assert mb.jobs(t + 2)["learning"]["reason"] == "after dota-pass"
     assert mb.take_turn("learning", 500, max_wait_s=3600, now=t + 2 + mb.BEAT_OLD_S).how == "turn"   # nobody asks for that pass now
+
+
+def test_an_old_wait_nobody_renewed_gives_no_right_to_start_beside(anon):
+    t = time.time()
+    a = mb.take_turn("learning", 500, now=t)
+    assert mb.take_turn("lol-build", 400, max_wait_s=600, now=t) is None
+    assert mb.take_turn("lol-build", 400, max_wait_s=600, now=t + 700).how == "beside"          # it kept asking
+    mb._WAITS["lol-build"] = {"since": t, "beat": t, "asked": t}
+    assert mb.take_turn("lol-build", 400, max_wait_s=600, now=t + 5000) is None                # it had stopped
+    a.release()
 
 
 def test_an_urgent_job_with_a_last_moment_starts_then_in_any_case(anon):

@@ -178,6 +178,7 @@ def must_yield(memory):
 # since when and the last durations: /health "memory" -> "jobs" (admin) and /admin/memprof.json?action=jobs. SCOUT_ONE_JOB=0 = off, as before.
 UNKNOWN_MB = 600                       # expected peak of a holder that left no state
 BEAT_S, BEAT_OLD_S = 20, 150          # a waiting job renews its file this often / its wait no longer counts when it is older
+FORGET_S = 900
 _WAITS, _JOBS_LOCK = {}, threading.Lock()
 
 
@@ -332,6 +333,8 @@ def take_turn(name, peak_mb, max_wait_s=600, urgent=False, late_s=None, now=None
     now = time.time() if now is None else now
     with _JOBS_LOCK:
         wait = _WAITS.get(name)
+        if wait and now - wait["asked"] > FORGET_S:        # it stopped asking long ago (its work went away): a new wait
+            wait = _WAITS.pop(name) and None
     waited = now - wait["since"] if wait else 0.0
     others = {k: v for k, v in jobs(now).items() if k != name}
     running = [v for v in others.values() if v["state"] == "running"]
@@ -361,6 +364,7 @@ def take_turn(name, peak_mb, max_wait_s=600, urgent=False, late_s=None, now=None
             Turn(name, "free", fh).release()
         with _JOBS_LOCK:
             wait = _WAITS.setdefault(name, {"since": now, "beat": 0.0})
+            wait["asked"] = now
             beat, wait["beat"] = wait["beat"], now if now - wait["beat"] >= BEAT_S else wait["beat"]
         if now - beat >= BEAT_S:
             _write_job(name, state="waiting", since=wait["since"], beat=now, reason=reason, peak_mb=peak_mb, urgent=urgent,
