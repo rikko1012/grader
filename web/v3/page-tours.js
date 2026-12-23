@@ -118,8 +118,8 @@
     heat: [
       /* community-1223: the feed of members' slips has its own two texts; Most tracked keeps the older ones */
       {id: 'crowd', get title() { return slipFeed() ? 'Slips members shared' : 'Where members are'; }, has: function () { return true; }, prep: ready,
-        target: pick('heat', 'crowd', ['.cs-feed .cs-card', '.cs-feed .cs-empty', '.rx-rank']),
-        body: function () { return slipFeed() ? '<p>Each card is a slip a member made. Letters and chances come from Grader and stay as they were when it was shared; a line that moved since says <b>now</b> and the new number.</p>' : '<p>The share of members\u2019 tracked picks on each side of a line: each person\u2019s latest side counts once, and a line shows only when at least 10 members tracked it.</p>'; }},
+        target: pick('heat', 'crowd', ['.cs-feed .cs-card:not(.cs-ours)', '.cs-feed .cs-empty', '.cs .cs-tabs', '.rx-rank']),
+        body: function () { return slipFeed() ? '<p>Slips other members made. The letters, chances and stakes are Grader\u2019s and stay as they were when a slip was shared; a line that moved since says <b>now</b> and the new number.</p>' : '<p>The share of members\u2019 tracked picks on each side of a line: each person\u2019s latest side counts once, and a line shows only when at least 10 members tracked it.</p>'; }},
       {id: 'grader', get title() { return slipFeed() ? 'Add it, or share yours' : 'Grader next to the crowd'; }, has: function () { return true; }, prep: ready,
         target: pick('heat', 'grader', ['.cs-feed .cs-add', '.rx-bar .rx-share-slip', '.rx-scroll']),
         body: function () { return slipFeed() ? '<p><b>Add to my slip</b> takes the picks that are still open, at the line now. <b>Share</b> puts your own slip here; you see exactly what others will see first.</p>' : '<p>Grader\u2019s side and its chance for the crowd\u2019s side. A note marks a line where the crowd\u2019s side sits below break-even or where Grader takes the other side.</p>'; }}

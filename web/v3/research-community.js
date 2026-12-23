@@ -352,14 +352,13 @@
 
    /* ---------------------------------------------------------------- the sheet: confirm, options, how to */
    const sheet=D.createElement('dialog');
-   sheet.className='rx-sheet u-dialog cs-sheet';sheet.dataset.kind='cslip';sheet.setAttribute('aria-labelledby','cs-title');
-   D.body.append(sheet);
+   sheet.className='rx-sheet u-dialog cs-sheet';sheet.dataset.kind='cslip';sheet.setAttribute('aria-labelledby','cs-title');       // on the page only while it is open
    let opener=null, draft=null, chosen=null;
    function openSheet(title,body,foot,from){
      const on=sheet.open&&sheet.contains(D.activeElement)?D.activeElement.dataset:{}, hold=on.csf?'[data-csf]':on.cs?'[data-cs="'+on.cs+'"]':'';
      sheet.innerHTML='<div class="rx-x">'+'<button type="button" data-cs="close" aria-label="Close">'+icon('close',20)+'</button></div><div class="rx-inner"><h2 id="cs-title" tabindex="-1">'+title+'</h2>'+body+'</div>'+
        '<footer>'+foot+'</footer><div class="u-toast" role="status" aria-live="polite"></div>';
-     if(!sheet.open){opener=from||D.activeElement;sheet.showModal();}
+     if(!sheet.open){opener=from||D.activeElement;D.body.append(sheet);sheet.showModal();}
      const again=hold&&[...sheet.querySelectorAll(hold)].find(x=>!x.disabled);
      (again||sheet.querySelector('#cs-title')).focus({preventScroll:true});
    }
@@ -367,7 +366,7 @@
      if(sheet.open)return;                        // reopened before this event arrived: the content is the new sheet's
      draft=null;chosen=null;
      if(!env.cardOpen?.())(opener?.isConnected?opener:onPage()?D.querySelector('.rx-share-slip'):null)?.focus({preventScroll:true});
-     opener=null;sheet.replaceChildren();
+     opener=null;sheet.replaceChildren();sheet.remove();
    });
 
    const wire=legs=>legs.map(l=>({sport:l.sport,app:l.app,id:l.id,side:l.side}));
