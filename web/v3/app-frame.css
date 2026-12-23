@@ -120,6 +120,13 @@ html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.pg-board-tools
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.pg-board-tools>strong::after{content:"";display:block;width:6px;height:6px;margin:-4px 0 0;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.pg-board-tools[aria-expanded=true]{color:var(--sc-text)}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.pg-board-tools[aria-expanded=true]>strong::after{margin:3px 0 0;transform:rotate(225deg)}
+html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.pg-board-tools>svg{flex:none;width:15px;height:15px;margin-right:5px}   /* cards-1223: the button is an icon and one word */
+/* Community: Share stands where the sort button stands on the board */
+html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.rx-bar:has(.rx-share-slip){grid-column:1/-1}
+html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.rx-bar .rx-actions:has(>.rx-share-slip){display:flex!important;align-items:center;margin-left:auto}
+html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.rx-bar .rx-actions:has(>.rx-share-slip)>:not(.rx-share-slip){display:none}
+html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.rx-bar .rx-actions>.rx-share-slip{height:32px;min-height:32px;padding:0 12px;border-radius:10px;font-size:13px}
+html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.rx-bar .rx-actions>.rx-share-slip::after{inset:-6px -4px}
 /* search takes the sports row's place while it is open */
 html[data-app-feel] #u-hub#u-hub #hub-board-section.sc-bd-search .af-controls>.h-toolbar>.h-search{grid-area:1/1;align-self:center;display:flex!important;box-sizing:border-box;height:40px;min-height:40px;width:auto;max-width:none;margin:0!important;order:0}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls #hub-q:focus-visible{outline-offset:-2px!important}
@@ -262,8 +269,9 @@ html[data-app-feel] #u-hub#u-hub #hub-studio-section .bm-tip{margin-top:6px}
    only what comes after them (there it could not rise and lay half under the bottom bar) */
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-bcols{display:contents}
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-rail{margin-top:14px;margin-bottom:0}
-/* the list's own room at its end held the bar up: the page keeps that room, the bar rests on the bottom bar */
-html[data-app-feel]:not([data-af-kb]) #u-hub#u-hub.h-studio-mode #hub-center{padding-bottom:0!important}
+/* the list's own room at its end held the bar up: the page keeps that room, the bar rests on the bottom bar (the list runs on under it,
+   so its end is the bottom bar's height: with none the button lay under the bar) */
+html[data-app-feel]:not([data-af-kb]) #u-hub#u-hub.h-studio-mode #hub-center{padding-bottom:var(--af-tabs)!important}
 html[data-app-feel] #u-hub#u-hub.h-studio-mode #hub-studio-section{padding-bottom:22px}
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-rail~details{margin-top:14px}
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-band .h-sync.af-bad::before{background:#f0a13a}
