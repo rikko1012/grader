@@ -260,3 +260,14 @@ html[data-theme=light] #u-hub .rx-body .cs-like[aria-pressed=true]{color:#d11a43
 }
 @keyframes cs-wait{to{background-position:-150% 0}}
 @keyframes cs-in{from{opacity:0;transform:translateY(6px)}}
+/* the same light colours when the phone itself is set to light and no theme was picked here (a copy of the light rules above, tested) */
+@media (prefers-color-scheme:light){
+  html:not([data-theme]) :is(#u-hub .rx-body,dialog.rx-sheet) .cs-card:not(.cs-ours){background:linear-gradient(180deg,#fff,#fafbfd);box-shadow:0 6px 18px -12px rgba(14,19,32,.16)}
+  html:not([data-theme]) #u-hub .rx-body .cs-ours{box-shadow:0 6px 18px -12px rgba(14,19,32,.16)}
+  html:not([data-theme]) :is(#u-hub .rx-body,dialog.rx-sheet) .cs-est b[data-tone=a]{color:#0b6039}
+  html:not([data-theme]) :is(#u-hub .rx-body,dialog.rx-sheet) .cs-est b[data-tone=b]{color:color-mix(in srgb,var(--sc-link,#0667a9) 88%,#000)}
+  html:not([data-theme]) :is(#u-hub .rx-body,dialog.rx-sheet) .cs-est b[data-tone=c]{color:#8a4b00}
+  html:not([data-theme]) :is(#u-hub .rx-body,dialog.rx-sheet) .cs-now{color:#8a4b00}
+  html:not([data-theme]) :is(#u-hub .rx-body,dialog.rx-sheet) .cs-mark{color:color-mix(in srgb,var(--h) 42%,#101828)}
+  html:not([data-theme]) #u-hub .rx-body .cs-like[aria-pressed=true]{color:#d11a43}
+}
