@@ -16,6 +16,8 @@ from datetime import datetime, timezone
 
 import book_providers
 import novig_quotes
+import prop_lines_all
+from price_contracts.player_prices import SPORTSBOOKS
 from quote_identity import Fixtures, SPORTS, numeric, record_iter
 
 _LABELS = {"novig": "Novig", "kalshi": "Kalshi", "polymarket": "Polymarket"}
@@ -35,6 +37,11 @@ CHANGED_S = 2.0                     # ... except inputs that changed during the 
 _STATUS = {}
 MAX_ROWS = 4096
 MAX_BYTES = 6_000_000
+# all-props-1222. NBA / NFL snapshots are rebuilt every few minutes and sometimes pass 15 minutes: every exchange and extra-book price
+# then left the board at once, though each price has its own shorter life. The board's own limit is 30 minutes (workspace_sports).
+BOARD_AGE = 1800
+CARD_ROWS = 7000                    # rows of one sport kept for its cards (c[7]); the board body gets far fewer (_body_rows)
+BODY_SHARE = 0.03                   # what the rows this release adds may grow a board body by
 
 
 def _iso(ts):
@@ -68,7 +75,9 @@ def _valid(q, sport, now):
     if q["kind"] == "ask":
         if any(p >= 1 for p in prices) or (len(prices) == 2 and sum(prices) < 1 - 1e-9):
             return False
-        return q["book"] != "novig" or len(prices) == 2 and sum(prices) > 1 + 1e-9
+        if len(prices) == 1:
+            return q["book"] != "novig" or (sport in novig_quotes.ONE_SIDED and prop_lines_all.on())
+        return q["book"] != "novig" or sum(prices) > 1 + 1e-9
     if q["kind"] == "chance":
         return max(prices) < 1
     if q["kind"] == "decimal":
@@ -121,18 +130,30 @@ def _record(sport, r, q, end):
     }
 
 
-def build(sport, records, quotes, now):
+def build(sport, records, quotes, now, people=None):
     games = records if isinstance(records, Fixtures) else Fixtures(sport, records, now)
-    return _matched(sport, games, quotes, now)
+    return _matched(sport, games, quotes, now, people)
 
 
-def _matched(sport, games, quotes, now):
+def _matched(sport, games, quotes, now, people=None):
     ids = Counter((q["book"], q["source_id"]) for q in quotes if isinstance(q, dict)
                   and isinstance(q.get("book"), str) and isinstance(q.get("source_id"), str))
     found, deadlines = {}, {}
     for q in quotes:
         try:
             if not _valid(q, sport, now) or ids[q["book"], q["source_id"]] != 1:
+                continue
+            if people is not None and q["kind"] in ("decimal", "ask"):
+                # every board entry of this player, also for a stat no app lists (prop_lines_all)
+                for r, lock, listed in people.resolve(q):
+                    end = min(lock, q["expires"], q["seen"] + _AGE.get(q["book"], 1800))
+                    if now + 15 < end:                 # a price about to end is left out, so it never ends the whole attach early
+                        row = _record(sport, r, q, end)
+                        if not listed:
+                            row["book_only"] = True
+                        k = q["book"], row["key"]
+                        found[k] = row if k not in found else None
+                        deadlines[k] = end
                 continue
             hit = games.find(q)
             # In these round-robin league fixtures full time is regulation.
@@ -276,17 +297,43 @@ def attach(sport, snap, body, clock=time.time):
         return body
 
 
+def _tail(rows):
+    chunks = []
+    for field, is_novig in ((b"novig_rows", True), (b"comparison_rows", False)):
+        part = [r for r in rows if (r["offer"]["platform"] == "novig") == is_novig]
+        if part:
+            chunks.extend((b',"'+field+b'":', json.dumps(part, separators=(",", ":"), allow_nan=False).encode()))
+    return b"".join(chunks)
+
+
+def _body_rows(sport, rows, size):
+    """What the board body itself carries. The card reads every row (c[7], card_books); the board keeps the rows it always had, plus the
+    new exchange lines within BODY_SHARE of its size. A sportsbook's rows are on the card and on its own tab, not in every board load."""
+    old, new = [], []
+    for r in rows:
+        o = r["offer"]
+        if o["platform"] in SPORTSBOOKS or r.get("book_only"):
+            continue
+        two = o["over"]["offered"] and o["under"]["offered"]
+        (new if o["platform"] == "novig" and (not two or r["market"]["stat"] == "first_goal_scorer") else old).append(r)
+    if len(old) > MAX_ROWS:
+        old = prop_lines_all.nearest(old, MAX_ROWS, lambda r: 1)
+    room = min(int(size * BODY_SHARE), MAX_BYTES // 4)
+    return old + (prop_lines_all.nearest(new, room, lambda r: len(json.dumps(r, separators=(",", ":"))) + 1) if new else [])
+
+
 def _attach(sport, snap, body, clock, now, data, flags, previous):
     until = now + 45
     stamp = snap.get("at")
     if sport in ("nba", "nfl") and snap.get("as_of"):
         from scripts.novig_coverage import timestamp
         stamp = timestamp(snap["as_of"]).timestamp()
-    if not numeric(stamp) or not 0 <= now-stamp < 900 or body[:1] != b"{" or body[-1:] != b"}":
+    age = BOARD_AGE if prop_lines_all.on() else 900
+    if not numeric(stamp) or not 0 <= now-stamp < age or body[:1] != b"{" or body[-1:] != b"}":
         _observed(sport, now, now, error="board_unavailable")
         _keep(sport, body, data, flags, now, now + NEGATIVE_S, body)
         return body
-    hard = stamp + 900
+    hard = stamp + age
     quotes = list(_other(sport, now))
     if data:
         quotes.extend(novig_quotes.offers(sport, now, data))
@@ -309,7 +356,12 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
                 records, meetings = sleeper_links.watch(sport, records)   # every meeting, locked/started included
             except Exception:
                 pass
+        everyone = None
+        if sport in prop_lines_all.SPORTS and prop_lines_all.on():
+            records = list(records)
         games = Fixtures(sport, records, now)
+        if isinstance(records, list) and sport in prop_lines_all.SPORTS and prop_lines_all.on():
+            everyone = prop_lines_all.People(sport, games, records, now)
         if sleeper or observe:
             # Resolve against exactly the same fixture generation as
             # the other books. A failure here cannot drop their rows.
@@ -320,28 +372,30 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
                 quotes.extend(sleeper_links.link(sport, games, candidates, now, meetings))
             except Exception:
                 pass
-        rows, expiry = build(sport, games, quotes, now)
+        rows, expiry = build(sport, games, quotes, now, everyone)
         hard = min(hard, expiry)
-        if len(rows) > MAX_ROWS:
+        shown = rows
+        if prop_lines_all.on():
+            # Over the limit the ladders' far rungs leave, never every book at once (before: no row at all).
+            if len(rows) > CARD_ROWS:
+                rows = prop_lines_all.nearest(rows, CARD_ROWS, lambda r: 1)
+            shown = _body_rows(sport, rows, len(body))
+        elif len(rows) > MAX_ROWS:
             _observed(sport, now, now, quotes, error="row_budget")
             _keep(sport, body, data, flags, now, now + NEGATIVE_S, body)
             return body
         if rows:
-            chunks = []
-            for field, is_novig in ((b"novig_rows", True), (b"comparison_rows", False)):
-                part = [r for r in rows if (r["offer"]["platform"] == "novig") == is_novig]
-                if part:
-                    raw = json.dumps(part, separators=(",", ":"), allow_nan=False).encode()
-                    chunks.extend((b',"'+field+b'":', raw))
-            tail = b"".join(chunks)
-            if len(tail) > MAX_BYTES:
+            tail = _tail(rows)
+            if len(tail) > MAX_BYTES + 2_000_000 * (shown is not rows):
                 _observed(sport, now, now, quotes, error="byte_budget")
                 _keep(sport, body, data, flags, now, now + NEGATIVE_S, body)
                 return body
             if previous and previous[0] is body and previous[7] == tail:
                 result = previous[5]            # same rows on the same board: keep the bytes object
             else:
-                result = body[:-1] + tail + b"}"
+                result = body[:-1] + (tail if shown is rows else _tail(shown)) + b"}"
+                if previous and previous[0] is body and previous[5] == result:
+                    result = previous[5]        # only card rows changed: the board's own bytes object stays
     until = min(until, hard)
     finish = clock()
     later = novig_quotes.snapshot(sport, finish)

@@ -75,6 +75,7 @@ def _token(s):
     return "".join(c for c in unicodedata.normalize("NFKD", text(s)) if c.isalnum())
 
 
+_NICKS = {_token(v[2]): _token(k) for k, v in _NHL_CLUBS.items()}
 _ALIASES = {s: {_token(k): _token(v) for k, v in a.items()} for s, a in ALIAS.items()}
 
 
@@ -91,6 +92,11 @@ def club(sport, s):
     token = _token(n)
     if not token:
         raise ValueError("invalid team")
+    if sport == "nhl" and token not in _ALIASES["nhl"]:
+        # "SEA Kraken", "NY Islanders", "VGS Golden Knights": a short city code and the club's own name; no two clubs share a name
+        code, _, nick = n.partition(" ")
+        if 2 <= len(code) <= 3 and code.isalpha():
+            token = _NICKS.get(_token(nick), token) if nick else token
     return _ALIASES.get(sport, {}).get(token, token)
 
 
@@ -270,6 +276,7 @@ class Fixtures:
         self.labels = defaultdict(lambda: defaultdict(set))
         self.players, self.names = defaultdict(set), defaultdict(set)
         self.rows = {}
+        self.people = {}        # (event, player) -> (one of the player's own rows, the earliest lock)
         self.roles = defaultdict(set)
         self.end = {}
         self.ids = defaultdict(set)
@@ -300,6 +307,7 @@ class Fixtures:
                 self.ids[key].add((row["player"]["key"], _stat_label(sport, m), text(m["period_label"])))
                 self.end[key] = min(self.end.get(key, lock), lock)
                 self.rows[key] = row
+                self.people[eid, pid] = (row, min(self.people.get((eid, pid), (row, lock))[1], lock))
                 # rows keeps one representative per market. Position checks
                 # must see every eligible platform and line, in either order.
                 if sport in ("nba", "nfl", "cfb", "cbb", "nhl"):
@@ -311,16 +319,18 @@ class Fixtures:
         self.games = {eid: next(iter(g)) for eid, g in games.items() if len(g) == 1}
         self.resolved = {}
 
-    def find(self, q):
+    def who(self, q, skew=SKEW):
+        """The board's own (event id, player id, team) a quote is for, or None: one fixture, one player, never a guess. skew: how far
+        the book's start may be from the board's (a book lists the puck drop, the league the broadcast: 10 minutes apart)."""
         pair = q["teams"]
         if not isinstance(pair, (list, tuple)) or len(pair) != 2 or not numeric(q["start"]):
             return None
         a, b = [club(self.sport, x) for x in pair]
-        key = a, b, q["start"], q.get("competition")
+        key = a, b, q["start"], q.get("competition"), skew
         if key not in self.resolved:
             matches = []
             for eid, (teams, start) in self.games.items():
-                if abs(start-q["start"]) > SKEW:
+                if abs(start-q["start"]) > skew:
                     continue
                 labels = self.labels[eid]
                 ca, cb = labels.get(a, ()), labels.get(b, ())
@@ -341,6 +351,14 @@ class Fixtures:
         _, team = next(iter(identities))
         if q.get("team") is not None and self.labels[eid].get(club(self.sport, q["team"])) != {team}:
             return None
+        return eid, pid, team
+
+    def find(self, q):
+        hit = self.who(q)
+        if hit is None:
+            return None
+        eid, pid, _ = hit
+        a, b = [club(self.sport, x) for x in q["teams"]]
         k = eid, pid, q["stat"], q["period"]
         if len(self.ids.get(k, ())) != 1:
             return None

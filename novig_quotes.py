@@ -52,7 +52,8 @@ STATS = {
     "nba": BASKETBALL, "wnba": BASKETBALL, "cbb": BASKETBALL,
     "nfl": FOOTBALL, "cfb": FOOTBALL,
     "nhl": {"PLAYER_GOALS": "goals", "SHOTS_ON_GOAL": "shots_on_goal", "SAVES": "saves",
-            "POINTS": "points", "ASSISTS": "assists", "POWER_PLAY_POINTS": "power_play_points"},
+            "POINTS": "points", "ASSISTS": "assists", "POWER_PLAY_POINTS": "power_play_points",
+            "FIRST_GOAL_SCORER": "first_goal_scorer"},
     "soccer": {"PLAYER_GOALS": "goals", "SHOTS_ON_TARGET": "shots_on_target", "SAVES": "saves",
                "GOALS_ASSISTS": "goals_assists", "ASSISTS": "assists", "FOULS": "fouls"},
     "tennis": {"PLAYER_ACES": "aces", "PLAYER_GAMES_WON": "games_won"},
@@ -63,6 +64,9 @@ STATS = {
             "BATTING_STRIKEOUTS": "batter_strikeouts", "BATTING_WALKS": "batter_walks",
             "STOLEN_BASES": "stolen_bases"},
 }
+# all-props-1222: these books usually rest a bid on one side only. That bid is a real ask for the other side (1 - bid), so the line is
+# kept with one price; the side nobody bids against has none. NBA / NFL keep the two-sided rule (their rows have a budget).
+ONE_SIDED = ("nhl", "soccer")
 SLOTS = {s: {} for s in LEAGUES}
 GATE = {"after": 0, "running": False}
 STARTED = False
@@ -165,8 +169,8 @@ class Contract:
     stat: str
     line: float
     market_id: str
-    over: float
-    under: float
+    over: float | None                  # None = nobody bids against that side now (ONE_SIDED leagues)
+    under: float | None
 
 
 def _grid(bid):
@@ -205,6 +209,34 @@ def _key(m, sport):
     return nv.market_key(m, sport, stats=STATS)
 
 
+def _scorer(m):
+    """A yes / no scorer market in the shape of the numbered ones: Yes = Over 0.5, No = Under 0.5. Anything else is left alone."""
+    if m.get("marketType") != "FIRST_GOAL_SCORER":
+        return m
+    name, _, kind = m["description"].rpartition(" ")
+    sides = {"YES": ("OVER", "Yes", "Over 0.5"), "NO": ("UNDER", "No", "Under 0.5")}
+    if (kind != "FIRST_GOAL_SCORER" or m["strike"] != "0" or not isinstance(m["outcomes"], list)
+            or [(o["side"], o["name"]) for o in m["outcomes"]] not in ([("YES", "Yes"), ("NO", "No")], [("NO", "No"), ("YES", "Yes")])):
+        raise ValueError("scorer")
+    return dict(m, strike="0.5", description=f"{name} 0.5 {kind}",
+                outcomes=[dict(o, side=sides[o["side"]][0], name=sides[o["side"]][2]) for o in m["outcomes"]])
+
+
+def _asks(m, strike, outcomes, sport):
+    """(over ask, under ask): 1 - the opposite side's resting bid; a side nobody bids against is None (ONE_SIDED leagues only)."""
+    from price_contracts import all_props
+    rested = [o for o in m["outcomes"] if o.get("bid") is not None]
+    if len(rested) == 1 and len(m["outcomes"]) == 2 and sport in ONE_SIDED and all_props.on():
+        # every rule of the two-sided check, on the side that has a bid; the missing one stands in as the smallest bid there is
+        whole = dict(m, outcomes=[o if o.get("bid") is not None else dict(o, bid={"price": "0.001", "qty": 100}) for o in m["outcomes"]])
+        bids = {k: v for k, v in nv.check_bids(whole, strike, outcomes).items() if k == rested[0]["side"]}
+    else:
+        bids = nv.check_bids(m, strike, outcomes)
+    if not all(isinstance(o["bid"]["price"], str) for o in rested) or not all(_grid(p) for p in bids.values()):
+        raise ValueError("price")
+    return (float(1 - bids["UNDER"]) if "UNDER" in bids else None), (float(1 - bids["OVER"]) if "OVER" in bids else None)
+
+
 def _index_markets(markets):
     ids = nv.unique(markets, "marketId")
     outcomes = nv.unique((o for m in markets if isinstance(m, dict) and isinstance(m.get("outcomes"), list)
@@ -236,19 +268,15 @@ def parse(sport, events, markets, observed, now, _indexed=None):
     keys, contracts = Counter(), {}
     for m in scan:
         try:
+            m = _scorer(m)
             key = _key(m, sport)
             eid, name, stat, strike = key
             if eid not in fixtures:
                 continue
             keys[key] += 1
-            if (ids[nv.ident(m["marketId"])] != 1 or nv.kickoff(m["startsTs"]) != fixtures[eid][1]
-                    or not all(isinstance(x["bid"]["price"], str) for x in m["outcomes"])):
+            if ids[nv.ident(m["marketId"])] != 1 or nv.kickoff(m["startsTs"]) != fixtures[eid][1]:
                 continue
-            bids = nv.check_bids(m, strike, outcomes)
-            if not all(_grid(p) for p in bids.values()):
-                continue
-            contracts[key] = Contract(eid, name, stat, float(strike), m["marketId"],
-                                      float(1 - bids["UNDER"]), float(1 - bids["OVER"]))
+            contracts[key] = Contract(eid, name, stat, float(strike), m["marketId"], *_asks(m, strike, outcomes, sport))
         except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError, OSError, OverflowError):
             continue
     return {"at": observed, "fixtures": fixtures,

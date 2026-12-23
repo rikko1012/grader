@@ -140,11 +140,11 @@ def test_broken_details_do_not_become_player_prices(isolated, book, kind):
         assert parsers.detail(book, "nhl", ev, d, t) == []
 
 
-def test_bovada_coupon_off_by_default_and_exact_mlb_player_price(isolated, monkeypatch):
+def test_bovada_on_with_its_off_switch_and_exact_mlb_player_price(isolated, monkeypatch):
     t = isolated
+    assert job._enabled("bovada", "mlb")                       # all-props-1222: every working book is on by default
+    monkeypatch.setenv("SPORTS_SUPPLEMENTAL_BOOKS", "0")
     assert not job._enabled("bovada", "mlb")
-    monkeypatch.setenv("SPORTS_SUPPLEMENTAL_BOOKS", "1")
-    assert job._enabled("bovada", "mlb")
     m = {"id": "9", "description": "Total Pitcher Strikeouts - Example Player (NS)", "key": "2W-OU",
          "status": "O", "period": {"description": "Game"}, "outcomes": [
              {"id": "77", "competitorId": "88", "type": "U", "status": "O",
@@ -174,7 +174,7 @@ def test_passive_kambi_expansion_never_transfers_team_totals_or_other_players(sp
     assert stored["line"] == 2.5 and stored["over"] == stored["under"] == 1.909
     assert stored["stat"] == ("shots_on_target" if sport == "soccer" else "aces")
     assert stored["period"] == ("regulation" if sport == "soccer" else "full_game")
-    assert not quotes.offers(sport, t + 300)
+    assert not quotes.offers(sport, t + 301)
     stored["teams"].clear()
     assert len(quotes.offers(sport, t + 3)[0]["teams"]) == 2
     doc["game_odds"][0]["label"] = "Total Games" if sport == "tennis" else "Total Goals by North Stars"

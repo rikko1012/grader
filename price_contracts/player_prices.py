@@ -5,39 +5,22 @@ import math
 import re
 from datetime import datetime
 
+from . import prop_labels
+
 
 PRO = ("nhl", "mlb", "wnba")
 EXPANSION = ("soccer", "tennis")
+# all-props-1222: every league the sportsbooks' player markets are read for beside NBA / NFL (those two have their own pass).
+LEAGUES = PRO + ("cfb", "cbb") + EXPANSION
 SPORTSBOOKS = ("fanduel", "betrivers", "unibet_au", "bovada")
 EXCHANGES = ("kalshi", "polymarket")
 _WIRE_KEYS = {"sport", "book", "source_id", "player", "team", "teams", "start", "stat", "period",
               "line", "kind", "seen", "expires", "over", "under"}
 _EXCHANGE_STATS = {"nhl": ("minutes", "plus_minus"), "mlb": ("hits_runs_rbi",), "wnba": ("stocks",)}
 _MAX_ROWS = 8000  # bounded member transport: three sports books plus one shared exchange batch
-_AGE = 300
+_AGE = 300                      # how long one published answer of the sports service counts as current
+BOOK_AGE = 1200                 # a sportsbook price's own life: the NBA / NFL books' stale_min_s (sports/books), same rule for every league
 _ATHLETE = re.compile(r"^[^\W\d_][\w.'’\- ]+$", re.UNICODE)
-
-# No generic totals: a participant, explicit player market and matching
-# selection labels are all mandatory. Soccer FULL_TIME means regulation.
-_STAT = {
-    "soccer": {"shots": "shots", "shots on target": "shots_on_target", "goals": "goals",
-               "assists": "assists", "goalkeeper saves": "saves", "tackles": "tackles",
-               "passes attempted": "passes_attempted", "shots assisted": "shots_assisted"},
-    "tennis": {"aces": "aces", "double faults": "double_faults", "games won": "games_won",
-               "sets won": "sets_won", "break points won": "breakpoints_won"},
-    "nhl": {"shots on goal": "shots_on_goal", "goals": "goals", "assists": "assists",
-            "points": "points", "saves": "saves", "goalie saves": "saves",
-            "blocked shots": "blocked_shots", "hits": "hits", "faceoffs won": "faceoffs_won"},
-    "mlb": {"hits": "hits", "total bases": "total_bases", "home runs": "home_runs",
-            "runs scored": "runs", "rbis": "rbi", "runs batted in": "rbi", "stolen bases": "stolen_bases",
-            "pitcher strikeouts": "pitcher_strikeouts", "pitching outs": "pitcher_outs",
-            "earned runs allowed": "earned_runs", "hits allowed": "hits_allowed", "walks allowed": "walks_allowed"},
-    "wnba": {"points scored": "points", "points": "points", "rebounds": "rebounds", "assists": "assists",
-             "3-point field goals made": "threes", "three-point field goals made": "threes",
-             "points, rebounds & assists": "pra", "points & rebounds": "pr", "points & assists": "pa",
-             "rebounds & assists": "ra", "steals": "steals", "blocks": "blocks", "turnovers": "turnovers"},
-}
-
 
 def epoch(value):
     if isinstance(value, str):
@@ -59,8 +42,15 @@ def pair(names):
             and names[0].strip().casefold() != names[1].strip().casefold())
 
 
-def athlete(player):
-    return (isinstance(player, str) and 2 <= len(player.split()) <= 12 and len(player) <= 128
+_NOT_PEOPLE = {"no goalscorer", "no goal scorer", "no goals", "own goal", "any other player", "no touchdown", "no touchdown scorer", "any other"}
+
+
+def athlete(player, sport=None):
+    """A person's name as the book prints it. Soccer players are often listed by one name (Raphinha); it still has to be the
+    exact, unique name of one player of that match on our side."""
+    if sport == "soccer" and isinstance(player, str) and re.fullmatch(r"[^\W\d_]{3,40}", player):
+        return player.casefold() not in _NOT_PEOPLE
+    return (isinstance(player, str) and 2 <= len(player.split()) <= 12 and len(player) <= 128 and player.casefold() not in _NOT_PEOPLE
             and bool(_ATHLETE.fullmatch(player)) and not any(c.isdigit() for c in player)
             and not any(len(part.strip(".")) < 2 for part in player.split()[:1]))
 
@@ -79,7 +69,7 @@ def decimal_price(decimal, american=None):
 
 def make_row(sport, book, event, market, player, teams, start, stat, period, line, sides, seen, team=None):
     """A single market and threshold from a single response, with no inferred opposite side."""
-    if (not event or not market or not athlete(player) or not pair(teams) or not numeric(line) or line < 0
+    if (not event or not market or not athlete(player, sport) or not pair(teams) or not numeric(line) or line < 0
             or not epoch(seen) or not epoch(start) or start <= seen or not sides
             or not set(sides) <= {"over", "under"} or any(decimal_price(p) is None for p in sides.values())):
         return None
@@ -93,11 +83,12 @@ def make_row(sport, book, event, market, player, teams, start, stat, period, lin
     return {"sport": sport, "book": book, "source_id": f"{book}:{sport}:{token}", "player": player,
             "teams": list(teams), "start": start, "stat": stat, "period": period, "line": line,
             "kind": "decimal", "over": sides.get("over"), "under": sides.get("under"),
-            "seen": seen, "expires": min(start, seen + _AGE), **({"team": team} if team else {})}
+            "seen": seen, "expires": min(start, seen + BOOK_AGE), **({"team": team} if team else {})}
 
 
 def kambi_lines(m, sport):
-    """The existing sports.expansion_odds shape. Full-game player markets only."""
+    """The existing sports.expansion_odds shape: one named player per selection. A yes / no market is Over / Under n - 0.5, and only
+    when the selection's own number is that n."""
     platform = m.get("platform")
     if (m.get("sport") != sport or m.get("source") != "kambi" or platform not in ("betrivers", "unibet_au")
             or m.get("market_type") not in ("Player Occurrence Line", "Over/Under")
@@ -107,30 +98,21 @@ def kambi_lines(m, sport):
     seen, start = epoch(m.get("observed_at")), epoch(m.get("start"))
     if not seen or not start or start <= seen:
         return
-    text = str(m.get("label") or "").strip().casefold()
-    if sport in EXPANSION and m.get("scope") == "FULL_TIME":
-        suffix = " by the player"
-    elif sport == "mlb" and m.get("scope") == "FULL_TIME_EXTRA_INNINGS":
-        suffix = " by the player - including extra innings"
-    elif sport in ("wnba", "nhl") and m.get("scope") == "FULL_TIME_OVERTIME":
-        suffix = " by the player - including overtime"
-    else:
+    named = prop_labels.kambi(sport, m.get("label"), m.get("scope"))
+    if not named:
         return
-    if not text.endswith(suffix):
-        return
-    stat = _STAT[sport].get(text[:-len(suffix)].removeprefix("total "))
-    if not stat:
-        return
-    period = "regulation" if sport == "soccer" else "full_game"
+    stat, period, least = named
     groups, invalid, selections = {}, set(), set()
     for side in m.get("outcomes") or ():
         if not isinstance(side, dict) or not side.get("selection_id"):
             return
         player, line = side.get("participant"), side.get("line")
-        which = {"OT_OVER": "over", "OT_UNDER": "under"}.get(side.get("type"))
-        if (not athlete(player) or not numeric(line) or line < 0 or not which
-                or str(side.get("label")).casefold() != which or side["selection_id"] in selections):
+        which, word = ({"OT_OVER": ("over", "over"), "OT_UNDER": ("under", "under")} if least is None else
+                       {"OT_YES": ("over", "yes"), "OT_NO": ("under", "no")}).get(side.get("type"), (None, None))
+        if (not athlete(player, sport) or not numeric(line) or line < 0 or not which or (least is not None and line != least)
+                or str(side.get("label")).casefold() != word or side["selection_id"] in selections):
             return
+        line = line if least is None else least - .5
         selections.add(side["selection_id"])
         changed = epoch(side.get("source_updated_at"))
         price = decimal_price(side.get("decimal"), side.get("american"))
@@ -152,22 +134,22 @@ def _public(r, sport, now):
     """Project only the matcher fields. This cache never contains account or research records."""
     # Never strip an unknown suspension, live status or explicit league conflict
     # and then pass the remaining fields to the member price matcher.
-    if (sport not in PRO + EXPANSION or not isinstance(r, dict) or r.get("sport") != sport
+    if (sport not in LEAGUES or not isinstance(r, dict) or r.get("sport") != sport
             or not r.keys() <= _WIRE_KEYS):
         return None
     book, kind = r.get("book"), r.get("kind")
     exchange = book in EXCHANGES and kind == "ask" and sport in PRO
     if not exchange and (book not in SPORTSBOOKS or kind != "decimal"):
         return None
-    if (not athlete(r.get("player")) or not pair(r.get("teams")) or not numeric(r.get("line"))
+    if (not athlete(r.get("player"), sport) or not pair(r.get("teams")) or not numeric(r.get("line"))
             or r["line"] < 0 or not isinstance(r.get("source_id"), str)
             or not re.fullmatch(r"[a-zA-Z0-9_.:/-]{1,240}", r["source_id"])
-            or not isinstance(r.get("stat"), str) or (r["stat"] not in _STAT[sport].values()
+            or not isinstance(r.get("stat"), str) or (r["stat"] not in prop_labels.stats(sport)
                 and not (exchange and r["stat"] in _EXCHANGE_STATS[sport]))
-            or r.get("period") != ("regulation" if sport == "soccer" else "full_game")):
+            or not (r.get("period") == prop_labels.full_period(sport) if exchange else prop_labels.allowed(sport, r.get("period")))):
         return None
     seen, start, expires = [epoch(r.get(k)) for k in ("seen", "start", "expires")]
-    limit = 900 if exchange else _AGE
+    limit = 900 if exchange else BOOK_AGE
     if not seen or not start or not expires or not seen <= now < min(start, expires, seen + limit):
         return None
     sides = [r.get(k) for k in ("over", "under") if r.get(k) is not None]
