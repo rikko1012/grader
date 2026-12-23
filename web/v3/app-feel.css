@@ -41,5 +41,13 @@ html[data-app-feel].hub-open :is(input,textarea,[contenteditable="true"],.dx-sha
 html[data-app-feel] :is(a,img){-webkit-user-drag:none}
 /* the page moves the focus by script; after a finger no frame is drawn round it, after a key it is */
 html[data-app-feel][data-fe-finger] :focus-visible:not(input,textarea,select){outline-color:transparent!important}
+/* the new cards' own rules (cards-1223.css: all:unset!important) let no animation through: app-feel.js marks what is pressed, and it moves as far as it does under their own :active */
+html[data-app-feel] tr.pg-card:not(#_#_#_#_#_#_)[data-fe-down]{opacity:.9!important}
+html[data-app-feel] tr.pg-card:not(#_#_#_#_#_#_) [data-fe-down]{opacity:.7!important}
+}
+@media (max-width:1023px) and (prefers-reduced-motion:no-preference){
+html[data-app-feel] tr.pg-card:not(#_#_#_#_#_#_)[data-fe-down]{transform:scale(.985)!important}
+html[data-app-feel] tr.pg-card:not(#_#_#_#_#_#_) :is(.h-star,.h-add)[data-fe-down]{transform:scale(.86)!important}
+html[data-app-feel] tr.pg-card:not(#_#_#_#_#_#_) .h-prop-toggle[data-fe-down]{transform:scale(.95)!important}
 }
 @media (prefers-reduced-motion:reduce){html[data-app-feel] .fe-pull.is-on svg{animation:none}}

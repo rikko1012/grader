@@ -213,6 +213,7 @@
     if (!p) return;
     clearTimeout(p.t);
     function back() {
+      if (!p.a) { p.n.removeAttribute('data-fe-down'); return; }
       if (CALM.matches) { p.a.cancel(); return; }
       try { p.a.updatePlaybackRate(-.35); p.a.play(); p.a.onfinish = function () { p.a.cancel(); }; } catch (e) { p.a.cancel(); }
     }
@@ -225,11 +226,12 @@
     var n = up(e.target, TAP), t = e.touches[0];
     if (n && n.matches('#hub-rows [data-hub="expand"]')) n = up(n, 'tr[data-record]') || n;      /* what opens the card is the whole card */
     if (!n || n.disabled || n.getAttribute('aria-disabled') === 'true' || up(n, '[inert]')) return;
-    if (up(n, 'tr.pg-card')) return;                         /* the new cards and their buttons answer by their own :active (cards-1223.css); their rules let no animation through */
+    down = {n: n, x: t.clientX, y: t.clientY, at: Date.now()};
+    if (up(n, 'tr.pg-card')) { n.setAttribute('data-fe-down', ''); return; }      /* the new cards' own rules let no animation through: they and their buttons are pressed by a mark (app-feel.css) */
     var card = n.nodeName === 'TR' || n.offsetHeight > 120, wide = n.offsetWidth > 240, was = parseFloat(getComputedStyle(n).opacity);
     var to = {opacity: was * (card ? .9 : wide ? .6 : .72)};
     if (!CALM.matches && (card || !wide)) to.scale = card ? '.985' : '.96';
-    try { down = {a: n.animate([{}, to], {duration: CALM.matches ? 1 : 60, fill: 'forwards', easing: 'ease-out'}), x: t.clientX, y: t.clientY, at: Date.now()}; } catch (x) { down = null; }
+    try { down.a = n.animate([{}, to], {duration: CALM.matches ? 1 : 60, fill: 'forwards', easing: 'ease-out'}); } catch (x) { down = null; }
   }
 
   /* values in the research tables, and anything being typed, stay selectable; the rest is controls */
@@ -293,7 +295,7 @@
   }, {capture: true, passive: true});
   on(D, 'touchend', function () { lift(); }, {capture: true, passive: true});
   on(D, 'touchcancel', function () { lift(true); }, {capture: true, passive: true});
-  on(D, 'scroll', function () { if (down) lift(true); }, {capture: true, passive: true});
+  on(D, 'scroll', function (e) { if (down && e.target.contains(down.n)) lift(true); }, {capture: true, passive: true});      /* (a row of tabs that moves by itself undoes no press) */
   on(W, 'keydown', function (e) { if ((e.key === 'Tab' || /^Arrow/.test(e.key)) && root.hasAttribute('data-fe-finger')) root.removeAttribute('data-fe-finger'); }, true);
 
   /* a pull that nothing under the finger can follow goes nowhere. The two bars and the scrims always hold it; the lists only in an engine

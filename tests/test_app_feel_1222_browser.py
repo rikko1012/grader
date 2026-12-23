@@ -334,7 +334,7 @@ def test_a_press_answers_and_nothing_is_selected_by_mistake(browser, env, expans
     monkeypatch.setenv("SCOUT_CARDS_1223", cards)
     c, p, f = member(browser, env)
     look = "id => { const n = [...document.querySelectorAll('#hub-rows [data-record]')].find(n => n.dataset.record === id), c = getComputedStyle(n); return [+c.opacity, c.scale].concat(n.matches('.pg-card') ? c.transform : []); }"
-    down, up = ([1, "none", "matrix(0.985, 0, 0, 0.985, 0, 0)"], [1, "none", "none"]) if cards == "1" else ([0.9, "0.985"], [1, "none"])      # the new card answers by its own rule, once and not twice
+    down, up = ([0.9, "none", "matrix(0.985, 0, 0, 0.985, 0, 0)"], [1, "none", "none"]) if cards == "1" else ([0.9, "0.985"], [1, "none"])      # the new card's own rules let no animation through
     try:
         p.wait_for_timeout(2500)                                                      # the hover rules are taken out when the page is idle
         a = p.evaluate(CARD)
