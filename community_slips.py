@@ -11,7 +11,9 @@ Privacy. No text field. The name on a slip is "Member 4821" (a random number kep
 member switches it on for that slip, the first word of their Whop name if it is letters only. Member keys never leave this module.
 
 Safety. A report hides the slip for that member at once; three different members hide it for everyone until the owner looks. "Hide this
-member" hides all of their slips for me. A member deletes their own slip for real. The owner removes and restores.
+member" hides all of their slips for me. A member deletes their own slip for real. The owner removes and restores. A slip that was hidden
+or removed cannot come back by deleting it and sharing the same picks again: until its last game starts a marker (kept_away: the member,
+the hash of the picks, why, until when) stands in its place. It holds nothing of the slip itself.
 
 Load (~700 members). One shared copy of the open slips, rebuilt at most every FEED_TTL seconds by one request while the others read the
 copy before it; each card is one kept piece of JSON. A member's own part (liked, hidden, reported) is one indexed read kept a minute and
@@ -80,6 +82,8 @@ CREATE INDEX IF NOT EXISTS reports_member ON reports(member, at);
 CREATE TABLE IF NOT EXISTS hidden(member TEXT NOT NULL, author TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(member, author)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS shares(member TEXT NOT NULL, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS shares_member ON shares(member, at);
+CREATE TABLE IF NOT EXISTS kept_away(member TEXT NOT NULL, same TEXT NOT NULL, state TEXT NOT NULL, last_lock REAL NOT NULL,
+  PRIMARY KEY(member, same)) WITHOUT ROWID;
 """
 FEED_SQL = """SELECT s.id, s.member, s.created, s.first_name, s.app, s.sports, s.last_lock, s.state, s.legs, p.number,
   (SELECT COUNT(*) FROM likes l WHERE l.slip = s.id) AS likes, (SELECT COUNT(*) FROM likes l WHERE l.slip = s.id AND l.at > ?) AS today
@@ -846,8 +850,10 @@ def _share(a, d):
         same = _same(a.member, draft)
         row = con.execute("SELECT id, state FROM slips WHERE member = ? AND same = ? AND last_lock > ? ORDER BY created DESC LIMIT 1",
                           (a.member, same, now)).fetchone()
-        if row and row["state"]:
-            raise Refused(403, "This slip is hidden after reports and cannot be shared again.", "held")
+        away = row["state"] if row else (con.execute("SELECT state FROM kept_away WHERE member = ? AND same = ? AND last_lock > ?",
+                                                     (a.member, same, now)).fetchone() or ("",))[0]
+        if away:
+            raise Refused(403, AWAY[away], "held")
         again = bool(row)
         if not again:
             left = _left(con, a.member, now)
@@ -870,9 +876,12 @@ def _share(a, d):
     return {"ok": True, "again": again, "id": sid, "slip": json.loads(card.json)}
 
 
+AWAY = {"reports": "This slip is hidden after reports and cannot be shared again.", "owner": "This slip was removed by the owner and cannot be shared again."}
+
+
 def _slip(con, d):
     sid = d.get("slip")
-    row = con.execute("SELECT id, member, state, cleared FROM slips WHERE id = ?", (sid,)).fetchone() if isinstance(sid, str) and len(sid) <= 24 else None
+    row = con.execute("SELECT id, member, state, cleared, same, last_lock FROM slips WHERE id = ?", (sid,)).fetchone() if isinstance(sid, str) and len(sid) <= 24 else None
     if row is None:
         raise Refused(404, "This slip is no longer shared.", "gone")
     return row
@@ -942,11 +951,17 @@ def _show_hidden(a, d):
 
 
 def _delete(a, d):
-    """The member's own slip, really deleted with its likes and reports (secure_delete overwrites the bytes)."""
+    """The member's own slip, really deleted with its likes and reports (secure_delete overwrites the bytes). One that was hidden after
+    reports or removed by the owner leaves its marker, so the same picks are not public again a tap later."""
+    now = time.time()
     with _writer(a.st) as con:
         row = _slip(con, d)
         if row["member"] != a.member:
             raise Refused(403, "Only the member who shared a slip can delete it.", "not_yours")
+        con.execute("DELETE FROM kept_away WHERE last_lock <= ?", (now,))
+        if row["state"] and row["last_lock"] > now:
+            con.execute("INSERT OR REPLACE INTO kept_away(member, same, state, last_lock) VALUES(?,?,?,?)",
+                        (row["member"], row["same"], row["state"], row["last_lock"]))
         for sql in ("DELETE FROM likes WHERE slip = ?", "DELETE FROM reports WHERE slip = ?", "DELETE FROM slips WHERE id = ?"):
             con.execute(sql, (row["id"],))
     a.st.legs.pop(row["id"], None)

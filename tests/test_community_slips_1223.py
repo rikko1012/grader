@@ -341,6 +341,40 @@ def test_the_owner_restores_and_removes_and_old_reports_do_not_hide_again(fx):
     assert call(fx, "GET", "/admin/community.json?token=nope")[0] != 200
 
 
+@pytest.mark.parametrize("path, words", [("reports", "This slip is hidden after reports and cannot be shared again."),
+                                         ("owner", "This slip was removed by the owner and cannot be shared again.")])
+def test_a_slip_taken_away_stays_away_when_its_author_deletes_it_and_shares_the_same_picks(fx, path, words):
+    def again():
+        ls = list(reversed(legs(fx, *PAIR)))                                                # the same picks in another order
+        return say(fx, "share", legs=ls, proof=say(fx, "preview", legs=ls)[1]["proof"])
+    a = share(fx, first=True)
+    if path == "reports":
+        for u in ("u2", "u3", "u4"):
+            say(fx, "report", u, slip=a, reason="spam")
+    else:
+        assert say(fx, "remove", "owner", slip=a)[0] == 200
+    assert again() == (403, {"error": "held", "message": words})
+    assert say(fx, "delete", slip=a)[0] == 200 and feed(fx, "u1", "?view=mine")["slips"] == []          # a member may always delete
+    for _ in range(2):
+        assert again() == (403, {"error": "held", "message": words})
+        cs.reset()                                                                          # also after a release: it is in the file
+    rebuild()
+    assert [ids(feed(fx, u)) for u in ("u1", "u2", "u9")] == [[], [], []] and db(fx, "SELECT COUNT(*) FROM slips") == [(0,)]
+    (member, same, state, until), = db(fx, "SELECT * FROM kept_away")
+    assert member == wa.member_key("whop:u1") and re.fullmatch(r"[0-9a-f]{32}", same) and state == path and until > time.time()   # no pick, no name
+    share(fx, "u2")                                                                         # the picks themselves are free for everybody else
+    share(fx, picks=(("brandr", "under"), ("orlo", "over")))
+    db(fx, "UPDATE kept_away SET last_lock = ?", time.time() - 1, write=True)               # its games have started: the marker has ended
+    assert again()[0] == 200
+    b = share(fx, "u3")
+    assert say(fx, "delete", "u3", slip=b)[0] == 200 and db(fx, "SELECT * FROM kept_away") == []         # an ended marker is not stored for ever
+
+
+def test_a_slip_nobody_took_away_can_be_deleted_and_shared_again(fx):
+    a = share(fx)
+    assert say(fx, "delete", slip=a)[0] == 200 and db(fx, "SELECT * FROM kept_away") == [] and share(fx) != a
+
+
 def test_hide_this_member_hides_all_their_slips_for_me_only(fx):
     a, b = share(fx, "u1"), share(fx, "u1", picks=(("brandr", "under"), ("orlo", "over")), first=True)
     c = share(fx, "u2", picks=(("raiko", "under"), ("vargo", "over")))
