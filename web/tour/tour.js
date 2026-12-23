@@ -27,7 +27,8 @@
   const day = new Date(D.date + 'T12:00:00Z').toLocaleDateString('en-US', {month: 'short', day: 'numeric', timeZone: 'UTC'});
   const face = p => {
     const n = D.faces.indexOf(p.sport + ':' + p.name), own = D.face[p.name];
-    return '<span class="face" style="--n:' + n + '" aria-hidden="true">' + (own ? '<img src="' + own + '" alt="">' : n < 0 ? esc(p.name.split(/\s+/).map(s => s[0]).join('').slice(0, 2).toUpperCase()) : '<i></i>') + '</span>';
+    const w = p.name.split(/\s+/), two = (w[1] ? w[0][0] + w[1][0] : p.name.slice(0, 2)).toUpperCase();      // always two letters: one alone reads as a grade
+    return '<span class="face" style="--n:' + n + '" aria-hidden="true">' + (own ? '<img src="' + own + '" alt="">' : n < 0 ? esc(two) : '<i></i>') + '</span>';
   };
   const buzz = (ms, kind) => { if (Last.tick) return Last.tick(kind || 'light', ms); try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { /* no motor */ } };
 

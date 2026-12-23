@@ -155,7 +155,8 @@ def genie_doc(card):
 
 
 def _genie(card):
-    """[[question, answer]]: the member app's own answers about the archived example, every sentence number-checked by its engine."""
+    """[[question, answer]]: the member app's own answers about the archived example, every sentence number-checked by its engine.
+    The example holds five of that morning's lines, so "no other book" would be more than it knows (Polymarket had 8.5): it says "of these"."""
     import workspace_genie as genie
     if not card or not any(r["app"] == card["app"] for r in card["lines"]):
         return []
@@ -163,7 +164,7 @@ def _genie(card):
     for q in QUESTIONS:
         said = genie.answer(doc, q, card["side"])
         if said.get("matched"):
-            out.append([q, " ".join(said["sentences"])])
+            out.append([q, " ".join(said["sentences"]).replace("No other book lists", "None of these lists")])
     return out
 
 

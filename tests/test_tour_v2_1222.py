@@ -37,7 +37,7 @@ def test_page_is_whole_and_only_says_what_is_true(env):
     assert not re.search(r"__[A-Z][A-Z_]+__|/\*TOUR_", html)
     data = _data(html)
     said = re.sub(r"data:[a-z/0-9]+;base64,[A-Za-z0-9+/=]+", "", html).lower()
-    for word in ("hit rate", "guarantee", "sharp book", "genie ai", "free trial", "no bet", "win rate", "coming soon", "your slip"):
+    for word in ("hit rate", "guarantee", "sharp book", "genie ai", "free trial", "no bet", "win rate", "coming soon", "your slip", "no other book"):
         assert word not in said, word
     assert "http" not in re.sub(r'https://(whop\.com/checkout/|propsgrader\.com/tour)|http://www\.w3\.org', "", said)     # nothing is fetched from anyone else
     assert [p["key"] for p in data["plans"]] == list(plans.DEFAULT_SHOWN)
@@ -51,6 +51,9 @@ def test_page_is_whole_and_only_says_what_is_true(env):
     shown = {a[0] for a in data["apps"]}
     for row in [*data["props"].values(), data["swap"], *data["board"]]:
         assert {l["app"] for l in row["lines"]} <= shown
+    easier = dict(data["genie"])["Is there a better line elsewhere?"]
+    listed = {l["line"] for l in data["props"]["nfl"]["lines"]}
+    assert "None of these lists an easier Under line than 5.5 on Underdog." in easier and max(listed) == 5.5       # Polymarket had 8.5 that morning
     assert "door" not in data and "pay" not in data         # the app's own screens never reach the website
     assert data["quote"]["by"].startswith("Whop review")
     assert [r["name"] for r in data["board"]] == [r["name"] for r in sorted(data["board"], key=lambda r: -next(l["p"] for l in r["lines"] if l["app"] == r["app"]))]
@@ -170,6 +173,7 @@ def test_whole_way_from_the_first_call_to_the_checkout(browser, env):
             assert "Lean" not in "".join(p.locator("#slip .g").all_inner_texts())
         p.locator("[data-act='mode'][data-id='soon']").tap()
         assert "IceBerg" in text("#slip") and "Starting soon." in text("h1")
+        assert [t for t in p.locator("#slip .face").all_inner_texts() if t.strip()] == ["AM"]      # no photo of ammar: two letters, one alone reads as a grade
         p.locator("[data-act='mode'][data-id='corr']").tap()       # no saved slip for this one: the visitor's own is back, with its words
         assert "They can also miss together." in text("#built")
         assert "Jayson Kent" in text("#slip") and "Kyrie Irving" in text("#slip") and "Swapped." in text("h1")
