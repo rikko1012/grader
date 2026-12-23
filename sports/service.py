@@ -42,6 +42,8 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import scout_flags
+
 from . import authtoken, flags, research_recorders, service_life, web
 
 VERSION = "svc-1"
@@ -1643,10 +1645,8 @@ def check(url):
 
 # owner 2026-11-05: these display-only switches are ON unless Render says otherwise ("0"/"off"); set when the service runs (its
 # scheduled jobs inherit them), never on import, so tests keep their explicit off checks. SCOUT_BOARD_H2H is read by the sheets job.
-DEFAULT_ON = ("SPORTS_CONTEXT_RECONCILE", "SPORTS_MARKET_FALLBACK", "SCOUT_BOARD_H2H",
-              # cal-tier-1220 (gradecore/cal_tier.py, owner PDF 2026-12-20 "calibration comes first"): the shown NBA chance per
-              # grade tier from the walk-forward-passed map; Render "0" (or CAL_TIER_1220_NBA=0) = cal-mi / raw as before
-              "CAL_TIER_1220")
+# The list itself, with what each one does, is scout_flags/__init__.py (one list for both Render services).
+DEFAULT_ON = scout_flags.names(scout_flags.SPORTS, when=scout_flags.START)
 
 
 # Server-only defaults. A local replay must still opt into each policy.
@@ -1666,14 +1666,7 @@ def offer_controls(env=os.environ):
 
 
 def apply_default_flags(env=os.environ):
-    for k in DEFAULT_ON:
-        env.setdefault(k, "1")
-    # unpark-3-1220: the soccer model / settlement switches that tested better are LIVE (sports/flags.py SOCCER_LIVE_1220;
-    # unlike DEFAULT_ON these change projections, letters and settlement; rollback = Render "0" per switch)
-    flags.apply_soccer_live(env)
-    if env.get("RENDER", "").strip().lower() == "true":
-        for flag in OFFER_CONTROLS.values():
-            env.setdefault(flag, "1")
+    scout_flags.apply(scout_flags.SPORTS, env)
 
 
 _WARM_LOCK = threading.Lock()

@@ -1,0 +1,23 @@
+"""The sports service starts with the switch values it had before scout_flags (frozen from b2f81d9f2)."""
+from sports import flags, service
+
+START = ["SPORTS_CONTEXT_RECONCILE", "SPORTS_MARKET_FALLBACK", "SCOUT_BOARD_H2H", "CAL_TIER_1220"]
+SOCCER = ["SOCCER_FM_ZERO_FILL", "SOCCER_GA_PRIOR", "SOCCER_FM_LINK_1203", "SOCCER_HALF_THIN_GUARD"]
+RENDER = ["SPORTS_AUDIT1215_ROSTER", "SPORTS_AUDIT1215_PP_COMPLETE", "SPORTS_UD_COMPLETE_1215", "SPORTS_AUDIT1215_FOTMOB_PENDING",
+          "SPORTS_AUDIT1215_QUOTE_SEEN"]
+
+
+def test_sports_starts_with_the_values_it_had_before_the_list():
+    names = START + SOCCER + RENDER
+    bases = [{}, {"RENDER": "true"}, {"RENDER": " TRUE "}, {"RENDER": "false"}, {"RENDER": "1"}]
+    envs = bases + [{**b, k: v} for b in bases[:2] for k in names for v in ("0", "", "off", "1")]
+    envs += [{**b, **dict.fromkeys(names, "0")} for b in bases]
+    for env in envs:
+        on_render = env.get("RENDER", "").strip().lower() == "true"
+        got = dict(env)
+        service.apply_default_flags(got)
+        assert got == {**dict.fromkeys(START + SOCCER + (RENDER if on_render else []), "1"), **env}, env
+        soccer = dict(env)
+        flags.apply_soccer_live(soccer)                     # the GitHub history backfill sets only these
+        assert soccer == {**dict.fromkeys(SOCCER, "1"), **env}, env
+    assert set(service.OFFER_CONTROLS.values()) == set(RENDER) and set(flags.SOCCER_LIVE_1220) == set(SOCCER)
