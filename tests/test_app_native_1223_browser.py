@@ -515,6 +515,7 @@ def test_it_never_asks_a_struggling_server_for_more_than_the_page_itself(phone, 
     seconds(p, 18)                                                            # a question that is still open is given up first
     p.locator("#u-hub .h-refresh").first.dispatch_event("click")
     p.wait_for_function(f"!{LINE}.startsWith('Lines from')")
+    p.wait_for_function(f"n => {ROWS}.length === n", arg=len(rows))
     assert p.evaluate(ROWS) == rows and not p.errors
 
 
