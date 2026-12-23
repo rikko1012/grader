@@ -98,10 +98,11 @@ SERVED_LEFT = 0.25              # ... and no more than this share of the last lo
 FEW_PEOPLE = 8                  # fewer people than this say nothing
 PEOPLE_MAX = 5000               # counted between two looks (one small number each)
 
-MIN_GAMES = 5                   # a list with this many games never ends in one step: it ends game by game
-MIN_ROWS = 500                  # the same for the player lines on the NBA and NFL board (Dec 10 to 23: 148 to 2,315, one game has up to about 230)
-MIN_LINES = 120                 # the same for a list of CS2 lines (one match has up to about 60, a normal day 70 to 350)
-NO_LINES_S = 12 * H             # games listed and no line on the board: at night until the next lines come, but not for this long
+MIN_GAMES = 3                   # a list with this many games never ends in one step: it ends game by game
+MIN_LINES = 120                 # the same for a list of lines (one CS2 match has up to about 60, a normal day 70 to 350)
+MIN_ROWS = {"nba": 1000, "nfl": 500}        # more than the last games of an evening take with them when they begin (up to about 230 lines each)
+NO_LINES_S = 36 * H             # games listed and not one line for them: a night, or the day between two games, but not for this long
+BEGAN_S = 5 * H                 # the lines of a game that began are in the sports report for four hours more, and get older
 HELD_MANY = 25                  # lines the extreme-chance check holds back at once (0 to 3 in every run so far)
 OLD_MORE = 10                   # more picks that never settled than a week ago (about one match)
 
@@ -336,22 +337,25 @@ def _emptied(mem, key, size, now, least):
     return None if size is None or size or t is None else (max(0.0, now - t), int(n) if n >= least else 0)
 
 
-def _without_lines(mem, lg, games, rows, now):
-    """(level, note) of an NBA or NFL board without a single line, or None: it has lines, or that is not known. rows: the player lines of the
-    games that have not started; games: those and the ones that started in the last four hours."""
-    slate, lines, first = _emptied(mem, lg, games, now, MIN_GAMES), _emptied(mem, f"{lg}_lines", rows, now, MIN_ROWS), mem.setdefault("first", {})
+def _without_lines(mem, lg, games, rows, offers, now):
+    """(level, note) of an NBA or NFL board without a single line, or None: it has lines, or that is not known. rows: the player lines of games
+    that have not begun. games and offers: those and the games that began in the last four hours. So at the end of an evening the lines go
+    first and the games and offers hours later. What goes together did not end by itself."""
+    slate, lines, some = (_emptied(mem, key, n, now, least) for key, n, least in (
+        (lg, games, MIN_GAMES), (f"{lg}_lines", rows, MIN_LINES), (f"{lg}_offers", offers, 1)))
+    first, together = mem.setdefault("first", {}), lambda x: bool(x and lines and x[0] >= lines[0])
     if not games or rows != 0:
         first.pop(f"{lg}_lines", None)
     if games == 0:
-        n = slate and (slate[1] or lines and lines[1])
+        n = slate[1] if together(slate) else 0
         if n and slate[0] < DAY:
-            return "wrong", "All games went from the board in one step"
+            return "wrong", f"All {n} games went from the board in one step"
         return ("off", "No games listed for a day") if n else ("good", "No games listed")       # nothing got better: never told as over
     if not games or rows != 0:
         return None
-    if lines and lines[1]:
-        return "wrong", f"Games are listed, but all {lines[1]} lines went in one step"
-    began = first.setdefault(f"{lg}_lines", now)
+    n, began = lines[1] if lines else 0, first.setdefault(f"{lg}_lines", now)
+    if n >= MIN_ROWS[lg] or n and together(some):
+        return "wrong", f"Games are listed, but all {n} lines went in one step"
     if lines and lines[0] >= NO_LINES_S and began - (now - lines[0]) < 2 * DAY:      # not after a break: the first games are listed days before a line
         return "wrong", f"Games are listed, but there has been no line for {age_text(lines[0])}"
     return "look", "Games are listed, but there are no lines for them yet"
@@ -660,7 +664,7 @@ def read_sports_doc(doc, mem, now, up=False):
             built[lg] = now - max(0.0, age)
         elif _past(built.get(lg), now) is not None:     # its report did not load: the board we knew goes on getting older
             age = max(0.0, now - built[lg])
-        empty = _without_lines(mem, lg, games, rows, now)
+        empty, thin = _without_lines(mem, lg, games, rows, _num(counts.get("offers")), now), rows is not None and rows < MIN_LINES
         playing[lg] = None if games is None or (empty and empty[0] == "wrong") else games > 0
         if empty and empty[0] == "wrong":
             out[rid] = Seen("wrong", age, empty[1])
@@ -689,7 +693,9 @@ def read_sports_doc(doc, mem, now, up=False):
                 out[key] = Seen("unknown", None, "The board itself has no lines" if rows == 0 else "The board itself is old")
             elif on:
                 out[key] = by_age(key, a)
-            elif t is not None and now - t < DAY and games >= MIN_GAMES:
+                if thin and out[key].level == "wrong" and a < BEGAN_S:      # hardly a line of anybody for the next games: it may have none yet
+                    out[key] = out[key]._replace(level="look")
+            elif t is not None and now - t < DAY and not thin:
                 out[key] = by_age(key, now - t, "None of its lines is on the board any more")
                 if out[key].level == "good":
                     out[key] = out[key]._replace(level="look")

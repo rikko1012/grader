@@ -75,7 +75,7 @@ def _open(doc, now):
         if p.get("good"):
             what = f"No longer seen as wrong for {age_text(now - p['good'])}. It is over when that lasts."
         elif p.get("told"):                             # handed over, not delivered: that is all this service can know
-            what = f"Handed to the job on GitHub {_ago(p['told'], now)}. It sends the message at its next look."
+            what = f"Handed to the job on GitHub {_ago(p['told'], now)}. Its next look after that sends the message."
             if rid in OUTSIDE:
                 what += f" The message only says: {NEUTRAL[OUTSIDE[rid]]}."
         elif p.get("effect"):
