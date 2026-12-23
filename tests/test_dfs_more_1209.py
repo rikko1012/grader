@@ -507,6 +507,7 @@ def _member_bytes(env):
     st, edge = wme.build(server, "cs2")
     assert st == 200
     edge.pop("as_of", None)
+    out["counts"] = {k: p.pop("n") for k, p in edge["props"].items()}         # bl-1222: "N books" counts every app that lists the prop
     out["edge"] = json.dumps(edge, sort_keys=True, default=str)
     return out
 
@@ -533,6 +534,7 @@ def test_flags_off_is_the_base_branch_and_flags_on_leave_prizepicks_underdog_unc
     on = _member_bytes(env)
     for route in ("board", "board?sport=cs2", "edge"):
         assert on[route] == off[route], route                                     # PrizePicks / Underdog bytes unchanged
+    assert {on["counts"][k] - n for k, n in off["counts"].items()} - {0} == {2}   # ... but both apps count as books that list it
     assert workspace_api.snapshot(server)["body"] == snap_off
     assert [x["id"] for x in json.loads(on["me"])["extra_books"]] == ["splash", "epick"]
     # their own tabs: graded rows, never on a slip; the market-edge column and the Ask tab's other lines never list them

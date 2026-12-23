@@ -526,6 +526,7 @@ def test_flags_off_is_the_base_branch_and_on_leaves_prizepicks_underdog_unchange
     got = _member_bytes(env)
     for route in ("board", "board?sport=cs2", "edge"):
         assert got[route] == off[route], route                                      # PrizePicks / Underdog bytes unchanged
+    assert {got["counts"][k] - n for k, n in off["counts"].items()} - {0} == {1}    # ... but it counts as a book that lists the prop
     assert workspace_api.snapshot(server)["body"] == snap_off
     assert [x["id"] for x in json.loads(got["me"])["extra_books"]] == ["hotstreak"]
     server._RESULTS.clear()

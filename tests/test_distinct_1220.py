@@ -496,6 +496,7 @@ def test_bundle_parts_follow_the_flags(monkeypatch):
     assert b"/* ---- web/v3/distinct.js */" in js and b"/* ---- web/v3/distinct.css */" in css
     for f in FLAGS:
         monkeypatch.setenv(f, "0")
+    monkeypatch.setenv("SCOUT_BOOKS_ON_CARDS", "0")                            # bl-1222: its part comes last, behind its own switch
     off_js, off_css = ui_v3.bundle("member.js"), ui_v3.bundle("member.css")
     assert b"web/v3/distinct." not in off_js and b"web/v3/distinct." not in off_css
     parts = [p for p in ui_v3.BUNDLES["member.js"] if not (p in ui_v3.TOUR_PARTS and not ui_v3.tour_on())] if hasattr(ui_v3, "TOUR_PARTS") else ui_v3.BUNDLES["member.js"]
