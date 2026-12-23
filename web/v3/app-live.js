@@ -2,7 +2,8 @@
    (ui_v3.APP_MARK: the iPhone app, or a page opened from the home screen). It reads what the page shows and presses the page's own
    controls; it changes no number.
      1. the last sport, app and tab are kept on this phone (app-open.js brings them back)
-     2. without a connection the last board stays on screen, the header says since when, and it is read again when the connection is back
+     2. without a connection the last board stays on screen, one short line above the bottom bar says since when, and it is read again when
+        the connection is back
      3. back from the background after more than a minute: fresh lines, and the row being read stays where it is
      4. the keyboard never covers the field it types into
    The first frame (app-first.html, only in the iPhone app's own page) goes when this file, the last of the bundle, has run. */
@@ -72,7 +73,7 @@
      server that answers, whatever it says, is handled by the page as on the site. The page asks for a board with the mark of the copy it holds (If-None-Match); without a
      connection that copy is still the last one there is, so the answer is "not changed" and nothing on screen goes away.
      A slow server is no lost connection. The page stops a read by itself after 15 s: that one is not asked again and nobody is told
-     "No connection"; the lines stay, the header says from when they are once that is some minutes ago, and the page asks at its own next
+     "No connection"; the lines stay, the line above the bottom bar says from when they are once that is some minutes ago, and the page asks at its own next
      time. This file adds no question to a server that is behind: one more after a lost answer (twice: not again until that board has come),
      one after "Connected again", later each time no board came of it (tries), and none while the last board was slow (slow). */
   var ask = W.fetch, off = 0, good = D.querySelector('#hub-rows [data-record]') ? Date.now() : 0, asked = {}, next = 0, gap = 0, voice = null, twice = {}, tries = 0, slow = 0, pause = 0, old = 0;
@@ -82,12 +83,25 @@
   function real(p) { return p.then(function (r) { if (r.status > 501 && !/json/.test(r.headers.get('Content-Type') || '')) throw r; return r; }); }
   function say(t) {
     if (!voice) { voice = D.createElement('div'); voice.className = 'af-say'; voice.setAttribute('role', 'status'); D.body.appendChild(voice); }
-    voice.classList.toggle('is-off', !!off);
     voice.textContent = t;
   }
-  function head(t) { if (V.offline === t || !V.offline && !t) return; V.offline = t; if (V.paintHead) V.paintHead(); }
+  /* what is seen of it: one line above the bottom bar, there only while there is something to say (app-live.css). The time belongs to the
+     lines of the board: every other page says "Offline" alone, and a slow board says nothing there. The voice has read it out already. */
+  var line = null;
+  function paint() {
+    var sec = $('hub-board-section'), lines = !!sec && !sec.hidden, t = V.offline || '';
+    if (!lines) t = /^Offline/.test(t) ? 'Offline' : '';
+    if (!line) {
+      if (!t) return;
+      line = D.createElement('div'); line.className = 'af-off'; line.setAttribute('aria-hidden', 'true'); D.body.appendChild(line);
+    }
+    if (line.textContent !== t) line.textContent = t;
+    line.hidden = !t;
+  }
+  function head(t) { if (V.offline === t || !V.offline && !t) return; V.offline = t; paint(); }
+  V.onHub(function () { var sec = $('hub-board-section'); if (sec && W.MutationObserver) new MutationObserver(paint).observe(sec, {attributes: true, attributeFilter: ['hidden']}); });
   function clock(t) { return new Date(t).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}); }
-  /* the server is behind: once the lines on screen are three minutes old the header says from when they are */
+  /* the server is behind: once the lines on screen are three minutes old it is said from when they are */
   function aged() {
     clearTimeout(old);
     if (off || !good || !slow) return;
