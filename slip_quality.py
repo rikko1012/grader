@@ -70,15 +70,23 @@ ZERO_SIGNAL_MARKETS = (
     ("tennis", "sets_played", "full_game"),
     ("tennis", "games_won", "set1"),
 )
-SHARP_DISAGREE_EDGE = -3.0                          # exclude leg if sharp books disagree by > 3.0 pts below break-even
-SHARP_DISAGREE_FAIR_P = 0.47                        # exclude leg if sharp-book devigged consensus on our side < 47%
-SHARP_AGREE_BOOST_CAP = 0.04                        # max +4 pts rank boost when sharp books agree with model
+# The books' chance is the row's OWN market_chance (workspace_sports: the books' margin-free chance at this row's exact line, the
+# app's own price family left out, prices read within 15 minutes, built in the same board snapshot as the leg). Until 2026-12-22
+# evening V2 read the Market edge answer kept for the page instead: empty unless a member had an NBA / NFL board open, matched by
+# offer id with no line check, and its edge is a FRACTION (-0.027) that was compared with -3.0, so the rule never fired once.
+SHARP_DISAGREE_FAIR_P = 0.47                        # exclude a leg when the books give our side under 47%
+# ... and, where earlier AND later settled results both show it, when the books are over 3 points under what the pick needs.
+# NBA on PrizePicks (Power 2-pick, 57.7% a pick), 57%+ legs: dropped legs won 374/747 before Nov 29 and 302/606 after; kept legs
+# 1150/2011 and 545/930 (after: +8.8 points, 95% interval +4.3 to +13.2, by game). NFL had no book prices before Nov 29 and shows
+# no difference on PrizePicks; Underdog changes its payout per pick, so no fixed need exists there: both keep the 47% rule only.
+SHARP_NEED = {("nba", "prizepicks"): 0.57735}
+SHARP_DISAGREE_PTS = 0.03
 
 
 def quality_v2_on():
     """SLIP_QUALITY_V2 (default OFF in library, ON in server.DEFAULT_ON; =0 rolls back):
     drops C-grade NBA/NFL coin flips, blocks 6 settled ~50% zero-signal markets,
-    applies sharp-book agreement/disagreement gating, and promotes monotone slip_rank_c1 ranking."""
+    leaves out a leg the sportsbooks price against (book_disagrees), and promotes monotone slip_rank_c1 ranking."""
     import os
     return os.environ.get("SLIP_QUALITY_V2", "").strip().lower() in ("1", "true", "yes", "on")
 
@@ -91,16 +99,29 @@ def _is_zero_signal(sport, stat, period):
     return False
 
 
-def _sharp_edge(rec):
-    """Extract (edge_pts, fair_p) on Grader's side from optional _market_edge / market_edge attachment."""
-    me = rec.get("_market_edge") if isinstance(rec, dict) else None
-    if not isinstance(me, dict):
-        me = rec.get("market_edge") if isinstance(rec, dict) else None
-    if not isinstance(me, dict):
-        return None, None
-    edge = me.get("edge")
-    fair_p = me.get("fair_p")
-    return (float(edge) if _num(edge) else None), (float(fair_p) if _num(fair_p) else None)
+def book_floor(sport, book, line_type="standard"):
+    """The lowest books' chance a leg of this sport and app may have."""
+    need = SHARP_NEED.get((sport, book)) if (line_type or "standard") == "standard" else None
+    return max(SHARP_DISAGREE_FAIR_P, need - SHARP_DISAGREE_PTS) if need else SHARP_DISAGREE_FAIR_P
+
+
+def book_disagrees(rec):
+    """True when the books' own chance for Grader's side at this exact line is under book_floor. No book price = False."""
+    side = (rec.get("scout") or {}).get("side")
+    p = (rec.get("market_chance") or {}).get("p_" + str(side))
+    if not _num(p) or not 0 < p < 1:
+        return False
+    return p < book_floor(rec.get("sport"), (rec.get("offer") or {}).get("platform"), (rec.get("market") or {}).get("line_type"))
+
+
+def page_rules():
+    """The V2 rules a page needs so it never offers "Build around this" on a pick the server then refuses; None with V2 off."""
+    if not quality_v2_on():
+        return None
+    return {"research_grades": list(RESEARCH_GRADES_V2), "skip": [list(z) for z in ZERO_SIGNAL_MARKETS],
+            "book_floor": SHARP_DISAGREE_FAIR_P, "book_floors": {f"{s}|{b}": round(book_floor(s, b), 5) for s, b in SHARP_NEED}}
+
+
 # Stake gate per sport, explicit (audit 2026-11-28; behaviour unchanged). A leg needs its sport's published letter (the GRADES lists
 # above) and, where the sport publishes stakes, a stake:
 #   cs2   "staked": units > 0, or a 0U whose only reason is the same-match exposure cap (the line itself is staked). A 0U from the
@@ -374,8 +395,7 @@ def exclusion(rec, now, feeds=None, research_ok=False):
         mkt = rec.get("market") or {}
         if _is_zero_signal(sport, mkt.get("stat"), mkt.get("period")):
             return "zero_signal"
-        s_edge, s_fair = _sharp_edge(rec)
-        if (s_edge is not None and s_edge < SHARP_DISAGREE_EDGE) or (s_fair is not None and s_fair < SHARP_DISAGREE_FAIR_P):
+        if book_disagrees(rec):
             return "sharp_disagree"
     grade = sc.get("grade")
     if sport == "cs2":
@@ -467,15 +487,11 @@ def make_leg(rec, table):
         table = table["cs2_periods"].get(m["period"])
     push = 0.0 if dota or typed or decided_cs2 else sc.get("p_push")
     q, band = ranked_chance(rec["sport"], m["stat"], side, p_rank, push, research, table)
-    if quality_v2_on():
-        if research:
-            import slip_rank_c1
-            q_mono = slip_rank_c1.rank_p(rec["sport"], p_rank, 0.0, table)
-            if q_mono is not None:
-                q = q_mono
-        s_edge, _ = _sharp_edge(rec)
-        if s_edge is not None and s_edge > 0:
-            q = min(0.99, q + min(SHARP_AGREE_BOOST_CAP, 0.25 * (s_edge / 100.0)))
+    if research and quality_v2_on():
+        import slip_rank_c1
+        q_mono = slip_rank_c1.rank_p(rec["sport"], p_rank, 0.0, table)
+        if q_mono is not None:
+            q = q_mono
     if typed or decided_cs2:
         q *= 1 - (sc.get("p_push") or 0.0)
     elif (dota or rec["sport"] in EXPANSION_SPORTS) and _num(sc.get("p_push")) and 0 < sc["p_push"] < 1:
