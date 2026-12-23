@@ -19,7 +19,10 @@
      once that sport's board has pictures (the monogram where a player has none, so every name stays aligned).
    - Where the hub draws an ESPN hotlink (NBA / NFL faces), it is swapped for the same-origin copy when that copy is ready.
    - The hub repaints by innerHTML: one MutationObserver re-applies, idempotently; an image already in the browser cache shows at
-     once (no fade on a repaint). */
+     once (no fade on a repaint).
+   - instant-1222 (scoutFlags.faces): the small first board brings its players' picture addresses (window.scoutFirstPics, the event
+     scout-first-pics). They stand in until the list is read, their pictures start before a row exists, and the loaded elements
+     themselves go into the rows, in the rows' own first paint. */
 (function () {
   'use strict';
   if (!window.ScoutV3) return;
@@ -33,6 +36,8 @@
   var IDX = {}, LOADING = {}, SEEN = {}, LAST = {}, REFRESH_MS = 90000;
   var CARDS = {}, CARD_KEYS = [];                          /* the hub's teed line docs: record key -> exact player id + sport */
   var EMPTY_RETRY_MS = 15000;                              /* a list that came back empty (a cold server) is asked again sooner */
+  var FLAGS = window.scoutFlags, FIRST = window.scoutFast === true && !!FLAGS && !!FLAGS.faces;
+  var POOL = {}, pooled = 0, POOL_MAX = 320, KEPT = null;  /* class + address -> loaded or loading elements not in a row yet */
 
   /* ---------------------------------------------------------------- the ready-picture lists */
   // A restart can return a team logo minutes before its player's photo. Only
@@ -88,16 +93,26 @@
     }).then(function (d) {
       LOADING[sport] = 0; LAST[sport] = Date.now();
       if (d && d.p && d.n) {
-        IDX[sport] = d;
+        /* right after a start the list is empty while its first build runs: the first board's pictures stay for that one answer.
+           Not for CS2, where an empty list can mean a portrait was taken back */
+        var had = IDX[sport];
+        if (had && had.first && !had.waited && sport !== 'cs2' && !Object.keys(d.p).length) had.waited = 1;
+        else IDX[sport] = d;
         if (sport === 'cs2' && window.ScoutV3.duos) window.ScoutV3.duos.photosReady();
         if (!Object.keys(d.p).length) LAST[sport] = Date.now() - REFRESH_MS + EMPTY_RETRY_MS;
         schedule();
       }
     }, function () { LOADING[sport] = 0; LAST[sport] = Date.now(); });
   }
+  /* the sport's list. The first board's pictures go with it: once the page has dropped them (sign-out) they are gone here too */
+  function list(sport) {
+    var d = IDX[sport];
+    if (d && d.first && dropped()) { forget(); return null; }
+    return d;
+  }
   /* one sport's list only. pid known -> that exact id or nothing (no name fallback); no pid -> that board's one player of that name */
   function bySport(sport, name, pid) {
-    var d = IDX[sport];
+    var d = list(sport);
     if (!d) return null;
     // A roster alias or a newly-added league needs an exact ID, even for a currently unique name.
     var byName = /^(nba|nfl|soccer|tennis|cs2)$/.test(sport);
@@ -116,9 +131,9 @@
   }
   function sportOfKey(k) { var s = String(k || '').split('|')[0]; return WITH[s] ? s : ''; }
   /* a sport whose board has pictures gives every row an avatar (the monogram where there is no picture), so names stay aligned */
-  function anyPics(sport) { var d = IDX[sport]; if (!d) return false; if (d.__any == null) d.__any = Object.keys(d.p).length > 0; return d.__any; }
+  function anyPics(sport) { var d = list(sport); if (!d) return false; if (d.__any == null) d.__any = Object.keys(d.p).length > 0; return d.__any; }
   function teamLogo(sport, team) {
-    var d = IDX[sport];
+    var d = list(sport);
     if (sport) want(sport);
     return d && d.tn && team ? d.tn[String(team).trim()] || '' : '';
   }
@@ -152,6 +167,122 @@
     };
   }
 
+  /* ---------------------------------------------------------------- the first board's pictures (instant-1222) */
+  var OWN = /^\/img\/[pt]\/[a-z0-9]+\/[a-z0-9_-]+\.webp(?:\?v=[a-f0-9]+)?$/;
+  var TAKEN = {}, IDLE = [], idling = 0, gate = null, NOW = [];
+  var PLAYERS_MAX = 96, SETTLE_MS = 1500;
+  function own(u) { return typeof u === 'string' && OWN.test(u) ? u : ''; }
+  function dropped() { var w = window.scoutFirstPics; return !w || !Object.keys(w).length; }
+  function forget() {                                      /* the page dropped them (signed out, another member) */
+    Object.keys(IDX).forEach(function (s) { if (IDX[s].first) delete IDX[s]; });
+    POOL = {}; pooled = 0; IDLE = []; TAKEN = {}; NOW = [];
+    if (gate) gate.end();
+  }
+  /* our own checked copy, players in the server's order. The names keep it: JSON puts number ids (CS2) in number order */
+  function checked(x) {
+    if (!x || typeof x !== 'object' || !x.p || typeof x.p !== 'object') return null;
+    var d = {p: {}, n: {}, tn: {}, first: 1, order: []}, has = Object.prototype.hasOwnProperty;
+    Object.keys(x.p).forEach(function (id) {
+      var v = x.p[id];
+      if (!Array.isArray(v)) return;
+      var i = own(v[0]), t = own(v[1]);
+      if (i || t) d.p[id] = [i, t, typeof v[2] === 'string' ? v[2] : ''];
+    });
+    var add = function (id) { if (has.call(d.p, id) && d.order.indexOf(id) < 0) d.order.push(id); };
+    Object.keys(x.n || {}).forEach(function (name) { if (has.call(d.p, x.n[name])) { d.n[name] = x.n[name]; add(String(x.n[name])); } });
+    Object.keys(d.p).forEach(add);
+    Object.keys(x.tn || {}).forEach(function (team) { if (own(x.tn[team])) d.tn[team] = x.tn[team]; });
+    return d.order.length || Object.keys(d.tn).length ? d : null;
+  }
+  function begin(cls, src, priority, done) {
+    if (pooled >= POOL_MAX) return null;
+    var im = make(cls), k = cls + ' ' + src;
+    if (done) { im.addEventListener('load', done); im.addEventListener('error', done); }
+    im.fetchPriority = priority;
+    (POOL[k] || (POOL[k] = [])).push(im); pooled++;
+    im.src = src;
+    return im;
+  }
+  /* window.scoutFacesSettled: every face started for the board on screen has loaded or failed, or 1.5 s passed. Never rejects */
+  function newGate() {
+    var g = {left: 0, open: true}, res, p = new Promise(function (r) { res = r; });
+    g.end = function () { if (g.open) { g.open = false; clearTimeout(g.t); res(); } };
+    g.t = setTimeout(g.end, SETTLE_MS);
+    window.scoutFacesSettled = p;
+    return g;
+  }
+  /* every picture of the board on screen. All's sports arrive one event after the other and share one page: started together, at
+     the end of that same task, before any row can be put in */
+  function startNow() {
+    if (!NOW.length) return;                               /* dropped meanwhile */
+    var g = gate, uses = {}, n = 0, share = Math.ceil(PLAYERS_MAX / NOW.length), ids = [];
+    NOW.forEach(function (d) { d.order.slice(0, share).forEach(function (id) { ids.push(d.p[id]); }); });
+    NOW = [];
+    ids.forEach(function (f) {
+      var high = n++ < 12;
+      [['v3f-img', f[0]], ['v3f-badge', f[1]]].forEach(function (x, mark) {
+        if (!x[1]) return;
+        var k = x[0] + ' ' + x[1];                         /* a team's mark sits in several rows: one element for each */
+        uses[k] = (uses[k] || 0) + 1;
+        if (POOL[k] && POOL[k].length >= uses[k]) return;
+        var im = begin(x[0], x[1], high && !mark ? 'high' : 'auto', mark ? null : function () { if (!--g.left) g.end(); });
+        if (!im) return;
+        if (!mark) g.left++;
+        if (im.decode) im.decode().catch(function () { /* its row keeps the monogram */ });
+      });
+    });
+    if (!g.left) g.end();
+  }
+  function saver() { var c = navigator.connection; return !!c && (c.saveData === true || /(^|-)2g$/.test(c.effectiveType || '')); }
+  function idleNext() {                                    /* other sports: the first 6 rows, one picture after the other */
+    if (idling || !IDLE.length || D.hidden) return;
+    if (dropped() || saver()) { IDLE = []; return; }
+    var x = IDLE.shift();
+    if (POOL[x[0] + ' ' + x[1]]) { idleNext(); return; }
+    idling = 1;
+    if (!begin(x[0], x[1], 'low', function () { idling = 0; setTimeout(idleNext, 0); })) { idling = 0; IDLE = []; }
+  }
+  function takeFirst(sport, now) {
+    var all = window.scoutFirstPics, x = all && all[sport];
+    if (!WITH[sport] || !x) return;
+    TAKEN[sport] = x;
+    var d = checked(x);
+    if (!d) return;
+    if (!IDX[sport] || IDX[sport].first) IDX[sport] = d;   /* never over the list, never LAST[sport]: the list is read as before */
+    if (now) {
+      if (!NOW.length) { if (gate) gate.end(); gate = newGate(); Promise.resolve().then(startNow); }
+      NOW.push(d);
+    } else if (!saver()) {
+      d.order.slice(0, 6).forEach(function (id) {
+        if (d.p[id][0]) IDLE.push(['v3f-img', d.p[id][0]]);
+        if (d.p[id][1]) IDLE.push(['v3f-badge', d.p[id][1]]);
+      });
+      idleNext();
+    }
+    schedule();
+  }
+  /* new board rows in this change: their pictures go in now, before the browser draws them, from the rows they replace where the
+     picture is the same */
+  function rowsNow(changes) {
+    var added = false, gone = [], i, j, n;
+    for (i = 0; i < changes.length; i++) {
+      if (changes[i].target.id !== 'hub-rows') continue;
+      if (changes[i].addedNodes.length) added = true;
+      for (j = 0; j < changes[i].removedNodes.length; j++) gone.push(changes[i].removedNodes[j]);
+    }
+    if (!added || !Object.keys(IDX).length) return;
+    KEPT = {};
+    for (i = 0; i < gone.length; i++) {
+      n = gone[i];
+      if (n.nodeType === 1 && !n.isConnected) n.querySelectorAll('.v3f-img.is-in, .v3f-badge.is-in').forEach(function (im) {
+        var k = (im.classList.contains('v3f-img') ? 'v3f-img ' : 'v3f-badge ') + im.getAttribute('src');
+        (KEPT[k] || (KEPT[k] = [])).push(im);
+      });
+    }
+    try { boardRows(D); } catch (e) { /* the next pass tries again */ }
+    KEPT = null;
+  }
+
   /* ---------------------------------------------------------------- painting */
   function ownText(el) {
     var s = '';
@@ -162,26 +293,48 @@
     var w = String(n || '').trim().split(/\s+/).filter(Boolean);
     return w.length ? (w.length > 1 ? w[0].charAt(0) + w[w.length - 1].charAt(0) : w[0].slice(0, 2)).toUpperCase() : '';
   }
-  function img(cls, src, box) {
+  function loaded(im) {
+    var box = im.parentNode, face = im.classList.contains('v3f-img');
+    if (!box || !box.classList.contains('v3f')) return;   /* a repaint superseded this request, or no row yet */
+    im.classList.add('is-in');
+    if (face) box.classList.add('v3f-on');
+    /* Keep the hub's existing picture until its own replacement is ready. */
+    box.querySelectorAll(face ? ':scope > img.u-face-shot' : ':scope > img.u-face-logo').forEach(function (n) { n.remove(); });
+  }
+  function make(cls) {
     var im = D.createElement('img');
     im.className = cls; im.alt = ''; im.setAttribute('aria-hidden', 'true'); im.decoding = 'async';
     im.width = im.height = cls === 'v3f-img' ? 160 : 128;
-    function loaded() {
-      if (im.parentNode !== box) return;   /* a repaint superseded this request */
-      im.classList.add('is-in');
-      if (cls === 'v3f-img') box.classList.add('v3f-on');
-      /* Keep the hub's existing picture until its own replacement is ready. */
-      box.querySelectorAll(cls === 'v3f-img' ? ':scope > img.u-face-shot' : ':scope > img.u-face-logo').forEach(function (n) { n.remove(); });
-    }
-    im.addEventListener('load', loaded);
+    im.addEventListener('load', function () { loaded(im); });
     im.addEventListener('error', function () {
-      if (im.parentNode !== box) return;
+      var box = im.parentNode;
+      if (!box) return;
       im.remove();
       if (cls === 'v3f-img') box.classList.remove('v3f-on');      /* the monogram under it stays */
     });
+    return im;
+  }
+  function good(im) { return im.complete && im.naturalWidth > 0; }
+  /* an element already holding this picture: the one of the row this repaint replaces, or one started before the rows */
+  function inHand(cls, src) {
+    if (!FIRST) return null;
+    var k = cls + ' ' + src, l = KEPT && KEPT[k], im;
+    while (l && (im = l.pop())) if (!im.isConnected) return im;
+    l = POOL[k];
+    while (l && (im = l.shift())) {
+      pooled--;
+      if (!l.length) delete POOL[k];
+      if (!im.complete || im.naturalWidth) return im;             /* one that failed is asked for again, as any row's */
+    }
+    return null;
+  }
+  function img(cls, src, box) {
+    var im = inHand(cls, src), held = !!im;
+    if (!im) im = make(cls);
+    else if (good(im)) im.decoding = 'sync';                      /* already here: drawn in the row's own first paint */
     box.appendChild(im);
-    im.src = src;
-    if (im.complete && im.naturalWidth) loaded();
+    if (!held) im.src = src;
+    if (good(im)) loaded(im);
   }
   /* NBA / NFL: the hub's own face carries the exact ESPN id in its hotlink (kept on the node once the hotlink is swapped) */
   function espnPid(box) {
@@ -221,10 +374,16 @@
     if (box.getAttribute('data-v3f') === sig && (!f.i || box.querySelector(':scope > .v3f-img'))) return;
     box.setAttribute('data-v3f', sig);
     box.classList.add('v3f');
-    box.querySelectorAll(':scope > .v3f-img, :scope > .v3f-badge').forEach(function (n) { n.remove(); });
-    box.classList.remove('v3f-on');
-    if (f.i) img('v3f-img', f.i, box);
-    if (f.t) img('v3f-badge', f.t, box);
+    var face = 0, badge = 0;                                      /* the same address keeps its element */
+    box.querySelectorAll(':scope > .v3f-img, :scope > .v3f-badge').forEach(function (n) {
+      var src = FIRST && n.getAttribute('src'), isFace = n.classList.contains('v3f-img');
+      if (src && isFace && !face && src === f.i) face = 1;
+      else if (src && !isFace && !badge && src === f.t) badge = 1;
+      else n.remove();
+    });
+    if (!face) box.classList.remove('v3f-on');
+    if (f.i && !face) img('v3f-img', f.i, box);
+    if (f.t && !badge) img('v3f-badge', f.t, box);
   }
   function newBox(name, size, cls) {
     var s = D.createElement('span');
@@ -364,13 +523,21 @@
   if (PAGE === 'landing' || PAGE === 'record') return;      /* signed-out pages: no member board to read */
   if (window.MutationObserver) {
     new MutationObserver(function (list) {
+      if (FIRST) { if (Object.keys(TAKEN).length && dropped()) forget(); rowsNow(list); }
       for (var i = 0; i < list.length; i++) {
         var t = list[i].target;
         if (list[i].addedNodes.length && !(t.classList && (t.classList.contains('v3f') || t.classList.contains('sc-matchup__team')))) { schedule(); return; }
       }
     }).observe(D.documentElement, {childList: true, subtree: true});
   }
-  D.addEventListener('visibilitychange', function () { if (!D.hidden) schedule(); });
+  D.addEventListener('visibilitychange', function () { if (!D.hidden) { schedule(); if (FIRST) idleNext(); } });
+  window.scoutFacesSettled = Promise.resolve();            /* nothing to wait for until a first board brings pictures */
+  if (FIRST) {
+    if (window.scoutFirstPics) Object.keys(window.scoutFirstPics).forEach(function (s) { takeFirst(s, true); });
+    D.addEventListener('scout-first-pics', function (e) {
+      if (e.detail) takeFirst(e.detail.sport, e.detail.now === true);
+    });
+  }
   setInterval(function () {
     if (D.hidden) return;
     Object.keys(SEEN).forEach(want);
