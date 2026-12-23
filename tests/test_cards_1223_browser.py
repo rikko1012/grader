@@ -58,7 +58,7 @@ def board():
         record(6, "Sam Orly", grade="C", side="over", offer={"over": {"offered": False}, "under": {"offered": True}}),       # Grader's side is not offered
         record(7, "Wes Calder", app="bovada", grade="B", offer={"over": {"offered": True, "payout": 2.15, "price": 2.15}, "under": {"offered": True, "payout": 1.67, "price": 1.67}},
                slip_ok=False, research_only=True),
-        record(8, "Noel Baptiste", grade=None, side=None, p=.5, units=None, proj=None, scout={"p_side": None, "p_over": None, "p_under": None}),
+        record(8, "Noel Baptiste", grade=None, side=None, p=.5, units=None, scout={"p_side": None, "p_over": .521, "p_under": .479}),
     ]
 
 
@@ -76,7 +76,10 @@ def market():
                      best("fanduel", "FanDuel", "FD", 6.5, "1.80", .5556), best("prizepicks", "PrizePicks", "PP", 6.5, "", .57735))])}
 
 
-ODDS = {"sport": "nba", "events": {EV: {"teams": ["SAS", "BKN"], "prices": [-150.0, 130.0], "kind": "american", "source": "Book"}}}
+def odds():
+    now = datetime.now(timezone.utc)
+    return {"sport": "nba", "events": {EV: {"teams": ["SAS", "BKN"], "prices": [-150.0, 130.0], "kind": "american", "source": "Book",
+                                            "seen_at": (now - timedelta(minutes=2)).isoformat(), "expires_at": (now + timedelta(hours=1)).isoformat()}}}
 
 
 def answers(sent):
@@ -87,7 +90,7 @@ def answers(sent):
     ok = {"state": "ok", "at": datetime.now(timezone.utc).isoformat(), "error": None}
     docs = {"board": {"sport": "nba", "version": "t1", "board_at": ok["at"], "feeds": {"prizepicks": ok, "underdog": ok}, "records": board(),
                       "platforms": {"prizepicks": {"label": "PrizePicks", "kind": "pickem"}, "underdog": {"label": "Underdog", "kind": "pickem"}, "bovada": {"label": "Bovada", "kind": "sportsbook"}}},
-            "market-edge": market(), "team-odds": ODDS, "research-index": index}
+            "market-edge": market(), "team-odds": odds(), "research-index": index}
 
     def go(route):
         u = urlsplit(route.request.url)
@@ -314,6 +317,6 @@ def test_the_switch_adds_one_sheet_and_one_mark(monkeypatch, raw, on):
     monkeypatch.delenv("SCOUT_CARDS_1223", raising=False) if raw is None else monkeypatch.setenv("SCOUT_CARDS_1223", raw)
     assert ui_v3.cards_on() is on
     assert (b"web/v3/cards-1223.css" in ui_v3.bundle("member.css")) is on
-    assert (b"dataset.pgCards='1'" in ui_v3.head("cs2")) is on
+    assert (b"dataset.pgCards='1'" in ui_v3.head("cs2")[0]) is on
     for page in ("landing", "record"):
-        assert b"pgCards" not in ui_v3.head(page)
+        assert b"pgCards" not in ui_v3.head(page)[0]

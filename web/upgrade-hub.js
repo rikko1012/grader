@@ -1498,7 +1498,7 @@ export function mount(C) {
     const x=mxRow(r), q=x?.fav?.side===s.side?x.fav:x?.scout?.side===s.side?x.scout:null, bk=q&&num(q.p)?q.p:null, us=s.p_side;
     const all=[us,be,bk].filter(num).map(v=>v*100), lo=Math.min(45,Math.floor(Math.min(...all)/5)*5-1), hi=Math.max(75,Math.ceil(Math.max(...all)/5)*5+1), at=v=>((v*100-lo)/(hi-lo)*100).toFixed(1)+'%';
     const say=`${beChance(r)}. One pick has to win ${pct(be)}${bk!=null?`. The books’ chance: ${pct(bk)}`:''}`;
-    return `<${tag} class="pc h-c-edge${us>=be?' pc-good':' pc-poor'}" title="${esc(say)}" style="--us:${at(us)};--be:${at(be)}${bk!=null?`;--bk:${at(bk)}`:''}"><span class="pc-scale" aria-hidden="true"><i class="pc-fill"></i><i class="pc-band"></i><i class="pc-need"></i>${bk!=null?'<i class="pc-ring"></i>':''}</span><span class="pc-keys"><span class="pc-k-need">Needs <b>${pct(be)}</b></span>${bk!=null?`<span class="pc-k-books">Books <b>${pct(bk)}</b></span>`:''}</span>${d!=null?edgeCell(r).replace('<small>pts</small>','<small>edge</small>'):''}${belowChip(r)}</${tag}>`;
+    return `<${tag} class="pc h-c-edge${us>=be?' pc-good':' pc-poor'}" title="${esc(say)}" style="--us:${at(us)};--be:${at(be)}${bk!=null?`;--bk:${at(bk)}`:''}"><span class="pc-scale" aria-hidden="true"><i class="pc-fill"></i><i class="pc-band"></i><i class="pc-need"></i>${bk!=null?'<i class="pc-ring"></i>':''}</span><span class="pc-keys"><span class="pc-k-need">Needs <b>${pct(be)}</b></span>${bk!=null?`<span class="pc-k-books">Books <b>${pct(bk)}</b></span>`:''}</span>${d!=null?edgeCell(r).replace('<small>pts</small>','<small>edge</small>').replace('<b>−0.0<','<b>0.0<'):''}${belowChip(r)}</${tag}>`;
   }
   /* recent games as level bars: the desktop strip's own cells (counts, sample, tooltip), only the windows with a result */
   const runText=n=>n==='O'?'Overs':'Unders';
@@ -1527,12 +1527,12 @@ export function mount(C) {
         few?`<b>${esc(opp)}</b> ${n===1?'':nth(n)+' '}${most?'most':'fewest'} ${a.role?'to '+esc(a.role):'allowed'}`:`<b>${esc(opp)}</b> allow ${Math.abs(off)<.5?'the average':(off>0?'+':'−')+Math.abs(off).toFixed(0)+'% vs avg'}`,
         `${opp} allow ${a.rate.toFixed(1)} ${r.market.stat_label} per ${a.unit}${to}: ${nth(n)} ${most?'most':'fewest'} of ${a.total} teams, average ${a.mean.toFixed(1)}`]);
     }
-    if(num(f?.win)&&!sub)out.push(['',`<b>${esc(r.player.team_abbr&&r.player.team_abbr.length<6?r.player.team_abbr:r.player.team)}</b> win ${pct(f.win)}`,`${r.player.team} to win: ${pct(f.win)}, from the match odds`]);
+    if(num(f?.win)&&!sub)out.push(['',`<b>${esc(r.player.team_abbr&&r.player.team_abbr.length<6?r.player.team_abbr:r.sport==='soccer'?clubTail(r.player.team):r.player.team)}</b> win ${pct(f.win)}`,`${r.player.team} to win: ${pct(f.win)}, from the match odds`]);
     if(!ran&&hasRun(f))out.push([sideTone(f.run==='O',sd),`<b>${f.streak}</b> ${runText(f.run)} in a row`,'The last results in a row on one side of this line']);
     const moved=bumpHtml(r);if(moved)out.push([null,moved,'']);
     if(m&&m.total>3)out.push(['',`<b>#${m.rank}</b> of ${m.total} in match`,`Number ${m.rank} of ${m.total} players listed in this match for this stat, by ${m.basis}${m.share!=null?`; ${m.share}% of the team’s listed total`:''}`]);
     /* two columns, two lines: a fact wider than its column takes the whole line, and what comes last in the order above waits for the open card */
-    const wide=h=>emOf(h.replace(/<[^>]*>|&[a-z]+;/g,''))*12>128, list=[];
+    const wide=h=>emOf(h.replace(/<[^>]*>|&[a-z]+;/g,''))*12>134, list=[];
     for(let left=4;out.length&&left>0;){const i=out.findIndex(x=>left%2?!wide(x[1]):true);if(i<0){left--;continue;}const x=out.splice(i,1)[0], w=wide(x[1]);left-=w?2:1;list.push([...x,w]);}
     return list.length?`<td class="pc pc-facts">${list.map(([tone,h,say,w])=>tone===null?h.replace('class="h-bump',`class="${w?'pc-f-w ':''}h-bump`):`<span class="pc-f${tone}${w?' pc-f-w':''}" title="${esc(say)}">${h}</span>`).join('')}</td>`:'';
   }
@@ -1566,17 +1566,19 @@ export function mount(C) {
   }
   /* soccer's long words, short beside the name; a long club pair without its FC / CF (the full names stay in the tooltip and the open card) */
   const ROLE_SHORT={Goalkeeper:'GK',Defender:'DF',Midfielder:'MF',Forward:'FW',Attacker:'FW'};
-  const clubShort=t=>t.split(' vs ').map(x=>{const s=x.replace(/^A?FC |(?: A?FC| CF| SC)$/g,'');return s.length>4&&s!=='Los Angeles'?s:x;}).join(' vs ');
+  const club=x=>{const s=x.replace(/^A?FC |(?: A?FC| CF| SC)$/g,'');return s.length>4&&s!=='Los Angeles'?s:x;};
+  const clubTail=x=>club(x).replace(/^Manchester /,'Man ').replace(/^Nottingham /,'Nott’m ').replace(/^(Leeds|Newcastle|West Ham|Leicester|Norwich|Swansea|Tottenham|Wolverhampton|Brighton) .+$/,(m,n)=>n==='Wolverhampton'?'Wolves':n);
+  const clubShort=t=>{const a=t.split(' vs ').map(club).join(' vs ');return a.length>24?t.split(' vs ').map(clubTail).join(' vs '):a;};
   /* the cells the board card and the Form view's card share */
   function cardLead(r) {
     const k=esc(key(r)), s=r.scout, name=esc(r.player.name), open=H.expanded===key(r)||H.detail===key(r), f=H.research?.card?.(r)||null;
     const pick=s.side&&!notOffered(r)&&!C.oneSided(r)?s.side:'', seal=cardSeal(r);
-    const full=cardMatch(r), teams=r.sport==='soccer'&&full.length>24?clubShort(full):full, at=cardWhen(r.event.start_utc), lg=compOf(r)&&['soccer','tennis'].includes(r.sport)?compOf(r):SPORTS[r.sport]||'', role=ROLE_SHORT[cardRole(r)]||cardRole(r), chip=!role?'':role===cardRole(r)?rowRole(r):rowRole(r).replace('>',` title="${esc(cardRole(r))}">`).replace(esc(cardRole(r))+'</em>',role+'</em>');
+    const full=cardMatch(r), teams=r.sport==='soccer'&&emOf(full)*12+emOf(cardWhen(r.event.start_utc))*12>205?clubShort(full):full, at=cardWhen(r.event.start_utc), lg=compOf(r)&&['soccer','tennis'].includes(r.sport)?compOf(r):SPORTS[r.sport]||'', role=ROLE_SHORT[cardRole(r)]||cardRole(r), chip=!role?'':role===cardRole(r)?rowRole(r):rowRole(r).replace('>',` title="${esc(cardRole(r))}">`).replace(esc(cardRole(r))+'</em>',role+'</em>');
     /* one line where the words allow it on a 390 px phone: the name's size, the role beside it or before the teams, the league only when it fits */
     const nm=emOf(r.player.name||''), size=[16.2,14.7].find(px=>nm*px<=178)||13.2, tag=role?emOf(role)*11+16:0, up=!!role&&size>14&&nm*size+tag<=178;
     const base=(up?0:tag)+emOf(teams)*12+(at?14+emOf(at)*12:0), league=lg&&(H.sport==='all'||base+14+emOf(lg)*12<=219);
     const line2=[[teams,` class="pc-tm"${teams===full?'':` title="${esc(full)}"`}`],[at,''],[league?lg:'',H.sport==='all'?'':' class="pc-lg"']].filter(x=>x[0]).map(([x,c])=>`<span${c}>${esc(x)}</span>`).join('');
-    const kd=kindOf(r)&&kindOf(r)!=='Standard'?kindOf(r):(!r.comparison_only&&!kindOf(r)&&r.market.line_type!=='standard'?C.lineLabel(r):''), per=/^full (?:game|match)$/i.test(r.market.period_label||'')||/\bmaps? \d/i.test(r.market.stat_label||'')?'':r.market.period_label||'';
+    const kd=kindOf(r)&&kindOf(r)!=='Standard'?kindOf(r):(!r.comparison_only&&!kindOf(r)&&r.market.line_type!=='standard'?C.lineLabel(r):''), per=/^full (?:game|match)$/i.test(r.market.period_label||'')||/\bmaps? \d|^[12]H |^[1-4]Q /i.test(r.market.stat_label||'')?'':r.market.period_label||'';
     const v=num(s.projection)?s.projection:num(r.dota_estimate?.projection)?r.dota_estimate.projection:null;
     const est=v==null?/title="([^"]*)">([\d.]+)<small>([^<]*)/.exec(historyProjection(r))?.slice(1):null;   /* the row's own form estimate, for a line with no graded projection */
     const versus=(label,x)=>{const d=Number(x.toFixed(1))-Number(r.offer.line);return `<span class="pc-proj">${label} <b>${x.toFixed(1)}</b>${Number.isFinite(d)&&Math.abs(d)>=.05?` <em class="pc-gap${sideTone(d>0,pick)}">${gapText(d)}</em>`:''}</span>`;};   /* a number beside its gap to the line */
