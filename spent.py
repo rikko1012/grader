@@ -117,7 +117,7 @@ def _refused(srv, now):
     sq = _mod("supplemental_quotes")
     if sq is not None:
         for sport, c in _items(sq.CACHE):
-            if now >= c[6]:
+            if now >= c[6] + 60:                 # its first row ended a minute ago: until then the rows still valid go onto the next board
                 yield "price rows", sq.CACHE, sport, c
     if cb is not None:
         for sport, c in _items(cb._IDX):
