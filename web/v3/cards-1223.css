@@ -207,6 +207,8 @@ html[data-theme=light] tr.pg-card:not(#_#_#_#_#_) .h-add.is-on{color:#fff!import
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.rx-bar[data-community],#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-actions{gap:4px}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button:is([data-rid=board],[data-rid=form],[data-rid=community],.rx-explore){padding:0 3px}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button[aria-pressed=true]::after{inset:auto 3px 6px}
+#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button.rx-explore{min-width:22px}
+#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-actions>button[data-rx=filters],#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.rx-bar[data-community]~.pg-board-tools{width:36px;min-width:36px;padding:0}
 }
 @media (max-width:359px){
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button:is([data-rid=board],[data-rid=form],[data-rid=community],.rx-explore){padding:0 3px;font-size:13px}
@@ -216,7 +218,7 @@ html[data-theme=light] tr.pg-card:not(#_#_#_#_#_) .h-add.is-on{color:#fff!import
 @media (max-width:345px){
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button:is([data-rid=board],[data-rid=form],[data-rid=community],.rx-explore){padding:0 2px;font-size:12.5px}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button[aria-pressed=true]::after{inset:auto 2px 6px}
-#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-actions>button:is([data-rx=use-view],[data-rx=filters]),#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.rx-bar[data-community]~.pg-board-tools{width:36px;min-width:36px;padding:0}
+#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-actions>button[data-rx=use-view]{width:36px}
 }
 /* what is on stays in view: a notice, the chips of the filters in use, Clear filters */
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.h-table-title{display:contents!important}
