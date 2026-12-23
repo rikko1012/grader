@@ -86,7 +86,7 @@ tr.pg-card:not(#_#_#_#_#_) .h-player .h-role{padding:0 5px!important;border-radi
 tr.pg-card:not(#_#_#_#_#_) .h-player>.h-role{display:inline-block!important;margin-left:6px!important;vertical-align:.12em!important}
 
 /* star, add */
-tr.pg-card:not(#_#_#_#_#_)>td.h-c-watch{grid-area:star!important;display:block!important}
+tr.pg-card:not(#_#_#_#_#_)>td.h-c-watch{grid-area:star!important;display:block!important;position:relative!important;z-index:1!important}   /* the star's 44 px reach over the next row's empty corner */
 tr.pg-card:not(#_#_#_#_#_) .h-star{box-sizing:border-box!important;display:grid!important;place-items:center!important;margin-left:11px!important;width:44px!important;height:44px!important;font:400 20px/1 Inter,system-ui,sans-serif!important;color:var(--sc-faint)!important;cursor:pointer!important}
 tr.pg-card:not(#_#_#_#_#_) .h-star[aria-pressed=true]{color:#ffd24a!important;text-shadow:0 0 14px rgba(255,210,74,.6)!important}
 tr.pg-card:not(#_#_#_#_#_)>td.h-c-add{grid-area:add!important;display:flex!important;align-items:center!important;justify-content:flex-end!important;padding-right:10px!important}
@@ -269,10 +269,12 @@ tr.pg-card:not(#_#_#_#_#_) .pc-name-xs{font-size:13px}
 tr.pg-card:not(#_#_#_#_#_) .h-player small{font-size:11.5px!important;letter-spacing:-.015em!important}
 tr.pg-card:not(#_#_#_#_#_)>td.h-c-line{padding-left:8px!important}
 tr.pg-card:not(#_#_#_#_#_) .pc-bet{font-size:14px!important}
+tr.pg-card:not(#_#_#_#_#_) .h-edge{gap:2px!important}
+tr.pg-card:not(#_#_#_#_#_) .h-edge b{font-size:13.5px!important}   /* "+10.0 edge" stays inside its strip */
 tr.pg-card:not(#_#_#_#_#_) .pc-under{gap:1px 6px;letter-spacing:-.015em}
 tr.pg-card:not(#_#_#_#_#_)>td.h-c-add{padding-right:8px!important}
 tr.pg-card:not(#_#_#_#_#_) .h-add{width:42px!important}
-tr.pg-card:not(#_#_#_#_#_) .h-star{margin-left:8px!important}
+tr.pg-card:not(#_#_#_#_#_) .h-star{margin-left:8px!important;place-items:start center!important;padding-top:6px!important}   /* clear of a long start time under it */
 tr.pg-card:not(#_#_#_#_#_)>td.h-c-hits{gap:3px!important;padding:8px 5px 0 8px!important}
 tr.pg-card:not(#_#_#_#_#_) .pc-w{padding-left:4px}
 tr.pg-card:not(#_#_#_#_#_) .pc-w .h-hit,tr.pg-card:not(#_#_#_#_#_) .pc-run b{font-size:12px!important;letter-spacing:-.045em!important}
@@ -358,10 +360,13 @@ tr.pc-form:not(#_#_#_#_#_)>td:nth-child(17)::before{content:"vs needs"!important
 /* the tools: which lines, which apps, the order, quick filters, saved views, what loaded, how to read a card */
 #hub-board-section[data-pg-tools=open]:not([hidden],[data-af-frame],#_#_#_#_#_)::after{content:"";grid-area:3/1/10/-1;align-self:stretch;margin:4px -8px 8px;border-radius:16px;background:var(--ph-panel);box-shadow:inset 0 0 0 1px var(--ph-ring),0 18px 34px -26px #000}
 #hub-board-section[data-pg-tools=open]:not([hidden],[data-af-frame],#_#_#_#_#_) :is(#hub-count,.h-toolbar>*,.h-sortbar,.h-viewmode,#hub-quick9,#hub-health,#sc-bd-legend){z-index:1}
+#hub-board-section[data-pg-tools=open]:not([hidden],[data-af-frame],#_#_#_#_#_) .h-table-title>#hub-count{pointer-events:none}   /* its line runs under Refresh and took every tap on it */
+#hub-board-section[data-pg-tools=open]:not([hidden],[data-af-frame],#_#_#_#_#_) :is(.h-refresh,.h-sort-dir,.h-viewmode>button,#hub-filters-toggle,#hub-views-toggle)::after{content:"";position:absolute;inset:-4px 0}   /* 36 px controls, 44 px taps */
+#hub-board-section[data-pg-tools=open]:not([hidden],[data-af-frame],#_#_#_#_#_) :is(.h-sort-dir,.h-viewmode>button){position:relative}
 #hub-board-section[data-pg-tools=open]:not([hidden],[data-af-frame],#_#_#_#_#_) .h-toolbar>.h-pop-wrap:has([aria-expanded=true]){z-index:46!important}   /* an open sheet lies over the rest of the tools */
 #hub-board-section[data-pg-tools=open]:not([hidden],[data-af-frame],#_#_#_#_#_) .h-table-title>#hub-count{grid-area:3/1/4/5!important;display:block!important;position:relative!important;width:auto!important;height:auto!important;margin:14px 0 6px 6px!important;clip-path:none!important;clip:auto!important;overflow:visible!important;font:650 13px/1.3 var(--pc-strong,Inter)!important;color:var(--sc-text)!important;white-space:normal!important}
 #hub-board-section[data-pg-tools=open]:not([hidden],[data-af-frame],#_#_#_#_#_) .h-toolbar>.h-refresh{grid-area:3/1/4/5!important;justify-self:end;margin:10px 4px 4px 0!important;position:relative;box-sizing:border-box;display:inline-flex!important;align-items:center;justify-content:center;gap:6px;width:auto;min-width:0;height:36px;min-height:0;margin:0;padding:0 12px!important;border:0!important;border-radius:10px;background:var(--ph-btn)!important;box-shadow:inset 0 0 0 1px var(--ph-ring)!important;color:var(--sc-text)!important;font:650 13px/1 var(--pc-strong,Inter)!important;letter-spacing:-.01em}
-#hub-board-section[data-pg-tools=open]:not([hidden],[data-af-frame],#_#_#_#_#_) .h-toolbar>#hub-platform>button{flex:0 0 auto!important;width:auto!important}
+#hub-board-section[data-pg-tools=open]:not([hidden],[data-af-frame],#_#_#_#_#_) .h-toolbar>#hub-platform>button{flex:0 0 auto!important;width:auto!important;min-width:44px!important;justify-content:center}
 #hub-board-section[data-pg-tools=open]:not([hidden],[data-af-frame],#_#_#_#_#_) .h-toolbar>#hub-platform{grid-area:4/1/5/5!important;display:flex!important;align-items:center;gap:6px!important;max-width:none!important;width:auto!important;margin:2px 4px!important;padding:4px 0!important;overflow-x:auto;scrollbar-width:none;border:0!important;background:none!important;box-shadow:none!important}
 #hub-board-section[data-pg-tools=open]:not([hidden],[data-af-frame],#_#_#_#_#_) .h-table-title>.h-sortbar{grid-area:5/1/6/5!important;justify-self:start;max-width:calc(100% - 146px);display:flex!important;align-items:center;gap:6px;min-width:0;margin:4px 0 4px 4px!important}
 #hub-board-section[data-pg-tools=open]:not([hidden],[data-af-frame],#_#_#_#_#_) .h-table-title>.h-viewmode{grid-area:5/1/6/5!important;justify-self:end;display:grid!important;margin:4px 4px 4px 0!important}
@@ -421,10 +426,12 @@ html[data-theme=light] #hub-board-section:not([hidden],#_#_#_#_#_){--ph-btn:#fff
 @media (max-width:420px){
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.rx-bar[data-community]+.pg-board-tools{min-width:38px;padding:0 8px;font-size:0}
 }
-@media (max-width:389px){
+@media (max-width:400px){
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.rx-bar[data-community] .rx-tabs{margin-left:-4px}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.rx-bar[data-community] .rx-tabs>button:is([data-rid=board],[data-rid=form],[data-rid=community],.rx-explore){padding:0 4px;min-width:0;font-size:13.5px}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.rx-bar[data-community] .rx-tabs>button[aria-pressed=true]::after{inset:auto 4px 5px}
+}
+@media (max-width:389px){
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.rx-bar[data-community] .rx-actions>button[data-rx=use-view]{display:inline-flex;align-items:center;justify-content:center;width:38px;margin:0;padding:0;font-size:0;gap:0}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.rx-bar[data-community] .rx-actions>button[data-rx=filters]{width:38px;min-width:38px;padding:0}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.rx-bar[data-community] .rx-build-mark{display:inline-flex!important}
