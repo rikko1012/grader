@@ -25,6 +25,7 @@ import threading
 import time
 
 import book_providers as bp
+import grade_every
 import workspace_books as wb
 import workspace_ev as we
 
@@ -149,16 +150,16 @@ def _board(sport, recs, s):
             continue
         if (feeds.get(book) or {}).get("state", "ok") != "ok":
             continue                             # the board hides a feed that is not current; so does the card
-        x = line_of(r, _price_kind(book, o), open_id=f"{sport}|{book}|{o.get('offer_id')}")
+        x = line_of(grade_every.member_row(sport, r), _price_kind(book, o), open_id=f"{sport}|{book}|{o.get('offer_id')}")
         if x:
             yield _key(r), x
 
 
 def _board_lines(sport, recs, s):
     """The board's own lines, worked out once per board build (the records list is replaced only by a new build)."""
-    hit = _BOARD.get(sport)
-    if not hit or hit[0] is not recs or hit[1] is not s:
-        hit = _BOARD[sport] = (recs, s, list(_board(sport, recs, s)))
+    hit, made = _BOARD.get(sport), grade_every.mark(sport)
+    if not hit or hit[0] is not recs or hit[1] is not s or hit[3] is not made:
+        hit = _BOARD[sport] = (recs, s, list(_board(sport, recs, s)), made)
     return hit[2]
 
 
@@ -203,6 +204,96 @@ def _snapshot_rows(sport, recs, s):
             yield pk, x
 
 
+def live_on():
+    """SCOUT_CARD_LIVE_PRICES=0: a sportsbook's prices on a card are the last full board's, as before."""
+    return os.environ.get("SCOUT_CARD_LIVE_PRICES", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _live(srv, sport, recs, s, now):
+    """{(prop key, book): (read at, {line: (over, under, variant)}, a record of that prop)} from the last complete read of each NBA /
+    NFL game at FanDuel, BetRivers, Bovada and Hard Rock Bet (fresh-1223). The books job saves it within a minute of the read; the full
+    board carries the same prices 10 to 20 minutes later. An empty {line: ...} = that book took the prop down; a read that came back
+    incomplete has no rows and changes nothing. No request to a book."""
+    if sport not in ("nba", "nfl") or not live_on():
+        return {}
+    import workspace_live_prices as live
+    groups = live.active(srv, sport, now)
+    index = (s or {}).get("index") or {}
+    if not groups or not index:
+        return {}
+    props = {}                                   # (event, player, stat, scope) as the books job names them -> (prop key, a record)
+    for r in recs:
+        o = r.get("offer") or {}
+        x = index.get((o.get("platform"), o.get("offer_id"))) or {}
+        k = x.get("e"), x.get("pid"), x.get("st"), x.get("scope")
+        if x.get("started") or not all(k) or k[3] not in live._SCOPES:
+            continue
+        pk = _key(r)
+        if k not in props:
+            props[k] = pk, r
+        elif props[k] and props[k][0] != pk:
+            props[k] = None                      # two props under one name: neither is touched
+    games, out = {}, {}
+    for k, v in props.items():
+        if v:
+            games.setdefault(k[0], []).append((k[1:], v))
+    for (book, event), (at, rows) in groups.items():
+        read = {} if rows else None
+        for raw in rows:
+            got = live._revision(raw)
+            if got is None:
+                read = None                      # a row that cannot be read: nothing of this read is used
+                break
+            (player, stat, scope, line), value = got
+            lines = read.setdefault((player, stat, scope), {})
+            lines[line] = None if line in lines and lines[line] != value else value
+        for name, (pk, r) in games.get(event, ()) if read is not None else ():
+            out[pk, we.base_book(book)] = at, {n: v for n, v in read.get(name, {}).items() if v is not None}, r
+    return out
+
+
+def _newer(pairs, fresh, done):
+    """The board's lines with a sportsbook's prices from its last read of the game where that read is newer; a line it no longer has
+    is left out. An app's line carries the time the app last listed it. `done` collects what was brought up to date."""
+    import workspace_listings as wl
+    for pk, x in pairs:
+        if x["id"] and x["book"] in wl.APPS:
+            lg, book, rid = x["id"].split("|", 2)
+            again = wl.confirmed(lg, book, rid)
+            yield pk, dict(x, seen_at=wb._iso(int(again))) if again and int(again) > (_ts(x["seen_at"]) or 0) else x
+            continue
+        got = fresh.get((pk, we.base_book(x["book"]))) if x["kind"] == "sportsbook" else None
+        if not got or (_ts(x["seen_at"]) or 0) >= got[0]:
+            yield pk, x
+            continue
+        value = got[1].get(x["line"])
+        if value is None:
+            continue
+        lock = _ts((got[2].get("event") or {}).get("lock_utc") or (got[2].get("event") or {}).get("start_utc"))
+        seen = wb._iso(got[0])
+        end = _expiry(x["book"], seen, lock)
+        done.add((pk, we.base_book(x["book"]), x["line"]))
+        yield pk, dict(x, over=_price(value[0]), under=_price(value[1]), seen_at=seen, expires_at=wb._iso(end), _end=end)
+
+
+def _price(p):
+    return _side({"offered": p is not None, "price": p}, "decimal")
+
+
+def _live_rows(fresh, done):
+    """The lines of those reads the last full board did not have yet (a moved number, a prop put up since)."""
+    for (pk, book), (at, lines, r) in fresh.items():
+        for line, (over, under, variant) in lines.items():
+            if (pk, book, line) in done:
+                continue
+            sides = {k: {"offered": p is not None, "price": p} for k, p in (("over", over), ("under", under))}
+            x = line_of({"event": r.get("event"), "player": r.get("player"),
+                         "market": dict(r.get("market") or {}, line_type="standard" if variant == "main" else "alternate"),
+                         "offer": dict(sides, platform=book, platform_label=we._label(book), line=line, seen_at=wb._iso(at))}, "decimal")
+            if x:
+                yield pk, x
+
+
 def _as_exchange(o, book):
     """That feed's offer as the exchange's own: its contract prices are asks, under the exchange's rules (time limit, far rungs)."""
     sides = {k: {"offered": (o.get(k) or {}).get("offered") is True, "ask": (o.get(k) or {}).get("price")} for k in ("over", "under")}
@@ -221,8 +312,8 @@ def _extra_lines(srv, sport):
             continue
         if st != 200:
             continue
-        hit = _EXTRA.get((sport, pid))
-        if not hit or hit[0] is not body:
+        hit, made = _EXTRA.get((sport, pid)), grade_every.mark(sport)
+        if not hit or hit[0] is not body or hit[2] is not made:
             doc, rows = json.loads(body), []
             if (doc.get("feed") or {}).get("state") == "ok":
                 for r in doc.get("records") or ():
@@ -233,14 +324,14 @@ def _extra_lines(srv, sport):
                     if pid in SAME_BOOK:
                         o = _as_exchange(o, SAME_BOOK[pid])
                         r = dict(r, offer=o)
-                    x = line_of(r, _price_kind(pid, o), open_id=f"{sport}|{pid}|{oid}", extra=True,
+                    x = line_of(grade_every.member_row(sport, r), _price_kind(pid, o), open_id=f"{sport}|{pid}|{oid}", extra=True,
                                 main=(r.get("market") or {}).get("line_type") != "alternate")
                     if not x:
                         continue
                     if (r.get("extra") or {}).get("reference_only"):
                         x["reported"] = True     # DraftKings through ESPN: the number is known, whose price is whose is not
                     rows.append((_key(r), x))
-            hit = _EXTRA[(sport, pid)] = (body, rows)
+            hit = _EXTRA[(sport, pid)] = (body, rows, made)
         yield from hit[1]
 
 
@@ -258,7 +349,7 @@ def attached(srv, sport, s):
             return None
         import workspace_listings
         shown = workspace_listings.view(srv, sport, s) or s
-    sq.attach(sport, s, api._held_body(sport, shown["body"], s))
+    sq.attach(sport, s, api._member_body(sport, shown["body"], s))
     c = sq.CACHE.get(sport)
     if not c or len(c) < 8 or time.time() >= c[6]:
         return None
@@ -355,6 +446,11 @@ def collect(srv, sport, recs, s, now):
     """{prop key: [line]} over every source. A later source never repeats a book and line an earlier one already has."""
     out, seen, listing = {}, {}, _listing_records(sport, now)
     other_td = _touchdowns(sport, list(recs) + listing)
+    try:
+        fresh, done = _live(srv, sport, recs, s, now), set()
+    except Exception as e:                       # noqa: BLE001 - the last full board's prices stay
+        print("[card-books]", sport, "live prices", type(e).__name__, str(e)[:120], flush=True)
+        fresh, done = {}, set()
 
     def add(pairs):
         for pk, x in pairs:
@@ -368,7 +464,8 @@ def collect(srv, sport, recs, s, now):
                     continue
             seen[k] = x
             out.setdefault(pk, []).append(dict(x))
-    for source in (lambda: _board_lines(sport, recs, s), lambda: _board(sport, listing, s), lambda: _snapshot_rows(sport, recs, s),
+    for source in (lambda: _newer(_board_lines(sport, recs, s), fresh, done), lambda: _board(sport, listing, s),
+                   lambda: _newer(_snapshot_rows(sport, recs, s), fresh, done), lambda: _live_rows(fresh, done),
                    lambda: _extra_lines(srv, sport), lambda: _comparison_lines(srv, sport, s, now)):
         try:
             add(source())

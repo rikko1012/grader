@@ -113,7 +113,7 @@ def test_rollback_builds_under_its_own_shared_key(monkeypatch):
     keys = []
 
     class Srv:
-        def shared(self, key, fn, ttl=None):
+        def shared(self, key, fn, ttl=None, stale=None):
             keys.append(key)
             return 200, b"{}"
     monkeypatch.delenv("SCOUT_BOOK_TAB_OWN", raising=False)

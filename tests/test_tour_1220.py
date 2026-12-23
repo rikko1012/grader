@@ -22,6 +22,9 @@ def v3env(env, monkeypatch):
     return env
 
 
+CC = "public, max-age=120, stale-while-revalidate=86400"             # zero-lag (4a578bdf6): the bundle opens from the phone's own copy
+
+
 def without_tour(name):
     parts = tuple(p for p in ui_v3.BUNDLES[name] if p not in ui_v3.TOUR_PARTS)
     sep = b"\n;\n" if name.endswith(".js") else b"\n"
@@ -48,6 +51,7 @@ def test_tour_is_the_last_part_of_the_member_bundles_only():
 def test_flag_off_bundle_is_the_bundle_without_the_tour(monkeypatch, name):
     monkeypatch.setattr(ui_v3, "_distinct_on", lambda: False)        # int-1220g: distinct-1220 / changelog-bell-1220 parts follow the
     monkeypatch.setenv("SCOUT_WB_POLISH", "0")                         # tour in the bundle; this test compares the tour alone
+    monkeypatch.setenv("SCOUT_BOOKS_ON_CARDS", "0")                    # bl-1222: the book-lines part follows the tour too
     monkeypatch.setenv("SCOUT_TOUR", "1")
     on = ui_v3.bundle(name)
     assert b"/* ---- web/v3/tour." in on and on.startswith(without_tour(name))
@@ -68,7 +72,7 @@ def test_assets_cached_like_the_rest_of_the_bundle_and_no_route_of_their_own(v3e
         monkeypatch.setenv("SCOUT_TOUR", flag)
         for path, ctype in (("/v3/member.js", "javascript"), ("/v3/member.css", "text/css")):
             st, body, hdr = get(v3env.base, path, "good-u1")
-            assert st == 200 and ctype in hdr["Content-Type"] and hdr["Cache-Control"] == "private, no-cache" and hdr["ETag"], (path, flag, hdr)
+            assert st == 200 and ctype in hdr["Content-Type"] and hdr["Cache-Control"] == CC and hdr["ETag"], (path, flag, hdr)
             assert (b"web/v3/tour." in body) is (flag == "1"), (path, flag)
             assert get(v3env.base, path, "good-u1", {"If-None-Match": hdr["ETag"]})[0] == 304
             seen[(path, flag)] = hdr["ETag"]

@@ -42,7 +42,7 @@ class Feed:
 @pytest.fixture(autouse=True)
 def _quiet(monkeypatch):
     monkeypatch.setattr(quotes, "record_quote_history", lambda *a, **k: {"state": "ok"})
-    monkeypatch.delenv("SCOUT_NEW_SPORTS_OWN_READ", raising=False)
+    monkeypatch.setenv("SCOUT_NEW_SPORTS_OWN_READ", "1")
 
 
 def underdog_lists(root, sport, at, rows=531):
@@ -170,3 +170,13 @@ def test_the_header_stays_readable_with_many_long_names(tmp_path):
     pp.save_stream(f, chunks(body), NOW)
     with pp.Current(f, NOW+1) as snap:
         assert len(snap.header['listed']) == pp.LISTED_MAX and snap.league(8)['data']
+
+
+def test_off_unless_turned_on(tmp_path, monkeypatch):
+    """Dec 23, 2026: the list was right (PrizePicks had no hockey until 08:13Z), so no extra page is asked for."""
+    monkeypatch.delenv("SCOUT_NEW_SPORTS_OWN_READ")
+    feed = Feed(others(), prize())
+    underdog_lists(tmp_path, 'nhl', NOW)
+    for i in range(6):
+        feed.tick(tmp_path, NOW + 130 * i)
+    assert feed.asked and set(feed.asked) == {'list'}
