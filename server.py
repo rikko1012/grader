@@ -67,6 +67,7 @@ import plans                    # membership plans shown on the site (display on
 import reviews                  # member reviews (/reviews): its own SQLite file + photo store; never grades
 import ui_v3                    # v3 interface, SCOUT_UI_V3 / owner preview only (web/UI_V3.md); display only, off = nothing changes
 import legal                    # legal-1210: /terms /privacy /contact (static public pages, always on)
+import ai_shield
 import seo                      # seo-1210: robots / sitemap / icons / sport pages / X-Robots-Tag (SCOUT_SEO; off = nothing changes)
 import bo3
 import bo3_bridge
@@ -5891,6 +5892,9 @@ class Handler(BaseHTTPRequestHandler):
     def log_error(self, fmt, *a):
         sys.stderr.write("  " + fmt % a + "\n")
 
+    def version_string(self):
+        return "PropGrader"
+
     def send(self, code, body, ctype="application/json", headers=None):
         data = body if isinstance(body, bytes) else json.dumps(body, default=str).encode()
         STATS["requests"] += 1
@@ -5928,6 +5932,7 @@ class Handler(BaseHTTPRequestHandler):
         # header on purpose: Whop shows the member pages inside its app frame.
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", headers.pop("Referrer-Policy", "same-origin"))
+        self.send_header("Permissions-Policy", headers.pop("Permissions-Policy", "geolocation=(), microphone=(), camera=(), payment=()"))
         if BUILD_ID:                                   # the running build, for open tabs' new-version notice (web/scout-build.js)
             self.send_header("X-Scout-Build", BUILD_ID)
         if smoke_ns.active():                          # smoke-test namespace: the script proves isolation before it writes
@@ -5947,6 +5952,11 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if code != 304 and not getattr(self, "_head", False):   # HEAD (qa-1210 tools-14, every page): the same headers, no body
             self.wfile.write(data)
+        if code in (401, 403, 404) and ai_shield.enabled():
+            try:
+                ai_shield.record_status(self.client_ip(), urlparse(self.path).path, code)
+            except Exception:
+                pass
 
     def _br_body(self):
         """speed-1217: the bodies that travel as brotli - the member workspace's scripts, styles and shared API answers. The pages
@@ -6026,6 +6036,13 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        if ai_shield.enabled():
+            ok, retry_after, reason = ai_shield.check(self.client_ip(), urlparse(self.path).path)
+            if not ok:
+                self._t0 = time.time()
+                if reason == "cooldown":
+                    return self.send(429, {"error": "Too many requests"}, headers={"Retry-After": str(retry_after)})
+                return self.send(404, {"error": "not found"})
         with smoke_ns.scope(self.smoke_member()):
             return self._do_get()
 
@@ -7923,6 +7940,12 @@ class Handler(BaseHTTPRequestHandler):
         self._seo_index = False                         # seo-1210: a POST answer is never a public page
         REQUESTS_SEEN[0] += 1
         try:
+            if ai_shield.enabled():
+                ok, retry_after, reason = ai_shield.check(self.client_ip(), urlparse(self.path).path)
+                if not ok:
+                    if reason == "cooldown":
+                        return self.send(429, {"error": "Too many requests"}, headers={"Retry-After": str(retry_after)})
+                    return self.send(404, {"error": "not found"})
             with smoke_ns.scope(self.smoke_member()):
                 return self._do_post()
         except CLIENT_GONE:
@@ -8247,7 +8270,11 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               # --- changelog-bell-1220 (bell_feed.py, WAVE_B_SPEC S22): the bell, What's new, page tours, Share to Discord
               # (SCOUT_WB_POLISH) and board-drop records in the bell (SCOUT_WB_ALERTS). Render "0" = no script, no route, no pass.
               # Not here (owner account steps): SCOUT_BOARD_DROP_PUSH, SCOUT_BOARD_DROP_DISCORD ---
-              "SCOUT_WB_POLISH", "SCOUT_WB_ALERTS")
+              "SCOUT_WB_POLISH", "SCOUT_WB_ALERTS",
+              # owner 2026-12-22: enable walk-forward validated calibrations + Slip Builder v2 accuracy upgrades (Render "0" rolls back)
+              "NBA_ASSISTS_CAL2", "SOCCER_GA_PRIOR", "TENNIS_POP_SHRINK", "TENNIS_THIN_LEAN_CAP", "SLIP_QUALITY_V2",
+              # owner 2026-12-22: behavioral AI-attack shield + HSTS transport hardening (Render "0" rolls back)
+              "SCOUT_AI_SHIELD", "SCOUT_HSTS")
 # NOT default-on (owner 2026-11-05, "dont turn on letter containment"): SCOUT_LETTER_CONTAINMENT stays OFF, so CS2 / LoL letters
 # show exactly as before. CS2_MAP_WEIGHTED stays OFF (shadow only); SCOUT_CAL_CHANCE / SPORTS_CHANCE_CAL stay OFF.
 # SCOUT_BOOK_DABBLE (owner 2026-11-05, "simply code it we are partnered"): api.dabble.com answered 200 without credentials, so it is
