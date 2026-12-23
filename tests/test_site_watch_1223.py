@@ -49,6 +49,7 @@ def facts(now, up_s=5 * H):
         "prebuilt": {"snapshots": {"slips_pool": {"age_s": 700}}}, "grades_daily": {"last_run_at": ago(5 * H)}, "settle_stages": {"at": ago()},
         "results_stages": {"last_ok": {"started_at": ago()}},
         "kalshi_pacing": {"props": {"sports": {lg: {"last_series_ok": now - 60} for lg in sw.LEAGUES}}},
+        "ingest_sources": {lg: {k: {"inserted": 1, "at": ago(400)} for k in ("prizepicks", "underdog", "injuries", "polymarket")} for lg in sw.LEAGUES},
         "feeds": {"books_worker": {"lease": {"expires_in_s": 200}, "providers": {
             k: {"last_ok_by_league": {lg: ago() for lg in sw.LEAGUES}, "blocked": False, "cooldown_until": None} for k in sw.SPORTSBOOKS}},
             "platforms": {"polymarket": {"age_min": 2}}, "disk": {"used_pct": 36.3}, "data_mb": {"canonical": 17800, "model": 17300, "books": 9100},
@@ -143,7 +144,7 @@ OLD = {                                      # row id -> make exactly this `age`
     "newer_grades": _jobs_old("new-sports-shadow"), "sports_slips": _jobs_old("picks-settle", "slips-settle"),
     "slip_list": lambda f, now, age: f["ops"]["prebuilt"]["snapshots"]["slips_pool"].update(age_s=age),
     "books_all": _book_old(*sw.SPORTSBOOKS), **{f"book_{k}": _book_old(k) for k in sw.SPORTSBOOKS},
-    "polymarket": lambda f, now, age: f["ops"]["feeds"]["platforms"]["polymarket"].update(age_min=age / 60),
+    **{k: (lambda f, now, age, k=k: [x[k].update(at=sw._iso(now - age)) for x in f["ops"]["ingest_sources"].values()]) for k in ("injuries", "polymarket")},
     "daily_check": lambda f, now, age: f["ops"]["grades_daily"].update(last_run_at=sw._iso(now - age)),
     "sports_results": _saved_old(lambda o: o["settle_stages"], "at", "settle"),
     "results_page": _saved_old(lambda o: o["results_stages"]["last_ok"], "started_at", "results-public"),
@@ -537,6 +538,69 @@ def test_no_games_is_not_a_problem():
     seen = judged(f)
     assert seen["nfl_board"].level == "good" and seen["nfl_prizepicks"].level == "off" and seen["kalshi_nfl"].level == "off"
     assert seen["book_fanduel"].level == "good", "a league without games does not make a book old"
+
+
+def test_a_kalshi_price_counts_although_its_whole_list_was_not_read():
+    """Dec 23, 21:28Z: the newest NFL price was 79 minutes old and its last whole list 13 hours. "Kalshi NFL prices are old" is not true then."""
+    f = facts(T0)
+    p = f["ops"]["kalshi_pacing"]["props"]["sports"]
+    p["nfl"].update(last_series_ok=T0 - 13 * H, last_player_price=T0 - 79 * 60)
+    p["nba"].update(last_series_ok=T0 - 60, last_player_price=T0 - 26 * H)
+    seen = judged(f)
+    assert seen["kalshi_nfl"] == sw.Seen("look", 79 * 60, "Its whole list was last read 13 h ago") and seen["kalshi_nba"].level == "good"
+    p["nfl"].update(last_player_price=T0 - 6 * H - 60)
+    assert judged(f)["kalshi_nfl"].level == "wrong" and judged(f)["kalshi_nfl"].age_s == 6 * H + 60
+    p["nfl"].update(last_series_ok=None, last_player_price=T0 - 60)
+    assert judged(f)["kalshi_nfl"] == sw.Seen("look", 60, "Its whole list was not read yet")
+    p["nfl"].update(last_player_price=None)
+    assert judged(f)["kalshi_nfl"].level == "unknown"
+
+
+def test_a_source_that_one_league_does_not_get_is_seen(watch):
+    """Dec 23, 13:45Z to 21:20Z: the NBA pass ended half way, so no Polymarket and no injury report for it, and the NFL's kept the rows green."""
+    watch.look(2)
+    at = watch.now
+
+    def half(f, now):
+        for k in ("injuries", "polymarket"):
+            f["ops"]["ingest_sources"]["nba"][k].update(at=sw._iso(at))
+    watch.broken = half
+    seen = watch.look(5 * H // LOOK)
+    assert {(seen[k].level, seen[k].note) for k in ("injuries", "polymarket")} == {("look", "Oldest: NBA")} and watch.told() == []
+    watch.look(H // LOOK + 2)
+    assert [(k, i) for k, i, _ in watch.told()] == [("wrong", "injuries")], "Polymarket is on the page only"
+    watch.broken = None
+    watch.look(4)
+    assert [k for k, _, _ in watch.told()] == ["wrong", "over"]
+
+
+def test_a_source_whose_every_try_fails_gets_older(watch):
+    def failing(f, now):
+        f["ops"]["ingest_sources"]["nfl"]["injuries"] = {"ok": False, "error": "HTTP 403", "at": sw._iso(now - 60)}
+    watch.look(2)
+    watch.broken = failing
+    assert watch.look(2 * H // LOOK - 2)["injuries"].level == "good" and watch.look(3)["injuries"].level == "look"
+    seen = watch.look(4 * H // LOOK + 1)
+    assert (seen["injuries"].level, seen["injuries"].note) == ("wrong", "Oldest: NFL")
+    fresh = {}                                              # a record that knows of no good try counts from the first one it sees
+    f = facts(T0)
+    failing(f, T0)
+    assert sw.read_sports_doc(f["ops"], fresh, T0, True)["injuries"].age_s == 400 and fresh["reads"]["nfl_injuries"] == T0 - 60
+    failing(f, T0 + 3 * H)
+    assert fresh["reads"]["nfl_injuries"] == T0 - 60 and sw.read_sports_doc(f["ops"], fresh, T0 + 3 * H, True)["injuries"].age_s == 3 * H + 400
+
+
+def test_without_the_collectors_own_notes_nothing_is_said_to_be_fine():
+    f = facts(T0)
+    f["ops"]["ingest_sources"] = {}
+    f["ops"]["feeds"]["platforms"]["polymarket"].update(age_min=130)
+    assert judged(f)["injuries"].level == "unknown" and judged(f)["polymarket"].level == "look", "Polymarket has a stamp of its own"
+    f = facts(T0)
+    job(f, "ingest-nba").update(enabled=False)
+    f["ops"]["ingest_sources"]["nba"]["injuries"].update(at=sw._iso(T0 - 3 * D))
+    assert judged(f)["injuries"].level == "good", "what is switched off is not waited for"
+    job(f, "ingest-nfl").update(enabled=False)
+    assert judged(f)["injuries"] == sw.SWITCHED_OFF
 
 
 # ------------------------------------------------------------------------------------------------------------------------ empty boards

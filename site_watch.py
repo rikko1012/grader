@@ -200,6 +200,7 @@ RULES = (
     Rule("dota_pages", GRADES, "Dota collector", ""),
     *(Rule(f"{lg}_grades", GRADES, f"{n} grades", f"{n} grades are not being refreshed", 90 * M, 150 * M, side=_S)
       for lg, n in LEAGUES.items()),
+    Rule("injuries", GRADES, "NBA and NFL injury reports", "The NBA or NFL injury report is not being read", 2 * H, 6 * H, side=_S),
     Rule("soccer_grades", GRADES, "Soccer grades", "Soccer grades are not being refreshed", 30 * M, 60 * M, side=_S),
     Rule("tennis_grades", GRADES, "Tennis grades", "Tennis grades are not being refreshed", 30 * M, 60 * M, side=_S),
     Rule("newer_grades", GRADES, f"{NEWER} forecasts", "", 2 * H, side=_S),
@@ -716,7 +717,9 @@ def read_sports_doc(doc, mem, now, up=False):
     saved("sports_results", _d(doc.get("settle_stages")).get("at"), "settle")
     job("sports_slips", "picks-settle", "slips-settle")
     saved("results_page", _d(_d(doc.get("results_stages")).get("last_ok")).get("started_at"), "results-public")
-    _books(out, doc, jobs, feeds, [lg for lg in LEAGUES if playing[lg] is not False], now)
+    leagues = [lg for lg in LEAGUES if playing[lg] is not False]
+    _books(out, doc, jobs, feeds, leagues, now)
+    _sources(out, doc, jobs, leagues, mem, now)
     _stores(out, doc, feeds)
     mem["sports_read"] = now
     return out
@@ -742,15 +745,38 @@ def _books(out, doc, jobs, feeds, leagues, now):
             out[rid] = by_age(rid, age, "Waiting, as the book asked" if hold and hold > now else f"Oldest: {LEAGUES[lg]}" if age > H else "")
     out["books_all"] = quiet or (by_age("books_all", min(newest)) if newest else UNKNOWN)
     kalshi = _d(_d(_d(doc.get("kalshi_pacing")).get("props")).get("sports"))
-    for lg in LEAGUES:
-        t = _past(_d(kalshi.get(lg)).get("last_series_ok"), now)
-        out[f"kalshi_{lg}"] = _job_off(jobs, "ingest-kalshi") if not _d(jobs.get("ingest-kalshi")).get("enabled") else NO_GAMES if lg not in leagues \
-            else UNKNOWN if t is None else by_age(f"kalshi_{lg}", max(0.0, now - t))
+    for lg in LEAGUES:                                  # its whole list is one thing, the prices of the games we know another: both are prices
+        rid, full, some = f"kalshi_{lg}", *(_past(_d(kalshi.get(lg)).get(k), now) for k in ("last_series_ok", "last_player_price"))
+        t = max(full or 0, some or 0)
+        out[rid] = _job_off(jobs, "ingest-kalshi") if not _d(jobs.get("ingest-kalshi")).get("enabled") else NO_GAMES if lg not in leagues \
+            else by_age(rid, now - t) if t else UNKNOWN
+        if out[rid].level == "good" and now - (full or 0) > BY_ID[rid].wrong_s:
+            out[rid] = Seen("look", now - t, f"Its whole list was last read {age_text(now - full)} ago" if full else "Its whole list was not read yet")
     a = _num(_d(_d(feeds.get("platforms")).get("polymarket")).get("age_min"))
     out["polymarket"] = UNKNOWN if a is None else by_age("polymarket", a * 60)
     left = _num(_d(worker.get("lease")).get("expires_in_s"))
     out["books_lease"] = UNKNOWN if not worker or worker.get("error") else Seen(
         "look", None, "Held by a run that ended, and no run has taken over") if left is not None and left < -15 * M else Seen("good")
+
+
+def _sources(out, doc, jobs, leagues, mem, now):
+    """Reads without a job of their own. The collector writes down how each source's last try went (sports/worker.py, OUTCOMES), so one that
+    fails while its neighbours go on is seen here. A failed try keeps the time of the last good one."""
+    kept, on = mem.setdefault("reads", {}), [lg for lg in leagues if _d(jobs.get(f"ingest-{lg}")).get("enabled")]
+    for rid in ("injuries", "polymarket"):
+        ages = {}
+        for lg in on:
+            r, key = _d(_d(_d(doc.get("ingest_sources")).get(lg)).get(rid)), f"{lg}_{rid}"
+            t = _past(r.get("at"), now)
+            if t is not None and (r.get("ok") is not False or key not in kept):         # no good one seen yet: from the first try on
+                kept[key] = t
+            if key in kept:
+                ages[lg] = max(0.0, now - kept[key])
+        if ages:
+            lg, age = max(ages.items(), key=lambda x: x[1])
+            out[rid] = by_age(rid, age, f"Oldest: {LEAGUES[lg]}" if age > H else "")
+        elif rid not in out:
+            out[rid] = NO_GAMES if not leagues else UNKNOWN if on else _job_off(jobs, *(f"ingest-{lg}" for lg in leagues))
 
 
 def _stores(out, doc, feeds):
@@ -902,7 +928,7 @@ def forget_future(st, now):
             if _num(p.get(k)) is not None:
                 p[k] = min(p[k], now)
     mem = st["mem"]
-    for part in ("site", "ok", "first", "built", "listed"):
+    for part in ("site", "ok", "first", "built", "listed", "reads"):
         if part in mem:
             mem[part] = {k: t for k, t in _d(mem[part]).items() if was(t)}
     if "had" in mem:

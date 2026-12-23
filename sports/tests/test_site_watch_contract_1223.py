@@ -79,7 +79,9 @@ def test_every_part_it_reads_is_in_the_report(ops):
 
 
 @pytest.mark.parametrize("field, where", [
-    ("last_series_ok", "kalshi_cycle.py"), ("last_run_at", "model/daily.py"), ("ok_at", "model/fwd.py"), ("side_stores", "expansion_history.py"),
+    ("last_series_ok", "kalshi_cycle.py"), ("last_player_price", "kalshi_cycle.py"), ('_source(out, "injuries"', "worker.py"),
+    ('_source(out, "polymarket"', "worker.py"), ("at=now_utc())", "worker.py"), ('settle_stages("ingest_sources.json")', "service.py"),
+    ("last_run_at", "model/daily.py"), ("ok_at", "model/fwd.py"), ("side_stores", "expansion_history.py"),
     ("hard_mb", "expansion_learning.py"), ("forecasts_age_s", "service.py"), ("last_read_at", "service.py"), ("slips_pool", "prebuilt.py"),
     ("last_ok", "sheets.py"), ("hardrockbet", "books/providers.py"), ("expires_in_s", "books/worker.py"), ("cap_mb", "worker.py"), ("data_mb", "storage_inventory.py")])
 def test_a_field_an_empty_service_does_not_show_is_still_written_there(field, where):
