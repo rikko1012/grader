@@ -85,5 +85,5 @@
 .final{padding:64px 0 56px}
 }
 @media (max-width:767px) and (max-height:759px){.act{margin-top:16px}.micro{margin-top:8px}.stage{margin-top:4px}}
-@media (max-width:389px){.ab-p .leg{height:auto;min-height:76px;padding-top:9px;padding-bottom:9px}}
+@media (max-width:389px){.ab-p .leg{height:auto;min-height:76px;padding-top:9px;padding-bottom:9px}.ab-p .leg :is(b,small,span){white-space:normal}}
 @media (max-width:359px){.ab-b[data-b=top] small{white-space:normal}.leg small{white-space:normal}.act .btn{min-width:0;width:240px;padding:0 10px}.dock .btn{padding:0 12px;font-size:14px}.dk-t a{font-size:13px}.steps b{font-size:14px}.rv-big{font-size:16px}.rv-big b{font-size:46px}}

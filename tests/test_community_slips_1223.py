@@ -160,6 +160,23 @@ def test_with_every_line_graded_the_slip_carries_the_boards_stake_and_no_view_on
     grade_every.reset()
 
 
+def test_a_goblin_or_demon_on_a_slip_shows_its_chance_and_no_letter_stake_or_lean(monkeypatch):
+    """std-1: the grade belongs to the standard line; a shared demon must not carry the letter the model printed for it."""
+    import community_slips as cs
+    import grade_every as g
+    from tests.test_grade_every_1223 import NOW, body, row
+    from tests.test_standard_line_1223 import own
+    monkeypatch.setenv("SCOUT_GRADE_EVERY", "1")
+    monkeypatch.setenv("SCOUT_GRADE_EVERY_WAIT", "1")
+    monkeypatch.setattr(g.time, "time", lambda: NOW)
+    g.reset()
+    std, demon = row(1, app="prizepicks", line=6.5, scout=own(.6, "B")), row(2, app="prizepicks", line=8.5, lt="demon", scout=own(.7, "A", "under"))
+    g.board_body("nba", body(std, demon))
+    a, b = cs._leg(std, "over"), cs._leg(demon, "under")
+    assert (a["grade"], a["units"]) == ("B", 1.0) and b["chance"] == .7 and b["kind"] == "demon" and not {"grade", "units"} & set(b)
+    g.reset()
+
+
 def test_an_unknown_offer_is_refused_and_named(fx):
     ls = legs(fx, *PAIR)
     ls[1]["id"] = "00000000-dead-4000-8000-000000000000"
