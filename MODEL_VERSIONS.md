@@ -1,5 +1,27 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-22 · Auto-build leg rules, all parts together (branch `claude/slips-models-1222`, NOT deployed). No letter, chance or side change here
+
+One replay of whole slips on past boards with this branch's own code (2 / 3 / 4 / 6 picks, 8 slips a day each, pushes out; rules chosen on Nov 22 - Dec 4, scored on
+Dec 5-21). `back` = returned per 1.00 at the FULL payout table, all sizes weighted the same, change paired by day. Scripts: cs2_scout_ops/logs/slips_models_1222/build.
+
+| | before V2 | V2 as released | this branch | change from before V2 |
+|---|---|---|---|---|
+| NBA Underdog, Nov 22 - Dec 4 | 52/320 | 49/320 | 67/320 | back 1.02 -> 1.59, +0.57 [0.10, 1.13] |
+| NBA Underdog, Dec 5-21 | 94/376 | 98/374 | 114/376 | back 1.49 -> 2.08, +0.59 [0.12, 1.05] |
+| Default page (CS2 + NBA + NFL) PrizePicks, Dec 5-21 | 84/486 | 77/470 | 80/469 | +0.06 [-0.45, 0.50]: not shown |
+| NBA PrizePicks, Dec 5-21 | 59/376 | 52/359 | 57/359 | -0.03 [-0.26, 0.18]: not shown |
+| Soccer PrizePicks, Dec 5-21 | 61/317 | 71/302 | 71/302 | +0.54 [-0.39, 1.97]: not shown |
+| Tennis Underdog, Dec 5-21 | 79/480 | 91/480 | 96/480 | +0.33 [-0.20, 0.85]: not shown |
+| CS2, both apps | - | - | - | same slips |
+
+- The one proven gain is ba-1 (next entry). Underdog pays about 0.82x on those picks, so more slips win but it is not shown to make money.
+- The Dec 5-21 dates had been looked at by earlier studies, so they are held out from the choice of rule, not unseen.
+- Off switches: SLIP_DROP_C, SLIP_SKIP_MARKETS, SLIP_BOOK_CHECK, SLIP_RANK_C1 (each `0`), or SLIP_QUALITY_V2=0 for all four. The ranking has no steady gain
+  by itself (Dec 5-21, without -> with: default page 75/474 -> 80/469, NBA Underdog 105/376 -> 114/376, NFL PrizePicks 12/50 -> 12/51); it stays, not proven.
+- Not added: soccer saves on the skip list (letters 41/81, then 57/114; whole slips 71/302 -> 72/290), ue-1 (Auto-build using the same NBA sides as 0U Leans: ba-1
+  already gives them their letter, and no other Underdog stat carries that mark).
+
 ## 2026-12-22 · ba-1 + tennis-live-1222: model switches set where forecasts are made (branch `claude/models-1222`, NOT deployed)
 
 - **Why:** 358006b1 set NBA_ASSISTS_CAL2, SOCCER_GA_PRIOR, TENNIS_POP_SHRINK and TENNIS_THIN_LEAN_CAP in the web process. Forecasts and NBA
