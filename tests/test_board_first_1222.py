@@ -56,7 +56,7 @@ def stuck(monkeypatch):
     yield keep, calls, gate
     gate.set()
     t0 = time.time()
-    while wn._INVENTORY and time.time() - t0 < 5:
+    while not all(f.done() for f in wn._INVENTORY.values()) and time.time() - t0 < 5:
         time.sleep(.01)
 
 
@@ -69,9 +69,9 @@ def test_me_lists_a_kept_sport_at_once_and_reads_it_again_behind(stuck):
     assert sorted(calls) == ["cbb", "cfb", "nhl"]                                                # one read a sport, however many ask
     gate.set()
     t0 = time.time()
-    while wn._INVENTORY and time.time() - t0 < 5:
+    while not all(f.done() for f in wn._INVENTORY.values()) and time.time() - t0 < 5:
         time.sleep(.01)
-    assert wn._INVENTORY == {}                                                                   # a finished read keeps no old board
+    assert {f.result() for f in wn._INVENTORY.values()} <= {True, False}                         # a finished read keeps yes or no, never an old board
 
 
 @pytest.mark.parametrize("why", ["empty", "expired", "old", "built long ago", "switched off", "never read"])

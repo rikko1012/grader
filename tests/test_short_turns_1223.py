@@ -1,0 +1,130 @@
+"""No thread of the site holds the others up for a second (short_turns.py, Dec 23 2026)."""
+import gc
+import sys
+import types
+
+import pytest
+
+import short_turns as st
+
+
+@pytest.fixture(autouse=True)
+def as_before(monkeypatch):
+    """The collector and the turn length of this test process come back unchanged."""
+    was, turn, calls = gc.get_threshold(), sys.getswitchinterval(), list(gc.callbacks)
+    monkeypatch.setattr(st, "PASSES", {g: {"passes": 0, "s": 0.0, "longest_ms": 0.0} for g in range(3)})
+    monkeypatch.setattr(st, "STATE", {"started": 0.0, "full_at": 0.0, "full_mb": None, "full_ms": None, "fulls": 0, "found": 0, "aside": 0, "began": 0.0})
+    monkeypatch.delenv("SCOUT_TURNS", raising=False)
+    yield
+    gc.unfreeze()
+    gc.set_threshold(*was)
+    sys.setswitchinterval(turn)
+    gc.callbacks[:] = calls
+
+
+class Ring:
+    alive = 0
+
+    def __init__(self):
+        Ring.alive += 1
+        self.me = self
+
+    def __del__(self):
+        Ring.alive -= 1
+
+
+def test_a_pass_no_longer_looks_through_what_was_there_before():
+    assert st.start() and sys.getswitchinterval() == pytest.approx(st.INTERVAL_S)
+    held = [[i] for i in range(200_000)]
+    now = st.STATE["full_at"]
+    st.minute(1000, now + 60)
+    assert st.STATE["aside"] >= 200_000 and st.STATE["fulls"] == 0
+    st.PASSES[2]["longest_ms"] = 0.0
+    before = gc.get_freeze_count()
+    st.minute(1000, now + 120)
+    after = st.PASSES[2]["longest_ms"]
+    t = st.full()
+    whole = st.PASSES[2]["longest_ms"]
+    assert before >= 200_000 and after < whole / 3 and len(held) == 200_000 and t >= 0
+
+
+def test_garbage_goes_and_a_ring_put_aside_alive_goes_with_the_next_full_look():
+    st.start()
+    now, Ring.alive = st.STATE["full_at"], 0
+    Ring()                                                # garbage already: goes with the minute's own pass
+    kept = Ring()
+    st.minute(1000, now + 60)
+    assert Ring.alive == 1
+    del kept                                              # its ring was put aside while somebody still held it
+    st.minute(1000, now + 120)
+    assert Ring.alive == 1
+    st.minute(1000 + st.GROWN_MB + 1, now + 180)          # grown, but the last full look was three minutes ago
+    assert Ring.alive == 1 and st.STATE["fulls"] == 0
+    st.minute(1000 + st.GROWN_MB + 1, now + 400)
+    assert Ring.alive == 0 and st.STATE["fulls"] == 1 and st.STATE["full_mb"] == 1000 + st.GROWN_MB + 1
+    st.minute(1100, now + 460)
+    st.minute(1100, now + 400 + st.FULL_EVERY_S)          # without growth: once an hour
+    assert st.STATE["fulls"] == 2
+
+
+def test_the_oldest_generation_is_never_passed_through_on_its_own():
+    st.start()
+    n = st.PASSES[2]["passes"]
+    keep = [[i] for i in range(400_000)]
+    assert st.PASSES[2]["passes"] == n and st.PASSES[1]["passes"] > 0 and len(keep) == 400_000
+
+
+def test_switched_off_everything_is_as_before(monkeypatch):
+    monkeypatch.setenv("SCOUT_TURNS", "0")
+    was, turn = gc.get_threshold(), sys.getswitchinterval()
+    assert not st.start() and gc.get_threshold() == was and sys.getswitchinterval() == turn
+    now = st.STATE["full_at"]
+    aside = gc.get_freeze_count()
+    assert [st.minute(1000, now + 60 * i) is not None and st.STATE["fulls"] for i in range(1, 11)] == [0, 0, 0, 0, 1, 1, 1, 1, 1, 2]
+    assert gc.get_freeze_count() - aside < 5000           # nothing is put aside (Python itself moves its few immortal objects there)
+    assert st.stats()["on"] is False
+
+
+def test_the_page_shows_it_and_an_admins_look_still_counts_everything(monkeypatch):
+    import cpumap
+    import server
+    st.start()
+    held = [types.SimpleNamespace(a=i) for i in range(5000)]
+    st.minute(500, st.STATE["full_at"] + 60)
+    turns = cpumap.view()["turns"]
+    assert turns["on"] and turns["turn_ms"] == pytest.approx(.5) and turns["put_aside"] >= 5000 and turns["passes"]["2"]["passes"] >= 1
+    names = dict(server.memprof("report")["objects"])
+    assert names.get("SimpleNamespace", 0) >= 5000 and len(held) == 5000
+
+
+def test_the_trim_thread_calls_it_and_an_error_never_stops_the_trims(monkeypatch):
+    import ctypes
+    import membudget as mb
+    seen = []
+
+    class End(BaseException):
+        pass
+    libc = types.SimpleNamespace(mallopt=lambda *a: 1, malloc_trim=lambda n: seen.append("trim"))
+    monkeypatch.setattr(ctypes, "CDLL", lambda name: libc)
+    monkeypatch.setattr(mb, "process_memory", lambda: {"server_rss_mb": 900.0})
+    monkeypatch.setattr(mb, "sample", lambda: None)
+
+    def minute(x):
+        seen.append(x)
+        if len(seen) > 2:
+            raise ValueError("odd")
+        return 7
+    monkeypatch.setattr(st, "minute", minute)
+    naps = []
+
+    def nap(s):
+        naps.append(s)
+        if len(naps) > 3:
+            raise End
+    monkeypatch.setattr(mb, "time", types.SimpleNamespace(sleep=nap, time=__import__("time").time, monotonic=__import__("time").monotonic))
+    runs = []
+    monkeypatch.setattr(mb, "threading", types.SimpleNamespace(Thread=lambda target, **k: types.SimpleNamespace(start=lambda: runs.append(target))))
+    assert mb.tune_allocator()
+    with pytest.raises(End):
+        runs[0]()
+    assert seen == [900.0, "trim", 900.0, "trim", 900.0, "trim"] and mb.ALLOC["gc_freed"] == 7

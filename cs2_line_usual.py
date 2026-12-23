@@ -993,6 +993,7 @@ def _base_put(store, x, inp, t, now, pending):
     if old is not None and all(old.get(f) == rec.get(f) for f in _BASE_SAME):
         rec["computed_at"] = old.get("computed_at") or rec["computed_at"]
         rec["_stored_confirmed"] = old.get("_stored_confirmed")
+        rec.update({f: old[f] for f in _BASE_SAME if f in old})     # mem-1223: equal values, and already shared with the other lines
         _BASE["rows"][rec["bkey"]] = rec
         if now - (_ts(old.get("_stored_confirmed")) or 0) < BASELINE_MAX_S / 2:
             return rec
@@ -1101,7 +1102,14 @@ def _base_load():
         pass                                          # a store from before lc-3 (no table yet): nothing to reload
     finally:
         con.close()
+    _base_share()
     _BASE["stats"]["loaded"] = n
+
+
+def _base_share():
+    """One player's lines have the same games, days and fingerprints: equal parts are kept once (they are never written to)."""
+    import spent
+    spent.equal(list(_BASE["rows"].values()), (), _BASE_SAME)
 
 
 def _base_write(pending, now):
@@ -1475,6 +1483,8 @@ def refresh(rows_by_book, now=None, picks_con=None, closing_path=None, write=Tru
     for bk_, r_ in list(_BASE["rows"].items()):       # memory stays bounded: a baseline past its max age is dropped
         if now - (_ts(r_.get("confirmed_at")) or 0) > BASELINE_MAX_S:
             _BASE["rows"].pop(bk_, None)
+    if any(st == "valid" for st, _, _ in pending):
+        _base_share()
     base_written = 0
     if write:
         try:

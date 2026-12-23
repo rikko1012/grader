@@ -20,6 +20,8 @@ import os
 import threading
 import time
 
+import background_turn
+
 SPORTS = ("nba", "nfl")
 FRESH_S = 15.0           # an answer older than this is served and made again behind it (5 s kept one of the two processors busy, Dec 23)
 ASKED_S = 1800           # how long after the last ask a sport stays warm
@@ -34,9 +36,11 @@ BOARD_S = 110.0          # ... never on a board older than this (a slip check re
 SOFT = ("price or list ended", "board too old", "price source gone", "newer prices")   # a switch or a hold counts at once
 WAIT_NEW_S = 15.0        # a pass waits at most this long for the running board build
 FAIL_S = 5.0
+TURN_S = 4.0             # a background pass lets another sport's finish first for at most this long, then it goes on beside it
 _READY, _RUNNING, _ASKED, _FAILED, _ENDED = {}, {}, {}, {}, {}
 WAITED = {}              # why a reader had to wait for a board -> how often (admin page)
 _GUARD = threading.Lock()
+_BEHIND = threading.local()
 _KEEP = {s: threading.Lock() for s in SPORTS}    # one hash + compression per new answer, however many readers made it at once
 STATS = {"served": 0, "late": 0, "inline": 0, "refreshed": 0, "same": 0, "errors": 0, "last_s": None}
 
@@ -197,11 +201,17 @@ def _start(srv, sport, make):
 
 def _run(srv, sport, make, token):
     try:
-        refresh(srv, sport, make)
+        with background_turn.turn(TURN_S):
+            refresh(srv, sport, make)
     finally:
         with _GUARD:
             if _RUNNING.get(sport) is token:
                 _RUNNING.pop(sport, None)
+
+
+def behind():
+    """True inside a background pass: it may wait for work a reader never waits for."""
+    return getattr(_BEHIND, "on", False)
 
 
 def refresh(srv, sport, make):
@@ -209,6 +219,7 @@ def refresh(srv, sport, make):
     last answer until its own limits end (transient-failure rule)."""
     import workspace_sports as ws
     t0 = time.time()
+    _BEHIND.on = True
     try:
         snap = ws.snapshot(srv, sport)
         seen = snap["at"] if snap else 0                            # a number: an unchanged board's own dict gets its new time in place
@@ -229,6 +240,7 @@ def refresh(srv, sport, make):
         _FAILED[sport] = time.time() + FAIL_S
         return False
     finally:
+        _BEHIND.on = False
         _ENDED[sport] = time.time()
 
 
@@ -249,7 +261,8 @@ def warm_once(srv, make, now=None):
         _run(srv, sport, make, token)
         try:
             import img_index
-            img_index.index(srv, sport, wait=True)
+            with background_turn.turn(TURN_S):
+                img_index.index(srv, sport, wait=True)
         except Exception:                                           # noqa: BLE001 - pictures are optional
             pass
         done.append(sport)
@@ -260,8 +273,9 @@ def warm_once(srv, make, now=None):
 
 def state(srv):
     """For the admin page: how often a reader had to wait for a board, why, and the kept answers of this moment."""
+    import supplemental_quotes as sq
     now = time.time()
-    return {"on": on(), "warm": warm_on(), **STATS, "waited": dict(WAITED),
+    return {"on": on(), "warm": warm_on(), **STATS, "waited": dict(WAITED), "without_prices": dict(sq.BARE),
             "kept": {s: {"age_s": round(now - e["at"]), "board_age_s": round(now - e["snap_at"]), "ends_in_s": round(_end(srv, e) - now),
                          "servable": _why_not(srv, s, e, now) or "yes"} for s, e in list(_READY.items())}}
 

@@ -56,6 +56,34 @@ def share(recs):
     return recs
 
 
+def equal(rows, deep=("scout", "offer"), keys=None):
+    """The same for rows of any shape (the sport boards' index): every part that equals an earlier one becomes that one. For rows
+    nobody writes to any more: call it after the last change. keys: only these parts."""
+    if not on():
+        return rows
+    memo = {}
+    same, text = memo.setdefault, marshal.dumps
+
+    def walk(r, inner):
+        for k, v in list(r.items()):
+            c = v.__class__
+            if keys is not None and inner and k not in keys:
+                continue
+            if c is str:
+                r[k] = same(v, v)
+            elif c is dict or c is list:
+                if inner and c is dict and k in deep:
+                    walk(v, False)
+                try:
+                    r[k] = same(text(v, 2), v)
+                except (TypeError, ValueError):      # a value marshal cannot write stays its own
+                    pass
+    for r in rows:
+        if r.__class__ is dict:
+            walk(r, True)
+    return rows
+
+
 def _mod(name):
     return sys.modules.get(name)                 # a module nobody imported keeps nothing
 
@@ -117,7 +145,7 @@ def _refused(srv, now):
     sq = _mod("supplemental_quotes")
     if sq is not None:
         for sport, c in _items(sq.CACHE):
-            if now >= c[6]:
+            if now >= c[6] + 60:                 # its first row ended a minute ago: until then the rows still valid go onto the next board
                 yield "price rows", sq.CACHE, sport, c
     if cb is not None:
         for sport, c in _items(cb._IDX):

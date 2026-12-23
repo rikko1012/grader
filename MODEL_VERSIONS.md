@@ -17,8 +17,10 @@ Seen on the live site an hour after ap-1, fixed here:
 | soccer | 3,542 | 0.834 | 0.802 |
 | CS2 | 5,864 | 0.832 | 0.831 |
 
-- **Side of the pick, same lines:** tennis 56.5% -> 58.6% (prices) and 53.7% -> 56.7% (own results); Dota own results 54.1% -> 64.7% (981 lines, few); NFL, NBA, CS2,
-  college and hockey unchanged within luck (-0.5 to +0.4 points). CS2, LoL and tennis own results alone never earn a letter (they won 49-50%).
+- **Side of the pick, same lines:** tennis 55.6% -> 56.5% (prices) and 52.3% -> 53.9% (own results), on 3,868 lines; Dota own results 52.6% (981 lines: no better than
+  taking every Under, 54.1%); NFL, NBA, CS2, college and hockey unchanged within luck (-0.5 to +0.4 points).
+  CORRECTED later on Dec 23: this line first said tennis 58.6% / 56.7% and Dota 64.7%. The test file had counted a game's own result among the player's earlier ones for
+  265 Dota and 413 tennis lines (two start times for one game). The live grader reads results before the game only, so no live grade was touched. CS2, LoL and tennis own results alone never earn a letter (they won 49-50%).
 - **Held model chances:** where a model's chance and its own projection disagree ("Models differ") both count, so those college rows are Leans again, not B or B+.
 - **Card text:** about 3,700 cards said "Stakes remain 0" or "No stake" beside a stake. They now say what the chance is.
 - **More props with a real number:** the same player under two spellings ("Dierre Hill" / "Dierre Hill Jr.") shares his results; a half or a quarter, Underdog's NFL

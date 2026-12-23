@@ -279,12 +279,15 @@ def _legs(srv):
     legs = []
     i = 0
     for sport, recs, s, groups in boards:
-        books = {}
+        books, one = {}, {}
         if sport in MARKET_SPORTS:
             prices = live.attached(srv, sport, s, groups, now)
             for (p, rid), x in (s.get("index") or {}).items():
                 if p in APPS:
-                    books[(p, rid)] = (live.rows_for(prices, x), x.get("st"), x.get("scope"))
+                    # mem-1223: lines with the very same book rows hold one list of them (`one` keeps the lists, so no id comes back)
+                    rows = live.rows_for(prices, x)
+                    rows = one.setdefault(tuple(map(id, rows)), rows)
+                    books[(p, rid)] = (rows, x.get("st"), x.get("scope"))
         for r in recs:
             i += 1
             _yield(i)
@@ -349,10 +352,14 @@ def _priced(srv, p, now, *, with_time=False):
     solve = lru_cache(maxsize=4096, typed=True)(fair.devig_side)
     opts = dict(_fair_opts(p), freshness=price_limits(), exact=True, _devig_side=solve)
     off = {b for b, weight in (opts.get("weights") or {}).items() if weight == 0}
-    out = {}
+    out, same = {}, {}                       # same: two apps' offers of one number at one market are one price (the rows live in `legs`)
     for i, leg in enumerate(legs, 1):
         _yield(i)
         if leg["sport"] not in MARKET_SPORTS or not leg["book_rows"]:
+            continue
+        one = id(leg["book_rows"]), leg["side"], leg["line"], leg["sport"]
+        if one in same:
+            out[(leg["key"], leg["side"])] = same[one]
             continue
         quotes = quotes_of(leg["book_rows"], leg["sport"])
         if off:
@@ -364,7 +371,7 @@ def _priced(srv, p, now, *, with_time=False):
                                  p_model_other=None, reader=None, **opts)
         if off and quotes and all(q.excluded == "weight 0" for q in quotes) and res["hidden"] != "required":
             res["hidden"] = "weight"
-        out[(leg["key"], leg["side"])] = (res["fair"], res["hidden"])
+        out[(leg["key"], leg["side"])] = same[one] = (res["fair"], res["hidden"])
     with _LOCK:
         for k in [k for k, v in _FAIR.items() if now - v[0] >= TTL]:
             _FAIR.pop(k, None)
@@ -569,12 +576,14 @@ def known_books(srv):
     """Books the NBA / NFL snapshots hold right now (for the required-books and per-book-weight parameters)."""
     from gradecore import book_rules
     _token, legs = _legs(srv)
+    held = _LEGS.get("v")
+    mark = held[:2] if held and held[2] is legs else None       # its token and time, never the list: this copy would outlive the board
     hit = _KNOWN.get("v")
-    if hit is not None and hit[0] is legs:             # every member request asks: answered once per leg list, not per request
+    if hit is not None and mark is not None and hit[0] == mark:  # every member request asks: answered once per leg list, not per request
         return hit[1]
     pairs = {(base_book(b.get("platform")), leg["sport"]) for leg in legs for b in leg["book_rows"] or ()}
     out = sorted({b for b, sport in pairs if book_rules.for_pickem(b, sport)[0]})
-    _KNOWN["v"] = (legs, out)
+    _KNOWN["v"] = (mark, out)
     return out
 
 

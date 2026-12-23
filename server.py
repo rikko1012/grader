@@ -34,6 +34,7 @@ from urllib.parse import parse_qs, quote, urlparse
 import time
 from datetime import datetime, timedelta, timezone
 
+import cpumap                   # what keeps this process busy (admin page only)
 import live_offer_controls
 import scout_flags
 
@@ -3031,9 +3032,11 @@ def _lol_member_rebuild(path, mt):
 
 # Learning cycles (bug sweep 2026-11-06 #18): learning.forever() spawned a child every 15 min without checking a cycle
 # already running, and /admin/learning.json?fresh=1 checked STATE['running'] before the thread set it, so two
-# `learning.py run --child` processes could run on learning.db together. learning.py is a hash-frozen model file
-# (tests/test_workspace_api.py), so the server owns ONE non-blocking lock that both starters take atomically.
+# `learning.py run --child` processes could run on learning.db together. The server owns ONE non-blocking lock that both
+# starters take atomically. (Nothing checks a hash of learning.py any more: the frozen-file pins left the tests in 62fa966b2.)
 _LEARNING_SPAWN = threading.Lock()
+LEARNING_PEAK_MB = 578                 # 450 MB for the child + 128 MB for bursts (its hourly cm-1 / cm-2 tables read all HLTV rows)
+LEARNING_WAIT_S, LEARNING_RETRY_S = 3600, 30
 
 
 def _learning_os_lock():
@@ -3074,23 +3077,30 @@ def _learning_os_unlock(fh):
 
 def learning_cycle_once():
     """One learning cycle (learning._cycle_safe: child process, errors recorded) unless one is already running from
-    this server or another server process on the same disk. -> True when it ran.
-    Known limit: a manual `python learning.py run` takes neither lock (learning.py is hash-frozen)."""
+    this server or another server process on the same disk, there is no room, or it is another helper job's turn
+    (membudget.take_turn). -> True when it ran; learning_forever asks again soon otherwise.
+    Known limit: a manual `python learning.py run` takes neither lock."""
     import learning
+    import membudget
     if not _LEARNING_SPAWN.acquire(blocking=False):
         return False
+    turn = fh = None
     try:
-        fh = _learning_os_lock()
+        admission = membudget.worker_headroom(membudget.process_memory(), reserve_mb=LEARNING_PEAK_MB)
+        learning.STATE["memory_admission"] = admission
+        turn = membudget.take_turn("learning", LEARNING_PEAK_MB, max_wait_s=LEARNING_WAIT_S)
+        if turn is None or not admission["allowed"]:
+            return False
+        fh = _learning_os_lock()                       # after the turn: a waiting cycle never holds up a Dota fit
         if fh is None:
+            turn.outcome = "another cycle runs"
             return False
         try:
-            import membudget
-            admission = membudget.worker_headroom(membudget.process_memory())
-            learning.STATE["memory_admission"] = admission
-            if not admission["allowed"]:
-                return False                         # retry next cycle; never kill an active worker
-            learning._cycle_safe()
-            if not learning.STATE.get("last_error") and learning.DB_PATH.is_file():
+            learning._cycle_safe(turn)
+            if learning.STATE.get("last_error"):
+                turn.outcome = "failed"
+            if (not learning.STATE.get("last_error") and not (learning.STATE.get("last_child") or {}).get("stopped")
+                    and learning.DB_PATH.is_file()):
                 try:
                     from forecast_feedback import cs2_cache
                     learning.STATE["quality"] = cs2_cache.capture(learning.DB_PATH)
@@ -3100,19 +3110,75 @@ def learning_cycle_once():
         finally:
             _learning_os_unlock(fh)
     finally:
+        if turn is not None:
+            turn.release()
         _LEARNING_SPAWN.release()
 
 
+# A calm start (Dec 23, 2026): after each deploy the warm-up, the research index, the pick of the day, the self-audit, the LoL rebuild
+# and a learning cycle all began within ten minutes, each at its own peak. Now one after the other; every step also has a longest
+# wait, so nothing depends on the one before it. The role averages (cards show them) begin at once as before. SCOUT_QUIET_START=0 = as before.
+_STARTED_AT = time.time()
+
+
+def quiet_start():
+    return os.environ.get("SCOUT_QUIET_START", "1") != "0"
+
+
+def after_start(done, at_most_s):
+    """ready() for a start-up job: the warm-up is over, and the step before it is `done` or took its `at_most_s` since the start."""
+    def ready():
+        if not WARM_START["finished"]:
+            return False
+        if not quiet_start() or time.time() - _STARTED_AT >= at_most_s:
+            return True
+        try:
+            return bool(done())
+        except Exception:                              # noqa: BLE001 - a step that cannot say so only costs its longest wait
+            return False
+    return ready
+
+
+def research_index_start(srv, sleep=time.sleep):
+    """The research index after the role averages' first round (no new sport for 20 s), three minutes later at the latest."""
+    import research_index
+    import role_context
+    if quiet_start() and os.getenv("SCOUT_ROLE_AVERAGES", "1") == "1":
+        have, calm = -1, 0
+        for _ in range(36):
+            n = len(role_context._CACHE)
+            calm = calm + 1 if n and n == have else 0
+            have = n
+            if calm >= 4:
+                break
+            sleep(5)
+    research_index.run(srv)
+
+
+def learning_first_delay_s():
+    """The first learning cycle comes 30 minutes after a start; ten when the last one is over two hours old (several starts in a row)."""
+    import learning
+    if not quiet_start():
+        return 240
+    try:
+        import ops_freshness
+        at = ops_freshness.learning_last_cycle_at(learning.DB_PATH)
+        old = at is None or time.time() - datetime.fromisoformat(at).timestamp() > 7200
+    except Exception:
+        old = True
+    return 600 if old else learning.START_DELAY_S
+
+
 def learning_forever():
-    """= learning.forever (LEARNING=0 off, START_DELAY_S, then every CYCLE_S) through learning_cycle_once."""
+    """= learning.forever (LEARNING=0 off, a first delay, then every CYCLE_S) through learning_cycle_once."""
     import learning
     if os.environ.get("LEARNING", "1") == "0":
         learning.STATE["disabled"] = True
         return
-    time.sleep(learning.START_DELAY_S)
+    time.sleep(learning_first_delay_s())
     while True:
-        learning_cycle_once()
-        time.sleep(learning.CYCLE_S)
+        # waiting for its turn or for room: asked again soon, the cycle is late, never left out
+        time.sleep(learning.CYCLE_S if learning_cycle_once() else LEARNING_RETRY_S)
 
 
 def learning_http(path, q):
@@ -3248,10 +3314,15 @@ def memprof(action):
     if action == "history":                       # the server's own minute samples (last 24 h) - read-only
         import membudget
         return {"memory": _memory_report(), "history": list(membudget.HISTORY)}
+    if action == "jobs":                          # helper jobs: who runs, who waits since when, the last durations
+        import membudget
+        return {"one_at_a_time": membudget.one_job(), "jobs": membudget.jobs()}
     if action == "exceptions":
         return {"memory": _memory_report(), **_scan_exceptions()}
     if action == "map":                           # Dec 23, 2026: what holds the memory, store by store (made in the background)
-        return __import__("memmap").view(str(BASE))
+        return dict(__import__("memmap").view(str(BASE)), spent=__import__("spent").STATS)
+    if action == "cpu":                           # ... and what the processor time went into: threads, places in the code, routes
+        return cpumap.view()
     if action == "containers":
         return {"memory": _memory_report(), "containers": _scan_containers()}
     if action == "stop":
@@ -3267,6 +3338,7 @@ def memprof(action):
         out["growth"] = [{"mb": round(d.size_diff / 1e6, 2), "count": d.count_diff,
                           "where": [f"{f.filename.rsplit('/', 1)[-1]}:{f.lineno}" for f in d.traceback][:8]}
                          for d in diff[:30]]
+    gc.unfreeze()                                 # short_turns puts what is there aside once a minute; an admin's look counts it too
     out["objects"] = Counter(type(o).__name__ for o in gc.get_objects()).most_common(20)
     return out
 
@@ -3278,6 +3350,7 @@ def _scan_exceptions():
     import concurrent.futures
     import gc
     from collections import Counter
+    gc.unfreeze()                                 # see memprof()
     objs = gc.get_objects()
     futs = [o for o in objs if isinstance(o, (concurrent.futures.Future, asyncio.Future))]
     excs = [o for o in objs if isinstance(o, BaseException) and o.__traceback__ is not None]
@@ -3354,6 +3427,7 @@ def _memory_report():
     out["history_minutes"] = len(membudget.HISTORY)       # /admin/memprof.json?action=history
     learning_module = sys.modules.get("learning")
     out["learning_memory_admission"] = dict(getattr(learning_module, "STATE", {}).get("memory_admission") or {})
+    out["jobs"] = membudget.jobs()
     out["caches"] = {"bo3_finished": bo3._MEM.stats(), "bo3_expiring": bo3._TMEM.stats(), "contexts": cs2_scout._CONTEXT.stats(),
                      "hltv_source": (sys.modules["hltv_source"]._MEM.stats() if "hltv_source" in sys.modules else None),
                      "results": {"entries": len(_RESULTS), "mb": round(_RES_BYTES[0] / 1e6, 1),
@@ -5970,6 +6044,8 @@ class Handler(BaseHTTPRequestHandler):
         data = body if isinstance(body, bytes) else json.dumps(body, default=str).encode()
         STATS["requests"] += 1
         STATS["ms_total"] += (time.time() - getattr(self, "_t0", time.time())) * 1000
+        if hasattr(self, "_c0"):
+            cpumap.answer(getattr(self, "command", None), self.path, code, self._t0, (time.thread_time() - self._c0) * 1000)
         if self.path.startswith("/api/search"):        # server-side seconds: request received -> response sent
             SEARCH_TIMES.append(round(time.time() - getattr(self, "_t0", time.time()), 3))
         if code >= 500:
@@ -6125,7 +6201,7 @@ class Handler(BaseHTTPRequestHandler):
         if ai_shield.enabled():
             ok, retry_after, reason = ai_shield.check(self.client_ip(), urlparse(self.path).path)
             if not ok and not self._shield_exempt(reason):
-                self._t0 = time.time()
+                self._t0, self._c0 = time.time(), time.thread_time()
                 if reason == "cooldown":
                     return self.send(429, {"error": "Too many requests"}, headers={"Retry-After": str(retry_after)})
                 return self.send(404, {"error": "not found"})
@@ -6143,7 +6219,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             path = urlparse(self.path).path
             if path.startswith("/auth/") or path == "/admin" or path.startswith("/admin/"):
-                self._t0 = time.time()
+                self._t0, self._c0 = time.time(), time.thread_time()
                 return self.send(405, {"error": "method not allowed"}, headers={"Allow": "GET"})
             return self.do_GET()
         finally:
@@ -6156,7 +6232,7 @@ class Handler(BaseHTTPRequestHandler):
         return sfx if sfx and self.load_test() else None
 
     def _do_get(self):
-        self._t0 = time.time()
+        self._t0, self._c0 = time.time(), time.thread_time()
         REQUESTS_SEEN[0] += 1
         self._sess, self._renew = False, None           # per request (a kept-alive connection reuses this handler)
         self._sent = False
@@ -8049,7 +8125,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         """Same failure handling as do_GET (audit 54: an exception here dropped the connection with no response)."""
-        self._t0 = time.time()                          # bug sweep 2026-11-06 #26: per request, as do_GET (kept-alive
+        self._t0, self._c0 = time.time(), time.thread_time()   # bug sweep 2026-11-06 #26: per request, as do_GET (kept-alive
         self._sent = False                              # handler: server time was measured from the previous request)
         self._seo_index = False                         # seo-1210: a POST answer is never a public page
         REQUESTS_SEEN[0] += 1
@@ -8347,6 +8423,7 @@ if __name__ == "__main__":
     apply_default_flags()
     apply_container_cache_limits()
     __import__("hs_cache").install()                 # headshot distributions kept in memory, same numbers; rollback SCOUT_HS_CACHE=0
+    __import__("short_turns").start()                 # turns-1223 (SCOUT_TURNS=0 = as before): no thread holds the others up for a second
     __import__("membudget").tune_allocator()          # before any thread starts (2026-10-18 out-of-memory fix)
     threading.Thread(target=warm_start, daemon=True, name="warm-start").start()
     threading.Thread(target=board_forever, daemon=True, name="underdog-board").start()
@@ -8389,7 +8466,7 @@ if __name__ == "__main__":
         threading.Thread(target=__import__("role_context").refresh_forever,
                          args=(sys.modules[__name__],), daemon=True, name="role-averages").start()
     if os.environ.get("SCOUT_RESEARCH_1220") != "0" and ui_v3.ui_v3_default():
-        threading.Thread(target=__import__("research_index").run, args=(sys.modules[__name__],),
+        threading.Thread(target=research_index_start, args=(sys.modules[__name__],),
                          daemon=True, name="research-index").start()
     # speed-1222 (SCOUT_BOARD_READY): the NBA / NFL answers stay made in the background, from the first second after a start
     threading.Thread(target=__import__("workspace_ready").warm_forever, args=(sys.modules[__name__], __import__("workspace_api")._league_board),
@@ -8401,12 +8478,13 @@ if __name__ == "__main__":
     threading.Thread(target=__import__("workspace_api").autobuild_warm_forever, args=(sys.modules[__name__],), daemon=True, name="autobuild-warm").start()
     # spent-1223 (SCOUT_SPENT): copies made from a board that has been replaced leave memory within half a minute, not when somebody asks again
     threading.Thread(target=__import__("spent").run_forever, args=(sys.modules[__name__],), daemon=True, name="spent-copies").start()
+    threading.Thread(target=cpumap.run_forever, daemon=True, name="cpu-map").start()
     # potd-1 (SCOUT_POTD): the Pick of the Day pass - chooses, freezes and settles each sport's POTD from the boards' own snapshots,
     # every few minutes, never on a member request (the route reads the frozen store only). Off = the thread idles.
-    __import__("potd").start(sys.modules[__name__], ready=lambda: WARM_START["finished"])
+    __import__("potd").start(sys.modules[__name__], ready=after_start(lambda: len(__import__("research_index")._STATUS) >= 6, 600))
     # sa-1221 self-audit (SCOUT_SELF_AUDIT, on unless "0"): the extreme-chance audit every 3 h on this service (never while the
     # sports scheduler runs grades-daily / model-forward); a flagged row is held from members until an audit reads it clean
-    __import__("self_audit").start(sys.modules[__name__], ready=lambda: WARM_START["finished"])
+    __import__("self_audit").start(sys.modules[__name__], ready=after_start(lambda: __import__("potd").STATUS["passes"], 900))
     # lc-1: the CS2 / LoL letter containment check, its own thread (reads the stored P1 export and the LoL worker's
     # learning.json every 6 h; requests only read the cached state)
     letter_containment.start(sys.modules[__name__], DATA_DIR)
