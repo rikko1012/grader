@@ -41,9 +41,10 @@ DATA = ROOT / "web" / "v3" / "landing-multi2.json"
 FLAG = "SCOUT_LANDING_MULTI2"
 _CACHE = {}
 
-NEW = ("cbb", "cfb", "nhl", "valorant", "cod")            # the new sport boards this page has copy for (workspace_newsports.NEW_SPORTS)
-LONG = {**lm.LONG, "cbb": "College basketball", "cfb": "College football", "nhl": "NHL", "valorant": "Valorant", "cod": "Call of Duty"}
-LABEL = {**lm.LABEL, "cbb": "CBB", "cfb": "CFB", "nhl": "NHL", "valorant": "Valorant", "cod": "CoD"}
+NEW = ("cbb", "cfb", "nhl", "mlb", "wnba", "valorant", "cod")            # the new sport boards this page has copy for (workspace_newsports.NEW_SPORTS)
+LONG = {**lm.LONG, "cbb": "College basketball", "cfb": "College football", "nhl": "NHL", "mlb": "MLB", "wnba": "WNBA", "valorant": "Valorant",
+        "cod": "Call of Duty"}
+LABEL = {**lm.LABEL, "cbb": "CBB", "cfb": "CFB", "nhl": "NHL", "mlb": "MLB", "wnba": "WNBA", "valorant": "Valorant", "cod": "CoD"}
 ORDER = lm.ORDER + NEW                                    # the page leads with NBA and NFL; the new boards follow
 ESPORTS = ("cs2", "lol", "dota", "valorant", "cod")       # the member tab strip's two groups: ESPORTS, then SPORTS
 SHORT = {**lm.SHORT, "draftkings": "DK", "sleeper": "SL", "dabble": "DB", "splash": "SP", "epick": "EP", "hotstreak": "HS"}
@@ -64,6 +65,8 @@ DOTA_OWNER_ENV = "SCOUT_DOTA_GRADES_OWNER_ON"
 #   dota       kills (workspace_dota.py); graded only while dota_letters()
 #   cbb / cfb  sports.markets.MARKETS labels + sports.new_sports.offers.PP_MARKETS["cfb"] names seen on the board of 2026-12-12
 #   nhl / valorant / cod   sports.new_sports.offers.PP_MARKETS names seen on those boards on 2026-12-12 (map kills for the two esports)
+#   mlb / wnba   the names those two boards list in season (offers.PP_MARKETS["mlb"], markets.MARKETS basketball labels); both sports
+#              were between seasons on 2026-12-23, so no line of theirs was read on a board that day
 PROPS = {
     **{k: lm.PROPS[k] for k in ("nba", "nfl", "cs2", "lol")},
     "soccer": {"graded": ("Shots", "Shots On Target", "Goals", "Assists", "Passes Attempted", "Goalie Saves", "Tackles", "Crosses",
@@ -78,9 +81,17 @@ PROPS = {
                                    "Rush attempts", "Receiving yards", "Receptions", "Rush+Rec yards", "Pass+Rush yards",
                                    "Longest Rush", "Longest Reception", "Longest Completion", "Kicking Points", "FG Made", "PAT Made")},
     "nhl": {"graded": (), "more": ("Points", "Assists", "Shots On Goal", "Blocked Shots", "Plus/Minus")},
+    "mlb": {"graded": (), "more": ("Hits", "Total Bases", "Home Runs", "Runs", "RBIs", "Hits+Runs+RBIs", "Stolen Bases", "Pitcher Strikeouts",
+                                   "Pitching Outs", "Earned Runs Allowed", "Hits Allowed", "Walks Allowed")},
+    "wnba": {"graded": (), "more": ("Points", "Rebounds", "Assists", "3-pointers made", "Pts+Rebs+Asts", "Pts+Rebs", "Pts+Asts",
+                                    "Rebs+Asts", "Steals", "Blocks", "Turnovers")},
     "valorant": {"graded": (), "more": ("Kills",)},
     "cod": {"graded": (), "more": ("Kills",)},
 }
+# named after the others where every line is graded (sports_tabs(every=True), the newest page): the scorer props, in the boards' own words.
+# On the boards of 2026-12-23, 16:45Z: NFL 1,118 of 7,745 lines, CFB 508 of 2,344, NHL 259 of 549
+SCORERS = {"nfl": ("Anytime TD", "First TD Scorer", "Rush + Rec TDs"), "cfb": ("Anytime TD", "First TD Scorer"),
+           "nhl": ("Anytime Goalscorer", "First Goalscorer")}
 DOTA_GRADED = {"graded": ("Kills",), "more": ("Fantasy Points",)}
 # one line per sport + what its player card adds (facts about the member card, read off one open card per sport on 2026-12-12;
 # LoL and Dota 2 had no line posted that day: their lines are the first pass's)
@@ -91,7 +102,7 @@ SPORT_COPY = {
     "nfl": ("Passing, rushing and receiving props for every game of the week.",
             ("Last 5, 10 and 20 at the exact line", "Targets, game by game", "Every app’s line and sportsbook price for the prop")),
     "soccer": ("Shooting, passing and keeper props across the leagues the apps post.",
-               ("Last 5, 10 and 20 at the exact line", "The projection beside the line", "PrizePicks and Underdog lines side by side")),
+               ("Last 5, 10 and 20 at the exact line", "The projection beside the line", "Each app’s line side by side")),
     "tennis": ("Match props for the tour events the apps post.",
                ("Results at the exact line", "Each player’s recent matches", "The projection beside the line")),
     "cbb": ("College basketball player props as the apps post them.",
@@ -100,17 +111,23 @@ SPORT_COPY = {
             ("Each app’s line for the prop", "Results at the exact line", "A model estimate where the model has one")),
     "nhl": ("Points, assists and shots on goal for the night’s games.",
             ("Each app’s line for the prop", "Results at the exact line", "A model estimate where the model has one")),
+    "mlb": ("Hitting and pitching props through the baseball season.",
+            ("Each app’s line for the prop", "Results at the exact line", "A model estimate where the model has one")),
+    "wnba": ("WNBA player props through the summer season.",
+             ("Each app’s line for the prop", "Results at the exact line", "A model estimate where the model has one")),
     "valorant": ("Valorant map kills as the apps post them.",
                  ("Each app’s line for the prop", "Results at the exact line", "A model estimate where the model has one")),
     "cod": ("Call of Duty kills lines as the apps post them.",
             ("Each app’s line for the prop", "Results at the exact line", "A model estimate where the model has one")),
 }
-DOTA_COPY = ("Dota 2 series props from PrizePicks and Underdog.",
-             ("Maps 1–2 kills with a letter grade or Lean", "Series history for kills", "Both apps’ lines side by side"))
+DOTA_COPY = ("Dota 2 series props as the apps post them.",
+             ("Maps 1–2 kills with a letter grade or Lean", "Series history for kills", "Each app’s line side by side"))
 GLYPH = {
     "cbb": '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3v18M5.6 5.6c3.2 3.2 3.2 9.6 0 12.8M18.4 5.6c-3.2 3.2-3.2 9.6 0 12.8"/>',
     "cfb": '<path d="M4 20C2.3 12.2 12.2 2.3 20 4c1.7 7.8-8.2 17.7-16 16z"/><path d="M9 15l6-6M10.2 10.8l3 3M12 9l3 3M8.4 12.6l3 3"/>',
     "nhl": '<path d="M4 4l6.5 11.5h7M20 4l-3.5 6"/><ellipse cx="12" cy="19" rx="5" ry="1.8"/>',
+    "mlb": '<circle cx="12" cy="12" r="9"/><path d="M6 5.3c2.6 3.7 2.6 9.7 0 13.4M18 5.3c-2.6 3.7-2.6 9.7 0 13.4"/>',
+    "wnba": '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3v18M5.6 5.6c3.2 3.2 3.2 9.6 0 12.8M18.4 5.6c-3.2 3.2-3.2 9.6 0 12.8"/>',
     "valorant": '<path d="M3 5l8 14h3L3 5zM21 5l-6 9h-4"/>',
     "cod": '<circle cx="12" cy="12" r="8"/><path d="M12 1.5v5M12 17.5v5M1.5 12h5M17.5 12h5"/>',
     "dota": '<path d="M5 4h4l10 12v4h-4L5 8zM15 4h4v4"/>',
@@ -176,6 +193,16 @@ def dota_letters():
         return False
 
 
+def every_line():
+    """True while the board members read gives every line a grade (grade_every, SCOUT_GRADE_EVERY, on in the running server). The page's
+    sentences about which props are graded follow it: off = the careful version of before. Env only, no I/O."""
+    try:
+        import grade_every
+        return bool(grade_every.enabled())
+    except Exception:
+        return False
+
+
 def sports(sp):
     """The sports the page names: the first pass's list, then each new sport board that is on."""
     have = lm.sports(sp) + new_sports()
@@ -196,7 +223,7 @@ def prop_count(sp):
 
 def switches():
     """What this page's text follows besides the first pass's inputs: part of landing_v3.page()'s cache key."""
-    return (tuple(new_sports()), dota_letters())
+    return (tuple(new_sports()), dota_letters(), every_line())
 
 
 # ------------------------------------------------------------------------------------------------------------------ pieces
@@ -205,7 +232,7 @@ _num, _side, _grade, _gcls, _list = lm._num, lm._side, lm._grade, lm._gcls, lm._
 
 
 def _name(s):
-    return LONG[s] if s in ("cs2", "lol", "nba", "nfl", "dota", "nhl", "valorant", "cod") else LONG[s].lower()
+    return LONG[s] if s in ("cs2", "lol", "nba", "nfl", "dota", "nhl", "mlb", "wnba", "valorant", "cod") else LONG[s].lower()
 
 
 def _tone(k, n):
@@ -353,17 +380,22 @@ def lines_panel(esc, doc):
     return lm.lines_panel(esc, doc)
 
 
-def sports_tabs(esc, sp, glyph):
-    """(tab buttons, panels) of the sports switcher: every sport that is on, its graded stats and the other stats on its board."""
+def sports_tabs(esc, sp, glyph, every=False):
+    """(tab buttons, panels) of the sports switcher: every sport that is on, its graded stats and the other stats on its board.
+    every: each line is graded (every_line()), so the stats are one list under one sentence."""
     tabs, panels = [], []
     for i, s in enumerate(sp):
         blurb, adds = copy(s)
         pr = props(s)
         lists = ""
-        if pr["graded"]:
+        if every:
+            adds = ["A side, a chance and a grade on every line" if "where the model has one" in a else a for a in adds]
+            lists = ('<p class="sp-lab">On the board, every line with a side, a chance and a grade</p><ul class="sp-mk" aria-label="Props on the board">'
+                     + "".join(f"<li>{esc(m)}</li>" for m in pr["graded"] + pr["more"] + SCORERS.get(s, ())) + "</ul>")
+        elif pr["graded"]:
             lists += ('<p class="sp-lab">Graded: side, model estimate, letter grade or Lean</p><ul class="sp-mk" aria-label="Graded props">'
                       + "".join(f"<li>{esc(m)}</li>" for m in pr["graded"]) + "</ul>")
-        if pr["more"]:
+        if pr["more"] and not every:
             lab = ("On the board: " + ESTIMATE) if s in NEW else f'{"Also on" if pr["graded"] else "On"} the board: each app’s line and results at that line'
             lists += (f'<p class="sp-lab">{lab}</p><ul class="sp-mk more" aria-label="Lines and results">' + "".join(f"<li>{esc(m)}</li>" for m in pr["more"]) + "</ul>")
         tabs.append(f'<button type="button" role="tab" id="sp-t-{s}" aria-controls="sp-p-{s}" aria-selected="{"true" if not i else "false"}"'
@@ -399,7 +431,7 @@ def build(srv, join_url, fetch=True):
     doc = data()
     inp = lv._inputs(srv, fetch, board=False)
     sp = sports(lv.sports_on())
-    ap, bk = lm.apps(), lm.books()
+    ap, bk = lm.named_apps(), lm.books()
     head, cards, nrv, avg = lv.wall(inp["reviews"], stars=True)
     base = lv.public_base()
     grid = plans.grid_html({"monthly": join_url, "weekly": lv.weekly_url(srv)})

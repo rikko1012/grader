@@ -24,12 +24,13 @@ export const propKey = r => [r.sport, r.event.id, r.player.key, r.market.stat, r
 export const playerKey = r => [r.sport, r.event.id, r.player.key].join('|');
 export const lineId = r => [r.sport, r.offer.platform, r.offer.offer_id].join('|');
 
-/* The line a row shows when the sort does not rank lines itself (start time, player name): a graded line first, then a line with a
+/* The line a row shows when the sort does not rank lines itself (start time, player name): a line the model itself picked first (every
+   other line has a grade too, scout.ap, but no saved forecast: its button cannot add it), then a graded line, then a line with a
    Grader side, then a PrizePicks / Underdog line (the ones a slip can hold), then a standard line, then the line nearest the
    projection. Lower sorts first. */
 export function mainRank(r) {
   const s = r.scout || {}, line = Number(r.offer.line);
-  return [sideLine(r) ? 1 : 0, bookLineRank(r), s.grade && !s.hold ? 0 : 1, s.side ? 0 : 1, PICKEM.has(r.offer.platform) ? 0 : 1, r.market.line_type === 'standard' ? 0 : 1,
+  return [sideLine(r) ? 1 : 0, bookLineRank(r), s.side && !s.hold && !s.ap ? 0 : 1, s.grade && !s.hold ? 0 : 1, s.side ? 0 : 1, PICKEM.has(r.offer.platform) ? 0 : 1, r.market.line_type === 'standard' ? 0 : 1,
     num(s.projection) && Number.isFinite(line) ? Math.abs(line - s.projection) : Infinity];
 }
 const cmp = (a, b) => { for (let i = 0; i < a.length; i++) { if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1; } return 0; };

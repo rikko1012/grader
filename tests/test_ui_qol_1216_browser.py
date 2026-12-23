@@ -9,12 +9,14 @@ side, stake, projection or payload changes: every check below is about where som
 Batch 2: A the older landing variants and the sport pages draw the same mark        C desktop: Board / My picks / Slips / POTD / Edge share one left edge
          B classic page under the v3 header: one brand, one slip counter            D EV selects carry the board's chevron; no Edge pill is left cut
 Real Handler, fixture data only."""
+import json
 import re
 from pathlib import Path
 
 import pytest
 
 import server
+import workspace_api
 from tests.test_upgrade_browser import browser, env, context, DESK, PHONE  # noqa: F401
 from tests.test_card_factors_browser import WANT, FLAGS
 from tests.test_expansion_main_board import expansion  # noqa: F401
@@ -311,8 +313,35 @@ def test_empty_search_says_search_once(browser, env, expansion, monkeypatch):  #
 
 
 # ------------------------------------------------------------------ 8 board hold reasons
-def test_board_hold_reason_has_full_text(browser, env, expansion, monkeypatch):  # noqa: F811
+NBA_ROWS = """[...document.querySelectorAll('#hub-rows tr[data-record]')].map(r => { const g = r.querySelector('.h-scout-grade'), t = e => e ? e.innerText.replace(/\\s+/g, ' ').trim() : '';
+  return {id: r.dataset.record, side: t(r.querySelector('.h-direction')), grade: t(g), cut: [...r.querySelectorAll('.h-scout-grade *')].some(e => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== 'visible'),
+          hold: t(r.querySelector('.h-hold-why'))}; })"""
+
+
+def test_every_line_has_a_side_a_grade_and_a_stake_where_it_was_held(browser, env, expansion, monkeypatch):  # noqa: F811
+    """Owner, Dec 23 2026: every prop carries a model grade and a stake. The lines the model holds (they said "Projection far below
+    line") now read as a side with a chance, a letter or a Lean, and a stake: no reason chip, nothing cut."""
     setup(env, monkeypatch, "dark")
+    c, p = member(browser, env, DESK)
+    try:
+        pick_sport(p, "nba")
+        got = {r["id"]: r for r in p.evaluate(NBA_ROWS)}
+        records = json.loads(workspace_api._sport_snap(server, "nba")["body"])["records"]          # what the model itself says, before every line gets its grade
+        held = [f"nba|{r['offer']['platform']}|{r['offer']['offer_id']}" for r in records if ((r["scout"].get("hold") or {}).get("short") or "").startswith("Projection far")]
+        shown = [got[i] for i in held if i in got]
+        assert shown, (held, sorted(got))
+        for r in shown:
+            assert re.search(r"(Over|Under)\s*\d+\.\d%", r["side"]) and re.search(r"(A|B|C|D|Lean)", r["grade"]) and re.search(r"Stake \d", r["grade"]) and not r["hold"] and not r["cut"], r
+        assert not any(r["hold"] for r in got.values()), got
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_board_hold_reason_has_full_text(browser, env, expansion, monkeypatch):  # noqa: F811
+    """With every-line grading switched off (its rollback) a held row still says why, in full; the same chip carries a ruled-out player."""
+    setup(env, monkeypatch, "dark")
+    monkeypatch.setenv("SCOUT_GRADE_EVERY", "0")
     c, p = member(browser, env, DESK)
     try:
         pick_sport(p, "nba")

@@ -168,9 +168,13 @@ def test_budget_and_memory_guards_stop_cleanly(tmp_path):
     assert capped['capture'] == {'inserted:ok': 1, 'not_attempted_max_offers': 1, 'recent_capture': 1}
 
 
-def test_corrupt_storage_stops_with_exit_2(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize('space', [(0, 0), (10**11, 10**12)], ids=['full-disk', 'free-disk'])
+@pytest.mark.parametrize('store', ['forecasts', 'settlements', 'ledger'])
+def test_corrupt_storage_stops_with_exit_2(tmp_path, monkeypatch, capsys, store, space):
+    from sports import disk_room
+    monkeypatch.setattr(disk_room, 'room', lambda *a, **k: space)     # with free disk the limits read each store before the run
     build(tmp_path, [offer()])
-    (tmp_path / fc.DB_NAME).write_bytes(b'this is not a database' * 100)
+    (tmp_path / shadow._store_files()[store]).write_bytes(b'this is not a database' * 100)
     out = shadow.run(tmp_path, env=ON, now=iso(NOW))
     assert out['status'] == 'storage_corrupt'
     monkeypatch.setenv(shadow.ENV_FLAG, '1')

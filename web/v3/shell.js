@@ -43,6 +43,7 @@
     check: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg>',
     open: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 4H4.5v11.5H16V12"/><path d="M11 3.5h5.5V9M16.5 3.5L9 11"/></svg>',
     chev: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 5l5 5-5 5"/></svg>',
+    chat: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 4.5h13v9h-7l-4 3v-3h-2z"/><path d="M6.5 7.8h7M6.5 10.3h4.5"/></svg>',
     ev: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 15.5l4.5-5 3 3L17 6"/><path d="M12.5 6H17v4.5"/></svg>',
     arb: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 7h12l-3-3M16.5 13h-12l3 3"/></svg>',
     books: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M3 8h14M7 12h2.5"/></svg>',
@@ -207,6 +208,7 @@
   function kindOf(el) {
     var act = el.getAttribute('data-hub') || '', id = el.getAttribute('data-id') || '', href = el.getAttribute('href') || '';
     if (el.hasAttribute('data-v3x-more-view')) return ['edge', el.getAttribute('data-v3x-more-view')];
+    if (el.hasAttribute('data-v3x-community')) return ['community', 'community'];       /* community-1223: research-community.js adds it */
     if (el.hasAttribute('data-v3x-ml') || /#moneylines$|[?&]v3=moneylines$/.test(href)) return ['edge', 'moneylines'];
     if (act === 'section') {
       if (EDGE_IDS[id]) return ['edge', id];
@@ -283,11 +285,11 @@
     }
     return '';
   }
-  /* the More groups: Edge · Slips · Research · Grader. A destination already in this surface's bar is left out (desktop: the header
+  /* the More groups: Edge · Slips · Community · Research · Grader. A destination already in this surface's bar is left out (desktop: the header
      nav; phone: the bottom bar), so nothing is listed twice on one screen. */
-  var GROUPS = [['edge', 'Edge'], ['slips', 'Slips'], ['research', 'Research'], ['scout', 'Grader']];
+  var GROUPS = [['edge', 'Edge'], ['slips', 'Slips'], ['community', 'Community'], ['research', 'Research'], ['scout', 'Grader']];
   var MORE_ICON = {ev: 'ev', arb: 'arb', books: 'books', moneylines: 'moneyline', moves: 'moves', differ: 'differ', tools: 'tools', alerts: 'alerts', 'view-games': 'games',
-    'studio-build': 'slip', 'studio-tracked': 'picks', grader: 'grader', matches: 'board', record: 'record', classic: 'classic'};
+    'studio-build': 'slip', 'studio-tracked': 'picks', grader: 'grader', matches: 'board', record: 'record', classic: 'classic', community: 'chat'};
   var MORE_TEXT = {tools: 'All tools'};
   function desk() { return matchMedia('(min-width:1024px)').matches; }
   function inBar(key) {

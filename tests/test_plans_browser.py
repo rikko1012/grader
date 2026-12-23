@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import plans
+import whop_auth
 from tests.test_landing_v3 import srv, seed, board  # noqa: F401
 from tests.test_landing_features import page, live  # noqa: F401
 from tests.test_upgrade_browser import browser, env, no_h_scroll  # noqa: F401
@@ -125,6 +126,50 @@ def test_gate_lists_the_three_plans_for_a_signed_in_non_member(browser, env, mon
         assert p.evaluate(CLIPPED, "#gate a.plan-o") == []
         no_h_scroll(p)
         shot(p, f"gate-noaccess-{size['width']}-{theme}")
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
+def test_gate_first_says_who_is_signed_in_and_how_another_email_gets_in(browser, env, monkeypatch, size):
+    """Paid with one email, signed in to Whop with another: the first thing on this page was three plans to buy."""
+    c, p = member_page(browser, env, monkeypatch, "/", size, "dark", "#gate:not([hidden]) h3", member=False)
+    try:
+        p.wait_for_timeout(300)
+        g, said = p.locator("#gate"), lambda: " ".join(p.locator("#gate .gate-who").inner_text().split())
+        other = "Paid with another email? Sign out at whop.com, then sign in here with that one."
+        assert said() == "Signed in as Tester. " + other
+        links = g.locator(".gate-who a")
+        assert [a.get_attribute("href") for a in links.all()] == ["https://whop.com/", "/auth/login"] and all(a.bounding_box()["height"] >= 44 for a in links.all())
+        at = lambda what: g.locator(what).first.bounding_box()["y"]                                       # noqa: E731
+        assert at("h3") < at(".gate-who") < at("a.go") < at(".plan-opts")
+        no_h_scroll(p)
+        shot(p, f"gate-other-{size['width']}")
+        p.evaluate("showGate({signed_in: true, name: '<img src=x onerror=alert(1)>', plans: []})")
+        assert said() == "Signed in as <img src=x onerror=alert(1)>. " + other and g.locator("img").count() == 0
+        p.evaluate("showGate({signed_in: true, plans: []})")                                              # the 401 answers carry no name
+        assert said() == other
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
+def test_gate_after_a_failed_payment_leads_to_the_card_and_sells_no_second_plan(browser, env, monkeypatch, size):
+    monkeypatch.setattr(whop_auth, "past_due", lambda user: True)
+    c, p = member_page(browser, env, monkeypatch, "/", size, "dark", "#gate:not([hidden]) h3", member=False)
+    try:
+        p.wait_for_timeout(300)
+        g = p.locator("#gate")
+        assert g.locator("h3").inner_text() == "Your last payment did not go through"
+        assert g.get_by_text("Update your card on Whop. Your board opens here by itself once the payment is through.").is_visible()
+        assert [(a.inner_text(), a.get_attribute("href")) for a in g.locator("a.go").all()] == [("Update your card on Whop", "https://whop.com/@me/settings/memberships")]
+        assert g.locator("a.go").bounding_box()["height"] >= 44 and g.locator(".plan-opts").count() == 0 and "Join" not in g.locator("a").all_inner_texts()
+        assert g.locator('a[href*="checkout"]').count() == 0 and g.locator('a[href="/auth/logout"]').count() == 1
+        assert "Membership ended" not in g.inner_text() and g.locator(".gate-who").is_visible()
+        no_h_scroll(p)
+        shot(p, f"gate-pastdue-{size['width']}")
         assert not p.errors, p.errors
     finally:
         c.close()

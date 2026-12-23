@@ -78,18 +78,29 @@ console.log(JSON.stringify([low,high,waits]));
 
 def test_a_page_opened_during_a_restart_starts_when_the_server_is_back(tmp_path):
     run(ERR + """
-const naps=[]; const setTimeout=(f,ms)=>{naps.push(ms);queueMicrotask(f);}, clearTimeout=()=>{}, window={}, SESSION={};
+const naps=[]; const setTimeout=(f,ms)=>{naps.push(ms);queueMicrotask(f);return 1;}, clearTimeout=()=>{}, window={}, covers=[];
+const BOOT={covered:true,wake:null}, bootCover=t=>covers.push(t), isObj=x=>!!x&&typeof x==='object', addEventListener=()=>{}, removeEventListener=()=>{};
+const document={hidden:false,addEventListener(){},removeEventListener(){}};
 Object.defineProperty(globalThis,'navigator',{value:{onLine:true},configurable:true});
-""" + cut(UP, "  const START_PAUSES", "  async function start() {") + """
+let api;
+""" + cut(UP, "  const refused = (e) =>", "  /* the app's own files: asked for again") + cut(UP, "  const START_PAUSES", "  async function start() {") + """
 (async()=>{
-  let n=0; const seq=[new TypeError('x'),new ApiError(502),new ApiError(503)];
-  assert.equal(await patiently(async()=>{if(n<3)throw seq[n++];return 'me';},restarting),'me');
+  // who the member is: asked until the server answers, however long the restart takes; an answer about the member is final at once
+  let n=0; const down=[new TypeError('x'),new ApiError(502),new ApiError(503),new ApiError(429),new ApiError(502),new ApiError(500),new TypeError('y'),new ApiError(504),new ApiError(502)];
+  api=async()=>{if(n<down.length)throw down[n++];return {name:'me'};};
+  assert.deepEqual(await askMe(),{name:'me'});
+  assert.equal(naps.length,9); assert.deepEqual(naps.slice(0,3),[1000,3000,8000]); assert.ok(naps[3]>=27000&&naps[3]<=33000);
+  assert.ok(covers.length&&covers.at(-1)==='');                     // the note is gone when the app opens
+  for(const s of [401,403,404]){n=0;api=async()=>{n++;throw new ApiError(s);};assert.equal(await askMe(),null);assert.equal(n,1);}
+  // the app's file: four tries, then the page says so
+  naps.length=0; n=0; const lost=e=>e instanceof TypeError;
+  assert.equal(await patiently(async()=>{if(n++<3)throw new TypeError('x');return 'hub';},lost),'hub');
   assert.equal(naps.length,3); assert.ok(naps[0]<naps[1]&&naps[1]<naps[2]);
-  for(const s of [401,403,404]){n=0;await assert.rejects(patiently(async()=>{n++;throw new ApiError(s);},restarting));assert.equal(n,1);}
-  n=0; await assert.rejects(patiently(async()=>{n++;throw new ApiError(502);},restarting)); assert.equal(n,8);
+  n=0; await assert.rejects(patiently(async()=>{n++;throw new TypeError('x');},lost)); assert.equal(n,4);
+  n=0; await assert.rejects(patiently(async()=>{n++;throw new SyntaxError('x');},lost)); assert.equal(n,1);
 })();
 """, tmp_path)
-    assert 'patiently(() => api("me"), restarting)' in UP and 'import("/upgrade/hub.js?r=" + n)' in UP
+    assert 'R.me = await askMe();' in UP and 'import("/upgrade/hub.js?r=" + n)' in UP and "await askMe(); if (lostApp()) return;" in UP
 
 
 def test_an_open_card_waits_for_the_server_too(tmp_path):
