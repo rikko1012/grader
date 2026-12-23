@@ -136,6 +136,7 @@ tr.pg-card:not(#_#_#_#_#_) .pc-run b{font:700 13px/1.1 var(--pc-strong);letter-s
 
 /* the matchup */
 tr.pg-card:not(#_#_#_#_#_)>td.pc-facts{grid-area:facts!important;display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;align-content:start!important;gap:1px 8px!important;padding:5px 10px 0!important;font:400 12px/15px Inter,system-ui,sans-serif!important;color:var(--sc-muted)!important}
+tr.pg-card:not(#_#_#_#_#_,.pc-form,:has(>.h-c-hits))>td.pc-facts{grid-row:past-start/facts-end!important}
 tr.pg-card:not(#_#_#_#_#_) .pc-f-w{grid-column:1/-1}
 tr.pg-card:not(#_#_#_#_#_) .pc-f{white-space:nowrap}
 tr.pg-card:not(#_#_#_#_#_) .pc-f b{font-weight:600;color:var(--sc-text)}
