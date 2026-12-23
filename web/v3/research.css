@@ -359,6 +359,7 @@ html[data-ui-v3] #u-hub .rx-body button.rx-name.rx-person{flex-flow:row nowrap;g
   #u-hub .rx-body .rx-form tr>td:nth-child(16)::before{content:"Season"}
   #u-hub .rx-body .rx-form tr>td:nth-child(17)::before{content:"L10 vs BE"}
   #u-hub .rx-body .rx-form tr>td:nth-child(18)::before{content:"Allowed"}
+  #u-hub .rx-body .rx-form tr>td:nth-child(19)::before{content:"Match rank"}
 }
 
 #u-hub .rx-body .rx-booklist{min-width:0;border-block:1px solid var(--sc-edge)}
@@ -443,13 +444,18 @@ html[data-ui-v3] #u-hub .rx-body .rx-game-prices td:not(:first-child) b{white-sp
   html[data-ui-v3] #u-hub .rx-body .rx-form tr>td .rx-rate i{height:4px;border-radius:99px}
   html[data-ui-v3] #u-hub .rx-body .rx-form tr>td .rx-rate[data-tone="high"] i{background:linear-gradient(90deg,var(--sc-good),color-mix(in srgb,var(--sc-good) 75%,#6ee7b7))}
   html[data-ui-v3] #u-hub .rx-body .rx-form tr>td .rx-rate[data-tone="low"] i{background:linear-gradient(90deg,var(--sc-poor),color-mix(in srgb,var(--sc-poor) 75%,#fda4af))}
-  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td:is(:nth-child(5),:nth-child(6),:nth-child(17),:nth-child(18)){
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td:is(:nth-child(5),:nth-child(6),:nth-child(17),:nth-child(18),:nth-child(19)){
     grid-column:span 4;margin-top:10px;padding:6px 9px;border-radius:10px;
     background:var(--sc-bg);border:1px solid var(--sc-hair);margin-right:4px;
   }
-  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td:is(:nth-child(5),:nth-child(6),:nth-child(17),:nth-child(18))::before{
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td:is(:nth-child(5),:nth-child(6),:nth-child(17),:nth-child(18),:nth-child(19))::before{
     font-size:10.5px;font-weight:500;color:var(--sc-faint);margin-bottom:2px;
   }
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td .rx-rank{width:100%;padding-bottom:7px;font-weight:700;font-size:14px}
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td .rx-rank:before,
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td .rx-rank i{height:4px;border-radius:99px}
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td .rx-rank[data-tone="high"] i{background:linear-gradient(90deg,var(--sc-good),color-mix(in srgb,var(--sc-good) 75%,#6ee7b7))}
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td .rx-rank[data-tone="low"] i{background:linear-gradient(90deg,var(--sc-poor),color-mix(in srgb,var(--sc-poor) 75%,#fda4af))}
   html[data-ui-v3] #u-hub .rx-body .rx-form tr.rx-no-trend>td:nth-child(n+11):nth-child(-n+16){border-top:1px solid var(--sc-edge);padding-top:9px}
 }
 

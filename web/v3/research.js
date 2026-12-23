@@ -890,6 +890,47 @@
      }
      return '—';
    }
+   function matchRankIndex(rows){
+     const buckets=new Map();
+     for(const r of rows){
+       const ev=r.event?.id, st=r.market?.stat, per=r.market?.period, pk=playerKey(r);
+       if(!ev||!st||!per||!pk)continue;
+       const m=meta(r);
+       const val=finite(m.avg)&&m.avg>=0?m.avg:finite(r.scout?.projection)&&r.scout.projection>=0?r.scout.projection:finite(r.offer?.line)&&r.offer.line>=0?r.offer.line:null;
+       if(val==null)continue;
+       const basis=finite(m.avg)&&m.avg>=0?'L10 avg':finite(r.scout?.projection)&&r.scout.projection>=0?'projection':'line';
+       const bk=r.sport+'|'+ev+'|'+st+'|'+per;
+       let map=buckets.get(bk);
+       if(!map){map=new Map();buckets.set(bk,map);}
+       const prev=map.get(pk);
+       if(!prev||(basis==='L10 avg'&&prev.basis!=='L10 avg')||(basis===prev.basis&&val>prev.val))
+         map.set(pk,{pk,val,basis,team:String(r.player?.team||'').trim().toLowerCase()});
+     }
+     const out=new Map();
+     for(const [bk,map] of buckets){
+       if(map.size<2)continue;
+       const arr=[...map.values()].sort((a,b)=>b.val-a.val);
+       const teamSums=new Map(), teamCounts=new Map();
+       for(const x of arr){
+         if(!x.team)continue;
+         teamSums.set(x.team,(teamSums.get(x.team)||0)+x.val);
+         teamCounts.set(x.team,(teamCounts.get(x.team)||0)+1);
+       }
+       const total=arr.length;
+       let rank=1;
+       for(let i=0;i<total;i++){
+         if(i>0&&arr[i].val<arr[i-1].val)rank=i+1;
+         const x=arr[i], ts=x.team?teamSums.get(x.team):0, tc=x.team?teamCounts.get(x.team):0;
+         const share=tc>=2&&ts>0?Math.round(100*x.val/ts):null;
+         const pct=Math.max(12,Math.round(100*(total-rank+1)/total));
+         out.set(bk+'|'+x.pk,{rank,total,share,pct,basis:x.basis,val:x.val});
+       }
+     }
+     return r=>{
+       const ev=r.event?.id, st=r.market?.stat, per=r.market?.period, pk=playerKey(r);
+       return ev&&st&&per&&pk?out.get(r.sport+'|'+ev+'|'+st+'|'+per+'|'+pk)||null:null;
+     };
+   }
    function formView(){
      if(!list.length)return noLines();
      fetchTeam();
@@ -904,7 +945,7 @@
        }
      }
      const sort=(k,t)=>button('order',e(t)+(f.order===k?(f.asc?' ↑':' ↓'):' ↕'),k);
-     const headers=['Player','Market','Line','Model',sort('book','Fair'),sort('team','Team'),sort('avg','Avg L10'),sort('diff','Diff'),sort('pct','Diff %'),sort('streak','Run'),'L5','L10',sort('l15','L15'),'L20','H2H','Season',sort('versus','L10 vs BE'),'Allowed'];
+     const headers=['Player','Market','Line','Model',sort('book','Fair'),sort('team','Team'),sort('avg','Avg L10'),sort('diff','Diff'),sort('pct','Diff %'),sort('streak','Run'),'L5','L10',sort('l15','L15'),'L20','H2H','Season',sort('versus','L10 vs BE'),'Allowed','Match rank'];
      const rankBySport=new Map();
      const getRank=r=>{
        const c=H.sport==='all'?archiveFor(r.sport):archive();
@@ -914,15 +955,19 @@
        const rk=fn(r);
        return rk?[rk,c]:null;
      };
+     const getMatchRank=matchRankIndex(pool);
      return head('Form at this line','Recent results at each offer, on the side the Grader chose.',
       sel('sortForm',f.order||'',[['','Board order'],...Object.entries(orderNames)],'Order form rows'))+
       paginate(list,rs=>table(headers,rs.map(r=>{
         const m=meta(r), s=m.side, name=['Over','Under'][['over','under'].indexOf(s)]||'', line=r.offer.line;
         const rkPair=getRank(r), rank=rkPair?.[0], cats=rkPair?.[1];
+        const mr=getMatchRank(r);
         const gLetter=M.grade(r,m.side,currentTime);
         const gAttr=gLetter?' data-grade="'+e(gLetter[0])+'"':'';
-        const state=(m.avg==null&&!m.streak?'rx-no-trend ':'')+(m.book==null&&m.team==null&&!rank&&m.versus==null?'rx-no-context':'');
+        const state=(m.avg==null&&!m.streak?'rx-no-trend ':'')+(m.book==null&&m.team==null&&!rank&&!mr&&m.versus==null?'rx-no-context':'');
         const td=(cls,val)=>'<td'+(cls?' class="'+cls+'"':'')+'>'+val+'</td>';
+        const mrTone=mr?(mr.rank/mr.total<=0.35?'high':mr.rank/mr.total>=0.7?'low':'mid'):'';
+        const mrHtml=mr?'<span class="rx-rank" data-tone="'+mrTone+'" title="'+e('Ranked #'+mr.rank+' of '+mr.total+' players in this match by '+mr.basis+(mr.share!=null?' · '+mr.share+'% of team total':''))+'"><b>#'+mr.rank+' / '+mr.total+'</b>'+(mr.share!=null?'<small>'+mr.share+'% team</small>':'<small>in match</small>')+'<i style="width:'+mr.pct+'%"></i></span>':'—';
         return '<tr class="'+state+'"'+gAttr+'><td>'+player(r)+'</td><td>'+prop(r)+'</td><td>'+button('open',text(name+' '+line,r.offer.platform_label,r.offer.platform),key(r))+'</td>'+
         '<td>'+formModel(r,m)+'</td>'+
         td(m.book==null?'rx-empty-cell':'',m.book==null?'—':text(pct(m.book),m.be!=null?'BE '+pct(m.be):''))+
@@ -933,8 +978,9 @@
         td(!m.streak?'rx-empty-cell':'',m.streak?m.runSide+' ×'+m.streak:'—')+
         formWindows.map(x=>{const rv=rate(r,x);return td(rv==='—'?'rx-empty-cell':'',rv);}).join('')+
         td((m.versus==null?'rx-empty-cell ':sign(m.versus)).trim(),m.versus!=null?plus(m.versus)+' pts':'—')+
-        td(!rank?'rx-empty-cell':'',rank?text('#'+rank[6]+' / '+rank[7],fix(rank[2])+' per '+cats.unit):'—')+'</tr>';
-      }).join(''),'rx-form'))+'<p class="rx-foot">Fair is the offered side’s market estimate after removing the margin. BE is the break-even rate for the listed two-pick entry. The comparison excludes pushes. Runs stop at a push. Diff compares the last 10 available results to this line. Historical percentages include pushes in the sample.</p>';
+        td(!rank?'rx-empty-cell':'',rank?text('#'+rank[6]+' / '+rank[7],fix(rank[2])+' per '+cats.unit):'—')+
+        td(!mr?'rx-empty-cell':'',mrHtml)+'</tr>';
+      }).join(''),'rx-form'))+'<p class="rx-foot">Fair is the offered side’s market estimate after removing the margin. BE is the break-even rate for the listed two-pick entry. Match rank shows where this player sits in this match’s stat distribution (by L10 average, else projection or line) and their share of their team’s listed players. The comparison excludes pushes. Runs stop at a push. Diff compares the last 10 available results to this line. Historical percentages include pushes in the sample.</p>';
    }
    function bookEnd(r,sd){
      const p=M.chance(r,sd,currentTime), v=M.entry(r,sd,currentTime), g=M.grade(r,sd,currentTime);
