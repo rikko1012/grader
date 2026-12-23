@@ -6,10 +6,13 @@ as they are and keep covering the rollback design (UI_NEXT=0); these run the sam
 one. Real Handler + the isolated fixtures of tests/test_upgrade_browser.py: no network, no production data. Display only.
 Differences the ports allow for: headings and some labels are upper-cased by CSS (compared without case), one board row per
 player + stat with a ladder of its lines, desktop controls 30-32px high and phone controls 44px."""
+import json
 import re
+import urllib.request
 
 import pytest
 
+import whop_auth
 import workspace_alerts
 import workspace_market_edge as wme
 from tests.test_hub_shell_browser import JARGON as MT_JARGON, _aged, market_doc, market_rows, mt_page
@@ -18,7 +21,7 @@ from tests.test_pickem_ev_browser import JARGON as EV_JARGON, ev_on, ev_page  # 
 from tests.test_research_hub_browser import hub as research_hub
 from tests.test_slip_header_v2_browser import JARGON as SLIP_JARGON, build_pair
 from tests.test_ui_next_browser import nxt
-from tests.test_upgrade_browser import in_sheet, close_sheet, DESK, PHONE, browser, env, no_h_scroll, open_page  # noqa: F401  (fixtures)
+from tests.test_upgrade_browser import in_sheet, close_sheet, DESK, OWNER, PHONE, browser, env, no_h_scroll, open_page  # noqa: F401  (fixtures)
 
 
 @pytest.fixture
@@ -328,6 +331,10 @@ def grader_reads(p, sport, name):
 
 @pytest.mark.parametrize("width", WIDTHS)
 def test_sport_tabs_market_edge_and_best_lines_at_every_width_on_the_new_design(browser, live, width):
+    # a running server: the graded NBA board is made before the page asks for the market edge beside it (after a start the first answer
+    # can come before the grades and has the favoured side's number only, until the next one half a minute later)
+    ask = urllib.request.Request(live.url + '/api/upgrade/board?sport=nba', headers={'Cookie': f'{whop_auth.COOKIE}=good-{OWNER}'})
+    assert json.load(urllib.request.urlopen(ask))['records']
     p = open_hub_next(browser, live, width)
     try:
         t = p.evaluate(TABS)

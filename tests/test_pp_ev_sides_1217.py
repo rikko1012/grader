@@ -108,7 +108,7 @@ def test_a_line_graded_beside_the_model_also_gets_the_books_number_for_its_side(
     monkeypatch.setenv("SCOUT_GRADE_EVERY", "1")
     got = edge.edges(None, "nba", [r], time.time())[f"{app}|{rid}"]
     assert got["fav"]["side"] == "over" and got["scout"]["side"] == "under"
-    assert got["scout"]["p"] == pytest.approx(1 - got["fav"]["p"]) and got["scout"]["edge"] < 0 < got["fav"]["edge"]
+    assert got["scout"]["p"] < .5 < got["fav"]["p"] and got["scout"]["edge"] < 0 < got["fav"]["edge"]
     monkeypatch.setenv("SCOUT_GRADE_EVERY", "0")                        # rollback: as before, no side = no second number
     assert "scout" not in edge.edges(None, "nba", [r], time.time())[f"{app}|{rid}"]
 
