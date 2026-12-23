@@ -36,7 +36,7 @@ def test_a_college_chance_keeps_its_side_and_13_percent_of_its_log_odds():
     out = scout(row(1, sport="cbb", app="prizepicks", scout=own(.7103930636, "A")),
                 row(2, sport="cbb", app="prizepicks", player="p2", scout=own(.8, "A+", "under")), sport="cbb")
     a, b = out["o1"], out["o2"]
-    assert (a["side"], a["grade"], a["units"], a["p_side"]) == ("over", "Lean", .5, pytest.approx(.529127, abs=1e-6))
+    assert (a["side"], a["grade"], a["units"], a["p_side"]) == ("over", "Lean", .5, pytest.approx(.529129, abs=1e-6))
     assert (b["side"], b["grade"], b["units"], b["p_side"]) == ("under", "Lean", .5, pytest.approx(.544933, abs=1e-6))
     for s in (a, b):
         assert s["p_side"] == s["p_" + s["side"]] and s["p_over"] + s["p_under"] == pytest.approx(1)
