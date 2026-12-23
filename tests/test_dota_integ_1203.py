@@ -151,7 +151,7 @@ class _Child:
 
 def test_a_pass_refused_for_memory_runs_before_the_c2_fit(monkeypatch, journal):  # noqa: F811
     """Cohort-1 passes come first: a pass refused for memory keeps its place, so when headroom returns the next spawn is
-    that pass (at its 300 s retry), not the c2 fit (which could hold the single child slot for up to FIT_TIMEOUT). The c2
+    that pass (asked again every 60 s since Dec 23, 2026), not the c2 fit (which could hold the single child slot for up to FIT_TIMEOUT). The c2
     fit starts once that pass has finished."""
     monkeypatch.setenv("SCOUT_DOTA_UD", "0")   # offline: Capture.once must not read the live Underdog feed (a real match <2 h away defers the c2 fit; CI 2026-12-04)
     monkeypatch.setenv('SCOUT_DOTA_FORECAST_JOB', '1')
@@ -168,5 +168,5 @@ def test_a_pass_refused_for_memory_runs_before_the_c2_fit(monkeypatch, journal):
     w.main(sleep=lambda s: t.__setitem__(0, t[0] + s), loops=7, clock=lambda: t[0],
            spawn=lambda: spawns.append(('pass', t[0])) or _Child(t, done_at=t[0] + 30),
            spawn_c2=lambda: spawns.append(('c2fit', t[0])) or _Child(t))
-    assert spawns == [('pass', 1300.0), ('c2fit', 1360.0)], (spawns, adm)
-    assert adm[0] == (1000.0, w.PASS_RESERVE_MB) and not [a for a in adm if 1000 < a[0] < 1300]   # no c2 admission while the pass waits
+    assert spawns == [('pass', 1120.0), ('c2fit', 1180.0)], (spawns, adm)
+    assert adm[0] == (1000.0, w.PASS_RESERVE_MB) and {r for at, r in adm if at < 1180} == {w.PASS_RESERVE_MB}   # no c2 admission while the pass waits
