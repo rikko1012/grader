@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 import whop_auth
+from tests.test_ui_next_mobile_overlap_browser import OVERLAP
 from tests.test_upgrade_browser import env, no_h_scroll, sync_api, OWNER  # noqa: F401
 from tests.test_ui_v3_board_browser import PROD_FLAGS, ROW
 
@@ -362,11 +363,43 @@ def test_a_wide_window_gets_the_page_back(app):
     p.wait_for_function("!document.querySelector('.af-controls')")
     assert p.evaluate("""() => ({bar: document.querySelector('#hub-sports').closest('.h-toolbar').parentElement.id, pop: document.querySelector('#hub-filter-pop').parentElement.className,
         views: document.querySelector('#hub-views-pop').parentElement.className, refine: !!document.querySelector('.af-refine')})""") == {"bar": "hub-board-section", "pop": "h-pop-wrap", "views": "h-pop-wrap", "refine": False}
-    assert p.locator("#hub-title").bounding_box()["width"] > 100
+    # a tablet's head is the page's own two rows (cards-1223): the apps and the tools button stand in the board again
+    p.wait_for_selector("#hub-board-section>.rx-book-list", state="visible")
+    assert p.locator("#hub-board-section>.pg-board-tools").is_visible() and not p.evaluate("document.querySelector('#hub-board-section').hasAttribute('data-af-frame')")
     p.set_viewport_size({"width": 402, "height": 778})
     p.wait_for_selector(".af-controls")
     p.wait_for_timeout(300)
     assert p.evaluate(TOP, ROW) <= 190
+    assert not p.errors
+
+
+def test_the_new_cards_head_keeps_off_the_apps_own(app):
+    """cards-1223 draws a two-row head in a browser. In the app those rules hid the apps and Refine, laid Filters over Views, wrote the
+    order into the wrong part of the button and pulled the Apps button out of the top bar at every repaint."""
+    p = app()
+    assert p.evaluate("document.documentElement.dataset.pgCards") == "1" and p.locator("#hub-rows>tr.pg-card").count()
+    assert p.locator("#hub-platform").is_visible() and p.locator("button.af-refine").is_visible()
+    word = "document.querySelector('.pg-board-tools').innerText.trim()"
+    p.evaluate("""() => { window.moved = []; new MutationObserver(l => l.forEach(m => m.removedNodes.forEach(n => { if (n.classList && n.classList.contains('rx-book-list')) moved.push(1) })))
+        .observe(document.querySelector('.rx-book-list').parentNode, {childList: true}) }""")
+    p.locator(".pg-board-tools").click()
+    p.locator("#hub-sort").select_option("start")
+    p.wait_for_function(word + " === 'Start'")
+    p.wait_for_timeout(1200)
+    assert p.evaluate(word) == "Start" and p.evaluate("moved.length") == 0 and p.locator(".sc-v3-bar .rx-book-list").is_visible()
+    icon, text = p.evaluate("['svg', 'span'].map(q => { const r = document.querySelector('.pg-board-tools ' + q).getBoundingClientRect(); return [r.left, r.right] })")
+    assert text[0] - icon[1] >= 3                                                        # the word does not touch its icon
+    got = p.evaluate(OVERLAP, "#hub-board-section")
+    assert got["n"] > 20 and [b for b in got["bad"] if b[0] == "overlap" and not (len(b[2]) == 1 and b[4] <= 6)] == [], got["bad"]
+    p.locator(".pg-board-tools").click()
+    p.locator('.sc-v3-bar [data-v3="search"]').click()
+    p.locator("#hub-q").fill("a")
+    p.wait_for_function("document.querySelector('#hub-chips [data-id=q]')")
+    assert p.locator(".af-cancel").is_visible() and p.locator("#hub-chips").is_hidden() and p.evaluate(TOP, "#hub-rows") <= 200     # no hole over the list
+    p.locator(".af-cancel").click()
+    p.locator('.rx-tabs [data-rid="community"]').click()
+    p.wait_for_selector(".rx-share-slip", state="visible")
+    assert p.evaluate(TAP, ".rx-share-slip") == ""                                        # sharing stands where the order stands on the board
     assert not p.errors
 
 

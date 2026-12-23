@@ -274,6 +274,47 @@ def test_the_two_row_head_keeps_every_control(browser, v3):
         c.close()
 
 
+@pytest.mark.parametrize("width", [320, 344, 360, 375, 390, 402, 414, 430])
+def test_the_views_and_buttons_of_the_second_row_are_whole(browser, v3, width):
+    """with the Community tab the row was too long: Explore was cut under Build, and the Filters button was an empty square"""
+    c, p = nba(browser, v3, width)
+    try:
+        p.wait_for_selector(".rx-bar[data-community]")
+        got = p.evaluate("""()=>{const seen=e=>e.getClientRects().length,t=document.querySelector('.rx-tabs'),a=[...t.children].filter(seen),b=[...document.querySelectorAll('.rx-actions>button,.pg-board-tools')].filter(seen);
+          const box=[...a,...b].map(e=>e.getBoundingClientRect());
+          return {tabs:a.length,over:t.scrollWidth-t.clientWidth,left:box[0].left,right:innerWidth-box[box.length-1].right,gap:Math.min(...box.slice(1).map((q,i)=>Math.round(q.left-box[i].right))),
+           icons:[...document.querySelectorAll('.rx-explore svg,[data-rx=filters] svg,.pg-board-tools svg')].map(e=>e.getBoundingClientRect().width)}}""")
+        assert got["tabs"] == 4 and got["over"] <= 0 and got["gap"] >= 0 and got["left"] >= 0 and got["right"] >= 0, got
+        assert len(got["icons"]) == 4 and min(got["icons"]) >= 10, got
+    finally:
+        c.close()
+
+
+def test_the_filters_in_use_stand_over_the_cards(browser, v3):
+    """they stood under the last card, behind the page buttons"""
+    c, p = nba(browser, v3, 402)
+    try:
+        p.locator(".pg-board-tools").click()
+        p.locator("#hub-filters-toggle").click()
+        p.locator("#hub-side").select_option("over")
+        p.keyboard.press("Escape")
+        p.locator(".pg-board-tools").click()
+        p.wait_for_selector("#hub-chips button")
+        chips, clear, first = p.locator("#hub-chips").bounding_box(), p.locator("#hub-clear").bounding_box(), p.locator(CARD).first.bounding_box()
+        assert chips["y"] + chips["height"] <= first["y"] and clear["y"] + clear["height"] <= first["y"] + 1, (chips, clear, first)
+        assert abs(chips["y"] + chips["height"] / 2 - clear["y"] - clear["height"] / 2) <= 4 and chips["x"] + chips["width"] <= clear["x"], (chips, clear)     # one line
+        p.locator("#hub-clear").click()
+        p.wait_for_function("!document.querySelector('#hub-chips button')")
+        p.locator('.sc-v3-bar [data-v3="search"]').click()
+        p.locator("#hub-q").fill("Reyes")
+        p.wait_for_function("document.querySelector('#hub-chips [data-id=q]')")
+        field, first = p.locator("#hub-q").bounding_box(), p.locator("#hub-rows").bounding_box()
+        assert p.locator("#hub-chips").is_hidden() and 0 <= first["y"] - field["y"] - field["height"] <= 24, (field, first)       # the open field says it already
+        assert not p.errors
+    finally:
+        c.close()
+
+
 def test_search_opens_from_the_top_bar_and_filters_the_cards(browser, v3):
     """Dec 23: the two-row head hid the field, so the top bar's search button did nothing"""
     c, p = nba(browser, v3, 390)
