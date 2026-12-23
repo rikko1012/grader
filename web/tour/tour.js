@@ -116,7 +116,7 @@
     if (mode === 'strip') {
       const w = knob.firstElementChild.offsetWidth, on = F.sat, n = on.length, end = W - pad - (big ? 20 : 13), gap = Math.min(big ? 54 : 40, (end - pad - w - 40) / Math.max(1, n - 1));
       to(F.y, H / 2); to(F.kx, pad + w / 2 - (big ? 0 : 4)); to(F.pr, 0); if (Math.abs(F.b.x) < 1) F.bx = W * .6;
-      beads.forEach((b, i) => { const low = i === F.low; b.on = 1; b.out = 0; if (i < n) sit(b, on[i], low); else look(b); to(b.r, low ? big ? 18 : 13 : 0); to(b.x, end - Math.max(0, n - 1 - i) * gap); to(b.s, i < n ? 100 : 0); });
+      beads.forEach((b, i) => { const low = i === F.low; b.on = 1; b.out = 0; if (i < n) sit(b, on[i], low); else look(b); to(b.r, low ? big ? 18 : 10 : 0); to(b.x, end - Math.max(0, n - 1 - i) * gap); to(b.s, i < n ? 100 : 0); });
       return;
     }
     if (mode === 'plan') {

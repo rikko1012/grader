@@ -34,7 +34,7 @@
 :is(.have,.links a,.law a,.fine button):active{opacity:.55}
 .again,.vd,.pull{display:none}
 [data-stage=door] .again{display:block;position:absolute;inset:0;z-index:3;cursor:grab;touch-action:none}
-[data-stage=door] .pull{display:block;position:absolute;left:0;right:0;bottom:0;text-align:center;color:var(--dim);font:400 12.5px/17px var(--body)}
+[data-stage=door] .pull{display:block;position:absolute;left:0;right:0;bottom:0;text-align:center;color:var(--mut);font:400 12.5px/17px var(--body)}
 [data-stage=door] .legend{bottom:20px;justify-content:center;font-size:13.5px}
 [data-stage=door] .vd{display:block;position:absolute;left:0;right:0;z-index:1;pointer-events:none}
 .vd>div{display:flex;align-items:center;justify-content:center;gap:14px;opacity:0;transition:opacity .2s}
@@ -47,12 +47,12 @@
 .vd .g.C{background:#2b2010;box-shadow:inset 0 0 0 1.5px rgba(245,165,36,.55),0 12px 34px rgba(245,165,36,.16)}
 .vd .g.L{font-size:19px;padding:0 12px}
 .vd b{display:block;font:800 36px/38px var(--head);letter-spacing:-.035em;font-feature-settings:"tnum";white-space:nowrap}
-.vd em{margin-left:7px;font:600 15px/1 var(--body);letter-spacing:0;color:rgba(255,255,255,.72);font-style:normal}
-.vd small{display:block;margin-top:1px;color:rgba(255,255,255,.8);font:500 14.5px/20px var(--body);white-space:nowrap}
-.vd i{font-style:normal;font-weight:700;color:var(--under)}.vd i.o{color:var(--over)}
+.vd em{margin-left:7px;font:600 15px/1 var(--body);letter-spacing:0;color:rgba(255,255,255,.9);font-style:normal}
+.vd small{display:block;margin-top:1px;color:rgba(255,255,255,.95);font:500 14.5px/20px var(--body);white-space:nowrap}
+.vd i{font-style:normal;font-weight:700;color:#b5deff}.vd i.o{color:#ffdcc0}
 /* the side the grader did not take keeps its name, so the two sides of the line explain themselves */
 #field[data-mode=door] .half{transition:opacity .35s}
-#field[data-mode=door][data-take=over] .half.under,#field[data-mode=door][data-take=under] .half.over{opacity:.42;transform:none}
+#field[data-mode=door][data-take=over] .half.under,#field[data-mode=door][data-take=under] .half.over{opacity:.6;transform:none}
 #field[data-mode=door] .half svg{display:none}
 #field[data-mode=door] .half b{font-size:22px;line-height:27px}
 @container (max-height:259px){[data-stage=door] .legend,#field[data-mode=door] .half small{display:none}#field[data-mode=door] .half b{font-size:19px}}
@@ -74,7 +74,7 @@
 .wire img{position:absolute;left:50%;top:-32px;margin-left:-32px;border-radius:16px;box-shadow:0 0 0 4px #0b0c10,0 14px 34px rgba(0,0,0,.55)}
 .hello{position:relative;margin-top:calc(var(--line) + 4px);padding:0 calc(var(--pad) + 6px);text-align:center}
 .hello h2{font:800 30px/35px var(--head);letter-spacing:-.03em;text-wrap:balance}
-.hello p{margin-top:7px;color:var(--mut);font:400 15.5px/22px var(--body);text-wrap:balance}
+.hello p{margin-top:7px;color:#cbd4e0;font:400 15.5px/22px var(--body);text-wrap:balance}
 #in .known,[data-known] #in .new,#in .nomem,[data-account] #in :is(.new,.known,.any){display:none}
 [data-known]:not([data-account]) #in .known{display:inline}
 [data-account] #in span.nomem{display:inline}[data-account] #in p.nomem{display:block}[data-account] #in .alt.nomem{display:flex}
