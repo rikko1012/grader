@@ -381,7 +381,13 @@ def _cs2_board(srv):
         if rec is None or not (rec.get("scout") or {}).get("side"):
             continue
         out.append((book, rid, x, rec))
-    return out
+    return _as_read("cs2", out)
+
+
+def _as_read(sport, rows):
+    """std-1: the same rows with the letters members read on the board (none on a side line, a lower one where the side pays less)."""
+    import grade_every
+    return [r[:3] + (rec,) for r, rec in zip(rows, grade_every.for_slips(sport, [r[3] for r in rows]))]
 
 
 # ============================================================================================================ LoL
@@ -504,7 +510,7 @@ def _lol_rankings(h, srv, q):
             rec = json.loads(x["rec"])
             if (rec.get("scout") or {}).get("side"):
                 rows.append((book, rid, x, rec))
-        out["softest_tonight"] = L.softest_tonight(lg, rows)
+        out["softest_tonight"] = L.softest_tonight(lg, _as_read("lol", rows))
         return out
     return _send(h, srv, ("ws_research_def", "lol", stat, role_), _compute(fn), RANK_TTL)
 

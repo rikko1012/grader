@@ -199,11 +199,11 @@ def cs2_row(r, st, prop=None):
     return _cs2_lean(r)
 
 
-def _std_rows(rows):
+def _std_rows(rows, beside=()):
     """std-1: the letters members read, on the board's own row shape: Lean, 0U on another line than the prop's standard one, the lower
     letter where the side pays less than a standard pick. The same list where nothing changes."""
     import workspace_api
-    got = workspace_api.shown_letters(rows)
+    got = workspace_api.shown_letters(rows, beside)
     if not got:
         return rows
     out = []
@@ -219,20 +219,21 @@ def _std_rows(rows):
     return out
 
 
-def cs2_rows(rows, st=None):
-    rows = _std_rows(rows)
+def cs2_rows(rows, st=None, beside=()):
+    """beside: both apps' rows, so a prop's standard line is named as on the main board (std-1)."""
+    rows = _std_rows(rows, beside)
     st = state("cs2") if st is None else st
     if not held(st) and not st.get("stats"):
         return rows
     return [cs2_row(r, st) for r in rows or []]
 
 
-def cs2_board(doc):
+def cs2_board(doc, beside=()):
     """board_payload(book) as members see it: held rows as Lean, 0U; letter_hold carries the banner. The board itself, the
     logged forecasts and BOARD are untouched (a new dict)."""
     if not isinstance(doc, dict):
         return doc
-    rows = _std_rows(doc.get("rows"))
+    rows = _std_rows(doc.get("rows"), beside)
     if rows is not doc.get("rows"):
         doc = dict(doc, rows=rows)
     st = state("cs2")
@@ -309,10 +310,8 @@ def std_card(res, rows, line, line_type="standard"):
     if mine:
         lines = standard_line.Lines([standard_line.entry(wa.record_of(x)) for x in mine])
         numbers = lines.numbers()
-        for bk in {wa._book(x) for x in mine}:
-            own = [x for x in mine if wa._book(x) == bk]
-            got = wa.shown_letters(own)
-            lower.update({float(x["line"]): got[id(x)] for x in own if id(x) in got and got[id(x)].get("grade") in LETTERS})
+        got = wa.shown_letters(mine)
+        lower = {float(x["line"]): got[id(x)] for x in mine if id(x) in got and got[id(x)].get("grade") in LETTERS}
     named = str(line_type or "standard").lower() in standard_line.NAMED
 
     def side_line(n):

@@ -130,6 +130,35 @@ def test_the_cs2_rows_whose_letter_members_do_not_read(monkeypatch):
     assert wa.shown_letters([std, demon, *ud, low]) == {}
 
 
+def test_a_one_sided_line_reads_beside_the_other_apps_standard_line():
+    """An Underdog "higher only" line at another number than PrizePicks' standard one: a side line, as on the main board."""
+    std, only = raw(1, 30.5), raw(2, 26.5, "A", .7, "underdog", higher=1.0, under_available=False)
+    assert wa.shown_letters([only]) == {} and wa.shown_letters([only], [std])[id(only)]["std"]["line"] == 30.5
+    assert wa.shown_letters([only], [dict(only)]) == {}                # its own copy beside it says nothing new
+    assert lc.cs2_board({"rows": [only]}, [std, only])["rows"][0]["grade"] == "LEAN"
+
+
+def test_the_old_slip_studio_reads_one_shared_copy(monkeypatch):
+    import server
+    made = []
+    doc = {"rows": [raw(1, 30.5), raw(2, 36.5, "A+", .8, kind="demon")], "version": "v"}
+    monkeypatch.setattr(server, "_GB", {})
+    monkeypatch.setattr(server, "_beside", lambda: [])
+    monkeypatch.setattr(server, "board_payload", lambda book: made.append(book) or doc)
+    monkeypatch.setattr(server, "_closing_observe", lambda *a: None)
+    got = server.studio_board("prizepicks")
+    assert [r["grade"] for r in got["rows"]] == ["B+", "LEAN"] and server.studio_board("prizepicks") is got and made == ["prizepicks"]
+    assert server.graded_board("prizepicks") is doc                    # the main board and the logs keep the model's own rows
+
+
+def test_the_softest_defenses_list_names_the_letters_on_the_board():
+    import research_api
+    std, demon, low = prop()
+    got = research_api._as_read("nba", [("prizepicks", "o1", {}, std), ("prizepicks", "o2", {}, demon), ("underdog", "o3", {}, low)])
+    assert [r[3]["scout"]["grade"] for r in got] == ["B+", None, "Lean"] and got[0][:3] == ("prizepicks", "o1", {})
+    assert (ROOT / "research_api.py").read_text(encoding="utf-8").count("_as_read(") == 3
+
+
 def test_a_post_is_never_drafted_from_a_side_line_or_a_letter_before_its_payout(db, monkeypatch):  # noqa: F811
     add(db, 1, "good", "kills", 27.5, "underdog", "More", 0.608, "B", 0.5)
     add(db, 2, "cheap", "kills", 27.5, "underdog", "More", 0.608, "B", 0.5)

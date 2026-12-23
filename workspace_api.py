@@ -624,21 +624,27 @@ def record_of(x):
                       "reason": x.get("unavailable") if isinstance(x.get("unavailable"), str) else None}}), x)   # os-3: grader values untouched
 
 
-def shown_letters(rows):
-    """std-1: {id(row): the scout block members read} for the CS2 board rows (one app's, in their own shape) whose letter is not the one
-    on the row: none on another line than the prop's standard one, a lower one where its side pays less than a standard pick. Only props
+def shown_letters(rows, beside=()):
+    """std-1: {id(row): the scout block members read} for the CS2 board rows (in their own shape; beside: the other app's rows, which
+    help to name a prop's standard line and are not answered for) whose letter is not the one on the row: none on another line than the prop's standard one, a lower one where its side pays less than a standard pick. Only props
     where that can happen are read again. The rows, their saved forecasts and the pick log keep the model's letter."""
     if not grade_every.enabled() or not grade_every.reread("cs2"):
         return {}
-    by, out = {}, {}
+    by, out, mine = {}, {}, {(_book(x), x.get("id")) for x in rows or ()}
+    key = lambda x: (x.get("player_id") or _nick(x), x.get("prop"), x.get("scope") or "12")     # for_slips splits it by match
     for x in rows or ():
-        by.setdefault((_book(x), x.get("player_id") or _nick(x), x.get("match_slug") or x.get("start"), x.get("prop"), x.get("scope") or "12"), []).append(x)
-    for xs in by.values():
-        plain = len(xs) == 1 and line_type_of(xs[0]) == "standard" and not any(
+        by.setdefault(key(x), []).append(x)
+    more = {}
+    for x in beside or ():
+        if (_book(x), x.get("id")) not in mine and key(x) in by:
+            more.setdefault(key(x), []).append(x)
+    for k, xs in by.items():
+        plain = len(xs) == 1 and line_type_of(xs[0]) == "standard" and _offered(xs[0], "over") and _offered(xs[0], "under") and not any(
+            _book(y) == _book(xs[0]) for y in more.get(k, ())) and not any(
             isinstance(xs[0].get(k), (int, float)) and xs[0][k] < grade_every.SHORT for k in ("higher", "lower"))
         if plain or not any(x.get("grade") in lc.LETTERS for x in xs):
             continue
-        recs = [record_of(x) for x in xs]
+        recs = [record_of(x) for x in xs + more.get(k, [])]
         for x, was, now in zip(xs, recs, grade_every.for_slips("cs2", recs)):
             sc, side = now["scout"], now["scout"].get("side")
             if x.get("grade") not in lc.LETTERS or sc.get("grade") == was["scout"].get("grade"):

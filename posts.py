@@ -78,11 +78,10 @@ def _letters_of_saved(p):
 
 
 def drafts(board_rows, book, db_path, now=None, min_grade="B-", lines=None):
-    """{"drafts": [...], "skipped": [...]} for one platform's current board rows. Read-only on the pick log. lines: every row of that
-    board when board_rows is only a part of it (which line of a prop is its standard one shows only beside the others)."""
+    """{"drafts": [...], "skipped": [...]} for one platform's current board rows. Read-only on the pick log. lines: every row of both
+    apps' boards (which line of a prop is its standard one shows only beside the others)."""
     import workspace_api
-    shown = workspace_api.shown_letters(list({id(r): r for r in [*(board_rows or ()), *(lines or ())]
-                                              if (r.get("book") or "underdog") == book}.values()))
+    shown = workspace_api.shown_letters(board_rows, lines or ())
     now = now or datetime.now(timezone.utc)
     allowed = LETTERS[:LETTERS.index(min_grade) + 1] if min_grade in LETTERS else LETTERS
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
