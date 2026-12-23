@@ -357,6 +357,7 @@ class Observer:
             raise ValueError("duration")
         who, team, pos, combo, player_league = self.refs[person]
         begins, status, away, home, cross, fixture_league = self.refs[game]
+        combo = cross or pp_wager.is_combo(combo, who, team, away, home, stat) if combo else combo
         created_ok = (
             status == "created" and self.created and upcoming and fixture_league == match[1]
             and player_league == self.refs[league] and not cross
