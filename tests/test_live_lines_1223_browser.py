@@ -19,7 +19,7 @@ sync_api = pytest.importorskip("playwright.sync_api")
 PHONE = {"width": 402, "height": 778}
 DESK = {"width": 1440, "height": 900}
 ROW = "#hub-rows>tr[data-record][data-sc]"
-SHOWN = """()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(tr=>[tr.dataset.record,tr.querySelector('.h-c-line').innerText.trim().split(/\\s/)[0]])"""
+SHOWN = """()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(tr=>[tr.dataset.record,(tr.querySelector('.h-c-line').textContent.match(/[\\d.]+/)||[''])[0]])"""
 TOP = """()=>{const c=document.getElementById('hub-center'),s=c&&c.scrollHeight>c.clientHeight+2&&getComputedStyle(c).overflowY!=='visible'?c:document.scrollingElement,t=s===c?c.getBoundingClientRect().top:0;
  const r=[...document.querySelectorAll('#hub-rows>tr[data-record]')].find(x=>x.getBoundingClientRect().bottom>t+1);return [r.dataset.record,Math.round(r.getBoundingClientRect().top),Math.round(s.scrollTop)]}"""
 DOWN = """()=>{const c=document.getElementById('hub-center'),s=c&&c.scrollHeight>c.clientHeight+2&&getComputedStyle(c).overflowY!=='visible'?c:document.scrollingElement;s.scrollTop=900}"""
@@ -71,13 +71,15 @@ def board(big, quick, monkeypatch):  # noqa: F811
 
 
 class Page:
-    def __init__(self, browser, env, size=PHONE, block=None, **ctx):  # noqa: F811
+    def __init__(self, browser, env, size=PHONE, block=None, at=None, **ctx):  # noqa: F811
         self.c = browser.new_context(viewport=size, **ctx)
         self.c.add_cookies([{"name": whop_auth.COOKIE, "value": "good-live", "url": env.url}])
         self.c.add_init_script("""try{localStorage.setItem('scout-tour-v1','seen')}catch(e){}
           window.__hide=v=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>v});document.dispatchEvent(new Event('visibilitychange'))};""")
         self.c.route("https://**/*", lambda r: r.abort())
         self.p = self.c.new_page()
+        if at:
+            self.p.clock.set_fixed_time(at)
         self.errs, self.reads = [], []
         self.p.on("pageerror", lambda e: self.errs.append(str(e)))
         self.p.on("response", lambda r: self.reads.append((r.status, r.url.split("/api/upgrade/", 1)[1])) if "/api/upgrade/" in r.url else None)
@@ -94,7 +96,7 @@ class Page:
         return [r for r in self.asked("board") if r[0] == 200 and not r[1].startswith("board-first")]
 
     def shows(self, rid, line, ms=9000):
-        self.p.wait_for_function("([k,v])=>{const t=document.querySelector(`#hub-rows>tr[data-record=\"${k}\"] .h-c-line`);return t&&t.innerText.trim().split(/\\s/)[0]===v}",
+        self.p.wait_for_function("([k,v])=>{const t=document.querySelector(`#hub-rows>tr[data-record=\"${k}\"] .h-c-line`);return t&&(t.textContent.match(/[\\d.]+/)||[''])[0]===v}",
                                  arg=[rid, line], timeout=ms)
 
     def __enter__(self):
@@ -164,12 +166,11 @@ def test_with_filters_on_only_what_fits_them_shows(engine, board):
 
 
 def test_an_open_card_stays_open_and_takes_the_new_line(engine, env, quick, monkeypatch):  # noqa: F811
-    fast = lambda: ([setattr(server, "BOARD_TTL", 0)], fresh())
     with Page(engine, env) as g:
         p = g.p
         rid = p.evaluate("()=>document.querySelector('#hub-rows>tr[data-record] .h-player').dataset.id")
         p.evaluate("()=>document.querySelector('#hub-rows>tr[data-record] .h-player').click()")
-        p.wait_for_function("()=>!document.getElementById('hub-card').hidden&&!!document.querySelector('#hub-detail .v3p-top,#hub-detail .v3p')", timeout=20000)
+        p.wait_for_function("()=>!document.getElementById('hub-card').hidden&&!document.querySelector('#hub-detail .h-detail-loading')&&document.getElementById('hub-detail').textContent.length>200", timeout=20000)
         p.wait_for_timeout(800)
         book, oid = rid.split("|")[1:]
         r = next(x for x in env.rows if x["book"] == book and str(x.get("id", "")).endswith(oid.split(":")[-1]))
@@ -180,7 +181,7 @@ def test_an_open_card_stays_open_and_takes_the_new_line(engine, env, quick, monk
         while time.time() - t0 < 15 and f"{old + 1:g}" not in p.evaluate("()=>document.getElementById('hub-detail').innerText"):
             fresh()
             p.wait_for_timeout(400)
-        assert f"{old + 1:g}" in p.evaluate("()=>document.getElementById('hub-detail').innerText"), fast
+        assert f"{old + 1:g}" in p.evaluate("()=>document.getElementById('hub-detail').innerText")
         assert not p.evaluate("()=>document.getElementById('hub-card').hidden") and not g.errs
 
 
@@ -237,13 +238,18 @@ def test_a_bad_answer_keeps_the_board_and_the_ordinary_read_goes_on(engine, boar
 
 
 def test_the_board_at_rest_is_the_same_page_with_the_switch_off(engine, board, monkeypatch):
-    look = """()=>({rows:document.querySelector('#hub-rows').outerHTML.replace(/\\d+m ago|Just now/g,''),box:[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(r=>{const b=r.getBoundingClientRect();return [b.x,b.width,b.height]})})"""
-    with Page(engine, board) as g:
+    look = """()=>({rows:[...document.querySelectorAll('#hub-rows>tr')].map(t=>t.outerHTML),box:[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(r=>{const b=r.getBoundingClientRect();return [b.x,b.width,b.height]})})"""
+    at = time.time() + 2
+    monkeypatch.setattr(server.Handler, "date_time_string", lambda self, t=None: BaseHTTPRequestHandler.date_time_string(self, at))
+    with Page(engine, board, at=at) as g:
         on = g.p.evaluate(look)
         assert g.asked("live")
     monkeypatch.setenv("SCOUT_LIVE_LINES", "0")
-    with Page(engine, board) as g:
+    with Page(engine, board, at=at) as g:
         off = g.p.evaluate(look)
         g.p.wait_for_timeout(2500)
         assert not g.asked("live") and not g.errs
-    assert on == off
+    assert on["box"] == off["box"] and len(on["rows"]) == len(off["rows"])
+    for a, b in zip(on["rows"], off["rows"]):
+        i = next((n for n, (x, y) in enumerate(zip(a, b)) if x != y), None)
+        assert a == b, (a[max(0, i - 60):i + 80], b[max(0, i - 60):i + 80])

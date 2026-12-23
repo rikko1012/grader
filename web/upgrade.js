@@ -293,7 +293,7 @@
   }
   /* live-1223 (SCOUT_LIVE_LINES, the page part web/v3/live-lines.js): a page that holds a board asks for what changed since its version
      and works out the next one. held = {v, doc} from the last read. null = no such answer (off, too old, did not fit): read the whole board. */
-  const LIVE = { off: false, books: new Map() };
+  const LIVE = { off: false, rest: 0, books: new Map() };
   const liveVersion = (etag) => (/[0-9a-f]{24}/.exec(etag || "") || [null])[0];
   const liveOn = () => !LIVE.off && !!window.ScoutLiveSteps && !TOKEN;
   function liveHold(etag, doc) {                                       /* own copies of the lists: the page sorts and cuts its own */
@@ -304,8 +304,8 @@
     return { v, doc: copy };
   }
   async function liveRead(board, held) {
-    if (!held || !liveOn() || SESSION.ended || SESSION.changed) return null;
-    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 6000);
+    if (!held || !liveOn() || SESSION.ended || SESSION.changed || performance.now() < LIVE.rest) return null;
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 4000);
     try {
       const r = await fetch(API + "live?board=" + encodeURIComponent(board) + "&since=" + held.v, { signal: ctl.signal, credentials: "same-origin", cache: "no-store" });
       if (r.status === 404) LIVE.off = true;
@@ -315,7 +315,7 @@
       if (d.same) return d.to === held.v ? { same: true } : null;
       const next = window.ScoutLiveSteps.apply(held, d.steps);
       return next.v === d.to ? { doc: next.doc, etag: '"' + next.v + '"', rows: next.rows } : null;
-    } catch (e) { return null; }
+    } catch (e) { LIVE.rest = performance.now() + 30000; return null; }          /* late or odd: whole boards for half a minute */
     finally { clearTimeout(t); }
   }
   /* one app's own tab the same way (book-board): the copies of the app on screen only */

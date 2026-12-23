@@ -2186,10 +2186,10 @@ export function mount(C) {
   /* ---- live-1223 (SCOUT_LIVE_LINES, web/v3/live-lines.js asks): a line an app moved is on screen seconds after the server knows it. Only the
      rows that changed are drawn again, each where it stands: the order on screen holds until the member sorts, filters, refreshes or is back
      at the top of the list, and what is being read keeps its place on the screen. ---- */
-  let boardOrder=null,orderHeld=false,pressedAt=0,scrolledAt=0;
+  let boardOrder=null,orderHeld=false,pressedAt=-1e6,scrolledAt=-1e6;
   const LINES_ON=()=>!!window.ScoutLive;
-  for(const t of ['pointerdown','keydown'])document.addEventListener(t,()=>{pressedAt=Date.now();},{passive:true,capture:true});
-  document.addEventListener('scroll',()=>{scrolledAt=Date.now();},{passive:true,capture:true});
+  for(const t of ['pointerdown','keydown'])document.addEventListener(t,()=>{pressedAt=performance.now();},{passive:true,capture:true});
+  document.addEventListener('scroll',()=>{scrolledAt=performance.now();},{passive:true,capture:true});
   const scroller=()=>{const c=$('hub-center');return c&&c.scrollHeight>c.clientHeight+2&&getComputedStyle(c).overflowY!=='visible'?c:document.scrollingElement;};
   function holdOrder(list){
     if(!LINES_ON())return list;
@@ -2213,7 +2213,7 @@ export function mount(C) {
     const fix=()=>{for(const [id,y] of marks){const n=document.querySelector(`#hub-rows>tr[data-record="${CSS.escape(id)}"]`);if(!n)continue;
       const d=n.getBoundingClientRect().top-y;if(Math.abs(d)>.5)c.scrollTop+=d;return;}};
     fix();
-    const seen=scrolledAt;requestAnimationFrame(()=>{if(scrolledAt===seen||Date.now()-pressedAt>1000)fix();});      /* v3 finishes its rows before this frame */
+    const seen=scrolledAt;requestAnimationFrame(()=>{if(scrolledAt===seen||performance.now()-pressedAt>1000)fix();});      /* v3 finishes its rows before this frame */
   }
   const keepPlaceIfHeld=draw=>orderHeld?keepPlace(draw):draw();
   function showLive(sports,before){
@@ -2241,7 +2241,7 @@ export function mount(C) {
     edgeIfStale(sports);
   }
   /* never under a moving finger: the change waits until the list rests (at most 4 s) */
-  const atRest=async()=>{const t=Date.now();while(Date.now()-scrolledAt<250&&Date.now()-t<4000)await new Promise(r=>setTimeout(r,120));};
+  const atRest=async()=>{const t=performance.now();while(performance.now()-scrolledAt<250&&performance.now()-t<4000)await new Promise(r=>setTimeout(r,120));};
   const tabBooks=()=>{const p=isExtra(H.book)&&H.section==='board'&&EXTRA.find(x=>x.id===H.book);return p?visibleSports().filter(s=>p.sports.includes(s)).map(s=>s+':'+H.book):[];};
   window.scoutLiveHooks={api,say:C.say,now:C.serverNow,held:C.heldVersion,label:p=>C.PLATFORMS[p]?.label||EXTRA.find(x=>x.id===p)?.label||p,
     on:()=>isOpen()&&(H.section==='board'||cardOpen()),
@@ -2256,7 +2256,8 @@ export function mount(C) {
     }};
   window.ScoutLive?.start(window.scoutLiveHooks);
   function requestBoard(s,force,live){
-    if(boardRequests.has(s))return boardRequests.get(s);
+    const going=boardRequests.get(s);
+    if(going)return going.live&&!live?going.then(()=>requestBoard(s,force)):going;       /* a small question on its way never stands in for a read */
     const b=R.boards[s],hint=slateHints.get(s);
     const freshInventory=hint&&hint.at>b.at&&Date.now()-hint.at<120000;
     const task=Promise.resolve().then(()=>C.loadBoard(s,force||freshInventory,live)).finally(()=>{
@@ -2279,6 +2280,7 @@ export function mount(C) {
         },95);
       }
     });
+    task.live=!!live;
     boardRequests.set(s,task);
     return task;
   }
@@ -5623,7 +5625,7 @@ export function mount(C) {
     H.research=window.ScoutResearch.create({H,R,C,SPORTS,api,esc,when,allowed,gradeOrder,SORT_KEYS,EXTRA,key,boardFilter,matches,ready:()=>preferencesReady,
       welcome,exchanges,noteDeadline,openBoardLines:()=>liveOf(boardSource()),
       checkingSport:s=>!!(discovering||discoveryTimer||discoveryDeferred)&&waitForSport(s),
-      gameKey,playerKey,mxRow,section,unavailableReason,refresh:()=>{if(Date.now()-pressedAt<2000)orderHeld=false;paintBoard();},filters,savePreferences,openCard,actions,cardOpen,
+      gameKey,playerKey,mxRow,section,unavailableReason,refresh:()=>{if(performance.now()-pressedAt<2000)orderHeld=false;paintBoard();},filters,savePreferences,openCard,actions,cardOpen,
       async buildView(rows,options,progress,present,label){
         if(bmBusy())return;
         H.generating=true;bmBusyMark(true);
