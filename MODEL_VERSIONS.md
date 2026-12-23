@@ -1,12 +1,38 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-23 - `ap-2`: the new grades read right (`grade_every.py`)
+
+Seen on the live site an hour after ap-1, fixed here:
+
+- **DraftKings tab:** 8,093 NBA lines had no stake. ESPN sends those lines without an offered side; "3+" is now read as an Over and a two-way line as
+  both. The line's own offer block goes out unchanged, so it still cannot be added to a slip. The shorter price sets the letter where the side is unnamed.
+- **Projection against the pick:** about 2,500 rows on one board. One projection per prop now: our number drawn 80% to the centre the book prices imply, as a typical
+  game (half the results above, half below) on low lines. On lines settled Dec 1-22 it missed by less in every sport:
+
+| miss in spreads | lines | our number alone | ap-2 |
+|---|---|---|---|
+| NBA with prices | 7,920 | 0.876 | 0.849 |
+| NFL with prices | 7,722 | 0.876 | 0.785 |
+| tennis with prices | 2,860 | 0.648 | 0.613 |
+| soccer | 3,542 | 0.834 | 0.802 |
+| CS2 | 5,864 | 0.832 | 0.831 |
+
+- **Side of the pick, same lines:** tennis 56.5% -> 58.6% (prices) and 53.7% -> 56.7% (own results); Dota own results 54.1% -> 64.7% (981 lines, few); NFL, NBA, CS2,
+  college and hockey unchanged within luck (-0.5 to +0.4 points). CS2, LoL and tennis own results alone never earn a letter (they won 49-50%).
+- **Held model chances:** where a model's chance and its own projection disagree ("Models differ") both count, so those college rows are Leans again, not B or B+.
+- **Card text:** about 3,700 cards said "Stakes remain 0" or "No stake" beside a stake. They now say what the chance is.
+- **More props with a real number:** the same player under two spellings ("Dierre Hill" / "Dierre Hill Jr.") shares his results; a half or a quarter, Underdog's NFL
+  fantasy points and PrizePicks' two-player lines are read from the full game or both players. NFL lines with no number of their own: 244 -> 54.
+- **NBA letters from prices stop at B** in every case.
+- **Undo:** as ap-1.
+
 ## 2026-12-23 - `ap-1`: a grade and a stake on every line (`grade_every.py`, owner's order)
 
 Owner: "we need to have every single player prop available with a model grade and stake no expectations". Until now a line the sport's own model left
-open showed "No grade" and no stake: 14,730 of 18,843 board lines at 08:17Z on Dec 23.
+open showed "No grade" and no stake: 14,795 of 18,845 board lines at 08:17Z on Dec 23; 833 more had a side the app does not offer.
 
 - **What members see:** every board line, every app's tab, every price-only line and every card has a side, a chance, a grade and a stake. A line a
-  model already grades keeps its number, letter and stake to the byte.
+  model already grades keeps its number, letter and side; where the model gave it 0U it now shows the owner's table stake.
 - **What stays apart:** saved forecasts, Auto-build, Slip Studio, prop of the day, alerts, posts, the pick log and results read the models' own board as
   before. The new rows carry `scout.ga` (nothing picks them) and `scout.ap` (how the chance was made). They sort after the models' own rows.
 - **How a chance is made** (one read per prop, so two apps never show opposite sides of one line): the model's own chance where any app has it at this
