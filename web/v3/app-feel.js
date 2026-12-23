@@ -9,8 +9,8 @@
      6. typing: the header stays, the right keys show, the keyboard goes when the list moves
      7. ScoutV3.tick(kind): a small haptic, once the native side knows it
    Everything that moves is transform / opacity through the Web Animations API, so it can be caught half-way and leaves no style behind.
-   State first: the page has already closed what is still sliding away; only a finger, a scrim or a Close button slides first and then
-   presses the page's own control. Reduced motion: nothing moves. Styles: app-feel.css. */
+   State first: the page has already closed what is still sliding away; only a finger, a scrim, a Close button or a card's Back slides
+   first and then presses the page's own control. Reduced motion: nothing moves. Styles: app-feel.css. */
 (function () {
   'use strict';
   var W = window, D = document, root = D.documentElement, V = W.ScoutV3;
@@ -271,6 +271,7 @@
   /* ---------------------------------------------------------------- the finger, for all of the above */
   var touch = null;
   on(D, 'touchstart', function (e) {
+    if (card) card.gone();                                                 /* a card on its way out is closed before this touch does anything */
     if (!root.hasAttribute('data-fe-finger')) root.setAttribute('data-fe-finger', '');
     falling.slice().forEach(function (s) { if (Date.now() - s.fell > 60) rest(s); });
     sheets.forEach(function (s) {
@@ -315,10 +316,10 @@
     var hubby = false;
     list.forEach(function (r) {
       var n = r.target;
-      if (r.type === 'childList' || n.id === 'hub-card' || /^hub-[a-z]+-section$/.test(n.id)) hubby = true;
+      if (n.id === 'hub-card' || /^hub-[a-z]+-section$/.test(n.id)) hubby = true;
       else if (n.nodeName === 'DIALOG' || n.id === 'sc-v3-more' || n.id === 'sc-bell' || n.id === 'sc-help' || n.id === 'hub-filter-pop' || n.id === 'hub-views-pop') sheetChanged(n);
     });
-    if (hubby && change) change(list);
+    if (hubby && change) change();
   });
   seer.observe(D.body, {attributes: true, attributeFilter: ['hidden', 'open'], subtree: true});
 
@@ -328,67 +329,62 @@
     if (!center || !panel || !detail || !bar || !tabs) return;
 
     /* 2. the card. halt() leaves the page exactly as the hub has it */
-    var dim = make('fe-dim'), moves = [], copy = null, look = null, open = !panel.hidden, over = false, rows = [];
+    var CLOSE = '[data-hub="card-close"]', dim = make('fe-dim'), moves = [], out = false, open = !panel.hidden, visit = false;
     dim.hidden = true;
     hub.insertBefore(dim, panel);
     function halt() {
       moves.forEach(function (m) { m.stop(); });
       moves = [];
-      if (copy) { copy.remove(); copy = null; }
       dim.hidden = true;
-      if (bar.style.zIndex) bar.style.zIndex = '';
+      if (panel.style.pointerEvents) panel.style.pointerEvents = '';
     }
-    /* n: the card or what is left of it; from / to: how far off to the right it is, 0 to 1. The board goes a quarter as far and darkens */
-    function slide(n, from, to, ms) {
+    /* from (none: where it stands) / to: how far off to the right the card is, 0 to 1. The board goes a quarter as far and darkens. All
+       sizes are read before anything is written */
+    function slide(from, to, ms, done) {
+      var r = panel.getBoundingClientRect(), h = hub.getBoundingClientRect(), high = bar.offsetHeight, over = r.top < h.top - 4;        /* it has a header of its own and covers ours */
+      if (from == null) from = Math.max(0, Math.min(1, (r.left - h.left) / (r.width || 1)));
+      halt();
+      dim.style.top = over ? -high + 'px' : '';
       dim.hidden = false;
-      moves = [run(n, [{translate: from * 100 + '% 0'}, {translate: to * 100 + '% 0'}], ms, EASE, halt),
+      moves = [run(panel, [{translate: from * 100 + '% 0'}, {translate: to * 100 + '% 0'}], ms, EASE, done),
         run(dim, [{opacity: .5 * (1 - from)}, {opacity: .5 * (1 - to)}], ms)];
       (over ? [center, bar] : [center]).forEach(function (b) { moves.push(run(b, [{translate: -24 * (1 - from) + '% 0'}, {translate: -24 * (1 - to) + '% 0'}], ms)); });
     }
-    /* before any press that may close it: where the card stands and is scrolled to, and the parts of it beside #hub-detail */
-    function note() {
-      if (panel.hidden || still()) { look = null; return; }
-      var r = panel.getBoundingClientRect(), h = hub.getBoundingClientRect();
-      look = {x: (r.left - h.left) / (r.width || 1), y: r.top - h.top, w: r.width, h: r.height, top: detail.scrollTop,
-        rows: rows.filter(function (n) { return n.isConnected; }).map(function (n) { return [n, n.scrollLeft, n.scrollTop]; }),
-        parts: [].map.call(panel.children, function (n) { return n === detail ? null : n.cloneNode(true); })};
+    /* moved: the card came with another page (a pick out of My slip): its Back leads to that page, not to the board under it */
+    function arrive(moved) {
+      out = false; visit = moved;
+      if (still() || inPop) halt(); else slide(1, 0, 320, halt);
     }
-    on(panel, 'scroll', function (e) { if (e.target !== detail && rows.indexOf(e.target) < 0) rows.push(e.target); }, {capture: true, passive: true});
-    function arrive() {
-      halt(); rows = [];
-      if (still() || inPop) return;
-      over = panel.getBoundingClientRect().top < hub.getBoundingClientRect().top - 4;        /* it has a header of its own and covers ours */
-      dim.style.top = over ? -bar.offsetHeight + 'px' : '';
-      slide(panel, 1, 0, 320);
+    /* a finger closes the card: the card itself slides away from where it stands, and the page closes it when it is out of sight. Nothing is
+       copied, moved or styled again, so it starts with the finger and nothing of the card stays behind. What is pressed on the way finds it
+       closed: gone() comes first. Every other way out (the phone's Back, a key, the page itself) closes it at once. */
+    function goOut() {
+      if (out) return true;
+      if (panel.hidden || visit || still() || !detail.querySelector(CLOSE)) return false;
+      out = true;
+      slide(null, 1, 300, gone);
+      panel.style.pointerEvents = 'none';                    /* a quick tap is for the board under it */
+      return true;
     }
-    /* the hub has hidden the card and emptied it. Its own nodes, already out of the page, are what slides away: nothing is drawn twice, no id
-       is in the page twice but the box's (#hub-detail carries the card's look; it stands after the live one, which every lookup finds) */
-    function leave(gone, moved) {
-      var s = look;
-      look = null;
+    function gone() {
+      if (!out) return;
+      out = false;
+      var b = !panel.hidden && detail.querySelector(CLOSE);  /* (looked up now: the card may have been drawn again on the way) */
+      if (b) b.click();
       halt();
-      if (!s || !gone.length || moved || still() || inPop) return;
-      var box = detail.cloneNode(false);
-      copy = make(panel.className + ' fe-copy');
-      copy.inert = true;
-      copy.style.cssText = 'left:0;top:' + s.y + 'px;width:' + s.w + 'px;height:' + s.h + 'px';
-      gone.forEach(function (n) { box.appendChild(n); });
-      s.parts.forEach(function (n) {
-        if (n) [].forEach.call(n.querySelectorAll('[id]'), function (x) { x.removeAttribute('id'); });
-        copy.appendChild(n || box);
-      });
-      hub.insertBefore(copy, panel.nextSibling);
-      box.scrollTop = s.top;
-      s.rows.forEach(function (r) { r[0].scrollLeft = r[1]; r[0].scrollTop = r[2]; });
-      if (over) bar.style.zIndex = '89';
-      slide(copy, Math.max(0, Math.min(1, s.x)), 1, 300);
     }
 
     /* 4. pages: each comes back where it was left */
-    var PAGE = /^hub-[a-z]+-section$/, at = page(), left = {}, bringing = null, since = 0;
+    var PAGE = /^hub-[a-z]+-section$/, at = page(), left = {}, noted = '', bringing = null, since = 0;
     function page() { for (var n = center.firstElementChild; n; n = n.nextElementSibling) if (PAGE.test(n.id) && !n.hidden) return n.id; return ''; }
     /* measured from the page's own top: what stands above it (the Edge strip, the title) differs from page to page */
-    function keep() { var n = $(at); if (n && !bringing) left[at] = center.scrollTop > 0 ? center.scrollTop - n.offsetTop : null; }
+    function keep() {
+      var n = $(at);
+      if (!n || n.hidden) return;                            /* the page has turned already: the list stands where the new one put it */
+      if (!bringing) left[at] = center.scrollTop > 0 ? center.scrollTop - n.offsetTop : null;
+      noted = at;
+    }
+    on(center, 'scroll', function () { noted = ''; });         /* a place holds until the list moves */
     /* the first frames follow what the page still changes above it; a page that is still filling takes its place as soon as it is long
        enough, unless something else moves it first */
     function bring(id, from) {
@@ -408,6 +404,9 @@
     }
     function turn(id) {
       if (bringing) bringing();
+      /* the phone's own Back can turn the page before its place is read: an older place of ours is not where the member left it, and the hub
+         has put the board back by itself */
+      if (noted !== at) left[at] = null;
       at = id; since = Date.now(); soon(coolAll, 900);
       if (left[id] != null) bring(id, left[id]);
       if (!still() && !inPop) { var f = run(center, [{opacity: .3}, {opacity: 1}], 120, 'ease-out', function () { f.stop(); }); }
@@ -426,11 +425,19 @@
       }).observe(box, {childList: true});
     });
 
-    card = {note: note, keep: keep, tab: function (e, a) {
+    function mine(e) { e.preventDefault(); e.stopImmediatePropagation(); }
+    card = {gone: gone, keep: keep, back: function (e) {
+      if (!up(e.target, '#hub-card [data-af="back"],#hub-card ' + CLOSE) || !goOut()) return false;
+      mine(e);
+      return true;
+    }, flick: function (e) {                                  /* a pull down on the card's head, as the hub reads it */
+      var t = e.changedTouches[0], n = touch && touch.n;
+      if (e.type === 'touchend' && !e.touches.length && t && up(n, '#hub-card .h-card-head') && !up(n, 'button,a,select') && t.clientY - touch.y > 70 && goOut()) { lift(true); e.stopImmediatePropagation(); }
+    }, tab: function (e, a) {
       if (a.getAttribute('aria-current') !== 'page') { tick('select'); return false; }
       if (!panel.hidden) {                                   /* the board's tab over an open card: back to the board */
-        var b = detail.querySelector('[data-hub="card-close"]');
-        if (b) { e.preventDefault(); e.stopImmediatePropagation(); note(); b.click(); return true; }
+        var b = detail.querySelector(CLOSE);
+        if (b) { mine(e); if (!goOut()) b.click(); return true; }
       }
       toTop();
       return false;
@@ -450,13 +457,11 @@
       }, 70);
     }
     on(center, 'touchstart', function () { clearInterval(run0); });
-    change = function (list) {
-      var gone = null, id = page(), moved = id !== at, now = !panel.hidden;
-      list.forEach(function (r) { if (r.target === detail && r.removedNodes.length) gone = r.removedNodes; });
-      if (now !== open) { open = now; if (now) arrive(); else leave(gone && !detail.firstChild ? [].slice.call(gone) : [], moved); }
+    change = function () {
+      var id = page(), moved = id !== at, now = !panel.hidden;
+      if (now !== open) { open = now; if (now) arrive(moved); else { out = false; halt(); } }
       if (moved) turn(id);
     };
-    seer.observe(detail, {childList: true});
     pull(hub, center);
   });
 
@@ -559,13 +564,12 @@
   on(W, 'click', function (e) {
     if (pressShut(e) || !card) return;
     card.keep();
-    card.note();
-    if (!e.isTrusted || e.defaultPrevented) return;
+    if (!e.isTrusted || e.defaultPrevented || card.back(e)) return;
     var a = up(e.target, '.sc-v3-tabs [data-v3-nav]');
     if (a) { card.tab(e, a); return; }
     if (up(e.target, ADD)) { var n = picks(); setTimeout(function () { if (picks() > n) tick('success'); }, 90); }
   }, true);
   ['popstate', 'hashchange'].forEach(function (t) { on(W, t, function () { if (card) card.keep(); }, true); });
-  on(W, 'keydown', function (e) { if (card && e.key === 'Escape') card.note(); }, true);
-  on(W, 'touchend', function (e) { if (card && up(e.target, '.h-card-head')) card.note(); }, {capture: true, passive: true});
+  on(W, 'keydown', function () { if (card) card.gone(); }, true);
+  on(W, 'touchend', function (e) { if (card) card.flick(e); }, {capture: true, passive: true});
 })();
