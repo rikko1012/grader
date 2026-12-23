@@ -8,12 +8,17 @@
   keep their letter, stake and slip leg when the books price our side at least as high (n4s-1 made them a 0U Lean).
   - Letters Dec 3-21: 243/461 (52.7%) -> 927/1588 (58.4%), +5.7 pts [2.0, 9.3]. The added ones alone: 684/1127 (60.7%).
   - Return at real payouts, Dec 14-19: 0.80 [0.69, 0.91] -> 0.94 [0.88, 1.01] per letter. More wins, not a profit.
+  - Today's board (2026-12-23 01:34Z), through the web's own record: 35 lines Lean 0U -> 10 A (1U), 16 B, 9 C (0.5U); 26 become Auto-build legs. Their
+    average payout is 0.81x. The units rule does not read the payout, so an A at 0.69x still shows 1U.
   - 2-pick slips by highest chance, Dec 3-21: 66/219 (30.1%) -> 264/770 (34.3%). PrizePicks and points: no gain, unchanged.
 - **tennis-live-1222** (sports/flags.py; rollback `SCOUT_TENNIS_SIDES=shadow`, `TENNIS_THIN_LEAN_CAP=0`): the c3 win model is served, and a letter
   from under 5 past matches is a Lean. A side with the projection across the line keeps its letter and is no longer unpublished.
   - Sides, matches after Dec 17 13:50Z: 150/268 -> 164/268, +5.2 pts [-1.5, 11.1]; log loss -0.070 [-0.121, -0.017].
-  - Letters Dec 10-20: 125/244 -> 136/240, +5.4 pts [-2.1, 13.1]; return 0.82 -> 0.98, +0.17 [0.03, 0.30]. Most of these rows (to Dec 16) were
-    also used to choose c3; on the later matches alone letters went 34/67 -> 21/41.
+  - Letters on those later matches: 34/67 (50.7%) -> 21/41 (51.2%), no visible gain. Pooled with Dec 10-16, which was used to choose c3:
+    125/244 -> 136/240, return 0.82 -> 0.98.
+  - c3 or c6: c3 was best on the dates used to choose (to Dec 16) and has the best log loss and sides after them. On the later letters alone c6 did
+    better (43/75; letter 2-picks 13/37 against 4/19), too few to separate them. `SCOUT_TENNIS_SIDES=c6` is the smaller change.
+  - Dropping the "No lean" rule changes the ts-1 protocol and was decided after seeing that those sides win as often as the others.
 - **Not turned on:** TENNIS_POP_SHRINK (worse than c3 on the same rows; letters 50/116). NBA_ASSISTS_CAL2 is never reached: cal-mi answers for all 341
   assists quotes on the 2026-12-22 board and cal-tier is next; cal-mi also scores better. The lost ac-2 letters were not losers (289/536, 53.9%, against
   416/779, 53.4%, kept). SOCCER_GA_PRIOR stays on (since Dec 20) with no measured gain: log loss -0.002 [-0.012, 0.007] before, +0.018 [-0.007, 0.042] after.
