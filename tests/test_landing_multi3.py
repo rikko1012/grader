@@ -42,6 +42,7 @@ def page(srv, monkeypatch):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("SCOUT_SOCCER_ENABLED", "1")
     monkeypatch.setenv("SCOUT_TENNIS_ENABLED", "1")
+    monkeypatch.setenv("SCOUT_LANDING_1223", "0")                    # the round of 2026-12-23: tests/test_landing_1223.py
     monkeypatch.setenv("SCOUT_HOME_HERO", "0")                       # this pass's own hero; the centred one: tests/test_home_hero_1222.py
     _flags(monkeypatch, SCOUT_LANDING_MULTI2="1", SCOUT_LANDING_MULTI3="1")
     seed(srv, monkeypatch, board())
