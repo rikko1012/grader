@@ -58,7 +58,7 @@ ASK_S, SITE_ASK_S = 15, 30          # how long one question waits; the site gets
 SLOW_S = 5                          # the small answer of /health takes well under a second: no try quicker than this = too slow
 MISSES = 3                          # the site answers and its watch does not, this many tries in a row
 STOPPED_S = 20 * M                  # the watch inside looks every 5 minutes: no look for this long = it stopped
-RELEASED_S = 3 * H                  # a site without the watch (404) is a release on its way for this long, after that it is a fault
+RELEASED_S = 3 * H                  # a site whose watch does not answer is a release on its way for this long after the merge
 KEEPER_GAP_S = 5 * M                # a hand-over between two keepers takes seconds
 RESTART_EVERY_S = H
 HARDROCK_RUNS = 12                  # one hour of runs
@@ -150,7 +150,7 @@ def observe(get=fetch, sleep=time.sleep, clock=time.time):
 
 
 def released(now):
-    """Has this job, and with it the watch inside, been part of main for hours? A site that knows nothing of it is no longer a release on
+    """Has this job, and with it the watch inside, been part of main for hours? A site without an answer from it is no longer a release on
     its way then. None = cannot be told."""
     code, doc = gh._req("GET", f"/actions/workflows/{SELF}")
     try:
@@ -203,7 +203,7 @@ def decide(best, doc, read, keeper_ok, hardrock_ok, now, on_main=None):
             alarms[rid] = {"since": when(_seconds(w.get("for_s"))), "fired": when(_seconds(w.get("last_s"))), "times": _seconds(w.get("times"))}
     up = {k: b is not None for k, b in best.items()}
     stopped = doc.get("on") is True and not fresh and doc.get("starting") is not True
-    mute = up["site"] and unread and read["tries"] >= MISSES and (read["status"] != 404 or on_main is True)
+    mute = up["site"] and unread and read["tries"] >= MISSES and (on_main is True or on_main is None and read["status"] != 404)
     said = {"site_down": not up["site"], "too_slow": up["site"] and best["site"] > SLOW_S, "domain_down": up["site"] and not up["domain"],
             "sports_down": not up["sports"], "watch_stopped": stopped or mute, "keeper_down": keeper_ok is False,
             "book_hardrockbet": hardrock_ok is False}
@@ -236,14 +236,18 @@ def _marks(words):
 
 
 def load_issues():
-    """This job's own issues, last changed first, or None when GitHub does not give the list. Issues by anybody else are never touched.
+    """This job's own issues, the open ones first, or None when GitHub does not give the list. Issues by anybody else are never touched.
     rows: {row id: when it was told or put on the list}; mails: when this issue sent one; fine: good again since (still open); seen: the
     newest time the site had to tell it that a mail of this issue covers."""
-    code, body = gh._req("GET", f"/issues?labels={LABEL}&state=all&sort=updated&direction=desc&per_page=100")
-    if code != 200 or not isinstance(body, list):
-        return None
+    found = {}
+    for state in ("open", "closed"):                    # two lists: one that has been open for weeks is not pushed out by a hundred closed ones
+        code, body = gh._req("GET", f"/issues?labels={LABEL}&state={state}&sort=updated&direction=desc&per_page=100")
+        if code != 200 or not isinstance(body, list):
+            return None
+        for i in body:
+            found[i["number"]] = i
     out = []
-    for i in body:
+    for i in found.values():
         mark = MARK.search(str(i.get("body") or ""))
         if not mark or "pull_request" in i or (i.get("user") or {}).get("login") != BOT:
             continue
@@ -352,7 +356,7 @@ class Desk:
             return False
         mails = [*self._today(i["mails"]), self.now]
         times = max(len(mails), (self.alarms[rid] or {}).get("times") or 0)
-        words = f"Again, the {_nth(times)} time in 24 hours: {_line(rid, self.alarms[rid], self.now)}"
+        words = ("Again" + (f", the {_nth(times)} time in 24 hours" if times > 1 else "")) + f": {_line(rid, self.alarms[rid], self.now)}"
         code = self._comment(i, words)
         if code in (403, 404, 410, 422):                # deleted or locked by a person: a new issue instead
             return self._open({rid: mails}, mails, False)
@@ -458,9 +462,9 @@ def main(argv=(), get=fetch, sleep=time.sleep, clock=time.time):
         looked = age_text((doc or {}).get("look_age_s"))
         log("The watch inside: " + (f"could not be read ({read['tries']} tries, the last answer HTTP {read['status']})" if doc is None else (
             f"last look {looked} ago, " if looked else "no look yet, ") + f"{len(doc.get('wrong') or ())} wrong, {len(doc.get('watching') or ())} being watched"))
-        on_main = released(now) if doc is None and read["status"] == 404 else None
+        on_main = released(now) if doc is None and best["site"] is not None else None
         if on_main is False:
-            log("The site still runs a release without the watch: a new one is on its way.")
+            log("The watch came to main less than three hours ago: the release that has it is on its way.")
         alarms, over = decide(best, doc, read, keeper(now, mend, log), hardrock(), now, on_main)
         if "--drill" in argv or os.environ.get("DRILL") == "true":
             alarms["drill"] = {"since": None, "fired": None, "times": None}

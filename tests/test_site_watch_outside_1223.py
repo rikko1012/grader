@@ -75,8 +75,9 @@ class Hub:
             return code, {}
         if method == "GET":
             if path.startswith("/issues?"):
-                assert f"labels={out.LABEL}" in path and "state=all" in path and "sort=updated" in path
-                return 200, sorted(self.issues, key=lambda i: i.get("updated_at") or "", reverse=True)[:100]
+                state = re.search(r"[?&]state=(open|closed)&", path)[1]
+                assert f"labels={out.LABEL}&" in path and "sort=updated&direction=desc&per_page=100" in path
+                return 200, sorted((i for i in self.issues if i["state"] == state), key=lambda i: i.get("updated_at") or "", reverse=True)[:100]
             if path.endswith("/" + out.SELF):
                 return 200, {"created_at": iso(self.merged)}
             runs = self.keeper if out.KEEPER in path else self.hardrock
@@ -260,6 +261,21 @@ def test_the_same_problem_back_within_a_day_is_the_same_issue_with_its_number(hu
     assert len(hub.issues) == 2 and "time in 24 hours" not in hub.issues[1]["body"], "a day later it is a new one"
 
 
+def test_an_issue_that_has_been_open_for_weeks_is_not_opened_twice(hub):
+    """GitHub gives a hundred at a time, the last changed first."""
+    hub.doc = hub.inside({"sports_down": 300})
+    hub.look()
+    hub.issues += [{**hub.issues[0], "number": n + 2, "state": "closed", "title": "Over: x", "body": f"<!-- site-watch: tennis_lines {T0} -->",
+                    "closed_at": iso(T0 + 20 * D), "updated_at": iso(T0 + 20 * D)} for n in range(120)]
+    hub.now = T0 + 21 * D
+    hub.doc = hub.inside({"sports_down": 21 * D + 300})
+    hub.look()
+    assert hub.titles() == ["Wrong now: The sports service does not answer"] and len(hub.mails) == 1
+    hub.doc = hub.inside({"sports_down": (22 * D, 60, 1)})
+    hub.look()
+    assert len(hub.mails) == 2 and hub.mails[1][1].startswith("Again: The sports service does not answer (for 22 d, since ")
+
+
 def test_an_issue_the_owner_closes_is_not_opened_again_that_day(hub):
     began = hub.now - H
     hub.doc = lambda: hub.inside({"slip_list": hub.now - began})
@@ -352,7 +368,7 @@ def test_a_list_that_does_not_load_once_is_asked_for_again(hub, monkeypatch):
     monkeypatch.setattr(out.gh, "_req", req)
     hub.doc = hub.inside({"slip_list": 3700})
     hub.look()
-    assert len(hub.issues) == 1 and len(tries) == 3
+    assert len(hub.issues) == 1 and len(tries) == 4, "the third try reads both lists"
 
 
 def test_a_refused_assignee_is_left_out_and_a_lost_answer_is_not_repeated(hub):
@@ -469,11 +485,13 @@ def test_a_watch_that_answers_or_looks_again_during_the_run_is_fine(hub):
 
 
 def test_a_site_that_does_not_know_the_watch_yet_is_a_release_on_its_way(hub):
-    """The first run after the merge comes minutes before the site has the new release."""
-    hub.doc, hub.merged = (404, None), hub.now - 5 * M
-    for _ in range(3):
+    """The first run after the merge comes minutes before the site has the new release, and the old one may refuse an address that asks
+    for a page it does not know."""
+    hub.merged = hub.now - 5 * M
+    for answer in ((404, None), (429, None), (404, None)):
+        hub.doc = answer
         hub.look()
-    assert hub.issues == [] and "a new one is on its way" in hub.said
+    assert hub.issues == [] and "is on its way" in hub.said
     hub.now += 4 * H
     hub.look()
     assert hub.titles() == ["Wrong now: The watch inside the site has stopped or does not answer"], "hours later it is no release any more"
