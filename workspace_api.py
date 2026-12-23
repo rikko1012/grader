@@ -3781,7 +3781,7 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
                 b, legs = again, more
                 before_ev += len(spare)
                 stages = _with_reserve(stages, spare)
-                note = RESERVE_NOTE if any(l["reserve"] == "grade" for l in spare) else RESERVE_NOTE_BOOKS      # PrizePicks: C letters are ordinary legs
+                note = RESERVE_NOTE_BOOKS if sq.pp_record_on() and not any(l["reserve"] == "grade" for l in spare) else RESERVE_NOTE      # po-1: C letters are ordinary legs
                 for s in b["slips"]:
                     s["why"] = f'{s["why"]} {note}'
     mine = [l for l in legs if l["book"] == o["platform"]]

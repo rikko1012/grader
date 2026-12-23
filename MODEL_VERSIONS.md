@@ -2,8 +2,8 @@
 
 ## 2026-12-22 · po-1: Auto-build on PrizePicks in the order of each market's settled record, C letters back there: tested, stays OFF (`SLIP_PP_RECORD`, branch `claude/pp-slips-1222`, NOT deployed)
 
-- **Result:** no better on settled slips when a slip is built from what existed at that moment, so the switch is off and not in scout_flags. With it unset members get the slips of before:
-  210 answers of the build route on the saved Dec 22 boards (both apps, 2-6 picks) are the same byte for byte as main's.
+- **Result:** no better on settled slips when a slip is built from what existed at that moment, so the switch is off and not in scout_flags. With it unset members get the slips and texts of
+  before: 210 answers of the build route on the saved Dec 22 boards (both apps, 2-6 picks) are the same as main's, build time aside.
 - **What it does when set to 1, PrizePicks only:** NBA and NFL C letters are Auto-build legs again, and the legs are ordered by the settled record of their market and side (PrizePicks
   letter picks by sport, stat, period and side, each shrunk by 30 picks toward its stat and sport) plus 0.6 x Grader's own chance on the log-odds scale. Files: slip_order_pp.py, slip_order_pp.json.
 - **What it never changes:** letters, chances, sides, stakes, all-hit chances and every Underdog slip (815 replayed builds the same).
@@ -21,9 +21,11 @@
 
 - Main page by window: Nov 22 - Dec 4 319/2109 -> 337/2116, Dec 5-19 287/2223 -> 270/2256. Back per 1.00 at the full payout table and the sizes members build: 1.02 -> 1.01.
 - CS2 on dates nobody had used (Oct 15 - Nov 21, record from earlier days): 579/3377 (17.1%) -> 530/3374 (15.7%), -2.6 to -0.3.
-- The replay's boards against the real Auto-build log of Dec 7-19: the same line for 91% of CS2, 90% of NBA and 80% of NFL legs, and for 84% of soccer legs the same line and chance.
-- **Why the first count looked better:** it built every slip from each game's last line and last chance; members build 8 to 34 hours earlier (median by sport). That count, Dec 5-21, main page:
-  2-picks 39/124 -> 48/124, all sizes 88/579 -> 88/576, 5-picks 8/110 -> 1/110.
+- The replay's boards against the real Auto-build log of Dec 7-19: the same line for 91% of CS2, 90% of NBA and 80% of NFL legs, and for 84% of soccer legs the same line and chance. Its NBA
+  and NFL sides and letters at the last chance are the saved board's on all 4,740 rows the two share.
+- **The first count** built one round a day from each game's last line and last chance. Members build 8 to 34 hours before the start (median by sport) and do not have those yet. Main page, Dec 5-21:
+  2-picks 39/124 -> 48/124, all sizes 88/579 -> 88/576, 5-picks 8/110 -> 1/110. The build-time code run that way shows the 2-pick gain too (Nov 22 - Dec 19: 60/189 -> 76/199); at five real
+  build times it did not repeat. It is luck or it needs the late lines; members would not get it either way.
 - Each half alone at build time, main page: C letters back 606/4332 -> 547/4321; the new order without C letters 606/4332 -> 652/4383, but NBA alone 418/2819 -> 391/2842, NFL alone
   518/3299 -> 477/3274 and every sport together 757/4684 -> 703/4331. No clear gain either.
 - When on it is also slower at worst: the slowest build on any Dec 5-21 board goes from 5 to 59 ms (NBA, 6 picks, Dec 13), and 700 different builds at once there take 28 seconds, not 0.9.

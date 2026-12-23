@@ -168,6 +168,9 @@ def test_the_note_names_only_what_filled_the_build(monkeypatch):
     _board(monkeypatch, rows)
     doc = _gen(_opts(size=4, count=1))
     assert doc["slips"][0]["why"].endswith(workspace_api.RESERVE_NOTE_BOOKS) and "C letters" not in json.dumps(doc)
+    monkeypatch.delenv("SLIP_PP_RECORD")
+    workspace_api._SLIP_POOL.clear()
+    assert _gen(_opts(size=4, count=1))["slips"][0]["why"].endswith(workspace_api.RESERVE_NOTE)     # off: the text of before too
 
 
 def test_build_around_a_c_letter_works_on_prizepicks_only(monkeypatch):
