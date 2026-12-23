@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from tests.conftest import board_tools
 from tests.test_upgrade_browser import browser, env, context, no_h_scroll  # noqa: F401 (fixtures)
 from tests.test_ui_v3_browser import v3_page, GROUPS, PHONE, DESK
 
@@ -312,6 +313,7 @@ def test_board_views_from_views_menu_and_more(browser, env, monkeypatch, size):
     board_rows(env)
     c, p = v3_page(browser, env, monkeypatch, "board", size, "dark")
     try:
+        board_tools(p)
         p.locator("#hub-views-toggle").click()
         grp = p.locator("#v3x-views-group")
         assert grp.is_visible() and grp.locator("[data-v3x-view]").all_inner_texts() == ["Line moves", "Lines differ"]

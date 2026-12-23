@@ -17,16 +17,14 @@ def test_wnba_model_band_in_board_and_card(browser, env, ns, monkeypatch, width)
         band = row.locator(".h-model-band")
         band.wait_for(timeout=5000)
         assert band.locator("b").inner_text() == "A-"
-        assert "model estimate" in band.inner_text().lower()
+        assert "model estimate" in (band.inner_text() + (band.get_attribute("title") or "")).lower()        # the phone card (cards-1223) shows the letter alone
         assert not row.locator(".h-grade").count()
         no_h_scroll(page)
         if width < 640:
             boxes = row.evaluate("""r => {
                 const box = s => r.querySelector(s).getBoundingClientRect();
-                const proj = box('.h-c-proj'), grade = box('.h-model-band b');
-                return [box('.sc-seen').bottom <= box('.h-c-add').top + 1,
-                        proj.height <= 26, Math.abs(grade.y - box('.sc-stake').y) < 10,
-                        proj.right < grade.left];
+                const letter = box('.h-model-band b'), stake = box('.pc-stake'), name = box('.pc-name');
+                return [letter.width > 0, letter.right <= stake.left, name.bottom <= letter.top, name.bottom <= stake.top];
             }""")
             assert all(boxes), boxes
         # repair-1222: on the board the chip is drawn exactly like a grade chip of the same letter, in both themes, and

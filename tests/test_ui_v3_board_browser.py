@@ -77,6 +77,7 @@ def check_rows(p, edge=True, allow=()):
     assert "Results" not in words
 
 
+@pytest.mark.usefixtures("old_card")
 @pytest.mark.parametrize("theme", ["dark", "light"])
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
 @pytest.mark.parametrize("page", list(PAGES))
@@ -125,6 +126,7 @@ def test_v3_board_keeps_every_cell_and_takes_the_approved_look(browser, env, mon
         c.close()
 
 
+@pytest.mark.usefixtures("old_card")
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
 def test_v3_board_sport_tabs_set_the_accent_and_band(browser, env, monkeypatch, size):
     c, p = open_board(browser, env, monkeypatch, "/#all-sports", size, "dark")
@@ -147,6 +149,7 @@ def test_v3_board_sport_tabs_set_the_accent_and_band(browser, env, monkeypatch, 
         c.close()
 
 
+@pytest.mark.usefixtures("old_card")
 @pytest.mark.parametrize("theme", ["dark", "light"])
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
 def test_v3_board_controls_popovers_by_game_picked_and_empty(browser, env, monkeypatch, size, theme):
@@ -212,6 +215,7 @@ def test_v3_board_controls_popovers_by_game_picked_and_empty(browser, env, monke
         c.close()
 
 
+@pytest.mark.usefixtures("old_card")
 def test_v3_board_between_1024_and_1100_keeps_the_card_layout_under_the_desktop_header(browser, env, monkeypatch):
     c, p = open_board(browser, env, monkeypatch, "/#all-sports", {"width": 1060, "height": 900}, "dark")
     try:
@@ -225,6 +229,7 @@ def test_v3_board_between_1024_and_1100_keeps_the_card_layout_under_the_desktop_
         c.close()
 
 
+@pytest.mark.usefixtures("old_card")
 def test_v3_board_without_the_default_on_columns(browser, env, monkeypatch):
     """The board flags off (as in the other suites): no Edge / H2H / SZN columns, the card and the table still hold every cell."""
     for size in (PHONE, DESK):
@@ -258,6 +263,7 @@ def test_v3_board_rows_keep_working_after_repaints(browser, env, monkeypatch):
         c.close()
 
 
+@pytest.mark.usefixtures("old_card")
 @pytest.mark.parametrize("theme", ["dark", "light"])
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
 def test_v3_board_soccer_and_tennis(browser, env, monkeypatch, size, theme):
@@ -399,6 +405,7 @@ def open_patched(browser, env, monkeypatch, size, theme="dark", patch=None):
     return c, p
 
 
+@pytest.mark.usefixtures("old_card")
 @pytest.mark.parametrize("size", [PHONE, TABLET], ids=["390", "768"])
 def test_qa_card_rows_give_the_market_the_room_and_hits_stay_whole(browser, env, monkeypatch, size):
     c, p = open_board(browser, env, monkeypatch, "/#all-sports", size, "dark")
@@ -529,6 +536,7 @@ def _long_and_lean(d):
             break
 
 
+@pytest.mark.usefixtures("old_card")
 @pytest.mark.parametrize("size", [PHONE, TABLET, DESK], ids=["390", "768", "1280"])
 def test_qa_long_matchup_header_and_lean_word(browser, env, monkeypatch, size):
     c, p = open_patched(browser, env, monkeypatch, size, "light", _long_and_lean)
