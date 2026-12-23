@@ -68,6 +68,7 @@ SOURCE_CHECK_S = 2 * 3600     # how often the window's stored-veto revision is c
 SOURCE_WINDOW_D = 21          # ... over the last 21 days of the table (late scrapes / backfills land there)
 BUILD_RETRY_S = 1800          # a failed build is retried after 30 minutes (the last good table stays loaded)
 BUILD_TIMEOUT_S = 900
+BUILD_PEAK_MB, BUILD_WAIT_S = 200, 1800      # one helper job at a time (membudget.take_turn); the last good table serves meanwhile
 POOLS_EVERY_S = 900           # today's finished vetoes (event pools) re-read every 15 minutes
 HORIZON_H = 36                # predict matches starting within the next 36 h ...
 LIVE_KEEP_H = 8               # ... and keep / update those that started up to 8 h ago (live veto updates)
@@ -484,8 +485,13 @@ def run_build(cutoff=None, timeout=BUILD_TIMEOUT_S):
         cmd = [sys.executable, str(HERE / "veto_serve.py"), "build", "--out", str(out)]
         if cutoff:
             cmd += ["--cutoff", str(cutoff)]
-        p = subprocess.run(cmd, cwd=str(HERE), capture_output=True, text=True, timeout=timeout,
-                           stdin=subprocess.DEVNULL)
+        import membudget
+        # its own thread: it may wait for the other helper jobs; without a turn the last table stays and it is asked again
+        with membudget.job("veto-table", BUILD_PEAK_MB, max_wait_s=BUILD_WAIT_S, give_up_s=2 * BUILD_WAIT_S) as turn:
+            if turn is None:
+                raise RuntimeError("no room for the build yet")
+            p = subprocess.run(cmd, cwd=str(HERE), capture_output=True, text=True, timeout=timeout,
+                               stdin=subprocess.DEVNULL, **turn.popen())
         if p.returncode != 0:
             raise RuntimeError(f"builder exit {p.returncode}: {(p.stderr or '').strip()[-300:]}")
         meta = json.loads((p.stdout or "").strip().splitlines()[-1])
