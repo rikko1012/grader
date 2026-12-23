@@ -320,6 +320,12 @@ def find_player(p, name):
     p.wait_for_function("(n) => { const rows = [...document.querySelectorAll('#hub-rows tr[data-record]')]; return rows.length > 0 && rows.every(r => r.closest('tbody').textContent.includes(n)); }", arg=name)
 
 
+def grader_reads(p, sport, name):
+    """{app: Grader's part of the record the page draws} of one player's lines, from the page's own board address"""
+    recs = p.evaluate("(s) => fetch('/api/upgrade/board?sport=' + s, {credentials: 'same-origin'}).then(r => r.json()).then(d => d.records)", sport)
+    return {r['offer']['platform']: r['scout'] for r in recs if r['player']['name'] == name}
+
+
 @pytest.mark.parametrize("width", WIDTHS)
 def test_sport_tabs_market_edge_and_best_lines_at_every_width_on_the_new_design(browser, live, width):
     p = open_hub_next(browser, live, width)
@@ -339,12 +345,16 @@ def test_sport_tabs_market_edge_and_best_lines_at_every_width_on_the_new_design(
             assert [round(x['l']) for x in p.evaluate(TABS)['tabs']] == before   # a count changing never moves a tab
             assert p.locator('#hub-table thead th.h-c-medge').count() == 1
             assert p.locator('#hub-table thead th.h-c-edge').count() == 1      # Grader's Edge column stays
-        # NBA, Deni Avdija rebounds: one board row for the prop (PrizePicks 7.5, the line with a Grader side) and a ladder with both lines
+        # NBA, Deni Avdija rebounds: one board row for the prop and a ladder with both lines. The model held both chances back, so both
+        # carry the side, grade and stake every line gets (owner 2026-12-23, grade_every): the row shows the line nearest the projection
         pick(p, 'nba')
         find_player(p, 'Deni Avdija')
         rows = p.locator('#hub-rows tr.h-row')
-        assert rows.count() == 1 and rows.first.get_attribute('data-record').startswith('nba|prizepicks|')
-        assert rows.first.locator('.h-gap').inner_text() == '≠ Underdog 6.5'  # the discrepancy chip names the other app's line
+        sc = grader_reads(p, 'nba', 'Deni Avdija')
+        assert set(sc) == {'underdog', 'prizepicks'} and all(x['ap'] for x in sc.values()), sc
+        assert abs(sc['underdog']['projection'] - 6.5) < abs(sc['prizepicks']['projection'] - 7.5)
+        assert rows.count() == 1 and rows.first.get_attribute('data-record').startswith('nba|underdog|')
+        assert rows.first.locator('.h-gap').inner_text() == '≠ PrizePicks 7.5'  # the discrepancy chip names the other app's line
         btn = rows.first.locator('[data-hub=ladder]')
         assert btn.is_visible() and '+1 line' in btn.inner_text()
         if width < 600:    # owner 2026-11-12 phone simplification (91eb9284): '+N lines' is a small link, the apps / range line is hidden
@@ -357,17 +367,26 @@ def test_sport_tabs_market_edge_and_best_lines_at_every_width_on_the_new_design(
         pp = lad.locator('tr[data-line^="nba|prizepicks|"]')
         assert lad.locator('tr[data-line]').count() == 2 and ud.count() == 1 and pp.count() == 1
         assert ud.locator('.h-ld-line b').inner_text() == '6.5' and pp.locator('.h-ld-line b').inner_text() == '7.5'
-        assert ud.locator('.h-ld-both').inner_text() == 'O 49.0% · U 51.0%'    # no Grader side on the Underdog line: both chances
+        assert lad.locator('.h-ld-both').count() == 0                          # no line is left without a side
+        for ln, app in ((ud, 'underdog'), (pp, 'prizepicks')):                 # each line prints its own side, chance and grade
+            assert ln.locator('.h-ld-side').text_content().lower().endswith(sc[app]['side']) and sc[app]['side'] in ('over', 'under')
+            assert ln.locator('.h-ld-p').inner_text() == f"{sc[app]['p_side'] * 100:.1f}%"
+            assert sc[app]['grade'] in ln.locator('.h-ld-grade').text_content()
+            # such a line cannot go on a slip: its button opens the card and says so (it read "+ Add" and opened the card)
+            assert ln.locator('.h-ld-act').inner_text() == 'Card' and ln.locator('.h-ld-act').get_attribute('data-hub') == 'expand'
         assert pp.locator('.h-ld-best').text_content() == 'Best Under' and pp.locator('.h-ld-best').is_visible()   # the highest line
-        assert pp.locator('.h-ld-p').inner_text() == '53.0%' and pp.locator('.h-ld-side').text_content().endswith('Under')
+        assert sc['prizepicks']['side'] == 'under' and sc['prizepicks']['p_side'] > sc['underdog']['p_side']   # the higher line: the likelier Under
         btn.click()
-        # the Underdog line as the row (Platform filter): no Grader side, and still a market edge on the side the books favour
+        # the Underdog line as the row (Platform filter): Grader's side and stake, and the market edge on the side the books favour
         in_sheet(p, '#hub-platform [data-id=underdog]').click()
         close_sheet(p)
         p.wait_for_selector('#hub-rows tr.h-row[data-record^="nba|underdog|"]')
         row = p.locator('#hub-rows tr.h-row[data-record^="nba|underdog|"]').first
         cell = row.locator('td.h-c-medge')
-        assert row.locator('.h-direction').count() == 0
+        side = sc['underdog']['side']
+        assert row.locator('.h-direction').count() == 1 and side in row.locator('.h-direction').text_content().lower()
+        given = row.locator('td.h-c-scout').text_content()
+        assert sc['underdog']['units'] > 0 and sc['underdog']['grade'] in given and f"{sc['underdog']['units']:g}U" in given, given
         assert cell.locator('.h-medge b').text_content().startswith(('+', '−', '±'))
         assert cell.locator('.h-medge-side').first.text_content() in ('Over', 'Under')
         title = cell.locator('.h-medge-wrap').get_attribute('title')
@@ -419,7 +438,9 @@ def test_sport_tabs_market_edge_and_best_lines_at_every_width_on_the_new_design(
         # (FanDuel 1.80 / 2.02, BetRivers 1.78 / 2.05), favour the Over at 53.2% against the 53.5% an Underdog standard 2-pick needs
         assert re.search(r'Over −0\.3 pts the books give the Over 53\.2% \(BetRivers, FanDuel\); an Underdog standard 2-pick needs 53\.5% a pick',
                          re.sub(r'\s+', ' ', best.text_content())), best.text_content()
-        assert '(Grader’s side)' not in best.text_content()                    # no Grader side on the Underdog line
+        # Grader's side is the other one: its own sentence, marked, and never the side the books favour
+        mine = [x for x in best.locator('li').all_text_contents() if '(Grader’s side)' in x]
+        assert len(mine) == 1 and side == 'under' and mine[0].strip().startswith('Under'), best.text_content()
         no_h_scroll(p)
         seen = p.locator('#u-hub').inner_text()
         for word in ('no bet', 'questionable', 'day-to-day'):

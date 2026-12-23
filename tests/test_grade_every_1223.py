@@ -158,6 +158,27 @@ def test_switch_off_returns_the_same_objects(monkeypatch):
     assert g.board_body("nba", b) is b                                                            # tests and scripts: off unless asked
 
 
+def test_a_reset_forgets_the_copy_a_background_pass_was_still_to_make(monkeypatch):
+    """The next board is graded behind the readers: a pass that starts after a reset must not bring the forgotten board back."""
+    monkeypatch.setenv("SCOUT_GRADE_EVERY_WAIT", "0")
+    late = []
+
+    class Later:
+        def __init__(self, target, **k):
+            late.append(target)
+
+        def start(self):
+            pass
+    g.board_body("nba", body(row(1)))
+    monkeypatch.setattr(g.threading, "Thread", Later)
+    g.board_body("nba", body(row(1), row(2, player="p2")))              # served from the last copy; the next one is still to be made
+    assert len(late) == 1
+    g.reset()
+    late[0]()
+    b3 = body(row(3))
+    assert set(read(g.board_body("nba", b3))) == {"o3"}
+
+
 def test_one_copy_per_board_and_the_last_one_while_the_next_is_made(monkeypatch):
     b1, b2 = body(row(1)), body(row(1), row(2, player="p2"))
     first = g.board_body("nba", b1)

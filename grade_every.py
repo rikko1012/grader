@@ -718,6 +718,10 @@ SERVE_OLD_S = 90                     # while a new board is graded (about a seco
 
 
 def reset():
+    """Tests: forget every answer. A copy being made is waited for, one not started yet finds nothing to replace."""
+    for lk in list(_LOCKS.values()):
+        with lk:
+            pass
     with _LOCK:
         _OUT.clear()
         _CARDS.clear()
@@ -956,7 +960,7 @@ def board_body(sport, body, book=None, wait=False):
                 try:
                     with lk:
                         cur = _OUT.get(key)
-                        if not cur or cur["src"] is not body:
+                        if cur and cur["src"] is not body:       # forgotten meanwhile: the next reader makes its own
                             _make(key, body)
                 finally:
                     with _LOCK:
