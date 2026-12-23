@@ -385,8 +385,7 @@ def test_sport_tabs_market_edge_and_best_lines_at_every_width_on_the_new_design(
         cell = row.locator('td.h-c-medge')
         side = sc['underdog']['side']
         assert row.locator('.h-direction').count() == 1 and side in row.locator('.h-direction').text_content().lower()
-        given = row.locator('td.h-c-scout').text_content()
-        assert sc['underdog']['units'] > 0 and sc['underdog']['grade'] in given and f"{sc['underdog']['units']:g}U" in given, given
+        assert sc['underdog']['grade'] in row.locator('td.h-c-scout .h-scout-grade').text_content()     # the stake is on the card, below
         assert cell.locator('.h-medge b').text_content().startswith(('+', '−', '±'))
         assert cell.locator('.h-medge-side').first.text_content() in ('Over', 'Under')
         title = cell.locator('.h-medge-wrap').get_attribute('title')
@@ -425,6 +424,7 @@ def test_sport_tabs_market_edge_and_best_lines_at_every_width_on_the_new_design(
         assert box and box['width'] >= 44 - 0.5 and box['height'] >= (44 if width <= 1100 else 24) - 0.5, box
         opener.click()
         p.wait_for_selector('#hub-detail .h-card-head', timeout=20000)
+        assert sc['underdog']['units'] > 0 and p.locator('#hub-decision .h-dec-stake').text_content() == f"Stake {sc['underdog']['units']:g}U"
         p.locator('#hub-detail [data-hub=card-tab][data-id=lines]').click()
         p.wait_for_selector('#hub-detail .h-best-lines', timeout=20000)
         best = p.locator('#hub-detail .h-best-lines')
