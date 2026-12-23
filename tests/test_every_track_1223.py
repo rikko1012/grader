@@ -427,10 +427,10 @@ def test_a_cs2_line_without_a_pick_in_the_log_is_a_pick_without_a_result(ap):
 def test_a_lol_line_the_layer_graded_keeps_its_result_only_with_a_saved_forecast(ap, monkeypatch):
     import workspace_lol
     snap = workspace_lol.snapshot(server)
-    x = snap["index"][next(k for k in snap["index"] if k[0] == "underdog" and "Guigo" in snap["index"][k]["rec"])]
+    x = snap["index"][next(k for k in snap["index"] if k[0] == "underdog" and b"Guigo" in snap["index"][k]["rec"])]
     rec = json.loads(x["rec"])
     rec["scout"].update(side=None, grade=None, model_grade=None, p_side=None, p_over=None, p_under=None, units=0.0)     # no grade of its own
-    monkeypatch.setitem(x, "rec", json.dumps(rec))
+    monkeypatch.setitem(x, "rec", json.dumps(rec).encode())
     s = et.member_record(server, "lol", rec, snap)["scout"]
     assert s["ap"] and s["units"] > 0 and s["p_side"]
     l = dict(leg(rec, s["side"]), shown_grade=s["grade"], shown_units=s["units"], shown_p=s["p_side"])
@@ -452,10 +452,10 @@ def test_a_lol_line_the_layer_graded_keeps_its_result_only_with_a_saved_forecast
 def test_a_lol_line_the_layer_graded_is_tracked_over_http_and_watched(ap, monkeypatch):
     import workspace_lol
     snap = workspace_lol.snapshot(server)
-    x = snap["index"][next(k for k in snap["index"] if k[0] == "underdog" and "Guigo" in snap["index"][k]["rec"])]
+    x = snap["index"][next(k for k in snap["index"] if k[0] == "underdog" and b"Guigo" in snap["index"][k]["rec"])]
     rec = json.loads(x["rec"])
     rec["scout"].update(side=None, grade=None, model_grade=None, p_side=None, p_over=None, p_under=None, units=0.0)
-    monkeypatch.setitem(x, "rec", json.dumps(rec))
+    monkeypatch.setitem(x, "rec", json.dumps(rec).encode())
     seen = dict(rec, scout=et.member_record(server, "lol", rec, snap)["scout"])
     rid = tracked(ap, wire(seen))
     v = next(r for r in mine(ap)["receipts"] if r["id"] == rid)

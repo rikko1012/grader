@@ -106,7 +106,8 @@ def way(browser, env, monkeypatch, sport, r, size, settle, from_card=False):
         p.goto(env.url + "/#/picks")
         pick = p.locator("#hub-picks-body .u-pick").filter(has_text=r["player"]["name"])
         pick.first.wait_for(timeout=20000)
-        assert "Pending" in pick.first.inner_text() and pct(s["p_side"]) in pick.first.inner_text()
+        pick.filter(has_text=pct(s["p_side"])).first.wait_for(timeout=10000)      # the v3 page adds the chance to the row a moment later
+        assert "Pending" in pick.first.inner_text()
         pick.first.locator("button[data-u=pick]").click()
         open_ = p.locator("#hub-picks-body .u-pick-body").inner_text()
         assert f"{s['units']:g}U on {word}" in open_ and (grade or "Lean") in open_, open_
