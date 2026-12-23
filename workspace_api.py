@@ -332,6 +332,7 @@ def reset():
     _HITS_DOC.update(body=None, at=0.0, ttl=HITS_TTL, key=None, cursor=0, rows={}, sigs={}, open=None, built_for=None, published=None)
     _hits_reset()
     _SLIP_POOL.clear()
+    _SLIP_RESERVE.clear()
     _LAST_BANDS.clear()
     build_modes._KEPT.clear()
     _TABLE_READS.update(failed=(), at=0.0, times={})
@@ -3009,6 +3010,7 @@ GEN_TTL, CAL_TTL = 20, 900
 EXCLUDE_MAX = 60
 SLIP_SCOPE = {"map1": "1", "maps12": "12", "maps13": "123"}
 _SLIP_POOL = {}
+_SLIP_RESERVE = {}      # sport: (the pool's own leg list, the NBA / NFL legs left out only for a C letter): slip_quality.pool's reserve
 _SLIP_LOCKS = {s: threading.Lock() for s in SLIP_SPORTS}
 LOL_SETTLED_SQL = (
     "SELECT f.stat, f.p_over, f.p_under, f.model_side, f.sid, f.series_start, s.over_hit, f.platform, f.sides FROM lol_forecasts f "
@@ -3342,7 +3344,8 @@ def _slip_pool_of(snap, sport, table, books_out=None):
                 b["invalid"] += 1                   # 2026-11-30: a row that cannot be read is counted, never dropped silently
                 continue
         per = {}
-        legs, why = sq.pool(recs, feeds={sport: snap.get("feeds") or {}}, research_ok=True, table=table, by_book=per)
+        spare = []
+        legs, why = sq.pool(recs, feeds={sport: snap.get("feeds") or {}}, research_ok=True, table=table, by_book=per, reserve=spare)
         if sport == "cs2":
             import entry_comparison
             entry_comparison.attach(legs, recs)
@@ -3356,6 +3359,7 @@ def _slip_pool_of(snap, sport, table, books_out=None):
             legs, why = _drop_untrackable(legs, why, index, un)
             for bk, c in un.items():
                 books.setdefault(bk, empty())["untrack"] = c
+            spare = _drop_untrackable(spare, {}, index)[0]
         if canon:
             for leg in legs:
                 raw = index.get((leg["book"], leg["row_id"]))
@@ -3363,10 +3367,23 @@ def _slip_pool_of(snap, sport, table, books_out=None):
                     source_event = event_id(raw)[0]
                     if source_event != leg["event"] and canon.get(source_event) == leg["event"]:
                         leg["source_event"] = source_event
+        _SLIP_RESERVE[sport] = (legs, spare)
         _SLIP_POOL[sport] = (body, table, legs, why, books, snap.get("index") if sport in ("nba", "nfl") else None)
         if books_out is not None:
             books_out.update(books)
         return _held_legs(sport, legs), why
+
+
+def _reserve_legs(sources):
+    """The C-letter NBA / NFL legs of the snapshots a batch was built from, under the pool's own holds and age rule; [] when the pool has moved on."""
+    out = []
+    for sport in AGED_SPORTS:
+        snap, hit, spare = sources.get(sport), _SLIP_POOL.get(sport), _SLIP_RESERVE.get(sport)
+        if snap is None or not spare or not _pool_matches(hit, snap, sport) or hit[2] is not spare[0]:
+            continue
+        got = _held_legs(sport, spare[1])
+        out += _aged_out(snap, sport, got, {})[0] if aged_out_on() else got
+    return out
 
 
 def _held_legs(sport, legs):
@@ -3508,6 +3525,24 @@ def _stages(o, stages, _filtered_by_book, before_ev, legs, ev):
         out.append({"key": key, "label": STAGE_LABEL[key].format(p=rules.LABEL.get(p, p)), "kept": kept, "dropped": dropped})
     if kept_after_pool < 0:                  # never expected: a count that does not add up is not shown as if it did
         return []
+    return out
+
+
+RESERVE_NOTE = "C letters are included because too few A and B picks fit this build right now."
+
+
+def _with_reserve(stages, spare):
+    """The stage counts of a batch that used the reserve: those legs were counted as left out for their grade. Copies: the pool's own counts are shared."""
+    out = dict(stages)
+    for l in spare:
+        st = dict(out.get(l["sport"]) or {})
+        books = dict(st.get("books") or {})
+        bk = dict(books.get(l["book"]) or {})
+        why = dict(bk.get("why") or {})
+        why["grade"] = why.get("grade", 0) - 1
+        if why["grade"] <= 0:
+            why.pop("grade")
+        out[l["sport"]] = dict(st, books=dict(books, **{l["book"]: dict(bk, why=why)}))
     return out
 
 
@@ -3680,6 +3715,28 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
     if view is not None:
         import research_pool
     anchor = mode.get("around") if mode else None
+
+    def left_out(l):
+        """Why this request leaves a pool leg out, or None."""
+        if view is not None and not research_pool.accepts(view, o["platform"], l):
+            return "outside_view"
+        st = sq._ts(l["start"])
+        if st is None or (st - now).total_seconds() < sq.LEAD_S:
+            return "started"
+        if l["research"] and not o["research"]:
+            return "research"
+        if o.get("side", "any") != "any" and l["side"] != o["side"]:
+            return "side"
+        if stats and f'{l["sport"]}:{l["stat"]}' not in stats:
+            return "market"
+        if l["key"] in o["exclude"]:
+            return "excluded"
+        if o.get("awp_hs", AWP_HS_DEFAULT) == "out" and l.get("awper_hs"):
+            return "awp_hs"
+        if mode and not build_modes.sm.keeps(l, mode, now):
+            return "mode_" + mode["mode"]
+        return None
+
     for sport in o["sports"]:
         got = (_slip_pool(srv, sport, table, snaps, stages, sources, view_cuts=view_cuts)
                if view_cuts is not None else _slip_pool(srv, sport, table, snaps, stages, sources))
@@ -3687,26 +3744,12 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
             missing.append(sport)
             continue
         for l in got[0]:
-            if view is not None and not research_pool.accepts(view, o["platform"], l):
-                why["outside_view"] = why.get("outside_view", 0) + 1
-                continue
-            st = sq._ts(l["start"])
-            if st is None or (st - now).total_seconds() < sq.LEAD_S:
-                r = "started"
-            elif l["research"] and not o["research"]:
-                r = "research"
-            elif o.get("side", "any") != "any" and l["side"] != o["side"]:
-                r = "side"
-            elif stats and f'{l["sport"]}:{l["stat"]}' not in stats:
-                r = "market"
-            elif l["key"] in o["exclude"]:
-                r = "excluded"
-            elif o.get("awp_hs", AWP_HS_DEFAULT) == "out" and l.get("awper_hs"):
-                r = "awp_hs"
-            elif mode and not build_modes.sm.keeps(l, mode, now):
-                r = "mode_" + mode["mode"]
-            else:
+            r = left_out(l)
+            if r is None:
                 legs.append(l)
+                continue
+            if r == "outside_view":
+                why[r] = why.get(r, 0) + 1
                 continue
             if anchor and (l["sport"], l["book"], l["row_id"]) == anchor:
                 anchor_out = (r, r not in ("started", "research"))
@@ -3724,7 +3767,20 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
         from workspace_price_slips import positive_pool
         legs = positive_pool(legs, ev_doc, horizon=GEN_TTL)
     legs = _ranked(legs)
-    b = build_modes.build(legs, dict(o, filtered=filtered), mode, anchor_out) if mode else sq.build(legs, dict(o, filtered=filtered))
+    build = lambda pool_: build_modes.build(pool_, dict(o, filtered=filtered), mode, anchor_out) if mode else sq.build(pool_, dict(o, filtered=filtered))
+    b = build(legs)
+    if not b["slips"] and ev_doc is None and not b.get("blocked"):
+        # never an empty batch while good legs exist: C letters are left out by choice (SLIP_DROP_C), so they fill one that has nothing else
+        spare = [l for l in _reserve_legs(sources) if l["book"] == o["platform"] and left_out(l) is None]
+        if spare:
+            more = _ranked(legs + spare)
+            again = build(more)
+            if again["slips"]:
+                b, legs = again, more
+                before_ev += len(spare)
+                stages = _with_reserve(stages, spare)
+                for s in b["slips"]:
+                    s["why"] = f'{s["why"]} {RESERVE_NOTE}'
     mine = [l for l in legs if l["book"] == o["platform"]]
     ev_scope = None
     if ev_doc is not None:

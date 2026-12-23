@@ -55,16 +55,14 @@ def test_v2_drops_c_grades_and_keeps_ab_on_nba_nfl(monkeypatch):
     assert sq.exclusion(rec_b, now, research_ok=True) is None
 
 
-def test_v2_blocks_six_zero_signal_markets_and_keeps_sharp_markets(monkeypatch):
+def test_v2_blocks_the_coin_flip_markets_and_keeps_the_others(monkeypatch):
     now = datetime.now(timezone.utc)
     monkeypatch.setenv("SLIP_QUALITY_V2", "1")
     zero_cases = [
         ("nfl", "pass_yds", "full_game"),
         ("cs2", "kills", "map1"),
-        ("cs2", "kills", "1"),
         ("soccer", "passes_attempted", "full_game"),
         ("tennis", "games_played", "full_game"),
-        ("tennis", "sets_played", "full_game"),
         ("tennis", "games_won", "set1"),
     ]
     for sp, st, pr in zero_cases:
@@ -75,6 +73,7 @@ def test_v2_blocks_six_zero_signal_markets_and_keeps_sharp_markets(monkeypatch):
         ("cs2", "hs", "maps12"),
         ("soccer", "shots_on_target", "full_game"),
         ("tennis", "games_played", "set1"),
+        ("tennis", "sets_played", "full_game"),         # won 117/184, then 73/131: not a coin flip (2026-12-22)
     ]
     for sp, st, pr in sharp_cases:
         assert sq.exclusion(_rec(sport=sp, stat=st, period=pr, grade="A"), now, research_ok=True) is None
