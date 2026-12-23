@@ -321,6 +321,20 @@ def test_client_ga_is_never_automatable_and_manual_add_stays():
     assert _client({"ga_guards": True}, [no_flags])[0]["add"] is None
 
 
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_every_line_grades_open_the_members_own_add_and_nothing_automated():
+    """et-1: with features.every_track a line that layer staked can be added by hand; the pickers and alerts still refuse it."""
+    rec = _js_rec(_rec()[0])
+    rec["scout"] = dict(rec["scout"], ga="ga-1", ap="ap-2", units=0.5)
+    rec["offer"] = dict(rec["offer"], platform="prizepicks")
+    rec.pop("manual_track", None)
+    rec.update(slip_ok=False, research_only=True)
+    nhl = dict(rec, sport="nhl")
+    for r in _client({"ga_guards": True, "every_track": True}, [rec, nhl]):
+        assert r["add"] is None and r["blocked"] and not r["build"], r
+    assert _client({"ga_guards": True}, [nhl])[0]["add"] == "Model grade only. This line is excluded from slips."      # rollback SCOUT_EVERY_TRACK=0
+
+
 def test_client_automated_and_alert_paths_read_the_guard():
     hub = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
     build = (ROOT / "web" / "v3" / "research-build.js").read_text(encoding="utf-8")

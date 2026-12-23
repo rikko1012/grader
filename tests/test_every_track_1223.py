@@ -449,6 +449,24 @@ def test_a_lol_line_the_layer_graded_keeps_its_result_only_with_a_saved_forecast
     assert f["model_version"] == grade_every.VERSION and f["payload"]["units"] == s["units"] and f["payload"]["grade"] == s["grade"]
 
 
+def test_a_lol_line_the_layer_graded_is_tracked_over_http_and_watched(ap, monkeypatch):
+    import workspace_lol
+    snap = workspace_lol.snapshot(server)
+    x = snap["index"][next(k for k in snap["index"] if k[0] == "underdog" and "Guigo" in snap["index"][k]["rec"])]
+    rec = json.loads(x["rec"])
+    rec["scout"].update(side=None, grade=None, model_grade=None, p_side=None, p_over=None, p_under=None, units=0.0)
+    monkeypatch.setitem(x, "rec", json.dumps(rec))
+    seen = dict(rec, scout=et.member_record(server, "lol", rec, snap)["scout"])
+    rid = tracked(ap, wire(seen))
+    v = next(r for r in mine(ap)["receipts"] if r["id"] == rid)
+    s = seen["scout"]
+    assert (v["grade"], v["units"], v["displayed_p"], v["model_version"]) == (s["grade"], s["units"], s["p_side"], grade_every.VERSION)
+    assert not v.get("no_result")
+    with contextlib.closing(sqlite3.connect(workspace_api.store().path)) as con:
+        key, fid = con.execute("SELECT settle_key, forecast_id FROM receipts WHERE receipt_id = ?", (rid,)).fetchone()
+        assert str(fid) == str(x["fid"]) and con.execute("SELECT active FROM leg_watch WHERE settle_key = ?", (key,)).fetchone()[0] == 1
+
+
 def test_which_apps_have_lines_is_still_answered_from_the_apps_own_lists(ap, monkeypatch):
     """The lists' entries carry the app's own offer id now; this route reads them only while the board does not show both apps."""
     doc = ap.sports.boards["nba"][0]
@@ -489,5 +507,6 @@ def test_the_watch_and_the_slips_facts_read_the_row_members_see(ap, monkeypatch)
     fact = distinct_api._facts(server, legs)[0]["legs"][0]
     assert events() == [] and fact["state"] == "same" and fact["chance"] == r["scout"]["p_side"]
     grade_every.reset()
-    monkeypatch.setattr(et, "_warm", lambda *a: None)                        # they cannot be made: nothing is said
-    assert events() == [] and distinct_api._facts(server, legs)[0]["legs"][0]["state"] == "unknown"
+    monkeypatch.setattr(et, "_warm", lambda *a: None)                        # they cannot be made: the row as it is, never a silent sport
+    fact = distinct_api._facts(server, legs)[0]["legs"][0]
+    assert events() == [] and fact["state"] == "same" and fact["chance"] is None

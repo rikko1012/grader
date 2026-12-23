@@ -40,6 +40,7 @@ PAIR = "Two-player lines are not scored in My picks."
 UNMATCHED = "No box score carries this line, so My picks cannot score it."
 NO_LOG = "Grader saved no forecast of its own for this line, so My picks cannot score it."
 NO_LOG_PICK = -1
+NO_RULE = "The app publishes no scoring rule Grader can apply to this line, so My picks cannot score it."
 SOCCER_HALF = "No box score splits soccer halves, so My picks cannot score this line."
 STARTER = "The app publishes no rule for a pitcher or goalie who does not start, so My picks cannot score this line."
 EXTRA_TIME = "Extra time counts on this line and the box score does not carry it, so My picks cannot score it."
@@ -126,20 +127,25 @@ class MemberBoard:
         return self._out.get(key) is False
 
     def seen(self, rec):
-        return member_record(self.srv, self.sport, rec) or rec
+        if grade_every.mark(self.sport) is None:
+            return rec
+        try:
+            return member_record(self.srv, self.sport, rec) or rec
+        except Exception:                                    # noqa: BLE001 - the row as it is
+            return rec
 
 
 def member_board(srv, sport, board, snap=None):
     """board itself with the layer off. After a restart the sport's grades are made first (once, shared with the board's own readers);
-    None when that failed: then nothing is said about these lines."""
+    when they cannot be made the rows are read as they are, never a silent sport."""
     if board is None or not on():
         return board
     if grade_every.mark(sport) is None:
         try:
             _warm(srv, sport, snap)
         except Exception:                                    # noqa: BLE001 - a board blip
-            return None
-    return MemberBoard(srv, sport, board) if grade_every.mark(sport) is not None else None
+            pass
+    return MemberBoard(srv, sport, board)
 
 
 # ------------------------------------------------------------------------------------------------------------------- the check
@@ -400,17 +406,20 @@ def esport(srv, leg, res):
     view, layer = shown(rec, side), bool(rec["scout"].get("ap"))
     if not layer:                                             # the model's own letter: its own check stands, the slip prints the stake too
         return dict(res, current=dict(res["current"], shown=view), _shown=rec)
+    why = NO_LOG
     if sport == "cs2" and any(p["code"] in NO_PICK for p in res["problems"]):
         fid = None
+    if sport == "dota" and fid and not wa._adapter("dota").settleable(x["rec"], x["est"]):
+        fid, why = None, NO_RULE                              # its result could never be decided: said now, not pending for ever
     problems = [p for p in res["problems"] if p["code"] not in _OURS + NO_PICK]
     if not (rec["offer"].get(side) or {}).get("offered"):
         problems.append(wa._pr(1, "side", f"{wa.SIDE_WORD[side]} is not offered on {rec['offer'].get('platform_label')}."))
     if view["p"] is None or _changed(leg, view):
         problems.append(wa._pr(2, "display_mismatch", _now_text(view, side), swap=True))
     o = rec["offer"]
-    settle = {"kind": "forecast" if fid else None, "ref": None, "forecast_id": fid or NO_ID, "why": None if fid else NO_LOG,
+    settle = {"kind": "forecast" if fid else None, "ref": None, "forecast_id": fid or NO_ID, "why": None if fid else why,
               "key": f"every|none|{sport}|{o['platform']}|{o['offer_id']}|{side}|{o['line']}"}
-    now = dict(res["current"], shown=view, scout_side=view["side"], p_side=view["p"], **({} if fid else {"no_result": NO_LOG}))
+    now = dict(res["current"], shown=view, scout_side=view["side"], p_side=view["p"], **({} if fid else {"no_result": why}))
     ev = dict(res["_ev"], on_side=side == view["side"], p=None if sport == "cs2" else view["p"])
     return dict(res, ok=not problems, problems=problems, current=now, _ev=ev, _shown=rec, _settle=settle)
 
