@@ -1740,7 +1740,7 @@
         var rate = hits / sp.dec * 100, pct = Math.round(rate);
         var a = arr.reduce(function (s, g) { return s + g.value; }, 0) / arr.length;
         var tone = pct >= 60 ? 'is-good' : pct < 40 ? 'is-bad' : 'is-mid';
-        return {pct: rate, txt: rate.toFixed(1) + '%', hits: hits, dec: sp.dec, avg: a, tone: tone};
+        return {pct: rate, txt: (Math.abs(rate - pct) < 0.05 ? pct : rate.toFixed(1)) + '%', hits: hits, dec: sp.dec, avg: a, tone: tone};
       };
       var pCell = function (lbl, val, subTxt, tone, btnN, fillPct) {
         var bar = fillPct != null ? '<i class="v3p-ps-bar" aria-hidden="true"><u style="width:' + Math.max(4, Math.min(100, fillPct)).toFixed(1) + '%"></u></i>' : '';
@@ -1787,22 +1787,24 @@
       pCells.push(pCell('Avg diff', diffSign + esc(fx(Math.abs(diff), dp)), (diffPct != null ? (diff > 1e-9 ? '+' : diff < -1e-9 ? MINUS : '') + diffPct + '% vs ' : 'vs ') + esc(line), diffGood ? 'is-good' : diffBad ? 'is-bad' : 'is-mid', null, null));
       parlayStrip = '<div class="v3p-parlay-strip" aria-label="Recent results, streak and cushion vs line">' + pCells.join('') + '</div>';
 
-      /* Two facts side by side, no verdict word and no verdict colour: the chance the card's own headline prints (mirrored
-         from the hub's decision strip by strip(), never recomputed here, so the two can never differ: on a line where pushes
-         are excluded it is the excluding-pushes chance) and the past results at the SAME line over the window on screen.
-         Not drawn when they would not be about the same thing: a moved Test line or a filter (as the line inspector), a
-         side the headline prints no chance for, a held or withheld line, or a row whose headline is not a Grader estimate. */
+      /* Model vs Form (Gemini, owner 2026-12-22; put back after repair-1222 had cut it down to a grey bar). The chance is the one the
+         card's own headline prints (strip() mirrors it, never recomputed here, so the two can never differ) and the past results
+         leave pushes out like the readout. Not drawn when the two would not be about the same thing: a moved Test line or a filter,
+         a side the headline prints no chance for, a withheld line, or a headline that is not a Grader estimate. */
       var stSide = st && st.side ? String(st.side).toLowerCase() : '';
       var printed = st && typeof st.chance === 'string' && /^\d{1,3}\.\d%$/.test(st.chance) ? st.chance : '';
-      var scObj = r.scout || {};
+      var scObj = r.scout || {}, form = h10 || h5;
       var estRow = (r.sport === 'dota' || r.dota_estimate) && !scObj.side;
-      if (printed && stSide === side && !(study && study.changed) && lineNum(r.offer.line) === line && t && t.dec
+      if (form && printed && stSide === side && !(study && study.changed) && lineNum(r.offer.line) === line
           && !estRow && !scObj.rotation_split && !scObj.chance_withheld) {
-        var exPush = scObj.shown && scObj.shown.basis === 'excl_push' && num(scObj.shown.p_push);
-        var sideLine = cap1(side) + ' ' + line;
-        factBar = '<div class="v3p-parlay-sig" aria-label="Grader estimate and recent results at this line">'
-          + '<span><small>Grader estimate</small> <b class="sc-num">' + esc(printed) + '</b> ' + esc(sideLine + (exPush ? ', excluding pushes' : '')) + '</span>'
-          + '<span><small>Last ' + n + ' ' + esc(unitOf(r, n)) + '</small> <b class="sc-num">' + (side === 'under' ? t.under : t.over) + '/' + t.dec + '</b> ' + esc(sideLine) + '</span></div>';
+        var mPct = parseFloat(printed), refHit = form.pct, sigCls = 'is-mid', sigTag = 'Model vs Form';
+        if (mPct >= 55 && refHit >= 60) { sigCls = 'is-good'; sigTag = 'Model + Form Agree'; }
+        else if (mPct >= 55 && refHit < 50) { sigCls = 'is-blue'; sigTag = 'Model Leads Form'; }
+        else if (mPct < 53 && refHit >= 65) { sigCls = 'is-warn'; sigTag = 'Hot Form · Model Cautious'; }
+        var projGap = num(scObj.projection) ? (side === 'under' ? line - scObj.projection : scObj.projection - line) : null;
+        factBar = '<div class="v3p-parlay-sig ' + sigCls + '" aria-label="Grader estimate and recent results at this line"><b>' + esc(sigTag) + '</b><span>'
+          + esc('Grader ' + printed + ' vs L' + (h10 ? n10 : n5) + ' ' + form.txt
+            + (projGap != null && Math.abs(projGap) >= 0.05 ? ' · ' + (projGap > 0 ? '+' : MINUS) + fx(Math.abs(projGap), 1) + ' proj cushion' : '')) + '</span></div>';
       }
     }
     /* Sport-specific supporting context (only verified real fields on file). Every tile covers the window on screen and says so. */
@@ -1826,8 +1828,9 @@
       if (mins) sCell(r.sport === 'nhl' ? 'Avg TOI' : 'Avg Minutes', fx(mins.v, 1), 'L' + mins.n + ' games');
       var tgts = avgField(['targets', 'attempts', 'rush_att', 'pass_att', 'shots', 'fga']);
       if (tgts) sCell(r.sport === 'nfl' || r.sport === 'cfb' ? 'Avg Volume' : 'Avg Attempts', fx(tgts.v, 1), 'L' + tgts.n + ' games');
-      /* (repair-1222: the CS2 "Avg Rounds · L10 maps" tile is gone. Its rows are series, not maps, and a row's rounds cover the
-         whole series, which for a Maps 1-2 prop is not the prop's own maps.) */
+      /* a CS2 row is one series and its rounds are the whole series', so the note says that */
+      var rnds = avgField(['rounds']);
+      if (rnds) sCell('Avg Rounds', fx(rnds.v, 1), r.sport === 'cs2' ? 'Whole series · L' + rnds.n : 'L' + rnds.n + ' games');
       var hv = doc.cs2_card && doc.cs2_card.hltv_v3;
       if (hv) {
         if (num(hv.kpr3)) sCell('KPR (3m)', fx(hv.kpr3, 2), num(hv.maps3) ? hv.maps3 + ' maps' : 'HLTV');
@@ -1854,7 +1857,7 @@
       if (sup.length < 4) sCell('Floor / Ceiling', raw(fMin) + ' – ' + raw(fMax), winTag + ' spread');
       if (sup.length < 4) {
         var std = Math.sqrt(vals.reduce(function (s, v) { return s + (v - avg) * (v - avg); }, 0) / vals.length);
-        sCell('Volatility', '±' + fx(std, 1), winTag + ' ' + unitOf(r, vals.length));
+        sCell('Volatility', '±' + fx(std, 1), side && t && t.dec ? (side === 'under' ? t.under : t.over) + '/' + t.dec + ' cleared' : winTag + ' ' + unitOf(r, vals.length));
       }
       if (sup.length >= 2) {
         var shownTiles = sup.slice(0, 4);
@@ -1882,7 +1885,7 @@
       + (r.sport === 'soccer' && doc.history && typeof doc.history.research_note === 'string'
         ? '<p class="v3p-c2__ctx">' + esc(doc.history.research_note) + '</p>' : '')
       + (study ? V.splits.controls(study, list) : '')
-      + '<div class="v3p-c2__sum" aria-label="Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + '">' + sum.join('') + '</div>'
+      + '<div class="v3p-c2__sum' + (parlayStrip && !(t && t.push) ? ' is-compact' : '') + '" aria-label="Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + '">' + sum.join('') + '</div>'
       + factBar
       + parlayStrip
       + (study && n > 20 ? '<div class="v3s-scroll" tabindex="0" role="region" aria-label="All results, scroll to view older games">' : '')
