@@ -431,11 +431,12 @@ def test_a_research_read_that_fails_is_not_sent_twice(browser, env, monkeypatch)
         c.close()
 
 
-def test_a_held_answer_does_not_move_the_page_clock(browser, env, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("name", ["nba", "cs2"])
+def test_a_held_answer_does_not_move_the_page_clock(browser, env, monkeypatch, name):  # noqa: F811
     """prices run out by the server's clock, which the page takes from each answer: an answer used ten seconds later must not set it back"""
     c, p = phone(browser, env, monkeypatch)
     try:
-        sport(p, "nba")
+        sport(p, name)
         settle(p)
         rid = on_screen(p)[0]
         p.wait_for_timeout(10000)
