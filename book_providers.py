@@ -1801,7 +1801,147 @@ def poll_hotstreak(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=t
     return st
 
 
-POLLERS = {"sleeper": poll_sleeper, "dabble": poll_dabble, "splash": poll_splash, "epick": poll_epick, "hotstreak": poll_hotstreak}
+_KALSHI_EV = re.compile(r"^[A-Z0-9]+-\d{2}[A-Z]{3}\d{2}([A-Z]{4,8})$")
+_KALSHI_TEAM_ALIAS = {
+    "nba": {"GS": "GSW", "NO": "NOP", "NY": "NYK", "SA": "SAS", "PHO": "PHX", "BRK": "BKN", "CHO": "CHA"},
+    "nfl": {"LA": "LAR", "JAC": "JAX", "WSH": "WAS"},
+}
+_KALSHI_CODES = {
+    "nba": frozenset({
+        "ATL", "BKN", "BOS", "CHA", "CHI", "CLE", "DAL", "DEN", "DET", "GSW", "HOU", "IND", "LAC", "LAL", "MEM",
+        "MIA", "MIL", "MIN", "NOP", "NYK", "OKC", "ORL", "PHI", "PHX", "POR", "SAC", "SAS", "TOR", "UTA", "WAS",
+        "GS", "NO", "NY", "SA", "PHO", "BRK", "CHO",
+    }),
+    "nfl": frozenset({
+        "ARI", "ATL", "BAL", "BUF", "CAR", "CHI", "CIN", "CLE", "DAL", "DEN", "DET", "GB", "HOU", "IND", "JAX",
+        "KC", "LV", "LAC", "LAR", "MIA", "MIN", "NE", "NO", "NYG", "NYJ", "PHI", "PIT", "SF", "SEA", "TB", "TEN",
+        "WAS", "LA", "JAC", "WSH",
+    }),
+}
+
+
+def _kalshi_split_teams(sport, pair_str):
+    codes = _KALSHI_CODES.get(sport, ())
+    for i in range(2, len(pair_str) - 1):
+        a, b = pair_str[:i], pair_str[i:]
+        if a in codes and b in codes:
+            return a, b
+    return None, None
+
+
+def _kalshi_float(v):
+    try:
+        x = float(v)
+        return x if math.isfinite(x) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def kalshi_props_offers(doc, sport, series_ticker, mapped, now):
+    """Parse one Kalshi public /trade-api/v2/markets response for a player prop series."""
+    offers, skipped = [], {}
+    skip = lambda why: skipped.__setitem__(why, skipped.get(why, 0) + 1)
+    markets = (doc or {}).get("markets") if isinstance(doc, dict) else None
+    if not isinstance(markets, list):
+        raise ValueError("unreadable kalshi markets")
+    aliases = _KALSHI_TEAM_ALIAS.get(sport, {})
+    for m in markets:
+        try:
+            if not isinstance(m, dict) or m.get("status") not in ("active", "open"):
+                skip("not open"); continue
+            title = str(m.get("title") or "")
+            if ":" not in title:
+                skip("no player title"); continue
+            player = title.split(":", 1)[0].strip()
+            if not norm(player):
+                skip("no player name"); continue
+            line = _kalshi_float(m.get("floor_strike"))
+            if line is None or line < 0:
+                skip("no strike"); continue
+            over_p = _kalshi_float(m.get("yes_ask_dollars"))
+            under_p = _kalshi_float(m.get("no_ask_dollars"))
+            over_ok = over_p is not None and 0.0 < over_p < 1.0
+            under_ok = under_p is not None and 0.0 < under_p < 1.0
+            if not (over_ok or under_ok):
+                skip("no two-sided price"); continue
+            ev = str(m.get("event_ticker") or "")
+            tk = str(m.get("ticker") or "")
+            parts = tk.split("-")
+            em = _KALSHI_EV.match(ev)
+            teams = []
+            team = ""
+            if em:
+                raw1, raw2 = _kalshi_split_teams(sport, em.group(1))
+                if raw1 and raw2:
+                    t1 = aliases.get(raw1, raw1)
+                    t2 = aliases.get(raw2, raw2)
+                    teams = sorted({norm(t1), norm(t2)} - {""})
+                    seg = parts[2] if len(parts) >= 3 else ""
+                    if seg.startswith(raw1):
+                        team = t1
+                    elif seg.startswith(raw2):
+                        team = t2
+            if not team or len(teams) != 2:
+                skip("unresolved team"); continue
+            start = _iso_ts(m.get("occurrence_datetime")) or _iso_ts(m.get("expected_expiration_time"))
+            if start is None or start <= now:
+                skip("started or no start"); continue
+            offers.append({
+                "provider": "kalshi_props", "book": "kalshi_props", "sport": sport,
+                "raw_stat": series_ticker, "stat": mapped[0], "period": mapped[1],
+                "subject_id": tk, "player": player, "player_norm": norm(player),
+                "team": team, "team_norm": norm(team), "game_id": ev, "line": line,
+                "over": {"offered": over_ok, "price": over_p if over_ok else None, "payout": None},
+                "under": {"offered": under_ok, "price": under_p if under_ok else None, "payout": None},
+                "source_at": None, "observed_at": now, "event_teams": teams, "event_start": start,
+                "market_id": tk,
+            })
+        except (TypeError, ValueError, KeyError, AttributeError):
+            skip("unreadable market")
+    return offers, skipped
+
+
+def poll_kalshi_props(data_dir, fetch=http_get, clock=time.time, sleep=time.sleep):
+    """One poll of Kalshi's public player prop series (NBA & NFL)."""
+    p = providers()["kalshi_props"]
+    feed, st, now = p["feed"], state("kalshi_props"), clock()
+    if now < max(st["next_at"], st["backoff_until"]):
+        return st
+    st["attempt_at"] = now
+    offers, skipped = [], {}
+    try:
+        gap = feed.get("page_gap_s", 0.4)
+        first = True
+        for sport, smap in (feed.get("series") or {}).items():
+            for series_ticker, mapped in smap.items():
+                if not first and gap:
+                    sleep(gap)
+                first = False
+                url = feed["markets_url"].format(series=series_ticker)
+                st["requests"] += 1
+                code, raw, _ = fetch(url, timeout=feed["timeout_s"], tries=feed["tries"])
+                if code != 200:
+                    raise FetchError(f"HTTP {code}", code)
+                doc = json.loads(raw.decode("utf-8", "replace"))
+                got, sk = kalshi_props_offers(doc, sport, series_ticker, mapped, now)
+                offers.extend(got)
+                for k, v in sk.items():
+                    skipped[k] = skipped.get(k, 0) + v
+    except FetchError as e:
+        on_failure(st, feed, now, e)
+        return st
+    except Exception as e:
+        on_failure(st, feed, now, FetchError(f"unreadable answer ({type(e).__name__})"))
+        return st
+    if len(offers) > feed["max_offers"]:
+        skipped["over the row cap"] = len(offers) - feed["max_offers"]
+        offers = offers[:feed["max_offers"]]
+    st.update(offers=offers, skipped=skipped, parsed_at=now)
+    on_success(st, feed, now)
+    return st
+
+
+POLLERS = {"sleeper": poll_sleeper, "dabble": poll_dabble, "splash": poll_splash, "epick": poll_epick, "hotstreak": poll_hotstreak, "kalshi_props": poll_kalshi_props}
 
 
 def offers(pid, sport=None, now=None):
