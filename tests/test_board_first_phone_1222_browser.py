@@ -543,7 +543,7 @@ def test_a_board_the_member_set_up_is_todays_board(chrome, members):
         member = p.evaluate("()=>fetch('/api/upgrade/me').then(r=>r.json()).then(d=>d.member)")
         p.evaluate(pick("hub-sort", "player"))
         p.wait_for_timeout(300)
-        key = next(k for k in p.evaluate(STORES)[0] if "sort" in k)
+        key = p.evaluate("()=>Object.keys(localStorage).find(k=>k.startsWith('scout-board-sort:'))")
     finally:
         probe.close()
     plain = today(chrome, members)
