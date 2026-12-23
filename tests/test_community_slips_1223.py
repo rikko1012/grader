@@ -20,13 +20,11 @@ import pytest
 import book_providers as bp
 import community_slips as cs
 import grade_every
-import league_ready
 import picklog
 import server
 import whop_auth
 import workspace_api as wa
-from tests import test_workspace_api as board_tests
-from tests.test_workspace_api import ADMIN, API, call, env, get, post  # noqa: F401
+from tests.test_workspace_api import ADMIN, API, call, env, fresh, get, post, records  # noqa: F401
 
 NAMES = {"jordan": "jordan smith", "mail": "jordan@example.com", "upper": "MCKENNA R", "digits": "Max99 Power", "link": "www.site.com", "short": "J",
          "long": "Abcdefghijklmnopqrs T", "boss": "Admin", "dash": "Anne-Marie K", "ugly": "Fuckface T", "accent": "José Luis", "none": ""}
@@ -52,17 +50,6 @@ def fx(env, monkeypatch):
     cs.reset()
     assert get(env, "board")[0] == 200
     return env
-
-
-def fresh():
-    """The next board read is made from the rows a test has just edited: the finished answer league_ready keeps goes too."""
-    league_ready.reset()
-    board_tests.fresh()
-
-
-def records(fx):
-    fresh()
-    return board_tests.records(fx)
 
 
 def origin(fx, **more):
@@ -165,6 +152,7 @@ def test_with_every_line_graded_the_slip_carries_the_boards_stake_and_no_view_on
     assert (letter["grade"], letter["units"]) == tuple(board[("vargo", "underdog")]["scout"][k] for k in ("grade", "units"))
     ls = legs(fx, *PAIR)
     fx.by("orlo").update(side=None)
+    fresh()
     row = records(fx)[("orlo", "underdog")]
     assert row["scout"]["ap"] and row["scout"]["grade"] and row["slip_ok"] is False     # the board shows ap-1's own letter; its button opens the card
     st, d = say(fx, "preview", legs=ls)

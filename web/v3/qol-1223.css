@@ -18,6 +18,10 @@ html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-progress:has(
 html[data-ui-v3] #u-hub .u-progress .u-more{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:44px;padding:0 14px;border:0;border-radius:var(--sc-r-md);background:color-mix(in srgb,var(--sc-accent-fill) 14%,transparent);color:var(--sc-accent);font:600 14px/1.2 var(--sc-font);box-shadow:inset 0 0 0 1px var(--sc-sel-edge);cursor:pointer}
 html[data-ui-v3] #u-hub .u-progress .u-more::after{content:"";width:7px;height:7px;border:solid currentColor;border-width:1.8px 1.8px 0 0;transform:rotate(45deg)}
 html[data-ui-v3] .u-toast .u-toast-undo{min-height:44px;margin-block:-6px;padding:0 14px}
+/* a message of two or three lines: Undo stands beside the words (it lay over the end of the last line) */
+html[data-ui-v3] .u-toast:has(>.u-toast-undo){display:flex;align-items:center;gap:10px}
+html[data-ui-v3] .u-toast:has(>.u-toast-undo)::before{flex:none;margin-inline:2px 0}
+html[data-ui-v3] .u-toast>.u-toast-undo{flex:none;margin-left:auto}
 /* an empty board: what emptied it, how many lines wait behind it, one tap per way out */
 html[data-ui-v3] #u-hub #hub-empty .q-empty-note{display:block;margin:6px 0 0;color:var(--sc-muted);font:400 14px/1.45 var(--sc-font)}
 html[data-ui-v3] #u-hub #hub-empty .q-ways{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:16px}

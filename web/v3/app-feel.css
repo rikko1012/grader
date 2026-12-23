@@ -27,8 +27,6 @@ html[data-app-feel] .fe-pull.is-on svg{animation:fe-turn .8s linear infinite}
 /* ------------------------------------------------------------------ 2. a player card slides over the board */
 html[data-app-feel] #u-hub>.fe-dim{position:absolute;inset:0;z-index:39;background:#000;opacity:0;pointer-events:none}
 html[data-app-feel] #u-hub>.fe-dim[hidden]{display:none}
-html[data-app-feel] #u-hub>.fe-copy{position:fixed;inset:auto;z-index:41;display:flex;flex-direction:column;pointer-events:none}
-html[data-app-feel] #u-hub>.fe-copy>#hub-detail{flex:1 1 0;min-height:0}
 
 /* ------------------------------------------------------------------ 3. sheets: a grab bar, and a scrim that follows the finger */
 html[data-app-feel] :is(dialog,.sc-bell__box,#u-hub .h-pop).fe-grab::before{content:"";position:absolute;top:6px;left:50%;z-index:3;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:var(--sc-edge);pointer-events:none}
@@ -43,5 +41,13 @@ html[data-app-feel].hub-open :is(input,textarea,[contenteditable="true"],.dx-sha
 html[data-app-feel] :is(a,img){-webkit-user-drag:none}
 /* the page moves the focus by script; after a finger no frame is drawn round it, after a key it is */
 html[data-app-feel][data-fe-finger] :focus-visible:not(input,textarea,select){outline-color:transparent!important}
+/* the new cards' own rules (cards-1223.css: all:unset!important) let no animation through: app-feel.js marks what is pressed, and it moves as far as it does under their own :active */
+html[data-app-feel] tr.pg-card:not(#_#_#_#_#_#_)[data-fe-down]{opacity:.9!important}
+html[data-app-feel] tr.pg-card:not(#_#_#_#_#_#_) [data-fe-down]{opacity:.7!important}
+}
+@media (max-width:1023px) and (prefers-reduced-motion:no-preference){
+html[data-app-feel] tr.pg-card:not(#_#_#_#_#_#_)[data-fe-down]{transform:scale(.985)!important}
+html[data-app-feel] tr.pg-card:not(#_#_#_#_#_#_) :is(.h-star,.h-add)[data-fe-down]{transform:scale(.86)!important}
+html[data-app-feel] tr.pg-card:not(#_#_#_#_#_#_) .h-prop-toggle[data-fe-down]{transform:scale(.95)!important}
 }
 @media (prefers-reduced-motion:reduce){html[data-app-feel] .fe-pull.is-on svg{animation:none}}

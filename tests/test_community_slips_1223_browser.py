@@ -370,6 +370,23 @@ def test_held_grades_say_so_once_and_the_lines_stay_on_the_board(browser, site):
         c.close()
 
 
+def test_the_start_stays_inside_a_card_without_buttons_on_the_narrowest_phone(browser, site):
+    """the "Built by Prop Grader" slip has no like or link before its start time: at 320 px the time stood on the card's border"""
+    seed(site, "u1", "vargo", "orlo")
+    cs._state().feed = None
+    c, p = open_as(browser, site, "ben", {"width": 320, "height": 640})
+    try:
+        p.locator(".rx-tabs [data-rid=community]").click()
+        p.locator(".cs-card").first.wait_for()
+        got = p.evaluate("""() => { const card = document.querySelector('.cs-card'), acts = card.querySelector('.cs-acts'), t = acts.querySelector('.cs-starts');
+          for (const b of [...acts.children]) if (b !== t && !b.classList.contains('cs-add')) b.remove();
+          const r = document.createRange(); r.selectNodeContents(t); return [r.getBoundingClientRect().left, card.querySelector('.cs-leg').getBoundingClientRect().left]; }""")
+        assert got[0] >= got[1] - 1, got
+        assert not p.errors
+    finally:
+        c.close()
+
+
 def test_the_page_asks_again_only_while_it_is_on_screen(browser, site):
     seed(site, "u1", "vargo", "orlo")
     c, p = open_as(browser, site, "ben")
