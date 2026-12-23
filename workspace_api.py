@@ -2178,6 +2178,8 @@ def get_board(h, srv, q, member, scratch, name):
             got = league_ready.answer(srv, sport, _ready_board)
         except board_handoff.NotYet:
             return _again(h)
+        if got is not None and __import__("live_lines").ready(h, sport, got["etag"], lambda: league_ready._text(srv, got)):      # live-1223
+            return None
         return h.send(503, {"error": "board_unavailable"}) if got is None else league_ready.send(h, srv, got)
     league_ready.used()
     if sport == "cs2":

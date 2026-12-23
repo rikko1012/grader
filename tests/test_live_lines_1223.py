@@ -271,6 +271,35 @@ def test_the_route_answers_from_memory_and_keeps_the_board_made(env, lines, monk
     assert _get(env, "live", board="cs2", since="../x")[1] == {"v": 1, "full": True}
 
 
+@pytest.mark.parametrize("kept", ["1", "0"])
+def test_every_way_a_board_goes_out_is_stamped(env, lines, monkeypatch, kept):
+    """Boards reach the page by three roads (workspace_ready, league_ready, send_shared): a new road without a stamp fails here."""
+    import league_ready
+    monkeypatch.setattr(league_ready, "on", lambda: kept == "1")
+    monkeypatch.setattr("server.Handler._v3_on", lambda self: True)
+    league_ready.reset()
+    texts, real, errors = [], league_ready._text, ll.STATS["errors"]
+    monkeypatch.setattr(league_ready, "_text", lambda srv, e: texts.append(e["etag"]) or real(srv, e))
+    sent = []
+    for sport in workspace_api.read_sports():
+        st, doc = _get(env, "board", sport=sport)
+        if st == 200 and doc.get("records"):
+            sent.append(sport)
+    assert "cs2" in sent
+    settle()
+    assert set(ll.stamps(sent)) == set(sent), (sent, ll.state())
+    n = len(texts)
+    ll.reset()                                              # and the same from the page's own question alone, with nobody reading a board
+    monkeypatch.setattr(ll, "PUMP_S", .05)
+    t0 = time.time()
+    while set(_get(env, "live", on=",".join(sent))[1]["b"]) != set(sent) and time.time() - t0 < 20:
+        time.sleep(.05)
+    assert set(ll.stamps(sent)) == set(sent), ll.state()
+    time.sleep(1)
+    assert len(texts) - n <= 2 * len(sent)                  # a kept board is unpacked once a version, not at every look
+    assert ll.STATS["errors"] == errors, ll.state()
+
+
 def test_an_apps_own_tab_goes_the_same_way(env, lines, monkeypatch):
     import book_providers
     import workspace_books

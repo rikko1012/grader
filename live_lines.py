@@ -364,8 +364,8 @@ def compare(old, body, v):
 
 def note(key, body, etag):
     """This answer is the board of `key` now. Never costs its reader anything: a known version is one comparison, a new one is left for
-    the worker."""
-    if not on() or not isinstance(body, bytes):
+    the worker. body may be a call that gives the bytes (a board kept compressed): the worker makes it, once a version."""
+    if not on() or not (isinstance(body, bytes) or callable(body)):
         return
     v, now = version(etag), time.time()
     if v is None:
@@ -396,7 +396,7 @@ def _work():
                 continue
             key, (body, v, at) = next(iter(_QUEUE.items()))
         try:
-            _one(key, body, v, at)
+            _one(key, body() if callable(body) else body, v, at)
         except Exception as e:                               # noqa: BLE001 - pages read the whole board
             STATS["odd" if isinstance(e, Odd) else "errors"] += 1
             STATS["last"][key] = type(e).__name__ + " " + str(e)[:60]
@@ -560,6 +560,16 @@ def sent(h, key, body, etag):
             note(board_key(key), body, etag)
     except Exception:                                        # noqa: BLE001 - never the reader's problem
         STATS["errors"] += 1
+
+
+def ready(h, key, etag, text):
+    """A finished board that is kept compressed (league_ready) goes out. text() -> its bytes. True = nobody waits for it (_Reader)."""
+    try:
+        if on() and h._v3_on():
+            note(key, text, etag)
+    except Exception:                                        # noqa: BLE001 - never the reader's problem
+        STATS["errors"] += 1
+    return isinstance(h, _Reader)
 
 
 def ask(srv, keys, make):
