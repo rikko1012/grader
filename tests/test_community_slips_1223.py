@@ -212,6 +212,46 @@ def test_one_app_per_slip_seven_picks_and_junk_are_refused(fx):
         assert say(fx, "preview", legs=bad)[0] == 400, bad
 
 
+BUSY = {"error": "board", "message": "The board did not answer just now. Try again in a moment."}
+
+
+def both(fx, ls, proof):
+    """preview and share of the same picks."""
+    return [say(fx, "preview", legs=ls), say(fx, "share", legs=ls, proof=proof)]
+
+
+@pytest.mark.parametrize("how", ["stale", "failed", "old"])
+def test_a_board_that_was_not_read_just_now_is_not_shared_from(fx, monkeypatch, how):
+    """The slip builder's own recheck refuses the same picks at that moment; Community must not call an hour-old line "on the board now"."""
+    import distinct_api
+    ls, pp = legs(fx, *PAIR), legs(fx, *PAIR, app="prizepicks")
+    proof = say(fx, "preview", legs=ls)[1]["proof"]
+    real_payload, real_board = fx.payload, distinct_api.board
+    if how == "stale":                                                                      # Underdog was last read an hour ago
+        monkeypatch.setattr(server, "board_payload", lambda book="underdog": dict(real_payload(book), **({"updated": time.time() - 3600} if book == "underdog" else {})))
+    elif how == "failed":
+        monkeypatch.setattr(server, "board_payload", lambda book="underdog": dict(real_payload(book), **({"error": "down"} if book == "underdog" else {})))
+    else:                                                                                   # every rebuild has failed for a while
+        monkeypatch.setattr(distinct_api, "board", lambda *a, **k: (lambda b, s: (b, dict(s, at=time.time() - wa.SNAP_MAX_AGE_S - 5)))(*real_board(*a, **k)))
+    fresh()
+    assert both(fx, ls, proof) == [(503, BUSY)] * 2 and db(fx, "SELECT COUNT(*) FROM slips") == [(0,)]
+    assert say(fx, "preview", "u2", legs=pp)[0] == (503 if how == "old" else 200)           # PrizePicks did answer: its slips go on
+    monkeypatch.setattr(server, "board_payload", real_payload)
+    monkeypatch.setattr(distinct_api, "board", real_board)
+    fresh()
+    assert [r[0] for r in both(fx, ls, proof)] == [200, 200]                                # the board is back: the same proof still holds
+
+
+def test_each_sport_keeps_the_limits_of_its_own_slip_check():
+    now, ok = 1e9, {"state": "ok"}
+    for sport, limit in (("cs2", wa.SNAP_MAX_AGE_S), ("lol", 120), ("nba", 120), ("nfl", 120), ("dota", 120), ("soccer", 120), ("tennis", 120), ("wnba", 120), ("cod", 120)):
+        said = lambda feeds, age=1: bool(cs._answered(sport, "underdog", {"at": now - age, "feeds": feeds}, now))
+        assert said({"underdog": ok}, limit) and not said({"underdog": ok}, limit + 1), sport
+        assert not any(said({"underdog": {"state": s}, "prizepicks": ok}) for s in ("stale", "failed", "loading")), sport
+        assert said({"underdog": {"state": "empty"}}) and said({"prizepicks": ok}) is (sport == "lol"), sport
+    assert not cs._answered("nba", "underdog", {"feeds": {"underdog": ok}}, now)            # no read time at all
+
+
 def test_what_was_read_is_what_is_posted(fx):
     ls = legs(fx, *PAIR)
     st, pre = say(fx, "preview", legs=ls)

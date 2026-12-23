@@ -64,6 +64,7 @@ OURS_RETRY = 600.0
 BUILD_TOP = 20                  # slips remembered of one Auto-build answer
 ANSWERS_BYTES = 4 * 1024 * 1024 # compressed answers kept ready, all members together
 WRITE_WAIT = 5.0
+BOARD_AGE = 120.0               # an older board is not shared from: each sport's own slip check refuses it (CS2: workspace_api.SNAP_MAX_AGE_S)
 LISTED = ("nba", "nfl")         # sports whose board members read with the apps' newest lists over it (workspace_listings)
 REASONS = (("name", "Offensive name"), ("fake", "Pretends to be someone else"), ("spam", "Spam"), ("other", "Something else"))
 PRIVATE = {"Cache-Control": "private, no-store"}
@@ -342,6 +343,17 @@ def _leg(rec, side):
     return {k: v for k, v in out.items() if v not in (None, "")}
 
 
+def _answered(sport, app, snap, now):
+    """This board was read just now and that app's list with it, by the rules the slip builder's own recheck has (check_leg of each sport):
+    its numbers are what the app shows, not what it showed an hour ago. An app with nothing listed ("empty") did answer, and LoL's
+    board names no feed for an app whose read time it does not know."""
+    import workspace_api as wa
+    state, at = ((snap.get("feeds") or {}).get(app) or {}).get("state"), snap.get("at")
+    if state not in ("ok", "empty") and not (state is None and sport == "lol"):
+        return False
+    return core.num(at) and now - at <= (wa.SNAP_MAX_AGE_S if sport == "cs2" else BOARD_AGE)
+
+
 def _row(board, sport, app, oid):
     """The row members see under this offer id now, or None. NBA and NFL members read the last full board with the apps' newest lists laid
     over it (workspace_listings): a line its app has pulled or moved since then is not there, although the board held here still has it,
@@ -374,10 +386,12 @@ def _draft(srv, acc, raw):
         asked.append((sport, app, oid, side))
     if len({a[1] for a in asked}) > 1:
         raise Refused(422, "A slip is placed in one app. Share your PrizePicks and Underdog picks separately.", "two_apps")
-    app, now = asked[0][1], time.time()
-    boards = {s: _board(srv, s)[0] for s in dict.fromkeys(a[0] for a in asked)}
-    if any(b is None for b in boards.values()):
+    app = asked[0][1]
+    read = {s: _board(srv, s) for s in dict.fromkeys(a[0] for a in asked)}
+    now = time.time()                               # after the reads: one of them may have waited for a new board
+    if any(b is None or not _answered(s, app, snap, now) for s, (b, snap) in read.items()):
         raise Refused(503, "The board did not answer just now. Try again in a moment.", "board")
+    boards = {s: b for s, (b, _) in read.items()}
     legs, checks, problems = [], [], []
     for i, (sport, _, oid, side) in enumerate(asked):
         rec = _row(boards[sport], sport, app, oid)
