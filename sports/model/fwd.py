@@ -375,6 +375,7 @@ def _workload_counts(result):
         ),
         ("shadow_nba8", "written offers_in_population already_recorded seconds"),
         ("rotation", "rows"),
+        ("slate_read", "kept full checked mismatch"),
         (
             "shadow_n8r1",
             "written controls mismatched unchanged errors future_input skipped_limit cap_skipped "
