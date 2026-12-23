@@ -2990,9 +2990,10 @@ def _paired_base(con, s):
     return dict(out, p_published=float(row["p"]), published_version=row["v"])
 
 
-def forward_units(con, ch):
+def forward_units(con, ch, rows=None):
+    """rows: latest_rows(con), read once by a caller that asks for several challengers."""
     out = []
-    for r in latest_rows(con):
+    for r in latest_rows(con) if rows is None else rows:
         if r["bucket"] != "scored" or not r["forecast_logged_at"] or r["forecast_logged_at"] <= ch["frozen_at"] \
                 or not r["match_start"] or r["match_start"] <= ch["frozen_at"]:
             continue
@@ -3083,9 +3084,10 @@ def review_checks(st, on=False):
 def review_step(con, now):
     """Every REVIEW_RULE["every"] new matches, on all forward matches so far: ahead -> eligible, behind -> shadow, clearly behind
     -> retired. Each review is recorded once. Live CS2 grades change with a code release."""
-    out = []
+    out, rows = [], None
     for ch in con.execute("SELECT * FROM challengers WHERE status IN ('shadow', 'eligible_for_review')").fetchall():
-        cohort = forward_units(con, ch)
+        rows = latest_rows(con) if rows is None else rows
+        cohort = forward_units(con, ch, rows)
         n = len({u["match"] for u in cohort})
         if n < _next_review(con, ch["id"]):
             continue
@@ -3273,9 +3275,9 @@ def slips_scorecard(con, batches):
 FULL_EVERY_S = 6 * 3600        # a cycle runs every step at least this often, whatever the signature says
 
 
-def _signature(con, picks, batches, corrections, fl):
-    """Everything the ledger, the scorecards, the reviews and the stored dashboard are made of. Picks: every pick of a unit with a
-    settled, void or held pick (an open unit has no ledger row). None = cannot tell: run every step."""
+def _inputs_signature(picks, batches, corrections, fl):
+    """(sha, units) of a cycle's inputs. Picks: every pick of a unit with a settled, void or held pick (an open unit has no ledger
+    row). None = cannot tell: run every step."""
     from cs2_policy_hold import pending
     import membudget
     try:
@@ -3287,13 +3289,23 @@ def _signature(con, picks, batches, corrections, fl):
         for x in batches:
             h.update(repr(x).encode("utf-8", "replace"))
         h.update(repr((corrections, fl)).encode("utf-8", "replace"))
+        h.update(Path(__file__).read_bytes())
+        h.update(repr((os.getppid(), membudget._born(os.getppid()))).encode())      # a new server process may have new settings
+        return h.hexdigest(), units
+    except Exception:                                      # noqa: BLE001 - the full cycle is always right
+        traceback.print_exc()
+        return None
+
+
+def _signature(con, inputs):
+    """Everything the ledger, the scorecards, the reviews and the stored dashboard are made of, or None."""
+    if inputs is None:
+        return None
+    try:
         rows = [tuple(r) for q in ("SELECT item, reason FROM acks ORDER BY item", "SELECT id, status, status_at, frozen_at FROM challengers ORDER BY id",
                                    "SELECT MAX(rid) FROM ledger", "SELECT MAX(id) FROM trainings", "SELECT MAX(id) FROM registry",
                                    "SELECT COUNT(*) FROM reviews") for r in con.execute(q)]
-        h.update(repr((rows, (_meta(con, "fh1_replay") or {}).get("mismatches"), SCORECARD_REV)).encode())
-        h.update(Path(__file__).read_bytes())
-        h.update(repr((os.getppid(), membudget._born(os.getppid()))).encode())      # a new server process may have new settings
-        return {"sha": h.hexdigest(), "units": units}
+        return {"sha": _sha([inputs[0], rows, (_meta(con, "fh1_replay") or {}).get("mismatches"), SCORECARD_REV]), "units": inputs[1]}
     except Exception:                                      # noqa: BLE001 - the full cycle is always right
         traceback.print_exc()
         return None
@@ -3385,6 +3397,7 @@ def run_cycle(now=None, picks=None, forecasts=None, batches=None, corrections=No
                     con.commit()
                     if len(fr) < 3000 or stalled:
                         break
+                    picks_ = fr = None
                 picks = picks_
                 log["forecasts_copied"] = total
             else:
@@ -3422,7 +3435,8 @@ def run_cycle(now=None, picks=None, forecasts=None, batches=None, corrections=No
             con.commit()
             # 3. safety
             fl = faults(con, picks, corrections, now)
-            if not injected and train and _nothing_new(con, picks, _signature(con, picks, batches, corrections, fl), now):
+            inputs = None if injected or not train else _inputs_signature(picks, batches, corrections, fl)
+            if inputs and _nothing_new(con, picks, _signature(con, inputs), now):
                 return _short_cycle(con, log, now)
             was = _meta(con, "paused", None)
             if fl:
@@ -3442,6 +3456,8 @@ def run_cycle(now=None, picks=None, forecasts=None, batches=None, corrections=No
                 corr_ids = {c.get("id") for c in corrections if c.get("id") is not None}
                 log["ingest"] = _ingest(con, picks, now, bad, corr_ids)
                 con.commit()
+                legs = slips_step(con, picks, batches, now)
+                picks = picks_ = None                  # nothing below reads them: 80 MB less under the scorecards and the dashboard
                 _sc = _meta(con, "scorecard")
                 if (log["ingest"]["added"] or log["ingest"].get("lines_backfilled") or _sc is None
                         or "sign" not in (_sc.get("questions") or {}) or _meta(con, "scorecard_rev") != SCORECARD_REV):
@@ -3456,7 +3472,7 @@ def run_cycle(now=None, picks=None, forecasts=None, batches=None, corrections=No
                         log["shadow_added"] += shadow_step(con, now)
                 log["reviews"] = review_step(con, now)
                 con.commit()
-            log["slip_legs_added"] = slips_step(con, picks, batches, now)
+            log["slip_legs_added"] = slips_step(con, picks, batches, now) if fl else legs
             _set_meta(con, "slips", slips_scorecard(con, batches))
             _set_meta(con, "last_cycle", log)
             d = build_dashboard(con, now)
@@ -3467,7 +3483,7 @@ def run_cycle(now=None, picks=None, forecasts=None, batches=None, corrections=No
                 con.commit()
             except Exception:
                 traceback.print_exc()
-            sig = None if injected or not train else _signature(con, picks, batches, corrections, fl)
+            sig = _signature(con, inputs)
             _set_meta(con, "full_cycle", dict(_last_ids(con), at=_iso(now), sha=sig["sha"]) if sig else None)
             con.commit()
             STATE.update(dashboard=d, dashboard_at=time.time(), last_cycle=log)
@@ -3492,7 +3508,7 @@ def build_dashboard(con, now=None):
     new = {r["match_slug"] for r in scored if since is None or (r["processed_at"] or "") > since}
     chs = []
     for ch in con.execute("SELECT * FROM challengers ORDER BY created_at DESC LIMIT 20").fetchall():
-        fu = forward_units(con, ch) if ch["status"] in ("shadow", "eligible_for_review") else []
+        fu = forward_units(con, ch, rows) if ch["status"] in ("shadow", "eligible_for_review") else []
         done = [dict(r, result=json.loads(r["result"])) for r in con.execute("SELECT * FROM reviews WHERE challenger_id = ? ORDER BY win", (ch["id"],))]
         nxt = _next_review(con, ch["id"])
         nm = len({u["match"] for u in fu})

@@ -3034,7 +3034,7 @@ def _lol_member_rebuild(path, mt):
 # `learning.py run --child` processes could run on learning.db together. The server owns ONE non-blocking lock that both
 # starters take atomically. (Nothing checks a hash of learning.py any more: the frozen-file pins left the tests in 62fa966b2.)
 _LEARNING_SPAWN = threading.Lock()
-LEARNING_PEAK_MB = 578                 # 450 MB for the child + 128 MB for bursts (membudget.worker_headroom)
+LEARNING_PEAK_MB = 450                 # its picks and imports (206 MB) + 120 MB at its heaviest step, and the hourly HLTV tables
 LEARNING_WAIT_S, LEARNING_RETRY_S = 3600, 30
 
 
