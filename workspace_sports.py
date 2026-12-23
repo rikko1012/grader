@@ -1869,9 +1869,17 @@ def _build(srv, lg):
         if _SNAP[lg] is s:
             _SNAP[lg] = kept
         return 200, _SNAP[lg]["body"]
-    for rec, x in built:                            # site audit N7: after the whole board is read, so a doubled line is known
+    n_built, records = len(built), None
+    same = {}.setdefault
+    for i in range(n_built):                        # site audit N7: after the whole board is read, so a doubled line is known
+        rec, x = built[i]
+        built[i] = x                                # mem-1223: a record leaves as soon as its bytes are made
         _note_move(lg, rec, x, now_iso, seen)
         x["rec"] = json.dumps(rec, default=str, separators=(",", ":")).encode()
+        for k, v in x.items():
+            if v.__class__ is str:
+                x[k] = same(v, v)                   # one game and one player lie on dozens of lines: each text once
+    rec = same = None
     _prune_moves(lg, now)
     if _keep_last(s, counts):
         s["at"] = time.time()                       # the etags stay the last good build's: the next build reads every part again
@@ -1880,14 +1888,17 @@ def _build(srv, lg):
     as_of = head.get("as_of") or head.get("built_at")
     src = _source_reads(cands)
     feeds = _feeds(as_of, [p for p in PICKEM if p in platforms], head.get("built_at"), src)
-    out = {"sport": lg, "version": head.get("version"), "board_at": as_of, "feeds": feeds, "platforms": platforms, "records": records}
+    out = {"sport": lg, "version": head.get("version"), "board_at": as_of, "feeds": feeds, "platforms": platforms}
+    last = {}                                       # what follows the records
     if omitted:
-        out["omitted"] = omitted                    # never silent: what the cap left out (extra-book rows only), absent when nothing was
+        last["omitted"] = omitted                    # never silent: what the cap left out (extra-book rows only), absent when nothing was
     exchange_rows = _exchange_rows(lg, head, more if m_at == t_read else None, now) if exchanges else []
     if exchange_rows:
-        out["exchange_rows"] = exchange_rows        # always last, outside records, indexes, platform counts and selection
-    body = json.dumps(out, default=str, separators=(",", ":")).encode()
-    del out
+        last["exchange_rows"] = exchange_rows       # always last, outside records, indexes, platform counts and selection
+    # the body is put together from the records' own bytes: one encoding of each, not two
+    head_b, last_b = (json.dumps(v, default=str, separators=(",", ":")).encode() for v in (out, last))
+    body = b"".join((head_b[:-1], b',"records":[', b",".join([x["rec"] for x in built]), b"]", b"," if last else b"", last_b[1:]))
+    del out, last, built
     if s["body"] == body:
         body = s["body"]
     if lg == "nba":
