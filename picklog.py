@@ -244,7 +244,7 @@ def smooth_prior_pf(pf, m0=PRIOR_SMOOTH["m0"], T=PRIOR_SMOOTH["T"]):
     the flat prior_m, r = the player's time-weighted rounds. Exact: the prior enters rate_all linearly and reaches the
     final rate through the environment blend with weight ke / (env rounds + ke). None when pf is not a perf-2 projection."""
     import perf
-    if not pf or not str(pf.get("version") or "").startswith("perf-2") or pf.get("rate") is None or pf.get("history_rounds_weighted") is None:
+    if not pf or not str(pf.get("version") or "").startswith(("perf-3", "perf-2")) or pf.get("rate") is None or pf.get("history_rounds_weighted") is None:
         return None
     p, r = perf.PARAMS, float(pf["history_rounds_weighted"])
     m_new = 1 - (1 - m0) * T / (T + r)
@@ -281,7 +281,7 @@ def shadow_alts(gi):
             # 2026-10-08 perf-1 goes live on Maps 1-2: the old pipeline, on identical inputs
             "legacy": dict(CONFIG, perf_scopes=()),
             # 2026-10-08 release comparisons: without the BO3.gg fallback / with the perf-1 normal HS curve
-            "no_bo3": dict(CONFIG, perf_versions=("perf-2", "perf-1")),
+            "no_bo3": dict(CONFIG, perf_versions=("perf-3", "perf-2", "perf-1")),
             "perf1_normal_hs": dict(CONFIG, perf_hs_dist=False),
             # Map 1 candidate (frozen 2026-10-08): the performance model for ONE map (no halving of Maps 1-2)
             "perf_map1": dict(CONFIG, perf_scopes=("12", "1"))}

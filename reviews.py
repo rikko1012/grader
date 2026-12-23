@@ -557,6 +557,20 @@ def public_page(sort="new", page=0):
             "more": len(rows) > PAGE_SIZE}
 
 
+def public_by_ids(ids):
+    """The published reviews with these ids, each as public_page gives it (a hidden or removed one is simply not there); None when
+    there is no store to read. For the ad landing page's fixed quotes (start_v2.QUOTES), which may be older than the newest page."""
+    ids = sorted({int(i) for i in ids})[:PAGE_SIZE]
+    con = _connect()
+    if con is None:
+        return None
+    try:
+        rows = con.execute(f"{_WITH_KEY} WHERE hidden=0 AND reviews.id IN ({','.join('?' * len(ids))}) ORDER BY reviews.id", ids).fetchall()
+    finally:
+        con.close()
+    return [_public(r) for r in rows]
+
+
 def own_review(user_id):
     con = _connect()
     if con is None:

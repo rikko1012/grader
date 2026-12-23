@@ -22,7 +22,7 @@ def test_live_kills_pmf_matches_perf():
     for lam, sc in ((15.2, "1"), (31.7, "12"), (44.0, "123"), (0.4, "1")):
         c = perf.SPREAD[("kills", sc)]
         ref = perf.kills_pmf(lam, sc, c)
-        P = dist.live_kills_pmf([lam], [c], dist.YMAX[sc])[0]
+        P = dist.live_kills_pmf([lam], [c], max(dist.YMAX[sc], max(ref) + 2))[0]
         for k, v in ref.items():
             assert abs(P[k] - v) < 1e-9
         assert abs(P.sum() - 1) < 1e-9
@@ -32,7 +32,7 @@ def test_hs_mixture_matches_perf_hs_pmf():
     lam, sc, hsr = 30.0, "12", 0.47
     c = perf.SPREAD[("kills", sc)]
     ref = perf.hs_pmf(lam, sc, hsr, c=c)
-    K = dist.live_kills_pmf([lam], [c], dist.YMAX[sc])
+    K = dist.live_kills_pmf([lam], [c], max(dist.YMAX[sc], max(ref) + 2))
     H = dist.betabinom_mix(K, [hsr])[0]
     for y, v in ref.items():
         assert abs(H[y] - v) < 1e-8

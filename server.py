@@ -67,6 +67,7 @@ import whop_auth
 import plans                    # membership plans shown on the site (display only; access stays whop_auth)
 import reviews                  # member reviews (/reviews): its own SQLite file + photo store; never grades
 import ui_v3                    # v3 interface, SCOUT_UI_V3 / owner preview only (web/UI_V3.md); display only, off = nothing changes
+import landing_media            # home-hero-1222: the public pages' recording of the app, with byte ranges
 import legal                    # legal-1210: /terms /privacy /contact (static public pages, always on)
 import ai_shield
 import seo                      # seo-1210: robots / sitemap / icons / sport pages / X-Robots-Tag (SCOUT_SEO; off = nothing changes)
@@ -6097,6 +6098,8 @@ class Handler(BaseHTTPRequestHandler):
                 return seo.handle_get(self, sys.modules[__name__], u.path)
             if u.path in LANDING_IMAGES:
                 return self.send(200, web_file(u.path.lstrip("/")), "image/webp", {"Cache-Control": "public, max-age=86400"})
+            if landing_media.handles(u.path):           # the public pages' recording of the app: byte ranges, or an iPhone never plays it
+                return landing_media.handle_get(self, sys.modules[__name__], u.path)
             if u.path in BOOK_LOGOS:
                 f, ct = BOOK_LOGOS[u.path]
                 return self.send(200, web_file(f), ct, {"Cache-Control": "public, max-age=604800"})
@@ -6749,6 +6752,10 @@ class Handler(BaseHTTPRequestHandler):
                 # owner 2026-11-30: the plan registry the site prints; ?check=1 compares it with Whop's plan API (admin only, one
                 # check at a time, bounded timeout, no retry; never on a visitor request)
                 return self.send(200, plans_admin(q.get("check") == "1"))
+            if u.path == "/admin/landing_funnel.json" and self.authed(q.get("token")):
+                # lf-1222: daily totals of the /start page's own events (views, taps, Join clicks by position and plan). Totals only
+                import landing_funnel
+                return self.send(200, landing_funnel.admin_view())
             if u.path == "/admin/whop_check" and self.authed(q.get("token")):
                 # read-only health of the member gate for NEW and existing members (no names, emails or tokens returned)
                 import requests as _rq
@@ -7991,6 +7998,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self.send(403, {"error": "not in the test namespace"})
             return reviews.handle_post(self, sys.modules[__name__], u.path, n)   # and refuses unread (members/same-origin first)
+        if u.path == "/api/landing_funnel":
+            # lf-1222: the /start page's own click counter (same-origin beacon, anonymous daily totals only). It caps and reads its
+            # own small body and always answers 204; the owner's load tests and the smoke-test namespace are never counted. Page
+            # switched off: still 204, not counted - a 403 to pages left open would add up against a shared phone address (ai_shield)
+            import landing_funnel
+            on = seo.on() and seo.start_page_on() and seo.start2_on()
+            return landing_funnel.handle_post(self, n, count=on and not (self.load_test() or smoke_ns.active()))
         if u.path == "/alerts/unsubscribe":
             if n > 512:
                 self.close_connection = True

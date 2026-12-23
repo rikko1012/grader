@@ -44,7 +44,7 @@ def build_artifact(db, cutoff, cache=None, rounds=lpf.N_ROUNDS, log=print, stats
     wm = E.win_model_fit(fr, d)
     sizes = cand.fit_sizes(d, wm)
     boosters = cand.train(d)
-    art = {"version": "lpf-1", "variant": "W", "offset_live": True, "rounds": rounds, "cutoff": cutoff,
+    art = {"version": lpf.VERSION, "variant": "W", "offset_live": True, "rounds": rounds, "cutoff": cutoff,
            "written_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
            "data": {"player_games": b["db_rows"], "targets_before_cutoff": int((fr.day < d).sum()), "last_day": E.iso(fr.day.max())},
            "features": list(cand.feat), "booster_inputs": cand.names(),
