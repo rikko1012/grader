@@ -197,7 +197,7 @@ def serve(monkeypatch, on=True):
     web._QUOTES["nhl"] = web._rows("nhl", NOW, rows)
     monkeypatch.setattr(novig_quotes, "snapshot", lambda s, n: None)
     monkeypatch.setattr(time, "time", lambda: NOW)
-    monkeypatch.setattr(sq.attach, "__defaults__", (lambda: NOW,))
+    monkeypatch.setattr(sq.attach, "__defaults__", (lambda: NOW, 0.0))      # clock, ahead
     monkeypatch.setattr(wb, "snap", lambda srv, s: snap)
     return b, snap, body
 
