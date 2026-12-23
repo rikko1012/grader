@@ -8,6 +8,7 @@ valid and the member is told that fact. Sources and page dates are in TABLE and 
 The Underdog table is a copy of sports/payouts.py (CS2 never imports sports; tests/test_workspace_rules.py reads that file
 and checks the two match). EV is workspace-only: never on a receipt, never on Results."""
 import json
+import math
 import os
 import re
 from functools import lru_cache
@@ -38,7 +39,7 @@ UD_FLEX = {3: {0: 3.25, 1: 1.09}, 4: {0: 6.0, 1: 1.4}, 5: {0: 10.0, 1: 2.5}, 6: 
 UD_FLEX_LISTED = (3, 5, 6, 7, 8)        # 4-pick flex: the help article says 6x / 1.4x, the rules table 7.2x / 1.8x
 
 EV_MIN_CHANCE = 0.57                    # Results cover 57% and up (results_view.RULE)
-EV_MIN_MATCHES = 300
+EV_PRIOR_MATCHES = 100                  # matches that the earlier versions' results are worth (no 300-match wait, owner 2026-12-22)
 EV_MAX_GAP = 0.03
 EV_MAX_AGE_H = 24
 EV_NOT_VALIDATED = {"lol": "LoL chances have no settled record at real lines yet.", "nba": "Grader rates EV only on chances that passed its settled-results check; NBA chances have not.",
@@ -344,14 +345,13 @@ def ev_status(platform, entry_type, legs, gate, now_ts):
     cells = g.get("cells") or {}
     for l in legs:
         cell = cells.get(f"{l.get('tag')}|{l.get('prop')}|{l.get('scope')}") or {}
-        have = cell.get("matches") or 0
-        if have < EV_MIN_MATCHES:
-            return no(f"This model version has {have} of {EV_MIN_MATCHES} settled matches.", payout=payout)
+        if not cell.get("bands"):
+            return no("No settled matches for this prop yet.", payout=payout)
     for l in legs:
         cell = cells[f"{l.get('tag')}|{l.get('prop')}|{l.get('scope')}"]
         b = band_of(cell, l["p"])
         if b is None or not b.get("ci"):
-            return no(f"No settled interval for {_pts(l['p'])} on this model version.", payout=payout)
+            return no(f"No settled results at {_pts(l['p'])} yet.", payout=payout)
         gap = abs(b["printed"] - b["observed"])
         if not b["ci"][0] <= b["printed"] <= b["ci"][1] or gap > EV_MAX_GAP:
             return no(f"Printed {_pts(b['printed'])}, won {_pts(b['observed'])}, a gap of {gap * 100:.1f} points.", payout=payout)
@@ -371,7 +371,7 @@ def ev_status(platform, entry_type, legs, gate, now_ts):
 
 def edge_cells(gate, now_ts):
     """SCOUT_BOARD_H2H Edge column: per tag|prop|scope, the chance bands [lo, hi) a single CS2 leg passes in ev_status's
-    settled-results gate (match count, interval, printed-vs-won gap, export age). Empty when the export is missing or old,
+    settled-results gate (interval, printed-vs-won gap, export age). Empty when the export is missing or old,
     so the board shows an edge only where the slip check would show EV."""
     g = gate() if callable(gate) else gate
     if not g or g.get("at_ts") is None:
@@ -381,8 +381,6 @@ def edge_cells(gate, now_ts):
         return {}
     out = {}
     for k, cell in (g.get("cells") or {}).items():
-        if (cell.get("matches") or 0) < EV_MIN_MATCHES:
-            continue
         ok = [[b["lo"], b["hi"]] for b in cell.get("bands") or []
               if b.get("ci") and b["ci"][0] <= b["printed"] <= b["ci"][1] and abs(b["printed"] - b["observed"]) <= EV_MAX_GAP]
         if ok:
@@ -406,33 +404,64 @@ def leg_edge_ok(leg, cells):
     return any(lo <= p < hi for lo, hi in cells.get(f"{leg.get('tag')}|{leg.get('prop')}|{leg.get('scope')}") or ())
 
 
-def gate_from_export(export, tags, at_ts=None, B=500, min_matches=EV_MIN_MATCHES):
-    """What ev_status needs from the stored P1 export, for the given model tags only: settled matches per exact tag x stat x
-    maps on the Results pick rule, and each chance band's printed chance, hit rate and match-grouped interval. The interval is
-    resampled only for a cell that can pass the match count: this runs in a request thread, and most cells stop at that step."""
-    tags = set(tags or ())
-    groups = {}
+def _band(picks):
+    """Printed chance, share won and its match-grouped 95% interval for one chance band; None under 5 matches (no interval)."""
+    by_match = {}
+    for x in picks:
+        w, n = by_match.get(x["match"], (0, 0))
+        by_match[x["match"]] = (w + x["win"], n + 1)
+    m, n = len(by_match), len(picks)
+    if m < 5:
+        return None
+    won = sum(x["win"] for x in picks) / n
+    se = math.sqrt(sum((w - won * k) ** 2 for w, k in by_match.values()) * m / (m - 1)) / n
+    return {"printed": sum(x["printed"] for x in picks) / n, "observed": won, "ci": [won - 1.96 * se, won + 1.96 * se],
+            "matches": m, "picks": n}
+
+
+def _mix(own, earlier):
+    """One band for ev_status: this version's own settled results and, for the part they cannot carry yet, the earlier
+    versions' results at the same stat, maps and band. Its weight is matches / (matches + EV_PRIOR_MATCHES), so a new version
+    is judged from its first day and in the end by its own results alone. What is mixed is won minus printed and the interval
+    around it, never a chance a member sees. None without results anywhere: nothing is made up."""
+    if not own or not earlier:
+        return own or earlier
+    w = own["matches"] / (own["matches"] + EV_PRIOR_MATCHES)
+    p = own["printed"]
+
+    def at(key):
+        return p + w * (key(own) - p) + (1 - w) * (key(earlier) - earlier["printed"])
+    return {"printed": p, "observed": at(lambda b: b["observed"]), "ci": [at(lambda b: b["ci"][0]), at(lambda b: b["ci"][1])]}
+
+
+def gate_from_export(export, tags, at_ts=None):
+    """What ev_status needs from the stored P1 export, for the given model tags: settled matches per tag x stat x maps on the
+    Results pick rule, and each chance band's printed chance, share won and match-grouped interval (_mix: this version's own
+    results, plus the earlier versions' for as long as its own are few)."""
+    own, earlier = {}, {}
     for r in (export or {}).get("rows") or []:
         tag, p = r.get("version"), r.get("p")
-        if tag not in tags or p is None or r.get("over") not in (0, 1):
+        if not tag or p is None or r.get("over") not in (0, 1):
             continue
         side_p = max(p, 1 - p)
-        if side_p < results_view.RULE:
+        band = next((b for b in results_view.BANDS if b[0] <= side_p < b[1]), None)
+        if band is None or side_p < results_view.RULE:
             continue
-        k = f"{tag}|{r.get('prop')}|{r.get('scope') or '12'}"
-        groups.setdefault(k, []).append({"match": r.get("match"), "printed": side_p,
-                                         "win": int(r["over"] if p >= 0.5 else 1 - r["over"])})
+        where = (r.get("prop"), r.get("scope") or "12")
+        pick = {"match": r.get("match"), "printed": side_p, "win": int(r["over"] if p >= 0.5 else 1 - r["over"])}
+        for t in tags or ():
+            (own if t == tag else earlier).setdefault((t, *where), {}).setdefault(band, []).append(pick)
     cells = {}
-    for k, picks in groups.items():
-        bands, matches = [], len({x["match"] for x in picks})
-        for lo, hi, label in results_view.BANDS:
-            sub = [x for x in picks if lo <= x["printed"] < hi]
-            if sub:
-                bands.append({"lo": lo, "hi": hi, "label": label, "picks": len(sub),
-                              "printed": round(sum(x["printed"] for x in sub) / len(sub), 4),
-                              "observed": round(sum(x["win"] for x in sub) / len(sub), 4),
-                              "ci": results_view._ci(sub, B, 7) if matches >= min_matches else None})
-        cells[k] = {"matches": matches, "bands": bands}
+    for key in {**own, **earlier}:
+        mine, before = own.get(key) or {}, earlier.get(key) or {}
+        bands = []
+        for band in results_view.BANDS:
+            b = _mix(_band(mine.get(band) or ()), _band(before.get(band) or ()))
+            if b:
+                bands.append({"lo": band[0], "hi": band[1], "label": band[2], "picks": len(mine.get(band) or ()),
+                              "earlier": len(before.get(band) or ()), "printed": round(b["printed"], 4),
+                              "observed": round(b["observed"], 4), "ci": b["ci"]})
+        cells["|".join(key)] = {"matches": len({x["match"] for v in mine.values() for x in v}), "bands": bands}
     return {"at": (export or {}).get("at"), "at_ts": at_ts, "cells": cells}
 
 

@@ -180,7 +180,7 @@ def test_ev_flex_formula():
     ({"legs": [ev_leg(i=0, line=30.0), ev_leg(i=1)]}, None, "changes the payout tier"),
     ({"legs": [ev_leg(i=0, on_side=False), ev_leg(i=1)]}, None, "No saved chance for this side"),
     ({"legs": [ev_leg(i=0, p=0.56), ev_leg(i=1)]}, None, "Results cover 57% and up"),
-    ({}, good_gate(matches=120), "This model version has 120 of 300 settled matches"),
+    ({}, {"at_ts": NOW, "cells": {}}, "No settled matches for this prop yet"),
     ({}, good_gate(observed=0.55, ci=(0.52, 0.58)), "Printed 60.0%, won 55.0%"),
     ({}, good_gate(printed=0.64, observed=0.60, ci=(0.58, 0.66)), "a gap of 4.0 points"),
     ({}, good_gate(age_h=30), "The results export is 30 hours old"),
@@ -218,18 +218,36 @@ def test_payout_shows_once_the_table_applies():
     assert out["payout"]["multiple"] == 3.5
 
 
-def test_gate_skips_the_resampling_for_a_cell_that_cannot_pass():
-    rows = [{"version": "T", "p": 0.6, "over": 1, "match": f"m{i}", "prop": "kills", "scope": "12"} for i in range(40)]
-    assert R.gate_from_export({"rows": rows}, {"T"})["cells"]["T|kills|12"]["bands"][0]["ci"] is None
+def _p1(version, n, won, p=0.6, tag="m"):
+    """n settled one-pick matches of one model version, `won` of them won."""
+    return [{"version": version, "p": p, "over": int(i < won), "match": f"{tag}{i}", "prop": "kills", "scope": "12"} for i in range(n)]
 
 
-def test_gate_counts_the_exact_tag_only():
-    rows = [{"version": "T", "p": 0.6, "over": i % 2, "match": f"m{i}", "prop": "kills", "scope": "12"} for i in range(40)]
-    rows += [{"version": "OLD", "p": 0.6, "over": 1, "match": f"o{i}", "prop": "kills", "scope": "12"} for i in range(40)]
-    g = R.gate_from_export({"at": "x", "rows": rows}, {"T"}, NOW, B=50, min_matches=1)
-    assert set(g["cells"]) == {"T|kills|12"} and g["cells"]["T|kills|12"]["matches"] == 40
-    b = g["cells"]["T|kills|12"]["bands"][0]
-    assert b["picks"] == 40 and b["observed"] == 0.5 and b["ci"] is not None
+def _cell(rows, tag="T"):
+    b = R.gate_from_export({"at": "x", "rows": rows}, {tag}, NOW)["cells"][f"{tag}|kills|12"]
+    return b["matches"], b["bands"][0] if b["bands"] else None
+
+
+def test_a_new_version_is_rated_from_its_first_day_on_the_earlier_versions_results():
+    old = _p1("OLD", 400, 236, tag="o")                                  # printed 60%, won 59%
+    matches, b = _cell(old)
+    assert matches == 0 and b["observed"] == 0.59 and b["ci"][0] < 0.6 < b["ci"][1]
+    legs = legs2()
+    assert R.ev_status("underdog", "standard", legs, R.gate_from_export({"rows": old}, {"T"}, NOW), NOW)["available"]
+
+
+def test_the_versions_own_results_take_over_as_they_come_in():
+    old = _p1("OLD", 400, 236, tag="o")
+    seen = [_cell(old + _p1("T", n, n // 2))[1]["observed"] for n in (4, 20, 100, 1000)]        # it wins only half
+    assert seen[0] == 0.59 and seen == sorted(seen, reverse=True) and seen[2] == pytest.approx(0.545) and seen[3] < 0.51
+    out = R.ev_status("underdog", "standard", legs2(), R.gate_from_export({"rows": old + _p1("T", 100, 50)}, {"T"}, NOW), NOW)
+    assert out["available"] is False and "Printed 60.0%, won 54.5%" in out["reason"]
+
+
+def test_no_results_anywhere_is_no_ev():
+    assert _cell(_p1("T", 3, 2)) == (3, None)                            # 3 matches carry no interval, and nothing is made up
+    out = R.ev_status("underdog", "standard", legs2(), R.gate_from_export({"rows": _p1("T", 3, 2)}, {"T"}, NOW), NOW)
+    assert out["available"] is False and out["reason"] == "No settled matches for this prop yet."
 
 
 # ---- SCOUT_SLIP_HEADER: gradecore/slip.py on an available EV only
