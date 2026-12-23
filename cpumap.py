@@ -19,6 +19,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TICK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
 
 THREADS, CODE = collections.Counter(), collections.Counter()     # name -> seconds of processor time; "a < b < c" -> the same, sampled
+DOING = collections.Counter()                                    # the innermost function, also of Python's own library -> the same
+LATE = collections.deque(maxlen=120)                             # per minute: how late a thread that only sleeps gets its turn
+LATE_STEPS = (2, 5, 10, 20, 50, 100, 200, 500, 1000)             # ms
 ROUTES, SLOW = {}, collections.deque(maxlen=120)                 # route -> [answers, ms, worst ms, over SLOW_MS, processor ms]
 MINUTES = collections.deque(maxlen=120)
 STATE = {"since": time.time(), "looks": 0, "errors": 0}
@@ -86,6 +89,15 @@ def task_times(root="/proc/self/task"):
     return out
 
 
+def innermost(frame):
+    """The function a working thread was in, whoever wrote it: json's decoder and gzip hide behind the caller of ours."""
+    if frame is None:
+        return "-"
+    name = os.path.basename(frame.f_code.co_filename)
+    parent = os.path.basename(os.path.dirname(frame.f_code.co_filename))
+    return f"{parent}/{name[:-3] if name.endswith('.py') else name}.{frame.f_code.co_name}"
+
+
 def place(frame, deep=3):
     """Where a thread is in our own code: the innermost function of ours and up to two of ours that called it."""
     out = []
@@ -117,6 +129,9 @@ def look(now=None, times=None, frames=None, threads=None):
         if t is not None and used >= BUSY * (now - was):
             at = f"{name}: {place(frames.get(t.ident)) or '-'}"
             CODE[at if at in CODE or len(CODE) < KEYS else "other"] += used
+            what = innermost(frames.get(t.ident))
+            if what not in ("cpumap", "-"):
+                DOING[what if what in DOING or len(DOING) < KEYS else "other"] += used
     THREADS.update(spent)
     STATE["looks"] += 1
     minute = time.strftime("%H:%M", time.gmtime())
@@ -124,6 +139,27 @@ def look(now=None, times=None, frames=None, threads=None):
         MINUTES.append({"at": minute, "s": 0.0, "by": collections.Counter()})
     MINUTES[-1]["s"] += sum(spent.values())
     MINUTES[-1]["by"].update(spent)
+
+
+def late(ms, minute=None):
+    """One turn that came this many ms after it was due: the wait every answer meets each time it needs the interpreter."""
+    minute = minute or time.strftime("%H:%M", time.gmtime())
+    if not LATE or LATE[-1]["at"] != minute:
+        LATE.append({"at": minute, "n": 0, "ms": 0.0, "worst": 0.0, "steps": [0] * (len(LATE_STEPS) + 1)})
+    m = LATE[-1]
+    m["n"] += 1
+    m["ms"] += ms
+    m["worst"] = max(m["worst"], ms)
+    m["steps"][next((i for i, s in enumerate(LATE_STEPS) if ms < s), len(LATE_STEPS))] += 1
+
+
+def turns_forever(step=0.05, sleep=time.sleep, clock=time.perf_counter):
+    if not on():
+        return
+    while True:
+        due = clock() + step
+        sleep(step)
+        late(max(0.0, (clock() - due) * 1000))
 
 
 def container(root="/sys/fs/cgroup"):
@@ -148,6 +184,9 @@ def view(top=60):
             "errors": STATE["errors"], "processors_used": round(total / up, 2), "container": container(),
             "threads": [[k, round(v, 1), round(100 * v / total, 1)] for k, v in THREADS.most_common(40)] if total else [],
             "code": [[k, round(v, 1)] for k, v in CODE.most_common(2 * top)],
+            "doing": [[k, round(v, 1)] for k, v in DOING.most_common(top)],
+            "late": {"under_ms": LATE_STEPS, "minutes": [{"at": m["at"], "turns": m["n"], "mean_ms": round(m["ms"] / m["n"], 1),
+                                                          "worst_ms": round(m["worst"]), "steps": m["steps"]} for m in list(LATE)[-60:]]},
             "minutes": [{"at": m["at"], "s": round(m["s"], 1), "by": [[k, round(v, 1)] for k, v in m["by"].most_common(6)]}
                         for m in list(MINUTES)[-40:]],
             "routes": [{"route": k, "answers": n, "mean_ms": round(ms / n), "worst_ms": round(worst), "over_1500_ms": slow, "cpu_ms": round(c / n, 1)}
@@ -158,6 +197,7 @@ def view(top=60):
 def run_forever(sleep=time.sleep):
     if not on() or not task_times():
         return
+    threading.Thread(target=turns_forever, daemon=True, name="cpu-turns").start()
     while True:
         sleep(STEP_S)
         try:

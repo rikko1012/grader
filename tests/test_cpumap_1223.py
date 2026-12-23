@@ -12,11 +12,12 @@ import cpumap
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
-    for name in ("THREADS", "CODE"):
+    for name in ("THREADS", "CODE", "DOING"):
         monkeypatch.setattr(cpumap, name, collections.Counter())
     monkeypatch.setattr(cpumap, "ROUTES", {})
     monkeypatch.setattr(cpumap, "SLOW", collections.deque(maxlen=120))
     monkeypatch.setattr(cpumap, "MINUTES", collections.deque(maxlen=120))
+    monkeypatch.setattr(cpumap, "LATE", collections.deque(maxlen=120))
     monkeypatch.setattr(cpumap, "_LAST", {})
 
 
@@ -41,6 +42,7 @@ def test_the_time_goes_to_the_thread_and_the_place_that_used_it():
     assert cpumap.THREADS["grade-every-nba"] == pytest.approx(.9) and cpumap.THREADS["outside Python"] == pytest.approx(.5)
     place = [k for k in cpumap.CODE]
     assert len(place) == 1 and place[0].startswith("grade-every-nba: test_cpumap_1223.work")     # this thread hardly worked: no place
+    assert list(cpumap.DOING)[0].startswith("Lib/threading.wait") or "threading" in list(cpumap.DOING)[0]      # Python's own function shows
     doc = cpumap.view()
     json.dumps(doc)
     assert doc["threads"][0][0] == "grade-every-nba" and doc["minutes"][-1]["s"] == pytest.approx(1.4, abs=.05)
@@ -92,6 +94,24 @@ def test_a_look_is_cheap_and_the_switch_ends_it(monkeypatch):
     assert (time.thread_time() - t0) / 200 < .004                   # under half a percent of one processor at one look a second
     monkeypatch.setenv("SCOUT_CPU_MAP", "0")
     cpumap.run_forever(sleep=lambda s: pytest.fail("off"))
+
+
+def test_late_turns_are_counted_by_minute():
+    for ms in (0.2, 1.9, 2, 30, 4000):
+        cpumap.late(ms, "10:00")
+    cpumap.late(7, "10:01")
+    m = cpumap.view()["late"]["minutes"]
+    assert [x["at"] for x in m] == ["10:00", "10:01"] and m[0]["steps"] == [2, 1, 0, 0, 1, 0, 0, 0, 0, 1] and m[0]["worst_ms"] == 4000
+    clock = iter([0.0, 0.0605, 0.1, 0.15]).__next__
+    waits = []
+
+    def sleep(s):
+        waits.append(s)
+        if len(waits) == 2:
+            raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        cpumap.turns_forever(sleep=sleep, clock=clock)
+    assert waits == [0.05, 0.05] and sum(x["n"] for x in cpumap.LATE) == 7
 
 
 def test_the_admin_page_and_every_answer_use_it():
