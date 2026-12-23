@@ -271,6 +271,33 @@ def test_the_route_answers_from_memory_and_keeps_the_board_made(env, lines, monk
     assert _get(env, "live", board="cs2", since="../x")[1] == {"v": 1, "full": True}
 
 
+def test_an_apps_own_tab_goes_the_same_way(env, lines, monkeypatch):
+    import book_providers
+    import workspace_books
+    monkeypatch.setattr(workspace_api, "_v3_request", lambda h: True)
+    monkeypatch.setattr("server.Handler._v3_on", lambda self: True)
+    monkeypatch.setattr(book_providers, "providers", lambda: {"dabble": {"sports": ["cs2"], "source": "direct"}})
+    monkeypatch.setattr(book_providers, "enabled", lambda pid: True)
+    monkeypatch.setattr(book_providers, "start", lambda d: None)
+    monkeypatch.setattr(workspace_api, "_member_tab", lambda sport, book, st, body: body)
+    rng = random.Random(6)
+    doc = dict(HEAD, sport="cs2", records=[dict(row(rng, i, "dabble"), sport="cs2") for i in range(20)])
+    body = [dump(doc)]
+    monkeypatch.setattr(workspace_books, "board", lambda srv, sport, pid: (200, body[0]))
+    st, got = _get(env, "book-board", sport="cs2", book="dabble")
+    assert st == 200 and len(got["records"]) == 20
+    settle()
+    assert ll.stamps(["cs2:dabble"])["cs2:dabble"]["v"] == ver(body[0])
+    old = body[0]
+    doc["records"][3]["offer"]["line"] += 1
+    body[0] = dump(doc)
+    _get(env, "book-board", sport="cs2", book="dabble")
+    settle()
+    out = _get(env, "live", board="cs2:dabble", since=ver(old))[1]
+    assert out["steps"][0]["lists"]["records"]["put"][0][1] == doc["records"][3]
+    assert _get(env, "live", board="cs2:other", since=ver(old))[0] == 404
+
+
 def test_switched_off_the_route_and_the_script_are_not_there(env, monkeypatch):
     import ui_v3
     monkeypatch.setattr(workspace_api, "_v3_request", lambda h: True)
