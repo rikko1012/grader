@@ -63,6 +63,9 @@ PAST = """e => { const b = e.getBoundingClientRect(), out = [];                 
     if (!x.children.length && x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).display !== 'inline') out.push('cut ' + x.textContent); }
   return b.right > innerWidth ? ['the panel', ...out] : out; }"""
 
+TIGHT = """e => [...e.querySelectorAll('.leg')].map(l => { const a = l.getBoundingClientRect(), t = l.querySelector('p').getBoundingClientRect();
+  return Math.round(Math.min(t.top - a.top, a.bottom - t.bottom)); }).filter(gap => gap < 8)"""      # words that touch the edge of their row
+
 
 @pytest.mark.parametrize("w", [320, 402, 768])
 def test_every_slip_and_player_card_stays_inside_the_screen(browser, site, w):  # noqa: F811
@@ -74,6 +77,7 @@ def test_every_slip_and_player_card_stays_inside_the_screen(browser, site, w):  
         for b in p.evaluate("[...document.querySelectorAll('.ab-b')].map(x => x.dataset.b)"):
             p.click(f".ab-b[data-b={b}]")
             assert p.locator(f".ab-b[data-b={b}]").evaluate(PAST) == [] and p.locator(f"#ab-p-{b}").evaluate(PAST) == [], b
+            assert p.locator(f"#ab-p-{b}").evaluate(TIGHT) == [], b
         assert not p.errs
     finally:
         c.close()
