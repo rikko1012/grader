@@ -45,7 +45,7 @@ ANGLES = {
 }
 DEFAULT = ("Check the numbers", "before you decide.")
 SUB = "Tap a prop to see its projection and grade."
-SAY = "Every player prop with a projection, a chance and a grade."          # landing-1223: after the sports, in place of SUB
+SAY = "Every line gets a side, a chance and a grade."          # landing-1223: after the sports, in place of SUB
 
 # The sports the brief checked, in the strip's order; each is named only while its member tab is on. (SAID = the same in sentence order.)
 SPORTS = ("cs2", "nba", "lol", "nfl", "dota", "soccer", "valorant", "nhl", "cbb", "mlb", "tennis", "cfb", "wnba", "cod")

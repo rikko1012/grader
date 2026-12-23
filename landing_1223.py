@@ -28,7 +28,8 @@ STORE_NOTE = "Rating and count are for the whole 1Time Esports store on Whop, re
 _A = lambda n: rf'(?s)(<div class="ap" id="a{n}"><p>).*?(</p></div>)'          # noqa: E731
 FACTS = (
     (r'(<meta name="description" content=")[^"]*(">)',
-     "{{SPORT_LEAD}}: player props from {{APP_N}} pick’em apps on one board, every line with a projection, a chance and a grade."),
+     "{{SPORT_LEAD}}: player props from {{APP_N}} pick’em apps on one board, every line with a side, a chance and a grade."),
+    (r'(aria-controls="a1">)[^<]*(<i)', "Which sports are covered?"),
     (_A(1), "{{SPORT_LONG}}. Lines come from {{APP_N}} pick’em apps<!--if:BOOKS-->, with sportsbook prices beside the props those books post"
             "<!--/if:BOOKS-->. {{COVER}}"),
     (_A(2), "All of them. Every line on the board carries a side, a model estimate and a letter grade or Lean. "
