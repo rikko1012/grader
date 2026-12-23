@@ -32,8 +32,9 @@ number here is a fresh look.
 | hockey, Dec 22 | 337 | 90 | 80 | 289.9 -> 161.4 | 100 -> 27 |
 | college football, Dec 23 | 2,165 | 12 | 31 | 540.7 -> 485.7 | 31 -> 0 |
 | college football, Dec 22 | 2,162 | 13 | 26 | 524.8 -> 479.8 | 26 -> 0 |
+| NFL, Dec 23 | 7,082 | 0 | 0 | 3,011.0 -> 3,011.0 | 32 -> 32 |
 
-  No side changed on any board. CS2, Dota, Valorant, soccer and tennis boards: only the version name.
+  No side changed on any board. On the NFL board 172 chances moved, by 0.84 points at most, and 448 projections, by 0.12 at most. CS2, Dota, Valorant, soccer and tennis boards: only the version name.
 - **What picks see:** `ap-3` is in the member's copy only. Auto-build, Prop of the Day, the bell and alerts do not carry hockey or college rows. A tracked hockey pick now keeps
   the letter and stake the member saw; the model's own stay in `forecast_grade` and `units_model`. `px-2` sits where the soccer rows are made, so Auto-build, Prop of the Day, the bell
   and slip checks read the corrected chance and letter of those two stats.
