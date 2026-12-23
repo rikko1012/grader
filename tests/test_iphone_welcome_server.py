@@ -13,6 +13,7 @@ import landing_multi
 import landing_multi3
 import reviews
 import server
+import ui_v3
 import whop_auth
 import workspace_api
 from tests.test_journey_roles import SHARE, auth  # noqa: F401
@@ -98,12 +99,16 @@ def test_only_anonymous_app_root_varies_and_cache_never_crosses(request_page):
         assert get(path)[2] == get(path, ua=SAFARI)[2] != welcome, path
 
 
-def test_app_marker_never_grants_access_or_replaces_an_account(request_page):
+def test_app_marker_never_grants_access_or_replaces_an_account(request_page, monkeypatch):
     get = request_page
-    for cookie in ("good-paid", "lapsed-old"):
-        status, headers, body = get(cookie=cookie)
-        assert status == 200 and MARK not in body and body == get(ua=SAFARI, cookie=cookie)[2]
-        assert "Set-Cookie" not in headers
+    for feel in ("1", "0"):
+        monkeypatch.setenv("SCOUT_APP_FEEL", feel)
+        for cookie in ("good-paid", "lapsed-old"):
+            status, headers, body = get(cookie=cookie)
+            tab = get(ua=SAFARI, cookie=cookie)[2]
+            # the app's page is the account's own page with the app's first frame in front (ui_v3._app_copy), nothing else
+            assert status == 200 and MARK not in body and body == (ui_v3._app_copy(tab) if feel == "1" else tab)
+            assert "Set-Cookie" not in headers
     for cookie in (None, "invalid", "lapsed-old"):
         for path in ("/api/upgrade/me", "/api/upgrade/board?sport=nba", "/upgrade/hub.js", "/api/board"):
             status, _, body = get(path, cookie=cookie)
