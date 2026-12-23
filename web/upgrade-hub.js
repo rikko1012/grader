@@ -1830,7 +1830,7 @@ export function mount(C) {
     if(!box){const c=$('hub-chips');if(!c)return;box=document.createElement('div');box.id='hub-quick9';box.className='h-quick9';box.setAttribute('role','group');box.setAttribute('aria-label','Quick filters');c.before(box);}
     const f=boardFilter(), base=liveOf(boardSource());
     const first=onFirst(), n=extra=>{const filter={...f,...extra};
-      if(first)return firstSum(c=>extra.minGrade?c.grade_a:extra.movedOnly?c.moved:extra.soonOnly&&Array.isArray(c.starts)?c.starts.reduce((a,[at,k])=>{const ms=Date.parse(at)-Date.now();return a+(ms>0&&ms<=3600000?k:0);},0):null,
+      if(first)return firstSum((c,s)=>extra.minGrade?c.grade_a??(H.sport==='all'&&!H.graded.has(s)?0:null):extra.movedOnly?c.moved:extra.soonOnly&&Array.isArray(c.starts)?c.starts.reduce((a,[at,k])=>{const ms=Date.parse(at)-Date.now();return a+(ms>0&&ms<=3600000?k:0);},0):null,
         s=>base.filter(r=>r.sport===s&&matches(r,filter)).length);
       return base.filter(r=>matches(r,filter)).length;};
     const items=[];
@@ -2051,7 +2051,7 @@ export function mount(C) {
   function firstOf(s){const b=R.boards[s];return b?.early?b.first:null;}
   function onFirst(){return !!H.shown&&visibleSports().some(firstOf);}
   /* a total over the sports on the tab: from the copy while a sport is early, counted once it is read; null when one is not known */
-  function firstSum(pick,count){let n=0;for(const s of visibleSports()){const p=firstOf(s),v=p?pick(p.f.counts):count(s);if(!Number.isInteger(v))return null;n+=v;}return n;}
+  function firstSum(pick,count){let n=0;for(const s of visibleSports()){const p=firstOf(s),v=p?pick(p.f.counts,s):count(s);if(!Number.isInteger(v))return null;n+=v;}return n;}
   function plainView(){
     const a=H.research?.apps?.()||H.pendingResearchApps||{};
     return !NEXT&&!H.sortChosen&&H.sort===DEFAULT_SORT&&H.sortDir===sortDirOf(DEFAULT_SORT)&&H.book==='all'&&!H.q&&H.page===0&&H.view==='list'&&
@@ -2069,7 +2069,8 @@ export function mount(C) {
   /* true = these rows, sorted here with this phone's own rules, start with exactly the 40 players the full board starts with */
   function firstProof(list){
     if(!plainView())return false;
-    const early=visibleSports().filter(firstOf), games=new Set(list.map(gameKey)), order=[], seen=new Set();
+    const early=visibleSports().filter(firstOf), order=[], seen=new Set(), games=new Set(), rated=new Set(H.sortBy==='edge'?list.filter(r=>edgeValue(r)!=null).map(boardPlayerKey):[]);
+    for(const r of list)if(!rated.has(boardPlayerKey(r)))games.add(gameKey(r));      /* a game is in by its start time when a player with no edge is */
     for(const r of list){const k=boardPlayerKey(r);if(!seen.has(k)){seen.add(k);order.push(r.sport);}}
     for(const s of early){
       const f=firstOf(s).f;

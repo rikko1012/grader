@@ -393,7 +393,7 @@
         !Number.isInteger(f.counts?.players) || !Number.isInteger(f.counts?.lines) || (doc.records.length ? !["edge", "start"].includes(f.sort) : f.counts.players !== 0)) return null;
     const ix = indexBoard(sport, doc);
     if (ix.invalid || ix.recs.size !== doc.records.length) return null;
-    const starts = [...new Map(doc.records.map((r) => [r.event.id, r.event])).values()];
+    const starts = [...new Map(doc.records.map((r) => [[r.event.id, r.event.status, r.event.start_utc, r.event.lock_utc].join(), r.event])).values()];
     return { ...ix, sport, f, more: isObj(f.more) ? f.more : {}, starts, until: Number(f.until) * 1000, landed: Date.now(), feeds: doc.feeds || {}, coverage: doc.coverage || null, omitted: doc.omitted || null };
   }
   /* asks for one pack (or "all"), or takes the one the page head asked for. now = for the board on screen; false = ahead of a tap (idle) */
@@ -401,6 +401,7 @@
     if (!FIRST_ON || FIRST.off || SESSION.ended || SESSION.changed) return Promise.resolve(false);
     const going = FIRST.busy.get(sport);
     if (going) return going;
+    if (now && Date.now() - (FIRST.asked.get(sport) || 0) < 60000) return Promise.resolve(false);     /* no usable copy a moment ago: the full board is on its way */
     const gen = FIRST.gen, path = "board-first?sport=" + encodeURIComponent(sport);
     FIRST.asked.set(sport, Date.now());
     const p = (async () => {
@@ -521,15 +522,14 @@
     await Promise.all(list.map((s) => loadBoard(s)));
     return list.every((s) => R.boards[s].at && !R.boards[s].error);
   }
-  R.first = { on: () => FIRST_ON && !FIRST.off, doc: firstDoc, seed: firstSeed, full: firstFull, clear: firstClear, ask: firstAsk, drop: firstDrop, painted: firstPainted, hurry: firstHurry,
-    askedAt: (s) => FIRST.asked.get(s) || 0, changed: null };
+  R.first = { on: () => FIRST_ON && !FIRST.off, doc: firstDoc, seed: firstSeed, full: firstFull, clear: firstClear, ask: firstAsk, drop: firstDrop, painted: firstPainted, hurry: firstHurry, changed: null };
   if (FIRST_ON) {
     document.addEventListener("scout:session-ended", firstClear);
     window.addEventListener("pagehide", firstClear);                /* a page kept for Back never comes back with an early board */
     document.addEventListener("visibilitychange", () => { if (document.hidden) firstHurry(Object.keys(R.boards)); else firstSweep(); });
     /* the pack the page head asked for, taken now: its pictures start before the hub is there. The same addresses as server.FAST_HEAD */
     const q = new URLSearchParams(location.search), h = location.hash, m = /^#(?:\/|scout\/)board(?:\?(.*))?$/.exec(h);
-    const s = q.has("player") ? null : m ? new URLSearchParams(m[1] || "").get("sport") || (location.pathname === "/sports" ? null : "all")
+    const at = new URLSearchParams(m?.[1] || ""), s = q.has("player") ? null : m ? at.get("welcome") === "1" ? "all" : at.get("sport") || "all"
       : !h || /^#board(?:\/(?:all|prizepicks|underdog))?$/.test(h) ? { "/": "cs2", "/lol": "lol" }[location.pathname] : null;
     if (s && /^[a-z0-9]{2,12}$/.test(s)) firstAsk(s);
   }

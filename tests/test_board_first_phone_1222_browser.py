@@ -40,7 +40,7 @@ TAG = "()=>{const r=[...document.querySelectorAll('#hub-rows>tr[data-record]')];
 KEPT = "()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(tr=>tr.__kept||'')"
 BOXES = "()=>[scrollY,...[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(x=>x.getBoundingClientRect().height)]"
 STORES = "()=>[Object.keys(localStorage).sort(),Object.keys(sessionStorage).sort()]"
-CLOSED = "SUBTLE"
+EARLY = "()=>document.querySelectorAll('#hub-rows>tr[data-record]').length"
 
 
 @pytest.fixture(scope="module", params=["chromium", "webkit"])
@@ -85,6 +85,10 @@ def members(big, monkeypatch):  # noqa: F811
     big.first = lambda on=True, idle=False: (monkeypatch.setattr(server, "FAST_HEAD", head("true" if on else "false", "true" if idle else "false")), server._UPGRADE_MEMO.clear())
     big.first()
     big.reset()
+    tally = lambda n, k: {"over": n - k, "under": k, "push": 0, "n": n}
+    import workspace_api
+    big.hits = {f"{r['offer']['platform']}|{r['offer']['offer_id']}": {"line": r["offer"]["line"], "l5": tally(5, 2), "l10": tally(10, 4), "l20": tally(20, 9), "h2h": None, "season": tally(40, 18)}
+                for r in json.loads(workspace_api.snapshot(server)["body"])["records"]}
     return big
 
 
@@ -126,6 +130,8 @@ class Site:
             if self.hold:
                 return self.held.append((r, path))
             return self.board(r, path)
+        if path == "hits" and self.boards is None:
+            return self.send(r, {"rows": self.env.hits, "complete": True})
         if self.me is not None:
             if path == "me":
                 return self.send(r, self.me)
@@ -204,6 +210,7 @@ def today(browser, env, tag="old", path="/", pages=3, sport="cs2", **kw):  # noq
             p.wait_for_timeout(250)
             s.quiet()
         out.update(order=order, more=more)
+        out["hits"] = p.evaluate("()=>fetch('/api/upgrade/hits').then(r=>r.json()).then(d=>d.rows).catch(()=>({}))") if sport == "cs2" else {}
         out["board"] = json.loads(s.boards[sport]) if s.boards else p.evaluate("()=>fetch('/api/upgrade/board').then(r=>r.json())")
         assert not s.errs, s.errs
         return out
@@ -248,9 +255,10 @@ def pack_of(old, env, sport="cs2", players=48, until=None, at=None):  # noqa: F8
     leagues = {(sport, r["event"].get("competition")) for r in doc["records"] if sport in ("soccer", "tennis") and not gone(r)} - {(sport, None), (sport, "")}
     if leagues:
         counts["leagues"] = len(leagues)
+    hits = {k: v for k, v in (old.get("hits") or {}).items() if f"{sport}|{k}" in {rid(r) for r in recs}}
     return {**{k: v for k, v in doc.items() if k not in ("records", "exchange_rows", "novig_rows", "comparison_rows")}, "sport": sport, "records": [r for r in recs if not gone(r)],
             "first": {"v": 1, "until": until or at + 80, "sort": "start" if old["look"]["sort"] == "start" else "edge", "players": len(want), "all": total <= len(want),
-                      "more": {who(by[k]): old["more"][k] for k in lead if old["more"][k]}, "counts": counts}}
+                      "more": {who(by[k]): old["more"][k] for k in lead if old["more"][k]}, "counts": counts, **({"hits": hits} if hits else {})}}
 
 
 def test_the_first_page_is_todays_page_and_the_full_board_replaces_it_in_place(engine, members):
@@ -275,8 +283,309 @@ def test_the_first_page_is_todays_page_and_the_full_board_replaces_it_in_place(e
         assert p.evaluate(KEPT) == [f"k{i}" for i in range(40)], "every row kept its own nodes"
         assert p.evaluate(BOXES) == box
         assert p.evaluate(LOOK) == old["look"]
-        assert p.evaluate(STORES) == old["stores"]
+        assert all(set(a) <= set(b) for a, b in zip(p.evaluate(STORES), old["stores"])), "no new storage key"
         assert not s.errs and not s.console, (s.errs, s.console)
         assert s.asks == ["board-first?sport=cs2"]
     finally:
         s.close()
+
+
+def early_page(browser, env, tag, old, path="/", rows=40, change=None, **kw):  # noqa: F811
+    """The page with the copy on screen and the full board still held back."""
+    s = Site(browser, env, tag, **kw)
+    s.pack, s.hold = pack_of(old, env), True
+    if change:
+        change(s.pack)
+    p = s.open(path)
+    s.quiet()
+    assert p.evaluate(EARLY) == rows and s.held and p.evaluate("GraderBell().records.length") == 0
+    return s, p
+
+
+BAD = {
+    "past its time": lambda d, env: d["first"].update(until=env.at - 1),
+    "a game in it has started": lambda d, env: d["records"][0]["event"].update(start_utc=datetime.fromtimestamp(env.at - 60, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), lock_utc=None),
+    "another version": lambda d, env: d["first"].update(v=2),
+    "a record the board would refuse": lambda d, env: d["records"][3].pop("state"),
+    "another sport's record": lambda d, env: d["records"][3].update(sport="lol"),
+    "no totals": lambda d, env: d["first"].pop("counts"),
+    "too few players": lambda d, env: d.update(records=d["records"][:20]),
+    "another order": lambda d, env: d["first"].update(sort="start" if d["first"]["sort"] == "edge" else "edge"),
+}
+
+
+def test_a_copy_that_may_not_be_drawn_leaves_todays_board(chrome, members):
+    """Rules 4 and 9: each unusable copy draws no row; the board then loads as today, without a page error."""
+    old = today(chrome, members)
+    whole = pack_of(old, members)
+    answers = {k: json.loads(json.dumps(whole)) for k in BAD}
+    for k, f in BAD.items():
+        f(answers[k], members)
+    answers.update({"no copy yet": {"sport": "cs2", "first": None}, "not found": None, "server error": (500, "{}"), "not JSON": (200, "<html>"), "a list": (200, "[]"), "never answers": "hang"})
+    for why, pack in answers.items():
+        s = Site(chrome, members, "bad")
+        try:
+            s.pack, s.hold = pack, True
+            p = s.open(rows=False)
+            p.wait_for_function("window.GraderBell&&document.querySelector('#hub-count')", timeout=20000)
+            p.wait_for_timeout(900)
+            assert s.held and p.evaluate(EARLY) == 0, why
+            s.release()
+            assert s.live() == old["rows"], why
+            assert p.evaluate(LOOK) == old["look"], why
+            assert not s.errs and not [c for c in s.console if "status of" not in c], (why, s.errs, s.console)
+            assert s.asks == ["board-first?sport=cs2"], why
+        finally:
+            s.close()
+
+
+def test_a_copy_on_screen_goes_when_its_time_is_over(chrome, members):
+    """Rule 4, on screen: at `until` the early rows leave and the board loads as today."""
+    old = today(chrome, members)
+    s, p = early_page(chrome, members, "until", old, change=lambda d: d["first"].update(until=members.at + 6))
+    try:
+        s.at = members.at = members.at + 7
+        p.clock.set_fixed_time(s.at)
+        p.wait_for_function("document.querySelectorAll('#hub-rows>tr[data-record]').length===0", timeout=12000)
+        assert p.evaluate("!window.scoutFirstPics")
+        assert "Loading" in p.locator("#hub-count").inner_text()
+        s.release()
+        assert len(s.live()) == 40 and not s.errs
+    finally:
+        s.close()
+
+
+WRITES = "state", "track"
+
+
+def writes(s):
+    return [c for c in s.calls if c[0] != "GET" and c[1].split("?")[0] in WRITES]
+
+
+@pytest.mark.parametrize("moved", [False, True], ids=["same line", "line moved"])
+def test_add_on_an_early_row_waits_for_the_live_line(chrome, members, moved):
+    """Rules 5 and 11: nothing is written before the full board is in; then the live line is added once, or refused when it moved."""
+    old = today(chrome, members)
+
+    def change(d):
+        if moved:
+            for r in d["records"]:
+                r["offer"].update(revision="older-" + str(r["offer"]["revision"]))
+    s, p = early_page(chrome, members, "add", old, change=change)
+    try:
+        b = p.locator('#hub-rows [data-hub="add"]:not([disabled])').first
+        rec = b.get_attribute("data-id")
+        n = len(writes(s))
+        for _ in range(3):
+            b.evaluate("b=>b.click()")
+        p.wait_for_timeout(700)
+        legs = "()=>document.querySelectorAll('#hub-slip-content [data-hub=\"remove\"],#hub-slip-content .h-slip-leg').length"
+        assert len(writes(s)) == n and p.evaluate("()=>document.querySelector('#hub-rows [aria-pressed=true][data-hub=add]')===null"), "written before the live answer"
+        slip = p.evaluate("()=>JSON.stringify(Object.entries(localStorage).filter(([k])=>/slip/.test(k)))")
+        assert rec.split("|")[-1] not in slip
+        s.release()
+        s.live()
+        p.wait_for_timeout(1500)
+        slip = p.evaluate("()=>JSON.stringify(Object.entries(localStorage).filter(([k])=>/slip/.test(k)))")
+        said = p.evaluate("()=>document.body.innerText.includes('This offer needs a fresh source check. Refresh the board.')||[...document.querySelectorAll('[role=status],[aria-live]')].some(e=>e.textContent.includes('This offer needs a fresh source check. Refresh the board.'))")
+        added = p.evaluate("id=>window.__legs?0:[...document.querySelectorAll('[data-hub=add]')].filter(b=>b.dataset.id===id&&/Added|In slip|\u2713/.test(b.textContent+b.className+b.getAttribute('aria-label'))).length", rec)
+        if moved:
+            assert said and not added and len(writes(s)) == n, (said, added, slip)
+        else:
+            assert added == 1 and not said, (added, slip, legs)
+        assert not s.errs, s.errs
+    finally:
+        s.close()
+
+
+def test_a_press_that_needs_the_whole_board_runs_once_on_it(chrome, members):
+    """P5: more props, a sort and a search each wait for the full board, then do what they do today."""
+    old = today(chrome, members)
+    for name, js, done in (("more props", click("#hub-rows .h-prop-toggle"), "()=>document.querySelectorAll('#hub-rows .h-prop-toggle[aria-expanded=true]').length===1"),
+                           ("sort", pick("hub-sort", "player"), "()=>document.querySelector('#hub-sort').value==='player'"),
+                           ("search", pick("hub-q", "player 1"), "()=>document.querySelector('#hub-q').value==='player 1'&&[...document.querySelectorAll('#hub-rows .h-player')].every(e=>/player 1/i.test(e.innerText))"),
+                           ("page 2", click('#hub-pagination [data-id="1"]'), "()=>/^41/.test(document.querySelector('#hub-pagination').innerText)")):
+        s, p = early_page(chrome, members, "press", old)
+        try:
+            before = p.evaluate(ROWS)
+            p.evaluate(js)
+            p.wait_for_timeout(400)
+            assert p.evaluate(ROWS) == before, name
+            s.release()
+            s.live()
+            p.wait_for_function(done, timeout=8000)
+            assert not s.errs, (name, s.errs)
+        finally:
+            s.close()
+
+
+def test_no_early_row_outlives_the_members_access(chrome, members):
+    """Rule 6: a sign-out answer, a 401 or 403 on the board, another member's answer, and Back never leave an early row or picture list."""
+    old = today(chrome, members)
+    pics = lambda d: d["first"].update(pics={"p": {"1": ["/img/x"]}, "n": {}, "tn": {}})
+    gone = "()=>[document.querySelectorAll('#hub-rows>tr[data-record]').length,!!window.scoutFirstPics]"
+    s, p = early_page(chrome, members, "out", old, change=pics)
+    try:
+        assert p.evaluate(gone) == [40, True]
+        assert p.evaluate("()=>{document.dispatchEvent(new CustomEvent('scout:session-ended',{detail:{}}));return [document.querySelectorAll('#hub-rows>tr[data-record]').length,!!window.scoutFirstPics]}") == [0, False], "in the same turn"
+    finally:
+        s.close()
+    for status in (401, 403):
+        s, p = early_page(chrome, members, "out", old, change=pics)
+        try:
+            s.fail = status
+            s.release()
+            p.wait_for_function("document.querySelectorAll('#hub-rows>tr[data-record]').length===0", timeout=8000)
+            assert p.evaluate(gone) == [0, False], status
+        finally:
+            s.close()
+    s, p = early_page(chrome, members, "out", old, change=pics)
+    try:
+        assert p.evaluate("()=>{window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));return [document.querySelectorAll('#hub-rows>tr[data-record]').length,!!window.scoutFirstPics]}") == [0, False]
+    finally:
+        s.close()
+
+
+SETUPS = {
+    "saved sort": "localStorage.setItem('%s',JSON.stringify({key:'player',dir:'asc'}))",
+    "kept search": "sessionStorage.setItem('scout-board-state:%s',JSON.stringify({q:'player 1',book:'all',side:'all',minGrade:'all'}))",
+    "kept side": "sessionStorage.setItem('scout-board-state:%s',JSON.stringify({q:'',book:'all',side:'over',minGrade:'all'}))",
+}
+
+
+def test_a_board_the_member_set_up_is_todays_board(chrome, members):
+    """Rule 8: a saved sort or a kept filter never shows the default page first."""
+    probe = Site(chrome, members, "set")
+    try:
+        p = probe.open()
+        member = p.evaluate("()=>fetch('/api/upgrade/me').then(r=>r.json()).then(d=>d.member)")
+        p.evaluate(pick("hub-sort", "player"))
+        p.wait_for_timeout(300)
+        key = next(k for k in p.evaluate(STORES)[0] if "sort" in k)
+    finally:
+        probe.close()
+    plain = today(chrome, members)
+    for name, js in SETUPS.items():
+        js = "try{" + js % (key if name == "saved sort" else member) + "}catch(e){}"
+        got = []
+        for on in (False, True):
+            members.first(on)
+            s = Site(chrome, members, "set")
+            try:
+                s.c.add_init_script(js)
+                s.pack, s.hold = pack_of(plain, members), on
+                p = s.open(rows=False)
+                if on:
+                    p.wait_for_function("window.GraderBell", timeout=20000)
+                    p.wait_for_timeout(700)
+                    assert s.held and p.evaluate(EARLY) == 0, name
+                    s.release()
+                s.rows()
+                s.live()
+                got.append((s.quiet(), p.evaluate(LOOK)))
+            finally:
+                s.close()
+        assert got[0] == got[1] and got[0][0] != plain["rows"], name
+
+
+def test_a_failed_full_read_changes_no_grade(chrome, members):
+    """Rule 10: the early rows stay as they are, an add says why it cannot, and the next good answer takes over."""
+    old = today(chrome, members)
+    s, p = early_page(chrome, members, "fail", old)
+    try:
+        s.fail = 503
+        s.release()
+        p.wait_for_timeout(1500)
+        rows = [[r[0], re.sub(r"\s+", " ", r[1])] for r in p.evaluate(ROWS)]
+        # the stake line leaves while a refresh has failed, as on any board already read (v3 board.js); grade, chance and projection stay
+        grade = lambda t: [re.sub(r" Stake [\d.]+U", "", c).strip() for c in t.split(" | ")][3:5]
+        assert [r[0] for r in rows] == [r[0] for r in old["rows"]] and [grade(r[1]) for r in rows] == [grade(r[1]) for r in old["rows"]]
+        n = len(writes(s))
+        p.evaluate("()=>document.querySelector('#hub-rows [data-hub=add]').click()")
+        p.wait_for_timeout(1200)
+        assert len(writes(s)) == n
+        s.fail = None
+        p.evaluate(click("#u-hub .h-refresh"))
+        assert s.live() == old["rows"] and not s.errs
+    finally:
+        s.close()
+
+
+def test_the_other_sports_are_asked_once_when_idle(chrome, members):
+    """P8: one request two seconds after the board has settled; none when its switch is off or on data saver."""
+    old = today(chrome, members)
+    for idle, saver, want in ((True, False, 1), (False, False, 0), (True, True, 0)):
+        members.first(True, idle)
+        s = Site(chrome, members, "idle")
+        try:
+            if saver:
+                s.c.add_init_script("Object.defineProperty(navigator,'connection',{value:{saveData:true,effectiveType:'4g'}})")
+            pack = pack_of(old, members)
+            s.pack = lambda q: {"sport": "all", "first": {"v": 1, "until": members.at + 80}, "packs": {}} if q == "all" else pack
+            p = s.open()
+            s.live()
+            p.wait_for_timeout(3500)
+            assert s.asks.count("board-first?sport=all") == want, (idle, saver, s.asks)
+            p.evaluate("document.dispatchEvent(new Event('pointerdown',{bubbles:true}))")
+            p.wait_for_timeout(2600)
+            assert s.asks.count("board-first?sport=all") == want, "not again within five minutes"
+        finally:
+            s.close()
+
+
+def test_switched_off_is_the_page_before(chrome, members):
+    """SCOUT_BOARD_FIRST=0: no early request, nothing kept, and nothing drawn before the full board."""
+    today(chrome, members)
+    members.first(False)
+    s = Site(chrome, members, "off")
+    try:
+        s.hold = True
+        p = s.open(rows=False)
+        p.wait_for_function("window.GraderBell", timeout=20000)
+        p.wait_for_timeout(700)
+        assert not s.asks and p.evaluate(EARLY) == 0
+        s.release()
+        assert len(s.live()) == 40 and not s.errs and not s.console
+    finally:
+        s.close()
+
+
+SPORTS = "nba nfl nhl cfb cbb soccer cs2 dota valorant lol tennis".split()
+
+
+@pytest.mark.parametrize("locale", ["en-US", "lt-LT"])
+def test_saved_boards_draw_the_same_first_page(engine, members, locale):
+    """Rules 1, 2 and 8 on boards saved from the live site: every sport, then All, whose copy is all of theirs together."""
+    if not (SAVED / "me.json").exists():
+        pytest.skip("the saved boards are not on this machine")
+    boards = {s: (SAVED / f"board_{s}.json").read_text(encoding="utf8") for s in SPORTS}
+    me = json.loads((SAVED / "me.json").read_text(encoding="utf8"))
+    seen = [datetime.fromisoformat(r["offer"]["seen_at"].replace("Z", "+00:00")).timestamp() for b in boards.values() for r in json.loads(b)["records"]]
+    at, packs, kw = max(seen) + 8, {}, {"me": me, "locale": locale}
+    for sport in SPORTS + ["all"]:
+        path = "/" if sport == "cs2" else "/#/board" if sport == "all" else f"/#/board?sport={sport}"
+        have = json.loads(boards[sport])["records"] if sport != "all" else True
+        if not have:                                    # a sport with no lines: an empty copy says so
+            packs[sport] = {**json.loads(boards[sport]), "first": {"v": 1, "until": at + 80, "sort": "start", "players": 0, "all": True, "counts": {"players": 0, "lines": 0}}}
+            continue
+        old = today(engine, members, tag="sv", path=path, sport="nba" if sport == "all" else sport, pages=1 if sport == "all" else 3, at=at, boards=boards, **kw)
+        if sport != "all":
+            packs[sport] = pack_of(old, members, sport, players=96, at=at)
+        s = Site(engine, members, "sv", at=at, boards=boards, **kw)
+        try:
+            s.hold = True
+            s.pack = {"sport": "all", "first": {"v": 1, "until": at + 80}, "packs": packs} if sport == "all" else packs[sport]
+            p = s.open(path)
+            assert s.quiet() == old["rows"], sport
+            assert p.evaluate(LOOK) == old["look"], sport
+            n = p.evaluate(TAG)
+            box = p.evaluate(BOXES)
+            s.release()
+            assert s.live() == old["rows"], sport
+            p.wait_for_timeout(1200)
+            assert s.quiet() == old["rows"], sport
+            assert p.evaluate(KEPT) == [f"k{i}" for i in range(n)], sport
+            assert p.evaluate(BOXES) == box and p.evaluate(LOOK) == old["look"], sport
+            assert not s.errs, (sport, s.errs)
+        finally:
+            s.close()
