@@ -512,7 +512,15 @@ def test_cs2_hit_rates_belong_to_their_exact_row(site, monkeypatch):
     sigs = {f"{a[0]}|{a[1]}": workspace_api._hits_sig(x, cols), f"{b[0]}|{b[1]}": ("another line",)}
     monkeypatch.setitem(workspace_api._HITS_DOC, "published", (key, b"{}", rows, sigs))
     doc = pack(site, "cs2")[2]
-    assert doc["first"]["hits"] == {f"{a[0]}|{a[1]}": rows[f"{a[0]}|{a[1]}"]} and not kicks
+    ka, kb = f"{a[0]}|{a[1]}", f"{b[0]}|{b[1]}"
+    assert doc["first"]["hits"][ka] == rows[ka] and kb not in doc["first"]["hits"] and not kicks
+    # a row without any history is said to have none only once the copy of these very board rows is finished
+    names = {n: r["offer"]["line"] for r in doc["records"] if (n := f'{r["offer"]["platform"]}|{r["offer"]["offer_id"]}') not in (ka, kb)}
+    assert names and {n: v for n, v in doc["first"]["hits"].items() if n != ka} == {n: {"line": v} for n, v in names.items()}
+    for ttl, k in ((workspace_api.HITS_FILL_TTL, key), (workspace_api.HITS_TTL, "another board")):
+        monkeypatch.setitem(workspace_api._HITS_DOC, "ttl", ttl)
+        monkeypatch.setitem(workspace_api._HITS_DOC, "published", (k, b"{}", rows, sigs))
+        assert set(bf._hits(snap, doc["records"])) == {ka}
 
 
 # ---------------------------------------------------------------------------------------------------------------- S6: after a start

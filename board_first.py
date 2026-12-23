@@ -344,11 +344,13 @@ def make(srv, sport, body, snap, until=math.inf, now=None):
 
 def _hits(snap, records):
     """CS2: the hit strip's rows of the pack from the copy /hits serves, each only while it still belongs to this very board row (line,
-    player, match, period). No history is read and the filler is not woken."""
+    player, match, period). A row the finished copy of these same board rows has no history for comes with its line alone, so the page
+    draws it as it will stay (no loading cells that go away again). No history is read and the filler is not woken."""
     import workspace_api as wa
     published = wa._HITS_DOC.get("published")
     if not published:
         return {}
+    done = wa._HITS_DOC.get("ttl") == wa.HITS_TTL and published[0] == wa._hits_key(snap)[1]
     cols, out = wa.workspace_h2h.board_enabled(), {}
     index = {f"{book}|{rid}": x for (book, rid), x in list((snap.get("index") or {}).items())}
     for r in records:
@@ -356,6 +358,8 @@ def _hits(snap, records):
         x = index.get(name)
         if x is not None and name in published[2] and published[3].get(name) == wa._hits_sig(x, cols):
             out[name] = published[2][name]
+        elif x is not None and done and name not in published[2]:
+            out[name] = {"line": x.get("line")}
     return out
 
 
