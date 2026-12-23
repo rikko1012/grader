@@ -73,6 +73,8 @@ TAPE = r"""
     window.archiveRequests=0;
     const memberApi=h.api;
     h.api=async path=>{
+      // The card's Lines block reads its own route (card-lines) on every tab; only archive reads belong to the tape.
+      if (new URL(path,location.origin+'/api/upgrade/').pathname==='/api/upgrade/card-lines') return memberApi(path);
       ++window.archiveRequests;
       const url=new URL(path,location.origin+'/api/upgrade/'),q=url.searchParams;
       if (url.pathname!=='/api/upgrade/archive'||q.get('tab')!=='line'||q.get('sport')!==r.sport
