@@ -274,7 +274,7 @@ class SharedWaitTimeout(Exception):
 # for all of it: 5-11 s live on Dec 16 for /api/upgrade/sport-lines, which the page gives up on after 7 s. They are now served for
 # this many seconds past their ttl while one background build replaces them. 20 + 60 s stays inside the 120 s after which a slip check
 # refuses a board; a line's own price-age, lock and revision checks are unchanged. SCOUT_BOARD_STALE_S=0 = wait as before.
-STALE_BOARDS = ("ws_sports", "ws_expansion", "ws_newsports")
+STALE_BOARDS = ("ws_sports", "ws_expansion", "ws_newsports", "ws_period_listings")
 
 
 def _board_stale(key):
@@ -5608,7 +5608,7 @@ var ask=function(p,low){var c=new AbortController(),o={credentials:'same-origin'
 ask('me');
 var m=/^#(?:\/|scout\/)board(?:\?(.*))?$/.exec(h),s=null;
 if(!q.has('player'))s=m?new URLSearchParams(m[1]||'').get('sport'):!h||/^#board(?:\/(?:all|prizepicks|underdog))?$/.test(h)?(location.pathname==='/'?'cs2':location.pathname==='/lol'?'lol':null):null;
-if(s&&s!=='all'&&/^[a-z0-9]{2,12}$/.test(s))ask(s==='cs2'?'board':'board?sport='+s,1);
+if(s&&s!=='all'&&/^[a-z0-9]{2,12}$/.test(s)){ask(s==='cs2'?'board':'board?sport='+s,1);window.scoutEarlyImg=window.scoutEarlyImg||{};window.scoutEarlyImg[s]=fetch('/img/index/'+s+'.json',{credentials:'same-origin',priority:'low'}).then(function(r){return r.ok?r.json():null;}).catch(function(){return null;});}
 window.scoutEarly=function(p){var x=e[p];delete e[p];return x&&Date.now()<x.end?x.r:null;};
 })();</script>"""
 
@@ -6231,15 +6231,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.redirect("/#all-sports", cookies=(f"{UI_NEXT_COOKIE}={want}; Max-Age=7776000; Path=/; SameSite=Lax{secure}",))
             if u.path in UPGRADE_ROUTES and self._upgrade_on(q):        # not allowed = the unknown-route answer below
                 name, ctype = UPGRADE_ROUTES[u.path]
-                return self.send_shared(("upgrade", name), 200, web_file(name), ctype, keep=600)
+                return self.send_shared(("upgrade", name), 200, web_file(name), ctype, headers={"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
             if u.path == UI_TOKENS_ROUTE and ui_tokens_on() and self._upgrade_on(q):    # SCOUT_UI_TOKENS only
-                return self.send_shared(("upgrade", "upgrade-tokens.css"), 200, web_file("upgrade-tokens.css"), "text/css; charset=utf-8", keep=600)
+                return self.send_shared(("upgrade", "upgrade-tokens.css"), 200, web_file("upgrade-tokens.css"), "text/css; charset=utf-8", headers={"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
             if u.path == PICKEM_EV_ROUTE and os.environ.get("SCOUT_PICKEM_EV", "").strip() == "1" and self._upgrade_on(q):
-                return self.send_shared(("upgrade", "upgrade-ev.js"), 200, web_file("upgrade-ev.js"), "text/javascript; charset=utf-8", keep=600)
+                return self.send_shared(("upgrade", "upgrade-ev.js"), 200, web_file("upgrade-ev.js"), "text/javascript; charset=utf-8", headers={"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
             if u.path == POTD_ROUTE and potd_on() and self._upgrade_on(q):      # potd-1: off = the unknown-route answer below
-                return self.send_shared(("upgrade", "upgrade-potd.js"), 200, web_file("upgrade-potd.js"), "text/javascript; charset=utf-8", keep=600)
+                return self.send_shared(("upgrade", "upgrade-potd.js"), 200, web_file("upgrade-potd.js"), "text/javascript; charset=utf-8", headers={"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
             if u.path == REVIEW_ASK_ROUTE and review_ask_on() and self._upgrade_on(q):    # ra-1210: off = the unknown-route answer below
-                return self.send_shared(("upgrade", "upgrade-review-ask.js"), 200, web_file("upgrade-review-ask.js"), "text/javascript; charset=utf-8", keep=600)
+                return self.send_shared(("upgrade", "upgrade-review-ask.js"), 200, web_file("upgrade-review-ask.js"), "text/javascript; charset=utf-8", headers={"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
             if u.path.startswith(UPGRADE_API) and self._upgrade_on(q):
                 return self._workspace_api("GET", u.path, q, prefix=UPGRADE_API)
             if u.path in ("/", "/index.html"):
@@ -7921,7 +7921,8 @@ class Handler(BaseHTTPRequestHandler):
             import img_index
             body = img_index.index(sys.modules[__name__], m.group(1))
             # the empty list (sent while the first build runs) has its own key: it never replaces the real list's ETag / gzip copy
-            self.send_shared(("img_index", m.group(1)) + (("empty",) if body is img_index.EMPTY else ()), 200, body, keep=60)
+            cc = None if body is img_index.EMPTY else {"Cache-Control": "private, max-age=15, stale-while-revalidate=60"}
+            self.send_shared(("img_index", m.group(1)) + (("empty",) if body is img_index.EMPTY else ()), 200, body, headers=cc, keep=60)
             return True
         hit = img_cache.answer(u.path, self.headers.get("If-None-Match"))
         if hit is None:
@@ -7938,7 +7939,10 @@ class Handler(BaseHTTPRequestHandler):
             if hit is None:
                 return False
             body, ctype, key = hit
-            self.send_shared(key, 200, body, ctype, keep=600)
+            cc = ("public, max-age=604800, immutable"
+                  if u.path.startswith(("/v3/font/", "/v3/art/", "/v3/photo/"))
+                  else "public, max-age=120, stale-while-revalidate=86400")
+            self.send_shared(key, 200, body, ctype, headers={"Cache-Control": cc}, keep=600)
             return True
         if u.path == ui_v3.PREVIEW + "/landing" and self._v3_on():       # the signed-out page in v3, for the owner to look at
             self.send_shared(("page", "landing", "v3"), 200, landing_v3_page(), "text/html; charset=utf-8", keep=600)

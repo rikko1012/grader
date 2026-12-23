@@ -17,6 +17,7 @@ it. Built once per board body / picture version (single flight per sport, never 
 get the last list, or an empty one before the first build) and served with the board's own ETag rules.
 """
 import json
+import os
 import re
 import threading
 import time
@@ -431,29 +432,38 @@ def index(srv, sport):
     lock = _SPORT_LOCKS[sport]
     if not lock.acquire(blocking=False):               # another request is building: never wait on it
         return last()
-    try:
-        hit = current()
-        now = time.time()
-        if hit and now - hit[2] < MIN_REBUILD_S:
-            return hit[3]
-        v = ic.version()                               # read BEFORE the build: a picture stored meanwhile rebuilds next time
-        if sport == "cs2":
-            v = (v, stamp)
-        if hit and hit[1] == v and hit[0] is not None and hit[0] == _body_id(srv, sport):
-            _MEMO[sport] = (hit[0], v, now, hit[3])    # same board, same pictures: nothing to rebuild
-            return hit[3]
+
+    def _finish():
         try:
-            body, out = build(srv, sport)
-        except Exception:                              # noqa: BLE001 - pictures are optional: the last list, or none
-            out = last()
-            _MEMO[sport] = (None, v, now, out)
+            h2 = current()
+            now = time.time()
+            if h2 and now - h2[2] < MIN_REBUILD_S:
+                return h2[3]
+            v = ic.version()                               # read BEFORE the build: a picture stored meanwhile rebuilds next time
+            if sport == "cs2":
+                v = (v, stamp)
+            if h2 and h2[1] == v and h2[0] is not None and h2[0] == _body_id(srv, sport):
+                _MEMO[sport] = (h2[0], v, now, h2[3])      # same board, same pictures: nothing to rebuild
+                return h2[3]
+            try:
+                body, out = build(srv, sport)
+            except Exception:                              # noqa: BLE001 - pictures are optional: the last list, or none
+                out = last()
+                _MEMO[sport] = (None, v, now, out)
+                return out
+            if h2 and h2[3] == out:
+                out = h2[3]                                # same bytes, same object: send_shared keeps its ETag / gzip copy
+            _MEMO[sport] = (id(body) if body is not None else None, v, now, out)
             return out
-        if hit and hit[3] == out:
-            out = hit[3]                               # same bytes, same object: send_shared keeps its ETag / gzip copy
-        _MEMO[sport] = (id(body) if body is not None else None, v, now, out)
-        return out
-    finally:
-        lock.release()
+        finally:
+            lock.release()
+
+    # Warm stale-while-revalidate: when a valid non-empty list is already cached, never block a
+    # member request thread to re-parse the multi-MB board JSON; refresh in one background thread.
+    if hit and hit[3] != EMPTY and os.environ.get("SCOUT_IMG_INDEX_BG", "1") != "0":
+        threading.Thread(target=_finish, daemon=True).start()
+        return hit[3]
+    return _finish()
 
 
 def reset():
