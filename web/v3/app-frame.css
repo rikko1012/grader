@@ -19,7 +19,7 @@ html[data-app-feel] :is(.sc-v3-bar,.af-controls,.af-cardbar,.sc-v3-tabs) :is(but
    and three card outlines stand where they will be, instead of a line of text on an empty page */
 html[data-app-feel].scout-boot[class]::after{content:"";z-index:1;background:linear-gradient(112deg,#0a101a,#12233b) 0 0/100% 52px no-repeat,var(--sc-bg)}
 html[data-app-feel].scout-boot[class]::before{content:"";position:fixed;z-index:2;left:8px;right:8px;top:188px;height:242px;border-radius:14px;background:var(--sc-s1);box-shadow:0 252px 0 var(--sc-s1),0 504px 0 var(--sc-s1)}
-html[data-app-feel][data-pg-cards].scout-boot[class]::before{height:206px;border-radius:16px;box-shadow:0 216px 0 var(--sc-s1),0 432px 0 var(--sc-s1)}      /* the new card (cards-1223) */
+html[data-app-feel][data-pg-cards].scout-boot[class]::before{left:10px;right:10px;height:196px;box-shadow:0 206px 0 var(--sc-s1),0 412px 0 var(--sc-s1)}      /* the new card (cards-1223) */
 
 /* ------------------------------------------------------------------ 1. the one header (and the card's bar: the same surface) */
 html[data-app-feel] .sc-appbar.sc-v3-bar.sc-app,html[data-app-feel] #u-hub#u-hub .af-cardbar{box-sizing:border-box;height:52px;min-height:52px;display:flex;align-items:center;gap:0;isolation:isolate;overflow:hidden;
@@ -157,10 +157,12 @@ html[data-app-feel] #u-hub#u-hub .sc-bd-skel .sc-sk.c{width:36px;height:36px}
 html[data-app-feel] #u-hub#u-hub .sc-bd-skel .sc-skrow>.sc-sk:nth-child(3){grid-area:1/3;height:16px}
 html[data-app-feel] #u-hub#u-hub .sc-bd-skel .sc-skrow>.sc-sk:nth-child(4){grid-area:2/1/3/3;width:56%;height:14px}
 html[data-app-feel] #u-hub#u-hub .sc-bd-skel .sc-skrow::after{content:"";grid-area:3/1/4/4;height:41px;border-radius:8px;background:repeating-linear-gradient(90deg,var(--sc-s2) 0 calc((100% - 20px)/5),transparent 0 calc((100% - 20px)/5 + 5px))}
-/* the new card (cards-1223): its size and its stub, the same outlines as app-first.html */
-html[data-app-feel][data-pg-cards] #u-hub#u-hub .sc-bd-skel .sc-skrow{height:206px;padding:12px 12px 12px 94px;grid-template:36px 38px 38px/36px minmax(0,1fr) 46px;gap:8px;border-radius:16px;background:linear-gradient(90deg,var(--sc-s2) 82px,var(--sc-s1) 0)}
-html[data-app-feel][data-pg-cards] #u-hub#u-hub .sc-bd-skel .sc-skrow>.sc-sk:nth-child(3){grid-area:2/3;height:38px;border-radius:12px}
-html[data-app-feel][data-pg-cards] #u-hub#u-hub .sc-bd-skel .sc-skrow::after{height:38px}
+/* the new card (cards-1223): its size, the same outlines as app-first.html */
+html[data-app-feel][data-pg-cards] #u-hub#u-hub .sc-bd-skel{padding:0 10px}
+html[data-app-feel][data-pg-cards] #u-hub#u-hub .sc-bd-skel .sc-skrow{height:196px;padding:12px 14px;grid-template:40px 32px 32px/40px minmax(0,1fr) 84px;gap:12px 10px;background:linear-gradient(var(--af-line),var(--af-line)) 0 153px/100% 1px no-repeat var(--sc-s1)}
+html[data-app-feel][data-pg-cards] #u-hub#u-hub .sc-bd-skel .sc-sk.c{width:40px;height:40px}
+html[data-app-feel][data-pg-cards] #u-hub#u-hub .sc-bd-skel .sc-skrow>.sc-sk:nth-child(4){width:32px;height:32px;border-radius:9px}
+html[data-app-feel][data-pg-cards] #u-hub#u-hub .sc-bd-skel .sc-skrow::after{height:32px}
 
 /* what stays on the board under them: a filter that is on (chips + Clear), a feed notice, and the sort panel while it is open */
 html[data-app-feel] #u-hub#u-hub #hub-health>details{display:none!important}

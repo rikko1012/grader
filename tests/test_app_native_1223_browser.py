@@ -233,6 +233,8 @@ def test_the_page_takes_over_without_a_move(phone, w, h):
     p.let()
     p.wait_for_selector(ROW)
     assert p.evaluate("document.querySelector('#hub-rows').contains(document.elementFromPoint(200, 300))") and not p.errors
+    outline, card = first[list(SAME).index(".a-rows>div")], p.evaluate(PLACES, ["#hub-rows>tr.pg-card"])[0]      # and the outlines are the cards' own: place and size (a long name may take a line more)
+    assert all(abs(a - b) <= 2 for a, b in zip(outline[:3], card)) and -4 <= card[3] - outline[3] <= 22, (outline, card)
 
 
 def test_without_community_the_first_frame_has_no_word_of_it(phone, monkeypatch):
@@ -316,7 +318,7 @@ def test_opened_from_the_home_screen_it_starts_with_outlines(phone):
         if p.evaluate("document.styleSheets.length > 4 && !!document.body"):
             break
         p.wait_for_timeout(100)
-    assert p.evaluate(look) == [['""', "206px", "visible"], ['""', "778px", "visible"]]
+    assert p.evaluate(look) == [['""', "196px", "visible"], ['""', "778px", "visible"]]
 
 
 # ---------------------------------------------------------------- Slips badge, the tab that is open
