@@ -13,7 +13,8 @@ A kept answer is served only while all of these hold, else the reader takes the 
 Nothing is computed differently and nothing is added per request: two small comparisons and one dict read.
 
 warm_forever: a sport a member asked for within ASKED_S keeps its answer (and its picture list) made in the background, so the first
-open after a quiet minute does not pay for the whole build. No read for a sport nobody opened."""
+open after a quiet minute does not pay for the whole build. Both sports count as asked for at a start, so the first member after a
+release does not wait either. No read for a sport nobody opened."""
 import contextvars
 import os
 import threading
@@ -55,7 +56,8 @@ def _sources(sport, now):
     import supplemental_quotes as sq
     import units_all
     switches, pickem, secondary, member, sleeper = sq._inputs(sport, now)
-    env = tuple(os.environ.get(k) for k in ("SCOUT_RESEARCH_1220", "SCOUT_PRICE_COMPARISON", "SCOUT_PERIOD_LISTINGS", "SCOUT_MARKET_COLUMN"))
+    env = tuple(os.environ.get(k) for k in ("SCOUT_RESEARCH_1220", "SCOUT_PRICE_COMPARISON", "SCOUT_PERIOD_LISTINGS", "SCOUT_MARKET_COLUMN",
+                                            "SCOUT_GRADE_EVERY"))
     have = {x[0] for x in pickem or ()} | ({"secondary"} if secondary else set()) | ({"sleeper"} if sleeper else set())
     return (switches, member, env, units_all.key(), self_audit.enabled(), self_audit._STATE["gen"]), have, (pickem, secondary, sleeper)
 
@@ -91,6 +93,7 @@ def answer(srv, sport, make):
 
 def keep(srv, sport, body, snap, listing, src):
     """Store a finished answer with the deadlines of what is inside it. Same bytes = the same object, ETag and compressed copy."""
+    import grade_every
     import supplemental_quotes as sq
     now = time.time()
     if not isinstance(body, bytes) or not snap or not snap.get("at"):
@@ -98,7 +101,7 @@ def keep(srv, sport, body, snap, listing, src):
     due = snap.get("price_due")                         # already passed: a board kept through a failed read, served as before
     ends = [x for x in (snap.get("exchange_due"), due if due and due > now else None, (listing or {}).get("stop")) if x is not None]
     cur = sq.CACHE.get(sport)
-    if cur and cur[5] is body:
+    if cur and cur[5] is grade_every.origin(sport, body):        # the price-only rows' own deadline, also where their grades were added
         ends.append(cur[6])
     elif b'"novig_rows":' in body[-sq.MAX_BYTES:] or b'"comparison_rows":' in body[-sq.MAX_BYTES:]:
         return None                                     # rows whose deadline is no longer known: never kept
@@ -190,8 +193,13 @@ def warm_once(srv, make, now=None):
 
 
 def warm_forever(srv, make, sleep=time.sleep):
+    if warm_on():
+        for sport in SPORTS:
+            _ASKED.setdefault(sport, time.time())
+    pause = 1.0                                         # a start: made at once, not after the first full pause
     while True:
-        sleep(WARM_EVERY_S)
+        sleep(pause)
+        pause = WARM_EVERY_S
         if warm_on():
             try:
                 warm_once(srv, make)

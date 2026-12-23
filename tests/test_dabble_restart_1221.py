@@ -270,3 +270,49 @@ def test_prices_and_coverage_expire_at_provider_start(tmp_path):
     assert len(bp.offers("dabble", now=NOW + 30)) == 2
     health = next(r for r in bp.health(NOW + 30) if r["id"] == "dabble")
     assert health["offers"] == 2 and health["by_sport"]["cs2"] == 0
+
+
+def test_the_start_up_file_mover_cannot_take_the_hold_away(tmp_path, monkeypatch):
+    """2026-12-23: kvstore.migrate() runs at every web start before the poller. It moved the saved hold into its database and
+    deleted the file, so each release sent Dabble one more request inside its 6-hour hold."""
+    import cs2_scout
+    import kvstore
+    blocked = Fake()
+    blocked.err = bp.FetchError("HTTP 403", 403)
+    held = tick(tmp_path, NOW, blocked)["backoff_until"]
+    assert len(blocked.calls) == 1 and resume.path(tmp_path).is_file()
+    cache = tmp_path / ".cache"
+    monkeypatch.setattr(kvstore, "DB_PATH", cache / "cache.db")
+    monkeypatch.setattr(kvstore, "LEGACY", {"bo3": cache / "bo3", "games": cache / "bo3" / "games", "misc": cache})
+    monkeypatch.setattr(kvstore, "_local", __import__("threading").local())
+    monkeypatch.setattr(cs2_scout, "CACHE_DIR", cache)
+    kvstore.migrate()
+    cs2_scout.prune_misc(keep_days=0)
+    kvstore._con().close()
+    assert resume.path(tmp_path).is_file()
+    bp.reset()
+    again = tick(tmp_path, NOW + 60, blocked)
+    assert len(blocked.calls) == 1 and again["backoff_until"] == held and again["last_status"] == 403
+
+
+def test_a_refusal_keeps_what_the_server_said_without_an_address(monkeypatch):
+    import io
+    import urllib.error
+    from email.message import Message
+    head = Message()
+    head["Server"], head["cf-mitigated"], head["CF-Ray"], head["Content-Type"] = "cloudflare", "challenge", "8f0-ORD", "text/html"
+    page = b"<html><head><title>Attention  Required!</title><style>x{}</style></head><body><h1>Sorry, you have been blocked</h1>" \
+           b"<p>Your IP: 203.0.113.77 and 2001:db8:0:1::5</p><script>var a='203.0.113.77'</script></body></html>"
+
+    def opener(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 403, "no", head, io.BytesIO(page))
+    with pytest.raises(bp.FetchError) as got:
+        bp.http_get("https://example.test/x", opener=opener)
+    note = got.value.note
+    assert note["status"] == 403 and note["server"] == "cloudflare" and note["mitigated"] == "challenge"
+    assert note["title"] == "Attention Required!" and note["text"].startswith("Sorry, you have been blocked")
+    assert "203.0.113" not in json.dumps(note) and "2001:db8" not in json.dumps(note)
+    st = bp.state("dabble")
+    bp.on_failure(st, bp.providers()["dabble"]["feed"], NOW, got.value)
+    row = next(h for h in bp.health(NOW + 1) if h["id"] == "dabble")
+    assert row["state"] == "refused" and row["refusal"]["title"] == "Attention Required!"

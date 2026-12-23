@@ -8329,7 +8329,7 @@ if __name__ == "__main__":
     if os.environ.get("SCOUT_RESEARCH_1220") != "0" and ui_v3.ui_v3_default():
         threading.Thread(target=__import__("research_index").run, args=(sys.modules[__name__],),
                          daemon=True, name="research-index").start()
-    # speed-1222 (SCOUT_BOARD_READY): the NBA / NFL answers members asked for lately stay made in the background (idle otherwise)
+    # speed-1222 (SCOUT_BOARD_READY): the NBA / NFL answers stay made in the background, from the first second after a start
     threading.Thread(target=__import__("workspace_ready").warm_forever, args=(sys.modules[__name__], __import__("workspace_api")._league_board),
                      daemon=True, name="board-ready-warm").start()
     threading.Thread(target=__import__("workspace_api").autobuild_warm_forever, args=(sys.modules[__name__],), daemon=True, name="autobuild-warm").start()

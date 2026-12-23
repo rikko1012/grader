@@ -26,7 +26,9 @@ FIELDS = ("sport", "raw_stat", "subject_id", "player", "team", "game_id", "line"
 
 
 def path(data_dir):
-    return Path(data_dir) / ".cache" / "dabble-public-dfs-v1.json.gz"
+    # Never a .json.gz name: kvstore.migrate() moves every such file of this folder into its database at each start and deletes
+    # it, so the hold was lost and every web release sent Dabble one more request (2026-12-23).
+    return Path(data_dir) / ".cache" / "dabble-public-dfs-v1.hold"
 
 
 def identity(p):

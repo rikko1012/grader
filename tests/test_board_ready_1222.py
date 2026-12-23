@@ -135,6 +135,36 @@ def test_a_pass_over_an_unchanged_board_does_not_wait_out_its_limit(board, monke
     assert wr.refresh(SRV, "nba", board["make"]) and time.time() - t0 < 1.5
 
 
+def test_graded_price_rows_keep_their_deadline(board, monkeypatch):
+    """ap-1 grades the price-only rows in a new body: the kept answer still ends when those rows do."""
+    import grade_every
+    plain, graded = b'{"records":[],"novig_rows":[1]}' + b" " * 3000, b'{"records":[],"novig_rows":[2]}' + b" " * 3000
+    grade_every.reset()
+    monkeypatch.setitem(grade_every._OUT, ("nba", "+"), {"src": plain, "body": graded})
+    until = time.time() + 30
+    sq.CACHE["nba"] = (b"", None, None, 0, until, plain, until, None)
+    board["body"] = graded
+    assert wr.answer(SRV, "nba", board["make"])["body"] is graded and wr._READY["nba"]["until"] == until
+    grade_every.reset()
+
+
+def test_a_start_makes_both_boards_before_anyone_asks(board, monkeypatch):
+    monkeypatch.setattr(img_index, "index", lambda *a, **k: b"{}")
+    ws._SNAP["nfl"] = dict(ws._SNAP["nba"])
+    naps = []
+
+    class Stop(BaseException):
+        pass
+
+    def sleep(s):
+        naps.append(s)
+        if len(naps) > 1:
+            raise Stop
+    with pytest.raises(Stop):
+        wr.warm_forever(SRV, board["make"], sleep=sleep)
+    assert set(wr._READY) == {"nba", "nfl"} and naps == [1.0, wr.WARM_EVERY_S]
+
+
 def test_no_board_is_no_answer(board):
     assert wr.answer(SRV, "nba", lambda srv, sport: (None, None, None)) is None
 
@@ -190,6 +220,56 @@ def test_on_and_off_send_the_same_bytes_and_headers(env, monkeypatch, accept):  
     assert wr.STATS["served"] + wr.STATS["inline"] == served + 2
     assert read(old[2]["ETag"])[0] == 304
     ws.reset()
+
+
+def test_the_ready_answer_is_graded_like_the_direct_one(env, monkeypatch):  # noqa: F811
+    """ap-1: the board kept ready carries the same grades and stakes, on the board's rows and on the price-only rows beside them."""
+    import http.client
+    import json
+
+    import grade_every
+    import whop_auth
+    import workspace_listings
+    from tests.test_grade_every_1223 import row
+    ws.reset()
+    grade_every.reset()
+    rows = [row(i, player=f"p{i}", line=20.5 + i) for i in range(4)]
+    monkeypatch.setattr(ws, "on", lambda h, q, owner: True)
+    snap = dict(ws._SNAP["nba"], body=json.dumps({"sport": "nba", "records": rows}).encode(), gen=1, at=time.time(), as_of=None)
+    ws._SNAP["nba"] = snap
+    monkeypatch.setattr(ws, "snapshot", lambda srv, lg: snap)
+    monkeypatch.setattr(workspace_api, "_v3_request", lambda h: True)
+    monkeypatch.setattr(workspace_listings, "view", lambda *a: None)
+    made = {}
+
+    def attach(sport, s, body):
+        if body not in made:
+            made[body] = body[:-1] + b',"novig_rows":' + json.dumps([row(9, player="p0", line=21.5, app="novig", over=1.9, under=1.9)]).encode() + b"}"
+            sq.CACHE[sport] = (body, None, None, 0, time.time() + 40, made[body], time.time() + 40, None)
+        return made[body]
+    monkeypatch.setattr(workspace_api, "_with_comparison", attach)
+    monkeypatch.setattr(sq, "CACHE", {})
+    monkeypatch.setattr(sq, "_inputs", lambda sport, now: ((), (), None, None, ()))
+    monkeypatch.setenv("SCOUT_GRADE_EVERY", "1")
+
+    def read():
+        c = http.client.HTTPConnection("127.0.0.1", env.port, timeout=30)
+        c.request("GET", API + "board?sport=nba", headers={"Cookie": whop_auth.COOKIE + "=good-m1"})
+        r = c.getresponse()
+        out = r.status, r.read()
+        c.close()
+        return out
+    monkeypatch.setenv("SCOUT_BOARD_READY", "0")
+    old = read()
+    monkeypatch.setenv("SCOUT_BOARD_READY", "1")
+    new = read()
+    assert old == new and old[0] == 200 and "nba" in wr._READY and wr._READY["nba"]["until"] <= time.time() + 40
+    doc = json.loads(new[1])
+    assert len(doc["records"]) == 4 and len(doc["novig_rows"]) == 1
+    assert all(r["scout"]["side"] in ("over", "under") and r["scout"]["grade"] and r["scout"]["units"] > 0
+               for r in doc["records"] + doc["novig_rows"])
+    ws.reset()
+    grade_every.reset()
 
 
 # ---------------------------------------------------------------------------------------------------------- the picture list
