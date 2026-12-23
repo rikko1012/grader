@@ -390,12 +390,16 @@ def _note(msg):
 def cookie_valid(cookie_value):
     """True for a signed, unexpired session cookie - the same first check session() makes, with no Whop call (the
     server's signed-out landing page uses it)."""
+    if isinstance(cookie_value, str) and cookie_value.startswith("apple."):
+        return bool(session(cookie_value))
     s = _unsign(cookie_value)
     return bool(s) and time.time() <= s.get("exp", 0)
 
 
 def cookie_user(cookie_value):
     """The user a signed, unexpired session cookie names, or None. No Whop call: it says who, never whether they have paid."""
+    if isinstance(cookie_value, str) and cookie_value.startswith("apple."):
+        return (session(cookie_value) or {}).get('user')
     s = _unsign(cookie_value)
     return s.get("u") if s and time.time() <= s.get("exp", 0) else None
 
@@ -405,6 +409,9 @@ def session(cookie_value):
     After a CLEAR answer from Whop newer than the cookie's own check, 'renew' = (new cookie value, max-age s) carrying
     that answer and its time (2026-10-13 audit: 'chk' was never refreshed, so after a restart a member signed in more than
     five minutes ago was re-checked with Whop on every request); the caller re-issues the cookie."""
+    if isinstance(cookie_value, str) and cookie_value.startswith("apple."):
+        import apple_purchase
+        return apple_purchase.session(cookie_value)
     s = _unsign(cookie_value)
     if not s or time.time() > s.get("exp", 0):
         return None
