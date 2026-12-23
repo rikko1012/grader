@@ -154,7 +154,7 @@
     beads.forEach((b, i) => { b.on = b.out ? 0 : 1; to(b.x, from + i * (till - from) / 9); to(b.r, b.out ? (F.line - p.vals[i]) * unit : 0); to(b.s, b.out ? 100 : big ? 32 : 38); if (b.out) look(b, p.vals[i]); });
   }
   function mode(m) { F.mode = m; field.dataset.mode = m; halves.forEach(h => { h.disabled = m !== 'ask'; }); place(); }
-  function clean() { field.classList.remove('has-proj', 'has-legend'); field.dataset.lean = ''; mates.splice(0).forEach(m => m.el.remove()); }
+  function clean() { field.classList.remove('has-proj', 'has-legend'); legend.textContent = field.dataset.lean = ''; mates.splice(0).forEach(m => m.el.remove()); }
   function setKnob(app, text) { knob.firstElementChild.innerHTML = (app ? logo(app) : '') + esc(text); }
   function pluck(v, x) { if (calm) return; if (x != null && Math.abs(F.b.x) < 1) F.bx = x; F.b.v += v; moving.add(F.b); wake(); }
 
