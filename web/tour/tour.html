@@ -4,40 +4,43 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#050b16">
-<title>Prop Grader · Interactive Tour</title>
+<meta name="theme-color" content="#0c0e11">
+<title>Prop Grader · Make the call</title>
+__HEAD__
 <link rel="icon" href="/favicon-96.png">
-<link rel="preload" href="/iphone/PGWDisplay-ExtraBold.woff2" as="font" type="font/woff2" crossorigin>
 <style>/*TOUR_CSS*/</style>
 </head>
 <body>
-<div id="tour" data-step="0">
-  <div class="bg" aria-hidden="true">
-    <div class="glow g1"></div>
-    <div class="glow g2"></div>
-    <svg class="court" viewBox="0 0 420 260" fill="none" preserveAspectRatio="xMidYMin slice">
-      <rect x="24" y="12" width="372" height="236" rx="18" stroke="currentColor" stroke-opacity=".14" stroke-width="1.2"/>
-      <line x1="24" y1="130" x2="396" y2="130" stroke="currentColor" stroke-opacity=".1" stroke-width="1.2"/>
-      <circle cx="210" cy="130" r="46" stroke="currentColor" stroke-opacity=".14" stroke-width="1.2"/>
-      <path d="M134 12v62a76 76 0 0 0 152 0V12" stroke="currentColor" stroke-opacity=".12" stroke-width="1.2"/>
-      <circle cx="210" cy="74" r="24" stroke="currentColor" stroke-opacity=".12" stroke-width="1.2"/>
-    </svg>
-  </div>
-
-  <div class="shell">
-    <header id="topbar">
-      <div class="brand-lockup">
-        <img src="/icon-192.png" alt="" width="30" height="30">
-        <span>Prop Grader</span>
-      </div>
-      <a class="signin-pill" href="/auth/login?next=%2F%23%2Fboard">Sign in</a>
+<div id="tour" data-scene="0">
+  <div class="sky" aria-hidden="true"><i class="up"></i><i class="down"></i><i class="grain"></i></div>
+  <div class="frame">
+    <header id="top">
+      <div class="left"><span class="brand"><img src="__MARK__" alt="" width="26" height="26">Prop Grader</span><button type="button" class="back" data-act="back" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.500 5-7 7 7 7"/></svg></button></div>
+      <div class="prog" id="prog" role="img" aria-label="Step 1 of 5"><i></i><b></b></div>
+      <nav>__BAR__<button type="button" class="link" id="skip" data-act="skip">Plans</button><a class="link" id="signin" data-login href="/auth/login?next=%2F%23%2Fboard">Sign in</a></nav>
     </header>
-
-    <main id="stage" aria-live="polite"></main>
+    <div id="head"><h1 tabindex="-1"></h1><p></p></div>
+    <div id="who"></div>
+    <div id="field">
+      <button type="button" class="half over" data-act="call" data-id="over"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg><b>Over</b><small></small></button>
+      <button type="button" class="half under" data-act="call" data-id="under"><b>Under</b><small></small><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg></button>
+      <div class="rails" id="rails"></div>
+      <svg class="line" aria-hidden="true"><path class="bulge"/><path class="glow"/><path class="core"/></svg>
+      <div class="proj" id="proj" aria-hidden="true"><i></i><span></span></div>
+      <div class="beads" id="beads" aria-hidden="true"></div>
+      <div class="knob" id="knob" aria-hidden="true"><span></span></div>
+      <p class="legend" id="legend"></p>
+    </div>
+    <div id="slip"></div>
+    <div id="more"></div>
     <footer id="dock"></footer>
   </div>
+  <div class="veil" id="veil" data-act="shut"></div>
+  <section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="Ask Genie" inert></section>
+  <aside class="ping" id="ping" role="status"></aside>
+  <p id="say" class="sr" aria-live="polite"></p>
 </div>
-
+<noscript><style>#tour{display:none}</style><p style="padding:24px"><a href="/">Open Prop Grader</a></p></noscript>
 <script type="application/json" id="pg-tour-data">__TOUR_DATA__</script>
 <script>/*TOUR_JS*/</script>
 </body>

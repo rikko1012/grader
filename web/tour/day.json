@@ -1,0 +1,324 @@
+{
+ "about": "The tour's own saved examples, all from the member app's answers on 2026-12-17 (12:10-12:17 UTC, read-only), beside web/v3/landing-multi3.json. counts: the lines on that morning's NFL, NBA and CS2 boards (rows kept out of members' view are not counted) and how many carried a letter or a Lean. nba: the board row; its per-game threes are the public ESPN game log the sports service reads, and give the same 5 of 5, 7 of 10 and 12 of 20 the board showed. cs2: the board row; the duel is web/v3/duos.js over that day's map list (headshots per map, last 90 days). swap: what slip_quality.advise answers for the PrizePicks slip McConkey Under 5, Irving Under 2.5, nilo Over 18 on that board. faces: the order of the pictures in the strip web/iphone/tour-faces-*.webp, the app's own player pictures.",
+ "at": {
+  "nfl": "2026-12-17T12:16:57Z",
+  "nba": "2026-12-17T12:10:35Z",
+  "cs2": "2026-12-17T12:13:49Z"
+ },
+ "counts": {
+  "nfl": {
+   "lines": 4719,
+   "graded": 613
+  },
+  "nba": {
+   "lines": 3074,
+   "graded": 539
+  },
+  "cs2": {
+   "lines": 216,
+   "graded": 67
+  }
+ },
+ "strip": "tour-faces-397af89084.webp",
+ "faces": [
+  "nfl:Ladd McConkey",
+  "nba:Kyrie Irving",
+  "cs2:nilo",
+  "cs2:leakz",
+  "cs2:NickyB",
+  "cs2:MistR",
+  "cs2:IceBerg",
+  "cs2:salazar",
+  "cs2:zeRRoFIX",
+  "nba:Joel Embiid",
+  "nba:LeBron James",
+  "nba:Jaylen Brown",
+  "nba:Naji Marshall",
+  "nba:Tyrese Maxey",
+  "nba:VJ Edgecombe",
+  "nfl:Kyle Juszczyk",
+  "nfl:Kaelon Black",
+  "nfl:Quentin Johnston",
+  "nfl:Christian McCaffrey",
+  "nfl:Keenan Allen",
+  "cs2:Chr1zN",
+  "cs2:Brollan",
+  "cs2:MartinezSa",
+  "cs2:Sandman",
+  "cs2:Bwills",
+  "nba:Jayson Kent",
+  "nba:Dean Wade",
+  "cs2:frontales",
+  "cs2:tein",
+  "cs2:Polbandana",
+  "nba:Ivica Zubac",
+  "cs2:cptkurtka023",
+  "cs2:BledarD",
+  "nfl:Konata Mumpfield"
+ ],
+ "nba": {
+  "sport": "nba",
+  "match": "DAL at PHI",
+  "name": "Kyrie Irving",
+  "team": "DAL",
+  "opp": "PHI",
+  "role": "PG",
+  "stat": "3-pointers made",
+  "per": "Full game",
+  "app": "prizepicks",
+  "line": 2.5,
+  "side": "under",
+  "p": 56.0,
+  "g": "B",
+  "proj": 2.3,
+  "lines": [
+   {
+    "app": "prizepicks",
+    "label": "PrizePicks",
+    "line": 2.5,
+    "side": "under",
+    "p": 56.0,
+    "g": "B"
+   },
+   {
+    "app": "underdog",
+    "label": "Underdog",
+    "line": 2.5,
+    "side": "under",
+    "p": 56.0,
+    "g": "B"
+   }
+  ],
+  "hist": {
+   "l5": {
+    "under": 5,
+    "n": 5
+   },
+   "l10": {
+    "under": 7,
+    "n": 10
+   },
+   "l20": {
+    "under": 12,
+    "n": 20
+   },
+   "szn": {
+    "under": 12,
+    "n": 20
+   }
+  },
+  "games": [
+   [
+    "Oct 21",
+    1.0
+   ],
+   [
+    "Oct 23",
+    5.0
+   ],
+   [
+    "Oct 26",
+    2.0
+   ],
+   [
+    "Oct 28",
+    3.0
+   ],
+   [
+    "Oct 30",
+    5.0
+   ],
+   [
+    "Nov 4",
+    5.0
+   ],
+   [
+    "Nov 6",
+    0.0
+   ],
+   [
+    "Nov 8",
+    2.0
+   ],
+   [
+    "Nov 9",
+    7.0
+   ],
+   [
+    "Nov 12",
+    2.0
+   ],
+   [
+    "Nov 14",
+    7.0
+   ],
+   [
+    "Nov 18",
+    1.0
+   ],
+   [
+    "Nov 21",
+    3.0
+   ],
+   [
+    "Nov 22",
+    4.0
+   ],
+   [
+    "Nov 24",
+    1.0
+   ],
+   [
+    "Nov 30",
+    1.0
+   ],
+   [
+    "Dec 2",
+    0.0
+   ],
+   [
+    "Dec 4",
+    2.0
+   ],
+   [
+    "Dec 10",
+    0.0
+   ],
+   [
+    "Dec 16",
+    1.0
+   ]
+  ]
+ },
+ "cs2": {
+  "sport": "cs2",
+  "match": "BBL vs HEROIC",
+  "name": "nilo",
+  "team": "HEROIC",
+  "opp": "BBL",
+  "role": "Rifler",
+  "stat": "Headshots",
+  "per": "Maps 1-2",
+  "app": "prizepicks",
+  "line": 18.0,
+  "side": "over",
+  "p": 58.1,
+  "g": "B",
+  "proj": 19.4,
+  "lines": [
+   {
+    "app": "prizepicks",
+    "label": "PrizePicks",
+    "line": 18.0,
+    "side": "over",
+    "p": 58.1,
+    "g": "B",
+    "from": 17.5
+   },
+   {
+    "app": "underdog",
+    "label": "Underdog",
+    "line": 18.5,
+    "side": "over",
+    "p": 54.3,
+    "g": "Lean",
+    "from": 17.5
+   }
+  ],
+  "hist": {
+   "l5": {
+    "over": 1,
+    "n": 5
+   },
+   "l10": {
+    "over": 4,
+    "n": 10
+   },
+   "l20": {
+    "over": 10,
+    "n": 18
+   },
+   "h2h": {
+    "over": 2,
+    "n": 3
+   },
+   "szn": {
+    "over": 47,
+    "n": 82
+   }
+  },
+  "duel": {
+   "what": "Headshots per map",
+   "days": 90,
+   "maps": 63,
+   "me": 9.2,
+   "rivals": [
+    [
+     "leakz",
+     "Star rifler",
+     8.7
+    ],
+    [
+     "NickyB",
+     "Rifler",
+     7.6
+    ],
+    [
+     "MistR",
+     "Rifler",
+     7.2
+    ],
+    [
+     "IceBerg",
+     "IGL · Entry",
+     6.9
+    ],
+    [
+     "salazar",
+     "AWPer",
+     5.3
+    ]
+   ]
+  }
+ },
+ "swap": {
+  "sport": "cs2",
+  "match": "Inner Circle vs WBT",
+  "name": "zeRRoFIX",
+  "team": "Inner Circle",
+  "opp": "WBT",
+  "role": "",
+  "stat": "Kills",
+  "per": "Maps 1-2",
+  "app": "prizepicks",
+  "line": 29.5,
+  "side": "under",
+  "p": 60.8,
+  "g": "B",
+  "proj": 27.4,
+  "hist": {
+   "l10": {
+    "under": 7,
+    "n": 10
+   }
+  },
+  "lines": [
+   {
+    "app": "prizepicks",
+    "label": "PrizePicks",
+    "line": 29.5,
+    "side": "under",
+    "p": 60.8,
+    "g": "B"
+   },
+   {
+    "app": "underdog",
+    "label": "Underdog",
+    "line": 28.5,
+    "side": "under",
+    "p": 55.8,
+    "g": "B-"
+   }
+  ]
+ }
+}

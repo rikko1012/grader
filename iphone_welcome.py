@@ -27,6 +27,7 @@ _PORTRAITS = {
 ASSETS = {
     **{name: "image/webp" for name in _PORTRAITS.values()},
     "field.webp": "image/webp",
+    "tour-faces-397af89084.webp": "image/webp",             # the tour's other players (web/tour/day.json says who)
     "PGWDisplay-ExtraBold.woff2": "font/woff2",
     "PGWSans-Semibold.woff2": "font/woff2",
     "pgw-OFL.txt": "text/plain; charset=utf-8",
