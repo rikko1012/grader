@@ -1,5 +1,34 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-22 - CS2 `cm-3` for headshots (tag `89e20836e7`), LoL `lpf-3` for assists (Gemini, owner's order; branch `claude/gem-esports-1222`, NOT deployed)
+
+Both are ties in wins on past lines. "Before" is the chance members saw. Scripts: cs2_scout_ops/logs/gem_esports_1222.
+
+- **CS2 headshots, Maps 1-2: on** (`perf-cm3`, `cs2_cm3.py`). The shown chance is pulled toward 50% (log-odds x 0.72538). The projection and the side stay cm-2's.
+  5,196 lines, 366 matches, Nov 21 18Z - Dec 22 (after Gemini's test window):
+
+  | | before | after |
+  |---|---|---|
+  | Sides right | 2842/5196 (54.7%) | 2842/5196, no side changes |
+  | Letters (55%+) | 1439/2495 (57.7%) | 994/1729 (57.5%) |
+  | PrizePicks letters | 668/1163 (57.4%) | 450/772 (58.3%) |
+  | Underdog letters | 1024/1775 (57.7%) | 706/1229 (57.4%) |
+  | Letters of 57%+ | 957/1672 (57.2%) | 538/909 (59.2%) |
+
+  - The 766 lines that lose their letter had won 445 (58.1%), so they were not worse picks. Log loss is better by 0.0004 [-0.0010, +0.0018]: not shown.
+- **CS2 kills, Maps 1-2: off** (`cs2_cm3.LIVE`; stays `perf-cm2`, no chance changes). With it: 3498 -> 3457 of 6,446 sides, letters 1707/3001 -> 180/313, Unders 47% -> 64%.
+- **The step is one function.** The saved distribution carries it (`dist.log_odds`), so another line, the split chance, the comparison panel and the
+  playable lines print what the card would print there. Every reader of a cm-2 grade accepts `perf-cm3`.
+- **LoL assists: on** (`lpf-3`: 800 shallower trees for assists). 430 offered lines, 37 series, Oct 17 - Nov 4:
+  - with the shipped file's spread: 251 -> 251 of 430, 12 sides change; letters 173/293 -> 177/298; log loss better by 0.0021 [-0.0027, +0.0068];
+  - trees and spread refit each month: 250 -> 254 of 430, +0.9 points [-0.7, +2.6].
+- **LoL kills: unchanged.** The file was made again at the live file's cutoff (2026-11-09; Gemini's was 2026-11-16 on the same games, which only moved the
+  spread and win numbers). Kills trees, spread and win model equal lpf-2 exactly: 822/1365 before and after. Artifact `3db69614474c`; it records rounds and
+  settings per stat.
+- **Fixed with it:** since lpf-2 the LoL card left out the correction, series-win and patch lines, two evidence recorders compared lpf with the wrong
+  model, and a failed run right after a release could swap a saved lpf grade for a lol-1f one. All now accept any `lpf-` version.
+- **Off:** `CS2_CM3=0` (headshots back to `perf-cm2`); `LOL_LPF3=0` (lpf-2 with its own file, `lol/lpf2_model.json.gz`). `CS2_CM3_KILLS=1` would add kills; it lost, leave it.
+
 ## 2026-12-22 · ungate-1222: no waiting periods; the averaged tennis chance; college football from starts (owner directive; branch `claude/ungate-models-1222`, NOT deployed)
 
 - **Owner, 2026-12-22 (verbatim):** "whatever release gates you have up i need you to GET RID OF THEM ALL". Upgrades that did better on past results go on; the ones that did worse stay off.
