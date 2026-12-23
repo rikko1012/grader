@@ -17,6 +17,7 @@ import json
 import os
 import re
 import threading
+from contextlib import contextmanager
 from functools import lru_cache
 
 import iphone_welcome
@@ -178,10 +179,27 @@ def _render(path, plan, where, state, files, rows_json):
     return page.encode("utf-8"), headers
 
 
+@contextmanager
+def _only_policy(handler, ours):
+    """SCOUT_CSP puts a site-wide policy on every answer. A browser obeys two policies at once and the form would not open, so while
+    one of these pages is sent, its own policy is the only one that goes out. No other page's answer passes through here."""
+    send = handler.send_header
+
+    def header(name, value):
+        if value == ours or not name.lower().startswith("content-security-policy"):
+            send(name, value)
+    handler.send_header = header
+    try:
+        yield
+    finally:
+        del handler.send_header
+
+
 def handle_get(handler, srv, path, q):
     where, plan = place(handler.headers.get("User-Agent"), q.get("from")), plan_key(q.get("plan"))
     state = outcome(q.get("status"), q.get("payment")) if path == "/pay/done" else None
     names = (*FILES[path], *(v[0] for v in INLINE.values()))
     with _LOCK:                                                   # 700 people at once: each page is built once, then only read
         body, headers = _render(path, plan, where, state, tuple((n, srv.web_file(n)) for n in names), json.dumps(_plan_rows()))
-    return handler.send_shared(("page", path, plan, where, state), 200, body, "text/html; charset=utf-8", keep=600, headers=headers)
+    with _only_policy(handler, headers["Content-Security-Policy"]):
+        return handler.send_shared(("page", path, plan, where, state), 200, body, "text/html; charset=utf-8", keep=600, headers=headers)

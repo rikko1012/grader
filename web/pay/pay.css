@@ -4,7 +4,7 @@
 @font-face{font-family:PGHead;src:url(__FONT_HEAD__) format('woff2');font-weight:600 800;font-display:block}
 @font-face{font-family:PGBody;src:url(__FONT_BODY__) format('woff2');font-weight:400 700;font-display:block}
 :root{color-scheme:dark;--bg:#0c0e11;--s1:#14171c;--s2:#1c2026;--s3:#272c34;--hair:rgba(255,255,255,.085);--text:#f2f5f9;--mut:#a3adbb;--dim:#8590a0;
-  --under:#72c6ff;--good:#1ee882;--warn:#f5a524;--ink:#071019;--head:PGHead,system-ui,sans-serif;--body:PGBody,system-ui,sans-serif;
+  --under:#72c6ff;--good:#1ee882;--ink:#071019;--head:PGHead,system-ui,sans-serif;--body:PGBody,system-ui,sans-serif;
   --e:cubic-bezier(.2,.8,.2,1);--pad:20px;--in:14px;--out:var(--in)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
@@ -115,21 +115,24 @@ footer a{display:inline-flex;align-items:center;min-height:44px;padding:0 9px;co
 @media (max-width:359px){:root{--pad:16px;--in:10px}h1{font-size:24px;line-height:29px}.price{font-size:15.5px;height:34px;top:31px;padding:0 9px}.plans a small{font-size:11.5px}.plans a b{font-size:14px}.card{margin:13px 8px 0}.card>.stuck{padding:14px 16px}.side{margin-top:13px}.end h1{font-size:25px;line-height:30px}}
 @media (min-width:600px) and (max-width:899px){:root{--in:calc(50% - 280px)}.pick h1{text-align:center}.pay{width:480px;margin:0 auto}[data-place=app] .pick h1{padding-right:var(--pad)}}
 
-/* ---------------------------------------------------------------- desktop: the line comes in from the left edge of the window and runs into the form */
+/* ---------------------------------------------------------------- desktop: the line comes in from the left edge of the window and runs behind the form */
 @media (min-width:900px){
-  :root{--edge:max(36px,calc(50% - 560px));--form:460px;--in:var(--edge);--out:56px;--pad:0px}
-  header{height:72px;padding:0 max(36px,calc(50% - 560px))}.brand{font-size:18px;gap:11px}.brand img{width:30px;height:30px}
-  #buy{position:relative;display:grid;grid-template-columns:minmax(0,1fr) var(--form) max(36px,calc(50% - 560px));align-items:start;padding-top:18px}
-  .pick{position:sticky;top:20px;padding-top:44px}.pick h1{font-size:38px;line-height:43px;padding:0 var(--out) 0 max(36px,calc(50vw - 560px))!important}
-  .plans{--in:max(36px,calc(50vw - 560px));height:112px;margin-top:26px}
-  .plans::before{right:calc(-1*(var(--form) + var(--in)));top:57px;height:760px;background:radial-gradient(760px 330px at 44% 0,rgba(48,156,255,.55),transparent 72%),linear-gradient(to bottom,rgba(28,122,246,.42),rgba(24,96,220,.18) 26%,rgba(20,80,200,.06) 52%,transparent 78%)}
-  .plans::after{top:55.5px;right:calc(-1*(var(--form) + var(--in)))}
+  :root{--pad:0px;--in:0px;--out:56px;--edge:max(36px,calc(50% - 560px));--reach:calc(-1*max(36px,calc(50vw - 560px)))}      /* reach: from the text's left edge back to the window's; vw is a scrollbar wider than %, body clips that */
+  header{height:72px;padding:0 var(--edge)}.brand{font-size:18px;gap:11px}.brand img{width:30px;height:30px}
+  #buy{display:grid;grid-template-columns:var(--edge) minmax(0,1fr) 460px var(--edge);align-items:start;padding-top:18px}
+  .pick{grid-column:2;position:sticky;top:20px;padding-top:44px}.pick h1,[data-place=app] .pick h1{font-size:38px;line-height:43px;padding:0 var(--out) 0 0}
+  .pay{grid-column:3}
+  .plans{height:112px;margin-top:26px}
+  .plans::before,.plans::after{left:var(--reach);right:calc(var(--reach) - 460px)}
+  .plans::before{top:57px;height:760px;background:radial-gradient(760px 330px at 44% 0,rgba(48,156,255,.55),transparent 72%),linear-gradient(to bottom,rgba(28,122,246,.42),rgba(24,96,220,.18) 26%,rgba(20,80,200,.06) 52%,transparent 78%)}
+  .plans::after{top:55.5px}
   .plans a b{font-size:16px}.plans a i{top:50px;width:14px;height:14px;margin-left:-7px}.plans a small{top:90px;font-size:14px}
   .price{top:35px;height:44px;padding:0 16px;border-radius:14px;font-size:22px}
-  .next{margin-top:22px;padding:0 var(--out) 0 max(36px,calc(50vw - 560px));text-align:left;font-size:15.5px;line-height:22px}
+  .next{margin-top:22px;padding:0 var(--out) 0 0;text-align:left;font-size:15.5px;line-height:22px}
   .card{margin:0;border-radius:22px}.card>.stuck{padding:24px}
-  footer{margin-top:auto;padding:28px max(36px,calc(50% - 560px)) 26px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 22px;font-size:13px}footer a:first-child{margin-left:-9px}
+  footer{margin-top:auto;padding:28px var(--edge) 26px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 22px;font-size:13px}footer a:first-child{margin-left:-9px}
   .end h1{font-size:38px;line-height:44px}.end p{max-width:440px;font-size:17px;line-height:25px}.tag span{width:84px;height:58px;border-radius:17px}.tag{height:64px}.tag::before{top:32px}.tag::after{top:30.5px}
 }
+@media (min-width:900px) and (max-width:979px){:root{--out:36px}.plans a small{font-size:12.5px}}
 @media (hover:hover){.link:hover,.plans a:hover{color:var(--text)}.cta:hover{filter:brightness(1.07)}.alt:hover{background:var(--s3)}.side a:hover,footer a:hover{text-decoration:underline;text-underline-offset:3px}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

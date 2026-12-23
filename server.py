@@ -5939,10 +5939,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("X-Scout-Build", BUILD_ID)
         if smoke_ns.active():                          # smoke-test namespace: the script proves isolation before it writes
             self.send_header(smoke_ns.HEADER, "1")
-        own = "Content-Security-Policy" in headers     # /pay brings the policy its payment form needs: two policies would both count
         for k, v in csp_headers():                     # SCOUT_CSP / SCOUT_HSTS switches: off = nothing added here
-            if not (own and k in CSP_MODES.values()):
-                self.send_header(k, v)
+            self.send_header(k, v)
         if seo.on() and not any(str(k).lower() == "x-robots-tag" for k in headers):
             # seo-1210: public pages indexable on the canonical host only; member / app / admin / api answers never (any host)
             tag = seo.robots_header(urlparse(self.path).path, self.headers.get("Host"), code, getattr(self, "_seo_index", False))

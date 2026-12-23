@@ -282,6 +282,8 @@ FITS = """() => { const bad = [], W = document.documentElement.clientWidth;
     if (text && parseFloat(getComputedStyle(e).fontSize) < 11) bad.push('small: ' + what);
     if (text && (r.left < -.5 || r.right > W + .5)) bad.push('cut: ' + what);
     if (/^(A|BUTTON)$/.test(e.tagName) && r.height < 43.5) bad.push('low: ' + what + ' ' + r.height); }
+  const row = [...document.querySelectorAll('.plans small > *')].filter(e => e.checkVisibility()).map(e => e.getBoundingClientRect());
+  row.slice(1).forEach((r, i) => { if (r.left - row[i].right < 8) bad.push('prices touch: ' + (r.left - row[i].right)); });
   return bad; }"""
 
 
@@ -490,7 +492,7 @@ def test_without_a_script_the_plan_can_still_be_bought(browser, env):
     v.ctx.close()
 
 
-@pytest.mark.parametrize("size", [(320, 568), (390, 763), (402, 700), (402, 778), (430, 839), (768, 1024), (1440, 900)])
+@pytest.mark.parametrize("size", [(320, 568), (390, 763), (402, 700), (402, 778), (430, 839), (768, 1024), (900, 700), (1440, 900)])
 def test_every_state_fits_every_screen(browser, env, size):
     for app in (False, True) if size[0] < 700 else (False,):
         v = Visit(browser, env, "/pay?plan=yearly", app=app, size=size, how="hold", reduced_motion="reduce")
