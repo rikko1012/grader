@@ -51,18 +51,19 @@ def flag_on():
 
 
 # home-proof-1222 (owner 2026-12-22: "We have more than 630 member reviews"): the hero's rating line and the reviews section's head
-# print the membership's rating on Whop (seo.WHOP_RATING: one dated constant, the one /start reads) instead of leading with the
-# count of reviews left on this site. Two sources, never added or blended: the Whop figure always prints as "membership reviews on
+# print the 1Time Esports store's rating on Whop (seo.WHOP_RATING: one dated constant, the one /start reads) instead of leading with the
+# count of reviews left on this site. Two sources, never added or blended: the Whop figure always prints as "reviews on
 # Whop", and the page that prints it always carries the day it was read (the reviews section's line, or the footer's when the page
 # has no reviews section); the cards stay this site's own reviews and say so; with the proof on, the site's count and average are not printed
 # beside it (they are on /reviews). JSON-LD carries no rating either way (a structured rating must be of reviews shown on the page).
-# Source: Whop product prod_lrOIT837iGaIE ("Prop Grader + 1Time Esports Plays · One Membership", the membership the Join buttons
-# sell), fields average_review_rating and published_reviews_count. Read again through the Whop connector 2026-12-22 07:49 UTC:
-# 4.83 and 670, as the constant says. To refresh: read those two fields and change all three parts of seo.WHOP_RATING together.
-# Never the "700+" of the Whop description, never another product's count. SCOUT_HOME_WHOP_PROOF=0 (default on, no server.py entry)
+# Source: the whole Whop store, account biz_DUcXFafFOEEKqo (1Time Esports), average rating and published review count, read through
+# the Whop connector 2026-12-22: 4.83 and 740, as the constant says (owner, same day: "We clearly had 740 reviews"). The one product
+# the Join buttons sell (prod_lrOIT837iGaIE) has 670 of them, so the sentence says the rating is the store's and never calls the
+# 740 membership reviews. To refresh: read those two fields and change all three parts of seo.WHOP_RATING together.
+# Never the "700+" of the Whop description. SCOUT_HOME_WHOP_PROOF=0 (default on, no server.py entry)
 # or seo.WHOP_RATING = None: the page of before, byte for byte (tests/test_home_proof_1222.py).
 PROOF_FLAG = "SCOUT_HOME_WHOP_PROOF"
-PROOF_FOR = "The Whop rating is for the whole membership, which includes Prop Grader."     # the sentence /start uses (start-v2-1221)
+PROOF_FOR = "The Whop rating covers the whole 1Time Esports store, which includes Prop Grader."
 PROOF_SITE = "The reviews below were left on this site by paying members."
 PROOF_ID = "rating-source"                                  # the footer line, on a page with no reviews section
 _ARROW = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg>'
@@ -87,12 +88,12 @@ def proof_html(esc, whop, cards):
     """(hero line, reviews-section line, footer line). The figure never prints without the day it was read and whose rating it is:
     that sentence is the reviews section's line when the page has review cards, else the footer's (a page built before the reviews
     are read, a site with no featured review, the reviews page off), and the hero line opens whichever one the page has. The hero
-    line says "membership reviews" in the text a visitor sees, not only in the sentence read aloud (the Whop rating is the whole
-    membership's, as /start prints it); under 360 px it breaks before "reviews on Whop": two lines inside the same 44 px."""
+    line says "reviews on Whop" in the text a visitor sees, not only in the sentence read aloud; under
+    360 px it breaks before "on Whop": two lines inside the same 44 px."""
     avg, n, day = (esc(x) for x in whop)
-    said = f"{n} membership reviews on Whop"
+    said = f"{n} reviews on Whop"
     inner = (f'<span class="star" aria-hidden="true">★</span><span class="sr-only">Rated {avg} out of 5 from {said}</span>'
-             f'<span class="pw-t" aria-hidden="true"><span><b>{avg}</b> · {n} membership</span> <span>reviews on Whop</span></span>')
+             f'<span class="pw-t" aria-hidden="true"><span><b>{avg}</b> · {n} reviews</span> <span>on Whop</span></span>')
     pill = f'<a class="pill pill-w" href="#{"members" if cards else PROOF_ID}">{inner}{_ARROW}</a>'
     line = f'<span class="star" aria-hidden="true">★</span> <b>{avg}</b> out of 5 from {said}, read {day}. {PROOF_FOR}'
     if cards:

@@ -120,7 +120,7 @@ def proof(browser, base, w):
 
 @pytest.mark.parametrize("w", [268, 320, 360, 390, 1440])
 def test_rating_line_fits_and_moves_nothing(browser, base, monkeypatch, w):
-    """home-proof-1222: the Whop rating line says "membership reviews on Whop" in the text a visitor sees. It is one line from 360 px
+    """home-proof-1222: the Whop rating line says "reviews on Whop" in the text a visitor sees. It is one line from 360 px
     up and takes two lines on a narrower phone, inside the same 44 px, so the headline and the Join button sit exactly where they
     do with the switch off (the page of before). The reviews head keeps its link and buttons on one row; its dated source line
     stays inside the page."""
@@ -128,7 +128,7 @@ def test_rating_line_fits_and_moves_nothing(browser, base, monkeypatch, w):
     on = proof(browser, base, w)
     monkeypatch.setenv("SCOUT_HOME_WHOP_PROOF", "0")
     off = proof(browser, base, w)
-    assert on["text"].endswith(" membership reviews on Whop") and off["text"].endswith("member reviews")
+    assert on["text"].endswith(" reviews on Whop") and off["text"].endswith("member reviews")
     assert on["lines"] == (1 if w >= 360 else 2) and off["lines"] == 1
     assert on["h"] == off["h"] == 44 and on["right"] <= on["vw"] - 18 and on["sw"] == on["vw"] == w and on["over"] == []
     assert on["slack"] <= 48                                            # two lines or one, the arrow stays beside the words
@@ -149,11 +149,11 @@ def test_rating_line_with_no_reviews_section_opens_its_dated_source(browser, bas
     monkeypatch.delenv("SCOUT_HOME_WHOP_PROOF", raising=False)
     on = proof(browser, base, w)
     avg, n, day = seo.WHOP_RATING
-    assert on["text"] == f"{avg} · {n} membership reviews on Whop" and on["lines"] == (1 if w >= 360 else 2) and on["h"] == 44 and on["slack"] <= 48
+    assert on["text"] == f"{avg} · {n} reviews on Whop" and on["lines"] == (1 if w >= 360 else 2) and on["h"] == 44 and on["slack"] <= 48
     assert on["src"] is None and on["row"] == [] and on["to"] == "#rating-source" and on["there"] == 1
     left, right, cut, said, ident, size = on["foot"]
     assert ident == "rating-source" and left >= 18 and right <= w - 18 and cut <= 0 and size >= 14
-    assert " ".join(said.split()) == f"★ {avg} out of 5 from {n} membership reviews on Whop, read {day}. {landing_multi3.PROOF_FOR}"
+    assert " ".join(said.split()) == f"★ {avg} out of 5 from {n} reviews on Whop, read {day}. {landing_multi3.PROOF_FOR}"
     assert on["sw"] == on["vw"] == w and on["over"] == []
     monkeypatch.setenv("SCOUT_HOME_WHOP_PROOF", "0")                    # the page of before prints no Whop line and no footer source
     off = proof(browser, base, w)
