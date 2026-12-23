@@ -45,7 +45,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from . import (availability, board_read, board_view, cache, capabilities, config, context_reconcile, fair, flags, forecast_detail, game_lines,
+from . import (availability, board_keep, board_read, board_view, cache, capabilities, config, context_reconcile, fair, flags, forecast_detail, game_lines,
                grade_rules, identity, market_view, markets, role_display, scout_chance, store)
 from offer_contracts.projection_hold import initial_reason
 from .names import team_abbr
@@ -681,9 +681,11 @@ def _events_of(con, ids, before, cache):
     return {x: cache[x] for x in ids if cache[x] is not None}
 
 
-def player_games(con, league, pid, before, teams, ev_cache=None):
+def player_games(con, league, pid, before, teams, ev_cache=None, trace=None):
     """Per-game history of one player from typed StatObservations of games that started before `before`. Only the
-    MAX_GAMES newest games' stats are decoded: whole seasons of an NBA regular made this the build's slowest loop."""
+    MAX_GAMES newest games' stats are decoded: whole seasons of an NBA regular made this the build's slowest loop.
+    trace (board_keep.Games; needs board_read): receives `ids`, the games looked at, and `until`, the first of their starts
+    that has not come yet at `before` (from then on that game counts too)."""
     fam = FAMILY[league]
     ev_cache = {} if ev_cache is None else ev_cache
     # INDEXED BY: unforced, SQLite walked every stat row in the store here, once per player (2026-10-31)
@@ -697,6 +699,9 @@ def player_games(con, league, pid, before, teams, ev_cache=None):
                                          f"WHERE kind = 'stat' AND player_id = ? AND {store.CURRENT_SQL} AND known_at <= ?",
                                          (pid, before)) if r[0]]
     evs = _events_of(con, ids, before, ev_cache)
+    if trace is not None and fast:
+        trace.update(ids=ids, until=min((r[1].start_utc for r in evs.values()
+                                         if r[1].start_utc and r[1].start_utc >= before), default=None))
     newest = sorted((x for x, r in evs.items() if r[1].start_utc and r[1].start_utc < before),
                     key=lambda x: evs[x][1].start_utc, reverse=True)[:MAX_GAMES]
     if not newest:
@@ -892,8 +897,29 @@ def _engine_context(league, fam, now, pids, markets_rows, events, cur_team, root
 
 # --------------------------------------------------------------------------------------------------------- build
 def build(con, league, now=None, base=None, history=True, results=True):
-    """Build every snapshot file of one league. -> summary counts."""
-    t0 = time.time()
+    """Build every snapshot file of one league. -> summary counts. Without `now` the build's time is the moment its view of the
+    store is taken (board_keep.pinned), and a build overtaken by a newer read of an app starts again, once, before it writes."""
+    if now is not None or not board_keep.newest_on():
+        return _build(con, league, now, base, history, results)
+    began = time.time()
+    try:
+        return _build(con, league, None, base, history, results, began, board_keep.Watch(con, league, began))
+    except board_keep.Newer as e:
+        newer = str(e)                                   # (the traceback, and with it the first pass's data, ends here)
+    import gc
+    gc.collect()
+    sys.stderr.write(f"  snapshots {league}: started again after {time.time() - began:.1f} s: {newer}\n")
+    return _build(con, league, None, base, history, results, began)
+
+
+def _build(con, league, now, base, history, results, began=None, watch=None):
+    """One pass of build(). began: set when the build takes its own time from the store view it reads (board_keep)."""
+    with board_keep.pinned(con, began is not None) as release:
+        return _build_view(con, league, now, base, history, results, began, watch, release)
+
+
+def _build_view(con, league, now, base, history, results, began, watch, release):
+    t0 = time.time() if began is None else began
     mem, stage_s = [], []
     def stage(name):
         _stage(mem, name)
@@ -928,11 +954,19 @@ def build(con, league, now=None, base=None, history=True, results=True):
     # (production 2026-10-25 01:00Z: killed_over_cap 254 > 250 MB six times in a row -> the board stopped refreshing).
     ev_ids = sorted(events)
     from . import slate_read
+    if watch is not None:
+        watch.start(con.execute("SELECT MAX(rid) FROM records").fetchone()[0] or 0)
     stage("events read")
     last_read = _last_read(con, league, now)
     stage("latest sightings")
     older = None                                         # board_read: older revisions looked up as they are asked for
-    got = slate_read.offers(con, league, ev_ids, now) if slate_read.enabled() else None
+    keep = board_keep.Slate(con, league, ev_ids, now, board_keep.folder(root)) if board_keep.on() and slate_read.enabled() else None
+    got = slate_read.offers(con, league, ev_ids, now, **({"keep": keep} if keep else {})) if slate_read.enabled() else None
+    if keep is not None and got is not None:
+        keep.save()
+        sys.stderr.write(f"  snapshots {league} slate: {keep.used}\n")
+        stage_s.append(["slate kept" if keep.used == "kept" else "slate read in full", round(time.time() - t0, 1)])
+    del keep
     if got is not None:
         (offers, rids), revs = got, None
         older = board_read.Revisions(con, rids, [(o.platform, o.offer_id) for _, o, _ in offers])
@@ -945,6 +979,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
         revs = _offer_revisions(con, league, now, ev_ids)
     stage("slate + revisions")
     unmatched = _unmatched_offers(con, league, now)
+    release()                                            # the rest reads single stored rows, or files
     stage("offers read")
     by_rid = {rid: (rid, o, m) for rid, o, m in offers}
     by_ident = {(o.platform, o.offer_id): (rid, o, m) for rid, o, m in offers}
@@ -1212,6 +1247,8 @@ def build(con, league, now=None, base=None, history=True, results=True):
                                    not r["primary"], r["stat"]))
 
     stage("board rows")
+    if watch is not None:                                # nothing is written yet
+        watch.check(ev_ids, last_read)
     # same-game injury reconciliation (SPORTS_CONTEXT_RECONCILE, default off): display only, nothing reads it back
     ctx_check, ev_times = None, defaultdict(set)
     if context_reconcile.on():
@@ -1388,6 +1425,9 @@ def build(con, league, now=None, base=None, history=True, results=True):
     from . import player_research_boxes, player_research_context
     research_boxes, research_context = (_research_inputs(league, pids, injuries, events, now, markets_rows, cur_team)
                                         if history else ({}, {}))
+    kept_games = (board_keep.Games(con, league, now, teams, board_keep.folder(root), hi_dir,
+                                   lambda pid_, trace: player_games(con, league, pid_, now, teams, ev_cache, trace))
+                  if history and board_keep.on() and board_read.ready(con) else None)
     view_out = board_view.StreamWriter(root / "board_view.json",       # bv-1 hit rates, streamed per player
                                        {**base_meta, "part": "view", "rule": board_view.VERSION})
     for pid in pids:
@@ -1399,7 +1439,8 @@ def build(con, league, now=None, base=None, history=True, results=True):
             e = events[started_games.next_unstarted(evs_p, {x: events[x][1] for x in evs_p}, now)][1]   # rs-1204
             tid = cur_team.get(pid)
             next_ev = _event_view(e, tid, teams)
-        games = player_games(con, league, pid, now, teams, ev_cache) if history else []
+        games = (kept_games.get(pid, safe_name(pid)) if kept_games is not None else
+                 player_games(con, league, pid, now, teams, ev_cache) if history else [])
         opp_ids = {}                                     # tonight's opponent per row: the board's H2H column (display only)
         for r in rows:
             e_ = events[r["event_id"]][1]
@@ -1485,8 +1526,14 @@ def build(con, league, now=None, base=None, history=True, results=True):
             extra_history.update(player_research_context.block(league, pid, next_ev, research_context))
         except (ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError):
             extra_history = {}
-        _write(hi_dir / f"{safe_name(pid)}.json", {**base_meta, "player_id": pid, "family": fam, "games": games, **extra_history})
+        if kept_games is not None:
+            kept_games.write(pid, safe_name(pid), {**base_meta, "player_id": pid, "family": fam}, games, extra_history, _write)
+        else:
+            _write(hi_dir / f"{safe_name(pid)}.json", {**base_meta, "player_id": pid, "family": fam, "games": games, **extra_history})
         n_players += 1
+    if kept_games is not None:
+        kept_games.save()
+        stage_s.append([f"player games ({kept_games.kept} of {n_players} kept) took_s", round(kept_games.spent, 1)])
     del research_boxes, research_context
     sizes["board_view"] = view_out.close()
     # bp-1 (display only): one featured best prop per NBA player and game, from the guarded signals (grade_rules)
@@ -2675,6 +2722,7 @@ def main(argv=None):
     t_start = time.monotonic()
     flags.require("SPORTS_INGEST")
     now = utc(a.now) if a.now else now_utc()
+    at = now if a.now or not board_keep.newest_on() else None    # None: a build's time is when it reads the store
     out = {}
     with store.opened() as con:
         for lg in a.leagues:
@@ -2692,7 +2740,7 @@ def main(argv=None):
                 out[lg] = ingest_history(con, lg, ids, cache_only=a.cache_only, max_players=a.max_players, deadline=deadline)
                 sys.stderr.write(f"  history {lg}: {out[lg]} in {time.monotonic() - t0:.1f} s\n")
             else:
-                out[lg] = build(con, lg, now=now, history=not a.no_history, results=not a.no_results)
+                out[lg] = build(con, lg, now=at, history=not a.no_history, results=not a.no_results)
     print(json.dumps(out, indent=1, default=str))
     if a.cmd == "history" and history_starved(out):
         # the budget ran out before a single player was read (e.g. the board scan alone used it): a failed run, so the
