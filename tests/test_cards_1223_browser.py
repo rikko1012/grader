@@ -274,6 +274,38 @@ def test_the_two_row_head_keeps_every_control(browser, v3):
         c.close()
 
 
+def test_search_opens_from_the_top_bar_and_filters_the_cards(browser, v3):
+    """Dec 23: the two-row head hid the field, so the top bar's search button did nothing"""
+    c, p = nba(browser, v3, 390)
+    try:
+        assert not p.locator("#hub-q").is_visible()
+        p.locator('.sc-v3-bar [data-v3="search"]').click()
+        p.wait_for_function("document.activeElement.id==='hub-q'&&document.activeElement.getBoundingClientRect().height>=40", timeout=5000)
+        field, first = p.locator("#hub-q").bounding_box(), p.locator(CARD).first.bounding_box()
+        assert field["width"] > 300 and field["y"] + field["height"] <= first["y"], (field, first)
+        p.locator("#hub-q").fill("Reyes")
+        p.wait_for_function("[...document.querySelectorAll('#hub-rows .pc-name')].every(e=>e.textContent==='Marlon Reyes')", timeout=5000)
+        assert p.locator(CARD).count() == 1 and p.locator("#hub-q").is_visible()
+    finally:
+        c.close()
+
+
+def test_an_open_sheet_lies_over_the_tools(browser, v3):
+    c, p = nba(browser, v3, 390)
+    try:
+        p.locator(".pg-board-tools").click()
+        for sheet, toggle in (("#hub-filter-pop", "#hub-filters-toggle"), ("#hub-views-pop", "#hub-views-toggle")):
+            p.locator(toggle).click()
+            p.wait_for_selector(sheet, state="visible")
+            under = p.evaluate("""s=>{const e=document.querySelector(s),b=e.getBoundingClientRect(),out=[];for(let y=b.top+6;y<b.bottom-6;y+=12)for(let x=b.left+12;x<b.right-12;x+=24){
+                const h=document.elementFromPoint(x,y);if(h&&!e.contains(h)&&!h.closest('.h-tabbar,.sc-v3-tabs'))out.push(h.id||String(h.className));}return [...new Set(out)];}""", sheet)
+            assert under == [], (sheet, under)
+            p.keyboard.press("Escape")
+            p.wait_for_selector(sheet, state="hidden")
+    finally:
+        c.close()
+
+
 def test_star_add_and_card_keep_their_actions_and_the_shared_reads_stay_shared(browser, v3):
     c, p = nba(browser, v3, 402)
     try:
