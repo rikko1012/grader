@@ -1,0 +1,166 @@
+"""What keeps this process busy, for the owner's admin page: /admin/memprof.json?action=cpu (Dec 23, 2026: one pass for the NBA board
+took 17 s and the average answer a second, on two processors of which Python uses one at a time, and nothing said where the time went).
+
+Once a second one thread reads how much processor time every thread has used (/proc/self/task, Linux) and, for the threads that were
+really working, where in our own code they were. Answers add their time by route. Counts only: no member, address or search text.
+Off with SCOUT_CPU_MAP=0."""
+import collections
+import os
+import re
+import sys
+import threading
+import time
+
+STEP_S = 1.0
+BUSY = 0.25                              # a thread counts as working from this share of the time between two looks
+KEYS = 3000                              # different places in the code / routes remembered
+SLOW_MS = 1500
+HERE = os.path.dirname(os.path.abspath(__file__))
+TICK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+
+THREADS, CODE = collections.Counter(), collections.Counter()     # name -> seconds of processor time; "a < b < c" -> the same, sampled
+ROUTES, SLOW = {}, collections.deque(maxlen=120)                 # route -> [answers, ms, worst ms, over SLOW_MS, processor ms]
+MINUTES = collections.deque(maxlen=120)
+STATE = {"since": time.time(), "looks": 0, "errors": 0}
+_LAST = {}
+
+
+def on():
+    return os.environ.get("SCOUT_CPU_MAP", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+# ---- answers ----
+_VALUE = re.compile(r"^[a-z0-9_]{1,16}$")
+
+
+def route_of(command, raw):
+    path, _, query = (raw or "").partition("?")
+    parts = [("*" if len(p) > 24 or sum(c.isdigit() for c in p) > 3 else p) for p in path.split("/")[1:5]]
+    out = f"{command or '?'} /" + "/".join(parts) + ("/..." if path.count("/") > 4 else "")
+    for kv in query.split("&"):
+        k, _, v = kv.partition("=")
+        if k in ("sport", "book", "platform") and _VALUE.match(v):
+            out += f" {v}"
+    return out
+
+
+def answer(command, raw, code, started, cpu=None):
+    """One finished answer. Bounded, never raises: it runs in front of every answer the site gives."""
+    try:
+        ms, route = (time.time() - started) * 1000, route_of(command, raw)
+        if route not in ROUTES and len(ROUTES) >= KEYS:
+            route = "other"
+        r = ROUTES.setdefault(route, [0, 0.0, 0.0, 0, 0.0])
+        r[0] += 1
+        r[1] += ms
+        r[2] = max(r[2], ms)
+        r[4] += cpu or 0.0
+        if ms >= SLOW_MS:
+            r[3] += 1
+            SLOW.append((time.strftime("%H:%M:%SZ", time.gmtime()), route, code, round(ms), round(cpu) if cpu is not None else None))
+    except Exception:                                    # noqa: BLE001 - counting never breaks an answer
+        pass
+
+
+# ---- threads ----
+def kind(name):
+    if "process_request_thread" in name:
+        return "answers"
+    return re.sub(r"\d+", "#", name)
+
+
+def task_times(root="/proc/self/task"):
+    """{thread id: seconds of processor time so far}; {} where the system does not say."""
+    out = {}
+    try:
+        ids = os.listdir(root)
+    except OSError:
+        return out
+    for tid in ids:
+        try:
+            with open(f"{root}/{tid}/stat", "rb") as f:
+                x = f.read().rpartition(b")")[2].split()
+            out[int(tid)] = (int(x[11]) + int(x[12])) / TICK
+        except (OSError, ValueError, IndexError):        # it ended between the two reads
+            continue
+    return out
+
+
+def place(frame, deep=3):
+    """Where a thread is in our own code: the innermost function of ours and up to two of ours that called it."""
+    out = []
+    while frame is not None and len(out) < deep:
+        code = frame.f_code
+        if code.co_filename.startswith(HERE) and "site-packages" not in code.co_filename and code.co_filename != __file__:
+            out.append(f"{os.path.basename(code.co_filename)[:-3]}.{code.co_name}")
+        frame = frame.f_back
+    return " < ".join(out)
+
+
+def look(now=None, times=None, frames=None, threads=None):
+    now = time.monotonic() if now is None else now
+    times = task_times() if times is None else times
+    before, was = _LAST.get("times"), _LAST.get("at")
+    _LAST.update(times=times, at=now)
+    if not times or before is None or now <= was:
+        return
+    who = {t.native_id: t for t in (threading.enumerate() if threads is None else threads)}
+    frames = sys._current_frames() if frames is None else frames
+    spent = collections.Counter()
+    for tid, s in times.items():
+        used = s - before.get(tid, 0.0)
+        if used <= 0:
+            continue
+        t = who.get(tid)
+        name = kind(t.name) if t is not None else "outside Python"
+        spent[name] += used
+        if t is not None and used >= BUSY * (now - was):
+            at = f"{name}: {place(frames.get(t.ident)) or '-'}"
+            CODE[at if at in CODE or len(CODE) < KEYS else "other"] += used
+    THREADS.update(spent)
+    STATE["looks"] += 1
+    minute = time.strftime("%H:%M", time.gmtime())
+    if not MINUTES or MINUTES[-1]["at"] != minute:
+        MINUTES.append({"at": minute, "s": 0.0, "by": collections.Counter()})
+    MINUTES[-1]["s"] += sum(spent.values())
+    MINUTES[-1]["by"].update(spent)
+
+
+def container(root="/sys/fs/cgroup"):
+    """Processor time of the whole container (this process and its helpers) and how often it was held back."""
+    try:
+        with open(f"{root}/cpu.stat") as f:
+            d = dict(x.split() for x in f if len(x.split()) == 2)
+        out = {"used_s": round(int(d.get("usage_usec", 0)) / 1e6), "held_back_s": round(int(d.get("throttled_usec", 0)) / 1e6, 1),
+               "held_back_times": int(d.get("nr_throttled", 0)), "periods": int(d.get("nr_periods", 0))}
+        with open(f"{root}/cpu.max") as f:
+            quota, period = f.read().split()
+        return dict(out, processors=None if quota == "max" else round(int(quota) / int(period), 2))
+    except (OSError, ValueError):
+        return None
+
+
+def view(top=60):
+    up = max(1.0, time.time() - STATE["since"])
+    total = sum(THREADS.values())
+    routes = sorted(ROUTES.items(), key=lambda x: -x[1][1])[:top]
+    return {"on": on(), "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(STATE["since"])), "up_s": round(up), "looks": STATE["looks"],
+            "errors": STATE["errors"], "processors_used": round(total / up, 2), "container": container(),
+            "threads": [[k, round(v, 1), round(100 * v / total, 1)] for k, v in THREADS.most_common(40)] if total else [],
+            "code": [[k, round(v, 1)] for k, v in CODE.most_common(2 * top)],
+            "minutes": [{"at": m["at"], "s": round(m["s"], 1), "by": [[k, round(v, 1)] for k, v in m["by"].most_common(6)]}
+                        for m in list(MINUTES)[-40:]],
+            "routes": [{"route": k, "answers": n, "mean_ms": round(ms / n), "worst_ms": round(worst), "over_1500_ms": slow, "cpu_ms": round(c / n, 1)}
+                       for k, (n, ms, worst, slow, c) in routes],
+            "slow": list(SLOW)[-60:]}
+
+
+def run_forever(sleep=time.sleep):
+    if not on() or not task_times():
+        return
+    while True:
+        sleep(STEP_S)
+        try:
+            look()
+        except Exception:                                # noqa: BLE001 - one look less
+            STATE["errors"] += 1
