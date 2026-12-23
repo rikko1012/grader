@@ -24,6 +24,7 @@ def phone(browser, env, monkeypatch):
     for flag in ("SCOUT_UI_V3", "SCOUT_IPHONE_WELCOME", "SCOUT_RESEARCH_1220", "SCOUT_UPGRADE",
                  "SCOUT_SOCCER_ENABLED", "SCOUT_TENNIS_ENABLED", "SCOUT_DOTA_ENABLED"):
         monkeypatch.setenv(flag, "1")
+    monkeypatch.setenv("SCOUT_APP_TOUR", "0")              # this page is what the app opens with when the tour is switched off
     for sport in NEW:
         monkeypatch.setenv("SCOUT_NEWSPORT_MEMBER_" + sport.upper(), "1")
     # An accidental fallback should fail locally, without starting the ordinary landing builder.

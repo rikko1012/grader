@@ -42,6 +42,7 @@ def page(srv, monkeypatch):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("SCOUT_SOCCER_ENABLED", "1")
     monkeypatch.setenv("SCOUT_TENNIS_ENABLED", "1")
+    monkeypatch.setenv("SCOUT_LANDING_1223", "0")                    # the round of 2026-12-23: tests/test_landing_1223.py
     monkeypatch.setenv("SCOUT_HOME_HERO", "0")                       # this pass's own hero; the centred one: tests/test_home_hero_1222.py
     _flags(monkeypatch, SCOUT_LANDING_MULTI2="1", SCOUT_LANDING_MULTI3="1")
     seed(srv, monkeypatch, board())
@@ -143,7 +144,7 @@ def test_sports_props_apps_and_counts_come_from_the_product_lists(page, monkeypa
         got = [m.replace("&#x27;", "'") for m in re.findall(r"<li>([^<]+)</li>", panel.split('<div class="sp-side">')[0])]
         pr = landing_multi2.props(k)
         assert got == list(pr["graded"]) + list(pr["more"]), k
-    ap, bk = landing_multi.apps(), landing_multi.books()
+    ap, bk = landing_multi.named_apps(), landing_multi.books()          # an app whose feed is dead is not named
     for n, what in ((len(sp), "Sports and esports"), (len(ap), "Pick’em apps"), (len(bk), "Sportsbooks"), (landing_multi2.prop_count(sp), "Prop types")):
         assert f"<li><b>{n}</b><em>{what}</em>" in s, what
     for _k, name in ap + bk:

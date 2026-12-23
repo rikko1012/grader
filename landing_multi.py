@@ -79,8 +79,8 @@ SPORT_COPY = {
                ("Last 5, 10 and 20 at the exact line", "Team shots and xG, for and against", "The projection beside the line")),
     "tennis": ("Match props for the tour events the apps post.",
                ("Results at the exact line", "Each player’s recent matches", "Lines as the apps post them")),
-    "dota": ("Dota 2 series lines from PrizePicks and Underdog.",
-             ("Maps 1–2 kills lines", "Series history for kills", "Both apps’ lines side by side")),
+    "dota": ("Dota 2 series lines as the apps post them.",
+             ("Maps 1–2 kills lines", "Series history for kills", "Each app’s line side by side")),
 }
 
 def _flag(name):
@@ -155,6 +155,17 @@ def apps():
     except Exception:
         pass
     return out
+
+
+# Apps whose feed is gone or refuses us although their switch is still on: never named or counted for a visitor. One list for the landing
+# pages and the tour. epick: its feed answered HTTP 410 on 2026-12-22. dabble: every read refused (HTTP 403) since 2026-12-21, no line of
+# theirs on any board; take it out of the list when its lines are back.
+DEAD_FEEDS = ("epick", "dabble")
+
+
+def named_apps():
+    """apps() without DEAD_FEEDS: what the public pages name and count (apps() itself also feeds the app picker of the iPhone app)."""
+    return [a for a in apps() if a[0] not in DEAD_FEEDS]
 
 
 def books():
@@ -393,7 +404,7 @@ def build(srv, join_url, fetch=True):
     doc = data()
     inp = lv._inputs(srv, fetch, board=False)
     sp = sports(lv.sports_on())
-    ap, bk = apps(), books()
+    ap, bk = named_apps(), books()
     head, cards, nrv, avg = lv.wall(inp["reviews"], stars=True)
     base = lv.public_base()
     grid = plans.grid_html({"monthly": join_url, "weekly": lv.weekly_url(srv)})

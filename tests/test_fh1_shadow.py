@@ -115,7 +115,7 @@ def rows6(raw, ids):
 
 def test_live_arm_is_the_exact_live_selection_and_fh1_adds_only_what_n0_excludes(fake):
     res, r = live_res()
-    assert res["grade"]["projection_source"] == "perf-2"
+    assert res["grade"]["projection_source"] == "perf-3" == perf.VERSION
     rec, bodies = S.build(res, r)
     assert rec["n0_check"] == dict(rec["n0_check"], exact=True, published_reproduced=True, player_read_consistent=True, opp_read_consistent=True)
     snap = S.unpack(bodies[rec["inputs_sha"]][1])
@@ -128,7 +128,7 @@ def test_live_arm_is_the_exact_live_selection_and_fh1_adds_only_what_n0_excludes
     assert rec["live"]["lambda_perf"] == res["grader_inputs"]["perf"]["lambda"] and rec["live"]["p_more"] == res["grade"]["p_more"]
     assert rec["adds"] == {"player_maps": 2, "opp_maps": 2} and rec["identical_history"] is False
     assert rec["fh1"]["lambda"] != rec["live"]["lambda"]
-    assert rec["history"]["live"].startswith("N0/n0-r4") and rec["published"]["proj_version"] == "perf-2"
+    assert rec["history"]["live"].startswith("N0/n0-r4") and rec["published"]["proj_version"] == "perf-3"
     assert rec["read_at"]["player"] and rec["read_at"]["live_player"] and rec["computed_at"]
 
 
@@ -183,10 +183,10 @@ def test_replay_from_saved_inputs_is_exact_and_detects_a_changed_input(fake):
 def test_bo3_fallback_live_and_hltv_full_history(fake):
     fake["player"] = [x for x in PLAYER if x[6] not in N0_IDS]          # the player is known only from outside N0
     res, r = live_res()
-    assert res["grade"]["projection_source"] == "perf-2-bo3"
+    assert res["grade"]["projection_source"] == "perf-3-bo3"
     rec, bodies = S.build(res, r)
-    assert rec["n0_check"]["exact"] and rec["published"]["proj_version"] == "perf-2-bo3"
-    assert rec["live"]["proj_version"] == "perf-2-bo3" and rec["fh1"]["proj_version"] == "perf-2"
+    assert rec["n0_check"]["exact"] and rec["published"]["proj_version"] == "perf-3-bo3"
+    assert rec["live"]["proj_version"] == "perf-3-bo3" and rec["fh1"]["proj_version"] == "perf-3"
     assert rec["group"] == "thin history / lower tier" and rec["depth"].startswith("BO3.gg")
     snap, gi = S.unpack(bodies[rec["inputs_sha"]][1]), S.unpack(bodies[rec["gi_sha"]][1])
     assert snap["bo3_rows"] and S.check_record(rec, snap, gi)[0]

@@ -1,6 +1,10 @@
 """et-1 on soccer, tennis and the new sports: the same path (check, receipt, result) as tests/test_every_track_1223.py, on their own
 boards and settlement routes."""
+import json
+import shutil
+import subprocess
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -142,3 +146,54 @@ def test_soccer_halves_extra_time_and_other_lines_have_no_result():
     assert soccer(history_scope="first_half")["why"] == et.SOCCER_HALF
     assert soccer(settlement_scope="regulation_plus_extra_time")["why"] == et.EXTRA_TIME
     assert soccer(line=1.5)["why"] == et.UNMATCHED and soccer(id=None)["why"] == et.UNMATCHED
+
+
+def one_app_side(exp):
+    """Underdog sells this line on Grader's side only and the soccer model's own letter stands (Thierno Barry Over 2.5, Dec 23): a stake, a
+    result that can be read, and no mark of the every-line layer."""
+    from tests.test_slip_expansion_1126 import _fkey, adapter
+    doc = exp.exp["docs"]["soccer"]
+    for o, sides in ((doc["offers"][0], ("over",)), (doc["offers"][1], ("over", "under"))):          # the second is the entry's other pick
+        f, research = doc["forecasts"].pop(_fkey(o)), doc["research"].pop(adapter._key(o))
+        o.update(platform="underdog", variant="balanced", sides={s: {"multiplier": 1.0} for s in sides})
+        f.update(platform="underdog")
+        doc["forecasts"][_fkey(o)], doc["research"][adapter._key(o)] = f, research
+    doc["sources"]["underdog"] = dict(doc["sources"]["prizepicks"])
+    st, got = get(exp, "board?sport=soccer")
+    assert st == 200, got
+    return next(r for r in got["records"] if r["offer"]["platform"] == "underdog" and not r["offer"]["under"]["offered"])
+
+
+def test_a_staked_soccer_line_underdog_sells_on_graders_side_only_goes_on_a_slip(exp, every, monkeypatch):
+    r = one_app_side(exp)
+    s = r["scout"]
+    assert (r["slip_ok"], s["side"], bool(s.get("ga")), r["offer"]["under"]["offered"]) == (True, "over", False, False) and s["units"] > 0
+    got = one(exp, r)
+    assert got["ok"], got["problems"]
+    assert (got["current"]["shown"]["grade"], got["current"]["shown"]["units"]) == (s["grade"], s["units"])
+    assert "side" in [p["code"] for p in one(exp, r, "under")["problems"]]
+    rid = tracked(exp, wire(r))
+    v = next(x for x in mine(exp)["receipts"] if x["id"] == rid)
+    assert (v["grade"], v["units"], v["forecast_id"]) == (s["grade"], s["units"], "fc-soccer-0")
+    monkeypatch.setenv("SCOUT_EVERY_TRACK", "0")
+    assert "not_gradable" in [p["code"] for p in one(exp, r)["problems"]]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_the_page_puts_that_line_on_the_slip_too(exp, every):
+    """The plus was drawn and its press answered "One side offered. Open this line in Underdog instead."."""
+    r = one_app_side(exp)
+    both = dict(r, offer=dict(r["offer"], over=dict(r["offer"]["over"], offered=False), under={"offered": True, "payout": 1.0, "price": None}))
+    src = (Path(server.__file__).parent / "web" / "upgrade.js").read_text(encoding="utf-8")
+    layer = next(x for x in src.splitlines() if x.startswith("  const layerLeg = "))
+    refusal = src[src.index("  const gaGuards"):src.index("  /* Facts about one leg")]
+    run = ("const T={legs:[]},MAX_LEGS=6,started=()=>false,startWord=()=>'',when=()=>'',slipOffer=()=>true,oneSided=()=>false,oneSidedNote=()=>'',held=()=>false,"
+           "cap=s=>s;let R={me:{features:%s},boards:{}};\n%s\n%s\nconsole.log(JSON.stringify(%s.map(r=>addRefusal(r,r.offer.over.offered?'over':'under'))))")
+    says = {}
+    for on in (True, False):
+        code = run % (json.dumps({"ga_guards": True, "every_track": on}), layer, refusal, json.dumps([r, both]))
+        out = subprocess.run([shutil.which("node"), "-e", code], capture_output=True, text=True, timeout=30, encoding="utf-8")
+        assert out.returncode == 0, out.stderr
+        says[on] = json.loads(out.stdout)
+    assert says[True] == [None, "One side offered. Open this line in Underdog instead."]                     # the other side stays refused
+    assert says[False][0] == "One side offered. Open this line in Underdog instead."

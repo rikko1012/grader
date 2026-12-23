@@ -292,8 +292,8 @@ def test_sitemap_lists_only_public_pages_on_the_brand_domain(live):
     locs = re.findall(r"<loc>(.*?)</loc>", s)
     assert locs == (["https://propsgrader.com/"] + ["https://propsgrader.com" + p for p in SPORT_PATHS] + ["https://propsgrader.com/reviews"]
                     + ["https://propsgrader.com/terms", "https://propsgrader.com/privacy"])          # legal-1210
-    assert re.findall(r"<lastmod>(.*?)</lastmod>", s) == [seo.CONTENT_DATE] * len(locs)
-    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", seo.CONTENT_DATE)
+    assert re.findall(r"<lastmod>(.*?)</lastmod>", s) == [seo.HOME_DATE] + [seo.CONTENT_DATE] * (len(locs) - 1)
+    assert all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) for d in (seo.HOME_DATE, seo.CONTENT_DATE))
     assert req(live, "/sitemap.xml")[2] == body                # stable: never 'now'
 
 

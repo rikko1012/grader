@@ -13,7 +13,10 @@ web/start.
   exactly as it was read (review_digest).
 - Pictures and the recording are the real member app, drawn from saved answers of Dec 22, 2026. They are served under names that carry
   a hash of their bytes (asset / serve), so a browser and the CDN keep them for a year and a new file is a new address.
-- The page is whole without its script (web/seo/start2.js): the recording still plays, nothing is hidden, there is only no join bar.
+- The page is whole without its script (web/seo/start2.js): the recording's first frame stands in the phone, nothing is hidden, there is
+  only no join bar.
+- SCOUT_LANDING_1223 (landing_1223.py, shared with the home page; "0" = without them): the sports in the line under the headline, the
+  links to the free tour, and the three steps above the plans.
 
 Capacity: one body per (angle key, inputs), built once and kept (seo._cached); files are read once and served from memory. 700
 visitors build nothing. Display only: nothing here is read by the grader, stakes, forecasts or settlement."""
@@ -22,6 +25,7 @@ import hashlib
 import json
 import re
 
+import landing_1223
 import landing_multi2 as m2
 import landing_v3
 import plans
@@ -41,11 +45,14 @@ ANGLES = {
 }
 DEFAULT = ("Check the numbers", "before you decide.")
 SUB = "Tap a prop to see its projection and grade."
+SAY = "Every line gets a side, a chance and a grade."          # landing-1223: after the sports, in place of SUB
 
 # The sports the brief checked, in the strip's order; each is named only while its member tab is on. (SAID = the same in sentence order.)
-SPORTS = ("cs2", "nba", "lol", "nfl", "dota", "soccer", "valorant", "nhl", "cbb", "tennis", "cfb", "cod")
-SAID = ("cs2", "lol", "dota", "valorant", "cod", "nba", "nfl", "nhl", "cbb", "cfb", "soccer", "tennis")
-COUNT = ("", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve")
+SPORTS = ("cs2", "nba", "lol", "nfl", "dota", "soccer", "valorant", "nhl", "cbb", "mlb", "tennis", "cfb", "wnba", "cod")
+SAID = ("cs2", "lol", "dota", "valorant", "cod", "nba", "wnba", "nfl", "nhl", "mlb", "cbb", "cfb", "soccer", "tennis")
+FIRST = ("nba", "nfl", "cs2")                       # the ones the first screen names
+COUNT = ("", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen",
+         "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen", "Twenty")
 
 # (words, byline, (site review id, review_digest of it as a person read it on 2026-12-21) or None for a review on Whop, read there
 # 2026-12-22). The first is the large one beside the rating. To add one: read the whole review and check it against the brief first.
@@ -66,6 +73,20 @@ def angle_key(raw):
     if raw is None or raw == "":
         return "none"
     return raw if raw in ANGLES else "other"
+
+
+def count(n):
+    """The number of sports in words; a number past the list is printed in digits, it never stops the page."""
+    return COUNT[n] if 0 < n < len(COUNT) else str(n)
+
+
+def sub_line(on):
+    """The line under the headline: which sports, then what each prop has. A visitor who follows one of them sees it at once."""
+    first = [m2.LABEL[s] for s in FIRST if s in on]
+    more = len(on) - len(first)
+    if not first:
+        return SAY
+    return (f"{', '.join(first)} and {more} more {'sports' if more > 1 else 'sport'}. " if more > 0 else m2._list(first) + ". ") + SAY
 
 
 # ------------------------------------------------------------------------------------------------------------------ files
@@ -214,25 +235,26 @@ def build(srv, ak, off=frozenset()):
     if len(strip) < 2:
         raise ValueError("no sports to name")
     a, b = ANGLES.get(ak, DEFAULT)
+    new = landing_1223.flag_on()
     big, row, n = _quotes(esc, off)
     avg, reviews_n, read = seo.WHOP_RATING or ("", "", "")
     fill = {
         "TITLE": esc(f"Prop Grader · {a} {b}"), "URL": esc(seo.base() + seo.START_PATH), "BASE": esc(seo.base()), "ANGLE": ak,
         "DESC": esc("Prop Grader shows the projection, the model estimate, the grade and the reasons behind a player stat line. "
-                    f"{COUNT[len(strip)]} sports, one membership."),
-        "CSS": _file("CSS"), "JS": _file("JS"), "H1_A": esc(a), "H1_B": esc(b), "SUB": esc(SUB),
+                    f"{count(len(strip))} sports, one membership."),
+        "CSS": _file("CSS"), "JS": _file("JS"), "H1_A": esc(a), "H1_B": esc(b), "SUB": esc(sub_line(strip) if new else SUB),
         "AVG": esc(avg), "REVIEWS_N": esc(reviews_n), "READ": esc(read).replace(" ", "&nbsp;"),
         "PROOF_LABEL": "The rating on Whop" if seo.WHOP_RATING else "A review",
         "JOIN_HERO": _join(esc, p1, url1, "hero", "btn-w", ' id="hero-join"'), "TERMS": _terms(esc, p1),
         "JOIN_CLOSE": _join(esc, p1, url1, "close", "btn-k", ' id="close-join"'),
         "JOIN_DOCK": _join(esc, p1, url1, "sticky", "btn-w btn-dock", ' tabindex="-1"'),
         "PLANS": _plan_cards(esc, offers), "BIG_QUOTE": big, "QUOTES": row, "QUOTES_N": str(n),
-        "SPORTS_N": COUNT[len(strip)], "SPORTS_LINE": esc(m2._list([m2._name(s) for s in SAID if s in strip])),
+        "SPORTS_N": count(len(strip)), "SPORTS_LINE": esc(m2._list([m2._name(s) for s in SAID if s in strip])),
         "TAPE": "".join(f'<span{c}>{esc(m2.LONG[s])}</span>' for c in ("", ' class="dup"', ' class="dup"') for s in strip),
         "DISCORD": DISCORD, "DISCORD_N": esc(seo.DISCORD_MEMBERS),
     }
     tpl = re.sub(r"(?s)<!--(?!/?if:).*?-->\n?", "", FILES["html"].read_text(encoding="utf-8"))
-    for name, show in (("RATING", bool(seo.WHOP_RATING)), ("QUOTES", bool(n))):
+    for name, show in (("RATING", bool(seo.WHOP_RATING)), ("QUOTES", bool(n)), ("NEW", new), ("OLD", not new)):
         tpl = re.sub(rf"<!--if:{name}-->(.*?)<!--/if:{name}-->", (lambda m: m.group(1)) if show else "", tpl, flags=re.S)
     marks = set(_MARK.findall(tpl))
     if marks - set(fill) or "{{" in _MARK.sub("", tpl) or "<!--if:" in tpl or "<!--/if:" in tpl:
@@ -246,5 +268,5 @@ def page(srv, raw=None):
     visitor's angle is never served to another; the body is built once per key (seo._cached, pixel added as on every public page)."""
     ak, off = angle_key(raw), gone(srv)
     key = ("start2", ak, seo.base(), tuple(u for _p, u in _offers(srv)), plans.cache_key(), tuple(m2.sports(landing_v3.sports_on())),
-           seo.WHOP_RATING, seo.DISCORD_MEMBERS, off, tuple(seo._mt(f) for f in FILES.values()), landing_v3.whop_pixel_on())
+           seo.WHOP_RATING, seo.DISCORD_MEMBERS, off, tuple(seo._mt(f) for f in FILES.values()), landing_v3.whop_pixel_on(), landing_1223.flag_on())
     return ("seo",) + key, seo._cached(key, lambda: landing_v3.pixel_page(build(srv, ak, off)))

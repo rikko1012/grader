@@ -32,6 +32,7 @@ html[data-ui-v3] #gate a.go{display:flex!important;align-items:center;justify-co
 :root[data-ui-v3][data-theme="light"] #gate a.go{box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 1px 2px rgba(16,24,48,.2)}
 html[data-ui-v3] #gate a:not(.go),html[data-ui-v3] #who a{color:var(--sc-text);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--sc-text) 40%,transparent);text-underline-offset:3px}
 html[data-ui-v3] #gate a:not(.go){display:inline-flex;align-items:center;min-height:44px}
+html[data-ui-v3] #gate .gate-who a{display:inline;padding:13px 0}              /* a link in a sentence: the line keeps its height, the finger still finds 44 px */
 html[data-ui-v3] #gate .small[style*="--warn"]{padding:10px 14px;border-radius:var(--sc-r-lg);background:var(--sc-poor-tint);color:var(--sc-text)!important;
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-poor) 35%,transparent),inset 3px 0 0 var(--sc-poor)}
 html[data-ui-v3] #gate .perks{display:block;margin:26px 0 8px;border-top:1px solid var(--sc-hair)}
@@ -110,3 +111,7 @@ html[data-ui-v3]:has(body.locked #gate:not([hidden])){background:var(--sc-bg)!im
 html[data-ui-v3] #u-hub #hub-center:has(#hub-tools-section:not([hidden]),#hub-alerts-section:not([hidden])) .h-top .h-eyebrow{display:none!important}
 /* journey 2026-11-30: the gate's line for a membership that ended (account.js renewLine), under the Upgrade button */
 html[data-ui-v3] #gate .v3-renew{margin-top:12px;color:var(--sc-muted)}
+/* the same light colours when the phone itself is set to light and no theme was picked here (a copy of the light rules above, tested) */
+@media (prefers-color-scheme:light){
+  :root[data-ui-v3]:not([data-theme]) #gate a.go{box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 1px 2px rgba(16,24,48,.2)}
+}

@@ -143,7 +143,7 @@ def test_every_app_and_sportsbook_printed_is_on_and_in_the_product_lists(page, m
     apps, books = chips(s, "Lines from"), chips(s, "Prices from")
     prov = bp.providers()
     assert apps[:2] == ["PrizePicks", "Underdog"]
-    assert apps[2:] == [prov[p]["label"] for p in dfs_platforms.PLATFORMS]          # Sleeper, Dabble, Splash, EPICK, HotStreak
+    assert apps[2:] == [prov[p]["label"] for p in dfs_platforms.PLATFORMS if p not in landing_multi.DEAD_FEEDS]     # Sleeper, Splash, HotStreak
     for pid in dfs_platforms.PLATFORMS:                                               # each is a pick'em provider, both flags default on
         assert prov[pid]["kind"] == "pickem" and prov[pid]["flag"] in server.DEFAULT_ON and dfs_platforms.FLAG[pid] in server.DEFAULT_ON
     by_label = {p["label"]: (pid, p) for pid, p in prov.items()}
@@ -321,7 +321,7 @@ def test_seo_layer_still_describes_the_page(page, monkeypatch):
     ld = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', s, re.S).group(1))
     kinds = {g["@type"]: g for g in ld["@graph"]}
     assert {"Organization", "WebSite", "SoftwareApplication", "FAQPage"} <= set(kinds)
-    assert "PrizePicks, Underdog, Sleeper, Dabble, Splash, EPICK and HotStreak" in kinds["SoftwareApplication"]["description"]
+    assert "PrizePicks, Underdog, Sleeper, Splash and HotStreak" in kinds["SoftwareApplication"]["description"]
     assert len(kinds["SoftwareApplication"]["offers"]) == 3
     qs = [q["name"] for q in kinds["FAQPage"]["mainEntity"]]
     assert len(qs) == 10 and qs[0] == "Which sports and apps are covered?"
