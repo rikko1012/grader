@@ -1,0 +1,330 @@
+"""cards-1222 (SCOUT_CARDS_READY): the early copies of member cards and the batch read. Real handler over HTTP, fixture boards, no network."""
+import gzip
+import http.client
+import inspect
+import json
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import quote
+
+import pytest
+
+import card_ready as cr
+import membudget
+import server
+import whop_auth
+import workspace_api
+import workspace_sports
+from tests.test_workspace_all_sports import env, get  # noqa: F401
+
+API = "/preview/workspace/api/"
+
+
+@pytest.fixture(autouse=True)
+def still(monkeypatch):
+    """No thread unless a test starts one: the tests make copies themselves."""
+    cr.reset()
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
+    monkeypatch.setattr(cr, "start", lambda srv: None)
+    yield
+    cr.reset()
+
+
+def raw(fx, path, user="u1", gz=True):
+    c = http.client.HTTPConnection("127.0.0.1", fx.port, timeout=90)
+    h = {"Cookie": f"{whop_auth.COOKIE}=good-{user}"} if user else {}
+    if gz:
+        h["Accept-Encoding"] = "gzip"
+    try:
+        c.request("GET", API + path, headers=h)
+        r = c.getresponse()
+        b = r.read()
+        return r.status, gzip.decompress(b) if r.getheader("Content-Encoding") == "gzip" else b, dict(r.getheaders())
+    finally:
+        c.close()
+
+
+def cards(fx, sport, n=8):
+    st, doc = get(fx, f"board?sport={sport}")
+    assert st == 200, doc
+    return [(sport, r["offer"]["platform"], str(r["offer"]["offer_id"])) for r in doc["records"]
+            if r["offer"]["platform"] in ("underdog", "prizepicks")][:n]
+
+
+def batch(fx, keys, **kw):
+    st, b, h = raw(fx, "lines?items=" + quote(",".join(cr.name_of(k) for k in keys)), **kw)
+    return st, b, h
+
+
+def make(keys):
+    return [cr.prepare(server, k, settle=True) for k in keys]       # some fixture players have no saved file
+
+
+# ---- the bytes
+def test_pieces_join_into_one_plain_gzip_file():
+    parts = [b"", b"a", b'{"x":1}' * 9000, "\u00e9\u4e2d".encode() * 77, b"," * 3]
+    out = cr.join([cr.Piece(p) for p in parts])
+    assert gzip.decompress(out) == b"".join(parts)
+    assert cr.Piece(parts[2]).raw() == parts[2]
+
+
+@pytest.mark.parametrize("sport", ["cs2", "lol", "nba", "nfl"])
+def test_an_early_copy_is_the_single_read_byte_for_byte(env, sport):  # noqa: F811
+    keys = cards(env, sport)
+    assert keys
+    single = {k: raw(env, f"line?sport={k[0]}&book={k[1]}&id={k[2]}")[1] for k in keys}
+    studies = {k: raw(env, f"player-research?sport={k[0]}&book={k[1]}&id={k[2]}")[1] for k in keys}
+    done = make(keys)
+    assert set(done) <= {"ok", "partly"}, done
+    st, body, head = batch(env, keys)
+    assert st == 200 and head["Content-Encoding"] == "gzip" and head["Cache-Control"] == "no-store" and head["X-Served-At"]
+    doc = json.loads(body)
+    assert not doc["not_ready"] and not doc["none"] and doc["busy"] is False
+    for k in keys:
+        assert json.dumps(cr.name_of(k)).encode() + b":" + single[k] in body, k
+        if cr.name_of(k) in doc["research"]:
+            assert json.dumps(cr.name_of(k)).encode() + b":" + studies[k] in body, k
+    assert doc["research"], done
+    plain = batch(env, keys, gz=False)
+    assert set(json.loads(plain[1])["cards"]) == set(doc["cards"])
+
+
+def test_an_id_with_a_colon_travels_and_answers_under_the_name_it_was_sent():
+    got = cr.parse({"items": "nba:prizepicks:a%3Ab,nba:prizepicks:a%3Ab,bad,cs2:underdog:x y,cs2:under%64og:7"})
+    assert got[0] == ("nba:prizepicks:a%3Ab", ("nba", "prizepicks", "a:b")) and len(got) == 4
+    assert [k for _, k in got[1:]] == [None, None, ("cs2", "underdog", "7")]
+    assert len(cr.parse({"items": ",".join(f"cs2:underdog:{i}" for i in range(50))})) == cr.ITEMS_MAX
+
+
+# ---- who gets it, and what is in it
+def test_sign_in_sport_access_and_switch(env, monkeypatch):  # noqa: F811
+    keys = cards(env, "cs2", 2) + cards(env, "nba", 1)
+    make(keys)
+    monkeypatch.setenv("SCOUT_UPGRADE", "1")
+    k, items = keys[0], quote(",".join(cr.name_of(x) for x in keys))
+    for prefix in (API, "/api/upgrade/"):                            # signed out: exactly the single read's refusal, under both addresses
+        c = http.client.HTTPConnection("127.0.0.1", env.port, timeout=30)
+        seen = []
+        for path in (f"line?book={k[1]}&id={k[2]}", "lines?items=" + items):
+            c.request("GET", prefix + path)
+            r = c.getresponse()
+            seen.append((r.status, r.read()))
+        c.close()
+        assert seen[0] == seen[1] and seen[1][0] in (401, 403, 404) and b"record" not in seen[1][1], seen
+    r = type("H", (), {"send": lambda s, st, b, **kw: (st, b), "headers": {}})()
+    monkeypatch.setattr(workspace_api, "identity", lambda h, q, real=workspace_api.identity: (None, False, None) if h is r else real(h, q))
+    assert workspace_api.handle(r, server, "GET", API + "lines", {"items": cr.name_of(k)}, 0, API) == (401, {"error": "members_only"})
+    st, body, _ = batch(env, keys)
+    assert st == 200 and len(json.loads(body)["cards"]) == 3
+    monkeypatch.delenv("SPORTS_API")                                # this member's account no longer has NBA: its copy is not sent
+    doc = json.loads(batch(env, keys)[1])
+    assert set(doc["cards"]) == {cr.name_of(k) for k in keys[:2]} and doc["none"] == [cr.name_of(keys[2])]
+    assert "cards_ready" not in get(env, "me")[1]["features"]
+    monkeypatch.setenv("SCOUT_CARDS_READY", "0")
+    assert batch(env, keys)[0] == 404 and get(env, "me")[1]["features"]["cards_ready"] is False
+    assert raw(env, "lines?items=")[0] == 404
+
+
+def test_a_shared_copy_holds_nothing_about_a_member(env):  # noqa: F811
+    assert not {"h", "member", "q"} & set(inspect.signature(cr.prepare).parameters)
+    keys = cards(env, "cs2", 4) + cards(env, "nba", 2)
+    for u in ("alice", "bob"):                                       # both open the card themselves first
+        for k in keys:
+            raw(env, f"line?sport={k[0]}&book={k[1]}&id={k[2]}", user=u)
+    make(keys)
+    text = b"".join(p.raw() for _, e in cr._STORE.items() for p in e["parts"].values())
+    st, me, _ = raw(env, "me", user="alice")
+    for private in (b"alice", b"bob", b"Tester", json.loads(me)["member"].encode(), b"wm-"):
+        assert private not in text
+    a, b = (json.loads(batch(env, keys, user=u)[1]) for u in ("alice", "bob"))
+    a.pop("age"), b.pop("age")
+    assert a == b
+
+
+def test_the_batch_reads_nothing_and_records_nothing(env, monkeypatch):  # noqa: F811
+    keys = cards(env, "nba", 3) + cards(env, "cs2", 2)
+    make(keys[1:])
+    env.sports.calls.clear()
+    before = workspace_api.test_counts() if hasattr(workspace_api, "test_counts") else None
+    real = server.shared
+    monkeypatch.setattr(server, "shared", lambda *a, **k: pytest.fail(f"the batch started a read: {a[0]}"))
+    st, body, _ = batch(env, keys)
+    monkeypatch.setattr(server, "shared", real)
+    doc = json.loads(body)
+    assert st == 200 and doc["not_ready"] == [cr.name_of(keys[0])] and len(doc["cards"]) == 4
+    assert not env.sports.calls
+    assert before is None or workspace_api.test_counts() == before
+    assert get(env, "mine")[1]["receipts"] == []
+    assert cr._next(server, time.time())[0] == keys[0]               # the missing one is what the thread makes next
+    assert cr.step(server, sleep=lambda s: None) and len(json.loads(batch(env, keys)[1])["cards"]) == 5
+
+
+# ---- the row moved
+def test_a_changed_row_drops_its_copy_and_gets_a_new_one(env):  # noqa: F811
+    key = next(k for k in cards(env, "cs2", 30) if k[1] == "underdog")
+    make([key])
+    first = json.loads(batch(env, [key])[1])["cards"][cr.name_of(key)]
+    row = next(r for r in env.rows if r["id"] == key[2])
+    row["line"] += 1
+    server._GB.clear(), server._RESULTS.clear()
+    board = {r["offer"]["offer_id"]: r for r in get(env, "board")[1]["records"]}
+    assert board[key[2]]["offer"]["line"] == first["record"]["offer"]["line"] + 1
+    doc = json.loads(batch(env, [key])[1])
+    assert not doc["cards"] and doc["not_ready"] == [cr.name_of(key)]                    # never the old line
+    assert cr.step(server, sleep=lambda s: None)
+    new = json.loads(batch(env, [key])[1])["cards"][cr.name_of(key)]["record"]
+    now = board[key[2]]
+    assert new["offer"]["line"] == now["offer"]["line"] and new["offer"]["revision"] == now["offer"]["revision"]
+    for f in ("side", "p_side", "grade", "units", "read_rev", "projection"):
+        assert new["scout"][f] == now["scout"][f], f
+
+
+def test_a_new_grade_or_a_moved_sibling_drops_the_copy_and_a_new_clock_does_not(env):  # noqa: F811
+    key = next(k for k in cards(env, "cs2", 30) if k[1] == "underdog")
+    row = next(r for r in env.rows if r["id"] == key[2])
+    make([key])
+    old = cr.signature(*key)
+
+    def publish():
+        server._GB.clear(), server._RESULTS.clear()
+        get(env, "board")
+        return cr.signature(*key)
+    row["graded_at"] = "2026-12-22T23:59:59+00:00"
+    assert publish()[0] == old[0] and cr.ready(key)
+    row["p"] = round((row.get("p") or .6) + .01, 3)
+    assert publish()[0] != old[0] and not cr.ready(key)
+
+
+def test_a_row_that_moves_while_its_copy_is_made_is_not_kept(env, monkeypatch):  # noqa: F811
+    key = cards(env, "nba", 1)[0]
+    real, seen = cr.signature, []
+
+    def moving(*a, **k):
+        seen.append(1)
+        s = real(*a, **k)
+        return s if len(seen) == 1 else (b"other",) + s[1:]
+    monkeypatch.setattr(cr, "signature", moving)
+    assert cr.prepare(server, key) == "later" and cr._STORE.get(key) is None
+
+
+def test_an_old_copy_or_an_old_board_is_not_served(env, monkeypatch):  # noqa: F811
+    key = cards(env, "nba", 1)[0]
+    make([key])
+    now = time.time()
+    assert cr.ready(key, now) and not cr.ready(key, now + cr.LIFE_S + 1)
+    monkeypatch.setitem(workspace_sports._SNAP["nba"], "at", now - cr.PUBLISHED_S - 1)
+    cr._SIGS.clear()
+    assert not cr.ready(key, now)
+
+
+def test_a_card_made_while_a_file_was_missing_is_not_kept(env, monkeypatch):  # noqa: F811
+    key = cards(env, "nba", 1)[0]
+    server._RESULTS.clear()
+    real = workspace_sports._player
+    monkeypatch.setattr(workspace_sports, "_player", lambda *a: (real(*a), None)[1])
+    monkeypatch.setattr(workspace_api, "_peek_shared", lambda srv, k: None)
+    assert cr.prepare(server, key) == "later" and cr._STORE.get(key) is None
+
+
+# ---- many members, bounded memory
+def test_700_members_asking_for_the_same_8_cards_cost_8_builds(env, monkeypatch):  # noqa: F811
+    from http.server import ThreadingHTTPServer
+    whole = [k for s in ("cs2", "nba") for k in cards(env, s, 12) if cr.prepare(server, k) == "ok"]      # fixture players with every file
+    keys = [k for k in whole if k[0] == "cs2"][:5] + [k for k in whole if k[0] == "nba"][:3]
+    keys += [k for k in whole if k not in keys][:8 - len(keys)]
+    assert len(keys) == 8
+    cr.reset()
+    made = []
+    real = workspace_api._line_answer
+    monkeypatch.setattr(workspace_api, "_line_answer", lambda srv, *k: made.append(k) or real(srv, *k))
+    httpd = type("H", (ThreadingHTTPServer,), {"request_queue_size": 2048, "daemon_threads": True})(("127.0.0.1", 0), server.Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    monkeypatch.setattr(env, "port", httpd.server_address[1])
+    stop = threading.Event()
+
+    def worker():
+        while not stop.is_set():
+            if not cr.step(server, sleep=lambda s: None):
+                time.sleep(.01)
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+    try:
+        def member(i):
+            c = http.client.HTTPConnection("127.0.0.1", env.port, timeout=90)       # one connection a member, as a phone keeps it
+            try:
+                for _ in range(100):
+                    c.request("GET", API + "lines?items=" + quote(",".join(cr.name_of(k) for k in keys)),
+                              headers={"Cookie": f"{whop_auth.COOKIE}=good-m{i}", "Accept-Encoding": "gzip"})
+                    r = c.getresponse()
+                    b = r.read()
+                    assert r.status == 200
+                    doc = json.loads(gzip.decompress(b))
+                    if len(doc["cards"]) == 8:
+                        return doc["cards"]
+                    time.sleep(.5)
+            finally:
+                c.close()
+        monkeypatch.setattr(cr, "ASKS_PER_MIN", 1000)
+        t0 = time.time()
+        with ThreadPoolExecutor(max_workers=700) as ex:
+            got = list(ex.map(member, range(700)))
+        took = time.time() - t0
+    finally:
+        stop.set(), t.join(20), httpd.shutdown(), httpd.server_close()
+    assert all(g is not None for g in got)
+    one = json.dumps(got[0], sort_keys=True)
+    assert all(json.dumps(g, sort_keys=True) == one for g in got)
+    print(f"700 members: {took:.1f} s, {len(made)} card builds, {cr.STATS}")
+    assert sorted(set(made)) == sorted(keys) and len(made) == 8, len(made)
+    assert took < 90
+
+
+def test_the_store_and_the_list_of_cards_stay_inside_their_limits(monkeypatch):
+    store = membudget.BudgetLRU("cards_ready_test", 1, max_items=1000, cost=lambda e: e["bytes"])
+    for i in range(500):
+        store.put(("nba", "x", str(i)), {"bytes": 14000})
+    assert store.stats()["mb"] <= 1.0 and len(store) == 71 and ("nba", "x", "499") in store
+    assert cr._STORE.max_bytes == 16_000_000
+    for i in range(1000):
+        cr.want(("cs2", "underdog", str(i)))
+        cr._count(("cs2", "underdog", str(i)))
+    assert len(cr._WANT) == cr.WANT_MAX and len(cr._POP["cs2"]) <= 200
+    cr.want(("cs2", "underdog", "seeded"), seed=True)                  # a row nobody asked for never pushes out one that was
+    assert ("cs2", "underdog", "seeded") not in cr._WANT and len(cr._WANT) == cr.WANT_MAX
+
+
+def test_the_thread_gives_way_to_members(env, monkeypatch):  # noqa: F811
+    key = cards(env, "cs2", 1)[0]
+    cr.want(key)
+    taken = [workspace_api._HIST_SLOTS.acquire(blocking=False) for _ in range(2)]
+    try:
+        assert cr.step(server, sleep=lambda s: None) and cr.STATS["gave_way"] == 1 and cr.STATS["builds"] == 0
+    finally:
+        [workspace_api._HIST_SLOTS.release() for t in taken if t]
+    time.sleep(.35)
+    assert cr.step(server, sleep=lambda s: None) and cr.STATS["builds"] == 1
+
+
+def test_opening_a_board_makes_its_most_asked_cards_ready(env):  # noqa: F811
+    keys = cards(env, "nba", 3)
+    batch(env, keys)
+    cr._WANT.clear(), cr._OPENED.clear()
+    get(env, "board?sport=nba")
+    assert set(cr._WANT) == set(keys)
+
+
+def test_both_player_files_leave_together_when_neither_is_kept(monkeypatch):
+    gate = threading.Barrier(2, timeout=5)
+
+    def player(srv, lg, pid, path):
+        gate.wait()                                                    # passes only when both reads are out at once
+        return path
+    monkeypatch.setattr(workspace_sports, "_player", player)
+    srv = type("S", (), {"_RESULTS": {}})()
+    assert workspace_sports._player_files(srv, "nba", "p") == ("/api/sports/history", "/api/sports/player")
+    order = []
+    monkeypatch.setattr(workspace_sports, "_player", lambda srv, lg, pid, path: order.append((path, threading.current_thread().name)) or path)
+    monkeypatch.setenv("SCOUT_CARD_FILES_TOGETHER", "0")
+    workspace_sports._player_files(srv, "nba", "p")
+    assert [p for p, _ in order] == ["/api/sports/history", "/api/sports/player"] and len({n for _, n in order}) == 1
