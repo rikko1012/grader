@@ -1138,6 +1138,31 @@ def _price_age_pass(lg, cands, now):
     return None if due is None else max(due, now.timestamp() + PRICE_RECHECK_S)
 
 
+# feeds-1223 (owner: "a price too old to use is excluded"; live December 23 16:47Z: sportsbook rows of NFL games 3 to 5 days away read
+# 11 and 12 hours before, and 430 Polymarket rows 3 hours old, on the board as if they were on offer). A sportsbook or exchange row
+# leaves the board BOOK_GONE_S after its price was last seen (the limit DraftKings' tab always had) and is back with the next read of
+# it. The apps' rows never leave this way: their list is read every few minutes and what it no longer holds is withdrawn there.
+BOOK_GONE_S = 5400
+
+
+def old_books_off():
+    """SCOUT_OLD_BOOK_ROWS_OFF=0: a sportsbook row stays however old its price is, as before 23 December."""
+    return os.environ.get("SCOUT_OLD_BOOK_ROWS_OFF", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _without_old_books(cands, now):
+    """The build's candidates without the sportsbook / exchange quotes last seen more than BOOK_GONE_S ago (a time nobody can read
+    is no proof of age: that quote stays held as before)."""
+    if not old_books_off():
+        return cands
+
+    def gone(q):
+        p = str(q.get("p") or "").split(":", 1)[0]
+        t = _ts(q.get("t")) if p and p not in PICKEM else None
+        return t is not None and (now - t).total_seconds() > BOOK_GONE_S
+    return [c for c in cands if not gone(c[2])]
+
+
 # An independently corrected lineup can arrive before the next complete board.
 # Only Sports can verify the substitution. These clocks all come from its UTC
 # wire contract, so a cached observation can be fenced without a new forecast.
@@ -1836,6 +1861,7 @@ def _build(srv, lg):
     now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     alias = {}                                      # sweep-1212: (platform, dropped duplicate row id) -> kept row id
     cands, seen = _candidates(head, more, alias)
+    cands = _without_old_books(cands, now)
     price_due = _price_age_pass(lg, cands, now) if price_age_hub_on() else None     # po-1204, before the cap ranks rows
     if lg == "nba":
         notices = _starter_notices(s, head, now_iso)
