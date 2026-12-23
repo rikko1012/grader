@@ -18,6 +18,7 @@ from pathlib import Path
 
 import landing_multi as lm
 import landing_multi2 as m2
+import home_hero
 import plans
 
 ROOT = Path(__file__).resolve().parent
@@ -122,7 +123,7 @@ def ready():
 
 
 def mtimes():
-    return ("multi3", lm._mt(TEMPLATE)) + tuple(lm._mt(f) for f in ASSETS.values()) + (lm._mt(DATA),)
+    return ("multi3", lm._mt(TEMPLATE)) + tuple(lm._mt(f) for f in ASSETS.values()) + (lm._mt(DATA),) + home_hero.mtimes()
 
 
 # ------------------------------------------------------------------------------------------------------------------ pieces
@@ -311,7 +312,7 @@ def gap(esc, doc):
 
 
 def _template():
-    mt = mtimes()
+    mt = (mtimes(), home_hero.flag_on())
     hit = _CACHE.get("tpl")
     if hit and hit[0] == mt:
         return hit[1]
@@ -319,6 +320,8 @@ def _template():
     for k, f in ASSETS.items():
         body = re.sub(r"(?s)/\*.*?\*/", "", f.read_text(encoding="utf-8"))
         text = text.replace("{{" + k + "}}", re.sub(r"\n\s*", "\n", body).strip())
+    if home_hero.flag_on():                                             # home-hero-1222: the centred hero and spacing; "0" = this page as it was
+        text = home_hero.apply(text)
     _CACHE["tpl"] = (mt, text)
     return text
 
