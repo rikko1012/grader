@@ -19,6 +19,7 @@ html[data-app-feel] :is(.sc-v3-bar,.af-controls,.af-cardbar,.sc-v3-tabs) :is(but
    and three card outlines stand where they will be, instead of a line of text on an empty page */
 html[data-app-feel].scout-boot[class]::after{content:"";z-index:1;background:linear-gradient(112deg,#0a101a,#12233b) 0 0/100% 52px no-repeat,var(--sc-bg)}
 html[data-app-feel].scout-boot[class]::before{content:"";position:fixed;z-index:2;left:8px;right:8px;top:188px;height:242px;border-radius:14px;background:var(--sc-s1);box-shadow:0 252px 0 var(--sc-s1),0 504px 0 var(--sc-s1)}
+html[data-app-feel][data-pg-cards].scout-boot[class]::before{left:10px;right:10px;height:202px;box-shadow:0 212px 0 var(--sc-s1),0 424px 0 var(--sc-s1)}      /* the new card (cards-1223) */
 
 /* ------------------------------------------------------------------ 1. the one header (and the card's bar: the same surface) */
 html[data-app-feel] .sc-appbar.sc-v3-bar.sc-app,html[data-app-feel] #u-hub#u-hub .af-cardbar{box-sizing:border-box;height:52px;min-height:52px;display:flex;align-items:center;gap:0;isolation:isolate;overflow:hidden;
@@ -110,6 +111,12 @@ html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.rx-bar .rx-tab
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.rx-bar .rx-actions{display:none!important}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.pg-board-tools{grid-area:2/2;display:none}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.rx-bar .rx-tabs{padding-right:16px}
+/* Community in the row: the page's own spacing there is for a row with buttons beside it. Here the first word starts where the sports and
+   the apps start, its line is as wide as the word, and the narrowest phone closes the gaps */
+html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.rx-bar[data-community] .rx-tabs button[data-rid=board]{margin-left:0}
+html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.rx-bar[data-community] .rx-tabs button[aria-pressed=true]::after{left:0;right:0}
+@media (max-width:355px){html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.rx-bar[data-community] .rx-tabs{gap:9px}
+html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.rx-bar[data-community] .rx-tabs button{font-size:13px}}
 html[data-app-feel] #u-hub#u-hub #hub-board-section:not([data-rx-mode]) .af-controls>.pg-board-tools,
 html[data-app-feel] #u-hub#u-hub #hub-board-section[data-rx-mode=board] .af-controls>.pg-board-tools{position:relative;display:inline-flex;align-items:center;justify-content:flex-end;justify-self:end;gap:0;width:auto;min-width:0;max-width:100%;height:40px;min-height:40px;margin:0;padding:0;border:0;background:none;box-shadow:none;color:var(--sc-muted);font:500 13px/1 var(--sc-font)}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.pg-board-tools::before{content:"";position:absolute;inset:-2px -6px}
@@ -150,6 +157,13 @@ html[data-app-feel] #u-hub#u-hub .sc-bd-skel .sc-sk.c{width:36px;height:36px}
 html[data-app-feel] #u-hub#u-hub .sc-bd-skel .sc-skrow>.sc-sk:nth-child(3){grid-area:1/3;height:16px}
 html[data-app-feel] #u-hub#u-hub .sc-bd-skel .sc-skrow>.sc-sk:nth-child(4){grid-area:2/1/3/3;width:56%;height:14px}
 html[data-app-feel] #u-hub#u-hub .sc-bd-skel .sc-skrow::after{content:"";grid-area:3/1/4/4;height:41px;border-radius:8px;background:repeating-linear-gradient(90deg,var(--sc-s2) 0 calc((100% - 20px)/5),transparent 0 calc((100% - 20px)/5 + 5px))}
+/* the new card (cards-1223): its size, the same outlines as app-first.html */
+html[data-app-feel][data-pg-cards] #u-hub#u-hub .sc-bd-skel{padding:0 10px}
+html[data-app-feel][data-pg-cards] #u-hub#u-hub .sc-bd-skel .sc-skrow{height:202px;padding:12px 14px;grid-template:40px 32px 36px/40px minmax(0,1fr) 84px;gap:13px 10px;background:linear-gradient(var(--af-line),var(--af-line)) 0 158px/100% 1px no-repeat var(--sc-s1)}
+html[data-app-feel][data-pg-cards] #u-hub#u-hub .sc-bd-skel .sc-sk.c{width:40px;height:40px}
+html[data-app-feel][data-pg-cards] #u-hub#u-hub .sc-bd-skel .sc-skrow>.sc-sk:nth-child(3){align-self:start;height:14px;margin-top:3px}
+html[data-app-feel][data-pg-cards] #u-hub#u-hub .sc-bd-skel .sc-skrow>.sc-sk:nth-child(4){width:32px;height:32px;border-radius:9px}
+html[data-app-feel][data-pg-cards] #u-hub#u-hub .sc-bd-skel .sc-skrow::after{height:36px}
 
 /* what stays on the board under them: a filter that is on (chips + Clear), a feed notice, and the sort panel while it is open */
 html[data-app-feel] #u-hub#u-hub #hub-health>details{display:none!important}
@@ -266,7 +280,8 @@ html[data-app-feel] #u-hub#u-hub #hub-studio-section #hub-build-modes{margin:4px
 html[data-app-feel] #u-hub#u-hub #hub-studio-section #hub-build-modes>h3{margin-bottom:8px}
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .bm-tip{margin-top:6px}
 /* "Generate slips" rests on the bottom bar from the start, whatever stands above the form: its room is the whole form with the ways to build, not
-   only what comes after them (there it could not rise and lay half under the bottom bar) */
+   only what comes after them (there it could not rise and lay half under the bottom bar), and what is pushed down inside it does not push it */
+html[data-app-feel] #u-hub#u-hub #hub-studio-section .h-generator{display:flow-root}
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-bcols{display:contents}
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-rail{margin-top:14px;margin-bottom:0}
 /* the list's own room at its end held the bar up: the page keeps that room, the bar rests on the bottom bar (the list runs on under it,

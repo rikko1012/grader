@@ -184,6 +184,11 @@ UPGRADE_LATE = b"link.media='print';link.dataset.afCss='';link.onload=link.onerr
 UPGRADE_SHEETS = (b"/upgrade/upgrade.css", b"/upgrade/hub.css", b"/upgrade/hub-plus.css")
 
 
+def community_on():
+    """The Community tab is in the member bundles (community-1223, bundle())."""
+    return os.environ.get("SCOUT_RESEARCH_1220") != "0" and os.environ.get("SCOUT_COMMUNITY_SLIPS", "1").strip() != "0"
+
+
 def app_feel_on():
     return os.environ.get("SCOUT_APP_FEEL", "1").strip().lower() not in ("0", "false", "off", "no")
 
@@ -217,6 +222,8 @@ def _app_copy(out):
         head = head.replace(UPGRADE_LINK, UPGRADE_LATE, 1)
         own += UPGRADE_SHEETS
     first = _file(V3 / "app-first.html")
+    if community_on():                       # the row of views the page will draw has Community in it
+        first = first.replace(b'<div class="a-vw">', b'<div class="a-vw a-cm">', 1)
     return (out[:i] + _script("app-open.js") + b"".join(b'<link rel="preload" href="' + h + b'" as="style">' for h in own)
             + b'<link rel="preload" href="/v3/font/board-display.woff2" as="font" type="font/woff2" crossorigin>'
             + head + out[j:k] + first[first.index(b"-->") + 3:].strip() + out[k:])
@@ -305,7 +312,7 @@ def page(body, name, app=False):
     """The v3 copy of a page's bytes (already upgraded or not). Memoised per body OBJECT, as upgrade_page is (and per sport list on
     the landing page, two env reads). app = the iPhone app's own copy (for_app)."""
     sp = sports_on() if name == "landing" else ""
-    key = (id(body), name, sp, card_layout(), cards_on(), app_feel_on(), app)
+    key = (id(body), name, sp, card_layout(), cards_on(), app_feel_on(), app and community_on(), app)
     hit = _PAGE.get(key)
     if hit is not None and hit[0] is body:
         return hit[1]

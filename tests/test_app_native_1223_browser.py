@@ -2,6 +2,7 @@
 app-live.js, app-first.html). WebKit with the iPhone app's user agent and the real Handler over the local fixture; nothing leaves this
 computer. "Closing the app" keeps what a phone keeps (localStorage and cookies) and loses what it loses (sessionStorage)."""
 import json
+import re
 
 import pytest
 
@@ -208,6 +209,7 @@ def test_every_start_has_its_own_first_frame(phone, path, want):
 SAME = {".a-bar": ".sc-v3-bar", ".a-bar img": ".sc-v3-bar .sc-brand img", ".a-h b span": ".af-t span", ".a-h i span": ".af-s span", ".a-apps": ".rx-book-list", ".a-ic:nth-last-child(2)": '.sc-v3-bar [data-v3="search"]',
         ".a-ic:last-child": ".sc-v3-bar [data-v3-bell]", ".a-sp b": "#hub-sports .af-now", '[data-b="all"]': '#hub-platform [data-id="all"]', '[data-b="prizepicks"]': '#hub-platform [data-id="prizepicks"]',
         '[data-b="underdog"]': '#hub-platform [data-id="underdog"]', ".a-re": ".af-refine", ".a-rows>div": "#hub-rows .sc-skrow,.sc-bd-skel .sc-skrow", ".a-tabs": ".sc-v3-tabs",
+        ".a-vw b": '.rx-tabs [data-rid="board"]', ".a-vw .a-c": '.rx-tabs [data-rid="community"]', ".a-vw .a-x": ".rx-tabs .rx-explore",
         ".a-tabs a:nth-child(1)": '.sc-v3-tabs [data-v3-nav="board"]', ".a-tabs a:nth-child(5)": '.sc-v3-tabs [data-v3="more"]'}
 PLACES = """qs => qs.map(q => { const n = document.querySelector(q); if (!n) return q; const r = n.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(x => Math.round(x * 2) / 2); })"""
 
@@ -231,6 +233,17 @@ def test_the_page_takes_over_without_a_move(phone, w, h):
     p.let()
     p.wait_for_selector(ROW)
     assert p.evaluate("document.querySelector('#hub-rows').contains(document.elementFromPoint(200, 300))") and not p.errors
+    outline, card = first[list(SAME).index(".a-rows>div")], p.evaluate(PLACES, ["#hub-rows>tr.pg-card"])[0]      # and the outlines are the cards' own: place and size (a long name may take a line more)
+    assert all(abs(a - b) <= 2 for a, b in zip(outline[:3], card)) and -4 <= card[3] - outline[3] <= 22, (outline, card)
+
+
+def test_without_community_the_first_frame_has_no_word_of_it(phone, monkeypatch):
+    seen = "[...document.querySelectorAll('#af-first .a-vw>*')].filter(n => n.getClientRects().length).map(n => n.innerText.trim())"
+    for on, words in (("1", ["Props", "Form", "Community", ""]), ("0", ["Props", "Form", "Explore"])):      # "" = Explore as an icon, as on the page
+        monkeypatch.setenv("SCOUT_COMMUNITY_SLIPS", on)
+        p = phone("/#/board?sport=nba", setup=hold, wait=None, until="commit")
+        p.wait_for_function(PAINTED)
+        assert p.evaluate(seen) == words, on
 
 
 def test_a_tab_pressed_in_the_first_frame_is_where_it_opens(phone):
@@ -270,6 +283,32 @@ def test_a_part_that_does_not_arrive_is_asked_for_again_then_said(phone):
     assert len(asked) == 3
 
 
+HIT = "document.querySelector('#hub-rows').contains(document.elementFromPoint(200, 420))"
+
+
+@pytest.mark.parametrize("part,comes", [("/upgrade/potd.js", False), ("/upgrade/review-ask.js", False), ("/upgrade/hub-plus.css", False), ("/v3/member.css", True)])
+def test_a_missing_part_never_covers_a_board_that_works(phone, monkeypatch, part, comes):
+    """what counts is what stands there: the board, its frame and its styles. A script beside them that is lost takes nothing away and starts
+    nothing again; a style sheet is asked for once more in its place"""
+    for flag in ("SCOUT_POTD", "SCOUT_REVIEW_ASK"):
+        monkeypatch.setenv(flag, "1")
+    asked, starts = [], []
+
+    def setup(p):
+        def lose(route):
+            asked.append(route.request.url)                                   # (comes: it is there when the app asks for it once more)
+            route.fallback() if comes and "r=" in route.request.url else route.fulfill(status=503, body="busy")
+        p.on("request", lambda r: starts.append(r.url) if r.resource_type == "document" else None)
+        p.route("**" + part + "*", lose)
+    p = phone("/#/board?sport=nba", setup=setup)
+    p.wait_for_function("!document.getElementById('af-first')")
+    p.wait_for_timeout(3000)                                                  # longer than the app waits before it starts itself again
+    assert len(starts) == 1 and asked and len({u for u in asked if "r=" in u}) == part.endswith(".css"), (starts, asked)      # (WebKit reads a sheet again when its media changes)
+    assert p.evaluate(HIT) and p.locator(ROW).count() > 0 and not p.locator(".a-fail").count()
+    if part == "/v3/member.css":
+        assert p.evaluate("getComputedStyle(document.querySelector('.sc-v3-tabs')).position") == "fixed"
+
+
 def test_opened_from_the_home_screen_it_starts_with_outlines(phone):
     def setup(p):
         p.route("**/upgrade/upgrade.js", lambda route: None)
@@ -279,7 +318,7 @@ def test_opened_from_the_home_screen_it_starts_with_outlines(phone):
         if p.evaluate("document.styleSheets.length > 4 && !!document.body"):
             break
         p.wait_for_timeout(100)
-    assert p.evaluate(look) == [['""', "242px", "visible"], ['""', "778px", "visible"]]
+    assert p.evaluate(look) == [['""', "202px", "visible"], ['""', "778px", "visible"]]
 
 
 # ---------------------------------------------------------------- Slips badge, the tab that is open
@@ -322,7 +361,7 @@ class Boards:
     """what the page asks for its boards and what it gets: .asked = [(sport, held mark)]; .rows(doc) may change an answer; .mode"""
 
     def __init__(self, clock=True):
-        self.asked, self.mode, self.change, self.clock = [], "ok", None, clock
+        self.asked, self.mode, self.change, self.clock, self.held = [], "ok", None, clock, []
 
     def __call__(self, p):
         if self.clock:
@@ -335,6 +374,8 @@ class Boards:
         q = route.request
         mark = q.headers.get("if-none-match")
         self.asked.append((q.url.rpartition("sport=")[2] if "sport=" in q.url else "cs2", mark))
+        if self.mode == "slow":                                               # it takes the question and does not answer
+            return self.held.append(route)
         if self.mode == "lost":
             return route.abort("connectionrefused")
         if self.mode == "gate":                                               # the proxy in front of a server that is not there
@@ -364,10 +405,15 @@ ROWS = "[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(r => r.d
 LINE = "document.querySelector('.af-s').textContent"
 
 
+def seconds(p, n, step=3):
+    """in small steps: a jump over 15 s would end the page's own patience and the app's second question in the same moment"""
+    for _ in range(int(n // step)):
+        p.clock.fast_forward(step * 1000)
+        p.wait_for_timeout(90)
+
+
 def minutes(p, n):
-    for _ in range(int(n * 2)):
-        p.clock.fast_forward(30000)
-        p.wait_for_timeout(250)
+    seconds(p, n * 60, 5)
 
 
 def test_without_a_connection_the_last_board_stays_and_it_comes_back_by_itself(phone):
@@ -405,11 +451,19 @@ def test_a_server_out_of_reach_is_found_again(phone, how):
     p = phone("/#/board?sport=nba", setup=b)
     rows = p.evaluate(ROWS)
     b.mode = how
-    p.route("**/site.webmanifest", lambda route: route.fulfill(status=200, body="{}") if b.mode == "ok" else route.abort("connectionrefused") if how == "lost" else route.fulfill(status=502, content_type="text/html", body="<h1>Bad Gateway</h1>"))
-    minutes(p, 2.5)                                                           # the page asks for the NBA every two minutes
-    p.wait_for_function(f"{LINE}.startsWith('Offline')")
+
+    def gone(route):                                                          # nothing of it answers, neither a board nor anything small
+        if b.mode == "ok":
+            return route.fulfill(status=200, body="{}") if "webmanifest" in route.request.url else route.fallback()
+        return route.abort("connectionrefused") if how == "lost" else route.fulfill(status=502, content_type="text/html", body="<h1>Bad Gateway</h1>")
+    p.route("**/*", gone)
+    for _ in range(50):                                                       # the page asks for the NBA every two minutes, on a round of half a minute
+        seconds(p, 5, 5)
+        if p.evaluate(LINE).startswith("Offline"):
+            break
+    assert p.evaluate(LINE).startswith("Offline")
     minutes(p, 3)
-    assert p.evaluate(ROWS) == rows
+    assert p.evaluate(ROWS) == rows and p.evaluate(LINE).startswith("Offline")
     b.mode = "ok"
     minutes(p, 1)
     p.wait_for_function(f"!{LINE}.startsWith('Offline')")
@@ -420,10 +474,10 @@ def test_an_answer_that_was_on_its_way_does_not_end_the_offline_line(phone):
     b = Boards()
     p = phone("/#/board?sport=nba", setup=b)
     quiet(p, b, 1)
-    p.context.set_offline(True)
-    p.wait_for_function(f"{LINE}.startsWith('Offline')")
     p.route("**/api/upgrade/board?late=1", lambda route: route.fulfill(status=200, content_type="application/json", body="{}"))
-    assert p.evaluate("Object.defineProperty(navigator, 'onLine', {configurable: true, get: () => false}), fetch('/api/upgrade/board?late=1').then(r => r.status)") == 200
+    p.evaluate("Object.defineProperty(navigator, 'onLine', {configurable: true, get: () => false}), window.dispatchEvent(new Event('offline'))")
+    p.wait_for_function(f"{LINE}.startsWith('Offline')")
+    assert p.evaluate("fetch('/api/upgrade/board?late=1').then(r => r.status)") == 200
     p.wait_for_timeout(200)
     assert p.evaluate(LINE).startswith("Offline") and not p.errors
 
@@ -434,6 +488,37 @@ def test_a_server_that_answers_with_an_error_is_not_offline(phone):
     b.mode = "busy"
     minutes(p, 1.5)
     assert len(b.asked) > 1 and "Offline" not in p.evaluate(LINE)             # the page's own words for that, as on the site
+
+
+@pytest.mark.parametrize("how", ["slow", "lost"])
+def test_it_never_asks_a_struggling_server_for_more_than_the_page_itself(phone, monkeypatch, how):
+    """five minutes with a server that takes every question for a board and does not answer, and five with one that loses them while every
+    small answer still comes: the same page without the app's parts (SCOUT_APP_FEEL=0) is the measure"""
+    asked, seen = {}, []
+    for feel in ("0", "1"):
+        monkeypatch.setenv("SCOUT_APP_FEEL", feel)
+        b = Boards()
+        p = phone("/#/board?sport=nba", setup=b)
+        quiet(p, b, 1)
+        rows = p.evaluate(ROWS)
+        b.mode, b.asked = how, []
+        p.locator("#u-hub .h-refresh").first.dispatch_event("click")
+        for _ in range(20):
+            seconds(p, 15)
+            if feel == "1":
+                seen.append((p.evaluate(LINE), p.evaluate("(document.querySelector('.af-say') || {}).textContent || ''"), p.evaluate(ROWS) == rows))
+        asked[feel] = len(b.asked)
+        assert rows and not p.errors
+    assert 1 <= asked["1"] <= asked["0"], asked
+    assert all(same for _, _, same in seen)                                   # the lines never leave the screen
+    # a server that is behind is not gone: nobody is told "No connection" (or "Connected again" a moment later), and lines that are minutes old say from when
+    assert not any("Offline" in line or say for line, say, _ in seen), seen
+    assert re.match(r"^Lines from \d+:\d\d\s[AP]M$", seen[-1][0]) and "Lines from" not in seen[0][0], seen
+    b.mode = "ok"
+    seconds(p, 18)                                                            # a question that is still open is given up first
+    p.locator("#u-hub .h-refresh").first.dispatch_event("click")
+    p.wait_for_function(f"!{LINE}.startsWith('Lines from')")
+    assert p.evaluate(ROWS) == rows and not p.errors
 
 
 # ---------------------------------------------------------------- back from the background
@@ -511,6 +596,19 @@ def test_a_list_the_page_moved_itself_still_holds_the_row(phone):
       row.parentNode.querySelector('tr[data-record]').remove(); await f(); await f(); return [was, row.getBoundingClientRect().top, st - c.scrollTop, c.scrollHeight - c.clientHeight - c.scrollTop]; }""", row)
     assert left > 300                                                         # not the end of the list
     assert abs(was - now) <= 1 and st > 100 and not p.errors, (was, now, st)
+
+
+def test_a_list_that_is_sent_somewhere_is_not_pulled_back(phone):
+    """the page sends the list to a place of its own and something above the rows changes in the same moment; the scroll itself is told only
+    after that. What stood where is old by then: the holder pulled the list back to where it was"""
+    p = phone("/#/board?sport=nba", h=568)
+    p.evaluate("document.querySelector('#hub-board-section').style.paddingBottom = '2500px'")
+    p.evaluate("document.querySelector('#hub-center').scrollTop = 200")
+    p.wait_for_timeout(900)
+    was, now = p.evaluate("""async () => { const c = document.querySelector('#hub-center'), was = c.scrollTop;
+      c.scrollTop = was + 300; document.querySelector('#hub-board-section').insertAdjacentHTML('afterbegin', '<div style="height:9px"></div>');
+      await new Promise(ok => setTimeout(ok, 500)); return [was, c.scrollTop]; }""")
+    assert was > 100 and 290 <= now - was <= 320 and not p.errors, (was, now)
 
 
 # ---------------------------------------------------------------- the keyboard

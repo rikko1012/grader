@@ -68,10 +68,14 @@
   }
 
   /* ---------------------------------------------------------------- 2. no connection */
-  /* Only a board read that gets no answer, twice, counts, or the phone itself saying so: a server that answers, whatever it says, is
-     handled by the page as on the site. The page asks for a board with the mark of the copy it holds (If-None-Match); without a
-     connection that copy is still the last one there is, so the answer is "not changed" and nothing on screen goes away. */
-  var ask = W.fetch, off = 0, good = D.querySelector('#hub-rows [data-record]') ? Date.now() : 0, asked = {}, next = 0, gap = 0, voice = null;
+  /* Only a board read the network lost, twice, with no answer to one small question either, counts, or the phone itself saying so: a
+     server that answers, whatever it says, is handled by the page as on the site. The page asks for a board with the mark of the copy it holds (If-None-Match); without a
+     connection that copy is still the last one there is, so the answer is "not changed" and nothing on screen goes away.
+     A slow server is no lost connection. The page stops a read by itself after 15 s: that one is not asked again and nobody is told
+     "No connection"; the lines stay, the header says from when they are once that is some minutes ago, and the page asks at its own next
+     time. This file adds no question to a server that is behind: one more after a lost answer (twice: not again until that board has come),
+     one after "Connected again", later each time no board came of it (tries), and none while the last board was slow (slow). */
+  var ask = W.fetch, off = 0, good = D.querySelector('#hub-rows [data-record]') ? Date.now() : 0, asked = {}, next = 0, gap = 0, voice = null, twice = {}, tries = 0, slow = 0, pause = 0, old = 0;
   var BOARD = /^\/api\/upgrade\/board(?:\?(?:.*&)?sport=([a-z0-9]+)|\?|$)/;
   function wait(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
   /* what the proxy says in place of a server that is not there is no answer either (the server's own words are always JSON) */
@@ -81,24 +85,39 @@
     voice.classList.toggle('is-off', !!off);
     voice.textContent = t;
   }
+  function head(t) { if (V.offline === t || !V.offline && !t) return; V.offline = t; if (V.paintHead) V.paintHead(); }
+  function clock(t) { return new Date(t).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}); }
+  /* the server is behind: once the lines on screen are three minutes old the header says from when they are */
+  function aged() {
+    clearTimeout(old);
+    if (off || !good || !slow) return;
+    var left = good + 180000 - Date.now();
+    if (left > 0) old = setTimeout(aged, left);
+    else if (D.querySelector('#hub-rows [data-record]')) head('Lines from ' + clock(good));      /* (a sport whose lines never came has none to date) */
+  }
   function up(board) {
-    if (board) good = Date.now();
+    if (board) { good = Date.now(); clearTimeout(old); if (!off) head(''); }
     /* the phone has just said it has no network: an answer that was still on its way is no connection */
     if (!off || navigator.onLine === false && Date.now() - off < 5000) return;
-    off = 0; clearTimeout(next); V.offline = '';
-    if (V.paintHead) V.paintHead();
+    off = 0; clearTimeout(next); head('');
     say('Connected again.');
     if (board) return;
-    fresh();
-    /* whatever else on the screen had to give up asks again, by its own button */
-    [].forEach.call(D.querySelectorAll('#u-hub [data-hub="detail-retry"],#u-hub [data-hub="record-retry"],#u-hub [data-hub="refresh-markets"]'), function (n) { if (n.getClientRects().length) n.click(); });
+    /* something answers, maybe not a board yet, and every phone that was cut off hears it at the same moment: each waits a little of its
+       own, twice as long every time no board came of it */
+    var from = Date.now();
+    clearTimeout(pause);
+    pause = setTimeout(function () {
+      if (off) return;
+      fresh(from);
+      /* whatever else on the screen had to give up asks again, by its own button */
+      [].forEach.call(D.querySelectorAll('#u-hub [data-hub="detail-retry"],#u-hub [data-hub="record-retry"],#u-hub [data-hub="refresh-markets"]'), function (n) { if (n.getClientRects().length) n.click(); });
+    }, Math.min(500 * Math.pow(2, tries++), 60000) * (.5 + Math.random()));
   }
   function down() {
     if (off) return;
-    off = Date.now(); gap = 8000;
-    var at = good ? new Date(good).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) : '';
-    V.offline = 'Offline' + (at ? ' \u00b7 from ' + at : '');
-    if (V.paintHead) V.paintHead();
+    off = Date.now(); gap = Math.min(8000 * Math.pow(3, tries), 60000);
+    var at = good ? clock(good) : '';
+    head('Offline' + (at ? ' \u00b7 from ' + at : ''));
     say('No connection.' + (at ? ' The lines on screen are from ' + at + '.' : ''));
     knock();
   }
@@ -114,21 +133,39 @@
   W.fetch = function (url, how) {
     var p = ask.apply(W, arguments), path = typeof url === 'string' ? url.replace(location.origin, '') : '';
     if (path.charAt(0) !== '/' || path.charAt(1) === '/') return p;
-    var board = BOARD.exec(path);
-    if (board) asked[board[1] || 'cs2'] = Date.now();
-    if (!board || !how || !how.headers || !how.headers['If-None-Match']) { real(p).then(function () { up(!!board); }, function () {}); return p; }
-    function ok(r) { up(true); return r; }
-    function same() { down(); return new Response(null, {status: 304}); }
-    return real(off ? Promise.race([p, wait(4000).then(function () { throw 0; })]) : p).then(ok, function () {
-      if (off || navigator.onLine === false) return same();
+    var board = BOARD.exec(path), key = board && (board[1] || 'cs2'), from = Date.now(), page = how && how.signal;
+    if (board) asked[key] = from;
+    function ok(r) {
+      var came = !!board && (r.ok || r.status === 304);       /* the server's own "no" is an answer, but no board */
+      if (came) { twice[key] = false; tries = 0; slow = Date.now() - from > 8000 ? Date.now() : 0; }
+      up(came);
+      return r;
+    }
+    /* (the page gives a read 15 s: one that ends much later was cut off by a phone that slept, and says nothing about the server) */
+    function late() { if (Date.now() - from < 30000) { slow = Date.now(); aged(); } }
+    /* the page itself has stopped waiting: slow, not lost */
+    function stopped() { if (!page || !page.aborted) return false; late(); return true; }
+    if (!board || !how || !how.headers || !how.headers['If-None-Match']) { real(p).then(ok, function () { if (board) stopped(); }); return p; }
+    function same() { return new Response(null, {status: 304}); }
+    /* one small question tells whether the server is there. It answers: only the boards do not come, it is behind and not gone */
+    function lost() {
+      if (off || navigator.onLine === false) { down(); return same(); }
+      return Promise.race([real(ask.call(W, '/site.webmanifest', {cache: 'no-store'})), wait(8000).then(function () { throw 0; })]).then(late, down).then(same);
+    }
+    return real(off ? Promise.race([p, wait(4000).then(function () { throw 0; })]) : p).then(ok, function (e) {
+      if (stopped()) return same();
+      if (off || navigator.onLine === false || e instanceof Response || twice[key]) return lost();
       /* one lost answer is no lost connection (a phone that wakes up loses what was under way): once more, then it is */
+      twice[key] = true;
       return wait(1200).then(function () {
+        if (stopped()) return same();
         var stop = new AbortController(), t = setTimeout(function () { stop.abort(); }, 8000);
-        return real(ask.call(W, url, Object.assign({}, how, {signal: stop.signal}))).then(function (r) { clearTimeout(t); return ok(r); });
-      }).catch(same);
+        if (page) page.addEventListener('abort', function () { stop.abort(); }, {once: true});
+        return real(ask.call(W, url, Object.assign({}, how, {signal: stop.signal}))).then(function (r) { clearTimeout(t); return ok(r); }, function () { if (!stop.signal.aborted) return lost(); late(); return same(); });
+      });
     });
   };
-  D.addEventListener('scout-board-committed', function (e) { if (!off && e.detail && e.detail.records) good = Date.now(); });      /* the page's first read is under way before this file */
+  D.addEventListener('scout-board-committed', function (e) { if (!off && !slow && e.detail && e.detail.records) good = Date.now(); });      /* the page's first read is under way before this file */
   W.addEventListener('offline', down);
   W.addEventListener('online', function () { if (off) up(); });
   if (navigator.onLine === false) down();
@@ -136,13 +173,16 @@
   /* ---------------------------------------------------------------- 3. back from the background */
   /* The page's own reading goes first (it asks for the boards that are due). A board on screen it did not ask for is asked for by its
      Refresh, which never doubles a read that is under way. */
-  function fresh() {
-    var from = Date.now();
+  function fresh(since) {
+    var from = since || Date.now();
     setTimeout(function () {
       var b = D.querySelector('#u-hub .h-refresh'), sec = $('hub-board-section'), on = pressed('#hub-sports [data-id][aria-pressed="true"]', 'data-id');
-      if (D.hidden || !b || !sec || sec.hidden) return;
+      if (D.hidden || !b || !sec || sec.hidden || slow && Date.now() - slow < 300000) return;
       var want = on !== 'all' ? [on] : [].map.call(D.querySelectorAll('#hub-sports [data-id]'), function (n) { return n.getAttribute('data-id'); }).filter(function (k) { return k !== 'all'; });
-      if (want.some(function (k) { return !(asked[k] >= from); })) b.click();
+      /* (the page hears "online" in the same moment; and once no board came of it several times, the page's own question of the last minute
+         was one: the app does not add a second to it) */
+      var near = tries > 2 ? 60000 : 300;
+      if (want.some(function (k) { return !(asked[k] >= from - near); })) b.click();
     }, 0);
   }
   var away = 0;
@@ -154,7 +194,7 @@
   /* new lines above the row being read push it nowhere (an iPhone does not hold a list by itself). Only for what arrives by itself:
      a sort, a filter or a finger moves the list as ever. */
   V.onHub(function () {
-    var list = $('hub-center'), sec = $('hub-board-section'), rows = $('hub-rows'), seen = null, due = 0, acted = 0, own = false, finger = false, roll = false;
+    var list = $('hub-center'), sec = $('hub-board-section'), rows = $('hub-rows'), seen = null, stood = 0, due = 0, acted = 0, finger = false, roll = false;
     if (!list || !sec || !rows || !W.MutationObserver) return;
     function look() {
       clearTimeout(due); due = 0; seen = null;
@@ -167,26 +207,27 @@
         if (n.dataset.record) (at(t + 6) === n ? out : part).push([n, n.dataset.record, t]);       /* a row that shows its head comes before one that is half away */
       }
       out = out.concat(part);
-      if (out.length) seen = out;
+      if (out.length) { seen = out; stood = list.scrollTop; }
     }
     function later() { clearTimeout(due); due = setTimeout(function () { roll = false; look(); }, 160); }
     list.addEventListener('scroll', function () {
-      if (own) own = false;
-      else if (roll || finger || Date.now() - acted < 700) { roll = true; seen = null; }      /* a member moves it: what stood where is no longer known until it rests */
-      else return look();                                         /* the page moved it (rows took their real height): known again at once, the next lines may be a moment away */
-      later();
+      if (roll || finger || Date.now() - acted < 700) { roll = true; seen = null; }      /* a member moves it: what stood where is no longer known until it rests */
+      else if (!seen || Math.abs(list.scrollTop - stood) > 1) return look();      /* the page moved it (rows took their real height): known again at once, the next lines may be a moment away */
+      later();                                                    /* (or it stands where hold() has just put it) */
     }, {passive: true});
     list.addEventListener('touchstart', function () { finger = roll = true; }, {passive: true});
     ['touchend', 'touchcancel'].forEach(function (k) { list.addEventListener(k, function (e) { finger = e.touches.length > 0; later(); }, {passive: true}); });
     ['pointerdown', 'click', 'keydown', 'input', 'change'].forEach(function (k) { D.addEventListener(k, function (e) { if (e.isTrusted) acted = Date.now(); }, {capture: true, passive: true}); });
     function hold() {
+      if (sec.hidden || !list.clientHeight) { seen = null; return; }      /* another page stands in the list: it is not ours to move */
       if (!seen || finger) return;
       if (Date.now() - acted < 700) { later(); return; }
+      if (Math.abs(list.scrollTop - stood) > 1) { look(); return; }      /* sent somewhere else, and its scroll is told only after this: what stood where is old, it is not pulled back */
       for (var i = 0; i < seen.length; i++) {
         var r = seen[i], n = r[0].parentNode === rows ? r[0] : rows.querySelector('tr[data-record="' + CSS.escape(r[1]) + '"]');
-        if (!n) continue;
+        if (!n || !n.getClientRects().length) continue;
         var d = n.getBoundingClientRect().top - r[2];
-        if (Math.abs(d) > .5) { list.scrollTop += d; own = true; }
+        if (Math.abs(d) > .5) { list.scrollTop += d; stood = list.scrollTop; }
         seen = [[n, r[1], r[2]]];                                /* the next answer, a moment later, holds the same row */
         break;
       }
