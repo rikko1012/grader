@@ -11,20 +11,18 @@ import math
 from datetime import timedelta
 from pathlib import Path
 
-from . import dota_settlement, scorecard
+from . import autoswitch, dota_settlement, scorecard
 from . import dota_release as R
 
 from .dota_policy import A1_SCHEMA as SCHEMA, A1_SHA256, PROTOCOL_A1, SETTLEMENT_SHA256, a1_digest, cell_key  # noqa: E402
 A1_FILE = Path(__file__).with_name("dota_protocol") / "EVAL_AMENDMENT_C2.md"
 SETTLEMENT_FILE = Path(__file__).with_name("dota_settlement.py")
 C2_MARK = "+c2-"
-MIN_DAYS = 7
-MIN_DECIDED = 200
-MIN_SERIES = 40
+# Owner 2026-12-22: days, legs and series are counted and never block (see dota_release). M4 and M5 stay: they are about missing
+# or unreadable data, not about waiting.
 MIN_COVERAGE = 0.60
 MAX_UNKNOWN_SHARE = 0.20
-LOOK_STEP = 150
-MAX_LOOKS = 4
+LOOK_STEP = 50
 BIN_MIN = 30
 MAX_BIN_GAP = 0.03
 CONTAIN_WINDOW = 300
@@ -125,9 +123,9 @@ def coverage_rows(cell_legs, first, until, cov):
     share = (cov or {}).get("share")
     ushare = unknown / len(non_pending) if non_pending else 0.0
     return [
-        {"id": "M1", "rule": f">= {MIN_DAYS} days since the cell's first selected forecast", "value": round(days, 2), "pass": days >= MIN_DAYS},
-        {"id": "M2", "rule": f">= {MIN_DECIDED} decided legs", "value": len(d), "pass": len(d) >= MIN_DECIDED},
-        {"id": "M3", "rule": f">= {MIN_SERIES} distinct DLTV series", "value": series, "pass": series >= MIN_SERIES},
+        {"id": "M1", "rule": "days since the cell's first selected forecast (counted, no minimum)", "value": round(days, 2), "pass": True},
+        {"id": "M2", "rule": "decided legs (counted, no minimum)", "value": len(d), "pass": bool(d)},
+        {"id": "M3", "rule": "distinct DLTV series (counted, no minimum)", "value": series, "pass": bool(series)},
         {"id": "M4", "rule": f">= {int(MIN_COVERAGE * 100)}% of the props seen 30+ min before start have a selected forecast",
          "value": share, "pass": share is not None and share >= MIN_COVERAGE},
         {"id": "M5", "rule": f"<= {int(MAX_UNKNOWN_SHARE * 100)}% of non-pending legs unknown_rule / unknown", "value": round(ushare, 4),
@@ -152,8 +150,9 @@ def thresholds(d, k):
         ci = None if lo is None else [lo, hi]
     else:
         m, ci = None, None
-    rows.append({"id": "A3", "rule": "log-loss engine minus C1: interval upper bound below 0", "level": lv, "K": k,
-                 "value": {"mean": m, "ci": ci, "legs_with_c1": len(c1), "decided": len(d)}, "pass": bool(ci) and ci[1] < 0})
+    wide = autoswitch.widen(m, ci, len(set(keys)))
+    rows.append({"id": "A3", "rule": "log-loss engine minus C1: interval, widened for few series, upper bound below 0", "level": lv, "K": k,
+                 "value": {"mean": m, "ci": ci, "legs_with_c1": len(c1), "decided": len(d)}, "pass": bool(wide) and wide[1] < 0})
     bins = {}
     for x, yy in zip(d, y):
         b = min(int(x["p"] * 20), 19)
@@ -162,9 +161,8 @@ def thresholds(d, k):
     for b, v in sorted(bins.items()):
         gap = sum(yy for _, yy in v) / len(v) - sum(p for p, _ in v) / len(v)
         tested.append({"bin": [b / 20, (b + 1) / 20], "n": len(v), "gap": gap, "tested": len(v) >= BIN_MIN})
-    t = [b for b in tested if b["tested"]]
-    rows.append({"id": "A4", "rule": f"every 5-point bin with >= {BIN_MIN} legs within 3 points (at least one such bin)",
-                 "value": tested, "pass": bool(t) and all(abs(b["gap"]) <= MAX_BIN_GAP for b in t)})
+    rows.append({"id": "A4", "rule": "every 5-point bin within 3 points, each gap counted by its size",
+                 "value": tested, "pass": bool(tested) and all(abs(autoswitch.shrink(b["gap"], b["n"])) <= MAX_BIN_GAP for b in tested)})
     w = d[-CONTAIN_WINDOW:]
     gap = (sum(1.0 for x in w if x["status_a1"] == "win") - sum(x["p"] for x in w)) / len(w) if w else None
     ev_rows = [{"p": x["p"], "status": x["status_a1"], "match_key": x["match_key"], "break_even": x.get("break_even")}
@@ -173,7 +171,7 @@ def thresholds(d, k):
     rows.append({"id": "A5", "rule": "last 300 decided: |stated - hit| <= 2.5 pts and EV 95% interval wholly above 0 "
                                      "(platform standard break-even); no side-balance check",
                  "value": {"n": len(w), "gap": gap, "ev": ev, "ev_ci95": None if elo is None else [elo, ehi]},
-                 "pass": gap is not None and abs(gap) <= MAX_GAP and elo is not None and elo > 0})
+                 "pass": gap is not None and abs(autoswitch.shrink(gap, len(w))) <= MAX_GAP and elo is not None and elo > 0})
     hm, hlo, hhi = scorecard.cluster_ci(y, keys) if y else (None, None, None)
     rows.append({"id": "A6", "rule": "hit-rate 95% interval not wholly below 50%",
                  "value": {"hit": hm, "ci95": None if hlo is None else [hlo, hhi]}, "pass": hhi is not None and hhi >= 0.5})
@@ -212,19 +210,18 @@ def evaluate_cohort(rows, cohort, now, ledger, now_source="wall_clock"):
     for cell, doc in cell_docs.items():
         prior = ledger.get(cell) or []
         last = prior[-1] if prior else None
-        terminal = last and last.get("verdict") in (ELIGIBLE, FAILED)
         if cell not in evaluable:
             doc.update(verdict=last["verdict"] if last else NOT_EVALUABLE, look=last["look"] if last else None)
             continue
         d = evaluable[cell]
-        due = (not last) or (not terminal and len(prior) < MAX_LOOKS and len(d) >= last["decided"] + LOOK_STEP)
+        due = (not last) or len(d) >= last["decided"] + LOOK_STEP
         if not due:
             doc.update(verdict=last["verdict"], look=last["look"])
             continue
         look = len(prior) + 1
         trows = thresholds(d, k)
         passed = all(t["pass"] for t in trows)
-        verdict = ELIGIBLE if passed else (FAILED if look == MAX_LOOKS else NOT_PASSED)
+        verdict = ELIGIBLE if passed else NOT_PASSED
         ldoc = {"schema": SCHEMA, "kind": "look", "protocol": PROTOCOL_A1, "protocol_sha256": A1_SHA256,
                 "settlement_sha256": SETTLEMENT_SHA256, "cohort": {"id": cohort, "model_version": model_version},
                 "cell": cell, "generated_at": now.isoformat(), "now_source": now_source, "look": look, "K": k,

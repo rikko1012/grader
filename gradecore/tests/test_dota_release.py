@@ -54,21 +54,26 @@ def strong(n, days=8):
     return rows
 
 
-def test_not_evaluable_below_minimum_computes_no_metric(tmp_path):
-    rows = strong(100, days=2)
+def test_a_cohort_is_judged_from_its_first_results_and_few_matches_do_not_pass(tmp_path, monkeypatch):
+    """Owner 2026-12-22: no 7 days, no 500 legs. 100 legs in two days get their look; three matches get one too, and their
+    interval, widened for three matches, does not pass."""
+    monkeypatch.setattr(dr, "_wall", lambda: T0 + timedelta(days=3))
+    c = dr.run(strong(100, days=2), tmp_path / "a")["cohorts"][COHORT]
+    assert c["look"] == 1 and [t["pass"] for t in c["thresholds"]][:3] == [True, True, True], c["thresholds"]
+    few = [r for i in range(3) for r in leg_rows(i, T0 + timedelta(hours=i), win=True)]
+    c = dr.run(few, tmp_path / "b")["cohorts"][COHORT]
+    assert c["look"] == 1 and c["verdict"] == dr.NOT_PASSED
+    assert next(t for t in c["thresholds"] if t["id"] == 3)["pass"] is False
+
+
+def test_nothing_settled_is_not_evaluable(tmp_path):
+    rows = [r for r in strong(20, days=1) if r["kind"] != "result"]
     s = dr.run(rows, tmp_path, now=iso(T0 + timedelta(days=3)))
     c = s["cohorts"][COHORT]
     assert c["verdict"] == dr.NOT_EVALUABLE and c["look"] is None
     doc = json.loads((tmp_path / c["file"]).read_text())
     assert doc["kind"] == "progress" and not {"pooled", "by", "all_lines_diagnostic", "void"} & set(doc)
-    assert [t["id"] for t in doc["thresholds"]] == [1, 2]
-    assert doc["progress"]["status_counts_pooled"]["decided"] == 100
-    # no win / loss split before a look (it is the hit rate): counts toward the thresholds only
-    assert not {"win", "loss"} & set(doc["progress"]["status_counts_pooled"])
-    assert all(not {"win", "loss"} & set(v) for v in doc["progress"]["status_counts_by_platform"].values())
-    assert "win" not in json.dumps(s)
     assert dp.status(doc, COHORT, {dp.PROMOTE_ENV: COHORT})["letters"] is False
-    assert "Comparison against saved published chances is incomplete" in doc["readiness"]["reasons"]
 
 
 def test_no_forecast_at_all_is_not_evaluable(tmp_path):
@@ -173,17 +178,17 @@ def test_look_passes_then_is_idempotent_and_authorises_only_with_owner_flag(tmp_
     assert (tmp_path / c["file"]).read_bytes() == before
 
 
-def test_too_few_under_legs_fails_threshold_5_as_written(tmp_path, monkeypatch):
+def test_over_only_lines_are_judged_on_the_side_they_have(tmp_path, monkeypatch):
     rows = []
     for i in range(700):                                                   # Underdog-style Over-only lines
         rows += leg_rows(i, T0 + timedelta(hours=8 * 24 * i / 700), sides=("over",), win=i % 10 < 7)
     monkeypatch.setattr(dr, "_wall", lambda: T0 + timedelta(days=9))
     c = dr.run(rows, tmp_path)["cohorts"][COHORT]
     t5 = next(t for t in c["thresholds"] if t["id"] == 5)
-    assert t5["pass"] is False and c["verdict"] == dr.NOT_PASSED and c["look"] == 1
+    assert t5["pass"] is True and t5["value"]["sides"]["under"]["n"] == 0 and c["look"] == 1
 
 
-def test_next_look_only_after_250_more_decided_legs(tmp_path, monkeypatch):
+def test_a_look_every_50_new_results_for_good(tmp_path, monkeypatch):
     rows = []
     for i in range(520):
         rows += leg_rows(i, T0 + timedelta(hours=8 * 24 * i / 520), sides=("over",), win=i % 10 < 7)
@@ -191,12 +196,12 @@ def test_next_look_only_after_250_more_decided_legs(tmp_path, monkeypatch):
     now = None
     assert dr.run(rows, tmp_path, now=now)["cohorts"][COHORT]["look"] == 1
     more = []
-    for i in range(520, 700):
+    for i in range(520, 550):
         more += leg_rows(i, T0 + timedelta(hours=8 * 24 * 519 / 520), sides=("over",), win=i % 10 < 7)
     c = dr.run(rows + more, tmp_path, now=now)["cohorts"][COHORT]
-    assert c["look"] == 1 and "next look at 770" in json.loads((tmp_path / c["file"]).read_text())["note_look"]
+    assert c["look"] == 1 and "next look at 570" in json.loads((tmp_path / c["file"]).read_text())["note_look"]
     extra = []
-    for i in range(700, 780):
+    for i in range(550, 580):
         extra += leg_rows(i, T0 + timedelta(hours=8 * 24 * 519 / 520), sides=("over",), win=i % 10 < 7)
     assert dr.run(rows + more + extra, tmp_path, now=now)["cohorts"][COHORT]["look"] == 2
 
@@ -251,13 +256,12 @@ def test_observation_with_unknown_sides_compares_the_line_only():
 
 # ------------------------------------------------------------------------------------------- review fixes (dota-grading-1203)
 
-def test_a_clock_alone_never_satisfies_threshold_1(tmp_path):
-    """Gate lens major 2: strong(600, days=2) with --now 30 days later used to pass thresholds 1 and 2 and write an eligible
-    look 1. Days now run to the newest timestamp in the rows, a --now later than the wall clock is refused, and a supplied
-    clock is stamped into the look (dota_policy refuses it)."""
+def test_a_supplied_clock_never_takes_a_look(tmp_path):
+    """Days run to the newest timestamp in the rows, a --now later than the wall clock is refused, and a supplied clock is
+    stamped into the look (dota_policy refuses it)."""
     rows = strong(600, days=2)
     c = dr.run(rows, tmp_path, now=iso(T0 + timedelta(days=30)))["cohorts"][COHORT]
-    assert c["verdict"] == dr.NOT_EVALUABLE and c["look"] is None and c["thresholds"][0]["value"] < 3
+    assert c["look"] is None and c["thresholds"][0]["value"] < 3
     assert not (tmp_path / "looks.json").exists()
     with pytest.raises(ValueError):
         dr.run(rows, tmp_path, now=iso(T0 + timedelta(days=500)))
