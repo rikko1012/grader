@@ -306,6 +306,11 @@ def test_phone_extra_book_rows_on_nba_and_nfl_show_counted_windows(browser, rich
         p.ctx.close()
 
 
+ALL_DASHES = """() => [...document.querySelectorAll('#hub-rows tr[data-record]')].filter(r => {
+  const seen = [...r.querySelectorAll('.h-strip-cell')].filter(c => c.getClientRects().length);
+  return seen.length && seen.every(c => c.querySelector('.h-hit.empty')); }).map(r => r.querySelector('.h-player b').innerText)"""
+
+
 def test_phone_row_with_no_results_has_no_strip_line(browser, rich, monkeypatch):
     """an NBA row whose player has no past result at any window: no row of five dashes on the phone card"""
     del rich.sports.history["nba:player:espn:304"]
@@ -319,6 +324,10 @@ def test_phone_row_with_no_results_has_no_strip_line(browser, rich, monkeypatch)
         assert rows['Karl Anders']['shown'] and not rows['Karl Anders']['nohits']
         assert rows['Reed Lean']['h'] < rows['Karl Anders']['h'] - 30, rows                 # the strip's line is gone, not left empty
         shot(p, 'board-nba-nohits')
+        for width in (320, 390, 402, 640, 768, 1024):                                      # every card width: never a line of nothing but dashes
+            p.set_viewport_size({"width": width, "height": 844})
+            p.wait_for_timeout(200)
+            assert p.evaluate(ALL_DASHES) == [], width
         p.set_viewport_size(DESK)
         p.wait_for_timeout(200)
         assert p.evaluate("getComputedStyle(document.querySelector('#hub-rows tr.h-nohits td.h-c-hits')).display") != 'none'   # desktop keeps its column

@@ -432,6 +432,33 @@ def mark_rebuild_on_code_change(con):
 # EXPORT_RETRY_S, doubling per failure up to BUILD_EVERY_S (5, 10, 20, then every 30 min - never more often than a build could
 # have run it before). The build is not repeated for it. A success clears the flag; 'last_export' keeps its true time.
 EXPORT_RETRY_S = 300
+# Dec 23, 2026: the site ran out of memory at 14:15, 15:23 and 17:30 UTC, each time in the minute of this worker's half-hourly
+# rebuild (1,031 MB then) while the learning or Dota child was at its own peak. A rebuild or export starts only while the container
+# has this much room; otherwise it stays asked for and the next minute looks again. LOL_BUILD_ROOM_MB=0 = no check, as before.
+ROOM = {"waited": 0, "since": None}
+
+
+def room(what):
+    """True when the container has room for a rebuild / export now (always true where nothing is measured)."""
+    try:
+        need = float(os.environ.get("LOL_BUILD_ROOM_MB", "700"))
+    except ValueError:
+        need = 700.0
+    if need <= 0:
+        return True
+    try:
+        import membudget
+        got = membudget.worker_headroom(membudget.process_memory(), reserve_mb=need)
+    except Exception:                                      # noqa: BLE001 - a failed measurement never stops the history
+        return True
+    if got["allowed"]:
+        ROOM["since"] = None
+        return True
+    ROOM["waited"] += 1
+    ROOM["since"] = ROOM["since"] or store.now_iso()
+    ROOM["last"] = {"at": store.now_iso(), "job": what, "headroom_mb": got.get("headroom_mb"), "needs_mb": need}
+    STATE["waiting_for_room"] = dict(ROOM)
+    return False
 
 
 def build_window(con, build, coverage):
@@ -453,7 +480,7 @@ def export_step(con, export, now=None):
     """The pending export when it is due -> its counts, or None (nothing pending / not due / failed: retried later)."""
     now = time.time() if now is None else now
     p = store.get_meta(con, "export_pending")
-    if not isinstance(p, dict) or now < (p.get("next") or 0):
+    if not isinstance(p, dict) or now < (p.get("next") or 0) or not room("export"):
         return None
     err = None
     try:
@@ -502,7 +529,7 @@ def build_loop():
                 con.commit()
                 t_build = 0.0
                 flag.unlink()
-            if store.get_meta(con, "dirty") and time.time() - t_build > BUILD_EVERY_S:
+            if store.get_meta(con, "dirty") and time.time() - t_build > BUILD_EVERY_S and room("build"):
                 # audit 12: an attempt always advances the clock - a failing build is retried at the next build window,
                 # never every minute - and the links / forecasts / board below still run on the last good build
                 t_build, t_link = time.time(), 0.0
@@ -608,7 +635,7 @@ def write_status():
                "riot_live_at": store.get_meta(con, "le_live_at"),     # esm-1211: the LoL Esports live read's own stored time
                "last_export": store.get_meta(con, "last_export"), "forecasts": STATE.get("forecasts"), "settled": STATE.get("settled"),
                "lc1_autofit": lc1_last(con), "lc1_autofit_try": store.get_meta(con, "lc1_autofit_try"),
-               "export_pending": store.get_meta(con, "export_pending"), "wal": STATE.get("wal"),
+               "export_pending": store.get_meta(con, "export_pending"), "room": ROOM, "wal": STATE.get("wal"),
                "history_handoff": STATE.get("handoff"), "last_history_import": store.get_meta(con, "last_handoff"),
                "quarantine": {r[0]: r[1] for r in con.execute(
                    "SELECT kind || ':' || reason, COUNT(*) FROM quarantine WHERE resolved_at IS NULL GROUP BY kind, reason")},
