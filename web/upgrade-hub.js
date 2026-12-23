@@ -2053,6 +2053,7 @@ export function mount(C) {
   /* a total over the sports on the tab: from the copy while a sport is early, counted once it is read; null when one is not known */
   function firstSum(pick,count){let n=0;for(const s of visibleSports()){const p=firstOf(s),v=p?pick(p.f.counts,s):count(s);if(!Number.isInteger(v))return null;n+=v;}return n;}
   function plainView(){
+    if(V3UI()&&!H.research)return false;                     /* the board's own look is still on its way: rows are never drawn without it */
     const a=H.research?.apps?.()||H.pendingResearchApps||{};
     return !NEXT&&!H.sortChosen&&H.sort===DEFAULT_SORT&&H.sortDir===sortDirOf(DEFAULT_SORT)&&H.book==='all'&&!H.q&&H.page===0&&H.view==='list'&&
       ['side','stat','league','game','minGrade'].every(k=>H[k]==='all')&&!['onlyDiff','watched','freshOnly','soonOnly','movedOnly'].some(k=>H[k])&&
@@ -2091,6 +2092,16 @@ export function mount(C) {
     if(!put.length)return false;
     for(const s of put){const p=firstOf(s);if(MX&&!H.mx[s]&&p.f.mx&&typeof p.f.mx==='object')H.mx[s]={...p.f.mx,early:p.recs};}
     return collectBoards();
+  }
+  /* the page's first open: the rows go in once the page's own set-up has measured itself (each measure with 40 cards in the page lays all
+     of them out), in the same frame as the rest of the page when the look is already here */
+  function firstMount(){
+    if(!R.first.on())return;
+    const done=visibleSports().some(R.first.doc)?R.first.soon(visibleSports()):()=>{};
+    const go=()=>queueMicrotask(()=>queueMicrotask(()=>{try{if(H.section==='board'&&isOpen()){firstOpen();if(onFirst())paintBoard();}}finally{done();}}));
+    if(H.research||!V3UI())return go();
+    window.addEventListener('scout:research-ready',go,{once:true});
+    if(document.readyState==='complete')done();else window.addEventListener('load',()=>{if(!H.research)done();},{once:true});
   }
   function firstOpen(){
     if(!BF||!R.first.on()||!plainView())return;
@@ -4811,7 +4822,9 @@ export function mount(C) {
     const target=modern?({slips:'studio',results:'record'}[modern[1]]||modern[1]):scout?scout[1]:slips?'studio':'board';
     if(target==='board')H.view='list';
     H.research?.route(target);
-    if(target==='board')firstOpen();
+    if(target==='board'){
+      if(BF&&!H.lastLoad)firstMount();else firstOpen();
+    }
     section(target,false);syncFields();if(!FAST)paintBoard();refreshSlip();load(false,visibleSports(),false,true);   /* speed-1222: section() has just painted the board */
   }
   /* the Filters and Views pop-overs and the phone's More sheet: one open at a time; a click outside or Escape closes it */

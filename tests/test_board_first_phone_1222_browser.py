@@ -43,27 +43,31 @@ STORES = "()=>[Object.keys(localStorage).sort(),Object.keys(sessionStorage).sort
 EARLY = "()=>document.querySelectorAll('#hub-rows>tr[data-record]').length"
 
 
-@pytest.fixture(scope="module", params=["chromium", "webkit"])
-def engine(request):
-    with sync_api.sync_playwright() as pw:
-        try:
-            b = getattr(pw, request.param).launch()
-        except sync_api.Error as e:
-            pytest.skip(f"{request.param} missing: {e}")
-        b.engine = request.param
-        yield b
-        b.close()
-
-
 @pytest.fixture(scope="module")
-def chrome():
+def play():
     with sync_api.sync_playwright() as pw:
-        try:
-            b = pw.chromium.launch()
-        except sync_api.Error as e:
-            pytest.skip(f"chromium missing: {e}")
-        yield b
-        b.close()
+        yield pw
+
+
+def started(pw, name):
+    try:
+        return getattr(pw, name).launch()
+    except sync_api.Error as e:
+        pytest.skip(f"{name} missing: {e}")
+
+
+@pytest.fixture(scope="module", params=["chromium", "webkit"])
+def engine(request, play):
+    b = started(play, request.param)
+    yield b
+    b.close()
+
+
+@pytest.fixture
+def chrome(play):
+    b = started(play, "chromium")
+    yield b
+    b.close()
 
 
 def head(first="true", idle="false"):
@@ -106,7 +110,7 @@ class Site:
         self.p = self.c.new_page()
         self.errs, self.console = [], []
         self.p.on("pageerror", lambda e: self.errs.append(str(e)))
-        self.p.on("console", lambda m: self.console.append(m.text) if m.type == "error" else None)
+        self.p.on("console", lambda m: self.console.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text else None)   # (fonts and logos of other sites are cut off here)
         self.p.clock.set_fixed_time(self.at)
 
     def send(self, r, body, status=200):
@@ -133,8 +137,9 @@ class Site:
         if path == "hits" and self.boards is None:
             return self.send(r, {"rows": self.env.hits, "complete": True})
         if self.me is not None:
-            if path == "me":
-                return self.send(r, self.me)
+            if path == "me":                            # the saved sports and switches, for the member who is signed in here
+                mine = r.fetch().json()
+                return self.send(r, {**self.me, "member": mine["member"], "name": mine.get("name")})
             if path in ("state", "bell", "mine", "hits", "alert-delivery") or path.startswith(("market-edge", "sport-lines", "book-lines", "research-games", "team-odds")):
                 return self.send(r, {"error": "not saved"}, 503) if path != "state" else r.continue_()
         r.continue_()
@@ -194,9 +199,9 @@ def today(browser, env, tag="old", path="/", pages=3, sport="cs2", **kw):  # noq
     try:
         p = s.open(path)
         s.live()
-        out = {"rows": s.quiet(), "look": p.evaluate(LOOK), "stores": p.evaluate(STORES)}
-        books = {b: n for b, n in p.evaluate("()=>[...document.querySelectorAll('#hub-platform [data-id]')].map(b=>[b.dataset.id,(b.innerText.match(/([\\d,]+)\\s*$/)||[])[1]])") if n}
-        out["books"] = {k: int(v.replace(",", "")) for k, v in books.items() if k != "all"}
+        out = {"rows": s.quiet(), "look": p.evaluate(LOOK)}
+        books = {b: n for b, n in p.evaluate("()=>[...document.querySelectorAll('#hub-platform [data-id]')].map(b=>[b.dataset.id,(b.innerText.match(/(\\d[\\d,\\s]*)$/)||[])[1]])") if n}
+        out["books"] = {k: whole(v) for k, v in books.items() if k != "all"}
         order, more = [], {}
         for i in range(pages):
             for rec, n in p.evaluate("()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(tr=>[tr.dataset.record,(((tr.querySelector('.h-prop-toggle')||{}).textContent||'').match(/\\d+/)||[0])[0]])"):
@@ -212,6 +217,7 @@ def today(browser, env, tag="old", path="/", pages=3, sport="cs2", **kw):  # noq
         out.update(order=order, more=more)
         out["hits"] = p.evaluate("()=>fetch('/api/upgrade/hits').then(r=>r.json()).then(d=>d.rows).catch(()=>({}))") if sport == "cs2" else {}
         out["board"] = json.loads(s.boards[sport]) if s.boards else p.evaluate("()=>fetch('/api/upgrade/board').then(r=>r.json())")
+        out["stores"] = p.evaluate(STORES)
         assert not s.errs, s.errs
         return out
     finally:
@@ -219,11 +225,15 @@ def today(browser, env, tag="old", path="/", pages=3, sport="cs2", **kw):  # noq
         env.first(True)
 
 
+def whole(text):                                         # "5,038", or "5 038" in Lithuanian
+    return int(re.sub(r"\D", "", text))
+
+
 def number(label, quick):
     for t in quick:
-        m = re.match(re.escape(label) + r"\s*([\d,]+)$", t)
+        m = re.match(re.escape(label) + r"\s*(\d[\d,\s]*)$", t)
         if m:
-            return int(m[1].replace(",", ""))
+            return whole(m[1])
     return None
 
 
@@ -239,8 +249,7 @@ def pack_of(old, env, sport="cs2", players=48, until=None, at=None):  # noqa: F8
     prop = lambda r: (who(r), r["market"]["stat"]) + (() if maps else (r["market"]["period"],))
     props = {prop(by[k]) for k in lead}
     recs = [r for r in doc["records"] if prop(r) in props]
-    m = re.search(r"([\d,]+) players? · ([\d,]+) lines?", old["look"]["count"])
-    total, lines = (int(x.replace(",", "")) for x in m.groups())
+    total, lines = (whole(x) for x in old["look"]["count"].split("·"))
     counts = {"players": total, "lines": lines, "books": old["books"]}
     quick = old["look"]["quick"]
     for key, label in (("grade_a", "A grades"), ("moved", "Line moved")):
@@ -283,7 +292,7 @@ def test_the_first_page_is_todays_page_and_the_full_board_replaces_it_in_place(e
         assert p.evaluate(KEPT) == [f"k{i}" for i in range(40)], "every row kept its own nodes"
         assert p.evaluate(BOXES) == box
         assert p.evaluate(LOOK) == old["look"]
-        assert all(set(a) <= set(b) for a, b in zip(p.evaluate(STORES), old["stores"])), "no new storage key"
+        assert [sorted(set(a) - set(b)) for a, b in zip(p.evaluate(STORES), old["stores"])] == [[], []], "no new storage key"
         assert not s.errs and not s.console, (s.errs, s.console)
         assert s.asks == ["board-first?sport=cs2"]
     finally:
@@ -333,7 +342,7 @@ def test_a_copy_that_may_not_be_drawn_leaves_todays_board(chrome, members):
             s.release()
             assert s.live() == old["rows"], why
             assert p.evaluate(LOOK) == old["look"], why
-            assert not s.errs and not [c for c in s.console if "status of" not in c], (why, s.errs, s.console)
+            assert not s.errs and not s.console, (why, s.errs, s.console)
             assert s.asks == ["board-first?sport=cs2"], why
         finally:
             s.close()
@@ -362,61 +371,87 @@ def writes(s):
     return [c for c in s.calls if c[0] != "GET" and c[1].split("?")[0] in WRITES]
 
 
+SLIP = """id=>{const b=[...document.querySelectorAll('#hub-rows [data-hub="add"]')].find(b=>b.dataset.id===id);
+ return [(document.querySelector('#hub-slip-count')||{}).textContent,b?b.innerText.trim()+'|'+(b.getAttribute('aria-label')||''):'']}"""
+SAID = "()=>{window.__said=[];new MutationObserver(l=>l.forEach(m=>{const t=(m.target.textContent||'').trim();if(t)window.__said.push(t);})).observe(document.body,{childList:true,subtree:true,characterData:true});}"
+FRESH = "This offer needs a fresh source check. Refresh the board."
+
+
 @pytest.mark.parametrize("moved", [False, True], ids=["same line", "line moved"])
 def test_add_on_an_early_row_waits_for_the_live_line(chrome, members, moved):
-    """Rules 5 and 11: nothing is written before the full board is in; then the live line is added once, or refused when it moved."""
+    """Rules 5 and 11: nothing is written before the full board is in; then the live line is added once, as today, or refused when it moved."""
     old = today(chrome, members)
+    add = '#hub-rows [data-hub="add"]:not([disabled])'
+    members.first(False)
+    s = Site(chrome, members, "add0")
+    try:
+        p = s.open()
+        s.live()
+        rec = p.evaluate("s=>[...document.querySelectorAll(s)].map(b=>b.dataset.id)", add)[-1]
+        before = p.evaluate(SLIP, rec)
+        p.evaluate("([s,id])=>[...document.querySelectorAll(s)].find(b=>b.dataset.id===id).click()", [add, rec])
+        p.wait_for_timeout(1500)
+        want = p.evaluate(SLIP, rec)
+        assert want != before and want[0] == "1"
+    finally:
+        s.close()
+        members.first(True)
 
     def change(d):
         if moved:
             for r in d["records"]:
                 r["offer"].update(revision="older-" + str(r["offer"]["revision"]))
-    s, p = early_page(chrome, members, "add", old, change=change)
+    s, p = early_page(chrome, members, "add" + str(moved), old, change=change)
     try:
-        b = p.locator('#hub-rows [data-hub="add"]:not([disabled])').first
-        rec = b.get_attribute("data-id")
+        p.evaluate(SAID)
         n = len(writes(s))
         for _ in range(3):
-            b.evaluate("b=>b.click()")
+            p.evaluate("([s,id])=>[...document.querySelectorAll(s)].find(b=>b.dataset.id===id).click()", [add, rec])
         p.wait_for_timeout(700)
-        legs = "()=>document.querySelectorAll('#hub-slip-content [data-hub=\"remove\"],#hub-slip-content .h-slip-leg').length"
-        assert len(writes(s)) == n and p.evaluate("()=>document.querySelector('#hub-rows [aria-pressed=true][data-hub=add]')===null"), "written before the live answer"
-        slip = p.evaluate("()=>JSON.stringify(Object.entries(localStorage).filter(([k])=>/slip/.test(k)))")
-        assert rec.split("|")[-1] not in slip
+        assert len(writes(s)) == n and p.evaluate(SLIP, rec) == before, "written before the live answer"
+        assert not p.evaluate("t=>window.__said.some(x=>x.includes(t))", "Added ")
         s.release()
         s.live()
         p.wait_for_timeout(1500)
-        slip = p.evaluate("()=>JSON.stringify(Object.entries(localStorage).filter(([k])=>/slip/.test(k)))")
-        said = p.evaluate("()=>document.body.innerText.includes('This offer needs a fresh source check. Refresh the board.')||[...document.querySelectorAll('[role=status],[aria-live]')].some(e=>e.textContent.includes('This offer needs a fresh source check. Refresh the board.'))")
-        added = p.evaluate("id=>window.__legs?0:[...document.querySelectorAll('[data-hub=add]')].filter(b=>b.dataset.id===id&&/Added|In slip|\u2713/.test(b.textContent+b.className+b.getAttribute('aria-label'))).length", rec)
-        if moved:
-            assert said and not added and len(writes(s)) == n, (said, added, slip)
-        else:
-            assert added == 1 and not said, (added, slip, legs)
+        said = p.evaluate("t=>window.__said.some(x=>x.includes(t))", FRESH)
+        assert (p.evaluate(SLIP, rec), said) == ((before, True) if moved else (want, False))
+        assert bool(writes(s)[n:]) == (not moved)
         assert not s.errs, s.errs
     finally:
         s.close()
 
 
+PRESSES = {"more props": click("#hub-rows .h-prop-toggle"), "sort": pick("hub-sort", "player"), "search": pick("hub-q", "player 1"), "side": pick("hub-side", "over"),
+           "page 2": click('#hub-pagination [data-id="1"]'), "book": click('#hub-platform [data-id="underdog"]'), "watch": click("#hub-rows .h-star"), "A grades": click("#hub-quick9 button")}
+
+
 def test_a_press_that_needs_the_whole_board_runs_once_on_it(chrome, members):
-    """P5: more props, a sort and a search each wait for the full board, then do what they do today."""
+    """P5: more props, a sort, a search, a filter, a page, an app and the star wait for the full board, then do what they do today."""
     old = today(chrome, members)
-    for name, js, done in (("more props", click("#hub-rows .h-prop-toggle"), "()=>document.querySelectorAll('#hub-rows .h-prop-toggle[aria-expanded=true]').length===1"),
-                           ("sort", pick("hub-sort", "player"), "()=>document.querySelector('#hub-sort').value==='player'"),
-                           ("search", pick("hub-q", "player 1"), "()=>document.querySelector('#hub-q').value==='player 1'&&[...document.querySelectorAll('#hub-rows .h-player')].every(e=>/player 1/i.test(e.innerText))"),
-                           ("page 2", click('#hub-pagination [data-id="1"]'), "()=>/^41/.test(document.querySelector('#hub-pagination').innerText)")):
-        s, p = early_page(chrome, members, "press", old)
-        try:
-            before = p.evaluate(ROWS)
-            p.evaluate(js)
-            p.wait_for_timeout(400)
-            assert p.evaluate(ROWS) == before, name
-            s.release()
-            s.live()
-            p.wait_for_function(done, timeout=8000)
-            assert not s.errs, (name, s.errs)
-        finally:
-            s.close()
+    for name, js in PRESSES.items():
+        got = []
+        for on in (False, True):
+            members.first(on)
+            if on:
+                s, p = early_page(chrome, members, "press1" + re.sub(r"\W", "", name), old)
+                before = p.evaluate(ROWS)
+                p.evaluate(js)
+                p.wait_for_timeout(400)
+                assert p.evaluate(ROWS) == before, name
+                s.release()
+                s.live()
+            else:
+                s = Site(chrome, members, "press0" + re.sub(r"\W", "", name))
+                p = s.open()
+                s.live()
+                p.evaluate(js)
+            try:
+                p.wait_for_timeout(900)
+                got.append((s.quiet(), p.evaluate(LOOK), p.evaluate("()=>[...document.querySelectorAll('#hub-rows .h-star')].map(b=>b.getAttribute('aria-pressed'))")))
+                assert not s.errs, (name, s.errs)
+            finally:
+                s.close()
+        assert got[0] == got[1], name
 
 
 def test_no_early_row_outlives_the_members_access(chrome, members):
@@ -491,14 +526,17 @@ def test_a_board_the_member_set_up_is_todays_board(chrome, members):
 def test_a_failed_full_read_changes_no_grade(chrome, members):
     """Rule 10: the early rows stay as they are, an add says why it cannot, and the next good answer takes over."""
     old = today(chrome, members)
-    s, p = early_page(chrome, members, "fail", old)
+    def fresh(d):                                       # a price over five minutes old leaves a board whose refresh failed, as it always did
+        for r in d["records"]:
+            r["offer"]["seen_at"] = datetime.fromtimestamp(members.at - 20, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    s, p = early_page(chrome, members, "fail", old, change=fresh)
     try:
         s.fail = 503
         s.release()
         p.wait_for_timeout(1500)
         rows = [[r[0], re.sub(r"\s+", " ", r[1])] for r in p.evaluate(ROWS)]
         # the stake line leaves while a refresh has failed, as on any board already read (v3 board.js); grade, chance and projection stay
-        grade = lambda t: [re.sub(r" Stake [\d.]+U", "", c).strip() for c in t.split(" | ")][3:5]
+        grade = lambda t: [re.sub(r" Stake [\d.]+U", "", c).strip() for c in t.split(" | ")][4:6]
         assert [r[0] for r in rows] == [r[0] for r in old["rows"]] and [grade(r[1]) for r in rows] == [grade(r[1]) for r in old["rows"]]
         n = len(writes(s))
         p.evaluate("()=>document.querySelector('#hub-rows [data-hub=add]').click()")
@@ -562,11 +600,12 @@ def test_saved_boards_draw_the_same_first_page(engine, members, locale):
     me = json.loads((SAVED / "me.json").read_text(encoding="utf8"))
     seen = [datetime.fromisoformat(r["offer"]["seen_at"].replace("Z", "+00:00")).timestamp() for b in boards.values() for r in json.loads(b)["records"]]
     at, packs, kw = max(seen) + 8, {}, {"me": me, "locale": locale}
+    members.at = at                                     # every answer carries the server's Date
     for sport in SPORTS + ["all"]:
         path = "/" if sport == "cs2" else "/#/board" if sport == "all" else f"/#/board?sport={sport}"
         have = json.loads(boards[sport])["records"] if sport != "all" else True
         if not have:                                    # a sport with no lines: an empty copy says so
-            packs[sport] = {**json.loads(boards[sport]), "first": {"v": 1, "until": at + 80, "sort": "start", "players": 0, "all": True, "counts": {"players": 0, "lines": 0}}}
+            packs[sport] = {**json.loads(boards[sport]), "first": {"v": 1, "until": at + 80, "sort": "start", "players": 0, "all": True, "counts": {"players": 0, "lines": 0, "moved": 0, "starts": []}}}
             continue
         old = today(engine, members, tag="sv", path=path, sport="nba" if sport == "all" else sport, pages=1 if sport == "all" else 3, at=at, boards=boards, **kw)
         if sport != "all":

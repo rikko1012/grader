@@ -495,17 +495,25 @@
   /* the full board's answer waits, unread, until the first cards are painted and their pictures are in (or a press needs it) */
   function firstHold(sport) {
     const b = R.boards[sport];
-    if (!b?.early || b.hurry || document.hidden) return null;
+    if (!b || !b.early && !b.soon || b.hurry || document.hidden) return null;
     return new Promise((res) => {
       let t = 0;
       const done = () => { clearTimeout(t); if (FIRST.holds.get(sport) === done) FIRST.holds.delete(sport); res(); };
       FIRST.holds.set(sport, done);
       t = setTimeout(done, FIRST_PAINT_MS);
-      b.first.shown.then(() => {
+      Promise.resolve(b.soon).then(() => b.first?.shown).then(() => {
+        if (!b.early) return done();
         clearTimeout(t); t = setTimeout(done, FIRST_FACES_MS);
         Promise.resolve(window.scoutFacesSettled).then(done, done);
       });
     });
+  }
+  /* the first page is about to be drawn: a board answer that lands in between waits too. Returns the call that ends it */
+  function firstSoon(sports) {
+    let go;
+    const p = new Promise((done) => { go = done; }), list = sports.map((s) => R.boards[s]).filter(Boolean);
+    list.forEach((b) => { b.soon = p; });
+    return () => { list.forEach((b) => { if (b.soon === p) b.soon = null; }); go(); };
   }
   function firstPainted(sports) {                                  /* after the frame that shows them */
     const on = sports.map((s) => R.boards[s]?.first).filter((p) => p?.painted);
@@ -522,7 +530,7 @@
     await Promise.all(list.map((s) => loadBoard(s)));
     return list.every((s) => R.boards[s].at && !R.boards[s].error);
   }
-  R.first = { on: () => FIRST_ON && !FIRST.off, doc: firstDoc, seed: firstSeed, full: firstFull, clear: firstClear, ask: firstAsk, drop: firstDrop, painted: firstPainted, hurry: firstHurry, changed: null };
+  R.first = { on: () => FIRST_ON && !FIRST.off, doc: firstDoc, seed: firstSeed, full: firstFull, clear: firstClear, ask: firstAsk, drop: firstDrop, soon: firstSoon, painted: firstPainted, hurry: firstHurry, changed: null };
   if (FIRST_ON) {
     document.addEventListener("scout:session-ended", firstClear);
     window.addEventListener("pagehide", firstClear);                /* a page kept for Back never comes back with an early board */
