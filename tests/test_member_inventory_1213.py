@@ -57,6 +57,7 @@ def document(rr=None, book="prizepicks", at=FIXTURE):
 def ready(monkeypatch):
     monkeypatch.setattr(time, "time", lambda: FIXTURE + 1)
     monkeypatch.setattr(lists, "LIVE", {})
+    monkeypatch.setenv("SCOUT_LISTED_KEEP", "0")          # the 225 s of before, second by second; the longer life: test_listed_keep_1223.py
     monkeypatch.setenv("SCOUT_PERIOD_LISTINGS", "1")
     monkeypatch.setattr(api, "_sport_q", lambda *args: "nba")
     monkeypatch.setattr(api, "_adapter", lambda *args: ws)
@@ -121,7 +122,8 @@ def test_period_binding_line_pushes_zero_h2h_and_expiry(monkeypatch):
     assert lists.build("nba", None, src, FIXTURE + lists.FRESH) is None
 
 
-def test_corrupt_duplicate_late_and_other_sport_are_isolated():
+def test_corrupt_duplicate_late_and_other_sport_are_isolated(monkeypatch):
+    monkeypatch.setenv("SCOUT_LISTED_KEEP", "0")
     q = rows()
     doc = document([None, [], *q, q[0], q[0][:11] + [None, True, True, 0]])
     doc["books"] += document(book="underdog", at=FIXTURE - 300)["books"]

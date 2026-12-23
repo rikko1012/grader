@@ -431,6 +431,42 @@ def test_a_new_stake_reaches_the_card_on_the_next_read(browser, v3, monkeypatch)
         c.close()
 
 
+CUT = """names=>{const rows=[...document.querySelectorAll('#hub-rows>tr.pg-card .pc-l2 small')];
+ rows.forEach((s,i)=>{s.innerHTML=['FW',names[i%names.length],'Sun 10:30 AM'].map(x=>`<span>${x}</span>`).join('');s.nextElementSibling.textContent='Shots Attempted';});
+ return rows.flatMap(s=>[...s.children].map(x=>Math.round(x.getBoundingClientRect().right-s.getBoundingClientRect().right)))}"""
+
+
+@pytest.mark.parametrize("width", [320, 402, 768])
+def test_a_long_match_is_never_cut_in_a_word(browser, v3, width):
+    """a 320 px phone read "Everton vs Sunderlar" and "Man United vs Nott'm": the match is wrapped instead"""
+    c, p = nba(browser, v3, width)
+    try:
+        past = p.evaluate(CUT, ["Everton vs Sunderland", "Man United vs Nott\u2019m Forest", "Wanderers vs Newcastle"])
+        assert len(past) >= 21 and max(past) <= 1, past
+        assert p.evaluate("document.documentElement.scrollWidth<=document.documentElement.clientWidth+1")
+    finally:
+        c.close()
+
+
+def test_a_card_drawn_again_is_never_empty_and_keeps_its_photo(browser, v3, monkeypatch):
+    """a card whose figures changed was replaced by one with nothing in it for a frame (content-visibility), then showed the initials again"""
+    c, p = nba(browser, v3, 402)
+    try:
+        p.evaluate("""()=>{const row=()=>document.querySelector('#hub-rows>tr[data-record="nba|prizepicks|o1"]');row().dataset.faceId||(row().dataset.faceId='x');
+          row().querySelector('.u-face').classList.add('v3f-on');window.__face=row().querySelector('.u-face');window.__seen=[];
+          new MutationObserver(l=>{for(const m of l)for(const n of m.addedNodes)if(n.nodeType===1&&n.matches('tr.pg-card'))
+            window.__seen.push([n.dataset.record,n.querySelector('.pc-name').checkVisibility({contentVisibilityAuto:true}),n.contains(window.__face)])}).observe(document.getElementById('hub-rows'),{childList:true})}""")
+        rows = [dict(r, scout=dict(r["scout"], units=.3)) if r["offer"]["offer_id"] == "o1" else r for r in board()]
+        monkeypatch.setattr(sys.modules[__name__], "board", lambda: rows)
+        p.evaluate("document.querySelector('.h-toolbar [data-hub=refresh]').click()")
+        p.wait_for_function("document.querySelector('#hub-rows>tr[data-record=\"nba|prizepicks|o1\"] .pc-stake')?.textContent==='Stake 0.3U'", timeout=15000)
+        seen = p.evaluate("window.__seen")
+        assert seen and all(drawn for _, drawn, _ in seen), seen
+        assert [face for k, _, face in seen if k == "nba|prizepicks|o1"][0], seen
+    finally:
+        c.close()
+
+
 def test_the_form_view_prints_the_boards_stake(browser, v3, monkeypatch):
     """one stake per line: a line the every-prop rule stakes (the model's own stake is 0) read "0U" in the Form view and 0.5U on the board"""
     rows = [dict(r, scout=dict(r["scout"], units_model=0.0)) for r in board()]
