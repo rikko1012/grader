@@ -247,6 +247,7 @@ def autofit(p, day, state, log=print, replay=None):
     icon = sqlite3.connect(Path(Path(ip).as_posix()).resolve().as_uri() + "?mode=ro", uri=True, timeout=30) if Path(ip).exists() else None
     try:
         rows = cal.rows_from_learning(lcon, icon)
+        layer_note = _attach_layer(rows, icon)
     finally:
         lcon.close()
         if icon is not None:
@@ -255,7 +256,10 @@ def autofit(p, day, state, log=print, replay=None):
         return {"skipped": "no cal-mi rows"}
     if replay is not None and replay.current():
         replay.rows = rows  # no copy, released before loading any enriched board rows
-    rep = cal.run_eval(rows)
+    scored = cal.walk(rows)
+    rep = cal.report(scored)                            # = cal.run_eval(rows)
+    today = {r["fid"]: q for r, q, _, _ in scored if "ps3" in r}      # the chance sm3 replaces, for its own check
+    del scored
     prev, prev_src = cal.load(force=True)
     pp = (prev or {}).get("params") or {}
     # a fail streak continues only on weights this job wrote; a manual `fit` (no "autofit" mark) starts it at 0
@@ -267,6 +271,7 @@ def autofit(p, day, state, log=print, replay=None):
     for k, d in dec.items():                            # record why an ON market is still ON after a fail
         if k in obj["params"]:
             obj["params"][k]["autofit"] = {"passed": d["passed"], "fails_in_a_row": d["fails"]}
+    layer_lines = _fit_layer(rows, obj["params"], pp, today)
     obj["sha"] = cal._sha(obj["params"])
     obj = cal.validate(obj)
     _atomic(cal.weights_path(), json.dumps(obj, indent=1))
@@ -282,6 +287,7 @@ def autofit(p, day, state, log=print, replay=None):
                       "fails_in_a_row": d["fails"], "before_source": prev_src, "sha": obj["sha"],
                       # cf-1: what the written parameters are (fitted / prior / identity fallback + why) per mode
                       "status": wp.get("status"), "prov_M": wp.get("prov_M"), "prov_S": wp.get("prov_S")})
+    lines += [dict(x, date=day, at=at, sha=obj["sha"]) for x in layer_lines]
     p["cal_log"].parent.mkdir(parents=True, exist_ok=True)
     with open(p["cal_log"], "a", encoding="utf-8") as f:
         for x in lines:
@@ -292,7 +298,55 @@ def autofit(p, day, state, log=print, replay=None):
             "switched_on": sorted(k for k, d in dec.items() if d["on"] and not d["before"]),
             "switched_off": sorted(k for k, d in dec.items() if d["before"] and not d["on"]),
             "held_on_after_fail": sorted(k for k, d in dec.items() if d["on"] and not d["passed"]),
-            "fails": {k: d["fails"] for k, d in dec.items() if d["fails"]}}
+            "fails": {k: d["fails"] for k, d in dec.items() if d["fails"]},
+            **({"sm3": {**layer_note, "markets": {x["market"]: x["on_after"] for x in layer_lines}}} if layer_note else {})}
+
+
+def _attach_layer(rows, icon):
+    """The sm3 chance beside each settled row it covers (sm3_residual.attach), from the forecast job's own refreshed game history.
+    -> {"rows": n} for the log, None when the layer is switched off. A missing history leaves points on its last parameters."""
+    from . import fwd, sm3_residual
+    if not sm3_residual.enabled():
+        return None
+    hcon, note = None, {}
+    try:
+        hcon = fwd.open_history()
+    except sqlite3.Error as e:
+        note["history"] = type(e).__name__
+    try:
+        note["rows"] = sm3_residual.attach(rows, icon, hcon)
+    except sqlite3.Error as e:                          # today's fit goes on without the layer's
+        note["error"] = f"{type(e).__name__}: {str(e)[:120]}"
+        for r in rows:
+            r.pop("ps3", None)
+    finally:
+        if hcon is not None:
+            hcon.close()
+    return note
+
+
+def _fit_layer(rows, params, prev, today):
+    """Write each live market's sm3 parameters into its own cal-mi entry. The check (sm3_residual._against_today) is against the
+    chance the layer replaces; worse twice in a row (hysteresis, as cal-mi) = the market shows that chance again. No new fit =
+    the last one is kept. The market's own on / off stays the A8a decision above."""
+    from . import sm3_residual
+    old = {k: b for k, p in prev.items() if sm3_residual.block_ok(b := (p or {}).get("sm3"))}
+    for k, b in old.items():
+        if k in params:
+            params[k]["sm3"] = b
+    if not any("ps3" in r for r in rows):
+        return []
+    blocks, rep = sm3_residual.fit_blocks(rows, today)
+    dec = hysteresis({k: rep.get(k) or {} for k in blocks}, {k: old.get(k, {"on": True}) for k in blocks},
+                     {k: b.get("fails", 0) for k, b in old.items()})
+    out = []
+    for k, d in dec.items():
+        params[k]["sm3"] = dict(blocks[k], on=d["on"], fails=d["fails"])
+        r = rep.get(k) or {}
+        out.append({"market": f"{k} {sm3_residual.VERSION}", "n": r.get("scored"), "props": r.get("props"),
+                    "games": r.get("games"), "days": r.get("days"), "verdict": r.get("verdict"), "why": r.get("why"),
+                    "passed": d["passed"], "on_before": d["before"], "on_after": d["on"], "fails_in_a_row": d["fails"]})
+    return out
 
 
 # ============================================================================================ step 2-4: grade check

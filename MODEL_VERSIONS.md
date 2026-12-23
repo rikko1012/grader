@@ -1,5 +1,46 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-22 · sm3-2: Gemini's residual layer on NBA assists and points, off elsewhere (branch `claude/gem-sports-1222`, NOT deployed)
+
+Gemini's sm3-1 (gemini/sports-sm3-1222, edbf9cd5) was measured against the raw sm-1 chance. Members see that chance after cal-mi-1 (NBA) or pa-1b (NFL), so every
+number here compares with the chance, side and letter shown today. Settled PrizePicks + Underdog lines, one per player, game, stat and app; parameters from earlier
+days only. Scripts: cs2_scout_ops/logs/gemini_check_1222/sports_fix (m1 - m5, slips, ret, live3).
+
+**On (`SPORTS_SM3_RESIDUAL=1`, sports service), Nov 22 - Dec 21, 194 games, before -> after:**
+
+| | staked letters won | sides won | log loss x1000 |
+|---|---|---|---|
+| Assists, PrizePicks | 143/300 (47.7%) -> 186/352 (52.8%), +5.2 [+0.7, +9.8] | 451/906 -> 451/900 | -1.5 [-4.0, +1.1] |
+| Assists, Underdog | 394/683 (57.7%) -> 391/665 (58.8%), +1.1 [-0.6, +2.8] | 597/1062 -> 590/1056 | -0.4 [-2.6, +1.8] |
+| Assists, both | 537/983 (54.6%) -> 577/1017 (56.7%), +2.1 [-0.1, +4.4] | 1048/1968 -> 1041/1956 | -0.9 [-3.1, +1.3] |
+| Points, both (Leans, sel-1) | none | 1386/2762 (50.2%) -> 1391/2717 (51.2%), +1.0 [-0.2, +2.2] | -1.3 [-2.2, -0.3] |
+
+- Assists gain in which lines get a letter, not in the side: new letters won 112/195, dropped ones 72/161. Nov 22 - Dec 6: 264/449 -> 278/467. Dec 7 - 21: 273/534 ->
+  299/550. 35 -> 36 letters a night.
+- Auto-build, same dates: Underdog slips 184/696 -> 184/696, back 1.72 -> 1.78 (+0.06 [-0.19, +0.35]). PrizePicks legs 239/424 (56.4%) -> 263/455 (57.8%), slips
+  109/645 -> 107/647, back 0.96 -> 0.80 (-0.16 [-0.46, +0.12]; 6-pick slips 4 -> 1 of 112, the other sizes the same). No gain shown for slips.
+- Board saved 2026-12-23 02:15Z: assists letters 25 -> 22 (Underdog 21 -> 19, PrizePicks 4 -> 3); every other stat the same letters.
+
+**Off, formulas kept in the code (`sm3_residual.LIVE`), with the layer as first written:**
+
+- Rebounds: letters 720/1218 (59.1%) -> 435/762 (57.1%). Threes: 954/1573 (60.6%) -> 744/1209 (61.5%), log loss worse. Both formulas only shrink the raw chance, a
+  weight cal-mi already fits itself.
+- NFL, all five stats, Nov 22 - Dec 19: favoured side 2507 -> 2471 of 4793, letters 179/315 (56.8%) -> 42/68; Unders 61% -> 75% of sides. Receptions with sm3 in place of
+  pa-1b: 179/315 -> 244/426 (57.3%), the same rate, and Dec 1 - 19 86/154 (55.8%) -> 118/220 (53.6%); refitted day by day its lines at 53.5%+ win 388/743 (52.2%).
+
+**How it is served now:**
+
+- The saved sm-1 forecast no longer changes. The layer feeds cal-mi, and cal-mi's parameters for these two stats are refitted on the sm3 chance by the daily job
+  (`cal_mi.json`, `sm3` beside today's numbers). Until the first daily fit: today's live parameters plus a committed difference (`cal_sm3_default.json`); the same
+  start fitted on data before Nov 22 and never refitted gives assists 565/997 (56.7%).
+- That removes the bugs found in the review: the `+sm3-1` version mark that dropped the minutes projection (446 of 520 lines) and Auto-build results, the double
+  correction, raw and sm3 chances mixed in the daily fit, holds that read a shrunk chance, replays that did not reproduce, a changed data version with the switch off.
+- Points read this season's average and the last five games played, as the formula was fitted, not the last 82 games across seasons. Alternates use their main line's terms.
+- The daily job also compares the layer with the chance it replaces; worse with 95% certainty two days in a row = that stat shows today's chance again
+  (`cal_mi_log.jsonl`, "nba:assists sm3-2").
+- **Rollback:** `SPORTS_SM3_RESIDUAL=0`: 0 of 16,463 replayed lines differ from today, no refit needed.
+- **Known limit:** the replay's book prices are thinner than production's (cal-mi weighs books 0.77 there, 0.92 live), so the live gain may be smaller.
+
 ## 2026-12-22 · ungate-1222: no waiting periods; the averaged tennis chance; college football from starts (owner directive; branch `claude/ungate-models-1222`, NOT deployed)
 
 - **Owner, 2026-12-22 (verbatim):** "whatever release gates you have up i need you to GET RID OF THEM ALL". Upgrades that did better on past results go on; the ones that did worse stay off.

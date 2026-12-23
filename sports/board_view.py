@@ -1161,13 +1161,14 @@ def price_age_hold(league, x, platform, seen, now):
 CAL_MODELS = ("sm-1",)                                 # mi-1 already uses the market; market-only views never change
 
 
-def calibrated(league, stat, po, pu, pp, model, mkc):
+def calibrated(league, stat, po, pu, pp, model, mkc, line=None, sm3=None):
     """THE displayed Grader chance at one quote. pc-1 (sports/model/chance_cal.py, owner decision 2026-11-05) first:
     every NBA / NFL sm-1 view (own forecast or line read) prints its chronologically fitted, held-out-tested calibrated
     chance; it supersedes cal-mi-1 for display while on. SPORTS_CHANCE_CAL=0 (or no valid pc-1 parameters) -> the
     previous rule: cal-mi-1 (sports/model/cal.py adjust) with the mv-1 market chance at that quote, then for NBA
     assists only ac-2 (sports/model/ac2.py, NBA_ASSISTS_CAL2), or None (raw chance shown). Every surface (board, cards, compare, sheets, slips, tracked picks, EV) reads the quote's `ca`
-    written from this; the raw chance stays in the immutable forecast record and in ca["raw"]."""
+    written from this; the raw chance stays in the immutable forecast record and in ca["raw"].
+    line, sm3 (the row's sm3_residual.row_inputs): for a market sm3 is live on, cal-mi reads the sm3 chance of this line."""
     if model not in CAL_MODELS or po is None or pu is None:
         return None
     try:
@@ -1177,9 +1178,16 @@ def calibrated(league, stat, po, pu, pp, model, mkc):
             return ca
     except Exception:                                   # noqa: BLE001 - a calibration error never breaks a snapshot
         pass
+    ps3 = None
+    if sm3:
+        try:
+            from .model import sm3_residual
+            ps3 = sm3_residual.chance(league, stat, line, sm3, po, pu)
+        except Exception:                               # noqa: BLE001 - a layer error shows the previous chance
+            pass
     try:
         from .model import cal
-        ca = cal.adjust(league, stat, po, pu, pp, mkc)
+        ca = cal.adjust(league, stat, po, pu, pp, mkc, ps3=ps3)
         if ca:
             return ca
         if cal.input_problem(po, pu, pp) and cal.market_on(league, stat):

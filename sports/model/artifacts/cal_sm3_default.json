@@ -1,0 +1,30 @@
+{
+ "version": "sm3-2",
+ "note": "What the cal-mi fit on the sm3 chance adds to the fit on the raw chance, same 46,484 settled NBA forecasts (Oct 23 - Dec 21 2026). Used until the first daily fit writes its own parameters.",
+ "fitted_through": "2026-12-21",
+ "sha": "28f4814f21129b90",
+ "add": {
+  "nba:assists": {
+   "M": [
+    0.015732,
+    0.149272,
+    0.003547
+   ],
+   "S": [
+    0.032208,
+    0.371465
+   ]
+  },
+  "nba:points": {
+   "M": [
+    0.051823,
+    0.512929,
+    -0.004566
+   ],
+   "S": [
+    0.032806,
+    0.40878
+   ]
+  }
+ }
+}

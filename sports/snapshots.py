@@ -50,6 +50,7 @@ from . import (availability, board_read, board_view, cache, capabilities, config
 from offer_contracts.projection_hold import initial_reason
 from .names import team_abbr
 from . import started_games
+from .model import sm3_residual
 from .contracts import (ContractError, Event, Membership, SourceId, StatObservation, from_dict, now_utc, parse_utc,
                         utc)
 
@@ -1411,6 +1412,9 @@ def build(con, league, now=None, base=None, history=True, results=True):
             av = av_code(pid, r["event_id"])
             if av:
                 av_held[av] = av_held.get(av, 0) + 1
+            sm3 = sm3_residual.row_inputs(league, r, games, forecasts, events[r["event_id"]][1].start_utc)
+            if sm3:                                      # kept on the row: the player file's own readers use the same inputs
+                r["sm3"] = sm3
             log = guard_row(league, r, forecasts, vrows.get(r["key"]) if history else None, now, avail=av, opens=opens,
                             counts=ue_counts)
             if events[r["event_id"]][1].start_utc > now:      # the admin log lists games still on the board
@@ -1700,7 +1704,7 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, cou
         vpp = _view_push(q, forecasts, fid)
         ca = (nflpa.adjust(row["stat"], po, pu, vpp, mu, line, id(q) in pa_main, pa_ref)
               if pa_on and nflpa.on(league, row["stat"], model) else None)
-        ca = ca or board_view.calibrated(league, row["stat"], po, pu, vpp, model, mkc)
+        ca = ca or board_view.calibrated(league, row["stat"], po, pu, vpp, model, mkc, line, row.get("sm3"))
         calfb = board_view.cal_unfitted(league, row["stat"], po, pu, vpp, model, ca)     # cf-1
         if ca:                                           # cal-mi-1 (REGISTER A8): every surface shows this chance
             ca["f"] = fid
@@ -1850,7 +1854,7 @@ def as_shown_entries(league, board_rows, forecasts, shown_at):
                                           ("hold", x.get("v") if held else None), ("n4", x.get("n4")),
                                           ("pbasis", board_view.PBASIS_VERSION if x.get("pbasis") else None),
                                           ("pb", board_view.PB_VERSION if x.get("pb") else None), ("cf", x.get("cr")),
-                                          ("cal", (ca or {}).get("v")), ("gp", x.get("gp")), ("cw", x.get("wh")),
+                                          ("cal", (ca or {}).get("v")), ("sm3", (ca or {}).get("sm3")), ("gp", x.get("gp")), ("cw", x.get("wh")),
                                           ("ga", x.get("ga"))) if v}
             out.append({"forecast_id": fid, "record_id": rid, "platform": q.get("platform"), "league": league,
                         "stat": r.get("stat"), "line": q.get("line"), "source": "board", "side": side, "grade": grade,
@@ -1918,6 +1922,10 @@ def write_cal_index(root, base_meta, board_rows):
                           "quotes": sum(1 for v in idx.values() if str(v.get("v") or "").startswith(ac2.VERSION + ":"))}
     except Exception as e:                              # noqa: BLE001 - never breaks the snapshot
         summary["ac2_error"] = type(e).__name__
+    if sm3_residual.enabled():
+        summary["sm3"] = {"version": sm3_residual.VERSION, "quotes": sum(1 for v in idx.values() if v.get("sm3")),
+                          "markets": sorted(k for k, p in ((obj or {}).get("params") or {}).items()
+                                            if sm3_residual.LIVE.get(tuple(k.split(":"))) and sm3_residual.block(k, p))}
     # A9a 6: persist the shown (calibrated) chance beside the offer's OWN forecast (a line read's chance belongs to
     # another line's record, so it is never stored); first write wins; never breaks the snapshot
     items = [(q["cal"].get("f"), r.get("stat"), q.get("line"), q["cal"]) for r in board_rows

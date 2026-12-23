@@ -228,8 +228,6 @@ def nba_frame(con, h_min=5, h_rate=20, upcoming=None, as_of=None, absences=None,
     with np.errstate(all="ignore"):
         df["l10_min"] = np.nanmean(lag_min, axis=1)
         df["l5_min"] = np.nanmean(lag_min[:, :5], axis=1)
-        df["l5_pts"] = np.nanmean(lag_matrix(df["pts"], gs, 5), axis=1)
-        df["szn_pts"] = roll_prior(df["pts"], gs, 82, 1)
         fga5 = lag_matrix(df["fga"], gs, 5)
         df["l5_fga_pm"] = np.nansum(fga5, axis=1) / np.maximum(np.nansum(lag_min[:, :5], axis=1), 1)
         df["starter_lag"] = gshift(df["starter"], gs, 1)
