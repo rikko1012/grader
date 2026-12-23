@@ -11,7 +11,8 @@ SPORTS_BOARD_KEEP_1223 (default on; 0 = every build works everything out again).
                (compared by row id: a row never changes and its id is never used again) = the same games, read back from there.
 Every file a build writes is the same byte for byte. Another slate, another code version, an unreadable or odd file, a missing
 row or a clock that went back = worked out again; and everything is, whatever the files say, every
-SPORTS_BOARD_KEEP_FULL_S (3 h).
+SPORTS_BOARD_KEEP_FULL_S (3 h). The same switch lets a board row with several lines read each book quote once
+(market_view.book_list, `once`).
 
 SPORTS_BOARD_NEWEST_1223 (default on; 0 = the build carries what was stored when its process started).
   pinned()     the build's clock is read together with ONE view of the store, held until the offers are read. A read that is
@@ -22,6 +23,7 @@ SPORTS_BOARD_NEWEST_1223 (default on; 0 = the build carries what was stored when
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import marshal
@@ -103,6 +105,7 @@ def _drop(path):
         pass
 
 
+@functools.lru_cache(maxsize=1)
 def _code():
     """Digest of the code whose answers are kept: a release works everything out again."""
     h = hashlib.blake2b(f"{VERSION}|{sys.version}".encode(), digest_size=16)

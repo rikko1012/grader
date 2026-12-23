@@ -293,3 +293,47 @@ def test_the_command_takes_its_time_from_the_store(clock, tmp_path, monkeypatch)
     monkeypatch.setenv("SPORTS_BOARD_NEWEST_1223", "0")
     snapshots.main(["build", "nba"])
     assert seen == [None, "2026-10-23T21:00:00Z", "2026-10-23T21:30:00Z"]
+
+
+@pytest.mark.parametrize("strict", ["0", "1"])
+@pytest.mark.parametrize("count_hardrock", ["0", "1"])
+def test_a_row_with_several_lines_reads_each_book_quote_once_and_says_the_same(monkeypatch, strict, count_hardrock):
+    import random
+    from sports import market_view
+    from sports.contracts import SideQuote
+    from sports.model import market
+    monkeypatch.setattr(market, "sighting_cap_on", lambda: strict == "1")
+    monkeypatch.setenv("SPORTS_HARDROCK_COUNT", count_hardrock)
+    rnd, asked, lines = random.Random(7), {"0": 0, "1": 0}, set()
+    real, which = market.quote_prob, ["0"]
+
+    def counted(*a, **k):
+        asked[which[0]] += 1
+        return real(*a, **k)
+    monkeypatch.setattr(market, "quote_prob", counted)
+    when = ["2026-10-23T19:30:00Z", "2026-10-23T19:55:00Z", "2026-10-23T20:00:00Z", "2026-10-23T20:02:00Z", "2026-10-23T20:09:00Z"]
+    for _ in range(150):
+        items = []
+        for k in range(rnd.randint(1, 22)):
+            pf = rnd.choice(["prizepicks", "underdog", "fanduel", "betrivers", "unibet_au", "bovada", "hardrockbet", "kalshi", "polymarket", "nobody"])
+            line = rnd.choice([19.5, 20.5, 20.5, 21.5, 22.0, 24.5])
+            if pf == "kalshi":
+                o = h.kalshi_rung(line, 0.4, rnd.choice([0.43, 0.6]), oid=f"kalshi:{k}")
+            else:
+                price = {"price_format": "decimal", "price": rnd.choice([1.8, 1.9, 2.1])} if pf not in ("prizepicks", "underdog") else {}
+                sides = (SideQuote("over", True, **price), SideQuote("under", rnd.random() < .8, **(price if rnd.random() < .8 else {})))
+                variant = {"prizepicks": rnd.choice(["standard", "goblin"]), "underdog": rnd.choice(["balanced", "one_sided"])}.get(pf, "main")
+                o = h.offer(platform=pf, oid=f"{pf}:{k}", line=line, sides=sides, variant=variant)
+            seen, stored = rnd.choice(when), rnd.choice(when[:4])
+            o = replace(o, observed_at=min(seen, stored), known_at=stored, source_updated_at=rnd.choice([None, *when]),
+                        promotional=rnd.random() < .05, player_id=rnd.choice([o.player_id] * 9 + [BRUNSON]))
+            items.append((f"r{k}", o, {"known_at": stored, "last_seen_at": rnd.choice([None, seen]), "last_source_updated_at": rnd.choice([None, *when])}))
+        targets = [(rid, o) for rid, o, _ in items if o.platform != "kalshi" and rnd.random() < .7]
+        lines.add(len({o.line for _, o in targets}))
+        got = {}
+        for flag in ("0", "1"):
+            monkeypatch.setenv("SPORTS_BOARD_KEEP_1223", flag)
+            which[0] = flag
+            got[flag] = market_view.row_view(targets, items, h.event(), h.T0, "nba", 0.02, fallback=True)
+        assert got["0"] == got["1"] and repr(got["0"]) == repr(got["1"])
+    assert max(lines) >= 4 and 0 < asked["1"] < asked["0"] / 2
