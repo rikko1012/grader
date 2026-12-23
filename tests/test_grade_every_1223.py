@@ -1,9 +1,11 @@
 """ap-1 (grade_every): every line a member can take carries a grade and a stake; everything that picks keeps the model's own.
 Owner 2026-12-23: "we need to have every single player prop available with a model grade and stake"."""
 import copy
+import gc
 import json
 import threading
 import time
+import weakref
 
 import pytest
 
@@ -177,6 +179,29 @@ def test_one_copy_per_board_and_the_last_one_while_the_next_is_made(monkeypatch)
     b3 = body(row(3))
     g._OUT["nba", None]["next_at"] = NOW - g.SERVE_OLD_S - 1                                      # too old: made before it is served
     assert set(read(g.board_body("nba", b3))) == {"o3"}
+
+
+def test_opened_cards_never_keep_old_boards_in_memory():
+    """Dec 23: every opened card kept the 20 MB board it was made from; 200 cards from changing boards took the site down."""
+    class Board(bytes):                                       # bytes take no weak reference, something they carry does
+        pass
+
+    class Tag:
+        pass
+    alive, marks = [], []
+    for n in range(12):
+        b = Board(body(row(1, line=20.5 + n)))
+        b.tag = Tag()
+        alive.append(weakref.ref(b.tag))
+        g.board_body("nba", b, wait=True)
+        card = json.dumps({"record": row(1, line=20.5 + n), "books": []}).encode()
+        assert g.card_body("nba", "underdog", f"o{n}", card) != card
+        marks.append(g.mark("nba"))
+        del b
+    gc.collect()
+    assert sum(r() is not None for r in alive) == 1           # the board of now, and no other
+    assert len(set(marks)) == 12 and all(isinstance(m, int) for m in marks)
+    assert len(g._CARDS) == 12
 
 
 def test_a_body_it_cannot_read_goes_out_as_it_was(monkeypatch):
