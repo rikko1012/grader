@@ -431,3 +431,30 @@ def test_lol_lines_keep_the_facts_their_own_check_found_and_print_the_boards_num
         got, s = one(ap, r), r["scout"]
         assert got["current"]["shown"]["units"] == s["units"] and got["current"]["shown"]["grade"] == s["grade"], got
         assert not {p["code"] for p in got["problems"]} & {"display_mismatch", "chance_withheld", "not_gradable", "no_forecast"}, got["problems"]
+
+
+# ---------------------------------------------------------------------------------------------------------------- the watch on tracked picks
+def test_the_watch_and_the_slips_facts_read_the_row_members_see(ap, monkeypatch):
+    """Found on a screenshot: a tracked first quarter line was called "no longer listed" while the board showed it."""
+    import distinct_api
+    r = pick(ap, "points", "prizepicks", period="q1")
+    rid = tracked(ap, wire(r))
+    events = lambda: [e for e in distinct_api.events_for(server, "u1") if e["receipt_id"] == rid]
+    assert events() == []
+    legs = [dict(wire(r), event_id=r["event"]["id"], player_key=r["player"]["key"], stat="points", period="q1")]
+    fact = distinct_api._facts(server, legs)[0]["legs"][0]
+    assert fact["state"] == "same" and fact["on_side"] and fact["chance"] == r["scout"]["p_side"]
+    real = et._find
+
+    def moved(srv, sport, book, row):
+        got = real(srv, sport, book, row)
+        return dict(got, rec=dict(got["rec"], offer=dict(got["rec"]["offer"], line=8.5))) if row == r["offer"]["offer_id"] else got
+    monkeypatch.setattr(et, "_find", moved)
+    assert [(e["kind"], e["line_now"]) for e in events()] == [("line_moved", 8.5)] or events()[0]["kind"] == "line_moved"
+    monkeypatch.setattr(et, "_find", lambda *a: False)                       # the app's list cannot be read: nothing is said
+    assert events() == [] and distinct_api._facts(server, legs)[0]["legs"][0]["state"] == "unknown"
+    monkeypatch.setattr(et, "_find", lambda *a: None)                        # the app took it down
+    assert distinct_api._facts(server, legs)[0]["legs"][0]["state"] == "gone"
+    monkeypatch.setattr(et, "_find", real)
+    grade_every.reset()                                                      # after a restart, until the board is graded again
+    assert events() == [] and distinct_api._facts(server, legs)[0]["legs"][0]["state"] == "unknown"

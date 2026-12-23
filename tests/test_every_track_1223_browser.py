@@ -109,6 +109,9 @@ def way(browser, env, monkeypatch, sport, r, size, settle, from_card=False):
         pick.first.locator("button[data-u=pick]").click()
         open_ = p.locator("#hub-picks-body .u-pick-body").inner_text()
         assert f"{s['units']:g}U on {word}" in open_ and (grade or "Lean") in open_, open_
+        p.wait_for_timeout(800)
+        page = p.locator("#hub-picks-section").inner_text()
+        assert "no longer lists" not in page and "side is now" not in page, page
         no_h_scroll(p)
         shot(p, f"et-pick-{sport}-{size['width']}")
         final = settle()

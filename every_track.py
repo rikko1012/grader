@@ -104,6 +104,38 @@ def _warm(srv, sport, snap):
         wa._member_body(sport, snap["body"], snap)
 
 
+class MemberBoard:
+    """distinct_core.Board for the slip's facts and the watch on tracked picks: the rows an app lists beside the board are found too,
+    and a row is read as members see it (seen). Before, a tracked first quarter line was called "no longer listed" while the board
+    showed it, and Grader's side was compared with the copy only the pickers read."""
+
+    def __init__(self, srv, sport, board):
+        self.srv, self.sport, self.board, self._out = srv, sport, board, {}
+        self.by_ident, self.by_label, self.events, self.by_offer = board.by_ident, board.by_label, board.events, self
+
+    def get(self, key):
+        rec = self.board.by_offer.get(key)
+        if rec is not None or not str(key[1]).startswith("i-"):
+            return rec
+        if key not in self._out:
+            self._out[key] = _find(self.srv, self.sport, *key)
+        return self._out[key]["rec"] if self._out[key] else None
+
+    def unread(self, key):
+        """The app's list could not be read just now: nothing is said about this line."""
+        return self._out.get(key) is False
+
+    def seen(self, rec):
+        return member_record(self.srv, self.sport, rec) or rec
+
+
+def member_board(srv, sport, board):
+    """board itself with the layer off, None while this sport's grades are not made yet (after a restart nothing is said)."""
+    if board is None or not on():
+        return board
+    return MemberBoard(srv, sport, board) if grade_every.mark(sport) is not None else None
+
+
 # ------------------------------------------------------------------------------------------------------------------- the check
 def _side_p(sc, side):
     return sc.get("p_over") if side == "over" else sc.get("p_under")
