@@ -498,12 +498,11 @@ def test_a_part_that_is_missing_from_the_report_ends_nothing(watch):
 def test_a_row_that_only_falls_silent_stays_open_for_a_day(watch):
     def late(f, now):
         OLD["nba_underdog"](f, now, now - T0 + 3 * H)
-        f["ops"]["board_builds"]["nba"]["counts"].update(events=2)      # two games: too few to say that a list was cut off
     watch.broken = late
     watch.look(3)
 
     def silent(f, now):
-        late(f, now)
+        f["ops"]["board_builds"]["nba"]["counts"].update(events=2, markets=40)      # a few lines of others: too few to say that its list was cut off
         del f["ops"]["board_builds"]["nba"]["freshness"]["source"]["underdog"]
     watch.broken, at = silent, watch.now
     assert watch.look(D // LOOK - 1)["nba_underdog"] == sw.Seen("off", None, "No lines listed")
@@ -743,6 +742,43 @@ def test_the_first_games_after_a_break_have_no_lines_for_days(watch):
     watch.look(5 * D // LOOK)
     watch.broken = listed("nba", 7, 0, ())
     assert watch.look(40 * H // LOOK)["nba_board"].level == "look" and watch.told() == []
+
+
+def _cs2(underdog, prizepicks):
+    return lambda f, now: (stage(f, "feed_underdog").update(lines=underdog), stage(f, "feed_prizepicks").update(lines=prizepicks))
+
+
+def test_the_last_cs2_matches_of_a_day_are_no_alarm(watch):
+    """Four matches begin at once and nobody knows tomorrow's: both apps end together. No message, not even after a release that evening."""
+    watch.broken = _cs2(240, 220)
+    watch.look(3)
+    watch.broken = _cs2(0, 0)
+    seen = watch.look(3 * H // LOOK)
+    assert {seen[k].level for k in ("cs2_underdog", "cs2_prizepicks")} == {"look"} and "All 240 lines went at once" in seen["cs2_underdog"].note
+    restart(watch)
+    assert watch.look(9 * H // LOOK)["cs2_underdog"].level == "look" and watch.told() == []
+    seen = watch.look(12 * H // LOOK)
+    assert seen["cs2_underdog"] == sw.Seen("off", None, "No lines listed for a day") and watch.told() == []
+    watch.broken = _cs2(90, 0)
+    watch.look()
+    assert "cs2_underdog" not in sw.state()["mem"]["first"] and watch.look()["cs2_underdog"].level == "good"
+
+
+def test_cs2_lines_that_are_gone_after_a_release_are_told(watch):
+    """Both apps at once here too, but between the last lines and none the site started again."""
+    watch.broken = _cs2(240, 220)
+    watch.look(3)
+    restart(watch)
+    watch.broken = _cs2(0, 0)
+    assert watch.look(2)["cs2_underdog"].level == "look", "the first reads of a new process may take their time"
+    watch.look(H // LOOK)
+    assert [(k, i) for k, i, _ in watch.told()] == [("wrong", "cs2_underdog"), ("wrong", "cs2_prizepicks")]
+    restart(watch)
+    watch.look(2 * H // LOOK)
+    assert len(watch.told()) == 2 and set(sw.state()["open"]) >= {"cs2_underdog", "cs2_prizepicks"}, "the next release does not make it fine"
+    watch.broken = None
+    watch.look(4)
+    assert [k for k, _, _ in watch.told()] == ["wrong", "wrong", "over", "over"]
 
 
 def test_an_app_whose_lines_leave_the_board_is_late_and_then_wrong(watch):

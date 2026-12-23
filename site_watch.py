@@ -394,13 +394,22 @@ def read_checks(doc, mem, now, up_s):
             out[rid] = Seen("unknown", None, "No good read seen yet")
         else:                                           # a warning without an age (e.g. "no Underdog read in 15 minutes") is no more than that
             out[rid] = Seen("look" if c.get("state") == "warn" or not BY_ID[rid].wrong_s else "wrong", None, "No good read since the restart")
-    for rid in ("cs2_underdog", "cs2_prizepicks"):      # read on time, and nothing on it although a whole day of matches was there
-        for_s, n = _emptied(mem, rid, _num(_d(checks.get(STAGE[rid])).get("lines")), at, MIN_LINES) or (0, 0)
+    sizes, first = {rid: _num(_d(checks.get(STAGE[rid])).get("lines")) for rid in ("cs2_underdog", "cs2_prizepicks")}, mem.setdefault("first", {})
+    for rid, size in sizes.items():                     # read on time, and nothing on it although many matches were there
+        for_s, n = _emptied(mem, rid, size, at, MIN_LINES) or (0, 0)
+        if size:
+            first.pop(rid, None), first.pop(f"{rid}_new", None)
+        elif size == 0 and rid not in first:
+            first[rid] = at
+            if at - for_s < now - up_s:                 # a new process: the site started between the last lines and the first look without any
+                first[f"{rid}_new"] = at
+        # Both apps at once: the day's last matches have begun, several at the same time. After a release our reading may have broken with it.
+        ended = not any(sizes.values()) and f"{rid}_new" not in first
         if n and for_s >= DAY and out[rid].level == "good":
             out[rid] = Seen("off", None, "No lines listed for a day")      # nothing got better: never told as over
         elif n and for_s < DAY and out[rid].level in ("good", "look"):
             gone = by_age(rid, for_s, f"All {n} lines went at once")
-            out[rid] = gone._replace(level="look") if gone.level == "good" else gone
+            out[rid] = gone._replace(level="look") if gone.level == "good" or ended else gone
 
     for rid, stages in STAGES.items():
         late, known = [], 0
