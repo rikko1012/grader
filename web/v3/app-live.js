@@ -68,8 +68,8 @@
   }
 
   /* ---------------------------------------------------------------- 2. no connection */
-  /* Only a board read the network lost, twice, counts, or the phone itself saying so: a server that answers, whatever it says, is
-     handled by the page as on the site. The page asks for a board with the mark of the copy it holds (If-None-Match); without a
+  /* Only a board read the network lost, twice, with no answer to one small question either, counts, or the phone itself saying so: a
+     server that answers, whatever it says, is handled by the page as on the site. The page asks for a board with the mark of the copy it holds (If-None-Match); without a
      connection that copy is still the last one there is, so the answer is "not changed" and nothing on screen goes away.
      A slow server is no lost connection. The page stops a read by itself after 15 s: that one is not asked again and nobody is told
      "No connection"; the lines stay, the header says from when they are once that is some minutes ago, and the page asks at its own next
@@ -147,7 +147,11 @@
     function stopped() { if (!page || !page.aborted) return false; late(); return true; }
     if (!board || !how || !how.headers || !how.headers['If-None-Match']) { real(p).then(ok, function () { if (board) stopped(); }); return p; }
     function same() { return new Response(null, {status: 304}); }
-    function lost() { down(); return same(); }
+    /* one small question tells whether the server is there. It answers: only the boards do not come, it is behind and not gone */
+    function lost() {
+      if (off || navigator.onLine === false) { down(); return same(); }
+      return Promise.race([real(ask.call(W, '/site.webmanifest', {cache: 'no-store'})), wait(8000).then(function () { throw 0; })]).then(late, down).then(same);
+    }
     return real(off ? Promise.race([p, wait(4000).then(function () { throw 0; })]) : p).then(ok, function (e) {
       if (stopped()) return same();
       if (off || navigator.onLine === false || e instanceof Response || twice[key]) return lost();

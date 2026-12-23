@@ -454,8 +454,7 @@ def test_a_server_out_of_reach_is_found_again(phone, how):
         if b.mode == "ok":
             return route.fulfill(status=200, body="{}") if "webmanifest" in route.request.url else route.fallback()
         return route.abort("connectionrefused") if how == "lost" else route.fulfill(status=502, content_type="text/html", body="<h1>Bad Gateway</h1>")
-    for part in ("**/api/**", "**/site.webmanifest"):
-        p.route(part, gone)
+    p.route("**/*", gone)
     for _ in range(50):                                                       # the page asks for the NBA every two minutes, on a round of half a minute
         seconds(p, 5, 5)
         if p.evaluate(LINE).startswith("Offline"):
@@ -510,14 +509,14 @@ def test_it_never_asks_a_struggling_server_for_more_than_the_page_itself(phone, 
         assert rows and not p.errors
     assert 1 <= asked["1"] <= asked["0"], asked
     assert all(same for _, _, same in seen)                                   # the lines never leave the screen
-    if how == "slow":                                                         # slow is not lost: nobody is told so, and lines that are minutes old say from when
-        assert not any("Offline" in line or say for line, say, _ in seen), seen
-        assert re.match(r"^Lines from \d+:\d\d\s[AP]M$", seen[-1][0]) and "Lines from" not in seen[0][0], seen
-        b.mode = "ok"
-        seconds(p, 18)                                                        # a question that is still open is given up first
-        p.locator("#u-hub .h-refresh").first.dispatch_event("click")
-        p.wait_for_function(f"!{LINE}.startsWith('Lines from')")
-        assert p.evaluate(ROWS) == rows and not p.errors
+    # a server that is behind is not gone: nobody is told "No connection" (or "Connected again" a moment later), and lines that are minutes old say from when
+    assert not any("Offline" in line or say for line, say, _ in seen), seen
+    assert re.match(r"^Lines from \d+:\d\d\s[AP]M$", seen[-1][0]) and "Lines from" not in seen[0][0], seen
+    b.mode = "ok"
+    seconds(p, 18)                                                            # a question that is still open is given up first
+    p.locator("#u-hub .h-refresh").first.dispatch_event("click")
+    p.wait_for_function(f"!{LINE}.startsWith('Lines from')")
+    assert p.evaluate(ROWS) == rows and not p.errors
 
 
 # ---------------------------------------------------------------- back from the background
