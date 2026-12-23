@@ -23,14 +23,15 @@ open showed "No grade" and no stake: 14,730 of 18,843 board lines at 08:17Z on D
 | NBA, book prices | 6,000 | 54.5% | - | 57.0% of 1,024 | 56.5% of 757 | 53.7% of 3,032 |
 | NBA, model + books | 6,000 | 54.1% | - | 57.9% of 1,137 | 54.2% of 792 | 53.3% of 2,884 |
 | NBA, own results only | 6,000 | 53.2% | - | 52.2% of 134 | 57.9% of 451 | 52.8% of 5,347 |
-| NFL, book prices | 2,477+ | | 65.2% of 468 | 52.9% of 874 | 51.5% of 1,135 | |
-| NFL, model + books | 8,160 | 53.9% | 64.3% of 473 | 52.0% of 890 | 52.0% of 1,158 | 52.8% |
-| NFL, own results only | | 48.7% | - | - | - | all Leans |
-| tennis, Underdog prices | 4,075 | 55.2% | - | - | - | all Leans |
-| CS2, own results only | 9,000 | 50.3% | - | - | - | all Leans |
+| NFL, book prices | 8,160 | 53.1% | 65.2% of 468 | 52.9% of 874 | 51.5% of 1,135 | 53.2% of 4,885 |
+| NFL, model + books | 8,160 | 53.9% | 64.3% of 473 | 52.0% of 890 | 52.0% of 1,158 | 52.8% of 4,799 |
+| NFL, own results only | 8,160 | 50.7% | - | 60.3% of 554 | 54.0% of 1,105 | 48.3% of 6,219 |
+| tennis, Underdog prices | 4,075 | 56.5% | - | - | - | all Leans |
+| tennis, own results only | 4,075 | 53.7% | - | - | - | all Leans |
+| CS2, own results only | 6,000 | 49.4% | - | - | - | all Leans |
 
-- **Honest limits:** a standard two-pick needs 57.7% (PrizePicks) or 53.5% (Underdog). Most new grades are Leans near a coin flip; the A and B rows made from
-  book prices are the useful ones. One-sided Overs at the standard payout won 40-44%, which is why they read D.
+- **Honest limits:** a standard two-pick needs 57.7% (PrizePicks) or 53.5% (Underdog). Most new grades are Leans near a coin flip. NBA B rows and NFL A rows from
+  book prices won clearly more; NFL B and C rows (33 games) won no more than Leans. One-sided Overs at the standard payout won 40-44%, which is why they read D.
 - **Undo:** `SCOUT_GRADE_EVERY=0` on cs2-scout: the answers are the same objects as before. Scripts: cs2_scout_ops/logs/grade_all_1223.
 
 
