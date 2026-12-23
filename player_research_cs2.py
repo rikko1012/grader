@@ -26,7 +26,11 @@ PLAYER_GAMES = 60
 DAYS = 120
 TTL = 600
 SLOTS = threading.BoundedSemaphore(2)
-_MEM = membudget.BudgetLRU("supplemental_hltv", 12, max_items=64)
+# cards-1222: a 79-row board needs one entry per team pair and about three per player (own games, prices, lines), more than the
+# 64 entries it was held to. Same 12 MB.
+_MEM = membudget.BudgetLRU("supplemental_hltv", 12, max_items=512)
+_EARLY = threading.local()                    # .on: card_ready's thread, which reads an entry again EARLY_S before a member would have to
+EARLY_S = 270
 SCOPES = {"map1": 1, "maps12": 2, "maps13": 3}
 METRICS = ("kills", "deaths", "assists", "hs")
 # Rank BEFORE the game only. A missing snapshot stays missing. A partial round-by-round capture,
@@ -157,6 +161,9 @@ def _cached(key, ttl, read):
     """Do not evict normal HLTV player cards with multi-game research batches.
     A second reader gives the lead read one second and otherwise uses the ordinary card.
     """
+    if getattr(_EARLY, "on", False):
+        ttl = max(ttl / 4, ttl - EARLY_S)
+
     def get():
         cached = _MEM.get(key)
         if cached is not None and 0 <= time.monotonic() - cached[0] < ttl:
