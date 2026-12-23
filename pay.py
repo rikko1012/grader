@@ -52,6 +52,7 @@ _LOCK = threading.Lock()
 _PAYMENT = re.compile(r"pay_[A-Za-z0-9]{6,64}\Z")
 _ICONS = {"succeeded": '<path d="m5 12.500 4.500 4.500L19 7.500"/>', "pending": '<path d="M12 6.500V12l3.500 2.500"/><circle cx="12" cy="12" r="8.500"/>',
           "failed": '<path d="M12 6.500v6.500M12 17v.1"/>', "canceled": '<path d="m7 7 10 10M17 7 7 17"/>',
+          "confirm": '<rect x="6" y="11" width="12" height="8.500" rx="2.500"/><path d="M8.500 11V8.300a3.500 3.500 0 0 1 7 0V11"/>',
           "unknown": '<path d="M9.200 9.300a2.900 2.900 0 1 1 4 2.700c-.8.4-1.200.9-1.200 1.800M12 17.200v.1"/>'}
 OUT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.500 16.500 16.500 7.500M9 7.500h7.500V15"/></svg>'
 
@@ -114,6 +115,8 @@ def panel(state, plan, where) -> str:
                         [("See it on Whop", MEMBERSHIPS, OUT), signin]),
             "failed": ("That payment did not go through.", "Try again with the same plan, or use another card.", [again, there]),
             "canceled": ("You left before paying.", "Your plan is still here when you want it.", [again, there]),
+            "confirm": ("Your bank wants to confirm it.", "Do that in Safari. Then come back here and sign in with the same Whop account.",
+                        [("Finish in Safari", url, OUT), signin]),
             "unknown": ("Did you finish paying?", "If you did, sign in with the same Whop account. If not, go back to the form.",
                         [signin, ("Back to the form", _own(plan, where), "")]),
         }[state]
@@ -158,7 +161,7 @@ def _render(path, plan, where, state, files, rows_json):
     fill = {"/*PAY_CSS*/": text["pay/pay.css"], "/*PAY_JS*/": script or "", "__PLACE__": where, "__PLAN__": plan, "__LOGIN__": LOGIN, "__OUT__": OUT,
             "__SWITCH__": _switch(rows, plan, where), "__TAG__": mine["tag"], "__WHOP__": mine["url"].replace("&", "&amp;"),
             "__ELSEWHERE__": "Finish in Safari" if where == "app" else "Finish on Whop",
-            "__PANEL__": panel(state or "succeeded", plan, where)}
+            "__PANEL__": panel(state or "succeeded", plan, where), "__BANK__": panel("confirm", plan, where) if where == "app" else ""}
     for mark, value in fill.items():
         page = page.replace(mark, value)
     for mark, (name, kind) in INLINE.items():

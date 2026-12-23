@@ -7,9 +7,31 @@
   const D = JSON.parse(document.getElementById('pg-pay-data').textContent), $ = s => document.querySelector(s);
   const UTM = {utm_source: 'utmSource', utm_medium: 'utmMedium', utm_campaign: 'utmCampaign', utm_term: 'utmTerm', utm_content: 'utmContent'};
   const tags = [...new URLSearchParams(location.search)].filter(([k, v]) => UTM[k] && v);     // the ad's own utm tags go on, nothing else does
-  const LOOK = {
+  const FIELDS = ['AddressFieldInput', 'AddressFieldSelect', 'AddressSearchInput', 'CheckoutPhoneVerificationInput', 'CheckoutPromoInput',
+    'CheckoutRequirementInput', 'PaymentFieldInput', 'TaxIdInput', 'TaxIdTypeSelect', 'VerificationInput'];
+  const LOOK = {                                                      // our card, our fields, our button
     theme: {appearance: 'dark', accentColor: 'sky', grayColor: 'slate'},
     variables: {'--radius': '12px'},
+    classes: {
+      ...Object.fromEntries(FIELDS.map(n => ['whop-' + n, {fontSize: '16px'}])),                                                      // smaller letters in a field and an iPhone zooms in on it
+      'whop-CheckoutDetails': {boxShadow: 'inset 0 0 0 1000px #14171c', borderRadius: '18px', padding: '12px 20px 0', gap: '0px'},      // the shop's own colour sits under this one
+      'whop-CheckoutCollection': {backgroundColor: 'transparent', padding: '8px 16px 18px'},
+      'whop-CheckoutSummary': {gap: '0px'},
+      'whop-CheckoutSummaryHead': {alignItems: 'center', minHeight: '44px'},
+      'whop-CheckoutSeller': {display: 'none'},                       // named again beside the button, with its terms
+      'whop-CheckoutSellerLogo': {display: 'none'},
+      'whop-CheckoutItem': {display: 'none'},
+      'whop-CheckoutItemHeadline': {display: 'none'},
+      'whop-CheckoutDetailsToggle': {fontSize: '13px', color: '#72c6ff', textDecoration: 'none', fontWeight: '600', minHeight: '44px'},
+      'whop-CheckoutPrice': {display: 'block', width: '50%', paddingTop: '0px', marginTop: '-44px', minHeight: '44px'},                // Whop's total stays in sight (tax or a code can change it), on the row of its own button
+      'whop-CheckoutTotal': {width: '100%', textAlign: 'left', fontSize: '20px', lineHeight: '25px'},
+      'whop-CheckoutPriceContext': {display: 'block', textAlign: 'left', fontSize: '12.5px', lineHeight: '17px', color: '#a3adbb'},
+      'whop-EmailInput': {fontSize: '16px', backgroundColor: '#1c2026', borderRadius: '12px'},
+      'whop-PaymentMethods': {backgroundColor: 'transparent', borderRadius: '14px'},
+      'whop-CardFieldGroup': {backgroundColor: '#1c2026', borderRadius: '12px'},
+      'whop-AddressGroup': {backgroundColor: '#1c2026', borderRadius: '12px'},
+      'whop-CheckoutPayButton': {backgroundColor: '#5cb1ff', color: '#071019', borderRadius: '14px', fontWeight: '700', boxShadow: 'inset 0 1px 0 rgba(255,255,255,.5), 0 10px 26px rgba(50,140,255,.2)'},
+    },
   };
   const say = text => { $('#say').textContent = text; };
   let plan = D.plans.find(p => p.key === D.plan), run = 0, whop, checkout, script, timer, pause;
@@ -65,14 +87,26 @@
       }).mount(box);
     }).catch(() => now() && stuck(false));
   }
-  function done(r) {                                                  // words only: Whop itself says who has paid when they sign in
-    if (!r || r.result !== 'payment') return;
+  function end(panel) {                                               // the form is over: one of the two panels the server wrote takes its place
     clearTimeout(timer);
     state('done');
-    $('#buy').hidden = true; $('#in').hidden = false;
+    $('#buy').hidden = true;
+    for (const m of ['#in', '#bank']) $(m).hidden = m !== panel;
     scrollTo(0, 0);
-    $('#in h1').focus({preventScroll: true});
+    $(panel + ' h1').focus({preventScroll: true});
   }
+  function done(r) { if (r && r.result === 'payment') end('#in'); }   // words only: Whop itself says who has paid when they sign in
+
+  /* Inside our iPhone app a bank's own page cannot open: Whop's script asks for it with location.assign, and the app drops that. So the
+     address goes onto a button of ours, because a real tap on a link of ours opens Safari. (Safari 26.2 and later; the line under the
+     form says "Finish in Safari" on every version.) */
+  if (D.place === 'app' && window.navigation) navigation.addEventListener('navigate', e => {
+    const to = new URL(e.destination.url);
+    if (e.userInitiated || to.protocol !== 'https:' || to.origin === location.origin) return;
+    e.preventDefault();
+    $('#bank .cta').href = to.href;
+    end('#bank');
+  });
 
   $('#plans').addEventListener('click', e => {
     const a = e.target.closest('a[data-plan]');
