@@ -222,7 +222,10 @@
       if (sec.hidden || !list.clientHeight) { seen = null; return; }      /* another page stands in the list: it is not ours to move */
       if (!seen || finger) return;
       if (Date.now() - acted < 700) { later(); return; }
-      if (Math.abs(list.scrollTop - stood) > 1) { look(); return; }      /* sent somewhere else, and its scroll is told only after this: what stood where is old, it is not pulled back */
+      /* sent somewhere else, and its scroll is told only after this: what stood where is old, it is not pulled back. (A list that got
+         shorter than the place it stood at is put at its new end by the browser: nobody sent it there, the row is held.) */
+      var end = list.scrollHeight - list.clientHeight;
+      if (Math.abs(list.scrollTop - stood) > 1 && !(stood > end && list.scrollTop > end - 2)) { look(); return; }
       for (var i = 0; i < seen.length; i++) {
         var r = seen[i], n = r[0].parentNode === rows ? r[0] : rows.querySelector('tr[data-record="' + CSS.escape(r[1]) + '"]');
         if (!n || !n.getClientRects().length) continue;
