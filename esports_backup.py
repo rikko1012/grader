@@ -314,6 +314,7 @@ class _Pages:
         else:
             raise OSError("no quiet moment between two commits")
         last, self.n = struct.unpack("=II", now[16:24])
+        self.n = self.n or os.fstat(self.db.fileno()).st_size // self.ps       # a log that never held a frame names no size
         copied = struct.unpack("=I", now[96:100])[0]
         if copied < last:
             self.wal = self._open(src + "-wal")

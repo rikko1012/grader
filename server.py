@@ -8286,6 +8286,7 @@ if __name__ == "__main__":
     import cs2_holds
     cs2_holds.apply_namesake_switch()                 # audit 2026-11-28; ON by default since 2026-12-20 (CS2_NAMESAKE_REFUSE=0 rolls back)
     import board_handoff
+    import workspace_api
     board_handoff.expect()                            # a board asked for in the first second waits for the file of the last process
     # the port first: /health and the pages answer while everything below begins
     ThreadingHTTPServer.request_queue_size = 2048     # accept hundreds of connections at once
@@ -8312,7 +8313,7 @@ if __name__ == "__main__":
     # with nobody on the Dota board. Reads only while SCOUT_DOTA_ENABLED=1 and SCOUT_DOTA_PP_DIRECT is on.
     threading.Thread(target=__import__("dota_pp_direct").poll_forever, daemon=True, name="dota-pp-direct-poll").start()
     try:                                              # extra book providers' one poller (no-op with every SCOUT_BOOK_* off)
-        import book_providers, workspace_api, novig_quotes, market_column
+        import book_providers, novig_quotes, market_column
         if market_column.enabled() and ui_v3.ui_v3_default():
             novig_quotes.arm()
         book_providers.start(workspace_api.data_dir())
