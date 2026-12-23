@@ -107,7 +107,7 @@ class Site:
         self.c.add_cookies([{"name": whop_auth.COOKIE, "value": f"good-bf{tag}", "url": env.url}])
         self.c.route("https://**/*", lambda r: r.abort())
         self.c.add_init_script("try{localStorage.setItem('scout-tour-v1','seen')}catch(e){}")
-        self.pack, self.held, self.hold, self.asks, self.calls, self.fail, self.prefs = None, [], False, [], [], None, None
+        self.pack, self.held, self.hold, self.asks, self.calls, self.fail, self.prefs, self.late = None, [], False, [], [], None, None, None
         self.c.route("**/api/upgrade/**", self.answer)
         self.p = self.c.new_page()
         self.errs, self.console = [], []
@@ -136,6 +136,8 @@ class Site:
             if self.hold:
                 return self.held.append((r, path))
             return self.board(r, path)
+        if path == "state" and self.late is not None and r.request.method == "GET":
+            return self.late.append(r)
         if path == "state" and self.prefs and r.request.method == "GET":
             doc = r.fetch().json()
             doc["prefs"] = {**(doc.get("prefs") or {}), "researchHub": self.prefs}
@@ -157,6 +159,12 @@ class Site:
             return r.continue_()
         sport = path.split("sport=")[1].split("&")[0] if "sport=" in path else "cs2"
         return self.send(r, self.boards[sport]) if sport in self.boards else self.send(r, {"sport": sport, "records": [], "feeds": {}, "platforms": {}})
+
+    def settings(self):
+        late, self.late = self.late, None
+        for r in late:
+            self.answer(r)
+            self.calls.pop()                            # (already counted when it was asked)
 
     def release(self):
         self.hold = False
@@ -298,8 +306,7 @@ def test_the_first_page_is_todays_page_and_the_full_board_replaces_it_in_place(e
         assert p.evaluate(KEPT) == [f"k{i}" for i in range(40)], "every row kept its own nodes"
         assert p.evaluate(BOXES) == box
         assert p.evaluate(LOOK) == old["look"]
-        # (scout-visit-v1 is the page's own "since your last visit" note, written when the browser is idle after a full board: old or new)
-        assert not [k for a, b in zip(p.evaluate(STORES), old["stores"]) for k in set(a) - set(b) if k != "scout-visit-v1"], "no new storage key"
+        assert not [k for a, b in zip(p.evaluate(STORES), old["stores"]) for k in set(a) - set(b)], "no new storage key"
         assert not s.errs and not s.console, (s.errs, s.console)
         assert s.asks == ["board-first?sport=cs2"]
     finally:
@@ -570,22 +577,33 @@ def test_a_board_the_member_set_up_is_todays_board(chrome, members):
         assert got[0] == got[1] and got[0][0] != plain["rows"], name
 
 
-def test_hidden_or_reordered_apps_are_todays_board(chrome, members):
-    """Rule 8: apps the member hid or put in his own order (known when his settings arrive) end the early page; the board is today's."""
+DREW = """window.__drew=0;new MutationObserver(l=>{for(const m of l)for(const n of m.addedNodes)if(n.nodeType===1&&(n.matches('#hub-rows>tr[data-record]')||n.querySelector('#hub-rows>tr[data-record]')))window.__drew++;})
+ .observe(document,{childList:true,subtree:true});"""
+MINE = {"hidden app": {"apps": {"hide": ["prizepicks"], "order": []}}, "own order": {"apps": {"hide": [], "order": ["underdog", "prizepicks"]}}, "account sort": {"sort": {"key": "player", "dir": "asc"}}}
+
+
+@pytest.mark.parametrize("late", [False, True], ids=["settings on time", "settings two seconds late"])
+def test_settings_kept_in_the_account_never_show_the_default_page_first(chrome, members, late):
+    """Rule 8: with an app hidden, an own order or a sort kept in the account no early row is ever put on the page, however late the settings are."""
     plain = today(chrome, members)
-    for name, apps in {"hidden": {"hide": ["prizepicks"], "order": []}, "own order": {"hide": [], "order": ["underdog", "prizepicks"]}}.items():
+    for name, prefs in MINE.items():
         got = []
         for on in (False, True):
             members.first(on)
-            s = Site(chrome, members, "apps")
+            s = Site(chrome, members, "apps" + re.sub(r"\W", "", name))
             try:
-                s.prefs = {"apps": apps}
+                s.c.add_init_script(DREW)
+                s.prefs, s.late = prefs, [] if on and late else None
                 s.pack, s.hold = pack_of(plain, members), on
                 p = s.open(rows=False)
                 if on:
                     p.wait_for_function("window.GraderBell", timeout=20000)
-                    p.wait_for_timeout(1500)
-                    assert s.held and p.evaluate(EARLY) == 0, name
+                    p.wait_for_timeout(2000 if late else 1500)
+                    if late:
+                        assert s.late and p.evaluate("window.__drew") == 0, name
+                        s.settings()
+                        p.wait_for_timeout(700)
+                    assert s.held and p.evaluate("window.__drew") == 0, name
                     s.release()
                 s.rows()
                 s.live()
@@ -595,6 +613,31 @@ def test_hidden_or_reordered_apps_are_todays_board(chrome, members):
             finally:
                 s.close()
         assert got[0] == got[1], name
+
+
+def test_late_settings_do_not_hold_the_full_board(chrome, members):
+    """P2: with the member's settings still away the full board is drawn when it lands; with none kept, the early page follows them."""
+    old = today(chrome, members)
+    for board_first in (True, False):
+        s = Site(chrome, members, "late" + str(board_first))
+        try:
+            s.late, s.pack, s.hold = [], pack_of(old, members), not board_first
+            p = s.open(rows=board_first)
+            if board_first:
+                assert s.late and s.live() == old["rows"]
+                s.settings()
+            else:
+                p.wait_for_function("window.GraderBell", timeout=20000)
+                p.wait_for_timeout(600)
+                assert p.evaluate(EARLY) == 0
+                s.settings()
+                s.rows()
+                assert s.held and s.quiet() == old["rows"]
+                s.release()
+            assert s.live() == old["rows"] and not s.errs, s.errs
+            assert sum(c == ("GET", "state") for c in s.calls) <= 3, "no added read (two at an open, a third when the first is slow: as before)"
+        finally:
+            s.close()
 
 
 PICKS = """()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(tr=>[tr.dataset.record,...['proj','scout'].map(c=>

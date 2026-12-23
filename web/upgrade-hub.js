@@ -2054,6 +2054,7 @@ export function mount(C) {
   /* a total over the sports on the tab: from the copy while a sport is early, counted once it is read; null when one is not known */
   function firstSum(pick,count){let n=0;for(const s of visibleSports()){const p=firstOf(s),v=p?pick(p.f.counts,s):count(s);if(!Number.isInteger(v))return null;n+=v;}return n;}
   function plainView(){
+    if(!prefsDone)return false;                              /* the member's own apps, order and sort are not known yet */
     if(V3UI()&&!H.research)return false;                     /* the board's own look is still on its way: rows are never drawn without it */
     const a=H.research?.apps?.()||H.pendingResearchApps||{};
     return !NEXT&&!H.sortChosen&&H.sort===DEFAULT_SORT&&H.sortDir===sortDirOf(DEFAULT_SORT)&&H.book==='all'&&!H.q&&H.page===0&&H.view==='list'&&
@@ -2096,10 +2097,17 @@ export function mount(C) {
   }
   /* the page's first open: the rows go in once the page's own set-up has measured itself (each measure with 40 cards in the page lays all
      of them out), in the same frame as the rest of the page when the look is already here */
+  let prefsDone=false;
   function firstMount(){
     if(!R.first.on())return;
     const done=visibleSports().some(R.first.doc)?R.first.soon(visibleSports()):()=>{};
-    const go=()=>queueMicrotask(()=>queueMicrotask(()=>{try{if(H.section==='board'&&isOpen()){firstOpen();if(onFirst())paintBoard();}}finally{done();}}));
+    const draw=()=>queueMicrotask(()=>queueMicrotask(()=>{try{if(H.section==='board'&&isOpen()){firstOpen();if(onFirst())paintBoard();}}finally{done();}}));
+    /* by the member's own settings or not at all: their read left with /me's answer (upgrade.js askPrefs). The full board never waits for them */
+    const go=()=>{
+      if(prefsDone)return draw();
+      const late=setTimeout(done,300), known=()=>{clearTimeout(late);prefsDone=true;draw();};
+      ensurePreferences().then(known,known);
+    };
     if(H.research||!V3UI())return go();
     window.addEventListener('scout:research-ready',go,{once:true});
     if(document.readyState==='complete')done();else window.addEventListener('load',()=>{if(!H.research)done();},{once:true});
@@ -5472,6 +5480,6 @@ export function mount(C) {
   if(!H.research)window.addEventListener('scout:research-ready',()=>mountResearch(true),{once:true});
   restoreBoard();
   route();
-  ensurePreferences().then(()=>{if(H.section==='board')paintBoardSoon();else if(H.section==='alerts'||H.section==='tools')paintAlerts();});
+  ensurePreferences().then(()=>{prefsDone=true;if(H.section==='board')paintBoardSoon();else if(H.section==='alerts'||H.section==='tools')paintAlerts();});
   return {refreshSlip};
 }

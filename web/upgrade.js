@@ -94,7 +94,7 @@
     if (SESSION.changed) throw accountChanged();
     if (SESSION.ended) throw sessionError();
     // These two shared GETs can wait for a cold build. Price age checks still use the original timestamps.
-    const pre = body === undefined && path === "me" ? await early(path) : null;
+    const pre = body === undefined ? path === "me" ? await early(path) : path === "state" && PREFS.r ? await takePrefs() : null : null;
     const priceRead = body === undefined && (path === "market-tools" || path === "auto-slips");
     const timeout = path.startsWith("sport-lines?") ? 7000 : priceRead ? 30000 : 15000;
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeout), headers = TOKEN ? { "X-Admin-Token": TOKEN } : {};
@@ -122,8 +122,24 @@
         const err = await failed(r.status, doc);
         throw distinct || path.startsWith("sport-lines?") ? withRetryTime(r, err) : err;
       }
+      if (path === "me") askPrefs(doc?.member);
       return doc;
     } finally { if (path === "slip-advice") adviceReads.delete(ctl); clearTimeout(t); }
+  }
+  /* board-first-1222: the first read of the account's own settings leaves the moment /me names the member, not after the hub is built, so
+     the early first page is drawn by those settings (hidden apps, own order, saved sort) or not at all. The same one request, earlier */
+  const PREFS = { r: null, asked: false };
+  function askPrefs(member) {
+    if (PREFS.asked || !FIRST_ON || typeof member !== "string") return;
+    PREFS.asked = true;
+    PREFS.r = fetch(API + "state", { credentials: "same-origin", redirect: "error", headers: { "X-Upgrade-Member": member } }).then((r) => r.ok ? { r, member } : null, () => null);
+    setTimeout(() => { PREFS.r = null; }, 10000);
+  }
+  async function takePrefs() {
+    const p = PREFS.r;
+    PREFS.r = null;
+    const a = await Promise.race([p, new Promise((res) => setTimeout(res, 8000))]);
+    return a && a.member === R.me?.member ? a.r : null;           /* failed, slow or not this member: asked again as before */
   }
   async function api(path, body, keepalive) {                     /* a read told to wait by a busy server tries again; a press never repeats here */
     for (let i = 0; ; i++) {
