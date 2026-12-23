@@ -39,10 +39,13 @@ FACTS = (
             "<!--/if:BOOKS-->. {{COVER}}"),
     (_A(2), "All of them. Every line on the board carries a side, a model estimate and a letter grade or Lean. "
             "The Sports section lists the props on each board."),
+    (_A(5), "From our own projection, sportsbook prices with the fees taken out, past results or what the line pays. The card says which ones "
+            "a line uses. Together they give the chance of that side at the exact line, and the letter sums it up. It is a chance, not a promise."),
     (_A(6), "The model has a side, but its estimate falls short of a letter. D means the app offers only one side and the model thinks "
             "that side is less likely than not. Either way you still see the side, the chance and the reasons."),
     (_A(12), "Pick a build, the app and how many picks you want. Auto-build reads that app’s current lines, keeps the graded picks that "
              "fit, and drafts slips for you to review. Each pick is rechecked before a slip opens. You place the entry yourself in the app."),
+    (r'(<span>)Every factor behind the grade(</span>)', "What the grade is based on"),
     (r'(<p class="sp-note">).*?(</p>)', "Not every app posts every sport, and boards follow each sport’s season. Props vary by day."),
 )
 Q11 = re.compile(r'(?s)\s*<!--if:NEW--><div class="ai"><h3><button type="button" id="q11".*?<!--/if:NEW-->')

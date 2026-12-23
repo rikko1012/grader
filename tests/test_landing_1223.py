@@ -214,6 +214,20 @@ def test_the_counters_never_say_that_only_some_lines_are_graded(on, monkeypatch)
     assert "<span>graded and eligible</span>" in s and "fit this build" not in s
 
 
+def test_where_a_grade_comes_from_is_said_as_the_card_says_it(on, monkeypatch):
+    """grade_every reads a chance from our model, from two-way prices, from both, from past games or from what a line pays."""
+    s = words(home(on))
+    assert ("From our own projection, sportsbook prices with the fees taken out, past results or what the line pays. The card says which ones a "
+            "line uses.") in s and "What the grade is based on" in s
+    assert "A model projects each player’s stat" not in s and "Every factor behind the grade" not in s
+    src = landing_v3.ROOT.joinpath("grade_every.py").read_text(encoding="utf-8")
+    for told in ("fees taken out", "Our model", "of the last", "what this line pays"):
+        assert told in src, told                                        # the card's own sentences this answer sums up
+    monkeypatch.setenv("SCOUT_GRADE_EVERY", "0")
+    s = words(home(on))
+    assert "A model projects each player’s stat" in s and "Every factor behind the grade" in s
+
+
 def test_without_the_tours_slip_starting_soon_is_left_out(on, monkeypatch, tmp_path):
     monkeypatch.setattr(landing_1223, "SOON", tmp_path / "none")
     s = home(on)
