@@ -73,10 +73,14 @@ TERMS = [
         "pick'em app, and it does not take bets or entries. Their names and marks belong to their owners and are used only to "
         "identify the lines shown. When you follow a link to one of those apps, its own terms apply."]),
     ("Subscriptions and billing", [
-        "Memberships are sold and billed by Whop. Whop's checkout shows the price, the billing period and the final terms before "
+        "Whop memberships are sold and billed by Whop. Whop's checkout shows the price, the billing period and the final terms before "
         "you pay. Memberships renew automatically at the end of each billing period until you cancel.",
         "You can cancel at any time from your Whop account; cancelling stops future renewals. Refunds follow the terms shown at "
-        "Whop checkout. We never see or store your card details."]),
+        "Whop checkout. We never see or store your card details.",
+        "If you subscribe through Apple, the App Store shows your price and billing period before you confirm. Your subscription "
+        "renews automatically until canceled. Manage or cancel it in Settings under your name, then Subscriptions. Request refunds "
+        "through Apple. Restore Purchases uses the Apple Account you purchased with. A Whop subscription is separate. "
+        "If you already have Whop access, sign in instead of subscribing again."]),
     ("Your account", [
         "You sign in with your Whop account. Keep it to yourself: one membership is for one person. You are responsible for "
         "activity on your account."]),
@@ -120,8 +124,11 @@ PRIVACY = [
         "<b>Whop sign-in.</b> When you sign in with Whop, we ask Whop only for your basic profile: your Whop user id and "
         "username or display name. If Whop includes your email address in that profile, it is used only to run your account. "
         "We also check with Whop whether your membership is active.",
-        "<b>Payments.</b> Checkout and billing happen on Whop. We never receive or store your card or bank details.",
-        "<b>What you save.</b> Picks and slips you track, watchlists, alerts and your settings, stored with your Whop user id. "
+        "<b>Payments.</b> Whop handles Whop purchases and Apple handles App Store purchases. We never receive or store your card or bank details.",
+        "<b>Apple subscriptions.</b> We verify signed transactions with Apple. We use the original transaction ID to check "
+        "access, renewals and refunds. A signed session cookie includes this ID for up to 7 days. We associate your saved "
+        "research with a pseudonymous identifier derived from the purchase. No Whop account is required for Apple subscriptions.",
+        "<b>What you save.</b> Picks and slips you track, watchlists, alerts and your settings, stored with your membership identifier. "
         "If you turn on alert notifications, they are sent to your Whop account through Whop; we keep only your Whop user id for "
         "that, never a phone number or email address.",
         "<b>Reviews and photos.</b> Reviews, ratings and photos you post, with the display name on the review. Photos are "
@@ -155,7 +162,7 @@ PRIVACY = [
     ("Sharing", [
         "We do not sell your personal information. Apart from the Whop Pixel on our public pages described above, we do not share "
         "it for advertising. We share it only with the services that "
-        "run Prop Grader for us (Whop for sign-in, billing and ad measurement, and our hosting provider), when the law requires it, or to "
+        "run Prop Grader for us (Whop for sign-in, billing and ad measurement, Apple for App Store subscriptions, and our hosting provider), when the law requires it, or to "
         "protect the service and its members. Reviews you post are public by design."]),
     ("How long we keep it", [
         "We keep account data for as long as you use Prop Grader and as needed to run the service. A review stays until you "
@@ -175,7 +182,7 @@ PRIVACY = [
 ]
 
 PAGES = {
-    "/terms": ("Terms of Service", "The terms for using Prop Grader by 1Time Esports: information only, 18+, billing through Whop.", TERMS),
+    "/terms": ("Terms of Service", "The terms for using Prop Grader by 1Time Esports: information only, 18+, membership and billing.", TERMS),
     "/privacy": ("Privacy Policy", "What Prop Grader by 1Time Esports collects, how it is used and your choices.", PRIVACY),
     "/contact": ("Contact", "How to contact Prop Grader by 1Time Esports.", None),
 }
@@ -203,7 +210,7 @@ def _body(path, origin):
     out = []
     if sections is None:
         out.append(f"<h1>{esc(title)}</h1>{CONTACT_HTML}"
-                   '<p>To cancel, change or check a membership, use your Whop account. See also our <a href="/terms">Terms of '
+                   '<p>Manage Whop plans in Whop. For Apple plans, open Settings, tap your name, then Subscriptions. See also our <a href="/terms">Terms of '
                    'Service</a> and <a href="/privacy">Privacy Policy</a>.</p>')
     else:
         out.append(f'<h1>{esc(title)}</h1><p class="upd">Last updated {UPDATED}</p>')

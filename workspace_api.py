@@ -1684,6 +1684,8 @@ def get_me(h, srv, q, member, scratch, name):
     import research_pool
     import workspace_alerts
     import workspace_market_edge
+    session = (getattr(h, 'member', lambda: None)() or {}) if member and not scratch and not smoke_ns.active() else {}
+    apple_member = session.get("ok") and session.get("billing_provider") == "apple"
     welcome = not scratch and member and iphone_welcome.eligible("/", "", getattr(h, "headers", {}).get("User-Agent"))
     expansion = [s for s in ('soccer', 'tennis') if os.getenv(f'SCOUT_{s.upper()}_ENABLED') == '1']
     sports, new = access(h, srv, q), {}
@@ -1711,7 +1713,8 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({'sport_discovery': True} if sports.get('nba') and _new_on() else {}),
                                      "public_record": os.environ.get('SCOUT_PUBLIC_RECORD') == '1',
                                      **({"reviews": True} if _reviews_page_on() else {}),
-                                     "background_alerts": bool(workspace_alerts.configured()),
+                                     "background_alerts": not apple_member and bool(workspace_alerts.configured()),
+                                     **({"apple_member": True} if apple_member else {}),
                                      **({"old_member_labels": True} if not _member_labels_on() else {}),   # ml-1204 rollback only
                                      "market_tools": os.getenv('SCOUT_MARKET_TOOLS')=='1', "book_links": bool(srv.PP_OPEN_LINK),
                                      **({"ui_tokens": True} if os.getenv('SCOUT_UI_TOKENS', '').strip() == '1' else {}),
@@ -2033,6 +2036,8 @@ def post_alert_delivery(h, srv, q, member, scratch, name, n):
     if not d or not isinstance(d.get('enabled'),bool):return h.send(400,{'error':'enabled must be true or false'})
     if _limited(h,srv,'state',member,STATE_PER_MIN):return None
     sess=h.member() or {}
+    if d['enabled'] and sess.get('billing_provider') == 'apple':
+        return h.send(403,{'error':'Whop notifications require a Whop membership.'})
     if d['enabled'] and (scratch or not sess.get('ok') or not sess.get('user')):
         return h.send(403,{'error':'Sign in with Whop to enable personal notifications.'})
     import workspace_alerts
