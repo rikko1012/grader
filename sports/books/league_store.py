@@ -33,6 +33,20 @@ def rungs(rows, keep=RUNGS):
     return [r for group in held.values() for r in (sorted(group, key=_distance)[:keep] if len(group) > keep else group)]
 
 
+def fit(rows, limit):
+    """At most `limit` rows, shared by every match: each prop's own best line first (whole game before a period of it), then the other
+    thresholds. A full slate loses far rungs, never the later matches."""
+    rows = list(rows)
+    if len(rows) <= limit:
+        return rows
+    held = {}
+    for r in rows:
+        held.setdefault((r["start"], r["player"], r["stat"], r["period"]), []).append(r)
+    ranked = [(i, r["period"] not in ("full_game", "regulation"), _distance(r), r["source_id"], r)
+              for group in held.values() for i, r in enumerate(sorted(group, key=_distance))]
+    return [x[-1] for x in sorted(ranked, key=lambda x: x[:-1])[:limit]]
+
+
 def load(path):
     try:
         if path.stat().st_size > FILE_CAP + 4096:
@@ -82,19 +96,22 @@ def rows(doc):
 
 
 def save(path, doc, now):
-    """Atomic. Expired prices and started matches leave; over the cap the latest matches leave first (counted by the caller)."""
+    """Atomic. Expired prices and started matches leave; over the cap the far rungs of every match leave (fit), counted."""
     path.parent.mkdir(exist_ok=True, parents=True)
     current = set(events(doc, now))
-    kept, size, left = {}, 0, 0
+    kept, left = {}, 0
     for key, g in sorted(doc["groups"].items(), key=lambda x: (x[1].get("start") or 0, x[0])):
         if not (g.get("start") or 0) > now or (not key.startswith("list|") and key.partition("|")[0] not in current):
             continue
-        g = dict(g, rows=[r for r in g.get("rows") or () if r["expires"] > now])
-        n = len(json.dumps(g, separators=(",", ":"), allow_nan=False)) + len(key) + 4
-        if size + n > FILE_CAP - 64 * 1024:
-            left += len(g["rows"])
-            continue
-        kept[key], size = g, size + n
+        kept[key] = dict(g, rows=[r for r in g.get("rows") or () if r["expires"] > now])
+    sizes = [len(json.dumps(r, separators=(",", ":"), allow_nan=False)) + 1 for g in kept.values() for r in g["rows"]]
+    room = FILE_CAP - 64 * 1024 - 80 * len(kept)
+    if sum(sizes) > room:
+        stay = {id(r) for r in fit((r for g in kept.values() for r in g["rows"]), int(room / max(sizes)))}
+        for key, g in kept.items():
+            own = [r for r in g["rows"] if id(r) in stay]
+            left += len(g["rows"]) - len(own)
+            kept[key] = dict(g, rows=own)
     doc["groups"] = kept
     doc["tabs"] = {k: v for k, v in (doc.get("tabs") or {}).items() if k in current}
     temp = path.with_suffix(".tmp")

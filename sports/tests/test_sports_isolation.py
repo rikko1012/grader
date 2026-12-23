@@ -26,7 +26,7 @@ _GAME_PRICES = {"sports.game_books", "sports.games.store"}
 _CONTRACTS = {
     "tests/test_all_props_1222.py": {
         "sports.books.base", "sports.books.extra_markets", "sports.books.league_store", "sports.books.supplemental_sources",
-        "sports.config", "sports.net"},
+        "sports.books.supplemental_leagues", "sports.web", "sports.config", "sports.net"},
     "tests/test_supplemental_books.py": {
         "sports.api_newsports", "sports.books.store", "sports.books.supplemental_leagues",
         "sports.books.supplemental_sources", "sports.books.worker", "sports.config",

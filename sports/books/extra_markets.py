@@ -92,7 +92,8 @@ def panel(league, now=None):
     chunks = []
     for b in books:
         try:
-            chunks.extend(_compact(league_store.valid(league_store.load(_path(b, league)), b, league, now), league_store.FILE_CAP, now)[:2500])
+            rows = league_store.fit(league_store.valid(league_store.load(_path(b, league)), b, league, now), 2500)
+            chunks.extend(_compact(rows, league_store.FILE_CAP, now))
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
     body = b'{"at":' + json.dumps(now).encode() + b',"offers":[' + b",".join(chunks) + b"]}" if chunks else None

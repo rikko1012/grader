@@ -164,8 +164,8 @@ def panel(sport, now=None):
         doc = league_store.load(_path(book, sport))
         try:
             # one book's share: a full slate of one never takes the others' place
-            batch = _compact(league_store.valid(doc, book, sport, now), league_store.FILE_CAP, now)
-            chunks.extend(batch[:ROWS // max(1, len(active))])
+            batch = league_store.fit(league_store.valid(doc, book, sport, now), ROWS // max(1, len(active)))
+            chunks.extend(_compact(batch, league_store.FILE_CAP, now))
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
         finally:

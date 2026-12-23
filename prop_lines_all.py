@@ -284,7 +284,8 @@ def nearest(rows, room, size):
     groups = defaultdict(list)
     for r in rows:
         groups[r["offer"]["platform"], r["key"].rpartition("|" if "|" in r["key"] else ".")[0]].append(r)
-    ranked = sorted(((i, r) for g in groups.values() for i, r in enumerate(sorted(g, key=lambda r: even(r["offer"])))), key=lambda x: x[0])
+    ranked = sorted(((i, r) for g in groups.values() for i, r in enumerate(sorted(g, key=lambda r: even(r["offer"])))),
+                    key=lambda x: (x[0], (x[1].get("market") or {}).get("period") != "full_game"))
     out, used = [], 0
     for _, r in ranked:
         n = size(r)

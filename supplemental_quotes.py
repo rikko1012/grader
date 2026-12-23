@@ -337,6 +337,8 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
         return body
     hard = stamp + age
     quotes = list(_other(sport, now))
+    if sport not in ("nba", "nfl") and not prop_lines_all.on():
+        quotes = [q for q in quotes if not isinstance(q, dict) or q.get("book") not in SPORTSBOOKS]     # the board of 21 December
     if data:
         quotes.extend(novig_quotes.offers(sport, now, data))
     rows, result, tail = [], body, b""

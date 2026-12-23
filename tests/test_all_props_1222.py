@@ -1,6 +1,7 @@
 """all-props-1222: books' own player markets on every sport's board. Fixtures are trimmed real answers and a trimmed live board of
 22 December 2026 (tests/fixtures/all_props_1222). No request is made here."""
 import copy
+import importlib
 import json
 import time
 from datetime import datetime, timezone
@@ -243,8 +244,8 @@ def test_too_many_rows_lose_far_rungs_not_the_board(monkeypatch):
 
 def test_the_off_switch_brings_the_old_board_back(monkeypatch):
     _, snap, body = serve(monkeypatch, on=False)
-    out = json.loads(sq.attach("nhl", snap, body, lambda: NOW))
-    assert not any(r["market"]["period"] == "p1" for r in out.get("comparison_rows") or [])
+    assert web._QUOTES["nhl"][1]                                            # rows are here (the other service still has it on)
+    assert sq.attach("nhl", snap, body, lambda: NOW) == body                # and none reaches the board
     assert not book_tabs.serves("nhl", "fanduel")
     table = {"fanduel": {"sports": ("nba", "nfl")}}
     assert book_tabs.widen(table) is table
@@ -303,3 +304,62 @@ def test_nba_nfl_extra_markets_use_the_same_answer_and_have_their_own_switch(mon
     assert doc["offers"] and all(o["book"] == "betrivers" and o["sport"] == "nba" for o in doc["offers"])
     assert extra_markets.panel("nba", start + 1) is None
     extra_markets.note("betrivers", "nba", event, None, None)               # broken input never raises into the book's read
+
+
+def test_a_full_slate_keeps_every_match_and_the_main_lines():
+    rows = [quote(source_id=f"{g}-{i}-{n}-{p}", player=f"Player Number{g}x{i}", start=SEEN + 600 + g, line=n + .5, over=1.9 + n, period=p)
+            for g in range(15) for i in range(30) for n in range(3) for p in ("full_game", "p1", "p2")]
+    kept = league_store.fit(rows, 900)
+    assert len(kept) == 900 and len({r["start"] for r in kept}) == 15
+    full = {(r["player"], r["line"]) for r in kept if r["period"] == "full_game" and r["line"] == .5}
+    assert len(full) == 450                                                 # the nearest full-game line of every player
+
+
+def through_the_wire(monkeypatch, sport):
+    """The web service's own read of the sports service's route, both real, in one process."""
+    import workspace_sports
+    from types import SimpleNamespace
+    from sports import web as routes
+    calls = []
+
+    def call(srv, path, query):
+        calls.append(path)
+        module, name = routes.ROUTES[path][0].split(":")
+        status, body = getattr(importlib.import_module(module), name)(SimpleNamespace(query=query))
+        return (json.loads(body) if isinstance(body, bytes) else body) if status == 200 else None, None
+    monkeypatch.setattr(workspace_sports, "call", call)
+    monkeypatch.setattr(web, "_NEXT", {})
+    web.refresh(None, sport, wait=True)
+    web.refresh(None, sport, wait=True)
+    assert calls == ["/api/sports/books/lines"]                             # one read a minute, however many boards are asked for
+    return web.offers(sport, time.time())
+
+
+def test_soccer_lines_travel_from_the_file_to_the_card_side(monkeypatch):
+    from sports.books import supplemental_leagues as job
+    d = load("fanduel_soccer.json")
+    e, = parsers.events("fanduel", "soccer", d, SEEN, detail=True)
+    rows = parsers.detail("fanduel", "soccer", e, d, SEEN)
+    monkeypatch.setattr(time, "time", lambda: NOW)
+    monkeypatch.setattr(job, "_PANELS", {})
+    doc = league_store.load(job._path("fanduel", "soccer"))
+    doc["lists"]["x"] = {"at": NOW, "events": [[e.id, e.start, list(e.teams), "", ""]]}
+    league_store.put(doc, f"{e.id}|goals", e.start, rows, SEEN)
+    league_store.save(job._path("fanduel", "soccer"), doc, NOW)
+    got = through_the_wire(monkeypatch, "soccer")
+    assert {r["source_id"] for r in got} == {r["source_id"] for r in rows}
+    assert web.publication("soccer", NOW) is not None
+    monkeypatch.setenv("SCOUT_BOOK_FANDUEL", "0")
+    assert web.offers("soccer", NOW) == []
+
+
+def test_nba_extra_lines_travel_the_same_way(monkeypatch):
+    d = json.loads(next((Path(__file__).parents[1] / "sports/tests/fixtures").rglob("betrivers_nba_event.json")).read_bytes())
+    raw = d["events"][0]
+    at = player_prices.epoch(raw["start"]) - 600
+    monkeypatch.setattr(time, "time", lambda: at)
+    event = type("E", (), dict(provider_event_id=str(raw["id"]), away=raw["awayName"], home=raw["homeName"], start=raw["start"]))
+    extra_markets.note("betrivers", "nba", event, d, [])
+    extra_markets.flush()
+    got = through_the_wire(monkeypatch, "nba")
+    assert got and {r["book"] for r in got} == {"betrivers"}
