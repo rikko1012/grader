@@ -834,6 +834,11 @@ def model_gate(league):
 # or edited file, or a point-in-time build -> built as before. SPORTS_RESULTS_KEEP=0: built every run.
 KEEP_S = 3 * 3600
 KEEP_FAILED_S = 3600
+# files other jobs write into the model folder on every run (model-forward's own copies, the lineup feeds, the time of the
+# last learning pass). Nothing on the Results page reads them; hashed with the rest, each forecast run (every 30 min) made
+# "nothing changed" untrue and the season was assembled again every time (join-1223)
+RUN_FILES = ("snapshot_keep_", "snapshot_shown_", "forward_known_", "nba-rotation", "nba-starter-changes",
+             "learning_state", "sn1_auto_attempt")
 
 
 def _keep_path():
@@ -862,7 +867,7 @@ def _inputs(fill, now):
             sort_keys=True, default=str).encode())
         files = [f for d in (config.PKG_DIR, Path(gradecore.__file__).parent) for f in d.rglob("*")
                  if f.suffix in (".py", ".json") and "tests" not in f.parts and "research" not in f.parts]
-        files += (config.DATA_DIR / "model").glob("*.json")
+        files += (f for f in (config.DATA_DIR / "model").glob("*.json") if not f.name.startswith(RUN_FILES))
         for f in sorted(files):
             h.update(f"|{f.name}|".encode() + hashlib.sha256(f.read_bytes()).digest())
         return h.hexdigest()

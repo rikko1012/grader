@@ -11,8 +11,8 @@ writer at a time commits, so every rid up to the newest one seen is there. The o
 hand (scripts/sports_exchange_rows.py), removes this file afterwards. The count, newest rid and rid sum of a game up to rid T,
 plus the rows in (T, now], are the count, newest rid and rid sum now.
 
-SAFETY NET. Everything is counted again from the store: every FULL_S; after a store whose newest rid is below the kept
-one (another file); when the archive may hold one of the two kinds; on another VERSION; when the kept file cannot be read.
+SAFETY NET. Everything is counted again from the store: every FULL_S; when the row at the kept newest rid is not the one
+that stood there (another store; store.row_name); when the archive may hold one of the two kinds; on another VERSION; when the kept file cannot be read.
 Each run also counts a few kept games again (CHECK_EVENTS, all in turn): one difference and everything is counted again.
 SPORTS_EVENT_MARKS=0, or a file that cannot be written: read() answers None and the callers read the store as before.
 
@@ -25,7 +25,7 @@ import time
 
 from . import config, store
 
-VERSION = "em-1"
+VERSION = "em-2"            # em-2: the kept newest row's name
 FILE = "event_marks.db"
 KINDS = ("settlement", "forecast")
 FULL_S = 24 * 3600
@@ -88,7 +88,7 @@ class Marks:
         if self._meta("version") != VERSION:
             return None
         kept, full = int(self._meta("top")), float(self._meta("full_at"))
-        if not 0 <= now - full < FULL_S or kept > top:
+        if not 0 <= now - full < FULL_S or kept > top or self._meta("name") != str(store.row_name(self.con, kept)):
             return None
         after = self._meta("checked") or ""
         rows = self.db.execute("SELECT kind, ev, n, top, tot FROM mark WHERE kind || ':' || ev > ? ORDER BY kind, ev "
@@ -133,6 +133,7 @@ class Marks:
                     self.db.execute("INSERT INTO mark VALUES (?,?,?,?,?)", (kind, ev, n, newest, tot))
             self.stats["new_rows"] = sum(v[0] for v in new.values())
         self._set("top", top)
+        self._set("name", store.row_name(self.con, top))
         self.top = top
         self.stats["refresh_s"] = round(time.monotonic() - t0, 2)
         return self

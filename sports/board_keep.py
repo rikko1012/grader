@@ -16,11 +16,11 @@ SPORTS_BOARD_KEEP_FULL_S (3 h). The same switch lets a board row with several li
 
 SPORTS_BOARD_NEWEST_1223 (default on; 0 = the build carries what was stored when its process started).
   pinned()     the build's clock is read together with ONE view of the store, held until the offers are read. The lines a
-               read stores in one transaction are therefore on the board together or not at all, and the time the board
-               states for an app is the time of the read whose lines it carries. (A read's withdrawals are a second
-               transaction, worker._store_offers: they can still come with the next build.)
-  Watch        just before files are written: an app's lines the board holds are older than SPORTS_BOARD_NEWER_S (240 s) and
-               a newer read of that app was stored meanwhile -> the build starts again, once, with that read.
+               read stores in one transaction (its withdrawals too, worker._store_offers) are therefore on the board together
+               or not at all, and the time the board states for an app is the time of the read whose lines it carries.
+  Watch        just before files are written: PrizePicks' or Underdog's lines the board holds are older than
+               SPORTS_BOARD_NEWER_S (240 s) and a newer read of that app was stored meanwhile -> the build starts again, once,
+               with that read. Not for a sportsbook: the books job stores one every few seconds, all night.
                Seen by its new rows: a read that only confirmed every line does not start a build again.
 """
 from __future__ import annotations
@@ -38,7 +38,7 @@ from array import array
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import board_read
+from . import board_read, store
 
 VERSION = "bk-1"
 NEW_ROWS_MAX = 60000            # more new offer rows than this: the two index walks are the cheaper read
@@ -163,13 +163,15 @@ class Slate:
         """Bring the kept answer up to date; a reason when it cannot be used."""
         k = _load(self.path)
         try:
-            ident, slate, as_of, top, full_at, pending, rids, heads = k
+            ident, slate, as_of, top, name, full_at, pending, rids, heads = k
             if ident != self.ident:
                 return "other code, store or league"
             if slate != self.slate:
                 return "other games"
             if as_of > self.as_of or top > self.top:
                 return "went back"
+            if name != store.row_name(self.con, top):
+                return "another store"
             if _due(full_at):
                 return "due"
             held = array("q")
@@ -227,7 +229,8 @@ class Slate:
     def save(self):
         if len(self.pending) > board_read.FUTURE_MAX:
             return _drop(self.path)
-        _save(self.path, (self.ident, self.slate, self.as_of, self.top, self.full_at, self.pending, self.rids.tobytes(),
+        _save(self.path, (self.ident, self.slate, self.as_of, self.top, store.row_name(self.con, self.top), self.full_at,
+                          self.pending, self.rids.tobytes(),
                           [(s, k, rid) for (s, k), rid in self.heads.items()]))
 
 
@@ -388,12 +391,13 @@ class Watch:
         if self.top is None or time.time() - self.began > _num("SPORTS_BOARD_NEWER_MAX_S", 240):
             return                                       # never into the scheduler's time limit
         from .contracts import parse_utc
+        from .grade_rules import PICKEM
         old = _num("SPORTS_BOARD_NEWER_S", 240)
         games = set(event_ids)
         newest = {}
         for plat, eid, known in board_read._plain(self.con).execute(
-                "SELECT platform, event_id, known_at FROM records NOT INDEXED WHERE rid > ? AND kind = 'offer' AND league = ?",
-                (self.top, self.league)):
+                "SELECT platform, event_id, known_at FROM records NOT INDEXED WHERE rid > ? AND kind = 'offer' AND league = ? "
+                f"AND platform IN ({board_read._marks(len(PICKEM))})", (self.top, self.league, *PICKEM)):
             if eid in games and known > newest.get(plat, ""):
                 newest[plat] = known
         for plat, known in sorted(newest.items()):

@@ -396,6 +396,8 @@ TABLE_MAX_CUTS = 2
 TURN_LIGHTS = frozenset(("new-sports-import", "new-sports-history", "soccer-history", "tennis-history",
                          "games-backfill"))
 TURN_HOLD_S = 300.0
+# The same switch (join-1223): a collector that ends while its league's board build runs could only bring forward a build that
+# was NOT running, so its read waited for the build's own minute to pass. Now that build is due again the moment it ends.
 # Replayed for 2026-12-23 on one SHARED CPU (sched_sim.night; sports/tests/test_sched_turns_1223.py) and NOT shipped: with
 # the CPU full, more jobs at once only make each slower. Caps cut to 1.5 x the real peak so that a build or a collector
 # fits beside model-forward: app reads on the NBA board 17.6 -> 21.9 min old on average, model-forward's longest gap 49 ->
@@ -2255,6 +2257,7 @@ class Scheduler:
         late = round(max(0.0, t - ns), 3) if ns is not None else 0.0
         self.running[name] = (p, t)
         st.pop("cpu_s", None)
+        st.pop("again", None)
         if self.table_path and self._next_carries(name):        # turns-1223: what this run was due for, if it is cut
             self._table.setdefault(name, {})["run_due"] = min(self._starve_ns(name), self._next_drain.get(name, t), t)
         st.pop("board_wait_since", None)
@@ -2348,12 +2351,16 @@ class Scheduler:
             st["last_ok_at"] = self.now()
         if rc == 0 or ran > 0:                          # turns-1223: it ended by itself, so the row of cuts ends
             self._table.get(name, {}).pop("cuts", None)
+        if st.pop("again", None) and rc == 0:
+            wait = 0.0
         st["next_start"] = self.now() + wait
         if rc == 0:
             if spec["every_s"] is not None:
                 self._save_next(name)                   # sched-sweep-1212 (1): OK runs only (no-op without a runs_path)
             for nxt in (() if no_quotes else spec.get("then") or ()):  # a wholly held read has no new UI input
                 ns = JOBS.get(nxt) or {}
+                if self.board_turn and nxt in self.running:
+                    ns["again"] = True                  # this run began before the read ended
                 if ns.get("enabled") and nxt not in self.running and ns.get("next_start") is not None:
                     ns["next_start"] = min(ns["next_start"], self.now())
                     self._event("then", nxt, {"after": name})

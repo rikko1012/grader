@@ -144,7 +144,7 @@ def _memberships(con, league, now, best, since=None, top=None):
 # (store.archived_kinds is empty on the NBA / NFL store) and rid is AUTOINCREMENT. A stat identity names its game and a
 # membership identity its player, so a new row can only change that game / that identity. Everything is read whole every
 # KEPT_FULL_S, after a code change, for a point-in-time build, and whenever the kept file cannot be read or its newest
-# rid is not in this store's range. SPORTS_WITHOUT_KEPT=0: whole every time, as before.
+# row is not the one that stood there (another store; store.row_name). SPORTS_WITHOUT_KEPT=0: whole every time, as before.
 KEPT_FULL_S = 12 * 3600
 
 
@@ -165,10 +165,11 @@ def _code():
     return h.hexdigest()
 
 
-def _load_kept(league, top):
+def _load_kept(con, league, top):
     try:
         d = json.loads(zlib.decompress(kept_path(league).read_bytes()))
-        if d["code"] != _code() or not 0 <= time.time() - d["full_at"] < KEPT_FULL_S or not 0 < d["top"] <= top:
+        if d["code"] != _code() or not 0 <= time.time() - d["full_at"] < KEPT_FULL_S or not 0 < d["top"] <= top \
+                or d["name"] != store.row_name(con, d["top"]):
             return None
         return (d["top"], d["full_at"], {(e, p): ("played" if v else "dnp") for e, ps in d["part"].items()
                                          for p, v in ps.items()},
@@ -177,7 +178,7 @@ def _load_kept(league, top):
         return None
 
 
-def _save_kept(league, top, full_at, part, best):
+def _save_kept(con, league, top, full_at, part, best):
     by = defaultdict(dict)
     for (e, p), v in part.items():
         by[e][p] = 1 if v == "played" else 0
@@ -186,7 +187,7 @@ def _save_kept(league, top, full_at, part, best):
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp.write_bytes(zlib.compress(json.dumps(
-            {"code": _code(), "top": top, "full_at": full_at, "part": by,
+            {"code": _code(), "top": top, "name": store.row_name(con, top), "full_at": full_at, "part": by,
              "mem": [[s, k, rev, pid, *tup] for (s, k), (rev, pid, tup) in best.items()]},
             separators=(",", ":")).encode(), 3))
         os.replace(tmp, path)
@@ -223,7 +224,7 @@ def _history(con, league, live_now, now):
     build, which neither uses nor keeps anything."""
     use = live_now is not None and kept_on() and not ({"stat", "membership"} & store.archived_kinds(con))
     top = con.execute("SELECT COALESCE(MAX(rid), 0) FROM main.records").fetchone()[0] if use else 0
-    kept = _load_kept(league, top) if use else None
+    kept = _load_kept(con, league, top) if use else None
     if kept is not None:
         since, full_at, part, best = kept
         try:
@@ -237,13 +238,13 @@ def _history(con, league, live_now, now):
                     part = {k: v for k, v in part.items() if k[0] not in fresh}
                     part.update(((g, p), v) for g, ps in fresh.items() for p, v in ps.items())
                 if top != since:
-                    _save_kept(league, top, full_at, part, best)
+                    _save_kept(con, league, top, full_at, part, best)
                 return part, best, {"games": len(games)}
         except sqlite3.OperationalError:                # an index this store does not have: read it whole
             pass
     part, best = _participation(con, league), {}
     if _memberships(con, league, now, best) and use:
-        _save_kept(league, top, time.time(), part, best)
+        _save_kept(con, league, top, time.time(), part, best)
     return part, best, {"full": True}
 
 
