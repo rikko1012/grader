@@ -130,8 +130,19 @@ def historical(con, league, as_of):
                        "league = ? AND known_at > ? LIMIT ?)", (league, as_of, FUTURE_MAX + 1)).fetchone()[0] > FUTURE_MAX
 
 
+# the current revision of ONE offer identity in a league at as_of: (source, source_key, league, as_of) -> row id
+HEAD_SQL = ("SELECT rid FROM records INDEXED BY records_current WHERE kind = 'offer' AND source = ? "
+            "AND source_key = ? AND late = 0 AND league = ? AND known_at <= ? ORDER BY revision DESC LIMIT 1")
+
+
 def heads(con, league, rids, as_of):
-    """Sorted row ids of the CURRENT revision (highest, late = 0, this league, known at as_of) of every offer identity whose
+    """Sorted row ids of current_heads(), or None."""
+    found = current_heads(con, league, rids, as_of)
+    return None if found is None else sorted(found.values())
+
+
+def current_heads(con, league, rids, as_of):
+    """{(source, source_key): row id} of the CURRENT revision (highest, late = 0, this league, known at as_of) of every offer identity whose
     current revision is in `rids` (slate_rids) - an identity whose newer revision left the slate is not in it, so no
     separate check for a newer revision is needed. None = too many rows after as_of (a historical read).
     Index entries only, except the identities with a row known after as_of (stored by a job running beside this one):
@@ -150,20 +161,25 @@ def heads(con, league, rids, as_of):
     if len(later) > FUTURE_MAX:
         return None
     for k in set(later):
-        r = cur.execute("SELECT rid FROM records INDEXED BY records_current WHERE kind = 'offer' AND source = ? "
-                        "AND source_key = ? AND late = 0 AND league = ? AND known_at <= ? ORDER BY revision DESC LIMIT 1",
-                        (*k, league, as_of)).fetchone()
+        r = cur.execute(HEAD_SQL, (*k, league, as_of)).fetchone()
         if r is not None and has(rids, r[0]):
             found[k] = r[0]
         else:
             found.pop(k, None)
-    return sorted(found.values())
+    return found
 
 
-def slate_offers(con, league, event_ids, rids, as_of, forward=False):
+class RowGone(LookupError):
+    """A kept row id is no longer stored."""
+
+
+def slate_offers(con, league, event_ids, rids, as_of, forward=False, selected=None):
     """slate_read.current's rows from `rids`: [(record id, OfferSnapshot, meta)] in (source, source_key) order, or None
-    when this store needs the previous read."""
-    selected = heads(con, league, rids, as_of)
+    when this store needs the previous read. selected: heads() when the caller kept them (board_keep.Slate); RowGone when one
+    of them is not stored any more."""
+    kept, visited = selected is not None, 0
+    if not kept:
+        selected = heads(con, league, rids, as_of)
     if selected is None:
         return None
     out = []
@@ -173,6 +189,7 @@ def slate_offers(con, league, event_ids, rids, as_of, forward=False):
         for rid, source, key, rev, known, seen, last_src, src, blob in cur.execute(
                 "SELECT record_id, source, source_key, revision, known_at, last_seen_at, last_source_updated_at, "
                 f"source_updated_at, payload FROM records WHERE rid IN ({_marks(len(part))})", part):
+            visited += 1
             raw = store._unpack(blob)
             if (not forward and raw["availability"] != "open") or raw["event_id"] not in event_ids:
                 continue
@@ -181,6 +198,8 @@ def slate_offers(con, league, event_ids, rids, as_of, forward=False):
             if forward:                                  # store.row_meta's fallback for legacy rows
                 meta["last_source_updated_at"] = last_src or src or raw.get("source_updated_at")
             out.append((source, key, (rid, record(raw), meta)))
+    if kept and visited != len(selected):
+        raise RowGone(f"{len(selected) - visited} rows")
     out.sort(key=itemgetter(0, 1))
     return [x[2] for x in out]
 
