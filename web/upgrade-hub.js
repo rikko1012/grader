@@ -1486,8 +1486,9 @@ export function mount(C) {
     const kind=/^[ABCD][+-]?$/.test(word)?word[0].toLowerCase():/>Lean (?:Over|Under)</.test(h)?'lean':/h-scout-nf|h-one-sided/.test(h)?'fact':/h-hold-why/.test(h)?'hold':h?'plain':'none';
     return {kind,html:h&&`${h}${st==null?'':`<small class="pc-stake">Stake <b>${esc(st)}U</b></small>`}`};
   }
-  /* one picture of the edge: a bar filled to our chance, a tick where one pick starts to pay, a ring at the books' chance. The bright
-     part is what we have past the tick (green) or what is missing to it (red): the edge in points, printed above. The same numbers
+  /* one picture of the edge: a bar filled to our chance, a tick up where one pick starts to pay, a tick down at the books' chance. The bright
+     part is what we have past the tick (green) or what is missing to it (red): the edge in points, printed above as "edge" ("pts" beside a
+     Points prop reads as basketball points). The same numbers
      edgeCell, belowBreakEven and mxRow hold. */
   function cardEdge(r,tag='td') {
     const s=r.scout;
@@ -1497,7 +1498,7 @@ export function mount(C) {
     const x=mxRow(r), q=x?.fav?.side===s.side?x.fav:x?.scout?.side===s.side?x.scout:null, bk=q&&num(q.p)?q.p:null, us=s.p_side;
     const all=[us,be,bk].filter(num).map(v=>v*100), lo=Math.min(45,Math.floor(Math.min(...all)/5)*5-1), hi=Math.max(75,Math.ceil(Math.max(...all)/5)*5+1), at=v=>((v*100-lo)/(hi-lo)*100).toFixed(1)+'%';
     const say=`${beChance(r)}. One pick has to win ${pct(be)}${bk!=null?`. The books’ chance: ${pct(bk)}`:''}`;
-    return `<${tag} class="pc h-c-edge${us>=be?' pc-good':' pc-poor'}" title="${esc(say)}" style="--us:${at(us)};--be:${at(be)}${bk!=null?`;--bk:${at(bk)}`:''}"><span class="pc-scale" aria-hidden="true"><i class="pc-fill"></i><i class="pc-band"></i><i class="pc-need"></i>${bk!=null?'<i class="pc-ring"></i>':''}</span><span class="pc-keys"><span class="pc-k-need">Needs <b>${pct(be)}</b></span>${bk!=null?`<span class="pc-k-books">Books <b>${pct(bk)}</b></span>`:''}</span>${d!=null?edgeCell(r):''}${belowChip(r)}</${tag}>`;
+    return `<${tag} class="pc h-c-edge${us>=be?' pc-good':' pc-poor'}" title="${esc(say)}" style="--us:${at(us)};--be:${at(be)}${bk!=null?`;--bk:${at(bk)}`:''}"><span class="pc-scale" aria-hidden="true"><i class="pc-fill"></i><i class="pc-band"></i><i class="pc-need"></i>${bk!=null?'<i class="pc-ring"></i>':''}</span><span class="pc-keys"><span class="pc-k-need">Needs <b>${pct(be)}</b></span>${bk!=null?`<span class="pc-k-books">Books <b>${pct(bk)}</b></span>`:''}</span>${d!=null?edgeCell(r).replace('<small>pts</small>','<small>edge</small>'):''}${belowChip(r)}</${tag}>`;
   }
   /* recent games as level bars: the desktop strip's own cells (counts, sample, tooltip), only the windows with a result */
   const runText=n=>n==='O'?'Overs':'Unders';
@@ -1527,13 +1528,13 @@ export function mount(C) {
         `${opp} allow ${a.rate.toFixed(1)} ${r.market.stat_label} per ${a.unit}${to}: ${nth(n)} ${most?'most':'fewest'} of ${a.total} teams, average ${a.mean.toFixed(1)}`]);
     }
     if(num(f?.win)&&!sub)out.push(['',`<b>${esc(r.player.team_abbr&&r.player.team_abbr.length<6?r.player.team_abbr:r.player.team)}</b> win ${pct(f.win)}`,`${r.player.team} to win: ${pct(f.win)}, from the match odds`]);
-    if(m&&m.total>3)out.push(['',`<b>#${m.rank}</b> of ${m.total} in match`,`Number ${m.rank} of ${m.total} players listed in this match for this stat, by ${m.basis}${m.share!=null?`; ${m.share}% of the team’s listed total`:''}`]);
     if(!ran&&hasRun(f))out.push([sideTone(f.run==='O',sd),`<b>${f.streak}</b> ${runText(f.run)} in a row`,'The last results in a row on one side of this line']);
-    /* the facts in their order, a shorter later one filling a line where it fits */
     const moved=bumpHtml(r);if(moved)out.push([null,moved,'']);
-    const wide=h=>emOf(h.replace(/<[^>]*>|&[a-z]+;/g,''))*12+12, rest=out.slice(), list=[], line=280;
-    for(let room=line;rest.length;){let i=rest.findIndex(x=>wide(x[1])<=room);if(i<0){room=line;i=Math.max(0,rest.findIndex(x=>wide(x[1])<=room));}const x=rest.splice(i,1)[0];room-=wide(x[1]);list.push(x);}
-    return list.length?`<td class="pc pc-facts">${list.map(([tone,h,say])=>tone===null?h:`<span class="pc-f${tone}" title="${esc(say)}">${h}</span>`).join('')}</td>`:'';
+    if(m&&m.total>3)out.push(['',`<b>#${m.rank}</b> of ${m.total} in match`,`Number ${m.rank} of ${m.total} players listed in this match for this stat, by ${m.basis}${m.share!=null?`; ${m.share}% of the team’s listed total`:''}`]);
+    /* two columns, two lines: a fact wider than its column takes the whole line, and what comes last in the order above waits for the open card */
+    const wide=h=>emOf(h.replace(/<[^>]*>|&[a-z]+;/g,''))*12>128, list=[];
+    for(let left=4;out.length&&left>0;){const i=out.findIndex(x=>left%2?!wide(x[1]):true);if(i<0){left--;continue;}const x=out.splice(i,1)[0], w=wide(x[1]);left-=w?2:1;list.push([...x,w]);}
+    return list.length?`<td class="pc pc-facts">${list.map(([tone,h,say,w])=>tone===null?h.replace('class="h-bump',`class="${w?'pc-f-w ':''}h-bump`):`<span class="pc-f${tone}${w?' pc-f-w':''}" title="${esc(say)}">${h}</span>`).join('')}</td>`:'';
   }
   /* a book's price in its own form (book-lines.js price, the open card's rule): American or decimal odds, an app's multiplier or
      two-decimal price, an exchange's cents. '' = listed without a price of its own */
@@ -1593,7 +1594,7 @@ export function mount(C) {
   function phoneCard(r, group=null) {
     const x=cardLead(r), k=x.k, name=x.name, watched=H.watch.includes(playerKey(r)), sub=!group, edge=cardEdge(r), past=cardPast(r,x.f), facts=cardFacts(r,x.f,past.run,sub);
     const bk=boardPlayerKey(r), propsOpen=openPlayers.has(bk), more=group?.length>1?group.length-1:0;
-    return `<tr${x.attrs} data-offer-rev="${esc(r.offer.revision||'')}" class="h-row ${x.cls}${edge?'':' pc-no-edge'}${r.comparison_only?' h-comparison-offer':''}${x.open?' is-expanded':''}${sub?' is-sub':''}">`+
+    return `<tr${x.attrs} data-sc="1" data-offer-rev="${esc(r.offer.revision||'')}" class="h-row ${x.cls}${edge?'':' pc-no-edge'}${r.comparison_only?' h-comparison-offer':''}${x.open?' is-expanded':''}${sub?' is-sub':''}">`+
       `<td class="pc h-c-scout">${x.seal.html}</td>${x.who}`+
       `<td class="pc h-c-watch"><button class="h-star" data-hub="watch" data-id="${k}" aria-label="Watch ${name}" aria-pressed="${watched}">${watched?'★':'☆'}</button></td>`+
       `${x.bet(false,true)}${x.add}${edge}${past.html}${facts}`+
