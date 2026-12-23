@@ -22,9 +22,17 @@ STATES = [("light", None), ("dark", None), ("light", "light"), ("dark", "dark"),
 STATE_IDS = ["os-light", "os-dark", "saved-light", "saved-dark", "os-dark-saved-light", "os-light-saved-dark"]
 
 PROBE = """() => {
-  function rgb(c){const m=c.match(/[\\d.]+/g);return m?m.map(Number):null}
+  /* repair-1222: the new card look draws tints with color-mix (computed as "color(srgb 0-1 ...)") and buttons with a gradient. Both were
+     misread (0-1 values taken as 0-255; the colour behind the button instead of the button). Now every colour is read in its own scale,
+     see-through layers are blended, and a button's text is held to the worst stop of the button's own gradient. */
+  function rgb(c){const m=c.match(/[\\d.]+(?:e-?\\d+)?/g);if(!m)return null;const v=m.map(Number);return /^color\\(srgb/.test(c)?[v[0]*255,v[1]*255,v[2]*255].concat(v.slice(3)):v}
   function lum(c){const a=c.slice(0,3).map(v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4)});return 0.2126*a[0]+0.7152*a[1]+0.0722*a[2]}
-  function bg(el){while(el){const c=rgb(getComputedStyle(el).backgroundColor);if(c&&(c.length<4||c[3]>0.5))return c;el=el.parentElement}return rgb(getComputedStyle(document.body).backgroundColor)||[255,255,255]}
+  function over(c,u){const a=c.length>3?c[3]:1;return [0,1,2].map(i=>c[i]*a+u[i]*(1-a))}
+  function bgs(el){if(!el)return [[255,255,255]];const cs=getComputedStyle(el),c=rgb(cs.backgroundColor)||[0,0,0,0];
+    let out=(c.length<4||c[3]>=0.995?[c.slice(0,3)]:bgs(el.parentElement).map(u=>over(c,u)));
+    if(el.tagName==='BUTTON'&&/gradient\\(/.test(cs.backgroundImage)){const st=(cs.backgroundImage.match(/(?:rgba?|color)\\([^)]*\\)/g)||[]).map(rgb);
+      out=out.flatMap(u=>st.map(x=>over(x,u))).concat(st.some(x=>x.length<4)&&st.every(x=>x.length<4||x[3]>=0.995)?[]:out)}
+    out.sort((x,y)=>lum(x)-lum(y));return out.length>2?[out[0],out[out.length-1]]:out}
   function op(el){let o=1;for(let e=el;e;e=e.parentElement)o*=parseFloat(getComputedStyle(e).opacity);return o}
   const out=[], card=document.getElementById('hub-detail');
   for (const el of card.querySelectorAll('*')) {
@@ -35,8 +43,8 @@ PROBE = """() => {
     const r=el.getBoundingClientRect(); if (r.width<2||r.height<2) continue;
     const cs=getComputedStyle(el), fg=rgb(cs.color); if (!fg) continue;
     const a=(fg.length>3?fg[3]:1)*op(el); if (a<0.05) continue;          /* a transparent letter under a photo */
-    const b=bg(el), mix=fg.slice(0,3).map((v,i)=>v*a+b[i]*(1-a));
-    const L1=lum(mix), L2=lum(b), ratio=(Math.max(L1,L2)+0.05)/(Math.min(L1,L2)+0.05);
+    let ratio=99, b=null;
+    for (const g of bgs(el)) { const mix=fg.slice(0,3).map((v,i)=>v*a+g[i]*(1-a)), L1=lum(mix), L2=lum(g), q=(Math.max(L1,L2)+0.05)/(Math.min(L1,L2)+0.05); if (q<ratio) { ratio=q; b=g; } }
     if (ratio<3) out.push({t:own.slice(0,40), ratio:Math.round(ratio*100)/100, fg:cs.color, bg:'rgb('+b.slice(0,3).join(',')+')', cls:String(el.className).slice(0,40), path:[el,el.parentElement,el.parentElement&&el.parentElement.parentElement].filter(Boolean).map(e=>e.tagName.toLowerCase()+(e.className&&typeof e.className==='string'?'.'+e.className.trim().split(' ').filter(Boolean).join('.'):'')).join(' < ')});
   }
   return {card:getComputedStyle(card).backgroundColor, low:out};
@@ -107,11 +115,14 @@ def test_card_text_readable_in_every_theme_state(browser, env, monkeypatch, size
                 if p.evaluate("document.documentElement.classList.contains('v3p-dock-on') && !!document.querySelector('#hub-detail > .v3p-dock')"):
                     docked += 1
                     dock = p.evaluate("""(() => { const d = document.querySelector('#hub-detail > .v3p-dock'), cs = getComputedStyle(d), r = d.getBoundingClientRect();
-                      return {bg: cs.backgroundColor, bottom: r.bottom, vh: innerHeight, filter: cs.backdropFilter}; })()""")
+                      return {bg: cs.backgroundColor, bottom: r.bottom, vh: innerHeight, filter: cs.backdropFilter,
+                        nav: (() => { const n = [...document.querySelectorAll('.sc-tabbar.sc-v3-tabs')].find(e => e.getClientRects().length); return n ? n.getBoundingClientRect().top : null; })()}; })()""")
                     bgc = parse(dock["bg"])
                     assert len(bgc) == 3 or bgc[3] >= 0.99, dock          # opaque: nothing behind it shows through
                     assert (lum(bgc) > 0.5) == want_light, dock
-                    assert dock["vh"] - dock["bottom"] <= 2, dock          # it sits on the bottom edge, no empty band under it
+                    # d6b050a41 (new look): the bar floats just above the bottom navigation, which stays on screen. Still no empty band
+                    # under it, and it never covers the navigation.
+                    assert dock["nav"] is not None and 0 <= dock["nav"] - dock["bottom"] <= 24, dock
                     low += [dict(x, sport=sport, tab="dock") for x in p.evaluate(PROBE)["low"]]
                     if SHOTS:
                         p.screenshot(path=os.path.join(SHOTS, f"dock-{sport}-{STATE_IDS[STATES.index(state)]}.png"))
