@@ -58,6 +58,9 @@ def _rows(srv, sport, snap, pid, now):
         for r in json.loads(b"{" + tail[1:] + b"}").get("comparison_rows") or []:
             if r["offer"]["platform"] in BOOKS:
                 by.setdefault(r["offer"]["platform"], []).append(r)
+        import spent
+        for rows in by.values():
+            spent.equal(rows, ())                # one match and one player lie on dozens of lines
         held = (tail, by)
     held = _TAIL[sport] = (held[0], held[1], at)
     return held[1].get(pid) or []

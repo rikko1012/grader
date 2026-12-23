@@ -27,6 +27,10 @@ VERSION = "lpf-3" if LPF3 else "lpf-2"
 REPO = Path(__file__).resolve().parents[1]
 ARTIFACT = Path(__file__).resolve().with_name("lpf1_model.json.gz" if LPF3 else "lpf2_model.json.gz")
 STATS = ("kills", "assists", "deaths")
+PEAK_MB = 300                          # measured build peak of the child
+# a line's quote may be 1,800 s old at most on the board (esports_stale): one LoL round every 600 s + 60 s + this wait + the child (13 s
+# measured) stays below it
+TURN_WAIT_S, TURN_LATE_S = 300, 600
 CHILD_TIMEOUT_S = int(os.environ.get("LOL_LPF1_CHILD_TIMEOUT_S", "600"))
 
 
@@ -137,13 +141,18 @@ def run_child(requests, history_db, center_db, artifact=None, timeout=None, runn
             info["error"] = "busy: another lpf-1 child is running"
             return {k: None for k in requests}, info
         try:
-            return _run_child(requests, history_db, center_db, artifact, timeout, runner, info)
+            import membudget
+            # it waits for the other helper jobs (300 s, then beside them when there is clearly room) and starts after TURN_LATE_S in
+            # any case, as it always did: without an answer a new line would be saved with another model's grade
+            with membudget.job("lol-lpf1", PEAK_MB, max_wait_s=TURN_WAIT_S, urgent=True, late_s=TURN_LATE_S) as turn:
+                info.update(turn=turn.how, waited_s=round(turn.waited_s, 1))
+                return _run_child(requests, history_db, center_db, artifact, timeout, runner, info, turn.popen())
         except Exception as e:         # noqa: BLE001 - spawn failure / unreadable output: no answers, never an error
             info["error"] = f"{type(e).__name__}: {str(e)[:200]}"
             return {k: None for k in requests}, info
 
 
-def _run_child(requests, history_db, center_db, artifact, timeout, runner, info):
+def _run_child(requests, history_db, center_db, artifact, timeout, runner, info, popen=None):
     runner = runner or subprocess.run
     with tempfile.TemporaryDirectory(prefix="lpf1_") as d:
         rq, out = Path(d) / "req.json", Path(d) / "out.json"
@@ -156,7 +165,7 @@ def _run_child(requests, history_db, center_db, artifact, timeout, runner, info)
         env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
         t0 = time.time()
         try:
-            r = runner(cmd, cwd=str(REPO), env=env, capture_output=True, text=True, timeout=timeout or CHILD_TIMEOUT_S)
+            r = runner(cmd, cwd=str(REPO), env=env, capture_output=True, text=True, timeout=timeout or CHILD_TIMEOUT_S, **(popen or {}))
         except subprocess.TimeoutExpired:
             info.update(error="timeout", seconds=round(time.time() - t0, 1))
             return {k: None for k in requests}, info

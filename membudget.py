@@ -4,9 +4,14 @@ objects, so 20,000-40,000 entries could exceed the whole container). Everything 
 packed cache) or is recomputed on a miss, so evicting an entry only costs a re-read - never data."""
 import json
 import os
+import subprocess
+import tempfile
 import threading
 import time
 from collections import OrderedDict, deque
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
 
 # measured 2026-10-18 on the production cache: Python objects take ~3.2-4.4x the JSON text (27.9 KB vs 6.4 KB for a map
 # scoreboard, 172.6 KB vs 54.2 KB for a BO3.gg list)
@@ -115,21 +120,320 @@ def env_mb(name, default):
         return float(default)
 
 
-def worker_headroom(memory, reserve_mb=578):
-    """Admission check, not a promise about future usage. Discount only clean inactive file pages.
+ADMIT_SHARE, STOP_SHARE = 0.88, 0.90      # of the container's limit: a job may start below / a repeatable job is stopped above
 
-    Keep 450 MB for the learning child plus 128 MB for concurrent request bursts. Missing
+
+def held_mb(memory):
+    """Memory the kernel cannot take back (there is no swap): process memory plus shared memory. None = not measured."""
+    anon = memory.get("container_anon_mb")
+    return None if anon is None else anon + max(0, (memory.get("container_detail_mb") or {}).get("shmem") or 0)
+
+
+def by_held():
+    """False with SCOUT_ANON_ADMISSION=0: the calculation before 2026-12-23 (clean inactive file pages count as free)."""
+    return os.environ.get("SCOUT_ANON_ADMISSION", "1") != "0"
+
+
+def worker_headroom(memory, reserve_mb=578):
+    """May a helper job start whose peak is `reserve_mb`? Memory nothing can take back plus that peak stays under 88% of
+    the limit, so the file cache keeps at least 10% (2026-12-23: file cache counted as free let jobs start at 3.6 GB of
+    process memory; without its cache every process read the disk again and the site stood still, then ran out of memory).
+
+    Without the process-memory figure the older calculation holds: only clean inactive file pages count as free. Missing
     cgroup measurements leave local/non-container execution unchanged.
     """
     limit, current = memory.get("container_limit_mb"), memory.get("container_mb")
     if not limit or current is None:
         return {"allowed": True, "reason": "container measurement unavailable"}
-    detail = memory.get("container_detail_mb") or {}
-    reclaimable = max(0, detail.get("inactive_file", 0) - detail.get("dirty", 0)
-                      - detail.get("writeback", 0) - detail.get("shmem", 0))
-    headroom = max(0, limit - max(0, current - reclaimable))
+    held = held_mb(memory) if by_held() else None
+    if held is not None:
+        headroom = max(0, limit * ADMIT_SHARE - held)
+    else:
+        detail = memory.get("container_detail_mb") or {}
+        reclaimable = max(0, detail.get("inactive_file", 0) - detail.get("dirty", 0)
+                          - detail.get("writeback", 0) - detail.get("shmem", 0))
+        headroom = max(0, limit - max(0, current - reclaimable))
     return {"allowed": headroom >= reserve_mb, "headroom_mb": round(headroom, 1),
             "required_mb": reserve_mb, "reason": "ready" if headroom >= reserve_mb else "memory pressure"}
+
+
+def must_yield(memory):
+    """True while a running job that can repeat its work has to stop: process memory passed 90% of the limit."""
+    limit, held = memory.get("container_limit_mb"), held_mb(memory)
+    return bool(limit and held is not None and by_held() and held > limit * STOP_SHARE)
+
+
+# ---------------------------------------------------------------------------------------------- one helper job at a time
+# 2026-12-23: the learning child (504 MB), the LoL rebuild (1,031 MB), the Dota pass (450 MB) and the lpf-1 child (300 MB) each had
+# its own timer and nothing kept them apart; every time the site ran out of memory two of them were at their peak together. Now one
+# file lock on the data disk is the TURN: a job runs while it holds it, the others wait (they never drop their work). The kernel
+# releases the lock when the last process holding it ends, so a killed or crashed holder can never block the others. A child gets the
+# same open lock (pass_fds): it stays held until the job itself is gone, also when the process that started it dies first.
+#
+# A job that waited its maximum may start beside the running one, but only when there is clearly room: its own peak and the whole
+# expected peak of everything running still fit under 88%. An urgent job (members see its result) goes before the others: they do
+# not start while one waits, and the learning cycle, which repeats its work, ends when an urgent job has waited its maximum.
+#
+# One small state file per job (written only by the process that runs or waits; the lock stays the truth) shows who runs, who waits
+# since when and the last durations: /health "memory" -> "jobs" (admin) and /admin/memprof.json?action=jobs. SCOUT_ONE_JOB=0 = off, as before.
+UNKNOWN_MB = 600                       # expected peak of a holder that left no state
+BEAT_S, BEAT_OLD_S = 20, 150          # a waiting job renews its file this often / its wait no longer counts when it is older
+FORGET_S = 900
+_WAITS, _JOBS_LOCK = {}, threading.Lock()
+
+
+def one_job():
+    return os.environ.get("SCOUT_ONE_JOB", "1") != "0"
+
+
+def jobs_dir():
+    own = os.environ.get("SCOUT_JOBS_DIR")                 # the tests' own folder
+    return Path(own) if own else Path(os.environ.get("CS2_DATA_DIR") or Path(__file__).resolve().parent) / ".cache" / "jobs"
+
+
+def _born(pid):
+    """The start mark of a process (a pid is used again after a restart); None = no such process, 0 = not known here."""
+    try:
+        with open(f"/proc/{int(pid)}/stat", encoding="utf-8", errors="replace") as fh:
+            return int(fh.read().rsplit(")", 1)[1].split()[19])
+    except (OSError, ValueError, IndexError, TypeError):
+        if os.path.isdir("/proc/self"):
+            return None
+    return 0 if pid else None
+
+
+def _read_job(path):
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        return doc if isinstance(doc, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_job(name, **new):
+    """Best effort: a full disk never stops a job."""
+    path = jobs_dir() / f"{name}.json"
+    try:
+        doc = dict(_read_job(path), name=name, pid=os.getpid(), born=_born(os.getpid()), **new)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.write_text(json.dumps(doc), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def jobs(now=None):
+    """{name: state} of every helper job. A state left by a process that is gone reads "ended", a wait nobody renews "idle"."""
+    now, out = time.time() if now is None else now, {}
+    try:
+        files = sorted(jobs_dir().glob("*.json"))
+    except OSError:
+        return out
+    for path in files:
+        doc = _read_job(path)
+        if not doc.get("name"):
+            continue
+        state = doc.get("state")
+        pid = doc.get("child") or doc.get("pid")
+        born = doc.get("child_born") if doc.get("child") else doc.get("born")
+        alive = pid and _born(pid) is not None and _born(pid) == (born or 0)
+        if state == "running" and not alive:
+            doc["state"] = "ended"
+        elif state == "waiting" and (not alive or now - (doc.get("beat") or 0) > BEAT_OLD_S):
+            doc["state"] = "idle"
+        if doc["state"] in ("running", "waiting") and doc.get("since"):
+            doc["for_s"] = round(max(0, now - doc["since"]), 1)
+        out[doc["name"]] = doc
+    return out
+
+
+def urgent_overdue(now=None):
+    """The name of an urgent job that has waited its maximum (its result is about to be too old), or None."""
+    for name, doc in jobs(now).items():
+        if doc["state"] == "waiting" and doc.get("urgent") and doc.get("for_s", 0) >= (doc.get("max_wait_s") or 0):
+            return name
+    return None
+
+
+def _flock(path):
+    """-> (open file or None, True when somebody else holds it)."""
+    fh = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fh = open(path, "a+b")
+    except OSError:
+        return None, False                             # no lock possible (disk): never a reason to stop working
+    try:
+        if os.name == "nt":
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fh, False
+    except OSError:
+        fh.close()
+        return None, True
+
+
+class Turn:
+    """A job's permission to run. how: turn (holds the lock) / beside (waited its maximum, clearly room) / late (urgent, see
+    take_turn) / free (switched off or no lock possible)."""
+
+    def __init__(self, name, how, fh=None, waited_s=0.0, now=None):
+        self.name, self.how, self.fh, self.waited_s = name, how, fh, waited_s
+        self.started = time.time() if now is None else now
+        self.outcome, self.done = "done", False
+
+    def popen(self):
+        """Keyword arguments for subprocess: the child holds the turn too."""
+        return {"pass_fds": (self.fh.fileno(),)} if self.fh is not None and os.name == "posix" else {}
+
+    def child(self, pid):
+        if self.how != "free":
+            _write_job(self.name, child=pid, child_born=_born(pid))
+
+    def release(self, now=None):
+        if self.done:
+            return
+        self.done = True
+        now = time.time() if now is None else now
+        if self.how != "free":
+            last = {"started": round(self.started, 1), "seconds": round(now - self.started, 1),
+                    "waited_s": round(self.waited_s, 1), "how": self.how, "outcome": self.outcome}
+            old = _read_job(jobs_dir() / f"{self.name}.json")
+            _write_job(self.name, state="idle", since=None, reason=None, child=None, last=last,
+                       runs=(old.get("runs") or 0) + 1, longest_s=max(old.get("longest_s") or 0, last["seconds"]),
+                       longest_wait_s=max(old.get("longest_wait_s") or 0, last["waited_s"]))
+        if self.fh is not None:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    self.fh.seek(0)
+                    msvcrt.locking(self.fh.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(self.fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            finally:
+                self.fh.close()
+
+
+def take_turn(name, peak_mb, max_wait_s=600, urgent=False, late_s=None, now=None):
+    """The turn for job `name` now, or None: it waits - ask again soon, the wait is remembered. Never blocks.
+
+    peak_mb 0 = the caller checks the memory itself. After max_wait_s the job may start beside the running one when there is
+    clearly room. late_s (urgent only): after this long it starts in any case, as every job did before (lpf-1: without its answer a
+    new LoL line would get another model's grade)."""
+    if not one_job():
+        return Turn(name, "free", now=now)
+    now = time.time() if now is None else now
+    with _JOBS_LOCK:
+        wait = _WAITS.get(name)
+        if wait and now - wait["asked"] > FORGET_S:        # it stopped asking long ago (its work went away): a new wait
+            wait = _WAITS.pop(name) and None
+    waited = now - wait["since"] if wait else 0.0
+    others = {k: v for k, v in jobs(now).items() if k != name}
+    running = [v for v in others.values() if v["state"] == "running"]
+    reason, how = None, "turn"
+    fh, busy = None, False
+    first = None if urgent else next((k for k, v in others.items() if v["state"] == "waiting" and v.get("urgent")), None)
+    if first and waited < max_wait_s:
+        reason = f"after {first}"
+    else:
+        fh, busy = _flock(jobs_dir() / "turn.lock")
+        if fh is None and not busy:
+            how = "free"
+        if busy or running:                                # `running` with the lock free: one that started beside another
+            who = ", ".join(v["name"] for v in running) or "another job"
+            if waited < max_wait_s:
+                reason = who
+            elif not room_for(peak_mb + (sum(v.get("peak_mb") or 0 for v in running) or UNKNOWN_MB))["allowed"]:
+                reason = f"{who}, no room beside it"
+            else:
+                how = "beside"
+        elif peak_mb and not room_for(peak_mb)["allowed"]:
+            reason = "memory"
+        if reason and urgent and late_s is not None and waited >= late_s:
+            reason, how = None, "late"
+    if reason:
+        if fh is not None:
+            Turn(name, "free", fh).release()
+        with _JOBS_LOCK:
+            wait = _WAITS.setdefault(name, {"since": now, "beat": 0.0})
+            wait["asked"] = now
+            beat, wait["beat"] = wait["beat"], now if now - wait["beat"] >= BEAT_S else wait["beat"]
+        if now - beat >= BEAT_S:
+            _write_job(name, state="waiting", since=wait["since"], beat=now, reason=reason, peak_mb=peak_mb, urgent=urgent,
+                       max_wait_s=max_wait_s, child=None)
+        return None
+    with _JOBS_LOCK:
+        _WAITS.pop(name, None)
+    if how != "free":
+        _write_job(name, state="running", since=now, reason=how, peak_mb=peak_mb, urgent=urgent, max_wait_s=max_wait_s, child=None)
+    return Turn(name, how, fh, waited, now)
+
+
+def room_for(mb):
+    return worker_headroom(process_memory(), reserve_mb=mb)
+
+
+@contextmanager
+def job(name, peak_mb, max_wait_s=600, give_up_s=None, poll_s=5, sleep=time.sleep, clock=time.time, **kw):
+    """with job("veto-table", 200) as turn: waits (this thread) and yields the Turn, or None after give_up_s without one."""
+    t0 = clock()
+    while True:
+        turn = take_turn(name, peak_mb, max_wait_s, now=clock(), **kw)
+        if turn is not None or (give_up_s is not None and clock() - t0 >= give_up_s):
+            break
+        sleep(poll_s)
+    try:
+        yield turn
+    except BaseException:
+        if turn is not None:
+            turn.outcome = "failed"
+        raise
+    finally:
+        if turn is not None:
+            turn.release(clock())
+
+
+def run_child(cmd, timeout, turn=None, stop=None, every=5, cwd=None, env=None):
+    """subprocess.run(capture_output=True, text=True) that looks every few seconds whether the job has to end: stop() -> a
+    reason, or None. -> returncode, stdout, stderr, stopped, seconds. A timeout raises subprocess.TimeoutExpired as run() does."""
+    t0 = time.time()
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=err, cwd=cwd, env=env,
+                             **(turn.popen() if turn is not None else {}))
+        why = None
+        try:
+            if turn is not None:
+                turn.child(p.pid)
+            while True:
+                left = timeout - (time.time() - t0)
+                if left <= 0:
+                    raise subprocess.TimeoutExpired(cmd, timeout)
+                try:
+                    p.wait(timeout=min(every, left))
+                    break
+                except subprocess.TimeoutExpired:
+                    why = stop() if stop else None
+                    if why:
+                        break
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+        if turn is not None and why:
+            turn.outcome = f"stopped: {why}"
+        texts = []
+        for fh in (out, err):
+            fh.seek(0)
+            texts.append(fh.read().decode("utf-8", "replace"))
+    return SimpleNamespace(returncode=p.returncode, stdout=texts[0], stderr=texts[1], stopped=why, seconds=round(time.time() - t0, 1))
 
 
 # memory.stat fields reported beside anon / file (cgroup v2 names, v1 names where they differ) - what part of the page cache
@@ -280,18 +584,18 @@ def tune_allocator(arenas=2, trim_every=60):
     ALLOC["platform"] = "glibc"
 
     def trim():
-        import gc
-        n = 0
+        import short_turns
         while True:
             time.sleep(trim_every)
-            n += 1
             try:
                 sample()
             except Exception:                              # noqa: BLE001 - a measurement never stops the trims
                 pass
             before = process_memory().get("server_rss_mb")
-            if n % 5 == 0:                                 # full collection every 5 min: reference cycles (failed futures,
-                ALLOC["gc_freed"] = gc.collect()           # exceptions with tracebacks) otherwise wait for a rare gen-2 pass
+            try:                                           # reference cycles (failed futures, exceptions with tracebacks)
+                ALLOC["gc_freed"] = short_turns.minute(before)
+            except Exception:                              # noqa: BLE001 - never stops the trims
+                pass
             libc.malloc_trim(0)
             after = process_memory().get("server_rss_mb")
             ALLOC["trims"] += 1

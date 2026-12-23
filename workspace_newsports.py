@@ -69,6 +69,10 @@ _INVENTORY_LOCK = threading.Lock()
 _INVENTORY = {}
 
 
+def _readable(srv, sport):
+    return snapshot(srv, sport) is not None
+
+
 def inventory(srv, sports, budget=1.5):
     from concurrent.futures import wait
     reads, listed = {}, set()
@@ -85,7 +89,9 @@ def inventory(srv, sports, budget=1.5):
         with _INVENTORY_LOCK:
             future = _INVENTORY.get(sport)
             if future is None or future.done():
-                future = _INVENTORY_POOL.submit(snapshot,srv,sport)
+                # mem-1223: the pool's answer is yes or no. It was the snapshot itself: a read that outlived the member's deadline
+                # stayed here with a whole board (57 MB of college football) until that sport was asked for again.
+                future = _INVENTORY_POOL.submit(_readable,srv,sport)
                 _INVENTORY[sport] = future
             reads[sport] = future
     if not reads:
@@ -101,7 +107,7 @@ def inventory(srv, sports, budget=1.5):
                 listed.add(sport)
             continue
         try:
-            if future.result() is None:
+            if not future.result():
                 retry=True
             elif visible(sport):
                 listed.add(sport)
@@ -774,6 +780,11 @@ def _build(srv, sport):
                                     "history_at": doc.get("analysis_at", doc.get("built_at"))},
                        "platforms": {k: {"label": v, "kind": "pickem"} for k, v in remote.LABEL.items()}},
                       separators=(",", ":")).encode()
+    import spent                              # mem-1223: one player's games and match lie on dozens of lines; kept once from here on
+    spent.equal([x["rec"] for x in index.values()])
+    spent.equal([x["row"] for x in index.values()])
+    for x in index.values():
+        x["offer"] = x["row"]["offer"]
     _SNAP[sport] = {"body": body, "index": index, "props": props, "at": now, "built_at": built, "feeds": feeds,
                     # Private input for /img/index only. Neither the offer nor the public card includes upstream URLs.
                     "images": doc["images"] if isinstance(doc.get("images"), dict) else {},

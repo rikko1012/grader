@@ -28,6 +28,7 @@ import sqlite3
 import sys
 import threading
 import time
+from contextlib import contextmanager
 
 from . import store
 
@@ -210,7 +211,6 @@ def lc1_autofit(con, now=None, run=None):
     fit never enter this worker's memory), single-threaded, bounded by AUTOFIT_TIMEOUT_S. Done for the day only on success; a failed
     or timed-out run is retried with bounded backoff (AUTOFIT_RETRY_S, AUTOFIT_MAX_TRIES). -> summary dict, or None when not due /
     disabled / waiting for its retry."""
-    import subprocess
     from datetime import datetime, timezone
     from .. import cal
     if not cal.autofit_enabled():
@@ -224,6 +224,12 @@ def lc1_autofit(con, now=None, run=None):
         tries = {"day": today, "n": 0, "next": None}
     if tries["n"] >= AUTOFIT_MAX_TRIES or (tries.get("next") and now.timestamp() < tries["next"]):
         return None
+    with turn("lol-lc1-fit", 300) as mine:
+        return _lc1_autofit(con, now, run, cal, today, tries) if mine else None
+
+
+def _lc1_autofit(con, now, run, cal, today, tries):
+    import subprocess
     tries = dict(tries, n=tries["n"] + 1, next=now.timestamp() + AUTOFIT_RETRY_S * 2 ** tries["n"])
     store.set_meta(con, "lc1_autofit_try", tries)
     con.commit()
@@ -438,12 +444,33 @@ EXPORT_RETRY_S = 300
 ROOM = {"waited": 0, "since": None}
 
 
+def _need_mb():
+    try:
+        return max(0.0, float(os.environ.get("LOL_BUILD_ROOM_MB", "400")))      # 250 MB row by row since 5251b9799 (700 before)
+    except ValueError:
+        return 400.0
+
+
+@contextmanager
+def turn(job, need=None, wait_s=1800):
+    """Yields True while this is the only running helper job (membudget.take_turn), False when another one runs: the work stays asked
+    for and the next minute asks again - this thread also makes the board, so it never waits here."""
+    try:
+        import membudget
+        got = membudget.take_turn(job, _need_mb() if need is None else need, max_wait_s=wait_s)
+    except Exception:                                      # noqa: BLE001 - as room(): never a reason to stop the history
+        yield True
+        return
+    try:
+        yield got is not None
+    finally:
+        if got is not None:
+            got.release()
+
+
 def room(what):
     """True when the container has room for a rebuild / export now (always true where nothing is measured)."""
-    try:
-        need = float(os.environ.get("LOL_BUILD_ROOM_MB", "700"))
-    except ValueError:
-        need = 700.0
+    need = _need_mb()
     if need <= 0:
         return True
     try:
@@ -482,6 +509,11 @@ def export_step(con, export, now=None):
     p = store.get_meta(con, "export_pending")
     if not isinstance(p, dict) or now < (p.get("next") or 0) or not room("export"):
         return None
+    with turn("lol-export") as mine:
+        return _export_now(con, export, now, p) if mine else None
+
+
+def _export_now(con, export, now, p):
     err = None
     try:
         with stage("export"):
@@ -506,13 +538,19 @@ def export_step(con, export, now=None):
     return None
 
 
+def first_build_s(con):
+    """The first rebuild after a start waits until the web process is warm (15 min); the board and the forecasts go on with the last
+    one meanwhile. Without a finished build there is nothing to show: 5 min, as before."""
+    return 900 if os.environ.get("SCOUT_QUIET_START", "1") != "0" and store.get_meta(con, "built_at") else 300
+
+
 def build_loop():
     """When any source changed: the canonical build, the coverage report and the export to the one LoL history (at
-    most every BUILD_EVERY_S, the first after 5 min). Every LINK_EVERY_S: offer -> series / player links, the pre-match
+    most every BUILD_EVERY_S, the first after first_build_s). Every LINK_EVERY_S: offer -> series / player links, the pre-match
     forecasts, settlement of finished series, and the admin board."""
     from . import build, coverage, export, forecast, handoff, learning, line_usual_store, match, slips
     con = store.connect()
-    t_build, t_link = time.time() - BUILD_EVERY_S + 300, 0.0
+    t_build, t_link = time.time() - BUILD_EVERY_S + first_build_s(con), 0.0
     mark_rebuild_on_code_change(con)
     while True:
         try:
@@ -532,8 +570,10 @@ def build_loop():
             if store.get_meta(con, "dirty") and time.time() - t_build > BUILD_EVERY_S and room("build"):
                 # audit 12: an attempt always advances the clock - a failing build is retried at the next build window,
                 # never every minute - and the links / forecasts / board below still run on the last good build
-                t_build, t_link = time.time(), 0.0
-                build_window(con, build, coverage)
+                with turn("lol-build") as mine:
+                    if mine:
+                        t_build, t_link = time.time(), 0.0
+                        build_window(con, build, coverage)
             # es-stale-1211: the export a build asked for (or its bounded retry) - its own stage, never blocks the loop
             _step(con, "export_retry", lambda: export_step(con, export))
             if time.time() - t_link > LINK_EVERY_S and store.get_meta(con, "built_at"):
