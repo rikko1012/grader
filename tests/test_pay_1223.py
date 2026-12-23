@@ -83,7 +83,7 @@ def test_the_page_says_what_happens_next_and_nothing_it_may_not_say():
         for bad in ("hit rate", "guarantee", "win rate", "free trial", "promo", "discount", "coming soon", "beta", "prizepicks", "underdog", "apple"):
             assert bad not in said, (path, bad)
     said = words(page("/pay")[1])
-    assert "Billed by Whop. Cancel any time in Whop." in said and "Your card goes straight to Whop. We never see it." in said
+    assert "Billed by Whop as 1Time Esports. Cancel any time in Whop." in said and "Your card goes straight to Whop. We never see it." in said
     assert "$9.99 a week" in said and "$24.99 a month" in said and "$249.99 a year" in said
 
 
@@ -123,10 +123,12 @@ def test_nothing_from_the_address_is_printed_back():
 
 def test_inside_the_app_it_says_your_browser_and_a_browser_on_the_way_back_says_the_app():
     app = page("/pay?plan=weekly&from=app", **{"User-Agent": APP_UA})[1]
-    assert "Finish in your browser" in words(app) and "Finish on Whop" not in words(app) and data(app)["place"] == "app"
+    assert "Finish in your browser" in words(app) and "Whop’s own page?" in words(app) and "Finish on Whop" not in words(app) and data(app)["place"] == "app"
     for path in ("/pay?plan=weekly&from=app", *(f"/pay/done?plan=weekly&from=app&status={s}" for s in ("succeeded", "processing", "failed", "canceled", ""))):
         assert "safari" not in words(page(path, **{"User-Agent": APP_UA})[1]).lower(), path     # the app opens whatever browser the phone's owner picked
-    assert "Bank asks you to confirm?" in words(app)
+    [side] = re.findall(r'<p class="side" id="side">(.*?)</p>', app)                       # an open form: this link is a new checkout, no bank's question waits there
+    assert re.sub(r'<span class="onsite">.*?</span>', "", side).startswith('<span class="inapp">Nothing happens after Join?</span> <a ')
+    assert words(side).endswith("Start again in your browser") and "Bank asks" not in words(app) and "Your bank wants to confirm it." in words(app)
     for where in ("&from=app", "&from=site", ""):                                          # somebody in a browser is not sent to "your browser" because of the address
         html = page("/pay?plan=weekly" + where)[1]
         assert "Finish on Whop" in words(html) and "Finish in your browser" not in words(html)
@@ -150,6 +152,20 @@ def test_a_buyer_who_only_gave_an_email_is_told_what_to_sign_in_with():
             assert not [s for s, said in pages.items() if "same Whop account" in said], (who, came)
             for s in ("succeeded", "processing", "", "form"):
                 assert re.search(r"[Ss]ign in with the email you (paid with|used)", pages[s]), (s, who, came)
+
+
+def test_whoever_paid_reads_under_which_name_and_how_to_get_past_another_whop_account():
+    """In a browser Whop signs the account in again that it knows there. Somebody who paid with another email came out in front of a shop."""
+    other = "Signed in to Whop with another email? Sign out at whop.com, then sign in here with the one you paid with."
+    for who, came, place in (({}, "", "site"), ({}, "&from=app", "away"), ({"User-Agent": APP_UA}, "&from=app", "app")):
+        done = page(f"/pay/done?plan=weekly{came}&status=succeeded", **who)[1]
+        [here] = re.findall(r'<main id="in" hidden>(.*?)</main>', page("/pay?plan=weekly" + came, **who)[1], re.S)
+        assert here in done and "Billed by Whop as 1Time Esports." in words(here), place
+        assert (other in words(here)) == (place == "site") == ('<a href="https://whop.com/" target="_blank" rel="noopener">whop.com</a>' in here), place      # the app's sign-in never knows an account
+        if place == "site":
+            assert here.index("another email") < here.index("Sign in with Whop</a>")          # read before the button is pressed
+    for status in ("failed", "canceled", "processing", ""):
+        assert "another email" not in words(page("/pay/done?plan=weekly&status=" + status)[1])
 
 
 def test_the_pay_page_carries_the_question_for_somebody_who_left_in_the_middle():
@@ -645,7 +661,7 @@ def test_a_banks_own_page_becomes_a_button_inside_the_app(browser, env):
     v = Visit(browser, env, "/pay?plan=monthly&from=app", app=True)
     p = v.state("form")
     assert v.forms()[0]["returnUrl"] == env.base + "/pay/done?plan=monthly&from=app" and v.forms()[0]["attribution"] == {"source": "propsgrader-app"}
-    assert p.locator("#side").inner_text().split("\n")[0].startswith("Bank asks you to confirm?") and "Finish in your browser" in p.locator("#side").inner_text()
+    assert " ".join(p.locator("#side").inner_text().split()) == "Nothing happens after Join? Start again in your browser"
     p.locator("#plans a", has_text="Monthly").tap()                                           # a tap on a link that stays here is not a way out
     p.evaluate("u => location.assign(u)", bank)                                              # what Whop's own script does for an off-site step
     v.state("done")
@@ -666,7 +682,7 @@ def test_without_a_script_the_plan_can_still_be_bought(browser, env):
     v = Visit(browser, env, "/pay?plan=weekly", java_script_enabled=False)
     p = v.page
     assert p.locator("#finish").is_visible() and p.locator("#finish").get_attribute("href") == plans.checkout("weekly")
-    assert p.locator("#again").is_hidden() and p.locator(".outline").is_hidden()
+    assert p.locator("#again").is_hidden() and p.locator(".outline").is_hidden() and p.locator("#side").is_hidden()      # one way to the plan, said once
     p.locator("#plans a", has_text="Yearly").tap()
     p.wait_for_url(env.base + "/pay?plan=yearly")
     assert p.locator("#price").inner_text() == "$249.99/yr" and p.locator("#finish").get_attribute("href") == plans.checkout("yearly")
@@ -688,8 +704,8 @@ def test_every_state_fits_every_screen(browser, env, size):
         assert p.evaluate(FITS) == []
         slim = p.evaluate("['Collection', 'Details'].map(n => window.__whop.global.appearance.classes['whop-Checkout' + n].padding)")
         assert slim == (["8px 10px 18px", "12px 14px 0"] if size[0] < 360 else ["8px 16px 18px", "12px 20px 0"])      # 320 wide: room for a card number beside the logos
-        for state in STATES:
-            p.goto(f"{env.base}/pay/done?plan=yearly&from=app&status={state}")
+        for state in (*STATES, *(("succeeded&site=1",) if not app else ())):
+            p.goto(f"{env.base}/pay/done?plan=yearly&{'' if 'site' in state else 'from=app&'}status={state}")
             p.evaluate("document.fonts.ready.then(() => 1)")
             assert p.evaluate(FITS) == [], (state, app)
             box = p.locator(".acts a").first.bounding_box()

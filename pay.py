@@ -37,6 +37,8 @@ LOGIN, BOARD = "/auth/login?next=%2F%23%2Fboard", "/#/board"
 MEMBERSHIPS = "https://whop.com/@me/settings/memberships"        # the buyer's own page, as Whop's docs give it
 SHORT = {"week": "/wk", "month": "/mo", "year": "/yr"}
 ELSEWHERE = {"app": "Finish in your browser"}                     # the app hands every other site to the phone's own browser, Safari or not
+OVER = {"app": "Start again in your browser"}                     # under a form that is open: the link leads to a new checkout, not to a bank's question
+SELLER = "Billed by Whop as 1Time Esports."                       # the store's name on Whop's own form; Whop's docs: most card statements show it after "WHOP*"
 INLINE = {"__FONT_HEAD__": ("tour/font-head.woff2", "font/woff2"), "__FONT_BODY__": ("tour/font-body.woff2", "font/woff2"),
           "__GRAIN__": ("tour/grain.png", "image/png"), "__MARK__": ("tour/mark.webp", "image/webp")}
 FILES = {"/pay": ("pay/pay.html", "pay/pay.css", "pay/pay.js"), "/pay/done": ("pay/done.html", "pay/pay.css")}
@@ -151,9 +153,13 @@ def panel(state, plan, where, form=True) -> str:
                     [("Update your card on Whop", MEMBERSHIPS, OUT), ("Open your board", BOARD, "")]),
         }[state]
     title, text = title.replace("'", "’"), text.replace("'", "’")
+    # In a browser Whop signs the account in again that it knows there, without a question: it takes a sign-out at Whop to use another.
+    first = ('<p class="more">Signed in to Whop with another email? Sign out at <a href="https://whop.com/" target="_blank" rel="noopener">whop.com</a>, '
+             'then sign in here with the one you paid with.</p>') if (state, where) == ("succeeded", "site") else ""
+    last = f'<p class="more">{SELLER}</p>' if state == "succeeded" else ""
     acts = "".join(f'<a class="{"cta" if i == 0 else "alt"}" href="{href}">{label}{icon}</a>' for i, (label, href, icon) in enumerate(links))
     return (f'<div class="end" data-end="{state}"><div class="tag" aria-hidden="true"><span><svg viewBox="0 0 24 24">{_ICONS[state]}</svg></span></div>'
-            f'<h1 tabindex="-1">{title}</h1><p>{text}</p><div class="acts">{acts}</div></div>')
+            f'<h1 tabindex="-1">{title}</h1><p>{text}</p>{first}<div class="acts">{acts}</div>{last}</div>')
 
 
 def _switch(rows, plan, where) -> str:
@@ -190,7 +196,7 @@ def _render(path, plan, where, state, form, files, rows_json):
     mine = next(r for r in rows if r["key"] == plan)
     fill = {"/*PAY_CSS*/": text["pay/pay.css"], "/*PAY_JS*/": script or "", "__PLACE__": where, "__PLAN__": plan, "__LOGIN__": LOGIN, "__OUT__": OUT,
             "__SWITCH__": _switch(rows, plan, where), "__TAG__": mine["tag"], "__DUE__": mine["price"], "__WHOP__": mine["url"].replace("&", "&amp;"),
-            "__ELSEWHERE__": ELSEWHERE.get(where, "Finish on Whop"),
+            "__ELSEWHERE__": ELSEWHERE.get(where, "Finish on Whop"), "__OVER__": OVER.get(where, "Finish on Whop"), "__SELLER__": SELLER,
             "__PANEL__": panel(state or "succeeded", plan, where, form), "__ASK__": panel("unknown", plan, where), "__BANK__": panel("confirm", plan, where) if where == "app" else ""}
     for mark, value in fill.items():
         page = page.replace(mark, value)
