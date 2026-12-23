@@ -41,6 +41,8 @@
    community:'M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-9l-6 4v-4H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1M7 9h10M7 13h6',
    filters:'M4 7h8m4 0h4M4 17h4m4 0h8M12 5v4h4V5zM8 15v4h4v-4z',
    link:'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2',
+   explore:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',build:'M12 3l9 4.8-9 4.8-9-4.8zM3 12.4l9 4.8 9-4.8M3 17l9 4.8 9-4.8',
+   send:'M12 15V4m-4 4 4-4 4 4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5',
    close:'M6 6l12 12M18 6L6 18', down:'M5 8l7 7 7-7',arrow:'M5 12h14m-6-6 6 6-6 6',
    chart:'M3 19h18M6 15v-4m6 4V5m6 10V9',star:'M12 2l3.09 6.26L22 9.27l-5 4.88L18.18 21 12 17.75 5.82 21 7 14.15 2 9.27l6.91-1.01z'
  };
@@ -774,13 +776,18 @@
    }
    function clear(){update({});page=0;situation='any';crowdMode='';}
    function resetOrder(){const {order,asc,...rest}=f;update(rest);}
+   // community-1223: with members' slips on, Community stands beside Props and Form at every width. Off, the row is as it was.
+   const front=()=>slips?['board','form','community']:['board','form'];
+   const paneIds=()=>[...front(),...Object.keys(panes).filter(id=>!front().includes(id))];
+   const paneText=(id,from)=>id==='community'&&slips?'Slips members shared, with their grades':from[id];
    function drawBar(){
-     const mode=H.view==='games'?'games':pane;
+     const mode=H.view==='games'?'games':pane, near=front().includes(mode), word=near?'Explore':compact[mode]||panes[mode];
+     const feed=mode==='community'&&!!slips&&!slips.tracked();       // members' slips: Build and Refine act on board lines, sharing takes their place
      const count=Object.keys(f).filter(x=>!['asc','periods','role'].includes(x)).length;
-     const tabs=Object.entries(panes).map(([id,label])=>button('pane',label,id,'aria-pressed="'+(id===mode)+'" title="'+labels[id]+'"')).join('');
-     const links=(!env.exchanges?.has(H.book)&&!(list.length&&list.every(r=>r.comparison_only))&&buildFrom?.allows(mode)?button('use-view','Build<span> from view</span>','','aria-label="Build from this view" aria-haspopup="dialog" title="Auto-build from these lines"'):'')+button('share',icon('link'),'','aria-label="Copy link to this view" title="Copy link to this view"');
-     const mobile=button('more',(mode==='board'||mode==='form'?'Explore':compact[mode]||panes[mode])+icon('down',14),'','aria-haspopup="dialog" aria-label="Explore research views" class="rx-explore" aria-expanded="'+(dlg.open&&dlg.dataset.kind==='pages')+'" aria-pressed="'+!['board','form'].includes(mode)+'"');
-     const markup='<div class="rx-tabs">'+tabs+mobile+'</div><div class="rx-actions">'+links+button('filters',icon('filters')+' Refine'+(count?'<b>'+count+'</b>':''),'','aria-haspopup="dialog" aria-expanded="'+(dlg.open&&dlg.dataset.kind==='filters')+'"')+'</div>';
+     const tabs=paneIds().map(id=>button('pane',panes[id],id,'aria-pressed="'+(id===mode)+'" title="'+paneText(id,labels)+'"')).join('');
+     const links=(!feed&&!env.exchanges?.has(H.book)&&!(list.length&&list.every(r=>r.comparison_only))&&buildFrom?.allows(mode)?button('use-view',(slips?'<i class="rx-build-mark">'+icon('build',18)+'</i>':'')+'Build<span> from view</span>','','aria-label="Build from this view" aria-haspopup="dialog" title="Auto-build from these lines"'):'')+button('share',icon('link'),'','aria-label="Copy link to this view" title="Copy link to this view"');
+     const mobile=button('more',(slips?'<i class="rx-explore-mark">'+icon(near?'explore':mode,18)+'</i><span>'+word+'</span>':word)+icon('down',14),'','aria-haspopup="dialog" aria-label="Explore research views" class="rx-explore" aria-expanded="'+(dlg.open&&dlg.dataset.kind==='pages')+'" aria-pressed="'+!near+'"');
+     const markup='<div class="rx-tabs">'+tabs+mobile+'</div><div class="rx-actions">'+links+(feed?button('share-slip',icon('send',16)+'<span>Share<i> my slip</i></span>','','class="rx-share-slip" aria-label="Share my slip" aria-haspopup="dialog"'):button('filters',icon('filters')+(slips?'<span> Refine</span>':' Refine')+(count?'<b>'+count+'</b>':''),'','aria-haspopup="dialog" aria-expanded="'+(dlg.open&&dlg.dataset.kind==='filters')+'"'))+'</div>';
      setMarkup(bar,markup);
      host.classList.toggle('rx-special-sort',!!f.order);
      if(f.order){
@@ -1273,8 +1280,11 @@
          '</td><td>'+(on.length?button('against',on.length+(on.length===1?' line':' lines')+' '+icon('arrow'),D.key(x)):'—')+'</td></tr>';
      }).join(''),'rx-defense'))+'<p class="rx-foot">Rank 1 allows the most. The mean gives each qualifying team equal weight. Minimum '+e(c.min_games)+' completed '+c.unit+'s across at least '+e(c.min_teams)+' teams. A high rank can matter differently for a positive stat and an error.</p>';
    }
-   let crowdMode='',room;
+   let crowdMode='',room,slips,crowd={room:'',count:0};
    try{room=W.ScoutRoom?.create({...env,key,root:area});}catch{/* the aggregate works without the optional room */}
+   // community-1223: slips members shared (research-community.js). Without that part the Community pane is the tracked view, as before.
+   try{slips=W.ScoutCommunity?.create({...env,root:area,icon,avatar,bookLogo,setMarkup,show,pane:()=>H.view==='games'?'games':pane});}catch(x){console.warn('Community slips could not open.');}
+   if(slips){bar.dataset.community='';if(slips.opened)pane='community';}
    const showCount=n=>n>50?'≈'+Math.round(n/5)*5:String(n);
    /* the stake the board prints for the line (board.js stakeOf), so one line never shows two stakes */
    const stakeNote=r=>{const u=W.ScoutV3?.stakeOf?.(r);return u!=null?u+'U':r?.scout?.units===0||r?.scout?.no_stake?'0U':'';};
@@ -1310,9 +1320,10 @@
      }
      const visible=rows.filter(x=>!crowdMode||x[crowdMode]);
      selectedForBuild=visible.map(x=>x.r);
-     const title=head('Community','Tracked in the past 24 hours. Each member counts once per offer. At least '+cutoff+' members per line.',
+     crowd={room:roomHtml,count:rows.length};
+     const title=head(slips?'Most tracked':'Community','Tracked in the past 24 hours. Each member counts once per offer. At least '+cutoff+' members per line.',
        rows.length?sel('crowd',crowdMode,[['','All tracked lines'],['both','Same side'],['opposed','Opposite sides'],['below','Popular side below cost']],'Filter by Grader side'):'');
-     const intro=roomHtml+title;
+     const intro=(slips?'':roomHtml)+title;
      if(!rows.length)return intro+empty(state('community')==='loading'?'Reading tracked picks…':state('community')==='error'?'Picks could not load':'No qualifying lines in view',
        'Individual picks stay private. Practice entries and closed lines are excluded.',state('community')==='error'?button('retryHeat','Try again'):button('all','Clear filters'));
      if(!visible.length)return intro+empty('No lines match this comparison','The same privacy minimum applies to every filter.',button('resetCrowd','All tracked lines'));
@@ -1396,13 +1407,21 @@
      games?.classList.toggle('rx-body',mode==='games'&&!!special);
      area.hidden=!special||mode==='games';
      if(!special){if(area.firstChild)area.replaceChildren();return;}
+     if(mode==='community'&&slips){
+       try{
+         const tracked=crowdView();
+         setMarkup(area,slips.frame);
+         slips.paint({room:crowd.room,tracked,count:crowd.count});
+         return;
+       }catch(x){slips=null;delete bar.dataset.community;console.warn('Community slips could not be drawn.');drawBar();}
+     }
      const output=({form:formView,gaps:gapsView,players:playersView,games:gamesView,defense:defenseView,community:crowdView,signals:signalView})[mode]?.(initialGaps)||'';
      if(output)setMarkup(mode==='games'?games:area,output);else removeExtras();
    }
    const field=(label,value)=>'<label><span>'+e(label)+'</span>'+value+'</label>';
    function menu(){
      const mode=H.view==='games'?'games':pane;
-     const pick=Object.entries(panes).map(([k,title])=>button('pane','<span class="rx-symbol">'+icon(k,20)+'</span><span>'+text(title,summaries[k])+'</span>'+icon('arrow'),k,'aria-pressed="'+(mode===k)+'"')).join('');
+     const pick=paneIds().map(k=>button('pane','<span class="rx-symbol">'+icon(k,20)+'</span><span>'+text(panes[k],paneText(k,summaries))+'</span>'+icon('arrow'),k,'aria-pressed="'+(mode===k)+'"')).join('');
      openSheet('<h2 id="rx-title">Explore the board</h2><div class="rx-menu">'+pick+'</div>',button('share',icon('link')+' Copy current view')+button('close','Done','','class="rx-primary"'),'pages');
    }
    function openSheet(content,foot,kind='filters'){
@@ -1643,6 +1662,7 @@
        }
        case 'use-view':if(!env.exchanges?.has(H.book))buildFrom?.open(pane,panes[pane],selectedForBuild);return;
        case 'filters':refine();return;
+       case 'share-slip':slips?.compose(btn);return;
        case 'share':if(dlg.open)dlg.close();share();return;
        case 'apply':apply();return;
        case 'close':dlg.close();return;

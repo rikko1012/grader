@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0c0e11">
+<meta name="robots" content="noindex,nofollow">
+<meta name="format-detection" content="telephone=no">
+<title>Prop Grader · Join</title>
+<link rel="icon" href="/favicon-96.png">
+<link rel="preconnect" href="https://cdn.whop.com">
+<link rel="preload" as="script" href="https://cdn.whop.com/elements/amber/elements.js">
+<style>/*PAY_CSS*/</style>
+</head>
+<body data-place="__PLACE__" data-state="wait">
+<div class="grain" aria-hidden="true"></div>
+<header>
+  <a class="brand" href="/"><img src="__MARK__" alt="" width="26" height="26">Prop Grader</a>
+  <a class="link" href="__LOGIN__">Sign in</a>
+</header>
+<main id="buy">
+  <div class="pick">
+    <h1>Join Prop Grader.</h1>
+    <nav class="plans" id="plans" aria-label="Plan" data-plan="__PLAN__">
+      __SWITCH__
+      <strong class="price" id="price">__TAG__</strong>
+    </nav>
+    <p class="next">__SELLER__ Cancel any time in Whop.</p>
+  </div>
+  <div class="pay">
+    <section class="card" aria-label="Payment" aria-busy="true" id="card">
+      <div class="outline" aria-hidden="true"><b><i></i><i></i></b><i class="s"></i><i class="f"></i><div><b><i></i></b><i class="s"></i><i class="f two"></i><i class="s"></i><i class="f three"></i></div><i class="b"></i></div>
+      <div id="whop"></div>
+      <div class="stuck" id="stuck">
+        <h2 id="why" tabindex="-1">The form did not open.</h2>
+        <p>Same plan and same price on Whop’s own page.<span class="inapp"> Pay in your browser, then come back here and sign in.</span></p>
+        <a class="cta" id="finish" data-whop href="__WHOP__">__ELSEWHERE____OUT__</a>
+        <button type="button" class="link" id="again">Try the form again</button>
+      </div>
+    </section>
+    <p class="due" id="due"><b>__DUE__</b> plus any tax</p>
+    <p class="side" id="side"><span class="onsite">Rather pay on Whop’s own page?</span><span class="inapp">Nothing happens after Join?</span> <a data-whop href="__WHOP__">__OVER____OUT__</a></p>
+  </div>
+</main>
+<main id="in" hidden>__PANEL__</main>
+<main id="bank" hidden>__BANK__</main>
+<main id="ask" hidden>__ASK__</main>
+<footer>
+  <p>Your card goes straight to Whop. We never see it.</p>
+  <p><a href="/privacy">Privacy</a> <a href="/terms">Terms</a> <a href="/contact">Support</a></p>
+  <p>18+ only, 21+ where local law requires.</p>
+</footer>
+<p id="say" class="sr" role="status"></p>
+<noscript><style>.outline,#again,.side{display:none!important}.stuck{display:block!important}</style></noscript>
+<script type="application/json" id="pg-pay-data">__PAY_DATA__</script>
+<script>/*PAY_JS*/</script>
+</body>
+</html>

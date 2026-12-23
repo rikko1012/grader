@@ -1,24 +1,30 @@
-"""The product tour: /tour on the site, and the first screen of the iPhone app (page(srv) and app_page(web_file)).
+"""The product tour: /tour on the site (page(srv)), and what the iPhone app opens with for someone who is not signed in (app_page):
+an opening screen, the way in for people who have a membership already, the same tour, and a plan step of its own.
 
 One page, one request: the fonts, the logos and the first face travel inside it (scripts/build_tour_assets.py), so the first picture
 on screen is the finished one. The other faces are one strip that loads after it. Only published facts are used:
 - the archived rows, example and saved slips of web/v3/landing-multi3.json, read from the board on iphone_welcome.VERSION
-- web/tour/day.json: the same morning's two other examples, the counts of its boards and the replacement the app gave
+- web/tour/day.json: the same morning's two other examples, the counts of its boards, the replacement and one more saved slip
 - the sports and apps that are switched on now (iphone_welcome.catalog)
 - the store's rating (seo.WHOP_RATING), the approved quotes (start_v2.QUOTES) and the plans on sale (plans.py)
 - Genie's answers, made by the member app's own engine (workspace_genie) from the archived example
-No account, session, live board or price API is read here.
+No account, session, live board or price API is read here: every visitor gets the same bytes.
 """
 from __future__ import annotations
 
 import base64
+import importlib.util
 import json
 import os
 import re
+import threading
+import time
 from functools import lru_cache
 
-import landing_multi3
 import iphone_welcome
+import landing_multi2
+import landing_multi3
+import legal
 import plans
 import seo
 import start_v2
@@ -33,8 +39,26 @@ INLINE = {"__FONT_HEAD__": ("tour/font-head.woff2", "font/woff2"), "__FONT_BODY_
           "__MARK__": ("tour/mark.webp", "image/webp")}
 QUESTIONS = ("What is the projection?", "How often did this line hit?", "Is there a better line elsewhere?", "Did this line move?")
 SITE_HEAD = ('<meta name="description" content="Call a real prop Over or Under, then see how Prop Grader grades it, '
-             'what another app does to it, and the slip it builds.">\n<link rel="canonical" href="https://propsgrader.com/tour">')
-APP_HEAD = '<meta name="robots" content="noindex,nofollow">\n<meta name="format-detection" content="telephone=no">'
+             'what another app does to it, and the slip it builds.">\n<link rel="canonical" href="https://propsgrader.com/tour">\n<meta property="og:type" content="website">\n'
+             '<meta property="og:title" content="Make the call. Then see the grade.">\n<meta property="og:description" content="Call a real prop '
+             'Over or Under, then see how Prop Grader grades it. No account needed.">\n<meta property="og:url" content="https://propsgrader.com/tour">\n'
+             '<meta property="og:image" content="https://propsgrader.com/landing/og.png">\n<meta name="twitter:card" content="summary_large_image">')
+# The app's page decides before its first picture which of its screens that is: the one this phone was on (its own history entry), the way in
+# (a sign-in that came back, or a phone someone signed in on before), or the opening screen. No code or address text is ever printed.
+# "Someone signed in here before" is a yes and a day (web/tour/app.js writes it, a year keeps it), or the mark the board's own tour leaves.
+APP_HEAD = ('<meta name="robots" content="noindex,nofollow">\n<meta name="format-detection" content="telephone=no">\n<script>(function(d){try{'
+            "var s=(history.state||{}).pgTour,L=localStorage,k=JSON.parse(L.getItem('pgDoor')||'null');"
+            "if(k&&k.in===1&&Date.now()-Date.parse(k.on)<316e8||L.getItem('scout-tour-v1'))d.known=''"
+            '}catch(e){}'
+            "d.open=s?s.in?'in':s.step<0?'':'tour':'account' in d||'known' in d||/^\\?signin_error=/.test(location.search)?'in':''"
+            '})(document.documentElement.dataset)</script>')
+SCREEN = {False: 'data-scene="0"', True: 'data-app data-scene="door" data-stage="door"'}
+PARTS = ("title", "words", "who", "dock", "in")            # web/tour/app.html: what the opening screen and the way in say, there before any script
+# The opening screen's own lines: none of the three calls of the tour, both sides of the line, and one that is only a Lean.
+DOOR = (("nba", "VJ Edgecombe"), ("cs2", "IceBerg"), ("nba", "LeBron James"), ("nfl", "Christian McCaffrey"), ("nfl", "Kyle Juszczyk"),
+        ("nba", "Joel Embiid"))
+# Builds whose saved slip holds CS2 kills. Auto-build takes no CS2 kills since Dec 18, so the tour says what these two do and shows no slip.
+NO_SLIP = ("corr", "game")
 
 
 def handles(path: str) -> bool:
@@ -46,17 +70,24 @@ def app_on() -> bool:
     return os.environ.get("SCOUT_APP_TOUR", "1") != "0"
 
 
+@lru_cache(maxsize=1)
+def _has_pay() -> bool:
+    return importlib.util.find_spec("pay") is not None
+
+
+def pay_on() -> bool:
+    """The page /pay is there and switched on for the app (pay.py says so itself). The app's plan step offers it only then."""
+    if not _has_pay():
+        return False
+    import pay
+    return bool(pay.on_in_app())
+
+
 def _plans_payload():
-    """The plans on sale. A plan longer than a week also says what it comes to in a week (price x 12 / months / 52)."""
-    out = []
-    for key in plans.DEFAULT_SHOWN:
-        p = plans.get(key)
-        row = {"key": p.key, "label": p.label, "price": plans.money(p.price_cents), "period": p.period or "one-time",
-               "url": plans.checkout(p.key)}
-        if p.months:
-            row["weekly"] = plans.money(round(p.price_cents * 12 / p.months / 52))
-        out.append(row)
-    return out
+    """The plans on sale, in the registry's own words (plans.py): never a price Whop does not show."""
+    rows = [p for p in plans.visible() if p.key in plans.DEFAULT_SHOWN] or [plans.get(k) for k in plans.DEFAULT_SHOWN]
+    return [{"key": p.key, "label": p.label, "price": plans.money(p.price_cents), "text": plans.price_text(p), "terms": plans.terms(p),
+             "url": plans.checkout(p.key)} for p in rows]
 
 
 def _keep(row, keys):
@@ -70,6 +101,7 @@ def _prop(row, approved, last=0):
     out["hist"] = {k: _keep(t, "n over under") for k, t in row.get("hist", {}).items()}
     if last and row.get("games"):
         out["vals"] = [v for _, v in row["games"][-last:]]
+        out["days"] = [d for d, _ in row["games"][-last:]]
     if row.get("duel"):
         out["duel"] = row["duel"]
     return out if any(r.get("g") for r in out["lines"]) else None
@@ -83,11 +115,20 @@ def _board(source, day, sports, approved):
     return [_prop(r, approved) for r in sorted((r for r in rows if mine[id(r)]), key=lambda r: -mine[id(r)]["p"])]
 
 
-def _modes(source, sports, approved):
+def _door(board):
+    """The opening screen's lines, in the order they come up: from the saved board, each with a full count of its last ten games. A saved
+    row counts its own side only, so the line must be a half: then every other game went the other way, none landed on it."""
+    half = lambda p: next(r["line"] for r in p["lines"] if r["app"] == p["app"]) % 1 == .5      # noqa: E731
+    have = {(p["sport"], p["name"]): p for p in board if (p["hist"].get("l10") or {}).get("n") == 10 and half(p)}
+    return [have[k] for k in DOOR if k in have]
+
+
+def _modes(source, day, sports, approved):
     out = []
     for b in source.get("builds", []):
         if b["id"] not in landing_multi3.BUILDS or (b.get("app") and b["app"] not in approved):
             continue
+        b = {**b, **day["soon"]} if b["id"] == "soon" else {"id": b["id"]} if b["id"] in NO_SLIP else b
         if any(r["sport"] not in sports or r["g"] not in LETTERS for r in b.get("legs", [])):
             continue
         name, description, _, icon = landing_multi3.BUILDS[b["id"]]
@@ -116,7 +157,8 @@ def genie_doc(card):
 
 
 def _genie(card):
-    """[[question, answer]]: the member app's own answers about the archived example, every sentence number-checked by its engine."""
+    """[[question, answer]]: the member app's own answers about the archived example, every sentence number-checked by its engine.
+    The example holds five of that morning's lines, so "no other book" would be more than it knows (Polymarket had 8.5): it says "of these"."""
     import workspace_genie as genie
     if not card or not any(r["app"] == card["app"] for r in card["lines"]):
         return []
@@ -124,7 +166,7 @@ def _genie(card):
     for q in QUESTIONS:
         said = genie.answer(doc, q, card["side"])
         if said.get("matched"):
-            out.append([q, " ".join(said["sentences"])])
+            out.append([q, " ".join(said["sentences"]).replace("No other book lists", "None of these lists")])
     return out
 
 
@@ -132,8 +174,8 @@ def _uri(data: bytes, kind: str) -> str:
     return "data:" + kind + ";base64," + base64.b64encode(data).decode("ascii")
 
 
-@lru_cache(maxsize=4)
-def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, app: bool) -> bytes:
+@lru_cache(maxsize=6)
+def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, app: bool, account, pay: bool) -> bytes:
     source, files = json.loads(public), dict(files)
     day, approved = json.loads(files["tour/day.json"]), {a[0] for a in apps}
     if iphone_welcome.VERSION not in source["about"] or iphone_welcome.VERSION not in day["about"]:
@@ -147,22 +189,36 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
         "logos": list(LOGOS),
         "props": {sp: p for sp, p in props.items() if p and sp in sports},
         "swap": _prop(day["swap"], approved) if day["swap"]["sport"] in sports else None,
-        "board": _board(source, day, sports, approved),
+        "board": (board := _board(source, day, sports, approved)),
         "counts": {sp: c for sp, c in day["counts"].items() if sp in sports},
-        "modes": _modes(source, sports, approved),
+        "modes": _modes(source, day, sports, approved),
         "genie": _genie(first) if "nfl" in sports else [],
-        "store": list(seo.WHOP_RATING[:2]) if seo.WHOP_RATING else [],
-        "quotes": [{"text": q[0], "by": q[1]} for q in start_v2.QUOTES[:3]],
+        "store": list(seo.WHOP_RATING) if seo.WHOP_RATING else [],
+        "quote": next(({"text": q, "by": by} for q, by, site in reversed(start_v2.QUOTES) if not site), None),      # left on Whop itself
         "plans": json.loads(plans_json),
-        "faces": day["faces"], "strip": iphone_welcome.PREFIX + day["strip"], "face": [first["name"], _uri(face, "image/webp")],
+        "faces": day["faces"], "strip": iphone_welcome.PREFIX + day["strip"], "face": {first["name"]: _uri(face, "image/webp")},
     }
+    if not data["props"] or app and not _door(board):
+        raise ValueError("no saved prop is left for the tour: its sports or apps are switched off")
+    parts = dict.fromkeys(PARTS, "")
+    if app:
+        data.update(door=_door(board), pay=pay, pick=plans.FEATURED)
+        data["face"][DOOR[0][1]] = _uri(files["tour/door-face.webp"], "image/webp")
+        parts = dict(re.findall(r"<!--part:([a-z]+)-->\s*(.*?)\s*(?=<!--part:|\Z)", files["tour/app.html"].decode("utf-8"), re.S))
+        icon = _uri(files["tour/door-mark.webp"], "image/webp")
+        parts = {k: parts[k].replace("__AGE__", legal.AGE_LINE).replace("__ICON__", icon) for k in PARTS}
     # Page code first, then the pictures, the data last: nothing inside the data is ever read as a placeholder.
-    fill = {"/*TOUR_CSS*/": files["tour/tour.css"].decode("utf-8"),
-            "/*TOUR_JS*/": "\n".join(files[n].decode("utf-8") for n in ("tour/app.js" if app else "tour/plans.js", "tour/tour.js")),
-            "__HEAD__": APP_HEAD if app else SITE_HEAD, "__BAR__": ""}
+    code = lambda *names: "\n".join(files[n].decode("utf-8") for n in names if n in files)      # noqa: E731
+    fill = {"/*TOUR_CSS*/": code("tour/tour.css", "tour/app.css"), "/*TOUR_JS*/": code("tour/plans.js", "tour/app.js", "tour/tour.js"),
+            "__HEAD__": APP_HEAD if app else SITE_HEAD, "__BAR__": "", "__SCREEN__": SCREEN[app],
+            **{"__" + k.upper() + "__": v for k, v in parts.items()}}
     html = files["tour/tour.html"].decode("utf-8")
     for mark, text in fill.items():
         html = html.replace(mark, text)
+    if app:                                                 # its first screens are written out above: nothing to hide without a script
+        html = re.sub(r"<noscript>.*?</noscript>\s*", "", html, flags=re.S)
+    if account:                                             # someone signed in with a Whop account that has no membership, or a payment that failed
+        html = html.replace('<html lang="en">', f'<html lang="en" data-account="{"due" if account == "due" else "none"}">', 1)
     for mark, (name, kind) in INLINE.items():
         html = html.replace(mark, _uri(files[name], kind))
     left = re.search(r"__[A-Z][A-Z_]+__|/\*TOUR_[A-Z]+\*/", html.replace("__TOUR_DATA__", "", 1))
@@ -173,23 +229,41 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
     return html.replace("__TOUR_DATA__", text).encode("utf-8")
 
 
-def _build(web_file, app: bool) -> bytes:
+_LOCK = threading.Lock()
+_FAILED = {}                                               # what a page could not be built from -> when it may be tried again
+RETRY_S = 30
+
+
+def _build(web_file, app: bool, account=False) -> bytes:
     sports, apps = iphone_welcome.catalog()
-    apps = tuple(a for a in apps if a[0] != "dabble")
-    names = ["tour/tour.html", "tour/tour.css", "tour/tour.js", "tour/day.json", "tour/app.js" if app else "tour/plans.js"]
+    sports = tuple(s for s in sports if s in landing_multi2.PROPS)     # the sports the home page names, so both say the same number
+    apps = tuple(a for a in apps if a[0] not in landing_multi3.lm.DEAD_FEEDS)       # the landing pages' own list
+    names = ["tour/tour.html", "tour/tour.css", "tour/tour.js", "tour/plans.js", "tour/day.json"]
+    names += ["tour/app.html", "tour/app.css", "tour/app.js", "tour/door-face.webp", "tour/door-mark.webp"] if app else []
     files = tuple((n, web_file(n)) for n in (*names, *(v[0] for v in INLINE.values())))
     face = web_file("iphone/" + iphone_welcome._PORTRAITS[("nfl", "LAC", "Ladd McConkey")])
-    plans_json = "[]" if app else json.dumps(_plans_payload(), separators=(",", ":"))
-    return _render(sports, apps, files, web_file("v3/landing-multi3.json"), face, plans_json, app)
+    args = (sports, apps, files, web_file("v3/landing-multi3.json"), face, json.dumps(_plans_payload(), separators=(",", ":")),
+            app, account, app and pay_on())
+    with _LOCK:                                             # a crowd at a cold start waits for one build; after that this is a lookup
+        if _FAILED.get(args, 0) > time.monotonic():         # and one that failed is not tried again by every visitor
+            raise ValueError("the tour could not be built from these files a moment ago")
+        try:
+            return _render(*args)
+        except Exception:
+            if len(_FAILED) >= 8:
+                _FAILED.clear()
+            _FAILED[args] = time.monotonic() + RETRY_S
+            raise
 
 
 def page(srv) -> bytes:
     return _build(srv.web_file, False)
 
 
-def app_page(web_file) -> bytes:
-    """The iPhone app's first screen: the same tour with no plan, price or checkout link in it. It ends at the sign-in."""
-    return _build(web_file, True)
+def app_page(web_file, account=False) -> bytes:
+    """The iPhone app for someone without a board: opening screen, sign-in, the tour and the plans. account: they are signed in with a
+    Whop account that has no membership ("none") or whose last payment failed ("due"), so it opens on the sign-in screen and says so."""
+    return _build(web_file, True, account)
 
 
 def handle_get(handler, srv):

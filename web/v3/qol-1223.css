@@ -1,0 +1,65 @@
+/* qol-1223 (SCOUT_QOL_1223): overrides only; the rows and cards keep their size and place. */
+/* K7: a filter chip is one box, not a box in a box */
+html[data-ui-v3] #u-hub #hub-chips button>span{display:inline;height:auto;padding:0;border-radius:0!important;background:none!important;box-shadow:none!important}
+/* K6: the header's last item is never cut on a 1280 screen */
+@media (min-width:1280px) and (max-width:1379px){
+  html[data-ui-v3] .sc-appbar.sc-v3-bar{gap:12px;padding-inline:16px}
+  html[data-ui-v3] .sc-v3-bar .sc-nav__a{padding-inline:9px;font-size:13px}
+  html[data-ui-v3] .sc-v3-bar .sc-nav__a[aria-current=page]::after{left:9px;right:9px}
+  html[data-ui-v3] .sc-v3-bar .sc-appbar__end{gap:2px}
+}
+/* slip: the x is a full thumb wide around the same mark */
+html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-leg .u-x{right:2px;top:6px;width:44px;height:44px;display:grid;place-items:center}
+html[data-ui-v3] #u-hub .h-slip #hub-slip-content .u-leg .u-x{right:-2px}
+html[data-ui-v3] #u-hub .u-leg .u-leg-name[data-hub],html[data-ui-v3] #u-hub .u-leg :is(.sb-face,.sb-av){cursor:pointer}
+html[data-ui-v3] #u-hub .u-leg .u-leg-name[data-hub]:focus-visible{outline:2px solid var(--sc-accent);outline-offset:2px;border-radius:4px}
+@media (hover:hover){html[data-ui-v3] #u-hub .u-leg .u-leg-name[data-hub]:hover{text-decoration:underline;text-underline-offset:3px}}
+html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-progress:has(>.u-more){padding:0;box-shadow:none}
+html[data-ui-v3] #u-hub .u-progress .u-more{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:44px;padding:0 14px;border:0;border-radius:var(--sc-r-md);background:color-mix(in srgb,var(--sc-accent-fill) 14%,transparent);color:var(--sc-accent);font:600 14px/1.2 var(--sc-font);box-shadow:inset 0 0 0 1px var(--sc-sel-edge);cursor:pointer}
+html[data-ui-v3] #u-hub .u-progress .u-more::after{content:"";width:7px;height:7px;border:solid currentColor;border-width:1.8px 1.8px 0 0;transform:rotate(45deg)}
+html[data-ui-v3] .u-toast .u-toast-undo{min-height:44px;margin-block:-6px;padding:0 14px}
+/* a message of two or three lines: Undo stands beside the words (it lay over the end of the last line) */
+html[data-ui-v3] .u-toast:has(>.u-toast-undo){display:flex;align-items:center;gap:10px}
+html[data-ui-v3] .u-toast:has(>.u-toast-undo)::before{flex:none;margin-inline:2px 0}
+html[data-ui-v3] .u-toast>.u-toast-undo{flex:none;margin-left:auto}
+/* an empty board: what emptied it, how many lines wait behind it, one tap per way out */
+html[data-ui-v3] #u-hub #hub-empty .q-empty-note{display:block;margin:6px 0 0;color:var(--sc-muted);font:400 14px/1.45 var(--sc-font)}
+html[data-ui-v3] #u-hub #hub-empty .q-ways{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:16px}
+html[data-ui-v3] #u-hub #hub-empty .q-ways button{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin:0;padding:0 16px;border:0;border-radius:var(--sc-r-md);background:var(--sc-s2);color:var(--sc-text);font:600 14px/1.2 var(--sc-font);box-shadow:inset 0 0 0 1px var(--sc-edge);cursor:pointer}
+html[data-ui-v3] #u-hub #hub-empty .q-ways button:first-child{background:var(--sc-cta-bg);color:var(--sc-cta-ink);box-shadow:none}
+html[data-ui-v3] #u-hub #hub-empty .q-ways small{font:500 12px/1 var(--sc-font);opacity:.75}
+html[data-ui-v3] #hub-save-dialog #q-save-list{margin:10px 0 0;padding:10px 12px;border-radius:var(--sc-r-md);background:var(--sc-s2);color:var(--sc-text);font:500 14px/1.45 var(--sc-font)}
+/* desktop: the page buttons beside the count */
+#q-page-top{display:none}
+@media (min-width:1101px){
+  html[data-ui-v3] #u-hub #q-page-top:not([hidden]){display:inline-flex;align-items:center;gap:6px;color:var(--sc-muted);font:400 13px/1 var(--sc-font)}
+  html[data-ui-v3] #u-hub #q-page-top button{min-height:36px;height:36px;padding:0 12px;border:0;border-radius:var(--sc-r-md);background:var(--sc-s1);color:var(--sc-text);font:500 13px/1 var(--sc-font);box-shadow:var(--sc-ring);cursor:pointer}
+  html[data-ui-v3] #u-hub #q-page-top button[disabled]{color:var(--sc-faint);opacity:.6;cursor:default}
+}
+/* My picks: since yesterday */
+html[data-ui-v3] #u-hub #q-recent{margin:0 0 16px;padding:14px 16px;border-radius:var(--sc-r-lg);background:var(--sc-s1);color:var(--sc-text);box-shadow:var(--sc-ring);font-family:var(--sc-font)}
+html[data-ui-v3] #u-hub #q-recent header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;margin:0;padding:0;border:0;background:none}
+html[data-ui-v3] #u-hub #q-recent h3{margin:0;font:600 16px/1.3 var(--sc-font);color:var(--sc-text)}
+html[data-ui-v3] #u-hub #q-recent header span{font:500 13px/1.3 var(--sc-font);color:var(--sc-muted)}
+html[data-ui-v3] #u-hub #q-recent ul{list-style:none;margin:8px 0 0;padding:0}
+html[data-ui-v3] #u-hub #q-recent li{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;padding:6px 0;border-top:1px solid var(--sc-hair)}
+html[data-ui-v3] #u-hub #q-recent li>span{min-width:0}
+html[data-ui-v3] #u-hub #q-recent li b{display:block;font:600 14px/1.3 var(--sc-font);color:var(--sc-text)}
+html[data-ui-v3] #u-hub #q-recent li small{display:block;font:400 13px/1.35 var(--sc-font);color:var(--sc-muted)}
+html[data-ui-v3] #u-hub #q-recent li em{flex:none;font:600 14px/1 var(--sc-font);color:var(--sc-muted)}
+html[data-ui-v3] #u-hub #q-recent li em.is-hit{color:var(--sc-good)}
+html[data-ui-v3] #u-hub #q-recent li em.is-miss{color:var(--sc-poor)}
+html[data-ui-v3] #u-hub #q-recent li em i{font-style:normal;color:var(--sc-muted)}
+html[data-ui-v3] #u-hub #q-recent button{min-height:44px;padding:0;border:0;background:none;color:var(--sc-link);font:600 14px/1 var(--sc-font);cursor:pointer}
+/* B5: the ended sign-in stands above the bottom bar, never over the header, the page or a card's Back button */
+html[data-ui-v3] .u-session,html[data-ui-v3] body>.u-session{top:auto;bottom:16px}
+html[data-ui-v3] .u-session-act a{min-height:44px}
+@media (max-width:1023px){
+  html[data-ui-v3] .u-session,html[data-ui-v3] body>.u-session{left:8px;right:8px;bottom:calc(var(--sc-tab-h,56px) + env(safe-area-inset-bottom) + 8px);gap:8px 12px;padding:8px 8px 8px 14px;flex-wrap:nowrap;font-size:13px;line-height:1.35}
+  html[data-ui-v3] .u-session p{flex:1 1 0;min-width:0}
+  html[data-ui-v3] .u-session-act{flex:none;flex-direction:column;gap:6px}
+  html[data-ui-v3] .u-session-act a{justify-content:center;white-space:nowrap}
+  html[data-ui-v3] #u-hub:has(>#u-session) #hub-center{padding-bottom:calc(170px + env(safe-area-inset-bottom))}
+  html[data-ui-v3] #u-hub:has(>#u-session) #hub-card-body{padding-bottom:calc(230px + env(safe-area-inset-bottom))}
+  html[data-ui-v3].v3p-dock-on:has(#u-hub.h-card-open #hub-detail>.v3p-dock:not(.is-view)) .u-session{bottom:calc(var(--sc-dock-h,124px) + env(safe-area-inset-bottom))}
+}

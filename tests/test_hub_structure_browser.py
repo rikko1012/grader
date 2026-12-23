@@ -153,6 +153,7 @@ def test_adding_keeps_the_board_width_and_says_on_slip(ctx, env, size):
     after = p.evaluate("[document.querySelector('#hub-table').getBoundingClientRect().width, (document.querySelector('.h-slip')||{}).offsetWidth||0]")
     assert after == before                                         # the first add never squeezes the table
     assert p.locator('#hub-slip-count').inner_text() == '1' and p.locator('#hub-tab-slip-n').inner_text() == '1'
+    p.wait_for_timeout(800)                                        # a press within 0.7 s of the add is the same double tap (qol-1223)
     btn.click()                                                    # "On slip ✓" shows the pick; no old slip pop-up
     assert not p.locator('#u-tray').is_visible()
     if size == PHONE:

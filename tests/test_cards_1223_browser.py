@@ -261,6 +261,35 @@ def test_nothing_overlaps_is_cut_or_too_small(browser, v3, width, theme):
         c.close()
 
 
+@pytest.mark.parametrize("width", [320, 360, 402, 768])
+def test_a_long_figure_keeps_clear_of_the_next_one(browser, v3, width):
+    """a card without H2H and season counts has "#10 of 23" in a narrow column: it read "#10 of 2367.9%" """
+    c, p = nba(browser, v3, width)
+    try:
+        gaps = p.evaluate("""()=>{const n=(a,b)=>`<span class="pc-n"><small>${a}</small><b>${b}</b></span>`,t=document.querySelector('tr.pg-card .h-c-hits');
+          while(t.children.length>3)t.lastElementChild.remove();
+          t.insertAdjacentHTML('beforeend',n('In match','#10<i> of 23</i>')+n('DET win','67.9%')+`<span class="pc-n pc-n-opp"><small>NYG allow</small><b>14th most</b></span>`);
+          const box=e=>{const r=document.createRange();r.selectNodeContents(e);return r.getBoundingClientRect()},a=[...t.children].filter(e=>e.getClientRects().length).map(e=>box(e.querySelector('b,.h-hit')));
+          return [...a.slice(1).map((q,i)=>Math.round(q.left-a[i].right)),Math.round(t.closest('tr').getBoundingClientRect().right-a[a.length-1].right)]}""")
+        assert len(gaps) == (5 if width == 320 else 6) and all(g >= 5 for g in gaps), gaps
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("width", [320, 351, 360, 390, 402, 700])
+def test_the_stake_is_whole_on_every_phone(browser, v3, width):
+    """on phones up to 374 px and on 700 px wide screens a card read "Stake 0..."; the smaller cards of a player's other props are checked too"""
+    c, p = nba(browser, v3, width)
+    try:
+        for sub in (False, True):
+            gap = p.evaluate("""sub=>{const t=[...document.querySelectorAll('tr.pg-card')].find(t=>/0\\.5U/.test(t.querySelector('.pc-stake')?.textContent||'')&&!t.matches('.pc-is-lean'));t.classList.toggle('is-sub',sub);
+              const s=t.querySelector('.pc-stake'),r=document.createRange();r.selectNodeContents(s);
+              return Math.round((t.querySelector('.h-c-scout>.pc-n').getBoundingClientRect().left-r.getBoundingClientRect().right)*10)/10}""", sub)
+            assert gap >= 3, (sub, gap)
+    finally:
+        c.close()
+
+
 def test_the_card_is_short_and_two_and_a_half_fit_the_first_screen(browser, v3):
     c, p = nba(browser, v3, 402)
     try:
@@ -290,6 +319,84 @@ def test_the_two_row_head_keeps_every_control(browser, v3):
         p.wait_for_function("document.querySelector('.pg-board-tools').textContent.includes('Start')")
         p.locator(".pg-board-tools").click()
         assert not p.locator(head + "#hub-sort").is_visible()
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("width", [320, 344, 360, 375, 390, 402, 414, 430, 440, 460])
+def test_the_views_and_buttons_of_the_second_row_are_whole(browser, v3, width):
+    """with the Community tab the row was too long: Explore was cut under Build, and the Filters button was an empty square"""
+    c, p = nba(browser, v3, width)
+    try:
+        p.wait_for_selector(".rx-bar[data-community]")
+        got = p.evaluate("""()=>{const seen=e=>e.getClientRects().length,t=document.querySelector('.rx-tabs'),a=[...t.children].filter(seen),b=[...document.querySelectorAll('.rx-actions>button,.pg-board-tools')].filter(seen);
+          const box=[...a,...b].map(e=>e.getBoundingClientRect()),says=e=>[...e.querySelectorAll('svg')].some(q=>q.getBoundingClientRect().width>=10)||parseFloat(getComputedStyle(e).fontSize)>0&&e.innerText.trim();
+          return {tabs:a.length,over:t.scrollWidth-t.clientWidth,left:box[0].left,right:innerWidth-box[box.length-1].right,gap:Math.min(...box.slice(1).map((q,i)=>Math.round(q.left-box[i].right))),
+           empty:[...a,...b].filter(e=>!says(e)).map(e=>e.className||e.dataset.rx||e.dataset.rid)}}""")
+        assert got["tabs"] == 4 and got["over"] <= 0 and got["gap"] >= 0 and got["left"] >= 0 and got["right"] >= 0, got
+        assert got["empty"] == [], got
+    finally:
+        c.close()
+
+
+def test_the_filters_in_use_stand_over_the_cards(browser, v3):
+    """they stood under the last card, behind the page buttons"""
+    c, p = nba(browser, v3, 402)
+    try:
+        p.locator(".pg-board-tools").click()
+        p.locator("#hub-filters-toggle").click()
+        p.locator("#hub-side").select_option("over")
+        p.keyboard.press("Escape")
+        p.locator(".pg-board-tools").click()
+        p.wait_for_selector("#hub-chips button")
+        chips, clear, first = p.locator("#hub-chips").bounding_box(), p.locator("#hub-clear").bounding_box(), p.locator(CARD).first.bounding_box()
+        assert chips["y"] + chips["height"] <= first["y"] and clear["y"] + clear["height"] <= first["y"] + 1, (chips, clear, first)
+        assert abs(chips["y"] + chips["height"] / 2 - clear["y"] - clear["height"] / 2) <= 4 and chips["x"] + chips["width"] <= clear["x"], (chips, clear)     # one line
+        p.locator("#hub-clear").click()
+        p.wait_for_function("!document.querySelector('#hub-chips button')")
+        p.locator('.sc-v3-bar [data-v3="search"]').click()
+        p.locator("#hub-q").fill("Reyes")
+        p.wait_for_function("document.querySelector('#hub-chips [data-id=q]')")
+        field, first = p.locator("#hub-q").bounding_box(), p.locator("#hub-rows").bounding_box()
+        assert p.locator("#hub-chips").is_hidden() and 0 <= first["y"] - field["y"] - field["height"] <= 24, (field, first)       # the open field says it already
+        assert not p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("width", [320, 402])
+def test_every_tool_takes_a_thumb(browser, v3, width):
+    """the line of counts lay over Refresh and took its taps; the tools were 36 px high"""
+    c, p = nba(browser, v3, width)
+    try:
+        p.locator(".pg-board-tools").click()
+        for sel in (".h-refresh", "#hub-filters-toggle", "#hub-views-toggle", "#hub-sort", "#hub-sort-dir", ".h-viewmode>button", "#hub-quick9 .h-q9", ".rx-edge-note>summary"):
+            taps = p.evaluate(TAP, ["#hub-board-section " + sel])
+            assert taps and all(w >= 35 and h >= 43 for _, w, h in taps), (sel, taps)
+        pill = p.locator("#hub-platform>button").first.bounding_box()
+        assert pill["width"] >= 44 and pill["height"] >= 44, pill
+        strip = p.evaluate("(e=>[e.scrollHeight,e.clientHeight])(document.querySelector('#hub-quick9'))")
+        assert strip[0] <= strip[1], strip                                                         # the larger tap area gives the strip nothing to scroll
+        sent = p.sent.count("board")
+        p.locator("#hub-board-section .h-refresh").click()                                         # its middle, not a script's click
+        p.wait_for_timeout(1500)
+        assert p.sent.count("board") > sent
+    finally:
+        c.close()
+
+
+def test_undo_stands_beside_the_message(browser, v3):
+    """a message of three lines ran under its own Undo button"""
+    c, p = nba(browser, v3, 402)
+    try:
+        for name in ("Marlon Reyes", "Teo Lindqvist"):
+            card(p, name).locator(".h-add").click()
+            p.wait_for_function("document.querySelector('#u-toast.on .u-toast-undo')")
+            p.wait_for_timeout(300)
+        got = p.evaluate("""()=>{const t=document.getElementById('u-toast'),u=t.querySelector('.u-toast-undo').getBoundingClientRect(),box=t.getBoundingClientRect(),r=document.createRange();
+          r.selectNodeContents([...t.childNodes].find(n=>n.nodeType===3&&n.textContent.trim()));const l=[...r.getClientRects()];
+          return {lines:l.length,under:l.filter(q=>q.right>u.left+1&&q.bottom>u.top+1&&q.top<u.bottom-1).length,inside:u.top>=box.top&&u.bottom<=box.bottom&&u.right<=box.right,h:u.height}}""")
+        assert got["lines"] >= 2 and got["under"] == 0 and got["inside"] and got["h"] >= 44, got
     finally:
         c.close()
 

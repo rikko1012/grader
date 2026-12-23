@@ -14,6 +14,10 @@ Do Not Track) and the optional Google / Bing site-verification meta tags (seo.VE
 classic / sports views and the POTD tab, ESPN's image host a.espncdn.com (web/sports/table.js, web/upgrade.js,
 web/upgrade-potd.js); v3 card pictures (HLTV, ESPN, PrizePicks) are fetched by the server and served from /img (img_cache.py).
 There is no support email address anywhere in the product, so contact goes through Whop.
+Since 2026-12-23 one page of ours, /pay (pay.py), shows Whop's own payment form: frames and one script from cdn.whop.com, without
+the Whop Pixel (skipPixel), and nothing a buyer types there reaches this server. With SCOUT_PAY=0 there is no such page and with
+SCOUT_APP_TOUR=0 the iPhone app keeps no note of the sign-in, so the policy names each only while it is on; both off = the text and
+date of before.
 Since 2026-12-22 the offer page (/start, start_v2.py) counts its own page views and button taps (landing_funnel.py): daily
 totals per page variant, ad angle, event and button, with no IP address, user agent, cookie, referrer or per-visit row, and
 nothing counted for Global Privacy Control / Do Not Track (checked in the page and again on the server).
@@ -24,7 +28,8 @@ Display only: nothing here is read by the grader, stakes, forecasts or settlemen
 import html
 import threading
 
-UPDATED = "December 22, 2026"
+UPDATED = "December 23, 2026"
+UPDATED_BEFORE = "December 22, 2026"                    # while neither the pay page nor the app's own first screens are switched on
 WHOP_STORE = "https://whop.com/1timeesports/"
 PATHS = ("/terms", "/privacy", "/contact")
 
@@ -120,7 +125,10 @@ PRIVACY = [
         "<b>Whop sign-in.</b> When you sign in with Whop, we ask Whop only for your basic profile: your Whop user id and "
         "username or display name. If Whop includes your email address in that profile, it is used only to run your account. "
         "We also check with Whop whether your membership is active.",
-        "<b>Payments.</b> Checkout and billing happen on Whop. We never receive or store your card or bank details.",
+        "<b>Payments.</b> Checkout and billing are run by Whop. On our pay page you type into Whop's own payment form, and what "
+        "you type goes straight to Whop and the payment companies it uses, not through our servers. We never receive or store "
+        "your card or bank details. So that you are not offered the form twice by mistake, your browser tab remembers for up to "
+        "an hour when you used it and whether you paid, nothing else.",
         "<b>What you save.</b> Picks and slips you track, watchlists, alerts and your settings, stored with your Whop user id. "
         "If you turn on alert notifications, they are sent to your Whop account through Whop; we keep only your Whop user id for "
         "that, never a phone number or email address.",
@@ -129,7 +137,9 @@ PRIVACY = [
         "<b>Cookies and local storage.</b> A sign-in cookie that keeps you signed in (each visit renews it for up to 7 days); "
         "two short-lived cookies (15 minutes) used only during Whop sign-in, to secure it and to bring you back to the page you "
         "came from; and, only if you switch the site's design, a cookie that remembers that choice for 90 days. Your browser's "
-        "local storage keeps display choices such as the theme. We set no advertising or analytics cookies of our own; the Whop "
+        "local storage keeps display choices such as the theme. Our iPhone app also keeps, on that phone only, that the sign-in "
+        "was used there and on which day, without a name or an email address, so that it opens on the sign-in screen the next "
+        "time. We set no advertising or analytics cookies of our own; the Whop "
         "Pixel on our public pages (see Trackers and third parties) can store an identifier in your browser.",
         "<b>Server logs.</b> Like most websites, our hosting provider keeps standard request logs (such as IP address, browser "
         "type, the page requested and the time) used for security and fixing problems."]),
@@ -144,6 +154,11 @@ PRIVACY = [
         "trackers and no third-party analytics scripts. Our offer page counts page views and button taps as anonymous daily "
         "totals: no IP address, cookie or per-visit record is saved, and nothing is counted when your browser sends a Global "
         "Privacy Control or Do Not Track signal.",
+        "<b>Whop's payment form.</b> Our pay page loads Whop's payment form from Whop (cdn.whop.com) and from the payment and "
+        "security companies Whop uses. They receive your IP address and browser details, and can store data in your browser, for "
+        "example to remember you for a faster checkout. With the form we tell Whop whether you came from our site or our app, and "
+        "the ad tags in the page's address if there are any. No other page of ours loads this form, and the pay page does not load "
+        "the Whop Pixel.",
         "The home page can carry Google and Bing "
         "site-verification tags, which only prove we own the site and do not track visitors. Some pages load fonts from Google "
         "Fonts, and some NBA and NFL views load player photos and team logos from ESPN's image server (a.espncdn.com); those "
@@ -197,8 +212,36 @@ def _origin():
         return "https://propsgrader.com"
 
 
-def _body(path, origin):
+# What the policy says only while a feature is on, and what stands there while it is off.
+PAY_WORDS = ("Checkout and billing are run by Whop. On our pay page you type into Whop's own payment form, and what you type goes straight "
+             "to Whop and the payment companies it uses, not through our servers. We never receive or store your card or bank details. So that you "
+             "are not offered the form twice by mistake, your browser tab remembers for up to an hour when you used it and whether you paid, nothing else.",
+             "Checkout and billing happen on Whop. We never receive or store your card or bank details.")
+PAY_PARAGRAPH = "<b>Whop's payment form.</b>"
+APP_WORDS = ("Our iPhone app also keeps, on that phone only, that the sign-in was used there and on which day, without a name or an email "
+             "address, so that it opens on the sign-in screen the next time. ", "")
+
+
+def _switches():
+    """(is there a pay page, does the app keep its note): the two switches this policy depends on."""
+    import pay
+    import tour_v2
+    return pay.on(), tour_v2.app_on()
+
+
+def _named(sections, pay_on, app_on):
+    out = []
+    for h, paras in sections:
+        paras = [p for p in paras if pay_on or not p.startswith(PAY_PARAGRAPH)]
+        for on, words in ((pay_on, PAY_WORDS), (app_on, APP_WORDS)):
+            paras = paras if on else [p.replace(*words) for p in paras]
+        out.append((h, paras))
+    return out
+
+
+def _body(path, origin, pay_on=True, app_on=True):
     title, desc, sections = PAGES[path]
+    sections = sections and _named(sections, pay_on, app_on)
     esc = html.escape
     out = []
     if sections is None:
@@ -206,7 +249,7 @@ def _body(path, origin):
                    '<p>To cancel, change or check a membership, use your Whop account. See also our <a href="/terms">Terms of '
                    'Service</a> and <a href="/privacy">Privacy Policy</a>.</p>')
     else:
-        out.append(f'<h1>{esc(title)}</h1><p class="upd">Last updated {UPDATED}</p>')
+        out.append(f'<h1>{esc(title)}</h1><p class="upd">Last updated {UPDATED if pay_on or app_on else UPDATED_BEFORE}</p>')
         if path == "/terms":
             out.append('<p class="box">Prop Grader gives information and model estimates, not betting advice, and no outcome is '
                        'guaranteed. 18+ only (21+ where local law requires).</p>')
@@ -232,7 +275,7 @@ def page(path, *, iphone=False):
     """Keep the disclosure and all links identical across the two presentations."""
     import landing_v3
     pixel = not iphone and landing_v3.whop_pixel_on()
-    key = (path, _origin(), iphone, pixel)
+    key = (path, _origin(), iphone, pixel, *_switches())
     hit = _CACHE.get(key)
     if hit is None:
         with _LOCK:
@@ -240,7 +283,7 @@ def page(path, *, iphone=False):
             if hit is None:
                 if len(_CACHE) > 16:
                     _CACHE.clear()
-                body = _body(path, key[1])
+                body = _body(path, key[1], *key[4:])
                 hit = _CACHE[key] = landing_v3.pixel_page(body) if pixel else body
     return hit
 

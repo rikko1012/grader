@@ -175,3 +175,57 @@ def test_the_hand_written_sheets_parse():
                 assert depth == 0, (name, "an @media rule opens inside another block", css[max(0, i - 120):i])
         assert depth == 0, name
         assert not re.search(r"^(<<<<<<<|=======|>>>>>>>)", css, re.M), name
+
+
+# ----------------------------------------------------------------- std-1 (owner 2026-12-23): the standard line stands for its prop
+def _std(tmp_path, all_, ranked):
+    js, data = tmp_path / "std.mjs", tmp_path / "std.json"
+    js.write_text("""
+import {readFileSync} from 'node:fs';
+import * as L from %s;
+const inp = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+const g = L.groupProps(inp.all, inp.all, inp.ranked);
+console.log(JSON.stringify(g.map(x => [x.main.offer.offer_id, x.total, x.values])));
+""" % json.dumps((ROOT / "web" / "upgrade-lines.js").as_uri()), encoding="utf-8")
+    data.write_text(json.dumps({"all": all_, "ranked": ranked}), encoding="utf-8")
+    out = subprocess.run([NODE, str(js), str(data)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def _side(r, line, grade):
+    r["scout"].update(grade=None, std={"line": line, "grade": grade}, hold={"short": f"Graded at {line} \u00b7 {grade}", "code": "std_line"})
+    return r
+
+
+@pytest.mark.parametrize("ranked", [False, True, "apps", "price"])
+def test_a_goblin_a_demon_or_a_ladder_rung_never_leads_its_prop_whatever_the_sort(tmp_path, ranked):
+    rows = [_side(rec("pm-7", "kf", "assists", "polymarket", 7.5, "under", .685), 6.5, "C"),
+            _side(rec("pp-4g", "kf", "assists", "prizepicks", 4.5, "over", .8, lt="goblin"), 6.5, "C"),
+            _side(rec("pp-9d", "kf", "assists", "prizepicks", 9.5, "under", .88, lt="demon"), 6.5, "C"),
+            rec("pp-6", "kf", "assists", "prizepicks", 6.5, "under", .54, "C"), rec("ud-j", "jdub", "points", "underdog", 20.5, "under", .53, "Lean")]
+    got = _std(tmp_path, rows, ranked)
+    assert got[0] == ["pp-6", 4, 4] and got[1][0] == "ud-j"           # every line stays in the list, the standard one stands for them
+    rows[3]["scout"]["p_side"] = .51
+    assert _std(tmp_path, rows, ranked)[0][0] in ("pp-6", "ud-j")
+
+
+def test_a_prop_found_only_through_another_line_comes_after_the_standard_ones(tmp_path):
+    rows = [_side(rec("pm-7", "kf", "assists", "polymarket", 7.5, "under", .685), 6.5, "C"), rec("ud-j", "jdub", "points", "underdog", 20.5, "under", .53, "Lean")]
+    assert [g[0] for g in _std(tmp_path, rows, True)] == ["ud-j", "pm-7"]
+
+
+def test_a_sort_by_chance_leads_with_the_line_an_app_pays_in_full(tmp_path):
+    """The Under of a higher number is likelier for that reason alone: neither a sportsbook's own number nor an Underdog side that pays 0.8x
+    stands before the PrizePicks line of the same prop. The price sorts keep the line that has the edge."""
+    ud = rec("ud-8", "cm", "assists", "underdog", 8.5, "under", .635, "Lean")
+    ud["scout"]["pays_less"] = True
+    rows = [ud, rec("br-8", "cm", "assists", "betrivers", 8.5, "under", .63, "C"), rec("pp-7", "cm", "assists", "prizepicks", 7.5, "under", .55, "C")]
+    assert _std(tmp_path, rows, "apps") == [["pp-7", 3, 2]] and _std(tmp_path, rows, "price") == [["ud-8", 3, 2]]
+    assert _std(tmp_path, rows[:2], "apps") == [["ud-8", 2, 1]]       # no line pays in full: the order the sort made
+
+
+def test_the_board_and_the_prop_row_say_where_a_side_line_is_graded():
+    hub, up = ((ROOT / "web" / n).read_text(encoding="utf-8") for n in ("upgrade-hub.js", "upgrade.js"))
+    assert "if (s.std && s.hold) return s.hold.short;" in up and up.index("if (s.std && s.hold)") < up.index("`No grade: ${s.hold.short}`")
+    assert "chanceTier=r=>r.scout?.pays_less||noStakeTier(r)?1:0" in hub and hub.count("chanceTier(") >= 3

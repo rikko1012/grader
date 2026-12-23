@@ -559,9 +559,11 @@
     var sheet = D.getElementById('sc-v3-more'), w = R.doc && R.doc.whatsnew || {};
     if (!sheet || sheet.querySelector('[data-v3-bell-group]') || !sheet.querySelector('.sc-more__g')) return;
     var legal = sheet.querySelector('.sc-more__g[aria-label="Legal"]'), tmp = D.createElement('div');
-    tmp.innerHTML = '<div class="sc-more__g" role="group" aria-label="Community" data-v3-bell-group><div class="sc-more__h" aria-hidden="true">Community</div><div class="sc-more__list">' +
-      '<button type="button" class="sc-more__a" data-v3-bell-news>' + ICON.news + '<span>What\u2019s new</span></button>' +
-      (w.discord ? '<a class="sc-more__a" href="' + esc(w.discord) + '" target="_blank" rel="noopener">' + ICON.chat + '<span>Discord</span></a>' : '') + '</div></div>';
+    var rows = '<button type="button" class="sc-more__a" data-v3-bell-news>' + ICON.news + '<span>What\u2019s new</span></button>' +
+      (w.discord ? '<a class="sc-more__a" href="' + esc(w.discord) + '" target="_blank" rel="noopener">' + ICON.chat + '<span>Discord</span></a>' : '');
+    var has = sheet.querySelector('.sc-more__g[aria-label="Community"]');        /* community-1223: one Community group, with members' slips first */
+    if (has) { has.setAttribute('data-v3-bell-group', ''); has.querySelector('.sc-more__list').insertAdjacentHTML('beforeend', rows); return; }
+    tmp.innerHTML = '<div class="sc-more__g" role="group" aria-label="Community" data-v3-bell-group><div class="sc-more__h" aria-hidden="true">Community</div><div class="sc-more__list">' + rows + '</div></div>';
     sheet.insertBefore(tmp.firstChild, legal || null);
   }
   function watchSheet() {

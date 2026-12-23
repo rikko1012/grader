@@ -565,3 +565,14 @@ html[data-ui-v3] #u-hub .h-batch-slots i.on{background:var(--sc-accent);height:1
 /* autobuild-bugs-1217: the desktop status beside the form already says why a build stopped; the phone bar has room for one line of it */
 @media (min-width:1024px){html[data-ui-v3] #u-hub #hub-studio-section .h-gen-said{display:none}}
 html[data-ui-v3] #u-hub #hub-generation-sports label:has(input:checked) .h-gen-n:not([data-zero="true"]){color:inherit}
+/* the same light colours when the phone itself is set to light and no theme was picked here (a copy of the light rules above, tested) */
+@media (prefers-color-scheme:light){
+  :root:not([data-theme]) #u-hub :is(#hub-studio-body,#hub-slip-content) .u-seg{background:var(--sc-s2)}
+  :root:not([data-theme]) #u-hub :is(#hub-studio-body,#hub-slip-content) .u-seg button[aria-pressed=true]{background:var(--sc-s1)}
+  :root:not([data-theme]) #u-hub .sb-av{color:#0E1320;background:radial-gradient(110% 100% at 32% 12%,#fff 0%,color-mix(in srgb,var(--sc-accent-fill) 18%,#fff) 70%);box-shadow:inset 0 0 0 1px rgba(16,24,48,.12)}
+  html[data-ui-v3]:not([data-theme]) #u-hub :is(#hub-studio-body,#hub-slip-content,#hub-studio-section) .u-face{background:var(--sc-s2)!important;color:var(--sc-muted)!important;box-shadow:inset 0 0 0 1px var(--sc-edge)!important;border-color:var(--sc-edge)!important}
+  :root:not([data-theme]) #u-hub .sb-panel #hub-generation-sports label:has(input:checked) span{background:#0E1320;color:#fff;box-shadow:none}
+  :root:not([data-theme]) #u-hub .sb-seg{background:var(--sc-s2)}
+  :root:not([data-theme]) #u-hub .sb-seg button[aria-pressed=true]{background:var(--sc-s1)}
+  :root:not([data-theme]) dialog.u-book-dialog,:root:not([data-theme]) #u-hub dialog.h-price-draft{background:var(--sc-s1)}
+}
