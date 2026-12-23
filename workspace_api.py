@@ -2143,8 +2143,8 @@ def get_sport_lines(h, srv, q, member, scratch, name):
     if snap is None and not listing:
         return h.send(503, {"error": "board_unavailable"})
     if listing:
-        for (book,_), (blob,_) in listing["cards"].items():
-            if book not in books and workspace_listings._ts(json.loads(blob)["event"]["lock_utc"])>now:
+        for (book,_), entry in listing["cards"].items():
+            if book not in books and workspace_listings._ts(json.loads(entry[0])["event"]["lock_utc"])>now:
                 books.add(book)
             if {"prizepicks","underdog"}<=books:
                 break

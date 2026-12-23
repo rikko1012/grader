@@ -424,13 +424,40 @@ def test_a_cs2_line_without_a_pick_in_the_log_is_a_pick_without_a_result(ap):
     assert next(x for x in mine(ap)["receipts"] if x["id"] == rid)["status"] == "pending"
 
 
-def test_lol_lines_keep_the_facts_their_own_check_found_and_print_the_boards_numbers(ap):
-    rows = [r for r in get(ap, "board?sport=lol")[1]["records"] if r["scout"].get("ga") and r["offer"]["platform"] in ("prizepicks", "underdog")]
-    assert rows
-    for r in rows:
-        got, s = one(ap, r), r["scout"]
-        assert got["current"]["shown"]["units"] == s["units"] and got["current"]["shown"]["grade"] == s["grade"], got
-        assert not {p["code"] for p in got["problems"]} & {"display_mismatch", "chance_withheld", "not_gradable", "no_forecast"}, got["problems"]
+def test_a_lol_line_the_layer_graded_keeps_its_result_only_with_a_saved_forecast(ap, monkeypatch):
+    import workspace_lol
+    snap = workspace_lol.snapshot(server)
+    x = snap["index"][next(k for k in snap["index"] if k[0] == "underdog" and "Guigo" in snap["index"][k]["rec"])]
+    rec = json.loads(x["rec"])
+    rec["scout"].update(side=None, grade=None, model_grade=None, p_side=None, p_over=None, p_under=None, units=0.0)     # no grade of its own
+    monkeypatch.setitem(x, "rec", json.dumps(rec))
+    s = et.member_record(server, "lol", rec, snap)["scout"]
+    assert s["ap"] and s["units"] > 0 and s["p_side"]
+    l = dict(leg(rec, s["side"]), shown_grade=s["grade"], shown_units=s["units"], shown_p=s["p_side"])
+
+    def look(l=l):
+        return et.esport(server, l, workspace_lol.check_leg(server, l, datetime.now(timezone.utc)))
+    got = look()
+    assert got["ok"], got["problems"]
+    assert (got["current"]["shown"]["grade"], got["current"]["shown"]["units"]) == (s["grade"], s["units"]) and "no_result" not in got["current"]
+    assert [p["code"] for p in look(dict(l, shown_units=9))["problems"]] == ["display_mismatch"]
+    assert "moved" in {p["code"] for p in look(dict(l, line=l["line"] + 1))["problems"]}         # a fact about the line itself stays
+    monkeypatch.setitem(x, "fid", None)
+    got = look()
+    assert got["ok"] and got["current"]["no_result"] == et.NO_LOG and got["_settle"]["kind"] is None, got["problems"]
+    f = et.esport_fields(None, l, got, {"entry_type": "standard"})
+    assert f["model_version"] == grade_every.VERSION and f["payload"]["units"] == s["units"] and f["payload"]["grade"] == s["grade"]
+
+
+def test_which_apps_have_lines_is_still_answered_from_the_apps_own_lists(ap, monkeypatch):
+    """The lists' entries carry the app's own offer id now; this route reads them only while the board does not show both apps."""
+    doc = ap.sports.boards["nba"][0]
+    for m in doc["markets"]:
+        m["q"] = [q for q in m["q"] if "prizepicks" not in json.dumps(q)]
+    fresh()
+    workspace_api.reset()
+    st, got = get(ap, "sport-lines?sport=nba")
+    assert st == 200 and "prizepicks" in got["books"], got
 
 
 # ---------------------------------------------------------------------------------------------------------------- the watch on tracked picks
@@ -439,7 +466,9 @@ def test_the_watch_and_the_slips_facts_read_the_row_members_see(ap, monkeypatch)
     import distinct_api
     r = pick(ap, "points", "prizepicks", period="q1")
     rid = tracked(ap, wire(r))
-    events = lambda: [e for e in distinct_api.events_for(server, "u1") if e["receipt_id"] == rid]
+    with contextlib.closing(sqlite3.connect(workspace_api.store().path)) as con:
+        member = con.execute("SELECT member FROM receipts WHERE receipt_id = ?", (rid,)).fetchone()[0]
+    events = lambda: [e for e in distinct_api.events_for(server, member) if e["receipt_id"] == rid]
     assert events() == []
     legs = [dict(wire(r), event_id=r["event"]["id"], player_key=r["player"]["key"], stat="points", period="q1")]
     fact = distinct_api._facts(server, legs)[0]["legs"][0]

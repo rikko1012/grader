@@ -283,11 +283,12 @@ def _client(features, recs):
     start, end = UPG.index("  const gaGuards"), UPG.index("  /* Facts about one leg")
     b0 = UPG.index("  const buildable = ")
     b1 = UPG.index("  function legWithheld", b0)
+    layer = next(l for l in UPG.splitlines() if l.startswith("  const layerLeg = "))      # et-1: false here, features.every_track is not on
     harness = ("const R={me:{features:%s},boards:{}};const T={legs:[]};const MAX_LEGS=6;const started=()=>false;const startWord=()=>'';"
                "const when=()=>'';const slipOffer=()=>true;const oneSided=()=>false;const oneSidedNote=()=>'';const held=()=>false;"
-               "const cap=s=>s;\n%s\n%s\n"
+               "const cap=s=>s;\n%s\n%s\n%s\n"
                "console.log(JSON.stringify(%s.map(r=>({ga:gaRow(r),blocked:gaBlocked(r),add:addRefusal(r,'over'),build:buildable(r)}))));"
-               ) % (json.dumps(features), UPG[start:end], UPG[b0:b1], json.dumps(recs))
+               ) % (json.dumps(features), layer, UPG[start:end], UPG[b0:b1], json.dumps(recs))
     out = subprocess.run([NODE, "-e", harness], capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
@@ -327,7 +328,7 @@ def test_client_automated_and_alert_paths_read_the_guard():
     assert re.search(r"function checkAlerts\(\) \{[^}]*C\.gaBlocked\(r\)", hub)
     assert "ga:r=>!!(C.gaBlocked&&C.gaBlocked(r))" in hub
     # the card keeps its Add button on a manual_track row (NBA / NFL ga, #499 manual tracking); NHL / CBB stay "View only"
-    assert "${r.research_only&&!r.slip_ok&&r.manual_track!==true?`<div class=\"h-dec-act h-dec-view\">" in hub
+    assert "${r.research_only&&!r.slip_ok&&r.manual_track!==true&&!layerLeg(r)?`<div class=\"h-dec-act h-dec-view\">" in hub
     assert "r.slip_ok===false||(C.gaBlocked&&C.gaBlocked(r))||" in build
     assert bell.count("(H.ga && H.ga(r))") == 3          # saved-view notices, starred players, board-drop matches / best
     assert "gaRow, gaBlocked, checkGenerated" in UPG
