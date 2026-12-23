@@ -121,7 +121,8 @@ def _html(sports, apps, template, css, js, public):
         raise ValueError("the interactive example must be checked against its source date")
     approved = {key for key, _, _ in apps}
     examples = {s: example(source, s, approved) for s in ("nfl", "nba", "cs2") if s in sports}
-    data = {"sports": sports, "apps": apps, "examples": examples, "date": VERSION}
+    from seo import WHOP_RATING
+    data = {"store": WHOP_RATING, "sports": sports, "apps": apps, "examples": examples, "date": VERSION}
     payload = json.dumps(data, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
     payload = payload.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
     return (template.replace(b"/*WELCOME_CSS*/", css).replace(b"/*WELCOME_JS*/", js)

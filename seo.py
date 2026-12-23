@@ -26,9 +26,11 @@ import html
 import json
 import os
 import re
+import sys
 import threading
+import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import landing_v3
 import plans
@@ -224,6 +226,7 @@ def _build_ad_page(join_url):
     return re.sub(r"\{\{([A-Z_0-9]+)\}\}", lambda m: fill.get(m.group(1), ""), tpl).encode("utf-8")
 
 
+# /start serves start_v2.py's page since 2026-12-22 (start2_on, below). What follows is the page of before, kept as its off-switch:
 # The ad-entry page (owner 2026-12-19, landing research): one job, no section nav. First screen asks which sport, then shows that sport's
 # rows from the member board (the landing's saved examples, dated), price and terms beside the button, what happens after joining,
 # a sticky Join bar on phones. Player names, teams and matchups are left off (the ad rules: no real athletes on ad pages); app and book names are left off
@@ -322,9 +325,41 @@ def _build_start(join_url, rv=None):
     return out.encode("utf-8")
 
 
+START2_RETRY_S = 5                                  # after a failed build the page of before serves this long before another try
+_START2_FAIL = [0.0, 0.0]                           # when the failure was last logged, when the build last failed
+
+
+def start2_on():
+    """SCOUT_START_V2 (default on): /start serves the 2026-12-22 ad landing page (start_v2.py). "0", or ?v=1 on the link, serves the
+    2026-12-19 page above byte for byte; so does any failure while building the new one."""
+    return (os.environ.get("SCOUT_START_V2") or "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def start2_asset(path):
+    """The new page's pictures, recording and fonts (web/start) under their hashed addresses. Served with the switch off too: a page
+    that was open when it was turned off keeps its pictures."""
+    return path.startswith(START_PATH + "/a/") and start_page_on()
+
+
+def _start2(h, srv):
+    """(shared-response key, body) of the new page for this request, or None = serve the page of before."""
+    q = parse_qs(urlsplit(h.path).query)
+    if not start2_on() or (q.get("v") or [""])[0] == "1" or time.time() - _START2_FAIL[1] < START2_RETRY_S:
+        return None
+    try:
+        import start_v2
+        return start_v2.page(srv, (q.get("angle") or [None])[0])
+    except Exception as e:
+        _START2_FAIL[1] = time.time()                   # 700 visitors do not each retry a build that just failed
+        if time.time() - _START2_FAIL[0] > 60:          # one log line a minute, however many visitors
+            _START2_FAIL[0] = time.time()
+            sys.stderr.write(f"  start v2 not built, serving the page of before: {type(e).__name__}: {str(e)[:200]}\n")
+        return None
+
+
 def handles(path):
     return (path in ICONS or path in TEXT_ROUTES or sport_for(path) is not None or (path == AD_PATH and ad_page_on())
-            or (path == START_PATH and start_page_on()))
+            or (path == START_PATH and start_page_on()) or start2_asset(path))
 
 
 # ------------------------------------------------------------------------------------------------------------- X-Robots-Tag
@@ -607,7 +642,13 @@ def handle_get(h, srv, path):
         return h.send(200, manifest(), "application/manifest+json", {"Cache-Control": "public, max-age=86400"})
     if path == AD_PATH:                                 # the ad destination: public, never indexed (h._seo_index stays False)
         return h.send_shared(("seo", "adpage"), 200, ad_page(srv.landing_monthly_url()), "text/html; charset=utf-8", keep=600)
+    if start2_asset(path):
+        import start_v2
+        return start_v2.serve(h, path)
     if path == START_PATH:                              # the ad-entry page: public, never indexed
+        new = _start2(h, srv)
+        if new:
+            return h.send_shared(new[0], 200, new[1], "text/html; charset=utf-8", keep=600)
         rv = None
         try:
             import reviews
