@@ -9,7 +9,7 @@ import dist_view
 import grader
 import line_chance
 import picklog
-import vm1
+import veto_serve
 import vm2
 
 
@@ -116,7 +116,7 @@ def test_the_chart_note_says_when_the_printed_chance_was_pulled():
 
 
 def test_readers_accept_both_names():
-    assert set(cs2_cm3.VERSIONS) <= set(vm1.SOURCES) and set(cs2_cm3.VERSIONS) <= set(grader.CONFIG["perf_versions"])
+    assert set(cs2_cm3.VERSIONS) <= set(veto_serve.vm1_module().SOURCES) and set(cs2_cm3.VERSIONS) <= set(grader.CONFIG["perf_versions"])
     for v in cs2_cm3.VERSIONS:
         cell, why = vm2.cell_check(_base_leg(prop="kills", version=v))
         assert why is None and cell is not None
