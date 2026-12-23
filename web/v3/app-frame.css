@@ -68,7 +68,7 @@ html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls.af-away{transfo
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.h-toolbar{position:relative!important;top:auto!important;grid-column:1/-1;display:grid!important;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:44px 44px;gap:0!important;align-items:center;margin:0!important;padding:0!important;
   border:0!important;background:none!important;box-shadow:none!important;transform:none!important}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.h-toolbar>:is(.h-ev-link,.h-pop-wrap,.h-refresh,.h-search,.af-cancel){display:none!important}
-html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls #hub-sports{grid-area:1/1/2/3;order:0;box-sizing:border-box;height:44px;min-width:0;max-width:none!important;width:auto!important;border:0!important;box-shadow:none!important;margin:0 28px 0 -16px!important;padding:0 20px 0 16px!important;gap:2px;background:none!important;align-items:center;overflow-x:auto;overflow-y:hidden;scroll-padding:0 24px 0 16px;
+html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls #hub-sports{grid-area:1/1/2/3;order:0;box-sizing:border-box;height:44px;min-width:0;max-width:none!important;width:auto!important;border:0!important;box-shadow:none!important;margin:0 28px 0 -16px!important;padding:0 26px 0 16px!important;gap:2px;background:none!important;align-items:center;overflow-x:auto;overflow-y:hidden;scroll-padding:0 24px 0 16px;
   -webkit-mask-image:linear-gradient(90deg,transparent 2px,#000 15px,#000 calc(100% - 24px),transparent);mask-image:linear-gradient(90deg,transparent 2px,#000 15px,#000 calc(100% - 24px),transparent)}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls #hub-sports>button{position:relative;overflow:visible!important;height:34px;min-height:34px!important;padding:0 11px!important;border-radius:10px!important;font-size:14px!important}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls #hub-sports>button::after{content:"";position:absolute;inset:-5px 0}
@@ -108,7 +108,8 @@ html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.pg-board-tools
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.pg-board-tools[aria-expanded=true]{color:var(--sc-text)}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.pg-board-tools[aria-expanded=true]>strong::after{margin:3px 0 0;transform:rotate(225deg)}
 /* search takes the sports row's place while it is open */
-html[data-app-feel] #u-hub#u-hub #hub-board-section.sc-bd-search .af-controls>.h-toolbar>.h-search{grid-area:1/1;display:flex!important;box-sizing:border-box;height:36px;min-height:36px;width:auto;max-width:none;margin:0!important;order:0}
+html[data-app-feel] #u-hub#u-hub #hub-board-section.sc-bd-search .af-controls>.h-toolbar>.h-search{grid-area:1/1;align-self:center;display:flex!important;box-sizing:border-box;height:40px;min-height:40px;width:auto;max-width:none;margin:0!important;order:0}
+html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls #hub-q:focus-visible{outline-offset:-2px!important}
 html[data-app-feel] #u-hub#u-hub #hub-board-section.sc-bd-search .af-controls>.h-toolbar>.af-cancel{grid-area:1/2;display:block!important;height:44px;min-width:44px;margin:0 -6px 0 8px;padding:0 6px;border:0;background:none;color:var(--sc-link);font:500 15px/1 var(--sc-font)}
 html[data-app-feel] #u-hub#u-hub #hub-board-section.sc-bd-search .af-controls>.h-toolbar>:is(#hub-sports,.rx-sport-list){visibility:hidden}
 
@@ -213,30 +214,57 @@ html[data-app-feel] #u-hub#u-hub .h-pop{bottom:var(--af-tabs)}
 /* ------------------------------------------------------------------ More: the rows that left the header, the help menu */
 html[data-app-feel] .sc-v3-more .sc-more__a.af-dot::after{content:"";flex:none;width:8px;height:8px;margin-left:auto;border-radius:50%;background:var(--af-lit)}
 html[data-app-feel] .sc-v3-more .sc-more__a>svg:last-child:not(:first-child){display:none}
-html[data-app-feel]:not([data-af-keys]) .sc-v3-more .sc-more__a:focus-visible{outline:none}
+/* the page moves the focus into a sheet by script: after a finger no frame is drawn round it (it was cut to a stray line), after a key it is, inside the row */
+html[data-app-feel]:not([data-af-keys]) :is(.sc-v3-more,.sc-help,dialog,.sc-v3-bar,.af-cardbar) :focus-visible:not(input,textarea,select){outline-color:transparent!important}
+html[data-app-feel] .sc-v3-more .sc-more__a:focus-visible{outline-offset:-3px!important}
 html[data-app-feel] .sc-help{left:12px!important;right:12px;top:auto!important;bottom:calc(var(--af-tabs) + 8px);width:auto}
 
 /* ------------------------------------------------------------------ 2 + 6. the other screens: their text is behind the "i"; browser marks off */
-html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-band .sc-lit__title{position:absolute!important;width:1px;height:1px;margin:0;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+html[data-app-feel] #u-hub#u-hub :is(#hub-studio-section .sb-band .sc-lit__title,#v3-ml-title,#potd-section h1,#sc-guide-t){position:absolute!important;width:1px;height:1px;margin:0;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-band .h-sync:not(.af-bad),
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .h-generator>:is(h2,h2+p),
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .h-tracked-slips>header>div,
 html[data-app-feel] #u-hub#u-hub :is(#hub-picks-section,#hub-record-section,#hub-tools-section)>.h-section-head p,
 html[data-app-feel] #u-hub#u-hub .h-market-tools>.h-section-head p,
+html[data-app-feel] #u-hub#u-hub :is(.ev-headline>div>:is(p,.h-eyebrow),#v3x-view-note,#v3-ml-section .v3x-lit__in p,#potd-section .pd-eyebrow,.sc-guide__eye),
 html[data-app-feel] #u-hub#u-hub #hub-alerts-body>:is(h2:first-child,h2:first-child+p){display:none!important}
 html[data-app-feel] #u-hub#u-hub:not(.h-board-mode) #hub-center{padding-top:8px!important}
-html[data-app-feel] #u-hub#u-hub.h-studio-mode #hub-center{padding-top:0!important}
+html[data-app-feel] #u-hub#u-hub.h-studio-mode #hub-center,html[data-app-feel] #u-hub#u-hub:not(.h-board-mode) #hub-center:has(>.sc-v3-edge:not([hidden])){padding-top:0!important}
 html[data-app-feel] #u-hub#u-hub #hub-studio-section>.h-studio-tabs{position:sticky;top:0;z-index:5;margin:0 -16px 12px;padding:0 16px;background:var(--sc-bg)}
 html[data-app-feel] #u-hub#u-hub #hub-studio-section>.h-studio-tabs .af-none{display:none}
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-band{display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:0;background:none;border:0;box-shadow:none}
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-band:is(::before,::after),html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-band::before,html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-band::after{display:none}
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-band .h-studio-intro>button{flex:1 1 auto;min-height:44px;margin:0 0 12px}
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-band .h-sync.af-bad{flex:1 1 100%;margin:0 0 12px}
+/* the room the moved heading left goes too: the ways to build and the whole "Generate slips" button fit one screen */
+html[data-app-feel] #u-hub#u-hub #hub-studio-section .h-studio-tabs{margin-bottom:8px}
+html[data-app-feel] #u-hub#u-hub #hub-studio-section #hub-build-modes{margin:4px 0 12px}
+html[data-app-feel] #u-hub#u-hub #hub-studio-section #hub-build-modes>h3{margin-bottom:8px}
+html[data-app-feel] #u-hub#u-hub #hub-studio-section .bm-tip{margin-top:6px}
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-band .h-sync.af-bad::before{background:#f0a13a}
 html[data-app-feel] #u-hub#u-hub :is(#hub-picks-section,#hub-record-section,#hub-tools-section)>.h-section-head{margin:0!important;padding:0!important;gap:0}
-html[data-app-feel] #u-hub#u-hub .h-market-tools>.h-section-head{display:grid;gap:12px;justify-items:start;margin:0 0 16px;padding:0}
-html[data-app-feel] #u-hub#u-hub .h-market-tools>.h-section-head h2{margin:0}
+/* a section's name on the left, its Refresh on the right, when it was checked in one line under them */
+html[data-app-feel] #u-hub#u-hub :is(.h-market-tools>.h-section-head,.ev-headline){display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;margin:0 0 12px;padding:0}
+html[data-app-feel] #u-hub#u-hub :is(.h-market-tools>.h-section-head,.ev-headline) h2{margin:0}
+html[data-app-feel] #u-hub#u-hub .ev-headline{margin-top:4px}
+html[data-app-feel] #u-hub#u-hub .ev-refresh{display:contents}
+html[data-app-feel] #u-hub#u-hub .ev-refresh button{grid-area:1/2;min-height:44px}
+html[data-app-feel] #u-hub#u-hub :is(.ev-refresh small,.h-market-tools>.h-section-head .h-mt-clock){grid-area:2/1/3/3;margin:0;text-align:left}
+/* Moneylines: its band held the title; what is left, Refresh, stands at the end of the sports row */
+html[data-app-feel] #u-hub#u-hub #v3-ml-section{position:relative}
+html[data-app-feel] #u-hub#u-hub #v3-ml-section .v3x-lit{position:absolute;top:2px;right:4px;z-index:1;width:auto;min-height:0;margin:0;background:none!important;border:0!important;box-shadow:none!important}
+html[data-app-feel] #u-hub#u-hub #v3-ml-section .v3x-lit::before,html[data-app-feel] #u-hub#u-hub #v3-ml-section .v3x-lit::after{display:none!important}
+html[data-app-feel] #u-hub#u-hub #v3-ml-section .v3x-lit__in{display:block;min-height:0;padding:0}
+html[data-app-feel] #u-hub#u-hub #v3-ml-section .v3x-sport-row{margin-right:100px}
+html[data-app-feel] #u-hub#u-hub #sc-guide{padding-top:0}
+/* browser marks: the triangle of a <details>, the arrow that means "another page" */
+html[data-app-feel] #u-hub#u-hub #hub-center summary{list-style:none}
+html[data-app-feel] #u-hub#u-hub #hub-center summary::-webkit-details-marker{display:none}
+html[data-app-feel] #u-hub#u-hub :is(.v3x-availability,.ev-elig,#hub-record-body details)>summary::after{content:"";display:inline-block;width:6px;height:6px;margin:0 0 3px 8px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+html[data-app-feel] #u-hub#u-hub :is(.v3x-availability,.ev-elig,#hub-record-body details)[open]>summary::after{margin-bottom:0;transform:rotate(225deg)}
+html[data-app-feel] #u-hub#u-hub #hub-tools-body .h-tool-grid a>span[aria-hidden=true]{display:none}
 html[data-app-feel] #u-hub#u-hub .sc-v3-edge:not([hidden]){margin:0 -16px;padding:0 0 8px}
+html[data-app-feel] #u-hub#u-hub:not(.h-board-mode) .sc-v3-edge:not([hidden]){margin:0 -12px}
 html[data-app-feel] #u-hub#u-hub .sc-v3-edge__h{display:none}
 html[data-app-feel] #u-hub#u-hub .sc-v3-edge__list{padding:0 24px 0 16px;gap:8px;-webkit-mask-image:linear-gradient(90deg,transparent 2px,#000 15px,#000 calc(100% - 24px),transparent);mask-image:linear-gradient(90deg,transparent 2px,#000 15px,#000 calc(100% - 24px),transparent)}
 html[data-app-feel] #u-hub#u-hub .sc-v3-edge .sc-pill{position:relative;min-height:36px;margin:4px 0}
@@ -245,6 +273,8 @@ html[data-app-feel] #u-hub#u-hub .sc-v3-edge .sc-pill>svg:last-child:not(:first-
 /* the cards keep their own marks (the grade letter is an underlined link there) */
 html[data-app-feel] :is(#u-hub#u-hub,.sc-v3-more,.sc-help) a:not(:is(#hub-rows,#hub-detail) *){text-decoration:none}
 }
+/* the narrowest phones: the count under the title keeps its whole word */
+@media (max-width:340px){html[data-app-feel] .sc-v3-bar .af-title{margin:0 4px 0 8px}}
 @media (max-width:760px) and (prefers-reduced-motion:reduce){
 html[data-app-feel] #u-hub#u-hub :is(.af-controls,.af-cardbar .af-name){transition:none}
 }

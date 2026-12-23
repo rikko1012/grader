@@ -54,14 +54,17 @@
   }
 
   /* ---------------------------------------------------------------- 1. the one header */
-  var SCREENS = [['board', 'hub-board-section'], ['slips', 'hub-studio-section'], ['picks', 'hub-picks-section'], ['ev', 'hub-ev-section'], ['arb', 'hub-arb-section'],
-    ['books', 'hub-books-section'], ['record', 'hub-record-section'], ['alerts', 'hub-alerts-section'], ['ml', 'v3-ml-section'], ['tools', 'hub-tools-section'], ['potd', 'potd-section'], ['guide', 'sc-guide']];
+  var SCREENS = [['guide', 'sc-guide'], ['potd', 'potd-section'], ['ml', 'v3-ml-section'], ['board', 'hub-board-section'], ['slips', 'hub-studio-section'], ['picks', 'hub-picks-section'], ['ev', 'hub-ev-section'], ['arb', 'hub-arb-section'],
+    ['books', 'hub-books-section'], ['record', 'hub-record-section'], ['alerts', 'hub-alerts-section'], ['tools', 'hub-tools-section']];
+  var OWN = {guide: '#sc-guide-t', potd: '#potd-section h1', ml: '#v3-ml-title'};      /* screens the page itself still names "Tools" */
   /* the explaining text at the top of each screen: off the page in the app (app-frame.css hides the same nodes), one tap away here */
   var INTRO = {
     slips: ['#hub-studio-section [data-studio-panel]:not([hidden]) .h-generator>h2', '#hub-studio-section [data-studio-panel]:not([hidden]) .h-generator>h2+p',
       '#hub-studio-section [data-studio-panel]:not([hidden]) .h-tracked-slips>header h2', '#hub-studio-section [data-studio-panel]:not([hidden]) .h-tracked-slips>header p', '#hub-studio-sync'],
     picks: ['#hub-picks-section>.h-section-head p'],
-    ev: ['#hub-ev-section .h-market-tools>.h-section-head p'],
+    board: ['#v3x-view-note:not([hidden])'],
+    ml: ['#v3-ml-section .v3x-lit__in p'],
+    ev: ['#hub-ev-section .ev-headline p', '#hub-ev-section .h-market-tools>.h-section-head p'],
     arb: ['#hub-arb-section .h-market-tools>.h-section-head p'],
     books: ['#hub-books-section .h-books-strip>.h-section-head p'],
     record: ['#hub-record-section>.h-section-head p'],
@@ -99,7 +102,7 @@
     else if (/[?&]view=classic\b/.test(location.search) || V.page === 'sports-results') t = 'Prop Grader';
     else { var m = /^#\/(\w+)/.exec(location.hash); t = ROUTE[m && m[1]] || 'Player props'; sc = m && ROUTE[m[1]] ? m[1] : 'board'; }
     var cut = /^(.+\S)( player props)$/i.exec(t);
-    two(head.firstChild, cut ? cut[1] : t, cut ? cut[2] : '');
+    if (OWN[sc]) { t = text(D.querySelector(OWN[sc])) || t; cut = null; }
     if (sc === 'board') s = text(D.querySelector('#u-hub .sc-bd-meta')) || text($('hub-count')) || (/view=classic/.test(location.search) ? '' : 'Loading lines…');
     else if (sc === 'slips') {
       var sync = $('hub-studio-sync');
@@ -107,6 +110,9 @@
       if (sync) sync.classList.toggle('af-bad', /fail/i.test(s));      /* a failed save stays on the page in full, here its first words */
       if (/fail/i.test(s)) s = s.split('. ')[0];
     }
+    var tool = sc === 'board' && $('v3x-view-note') && !$('v3x-view-note').hidden && text(D.querySelector('.sc-v3-edge [aria-current]'));
+    if (tool) { s = (cut ? cut[1] : t) + ' · ' + s; t = tool; cut = null; }      /* Line moves and Lines differ are the board with one filter */
+    two(head.firstChild, cut ? cut[1] : t, cut ? cut[2] : '');
     if (!ready) {                                               /* no number stands in the frame before the first lines are in */
       ready = !!sc && !!text($('hub-count')) && !/^Loading/.test(text($('hub-count')));
       root.toggleAttribute('data-af-wait', !ready && PHONE.matches);
@@ -157,7 +163,7 @@
     var list = introOf(screenNow());
     if (!list.length) return;
     if (!about) about = sheet('af-about', '', D.body, function () { return info.hidden ? null : info; });
-    put(about.querySelector('h2'), text($('hub-title')));
+    put(about.querySelector('h2'), text(head.firstChild));
     about.querySelector('.af-body').innerHTML = list.map(function (n) {
       return /^H\d$/.test(n.tagName) ? '<h3>' + V.esc(text(n)) + '</h3>' : '<p>' + V.esc(text(n)) + '</p>';
     }).join('');
@@ -466,14 +472,26 @@
     apply();
     if (center) {
       slideControls(center);
-      SCREENS.forEach(function (s) { watch($(s[1]), {attributes: true, attributeFilter: ['hidden']}, paintHead); });
-      watch(center, {childList: true}, function () { SCREENS.forEach(function (s) { var n = $(s[1]); if (n && !n.__af) { n.__af = 1; watch(n, {attributes: true, attributeFilter: ['hidden']}, paintHead); } }); });
+      /* a screen is shown or hidden: at once. Its own text arrives later (EV, Moneylines, Alerts): once per frame */
+      var due = false, soon = function () { if (due) return; due = true; requestAnimationFrame(function () { due = false; paintHead(); }); };
+      var follow = function () {
+        SCREENS.forEach(function (s) {
+          var n = $(s[1]);
+          if (!n || n.__af) return;
+          n.__af = 1;
+          watch(n, {attributes: true, attributeFilter: ['hidden']}, paintHead);
+          if (INTRO[s[0]] && s[0] !== 'board') watch(n, {childList: true, subtree: true}, function () { if (!n.hidden) soon(); });
+        });
+      };
+      follow();
+      watch(center, {childList: true}, follow);
       watch(center.querySelector('.h-top'), {childList: true, subtree: true, characterData: true}, function () { if (PHONE.matches) orderEnd(); paintHead(); });
     }
     watch(hub, {attributes: true, attributeFilter: ['hidden']}, paintHead);
+    watch(D.querySelector('.sc-v3-edge'), {subtree: true, childList: true, attributes: true, attributeFilter: ['aria-current', 'hidden']}, paintHead);
     watch($('hub-studio-sync'), {childList: true, characterData: true, subtree: true}, paintHead);
     if (sec) {
-      watch(sec, {childList: true}, function () { if (PHONE.matches) { controls(); adopt(); } });
+      watch(sec, {childList: true}, function () { if (PHONE.matches) { controls(); adopt(); } var n = $('v3x-view-note'); if (n && !n.__af) { n.__af = 1; watch(n, {attributes: true, childList: true, attributeFilter: ['hidden']}, paintHead); paintHead(); } });
       watch(sec, {attributes: true, attributeFilter: ['class']}, function () { if (sec.classList.contains('sc-bd-search')) showControls(); sortNote(); });
       watch(sec.querySelector('.h-table-title'), {childList: true, subtree: true}, function () { if (PHONE.matches) adopt(); });
       pillRow($('hub-sports')); pillRow($('hub-platform'));
@@ -493,7 +511,7 @@
     var rec = $('hub-record-body');
     watch(rec, {childList: true, subtree: true}, arrows);
     function arrows() {
-      if (!rec) return;
+      if (!rec || !PHONE.matches) return;
       rec.querySelectorAll('a').forEach(function (a) { var n = a.lastChild; if (n && n.nodeType === 3 && /\s*[↗→]\s*$/.test(n.nodeValue)) n.nodeValue = n.nodeValue.replace(/\s*[↗→]\s*$/, ''); });
     }
     arrows();

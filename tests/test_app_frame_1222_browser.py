@@ -228,6 +228,50 @@ def test_other_screens_keep_one_title_and_their_text_behind_the_i(app, route, ti
     assert not p.errors
 
 
+@pytest.mark.parametrize("row,gone,words", [("EV", "#hub-ev-section .ev-headline p", "Pick'em legs"), ("Line moves", "#v3x-view-note", "moved from where they opened"), ("Moneylines", "#v3-ml-title", "series winners"), ("What everything does", "#sc-guide-t", "")])
+def test_a_tool_carries_its_own_name_and_starts_with_its_content(app, row, gone, words):
+    p = app()
+    p.locator('.sc-v3-tabs [data-v3="more"]').click()
+    p.locator("#sc-v3-more .sc-more__a", has_text=row).first.click()
+    p.wait_for_function("t => document.querySelector('.af-t').textContent === t", arg=row)
+    p.wait_for_selector(gone, state="attached")
+    p.wait_for_timeout(500)
+    assert p.evaluate("q => document.querySelector(q).getBoundingClientRect().width <= 1", gone)
+    if words:
+        p.locator(".sc-v3-bar [data-af=info]").click()
+        assert words in p.locator("dialog.af-about .af-body").inner_text()
+        p.keyboard.press("Escape")
+    # no browser triangle, no "another page" arrow outside the prop cards
+    assert p.evaluate("""() => [...document.querySelectorAll('#hub-center summary')].filter(n => n.getClientRects().length && !n.closest('#hub-rows') && getComputedStyle(n).listStyleType !== 'none').length""") == 0
+    no_h_scroll(p)
+    assert not p.errors
+
+
+def test_what_the_native_shell_holds_on_to_still_works(app):
+    """ios/Grader/Member.swift and Board.swift press and extend these parts of the page by id and class."""
+    p = app()
+    with p.expect_request("**/api/upgrade/board**"):                                 # its pull to refresh
+        p.evaluate("""document.querySelector('#u-hub .h-refresh[data-hub="refresh"]').click()""")
+    p.wait_for_timeout(500)
+    p.locator('.sc-v3-tabs [data-v3="more"]').click()
+    p.wait_for_timeout(300)
+    assert p.evaluate("""!!document.querySelector('#sc-v3-more > .sc-more__g[aria-label="Legal"]')""")          # its own rows go before this group
+    assert p.evaluate("getComputedStyle(document.activeElement).outlineColor") == "rgba(0, 0, 0, 0)"         # a finger opened it: no ring round the first row
+    p.keyboard.press("Tab")
+    assert p.evaluate("getComputedStyle(document.activeElement).outlineColor") != "rgba(0, 0, 0, 0)"         # a key: there it is
+    p.evaluate("document.querySelector('.sc-v3-scrim:not([hidden])').click()")
+    p.wait_for_function("document.querySelector('#sc-v3-more').hidden")
+    p.locator(ROW + " .h-player").first.click()
+    p.wait_for_selector('#hub-detail > .v3p-tabs3 > .v3p-tabs3__in[role="tablist"]')
+    p.evaluate("""() => { const b = document.createElement('button'); b.dataset.pgIos = '1'; b.textContent = 'Line Lab'; document.querySelector('#hub-detail > .v3p-tabs3').append(b);
+        document.querySelector('#hub-detail').scrollTop = 1200; }""")
+    p.wait_for_timeout(400)
+    assert p.evaluate(TOP, "#hub-detail > .v3p-tabs3") == 52                          # the card's tabs, with its Line Lab button, stop under the bar
+    p.evaluate("""document.querySelector('.sc-v3-tabs [data-v3-nav="edge"]').click()""")      # a notification's way to Edge
+    p.wait_for_function("document.querySelector('#hub-card').hidden && document.querySelector('.sc-v3-bar').getAttribute('data-af-screen') !== 'board'")
+    assert not p.errors
+
+
 def test_the_first_frame_has_its_final_places(app):
     held, free = [], []
     hold = lambda page: page.route("**/api/upgrade/board**", lambda route: route.fallback() if free else held.append(route))  # noqa: E731
