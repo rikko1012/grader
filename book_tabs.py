@@ -241,6 +241,21 @@ def more_props(srv, sport, now=None):
     return 200, {"sport": sport, "records": out}
 
 
+def send_more(h, srv, sport):
+    """GET /api/upgrade/more-props: the All board reads it after it is on screen. One shared build a minute for every member."""
+    if sport is None or sport not in more_sports():
+        return h.send(404, {"error": "not found"})
+
+    def compute():
+        st, doc = more_props(srv, sport)
+        return st, json.dumps(doc, separators=(",", ":")).encode()
+    try:
+        st, body = srv.shared(("ws_more_props", sport), compute, ttl=60, wait=10, stale=120)
+    except Exception:                            # noqa: BLE001 - the board stays usable without them
+        st = 503
+    return h.send_shared(("ws_more_props", sport), 200, body, keep=60) if st == 200 else h.send(503, {"error": "more_props_unavailable"})
+
+
 def more_sports():
     """/me: the sports whose All board also shows the props only sportsbooks list."""
     import card_books

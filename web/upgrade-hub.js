@@ -80,7 +80,7 @@ export function mount(C) {
   if(R.me?.features?.tour===true)window.GraderMe=()=>({features:JSON.parse(JSON.stringify(R.me?.features||{})),sports:allowed(),labels:{...SPORTS},alerts:ALERT_WORD});
   /* Only rows the checked open path can resolve. Exchange-only quotes live in a separate, local detail sheet.
      Bell reads use the same session checks as My picks, including the /mine account handle. */
-  window.GraderBell=()=>({records:isExchange(H.book)?H.records:boardSource().filter(r=>!r.comparison_only),notices:H.notices.slice(),alerts:H.alerts.slice(),watch:H.watch.slice(),
+  window.GraderBell=()=>({records:isExchange(H.book)?H.records:boardSource().filter(r=>!r.comparison_only&&!r.extra?.more),notices:H.notices.slice(),alerts:H.alerts.slice(),watch:H.watch.slice(),
     member:R.me?.member,read:path=>['mine','bell','potd'].includes(path)?api(path):Promise.resolve(null),
     matches:(r,f)=>matches(r,{sport:'all',book:'all',side:'all',minGrade:'all',...f}),key,playerKey,graded:r=>graded(r),
     unavailable:r=>!!unavailableReason(r)||C.started(r),ga:r=>!!(C.gaBlocked&&C.gaBlocked(r)),   /* ga-guards-1221: never a bell alert */

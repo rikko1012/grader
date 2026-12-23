@@ -2031,20 +2031,8 @@ def get_card_lines(h, srv, q, member, scratch, name):
 
 
 def get_more_props(h, srv, q, member, scratch, name):
-    """The props only sportsbooks list (book_tabs.more_props), read by the All board after it is on screen: one shared build a minute."""
     import book_tabs
-    sport = _sport_q(h, srv, q)
-    if sport is None or sport not in book_tabs.more_sports():
-        return h.send(404, {"error": "not found"})
-
-    def compute():
-        st, doc = book_tabs.more_props(srv, sport)
-        return st, json.dumps(doc, separators=(",", ":")).encode()
-    try:
-        st, body = srv.shared(("ws_more_props", sport), compute, ttl=60, wait=10, stale=120)
-    except Exception:                                  # noqa: BLE001 - the board stays usable without them
-        return h.send(503, {"error": "more_props_unavailable"})
-    return h.send_shared(("ws_more_props", sport), 200, body, keep=60) if st == 200 else h.send(503, {"error": "more_props_unavailable"})
+    return book_tabs.send_more(h, srv, _sport_q(h, srv, q))
 
 
 def post_card_track(h, srv, q, member, scratch, name, n):
