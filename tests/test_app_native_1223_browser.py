@@ -555,7 +555,7 @@ def without(rows):
 
 
 FOLLOW = """id => { const row = () => [...document.querySelectorAll('#hub-rows>tr[data-record]')].find(r => r.dataset.record === id); window.__tops = [];
-  const c = document.querySelector('#hub-center'), look = () => { const r = row(); window.__tops.push(r ? Math.round(r.getBoundingClientRect().top) : null); window.__f = requestAnimationFrame(look); }; look(); }"""
+  const c = document.querySelector('#hub-center'), look = () => { const r = row(); window.__tops.push(r ? Math.round(r.getBoundingClientRect().top) : null); window.__f = requestAnimationFrame(() => setTimeout(look, 0)); }; look(); }"""      # after each picture: a card that has just come is an outline of about its height until then
 
 
 def test_new_lines_above_do_not_push_the_row_being_read(phone):
