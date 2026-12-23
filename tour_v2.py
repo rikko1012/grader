@@ -39,7 +39,10 @@ INLINE = {"__FONT_HEAD__": ("tour/font-head.woff2", "font/woff2"), "__FONT_BODY_
           "__MARK__": ("tour/mark.webp", "image/webp")}
 QUESTIONS = ("What is the projection?", "How often did this line hit?", "Is there a better line elsewhere?", "Did this line move?")
 SITE_HEAD = ('<meta name="description" content="Call a real prop Over or Under, then see how Prop Grader grades it, '
-             'what another app does to it, and the slip it builds.">\n<link rel="canonical" href="https://propsgrader.com/tour">')
+             'what another app does to it, and the slip it builds.">\n<link rel="canonical" href="https://propsgrader.com/tour">\n<meta property="og:type" content="website">\n'
+             '<meta property="og:title" content="Make the call. Then see the grade.">\n<meta property="og:description" content="Call a real prop '
+             'Over or Under, then see how Prop Grader grades it. No account needed.">\n<meta property="og:url" content="https://propsgrader.com/tour">\n'
+             '<meta property="og:image" content="https://propsgrader.com/landing/og.png">\n<meta name="twitter:card" content="summary_large_image">')
 # The app's page decides before its first picture which of its screens that is: the one this phone was on (its own history entry), the way in
 # (a sign-in that came back, or a phone someone signed in on before), or the opening screen. No code or address text is ever printed.
 # "Someone signed in here before" is a yes and a day (web/tour/app.js writes it, a year keeps it), or the mark the board's own tour leaves.
@@ -234,7 +237,7 @@ RETRY_S = 30
 def _build(web_file, app: bool, account: bool = False) -> bytes:
     sports, apps = iphone_welcome.catalog()
     sports = tuple(s for s in sports if s in landing_multi2.PROPS)     # the sports the home page names, so both say the same number
-    apps = tuple(a for a in apps if a[0] != "dabble")
+    apps = tuple(a for a in apps if a[0] not in landing_multi3.lm.DEAD_FEEDS)       # the landing pages' own list
     names = ["tour/tour.html", "tour/tour.css", "tour/tour.js", "tour/plans.js", "tour/day.json"]
     names += ["tour/app.html", "tour/app.css", "tour/app.js", "tour/door-face.webp", "tour/door-mark.webp"] if app else []
     files = tuple((n, web_file(n)) for n in (*names, *(v[0] for v in INLINE.values())))

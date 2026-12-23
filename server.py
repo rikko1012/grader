@@ -6120,6 +6120,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path in BOOK_LOGOS:
                 f, ct = BOOK_LOGOS[u.path]
                 return self.send(200, web_file(f), ct, {"Cache-Control": "public, max-age=604800"})
+            if u.path in ("/tour/", "/start/"):             # a typed or pasted slash: the page itself, with the ad's tags kept
+                return self.redirect(u.path[:-1] + ("?" + u.query if u.query else ""))
             if u.path == "/tour":
                 import tour_v2
                 return tour_v2.handle_get(self, sys.modules[__name__])

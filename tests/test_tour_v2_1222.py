@@ -39,7 +39,7 @@ def test_page_is_whole_and_only_says_what_is_true(env):
     said = re.sub(r"data:[a-z/0-9]+;base64,[A-Za-z0-9+/=]+", "", html).lower()
     for word in ("hit rate", "guarantee", "sharp book", "genie ai", "free trial", "no bet", "win rate", "coming soon", "your slip", "no other book"):
         assert word not in said, word
-    assert "http" not in re.sub(r'https://(whop\.com/checkout/|propsgrader\.com/tour)|http://www\.w3\.org', "", said)     # nothing is fetched from anyone else
+    assert "http" not in re.sub(r'https://(whop\.com/checkout/|propsgrader\.com/(?:tour|landing/og\.png))|http://www\.w3\.org', "", said)     # nothing is fetched from anyone else
     assert [p["key"] for p in data["plans"]] == list(plans.DEFAULT_SHOWN)
     for p in data["plans"]:
         assert p["url"] == plans.checkout(p["key"]) and p["price"] == plans.money(plans.get(p["key"]).price_cents)

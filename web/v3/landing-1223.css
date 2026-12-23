@@ -1,0 +1,85 @@
+/* landing-1223 (landing_1223.py), printed after home-hero.css. Same look; what is new or closer together.
+   One rhythm: --sec between sections, --head from a heading to its content. */
+:root{--sec:112px}
+.hero{padding-bottom:12px}
+.micro a,.terms a{color:#fff;font-weight:600;text-decoration:underline;text-underline-offset:4px;text-decoration-color:rgba(255,255,255,.4)}
+.micro a:hover,.terms a:hover,.try a:hover{text-decoration-color:#fff}
+.terms a{display:inline-block;padding:12px 0;margin:-12px 0}
+.try{margin-top:2px;text-align:center;line-height:20px}
+.try a{display:inline-flex;align-items:center;gap:6px;min-height:44px;font-size:16px;font-weight:600;color:#d3daf0;text-decoration:none}
+.try a:hover{color:#fff}
+.try svg{width:14px;height:14px;stroke-width:2}
+.stage{margin-top:calc(var(--stage-gap) - 20px)}
+/* before the picture is there: the same picture, 32 px wide, so a slow phone never shows a black screen */
+.vid{background:#0c0e11 url(data:image/webp;base64,UklGRjoBAABXRUJQVlA4IC4BAADQCACdASogAD8APu1mq1IppKOiqBgMATAdiWcA0yux0+Wg0OCghb4eiCavrbnnwJuH/J8ja/68gXD5l1PC4WvBnWDrkR/m6rHyYOAGpDkAAP7vVP39++XAtDJb9tZCIGB12E+il4y5I1LFqskI/yaIxCn+p6ORGqVfEih7CQqhVz1N0UhNsv0A8CelnZ1gZfkjhCaYdyBo7raLaxOg5JkbE1P2zU9PaG3c7CyFy23FUEcLq6KcWdA40HYMQdN0SkWLhZKxAsZy7GCrx4fviWnj/1O3bGEeTpRmAdM4jXQ5lqgsi79xASdt5NT6jxzI8kTJzYaM8hZFOBKtaYF8aNrP5N9TWXqB4UabhcGcj5lwbRgUMaOeD3ljJ9KiJAx5u4YPQfR3gzkYMQLMOLAAAA==) center/100% 100% no-repeat}
+/* the whole phone opens the tour; Pause is outside it */
+.ph-open{position:absolute;inset:0;z-index:4;border-radius:calc(var(--pw)*.13)}
+
+/* the esports letters are blue in the app, the others amber */
+[data-sp=cs2] .gr.a,[data-sp=cs2] .gr.b,[data-sp=lol] .gr.a,[data-sp=lol] .gr.b,[data-sp=dota] .gr.a,[data-sp=dota] .gr.b{color:#66d3f7;border-color:#2b7f9d;background:rgba(56,180,230,.12)}
+
+/* reviews */
+.rv-sec{padding-top:88px}
+.rv-h{gap:12px}
+.rv-big{display:flex;align-items:baseline;justify-content:center;gap:10px;color:#fff;font-size:20px;font-weight:600}
+.rv-big b{font:800 64px/1 var(--hf);letter-spacing:-.05em;color:#ffd24a}
+.rq blockquote{font-size:18px;line-height:27px}
+.rv-f{display:flex;justify-content:center;margin-top:16px}
+.rv-f .rv-m{gap:20px}
+/* the row's first card stands on the page's own left edge: measured from the section, because 100vw counts the scroll bar too */
+@supports (width:1cqw){
+.rv-sec{container-type:inline-size}
+.review-window{--gx:max(var(--g),calc((100cqw - 1228px)/2 + var(--g)))}
+}
+
+/* what happens after the tap */
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:0 0 24px;padding:0;list-style:none;counter-reset:s}
+.steps li{counter-increment:s;position:relative;padding-left:44px;text-align:left;line-height:1.35}
+.steps li::before{content:counter(s);position:absolute;left:0;top:2px;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;font:800 15px/1 var(--hf);color:#06122a;background:#6cc3ff}
+.steps b{display:block;font:700 17px/22px var(--hf)}
+.steps span{color:var(--mu);font-size:14px}
+.pk-go{display:flex;align-items:center;justify-content:center;min-height:48px;margin-top:14px;border-radius:13px;box-shadow:inset 0 0 0 1px rgba(200,212,255,.45);color:#fff;font-weight:700;font-size:16px;text-align:center}
+.pk-c.ft .pk-go{background:#fff;color:#06122a;box-shadow:none}
+.pk-c:hover .pk-go{box-shadow:inset 0 0 0 2px #fff}
+
+/* Auto-build, the sports, the last word */
+.ab{padding:80px 0 72px}
+.final{padding:96px 0 80px}
+.fin-act{gap:0}
+.fin-act .btn{min-width:270px;margin-bottom:12px}
+.fin-act .try a{color:#fff}
+@media (max-width:1060px){
+:root{--sec:96px}
+.rv-sec{padding-top:72px}
+.ab{padding:72px 0 64px}
+.final{padding:80px 0 72px}
+.dock{flex-direction:row-reverse;gap:12px;padding:8px 8px 8px 14px}
+.dock .btn{flex:0 1 auto;padding:0 18px}
+.dk-t{line-height:1.3}
+.dk-t a{display:block;padding:14px 0 14px;margin:-14px 0;color:#fff;font-size:14px;font-weight:600;white-space:nowrap}
+.dk-t .dk2-s{display:block}
+}
+@media (min-width:768px) and (max-width:1060px){.pk-go{font-size:14px}}
+@media (max-width:767px){
+:root{--sec:72px}
+.act .btn{min-width:250px}
+.try{margin-top:0}
+.try a{font-size:15px}
+.rv-sec{padding-top:56px}
+.rv-big b{font-size:52px}
+.rv-big{gap:8px;font-size:18px}
+.rv-src{font-size:13px}
+.rq{padding:20px}
+.steps{gap:8px;margin-bottom:20px}
+.steps li{padding:40px 0 0;text-align:center}
+.steps li::before{left:50%;top:0;translate:-50% 0}
+.steps b{font-size:15px;line-height:20px}
+.steps span{display:block;margin-top:2px;font-size:12.5px;line-height:17px}
+.pk{gap:12px}
+.pk-c{padding:16px 16px 16px}
+.pk-go{grid-column:1/-1;margin-top:12px}
+.ab{padding:56px 0 48px}
+.final{padding:64px 0 56px}
+}
+@media (max-width:767px) and (max-height:759px){.act{margin-top:16px}.micro{margin-top:8px}.stage{margin-top:4px}}
+@media (max-width:359px){.act .btn{min-width:0;width:240px;padding:0 10px}.dock .btn{padding:0 12px;font-size:14px}.dk-t a{font-size:13px}.steps b{font-size:14px}.rv-big{font-size:16px}.rv-big b{font-size:46px}}

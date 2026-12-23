@@ -239,7 +239,7 @@ def test_the_rating_has_one_source(monkeypatch):
     assert t.count("4.71") == 3 and avg not in t and t.count("812 reviews on Whop") == 2 and "read Jan 3, 2027." in t
     monkeypatch.setattr(seo, "WHOP_RATING", None)
     s = build()
-    assert "on Whop" not in re.sub(r"Checkout is on Whop", "", text(s)) and 'id="rate"' not in s and "Join for" in s
+    assert "on Whop" not in re.sub(r"Join on Whop", "", text(s)) and 'id="rate"' not in s and "Join for" in s
 
 
 def test_wording_no_banned_word_and_no_name_from_the_pictures():
@@ -257,11 +257,11 @@ def test_wording_no_banned_word_and_no_name_from_the_pictures():
 
 def test_sports_named_are_the_ones_whose_tab_is_on(monkeypatch):
     s = build()
-    assert "Twelve sports. " in text(s) and s.count('class="dup"') == 24
+    assert "Fourteen sports. " in text(s) and s.count('class="dup"') == 28
     monkeypatch.setenv("SCOUT_TENNIS_ENABLED", "0")
     monkeypatch.setenv("SCOUT_NEWSPORT_MEMBER_NHL", "0")
     t = text(build())
-    assert "Ten sports. " in t and "Twelve" not in t and "ennis" not in t and "NHL" not in t
+    assert "Twelve sports. " in t and "NBA, NFL, CS2 and 9 more sports." in t and "Fourteen" not in t and "ennis" not in t and "NHL" not in t
 
 
 # ----------------------------------------------------------------------------------------------------------------- the quotes
@@ -666,7 +666,7 @@ def test_the_page_and_its_counter_work_under_the_content_security_policy(live, m
     assert not re.search(r"<script[^>]+src=", s) and not re.search(r'<link[^>]+rel="stylesheet"', s)   # inline, as the page of before
     assert "sendBeacon('/api/landing_funnel'" in s and landing_funnel.PATH == "/api/landing_funnel"   # same origin: connect-src 'self'
     assert "navigator.globalPrivacyControl||navigator.doNotTrack===" in s.replace(" ", "")              # the Whop Pixel's own rule
-    assert all(u == "/favicon-96.png" or u.startswith("/start/a/") for u in re.findall(r"url\(([^)]+)\)", s))      # font-src, img-src 'self'
+    assert all(u == "/favicon-96.png" or u.startswith(("/start/a/", "data:image/webp;base64,")) for u in re.findall(r"url\(([^)]+)\)", s))      # font-src, img-src 'self' data:
     assert post(live, ev("view", "v4_check"))[0] == 204 and total() == 1
 
 

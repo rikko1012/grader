@@ -19,6 +19,7 @@ from pathlib import Path
 import landing_multi as lm
 import landing_multi2 as m2
 import home_hero
+import landing_1223
 import plans
 
 ROOT = Path(__file__).resolve().parent
@@ -123,7 +124,7 @@ def ready():
 
 
 def mtimes():
-    return ("multi3", lm._mt(TEMPLATE)) + tuple(lm._mt(f) for f in ASSETS.values()) + (lm._mt(DATA),) + home_hero.mtimes()
+    return ("multi3", lm._mt(TEMPLATE)) + tuple(lm._mt(f) for f in ASSETS.values()) + (lm._mt(DATA),) + home_hero.mtimes() + landing_1223.mtimes()
 
 
 # ------------------------------------------------------------------------------------------------------------------ pieces
@@ -156,14 +157,17 @@ def _cells(r):
     return out
 
 
-def board(esc, doc, sp):
+def board(esc, doc, sp, best=False):
     """(tabs, panels): the saved rows of one game per sport, laid out as the member board is. NBA is the open tab; on a phone each
-    panel opens with three rows and a button shows the rest (script only: without script every row is there)."""
+    panel opens with three rows and a button shows the rest (script only: without script every row is there). best: the
+    highest chance first."""
     sets = doc.get("sets") or {}
     keys = [s for s in ("nba", "nfl", "cs2") if s in sets and s in sp and sets[s].get("rows")]
     tabs, panels = "", ""
     for i, s in enumerate(keys):
         st, rows = sets[s], ""
+        if best:
+            st = {**st, "rows": sorted(st["rows"], key=lambda r: -float(r["p"]))}
         tabs += (f'<button type="button" role="tab" id="bd-t-{s}" aria-controls="bd-p-{s}" aria-selected="{"false" if i else "true"}"{" tabindex=-1" if i else ""} data-sp="{s}">{esc(m2.LABEL[s])}</button>')
         for j, r in enumerate(st["rows"]):
             apps = ""
@@ -312,7 +316,8 @@ def gap(esc, doc):
 
 
 def _template():
-    mt = (mtimes(), home_hero.flag_on())
+    every, new = m2.every_line(), landing_1223.flag_on()
+    mt = (mtimes(), home_hero.flag_on(), every, new)
     hit = _CACHE.get("tpl")
     if hit and hit[0] == mt:
         return hit[1]
@@ -322,6 +327,10 @@ def _template():
         text = text.replace("{{" + k + "}}", re.sub(r"\n\s*", "\n", body).strip())
     if home_hero.flag_on():                                             # home-hero-1222: the centred hero and spacing; "0" = this page as it was
         text = home_hero.apply(text)
+    if every:                                                           # each line is graded: the sentences that said otherwise are put right
+        text = landing_1223.facts(text)
+    if new:                                                             # landing-1223: tour links, order, plan buttons; "0" = the page without them
+        text = landing_1223.apply(text, every)
     _CACHE["tpl"] = (mt, text)
     return text
 
@@ -333,21 +342,24 @@ def build(srv, join_url, fetch=True):
     raw = data()
     inp = lv._inputs(srv, fetch, board=False)
     sp = m2.sports(lv.sports_on())
-    ap, bk = lm.apps(), lm.books()
+    ap, bk = lm.named_apps(), lm.books()
     _head, rv, nrv, avg = lv.wall(inp["reviews"], stars=True)
     base, date = lv.public_base(), raw["screens"]["date"]
     label = dict(ap + bk)
     cut = lambda r: {**r, "lines": [dict(x, label=label[x["app"]]) for x in r.get("lines") or [] if x["app"] in label]}   # noqa: E731
     doc = {"sets": {k: {**st, "rows": [cut(r) for r in st["rows"]]} for k, st in raw["sets"].items()},
            "cards": {k: cut(r) for k, r in raw["cards"].items()}, "builds": raw["builds"], "date": date}
-    grid = plans.grid_html({"monthly": join_url, "weekly": lv.weekly_url(srv)})
-    sp_tabs, sp_panels = m2.sports_tabs(esc, sp, {**lv.PRO_GLYPH, **m2.GLYPH})
+    every, out = m2.every_line(), _template()
+    new = landing_1223.MARK in out                                         # the improvement layer is on this page
+    weekly = lv.weekly_url(srv) if any(p.key == "weekly" for p in plans.visible()) else ""
+    grid = plans.grid_html({"monthly": join_url, "weekly": lv.weekly_url(srv)}, button=new)
+    sp_tabs, sp_panels = m2.sports_tabs(esc, sp, {**lv.PRO_GLYPH, **m2.GLYPH}, every=every)
     graded, est = [s for s in sp if m2.props(s)["graded"]], [s for s in sp if s in m2.NEW]
     rest = [s for s in sp if s not in graded and s not in est]
     app_names, book_names = [b for _a, b in ap], [b for _a, b in bk]
     brands = app_names + book_names
     cs2_apps = [b for a, b in ap if a in dict(lm.BASE_APPS) or "cs2" in lm._provider_sports(a)]
-    bd_tabs, bd_panels = board(esc, doc, sp)
+    bd_tabs, bd_panels = board(esc, doc, sp, best=new)
     ab_btn, ab_pan = builds(esc, doc, ap)
     cd_tabs, cd_panels = cards(esc, doc, sp, bk)
     gp = gap(esc, doc)
@@ -356,13 +368,18 @@ def build(srv, join_url, fetch=True):
         cover += f" {_list([m2.LONG[s] for s in rest])} {'show' if len(rest) > 1 else 'shows'} each app’s line with player history."
     if est:
         cover += f" {_list([m2.LABEL[s] for s in est])} {'show' if len(est) > 1 else 'shows'} {m2.ESTIMATE}, never a letter grade."
+    if every:
+        cover = "Every line on the board has a grade, and boards follow each sport’s season."
     whop = whop_proof()
     w_pill, w_src, w_foot = proof_html(esc, whop, bool(rv)) if whop else ("", "", "")
+    if new and w_src:
+        w_src = landing_1223.rating_html(esc, whop, PROOF_SITE)
     lead = [_name(s) for s in sp[:3]]
     more = len(sp) - len(lead)
     sport_lead = (", ".join(lead) + f" and {more} more {'sports' if more > 1 else 'sport'}") if more > 0 else _list(lead)
     fill = {
-        "JOIN_URL": esc(join_url), "PRICE_M": esc(lv.PRICE_M), "PLAN_GRID": grid, "PLAN_WORDS": esc(plans.words()), "BASE": esc(base),
+        "JOIN_URL": esc(join_url), "PRICE_M": esc(lv.PRICE_M), "PLAN_GRID": grid, "PLAN_WORDS": esc(plans.words()),
+        "JOIN_M": esc(plans.price_text(plans.get("monthly"))), "JOIN_W": esc(plans.price_text(plans.get("weekly"))), "WEEKLY_URL": esc(weekly), "BASE": esc(base),
         "SPORT_N": str(len(sp)), "APP_N": str(len(ap)), "BOOK_N": str(len(bk)), "PROP_N": str(m2.prop_count(sp)),
         "SPORT_LONG": esc(_list([_name(s) for s in sp])), "SPORT_LEAD": esc(sport_lead), "SPORT_SHORT": esc(", ".join(m2.LABEL[s] for s in sp)),
         "NEW_LIST": esc(_list([m2.LABEL[s] for s in est])), "NEW_LONG": esc(_list([_name(s) for s in est])), "ESTIMATE": esc(m2.ESTIMATE),
@@ -373,8 +390,7 @@ def build(srv, join_url, fetch=True):
         "CAP": esc(_cap(date)), "CAP_C": esc(_cap(date, CHANCE)), "LINKED": LINKED, "APP_SETS": APP_SETS,
         "RV_CARDS": rv, "RV_N": str(nrv), "RV_AVG": f"{avg:.1f}" if avg is not None else "", "WHOP_PILL": w_pill, "WHOP_SRC": w_src, "WHOP_FOOT": w_foot,
     }
-    out = _template()
-    for name, on in (("SITEPROOF", not whop), ("WHOP", bool(whop)), ("BASE", bool(base)), ("RATING", avg is not None and nrv > 0), ("RVCARDS", bool(rv)), ("PLANS", bool(grid)), ("BOOKS", bool(bk)),
+    for name, on in (("WEEKLY", bool(weekly)), ("SITEPROOF", not whop), ("WHOP", bool(whop)), ("BASE", bool(base)), ("RATING", avg is not None and nrv > 0), ("RVCARDS", bool(rv)), ("PLANS", bool(grid)), ("BOOKS", bool(bk)),
                      ("BOARD", bool(bd_tabs)), ("BUILDS", bool(ab_btn)), ("CARDS", bool(cd_tabs)), ("GAP", bool(gp)), ("MOVE", bool(gp.get("MOVE"))),
                      ("SPORTS", bool(sp_tabs)), ("NEW", bool(est))):
         out = re.sub(rf"<!--if:{name}-->(.*?)<!--/if:{name}-->", (lambda m: m.group(1)) if on else "", out, flags=re.S)
