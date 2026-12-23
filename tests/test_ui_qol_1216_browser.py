@@ -256,7 +256,7 @@ def test_phone_tap_targets(browser, env, expansion, monkeypatch):  # noqa: F811
         # the row's own tap (the player name opens the card) still lands on the row, and the visual sizes did not move
         vis = p.evaluate("""(() => { const q = s => { const r = document.querySelector(s).getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; };
           return {star: q('#hub-rows .h-star'), add: q('#hub-rows .h-add'), chip: q('#hub-platform > button')[1], cmp: q('#hub-rows .h-compare')[1], more: q('#hub-rows .h-prop-toggle')[1]}; })()""")
-        assert vis == {"star": [26, 28], "add": [34, 30], "chip": 32, "cmp": 24, "more": 20}, vis
+        assert vis == {"star": [36, 28], "add": [44, 28], "chip": 34, "cmp": 28, "more": 28}, vis   # look-b-1222 sizes (SCOUT_LOOK_B)
         assert before == p.evaluate("""[...document.querySelectorAll('#hub-rows tr[data-record]')].slice(0, 3).map(r => Math.round(r.getBoundingClientRect().height))""")
         assert h_scroll(p) <= 0
         # a slip leg's remove button
