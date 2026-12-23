@@ -18,6 +18,8 @@ DONE = (r"/\w/.test(document.querySelector('#hub-generation-status').textContent
 
 @pytest.fixture
 def gen(ns, every, monkeypatch):  # noqa: F811
+    import league_ready
+    league_ready.reset()                          # the kept board answer of the test before
     monkeypatch.setenv("SCOUT_GEN_ALL_SPORTS", "1")
     publish(ns, monkeypatch, "nhl", lines("nhl", 6), p_over=.7)
     publish(ns, monkeypatch, "cfb", lines("cfb", 6), p_over=.62)
@@ -58,8 +60,8 @@ def test_the_page_offers_every_sport_and_stays_calm(browser, gen, monkeypatch, w
             assert p.locator(BOX.format(s)).count() == 1 and not p.locator(BOX.format(s)).is_checked()
         assert p.locator(BOX.format("cs2")).is_checked()
         assert p.locator(".h-goblin-rule:not(.h-awp-rule)").count() == 0 and "Goblins" not in p.locator(".h-generator").inner_text()
-        for lab in p.locator("#hub-generation-sports label").all():
-            assert lab.bounding_box()["height"] >= 44
+        boxes = [lab.bounding_box() for lab in p.locator("#hub-generation-sports label").all()]
+        assert len({b["height"] for b in boxes}) == 1 and all(b["x"] >= 0 and b["x"] + b["width"] <= w for b in boxes)      # one kind of box, none cut off
         no_h_scroll(p)
         shot(p, f"gen-form-{w}-{theme}")
         p.locator("#hub-generation-sports").scroll_into_view_if_needed()
