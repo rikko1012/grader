@@ -77,6 +77,11 @@ def enabled():
             os.environ.get("SCOUT_RESEARCH_1220") != "0" and os.getenv("SCOUT_PRICE_COMPARISON") != "0")
 
 
+def keep_on():
+    """SCOUT_PRICE_ROWS_KEEP=0: one failed read drops the prices of the read before it at once, as before 23 December."""
+    return os.environ.get("SCOUT_PRICE_ROWS_KEEP", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 def arm():
     """Invoked at web-service startup only. Offline test servers never poll."""
     global STARTED
@@ -129,7 +134,9 @@ def _download(resource, params, limit):
             raise Failure("not_json")
         buf = bytearray()
         for chunk in r.iter_content(65536):
-            if len(buf) + len(chunk) > PAGE_BYTES or time.monotonic() >= limit:
+            if len(buf) + len(chunk) > PAGE_BYTES:
+                raise Failure("page_bytes")
+            if time.monotonic() >= limit:
                 raise Failure("budget")
             buf.extend(chunk)
         return json.loads(buf, parse_float=Decimal, object_pairs_hook=nv._unique_object,
@@ -332,6 +339,9 @@ def _swap(sports, data, error, now):
             else:
                 n = SLOTS[sport].get("fail", 0) + 1
                 delay = max(error.delay, min(3600, POLL * 2 ** min(5, n-1)))
+                if error.code == "budget" and keep_on():
+                    delay = POLL                        # our own clock ran out, nobody refused: the ordinary turn, never a longer pause
+                held = SLOTS[sport].get("data")
                 if error.code in ("http_401", "http_403"):
                     delay = max(delay, 21600)
                 if error.code in ("http_401", "http_403", "http_429") or error.delay:
@@ -339,8 +349,11 @@ def _swap(sports, data, error, now):
                 if error.code in ("http_401", "http_403"):
                     for v in SLOTS.values():
                         v.pop("data", None)
+                    held = None
                 # Never roll a previously seen quote into a new observation.
                 SLOTS[sport] = {"next": now + delay, "fail": n, "reason": error.code}
+                if held and keep_on():
+                    SLOTS[sport]["data"] = held         # its own read time: snapshot() ends it TTL s after that, no later
 
 
 def tick(fetch=None, clock=time.time):
@@ -369,6 +382,10 @@ def tick(fetch=None, clock=time.time):
         batches = list(_groups({s: active[s] for s in due if s in active}))
         while batches:
             group = batches.pop(0)
+            if keep_on() and threading.current_thread().name == "novig-quotes":
+                # This reader's own thread holds nobody up: each group gets the whole window, so a slow NBA list neither ends half-read
+                # nor takes the NFL's turn. The pages of a poll are the same.
+                deadline = time.monotonic() + WINDOW
             if time.monotonic() >= deadline:
                 break
             try:

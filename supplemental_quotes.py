@@ -42,6 +42,17 @@ MAX_BYTES = 6_000_000
 BOARD_AGE = 1800
 CARD_ROWS = 7000                    # rows of one sport kept for its cards (c[7]); the board body gets far fewer (_body_rows)
 BODY_SHARE = 0.03                   # what the rows this release adds may grow a board body by
+MARGIN_S = 15.0                     # a price that ends sooner than this is left out of a build (60 s for prices kept over 10 minutes)
+
+
+def keep_on():
+    """SCOUT_PRICE_ROWS_KEEP=0: a build that finished after a source published again is thrown away and the board goes out without any
+    price-only row, as before 23 December."""
+    return os.environ.get("SCOUT_PRICE_ROWS_KEEP", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _margin(q):
+    return 60.0 if q["expires"] - q["seen"] > 600 else MARGIN_S
 
 
 def _iso(ts):
@@ -163,7 +174,7 @@ def _matched(sport, games, quotes, now, people=None):
                 for r, lock, listed in people.resolve(q):
                     end = min(lock, q["expires"], q["seen"] + _AGE.get(q["book"], 1800))
                     # a price about to end is left out, so one row's end never cuts the whole attach short of its 45 s
-                    if now + (60 if q["expires"] - q["seen"] > 600 else 15) < end:
+                    if now + _margin(q) < end:
                         row = _record(sport, r, q, end)
                         if not listed:
                             row["book_only"] = True
@@ -182,7 +193,8 @@ def _matched(sport, games, quotes, now, people=None):
                 continue
             r, lock = hit
             end = min(lock, q["expires"], q["seen"] + _AGE.get(q["book"], 1800))
-            if now >= end:
+            # feeds-1223: the same margin for every row. One price with seconds left ended the whole attach with it.
+            if now + (_margin(q) if keep_on() else 0) >= end:
                 continue
             row = _record(sport, r, q, end)
             k = q["book"], row["key"]
@@ -265,6 +277,51 @@ def _fresh(current, body, data, flags, now):
             and current[3] <= now < current[4])
 
 
+def _limit(sport, snap):
+    """(when this board was made, how long it may carry price-only rows)."""
+    stamp = snap.get("at")
+    if sport in ("nba", "nfl") and snap.get("as_of"):
+        from scripts.novig_coverage import timestamp
+        stamp = timestamp(snap["as_of"]).timestamp()
+    return stamp, BOARD_AGE if prop_lines_all.on() else 900
+
+
+def _refreshed(old, new, had, has):
+    """The inputs changed only because sources published again: no switch moved, no source is gone. Every kept row still ends at its
+    own time, so rows read a moment ago stay until the next build brings the newer ones."""
+    if had is not None and has is None:
+        return False                    # Novig withdrawn, refused or expired
+    if old == new:
+        return True
+    if len(old) != 5 or len(new) != 5 or old[0] != new[0] or old[3] != new[3]:
+        return False
+    return ({x[0] for x in old[1] or ()} <= {x[0] for x in new[1] or ()} and bool(new[2] or not old[2])
+            and bool(new[4] or not old[4]))
+
+
+def _last(current, body, data, flags, now):
+    """The last attached body for these board bytes while every row in it is still valid, else None."""
+    if not current or current[0] is not body or not current[3] <= now < current[6]:
+        return None
+    if current[2] == flags or keep_on() and _refreshed(current[2], flags, current[1], data):
+        return current[5]
+    return None
+
+
+def _carry(sport, snap, body, data, flags, now, current):
+    """A new board: the last rows go onto it at once (one copy, made by the one builder), so nobody gets a board without prices while
+    the new rows are matched. They name the board's own games and players, and each ends at its own time."""
+    if (not keep_on() or not current or current[0] is body or current[5] is current[0] or not current[3] <= now < current[6]
+            or not _refreshed(current[2], flags, current[1], data) or body[:1] != b"{" or body[-1:] != b"}"):
+        return current
+    stamp, age = _limit(sport, snap)
+    if not numeric(stamp) or not 0 <= now - stamp < age:
+        return current
+    shown = current[5][len(current[0]) - 1:-1]
+    _keep(sport, body, current[1], current[2], current[3], now, body[:-1] + shown + b"}", min(current[6], stamp + age), current[7])
+    return CACHE[sport]                 # refresh time = now: served only while the build runs
+
+
 def attach(sport, snap, body, clock=time.time):
     """The board body with price-only comparison rows appended. prices-fix-1221: one build per sport at a time (single
     flight). While it runs, other readers get the last attached body for the same board bytes and switches (never past its
@@ -282,8 +339,7 @@ def attach(sport, snap, body, clock=time.time):
         current = CACHE.get(sport)
         if _fresh(current, body, data, flags, now):
             return current[5]
-        stale = (current[5] if current and current[0] is body and current[2] == flags and current[3] <= now < current[6]
-                 else None)
+        stale = _last(current, body, data, flags, now)
         with _GUARD:
             ev = _BUILDING.get(sport)
             leader = ev is None
@@ -293,9 +349,12 @@ def attach(sport, snap, body, clock=time.time):
             if stale is not None:
                 return stale
             ev.wait(WAIT_S)
-            current = CACHE.get(sport)
-            return current[5] if _fresh(current, body, data, flags, clock()) else body
+            current, now = CACHE.get(sport), clock()
+            if _fresh(current, body, data, flags, now):
+                return current[5]
+            return (_last(current, body, data, flags, now) if keep_on() else None) or body
         try:
+            current = _carry(sport, snap, body, data, flags, now, current)
             return _attach(sport, snap, body, clock, now, data, flags, current)
         finally:
             with _GUARD:
@@ -341,11 +400,7 @@ def _body_rows(sport, rows, size):
 
 def _attach(sport, snap, body, clock, now, data, flags, previous):
     until = now + 45
-    stamp = snap.get("at")
-    if sport in ("nba", "nfl") and snap.get("as_of"):
-        from scripts.novig_coverage import timestamp
-        stamp = timestamp(snap["as_of"]).timestamp()
-    age = BOARD_AGE if prop_lines_all.on() else 900
+    stamp, age = _limit(sport, snap)
     if not numeric(stamp) or not 0 <= now-stamp < age or body[:1] != b"{" or body[-1:] != b"}":
         _observed(sport, now, now, error="board_unavailable")
         _keep(sport, body, data, flags, now, now + NEGATIVE_S, body)
@@ -423,7 +478,15 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
     finish = clock()
     later = novig_quotes.snapshot(sport, finish)
     if not now <= finish < until or later is not data or _inputs(sport, finish) != flags:
-        _keep(sport, body, later, _inputs(sport, finish), finish, finish + CHANGED_S, body)
+        newer = _inputs(sport, finish)
+        if keep_on() and now <= finish < hard and _refreshed(flags, newer, data, later):
+            # feeds-1223: with four or five sources publishing every minute or two a build of a few seconds rarely ended on the inputs
+            # it began with, and the whole board then went out without one Novig or extra-book price. The rows are seconds old and end
+            # at their own times: they are served, and the next reader's build takes the newer ones.
+            _observed(sport, now, min(finish + CHANGED_S, hard), quotes, rows)
+            _keep(sport, body, later, newer, finish, min(finish + CHANGED_S, hard), result, hard, tail)
+            return result
+        _keep(sport, body, later, newer, finish, finish + CHANGED_S, body)
         return body
     _observed(sport, now, until, quotes, rows)
     _keep(sport, body, data, flags, now, until, result, hard, tail)
