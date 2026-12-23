@@ -271,6 +271,21 @@ def test_a_release_is_never_an_outage_and_a_real_one_is_told_once(hub):
     assert hub.titles() == [] and hub.titles("closed") == ["Over: The site does not answer"]
 
 
+def test_a_restart_is_told_before_the_new_process_has_looked(hub):
+    for k in range(4):                                     # it restarts every ten minutes and never gets as far as a look
+        hub.doc = {**hub.inside({"site_restarted": 60 + k * 600}, up_s=60), "look_age_s": (30 + 10 * k) * M}
+        hub.look()
+    assert hub.titles() == ["The site restarted without a release"] and len(hub.issues) == 1
+    body = hub.issues[0]["body"]
+    assert "- The site restarted without a release (60 s ago)" in body and "came back by itself" in body and "has not been repaired" not in body
+    hub.doc = {**hub.inside({"slip_list": 9999}, up_s=60), "look_age_s": 40 * M}
+    hub.look()
+    assert len(hub.issues) == 1 and hub.titles(), "an old look still says nothing about boards, and nothing is over"
+    hub.doc = hub.inside()
+    hub.look()
+    assert hub.titles("closed") == ["Over: The site restarted without a release"]
+
+
 def test_our_own_address_and_the_sports_service(hub):
     hub.up["domain"] = False
     hub.look()

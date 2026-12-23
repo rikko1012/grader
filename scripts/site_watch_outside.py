@@ -64,6 +64,10 @@ def text(rid):
     return TEXT.get(rid) or (BY_ID[rid].wrong if rid in BY_ID else "") or "Something else members see is wrong"
 
 
+def once(rid):
+    return rid in BY_ID and BY_ID[rid].once
+
+
 # ------------------------------------------------------------------------------------------------------------------------- reading
 
 def fetch(url, timeout=ASK_S):
@@ -145,7 +149,8 @@ def decide(up, doc, keeper_ok, hardrock_ok):
     fresh = doc.get("on") is True and isinstance(looked, (int, float)) and looked <= STOPPED_S
     wrong = {str(w.get("id")): w.get("for_s") for w in doc.get("wrong") or () if isinstance(w, dict) and re.fullmatch(r"[a-z0-9_]{2,40}", str(w.get("id")))}
     not_over = {*wrong, *map(str, doc.get("watching") or ())}
-    alarms = {k: v if isinstance(v, (int, float)) and v >= 0 else None for k, v in wrong.items()} if fresh else {}
+    # a restart is noted by the new process as it starts, so it counts before that process has looked for the first time
+    alarms = {k: v if isinstance(v, (int, float)) and v >= 0 else None for k, v in wrong.items() if fresh or (doc.get("on") is True and once(k))}
     said = {"site_down": not up["site"], "domain_down": up["site"] and not up["domain"], "sports_down": not up["sports"],
             "watch_stopped": doc.get("on") is True and not fresh and (doc.get("up_s") or 0) > YOUNG_S,
             "keeper_down": keeper_ok is False, "book_hardrockbet": hardrock_ok is False}
@@ -179,10 +184,11 @@ def load_issues():
 
 def open_issue(ids, alarms, first, log):
     one = len(ids) == 1
-    title = f"Wrong now: {text(ids[0])}" if one else f"Wrong now: {len(ids)} things on the site"
-    lines = [f"- {text(r)}" + (f" (for {age_text(alarms[r])})" if alarms.get(r) else "") for r in ids]
+    title = ("" if once(ids[0]) else "Wrong now: ") + text(ids[0]) if one else f"Wrong now: {len(ids)} things on the site"
+    lines = [f"- {text(r)}" + (f" ({age_text(alarms[r])} ago)" if once(r) else f" (for {age_text(alarms[r])})") * bool(alarms.get(r)) for r in ids]
     end = ("If this reached your mail, messages from the site watch work. It closes by itself at the next look, in about ten minutes."
-           if ids == ["drill"] else "It has not been repaired by itself. This issue closes by itself when it is over.\n\n"
+           if ids == ["drill"] else "The site came back by itself. This issue closes by itself when it has run for an hour without another "
+           "restart.\n\nWhat was noted about it: the page /admin/watch on the site." if all(map(once, ids)) else "It has not been repaired by itself. This issue closes by itself when it is over.\n\n"
            "Every board and feed with its age: the page /admin/watch on the site.")
     doc = {"title": title, "body": "\n".join(lines) + f"\n\n{end}\n\n<!-- site-watch: {' '.join(ids)} -->", "labels": [LABEL]}
     if first:

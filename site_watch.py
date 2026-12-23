@@ -15,6 +15,9 @@ Who tells the owner: GET /health/watch gives the fixed sentences of the problems
 nothing else. The GitHub job .github/workflows/site-watch.yml reads it, opens one issue per problem and closes it when it is
 over (scripts/site_watch_outside.py). It also notices when this service, or this watch, stops answering. No key is needed.
 
+Two things the owner is told about although every page may still work: the site restarted without a release (boot(), noted by the new
+process as it starts, so a site that keeps restarting is told too), and memory above MEM_WRONG of the limit for ten minutes.
+
 What it may repair (due_repairs): end a LoL or Dota worker that hangs, so its own supervisor starts a fresh one, and ask again for
 a CS2 settling run that was missed. At most once an hour each and REPAIRS_PER_DAY a day, never right after a restart. It never
 changes a grade, a price, a member's data, a switch, a plan or money, never restarts a service, and has no read of a feed or a
@@ -33,6 +36,7 @@ import sys
 import threading
 import time
 import traceback
+import urllib.error
 import urllib.request
 from collections import Counter
 from datetime import datetime, timezone
@@ -64,6 +68,11 @@ REPAIR_MIN_UP_S = 20 * M        # none this soon after a restart
 REPAIR_HOLD_S = 14 * M          # the message waits this long for a repair to work
 SILENT_S = 15 * M               # a worker that has not reported for this long hangs (it reports every minute)
 
+RESTART_S = H                   # a restart without a release stays on the list until the site has run this long
+MEM_LOOK, MEM_WRONG = 0.8, 0.85 # memory the processes hold / the limit (what the system can take back at once is not counted)
+MEM_WINDOW_S = 10 * M           # judged by the middle one of the one-minute samples of this long: a clean-up in between hides nothing
+MEM_SAMPLES = 8                 # fewer samples than this in the window = not known yet
+
 KEEP_LOG = 60                   # entries kept in the record (the owner's page shows them)
 LOG_MAX_BYTES = 1024 * 1024     # the longer log on disk is halved past this
 
@@ -91,6 +100,7 @@ class Rule(NamedTuple):
     wrong_s: float = None           # older than this = wrong
     wait_s: float = WAIT_S
     side: str = "site"              # "sports" = read from the sports service (unknown while it does not answer)
+    once: bool = False              # something that happened, not something that goes on: told at once
 
 
 SITE, BOARDS, BOOKS, GRADES, RESULTS, STORE, WATCH = ("The site", "Boards and lines", "Sportsbooks", "Grades", "Results", "Storage",
@@ -108,6 +118,7 @@ _S = "sports"
 RULES = (
     # ---- the site
     Rule("web_errors", SITE, "Pages and taps", "The site is answering with errors"),
+    Rule("site_restarted", SITE, "Restarts without a release", "The site restarted without a release", wait_s=0, once=True),
     Rule("sports_down", SITE, "Sports service", "The sports service does not answer", wait_s=9 * M),
     Rule("sports_errors", SITE, "Sports pages", "The sports service is answering with errors", side=_S),
     Rule("sports_jobs", SITE, "Sports job runner", "The sports service stopped starting its jobs", side=_S),
@@ -168,7 +179,7 @@ RULES = (
     Rule("old_picks", RESULTS, "CS2 picks still open long after their match", ""),
     # ---- storage
     Rule("site_storage", STORE, "Site disk", "The site will run out of room to save within days", wait_s=19 * M),
-    Rule("site_memory", STORE, "Site memory", ""),
+    Rule("site_memory", STORE, "Site memory", "The site is close to running out of memory", wait_s=0),     # ten minutes are in the reading
     Rule("sports_disk", STORE, "Sports disk", "The sports disk is nearly full", wait_s=19 * M, side=_S),
     Rule("sports_store", STORE, "Room for new sports lines", "The sports store is nearly full, so new lines will stop", wait_s=19 * M, side=_S),
     Rule("sports_runway", STORE, "Days until a sports store is full", "A sports store will be full within days", wait_s=19 * M, side=_S),
@@ -195,7 +206,7 @@ STAGES = {
                    "hltv_collector_mapstats": "map stats"},
     "dota_pages": {"dota_collector_series": "series", "dota_collector_state": "its own state"},
 }
-SITE_ROWS = (*STAGE, *STAGES, "cs2_odds", "cs2_grades", "hltv_db", "old_picks", "site_storage", "site_memory")
+SITE_ROWS = (*STAGE, *STAGES, "cs2_odds", "cs2_grades", "hltv_db", "old_picks", "site_storage")
 PARENTS = ("sports_down", "sports_jobs")         # while one of these is wrong, the other sports rows are its effect, not news
 
 
@@ -329,11 +340,25 @@ def read_checks(doc, mem, now, up_s):
     s = _d(checks.get("storage_runway"))
     out["site_storage"] = Seen("off", None, "Not measured here") if not s else UNKNOWN if "error" in s else Seen(
         {"fail": "wrong", "warn": "look"}.get(s.get("state"), "good"))
-    m = _d(checks.get("memory"))
-    share = _num(m.get("anon_share"))
-    out["site_memory"] = UNKNOWN if not m or "error" in m else Seen(
-        "look" if m.get("state") in ("warn", "fail") else "good", None, "" if share is None else f"{round(share * 100)}% used")
     return out
+
+
+def read_memory(doc, now, was_wrong=False):
+    """doc: {"limit_mb", "samples": [(time, MB held)]}, the numbers /health and its history show. Wrong once it was wrong until it is
+    back under the first limit, so a value that swings around the second one is one problem and not ten."""
+    limit = _num(_d(doc).get("limit_mb"))
+    got = sorted(mb for t, mb in _d(doc).get("samples") or () if _num(mb) is not None and _num(t) and now - MEM_WINDOW_S - 30 <= t <= now + M)
+    if not limit or len(got) < MEM_SAMPLES:
+        return UNKNOWN
+    share = got[(len(got) - 1) // 2] / limit                # at least half of the ten minutes was at or above this
+    return Seen("wrong" if share > (MEM_LOOK if was_wrong else MEM_WRONG) else "look" if share > MEM_LOOK else "good", None,
+                f"{round(share * 100)}% of the limit over the last ten minutes, {round(got[-1] / limit * 100)}% at the highest")
+
+
+def read_restarts(state, now):
+    times = [t for t in state["restarts"] if now - t < 24 * H]
+    note = f"{len(times)} in the last 24 hours, the last one {age_text(now - times[-1])} ago" if times else ""
+    return Seen("wrong" if times and now - times[-1] < RESTART_S else "good", None, note)
 
 
 def errors_seen(prev, cur, where=""):
@@ -572,6 +597,8 @@ def judge(facts, state, now):
     seen["self_check"] = by_age("self_check", max(0.0, now - a)) if a else SWITCHED_OFF if a is None else UNKNOWN
     o = _num(state.get("outside_at"))
     seen["outside_look"] = by_age("outside_look", max(0.0, now - o)) if o else Seen("unknown" if up_s < GRACE_S else "look", None, "Not seen yet")
+    seen["site_memory"] = _part(read_memory, facts.get("memory"), now, "site_memory" in state["open"])
+    seen["site_restarted"] = read_restarts(state, now)
     return {r.id: seen.get(r.id, UNKNOWN) for r in RULES}
 
 
@@ -579,7 +606,7 @@ def judge(facts, state, now):
 
 def fresh_state():
     return {"version": VERSION, "looked_at": None, "looks": 0, "open": {}, "over": {}, "mem": {}, "counts": {}, "repairs": {}, "log": [],
-            "outside_at": None, "seen": {}}
+            "outside_at": None, "seen": {}, "boot": {}, "restarts": []}
 
 
 def _effect(rid, rows):
@@ -778,6 +805,7 @@ def _loaded(doc):
     st["over"] = {k: t for k, t in st["over"].items() if _num(t)}
     st["repairs"] = {k: {"times": [t for t in _d(r).get("times") or [] if _num(t)]} for k, r in st["repairs"].items()}
     st["log"] = [e for e in st["log"] if isinstance(e, dict)][-KEEP_LOG:]
+    st["restarts"] = sorted(t for t in st["restarts"] if _num(t))
     return st
 
 
@@ -939,6 +967,8 @@ def read_sports(srv, get=_http_json):
         t0 = time.monotonic()
         try:
             return get(base + "/api/sports/admin/ops", token), True
+        except urllib.error.HTTPError:                  # it answered, only not with the report: the other address is the same service
+            break
         except Exception:                               # noqa: BLE001 - the other address, else the short question below
             if time.monotonic() - t0 > BUSY_S:
                 break
@@ -990,6 +1020,13 @@ def _site_jobs():
             "potd": (bool(potd.enabled()), potd.STATUS.get("last_at")) if potd else None}
 
 
+def _memory():
+    """The newest one-minute samples of membudget (the ones /admin/memprof.json shows) and the container's limit."""
+    import membudget
+    last = [membudget.HISTORY[-k] for k in range(min(12, len(membudget.HISTORY)), 0, -1)]
+    return {"limit_mb": membudget.process_memory().get("container_limit_mb"), "samples": [(_ts(s.get("t")), s.get("anon")) for s in last]}
+
+
 def _failing(srv, since):
     """The path most of the recent failed answers were on (shown to the owner only)."""
     got = Counter(e.get("path") for e in list(getattr(srv, "RECENT_5XX", ())) if (_ts(e.get("at")) or 0) >= since)
@@ -1009,7 +1046,34 @@ def gather(srv, now):
         return book_providers.health(now)
     return {"up_s": max(0.0, now - (_num(stats.get("since")) or now)), "checks": checks, "checks_new": checks is not before, "sports": sports, "ops": ops,
             "sports_up": up, "apps": _quiet(apps), "jobs": _quiet(_site_jobs, {}), "counts": _counts(stats, ops, now),
-            "failing": _quiet(lambda: _failing(srv, now - LOOK_S), ""), "audit_at": _quiet(_audit_at, 0)}
+            "failing": _quiet(lambda: _failing(srv, now - LOOK_S), ""), "audit_at": _quiet(_audit_at, 0), "memory": _quiet(_memory)}
+
+
+def boot(srv, now=None):
+    """Once per process, as it starts: a new process with the release number of the one before it is a restart without a release.
+    Told from here and not from a look, because a site that keeps restarting never gets as far as its first look."""
+    since, commit = _num(_d(getattr(srv, "STATS", None)).get("since")), (os.environ.get("RENDER_GIT_COMMIT") or "").strip()
+    if not enabled() or since is None or not commit:
+        return False
+    now, due = time.time() if now is None else now, False
+    with _LOCK:
+        st = state()
+        before, st["boot"] = st["boot"], {"since": since, "commit": commit}
+        again = before.get("commit") == commit and before.get("since") != since
+        if again:
+            st["restarts"] = [t for t in st["restarts"] if since - t < 24 * H] + [since]
+            seen = read_restarts(st, now)
+            due = ("wrong", "site_restarted") in update(st, {"site_restarted": seen}, now)
+            memory = (st["seen"].get("site_memory") or [None, None, ""])[2]
+            st["seen"]["site_restarted"] = list(seen)
+            _publish()
+    if again:
+        text = BY_ID["site_restarted"].wrong
+        note("restart", "site_restarted", text + (f". Memory at the last look before it: {memory}" if memory else ""), now)
+        if due:
+            note("wrong", "site_restarted", text + ". A message is due.", now)
+    save()
+    return again
 
 
 def look(srv, now=None):
@@ -1054,6 +1118,10 @@ def look(srv, now=None):
 
 
 def forever(srv, ready=lambda: True, sleep=time.sleep, clock=time.time):
+    try:
+        boot(srv)
+    except Exception:                                   # noqa: BLE001 - noting the start never keeps the watch from looking
+        traceback.print_exc()
     t0 = clock()
     while not ready() and clock() - t0 < 20 * M:        # a warm start that never ends does not keep the watch away
         sleep(10)

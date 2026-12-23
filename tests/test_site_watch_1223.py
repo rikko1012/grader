@@ -33,7 +33,7 @@ def facts(now, up_s=5 * H):
     checks = {s: {"state": "ok", "age_s": 30, "warn_s": 3600} for s in (*sw.STAGE.values(), *(s for g in sw.STAGES.values() for s in g))}
     checks.update(odds_polymarket={"state": "ok", "age_s": 30}, odds_kalshi={"state": "ok", "age_s": 30}, odds_thunderpick={"state": "ok", "upstream_age_s": 30},
                   grading_backlog={"state": "ok", "listed": 20, "graded": 19, "oldest_grade_age_s": 600}, hltv_db={"state": "ok", "latest_match_day_age_d": 1},
-                  settlement_lag={"state": "ok", "open_after_8h": 0, "unresolved": 0}, storage_runway={"state": "ok"}, memory={"state": "ok", "anon_share": .4})
+                  settlement_lag={"state": "ok", "open_after_8h": 0, "unresolved": 0}, storage_runway={"state": "ok"})
     n = (now - T0) * 2 + 1000
     ops = {
         "scheduler": {"jobs": {k: {"enabled": True, "every_s": e, "last_ok_at": now - 30} for k, e in JOBS.items()}}, "scheduler_alive": True,
@@ -55,7 +55,12 @@ def facts(now, up_s=5 * H):
             "apps": [{"id": k, "enabled": True, "last_ok": ago(), "state": "ok"} for k in sw.OTHER_APPS],
             "jobs": {"member_alerts": (True, now - 30), "potd": (True, now - 30)},
             "counts": {"site": {"since": 1, "requests": n, "errors": 0}, "sports": {"since": 1, "requests": n, "errors": 0}},
-            "failing": "", "audit_at": now - 600}
+            "failing": "", "audit_at": now - 600, "memory": memory(now, *[1700] * 12)}
+
+
+def memory(now, *mb):
+    """One sample a minute, the newest just now, on the real server's 4,295 MB."""
+    return {"limit_mb": 4295.0, "samples": [(now - 60 * k, v) for k, v in enumerate(reversed(mb))]}
 
 
 # ------------------------------------------------------------------------------------------------ one way to break each of the rows
@@ -133,8 +138,9 @@ OLD = {                                      # row id -> make exactly this `age`
     "sports_results": _saved_old(lambda o: o["settle_stages"], "at", "settle"),
     "results_page": _saved_old(lambda o: o["results_stages"]["last_ok"], "started_at", "results-public"),
 }
-# these three carry their clock in the record itself, so they have tests of their own further down
+# these carry their clock in the record itself, so they have tests of their own further down
 OWN_CLOCK = {"site_checks", "sports_checks", "outside_look"}
+EVENTS = {"site_restarted"}                  # something that happened, not a state: tests of its own too
 
 
 def _late_stage(name):
@@ -166,7 +172,7 @@ BROKEN = {                                   # row id -> (how it becomes "look" 
     "cs2_model": (_late_stage("cs2_learning"), None), "lol_model": (_late_stage("lol_ingest"), None), "dota_model": (_late_stage("dota_history"), None),
     "hltv_pages": (_late_stage("hltv_collector_mapstats"), None), "dota_pages": (_late_stage("dota_collector_series"), None),
     "old_picks": (lambda f, now: stage(f, "settlement_lag").update(state="warn", open_after_8h=143, unresolved=60), None),
-    "site_memory": (lambda f, now: stage(f, "memory").update(state="warn", anon_share=.86), None),
+    "site_memory": (lambda f, now: f.update(memory=memory(now, *[3500] * 12)), lambda f, now: f.update(memory=memory(now, *[3700] * 12))),
     "books_lease": (lambda f, now: f["ops"]["feeds"]["books_worker"]["lease"].update(expires_in_s=-20 * M), None),
 }
 
@@ -242,13 +248,14 @@ def judged(f, now=T0, state=None):
 # ------------------------------------------------------------------------------------------------------------------------- the rules
 
 def test_every_row_has_a_test_and_plain_words():
-    assert set(OLD) | set(BROKEN) | OWN_CLOCK == set(IDS) and len(set(IDS)) == len(IDS)
+    assert set(OLD) | set(BROKEN) | OWN_CLOCK | EVENTS == set(IDS) and EVENTS == {r.id for r in sw.RULES if r.once} and len(set(IDS)) == len(IDS)
     for r in sw.RULES:
         assert r.group in sw.GROUPS and r.name, r.id
         assert r.look_s is None or r.wrong_s is None or r.look_s < r.wrong_s, r.id
         assert not r.wrong or (r.wrong[0].isupper() and r.wrong[-1] not in ".!" and len(r.wrong) < 100), r.id
         assert r.wrong_s is None or r.wrong, f"{r.id}: a second limit without a sentence tells nobody"
-        assert r.wait_s >= 4 * M, f"{r.id}: told only when it lasts for more than a few minutes"
+        assert r.wait_s >= 4 * M or r.id in {"site_memory", *EVENTS}, f"{r.id}: told only when it lasts for more than a few minutes"
+    assert sw.MEM_WINDOW_S == 10 * M, "the ten minutes of site_memory are in its reading"
     assert {r.id for r in sw.RULES if r.group == sw.WATCH} == OWN_CLOCK
 
 
@@ -954,6 +961,14 @@ def test_the_sports_service_is_asked_politely(sports_env, monkeypatch):
             clock[0] += 25
             raise TimeoutError
         return {}
+    import urllib.error
+
+    def refuses(url, token=None, timeout=0):
+        asked.append((url, token))
+        raise urllib.error.HTTPError(url, 503, "busy", {}, None)
+    asked.clear()
+    assert sw.read_sports(None, refuses) == (None, False)
+    assert [u for u, t in asked if t] == ["http://inside:10000/api/sports/admin/ops"], "a refusal is an answer: the report is asked for once"
     clock = [0.0]
     asked.clear()
     with monkeypatch.context() as m:
@@ -1053,6 +1068,150 @@ def test_the_page_escapes_everything(watch):
     doc["last_error"] = "<u>e"
     html = page.page(doc, watch.now).decode()
     assert "<img" not in html and "<b>&\"" not in html and "<i>n" not in html and "<u>e" not in html and "&lt;img src=x" in html
+
+
+# ------------------------------------------------------------------------------------------- memory, and a restart without a release
+
+# the real one-minute samples of Dec 23 2026, 15:24 to 16:37 UTC, on 441ea939d: they swing by 700 MB because the site cleans up as it goes
+REAL = [1291, 2084, 2118, 2489, 2671, 2693, 3762, 3347, 3012, 3316, 3442, 3487, 3219, 3194, 3222, 3280, 3191, 3204, 3300, 3480, 3435, 3489, 3606,
+        3550, 3507, 3182, 3119, 3136, 3177, 3242, 3118, 3177, 3120, 3155, 3257, 3203, 3243, 3156, 3111, 3110, 3310, 3313, 3282, 3406, 3475, 3540,
+        3512, 3608, 3638, 3610, 3469, 3580, 3583, 3626, 3690, 3795, 3710, 3859, 3964, 3879, 3923, 3574, 3534, 3510, 3490, 3474, 3537, 3492, 3371, 3494]
+
+
+def test_memory_is_judged_by_ten_minutes_not_by_one_high_or_low_minute():
+    level = lambda *mb, **k: sw.read_memory(memory(T0, *mb), T0, **k).level      # noqa: E731
+    assert level(*[3650] * 11) == "look" and level(*[3652] * 11) == "wrong", "85% of 4,295 MB is 3,650.75"
+    assert level(*[3436] * 11) == "good" and level(*[3437] * 11) == "look"
+    assert level(*[3000] * 6, *[4200] * 4) == "good", "four high minutes are not ten"
+    assert level(*[3900] * 5, 3100, *[3900] * 5) == "wrong", "one clean-up in between hides nothing"
+    assert level(*[3500] * 11, was_wrong=True) == "wrong" and level(*[3400] * 11, was_wrong=True) == "good"
+    assert level(*[4000] * 7) == "unknown", "just started"
+    for doc in (None, {}, {"limit_mb": None, "samples": [(T0, 1)] * 12}, {"limit_mb": 4295, "samples": [(None, 1), (T0, None)] * 12}):
+        assert sw.read_memory(doc, T0) == sw.UNKNOWN
+    assert sw.read_memory(memory(T0 - 20 * M, *[4000] * 12), T0) == sw.UNKNOWN, "old samples say nothing about now"
+    real = [sw.read_memory(memory(T0, *REAL[:k][-12:]), T0).level for k in range(1, len(REAL) + 1)]
+    assert real.index("wrong") == 59 and set(real[:59]) == {"unknown", "good", "look"}, "told at 16:26, not in the 58 minutes before"
+
+
+def test_high_memory_is_one_message_even_when_it_swings(watch):
+    watch.look(2)
+    for k in range(40):                                    # above, a little below, above ...
+        watch.broken = lambda f, now, mb=3900 if k % 2 else 3550: f.update(memory=memory(now, *[mb] * 12))
+        watch.look()
+    assert [x[:2] for x in watch.told()] == [("wrong", "site_memory")]
+    assert watch.told()[0][2] == T0 + 3 * LOOK, "told at the first look that sees the ten minutes"
+    watch.broken = None
+    watch.look(4)
+    assert [x[0] for x in watch.told()] == ["wrong", "over"]
+
+
+@pytest.fixture
+def born(watch, monkeypatch):
+    """born(commit): this process ends and a new one starts, as the real thread notes it."""
+    def go(commit="aaa", at=None):
+        sw.save()
+        sw.reset()
+        watch.up, watch.srv = 0, SimpleNamespace(STATS={"since": watch.now if at is None else at})
+        monkeypatch.setenv("RENDER_GIT_COMMIT", commit)
+        return sw.boot(watch.srv, watch.now + 5)
+    return go
+
+
+def test_a_release_or_the_first_start_is_no_news(watch, born):
+    assert born("aaa") is False
+    watch.look(12)
+    assert born("bbb") is False and sw.boot(watch.srv, watch.now + 60) is False, "the same process twice is one start"
+    watch.look(12)
+    assert born("") is False and sw.state()["boot"]["commit"] == "bbb", "no release number: nothing is said, nothing is forgotten"
+    assert watch.told() == [] and sw.state()["restarts"] == []
+
+
+def test_a_restart_without_a_release_is_told_at_once_and_once(watch, born):
+    born("aaa")
+    watch.broken = lambda f, now: f.update(memory=memory(now, *[3600] * 12))
+    watch.look(12)
+    began, watch.broken = watch.now, None
+    assert born("aaa") is True
+    pub = sw.public(5, watch.now + 5)                      # before the first look of the new process
+    assert pub["wrong"] == [{"id": "site_restarted", "text": "The site restarted without a release", "for_s": 0}]
+    assert any("Memory at the last look before it: 84% of the limit" in e["text"] for e in sw.state()["log"] if e["kind"] == "restart")
+    assert "84%" not in json.dumps(pub)
+    for _ in range(3):                                     # it keeps restarting: still the same message
+        watch.now += 10 * M
+        assert born("aaa") is True
+    watch.look(30)
+    told = [x for x in watch.told() if x[1] == "site_restarted"]
+    assert [k for k, _, _ in told] == ["wrong", "over"] and told[0][2] == began + 5
+    assert began + 30 * M + H <= told[1][2] <= began + 30 * M + H + 4 * LOOK, "over once it has run for an hour"
+    assert "4 in the last 24 hours" in sw.status(now=watch.now)["rows"][IDS.index("site_restarted")]["note"]
+    watch.look(D // LOOK)
+    assert born("bbb") is False and len(watch.told()) == 2
+
+
+def test_the_page_shows_a_restart(watch, born):
+    born("aaa")
+    watch.look()
+    born("aaa")
+    html = page.page(sw.status(now=watch.now + 60), watch.now + 60).decode()
+    assert "The site restarted without a release" in html and 'class="restart"' in html and "<small>Restart</small>" in html
+
+
+def test_the_thread_notes_its_start_before_it_waits(monkeypatch):
+    done = []
+    monkeypatch.setattr(sw, "boot", lambda srv: done.append(srv) or 1 / 0)
+
+    def ready():
+        raise SystemExit
+    with pytest.raises(SystemExit):
+        sw.forever("srv", ready)
+    assert done == ["srv"], "noted first, and a failure there stops nothing"
+
+
+def test_off_notes_no_start(monkeypatch, born, tmp_path):
+    monkeypatch.setenv(sw.FLAG, "0")
+    monkeypatch.setenv("RENDER_GIT_COMMIT", "aaa")
+    assert sw.boot(SimpleNamespace(STATS={"since": T0})) is False and not sw.path().exists()
+
+
+def test_the_memory_numbers_are_the_ones_the_site_reports(monkeypatch):
+    """The real sample() feeds the row: a renamed field would turn it to "not read" without a sound."""
+    import collections
+
+    import membudget
+    monkeypatch.setattr(membudget, "HISTORY", collections.deque(maxlen=1440))
+    monkeypatch.setattr(membudget, "process_memory", lambda: {"container_anon_mb": 3900.0, "container_mb": 4290.0, "container_limit_mb": 4295.0})
+    monkeypatch.setattr(membudget, "processes", dict)
+    for _ in range(20):
+        membudget.sample()
+    got = sw._memory()
+    assert len(got["samples"]) == 12 and sw.read_memory(got, time.time()).level == "wrong"
+
+
+def test_nothing_that_tidies_the_disk_touches_the_record(tmp_path):
+    """The site's own clean-ups, for real, in a process of their own, over a data folder with both files made to look a year old."""
+    code = """
+import os, sys, time
+from pathlib import Path
+import site_watch as sw
+sw.note("repair", "x", "kept"); assert sw.save()
+mine = [sw.path(), sw.log_path()]
+old = time.time() - 400 * 86400
+junk = [Path(os.environ["CS2_DATA_DIR"]) / ".cache" / n for n in ("a.tmp", "b.json.gz")]
+junk[0].parent.mkdir(parents=True, exist_ok=True)
+for p in junk: p.write_bytes(b"x")
+for p in mine + junk: os.utime(p, (old, old))
+before = [p.read_bytes() for p in mine]
+import bo3, cs2_scout, esports_backup, img_cache, kvstore, ml_store, storage_ops
+cs2_scout.prune_misc(0); bo3.prune(); kvstore.migrate(); storage_ops._remove_stale_tmp(); ml_store._remove_stale_tmp()
+esports_backup._sweep_leftovers(); img_cache.prune(0, 0)
+assert not junk[0].exists(), "the clean-ups did run"
+assert [p.read_bytes() for p in mine] == before
+sw.reset(); assert sw.state()["log"][0]["text"] == "kept"
+print("KEPT")
+"""
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120, cwd=os.path.dirname(sw.__file__),
+                       env={**os.environ, "CS2_DATA_DIR": str(tmp_path / "disk")})
+    assert r.stdout.strip().endswith("KEPT"), r.stderr[-800:]
 
 
 # ------------------------------------------------------------------------------------------------------------------- the real server
@@ -1168,7 +1327,7 @@ def test_every_name_the_watch_reads_is_one_the_site_really_reports(monkeypatch):
     dota = ops_freshness.dota_checks(True, {}, True, {}, True, time.time(), time.time())       # needs its worker, which no test has
     real = {*doc["checks"], *dota}
     names = {*sw.STAGE.values(), *(s for g in sw.STAGES.values() for s in g), "odds_polymarket", "odds_kalshi", "odds_thunderpick", "grading_backlog", "hltv_db",
-             "settlement_lag", "memory"}
+             "settlement_lag"}
     assert names <= real, names - real
     seen = sw.read_checks(doc, {}, time.time(), 5 * H)
     assert set(seen) == {*sw.SITE_ROWS, "site_checks"}

@@ -28,7 +28,7 @@ h2 small,.muted{color:var(--muted);font-weight:450;font-size:12px}
 .verdict{display:flex;gap:12px;align-items:center;border-left:4px solid var(--c)}
 .verdict b{display:block;font-size:17px;line-height:1.25}
 .lamp{flex:none;width:10px;height:10px;border-radius:50%;background:var(--c);box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 22%,transparent)}
-.good{--c:var(--good)}.look{--c:var(--look)}.wrong{--c:var(--wrong)}.off,.unknown{--c:var(--off)}.repair{--c:var(--done)}.over{--c:var(--good)}
+.good{--c:var(--good)}.look{--c:var(--look)}.wrong{--c:var(--wrong)}.off,.unknown{--c:var(--off)}.repair{--c:var(--done)}.over{--c:var(--good)}.restart{--c:var(--look)}
 .now{display:grid;gap:8px;margin-top:10px}
 .now .card{border-left:4px solid var(--c)}.now b{display:block;font-size:15px}
 .groups{margin-top:12px}.groups .card{break-inside:avoid;margin-bottom:12px}.groups .card:last-child{margin-bottom:0}
@@ -102,7 +102,7 @@ def _group(name, rows):
 def _log(entries, now):
     if not entries:
         return '<p class="muted">Nothing yet.</p>'
-    kinds = {"repair": "Repair", "wrong": "Message", "over": "Message"}
+    kinds = {"repair": "Repair", "restart": "Restart", "wrong": "Message", "over": "Message"}
     return "<ul>" + "".join(
         f'<li class="{escape(str(e.get("kind")))}"><i class="lamp" aria-hidden="true"></i><div>{escape(str(e.get("text")))}</div>'
         f'<span class="age">{_ago(e.get("t"), now)}<small>{kinds.get(e.get("kind"), "")}</small></span></li>' for e in entries[:20]) + "</ul>"
