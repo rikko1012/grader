@@ -159,7 +159,7 @@ def test_every_number_on_the_card_is_the_records_own(browser, v3):
     c, p = nba(browser, v3, 402)
     try:
         t = words(card(p, "Marlon Reyes"))
-        assert re.match(r"^(?:MR )?Marlon Reyes Over 22\.5 G BKN vs SAS \S+ [AP]M Points 60\.2% B Stake 0\.5U ", t), t        # who and which bet, then Grader's answer
+        assert re.match(r"^(?:MR )?Marlon Reyes Over 22\.5 G BKN vs SAS (?:[A-Z][a-z]{2} )?\S+ [AP]M Points 60\.2% B Stake 0\.5U ", t), t        # who and which bet, then Grader's answer
         # +2.5: 60.2% against the 57.7% one pick has to win; 4/5, 7/10 ... counted on Grader's side at this line
         for part in ("Edge +2.5", "Proj 24.4", "L10 avg 25.1", "Books 56.1%", "L5 4/5", "L10 7/10", "L20 12/20", "H2H 1/2", "SZN 18/27", "SAS allow 4th most"):
             assert part in t, (part, t)
