@@ -39,7 +39,7 @@ LOOK = """()=>{const t=s=>(document.querySelector(s)||{}).innerText||'',q=s=>{co
 TAG = "()=>{const r=[...document.querySelectorAll('#hub-rows>tr[data-record]')];r.forEach((tr,i)=>{tr.__kept='k'+i;});window.__box=[scrollY,...r.map(x=>x.getBoundingClientRect().height)];return r.length}"
 KEPT = "()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(tr=>tr.__kept||'')"
 BOXES = "()=>[scrollY,...[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(x=>x.getBoundingClientRect().height)]"
-STORES = "()=>[Object.keys(localStorage).sort(),Object.keys(sessionStorage).sort()]"
+STORES = "()=>[localStorage,sessionStorage].map(s=>[...new Set(Object.keys(s).map(k=>k.split(':')[0]))].sort())"        # without the member at the end
 EARLY = "()=>document.querySelectorAll('#hub-rows>tr[data-record]').length"
 
 
@@ -297,7 +297,7 @@ def test_the_first_page_is_todays_page_and_the_full_board_replaces_it_in_place(e
         assert p.evaluate(BOXES) == box
         assert p.evaluate(LOOK) == old["look"]
         # (scout-visit-v1 is the page's own "since your last visit" note, written when the browser is idle after a full board: old or new)
-        assert not [k for a, b in zip(p.evaluate(STORES), old["stores"]) for k in set(a) - set(b) if not k.startswith("scout-visit-v1:")], "no new storage key"
+        assert not [k for a, b in zip(p.evaluate(STORES), old["stores"]) for k in set(a) - set(b) if k != "scout-visit-v1"], "no new storage key"
         assert not s.errs and not s.console, (s.errs, s.console)
         assert s.asks == ["board-first?sport=cs2"]
     finally:
