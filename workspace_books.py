@@ -19,6 +19,7 @@ import hashlib
 import json
 import math
 import statistics
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -90,7 +91,8 @@ def records(srv, sport):
     c = _PARSED.get(sport)
     if c and c[0] is body and (len(c) < 3 or c[2] == g):
         return c[1], s
-    recs = self_audit.hide_records(sport, json.loads(body).get("records") or [])   # held lines: no chance / letter on any app
+    import spent                                  # spent-1223: equal parts of the rows kept once (61 MB of parsed NBA lines are 25)
+    recs = spent.share(self_audit.hide_records(sport, json.loads(body).get("records") or []))   # held lines: no chance / letter on any app
     _PARSED[sport] = (body, recs, g)
     return recs, s
 
@@ -100,6 +102,9 @@ def reset():
     _LINES.clear()
     _BY_ID.clear()
     _BY_PROP.clear()
+    cards = sys.modules.get("card_books")                    # what the cards keep is made from the same boards and tabs
+    for d in (cards._IDX, cards._EXTRA, cards._BOARD, cards._TAIL) if cards else ():
+        d.clear()
 
 
 # audit-matching-1210: one exact spelling table for NBA / NFL names (sports/player_aliases.json "groups": each group is one
