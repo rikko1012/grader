@@ -12,6 +12,7 @@ import pytest
 import community_slips as cs
 import server
 import whop_auth
+from tests.test_app_frame_1222_browser import SAFARI, webkit  # noqa: F401
 from tests.test_research_views_browser import select_view
 from tests.test_ui_v3_board_browser import PROD_FLAGS, ROW
 from tests.test_upgrade_browser import browser, context, env, no_h_scroll  # noqa: F401
@@ -241,6 +242,37 @@ def test_the_owner_stops_a_member_and_allows_it_again(browser, site, monkeypatch
         p.locator(".cs-end [data-cs=allow]").click()
         p.locator(".cs-end [data-cs=allow]").wait_for(state="detached")
         assert seed(site, "anna", "vargo", "orlo") and not p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("engine", ["browser", "webkit"])
+def test_no_frame_around_a_sheets_title(request, site, engine):
+    """The title takes the focus when a sheet opens, so that a screen reader starts there. Safari drew the page's own focus ring around it."""
+    sid = seed(site, "u1", "vargo", "orlo", first=True)
+    c, p = open_as(request.getfixturevalue(engine), site, "ben", {"width": 402, "height": 700}, ua=SAFARI if engine == "webkit" else None)
+    look = """() => { const h = document.activeElement, s = getComputedStyle(h); return [h.id, h.matches(':focus-visible'), s.outlineStyle]; }"""
+    try:
+        select_view(p, "community")
+        menu = p.locator(f".cs-card[data-slip='{sid}'] [data-cs=menu]")
+        menu.wait_for()
+        for name, opener in (("menu", menu), ("empty-slip", p.locator(".rx-share-slip"))):
+            if engine == "webkit":
+                opener.click()
+            else:
+                opener.focus()                                                                  # Chromium shows the ring after a key only
+                p.keyboard.press("Enter")
+            p.locator("dialog.cs-sheet #cs-title").wait_for()
+            shot(p, f"title-{name}-{engine}")
+            assert p.evaluate(look) == ["cs-title", True, "none"], name
+            p.locator("dialog.cs-sheet [data-cs=close]").last.click()
+            p.locator("dialog.cs-sheet").wait_for(state="detached")
+        menu.focus()
+        p.keyboard.press("Enter")
+        p.locator("dialog.cs-sheet #cs-title").wait_for()
+        if engine == "browser":                                                                 # every control of the sheet keeps its ring
+            p.keyboard.press("Tab")
+            assert p.evaluate(look)[1:] == [True, "solid"]
     finally:
         c.close()
 
