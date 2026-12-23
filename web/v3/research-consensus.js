@@ -7,7 +7,7 @@
   const prob = n => finite(n) && n > 0 && n < 1;
   const name = v => typeof v === 'string' ? !!v.trim() : epoch(v);
   const labels = {kalshi: 'Kalshi', polymarket: 'Polymarket'};
-  const families = {fanduel: 'fd', betrivers: 'kambi', unibet_au: 'kambi', hardrockbet: 'hr', bovada: 'bovada', kalshi: 'kalshi', polymarket: 'polymarket'};
+  const families = {fanduel: 'fd', betrivers: 'kambi', unibet_au: 'kambi', hardrockbet: 'hr', kalshi: 'kalshi'};
   const exact = (a,b) => finite(a) && finite(b) && Math.abs(a - b) <= .00011;
   const own = (o,k) => Object.prototype.hasOwnProperty.call(o,k);
   const stamp = v => typeof v === 'string' && /(?:Z|[+-]\d\d:\d\d)$/.test(v) ? Date.parse(v) : NaN;
