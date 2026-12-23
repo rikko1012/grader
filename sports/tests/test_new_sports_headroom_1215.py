@@ -48,7 +48,10 @@ def test_real_headroom_keeps_all_open_forecasts_and_the_original_archive_thresho
     assert receipt_archive.FORECAST_DAYS == receipt_archive.SETTLEMENT_DAYS == 14
     assert receipt_archive.QUEUE_DAYS == 60
     caps = out["limits"]["store_caps_mb"]
-    assert 4096 <= caps["forecasts"] <= 6144 and sum(caps.values()) < 8000
+    # storage-room-1222: the limits are a share of the disk above its 20% floor; the fixed 6144 MB is the switch-off value
+    assert caps["forecasts"] == pytest.approx(0.12 * (105583 - 21116.6), abs=1) and sum(caps.values()) < 0.2 * 84467
+    off = shadow._run_limits(tmp_path, {**ON, "SPORTS_DISK_ROOM_1222": "0"}, None)
+    assert 4096 <= off["forecasts"] <= 6144 and sum(off.values()) < 8000
     ops = capture_health.shadow_status(tmp_path)
     assert ops["store_caps_mb"] == caps
     assert ops["store_write_stop_mb"]["forecasts"] == pytest.approx(caps["forecasts"] * 0.9)

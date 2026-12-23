@@ -17,6 +17,7 @@ def example():
 
 def roomy(monkeypatch):
     monkeypatch.delenv("SPORTS_CBB_HISTORY_ROOM",raising=False)
+    monkeypatch.setenv("SPORTS_DISK_ROOM_1222","0")          # the fixed 1 GiB; following the disk: test_disk_room_1222.py
     monkeypatch.setattr(hc.shutil,"disk_usage",
                         lambda path: SimpleNamespace(total=100*1024**3,free=40*1024**3))
 
