@@ -309,3 +309,13 @@ def test_a_member_never_waits_for_a_background_turn(monkeypatch):
     finally:
         bt._ONE.release()
     assert free and all(all(f) for f in free)
+
+
+def test_a_books_offers_share_their_repeated_parts():
+    import book_providers as bp
+    offer = lambda n: {"player": "".join(["Alpha ", "Guard"]), "line": n, "over": {"offered": True, "price": 1.9}, "observed_at": NOW}      # noqa: E731
+    st = {"offers": [offer(1.5), offer(2.5)]}
+    was = copy.deepcopy(st["offers"])
+    bp.on_success(st, {"poll_s": 60}, NOW)
+    a, b = st["offers"]
+    assert st["offers"] == was and a["player"] is b["player"] and a["over"] is b["over"] and a is not b
