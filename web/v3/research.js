@@ -533,15 +533,24 @@
      }
      return start?'<span class="rx-inline rx-inline-date"><span>'+text(start,'Starts')+'</span></span>':'';
    }
-   function fitTiles(){
+   function fitTilesNow(){
      const t=$('hub-table'),sample=t?.querySelector('tr[data-record] td.h-c-player');
      if(!sample)return;
      const width=sample.getBoundingClientRect().width;
      const mode=width>=390?'wide':width>=312?'pair':'';
      if(t.dataset.quotes!==mode)t.dataset.quotes=mode;
    }
+   /* speed-1222 (SCOUT_FAST_PAGES): the width is read once in the next frame, before it is drawn, not inside every board paint
+      (each read there laid the whole page out again: 11 times per open). Same rule, same result on screen. */
+   let fitQ=0;
+   function fitTiles(){
+     if(W.scoutFast!==true||typeof requestAnimationFrame!=='function'){fitTilesNow();return;}
+     if(fitQ)return;
+     fitQ=requestAnimationFrame(()=>{fitQ=0;fitTilesNow();});
+     setTimeout(()=>{if(fitQ){cancelAnimationFrame(fitQ);fitQ=0;fitTilesNow();}},400);     /* a hidden tab draws no frame */
+   }
    const observeTable=$('hub-table');
-   if(observeTable&&typeof ResizeObserver!=='undefined')new ResizeObserver(()=>fitTiles()).observe(observeTable);
+   if(observeTable&&typeof ResizeObserver!=='undefined')new ResizeObserver(()=>fitTilesNow()).observe(observeTable);
    const category=r=>(classify||(classify=M.lineTypes(pool)))(r);
    const buildFrom=W.ScoutResearchBuild?.create({env,dlg,button,openSheet,e,unavailable,spName,category,preference:id=>savedPreference(id)});
    let tickets;
