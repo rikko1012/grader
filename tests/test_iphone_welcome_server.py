@@ -300,3 +300,13 @@ def test_saved_images_are_local_and_bound_to_only_one_archived_identity(request_
         row = {"name": name, "team": team}
         welcome._portrait(row, league)
         assert "portrait" not in row
+
+
+def test_storekit_readiness_varies_cached_app_html_without_exposing_credentials(request_page, monkeypatch):
+    import iphone_welcome
+    for ready in (False, True, False):
+        monkeypatch.setattr(iphone_welcome, "purchases_ready", lambda: ready)
+        code, _, body = request_page()
+        assert code == 200
+        assert examples(body).get("purchases", False) is ready
+        assert b"pg-examples" not in request_page(ua=SAFARI)[2]

@@ -658,3 +658,71 @@ def test_welcome_swipe_changes_line_only_on_horizontal_motion(phone):
     for x, y, expected in [(175, 60, "underdog"), (90, 160, "prizepicks"), (295, 170, "underdog")]:
         sweep(x, y)
         assert control(p, "line", expected).get_attribute("aria-pressed") == "true"
+
+
+@pytest.mark.parametrize("width", HEIGHT)
+def test_apple_subscribe_and_restore_preserve_setup_and_do_not_require_whop(phone, width, monkeypatch):
+    monkeypatch.setattr(iphone_welcome, "purchases_ready", lambda: True)
+    p = phone(width)
+    assert control(p, "subscribe").count() == control(p, "restore").count() == 0
+    assert destination(p) == "/#/board"
+    # The real app exposes both handlers to the first-party main frame.
+    p.add_init_script("""window.purchaseCalls=[];
+        Object.defineProperty(window,'webkit',{value:{messageHandlers:{
+            propGraderResearch:{postMessage: ()=>{}},
+            pgPurchase:{postMessage: payload=>window.purchaseCalls.push(payload)}
+        }}, configurable:true})""")
+    p.reload()
+    p.wait_for_selector("#welcome h1[tabindex]")
+    p.evaluate("document.fonts.ready")
+    layout(p, "home")
+    assert destination(p) == "/#/board"
+    assert p.locator("#top").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+    assert p.locator("#lead").evaluate("el=>el.getBoundingClientRect().bottom<=document.getElementById('stage').getBoundingClientRect().bottom+1")
+    assert not p.evaluate("window.purchaseCalls.length")
+    for action in ("subscribe", "restore"):
+        control(p, action).evaluate("el=>el.click()")
+    assert p.evaluate("window.purchaseCalls") == []
+    tap(p, "subscribe")
+    tap(p, "restore")
+    first = [{"action": action, "next": "/#/board"} for action in ("subscribe", "restore")]
+    assert p.evaluate("window.purchaseCalls") == first
+    tap(p, "start")
+    tap(p, "focus", "form")
+    tap(p, "continue")
+    tap(p, "sport", "nba")
+    tap(p, "sport", "nfl")
+    tap(p, "continue")
+    tap(p, "app", "underdog")
+    tap(p, "app", "prizepicks")
+    tap(p, "continue")
+    layout(p, "ready")
+    assert destination(p, "#enter") == RETURN
+    assert "Whop sign-in" in p.locator("#enter").inner_text()
+    assert "Use your Prop Grader account on Whop" not in p.locator("body").inner_text()
+    tap(p, "subscribe")
+    tap(p, "restore")
+    expected = first + [{"action": action, "next": RETURN} for action in ("subscribe", "restore")]
+    assert p.evaluate("window.purchaseCalls") == expected
+    p.evaluate("document.documentElement.style.fontSize='125%'")
+    layout(p, "ready")
+    p.evaluate("delete window.webkit.messageHandlers.pgPurchase")
+    tap(p, "restore")
+    assert p.locator(".access-alert").is_visible()
+    assert p.evaluate("window.purchaseCalls") == expected
+    assert destination(p, "#enter") == RETURN
+
+
+def test_native_bridge_without_server_readiness_keeps_existing_sign_in(phone, monkeypatch):
+    monkeypatch.setattr(iphone_welcome, "purchases_ready", lambda: False)
+    p = phone()
+    p.add_init_script("window.webkit={messageHandlers:{pgPurchase:{postMessage:()=>{throw Error('disabled')}}}}")
+    p.reload()
+    p.wait_for_selector("#welcome h1[tabindex]")
+    assert destination(p) == "/#/board"
+    assert control(p, "subscribe").count() == control(p, "restore").count() == 0
+    tap(p, "start")
+    for _ in range(3):
+        tap(p, "continue")
+    assert destination(p, "#enter") == DEFAULT
+    assert control(p, "subscribe").count() == control(p, "restore").count() == 0
