@@ -197,9 +197,9 @@ def test_the_headers_of_the_pay_page():
 
 def test_every_other_page_keeps_its_headers_whatever_the_switch(site, monkeypatch):
     def sent(path):
-        h = get(path)
-        return h.code, [(k, v) for k, v in h.sent if k not in ("Date", "X-Scout-Build")]
-    paths = ("/", "/tour", "/start", "/health", "/privacy", "/api/nothing", "/reviews", "/favicon-96.png")
+        h, other = get(path), ("Date", "X-Scout-Build", *(("Content-Length", "ETag") if path == "/privacy" else ()))      # its words follow the switch (test_legal_1210)
+        return h.code, [(k, v) for k, v in h.sent if k not in other]
+    paths = ("/", "/tour", "/start", "/health", "/privacy", "/terms", "/api/nothing", "/reviews", "/favicon-96.png")
     on = [sent(p) for p in paths]
     monkeypatch.setenv("SCOUT_PAY", "0")
     assert [sent(p) for p in paths] == on
