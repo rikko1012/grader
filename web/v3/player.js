@@ -277,7 +277,9 @@
     beside: function (r, good) { var ru = researchUrl(r); if (ru) readAhead(ru, good); },
     /* -> true when there was an early copy of the card to drop */
     drop: function (r) { var u = lineUrl(r), ru = researchUrl(r); if (!HELD[u]) return false; delete HELD[u]; if (ru) delete HELD[ru]; return true; },
-    odds: toLoad,
+    /* before a tap only where the server already holds the prices; the other sports' prices are read from Polymarket, and only for an
+       open card (team_odds.py) */
+    odds: function (sport) { if (/^(cs2|lol|nba|nfl|soccer|tennis)$/.test(sport)) toLoad(sport); },
     /* CS2: the card's two club marks (faces.js knows them by the board's own list) */
     pictures: function (r) {
       if (r.sport !== 'cs2' || !V.duoPhoto) return;

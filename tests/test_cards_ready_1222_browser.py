@@ -447,3 +447,42 @@ def test_a_held_answer_does_not_move_the_page_clock(browser, env, monkeypatch, n
         assert p.calls == [] and -2100 < off <= 0, (off, p.calls)      # the Date header has whole seconds
     finally:
         c.close()
+
+
+@pytest.mark.parametrize("name", ["cs2", "nba", "nfl", "lol"])
+def test_the_page_and_the_servers_own_batch_route_agree(browser, env, monkeypatch, name):  # noqa: F811
+    """no answer is put together here: card_ready.py makes the copies and GET lines sends them"""
+    import card_ready
+    import player_research_cs2
+    if name == "cs2":                                    # the fixture has no HLTV database: a pair of teams with form
+        monkeypatch.setattr(player_research_cs2, "enrich", lambda srv, rec, doc, result, now: result.update(matchup={"form": []}))
+    c, p = phone(browser, env, monkeypatch, lines=False)
+    try:
+        sport(p, name)
+        settle(p, 4000)                                  # "not ready" is asked for again after 2.5 s
+        rid = on_screen(p)[0]
+        assert [u for u in p.calls.of("/lines?") if rid.split("|")[2] in unquote(unquote(u))], p.calls
+        assert not p.calls.of("/line?") and card_ready.STATS["served"], (p.calls, card_ready.STATS)
+        p.calls.clear()
+        tap(p, rid)
+        assert p.calls == [], p.calls
+        assert p.locator("#hub-detail").get_attribute("data-id") == rid and not p.errs, p.errs
+    finally:
+        c.close()
+
+
+def test_team_prices_that_come_from_polymarket_wait_for_an_open_card(browser, env, monkeypatch):  # noqa: F811
+    """team_odds.py: those sports are read "only while somebody has a card of that sport open" """
+    import team_odds
+    c, p = phone(browser, env, monkeypatch)
+    try:
+        settle(p)
+        p.calls.clear()
+        for name in team_odds.SPORTS:
+            p.evaluate("s => ScoutV3.cards.odds(s)", name)
+        p.wait_for_timeout(500)
+        asked = {u.split("sport=")[1] for u in p.calls.of("team-odds?")}
+        assert not asked & set(team_odds.POLY), asked
+        assert "tennis" in asked, asked
+    finally:
+        c.close()
