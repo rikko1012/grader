@@ -1,5 +1,6 @@
 name: Prop Grader iPhone build
 on:
+  workflow_dispatch:
   push:
     branches: [codex/prop-grader-ios-1220, codex/apple-subscription]
     paths:
@@ -11,6 +12,7 @@ jobs:
   ios:
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         screen: [large, small]
     runs-on: xcode-27
