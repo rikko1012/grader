@@ -64,6 +64,7 @@ OURS_RETRY = 600.0
 BUILD_TOP = 20                  # slips remembered of one Auto-build answer
 ANSWERS_BYTES = 4 * 1024 * 1024 # compressed answers kept ready, all members together
 WRITE_WAIT = 5.0
+LISTED = ("nba", "nfl")         # sports whose board members read with the apps' newest lists over it (workspace_listings)
 REASONS = (("name", "Offensive name"), ("fake", "Pretends to be someone else"), ("spam", "Spam"), ("other", "Something else"))
 PRIVATE = {"Cache-Control": "private, no-store"}
 
@@ -341,6 +342,20 @@ def _leg(rec, side):
     return {k: v for k, v in out.items() if v not in (None, "")}
 
 
+def _row(board, sport, app, oid):
+    """The row members see under this offer id now, or None. NBA and NFL members read the last full board with the apps' newest lists laid
+    over it (workspace_listings): a line its app has pulled or moved since then is not there, although the board held here still has it,
+    and a line only those lists have is there to look at. Lookups only, no second board."""
+    rec = board.by_offer.get((app, oid))
+    if sport in LISTED:
+        import workspace_listings as lists
+        if rec is None:
+            return lists.now_row(sport, app, oid) if oid.startswith("i-") else None
+        if lists.gone(sport, app, oid):
+            return None
+    return rec
+
+
 def _draft(srv, acc, raw):
     """The slip as the board has it at this moment -> {"app", "sports", "legs"}, or Refused naming the leg. raw: what the page sent."""
     import slip_quality as sq
@@ -365,7 +380,7 @@ def _draft(srv, acc, raw):
         raise Refused(503, "The board did not answer just now. Try again in a moment.", "board")
     legs, checks, problems = [], [], []
     for i, (sport, _, oid, side) in enumerate(asked):
-        rec = boards[sport].by_offer.get((app, oid))
+        rec = _row(boards[sport], sport, app, oid)
         leg = _leg(rec, side) if rec else None
         why = _why_not(rec, side, now) if rec else ("unknown", "this line is not on the board now.")
         if why is None and not (leg["player"] and core.num(leg.get("line"))):
@@ -488,9 +503,18 @@ def _leg_now(leg, lines, feeds_ok, now):
         return {"st": "closed"}
     if rec is None or state not in ("same", "moved"):
         return {}
-    if _why_not(rec, leg["side"], now):
-        return {"st": "closed"}
     oid = str((rec.get("offer") or {}).get("offer_id"))
+    if leg["sport"] in LISTED and _row(have[0], leg["sport"], leg["app"], oid) is None:
+        import workspace_listings as lists
+        rec = lists.now_row(leg["sport"], leg["app"], oid)          # what the app lists in its place: the same prop, there to look at
+        lock = core.lock_of(rec) if rec else None
+        if rec is None or not (rec["offer"].get(leg["side"]) or {}).get("offered") or not core.num(rec["offer"].get("line")):
+            return {"st": "closed"}
+        if lock is not None and lock <= now:
+            return {"st": "started"}
+        oid, state = str(rec["offer"]["offer_id"]), "same" if float(rec["offer"]["line"]) == float(leg["line"]) else "moved"
+    elif _why_not(rec, leg["side"], now):
+        return {"st": "closed"}
     out = {"st": "open"}
     if oid != leg["id"]:
         out["nid"] = oid
@@ -571,7 +595,7 @@ def _ours(st, lines, feeds_ok, now):
             legs = []
             for sport, oid, side, line in picks:
                 have = lines.get(sport)
-                rec = have[0].by_offer.get((app, oid)) if have else None
+                rec = _row(have[0], sport, app, oid) if have else None
                 if rec is None or core.scout_side(rec) != side or (rec.get("offer") or {}).get("line") != line or _why_not(rec, side, now):
                     break
                 legs.append(dict(_leg(rec, side), app=app))
