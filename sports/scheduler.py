@@ -369,6 +369,38 @@ HANDOFF_MAX_S = 300.0
 #     board longest gap 21.7 -> 18.0 min mean, NBA collector 23.5 -> 18.4, but settle's first start 41.7 -> 46.7 and
 #     model-forward 19.2 -> 21.6; after a deploy at 45 min the NBA collector 22.9 -> 24.1 mean (30.6 -> 33.8 worst). It
 #     only moves the archive's 10-min lock, it cannot shorten it.
+# turns-1223 (1) RESTART TABLE (SPORTS_SCHED_TABLE, DEFAULT ON; "0" = the scheduler exactly as before). Night of
+# 2026-12-23: 10 restarts between 02:13 and 08:16Z. Every start made all jobs due at once (boot + 5 + 3 x prio) whatever
+# had just run, and forgot a run the restart cut short, so settle, results-public, results-ledger, grades-daily,
+# model-report and the archive went back ~25 min each time and some never ran. TABLE_FILE (beside scheduler_runs.json)
+# keeps per interval job of every_s >= NEXT_CARRY_MIN_EVERY_S (not on the collector lane):
+#   due      the scheduled start of the wait or run in progress (after an OK run: its next start; after a failed run: the
+#            time it failed, so a deploy that fixes it tries at once),
+#   started  the start of a run that has not ended - after a crash that alone says it was cut,
+#   cuts     runs in a row a restart cut short,
+# and `ok`, the last good end, for every job. It is written atomically at most every TABLE_SAVE_S when it changed and at
+# shutdown, so a crash loses at most those seconds. A new process: a due time ahead is kept (nothing runs again only
+# because of the restart; the two app collectors do, as before: kept, the NFL reads came later in the replay); a due time in the past keeps its place in the starve rule (_carry) and the job starts at its
+# usual staggered boot time; a cut run does the same, but after TABLE_MAX_CUTS cuts in a row its wait begins at the boot,
+# so a job longer than the time between restarts cannot be first at every one. Any entry that is not a finite number, too far
+# ahead or older than CARRY_MAX_AGE_S is ignored: that job boots as before. last_ok_at survives too: the "no success for
+# ..." alerts count from the real last success and not from the boot.
+TABLE_FILE = "scheduler_table.json"
+TABLE_SAVE_S = 5.0
+TABLE_MAX_CUTS = 2
+# turns-1223 (2) BOARD TURN (SPORTS_SCHED_BOARD_TURN, DEFAULT ON; "0" = as before). Light jobs pass every waiting job. An
+# urgent NBA / NFL board build (640 / 540 MB) waited for memory while history and import jobs of 108-216 MB came and went in
+# the room it needed ('budget' was its first gate in the replay whenever nothing else held it). While such a
+# build is the job every other one waits for, a job of TURN_LIGHTS (no price, no pick, no forecast, no
+# grade: the learning and shadow jobs publish the other sports' grades and are not on it) that would leave less than the build's cap free does not start, at most TURN_HOLD_S per wait of its own; then as before.
+TURN_LIGHTS = frozenset(("new-sports-import", "new-sports-history", "soccer-history", "tennis-history",
+                         "games-backfill"))
+TURN_HOLD_S = 300.0
+# Replayed for 2026-12-23 on one SHARED CPU (sched_sim.night; sports/tests/test_sched_turns_1223.py) and NOT shipped: with
+# the CPU full, more jobs at once only make each slower. Caps cut to 1.5 x the real peak so that a build or a collector
+# fits beside model-forward: app reads on the NBA board 17.6 -> 21.9 min old on average, model-forward's longest gap 49 ->
+# 97 min, and children killed over the smaller caps; model-forward as an ordinary heavy job, also with a third heavy slot:
+# 20-21 min. At most one maintenance job at a time: no gain, results-public 49 -> 73 min.
 KALSHI_TURN_RUN_MAX_S = 120.0
 CORE_FIRST_MAX_S = 1800.0
 
@@ -382,6 +414,16 @@ def next_carry_on(env=None):
     """SPORTS_SCHED_NEXT_CARRY (sched-sweep-1212, default OFF): "1" / "on" = carry each interval job's next start over a
     restart; unset / "0" = every job's first run at boot as before."""
     return _flag_on("SPORTS_SCHED_NEXT_CARRY", False, env)
+
+
+def table_on(env=None):
+    """SPORTS_SCHED_TABLE (turns-1223, default ON): "0" / "off" = due times are not kept over a restart, as before."""
+    return _flag_on("SPORTS_SCHED_TABLE", True, env)
+
+
+def board_turn_on(env=None):
+    """SPORTS_SCHED_BOARD_TURN (turns-1223, default ON): "0" / "off" = light jobs pass a waiting board build as before."""
+    return _flag_on("SPORTS_SCHED_BOARD_TURN", True, env)
 
 
 def kalshi_turn_on(env=None):
@@ -1013,6 +1055,33 @@ def rss_mb(pid):
         return None
 
 
+def cpu_s(pid):
+    """CPU seconds (user + system) one process has used (Linux /proc); None when unknown. Telemetry only (turns-1223):
+    no admission rule reads it. With it, ops can say how much of a run was work and how much was waiting."""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
+            tail = f.read().rpartition(")")[2].split()
+        return (int(tail[11]) + int(tail[12])) / float(os.sysconf("SC_CLK_TCK"))
+    except (OSError, ValueError, IndexError, AttributeError):
+        return None
+
+
+def cpu_state():
+    """The container's CPU limit and use (cgroup v2: cpu.max / cpu.stat), {} when unreadable. Telemetry only."""
+    out = {}
+    try:
+        with open("/sys/fs/cgroup/cpu.max", encoding="utf-8") as f:
+            out["max"] = f.read().strip()
+        with open("/sys/fs/cgroup/cpu.stat", encoding="utf-8") as f:
+            for line in f:
+                k, _, v = line.partition(" ")
+                if k in ("usage_usec", "nr_periods", "nr_throttled", "throttled_usec"):
+                    out[k] = int(v)
+    except (OSError, ValueError):
+        pass
+    return out
+
+
 def _child_env(spec):
     e = dict(os.environ)
     e.update({"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "MALLOC_ARENA_MAX": "2",
@@ -1198,6 +1267,8 @@ class Scheduler:
         self.next_path = (Path(runs_path).with_name(NEXT_FILE) if (runs_path and next_carry_on()) else None)
         self._next_saved = {}
         self._next_drain = {}
+        self.table_path = Path(runs_path).with_name(TABLE_FILE) if (runs_path and table_on()) else None    # turns-1223
+        self._table, self._table_text, self._table_at = {}, None, None
         # sched-sweep-1212 (2): the lock hand-off (_handoff_target / _handoff_holds)
         self.handoff_on = lock_handoff_on()
         self.handoff_max_s = _env_num("SPORTS_JOB_HANDOFF_MAX_S", HANDOFF_MAX_S)
@@ -1212,6 +1283,7 @@ class Scheduler:
         self.core_first_max_s = _env_num("SPORTS_JOB_CORE_FIRST_MAX_S", CORE_FIRST_MAX_S)
         self.boot_t = self.now()
         self._core_ref = self.boot_t                    # (2): the boot, then the end of the last exclusive run
+        self.board_turn = board_turn_on()               # turns-1223 (2)
         self.running = {}                               # name -> (Popen, start_t)
         self.stop_ev = threading.Event()
         self.history = []                               # (t, event, name, detail) - bounded, for tests / ops
@@ -1245,6 +1317,7 @@ class Scheduler:
         self._load_runs()
         self._load_carry()
         self._load_next()
+        self._load_table()
         self._member_until = 0.
         self._recover_member_start(t)
 
@@ -1380,6 +1453,94 @@ class Scheduler:
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump({n: v for n, v in self._next_saved.items() if n in self.specs}, f)
             os.replace(tmp, self.next_path)
+        except OSError:                                 # a full / read-only disk never stops the scheduler
+            pass
+
+    # -- the table of due times kept over a restart (turns-1223) ---------------------------------------------------
+    def _load_table(self):
+        if not self.table_path:
+            return
+        import json
+        import math
+        try:
+            with open(self.table_path, encoding="utf-8") as f:
+                saved = json.load(f)["jobs"]
+            items = list(saved.items())
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            return                                      # none yet / unreadable: every job boots as before
+        t = self.now()
+
+        def num(v):
+            return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+        for name, rec in items:
+            st = JOBS.get(name)
+            if name not in self.specs or st is None or not st["enabled"] or not isinstance(rec, dict):
+                continue
+            ok = num(rec.get("ok"))
+            if ok is not None and 0 < ok <= t:
+                st["last_ok_at"] = ok
+                self._table.setdefault(name, {})["ok"] = ok
+            due = num(rec.get("due"))
+            if not self._next_carries(name) or due is None or t - due > CARRY_MAX_AGE_S:
+                continue
+            every = float(self.specs[name]["every_s"])
+            cuts = int(num(rec.get("cuts")) or 0)
+            if rec.get("started") is not None:
+                cuts += 1
+                st["restart_cuts"] = cuts               # ops (additive)
+            if due > t:
+                if self.specs[name].get("collector"):
+                    continue                            # the app reads follow every start at once, as before
+                if due - t <= 1.1 * every + 1.0:        # else clock or file trouble
+                    st["next_start"] = max(st["next_start"], due)
+                    st["next_carry"] = due
+                continue
+            self._table.setdefault(name, {})["cuts"] = cuts
+            if cuts >= TABLE_MAX_CUTS and rec.get("started") is not None:
+                self._carry.pop(name, None)
+                continue
+            if self.specs[name]["cls"] == EXCLUSIVE:
+                self._next_drain[name] = due
+            else:
+                self._carry[name] = min(due, self._carry.get(name, due))
+                st["starve_carry"] = self._carry[name]
+
+    def _save_table(self, t, force=False):
+        """Write the table when it changed (at most every TABLE_SAVE_S; force: at shutdown). Never stops the scheduler."""
+        if not self.table_path or (not force and self._table_at is not None and t - self._table_at < TABLE_SAVE_S):
+            return
+        import json
+        jobs = {}
+        for name in self.specs:
+            st = JOBS.get(name) or {}
+            if not st.get("enabled"):
+                continue
+            rec, old = {}, self._table.get(name) or {}
+            if st.get("last_ok_at"):
+                rec["ok"] = round(st["last_ok_at"], 1)
+            if self._next_carries(name):
+                run = self.running.get(name)
+                if run:
+                    rec.update(due=round(old.get("run_due", run[1]), 1), started=round(run[1], 1))
+                else:
+                    a = min(self._starve_ns(name), self._next_drain.get(name, float("inf")))
+                    if st["failures_in_a_row"]:
+                        a = min(a, (st.get("last_exit") or {}).get("at") or a)
+                    rec["due"] = round(a, 1)
+                if old.get("cuts"):
+                    rec["cuts"] = old["cuts"]
+            if rec:
+                jobs[name] = rec
+        text = json.dumps({"v": 1, "jobs": jobs})
+        self._table_at = t
+        if text == self._table_text:
+            return
+        try:
+            tmp = f"{self.table_path}.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(text)
+            os.replace(tmp, self.table_path)
+            self._table_text = text
         except OSError:                                 # a full / read-only disk never stops the scheduler
             pass
 
@@ -1798,6 +1959,8 @@ class Scheduler:
                     first = JOBS[name].setdefault("board_wait_since", now)
                     if now - first < 120:
                         return False
+            if self._board_turn_holds(name, held):
+                return False
             return True
         if spec.get("slotless") and not want.get("hold_max_s"):
             return True     # sched-launch-1210: a pick'em collector is never held behind a maintenance job
@@ -1811,6 +1974,16 @@ class Scheduler:
                     self.reserved() + spec["cap_mb"] + want["cap_mb"] <= self.budget:
                 return True
         return self._ends_first(name, self._blocking(held))
+
+    def _board_turn_holds(self, name, held):
+        """turns-1223 (2): must the light job `name` leave its memory to the urgent board build `held`?"""
+        if not self.board_turn or name not in TURN_LIGHTS or not held.startswith("ui-snapshots-"):
+            return False
+        t = self.now()
+        if self.reserved() + self.specs[name]["cap_mb"] + self.specs[held]["cap_mb"] <= self.budget:
+            return False
+        first = JOBS[name].setdefault("turn_wait_since", t)
+        return t - first < TURN_HOLD_S
 
     def _overdue(self, name, t):
         ns = JOBS[name]["next_start"]
@@ -2081,7 +2254,11 @@ class Scheduler:
         ns = st["next_start"] if spec["every_s"] is not None else st["queued_since"]
         late = round(max(0.0, t - ns), 3) if ns is not None else 0.0
         self.running[name] = (p, t)
+        st.pop("cpu_s", None)
+        if self.table_path and self._next_carries(name):        # turns-1223: what this run was due for, if it is cut
+            self._table.setdefault(name, {})["run_due"] = min(self._starve_ns(name), self._next_drain.get(name, t), t)
         st.pop("board_wait_since", None)
+        st.pop("turn_wait_since", None)
         self._carry.pop(name, None)                     # hist-starve-1211: the carried wait ends at the first start
         self._next_drain.pop(name, None)                # sched-sweep-1212: so does the carried drain clock
         st.update(pid=p.pid, starts=st["starts"] + 1, last_start=t, queued_since=None, rss_mb=None,
@@ -2139,7 +2316,7 @@ class Scheduler:
         if spec["cls"] == EXCLUSIVE and ran > 0:
             self._core_ref = max(self._core_ref, self.now())    # sched-boot-1220 (2): core reads owed again
         st.update(pid=None, last_exit={"code": rc, "at": self.now(), "ran_s": round(ran, 1),
-                                       "peak_rss_mb": st.get("last_peak_rss_mb")})
+                                       "peak_rss_mb": st.get("last_peak_rss_mb"), "cpu_s": st.pop("cpu_s", None)})
         if ran > 0:                                     # a spawn failure (0 s) says nothing about the run time
             st["recent_ran_s"] = (list(st.get("recent_ran_s") or []) + [round(ran, 1)])[-RECENT_RUNS:]
             if spec["cls"] != LIGHT:                    # lights never block anyone: not worth a write
@@ -2169,6 +2346,8 @@ class Scheduler:
             st["rate_deferred"]=no_quotes
         if rc == 0 and not no_quotes:
             st["last_ok_at"] = self.now()
+        if rc == 0 or ran > 0:                          # turns-1223: it ended by itself, so the row of cuts ends
+            self._table.get(name, {}).pop("cuts", None)
         st["next_start"] = self.now() + wait
         if rc == 0:
             if spec["every_s"] is not None:
@@ -2194,6 +2373,10 @@ class Scheduler:
                     st["rss_mb"] = round(mb, 1)
                     st["last_peak_rss_mb"] = round(max(st["last_peak_rss_mb"] or 0.0, mb), 1)
                     st["peak_rss_mb"] = round(max(st["peak_rss_mb"], mb), 1)
+                    if t - (st.get("cpu_at") or 0) >= 1:            # turns-1223 (telemetry only)
+                        st["cpu_at"], used = t, cpu_s(p.pid)
+                        if used is not None:
+                            st["cpu_s"] = round(used, 1)
                     if mb > spec["cap_mb"]:
                         _kill(p)
                         st["over_cap"] += 1
@@ -2382,6 +2565,7 @@ class Scheduler:
             if held is None and name in self._due_urgent:
                 held = name                             # nothing may take the slot it is waiting for
         self._save_carry(t)                             # hist-starve-1211 (no-op without a runs_path / flag off)
+        self._save_table(t)                             # turns-1223 (the same)
 
     def run(self):
         while not self.stop_ev.is_set():
@@ -2399,6 +2583,7 @@ class Scheduler:
         in-memory catalog marks and cursor (the next runs re-read those summaries). -> {name: exit}."""
         grace = _env_num("SPORTS_CHILD_TERM_GRACE_S", 8.0) if grace_s is None else grace_s
         self._save_carry(self.now(), force=True)        # hist-starve-1211: the queued waits survive this restart
+        self._save_table(self.now(), force=True)        # turns-1223: before the children are cut (they stay "started")
         out = {}
         procs = list(self.running.items())
         for _name, (p, _t0) in procs:
@@ -2457,5 +2642,5 @@ def state():
         s = dict(STATS)
     mem = memory_mb()
     return {"budget_mb": budget_mb(mem), "memory_mb": mem, "memory_source": memory_source(),
-            "cap_scale": round(cap_scale(mem), 3), "max_heavy": max_heavy(mem), "stats": s,
+            "cap_scale": round(cap_scale(mem), 3), "max_heavy": max_heavy(mem), "stats": s, "cpu": cpu_state(),
             "jobs": {k: _job_copy(v) for k, v in JOBS.items()}}

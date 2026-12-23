@@ -649,7 +649,7 @@ def test_ops_state_is_additive_and_copies_the_counters(monkeypatch):
     assert st["stats"]["peak_declared_mb"] == 144 and st["stats"]["peak_reserved_mb"] == 0
     assert set(job["deferred_by"]) == set(scheduler.DEFER_GATES) and job["lane"] is True
     assert st["stats"]["lane_reserved_mb"] == 144 and st["stats"]["collector_lane"] == 1
-    assert {"budget_mb", "memory_mb", "memory_source", "cap_scale", "max_heavy", "stats", "jobs"} == set(st)
+    assert {"budget_mb", "memory_mb", "memory_source", "cap_scale", "max_heavy", "stats", "jobs", "cpu"} == set(st)
     job["deferred_by"]["budget"] = 99                                       # a copy: the live counters are untouched
     assert scheduler.JOBS["soccer-quotes"]["deferred_by"]["budget"] == 0
 

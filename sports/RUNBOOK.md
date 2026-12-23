@@ -308,6 +308,16 @@ Rules now (scheduling only; no grade, chance, stake, projection or settlement ch
   model-forward no longer re-runs right after a deploy it ran just before. A run a deploy cuts, or one that fails,
   writes nothing (the old entry is then in the past and ignored), so it re-runs at boot as before. The exclusive drain
   of a deferred job counts from the boot it skipped. Deleting the file is safe (boot behaviour).
+- `DATA_DIR/scheduler_table.json` (turns-1223, kill switch `SPORTS_SCHED_TABLE=0`, default on): the due times of every
+  interval job (every >= 300 s, not on the collector lane) survive a restart or a crash, with the start of a run that
+  had not ended and the last good end of every job. Written at most every 5 s when it changed and at shutdown. At boot a
+  due time ahead is kept; a wait or a cut run keeps its place in the starve rule and starts at its usual staggered boot
+  time (after two cuts in a row its wait begins at the boot); a failed run is tried at once. `last_ok_at` is therefore
+  the real last success right after a restart too, and `grading_job_stale` / `worker_down` can page at once if it is
+  old. Deleting the file is safe (boot behaviour). It takes the place of `scheduler_next.json`.
+- Board turn (turns-1223, kill switch `SPORTS_SCHED_BOARD_TURN=0`, default on): while an urgent NBA / NFL board build
+  waits for memory, the history / import jobs that would take it wait too, at most 300 s each.
+- `scheduler.jobs.*.last_exit.cpu_s` and `scheduler.cpu` (cpu.max, throttled time) in admin/ops: telemetry only.
 - Lock hand-off (sched-sweep-1212, kill switch `SPORTS_SCHED_LOCK_HANDOFF=0`, default on; `SPORTS_JOB_HANDOFF_MAX_S`
   300): a STARVED member-facing heavy job that shares the canonical lock with the collectors (settle on Standard) and
   fits on a tick gets that lock - no job that would take the same lock starts ahead of it on that tick (the
