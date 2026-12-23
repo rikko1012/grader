@@ -347,6 +347,7 @@ def test_cold_read_is_bounded_and_indexed(srv):
 # ---------------------------------------------------------------- switches
 def test_switch_off_member_pages_are_mains_bytes_and_unknown_routes(srv, monkeypatch):
     seed("u1", "s1", ["hit", "hit"])
+    monkeypatch.setenv("SCOUT_ASSET_VERSIONS", "0")       # speed-1222 names the scripts by hash (tests/test_asset_versions_1222.py)
     on_page = req(srv, "GET", "/")[2]
     assert on_page.count(b'<script src="/upgrade/review-ask.js" defer></script>') == 1
     assert req(srv, "GET", "/upgrade/review-ask.js")[0] == 200

@@ -7,7 +7,7 @@ export function mount(C) {
   /* UI_NEXT (redesign 2026-11-11): the page's head script chose the design (UI_NEXT=1 or the member's /preview/next cookie) and
      loaded its sheets; hub.css is not loaded with it. Display only: no number on the board or a card differs between the designs. */
   const NEXT=document.documentElement.dataset.ui==='next';
-  if(!NEXT)for(const href of ['/upgrade/hub.css','/upgrade/hub-plus.css'])if(!document.querySelector(`link[href="${href}"]`)){const style=document.createElement('link');style.rel='stylesheet';style.href=href;document.head.appendChild(style);}
+  if(!NEXT)for(const href of ['/upgrade/hub.css','/upgrade/hub-plus.css'])if(!document.querySelector(`link[href="${href}"],link[href^="${href}?v="]`)){const style=document.createElement('link');style.rel='stylesheet';style.href=href;document.head.appendChild(style);}
   const {api, R, T, SPORTS, esc, pct, when} = C;
   const V2 = R.me.features?.workspace_v2 === true;
   // SCOUT_BOARD_H2H (default off): H2H + Season columns, 7-tone cells, start countdown, Edge vs the Underdog standard break-even

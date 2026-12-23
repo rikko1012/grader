@@ -55,6 +55,7 @@ def test_brotli_is_the_same_body_and_the_same_revision(site, path):
 
 
 def test_switch_off_is_the_old_page_and_the_old_headers(site, monkeypatch):
+    monkeypatch.setenv("SCOUT_ASSET_VERSIONS", "0")       # speed-1222 names the scripts by hash (tests/test_asset_versions_1222.py)
     on = get(site.port, "/")[2]
     assert server.FAST_HEAD in on
     monkeypatch.setenv("SCOUT_FAST_PAGES", "0")
