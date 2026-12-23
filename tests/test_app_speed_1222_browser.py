@@ -91,11 +91,18 @@ ROWS = """()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(tr
  (tr.querySelector('td.h-c-line>.sc-seen')||{}).textContent||''])"""
 
 
-def test_an_unchanged_refresh_keeps_every_card_and_only_ages_it(browser, members, monkeypatch):  # noqa: F811
-    keeps(browser, members, monkeypatch)
+@pytest.mark.parametrize("card", ["0", "1"])                  # the phone card of before and the one of 2026-12-23 (SCOUT_CARDS_1223)
+def test_an_unchanged_refresh_keeps_every_card_and_only_ages_it(browser, members, monkeypatch, card):  # noqa: F811
+    keeps(browser, members, monkeypatch, card)
 
 
-def keeps(browser, members, monkeypatch):  # noqa: F811
+CARD_ROWS = """()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(tr=>{const t=(tr.querySelector('.pc-books>strong')||{}).textContent||'';
+ return [tr.__kept||'',t,t]})"""
+
+
+def keeps(browser, members, monkeypatch, card="0"):  # noqa: F811
+    monkeypatch.setenv("SCOUT_CARDS_1223", card)
+    ROWS = CARD_ROWS if card == "1" else globals()["ROWS"]
     c, p, reads = _open(browser, members, PHONE, "1", monkeypatch, "keep")
     try:
         assert p.evaluate("window.scoutFast===true")
@@ -108,7 +115,8 @@ def keeps(browser, members, monkeypatch):  # noqa: F811
         later = p.evaluate(ROWS)
         assert [r[0] for r in later] == [f"k{i}" for i in range(n)], "every card kept its own nodes, in order"
         assert all(a[1] != b[1] and a[2] != b[2] for a, b in zip(first, later)), [(a, b) for a, b in zip(first, later) if a[1] == b[1] or a[2] == b[2]][:3]
-        mins = lambda t: 0 if "just now" in t else int(re.search(r"(\d+) min ago", t).group(1))
+        mins = lambda t: 0 if "just now" in t or t.endswith("now") else int(re.search(r"(\d+)(?: min ago|m$)", t).group(1))
+        assert card == "0" or p.evaluate("document.querySelectorAll('#hub-rows>tr.pg-card').length") == n
         off = [(a, b) for a, b in zip(first, later) if mins(b[2]) - mins(a[2]) not in (2, 3) or f" · {mins(b[2])}m" not in b[1]]
         assert not off, off[:4]                               # 125 s on: every age grew by two minutes (three over a rounding edge), in both copies
         ids = p.evaluate("()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(tr=>tr.dataset.record.split('|')[2])")
@@ -120,6 +128,7 @@ def keeps(browser, members, monkeypatch):  # noqa: F811
                 x["offer"]["revision"] += "-moved"
         monkeypatch.setattr(workspace_api, "snapshot", lambda srv: snap)
         snap = {**snap, "body": json.dumps(doc).encode(), "gen": snap["gen"] + 1}
+        __import__("league_ready").reset()                    # the kept answer of a moment ago (boards-1223) ends
         assert _refresh(p, reads) == 200
         assert [r[0] for r in p.evaluate(ROWS)] == ["" if ids[i] in moved else f"k{i}" for i in range(n)]
         assert not p.errs, p.errs

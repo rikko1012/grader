@@ -950,7 +950,24 @@
       shared documents are read once per sport on screen, never per card; an index is built once per document or board revision. */
    const CARD_ODDS_MS=240000, CARD_INDEX_MS=1800000, cardSports=new Set(), allowedBy=new WeakMap(), placeBy=new WeakMap();
    const matchKey=r=>r.event?.id+'|'+r.market?.stat+'|'+r.market?.period;
+   /* board-first-1222: on a first page the place comes with it, counted by the server over the whole board (board_first._places): the few
+      rows here would give another number. CS2 keeps it until its hit rates are read, which the place goes by */
+   const PLACE_BASIS=['L10 avg','projection','line'], placeFirst=new WeakMap();
+   let placeKept=null;
+   function placeOnFirst(r){
+     const b=R.boards[r.sport], p=b?.early?b.first:r.sport==='cs2'&&!R.hitsComplete&&placeKept&&Date.now()-placeKept.landed<120000?placeKept:null;
+     if(!p)return undefined;
+     if(b.early&&r.sport==='cs2')placeKept=p;
+     let by=placeFirst.get(p);
+     if(!by){
+       by=new Map();let i=0;
+       for(const q of p.recs.values()){const x=p.f.place?.[i++];if(Array.isArray(x))by.set(matchKey(q)+'|'+playerKey(q),{rank:x[0],total:x[1],share:x[2],basis:PLACE_BASIS[x[3]]});}
+       placeFirst.set(p,by);
+     }
+     return by.get(matchKey(r)+'|'+playerKey(r))||(b.early?null:undefined);
+   }
    function placeOf(r){
+     const first=placeOnFirst(r);if(first!==undefined)return first;
      const recs=R.boards[r.sport]?.recs;if(!recs)return null;
      let at=placeBy.get(recs);
      if(!at||at.size!==pool.length||at.hits!==R.hitsAt){

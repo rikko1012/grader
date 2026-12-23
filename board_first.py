@@ -154,10 +154,10 @@ def _edge(r, s, o, off, use_ev, ud_be):
 
 class _Line:
     __slots__ = ("a", "b", "ok", "platform", "event", "player", "stat", "period", "label", "start", "t", "lock", "going", "v", "ev", "tier",
-                 "view_only", "a_grade", "graded", "moved", "held", "side", "league", "expires", "inventory", "name")
+                 "view_only", "a_grade", "graded", "moved", "held", "side", "league", "expires", "inventory", "name", "rank_by", "team")
 
 
-def _read(r, a, b, use_ev, ud_be):
+def _read(r, a, b, use_ev, ud_be, hits):
     """One record's sort and count fields (the record itself is dropped). ok: True / False, or None = its feed's state decides."""
     s, o, e, m, st = r["scout"], r["offer"], r["event"], r["market"], r["state"]
     x = _Line()
@@ -184,7 +184,54 @@ def _read(r, a, b, use_ev, ud_be):
     x.a_grade = x.graded and GRADES.index(s["grade"]) >= 3
     x.moved = o.get("moved_from") is not None
     x.held, x.side, x.league = bool(s.get("letter_held")), bool(side), e.get("competition") or None
+    x.rank_by, x.team = _rank_by(r, s, o, hits), str(r["player"].get("team") or "").strip().lower()
     return x
+
+
+def _rank_by(r, s, o, hits):
+    """(value, basis) a player's place in his match goes by: web/v3/research.js trend() and matchRankIndex()."""
+    h, cs2 = _d(r.get("history")), r["sport"] == "cs2" and not r.get("extra")
+    if cs2:
+        h = _d(hits.get(f'{o["platform"]}|{o["offer_id"]}'))
+        h = h if h.get("line") == o.get("line") else {}
+    t = h.get("trend")
+    avg = t[0] if isinstance(t, (list, tuple)) and len(t) == 5 and all(map(_num, t)) else None
+    if avg is None and not cs2 and _d(h.get("l10")).get("n") and r["sport"] != "lol":
+        avg = h.get("avg")
+    for basis, v in enumerate((avg, s.get("projection"), o.get("line"))):
+        if _num(v) and v >= 0:
+            return v, basis
+    return None
+
+
+def _places(lines, pick):
+    """[rank, players, share of the team's listed total or null, basis] for every row of the pack, or 0: "In match #5 of 12" on the phone
+    card counts the whole board, which the page does not have yet. The same rule over the same open lines in the same order."""
+    want = {(x.event, x.stat, x.period) for x in pick}
+    groups = {}
+    for x in lines:
+        k = (x.event, x.stat, x.period)
+        if k in want and all(k) and x.player and x.rank_by:
+            g, (v, basis) = groups.setdefault(k, {}), x.rank_by
+            old = g.get(x.player)
+            if old is None or (basis == 0 and old[1] != 0) or (basis == old[1] and v > old[0]):
+                g[x.player] = (v, basis, x.team)
+    out = {}
+    for k, g in groups.items():
+        if len(g) < 2:
+            continue
+        order = sorted(g.items(), key=lambda p: -p[1][0])
+        sums, teams, rank, last = {}, {}, 1, None
+        for _, (v, _b, team) in order:
+            if team:
+                sums[team], teams[team] = sums.get(team, 0) + v, teams.get(team, 0) + 1
+        for i, (p, (v, basis, team)) in enumerate(order):
+            if i and v < last:
+                rank = i + 1
+            last = v
+            share = math.floor(100 * v / sums[team] + .5) if teams.get(team, 0) >= 2 and sums[team] > 0 else None
+            out[k + (p,)] = [rank, len(order), share, basis]
+    return [out.get((x.event, x.stat, x.period, x.player), 0) for x in pick]
 
 
 def _open(x, feeds, now):
@@ -209,6 +256,7 @@ def _scan(sport, body, now):
     dec, ws = json.JSONDecoder(), json.decoder.WHITESPACE.match
     value = dec.raw_decode
     _edge_on, use_ev, ud_be = rules()
+    hits = _published_hits() if sport == "cs2" else {}
     top, lines = {}, {}
 
     def expect(i, chars):
@@ -240,7 +288,7 @@ def _scan(sport, body, now):
                 if not r.get("exchange_only") and r.get("sport") == sport:      # loadBoard's own record check
                     o = _d(r.get("offer"))
                     if o.get("platform") and o.get("offer_id") is not None and all(isinstance(r.get(f), dict) for f in ("event", "player", "market", "state", "scout", "history")):
-                        lines[o["platform"], str(o["offer_id"])] = _read(r, j, k, use_ev, ud_be)
+                        lines[o["platform"], str(o["offer_id"])] = _read(r, j, k, use_ev, ud_be, hits)
                 r = None
                 j = expect(k, ",]")
                 if text[j] == ",":
@@ -338,12 +386,18 @@ def make(srv, sport, body, snap, until=math.inf, now=None):
     if sport in ("soccer", "tennis"):                   # the league select's own rule: every line not started
         counts["leagues"] = len({x.league for x in everything.values() if x.league and not x.going and x.lock > now})
     block = {"v": 1, "sort": order, "players": len(players), "all": len(players) == len(groups),
-             "more": {f"{sport}|{e}|{p}": len(groups[e, p]) - 1 for e, p in players}, "counts": counts}
+             "more": {f"{sport}|{e}|{p}": len(groups[e, p]) - 1 for e, p in players}, "counts": counts, "place": _places(lines, pick)}
     if researched:
         block["re"] = [e for e in dict.fromkeys(p[0] for p in players) if e in researched]
     if tied:
         block["tie_games"] = [key(e) for e in tied]
     return doc, block, [json.loads(b) for b in rows], min(dues, default=math.inf), end
+
+
+def _published_hits():
+    import workspace_api as wa
+    got = wa._HITS_DOC.get("published")
+    return got[2] if got else {}
 
 
 def _hits(snap, records):
@@ -505,7 +559,8 @@ def _one(sport, srv, body, snap, same, have, until):
     now = time.time()
     old = _KEPT.get(sport)
     digest = lambda n: hashlib.blake2b(memoryview(body)[:n], digest_size=16).digest()
-    if old and now < old["rows_until"] and len(body) >= old["end"] and digest(old["end"]) == old["digest"]:
+    hits_at = _hits_at(sport)                           # CS2: a player's place goes by those averages
+    if old and old["hits_at"] == hits_at and now < old["rows_until"] and len(body) >= old["end"] and digest(old["end"]) == old["digest"]:
         doc, block, rows_until, end, sign = old["raw"][:old["cut"]], old["block"], old["rows_until"], old["end"], old["digest"]
         records = json.loads(doc[:-len(b',"first":')] + b"}")["records"]
         STATS["same"] += 1                              # the same lines: only the price rows behind them, a deadline or a hit rate moved
@@ -519,7 +574,7 @@ def _one(sport, srv, body, snap, same, have, until):
     first = {**block, "until": math.floor(until * 1000) / 1000, **more}
     raw = doc + json.dumps(first, separators=(",", ":"), allow_nan=False).encode() + b"}"
     e = {"raw": raw, "cut": len(doc), "block": block, "br": srv.compress_br(raw, "application/json")[1], "gz": None, "until": until,
-         "rows_until": rows_until, "end": end, "digest": sign, "at": now, "snap_at": snap["at"], "same": same, "have": have}
+         "rows_until": rows_until, "end": end, "digest": sign, "hits_at": hits_at, "at": now, "snap_at": snap["at"], "same": same, "have": have}
     with _LOCK:
         if old is None or _KEPT.get(sport) is not old or old["snap_at"] <= e["snap_at"]:
             _KEPT[sport] = e
