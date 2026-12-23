@@ -1,0 +1,403 @@
+"""boards-1223 (SCOUT_LEAGUES_READY, default on; "0" = every read as before): the finished board answer of every league beside NBA / NFL,
+kept ready the way workspace_ready keeps those two.
+
+What is kept per league: the compressed answer, its ETag and a few numbers. No text, no records, no old board (a body under 1 KB, which
+does not travel compressed, is the one exception). All leagues together stay under MAX_BYTES and leave after ASKED_S without a reader.
+
+When a kept answer may be served, else the reader waits for a new one:
+  - the board under it is no older than the board layer itself serves: 80 s (20 s + the 60 s stale window), CS2 and LoL LIVE_S;
+  - no price row inside it has ended, no hold or switch changed, no price source was withdrawn (workspace_ready's own comparison).
+A price that ended moments ago follows workspace_ready's own rule (SCOUT_BOARD_GRACE): that answer is still served for at most 45 s
+while the next one is made, never after a hold or a switch changed and never past the age of the sports service's document.
+Readers of one league share one build and all wait for the whole answer. Everything behind the readers is made by ONE thread, one league
+at a time, and never beside an NBA / NFL remake (workspace_ready.ONE).
+
+Who counts as a reader: a league's own board read keeps that league ready. Opening the app (/me) or any board keeps the leagues of the
+sports service ready too, so the first tap on a league does not pay for its whole build. CS2 and LoL change every few seconds and stay
+ready only for their own readers. A pass reads our own sports service and memory; it never asks an app or a sportsbook: a CS2 feed that
+is due is left to the board loop, and Dota (whose build may read a provider) is not in here at all."""
+import gzip
+import os
+import threading
+import time
+
+import workspace_ready as wr
+
+LEAGUES = ("cfb", "soccer", "cbb", "nhl", "wnba", "mlb", "valorant", "cod", "tennis")     # the biggest first
+LIVE = ("cs2", "lol")
+SPORTS = LEAGUES + LIVE
+BOARD_S, WARM_S = 80.0, 45.0        # served until its board is this old; made again behind the readers from this age
+FRESH_S = 15.0                      # a read of an answer older than this asks for the next one
+LIVE_S, LIVE_FRESH_S = 20.0, 5.0    # CS2 and LoL (their boards are built every 5 s while somebody reads them)
+ASKED_S = 1800.0
+MAX_BYTES = 60 * 1024 * 1024
+UNKNOWN_S = 2.0                     # rows whose end is not known here (their build ran beside this one): again after this long
+WAIT_NEW_S = 15.0
+FAIL_S = 2.0
+_READY, _ASKED, _FAILED, _LATER, _DUE = {}, {}, {}, {}, set()      # _FAILED: when a reader's build failed; _LATER: the worker's pause
+WAITED = {}                         # why a reader had to wait for a board -> how often (admin page)
+_USED = [0.0]
+_GUARD, _WAKE = threading.Lock(), threading.Event()
+_LOCKS = {s: threading.Lock() for s in SPORTS}
+_RUNS = {}                          # a league nobody made yet -> the pass that makes it (an Event)
+STATS = {"served": 0, "late": 0, "inline": 0, "refreshed": 0, "unchanged": 0, "dropped": 0, "errors": 0, "last_s": None}
+
+
+def on():
+    return os.environ.get("SCOUT_LEAGUES_READY", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def warm_on():
+    """SCOUT_LEAGUES_READY_WARM=0: nothing is made behind the readers (the first open after 80 quiet seconds waits)."""
+    return on() and os.environ.get("SCOUT_LEAGUES_READY_WARM", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def reset():
+    with _GUARD:
+        for d in (_READY, _ASKED, _FAILED, _LATER, _DUE, WAITED):
+            d.clear()
+        _USED[0] = 0.0
+        _WAKE.clear()
+
+
+def used(now=None):
+    """The app was opened or a board was read: the worker starts at once when it was quiet."""
+    now = time.time() if now is None else now
+    quiet, _USED[0] = now - _USED[0] > WARM_S, now
+    if quiet and warm_on():
+        _WAKE.set()
+
+
+def _limits(sport):
+    return (LIVE_S, LIVE_FRESH_S, LIVE_S / 2) if sport in LIVE else (BOARD_S, FRESH_S, WARM_S)
+
+
+def _number(generation):
+    """A price publication as numbers (its time and its length), so a kept answer never holds the prices themselves."""
+    if not generation:
+        return None
+    if isinstance(generation[0], tuple) or generation[0] is None:                # (the board's own rows, the panel beside it)
+        return tuple(_number(g) for g in generation)
+    return generation[0], len(generation[1])
+
+
+def _sources(sport, now):
+    import novig_quotes
+    same, have, (pickem, secondary, sleeper) = wr._sources(sport, now)
+    novig = novig_quotes.snapshot(sport, now)
+    return same, have, (tuple((b, at, len(rows)) for b, at, rows in pickem or ()), _number(secondary), sleeper,
+                        (novig["at"], len(novig["quotes"])) if novig else None)
+
+
+def _slot(sport):
+    """The board layer's current snapshot of a league, read without asking for a new one."""
+    import workspace_api as api
+    got = api._SNAP if sport == "cs2" else api._adapter(sport)._SNAP
+    return got if sport in LIVE else got.get(sport)
+
+
+def _why_not(sport, e, now):
+    """None while the kept answer may be served, else why a reader waits for a new one (the words of workspace_ready.SOFT)."""
+    if e is None:
+        return "none yet"
+    snap = _slot(sport)
+    if not snap or snap.get("body") is None or snap["at"] < e["snap_at"] or now < e["at"]:
+        return "board replaced"
+    if now >= e["hard"]:
+        return "document too old"
+    if now >= e["until"] or now - e["snap_at"] >= _limits(sport)[0]:
+        return "price or list ended" if now >= e["until"] else "board too old"
+    same, have, prices = _sources(sport, now)
+    if same != e["same"]:
+        return "switch or hold changed"
+    if not e["have"] <= have:
+        return "price source gone"
+    return "newer prices" if now - e["at"] >= wr.PRICES_S and prices != e["prices"] else None
+
+
+def _late_ok(sport, e, why, now):
+    """workspace_ready's rule, while there is a worker to make the next one. CS2 and LoL never on a board older than LIVE_S."""
+    return bool(why and e and warm_on() and wr._late_ok(e, why, now) and (sport not in LIVE or now - e["snap_at"] < LIVE_S)
+                and _sources(sport, now)[0] == e["same"])
+
+
+def answer(srv, sport, make):
+    """-> the kept answer (send() sends it), or None = there is no board. make(srv, sport) -> (body, snapshot)."""
+    now = time.time()
+    used(now)
+    _ASKED[sport] = now
+    e = _READY.get(sport)
+    if e is None:                                                   # start-1223: the first minute after a start
+        first = _first(srv, sport, make, now)
+        if first is not None:
+            return first
+        e = _READY.get(sport)
+    why = _why_not(sport, e, now if e is None else max(now, e["at"]))
+    if why and _late_ok(sport, e, why, now):
+        STATS["late"] += 1
+        _DUE.add(sport)
+        _WAKE.set()
+        return e
+    if why:
+        with _LOCKS[sport]:                                         # 700 first readers: one build, everybody gets the whole answer
+            e = _READY.get(sport)
+            if _why_not(sport, e, time.time()):
+                if _FAILED.get(sport, 0) >= now:                    # the build this reader waited for found no board
+                    return None
+                STATS["inline"] += 1
+                WAITED[why] = WAITED.get(why, 0) + 1
+                e = None
+                try:
+                    e = _make(srv, sport, make)
+                finally:
+                    if e is None:                                   # those who waited hear the same, they do not all try again
+                        _FAILED[sport] = time.time()
+        return e
+    STATS["served"] += 1
+    if now - e["at"] >= _limits(sport)[1] and sport not in _DUE and warm_on():
+        _DUE.add(sport)
+        _WAKE.set()
+    return e
+
+
+def _first(srv, sport, make, now):
+    """Nothing is kept of this league (a start, or thirty quiet minutes): one pass makes it behind the readers. They get the finished
+    answer of the process before this one, by board_handoff's own rules, else they wait for that pass FIRST_WAIT_S at most
+    (board_handoff.NotYet: the page asks again by itself). None = that pass is over, or the switch is off: answer() goes on."""
+    import board_handoff
+    if sport in LIVE or not board_handoff.on() or now <= _FAILED.get(sport, 0) + FAIL_S:
+        return None
+    with _GUARD:
+        run, mine = _RUNS.get(sport), sport not in _RUNS
+        if mine:
+            run = _RUNS[sport] = threading.Event()
+
+    def work():
+        try:
+            with _LOCKS[sport]:
+                if _READY.get(sport) is None:
+                    STATS["inline"] += 1
+                    WAITED["none yet"] = WAITED.get("none yet", 0) + 1
+                    if _make(srv, sport, make) is None:
+                        _FAILED[sport] = time.time()
+        except Exception:                                           # noqa: BLE001 - the reader's own path says what is wrong
+            _FAILED[sport] = time.time()
+        finally:
+            with _GUARD:
+                _RUNS.pop(sport, None)
+            run.set()
+    if mine:
+        try:
+            threading.Thread(target=work, name="first-board", daemon=True).start()
+        except BaseException:                                       # noqa: BLE001 - no thread: the reader makes it itself
+            with _GUARD:
+                _RUNS.pop(sport, None)
+            run.set()
+            return None
+    got = board_handoff.first(sport, now)
+    if got is None:
+        board_handoff.wait_first(run)
+        return None
+    return {"etag": got["etag"], "br": got["br"], "gz": None, "raw": got["body"] if len(got["body"]) < srv.GZIP_MIN else None,
+            "size": len(got["body"]), "lock": threading.Lock()}
+
+
+def _make(srv, sport, make):
+    """(the league's lock is held)"""
+    src = _sources(sport, time.time())                              # read before the build: a change meanwhile is a mismatch later
+    body, snap = make(srv, sport)
+    return None if body is None else _keep(srv, sport, body, snap, src)
+
+
+def _hard(sport, snap):
+    """The sports service's own document ends here (new sports only): past it there is no board at all."""
+    if sport not in LEAGUES or not snap.get("built_at"):
+        return float("inf")
+    import workspace_newsports as wn
+    return snap["built_at"] + wn.SNAPSHOT_MAX_AGE_S
+
+
+def _keep(srv, sport, body, snap, src):
+    import grade_every
+    import supplemental_quotes as sq
+    now, until = time.time(), float("inf")
+    rows, cur = grade_every.origin(sport, body), sq.CACHE.get(sport)
+    if cur and cur[5] is rows:
+        until = cur[6]                                              # the end of the first price row on the board or on its cards
+    elif cur or b'"novig_rows":' in body or b'"comparison_rows":' in body:
+        until = now + UNKNOWN_S
+    hard = _hard(sport, snap)
+    del rows, cur
+    grade_every.forget_tail(sport)                                  # the graded copy with the price rows: compressed now, not needed as text
+    etag, br = srv.compress_br(body, "application/json")
+    old = _READY.get(sport)
+    e = {"etag": etag, "br": br, "gz": None, "raw": body if len(body) < srv.GZIP_MIN else None, "size": len(body), "lock": threading.Lock(),
+         "at": now, "snap_at": snap["at"], "src": hash(snap["body"]), "until": max(until, now + 1), "hard": hard, "same": src[0], "have": src[1],
+         "prices": src[2]}
+    if old and old["etag"] == etag:
+        e.update(br=old["br"], gz=old["gz"])
+    elif br is None and e["raw"] is None:                           # no brotli on this machine
+        e["gz"] = gzip.compress(body, 6, mtime=0)
+    with _GUARD:
+        _READY[sport] = e
+    import board_handoff
+    board_handoff.drop(sport)                                       # this process has its own answer now
+    _DUE.discard(sport)
+    _trim()
+    return e
+
+
+def _weight(e):
+    return sum(len(e[k] or b"") for k in ("br", "gz", "raw"))
+
+
+def _trim(now=None):
+    """Answers nobody read for ASKED_S leave; over MAX_BYTES the longest unread one leaves first."""
+    now = time.time() if now is None else now
+    with _GUARD:
+        gone = [s for s in _READY if not _wanted(s, now)]
+        left = sorted((s for s in _READY if s not in gone), key=lambda s: _ASKED.get(s, 0))
+        while left and sum(_weight(_READY[s]) for s in left) > MAX_BYTES:
+            gone.append(left.pop(0))
+        for s in gone:
+            del _READY[s]
+        STATS["dropped"] += len(gone)
+
+
+def _wanted(sport, now):
+    return now - _ASKED.get(sport, 0) < ASKED_S or (sport in LEAGUES and now - _USED[0] < ASKED_S)
+
+
+def send(h, srv, e):
+    """The kept answer with exactly the headers send_shared gives the same bytes."""
+    accept = h.headers.get("Accept-Encoding")
+    coding = None
+    if e["raw"] is None:
+        if e["br"] and h._br_body() and srv.fast_pages_on() and srv.accepts_brotli(accept):
+            coding = "br"
+        elif srv.accepts_gzip(accept):
+            coding = "gzip"
+    head = {"Cache-Control": srv.MEMBER_CACHE, "Vary": "Accept-Encoding",
+            "ETag": e["etag"][:-1] + {"br": '-br"', "gzip": '-gz"', None: '"'}[coding]}
+    if srv.etag_matches(h.headers.get("If-None-Match"), e["etag"]):
+        srv.STATS["not_modified"] = srv.STATS.get("not_modified", 0) + 1
+        return h.send(304, b"", "application/json", head)
+    if coding:
+        head["Content-Encoding"] = coding
+    return h.send(200, e["br"] if coding == "br" else _gz(srv, e) if coding else _text(srv, e), "application/json", head)
+
+
+def _text(srv, e):
+    if e["raw"] is not None:
+        return e["raw"]
+    return srv.brotli.decompress(e["br"]) if e["br"] else gzip.decompress(e["gz"])
+
+
+def _gz(srv, e):
+    """The gzip copy, made for the first reader who needs one (our own tools; browsers take brotli)."""
+    if e["gz"] is None:
+        with e["lock"]:
+            if e["gz"] is None:
+                e["gz"] = gzip.compress(_text(srv, e), 6, mtime=0)
+    return e["gz"]
+
+
+# ------------------------------------------------------------------------------------------------ behind the readers
+
+def _feeds_due(srv):
+    """CS2: building the board now would start a read of Underdog or PrizePicks. The board loop does that at its own pace."""
+    now = time.time()
+    u, p = srv.underdog, srv.prizepicks
+    return (now - max(u._BOARD["at"], u._BOARD.get("tried", 0)) > u.next_wait(now) - 1
+            or now - max(p._S["at"], p._S["tried"]) >= p.next_wait(now) - 1)
+
+
+def refresh(srv, sport, make, snapshot):
+    """One pass for one league: its board (a build that is due is waited for here, not by a member), then the finished answer. Nothing
+    changed = only the time moves on. A failure keeps the last answer until its own limits end."""
+    t0 = time.time()
+    wr._BEHIND.on = True                                            # workspace_ready.behind(): work a reader never waits for
+    try:
+        if sport == "cs2" and _feeds_due(srv):
+            return False
+        snap = snapshot(srv, sport)
+        if snap is None:
+            raise ValueError("no board")
+        seen, stop = snap["at"], time.monotonic() + WAIT_NEW_S
+        if sport in LEAGUES and time.time() - seen >= 20:            # served stale: its replacement is being built
+            while time.monotonic() < stop and snap["at"] <= seen:
+                time.sleep(0.05)
+                snap = snapshot(srv, sport) or snap
+        with wr.ONE, _LOCKS[sport]:
+            now, e = time.time(), _READY.get(sport)
+            if e and now < e["until"] - wr.LEAD_S and e["src"] == hash(snap["body"]) and _sources(sport, now) == (e["same"], e["have"], e["prices"]):
+                e.update(at=now, snap_at=snap["at"], hard=_hard(sport, snap))
+                STATS["unchanged"] += 1
+            elif _make(srv, sport, make) is None:
+                raise ValueError("no board")
+            else:
+                STATS["refreshed"] += 1
+        STATS["last_s"] = round(time.time() - t0, 2)
+        return True
+    except Exception:                                               # noqa: BLE001
+        STATS["errors"] += 1
+        return False
+    finally:
+        wr._BEHIND.on = False
+        _DUE.discard(sport)
+
+
+def _open(sport):
+    """Does the site show this league at all?"""
+    if sport in LIVE:
+        return True
+    if sport in ("soccer", "tennis"):
+        return os.environ.get(f"SCOUT_{sport.upper()}_ENABLED") == "1"
+    import workspace_newsports as wn
+    return sport in wn.enabled()
+
+
+def _next(sport, now):
+    """When this league's answer should be made again."""
+    e = _READY.get(sport)
+    if e is None or sport in _DUE:
+        return now
+    return max(e["at"] + wr.LEAST_S, min(e["snap_at"] + _limits(sport)[2], e["until"] - wr.LEAD_S))
+
+
+def warm_once(srv, make, snapshot, ready=lambda: True, now=None):
+    """One round, one league after the other: the leagues with their own readers first. -> the leagues looked at."""
+    _trim(now)
+    now = time.time() if now is None else now
+    own = lambda s: now - _ASKED.get(s, 0) < ASKED_S
+    todo = [s for s in SPORTS if _wanted(s, now) and _open(s) and _next(s, now) <= now and now >= _LATER.get(s, 0) and (own(s) or ready())]
+    todo.sort(key=lambda s: not own(s))
+    for sport in todo:
+        if not refresh(srv, sport, make, snapshot):
+            _LATER[sport] = time.time() + FAIL_S * (1 if own(sport) else 15)
+    return todo
+
+
+def warm_forever(srv, make, snapshot, ready=lambda: True):
+    pause = 5.0
+    while True:
+        _WAKE.wait(pause)
+        _WAKE.clear()
+        try:
+            if warm_on():
+                warm_once(srv, make, snapshot, ready)
+            elif _READY and not on():
+                reset()
+            now = time.time()
+            pause = min([10.0] + [max(1.0, _next(s, now) - now) for s in list(_READY)])
+        except Exception:                                           # noqa: BLE001 - the next round tries again
+            STATS["errors"] += 1
+            pause = 10.0
+
+
+def state():
+    """For the admin page: what is kept and how much memory it takes."""
+    now = time.time()
+    return {"on": on(), "warm": warm_on(), **STATS, "waited": dict(WAITED), "mb": round(sum(_weight(e) for e in list(_READY.values())) / 2**20, 2),
+            "leagues": {s: {"age_s": round(now - e["at"]), "board_age_s": round(now - e["snap_at"]), "kb": round(_weight(e) / 1024),
+                            "text_kb": round(e["size"] / 1024), "servable": _why_not(s, e, now) or "yes"} for s, e in list(_READY.items())}}

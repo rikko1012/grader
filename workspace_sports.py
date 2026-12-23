@@ -226,6 +226,12 @@ def internal_base():
 _NOT_MODIFIED = object()
 
 
+def same_on():
+    """boards-1223 (SCOUT_BOARD_SAME, default on; "0" = every read in full, as before): the soccer / tennis and new-sport boards ask the
+    sports service with the ETag they hold and keep their board while the document is the same."""
+    return os.environ.get("SCOUT_BOARD_SAME", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 def _empty():
     return {"at": 0.0, "body": None, "index": {}, "props": {}, "feeds": {}, "etags": {}, "as_of": None, "gen": 0, "injuries": {}, "av_events": {}}
 

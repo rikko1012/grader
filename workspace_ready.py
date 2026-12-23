@@ -41,6 +41,7 @@ _READY, _RUNNING, _ASKED, _FAILED, _ENDED = {}, {}, {}, {}, {}
 _TRIED = {}              # when the first pass a reader asked for was over (start-1223)
 WAITED = {}              # why a reader had to wait for a board -> how often (admin page)
 _GUARD = threading.Lock()
+ONE = threading.Lock()   # boards-1223: one remake at a time over all sports (league_ready's thread takes it too); no reader waits for it
 _BEHIND = threading.local()
 _KEEP = {s: threading.Lock() for s in SPORTS}    # one hash + compression per new answer, however many readers made it at once
 STATS = {"served": 0, "late": 0, "carried": 0, "inline": 0, "refreshed": 0, "same": 0, "errors": 0, "last_s": None}
@@ -258,10 +259,11 @@ def refresh(srv, sport, make):
             while time.time() < stop and ws._SNAP[sport]["at"] <= seen:
                 time.sleep(0.05)
         src = _sources(sport, time.time())                    # read before the build: a change meanwhile is a mismatch later
-        body, snap, listing = make(srv, sport)
-        if body is None:
-            raise ValueError("no board")
-        keep(srv, sport, body, snap, listing, src)
+        with ONE:
+            body, snap, listing = make(srv, sport)
+            if body is None:
+                raise ValueError("no board")
+            keep(srv, sport, body, snap, listing, src)
         STATS["refreshed"] += 1
         STATS["last_s"] = round(time.time() - t0, 2)
         return True

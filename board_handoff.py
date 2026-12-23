@@ -33,8 +33,8 @@ HERE = Path(__file__).resolve().parent
 # what an answer is made by: another version of any of these = the answer is not carried over
 FILES = ("board_handoff.py", "workspace_sports.py", "workspace_listings.py", "workspace_ready.py", "workspace_expansion.py",
          "workspace_newsports.py", "grade_every.py", "supplemental_quotes.py", "supplemental_books.py", "market_column.py",
-         "novig_quotes.py", "pickem_extra.py", "sleeper_extra.py", "self_audit.py", "units_all.py", "offer_sides.py", "grade_display.py")
-STEPS = ("_league_board", "_with_comparison", "_comparison_body", "_priced_body", "_held_body", "_member_body")   # of workspace_api
+         "league_ready.py", "prop_lines_all.py", "quote_identity.py", "novig_quotes.py", "pickem_extra.py", "sleeper_extra.py", "self_audit.py", "units_all.py", "offer_sides.py", "grade_display.py")
+STEPS = ("_ready_board", "_league_snapshot", "_league_board", "_with_comparison", "_comparison_body", "_priced_body", "_held_body", "_member_body")   # of workspace_api
 SWITCHES = re.compile(r"^(SCOUT|SPORTS|EXPANSION|NEWSPORTS?|NBA|NFL|SOCCER|TENNIS|UI|PICKEM|KALSHI|AUTOBUILD)_|^RENDER$")
 _TIMES = re.compile(rb'"(?:lock_utc|start_utc)"\s*:\s*"([^"]{10,40})"')
 _LOCK = threading.Lock()
@@ -112,6 +112,7 @@ def note(sport, body, snap, now=None):
 
 def _answers(srv, now):
     """[(sport, entry)] of what this process holds finished and compressed right now. Nothing is made here."""
+    import league_ready
     import workspace_ready as wr
     out = []
     for sport, e in list(wr._READY.items()):
@@ -119,8 +120,15 @@ def _answers(srv, now):
             until = e["until"]
             out.append((sport, {"body": e["body"], "br": e["br"], "etag": e["etag"], "at": e["at"], "snap_at": e["snap_at"],
                                 "until": until if until < 1e12 else None}))
+    for sport, e in list(league_ready._READY.items()):   # every other league's (its text is not kept: save() unpacks it)
+        if e.get("br") and sport in league_ready.LEAGUES and now < e["hard"]:
+            until = min(e["until"], e["hard"])
+            out.append((sport, {"body": None, "br": e["br"], "etag": e["etag"], "at": e["at"], "snap_at": e["snap_at"],
+                                "until": until if until < 1e12 else None}))
     for sport, (oid, size, snap_at, until, _, known) in list(_NOTED.items()):
         hit = getattr(srv, "_RESULTS", {}).get(("!br", ("ws_board", sport)))
+        if any(s == sport for s, _ in out):
+            continue
         if not hit or not known or not hit[2] or not isinstance(hit[1], tuple):
             continue
         body, etag = hit[1]
@@ -130,8 +138,9 @@ def _answers(srv, now):
 
 
 def _asked(now):
+    import league_ready
     import workspace_ready as wr
-    at = {**{s: n[4] for s, n in list(_NOTED.items())}, **dict(wr._ASKED)}
+    at = {**{s: n[4] for s, n in list(_NOTED.items())}, **dict(league_ready._ASKED), **dict(wr._ASKED)}
     return [s for s, t in sorted(at.items(), key=lambda x: -x[1]) if now - t < ASKED_S]
 
 
@@ -146,8 +155,12 @@ def save(srv, folder, now=None):
         try:
             if now - e["snap_at"] >= wr.BOARD_S or total + len(e["br"]) > MOST_BYTES:
                 continue
+            body = e["body"]
+            if body is None:
+                import brotli
+                body = brotli.decompress(e["br"])
             row = {"sport": sport, "etag": e["etag"], "at": e["at"], "snap_at": e["snap_at"], "until": e["until"],
-                   "lock": first_lock(e["body"], e["at"]), "state": state_of(sport), "size": len(e["body"]),
+                   "lock": first_lock(body, e["at"]), "state": state_of(sport), "size": len(body),
                    "bytes": len(e["br"]), "sha": hashlib.sha256(e["br"]).hexdigest()}
         except Exception:                                # noqa: BLE001 - this one is not carried over
             continue
