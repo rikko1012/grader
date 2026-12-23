@@ -58,24 +58,33 @@ def opened(browser, base, size, path="/start?utm_source=meta&angle=v4_check", in
     return ctx, p, asked
 
 
+def until(p, js, seconds=15):
+    """Wait for a script expression (Playwright's own wait uses eval, which the page's security policy refuses)."""
+    for _ in range(seconds * 10):
+        if p.evaluate(js):
+            return
+        p.wait_for_timeout(100)
+    raise AssertionError(js)
+
+
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["phone", "desktop"])
 def test_first_screen_recording_join_bar_and_count(browser, base, size):
     ctx, p, asked = opened(browser, base, size)
-    p.wait_for_function("document.getElementById('vid-box').classList.contains('on') && document.getElementById('vid').currentTime > .3", timeout=15000)
+    until(p, "document.getElementById('vid-box').classList.contains('on') && document.getElementById('vid').currentTime > .3")
     assert p.locator("h1").inner_text().split() == ["Stop", "tailing.", "Check", "it", "first."]
     box = p.locator("#hero-join").bounding_box()
     assert box["y"] + box["height"] < size["height"] and p.locator("#vid-still").bounding_box()["y"] < size["height"]      # button and app both in view
     assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
     if browser.browser_type.name == "chromium":        # Playwright's WebKit on Windows stops any looping <video> at its end, also on an empty page
         p.evaluate("document.getElementById('vid').currentTime = 11.6")
-        p.wait_for_function("(() => { const v = document.getElementById('vid'); return !v.paused && v.currentTime > .4 && v.currentTime < 5 })()", timeout=15000)
+        until(p, "(() => { const v = document.getElementById('vid'); return !v.paused && v.currentTime > .4 && v.currentTime < 5 })()")
     bar = p.locator("#dock")
     assert "show" not in (bar.get_attribute("class") or "")
     p.evaluate("scrollTo(0, document.getElementById('proof').offsetTop)")
-    p.wait_for_function("document.getElementById('dock').classList.contains('show')", timeout=5000)
+    until(p, "document.getElementById('dock').classList.contains('show')")
     assert bar.is_visible() == (size is PHONE)
     p.evaluate("document.getElementById('plans').scrollIntoView({block: 'center'})")
-    p.wait_for_function("!document.getElementById('dock').classList.contains('show')", timeout=5000)                       # never over the plans
+    until(p, "!document.getElementById('dock').classList.contains('show')")                       # never over the plans
     assert p.evaluate("window.__cls") < .02 and all("t.whop.tw" in u for u in p.evaluate("window.__csp"))
     p.evaluate("scrollTo(0, 0)")
     p.click("#hero-join", no_wait_after=True)
