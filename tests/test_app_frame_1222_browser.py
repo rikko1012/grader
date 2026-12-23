@@ -62,6 +62,11 @@ def app(webkit, env, monkeypatch):
         ctx.close()
 
 
+def still(p):
+    """what slides (app-feel.js) has arrived: a place is only measured at rest"""
+    p.wait_for_function("document.getAnimations().every(a => a.playState !== 'running' || a.effect.getTiming().iterations === Infinity)")
+
+
 def refine(p):
     p.locator("button.af-refine").click()
     sheet = p.locator("dialog.af-filters")
@@ -119,7 +124,7 @@ def test_everything_that_was_on_the_board_is_still_reachable(app):
     sheet.locator("#hub-side").select_option("over")
     p.keyboard.press("Escape")
     p.wait_for_function("!document.querySelector('dialog[open]')")
-    assert p.evaluate("document.activeElement.className") == "af-refine"
+    p.wait_for_function("document.activeElement.className === 'af-refine'")        # the sheet hands the focus back in its close event
     assert p.locator("button.af-refine").get_attribute("aria-label") == "Refine, 1 on" and p.locator("#hub-chips").is_visible()
     p.locator("#hub-clear").click()
     p.wait_for_function("document.querySelector('button.af-refine').getAttribute('aria-label') === 'Refine'")
@@ -152,6 +157,7 @@ def test_theme_and_help_moved_into_more(app):
     assert p.evaluate("document.documentElement.getAttribute('data-theme')") != before
     p.locator('#sc-v3-more [data-af="help"]').click()
     p.locator("#sc-help").wait_for(state="visible")
+    still(p)
     assert p.locator("#sc-v3-more").is_hidden()
     box = p.locator("#sc-help").bounding_box()
     assert box["y"] + box["height"] <= p.locator(".sc-v3-tabs").bounding_box()["y"]
@@ -183,6 +189,7 @@ def test_a_card_has_its_own_bar(app):
     p = app()
     p.locator(ROW + " .h-player").first.click()
     p.locator(".af-cardbar").wait_for(state="visible")
+    still(p)
     assert p.locator(".af-cardbar").bounding_box() == {"x": 0, "y": 0, "width": 402, "height": 52}
     assert p.evaluate("document.elementFromPoint(201, 26).closest('.af-cardbar') !== null && document.elementFromPoint(30, 26).closest('[data-af=back]') !== null")
     # the same three controls, with the names they have on the page
