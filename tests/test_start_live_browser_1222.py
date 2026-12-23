@@ -66,8 +66,9 @@ def test_first_screen_recording_join_bar_and_count(browser, base, size):
     box = p.locator("#hero-join").bounding_box()
     assert box["y"] + box["height"] < size["height"] and p.locator("#vid-still").bounding_box()["y"] < size["height"]      # button and app both in view
     assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    p.evaluate("document.getElementById('vid').currentTime = 11.6")
-    p.wait_for_function("document.getElementById('vid').currentTime < 5", timeout=15000)                                   # it goes round
+    if browser.browser_type.name == "chromium":        # Playwright's WebKit on Windows stops any looping <video> at its end, also on an empty page
+        p.evaluate("document.getElementById('vid').currentTime = 11.6")
+        p.wait_for_function("(() => { const v = document.getElementById('vid'); return !v.paused && v.currentTime > .4 && v.currentTime < 5 })()", timeout=15000)
     bar = p.locator("#dock")
     assert "show" not in (bar.get_attribute("class") or "")
     p.evaluate("scrollTo(0, document.getElementById('proof').offsetTop)")

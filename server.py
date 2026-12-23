@@ -7995,11 +7995,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self.send(403, {"error": "not in the test namespace"})
             return reviews.handle_post(self, sys.modules[__name__], u.path, n)   # and refuses unread (members/same-origin first)
-        if u.path == "/api/landing_funnel" and seo.on() and seo.start_page_on() and seo.start2_on():
+        if u.path == "/api/landing_funnel":
             # lf-1222: the /start page's own click counter (same-origin beacon, anonymous daily totals only). It caps and reads its
-            # own small body and always answers 204; the owner's load tests and the smoke-test namespace are never counted
+            # own small body and always answers 204; the owner's load tests and the smoke-test namespace are never counted. Page
+            # switched off: still 204, not counted - a 403 to pages left open would add up against a shared phone address (ai_shield)
             import landing_funnel
-            return landing_funnel.handle_post(self, n, count=not (self.load_test() or smoke_ns.active()))
+            on = seo.on() and seo.start_page_on() and seo.start2_on()
+            return landing_funnel.handle_post(self, n, count=on and not (self.load_test() or smoke_ns.active()))
         if u.path == "/alerts/unsubscribe":
             if n > 512:
                 self.close_connection = True

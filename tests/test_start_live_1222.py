@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 
+import ai_shield
 import landing_funnel
 import landing_multi2 as m2
 import landing_v3
@@ -359,7 +360,7 @@ def test_the_still_is_preloaded_and_the_first_screen_is_under_900_kb():
     size = {n: len(d) for n, (_u, d, *_r) in start_v2.assets().items()}
     fonts = sum(v for k, v in size.items() if k.endswith(".woff2"))
     phone = len(s.encode()) + fonts + size["board-first-poster.webp"] + size["board-first.mp4"]
-    assert phone < 850_000 and phone + size["nba-board.webp"] + size["dota-board.webp"] < 950_000     # before gzip: 885 KB on the wire, desktop
+    assert phone < 850_000 and phone + size["nba-board.webp"] + size["dota-board.webp"] < 950_000     # before gzip: 913 KB on the wire, desktop
 
 
 def test_whole_without_its_script():
@@ -407,13 +408,21 @@ def test_700_visitors_across_the_angles_get_one_body_each_and_build_nothing(live
     assert etag and get(live, out[1][0], {"If-None-Match": etag})[0] == 304
 
 
-def test_700_phones_at_once_get_the_recording(live):
+def test_700_phones_on_one_address_get_the_recording_and_are_never_put_in_cooldown(live, monkeypatch):
+    """One mobile-carrier address in front of 700 phones, with the live service's own defaults (the attack shield among them)."""
+    env = {}
+    server.apply_default_flags(env)
+    assert env["SCOUT_AI_SHIELD"] == "1"
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    ai_shield.reset()
     u, data = start_v2.asset("board-first.mp4"), (start_v2.MEDIA / "board-first.mp4").read_bytes()
+    who = {"X-Forwarded-For": "203.0.113.9"}
 
     def one(i):
         for attempt in range(4):
             try:
-                return get(live, u, {"Range": "bytes=0-1"} if i % 2 else {"Range": "bytes=0-65535"})
+                return get(live, u, {**who, "Range": "bytes=0-1" if i % 2 else "bytes=0-65535"})
             except OSError:
                 time.sleep(0.2 * (attempt + 1))
         return get(live, u)
@@ -421,6 +430,10 @@ def test_700_phones_at_once_get_the_recording(live):
     with ThreadPoolExecutor(max_workers=700) as pool:
         out = list(pool.map(one, range(700)))
     assert all(st == 206 and data.startswith(b) for st, _h, b in out) and time.time() - t0 < 60
+    monkeypatch.setenv("SCOUT_START_V2", "0")                                   # switched off with those pages still open
+    assert {post(live, ev("view"), who)[0] for _ in range(ai_shield.AUTH_FAIL_LIMIT + 5)} == {204}
+    assert get(live, "/start", who)[0] == 200 and get(live, u, who)[0] == 200 and ai_shield.stats()["total_blocks"] == 0
+    ai_shield.reset()
 
 
 def test_frame_and_security_headers_are_the_ones_the_page_of_before_has(live, monkeypatch):
@@ -605,10 +618,10 @@ def test_post_route_body_cap_switches_privacy_headers_and_admin_read(live, monke
     pages = {p["angle"]: p for p in doc["days"][0]["pages"]}
     assert pages["v4_check"]["join_by_position"] == {"hero": 1} and pages["v4_check"]["views"] == 1 and pages["none"]["views"] == 1
     assert "127.0.0.1" not in body.decode()
-    # switched off (the page of before sends nothing): the route is the unknown POST it was
+    # switched off: a page still open gets the same quiet answer (never a 403, which ai_shield counts), nothing is counted
     for k in ("SCOUT_START_V2", "SCOUT_START_PAGE", "SCOUT_SEO"):
         monkeypatch.setenv(k, "0")
-        assert post(live, ev("view"))[0] == 403 and total() == 3
+        assert post(live, ev("view"))[0] == 204 and total() == 3
         monkeypatch.delenv(k) if k != "SCOUT_SEO" else monkeypatch.setenv(k, "1")
     assert post(live, ev("view"))[0] == 204 and total() == 4
 
