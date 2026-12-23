@@ -672,6 +672,8 @@ def test_a_list_that_stays_empty_is_closed_in_those_words_and_never_as_over(watc
     assert sw.off_text("nba_board") == "NBA board: nothing is listed any more, so it is not watched"
     watch.broken = lambda f, now: (empty(f, now), breaker("nba_board")(f, now, now - 2 * H))
     assert watch.look()["nba_board"].level == "wrong", "an empty board that is not even made any more is no silence"
+    watch.broken = lambda f, now: (empty(f, now), OLD["cs2_underdog"](f, now, 11 * M))
+    assert watch.look()["cs2_underdog"].level == "look", "a read that is a little late says no more than that about a list that ended"
     watch.broken = None
     assert watch.look()["nba_board"].level == "good"
 
@@ -907,10 +909,11 @@ def test_times_from_a_clock_that_was_wrong_are_dropped_at_every_look(watch):
     st["repairs"] = {"lol_worker": {"times": [T0 - H, T0 + 2 * D]}}
     st["told"], st["restarts"] = {"slip_list": [T0 - H, T0 + 2 * D]}, [T0 - H, T0 + 2 * D]
     st["open"] = {"slip_list": {"first": T0 + 2 * D, "since": T0 + D, "told": T0 + 2 * D, "good": None}}
-    st["mem"]["had"] = {"nba": [T0 + 2 * D, 9]}
+    st["mem"]["had"], st["mem"]["reads"] = {"nba": [T0 + 2 * D, 9]}, {"nba_injuries": T0 + 2 * D}
     st["outside_at"], st["mem"]["sports_read"] = T0 + 2 * D, T0 + 2 * D
     stopped = watch.now
-    watch.broken = lambda f, now: [OLD[rid](f, now, now - stopped) for rid in ("soccer_lines", "sports_slips", "app_sleeper", "cs2_results")]
+    watch.broken = lambda f, now: (f["ops"]["ingest_sources"]["nba"]["injuries"].update(ok=False),
+                                   [OLD[rid](f, now, now - stopped) for rid in ("soccer_lines", "sports_slips", "app_sleeper", "cs2_results")])
     watch.look()
     st = sw.state()
 
