@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import whop_auth
+from tests.conftest import board_tools
 from tests.test_upgrade_browser import browser, env, context  # noqa: F401
 from tests.test_ui_v3_board_browser import open_board, ROW
 from tests.test_ui_v3_browser import PHONE, DESK
@@ -42,7 +43,9 @@ def tamper(p, fn):
 
 
 def refresh(p):
+    board_tools(p)
     p.locator(".h-toolbar [data-hub=refresh]").click()
+    board_tools(p, shut=True)
     p.wait_for_timeout(200)
     p.wait_for_function("document.querySelector('.h-toolbar .h-refresh').getAttribute('aria-busy') !== 'true'", timeout=20000)
     p.wait_for_timeout(300)
@@ -206,6 +209,7 @@ def test_a_failed_board_read_says_so_instead_of_no_current_lines(browser, env, m
 NUMS = ["#hub-count", "td.h-c-line>b", "td.h-c-proj", ".h-direction>span", "td.h-c-edge .h-edge b", ".sc-stake b", "#hub-sports>button span"]
 
 
+@pytest.mark.usefixtures("old_card")
 @pytest.mark.parametrize("theme", ["dark", "light"])
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
 def test_board_numbers_are_tabular_figures(browser, env, monkeypatch, size, theme):
@@ -302,6 +306,7 @@ def test_accent_marks_selection_not_decoration(browser, env, monkeypatch):
 def test_more_filters_disclosure_keeps_ids_opens_when_used_and_is_remembered(browser, env, monkeypatch, size):
     c, p = open_board(browser, env, monkeypatch, "/#all-sports", size, "dark")
     try:
+        board_tools(p)
         p.locator("#hub-filters-toggle").click()
         p.wait_for_selector("#hub-filter-pop:not([hidden])")
         more = p.locator("#hub-filter-pop details.sc-more-filters")
@@ -325,6 +330,7 @@ def test_more_filters_disclosure_keeps_ids_opens_when_used_and_is_remembered(bro
         p.wait_for_function("document.querySelector('#hub-filter-pop .sc-more-filters').open === true")
         p.reload()
         p.wait_for_selector(ROW, timeout=30000)
+        board_tools(p)
         p.locator("#hub-filters-toggle").click()
         p.wait_for_selector("#hub-filter-pop:not([hidden]) .sc-more-filters")
         assert p.locator("#hub-filter-pop .sc-more-filters").evaluate("d => d.open") is True
@@ -410,6 +416,7 @@ def test_a_refresh_keeps_the_page_scroll_picked_lines_open_filters_and_focus(bro
         p.locator(f"{ROW} .h-add:not(.h-add-info):not(.selected)").first.click()
         p.wait_for_selector(f"{ROW} .h-add.is-on")
         picked = p.evaluate("[...document.querySelectorAll('#hub-rows>tr[data-record]:has(.h-add.is-on)')].map(t=>t.dataset.record)")
+        board_tools(p)
         p.locator("#hub-filters-toggle").click()
         p.wait_for_selector("#hub-filter-pop:not([hidden])")
         more = p.locator("#hub-filter-pop .sc-more-filters")
