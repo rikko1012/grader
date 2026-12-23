@@ -51,8 +51,12 @@ def test_v2_drops_c_grades_and_keeps_ab_on_nba_nfl(monkeypatch):
     assert sq.exclusion(rec_c, now, research_ok=True) is None
 
     monkeypatch.setenv("SLIP_QUALITY_V2", "1")
+    monkeypatch.setenv("SLIP_PP_RECORD", "0")
     assert sq.exclusion(rec_c, now, research_ok=True) == "grade"
     assert sq.exclusion(rec_b, now, research_ok=True) is None
+    monkeypatch.delenv("SLIP_PP_RECORD")                     # po-1: per app - PrizePicks keeps the C letter, Underdog does not
+    assert sq.exclusion(rec_c, now, research_ok=True) is None
+    assert sq.exclusion(_rec(sport="nba", stat="points", grade="C", p=0.54, book="underdog"), now, research_ok=True) == "grade"
 
 
 def test_v2_blocks_the_coin_flip_markets_and_keeps_the_others(monkeypatch):
@@ -127,11 +131,15 @@ def test_page_rules_match_the_server_cut(monkeypatch):
     monkeypatch.setenv("SLIP_QUALITY_V2", "1")
     r = sq.page_rules()
     assert r["research_grades"] == list(sq.RESEARCH_GRADES_V2) and "C" not in r["research_grades"]
+    assert r["research_grades_by_app"] == {"prizepicks": list(sq.RESEARCH_GRADES_PP)} and "C" in sq.RESEARCH_GRADES_PP
+    monkeypatch.setenv("SLIP_PP_RECORD", "0")
+    assert "research_grades_by_app" not in sq.page_rules()
     assert ["nfl", "pass_yds", None] in r["skip"]
     assert r["book_floors"] == {"nba|prizepicks": 0.54735} and r["book_floor"] == 0.47
 
 
-def test_build_around_button_follows_the_server_cut(monkeypatch, tmp_path):
+@pytest.mark.parametrize("pp", ["0", "1"])
+def test_build_around_button_follows_the_server_cut(monkeypatch, tmp_path, pp):
     """web/upgrade.js buildable against slip_quality.exclusion on the same records (an NBA letter carries 0 units on the live board)."""
     import json
     import pathlib
@@ -140,12 +148,14 @@ def test_build_around_button_follows_the_server_cut(monkeypatch, tmp_path):
     if not shutil.which("node"):
         pytest.skip("node is not installed")
     monkeypatch.setenv("SLIP_QUALITY_V2", "1")
+    monkeypatch.setenv("SLIP_PP_RECORD", pp)
     recs = [_rec(), _rec(grade="C", p=0.54), _rec(books=0.50), _rec(books=0.56), _rec(books=0.50, book="underdog"),
             _rec(sport="nfl", stat="pass_yds"), _rec(sport="nfl", stat="rec_yds", side="under", books=0.40), _rec(sport="cs2", stat="hs", period="maps12")]
     recs.append(_rec())
     recs[-1]["scout"]["no_stake"] = "market_disagrees"
+    recs += [_rec(grade="C", p=0.54, book="underdog"), _rec(sport="nfl", stat="rec", grade="C", p=0.54), _rec(grade="Lean")]
     want = [sq.exclusion(r, datetime.now(timezone.utc), research_ok=True) is None for r in recs]
-    assert want == [True, False, False, True, True, False, True, True, False]
+    assert want == [True, pp == "1", False, True, True, False, True, True, False, False, pp == "1", False]
     src = (pathlib.Path(__file__).parents[1] / "web" / "upgrade.js").read_text(encoding="utf-8")
     a = src.index("  const buildable = (r) =>")
     js = tmp_path / "b.js"

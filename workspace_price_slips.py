@@ -82,6 +82,7 @@ def positive_pool(legs, doc, horizon=20):
             # must use the exact consensus even when both sources exist.
             priced.pop("selection_score", None)
             priced.pop("selection_evidence", None)
+            priced.pop("selection_order", None)
             out.append(priced)
     return out
 

@@ -3529,6 +3529,7 @@ def _stages(o, stages, _filtered_by_book, before_ev, legs, ev):
 
 
 RESERVE_NOTE = "Too few of Grader's first-choice picks fit this build right now, so it also uses C letters or picks with a closer sportsbook price."
+RESERVE_NOTE_BOOKS = "Too few of Grader's first-choice picks fit this build right now, so it also uses picks with a closer sportsbook price."
 
 
 def _with_reserve(stages, spare):
@@ -3780,8 +3781,9 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
                 b, legs = again, more
                 before_ev += len(spare)
                 stages = _with_reserve(stages, spare)
+                note = RESERVE_NOTE if any(l["reserve"] == "grade" for l in spare) else RESERVE_NOTE_BOOKS      # PrizePicks: C letters are ordinary legs
                 for s in b["slips"]:
-                    s["why"] = f'{s["why"]} {RESERVE_NOTE}'
+                    s["why"] = f'{s["why"]} {note}'
     mine = [l for l in legs if l["book"] == o["platform"]]
     ev_scope = None
     if ev_doc is not None:

@@ -1,4 +1,4 @@
-"""SLIP_QUALITY_V2 as four parts (2026-12-22): each has its own off switch, the page is told the rules in force, and a build is never empty
+"""SLIP_QUALITY_V2 in parts (2026-12-22): each has its own off switch, the page is told the rules in force, and a build is never empty
 while an NBA / NFL C letter, or a side the books put just under the NBA PrizePicks floor, could fill it (the batch then says so and its stage counts still add up)."""
 import json
 from datetime import datetime, timezone
@@ -17,6 +17,7 @@ def v2(monkeypatch):
     monkeypatch.setenv("SLIP_QUALITY_V2", "1")
     for name in sq.V2_PARTS.values():
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("SLIP_PP_RECORD", "0")               # these are the rules without it; tests/test_slip_order_pp.py has the PrizePicks rules with it
     monkeypatch.setattr(workspace_api, "_slip_table", lambda srv: None)
     workspace_api._SLIP_POOL.clear()
     workspace_api._SLIP_RESERVE.clear()

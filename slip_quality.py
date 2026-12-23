@@ -39,6 +39,7 @@ Search: exact branch-and-bound per slip over the best POOL_CAP legs (NODE_LIMIT 
 published table when every pick is a 1.0x pick; PrizePicks' verified help-center table (owner 2026-11-05) on standard lines.
 EV is never computed here (workspace_rules.
 ev_status decides it, only with a verified payout and validated chances)."""
+import slip_order_pp
 import units_all
 import math
 from datetime import datetime, timezone
@@ -63,6 +64,10 @@ RESEARCH_GRADES = ("A", "B", "C")                   # a research "Lean" is not a
 # 1.00 at the full payout table; chosen on Nov 22 - Dec 4, checked on Dec 5-21): default PrizePicks page 1.37 without C, 0.92 with C, then 1.17
 # and 1.18. So it is kept for the earlier dates and shown no gain on the later ones; a C letter still fills a batch that would be empty (pool).
 RESEARCH_GRADES_V2 = ("A+", "A", "A-", "B+", "B")
+# SLIP_PP_RECORD (po-1, 2026-12-22): on PrizePicks the C letters stay in and slip_order_pp's settled record by market and side orders the legs.
+# Main page (CS2 + NBA + NFL) on PrizePicks, whole slips, Dec 5-21, record and settings from dates before Dec 5: 2-picks 39/124 -> 48/124, all sizes
+# 88/579 -> 88/576. Underdog keeps SLIP_DROP_C and its order.
+RESEARCH_GRADES_PP = RESEARCH_GRADES_V2 + ("C",)
 # SLIP_SKIP_MARKETS. Letters in these markets, wins / settled before Dec 5 -> Dec 5-21 2026 (the list was written on Dec 22 from that same record,
 # so the split is the only check there is): NFL passing yards 36/72 -> 21/50 (no letters there, so sides at 57%+, split at Nov 29), tennis games played 187/376 -> 107/205, tennis
 # first-set games won 228/476 -> 120/246, CS2 Map 1 kills 78/161 -> 29/47 (never a leg today: sel-1), soccer passes 144/252 -> 197/356 (not a coin flip, but
@@ -89,13 +94,13 @@ SHARP_NEED = {("nba", "prizepicks"): 0.57735}
 SHARP_DISAGREE_PTS = 0.03
 
 
-# SLIP_QUALITY_V2 is four separate rules, each with its own switch (2026-12-22: one switch for four rules meant a weak one could not be
+# SLIP_QUALITY_V2 is five separate rules, each with its own switch (2026-12-22: one switch for all rules meant a weak one could not be
 # taken out alone). A part runs only while SLIP_QUALITY_V2 is on; "0" on Render turns that part off.
-V2_PARTS = {"c": "SLIP_DROP_C", "markets": "SLIP_SKIP_MARKETS", "books": "SLIP_BOOK_CHECK", "rank": "SLIP_RANK_C1"}
+V2_PARTS = {"c": "SLIP_DROP_C", "markets": "SLIP_SKIP_MARKETS", "books": "SLIP_BOOK_CHECK", "rank": "SLIP_RANK_C1", "pp": "SLIP_PP_RECORD"}
 
 
 def quality_v2_on():
-    """SLIP_QUALITY_V2 (default OFF in library, ON for the website: scout_flags; =0 turns all four parts off)."""
+    """SLIP_QUALITY_V2 (default OFF in library, ON for the website: scout_flags; =0 turns every part off)."""
     import os
     return os.environ.get("SLIP_QUALITY_V2", "").strip().lower() in ("1", "true", "yes", "on")
 
@@ -112,9 +117,16 @@ def fill_empty_on():
     return os.environ.get("SLIP_FILL_EMPTY", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
-def research_grades():
-    """The NBA / NFL letters a leg may have."""
-    return RESEARCH_GRADES_V2 if part_on("c") else RESEARCH_GRADES
+def pp_record_on():
+    """SLIP_PP_RECORD is in force: never without its record file, so C letters are not let in on PrizePicks without the order they were tested with."""
+    return part_on("pp") and slip_order_pp.load() is not None
+
+
+def research_grades(platform=None):
+    """The NBA / NFL letters a leg on this app may have."""
+    if not part_on("c"):
+        return RESEARCH_GRADES
+    return RESEARCH_GRADES_PP if platform == "prizepicks" and pp_record_on() else RESEARCH_GRADES_V2
 
 
 def _is_zero_signal(sport, stat, period):
@@ -147,7 +159,9 @@ def page_rules():
     if not quality_v2_on():
         return None
     books = part_on("books")
-    return {"research_grades": list(research_grades()), "skip": [list(z) for z in ZERO_SIGNAL_MARKETS] if part_on("markets") else [],
+    pp = research_grades("prizepicks")
+    return {"research_grades": list(research_grades()), **({"research_grades_by_app": {"prizepicks": list(pp)}} if pp != research_grades() else {}),
+            "skip": [list(z) for z in ZERO_SIGNAL_MARKETS] if part_on("markets") else [],
             "book_floor": SHARP_DISAGREE_FAIR_P if books else 0,
             "book_floors": {f"{s}|{b}": round(book_floor(s, b), 5) for s, b in SHARP_NEED} if books else {}}
 
@@ -445,7 +459,7 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
         if not research_ok:
             return "research"
     else:
-        if grade not in (RESEARCH_GRADES if relaxed else research_grades()):
+        if grade not in (RESEARCH_GRADES if relaxed else research_grades(book)):
             return "grade"
         if sc.get("no_stake"):
             return "no_stake"                       # n4s-1 / pb-1 (workspace_sports): a 0U side is never an Auto-build leg
@@ -530,6 +544,13 @@ def make_leg(rec, table):
     if rec["sport"] in ("nba", "nfl") and rec.get("_ab_profile"):
         import auto_build_evidence
         selection = auto_build_evidence.selection(rec, table, SPORT_BANDS, p_rank, q, PRIOR_K)
+    if offer["platform"] == "prizepicks" and pp_record_on():
+        # po-1: PrizePicks order only. It replaces the matched-results order above; that cell's record stays on the leg as its record text
+        other = sc.get("p_under" if side == "over" else "p_over")
+        decided = p + other if _num(other) and 0 < p + other < 1 else 1.0
+        s = slip_order_pp.score(rec["sport"], m["stat"], m["period"], side, p / decided)
+        if s is not None:
+            selection = dict(selection, selection_score=s, selection_order=slip_order_pp.VERSION)
     start = rec["event"].get("lock_utc") or rec["event"].get("start_utc")
     return {"key": leg_key(offer["platform"], offer["offer_id"], side), "sport": rec["sport"], "book": offer["platform"], "row_id": str(offer["offer_id"]),
             "side": side, "line": offer.get("line"), "line_type": m.get("line_type") or "standard", "event": str(rec["event"]["id"]),
@@ -999,7 +1020,7 @@ def why_line(legs, pool_size, first, reused, spread=False, exact=True, matched=F
     elif reused:
         head = "Ranked with a penalty for repeat players and props"
     one = "one leg each" if matches == len(legs) else "same-match legs"
-    research = [l for l in legs if l["research"] and not l.get("band")]
+    research = [l for l in legs if l["research"] and not l.get("band") and not l.get("selection_order")]     # po-1 legs have a settled record
     cohort = ("NBA/NFL" if all(l["sport"] in ("nba","nfl") for l in research)
               else "/".join(sorted({l["sport"].upper() for l in research})))
     tail = f"; {len(research)} {cohort} {'leg' if len(research) == 1 else 'legs'} ranked by Grader chance (no settled record yet)" if research else ""

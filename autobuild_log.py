@@ -111,6 +111,8 @@ def _leg(l, slug=None, settle=None):
     d.update((k, l[k]) for k in EVIDENCE if l.get(k) is not None)
     if l.get("selection_evidence") and l.get("selection_score") is not None:
         d.update(selection_score=l["selection_score"], selection_evidence=l["selection_evidence"])
+    if l.get("selection_order"):                # po-1 (slip_order_pp): the order that put this PrizePicks leg on the slip
+        d.update(selection_score=round(l["selection_score"], 4), selection_order=l["selection_order"])
     if l.get("awper_hs"):
         d["awper_hs"] = True
     if l.get("rank_p_c1") is not None:          # c1 shadow rank (slip_rank_c1, AUTOBUILD_RANK_C1_LOG=1 only): logged, never used to rank

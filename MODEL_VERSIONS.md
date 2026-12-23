@@ -1,5 +1,29 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-22 · po-1: Auto-build on PrizePicks orders picks by settled record, C letters back there (`SLIP_PP_RECORD`, branch `claude/pp-slips-1222`, NOT deployed)
+
+- **What changes, PrizePicks only:** NBA and NFL C letters are Auto-build legs again, and the legs are ordered by the settled record of their market and side (PrizePicks letter picks by
+  sport, stat, period and side, each shrunk by 30 picks toward its stat and sport) plus 0.6 x Grader's own chance on the log-odds scale. Files: slip_order_pp.py, slip_order_pp.json.
+- **What does not:** every letter, chance, side, stake and all-hit chance. Underdog keeps the C rule and its order: 665 replayed builds, the same slips in all of them.
+- **Whole slips on past boards, this branch's own code** (8 a day per size, Dec 5-21, 17 days; record and settings from dates before Dec 5; change in the share won, 95% by whole day):
+
+| PrizePicks, Dec 5-21 | 2 picks | 3 | 4 | 5 | 6 | all sizes |
+|---|---|---|---|---|---|---|
+| Main page (CS2 + NBA + NFL), before | 39/124 (31.5%) | 26/122 | 13/116 | 8/110 | 2/107 | 88/579 (15.2%) |
+| Main page, now | 48/124 (38.7%), +0.8 to +13.5 | 26/122 | 9/115 | 1/110 | 4/105 | 88/576 (15.3%), -2.1 to +2.4 |
+| NBA | 31/111 -> 33/117 | 16/96 -> 16/96 | 9/88 -> 5/88 | 3/72 -> 2/72 | 1/64 -> 0/72 | 60/431 -> 56/445 |
+| NFL (3 days) | 8/16 -> 9/21 | 3/12 -> 1/12 | 0/12 -> 0/10 | 0/10 -> 0/8 | 1/11 -> 0/8 | 12/61 -> 10/59 |
+| CS2 | 30/99 -> 33/99 | 19/95 -> 23/95 | 10/77 -> 7/77 | 3/62 -> 3/62 | 1/48 -> 1/49 | 63/381 -> 67/382 |
+| Soccer | 36/87 -> 38/84 | 21/84 -> 24/81 | 9/72 -> 10/69 | 6/72 -> 7/64 | 5/59 -> 5/49 | 77/374 -> 84/347 |
+
+- **Read it as:** more 2-picks won on the main page, all sizes together level, 4- and 5-picks fewer, NBA alone no better. The 2-pick gain could still be chance: about 30 settings were
+  compared on Nov 22 - Dec 4 (there 29/93 -> 38/98, all sizes 65/441 -> 76/455), and the later dates had been seen before this one was picked.
+- C letters back without the new order: 2-picks 39/124 -> 40/127, all sizes 88/579 -> 88/585, and 65/441 -> 57/439 on the earlier dates. So one switch holds both, and a missing or
+  damaged record file turns both off.
+- Tried and left out: the sportsbooks' chance as part of the order, a least chance per leg so that thin days build fewer slips, a prop on at most two slips. No clear gain from any of them.
+- Not covered: tennis (PrizePicks lines ended Dec 6), LoL and Dota keep today's order. The record ends on Dec 21 and nothing refreshes it by itself: scripts/make_slip_order_pp.py.
+- **Off:** `SLIP_PP_RECORD=0` on the web service (exactly the rules of before), or SLIP_QUALITY_V2=0 for every leg rule. Scripts: cs2_scout_ops/logs/pp_slips_1222.
+
 ## 2026-12-22 · ungate-1222: no waiting periods; the averaged tennis chance; college football from starts (owner directive; branch `claude/ungate-models-1222`, NOT deployed)
 
 - **Owner, 2026-12-22 (verbatim):** "whatever release gates you have up i need you to GET RID OF THEM ALL". Upgrades that did better on past results go on; the ones that did worse stay off.

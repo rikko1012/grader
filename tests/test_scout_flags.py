@@ -27,7 +27,7 @@ SCOUT_WB_POLISH SCOUT_WB_ALERTS SCOUT_ROLE_WEEK NBA_ASSISTS_CAL2 SOCCER_GA_PRIOR
 SCOUT_AI_SHIELD SCOUT_HSTS""".split()
 # 2026-12-22: the parts of SLIP_QUALITY_V2 each got their own switch; their code default was already on.
 _i = WEB_START.index("SLIP_QUALITY_V2") + 1
-WEB_START[_i:_i] = ["SLIP_DROP_C", "SLIP_SKIP_MARKETS", "SLIP_BOOK_CHECK", "SLIP_FILL_EMPTY", "SLIP_RANK_C1"]
+WEB_START[_i:_i] = ["SLIP_DROP_C", "SLIP_PP_RECORD", "SLIP_SKIP_MARKETS", "SLIP_BOOK_CHECK", "SLIP_FILL_EMPTY", "SLIP_RANK_C1"]
 WEB_RENDER = ["SCOUT_AUDIT1215_DOTAPLAT", "SCOUT_AUDIT1215_LOLCONFIRM", "SCOUT_AUDIT1215_POOLMATCH"]
 
 # (service, switch) set where nothing reads it. Harmless today; a new one must not join without a reason.

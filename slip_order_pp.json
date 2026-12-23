@@ -1,0 +1,88 @@
+{
+ "version": "po-1",
+ "first_day": "2026-10-11",
+ "last_day": "2026-12-21",
+ "prior": 30,
+ "centre": 0.54,
+ "own": 0.6,
+ "records": {
+  "cs2": {
+   "hs|map1": {
+    "over": [19, 49],
+    "under": [32, 67]
+   },
+   "hs|maps12": {
+    "over": [211, 391],
+    "under": [293, 506]
+   },
+   "hs|maps13": {
+    "over": [6, 11],
+    "under": [15, 24]
+   }
+  },
+  "nba": {
+   "assists|full_game": {
+    "over": [123, 253],
+    "under": [150, 284]
+   },
+   "rebounds|full_game": {
+    "over": [75, 129],
+    "under": [333, 582]
+   },
+   "threes|full_game": {
+    "over": [78, 154],
+    "under": [139, 244]
+   }
+  },
+  "nfl": {
+   "rec|full_game": {
+    "over": [20, 35],
+    "under": [76, 144]
+   }
+  },
+  "soccer": {
+   "attempted_dribbles|full_game": {
+    "over": [56, 78],
+    "under": [16, 26]
+   },
+   "clearances|full_game": {
+    "over": [13, 30],
+    "under": [48, 75]
+   },
+   "crosses|full_game": {
+    "over": [18, 30],
+    "under": [12, 20]
+   },
+   "fantasy_outfield|full_game": {
+    "over": [24, 48],
+    "under": [96, 151]
+   },
+   "goals|full_game": {
+    "under": [0, 1]
+   },
+   "passes_attempted|full_game": {
+    "over": [92, 184],
+    "under": [249, 424]
+   },
+   "saves|full_game": {
+    "over": [43, 91],
+    "under": [55, 104]
+   },
+   "shots|full_game": {
+    "over": [26, 62],
+    "under": [148, 229]
+   },
+   "shots_assisted|full_game": {
+    "under": [41, 81]
+   },
+   "shots_on_target|full_game": {
+    "over": [8, 17],
+    "under": [32, 44]
+   },
+   "tackles|full_game": {
+    "over": [0, 2],
+    "under": [16, 24]
+   }
+  }
+ }
+}
