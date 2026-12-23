@@ -941,6 +941,16 @@ def cmd_books(a, con):
     budget = book_worker.TimeBudget()
     resolvers = _BookResolvers(con, now_utc())
     leagues = list(a.leagues)
+    if leagues and os.getenv("SPORTS_SUPPLEMENTAL_BOOKS") != "0" and os.getenv("SCOUT_RESEARCH_1220") != "0":
+        try:                                        # books-turn-1223: the other leagues first, when they were left out for a while
+            _check_budget()
+            from .books import supplemental_leagues
+            with _COLLECT_LOCK:
+                early = supplemental_leagues.turn(budget)
+            if early:
+                out["supplemental_turn"] = early
+        except Exception as exc:                    # noqa: BLE001 - never in the way of the ordinary passes (a full store stops them itself)
+            out["supplemental_turn"] = {"state": "unavailable", "reason": type(exc).__name__}
     if os.environ.get("SPORTS_HARDROCK_RELAY") == "1":
         # Local, bounded transport import before any external book call. Keep its report separate
         # so an empty/failed relay cannot suppress the normal pair/other league passes.
