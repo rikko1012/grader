@@ -291,6 +291,8 @@
       title.before(toggle);
       board.addEventListener('change',function (e) { if (e.target.id === 'hub-sort') phoneTools(); });
     }
+    /* the research bar is put in front of the title too: whichever came first, this row sits under it, against the title */
+    if (toggle.nextElementSibling !== title) title.before(toggle);
     var active = board.querySelector('.h-viewmode [aria-pressed=true]');
     var label = (active && active.dataset.id === 'games' ? 'By game · ' : '') + sort.selectedOptions[0].textContent;
     if (toggle.firstChild.textContent !== label) toggle.firstChild.textContent = label;
