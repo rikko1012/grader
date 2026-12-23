@@ -185,8 +185,13 @@ class Candidate:
             m &= np.isfinite(fr.gw)
         rows = fr.gi[m]
         X = self._gX(rows, fr.gn[m], fr.gw[m] if self.variant == "W" else None)
-        return {s: lpf.fit_booster(X, fr.gy[s][m], self.names(), self.rounds, self.params,
-                                   init=self.off[s][rows] if self.offset else None) for s in D.STATS}
+        out = {}
+        for s in D.STATS:
+            pr = self.params if self.params is not None else (lpf.LGB_PARAMS_ASSISTS if s == "assists" else lpf.LGB_PARAMS)
+            rd = lpf.N_ROUNDS_ASSISTS if (self.params is None and s == "assists" and self.rounds == lpf.N_ROUNDS) else self.rounds
+            out[s] = lpf.fit_booster(X, fr.gy[s][m], self.names(), rd, pr,
+                                     init=self.off[s][rows] if self.offset else None)
+        return out
 
     def _pred(self, b, X, s, idx):
         if not self.offset:

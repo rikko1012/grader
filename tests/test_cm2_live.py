@@ -37,7 +37,7 @@ def live(monkeypatch, T):  # noqa: F811
 def test_cm2_replaces_the_projection_and_keeps_perf2_beside_it(live):
     pf = cs2_scout._cm2_live(_out(), PB, DAY, "online")
     ref = cm2.projection(live, [PLAYER], TEAM, OPP, DAY, False)
-    assert pf["version"] == "perf-cm2" and pf["lambda"] == pf["lambda_kills"] == ref["lambda"] and pf["sd"] == ref["sd"]
+    assert pf["version"] == cs2_scout.CM2_LIVE_VERSION and pf["lambda"] == pf["lambda_kills"] == ref["lambda"] and pf["sd"] == ref["sd"]
     assert pf["perf2"]["version"] == "perf-2" and pf["perf2"]["lambda"] == 30.0 and pf["perf2"]["sd"] == 7.0
     # the same arithmetic as the shadow record at any line
     assert abs(cm2.forecast(ref["features"], 20.5)["lambda"] - ref["lambda"]) < 1e-12
@@ -68,15 +68,15 @@ def test_only_maps_1_2_on_the_hltv_route(live, monkeypatch, prop, scope, route):
     monkeypatch.setattr(perf_live, "projection", lambda *a, **k: _out())
     monkeypatch.setattr(cs2_scout, "match_day", lambda s: DAY)
     pf = cs2_scout._perf_input_once(dict(PB), SimpleNamespace(prop=prop, opponent="Opp", match_start=None), scope)
-    assert pf["version"] == ("perf-cm2" if route == "cm2" else "perf-2")
+    assert pf["version"] == (cs2_scout.CM2_LIVE_VERSION if route == "cm2" else "perf-2")
 
 
 def test_the_grader_grades_on_cm2_and_says_so(live):
     d = _base()
     pf = cs2_scout._cm2_live(dict(d["perf"], hltv_player_ids=[PLAYER], hltv_opp_team=OPP), PB, DAY, "online")
     g = grader.grade_leg(dict(copy.deepcopy(d), perf=pf, prop="kills", scope="12"))
-    assert g["projection_source"] == "perf-cm2" and g["lambda_final"] == round(pf["lambda"], 2)
-    assert any(f.startswith(f"Projection {pf['lambda']:.1f} from the complete model (perf-cm2") and
+    assert g["projection_source"] == cs2_scout.CM2_LIVE_VERSION and g["lambda_final"] == round(pf["lambda"], 2)
+    assert any(f.startswith(f"Projection {pf['lambda']:.1f} from the complete model ({cs2_scout.CM2_LIVE_VERSION}") and
                f"perf-2 projected {d['perf']['lambda']:.1f}" in f for f in g["flags"])
 
 
@@ -103,7 +103,7 @@ def test_an_opponent_outside_n0_is_found_by_the_shadows_rule(live):
     """perf_live gives no opponent id when all his maps sit outside N0; cm-2 (full history) takes the canonical id by name,
     exactly as perf_shadow.build does for the cm-2 record."""
     r = cs2_scout._cm2_live(dict(_out(), hltv_opp_team=None), PB, DAY, "online", "Opp")
-    assert r["version"] == "perf-cm2" and r["lambda"] == cm2.projection(live, [PLAYER], TEAM, OPP, DAY, False)["lambda"]
+    assert r["version"] == cs2_scout.CM2_LIVE_VERSION and r["lambda"] == cm2.projection(live, [PLAYER], TEAM, OPP, DAY, False)["lambda"]
     assert cs2_scout._cm2_live(dict(_out(), hltv_opp_team=None), PB, DAY, "online", "Unknown")["version"] == "perf-2"
 
 
@@ -127,21 +127,28 @@ def test_hs_maps_1_2_on_cm2_kills_hs_cm2(live, monkeypatch):
     pf = cs2_scout._cm2_live(out, PB, DAY, "online", "Opp", "hs")
     ref = cm2.projection(live, [PLAYER], TEAM, OPP, DAY, False)
     hsr = cm1.hs_ratio(ref["inputs"])
-    assert pf["version"] == "perf-cm2" and pf["lambda_kills"] == ref["lambda"] and pf["hs_per_kill"] == hsr
+    assert pf["version"] == cs2_scout.CM2_LIVE_VERSION and pf["lambda_kills"] == ref["lambda"] and pf["hs_per_kill"] == hsr
     assert pf["spread_c_kills"] == cm2.FIT["spread_c"] and abs(pf["lambda"] - ref["lambda"] * hsr) < 1e-12
     assert pf["perf2"]["hs_per_kill"] == 0.5 and pf["perf2"]["lambda_kills"] == 30.0 and pf["perf2"]["spread_c_kills"] == 1.3
     d = _base()
     g = grader.grade_leg(dict(copy.deepcopy(d), perf=pf, prop="hs", scope="12", line=10.5))
-    assert g["projection_source"] == "perf-cm2"
+    assert g["projection_source"] == cs2_scout.CM2_LIVE_VERSION
     o, u, _ = perf.hs_probs(ref["lambda"], "12", hsr, 10.5, c=cm2.FIT["spread_c"])
-    assert abs(g["p_more"] - round(o / (o + u), 3)) < 1e-9
+    raw_p = o / (o + u)
+    if cs2_scout.CM2_LIVE_VERSION == "perf-cm3":
+        import math as _m
+        _pc = min(max(raw_p, 1e-4), 1.0 - 1e-4)
+        exp_p = 1.0 / (1.0 + _m.exp(-0.72538 * _m.log(_pc / (1.0 - _pc))))
+    else:
+        exp_p = raw_p
+    assert abs(g["p_more"] - round(exp_p, 3)) < 1e-9
     assert any("headshots per kill" in f for f in g["flags"])
 
 
 def test_hs_rollback_flag_keeps_perf2(live, monkeypatch):
     monkeypatch.setattr(cs2_scout, "CM2_HS_LIVE", False)
     assert cs2_scout._cm2_live(_out(), PB, DAY, "online", "Opp", "hs") == _out()
-    assert cs2_scout._cm2_live(_out(), PB, DAY, "online", "Opp", "kills")["version"] == "perf-cm2"
+    assert cs2_scout._cm2_live(_out(), PB, DAY, "online", "Opp", "kills")["version"] == cs2_scout.CM2_LIVE_VERSION
 
 
 def test_no_team_lookup_when_cm2_cannot_forecast(live, monkeypatch):

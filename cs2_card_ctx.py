@@ -95,7 +95,7 @@ def build(res):
         "match": {"event": nm.get("event"), "bo": nm.get("bo"), "maps": list(nm.get("maps") or [])[:5], "opponent": nm.get("opponent"),
                   "opponent_country": (res.get("opponent_nationality") or {}).get("label")},
         "p_win": _num((g.get("detail") or {}).get("p_win")) if g.get("market_quality") not in ("NO MARKET", "NONE") else None,
-        "used": list(USED_CM2 if src == "perf-cm2" else USED_PERF if src and not src.startswith("legacy") else ()),
+        "used": list(USED_CM2 if src in ("perf-cm2", "perf-cm3") else USED_PERF if src and not src.startswith("legacy") else ()),
         "source": src or None,
     }
 

@@ -26,7 +26,7 @@ VERSION_BASE = "vm-1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 PARAMS_PATH = os.path.join(HERE, "vm1_params.json")
 MAPS = {"1": 1, "12": 2, "123": 3}
-SOURCES = ("perf-2", "perf-2-bo3", "perf-cm2")
+SOURCES = ("perf-2", "perf-2-bo3", "perf-3", "perf-3-bo3", "perf-cm2", "perf-cm3")
 CAP = rm.CAP
 MAX_OT = 8                 # overtime periods enumerated (mass beyond is ~1e-7 and renormalised away)
 SEQ_MASS_MIN = 0.98        # the listed sequences must cover >= 98%: call veto_model.predict(top=250) for BO1/BO3, top=2520 for BO5
@@ -276,7 +276,7 @@ def _rho(scope, src, P):
     if scope == "1":
         return P["rho"]["1_p2"]
     if scope == "12":
-        return P["rho"]["12_cm2" if src == "perf-cm2" else "12_p2"]
+        return P["rho"]["12_cm2" if src in ("perf-cm2", "perf-cm3") else "12_p2"]
     return P["rho"]["123_p2"]
 
 

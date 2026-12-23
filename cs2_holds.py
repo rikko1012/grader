@@ -74,7 +74,7 @@ def freshness(now=None):
 def cm2_stale(g, now=None):
     """A perf-cm2 grade while the live tables are past CM2_MAX_AGE_H (or of unknown age). False when the switch is off."""
     lim = max_age_h()
-    if lim is None or not str((g or {}).get("projection_source") or "").startswith("perf-cm2"):
+    if lim is None or not str((g or {}).get("projection_source") or "").startswith(("perf-cm2", "perf-cm3")):
         return False
     age = tables_age_h(_meta(), now)
     return age is None or age > lim

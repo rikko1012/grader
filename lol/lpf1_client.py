@@ -20,7 +20,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "lpf-2"
+VERSION = "lpf-3"
 REPO = Path(__file__).resolve().parents[1]
 ARTIFACT = Path(__file__).resolve().with_name("lpf1_model.json.gz")
 STATS = ("kills", "assists", "deaths")

@@ -17,7 +17,7 @@ def apply(d, recheck=None):
         return
     prop = d.get("prop")
     pf = d.get("perf")
-    if (prop not in ("kills", "hs") or not isinstance(pf, dict) or pf.get("version") != "perf-cm2"
+    if (prop not in ("kills", "hs") or not isinstance(pf, dict) or pf.get("version") not in ("perf-cm2", "perf-cm3")
             or pf.get("error") or pf.get("match_context") or d.get("hltv_transient")):
         return
     price = d.get("p_team_market")
