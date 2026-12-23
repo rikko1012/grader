@@ -613,6 +613,10 @@
   const gaGuards = () => R.me?.features?.ga_guards === true;
   const gaRow = (r) => { const s = (r && r.scout) || {}; return !!(s.ga || s.no_stake === 'grade_only' || (r && r.research_only && r.slip_ok !== true)); };
   const gaBlocked = (r) => gaGuards() && gaRow(r);
+  /* gen-1 (features.gen_all; rollback SCOUT_GEN_ALL_SPORTS=0): in the newer sports the generator picks from the board's own grades, so
+     a slip takes these rows there. Alerts, highlights and the released sports keep gaBlocked. */
+  const newerGen = (r) => R.me?.features?.gen_all === true && !!R.me.features.new_sports?.[r && r.sport];
+  const autoBlocked = (r) => gaBlocked(r) && !(newerGen(r) && layerLeg(r));
   function addRefusal(rec, side) {
     const open = layerLeg(rec);                /* et-1: the every-line layer's grade is a slip pick; each older reason below stays for every other row */
     if (!open && rec.scout?.ga && rec.slip_ok === false && rec.manual_track !== true) return 'Model grade only. This line is excluded from slips.';
@@ -736,7 +740,7 @@
               || (l.stat != null && l.stat !== r.market.stat)
               || (l.period != null && l.period !== r.market.period)
               || (l.player_key != null && l.player_key !== r.player.key)
-              || r.scout?.chance_withheld || (R.me?.features?.ga_guards && gaBlocked(r))) return null;
+              || r.scout?.chance_withheld || (R.me?.features?.ga_guards && autoBlocked(r))) return null;
           return r;
         });
         if (recs.some((r) => !r)) {                       /* the page's board copy is older than the server's: reload, then ask again */
@@ -786,12 +790,13 @@
       picked = picked.filter((s) => s.legs.every((l) => { const r = R.boards[l.sport]?.recs?.get(offerKey(l.book, l.row_id)); return !r || (r.offer.line === l.line && r.offer.revision === l.rev); }));
     }
     const missing = count - picked.length;
+    const said = last && typeof last.note === "string" ? last.note.slice(0, 600) : "";      /* gen-1: the server's one sentence on a ticked sport that came up short */
     const short = missing > 0 ? (stopped ? `${missing} of ${count} slips ${missing === 1 ? "is" : "are"} missing. ${stopped}` : note || (last && last.shortage) || "Fewer valid slips than asked with these settings.") : "";
     /* R1 2026-11-30: built_at is the SERVER's build time and snapshots the board build each sport's pool came from, both kept with the
        saved batch so its status (batchStatus) never rests on this device's clock. created_at stays for batches saved before. */
     const P = last && last.pool;
     return { version: 1, generator: last ? last.version : null, created_at: new Date().toISOString(), built_at: (last && typeof last.built_at === "string") ? last.built_at : null,
-      snapshots: P && isObj(P.snapshots) ? P.snapshots : null, options: opts, slips: picked, note: short, ...(!picked.length && last?.mode?.other_app ? { otherApp: last.mode.other_app } : {}), ...(!picked.length && last?.mode?.blocked ? { blocked: String(last.mode.blocked) } : {}),
+      snapshots: P && isObj(P.snapshots) ? P.snapshots : null, options: opts, slips: picked, note: said && !picked.length ? said : [short, said].filter(Boolean).join(" "), ...(!picked.length && last?.mode?.other_app ? { otherApp: last.mode.other_app } : {}), ...(!picked.length && last?.mode?.blocked ? { blocked: String(last.mode.blocked) } : {}),
       pool: P ? { legs: P.legs, matches: P.matches, markets: P.markets || [], ...(isObj(P.excluded) ? { excluded: P.excluded } : {}), ...(Array.isArray(P.unavailable) ? { unavailable: P.unavailable } : {}),
         ...(Array.isArray(P.stages) ? { stages: P.stages } : {}), ...(isObj(P.eligible) ? { eligible: P.eligible } : {}) } : null };
   }
@@ -885,7 +890,7 @@
            percentage on held rows, Auto-build included). The held line keeps its line and the hold reason. */
         const held = !!(row && row.scout && row.scout.chance_withheld);
         if ((Number.isFinite(t) && t <= now) || (row && (row.event.status === "started" || (Number.isFinite(rowAt) && rowAt <= now))) || (got && got.state === "started")) st = "started";
-        else if (held || (row && R.me?.features?.ga_guards && gaBlocked(row))) st = "refused";
+        else if (held || (row && R.me?.features?.ga_guards && autoBlocked(row))) st = "refused";
         else if (got && got.state === "retry") st = "unknown";      /* the server could not check this leg: nothing is claimed either way */
         else if (got) { st = got.state; from = got.from; to = got.to; }
         else if (row) {
@@ -953,7 +958,7 @@
     }
     const rec = R.boards[rep.sport]?.recs?.get(offerKey(rep.book, rep.row_id));
     if (!rec || started(rec)) { say("That line has left the board."); return; }
-    if (gaGuards() && (gaRow(rec) || !rec.offer[rep.side]?.offered || rec.scout?.offer_fact?.actionable === false)) {
+    if (gaGuards() && (autoBlocked(rec) || !rec.offer[rep.side]?.offered || rec.scout?.offer_fact?.actionable === false)) {
       say("That replacement is no longer eligible. Refresh your slip."); return;
     }
     const old = T.legs[i], next = makeLeg(rec, rep.side);
@@ -1304,12 +1309,12 @@
   }
   /* combined-1204 fix 1c: the draft leg's line is held now (its live record withholds the chance) */
   /* a pick Auto-build can put on a slip by its grade and stake (slip_quality.exclusion's own cut): what "Build around this" is offered on */
-  const buildable = (r) => { const s = r && r.scout; if (!s || s.letter_held || s.hold || gaBlocked(r)) return false;
+  const buildable = (r) => { const s = r && r.scout; if (!s || s.letter_held || s.hold || autoBlocked(r)) return false;
     if (gaGuards() && (!r.offer?.[s.side]?.offered || s.offer_fact?.actionable === false)) return false;
     /* the server's own stake cut (slip_quality.exclusion): CS2 needs a stake; elsewhere only a marked 0U side (no_stake) is out. Every NBA and
        NFL letter carries "Stakes remain 0", so reading units there hid Build around this on every one of them */
     const u = r.sport !== "cs2" ? (s.no_stake ? 0 : null) : "units_model" in s ? s.units_model : s.units;
-    if (["soccer", "tennis", "dota"].includes(r.sport) && !(r.offer?.over?.offered && r.offer?.under?.offered)) return false;   /* the server never uses a one-sided line there */
+    if ((["soccer", "tennis", "dota"].includes(r.sport) || newerGen(r)) && !(r.offer?.over?.offered && r.offer?.under?.offered)) return false;   /* the server never uses a one-sided line there */
     const v2 = R.me?.features?.slip_rules, research = r.sport === "nba" || r.sport === "nfl";   /* slip_quality.page_rules: the server's own cut */
     if (v2) {
       if ((v2.skip || []).some(([sp, st, pr]) => sp === r.sport && st === r.market?.stat && (pr == null || pr === r.market?.period))) return false;
@@ -2257,7 +2262,7 @@
       /* a file that did not arrive is asked for under another address: a browser may remember that the first one failed */
       const hub = await patiently(async (n) => n ? await import("/upgrade/hub.js?r=" + n) : await import("/upgrade/hub.js"), (e) => e instanceof TypeError && navigator.onLine !== false);
       HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        research, researchDoc, cachedResearch, chartSvg, addLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, layerLeg, noScore, gaRow, gaBlocked, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        research, researchDoc, cachedResearch, chartSvg, addLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, layerLeg, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     // Let the hub claim its routes first. The classic summary can then load
