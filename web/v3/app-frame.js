@@ -386,8 +386,9 @@
     settle(r);
   }
   function sortButton(sec) {
-    /* board.js makes this button in the iPhone app; opened from the home screen there is none, so the same one is made here */
-    if (sec.querySelector('.pg-board-tools') || root.hasAttribute('data-pg-iphone')) return;
+    /* board.js makes this button in the iPhone app, and on every phone with the new card (cards-1223); opened from the home screen
+       without it there is none, so the same one is made here */
+    if (sec.querySelector('.pg-board-tools') || root.hasAttribute('data-pg-iphone') || root.getAttribute('data-pg-cards') === '1') return;
     var b = make('button', 'pg-board-tools', '<span></span><strong>Board tools</strong>');
     b.setAttribute('aria-expanded', 'false');
     b.addEventListener('click', function () { b.setAttribute('aria-expanded', String(b.getAttribute('aria-expanded') !== 'true')); });
@@ -421,6 +422,7 @@
     if (!sec || !tb || box) return;
     box = make('div', 'af-controls');
     sec.insertBefore(box, sec.firstChild);
+    sec.setAttribute('data-af-frame', '');      /* cards-1223.css and board.js leave a head with this mark to the app */
     take(tb, box);
     refineB = refineB || make('button', 'af-refine', ICON.refine + '<span>Refine</span><b></b>');
     refineB.setAttribute('data-af', 'refine'); refineB.setAttribute('aria-haspopup', 'dialog'); refineB.setAttribute('data-tour-anchor', 'board-filters');
@@ -465,7 +467,7 @@
     giveBack();
     if (refineB) refineB.remove();
     if (cancel) cancel.remove();
-    if (box) { box.remove(); box = null; away = false; }
+    if (box) { box.parentNode.removeAttribute('data-af-frame'); box.remove(); box = null; away = false; }
     root.removeAttribute('data-af-wait');
     early();
     helpDot();
