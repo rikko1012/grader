@@ -336,7 +336,7 @@ def test_generate_is_whole_above_the_bottom_bar_whatever_stands_over_it(app, w, 
         p.evaluate("n => { document.querySelector('#hub-build-modes').style.marginTop = n + 'px'; }", push)
         still(p)
         b, bar = p.locator("#hub-generate").bounding_box(), p.locator(".sc-v3-tabs").bounding_box()
-        assert b["y"] >= 52 and b["y"] + b["height"] <= bar["y"] + .5, (push, b, bar)
+        assert b["y"] >= 52 and 0 <= bar["y"] - b["y"] - b["height"] <= 16, (push, b, bar)      # whole, and resting on the bar
         assert p.evaluate("(() => { const n = document.querySelector('#hub-generate'), r = n.getBoundingClientRect(); return n.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 4)); })()")
     assert not p.errors
 
