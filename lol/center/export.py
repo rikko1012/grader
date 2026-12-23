@@ -43,16 +43,16 @@ def rows(con):
     """(game rows as dicts, player rows as tuples in history.PLAYER_COLS order, counts). 2026-10-18 memory: the export took
     the LoL worker from ~90 MB to a 532 MB peak (the container reached 2,100 of 2,147 MB) because every player row was held
     three times at once - the grouped source rows, the output dicts and a full tuple list per database write. Source rows
-    are now released as they are used, output rows are tuples, and the writes stream them. The rows written are identical."""
+    are now read game by game (Dec 23, 2026; the key order (game, player) is the order they always had), output rows are tuples
+    that share repeated names, and the writes stream them. The rows written are identical."""
     from .. import history
     label = _labels(con)
     league_of = _league(con)
-    series = {r["sid"]: dict(r) for r in con.execute("SELECT * FROM c_series")}
+    series = {r["sid"]: dict(r) for r in con.execute("SELECT sid, best_of, flags, source, tournament, tournament_page FROM c_series")}
     counts = Counter()
     games, players = [], []
-    pg_by = {}
-    for r in con.execute("SELECT * FROM c_player_games ORDER BY gid"):
-        pg_by.setdefault(r["gid"], []).append(dict(r))
+    known = {}
+    one = lambda v: known.setdefault(v, v)             # one copy of a name that stands in thousands of rows
     for g in con.execute("SELECT * FROM c_games ORDER BY start_utc"):
         g = dict(g)
         flags = json.loads(g.get("flags") or "[]")
@@ -87,8 +87,8 @@ def rows(con):
             counts["games_winner_unresolved"] += 1
         kills = {g["team1"]: g["team1_kills"], g["team2"]: g["team2_kills"]}
         keys_used = set()
-        for p in pg_by.pop(g["gid"], []):              # released as it is used (2026-10-18 memory)
-            pid = store.canonical_id(con, p["pid"])
+        for p in con.execute("SELECT * FROM c_player_games WHERE gid = ? ORDER BY pid", (g["gid"],)):
+            pid = one(store.canonical_id(con, p["pid"]))
             # the history's key is (game, name key): a blank name or two players with the same name in one game get the
             # internal id instead (2026-10-17: the export failed on such a game) - lookups by id are unaffected
             pkey = history.player_key(p["name_shown"] or label(pid))
@@ -97,10 +97,10 @@ def rows(con):
                 pkey = f"{pkey}#{pid}" if pkey else pid
             keys_used.add(pkey)
             row = {"game_key": g["gid"], "player_key": pkey,
-                   "player": p["name_shown"] or label(pid), "player_id": pid, "team": label(p["tid"]),
-                   "team_id": store.canonical_id(con, p["tid"]), "opponent": label(p["opp_tid"]),
-                   "opponent_id": store.canonical_id(con, p["opp_tid"]), "side": (p["side"] or "").lower() or None,
-                   "role": ROLE.get(p["role"]), "champion": p["champion"], "kills": p["kills"], "deaths": p["deaths"],
+                   "player": one(p["name_shown"] or label(pid)), "player_id": pid, "team": label(p["tid"]),
+                   "team_id": one(store.canonical_id(con, p["tid"])), "opponent": label(p["opp_tid"]),
+                   "opponent_id": one(store.canonical_id(con, p["opp_tid"])), "side": one((p["side"] or "").lower() or None),
+                   "role": ROLE.get(p["role"]), "champion": one(p["champion"]), "kills": p["kills"], "deaths": p["deaths"],
                    "assists": p["assists"], "cs": p["cs"], "gold": p["gold"], "team_kills": p["team_kills"],
                    "opp_kills": kills.get(p["opp_tid"]), "win": p["win"] if verified else None, "duration_s": g["length_s"],
                    "match_key": g["sid"], "game_number": g["game_n"], "best_of": s.get("best_of"),
