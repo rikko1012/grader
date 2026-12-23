@@ -86,6 +86,15 @@ def _find(srv, sport, book, rid):
     return {"rec": x["rec"], "snap": snap, "x": x, "listing": False, "key": None}
 
 
+def one_side(rec):
+    """A soccer line Underdog sells on Grader's side alone, with a stake and a result that can be read (slip_ok). Its letter is the soccer
+    model's own, so it carries no mark of the every-line layer; it goes on a slip by the same rule as the marked ones beside it."""
+    sc, o = rec.get("scout") or {}, rec.get("offer") or {}
+    offered = [s for s in ("over", "under") if (o.get(s) or {}).get("offered")]
+    return (rec.get("sport") == "soccer" and o.get("platform") == "underdog" and rec.get("slip_ok") is True and offered == [sc.get("side")]
+            and not sc.get("hold") and not sc.get("chance_withheld"))
+
+
 def member_record(srv, sport, rec, snap=None):
     """The record as the board shows it (held rows first, as _member_body does), or None when the every-line layer left it alone."""
     import self_audit
@@ -94,7 +103,8 @@ def member_record(srv, sport, rec, snap=None):
     if self_audit.held_record(sport, rec):
         rec = self_audit.hide(json.loads(json.dumps(rec, default=str)), self_audit.holds_of(sport).get(self_audit.rkey(rec)))
     new = grade_every.member_row(sport, rec)
-    return new if (new.get("scout") or {}).get("ga") == grade_every.MARK and (new["scout"].get("units") or 0) > 0 else None
+    sc = new.get("scout") or {}
+    return new if (sc.get("ga") == grade_every.MARK or one_side(new)) and (sc.get("units") or 0) > 0 else None
 
 
 def _warm(srv, sport, snap):
