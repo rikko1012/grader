@@ -3250,6 +3250,8 @@ def memprof(action):
         return {"memory": _memory_report(), "history": list(membudget.HISTORY)}
     if action == "exceptions":
         return {"memory": _memory_report(), **_scan_exceptions()}
+    if action == "map":                           # Dec 23, 2026: what holds the memory, store by store (made in the background)
+        return __import__("memmap").view(str(BASE))
     if action == "containers":
         return {"memory": _memory_report(), "containers": _scan_containers()}
     if action == "stop":
@@ -8399,6 +8401,8 @@ if __name__ == "__main__":
     threading.Thread(target=__import__("board_first").warm_boot, args=(sys.modules[__name__], __import__("workspace_api")._first_board),
                      daemon=True, name="board-first-warm").start()
     threading.Thread(target=__import__("workspace_api").autobuild_warm_forever, args=(sys.modules[__name__],), daemon=True, name="autobuild-warm").start()
+    # spent-1223 (SCOUT_SPENT): copies made from a board that has been replaced leave memory within half a minute, not when somebody asks again
+    threading.Thread(target=__import__("spent").run_forever, args=(sys.modules[__name__],), daemon=True, name="spent-copies").start()
     # potd-1 (SCOUT_POTD): the Pick of the Day pass - chooses, freezes and settles each sport's POTD from the boards' own snapshots,
     # every few minutes, never on a member request (the route reads the frozen store only). Off = the thread idles.
     __import__("potd").start(sys.modules[__name__], ready=lambda: WARM_START["finished"])

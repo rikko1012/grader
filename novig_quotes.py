@@ -25,7 +25,7 @@ from scripts import novig_coverage as nv
 
 
 ROOT = "https://api.novig.com/v3/public/catalog/"
-TTL = 180
+TTL = 300                 # seconds a price counts after its read. 180 (Dec 22) left no room for one late read of a 90 s turn: every row left the board
 POLL = 90
 MAX_PAGES = 3
 PAGE_BYTES = 8_000_000
@@ -340,7 +340,7 @@ def _swap(sports, data, error, now):
                 n = SLOTS[sport].get("fail", 0) + 1
                 delay = max(error.delay, min(3600, POLL * 2 ** min(5, n-1)))
                 if error.code == "budget" and keep_on():
-                    delay = POLL                        # our own clock ran out, nobody refused: the ordinary turn, never a longer pause
+                    delay = 30 if n == 1 else POLL      # our own clock ran out, nobody refused: once more soon, then the ordinary turn
                 held = SLOTS[sport].get("data")
                 if error.code in ("http_401", "http_403"):
                     delay = max(delay, 21600)
