@@ -204,6 +204,16 @@ def test_two_picks_on_a_slip_never_carry_the_same_label(on, monkeypatch):
     assert not re.search(r", (?:game|match) \d", " ".join(x for v in slips().values() for x in v))
 
 
+def test_the_counters_never_say_that_only_some_lines_are_graded(on, monkeypatch):
+    s = part(home(on), "auto-build")
+    assert s.count("<span>fit this build</span>") == 4 and "eligible" not in s
+    monkeypatch.setenv(landing_1223.NAMES, "1")
+    assert part(home(on), "auto-build").count("<span>fit this build</span>") == 4
+    monkeypatch.setenv(FLAG, "0")                                       # the page of before keeps its own words
+    s = part(home(on), "auto-build")
+    assert "<span>graded and eligible</span>" in s and "fit this build" not in s
+
+
 def test_without_the_tours_slip_starting_soon_is_left_out(on, monkeypatch, tmp_path):
     monkeypatch.setattr(landing_1223, "SOON", tmp_path / "none")
     s = home(on)

@@ -65,6 +65,7 @@ NAMES = "SCOUT_LANDING_NAMES"
 SOON = ROOT / "web" / "tour" / "day.json"                    # the same morning's Starting soon slip without CS2 kills: the tour shows it too
 HELD = (("cs2", "Kills"),)                                   # Auto-build takes no CS2 kills since Dec 18 (letter_containment.SEL_STATS)
 APP, BOOK = "Pick’em app", "Sportsbook"
+FITS = "fit this build"                                      # under the second counter: every line read has a grade, these also fit the build's rules
 APPS = ("prizepicks", "underdog", "sleeper", "splash", "hotstreak", "dabble", "epick")
 NOBODY = "any pick’em app, sportsbook, league or team"       # the footer's "Not affiliated with"
 POS = {"PG": "Point guard", "SG": "Shooting guard", "SF": "Small forward", "PF": "Power forward", "C": "Center", "QB": "Quarterback",
@@ -155,7 +156,7 @@ def examples(doc):
                 b = {**b, **json.loads(SOON.read_text(encoding="utf-8"))["soon"]} if b["id"] == "soon" else {"id": b["id"], "shows": SHOWS[b["id"]]}
             except (OSError, KeyError, ValueError):
                 continue                                                                        # nothing true to show: the build is left out
-        builds.append(b)
+        builds.append({**b, "fits": FITS})
     builds.sort(key=lambda b: b["id"] != "top")                                                 # a real slip is open first
     doc = {**doc, "builds": builds}
     if names_on():

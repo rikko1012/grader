@@ -225,7 +225,7 @@ def builds(esc, doc, ap):
                    "soon": f'Games in the next {b.get("pick", "")}', "top": "Highest ranked for these settings",
                    "mixed": _list([m2.LABEL[s] for s in dict.fromkeys(x["sport"] for x in b["legs"])])}[b["id"]]
             body = (head.format(esc(sub))
-                    + f'<ol class="ab-fn"><li><b data-n="{int(b["seen"])}">{int(b["seen"]):,}</b><span>lines read on {esc(b.get("on") or label[b["app"]])}</span></li><li><b data-n="{int(b["fit"])}">{int(b["fit"]):,}</b><span>graded and eligible</span></li>'
+                    + f'<ol class="ab-fn"><li><b data-n="{int(b["seen"])}">{int(b["seen"]):,}</b><span>lines read on {esc(b.get("on") or label[b["app"]])}</span></li><li><b data-n="{int(b["fit"])}">{int(b["fit"]):,}</b><span>{esc(b.get("fits") or "graded and eligible")}</span></li>'
                       f'<li><b data-n="{len(b["legs"])}">{len(b["legs"])}</b><span>picks on this slip</span></li></ol>'
                     + f'<div class="ab-lg{" lk" if pairs else ""}">{arcs}<ul>{legs}</ul></div>{why}')
         pan += f'<div class="ab-p" id="ab-p-{b["id"]}" role="group" aria-label="{esc(name)}: saved example" data-b="{b["id"]}" style="--h:{hue}"{"" if first else " hidden"}>{body}</div>'
