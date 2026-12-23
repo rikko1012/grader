@@ -617,12 +617,16 @@ def _cs2_feeds_read():
                 and now - max(pp["at"], pp["tried"]) < prizepicks.next_wait(now))
 
 
-def boot_order():
+def boot_order(srv):
     """New-sport boards first (they are what /me waits for), then CS2, LoL, soccer / tennis, NBA, NFL. Never Dota: its history reads an
-    outside source, and it is brought when a member opens it."""
+    outside source, and it is brought when a member opens it. Only what every member sees (workspace_api.access): with the sports
+    switches off or on "owner" nothing of sports is read here, and LoL only once it is released."""
     import workspace_api as wa
+    if (os.environ.get("SPORTS_UI", "").strip().lower() == "owner"
+            or os.environ.get("SPORTS_API", "").strip().lower() not in ("1", "true", "yes", "on")):
+        return ("cs2",) + (("lol",) if srv.lol_public() else ())
     new = tuple(wa._new_on())
-    rest = tuple(s for s in wa.read_sports() if s not in new and s != "dota"
+    rest = tuple(s for s in wa.read_sports() if s not in new and s != "dota" and (s != "lol" or srv.lol_public())
                  and (s not in ("soccer", "tennis") or os.getenv(f"SCOUT_{s.upper()}_ENABLED") == "1"))      # access()'s own switches
     last = ("nba", "nfl")
     return new + tuple(s for s in rest if s not in last) + tuple(s for s in last if s in rest)
@@ -631,9 +635,9 @@ def boot_order():
 def warm_boot(srv, board, sleep=time.sleep, wait_s=BOOT_WAIT_S):
     """One pass after a start (SCOUT_BOARD_WARM_BOOT), one sport at a time: each board as a member's own read would build it, then its pack.
     A sport with no board yet (its feed or the sports service is still starting) is tried again every BOOT_POLL_S, at most wait_s in
-    all. Picture addresses come from disk with the pack: no picture list is built and nothing is downloaded. Members' reads of a board that is
-    being built here share that one build."""
-    t0, left = time.time(), list(boot_order()) if on() and warm_on() else []
+    all. Picture addresses come from disk with the pack: no picture list is built and nothing is downloaded. A member
+    who opens a board while it is read here shares that one read (srv.shared); the light finishing step runs per caller, as before."""
+    t0, left = time.time(), list(boot_order(srv)) if on() and warm_on() else []
     BOOT.update(done=[], left=list(left), s=None, finished=False)
     while left and time.time() - t0 < wait_s:
         for s in list(left):

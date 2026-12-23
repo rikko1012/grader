@@ -341,16 +341,35 @@ def test_a_signed_out_unpaid_or_unlisted_ask_is_answered_as_the_board_is(site, m
     for path in ("sport=nba", "sport=zzz", "sport=soccer"):
         a, b = get(site.port, API + "board-first?" + path, user="x"), get(site.port, API + "board?" + path, user="x")
         assert a[0] == b[0] and (a[0] == 200 or a[2] == b[2]), path
-    monkeypatch.setattr(whop_auth, "session", lambda v: None)
-    for path in ("sport=nba", "sport=all"):
-        a, b = get(site.port, API + "board-first?" + path), get(site.port, API + "board?sport=nba")
-        assert (a[0], a[2]) == (b[0], b[2]) and a[0] in (401, 403, 404) and b"records" not in a[2]
-    monkeypatch.setattr(whop_auth, "session", lambda v: {"user": v[5:], "name": "T", "ok": False})
-    a, b = get(site.port, API + "board-first?sport=nba"), get(site.port, API + "board?sport=nba")
-    assert (a[0], a[2]) == (b[0], b[2]) and a[0] in (401, 403, 404) and b"records" not in a[2]
+    paths, reached, real = ("sport=nba", "sport=all"), [], workspace_api.handle
+    monkeypatch.setattr(workspace_api, "handle", lambda *a, **k: reached.append(1) or real(*a, **k))
+    assert all(get(site.port, API + "board-first?" + p)[0] == 200 for p in paths) and len(reached) == 2        # the same asks, signed in
+    for session in (None, {"user": "m1", "name": "T", "ok": False}):                                         # signed out / no membership
+        monkeypatch.setattr(whop_auth, "session", lambda v, session=session: session)
+        reached.clear()
+        b = get(site.port, API + "board?sport=nba")
+        for path in paths:
+            a = get(site.port, API + "board-first?" + path)
+            assert (a[0], a[2]) == (b[0], b[2]) == (404, b'{"error": "not found"}'), (path, session)
+        assert not reached                                                                                 # stopped at the members' gate
     monkeypatch.setattr(whop_auth, "cookie_valid", lambda v: False)
     page = get(site.port, "/")[2]
     assert b"board-first" not in page and b"scoutFlags" not in page and b'"records"' not in page
+
+
+def test_a_pack_is_compressed_once_for_all_its_readers(site, monkeypatch):
+    """One compression more per board than before, made with the pack; never one per member."""
+    made, real = [], server.compress_br
+    monkeypatch.setattr(server, "compress_br", lambda body, ctype: made.append(len(body)) or real(body, ctype))
+    for s in ("cs2", "nba", "nfl"):
+        pack(site, s)
+    settle()
+    packs = [n for n in made if n in {len(bf._KEPT[s]["raw"]) for s in ("cs2", "nba", "nfl")}]
+    assert len(packs) == bf.STATS["made"] == 3
+    made.clear()
+    with ThreadPoolExecutor(max_workers=25) as pool:
+        got = list(pool.map(lambda i: get(site.port, API + "board-first?sport=nba", CHROME, user=f"m{i}"), range(100)))
+    assert len({raw for _, _, raw in got}) == 1 and got[0][1]["content-encoding"] == "br" and not made
 
 
 def test_switch_off_or_no_sport_is_the_unknown_route(site, monkeypatch):
@@ -457,6 +476,32 @@ def test_market_edge_is_read_only_from_the_kept_copy(kept, monkeypatch):
     assert wme.peek(server, "nba") is None and not built
 
 
+def test_pictures_come_with_the_pack_and_never_stop_it(kept, monkeypatch):
+    """img_index.first is the picture part's own function; here only what is done with its answer."""
+    asked, face = [], {"p0": "/api/img/x"}
+    monkeypatch.setattr(img_index, "first", lambda srv, sport, records, snap: asked.append((sport, len(records), snap == kept["snap"])) or face, raising=False)
+    kept["note"]()
+    settle()
+    doc = json.loads(bf.get(server, "nba")["raw"])
+    assert doc["first"]["pics"] == face and asked == [("nba", len(doc["records"]), True)]
+
+    def again(why):
+        bf.reset()
+        kept["note"]()
+        settle()
+        first = json.loads(bf.get(server, "nba")["raw"])["first"]
+        assert "pics" not in first and first["players"] == 48, why
+    monkeypatch.setenv("SCOUT_FACES_FIRST", "0")
+    again("switch off")
+    assert len(asked) == 1
+    monkeypatch.setenv("SCOUT_FACES_FIRST", "1")
+
+    def broken(*a):
+        raise RuntimeError("no list")
+    monkeypatch.setattr(img_index, "first", broken, raising=False)
+    again("failed")
+
+
 def test_cs2_hit_rates_belong_to_their_exact_row(site, monkeypatch):
     kicks = []
     monkeypatch.setattr(workspace_api, "_hits_kick", lambda *a, **k: kicks.append(1))
@@ -500,10 +545,10 @@ def test_warming_opens_no_outside_connection_and_queues_no_picture(site, monkeyp
     monkeypatch.setitem(prizepicks._S, "tried", now)
     monkeypatch.setattr(server, "BOARD", {r["id"]: {**r, "graded_line": r["line"]} for r in site.rows})
     queued = len(img_cache._QUEUE), len(img_cache._SRC)
-    assert bf.boot_order()[-2:] == ("nba", "nfl") and "dota" not in bf.boot_order()
+    assert bf.boot_order(server)[-2:] == ("nba", "nfl") and "dota" not in bf.boot_order(server)
     done = bf.warm_boot(server, workspace_api._first_board, sleep=lambda s: None, wait_s=20)
     settle()
-    assert done == list(bf.boot_order()) and outside == [] and (len(img_cache._QUEUE), len(img_cache._SRC)) == queued
+    assert done == list(bf.boot_order(server)) and outside == [] and (len(img_cache._QUEUE), len(img_cache._SRC)) == queued
     assert set(bf._KEPT) == set(done) and bf.get(server, "cs2") and bf.get(server, "nba")
     assert json.loads(bf.get(server, "cs2")["raw"])["records"]
     assert "nba" not in workspace_ready._ASKED                                                 # a warmed sport is not kept warm for ever
@@ -512,7 +557,7 @@ def test_warming_opens_no_outside_connection_and_queues_no_picture(site, monkeyp
 def test_cs2_is_not_warmed_while_its_feeds_are_due(flags, monkeypatch):
     monkeypatch.setattr(underdog, "_BOARD", {**underdog._BOARD, "at": 0, "tried": 0})
     asked = []
-    monkeypatch.setattr(bf, "boot_order", lambda: ("cs2", "lol"))
+    monkeypatch.setattr(bf, "boot_order", lambda srv: ("cs2", "lol"))
     assert bf.warm_boot(server, lambda srv, s: asked.append(s) or True, sleep=lambda s: None, wait_s=.05) == ["lol"] and asked == ["lol"]
 
 
@@ -522,8 +567,41 @@ def test_nothing_is_warmed_with_its_switch_off(flags, monkeypatch, name):
     assert bf.warm_boot(server, lambda *a: pytest.fail("made"), sleep=lambda s: None) == []
 
 
+@pytest.mark.parametrize("ui,api,lol,want", [("", "", False, ("cs2",)), ("owner", "1", True, ("cs2", "lol")), ("1", "", True, ("cs2", "lol"))])
+def test_a_sport_members_do_not_see_is_not_warmed(flags, monkeypatch, ui, api, lol, want):
+    monkeypatch.setenv("SPORTS_UI", ui)
+    monkeypatch.setenv("SPORTS_API", api)
+    monkeypatch.setattr(server, "lol_public", lambda: lol)
+    assert bf.boot_order(server) == want
+    monkeypatch.setenv("SPORTS_UI", "1")
+    monkeypatch.setenv("SPORTS_API", "1")
+    assert bf.boot_order(server)[-2:] == ("nba", "nfl") and ("lol" in bf.boot_order(server)) is lol
+
+
+def test_the_pass_and_a_member_share_one_read_of_the_board(site, monkeypatch):
+    import workspace_sports as ws
+    gate, calls, real = threading.Event(), [], ws._build
+
+    def slow(*a, **k):
+        calls.append(1)
+        assert gate.wait(30)
+        return real(*a, **k)
+    monkeypatch.setattr(ws, "_build", slow)
+    monkeypatch.setattr(bf, "boot_order", lambda srv: ("nba",))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        warm = pool.submit(bf.warm_boot, server, workspace_api._first_board, lambda s: None, 20)
+        t0 = time.time()
+        while not calls and time.time() - t0 < 20:
+            time.sleep(.01)
+        member = pool.submit(get, site.port, API + "board?sport=nba")
+        time.sleep(.5)
+        gate.set()
+        assert member.result(30)[0] == 200 and warm.result(30) == ["nba"]
+    assert len(calls) == 1
+
+
 def test_a_failing_board_never_stops_the_pass(flags, monkeypatch):
-    monkeypatch.setattr(bf, "boot_order", lambda: ("lol", "nba"))
+    monkeypatch.setattr(bf, "boot_order", lambda srv: ("lol", "nba"))
 
     def board(srv, s):
         if s == "lol":
