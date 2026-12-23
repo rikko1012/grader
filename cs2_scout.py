@@ -41,6 +41,7 @@ from pathlib import Path
 
 import requests
 
+import cs2_cm3
 import cs2_source
 import kvstore
 from faceit_resolve import Resolver
@@ -1417,7 +1418,6 @@ def bo3_perf_rows(pb, rule=BO3_ENV_RULE):
             for r in rows if r.get("kills") is not None and r.get("rounds") and r.get("date")]
 
 
-CM2_LIVE_VERSION = "perf-cm3" if os.environ.get("CS2_CM3", "1") != "0" else "perf-cm2"     # cm-3 (2026-12-22): anchored residual + market win-prob calibration on cm-2; rollback: CS2_CM3=0 or CM2_LIVE=0
 CM2_KEEP = ("version", "lambda", "lambda_kills", "rate", "rate_all_envs", "opp_factor", "hs_per_kill", "sd", "rounds_per_map",
             "spread_c", "spread_c_kills", "data_quality")
 CM2_HS_LIVE = os.environ.get("CM2_HS_LIVE", "1") != "0"   # hs-cm2 (research/hs_cm2_2026_10_21): HS Maps 1-2 on cm-2 kills
@@ -1457,7 +1457,8 @@ def _cm2_live(out, pb, day, tonight, opponent=None, prop="kills"):
         return dict(out, cm2_live={"ineligible": r["ineligible"]})
     rec = {"model": r["version"], "lambda": r["lambda"], "sd": r["sd"], "features": r["features"], "inputs": r["inputs"],
            "tables_sha": r["tables_sha"], "artifact_sha": r["artifact_sha"]}
-    pf = dict(out, version=CM2_LIVE_VERSION, perf2={k: out.get(k) for k in CM2_KEEP if k in out}, lambda_kills=r["lambda"])
+    # perf-cm2, or perf-cm3 where cm-3's chance step is on for this stat (cs2_cm3.LIVE); rollback: CS2_CM3=0, or CM2_LIVE=0
+    pf = dict(out, version=cs2_cm3.version("hs" if prop == "hs" else "kills"), perf2={k: out.get(k) for k in CM2_KEEP if k in out}, lambda_kills=r["lambda"])
     if prop == "hs":
         import cm2
         c = cm2.FIT["spread_c"]
@@ -3287,7 +3288,7 @@ def finish_line(res, args):
     res["grade"]["input_revisions"] = {
         "performance_model": ((pf_.get("hltv_data") or {}).get("input_revision") or n0_rev if v_.startswith(("perf-3", "perf-2")) and not v_.endswith("-bo3")
                               else f"cm-2 tables {((pf_.get('cm2_live') or {}).get('tables_sha') or '')[:12]} (full HLTV history); "
-                                   f"perf-2 comparison on {(pf_.get('hltv_data') or {}).get('input_revision') or n0_rev}" if v_ == CM2_LIVE_VERSION
+                                   f"perf-2 comparison on {(pf_.get('hltv_data') or {}).get('input_revision') or n0_rev}" if v_ in cs2_cm3.VERSIONS
                               else f"player: {'full HLTV history (outside N0)' if cs2_source.is_hltv() else 'BO3.gg maps'}; opponent: {n0_rev}" if v_.endswith("-bo3")
                               else "not used (old pipeline)"),
         "last10_h2h_records": "full HLTV tables (repaired history incl. the 2026-10-13 backfill)" + ("" if cs2_source.is_hltv() else " + BO3.gg"),

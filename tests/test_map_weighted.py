@@ -32,7 +32,7 @@ NOW = tv.NOW
 CAP, START = tv.CAP, tv.START
 HASHED = ("grader.py", "sim.py", "cs2_scout.py", "hltv.py", "perf.py", "perf_live.py", "perf_n0_2400942.py", "scope.py", "hltv_store.py",
           "market_odds.py", "thunderpick.py", "pick_verdict.py", "bo3.py", "roles.py", "polymarket.py", "oddspapi.py",
-          "cm1.py", "cm2.py", "cm2_model.json", "cs2_match_context.py", "cs2_source.py", "hltv_source.py")
+          "cm1.py", "cm2.py", "cm2_model.json", "cs2_match_context.py", "cs2_cm3.py", "cs2_source.py", "hltv_source.py")
 
 
 @pytest.fixture

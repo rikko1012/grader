@@ -67,7 +67,7 @@ def _row(made, f, games):
         if not booster.get("artifact") or not booster.get("version"):
             return
         version += "@" + str(booster["version"]) + "@" + str(booster["artifact"])
-    elif "lpf-1" in f["model_version"]:
+    elif "lpf-" in f["model_version"]:
         return
     unit = f"{platform}|{f['market_key']}|{float(f['line'])}"
     return trial.forecast(

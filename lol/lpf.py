@@ -471,8 +471,7 @@ LGB_PARAMS = dict(objective="poisson", learning_rate=0.03, num_leaves=31, min_ch
                   bagging_fraction=0.8, bagging_freq=1, lambda_l2=10.0, verbose=-1, num_threads=8, seed=7,
                   deterministic=True, force_row_wise=True)
 N_ROUNDS = 600
-# lpf-3 (2026-12-22): shallower, stronger-L2 trees for higher-variance assists
-# Verified on lol_full.db holdout (n=8,853): assists wins 5232->5250 (+18, 59.10%->59.30%), >=57% 61.6%->62.3%, LL 0.66818->0.66767
+# lpf-3 (2026-12-22): shallower, stronger-L2 trees for assists. Offered lines and older months: MODEL_VERSIONS.md
 LGB_PARAMS_ASSISTS = dict(LGB_PARAMS, learning_rate=0.02, num_leaves=15, min_child_samples=150, lambda_l2=25.0)
 N_ROUNDS_ASSISTS = 800
 

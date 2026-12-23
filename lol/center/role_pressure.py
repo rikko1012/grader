@@ -164,7 +164,7 @@ def prediction(f, history, made, checked, *, single=False):
         if not booster.get("artifact") or not booster.get("version"):
             return None
         version += "@" + str(booster["version"]) + "@" + str(booster["artifact"])
-    elif "lpf-1" in f["model_version"]:
+    elif "lpf-" in f["model_version"]:
         return None
     unit = f"{platform}|{f['market_key']}|{float(f['line'])}"
     ref = (unit, str(f["sid"]), str(f["pid"]), stat, "maps_" + "_".join(scope))

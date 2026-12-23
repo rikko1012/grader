@@ -13,6 +13,7 @@ from copy import deepcopy
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+import cs2_cm3
 import perf
 from perf_shadow import grade_arm
 from scripts.cs2_n0_inputs import _batch, _fingerprint, _time
@@ -160,16 +161,16 @@ def replay(record, f, inputs):
         and (not om[0] or saved.get("hltv_opp_team") == oid),
         "forecast_identity",
     )
-    _require(saved["version"] in ("perf-3", "perf-2", "perf-cm2") and pm[0], "fallback_route")
+    _require(saved["version"] in ("perf-3", "perf-2", *cs2_cm3.VERSIONS) and pm[0], "fallback_route")
     # a saved forecast is replayed with the spread it was made with
-    name = saved["version"] if saved["version"] != "perf-cm2" else saved["perf2"].get("version") or "perf-2"
+    name = saved["version"] if saved["version"] not in cs2_cm3.VERSIONS else saved["perf2"].get("version") or "perf-2"
     spread = perf.SPREAD if name == perf.VERSION else perf.SPREAD_PERF2
     projections = [
         perf.project(pm[i], om[i], None if env is None else env == "lan", day, gi["scope"], gi["prop"],
                      spread=spread, version=name)
         for i in range(2)
     ]
-    expected = saved["perf2"] if saved["version"] == "perf-cm2" else saved
+    expected = saved["perf2"] if saved["version"] in cs2_cm3.VERSIONS else saved
     _require(
         abs(expected["lambda"] - projections[0]["lambda"]) < 1e-8
         and len(pm[0]) == saved["player_maps"]
@@ -182,7 +183,7 @@ def replay(record, f, inputs):
         "grade_not_reproduced",
     )
     after = deepcopy(saved)
-    if saved["version"] == "perf-cm2":
+    if saved["version"] in cs2_cm3.VERSIONS:
         _require(
             gi["scope"] == "12"
             and saved["cm2_live"].get("tables_sha")

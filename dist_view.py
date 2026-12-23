@@ -65,4 +65,5 @@ def _view(key):
     shown = [[k, round(p[k], 4)] for k in ks if q.get("a", ks[0]) <= k <= q.get("b", ks[-1])]
     return {"pmf": shown, "mean": round(sum(k * v for k, v in p.items()), 2), "median": q.get("median"), "lo": q.get("lo"),
             "hi": q.get("hi"), "interval": 0.8, "line": line, "over": round(over, 4), "under": round(under, 4), "push": round(push, 4),
-            "note": "The model's distribution for this total, before any chance cap"}
+            "note": "The model's own distribution for this total. The printed chance is pulled toward 50% to match settled lines"
+                    if g["dist"].get("log_odds") else "The model's distribution for this total, before any chance cap"}

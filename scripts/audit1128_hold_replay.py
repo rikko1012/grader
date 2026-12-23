@@ -14,13 +14,15 @@ import collections
 import json
 import sys
 
+CM2 = ("perf-cm2", "perf-cm3")                     # cm-2 projections (perf-cm3 = the same with a chance step)
+
 
 def classify(row):
     inp = row.get("inputs") or {}
     pf = inp.get("perf") if isinstance(inp, dict) else None
     if not isinstance(pf, dict) or pf.get("error") or not pf.get("version"):
         return "legacy", (pf or {}).get("error") if isinstance(pf, dict) else "no performance-model input"
-    return pf.get("version"), ((pf.get("cm2_live") or {}).get("tables_sha") if pf.get("version") == "perf-cm2" else None)
+    return pf.get("version"), ((pf.get("cm2_live") or {}).get("tables_sha") if pf.get("version") in CM2 else None)
 
 
 def main(paths):
@@ -38,7 +40,7 @@ def main(paths):
             if v == "legacy":
                 legacy_why[str(extra)[:90]] += 1
                 staked["legacy staked (units > 0)"] += int((r.get("units") or 0) > 0)
-            elif v == "perf-cm2":
+            elif v in CM2:
                 tables[extra] += 1
     print(json.dumps({"forecasts": n, "logged_from": first, "logged_to": last, "by_projection": dict(by.most_common()),
                       "CS2_NO_LEGACY_would_hold": by["legacy"], **staked, "legacy_reasons": dict(legacy_why.most_common(15)),

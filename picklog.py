@@ -56,7 +56,7 @@ def _model_version(env=None):
     # cm1.py / cm2.py / cm2_model.json added 2026-10-20: cm-2 projects kills Maps 1-2 live (perf-cm2)
     for f in ("grader.py", "sim.py", "cs2_scout.py", "hltv.py", "perf.py", "perf_live.py", "perf_n0_2400942.py", "scope.py", "hltv_store.py",
               "market_odds.py", "thunderpick.py", "pick_verdict.py", "bo3.py", "roles.py", "polymarket.py", "oddspapi.py",
-              "cm1.py", "cm2.py", "cm2_model.json", "cs2_match_context.py", "cs2_source.py", "hltv_source.py"):
+              "cm1.py", "cm2.py", "cm2_model.json", "cs2_match_context.py", "cs2_cm3.py", "cs2_source.py", "hltv_source.py"):
         try:
             h.update((Path(__file__).resolve().parent / f).read_bytes())
         except OSError:
@@ -72,7 +72,7 @@ def _model_version(env=None):
 
 
 # every env switch that can move a projection, chance, side, letter or stake on the CS2 path, with its code default
-GRADE_ENV_SWITCHES = (("CM2_LIVE", "1"), ("CM2_HS_LIVE", "1"), ("SR_BO3_1", "1"), ("CS2_AWP_HS_LIFT", "1"),
+GRADE_ENV_SWITCHES = (("CM2_LIVE", "1"), ("CM2_HS_LIVE", "1"), ("CS2_CM3", "1"), ("CS2_CM3_KILLS", "0"), ("SR_BO3_1", "1"), ("CS2_AWP_HS_LIFT", "1"),
                       ("BO3_PROJ_SHADOW", "1"),
                       ("CS2_SOURCE", "hltv"),   # 2026-12-05: the CS2 data client (hltv = HLTV database only; bo3 = rollback)
                       # audit 2026-11-28 switches (default off)

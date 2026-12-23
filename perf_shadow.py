@@ -21,6 +21,7 @@ and the live grade never waits on or depends on this module."""
 import collections, copy, hashlib, json, threading, time, zlib
 from datetime import date, datetime, timedelta, timezone
 
+import cs2_cm3
 import perf
 
 ID = "fh-1"
@@ -331,7 +332,7 @@ def build(res, r):
     if not pub or pub.get("error") or pub.get("lambda") is None:
         return None, "live grade not on the performance model"
     ver = str(pub.get("version") or "")
-    cm2_live = ver in ("perf-cm2", "perf-cm3") and g.get("projection_source") == ver and isinstance(pub.get("perf2"), dict)
+    cm2_live = ver in cs2_cm3.VERSIONS and g.get("projection_source") == ver and isinstance(pub.get("perf2"), dict)
     if cm2_live:          # cm-2 graded this line (2026-10-20): both arms replay perf-2 - checked against perf-2's own numbers
         pub = dict(pub, **pub["perf2"])
         ver = str(pub.get("version") or "")

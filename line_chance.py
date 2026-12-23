@@ -8,7 +8,8 @@ new model, never a calibration or a shrink, never a letter or a stake:
     function the card's distribution chart uses. Read only when that distribution reproduces the board row's own saved outcome
     chances (model_outcomes) AND its printed chance at its own line; otherwise no chance is shown (a display layer such as ec-1, or
     a grade whose distribution was not saved, is never mixed with a raw read). The chance follows the grader's side rule at a line:
-    push removed, the kills cap, the side with the higher chance.
+    push removed, the kills cap, cm-3's chance step when the grade had one (dist "log_odds", cs2_cm3.py), the side with the higher
+    chance.
   - LoL: the saved negative binomial (lambda, nb_size) of the forecast, the formula lol/model.py probs() uses. Read only when it
     reproduces the saved p_over / p_under at the forecast's own line (a 2-or-3-game mixture or a calibrated chance does not, so it
     gets no chance). The side is the more likely one (lol/center/forecast.py's rule).
@@ -16,8 +17,15 @@ new model, never a calibration or a shrink, never a letter or a stake:
 Pure functions: no I/O, no lol or sports import. Display only - nothing here is logged, graded or staked."""
 import math
 
+import cs2_cm3
+
 CHECK_TOL = 0.002          # the saved distribution must reproduce the saved chances this closely (dist_view.CHECK_TOL)
 P_TOL = 0.0016             # and the printed chance (rounded to 3 places) at its own line
+
+
+def _step(d):
+    """{"log_odds": [a, b]} when cm-3 moved this grade's chance."""
+    return {"log_odds": [float(v) for v in d["log_odds"]]} if d.get("log_odds") else {}
 
 
 def compact_dist(d):
@@ -26,13 +34,14 @@ def compact_dist(d):
         return None
     try:
         if d.get("kind") == "normal":
-            return {"kind": "normal", "lam": round(float(d["lam"]), 4), "sd": round(float(d["sd"]), 4)}
+            out = {"kind": "normal", "lam": round(float(d["lam"]), 4), "sd": round(float(d["sd"]), 4)}
+            return dict(out, **_step(d))
         if d.get("kind") == "hs_bb":
             out = {"kind": "hs_bb", "lam_kills": round(float(d["lam_kills"]), 4), "hs_per_kill": round(float(d["hs_per_kill"]), 5),
                    "scope": str(d.get("scope") or "12")}
             if d.get("c") is not None:
                 out["c"] = float(d["c"])
-            return out
+            return dict(out, **_step(d))
     except (KeyError, TypeError, ValueError):
         return None
     return None
@@ -53,8 +62,9 @@ def _cap():
         return None
 
 
-def _cs2_side(over, under, prop, mean, line):
-    """(side, p_more) at one line by the grader's rule: push removed, the kills cap, the side with the higher rounded chance."""
+def _cs2_side(over, under, prop, mean, line, step=None):
+    """(side, p_more) at one line by the grader's rule: push removed, the kills cap, cm-3's step (the row's dist "log_odds"), the side
+    with the higher rounded chance."""
     if over + under <= 0:
         return None
     pm = over / (over + under)
@@ -62,7 +72,9 @@ def _cs2_side(over, under, prop, mean, line):
         cap = _cap()
         if cap is None:
             return None
-        pm = min(max(pm, 1 - cap), cap)
+        pm = min(max(cs2_cm3.apply(min(max(pm, 1 - cap), cap), step), 1 - cap), cap)
+    else:
+        pm = cs2_cm3.apply(pm, step)
     pmr, plr = round(pm, 3), round(1 - pm, 3)
     if pmr != plr:
         side = "over" if pmr > plr else "under"
@@ -106,14 +118,15 @@ def cs2_at(x, line):
     o, u, q = _three(pmf, base)
     if max(abs(o - raw["over"]), abs(u - raw["under"]), abs(q - (raw.get("push") or 0.0))) > CHECK_TOL:
         return None                            # not the distribution behind this grade
-    own = _cs2_side(o, u, x.get("prop"), mean, base)
+    step = dist.get("log_odds")
+    own = _cs2_side(o, u, x.get("prop"), mean, base, step)
     want = {"More": "over", "Less": "under"}.get(x.get("side"))
     if own is None or want is None or own[0] != want:
         return None
     if abs((own[1] if want == "over" else 1 - own[1]) - float(p)) > P_TOL:
         return None                            # the printed chance is not this distribution's read at its own line
     o, u, q = _three(pmf, line)
-    got = _cs2_side(o, u, x.get("prop"), mean, line)
+    got = _cs2_side(o, u, x.get("prop"), mean, line, step)
     if got is None:
         return None
     side, pm = got

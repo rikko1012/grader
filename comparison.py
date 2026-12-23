@@ -24,6 +24,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import cs2_cm3
+
 VERSION = "cmp-5"   # cmp-5: book-aware line checks (PrizePicks market types, feed state); cmp-4: PrizePicks lines (via the HLTV scraper database) next to Underdog's; cmp-3: cmp-3: stable Underdog->player ids (no requested-name alias), ambiguity, grounded evidence (basis)
 JOIN_START_MIN = 45            # same match: scheduled starts within 45 min
 STALE_MIN = 15                 # a book line older than this (board refresh is 5 min) is flagged stale
@@ -131,7 +133,13 @@ def data_status(g, v):
 
 
 def probs_at(dist, line, _cache=None):
-    """(over, under, push) of the grade's OWN distribution at another line (same cut rule as the grader)."""
+    """(over, under, push) of the grade's OWN distribution at another line (same cut rule as the grader), with the grade's cm-3 step
+    when it had one."""
+    out = _probs_at(dist, line, _cache)
+    return out and cs2_cm3.shown(*out, dist)
+
+
+def _probs_at(dist, line, _cache=None):
     k = (dist or {}).get("kind")
     if k == "normal":
         import perf

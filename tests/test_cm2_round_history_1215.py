@@ -12,6 +12,7 @@ import pytest
 
 import cm1
 import cm2
+import cs2_cm3
 import cs2_scout
 import hltv
 import perf_shadow
@@ -99,7 +100,7 @@ def test_real_live_replacement_and_hs_depend_on_checked_table_only(pair, stat, m
 
     original, corrected, ref = project(off, old), project(on, short), project(off, expected)
     assert corrected["cm2_live"]["model"] == VERSION
-    assert corrected["version"] == original["version"] == "perf-cm2"
+    assert corrected["version"] == original["version"] == cs2_cm3.version(stat)
     assert corrected["lambda"] == ref["lambda"] != original["lambda"]
     assert corrected["perf2"] == original["perf2"]
     assert corrected["cm2_live"]["inputs"]["maps"] == original["cm2_live"]["inputs"]["maps"] - 1

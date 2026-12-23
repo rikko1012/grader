@@ -45,6 +45,9 @@ def test_actual_influence_and_no_own_quote_feedback():
     original = copy.deepcopy(r)
     first = p(r)
     assert r == original and first["candidate"] > first["baseline"]
+    r["grader_inputs"]["perf"]["version"] = "perf-cm3"                  # the same projection with cm-3's chance step
+    assert p(r)["candidate"] == first["candidate"]
+    r["grader_inputs"]["perf"]["version"] = "perf-cm2"
     r["grader_inputs"]["line"] = r["grade"]["line"] = 48.5
     assert p(r)["candidate"] == first["candidate"]
     r["grader_inputs"]["p_team_market"] = .96

@@ -1518,6 +1518,7 @@ const sideWord = v => !v.side ? "–" : isLeanV(v) ? `Lean ${v.side === "More" ?
 const gradeWord = v => v.state === "SCOUT" || v.grade === "SCOUT" ? "No match scheduled" : mGrade(v) === "LEAN" ? "Lean" : (mGrade(v) || "–");
 // which projection the grade used: the performance model (Maps 1-2 and, since 2026-10-10, Map 1), else the older
 // pipeline (Maps 1-3)
+const cm3Pull = g => g.projection_source === "perf-cm3";      // cs2_cm3.py: the printed chance has a last step after the distribution
 const perfGrade = g => String(g.projection_source || "").startsWith("perf") && ["12", "1", "123"].includes(g.scope || "12");
 const capOf = (d, k, dflt) => (d && d.caps && d.caps[k] != null ? d.caps[k] : dflt);
 const noteOf = (d, x) => { const v = d?.verdict || {}, g = d?.grade || {};
@@ -4113,7 +4114,7 @@ function glance(d, g, v) {
 function usesBlock(d, g) {
   const hs = g.prop === "hs", bo3 = String(g.projection_source || "").endsWith("-bo3");
   const li = xs => xs.map(x => `<li>${x}</li>`).join("");
-  const cm2 = String(g.projection_source || "") === "perf-cm2";
+  const cm2 = ["perf-cm2", "perf-cm3"].includes(String(g.projection_source || ""));
   const proj = cm2 ? [
       "Kills per round on official HLTV maps (recent months count most), overall and in tonight's setting (LAN or online), measured up to the match day",
       "Kills adjusted for opponents faced, and how many kills tonight's opponent gives up",
@@ -4351,12 +4352,12 @@ function render(d) {
       : x.label.startsWith("win") ? `${tm} win 2–0` : x.label.startsWith("lose") ? `${tm} lose 0–2` : `Maps 1–2 split 1–1${x.label.includes("map 3") ? " → map 3 played" : ""}`;
     const pc = x => `<b class="${x >= .5 ? "up" : "dn"}">${(x * 100).toFixed(1)}%</b>`;
     h += `<section class="card"><h2>Match simulation · 20,000 runs</h2>
-      <div class="small muted" style="margin:-4px 0 10px">Every run is drawn from this grade's own distribution, so the overall numbers agree with the grade (within 1%). The match-script rows are an illustration, not a tested forecast: they show one way this total could split by result.${oddsInfo(d)?.maps_note ? " " + esc(oddsInfo(d).maps_note) : ""}</div>
+      <div class="small muted" style="margin:-4px 0 10px">Every run is drawn from this grade's own distribution${cm3Pull(g) ? "" : ", so the overall numbers agree with the grade (within 1%)"}. The match-script rows are an illustration, not a tested forecast: they show one way this total could split by result.${oddsInfo(d)?.maps_note ? " " + esc(oddsInfo(d).maps_note) : ""}</div>
       <div class="kv"><span>Over ${g.line} ${unit}</span><span>${pc(sm.p_more)} of decided runs${sm.p_push ? ` · push ${pct(sm.p_push)}` : ""} · average ${sm.mean} · 8 in 10 land ${sm.p10}–${sm.p90}</span></div>
       <div class="scroll"><table class="simtab"><thead><tr><th>If…</th><th class="num">Chance</th><th class="num">Avg</th><th class="num">Over ${g.line}</th></tr></thead><tbody>
       ${sm.scenarios.map(x => `<tr><td>${lab(x)}</td><td class="num">${pct(x.chance)}</td><td class="num">${x.avg}</td><td class="num">${pc(x.p_over)}</td></tr>`).join("")}
       </tbody></table></div>
-      ${Math.abs(sm.p_more - (g.p_more ?? sm.p_more)) > 0.015 ? `<div class="small muted" style="margin-top:6px">The grade shows ${pct(g.p_more)} for Over: ${g.cal_v ? `the printed chance is calibrated to how such chances have hit on settled lines (the model's own: ${pct(g.p_more_raw)})` : (g.flags || []).some(f => f.startsWith("CAP") || f.startsWith("Chance capped")) ? "high chances are capped on the grade (see notes)" : perfGrade(g) ? "both come from the same distribution – the gap is run-to-run noise" : "the older model adds safety margins on top of the distribution"}. The simulation shows the distribution itself.</div>` : ""}
+      ${Math.abs(sm.p_more - (g.p_more ?? sm.p_more)) > 0.015 ? `<div class="small muted" style="margin-top:6px">The grade shows ${pct(g.p_more)} for Over: ${g.cal_v ? `the printed chance is calibrated to how such chances have hit on settled lines (the model's own: ${pct(g.p_more_raw)})` : (g.flags || []).some(f => f.startsWith("CAP") || f.startsWith("Chance capped")) ? "high chances are capped on the grade (see notes)" : cm3Pull(g) ? "the printed chance is pulled toward 50% to match how such chances have hit on settled lines" : perfGrade(g) ? "both come from the same distribution – the gap is run-to-run noise" : "the older model adds safety margins on top of the distribution"}. The simulation shows the distribution itself.</div>` : ""}
     </section>`;
     h += roundSim(sm.rounds, g, unit);
   }

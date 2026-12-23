@@ -50,6 +50,9 @@ def run(rows, labels):
 
 def test_warmup_one_main_line_prior_results_only_and_missing_moneyline():
     rows, labels = cases()
+    replace(rows[0], row=replace(rows[0].row, cohort=replace(C, route="perf-cm3")))        # the same projection with a chance step
+    with pytest.raises(ValueError):
+        replace(rows[0], row=replace(rows[0].row, cohort=replace(C, route="perf-3")))
     ans = run(rows, labels)
     assert ans[0].mean == 26.5 and all(z is not None for z in ans)
     assert ans == run(rows, labels[:-1]) == run(rows[::-1], labels[::-1])

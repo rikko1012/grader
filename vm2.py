@@ -21,6 +21,7 @@ import math
 import os
 
 import cands_shadow as rm
+import cs2_cm3
 
 VERSION_BASE = "vm-2"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -89,9 +90,8 @@ def cell_check(gi, P=None):
     prop, scope = gi.get("prop"), str(gi.get("scope") or "12")
     if prop not in ("kills", "hs") or scope not in P["maps_in_prop"]:
         return None, "not a vm-2 cell"
-    _ver = str(pf.get("version") or "")
-    if (_ver not in P["sources"] and _ver != "perf-cm3") or pf.get("lambda") is None or not pf.get("sd"):
-        return None, "live projection not perf-2 / perf-2-bo3 / perf-cm2"
+    if str(pf.get("version") or "") not in (*P["sources"], *cs2_cm3.VERSIONS) or pf.get("lambda") is None or not pf.get("sd"):
+        return None, "live projection not perf-2 / perf-2-bo3 / perf-cm2 / perf-cm3"
     if prop == "hs" and (pf.get("lambda_kills") is None or pf.get("hs_per_kill") is None):
         return None, "live HS projection has no kills projection / HS per kill"
     try:

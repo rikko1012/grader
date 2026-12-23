@@ -16,6 +16,9 @@ import sys
 import uuid
 from datetime import datetime
 from pathlib import Path
+from statistics import NormalDist
+
+import cs2_cm3
 
 # ---------------------------------------------------------------- settings
 CONFIG = {
@@ -86,7 +89,7 @@ CONFIG = {
     # 2026-10-08 release (PROVISIONAL - confirmation on matches from Oct 9 on):
     #  perf-1-bo3: the performance model on BO3.gg maps for players HLTV has no history for (proxy test: short-history
     #  model beat the old pipeline on 414 board lines, MAE 5.08 -> 4.91, log-loss -0.017, range crosses 0)
-    "perf_versions": ("perf-3", "perf-3-bo3", "perf-2", "perf-2-bo3", "perf-1", "perf-1-bo3", "perf-cm3", "perf-cm2"),   # perf-cm3 (2026-12-22); perf-3 (2026-12-22)
+    "perf_versions": ("perf-3", "perf-3-bo3", "perf-2", "perf-2-bo3", "perf-1", "perf-1-bo3", "perf-cm3", "perf-cm2"),   # perf-3 (2026-12-22); perf-cm2: Maps 1-2 by cm-2; perf-cm3: the same with cs2_cm3's chance step
     #  perf2_hs: headshot probabilities from perf.hs_probs (HS | kills beta-binomial, kappa 100 on TRAIN; board HS
     #  log-loss 0.6666 -> 0.6592, 95% -0.0144 to -0.0000)
     "perf_hs_dist": True,
@@ -762,7 +765,7 @@ def grade_leg(d, cfg=CONFIG):
     if perf_on:
         # performance model (perf.py): its projection and spread replace the old pipeline's; the old pipeline's
         # corrections for its own biases (gap compression, Over margin, confidence halving) do not apply to it
-        if pf.get("version") in ("perf-cm2", "perf-cm3"):
+        if pf.get("version") in cs2_cm3.VERSIONS:
             flags.append(f"Projection {pf['lambda']:.1f} from the complete model ({pf.get('version')}: his kill rates overall and in tonight's "
                          f"setting, opponent-adjusted kills, kills the opponent allows, both teams' Elo and rounds per map, fitted together"
                          + (f"; {pf.get('lambda_kills') or 0:.1f} kills x {(pf.get('hs_per_kill') or 0) * 100:.1f}% headshots per kill"
@@ -833,20 +836,12 @@ def grade_leg(d, cfg=CONFIG):
         if pm > cap or pm < 1 - cap:
             flags.append(f"CAP: model chance {max(pm, 1 - pm):.1%} shown as {cap:.0%} (kills cap - fat tails)")
         pm = min(max(pm, 1 - cap), cap)
-    # cm-3 anchored residual calibration (2026-12-22, fit on cm-2 train, verified on unseen holdout):
-    #   kills|12: +19 wins (1328->1347/2593, 51.21%->51.95%), fresh +9 wins (632->641/1224), LL 0.70118->0.69108 (-0.01010)
-    #   hs|12:    +0 wins (1104/2048), >=57% 56.1%->57.7%, LL 0.69270->0.69023 (-0.00248), fresh LL -0.00207
-    if perf_on and pf.get("version") == "perf-cm3" and scope == "12":
-        _pc = min(max(pm, 1e-4), 1.0 - 1e-4)
-        _z = math.log(_pc / (1.0 - _pc))
+    # cm-3 (2026-12-22, cs2_cm3.py): the chance step of a line named perf-cm3. The projection and the distribution stay cm-2's.
+    cm3_price = p_win if mq != "NONE" else None
+    cm3 = cs2_cm3.step(prop, cm3_price) if perf_on and pf.get("version") == cs2_cm3.CM3 and scope == "12" else None
+    if cm3:
+        pm = cs2_cm3.apply(pm, cm3)
         if prop == "kills":
-            _pwc = (float(p_win) - 0.5) if (p_win is not None and mq != "NONE") else 0.0
-            _z_new = 0.27042 * _z - 0.03991 + 0.34209 * _pwc
-        else:
-            _z_new = 0.72538 * _z
-        pm = 1.0 / (1.0 + math.exp(-max(min(_z_new, 20.0), -20.0)))
-        if prop == "kills":
-            cap = cfg["p_cap_kills"]
             pm = min(max(pm, 1 - cap), cap)
     m_o = cfg.get("over_margin", {}).get(prop, 0.0) * min(scale, 1.2)
     if pm > 0.5 and m_o and not perf_on:   # an Over is scored as if he projected m_o lower (never flips side)
@@ -947,7 +942,8 @@ def grade_leg(d, cfg=CONFIG):
         flags.append(f"Competitive match at {context['price']:.1%} team win chance. "
                      f"Reduced the opponent penalty by {context['delta_kills']:.2f} kills across Maps 1-2.")
     market_effect = {"selected": (d.get("odds_provenance") or {}).get("selected"), "market_quality": mq,
-                     "projection": uses_price, "probability": uses_price,
+                     "projection": uses_price,
+                     "probability": uses_price or bool(cm3 and prop == "kills" and has_price and cm3_price is not None),
                      "stake": (u_more_nm, u_less_nm) != (u_more, u_less),
                      "stake_without_market_rule": {"more": u_more_nm, "less": u_less_nm}}
     for z in zero_units:
@@ -963,17 +959,20 @@ def grade_leg(d, cfg=CONFIG):
     # half-count continuity correction belongs in _cuts, never in the mean.
     # Legacy margins apply only on paths that actually used those margins.
     def value_lines(prob, z):
+        # cm-3: the shown chance reaches prob where cm-2's own chance reaches these (Over, Under)
+        over, under = (cs2_cm3.undo(prob, cm3), 1.0 - cs2_cm3.undo(1.0 - prob, cm3)) if cm3 else (prob, prob)
         if hs_dist is None:
             mo, mu = (0.0, 0.0) if perf_on else (m_o, m_u)
-            return (math.floor(lam_final - mo - z * sd - 0.5) + 0.5,
-                    math.ceil(lam_final + mu + z * sd - 0.5) + 0.5)
+            zo, zu = (NormalDist().inv_cdf(over), NormalDist().inv_cdf(under)) if cm3 else (z, z)
+            return (math.floor(lam_final - mo - zo * sd - 0.5) + 0.5,
+                    math.ceil(lam_final + mu + zu * sd - 0.5) + 0.5)
         # HS is discrete, so use its actual CDF. At k+.5, Under is <= k.
         below, above, cum = None, None, 0.0
         for k in sorted(_pmf):
             cum += _pmf[k]
-            if 1.0 - cum >= prob:
+            if 1.0 - cum >= over:
                 below = k + 0.5
-            if above is None and cum >= prob:
+            if above is None and cum >= under:
                 above = k + 0.5
         return below, above
     more_at, less_at = value_lines(0.63, 0.33185334643681663)
@@ -991,11 +990,12 @@ def grade_leg(d, cfg=CONFIG):
         p_more=round(pm, 3), p_less=round(1 - pm, 3), p_more_model=round(pm_model, 3), probs_raw=probs_raw,
         projection_source=(pf.get("version") if perf_on else "legacy" + (f" (performance model unavailable: {perf_missing})" if perf_missing else "")),
         p_more_model_raw=probs_raw["p_more_no_push"],      # the model's own chance (push removed), before the kills cap
-        # the exact distribution behind this grade (the simulation samples from it - one forecast per card)
-        dist=(({"kind": "hs_bb", "lam_kills": float(pf["lambda_kills"]), "hs_per_kill": float(pf["hs_per_kill"]), "scope": scope,
-                "c": _perf.kills_c(pf, scope)})
-              if hs_dist is not None else
-              {"kind": "normal", "lam": round(lam_final, 4), "sd": round(sd, 4)}),
+        # the exact distribution behind this grade (the simulation samples from it - one forecast per card); "log_odds" = cm-3's
+        # step from its chance to the shown one, for readers at another line
+        dist=dict(({"kind": "hs_bb", "lam_kills": float(pf["lambda_kills"]), "hs_per_kill": float(pf["hs_per_kill"]), "scope": scope,
+                    "c": _perf.kills_c(pf, scope)})
+                  if hs_dist is not None else
+                  {"kind": "normal", "lam": round(lam_final, 4), "sd": round(sd, 4)}, **({"log_odds": list(cm3)} if cm3 else {})),
         online_adj={"tonight": env.get("tonight"), "stats_from": env.get("stats_from"),
                     "online_weight": env.get("stats_weight") if env.get("stats_from") == "online" else None,
                     # the performance model's projection replaces the +6% (2026-10-13 audit: logged 0.06 'applied' there)

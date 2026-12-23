@@ -83,7 +83,7 @@ class Anchor:
             or o.cohort.sport != "cs2"
             or o.cohort.stat not in ("kills", "hs")
             or o.cohort.scope not in ("maps1_2", "12")
-            or o.cohort.route != "perf-cm2"
+            or o.cohort.route not in ("perf-cm2", "perf-cm3")
             or o.cohort.variant != "standard"
             or o.independent is None
             or o.count_mean is None

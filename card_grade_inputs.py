@@ -47,6 +47,8 @@ import re
 from datetime import date
 from pathlib import Path
 
+import cs2_cm3
+
 V = 1
 HERE = Path(__file__).resolve().parent
 HEDGE = re.compile(r"\b(unconfirmed|may|likely|pending|unknown|questionable|doubtful|probable|day[-_ ]to[-_ ]day|uncertain|not validated|no bet|not available|yet)\b", re.I)
@@ -571,11 +573,11 @@ def cs2(x, rec, saved=None, card=None, lvu=None):
     live_cm2 = pf.get("cm2_live") if isinstance(pf.get("cm2_live"), dict) and not pf["cm2_live"].get("ineligible") else None
     src = str(pf.get("version") or "") if pf and not pf.get("error") and _num(pf.get("lambda")) else str(card.get("source") or "")
     if sc.get("side") and src.startswith("perf") and not src.endswith("-bo3"):
-        model = {"name": "hs-cm2" if (src in ("perf-cm2", "perf-cm3") and hs) else src}
+        model = {"name": "hs-cm2" if (src in cs2_cm3.VERSIONS and hs) else src}
         _put(model, "version", sc.get("model_version"))
         out["model"] = model
         factors = []
-        if pf and src in ("perf-cm2", "perf-cm3") and live_cm2:
+        if pf and src in cs2_cm3.VERSIONS and live_cm2:
             try:
                 context = pf.get("match_context")
                 factors = _cm2_factors(dict(live_cm2, **{"lambda": pf["lambda_kills"]}) if context else live_cm2, hs)
@@ -588,7 +590,7 @@ def cs2(x, rec, saved=None, card=None, lvu=None):
                                                100 * context["delta_kills"] / context["base_kills"], "pct"))
             except Exception:
                 factors = []
-        elif pf and src not in ("perf-cm2", "perf-cm3"):
+        elif pf and src not in cs2_cm3.VERSIONS:
             factors = _perf2_factors(pf, hs)
             if factors:
                 out["effect_note"] = PERF2_NOTE
@@ -597,7 +599,7 @@ def cs2(x, rec, saved=None, card=None, lvu=None):
         ctx = dict({"rating": st.get("rating"), "adr": st.get("adr"), "kast": st.get("kast"), "kpr_last5": st.get("kpr_recent"), "trade_pr": ck.get("trade_pr"),
                     "days_since_last_map": ck.get("days_since_last_map"), "p_team_market": card.get("p_win"),
                     "round_swing": (card.get("hltv") or {}).get("round_swing")}, **{k: v for k, v in gi.items() if _num(v) and k != "round_swing"})
-        if src in ("perf-cm2", "perf-cm3") and _num((pf.get("perf2") or {}).get("lambda")):
+        if src in cs2_cm3.VERSIONS and _num((pf.get("perf2") or {}).get("lambda")):
             factors.append(_factor("perf2_projection", "Previous model's projection", f"{pf['perf2']['lambda']:.1f}", False))
         for key, label, show in CS2_CONTEXT:
             if key == "p_team_market" and any(f and f.get("id") == key for f in factors):
@@ -689,18 +691,19 @@ def lol(ix, rec, lvu=None):
     name = sc.get("model_version")
     panel = m.get("factors") if isinstance(m.get("factors"), dict) else {}
     l1 = gi.get("lpf1") if isinstance(gi.get("lpf1"), dict) else {}
+    lpf = str(name or "").startswith("lpf-")                 # the full-history model, any version (lpf-1, lpf-2, lpf-3)
     if sc.get("side") and name:
         model = {"name": str(name)}
-        _put(model, "version", str(l1["artifact"])[:16] if name == "lpf-1" and l1.get("artifact") else gi.get("fit"))
+        _put(model, "version", str(l1["artifact"])[:16] if lpf and l1.get("artifact") else gi.get("fit"))
         _put(model, "calibration", (gi.get("calibration") or {}).get("version") if isinstance(gi.get("calibration"), dict) else None)
         out["model"] = model
         factors = []
-        if name == "lpf-1" and l1:
+        if lpf and l1:
             base = l1.get("lambda_lol1f")
             if _num(base):
                 factors.append(_factor("lol1f_projection", "Starting projection", f"{base:.2f}", True))
                 if _num(sc.get("projection")):
-                    factors.append(_factor("lpf1_correction", "Projection after the full-history correction (lpf-1)", f"{sc['projection']:.2f}", True,
+                    factors.append(_factor("lpf1_correction", f"Projection after the full-history correction ({name})", f"{sc['projection']:.2f}", True,
                                            sc["projection"] - base, "stat"))
             if _num(l1.get("p_win_series_model")):
                 factors.append(_factor("p_win_series", "Series win chance, model", _pct(l1["p_win_series_model"]), True))
@@ -734,7 +737,7 @@ def lol(ix, rec, lvu=None):
         if _num(m.get("recent_per_game")):
             factors.append(_factor("recent_per_game", f"Recent average a game, last {m.get('recent_games')} games" if m.get("recent_games") else "Recent average a game",
                                    f"{m['recent_per_game']:.2f}", False))
-        if name == "lpf-1" and _num(gi.get("lambda_lol1")):
+        if lpf and _num(gi.get("lambda_lol1")):
             factors.append(_factor("lol1_projection", "lol-1 projection", f"{gi['lambda_lol1']:.2f}", False))
         factors = [f for f in factors if f]
         if factors:

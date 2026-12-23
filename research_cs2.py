@@ -813,7 +813,7 @@ def split_chance(x, all_series, kept, line, today=None):
         return {"available": False, "reason": "Grader's saved distribution for this line is not available."}
     mean = sum(k * v for k, v in pmf.items())
     o, u, q = line_chance._three(pmf, line)
-    got = line_chance._cs2_side(o, u, x.get("prop"), mean, line)
+    got = line_chance._cs2_side(o, u, x.get("prop"), mean, line, dist.get("log_odds"))
     if got is None:
         return {"available": False, "reason": "No chance at this line."}
     side, pm = got

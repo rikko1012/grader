@@ -112,9 +112,17 @@ def test_postgres_types_give_plain_json_numbers():
 
 # ---------------------------------------------------------------------------------------------------------- split
 
-@pytest.mark.parametrize("prop,line,lam", [("kills", 38.5, 40.2), ("kills", 36.0, 34.9), ("hs", 15.5, 38.0)])
-def test_split_without_filters_is_exactly_the_official_chance(base, prop, line, lam):
+@pytest.mark.parametrize("prop,line,lam,step3", [("kills", 38.5, 40.2, None), ("kills", 36.0, 34.9, None), ("hs", 15.5, 38.0, None),
+                                                 ("hs", 15.5, 45.0, [0.72538, 0.0])])
+def test_split_without_filters_is_exactly_the_official_chance(base, prop, line, lam, step3):
     x = _x(line=line, lam=lam, prop=prop)
+    if step3:                                              # a perf-cm3 grade: the printed chance has cm-3's step after the distribution
+        import cs2_cm3
+        o, u = x["model_outcomes"]["over"], x["model_outcomes"]["under"]
+        pm = cs2_cm3.apply(o / (o + u), step3)
+        x["dist"]["log_odds"], old = step3, x["p"]
+        x["p"] = round(max(pm, 1 - pm), 3)
+        assert x["p"] < old
     sp = R.split(base, x, {}, None, {}, {}, AS_OF)
     c = sp["split_chance"]
     assert c["available"] and c["form_ratio"] == 1.0

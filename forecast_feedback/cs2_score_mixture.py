@@ -10,6 +10,8 @@ from pathlib import Path
 
 import numpy as np
 
+import cs2_cm3
+
 from . import opportunity as op
 from . import tail_probability as tail
 
@@ -384,7 +386,8 @@ def _control(gi, g, player, start):
     cm = pf.get("cm2_live") or {}
     inputs = cm.get("inputs") or {}
     _require(
-        pf.get("version") == g.get("projection_source") == "perf-cm2"
+        pf.get("version") == g.get("projection_source")
+        and pf.get("version") in cs2_cm3.VERSIONS
         and pf.get("maps") == 2
         and cm.get("model") == cm2.VERSION
         and cm.get("artifact_sha") == cm2.ARTIFACT_SHA

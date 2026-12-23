@@ -20,9 +20,12 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "lpf-3"
+# lpf-3 (2026-12-22): new assists trees; kills is the same as lpf-2. LOL_LPF3=0 brings lpf-2 and its own file back (the child reads
+# the same environment, so version and file always match).
+LPF3 = os.environ.get("LOL_LPF3", "1").strip() != "0"
+VERSION = "lpf-3" if LPF3 else "lpf-2"
 REPO = Path(__file__).resolve().parents[1]
-ARTIFACT = Path(__file__).resolve().with_name("lpf1_model.json.gz")
+ARTIFACT = Path(__file__).resolve().with_name("lpf1_model.json.gz" if LPF3 else "lpf2_model.json.gz")
 STATS = ("kills", "assists", "deaths")
 CHILD_TIMEOUT_S = int(os.environ.get("LOL_LPF1_CHILD_TIMEOUT_S", "600"))
 

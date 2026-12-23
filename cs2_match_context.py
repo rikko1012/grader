@@ -3,6 +3,8 @@ import math
 import os
 from collections import defaultdict
 
+import cs2_cm3
+
 
 def _finite(value):
     return type(value) in (int, float) and math.isfinite(value)
@@ -17,7 +19,7 @@ def apply(d, recheck=None):
         return
     prop = d.get("prop")
     pf = d.get("perf")
-    if (prop not in ("kills", "hs") or not isinstance(pf, dict) or pf.get("version") not in ("perf-cm2", "perf-cm3")
+    if (prop not in ("kills", "hs") or not isinstance(pf, dict) or pf.get("version") not in cs2_cm3.VERSIONS
             or pf.get("error") or pf.get("match_context") or d.get("hltv_transient")):
         return
     price = d.get("p_team_market")

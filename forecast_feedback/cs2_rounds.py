@@ -12,6 +12,8 @@ from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
 
+import cs2_cm3
+
 from . import opportunity as op
 from . import tail_probability as tail
 
@@ -119,7 +121,7 @@ def candidate(gi, pv, made, baseline):
     pf = gi.get("perf") or {}
     cm = pf.get("cm2_live") or {}
     s = cm.get("inputs") or {}
-    if pf.get("version") != "perf-cm2" or not cm.get("artifact_sha") or not cm.get("tables_sha"):
+    if pf.get("version") not in cs2_cm3.VERSIONS or not cm.get("artifact_sha") or not cm.get("tables_sha"):
         return op.skip("missing_cm2")
     if not all(op.number(s.get(k)) for k in ("elo_own", "elo_opp")):
         return op.skip("missing_elo")

@@ -175,6 +175,12 @@ class Candidate:
     def names(self):
         return self.feat + ["gn", "decider"] + (["win"] if self.variant == "W" else [])
 
+    def settings(self, stat):
+        """(params, rounds) this stat's trees are trained with: assists has its own since lpf-3, unless the caller set them."""
+        if self.params is None and stat == "assists":
+            return lpf.LGB_PARAMS_ASSISTS, lpf.N_ROUNDS_ASSISTS if self.rounds == lpf.N_ROUNDS else self.rounds
+        return self.params or lpf.LGB_PARAMS, self.rounds
+
     def train(self, d_end, d_start=None):
         """Boosters per stat on per-game rows of targets with day < d_end."""
         fr = self.fr
@@ -187,8 +193,7 @@ class Candidate:
         X = self._gX(rows, fr.gn[m], fr.gw[m] if self.variant == "W" else None)
         out = {}
         for s in D.STATS:
-            pr = self.params if self.params is not None else (lpf.LGB_PARAMS_ASSISTS if s == "assists" else lpf.LGB_PARAMS)
-            rd = lpf.N_ROUNDS_ASSISTS if (self.params is None and s == "assists" and self.rounds == lpf.N_ROUNDS) else self.rounds
+            pr, rd = self.settings(s)
             out[s] = lpf.fit_booster(X, fr.gy[s][m], self.names(), rd, pr,
                                      init=self.off[s][rows] if self.offset else None)
         return out

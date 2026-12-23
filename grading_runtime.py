@@ -105,6 +105,7 @@ def lol_status(center, now):
 
 
 def inspect(release, lol_center):
+    import cs2_cm3
     import cs2_holds
     import dota_estimates
     import dota_forecast_worker
@@ -138,6 +139,8 @@ def inspect(release, lol_center):
         "display.expansion_withhold": units_all.expansion_chance_withhold_on(),
         "cs2.cm2": os.environ.get("CM2_LIVE", "1") != "0",
         "cs2.cm2_hs": os.environ.get("CM2_HS_LIVE", "1") != "0",
+        "cs2.cm3_hs": cs2_cm3.on("hs"),
+        "cs2.cm3_kills": cs2_cm3.on("kills"),
         "cs2.awp": grader.awp_hs_1_enabled(),
         "cs2.bo3": grader.sr_bo3_1_enabled(),
         "cs2.no_legacy": cs2_holds.no_legacy(),
@@ -167,7 +170,7 @@ def inspect(release, lol_center):
     }
     files = {
         "cs2.cm2": state.fingerprint(BASE / "cm2_model.json"),
-        "lol.lpf1": state.fingerprint(BASE / "lol" / "lpf1_model.json.gz"),
+        "lol.lpf1": state.fingerprint(BASE / "lol" / ("lpf2_model.json.gz" if league.get("model") == "lpf-2" else "lpf1_model.json.gz")),
         "lol.cal": calibration,
         "entry.rules": state.fingerprint(BASE / "gradecore" / "pickem_payouts.json"),
         "esports.chance": state.fingerprint(BASE / "gradecore" / "chance_cal_ec1.json"),

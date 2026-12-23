@@ -17,16 +17,17 @@ import sys
 import threading
 
 
-ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+ROOT = os.path.dirname(os.path.abspath(__file__))        # not three folders up: in a worktree that is another copy of this code
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 import cands_shadow as rm  # noqa: E402
+import cs2_cm3  # noqa: E402
 
 VERSION_BASE = "vm-1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 PARAMS_PATH = os.path.join(HERE, "vm1_params.json")
 MAPS = {"1": 1, "12": 2, "123": 3}
-SOURCES = ("perf-2", "perf-2-bo3", "perf-3", "perf-3-bo3", "perf-cm2", "perf-cm3")
+SOURCES = ("perf-2", "perf-2-bo3", "perf-3", "perf-3-bo3") + cs2_cm3.VERSIONS
 CAP = rm.CAP
 MAX_OT = 8                 # overtime periods enumerated (mass beyond is ~1e-7 and renormalised away)
 SEQ_MASS_MIN = 0.98        # the listed sequences must cover >= 98%: call veto_model.predict(top=250) for BO1/BO3, top=2520 for BO5
@@ -276,7 +277,7 @@ def _rho(scope, src, P):
     if scope == "1":
         return P["rho"]["1_p2"]
     if scope == "12":
-        return P["rho"]["12_cm2" if src in ("perf-cm2", "perf-cm3") else "12_p2"]
+        return P["rho"]["12_cm2" if src in cs2_cm3.VERSIONS else "12_p2"]
     return P["rho"]["123_p2"]
 
 
@@ -303,7 +304,7 @@ def _entry(gi, pred, ctx, P, retro_order, use_maps, live_p_more):
     if prop not in ("kills", "hs") or scope not in MAPS:
         return dict(out, eligible=False, reason="not a vm-1 cell")
     if src not in SOURCES or pf.get("lambda") is None or not pf.get("sd"):
-        return dict(out, eligible=False, reason="live projection not perf-2 / perf-2-bo3 / perf-cm2")
+        return dict(out, eligible=False, reason="live projection not perf-2 / perf-2-bo3 / perf-cm2 / perf-cm3")
     try:
         line = float(gi["line"])
     except (KeyError, TypeError, ValueError):

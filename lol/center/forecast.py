@@ -532,7 +532,8 @@ def forecast_one(con, h, offer, link, now=None, market=None):
         if r1 is None:
             if lp.get("prepass"):
                 return {"skip": "lpf-1 request collected"}
-            if _last_model(con, offer) == (lp["version"], offer["line"]):
+            last = _last_model(con, offer)                   # any lpf version: a release must not swap it for a lol-1f grade
+            if last and str(last[0] or "").startswith("lpf-") and last[1] == offer["line"]:
                 return {"skip": "lpf-1 answer unavailable this cycle (the last saved lpf-1 forecast stands)"}
     if r1 is not None:
         po, pu, push = r1["p_over"], r1["p_under"], r1["p_push"]
@@ -853,7 +854,7 @@ def so1_offsets(con):
     player-markets (the first line of each settlement series/player/stat/scope by unit key; the latest pre-match forecast of
     that line; its latest settlement, graded), when the cell has >= SO1_MIN_PM player-markets, else 0. The projection is
     the lol-1f one, never an offset one: the saved lambda of lol-1 / lol-1f rows (so-1 rows: the lambda before the offset),
-    lpf-1 rows' inputs.lpf1.lambda_lol1f."""
+    lpf- rows' (any version) inputs.lpf1.lambda_lol1f."""
     rows = [dict(x) for x in con.execute(SO1_SQL).fetchall()]
     cells, seen = {}, set()
     for r in sorted(rows, key=lambda r: f"{r['platform']}|{r['market_key']}|{r['line']}"):
@@ -862,7 +863,7 @@ def so1_offsets(con):
         if ev is None or pm in seen:
             continue
         mv = str(r["model_version"] or "")
-        if mv.startswith("lpf-1"):
+        if mv.startswith("lpf-"):
             lam = r["lam_lpf"]
         elif mv.startswith("lol-1f") or mv == "lol-1":
             lam = r["lam_so1"] if r["lam_so1"] is not None else r["lambda"]
