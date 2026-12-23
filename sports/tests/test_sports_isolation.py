@@ -57,6 +57,7 @@ _CONTRACTS = {
     "tests/test_research_game_views_browser.py": {"sports.game_books"},
     "tests/test_research_games_1220.py": _GAME_PRICES,
     "tests/test_research_tickets_1220.py": _GAME_PRICES,
+    "sports/tests/test_site_watch_contract_1223.py": {"site_watch"},      # the watch on cs2-scout reads this service's ops document
 }
 
 

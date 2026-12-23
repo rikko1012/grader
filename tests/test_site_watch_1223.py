@@ -206,6 +206,21 @@ class Watch:
 
 
 @pytest.fixture(autouse=True)
+def nobody_outside(monkeypatch):
+    """No test here leaves this machine: the real checks would ask Underdog for a board that was never read. Yields what was tried."""
+    import socket
+    asked, connect = [], socket.socket.connect
+
+    def only_here(self, address):
+        if isinstance(address, tuple) and address[0] not in ("127.0.0.1", "::1", "localhost"):
+            asked.append(address)
+            raise OSError("no network in tests")
+        return connect(self, address)
+    monkeypatch.setattr(socket.socket, "connect", only_here)
+    yield asked
+
+
+@pytest.fixture(autouse=True)
 def alone(monkeypatch, tmp_path):
     monkeypatch.setenv("CS2_DATA_DIR", str(tmp_path / "data"))
     for k in (sw.FLAG, sw.REPAIR_FLAG, "SPORTS_API_BASE"):
@@ -1083,12 +1098,59 @@ def test_the_server_starts_the_watch_and_never_dies_of_it():
     assert len(hook) == 1 and "Exception" in ast.unparse(hook[0].handlers[0].type) and "WARM_START" in ast.unparse(hook[0])
 
 
-def test_every_name_the_watch_reads_is_one_the_site_really_reports(monkeypatch):
-    """The real ops_checks(): a stage that is renamed there turns a row to "not read" for good, so it has to fail here."""
+def boards_read(monkeypatch, **state):
+    """The two CS2 boards as the server's own loop leaves them: read before the first look."""
     import server
     monkeypatch.setenv("SCOUT_STORAGE_RUNWAY", "0")       # it would save its sample file beside the code here
+    monkeypatch.setitem(server._OPS, "out", None)
+    monkeypatch.setitem(sw._MEM, "checks_next", 0.0)
+    for module, name in ((server.underdog, "_BOARD"), (server.prizepicks, "_S")):
+        monkeypatch.setattr(module, name, {**getattr(module, name), "tried": time.time(), **state})
+    return server
+
+
+def test_a_feed_that_asked_us_to_wait_is_left_alone(monkeypatch, nobody_outside):
+    """The lines are six hours old, the last try was five minutes ago and the provider asked for ten: a look asks nobody."""
+    now = time.time()
+    for _ in range(3):
+        server = boards_read(monkeypatch, at=now - 6 * H, tried=now - 5 * M, fails=4, retry_after=600.0)
+        assert sw.look(server)["cs2_underdog"].level == "wrong"
+    time.sleep(.2)
+    assert nobody_outside == []
+    sw.look(boards_read(monkeypatch, at=now - 6 * H, tried=now - 6 * H, fails=0, retry_after=0.0))
+    for _ in range(100):                                 # and this test would see it: a board that is due by its own clock reads itself
+        if nobody_outside:
+            break
+        time.sleep(.05)
+    assert nobody_outside
+
+
+def test_what_the_watch_uses_on_the_server_is_really_there(monkeypatch, nobody_outside):
+    """These are read by name with a fallback: a renamed one would switch a repair or a row off without a sound."""
+    import inspect
+
+    import book_providers
+    import dota_forecast_worker
+    import potd
+    import self_audit
+    import workspace_alerts
+    import workspace_sports
+    server = boards_read(monkeypatch)
+    assert all(hasattr(server, k) for k in Site.ALLOWED) and not inspect.signature(server.settle_pass).parameters
+    assert {"since", "requests", "errors_5xx"} <= set(server.STATS)
+    assert {"proc", "started_at"} <= set(server.LOL_SUP) & set(dota_forecast_worker.SUP) and callable(dota_forecast_worker.cap.journal_dir)
+    assert all(v is not None for v in sw._site_jobs().values()) and "checked_at=" in inspect.getsource(workspace_alerts) and "last_at" in potd.STATUS
+    assert callable(book_providers.health) and "last_run_at" in inspect.getsource(self_audit.status)
+    assert callable(workspace_sports.internal_base) and callable(workspace_sports.admin_token)
+    seen = sw.look(server)                               # one whole look at the real server module, with nothing running behind it
+    time.sleep(.2)
+    assert set(seen) == set(IDS) and seen["site_checks"].level == "good" and nobody_outside == []
+
+
+def test_every_name_the_watch_reads_is_one_the_site_really_reports(monkeypatch):
+    """The real ops_checks(): a stage that is renamed there turns a row to "not read" for good, so it has to fail here."""
     from datetime import datetime, timezone
-    doc = server.ops_checks(now=datetime.now(timezone.utc))
+    doc = boards_read(monkeypatch).ops_checks(now=datetime.now(timezone.utc))
     import ops_freshness
     dota = ops_freshness.dota_checks(True, {}, True, {}, True, time.time(), time.time())       # needs its worker, which no test has
     real = {*doc["checks"], *dota}

@@ -17,9 +17,10 @@ over (scripts/site_watch_outside.py). It also notices when this service, or this
 
 What it may repair (due_repairs): end a LoL or Dota worker that hangs, so its own supervisor starts a fresh one, and ask again for
 a CS2 settling run that was missed. At most once an hour each and REPAIRS_PER_DAY a day, never right after a restart. It never
-changes a grade, a price, a member's data, a switch, a plan or money, never asks a feed or a sportsbook for anything, and never
-restarts a service. Two things need no repair from here: a dead sportsbook lease is taken over by the next run
-(sports/books/store.take_lease), and every board keeps its last good copy when a read fails.
+changes a grade, a price, a member's data, a switch, a plan or money, never restarts a service, and has no read of a feed or a
+sportsbook of its own: the site's own checks look at the two CS2 boards through the boards' own readers, which keep their own
+schedule and every pause a provider asked for, whoever looks. Two things need no repair from here: a dead sportsbook lease is taken
+over by the next run (sports/books/store.take_lease), and every board keeps its last good copy when a read fails.
 
 Off switches: SCOUT_SITE_WATCH=0 = no thread, no reads, no writes, no messages. SCOUT_SITE_WATCH_REPAIR=0 = it looks and tells, and
 repairs nothing."""
@@ -992,7 +993,7 @@ def _failing(srv, since):
 
 
 def gather(srv, now):
-    """Read everything one look needs. Never raises, never asks a feed or a book, waits at most about two minutes."""
+    """Read everything one look needs. Never raises, no read of a feed or a book of its own, waits at most about two minutes."""
     stats = getattr(srv, "STATS", None) or {}
     before = _MEM["checks"]
     checks = _read_checks_doc(srv, now)
