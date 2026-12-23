@@ -508,14 +508,27 @@ def _copy_fh1(con, recs, now):
     return n
 
 
+def _pending(con, ch, limit=None):
+    """The forecast copies this challenger has no shadow row for yet, in forecast order, one at a time. The ids come from the
+    index alone: reading them from the table read all of it (3.3 GB a cycle for eight challengers) to find a handful."""
+    if not light():
+        yield from con.execute("SELECT f.* FROM forecast_copy f WHERE f.logged_at > ? AND NOT EXISTS (SELECT 1 FROM shadow s "
+                               "WHERE s.challenger_id = ? AND s.forecast_id = f.forecast_id) ORDER BY f.forecast_id LIMIT ?",
+                               (ch["frozen_at"], ch["id"], -1 if limit is None else limit)).fetchall()
+        return
+    ids = sorted(r[0] for r in con.execute(
+        "SELECT f.forecast_id FROM forecast_copy f INDEXED BY fc_logged WHERE f.logged_at > ? AND NOT EXISTS (SELECT 1 FROM shadow s "
+        "WHERE s.challenger_id = ? AND s.forecast_id = f.forecast_id)", (ch["frozen_at"], ch["id"])))
+    for i in ids if limit is None else ids[:limit]:
+        yield con.execute("SELECT * FROM forecast_copy WHERE forecast_id = ?", (i,)).fetchone()
+
+
 def _fh1_shadow(con, ch, now, arm="fh1"):
     """A pre-match-record challenger (fh-1, or lc-1 with arm "lc1") beside the live forecast, once the record cut-off has
     passed: the latest record of the forecast's pick logged >= 30 min before the start (p_over_ch = the challenger,
     p_over_base = the record's live arm, p_over_logged = the forecast)."""
     n = 0
-    for f in con.execute("SELECT f.* FROM forecast_copy f WHERE f.logged_at > ? AND NOT EXISTS (SELECT 1 FROM shadow s "
-                         "WHERE s.challenger_id = ? AND s.forecast_id = f.forecast_id) ORDER BY f.forecast_id",
-                         (ch["frozen_at"], ch["id"])).fetchall():
+    for f in _pending(con, ch):
         st = _ts(f["match_start"])
         if st is None:
             continue
@@ -1438,18 +1451,23 @@ def faults(con, picks, corrections, now):
                     "total and stored map detail must agree) - fix them or acknowledge each one", "items": aud[:50]})
     w = FAULTS["identity_window_h"]
     t0, t1 = _iso(now - timedelta(hours=w)), _iso(now - timedelta(days=7))
-    rec = con.execute("SELECT features FROM forecast_copy WHERE logged_at > ? AND COALESCE(test, 0) != 1", (t0,)).fetchall()
-    wk = con.execute("SELECT features FROM forecast_copy WHERE logged_at > ? AND logged_at <= ? AND COALESCE(test, 0) != 1",
-                     (t1, t0)).fetchall()
-    fr = [json.loads(r["features"] or "{}") for r in rec]
-    fw = [json.loads(r["features"] or "{}") for r in wk]
-    if len(fr) >= FAULTS["identity_min_n"]:
-        sh = sum(f.get("identity") == "unresolved" for f in fr) / len(fr)
-        shw = sum(f.get("identity") == "unresolved" for f in fw) / len(fw) if fw else 0.0
+    # counted while reading: a week of forecasts was 126 MB as parsed features
+    def seen(rows):
+        n = lost = out_ = 0
+        for r in rows:
+            f = json.loads(r["features"] or "{}")
+            n, lost, out_ = n + 1, lost + (f.get("identity") == "unresolved"), out_ + bool(f.get("outage"))
+        return n, lost, out_
+    fr, lost, down = seen(con.execute("SELECT features FROM forecast_copy WHERE logged_at > ? AND COALESCE(test, 0) != 1", (t0,)))
+    fw, lost_w, _ = seen(con.execute("SELECT features FROM forecast_copy WHERE logged_at > ? AND logged_at <= ? AND "
+                                     "COALESCE(test, 0) != 1", (t1, t0)))
+    if fr >= FAULTS["identity_min_n"]:
+        sh = lost / fr
+        shw = lost_w / fw if fw else 0.0
         if sh >= max(FAULTS["identity_share"], FAULTS["identity_vs_week"] * shw):
-            out.append({"code": "identity_spike", "message": f"{sh:.0%} of the last {w} h of forecasts ({len(fr)}) could not find "
+            out.append({"code": "identity_spike", "message": f"{sh:.0%} of the last {w} h of forecasts ({fr}) could not find "
                         f"the player in HLTV (previous week {shw:.0%}) - an identity-resolution fault, not a model signal"})
-        so = sum(bool(f.get("outage")) for f in fr) / len(fr)
+        so = down / fr
         if so >= FAULTS["outage_share"]:
             out.append({"code": "projection_outage", "message": f"{so:.0%} of the last {w} h of forecasts were made while the HLTV "
                         "database was unreachable"})
@@ -1569,6 +1587,29 @@ def _held(p):
         return False
 
 
+FC_COLS = "forecast_id, pick_id, unit_key, logged_at, line_type, source, line, p_more, p_pick, side, book, probs_raw"
+
+
+def light():
+    """SCOUT_LEARN_LIGHT=0: read whole tables into memory as before 2026-12-23 (504 MB; the same rows, order and results)."""
+    return os.environ.get("SCOUT_LEARN_LIGHT", "1") != "0"
+
+
+class _ByPick:
+    """The forecast copies of one pick, in forecast order, read when a unit asks (every copy at once was 229 MB)."""
+
+    def __init__(self, con):
+        self.con, self.kept = con, {}
+
+    def get(self, pid, default=None):
+        if pid not in self.kept:
+            if len(self.kept) >= 64:                       # a unit asks for its few picks twice, nobody asks again later
+                self.kept.clear()
+            self.kept[pid] = self.con.execute(f"SELECT {FC_COLS} FROM forecast_copy WHERE pick_id = ? ORDER BY forecast_id",
+                                              (pid,)).fetchall()
+        return self.kept[pid] or default
+
+
 def _ingest(con, picks, now, bad_units, corr_ids):
     """Append ledger rows for every unit whose evaluation changed (idempotent). Returns counts."""
     from cs2_policy_hold import pending
@@ -1582,10 +1623,12 @@ def _ingest(con, picks, now, bad_units, corr_ids):
     # 2026-10-15: a unit's forecasts are found by PICK id, never by the unit key stored on the copy. The key is written when
     # the forecast is copied, but the unit's canonical match can change later (a new pick links a BO3.gg slug to its
     # hltv-<id>), and stale keys left units "without a forecast" (production: 202 incomplete units vs 13 on a fresh build)
-    fc = collections.defaultdict(list)
-    for r in con.execute("SELECT forecast_id, pick_id, unit_key, logged_at, line_type, source, line, p_more, p_pick, side, book, "
-                         "probs_raw FROM forecast_copy WHERE pick_id IS NOT NULL"):
-        fc[r["pick_id"]].append(r)
+    if light():
+        fc = _ByPick(con)
+    else:
+        fc = collections.defaultdict(list)
+        for r in con.execute(f"SELECT {FC_COLS} FROM forecast_copy WHERE pick_id IS NOT NULL"):
+            fc[r["pick_id"]].append(r)
     latest = {r["unit_key"]: r for r in con.execute(
         "SELECT l.unit_key, l.settlement_version, l.fingerprint, l.rid, l.processed_at, l.pick_ids FROM ledger l JOIN "
         "(SELECT unit_key, MAX(settlement_version) v FROM ledger GROUP BY unit_key) m ON m.unit_key = l.unit_key AND m.v = l.settlement_version")}
@@ -1742,10 +1785,11 @@ def scorecard(con):
     stale = []
     rows = latest_rows(con, stale)
     sc = [_unit(r) for r in rows if r["bucket"] == "scored"]
-    lab = {r[0]: r[1] for r in con.execute("SELECT forecast_id, source FROM forecast_copy WHERE source IS NOT NULL")}
     for u in sc:                                       # the line source by the current board rule (SOURCE_RULE, audit D2)
-        if lab.get(u["forecast_id"]):
-            u["dims"]["source"] = lab[u["forecast_id"]]
+        # by its own id: every copy's label at once read the whole table
+        lab = con.execute("SELECT source FROM forecast_copy WHERE forecast_id = ?", (u["forecast_id"],)).fetchone()
+        if lab and lab[0]:
+            u["dims"]["source"] = lab[0]
     buckets = collections.Counter(r["bucket"] for r in rows)
     reasons = collections.Counter((r["bucket"], r["reason"]) for r in rows if r["bucket"] != "scored")
     out = {"overall": metrics(sc, slope=True), "calibration": calibration(sc), "directional": directional(sc), "by": {},
@@ -2810,6 +2854,31 @@ def training_step(con, now, force=False):
     return {"ran": True, "outcome": "challenger frozen" if cid else "no candidate", "challenger": cid, **detail}
 
 
+class _BoardLines:
+    """_board_line_index for the units asked for only: unpacks as (unit of a pick, lines of a unit)."""
+    SQL = ("SELECT forecast_id, pick_id, logged_at, book, line, features FROM forecast_copy WHERE pick_id = ? AND source IN ('board', "
+           "'board_pp') AND COALESCE(line_type, 'standard') = 'standard' AND book IS NOT NULL AND line IS NOT NULL")
+
+    def __init__(self, con, picks):
+        from cs2_policy_hold import pending
+        self.con, self.kept, self.picks = con, {}, collections.defaultdict(list)
+        self.uk = {p["id"]: unit_key(p) for p in picks or [] if p.get("id") is not None and not pending(p)}
+        for pid, u in self.uk.items():
+            self.picks[u].append(pid)
+
+    def __iter__(self):
+        return iter((self.uk, self))
+
+    def get(self, unit, default=None):
+        if unit not in self.kept:
+            if len(self.kept) >= 64:
+                self.kept.clear()
+            rows = [r for pid in self.picks.get(unit, ()) for r in self.con.execute(self.SQL, (pid,))]
+            self.kept[unit] = [(r["logged_at"], r["book"], float(r["line"]), _two_sided(r["book"], json.loads(r["features"] or "{}")),
+                                r["forecast_id"]) for r in sorted(rows, key=lambda r: r["forecast_id"])]
+        return self.kept[unit] or default
+
+
 def _board_line_index(con, picks):
     """Board standard lines by the CURRENT canonical unit of their pick (never the key stored on the copy)."""
     from cs2_policy_hold import pending
@@ -2848,10 +2917,7 @@ def shadow_step(con, now, limit=4000, picks=None):
         if ch["family"] == LINE_CORRECTION["family"]:   # lc-1: its value saved in the same pre-match records
             n += _fh1_shadow(con, ch, now, arm="lc1")
             continue
-        todo = con.execute("SELECT f.* FROM forecast_copy f WHERE f.logged_at > ? AND NOT EXISTS (SELECT 1 FROM shadow s "
-                           "WHERE s.challenger_id = ? AND s.forecast_id = f.forecast_id) ORDER BY f.forecast_id LIMIT ?",
-                           (ch["frozen_at"], ch["id"], limit)).fetchall()
-        for i, f in enumerate(todo):
+        for i, f in enumerate(_pending(con, ch, limit)):
             feat = json.loads(f["features"] or "{}")
             pl = p_over_of(dict(f))
             if propline2:                                 # pl-2: only the anchors logged with this forecast
@@ -2868,7 +2934,7 @@ def shadow_step(con, now, limit=4000, picks=None):
                 continue
             if propline:                                  # pl-1: needs the unit's board lines at the forecast's time
                 if board_idx is None:
-                    board_idx = _board_line_index(con, picks)
+                    board_idx = _BoardLines(con, picks) if light() else _board_line_index(con, picks)
                 uk_, idx_ = board_idx
                 pc, mu, tr = prop_line_value(dict(f), feat, idx_.get(uk_.get(f["pick_id"]), []), cfg)
                 note = json.dumps(tr, sort_keys=True) if isinstance(tr, dict) else tr
@@ -3204,6 +3270,86 @@ def slips_scorecard(con, batches):
 
 
 # ------------------------------------------------------------------------------------------------ cycle + dashboard
+FULL_EVERY_S = 6 * 3600        # a cycle runs every step at least this often, whatever the signature says
+
+
+def _signature(con, picks, batches, corrections, fl):
+    """Everything the ledger, the scorecards, the reviews and the stored dashboard are made of. Picks: every pick of a unit with a
+    settled, void or held pick (an open unit has no ledger row). None = cannot tell: run every step."""
+    from cs2_policy_hold import pending
+    import membudget
+    try:
+        units = {unit_key(p) for p in picks if p["status"] != "open" or pending(p)}
+        h = hashlib.sha256()
+        for p in picks:
+            if unit_key(p) in units:
+                h.update(repr(p).encode("utf-8", "replace"))
+        for x in batches:
+            h.update(repr(x).encode("utf-8", "replace"))
+        h.update(repr((corrections, fl)).encode("utf-8", "replace"))
+        rows = [tuple(r) for q in ("SELECT item, reason FROM acks ORDER BY item", "SELECT id, status, status_at, frozen_at FROM challengers ORDER BY id",
+                                   "SELECT MAX(rid) FROM ledger", "SELECT MAX(id) FROM trainings", "SELECT MAX(id) FROM registry",
+                                   "SELECT COUNT(*) FROM reviews") for r in con.execute(q)]
+        h.update(repr((rows, (_meta(con, "fh1_replay") or {}).get("mismatches"), SCORECARD_REV)).encode())
+        h.update(Path(__file__).read_bytes())
+        h.update(repr((os.getppid(), membudget._born(os.getppid()))).encode())      # a new server process may have new settings
+        return {"sha": h.hexdigest(), "units": units}
+    except Exception:                                      # noqa: BLE001 - the full cycle is always right
+        traceback.print_exc()
+        return None
+
+
+def _late_rows(con, picks, units, was):
+    """A forecast copy or shadow row added since that belongs to a settled unit."""
+    keys = {p["id"]: unit_key(p) for p in picks}
+    q = ("SELECT pick_id FROM forecast_copy WHERE forecast_id > ?", "SELECT f.pick_id FROM shadow s JOIN forecast_copy f ON "
+         "f.forecast_id = s.forecast_id WHERE s.rowid > ?")
+    return any(keys.get(r[0]) in units for sql, last in zip(q, (was["forecast"], was["shadow"])) for r in con.execute(sql, (last,)))
+
+
+def _last_ids(con):
+    return {"forecast": con.execute("SELECT MAX(forecast_id) FROM forecast_copy").fetchone()[0] or 0,
+            "shadow": con.execute("SELECT MAX(rowid) FROM shadow").fetchone()[0] or 0}
+
+
+def _nothing_new(con, picks, sig, now):
+    """True when the last full cycle saw the same settled units: its ledger, scorecards and reviews would come out the same."""
+    was = _meta(con, "full_cycle")
+    if (not light() or os.environ.get("SCOUT_LEARN_SKIP", "1") == "0" or sig is None or not isinstance(was, dict)
+            or was.get("sha") != sig["sha"] or _meta(con, "dashboard") is None or (now - _ts(was["at"])).total_seconds() >= FULL_EVERY_S):
+        return False
+    return not _late_rows(con, picks, sig["units"], was)
+
+
+def _short_cycle(con, log, now):
+    """Nothing settled and nothing new is due: the stored dashboard with this cycle's own counts and time."""
+    was = _meta(con, "full_cycle")
+    log.update(ingest={"added": 0, "superseded": 0, "lines_backfilled": 0}, reviews=[], slip_legs_added=0, unchanged_since=was["at"])
+    d = _meta(con, "dashboard")
+    d["generated"] = _iso(now)
+    d["status"] = dict(d.get("status") or {}, last_cycle=log)
+    d["matches"] = dict(d.get("matches") or {}, forecasts_copied=con.execute("SELECT COUNT(*) FROM forecast_copy").fetchone()[0])
+    for c in d.get("challengers") or []:
+        c["shadow_forecasts"] = con.execute("SELECT COUNT(*) FROM shadow WHERE challenger_id = ?", (c["id"],)).fetchone()[0]
+    _set_meta(con, "last_cycle", log)
+    _set_meta(con, "dashboard", d)
+    con.commit()
+    STATE.update(dashboard=d, dashboard_at=time.time(), last_cycle=log)
+    return log
+
+
+def _refresh_cm(log):
+    """cm-1 / cm-2 tables (HLTV database -> disk) when older than their REFRESH_S. Live kills / HS grades read them: they come
+    first, so a cycle that has to end early never leaves them old and their rows are gone before the picks are read."""
+    try:
+        import cm1
+        log["cm1_tables"] = cm1.refresh_tables()
+        import cm2
+        log["cm2_tables"] = cm2.refresh_tables()
+    except Exception:
+        traceback.print_exc()
+
+
 def run_cycle(now=None, picks=None, forecasts=None, batches=None, corrections=None, db=None, picks_path=None,
               batches_path=None, corrections_path=None, train=True, fh1_records=None):
     """One learning cycle. Data may be injected (tests / local copies); by default it is read from the pick log."""
@@ -3226,6 +3372,8 @@ def run_cycle(now=None, picks=None, forecasts=None, batches=None, corrections=No
             except Exception:
                 traceback.print_exc()
             log = {"at": _iso(now)}
+            con.commit()                               # nothing stays locked while the HLTV rows are read
+            _refresh_cm(log)
             # 1. copy new forecasts (immutable), in pages
             if picks is None:
                 total = 0
@@ -3274,6 +3422,8 @@ def run_cycle(now=None, picks=None, forecasts=None, batches=None, corrections=No
             con.commit()
             # 3. safety
             fl = faults(con, picks, corrections, now)
+            if not injected and train and _nothing_new(con, picks, _signature(con, picks, batches, corrections, fl), now):
+                return _short_cycle(con, log, now)
             was = _meta(con, "paused", None)
             if fl:
                 if not was:
@@ -3317,15 +3467,9 @@ def run_cycle(now=None, picks=None, forecasts=None, batches=None, corrections=No
                 con.commit()
             except Exception:
                 traceback.print_exc()
-            try:                                       # cm-1 tables (HLTV database -> disk) when older than cm1.REFRESH_S
-                import cm1
-                log["cm1_tables"] = cm1.refresh_tables()
-                import cm2
-                log["cm2_tables"] = cm2.refresh_tables()
-                _set_meta(con, "last_cycle", log)
-                con.commit()
-            except Exception:
-                traceback.print_exc()
+            sig = None if injected or not train else _signature(con, picks, batches, corrections, fl)
+            _set_meta(con, "full_cycle", dict(_last_ids(con), at=_iso(now), sha=sig["sha"]) if sig else None)
+            con.commit()
             STATE.update(dashboard=d, dashboard_at=time.time(), last_cycle=log)
             return log
         finally:
