@@ -190,7 +190,7 @@
   /* new lines above the row being read push it nowhere (an iPhone does not hold a list by itself). Only for what arrives by itself:
      a sort, a filter or a finger moves the list as ever. */
   V.onHub(function () {
-    var list = $('hub-center'), sec = $('hub-board-section'), rows = $('hub-rows'), seen = null, due = 0, acted = 0, own = false, finger = false, roll = false;
+    var list = $('hub-center'), sec = $('hub-board-section'), rows = $('hub-rows'), seen = null, due = 0, acted = 0, own = -1, finger = false, roll = false;
     if (!list || !sec || !rows || !W.MutationObserver) return;
     function look() {
       clearTimeout(due); due = 0; seen = null;
@@ -207,8 +207,10 @@
     }
     function later() { clearTimeout(due); due = setTimeout(function () { roll = false; look(); }, 160); }
     list.addEventListener('scroll', function () {
-      if (own) own = false;
-      else if (roll || finger || Date.now() - acted < 700) { roll = true; seen = null; }      /* a member moves it: what stood where is no longer known until it rests */
+      var ours = own >= 0 && Math.abs(list.scrollTop - own) < 2;      /* hold() put it there; anywhere else is somebody's scroll, and what stood where is old */
+      own = -1;
+      if (ours) { later(); return; }
+      if (roll || finger || Date.now() - acted < 700) { roll = true; seen = null; }      /* a member moves it: what stood where is no longer known until it rests */
       else return look();                                         /* the page moved it (rows took their real height): known again at once, the next lines may be a moment away */
       later();
     }, {passive: true});
@@ -223,7 +225,7 @@
         var r = seen[i], n = r[0].parentNode === rows ? r[0] : rows.querySelector('tr[data-record="' + CSS.escape(r[1]) + '"]');
         if (!n || !n.getClientRects().length) continue;
         var d = n.getBoundingClientRect().top - r[2];
-        if (Math.abs(d) > .5) { list.scrollTop += d; own = true; }
+        if (Math.abs(d) > .5) { list.scrollTop += d; own = list.scrollTop; }
         seen = [[n, r[1], r[2]]];                                /* the next answer, a moment later, holds the same row */
         break;
       }

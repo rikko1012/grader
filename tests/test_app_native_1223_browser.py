@@ -588,6 +588,22 @@ def test_a_list_the_page_moved_itself_still_holds_the_row(phone):
     assert abs(was - now) <= 1 and st > 100 and not p.errors, (was, now, st)
 
 
+def test_a_list_that_is_sent_somewhere_is_not_pulled_back(phone):
+    """a tap on the phone's clock runs the list to its top without a touch on the page. An iPhone moves a list by whole pixels only, so a
+    correction of half a pixel moves nothing and no scroll tells of it: the holder took the next scroll for its own and pulled the list back"""
+    p = phone("/#/board?sport=nba", h=568)
+    p.evaluate("document.querySelector('#hub-board-section').style.paddingBottom = '2500px'")
+    p.evaluate("document.querySelector('#hub-center').scrollTop = 200")
+    p.wait_for_timeout(900)
+    was, now = p.evaluate("""async () => { const c = document.querySelector('#hub-center'), s = document.querySelector('#hub-board-section'), rest = ms => new Promise(ok => setTimeout(ok, ms));
+      s.style.paddingTop = '.6px'; await rest(400);
+      const was = c.scrollTop;
+      await new Promise(ok => { c.addEventListener('scroll', () => setTimeout(ok, 0), {once: true}); c.scrollTop = was + 300; });
+      s.style.paddingTop = '9px'; await rest(500);                            // and something above the rows gets taller right after it
+      return [was, c.scrollTop]; }""")
+    assert was > 100 and 290 <= now - was <= 320 and not p.errors, (was, now)
+
+
 # ---------------------------------------------------------------- the keyboard
 KEYS = """window.__eye = new (class extends EventTarget { constructor() { super(); this.width = innerWidth; this.height = 778; this.offsetTop = 0; this.offsetLeft = 0; this.pageTop = 0; this.scale = 1; } })();
   Object.defineProperty(window, 'visualViewport', {configurable: true, get: () => window.__eye});"""
