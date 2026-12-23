@@ -19,6 +19,7 @@ import hashlib
 import json
 import math
 import statistics
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -101,6 +102,9 @@ def reset():
     _LINES.clear()
     _BY_ID.clear()
     _BY_PROP.clear()
+    cards = sys.modules.get("card_books")                    # what the cards keep is made from the same boards and tabs
+    for d in (cards._IDX, cards._EXTRA, cards._BOARD, cards._TAIL) if cards else ():
+        d.clear()
 
 
 # audit-matching-1210: one exact spelling table for NBA / NFL names (sports/player_aliases.json "groups": each group is one
