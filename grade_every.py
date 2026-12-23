@@ -710,7 +710,8 @@ def _stake_text(name, u):
 # --------------------------------------------------------------------------------------------------------------------- the answers
 _LOCK = threading.Lock()
 _LOCKS = {}
-_OUT = {}                            # (sport, book) -> {"id": number, "src": input body, "body": answer, "reads": {...}, "rows": {...}, "at": epoch}
+# (sport, book) -> {"id": number, "src": input body, "body": answer, "reads": {...}, "rows": {(app, line id): (grade, p_side, side)}, "at": epoch}
+_OUT = {}
 # (sport, app, line id) -> (card body, NUMBER of the board its reads came from, answer, made at). Never the board itself: 200 cards
 # opened from 200 boards of 20 MB each kept them all alive and the site ran out of memory (Dec 23, 2026, 14:15Z to 16:44Z).
 _CARDS = collections.OrderedDict()
@@ -841,6 +842,8 @@ def build(sport, body, base=None, now=None, drop=True):
     for k, rec in pairs:
         if reads[k].bare():
             reads[k].form, reads[k].mid = _both_players(rec, people), ()
+    # mem-1223: the answer is written once, from pieces of the body and the changed rows (four copies of 20 MB lay side by side here)
+    raw = memoryview(body) if len(body) == n else None         # one byte per character: a place in the text is a place in the body
     parts, rows, changed, gone = [], {}, 0, 0
     dump = json.JSONEncoder(separators=(",", ":"), ensure_ascii=True).encode
     for a, b in spans:
@@ -854,26 +857,34 @@ def build(sport, body, base=None, now=None, drop=True):
         except Exception:                                    # noqa: BLE001 - one odd row stays as it was, the board goes out
             STATS["errors"] += 1
         if new is rec:
-            parts.append(text[a:b])
+            parts += (b",", text[a:b].encode("utf-8") if raw is None else raw[a:b])
             continue
         changed += 1
-        parts.append(dump(new))
-        o = rec.get("offer") or {}
-        rows[str(o.get("platform")), str(o.get("offer_id"))] = new["scout"]
+        parts += (b",", dump(new).encode())
+        o, s = rec.get("offer") or {}, new["scout"]
+        rows[str(o.get("platform")), str(o.get("offer_id"))] = s.get("grade"), s.get("p_side"), s.get("side")
     STATS["rows"], STATS["graded"] = len(spans), changed
     if not (changed or gone):
         return body, reads, rows
-    return (text[:start] + ",".join(parts) + text[i:]).encode("utf-8"), reads, rows
+    first, last = (text[:start].encode("utf-8"), text[i:].encode("utf-8")) if raw is None else (raw[:start], raw[i:])
+    del text, spans
+    return b"".join((first, *parts[1:], last)), reads, rows
 
 
-def _make(key, body):
+def _make(key, body, cut=0):
+    """cut: only what comes after this byte can hold price-only rows (the board before it is graded already)."""
     sport, book = key
     t = time.perf_counter()
     base = (_OUT.get((sport, None)) or {}).get("reads") if book is not None else None
     try:
         if book == "+":
-            new = _tail(body.decode("utf-8"), sport, base, time.time())
-            out, reads, rows = (new.encode("utf-8") if new else body), {}, {}
+            new = _tail(str(memoryview(body)[cut:], "utf-8"), sport, base, time.time())
+            out, reads, rows = (b"".join((memoryview(body)[:cut], new.encode("utf-8"))) if new else body), {}, {}
+            was = _OUT.get(key)
+            if was and was["body"] == out:
+                out = was["body"]                            # the same answer again: the same object
+            if _swap(sport, body, out):
+                body = out
         else:
             out, reads, rows = build(sport, body, base, drop=book is None)
     except Exception:                                        # noqa: BLE001 - never a broken board: the body goes out as it was
@@ -882,7 +893,7 @@ def _make(key, body):
     STATS["built"] += 1
     STATS["ms"] = round((time.perf_counter() - t) * 1000, 1)
     _OUT[key] = {"id": next(_SERIAL), "src": body, "body": out, "reads": reads if book is None else {}, "rows": rows if book is None else {},
-                 "n": len(rows), "at": time.time()}
+                 "n": len(rows), "at": time.time(), "tail": book == "+"}
     if book not in (None, "+"):                              # an app's tab nobody opened for a while; its further pages: the last few
         gone = [k for k, v in list(_OUT.items()) if k[1] not in (None, "+") and time.time() - v["at"] > TAB_KEEP_S]
         pages = [k for k in list(_OUT) if "#" in str(k[1] or "")]
@@ -891,18 +902,33 @@ def _make(key, body):
     return out
 
 
+def _swap(sport, attached, out):
+    """The comparison step keeps the finished answer from now on, not the copy without these grades."""
+    if out is attached:
+        return False
+    import supplemental_quotes
+    return supplemental_quotes.graded(sport, attached, out)
+
+
 def tail_body(sport, base, attached, wait=False):
     """The price-only rows the comparison step added after the board (Novig, Kalshi, Splash ...): the grade and stake of the board's
     own read at each line. Same rules as board_body: one copy per answer, the last one stays while the next is made."""
     if not enabled() or attached is base or not isinstance(attached, (bytes, bytearray)):
         return attached
-    return board_body(sport, attached, "+", wait=wait)
+    cut = len(base) - 1 if isinstance(base, (bytes, bytearray)) else 0       # attach() adds its rows after the board's own bytes
+    same = 0 < cut < len(attached) and attached[cut:cut + 2] == b',"' and attached[max(0, cut - 4096):cut] == base[max(0, cut - 4096):cut]
+    return board_body(sport, attached, "+", wait=wait, cut=cut if same else 0)
 
 
 def origin(sport, body):
     """The answer whose price-only rows `body` carries graded (their deadlines are known by that object), else `body` itself."""
     hit = _OUT.get((sport, "+"))
     return hit["src"] if hit and hit["body"] is body else body
+
+
+def forget_tail(sport):
+    """boards-1223: that answer was compressed and is kept that way (league_ready); the text is made again if somebody needs it."""
+    _OUT.pop((sport, "+"), None)
 
 
 def _tail(text, sport, base, now):
@@ -937,20 +963,29 @@ def _wait():
     return os.environ.get("SCOUT_GRADE_EVERY_WAIT", "").strip() == "1"
 
 
-def board_body(sport, body, book=None, wait=False):
+def _made(hit, body):
+    """This kept answer is the one of `body` (or `body` is that finished answer itself)."""
+    return bool(hit) and (hit["src"] is body or hit["body"] is body and hit.get("tail") is True)
+
+
+def board_body(sport, body, book=None, wait=False, cut=0):
     """The board answer with every prop graded: one copy per board body, shared by all members. While the next copy is made the
     last one is served (at most SERVE_OLD_S old), so nobody waits for it. wait: a background pass that needs this very board."""
     if not enabled() or not isinstance(body, (bytes, bytearray)) or not body:
         return body
     key = (sport, book)
     hit = _OUT.get(key)
-    if hit and hit["src"] is body:
+    if _made(hit, body):
+        hit["seen"] = time.time()                            # this board is still the current one
         return hit["body"]
     with _LOCK:
         lk = _LOCKS.setdefault(key, threading.Lock())
         old_ok = False
         if hit is not None and not (wait or _wait()):        # from the moment the next board arrived, not from when this one was made
-            old_ok = time.time() - hit.setdefault("next_at", time.time()) < SERVE_OLD_S
+            # boards-1223: and only a copy whose board was current moments ago. After a quiet hour the first reader was handed the
+            # board of an hour before.
+            old_ok = (time.time() - hit.setdefault("next_at", time.time()) < SERVE_OLD_S
+                      and time.time() - hit.get("seen", hit["at"]) < SERVE_OLD_S)
         kick = old_ok and key not in _BUSY
         if kick:
             _BUSY.add(key)
@@ -960,8 +995,8 @@ def board_body(sport, body, book=None, wait=False):
                 try:
                     with lk:
                         cur = _OUT.get(key)
-                        if not cur or cur["src"] is not body:
-                            _make(key, body)
+                        if not _made(cur, body):
+                            _make(key, body, cut)
                 finally:
                     with _LOCK:
                         _BUSY.discard(key)
@@ -969,9 +1004,9 @@ def board_body(sport, body, book=None, wait=False):
         return hit["body"]
     with lk:
         hit = _OUT.get(key)
-        if hit and hit["src"] is body:
+        if _made(hit, body):
             return hit["body"]
-        return _make(key, body)
+        return _make(key, body, cut)
 
 
 def mark(sport):
@@ -1025,10 +1060,10 @@ def _card(sport, body):
                 continue
             s = (base.get("rows") or {}).get((str(q.get("platform")), str(q.get("row_id"))))
             if s and not q.get("grade"):
-                q.update({k: v for k, v in (("grade", s.get("grade")), ("p_side", s.get("p_side"))) if k in q})
+                q.update({k: v for k, v in (("grade", s[0]), ("p_side", s[1])) if k in q})
                 for k in ("scout_side", "side"):
                     if k in q:
-                        q[k] = s.get("side")
+                        q[k] = s[2]
                 hit = True
         return json.dumps(doc, default=str, separators=(",", ":")).encode() if hit else body
     except Exception:                                        # noqa: BLE001 - the card opens as it was

@@ -270,6 +270,10 @@
   }
   document.addEventListener('scout-board-subscribed', () => Object.keys(R.boards).forEach(publishBoard));
   async function loadBoard(sport, force) {
+    /* start-1223: every release stops the server for up to half a minute. NBA / NFL are read every two minutes, so a failed read found a
+       copy older than BOARD_KEEP and the whole board went blank. The last board stays for four minutes while the page asks again (the
+       hub's retryBoard). Nothing else is relaxed: a line whose price ended, whose game began or that is five minutes old still leaves. */
+    const BOARD_HOLD = 240000, held = (b) => b.at && Date.now() >= b.at && Date.now() - b.at < BOARD_HOLD;
     const b = R.boards[sport];
     if (b.publishing) return b;
     if (b.busy) {
@@ -277,7 +281,7 @@
       return b.busy;
     }
     if (b.retryAt > Date.now()) {
-      if (!b.at || Date.now() < b.at || Date.now() - b.at >= BOARD_KEEP) { b.error = true; b.etag = null; }
+      if (!held(b)) { b.error = true; b.etag = null; }
       if (b.error) publishBoard(sport);
       return b;
     }
@@ -330,10 +334,9 @@
         if (temporary && e?.retryAt > Date.now()) b.retryAt = e.retryAt;
         // One transient refresh cannot relabel fresh rows as gone. No TTL or
         // quote timestamp is ever reset on failure. Access errors fail closed.
-        const age = Date.now() - b.at;
         b.refreshFailed = true;
         b.retry = temporary;
-        b.error = !temporary || b.error || !b.at || age < 0 || age >= BOARD_KEEP;
+        b.error = !temporary || b.error || !held(b);
         if (!b.at) b.at = Date.now() - BOARD_KEEP;
         if (b.error) b.etag = null;
       }
@@ -348,7 +351,7 @@
           b.follow = false;
           b.followed = true;
           if (b.retryAt > Date.now()) {
-            if (!b.at || Date.now() < b.at || Date.now() - b.at >= BOARD_KEEP) { b.error = true; b.etag = null; }
+            if (!held(b)) { b.error = true; b.etag = null; }
           } else if (!b.refreshFailed) {
             b.retryAt = 0;
             await readOnce();
@@ -2222,19 +2225,36 @@
     });
     return added;
   }
+  /* start-1223: a page opened while the server restarts asks again after short, growing pauses (about 50 s in all) with its loading
+     screen up; it gave up at once and showed the old page. An answer about this member (signed out, no membership) is final at once. */
+  const START_PAUSES = [1000, 2000, 4000, 7000, 10000, 12000, 14000];
+  const restarting = (e) => navigator.onLine !== false && !SESSION.ended && !SESSION.changed &&
+    (e instanceof ApiError ? [408, 429, 500, 502, 503, 504].includes(e.status) : e instanceof TypeError || e?.name === "AbortError");
+  async function patiently(read, again) {
+    const end = Date.now() + 60000;
+    for (let i = 0; ; i++) {
+      try { return await read(i); }
+      catch (e) {
+        if (i >= START_PAUSES.length || !again(e) || Date.now() + START_PAUSES[i] >= end) throw e;
+        clearTimeout(window.scoutBootTimer);                       /* scoutBootDone() below takes the loading screen away */
+        await new Promise((r) => setTimeout(r, START_PAUSES[i] * (1 + Math.random() * .3)));
+      }
+    }
+  }
   async function start() {
     document.documentElement.classList.add("scout-upgrade");
     if (PAGE === "sports-results") { startSportsResults(); return; }
     mountShell();
     (PAGE === "cs2" ? hookCs2 : PAGE === "lol" ? hookLol : hookSports)();     /* on before the first await: a draw in the meantime is not missed */
-    try { R.me = await api("me"); } catch (e) { R.me = null; }
+    try { R.me = await patiently(() => api("me"), restarting); } catch (e) { R.me = null; }
     if (!R.me) { $("u-tray-btn").hidden = true; window.scoutClassicMount?.(); window.scoutBootDone?.(); return; }        /* not a member the API knows: the page stays as it is */
     /* ns-member-1: a hidden new sport (WNBA ... CoD) is named only when the server sends it (its SCOUT_NEWSPORT_MEMBER_<SPORT> switch is
        on and its snapshot is current); never a key the page already has */
     registerSports(R.me);
     try {
       await window.scoutStylesReady;
-      const hub = await import("/upgrade/hub.js");
+      /* a file that did not arrive is asked for under another address: a browser may remember that the first one failed */
+      const hub = await patiently(async (n) => n ? await import("/upgrade/hub.js?r=" + n) : await import("/upgrade/hub.js"), (e) => e instanceof TypeError && navigator.onLine !== false);
       HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
         research, researchDoc, cachedResearch, chartSvg, addLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, layerLeg, noScore, gaRow, gaBlocked, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }

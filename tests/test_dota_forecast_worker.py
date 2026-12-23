@@ -522,6 +522,45 @@ def test_a_running_learning_cycle_defers_the_fit_without_a_failure(heavy_lock):
     assert st['fit']['examples'] > 0 and st['written'] == 1 and _fit_state()['state'] == 'ok'
 
 
+def test_a_late_pass_makes_the_listed_forecasts_first_and_the_fit_right_after(monkeypatch):
+    """A fit can hold the pass for 25 minutes; members stop seeing the estimates 40 minutes after the last finished pass."""
+    capture([state()])
+    assert run()['fit']['examples'] > 0
+    monkeypatch.setattr(w, 'FIT_EVERY', 0)                               # the next fit is due
+    path = cap.journal_dir() / 'pass_status.json'
+    doc = json.loads(path.read_text())
+    doc['ok_at'] = (datetime.now(timezone.utc) - timedelta(seconds=w.FIT_FRESH + 5)).isoformat()
+    path.write_text(json.dumps(doc))
+    st = run()
+    assert st['fit_after_next_pass'] is True and 'fit' not in st and st['artifact_id'] and not st.get('refused')
+    st = run()
+    assert st['fit']['examples'] > 0 and 'fit_after_next_pass' not in st
+
+
+def test_the_worker_waits_for_its_turn_keeps_capturing_and_starts_when_it_comes(monkeypatch):
+    import membudget
+    other = membudget.take_turn('learning', 500)
+    children, seen = [], []
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_JOB', '1')
+    monkeypatch.setattr(w.Capture, 'once', lambda self, now=None: seen.append(len(children)))
+    monkeypatch.setattr(w, 'status_doc', lambda capture, worker: dict(worker))
+    monkeypatch.setattr(w, 'admission', lambda reserve: {'allowed': True})
+
+    def sleep(s):
+        if len(seen) == 3:
+            other.release()
+
+    def spawn():
+        children.append(Child())
+        assert membudget.jobs()['dota-pass']['state'] == 'running'
+        return children[-1]
+    t = iter([T0 + 60 * i for i in range(5)])
+    out = w.main(sleep=sleep, loops=5, clock=lambda: next(t), spawn=spawn, getppid=lambda: 1)
+    assert seen == [0, 0, 0, 0, 1] and out['pass_waited'] == 3 and out['passes'] == 1 and out['pass_refused'] == 0
+    assert membudget.jobs()['dota-pass']['state'] == 'idle'                 # given back when the worker ended
+    assert membudget.take_turn('learning', 500).how == 'turn'
+
+
 def test_a_second_pass_never_runs_beside_a_running_one():
     capture([state()])
     fh = w.try_lock(cap.journal_dir() / 'pass.lock')

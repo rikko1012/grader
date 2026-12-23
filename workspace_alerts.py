@@ -201,7 +201,7 @@ def match(r,f,watch,rows,now,differences=None):
             if (_market_key(r),r['offer']['platform'],r['offer']['line']) not in differences:return False
         text=' '.join(str(x or '') for x in (r['player']['name'],r['player'].get('team'),r['event'].get('label'),r['market']['stat_label']))
         return str(f.get('q') or '').lower() in text.lower()
-    except (KeyError,TypeError,ValueError):return False
+    except (KeyError,TypeError,ValueError,AttributeError):return False   # a row without a start time stopped every alert
 
 
 ALERTS_PATH='/?#/alerts'
@@ -276,7 +276,9 @@ def _scan(db,root,sub,state_for,rows,now,differences,write):
     return notices,sent>=daily_cap()
 
 
-def tick(root,state_for,rows,access,send=deliver,now=None,after=''):
+def tick(root,state_for,rows,access,send=deliver,now=None,after='',sports=None):
+    """sports: the sports `rows` were read for (None = all). Somebody who subscribed to another one since then waits for the next tick:
+    a baseline written without that board would make its every line a new match a minute later."""
     now=time.time() if now is None else now
     differences=_different_lines(rows)
     stats={'scanned':0,'queued':0,'capped':0,'cursor':''}
@@ -287,6 +289,7 @@ def tick(root,state_for,rows,access,send=deliver,now=None,after=''):
         db.commit()
         for sub in subs:
             m=sub['member']; stats['scanned']+=1; stats['cursor']=m
+            if sports is not None and not set(json.loads(sub['sports']))<=sports:continue
             if not access(sub['destination']):continue
             notices,capped=_scan(db,root,sub,state_for,rows,now,differences,True)
             db.commit()
@@ -357,11 +360,62 @@ def preview(root,state_for,rows,access=lambda d:True,now=None,limit=100,base=Non
     return out
 
 
-def live_rows(srv):
-    """The rows the job reads: every sport's shared snapshot, fresh feeds only."""
+# mem-1223: what the matching, the message and the link read of a row. Everything else of a board row (factors, history, book tables)
+# was held for every sport at once each minute. SCOUT_ALERT_SLIM=0 = whole rows of every sport, as before.
+_FIELDS={'event':('id','start_utc','label'),'player':('key','name','team'),'state':('kind',),
+         'offer':('platform','line','offer_id','revision','moved_from'),
+         'scout':('side','grade','hold','ga','no_stake','reliability','chance_withheld')}
+
+
+def slim_on():
+    return os.environ.get('SCOUT_ALERT_SLIM','1')!='0'
+
+
+def _keep(d,names):
+    return {k:d[k] for k in names if k in d} if isinstance(d,dict) else d
+
+
+def slim_row(r,shared=None):
+    """The same answers from match / actionable / message / prop_path as the whole row gives; a missing field stays missing."""
+    shared={} if shared is None else shared
+
+    def once(v):                                     # one player's twenty lines hold one player, one event and one market
+        try:return shared.setdefault(json.dumps(v),v)
+        except (TypeError,ValueError):return v
+    out={k:r[k] for k in ('sport','research_only','slip_ok') if k in r}
+    for name,fields in _FIELDS.items():
+        if name in r:out[name]=_keep(r[name],fields)
+    if 'market' in r:out['market']=once(r['market'])
+    for name in ('event','player','state'):
+        if name in out:out[name]=once(out[name])
+    offer,scout=r.get('offer'),out.get('scout')
+    if isinstance(offer,dict):
+        for side in ('over','under'):
+            if isinstance(offer.get(side),dict):out['offer'][side]=once(_keep(offer[side],('offered',)))
+    if isinstance(scout,dict):
+        for k in ('hold','reliability'):             # read as yes / no only
+            if k in scout:scout[k]=bool(scout[k])
+        fact=r['scout'].get('offer_fact')
+        if isinstance(fact,dict):scout['offer_fact']=_keep(fact,('actionable',))
+        out['scout']=once(scout)
+    return out
+
+
+def wanted_sports(root,now=None):
+    """The sports any subscriber gets alerts for: a board nobody has a rule on is not read at all."""
+    now=time.time() if now is None else now
+    out=set()
+    with connect(root) as db:
+        for r in db.execute('SELECT sports FROM subscriptions WHERE expires_at>?',(now,)):out.update(json.loads(r[0]))
+    return out
+
+
+def live_rows(srv,sports=None):
+    """The rows the job reads: every sport's shared snapshot (or only `sports`), fresh feeds only, one parsed board at a time."""
     import workspace_api as api
     records=[]
     for sport in api.SPORTS:
+        if sports is not None and sport not in sports:continue
         if sport=='lol' and not srv.lol_public():continue
         if sport in ('nba','nfl') and os.getenv('SPORTS_UI','0') not in ('1','true','on'):continue
         snap=api.snapshot(srv) if sport=='cs2' else api._adapter(sport).snapshot(srv,*(() if sport=='lol' else (sport,)))
@@ -369,8 +423,10 @@ def live_rows(srv):
             doc=json.loads(snap['body'])
             feeds=doc.get('feeds') or {}
             import self_audit  # sa-1221: a line the self-audit holds is never alerted (no hold = no change)
-            records.extend(r for r in doc.get('records',[]) if (feeds.get(r['offer']['platform']) or {}).get('state')=='ok'
-                           and not self_audit.held_record(sport,r))
+            slim,shared=slim_on(),{}
+            records.extend(slim_row(r,shared) if slim else r for r in doc.get('records',[])
+                           if (feeds.get(r['offer']['platform']) or {}).get('state')=='ok' and not self_audit.held_record(sport,r))
+            del doc,feeds,shared                      # before the next board is parsed
     return records
 
 
@@ -385,7 +441,10 @@ def start(srv):
             cursor=''
             while configured():
                 try:
-                    result=tick(api.data_dir(),api.store().get_state,live_rows(srv),whop_auth.has_access,after=cursor)
+                    sports=wanted_sports(api.data_dir()) if slim_on() else None
+                    rows=live_rows(srv,sports)
+                    result=tick(api.data_dir(),api.store().get_state,rows,whop_auth.has_access,after=cursor,sports=sports)
+                    del rows                          # nothing is held until the next minute
                     cursor=result['cursor'] if result['scanned']==100 else ''
                     _STATUS.update(state='running',checked_at=time.time(),**result)
                 except Exception as exc:_STATUS.update(state='error',error=type(exc).__name__)
