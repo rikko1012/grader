@@ -871,7 +871,7 @@
      const t=period==='l15'?ctx.trend(r).l15:ctx.tally(r)[period], p=meta(r)[period];
      if(p==null)return '—';
      const sd=meta(r).side;
-     return '<span class="rx-rate" data-tone="'+(p>=.60?'high':p<.40?'low':'mid')+'" title="'+t[sd]+' of '+t.n+' · '+(t.push??(t.n-t.over-t.under))+' pushes">'+pct(p,0)+'<small>'+t[sd]+'/'+t.n+'</small><i style="--p:'+Math.round(100*p)+'%;width:'+Math.round(100*p)+'%"></i></span>';
+     return '<span class="rx-rate" data-tone="'+(p>=.60?'high':p<.40?'low':'mid')+'" title="'+t[sd]+' of '+t.n+' · '+(t.push??(t.n-t.over-t.under))+' pushes">'+pct(p,0)+'<small>'+t[sd]+'/'+t.n+'</small><i style="width:'+Math.round(100*p)+'%"></i></span>';
    }
    function formModel(r,m){
      const g=M.grade(r,m.side,currentTime), st=stakeNote(r);
@@ -1000,20 +1000,16 @@
         const td=(cls,val)=>'<td'+(cls?' class="'+cls+'"':'')+'>'+val+'</td>';
         const mrTone=mr?(mr.rank/mr.total<=0.35?'high':mr.rank/mr.total>=0.7?'low':'mid'):'';
         const mrHtml=mr?'<span class="rx-rank" data-tone="'+mrTone+'" title="'+e('Ranked #'+mr.rank+' of '+mr.total+' players in this match by '+mr.basis+(mr.share!=null?' · '+mr.share+'% of team total':''))+'"><b>#'+mr.rank+' / '+mr.total+'</b>'+(mr.share!=null?'<small>'+mr.share+'% team</small>':'<small>in match</small>')+'<i style="width:'+mr.pct+'%"></i></span>':'—';
-        // cards-1223: on a phone the first four cells are the board card's own (upgrade-hub.js formCard), and a gap is green when it is on the Grader's side
-        const wins=formWindows.map(x=>rate(r,x));
-        const lead=env.formCard?.(r,{windows:wins.filter(x=>x!=='—').length,trend:[m.avg,m.diff,m.pct].filter(x=>x!=null).length+(m.streak?1:0),
-          context:[m.team,m.versus].filter(x=>x!=null).length+(rank?1:0)+(mr?1:0),fair:m.book!=null}), tone=x=>sign(lead&&s==='under'?-x:x);
-        return '<tr class="'+state+(lead?' '+lead.cls:'')+'"'+gAttr+(lead?lead.attrs:'')+'>'+(lead?lead.cells:'<td>'+player(r)+'</td><td>'+prop(r)+'</td><td>'+button('open',text(name+' '+line,r.offer.platform_label,r.offer.platform),key(r))+'</td>'+
-        '<td>'+formModel(r,m)+'</td>')+
+        return '<tr class="'+state+'"'+gAttr+'><td>'+player(r)+'</td><td>'+prop(r)+'</td><td>'+button('open',text(name+' '+line,r.offer.platform_label,r.offer.platform),key(r))+'</td>'+
+        '<td>'+formModel(r,m)+'</td>'+
         td(m.book==null?'rx-empty-cell':'',m.book==null?'—':text(pct(m.book),m.be!=null?'BE '+pct(m.be):''))+
         td(m.team==null?'rx-empty-cell':'',pct(m.team))+
         td(m.avg==null?'rx-empty-cell':'',fix(m.avg))+
-        td((m.diff==null?'rx-empty-cell ':tone(m.diff)).trim(),plus(m.diff))+
-        td((m.pct==null?'rx-empty-cell ':tone(m.pct)).trim(),m.pct!=null?plus(m.pct)+'%':'—')+
+        td((m.diff==null?'rx-empty-cell ':sign(m.diff)).trim(),plus(m.diff))+
+        td((m.pct==null?'rx-empty-cell ':sign(m.pct)).trim(),m.pct!=null?plus(m.pct)+'%':'—')+
         td(!m.streak?'rx-empty-cell':'',m.streak?m.runSide+' ×'+m.streak:'—')+
-        wins.map(rv=>td(rv==='—'?'rx-empty-cell':'',rv)).join('')+
-        td((m.versus==null?'rx-empty-cell ':sign(m.versus)).trim(),m.versus!=null?plus(m.versus)+(lead?'':' pts'):'—')+
+        formWindows.map(x=>{const rv=rate(r,x);return td(rv==='—'?'rx-empty-cell':'',rv);}).join('')+
+        td((m.versus==null?'rx-empty-cell ':sign(m.versus)).trim(),m.versus!=null?plus(m.versus)+' pts':'—')+
         td(!rank?'rx-empty-cell':'',rank?text('#'+rank[6]+' / '+rank[7],fix(rank[2])+' per '+cats.unit):'—')+
         td(!mr?'rx-empty-cell':'',mrHtml)+'</tr>';
       }).join(''),'rx-form'))+'<p class="rx-foot">Fair is the offered side’s market estimate after removing the margin. BE is the break-even rate for the listed two-pick entry. Match rank shows where this player sits in this match’s stat distribution (by L10 average, else projection or line) and their share of their team’s listed players. The comparison excludes pushes. Runs stop at a push. Diff compares the last 10 available results to this line. Historical percentages include pushes in the sample.</p>';
