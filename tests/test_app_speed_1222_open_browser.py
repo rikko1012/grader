@@ -4,9 +4,10 @@ from urllib.parse import unquote
 
 import pytest
 
-import asset_versions
+import server
 import whop_auth
-from tests.test_app_speed_1222_browser import DESKTOP, PHONE
+from tests.test_app_speed_1222_browser import DESKTOP, PHONE, keeps, members  # noqa: F401
+from tests.test_speed_pages_1217_browser import big  # noqa: F401
 from tests.test_ui_v3_player_browser import setup
 from tests.test_upgrade_browser import env  # noqa: F401
 
@@ -65,9 +66,14 @@ def test_the_research_leaves_with_the_tap_once_and_back_returns_to_the_place(pag
         q.wait_for_selector(f"#hub-rows tr[data-record^='{sport}|']", state="attached", timeout=60000)
         q.wait_for_timeout(1500)
         assert q.evaluate("document.documentElement.hasAttribute('data-pg-iphone')") is p.app
-        row = q.locator("#hub-rows tr[data-record]").first
-        row.scroll_into_view_if_needed()
+        size = q.viewport_size
+        q.set_viewport_size({"width": size["width"], "height": 560 if p.phone else 420})     # a short screen: the fixture's few rows scroll
+        rows = q.locator("#hub-rows tr[data-record]")
+        row = rows.nth(rows.count() - 1)
+        row.evaluate("e=>e.scrollIntoView({block:'center'})")
+        q.wait_for_timeout(500)
         rid, before = row.get_attribute("data-record"), q.evaluate(SCROLL)
+        assert any(before), before
         reads.clear()
         _press(q, row.locator(".h-c-player").first)
         q.wait_for_selector("#hub-detail .h-card-head", timeout=30000)
@@ -88,13 +94,28 @@ def test_the_research_leaves_with_the_tap_once_and_back_returns_to_the_place(pag
 
 def test_a_returning_open_asks_for_no_script_or_style_again(page, monkeypatch):
     p, asked = page, []
-    real = asset_versions.headers
-    monkeypatch.setattr(asset_versions, "headers", lambda path, body, v: asked.append(path) or real(path, body, v))     # what reached the server
+    real = server.Handler.do_GET
+
+    def get(h):                                                # everything that reached the server, by versioned or plain name
+        if h.path.split("?")[0].endswith((".js", ".css")):
+            asked.append(h.path)
+        return real(h)
+    monkeypatch.setattr(server.Handler, "do_GET", get)
     _open(p)
-    first = list(asked)
-    assert len(first) >= 10 and len(first) == len(set(first)), first      # every script and style once, one address per module
+    first = [x.split("?")[0] for x in asked]
+    assert len(first) >= 10 and len(first) == len(set(first)), asked      # every script and style once, one address per module
     p.goto("about:blank")
     asked.clear()
     _open(p)
     assert asked == [], asked
     assert not p.errs, p.errs
+
+
+def test_an_unchanged_refresh_keeps_every_card_in_webkit(members, monkeypatch):  # noqa: F811
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        b = pw.webkit.launch()
+        try:
+            keeps(b, members, monkeypatch)
+        finally:
+            b.close()

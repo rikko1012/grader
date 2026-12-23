@@ -8,11 +8,14 @@ layout 3) drawn with less work is still the same board, and the work really is l
 - one open paints the board a handful of times (it painted 11 times), a timed refresh once or twice (it painted 4 times);
 - the slip box is not written again when its content is the same.
 No grading, order or content change: these are paint counts and node identity only."""
+import json
 import re
 
 import pytest
 
+import server
 import whop_auth
+import workspace_api
 from tests.test_speed_pages_1217_browser import STEPS, big, click, run  # noqa: F401
 from tests.test_upgrade_browser import browser, env  # noqa: F401
 
@@ -56,7 +59,13 @@ def _open(browser, env, size, flag, monkeypatch, tag):  # noqa: F811
     p, reads = c.new_page(), []
     p.errs = []
     p.on("pageerror", lambda e: p.errs.append(str(e)))
-    p.on("response", lambda r: reads.append(r.status) if "/api/upgrade/board" in r.url and "sport=" not in r.url else None)
+    real = server.Handler.send_response
+
+    def status(h, code, *a):                                  # what the server sent (WebKit's own report calls a 304 a 200)
+        if h.path == "/api/upgrade/board":
+            reads.append(code)
+        return real(h, code, *a)
+    monkeypatch.setattr(server.Handler, "send_response", status)
     env.at = env.now + 5
     p.clock.set_fixed_time(env.at)
     p.goto(env.url + "/#scout/board?sport=cs2")
@@ -83,6 +92,10 @@ ROWS = """()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(tr
 
 
 def test_an_unchanged_refresh_keeps_every_card_and_only_ages_it(browser, members, monkeypatch):  # noqa: F811
+    keeps(browser, members, monkeypatch)
+
+
+def keeps(browser, members, monkeypatch):  # noqa: F811
     c, p, reads = _open(browser, members, PHONE, "1", monkeypatch, "keep")
     try:
         assert p.evaluate("window.scoutFast===true")
@@ -98,11 +111,17 @@ def test_an_unchanged_refresh_keeps_every_card_and_only_ages_it(browser, members
         mins = lambda t: 0 if "just now" in t else int(re.search(r"(\d+) min ago", t).group(1))
         off = [(a, b) for a, b in zip(first, later) if mins(b[2]) - mins(a[2]) not in (2, 3) or f" · {mins(b[2])}m" not in b[1]]
         assert not off, off[:4]                               # 125 s on: every age grew by two minutes (three over a rounding edge), in both copies
-        members.change()                                      # changed lines: those cards are new nodes, the others are kept
+        ids = p.evaluate("()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(tr=>tr.dataset.record.split('|')[2])")
+        moved = set(ids[3:6])                                 # three cards on screen get a new revision: they are new nodes, the others stay
+        snap = workspace_api.snapshot(server)
+        doc = json.loads(snap["body"])
+        for x in doc["records"]:
+            if x["offer"]["offer_id"] in moved:
+                x["offer"]["revision"] += "-moved"
+        monkeypatch.setattr(workspace_api, "snapshot", lambda srv: snap)
+        snap = {**snap, "body": json.dumps(doc).encode(), "gen": snap["gen"] + 1}
         assert _refresh(p, reads) == 200
-        after = p.evaluate(ROWS)
-        kept = sum(1 for r in after if r[0])
-        assert 0 < kept < len(after), (kept, len(after))
+        assert [r[0] for r in p.evaluate(ROWS)] == ["" if ids[i] in moved else f"k{i}" for i in range(n)]
         assert not p.errs, p.errs
     finally:
         c.close()
