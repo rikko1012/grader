@@ -819,6 +819,12 @@ def test_checks_that_hang_hold_nothing_up_and_never_pile_up(tmp_path, monkeypatc
     assert sw.status()["rows"][IDS.index("cs2_underdog")]["level"] == "good" and len(calls) == 1, "a late answer is used, not thrown away"
 
 
+def test_a_report_is_let_go_after_the_look():
+    side = sw._Side("x")
+    assert side.read(lambda: ["a big report"], 5)["value"] == ["a big report"] and side.box is None and side.thread is None
+    assert side.read(lambda: 1 / 0, 5)["error"] == "ZeroDivisionError" and side.box is None
+
+
 def test_heavy_checks_are_asked_for_less_often(tmp_path, monkeypatch):
     calls = []
     clock = [1000.0]

@@ -16,7 +16,8 @@ nothing else. The GitHub job .github/workflows/site-watch.yml reads it, opens on
 over (scripts/site_watch_outside.py). It also notices when this service, or this watch, stops answering. No key is needed.
 
 Two things the owner is told about although every page may still work: the site restarted without a release (boot(), noted by the new
-process as it starts, so a site that keeps restarting is told too), and memory above MEM_WRONG of the limit for ten minutes.
+process as it starts, so a site that keeps restarting is told too), and memory above MEM_WRONG of the limit in more than half of the last
+ten one-minute readings (it swings by hundreds of MB as the site cleans up, so ten high readings in a row hardly ever happen).
 
 What it may repair (due_repairs): end a LoL or Dota worker that hangs, so its own supervisor starts a fresh one, and ask again for
 a CS2 settling run that was missed. At most once an hour each and REPAIRS_PER_DAY a day, never right after a restart. It never
@@ -350,7 +351,7 @@ def read_memory(doc, now, was_wrong=False):
     got = sorted(mb for t, mb in _d(doc).get("samples") or () if _num(mb) is not None and _num(t) and now - MEM_WINDOW_S - 30 <= t <= now + M)
     if not limit or len(got) < MEM_SAMPLES:
         return UNKNOWN
-    share = got[(len(got) - 1) // 2] / limit                # at least half of the ten minutes was at or above this
+    share = got[(len(got) - 1) // 2] / limit                # more than half of the ten minutes was at or above this
     return Seen("wrong" if share > (MEM_LOOK if was_wrong else MEM_WRONG) else "look" if share > MEM_LOOK else "good", None,
                 f"{round(share * 100)}% of the limit over the last ten minutes, {round(got[-1] / limit * 100)}% at the highest")
 
@@ -926,8 +927,8 @@ class _Side:
         self.thread.join(wait)
         if self.thread.is_alive():
             return {}
-        self.thread = None
-        return self.box
+        self.thread, box, self.box = None, self.box, None              # the report is not kept until the next look
+        return box
 
 
 def _side(name):
