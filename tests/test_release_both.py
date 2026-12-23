@@ -77,6 +77,19 @@ def test_both_services_get_the_commit(world):
     assert sum(m == "POST" for m, _ in world.render.calls) == 1
 
 
+def test_web_only_leaves_the_sports_service_alone_and_names_what_it_misses(world, monkeypatch):
+    monkeypatch.delenv("RENDER_DEPLOY_HOOK_SPORTS")               # not needed: nothing is sent there
+    (world.repo / "sports" / "tests").mkdir(parents=True)
+    for name in ("sports/a.py", "sports/tests/test_a.py"):
+        (world.repo / name).write_text("x", encoding="utf-8")
+        sh(world.repo, "add", name)
+    new = world.commit("web and sports")
+    code, out = world.run(new, "--web-only")
+    assert code == 0 and world.render.live == {"web": new, "sports": world.old} and "RELEASED: cs2-scout" in out
+    assert f"stays on {world.old[:9]} without: sports/a.py" in out and "test_a.py" not in out
+    assert not [c for c in world.render.calls if c[0] == "POST"]
+
+
 def test_only_health_pages_and_the_hook_are_called(world):
     world.run(world.new)
     assert {u.split("?")[0] for m, u in world.render.calls} == {
