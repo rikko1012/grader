@@ -88,6 +88,7 @@ SWITCHES = (
     Switch("CAL_TIER_1220", _BOTH, "Shown chance per grade tier where its test passed (NBA); CAL_TIER_1220_<SPORT>=0 for one sport."),
     Switch("SCOUT_WB_POLISH", _W, "Bell, What's new, page tours and Share to Discord."),
     Switch("SCOUT_WB_ALERTS", _W, "New-board notices in the bell."),
+    Switch("SCOUT_LOOK_B", _W, "Phone look of the member app: smaller cards, fewer control rows, stronger colour."),
     # ---- grading
     Switch("NBA_ASSISTS_CAL2", _BOTH, "NBA assists: shown chance pulled toward 50% (ac-2)."),
     Switch("SOCCER_GA_PRIOR", _BOTH, "Soccer goals and assists start from the usual rate for the position.", group="soccer"),
