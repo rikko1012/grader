@@ -33,10 +33,13 @@ ITEMS, CALLS, WAIT_S = 40, 6, 5400        # one read per 40 picks, at most 6 a p
 _LEAGUE_EVENT = re.compile(r"^(nba|nfl):espn:(\d{4,20})$")
 _LEAGUE_PLAYER = re.compile(r"^(nba|nfl):player:espn:(\d{1,20})$")
 _SOURCE_ID = re.compile(r"^(wnba|cbb|cfb|mlb):espn:\d{1,20}$|^nhl:nhl:\d{1,20}$|^mlb:mlb:\d{1,20}$")
+STARTERS = {("mlb", None): ("pitcher_strikeouts", "pitcher_outs", "earned_runs", "hits_allowed", "walks_allowed"),
+            ("nhl", "prizepicks"): ("saves", "goals_allowed")}         # new_sports.settle holds these: no starter rule is published for the app
 _STAT = re.compile(r"^[a-z0-9_]{1,60}$")
 PAIR = "Two-player lines are not scored in My picks."
 UNMATCHED = "No box score carries this line, so My picks cannot score it."
 SOCCER_HALF = "No box score splits soccer halves, so My picks cannot score this line."
+STARTER = "The app publishes no rule for a pitcher or goalie who does not start, so My picks cannot score this line."
 EXTRA_TIME = "Extra time counts on this line and the box score does not carry it, so My picks cannot score it."
 
 
@@ -253,6 +256,8 @@ def settle_of(rec, got, side):
         return {"kind": "forecast", "forecast_id": fid, "why": None, "key": f"{sport}|{fid}|{side}|{line}",
                 "ref": {"sport": sport, "forecast_id": fid, "platform": app, "offer_id": str(row["offer"]["offer_id"]), "side": side, "line": line}}
     log = row.get("research_log") or {}
+    if any(m["stat"] in v for (s, a), v in STARTERS.items() if s == sport and a in (None, app)):
+        return none(STARTER)
     if (sport in BOX_SPORTS and (log.get("stat"), log.get("scope")) == (m["stat"], m["period"]) and log.get("games")
             and not any(log.get(k) for k in ("participants", "schedule_difference", "prior_only", "late_roster_at"))
             and _SOURCE_ID.match(str(log.get("event_id"))) and _SOURCE_ID.match(str(log.get("player_id")))

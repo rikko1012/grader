@@ -164,11 +164,15 @@ def _sport_value(root, sport, platform, event, player, stat, scope, start, now):
         if r["status"] == "void":
             return {"status": "void", "at": mine.get("known_at")}
         return {"status": "final", "value": r["value"], "at": mine.get("known_at")} if r["status"] in settle.DECIDED and _number(r["value"]) else OPEN
+    if settle._dnp_row(sport, mine):
+        return {"status": "void", "at": mine.get("known_at")}
+    if sport == "nhl" and not (settle.number((mine.get("stats") or {}).get("minutes")) or 0) > 0:
+        return OPEN
     if (mine.get("context") or {}).get("completed") is not True or abs((settle.instant(mine["start"]) - settle.instant(start)).total_seconds()) > settle.START_TOLERANCE_S:
         return OPEN
     if scope == "full_game" and stat in research.LOG_ONLY.get(sport, {}):
         v = settle.number((mine.get("stats") or {}).get(research.LOG_ONLY[sport][stat][0]))
-        return {"status": "final", "value": v, "at": mine.get("known_at")} if v else OPEN
+        return {"status": "final", "value": v, "at": mine.get("known_at")} if v is not None else OPEN
     split_db = root / sport / "splits" / "history.db"
     if not splits.supported(sport, {"scope": scope, "stat": stat}) or not split_db.is_file():
         return OPEN
