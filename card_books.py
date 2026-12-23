@@ -162,7 +162,7 @@ def _board(sport, recs, s):
 def _board_lines(sport, recs, s):
     """The board's own lines, worked out once per board build (the records list is replaced only by a new build)."""
     hit, made = _BOARD.get(sport), grade_every.mark(sport)
-    if not hit or hit[0] is not recs or hit[1] is not s or hit[3] is not made:
+    if not hit or hit[0] is not recs or hit[1] is not s or hit[3] != made:
         hit = _BOARD[sport] = (recs, s, list(_board(sport, recs, s)), made)
     return hit[2]
 
@@ -328,7 +328,7 @@ def _extra_lines(srv, sport):
         if st != 200:
             continue
         hit, made = _EXTRA.get((sport, pid)), grade_every.mark(sport)
-        if not hit or hit[0] is not body or hit[2] is not made:
+        if not hit or hit[0] is not body or hit[2] != made:
             doc, rows = json.loads(body), []
             if (doc.get("feed") or {}).get("state") == "ok":
                 for r in doc.get("records") or ():
