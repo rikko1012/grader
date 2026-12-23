@@ -77,6 +77,16 @@ h1{font:800 27px/32px var(--head);letter-spacing:-.028em;text-wrap:balance}
 .stuck h2{padding-top:6px;font:700 19px/25px var(--head);letter-spacing:-.015em}
 .stuck p{margin:5px auto 16px;max-width:330px;color:var(--mut);font:400 14px/20px var(--body);text-wrap:balance}
 .stuck .link{margin-top:6px}
+/* Whop's own button says only "Join", and on a narrow screen the tag on the line has scrolled away by then: the price stays at the foot of
+   the window for as long as the form does. It takes a tap itself, so nobody presses a button that lies under it. */
+.due{display:none}
+@media (max-width:999px){
+  html{scroll-padding-bottom:calc(44px + env(safe-area-inset-bottom,0px))}
+  [data-state=form] .due{display:block;position:sticky;z-index:2;bottom:0;margin-top:10px;padding:10px var(--pad) calc(10px + env(safe-area-inset-bottom,0px));text-align:center;
+    background:rgba(12,14,17,.95);box-shadow:0 -1px 0 var(--hair);color:var(--mut);font:400 13.5px/22px var(--body);transition:opacity .15s}
+  [data-tag] .due{opacity:0;visibility:hidden}
+}
+.due b{color:var(--text);font:800 16px/22px var(--head);letter-spacing:-.015em;font-feature-settings:"tnum"}
 .side{margin-top:5px;padding:0 var(--pad);display:flex;flex-wrap:wrap;align-items:center;justify-content:center;column-gap:7px;color:var(--mut);font:400 13.5px/18px var(--body)}
 .side a{min-height:44px;display:inline-flex;align-items:center;gap:4px;color:var(--under);font-weight:600}
 .side svg{width:17px;height:17px}
@@ -92,20 +102,22 @@ footer{width:100%;margin-top:auto;padding:10px var(--pad) 20px;text-align:center
 footer a{display:inline-flex;align-items:center;min-height:44px;padding:0 9px;color:var(--mut)}
 
 /* ---------------------------------------------------------------- how it ended */
-:is(#in,#bank){flex:1;display:flex;flex-direction:column;justify-content:center;padding-bottom:8vh}
+:is(#in,#bank,#ask){flex:1;display:flex;flex-direction:column;justify-content:center;padding-bottom:8vh}
 .end{--glow:48,156,255;text-align:center}
-.end[data-end=succeeded]{--glow:30,214,122}
-.end[data-end=failed]{--glow:236,150,40}
+.end:is([data-end=succeeded],[data-end=member]){--glow:30,214,122}
+.end:is([data-end=failed],[data-end=due]){--glow:236,150,40}
 .tag{position:relative;height:56px;display:grid;place-items:center}
 .tag::before{top:28px;height:460px;opacity:.72;background:radial-gradient(450px 228px at 50% 0,rgba(var(--glow),.6),transparent 72%),linear-gradient(to bottom,rgba(var(--glow),.34),rgba(var(--glow),.12) 30%,transparent 72%)}
 .tag::after{top:26.5px}
 .tag span{position:relative;z-index:1;width:72px;height:50px;border-radius:15px;display:grid;place-items:center;background:#fff;color:var(--ink);box-shadow:0 12px 30px rgba(0,0,0,.5);animation:land .5s cubic-bezier(.2,1.3,.4,1) both}
 .tag svg{width:28px;height:28px;stroke-width:2.8}
 [data-state=done] :is(header .link,footer p:not(:has(a))){display:none}      /* the words have their own sign-in, and there is no card any more: the same screen as /pay/done */
-[data-end=succeeded] .tag span{background:var(--good);color:#04160c}
+:is([data-end=succeeded],[data-end=member]) .tag span{background:var(--good);color:#04160c}
 @keyframes land{from{opacity:0;transform:translateY(-16px) scale(.86)}}
 .end h1{margin-top:22px;padding:0 var(--pad);font-size:29px;line-height:35px}
 .end p{max-width:370px;margin:9px auto 0;padding:0 var(--pad);color:rgba(255,255,255,.78);font:400 15.5px/22px var(--body);text-wrap:balance}
+.end .more{margin-top:12px;color:var(--mut);font-size:13.5px;line-height:19px}
+.end .more a{padding:15px 0;color:var(--under);font-weight:600}      /* a line of text stays a line of text, and the link is still as tall as a finger */
 .acts{max-width:380px;margin:24px auto 0;padding:0 var(--pad);display:grid;gap:9px}
 
 /* ---------------------------------------------------------------- inside the app the shell already draws a bar with our name and Back */

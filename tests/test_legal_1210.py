@@ -89,10 +89,11 @@ def test_privacy_claims_match_the_served_code():
     for f in (ROOT / "web").rglob("*"):
         if f.suffix in (".html", ".js", ".css") and f.is_file():
             hosts |= set(re.findall(r"https://([a-z0-9.-]+\.[a-z]{2,})", f.read_text(encoding="utf-8", errors="ignore")))
-    loaded = hosts - {"app.underdogsports.com", "app.prizepicks.com", "www.prizepicks.com", "underdogfantasy.onelink.me", "discord.gg"}   # links (discord.gg: the free Discord invite, owner 2026-12-19)
+    loaded = hosts - {"app.underdogsports.com", "app.prizepicks.com", "www.prizepicks.com", "underdogfantasy.onelink.me", "discord.gg", "whop.com"}   # links (discord.gg: the free Discord invite, owner 2026-12-19; whop.com: the buyer's own card and account there)
     assert "fonts.googleapis.com" in loaded and loaded <= {"fonts.googleapis.com", "fonts.gstatic.com", "a.espncdn.com", "cdn.whop.com"}, loaded
     policy = _text(legal.page("/privacy"))
     assert "Our pay page loads Whop's payment form from Whop (cdn.whop.com)" in policy and "not through our servers" in policy
+    assert "we tell Whop whether you came from our site or our app, and the ad tags in the page's address if there are any" in policy     # `from` in pay.js
     asks = {f.relative_to(ROOT).as_posix() for f in (ROOT / "web").rglob("*") if f.suffix in (".html", ".js", ".css") and f.is_file()
             and "cdn.whop.com" in f.read_text(encoding="utf-8", errors="ignore")}
     assert asks == {"web/pay/pay.html", "web/pay/pay.js"}                  # "No other page of ours loads this form"
@@ -144,3 +145,23 @@ def test_served_landing_footer_has_the_links(live):
 
 def test_pages_are_built_once():
     assert legal.page("/terms") is legal.page("/terms")
+
+
+def test_the_policy_names_a_feature_only_while_it_is_switched_on(monkeypatch):
+    """SCOUT_PAY=0 and SCOUT_APP_TOUR=0 give back the pages of before, and the policy is one of them: no word about a form or a note that is not there."""
+    form = ("Our pay page", "Whop's payment form", "On our pay page you type", "your browser tab remembers for up to an hour when you used it and whether you paid")
+    note = ("Our iPhone app also keeps, on that phone only",)
+    plain = "<b>Payments.</b> Checkout and billing happen on Whop. We never receive or store your card or bank details.</p>"
+
+    def policy(pay, app):
+        monkeypatch.setenv("SCOUT_PAY", pay)
+        monkeypatch.setenv("SCOUT_APP_TOUR", app)
+        return [legal.page(p).decode("utf-8") for p in ("/privacy", "/terms")]
+
+    for pay_on, app_on in (("1", "1"), ("1", "0"), ("0", "1"), ("0", "0"), ("1", "1")):
+        text, terms = policy(pay_on, app_on)
+        assert all((w in text) == (pay_on == "1") for w in form) and (plain in text) == (pay_on == "0"), (pay_on, app_on)
+        assert all((w in text) == (app_on == "1") for w in note), (pay_on, app_on)
+        day = "December 22, 2026" if (pay_on, app_on) == ("0", "0") else "December 23, 2026"
+        assert "Last updated " + day in text and "Last updated " + day in terms, (pay_on, app_on)
+        assert "local storage keeps display choices such as the theme. " in text and text.count("<h2") == 11 and "  " not in re.sub(r"<style>.*?</style>", "", text, flags=re.S)

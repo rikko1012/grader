@@ -32,7 +32,7 @@ F0 = {"step": 0, "calls": {}, "app": "", "k": 1, "mode": "", "sport": "all", "pl
 @pytest.fixture
 def site(env, monkeypatch):
     """A local server with real session cookies. `site.access[user]` is what Whop answers about a user."""
-    for name in ("SCOUT_APP_TOUR", "SCOUT_IPHONE_WELCOME", "SCOUT_RESEARCH_1220", "SCOUT_PAY"):
+    for name in ("SCOUT_APP_TOUR", "SCOUT_IPHONE_WELCOME", "SCOUT_RESEARCH_1220", "SCOUT_PAY", "SCOUT_PAY_APP", "PUBLIC_URL"):
         monkeypatch.delenv(name, raising=False)
     for name in ("SCOUT_UI_V3", "SCOUT_SEO"):
         monkeypatch.setenv(name, "1")
@@ -73,6 +73,7 @@ def test_the_signed_out_app_gets_it_with_the_headers_of_before(site, monkeypatch
     status, h, body = get(site)
     assert status == 200 and b"data-app" in body and b"Get started" in body and h.get_content_type() == "text/html"
     assert not re.search(rb"__[A-Z][A-Z_]+__|/\*TOUR_|<!--part:", body)
+    assert b">Pay on Whop in your browser" in body and b">Pay here in the app<" in body        # each way to pay says where it happens
     monkeypatch.setenv("SCOUT_APP_TOUR", "0")
     old = get(site)[1]
     for name in ("Cache-Control", "Vary", "X-Robots-Tag", "Referrer-Policy", "Permissions-Policy", "X-Content-Type-Options", "Content-Type"):
@@ -118,6 +119,8 @@ def test_an_account_without_a_membership_is_told_so(site, monkeypatch):
     assert status == 200 and b'<html lang="en" data-account="none">' in body and b"No membership on this account" in body
     assert h["Cache-Control"] == "private, no-store" and site.asked == ["user_1"]
     assert b"Tester" not in body and b"user_1" not in body                                     # the same bytes for everybody
+    said = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body.decode()))                          # Whop knows a buyer by the email, so that is what is named
+    assert "Use the email you paid with on Whop." in said and "Paid with another email? Sign in with that one." in said and "the Whop account that paid" not in said
     assert get(site, session=cookie(False, "user_2"))[2] == body
     assert get(site, ua=SAFARI, session=cookie(False))[2] != body
     site.access["user_1"] = True                           # paid a minute ago: Whop's answer of now decides, not the cookie's
@@ -131,6 +134,17 @@ def test_an_account_without_a_membership_is_told_so(site, monkeypatch):
     assert not whop_auth.cookie_refused(cookie(False)[:-1] + "x") and not whop_auth.cookie_refused(None)
     old = whop_auth._sign({"u": "u", "ok": False, "chk": 0, "exp": int(time.time()) - 5})
     assert not whop_auth.cookie_refused(old)
+
+
+def test_an_account_whose_payment_failed_is_told_that_and_not_that_it_has_nothing(site, monkeypatch):
+    monkeypatch.setattr(whop_auth, "past_due", lambda user: user == "user_late")
+    status, h, body = get(site, session=cookie(False, "user_late"))
+    assert status == 200 and b'<html lang="en" data-account="due">' in body and h["Cache-Control"] == "private, no-store" and b"user_late" not in body
+    assert b'data-account="none"' in get(site, session=cookie(False))[2]                       # and nobody else reads it
+    me = lambda user: json.loads(get(site, "/auth/me", session=cookie(False, user))[2])         # noqa: E731
+    assert me("user_late")["past_due"] is True and "past_due" not in me("user_1")
+    site.access["user_late"] = True                        # the payment went through: the board, and no word about it
+    assert b"data-account" not in get(site, session=cookie(False, "user_late"))[2] and "past_due" not in me("user_late")
 
 
 def test_the_page_gives_nobody_a_session(site):
@@ -219,7 +233,7 @@ def test_it_only_says_what_is_true(site, monkeypatch):
     for word in ("hit rate", "guarantee", "win rate", "no bet", "free trial", "coming soon", "beta", "trusted by", "best price", " he ", " she "):
         assert word not in said, word
     assert "/api/" not in said and "t.whop.tw" not in said
-    assert set(re.findall(r"https?://[a-z0-9.\-]+", said)) == {"https://whop.com"} and len(re.findall(r"https?://", said)) == 3      # the three plans' own pages, as links; nothing is loaded from anyone else
+    assert set(re.findall(r"https?://[a-z0-9.\-]+", said)) == {"https://whop.com"} and len(re.findall(r"https?://", said)) == 4      # the three plans' own pages and the member's card there, as links; nothing is loaded from anyone else
     assert legal.AGE_LINE in html and "4.83" in said
     assert [(p["key"], p["price"], p["text"]) for p in data["plans"]] == [
         (k, plans.money(plans.get(k).price_cents), plans.price_text(plans.get(k))) for k in plans.DEFAULT_SHOWN]
@@ -248,8 +262,11 @@ def test_the_plan_step_asks_the_pay_page_itself(site, monkeypatch):
     monkeypatch.setattr(tour_v2, "_has_pay", lambda: False)
     assert tour_v2.pay_on() is False and data_of(get(site)[2])["pay"] is False
     monkeypatch.setattr(tour_v2, "_has_pay", lambda: True)
+    assert tour_v2.pay_on() is False and data_of(get(site)[2])["pay"] is False               # the form inside the app waits for its own switch
+    monkeypatch.setenv("SCOUT_PAY_APP", "1")
+    assert tour_v2.pay_on() is True and data_of(get(site)[2])["pay"] is True
     for answer in (True, False):
-        monkeypatch.setitem(sys.modules, "pay", SimpleNamespace(on=lambda: answer))
+        monkeypatch.setitem(sys.modules, "pay", SimpleNamespace(on_in_app=lambda: answer))
         assert tour_v2.pay_on() is answer and data_of(get(site)[2])["pay"] is answer
 
 
@@ -444,7 +461,7 @@ def test_both_doors_and_the_way_back(phone):
     assert at() == "" and p.locator("#in").evaluate("e => e.inert")
     p.locator("#dock [data-login]").tap()
     p.wait_for_function("document.documentElement.dataset.open === 'in'")
-    assert p.locator("#in-title").inner_text() == "Sign in" and "Use the Whop account you paid with." in p.locator("#in").inner_text()
+    assert p.locator("#in-title").inner_text() == "Sign in" and "Use the email you paid with on Whop." in p.locator("#in").inner_text()
     assert p.evaluate("document.activeElement.id") == "in-title" and p.locator(".frame").evaluate("e => e.inert")
     assert p.locator("#whop").inner_text() == "Continue with Whop" and p.locator("#note").inner_text() == ""
     assert p.locator("#in .links a").first.get_attribute("href") == "/contact"
@@ -514,7 +531,7 @@ def test_the_plan_step_opens_the_plans_own_page_on_whop_first(phone, monkeypatch
     p = show(make(state={"step": 4}))
     names = lambda: p.locator("#dock .acts > *").all_inner_texts()
     links = lambda: p.locator("#dock .acts a").evaluate_all("l => l.map(a => a.getAttribute('href'))")
-    assert names() == ["Subscribe on Whop", "Pay here in the app"]
+    assert names() == ["Pay on Whop in your browser", "Pay here in the app"]
     assert links() == [plans.checkout("monthly"), "/pay?plan=monthly&from=app"]
     for key, text in (("weekly", "$9.99 a week"), ("monthly", "$24.99 a month"), ("yearly", "$249.99 a year")):
         p.locator(f"[data-act='plan'][data-id='{key}']").tap()
@@ -532,7 +549,7 @@ def test_the_plan_step_opens_the_plans_own_page_on_whop_first(phone, monkeypatch
     assert links()[1] == "/pay?plan=yearly&from=app"
     monkeypatch.setattr(tour_v2, "pay_on", lambda: False)
     q = show(make(state={"step": 4}))
-    assert q.locator("#dock .acts > *").all_inner_texts() == ["Subscribe on Whop"] and "/pay" not in q.locator("#dock").inner_html()
+    assert q.locator("#dock .acts > *").all_inner_texts() == ["Pay on Whop in your browser"] and "/pay" not in q.locator("#dock").inner_html()
 
 
 def test_apple_only_when_the_server_and_the_app_both_have_it(phone, monkeypatch):
@@ -602,7 +619,7 @@ def test_no_membership_leads_to_the_plans_or_another_account(phone, site):
     assert p.locator("#in").get_by_text("New to Prop Grader?").is_hidden()
     p.locator("[data-act='offers']").tap()
     p.wait_for_selector("#tour[data-scene='4']")
-    assert "Subscribe on Whop" in p.locator("#dock").inner_text()
+    assert "Pay on Whop in your browser" in p.locator("#dock").inner_text()
     p.locator("[data-act='back']").first.tap()             # back is back to where the plans were asked for
     p.wait_for_function("document.documentElement.dataset.open === 'in'")
     p.locator("#whop").tap()
@@ -612,6 +629,24 @@ def test_no_membership_leads_to_the_plans_or_another_account(phone, site):
     p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     p.wait_for_function("!document.documentElement.dataset.account")
     assert p.locator("#in").count() == 0
+
+
+@pytest.mark.parametrize("size", [(320, 568), (402, 778)])
+def test_a_failed_payment_leads_to_the_card_not_to_the_plans(phone, site, monkeypatch, size):
+    monkeypatch.setattr(whop_auth, "past_due", lambda user: True)
+    make, show = phone
+    ctx = make(size=size, session=cookie(False))
+    p = show(ctx)
+    said = " ".join(p.locator("#in").inner_text().split())
+    assert "Your last payment did not go through Update your card on Whop. Your board opens here by itself once the payment is through." in said
+    assert "No membership" not in said and p.locator("[data-act='offers']").is_hidden() and p.evaluate(CHECK) == []
+    card = p.get_by_role("link", name="Update your card on Whop")
+    assert card.get_attribute("href") == "https://whop.com/@me/settings/memberships" and p.locator("#whop").inner_text() == "Use another Whop account"
+    a, b = card.bounding_box(), p.locator("#whop").bounding_box()
+    assert min(a["height"], b["height"]) >= 44 and a["y"] + a["height"] <= b["y"] and b["y"] + b["height"] <= size[1]
+    site.access["user_1"] = True                           # paid: the page asks, and the board opens by itself
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    p.wait_for_function("!document.documentElement.dataset.account")
 
 
 def test_reload_and_our_own_pages_bring_the_same_screen_back(phone):

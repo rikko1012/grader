@@ -76,11 +76,11 @@ def _has_pay() -> bool:
 
 
 def pay_on() -> bool:
-    """The page /pay is there and switched on (pay.py says so itself). The app's plan step offers it only then."""
+    """The page /pay is there and switched on for the app (pay.py says so itself). The app's plan step offers it only then."""
     if not _has_pay():
         return False
     import pay
-    return bool(pay.on())
+    return bool(pay.on_in_app())
 
 
 def _plans_payload():
@@ -175,7 +175,7 @@ def _uri(data: bytes, kind: str) -> str:
 
 
 @lru_cache(maxsize=6)
-def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, app: bool, account: bool, pay: bool) -> bytes:
+def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, app: bool, account, pay: bool) -> bytes:
     source, files = json.loads(public), dict(files)
     day, approved = json.loads(files["tour/day.json"]), {a[0] for a in apps}
     if iphone_welcome.VERSION not in source["about"] or iphone_welcome.VERSION not in day["about"]:
@@ -217,8 +217,8 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
         html = html.replace(mark, text)
     if app:                                                 # its first screens are written out above: nothing to hide without a script
         html = re.sub(r"<noscript>.*?</noscript>\s*", "", html, flags=re.S)
-    if account:                                             # someone signed in with a Whop account that has no membership
-        html = html.replace('<html lang="en">', '<html lang="en" data-account="none">', 1)
+    if account:                                             # someone signed in with a Whop account that has no membership, or a payment that failed
+        html = html.replace('<html lang="en">', f'<html lang="en" data-account="{"due" if account == "due" else "none"}">', 1)
     for mark, (name, kind) in INLINE.items():
         html = html.replace(mark, _uri(files[name], kind))
     left = re.search(r"__[A-Z][A-Z_]+__|/\*TOUR_[A-Z]+\*/", html.replace("__TOUR_DATA__", "", 1))
@@ -234,7 +234,7 @@ _FAILED = {}                                               # what a page could n
 RETRY_S = 30
 
 
-def _build(web_file, app: bool, account: bool = False) -> bytes:
+def _build(web_file, app: bool, account=False) -> bytes:
     sports, apps = iphone_welcome.catalog()
     sports = tuple(s for s in sports if s in landing_multi2.PROPS)     # the sports the home page names, so both say the same number
     apps = tuple(a for a in apps if a[0] not in landing_multi3.lm.DEAD_FEEDS)       # the landing pages' own list
@@ -260,9 +260,9 @@ def page(srv) -> bytes:
     return _build(srv.web_file, False)
 
 
-def app_page(web_file, account: bool = False) -> bytes:
+def app_page(web_file, account=False) -> bytes:
     """The iPhone app for someone without a board: opening screen, sign-in, the tour and the plans. account: they are signed in with a
-    Whop account that has no membership, so it opens on the sign-in screen and says so."""
+    Whop account that has no membership ("none") or whose last payment failed ("due"), so it opens on the sign-in screen and says so."""
     return _build(web_file, True, account)
 
 

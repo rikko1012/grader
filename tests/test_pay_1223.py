@@ -14,6 +14,7 @@ import pytest
 import pay
 import plans
 import server
+import tour_v2
 import whop_auth
 from tests.test_audit13_site import get, site  # noqa: F401
 from tests.test_upgrade_gate import env  # noqa: F401
@@ -33,8 +34,9 @@ STATES = ("succeeded", "pending", "failed", "canceled", "unknown")
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
-    for name in ("SCOUT_PAY", "SCOUT_CSP", "SCOUT_CSP_POLICY", "SCOUT_HSTS", "SCOUT_FRAME_ANCESTORS", *plans.URL_ENV.values()):
+    for name in ("SCOUT_PAY", "PUBLIC_URL", "SCOUT_CSP", "SCOUT_CSP_POLICY", "SCOUT_HSTS", "SCOUT_FRAME_ANCESTORS", *plans.URL_ENV.values()):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("SCOUT_PAY_APP", "1")               # both forms are looked at here; what holds without it has a test of its own
 
 
 def hdr(h, name):
@@ -81,7 +83,7 @@ def test_the_page_says_what_happens_next_and_nothing_it_may_not_say():
         for bad in ("hit rate", "guarantee", "win rate", "free trial", "promo", "discount", "coming soon", "beta", "prizepicks", "underdog", "apple"):
             assert bad not in said, (path, bad)
     said = words(page("/pay")[1])
-    assert "Billed by Whop. Cancel any time in Whop." in said and "Your card goes straight to Whop. We never see it." in said
+    assert "Billed by Whop as 1Time Esports. Cancel any time in Whop." in said and "Your card goes straight to Whop. We never see it." in said
     assert "$9.99 a week" in said and "$24.99 a month" in said and "$249.99 a year" in said
 
 
@@ -90,9 +92,9 @@ def test_the_page_says_what_happens_next_and_nothing_it_may_not_say():
     ("processing", "pay_9aZ3kQ1bT7", "pending", "Your payment is still going through.", ("See it on Whop", pay.MEMBERSHIPS)),
     ("requires_action", "pay_9aZ3kQ1bT7", "pending", "Your payment is still going through.", ("See it on Whop", pay.MEMBERSHIPS)),
     ("pending", "", "pending", "Your payment is still going through.", ("See it on Whop", pay.MEMBERSHIPS)),
-    ("failed", "pay_9aZ3kQ1bT7", "failed", "That payment did not go through.", ("Try again", "/pay?plan=yearly")),
-    ("canceled", "", "canceled", "You left before paying.", ("Try again", "/pay?plan=yearly")),
-    ("cancelled", "", "canceled", "You left before paying.", ("Try again", "/pay?plan=yearly")),
+    ("failed", "pay_9aZ3kQ1bT7", "failed", "That payment did not go through.", ("Try again", "/pay?plan=yearly#form")),
+    ("canceled", "", "canceled", "You left before paying.", ("Try again", "/pay?plan=yearly#form")),
+    ("cancelled", "", "canceled", "You left before paying.", ("Try again", "/pay?plan=yearly#form")),
     ("", "", "unknown", "Did you finish paying?", ("Sign in with Whop", pay.LOGIN)),
     ("surprise", "", "unknown", "Did you finish paying?", ("Sign in with Whop", pay.LOGIN)),
     ("surprise", "not-a-payment", "unknown", "Did you finish paying?", ("Sign in with Whop", pay.LOGIN))])
@@ -119,24 +121,133 @@ def test_nothing_from_the_address_is_printed_back():
     assert page("/pay/done?plan=weekly&next=https://evil.example")[1].count("evil") == 0
 
 
-def test_inside_the_app_it_says_safari_and_a_browser_on_the_way_back_says_the_app():
+def test_inside_the_app_it_says_your_browser_and_a_browser_on_the_way_back_says_the_app():
     app = page("/pay?plan=weekly&from=app", **{"User-Agent": APP_UA})[1]
-    assert "Finish in Safari" in words(app) and "Finish on Whop" not in words(app) and data(app)["place"] == "app"
-    assert "Bank asks you to confirm?" in words(app)
-    for where in ("&from=app", "&from=site", ""):                                          # a browser never reads "Safari" because of the address
+    assert "Finish in your browser" in words(app) and "Whop’s own page?" in words(app) and "Finish on Whop" not in words(app) and data(app)["place"] == "app"
+    for path in ("/pay?plan=weekly&from=app", *(f"/pay/done?plan=weekly&from=app&status={s}" for s in ("succeeded", "processing", "failed", "canceled", ""))):
+        assert "safari" not in words(page(path, **{"User-Agent": APP_UA})[1]).lower(), path     # the app opens whatever browser the phone's owner picked
+    [side] = re.findall(r'<p class="side" id="side">(.*?)</p>', app)                       # an open form: this link is a new checkout, no bank's question waits there
+    assert re.sub(r'<span class="onsite">.*?</span>', "", side).startswith('<span class="inapp">Nothing happens after Join?</span> <a ')
+    assert words(side).endswith("Start again in your browser") and "Bank asks" not in words(app) and "Your bank wants to confirm it." in words(app)
+    for where in ("&from=app", "&from=site", ""):                                          # somebody in a browser is not sent to "your browser" because of the address
         html = page("/pay?plan=weekly" + where)[1]
-        assert "Finish on Whop" in words(html) and "Finish in Safari" not in words(html)
+        assert "Finish on Whop" in words(html) and "Finish in your browser" not in words(html)
         assert data(html)["place"] == ("away" if where == "&from=app" else "site")
     back = page("/pay/done?plan=weekly&from=app&status=succeeded")[1]
-    assert "Go back to the Prop Grader app and sign in with the same Whop account." in words(back)
+    assert "Go back to the Prop Grader app and sign in with the email you paid with." in words(back)
     inside = page("/pay/done?plan=weekly&from=app&status=succeeded", **{"User-Agent": APP_UA})[1]
-    assert "Sign in with the same Whop account to open your board." in words(inside)
+    assert "Sign in with the email you paid with to open your board." in words(inside)
     assert re.search(r'<a class="cta" href="([^"]+)">Sign in with Whop', inside).group(1) == pay.LOGIN
     for state in ("failed", "canceled"):
-        assert 'href="/pay?plan=yearly&amp;from=app">Try again' in page(f"/pay/done?plan=yearly&from=app&status={state}")[1]
+        assert 'href="/pay?plan=yearly&amp;from=app#form">Try again' in page(f"/pay/done?plan=yearly&from=app&status={state}")[1]
+
+
+def test_a_buyer_who_only_gave_an_email_is_told_what_to_sign_in_with():
+    """The form asks for an email, not for an account: Whop finds or makes the account by that email (docs.whop.com). Words about "the same
+    Whop account" leave that buyer in front of a sign-in without knowing what to type."""
+    for who in ({}, {"User-Agent": APP_UA}):
+        for came in ("", "&from=app"):
+            pages = {s: words(page(f"/pay/done?plan=weekly{came}&status={s}", **who)[1]) for s in ("succeeded", "processing", "failed", "canceled", "")}
+            pages["form"] = words(page("/pay?plan=weekly" + came, **who)[1])                  # with its own panels: paid, and the bank's page
+            assert not [s for s, said in pages.items() if "same Whop account" in said], (who, came)
+            for s in ("succeeded", "processing", "", "form"):
+                assert re.search(r"[Ss]ign in with the email you (paid with|used)", pages[s]), (s, who, came)
+
+
+def test_whoever_paid_reads_under_which_name_and_how_to_get_past_another_whop_account():
+    """In a browser Whop signs the account in again that it knows there. Somebody who paid with another email came out in front of a shop."""
+    other = "Signed in to Whop with another email? Sign out at whop.com, then sign in here with the one you paid with."
+    for who, came, place in (({}, "", "site"), ({}, "&from=app", "away"), ({"User-Agent": APP_UA}, "&from=app", "app")):
+        done = page(f"/pay/done?plan=weekly{came}&status=succeeded", **who)[1]
+        [here] = re.findall(r'<main id="in" hidden>(.*?)</main>', page("/pay?plan=weekly" + came, **who)[1], re.S)
+        assert here in done and "Billed by Whop as 1Time Esports." in words(here), place
+        assert (other in words(here).replace(" ,", ",")) is (place == "site") is ('<a href="https://whop.com/" target="_blank" rel="noopener">whop.com</a>' in here), place      # the app's sign-in never knows an account
+        if place == "site":
+            assert here.index("another email") < here.index("Sign in with Whop</a>")          # read before the button is pressed
+    for status in ("failed", "canceled", "processing", ""):
+        assert "another email" not in words(page("/pay/done?plan=weekly&status=" + status)[1])
+
+
+def test_the_pay_page_carries_the_question_for_somebody_who_left_in_the_middle():
+    """Every load of the page is a new checkout at Whop, so a reload after "Join" must not be a silent, empty form."""
+    for who, came in (({}, ""), ({}, "&from=app"), ({"User-Agent": APP_UA}, "&from=app")):
+        [ask] = re.findall(r'<main id="ask" hidden>(.*?)</main>', page("/pay?plan=yearly" + came, **who)[1], re.S)
+        assert ask in page("/pay/done?plan=yearly" + came, **who)[1] and "Did you finish paying?" in ask          # the words of a way back that says nothing
+
+
+def test_the_price_is_written_beside_the_form_for_the_moment_of_the_press():
+    """Whop's own button says only "Join", and on a phone the tag on the line has scrolled away by then. Whop adds tax on top of these prices."""
+    for key in plans.DEFAULT_SHOWN:
+        html = page("/pay?plan=" + key)[1]
+        [line] = re.findall(r'<p class="due" id="due">(.*?)</p>', html)
+        assert words(line) == plans.price_text(plans.get(key)) + " plus any tax"
+
+
+def test_a_member_whose_plan_runs_gets_the_board_and_no_second_form(site):
+    who = {"good-in": True, "good-out": False}
+    site.setattr(whop_auth, "enabled", lambda: True)
+    site.setattr(whop_auth, "session", lambda v: {"user": v[5:], "name": "Tester", "ok": who[v]} if v in who else None)
+    form = page("/pay?plan=yearly")[1]
+    assert "cdn.whop.com/elements" in form and page("/pay?plan=yearly", Cookie="cs2s=good-out")[1] == form == page("/pay?plan=yearly", Cookie="cs2s=old")[1]
+    for ua in ({}, {"User-Agent": APP_UA}):
+        h, html = page("/pay?plan=yearly&from=app", Cookie="cs2s=good-in", **ua)
+        assert re.findall(r'data-end="(\w+)"', html) == ["member"] and "You already have Prop Grader." in words(html)
+        assert "<script" not in html and "cdn.whop.com" not in html and "plan_" not in html and "Tester" not in html     # nothing to pay with, and nobody's name
+        links = [(re.sub(r"<[^>]+>", "", label), href) for href, label in re.findall(r'<a class="(?:cta|alt)" href="([^"]+)">(.*?)</a>', html)]
+        assert links == [("Open your board", "/#/board"), ("See your plan on Whop", pay.MEMBERSHIPS)]
+        assert hdr(h, "Cache-Control") == ["no-store"]                                       # so no copy of it can reach somebody else
+    assert "You’re in." in page("/pay/done?status=succeeded", Cookie="cs2s=good-in")[1]      # the way back keeps its own words
+
+
+@pytest.mark.parametrize("status, state", [("past_due", "due"), ("active", "member"), ("canceled", None), ("expired", None)])
+def test_a_renewal_that_failed_leads_to_the_card_and_never_to_a_second_plan(site, status, state):
+    from tests.test_whop import WEEKLY, _whop
+    _whop(site, [{"user_id": "user_late", "plan_id": WEEKLY, "status": status}])
+    site.setattr(whop_auth, "enabled", lambda: True)
+    now = int(time.time())
+    cookie = "cs2s=" + whop_auth._sign({"u": "user_late", "n": "Tester", "ok": False, "chk": now, "exp": now + 86400})
+    for ua in ({}, {"User-Agent": APP_UA}):
+        h, html = page("/pay?plan=yearly", Cookie=cookie, **ua)
+        assert hdr(h, "Cache-Control") == ["no-store"] and "Tester" not in html
+        if state is None:                                                                    # the plan is over: they may buy one again
+            assert "pg-pay-data" in html
+            continue
+        assert re.findall(r'data-end="(\w+)"', html) == [state] and "<script" not in html and "plan_" not in html
+        if state == "due":
+            assert "Your last payment did not go through. Update your card on Whop." in words(html)
+            links = [(re.sub(r"<[^>]+>", "", label), href) for href, label in re.findall(r'<a class="(?:cta|alt)" href="([^"]+)">(.*?)</a>', html)]
+            assert links == [("Update your card on Whop", pay.MEMBERSHIPS), ("Open your board", "/#/board")]
 
 
 # ---------------------------------------------------------------------------------------------------- headers
+HOME = "https://cs2-scout.onrender.com"
+
+
+@pytest.mark.parametrize("host", ["propsgrader.com", "www.propsgrader.com", "somebody.example"])
+def test_the_form_is_only_given_out_where_a_member_can_be_told_apart(site, host):
+    """The sign-in cookie lives on PUBLIC_URL alone. On propsgrader.com a member looked like a stranger and was offered the plan again."""
+    site.setattr(whop_auth, "enabled", lambda: True)
+    site.setattr(whop_auth, "session", lambda v: None)
+    site.setenv("PUBLIC_URL", HOME)
+    h = get("/pay?plan=Yearly&from=app&utm_source=x&utm_content=clip+7&status=succeeded&next=https://evil.example&secret=1", headers={"Host": host})
+    assert h.code == 302 and hdr(h, "Location") == [HOME + "/pay?plan=yearly&from=app&utm_source=x&utm_content=clip+7"]      # what the page reads, nothing else
+    assert b"pg-pay-data" not in h.wfile.getvalue() and hdr(h, "Set-Cookie") == []
+    assert hdr(get("/pay", headers={"Host": host}), "Location") == [HOME + "/pay?plan=monthly"]
+    # somebody Whop just charged reads the words at once, wherever Whop sent them back to
+    h = get("/pay/done?status=succeeded&payment=pay_abc123456", headers={"Host": host})
+    assert h.code == 200 and b"You\xe2\x80\x99re in." in h.wfile.getvalue()
+
+
+def test_at_home_and_without_a_sign_in_the_form_stays_where_it_is(site):
+    site.setattr(whop_auth, "session", lambda v: None)
+    for on, public, host in ((True, HOME, "cs2-scout.onrender.com"), (True, HOME + "/", "CS2-Scout.onrender.com"), (True, None, "propsgrader.com"),
+                             (True, "no address", "propsgrader.com"), (False, HOME, "propsgrader.com")):
+        site.setattr(whop_auth, "enabled", lambda: on)
+        site.setenv("PUBLIC_URL", public) if public else site.delenv("PUBLIC_URL", raising=False)
+        h = get("/pay?plan=weekly", headers={"Host": host})
+        assert h.code == 200 and b"pg-pay-data" in h.wfile.getvalue(), (on, public, host)
+
+
 def test_the_headers_of_the_pay_page():
     h, html = page("/pay?plan=weekly")
     assert hdr(h, "Cache-Control") == ["no-store"] and hdr(h, "X-Robots-Tag") == ["noindex, nofollow"]
@@ -159,9 +270,9 @@ def test_the_headers_of_the_pay_page():
 
 def test_every_other_page_keeps_its_headers_whatever_the_switch(site, monkeypatch):
     def sent(path):
-        h = get(path)
-        return h.code, [(k, v) for k, v in h.sent if k not in ("Date", "X-Scout-Build")]
-    paths = ("/", "/tour", "/start", "/health", "/privacy", "/api/nothing", "/reviews", "/favicon-96.png")
+        h, other = get(path), ("Date", "X-Scout-Build", *(("Content-Length", "ETag") if path == "/privacy" else ()))      # its words follow the switch (test_legal_1210)
+        return h.code, [(k, v) for k, v in h.sent if k not in other]
+    paths = ("/", "/tour", "/start", "/health", "/privacy", "/terms", "/api/nothing", "/reviews", "/favicon-96.png")
     on = [sent(p) for p in paths]
     monkeypatch.setenv("SCOUT_PAY", "0")
     assert [sent(p) for p in paths] == on
@@ -182,18 +293,45 @@ def test_the_site_wide_policy_never_joins_the_pay_pages_own(site, monkeypatch):
             assert hdr(get(other), name) == [v for k, v in server.csp_headers() if k == name], other
 
 
-def test_switched_off_both_pages_are_gone_for_everybody(site, monkeypatch):
+def test_switched_off_the_form_is_gone_and_whoever_paid_a_moment_ago_still_gets_an_answer(site, monkeypatch):
     monkeypatch.setattr(whop_auth, "enabled", lambda: True)                                # as live: signed out, inside the app, and signed in
     monkeypatch.setattr(whop_auth, "session", lambda v: {"user": v[5:], "name": "Tester", "ok": True} if v and v.startswith("good-") else None)
     monkeypatch.setattr(whop_auth, "cookie_valid", lambda v: bool(v and v.startswith("good-")))
     monkeypatch.setenv("SCOUT_PAY", "0")
     assert not pay.on()
-    for path in ("/pay", "/pay?plan=weekly&from=app", "/pay/done?status=succeeded"):
-        for who in ({}, {"User-Agent": APP_UA}, {"Cookie": "cs2s=good-u1"}):
+    for who in ({}, {"User-Agent": APP_UA}, {"Cookie": "cs2s=good-u1"}):
+        for path in ("/pay", "/pay?plan=weekly&from=app"):
             h = get(path, headers=who)
             assert h.code == 404 and b"whop.com" not in h.wfile.getvalue(), (path, who)
+        for status, heading in (("succeeded", "You’re in."), ("processing", "Your payment is still going through."), ("failed", "That payment did not go through."),
+                                ("canceled", "You left before paying."), ("", "Did you finish paying?")):
+            for came in ("", "&from=app"):                                                 # Whop sends the bank's customer back here: words, never a 404
+                html = page(f"/pay/done?plan=weekly{came}&status={status}&payment=pay_abc123456", **who)[1]
+                assert heading in words(html) and 'href="/pay' not in html and "go back to the form" not in html, (status, came, who)
+                if status in ("failed", "canceled", ""):                                    # no form to lead back to: the same plan on Whop's own page
+                    assert f'href="{plans.checkout("weekly")}">' + ("Finish in your browser" if "User-Agent" in who else "Finish on Whop") in html
     monkeypatch.setenv("SCOUT_PAY", "1")
     assert pay.on() and get("/pay").code == 200
+    assert 'href="/pay?plan=weekly#form">Try again' in page("/pay/done?plan=weekly&status=failed")[1]       # and the copy without the form is not kept for later
+
+
+def test_inside_the_app_the_form_has_a_switch_of_its_own_and_starts_switched_off(site, monkeypatch):
+    app = {"User-Agent": APP_UA}
+    for pay_app in (None, "", "0", "1"):
+        monkeypatch.setenv("SCOUT_PAY_APP", pay_app) if pay_app is not None else monkeypatch.delenv("SCOUT_PAY_APP")
+        there = pay_app == "1"
+        assert pay.on() and pay.on_in_app() is there and tour_v2.pay_on() is there                 # the app's plan step offers what is there
+        h = get("/pay?plan=weekly&from=app", headers=app)
+        assert h.code == (200 if there else 404) and (b"pg-pay-data" in h.wfile.getvalue()) is there
+        for status in ("failed", "canceled", ""):
+            html = page(f"/pay/done?plan=weekly&from=app&status={status}", **app)[1]
+            assert ('href="/pay?plan=weekly&amp;from=app#form"' in html) is there
+            assert there or f'href="{plans.checkout("weekly")}">Finish in your browser' in html
+        for came in ("", "&from=app"):                                                              # a browser has its form either way
+            assert "pg-pay-data" in page("/pay?plan=weekly" + came)[1]
+            assert "Try again" in page(f"/pay/done?plan=weekly{came}&status=failed")[1]
+    monkeypatch.setenv("SCOUT_PAY", "0")                                                            # the one switch takes both forms away
+    assert not pay.on_in_app() and not tour_v2.pay_on() and get("/pay", headers=app).code == 404
 
 
 def test_the_owners_own_link_to_the_same_plan_is_used(site, monkeypatch):
@@ -443,6 +581,30 @@ def test_the_switch_closes_one_form_and_opens_one_other(browser, env):
     v.quiet()
 
 
+@pytest.mark.parametrize("size", [(320, 568), (402, 778), (768, 1024), (1000, 700), (1440, 900)])
+def test_the_price_is_on_the_screen_at_every_place_of_the_form(browser, env, size):
+    v = Visit(browser, env, "/pay?plan=monthly", size=size)
+    p = v.state("form")
+    seen = """a => [...document.querySelectorAll('#price, #due b')].some(e => { const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      return e.textContent.startsWith(a) && e.checkVisibility({visibilityProperty: true, opacityProperty: true}) && r.top >= 0 && r.bottom <= innerHeight &&
+        (e.id === 'price' || e.parentNode.contains(document.elementFromPoint(x, y))); })"""      # the tag lets a tap through, the line does not
+    for name, amount in (("Monthly", "$24.99"), ("Yearly", "$249.99"), ("Weekly", "$9.99")):
+        p.evaluate("scrollTo(0, 0)")
+        p.locator("#plans a", has_text=name).click()
+        v.state("form")
+        p.wait_for_timeout(500)
+        end = p.evaluate("document.querySelector('#card').getBoundingClientRect().bottom + scrollY")
+        for y in range(0, int(end), 90):                                                      # as long as any of the form is on the screen
+            p.evaluate("y => new Promise(r => { scrollTo(0, y); requestAnimationFrame(() => requestAnimationFrame(r)); })", y)
+            for _ in range(20):                                                              # the line fades in over 0.15 s once the tag has left the screen
+                if there := p.evaluate(seen, amount):
+                    break
+                p.wait_for_timeout(20)
+            assert there, (size, name, y)
+        assert p.evaluate(FITS) == []
+    v.quiet()
+
+
 def test_paid_on_the_page_reads_the_same_as_the_way_back(browser, env):
     v = Visit(browser, env, "/pay?plan=monthly")
     p = v.state("form")
@@ -463,20 +625,101 @@ def test_paid_on_the_page_reads_the_same_as_the_way_back(browser, env):
     v.quiet()
 
 
-def test_a_banks_own_page_becomes_a_safari_button_inside_the_app(browser, env):
+def test_whoever_paid_never_finds_an_empty_form_by_going_back_or_reloading(browser, env):
+    v = Visit(browser, env, "/pay?plan=weekly")
+    p = v.state("form")
+    p.evaluate("window.__whop.forms[0].done({result: 'payment', paymentId: 'pay_1'})")
+    v.state("done")
+    p.reload()
+    v.state("done")
+    assert p.locator("#in h1").inner_text() == "You’re in." and p.locator("#buy").is_hidden() and v.forms() == []
+    p.goto(env.base + "/pay/done?plan=weekly&status=succeeded&payment=pay_abcdef1")          # what Whop's script does next
+    p.go_back()
+    v.state("done")
+    assert p.locator("#in h1").inner_text() == "You’re in." and v.forms() == []
+    for path in ("/pay?plan=monthly", "/pay?plan=yearly&utm_source=meta#form"):              # another plan, asked for anew in this tab: they have paid
+        p.goto(env.base + path)
+        v.state("done")
+        assert p.locator("#in h1").inner_text() == "You’re in." and p.locator("#buy").is_hidden() and v.forms() == [], path
+    assert p.evaluate("[sessionStorage.length, /^\\d{13}$/.test(sessionStorage.pgPaid)]") == [1, True]      # a time, and nothing else about them
+    p.evaluate("sessionStorage.setItem('pgPaid', Date.now() - 36e5)")                        # an hour later the page is a page again
+    p.goto(env.base + "/pay?plan=weekly")
+    v.state("form")
+    v.quiet()
+
+
+def test_leaving_in_the_middle_of_paying_asks_before_it_shows_a_form_again(browser, env):
+    v = Visit(browser, env, "/pay?plan=yearly&utm_source=meta")
+    p = v.state("form")
+    p.reload()                                                                                # nobody touched the form: it simply opens again
+    v.state("form")
+    p.locator("#whop iframe").click(position={"x": 30, "y": 30})                              # a buyer in Whop's fields, and whatever follows there
+    v.until("!!(history.state && history.state.pgTried)")
+    p.reload()
+    v.state("done")
+    assert p.locator("#ask h1").inner_text() == "Did you finish paying?" and v.forms() == [] and p.evaluate(FITS) == []
+    assert p.locator("#buy").is_hidden() and p.locator("#in").is_hidden() and p.locator("#ask .cta").get_attribute("href") == pay.LOGIN
+    p.locator("#ask .alt").tap()                                                              # not paid: the same plan's form, without a detour
+    v.state("form")
+    assert [f["plan"] for f in v.forms()] == [ELSEWHERE["yearly"]] and p.locator("#ask").is_hidden() and p.locator("#buy").is_visible()
+    assert p.url == env.base + "/pay?plan=yearly&utm_source=meta" and p.evaluate("history.state") is None
+    v.quiet()
+
+
+def test_after_join_no_plan_and_no_address_brings_a_silent_second_form(browser, env):
+    v = Visit(browser, env, "/pay?plan=weekly&utm_source=meta")
+    p = v.state("form")
+    p.locator("#whop iframe").click(position={"x": 30, "y": 30})                              # "Join" is pressed in there; nobody tells us what follows
+    v.until("!!sessionStorage.pgTried")
+    p.locator("#plans a", has_text="Yearly").tap()
+    v.until("location.search.includes('yearly') && document.body.dataset.state === 'form'")
+    p.reload()
+    for path in (None, "/pay?plan=monthly"):                                                 # the same page again, and one with another plan
+        if path:
+            p.goto(env.base + path)
+        v.state("done")
+        assert p.locator("#ask h1").inner_text() == "Did you finish paying?" and p.locator("#buy").is_hidden() and v.forms() == [], path
+    p.goto(env.base + "/pay/done?plan=monthly&status=failed&payment=pay_abcdef1")            # Whop answered the question itself: no asking again
+    p.get_by_role("link", name="Try again").tap()
+    v.state("form")
+    assert p.url == env.base + "/pay?plan=monthly" and p.evaluate("[sessionStorage.length, history.state]") == [0, None]
+    p.reload()
+    v.state("form")
+    v.quiet()
+
+
+def test_a_browser_that_lets_us_store_nothing_still_asks_after_a_reload(browser, env):
+    v = Visit(browser, env, "/pay?plan=weekly", before="Object.defineProperty(window, 'sessionStorage', {get() { throw new Error('refused'); }});")
+    p = v.state("form")
+    p.locator("#whop iframe").click(position={"x": 30, "y": 30})
+    v.until("!!(history.state && history.state.pgTried)")
+    p.reload()
+    v.state("done")
+    assert p.locator("#ask h1").inner_text() == "Did you finish paying?"
+    p.locator("#ask .alt").tap()
+    v.state("form")
+    p.evaluate("window.__whop.forms[0].done({result: 'payment', paymentId: 'pay_1'})")
+    v.state("done")
+    p.reload()
+    v.state("done")
+    assert p.locator("#in h1").inner_text() == "You’re in." and v.forms() == []
+    v.quiet()
+
+
+def test_a_banks_own_page_becomes_a_button_inside_the_app(browser, env):
     bank = "https://bank.example/3ds?token=abc&x=1"
     v = Visit(browser, env, "/pay?plan=monthly&from=app", app=True)
     p = v.state("form")
     assert v.forms()[0]["returnUrl"] == env.base + "/pay/done?plan=monthly&from=app" and v.forms()[0]["attribution"] == {"source": "propsgrader-app"}
-    assert p.locator("#side").inner_text().split("\n")[0].startswith("Bank asks you to confirm?") and "Finish in Safari" in p.locator("#side").inner_text()
+    assert " ".join(p.locator("#side").inner_text().split()) == "Nothing happens after Join? Start again in your browser"
     p.locator("#plans a", has_text="Monthly").tap()                                           # a tap on a link that stays here is not a way out
     p.evaluate("u => location.assign(u)", bank)                                              # what Whop's own script does for an off-site step
     v.state("done")
     assert p.url.startswith(env.base) and v.outside == []                                     # nothing left the app by itself
     assert p.locator("#bank h1").inner_text() == "Your bank wants to confirm it." and p.locator("#in").is_hidden()
-    assert p.locator("#bank .cta").inner_text().strip() == "Finish in Safari" and p.locator("#bank .cta").get_attribute("href") == bank
+    assert p.locator("#bank .cta").inner_text().strip() == "Finish in your browser" and p.locator("#bank .cta").get_attribute("href") == bank
     assert p.locator("#bank .alt").get_attribute("href") == pay.LOGIN and p.evaluate(FITS) == []
-    p.locator("#bank .cta").tap()                                                             # a real tap on a link is left alone: the app opens it in Safari
+    p.locator("#bank .cta").tap()                                                             # a real tap on a link is left alone: the app opens it in the phone's browser
     p.wait_for_url(bank)
     v.ctx.close()
     v = Visit(browser, env, "/pay?plan=monthly")                                              # in a browser the bank's page simply opens
@@ -489,7 +732,7 @@ def test_without_a_script_the_plan_can_still_be_bought(browser, env):
     v = Visit(browser, env, "/pay?plan=weekly", java_script_enabled=False)
     p = v.page
     assert p.locator("#finish").is_visible() and p.locator("#finish").get_attribute("href") == plans.checkout("weekly")
-    assert p.locator("#again").is_hidden() and p.locator(".outline").is_hidden()
+    assert p.locator("#again").is_hidden() and p.locator(".outline").is_hidden() and p.locator("#side").is_hidden()      # one way to the plan, said once
     p.locator("#plans a", has_text="Yearly").tap()
     p.wait_for_url(env.base + "/pay?plan=yearly")
     assert p.locator("#price").inner_text() == "$249.99/yr" and p.locator("#finish").get_attribute("href") == plans.checkout("yearly")
@@ -511,8 +754,8 @@ def test_every_state_fits_every_screen(browser, env, size):
         assert p.evaluate(FITS) == []
         slim = p.evaluate("['Collection', 'Details'].map(n => window.__whop.global.appearance.classes['whop-Checkout' + n].padding)")
         assert slim == (["8px 10px 18px", "12px 14px 0"] if size[0] < 360 else ["8px 16px 18px", "12px 20px 0"])      # 320 wide: room for a card number beside the logos
-        for state in STATES:
-            p.goto(f"{env.base}/pay/done?plan=yearly&from=app&status={state}")
+        for state in (*STATES, *(("succeeded&site=1",) if not app else ())):
+            p.goto(f"{env.base}/pay/done?plan=yearly&{'' if 'site' in state else 'from=app&'}status={state}")
             p.evaluate("document.fonts.ready.then(() => 1)")
             assert p.evaluate(FITS) == [], (state, app)
             box = p.locator(".acts a").first.bounding_box()

@@ -75,9 +75,11 @@
 .hello{position:relative;margin-top:calc(var(--line) + 4px);padding:0 calc(var(--pad) + 6px);text-align:center}
 .hello h2{font:800 30px/35px var(--head);letter-spacing:-.03em;text-wrap:balance}
 .hello p{margin-top:7px;color:#cbd4e0;font:400 15.5px/22px var(--body);text-wrap:balance}
-#in .known,[data-known] #in .new,#in .nomem,[data-account] #in :is(.new,.known,.any){display:none}
+#in .known,[data-known] #in .new,#in :is(.nomem,.due),[data-account] #in :is(.new,.known,.any){display:none}
 [data-known]:not([data-account]) #in .known{display:inline}
-[data-account] #in span.nomem{display:inline}[data-account] #in p.nomem{display:block}[data-account] #in .alt.nomem{display:flex}
+[data-account=none] #in span.nomem{display:inline}[data-account=none] #in p.nomem{display:block}[data-account=none] #in .alt.nomem{display:flex}
+[data-account=due] #in span.due,[data-account=due] #whop .nomem{display:inline}[data-account=due] #in p.due{display:block}[data-account=due] #in .cta.due{display:flex}
+[data-account=due] #whop{margin-top:9px;color:var(--text);background:var(--s2);box-shadow:inset 0 0 0 1px var(--hair)}      /* the card first, another account second, no plan to buy twice */
 [data-account] #in h2{font-size:26px;line-height:31px}
 #note{padding:20px 16px 0}
 #note:empty{display:none}

@@ -3,11 +3,17 @@
     GET /pay?plan=weekly|monthly|yearly[&from=app|site][&utm_...]      the plan on top, Whop's form under it
     GET /pay/done?plan=&from=&status=&payment=                         what happened, in words
 
-Nobody gets in here. Whoever paid signs in with the same Whop account (/auth/login), and whop_auth asks Whop itself, as before. The
-address of /pay/done only picks the words: nothing in it is trusted, stored or printed back. Card details go to Whop's own frames
-and never reach this server. The pages are the same bytes for everybody, built once: no account, session or price API is read.
+Nobody gets in here. Whoever paid signs in with Whop (/auth/login), and whop_auth asks Whop itself, as before. The words name the email
+they paid with: the form asks for nothing else, and Whop finds or makes the buyer's account by it. The address of
+/pay/done only picks the words: nothing in it is trusted, stored or printed back. Card details go to Whop's own frames and never reach
+this server. The pages are the same bytes for everybody, built once: no account or price API is read. One thing is asked before the form
+goes out: a visitor who is signed in and whose plan runs gets the way to the board instead, so nobody pays for a second plan by mistake.
+Nor does somebody whose renewal failed: Whop keeps trying their plan for days, and they get the way to their card there.
+That can only be asked where the sign-in cookie is sent, so /pay on any other address of ours goes to the same page on PUBLIC_URL first.
 
-SCOUT_PAY=0 takes both pages away (404). The iPhone app's plan step asks on() before it offers this page.
+SCOUT_PAY=0 takes the form away: /pay is 404 and nothing leads to it. /pay/done keeps answering, because somebody may be at their bank with
+a payment running at that moment. Inside the iPhone app the form has a switch of its own, off until SCOUT_PAY_APP=1: Apple's rules do not
+clearly allow another company's payment form there. The app's plan step asks on_in_app() before it offers this page.
 """
 from __future__ import annotations
 
@@ -19,14 +25,20 @@ import re
 import threading
 from contextlib import contextmanager
 from functools import lru_cache
+from urllib.parse import urlencode
 
 import iphone_welcome
 import plans
+import whop_auth
 
 PATHS = ("/pay", "/pay/done")
-LOGIN = "/auth/login?next=%2F%23%2Fboard"
+TAGS = ("utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content")      # the ad's own, the only ones web/pay/pay.js hands on
+LOGIN, BOARD = "/auth/login?next=%2F%23%2Fboard", "/#/board"
 MEMBERSHIPS = "https://whop.com/@me/settings/memberships"        # the buyer's own page, as Whop's docs give it
 SHORT = {"week": "/wk", "month": "/mo", "year": "/yr"}
+ELSEWHERE = {"app": "Finish in your browser"}                     # the app hands every other site to the phone's own browser, Safari or not
+OVER = {"app": "Start again in your browser"}                     # under a form that is open: the link leads to a new checkout, not to a bank's question
+SELLER = "Billed by Whop as 1Time Esports."                       # the store's name on Whop's own form; Whop's docs: most card statements show it after "WHOP*"
 INLINE = {"__FONT_HEAD__": ("tour/font-head.woff2", "font/woff2"), "__FONT_BODY__": ("tour/font-body.woff2", "font/woff2"),
           "__GRAIN__": ("tour/grain.png", "image/png"), "__MARK__": ("tour/mark.webp", "image/webp")}
 FILES = {"/pay": ("pay/pay.html", "pay/pay.css", "pay/pay.js"), "/pay/done": ("pay/done.html", "pay/pay.css")}
@@ -53,16 +65,27 @@ PERMISSIONS = ('geolocation=(), microphone=(), camera=(), payment=(self "https:/
 
 _LOCK = threading.Lock()
 _PAYMENT = re.compile(r"pay_[A-Za-z0-9]{6,64}\Z")
-_ICONS = {"succeeded": '<path d="m5 12.500 4.500 4.500L19 7.500"/>', "pending": '<path d="M12 6.500V12l3.500 2.500"/><circle cx="12" cy="12" r="8.500"/>',
-          "failed": '<path d="M12 6.500v6.500M12 17v.1"/>', "canceled": '<path d="m7 7 10 10M17 7 7 17"/>',
+_ICONS = {"succeeded": '<path d="m5 12.500 4.500 4.500L19 7.500"/>', "member": '<path d="m5 12.500 4.500 4.500L19 7.500"/>', "pending": '<path d="M12 6.500V12l3.500 2.500"/><circle cx="12" cy="12" r="8.500"/>',
+          "failed": '<path d="M12 6.500v6.500M12 17v.1"/>', "due": '<path d="M12 6.500v6.500M12 17v.1"/>', "canceled": '<path d="m7 7 10 10M17 7 7 17"/>',
           "confirm": '<rect x="6" y="11" width="12" height="8.500" rx="2.500"/><path d="M8.500 11V8.300a3.500 3.500 0 0 1 7 0V11"/>',
           "unknown": '<path d="M9.200 9.300a2.900 2.900 0 1 1 4 2.700c-.8.4-1.200.9-1.200 1.800M12 17.200v.1"/>'}
 OUT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.500 16.500 16.500 7.500M9 7.500h7.500V15"/></svg>'
 
 
 def on() -> bool:
-    """SCOUT_PAY=0 takes the pay page away: /pay answers 404 and the app's plan step offers only our site."""
+    """Is there a form? SCOUT_PAY=0: /pay answers 404. /pay/done does not ask this."""
     return os.environ.get("SCOUT_PAY", "1") != "0"
+
+
+def on_in_app() -> bool:
+    """Is there a form inside the iPhone app? Only with SCOUT_PAY_APP=1. Without it the app's plan step offers our site alone, in the
+    phone's own browser."""
+    return on() and os.environ.get("SCOUT_PAY_APP", "0") == "1"
+
+
+def open_to(user_agent) -> bool:
+    """Is there a form for this visitor?"""
+    return on_in_app() if iphone_welcome.APP_UA.search(user_agent or "") else on()
 
 
 def plan_key(raw) -> str:
@@ -104,29 +127,40 @@ def _own(plan, where) -> str:
     return "/pay?plan=" + plan + ("&amp;from=app" if where != "site" else "")
 
 
-def panel(state, plan, where) -> str:
-    """The words for one outcome, the same on /pay (the form just finished) and on /pay/done."""
-    url, elsewhere = plans.checkout(plan).replace("&", "&amp;"), "Finish in Safari" if where == "app" else "Finish on Whop"
+def panel(state, plan, where, form=True) -> str:
+    """The words for one outcome, the same on /pay (the form just finished) and on /pay/done. Without a form to go back to, the way on is
+    the same plan on Whop's own page."""
+    url, elsewhere = plans.checkout(plan).replace("&", "&amp;"), ELSEWHERE.get(where, "Finish on Whop")
     signin = ("Sign in with Whop", LOGIN, "")
-    again, there = ("Try again", _own(plan, where), ""), (elsewhere, url, OUT)
+    there = (elsewhere, url, OUT)
+    back = _own(plan, where) + "#form"                             # they were just told how it ended: web/pay/pay.js opens the form without asking
+    tries = [("Try again", back, ""), there] if form else [there]
     if state == "succeeded" and where == "away":
-        title, text, links = "You're in.", "Go back to the Prop Grader app and sign in with the same Whop account.", [("Open it in this browser", LOGIN, "")]
+        title, text, links = "You're in.", "Go back to the Prop Grader app and sign in with the email you paid with.", [("Open it in this browser", LOGIN, "")]
     else:
         title, text, links = {
-            "succeeded": ("You're in.", "Sign in with the same Whop account to open your board.", [signin]),
-            "pending": ("Your payment is still going through.", "No need to pay again. Once Whop shows it as paid, sign in with the same Whop account.",
+            "succeeded": ("You're in.", "Sign in with the email you paid with to open your board.", [signin]),
+            "pending": ("Your payment is still going through.", "No need to pay again. Once Whop shows it as paid, sign in with the email you used.",
                         [("See it on Whop", MEMBERSHIPS, OUT), signin]),
-            "failed": ("That payment did not go through.", "Try again with the same plan, or use another card.", [again, there]),
-            "canceled": ("You left before paying.", "Your plan is still here when you want it.", [again, there]),
-            "confirm": ("Your bank wants to confirm it.", "Do that in Safari. Then come back here and sign in with the same Whop account.",
-                        [("Finish in Safari", url, OUT), signin]),
-            "unknown": ("Did you finish paying?", "If you did, sign in with the same Whop account. If not, go back to the form.",
-                        [signin, ("Back to the form", _own(plan, where), "")]),
+            "failed": ("That payment did not go through.", "Try again with the same plan, or use another card.", tries),
+            "canceled": ("You left before paying.", "Your plan is still here when you want it.", tries),
+            "confirm": ("Your bank wants to confirm it.", "Do that in your browser. Then come back here and sign in with the email you used.",
+                        [(ELSEWHERE["app"], url, OUT), signin]),
+            "unknown": ("Did you finish paying?", "If you did, sign in with the email you paid with. If not, " + ("go back to the form." if form else "the same plan is on Whop's own page."),
+                        [signin, ("Back to the form", back, "") if form else there]),
+            "member": ("You already have Prop Grader.", "Your plan is running, so there is nothing to pay here.",
+                       [("Open your board", BOARD, ""), ("See your plan on Whop", MEMBERSHIPS, OUT)]),
+            "due": ("Your last payment did not go through.", "Update your card on Whop. Your board opens again once the payment is through.",
+                    [("Update your card on Whop", MEMBERSHIPS, OUT), ("Open your board", BOARD, "")]),
         }[state]
     title, text = title.replace("'", "’"), text.replace("'", "’")
+    # In a browser Whop signs the account in again that it knows there, without a question: it takes a sign-out at Whop to use another.
+    first = ('<p class="more">Signed in to Whop with another email? Sign out at <a href="https://whop.com/" target="_blank" rel="noopener">whop.com</a>, '
+             'then sign in here with the one you paid with.</p>') if (state, where) == ("succeeded", "site") else ""
+    last = f'<p class="more">{SELLER}</p>' if state == "succeeded" else ""
     acts = "".join(f'<a class="{"cta" if i == 0 else "alt"}" href="{href}">{label}{icon}</a>' for i, (label, href, icon) in enumerate(links))
     return (f'<div class="end" data-end="{state}"><div class="tag" aria-hidden="true"><span><svg viewBox="0 0 24 24">{_ICONS[state]}</svg></span></div>'
-            f'<h1 tabindex="-1">{title}</h1><p>{text}</p><div class="acts">{acts}</div></div>')
+            f'<h1 tabindex="-1">{title}</h1><p>{text}</p>{first}<div class="acts">{acts}</div>{last}</div>')
 
 
 def _switch(rows, plan, where) -> str:
@@ -154,7 +188,7 @@ def _policy(script) -> str:
 
 
 @lru_cache(maxsize=96)
-def _render(path, plan, where, state, files, rows_json):
+def _render(path, plan, where, state, form, files, rows_json):
     """-> (body, headers). Page code first, the data last: nothing inside the data is ever read as a placeholder."""
     files, rows = dict(files), json.loads(rows_json)
     # A browser hashes a script after turning CRLF into LF, so the page is built with LF whatever the checkout has on disk.
@@ -162,9 +196,9 @@ def _render(path, plan, where, state, files, rows_json):
     page, script = text[FILES[path][0]], text.get("pay/pay.js")
     mine = next(r for r in rows if r["key"] == plan)
     fill = {"/*PAY_CSS*/": text["pay/pay.css"], "/*PAY_JS*/": script or "", "__PLACE__": where, "__PLAN__": plan, "__LOGIN__": LOGIN, "__OUT__": OUT,
-            "__SWITCH__": _switch(rows, plan, where), "__TAG__": mine["tag"], "__WHOP__": mine["url"].replace("&", "&amp;"),
-            "__ELSEWHERE__": "Finish in Safari" if where == "app" else "Finish on Whop",
-            "__PANEL__": panel(state or "succeeded", plan, where), "__BANK__": panel("confirm", plan, where) if where == "app" else ""}
+            "__SWITCH__": _switch(rows, plan, where), "__TAG__": mine["tag"], "__DUE__": mine["price"], "__WHOP__": mine["url"].replace("&", "&amp;"),
+            "__ELSEWHERE__": ELSEWHERE.get(where, "Finish on Whop"), "__OVER__": OVER.get(where, "Finish on Whop"), "__SELLER__": SELLER,
+            "__PANEL__": panel(state or "succeeded", plan, where, form), "__ASK__": panel("unknown", plan, where), "__BANK__": panel("confirm", plan, where) if where == "app" else ""}
     for mark, value in fill.items():
         page = page.replace(mark, value)
     for mark, (name, kind) in INLINE.items():
@@ -197,11 +231,27 @@ def _only_policy(handler, ours):
         del handler.send_header
 
 
+def _elsewhere(host, plan, q):
+    """/pay on the address where the sign-in cookie lives, as /auth/login goes there too; None when this is that address, or nobody can
+    be signed in. Only what the page itself reads goes along: the plan, that they came from the app, the ad's own tags."""
+    try:
+        home = whop_auth.member_origin(host) if whop_auth.enabled() else None
+    except ValueError:                                            # a PUBLIC_URL nobody can read stops the sign-in, not the pay page
+        home = None
+    if home:
+        return home + "/pay?" + urlencode([("plan", plan), *([("from", "app")] if q.get("from") == "app" else []), *((k, q[k]) for k in TAGS if q.get(k))])
+
+
 def handle_get(handler, srv, path, q):
     where, plan = place(handler.headers.get("User-Agent"), q.get("from")), plan_key(q.get("plan"))
+    if path == "/pay" and (home := _elsewhere(handler.headers.get("Host"), plan, q)):
+        return handler.redirect(home)
     state = outcome(q.get("status"), q.get("payment")) if path == "/pay/done" else None
-    names = (*FILES[path], *(v[0] for v in INLINE.values()))
+    if path == "/pay" and (who := handler.member()):              # the words alone, on the page that has no form and no script
+        state = "member" if who.get("ok") else "due" if whop_auth.past_due(who.get("user")) else None
+        path = "/pay/done" if state else path
+    names, form = (*FILES[path], *(v[0] for v in INLINE.values())), open_to(handler.headers.get("User-Agent"))
     with _LOCK:                                                   # 700 people at once: each page is built once, then only read
-        body, headers = _render(path, plan, where, state, tuple((n, srv.web_file(n)) for n in names), json.dumps(_plan_rows()))
+        body, headers = _render(path, plan, where, state, form, tuple((n, srv.web_file(n)) for n in names), json.dumps(_plan_rows()))
     with _only_policy(handler, headers["Content-Security-Policy"]):
-        return handler.send_shared(("page", path, plan, where, state), 200, body, "text/html; charset=utf-8", keep=600, headers=headers)
+        return handler.send_shared(("page", path, plan, where, state, form), 200, body, "text/html; charset=utf-8", keep=600, headers=headers)

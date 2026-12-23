@@ -6196,9 +6196,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/tour":
                 import tour_v2
                 return tour_v2.handle_get(self, sys.modules[__name__])
-            if u.path in ("/pay", "/pay/done"):            # pay-1223: Whop's own checkout form in our look; SCOUT_PAY=0 = unknown route (404)
+            if u.path in ("/pay", "/pay/done"):            # pay-1223: Whop's own checkout form in our look; SCOUT_PAY=0 = no /pay (404), SCOUT_PAY_APP=1 = in the iPhone app too
                 import pay
-                if pay.on():
+                if u.path == "/pay/done" or pay.open_to(self.headers.get("User-Agent")):      # the way back from a bank answers whatever the switch says: a payment may be running
                     return pay.handle_get(self, sys.modules[__name__], u.path, q)
             if u.path.startswith("/iphone/"):           # Exact public art/font allowlist. No account or example files.
                 import iphone_welcome as welcome
@@ -6352,6 +6352,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {"required": whop_auth.enabled(), "signed_in": bool(sess), "plans": plans.public_list(),
                                        "member": bool(sess and sess["ok"]), "name": (sess or {}).get("name"),
                                        "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "slip_studio": SLIP_STUDIO, "lol": lol_public(),
+                                       **({"past_due": True} if sess and not sess["ok"] and whop_auth.past_due(sess.get("user")) else {}),
                                        **({"pp_open_link": True} if PP_OPEN_LINK else {})})
             if u.path == "/auth/login" and whop_auth.enabled():
                 if not studio_rate_ok(self.client_ip(), bucket=_LOGIN_HITS, limit=120):
@@ -7974,8 +7975,8 @@ class Handler(BaseHTTPRequestHandler):
         (iphone_welcome.eligible: a sign-in that came back with a code counts too).
         - signed out: opening screen, sign-in, tour and plans (tour_v2.app_page). SCOUT_APP_TOUR=0, or a page that cannot be built, gives
           the earlier welcome instead, and if that fails too the landing answers as it does for Safari.
-        - signed in with a Whop account that has no membership: the same page, opened on the screen that says so. Off or broken, the
-          member page's own gate stays as it was.
+        - signed in with a Whop account that has no membership, or whose last payment failed: the same page, opened on the screen that says
+          so. Off or broken, the member page's own gate stays as it was.
         A member, Safari and every other address get what they always got; nothing here opens or changes a session."""
         if u.params or not self._v3_on():
             return False
@@ -7983,8 +7984,11 @@ class Handler(BaseHTTPRequestHandler):
         if not welcome.eligible(u.path, u.query, self.headers.get("User-Agent")):
             return False
         account = not self.signed_out()
-        if account and not (whop_auth.cookie_refused(self.cookie(whop_auth.COOKIE)) and (self.member() or {}).get("ok") is False):
-            return False
+        if account:
+            who = whop_auth.cookie_refused(self.cookie(whop_auth.COOKIE)) and self.member() or {}
+            if who.get("ok") is not False:
+                return False
+            account = "due" if whop_auth.past_due(who.get("user")) else "none"      # a payment that failed, or no membership at all
 
         def tour():
             import tour_v2

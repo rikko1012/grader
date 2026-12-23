@@ -38,6 +38,24 @@ def test_statuses(monkeypatch):
         assert w.has_access("user_a", force=True) is ok, (status, plan)
 
 
+def test_a_renewal_that_failed_is_told_apart_from_never_paid(monkeypatch):
+    """past_due: Whop keeps trying the card for days. Read from the same answer as the access itself, never asked for on its own."""
+    row = lambda status, plan=WEEKLY, user="late": {"user_id": user, "plan_id": plan, "status": status}      # noqa: E731
+    state = _whop(monkeypatch)
+    for rows, due in (([row("past_due")], True), ([row("expired"), row("past_due")], True), ([row("expired")], False), ([row("canceled")], False), ([], False),
+                      ([row("past_due", "plan_free_thing")], False), ([row("past_due", user="somebody")], False), ([row("past_due"), row("active")], False)):
+        state["memberships"] = rows
+        assert w.has_access("late", force=True) is (row("active") in rows) and w.past_due("late") is due, rows
+    state["memberships"] = [row("past_due")]
+    assert not w.has_access("late", force=True)
+    state["fail"] = True                                   # Whop does not answer: what we knew stays
+    assert not w.has_access("late", force=True) and w.past_due("late")
+    state.update(fail=False, access=True)                  # the owner's Whop setting may keep the doors open meanwhile: then they are a member
+    assert w.has_access("late", force=True)
+    state.update(memberships=[row("active")], access=False)
+    assert w.has_access("late", force=True) and not w.past_due("late")      # the card was updated and the payment went through
+
+
 def test_only_the_members_own_rows_count(monkeypatch):
     # Whop ignoring the filter and returning someone else's live membership must not let user_b in
     _whop(monkeypatch, [{"user_id": "user_a", "plan_id": WEEKLY, "status": "active"}])

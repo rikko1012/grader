@@ -44,6 +44,7 @@
   function paint() {                                                  // the picked plan: its stop on the line, its tag, its links
     $('#plans').dataset.plan = plan.key;
     $('#price').textContent = plan.tag;
+    $('#due b').textContent = plan.price;
     for (const a of document.querySelectorAll('#plans a')) a.dataset.plan === plan.key ? a.setAttribute('aria-current', 'true') : a.removeAttribute('aria-current');
     const t = new URLSearchParams(tags).toString();
     for (const a of document.querySelectorAll('[data-whop]')) a.href = t ? plan.url + (plan.url.includes('?') ? '&' : '?') + t : plan.url;
@@ -89,19 +90,43 @@
       }).mount(box);
     }).catch(() => now() && stuck(false));
   }
-  function end(panel) {                                               // the form is over: one of the two panels the server wrote takes its place
+  function end(panel) {                                               // the form is over: one of the three panels the server wrote takes its place
     clearTimeout(timer);
     state('done'); say('');                                           // the heading is read out instead
     $('#buy').hidden = true;
-    for (const m of ['#in', '#bank']) $(m).hidden = m !== panel;
+    for (const m of ['#in', '#bank', '#ask']) $(m).hidden = m !== panel;
     scrollTo(0, 0);
     $(panel + ' h1').focus({preventScroll: true});
   }
-  function done(r) { if (r && r.result === 'payment') end('#in'); }   // words only: Whop itself says who has paid when they sign in
+  function done(r) {                                                  // words only: Whop itself says who has paid when they sign in
+    if (!r || r.result !== 'payment') return;
+    note('pgPaid');
+    end('#in');
+  }
+  /* "Paid" and "has been in the form" are kept in this tab for an hour, as a time and nothing else. Every address of this page asks for them
+     first, with whatever plan and however it was opened: after a payment nobody finds an empty form to pay twice. The entry in the history
+     holds the same time, for a browser that lets us store nothing. */
+  const KEEP = 36e5;
+  function note(name) {
+    const at = Date.now();
+    history.replaceState({...history.state, [name]: at}, '');
+    try { sessionStorage.setItem(name, at); } catch { /* then this entry alone knows */ }
+  }
+  function noted(name) {
+    let at = (history.state || {})[name];
+    try { at = sessionStorage.getItem(name) || at; } catch { /* as above */ }
+    return Math.abs(Date.now() - at) < KEEP;
+  }
+  function forget() {                                                 // they say it was not paid, or Whop said so: the form may open again
+    const u = new URL(location.href);
+    u.hash = '';
+    history.replaceState(null, '', u);
+    try { sessionStorage.removeItem('pgTried'); } catch { /* as above */ }
+  }
 
   /* Inside our iPhone app a bank's own page cannot open: Whop's script asks for it with location.assign, and the app drops that. So the
-     address goes onto a button of ours, because a real tap on a link of ours opens Safari. (Safari 26.2 and later; the line under the
-     form says "Finish in Safari" on every version.) The event's own userInitiated is no help here: it can be true for both. */
+     address goes onto a button of ours, because a real tap on a link of ours opens the phone's browser. (iOS 26.2 and later; for every
+     version the line under the form offers to start again in the browser.) The event's own userInitiated is no help here: it can be true for both. */
   if (D.place === 'app' && window.navigation) {
     let tapped = 0;
     document.addEventListener('click', e => { const a = e.target.closest('a'); if (a && a.origin !== location.origin) tapped = Date.now(); }, true);
@@ -122,11 +147,24 @@
     plan = D.plans.find(p => p.key === a.dataset.plan);
     const u = new URL(location.href);
     u.searchParams.set('plan', plan.key);
-    history.replaceState(null, '', u);                                // a reload keeps the plan that was picked
+    history.replaceState(history.state, '', u);                       // a reload keeps the plan that was picked, and what happened here before
     run++; paint(); shut(); state('wait');
     pause = setTimeout(open, 300);                                    // three quick taps open one form, not three
   });
   $('#again').addEventListener('click', open);
+  new IntersectionObserver(([e]) => document.body.toggleAttribute('data-tag', e.intersectionRatio === 1), {threshold: [0, 1]}).observe($('#price'));   // the line at the foot rests while the tag itself is in sight
+  /* Every load of this page is a new checkout at Whop, and Whop has no sign for "a payment is running". So once a buyer has been in the form,
+     leaving it (a reload, the phone closing the page, a bank's page and Back) brings the question first, never a silent second form. */
+  addEventListener('blur', () => setTimeout(() => {
+    if (document.body.dataset.state === 'form' && $('#whop').contains(document.activeElement)) note('pgTried');
+  }));
+  $('#ask .alt').addEventListener('click', e => {
+    e.preventDefault();
+    forget();
+    $('#ask').hidden = true; $('#buy').hidden = false;
+    open();
+  });
+  if (location.hash === '#form') forget();                            // "Try again" and "Back to the form" of /pay/done: that question has been answered
   paint();
-  open();
+  noted('pgPaid') ? end('#in') : noted('pgTried') ? end('#ask') : open();
 })();

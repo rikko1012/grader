@@ -26,7 +26,7 @@
       __SWITCH__
       <strong class="price" id="price">__TAG__</strong>
     </nav>
-    <p class="next">Billed by Whop. Cancel any time in Whop.</p>
+    <p class="next">__SELLER__ Cancel any time in Whop.</p>
   </div>
   <div class="pay">
     <section class="card" aria-label="Payment" aria-busy="true" id="card">
@@ -34,23 +34,25 @@
       <div id="whop"></div>
       <div class="stuck" id="stuck">
         <h2 id="why" tabindex="-1">The form did not open.</h2>
-        <p>Same plan and same price on Whop’s own page.<span class="inapp"> Pay in Safari, then come back here and sign in.</span></p>
+        <p>Same plan and same price on Whop’s own page.<span class="inapp"> Pay in your browser, then come back here and sign in.</span></p>
         <a class="cta" id="finish" data-whop href="__WHOP__">__ELSEWHERE____OUT__</a>
         <button type="button" class="link" id="again">Try the form again</button>
       </div>
     </section>
-    <p class="side" id="side"><span class="onsite">Rather pay on Whop’s own page?</span><span class="inapp">Bank asks you to confirm?</span> <a data-whop href="__WHOP__">__ELSEWHERE____OUT__</a></p>
+    <p class="due" id="due"><b>__DUE__</b> plus any tax</p>
+    <p class="side" id="side"><span class="onsite">Rather pay on Whop’s own page?</span><span class="inapp">Nothing happens after Join?</span> <a data-whop href="__WHOP__">__OVER____OUT__</a></p>
   </div>
 </main>
 <main id="in" hidden>__PANEL__</main>
 <main id="bank" hidden>__BANK__</main>
+<main id="ask" hidden>__ASK__</main>
 <footer>
   <p>Your card goes straight to Whop. We never see it.</p>
   <p><a href="/privacy">Privacy</a> <a href="/terms">Terms</a> <a href="/contact">Support</a></p>
   <p>18+ only, 21+ where local law requires.</p>
 </footer>
 <p id="say" class="sr" role="status"></p>
-<noscript><style>.outline,#again{display:none!important}.stuck{display:block!important}</style></noscript>
+<noscript><style>.outline,#again,.side{display:none!important}.stuck{display:block!important}</style></noscript>
 <script type="application/json" id="pg-pay-data">__PAY_DATA__</script>
 <script>/*PAY_JS*/</script>
 </body>
