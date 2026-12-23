@@ -9,13 +9,14 @@
   const tags = [...new URLSearchParams(location.search)].filter(([k, v]) => UTM[k] && v);     // the ad's own utm tags go on, nothing else does
   const FIELDS = ['AddressFieldInput', 'AddressFieldSelect', 'AddressSearchInput', 'CheckoutPhoneVerificationInput', 'CheckoutPromoInput',
     'CheckoutRequirementInput', 'PaymentFieldInput', 'TaxIdInput', 'TaxIdTypeSelect', 'VerificationInput'];
+  const SLIM = matchMedia('(max-width:359px)').matches;               // six pixels less a side there, or the card logos sit on the last digit of the example
   const LOOK = {                                                      // our card, our fields, our button
     theme: {appearance: 'dark', accentColor: 'sky', grayColor: 'slate'},
     variables: {'--radius': '12px'},
     classes: {
       ...Object.fromEntries(FIELDS.map(n => ['whop-' + n, {fontSize: '16px'}])),                                                      // smaller letters in a field and an iPhone zooms in on it
-      'whop-CheckoutDetails': {boxShadow: 'inset 0 0 0 1000px #14171c', padding: '12px 20px 0', gap: '0px'},      // laid over the plan's own colour on Whop (yearly is bright green), which no class can change
-      'whop-CheckoutCollection': {backgroundColor: 'transparent', padding: '8px 16px 18px'},
+      'whop-CheckoutDetails': {boxShadow: 'inset 0 0 0 1000px #14171c', padding: SLIM ? '12px 14px 0' : '12px 20px 0', gap: '0px'},      // laid over the plan's own colour on Whop (yearly is bright green), which no class can change
+      'whop-CheckoutCollection': {backgroundColor: 'transparent', padding: SLIM ? '8px 10px 18px' : '8px 16px 18px'},
       'whop-CheckoutSummary': {gap: '0px'},
       'whop-CheckoutSummaryHead': {alignItems: 'center', minHeight: '44px'},
       'whop-CheckoutSeller': {display: 'none'},                       // named again beside the button, with its terms

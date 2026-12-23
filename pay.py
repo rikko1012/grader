@@ -33,7 +33,8 @@ FILES = {"/pay": ("pay/pay.html", "pay/pay.css", "pay/pay.js"), "/pay/done": ("p
 
 # What the form needs from our page: the production column of Whop's own table ("Content security policy",
 # docs.whop.com/elements/latest/getting-started, read Dec 23, 2026 at package 1.10.0), without its two pixel rows - this page asks
-# for no pixel (skipPixel in web/pay/pay.js). The table names no form-action, so none is set on that page.
+# for no pixel (skipPixel in web/pay/pay.js). The table names no form-action, so none is set on that page. The docs add that the
+# wallets' own scripts can ask for more: on a desktop browser Apple's asks for its own font, so that host is in font-src as well.
 WHOP_CSP = {
     "script-src": "https://cdn.whop.com https://pay.google.com https://applepay.cdn-apple.com https://js.braintreegateway.com "
                   "https://assets.braintreegateway.com https://www.paypal.com https://c.paypal.com https://cdn.plaid.com",
@@ -43,6 +44,7 @@ WHOP_CSP = {
                    "https://api.basistheory.com https://payments.braintree-api.com https://api.braintreegateway.com "
                    "https://api-m.paypal.com https://www.paypal.com https://production.plaid.com",
     "img-src": "https://www.paypalobjects.com",
+    "font-src": "https://applepay.cdn-apple.com",
 }
 # Whop's docs name no Permissions-Policy. Every other page of ours answers payment=(); here the page and the frames in that table
 # may ask for a payment sheet, and nothing else is let in.

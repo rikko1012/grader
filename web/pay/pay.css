@@ -115,7 +115,7 @@ footer a{display:inline-flex;align-items:center;min-height:44px;padding:0 9px;co
 }
 
 @media (max-width:389px){.price{font-size:17px;padding:0 11px}}
-@media (max-width:359px){:root{--pad:16px;--in:10px}h1{font-size:24px;line-height:29px}.price{font-size:15.5px;height:34px;top:31px;padding:0 9px}.plans a small{font-size:11.5px}.plans a b{font-size:14px}.card{margin:13px 8px 0}.card>.stuck{padding:14px 16px}.side{margin-top:13px}.end h1{font-size:25px;line-height:30px}}
+@media (max-width:359px){:root{--pad:16px;--in:10px}h1{font-size:24px;line-height:29px}.price{font-size:15.5px;height:34px;top:31px;padding:0 9px}.plans a small{font-size:11.5px}.plans a b{font-size:14px}.card{margin:13px 8px 0}.card>.stuck{padding:14px 16px}.side{margin-top:13px}.end h1{font-size:25px;line-height:30px}.card>.outline{padding:12px 14px 20px}}
 @media (min-width:600px) and (max-width:999px){:root{--in:calc(50% - 280px)}.pick h1{text-align:center}.pay{width:480px;margin:0 auto}[data-place=app] .pick h1{padding-right:var(--pad)}}
 
 /* ---------------------------------------------------------------- desktop: the line comes in from the left edge of the window and runs behind the form */

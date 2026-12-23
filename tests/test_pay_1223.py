@@ -150,6 +150,7 @@ def test_the_headers_of_the_pay_page():
     assert rows["script-src"].split()[0] == "'sha256-" + base64.b64encode(hashlib.sha256(script[0].encode()).digest()).decode() + "'"
     assert "unsafe-inline" not in rows["script-src"] and "unsafe-eval" not in csp and "*" not in csp and "t.whop.tw" not in csp
     assert rows["frame-src"].split()[0] == "https://cdn.whop.com" and "https://api.whop.com" in rows["connect-src"].split()
+    assert rows["font-src"] == "data: https://applepay.cdn-apple.com" and rows["img-src"] == "'self' data: https://www.paypalobjects.com"
     done, _ = page("/pay/done?status=succeeded")
     [csp] = hdr(done, "Content-Security-Policy")
     assert "script-src" not in csp and "whop" not in csp and "frame-ancestors 'none'" in csp and "form-action 'none'" in csp
@@ -358,6 +359,7 @@ def test_the_form_opens_for_the_picked_plan_with_our_look_and_the_ads_own_tags(b
     link = plans.checkout("weekly") + "?utm_source=meta&utm_campaign=x%26y"
     assert p.eval_on_selector_all("[data-whop]", "a => a.map(x => x.href)") == [link, link]
     assert p.locator("#whop iframe").bounding_box()["width"] == p.locator("#card").bounding_box()["width"]
+    assert p.evaluate("window.__whop.global.appearance.classes['whop-CheckoutCollection'].padding") == "8px 16px 18px"
     v.until("getComputedStyle(document.querySelector('#whop')).opacity === '1'")
     assert p.locator("#stuck").is_hidden() and p.locator(".outline").is_hidden() and p.locator("#side a").is_visible()
     assert p.evaluate("""['https://cdn.whop.com', 'https://evil.example'].map(o => document.featurePolicy.allowsFeature('payment', o))""") == [True, False]
@@ -505,6 +507,8 @@ def test_every_state_fits_every_screen(browser, env, size):
         v.let_go()
         v.state("form")
         assert p.evaluate(FITS) == []
+        slim = p.evaluate("['Collection', 'Details'].map(n => window.__whop.global.appearance.classes['whop-Checkout' + n].padding)")
+        assert slim == (["8px 10px 18px", "12px 14px 0"] if size[0] < 360 else ["8px 16px 18px", "12px 20px 0"])      # 320 wide: room for a card number beside the logos
         for state in STATES:
             p.goto(f"{env.base}/pay/done?plan=yearly&from=app&status={state}")
             p.evaluate("document.fonts.ready.then(() => 1)")
