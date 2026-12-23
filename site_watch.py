@@ -55,6 +55,7 @@ CHECKS_REST = 10                # they are asked for again only after this many 
 CHECKS_REST_MAX_S = 12 * M      # ... but at least this often
 CHECKS_OLD_S = 20 * M           # an answer older than this no longer describes the site
 HTTP_S = 25                     # one read of the sports service's ops document
+BUSY_S = 5                      # no answer after this long = the service is busy: its other address leads to the same busy service
 READ_MAX = 8 * 1024 * 1024
 
 REPAIR_EVERY_S = H              # one repair of a kind at most this often
@@ -928,16 +929,19 @@ def _http_json(url, token=None, timeout=HTTP_S):
 
 def read_sports(srv, get=_http_json):
     """(ops document or None, does the service answer at all?). Over the private network when there is one (no bandwidth cost), else
-    its public address. Its own tries: the members' read path and its pauses are never touched."""
+    its public address. Its own tries: the members' read path and its pauses are never touched. A busy service is asked for the
+    document once a look, never twice."""
     import workspace_sports
     pub = (os.environ.get("SPORTS_API_BASE") or "").rstrip("/")
     bases = [b for b in (workspace_sports.internal_base(), pub if pub.startswith("https://") else "") if b]
     token = workspace_sports.admin_token(srv)
     for base in bases if token else ():
+        t0 = time.monotonic()
         try:
             return get(base + "/api/sports/admin/ops", token), True
         except Exception:                               # noqa: BLE001 - the other address, else the short question below
-            continue
+            if time.monotonic() - t0 > BUSY_S:
+                break
     for base in bases:
         try:
             get(base + "/api/sports/health", None, 10)

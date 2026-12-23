@@ -947,6 +947,19 @@ def test_the_sports_service_is_asked_politely(sports_env, monkeypatch):
     assert [t for u, t in asked if u.endswith("/health")] == [None, None], "the key goes only where it is needed"
     answers.clear()
     assert ask() == (None, False) and len(asked) == 4, "at most four short questions a look"
+
+    def slow(url, token=None, timeout=0):
+        asked.append((url, token))
+        if token:
+            clock[0] += 25
+            raise TimeoutError
+        return {}
+    clock = [0.0]
+    asked.clear()
+    with monkeypatch.context() as m:
+        m.setattr(sw.time, "monotonic", lambda: clock[0])
+        assert sw.read_sports(None, slow) == (None, True)
+    assert [u for u, t in asked if t] == ["http://inside:10000/api/sports/admin/ops"], "a busy service is not asked for the same report twice"
     monkeypatch.setenv("SPORTS_API_BASE", "http://plain.example.test")
     ask()
     assert not any("plain" in u for u, _ in asked), "the key never goes over plain http outside the private network"
