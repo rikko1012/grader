@@ -20,6 +20,7 @@ TICK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
 
 THREADS, CODE = collections.Counter(), collections.Counter()     # name -> seconds of processor time; "a < b < c" -> the same, sampled
 DOING = collections.Counter()                                    # the innermost function, also of Python's own library -> the same
+WAITS = collections.Counter()                                    # answers being made at a look: where they stood, working or waiting
 LATE = collections.deque(maxlen=120)                             # per minute: how late a thread that only sleeps gets its turn
 LATE_STEPS = (2, 5, 10, 20, 50, 100, 200, 500, 1000)             # ms
 ROUTES, SLOW = {}, collections.deque(maxlen=120)                 # route -> [answers, ms, worst ms, over SLOW_MS, processor ms]
@@ -109,6 +110,15 @@ def place(frame, deep=3):
     return " < ".join(out)
 
 
+def answering(frame):
+    """Is this request thread making an answer (inside do_GET / do_POST), or waiting for its connection's next question?"""
+    while frame is not None:
+        if frame.f_code.co_name in ("do_GET", "do_POST", "do_HEAD"):
+            return True
+        frame = frame.f_back
+    return False
+
+
 def look(now=None, times=None, frames=None, threads=None):
     now = time.monotonic() if now is None else now
     times = task_times() if times is None else times
@@ -132,6 +142,12 @@ def look(now=None, times=None, frames=None, threads=None):
             what = innermost(frames.get(t.ident))
             if what not in ("cpumap", "-"):
                 DOING[what if what in DOING or len(DOING) < KEYS else "other"] += used
+    for t in who.values():
+        f = frames.get(t.ident)
+        if f is not None and "process_request_thread" in t.name and answering(f):
+            at = f"{innermost(f)} | {place(f, 4)}"
+            WAITS[at if at in WAITS or len(WAITS) < KEYS else "other"] += 1
+            STATE["answering"] = STATE.get("answering", 0) + 1
     THREADS.update(spent)
     STATE["looks"] += 1
     minute = time.strftime("%H:%M", time.gmtime())
@@ -185,6 +201,7 @@ def view(top=60):
             "threads": [[k, round(v, 1), round(100 * v / total, 1)] for k, v in THREADS.most_common(40)] if total else [],
             "code": [[k, round(v, 1)] for k, v in CODE.most_common(2 * top)],
             "doing": [[k, round(v, 1)] for k, v in DOING.most_common(top)],
+            "answers_stand_at": {"seen": STATE.get("answering", 0), "places": [[k, n] for k, n in WAITS.most_common(top)]},
             "late": {"under_ms": LATE_STEPS, "minutes": [{"at": m["at"], "turns": m["n"], "mean_ms": round(m["ms"] / m["n"], 1),
                                                           "worst_ms": round(m["worst"]), "steps": m["steps"]} for m in list(LATE)[-60:]]},
             "minutes": [{"at": m["at"], "s": round(m["s"], 1), "by": [[k, round(v, 1)] for k, v in m["by"].most_common(6)]}
