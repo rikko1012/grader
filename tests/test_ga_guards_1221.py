@@ -254,7 +254,6 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
     monkeypatch.setenv("SCOUT_GRADE_EVERY", "1")
     held = _rec(PLAIN)[0]
     held["scout"].update(side=None, grade=None, p_side=None, units=0, hold={"label": "Held", "reason": "held"})
-    held["state"] = {"kind": "held", "reason": "held"}
     shown = grade_every.view(held, now=NOW.timestamp())
     assert shown["scout"]["units"] > 0 and shown["scout"]["ga"]                                    # the member sees a stake
     assert slip_quality.exclusion(shown, NOW, None, True) == "no_stake"
