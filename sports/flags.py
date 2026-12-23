@@ -38,6 +38,17 @@ def apply_soccer_live(env=os.environ):
     scout_flags.apply(scout_flags.SPORTS, env, group="soccer")
 
 
+# tennis-live-1222 (owner 2026-12-22 "what have you did for models everything looks the same"): evidence for the tennis
+# rows this service starts with (the rows themselves: scout_flags/__init__.py):
+#   SCOUT_TENNIS_SIDES=c3   the joint win model replaces the live chance (sports/tennis_sides.py). Chosen on lines to Dec 16
+#                           (3,530 props: sides 62.2% vs live 57.5%); matches starting after that, never used: 164/268 vs
+#                           150/268 (+5.2 pts, match interval -1.5 to +11.1), log loss -0.070 (-0.121 to -0.017).
+#                           Rollback "shadow" (recorded, not shown); "c6" = the average of c3 and the live chance.
+#   TENNIS_THIN_LEAN_CAP=1  a letter made from under 5 past matches is a Lean. Those letters won 154/355 (Nov 18 - Dec 4) and
+#                           79/164 (Dec 5 - 20). Rollback "0".
+# Not here: TENNIS_POP_SHRINK. It moves the same chance as c3, is worse on the same rows, and its letters won 50/116.
+
+
 def on(name: str) -> bool:
     if name not in FLAGS:
         raise KeyError(name)
