@@ -91,7 +91,7 @@ def test_a_lettered_dota_row_reads_like_a_cs2_row(browser, env, monkeypatch, siz
         rows = p.locator("#hub-table tr[data-record]")
         rows.filter(has_text="Player").first.wait_for(timeout=15000)
         row = rows.filter(has_text="Player").filter(has_text="Kills").first
-        row.locator(".sc-stake").wait_for(timeout=3500)
+        row.locator(".sc-stake, .pc-stake").wait_for(timeout=3500)                       # .pc-stake: the phone card (cards-1223)
         t = row.inner_text()
         assert "B+" in t and "Stake" in t and "Over" in t and "61.2%" in t, t
         assert "Under 38.8%" not in t and "Model estimate" not in t and "O-U" not in t, t
@@ -99,7 +99,7 @@ def test_a_lettered_dota_row_reads_like_a_cs2_row(browser, env, monkeypatch, siz
         assert row.locator('[data-hub="add"]').inner_text().strip() != "Side"          # one side chosen: the add button, never the picker
         edge = row.locator(".h-c-edge .h-edge")
         if edge.count():
-            assert "pts" in edge.first.inner_text() and "—" not in edge.first.inner_text()
+            assert ("edge" if row.locator(".pc-stake").count() else "pts") in edge.first.inner_text() and "—" not in edge.first.inner_text()
         assert "Lean Over" in rows.filter(has_text="MidOne").filter(has_text="Kills").first.inner_text()
         # fantasy rows keep today's look (no estimate, no letter)
         fp = rows.filter(has_text="Fantasy").first
@@ -261,6 +261,7 @@ def test_before_after_shots_layout3(browser, env, monkeypatch, size, mode):  # n
         c.close()
 
 
+@pytest.mark.usefixtures("old_card")
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1440"])
 def test_stake_does_not_wait_for_a_second_large_board_decode(browser, env, monkeypatch, size):  # noqa: F811
     _board(monkeypatch)

@@ -57,6 +57,7 @@ def test_player_selection_and_grade_fit_without_collisions(browser, env, monkeyp
         context.close()
 
 
+@pytest.mark.usefixtures("old_card")
 def test_long_hold_never_covers_projection(browser, env, monkeypatch):
     context, page = open_board(browser, env, monkeypatch, "/sports#/board", {"width": 360, "height": 800}, "dark")
     try:
@@ -76,6 +77,7 @@ def test_long_hold_never_covers_projection(browser, env, monkeypatch):
         context.close()
 
 
+@pytest.mark.usefixtures("old_card")
 def test_tablet_cards_keep_tappable_controls_and_aligned_grades(browser, env, monkeypatch):
     """Tablet mode uses card rows through 1100px and a full-width detail panel below 1024px."""
     setup(env, monkeypatch, "light")
