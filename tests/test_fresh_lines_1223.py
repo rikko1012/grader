@@ -47,10 +47,19 @@ def test_a_card_shows_the_books_last_read_not_the_last_full_board(monkeypatch):
     assert ("kalshi", 5.5) in got and got["prizepicks", 5.5]["id"]
 
 
-def test_a_moved_number_replaces_the_old_one_and_a_prop_taken_down_leaves(monkeypatch):
+def test_a_moved_number_replaces_the_old_one(monkeypatch):
+    """BetRivers' read of the game has no word on this prop: its line stays with its own time until it is half an hour old."""
     groups = {**read("fanduel", NOW - 40, (6.5, 1.95, 1.87, "main")), ("betrivers", EVENT): (NOW - 30, [["p-9", "points", "full_game", 9.5, 1.9, 1.9, "main"]])}
     got, _, _ = lines(monkeypatch, groups)
-    assert {k for k in got if k[0] in ("fanduel", "betrivers")} == {("fanduel", 6.5)} and got["fanduel", 6.5]["main"]
+    assert {k for k in got if k[0] in ("fanduel", "betrivers")} == {("fanduel", 6.5), ("betrivers", 5.5)} and got["fanduel", 6.5]["main"]
+    assert wb._ts(got["betrivers", 5.5]["seen_at"]) == NOW - 1200 and got["betrivers", 5.5]["_end"] == NOW - 1200 + 1800
+
+
+def test_a_book_that_lists_only_other_numbers_keeps_its_main_line_until_it_is_half_an_hour_old(monkeypatch):
+    """The books job leaves out a number a book lists in two markets, and says nothing of it (Ausar Thompson, FanDuel, Dec 23)."""
+    got, _, _ = lines(monkeypatch, read("fanduel", NOW - 40, (3.5, 1.27, None, "alternate"), (7.5, 3.1, None, "alternate")))
+    assert {k[1]: x["main"] for k, x in got.items() if k[0] == "fanduel"} == {3.5: False, 5.5: True, 7.5: False}
+    assert got["fanduel", 5.5]["over"]["price"] == 1.9 and wb._ts(got["fanduel", 5.5]["seen_at"]) == NOW - 1200
 
 
 def test_a_price_older_than_half_an_hour_on_the_board_is_back_with_a_new_read(monkeypatch):
@@ -74,7 +83,8 @@ def test_anything_else_keeps_the_boards_prices(monkeypatch, groups):
 
 def test_one_line_twice_in_a_read_with_two_prices_is_not_shown(monkeypatch):
     got, _, _ = lines(monkeypatch, read("fanduel", NOW - 40, (5.5, 1.8, 2.02, "main"), (5.5, 1.7, 2.1, "main"), (6.5, 2.2, 1.7, "alternate")))
-    assert {k for k in got if k[0] == "fanduel"} == {("fanduel", 6.5)}
+    assert {k[1]: x["over"]["price"] for k, x in got.items() if k[0] == "fanduel"} == {5.5: 1.9, 6.5: 2.2}      # the board's own price
+    assert wb._ts(got["fanduel", 5.5]["seen_at"]) == NOW - 1200
 
 
 def test_a_failing_read_and_the_switch_leave_the_card_as_it_was(monkeypatch):
@@ -91,23 +101,29 @@ def test_a_failing_read_and_the_switch_leave_the_card_as_it_was(monkeypatch):
 
 
 # ------------------------------------------------------------------------------------------------------- the app's own line, seen again
-def listed(monkeypatch, *change, age=1200, second=False, at=NOW - 30):
-    """A board with one PrizePicks row (and a second one the app no longer lists), then the app's newest list."""
-    pairs = [offer(age=age)] + ([offer(line=9.5, age=age)] if second else [])
-    if second:
-        r, x = pairs[1]
-        x["rid"] = "s-gone"
+def listed(monkeypatch, *change, age=1200, second=False, at=NOW - 30, now=NOW, app="prizepicks", pays=None, more=0):
+    """A board with one app row (and others the app no longer lists), then the app's newest list."""
+    pairs = [offer(age=age, platform=app)] + [offer(line=9.5 + i, age=age, platform=app) for i in range(bool(second) + more)]
+    for i, (r, x) in enumerate(pairs[1:]):
+        r["offer"]["offer_id"] = x["rid"] = "s-gone" if not i else f"s-gone-{i}"
+        x["rec"] = json.dumps(r).encode()
+    if pays:
+        for r, x in pairs[:1]:
+            rec = json.loads(x["rec"])
+            for k in ("over", "under"):
+                rec["offer"][k]["payout"] = 1.0
+            x["rec"] = json.dumps(rec, separators=(",", ":")).encode()
     for _, x in pairs:                                       # one line, no spaces: as the board writes its records
         x["rec"] = json.dumps(json.loads(x["rec"]), separators=(",", ":")).encode()
     s = snap(*pairs)
     s["body"] = b'{"sport":"nba","records":[' + b",".join(x["rec"] for x in s["index"].values()) + b"]}"
     r, x = pairs[0]
-    row = ["a", NOW + 3600, "g", "p", "Fixture player", "SAS", "GSW", "G", "points", "Points", "full_game", 5.5, True, True, 0]
+    row = ["a", NOW + 3600, "g", "p", "Fixture player", "SAS", "GSW", "G", "points", "Points", "full_game", 5.5, *(pays or (True, True)), 0]
     for i, v in change:
         row[i] = v
     monkeypatch.setattr(lists, "_base_id", lambda app, key: x["rid"] if key == "a" else key)
-    src = {"books": [dict(v=1, league="nba", at=at, rows=[row], book="prizepicks")]}
-    return lists.build("nba", s, src, NOW), s, x
+    src = {"books": [dict(v=1, league="nba", at=at, rows=[row], book=app)]}
+    return lists.build("nba", s, src, now), s, x
 
 
 def test_a_line_listed_again_carries_that_time_and_nothing_else_changes(monkeypatch):
@@ -143,6 +159,81 @@ def test_the_switch_keeps_the_old_time(monkeypatch):
 def test_the_admin_page_counts_rows_the_app_no_longer_lists(monkeypatch):
     v, s, _ = listed(monkeypatch, second=True)
     assert v["stats"]["prizepicks"] == dict(read_at=NOW - 30, listed=1, again=1, replaced=0, payout_moved=0, missing_standard=1)
+    assert v["missing"] == {("prizepicks", "s-gone"): NOW - 30} and not v["omit"]
     assert len(json.loads(v["body"])["records"]) == 2                                      # still on the board
     lists.LIVE["nba"] = v
     assert lists.state()["nba"]["apps"]["prizepicks"]["missing_standard"] == 1
+
+
+# ------------------------------------------------------------------------------------------------- a line its app has taken down
+def board_lines(v):
+    return sorted(r["offer"]["line"] for r in json.loads(v["body"])["records"])
+
+
+def two_lists(monkeypatch, *, again_after, **kw):
+    first, _, _ = listed(monkeypatch, second=True, **kw)
+    lists.LIVE["nba"] = first
+    v, s, x = listed(monkeypatch, second=True, at=NOW - 30 + again_after, now=NOW + again_after, **kw)
+    return v, s, x
+
+
+def test_a_pulled_line_leaves_after_two_lists_without_it(monkeypatch):
+    """One of two board rows is still listed: under the 60% floor, so nothing leaves; with the floor met the pulled one does."""
+    v, _, _ = two_lists(monkeypatch, again_after=120)
+    assert board_lines(v) == [5.5, 9.5] and "pulled" not in v["stats"]["prizepicks"]
+    monkeypatch.setattr(lists, "PULLED_MIN_SHARE", 0.5)
+    monkeypatch.setattr(lists, "LIVE", {})
+    v, s, x = two_lists(monkeypatch, again_after=120)
+    assert board_lines(v) == [5.5] and v["omit"] == {("prizepicks", "s-gone")} and v["stats"]["prizepicks"]["pulled"] == 1
+    monkeypatch.setattr(lists.time, "time", lambda: NOW + 125)
+    lists.LIVE["nba"] = v
+    assert lists.gone("nba", "prizepicks", "s-gone") and not lists.gone("nba", "prizepicks", x["rid"])
+    legs = [dict(book="prizepicks", row_id="s-gone"), dict(book="prizepicks", row_id=x["rid"]), dict(book="underdog", row_id="s-gone")]
+    assert lists.drop_legs("nba", legs) == legs[1:] and lists.drop_legs("cs2", legs) is legs and lists.drop_legs("nfl", legs) is legs
+    recs = [json.loads(y["rec"]) for y in s["index"].values()]
+    card = cb.collect(None, "nba", recs, s, NOW + 125)[wme.prop_key(recs[0])]
+    assert {y["line"] for y in card if y["book"] == "prizepicks"} == {5.5}                 # and its card's Lines block drops it
+    monkeypatch.setattr(lists.time, "time", lambda: NOW + 125 + lists.NOW_S)              # an old view says nothing about now
+    assert not lists.gone("nba", "prizepicks", "s-gone") and lists.drop_legs("nba", legs) is legs
+
+
+@pytest.mark.parametrize("again_after,env", [(40, "1"), (120, "0")])
+def test_one_list_or_the_switch_never_takes_a_line_down(monkeypatch, again_after, env):
+    monkeypatch.setattr(lists, "PULLED_MIN_SHARE", 0.5)
+    monkeypatch.setenv("SCOUT_LISTED_PULLED", env)
+    v, _, _ = two_lists(monkeypatch, again_after=again_after)
+    assert board_lines(v) == [5.5, 9.5] and v["missing"]
+
+
+def test_a_newer_full_board_brings_the_line_back(monkeypatch):
+    monkeypatch.setattr(lists, "PULLED_MIN_SHARE", 0.5)
+    v, _, _ = two_lists(monkeypatch, again_after=120)
+    lists.LIVE["nba"] = v
+    v, _, _ = listed(monkeypatch, second=True, age=-100, at=NOW + 90, now=NOW + 121)       # that board read the app after this list
+    assert v is None
+
+
+# ------------------------------------------------------------------------------------------------- an Underdog payout that moved
+def test_a_changed_payout_shows_with_its_own_break_even(monkeypatch):
+    v, s, x = listed(monkeypatch, app="underdog", pays=(0.87, 1.12))
+    new, old = json.loads(v["body"])["records"][0], json.loads(x["rec"])
+    assert (new["offer"]["over"]["payout"], new["offer"]["under"]["payout"]) == (0.87, 1.12) and old["offer"]["over"]["payout"] == 1.0
+    assert v["payouts"] == {("underdog", x["rid"]): (0.87, 1.12)} and v["stats"]["underdog"]["payout_moved"] == 1
+    for k in ("side", "p_over", "p_under", "grade", "units"):
+        assert new["scout"].get(k) == old["scout"].get(k)
+    monkeypatch.setattr(lists.time, "time", lambda: NOW + 5)
+    lists.LIVE["nba"] = v
+    got = lists.confirm("nba", "underdog", x["rid"], {"record": old, "books": [{"row_id": x["rid"], "over": {"offered": True, "payout": 1.0}}]})
+    assert got["record"]["offer"]["over"]["payout"] == 0.87 and got["books"][0]["under"]["payout"] == 1.12 and old["offer"]["over"]["payout"] == 1.0
+    card = {(b["book"], b["line"]): b for b in cb.collect(None, "nba", [old], s, NOW + 5)[wme.prop_key(old)]}
+    assert card["underdog", 5.5]["over"]["price"] == 0.87 and card["underdog", 5.5]["under"]["price"] == 1.12
+    assert lists.drop_legs("nba", [dict(book="underdog", row_id=x["rid"])]) == []         # Auto-build waits for the next full board
+    # the same read against the same board: known changes stay, nothing is read twice
+    again = lists.build("nba", s, {"books": [dict(v=1, league="nba", at=NOW - 30, book="underdog", rows=[
+        ["a", NOW + 3600, "g", "p", "Fixture player", "SAS", "GSW", "G", "points", "Points", "full_game", 5.5, 0.87, 1.12, 0]])]}, NOW + 6)
+    assert again["payouts"] == v["payouts"]
+
+
+def test_the_same_payout_is_no_change(monkeypatch):
+    v, _, x = listed(monkeypatch, app="underdog", pays=(1.0, 1.0))
+    assert not v["payouts"] and v["again"] == {("underdog", x["rid"]): NOW - 30}
