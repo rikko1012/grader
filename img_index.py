@@ -17,6 +17,7 @@ it. Built once per board body / picture version (single flight per sport, never 
 get the last list, or an empty one before the first build) and served with the board's own ETag rules.
 """
 import json
+import os
 import re
 import threading
 import time
@@ -33,6 +34,7 @@ MIN_REBUILD_S = 15
 
 _LOCK = threading.Lock()
 _SPORT_LOCKS = {s: threading.Lock() for s in ic.SPORTS}
+_BEHIND = set()                            # sports whose list is being rebuilt behind its readers
 _MEMO = {}                                 # sport -> (body id, picture version, built at, bytes)
 
 
@@ -404,7 +406,44 @@ def _body_id(srv, sport):
 EMPTY = b'{"n":{},"p":{},"tn":{}}'
 
 
-def index(srv, sport):
+BEHIND_MAX_S = 600                         # speed-1222: an older list than this is rebuilt while its reader waits, as before
+
+
+def behind_on():
+    """SCOUT_IMG_INDEX_BEHIND (default on): the reader who finds the list due for a rebuild gets the last one too, and the rebuild runs
+    behind it. "0" = that reader waits for the whole build (1.8 to 2.2 s on the live NBA board), as before."""
+    return os.environ.get("SCOUT_IMG_INDEX_BEHIND", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def index(srv, sport, wait=False):
+    """-> JSON bytes. speed-1222: a due rebuild runs on its own thread and its reader gets the last list, exactly what every other
+    reader of that moment already got (the first list ever, a list over BEHIND_MAX_S old, a CS2 list from before a portrait was taken
+    back, and wait=True still wait). Same single flight, same builds."""
+    if not wait and behind_on() and sport in ic.SPORTS:
+        hit = _MEMO.get(sport)
+        now = time.time()
+        if (hit and hit[0] is not None and MIN_REBUILD_S <= now - hit[2] < BEHIND_MAX_S
+                and (sport != "cs2" or hit[1][1][1] == img_restart.removals())):
+            with _LOCK:
+                start = sport not in _BEHIND
+                _BEHIND.add(sport)
+            if start:
+                def run():
+                    try:
+                        _index(srv, sport)
+                    finally:
+                        with _LOCK:
+                            _BEHIND.discard(sport)
+                try:
+                    threading.Thread(target=run, name="img-index", daemon=True).start()
+                except BaseException:                  # no thread under load: the next reader tries again
+                    with _LOCK:
+                        _BEHIND.discard(sport)
+            return hit[3]
+    return _index(srv, sport)
+
+
+def _index(srv, sport):
     """-> JSON bytes. Rebuilt only when the board body or the set of stored pictures changed (checked at most every
     MIN_REBUILD_S); one build at a time per sport and NO request waits for it: while one request builds, every other request gets
     the last list (or EMPTY before the first build) at once (review 2026-11-20: a blocking lock gave a 10 s cold p99 at 700). A
