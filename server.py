@@ -511,6 +511,15 @@ def accepts_brotli(header):
     return False
 
 
+def compress_br(body, ctype):
+    """(etag, brotli bytes or None) of a body, kept by nobody here: workspace_ready holds the copy it serves. The same ETag and the same
+    compressed bytes as encoded_br."""
+    etag = '"' + hashlib.blake2b(body, digest_size=12).hexdigest() + '"'
+    if brotli is None or not GZIP_MIN <= len(body) <= BROTLI_MAX:
+        return etag, None
+    return etag, brotli.compress(body, quality=BROTLI_FAST_Q if str(ctype).startswith("application/json") else BROTLI_PAGE_Q) or None
+
+
 def encoded_br(key, body, ctype, keep=60):
     """(etag, brotli bytes or None): encoded()'s twin, one compression per body object under `key` (single flight), in the same
     store and byte budget. The ETag is the same one encoded() makes, so a browser moves between the copies freely."""
@@ -5953,15 +5962,16 @@ class Handler(BaseHTTPRequestHandler):
         themselves and the classic routes (/api/board, /api/lol/board) keep gzip (tests/test_qol_compression.py holds them to it)."""
         return self.path.startswith((UPGRADE_API, WORKSPACE_API, "/upgrade/", "/v3/"))
 
-    def send_shared(self, key, status, body, ctype="application/json", headers=None, keep=60):
+    def send_shared(self, key, status, body, ctype="application/json", headers=None, keep=60, made=None):
         """A shared member body (board, LoL board, moneylines, the pages) with its once-made ETag and gzip copy:
         If-None-Match on the same body -> 304, Accept-Encoding gzip -> the compressed copy, Cache-Control private, no-cache.
-        Anything that is not a 200 body goes through send() unchanged (no-store)."""
+        Anything that is not a 200 body goes through send() unchanged (no-store).
+        made (speed-1222): this body's (etag, brotli bytes), already made in the background."""
         if status != 200 or not isinstance(body, bytes):
             return self.send(status, body, ctype, headers)
         accept = self.headers.get("Accept-Encoding")
         if brotli is not None and self._br_body() and fast_pages_on() and accepts_brotli(accept) and str(ctype).lower().startswith(_GZIP_TYPES):
-            etag, gz = encoded_br(key, body, ctype, keep)
+            etag, gz = made or encoded_br(key, body, ctype, keep)
             coding = "br"
         else:
             etag, gz = encoded(key, body, keep)
@@ -8325,6 +8335,9 @@ if __name__ == "__main__":
     if os.environ.get("SCOUT_RESEARCH_1220") != "0" and ui_v3.ui_v3_default():
         threading.Thread(target=__import__("research_index").run, args=(sys.modules[__name__],),
                          daemon=True, name="research-index").start()
+    # speed-1222 (SCOUT_BOARD_READY): the NBA / NFL answers members asked for lately stay made in the background (idle otherwise)
+    threading.Thread(target=__import__("workspace_ready").warm_forever, args=(sys.modules[__name__], __import__("workspace_api")._league_board),
+                     daemon=True, name="board-ready-warm").start()
     threading.Thread(target=__import__("workspace_api").autobuild_warm_forever, args=(sys.modules[__name__],), daemon=True, name="autobuild-warm").start()
     # potd-1 (SCOUT_POTD): the Pick of the Day pass - chooses, freezes and settles each sport's POTD from the boards' own snapshots,
     # every few minutes, never on a member request (the route reads the frozen store only). Off = the thread idles.
