@@ -141,7 +141,7 @@
   }
   function homeCard(c) {
     const q=lineOf(c);
-    return '<article class="ticket featured" aria-label="Archived NFL example">'+intro(c,q)+
+    return '<article class="ticket featured" aria-label="NFL line replay">'+intro(c,q)+
       offers(c,true)+
       chart(c,q,10)+lineInsight(c,q)+
       '<div class="readout"><div><span>'+lineName(q)+' estimate</span> <b>'+q.p.toFixed(1)+'%</b></div>'+
@@ -151,15 +151,18 @@
     const c=cards.nfl;
     const pair=replayPairs(c,10);
     const split=pair&&pair.lo.g!==pair.hi.g;
-    const title=split?'Why an '+esc(pair.hi.g)+'<br>becomes a <em>'+esc(pair.lo.g)+'.</em>':'Look inside<br><em>the grade.</em>';
+    const title=split?'Same prop. <br>Two <em>grades.</em>':'Same prop. <br>Two <em>lines.</em>';
     const delta=pair&&[pair.hi.p,pair.lo.p].every(Number.isFinite)?Math.abs(pair.hi.p-pair.lo.p).toFixed(1):null;
-    const hint=delta?'Tap a line. The estimate shifts '+delta+' pts.':'Explore the games behind this estimate.';
-    stage.innerHTML='<div class="hero"><div class="eyeline">'+icon('swap')+' Line replay <i></i> NFL</div>'+
+    const hint=delta?'Tap a line to explore the <strong>'+delta+' pt</strong> gap.':'Tap a line to compare the estimates.';
+    stage.innerHTML='<div class="hero"><div class="eyeline">'+icon('swap')+' NFL <i></i> Line replay</div>'+
+      '<svg class="route-art" viewBox="0 0 120 128" fill="none" aria-hidden="true" stroke-linecap="round" stroke-linejoin="round">'+
+      '<g stroke="#93caff" stroke-width="2" opacity=".48"><path d="M24 94l8 8m0-8-8 8M58 97l8 8m0-8-8 8M92 106l8 8m0-8-8 8"/><path d="M28 85V58Q28 49 38 49H66" stroke-dasharray="4 6"/><circle cx="95" cy="58" r="5"/><circle cx="43" cy="23" r="5"/></g>'+
+      '<path class="trace" d="M62 87V71Q62 63 69 56L106 17M90 19L106 17L104 33" stroke="#80d4ff" stroke-width="3"/>'+
+      '<circle cx="62" cy="87" r="10" fill="#ffb677" opacity=".17"/><circle cx="62" cy="87" r="5" fill="#ffb677"/></svg>'+
       '<h1 tabindex="-1">'+title+'</h1><p>'+hint+'</p></div>'+
-      '<div class="feature-area" id="lead">'+homeCard(c)+'</div>'+
-      '<div class="dateline">'+icon('clock')+' Saved example · Dec 17, 2026</div>';
+      '<div class="feature-area" id="lead">'+homeCard(c)+'</div>';
     dock.innerHTML=button('start','Set up my board '+icon('right'),'primary')+
-      '<nav class="home-note" aria-label="Explore saved examples">'+
+      '<nav class="home-note" aria-label="Explore player research">'+
         (cards.nba?button('detail',icon('nba')+'NBA form','quiet','data-id="nba"'):'')+
         (cards.cs2?button('detail',icon('cs2')+'CS2 duels','quiet','data-id="cs2"'):'')+
         button('library','All '+data.sports.length+' sports '+icon('next'),'quiet')+'</nav>';
@@ -169,11 +172,11 @@
     'mini','data-id="'+id+'"')+'</article>';
   function library(){
     stage.innerHTML='<div class="kicker">Research preview</div><h1 tabindex="-1">Inside the <em>board.</em></h1>'+
-      '<p class="sub">Open a saved player card. Each one shows a different way to research a prop.</p>'+
+      '<p class="sub">Compare lines, check recent form or explore a matchup.</p>'+
       '<div class="library">'+(cards.nfl?more('nfl','Compare two lines','What changes at 5.0 and 5.5?'):'')+
       (cards.nba?more('nba','Check recent form','Try three game windows.'):'')+
       (cards.cs2?more('cs2','Match up by role','Compare all five opponents.'):'')+
-      '</div><p class="dateline">'+icon('clock')+' Examples saved Dec 17, 2026</p>'+
+      '</div>'+
       '<h2>All '+data.sports.length+' sports &amp; esports</h2>'+collection('catalog')+'<p class="footnote">The board shows sports with available lines. Markets and player history vary.</p>'+policies;
     dock.innerHTML=button('start','Set up my board '+icon('right'),'primary');
   }
@@ -259,11 +262,11 @@
       '<div class="key"><span class="hit">'+hit+' '+sideText(q).toLowerCase()+'</span><span class="miss">'+
       (z.n-z.ties-hit)+' '+(q.side==='under'?'over':'under')+'</span><span class="tie">'+z.ties+' tied</span></div>'+replay(c,z.n)+'</article>'+
       '<div class="explain">'+moveInfo(c,q)+'</div>'+historyCard(c,q)+
-      '<div class="panel"><h2>Lines by app</h2><p class="footnote">Same '+esc(c.per.toLowerCase())+' market. Each count uses the last '+z.n+' games.'+(moved?' Arrows show earlier lines moving to the saved line.':'')+'</p>'+
+      '<div class="panel"><h2>Lines by app</h2><p class="footnote">Same '+esc(c.per.toLowerCase())+' market. Each count uses the last '+z.n+' games.'+(moved?' Arrows show how each line moved.':'')+'</p>'+
       '<table><thead><tr><th>App</th><th>Line</th><th>'+sideText(q)+'</th><th>Tied</th></tr></thead><tbody>'+
       c.lines.map(x=>{const t=stats(c,x.line,z.n);return '<tr'+(x.app===q.app?' class="chosen"':'')+'><th scope="row">'+badge(x.app,x.label)+esc(x.label)+'</th><td>'+
         (Number.isFinite(x.from)?'<span class="oldline">'+x.from.toFixed(1)+' → </span>':'')+x.line.toFixed(1)+'</td><td>'+countFor(t,q)+'/'+z.n+'</td><td>'+t.ties+'</td></tr>';}).join('')+'</tbody></table></div>'+
-      '<p class="footnote">The chart compares past games to a saved line. The model estimate was the forecast for this matchup. Tie rules vary by app.</p>';
+      '<p class="footnote">The chart compares past games to the selected line. The model estimate was the forecast for this matchup. Tie rules vary by app.</p>';
   }
   function duelCard(c){
     const x=c.duo.rivals[rival], duo=c.duo;
@@ -284,10 +287,9 @@
   }
   function detail(){
     const c=cards[sport],q=lineOf(c);
-    stage.innerHTML='<div class="kicker">'+labels[sport]+' · Saved Dec 17, 2026</div><h1 tabindex="-1">'+
+    stage.innerHTML='<div class="kicker">'+labels[sport]+' · Replay · Dec 17, 2026</div><h1 tabindex="-1">'+
       (sport==='cs2'?'Role <em>matchup.</em>':sport==='nba'?'Form by <em>game.</em>':'Line <em>replay.</em>')+'</h1>'+
-      '<div id="inspect">'+(sport==='cs2'?duelCard(c):chartDetail(c,q))+'</div>'+
-      '<p class="fineprint">Saved example. Current lines and estimates may differ.</p>';
+      '<div id="inspect">'+(sport==='cs2'?duelCard(c):chartDetail(c,q))+'</div>';
     dock.innerHTML=source==='ready'?button('back','Back to my setup '+icon('right'),'primary'):
       button('start','Set up my board '+icon('right'),'primary');
   }
@@ -309,13 +311,13 @@
         const samples=c.games.slice(-10).map(([label,value])=>({label,value}));
         channel.postMessage({action:'lab',study:{
           title:c.name, subtitle:c.stat+' · '+q.label,
-          historyNote:'Saved example · Dec 17, 2026', target:q.line, samples
+          historyNote:'Line replay · Dec 17, 2026', target:q.line, samples
         }});
         return;
       }
     } catch (_) { /* A returning web view can briefly lose its handler. */ }
     el.remove();
-    tell('Line Lab is unavailable. You can still compare both saved lines.');
+    tell('Line Lab is unavailable. You can still compare both lines.');
   }
   function header() {
     if(page==='home'){
@@ -354,12 +356,12 @@
       '<div class="mini-line">'+badge(q.app,q.label)+'<b>'+lineName(q)+'</b><span>'+q.p.toFixed(1)+'% estimate</span></div>';
   }
   function goals(){
-    stage.innerHTML=setupHeading('Choose your <em>view.</em>','Tap a view to try it. We’ll open it first after you sign in.')+
+    stage.innerHTML=setupHeading('Choose your <em>view.</em>','Choose what opens first when you sign in.')+
       '<div class="goal-grid" role="group" aria-label="Starting view">'+Object.entries(copy).map(([key,words])=>
       button('focus','<span class="emblem">'+icon(key)+'</span><span class="goal"><b>'+words[0]+'</b><span>'+
         words[1]+'</span></span><i class="option">'+icon('ok')+'</i>','goal-item '+key,'data-id="'+key+'" aria-pressed="'+(key===focus)+'"')).join('')+'</div>'+
-      '<div id="goal-sample" role="status">'+goalSample()+'</div>'+
-      '<div class="dateline">'+icon('clock')+' Saved example · Dec 17, 2026</div>'+policies;
+      '<div id="goal-sample" role="status" aria-label="Board preview">'+goalSample()+'</div>'+
+      policies;
     dock.innerHTML=button('continue','Choose sports '+icon('right'),'primary');
   }
   function collection(mode) {
@@ -379,13 +381,13 @@
     return values.length?values.length+' selected':'All '+kind;
   }
   function heading(title,kind,values){
-    return setupHeading(title,'Pick your favorites in order, or keep them all.')+
+    return setupHeading(title,'Tap your favorites in order or keep them all.')+
       '<div class="pickmeta"><span id="picked" role="status">'+compactCount(kind,values)+'</span>'+
         button('clear','Clear','textlink','id="reset"'+(!values.length?' hidden':''))+'</div>';
   }
   function selectSports(){
     stage.innerHTML=heading('Pick your <em>sports.</em>','sports',sports)+collection('choices')+
-      '<p class="footnote">You can choose off-season sports. Only sports with lines appear on the board.</p>';
+      '<p class="footnote">Your board shows sports with active lines.</p>';
     dock.innerHTML=button('continue','Choose apps '+icon('right'),'primary');
   }
   function selectApps(){
@@ -416,7 +418,7 @@
     if(!demoMarket())return '';
     const icons=['novig','betmgm','caesars'].map(k=>badge(k,manualLabels.get(k))).join('');
     return button('experiment','<span class="stack">'+icons+'</span><span><b>Try your own line</b>'+
-      '<small>Replay a saved game · Manual</small></span>'+icon('next'),'try-line');
+      '<small>Try your own line</small></span>'+icon('next'),'try-line');
   }
   let returnTop=0;
   function returnToApps(){
@@ -432,7 +434,7 @@
     const labels=Array.from(manualLabels,([k,title])=>button('source',
       badge(k,title)+'<span>'+esc(title)+'</span><i aria-hidden="true">'+icon('ok')+'</i>','try-source',
       'data-id="'+k+'" aria-pressed="false"')).join('');
-    stage.innerHTML='<div class="kicker">'+esc(c.sport.toUpperCase())+' · Saved Dec 17, 2026</div>'+
+    stage.innerHTML='<div class="kicker">'+esc(c.sport.toUpperCase())+' · Replay · Dec 17, 2026</div>'+
       '<h1 tabindex="-1">Replay <em>your line.</em></h1>'+
       '<section class="panel lab-panel">'+sampleHeader(c,c.per)+
       '<div class="trial-row"><label for="trial-input">Your line<span id="trial-source"></span></label>'+
@@ -468,7 +470,7 @@
       input.removeAttribute('aria-invalid');
       error.textContent='';
       const at=manual?v:q.line, z=stats(c,at,10);
-      const line=badge(q.app,q.label)+'Saved · '+esc(q.label);
+      const line=badge(q.app,q.label)+'Original · '+esc(q.label);
       // Each game counts once. A line equal to the result is a separate
       // outcome, without inferring any app's payout or settlement rules.
       let changes=0;
@@ -478,7 +480,7 @@
         return '<span role="img" data-status="'+result+'"'+(changed?' class="diff"':'')+
           ' aria-label="'+esc(date)+', '+x+', '+result+(changed?', changed':'')+'">'+x+'</span>';
       });
-      const info=!manual?'Last 10 games · Oldest to newest':v===q.line?'Same as the saved line':
+      const info=!manual?'Last 10 games · Oldest to newest':v===q.line?'Same as the original line':
         (changes===1?'1 game changes':changes+' of 10 games change')+' at '+display(at);
       output.innerHTML='<div class="trial-caption"><span>'+line+'</span><b>'+display(q.line)+'</b></div>'+
         '<div class="trial-scores" role="group" aria-label="Last ten games, oldest to newest">'+values.join('')+'</div>'+
@@ -531,9 +533,9 @@
       '<div class="panel summary">'+summaryRow('goals','Start with',copy[focus][0])+
       summaryRow('sports','Sports',sports.length?sports.map(x=>labels[x]).join(' · '):'All available sports')+
       summaryRow('apps','Apps',names.length?names.join(' · '):'All available apps')+'</div>'+
-      '<p class="footnote">This order applies for one visit. Your saved settings stay the same.</p>'+
-      '<h2>Try a saved example</h2>'+more(example,card.name,'Explore '+(example==='cs2'?'the matchup':example==='nba'?'recent form':'both lines'))+
-      '<div class="dateline">Saved Dec 17, 2026 · '+labels[example]+' example</div>'+policies;
+      '<p class="footnote">This order applies to your first visit only.</p>'+
+      '<h2>Explore a replay</h2>'+more(example,card.name,'Explore '+(example==='cs2'?'the matchup':example==='nba'?'recent form':'both lines'))+
+      policies;
     dock.innerHTML='<a id="enter" class="primary" href="'+passToBoard()+'">Sign in to open my board '+icon('right')+'</a>'+
       '<div class="home-note"><span>Use your Prop Grader account on Whop.</span></div>';
   }

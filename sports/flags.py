@@ -11,6 +11,8 @@ package. Rollback = set the flags off (no database restore, no esports rollback)
 """
 import os
 
+import scout_flags
+
 FLAGS = ("SPORTS_UI", "SPORTS_API", "SPORTS_INGEST", "SPORTS_TRAIN")
 _ON = {"1", "true", "yes", "on"}
 
@@ -28,13 +30,12 @@ _ON = {"1", "true", "yes", "on"}
 #                           same games; rollback "0" on both services.
 #   SOCCER_HALF_THIN_GUARD  half-thin-guard-1: a 1H / 2H line under 5 exact half games gets no forecast instead of a
 #                           full-match prior priced as a half (correctness).
-SOCCER_LIVE_1220 = ("SOCCER_FM_ZERO_FILL", "SOCCER_GA_PRIOR", "SOCCER_FM_LINK_1203", "SOCCER_HALF_THIN_GUARD")
+SOCCER_LIVE_1220 = scout_flags.names(scout_flags.SPORTS, group="soccer")      # the rows in scout_flags/__init__.py
 
 
 def apply_soccer_live(env=os.environ):
     """setdefault "1" for SOCCER_LIVE_1220 on env (an explicit Render value, e.g. the rollback "0", always wins)."""
-    for k in SOCCER_LIVE_1220:
-        env.setdefault(k, "1")
+    scout_flags.apply(scout_flags.SPORTS, env, group="soccer")
 
 
 def on(name: str) -> bool:

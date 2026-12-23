@@ -35,6 +35,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import live_offer_controls
+import scout_flags
 
 if __name__ == "__main__" and os.environ.get("RENDER"):
     live_offer_controls.start_render()
@@ -6593,6 +6594,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(400, {"error":"unknown_sport"}, headers={"Cache-Control":"no-store"})
                 status, doc = response(root, source, q)
                 return self.send(status, doc, headers={"Cache-Control":"no-store"})
+            if u.path == "/admin/switches.json" and self.authed(None):      # this service's default switches, on / off only
+                return self.send(200, scout_flags.effective(scout_flags.WEB), headers={"Cache-Control": "no-store"})
             if u.path == "/admin/grading-runtime.json" and self.authed(None):
                 import grading_runtime
                 return self.send(200, grading_runtime.inspect(dota_release_status, LOL_CENTER), headers={"Cache-Control":"no-store"})
@@ -6746,6 +6749,10 @@ class Handler(BaseHTTPRequestHandler):
                 # owner 2026-11-30: the plan registry the site prints; ?check=1 compares it with Whop's plan API (admin only, one
                 # check at a time, bounded timeout, no retry; never on a visitor request)
                 return self.send(200, plans_admin(q.get("check") == "1"))
+            if u.path == "/admin/landing_funnel.json" and self.authed(q.get("token")):
+                # lf-1222: daily totals of the /start page's own events (views, taps, Join clicks by position and plan). Totals only
+                import landing_funnel
+                return self.send(200, landing_funnel.admin_view())
             if u.path == "/admin/whop_check" and self.authed(q.get("token")):
                 # read-only health of the member gate for NEW and existing members (no names, emails or tokens returned)
                 import requests as _rq
@@ -7988,6 +7995,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self.send(403, {"error": "not in the test namespace"})
             return reviews.handle_post(self, sys.modules[__name__], u.path, n)   # and refuses unread (members/same-origin first)
+        if u.path == "/api/landing_funnel":
+            # lf-1222: the /start page's own click counter (same-origin beacon, anonymous daily totals only). It caps and reads its
+            # own small body and always answers 204; the owner's load tests and the smoke-test namespace are never counted. Page
+            # switched off: still 204, not counted - a 403 to pages left open would add up against a shared phone address (ai_shield)
+            import landing_funnel
+            on = seo.on() and seo.start_page_on() and seo.start2_on()
+            return landing_funnel.handle_post(self, n, count=on and not (self.load_test() or smoke_ns.active()))
         if u.path == "/alerts/unsubscribe":
             if n > 512:
                 self.close_connection = True
@@ -8205,90 +8219,8 @@ def unsubscribe_page(member, token, confirm=False):
 # owner 2026-11-05 ("why do i have to turn them on in render"): the remaining-brief surfaces passed tests, review and the 700-member
 # load test, so the running server turns them ON unless Render says otherwise ("0"/"off" = off). Set only when the process runs as
 # the server, never on import, so tests keep their explicit flag-off checks. SCOUT_UI_TOKENS (gold design) stays off: owner keeps the blue.
-DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBLIC_RECORD", "SCOUT_PUBLIC_RECORD_SLIPS",
-              "SCOUT_RECORD_RELIABILITY", "SCOUT_RECORD_STATUS", "SCOUT_CLOSING_LINES", "SCOUT_ALERT_DEEPLINK",
-              # Phase 4, no keys needed (owner: "why do i have to turn them on in render")
-              "SCOUT_BOOK_SLEEPER", "SCOUT_BOOK_DABBLE", "SCOUT_PICKEM_EXTRA", "SCOUT_BOOK_FANDUEL", "SCOUT_BOOK_BETRIVERS", "SCOUT_MARKET_TOOLS",
-              # owner 2026-12-09 "Turn on all these we are partnered with all DFS & sports books" (books-on-1209): every
-              # keyless, unpaid sportsbook whose feed answered a plain honest request that day. DraftKings (ESPN-reported
-              # rows), Unibet AU and Bovada already followed SCOUT_BOOK_FANDUEL (config default_flag) - now their own
-              # default. Render "0" on one turns that book off. Not here: SCOUT_BOOK_POINTSBET_AU (its feed answered 403,
-              # Cloudflare), SCOUT_BOOK_ODDSAPI (paid feed) and, since hardrock-1210, SCOUT_BOOK_HARDROCK: Hard Rock's API
-              # answered the sports service HTTP 403 on every read (never one line), so no member page lists it. Render
-              # SCOUT_BOOK_HARDROCK=1 here + SPORTS_HARDROCK=1 on scout-sports-api restore books-on-1209 exactly.
-              "SCOUT_BOOK_DRAFTKINGS", "SCOUT_BOOK_UNIBET_AU", "SCOUT_BOOK_BOVADA",
-              "SCOUT_GENIE_PERSONA", "SCOUT_ADMIN_COVERAGE", "SCOUT_WB_ONETIME",
-              # owner 2026-12-09 "I need more DFS boards" (dfs-1, dfs_platforms.py): Sleeper / Dabble rows graded by the PrizePicks /
-              # Underdog rules on their own board tab, never on a slip; a side its own payout prices past 65% is held (cap-3). Render "0" on
-              # either turns that platform back to view-only rows.
-              "SCOUT_DFS_SLEEPER", "SCOUT_DFS_DABBLE",
-              # owner 2026-12-09 "I need more DFS boards" (dfs-2): the Splash and EPICK boards. Each needs its poller flag AND its
-              # board flag; Render "0" on either is the rollback (that platform then does not exist on this server)
-              "SCOUT_BOOK_SPLASH", "SCOUT_DFS_SPLASH", "SCOUT_BOOK_EPICK", "SCOUT_DFS_EPICK",
-              # owner 2026-12-09 "Turn on all these we are partnered with all DFS & sports books" (hs-1): the HotStreak board,
-              # the same two flags; Render "0" on either is the rollback
-              "SCOUT_BOOK_HOTSTREAK", "SCOUT_DFS_HOTSTREAK",
-              # tp-props-1 (A3 coverage 2026-12-20): Thunderpick's Map 1 player kill lines on the CS2 board's Thunderpick tab, read
-              # from the Thunderpick poller already running (no extra request); Render "0" is the rollback
-              "SCOUT_BOOK_THUNDERPICK",
-              # owner 2026-11-05 "Turn everything on": competitor-spec board fixes, line history, +EV board, slip header v2.
-              # SCOUT_PARITY_PREFS = Kelly sizing as a % of bankroll (display only, never a grader stake).
-              "SCOUT_PARITY_EDGE", "SCOUT_PARITY_EV_BAND", "SCOUT_PARITY_HIT_SAMPLES", "SCOUT_PARITY_HIT_SORT",
-              "SCOUT_PARITY_PLAYS", "SCOUT_PARITY_PREFS", "SCOUT_PARITY_REPORT", "SCOUT_LINE_HISTORY", "SCOUT_PICKEM_EV",
-              "SCOUT_SLIP_HEADER_V2",
-              # owner site audit 2026-11-06: Market edge column + best line per side + discrepancy chip on every sport (display only)
-              "SCOUT_MARKET_EDGE",
-              # owner 2026-11-07 ("it should clearly state line movement and closing line"): settled rows say when the line was
-              # bumped - opening -> closing and the result at each (wording only; needs SCOUT_CLOSING_LINES)
-              "SCOUT_LINE_MOVE_NOTES",
-              # owner 2026-11-29 lu-1 ("if a line is higher than usual there must be a reason"): line vs usual + its pre-game
-              # reason on the card, weight 0 (cs2_line_usual.py)
-              "SCOUT_LINE_USUAL",
-              # owner 2026-11-30 tm-1: the v3 CS2 card's two-map BO3 history (two_map_history.py; display only, never a grade input)
-              "SCOUT_TWO_MAP_HISTORY",
-              # owner 2026-12-09 "Add a POTD tab to each sport like how we post POTD's on x and TikTok" (potd.py): one frozen Pick of
-              # the Day per sport per Central day from saved forecasts; display only. Render "0" = no route, no script, no thread work
-              "SCOUT_POTD",
-              # owner 2026-12-10 "Now improve our SEO for propsgrader.com" (seo-1210, seo.py): canonical brand domain, robots /
-              # sitemap / icons, landing JSON-LD, per-sport public pages, X-Robots-Tag. Render "0" restores main's bytes on every route
-              "SCOUT_SEO",
-              # ab-warm-1210: the first Auto-build after a deploy took 21-23 s on live; one background thread builds its shared slip table,
-              # CS2 snapshot / pool / EV gate right after boot and the table again before it expires (workspace_api.autobuild_warm_forever).
-              # Same keys and compute: the same slips, sooner. Render "0" = the thread idles (main's cold first build)
-              "SCOUT_AUTOBUILD_WARM",
-              # owner 2026-12-10 "We need more reviews. Prompt everyone who has won a slip with Prop Grader to leave a review with a direct
-              # link" (ra-1210, review_ask.py): a one-time card linking to /reviews#write for a paid member whose tracked slip WON and
-              # who has no review (winners only). Render SCOUT_REVIEW_ASK=0 = no script, no route (member pages and APIs are main's
-              # bytes); the owner's shareable /reviews#write link keeps opening the form either way
-              "SCOUT_REVIEW_ASK",
-              # owner 2026-12-10 "Upgrade the landing page. We have more books than just PrizePicks and Underdog, we also have more
-              # props for games than listed ... You're focusing on CS2 instead of what the product actually is" (landing_multi.py):
-              # the signed-out page names every sport, app, sportsbook and prop from the product's own lists, on saved NBA / NFL /
-              # CS2 examples. Render "0" serves the prior landing byte for byte
-              "SCOUT_LANDING_MULTI",
-              # owner 2026-12-12 "Upgrade/ Update the landing page with the new additions we added and the new look"
-              # (landing_multi2.py): the same page on the member app's current screens (grouped tabs, app chips, photos, the
-              # L5 / L10 / L20 / H2H / SZN columns), the new sport boards named as lines + results + model estimate (never
-              # graded), Dota 2 / tennis / soccer as the board grades them today. Serves only after its own examples have been
-              # played (web/v3/landing-multi2.json played_by); before that, and with Render "0", the 2026-12-10 page byte for byte
-              "SCOUT_LANDING_MULTI2",
-              # 2026-12-17 (landing_multi3.py): the landing in the app's current look, the one-tap Auto-build builds in the middle of the
-              # page, every saved example and screen from after the NFL projection fix. Render "0", or a build that fails, serves the
-              # 2026-12-12 page byte for byte
-              "SCOUT_LANDING_MULTI3",
-              # cal-tier-1220 (gradecore/cal_tier.py, owner PDF 2026-12-20 "calibration comes first"): the shown chance per grade
-              # tier on every sport whose walk-forward test passed (none here since v3; NBA on the sports service). Render "0" = off
-              # everywhere; CAL_TIER_1220_<SPORT>=0 per sport. A failed sport (CS2, soccer, tennis) is served only if named in
-              # CAL_TIER_1220_OWNER_ON
-              "CAL_TIER_1220",
-              # --- changelog-bell-1220 (bell_feed.py, WAVE_B_SPEC S22): the bell, What's new, page tours, Share to Discord
-              # (SCOUT_WB_POLISH) and board-drop records in the bell (SCOUT_WB_ALERTS). Render "0" = no script, no route, no pass.
-              # Not here (owner account steps): SCOUT_BOARD_DROP_PUSH, SCOUT_BOARD_DROP_DISCORD ---
-              "SCOUT_WB_POLISH", "SCOUT_WB_ALERTS",
-              # owner 2026-12-22: enable walk-forward validated calibrations + Slip Builder v2 accuracy upgrades (Render "0" rolls back)
-              "NBA_ASSISTS_CAL2", "SOCCER_GA_PRIOR", "TENNIS_POP_SHRINK", "TENNIS_THIN_LEAN_CAP", "SLIP_QUALITY_V2",
-              # owner 2026-12-22: behavioral AI-attack shield + HSTS transport hardening (Render "0" rolls back)
-              "SCOUT_AI_SHIELD", "SCOUT_HSTS")
+# The list itself, with what each one does, is scout_flags/__init__.py (one list for both Render services).
+DEFAULT_ON = scout_flags.names(scout_flags.WEB, when=scout_flags.START)
 # NOT default-on (owner 2026-11-05, "dont turn on letter containment"): SCOUT_LETTER_CONTAINMENT stays OFF, so CS2 / LoL letters
 # show exactly as before. CS2_MAP_WEIGHTED stays OFF (shadow only); SCOUT_CAL_CHANCE / SPORTS_CHANCE_CAL stay OFF.
 # SCOUT_BOOK_DABBLE (owner 2026-11-05, "simply code it we are partnered"): api.dabble.com answered 200 without credentials, so it is
@@ -8299,8 +8231,7 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
 
 
 def apply_default_flags(env=os.environ):
-    for k in DEFAULT_ON:
-        env.setdefault(k, "1")
+    scout_flags.apply(scout_flags.WEB, env, when=scout_flags.START)     # the Render-only rows: live_offer_controls, before the imports
 
 
 def apply_container_cache_limits():

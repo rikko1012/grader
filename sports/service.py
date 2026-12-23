@@ -7,7 +7,8 @@ Serves sports/web.py's ROUTES. Every route needs a verified st1 token (sports/au
 server after ITS server-side paid-member check; the token arrives as "Authorization: Bearer ..." (browser, CORS) or from
 the esports gateway (proxy mode). The only unauthenticated path is GET /api/sports/health (no data). Admin ops:
 GET /api/sports/admin/ops (token role admin, or X-Admin-Token == ADMIN_TOKEN). Same auth: GET /api/sports/admin/ro1_summary
-(ro-1 shadow recorder counts; SPORTS_OPS_RO1_SUMMARY=0 removes it). Every other admin path needs a token of role admin.
+(ro-1 shadow recorder counts; SPORTS_OPS_RO1_SUMMARY=0 removes it) and GET
+/api/sports/admin/switches (default switches, on / off). Every other admin path needs a token of role admin.
 
 Resource limits (environment, defaults):
   SPORTS_SERVICE_THREADS   32    concurrent requests; beyond that a request waits SPORTS_SERVICE_QUEUE_MS (200 ms)
@@ -41,6 +42,8 @@ import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
+
+import scout_flags
 
 from . import authtoken, flags, research_recorders, service_life, web
 
@@ -984,6 +987,9 @@ def storage_runway_state(o):
         return None
 
 
+SWITCHES_PATH = "/api/sports/admin/switches"             # this service's default switches, on / off only (scout_flags)
+
+
 # ------------------------------------------------------------------------------------ ro-1 summary for ops (fx1204)
 # GET /api/sports/admin/ro1_summary: the ro-1 shadow recorder's COUNTS ONLY (rows recorded, last write, size vs the
 # SPORTS_RO1_MAX_MB budget, per league), with the SAME auth as /admin/ops (X-Admin-Token == ADMIN_TOKEN, or a token of
@@ -1237,6 +1243,10 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/sports/admin/ops":
             if ops_admin or (claims and claims["role"] == "admin"):
                 return self._send(200, ops_with_alerts(), headers=cors)
+            return self._send(403, {"error": "admin_only"}, headers=cors)
+        if u.path == SWITCHES_PATH and method == "GET":     # same auth as /admin/ops
+            if ops_admin or (claims and claims["role"] == "admin"):
+                return self._send(200, scout_flags.effective(scout_flags.SPORTS), headers=cors)
             return self._send(403, {"error": "admin_only"}, headers=cors)
         if u.path == RO1_SUMMARY_PATH and method == "GET" and ro1_summary_on():   # same auth as /admin/ops
             if ops_admin or (claims and claims["role"] == "admin"):
@@ -1643,10 +1653,8 @@ def check(url):
 
 # owner 2026-11-05: these display-only switches are ON unless Render says otherwise ("0"/"off"); set when the service runs (its
 # scheduled jobs inherit them), never on import, so tests keep their explicit off checks. SCOUT_BOARD_H2H is read by the sheets job.
-DEFAULT_ON = ("SPORTS_CONTEXT_RECONCILE", "SPORTS_MARKET_FALLBACK", "SCOUT_BOARD_H2H",
-              # cal-tier-1220 (gradecore/cal_tier.py, owner PDF 2026-12-20 "calibration comes first"): the shown NBA chance per
-              # grade tier from the walk-forward-passed map; Render "0" (or CAL_TIER_1220_NBA=0) = cal-mi / raw as before
-              "CAL_TIER_1220")
+# The list itself, with what each one does, is scout_flags/__init__.py (one list for both Render services).
+DEFAULT_ON = scout_flags.names(scout_flags.SPORTS, when=scout_flags.START)
 
 
 # Server-only defaults. A local replay must still opt into each policy.
@@ -1666,14 +1674,7 @@ def offer_controls(env=os.environ):
 
 
 def apply_default_flags(env=os.environ):
-    for k in DEFAULT_ON:
-        env.setdefault(k, "1")
-    # unpark-3-1220: the soccer model / settlement switches that tested better are LIVE (sports/flags.py SOCCER_LIVE_1220;
-    # unlike DEFAULT_ON these change projections, letters and settlement; rollback = Render "0" per switch)
-    flags.apply_soccer_live(env)
-    if env.get("RENDER", "").strip().lower() == "true":
-        for flag in OFFER_CONTROLS.values():
-            env.setdefault(flag, "1")
+    scout_flags.apply(scout_flags.SPORTS, env)
 
 
 _WARM_LOCK = threading.Lock()

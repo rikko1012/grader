@@ -1236,6 +1236,17 @@
   }
 
   /* ---------------------------------------------------------------- the combined bar (sticky at the foot of the card) */
+  /* dock-1222: on a phone the bar is one row - the pick, the slip with its count, one Add. The wider card keeps the longer text; both are
+     in the markup and player3.css shows one of them. */
+  function dockPick(r, st) {
+    var per = String(r.market.period_label || ''), odd = per && !/^(full|regulation|match|maps? ?1\D+\d)/i.test(per);
+    return '<span class="v3p-dock-pick" aria-hidden="true">' + (V.bookLogo ? V.bookLogo(r.offer.platform) : '') + '<span><b class="sc-num">' + esc((st && st.side ? st.side + ' ' : '') + (r.offer.line != null ? r.offer.line : '')) + '</b> <i>'
+      + esc(String(r.market.stat_label || '').replace(/ on maps 1 ?\+ ?2$/i, '') + (odd ? ' · ' + per : '')) + '</i></span></span>';
+  }
+  function dockSlip() {
+    var el = document.querySelector('.sc-v3-tabs [data-v3-count="slip"]'), n = el ? el.textContent.trim() : '';
+    return '<button type="button" class="sc-btn v3p-dock-slip" data-v3p="slip"><span class="v3p-dock-l">Slip</span>' + ((V.ICON || {}).slip || '') + '<b class="sc-num v3p-dock-n" data-v3-count="slip"' + (+n > 0 ? '' : ' hidden') + '>' + esc(n || '0') + '</b></button>';
+  }
   function dockHtml(r, doc, st, k) {
     var who = '<span class="v3p-dock-who"><b>' + esc(r.player.name) + '</b> ' + esc((st && st.side ? st.side + ' ' : '') + (r.offer.line != null ? r.offer.line + ' ' : '') + (r.market.stat_label || '')) + '</span>';
     var sub = '';
@@ -1246,7 +1257,8 @@
       var hub = document.querySelector('#hub-decision [data-hub="detail-add"]'), note = document.querySelector('#hub-decision .h-dec-act small, #hub-decision > .h-dec-note');
       var on = hub && /\bis-on\b/.test(hub.className);
       var why = hub && hub.disabled && !on && note && note.textContent.trim() ? note.textContent.trim() : '';
-      if (hub) return '<div class="sc-dock__ctx">' + who + '<small' + (why ? ' class="v3p-dock-why"' : '') + '>' + esc(why || bookAge(r.offer)) + '</small></div>' + slip + '<button type="button" class="v3p-dock-add' + (on ? ' is-on' : '') + '" data-v3p="add"' + (hub.disabled ? ' disabled' : '') + '>' + esc(on ? 'On slip ✓' : hub.textContent.trim()) + '</button>';
+      if (hub) return '<div class="sc-dock__ctx">' + who + '<small' + (why ? ' class="v3p-dock-why"' : '') + '>' + esc(why || bookAge(r.offer)) + '</small>' + dockPick(r, st) + '</div>' + dockSlip()
+        + '<button type="button" class="v3p-dock-add' + (on ? ' is-on' : '') + '" data-v3p="add"' + (hub.disabled ? ' disabled' : '') + '><span class="v3p-dock-l">' + esc(on ? 'On slip ✓' : hub.textContent.trim()) + '</span><span class="v3p-dock-s" aria-hidden="true">' + (on ? '<svg viewBox="0 0 16 16"><path d="m3.5 8.4 3 3 6-6.6"/></svg>Added' : 'Add') + '</span></button>';
       return '<div class="sc-dock__ctx">' + who + (note && note.textContent.trim() ? '<small class="v3p-dock-why">' + esc(note.textContent.trim()) + '</small>' : '') + '</div>' + slip;
     }
     return '<div class="sc-dock__ctx">' + who + (sub ? '<small data-v3p-combo>' + esc(sub) + '</small>' : '') + '</div>' + slip;
@@ -1728,7 +1740,7 @@
         var rate = hits / sp.dec * 100, pct = Math.round(rate);
         var a = arr.reduce(function (s, g) { return s + g.value; }, 0) / arr.length;
         var tone = pct >= 60 ? 'is-good' : pct < 40 ? 'is-bad' : 'is-mid';
-        return {pct: rate, txt: rate.toFixed(1) + '%', hits: hits, dec: sp.dec, avg: a, tone: tone};
+        return {pct: rate, txt: (Math.abs(rate - pct) < 0.05 ? pct : rate.toFixed(1)) + '%', hits: hits, dec: sp.dec, avg: a, tone: tone};
       };
       var pCell = function (lbl, val, subTxt, tone, btnN, fillPct) {
         var bar = fillPct != null ? '<i class="v3p-ps-bar" aria-hidden="true"><u style="width:' + Math.max(4, Math.min(100, fillPct)).toFixed(1) + '%"></u></i>' : '';
@@ -1775,22 +1787,24 @@
       pCells.push(pCell('Avg diff', diffSign + esc(fx(Math.abs(diff), dp)), (diffPct != null ? (diff > 1e-9 ? '+' : diff < -1e-9 ? MINUS : '') + diffPct + '% vs ' : 'vs ') + esc(line), diffGood ? 'is-good' : diffBad ? 'is-bad' : 'is-mid', null, null));
       parlayStrip = '<div class="v3p-parlay-strip" aria-label="Recent results, streak and cushion vs line">' + pCells.join('') + '</div>';
 
-      /* Two facts side by side, no verdict word and no verdict colour: the chance the card's own headline prints (mirrored
-         from the hub's decision strip by strip(), never recomputed here, so the two can never differ: on a line where pushes
-         are excluded it is the excluding-pushes chance) and the past results at the SAME line over the window on screen.
-         Not drawn when they would not be about the same thing: a moved Test line or a filter (as the line inspector), a
-         side the headline prints no chance for, a held or withheld line, or a row whose headline is not a Grader estimate. */
+      /* Model vs Form (Gemini, owner 2026-12-22; put back after repair-1222 had cut it down to a grey bar). The chance is the one the
+         card's own headline prints (strip() mirrors it, never recomputed here, so the two can never differ) and the past results
+         leave pushes out like the readout. Not drawn when the two would not be about the same thing: a moved Test line or a filter,
+         a side the headline prints no chance for, a withheld line, or a headline that is not a Grader estimate. */
       var stSide = st && st.side ? String(st.side).toLowerCase() : '';
       var printed = st && typeof st.chance === 'string' && /^\d{1,3}\.\d%$/.test(st.chance) ? st.chance : '';
-      var scObj = r.scout || {};
+      var scObj = r.scout || {}, form = h10 || h5;
       var estRow = (r.sport === 'dota' || r.dota_estimate) && !scObj.side;
-      if (printed && stSide === side && !(study && study.changed) && lineNum(r.offer.line) === line && t && t.dec
+      if (form && printed && stSide === side && !(study && study.changed) && lineNum(r.offer.line) === line
           && !estRow && !scObj.rotation_split && !scObj.chance_withheld) {
-        var exPush = scObj.shown && scObj.shown.basis === 'excl_push' && num(scObj.shown.p_push);
-        var sideLine = cap1(side) + ' ' + line;
-        factBar = '<div class="v3p-parlay-sig" aria-label="Grader estimate and recent results at this line">'
-          + '<span><small>Grader estimate</small> <b class="sc-num">' + esc(printed) + '</b> ' + esc(sideLine + (exPush ? ', excluding pushes' : '')) + '</span>'
-          + '<span><small>Last ' + n + ' ' + esc(unitOf(r, n)) + '</small> <b class="sc-num">' + (side === 'under' ? t.under : t.over) + '/' + t.dec + '</b> ' + esc(sideLine) + '</span></div>';
+        var mPct = parseFloat(printed), refHit = form.pct, sigCls = 'is-mid', sigTag = 'Model vs Form';
+        if (mPct >= 55 && refHit >= 60) { sigCls = 'is-good'; sigTag = 'Model + Form Agree'; }
+        else if (mPct >= 55 && refHit < 50) { sigCls = 'is-blue'; sigTag = 'Model Leads Form'; }
+        else if (mPct < 53 && refHit >= 65) { sigCls = 'is-warn'; sigTag = 'Hot Form · Model Cautious'; }
+        var projGap = num(scObj.projection) ? (side === 'under' ? line - scObj.projection : scObj.projection - line) : null;
+        factBar = '<div class="v3p-parlay-sig ' + sigCls + '" aria-label="Grader estimate and recent results at this line"><b>' + esc(sigTag) + '</b><span>'
+          + esc('Grader ' + printed + ' vs L' + (h10 ? n10 : n5) + ' ' + form.txt
+            + (projGap != null && Math.abs(projGap) >= 0.05 ? ' · ' + (projGap > 0 ? '+' : MINUS) + fx(Math.abs(projGap), 1) + ' proj cushion' : '')) + '</span></div>';
       }
     }
     /* Sport-specific supporting context (only verified real fields on file). Every tile covers the window on screen and says so. */
@@ -1814,8 +1828,9 @@
       if (mins) sCell(r.sport === 'nhl' ? 'Avg TOI' : 'Avg Minutes', fx(mins.v, 1), 'L' + mins.n + ' games');
       var tgts = avgField(['targets', 'attempts', 'rush_att', 'pass_att', 'shots', 'fga']);
       if (tgts) sCell(r.sport === 'nfl' || r.sport === 'cfb' ? 'Avg Volume' : 'Avg Attempts', fx(tgts.v, 1), 'L' + tgts.n + ' games');
-      /* (repair-1222: the CS2 "Avg Rounds · L10 maps" tile is gone. Its rows are series, not maps, and a row's rounds cover the
-         whole series, which for a Maps 1-2 prop is not the prop's own maps.) */
+      /* a CS2 row is one series and its rounds are the whole series', so the note says that */
+      var rnds = avgField(['rounds']);
+      if (rnds) sCell('Avg Rounds', fx(rnds.v, 1), r.sport === 'cs2' ? 'Whole series · L' + rnds.n : 'L' + rnds.n + ' games');
       var hv = doc.cs2_card && doc.cs2_card.hltv_v3;
       if (hv) {
         if (num(hv.kpr3)) sCell('KPR (3m)', fx(hv.kpr3, 2), num(hv.maps3) ? hv.maps3 + ' maps' : 'HLTV');
@@ -1842,7 +1857,7 @@
       if (sup.length < 4) sCell('Floor / Ceiling', raw(fMin) + ' – ' + raw(fMax), winTag + ' spread');
       if (sup.length < 4) {
         var std = Math.sqrt(vals.reduce(function (s, v) { return s + (v - avg) * (v - avg); }, 0) / vals.length);
-        sCell('Volatility', '±' + fx(std, 1), winTag + ' ' + unitOf(r, vals.length));
+        sCell('Volatility', '±' + fx(std, 1), side && t && t.dec ? (side === 'under' ? t.under : t.over) + '/' + t.dec + ' cleared' : winTag + ' ' + unitOf(r, vals.length));
       }
       if (sup.length >= 2) {
         var shownTiles = sup.slice(0, 4);
@@ -1870,7 +1885,7 @@
       + (r.sport === 'soccer' && doc.history && typeof doc.history.research_note === 'string'
         ? '<p class="v3p-c2__ctx">' + esc(doc.history.research_note) + '</p>' : '')
       + (study ? V.splits.controls(study, list) : '')
-      + '<div class="v3p-c2__sum" aria-label="Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + '">' + sum.join('') + '</div>'
+      + '<div class="v3p-c2__sum' + (parlayStrip && !(t && t.push) ? ' is-compact' : '') + '" aria-label="Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + '">' + sum.join('') + '</div>'
       + factBar
       + parlayStrip
       + (study && n > 20 ? '<div class="v3s-scroll" tabindex="0" role="region" aria-label="All results, scroll to view older games">' : '')
@@ -1958,8 +1973,9 @@
     requestAnimationFrame(function () {
       if (!rail.isConnected || !active.isConnected || !rail.clientWidth) return;
       var outer = rail.getBoundingClientRect(), item = active.getBoundingClientRect();
+      /* dock-1222: on a phone the selected market leads the row (centred, it cut the chip before it mid-word) */
       if (item.left < outer.left || item.right > outer.right) {
-        rail.scrollLeft += item.left - outer.left - Math.max(0, (outer.width - item.width) / 2);
+        rail.scrollLeft += item.left - outer.left - (window.matchMedia('(max-width:1023px)').matches ? 16 : Math.max(0, (outer.width - item.width) / 2));
       }
     });
   }
@@ -2510,6 +2526,8 @@
     put(box, 'v3p-dock sc-dock', dockHtml(r, doc, st, id), null);
     var dockAdd = box.querySelector(':scope > .v3p-dock [data-v3p="add"]'), hubAdd = box.querySelector('#hub-decision [data-hub="detail-add"]');
     if (dockAdd && hubAdd) dockAdd.inert = !!hubAdd.inert;
+    /* nothing to add here (a view-only line, or the reason is already printed in the card): a phone shows no bar at all */
+    box.querySelector(':scope > .v3p-dock').classList.toggle('is-view', LX && (!dockAdd || (dockAdd.disabled && !!box.querySelector(':scope > .v3p-dock .v3p-dock-why'))));
     watchAdd(box);
     /* the hub repainted the whole card: keep the member where they were (a tab change keeps the tabs in view) */
     var tab = box.dataset.tab;
@@ -2655,6 +2673,10 @@
     document.documentElement.classList.add('v3p-on');
     if (observer) observer.observe(box, {childList: true, subtree: true});
     box.addEventListener('click', onClick);
+    /* dock-1222: the hub moves focus by script (the title when a card opens, the pressed tab), and a browser may draw that as keyboard
+       focus after a tap. Remember what was used last; player3.css draws no ring after a touch. */
+    document.addEventListener('pointerdown', function (e) { box.toggleAttribute('data-touch', e.pointerType === 'touch' || e.pointerType === 'pen'); }, {capture: true, passive: true});
+    document.addEventListener('keydown', function () { box.removeAttribute('data-touch'); }, true);
     box.addEventListener('scroll', function () { if (box.dataset.id === last.id) last.top = box.scrollTop; }, {passive: true});
     schedule();
   });
