@@ -28,6 +28,7 @@ D is new: the app offers one side only and that side is less likely than not. ST
 NOT GRADED (facts, not opinions): a started or finished game, a player ruled out, an unconfirmed start time, a line with no side
 offered. Off switch: SCOUT_GRADE_EVERY=0 on cs2-scout (the answers are then the same objects as before); scout_flags turns it on."""
 import collections
+import itertools
 import json
 import math
 import os
@@ -709,8 +710,11 @@ def _stake_text(name, u):
 # --------------------------------------------------------------------------------------------------------------------- the answers
 _LOCK = threading.Lock()
 _LOCKS = {}
-_OUT = {}                            # (sport, book) -> {"src": input body, "body": answer, "reads": {...}, "rows": {...}, "at": epoch}
-_CARDS = collections.OrderedDict()    # (sport, app, line id) -> (card body, board body its reads came from, answer)
+_OUT = {}                            # (sport, book) -> {"id": number, "src": input body, "body": answer, "reads": {...}, "rows": {...}, "at": epoch}
+# (sport, app, line id) -> (card body, NUMBER of the board its reads came from, answer, made at). Never the board itself: 200 cards
+# opened from 200 boards of 20 MB each kept them all alive and the site ran out of memory (Dec 23, 2026, 14:15Z to 16:44Z).
+_CARDS = collections.OrderedDict()
+_SERIAL = itertools.count(1)
 CARDS_KEEP, PAGES_KEEP, TAB_KEEP_S = 200, 24, 900
 _BUSY = set()
 STATS = {"built": 0, "ms": 0.0, "rows": 0, "graded": 0, "errors": 0}
@@ -877,7 +881,7 @@ def _make(key, body):
         out, reads, rows = body, {}, {}
     STATS["built"] += 1
     STATS["ms"] = round((time.perf_counter() - t) * 1000, 1)
-    _OUT[key] = {"src": body, "body": out, "reads": reads if book is None else {}, "rows": rows if book is None else {},
+    _OUT[key] = {"id": next(_SERIAL), "src": body, "body": out, "reads": reads if book is None else {}, "rows": rows if book is None else {},
                  "n": len(rows), "at": time.time()}
     if book not in (None, "+"):                              # an app's tab nobody opened for a while; its further pages: the last few
         gone = [k for k, v in list(_OUT.items()) if k[1] not in (None, "+") and time.time() - v["at"] > TAB_KEEP_S]
@@ -971,8 +975,9 @@ def board_body(sport, body, book=None, wait=False):
 
 
 def mark(sport):
-    """The board body the current grades were made from (identity only), or None: for caches built from member_row."""
-    return (_OUT.get((sport, None)) or {}).get("src") if enabled() else None
+    """The number of the board the current grades were made from, or None: for caches built from member_row (compare with ==). A number
+    and not the board, so that nothing kept with it holds an old board in memory."""
+    return (_OUT.get((sport, None)) or {}).get("id") if enabled() else None
 
 
 def member_row(sport, rec):
@@ -991,13 +996,13 @@ def card_body(sport, book, rid, body):
     """A line's card with the same grade and stake the board shows for it (its own record, and the other apps' rows it lists)."""
     if not enabled() or not isinstance(body, (bytes, bytearray)):
         return body
-    key, src = (sport, str(book), str(rid)), (_OUT.get((sport, None)) or {}).get("src")
+    key, made = (sport, str(book), str(rid)), mark(sport)
     kept = _CARDS.get(key)
-    if kept and kept[0] is body and kept[1] is src and time.time() - kept[3] < 60:
+    if kept and kept[0] is body and kept[1] == made and time.time() - kept[3] < 60:
         return kept[2]
     out = _card(sport, body)
     with _LOCK:
-        _CARDS[key] = (body, src, out, time.time())
+        _CARDS[key] = (body, made, out, time.time())
         _CARDS.move_to_end(key)
         while len(_CARDS) > CARDS_KEEP:
             _CARDS.popitem(last=False)
