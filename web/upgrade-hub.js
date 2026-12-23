@@ -682,6 +682,8 @@ export function mount(C) {
       if(s!==H.sport&&H.sport!=='all'&&hint&&Date.now()-hint.at<120000&&hint.at>(b?.at||0))
         return H.book==='all'?hint.books.length>0:hint.books.includes(H.book);
       if(s===H.sport&&b?.retry&&b.refreshFailed)return true;
+      /* the sport the member has just opened keeps its place and its light while its lines are on the way (it left the row until they came) */
+      if(s===H.sport&&!b?.at&&!b?.error)return true;
       if(!b?.at||b.error)return false;
       for(const r of b.recs.values()){
         if((H.book==='all'||H.book===r.offer.platform)&&!C.started(r)&&!unavailableReason(r))return true;
@@ -3390,7 +3392,7 @@ export function mount(C) {
     // Use only the document accepted by researchRead for this open card. A hover
     // or rejected revision of the same offer can also reach the fetch observers.
     if(V3UI()){
-      const model={pid:r.player.id,doc:H.detailState==='ready'?H.detailDoc:null};
+      const model={pid:r.player.id,doc:H.detailState==='ready'?H.detailDoc:null,row:r};      /* row: the board's own record, for the card's first look (web/v3/player.js) */
       if(window.ScoutResearch){
         const same=x=>x.sport===r.sport&&x.event.id===r.event.id&&x.player.key===r.player.key&&
           (x.player.id==null||r.player.id==null||String(x.player.id)===String(r.player.id));

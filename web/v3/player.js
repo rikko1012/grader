@@ -2457,6 +2457,49 @@
       if (th) put(box, 'v3p-tmh', th, anchor); else drop(box, 'v3p-tmh');
     } else { drop(box, 'v3p-maps'); drop(box, 'v3p-tmh'); }
   }
+  /* the card's head: face, name, "Role, Team" */
+  function paintHead(head, r, doc) {
+    /* sports with no headshot get the approved initial avatar beside the hub's own name (added beside, nothing replaced) */
+    if (!head.querySelector(':scope > .u-face, :scope > .v3p-avatar')) {
+      var idn = head.querySelector(':scope > .h-card-id');
+      if (idn) { var av = el('v3p-avatar', esc(String(r.player.name || '?').trim().charAt(0).toUpperCase()), 'span'); av.setAttribute('aria-hidden', 'true'); idn.before(av); }
+    }
+    /* under the name: "Role, Team" (as the approved mocks), plus the line move the hub's own head line carries. The hub's head line
+       (team vs opponent, event, time, countdown) stays in the page for screen readers; on screen the match strip and the meta row
+       below carry those once each (see .v3p-head in player.css). */
+    var hid = head.querySelector(':scope > .h-card-id'), h3 = hid && hid.querySelector('h3');
+    if (h3) {
+      /* tennis feeds send role "Player" and the player's own name as his team: neither is said under his name */
+      var nm = String(r.player.name || '').trim(), rl = String(r.player.role || '').trim(), tm = String(r.player.team || '').trim();
+      var who = [/^player$/i.test(rl) ? '' : rl, tm === nm ? '' : tm].filter(Boolean).join(', ');
+      var mv = r.offer.moved_from != null ? 'Line moved from ' + r.offer.moved_from : '';
+      var wh = esc(who) + (who && mv ? ' · ' : '') + esc(mv), wn = hid.querySelector(':scope > .v3p-who');
+      if (wh) {
+        if (!wn) { wn = el('v3p-who', '', 'p'); h3.after(wn); }
+        if (wn.__html !== wh) { wn.innerHTML = wh; wn.__html = wh; }
+      } else if (wn) wn.remove();
+      if (matchHtml(r, doc)) head.classList.add('v3p-head'); else head.classList.remove('v3p-head');
+      refitSoon();          /* ct-1204c: fitted on the next frame (before it is drawn), after the card is built: one layout, not two */
+    }
+  }
+  /* The card opens in its finished layout: head, game banner and selected line are drawn from the board's own row, which already has the
+     side, line, chance, grade and stake. The detail fills in what is missing; nothing changes its look or its place. */
+  function firstLook(box, head, id) {
+    try { return drawFirst(box, head, id); } catch (e) { return false; /* the hub's own card stands until the detail is here */ }
+  }
+  function drawFirst(box, head, id) {
+    var r = L3 && head.__v3Card && head.__v3Card.row;
+    if (!r || !r.event || !r.player || !r.market || !r.offer || !r.scout || keyOf(r) !== id) return false;
+    try { V.setSport(r.sport); } catch (e) { /* accent only */ }
+    toLoad(r.sport);
+    paintHead(head, r, null);
+    put(box, 'v3p-lead', matchHtml(r, null) + metaHtml(r, null), head);
+    var st = strip();
+    box.dataset.v3sport = r.sport || ''; box.dataset.v3side = sideOf(r, st) || '';
+    locateMarket(box);
+    paintLine(box, r, null, st);
+    return true;
+  }
   function paint() {
     var cur = current();
     if (!cur) { if (V.splits) V.splits.release(); return; }
@@ -2480,33 +2523,13 @@
       box.classList.add(L3 ? 'v3p-l3' : 'v3p-l2');
       if (L3) { box.dataset.v3tab = 'results'; drop(box, 'v3p-game3'); }   /* the skeleton sits where the Results view will be */
       put(box, 'v3p-top2', chart2Html(null, null, null, id), box.querySelector(':scope > #hub-decision') || head);
-      drop(box, 'v3p-res2'); drop(box, 'v3p-lead'); drop(box, 'v3p-maps'); drop(box, 'v3p-tmh'); drop(box, 'v3p-game3'); drop(box, 'v3p-dock'); return;
+      if (!firstLook(box, head, id)) drop(box, 'v3p-lead');
+      drop(box, 'v3p-res2'); drop(box, 'v3p-maps'); drop(box, 'v3p-tmh'); drop(box, 'v3p-game3'); drop(box, 'v3p-dock'); return;
     }
     if (!r && L3) { box.classList.add('v3p-l3'); box.dataset.v3tab = 'error'; drop(box, 'v3p-tabs3'); drop(box, 'v3p-evfull3'); drop(box, 'v3p-res3'); drop(box, 'v3p-pool2'); }   /* no doc (research unavailable): the hub's own warning and Retry show */
-    if (!r) { drop(box, 'v3p-top2'); drop(box, 'v3p-res2'); drop(box, 'v3p-lead'); drop(box, 'v3p-maps'); drop(box, 'v3p-tmh'); drop(box, 'v3p-game3'); drop(box, 'v3p-dock'); return; }
+    if (!r) { if (!firstLook(box, head, id)) drop(box, 'v3p-lead'); drop(box, 'v3p-top2'); drop(box, 'v3p-res2'); drop(box, 'v3p-maps'); drop(box, 'v3p-tmh'); drop(box, 'v3p-game3'); drop(box, 'v3p-dock'); return; }
     try { V.setSport(r.sport); } catch (e) { /* accent only */ }
-    /* sports with no headshot get the approved initial avatar beside the hub's own name (added beside, nothing replaced) */
-    if (!head.querySelector(':scope > .u-face, :scope > .v3p-avatar')) {
-      var idn = head.querySelector(':scope > .h-card-id');
-      if (idn) { var av = el('v3p-avatar', esc(String(r.player.name || '?').trim().charAt(0).toUpperCase()), 'span'); av.setAttribute('aria-hidden', 'true'); idn.before(av); }
-    }
-    /* under the name: "Role, Team" (as the approved mocks), plus the line move the hub's own head line carries. The hub's head line
-       (team vs opponent, event, time, countdown) stays in the page for screen readers; on screen the match strip and the meta row
-       below carry those once each (see .v3p-head in player.css). */
-    var hid = head.querySelector(':scope > .h-card-id'), h3 = hid && hid.querySelector('h3');
-    if (h3) {
-      /* tennis feeds send role "Player" and the player's own name as his team: neither is said under his name */
-      var nm = String(r.player.name || '').trim(), rl = String(r.player.role || '').trim(), tm = String(r.player.team || '').trim();
-      var who = [/^player$/i.test(rl) ? '' : rl, tm === nm ? '' : tm].filter(Boolean).join(', ');
-      var mv = r.offer.moved_from != null ? 'Line moved from ' + r.offer.moved_from : '';
-      var wh = esc(who) + (who && mv ? ' · ' : '') + esc(mv), wn = hid.querySelector(':scope > .v3p-who');
-      if (wh) {
-        if (!wn) { wn = el('v3p-who', '', 'p'); h3.after(wn); }
-        if (wn.__html !== wh) { wn.innerHTML = wh; wn.__html = wh; }
-      } else if (wn) wn.remove();
-      if (matchHtml(r, doc)) head.classList.add('v3p-head'); else head.classList.remove('v3p-head');
-      refitSoon();          /* ct-1204c: fitted on the next frame (before it is drawn), after the card is built: one layout, not two */
-    }
+    paintHead(head, r, doc);
     var st = strip();
     box.classList.toggle('v3p-l2', L2); box.classList.toggle('v3p-l3', L3);
     if (L3) paint3(box, r, doc, st, id, head);
