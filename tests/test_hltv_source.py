@@ -410,5 +410,5 @@ def test_outside_n0_player_keeps_the_fallback_route_on_hltv_rows(monkeypatch):
     args = SimpleNamespace(scope="12", prop="kills", match_start=date.fromordinal(DAY).isoformat() + "T12:00:00Z",
                            opponent="Opp")
     out = cs2_scout._perf_input_once(pb, args, "12")
-    assert out["version"] == "perf-2-bo3" and out["player_maps"] == 4
+    assert out["version"] == "perf-3-bo3" and out["player_maps"] == 4
     assert out["source"] == "HLTV maps outside the pinned history (N0)"
