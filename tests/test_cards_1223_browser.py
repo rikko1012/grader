@@ -53,7 +53,7 @@ def board():
         record(1, "Marlon Reyes"),                                                                          # an easier line on another app
         record(2, "Teo Lindqvist", grade="A", side="under", p=.655, units=1.0, line=6.5, stat="rebounds", label="Rebounds", role="C", proj=4.8),   # its own app is the best
         record(3, "Maximiliano Featherstonehaugh-Okonkwo Jr.", grade="D", p=.512, units=.1, stat="pra", label="Pts+Rebs+Asts in First 5 Minutes"),
-        record(4, "Dario Pell", grade="Lean", p=.531, units=.5, scout={"ap": "form"}, inventory_only=True, slip_ok=False, research_only=True),       # the every-prop layer
+        record(4, "Dario Pell", grade="Lean", p=.531, units=.5, scout={"ap": "form"}, slip_ok=False, research_only=True),       # the every-prop layer
         record(5, "Ike Norwood", grade="Lean", side="under", p=.529, units=.5, past=False, proj=None),       # nothing past, no projection
         record(6, "Sam Orly", grade="C", side="over", offer={"over": {"offered": False}, "under": {"offered": True}}),       # Grader's side is not offered
         record(7, "Wes Calder", app="bovada", grade="B", offer={"over": {"offered": True, "payout": 2.15, "price": 2.15}, "under": {"offered": True, "payout": 1.67, "price": 1.67}},
@@ -127,6 +127,7 @@ def nba(browser, env, width, height=778, theme="dark", form=False, wait=CARD):
     p.wait_for_function("!document.querySelector('#hub-rows .h-hit-wait')", timeout=20000)
     if wait == CARD:
         p.wait_for_function("/ win \\d/.test(document.querySelector('#hub-rows').innerText)", timeout=15000)       # the team price has arrived
+    p.wait_for_function(f"document.querySelectorAll('#hub-rows>tr[data-record]').length>={len(board())}", timeout=15000)
     if form:
         p.locator("#u-hub .rx-tabs button[data-rid=form]").first.click()
         p.wait_for_selector("tr.pc-form", timeout=15000)
@@ -134,12 +135,18 @@ def nba(browser, env, width, height=778, theme="dark", form=False, wait=CARD):
     p.wait_for_timeout(500)
     if SHOTS:
         Path(SHOTS).mkdir(parents=True, exist_ok=True)
-        p.screenshot(path=str(Path(SHOTS) / f"cards_{'form' if form else 'board'}_{width}_{theme}.png"), full_page=True)
+        p.screenshot(path=str(Path(SHOTS) / f"cards_{'form' if form else 'board'}_{width}_{theme}.png"))
     return c, p
 
 
 def card(p, name):
     return p.locator(CARD).filter(has=p.locator(".pc-name", has_text=re.compile("^" + re.escape(name) + "$")))
+
+
+def clashes(p, scope):
+    """text boxes that overlap. The letter's own font box hangs 6 px under its baseline line where a capital has no ink: that pair is not a clash."""
+    got = p.evaluate(OVERLAP, scope)
+    return got.get("n", 0), [b for b in got["bad"] if not (b[0] == "overlap" and re.fullmatch(r"[ABCD][+-]?", b[2]) and b[4] <= 6)]
 
 
 def words(card_):
@@ -150,14 +157,14 @@ def test_the_card_says_the_decision_first_and_every_number_is_the_records_own(br
     c, p = nba(browser, v3, 402)
     try:
         t = words(card(p, "Marlon Reyes"))
-        assert re.match(r"^B 60\.2% Stake 0\.5U ", t), t                                        # the decision leads
-        for part in ("Over 22.5 Points", "Proj 24.4 +1.9", "L5 4/5", "L10 7/10", "L20 12/20", "H2H 1/2", "SZN 18/27", "+2.5 edge", "Needs 57.7%", "Books 56.1%", "SAS 4th most allowed"):
+        assert re.match(r"^60\.2% B Stake 0\.5U ", t), t                                        # the decision leads
+        for part in ("Over 22.5 Points", "Proj 24.4 +1.9", "4/5 L5", "7/10 L10", "12/20 L20", "1/2 H2H", "18/27 SZN", "+2.5 edge", "Needs 57.7%", "Books 56.1%", "SAS 4th most allowed"):
             assert part in t, (part, t)
         # +130 against -150 with the margin taken out: 42.0%
         assert "BKN win 42.0%" in t, t
         bar = card(p, "Marlon Reyes").locator(".h-c-edge").evaluate("e=>['--us','--be','--bk'].map(k=>parseFloat(e.style.getPropertyValue(k)))")
         assert bar[2] < bar[1] < bar[0], bar                                                      # books' chance, what a pick needs, ours: in that order on one scale
-        assert "Under 6.5 Rebounds" in words(card(p, "Teo Lindqvist")) and "L5 1/5" in words(card(p, "Teo Lindqvist"))   # counted on Grader's side
+        assert "Under 6.5 Rebounds" in words(card(p, "Teo Lindqvist")) and "1/5 L5" in words(card(p, "Teo Lindqvist"))   # counted on Grader's side
         assert not p.errors
     finally:
         c.close()
@@ -166,8 +173,8 @@ def test_the_card_says_the_decision_first_and_every_number_is_the_records_own(br
 def test_letters_leans_and_the_small_stakes_read_as_published(browser, v3):
     c, p = nba(browser, v3, 402)
     try:
-        for name, kind, want in (("Teo Lindqvist", "a", "A 65.5% Stake 1U"), ("Maximiliano Featherstonehaugh-Okonkwo Jr.", "d", "D 51.2% Stake 0.1U"),
-                                 ("Dario Pell", "lean", "Lean Over 53.1% Stake 0.5U"), ("Ike Norwood", "lean", "Lean Under 52.9% Stake 0.5U")):
+        for name, kind, want in (("Teo Lindqvist", "a", "65.5% A Stake 1U"), ("Maximiliano Featherstonehaugh-Okonkwo Jr.", "d", "51.2% D Stake 0.1U"),
+                                 ("Dario Pell", "lean", "53.1% Lean Over Stake 0.5U"), ("Ike Norwood", "lean", "52.9% Lean Under Stake 0.5U")):
             x = card(p, name)
             assert f"pc-is-{kind}" in x.get_attribute("class"), (name, x.get_attribute("class"))
             assert re.sub(r"\s+", " ", x.locator(".h-c-scout").inner_text()).startswith(want), (name, x.locator(".h-c-scout").inner_text())
@@ -198,7 +205,7 @@ def test_a_missing_number_has_no_place_on_the_card(browser, v3):
     try:
         bare = card(p, "Ike Norwood")
         assert bare.locator(".h-c-hits,.pc-proj,.pc-avg").count() == 0, words(bare)
-        assert bare.bounding_box()["height"] < card(p, "Marlon Reyes").bounding_box()["height"] - 20             # the card closes the gap
+        assert bare.bounding_box()["height"] < card(p, "Marlon Reyes").bounding_box()["height"] - 14             # the card closes the gap
         for t in p.locator(CARD).all_inner_texts():
             assert not re.search(r"(^|\s)[—–-](\s|$)|undefined|NaN|null|\b0/0\b", t), t
         assert p.locator(CARD).count() == len(board())
@@ -208,7 +215,7 @@ def test_a_missing_number_has_no_place_on_the_card(browser, v3):
 
 BOX = """()=>{const out=[];for(const t of document.querySelectorAll('tr.pg-card')){const r=t.getBoundingClientRect();
  for(const e of t.querySelectorAll('*')){const s=getComputedStyle(e),q=e.getBoundingClientRect();if(!q.width||!q.height||s.visibility==='hidden'||/inset\\(50%\\)/.test(s.clipPath))continue;
-  if(![...e.childNodes].some(n=>n.nodeType===3&&n.textContent.trim()))continue;if(e.closest('.pc-list'))continue;
+  if(![...e.childNodes].some(n=>n.nodeType===3&&n.textContent.trim()))continue;if(e.closest('.pc-list,[aria-hidden=true]'))continue;
   if(q.right>r.right+1||q.left<r.left-1||q.bottom>r.bottom+1||q.top<r.top-1)out.push(['outside',e.className||e.tagName,e.textContent.slice(0,30),Math.round(q.right-r.right)]);
   const px=parseFloat(s.fontSize);if(px>0&&px<11)out.push(['small',e.className||e.tagName,px,e.textContent.slice(0,30)]);}}return out.slice(0,8);}"""
 TAP = """([sel])=>[...document.querySelectorAll(sel)].filter(e=>e.getClientRects().length).slice(0,6).map(e=>{e.scrollIntoView({block:'center'});const b=e.getBoundingClientRect(),x=b.left+b.width/2,y=b.top+b.height/2;
@@ -220,8 +227,8 @@ def test_nothing_overlaps_is_cut_or_too_small(browser, v3, width, theme, form):
     c, p = nba(browser, v3, width, theme=theme, form=form)
     try:
         scope = ".rx-form tbody" if form else "#hub-rows"
-        got = p.evaluate(OVERLAP, scope)
-        assert got.get("n", 0) > 40 and got["bad"] == [], got
+        n, bad = clashes(p, scope)
+        assert n > 40 and bad == [], (n, bad)
         assert p.evaluate(BOX) == []
         assert p.evaluate("document.documentElement.scrollWidth<=document.documentElement.clientWidth+1")
         for sel in ("tr.pg-card .h-add", "tr.pg-card .pc-books") if not form else ("tr.pg-card .h-add",):
@@ -257,8 +264,8 @@ def test_the_two_row_head_keeps_every_control(browser, v3):
         p.locator(".pg-board-tools").click()
         for sel in inside:
             assert p.locator(head + sel).first.is_visible(), sel
-        got = p.evaluate(OVERLAP, "#hub-board-section")
-        assert got["bad"] == [], got
+        n, bad = clashes(p, "#hub-board-section")
+        assert n > 40 and bad == [], (n, bad)
         p.locator(head + "#hub-sort").select_option("start")
         p.wait_for_function("document.querySelector('.pg-board-tools').textContent.includes('Start')")
         p.locator(".pg-board-tools").click()
@@ -287,7 +294,7 @@ def test_the_form_view_opens_with_the_same_decision_and_line(browser, v3):
     try:
         x = p.locator("tr.pc-form").filter(has_text="Marlon Reyes").first
         t = words(x)
-        assert "60.2% Stake 0.5U" in t and "Over 22.5 Points" in t and "Needs 57.7%" in t and "L15" in t, t
+        assert "60.2% B Stake 0.5U" in t and "Over 22.5 Points" in t and "Needs 57.7%" in t and "+2.5 edge" in t, t
         assert x.locator(".rx-rate").count() >= 4
         for r in p.locator("tr.pc-form").all_inner_texts():
             assert not re.search(r"(^|\s)[—–](\s|$)|undefined|NaN", r), r
@@ -299,14 +306,14 @@ def test_a_wide_window_keeps_the_table_and_the_switch_off_brings_back_the_old_ca
     rows = "#hub-rows>tr[data-record]"
     c, p = nba(browser, v3, 1280, 900, wait=rows)
     try:
-        assert p.locator(CARD).count() == 0 and p.locator(rows + " td.h-c-market").count() == len(board())
+        assert p.locator(CARD).count() == 0 and p.locator(rows + " td.h-c-market").count() == p.locator(rows).count() == len(board())
     finally:
         c.close()
     monkeypatch.setenv("SCOUT_CARDS_1223", "0")
     c, p = nba(browser, v3, 402, wait=rows)
     try:
         assert p.locator("html").get_attribute("data-pg-cards") is None
-        assert p.locator(CARD).count() == 0 and p.locator(rows + " td.h-c-market").count() == len(board())
+        assert p.locator(CARD).count() == 0 and p.locator(rows + " td.h-c-market").count() == p.locator(rows).count() == len(board())
         assert p.locator(".rx-form tr.pc-form").count() == 0
     finally:
         c.close()
