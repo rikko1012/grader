@@ -21,6 +21,7 @@ import grader
 import hltv
 import hltv_mapchances as hmc
 import map_weighted as mw
+import perf
 import picklog
 import vm2
 from tests import test_vm2_map_chances as tv

@@ -34,7 +34,7 @@ import numpy as np
 
 from . import lp1
 
-VERSION = "lpf-1"
+VERSION = "lpf-2"
 SCOPE_N = {"1": 1, "12": 2, "123": 3}
 ROLES = ("top", "jungle", "mid", "bot", "support")
 ROLE_I = {r: i for i, r in enumerate(ROLES)}
@@ -267,8 +267,9 @@ class Features:
             if prev is not None:
                 won = prev[prev[:, 7] == 1]
                 lost = prev[prev[:, 7] == 0]
-                f[f"{s}win"] = _ew(won if len(won) else None, day, 90, c, prior=pri * 1.3, k=3)
-                f[f"{s}loss"] = _ew(lost if len(lost) else None, day, 90, c, prior=pri * 0.7, k=3)
+                win_m, loss_m = (0.7, 1.3) if s == "d" else (1.3, 0.7)
+                f[f"{s}win"] = _ew(won if len(won) else None, day, 90, c, prior=pri * win_m, k=3)
+                f[f"{s}loss"] = _ew(lost if len(lost) else None, day, 90, c, prior=pri * loss_m, k=3)
             else:
                 f[f"{s}win"] = f[f"{s}loss"] = np.nan
         f["kshare"] = _ew(prev, day, 60, 2, 5)

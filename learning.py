@@ -684,7 +684,8 @@ BUCKETS = ("scored", "void", "push", "incomplete", "unresolved_identity", "marke
 
 # perf.py parameters each logged projection version was made with (copied from perf.py 2026-10-12). Every row is checked
 # against its logged perf-1 twin (g7) - a row made with other parameters fails the check and is never refitted.
-RECOVERY = {"perf-2": {"k0": 300.0, "ke": 800.0, "k_hs": 25.0, "pop": 0.66442, "pop_hs": 0.5106, "prior_m": 0.93},
+RECOVERY = {"perf-3": {"k0": 300.0, "ke": 800.0, "k_hs": 25.0, "pop": 0.66442, "pop_hs": 0.5106, "prior_m": 0.93},   # perf-2's, new spread
+            "perf-2": {"k0": 300.0, "ke": 800.0, "k_hs": 25.0, "pop": 0.66442, "pop_hs": 0.5106, "prior_m": 0.93},
             "perf-1": {"k0": 300.0, "ke": 800.0, "k_hs": 150.0, "pop": 0.66442, "pop_hs": 0.5106, "prior_m": 1.0}}
 LIVE_CFG = {"k0": 300.0, "prior_m": 0.93, "ke": 800.0, "k_hs": 25.0, "base_r": None, "c_mult": 1.0, "kappa": 100.0,
             "cap_kills": 0.78}     # base_r None = each row's own logged rounds per map (the live value)

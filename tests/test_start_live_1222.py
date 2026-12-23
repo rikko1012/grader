@@ -257,11 +257,11 @@ def test_wording_no_banned_word_and_no_name_from_the_pictures():
 
 def test_sports_named_are_the_ones_whose_tab_is_on(monkeypatch):
     s = build()
-    assert "Eleven sports. " in text(s) and s.count('class="dup"') == 22
+    assert "Twelve sports. " in text(s) and s.count('class="dup"') == 24
     monkeypatch.setenv("SCOUT_TENNIS_ENABLED", "0")
     monkeypatch.setenv("SCOUT_NEWSPORT_MEMBER_NHL", "0")
     t = text(build())
-    assert "Nine sports. " in t and "Eleven" not in t and "ennis" not in t and "NHL" not in t
+    assert "Ten sports. " in t and "Twelve" not in t and "ennis" not in t and "NHL" not in t
 
 
 # ----------------------------------------------------------------------------------------------------------------- the quotes

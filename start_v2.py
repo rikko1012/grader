@@ -43,9 +43,9 @@ DEFAULT = ("Check the numbers", "before you decide.")
 SUB = "Tap a prop to see its projection and grade."
 
 # The sports the brief checked, in the strip's order; each is named only while its member tab is on. (SAID = the same in sentence order.)
-SPORTS = ("cs2", "nba", "lol", "nfl", "dota", "soccer", "valorant", "nhl", "cbb", "tennis", "cfb")
-SAID = ("cs2", "lol", "dota", "valorant", "nba", "nfl", "nhl", "cbb", "cfb", "soccer", "tennis")
-COUNT = ("", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven")
+SPORTS = ("cs2", "nba", "lol", "nfl", "dota", "soccer", "valorant", "nhl", "cbb", "tennis", "cfb", "cod")
+SAID = ("cs2", "lol", "dota", "valorant", "cod", "nba", "nfl", "nhl", "cbb", "cfb", "soccer", "tennis")
+COUNT = ("", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve")
 
 # (words, byline, (site review id, review_digest of it as a person read it on 2026-12-21) or None for a review on Whop, read there
 # 2026-12-22). The first is the large one beside the rating. To add one: read the whole review and check it against the brief first.
