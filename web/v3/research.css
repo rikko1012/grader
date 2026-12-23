@@ -401,6 +401,55 @@ html[data-ui-v3] #u-hub .rx-body .rx-game-prices td:not(:first-child) b{white-sp
 @media(max-width:860px){
   html[data-ui-v3] #u-hub .rx-body .rx-form tr.rx-no-trend>td:nth-child(n+7):nth-child(-n+10),
   html[data-ui-v3] #u-hub .rx-body .rx-form tr.rx-no-context>td:is(:nth-child(5),:nth-child(6),:nth-child(n+17)){display:none}
+  /* premium-form-cards-1223: zero empty dashes, adaptive grid fill, signature grade hairline & tactile polish */
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td.rx-empty-cell{display:none!important}
+  #u-hub .rx-body .rx-form tbody{gap:12px}
+  #u-hub .rx-body .rx-form tr{
+    position:relative;overflow:hidden;padding:14px 14px 13px;border-radius:18px;
+    background:linear-gradient(165deg,color-mix(in srgb,var(--sc-s2) 52%,var(--sc-s1)),var(--sc-s1));
+    border:1px solid color-mix(in srgb,var(--sc-edge) 85%,transparent);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 10px 26px -18px rgba(0,0,0,.72);
+    transition:transform .15s cubic-bezier(.2,.8,.2,1),border-color .15s ease,box-shadow .15s ease;
+  }
+  #u-hub .rx-body .rx-form tr:active{transform:scale(.992)}
+  #u-hub .rx-body .rx-form tr::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:transparent;pointer-events:none}
+  #u-hub .rx-body .rx-form tr[data-grade="A"]::before{background:linear-gradient(90deg,var(--sc-good),color-mix(in srgb,var(--sc-good) 20%,transparent))}
+  #u-hub .rx-body .rx-form tr[data-grade="B"]::before{background:linear-gradient(90deg,var(--sc-accent),color-mix(in srgb,var(--sc-accent) 20%,transparent))}
+  #u-hub .rx-body .rx-form tr[data-grade="C"]::before{background:linear-gradient(90deg,#f59e0b,color-mix(in srgb,#f59e0b 20%,transparent))}
+  html[data-ui-v3][data-theme="light"] #u-hub .rx-body .rx-form tr{
+    background:linear-gradient(180deg,#ffffff,#fafbfd);
+    box-shadow:0 6px 18px -12px rgba(14,19,32,.16);
+  }
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td:nth-child(4) b{
+    display:inline-flex;align-items:center;font-size:16px;font-weight:750;letter-spacing:-.02em;
+  }
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td:nth-child(n+7):nth-child(-n+10){
+    border-top:1px solid var(--sc-hair);padding:9px 4px 2px;
+  }
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td:nth-child(n+7):nth-child(-n+10)::before{
+    font-size:11px;font-weight:500;letter-spacing:.01em;color:var(--sc-faint);margin-bottom:3px;
+  }
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td:nth-child(n+11):nth-child(-n+16){
+    grid-column:span 3;margin-top:10px;padding:7px 8px 8px;border-radius:10px;
+    background:color-mix(in srgb,var(--sc-s2) 64%,transparent);
+    border:1px solid var(--sc-hair);
+    margin-right:4px;
+  }
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td:nth-child(n+11):nth-child(-n+16)::before{
+    font-size:10.5px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--sc-faint);margin-bottom:3px;
+  }
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td .rx-rate{width:100%;padding-bottom:7px;font-weight:700;font-size:14.5px}
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td .rx-rate:before,
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td .rx-rate i{height:4px;border-radius:99px}
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td .rx-rate[data-tone="high"] i{background:linear-gradient(90deg,var(--sc-good),color-mix(in srgb,var(--sc-good) 75%,#6ee7b7))}
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td .rx-rate[data-tone="low"] i{background:linear-gradient(90deg,var(--sc-poor),color-mix(in srgb,var(--sc-poor) 75%,#fda4af))}
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td:is(:nth-child(5),:nth-child(6),:nth-child(17),:nth-child(18)){
+    grid-column:span 4;margin-top:10px;padding:6px 9px;border-radius:10px;
+    background:var(--sc-bg);border:1px solid var(--sc-hair);margin-right:4px;
+  }
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td:is(:nth-child(5),:nth-child(6),:nth-child(17),:nth-child(18))::before{
+    font-size:10.5px;font-weight:500;color:var(--sc-faint);margin-bottom:2px;
+  }
   html[data-ui-v3] #u-hub .rx-body .rx-form tr.rx-no-trend>td:nth-child(n+11):nth-child(-n+16){border-top:1px solid var(--sc-edge);padding-top:9px}
 }
 

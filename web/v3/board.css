@@ -1145,8 +1145,15 @@ html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] 
  }
 }
 @media(min-width:301px) and (max-width:640px){
- html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record].h-nohits:has(.h-strip) td.h-c-hits{
-   display:block!important;grid-row:4!important;grid-column:1/-1!important;width:100%!important
+ html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record].h-nohits td.h-c-hits{
+   display:none!important
+ }
+ /* zero-dash-cards-1223: never show empty '—' hit boxes or empty 'Edge —' on mobile cards */
+ html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-strip:has(.h-hit:not(.empty)) .h-strip-cell:has(.h-hit.empty){
+   display:none!important
+ }
+ html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] td.h-c-edge:has(.h-edge.empty){
+   display:none!important
  }
 }
 html[data-ui-v3][data-pg-iphone] #u-hub .pg-board-tools{display:none}
@@ -1214,10 +1221,14 @@ html[data-ui-v3][data-pg-iphone] #u-hub .pg-board-tools{display:none}
   html[data-ui-v3] #u-hub #hub-board-section #hub-table>tbody#hub-rows>tr[data-record]{content-visibility:auto;contain-intrinsic-size:auto 220px}
   /* uniform-cards-1223: consistent header pill, hit-strip borders, surface depth, and card rhythm across all 14 sports */
   html[data-ui-v3] #u-hub #hub-board-section #hub-table>tbody#hub-rows>tr[data-record]{
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 6px 18px -14px rgba(0,0,0,.55)!important;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 10px 26px -18px rgba(0,0,0,.72)!important;
+    transition:transform .15s cubic-bezier(.2,.8,.2,1),border-color .15s ease,box-shadow .15s ease!important;
+  }
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table>tbody#hub-rows>tr[data-record]:active{
+    transform:scale(.992);
   }
   html[data-ui-v3][data-theme=light] #u-hub #hub-board-section #hub-table>tbody#hub-rows>tr[data-record]{
-    box-shadow:0 4px 14px -10px rgba(14,19,32,.14)!important;
+    box-shadow:0 6px 18px -12px rgba(14,19,32,.16)!important;
   }
   html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-player small{gap:4px 6px!important;align-items:center!important}
   html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-player .h-role{flex:0 0 auto;font-size:10.5px!important;line-height:15px!important;padding:1px 6px!important;border-radius:5px!important;white-space:nowrap!important;background:color-mix(in srgb,var(--sc-accent,#38bdf8) 14%,var(--sc-s2))!important;color:var(--sc-accent,#38bdf8)!important}
