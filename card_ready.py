@@ -37,7 +37,9 @@ import membudget
 
 ITEMS_MAX = 8               # one request, as many as the phone sends; the rest is cut
 ASKS_PER_MIN = 60           # one member
-WANT_S = 600                # a card stays prepared this long after the last ask
+WANT_S = 150                # a card stays prepared this long after the last ask (a phone that shows it asks again within a minute). Ten minutes
+#                             (Dec 22) kept remaking 240 cards nobody looked at any more: 13 processor seconds in 45 after 700 members had left
+PLAN_S = 1.0                # what is due is worked out this often, not again before every card (14 ms a look with 240 cards)
 WANT_MAX = 240              # cards kept prepared at once, all sports
 QUEUE_MAX = 160             # more unmade asks than this: "busy", the phone stops asking for a minute
 LIFE_S = 90.0               # an older copy is not served even when its row did not change
@@ -64,6 +66,7 @@ _POP = {}                   # sport -> {(sport, book, id): asks}
 _OPENED = {}                # sport -> last time its board open put the most asked cards in the queue
 _SIGS = {}                  # sport -> (publication, {(book, id): (row hash, row hash with clocks, start)})
 _WAKE = threading.Event()
+_PLAN = [0.0, []]           # when it was worked out, the cards due then (first one last)
 _THREAD = [None]
 _HITS = {}
 _CUT = {}                   # shared research answer -> when it was made with a stage left out (research_cut)
@@ -87,6 +90,7 @@ def reset():
     with _LOCK:
         for d in (_WANT, _POP, _OPENED, _SIGS, _HITS, _CUT):
             d.clear()
+        _PLAN[:] = [0.0, []]
         SPORT_STEPS.clear()
         for k in STATS:
             STATS[k] = 0
@@ -419,8 +423,9 @@ def _is_now(srv, api, sport, book, rid, doc):
 
     def side(bk, i):                                  # another app's line as the card lists it: its own letter, else the one ap-1 gave its row
         r = _rec(s["index"][(bk, i)])
-        sc = r["scout"] if r["scout"]["grade"] else marks.get((str(bk), str(i))) or r["scout"]
-        return [r["offer"]["line"], r["offer"]["over"], r["offer"]["under"], sc.get("p_side"), sc.get("grade")]
+        sc, mark = r["scout"], marks.get((str(bk), str(i)))          # mark: (grade, chance, side), grade_every's own form
+        p, g = (mark[1], mark[0]) if mark and not sc["grade"] else (sc.get("p_side"), sc.get("grade"))
+        return [r["offer"]["line"], r["offer"]["over"], r["offer"]["under"], p, g]
     now = {i: side(bk, i) for bk, i in s["props"].get((x["e"], x["pkey"], x["st"], x["scope"]), []) if (bk, i) in s["index"]}
     then = {b["row_id"]: [b["line"], b["over"], b["under"], b["p_side"], b["grade"]] for b in doc.get("books") or []}
     import workspace_listings
@@ -662,24 +667,36 @@ def _due(srv, key, w, now):
     return None
 
 
+def _rank(srv, key, w, now):
+    try:
+        return _due(srv, key, w, now)
+    except Exception:                                 # noqa: BLE001 - a row this code cannot read is left to the single read
+        w["due"] = now + 60
+        STATS["errors"] += 1
+        return None
+
+
 def _next(srv, now):
-    with _LOCK:
-        for k in [k for k, w in _WANT.items() if now - max(w["asked"] or 0, w["seen"]) > WANT_S]:
-            _WANT.pop(k)
-        items = list(_WANT.items())
-    best = None
-    for key, w in items:
-        try:
-            r = _due(srv, key, w, now)
-        except Exception:                             # noqa: BLE001 - a row this code cannot read is left to the single read
-            r, w["due"] = None, now + 60
-            STATS["errors"] += 1
-        if r is None:
-            continue
-        rank = (r, w["asked"] is None, w["tries"], w["asked"] or 0)
-        if best is None or rank < best[0]:
-            best = (rank, key, w)
-    return best and (best[1], best[2], best[0][0])
+    """(card, its entry, 0 asked for and missing / 1 a renewal) or None. Each card of the plan is looked at again as its turn comes."""
+    fresh = False
+    while True:
+        if not _PLAN[1] or not 0 <= now - _PLAN[0] < PLAN_S:
+            if fresh:
+                return None
+            fresh = True
+            with _LOCK:
+                for k in [k for k, w in _WANT.items() if now - max(w["asked"] or 0, w["seen"]) > WANT_S]:
+                    _WANT.pop(k)
+                items = list(_WANT.items())
+            due = [((r, w["asked"] is None, w["tries"], w["asked"] or 0), key) for key, w in items if (r := _rank(srv, key, w, now)) is not None]
+            due.sort(key=lambda x: x[0], reverse=True)
+            _PLAN[:] = [now, [key for _, key in due]]
+        while _PLAN[1]:
+            key = _PLAN[1].pop()
+            w = _WANT.get(key)
+            r = None if w is None else _rank(srv, key, w, now)
+            if r is not None:
+                return key, w, r
 
 
 def _pause(seconds):

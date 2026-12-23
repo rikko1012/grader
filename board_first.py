@@ -28,8 +28,11 @@ import threading
 import time
 from datetime import datetime
 
+import background_turn
+
 PLAYERS, PLAYERS_MAX, RAW_MAX = 48, 96, 1_500_000
 YIELD_EVERY, YIELD_S = 50, 0.0005
+TURN_S = 4.0                 # a pack lets a running board pass or card index finish first for at most this long
 FAIL_S = 5.0                 # a sport whose board could not be brought is asked again after this long
 MX_LEFT_S = 40.0             # Market edge rows travel only while their own answer has at least this long to live
 ALL_FRESH_S = 5.0            # the all-sports copy is put together again at most this often
@@ -477,7 +480,8 @@ def _work():
             job = _PENDING.pop(sport)
         t0 = time.perf_counter()
         try:
-            _one(sport, *job)
+            with background_turn.turn(TURN_S):         # not on top of a board pass or a card index that is being made (mem-1223)
+                _one(sport, *job)
         except NoPack as e:
             STATS["none"] += 1
             STATS["why"][sport] = str(e)

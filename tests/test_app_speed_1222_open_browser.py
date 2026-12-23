@@ -72,9 +72,12 @@ def test_the_research_leaves_with_the_tap_once_and_back_returns_to_the_place(pag
         q.set_viewport_size({"width": size["width"], "height": 560 if p.phone else 420})     # a short screen: the fixture's few rows scroll
         rows = q.locator("#hub-rows tr[data-record]")
         row = rows.nth(rows.count() - 1)
-        row.evaluate("e=>e.scrollIntoView({block:'center'})")
+        for n in range(rows.count()):                      # rows off the screen have a guessed height until they were drawn once (content-visibility):
+            rows.nth(n).evaluate("e=>e.scrollIntoView({block:'center'})")        # a jump to the last one moved as the real heights came in
+            q.wait_for_timeout(60)
         q.wait_for_timeout(500)
         rid, before = row.get_attribute("data-record"), q.evaluate(SCROLL)
+        spot = row.evaluate("e=>Math.round(e.getBoundingClientRect().top)")
         assert any(before), before
         reads.clear()
         _press(q, row.locator(".h-c-player").first)
@@ -89,6 +92,7 @@ def test_the_research_leaves_with_the_tap_once_and_back_returns_to_the_place(pag
         q.wait_for_selector("#hub-card", state="hidden", timeout=15000)
         q.wait_for_timeout(600)
         assert q.evaluate(SCROLL) == before and not errs, errs
+        assert abs(row.evaluate("e=>Math.round(e.getBoundingClientRect().top)") - spot) <= 1       # the tapped row is where it was
         q.close()
     assert seen[False][:2] == seen[True][:2]                   # the same request and, word for word, the same finished card
     if sport == "cs2":

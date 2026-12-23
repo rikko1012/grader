@@ -243,6 +243,26 @@ def test_the_batch_reads_nothing_and_records_nothing(env, monkeypatch):  # noqa:
     assert cr.step(server, sleep=lambda s: None) and len(json.loads(batch(env, keys)[1])["cards"]) == 5
 
 
+def test_the_thread_works_out_what_is_due_once_a_second_and_leaves_cards_nobody_looks_at(env, monkeypatch):  # noqa: F811
+    keys = cards(env, "nba", 6)
+    now, looks, real = time.time(), [], cr._due
+    monkeypatch.setattr(cr, "_due", lambda srv, key, w, at: (looks.append(key), real(srv, key, w, at))[1])
+    for n, k in enumerate(keys):
+        cr.want(k, now - 10 + n)
+    got = [cr._next(server, now + .01 * n) for n in range(6)]
+    assert [g[0] for g in got] == keys and {g[2] for g in got} == {0}                    # asked for first, made first
+    assert len(looks) == 12                                                                # six looks for the plan, one more per card (six a card before)
+    cr.want(keys[0], now)
+    assert [cr._next(server, now + .1)[0] for _ in keys] == keys[1:] + keys[:1]            # an empty plan is made again at once; asked again = last in line
+    make(keys[:2])
+    e = cr._STORE.get(keys[0])
+    e["at"] = cr._STORE.get(keys[1])["at"] = now - 60                                      # both are getting old
+    cr.want(keys[0], now + cr.WANT_S)
+    cr._PLAN[:] = [0.0, []]
+    monkeypatch.setattr(cr, "signature", lambda *k, now=None: (e["sig"], e["full"], None))
+    assert cr._next(server, now + cr.WANT_S + 1)[0] == keys[0] and set(cr._WANT) == {keys[0]}   # nobody asked for the others again
+
+
 # ---- the row moved
 def test_a_changed_row_drops_its_copy_and_gets_a_new_one(env):  # noqa: F811
     key = next(k for k in cards(env, "cs2", 30) if k[1] == "underdog")

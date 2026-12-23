@@ -114,7 +114,7 @@ def test_learning_defers_then_retries_and_releases_both_locks(monkeypatch, tmp_p
     memory = {"container_limit_mb": 2147, "container_mb": 1900}
     monkeypatch.setattr(membudget, "process_memory", lambda: memory)
     calls = []
-    monkeypatch.setattr(learning, "_cycle_safe", lambda: calls.append(1))
+    monkeypatch.setattr(learning, "_cycle_safe", lambda turn=None: calls.append(1))
     assert server.learning_cycle_once() is False
     assert not calls and not server._LEARNING_SPAWN.locked()
     assert learning.STATE["memory_admission"]["reason"] == "memory pressure"

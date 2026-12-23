@@ -1076,7 +1076,54 @@ def verify_now():
         bad, n = {"_": f"{type(e).__name__}: {str(e)[:200]}"}, None
     _VERIFY.clear()
     _VERIFY.update(at=_now_iso(), files=n, problems=bad, took_s=round(time.time() - t0, 2))
+    _remember(verify=dict(_VERIFY))
     return dict(_VERIFY)
+
+
+def _remember(**new):
+    """When the archive was last passed over and re-read, kept beside it on the disk. Dec 23, 2026: both ran again two minutes after
+    every restart, and the re-read of every archive file pushed out of memory what the members' first answers were reading."""
+    path = _paths()[1] / "last_checks.json"
+    try:
+        if not path.parent.is_dir():
+            return                                              # nothing is archived yet
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(dict(_remembered(), **new)), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass                                                    # a full disk: both simply run again after the next restart
+
+
+def _remembered():
+    try:
+        doc = json.loads((_paths()[1] / "last_checks.json").read_text(encoding="utf-8"))
+        return doc if isinstance(doc, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _nothing_left(done):
+    """The pass ended well and archived every day that was due; otherwise it runs again after a restart, as before."""
+    return bool(done) and not done.get("error") and (done.get("pending_days") or 0) <= len(done.get("days") or ())
+
+
+def _last_times(now=None):
+    """(last archive pass, last re-read) from before this start: 0 = due. A re-read that found a problem is done again, so its alert
+    is never an old one, and a time in the future (a clock that jumped) counts as due."""
+    now, doc = time.time() if now is None else now, _remembered()
+    done = doc.get("pass")
+    last_pass = done if type(done) in (int, float) and 0 < done <= now else 0.0
+    seen, last_verify = doc.get("verify"), 0.0
+    if isinstance(seen, dict) and seen.get("files") is not None and not seen.get("problems"):
+        try:
+            at = datetime.fromisoformat(str(seen["at"]).replace("Z", "+00:00")).timestamp()
+        except (KeyError, ValueError):
+            at = 0.0
+        if 0 < at <= now < at + VERIFY_EVERY:
+            last_verify = at
+            if not _VERIFY:
+                _VERIFY.update(seen)
+    return last_pass, last_verify
 
 
 def state():
@@ -1092,7 +1139,7 @@ def kick():
 def _loop():
     if _STOP.wait(FIRST_DELAY):
         return
-    last_pass = last_verify = 0.0
+    last_pass, last_verify = _last_times()
     while not _STOP.is_set():
         try:
             refresh_state()
@@ -1100,8 +1147,10 @@ def _loop():
             _STATE["error"] = f"{type(e).__name__}: {str(e)[:200]}"
         if _KICK.is_set() or time.time() - last_pass >= ARCHIVE_EVERY:
             _KICK.clear()
-            archive_pass()
+            done = archive_pass()
             last_pass = time.time()
+            if _nothing_left(done):
+                _remember(**{"pass": last_pass})
             if time.time() - last_verify >= VERIFY_EVERY:
                 verify_now()
                 last_verify = time.time()
