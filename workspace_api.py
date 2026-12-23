@@ -2170,12 +2170,24 @@ def get_board(h, srv, q, member, scratch, name):
         if snap is None:
             return h.send(503, {"error": "board_unavailable"})
         return h.send_shared(("ws_board",), 200, _priced_body(h, sport, snap, _member_body(sport, snap["body"], snap)), keep=60)
+    import board_handoff
     import workspace_ready
     if sport in workspace_ready.SPORTS and workspace_ready.on() and _v3_request(h):   # speed-1222: the finished answer, kept ready
-        got = workspace_ready.answer(srv, sport, _league_board)
+        try:
+            got = workspace_ready.answer(srv, sport, _league_board)
+        except board_handoff.NotYet:
+            return _again(h)
         if got is None:
             return h.send(503, {"error": "board_unavailable"})
         return h.send_shared(("ws_board", sport), 200, got["body"], keep=60, **({"made": (got["etag"], got["br"])} if got["br"] else {}))
+    v3 = _v3_request(h)
+    if sport not in ("nba", "nfl", "lol", "dota"):      # start-1223: the first board of a sport after a start
+        try:
+            got = board_handoff.early(srv, sport, lambda: _adapter(sport).snapshot(srv, sport), carried=v3)
+        except board_handoff.NotYet:
+            return _again(h)
+        if got is not None:
+            return h.send_shared(("ws_board", sport), 200, got["body"], keep=60, made=(got["etag"], got["br"]))
     snap = _adapter("lol").snapshot(srv) if sport == "lol" else _adapter(sport).snapshot(srv, sport)
     if sport in ("nba","nfl"):
         import workspace_listings
@@ -2186,7 +2198,16 @@ def get_board(h, srv, q, member, scratch, name):
             return h.send_shared(("ws_board", sport), 200, body, keep=60)
     if snap is None:
         return h.send(503, {"error": "board_unavailable"})
-    return h.send_shared(("ws_board", sport), 200, _priced_body(h, sport, snap, _member_body(sport, snap["body"], snap)), keep=60)
+    body = _priced_body(h, sport, snap, _member_body(sport, snap["body"], snap))
+    if v3 and sport not in ("nba", "nfl", "lol", "dota"):
+        board_handoff.note(sport, body, snap)
+    return h.send_shared(("ws_board", sport), 200, body, keep=60)
+
+
+def _again(h):
+    """The board is being made for the first time since the start: the page asks again by itself after Retry-After."""
+    import board_handoff
+    return h.send(503, {"error": "board_starting"}, headers={"Retry-After": str(board_handoff.RETRY_S)})
 
 
 def _league_board(srv, sport):
