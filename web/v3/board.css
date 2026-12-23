@@ -1145,15 +1145,9 @@ html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] 
  }
 }
 @media(min-width:301px) and (max-width:640px){
- html[data-ui-v3][data-pg-iphone] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record].h-nohits:has(.h-strip) td.h-c-hits{
+ html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record].h-nohits:has(.h-strip) td.h-c-hits{
    display:block!important;grid-row:4!important;grid-column:1/-1!important;width:100%!important
  }
-}
-@media(max-width:760px){
- html[data-ui-v3][data-pg-iphone] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-strip-cell:has(.h-hit.empty) .h-hit.empty{
-  display:none!important
- }
- html[data-ui-v3][data-pg-iphone] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-strip-cell:has(.h-hit.empty)::after{content:'N/A';font:500 10px/1.4 var(--sc-font);color:var(--sc-muted)}
 }
 html[data-ui-v3][data-pg-iphone] #u-hub .pg-board-tools{display:none}
 @media(max-width:760px){
@@ -1218,13 +1212,21 @@ html[data-ui-v3][data-pg-iphone] #u-hub .pg-board-tools{display:none}
 /* zero-lag-1222: skip layout/paint for offscreen board rows during scroll and filter switches (zero visual change) */
 @media (max-width:1100px){
   html[data-ui-v3] #u-hub #hub-board-section #hub-table>tbody#hub-rows>tr[data-record]{content-visibility:auto;contain-intrinsic-size:auto 220px}
-  /* uniform-cards-1223: consistent header pill, hit-strip borders, and card rhythm across all 14 sports */
+  /* uniform-cards-1223: consistent header pill, hit-strip borders, surface depth, and card rhythm across all 14 sports */
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table>tbody#hub-rows>tr[data-record]{
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 6px 18px -14px rgba(0,0,0,.55)!important;
+  }
+  html[data-ui-v3][data-theme=light] #u-hub #hub-board-section #hub-table>tbody#hub-rows>tr[data-record]{
+    box-shadow:0 4px 14px -10px rgba(14,19,32,.14)!important;
+  }
   html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-player small{gap:4px 6px!important;align-items:center!important}
-  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-player .h-role{flex:0 0 auto;font-size:10.5px!important;line-height:15px!important;padding:1px 6px!important;border-radius:5px!important;white-space:nowrap!important}
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-player .h-role{flex:0 0 auto;font-size:10.5px!important;line-height:15px!important;padding:1px 6px!important;border-radius:5px!important;white-space:nowrap!important;background:color-mix(in srgb,var(--sc-accent,#38bdf8) 14%,var(--sc-s2))!important;color:var(--sc-accent,#38bdf8)!important}
+  html[data-ui-v3][data-theme=light] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-player .h-role{background:color-mix(in srgb,var(--sc-accent,#0667A9) 10%,#eef3fa)!important;color:#0B5799!important}
   html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-player small i{font-style:normal;opacity:.78;flex:0 0 auto}
   html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-strip-cell{min-height:46px;justify-content:center;box-shadow:inset 0 0 0 1px var(--sc-hair)}
   html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-strip-cell:has(.sc-hit-g){box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-good) 32%,transparent)}
   html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-strip-cell:has(.sc-hit-p){box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-poor) 30%,transparent)}
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-strip-cell .h-hit.empty{color:var(--sc-faint)!important;font-weight:500!important}
 }
 @media (min-width:1101px){
   html[data-ui-v3] #u-hub #hub-board-section #hub-table>tbody#hub-rows>tr[data-record]{content-visibility:auto;contain-intrinsic-size:auto 56px}
