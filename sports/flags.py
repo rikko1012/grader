@@ -37,6 +37,24 @@ def apply_soccer_live(env=os.environ):
         env.setdefault(k, "1")
 
 
+# tennis-live-1222 (owner 2026-12-22 "what have you did for models everything looks the same"): the web process set tennis
+# switches in server.DEFAULT_ON on 2026-12-22, but forecasts are made HERE, so they changed nothing. Set where they work:
+#   SCOUT_TENNIS_SIDES=c3   the joint win model replaces the live chance (sports/tennis_sides.py). Chosen on lines to Dec 16
+#                           (3,530 props: sides 62.2% vs live 57.5%); matches starting after that, never used: 164/268 vs
+#                           150/268 (+5.2 pts, match interval -1.5 to +11.1), log loss -0.070 (-0.121 to -0.017).
+#                           Rollback "shadow" (recorded, not shown); "c6" = the average of c3 and the live chance.
+#   TENNIS_THIN_LEAN_CAP=1  a letter made from under 5 past matches is a Lean. Those letters won 154/355 (Nov 18 - Dec 4) and
+#                           79/164 (Dec 5 - 20). Rollback "0".
+# Not here: TENNIS_POP_SHRINK. It moves the same chance as c3, is worse on the same rows, and its letters won 50/116.
+TENNIS_LIVE_1222 = {"SCOUT_TENNIS_SIDES": "c3", "TENNIS_THIN_LEAN_CAP": "1"}
+
+
+def apply_tennis_live(env=os.environ):
+    """setdefault TENNIS_LIVE_1222 on env (an explicit Render value always wins). Sports service start-up only."""
+    for k, v in TENNIS_LIVE_1222.items():
+        env.setdefault(k, v)
+
+
 def on(name: str) -> bool:
     if name not in FLAGS:
         raise KeyError(name)

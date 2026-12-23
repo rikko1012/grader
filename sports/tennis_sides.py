@@ -10,8 +10,10 @@ SCOUT_TENNIS_SIDES
              field, stored side, settlement value or px-1 value changes.
   c6 / c3    that chance replaces the live one in the forecast, before px-1 and the reliability holds. The stored side is the one
              members see (settlement and the record read it); the live values stay beside it (LIVE). px-1 is skipped: it was fitted on
-             the live chance. The 65% / 85% holds read the new chance. A side the projection does not support is "No lean", the
-             NBA / NFL rule (board_view.lean_of): no letter, and the line is not published.
+             the live chance. The 65% / 85% holds read the new chance. A side with the average projection on the other side of the
+             line keeps its letter and stays on the board, as it does on the live chance (21% of lines; 48% under c3): those won
+             334/544 on Dec 10-20, and hiding them (the rule until tennis-live-1222) would empty half the board. The sports
+             service starts with c3 (sports/flags.py TENNIS_LIVE_1222); a bare import keeps `shadow`.
 
 The chance is computed once, in the run that issues the forecast, from what the store held then; later runs never change it. Anything
 missing or broken (artifact, history still being read, one side offered, alternate line, best of five, doubles) keeps the live value.
@@ -289,10 +291,6 @@ def serve(fc, offer, fact, f, q, which):
     out = regrade(fc, offer, fact, f, q)
     if out is None:
         return None
-    from .board_view import lean_of
-    if lean_of(q, 1 - q, f['projection'], float(f['line'])) != out['side']:
-        out.update(grade=None, units=None, grade_reason=['No lean: the projection is not on this side of the line.'])
-        out.pop('lean_cap', None)
     out['px'] = MARK + which
     out[LIVE] = {'was': {k: f[k] for k in f if out.get(k) != f[k] or k not in out}, 'added': [k for k in out if k not in f]}
     return out
@@ -307,7 +305,8 @@ def live_view(f):
 
 
 def _member(f, which):
-    """One published entry: the served chance while this mode is on, else the live one. None: no lean, not published."""
+    """One published entry: the served chance while this mode is on, else the live one. None: a "No lean" row saved before
+    tennis-live-1222, not published."""
     if RECORD not in f and LIVE not in f:
         return f
     if f.get('px') != MARK + which or not which:
@@ -352,7 +351,6 @@ def _issue(fc, c, art, now, entries, offers, facts, m, counts):
             served = serve(fc, offer, facts(offer), saved, c6 if m == 'c6' else c3, m)
             if served is not None:
                 saved = served
-                counts['sides_no_lean'] = counts.get('sides_no_lean', 0) + (served['grade'] is None)
         out[key] = {**saved, RECORD: record}
     c.execute('SAVEPOINT tennis_sides')
     try:

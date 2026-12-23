@@ -1646,7 +1646,10 @@ def check(url):
 DEFAULT_ON = ("SPORTS_CONTEXT_RECONCILE", "SPORTS_MARKET_FALLBACK", "SCOUT_BOARD_H2H",
               # cal-tier-1220 (gradecore/cal_tier.py, owner PDF 2026-12-20 "calibration comes first"): the shown NBA chance per
               # grade tier from the walk-forward-passed map; Render "0" (or CAL_TIER_1220_NBA=0) = cal-mi / raw as before
-              "CAL_TIER_1220")
+              "CAL_TIER_1220",
+              # ba-1 (sports/board_view.py, 2026-12-22): NBA assists / rebounds / threes on Underdog keep their letter when the
+              # sportsbooks price our side at least as high; Render "0" = the letter and stake come off again (n4s-1)
+              "SPORTS_BOOK_AGREES_1222")
 
 
 # Server-only defaults. A local replay must still opt into each policy.
@@ -1671,6 +1674,7 @@ def apply_default_flags(env=os.environ):
     # unpark-3-1220: the soccer model / settlement switches that tested better are LIVE (sports/flags.py SOCCER_LIVE_1220;
     # unlike DEFAULT_ON these change projections, letters and settlement; rollback = Render "0" per switch)
     flags.apply_soccer_live(env)
+    flags.apply_tennis_live(env)                        # tennis-live-1222: the c3 win model and the thin-letter cap
     if env.get("RENDER", "").strip().lower() == "true":
         for flag in OFFER_CONTROLS.values():
             env.setdefault(flag, "1")

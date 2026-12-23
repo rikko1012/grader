@@ -183,17 +183,19 @@ def test_serving(root, monkeypatch, flag):
         p.unlink()
     want['c'] = .62
     out, doc, rows = run(root, monkeypatch, flag)
-    doc, dropped = doc['forecasts'], out['pending']['sides_no_lean']
-    assert len(doc) + dropped == len(live)
+    doc = doc['forecasts']
+    assert set(doc) == set(live)                                                               # tennis-live-1222: every line stays
+    other = 0
     for f in rows.values():
         was = plain[f['id']]
         if ts.RECORD not in f:
             assert f == was
             continue
         assert f['side'] == 'over' and f['p_side'] == .62 and ts.live_view({k: v for k, v in f.items() if k != ts.RECORD}) == was
-        agrees = board_view.lean_of(.62, .38, f['projection'], f['line']) == 'over'
-        assert bool(f['grade']) == agrees and f['offered_payout']['side'] == 'over'
+        other += board_view.lean_of(.62, .38, f['projection'], f['line']) != 'over'            # projection on the other side: lettered too
+        assert f['grade'] and f['offered_payout']['side'] == 'over'
         assert len(fc.encode(f[ts.LIVE])) <= fc.SLIM_KEEP_BYTES
+    assert other
     for k, f in doc.items():
         if f.get('px'):
             assert f['px'] == ts.MARK + flag and f['grade'] and f['p_side'] == .62 and ts.RECORD not in f and 'inputs' not in f
