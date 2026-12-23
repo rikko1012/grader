@@ -4,7 +4,8 @@ you to GET RID OF THEM ALL"; the versions that did better on past results go on,
 A small sample counts for little; it no longer counts for nothing until a fixed number is reached:
     shrink(value, n, k)     value moved toward 0 (= what is live now) by n / (n + k)
     choose(on, gain, n)     on when the shrunk gain over the live version clears MARGIN, off again when it falls below 0
-    widen(mean, ci, n)      an interval over n matches widened for a small n (Student t): two good matches are not an edge
+    widen(mean, ci, n)      an interval over n matches widened for a small n (Student t, and one unseen match the other way):
+                            a few good matches are not an edge
 gain is always "better is positive", per settled pick, against what members were shown. Standard library only.
 """
 import math
@@ -42,8 +43,12 @@ def t975(df):
 
 def widen(mean, ci, n):
     """A match-clustered 95% bootstrap interval over n matches -> the same interval with the small-n correction, or None
-    when there is none to correct (no interval, or a single match)."""
+    when there is none to correct (no interval, or a single match). mean is a difference from what is live (0 = no better).
+    A run of nothing but wins has no spread to widen, so the interval also reaches at least as far as if one more match had
+    gone the other way: three perfect matches do not pass, six can."""
     if not ci or len(ci) != 2 or not _finite(mean, n, *ci) or n < 2:
         return None
     f = t975(n - 1) / 1.96 * math.sqrt(n / (n - 1))
-    return [mean + (x - mean) * f for x in ci]
+    unseen = t975(n - 1) * 2 * abs(mean) / (n + 1)
+    lo, hi = sorted(mean + (x - mean) * f for x in ci)
+    return [min(lo, mean - unseen), max(hi, mean + unseen)]

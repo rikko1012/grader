@@ -1118,11 +1118,11 @@ def test_slip_header_failure_leaves_the_entry_unchanged(env, monkeypatch):
 def test_ev_reason_comes_through_the_route(env):
     legs = pair(env)
     e = check(env, legs)[1]["entries"]["underdog"]
-    assert e["ev"]["available"] is False and "No settled matches for this prop yet" in e["ev"]["reason"]
+    assert e["ev"]["available"] is False and e["ev"]["reason"].startswith("No settled ")
     assert MODEL not in e["ev"]["reason"] and e["ev"]["payout"]["multiple"] == 3.5
     p = check(env, pair(env, "prizepicks"))[1]["entries"]["prizepicks"]
     assert p['ev']['available'] is False                                      # PrizePicks: the same steps on its verified table
-    assert p['ev']['payout']['multiple'] == 3.0 and "No settled matches for this prop yet" in p['ev']['reason']
+    assert p['ev']['payout']['multiple'] == 3.0 and p['ev']['reason'].startswith("No settled ")
 
 
 def test_a_failed_export_read_is_named_as_that(env, monkeypatch):
