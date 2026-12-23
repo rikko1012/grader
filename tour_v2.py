@@ -33,7 +33,10 @@ INLINE = {"__FONT_HEAD__": ("tour/font-head.woff2", "font/woff2"), "__FONT_BODY_
           "__MARK__": ("tour/mark.webp", "image/webp")}
 QUESTIONS = ("What is the projection?", "How often did this line hit?", "Is there a better line elsewhere?", "Did this line move?")
 SITE_HEAD = ('<meta name="description" content="Call a real prop Over or Under, then see how Prop Grader grades it, '
-             'what another app does to it, and the slip it builds.">\n<link rel="canonical" href="https://propsgrader.com/tour">')
+             'what another app does to it, and the slip it builds.">\n<link rel="canonical" href="https://propsgrader.com/tour">\n<meta property="og:type" content="website">\n'
+             '<meta property="og:title" content="Make the call. Then see the grade.">\n<meta property="og:description" content="Call a real prop '
+             'Over or Under, then see how Prop Grader grades it. No account needed.">\n<meta property="og:url" content="https://propsgrader.com/tour">\n'
+             '<meta property="og:image" content="https://propsgrader.com/landing/og.png">\n<meta name="twitter:card" content="summary_large_image">')
 APP_HEAD = '<meta name="robots" content="noindex,nofollow">\n<meta name="format-detection" content="telephone=no">'
 
 
@@ -175,7 +178,7 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
 
 def _build(web_file, app: bool) -> bytes:
     sports, apps = iphone_welcome.catalog()
-    apps = tuple(a for a in apps if a[0] != "dabble")
+    apps = tuple(a for a in apps if a[0] not in landing_multi3.lm.DEAD_FEEDS)       # the landing pages' own list
     names = ["tour/tour.html", "tour/tour.css", "tour/tour.js", "tour/day.json", "tour/app.js" if app else "tour/plans.js"]
     files = tuple((n, web_file(n)) for n in (*names, *(v[0] for v in INLINE.values())))
     face = web_file("iphone/" + iphone_welcome._PORTRAITS[("nfl", "LAC", "Ladd McConkey")])

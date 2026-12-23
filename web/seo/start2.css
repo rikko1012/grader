@@ -125,6 +125,14 @@ html[data-angle="v4_check"] .h1,html[data-angle="v4_byhand"] .h1{font-size:var(-
 .sub{margin-top:var(--head-sub);font-size:16px;line-height:24px;color:rgba(255,255,255,.92);max-width:350px;text-wrap:balance}
 .hero .btn{margin-top:var(--sub-btn);width:220px;padding-inline:var(--sp-12)}
 
+/* the free tour: under the terms, and the whole playing phone */
+.try{display:inline-flex;align-items:center;gap:6px;min-height:44px;margin-top:var(--sp-4);font:600 15px/20px var(--bf);color:#fff;text-decoration:underline;text-underline-offset:4px;text-decoration-color:rgba(255,255,255,.4)}
+.try svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.hero .try+.stage{margin-top:calc(var(--terms-pic) - 24px)}
+.last .try{margin-top:var(--sp-12);color:var(--ink);font-size:16px;text-decoration-color:rgba(6,16,50,.4)}
+.last .try+.close-a{margin-top:var(--sp-8)}
+.ph-open{position:absolute;inset:0;z-index:4;border-radius:calc(var(--pw)*.13)}
+
 .stage{position:relative;width:100%;margin-top:var(--terms-pic);display:flex;flex-direction:column;align-items:center}
 /* light in the room, wide and soft, behind the whole stage: not a ring round the phone */
 .stage::before{content:"";position:absolute;left:50%;top:calc(var(--pw)*-.1);width:min(1400px,calc(var(--pw)*4.6));height:calc(var(--pw)*2.4);translate:-50% 0;background:radial-gradient(closest-side,rgba(96,188,255,.42),rgba(84,176,252,.18) 52%,rgba(80,170,250,0));pointer-events:none}
@@ -162,7 +170,8 @@ html[data-angle="v4_check"] .h1,html[data-angle="v4_byhand"] .h1{font-size:var(-
 .ph-home i{position:absolute;left:50%;bottom:28%;width:34.6%;height:18%;translate:-50% 0;border-radius:9px;background:#f2f4f8}
 /* the glass: one faint diagonal reflection, 5% at its brightest */
 .ph-shine{position:absolute;inset:0;z-index:3;pointer-events:none;background:linear-gradient(116deg,rgba(255,255,255,.05) 0%,rgba(255,255,255,.022) 27%,rgba(255,255,255,0) 27.4%)}
-.vid{position:relative;aspect-ratio:804/1592;background:var(--cap-bg)}
+/* before the picture is there: the same picture, 32 px wide, so a slow phone never shows a black screen */
+.vid{position:relative;aspect-ratio:804/1592;background:#0c0e11 url(data:image/webp;base64,UklGRjoBAABXRUJQVlA4IC4BAADQCACdASogAD8APu1mq1IppKOiqBgMATAdiWcA0yux0+Wg0OCghb4eiCavrbnnwJuH/J8ja/68gXD5l1PC4WvBnWDrkR/m6rHyYOAGpDkAAP7vVP39++XAtDJb9tZCIGB12E+il4y5I1LFqskI/yaIxCn+p6ORGqVfEih7CQqhVz1N0UhNsv0A8CelnZ1gZfkjhCaYdyBo7raLaxOg5JkbE1P2zU9PaG3c7CyFy23FUEcLq6KcWdA40HYMQdN0SkWLhZKxAsZy7GCrx4fviWnj/1O3bGEeTpRmAdM4jXQ5lqgsi79xASdt5NT6jxzI8kTJzYaM8hZFOBKtaYF8aNrP5N9TWXqB4UabhcGcj5lwbRgUMaOeD3ljJ9KiJAx5u4YPQfR3gzkYMQLMOLAAAA==) center/100% 100% no-repeat}
 .vid-still,.vid-v{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:fill}
 /* with scripts off a browser draws its own player buttons over a video: not over this one */
 .vid-v::-webkit-media-controls{display:none!important}
@@ -211,6 +220,7 @@ html.js .vid.on .vid-v{opacity:1}
 .big-l{height:44px;font-size:40px;letter-spacing:-.04em;text-indent:-.04em}
 .say{margin-top:var(--sp-12);font:400 16px/24px var(--bf);color:rgba(255,255,255,.88)}
 .gc .panel{margin-top:var(--sp-16);background:#181c21}
+.row{width:100%;height:auto}
 .cap-rows{margin-top:var(--cap-gap);color:var(--mu)}
 
 /* 3. INCLUDES AND PLANS (cobalt, straight after the proof) */
@@ -224,6 +234,13 @@ html.js .vid.on .vid-v{opacity:1}
 .sum li+li{margin-top:var(--sp-8)}
 .sum-n{margin-top:var(--sp-16);font-size:15px;line-height:22px;color:var(--mu);text-wrap:balance}
 .plans-c{display:grid;gap:var(--card-gap);width:100%;margin-top:var(--group-block)}
+/* what happens after the tap */
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--sp-8);width:100%;margin-top:var(--group-block);counter-reset:s}
+.steps li{counter-increment:s;position:relative;padding-top:44px}
+.steps li::before{content:counter(s);position:absolute;left:50%;top:0;translate:-50% 0;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;font:800 15px/1 var(--hf);background:var(--cy);color:var(--ink)}
+.steps b{display:block;font:800 15px/20px var(--hf);letter-spacing:-.02em}
+.steps span{display:block;margin-top:2px;font-size:12.5px;line-height:17px;color:var(--mu);text-wrap:balance}
+.steps+.plans-c{margin-top:var(--sp-24)}
 .plan{border-radius:20px;padding:var(--card-pad);display:flex;flex-direction:column;align-items:center}
 .plan-a{background:rgba(3,9,52,.82);box-shadow:inset 0 0 0 2px var(--cy),0 30px 60px -24px rgba(0,3,36,.9)}
 .plan-b{background:rgba(255,255,255,.05);box-shadow:0 0 0 1px rgba(255,255,255,.26) inset}
@@ -363,6 +380,8 @@ h2{font-size:48px;line-height:1.1}
 .sum li{font-size:24px;line-height:32px}.sum li+li{margin-top:0}
 .sum-n{font-size:17px;line-height:26px}
 .plans-c{grid-template-columns:1fr 1fr;max-width:880px}
+.steps{max-width:880px;gap:var(--sp-24)}.steps b{font-size:19px;line-height:26px}.steps span{font-size:15px;line-height:22px}.steps+.plans-c{margin-top:var(--sp-32)}
+.try{font-size:17px;line-height:24px}
 .plan{justify-content:flex-start}
 .price{font-size:17px;line-height:52px}.price b{font-size:52px;line-height:52px}
 .plan .btn{margin-top:var(--sp-24);min-height:56px;font-size:18px}

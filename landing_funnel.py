@@ -42,7 +42,7 @@ KEEP_DAYS = 400
 
 VARIANTS = ("v2",)
 ANGLES = ("v4_check", "v4_byhand", "v4_proof", "none", "other")
-EVENTS = ("view", "join_click", "discord_click")
+EVENTS = ("view", "join_click", "discord_click", "tour_click")
 POSITIONS = ("hero", "sticky", "plans_weekly", "plans_monthly", "close")
 PLANS = ("weekly", "monthly")
 _FIXED_PLAN = {"plans_weekly": "weekly", "plans_monthly": "monthly"}
@@ -305,8 +305,8 @@ def admin_view():
             v, a, e, pos, plan = k.split("|")
             rows.append({"variant": v, "angle": a, "event": e, "position": pos, "plan": plan, "count": n})
             pg = pages.setdefault((v, a), {"variant": v, "angle": a, "views": 0, "join_clicks": 0,
-                                           "join_weekly": 0, "join_monthly": 0, "discord_clicks": 0, "join_by_position": {}})
-            name = {"view": "views", "join_click": "join_clicks", "discord_click": "discord_clicks"}[e]
+                                           "join_weekly": 0, "join_monthly": 0, "discord_clicks": 0, "tour_clicks": 0, "join_by_position": {}})
+            name = {"view": "views", "join_click": "join_clicks", "discord_click": "discord_clicks", "tour_click": "tour_clicks"}[e]
             pg[name] += n
             if e == "join_click":
                 pg["join_" + plan] += n
