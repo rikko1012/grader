@@ -327,6 +327,8 @@ def reset():
             _ST[k] = None
         _ST["srv"] = None
         _ST["sports"] = False
+    if "board_first" in sys.modules:
+        sys.modules["board_first"].reset()
     _PRIVATE.clear()
     _SNAP.update(at=0.0, body=None, index={}, props={}, last={}, doc=None, gen=0, feeds={})
     _HITS_DOC.update(body=None, at=0.0, ttl=HITS_TTL, key=None, cursor=0, rows={}, sigs={}, open=None, built_for=None, published=None)
@@ -341,7 +343,7 @@ def reset():
     _LINE_TYPE_CACHE.clear()
     for d in _HITS.values():
         d.clear()
-    for name in ("workspace_lol", "workspace_sports", "workspace_expansion", "workspace_dota", "workspace_genie", "workspace_books", "review_ask", "workspace_newsports", "board_first"):
+    for name in ("workspace_lol", "workspace_sports", "workspace_expansion", "workspace_dota", "workspace_genie", "workspace_books", "review_ask", "workspace_newsports"):
         mod = sys.modules.get(name)
         if mod is not None:
             mod.reset()
