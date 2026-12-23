@@ -93,6 +93,8 @@ SWITCHES = (
     Switch("SOCCER_GA_PRIOR", _BOTH, "Soccer goals and assists start from the usual rate for the position.", group="soccer"),
     Switch("TENNIS_POP_SHRINK", _W, "Tennis: chances pulled toward the tour's usual scores (tp-shrink-1). Off for sports: its letters won less on settled props."),
     Switch("TENNIS_THIN_LEAN_CAP", _BOTH, "Tennis: a player with under 5 past matches at a stat is a Lean at most (tt-cap-1)."),
+    Switch("SCOUT_TENNIS_SIDES", _S, "Tennis: side and chance from the joint win model; shadow = off, c6 = half way.", value="c3"),
+    Switch("SPORTS_BOOK_AGREES_1222", _S, "NBA assists, rebounds, threes on Underdog keep their letter when the books agree (ba-1)."),
     Switch("SLIP_QUALITY_V2", _W, "Auto-build ranking, second version."),
     # ---- protection
     Switch("SCOUT_AI_SHIELD", _W, "Slows down and blocks automated attacks."),
@@ -140,4 +142,4 @@ def effective(process, env=None):
     """The admin read: this service's switches as on / off. Never the text of a value."""
     env = os.environ if env is None else env
     return {"service": process, "commit": env.get("RENDER_GIT_COMMIT", "")[:40],
-            "switches": [{"name": s.name, "on": env.get(s.name, "").strip().lower() in _ON, "what": s.what} for s in rows(process)]}
+            "switches": [{"name": s.name, "on": env.get(s.name, "").strip().lower() in _ON + (s.value,), "what": s.what} for s in rows(process)]}

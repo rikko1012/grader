@@ -6,7 +6,9 @@ from sports.tests.test_service import _auth, _get, svc  # noqa: F401  (svc = the
 # Turned on for this service by the owner on 2026-12-22; until then they were set only on cs2-scout, which never reads them.
 # TENNIS_POP_SHRINK stays off here: the same method's letters went 45-57 on settled props, the live ones 93-83.
 APPROVED = ["NBA_ASSISTS_CAL2", "TENNIS_THIN_LEAN_CAP"]
-START = APPROVED + ["SPORTS_CONTEXT_RECONCILE", "SPORTS_MARKET_FALLBACK", "SCOUT_BOARD_H2H", "CAL_TIER_1220"]
+VALUES = {"SCOUT_TENNIS_SIDES": "c3"}                   # models-1222: every other switch starts as "1"
+MODELS_1222 = ["SCOUT_TENNIS_SIDES", "SPORTS_BOOK_AGREES_1222"]
+START = APPROVED + MODELS_1222 + ["SPORTS_CONTEXT_RECONCILE", "SPORTS_MARKET_FALLBACK", "SCOUT_BOARD_H2H", "CAL_TIER_1220"]
 SOCCER = ["SOCCER_FM_ZERO_FILL", "SOCCER_GA_PRIOR", "SOCCER_FM_LINK_1203", "SOCCER_HALF_THIN_GUARD"]
 RENDER = ["SPORTS_AUDIT1215_ROSTER", "SPORTS_AUDIT1215_PP_COMPLETE", "SPORTS_UD_COMPLETE_1215", "SPORTS_AUDIT1215_FOTMOB_PENDING",
           "SPORTS_AUDIT1215_QUOTE_SEEN"]
@@ -21,7 +23,7 @@ def test_sports_starts_with_the_values_it_had_before_the_list():
         on_render = env.get("RENDER", "").strip().lower() == "true"
         got = dict(env)
         service.apply_default_flags(got)
-        assert got == {**dict.fromkeys(START + SOCCER + (RENDER if on_render else []), "1"), **env}, env
+        assert got == {**dict.fromkeys(START + SOCCER + (RENDER if on_render else []), "1"), **VALUES, **env}, env
         soccer = dict(env)
         flags.apply_soccer_live(soccer)                     # the GitHub history backfill sets only these
         assert soccer == {**dict.fromkeys(SOCCER, "1"), **env}, env
