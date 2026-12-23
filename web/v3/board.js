@@ -33,18 +33,20 @@
   /* audit-1215 #12: a book tab's own rows (Sleeper / Dabble ..., the hub's book-board read, batch "extra:...") are indexed apart and
      read by rowRecord only, so a graded row shows the stake its card prints; slips and Lines differ keep reading RECS */
   var XRECS = Object.create(null);
+  /* board-first-1222: rows drawn from the short first copy (detail.early) are read by rowRecord only: slips and Lines differ wait for the board */
+  var ERECS = Object.create(null);
   var recKey = function (r) { return [r.sport, r.offer.platform, r.offer.offer_id].join('|'); };
-  V.acceptBoard = function (sport, records) {
-    var prior = batches.get(sport), into = String(sport).indexOf('extra:') === 0 ? XRECS : RECS;
-    if (prior === records) return;
-    if (prior) prior.forEach(function (row) { delete into[recKey(row)]; });
-    batches.set(sport, records);
+  V.acceptBoard = function (sport, records, early) {
+    var was = batches.get(sport), prior = was && was.records, into = early ? ERECS : String(sport).indexOf('extra:') === 0 ? XRECS : RECS;
+    if (was && prior === records) return;
+    if (prior) prior.forEach(function (row) { delete was.into[recKey(row)]; });
+    batches.set(sport, {records: records, into: into});
     if (records) records.forEach(function (row) { into[recKey(row)] = row; });
     soon();
-    document.dispatchEvent(new CustomEvent('scout-v3-recs'));
+    if (!early) document.dispatchEvent(new CustomEvent('scout-v3-recs'));
   };
   V.rowRecord = function (tr) {
-    var k = tr.getAttribute('data-record'), r = RECS[k] || XRECS[k], rev = tr.getAttribute('data-offer-rev');
+    var k = tr.getAttribute('data-record'), r = RECS[k] || XRECS[k] || ERECS[k], rev = tr.getAttribute('data-offer-rev');
     return !r || (rev && rev !== String(r.offer.revision)) ? null : r;
   };
 
@@ -544,7 +546,7 @@
   document.addEventListener('scout-board-committed', function (e) {
     var d = e.detail;
     if (d && typeof d.sport === 'string' && (d.records === null || d.records instanceof Map))
-      V.acceptBoard(d.sport, d.records);
+      V.acceptBoard(d.sport, d.records, d.early === true);
   });
   document.dispatchEvent(new CustomEvent('scout-board-subscribed'));
   V.onHub(function (hub) {
