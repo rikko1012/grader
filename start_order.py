@@ -91,13 +91,18 @@ def boards_with_games(srv):
     """After NBA and NFL: the boards members were reading when the last process stopped, then every other sport that is switched on, one
     at a time, through the same shared read a member's request uses. A sport with no lines costs one short read."""
     import board_handoff
+    import league_ready
     import workspace_api as api
     if not any(os.environ.get(k, "").strip().lower() in ("1", "true", "yes", "on", "owner") for k in ("SPORTS_API", "SPORTS_UI")):
         return
     here = [s for s in ("soccer", "tennis") if os.getenv(f"SCOUT_{s.upper()}_ENABLED") == "1"] + list(api._new_on())
+    league_ready.used()
     for sport in [s for s in board_handoff.FIRST if s in here] + [s for s in here if s not in board_handoff.FIRST]:
         try:
-            api._adapter(sport).snapshot(srv, sport)
+            if sport in league_ready.LEAGUES and league_ready.on():
+                league_ready.refresh(srv, sport, api._ready_board, api._league_snapshot)      # up to the finished, compressed answer
+            else:
+                api._adapter(sport).snapshot(srv, sport)
         except Exception:                                # noqa: BLE001 - the member's own read says what is wrong
             pass
 

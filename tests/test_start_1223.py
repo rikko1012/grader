@@ -47,8 +47,10 @@ class Srv:
 
 @pytest.fixture
 def boards(monkeypatch):
+    import league_ready
     ws.reset()
     bh.reset()
+    league_ready.reset()
     workspace_expansion.reset()
     monkeypatch.setattr(self_audit, "enabled", lambda: False)
     monkeypatch.setattr(sq, "CACHE", {})
@@ -59,6 +61,7 @@ def boards(monkeypatch):
     yield
     ws.reset()
     bh.reset()
+    league_ready.reset()
     workspace_expansion.reset()
 
 
@@ -224,7 +227,9 @@ def test_the_route_says_try_again_in_a_moment(env, boards, monkeypatch, sport): 
         gate.set()
 
 
-def test_a_soccer_board_is_carried_over_too(env, boards, monkeypatch, tmp_path):  # noqa: F811
+@pytest.mark.parametrize("ready", ["1", "0"])
+def test_a_soccer_board_is_carried_over_too(env, boards, monkeypatch, tmp_path, ready):  # noqa: F811
+    monkeypatch.setenv("SCOUT_LEAGUES_READY", ready)                          # kept by league_ready, or the way of before
     monkeypatch.setenv("SCOUT_SOCCER_ENABLED", "1")
     monkeypatch.setattr(ws, "on", lambda h, q, owner: True)
     monkeypatch.setattr(workspace_api, "_v3_request", lambda h: True)
@@ -237,7 +242,9 @@ def test_a_soccer_board_is_carried_over_too(env, boards, monkeypatch, tmp_path):
     folder = tmp_path / "disk"
     folder.mkdir()
     assert [r["sport"] for r in bh.save(server, folder)] == ["soccer"]
+    import league_ready
     bh.reset()
+    league_ready.reset()
     server._RESULTS.clear()
     workspace_expansion._SNAP.clear()
     assert bh.load(folder) == ["soccer"] and bh.FIRST == ["soccer"]
@@ -253,7 +260,7 @@ def test_a_soccer_board_is_carried_over_too(env, boards, monkeypatch, tmp_path):
     assert time.time() - t0 < 5 and new[0] == 200 and new[1] == old[1] and new[2]["ETag"] == old[2]["ETag"]
     gate.set()
     t0 = time.time()
-    while "soccer" not in bh._DONE and time.time() - t0 < 10:
+    while not ("soccer" in bh._DONE or "soccer" in league_ready._READY) and time.time() - t0 < 10:
         time.sleep(.01)
     again = _route(env, monkeypatch, "soccer")
     assert again[1] == old[1] and bh.state()["kept"] == [] and bh.STATS["sent"] == 1

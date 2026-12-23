@@ -926,6 +926,11 @@ def origin(sport, body):
     return hit["src"] if hit and hit["body"] is body else body
 
 
+def forget_tail(sport):
+    """boards-1223: that answer was compressed and is kept that way (league_ready); the text is made again if somebody needs it."""
+    _OUT.pop((sport, "+"), None)
+
+
 def _tail(text, sport, base, now):
     dec, dump = json.JSONDecoder().raw_decode, json.JSONEncoder(separators=(",", ":"), ensure_ascii=True).encode
     out, last, n = [], 0, 0
@@ -971,12 +976,16 @@ def board_body(sport, body, book=None, wait=False, cut=0):
     key = (sport, book)
     hit = _OUT.get(key)
     if _made(hit, body):
+        hit["seen"] = time.time()                            # this board is still the current one
         return hit["body"]
     with _LOCK:
         lk = _LOCKS.setdefault(key, threading.Lock())
         old_ok = False
         if hit is not None and not (wait or _wait()):        # from the moment the next board arrived, not from when this one was made
-            old_ok = time.time() - hit.setdefault("next_at", time.time()) < SERVE_OLD_S
+            # boards-1223: and only a copy whose board was current moments ago. After a quiet hour the first reader was handed the
+            # board of an hour before.
+            old_ok = (time.time() - hit.setdefault("next_at", time.time()) < SERVE_OLD_S
+                      and time.time() - hit.get("seen", hit["at"]) < SERVE_OLD_S)
         kick = old_ok and key not in _BUSY
         if kick:
             _BUSY.add(key)

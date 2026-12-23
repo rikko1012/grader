@@ -6635,6 +6635,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, dict(__import__("self_audit").status(), every_prop=__import__("grade_every").state(),
                                            app_lists=__import__("workspace_listings").state(),
                                            boards_ready=__import__("workspace_ready").state(sys.modules[__name__]),
+                                           leagues_ready=__import__("league_ready").state(),
                                            start=__import__("start_order").state()),
                                  headers={"Cache-Control": "no-store"})
             if u.path == "/admin/diagnostics" and self.authed(q.get("token")):
@@ -8413,6 +8414,10 @@ if __name__ == "__main__":
     later.add("research", threading.Thread(target=start_research, daemon=True, name="research"), most=45)
     later.add("player search", lambda: hltv.search_players("a"), most=5)      # loads the HLTV player-search index in the background
     later.add("warm-start", threading.Thread(target=warm_start, daemon=True, name="warm-start"), done=lambda: WARM_START["finished"], most=120)
+    # boards-1223 (SCOUT_LEAGUES_READY): the other leagues' finished answers, one thread, one league at a time, only while the app is read
+    later.add("leagues-ready", threading.Thread(target=__import__("league_ready").warm_forever,
+                                                args=(sys.modules[__name__], workspace_api._ready_board, workspace_api._league_snapshot),
+                                                kwargs={"ready": lambda: WARM_START["finished"]}, daemon=True, name="leagues-ready"), most=1)
     # ab-warm-1210 (SCOUT_AUTOBUILD_WARM): Auto-build's shared slip table / CS2 pool / EV gate built in the background after boot and kept
     # warm, so the first member's Auto-build is not the one that pays ~20 s. Its own daemon thread: /health never waits for it.
     later.add("autobuild-warm", threading.Thread(target=__import__("workspace_api").autobuild_warm_forever, args=(sys.modules[__name__],), daemon=True, name="autobuild-warm"),
