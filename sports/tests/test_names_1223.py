@@ -49,7 +49,9 @@ def test_his_listed_row_names_club_and_opponent_not_a_combo(tmp_path, monkeypatc
     row = read(tmp_path, "nba")["books"][0]["rows"][0]
     assert row[5:9] == ["GSW", "SAS", "G", "points"] and row[14] == 0
     person.update(name="A One + B Two")
-    pp_slate.save_stream(tmp_path / "two.json", chunks(doc), NOW)
+    (tmp_path / "two").mkdir()
+    pp_slate.save_stream(tmp_path / "two" / pp_slate.FILE, chunks(doc), NOW)
+    assert read(tmp_path / "two", "nba")["books"][0]["rows"][0][14] == 1             # two people stay a combo
     assert names.key("Nikola Vu\u010devi\u0107") == names.key("Nikola Vucevic")
 
 
