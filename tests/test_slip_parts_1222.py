@@ -97,6 +97,13 @@ def test_a_held_or_0u_c_letter_never_fills_a_build(monkeypatch, scout):
     assert not doc["slips"] and doc["shortage"]
 
 
+def test_the_fill_has_its_own_off_switch(monkeypatch):
+    monkeypatch.setenv("SLIP_FILL_EMPTY", "0")
+    _board(monkeypatch, "ABCC")
+    doc = _gen(_opts(size=4, count=2))
+    assert not doc["slips"] and doc["shortage"]
+
+
 def test_the_members_filters_and_the_age_rule_still_apply(monkeypatch):
     _board(monkeypatch, "ABCC")
     assert not _gen(_opts(size=4, stats=("nba:points",)))["slips"]

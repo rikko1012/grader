@@ -106,6 +106,12 @@ def part_on(part):
     return quality_v2_on() and os.environ.get(V2_PARTS[part], "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+def fill_empty_on():
+    """SLIP_FILL_EMPTY (default ON, =0 leaves the build empty): a build with no slip may use pool's reserve legs."""
+    import os
+    return os.environ.get("SLIP_FILL_EMPTY", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 def research_grades():
     """The NBA / NFL letters a leg may have."""
     return RESEARCH_GRADES_V2 if part_on("c") else RESEARCH_GRADES

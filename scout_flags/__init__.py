@@ -102,6 +102,7 @@ SWITCHES = (
     Switch("SLIP_DROP_C", _W, "Auto-build leaves out NBA and NFL C letters unless a batch would be empty."),
     Switch("SLIP_SKIP_MARKETS", _W, "Auto-build leaves out the markets whose letters settled near a coin flip."),
     Switch("SLIP_BOOK_CHECK", _W, "Auto-build leaves out a side the sportsbooks price against."),
+    Switch("SLIP_FILL_EMPTY", _W, "An Auto-build that would be empty uses C letters and picks with a closer sportsbook price, and says so."),
     Switch("SLIP_RANK_C1", _W, "Auto-build never ranks a higher chance under a lower one."),
     # ---- protection
     Switch("SCOUT_AI_SHIELD", _W, "Slows down and blocks automated attacks."),

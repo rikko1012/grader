@@ -39,10 +39,12 @@ Dec 5-21). `back` = returned per 1.00 at the FULL payout table, all sizes weight
 
 - The one proven gain is ba-1 (next entry). Underdog pays about 0.82x on those picks, so more slips win but it is not shown to make money.
 - The Dec 5-21 dates had been looked at by earlier studies, so they are held out from the choice of rule, not unseen.
-- Off switches: SLIP_DROP_C, SLIP_SKIP_MARKETS, SLIP_BOOK_CHECK, SLIP_RANK_C1 (each `0`), or SLIP_QUALITY_V2=0 for all four. The ranking has no steady gain
+- Off switches: SLIP_DROP_C, SLIP_SKIP_MARKETS, SLIP_BOOK_CHECK, SLIP_RANK_C1, SLIP_FILL_EMPTY (each `0`), or SLIP_QUALITY_V2=0 for all four. The ranking has no steady gain
   by itself (Dec 5-21, without -> with: default page 75/474 -> 80/469, NBA Underdog 105/376 -> 114/376, NFL PrizePicks 12/50 -> 12/51); it stays, not proven.
+- The fill of an empty build is not in the table and not proven: the replay had 3 NBA PrizePicks builds it could fill, 1 of 24 slips won. It exists so a build with
+  enough games is not empty (saved Dec 22 board: NBA PrizePicks 4-picks 0 -> 8 slips), and the slip says so.
 - Not added: soccer saves on the skip list (letters 41/81, then 57/114; whole slips 71/302 -> 72/290), ue-1 (Auto-build using the same NBA sides as 0U Leans: ba-1
-  already gives them their letter, and no other Underdog stat carries that mark).
+  already gives assists, rebounds and threes their letter; the only other marked stat, points, stays out through sel-1).
 
 ## 2026-12-22 · ba-1 + tennis-live-1222: model switches set where forecasts are made (branch `claude/models-1222`, NOT deployed)
 
