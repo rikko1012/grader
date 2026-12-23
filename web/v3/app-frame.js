@@ -118,6 +118,8 @@
       root.toggleAttribute('data-af-wait', !ready && PHONE.matches);
       if (ready) early();
     }
+    if (V.offline) s = sc === 'board' ? V.offline : V.offline.split(' · ')[0];      /* app-live.js: no connection, and from when the lines on the board are */
+    head.classList.toggle('af-off', !!V.offline);
     var p = s.indexOf(' · ');
     two(head.lastChild, p > 0 ? s.slice(0, p) : s, p > 0 ? s.slice(p) : '');
     head.classList.toggle('af-one', !s);
@@ -130,6 +132,8 @@
       if (sc === 'board') requestAnimationFrame(function () { [$('hub-sports'), $('hub-platform')].forEach(function (r) { if (r) settle(r); }); });      /* placed while the board was hidden */
     }
   }
+
+  V.paintHead = paintHead;
 
   /* Apps, search, bell in that order; theme and help stay in the bar's markup (not shown) and are pressed from More */
   function orderEnd() {

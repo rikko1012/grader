@@ -280,3 +280,228 @@ def test_opened_from_the_home_screen_it_starts_with_outlines(phone):
             break
         p.wait_for_timeout(100)
     assert p.evaluate(look) == [['""', "242px", "visible"], ['""', "778px", "visible"]]
+
+
+# ---------------------------------------------------------------- Slips badge, the tab that is open
+def test_the_slips_badge_counts_picks_and_is_not_there_without(phone):
+    p = phone("/#/board?sport=nba")
+    badge = p.locator('.sc-v3-tabs [data-v3-nav="slips"] b')
+    assert not badge.is_visible()
+    add = p.locator('#hub-rows [data-hub="add"]:visible').first
+    add.click()
+    p.wait_for_function("(document.querySelector('.sc-v3-tabs [data-v3-count=\"slip\"]') || {}).textContent === '1'")
+    assert badge.is_visible() and badge.inner_text() == "1"
+    p.locator('.sc-v3-tabs [data-v3-nav="slips"]').click()
+    p.locator('#hub-studio-section [data-u="leg-x"]:visible').first.click()
+    p.wait_for_function("(document.querySelector('.sc-v3-tabs [data-v3-count=\"slip\"]') || {}).textContent !== '1'")
+    assert not badge.is_visible() and not p.errors
+
+
+def test_the_tab_that_is_open_runs_its_page_to_the_top(phone):
+    p = phone("/#/board?sport=nba")
+    long = "() => { const c = document.querySelector('#hub-center'); c.scrollTop = 260; return c.scrollTop; }"
+    for tab in ("board", "slips", "edge", "picks"):
+        t = p.locator(f'.sc-v3-tabs [data-v3-nav="{tab}"]')
+        if tab != "board":
+            t.click()
+            p.wait_for_function(f"document.querySelector('.sc-v3-tabs [data-v3-nav=\"{tab}\"]').getAttribute('aria-current') === 'page'")
+        if tab == "slips":
+            p.locator('.h-studio-tabs [data-id="build"]').click()
+        p.wait_for_timeout(300)
+        if p.evaluate(long) > 40:
+            p.wait_for_timeout(200)
+            t.click()
+            p.wait_for_function("document.querySelector('#hub-center').scrollTop === 0")
+        else:
+            assert tab in ("edge", "picks")                                   # nothing to scroll there in this fixture
+    assert not p.errors
+
+
+# ---------------------------------------------------------------- without a connection, and back
+class Boards:
+    """what the page asks for its boards and what it gets: .asked = [(sport, held mark)]; .rows(doc) may change an answer; .mode"""
+
+    def __init__(self, clock=True):
+        self.asked, self.mode, self.change, self.clock = [], "ok", None, clock
+
+    def __call__(self, p):
+        if self.clock:
+            p.context.clock.install()
+        else:                                                                 # a phone that sleeps: its timers stand still, the time of day goes on
+            p.add_init_script("{ const now = Date.now.bind(Date); window.__later = 0; Date.now = () => now() + window.__later; }")
+        p.route("**/api/upgrade/board*", self.answer)
+
+    def answer(self, route):
+        q = route.request
+        mark = q.headers.get("if-none-match")
+        self.asked.append((q.url.rpartition("sport=")[2] if "sport=" in q.url else "cs2", mark))
+        if self.mode == "lost":
+            return route.abort("connectionrefused")
+        if self.mode == "gate":                                               # the proxy in front of a server that is not there
+            return route.fulfill(status=502, content_type="text/html", body="<h1>Bad Gateway</h1>")
+        if self.mode == "busy":
+            return route.fulfill(status=500, content_type="application/json", body='{"error":"read failed"}')
+        if not self.change:
+            return route.fallback()
+        r = route.fetch(headers={k: v for k, v in q.headers.items() if k != "if-none-match"})
+        doc = r.json()
+        self.change(doc)
+        route.fulfill(status=200, content_type="application/json", headers={"ETag": '"changed"'}, body=json.dumps(doc))
+
+
+ROWS = "[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(r => r.dataset.record)"
+LINE = "document.querySelector('.af-s').textContent"
+
+
+def minutes(p, n):
+    for _ in range(int(n * 2)):
+        p.clock.fast_forward(30000)
+        p.wait_for_timeout(250)
+
+
+def test_without_a_connection_the_last_board_stays_and_it_comes_back_by_itself(phone):
+    b = Boards()
+    p = phone("/#/board?sport=nba", setup=b)
+    rows, line = p.evaluate(ROWS), p.evaluate(LINE)
+    assert rows and "Offline" not in line
+    p.context.set_offline(True)
+    b.mode = "lost"
+    p.wait_for_function(f"/^Offline · from \\d+:\\d\\d\\s[AP]M$/.test({LINE})")
+    minutes(p, 5)
+    assert p.evaluate(ROWS) == rows and p.locator("#hub-empty").is_hidden() and not p.locator("#hub-sources p").count()
+    assert p.evaluate("[...document.querySelectorAll('.sc-v3-tabs [data-v3-nav],.sc-v3-tabs [data-v3]')].filter(n => n.getClientRects().length).length") == 5
+    p.locator("#u-hub .h-refresh").first.dispatch_event("click")             # what a pull presses: it ends, nothing is lost
+    p.wait_for_function("document.querySelector('#u-hub .h-refresh').getAttribute('aria-busy') === 'false'")
+    assert p.evaluate(ROWS) == rows and p.locator(".af-say").inner_text().startswith("No connection. The lines on screen are from ")
+    p.locator('.sc-v3-tabs [data-v3-nav="picks"]').click()                   # said on every screen, also those with a title alone
+    p.wait_for_function("document.querySelector('.af-t').textContent === 'My picks'")
+    assert p.locator(".af-s").is_visible() and p.locator(".af-s").inner_text().startswith("Offline")
+    p.locator('.sc-v3-tabs [data-v3-nav="board"]').click()
+    p.wait_for_function("!document.querySelector('#hub-board-section').hidden")
+    p.wait_for_timeout(400)
+    b.mode, b.asked = "ok", []
+    p.context.set_offline(False)
+    p.wait_for_function(f"!{LINE}.startsWith('Offline')")
+    p.wait_for_function("document.querySelector('#u-hub .h-refresh').getAttribute('aria-busy') === 'false'")
+    p.wait_for_timeout(300)
+    assert len(b.asked) == 1 and b.asked[0][0] == "nba" and b.asked[0][1]     # one question, with the mark of the copy it holds
+    assert p.evaluate(ROWS) == rows and p.locator(".af-say").inner_text() == "Connected again." and not p.errors
+
+
+@pytest.mark.parametrize("how", ["lost", "gate"])
+def test_a_server_out_of_reach_is_found_again(phone, how):
+    b = Boards()
+    p = phone("/#/board?sport=nba", setup=b)
+    rows = p.evaluate(ROWS)
+    b.mode = how
+    p.route("**/site.webmanifest", lambda route: route.fulfill(status=200, body="{}") if b.mode == "ok" else route.abort("connectionrefused") if how == "lost" else route.fulfill(status=502, content_type="text/html", body="<h1>Bad Gateway</h1>"))
+    minutes(p, 2.5)                                                           # the page asks for the NBA every two minutes
+    p.wait_for_function(f"{LINE}.startsWith('Offline')")
+    minutes(p, 3)
+    assert p.evaluate(ROWS) == rows
+    b.mode = "ok"
+    minutes(p, 1)
+    p.wait_for_function(f"!{LINE}.startsWith('Offline')")
+    assert p.evaluate(ROWS) == rows and not p.errors
+
+
+def test_a_server_that_answers_with_an_error_is_not_offline(phone):
+    b = Boards()
+    p = phone("/#/board?sport=nba", setup=b)
+    b.mode = "busy"
+    minutes(p, 1.5)
+    assert len(b.asked) > 1 and "Offline" not in p.evaluate(LINE)             # the page's own words for that, as on the site
+
+
+# ---------------------------------------------------------------- back from the background
+SLEEP = """on => { Object.defineProperty(document, 'hidden', {configurable: true, get: () => on}); Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => on ? 'hidden' : 'visible'});
+  document.dispatchEvent(new Event('visibilitychange')); if (!on) { window.dispatchEvent(new Event('focus')); window.dispatchEvent(new Event('online')); } }"""
+
+
+def nap(p, ms):
+    p.evaluate(SLEEP, True)
+    p.evaluate("ms => { window.__later += ms; }", ms)
+    p.evaluate(SLEEP, False)
+
+
+def test_it_wakes_up_with_fresh_lines_once(phone):
+    b = Boards(clock=False)
+    p = phone("/#/board?sport=nba", setup=b)
+    p.wait_for_timeout(500)
+    for asleep, wanted in ((20000, 0), (70000, 1), (400000, 1)):              # the site reads the NBA every two minutes; the app after one minute away
+        b.asked = []
+        nap(p, asleep)
+        p.wait_for_timeout(900)
+        assert len(b.asked) == wanted and all(m for _, m in b.asked), (asleep, b.asked)
+        assert "Offline" not in p.evaluate(LINE)
+    assert not p.errors
+
+
+def without(rows):
+    """the board without the players of these rows"""
+    def change(doc):
+        gone = {r["player"]["key"] for r in doc["records"] if "|".join((r["sport"], r["offer"]["platform"], str(r["offer"]["offer_id"]))) in rows}
+        assert gone
+        doc["records"] = [r for r in doc["records"] if r["player"]["key"] not in gone]
+    return change
+
+
+FOLLOW = """id => { const row = () => [...document.querySelectorAll('#hub-rows>tr[data-record]')].find(r => r.dataset.record === id); window.__tops = [];
+  const c = document.querySelector('#hub-center'), look = () => { const r = row(); window.__tops.push(r ? Math.round(r.getBoundingClientRect().top) : null); window.__f = requestAnimationFrame(look); }; look(); }"""
+
+
+def test_new_lines_above_do_not_push_the_row_being_read(phone):
+    b = Boards(clock=False)
+    p = phone("/#/board?sport=nba", setup=b, h=568)
+    ids = p.evaluate(ROWS)
+    p.evaluate("id => { const c = document.querySelector('#hub-center'), r = [...document.querySelectorAll('#hub-rows>tr[data-record]')].find(n => n.dataset.record === id); c.scrollTop += r.getBoundingClientRect().top - 260; }", ids[3])
+    p.wait_for_timeout(500)
+    p.evaluate(FOLLOW, ids[3])
+    p.wait_for_timeout(100)
+    b.change = without(ids[:2])                                               # two rows above it leave the board while the app is away
+    nap(p, 90000)
+    p.wait_for_function("n => document.querySelectorAll('#hub-rows>tr[data-record]').length === n", arg=len(ids) - 2)
+    p.wait_for_timeout(400)
+    tops = p.evaluate("(cancelAnimationFrame(window.__f), window.__tops)")
+    assert None not in tops and max(tops) - min(tops) <= 1, sorted(set(tops))
+    # at the top of the list nothing is held: the newest rows are what is wanted there
+    p.evaluate("document.querySelector('#hub-center').scrollTop = 0")
+    p.wait_for_timeout(300)
+    b.change = None
+    nap(p, 90000)
+    p.wait_for_function("n => document.querySelectorAll('#hub-rows>tr[data-record]').length === n", arg=len(ids))
+    p.wait_for_timeout(300)
+    assert p.evaluate("document.querySelector('#hub-center').scrollTop") == 0 and p.evaluate(ROWS)[0] == ids[0] and not p.errors
+
+
+# ---------------------------------------------------------------- the keyboard
+KEYS = """window.__eye = new (class extends EventTarget { constructor() { super(); this.width = innerWidth; this.height = 778; this.offsetTop = 0; this.offsetLeft = 0; this.pageTop = 0; this.scale = 1; } })();
+  Object.defineProperty(window, 'visualViewport', {configurable: true, get: () => window.__eye});"""
+KEYBOARD = "h => { window.__eye.height = 778 - h; window.__eye.dispatchEvent(new Event('resize')); }"
+
+
+def test_the_keyboard_never_covers_the_field_it_types_into(phone):
+    p = phone("/#/board?sport=nba", setup=lambda p: p.add_init_script(KEYS))
+    p.locator('.sc-v3-bar [data-v3="search"]').click()
+    p.wait_for_function("document.activeElement.id === 'hub-q'")
+    p.evaluate(KEYBOARD, 336)
+    q = p.locator("#hub-q").bounding_box()
+    assert 52 <= q["y"] and q["y"] + q["height"] < 200                        # the board's search is at the top, whatever opens below
+    p.evaluate("document.querySelector('#hub-center').scrollTop = 1e6")
+    p.wait_for_timeout(300)
+    last = p.evaluate("Math.max(...[...document.querySelectorAll('#hub-rows>tr[data-record],#hub-pagination')].filter(n => n.getClientRects().length).map(n => n.getBoundingClientRect().bottom))")
+    assert last <= 778 - 336 + 8                                              # and the end of the list comes out from under the keys
+    p.evaluate("document.activeElement.blur()")
+    p.evaluate(KEYBOARD, 0)
+    p.wait_for_function("!document.documentElement.hasAttribute('data-af-kb')")
+    p.goto(p.url.split("#")[0] + "#/slips?tab=build")
+    p.locator('#hub-build-modes button:has-text("Build around a pick")').click()
+    f = p.locator("#hub-build-q")
+    f.wait_for(state="visible")
+    f.evaluate("n => { const c = document.querySelector('#hub-center'); c.scrollTop += n.getBoundingClientRect().bottom - 700; n.focus({preventScroll: true}); }")
+    assert f.bounding_box()["y"] > 778 - 336
+    p.evaluate(KEYBOARD, 336)
+    p.wait_for_timeout(200)
+    box = f.bounding_box()
+    assert 52 < box["y"] and box["y"] + box["height"] <= 778 - 336 and not p.errors, box
+

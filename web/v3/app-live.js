@@ -1,7 +1,10 @@
 /* app-live.js (app-native-1223): what the installed app remembers and how it stays current. Runs only under html[data-app-feel]
    (ui_v3.APP_MARK: the iPhone app, or a page opened from the home screen). It reads what the page shows and presses the page's own
-   controls; it makes no request of its own and changes no number.
+   controls; it changes no number.
      1. the last sport, app and tab are kept on this phone (app-open.js brings them back)
+     2. without a connection the last board stays on screen, the header says since when, and it is read again when the connection is back
+     3. back from the background after more than a minute: fresh lines, and the row being read stays where it is
+     4. the keyboard never covers the field it types into
    The first frame (app-first.html, only in the iPhone app's own page) goes when this file, the last of the bundle, has run. */
 (function () {
   'use strict';
@@ -45,7 +48,6 @@
     W.addEventListener('hashchange', soon);
     W.addEventListener('popstate', soon);
     W.addEventListener('pagehide', keep);
-    D.addEventListener('visibilitychange', function () { if (D.hidden) keep(); });
     back();
   });
   /* what the address cannot say: the Form view is one more press on the board. (A sport that is out of season or an app that lists nothing
@@ -63,6 +65,155 @@
     }
     ['pointerdown', 'keydown'].forEach(function (k) { W.addEventListener(k, stop, true); });      /* the member is choosing: nothing else moves */
     look();
+  }
+
+  /* ---------------------------------------------------------------- 2. no connection */
+  /* Only a board read that gets no answer, twice, counts, or the phone itself saying so: a server that answers, whatever it says, is
+     handled by the page as on the site. The page asks for a board with the mark of the copy it holds (If-None-Match); without a
+     connection that copy is still the last one there is, so the answer is "not changed" and nothing on screen goes away. */
+  var ask = W.fetch, off = 0, good = D.querySelector('#hub-rows [data-record]') ? Date.now() : 0, asked = {}, next = 0, gap = 0, voice = null;
+  var BOARD = /^\/api\/upgrade\/board(?:\?(?:.*&)?sport=([a-z0-9]+)|\?|$)/;
+  function wait(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
+  /* what the proxy says in place of a server that is not there is no answer either (the server's own words are always JSON) */
+  function real(p) { return p.then(function (r) { if (r.status > 501 && !/json/.test(r.headers.get('Content-Type') || '')) throw r; return r; }); }
+  function say(t) {
+    if (!voice) { voice = D.createElement('div'); voice.className = 'af-say'; voice.setAttribute('role', 'status'); D.body.appendChild(voice); }
+    voice.classList.toggle('is-off', !!off);
+    voice.textContent = t;
+  }
+  function up(board) {
+    if (board) good = Date.now();
+    if (!off) return;
+    off = 0; clearTimeout(next); V.offline = '';
+    if (V.paintHead) V.paintHead();
+    say('Connected again.');
+    if (board) return;
+    fresh();
+    /* whatever else on the screen had to give up asks again, by its own button */
+    [].forEach.call(D.querySelectorAll('#u-hub [data-hub="detail-retry"],#u-hub [data-hub="record-retry"],#u-hub [data-hub="refresh-markets"]'), function (n) { if (n.getClientRects().length) n.click(); });
+  }
+  function down() {
+    if (off) return;
+    off = Date.now(); gap = 8000;
+    var at = good ? new Date(good).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) : '';
+    V.offline = 'Offline' + (at ? ' \u00b7 from ' + at : '');
+    if (V.paintHead) V.paintHead();
+    say('No connection.' + (at ? ' The lines on screen are from ' + at + '.' : ''));
+    knock();
+  }
+  /* the phone has a network but the server was out of reach: one small question, less and less often, until it answers */
+  function knock() {
+    clearTimeout(next);
+    next = setTimeout(function () {
+      if (!off) return;
+      if (D.hidden || navigator.onLine === false) { knock(); return; }
+      real(ask.call(W, '/site.webmanifest', {cache: 'no-store'})).then(function () { up(); }, function () { gap = Math.min(gap * 1.5, 45000); knock(); });
+    }, gap + Math.random() * 2000);
+  }
+  W.fetch = function (url, how) {
+    var p = ask.apply(W, arguments), path = typeof url === 'string' ? url.replace(location.origin, '') : '';
+    if (path.charAt(0) !== '/' || path.charAt(1) === '/') return p;
+    var board = BOARD.exec(path);
+    if (board) asked[board[1] || 'cs2'] = Date.now();
+    if (!board || !how || !how.headers || !how.headers['If-None-Match']) { real(p).then(function () { up(!!board); }, function () {}); return p; }
+    function ok(r) { up(true); return r; }
+    function same() { down(); return new Response(null, {status: 304}); }
+    return real(off ? Promise.race([p, wait(4000).then(function () { throw 0; })]) : p).then(ok, function () {
+      if (off || navigator.onLine === false) return same();
+      /* one lost answer is no lost connection (a phone that wakes up loses what was under way): once more, then it is */
+      return wait(1200).then(function () {
+        var stop = new AbortController(), t = setTimeout(function () { stop.abort(); }, 8000);
+        return real(ask.call(W, url, Object.assign({}, how, {signal: stop.signal}))).then(function (r) { clearTimeout(t); return ok(r); });
+      }).catch(same);
+    });
+  };
+  D.addEventListener('scout-board-committed', function (e) { if (!off && e.detail && e.detail.records) good = Date.now(); });      /* the page's first read is under way before this file */
+  W.addEventListener('offline', down);
+  W.addEventListener('online', function () { if (off) up(); });
+  if (navigator.onLine === false) down();
+
+  /* ---------------------------------------------------------------- 3. back from the background */
+  /* The page's own reading goes first (it asks for the boards that are due). A board on screen it did not ask for is asked for by its
+     Refresh, which never doubles a read that is under way. */
+  function fresh() {
+    var from = Date.now();
+    setTimeout(function () {
+      var b = D.querySelector('#u-hub .h-refresh'), sec = $('hub-board-section'), on = pressed('#hub-sports [data-id][aria-pressed="true"]', 'data-id');
+      if (D.hidden || !b || !sec || sec.hidden) return;
+      var want = on !== 'all' ? [on] : [].map.call(D.querySelectorAll('#hub-sports [data-id]'), function (n) { return n.getAttribute('data-id'); }).filter(function (k) { return k !== 'all'; });
+      if (want.some(function (k) { return !(asked[k] >= from); })) b.click();
+    }, 0);
+  }
+  var away = 0;
+  D.addEventListener('visibilitychange', function () {
+    if (D.hidden) { away = Date.now(); keep(); return; }
+    if (away && Date.now() - away > 60000) fresh();
+    away = 0;
+  });
+  /* new lines above the row being read push it nowhere (an iPhone does not hold a list by itself). Only for what arrives by itself:
+     a sort, a filter or a finger moves the list as ever. */
+  V.onHub(function () {
+    var list = $('hub-center'), sec = $('hub-board-section'), rows = $('hub-rows'), seen = null, due = 0, acted = 0, own = false, finger = false;
+    if (!list || !sec || !rows || !W.MutationObserver) return;
+    function look() {
+      due = 0; seen = null;
+      if (finger || sec.hidden || list.scrollTop < 40) return;
+      var box = list.getBoundingClientRect(), x = box.left + box.width / 2, n = null, out = [], part = [];
+      function at(y) { var e = D.elementFromPoint(x, y); return e && e.closest('#hub-rows>tr[data-record]'); }
+      for (var y = box.top + 8; !n && y < box.bottom; y += 60) n = at(y);
+      for (; n && out.length < 4; n = n.nextElementSibling) {
+        var t = n.dataset.record ? n.getBoundingClientRect().top : box.bottom;
+        if (n.dataset.record) (at(t + 6) === n ? out : part).push([n, n.dataset.record, t]);       /* a row that shows its head comes before one that is half away */
+      }
+      out = out.concat(part);
+      if (out.length) seen = out;
+    }
+    function later() { clearTimeout(due); due = setTimeout(look, 160); }
+    list.addEventListener('scroll', function () {
+      if (!own) seen = null;                                      /* it moves: what stood where is no longer known */
+      own = false;
+      later();
+    }, {passive: true});
+    list.addEventListener('touchstart', function () { finger = true; }, {passive: true});
+    ['touchend', 'touchcancel'].forEach(function (k) { list.addEventListener(k, function (e) { finger = e.touches.length > 0; later(); }, {passive: true}); });
+    ['pointerdown', 'click', 'keydown', 'input', 'change'].forEach(function (k) { D.addEventListener(k, function (e) { if (e.isTrusted) acted = Date.now(); }, {capture: true, passive: true}); });
+    function hold() {
+      if (!seen || finger) return;
+      if (Date.now() - acted < 700) { later(); return; }
+      for (var i = 0; i < seen.length; i++) {
+        var r = seen[i], n = r[0].parentNode === rows ? r[0] : rows.querySelector('tr[data-record="' + CSS.escape(r[1]) + '"]');
+        if (!n) continue;
+        var d = n.getBoundingClientRect().top - r[2];
+        if (Math.abs(d) > .5) { list.scrollTop += d; own = true; }
+        seen = [[n, r[1], r[2]]];                                /* the next answer, a moment later, holds the same row */
+        break;
+      }
+      later();
+    }
+    /* rows that come, go or change places; and whatever gets taller or shorter above (it is told after the layout, before the picture) */
+    new MutationObserver(function (l) { if (seen && l.some(function (m) { return m.target === rows || !rows.contains(m.target); })) hold(); }).observe(sec, {childList: true, subtree: true});
+    if (W.ResizeObserver) new ResizeObserver(hold).observe(sec);
+  });
+
+  /* ---------------------------------------------------------------- 4. the keyboard */
+  /* the room it takes is added under the list or the sheet, and a field that is still under it is brought up. The search of the board is
+     at the top and never moves (app-feel.js). */
+  var eye = W.visualViewport;
+  function field() { var n = D.activeElement; return n && (n.nodeName === 'TEXTAREA' || n.nodeName === 'INPUT' && !/^(?:checkbox|radio|range|button|submit|file)$/.test(n.type)) ? n : null; }
+  function room() {
+    var n = field(), h = n ? Math.round(root.clientHeight - eye.height * (eye.scale || 1)) : 0;
+    if (h < 80) h = 0;
+    if (root.hasAttribute('data-af-kb') !== !!h || h) { root.toggleAttribute('data-af-kb', !!h); root.style.setProperty('--af-kb', h + 'px'); }
+    if (!h || n.id === 'hub-q') return;
+    var r = n.getBoundingClientRect(), low = r.bottom + 12 - (eye.offsetTop + eye.height), box = n.parentElement;
+    if (low <= 0) return;
+    while (box && !(box.scrollHeight > box.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+    if (box) box.scrollTop += low;
+  }
+  if (eye) {
+    eye.addEventListener('resize', room);
+    D.addEventListener('focusin', function () { if (root.hasAttribute('data-af-kb')) requestAnimationFrame(room); });
+    D.addEventListener('focusout', function () { setTimeout(room, 60); });
   }
 
   if (W.scoutFirstLook) W.scoutFirstLook();

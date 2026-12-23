@@ -3,6 +3,13 @@
    One header (52) + one block of board controls (44 + 44 + 40) = the first card at 188px. The prop cards and the player card's own
    content are not touched. #u-hub#u-hub: the page's own phone rules carry up to two ids and many attributes. Markup: app-frame.js. */
 html[data-app-feel] :is(.af-title,.af-info,.af-cardbar){display:none}
+html[data-app-feel] .sc-v3-tabs.sc-v3-tabs b.af-none{display:none}                                          /* the count on Slips stands there only with picks, at every width */
+html[data-app-feel] .af-say{position:fixed;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* a tablet has no line in the header for it: the same words stand over the page */
+@media (min-width:761px){html[data-app-feel] .af-say.is-off{z-index:121;top:calc(env(safe-area-inset-top,0px) + 12px);left:50%;width:auto;height:auto;padding:9px 16px;border:1px solid #ffc85c66;border-radius:99px;background:#1b1509;color:#ffd98f;font:600 13px/1.3 var(--sc-font,inherit);clip-path:none;transform:translateX(-50%);pointer-events:none}}
+/* the keyboard is up (app-live.js): what lies under it can be scrolled into sight */
+html[data-app-feel][data-af-kb] #u-hub#u-hub #hub-center{padding-bottom:calc(var(--af-kb) + 16px)!important}
+html[data-app-feel][data-af-kb] body dialog.rx-sheet .rx-inner{padding-bottom:calc(var(--af-kb) + 16px)!important}
 @media (max-width:760px){
 html[data-app-feel]{--sc-top-h:52px;--af-tabs:calc(54px + env(safe-area-inset-bottom));--af-line:color-mix(in srgb,var(--sc-text) 9%,transparent);--af-lit:var(--pg-left,var(--sc-accent))}
 html[data-app-feel] body.sc-v3-shell{padding-top:52px;padding-bottom:var(--af-tabs)}
@@ -30,6 +37,7 @@ html[data-app-feel] .sc-v3-bar :is(.af-t,.af-s)>span:first-child{max-width:100%;
 html[data-app-feel] .sc-v3-bar .af-t{height:20px;font:700 17px/20px PGBoardDisplay,var(--pg-title,var(--sc-font));letter-spacing:-.03em;color:#f6faff}
 html[data-app-feel] .sc-v3-bar .af-s{height:15px;margin-top:1px;font:500 12px/15px var(--sc-font);color:#bddaf5;font-variant-numeric:tabular-nums}
 html[data-app-feel] .sc-v3-bar .af-title.af-one .af-s{display:none}
+html[data-app-feel] .sc-v3-bar .af-title.af-off .af-s{color:#ffc85c}
 html[data-app-feel] .sc-v3-bar .af-title.af-one .af-t{height:24px;font-size:19px;line-height:24px}
 html[data-app-feel] .sc-v3-bar.sc-app .sc-appbar__end{flex:none;display:flex;align-items:center;gap:0;margin:0}
 html[data-app-feel] .sc-v3-bar.sc-app .sc-appbar__end>.sc-iconbtn{display:grid;place-items:center;flex:none;width:44px;min-width:44px;height:44px;padding:0;border:0;border-radius:12px;background:none;box-shadow:none;color:#dcebfa}
@@ -215,7 +223,6 @@ html[data-app-feel][data-af-boot] .sc-v3-tabs.sc-app a[data-v3-nav=edge][hidden]
 html[data-app-feel][data-af-boot] .sc-v3-tabs.sc-app a[data-v3-nav=record]{display:none!important}
 html[data-app-feel] .sc-v3-tabs.sc-app .sc-nav__n:empty{display:none}
 html[data-app-feel] .sc-v3-tabs.sc-app b[data-v3-count=slip]{position:absolute;top:4px;left:calc(50% + 5px);box-sizing:border-box;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--af-lit);color:#04131D;font:700 11px/17px var(--sc-font);text-align:center}
-html[data-app-feel] .sc-v3-tabs.sc-app b.af-none{display:none}
 html[data-app-feel] .sc-v3-tabs.sc-app a.af-dot::after{content:"";position:absolute;top:8px;left:calc(50% + 11px);width:7px;height:7px;border-radius:50%;background:var(--af-lit)}
 html[data-app-feel] #u-hub#u-hub .h-pop{bottom:var(--af-tabs)}
 

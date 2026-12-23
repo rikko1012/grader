@@ -432,9 +432,24 @@
         var b = detail.querySelector('[data-hub="card-close"]');
         if (b) { e.preventDefault(); e.stopImmediatePropagation(); note(); b.click(); return true; }
       }
-      center.scrollTo({top: 0, behavior: still() ? 'auto' : 'smooth'});
+      toTop();
       return false;
     }};
+    /* a page that gets shorter on the way (Auto-build gives way to My slip) stops the engine's own run: it is started again */
+    var run0 = 0;
+    function toTop() {
+      var was = -1, again = 0;
+      function go() { center.scrollTo({top: 0, behavior: still() || again > 2 ? 'auto' : 'smooth'}); }
+      clearInterval(run0);
+      go();
+      run0 = setInterval(function () {
+        var y = center.scrollTop;
+        if (y <= 0 || again > 3) { clearInterval(run0); return; }
+        if (y === was) { again++; go(); }
+        was = y;
+      }, 70);
+    }
+    on(center, 'touchstart', function () { clearInterval(run0); });
     change = function (list) {
       var gone = null, id = page(), moved = id !== at, now = !panel.hidden;
       list.forEach(function (r) { if (r.target === detail && r.removedNodes.length) gone = r.removedNodes; });
