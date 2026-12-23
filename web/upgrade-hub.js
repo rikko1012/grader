@@ -170,14 +170,39 @@ export function mount(C) {
     // A sport switch is one atomic board replacement. Only reconcile within
     // a sport, where keeping an unchanged prop connected protects a press.
     const switching=box.__sport!==H.sport,had=new Map();
+  /* speed-1222 (SCOUT_FAST_PAGES): the row's "UD · 3m" is the only text of a row that changes with the clock alone, so every minute
+     no row matched its last signature and a refresh rebuilt all 40 cards, also when the server answered "unchanged". The age is now
+     left out of the signature (AGE_CUT stands in for it there) and a kept row's age text is updated in place, the same characters a
+     rebuild would print. A row whose line cell is not the expected shape is rebuilt, as before. */
+  const AGE_CUT='\u0001';let ageCut=null;
+  const ageWord=r=>age(r.offer.seen_at).replace(' ago','').replace('Just now','now').replace('Time unavailable','—');
+  const rowAge=r=>{const a=ageWord(r);if(ageCut){ageCut.push(a);return AGE_CUT;}return esc(a);};
+  function rowPart(r,html){
+    if(!FAST)return boardPart(html(),r);
+    ageCut=[];let cut,ages;
+    try{cut=html();}finally{ages=ageCut;ageCut=null;}
+    let i=0;const p=boardPart(cut.split(AGE_CUT).map((x,j)=>j?esc(ages[i++])+x:x).join(''),r);
+    p.sig=cut+(r?'\u0000'+r.scout.units+'|'+r.offer.revision:'');p.ages=ages;
+    return p;
+  }
+  /* the kept row's own "BOOK · age" text (the line cell's first small; v3 keeps it as the accessible copy). false = not that shape */
+  function tickAge(nodes,was,now){
+    if(was.length!==1||now.length!==1||nodes.length!==1)return false;
+    const t=nodes[0].querySelector?.('td.h-c-line>small')?.firstChild,a=' · '+was[0];
+    if(!t||t.nodeType!==3||t.nodeValue.split(a).length!==2)return false;
+    t.nodeValue=t.nodeValue.replace(a,' · '+now[0]);
+    return true;
+  }
     const changed=n=>n.parentNode!==box||n.__changed||
       (n.hasAttribute('data-prop')&&n.querySelector('.h-player')?.dataset.id!==n.dataset.record);
     if(!switching)for(const p of box.__parts||[]){
       if(p.nodes.some(changed))continue;
       const l=had.get(p.sig);if(l)l.push(p);else had.set(p.sig,[p]);
     }
-    const next=[],fresh=[];
-    for(const p of parts){const old=had.get(p.sig)?.shift(),q={sig:p.sig,nodes:old?old.nodes:[]};if(!old)fresh.push([q,p.html]);next.push(q);}
+    const next=[],fresh=[],aged=[];
+    for(const p of parts){let old=had.get(p.sig)?.shift();
+      if(old&&p.ages&&String(p.ages)!==String(old.ages||'')){if(old.ages&&tickAge(old.nodes,old.ages,p.ages))aged.push(old.nodes[0]);else old=null;}
+      const q={sig:p.sig,nodes:old?old.nodes:[],ages:p.ages};if(!old)fresh.push([q,p.html]);next.push(q);}
     if(fresh.length){                                          /* one parse for every new row; a marker row ends each part */
       const t=document.createElement('template');t.innerHTML='<table><tbody>'+fresh.map(([,h])=>h+'<tr data-cut></tr>').join('')+'</tbody></table>';
       let i=0;for(const tr of [...t.content.firstChild.tBodies[0].rows]){if(tr.hasAttribute('data-cut'))i++;else fresh[i][0].nodes.push(tr);}
@@ -199,6 +224,7 @@ export function mount(C) {
   const filterKeys = ['minGrade','sport','book','q','side','sort','sortDir','stat','league','game','onlyDiff','watched','freshOnly','soonOnly','movedOnly'];
   const gradeOrder = ['B-','B','B+','A-','A','A+'];
   /* Codex decision 4 (2026-12-03): a letter counts only on a side the app offers - a row whose Grader side is not offered (or whose
+    if(aged.length)document.dispatchEvent(new CustomEvent('scout-row-age',{detail:{rows:aged}}));   /* v3 prints its own copy of that text */
      offered side the model does not favour, os-3 scout.offer_fact) has no pick, so Minimum grade never lists it as one */
   const pickOn=r=>!(r.scout.offer_fact&&r.scout.offer_fact.actionable===false)&&!((r.scout.side==='over'||r.scout.side==='under')&&r.offer[r.scout.side]&&r.offer[r.scout.side].offered===false);
   const gradeMatches = (r,minimum) => !minimum||minimum==='all'||(gradeOrder.includes(minimum)&&!r.scout.hold&&pickOn(r)&&gradeOrder.indexOf(r.scout.grade)>=gradeOrder.indexOf(minimum));
@@ -1421,7 +1447,7 @@ export function mount(C) {
       <td class="h-c-watch"><button class="h-star" data-hub="watch" data-id="${k}" aria-label="Watch ${name}" aria-pressed="${watched}">${watched?'★':'☆'}</button></td>
       <td class="h-c-player${['cs2','lol'].includes(r.sport)?'':' h-c-names'+(['nba','nfl'].includes(r.sport)?' h-nba-nfl'+(String(r.player.name||'').length>24?' h-long-name':''):'')}">${faceOf(r,32)}<button class="h-player" data-hub="expand" data-id="${k}" aria-haspopup="dialog" aria-expanded="${open}"><b>${name}</b><small>${rowRole(r)}<span class="h-vs">${esc(r.player.team)}${esc(vs)}</span><i>${SPORTS[r.sport]}</i></small></button>${H.research?.desktopTile?.(r)||''}</td>
       <td class="h-c-market"><div class="h-mcell"><div><b title="${esc(r.market.stat_label)}">${esc(r.market.stat_label)}</b><small>${esc(r.market.period_label)}</small><small class="h-m-vs" aria-hidden="true"> · ${esc(r.player.team)}${r.player.opponent?' vs '+esc(r.player.opponent):''}</small>${MX?gapChip(r):''}</div>${toggle}</div></td>
-      <td class="h-c-line h-number"><b>${esc(r.offer.line)}${U9B()?bumpHtml(r):''}${kindOf(r)?`<em class="u-lt u-lt-${kindOf(r).toLowerCase()}" title="PrizePicks ${kindOf(r).toLowerCase()} line">${kindOf(r)}</em>`:''}${!r.comparison_only&&!kindOf(r)&&r.market.line_type!=='standard'?`<em class="u-lt">${esc(C.lineLabel(r))}</em>`:''}</b><small title="${esc(`${r.offer.platform_label}${kindOf(r)?' '+kindOf(r):''} · Grader last read this line ${r.offer.seen_at||'at an unavailable time'}`)}">${esc(BOOK_SHORT[r.offer.platform]||r.offer.platform_label)} · ${esc(age(r.offer.seen_at).replace(' ago','').replace('Just now','now').replace('Time unavailable','—'))}${r.offer.moved_from!=null&&!U9B()?(NEXT?`<span class="h-was" title="The line moved from ${esc(r.offer.moved_from)} to ${esc(r.offer.line)}">was ${esc(r.offer.moved_from)}</span>`:` · was ${esc(r.offer.moved_from)}`):''}</small>${bookPriceSummary(r,!!r.extra?.reference_only&&(!!r.scout.side||num(r.scout.p_over)&&num(r.scout.p_under)))}${oddsLine(r)}</td>
+      <td class="h-c-line h-number"><b>${esc(r.offer.line)}${U9B()?bumpHtml(r):''}${kindOf(r)?`<em class="u-lt u-lt-${kindOf(r).toLowerCase()}" title="PrizePicks ${kindOf(r).toLowerCase()} line">${kindOf(r)}</em>`:''}${!r.comparison_only&&!kindOf(r)&&r.market.line_type!=='standard'?`<em class="u-lt">${esc(C.lineLabel(r))}</em>`:''}</b><small title="${esc(`${r.offer.platform_label}${kindOf(r)?' '+kindOf(r):''} · Grader last read this line ${r.offer.seen_at||'at an unavailable time'}`)}">${esc(BOOK_SHORT[r.offer.platform]||r.offer.platform_label)} · ${rowAge(r)}${r.offer.moved_from!=null&&!U9B()?(NEXT?`<span class="h-was" title="The line moved from ${esc(r.offer.moved_from)} to ${esc(r.offer.line)}">was ${esc(r.offer.moved_from)}</span>`:` · was ${esc(r.offer.moved_from)}`):''}</small>${bookPriceSummary(r,!!r.extra?.reference_only&&(!!r.scout.side||num(r.scout.p_over)&&num(r.scout.p_under)))}${oddsLine(r)}</td>
       <td class="h-c-proj h-number">${num(s.projection)?esc(s.projection.toFixed(1)):num(r.dota_estimate?.projection)?esc(r.dota_estimate.projection.toFixed(1)):historyProjection(r)||'—'}</td>
       <td class="h-c-scout">${scoutCell(r)}</td>
       <td class="h-c-hits">${r.comparison_only?quoteSides(r):stripHtml(r)}</td>${H.showEdge?`<td class="h-c-edge h-number">${edgeCell(r)}${belowChip(r)}${MXC()?booksLine(r):''}</td>`:''}${MXC()?`<td class="h-c-medge h-number${mxValue(r)==null?' is-empty':''}">${mxCell(r)}</td>`:''}
@@ -1701,7 +1727,7 @@ export function mount(C) {
     if(NEXT)nx=paintRowsNext(list,cols,headers);
     else{const parts=[],part=(html,r)=>parts.push(boardPart(html,r));
       for(const group of page){const r=group[0],g=gameKey(r);if(headers&&g!==last)part(gameRow(r,list,cols));last=g;
-        part(row(r,group),r);if(openPlayers.has(boardPlayerKey(r)))for(const x of group.slice(1))part(row(x),x);}
+        parts.push(rowPart(r,()=>row(r,group)));if(openPlayers.has(boardPlayerKey(r)))for(const x of group.slice(1))parts.push(rowPart(x,()=>row(x)));}
       putRows($('hub-rows'),parts);}
     if(!NEXT||H.loading&&!list.length)setText($('hub-count'),H.loading&&!list.length?'Loading lines…':`${players.length.toLocaleString()} ${players.length===1?'player':'players'} · ${list.length.toLocaleString()} ${list.length===1?'line':'lines'}`);
     $('hub-clear').hidden=!activeFilters()&&H.book==='all'&&!H.q&&!H.research?.active();
