@@ -97,7 +97,7 @@ def test_tour_quote_reaches_the_actual_member_wire_without_changing_the_card(tou
     assert q["market"]["stat"] == "aces" and q["market"]["period"] == "full_game"
     assert q["comparison_only"] and not q["slip_ok"] and q["scout"]["grade"] is None
     assert q["offer"]["line"] == 5.5 and q["offer"]["over"]["ask"] == pytest.approx(.585)
-    assert supplemental_quotes.attach("tennis", snap, body, lambda: T+179) is body
+    assert supplemental_quotes.attach("tennis", snap, body, lambda: T-1+novig_quotes.TTL) is body
 
 
 @pytest.mark.parametrize("tour", ["atp", "wta"])

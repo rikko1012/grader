@@ -90,7 +90,8 @@ def records(srv, sport):
     c = _PARSED.get(sport)
     if c and c[0] is body and (len(c) < 3 or c[2] == g):
         return c[1], s
-    recs = self_audit.hide_records(sport, json.loads(body).get("records") or [])   # held lines: no chance / letter on any app
+    import spent                                  # spent-1223: equal parts of the rows kept once (61 MB of parsed NBA lines are 25)
+    recs = spent.share(self_audit.hide_records(sport, json.loads(body).get("records") or []))   # held lines: no chance / letter on any app
     _PARSED[sport] = (body, recs, g)
     return recs, s
 
