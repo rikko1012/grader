@@ -52,6 +52,17 @@
  }
  function series(s,d){
    const {r,header}=s.ctx, now=header.now?.()??Date.now();
+   // HTTP Date rounds down to seconds. A quote just received can be newer
+   // than the estimated server clock. Recheck the same quote only once it
+   // becomes eligible, keeping the original expiry and match lock intact.
+   const seen=Date.parse(d?.price?.seen_at), wait=seen-now;
+   clearTimeout(s.seenTimer);
+   if(r.sport==='cs2'&&wait>0&&wait<=3000&&pathModel(d,r,seen)){
+     s.seenTimer=setTimeout(()=>{
+       if(s.tab==='matchup'&&visible(s)&&s.cache.get('matchup')?.data===d)paint(s);
+     },wait+20);
+     return '<p role="status">Checking the series price…</p>';
+   }
    const valid=pathModel(d,r,now);if(!valid)return '';
    const {paths,exp,probLast,need}=valid;
    const costs=d.price,team=r.player.team,opp=r.player.opponent;

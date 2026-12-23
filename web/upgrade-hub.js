@@ -2052,13 +2052,14 @@ export function mount(C) {
       const activeRev=shown?detailRev(shown):H.detailRev, want=detailRev(current);
       /* H4: the open card's line moved (or its research was re-read) during a refresh: research for the new revision loads in place,
          the old one stays on screen until it lands (same tab and scroll). Only a line that left the board says it changed. */
-      if((shown||activeRev)&&(!current||want!==activeRev)){
+      const historyArrived=current?.sport==='dota'&&current.history?.l5?.n&&H.awaitingHistory&&!shown?.history?.l5?.n;
+      if((shown||activeRev)&&(!current||want!==activeRev||historyArrived)){
         if(!current){clearPendingLine();H.detailDoc=null;H.detailRev=null;H.detailIssue='removed';H.detailState='error';H.detailReload=null;H.detailSeq++;paintDetail();}
         else if(H.detailReload!==want){
-          clearPendingLine();H.detailReload=want;const seq=++H.detailSeq,id=H.detail;
+          clearPendingLine();H.awaitingHistory=waitingHistory(current);H.detailReload=want;const seq=++H.detailSeq,id=H.detail;
           if(!shown)H.detailRev=want;
           paintDetail();
-          C.researchDoc(current).then(doc=>{
+          cardRead(C.researchDoc(current),current,seq,()=>H.detail===id).then(doc=>{
             const fresh=rec(id);
             if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want)return;
             if(!doc?.record||key(doc.record)!==id||detailRev(doc.record)!==want){
@@ -2303,6 +2304,17 @@ export function mount(C) {
     return 'Research unavailable for this line.';
   }
   const detailRev = r => r?.offer&&r?.scout?r.offer.revision+'|'+r.scout.read_rev:null;
+  const waitingHistory=r=>r.sport==='dota'&&!r.history?.l5?.n;
+  // One retry for a transient failure on an actively viewed card only.
+  async function cardRead(promise,r,seq,selected){
+    try{return await promise;}catch(e){
+      if(!([502,504,408].includes(e?.status)||e?.name==='AbortError'||e instanceof TypeError)||e?.retryAt)throw e;
+      await new Promise(resolve=>setTimeout(resolve,450+Math.random()*300));
+      if(seq!==H.detailSeq||!cardOpen()||!selected()||document.hidden||navigator.onLine===false||
+         detailRev(rec(key(r)))!==detailRev(r))throw e;
+      return C.researchDoc(r);
+    }
+  }
   let pendingLine=null;
   function syncPendingLine(root) {
     const box=root||$('hub-detail');if(!box)return;
@@ -2325,7 +2337,7 @@ export function mount(C) {
     button.setAttribute('aria-busy','true');
     syncPendingLine(box);
     let doc,issue;
-    try {doc=await C.researchDoc(r);}
+    try {doc=await cardRead(C.researchDoc(r),r,seq,()=>pendingLine===request&&H.cardTab==='lines');}
     catch(e){doc=null;issue=researchIssue(e);}
     if(pendingLine!==request)return;
     clearPendingLine();
@@ -2344,7 +2356,7 @@ export function mount(C) {
     const y=liveBtn.getBoundingClientRect().top, left=liveBtn.closest('.h-scroll-x')?.scrollLeft||0;
     const focus=document.activeElement===liveBtn;
     const accepted=++H.detailSeq;
-    H.detail=id;H.detailDoc=doc;H.detailRev=want;H.detailIssue=doc?null:issue;H.detailState=doc?'ready':'error';H.detailReload=null;
+    H.awaitingHistory=waitingHistory(r);H.detail=id;H.detailDoc=doc;H.detailRev=want;H.detailIssue=doc?null:issue;H.detailState=doc?'ready':'error';H.detailReload=null;
     if(!markOpen())paintBoard();
     paintDetail();
     // The enhanced card builds its header in a mutation observer. Restore
@@ -2371,14 +2383,13 @@ export function mount(C) {
     const prevId=box?.dataset?.id, keepScroll=cardOpen()&&prevId&&prevId!==id&&C.siblings(parent).some(x=>key(x)===prevId)?{tab:H.cardTab,v3tab:box?.dataset?.v3tab||null,top:$('hub-card-body')?.scrollTop||0,outer:box?.scrollTop||0}:null;
     clearPendingLine();
     H.detail=id;H.detailDoc=null;H.detailRev=want;H.detailIssue=null;H.detailState='loading';H.detailReload=null;
-    // A fresh exact hit paints the finished card synchronously, preserving title focus.
     const seq=++H.detailSeq, cached=C.cachedResearch?.(r);
     try {
-      let doc=cached;
+      H.awaitingHistory=waitingHistory(r);let doc=cached;
       if(!cached){
         const pending=C.researchDoc(r);pending.catch(()=>{});
         if(!markOpen())paintBoard();paintDetail();
-        doc=await pending;
+        doc=await cardRead(pending,r,seq,()=>H.detail===id);
       } else if(!markOpen())paintBoard();
       const fresh=rec(id);
       if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want)return;
@@ -3081,7 +3092,12 @@ export function mount(C) {
     });
   }
   function paintDetail() {
-    const box=$('hub-detail'),r=rec(H.detail);if(!box||!r||!cardOpen())return;
+    const box=$('hub-detail'),r=rec(H.detail);if(!box||!cardOpen())return;
+    if(!r){
+      // A removed offer has no row to render. Never leave the previous Add button active.
+      if(H.detailIssue==='removed'){closeCard();C.say(researchMessage('removed'));}
+      return;
+    }
     if(expiredOffer(r)){closeCard();return;}
     const restoreFocus=focusAfter(box), body=$('hub-card-body'), top=body?body.scrollTop:0, outer=box.scrollTop, wasTab=box.dataset.tab, wasId=box.dataset.id;
     const lineRef=wasTab==='lines'&&H.cardTab==='lines'&&wasId===H.detail?(box.querySelector('.h-line-shop [data-hub="detail-line"][aria-busy="true"]')||box.querySelector('.h-line-shop [data-hub="detail-line"][aria-pressed="true"]')):null;

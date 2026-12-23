@@ -28,8 +28,9 @@ def fake_source(tag, tab):
                       for i in range(18)], days=120)
 
 
-@pytest.mark.parametrize("width", [390, 1280, 320])
-def test_tools_on_demand(browser, env, monkeypatch, width):
+@pytest.mark.parametrize("width,delayed_clock", [(390,False), (1280,False), (320,False), (390,True)],
+                         ids=["390", "1280", "320", "390-clock-lag"])
+def test_tools_on_demand(browser, env, monkeypatch, width, delayed_clock):
     monkeypatch.setattr(focus,"enabled",lambda: True)
     ctx, p = open_fixture(browser, env, monkeypatch, {"width":width, "height":850}, "light" if width==320 else "dark")
     try:
@@ -55,7 +56,17 @@ def test_tools_on_demand(browser, env, monkeypatch, width):
         el.locator("[data-rf-opt=role]").select_option("Entry")
         assert el.locator("tbody tr").count()==9
         fit(p)
+        if delayed_clock:
+            # The last HTTP Date was rounded down to the second, plus transit.
+            # A one-second-old quote can still be ahead of the board clock.
+            p.evaluate("""() => {
+                const h=document.querySelector('#hub-detail .h-card-head').__v3Card;
+                h.now=()=>Date.now()-2200;
+            }""")
         el.locator("button[value=matchup]").click()
+        if delayed_clock:
+            el.get_by_text("Checking the series price…", exact=True).wait_for()
+            assert not el.locator('.rf-paths').count()
         el.locator(".rf-paths").wait_for()
         assert "50.0%" in el.inner_text()
         el.evaluate("e=>e.scrollIntoView({block:'center'})")

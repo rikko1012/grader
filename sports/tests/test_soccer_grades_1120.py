@@ -321,7 +321,8 @@ def test_tennis_thin_population_prior_grade_at_0u():
     assert sum(f['p_' + s] for s in ('over', 'under', 'push')) == pytest.approx(1)
 
 
-def test_tennis_thin_never_replaces_the_count_model_or_runs_without_a_prior():
+def test_tennis_thin_never_replaces_the_count_model_or_runs_without_a_prior(monkeypatch):
+    monkeypatch.delenv('TENNIS_POP_SHRINK', raising=False)      # the plain count model; on, it has its own distribution name
     offer, facts = fixture('tennis')
     f, _ = model.make_forecast(offer, facts, NOW)
     assert 'thin_model' not in f and f['distribution'] == 'finite-score-dirichlet'      # 10 matches: unchanged
