@@ -1,7 +1,8 @@
 /* app-live.js (app-native-1223): what the installed app remembers and how it stays current. Runs only under html[data-app-feel]
    (ui_v3.APP_MARK: the iPhone app, or a page opened from the home screen). It reads what the page shows and presses the page's own
    controls; it makes no request of its own and changes no number.
-     1. the last sport, app and tab are kept on this phone (app-open.js brings them back) */
+     1. the last sport, app and tab are kept on this phone (app-open.js brings them back)
+   The first frame (app-first.html, only in the iPhone app's own page) goes when this file, the last of the bundle, has run. */
 (function () {
   'use strict';
   var W = window, D = document, root = D.documentElement, V = W.ScoutV3;
@@ -17,7 +18,10 @@
     var p = {at: tab}, m = /[?&]sport=([a-z0-9]+)/.exec(location.hash);
     if (tab === 'edge') p.at = pressed('.sc-v3-edge [data-v3-edge][aria-current]', 'data-v3-edge') || (/^#\/(ev|arb|books)\b/.exec(location.hash) || [])[1] || 'ev';
     if (tab === 'slips') p.sub = pressed('#hub-studio-section .h-studio-tabs [aria-selected="true"]', 'data-id');
-    p.sport = pressed('#hub-sports [data-id][aria-pressed="true"]', 'data-id') || m && m[1] || kept && kept.sport || '';
+    var on = D.querySelector('#hub-sports [data-id][aria-pressed="true"]');
+    p.sport = on ? on.getAttribute('data-id') : m && m[1] || kept && kept.sport || '';
+    p.name = on && on.firstChild ? (on.firstChild.nodeValue || '').trim() : kept && kept.sport === p.sport && kept.name || '';
+    p.tint = (root.dataset.theme || (W.matchMedia('(prefers-color-scheme:light)').matches ? 'light' : 'dark')) + getComputedStyle(root).getPropertyValue('--sc-accent').trim();
     p.form = !!D.querySelector('#hub-board-section[data-rx-mode="form"]');
     try {
       for (var i = 0; i < sessionStorage.length; i++) {
@@ -60,4 +64,6 @@
     ['pointerdown', 'keydown'].forEach(function (k) { W.addEventListener(k, stop, true); });      /* the member is choosing: nothing else moves */
     look();
   }
+
+  if (W.scoutFirstLook) W.scoutFirstLook();
 })();

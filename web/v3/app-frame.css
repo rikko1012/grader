@@ -8,6 +8,11 @@ html[data-app-feel]{--sc-top-h:52px;--af-tabs:calc(54px + env(safe-area-inset-bo
 html[data-app-feel] body.sc-v3-shell{padding-top:52px;padding-bottom:var(--af-tabs)}
 html[data-app-feel] :is(.sc-v3-bar,.af-controls,.af-cardbar,.sc-v3-tabs) :is(button,a){-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 
+/* opened from the home screen the page has no first frame of its own (app-first.html is the iPhone app's): while it starts, the header band
+   and three card outlines stand where they will be, instead of a line of text on an empty page */
+html[data-app-feel].scout-boot[class]::after{content:"";z-index:1;background:linear-gradient(112deg,#0a101a,#12233b) 0 0/100% 52px no-repeat,var(--sc-bg)}
+html[data-app-feel].scout-boot[class]::before{content:"";position:fixed;z-index:2;left:8px;right:8px;top:188px;height:242px;border-radius:14px;background:var(--sc-s1);box-shadow:0 252px 0 var(--sc-s1),0 504px 0 var(--sc-s1)}
+
 /* ------------------------------------------------------------------ 1. the one header (and the card's bar: the same surface) */
 html[data-app-feel] .sc-appbar.sc-v3-bar.sc-app,html[data-app-feel] #u-hub#u-hub .af-cardbar{box-sizing:border-box;height:52px;min-height:52px;display:flex;align-items:center;gap:0;isolation:isolate;overflow:hidden;
   color:#f6faff;border:0;border-bottom:1px solid #75cfff38;box-shadow:none;
@@ -16,7 +21,7 @@ html[data-app-feel] .sc-appbar.sc-v3-bar.sc-app{padding:0 6px 0 16px}
 html[data-app-feel] .sc-v3-bar.sc-app::before,html[data-app-feel] #u-hub#u-hub .af-cardbar::before{content:"";position:absolute;z-index:-1;inset:0 0 0 auto;width:50%;pointer-events:none;opacity:.8;
   background:repeating-radial-gradient(ellipse 125% 168% at 133% 159%,transparent 0 6px,#8bdcff55 6.5px 7px,transparent 7.5px 9px);
   -webkit-mask-image:linear-gradient(90deg,transparent,#000 70%);mask-image:linear-gradient(90deg,transparent,#000 70%)}
-html[data-app-feel] .sc-v3-bar.sc-app .sc-brand{position:relative;flex:none;display:grid;place-items:center;width:28px;height:44px;margin:0;gap:0;font-size:0}
+html[data-app-feel] .sc-v3-bar.sc-app .sc-brand{position:relative;flex:none;display:grid;place-items:center;align-content:center;width:28px;height:44px;margin:0;gap:0;font-size:0}
 html[data-app-feel] .sc-v3-bar.sc-app .sc-brand::after{content:"";position:absolute;inset:0 -8px}
 html[data-app-feel] .sc-v3-bar.sc-app .sc-brand :is(.sc-brand__mark,img){width:28px;height:28px}
 html[data-app-feel] .sc-v3-bar .af-title{flex:1 1 0;min-width:0;display:flex;flex-direction:column;justify-content:center;margin:0 8px 0 10px}
@@ -114,14 +119,17 @@ html[data-app-feel] #u-hub#u-hub #hub-board-section.sc-bd-search .af-controls>.h
 html[data-app-feel] #u-hub#u-hub #hub-board-section.sc-bd-search .af-controls>.h-toolbar>:is(#hub-sports,.rx-sport-list){visibility:hidden}
 
 /* ------------------------------------------------------------------ 7. the first frame: everything in its place, no number before the real one */
-html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls #hub-sports>.af-now{flex:none;box-sizing:border-box;display:grid;place-items:center;height:34px;margin:0!important;padding:0 11px;border-radius:10px;color:var(--sc-text);font:600 14px/1 var(--sc-font);white-space:nowrap;background:var(--sc-s2);box-shadow:inset 0 0 0 1px var(--sc-edge)}
-html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls #hub-sports>button[data-reserving]::before{content:"";display:block;width:34px;height:10px;border-radius:4px;background:var(--sc-s2)}
+html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls #hub-sports>.af-now{flex:none;opacity:1;box-sizing:border-box;display:grid;place-items:center;height:34px;margin:0!important;padding:0 11px;border-radius:10px;color:var(--sc-text);font:600 14px/1 var(--sc-font);white-space:nowrap;background:color-mix(in srgb,var(--sc-accent) 16%,var(--sc-bg));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-accent) 46%,transparent)}
+html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls #hub-sports>button[data-reserving]::before,
+html[data-app-feel][data-af-wait] #u-hub#u-hub #hub-board-section .af-controls #hub-sports>button:not([aria-pressed=true])::before{content:"";display:block;width:34px;height:10px;border-radius:4px;background:var(--sc-s2)}
+/* the names of the other sports change places until the boards are counted: bars of one width stand there meanwhile */
+html[data-app-feel][data-af-wait] #u-hub#u-hub #hub-board-section .af-controls #hub-sports>button:not([aria-pressed=true]){box-sizing:border-box;width:56px;font-size:0!important;color:transparent!important}
 html[data-app-feel][data-af-wait] .sc-v3-bar.sc-app .rx-book-list b{width:15px;height:10px;border-radius:4px;color:transparent;background:#ffffff24}
 html[data-app-feel][data-af-wait] #u-hub#u-hub #hub-board-section .af-controls #hub-platform>button .h-plays{min-width:22px;height:9px;border-radius:4px;color:transparent!important;background:var(--sc-s3)!important}
 html[data-app-feel][data-af-wait] #u-hub#u-hub #hub-board-section .af-controls>.pg-board-tools{visibility:hidden}
 html[data-app-feel] #u-hub#u-hub #hub-empty.sc-bd-loading{position:absolute!important;width:1px;height:1px;margin:0;padding:0!important;overflow:hidden;clip-path:inset(50%)}      /* the header says it on screen */
 html[data-app-feel] #u-hub#u-hub .sc-bd-skel{display:block;padding:0 8px;border-radius:0;background:none;box-shadow:none}
-html[data-app-feel] #u-hub#u-hub .sc-bd-skel .sc-skrow{box-sizing:border-box;height:236px;min-height:0;margin:0 0 10px;padding:14px 12px;grid-template:36px 44px 41px/36px minmax(0,1fr) 84px;align-content:start;align-items:center;gap:8px 12px;border:1px solid var(--sc-edge);border-radius:14px;background:var(--sc-s1)}
+html[data-app-feel] #u-hub#u-hub .sc-bd-skel .sc-skrow{box-sizing:border-box;height:242px;min-height:0;margin:0 0 10px;padding:14px 12px;grid-template:36px 44px 41px/36px minmax(0,1fr) 84px;align-content:start;align-items:center;gap:8px 12px;border:1px solid var(--sc-edge);border-radius:14px;background:var(--sc-s1)}
 html[data-app-feel] #u-hub#u-hub .sc-bd-skel .sc-skrow:nth-child(n+5){display:none}
 html[data-app-feel] #u-hub#u-hub .sc-bd-skel .sc-sk.c{width:36px;height:36px}
 html[data-app-feel] #u-hub#u-hub .sc-bd-skel .sc-skrow>.sc-sk:nth-child(3){grid-area:1/3;height:16px}
@@ -258,6 +266,15 @@ html[data-app-feel] #u-hub#u-hub #v3-ml-section .v3x-lit__in{display:block;min-h
 html[data-app-feel] #u-hub#u-hub #v3-ml-section .v3x-sport-row{margin-right:100px}
 html[data-app-feel] #u-hub#u-hub :is(#sc-guide,#potd-section){padding-top:0;padding-left:4px;padding-right:4px}
 html[data-app-feel] #u-hub#u-hub #potd-section .pd-head{margin:0}
+/* a late source: one compact row with its button at the right; on Slips under the three tabs, which stay right below the header */
+html[data-app-feel] #u-hub#u-hub .h-sources p{display:block!important;position:relative;margin:0!important;padding:9px 12px!important;border-radius:12px!important;font-size:12px!important;line-height:17px!important}
+html[data-app-feel] #u-hub#u-hub #hub-studio-sources p{margin:0 0 12px!important}
+html[data-app-feel] #u-hub#u-hub #hub-sources p{margin:0 8px 8px!important;padding-right:92px!important}
+html[data-app-feel] #u-hub#u-hub #hub-sources p button{position:absolute!important;top:50%;right:6px;height:34px;min-height:34px;margin:-17px 0 0!important;border-radius:9px!important}
+html[data-app-feel] #u-hub#u-hub #hub-sources p button::after{content:"";position:absolute;inset:-5px -6px}
+html[data-app-feel] #u-hub#u-hub #hub-studio-section:not([hidden]){display:flex;flex-direction:column}
+html[data-app-feel] #u-hub#u-hub #hub-studio-section>.h-studio-tabs{order:-2}
+html[data-app-feel] #u-hub#u-hub #hub-studio-section>#hub-studio-sources{order:-1}
 /* browser marks: the triangle of a <details>, the arrow that means "another page" */
 html[data-app-feel] #u-hub#u-hub #hub-center summary{list-style:none}
 html[data-app-feel] #u-hub#u-hub #hub-center summary::-webkit-details-marker{display:none}
@@ -273,7 +290,8 @@ html[data-app-feel] #u-hub#u-hub .sc-v3-edge:not([hidden]){margin:0 -16px;paddin
 html[data-app-feel] #u-hub#u-hub:not(.h-board-mode) .sc-v3-edge:not([hidden]){margin:0 -12px}
 html[data-app-feel] #u-hub#u-hub .sc-v3-edge__h{display:none}
 html[data-app-feel] #u-hub#u-hub .sc-v3-edge__list{padding:0 24px 0 16px;gap:8px;-webkit-mask-image:linear-gradient(90deg,transparent 2px,#000 15px,#000 calc(100% - 24px),transparent);mask-image:linear-gradient(90deg,transparent 2px,#000 15px,#000 calc(100% - 24px),transparent)}
-html[data-app-feel] #u-hub#u-hub .sc-v3-edge .sc-pill{position:relative;min-height:36px;margin:4px 0}
+html[data-app-feel] #u-hub#u-hub .sc-v3-edge .sc-pill{position:relative;min-height:36px;margin:4px 0;padding:0 13px;border:0;box-shadow:inset 0 0 0 1px var(--sc-edge)}
+html[data-app-feel] #u-hub#u-hub .sc-v3-edge .sc-pill[aria-current=page]{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pg-left) 44%,transparent)}
 html[data-app-feel] #u-hub#u-hub .sc-v3-edge .sc-pill::after{content:"";position:absolute;inset:-4px 0}
 html[data-app-feel] #u-hub#u-hub .sc-v3-edge .sc-pill>svg:last-child:not(:first-child){display:none}
 /* the cards keep their own marks (the grade letter is an underlined link there) */

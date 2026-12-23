@@ -23,12 +23,12 @@ def phone(webkit, env, monkeypatch):  # noqa: F811
     monkeypatch.setenv("SCOUT_CARD_LAYOUT", "3")
     opened = []
 
-    def launch(path="/#/board", kept=None, ua=APP, w=402, h=778, setup=None, wait=ROW, standalone=False):
+    def launch(path="/#/board", kept=None, ua=APP, w=402, h=778, setup=None, wait=ROW, standalone=False, until="load", theme=None):
         ctx = webkit.new_context(user_agent=ua, viewport={"width": w, "height": h}, has_touch=True, storage_state=kept)
         opened.append(ctx)
         ctx.route("https://**/*", lambda route: route.abort())
         ctx.add_cookies([{"name": whop_auth.COOKIE, "value": f"good-{OWNER}", "url": env.url}])
-        ctx.add_init_script("try { localStorage.setItem('scout-tour-v1', 'seen') } catch (e) {}")
+        ctx.add_init_script("try { localStorage.setItem('scout-tour-v1', 'seen');" + (f"localStorage.setItem('scout-theme', '{theme}')" if theme else "") + "} catch (e) {}")
         if standalone:
             ctx.add_init_script("Object.defineProperty(Navigator.prototype, 'standalone', {configurable: true, get: () => true})")
         p = ctx.new_page()
@@ -38,7 +38,7 @@ def phone(webkit, env, monkeypatch):  # noqa: F811
         p.set_default_timeout(9000)
         if setup:
             setup(p)
-        p.goto(env.url + path)
+        p.goto(env.url + path, wait_until=until)
         if wait:
             p.wait_for_selector(wait, timeout=20000)
         return p
@@ -146,3 +146,137 @@ def test_it_happens_once_per_opening_and_only_in_the_app(phone, env, monkeypatch
     assert r.evaluate("location.hash") == "#/board?sport=nfl" and r.evaluate(ON, SPORT) == "nfl"
     monkeypatch.setenv("SCOUT_APP_FEEL", "0")
     assert phone(kept=kept).evaluate("location.hash") == "#/board"
+
+
+# ---------------------------------------------------------------- the first frame
+def hold(p):
+    """every request but the page itself waits; p.let(but=...) answers them, except those whose address holds one of `but`"""
+    p.held, p.but = [], None
+
+    def handler(route):
+        url = route.request.url
+        if route.request.resource_type == "document":
+            return route.fallback()
+        if p.but is None or any(b in url for b in p.but):
+            return p.held.append(route)
+        route.fallback()
+
+    def let(but=()):
+        waiting, p.held, p.but = p.held, [], tuple(but)
+        for r in waiting:
+            handler(r)
+    p.let = let
+    p.route("**/*", handler)
+
+
+FRAME = """() => { const f = document.getElementById('af-first'); if (!f) return null;
+  const all = q => [...f.querySelectorAll(q)].filter(n => n.getClientRects().length), t = q => all(q).map(n => n.textContent.trim());
+  return {title: t('.a-h b')[0], under: t('.a-h i')[0] || '', tabs: t('.a-tabs a'), lit: t('.a-tabs .a-on')[0] || '', sport: t('.a-sp b')[0] || '', app: t('.a-ap .a-on')[0] || '', tool: t('.a-st .a-on')[0] || '', slip: t('.a-3 .a-on')[0] || '',
+    cards: all('.a-rows>div,.a-gen>u').length, back: getComputedStyle(f).backgroundColor, light: f.classList.contains('a-l'),
+    covers: [[4, 4], [200, 60], [200, 300], [200, innerHeight - 60], [innerWidth - 4, innerHeight - 4]].every(([x, y]) => f.contains(document.elementFromPoint(x, y)))}; }"""
+PAINTED = "performance.getEntriesByName('first-contentful-paint').length"
+
+
+def test_the_first_frame_waits_for_nothing(phone, env, monkeypatch):  # noqa: F811
+    p = phone("/#/board?sport=nfl", setup=hold, wait=None, until="commit", theme="dark")
+    p.wait_for_function(PAINTED)                                              # WebKit has put it on the screen
+    f = p.evaluate(FRAME)
+    assert f == {"title": "NFL player props", "under": "Loading lines…", "tabs": ["Board", "Slips", "Edge", "My picks", "More"], "lit": "Board", "sport": "NFL", "app": "All", "tool": "", "slip": "",
+                 "cards": 4, "back": "rgb(12, 14, 17)", "light": False, "covers": True}
+    assert {r.request.resource_type for r in p.held} >= {"stylesheet", "script"} and p.evaluate("!window.ScoutV3")      # nothing has been answered
+    q = phone("/#/board?sport=nfl", setup=hold, wait=None, until="commit", theme="light")
+    q.wait_for_function(PAINTED)
+    assert q.evaluate(FRAME)["back"] == "rgb(246, 247, 249)"
+    monkeypatch.setenv("SCOUT_APP_FEEL", "0")
+    r = phone("/#/board?sport=nfl", setup=hold, wait=None, until="commit")
+    r.wait_for_timeout(1500)
+    assert r.evaluate(f"[document.getElementById('af-first'), {PAINTED}]") == [None, 0]                                # the page as it was: empty until its style sheets are in
+
+
+@pytest.mark.parametrize("path,want", [
+    ("/#/slips?tab=build", dict(title="Slips", under="Saved to your account", lit="Slips", slip="Auto-build")), ("/#/ev", dict(title="EV", under="", lit="Edge", tool="EV")),
+    ("/#/tools?v3=moneylines", dict(title="Moneylines", lit="Edge", tool="Moneylines")), ("/#/picks", dict(title="My picks", lit="My picks")),
+    ("/#/board?v3=moves&sport=nba", dict(title="Line moves", lit="Edge", tool="Line moves", sport="NBA")), ("/?sport=soccer", dict(title="Soccer player props", lit="Board", sport="Soccer")),
+    ("/?view=classic", dict(title="Prop Grader", lit="Board"))])
+def test_every_start_has_its_own_first_frame(phone, path, want):
+    p = phone(path, setup=hold, wait=None, until="commit")
+    p.wait_for_selector("#af-first", state="attached")
+    f = p.evaluate(FRAME)
+    assert {k: f[k] for k in want} == want and f["covers"] and (f["cards"] > 2 or "classic" in path)
+
+
+SAME = {".a-bar": ".sc-v3-bar", ".a-bar img": ".sc-v3-bar .sc-brand img", ".a-h b span": ".af-t span", ".a-h i span": ".af-s span", ".a-apps": ".rx-book-list", ".a-ic:nth-last-child(2)": '.sc-v3-bar [data-v3="search"]',
+        ".a-ic:last-child": ".sc-v3-bar [data-v3-bell]", ".a-sp b": "#hub-sports .af-now", '[data-b="all"]': '#hub-platform [data-id="all"]', '[data-b="prizepicks"]': '#hub-platform [data-id="prizepicks"]',
+        '[data-b="underdog"]': '#hub-platform [data-id="underdog"]', ".a-re": ".af-refine", ".a-rows>div": "#hub-rows .sc-skrow,.sc-bd-skel .sc-skrow", ".a-tabs": ".sc-v3-tabs",
+        ".a-tabs a:nth-child(1)": '.sc-v3-tabs [data-v3-nav="board"]', ".a-tabs a:nth-child(5)": '.sc-v3-tabs [data-v3="more"]'}
+PLACES = """qs => qs.map(q => { const n = document.querySelector(q); if (!n) return q; const r = n.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(x => Math.round(x * 2) / 2); })"""
+
+
+@pytest.mark.parametrize("w,h", [(402, 778), (390, 763), (320, 568)])
+def test_the_page_takes_over_without_a_move(phone, w, h):
+    p = phone("/#/board?sport=nba", setup=hold, wait=None, until="commit", w=w, h=h)
+    p.wait_for_function(PAINTED)
+    p.evaluate("document.addEventListener('scout-app-ready', () => window.__ready = performance.now())")
+    p.let(but=("/api/upgrade/board", "/api/upgrade/me"))                      # styles, scripts and letters come in, the frame still waits for the page under it
+    p.wait_for_function("window.ScoutV3 && document.fonts.status === 'loaded'")
+    p.wait_for_timeout(300)
+    assert p.evaluate("!!document.getElementById('af-first') && !window.__ready && !document.getElementById('af-first').inert") and p.evaluate(FRAME)["covers"]      # no tap falls through
+    first = p.evaluate(PLACES, ["#af-first " + q for q in SAME])
+    p.let(but=("/api/upgrade/board",))
+    p.wait_for_function("window.__ready && !document.getElementById('af-first')")
+    still(p)
+    page = p.evaluate(PLACES, list(SAME.values()))
+    off = {k: (a, b) for k, a, b in zip(SAME, first, page) if isinstance(b, str) or any(abs(x - y) > 1 for x, y in zip(a, b))}
+    assert not off, off
+    p.let()
+    p.wait_for_selector(ROW)
+    assert p.evaluate("document.querySelector('#hub-rows').contains(document.elementFromPoint(200, 300))") and not p.errors
+
+
+def test_a_tab_pressed_in_the_first_frame_is_where_it_opens(phone):
+    p = phone("/#/board?sport=nba", setup=hold, wait=None, until="commit")
+    p.wait_for_function(PAINTED)
+    p.locator('#af-first [data-k="slips"]').click()
+    assert p.evaluate(FRAME)["title"] == "Slips"
+    p.let()
+    p.wait_for_function("!document.getElementById('af-first')", timeout=20000)
+    p.wait_for_function("document.querySelector('.sc-v3-tabs [data-v3-nav=\"slips\"]').getAttribute('aria-current') === 'page'")
+    assert p.locator("#hub-studio-section").is_visible() and not p.errors
+
+
+def test_a_part_that_does_not_arrive_is_asked_for_again_then_said(phone):
+    asked = []
+
+    def lose(times):
+        def setup(p):
+            def handler(route):
+                asked.append(1)
+                route.fulfill(status=503, body="") if len(asked) <= times else route.fallback()
+            p.route("**/v3/member.js", handler)
+        return setup
+    p = phone("/#/board?sport=nba", setup=lose(1), wait=None)                 # lost once: the app loads itself again and nobody notices
+    p.wait_for_function("window.ScoutV3 && !document.getElementById('af-first')", timeout=20000)
+    p.wait_for_selector(ROW)
+    assert len(asked) == 2
+    asked.clear()
+    q = phone("/#/board?sport=nba", setup=lose(2), wait=None)
+    q.wait_for_selector("#af-first.a-fail .a-err button")
+    assert q.locator("#af-first .a-err").inner_text().split("\n")[0] == "The board did not load." and q.locator("#af-first .a-tabs").is_visible()
+    q.wait_for_timeout(1600)
+    assert len(asked) == 2                                                    # it does not go round and round
+    q.locator("#af-first .a-err button").click()
+    q.wait_for_function("window.ScoutV3 && !document.getElementById('af-first')", timeout=20000)
+    q.wait_for_selector(ROW)
+    assert len(asked) == 3
+
+
+def test_opened_from_the_home_screen_it_starts_with_outlines(phone):
+    def setup(p):
+        p.route("**/upgrade/upgrade.js", lambda route: None)
+    p = phone("/#/board?sport=nba", ua=SAFARI, standalone=True, setup=setup, wait=None, until="commit")
+    look = "['::before', '::after'].map(k => getComputedStyle(document.documentElement, k)).map(c => [c.content, c.height, c.visibility])"
+    for _ in range(40):
+        if p.evaluate("document.styleSheets.length > 4 && !!document.body"):
+            break
+        p.wait_for_timeout(100)
+    assert p.evaluate(look) == [['""', "242px", "visible"], ['""', "778px", "visible"]]

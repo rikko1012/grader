@@ -152,9 +152,17 @@ APP_MARK = (b"if(/(?:^|\\s)PropGraderApp\\/1\\.0(?:\\s|$)/.test(navigator.userAg
 
 
 # app-native-1223: the iPhone app names itself in every request (iphone_welcome.APP_UA), so its member page can be its own copy (page(app=True)):
-# the last sport, app and tab are in the address before the page asks for a board (app-open.js, first in the head). Every other request gets
-# the same bytes and cache key as before; SCOUT_APP_FEEL=0 sends the app those too.
+#   the last sport, app and tab are in the address before the page asks for a board (app-open.js, first in the head), and
+#   the first frame (app-first.html: header, tabs, card outlines) is painted without waiting for a style sheet, a script or an answer.
+# Every other request gets the same bytes and cache key as before; SCOUT_APP_FEEL=0 sends the app those too.
 APP_UA = re.compile(r"(?:^|\s)PropGraderApp/1\.0(?=\s|$)")
+_SHEET = re.compile(rb'<link\b[^>]*\brel="stylesheet"[^>]*>')
+_OWN = re.compile(rb'\bhref="(/[^"/][^"]*)"')
+_ON = b"this.onload=this.onerror=null;this.media='all'"
+# the three sheets server.upgrade_page's script adds to the head: they wait beside the page too, and still answer scoutStylesReady
+UPGRADE_LINK = b"link.onload=link.onerror=resolve;"
+UPGRADE_LATE = b"link.media='print';link.dataset.afCss='';link.onload=link.onerror=()=>{link.onload=link.onerror=null;link.media='all';resolve();};"
+UPGRADE_SHEETS = (b"/upgrade/upgrade.css", b"/upgrade/hub.css", b"/upgrade/hub-plus.css")
 
 
 def app_feel_on():
@@ -172,8 +180,27 @@ def _script(part):
 
 
 def _app_copy(out):
-    i = out.find(b"<link")
-    return out[:i] + _script("app-open.js") + out[i:] if 0 < i < out.find(b"</head>") else out
+    """The page as the iPhone app gets it. No style sheet holds up the first paint: each is fetched at once (preload) and switched on when it is
+    in (the same place in the head, so the same order of rules); app-first.html stands in front until they and the scripts are ready."""
+    i, j = out.find(b"<link"), out.find(b"</head>")
+    k = out.find(b">", out.find(b"<body", j)) + 1
+    if not 0 < i < j < k:
+        return out
+    own = []
+
+    def late(m):
+        ours = _OWN.search(m.group(0))
+        if ours:
+            own.append(ours.group(1))
+        return m.group(0)[:-1] + b' media="print" onload="' + _ON + b'"' + (b' onerror="' + _ON + b'" data-af-css>' if ours else b">")
+    head = _SHEET.sub(late, out[i:j])
+    if UPGRADE_LINK in head:
+        head = head.replace(UPGRADE_LINK, UPGRADE_LATE, 1)
+        own += UPGRADE_SHEETS
+    first = _file(V3 / "app-first.html")
+    return (out[:i] + _script("app-open.js") + b"".join(b'<link rel="preload" href="' + h + b'" as="style">' for h in own)
+            + b'<link rel="preload" href="/v3/font/board-display.woff2" as="font" type="font/woff2" crossorigin>'
+            + head + out[j:k] + first[first.index(b"-->") + 3:].strip() + out[k:])
 
 
 def _distinct_on():

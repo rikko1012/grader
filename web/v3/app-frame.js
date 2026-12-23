@@ -127,6 +127,7 @@
       bar.setAttribute('data-af-screen', sc);
       closeSheets();
       showControls();
+      if (sc === 'board') requestAnimationFrame(function () { [$('hub-sports'), $('hub-platform')].forEach(function (r) { if (r) settle(r); }); });      /* placed while the board was hidden */
     }
   }
 
@@ -362,6 +363,7 @@
     }
   }
   /* the page adds the picked sport's pill only when its lines are in; until then its name stands lit in the same place */
+  var tint = $('af-first') ? $('af-first').style.getPropertyValue('--a') : '';      /* the sport's own colour, from the first frame (app-first.html) */
   function early() {
     var r = $('hub-sports'), g = r && r.querySelector('.af-now'), t = r && /^(.+\S) player props$/i.exec(text($('hub-title')));
     var need = !!(box && t && !ready && !r.querySelector('[aria-pressed="true"]'));
@@ -369,6 +371,7 @@
     if (g) { g.remove(); return; }
     g = make('span', 'af-now');
     g.textContent = t[1]; g.setAttribute('aria-hidden', 'true');
+    if (tint) g.style.setProperty('--sc-accent', tint);
     r.insertBefore(g, r.firstChild);
   }
   function pillRow(r) {
