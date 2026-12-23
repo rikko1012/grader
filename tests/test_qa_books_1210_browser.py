@@ -154,7 +154,8 @@ def test_book_tab_states_prices_and_labels(browser, env, sleeper_tab, monkeypatc
         p.wait_for_function(f"{ROW_TEXT}.some(t => t.includes('vargo') && t.includes('1.80x'))", timeout=10000)
         rows = p.evaluate(ROW_TEXT)
         v = next(t for t in rows if "vargo" in t)
-        assert v.count("1.80x") == 1 and v.count("1.76x") == 1, v                  # each side's own number, printed once
+        # each side's own number, printed once; the phone card (cards-1223) prints the one for Grader's side
+        assert v.count("1.80x") == 1 and v.count("1.76x") == (1 if size is DESK else 0), v
         assert p.locator("#hub-table th.h-c-medge").count() == 0                    # no market edge on this tab: no column of dashes
         assert "Books—" not in v.replace(" ", "").replace("\n", "")
         # the feed goes past its freshness limit: the tab says so and the pill prints no count
@@ -249,6 +250,7 @@ PRICE_ONCE = r"""() => {
 }"""
 
 
+@pytest.mark.usefixtures("old_card")
 @pytest.mark.parametrize("width", [1440, 1280, 1000, 390])
 def test_sportsbook_row_prints_its_prices_once(browser, env, monkeypatch, width):
     """books-10: a FanDuel row on desktop printed 'checked 10 h ago · Over -114 · Under -114' and then 'Over -114' / 'Under -114'
