@@ -13,6 +13,13 @@ import Foundation
         precondition(Site.showsBack(URL(string:"https://propsgrader.com/?view=classic#moneylines")!))
         precondition(!Site.showsBack(Site.board()))
         precondition(!Site.showsBack(Site.login(for:"board")))
+        precondition(Site.purchaseRoot(environment:"Production")==Site.memberRoot)
+        precondition(Site.purchaseRoot(environment:"Sandbox",allowSandbox:false)==nil)
+        precondition(Site.purchaseRoot(environment:"Sandbox",allowSandbox:true)==Site.sandboxRoot)
+        for unknown in ["","Xcode","staging","sandbox","Production/"] {
+            precondition(Site.purchaseRoot(environment:unknown,allowSandbox:true)==nil)
+        }
+        precondition(Site.firstParty(Site.sandboxRoot)==Site.sandboxEnabled)
         let intent="/#/board?welcome=1&sports=nba,nfl&apps=underdog,prizepicks&focus=form"
         precondition(Site.purchasedBoard(intent).absoluteString=="https://cs2-scout.onrender.com"+intent)
         for invalid in ["https://example.com/", "/auth/callback", "//example.org", intent+"&redirect=x", intent+"\n", "/#/board?welcome=1&sports=&apps=&focus=%2f"]{

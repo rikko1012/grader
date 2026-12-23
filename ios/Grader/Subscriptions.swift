@@ -7,22 +7,29 @@ enum AccessIssue:LocalizedError {
     var errorDescription:String? {
         switch self {
         case .conflict:return "Another membership is signed in. Sign out before switching to an Apple subscription."
-        case .verification:return "We couldn’t verify the subscription. Check your Apple Account and try Restore Purchases."
+        case .verification:return "We couldnâ€™t verify the subscription. Check your Apple Account and try Restore Purchases."
         case .interrupted:return "Your session changed. Reopen the app and restore your purchase."
-        case .unavailable:return "Apple couldn’t load plans. Check your connection and try again."
+        case .unavailable:return "Apple couldnâ€™t load plans. Check your connection and try again."
         case .missing:return "No active Prop Grader subscription was found on this Apple Account."
         case .pending:return "Awaiting approval from Apple. Access opens after the purchase is approved."
         case .disabled:return "New subscriptions are unavailable right now. No purchase was started."
-        case .delivery:return "Apple access hasn’t connected yet. Use Restore Purchases to retry without buying again."
+        case .delivery:return "Apple access hasnâ€™t connected yet. Use Restore Purchases to retry without buying again."
         }
     }
 }
 
 // Never expose a signed transaction or session cookie to JavaScript, logs or shared caches.
 private enum AppleMemberAPI {
+    static func environment(_ value:AppStore.Environment)->String {
+        if value == .production{return "Production"}
+        if value == .sandbox{return "Sandbox"}
+        return "Unknown"
+    }
     // Never present Apple's confirmation if this build and the server disagree on the store.
     static func readyForPurchase() async -> Bool {
-        let origin=Site.memberRoot.appendingPathComponent("auth/apple/status")
+        guard let result=try? await AppTransaction.shared,case .verified(let app)=result,
+              let base=Site.purchaseRoot(environment:Self.environment(app.environment)) else{return false}
+        let origin=base.appendingPathComponent("auth/apple/status")
         let config=URLSessionConfiguration.ephemeral
         config.urlCache=nil;config.urlCredentialStorage=nil
         config.httpCookieStorage=nil;config.httpShouldSetCookies=false
@@ -33,14 +40,16 @@ private enum AppleMemberAPI {
         do {
             let (data,response)=try await session.data(from:origin)
             guard let http=response as? HTTPURLResponse,http.url==origin,http.statusCode==200,
-                  let state=try? JSONDecoder().decode(Status.self,from:data),state.ready,
-                  case .verified(let app)=try await AppTransaction.shared else{return false}
-            return (app.environment == .production && state.environment=="Production") ||
-                   (app.environment == .sandbox && state.environment=="Sandbox")
+                  let state=try? JSONDecoder().decode(Status.self,from:data),state.ready else{return false}
+            return state.environment==Self.environment(app.environment)
         } catch {return false}
     }
-    static func exchange(_ transaction:String) async throws -> HTTPCookie {
-        let origin=Site.memberRoot.appendingPathComponent("auth/apple/purchase")
+    static func exchange(_ transaction:String, environment:String) async throws -> HTTPCookie {
+        // Restore and background renewals bypass the purchase sheet, so validate them independently.
+        guard let base=Site.purchaseRoot(environment:environment) else{throw AccessIssue.verification}
+        guard let result=try? await AppTransaction.shared,case .verified(let app)=result else{throw AccessIssue.delivery}
+        guard Self.environment(app.environment)==environment else{throw AccessIssue.verification}
+        let origin=base.appendingPathComponent("auth/apple/purchase")
         let config=URLSessionConfiguration.ephemeral
         config.urlCache=nil;config.urlCredentialStorage=nil
         config.httpCookieStorage=nil;config.httpShouldSetCookies=false
@@ -58,7 +67,7 @@ private enum AppleMemberAPI {
         guard http.statusCode==200,(try? JSONDecoder().decode(Grant.self,from:data))?.ok==true,
               let header=http.value(forHTTPHeaderField:"Set-Cookie"),
               let cookie=HTTPCookie.cookies(withResponseHeaderFields:["Set-Cookie":header],for:origin).first,
-              cookie.domain==Site.callbackHost,cookie.path=="/",cookie.name=="cs2s",
+              cookie.domain==base.host,cookie.path=="/",cookie.name=="cs2s",
               cookie.value.hasPrefix("apple."),cookie.isHTTPOnly,cookie.isSecure,
               (cookie.expiresDate ?? .distantFuture)>Date() else{throw AccessIssue.delivery}
         return cookie
@@ -134,7 +143,7 @@ private enum AppleMemberAPI {
         guard case .verified(let t)=proof,Self.ids.contains(t.productID),
               t.revocationDate==nil,!t.isUpgraded else{throw AccessIssue.verification}
         guard operation==op,let owner else{throw AccessIssue.interrupted}
-        let cookie=try await AppleMemberAPI.exchange(proof.jwsRepresentation)
+        let cookie=try await AppleMemberAPI.exchange(proof.jwsRepresentation,environment:AppleMemberAPI.environment(t.environment))
         try await owner.installApple(cookie,destination:target,operation:op)
         await t.finish()
         if operation==op{lastRefresh=Date();pendingApproval=false}

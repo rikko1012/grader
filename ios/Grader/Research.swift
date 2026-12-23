@@ -4,7 +4,30 @@ import Foundation
 enum Site {
     static let publicRoot = URL(string:"https://propsgrader.com/")!
     static let memberRoot = URL(string:"https://cs2-scout.onrender.com/")!
-    static let hosts:Set<String> = ["propsgrader.com","www.propsgrader.com","cs2-scout.onrender.com"]
+    // This allowlist is fixed in the signed build. No web input can select the transaction host.
+#if APPLE_PURCHASE_SANDBOX
+    static let sandboxEnabled=true
+#else
+    static let sandboxEnabled=false
+#endif
+    static let sandboxRoot=URL(string:"https://sandbox.propsgrader.com/")!
+    static let hosts=Set(["propsgrader.com","www.propsgrader.com","cs2-scout.onrender.com"] +
+                          (sandboxEnabled ? ["sandbox.propsgrader.com"]:[]))
+    static func purchaseRoot(environment:String, allowSandbox:Bool=sandboxEnabled)->URL? {
+        if environment=="Production" {return memberRoot}
+        if environment=="Sandbox",allowSandbox {return sandboxRoot}
+        return nil
+    }
+    static func memberHost(_ host:String?)->Bool {
+        host==callbackHost || (sandboxEnabled && host==sandboxRoot.host)
+    }
+    static func memberDestination(_ target:URL, host:String)->URL {
+        guard sandboxEnabled,host==sandboxRoot.host,target.host==callbackHost,
+              target.path=="/", var parts=URLComponents(url:target,resolvingAgainstBaseURL:false)
+        else{return target}
+        parts.host=host
+        return parts.url ?? sandboxRoot
+    }
     static let shortcuts = ["board":"/board","slips":"/slips?tab=build","edge":"/ev","picks":"/picks"]
     static func https(_ u:URL) -> Bool {
         u.scheme?.lowercased()=="https" && u.user==nil && u.password==nil && (u.port==nil || u.port==443) && u.host != nil

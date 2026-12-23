@@ -56,6 +56,7 @@ import UniformTypeIdentifiers
     private var callbackIssued=false
     var signingOut=false
     private var logoutNeeded=false
+    private var logoutRoot=Site.memberRoot
     private var clearing=false
     private var lastGesture:Date?
     func noteGesture(){lastGesture=Date()}
@@ -97,6 +98,11 @@ import UniformTypeIdentifiers
 #if DEBUG && targetEnvironment(simulator)
         let flags=ProcessInfo.processInfo.arguments
         let launchRoute=flags.contains("--open-lab") ? "lab":(route ?? "home")
+        if flags.contains("--open-plans") {
+            ready=true
+            appleAction("subscribe")
+            return
+        }
         if flags.contains("--fixture") {
             let action=flags.first(where:{$0.hasPrefix("--screen=")})?.dropFirst(9) ?? "board"
             guard ["board","card","slips","more","edge","picks","lines","lab","tools","cs2","sport","potd","maps","compact","nfl","history","evidence","match","search"].contains(String(action)) else{return}
@@ -114,8 +120,7 @@ import UniformTypeIdentifiers
     }
     private func hasMemberSession()async ->Bool {
         // Only check existence. WebKit owns the secure cookie and performs every authenticated request.
-        let cookies=await dataStore.httpCookieStore.allCookies()
-        return cookies.contains{$0.name=="cs2s" && $0.domain==Site.memberRoot.host && $0.isHTTPOnly && $0.isSecure && ($0.expiresDate ?? .distantFuture)>Date()}
+        return await memberCookie() != nil
     }
     func quickAction(_ route:String)async {
         guard !inFlightLogin,!signingOut,!logoutNeeded else{return}
@@ -126,15 +131,15 @@ import UniformTypeIdentifiers
         if route != "lab"{study=nil}
         edgeTask?.cancel()
         pending=route=="edge" ? route:nil
-        let member=await hasMemberSession()
+        let member=await memberCookie()
         guard generation==requestID,!inFlightLogin,!signingOut else{return}
-        if member {
-            if route=="edge",Site.firstParty(web.url),web.url?.host==Site.callbackHost,
+        if let member {
+            if route=="edge",Site.firstParty(web.url),Site.memberHost(web.url?.host),
                web.url?.path=="/",web.url?.query==nil,!web.isLoading{
                 followEdge()
                 return
             }
-            load(Site.board(route=="edge" ? "board":route));return
+            load(Site.memberDestination(Site.board(route=="edge" ? "board":route),host:member.domain));return
         }
         if Site.shortcuts[route] != nil {
             if web.url==nil{load(Site.publicRoot)}
@@ -163,7 +168,7 @@ import UniformTypeIdentifiers
         edgeTask=Task{[weak self,weak w] in
             for _ in 0..<35 {
                 guard let self, let w, w===self.web,self.pending=="edge",!Task.isCancelled,
-                      !self.inFlightLogin,w.url?.host==Site.callbackHost else{return}
+                      !self.inFlightLogin,Site.memberHost(w.url?.host) else{return}
                 let saved=try? await w.evaluateJavaScript("""
                   (()=>{const bar=document.querySelector('.sc-v3-tabs'),hub=document.getElementById('u-hub');
                     if(!hub||hub.hidden||!bar)return false;
@@ -176,7 +181,7 @@ import UniformTypeIdentifiers
             }
             // The site substitutes Public Record for Edge when its price tools are unavailable.
             guard let self,let w,w===self.web,!Task.isCancelled,self.pending=="edge",!self.inFlightLogin,
-                  w.url?.host==Site.callbackHost else{return}
+                  Site.memberHost(w.url?.host) else{return}
             self.pending=nil
             _=try? await w.evaluateJavaScript("""
                (()=>{let b=document.querySelector('.sc-v3-tabs [data-v3-nav="record"]:not([hidden])');
@@ -331,7 +336,7 @@ import UniformTypeIdentifiers
         if logoutNeeded{
             signingOut=true
             issue=nil;loading=true
-            load(Site.memberRoot.appendingPathComponent("auth/logout"))
+            load(logoutRoot.appendingPathComponent("auth/logout"))
             return
         }
         if inFlightLogin{abandonAuth()}
@@ -369,9 +374,10 @@ import UniformTypeIdentifiers
                 abandonAuth();generation=UUID();retryLine=nil;lastSiteURL=nil;pending=nil;lastGesture=nil
                 signingOut=true;logoutNeeded=true;loading=true
                 edgeTask?.cancel();dismissSiteDialog();discardExport();study=nil
-                if u.host != Site.callbackHost {
+                logoutRoot=Site.sandboxEnabled && w.url?.host==Site.sandboxRoot.host ? Site.sandboxRoot:Site.memberRoot
+                if u.host != logoutRoot.host {
                     decisionHandler(.cancel)
-                    load(Site.memberRoot.appendingPathComponent("auth/logout"))
+                    load(logoutRoot.appendingPathComponent("auth/logout"))
                     return
                 }
             }
@@ -443,7 +449,7 @@ import UniformTypeIdentifiers
         control.endRefreshing();loading=false;issue=nil
         if !inFlightLogin,let line=inbound {openShared(line);return}
         if let u=w.url,Site.firstParty(u),!u.path.hasPrefix("/auth/"){retryLine=nil}
-        if w.url?.host==Site.callbackHost,!inFlightLogin,pending=="edge",w.url?.path=="/"{followEdge()}
+        if Site.memberHost(w.url?.host),!inFlightLogin,pending=="edge",w.url?.path=="/"{followEdge()}
         if Site.firstParty(w.url),w.url?.path=="/",w.url?.query==nil{lastSiteURL=w.url}
     }
     private func failure(_ message:String) {
@@ -514,14 +520,15 @@ extension GraderSession {
     }
     func memberCookie() async -> HTTPCookie? {
         let cookies=await dataStore.httpCookieStore.allCookies()
-        return cookies.first{$0.name=="cs2s" && $0.domain==Site.callbackHost && $0.path=="/" &&
+        let sessions=cookies.filter{$0.name=="cs2s" && Site.memberHost($0.domain) && $0.path=="/" &&
             $0.isHTTPOnly && $0.isSecure && ($0.expiresDate ?? .distantFuture)>Date()}
+        return sessions.first{$0.domain==Site.callbackHost} ?? sessions.first{$0.value.hasPrefix("apple.")}
     }
     func installApple(_ cookie:HTTPCookie, destination:URL?, operation:UUID) async throws {
         let store=dataStore.httpCookieStore
         let previous=await memberCookie()
         guard canUseApple,operation==subscriptions.operation,
-              previous?.value.hasPrefix("apple.") != false,
+              previous?.value.hasPrefix("apple.") != false,previous==nil || previous?.domain==cookie.domain,
               destination != nil || previous != nil else{throw AccessIssue.conflict}
         await store.setCookie(cookie)
         let current=await memberCookie()
@@ -535,7 +542,7 @@ extension GraderSession {
             web.navigationDelegate=nil;web.uiDelegate=nil
             replaceBrowser()
             loading=true
-            load(destination)
+            load(Site.memberDestination(destination,host:cookie.domain))
         }
     }
     func expireApple(_ prior:HTTPCookie, operation:UUID) async {

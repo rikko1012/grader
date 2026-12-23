@@ -48,6 +48,9 @@ xcrun simctl status_bar "$small" override --time '9:41' --wifiMode active --wifi
 echo "Starting smaller phone test"
 xcrun simctl launch --terminate-running-process "$small" com.propsgrader.ios --open-lab
 sleep 6
+xcrun simctl launch --terminate-running-process "$small" com.propsgrader.ios --open-plans
+sleep 6
+xcrun simctl io "$small" screenshot Review/small-plans.png
 bash scripts/site-smoke.sh "$small" small-
 xcrun simctl shutdown "$small"
   sips -g pixelWidth -g pixelHeight Review/*.png
@@ -68,7 +71,7 @@ test ! -e "$real/Examples.json"
 test ! -e "$real/BoardContract.json"
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$real/Info.plist")" = 4
 strings "$real/PropGrader" > "$RUNNER_TEMP/compiled-text"
-if grep -Eq '127\.0\.0\.1:8764|--fixture|--open-lab|--screen=|Examples\.json' "$RUNNER_TEMP/compiled-text"; then echo "Simulator mode in release"; exit 1; fi
+if grep -Eq '127\.0\.0\.1:8764|--fixture|--open-plans|--open-lab|--screen=|Examples\.json' "$RUNNER_TEMP/compiled-text"; then echo "Simulator mode in release"; exit 1; fi
 test -e "$real/PrivacyInfo.xcprivacy"
 # The production review form accepts photos. Check the built bundle, not just the generator.
 python3 - "$real" <<'PRIVACY'
@@ -106,6 +109,9 @@ xcrun simctl io "$device" screenshot Review/public.png
 xcrun simctl launch --terminate-running-process "$device" com.propsgrader.ios --open-lab
 sleep 3
 xcrun simctl io "$device" screenshot Review/offline.png
+xcrun simctl launch --terminate-running-process "$device" com.propsgrader.ios --open-plans
+sleep 6
+xcrun simctl io "$device" screenshot Review/plans.png
 bash scripts/site-smoke.sh "$device"
 xcrun simctl shutdown "$device"
 sips -g pixelWidth -g pixelHeight Review/*.png
