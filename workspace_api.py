@@ -4349,7 +4349,7 @@ def post_track(h, srv, q, member, scratch, name, n):
             f = _adapter("lol").receipt_fields(x, l, r, e)
         else:
             f = _adapter(l["sport"]).receipt_fields(x, l, l["sport"], r, e)
-        f["payload"] = grade_every.receipt(l["sport"], f["payload"])         # ap-1: the stake the member saw
+        f["payload"] = grade_every.receipt(l["sport"], f["payload"], x.get("rec") if l["sport"] in NEW_SPORTS else None)     # ap-1: the stake the member saw
         rid = "rc-" + hashlib.sha256(f"{member}|{key}|{l['row_id']}|{f['line']}|{l['side']}|{f['offer_rev']}".encode()).hexdigest()[:20]
         receipts.append(dict(f, receipt_id=rid, member=member, slip_id=slip_id, leg_no=i, tracked_at=now, platform=key, scratch=scratch))
     slip = {"slip_id": slip_id, "member": member, "tracked_at": now, "platform": key, "entry_type": e.get("entry_type"), "sports": e.get("sports"),

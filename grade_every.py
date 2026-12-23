@@ -4,8 +4,8 @@ Owner, Dec 23 2026: "we need to have every single player prop available with a m
 
 WHERE. Only the copy members READ is changed: the board answer (board_body), an extra app's tab (board_body with book=) and a
 line's card (card_body), each after the self-audit step. Everything that PICKS reads the untouched snapshot, so Auto-build, Slip
-Studio, prop of the day, the bell, alerts, posts, the pick log, saved forecasts and receipts keep the model's own letter and stake
-(PG-02 stays). A row graded here carries scout.ga, the mark every selection guard already refuses.
+Studio, prop of the day, the bell, alerts, posts, the pick log and saved forecasts keep the model's own letter and stake (PG-02 stays); a
+receipt keeps what the member saw beside them. A row graded here carries scout.ga, the mark every selection guard already refuses.
 
 HOW A CHANCE IS MADE. One read per prop (event, player, stat, period), so two apps never show opposite sides of one line:
   published  the sport's own model already prints a chance at this line on any app: exactly that number
@@ -26,7 +26,11 @@ D is new: the app offers one side only and that side is less likely than not. ST
 0.5U"); long payouts and D are smaller.
 
 NOT GRADED (facts, not opinions): a started or finished game, a player ruled out, an unconfirmed start time, a line with no side
-offered. Off switch: SCOUT_GRADE_EVERY=0 on cs2-scout (the answers are then the same objects as before); scout_flags turns it on."""
+offered. Off switch: SCOUT_GRADE_EVERY=0 on cs2-scout (the answers are then the same objects as before); scout_flags turns it on.
+
+AP-3 also touches rows a new sport's own model graded, in this member copy only (see "ap-3" below and in MODEL_VERSIONS.md): the college
+basketball chance as far as it stood up on finished lines, the payout in the hockey and college letters, half a unit at most on college
+football. Each part has its own off switch."""
 import collections
 import itertools
 import json
@@ -38,7 +42,7 @@ import time
 import unicodedata
 from datetime import datetime
 
-VERSION = "ap-2"
+VERSION = "ap-3"
 MARK = "ga-1"                       # the existing "display grade" mark: never a slip leg, alert or build by itself
 SIDES = ("over", "under")
 WORD = {"over": "Over", "under": "Under"}
@@ -55,6 +59,43 @@ CUTS = {"nba": _SPORTS, "nfl": _SPORTS, "cs2": _ESPORTS, "lol": _ESPORTS, "dota"
 _ST_SPORTS = {"A+": 1.0, "A": 1.0, "A-": 1.0, "B": .5, "C": .5}
 _ST_OTHER = {"A+": 3.0, "A": 2.0, "A-": 1.5, "B+": 1.0, "B": .5, "B-": .5}
 LEAN_STAKE, D_STAKE = .5, .1
+
+# ap-3 (cs2_scout_ops/logs/night_1223/models/skeptic). WIDTH: the part of the chance's log-odds that stood up on finished lines (college
+# basketball, 1,753 lines of Dec 14-19: said 60.8%, won 51.5%); the side never changes. PAID: the letter counts what the side pays (54
+# hockey "A+" Unders paid 0.65x), and only ever goes down. HALF: at most half a unit (lettered football lines won 26 of 81).
+WIDTH = {"cbb": .13}                 # off: SCOUT_CBB_WIDTH=0
+PAID = ("nhl", "cbb", "cfb")         # off: SCOUT_NEWSPORT_PAID=0; SCOUT_NEWSPORT_HONEST=0 turns off WIDTH and PAID together
+HALF = ("cfb",)                      # off: SCOUT_CFB_HALF=0
+RANK = ("A+", "A", "A-", "B+", "B", "B-", "C", "Lean", "D")
+
+
+def _on(name):
+    return os.environ.get(name, "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def width(sport):
+    """The part of the log-odds kept, or None where the sport's chance is shown as its model made it."""
+    return WIDTH.get(sport) if sport in WIDTH and _on("SCOUT_NEWSPORT_HONEST") and _on("SCOUT_CBB_WIDTH") else None
+
+
+def paid(sport):
+    return sport in PAID and _on("SCOUT_NEWSPORT_HONEST") and _on("SCOUT_NEWSPORT_PAID")
+
+
+def half(sport):
+    return sport in HALF and _on("SCOUT_CFB_HALF")
+
+
+def soft(rec, po, both=False):
+    """A new sport's own chance of Over as it is shown: drawn to even, or where one side is offered to what that side pays. both: another
+    app offers both sides of this very line; then it is read as that one, so one prop never shows two chances at one line."""
+    k = width(rec.get("sport"))
+    if k is None:
+        return po
+    one = [s for s in SIDES if _side(rec, s)]
+    at = 0. if both or len(one) != 1 else _logit(_share(rec, one[0])[0]) * (1 if one[0] == "over" else -1)
+    return _sig(at + k * (_logit(po) - at))
+
 
 # a hold that states a fact about the game or the player, never an opinion about the line
 FACTS = frozenset(("Ruled out", "Injured reserve", "Check start time", "Short sets", "Suspended", "Not in the lineup"))
@@ -139,11 +180,24 @@ def spread(sport, stat, size, label=""):
     return _interp(_COUNT, max(size, .3))
 
 
+REC_EXTRA = .04                      # ap-3: receptions spread less than other counts. Off: SCOUT_NFL_REC_SPREAD=0
+
+
+def _extra(sport, stat):
+    """The spread of a count beyond a Poisson one: var = m + x m^2 (0.09 measured on low counts of all sports; NFL receptions 0.04)."""
+    return REC_EXTRA if stat == "rec" and sport == "nfl" and _on("SCOUT_NFL_REC_SPREAD") else .09
+
+
+def _counts(line, sport, stat, label):
+    """This line is read with the count model: every line under 7, and NFL receptions at any line."""
+    return (line < 7 or _extra(sport, stat) != .09) and not _is_yards(stat, label)
+
+
 def _over(mean, line, sport, stat, label):
     """P(result over line) for a prop whose centre is `mean`: a count model on low lines, a normal one above."""
-    if line < 7 and not _is_yards(stat, label):
+    if _counts(line, sport, stat, label):
         m = max(mean, .01)
-        r = 1 / .09                                          # var = m + 0.09 m^2 (the measured spread of low counts)
+        r = 1 / _extra(sport, stat)
         q = r / (r + m)
         p = q ** r
         tot, k, top = 0., 0, math.floor(line)
@@ -161,7 +215,7 @@ def _over(mean, line, sport, stat, label):
 
 def _centre(p, line, sport, stat, label):
     """The centre a chance `p` at `line` implies (inverse of _over)."""
-    if line < 7 and not _is_yards(stat, label):
+    if _counts(line, sport, stat, label):
         lo, hi = .01, max(4., line * 4 + 4)
         for _ in range(24):
             m = (lo + hi) / 2
@@ -178,11 +232,12 @@ _EVEN = {}
 
 def typical(mean, line, sport, stat, label):
     """An average as a typical game (half above, half below): on low counts the average sits above it (0.6 assists a game is 0 in most)."""
-    if line >= 7 or line <= 0 or _is_yards(stat, label):
+    if line <= 0 or not _counts(line, sport, stat, label):
         return mean
-    if line not in _EVEN:
-        _EVEN[line] = line / _centre(.5, line, "", "", "")
-    return mean * _EVEN[line]
+    k = line, _extra(sport, stat)                            # the same spread as the chance, or the projection lands across the pick
+    if k not in _EVEN:
+        _EVEN[k] = line / _centre(.5, line, *(("", "", "") if k[1] == .09 else (sport, stat, label)))
+    return mean * _EVEN[k]
 
 
 # ------------------------------------------------------------------------------------------------------------ one row's facts
@@ -490,9 +545,10 @@ def chance(rec, read):
     z = lambda c: max(-1.5, min(1.5, (c - line) / spread(sport, stat, max(line, .3), label)))
     price, model = read.price(line), read.model_at(line)
     wb, wm, alone = WEIGHTS.get(sport, WEIGHT)
-    if model and model[1] and (model[2] == line or not price):
-        return _sig(model[0]), "model", {}
+    alone = width(sport) or alone                            # ap-3: a held chance is the same model, so the same width
     both = line in read.both or len(one) == 2                # another app offers both sides of this very line: read it as that one
+    if model and model[1] and (model[2] == line or not price):
+        return soft(rec, _sig(model[0]), both), "model", {}
     if price:
         lo = wb * price[0] + (wm * model[0] if model else .05 * z(form[0]) if form else 0.)
         po, mid = _crowded(sport, rec, _sig(lo)), read.centre()
@@ -533,6 +589,8 @@ def stake(sport, name, r=1., cap=None):
     if name == "D":
         return D_STAKE
     u = (_ST_SPORTS if sport in ("nba", "nfl") else _ST_OTHER).get(str(name or "").replace("−", "-"), LEAN_STAKE)
+    if half(sport):
+        u = min(u, LEAN_STAKE)
     if cap is not None:
         u = min(u, cap)
     if r is not None and r >= 3:
@@ -601,6 +659,26 @@ def graded(rec):
             and not (isinstance(f, dict) and f.get("actionable") is False) and (rec.get("state") or {}).get("kind") != "held")
 
 
+def _counted(rec, sc, read=None):
+    """ap-3: a new sport's own graded row as members see it: its chance at the measured width, its letter with the payout counted. The side
+    stays, a letter only goes down, a row without a letter gets none. The block itself where nothing changes."""
+    sport, side, po = rec.get("sport"), sc.get("side"), _own(sc)
+    k, pays = width(sport), paid(sport)
+    if (k is None and not pays) or po is None or sc.get("ap"):
+        return sc
+    new = {}
+    if k is not None:
+        po = soft(rec, po, read is not None and rec["offer"]["line"] in read.both)
+        new = {"p_over": round(po, 6), "p_under": round(1 - po, 6)}
+        new["p_side"] = new["p_" + side]
+    was, name = sc.get("grade"), letter(sport, po if side == "over" else 1 - po, ratio(rec, side) if pays else 1.)
+    if was in RANK and RANK.index(name) > RANK.index(was):
+        new["grade"] = name
+    if not new:
+        return sc
+    return dict({k: v for k, v in sc.items() if k != "shown" or "p_side" not in new}, **new)
+
+
 def closed(rec, now):
     """Facts that leave a row as it is: nothing to take, or the game is no longer open."""
     ev, sc, st = rec.get("event") or {}, rec.get("scout") or {}, rec.get("state") or {}
@@ -631,15 +709,19 @@ def view(rec, read=None, now=None):
         return real
     sc, sport = rec.get("scout") or {}, rec.get("sport")
     if graded(rec):
+        was = sc
+        sc = _counted(rec, sc, read)
         proj = _fits(rec, sc)
         if proj is not None:
             sc = dict(sc, projection=proj)
-        if _num(sc.get("units")) and sc["units"] > 0:
-            return real if proj is None else dict(real, scout=sc)
         side = sc["side"]
         name = None if sc.get("letter_held") else sc.get("grade")
+        own = sc["units"] if _num(sc.get("units")) and sc["units"] > 0 else 0.0
+        if own and sc.get("grade") == was.get("grade") and (own <= LEAN_STAKE or not half(sport)):
+            return real if sc is was else dict(real, scout=sc)
         u = stake(sport, name, ratio(rec, side), _cap(sc))
-        new = dict(sc, units=u, units_model=0.0, stake_reason=_stake_text(name, u))
+        u = min(u, own) if own else u                        # the model's own stake never rises here
+        new = dict(sc, units=u, units_model=own, stake_reason=_stake_text(name, u))
         said = _said(sc.get("validation"))
         if said is not None:
             new["validation"] = said
@@ -1055,11 +1137,14 @@ def _card(sport, body):
         hit = new is not rec
         if hit:
             doc["record"] = new
+            s, f = new["scout"], doc.get("forecast")
+            if sport in PAID and isinstance(f, dict) and f.get("grade") and not s.get("ap"):     # ap-3: the card's own line reads as the board's
+                f.update({k: s[k] for k in ("grade", "p_side") if k in f and k in s})
         for q in doc.get("books") or ():
             if not isinstance(q, dict) or "row_id" not in q:
                 continue
             s = (base.get("rows") or {}).get((str(q.get("platform")), str(q.get("row_id"))))
-            if s and not q.get("grade"):
+            if s and (not q.get("grade") or sport in PAID):
                 q.update({k: v for k, v in (("grade", s[0]), ("p_side", s[1])) if k in q})
                 for k in ("scout_side", "side"):
                     if k in q:
@@ -1071,10 +1156,17 @@ def _card(sport, body):
         return body
 
 
-def receipt(sport, payload):
-    """A tracked pick keeps the stake the member saw beside the model's own (units_model). Only on Grader's side."""
+def receipt(sport, payload, rec=None):
+    """A tracked pick keeps the letter, chance and stake the member saw; the model's own stay in forecast_* and units_model. Only on
+    Grader's side. rec: the board's own record, for the sports whose letters are read again here (ap-3)."""
     if not enabled() or not isinstance(payload, dict) or not payload.get("on_side") or payload.get("scout_side") not in SIDES:
         return payload
+    if (sport in PAID or sport in HALF) and isinstance(rec, dict):
+        read = ((_OUT.get((sport, None)) or {}).get("reads") or {}).get(prop_key(rec))
+        s, own = view(rec, read).get("scout") or {}, rec.get("scout") or {}
+        if s.get("side") == payload["scout_side"] and any(s.get(k) != own.get(k) for k in ("grade", "p_side", "units")):
+            return dict(payload, displayed_p=s.get("p_side"), grade=s.get("grade"), units=s.get("units"),
+                        units_model=s.get("units_model") or 0.0, stake_reason=s.get("stake_reason"))
     if _num(payload.get("units")) and payload["units"] > 0:
         return payload
     name = payload.get("grade")

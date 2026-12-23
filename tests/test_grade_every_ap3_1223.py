@@ -1,0 +1,182 @@
+"""ap-3 (grade_every): the college basketball chance as far as it stood up, the payout in the hockey and college letters, half a unit at
+most on college football, NFL receptions with their own spread. Numbers pinned from cs2_scout_ops/logs/night_1223/models/build."""
+import json
+import math
+
+import pytest
+
+import grade_every as g
+from tests.test_grade_every_1223 import NOW, body, hist, on, read, row  # noqa: F401 (`on` is the module's own fixture)
+
+SWITCHES = ("SCOUT_NEWSPORT_HONEST", "SCOUT_CBB_WIDTH", "SCOUT_NEWSPORT_PAID", "SCOUT_CFB_HALF", "SCOUT_NFL_REC_SPREAD")
+
+
+@pytest.fixture(autouse=True)
+def defaults(monkeypatch):
+    for k in SWITCHES:
+        monkeypatch.delenv(k, raising=False)
+    g._EVEN.clear()
+    yield
+    g._EVEN.clear()
+
+
+def own(p, grade, side="over", units=0.0, **kw):
+    """A sport's own graded row: the model's chance, letter and stake."""
+    po = p if side == "over" else 1 - p
+    return {"side": side, "grade": grade, "units": units, "p_side": p, "p_over": po, "p_under": 1 - po, "p_push": 0.0, "projection": 12.0,
+            "hold": None, "stake_reason": "No stake on this grade.", **kw}
+
+
+def scout(*rows, sport):
+    return {k: r["scout"] for k, r in read(g.board_body(sport, body(*rows, sport=sport))).items()}
+
+
+# ------------------------------------------------------------------------------------------------------- college basketball
+def test_a_college_chance_keeps_its_side_and_13_percent_of_its_log_odds():
+    out = scout(row(1, sport="cbb", app="prizepicks", scout=own(.7103930636, "A")),
+                row(2, sport="cbb", app="prizepicks", player="p2", scout=own(.8, "A+", "under")), sport="cbb")
+    a, b = out["o1"], out["o2"]
+    assert (a["side"], a["grade"], a["units"], a["p_side"]) == ("over", "Lean", .5, pytest.approx(.529127, abs=1e-6))
+    assert (b["side"], b["grade"], b["units"], b["p_side"]) == ("under", "Lean", .5, pytest.approx(.544933, abs=1e-6))
+    for s in (a, b):
+        assert s["p_side"] == s["p_" + s["side"]] and s["p_over"] + s["p_under"] == pytest.approx(1)
+        assert s["stake_reason"] == "A Lean carries 0.5U."
+    assert a["p_side"] == pytest.approx(1 / (1 + math.exp(-.13 * math.log(.7103930636 / .2896069364))), abs=1e-6)
+
+
+def test_a_held_college_chance_uses_the_same_width_and_other_sports_keep_theirs():
+    held = {"p_over": .7, "p_under": .3, "hold": {"short": "No clear side"}}
+    assert scout(row(1, sport="cbb", scout=held), sport="cbb")["o1"]["p_side"] == pytest.approx(.527509, abs=1e-6)
+    g.reset()
+    assert scout(row(1, sport="nhl", scout=held), sport="nhl")["o1"]["p_side"] == pytest.approx(.573600, abs=1e-6)
+
+
+def test_one_side_offered_is_drawn_to_what_that_side_pays():
+    s = scout(row(1, sport="cbb", app="prizepicks", under=None, scout=own(.62, "A-")), sport="cbb")["o1"]
+    assert (s["side"], s["grade"], s["units"]) == ("over", "D", .1) and s["p_side"] == pytest.approx(.445919, abs=1e-6)
+    g.reset()                                                              # 18 of 20 games over the line count, as on a held row
+    s = scout(row(1, sport="cbb", app="prizepicks", under=None, scout=own(.62, "A-"), history=hist(18, 2, 14.)), sport="cbb")["o1"]
+    assert .5 < s["p_side"] < .55 and s["grade"] == "Lean"
+
+
+@pytest.mark.parametrize("p", [.52, .62, .75, .9])
+def test_one_prop_never_shows_two_chances_at_one_line(p):
+    """Underdog offers the Over only, PrizePicks both sides of the very same line: one chance, never a D "Under is likelier" beside an Over."""
+    out = scout(row(1, sport="cbb", app="prizepicks", scout=own(p, "A")), row(2, sport="cbb", under=None, scout=own(p, "A")), sport="cbb")
+    assert out["o1"]["p_over"] == out["o2"]["p_over"] > .5 and out["o2"]["grade"] != "D"
+
+
+def test_the_college_card_reads_as_the_board():
+    a, b = (row(n, sport="cbb", app=app, scout=own(.71, "A")) for n, app in ((1, "prizepicks"), (2, "underdog")))
+    s = scout(a, b, sport="cbb")
+    line = lambda r: {"platform": r["offer"]["platform"], "row_id": r["offer"]["offer_id"], "scout_side": "over", "p_side": .71, "grade": "A"}
+    doc = {"record": a, "forecast": {"grade": "A", "p_side": .71, "side": "over"}, "books": [line(a), line(b)]}
+    out = json.loads(g.card_body("cbb", "prizepicks", "o1", json.dumps(doc).encode()))
+    assert "0.71" not in json.dumps([out["forecast"], out["books"], {k: v for k, v in out["record"]["scout"].items()}])
+    for x in (out["forecast"], out["record"]["scout"], *out["books"]):
+        assert (x["grade"], x["p_side"]) == ("Lean", s["o1"]["p_side"])
+
+
+# ----------------------------------------------------------------------------------------------- the payout in a published letter
+def test_a_hockey_letter_counts_what_the_side_pays():
+    paid = row(1, sport="nhl", over=1.5, under=.65, scout=own(.794, "A+", "under"))
+    out = scout(paid, row(2, sport="nhl", app="prizepicks", player="p2", scout=own(.794, "A+", "under")),
+                row(3, sport="nhl", player="p3", under=.88, scout=own(.794, "A+", "under")), sport="nhl")
+    assert (out["o1"]["grade"], out["o1"]["units"], out["o1"]["side"], out["o1"]["p_side"]) == ("Lean", .5, "under", .794)
+    assert (out["o2"]["grade"], out["o2"]["units"]) == ("A+", 3.0)         # PrizePicks' standard pick: nothing to count
+    assert (out["o3"]["grade"], out["o3"]["units"]) == ("A", 2.0)          # .794 x .88 = 69.9%
+
+
+@pytest.mark.parametrize("sport", ["nhl", "cbb", "cfb"])
+def test_the_payout_never_raises_a_letter_and_gives_none_to_a_row_without_one(sport, monkeypatch):
+    monkeypatch.setenv("SCOUT_CBB_WIDTH", "0")
+    out = scout(row(1, sport=sport, over=1.0, scout=own(.57, "Lean")), row(2, sport=sport, player="p2", over=1.4, scout=own(.70, "B")),
+                row(3, sport=sport, player="p3", over=.6, scout=own(.70, None)), sport=sport)
+    assert [out[k]["grade"] for k in ("o1", "o2", "o3")] == ["Lean", "B", None]
+
+
+def test_a_stake_the_hockey_model_set_follows_the_letter_down_and_is_kept_beside_it():
+    keep = row(2, sport="nhl", app="prizepicks", player="p2", scout=own(.67, "A", units=1.5))
+    b = body(row(1, sport="nhl", over=.65, scout=own(.794, "A+", units=3.0)), keep, sport="nhl")
+    out = g.board_body("nhl", b)
+    s = read(out)["o1"]["scout"]
+    assert (s["grade"], s["units"], s["units_model"], s["stake_reason"]) == ("Lean", .5, 3.0, "A Lean carries 0.5U.")
+    assert json.dumps(keep, separators=(",", ":")).encode() in out         # an unchanged letter: the model's own row, byte for byte
+
+
+def test_a_tracked_hockey_pick_keeps_what_the_member_saw_and_what_the_model_said():
+    rec = row(1, sport="nhl", over=.65, scout=own(.794, "A+", units=3.0))
+    pay = {"on_side": True, "scout_side": "over", "grade": "A+", "units": 3.0, "displayed_p": .794, "forecast_grade": "A+", "forecast_units": 3.0,
+           "stake_reason": "Stake 3U"}
+    for warm in (False, True):                                             # also in the first minute after a restart, without a board
+        if warm:
+            g.board_body("nhl", body(rec, sport="nhl"))
+        got = g.receipt("nhl", pay, rec)
+        assert (got["grade"], got["units"], got["units_model"], got["displayed_p"]) == ("Lean", .5, 3.0, .794)
+        assert (got["forecast_grade"], got["forecast_units"]) == ("A+", 3.0) and pay["grade"] == "A+"
+    assert g.receipt("nba", pay, rec) is pay and g.receipt("nhl", dict(pay, on_side=False), rec)["grade"] == "A+"
+
+
+def test_the_track_route_hands_over_the_new_sports_record():
+    import inspect
+    import workspace_api
+    assert 'x.get("rec") if l["sport"] in NEW_SPORTS else None' in inspect.getsource(workspace_api.post_track)
+
+
+# ------------------------------------------------------------------------------------------------------------ college football
+def test_college_football_stakes_half_a_unit_at_most(monkeypatch):
+    rows = [row(1, sport="cfb", app="prizepicks", scout=own(.94, "A+", "under")), row(2, sport="cfb", player="p2", over=1.6, scout=own(.94, "A+")),
+            row(3, sport="cfb", app="prizepicks", player="p3", scout=own(.94, "A+", units=3.0))]
+    out = scout(*rows, sport="cfb")
+    assert [(out[k]["grade"], out[k]["units"]) for k in ("o1", "o2", "o3")] == [("A+", .5), ("A+", .25), ("A+", .5)]
+    assert [g.stake(s, "A") for s in ("cfb", "nhl", "cbb", "dota", "soccer")] == [.5, 2.0, 2.0, 2.0, 2.0] and g.stake("cfb", "D") == .1
+    monkeypatch.setenv("SCOUT_CFB_HALF", "0")
+    g.reset()
+    out = scout(*rows, sport="cfb")
+    assert [out[k]["units"] for k in ("o1", "o2", "o3")] == [3.0, .25, 3.0]
+
+
+# ------------------------------------------------------------------------------------------------------------- NFL receptions
+def test_receptions_have_their_own_spread():
+    o = lambda m, line, stat="rec", sport="nfl": round(g._over(m, line, sport, stat, ""), 6)
+    assert (o(4., 4.5), o(4., 2.5), o(8., 7.5)) == (.370804, .739900, .527951)
+    assert (o(4., 4.5, "targets"), o(4., 4.5, "rec", "nba")) == (.369621, .369621)
+    assert o(8., 7.5, "targets") == round(g._phi(.5 / g.spread("nfl", "targets", 8.)), 6)          # every other stat: a normal curve from 7
+    for line in (2.5, 4.5, 7.5):
+        assert g._over(g._centre(.61, line, "nfl", "rec", ""), line, "nfl", "rec", "") == pytest.approx(.61, abs=1e-5)
+
+
+def test_the_receptions_projection_stays_on_the_side_of_the_pick():
+    for line in (.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5):
+        for k in range(41):
+            p = .4 + k * .005
+            if abs(p - .5) > 1e-6:
+                t = g.typical(g._centre(p, line, "nfl", "rec", ""), line, "nfl", "rec", "")
+                assert (t > line) == (p > .5), (line, p, t)
+
+
+# --------------------------------------------------------------------------------------------------------------- the ways back
+def test_each_part_has_its_own_way_back(monkeypatch):
+    cbb, nhl = row(1, sport="cbb", app="prizepicks", scout=own(.71, "A")), row(1, sport="nhl", over=.65, scout=own(.794, "A+"))
+    def now():
+        g.reset()
+        a = scout(cbb, sport="cbb")["o1"]
+        g.reset()
+        b = scout(nhl, sport="nhl")["o1"]
+        return round(a["p_side"], 2), a["grade"], b["grade"]
+    assert now() == (.53, "Lean", "Lean")
+    for name, want in (("SCOUT_CBB_WIDTH", (.71, "A", "Lean")), ("SCOUT_NEWSPORT_PAID", (.53, "Lean", "A+")),
+                       ("SCOUT_NEWSPORT_HONEST", (.71, "A", "A+"))):
+        monkeypatch.setenv(name, "0")
+        assert now() == want, name
+        monkeypatch.delenv(name)
+    new = g._over(4., 4.5, "nfl", "rec", "")
+    monkeypatch.setenv("SCOUT_NFL_REC_SPREAD", "0")
+    assert g._over(4., 4.5, "nfl", "rec", "") == g._over(4., 4.5, "nfl", "targets", "") != new
+
+
+def test_the_input_is_never_changed_and_a_graded_copy_is_never_graded_twice():
+    for sport, r in (("cbb", row(1, sport="cbb", scout=own(.71, "A"))), ("nhl", row(1, sport="nhl", over=.65, scout=own(.794, "A+", units=3.0)))):
+        keep = json.dumps(r)
+        g.view(r, None, NOW)
+        assert json.dumps(r) == keep
