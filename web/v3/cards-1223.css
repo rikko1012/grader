@@ -4,7 +4,7 @@
 tr.pg-card:not(#_#_#_#_#_),tr.pg-card:not(#_#_#_#_#_)>td.pc,tr.pg-card:not(#_#_#_#_#_) :where(.h-player,.h-player small,.h-c-line,.h-star,.h-add,.h-compare,.h-prop-toggle,.h-scout,.h-scout *,.h-hit,.h-hit *,.h-edge,.h-edge *){all:unset!important}
 tr.pg-card:not(#_#_#_#_#_)::before,tr.pg-card:not(#_#_#_#_#_)::after,tr.pg-card:not(#_#_#_#_#_) :where(td.pc,.h-player,.h-player small,.h-c-line,.h-star,.h-add,.h-compare,.h-prop-toggle,.h-scout,.h-scout *,.h-hit,.h-hit *,.h-edge,.h-edge *)::before,tr.pg-card:not(#_#_#_#_#_) :where(td.pc,.h-player,.h-player small,.h-c-line,.h-star,.h-add,.h-compare,.h-prop-toggle,.h-scout,.h-scout *,.h-hit,.h-hit *,.h-edge,.h-edge *)::after{content:none!important}
 /* one flat surface, one hairline, one accent. A small label over every number; the same six columns on both rows of every card */
-tr.pg-card:not(#_#_#_#_#_){--pc-bg:#15191f;--pc-hair:rgba(255,255,255,.085);--pc-ink:#f2f5f9;--pc-soft:#a7b1c1;--pc-dim:#8693a8;--pc-good:#41cd8c;--pc-poor:#f0737b;--pc-mid:#8693a8;--pc-track:rgba(255,255,255,.1);--pc-link:#6db3fa;--pc-chip:#3a4352;--pc-on-chip:#e3e8f0;--pc-disc:#262d38;--pc-b:PGBoardStrong,Inter,system-ui,sans-serif;--pc-cols:repeat(5,minmax(0,1fr)) minmax(0,1.35fr);box-sizing:border-box!important;position:relative!important;display:block!important;cursor:pointer!important;margin:0 10px 10px!important;padding:12px 14px 0!important;border:1px solid var(--pc-hair)!important;border-radius:14px!important;background:var(--pc-bg)!important;color:var(--pc-ink)!important;font:400 13px/18px Inter,system-ui,sans-serif!important;font-variant-numeric:tabular-nums!important;text-align:left!important;content-visibility:auto!important;contain-intrinsic-size:auto 190px!important;-webkit-tap-highlight-color:transparent!important}
+tr.pg-card:not(#_#_#_#_#_){--pc-bg:#15191f;--pc-hair:rgba(255,255,255,.085);--pc-ink:#f2f5f9;--pc-soft:#a7b1c1;--pc-dim:#8693a8;--pc-good:#41cd8c;--pc-poor:#f0737b;--pc-mid:#8693a8;--pc-track:rgba(255,255,255,.1);--pc-link:#6db3fa;--pc-chip:#3a4352;--pc-on-chip:#e3e8f0;--pc-disc:#262d38;--pc-b:PGBoardStrong,Inter,system-ui,sans-serif;--pc-cols:minmax(0,1fr) minmax(0,1fr) repeat(3,minmax(min-content,1fr)) minmax(min-content,1.35fr);box-sizing:border-box!important;position:relative!important;display:block!important;cursor:pointer!important;margin:0 10px 10px!important;padding:12px 14px 0!important;border:1px solid var(--pc-hair)!important;border-radius:14px!important;background:var(--pc-bg)!important;color:var(--pc-ink)!important;font:400 13px/18px Inter,system-ui,sans-serif!important;font-variant-numeric:tabular-nums!important;text-align:left!important;content-visibility:auto!important;contain-intrinsic-size:auto 190px!important;-webkit-tap-highlight-color:transparent!important}
 tr.pg-card.pc-is-a:not(#_#_#_#_#_){--pc-chip:#41cd8c;--pc-on-chip:#04170e}
 tr.pg-card.pc-is-b:not(#_#_#_#_#_){--pc-chip:#5fadf8;--pc-on-chip:#04111f}
 tr.pg-card.pc-is-c:not(#_#_#_#_#_){--pc-chip:#e2b453;--pc-on-chip:#1c1303}
@@ -59,6 +59,7 @@ tr.pg-card:not(#_#_#_#_#_) .pc-seal :is(.h-below,.rx-unit-tag,.h-alt-note){displ
 tr.pg-card:not(#_#_#_#_#_) .pc-n{display:block!important;position:relative!important;min-width:0!important;white-space:nowrap!important}
 tr.pg-card:not(#_#_#_#_#_) .pc-n>small{display:block!important;margin:0!important;font:400 11px/14px Inter,system-ui,sans-serif!important;letter-spacing:0!important;color:var(--pc-dim)!important}
 tr.pg-card:not(#_#_#_#_#_) .pc-n :is(b,.h-hit,.h-edge){display:block!important;margin:0!important;padding:0!important;font:600 13.5px/18px var(--pc-b)!important;letter-spacing:-.018em!important;color:var(--pc-ink)!important}
+tr.pg-card:not(#_#_#_#_#_) .pc-n:has(>b>i):not(:last-child){padding-right:4px!important}   /* "#10 of 23" keeps clear of the next figure */
 tr.pg-card:not(#_#_#_#_#_) .pc-n b i{font-style:normal!important;font-weight:400!important;font-size:11.5px!important;color:var(--pc-dim)!important}
 tr.pg-card:not(#_#_#_#_#_) .pc-n :is(.h-hit b,.h-hit em,.h-edge b){display:inline!important}
 tr.pg-card:not(#_#_#_#_#_) .h-c-scout .pc-n.pc-good:not(.pc-n-opp) :is(b,.h-edge){color:var(--pc-good)!important}
@@ -120,7 +121,7 @@ tr.pg-card:not(#_#_#_#_#_) .pc-stat{font-size:12.5px!important}
 tr.pg-card:not(#_#_#_#_#_)>td.h-c-compare{margin:11px -12px 0!important;padding:0 2px 0 12px!important}
 }
 @media (max-width:350px){
-tr.pg-card:not(#_#_#_#_#_){--pc-cols:repeat(5,minmax(0,1fr))}
+tr.pg-card:not(#_#_#_#_#_){--pc-cols:minmax(0,1fr) minmax(0,1fr) repeat(3,minmax(min-content,1fr))}
 tr.pg-card:not(#_#_#_#_#_)>td.h-c-scout>:nth-child(n+5),tr.pg-card:not(#_#_#_#_#_)>td.h-c-hits>:nth-child(n+6){display:none!important}
 tr.pg-card:not(#_#_#_#_#_) .h-prop-toggle{padding:0 0 0 6px!important}
 }
@@ -186,23 +187,36 @@ html[data-theme=light] tr.pg-card:not(#_#_#_#_#_) .h-add.is-on{color:#fff!import
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-actions>button[data-rx=filters] b{min-width:16px;height:16px;padding:0 4px;border-radius:8px;box-sizing:border-box;background:var(--ph-main);color:var(--ph-on-main);font:600 11px/16px var(--ph-b);text-align:center}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.pg-board-tools{grid-area:2/4/3/5!important;position:relative;z-index:1;display:inline-flex!important;align-items:center;justify-content:center;gap:4px;box-sizing:border-box;width:auto;height:34px;min-height:0;margin:0;padding:0 9px 0 7px;border:0;border-radius:10px;cursor:pointer;background:var(--ph-btn);box-shadow:inset 0 0 0 1px var(--ph-ring);color:var(--ph-ink);font:600 13px/1 var(--ph-b);letter-spacing:-.01em}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.pg-board-tools[aria-expanded=true]{background:var(--ph-ink);color:var(--ph-bg);box-shadow:none}
-@media (max-width:429px){
+/* with the Community tab: every view and button stays whole. The order's name goes first (the open tools say it), then Explore's arrow, then Build's word */
+@media (max-width:459px){
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs{margin-left:-5px}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button:is([data-rid=board],[data-rid=form],[data-rid=community],.rx-explore){padding:0 5px}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button[aria-pressed=true]::after{inset:auto 5px 6px}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.rx-bar[data-community]~.pg-board-tools{width:38px;min-width:38px;padding:0;font-size:0;gap:0}
 }
+@media (max-width:399px){
+#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button.rx-explore{min-width:26px}
+#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button.rx-explore>svg{display:none}
+}
 @media (max-width:389px){
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs{margin-left:-4px}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button:is([data-rid=board],[data-rid=form],[data-rid=community],.rx-explore){padding:0 4px;font-size:13.5px}
-#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button.rx-explore{min-width:26px}
-#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button.rx-explore>svg{display:none}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button[aria-pressed=true]::after{inset:auto 4px 6px}
+}
+@media (max-width:374px){
+#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.rx-bar[data-community],#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-actions{gap:4px}
+#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button:is([data-rid=board],[data-rid=form],[data-rid=community],.rx-explore){padding:0 3px}
+#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button[aria-pressed=true]::after{inset:auto 3px 6px}
 }
 @media (max-width:359px){
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button:is([data-rid=board],[data-rid=form],[data-rid=community],.rx-explore){padding:0 3px;font-size:13px}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-actions>button[data-rx=use-view]{width:38px;padding:0;font-size:0}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-build-mark{display:inline-flex!important}
+}
+@media (max-width:345px){
+#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button:is([data-rid=board],[data-rid=form],[data-rid=community],.rx-explore){padding:0 2px;font-size:12.5px}
+#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button[aria-pressed=true]::after{inset:auto 2px 6px}
+#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-actions>button:is([data-rx=use-view],[data-rx=filters]),#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.rx-bar[data-community]~.pg-board-tools{width:36px;min-width:36px;padding:0}
 }
 /* what is on stays in view: a notice, the chips of the filters in use, Clear filters */
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.h-table-title{display:contents!important}

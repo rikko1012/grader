@@ -159,7 +159,7 @@ def test_every_number_on_the_card_is_the_records_own(browser, v3):
     c, p = nba(browser, v3, 402)
     try:
         t = words(card(p, "Marlon Reyes"))
-        assert re.match(r"^(?:MR )?Marlon Reyes Over 22\.5 G BKN vs SAS \S+ [AP]M Points 60\.2% B Stake 0\.5U ", t), t        # who and which bet, then Grader's answer
+        assert re.match(r"^(?:MR )?Marlon Reyes Over 22\.5 G BKN vs SAS (?:[A-Z][a-z]{2} )?\S+ [AP]M Points 60\.2% B Stake 0\.5U ", t), t        # who and which bet, then Grader's answer
         # +2.5: 60.2% against the 57.7% one pick has to win; 4/5, 7/10 ... counted on Grader's side at this line
         for part in ("Edge +2.5", "Proj 24.4", "L10 avg 25.1", "Books 56.1%", "L5 4/5", "L10 7/10", "L20 12/20", "H2H 1/2", "SZN 18/27", "SAS allow 4th most"):
             assert part in t, (part, t)
@@ -261,6 +261,21 @@ def test_nothing_overlaps_is_cut_or_too_small(browser, v3, width, theme):
         c.close()
 
 
+@pytest.mark.parametrize("width", [320, 360, 402, 768])
+def test_a_long_figure_keeps_clear_of_the_next_one(browser, v3, width):
+    """a card without H2H and season counts has "#10 of 23" in a narrow column: it read "#10 of 2367.9%" """
+    c, p = nba(browser, v3, width)
+    try:
+        gaps = p.evaluate("""()=>{const n=(a,b)=>`<span class="pc-n"><small>${a}</small><b>${b}</b></span>`,t=document.querySelector('tr.pg-card .h-c-hits');
+          while(t.children.length>3)t.lastElementChild.remove();
+          t.insertAdjacentHTML('beforeend',n('In match','#10<i> of 23</i>')+n('DET win','67.9%')+`<span class="pc-n pc-n-opp"><small>NYG allow</small><b>14th most</b></span>`);
+          const box=e=>{const r=document.createRange();r.selectNodeContents(e);return r.getBoundingClientRect()},a=[...t.children].filter(e=>e.getClientRects().length).map(e=>box(e.querySelector('b,.h-hit')));
+          return [...a.slice(1).map((q,i)=>Math.round(q.left-a[i].right)),Math.round(t.closest('tr').getBoundingClientRect().right-a[a.length-1].right)]}""")
+        assert len(gaps) == (5 if width == 320 else 6) and all(g >= 5 for g in gaps), gaps
+    finally:
+        c.close()
+
+
 def test_the_card_is_short_and_two_and_a_half_fit_the_first_screen(browser, v3):
     c, p = nba(browser, v3, 402)
     try:
@@ -294,7 +309,7 @@ def test_the_two_row_head_keeps_every_control(browser, v3):
         c.close()
 
 
-@pytest.mark.parametrize("width", [320, 344, 360, 375, 390, 402, 414, 430])
+@pytest.mark.parametrize("width", [320, 344, 360, 375, 390, 402, 414, 430, 440, 460])
 def test_the_views_and_buttons_of_the_second_row_are_whole(browser, v3, width):
     """with the Community tab the row was too long: Explore was cut under Build, and the Filters button was an empty square"""
     c, p = nba(browser, v3, width)
