@@ -89,6 +89,10 @@ def scroll(p, y):
 
 
 BACK = '#hub-card [data-af="back"], #hub-detail .h-back'
+# from now until the card is closed, frame by frame: how far off it is, how many parts it has, what else was built
+WAY = """() => { const c = document.querySelector('#hub-card'), w = window.__way = {far: [], parts: [], layers: 0, whole: c.querySelectorAll('*').length}; window.__moves = [];
+  (function look() { if (c.hidden) return; const x = getComputedStyle(c).translate, n = c.querySelectorAll('*').length; w.layers += document.querySelectorAll('.fe-copy').length;
+    if (x !== 'none') { w.far.push(parseFloat(x)); if (!w.parts.includes(n)) w.parts.push(n); } requestAnimationFrame(look); })(); }"""
 
 
 def test_only_the_list_moves_and_a_pull_refreshes_it(browser, env, expansion):  # noqa: F811
@@ -139,12 +143,14 @@ def test_a_card_slides_over_the_board_and_leaves_nothing_behind(browser, env, ex
         assert any(m[0] == "hub-card" and '"100% 0"' in m[1] for m in moves) and any(m[0] == "hub-center" and '"-24% 0"' in m[1] for m in moves), moves
         s = rest(p)
         assert s["card"] and s["focus"] == "hub-card-title" and s["top"] == s0["top"], s
-        p.evaluate("""() => { window.__copy = null; new MutationObserver(() => { const y = document.querySelector('.fe-copy'); if (y) window.__copy = {inert: y.inert, hidden: y.getAttribute('aria-hidden'), text: y.textContent.length,
-          live: document.getElementById('hub-detail').closest('.fe-copy') === null, ids: [...y.querySelectorAll('[id]')].filter(n => n.id !== 'hub-detail' && document.getElementById(n.id) !== n).length}; }).observe(document.querySelector('#u-hub'), {childList: true}); }""")
+        p.evaluate(WAY)
         f.on(BACK)
+        p.wait_for_function("document.querySelector('#hub-card').hidden")
         s = rest(p)
-        y = p.evaluate("window.__copy")
-        assert y and y["inert"] and y["hidden"] == "true" and y["text"] > 200 and y["live"] and y["ids"] == 0, y      # a still copy leaves; every lookup finds the page's own card
+        way = p.evaluate("window.__way")
+        # the card itself slides away, whole, and nothing is built for it; the page closes it once it is out of sight
+        assert [m for m in p.evaluate("window.__moves") if m[0] == "hub-card" and '"0% 0"' in m[1] and '"100% 0"' in m[1]] and way["layers"] == 0 and way["parts"] == [way["whole"]], way
+        assert way["far"][0] < 40 and way["far"][-1] > 90 and way["far"] == sorted(way["far"]) and len(way["far"]) > 5, way
         assert not s["card"] and s["top"] == s0["top"] and "h-player" in s["focus"] and p.evaluate(WHERE, a["id"]) == a["top"], s
         for _ in range(3):                                                             # open, close, open, close: faster than either takes
             f.tap(a["x"], a["y"])
@@ -158,11 +164,11 @@ def test_a_card_slides_over_the_board_and_leaves_nothing_behind(browser, env, ex
         f.tap(a["x"], a["y"])
         p.wait_for_function("!document.querySelector('#hub-card').hidden")
         assert rest(p)["card"]
-        p.evaluate("window.__copy = null")
+        p.evaluate("window.__moves = []")
         p.go_back()
         p.wait_for_function("document.querySelector('#hub-card').hidden")
         s = rest(p)
-        assert p.evaluate("window.__copy") is None and s["top"] == s0["top"] and p.evaluate(WHERE, a["id"]) == a["top"], s
+        assert p.evaluate("window.__moves.filter(m => m[0] === 'hub-card')") == [] and s["top"] == s0["top"] and p.evaluate(WHERE, a["id"]) == a["top"], s
         # Escape, and the board's own tab while a card is up
         for how in ("Escape", "tab"):
             f.tap(a["x"], a["y"])
@@ -171,6 +177,82 @@ def test_a_card_slides_over_the_board_and_leaves_nothing_behind(browser, env, ex
             p.keyboard.press("Escape") if how == "Escape" else f.on('.sc-v3-tabs [data-v3-nav="board"]')
             p.wait_for_function("document.querySelector('#hub-card').hidden")
             assert rest(p)["top"] == s0["top"], how
+        # what is pressed while the card is still leaving finds it closed: the tab under the finger opens at once
+        f.tap(a["x"], a["y"])
+        p.wait_for_function("!document.querySelector('#hub-card').hidden")
+        rest(p)
+        f.on(BACK)
+        p.wait_for_function("document.querySelector('#hub-card').style.pointerEvents === 'none'")
+        f.on('.sc-v3-tabs [data-v3-nav="slips"]')
+        p.wait_for_function("document.querySelector('#hub-card').hidden && !document.querySelector('#hub-studio-section').hidden")
+        assert not rest(p)["card"] and p.evaluate("document.querySelector('#hub-card').style.pointerEvents") == ""
+        assert p.errors == []
+    finally:
+        c.close()
+
+
+def test_a_card_that_was_closed_leaves_the_memory(browser, env, expansion):  # noqa: F811
+    """twelve cards opened and closed with a finger on the bar's Back: the page holds as much as before (a card is about 1,400 nodes)"""
+    c, p, f = member(browser, env)
+    try:
+        f.cdp.send("Performance.enable")
+        f.cdp.send("HeapProfiler.enable")
+
+        def nodes():
+            p.wait_for_timeout(1200)
+            for _ in range(4):
+                f.cdp.send("HeapProfiler.collectGarbage")
+                p.wait_for_timeout(60)
+            return next(m["value"] for m in f.cdp.send("Performance.getMetrics")["metrics"] if m["name"] == "Nodes")
+
+        def cards(n):
+            for _ in range(n):
+                a = p.evaluate(CARD)
+                f.tap(a["x"], a["y"])
+                p.wait_for_selector("#hub-decision")
+                p.wait_for_timeout(450)
+                f.on(BACK)
+                p.wait_for_function("document.querySelector('#hub-card').hidden")
+                p.wait_for_timeout(350)
+        cards(4)                                                                      # what is built once
+        was = nodes()
+        cards(12)
+        more = (nodes() - was) / 12
+        assert more < 500, more
+        assert p.errors == []
+    finally:
+        c.close()
+
+
+def test_the_phones_own_back_finds_every_page_where_it_was(browser, env, expansion):  # noqa: F811
+    """left with a tab, come back with the edge swipe, moved on, left with the swipe: the last place counts, not the first. And while
+    another page stands in the list, the row the board holds on to moves nothing"""
+    c, p, f = member(browser, env)
+    shown = "k => !document.querySelector('#hub-' + k + '-section').hidden"
+    try:
+        p.evaluate("""() => { const c = document.querySelector('#hub-center'), own = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop'); window.__held = [];
+          Object.defineProperty(c, 'scrollTop', {configurable: true, get() { return own.get.call(this); }, set(y) { if (document.querySelector('#hub-board-section').hidden && /\\bat hold\\b/.test(new Error().stack)) window.__held.push(y); own.set.call(this, y); }}); }""")
+        scroll(p, 700)
+        a = p.evaluate(CARD)
+        f.on('.sc-v3-tabs [data-v3-nav="slips"]')
+        p.wait_for_function(shown, arg="studio")
+        p.wait_for_timeout(500)
+        for y in (320, 900):
+            p.go_back()
+            p.wait_for_function(shown, arg="board")
+            p.wait_for_timeout(700)
+            assert p.evaluate(WHERE, a["id"]) == a["top"], (y, a, p.evaluate(STATE))
+            scroll(p, y)                                                              # read on, somewhere else
+            p.wait_for_timeout(500)
+            a = p.evaluate(CARD)
+            p.go_forward()
+            p.wait_for_function(shown, arg="studio")
+            p.wait_for_timeout(700)
+            assert p.evaluate(STATE)["top"] == 0, y                                   # Slips opens at its own top
+        p.go_back()
+        p.wait_for_function(shown, arg="board")
+        p.wait_for_timeout(700)
+        assert p.evaluate(WHERE, a["id"]) == a["top"] and p.evaluate("window.__held") == []
         assert p.errors == []
     finally:
         c.close()
@@ -247,19 +329,22 @@ def test_a_tab_brings_its_page_back_where_it_was(browser, env, expansion):  # no
         c.close()
 
 
-def test_a_press_answers_and_nothing_is_selected_by_mistake(browser, env, expansion):  # noqa: F811
+@pytest.mark.parametrize("cards", ["1", "0"])
+def test_a_press_answers_and_nothing_is_selected_by_mistake(browser, env, expansion, monkeypatch, cards):  # noqa: F811
+    monkeypatch.setenv("SCOUT_CARDS_1223", cards)
     c, p, f = member(browser, env)
-    look = "id => { const c = getComputedStyle([...document.querySelectorAll('#hub-rows [data-record]')].find(n => n.dataset.record === id)); return [+c.opacity, c.scale]; }"
+    look = "id => { const n = [...document.querySelectorAll('#hub-rows [data-record]')].find(n => n.dataset.record === id), c = getComputedStyle(n); return [+c.opacity, c.scale].concat(n.matches('.pg-card') ? c.transform : []); }"
+    down, up = ([0.9, "none", "matrix(0.985, 0, 0, 0.985, 0, 0)"], [1, "none", "none"]) if cards == "1" else ([0.9, "0.985"], [1, "none"])      # the new card's own rules let no animation through
     try:
         p.wait_for_timeout(2500)                                                      # the hover rules are taken out when the page is idle
         a = p.evaluate(CARD)
         f.put("touchStart", a["x"], a["y"])
-        p.wait_for_timeout(100)
-        assert p.evaluate(look, a["id"]) == [.9, "0.985"]                             # the whole card, not only the name under the finger
+        assert p.evaluate("document.querySelectorAll('#hub-rows>.pg-card').length > 0") == (cards == "1")
+        p.wait_for_function(f"([id, down]) => String(({look})(id)) === String(down)", arg=[a["id"], down], timeout=1500)      # the whole card, not only the name under the finger
         f.put("touchMove", a["x"], a["y"] - 14)
         f.put("touchMove", a["x"], a["y"] - 40)
         p.wait_for_timeout(300)
-        assert p.evaluate(look, a["id"]) == [1, "none"]                               # a scroll is not a press
+        assert p.evaluate(look, a["id"]) == up                                        # a scroll is not a press
         f.put("touchEnd")
         p.wait_for_timeout(300)
         assert not p.evaluate(STATE)["card"]
