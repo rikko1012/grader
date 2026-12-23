@@ -195,8 +195,8 @@
     return d.order.length || Object.keys(d.tn).length ? d : null;
   }
   function begin(cls, src, priority, done) {
-    if (pooled >= POOL_MAX) return null;
-    var im = make(cls), k = cls + ' ' + src;
+    var im = make(cls), k = cls + ' ' + src, old;
+    while (pooled >= POOL_MAX && (old = Object.keys(POOL)[0])) { pooled -= POOL[old].length; delete POOL[old]; }   /* the oldest unused go */
     if (done) { im.addEventListener('load', done); im.addEventListener('error', done); }
     im.fetchPriority = priority;
     (POOL[k] || (POOL[k] = [])).push(im); pooled++;
@@ -226,7 +226,6 @@
         uses[k] = (uses[k] || 0) + 1;
         if (POOL[k] && POOL[k].length >= uses[k]) return;
         var im = begin(x[0], x[1], high && !mark ? 'high' : 'auto', mark ? null : function () { if (!--g.left) g.end(); });
-        if (!im) return;
         if (!mark) g.left++;
         if (im.decode) im.decode().catch(function () { /* its row keeps the monogram */ });
       });
@@ -240,7 +239,7 @@
     var x = IDLE.shift();
     if (POOL[x[0] + ' ' + x[1]]) { idleNext(); return; }
     idling = 1;
-    if (!begin(x[0], x[1], 'low', function () { idling = 0; setTimeout(idleNext, 0); })) { idling = 0; IDLE = []; }
+    begin(x[0], x[1], 'low', function () { idling = 0; setTimeout(idleNext, 0); });
   }
   function takeFirst(sport, now) {
     var all = window.scoutFirstPics, x = all && all[sport];

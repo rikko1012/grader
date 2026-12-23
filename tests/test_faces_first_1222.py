@@ -19,7 +19,7 @@ import img_restart
 import server
 from tests.test_img_cache import cache, png, _rec  # noqa: F401
 from tests.test_ui_v3_browser import DESK, PHONE
-from tests.test_ui_v3_faces_browser import flags, seed_pictures, track_img  # noqa: F401
+from tests.test_ui_v3_faces_browser import flags, seed_cs2_hltv, seed_pictures, track_img  # noqa: F401
 from tests.test_upgrade_browser import context, env, sync_api  # noqa: F401
 
 EMPTY = {"p": {}, "n": {}, "tn": {}}
@@ -205,8 +205,8 @@ def pics(monkeypatch, tmp_path):
     seed_pictures(monkeypatch, tmp_path)
 
 
-def opened(browser, env, size=PHONE, *, flags_js="{first:1,faces:1,idle:1}", first=None, extra=""):   # noqa: F811
-    """NBA opened with its board and its picture list held back: -> context, page, {"board": release, "list": release}."""
+def opened(browser, env, size=PHONE, *, flags_js="{first:1,faces:1,idle:1}", first=None, extra="", sport="nba"):   # noqa: F811
+    """One sport opened with its board and its picture list held back: -> context, page, {"board": release, "list": release}."""
     c = context(browser, env, size)
     c.add_init_script("try{localStorage.setItem('scout-theme','dark')}catch(e){}\n" + LOG + f"window.scoutFlags={flags_js};" + extra
                       + (f"window.scoutFirstPics={json.dumps(first)};" if first else ""))
@@ -215,16 +215,18 @@ def opened(browser, env, size=PHONE, *, flags_js="{first:1,faces:1,idle:1}", fir
     p.on("pageerror", lambda e: p.errors.append(str(e)))
     track_img(p)
     held = {"board": [], "list": []}
-    p.route(re.compile(r"/api/upgrade/board\?sport=nba"), lambda r: held["board"].append(r))
-    p.route(re.compile(r"/img/index/nba\.json"), lambda r: held["list"].append(r))
+    where = {"board": re.compile(r"/api/upgrade/board$" if sport == "cs2" else rf"/api/upgrade/board\?sport={sport}"),
+             "list": re.compile(rf"/img/index/{sport}\.json")}
+    p.route(where["board"], lambda r: held["board"].append(r))
+    p.route(where["list"], lambda r: held["list"].append(r))
 
     def release(what, body=None):
         got, held[what] = held[what], []
         for r in got:
             r.fulfill(status=200, body=body, content_type="application/json") if body else r.continue_()
-        p.unroute(re.compile(r"/api/upgrade/board\?sport=nba" if what == "board" else r"/img/index/nba\.json"))
+        p.unroute(where[what])
         return len(got)
-    p.goto(env.url + "/#/board?sport=nba")
+    p.goto(env.url + f"/#/board?sport={sport}")
     p.wait_for_function("window.ScoutV3 && document.querySelector('#u-hub') && window.scoutFacesSettled")
     for _ in range(100):
         if held["board"]:
@@ -233,9 +235,9 @@ def opened(browser, env, size=PHONE, *, flags_js="{first:1,faces:1,idle:1}", fir
     return c, p, release
 
 
-def rows_in(p):
+def rows_in(p, sport="nba"):
     p.wait_for_function("document.querySelectorAll('#hub-rows tr[data-record]').length && "
-                        "[...document.querySelectorAll('#hub-rows tr[data-record]')].every(r => r.dataset.record.startsWith('nba|'))")
+                        "[...document.querySelectorAll('#hub-rows tr[data-record]')].every(r => r.dataset.record.startsWith('" + sport + "|'))")
 
 
 @pytest.mark.parametrize("when", ["before", "after"])
@@ -273,19 +275,27 @@ def test_pictures_start_before_the_rows_and_are_in_their_first_paint(browser, en
         c.close()
 
 
-def test_the_rows_equal_todays_and_the_switch_gives_todays_page(browser, env, pics):   # noqa: F811
-    x, seen = pack("nba"), {}
+@pytest.mark.parametrize("sport", ["nba", "cs2"])
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
+def test_the_rows_equal_todays_and_the_switch_gives_todays_page(browser, env, pics, monkeypatch, tmp_path, size, sport):   # noqa: F811
+    if sport == "cs2":                                                   # its rows get their avatar box from faces.js, not from the hub
+        seed_cs2_hltv(monkeypatch, tmp_path, "vargo")
+    x, seen = pack(sport), {}
     for name, flag in (("on", "{first:1,faces:1,idle:1}"), ("off", "{first:1,faces:0,idle:1}"), ("none", "undefined")):
-        c, p, release = opened(browser, env, flags_js=flag, first={"nba": x})
+        c, p, release = opened(browser, env, size, flags_js=flag, first={sport: x}, sport=sport)
         try:
             if name != "on":
-                p.evaluate(SEND, {"sport": "nba", "pics": x, "now": True})
+                p.evaluate(SEND, {"sport": sport, "pics": x, "now": True})
                 p.wait_for_timeout(200)
                 assert not p.evaluate("__log.filter(x => x[0] === 'ask').length")
                 p.evaluate("() => scoutFacesSettled")                    # always there, never waited for
             release("board")
-            rows_in(p)
-            if name != "on":
+            rows_in(p, sport)
+            if name == "on":
+                p.wait_for_function("document.querySelectorAll('#hub-rows .v3f-img.is-in').length")
+                p.wait_for_timeout(200)
+                early = p.evaluate(ROWS)
+            else:
                 p.wait_for_timeout(300)
                 assert not p.evaluate("document.querySelectorAll('#hub-rows .v3f-img').length")          # faces wait for the list
             release("list")
@@ -295,7 +305,7 @@ def test_the_rows_equal_todays_and_the_switch_gives_todays_page(browser, env, pi
             assert not p.errors, p.errors
         finally:
             c.close()
-    assert seen["on"] == seen["off"] == seen["none"]
+    assert seen["on"] == seen["off"] == seen["none"] == early
 
 
 def test_a_player_without_a_ready_picture_keeps_the_monogram_and_starts_no_retry(browser, env, pics):   # noqa: F811
@@ -370,6 +380,34 @@ def test_other_sports_load_six_rows_one_by_one_and_not_when_hidden_or_saving_dat
             assert not any("evil" in u for u in p.img_requests)
         finally:
             c.close()
+
+
+def test_an_empty_cs2_list_wins_at_once(browser, env, pics, monkeypatch, tmp_path):   # noqa: F811
+    """There it can mean that a portrait was taken back: a wrong face never stays."""
+    seed_cs2_hltv(monkeypatch, tmp_path, "vargo")
+    c, p, release = opened(browser, env, first={"cs2": pack("cs2")}, sport="cs2")
+    try:
+        release("board")
+        rows_in(p, "cs2")
+        p.wait_for_function("document.querySelectorAll('#hub-rows .v3f-img.is-in').length")
+        assert release("list", json.dumps(EMPTY)) == 1
+        p.wait_for_function("!document.querySelectorAll('#hub-rows .v3f-img').length")
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_unused_pictures_make_room_for_the_next_board(browser, env, pics):   # noqa: F811
+    """Many boards opened in one visit: the pictures no row ever took do not stop the next board's from starting early."""
+    c, p, release = opened(browser, env)
+    try:
+        got = p.evaluate("""async () => { const send = """ + SEND + """; const out = [];
+            for (let k = 0; k < 8; k++) { const p = {}; for (let i = 1; i <= 96; i++) p['nfl:player:espn:' + (k * 100 + i)] = [`/img/p/nfl/${k * 100 + i}.webp?v=aa`, '', 'KC'];
+              __log.length = 0; send({sport: 'nfl', pics: {p, n: {}, tn: {}}, now: true}); await 0; await 0; out.push(__log.filter(x => x[0] === 'ask').length); }
+            return out; }""")
+        assert got == [96] * 8
+    finally:
+        c.close()
 
 
 def test_all_shares_the_page_between_its_sports(browser, env, pics):   # noqa: F811
