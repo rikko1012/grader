@@ -8,7 +8,9 @@ from forecast_feedback import opportunity as op
 
 # The grading version this worker runs. It was a fixed tag, so perf-3 on 2026-12-22 took the comparison off every card.
 BASE = picklog.MODEL_VERSION
-MODEL = "cs2-mr12-positions-1@0405b4780c11932a224a"
+# Hash of the comparison's own files (cs2_veto_marginals.version); a change to one of them needs the new value here, or the
+# comparison leaves every card. 2026-12-22: cs2_rounds.py also accepts perf-cm3, the arithmetic is the same.
+MODEL = "cs2-mr12-positions-1@284d93be2e03800a68e5"
 
 
 def enabled():
