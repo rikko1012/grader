@@ -47,7 +47,7 @@ def test_history_only_paired_on_same_cases():
         "different_platform",
     ],
 )
-def test_one_unusable_outcome_blocks_pair(issue):
+def test_one_unusable_outcome_is_left_out(issue):
     rows, r = cases()
     if issue in ("late", "same_day"):
         r[0] = replace(r[0], known=1000 * DAY + (1 if issue == "same_day" else 5000))
@@ -65,7 +65,7 @@ def test_one_unusable_outcome_blocks_pair(issue):
         rows[0] = (other, rows[0][1])
         r[0] = replace(r[0], offer=other)
     p = last(rows, r)
-    assert p.reason == "prior_sample" and p.plain is None and p.extra is None
+    assert p.prior_rows < 60 and p.reason is None and p.extra is not None      # the unusable one is left out, nothing waits
 
 
 def test_no_duplicates_or_time_travel():

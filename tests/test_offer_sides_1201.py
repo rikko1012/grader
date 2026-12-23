@@ -3,7 +3,6 @@ to lose reads as the model's estimate ("Model: Under 88.2% · only Over offered"
 no 50% cut - one-sided stakes follow the actual payout, settlement and break-even, SCOUT_ONESIDED_STAKE_RULE (default ON since 2026-12-20, =0 rollback).
 
 Every player, team, line and number below is a LABELLED TEST FIXTURE."""
-import copy
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -247,106 +246,6 @@ def test_expansion_one_sided_with_no_confirmed_multiplier_has_no_stake_by_defaul
 def test_expansion_two_sided_line_unchanged():
     r = _exp_record(0.62, 0.38, grade="A-", sides=("over", "under"))
     assert "offer_fact" not in r["scout"] and r["scout"]["units"] == 1.5
-
-
-def test_frozen_files_untouched():
-    import subprocess
-    from pathlib import Path
-    root = Path(__file__).resolve().parents[1]
-    frozen = ["cs2_match_context.py", "sim.py", "cs2_scout.py", "hltv.py", "perf.py", "perf_live.py", "scope.py", "hltv_store.py", "market_odds.py", "thunderpick.py",
-              "pick_verdict.py", "bo3.py", "roles.py", "polymarket.py", "oddspapi.py", "cm1.py", "cm2.py", "cm2_model.json", "platform_rules.py",
-              "grader.py", "learning.py", "picklog.py", "sports/expansion_forecasts.py", "closing_lines.py", "gradecore/policy.py",
-              "perf_n0_2400942.py", "cs2_policy_hold.py", "hltv_source.py", "cs2_settlement_evidence.py", "sports/expansion_elig.py"]   # expansion-elig-1204: make_forecast / publish call its holds (frozen with the model)
-    base = subprocess.run(["git", "merge-base", "HEAD", "origin/main"], cwd=root, capture_output=True, text=True)
-    if base.returncode != 0:
-        pytest.skip("no origin/main in this checkout")
-    out = subprocess.run(["git", "diff", "--name-only", base.stdout.strip(), "--", *frozen], cwd=root, capture_output=True, text=True)
-    assert out.returncode == 0
-    # A reviewed change to a frozen file passes only while the file is byte-for-byte the reviewed blob; any further edit fails.
-    # sports/expansion_forecasts.py 435caf9a: PR #122 soccer-history-1203 (xc-1 / fl-1203 / ps-1, all default OFF;
-    # XCOMP_PASSED_TARGETS empty, PRIOR_SHRINK_LAMBDA None; 53/53 live soccer rows reproduced with identical forecast ids).
-    # 458646c8: expansion-elig-1204 - a 6-line hook in make_forecast calling sports/expansion_elig.apply (elig-1 / hc-1
-    # containment holds, EXPANSION_ELIG_1 / EXPANSION_COVERAGE_HOLD; both =0 -> byte-identical to 435caf9a's output).
-    # fcb0fd5e / f071c6a0 (expansion-elig-1204 review fixes): publish carry declines letters the holds take (carry_ok);
-    # expansion_elig.py frozen with the model (B2 stored-input count, B3 incomplete research facts). Both forecast flags =0
-    # -> byte-identical to 435caf9a (sports/tests/test_expansion_elig_1204.py replays main and pins the ON diff).
-    # caa867f3 (expansion-elig-1204 round 2, PREREG_ADDENDUM_3): expansion_elig.py adds elig-1f (EXPANSION_ELIG_FAILED_THIN) and
-    # xrg-1 (EXPANSION_RATIO_GUARD) after elig-1 / hc-1; all four forecast flags =0 -> byte-identical to 435caf9a again.
-    # 1d1c76b2 (combined-1204 policy pass, POLICY_EVIDENCE.md): xrg-1 default OFF and elig-1f's close / untested / missing-tier
-    # arm behind EXPANSION_ELIG_UNPASSED_THIN (default OFF) - rules with no tested basis; failed tiers still held.
-    # a93eb42b (combined-1204 review): elig-1 skips a doubles PASSED tier unless EXPANSION_ELIG_DOUBLES_ZERO=1 (default OFF, 0
-    # games by design), and the default-OFF switches are opt-in (a blank value stays OFF).
-    # 1e5c4b7f (tennis-sample-1210, ts-1): fit() passes `now` to expansion_thin_tennis.shrink_prior (the tp-shrink-1 pmf, K 40,
-    # for tennis forecasts made from TENNIS_SAMPLE_FROM on, only with TENNIS_SAMPLE=1 - default OFF) and tags pop_shrink with
-    # shrink_version(); flag unset / 0 or a forecast made before FROM -> byte-identical to fcb0fd5e
-    # (sports/tests/test_tennis_sample_1210.py; evidence sports/research/TENNIS_SAMPLE_1210.md, frozen e58dbfa1 before scoring).
-    # f610bf7a (tennis-sample-1210, tpay-1): publish() saves offered_payout (the graded side's real multiplier / line type /
-    # break-even) on new tennis rows - record only: make_forecast and the id unchanged, left out of forecasts.json
-    # (TENNIS_PAYOUT_CAPTURE=0 -> saved payloads byte-identical to 1e5c4b7f; sports/tests/test_tennis_sample_1210.py).
-    # b902e6e3 (history-order-1211): fit.pick orders real UTC instants and the latest
-    # pre-cutoff correction. Future rows are still excluded before event dedupe.
-    # Independently reviewed by Claude main on 2026-12-11; regressions are in
-    # sports/tests/test_expansion_time_order_1211.py. This corrects input ordering,
-    # not evidence of improved accuracy; coefficients and grade policy unchanged.
-    # ee0b11cc (queue-1213) changes _settle_queue reads and settle progress only.
-    # sports/tests/test_expansion_queue_1213.py compares ordered event keys on both paths.
-    # Scoring, forecast identity, settlement rules and published grades remain unchanged.
-    # b1865f73: tennis schedule exclusions only (fit, carry and current display).
-    # test_tennis_schedule_freeze_1213.py ALSO requires the entire original
-    # ee0b11cc blob byte for byte, the 14 insertions and the helper. Four paired
-    # replays: 3,532 identical, 566 declined on both sides, one new rejection
-    # at a 24-hour start mismatch. No new prediction, stake or letter.
-    # e8be0122 (tennis-sides-1, 2026-12-17): two calls into sports/tennis_sides.py in publish(), tennis only, SCOUT_TENNIS_SIDES
-    # default off. test_tennis_schedule_freeze_1213.py removes exactly those 5 lines and still requires b1865f73's schedule guards
-    # and the whole original ee0b11cc blob; sports/tests/test_tennis_sides_1217.py: flag off = same file, store and return value.
-    # f63d468e: the comment on the first of those lines only (hidden recording is now the default; 0 = off).
-    # Match context 1220. test_workspace_api reconstructs the exact pre-1220 inputs.
-    reviewed = {"cs2_match_context.py": "6319df77abc29bc5fbc15511a13ae2dfcec6fa05",
-                # repair-1222: an unreviewed push (5ee1e7210) edited both files on main and moved the CS2 model tag off
-                # 3983c08dbc. These are the blobs of the last reviewed commit 5c7cdb9da, restored byte for byte (nothing new
-                # is approved here: any other content of either file still fails). tests/test_model_speed_parity_1222.py.
-                "perf.py": "465fa05471f348ee9641206103c892d275e70e6a",
-                "polymarket.py": "c5af208dccf1201281fe716b24450f9070b68149",
-                # PR #487. Verified FIFA Pick'em product identity, extra-time reviews and the
-                # regulation Fouls Drawn market. test_tennis_schedule_freeze_1213 separately
-                # verifies these eight edits and reconstructs the entire old f63d468e file.
-                "sports/expansion_forecasts.py": "ee326d3f0da201282b6faa86eaf0c75e1bde787b",
-                # ga-1 (owner 2026-12-21, grade-all, LETTERS ONLY): EXPANSION_OPEN post-layer - a letter only elig-1f / hc-1 B2
-                # took to Lean is published with units 0.0 and 'ga'; xrg-1 always holds an opened letter; elig-1 / B3 / caps
-                # unchanged. EXPANSION_OPEN=0 (or GRADE_ALL_OPEN=0) = a93eb42b's behaviour (sports/tests/test_grade_all_1221.py).
-                "sports/expansion_elig.py": "ca3816edde3664471dab354d12d2bfe2fdcde37e",
-                # hltv-only-1205 (owner order 2026-12-05, BO3.gg removed; tag c1cbd15d33, MODEL_VERSIONS.md)
-                # CS2 checked inputs 1215, a230d06d. SHA-256 checks of all current AND prior contents
-                # relative to 4297647d are in test_workspace_api. See MODEL_VERSIONS.md for the
-                # unchanged 550/550 probability replay and the five isolated opt-in readers.
-                "cs2_scout.py": "892164ff15dfbf77e5642bfa4df0fe59202a94e7",
-                "cm2.py": "dda047cb1ff39b3d116e9c149c0b72152accf75f",
-                "oddspapi.py": "40b7c9fae2be5f300c935f6946ca455a36050864",
-                # Dec 17. A five-player rank requires four teammate ratings.
-                # test_model_hash_files_are_untouched reconstructs the signed prior
-                # from only the role hunks. No offered-side logic changed.
-                "grader.py": "4f147a8d3fc0693f10c7cad662d6447325db1202",
-                "hltv_source.py": "6c3089b3ea5954a520675aa645bcfc90e3a85d35",
-                "cs2_settlement_evidence.py": "563dad7db5bfaa5d1f59725e4ac6589200d8f867",
-                "bo3.py": "12dfd66443b74b58a08d60566b43721c9b851721",
-                # 1215: named 2400942 refresh, indexed counts and exact-book forfeit isolation.
-                # Prior picklog ac659b4d, prior perf_live 0f9dca5d. Reconstruct each hunk in test_workspace_api.
-                # unpark-0-1220 (owner 2026-12-20): CS2_NAMESAKE_REFUSE / CS2_NO_LEGACY defaults "0" -> "1" in GRADE_ENV_SWITCHES
-                # only (main blob 42b4ba0e); test_workspace_api pins the sha256 and swaps exactly that line back.
-                "picklog.py": "918e3a7c9fbc0e710be7bee15d4e456acbc42be5",
-                "learning.py": "19a86f4f45d842e5ad75beb52401826d569d1335",
-                "cs2_policy_hold.py": "aec157bb822ced3df4de2efddb51df60e83cb97c",
-                "perf_n0_2400942.py": "7eb179a80da9de6ba7eaac08d2182d83d47ccb2d",
-                # rf-1205 (owner 2026-12-05: confirmed role changes first, role_overrides.json; MODEL_VERSIONS.md)
-                "roles.py": "25906ea837347b5d621d117adb64b4a3a41a0e01",   # rr-1205: + this week's HLTV weapon stats (week_role)
-                # CS2_N0_RESUME_1210 remains off. Only the named, audited transition can be accepted.
-                "perf_live.py": "6c38d4e6d4c5c612b6500f52e302ac7edb2412af"}
-    changed = [p for p in out.stdout.split() if p]
-    for p in list(changed):
-        blob = subprocess.run(["git", "rev-parse", "HEAD:" + p], cwd=root, capture_output=True, text=True).stdout.strip()
-        if reviewed.get(p) and blob == reviewed[p]:
-            changed.remove(p)
-    assert changed == []
 
 
 def test_ev_legs_skip_a_line_with_no_pick(defaults):

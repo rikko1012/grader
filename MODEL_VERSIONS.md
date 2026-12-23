@@ -1,5 +1,20 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-22 · ungate-1222: no waiting periods; the averaged tennis chance; college football from starts (owner directive; branch `claude/ungate-models-1222`, NOT deployed)
+
+- **Owner, 2026-12-22 (verbatim):** "whatever release gates you have up i need you to GET RID OF THEM ALL". Upgrades that did better on past results go on; the ones that did worse stay off.
+- **Tennis, side and chance (`SCOUT_TENNIS_SIDES=c6`, sports service):** singles lines at a standard two-sided price use the average of the live model and the joint model (`tennis-sides-1`). Each forecast carries `px` = `tennis-sides-1:c6` and keeps the live values beside it.
+  - Matches that started after the rule was frozen (Dec 17-20), against the numbers members saw: the same 252 props, 143 -> 152 won, +3.6 points, 95% interval +1.7 to +5.7. All props: 153 -> 160 of 266.
+  - Before that, week by week on 3,530 props: 57.5% -> 60.2%.
+  - No line is taken off the board. Off: `SCOUT_TENNIS_SIDES=shadow` (keeps recording) or `0`.
+- **College football, passing and rushing (`SPORTS_CFB_ROLE=1`, sports service, `cfb-role-1`):** the forecast comes from the games a player started, not from every game he appeared in, and its chance is pulled toward 50% (log-odds x 0.46).
+  - Why: Luke Moga, 34.5 pass attempts. Five bench games and three starts were averaged to 18.7 and printed Under 96.1%. Now 32.3 and Under 55.8%.
+  - 100 settled lines (9 games) used for no setting: log loss 0.950 -> 0.726, better by 0.224, interval 0.106 to 0.372. Lines printed at 80%+ had won 2 of 13. Sides won 27 -> 30 of 74 props.
+  - Letters stay at 0 units. The receipt keeps `ns-base-3`; the row carries `shown_model` and the old numbers in `base`; `cfb-role-shown.db` keeps the first chance shown. Off: `SPORTS_CFB_ROLE=0`.
+- **NBA letters:** no change. `NBA_MVLEAN1` stays off: stat by stat it gains 0.2 points or less and takes about 4 in 100 letters away.
+- **Unchanged forecasts, different rules around them:** new-sports groups and Dota versions pass or fail on the results they have, with a wider interval for a small sample; the CS2 / LoL slip EV reads earlier versions' results too; CS2 challengers are reviewed every 25 matches.
+- **Tests:** files are no longer pinned byte for byte. A CS2 change needs its new version tag written in this file (tests/test_map_weighted.py).
+
 ## 2026-12-22 - CS2 `perf-3` (Gemini, owner's order; tag `b446625869`) and its headshot fix (tag `72bb28cfbd`), LoL `lpf-2`
 
 - **perf-3 (145bda31f):** the kills spread goes from 1.457 to 3.500 (Maps 1-2, Maps 1-3), so chances sit closer to 50%. Maps 1-2 are served by cm-2 and Map 1 kept its value, so on the board it moves **Maps 1-3 only**.
@@ -7,6 +22,53 @@
 - **Headshots, fixed here:** a headshot forecast averages over the kills total, and 3.5 there cut that total at 0. Projections rose by about 1 (bias +0.25 -> +1.08) and 18 of 158 settled sides changed, 91 -> 83 right. `perf.HS_KILLS_SPREAD` keeps the real spread (results land 1.45 x sqrt(projection) away). The `hs` numbers of perf-3's spread table were never read by a live headshot chance.
 - **lpf-2 (LoL):** the win / loss start values for deaths were the wrong way round. Kills and assists are the only LoL props it serves; their sides hardly move.
 - **Replay:** `cs2_scout_ops/logs/ungate_1222/perf3_check.py`. **Rollback:** `SPREAD = SPREAD_PERF2` and `VERSION = "perf-2"` in perf.py.
+## 2026-12-22 · Auto-build leg rules, all parts together (branch `claude/slips-models-1222`, NOT deployed). No letter, chance or side change here
+
+One replay of whole slips on past boards with this branch's own code (2 / 3 / 4 / 6 picks, 8 slips a day each, pushes out; rules chosen on Nov 22 - Dec 4, scored on
+Dec 5-21). `back` = returned per 1.00 at the FULL payout table, all sizes weighted the same, change paired by day. Scripts: cs2_scout_ops/logs/slips_models_1222/build.
+
+| | before V2 | V2 as released | this branch | change from before V2 |
+|---|---|---|---|---|
+| NBA Underdog, Nov 22 - Dec 4 | 52/320 | 49/320 | 67/320 | back 1.02 -> 1.59, +0.57 [0.10, 1.13] |
+| NBA Underdog, Dec 5-21 | 94/376 | 98/374 | 114/376 | back 1.49 -> 2.08, +0.59 [0.12, 1.05] |
+| Default page (CS2 + NBA + NFL) PrizePicks, Dec 5-21 | 84/486 | 77/470 | 80/469 | +0.06 [-0.45, 0.50]: not shown |
+| NBA PrizePicks, Dec 5-21 | 59/376 | 52/359 | 57/359 | -0.03 [-0.26, 0.18]: not shown |
+| Soccer PrizePicks, Dec 5-21 | 61/317 | 71/302 | 71/302 | +0.54 [-0.39, 1.97]: not shown |
+| Tennis Underdog, Dec 5-21 | 79/480 | 91/480 | 96/480 | +0.33 [-0.20, 0.85]: not shown |
+| CS2, both apps | - | - | - | same slips |
+
+- The one proven gain is ba-1 (next entry). Underdog pays about 0.82x on those picks, so more slips win but it is not shown to make money.
+- The Dec 5-21 dates had been looked at by earlier studies, so they are held out from the choice of rule, not unseen.
+- Off switches: SLIP_DROP_C, SLIP_SKIP_MARKETS, SLIP_BOOK_CHECK, SLIP_RANK_C1, SLIP_FILL_EMPTY (each `0`), or SLIP_QUALITY_V2=0 for all four. The ranking has no steady gain
+  by itself (Dec 5-21, without -> with: default page 75/474 -> 80/469, NBA Underdog 105/376 -> 114/376, NFL PrizePicks 12/50 -> 12/51); it stays, not proven.
+- The fill of an empty build is not in the table and not proven: the replay had 3 NBA PrizePicks builds it could fill, 1 of 24 slips won. It exists so a build with
+  enough games is not empty (saved Dec 22 board: NBA PrizePicks 4-picks 0 -> 8 slips), and the slip says so.
+- Not added: soccer saves on the skip list (letters 41/81, then 57/114; whole slips 71/302 -> 72/290), ue-1 (Auto-build using the same NBA sides as 0U Leans: ba-1
+  already gives assists, rebounds and threes their letter; the only other marked stat, points, stays out through sel-1).
+
+## 2026-12-22 · ba-1 + tennis-live-1222: model switches set where forecasts are made (branch `claude/models-1222`, NOT deployed)
+
+- **Why:** 358006b1 set NBA_ASSISTS_CAL2, SOCCER_GA_PRIOR, TENNIS_POP_SHRINK and TENNIS_THIN_LEAN_CAP in the web process. Forecasts and NBA
+  snapshots are made by the sports service, so no line changed. b089d2150 turned the first two and the cap on there (live 2026-12-22 evening). Evidence and scripts: cs2_scout_ops/logs/slips_models_1222/models.
+- **ba-1** (`SPORTS_BOOK_AGREES_1222`, on in scout_flags for sports, `0` = rollback; sports/board_view.py): NBA assists / rebounds / threes on Underdog
+  keep their letter, stake and slip leg when the books price our side at least as high (n4s-1 made them a 0U Lean).
+  - Letters Dec 3-21: 243/461 (52.7%) -> 927/1588 (58.4%), +5.7 pts [2.0, 9.3]. The added ones alone: 684/1127 (60.7%).
+  - Return at real payouts, Dec 14-19: 0.80 [0.69, 0.91] -> 0.94 [0.88, 1.01] per letter. More wins, not a profit.
+  - Today's board (2026-12-23 01:34Z), through the web's own record: 35 lines Lean 0U -> 10 A (1U), 16 B, 9 C (0.5U); 26 become Auto-build legs. Their
+    average payout is 0.81x. The units rule does not read the payout, so an A at 0.69x still shows 1U.
+  - 2-pick slips by highest chance, Dec 3-21: 66/219 (30.1%) -> 264/770 (34.3%). PrizePicks and points: no gain, unchanged.
+- **Released with c6, not c3** (2026-12-22): both branches measured tennis; on the later letters c6 won 43/75 and c3 21/41, and c6 is the smaller change. The c3 numbers below are kept as measured.
+- **tennis-live-1222** (scout_flags; rollback `SCOUT_TENNIS_SIDES=shadow`, `TENNIS_THIN_LEAN_CAP=0`): the c3 win model is served, and a letter
+  from under 5 past matches is a Lean. A side with the projection across the line keeps its letter and is no longer unpublished.
+  - Sides, matches after Dec 17 13:50Z: 150/268 -> 164/268, +5.2 pts [-1.5, 11.1]; log loss -0.070 [-0.121, -0.017].
+  - Letters on those later matches: 34/67 (50.7%) -> 21/41 (51.2%), no visible gain. Pooled with Dec 10-16, which was used to choose c3:
+    125/244 -> 136/240, return 0.82 -> 0.98.
+  - c3 or c6: c3 was best on the dates used to choose (to Dec 16) and has the best log loss and sides after them. On the later letters alone c6 did
+    better (43/75; letter 2-picks 13/37 against 4/19), too few to separate them. `SCOUT_TENNIS_SIDES=c6` is the smaller change.
+  - Dropping the "No lean" rule changes the ts-1 protocol and was decided after seeing that those sides win as often as the others.
+- **The other three:** TENNIS_POP_SHRINK stays off (worse than c3 on the same rows; letters 50/116). NBA_ASSISTS_CAL2 is on at sports but never reached: cal-mi answers for all 341
+  assists quotes on the 2026-12-22 board and cal-tier is next; cal-mi also scores better. The lost ac-2 letters were not losers (289/536, 53.9%, against
+  416/779, 53.4%, kept). SOCCER_GA_PRIOR stays on (since Dec 20) with no measured gain: log loss -0.002 [-0.012, 0.007] before, +0.018 [-0.007, 0.042] after.
 
 ## 2026-12-21 · ga-1 grade-all: LETTERS ONLY on evidence-only gates, every sport (owner directive; Codex release scope; branch `claude/grade-all-1221`, NOT deployed)
 

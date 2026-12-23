@@ -795,6 +795,22 @@ N4_SPLIT_LEAGUES = frozenset({"nba"})
 PUSH_COND_LEAGUES = frozenset({"nba"})
 N4_SORT_PENALTY = 2 * SORT_PENALTY                     # below a single-source / big-gap positive row (edge - 200)
 N4_STAKE_TEXT = "No stake: the market prices this side at least as high."
+# BOOK AGREES ba-1 (2026-12-22, SPORTS_BOOK_AGREES_1222; the sports service sets it, "0" on Render = n4s-1 everywhere).
+# n4s-1 took the letter and stake off every NBA side the books price at least as high as we do - and on Underdog those are the
+# sides that win. Assists, rebounds and threes at a shown 53.45%+ (one row per prop, walk-forward chance, whole games resampled):
+#     Dec 3-21, after the pattern was first noted:  book agrees 684/1127 (60.7%), our letters 243/461 (52.7%): +8.0 pts [2.9, 13.1]
+#     at Underdog's real payouts, Dec 14-19 (1.00 = break even):  book agrees 1.01 [0.92, 1.09], our letters 0.80 [0.69, 0.91]
+# So they win more often and pay less; about break even, not a profit. On PrizePicks the gap is +1.4 [-7.0, 10.0] and points win
+# 52%: both keep n4s-1. Such a quote carries x["ba"] and no x["pe"]: its own letter, that letter's stake, and slip legs.
+BA_FLAG, BA_VERSION = "SPORTS_BOOK_AGREES_1222", "ba-1"
+BA_STATS = frozenset({"assists", "rebounds", "threes"})
+
+
+def book_agrees(league, stat, platform):
+    return (league == "nba" and platform == "underdog" and stat in BA_STATS
+            and os.environ.get(BA_FLAG, "0").strip().lower() in ("1", "true", "yes", "on"))
+
+
 # DISPLAY BASIS pb-2 (Codex decision 2026-12-03 A): ONE explicit probability basis per row, carried as x["pbasis"] on
 # every cf-2 signal of a PUSH_COND league: "excl_push" when push conditioning applied (NBA whole line, model_pp > 0) -
 # every surface then prints the CONDITIONAL chance labelled CHANCE_EXCL_LABEL with the push chance beside it - else
@@ -1358,6 +1374,11 @@ def _quote_x_gates(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=N
     if sig.get("ln"):                                  # rg-1: grade from the UNROUNDED lean-side chance
         cpo, cpu = side_chances(league, po, pu, model_pp)          # conditional on no push (NBA whole line)
         sig["gr"] = research_grade(cpo if sig["ln"] == "over" else cpu, league, stat)
+        if sig.get("pe") is False and book_agrees(league, stat, platform):
+            del sig["pe"]                              # ba-1: the books agree with our side -> its own letter and stake
+            sig["ba"] = BA_VERSION
+            if "s" in sig:
+                sig["s"] = round(sig["s"] + N4_SORT_PENALTY, 3)
         if sig.get("pe") is False:                     # n4s-1: no positive edge -> Lean, never a letter (0U)
             sig["gr"] = "Lean"
         else:

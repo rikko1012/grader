@@ -328,9 +328,9 @@ def small_rules(monkeypatch):
     monkeypatch.setattr(learning, "N_NEW", 20)
     monkeypatch.setitem(learning.TRAIN_RULE, "min_rows", 60)
     monkeypatch.setitem(learning.TRAIN_RULE, "min_matches", 20)
-    monkeypatch.setitem(learning.REVIEW_RULE, "windows", (12, 24))
+    monkeypatch.setitem(learning.REVIEW_RULE, "every", 12)
+    monkeypatch.setitem(learning.REVIEW_RULE, "prior_matches", 5)
     monkeypatch.setattr(learning, "BASE_R_PRIOR_MAPS", 20.0)        # small worlds: let the rounds estimate move
-    monkeypatch.setitem(learning.REVIEW_RULE, "slope_ci_max_width", 100.0)   # 12-match windows cannot pin the slope down
 
 
 def trained_world(db, rnd):
@@ -361,9 +361,9 @@ def test_training_freezes_a_reproducible_challenger(db, small_rules):
     sid, h, _ = learning.build_snapshot(con, now)
     con.close()
     assert sid == ch["snapshot_id"] and h == ch["data_hash"]
-    # no second training while the challenger is in its forward test
+    # the next training waits for new matches only, not for the challenger's forward test
     log2 = cycle(w, db, now + timedelta(hours=1))
-    assert log2["training"] == {"ran": False, "why": "a challenger is in its forward test"}
+    assert log2["training"]["ran"] is False and "new distinct settled matches" in log2["training"]["why"]
 
 
 def test_promotion_is_never_automatic_and_rollback_works(db, small_rules):
@@ -386,10 +386,10 @@ def test_promotion_is_never_automatic_and_rollback_works(db, small_rules):
     shadow_before = con.execute("SELECT COUNT(*) FROM shadow WHERE forecast_id <= 240").fetchone()[0]
     con.close()
     assert shadow_before == 0                                                       # nothing before the freeze is "forward"
-    assert reviews and reviews[0]["win"] == 12 and reviews[0]["passed"] == 1, reviews
+    assert reviews and reviews[0]["win"] >= 12 and reviews[0]["passed"] == 1, reviews
     res = json.loads(reviews[0]["result"])
-    assert res["gain"] > 0 and res["gain_ci"][0] > 0 and res["matches"] == 12 and res["replay_gap"] < 0.001
-    assert all(res["checks"].values()) and len(res["checks"]) == 6
+    assert res["gain"] > 0 and res["gain_ci"][0] > 0 and res["matches"] == reviews[0]["win"] and res["replay_gap"] < 0.001
+    assert all(res["checks"].values()) and len(res["checks"]) == 4
     assert ch["status"] == "eligible_for_review"
     assert [r["action"] for r in reg] == ["baseline"]                              # passing a review never promotes
     with pytest.raises(ValueError):
@@ -398,7 +398,7 @@ def test_promotion_is_never_automatic_and_rollback_works(db, small_rules):
     assert dry["dry_run"] and [r["action"] for r in _registry(db)] == ["baseline"]
     done = learning.promote(cid, "passed the 12-match review", actor="owner", db=db, confirm=True)
     rec = done["recorded"]
-    assert rec["training_cutoff"] == ch["training_cutoff"] and rec["eval_matches"] == 12 and rec["eval_from"] and rec["reason"]
+    assert rec["training_cutoff"] == ch["training_cutoff"] and rec["eval_matches"] == reviews[0]["win"] and rec["eval_from"] and rec["reason"]
     reg = _registry(db)
     assert [r["action"] for r in reg] == ["baseline", "promote"] and reg[1]["previous_id"] == reg[0]["id"]
     with pytest.raises(PermissionError):
@@ -477,13 +477,15 @@ def test_admin_routes(db, tmp_path):
     assert [r["action"] for r in _registry(db)] == ["baseline"]
 
 
-def test_review_checks_reject_thin_or_bad_evidence():
-    good = {"gain": 0.01, "gain_ci": [0.002, 0.02], "slope": 1.0, "slope_ci": [0.85, 1.15], "replay_gap": 0.0005,
+def test_review_checks_count_the_gain_by_its_sample_and_reject_bad_evidence():
+    good = {"matches": 100, "gain": 0.01, "gain_ci": [0.002, 0.02], "slope": 1.0, "slope_ci": [0.85, 1.15], "replay_gap": 0.0005,
             "slices": [{"slice": "kills · 12", "matches": 400, "gain": 0.01}]}
     assert learning.review_checks(good)[1]
-    for bad in ({"gain_ci": [-0.001, 0.02]},                     # interval touches 0
-                {"gain": 0.001},                                 # below the meaningful minimum
-                {"slope_ci": [-7.0, 12.7]},                      # overlaps 1 only because it is uninformative
+    assert learning.review_checks(dict(good, matches=25))[1]     # no 300-match wait: a fifth of a clear gain is enough
+    assert not learning.review_checks(dict(good, matches=25, gain=0.004))[1]    # a small one is not
+    dip = dict(good, gain=0.001)
+    assert learning.review_checks(dip, on=True)[1] and not learning.review_checks(dict(good, gain=-0.001), on=True)[1]
+    for bad in ({"gain": 0.001},                                 # below the meaningful minimum
                 {"slope_ci": [1.3, 1.6]},                        # miscalibrated
                 {"slices": [{"slice": "hs · 12", "matches": 80, "gain": -0.02}]},   # a major slice got worse
                 {"replay_gap": 0.05}):                           # the comparison does not represent the live model

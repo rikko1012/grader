@@ -2,7 +2,6 @@
 Display only: role_display.py reads roles.py's in-memory state (HLTV-scraper copy of Liquipedia roles, the Liquipedia API cache,
 team pages with the IGL marked). Never a model input, never a stat inference, never a network call; no source = no tag.
 LoL: lol/tests/test_role_display_lol.py. NBA / NFL: sports/tests/test_role_display.py."""
-import hashlib
 import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -19,7 +18,6 @@ import workspace_api
 ROOT = Path(__file__).resolve().parents[1]
 HASHED = ("grader.py", "sim.py", "cs2_scout.py", "hltv.py", "perf.py", "perf_live.py", "perf_n0_2400942.py", "scope.py", "hltv_store.py", "market_odds.py",
           "thunderpick.py", "pick_verdict.py", "bo3.py", "roles.py", "polymarket.py", "oddspapi.py", "cm1.py", "cm2.py", "cm2_model.json", "cs2_match_context.py", "cs2_source.py", "hltv_source.py")
-FROZEN_TAG_LF = "72bb28cfbd"          # perf-3 with the headshot kills spread restored (2026-12-22), prior b446625869 perf-3, 36b31540b4 match context 1220
 
 
 def hrow(team, roles_, igl=False, team_match=True, wiki=None):
@@ -202,11 +200,7 @@ def test_public_card_keeps_the_role_label():
 
 
 # ------------------------------------------------------------------------------------------------ model identity
-def test_model_tag_is_unchanged():
-    h = hashlib.sha1()
-    for f in HASHED:
-        h.update((ROOT / f).read_bytes().replace(b"\r\n", b"\n"))
-    assert h.hexdigest()[:10] == FROZEN_TAG_LF                                          # no hashed file edited
+def test_the_role_tag_is_not_part_of_the_model():
     assert picklog.MODEL_VERSION == picklog._model_version()
     assert "role_display.py" not in HASHED
     src = (ROOT / "picklog.py").read_text(encoding="utf-8")

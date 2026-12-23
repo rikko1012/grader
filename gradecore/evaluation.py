@@ -9,7 +9,7 @@ import hashlib
 import json
 import math
 
-from . import blend, calibrate, scorecard
+from . import autoswitch, blend, calibrate, scorecard
 
 
 def timestamp(value):
@@ -71,7 +71,7 @@ def partition(rows, fit_end, calibration_end):
     return parts
 
 
-def evaluate(rows, fit_end, calibration_end, min_test=500, reps=2000):
+def evaluate(rows, fit_end, calibration_end, reps=2000):
     rows = list(rows)
     parts = partition(rows, fit_end, calibration_end)
     weights, docs, comparisons = {}, {}, {}
@@ -114,8 +114,8 @@ def evaluate(rows, fit_end, calibration_end, min_test=500, reps=2000):
                               'baseline_stage': 'published' if published else 'raw_projection',
                               'log_loss_delta': mean, 'delta_ci': [lo, hi], 'events': events,
                               'unique_forecasts': len({o['forecast_id'] for o, _ in ds}),
-                              'historical_gate_pass': len({o['forecast_id'] for o, _ in ds}) >= max(500, min_test) and events >= 2 and hi is not None and hi < 0,
-                              'release_allowed': False, 'reason': 'Prospective comparison and release review still required'}
+                              'historical_gate_pass': autoswitch.choose(False, None if mean is None else -mean, len(ds)),
+                              'release_allowed': False, 'reason': 'A comparison never switches a version itself'}
     digest = hashlib.sha256(json.dumps(sorted(validate(rows), key=lambda r: (r['forecast_id'], r['side'])),
                                       sort_keys=True).encode()).hexdigest()
     return {'schema': 'grade-evaluation-1', 'data_hash': digest, 'fit_end': fit_end,

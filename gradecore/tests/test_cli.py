@@ -60,10 +60,10 @@ def test_reliability_report_json_and_md_apply_the_three_point_rule_and_handle_no
     [md] = tmp_path.glob('reliability_nba_*.md')
     doc = json.loads(js.read_text(encoding='utf-8'))
     assert doc['release_allowed'] is False and doc['held_out']['decided'] == 520 and doc['bins']
-    assert doc['bins_within_max_gap'] == all(abs(b['gap']) <= .03 for b in doc['bins'])
+    assert doc['bins_within_max_gap'] == all(abs(b['gap'] * b['n'] / (b['n'] + 100)) <= .03 for b in doc['bins'])
     assert doc['counts']['test'] == 520 and doc['published']['n'] == 520 and doc['candidate']['n'] == 520
     text = md.read_text(encoding='utf-8')
-    assert 'release_allowed: false' in text and '| bin |' in text and 'never permission' in text
+    assert 'release_allowed: false' in text and '| bin |' in text and 'never switches a version itself' in text
     printed = json.loads(capsys.readouterr().out)
     assert printed['release_allowed'] is False and printed['held_out'] == 520
     # the real-world empty case: no rows for the sport -> a report that says so, no bins, never a pass

@@ -76,6 +76,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import cfb_role
 from .catalog import NEW_SPORTS
 
 VERSION = "ns-member-1"
@@ -479,7 +480,8 @@ def _policy(sport, offer, r, env, root=None):
     # the best OFFERED side, so an Over-only line where the model favours Under reads "Lean Over" at 30%. The model's own side
     # is the larger of its two decided chances (a tie = no side); when that side is not offered there is no pick on this line:
     # no letter, no Lean, no stake, never a slip leg. A Lean on the model's own (offered) side stays a Lean. Remove only.
-    if r.get("shown_model", r["version"]) != r["version"] or ((r.get("identity") or {}).get("proof") or {}).get("roster_basis"):
+    own = r.get("shown_model", r["version"]) == r["version"] or (out.get("ga") and cfb_role.serves(sport, offer["stat"], r))
+    if not own or ((r.get("identity") or {}).get("proof") or {}).get("roster_basis"):
         return _withheld(out)
     if out["letters"] and model_side(p["over"], p["under"]) not in (None, *offer["sides"]):
         out = _withheld(out)
@@ -908,6 +910,11 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         except Exception as exc:
             counts["mw1_unavailable"] = type(exc).__name__
     # /mw-1220
+    if sport == "cfb" and rows:                         # cfb-role-1: passing and rushing from the games he started
+        try:
+            cfb_role.attach(root, doc, now, env, max_bytes - len(_canon(doc).encode()) - 256, budget_s - (clock() - t0) - 1)
+        except Exception as exc:                        # optional: ns-base-3's rows stand
+            counts["cfb_role_unavailable"] = type(exc).__name__
     if rotation:
         try:
             cbb_rotation.attach(root / sport / "history.db", doc, rotation,
@@ -1166,7 +1173,8 @@ def regate(doc, env=None):
                 memo[k] = nsp.status(k[0], k[5], cenv, platform=k[1], variant=k[2], stat=k[3], scope=k[4],
                                      model_artifact_sha256=k[6])
             gate = memo[k]
-            keep = gate["letters"] and f.get("shown_model", f["version"]) == f["version"]
+            keep = gate["letters"] and (f.get("shown_model", f["version"]) == f["version"]
+                                        or (gate.get("open") and cfb_role.serves(doc["sport"], o["stat"], f)))
             if keep and gate.get("open"):
                 # Check both formerly staked rows and previously opened cached letters.
                 # Neither may bypass a new hold on the same forecast.
@@ -1222,7 +1230,8 @@ def _model_band(sport, row):
             return None
         if f.get("shown_model"):
             from . import mlbwnba
-            if f["shown_model"] != mlbwnba.VERSION or o["stat"] not in mlbwnba.SHOWN.get(sport, ()):
+            if not cfb_role.serves(sport, o["stat"], f) and (
+                    f["shown_model"] != mlbwnba.VERSION or o["stat"] not in mlbwnba.SHOWN.get(sport, ())):
                 return None
         po, pu, pp = f["p_over"], f["p_under"], f["p_push"]
         side = model_side(po, pu)

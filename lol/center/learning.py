@@ -17,7 +17,6 @@ from datetime import date, datetime, timedelta, timezone
 
 from . import store
 
-REQUIRED = {"player_markets": 300, "series": 60}
 CONTAIN_ROWS_MAX = 2000
 PM_VERSION = "pm-1"
 PM_MAIN_LINES = ("standard", "balanced")        # PrizePicks standard / Underdog balanced; goblin and demon are alternates
@@ -156,9 +155,8 @@ def dashboard(con):
                                      "calendar": daily_record(pm_cal, store.now_iso(), 'Series start date · US Central', 'America/Chicago')},
             "containment_rows": [{k: v for k, v in x.items() if k != "id"} for x in
                                  sorted(contain_rows, key=lambda x: (str(x["at"] or ""), x["id"] or 0))[-CONTAIN_ROWS_MAX:]],
-            "evidence": {"graded_player_markets": len(player_props), "series": len(series), "required": REQUIRED,
-                         "unit": "distinct series/player/stat/scope, independent of book or alternate line",
-                         "met": len(player_props) >= REQUIRED["player_markets"] and len(series) >= REQUIRED["series"]},
+            "evidence": {"graded_player_markets": len(player_props), "series": len(series),
+                         "unit": "distinct series/player/stat/scope, independent of book or alternate line"},
             "candidates": store.get_meta(con, "candidates") or [],
             "lc1": _lc1_view(),
             "note": "forward record of saved pre-match forecasts at offered lines; all mixes versions and alternate lines; "

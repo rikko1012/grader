@@ -290,8 +290,9 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
                 tree = ast.parse(_src(p))
                 nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
                          and (n.module or '').startswith('gradecore')]
-                assert nodes and all(n.module == 'gradecore.projection_review' and
-                                     [a.name for a in n.names] == ['review'] for n in nodes)
+                # autoswitch is the shared sample-size sum (2026-12-22): arithmetic only
+                assert nodes and all((n.module, [a.name for a in n.names]) in (('gradecore.projection_review', ['review']),
+                                                                               ('gradecore', ['autoswitch'])) for n in nodes)
                 assert not any(isinstance(n,ast.Import) and any(a.name.startswith('gradecore') for a in n.names)
                                for n in ast.walk(tree))
                 continue

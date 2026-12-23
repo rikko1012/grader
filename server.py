@@ -8256,6 +8256,7 @@ def apply_container_cache_limits():
 if __name__ == "__main__":
     apply_default_flags()
     apply_container_cache_limits()
+    __import__("hs_cache").install()                 # headshot distributions kept in memory, same numbers; rollback SCOUT_HS_CACHE=0
     __import__("membudget").tune_allocator()          # before any thread starts (2026-10-18 out-of-memory fix)
     threading.Thread(target=warm_start, daemon=True, name="warm-start").start()
     threading.Thread(target=board_forever, daemon=True, name="underdog-board").start()

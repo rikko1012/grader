@@ -9,8 +9,8 @@ scorecard(...)         per version x market x sport: n, distinct games, chosen-s
                        log-loss / Brier at the offered line, pushes, voids - with game-clustered intervals
 retrain_due(...)       cadence (7 days) or sample trigger (>= 2,000 NBA / >= 600 NFL new settled player-games since the
                        last fit) -> a CHALLENGER artifact (same frozen config, new data) in the registry
-forward_gate(...)      registered gate F per sport x market (>= 300 settled props, >= 100 games, chosen-side calibration,
-                       log-loss vs sharp-2 / B1) - evaluated only at the 300 / 600 / 1,000 windows; reports, never promotes
+forward_gate(...)      per sport x market, on every settled prop so far: is the chosen side's chance right within 3 points
+                       (the gap counted by its games) and is the log-loss lower than sharp-2's? A report, never a wait
 """
 from __future__ import annotations
 
@@ -27,11 +27,12 @@ from datetime import timedelta
 
 import numpy as np
 
+from gradecore import autoswitch
+
 from .. import config, settlement, store
 from ..contracts import now_utc, parse_utc
 from . import evaluate, forward
 
-REVIEW_WINDOWS = (300, 600, 1000)
 RETRAIN_DAYS = 7
 SAMPLE_TRIGGER = {"nba": 2000, "nfl": 600}
 
@@ -577,7 +578,6 @@ def _scorecard_groups(rows):
             row["hit_minus_p"] = evaluate.boot_mean(hit - p, games)
             row["logloss"] = float(np.mean(-(hit * np.log(pc) + (1 - hit) * np.log(1 - pc))))
             row["brier"] = float(np.mean((p - hit) ** 2))
-        row["review_window_reached"] = max([w for w in REVIEW_WINDOWS if len(graded) >= w], default=None)
         out.append(row)
     return out
 
@@ -642,7 +642,8 @@ def grade_band_report(lcon=None):
 
 
 def forward_gate(lcon=None, *, scored=None):
-    """Gate F as registered (REGISTER.md 7) - reported at review windows only."""
+    """Every market's answer from its first settled prop (owner 2026-12-22: no 300-prop / 100-game wait). The gap between the
+    stated chance and the result counts by its games, n / (n + 100)."""
     sc = scorecard(lcon) if scored is None else scored
     by = {(r["model_version"], r["league"], r["stat"]): r for r in sc}
     from .. import capabilities
@@ -652,14 +653,15 @@ def forward_gate(lcon=None, *, scored=None):
         if mv not in _gate_models:
             continue
         res = {"model_version": mv, "league": lg, "stat": st, "graded": r["graded"], "games": r["games"]}
-        if r["graded"] < 300 or r["games"] < 100:
-            res["state"] = f"waiting ({r['graded']}/300 props, {r['games']}/100 games)"
+        if not r["graded"]:
+            res["state"] = "no settled props yet"
         else:
             hm = r["hit_minus_p"]
             ref = by.get(("sharp-2", lg, st))
-            res["calibration_ok"] = abs(hm[0]) <= 0.03 and hm[1] <= 0 <= hm[2]
+            res["calibration_ok"] = abs(autoswitch.shrink(hm[0], r["games"])) <= 0.03
             res["logloss_vs_sharp2"] = (r["logloss"] - ref["logloss"]) if ref and ref.get("logloss") else None
-            res["state"] = "review window reached - decision by the registered review, never automatic"
+            better = res["logloss_vs_sharp2"] is None or res["logloss_vs_sharp2"] < 0
+            res["state"] = "passing" if res["calibration_ok"] and better else "not passing"
         out.append(res)
     return out
 

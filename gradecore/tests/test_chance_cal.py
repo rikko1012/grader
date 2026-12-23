@@ -60,7 +60,7 @@ def test_pure_python_apply_matches_the_numpy_one():
     rng = random.Random(3)
     p = [0.5 + rng.random() * 0.4 for _ in range(1500)]
     y = [float(rng.random() < 0.45 + 0.3 * (x - 0.5)) for x in p]
-    for f in (calibrate.fit(p, y, "k", None, 300), calibrate.fit(p[:500], y[:500], "k", None, 300)):
+    for f in (calibrate.fit(p, y, "k"), calibrate.fit(p[:500], y[:500], "k")):
         assert f["kind"] in ("isotonic", "platt")
         for x in (0.3, 0.5, 0.55, 0.61, 0.73, 0.9, 0.99):
             assert abs(cc.apply_fit(f, x) - calibrate.apply(f, x)) < 1e-9
@@ -109,10 +109,11 @@ def test_verdict_is_ct3s_calibration_rule():
                 "sides": {s: {"calibrated": {"n": k, "stated": 0.52, "hit": 0.52 + g, "gap": g}}
                           for s, k, g in zip(cc.SIDES, n_side, gaps)}}
     assert cc.verdict(summ(400, 0.52, 0.53))[0] == "pass"
-    assert cc.verdict(summ(299, 0.52, 0.53))[0] == "fail"                    # too few held-out forecasts
+    assert cc.verdict(summ(20, 0.52, 0.53, n_side=(10, 10)))[0] == "pass"    # no minimum count
+    assert cc.verdict(summ(0, 0.52, 0.53))[0] == "fail"                      # but no result at all is no result
     assert cc.verdict(summ(400, 0.52, 0.56))[0] == "fail"                    # overall gap
-    assert cc.verdict(summ(400, 0.52, 0.53, gaps=(0.0, -0.03)))[0] == "fail"  # one side off: opposite errors never cancel
-    assert cc.verdict(summ(400, 0.52, 0.53, n_side=(50, 350)))[0] == "fail"   # a side under 60
+    assert cc.verdict(summ(20, 0.52, 0.56, n_side=(10, 10)))[0] == "pass"    # 4 points on 20 forecasts say little
+    assert cc.verdict(summ(400, 0.52, 0.53, gaps=(0.0, -0.05)))[0] == "fail"  # one side off: opposite errors never cancel
     assert cc.verdict(summ(400, 0.52, 0.53, ll=(0.68, 0.69)))[0] == "fail"   # worse than the raw chance
 
 

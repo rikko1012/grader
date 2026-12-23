@@ -649,6 +649,8 @@ def _record(row, sport, shared=None):
             # slip leg, POTD, alert pick or staked row
             rec["scout"].update(units=0.0, stake_reason=GA_STAKE_TEXT, ga=GA_MARK)
             rec["slip_ok"] = False
+        if f.get("shown_model"):                              # cfb-role-1: the model behind the letter, chance and projection
+            rec["scout"].update(projection_model=f["shown_model"], projection_at=f["forecast_at"])
     else:
         if sport == "cbb" and row.get("rotation"):
             _college_projection(row, rec["scout"])

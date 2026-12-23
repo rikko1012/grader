@@ -1,7 +1,7 @@
 """SLIP_QUALITY_V2 & production calibration defaults (2026-12-22):
 - Drops negative-EV C grades from NBA/NFL Auto-build when SLIP_QUALITY_V2=1
 - Excludes the 6 settled ~50% zero-signal markets while keeping sharp markets
-- Applies sharp-book agreement/disagreement gating & bounded ranking boost
+- Leaves out a leg the sportsbooks price against, read from the row's own market_chance (0-1, same line and side)
 - Promotes monotone slip_rank_c1 ranking for research sports
 - Verifies server.DEFAULT_ON includes NBA_ASSISTS_CAL2, SOCCER_GA_PRIOR, TENNIS_POP_SHRINK, TENNIS_THIN_LEAN_CAP, SLIP_QUALITY_V2
 """
@@ -14,7 +14,7 @@ import slip_quality as sq
 
 
 def _rec(sport="nba", stat="points", period="full_game", grade="B", side="over", p=0.61,
-         book="prizepicks", oid="1", market_edge=None):
+         book="prizepicks", oid="1", books=None, line_type="standard"):
     now = datetime.now(timezone.utc)
     r = {
         "sport": sport,
@@ -22,7 +22,7 @@ def _rec(sport="nba", stat="points", period="full_game", grade="B", side="over",
         "event": {"id": f"e-{oid}", "label": "A vs B", "status": "scheduled",
                   "start_utc": (now + timedelta(hours=2)).isoformat()},
         "player": {"key": f"p-{oid}", "name": f"Player {oid}", "team": "TM"},
-        "market": {"stat": stat, "period": period, "line_type": "standard"},
+        "market": {"stat": stat, "period": period, "line_type": line_type},
         "offer": {"platform": book, "offer_id": oid, "line": 18.5,
                   "over": {"offered": True}, "under": {"offered": True}},
         "scout": {
@@ -37,8 +37,8 @@ def _rec(sport="nba", stat="points", period="full_game", grade="B", side="over",
         },
         "slip_ok": True,
     }
-    if market_edge is not None:
-        r["_market_edge"] = market_edge
+    if books is not None:                                    # books' chance of the OVER, as workspace_sports writes it
+        r["market_chance"] = {"p_over": books, "p_under": round(1 - books, 4), "sources": 3}
     return r
 
 
@@ -55,16 +55,14 @@ def test_v2_drops_c_grades_and_keeps_ab_on_nba_nfl(monkeypatch):
     assert sq.exclusion(rec_b, now, research_ok=True) is None
 
 
-def test_v2_blocks_six_zero_signal_markets_and_keeps_sharp_markets(monkeypatch):
+def test_v2_blocks_the_coin_flip_markets_and_keeps_the_others(monkeypatch):
     now = datetime.now(timezone.utc)
     monkeypatch.setenv("SLIP_QUALITY_V2", "1")
     zero_cases = [
         ("nfl", "pass_yds", "full_game"),
         ("cs2", "kills", "map1"),
-        ("cs2", "kills", "1"),
         ("soccer", "passes_attempted", "full_game"),
         ("tennis", "games_played", "full_game"),
-        ("tennis", "sets_played", "full_game"),
         ("tennis", "games_won", "set1"),
     ]
     for sp, st, pr in zero_cases:
@@ -75,26 +73,86 @@ def test_v2_blocks_six_zero_signal_markets_and_keeps_sharp_markets(monkeypatch):
         ("cs2", "hs", "maps12"),
         ("soccer", "shots_on_target", "full_game"),
         ("tennis", "games_played", "set1"),
+        ("tennis", "sets_played", "full_game"),         # won 117/184, then 73/131: not a coin flip (2026-12-22)
     ]
     for sp, st, pr in sharp_cases:
         assert sq.exclusion(_rec(sport=sp, stat=st, period=pr, grade="A"), now, research_ok=True) is None
 
 
-def test_v2_sharp_book_disagreement_excludes_and_agreement_boosts(monkeypatch):
+def _why(monkeypatch, v2="1", **k):
+    monkeypatch.setenv("SLIP_QUALITY_V2", v2)
+    return sq.exclusion(_rec(stat=k.pop("stat", "threes"), p=0.60, **k), datetime.now(timezone.utc), research_ok=True)
+
+
+def test_v2_books_rule_reads_the_rows_own_chance_for_graders_side(monkeypatch):
+    # NBA standard line on PrizePicks: 57.735% needed, 3 points under it = 54.735%
+    assert _why(monkeypatch, books=0.5473) == "sharp_disagree"
+    assert _why(monkeypatch, books=0.5474) is None
+    assert _why(monkeypatch, books=0.5473, v2="0") is None                         # rollback
+    # Grader's side is the Under: the books' Under is what counts, never the side they favour
+    assert _why(monkeypatch, side="under", books=0.60) == "sharp_disagree"
+    assert _why(monkeypatch, side="under", books=0.40) is None
+    # a whole-number line: 0.4648 / 0.3815 with a 15% push is 54.9% of decided results, kept; 0.4618 / 0.4116 is 52.9%, out
     now = datetime.now(timezone.utc)
+    for over, under, want in ((0.4648, 0.3815, None), (0.4618, 0.4116, "sharp_disagree")):
+        r = _rec(stat="rebounds", p=0.60)
+        r["market_chance"] = {"p_over": over, "p_under": under, "sources": 3}
+        assert sq.exclusion(r, now, research_ok=True) == want
+    # Underdog (payout moves per pick), NFL and a non-standard line keep the 47% rule only
+    for k in ({"book": "underdog"}, {"sport": "nfl", "stat": "rec_yds"}, {"line_type": "goblin"}):
+        assert _why(monkeypatch, books=0.4701, **k) is None
+        assert _why(monkeypatch, books=0.4699, **k) == "sharp_disagree"
+
+
+def test_v2_no_book_price_never_removes_a_leg_and_never_moves_its_rank(monkeypatch):
+    assert _why(monkeypatch) is None
+    for bad in ({}, None, {"p_over": None}, {"p_over": 0.0}, {"p_over": 54.0}, {"p_over": True}):
+        r = _rec(stat="threes", p=0.60)
+        r["market_chance"] = bad
+        assert sq.exclusion(r, datetime.now(timezone.utc), research_ok=True) is None
+    assert sq.make_leg(_rec(p=0.60), None)["rank_p"] == sq.make_leg(_rec(p=0.60, books=0.70), None)["rank_p"]
+
+
+def test_v2_every_reason_has_member_words():
+    import pathlib
+    import slip_modes
+    hub = (pathlib.Path(__file__).parents[1] / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
+    for code in ("zero_signal", "sharp_disagree"):
+        assert code in slip_modes.AROUND_WHY and f"{code}:'" in hub
+
+
+def test_page_rules_match_the_server_cut(monkeypatch):
+    monkeypatch.setenv("SLIP_QUALITY_V2", "0")
+    assert sq.page_rules() is None
     monkeypatch.setenv("SLIP_QUALITY_V2", "1")
+    r = sq.page_rules()
+    assert r["research_grades"] == list(sq.RESEARCH_GRADES_V2) and "C" not in r["research_grades"]
+    assert ["nfl", "pass_yds", None] in r["skip"]
+    assert r["book_floors"] == {"nba|prizepicks": 0.54735} and r["book_floor"] == 0.47
 
-    disagree = _rec(sport="nba", stat="threes", grade="B", p=0.60, market_edge={"edge": -4.5, "fair_p": 0.45})
-    assert sq.exclusion(disagree, now, research_ok=True) == "sharp_disagree"
 
-    neutral = _rec(sport="nba", stat="threes", grade="B", p=0.60, oid="2")
-    agree = _rec(sport="nba", stat="threes", grade="B", p=0.60, oid="3", market_edge={"edge": 6.0, "fair_p": 0.64})
-    assert sq.exclusion(agree, now, research_ok=True) is None
-
-    leg_neutral = sq.make_leg(neutral, table=None)
-    leg_agree = sq.make_leg(agree, table=None)
-    assert leg_agree["rank_p"] > leg_neutral["rank_p"]
-    assert leg_agree["rank_p"] - leg_neutral["rank_p"] == pytest.approx(0.015, abs=1e-6)
+def test_build_around_button_follows_the_server_cut(monkeypatch, tmp_path):
+    """web/upgrade.js buildable against slip_quality.exclusion on the same records (an NBA letter carries 0 units on the live board)."""
+    import json
+    import pathlib
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    monkeypatch.setenv("SLIP_QUALITY_V2", "1")
+    recs = [_rec(), _rec(grade="C", p=0.54), _rec(books=0.50), _rec(books=0.56), _rec(books=0.50, book="underdog"),
+            _rec(sport="nfl", stat="pass_yds"), _rec(sport="nfl", stat="rec_yds", side="under", books=0.40), _rec(sport="cs2", stat="hs", period="maps12")]
+    recs.append(_rec())
+    recs[-1]["scout"]["no_stake"] = "market_disagrees"
+    want = [sq.exclusion(r, datetime.now(timezone.utc), research_ok=True) is None for r in recs]
+    assert want == [True, False, False, True, True, False, True, True, False]
+    src = (pathlib.Path(__file__).parents[1] / "web" / "upgrade.js").read_text(encoding="utf-8")
+    a = src.index("  const buildable = (r) =>")
+    js = tmp_path / "b.js"
+    js.write_text("const R=" + json.dumps({"me": {"features": {"slip_rules": sq.page_rules()}}})
+                  + ";const isNum=v=>typeof v==='number'&&Number.isFinite(v),gaBlocked=()=>false,gaGuards=()=>true;"
+                  + src[a:src.index("  function legWithheld", a)] + "\nconsole.log(JSON.stringify(" + json.dumps(recs) + ".map(buildable)));", encoding="utf-8")
+    assert json.loads(subprocess.run(["node", str(js)], capture_output=True, text=True, check=True).stdout) == want
 
 
 def test_v2_monotone_ranking_for_research_sports(monkeypatch):
