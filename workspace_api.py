@@ -624,6 +624,30 @@ def record_of(x):
                       "reason": x.get("unavailable") if isinstance(x.get("unavailable"), str) else None}}), x)   # os-3: grader values untouched
 
 
+def shown_letters(rows):
+    """std-1: {id(row): the scout block members read} for the CS2 board rows (one app's, in their own shape) whose letter is not the one
+    on the row: none on another line than the prop's standard one, a lower one where its side pays less than a standard pick. Only props
+    where that can happen are read again. The rows, their saved forecasts and the pick log keep the model's letter."""
+    if not grade_every.enabled() or not grade_every.reread("cs2"):
+        return {}
+    by, out = {}, {}
+    for x in rows or ():
+        by.setdefault((_book(x), x.get("player_id") or _nick(x), x.get("match_slug") or x.get("start"), x.get("prop"), x.get("scope") or "12"), []).append(x)
+    for xs in by.values():
+        plain = len(xs) == 1 and line_type_of(xs[0]) == "standard" and not any(
+            isinstance(xs[0].get(k), (int, float)) and xs[0][k] < grade_every.SHORT for k in ("higher", "lower"))
+        if plain or not any(x.get("grade") in lc.LETTERS for x in xs):
+            continue
+        recs = [record_of(x) for x in xs]
+        for x, was, now in zip(xs, recs, grade_every.for_slips("cs2", recs)):
+            sc, side = now["scout"], now["scout"].get("side")
+            if x.get("grade") not in lc.LETTERS or sc.get("grade") == was["scout"].get("grade"):
+                continue
+            u = grade_every.stake("cs2", sc["grade"], grade_every.ratio(now, side)) if sc.get("grade") else 0.0
+            out[id(x)] = dict(sc, units=min(u, x["units"]) if isinstance(x.get("units"), (int, float)) else u)
+    return out
+
+
 ROLE_CHANGE_SHORT = "Role change"
 
 

@@ -229,7 +229,8 @@ def _drafts(srv, snap, now, target=None, omit=()):
         if not selected:
             continue
         # This is the same saved-forecast-only source as /admin/post_drafts.json.
-        for d in posts.drafts(selected, book, srv.picklog.DB, now=_date(now), min_grade="B-")["drafts"]:
+        every = [x for (bk, _), x in snap["index"].items() if bk == book]        # std-1: which line is the prop's standard one
+        for d in posts.drafts(selected, book, srv.picklog.DB, now=_date(now), min_grade="B-", lines=every)["drafts"]:
             pair = by_market.get(_identity(d))
             if not pair:
                 continue

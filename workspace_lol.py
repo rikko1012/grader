@@ -263,6 +263,40 @@ def record_of(x, raw, values):
             "market_chance": None, "state": {"kind": "ok", "reason": None}}
 
 
+def shown_board(body):
+    """std-1: the classic LoL page's board (/api/lol/board, server.lol_member_board's bytes) with the letters members read on the main
+    board: none on another line than the prop's standard one, a lower one where the side pays less. Every chance stays. The same bytes
+    where nothing changes; server.lol_member_board itself keeps the model's letters for the main board, slips and the record."""
+    import grade_every
+    if not body or not grade_every.enabled() or not grade_every.reread("lol"):
+        return body
+    doc = json.loads(body)
+    rows, hit = doc.get("rows") or [], False
+
+    def read(xs):
+        recs = [record_of(x, {}, []) for x in xs]
+        return [now["scout"] if now is not was else None for was, now in zip(recs, grade_every.for_slips("lol", recs))]
+    for x, sc in zip(rows, read(rows)):
+        if sc is None:
+            continue
+        hit = True
+        x["grade"] = sc.get("grade")
+        if sc.get("std"):
+            x.pop("units_model", None)
+            x.update(units=None, stake_reason=sc["hold"]["reason"])
+    bare = {x.get("key") for x in rows if x.get("grade") is None}
+    for d in (doc.get("slips") or {}).values() if hit else ():
+        d["recommended"] = [s for s in d.get("recommended") or [] if not any(lg.get("key") in bare for lg in s.get("legs") or [])]
+    for t in doc.get("match_tables") or []:
+        for m in t.get("markets") or []:
+            ls = m.get("lines") or []
+            who = {"player": m.get("player"), "team": m.get("team"), "stat": m.get("stat_name"), "scope": m.get("scope")}
+            for ln, sc in zip(ls, read([dict(ln, **who, platform=str(ln.get("platform") or "").lower(), key=str(i)) for i, ln in enumerate(ls)])):
+                if sc is not None:
+                    hit, ln["grade"] = True, sc.get("grade")
+    return json.dumps(doc).encode() if hit else body
+
+
 def _scope_order(rec):
     """Maps 1-3, then Maps 1-2, then Map 1, then anything else (the CS2 board's workspace_api.scope_order)."""
     return {"maps13": 0, "maps12": 1, "map1": 2}.get(((rec or {}).get("market") or {}).get("period"), 3)

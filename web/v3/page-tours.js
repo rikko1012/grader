@@ -76,7 +76,7 @@
       {id: 'grade', title: 'Letter, Lean and stake', has: function () { return true; }, prep: ready,
         target: function () { var a = anchor('board', 'grade'), r = a ? null : row(); return a || (r && r.querySelector('.h-grade')) || null; },
         body: function (el) {
-          return '<p>' + (el && el.classList.contains('h-grade') ? '<b>' + esc(txt(el)) + '</b>: the' : 'The') + ' letter ranks the chance. <b>Lean Over</b> or <b>Lean Under</b> is Grader\u2019s side on a line without a letter. The stake is Grader\u2019s units.</p>' +
+          return '<p>' + (el && el.classList.contains('h-grade') ? '<b>' + esc(txt(el)) + '</b>: the' : 'The') + ' letter ranks the chance. <b>Lean Over</b> or <b>Lean Under</b> is Grader\u2019s side on a line without a letter. The stake is Grader\u2019s units. Goblins, demons and alternate lines name the standard line\u2019s grade.</p>' +
             '<p>Open the player for the evidence behind it.</p>';
         }},
       {id: 'add', title: 'Add, recheck, Auto-build', has: function () { return true; }, prep: ready,

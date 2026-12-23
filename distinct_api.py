@@ -123,8 +123,9 @@ def board(srv, sport, gen=False):
         with _BOARDS_LOCK:
             hit = _BOARDS.get(sport)
             if not (hit and hit[0] is recs):
+                import grade_every                   # std-1: explained, counted and picked with the letters members read
                 _BOARD_GEN[0] += 1
-                hit = _BOARDS[sport] = (recs, core.Board(recs), _BOARD_GEN[0])
+                hit = _BOARDS[sport] = (recs, core.Board(grade_every.for_slips(sport, recs)), _BOARD_GEN[0])
     return (hit[1], s, hit[2]) if gen else (hit[1], s)
 
 

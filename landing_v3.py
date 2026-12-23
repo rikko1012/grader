@@ -429,7 +429,9 @@ def _inputs(srv, fetch, board=True):
         body = snap and snap.get("body")
         if body is not None:
             if _STATE["board"][0] is not body:              # parse once per board body
-                _STATE["board"] = (body, json.loads(body))
+                import grade_every                          # std-1: the letters members read, also on the public page
+                doc = json.loads(body)
+                _STATE["board"] = (body, dict(doc, records=grade_every.for_slips("cs2", doc.get("records") or [])))
             out["board"] = _STATE["board"][1]
     except Exception:
         out["board"] = None
