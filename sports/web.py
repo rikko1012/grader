@@ -80,6 +80,7 @@ ROUTES = {
     "/api/sports/slips/pool": ("sports.api_slips:pool_view", MEMBER, ("GET",)),
     "/api/sports/slips/build": ("sports.api_slips:build", MEMBER, ("GET", "POST")),
     "/api/sports/slips/validate": ("sports.api_slips:validate_view", MEMBER, ("GET", "POST")),
+    "/api/sports/results/values": ("sports.results_values:values", MEMBER, ("GET",)),
     "/api/sports/slips/settle": ("sports.api_slips:settle_view", MEMBER, ("GET", "POST")),
     "/api/sports/admin/slips/build": ("sports.api_slips:admin_build", ADMIN, ("GET", "POST")),
     "/api/sports/admin/slips/log": ("sports.api_slips:admin_log", ADMIN, ("GET",)),
