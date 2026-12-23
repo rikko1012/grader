@@ -274,9 +274,9 @@ def test_the_route_answers_from_memory_and_keeps_the_board_made(env, lines, monk
 def test_switched_off_the_route_and_the_script_are_not_there(env, monkeypatch):
     import ui_v3
     monkeypatch.setattr(workspace_api, "_v3_request", lambda h: True)
-    assert b"ScoutLiveSteps" in ui_v3.bundle("member.js")
+    assert b"root.ScoutLiveSteps" in ui_v3.bundle("member.js")
     monkeypatch.setenv("SCOUT_LIVE_LINES", "0")
-    assert _get(env, "live", on="cs2")[0] == 404 and b"ScoutLiveSteps" not in ui_v3.bundle("member.js")
+    assert _get(env, "live", on="cs2")[0] == 404 and b"root.ScoutLiveSteps" not in ui_v3.bundle("member.js")
     ll.reset()
     ll.note("nba", b"{}", '"%s"' % ver(b"{}"))
     assert not ll._B and not ll._QUEUE
