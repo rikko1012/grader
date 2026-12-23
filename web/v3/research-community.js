@@ -10,7 +10,8 @@
  const svg=(d,size=18,w=1.8)=>'<svg width="'+size+'" height="'+size+'" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="'+w+'" stroke-linecap="round" stroke-linejoin="round"><path d="'+d+'"/></svg>';
  const HEART='M12 20.3 4.6 13a4.7 4.7 0 0 1 6.6-6.7l.8.8.8-.8a4.7 4.7 0 0 1 6.6 6.7z', DOTS='M5 12h.01M12 12h.01M19 12h.01',
    EYE='M3 3l18 18M10.6 5.2A9.8 9.8 0 0 1 12 5.1c5 0 8.3 4 9.4 6.9a13 13 0 0 1-2.6 3.9M6.4 6.9A13 13 0 0 0 2.6 12c1.1 2.9 4.4 6.9 9.4 6.9 1.7 0 3.2-.5 4.5-1.2M9.9 9.9a3 3 0 0 0 4.2 4.2',
-   BIN='M4 7h16M9 7V4.5h6V7M6.5 7l1 12.5h9l1-12.5M10 11v5M14 11v5', BACK='M4 9h10a5 5 0 0 1 0 10H9M4 9l4-4M4 9l4 4';
+   BIN='M4 7h16M9 7V4.5h6V7M6.5 7l1 12.5h9l1-12.5M10 11v5M14 11v5', BACK='M4 9h10a5 5 0 0 1 0 10H9M4 9l4-4M4 9l4 4',
+   CLOCK='M12 7.4V12l3 1.9M12 3.2a8.8 8.8 0 1 0 0 17.6 8.8 8.8 0 0 0 0-17.6z';
  const side=s=>s==='under'?'Under':'Over';
  const pct=p=>finite(p)?(100*p).toFixed(1)+'%':'';
  const plural=(n,one,many)=>n+' '+(n===1?one:many||one+'s');
@@ -24,7 +25,6 @@
    if(R.me?.features?.community_slips!==true||!T)return null;
    const S={view:'new',n:PAGE,doc:null,key:'',at:0,wait:0,seq:0,busy:false,error:'',timer:0,late:new Set(),gone:new Set(),adding:'',link:'',tracked:0};
    const shared=new Map(), cards=new Map();
-   const phone=W.matchMedia('(max-width:940px)');
    const sportName=s=>SPORTS[s]||String(s||'').toUpperCase();
    const slipApp=id=>C.PLATFORMS[id]?.slip===true;
    const appName=id=>C.PLATFORMS[id]?.label||id;
@@ -67,23 +67,27 @@
      const kind=l.kind==='goblin'||l.kind==='demon'?'<i class="cs-kind" data-kind="'+l.kind+'">'+(l.kind==='goblin'?'Goblin':'Demon')+'</i>':'';
      const est=l.grader?'<span class="cs-est cs-other">Grader: '+side(l.grader)+'</span>':
        '<span class="cs-est">'+(l.grade&&!lean?'<b data-tone="'+tone(l)+'">'+esc(l.grade)+'</b>':'')+(finite(l.chance)?'<span>'+pct(l.chance)+'</span>':'')+'</span>';
-     const inner=avatar({sport:l.sport,player:{id:l.pid,key:l.pkey,name:l.player,team:l.team,team_abbr:l.abbr}},27)+
-       '<span class="cs-line"><strong>'+esc(l.player)+'</strong><span class="cs-pick"><b>'+(lean?'Lean ':'')+side(l.side)+' '+esc(l.line)+'</b> '+esc(l.stat_label||l.stat)+
-       (period?' <i>'+esc(period)+'</i>':'')+kind+'</span>'+state+'</span>'+est;
-     const about=[l.team&&l.opp?l.team+' vs '+l.opp:l.event,finite(l.units)?l.units+'U when shared':''].filter(Boolean).join(' · ');
-     const attr=' class="cs-leg" data-st="'+esc(l.st||'')+'" title="'+esc(about)+'"';
+     const inner=avatar({sport:l.sport,player:{id:l.pid,key:l.pkey,name:l.player,team:l.team,team_abbr:l.abbr}},28)+
+       '<span class="cs-line"><span class="cs-row"><strong>'+esc(l.player)+'</strong>'+est+'</span><span class="cs-row"><span class="cs-pick"><b>'+(lean?'Lean ':'')+side(l.side)+' '+esc(l.line)+'</b> '+
+       esc(l.stat_label||l.stat)+(period?' <i>'+esc(period)+'</i>':'')+kind+'</span>'+state+(finite(l.units)?'<span class="cs-stake">'+esc(l.units)+'U</span>':'')+'</span></span>';
+     const attr=' class="cs-leg" data-st="'+esc(l.st||'')+'" title="'+esc(l.team&&l.opp?l.team+' vs '+l.opp:l.match||'')+'"';
      return still?'<div'+attr+'>'+inner+'</div>':'<button type="button" data-cs="leg" data-i="'+i+'"'+attr+'>'+inner+'</button>';
    }
    function meta(s){
      return [s.ours?'Auto-build':s.at?'<time datetime="'+esc(s.at)+'">'+esc(ago(s.at))+'</time>':'just now',
        esc((s.sports||[]).map(sportName).join(' + ')),plural(s.legs.length,'pick')].join(' · ');
    }
+   // When the first game that can still be added begins.
+   function starts(s){
+     const t=openLegs(s).map(l=>Date.parse(l.start)).filter(x=>finite(x)&&x>now());
+     return t.length?svg(CLOCK,14)+'<span><i>'+(s.legs.some(l=>l.st==='started')?'Next game':'First game')+' </i>'+esc(env.when(new Date(Math.min(...t)).toISOString()))+'</span>':'';
+   }
    // still: the copy inside the confirm sheet. It is this same card without its buttons, so it shows exactly what others will see.
    function cardHtml(s,o={}){
-     const foot=o.still?'':'<div class="cs-acts">'+(s.ours?'<span></span>':
+     const foot=o.still?'<div class="cs-acts"><span class="cs-starts">'+starts(s)+'</span></div>':'<div class="cs-acts">'+(s.ours?'':
        (o.mine?'<span class="cs-like" data-role="like">'+svg(HEART)+'<span></span></span>':'<button type="button" class="cs-like" data-cs="like" data-role="like" aria-pressed="false">'+svg(HEART)+'<span></span></button>')+
        '<button type="button" class="cs-icon" data-cs="copy" aria-label="Copy link to this slip" title="Copy link">'+icon('link',18)+'</button>')+
-       '<button type="button" class="cs-add" data-cs="add"><span></span></button></div>';
+       '<span class="cs-starts">'+starts(s)+'</span><button type="button" class="cs-add" data-cs="add"><span></span></button></div>';
      return (o.label?'<p class="cs-label">'+esc(o.label)+'</p>':'')+
        '<div class="cs-top">'+badge(s)+'<div class="cs-who"><strong>'+(s.ours?'Built by ':'')+esc(s.by)+'</strong><span class="cs-meta">'+meta(s)+'</span></div>'+
        '<span class="cs-app" title="'+esc(s.app_label||appName(s.app))+'">'+bookLogo(s.app)+'<span>'+esc(s.app_label||appName(s.app))+'</span></span>'+
@@ -102,7 +106,7 @@
    // The parts that change without a new card: time, likes, and whether its picks are on my slip.
    function sync(el,s){
      const put=(q,html)=>{const n=el.querySelector(q);if(n&&n.innerHTML!==html)n.innerHTML=html;return n;};
-     put('.cs-meta',meta(s));
+     put('.cs-meta',meta(s));put('.cs-starts',starts(s));
      const n=S.doc?.likes?.[s.id]||0, on=!!S.doc?.liked?.includes(s.id), like=el.querySelector('[data-role=like]');
      if(like){
        put('[data-role=like]>span',n?String(n):'');
@@ -118,7 +122,7 @@
    }
 
    /* ---------------------------------------------------------------- the page */
-   const HEAD='Grades and chances as they were when shared.';
+   const HEAD='Grader’s numbers as they were when shared.';
    const frame='<section class="cs" aria-label="Community slips"><div class="cs-head"><h2><span class="rx-symbol">'+icon('community',19)+'</span>Community</h2>'+
      '<div class="cs-tabs" role="group" aria-label="Show"></div><p>'+HEAD+'</p></div><div class="cs-room"></div><div class="cs-feed"><p class="cs-note" role="status"></p>'+
      '<button type="button" class="cs-late" data-cs="late" hidden></button><div class="cs-grid"></div><div class="cs-end"></div></div><div class="cs-tracked" hidden></div></section>';
@@ -126,7 +130,7 @@
    const filters=()=>({sport:H.sport&&H.sport!=='all'?H.sport:'',app:slipApp(H.book)?H.book:''});
    // The search box of the board narrows the slips too: any pick with that player, team or game.
    const hunt=()=>['mine','review'].includes(S.view)?'':String(H.q||'').trim().toLowerCase();
-   const named=(s,q)=>s.legs.some(l=>[l.player,l.team,l.abbr,l.opp,l.event].some(x=>String(x||'').toLowerCase().includes(q)));
+   const named=(s,q)=>s.legs.some(l=>[l.player,l.team,l.abbr,l.opp,l.match].some(x=>String(x||'').toLowerCase().includes(q)));
    const size=()=>hunt()?PAGE_MAX:S.n;
    function path(withPage){
      const f=filters(), q=new URLSearchParams();
@@ -137,8 +141,8 @@
      return ROUTE+(String(q)?'?'+q:'');
    }
    const onPage=()=>env.pane()==='community'&&!!root.querySelector('.cs');
-   // On screen means: this tab of the browser is in front, the Community pane is open and no player card covers it on a phone.
-   const live=()=>S.view!=='tracked'&&!D.hidden&&onPage()&&!root.hidden&&H.section==='board'&&D.documentElement.classList.contains('hub-open')&&!(phone.matches&&env.cardOpen?.());
+   // On screen means: this tab of the browser is in front, the Community pane is open and no player card covers it.
+   const live=()=>S.view!=='tracked'&&!D.hidden&&onPage()&&!root.hidden&&H.section==='board'&&D.documentElement.classList.contains('hub-open')&&!env.cardOpen?.();
    function tick(){
      clearTimeout(S.timer);S.timer=0;
      if(!onPage())return;
@@ -205,7 +209,7 @@
      if(!grid)return;
      const d=S.doc, tracked=S.view==='tracked';
      setMarkup(part('.cs-tabs'),chips());
-     part('.cs-tracked').hidden=!tracked;feed.hidden=tracked;
+     part('.cs-tracked').hidden=!tracked;feed.hidden=part('.cs-head p').hidden=tracked;
      part('.cs-room').hidden=['mine','review'].includes(S.view);
      if(tracked)return;
      feed.toggleAttribute('data-stale',!!d&&S.key!==path());
@@ -262,9 +266,11 @@
    function openTab(id){
      S.view='new';S.n=PAGE;S.late.clear();S.link=id||'';S.at=0;
      if(sheet.open)sheet.close();
+     if(env.cardOpen?.())actions['card-close']();
      if(H.section!=='board')env.section('board');
      env.show('community');tick();
      $('hub-center')?.scrollTo?.({top:0});
+     D.querySelector('.rx-bar [data-rx=pane][data-rid=community]')?.focus({preventScroll:true});
    }
 
    /* ---------------------------------------------------------------- what a tap does */
@@ -360,7 +366,7 @@
    sheet.addEventListener('close',()=>{
      if(sheet.open)return;                        // reopened before this event arrived: the content is the new sheet's
      draft=null;chosen=null;
-     if(!env.cardOpen?.()||!phone.matches)(opener?.isConnected?opener:onPage()?D.querySelector('.rx-share-slip'):null)?.focus({preventScroll:true});
+     if(!env.cardOpen?.())(opener?.isConnected?opener:onPage()?D.querySelector('.rx-share-slip'):null)?.focus({preventScroll:true});
      opener=null;sheet.replaceChildren();
    });
 
@@ -490,6 +496,7 @@
    // My slip changed or one of these pages was drawn again: the buttons there, and "On your slip" on the cards here.
    const watch=new MutationObserver(()=>{decorate();if(onPage())for(const el of cards.values())sync(el,el._slip);});
    for(const id of ['hub-studio-body','hub-slip-content','hub-generated','hub-picks-body'])if($(id))watch.observe($(id),{childList:true});
+   if($('hub-card'))new MutationObserver(tick).observe($('hub-card'),{attributes:true,attributeFilter:['hidden']});      // back from a player card
    decorate();
    const more=$('hub-more');
    if(more&&!more.querySelector('[data-v3x-community]'))more.insertAdjacentHTML('beforeend','<button type="button" data-v3x-community>Community slips</button>');
