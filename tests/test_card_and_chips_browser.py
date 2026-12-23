@@ -173,7 +173,7 @@ def check_why(w, sp, extra=False):
     text = w['member'].lower()
     for word in JARGON:
         assert not re.search(r'(?<![\w-])' + re.escape(word) + r'(?![\w-])', text), (word, w['member'])
-    if sp in ('nba', 'nfl') or (extra and w['key'] is None):   # letters held / an extra line with no letter: no grade, no dot at all
+    if sp in ('nba', 'nfl') or (extra and w['key'] is None):   # no model letter (held, or graded by ap-1 from prices / results): no used / not used marks
         assert w['dots'] == 0 and w['key'] is None, w
     else:
         assert w['key'] and 'Used in the grade' in w['key'] and 'Not used in the grade' in w['key'], w
@@ -182,6 +182,9 @@ def check_why(w, sp, extra=False):
         assert w['scout'][0]['used']
 
 
+# grade_every._basis: every way a chance is made has its own sentence
+MADE_FROM = (r'book prices? at this line, averaged|two-way prices? on this prop, fees taken out|chance at this line\.|against this line\.|'
+             r'weighed against what this line pays|read from what this line pays|sit right on this line|usual share of all lines')
 CARDS = [('cs2', None), ('lol', 'Guigo'), ('nba', 'Karl Anders'), ('nfl', 'Dee Route'), ('nfl', 'Sam Field')]
 
 
@@ -196,6 +199,9 @@ def test_every_sport_card_explains_the_prop_with_real_data(browser, rich, size):
             check_why(w, sp)
             facts = w['scout'] + w['for'] + w['risk'] + w['also']
             assert len(facts) >= 3, (sp, w)
+            if sp in ('nba', 'nfl'):       # ap-1: instead of the marks, the card says in one sentence what the grade was made from
+                made = p.locator('#hub-detail').inner_text()
+                assert re.search(MADE_FROM, made), made[:1500]
             assert all(t not in ('—', '') for t in w['tiles']), (sp, name, w['tiles'])     # L5 / L10 / L20 counted, never dashes with games on file
             for cls in ('h-history-summary', 'h-history-panel'):
                 assert p.locator(f'#hub-detail .{cls}').count() == 1
@@ -300,6 +306,11 @@ def test_phone_extra_book_rows_on_nba_and_nfl_show_counted_windows(browser, rich
         p.ctx.close()
 
 
+ALL_DASHES = """() => [...document.querySelectorAll('#hub-rows tr[data-record]')].filter(r => {
+  const seen = [...r.querySelectorAll('.h-strip-cell')].filter(c => c.getClientRects().length);
+  return seen.length && seen.every(c => c.querySelector('.h-hit.empty')); }).map(r => r.querySelector('.h-player b').innerText)"""
+
+
 def test_phone_row_with_no_results_has_no_strip_line(browser, rich, monkeypatch):
     """an NBA row whose player has no past result at any window: no row of five dashes on the phone card"""
     del rich.sports.history["nba:player:espn:304"]
@@ -313,6 +324,10 @@ def test_phone_row_with_no_results_has_no_strip_line(browser, rich, monkeypatch)
         assert rows['Karl Anders']['shown'] and not rows['Karl Anders']['nohits']
         assert rows['Reed Lean']['h'] < rows['Karl Anders']['h'] - 30, rows                 # the strip's line is gone, not left empty
         shot(p, 'board-nba-nohits')
+        for width in (320, 390, 402, 640, 768, 1024):                                      # every card width: never a line of nothing but dashes
+            p.set_viewport_size({"width": width, "height": 844})
+            p.wait_for_timeout(200)
+            assert p.evaluate(ALL_DASHES) == [], width
         p.set_viewport_size(DESK)
         p.wait_for_timeout(200)
         assert p.evaluate("getComputedStyle(document.querySelector('#hub-rows tr.h-nohits td.h-c-hits')).display") != 'none'   # desktop keeps its column
