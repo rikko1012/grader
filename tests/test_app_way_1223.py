@@ -121,7 +121,7 @@ def test_the_first_button_really_leaves_the_app(way, key):
 def test_whoever_comes_back_from_paying_outside_finds_the_sign_in_on_top(way):
     w = way(state={"step": 4, "plan": "monthly"})
     w.tap("#dock .cta")
-    w.page.wait_for_function("history.state.pgTour.out === 'monthly'")
+    w.left(browser=[plans.checkout("monthly")])
     assert w.names(ACTS)[0] == "Subscribe on Whop"         # nothing moves under the finger
     w.came_back()
     assert w.names(ACTS) == ["I paid, sign me in", "Subscribe on Whop"]
@@ -224,7 +224,7 @@ def test_with_both_switches_off_everything_is_as_it_was(way, site, monkeypatch):
     w = way(state={"step": 4})                             # the pay page alone is off: the step offers Whop only, before and after
     assert w.names(ACTS) == ["Subscribe on Whop"] and w.names("#dock .have") == ["Already paid? Sign in"]
     w.fits()
-    w.tap("#dock .cta"); w.page.wait_for_function("history.state.pgTour.out"); w.came_back()
+    w.tap("#dock .cta"); w.left(browser=[plans.checkout("monthly")]); w.came_back()
     assert w.names(ACTS) == ["I paid, sign me in", "Subscribe on Whop"] and "/pay" not in w.page.locator("#dock").inner_html()
     w.fits()
     monkeypatch.setenv("SCOUT_APP_TOUR", "0")
