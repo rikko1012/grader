@@ -201,7 +201,7 @@ def match(r,f,watch,rows,now,differences=None):
             if (_market_key(r),r['offer']['platform'],r['offer']['line']) not in differences:return False
         text=' '.join(str(x or '') for x in (r['player']['name'],r['player'].get('team'),r['event'].get('label'),r['market']['stat_label']))
         return str(f.get('q') or '').lower() in text.lower()
-    except (KeyError,TypeError,ValueError):return False
+    except (KeyError,TypeError,ValueError,AttributeError):return False     # a row without a start time stopped every member's alerts
 
 
 ALERTS_PATH='/?#/alerts'
