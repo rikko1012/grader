@@ -59,3 +59,12 @@ html[data-ui-v3] .u-session-act a{min-height:44px}
   html[data-ui-v3] #u-hub:has(>#u-session) #hub-card-body{padding-bottom:calc(230px + env(safe-area-inset-bottom))}
   html[data-ui-v3].v3p-dock-on:has(#u-hub.h-card-open #hub-detail>.v3p-dock:not(.is-view)) .u-session{bottom:calc(var(--sc-dock-h,124px) + env(safe-area-inset-bottom))}
 }
+/* K11: a desktop screen shows one more row: the title and its count share a line, and the strips above the table sit closer */
+@media (min-width:1101px){
+  html[data-ui-v3][data-v3-page] #u-hub.h-board-mode .h-top.sc-bd-band.sc-bd-band{padding-block:8px 6px!important;align-items:center}
+  html[data-ui-v3][data-v3-page] #u-hub.h-board-mode .h-top.sc-bd-band.sc-bd-band>div:first-child{display:flex;align-items:baseline;gap:14px}
+  html[data-ui-v3][data-v3-page] #u-hub.h-board-mode .h-top.sc-bd-band h1#hub-title#hub-title{font-size:26px!important;line-height:1.2}
+  html[data-ui-v3][data-v3-page] #u-hub.h-board-mode .h-top.sc-bd-band .sc-bd-meta{margin:0}
+  html[data-ui-v3] #u-hub #hub-board-section#hub-board-section[data-rx-mode] .h-toolbar{padding-top:2px;row-gap:6px!important}
+  html[data-ui-v3] #u-hub #hub-board-section#hub-board-section .sc-bd-legend{margin-bottom:6px}
+}

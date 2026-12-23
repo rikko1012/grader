@@ -4,11 +4,13 @@ QOL_SHOTS=<folder> keeps a picture per state."""
 import json
 import os
 import re
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
+import picklog
 import server
 import workspace_api
 from tests.test_journey_share_browser import DESK, MODE, PHONE, ROW, board, card_open, page, site  # noqa: F401
@@ -166,9 +168,9 @@ def test_a_sheet_item_that_goes_somewhere_leaves_no_dead_back_press(tab, site): 
     p.wait_for_selector("#sc-v3-more:not([hidden])")
     p.wait_for_function("history.state && history.state.qSheet")
     p.locator("#sc-v3-more .sc-more__a", has_text="Tools").first.click()
-    p.wait_for_function("location.hash.startsWith('#/tools')")
+    p.wait_for_function("!document.getElementById('hub-tools-section').hidden")
     p.go_back()
-    p.wait_for_function("location.hash.startsWith('#/board') && !(history.state && history.state.qSheet)")
+    p.wait_for_function("!document.getElementById('hub-board-section').hidden && !(history.state && history.state.qSheet)")
     assert p.locator(ROW).first.is_visible() and p.locator("#sc-v3-more").is_hidden()
 
 
@@ -179,10 +181,10 @@ def test_a_double_tap_adds_once_and_stays_on_the_board(tab, site):  # noqa: F811
     p.evaluate(f"(() => {{ const at = () => document.querySelector('{ROW} [data-hub=add]'); at().click(); setTimeout(() => at().click(), 120); }})()")
     wait_count(p, 1)
     p.wait_for_timeout(500)
-    assert p.evaluate("location.hash").startswith("#/board") and p.locator("#hub-board-section").is_visible() and count(p) == 1
+    assert p.locator("#hub-board-section").is_visible() and count(p) == 1
     p.wait_for_timeout(600)
     p.locator(f"{ROW} [data-hub=add]").first.click()                  # a later press still shows where the pick is
-    p.wait_for_function("location.hash.startsWith('#/slips')")
+    p.wait_for_function("!document.getElementById('hub-studio-section').hidden")
 
 
 def test_the_slip_check_asks_again_when_the_phone_is_back_online(tab, site):  # noqa: F811
@@ -225,7 +227,7 @@ def test_a_star_set_offline_is_saved_when_back(tab, site):  # noqa: F811
 def test_my_picks_that_could_not_be_read_have_a_button(tab, site):  # noqa: F811
     p, down = tab(), [True]
     p.route("**/api/upgrade/mine*", lambda r: r.fulfill(status=500, body="") if down[0] else r.continue_())
-    board(p, site, "/#/picks") if False else p.goto(site.url + "/#/picks")
+    p.goto(site.url + "/#/picks")
     b = p.locator("#hub-picks-body [data-u=mine-retry]")
     b.wait_for(timeout=20000)
     assert b.bounding_box()["height"] >= 40
@@ -272,7 +274,9 @@ def test_a_card_keeps_its_past_games_when_the_new_line_cannot_be_read(tab, site)
             r["line"] = r["graded_line"] = r["line"] + 1
             line = r["line"]
     site.updated += 5
-    site.seed()
+    with sqlite3.connect(picklog.DB, timeout=10) as con:
+        con.execute("UPDATE picks SET line=? WHERE market_id=?", (line, key))
+        con.execute("UPDATE forecasts SET line=? WHERE pick_id IN (SELECT id FROM picks WHERE market_id=?)", (line, key))
     workspace_api.reset()
     p.locator("#u-hub [data-hub=refresh]").first.evaluate("b => b.click()")
     p.wait_for_function(f"new RegExp('{line}').test(document.getElementById('hub-card').textContent)", timeout=20000)
@@ -322,7 +326,7 @@ def test_add_more_picks_opens_that_apps_board(tab, site):  # noqa: F811
     assert more.inner_text().startswith("Add ") and more.bounding_box()["height"] >= 44
     pic(p, "add-one-more")
     more.click()
-    p.wait_for_function("location.hash.startsWith('#/board')")
+    p.wait_for_function("!document.getElementById('hub-board-section').hidden")
     p.wait_for_function("[...document.querySelectorAll('#hub-rows>tr[data-record]')].every(r => r.dataset.record.includes('|prizepicks|')) && document.querySelector('#hub-rows>tr[data-record]')")
 
 
@@ -403,7 +407,7 @@ def test_an_alert_is_named_and_lists_its_filters(tab, site):  # noqa: F811
     p.locator("#hub-save-confirm").click()
     toast(p, "saved")
     p.locator("#u-toast .u-toast-undo", has_text="Open Alerts").click()
-    p.wait_for_function("location.hash.startsWith('#/alerts')")
+    p.wait_for_function("!document.getElementById('hub-alerts-section').hidden")
 
 
 def test_market_and_grade_lists_hold_what_is_there(tab, site):  # noqa: F811
@@ -455,7 +459,7 @@ def test_a_pick_on_the_slip_opens_its_card_and_back_returns(tab, site):  # noqa:
     p.locator("#hub-studio-body .u-leg-name[data-hub]").click()
     card_open(p)
     p.go_back()
-    p.wait_for_function("document.getElementById('hub-card').hidden && location.hash.startsWith('#/slips')")
+    p.wait_for_function("document.getElementById('hub-card').hidden && !document.getElementById('hub-studio-section').hidden")
     assert p.locator("#hub-studio-body .u-leg").count() == 1
 
 
