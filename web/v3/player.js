@@ -1717,20 +1717,21 @@
       if (t.push) sum.push(kpi(t.push === 1 ? 'Push, not counted' : 'Pushes, not counted', String(t.push)));
     }
     sum.push(kpi('Average', esc(fx(avg, dp))), kpi('Median', esc(raw(med))));
-    var parlayStrip = '', parlaySignal = '';
-    if (L3 && line != null && all.length >= 3) {
-      var wantSide = side || 'over';
+    /* repair-1222: the strip, the bar and the tiles below print facts only, never a verdict. Past-result counts leave pushes
+       out exactly as split() and the readout above do ("Under 4 · 37.5% (3/8)"); no side is assumed when none is selected. */
+    var parlayStrip = '', factBar = '';
+    if (L3 && side && line != null && all.length >= 3) {
       var hitOf = function (arr) {
         var sp = split(arr, line);
         if (!sp.dec) return null;
-        var hits = wantSide === 'under' ? sp.under : sp.over;
-        var pct = Math.round(hits / sp.dec * 100);
+        var hits = side === 'under' ? sp.under : sp.over;
+        var rate = hits / sp.dec * 100, pct = Math.round(rate);
         var a = arr.reduce(function (s, g) { return s + g.value; }, 0) / arr.length;
         var tone = pct >= 60 ? 'is-good' : pct < 40 ? 'is-bad' : 'is-mid';
-        return {pct: pct, hits: hits, dec: sp.dec, avg: a, tone: tone};
+        return {pct: rate, txt: rate.toFixed(1) + '%', hits: hits, dec: sp.dec, avg: a, tone: tone};
       };
       var pCell = function (lbl, val, subTxt, tone, btnN, fillPct) {
-        var bar = fillPct != null ? '<i class="v3p-ps-bar" aria-hidden="true"><u style="width:' + Math.max(4, Math.min(100, fillPct)) + '%"></u></i>' : '';
+        var bar = fillPct != null ? '<i class="v3p-ps-bar" aria-hidden="true"><u style="width:' + Math.max(4, Math.min(100, fillPct)).toFixed(1) + '%"></u></i>' : '';
         if (btnN && sizes.indexOf(btnN) >= 0) {
           var active = w.chosen === btnN;
           return '<button type="button" class="v3p-ps-cell ' + (tone || '') + (active ? ' is-active' : '') + '" data-v3p-pn="' + btnN + '" aria-pressed="' + active + '"><small>' + esc(lbl) + '</small><b class="sc-num">' + val + '</b><span>' + subTxt + '</span>' + bar + '</button>';
@@ -1739,12 +1740,12 @@
       };
       var pCells = [];
       var n5 = Math.min(5, all.length), h5 = hitOf(all.slice(0, n5));
-      if (h5) pCells.push(pCell('L' + n5, h5.pct + '%', h5.hits + '/' + h5.dec + ' · Avg ' + esc(fx(h5.avg, dp)), h5.tone, n5 === 5 ? 5 : null, h5.pct));
+      if (h5) pCells.push(pCell('L' + n5, h5.txt, h5.hits + '/' + h5.dec + ' · Avg ' + esc(fx(h5.avg, dp)), h5.tone, n5 === 5 ? 5 : null, h5.pct));
       var n10 = Math.min(10, all.length), h10 = all.length >= 6 ? hitOf(all.slice(0, n10)) : null;
-      if (h10) pCells.push(pCell('L' + n10, h10.pct + '%', h10.hits + '/' + h10.dec + ' · Avg ' + esc(fx(h10.avg, dp)), h10.tone, n10 === 10 ? 10 : null, h10.pct));
+      if (h10) pCells.push(pCell('L' + n10, h10.txt, h10.hits + '/' + h10.dec + ' · Avg ' + esc(fx(h10.avg, dp)), h10.tone, n10 === 10 ? 10 : null, h10.pct));
       if (all.length > 10) {
         var n20 = Math.min(20, all.length), h20 = hitOf(all.slice(0, n20));
-        if (h20) pCells.push(pCell('L' + n20, h20.pct + '%', h20.hits + '/' + h20.dec + ' · Avg ' + esc(fx(h20.avg, dp)), h20.tone, n20 === 20 ? 20 : null, h20.pct));
+        if (h20) pCells.push(pCell('L' + n20, h20.txt, h20.hits + '/' + h20.dec + ' · Avg ' + esc(fx(h20.avg, dp)), h20.tone, n20 === 20 ? 20 : null, h20.pct));
       } else {
         var mn = Math.min.apply(null, vals), mx = Math.max.apply(null, vals);
         pCells.push(pCell('Range', esc(raw(mn)) + '–' + esc(raw(mx)), 'Med ' + esc(raw(med)), '', null, null));
@@ -1759,48 +1760,43 @@
         if (sDir === strkSide) strkN++;
         else break;
       }
-      var strkTone = strkSide ? (strkSide === wantSide ? 'is-good' : 'is-bad') : '';
-      var h2hObj = r.history && r.history.h2h && r.history.h2h.n ? r.history.h2h : null;
-      var h2hSub = h2hObj ? 'H2H ' + (wantSide === 'under' ? h2hObj.under : h2hObj.over) + '/' + h2hObj.n : (strkSide ? (strkSide === 'over' ? 'Over' : 'Under') + ' streak' : 'No streak');
+      var strkTone = strkSide ? (strkSide === side ? 'is-good' : 'is-bad') : '';
+      /* H2H at the offered line only (the server counted it there); pushes are left out of the count, as everywhere else */
+      var h2hObj = !(study && study.changed) && r.history && r.history.h2h && num(r.history.h2h.n) && num(r.history.h2h.over) && num(r.history.h2h.under) ? r.history.h2h : null;
+      var h2hDec = h2hObj ? h2hObj.over + h2hObj.under : 0;
+      var h2hSub = h2hDec ? 'H2H ' + (side === 'under' ? h2hObj.under : h2hObj.over) + '/' + h2hDec : (strkSide ? (strkSide === 'over' ? 'Over' : 'Under') + ' streak' : 'No streak');
       pCells.push(pCell('Streak', strkN ? (strkSide === 'over' ? 'O' : 'U') + ' ×' + strkN : '—', esc(h2hSub), strkTone, null, null));
       /* Cushion (Avg vs Line) */
       var diff = avg - line;
       var diffPct = line > 0 ? Math.round(Math.abs(diff) / line * 100) : null;
-      var diffGood = wantSide === 'under' ? diff < -1e-9 : diff > 1e-9;
-      var diffBad = wantSide === 'under' ? diff > 1e-9 : diff < -1e-9;
+      var diffGood = side === 'under' ? diff < -1e-9 : diff > 1e-9;
+      var diffBad = side === 'under' ? diff > 1e-9 : diff < -1e-9;
       var diffSign = diff > 1e-9 ? '+' : diff < -1e-9 ? MINUS : '';
       pCells.push(pCell('Avg diff', diffSign + esc(fx(Math.abs(diff), dp)), (diffPct != null ? (diff > 1e-9 ? '+' : diff < -1e-9 ? MINUS : '') + diffPct + '% vs ' : 'vs ') + esc(line), diffGood ? 'is-good' : diffBad ? 'is-bad' : 'is-mid', null, null));
-      parlayStrip = '<div class="v3p-parlay-strip" aria-label="Hit rates, streak and cushion vs line">' + pCells.join('') + '</div>';
+      parlayStrip = '<div class="v3p-parlay-strip" aria-label="Recent results, streak and cushion vs line">' + pCells.join('') + '</div>';
 
-      /* Prop Grader exclusive: Model vs Form parlay signal (never shown on PickFinder) */
+      /* Two facts side by side, no verdict word and no verdict colour: the chance the card's own headline prints (mirrored
+         from the hub's decision strip by strip(), never recomputed here, so the two can never differ: on a line where pushes
+         are excluded it is the excluding-pushes chance) and the past results at the SAME line over the window on screen.
+         Not drawn when they would not be about the same thing: a moved Test line or a filter (as the line inspector), a
+         side the headline prints no chance for, a held or withheld line, or a row whose headline is not a Grader estimate. */
+      var stSide = st && st.side ? String(st.side).toLowerCase() : '';
+      var printed = st && typeof st.chance === 'string' && /^\d{1,3}\.\d%$/.test(st.chance) ? st.chance : '';
       var scObj = r.scout || {};
-      var pModel = wantSide === 'under' ? scObj.p_under : scObj.p_over;
-      if (!num(pModel) && num(scObj.p_side) && scObj.side === wantSide) pModel = scObj.p_side;
-      if (num(pModel) && pModel > 0 && pModel <= 1 && !scObj.chance_withheld) {
-        var mPct = Math.round(pModel * 1000) / 10;
-        var refHit = h10 ? h10.pct : (h5 ? h5.pct : null);
-        var projVal = num(scObj.projection) ? scObj.projection : null;
-        var projGap = projVal != null ? (wantSide === 'under' ? line - projVal : projVal - line) : null;
-        if (refHit != null) {
-          var sigCls = 'is-mid', sigTag = 'Model vs Form', sigDesc = 'Grader ' + fx(mPct, 1) + '% vs L' + (h10 ? n10 : n5) + ' ' + refHit + '%';
-          if (mPct >= 55 && refHit >= 60) {
-            sigCls = 'is-good'; sigTag = 'Model + Form Agree';
-          } else if (mPct >= 55 && refHit < 50) {
-            sigCls = 'is-blue'; sigTag = 'Model Leads Form';
-          } else if (mPct < 53 && refHit >= 65) {
-            sigCls = 'is-warn'; sigTag = 'Hot Form · Model Cautious';
-          }
-          if (projGap != null && Math.abs(projGap) >= 0.05) {
-            sigDesc += ' · ' + (projGap > 0 ? '+' : MINUS) + fx(Math.abs(projGap), 1) + ' proj cushion';
-          }
-          parlaySignal = '<div class="v3p-parlay-sig ' + sigCls + '" role="status"><b>' + esc(sigTag) + '</b><span>' + esc(sigDesc) + '</span></div>';
-        }
+      var estRow = (r.sport === 'dota' || r.dota_estimate) && !scObj.side;
+      if (printed && stSide === side && !(study && study.changed) && lineNum(r.offer.line) === line && t && t.dec
+          && !estRow && !scObj.rotation_split && !scObj.chance_withheld) {
+        var exPush = scObj.shown && scObj.shown.basis === 'excl_push' && num(scObj.shown.p_push);
+        var sideLine = cap1(side) + ' ' + line;
+        factBar = '<div class="v3p-parlay-sig" aria-label="Grader estimate and recent results at this line">'
+          + '<span><small>Grader estimate</small> <b class="sc-num">' + esc(printed) + '</b> ' + esc(sideLine + (exPush ? ', excluding pushes' : '')) + '</span>'
+          + '<span><small>Last ' + n + ' ' + esc(unitOf(r, n)) + '</small> <b class="sc-num">' + (side === 'under' ? t.under : t.over) + '/' + t.dec + '</b> ' + esc(sideLine) + '</span></div>';
       }
     }
-    /* Sport-specific supporting parlay drivers (only verified real fields on file) */
+    /* Sport-specific supporting context (only verified real fields on file). Every tile covers the window on screen and says so. */
     var supportStrip = '';
     if (L3 && list.length >= 2) {
-      var sup = [];
+      var sup = [], winTag = 'L' + list.length;
       var sCell = function (lbl, val, note) {
         sup.push('<div><small>' + esc(lbl) + '</small><b class="sc-num">' + esc(val) + '</b>' + (note ? '<span>' + esc(note) + '</span>' : '') + '</div>');
       };
@@ -1818,39 +1814,39 @@
       if (mins) sCell(r.sport === 'nhl' ? 'Avg TOI' : 'Avg Minutes', fx(mins.v, 1), 'L' + mins.n + ' games');
       var tgts = avgField(['targets', 'attempts', 'rush_att', 'pass_att', 'shots', 'fga']);
       if (tgts) sCell(r.sport === 'nfl' || r.sport === 'cfb' ? 'Avg Volume' : 'Avg Attempts', fx(tgts.v, 1), 'L' + tgts.n + ' games');
-      var rnds = avgField(['rounds']);
-      if (rnds) sCell('Avg Rounds', fx(rnds.v, 1), 'L' + rnds.n + ' maps');
+      /* (repair-1222: the CS2 "Avg Rounds · L10 maps" tile is gone. Its rows are series, not maps, and a row's rounds cover the
+         whole series, which for a Maps 1-2 prop is not the prop's own maps.) */
       var hv = doc.cs2_card && doc.cs2_card.hltv_v3;
       if (hv) {
         if (num(hv.kpr3)) sCell('KPR (3m)', fx(hv.kpr3, 2), num(hv.maps3) ? hv.maps3 + ' maps' : 'HLTV');
         if (num(hv.hs3)) sCell('HS% (3m)', fx(hv.hs3, 1) + '%', 'HLTV');
         if (num(hv.days)) sCell('Rest', hv.days === 0 ? 'Today' : hv.days + 'd', 'Since last map');
       }
-      /* Home vs Away split when present */
-      var hmG = all.filter(function (g) { return g.home === true; }), awG = all.filter(function (g) { return g.home === false; });
+      /* Home vs Away split when present, over the window on screen (the note names it) */
+      var hmG = list.filter(function (g) { return g.home === true; }), awG = list.filter(function (g) { return g.home === false; });
       if (hmG.length >= 2 && awG.length >= 2) {
         var hAvg = hmG.reduce(function (a, g) { return a + g.value; }, 0) / hmG.length;
         var aAvg = awG.reduce(function (a, g) { return a + g.value; }, 0) / awG.length;
-        sCell('Home / Away', fx(hAvg, 1) + ' / ' + fx(aAvg, 1), hmG.length + 'H · ' + awG.length + 'A');
+        sCell('Home / Away', fx(hAvg, 1) + ' / ' + fx(aAvg, 1), winTag + ' · ' + hmG.length + 'H · ' + awG.length + 'A');
       }
-      /* Win vs Loss split when present */
-      var winG = all.filter(function (g) { return g.won === true || g.result === 'W'; });
-      var losG = all.filter(function (g) { return g.won === false || g.result === 'L'; });
+      /* Win vs Loss split when present, same window */
+      var winG = list.filter(function (g) { return g.won === true || g.result === 'W'; });
+      var losG = list.filter(function (g) { return g.won === false || g.result === 'L'; });
       if (winG.length >= 2 && losG.length >= 2) {
         var wAvg = winG.reduce(function (a, g) { return a + g.value; }, 0) / winG.length;
         var lAvg = losG.reduce(function (a, g) { return a + g.value; }, 0) / losG.length;
-        sCell('Wins / Losses', fx(wAvg, 1) + ' / ' + fx(lAvg, 1), winG.length + 'W · ' + losG.length + 'L');
+        sCell('Wins / Losses', fx(wAvg, 1) + ' / ' + fx(lAvg, 1), winTag + ' · ' + winG.length + 'W · ' + losG.length + 'L');
       }
-      /* Floor / Ceiling & Consistency */
+      /* Floor / Ceiling & spread of the same window */
       var fMin = Math.min.apply(null, vals), fMax = Math.max.apply(null, vals);
-      if (sup.length < 4) sCell('Floor / Ceiling', raw(fMin) + ' – ' + raw(fMax), 'L' + vals.length + ' spread');
-      if (line != null && sup.length < 4) {
-        var cleared = vals.filter(function (v) { return (side === 'under' ? v < line : v > line); }).length;
+      if (sup.length < 4) sCell('Floor / Ceiling', raw(fMin) + ' – ' + raw(fMax), winTag + ' spread');
+      if (sup.length < 4) {
         var std = Math.sqrt(vals.reduce(function (s, v) { return s + (v - avg) * (v - avg); }, 0) / vals.length);
-        sCell('Volatility', '±' + fx(std, 1), cleared + '/' + vals.length + ' cleared');
+        sCell('Volatility', '±' + fx(std, 1), winTag + ' ' + unitOf(r, vals.length));
       }
       if (sup.length >= 2) {
-        supportStrip = '<div class="v3p-support-strip" aria-label="Supporting context stats">' + sup.slice(0, 4).join('') + '</div>';
+        var shownTiles = sup.slice(0, 4);
+        supportStrip = '<div class="v3p-support-strip" data-n="' + shownTiles.length + '" aria-label="Supporting context stats">' + shownTiles.join('') + '</div>';
       }
     }
     var short = study ? (n === all.length ? (study.changed ? ', all matching results' : ', all available results') : '') : [5, 10, 20].indexOf(n) < 0 ? ', every result on file' : '';
@@ -1874,8 +1870,8 @@
       + (r.sport === 'soccer' && doc.history && typeof doc.history.research_note === 'string'
         ? '<p class="v3p-c2__ctx">' + esc(doc.history.research_note) + '</p>' : '')
       + (study ? V.splits.controls(study, list) : '')
-      + '<div class="v3p-c2__sum' + (parlayStrip ? ' is-compact' : '') + '" aria-label="Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + '">' + sum.join('') + '</div>'
-      + parlaySignal
+      + '<div class="v3p-c2__sum" aria-label="Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + '">' + sum.join('') + '</div>'
+      + factBar
       + parlayStrip
       + (study && n > 20 ? '<div class="v3s-scroll" tabindex="0" role="region" aria-label="All results, scroll to view older games">' : '')
       + '<div class="v3p-c2__plot"' + (line != null || n > 20 ? ' style="' + (line != null ? '--ln:' + (line / hi * 100).toFixed(1) + '%;' : '') + (n > 20 ? 'min-width:' + (n * 28 + 60) + 'px' : '') + '"' : '') + '>' + axis + (line != null ? '<span class="v3p-c2__line" aria-hidden="true"><em class="sc-num">' + esc(line) + '</em></span>' : '') + '<div class="v3p-c2__bars' + (n > 12 ? ' is-many' : n > 6 ? ' is-some' : '') + '" data-n="' + n + '">' + bars + '</div></div>'
