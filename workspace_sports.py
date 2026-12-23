@@ -1899,6 +1899,15 @@ def _build(srv, lg):
                      ua=units_all.key(), price_due=price_due,
                      etags={"primary": tag, "view": v_tag, "more": m_tag}, counts=counts, omitted=omitted, cut=cut, alias=alias,
                      parts={k: _pack(s, k, d, at) for k, d, at in (("view", v_doc, v_at), ("more", more, m_at)) if d is not None})
+    if lg in ("nba", "nfl") and os.environ.get("SCOUT_PREWARM_LISTINGS", "1") != "0" and os.environ.get("SPORTS_SERVICE_URL"):
+        snap_now = _SNAP[lg]
+        def _prewarm():
+            try:
+                import workspace_listings
+                workspace_listings.view(srv, lg, snap_now)
+            except Exception:
+                pass
+        threading.Thread(target=_prewarm, daemon=True).start()
     return 200, body
 
 

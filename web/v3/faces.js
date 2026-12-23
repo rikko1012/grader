@@ -83,9 +83,12 @@
     var refresh = visibleMissing === true ? EMPTY_RETRY_MS : REFRESH_MS;
     if (LOADING[sport] || (LAST[sport] && Date.now() - LAST[sport] < refresh)) return;
     LOADING[sport] = 1; retryVisible(sport);
-    fetch('/img/index/' + sport + '.json', {credentials: 'same-origin'}).then(function (r) {
+    var early = window.scoutEarlyImg && window.scoutEarlyImg[sport];
+    if (early) delete window.scoutEarlyImg[sport];
+    var req = early || fetch('/img/index/' + sport + '.json', {credentials: 'same-origin'}).then(function (r) {
       return r.ok ? r.json() : null;
-    }).then(function (d) {
+    });
+    req.then(function (d) {
       LOADING[sport] = 0; LAST[sport] = Date.now();
       if (d && d.p && d.n) {
         IDX[sport] = d;
@@ -135,6 +138,11 @@
       var p = nativeFetch.apply(this, arguments);
       try {
         var u = typeof input === 'string' ? input : (input && input.url) || '';
+        if (/\/api\/upgrade\/board(?:\?|$)/.test(u)) {
+          var bm = /[?&]sport=([a-z0-9]+)/i.exec(u);
+          var bs = bm ? bm[1].toLowerCase() : 'cs2';
+          if (WITH[bs]) want(bs);
+        }
         if (/\/api\/upgrade\/line\?/.test(u)) {
           p.then(function (r) {
             if (r && r.ok) r.clone().json().then(function (d) {

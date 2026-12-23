@@ -49,7 +49,7 @@
    Desktop (>=1024): hub nav Board, Slips, EV, Arbitrage, Sportsbooks, My picks, Record, Tools; right slot search, Slip pill, theme.
    Phone: brand left, right slot search + theme; Slip lives ONLY in the bottom bar (Board, Slip, My picks, Record, More). */
 .sc-appbar{position:sticky;top:0;z-index:30;height:var(--sc-top-h);display:flex;align-items:center;gap:var(--sc-6);padding:0 var(--sc-6);
-  background:color-mix(in srgb,var(--sc-bg) 90%,transparent);-webkit-backdrop-filter:saturate(1.2) blur(14px);backdrop-filter:saturate(1.2) blur(14px);box-shadow:0 1px 0 var(--sc-hair)}
+  background:var(--sc-bg);box-shadow:0 1px 0 var(--sc-hair)}
 .sc-appbar .sc-brand{font-size:19px;flex:none}
 .sc-nav{display:flex;align-items:stretch;gap:2px;height:100%;min-width:0}
 .sc-nav__a{display:flex;align-items:center;padding:0 12px;color:var(--sc-muted);font:500 14px/1 var(--sc-font);text-decoration:none;white-space:nowrap;position:relative}
@@ -68,7 +68,7 @@
   .sc-appbar{padding:0 var(--sc-2) 0 var(--sc-gutter);gap:var(--sc-3)}
   .sc-nav,.sc-slip{display:none}
   .sc-tabbar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:grid;grid-template-columns:repeat(5,1fr);height:calc(60px + env(safe-area-inset-bottom));
-    padding-bottom:env(safe-area-inset-bottom);background:color-mix(in srgb,var(--sc-s1) 94%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:0 -1px 0 var(--sc-edge)}
+    padding-bottom:env(safe-area-inset-bottom);background:var(--sc-s1);box-shadow:0 -1px 0 var(--sc-edge)}
   .sc-tabbar a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:var(--sc-faint);text-decoration:none;font:500 11px/1 var(--sc-font)}
   .sc-tabbar svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
   .sc-tabbar a[aria-current=page]{color:var(--sc-text)}

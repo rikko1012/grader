@@ -1214,3 +1214,10 @@ html[data-ui-v3][data-pg-iphone] #u-hub .pg-board-tools{display:none}
    & .h-strip-cell .h-hit em{font-size:11px!important}
  }
 }
+/* zero-lag-1222: skip layout/paint for offscreen board rows during scroll and filter switches (zero visual change) */
+@media (max-width:1100px){
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table>tbody#hub-rows>tr[data-record]{content-visibility:auto;contain-intrinsic-size:auto 220px}
+}
+@media (min-width:1101px){
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table>tbody#hub-rows>tr[data-record]{content-visibility:auto;contain-intrinsic-size:auto 56px}
+}
