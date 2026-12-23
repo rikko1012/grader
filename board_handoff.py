@@ -35,7 +35,7 @@ FILES = ("board_handoff.py", "workspace_sports.py", "workspace_listings.py", "wo
          "workspace_newsports.py", "grade_every.py", "supplemental_quotes.py", "supplemental_books.py", "market_column.py",
          "novig_quotes.py", "pickem_extra.py", "sleeper_extra.py", "self_audit.py", "units_all.py", "offer_sides.py", "grade_display.py")
 STEPS = ("_league_board", "_with_comparison", "_comparison_body", "_priced_body", "_held_body", "_member_body")   # of workspace_api
-SWITCHES = re.compile(r"^(SCOUT|SPORTS|EXPANSION|NEWSPORTS?|NBA|NFL|SOCCER|TENNIS|UI|PICKEM|KALSHI)_")
+SWITCHES = re.compile(r"^(SCOUT|SPORTS|EXPANSION|NEWSPORTS?|NBA|NFL|SOCCER|TENNIS|UI|PICKEM|KALSHI|AUTOBUILD)_|^RENDER$")
 _TIMES = re.compile(rb'"(?:lock_utc|start_utc)"\s*:\s*"([^"]{10,40})"')
 _LOCK = threading.Lock()
 _NOTED, _KEPT, _RUNS, _DONE = {}, {}, {}, set()

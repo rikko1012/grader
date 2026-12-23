@@ -381,3 +381,83 @@ def test_sigterm_saves_the_boards_and_ends_the_process_within_five_seconds(tmp_p
     assert bh.load(tmp_path) in (["nba"], [])             # [] = another environment here than in the child
     assert not (tmp_path / bh.NAME).exists()
 
+
+
+MAIN = r'''
+import json, os, sys, textwrap, threading, time, urllib.request
+sys.path.insert(0, sys.argv[1])
+import server, start_order, workspace_ready, workspace_alerts, book_providers
+os.environ["SCOUT_DOTA_FORECAST_JOB"] = "1"
+server.HOST, server.PORT = "127.0.0.1", 0
+log, real, port = [], threading.Thread.start, []
+
+
+class HTTP(server.ThreadingHTTPServer):
+    def __init__(self, *a):
+        super().__init__(*a)
+        port.append(self.server_address[1])
+
+
+def begin(t):                                            # only the web server really runs here: nothing asks anybody outside for anything
+    if t.name in ("http", "start-order", "stop-save") or "process_request" in t.name or t.name == "health-diagnostics":
+        return real(t)
+    log.append(t.name)
+
+
+threading.Thread.start = begin
+server.ThreadingHTTPServer = HTTP
+book_providers.start = lambda *a: log.append("book providers")
+server.esports_cal.mark_live = lambda *a: log.append("mark live")
+start_order.Queue.start = lambda q: log.append([s[0] for s in q.steps])
+early = []
+
+
+def wait():
+    t0 = time.time()
+    with urllib.request.urlopen(f"http://127.0.0.1:{port[0]}/health", timeout=10) as r:
+        early.append([r.status, time.time() - t0])
+
+
+start_order.wait_for_stop = wait
+start_order.stop = lambda srv, folder: early.append([srv is server, str(folder) == str(server.DATA_DIR)])
+src = open(server.__file__, encoding="utf-8").read().split('if __name__ == "__main__":\n')[-1]
+exec(compile(textwrap.dedent(src), "main", "exec"), server.__dict__)
+print("RESULT" + json.dumps({"log": log, "early": early}), flush=True)
+os._exit(0)
+'''
+
+
+def test_the_whole_start_runs_and_health_answers_at_once(tmp_path):
+    env_ = {k: v for k, v in os.environ.items() if not k.startswith(("RENDER", "RAILWAY"))}
+    env_.update(CS2_DATA_DIR=str(tmp_path), PYTHONIOENCODING="utf-8")
+    r = subprocess.run([sys.executable, "-c", MAIN, str(ROOT)], capture_output=True, text=True, timeout=120, env=env_, cwd=ROOT, encoding="utf-8")
+    assert "RESULT" in r.stdout, r.stderr[-3000:]
+    got = json.loads(r.stdout.split("RESULT", 1)[1])
+    assert got["early"][0][0] == 200 and got["early"][0][1] < 5 and got["early"][1] == [True, True]
+    steps = next(x for x in got["log"] if isinstance(x, list))
+    assert steps[:3] == ["nba-nfl", "other boards", "pictures"] and len(steps) == len(set(steps)) >= 20
+    assert {"underdog-board", "dota-pp-direct-poll", "lol-center", "spent-copies", "book providers", "mark live"} <= {x for x in got["log"] if isinstance(x, str)}
+    assert "Traceback" not in r.stderr, r.stderr[-3000:]
+
+
+def test_700_readers_of_another_sport_make_one_board(boards, monkeypatch):
+    n, gate = [], threading.Event()
+
+    def read():
+        n.append(1)
+        gate.wait(20)
+        workspace_expansion._SNAP["soccer"] = {"body": b"{}", "at": time.time()}
+    monkeypatch.setattr(bh, "FIRST_WAIT_S", 0.2)
+
+    def ask(_):
+        try:
+            return bh.early(None, "soccer", read)
+        except bh.NotYet:
+            return "again"
+    t0 = time.time()
+    with ThreadPoolExecutor(max_workers=100) as pool:
+        assert set(pool.map(ask, range(700))) == {"again"}
+    assert n == [1] and time.time() - t0 < 15
+    gate.set()
+    monkeypatch.setattr(bh, "FIRST_WAIT_S", 9.0)
+    assert ask(0) is None and n == [1] and ask(0) is None
