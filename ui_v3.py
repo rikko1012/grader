@@ -142,6 +142,18 @@ POLISH_PARTS = {"member.css": ("bell.css",), "member.js": ("bell.js", "page-tour
 # that track at "0" the member bundles are the earlier bytes.
 DISTINCT_PARTS = ("distinct.css", "distinct.js")
 
+# app-feel-1222 (owner 2026-12-22: "our app feels and act's like a site fix this issue also"): the installed iPhone app (and the page
+# opened from the home screen) gets its own frame and touch: app-frame.* = one header, less above the first card; app-feel.* = screens
+# that slide, sheets that follow the finger, nothing that bounces, selects or flashes. Everything is under html[data-app-feel], a mark the
+# head sets before the first paint, so a browser tab is untouched. SCOUT_APP_FEEL=0 (read per request) leaves the parts and the mark out.
+APP_PARTS = {"member.css": ("app-frame.css", "app-feel.css"), "member.js": ("app-frame.js", "app-feel.js")}
+APP_MARK = (b"if(/(?:^|\\s)PropGraderApp\\/1\\.0(?:\\s|$)/.test(navigator.userAgent)){r.setAttribute('data-pg-iphone','');r.setAttribute('data-app-feel','')}"
+            b"else if(navigator.standalone===true)r.setAttribute('data-app-feel','');")
+
+
+def app_feel_on():
+    return os.environ.get("SCOUT_APP_FEEL", "1").strip().lower() not in ("0", "false", "off", "no")
+
 
 def _distinct_on():
     import distinct_api
@@ -165,6 +177,8 @@ def bundle(name):
     if name in POLISH_PARTS and os.environ.get("SCOUT_WB_POLISH", "").strip() == "1":
         parts = tuple(parts) + POLISH_PARTS[name]
     # --- /changelog-bell-1220 ---
+    if name in APP_PARTS and app_feel_on():                                     # app-feel-1222, last: it only rearranges what is there
+        parts = tuple(parts) + APP_PARTS[name]
     mtimes = tuple((V3 / p).stat().st_mtime for p in parts)
     hit = _BUNDLE.get(name)
     if hit and hit[0] == mtimes:
@@ -191,7 +205,8 @@ def head(name):
     lay = card_layout()
     return (b'<script>(function(){var r=document.documentElement,t=null;window.scoutV3=true;'
             + (b"window.scoutCardDefault='" + lay.encode() + b"';" if lay != "1" else b"") +
-            b"try{t=localStorage.getItem('scout-theme');}catch(e){}if(t==='light'||t==='dark')r.dataset.theme=t;})();</script>"
+            b"try{t=localStorage.getItem('scout-theme');}catch(e){}if(t==='light'||t==='dark')r.dataset.theme=t;"
+            + (APP_MARK if stem == "member" and app_feel_on() else b"") + b"})();</script>"
             b'<link rel="stylesheet" href="/v3/' + stem.encode() + b'.css">'
             # ct-1204 (card speed): the layout-3 card's two fonts load with the page, not on the first card open (a late swap re-flows it)
             + (b'<link rel="preload" href="/v3/font/manrope-latin.woff2" as="font" type="font/woff2" crossorigin>'
@@ -213,7 +228,7 @@ def page(body, name):
     """The v3 copy of a page's bytes (already upgraded or not). Memoised per body OBJECT, as upgrade_page is (and per sport list on
     the landing page, two env reads)."""
     sp = sports_on() if name == "landing" else ""
-    key = (id(body), name, sp, card_layout())
+    key = (id(body), name, sp, card_layout(), app_feel_on())
     hit = _PAGE.get(key)
     if hit is not None and hit[0] is body:
         return hit[1]
