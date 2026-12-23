@@ -449,9 +449,16 @@ export function mount(C) {
     return sports.some(s=>!R.boards[s]?.at||H.records.some(r=>r.sport===s&&r.offer.platform===id&&!C.started(r)))?'yes':'no';
   }
   const bookHasLines=(id,sport)=>bookLinesState(id,sport)==='yes';
+  /* Kalshi's exchange asks and its props feed are one book to a member: the fuller one is offered, a chosen one stays */
+  const spareKalshi=sports=>{
+    if(!exchanges.has('kalshi')||!isExtra('kalshi_props'))return null;
+    const n=id=>H.book===id?Infinity:sports.reduce((t,s)=>t+(bookCount(id,s)||0),0),a=n('kalshi'),b=n('kalshi_props');
+    return a>0&&b>0?(a>=b?'kalshi_props':'kalshi'):null;
+  };
   /* hide each book with no lines on this tab; a chosen book the server reports empty falls back to All (never an empty board or a banner) */
   function syncBooks() {
-    $('hub-platform').querySelectorAll('[data-hub="book"]').forEach(b=>{if(b.dataset.id!=='all'){const st=bookLinesState(b.dataset.id);b.hidden=!(st==='yes'||(st==='unknown'&&b.dataset.id===H.book));}});
+    const spare=spareKalshi(H.sport==='all'?visibleSports():[H.sport]);
+    $('hub-platform').querySelectorAll('[data-hub="book"]').forEach(b=>{if(b.dataset.id!=='all'){const st=bookLinesState(b.dataset.id);b.hidden=b.dataset.id===spare||!(st==='yes'||(st==='unknown'&&b.dataset.id===H.book));}});
     if(H.book!=='all'&&bookLinesState(H.book)==='no'){H.book='all';H.page=0;H.extraState=null;H.extraRecs=[];}
     if(P('plays'))syncPlays();
     pillsMore();
@@ -3999,7 +4006,7 @@ export function mount(C) {
       rows.push({id,label,group:'pickem',sports:by.length?by.map(([s])=>s):seen,by,n:read?n:null,at,states,app:true});
     }
     for(const x of EXTRA||[]){
-      const here=sp.filter(s=>x.sports.includes(s)||additionalCount(x.id,[s])>0);if(!here.length)continue;
+      const here=sp.filter(s=>x.sports.includes(s)||additionalCount(x.id,[s])>0);if(!here.length||x.id===spareKalshi(sp))continue;
       const by=here.map(s=>[s,bookCount(x.id,s)]),f=H.bookFeeds?.[x.id]||{};
       const known=by.filter(([,v])=>Number.isInteger(v)),pos=known.filter(([,v])=>v>0);
       const kept=here.some(s=>Number.isInteger(H.bookLines?.[x.id]?.[s])&&!Number.isInteger(bookCount(x.id,s)));
@@ -4016,7 +4023,7 @@ export function mount(C) {
     }
     for(const [id] of exchanges){
       const by=sp.map(s=>[s,additionalCount(id,[s])]).filter(([,n])=>n>0);
-      if(!by.length)continue;
+      if(!by.length||id===spareKalshi(sp))continue;
       const label={kalshi:'Kalshi',polymarket:'Polymarket',novig:'Novig'}[id];
       const at=supplemental(id,sp).reduce((n,r)=>Math.max(n,Date.parse(r.offer.seen_at)||0),0);
       rows.push({id,label,group:'exchange',sports:by.map(([s])=>s),by,n:by.reduce((sum,[,n])=>sum+n,0),at,states:[]});

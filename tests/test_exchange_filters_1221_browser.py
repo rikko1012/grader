@@ -225,6 +225,27 @@ def test_one_sided_contracts_filter_alongside_sportsbooks(phone, env, monkeypatc
     assert not p.errors
 
 
+@pytest.mark.parametrize("props,shown,spare", [(9, "kalshi_props", "kalshi"), (0, "kalshi", "kalshi_props")])
+def test_two_kalshi_feeds_are_one_button_and_one_row(phone, env, monkeypatch, props, shown, spare):
+    """Its exchange asks and its props feed are both called Kalshi: a member sees the fuller one, once."""
+    attach(env)
+    monkeypatch.setenv("SCOUT_BOOK_KALSHI_PROPS", "1")
+    monkeypatch.setenv("SCOUT_DFS_KALSHI_PROPS", "1")
+
+    def setup(p):
+        p.route("**/api/upgrade/book-lines", lambda route: route.fulfill(json={
+            "books": {"kalshi_props": {"nba": props, "nfl": 0}}}))
+
+    p = phone("/#/board", setup=setup, width=1280)
+    settled(p, "all")
+    p.wait_for_selector(APPS + f"[data-id={shown}]:not([hidden])", state="attached")
+    assert p.locator(APPS + f"[data-id={spare}]").get_attribute("hidden") is not None
+    p.locator(".rx-book-list").click()
+    names = p.locator("dialog[open] .rx-book-menu [data-rx=book] strong").all_inner_texts()
+    assert [n.strip() for n in names].count("Kalshi") == 1
+    assert not p.errors
+
+
 def supplemental(env):
     m = env.sports.boards["nba"][0]["markets"][1]
     m.update(kn=[quote("kalshi", "kalshi:KXNBAPTS-26DEC21NYKBOS-BOSJBROWN7-25",
