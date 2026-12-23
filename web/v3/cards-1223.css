@@ -202,7 +202,7 @@ html[data-theme=light] tr.pg-card:not(#_#_#_#_#_) .h-add.is-on{color:#fff!import
 #hub-board-section:not([hidden],#_#_#_#_#_)>.h-table-title{display:contents!important}
 #hub-board-section:not([hidden],#_#_#_#_#_) .h-table-title>*{grid-column:1/-1!important;display:none!important}
 #hub-board-section:not([hidden],#_#_#_#_#_) .h-table-title>#hub-chips:has(>*){display:flex!important;flex-wrap:wrap;gap:6px;padding:4px 0 2px}
-#hub-board-section:not([hidden],#_#_#_#_#_) .h-table-title>#hub-clear:not([hidden]){display:inline-flex!important;justify-self:start;min-height:36px;align-items:center}
+#hub-board-section:not([hidden],#_#_#_#_#_):not(:has(#hub-empty:not([hidden]) [data-hub="clear-filters"])) .h-table-title>#hub-clear:not([hidden]){display:inline-flex!important;justify-self:start;min-height:36px;align-items:center}
 #hub-board-section:not([hidden],#_#_#_#_#_) .h-table-title>#hub-sort-note:not(:empty,[hidden]){display:block!important}
 #hub-board-section:not([hidden],#_#_#_#_#_)>#hub-health,#hub-board-section:not([hidden],#_#_#_#_#_)>#sc-bd-legend{display:none!important}
 
