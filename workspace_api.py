@@ -2030,6 +2030,23 @@ def get_card_lines(h, srv, q, member, scratch, name):
     return card_books.get(h, srv, _sport_q(h, srv, q), q.get("prop"))
 
 
+def get_more_props(h, srv, q, member, scratch, name):
+    """The props only sportsbooks list (book_tabs.more_props), read by the All board after it is on screen: one shared build a minute."""
+    import book_tabs
+    sport = _sport_q(h, srv, q)
+    if sport is None or sport not in book_tabs.more_sports():
+        return h.send(404, {"error": "not found"})
+
+    def compute():
+        st, doc = book_tabs.more_props(srv, sport)
+        return st, json.dumps(doc, separators=(",", ":")).encode()
+    try:
+        st, body = srv.shared(("ws_more_props", sport), compute, ttl=60, wait=10, stale=120)
+    except Exception:                                  # noqa: BLE001 - the board stays usable without them
+        return h.send(503, {"error": "more_props_unavailable"})
+    return h.send_shared(("ws_more_props", sport), 200, body, keep=60) if st == 200 else h.send(503, {"error": "more_props_unavailable"})
+
+
 def post_card_track(h, srv, q, member, scratch, name, n):
     """bl-1222: one sportsbook line tracked as a single pick (book_track); pick'em slips keep post_track and its rules."""
     import book_track
@@ -4417,7 +4434,7 @@ def post_report_problem(h, srv, q, member, scratch, name, n):
 GET = {"game-books": get_game_books, "me": get_me, "board": get_board, "line": get_line, "mine": get_mine, "results": get_results, "state": get_state, "rules": get_rules,
        "diagnostics": get_diagnostics, "hits": get_hits, "stated": get_stated, "alert-delivery":get_alert_delivery,
        "market-tools":get_market_tools, "grade-review":get_grade_review, "generate": get_generate, "build-games": get_build_games, "ev-slips": get_ev_slips, "auto-slips": get_auto_slips, "market-slips": get_market_slips, "book-board": get_book_board,
-       "sport-lines": get_sport_lines, "book-lines": get_book_lines, "pickem-ev": get_pickem_ev, "market-edge": get_market_edge, "card-lines": get_card_lines,
+       "sport-lines": get_sport_lines, "book-lines": get_book_lines, "pickem-ev": get_pickem_ev, "market-edge": get_market_edge, "card-lines": get_card_lines, "more-props": get_more_props,
        "market-column": get_market_column}
 POST = {"recheck": post_recheck, "track": post_track, "card-track": post_card_track, "state": post_state, "alert-delivery":post_alert_delivery,
         "book-line":post_book_line, "slip-advice": post_slip_advice}

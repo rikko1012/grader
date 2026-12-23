@@ -34,6 +34,7 @@
     var pay = v.price ? (names(v.price.book) || v.price.label) + ' ' + price({over: v.price, under: v.price, price_kind: v.price.price_kind, book: v.price.book}, side, odds) : '';
     if (v.kind === 'only') return 'Only ' + at + ' lists this prop right now.';
     if (v.kind === 'same') return 'Same line everywhere.' + (pay ? ' Best sportsbook price: ' + pay + '.' : '');
+    if (v.kind === 'price') return pay ? 'Best sportsbook price for the ' + w + ' ' + v.line + ': ' + pay + '.' : '';
     var mine = here && here.line === v.line;
     if (mine) return 'Best line for the ' + w + ': ' + v.line + '.' + (pay && v.price.book !== here.book ? ' Best sportsbook price: ' + pay + '.' : '');
     return 'Line is better at ' + at + (more > 0 ? ' and ' + more + ' more' : '') + ': ' + w + ' ' + v.line + '.';

@@ -307,8 +307,10 @@ export function mount(C) {
   const searchText=r=>{let t=SEARCH_TEXT.get(r);if(t==null){t=fold([r.player.name,r.player.team,r.event.label,r.market.stat_label,r.event.competition_label,...(Array.isArray(r.player.aka)?r.player.aka:[])].join(' '));SEARCH_TEXT.set(r,t);}return t;};
   const supplemental=(id,sports)=>H.research?.exchange?.rows?.(id,sports)||[];
   const additionalCount=(id,sports)=>H.research?.exchange?.count?.(id,sports)||0;
+  const isMore=r=>r.extra?.more===true&&r.sport===H.sport;   /* a prop only sportsbooks list (loadMore) */
   const boardSource=()=>isExtra(H.book)?H.extraRecs.concat(supplemental(H.book,allowed())):
-    isExchange(H.book)?supplemental(H.book,allowed()):H.records;
+    isExchange(H.book)?supplemental(H.book,allowed()):
+    H.book==='all'&&H.extraRecs.some(isMore)?H.records.concat(H.extraRecs.filter(isMore)):H.records;
   function rows() {
     // owner rules (no unsure labels; transient failures hide the line): a row whose source is stale, failed or held is left off, never labelled
     // games stay together: start time, then the game, then the player (a game header row opens each run)
@@ -1369,6 +1371,8 @@ export function mount(C) {
       full=best.map(sd=>bestSay(b[sd],sd)).join(' · ')+' · '+full;
       return `<button class="h-compare h-compare-best${different(r)?' differ':''}" data-hub="books" data-id="${esc(key(r))}" title="${esc(full)}" aria-label="Compare books and lines for ${esc(r.player.name)}: ${esc(full)}"><b${up?` data-better="${esc(y.label+' '+y.line)}"`:''}>${esc(main)}</b>${best.map(sd=>`<small class="h-best h-best-${sd}">${esc(bestText(b[sd],sd))}</small>`).join('')}</button>`;
     }
+    const every=R.me?.features?.card_lines===true?Math.max(b?.n||0,r.extra?.books||0):0;   /* one count on the row, the card and its Lines block */
+    if(every>books.size){main=`${every} books`;full=`${main} · ${full}`;}
     return `<button class="h-compare${different(r)?' differ':''}" data-hub="books" data-id="${esc(key(r))}" title="${esc(full)}" aria-label="Compare books and lines for ${esc(r.player.name)}: ${esc(full)}"><b>${esc(main)}</b><small>${esc(sub)}</small></button>`;
   }
   /* owner 2026-11-08 ("i dont see players roles"): the row's second line opens with the player's role, the same text as the card's
@@ -1860,6 +1864,16 @@ export function mount(C) {
     /* books-2 (bt-1210): a sportsbook row is the All board's own read of that book and line, holds included */
     return `<details class="h-extra-state"><summary>${label} lines · read ${esc(x.at?age(x.at):'time unavailable')} · view only</summary><p>Each row shows Grader's read of that exact ${label} line, the same one the All board shows: its side, chance and letter, or why it has none (for example a price last checked more than 30 minutes ago). Slips stay PrizePicks or Underdog entries.</p>${facts}</details>`;
   }
+  /* the props only sportsbooks list, on the All board of one sport: read after the board is on screen (book_tabs.more_props) */
+  const moreAt={};
+  async function loadMore() {
+    const sp=H.sport;if(H.book!=='all'||!R.me.features?.more_props?.includes(sp))return;
+    if(H.extraRecs.some(isMore)&&Date.now()-(moreAt[sp]||0)<120000)return;
+    moreAt[sp]=Date.now();
+    let d;try{d=await api('more-props?sport='+encodeURIComponent(sp));}catch(e){return;}
+    if(H.book!=='all'||H.sport!==sp||!Array.isArray(d?.records)||!d.records.length&&!H.extraRecs.length)return;
+    H.extraRecs=d.records;paintBoard();
+  }
   async function loadExtra() {
     const b=H.book;if(!isExtra(b))return;
     /* a sport the server counted 0 for is skipped; a sport with no count yet is still read (a feed blip never drops the member to All) */
@@ -2081,7 +2095,7 @@ export function mount(C) {
     }
     if(!unchanged)paintBoard();
     refreshHints();checkAlerts();
-    if(isExtra(H.book))loadExtra();
+    if(isExtra(H.book))loadExtra();else loadMore();
     loadBookLines();
     if(edgeVisible())loadMarketEdge(sports);
     openPending();
@@ -4759,7 +4773,7 @@ export function mount(C) {
     'player-market'(id){if(rec(id))openCard(id,H.cardTab);},
     /* QOL 2026-11-07: Done inside the pop-over hands focus back to the Filters button (it stayed on the hidden Done button) */
     filters(id,el){togglePop('filter');if(el?.closest('.h-pop'))$('hub-filters-toggle').focus({preventScroll:true});}, 'views-menu'(){togglePop('views');}, more(){togglePop('more');},
-    book(id){if(!boardBook(id)||!bookHasLines(id))return;deferredBook=null;H.book=id;H.page=0;paintBoard();if(isExtra(id))loadExtra();},
+    book(id){if(!boardBook(id)||!bookHasLines(id))return;deferredBook=null;H.book=id;H.page=0;paintBoard();if(isExtra(id))loadExtra();else loadMore();},
     'extra-more'(){loadExtraMore();},
     /* qa-1210 tools-2: a sportsbook on the Sportsbooks page opens the board on that book (All sports unless it lists one sport only) */
     'book-open'(id){const b=sportsbookCounts().find(x=>x.id===id);if(!b)return;

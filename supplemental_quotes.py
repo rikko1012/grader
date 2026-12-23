@@ -135,6 +135,20 @@ def build(sport, records, quotes, now, people=None):
     return _matched(sport, games, quotes, now, people)
 
 
+def _one(a, b):
+    """One sportsbook's same line read in two of its markets (its two-sided line and its "2+ goals" ladder): the two-sided one, else the
+    newer read, else the lower price. Prices more than five points apart are not one contract: None, as every other repeat."""
+    if a is None or a["offer"]["platform"] not in SPORTSBOOKS:
+        return None
+    x, y = a["offer"], b["offer"]
+    for side in ("over", "under"):
+        p, q = x[side]["price"], y[side]["price"]
+        if p and q and abs(1 / p - 1 / q) > .05:
+            return None
+    return max(a, b, key=lambda r: (r["offer"]["over"]["offered"] and r["offer"]["under"]["offered"], r["offer"]["seen_at"],
+                                    -sum(r["offer"][s]["price"] or 0 for s in ("over", "under"))))
+
+
 def _matched(sport, games, quotes, now, people=None):
     ids = Counter((q["book"], q["source_id"]) for q in quotes if isinstance(q, dict)
                   and isinstance(q.get("book"), str) and isinstance(q.get("source_id"), str))
@@ -154,8 +168,8 @@ def _matched(sport, games, quotes, now, people=None):
                         if not listed:
                             row["book_only"] = True
                         k = q["book"], row["key"]
-                        found[k] = row if k not in found else None
-                        deadlines[k] = end
+                        found[k] = row if k not in found else _one(found[k], row)
+                        deadlines[k] = min(end, deadlines.get(k, end))
                 continue
             hit = games.find(q)
             # In these round-robin league fixtures full time is regulation.

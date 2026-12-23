@@ -34,6 +34,7 @@ LASTS_S = 600
 MAX_OTHER = 24                                   # other rungs sent with a card, nearest to the main lines first
 OK_STATES = (None, "ok", "fresh", "ready", "live")
 EXCHANGES = ("novig", "kalshi", "polymarket")
+LEVEL = 0.3                                      # two sides further apart than this are a ladder rung, not a book's own line
 WIDE_ASK = 1.15                                  # an exchange whose two asks cost more than this together has no usable price
 
 _LOCK = threading.Lock()
@@ -232,22 +233,50 @@ def _extra_lines(srv, sport):
         yield from hit[1]
 
 
-def _comparison_lines(sport, now):
-    """The price-only rows of the board as it was last attached (supplemental_quotes): every source the books store holds."""
+def attached(srv, sport, s):
+    """The bytes of every price-only row matched to this board, brought up to date first through the board's own shared attach (one
+    build per sport at a time, the very body the board route passes): a card opened minutes after the last board read has them too.
+    None = no row now; False = the inputs changed during that build and the next one comes in seconds."""
     import supplemental_quotes as sq
+    import workspace_api as api
+    if not s or s.get("body") is None:
+        return None
+    shown = s
+    if sport in ("nba", "nfl"):
+        if not s.get("exchange_on"):
+            return None
+        import workspace_listings
+        shown = workspace_listings.view(srv, sport, s) or s
+    sq.attach(sport, s, api._held_body(sport, shown["body"], s))
     c = sq.CACHE.get(sport)
-    tail = c[7] if c and len(c) > 7 else None
-    if not tail or now >= c[6]:
+    if not c or len(c) < 8 or time.time() >= c[6]:
+        return None
+    return c[7] if c[7] is not None else False
+
+
+def _comparison_lines(srv, sport, s, now):
+    """The price-only rows matched to this board (supplemental_quotes): every source the books store holds."""
+    tail, hit, at = attached(srv, sport, s), _TAIL.get(sport), now
+    if tail is False:                            # between two builds: the last rows, each still cut at its own expiry
+        tail, at = (hit[0], hit[2]) if hit and now - hit[2] < STALE_S else (None, now)
+    if not tail:
         return
-    hit = _TAIL.get(sport)
     if not hit or hit[0] != tail:
         doc, rows = json.loads(b"{" + tail[1:] + b"}"), []
         for r in (doc.get("novig_rows") or []) + (doc.get("comparison_rows") or []):
             x = line_of(r, r["offer"].get("price_kind") or "decimal", main=True)
             if x:
                 rows.append((_key(r), x))
-        hit = _TAIL[sport] = (tail, rows)
+        hit = (tail, rows)
+    hit = _TAIL[sport] = (hit[0], hit[1], at)
     yield from hit[1]
+
+
+def _touchdowns(sport, records):
+    """Props of the touchdown stat that hold a "Rush + Rec TDs" offer. A book's scorer line also counts a return touchdown, and the
+    board keeps both under one stat, so no book's scorer line is put beside it."""
+    return {_key(r) for r in records if (r.get("market") or {}).get("stat") == "rush_rec_td"
+            and not str(r["market"].get("stat_label") or "").casefold().startswith("anytime td")} if sport in ("nfl", "cfb") else set()
 
 
 def _listing_records(sport, now):
@@ -278,29 +307,47 @@ def _skew(x):
     return abs(a - b)
 
 
+def _even(x):
+    """How far a one-sided price is from an even chance, from 0 to 0.5."""
+    p = next((x[k]["price"] for k in ("over", "under") if x[k] and x[k]["price"] is not None), None)
+    return 0.5 if p is None or x["price_kind"] not in ("decimal", "ask") else abs((1 / p if x["price_kind"] == "decimal" else p) - 0.5)
+
+
+def _ordinary(x):
+    """This is that book's own two-sided line, or an app's standard line."""
+    return x["main"] and (_skew(x) <= LEVEL or x["kind"] == "app" and x["line_type"] == "standard")
+
+
 def _mains(lines):
-    """Mark one main line per book in place: its own standard two-sided line, else the most balanced rung, else the rung nearest
-    the other books' lines."""
-    by = {}
+    """Mark one main line per book in place: its own standard line, else its most balanced two-sided rung, else (a one-sided ladder:
+    goals, longest gains, "N or more") the rung at the line the other books use. _at = the line is that common one."""
+    by, own = {}, []
     for x in lines:
         by.setdefault(x["book"], []).append(x)
-    settled = [xs[0]["line"] for xs in by.values() if len(xs) == 1 and xs[0]["main"]]
-    settled.sort()
-    mid = settled[len(settled) // 2] if settled else None
     for xs in by.values():
-        best = min(xs, key=lambda x: (not x["main"], round(_skew(x), 4), abs(x["line"] - mid) if mid is not None else 0.0, x["line"]))
+        c = [x for x in xs if _ordinary(x)]
+        if c:
+            own.append(min(c, key=lambda x: (round(_skew(x), 4), x["line"]))["line"])
+    if not own:
+        own = [min(xs, key=lambda x: (not x["main"], _even(x), x["line"]))["line"] for xs in by.values()]
+    own.sort()
+    mid = own[(len(own) - 1) // 2]
+    for xs in by.values():
+        best = min(xs, key=lambda x: (not x["main"], not _ordinary(x), round(_skew(x), 4) if _ordinary(x) else 0.0,
+                                      abs(x["line"] - mid), _even(x), x["line"]))
         for x in xs:
-            x["main"] = x is best
+            x["main"], x["_at"] = x is best, x["line"] == mid
     return lines
 
 
 def collect(srv, sport, recs, s, now):
     """{prop key: [line]} over every source. A later source never repeats a book and line an earlier one already has."""
-    out, seen = {}, {}
+    out, seen, listing = {}, {}, _listing_records(sport, now)
+    other_td = _touchdowns(sport, list(recs) + listing)
 
     def add(pairs):
         for pk, x in pairs:
-            if now >= x["_end"]:
+            if now >= x["_end"] or x["kind"] != "app" and pk in other_td:
                 continue
             k = (pk, x["book"], x["line"])
             old = seen.get(k)
@@ -310,8 +357,8 @@ def collect(srv, sport, recs, s, now):
                     continue
             seen[k] = x
             out.setdefault(pk, []).append(dict(x))
-    for source in (lambda: _board_lines(sport, recs, s), lambda: _board(sport, _listing_records(sport, now), s), lambda: _snapshot_rows(sport, recs, s),
-                   lambda: _extra_lines(srv, sport), lambda: _comparison_lines(sport, now)):
+    for source in (lambda: _board_lines(sport, recs, s), lambda: _board(sport, listing, s), lambda: _snapshot_rows(sport, recs, s),
+                   lambda: _extra_lines(srv, sport), lambda: _comparison_lines(srv, sport, s, now)):
         try:
             add(source())
         except Exception as e:                   # noqa: BLE001 - one source failing never hides the others
@@ -345,6 +392,16 @@ def index(srv, sport):
     return got[0] if st == 200 and got else None
 
 
+def counts(srv, sport, now):
+    """{prop key: {book: its main line}} of every book that lists it, for a book's own tab: the count and the main line its card
+    prints. {} when the index cannot be read."""
+    try:
+        idx = (index(srv, sport) if on() else None) or {}
+        return {pk: {x["book"]: x["line"] for x in lines if x["main"] and now < x["_end"]} for pk, lines in idx.items()}
+    except Exception:                            # noqa: BLE001 - the tab's rows never depend on it
+        return {}
+
+
 # ------------------------------------------------------------------------------------------------------------------- ranking
 
 def _cost(x, side):
@@ -365,7 +422,7 @@ def usable(x, side):
     if x["line_type"] not in ("standard", "main", "balanced", "book line", "alternate"):
         return False                             # goblins, demons, promos and one-sided boosts pay differently
     if x["line_type"] == "alternate" or x["price_kind"] == "ask":
-        return _skew(x) <= 0.3                   # a far ladder rung is not that book's line, whatever its number
+        return _skew(x) <= LEVEL or bool(x.get("_at"))   # a far ladder rung is not that book's line, whatever its number
     a, b = ((x[k] or {}).get("price") for k in ("over", "under"))
     if x["price_kind"] == "multiplier" and a and b:
         return abs(a - b) / max(a, b) <= 0.4     # a lopsided multiplier prices a different pick
@@ -393,14 +450,14 @@ def rank(lines, side, now):
         return mains, other, None
     top = [x for x in good if x["line"] == good[0]["line"]]
     kind = ("only" if len(mains) == 1 else "same" if all(x["line"] == top[0]["line"] for x in mains)
-            else "better" if any(x["line"] != top[0]["line"] for x in good) else None)
-    if kind is None:
-        return mains, other, None                # the only other numbers are on terms that cannot be compared: nothing is claimed
+            else "better" if any(x["line"] != top[0]["line"] for x in good) else "price")
     v = {"kind": kind, "line": top[0]["line"], "book": top[0]["book"], "label": top[0]["book_label"], "books": [x["book"] for x in top]}
     priced = [x for x in top if _cost(x, side) is not None]
     if len(priced) > 1 and _cost(priced[-1], side) - _cost(priced[0], side) > 1e-6:
         v["price"] = {"book": priced[0]["book"], "label": priced[0]["book_label"], "price": priced[0][side]["price"],
                       "price_kind": priced[0]["price_kind"]}
+    elif kind == "price":
+        v = None                                 # the only other numbers are far rungs, never compared: nothing is claimed
     return mains, other, v
 
 
@@ -461,7 +518,8 @@ def on_board(srv, sport, props, now):
 
 def summarise(props, idx, now):
     """The count and the best line per side the board prints, from the card's own index (in place; no per-book detail is added
-    beyond a best quote's own row). A best quote that can expire carries its deadline and what replaces it."""
+    beyond a best quote's own row). A best quote that can expire carries its deadline and what replaces it. A prop only sportsbooks
+    list has no row on the All board: its count travels with the book's own tab (book_tabs), not with every board load."""
     import workspace_market_edge as wme
 
     def quote(x, side):
@@ -470,7 +528,7 @@ def summarise(props, idx, now):
                 "price": _text(x, side), "needs": None if c is None else round(c, 6)}
     for pk, lines in idx.items():
         n = len({x["book"] for x in lines if x["main"] and now < x["_end"]})
-        if not n or n == 1 and pk not in props:
+        if not n or pk not in props and (n == 1 or not any(x["id"] for x in lines)):
             continue                             # one book: the board row already names it
         ent = props.get(pk) or {"ls": [], "bk": []}
         bk = [list(row) for row in ent.get("bk") or ()]
@@ -533,7 +591,9 @@ def _lasts(x, now):
 # --------------------------------------------------------------------------------------------------------------------- route
 
 def features():
-    return {"card_lines": True}
+    import book_tabs
+    more = book_tabs.more_sports()
+    return {"card_lines": True, **({"more_props": more} if more else {})}
 
 
 def get(h, srv, sport, prop):

@@ -17,7 +17,7 @@ LEAGUES = ("nhl", "soccer", "cfb", "cbb", "wnba", "mlb")
 # Bovada answers 404 for one soccer or college basketball match (read 2026-12-22), so it has no player lines there.
 BOOKS = {"fanduel": LEAGUES, "betrivers": LEAGUES, "unibet_au": LEAGUES, "bovada": ("nhl", "cfb", "wnba", "mlb")}
 NO_BOARD_LINE = {"kind": "research", "label": "Line only", "detail": "No app on this board lists this stat, so there is no projection for it."}
-_TAIL = {}                                       # sport -> (tail bytes, {book: rows}): one parse for the four books' tabs
+_TAIL = {}                                       # sport -> (tail bytes, {book: rows}): one parse for the four books' tabs, and when it was last current
 _GAMES = {}                                      # (sport, book) -> {offer id: past games} of the last build's line-only rows
 _WIDE = {}                                       # "last" -> (table, widened table)
 
@@ -42,25 +42,24 @@ def _sha(*parts):
 
 
 def _rows(srv, sport, snap, pid, now):
-    """This book's matched rows from the board's last attach, brought up to date first (the board's own shared build)."""
-    import supplemental_quotes as sq
-    import workspace_api as api
-    shown = snap
-    if sport in ("nba", "nfl"):
-        if not snap.get("exchange_on"):
-            return []
-        import workspace_listings
-        shown = workspace_listings.view(srv, sport, snap) or snap
-    sq.attach(sport, snap, api._held_body(sport, shown["body"], snap))     # the very body the board route passes: one cache entry
-    c = sq.CACHE.get(sport)
-    if not c or len(c) < 8 or not c[7] or now >= c[6]:
+    """This book's matched rows from the board's last attach, brought up to date first (the board's own shared build). None = that
+    build failed or its inputs changed: unknown now, never "no lines"."""
+    import card_books
+    tail, held, at = card_books.attached(srv, sport, snap), _TAIL.get(sport), now
+    if tail is False:                            # between two builds: the last rows (the caller cuts each at its own expiry)
+        tail = held[0] if held and now - held[2] < card_books.STALE_S else None
+        if tail is None:
+            return None
+        at = held[2]
+    if not tail:
         return []
-    held = _TAIL.get(sport)
-    if held is None or held[0] is not c[7]:
+    if held is None or held[0] is not tail:
         by = {}
-        for r in json.loads(b"{" + c[7][1:] + b"}").get("comparison_rows") or []:
-            by.setdefault(r["offer"]["platform"], []).append(r)
-        held = _TAIL[sport] = (c[7], by)
+        for r in json.loads(b"{" + tail[1:] + b"}").get("comparison_rows") or []:
+            if r["offer"]["platform"] in BOOKS:
+                by.setdefault(r["offer"]["platform"], []).append(r)
+        held = (tail, by)
+    held = _TAIL[sport] = (held[0], held[1], at)
     return held[1].get(pid) or []
 
 
@@ -149,9 +148,14 @@ def build(srv, sport, pid, now, recs, snap, read=None, have=()):
         props.setdefault(wb._prop_key(r), []).append(r)
         people.setdefault((r["event"]["id"], r["player"]["key"]), r)
     past = History(sport, recs, snap)
+    import card_books
+    count = card_books.counts(srv, sport, now)
     cov = {"offers": 0, "matched": 0, "same_line": 0, "stale": 0, "reasons": {}, "line_only": 0, "with_history": 0}
     out, ages, newest, logs = [], [], None, {}
-    for q in _once(sport, _rows(srv, sport, snap, pid, now), props, wb._prop_key):
+    held = _rows(srv, sport, snap, pid, now)
+    if held is None:
+        return out, cov, "failing", None, ages
+    for q in _once(sport, held, props, wb._prop_key):
         if have and (wb._prop_key(q), q["offer"]["line"]) in have:
             continue
         cov["offers"] += 1
@@ -174,10 +178,13 @@ def build(srv, sport, pid, now, recs, snap, read=None, have=()):
             if base is None:
                 cov["reasons"]["market not on the board"] = cov["reasons"].get("market not on the board", 0) + 1
                 continue
-            r = _line_only(q, base, p, pid, sport, sides, games)
+            r = _line_only(q, base, p, pid, sport, sides, games, (count.get(wb._prop_key(q)) or {}).get(pid) == o["line"])
             logs[r["offer"]["offer_id"]] = games[:20]
             cov["line_only"] += 1
         r["offer"]["expires_at"] = o["expires_at"]
+        n = count.get(wb._prop_key(q))
+        if n:
+            r["extra"]["books"] = len(n)
         cov["same_line"] += r["extra"]["same_line_as"] is not None
         cov["with_history"] += bool((r.get("history") or {}).get("l5"))
         newest = max(newest or seen, seen)
@@ -187,7 +194,70 @@ def build(srv, sport, pid, now, recs, snap, read=None, have=()):
     return out, cov, "ok" if out else "empty", newest, ages
 
 
-def _line_only(q, base, p, pid, sport, sides, games):
+def open_count(srv, sport, pid, now):
+    """How many lines this book's tab shows, without building its rows (the page asks for every sport's count at once). None = unknown."""
+    import workspace_books as wb
+    recs, snap = wb.records(srv, sport)
+    held = _rows(srv, sport, snap, pid, now) if recs is not None else None
+    if held is None:
+        wb._LINES[(sport, pid)] = (None, "failing", (), None)
+        return None
+    live = [q for q in held if (wb._ts(q["offer"]["expires_at"]) or 0) > now]
+    n = len(_once(sport, live, {wb._prop_key(r): r for r in recs} if sport in prop_lines_all.COLLEGE else {}, wb._prop_key))
+    wb._LINES[(sport, pid)] = (None, "ok" if n else "empty", (), max((q["offer"]["seen_at"] for q in live), default=None))
+    return n
+
+
+def more_props(srv, sport, now=None):
+    """The props only sportsbooks list, for the All board: one row per player and stat, at the first book's line of its card. The page
+    reads them after the board is on screen, so no board load carries them. -> (status, doc)."""
+    import card_books
+    import workspace_books as wb
+    now = now or wb.time.time()
+    recs, snap = wb.records(srv, sport)
+    if recs is None:
+        return 503, {"error": "board_unavailable"}
+    idx, props, people, by = card_books.index(srv, sport) or {}, {wb._prop_key(r): r for r in recs}, {}, {}
+    for r in recs:
+        people.setdefault((r["event"]["id"], r["player"]["key"]), r)
+    for pid in BOOKS:
+        if bp_enabled(pid):
+            rows = [q for q in _rows(srv, sport, snap, pid, now) or () if wb._prop_key(q) not in props]
+            for q in _once(sport, rows, props, wb._prop_key):
+                by.setdefault(wb._prop_key(q), {})[pid, q["offer"]["line"]] = q
+    past, out = History(sport, recs, snap), []
+    for pk, quotes in by.items():
+        mains = card_books.rank(idx.get(pk) or [], "over", now)[0]
+        q = next((quotes[x["book"], x["line"]] for x in mains if (x["book"], x["line"]) in quotes), None)
+        base = people.get((q["event"]["id"], q["player"]["key"])) if q else None
+        if base is None:
+            continue
+        o, p = q["offer"], providers()[q["offer"]["platform"]]
+        sides = [{"offered": o[s].get("offered") is True, "payout": o[s].get("price"), "price": o[s].get("price")} for s in ("over", "under")]
+        r = _line_only(q, base, p, o["platform"], sport, sides, past.games(q), True)
+        r["offer"]["expires_at"] = o["expires_at"]
+        r["extra"].update(more=True, books=len(mains))
+        out.append(r)
+    return 200, {"sport": sport, "records": out}
+
+
+def more_sports():
+    """/me: the sports whose All board also shows the props only sportsbooks list."""
+    import card_books
+    return [*LEAGUES, "nba", "nfl"] if all_props.on() and card_books.on() and any(bp_enabled(p) for p in BOOKS) else []
+
+
+def bp_enabled(pid):
+    import book_providers
+    return book_providers.enabled(pid)
+
+
+def providers():
+    import book_providers
+    return book_providers.providers()
+
+
+def _line_only(q, base, p, pid, sport, sides, games, main=False):
     """A stat no app lists: this player's match, the book's line and price, his past games. Every model field is empty."""
     o = q["offer"]
     over, under = sides
@@ -195,7 +265,7 @@ def _line_only(q, base, p, pid, sport, sides, games):
     return {"sport": sport, "key": ".".join(str(x) for x in (sport, base["event"]["id"], base["player"]["key"], q["market"]["stat"],
                                                              q["market"]["period"], o["line"], pid)),
             "event": base["event"], "player": {k: v for k, v in base["player"].items() if k != "role_change"},
-            "market": dict(q["market"], line_type="alternate"),
+            "market": dict(q["market"], line_type="book line" if main else "alternate"),
             "offer": {"platform": pid, "platform_label": p["label"], "offer_id": "x-" + _sha(pid, o["offer_id"])[:24],
                       "revision": "x-" + _sha(o["line"], over["price"], under["price"])[:16], "revision_kind": "exact", "line": o["line"],
                       "seen_at": o["seen_at"], "source_at": None, "over": over, "under": under, "moved_from": None, "moved_at": None, "slip": False},

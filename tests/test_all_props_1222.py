@@ -177,7 +177,8 @@ def test_a_book_touchdown_goes_to_the_anytime_prop_only():
     q = quote(sport="nfl", player="Christian McCaffrey", stat="rush_rec_td", teams=["San Francisco 49ers", "Kansas City Chiefs"],
               start=SEEN + 2400)
     only = attached([q], [(row("Rush + Rec TDs", "a"), {})], sport="nfl")[0]
-    assert only == []                                                       # a return touchdown pays there, not here
+    assert [(r["market"]["stat"], r["market"]["stat_label"]) for r in only] == [("anytime_td", "Anytime TD")]     # its own prop, never the app's
+    assert only[0]["scout"].get("grade") is None                            # "Rush + Rec TDs": a return touchdown pays there, not here
     both = attached([q], [(row("Rush + Rec TDs", "a"), {}), (row("Anytime TD", "b"), {})], sport="nfl")[0]
     assert [r["market"]["stat_label"] for r in both] == ["Anytime TD"]
 

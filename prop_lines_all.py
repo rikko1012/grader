@@ -18,7 +18,7 @@ from quote_identity import SKEW, _timestamp, _token, club, numeric, person
 REGULATION = ("eng.1", "esp.1", "ita.1", "ger.1", "fra.1")      # round-robin leagues: the whole match is regulation time
 _BALL = {"pass_yds": "Pass Yards", "pass_att": "Pass Attempts", "pass_cmp": "Completions", "pass_td": "Pass TDs", "pass_int": "INT",
          "rush_yds": "Rush Yards", "rush_att": "Rush Attempts", "rec": "Receptions", "rec_yds": "Receiving Yards",
-         "rush_rec_yds": "Rush+Rec Yards", "pass_rush_yds": "Pass+Rush Yards", "rush_rec_td": "Anytime TD", "first_td_scorer": "First TD Scorer",
+         "rush_rec_yds": "Rush+Rec Yards", "pass_rush_yds": "Pass+Rush Yards", "rush_rec_td": "Anytime TD", "anytime_td": "Anytime TD", "first_td_scorer": "First TD Scorer",
          "longest_reception": "Longest Reception", "longest_rush": "Longest Rush", "longest_completion": "Longest Completion",
          "kicking_points": "Kicking Points", "field_goals": "FG Made"}
 _HOOPS = {"points": "Points", "rebounds": "Rebounds", "assists": "Assists", "threes": "3-PT Made", "pra": "Pts+Rebs+Asts", "pr": "Pts+Rebs",
@@ -217,12 +217,11 @@ class People:
             listed = self.markets.get((row["event"]["id"], row["player"]["key"], q["stat"], period))
             if listed is not None and q["stat"] == "rush_rec_td":
                 listed = self.markets.get((row["event"]["id"], row["player"]["key"], "anytime_td", period))
-                if listed is None:
-                    continue
             if listed is not None:
                 out.append((listed, min(lock, q["start"]), True))
                 continue
-            m = market(self.sport, q["stat"], period, self.labels)
+            # no app lists his "Anytime TD" (at most "Rush + Rec TDs"): the book's scorer market is a prop of its own
+            m = market(self.sport, "anytime_td" if q["stat"] == "rush_rec_td" else q["stat"], period, self.labels)
             if m:
                 out.append((dict(row, market=m), min(lock, q["start"]), False))
         return out
@@ -230,7 +229,7 @@ class People:
 
 # ------------------------------------------------------------------------------------------------- the player's own past games
 
-_SUMS = {"rush_rec_td": ("rush_td", "rec_td"), "rush_rec_yds": ("rush_yds", "rec_yds"), "pass_rush_yds": ("pass_yds", "rush_yds"),
+_SUMS = {"rush_rec_td": ("rush_td", "rec_td"), "anytime_td": ("rush_td", "rec_td"), "rush_rec_yds": ("rush_yds", "rec_yds"), "pass_rush_yds": ("pass_yds", "rush_yds"),
          "pra": ("points", "rebounds", "assists"), "pr": ("points", "rebounds"), "pa": ("points", "assists"), "ra": ("rebounds", "assists"),
          "stocks": ("blocks", "steals")}
 

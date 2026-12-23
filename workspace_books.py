@@ -1156,6 +1156,9 @@ def open_lines(srv, sport, pid, now=None):
     start time passed), or None when that is unknown right now: the board build failed (e.g. 503 while the sport's board snapshot is
     missing) or the feed is not healthy (starting, failing, stale). None is never the same as 0 (transient-failure rule)."""
     now = time.time() if now is None else now
+    if _serves(sport, pid):                        # all-props-1222: counted from the matched rows, no 3 MB tab built for a number
+        import book_tabs
+        return book_tabs.open_count(srv, sport, pid, now)
     st, body = board(srv, sport, pid)
     if st != 200:
         return None

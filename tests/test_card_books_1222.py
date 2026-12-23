@@ -126,7 +126,7 @@ def test_the_board_counts_every_book_and_names_the_best_line(board, monkeypatch)
 
 def test_a_short_quote_leaves_the_board_with_what_replaces_it():
     xs = [ln("novig", 6.5, 0.5, 0.52, kind="exchange", pk="ask", end=NOW + 100), ln("fanduel", 7.5, 1.9, 1.9, end=NOW + 1500),
-          ln("prizepicks", 7.5, kind="app", pk="multiplier", end=NOW + 9000)]
+          dict(ln("prizepicks", 7.5, kind="app", pk="multiplier", end=NOW + 9000), id="pp1")]
     d = cb.summarise({}, {"p": xs}, NOW)["p"]
     assert d["over"]["book"] == "novig" and d["over"]["line"] == 6.5 and d["expires_at"] == iso(NOW + 100)
     assert [x["line"] for x in d["after_expiry"]["over"]] == [7.5] and d["under"]["line"] == 7.5 and d["n"] == 3
