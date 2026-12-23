@@ -3,6 +3,7 @@ memory (SPORTS_SCHED_BOARD_TURN). Replays: sched_sim.night, the live table of 20
 import copy
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -295,3 +296,5 @@ def test_a_wait_from_before_the_restart_is_reported(monkeypatch):
 def test_cpu_numbers_never_break_a_tick():
     assert scheduler.cpu_s(-1) is None and isinstance(scheduler.cpu_state(), dict)
     assert "cpu" in scheduler.state()
+    if sys.platform == "linux":
+        assert scheduler.cpu_s(os.getpid()) > 0
