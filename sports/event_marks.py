@@ -5,9 +5,10 @@ WHY. results-public and results-ledger ask the same question on every run: which
 walking the event index of every settled game of the season (live 2026-12-23: 81 s of game lists + 86 s of signatures in
 one results-public run with 0 of 135 parts to read; 24 s + 17 s in a results-ledger run with nothing to do).
 
-WHY IT IS EXACT. The NBA / NFL store only ever ADDS settlement and forecast records (corrections are new revisions, the
-archive moves offers only - store.archived_kinds is empty) and rid is AUTOINCREMENT: never reused, and one writer at a
-time commits, so every rid up to the newest one seen is there. The count, newest rid and rid sum of a game up to rid T,
+WHY IT IS EXACT. Every job only ever ADDS settlement and forecast records to the NBA / NFL store (corrections are new
+revisions, the archive moves offers only - store.archived_kinds is empty) and rid is AUTOINCREMENT: never reused, and one
+writer at a time commits, so every rid up to the newest one seen is there. The one script that deletes settlements, run by
+hand (scripts/sports_exchange_rows.py), removes this file afterwards. The count, newest rid and rid sum of a game up to rid T,
 plus the rows in (T, now], are the count, newest rid and rid sum now.
 
 SAFETY NET. Everything is counted again from the store: every FULL_S; after a store whose newest rid is below the kept
