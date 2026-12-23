@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import plans
+import whop_auth
 from tests.test_landing_v3 import srv, seed, board  # noqa: F401
 from tests.test_landing_features import page, live  # noqa: F401
 from tests.test_upgrade_browser import browser, env, no_h_scroll  # noqa: F401

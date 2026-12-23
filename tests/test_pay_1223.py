@@ -596,7 +596,11 @@ def test_the_price_is_on_the_screen_at_every_place_of_the_form(browser, env, siz
         end = p.evaluate("document.querySelector('#card').getBoundingClientRect().bottom + scrollY")
         for y in range(0, int(end), 90):                                                      # as long as any of the form is on the screen
             p.evaluate("y => new Promise(r => { scrollTo(0, y); requestAnimationFrame(() => requestAnimationFrame(r)); })", y)
-            assert p.evaluate(seen, amount), (size, name, y)
+            for _ in range(20):                                                              # the line fades in over 0.15 s once the tag has left the screen
+                if there := p.evaluate(seen, amount):
+                    break
+                p.wait_for_timeout(20)
+            assert there, (size, name, y)
         assert p.evaluate(FITS) == []
     v.quiet()
 
