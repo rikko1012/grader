@@ -12,8 +12,9 @@ How one row reads
   refused  an app or a book answers that we may not read it. Nothing is tried and its lines are not shown.
   off      switched off, no games, nothing listed. Nothing is expected and nothing is tried.
 A problem the owner knows about ends as "over" only when it is read as fine again, was switched off or has no games left. A refusal
-closes it in those words, and a row that only has nothing to say any more keeps it open for a day (_ends). The longer it kept coming
-back that day, the longer it has to be fine first (CLEAR_S).
+closes it in those words, and a row that only has nothing to say any more keeps it open for a day (_ends). A reading that is no better
+and only not called wrong for now (Seen.still: a fresh board, but without a line) ends nothing. The longer a problem kept coming back that
+day, the longer it has to be fine first (CLEAR_S).
 
 Who tells the owner: GET /health/watch gives the fixed sentences of the problems that are due and how long each has lasted, and
 nothing else. The GitHub job .github/workflows/site-watch.yml reads it, opens one issue per problem and closes it when it is
@@ -101,8 +102,10 @@ PEOPLE_MAX = 5000               # counted between two looks (one small number ea
 MIN_GAMES = 3                   # so many games never leave a board together with their lines: a line goes at the start, the game hours later
 MIN_LINES = 120                 # so many lines of CS2 never end in one step: they end match by match (one has up to about 60, a day 70 to 350)
 MIN_ROWS = {"nba": 1000, "nfl": 500}        # more than the last games of an evening take with them when they begin (up to about 230 lines each)
+LAST_START = (21, 5)            # UTC hours in which the last games of a day may begin. Lines that go in one step at another hour were lost
 NO_LINES_S = 36 * H             # games listed and not one line for them: a night, or the day between two games, but not for this long
-BEGAN_S = 5 * H                 # the lines of a game that began are in the sports report for four hours more, and get older
+TOGETHER_S = 30 * M             # two lists that went within this long went for one reason
+STAYS_S = 4 * H                 # a game that began stays in the sports report this long, with its offers, which get older
 HELD_MANY = 25                  # lines the extreme-chance check holds back at once (0 to 3 in every run so far)
 OLD_MORE = 10                   # more picks that never settled than a week ago (about one match)
 
@@ -262,6 +265,7 @@ class Seen(NamedTuple):
     age_s: float = None
     note: str = ""                  # shown on the owner's page only, never sent
     times: tuple = ()               # rows of something that happens (Rule.once): when it did within a day
+    still: bool = False             # look, and for all we know as bad as before: it does not end a problem the owner knows about
 
 
 UNKNOWN, SWITCHED_OFF, NO_GAMES = Seen("unknown"), Seen("off", None, "Switched off"), Seen("off", None, "No games listed")
@@ -343,18 +347,18 @@ def _without_lines(mem, lg, games, rows, offers, now):
     first and the games and offers hours later. What goes together did not end by itself."""
     slate, lines, some = (_emptied(mem, key, n, now, least) for key, n, least in (
         (lg, games, MIN_GAMES), (f"{lg}_lines", rows, MIN_LINES), (f"{lg}_offers", offers, 1)))
-    first, together = mem.setdefault("first", {}), lambda x: bool(x and lines and x[0] >= lines[0])
+    first, soon = mem.setdefault("first", {}), lambda x: bool(x and lines and lines[0] - x[0] < STAYS_S - H)       # not hours after the lines
     if not games or rows != 0:
         first.pop(f"{lg}_lines", None)
     if games == 0:
-        n = slate[1] if together(slate) else 0
+        n = slate[1] if soon(slate) else 0
         if n and slate[0] < DAY:
             return "wrong", f"All {n} games went from the board in one step"
         return ("off", "No games listed for a day") if n else ("good", "No games listed")       # nothing got better: never told as over
     if not games or rows != 0:
         return None
     n, began = lines[1] if lines else 0, first.setdefault(f"{lg}_lines", now)
-    if n >= MIN_ROWS[lg] or n and together(some):
+    if n >= MIN_ROWS[lg] or n and (soon(some) or LAST_START[1] <= time.gmtime(now - lines[0]).tm_hour < LAST_START[0]):
         return "wrong", f"Games are listed, but all {n} lines went in one step"
     if lines and lines[0] >= NO_LINES_S and began - (now - lines[0]) < 2 * DAY:      # not after a break: the first games are listed days before a line
         return "wrong", f"Games are listed, but there has been no line for {age_text(lines[0])}"
@@ -395,21 +399,23 @@ def read_checks(doc, mem, now, up_s):
         else:                                           # a warning without an age (e.g. "no Underdog read in 15 minutes") is no more than that
             out[rid] = Seen("look" if c.get("state") == "warn" or not BY_ID[rid].wrong_s else "wrong", None, "No good read since the restart")
     sizes, first = {rid: _num(_d(checks.get(STAGE[rid])).get("lines")) for rid in ("cs2_underdog", "cs2_prizepicks")}, mem.setdefault("first", {})
+    gone = {rid: _emptied(mem, rid, size, at, MIN_LINES) for rid, size in sizes.items()}
+    one, other = gone.values()                          # both known to be empty, and since the same moment
+    both = one is not None and other is not None and abs(one[0] - other[0]) <= TOGETHER_S
     for rid, size in sizes.items():                     # read on time, and nothing on it although many matches were there
-        for_s, n = _emptied(mem, rid, size, at, MIN_LINES) or (0, 0)
+        for_s, n = gone[rid] or (0, 0)
         if size:
             first.pop(rid, None), first.pop(f"{rid}_new", None)
         elif size == 0 and rid not in first:
             first[rid] = at
             if at - for_s < now - up_s:                 # a new process: the site started between the last lines and the first look without any
                 first[f"{rid}_new"] = at
-        # Both apps at once: the day's last matches have begun, several at the same time. After a release our reading may have broken with it.
-        ended = not any(sizes.values()) and f"{rid}_new" not in first
         if n and for_s >= DAY and out[rid].level == "good":
             out[rid] = Seen("off", None, "No lines listed for a day")      # nothing got better: never told as over
         elif n and for_s < DAY and out[rid].level in ("good", "look"):
-            gone = by_age(rid, for_s, f"All {n} lines went at once")
-            out[rid] = gone._replace(level="look") if gone.level == "good" or ended else gone
+            # Both apps at once: the day's last matches have begun, several at the same time. After a release our reading may have broken with it.
+            s = by_age(rid, for_s, f"All {n} lines went at once")
+            out[rid] = s if s.level == "wrong" and not (both and f"{rid}_new" not in first) else s._replace(level="look", still=True)
 
     for rid, stages in STAGES.items():
         late, known = [], 0
@@ -442,7 +448,7 @@ def read_checks(doc, mem, now, up_s):
     elif not listed:
         out["cs2_grades"] = Seen("good", None, "No lines listed")
     elif age is None:
-        out["cs2_grades"] = Seen("unknown" if up_s < GRACE_S else "look", None, "No line has a grade yet")
+        out["cs2_grades"] = Seen("unknown" if up_s < GRACE_S else "look", None, "No line has a grade yet", still=True)
     else:
         out["cs2_grades"] = by_age("cs2_grades", age, f"{graded} of {int(listed)} lines graded")
 
@@ -683,7 +689,9 @@ def read_sports_doc(doc, mem, now, up=False):
         else:
             mem.setdefault("first", {}).pop(rid, None)
             out[rid] = by_age(rid, age, empty[1] if empty else "")
-            if empty and out[rid].level == "good":
+            if empty and empty[0] == "look" and out[rid].level != "wrong":
+                out[rid] = Seen("look", age, empty[1], still=True)
+            elif empty and out[rid].level == "good":
                 out[rid] = Seen(empty[0], None if empty[0] == "off" else age, empty[1])
             elif games is None and out[rid].level == "good":        # its report did not load: young, but nobody knows whether anything is on it
                 out[rid] = Seen("unknown", age)
@@ -702,12 +710,12 @@ def read_sports_doc(doc, mem, now, up=False):
                 out[key] = Seen("unknown", None, "The board itself has no lines" if rows == 0 else "The board itself is old")
             elif on:
                 out[key] = by_age(key, a)
-                if thin and out[key].level == "wrong" and a < BEGAN_S:      # hardly a line of anybody for the next games: it may have none yet
-                    out[key] = out[key]._replace(level="look")
+                if thin and out[key].level == "wrong" and a < STAYS_S + H:  # hardly a line of anybody for the next games: it may have none yet
+                    out[key] = out[key]._replace(level="look", still=True)
             elif t is not None and now - t < DAY and not thin:
                 out[key] = by_age(key, now - t, "None of its lines is on the board any more")
-                if out[key].level == "good":
-                    out[key] = out[key]._replace(level="look")
+                if out[key].level != "wrong":
+                    out[key] = out[key]._replace(level="look", still=True)
             else:
                 out[key] = Seen("off", None, "No lines listed")
         saved(f"{lg}_grades", _d(_d(doc.get("forward_leagues")).get(lg)).get("ok_at"))
@@ -901,6 +909,8 @@ def update(state, seen, now, repairs=False):
                 past = s.age_s - r.wrong_s if s.age_s is not None and r.wrong_s is not None else 0
                 p = rows[rid] = {"first": now, "since": now - max(0, past), "told": None}
             p["good"] = None
+        elif p is not None and s.still and p["told"] is not None:
+            p["good"] = None                            # no better: it goes on
         elif p is not None:
             how, wait = _ends(s)
             if p.get("how") != how:                     # another ending than at the last look: it has to last as well

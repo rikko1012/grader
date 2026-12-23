@@ -621,6 +621,11 @@ def listed(lg, events, lines, sources=("prizepicks", "underdog"), offers=None):
     return go
 
 
+def tip_off(watch):
+    """02:00 UTC: an hour in which the last games of a day begin. The clock of these tests starts at 14:13."""
+    watch.now += (2 * H - watch.now % D) % D
+
+
 def test_a_board_that_empties_in_one_step_is_wrong_and_one_that_ends_game_by_game_is_not(watch):
     """Dec 23's review: an empty board, freshly built, counted as healthy."""
     watch.look(2)
@@ -638,6 +643,8 @@ def test_a_board_that_empties_in_one_step_is_wrong_and_one_that_ends_game_by_gam
 
 def test_the_last_games_of_a_season_are_no_alarm(watch):
     """Four games begin at once: every line goes with them. Four hours later they leave the board, all in one step."""
+    tip_off(watch)
+    watch.now -= 4 * H
     for games, lines, offers in ((7, 1300, 30000), (4, 900, 25000), (4, 0, 24000), (4, 0, 24000), (0, 0, 0), (0, 0, 0)):
         watch.broken = listed("nba", games, lines, ("prizepicks", "underdog") if games else (), offers)
         seen = watch.look(2 * H // LOOK)
@@ -693,16 +700,115 @@ def test_games_that_lose_their_lines_are_wrong_and_games_nobody_has_lines_for_ye
     assert seen["nfl_board"].level == "wrong" and "all 500 lines went in one step" in seen["nfl_board"].note
     watch.look(3 * D // LOOK)
     assert [(k, i) for k, i, _ in watch.told()] == [("wrong", "nfl_board")], "it stays wrong until they are back"
+    tip_off(watch)
+    watch.broken = listed("nba", 9, 700)
+    watch.look(2)
+    watch.broken = listed("nba", 9, 0, offers=14000)
+    assert watch.look()["nba_board"].level == "look", "as many as an evening's last games may take with them"
+    watch.broken = listed("nba", 9, 0, ())
+    assert watch.look()["nba_board"].level == "wrong", "the offers of games that began stay for hours: these were lost"
+
+
+def test_lines_that_go_at_an_hour_when_no_last_game_begins_were_lost(watch):
+    """575 lines on December 22: fewer than an evening's last games may take with them. At noon there are no last games."""
+    for hour, level in ((12, "wrong"), (20, "wrong"), (22, "look"), (3, "look"), (6, "wrong")):
+        watch.now += (hour * H - watch.now % D) % D
+        watch.broken = listed("nba", 9, 575)
+        watch.look(2)
+        watch.broken = listed("nba", 9, 0, offers=9000)
+        assert watch.look()["nba_board"].level == level, hour
+
+
+def test_a_reading_that_is_no_better_never_ends_what_the_owner_knows(watch):
+    """December 23: "late" ended a problem ten minutes later as over, also where the board was as empty as before."""
+    def goes_on(*ids):
+        n = len(watch.told())
+        seen = watch.look(8)                                # forty minutes: far longer than fine has to last
+        assert {seen[k].level for k in ids} == {"look"} and all(seen[k].still for k in ids)
+        assert len(watch.told()) == n and set(ids) <= set(sw.state()["open"]) and not [k for k in ids if k in sw.public(now=watch.now)["ended"]]
+
+    def ends(*ids):
+        watch.broken = None
+        watch.look(20)
+        assert {(k, i) for k, i, _ in watch.told()[-len(ids):]} == {("over", i) for i in ids}
+    # an old board, and then a fresh one without a line
+    watch.broken = lambda f, now, at=watch.now: OLD["nba_board"](f, now, now - at + H)
+    watch.look(3)
+    assert watch.told()[-1][:2] == ("wrong", "nba_board")
+    tip_off(watch)
+    watch.look()
+    watch.broken = listed("nba", 9, 0, offers=9000)
+    goes_on("nba_board")
+    ends("nba_board")
+    # lines and offers went together, and then the offers are back without a line
+    tip_off(watch)
     watch.broken = listed("nba", 9, 700)
     watch.look(2)
     watch.broken = listed("nba", 9, 0, ())
-    assert watch.look()["nba_board"].level == "wrong", "fewer lines than an evening's last games may take, but no offer of theirs is left"
+    watch.look(3)
+    assert watch.told()[-1][:2] == ("wrong", "nba_board")
+    watch.broken = listed("nba", 9, 0, offers=9000)
+    goes_on("nba_board")
+    ends("nba_board")
+    # an app's old lines, and then hardly a line of anybody
+    at = watch.now
+    old = lambda f, now: OLD["nba_underdog"](f, now, now - at + 80 * M)      # noqa: E731
+    watch.broken = old
+    watch.look(3)
+    assert watch.told()[-1][:2] == ("wrong", "nba_underdog")
+    watch.broken = lambda f, now: (listed("nba", 2, 40)(f, now), old(f, now))
+    goes_on("nba_underdog")
+    ends("nba_underdog")
+    # ... and an app that comes back for one look and is gone from a full board at the next
+    watch.broken = lambda f, now, at=watch.now: OLD["nba_underdog"](f, now, now - at + 80 * M)
+    watch.look(3)
+    watch.broken = None
+    watch.look()
+    watch.broken = listed("nba", 9, 900, ("prizepicks",))
+    goes_on("nba_underdog")
+    ends("nba_underdog")
+    # one app's CS2 lines went, and hours later the other's end by themselves
+    watch.broken = _cs2(240, 90)
+    watch.look(2)
+    watch.broken = _cs2(0, 90)
+    watch.look(2 * H // LOOK)
+    assert watch.told()[-1][:2] == ("wrong", "cs2_underdog")
+    watch.broken, n = _cs2(0, 0), len(watch.told())
+    assert watch.look(8)["cs2_underdog"].level == "wrong" and len(watch.told()) == n
+    ends("cs2_underdog")
+    # old grades, and then none at all
+    watch.broken = lambda f, now, at=watch.now: OLD["cs2_grades"](f, now, now - at + 4 * H)
+    watch.look(4)
+    assert watch.told()[-1][:2] == ("wrong", "cs2_grades")
+    watch.broken = lambda f, now: stage(f, "grading_backlog").update(oldest_grade_age_s=None, graded=0)
+    goes_on("cs2_grades")
+    ends("cs2_grades")
+
+
+def test_one_app_that_is_off_does_not_silence_the_other(watch):
+    def only(n):
+        return lambda f, now: (_cs2(n, None)(f, now), stage(f, "feed_prizepicks").update(enabled=False))
+    watch.broken = only(240)
+    watch.look(2)
+    watch.broken = only(0)
+    seen = watch.look(H // LOOK)
+    assert seen["cs2_underdog"].level == "wrong" and [(k, i) for k, i, _ in watch.told()] == [("wrong", "cs2_underdog")]
+
+
+def test_a_board_that_loses_its_lines_and_then_its_games_is_not_over(watch):
+    """Games stay for four hours after their start. An hour after the lines they did not end, whatever took them."""
+    watch.look(2)
+    watch.broken = listed("nba", 9, 0, offers=9000)
+    watch.look(H // LOOK)
+    watch.broken = listed("nba", 0, 0, ())
+    assert watch.look(4)["nba_board"].level == "wrong" and [(k, i) for k, i, _ in watch.told()] == [("wrong", "nba_board")]
 
 
 def test_the_end_of_an_evening_is_no_alarm_and_a_day_and_a_half_without_a_line_is(watch):
     """The last tip-offs take the last lines with them; their offers are in the report for four hours more. On December 17 the NBA board was
     down to 85 lines at 04:28Z. The next lines come in the night, or the next day when nobody plays."""
     def evening(lines, dark):
+        tip_off(watch)
         watch.broken = listed("nba", 9, lines)
         watch.look(3)
         watch.broken = listed("nba", 9, 0, offers=lines * 20)
@@ -737,10 +843,11 @@ def test_between_two_game_days_an_app_may_have_no_lines_yet(watch):
 
 
 def test_the_first_games_after_a_break_have_no_lines_for_days(watch):
+    tip_off(watch)
     watch.look(2)
-    for games, lines, offers in ((3, 200, 4000), (3, 0, 4000), (0, 0, 0)):
+    for games, lines, offers, for_s in ((3, 200, 4000, H), (3, 0, 4000, 4 * H), (0, 0, 0, H)):
         watch.broken = listed("nba", games, lines, (), offers)
-        watch.look(3)
+        watch.look(for_s // LOOK)
     watch.look(5 * D // LOOK)
     watch.broken = listed("nba", 7, 0, ())
     assert watch.look(40 * H // LOOK)["nba_board"].level == "look" and watch.told() == []

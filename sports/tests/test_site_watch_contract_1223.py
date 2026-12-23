@@ -12,7 +12,8 @@ import site_watch as sw
 from sports import scheduler, service
 
 SPORTS_ROWS = {r.id for r in sw.RULES if r.side == "sports"}
-READER = inspect.getsource(sw.read_sports_doc) + inspect.getsource(sw._books) + inspect.getsource(sw._stores) + inspect.getsource(sw._counts)
+READER = inspect.getsource(sw.read_sports_doc) + inspect.getsource(sw._books) + inspect.getsource(sw._stores) + inspect.getsource(sw._counts) \
+    + inspect.getsource(sw._sources)
 
 
 @pytest.fixture
@@ -54,6 +55,8 @@ def test_what_a_board_says_about_itself_has_the_numbers_it_reads():
     src = {p.name: p.read_text(encoding="utf-8") for p in Path(service.__file__).parent.glob("*.py")}
     assert any(all(f'"{k}":' in s for k in ("events", "markets", "unmatched_offers", "players")) for s in src.values()), "counts"
     assert '"markets": len(board_rows)' in src["snapshots.py"] and "started games leave the board" in src["snapshots.py"], "the lines members see on it"
+    from sports import snapshots
+    assert snapshots.STARTED_KEEP_H * 3600 == sw.STAYS_S, "how long a game that began stays in the report"
     assert '"offers": s.get("offers")' in src["service.py"] and '"age_s"' in src["service.py"], "the lines of each source, with their age"
 
 
@@ -61,6 +64,7 @@ def test_every_job_it_reads_is_a_job_of_this_service(ops):
     jobs = ops["scheduler"]["jobs"]
     named = set(re.findall(r'"((?:new-sports|results|picks|slips|soccer|tennis|ingest)-[a-z]+|settle|books)"', READER)) | {"soccer-quotes", "tennis-quotes"}
     assert {"books", "settle", "picks-settle", "slips-settle", "results-public", "new-sports-member", "new-sports-shadow", "ingest-kalshi"} <= named
+    named |= {f"ingest-{lg}" for lg in sw.LEAGUES}
     assert named <= set(jobs), named - set(jobs)
     for name in named:
         assert {"enabled", "every_s", "last_ok_at"} <= set(jobs[name]), name
@@ -68,7 +72,7 @@ def test_every_job_it_reads_is_a_job_of_this_service(ops):
 
 def test_every_part_it_reads_is_in_the_report(ops):
     parts = set(re.findall(r'_d\(doc\.get\("([a-z_]+)"\)\)', READER)) | set(re.findall(r'\bdoc\.get\("([a-z_]+)"\)', READER))
-    assert {"feeds", "board_builds", "forward_leagues", "prebuilt", "settle_stages", "results_stages", "grades_daily", "kalshi_pacing"} <= parts
+    assert {"feeds", "board_builds", "forward_leagues", "prebuilt", "settle_stages", "results_stages", "grades_daily", "kalshi_pacing", "ingest_sources"} <= parts
     assert parts - set(ops) <= {"storage_runway"}, "the runway part is left out while there is nothing to measure"
     assert {"uptime_s", "requests", "errors_5xx", "rejected_busy"} <= set(ops["service"]) and "disk" in ops["feeds"] and "used_pct" in ops["feeds"]["disk"]
     assert {r["platform"] for r in ops["new_sports_capture"]} == set(sw.PICKEM) and set(ops["expansion_storage"]) == {"soccer", "tennis"}
