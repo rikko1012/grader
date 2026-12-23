@@ -34,6 +34,8 @@ CLI (worker only, SPORTS_INGEST=1):
 from __future__ import annotations
 
 import argparse
+import functools
+import gc
 import json
 import math
 import os
@@ -896,29 +898,29 @@ def _engine_context(league, fam, now, pids, markets_rows, events, cur_team, root
 
 
 # --------------------------------------------------------------------------------------------------------- build
-def build(con, league, now=None, base=None, history=True, results=True):
-    """Build every snapshot file of one league. -> summary counts. Without `now` the build's time is the moment its view of the
-    store is taken (board_keep.pinned), and a build overtaken by a newer read of an app starts again, once, before it writes."""
-    if now is not None or not board_keep.newest_on():
-        return _build(con, league, now, base, history, results)
-    began = time.time()
-    try:
-        return _build(con, league, None, base, history, results, began, board_keep.Watch(con, league, began))
-    except board_keep.Newer as e:
-        newer = str(e)                                   # (the traceback, and with it the first pass's data, ends here)
-    import gc
-    gc.collect()
-    sys.stderr.write(f"  snapshots {league}: started again after {time.time() - began:.1f} s: {newer}\n")
-    return _build(con, league, None, base, history, results, began)
+def _from_the_newest_read(build_once):
+    """build() without `now`: the build's time is the moment its view of the store is taken (board_keep.pinned), and a build
+    overtaken by a newer read of an app starts again, once, before it writes (board_keep.Watch)."""
+    @functools.wraps(build_once)
+    def build(con, league, now=None, base=None, history=True, results=True):
+        if now is not None or not board_keep.newest_on():
+            return build_once(con, league, now, base, history, results)
+        began = time.time()
+        try:
+            with board_keep.pinned(con) as release:
+                return build_once(con, league, None, base, history, results, began, board_keep.Watch(con, league, began), release)
+        except board_keep.Newer as e:
+            newer = str(e)                               # (the traceback, and with it the first pass's data, ends here)
+        gc.collect()
+        sys.stderr.write(f"  snapshots {league}: started again after {time.time() - began:.1f} s: {newer}\n")
+        with board_keep.pinned(con) as release:
+            return build_once(con, league, None, base, history, results, began, None, release)
+    return build
 
 
-def _build(con, league, now, base, history, results, began=None, watch=None):
-    """One pass of build(). began: set when the build takes its own time from the store view it reads (board_keep)."""
-    with board_keep.pinned(con, began is not None) as release:
-        return _build_view(con, league, now, base, history, results, began, watch, release)
-
-
-def _build_view(con, league, now, base, history, results, began, watch, release):
+@_from_the_newest_read
+def build(con, league, now=None, base=None, history=True, results=True, began=None, watch=None, release=None):
+    """Build every snapshot file of one league. -> summary counts. began / watch / release: set by _from_the_newest_read."""
     t0 = time.time() if began is None else began
     mem, stage_s = [], []
     def stage(name):
@@ -960,7 +962,7 @@ def _build_view(con, league, now, base, history, results, began, watch, release)
     last_read = _last_read(con, league, now)
     stage("latest sightings")
     older = None                                         # board_read: older revisions looked up as they are asked for
-    keep = board_keep.Slate(con, league, ev_ids, now, board_keep.folder(root)) if board_keep.on() and slate_read.enabled() else None
+    keep = board_keep.Slate(con, league, ev_ids, now, board_keep.folder(snap_root(base), league)) if board_keep.on() and slate_read.enabled() else None
     got = slate_read.offers(con, league, ev_ids, now, **({"keep": keep} if keep else {})) if slate_read.enabled() else None
     if keep is not None and got is not None:
         keep.save()
@@ -979,7 +981,8 @@ def _build_view(con, league, now, base, history, results, began, watch, release)
         revs = _offer_revisions(con, league, now, ev_ids)
     stage("slate + revisions")
     unmatched = _unmatched_offers(con, league, now)
-    release()                                            # the rest reads single stored rows, or files
+    if release is not None:
+        release()                                        # the rest reads single stored rows, or files
     stage("offers read")
     by_rid = {rid: (rid, o, m) for rid, o, m in offers}
     by_ident = {(o.platform, o.offer_id): (rid, o, m) for rid, o, m in offers}
@@ -1425,7 +1428,7 @@ def _build_view(con, league, now, base, history, results, began, watch, release)
     from . import player_research_boxes, player_research_context
     research_boxes, research_context = (_research_inputs(league, pids, injuries, events, now, markets_rows, cur_team)
                                         if history else ({}, {}))
-    kept_games = (board_keep.Games(con, league, now, teams, board_keep.folder(root), hi_dir,
+    kept_games = (board_keep.Games(con, league, now, teams, board_keep.folder(snap_root(base), league), hi_dir,
                                    lambda pid_, trace: player_games(con, league, pid_, now, teams, ev_cache, trace))
                   if history and board_keep.on() and board_read.ready(con) else None)
     view_out = board_view.StreamWriter(root / "board_view.json",       # bv-1 hit rates, streamed per player

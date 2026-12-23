@@ -18,7 +18,7 @@ NEWCOMER = "nba:player:espn:77"
 
 
 def _files(root):
-    out = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file() and p.parent.name != "keep"}
+    out = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
     m = json.loads(out["nba/manifest.json"])
     m["player_context"].pop("build_s", None)
     steps = [x[0] for x in m["build_stage_s"]]
@@ -38,7 +38,7 @@ def world(tmp_path, monkeypatch):
     def check(now, slate="slate kept", games=None):
         clock["now"], n[0] = now, n[0] + 1
         if kept.exists():                                # both start from the same folder (a held prop is logged once, ...)
-            shutil.copytree(kept, tmp_path / f"full{n[0]}", ignore=shutil.ignore_patterns("keep"))
+            shutil.copytree(kept, tmp_path / f"full{n[0]}")
         monkeypatch.setenv("SPORTS_BOARD_KEEP_1223", "0")
         snapshots.build(con, "nba", now=now, base=tmp_path / f"full{n[0]}")
         monkeypatch.setenv("SPORTS_BOARD_KEEP_1223", "1")
@@ -132,7 +132,7 @@ def test_a_game_counts_from_its_start_on_without_a_new_row(world):
 
 def test_what_was_kept_is_not_used_when_it_is_damaged_gone_old_or_from_other_code(world, monkeypatch):
     con, check, root = world
-    keep = root / "keep"
+    keep = board_keep.folder(root.parent, "nba")
     kat = root / "history" / f"{snapshots.safe_name(KAT)}.json"
     check("2026-10-23T21:00:00Z", "slate read in full", "0 of 2")
     for k, damage in enumerate((
@@ -186,7 +186,7 @@ def test_nothing_is_kept_without_the_1217_reader(world, monkeypatch, tmp_path):
     con, _, _ = world
     monkeypatch.setenv("SPORTS_BOARD_READ_1217", "0")
     snapshots.build(con, "nba", now="2026-10-23T21:00:00Z", base=tmp_path / "old")
-    assert not (tmp_path / "old" / "nba" / "keep").exists()
+    assert not board_keep.folder(tmp_path / "old", "nba").exists()
 
 
 # ------------------------------------------------------------------------------------------------- the newest finished read

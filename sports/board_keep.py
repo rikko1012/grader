@@ -4,7 +4,7 @@ Live 2026-12-23: a build took 100-160 s and got a turn every 15-50 minutes. Most
 the current revision of every offer (two index walks over every stored revision, most of it from a disk 10x larger than its
 page cache) and the last 60 games of every player (thousands of stored stat rows each, unchanged since the last final).
 
-SPORTS_BOARD_KEEP_1223 (default on; 0 = every build works everything out again). Kept in <snapshots>/<league>/keep/:
+SPORTS_BOARD_KEEP_1223 (default on; 0 = every build works everything out again). Kept in <SPORTS_DATA_DIR>/snapshots_keep/<league>/:
   slate.bin    which stored rows are the current offers of the slate, and up to which row that was looked at. The next build
                looks only at the rows stored since; every identity touched is then looked up with board_read.heads' own query.
   games.bin    per player: which stored rows his games came from, and where they stand in his history file. The same rows
@@ -348,11 +348,11 @@ def write_bytes(path, data):
 
 # ------------------------------------------------------------------------------------------------- the newest finished read
 @contextmanager
-def pinned(con, wanted):
+def pinned(con):
     """One view of the store until released (or the block ends): yields release(). A writer is never held up (WAL); without
     WAL, or inside a caller's transaction, nothing is held."""
     held = False
-    if wanted and not con.in_transaction and \
+    if not con.in_transaction and \
             str(con.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal":
         con.execute("BEGIN")
         con.execute("SELECT 1 FROM records LIMIT 1").fetchone()          # the view is taken by the first read
@@ -402,5 +402,7 @@ class Watch:
                 raise Newer(f"{plat} read {known}, board held {had}")
 
 
-def folder(root):
-    return Path(root) / "keep"
+def folder(snapshots_root, league):
+    """Beside the snapshots folder, never in it: that one holds what is served, and nothing else."""
+    root = Path(snapshots_root)
+    return root.with_name(root.name + "_keep") / league
