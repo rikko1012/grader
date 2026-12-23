@@ -139,11 +139,17 @@ def test_the_same_answers_as_a_store_that_kept_every_row(monkeypatch, tmp_path, 
     store.put_many(twin, back)                          # half of these lines were archived in the other two stores
     after, want = _reads(twin), _rows(twin, exact=False)
     got = {}
-    for mode in ("1", "0"):
-        monkeypatch.setenv(FLAG, mode)
+    for mode in ("1", "0", "10"):                       # "10": switched 1, 0, 1, 0 ... between passes that share one resume key
         con = _use(monkeypatch, tmp_path, "mode" + mode)
         _fill(con)
-        _drain(con, max_parts=3)
+        for n in range(200):
+            monkeypatch.setenv(FLAG, mode[n % len(mode)])
+            out = archive.run_pass(con, now=NOW, max_parts=3)
+            assert out["error"] is None, out
+            if out["stopped"] == "done" and n >= 4:
+                break
+        monkeypatch.setenv(FLAG, "0")
+        _drain(con)                                     # a full pass finds nothing the short ones skipped for good
         assert con.execute("SELECT COUNT(*) FROM arch_revs").fetchone()[0] > 200
         assert _reads(con) == before
         store.put_many(con, back)
@@ -152,7 +158,7 @@ def test_the_same_answers_as_a_store_that_kept_every_row(monkeypatch, tmp_path, 
                      store.offers(con, league="nfl", platform="kalshi", limit=100000))
         assert archive.verify(con)["bad"] == []
         con.close()
-    assert got["1"] == got["0"]                         # the same rows moved, the same current lists
+    assert got["1"] == got["0"] == got["10"]            # the same rows moved, the same current lists
     twin.close()
 
 

@@ -270,3 +270,25 @@ The file does not shrink: freed pages are reused. Shrinking needs an owner-appro
 - canonical 117 MB/day (16.7 GB): cold offers already move after 72 h, 24 M rows; at most 6.3 M rows are hot. Next:
   measure bytes per kind with `python -m sports.storage_report` on the service before choosing (forecast records and the
   archive's own index are the candidates).
+
+## 12. canonical-room-1222: the archive keeps up, rejected lines stored once (2026-12-22)
+
+canonical.db is the largest file, and the pause cap (section 10) keeps 2 x its size free, so 1 MB there costs 3 MB of room.
+About 533,000 offer rows a day are written (real price changes) and ~400,000 a day left. From Dec 22 a pass had time only for the
+cold rows of the first 1,000,000 index rows, and a few held rows of a rare day kept the saved resume key there: every pass
+read the same rows again. SPORTS_CANONICAL_ROOM_1222 (default on, 0 = the former pass; the two may alternate on one store):
+
+- `archive._drain_room`: batches of 250,000 index rows; parts leave in the order found, so the resume key moves on with every part.
+- `archive._warm`: a part's table and index pages are read on four read-only connections before the write lock is taken
+  (SPORTS_ARCHIVE_WARM_THREADS, 0 = off). Advice only: every failure is ignored. lzma level 3 (about 14 B a row more).
+  File format, manifest, read-back check and delete step are unchanged.
+- `store.quarantine`: a rejected line or record read again unchanged moves `last_seen_at` / `seen_count` of its first row
+  (migration 10, two added columns). Any other change is still a new row. Ops: `feeds.archive.last_pass.quarantine_rows`.
+
+While a pass runs canonical.db-wal can reach ~1 GB; the checkpoint at its end takes it back (Dec 23 04:33Z pass: 991 -> 150 MB).
+A runway date read in between is up to two weeks too early.
+
+**Not built.** Settlement rows (about 54,000 other rows a day, ~2.2 KB each with indexes) stay hot for good and are now the
+largest lasting growth in this file; about 25 readers look only at the hot table, so they need the section 6 rules and their own
+release. Revisions replaced by a newer price of a line still listed also stay hot (one-time ~1.6 GB; api_archive and the board's
+revision ledgers read them there).
