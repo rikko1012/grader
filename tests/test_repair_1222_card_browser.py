@@ -38,7 +38,8 @@ READ = r"""() => {
     tilesN: support ? support.getAttribute('data-n') : null, small, all: text(q('.v3p-top2')),
   };
 }"""
-VERDICT = re.compile(r"agree|leads form|hot form|cautious|model vs form|model \+ form|hit[ -]rate|cleared", re.I)
+WORDING = re.compile(r"hit[ -]rate", re.I)
+BADGE = re.compile(r"^(Model \+ Form Agree|Model Leads Form|Hot Form · Model Cautious|Model vs Form)Grader (\d{1,3}\.\d%) vs L(\d+) ([\d.]+)%( · [+−][\d.]+ proj cushion)?$")
 
 
 def facts(p):
@@ -48,19 +49,19 @@ def facts(p):
 
 def check(f):
     """What must hold in every state of the card."""
-    assert not VERDICT.search(f["all"]), f["all"]
+    assert not WORDING.search(f["all"]), f["all"]
     assert f["strip"]["label"] == "Recent results, streak and cushion vs line"
     assert f["small"] == []
-    assert not any(t[0] == "Avg Rounds" for t in f["tiles"] or [])
+    assert all(t[2].startswith("Whole series") for t in f["tiles"] or [] if t[0] == "Avg Rounds")      # a CS2 row is a series, not a map
     rate = re.search(r"(Over|Under) ([\d.]+) · ([\d.]+)% \((\d+)/(\d+)\)", f["readout"])
     if f["bar"]:
-        assert f["bar"]["cls"] == "v3p-parlay-sig" and f["bar"]["role"] is None          # no tone class, never a live region
-        assert re.fullmatch(r"\d{1,3}\.\d%", f["headline"])                             # the headline prints a chance
-        assert f["bar"]["nums"][0] == f["headline"]                                     # ...and the bar repeats exactly it
-        assert rate and f["bar"]["nums"][1] == rate.group(4) + "/" + rate.group(5)      # the readout's own count, pushes out
-        assert rate.group(1).lower() == f["side"]
-        assert f"{rate.group(1)} {rate.group(2)}" in f["bar"]["text"]
-        assert len(set(f["bar"]["inks"])) == 1                                           # both figures in the plain text ink
+        got = BADGE.match(f["bar"]["text"])
+        assert got and f["bar"]["role"] is None, f["bar"]["text"]                       # the owner's Model vs Form badge, never a live region
+        assert re.fullmatch(r"\d{1,3}\.\d%", f["headline"]) and got.group(2) == f["headline"]      # one chance on the card, not two
+        model, form = float(got.group(2)[:-1]), float(got.group(4))
+        want = ("Model + Form Agree", "is-good") if model >= 55 and form >= 60 else ("Model Leads Form", "is-blue") if model >= 55 and form < 50 \
+            else ("Hot Form · Model Cautious", "is-warn") if model < 53 and form >= 65 else ("Model vs Form", "is-mid")
+        assert (got.group(1), f["bar"]["cls"]) == (want[0], "v3p-parlay-sig " + want[1])
     return rate
 
 
@@ -73,14 +74,16 @@ def test_bar_repeats_the_headline_chance_and_the_readout_count(browser, env, mon
         assert f["bar"], f                                             # this card's headline prints a chance at the offered line
         assert rate
         # the window has pushes: they are named again, and no count has them in it
-        assert re.search(r"Push(es)?, not counted ?[1-9]", f["sum"]), f["sum"]
+        assert re.search(r"Push(es)?, not counted ?[1-9]", f["sum"]), f["sum"]            # (the row is hidden only when there is no push to name)
         hits, decided = int(rate.group(4)), int(rate.group(5))
         assert f["strip"]["active"] == rate.group(3) + "%"             # the pressed window cell prints the readout's own rate
         assert f["strip"]["activeSub"].startswith(f"{hits}/{decided} ")
         window = int(re.search(r"Last (\d+)", f["readout"]).group(1))
         assert decided < window                                         # (the fixture really has pushes in this window)
         for label, _, note in f["tiles"]:
-            if label in ("Home / Away", "Wins / Losses", "Floor / Ceiling", "Volatility"):
+            if label == "Volatility":
+                assert note == f"{hits}/{decided} cleared"             # the readout's own count, pushes out
+            elif label in ("Home / Away", "Wins / Losses", "Floor / Ceiling"):
                 assert note.startswith(f"L{window} "), (label, note)   # each says the window it covers: the one on screen
         if sport == "nba":
             assert any(t[0] == "Home / Away" for t in f["tiles"])
@@ -105,7 +108,7 @@ def test_bar_repeats_the_headline_chance_and_the_readout_count(browser, env, mon
         p.wait_for_selector("#hub-detail .v3p-top2 .v3p-parlay-sig")
         back = facts(p)
         check(back)
-        assert back["bar"]["nums"] == f["bar"]["nums"]
+        assert back["bar"]["text"] == f["bar"]["text"]
         assert p.errors == []
     finally:
         p.context.close()

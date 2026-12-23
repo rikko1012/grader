@@ -112,7 +112,7 @@ def test_card_text_readable_in_every_theme_state(browser, env, monkeypatch, size
                 diag.append(p.evaluate("""(() => { const d = document.getElementById('hub-detail'), a = d.querySelector('#hub-decision [data-hub="detail-add"]') || d.querySelector('#hub-decision');
                   return {sport: '""" + sport + """', top: d.scrollTop, sh: d.scrollHeight, ch: d.clientHeight, add: a ? a.getBoundingClientRect().bottom : null,
                     on: document.documentElement.classList.contains('v3p-dock-on'), dock: !!d.querySelector(':scope > .v3p-dock'), ov: getComputedStyle(d).overflowY}; })()"""))
-                if p.evaluate("document.documentElement.classList.contains('v3p-dock-on') && !!document.querySelector('#hub-detail > .v3p-dock')"):
+                if p.evaluate("document.documentElement.classList.contains('v3p-dock-on') && !!document.querySelector('#hub-detail > .v3p-dock:not(.is-view)')"):
                     docked += 1
                     dock = p.evaluate("""(() => { const d = document.querySelector('#hub-detail > .v3p-dock'), cs = getComputedStyle(d), r = d.getBoundingClientRect();
                       return {bg: cs.backgroundColor, bottom: r.bottom, vh: innerHeight, filter: cs.backdropFilter,
@@ -120,9 +120,8 @@ def test_card_text_readable_in_every_theme_state(browser, env, monkeypatch, size
                     bgc = parse(dock["bg"])
                     assert len(bgc) == 3 or bgc[3] >= 0.99, dock          # opaque: nothing behind it shows through
                     assert (lum(bgc) > 0.5) == want_light, dock
-                    # d6b050a41 (new look): the bar floats just above the bottom navigation, which stays on screen. Still no empty band
-                    # under it, and it never covers the navigation.
-                    assert dock["nav"] is not None and 0 <= dock["nav"] - dock["bottom"] <= 24, dock
+                    # dock-1222: the bar stands on the bottom navigation, which stays on screen: no band between them, never over it.
+                    assert dock["nav"] is not None and abs(dock["nav"] - dock["bottom"]) <= 1, dock
                     low += [dict(x, sport=sport, tab="dock") for x in p.evaluate(PROBE)["low"]]
                     if SHOTS:
                         p.screenshot(path=os.path.join(SHOTS, f"dock-{sport}-{STATE_IDS[STATES.index(state)]}.png"))
