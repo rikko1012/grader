@@ -71,6 +71,7 @@ def nfl_slate(t_fix):
     itself for a far-from-even price with an old time (cap: keeps its own hold). Pick'em rows carry a 2 h old time (never held)."""
     lim = ws.price_max_age_s()
     old = iso(datetime.fromtimestamp(t_fix - 7200, timezone.utc))
+    held = iso(datetime.fromtimestamp(t_fix - 4200, timezone.utc))      # past the limit, not yet off the board (feeds-1223: 90 minutes)
     start = datetime.now(timezone.utc) + timedelta(hours=26)
     events, markets, fc, rows, meta = {}, [], {}, {}, {}
     for g in range(16):
@@ -101,7 +102,7 @@ def nfl_slate(t_fix):
                     group, cross = "fresh", t_fix + lim - 60          # seen a minute ago: fresh for the whole run
                 else:
                     group, cross = "cross", t_fix + CROSS_FROM + (j * 7) % (CROSS_TO - CROSS_FROM + 1)
-                t = old if cross is None else iso(datetime.fromtimestamp(cross - lim, timezone.utc))
+                t = held if cross is None else iso(datetime.fromtimestamp(cross - lim, timezone.utc))
                 q = _q(p, oid, line, fid, t, dict(CAP) if group == "cap" else dict(sig), d=[1.91, 1.91])
                 meta[(p, _rid(q))] = {"kind": "book", "group": group, "cross": cross}
             qs.append(q)

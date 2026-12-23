@@ -548,7 +548,7 @@ class _Reader:
 
 
 def board_key(key):
-    """The journal's name of a board answer's shared key: ("ws_board",) is CS2, ("ws_board", sport) any other, ("ws_book", sport, book)
+    """The journal's name of a board answer's shared key: ("ws_board",) is CS2, ("ws_board", sport) any other, ("ws_book_board", sport, book)
     one app's own tab."""
     return "cs2" if len(key) == 1 else key[1] if len(key) == 2 else key[1] + ":" + key[2]
 

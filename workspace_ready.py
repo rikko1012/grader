@@ -38,11 +38,13 @@ WAIT_NEW_S = 15.0        # a pass waits at most this long for the running board 
 FAIL_S = 5.0
 TURN_S = 4.0             # a background pass lets another sport's finish first for at most this long, then it goes on beside it
 _READY, _RUNNING, _ASKED, _FAILED, _ENDED = {}, {}, {}, {}, {}
+_TRIED = {}              # when the first pass a reader asked for was over (start-1223)
 WAITED = {}              # why a reader had to wait for a board -> how often (admin page)
 _GUARD = threading.Lock()
+ONE = threading.Lock()   # boards-1223: one remake at a time over all sports (league_ready's thread takes it too); no reader waits for it
 _BEHIND = threading.local()
 _KEEP = {s: threading.Lock() for s in SPORTS}    # one hash + compression per new answer, however many readers made it at once
-STATS = {"served": 0, "late": 0, "inline": 0, "refreshed": 0, "same": 0, "errors": 0, "last_s": None}
+STATS = {"served": 0, "late": 0, "carried": 0, "inline": 0, "refreshed": 0, "same": 0, "errors": 0, "last_s": None}
 
 
 def on():
@@ -56,7 +58,7 @@ def warm_on():
 
 def reset():
     with _GUARD:
-        for d in (_READY, _RUNNING, _ASKED, _FAILED, _ENDED, WAITED):
+        for d in (_READY, _RUNNING, _ASKED, _FAILED, _ENDED, _TRIED, WAITED):
             d.clear()
 
 
@@ -117,14 +119,19 @@ def answer(srv, sport, make):
     """-> {"body", "etag", "br"} to send ("br" None = not made here), or None = there is no board."""
     now = time.time()
     _ASKED[sport] = now
-    _cards(srv, sport)
     e = _READY.get(sport)
+    if e is not None:                                   # before the first board there is no card to make ready
+        _cards(srv, sport)
     why = _why_not(srv, sport, e, now)
     if why and _late_ok(e, why, now):
         STATS["late"] += 1
         if now - _ENDED.get(sport, 0) >= LEAST_S and now >= _FAILED.get(sport, 0):
             _start(srv, sport, make)
         return e
+    if e is None:                                       # start-1223: the first minute after a start
+        first = _first(srv, sport, make, now)
+        if first is not None:
+            return first
     if why:
         STATS["inline"] += 1
         WAITED[why] = WAITED.get(why, 0) + 1
@@ -137,6 +144,28 @@ def answer(srv, sport, make):
         _start(srv, sport, make)
     STATS["served"] += 1
     return e
+
+
+def _first(srv, sport, make, now):
+    """No answer made by this process yet. The last process's answer (board_handoff, by its own rules) while one pass makes the first own
+    one, else the reader waits for that pass a few seconds (board_handoff.NotYet: "ask again in a moment"). None = that pass is over and
+    kept nothing, or the switch is off: the reader takes the path of before."""
+    import board_handoff
+    if not board_handoff.on() or now - _TRIED.get(sport, 0) < LEAST_S or now < _FAILED.get(sport, 0):
+        return None
+    _start(srv, sport, make, first=True)
+    got = board_handoff.first(sport, now)
+    if got is not None:
+        STATS["carried"] += 1
+        return got
+    with _GUARD:
+        run = _RUNNING.get(sport)
+    if run is not None:
+        STATS["inline"] += 1
+        WAITED["none yet"] = WAITED.get("none yet", 0) + 1
+        board_handoff.wait_first(run)
+    e = _READY.get(sport)
+    return e if _why_not(srv, sport, e, time.time()) is None else None
 
 
 def _cards(srv, sport):
@@ -182,32 +211,39 @@ def keep(srv, sport, body, snap, listing, src):
         __import__("live_lines").note(sport, body, etag)      # live-1223: what changed since the last one, for the pages that hold it
     except Exception:                                   # noqa: BLE001 - never the board's problem
         STATS["errors"] += 1
+    import board_handoff
+    board_handoff.drop(sport)
     return e
 
 
-def _start(srv, sport, make):
+def _start(srv, sport, make, first=False):
     with _GUARD:
         if sport in _RUNNING:
             return False
-        _RUNNING[sport] = token = object()
+        _RUNNING[sport] = token = threading.Event()     # set when the pass is over (_run)
     try:
         ctx = contextvars.copy_context()
-        threading.Thread(target=ctx.run, args=(_run, srv, sport, make, token), name="board-ready", daemon=True).start()
+        threading.Thread(target=ctx.run, args=(_run, srv, sport, make, token, first), name="board-ready", daemon=True).start()
     except BaseException:                               # no thread under load: the kept answer stands, the next reader tries again
         with _GUARD:
             _RUNNING.pop(sport, None)
+        token.set()
         return False
     return True
 
 
-def _run(srv, sport, make, token):
+def _run(srv, sport, make, token, first=False):
     try:
         with background_turn.turn(TURN_S):
             refresh(srv, sport, make)
     finally:
+        if first:                                       # not a refresh: the next one is due by the answer's own age
+            _ENDED.pop(sport, None)
+            _TRIED[sport] = time.time()
         with _GUARD:
             if _RUNNING.get(sport) is token:
                 _RUNNING.pop(sport, None)
+        token.set()
 
 
 def behind():
@@ -229,10 +265,11 @@ def refresh(srv, sport, make):
             while time.time() < stop and ws._SNAP[sport]["at"] <= seen:
                 time.sleep(0.05)
         src = _sources(sport, time.time())                    # read before the build: a change meanwhile is a mismatch later
-        body, snap, listing = make(srv, sport)
-        if body is None:
-            raise ValueError("no board")
-        keep(srv, sport, body, snap, listing, src)
+        with ONE:
+            body, snap, listing = make(srv, sport)
+            if body is None:
+                raise ValueError("no board")
+            keep(srv, sport, body, snap, listing, src)
         STATS["refreshed"] += 1
         STATS["last_s"] = round(time.time() - t0, 2)
         return True
@@ -258,16 +295,16 @@ def warm_once(srv, make, now=None):
         with _GUARD:
             if sport in _RUNNING:
                 continue
-            _RUNNING[sport] = token = object()
+            _RUNNING[sport] = token = threading.Event()
         _run(srv, sport, make, token)
+        done.append(sport)
+    for sport in done:                                              # after every board: pictures, then the cards opened from one
         try:
             import img_index
             with background_turn.turn(TURN_S):
                 img_index.index(srv, sport, wait=True)
         except Exception:                                           # noqa: BLE001 - pictures are optional
             pass
-        done.append(sport)
-    for sport in done:                                              # after every board: a card is opened from one
         _cards(srv, sport)
     return done
 
@@ -279,6 +316,11 @@ def state(srv):
     return {"on": on(), "warm": warm_on(), **STATS, "waited": dict(WAITED), "without_prices": dict(sq.BARE),
             "kept": {s: {"age_s": round(now - e["at"]), "board_age_s": round(now - e["snap_at"]), "ends_in_s": round(_end(srv, e) - now),
                          "servable": _why_not(srv, s, e, now) or "yes"} for s, e in list(_READY.items())}}
+
+
+def first_made(srv):
+    """Every board this module keeps has had its first pass since the start (made, or tried and failed)."""
+    return not warm_on() or all(s in _READY or s in _ENDED or s in _TRIED for s in SPORTS)
 
 
 def warm_forever(srv, make, sleep=time.sleep):

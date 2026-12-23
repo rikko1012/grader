@@ -142,6 +142,17 @@ POLISH_PARTS = {"member.css": ("bell.css",), "member.js": ("bell.js", "page-tour
 # that track at "0" the member bundles are the earlier bytes.
 DISTINCT_PARTS = ("distinct.css", "distinct.js")
 
+# cards-1223 (owner 2026-12-23: "our cards should look better with better data than this our form cards are in the right direction"): the
+# phone board's own card (web/upgrade-hub.js phoneCard), its sheet and the compact phone head. The page's head script marks the page, the
+# hub draws the card only on a marked page, and the sheet is the member bundle's own part. SCOUT_CARDS_1223=0 (read per request, no
+# deploy) sends neither: the page, both bundles and every card are then the earlier ones.
+CARDS_PART = "cards-1223.css"
+
+
+def cards_on():
+    """The phone board's card of 2026-12-23: ON unless SCOUT_CARDS_1223=0 / false / off / no."""
+    return os.environ.get("SCOUT_CARDS_1223", "1").strip().lower() not in ("0", "false", "off", "no")
+
 
 def _distinct_on():
     import distinct_api
@@ -166,6 +177,8 @@ def bundle(name):
         parts = tuple(parts) + (("book-lines" + name[6:],) if card_books.on() else ())
         import live_lines                               # live-1223 (SCOUT_LIVE_LINES): moved lines on open pages in seconds
         parts = parts + (("live-lines" + name[6:],) if live_lines.on() else ())
+    if name == "member.css" and cards_on():            # cards-1223
+        parts = tuple(parts) + (CARDS_PART,)
     # --- changelog-bell-1220 (SCOUT_WB_POLISH, server DEFAULT_ON): bell + What's new + Share to Discord + page tours, last ---
     if name in POLISH_PARTS and os.environ.get("SCOUT_WB_POLISH", "").strip() == "1":
         parts = tuple(parts) + POLISH_PARTS[name]
@@ -195,7 +208,8 @@ def head(name):
     stem, sport = PAGES[name]
     lay = card_layout()
     return (b'<script>(function(){var r=document.documentElement,t=null;window.scoutV3=true;'
-            + (b"window.scoutCardDefault='" + lay.encode() + b"';" if lay != "1" else b"") +
+            + (b"window.scoutCardDefault='" + lay.encode() + b"';" if lay != "1" else b"")
+            + (b"r.dataset.pgCards='1';" if stem == "member" and cards_on() else b"") +
             b"try{t=localStorage.getItem('scout-theme');}catch(e){}if(t==='light'||t==='dark')r.dataset.theme=t;})();</script>"
             b'<link rel="stylesheet" href="/v3/' + stem.encode() + b'.css">'
             # ct-1204 (card speed): the layout-3 card's two fonts load with the page, not on the first card open (a late swap re-flows it)
@@ -218,7 +232,7 @@ def page(body, name):
     """The v3 copy of a page's bytes (already upgraded or not). Memoised per body OBJECT, as upgrade_page is (and per sport list on
     the landing page, two env reads)."""
     sp = sports_on() if name == "landing" else ""
-    key = (id(body), name, sp, card_layout())
+    key = (id(body), name, sp, card_layout(), cards_on())
     hit = _PAGE.get(key)
     if hit is not None and hit[0] is body:
         return hit[1]

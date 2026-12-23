@@ -904,12 +904,12 @@
      }
      return '—';
    }
-   function matchRankIndex(rows){
+   function matchRankIndex(rows,avgOf=r=>meta(r).avg){
      const buckets=new Map();
      for(const r of rows){
        const ev=r.event?.id, st=r.market?.stat, per=r.market?.period, pk=playerKey(r);
        if(!ev||!st||!per||!pk)continue;
-       const m=meta(r);
+       const m={avg:avgOf(r)};
        const val=finite(m.avg)&&m.avg>=0?m.avg:finite(r.scout?.projection)&&r.scout.projection>=0?r.scout.projection:finite(r.offer?.line)&&r.offer.line>=0?r.offer.line:null;
        if(val==null)continue;
        const basis=finite(m.avg)&&m.avg>=0?'L10 avg':finite(r.scout?.projection)&&r.scout.projection>=0?'projection':'line';
@@ -944,6 +944,38 @@
        const ev=r.event?.id, st=r.market?.stat, per=r.market?.period, pk=playerKey(r);
        return ev&&st&&per&&pk?out.get(r.sport+'|'+ev+'|'+st+'|'+per+'|'+pk)||null:null;
      };
+   }
+   /* cards-1223: what the phone board's card prints beside Grader's own numbers - the recent run, what the opponent allows, the team's
+      price to win, the player's place in this match. This file's own helpers, so the card and the Form view never disagree. The two
+      shared documents are read once per sport on screen, never per card; an index is built once per document or board revision. */
+   const CARD_ODDS_MS=240000, CARD_INDEX_MS=1800000, cardSports=new Set(), allowedBy=new WeakMap(), placeBy=new WeakMap();
+   const matchKey=r=>r.event?.id+'|'+r.market?.stat+'|'+r.market?.period;
+   function placeOf(r){
+     const recs=R.boards[r.sport]?.recs;if(!recs)return null;
+     let at=placeBy.get(recs);
+     if(!at||at.size!==pool.length||at.hits!==R.hitsAt){
+       at={size:pool.length,hits:R.hitsAt,rows:new Map(),done:new Map()};
+       for(const q of pool){if(q.sport!==r.sport)continue;const id=matchKey(q),group=at.rows.get(id);if(group)group.push(q);else at.rows.set(id,[q]);}
+       placeBy.set(recs,at);
+     }
+     const id=matchKey(r);
+     if(!at.done.has(id))at.done.set(id,matchRankIndex(at.rows.get(id)||[],q=>trend(q,R.hits).avg10??null));
+     return at.done.get(id)(r);
+   }
+   function card(r){
+     const sp=r.sport;
+     if(allowed().includes(sp)&&(H.sport===sp||cardSports.has(sp)||cardSports.size<4)){
+       cardSports.add(sp);request(oddsPath(sp),CARD_ODDS_MS);request('research-index?sport='+encodeURIComponent(sp),CARD_INDEX_MS);
+     }
+     const t=trend(r,R.hits), c=archiveFor(sp), out={avg:t.avg10??null,streak:t.run||null,run:t.run_side||'',win:M.win(r,team(r)),match:placeOf(r),allowed:null};
+     if(c?.defense){
+       let by=allowedBy.get(c);
+       if(!by)allowedBy.set(c,by={roles:new Set(c.defense.map(x=>x[8])),read:new Map()});
+       const read=role=>{if(!by.roles.has(role))return null;if(!by.read.has(role))by.read.set(role,D.clubIndex(c,role));return by.read.get(role)(r);};
+       const x=(r.player.role&&read(r.player.role))||read('');
+       if(x)out.allowed={rate:x[2],mean:x[5],rank:x[6],total:x[7],unit:c.unit,role:x[8]||''};
+     }
+     return out;
    }
    function formView(){
      if(!list.length)return noLines();
@@ -1007,7 +1039,7 @@
      const q=r.offer[sd], offer=finite(q.ask)&&q.ask>0&&q.ask<1?fix(100*q.ask,1)+'¢ ask':
        finite(q.price)&&q.price>1?'Decimal '+fix(q.price,2):
        finite(q.payout)&&r.offer.platform==='underdog'?'Payout ×'+fix(q.payout,2):'';
-     return line+(offer?'<small>'+e(offer)+'</small>':'')+'<div class="rx-track">'+(g?'<b>'+e(g)+(stakeNote(r)?' · 0U':'')+'</b> ':'')+(p!=null?pct(p)+' model':offer?'':'Line only')+'</div>'+
+     return line+(offer?'<small>'+e(offer)+'</small>':'')+'<div class="rx-track">'+(g?'<b>'+e([g,stakeNote(r)].filter(Boolean).join(' · '))+'</b> ':'')+(p!=null?pct(p)+' model':offer?'':'Line only')+'</div>'+
        (edge!=null?'<small class="'+sign(edge)+'">'+plus(100*edge)+' pts vs BE</small>':'')+
        (cost!=null?'<small>'+pct(cost)+' BE'+(v?.ev!=null&&Math.abs(v.be-cost)<=.00051?' · '+plus(100*v.ev)+'% EV':'')+'</small>':'')+
        (category(r)==='standard'?'':'<small>'+e(kinds[category(r)])+'</small>');
@@ -1110,7 +1142,7 @@
      const r=x.r;
      return button('open',avatar(r,30)+'<span>'+text(r.player.name,[r.offer.platform_label||r.offer.platform,r.market.period_label||r.market.period].filter(Boolean).join(' · '),r.offer.platform)+'</span>'+
         '<strong>'+e(x.side==='under'?'Under':'Over')+' '+e(r.offer.line)+'<small>'+e(r.market.stat_label||r.market.stat)+'</small></strong>'+
-        '<b class="rx-grade-seal">'+e(x.letter)+(stakeNote(r)?'<small>0U</small>':'')+'</b>',key(r),'class="rx-leading-prop"');
+        '<b class="rx-grade-seal">'+e(x.letter)+(stakeNote(r)?'<small>'+e(stakeNote(r))+'</small>':'')+'</b>',key(r),'class="rx-leading-prop"');
    }
    function gameCard(k,rs,d,insight){
      const r=rs[0], ev=r.event,p=team(r),apps=[...new Map(rs.map(x=>[x.offer.platform,x.offer.platform_label||x.offer.platform])).entries()];
@@ -1258,7 +1290,8 @@
    let crowdMode='',room;
    try{room=W.ScoutRoom?.create({...env,key,root:area});}catch{/* the aggregate works without the optional room */}
    const showCount=n=>n>50?'≈'+Math.round(n/5)*5:String(n);
-   const stakeNote=r=>r?.scout?.units===0||r?.scout?.units_model===0||r?.scout?.no_stake?'0U':'';
+   /* the stake the board prints for the line (board.js stakeOf), so one line never shows two stakes */
+   const stakeNote=r=>{const u=W.ScoutV3?.stakeOf?.(r);return u!=null?u+'U':r?.scout?.units===0||r?.scout?.no_stake?'0U':'';};
    function crowdView(){
      request('community',90000);
      const d=data('community');
@@ -1439,7 +1472,7 @@
        const o=q.offer,k=key(q),sd=M.pick(q),grade=M.grade(q,sd,currentTime),val=M.chance(q,sd,currentTime),kind=category(q);
        const name=o.platform_label||display(o.platform);
        const tag=kind==='standard'?'':(M.kind(q)==='standard'?'Multiple lines':C.lineLabel?.(q)||kind);
-       const md=val!=null?(sd==='over'?'Over ':'Under ')+pct(val)+(grade?' · '+grade+(stakeNote(q)?' · 0U':''):''):'';
+       const md=val!=null?(sd==='over'?'Over ':'Under ')+pct(val)+(grade?' · '+grade+(stakeNote(q)?' · '+stakeNote(q):''):''):'';
        const checked=Date.parse(o.seen_at), recency=finite(checked)&&currentTime>=checked?stamp(o.seen_at):'';
        const sub=[tag,md,recency?'Checked '+recency:''].filter(Boolean).join(' · ');
        return button('open','<span>'+bookLogo(o.platform)+e(name)+'</span><b>'+e(o.line)+'</b><span>'+sideCell(q,'over')+'</span><span>'+sideCell(q,'under')+
@@ -1723,7 +1756,7 @@
    return {matches,prepare,sorted,paint,home,sport,route,clear,resetOrder,exchange,bookLogo,clean:M.clean,resetUI:removeExtras,active:()=>active,
      snapshot:()=>M.clean(f),restore:x=>{update(x);page=0;},apps:()=>({order,hide,density,inlineLook}),desktopTile,
      tileLabel:()=>inlineLook==='none'?'':'<span class="rx-inline-title">'+(inlineLook==='form'?'Recent form':'Lines · Start')+'</span>',
-     setApps,ordered,preference,gradeLink,startBoard,sportPriority,awaitingDiscovery:()=>discovery&&entry.pending,pane:()=>pane};
+     setApps,ordered,preference,gradeLink,card,startBoard,sportPriority,awaitingDiscovery:()=>discovery&&entry.pending,pane:()=>pane};
  }
  // Register the optional mark with the shared shell. Its base board also ships without research.
  if (W.ScoutV3) W.ScoutV3.bookLogo=bookLogo;

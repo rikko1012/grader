@@ -1694,6 +1694,7 @@ def get_me(h, srv, q, member, scratch, name):
     welcome = not scratch and member and iphone_welcome.eligible("/", "", getattr(h, "headers", {}).get("User-Agent"))
     expansion = [s for s in ('soccer', 'tennis') if os.getenv(f'SCOUT_{s.upper()}_ENABLED') == '1']
     sports, new = access(h, srv, q), {}
+    __import__("league_ready").used()                   # boards-1223: the app was opened, a league is tapped next
     discovery_pending = False
     if _new_on():
         # ns-member-1: a switched-on new sport is listed (tab + label) only while its snapshot is current and not empty - never an
@@ -1843,10 +1844,7 @@ def get_book_board(h, srv, q, member, scratch, name):
         st, body = workspace_books.cut_page(srv, sport, pid, int(cur))
         return h.send(st, _member_tab(sport, f"{pid}#{cur}", st, body), "application/json")
     st, body = workspace_books.board(srv, sport, pid)
-    import live_lines
-    if live_lines.on() and _v3_request(h):               # live-1223: one ETag and one compressed copy a build, and its changes
-        return h.send_shared(("ws_book", sport, pid), st, _member_tab(sport, pid, st, body), keep=60)
-    return h.send(st, _member_tab(sport, pid, st, body), "application/json")
+    return h.send_shared(("ws_book_board", sport, pid), st, _member_tab(sport, pid, st, body))     # boards-1223: compressed once, for all
 
 
 def _member_tab(sport, book, st, body):
@@ -2173,6 +2171,15 @@ def get_board(h, srv, q, member, scratch, name):
     sport = _sport_q(h, srv, q)
     if sport is None:
         return h.send(404, {"error": "not found"})
+    import league_ready
+    if sport in league_ready.SPORTS and league_ready.on() and _v3_request(h):         # boards-1223: every other league's, kept ready
+        import board_handoff
+        try:
+            got = league_ready.answer(srv, sport, _ready_board)
+        except board_handoff.NotYet:
+            return _again(h)
+        return h.send(503, {"error": "board_unavailable"}) if got is None else league_ready.send(h, srv, got)
+    league_ready.used()
     if sport == "cs2":
         before = _first_before(h, sport)
         snap = snapshot(srv)
@@ -2181,12 +2188,24 @@ def get_board(h, srv, q, member, scratch, name):
         body = _member_body(sport, snap["body"], snap)
         _first_note(srv, sport, body, snap, before)
         return h.send_shared(("ws_board",), 200, _priced_body(h, sport, snap, body), keep=60)
+    import board_handoff
     import workspace_ready
     if sport in workspace_ready.SPORTS and workspace_ready.on() and _v3_request(h):   # speed-1222: the finished answer, kept ready
-        got = workspace_ready.answer(srv, sport, _league_board)
+        try:
+            got = workspace_ready.answer(srv, sport, _league_board)
+        except board_handoff.NotYet:
+            return _again(h)
         if got is None:
             return h.send(503, {"error": "board_unavailable"})
         return h.send_shared(("ws_board", sport), 200, got["body"], keep=60, **({"made": (got["etag"], got["br"])} if got["br"] else {}))
+    v3 = _v3_request(h)
+    if sport not in ("nba", "nfl", "lol", "dota"):      # start-1223: the first board of a sport after a start
+        try:
+            got = board_handoff.early(srv, sport, lambda: _adapter(sport).snapshot(srv, sport), carried=v3)
+        except board_handoff.NotYet:
+            return _again(h)
+        if got is not None:
+            return h.send_shared(("ws_board", sport), 200, got["body"], keep=60, made=(got["etag"], got["br"]))
     before = _first_before(h, sport)
     snap = _adapter("lol").snapshot(srv) if sport == "lol" else _adapter(sport).snapshot(srv, sport)
     if sport in ("nba","nfl"):
@@ -2201,7 +2220,10 @@ def get_board(h, srv, q, member, scratch, name):
         return h.send(503, {"error": "board_unavailable"})
     body = _member_body(sport, snap["body"], snap)
     _first_note(srv, sport, body, snap, before)
-    return h.send_shared(("ws_board", sport), 200, _priced_body(h, sport, snap, body), keep=60)
+    body = _priced_body(h, sport, snap, body)
+    if v3 and sport not in ("nba", "nfl", "lol", "dota"):
+        board_handoff.note(sport, body, snap)
+    return h.send_shared(("ws_board", sport), 200, body, keep=60)
 
 
 def _first_before(h, sport):
@@ -2229,6 +2251,9 @@ def _first_board(srv, sport):
     import workspace_ready
     if sport in workspace_ready.SPORTS and workspace_ready.on():
         return workspace_ready.refresh(srv, sport, _league_board)            # ends in keep(), which notes the body
+    import league_ready
+    if sport in league_ready.SPORTS and league_ready.on():                   # the finished answer kept there notes its body too
+        return league_ready.refresh(srv, sport, _ready_board, _league_snapshot)
     before = _first_before(None, sport)
     if sport in ("nba", "nfl"):
         import workspace_listings
@@ -2238,7 +2263,7 @@ def _first_board(srv, sport):
             return None
         _first_note(srv, sport, _member_body(sport, (listing or snap)["body"], snap), snap, before, (listing or {}).get("stop"))
         return True
-    snap = snapshot(srv) if sport == "cs2" else _adapter("lol").snapshot(srv) if sport == "lol" else _adapter(sport).snapshot(srv, sport)
+    snap = _league_snapshot(srv, sport)
     if snap is None:
         return None
     _first_note(srv, sport, _member_body(sport, snap["body"], snap), snap, before)
@@ -2291,6 +2316,30 @@ def get_board_first(h, srv, q, member, scratch, name):
     if srv.accepts_gzip(accept):
         return h.send(200, board_first.gzipped(e), headers={**head, "Content-Encoding": "gzip"})
     return h.send(200, e["raw"], headers=head)
+
+
+def _again(h):
+    """The board is being made for the first time since the start: the page asks again by itself after Retry-After."""
+    import board_handoff
+    return h.send(503, {"error": "board_starting"}, headers={"Retry-After": str(board_handoff.RETRY_S)})
+
+
+def _league_snapshot(srv, sport):
+    return snapshot(srv) if sport == "cs2" else _adapter("lol").snapshot(srv) if sport == "lol" else _adapter(sport).snapshot(srv, sport)
+
+
+def _ready_board(srv, sport):
+    """(board body, its snapshot) of any league beside NBA / NFL as a v3 member reads it; (None, None) with no board. get_board's own
+    steps in the same order, each waited for: nobody reads it before it is whole (league_ready)."""
+    import workspace_ready
+    snap = _league_snapshot(srv, sport)
+    if snap is None:
+        return None, None
+    if sport in ("cs2", "lol"):
+        snap = dict(snap)                               # their one snapshot slot is overwritten in place by the next build
+    body = grade_every.board_body(sport, _held_body(sport, snap["body"], snap), wait=True)
+    return grade_every.tail_body(sport, body, _with_comparison(sport, snap, body, workspace_ready.LEAD_S if workspace_ready.behind() else 0.0),
+                                 wait=True), snap
 
 
 def _league_board(srv, sport):

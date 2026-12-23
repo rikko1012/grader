@@ -129,6 +129,12 @@ _STAT_PREFIX = {"1H ": "first_half", "2H ": "second_half", "1Q ": "q1", "2Q ": "
 _PP_VARIANT = {"standard": "standard", "goblin": "goblin", "demon": "demon"}
 
 
+def _pp_combo(player, game, name, stat):
+    teams = ((game.get("metadata") or {}).get("game_info") or {}).get("teams") or {}
+    return pp_wager.is_combo(player.get("combo"), name, player.get("team"), (teams.get("away") or {}).get("abbreviation"),
+                             (teams.get("home") or {}).get("abbreviation"), stat)
+
+
 def pp_offers(body, lg, observed_at, resolver=None) -> Batch:
     fam, league = FAMILY[lg["key"]], lg["key"]
     b = Batch()
@@ -147,7 +153,8 @@ def pp_offers(body, lg, observed_at, resolver=None) -> Batch:
         if a.get("in_game") or a.get("is_live") or a.get("status") not in (None, "pre_game"):
             b.q("offer", "prizepicks", key, "in_game_or_not_pre_game", {"status": a.get("status")})
             continue
-        if player.get("combo") or (ptype and ptype != "Single Stat"):
+        if ((player.get("combo") and _pp_combo(player, inc.get(("game", rid("game")), {}), name, stat_label))
+                or (ptype and ptype != "Single Stat")):
             b.q("offer", "prizepicks", key, "multi_player_or_non_single_stat", {"projection_type": ptype})
             continue
         if line is None or not name or not start:
