@@ -11,6 +11,8 @@ import sys
 import threading
 import time
 
+import short_turns
+
 STEP_S = 1.0
 BUSY = 0.25                              # a thread counts as working from this share of the time between two looks
 KEYS = 3000                              # different places in the code / routes remembered
@@ -233,7 +235,7 @@ def view(top=60):
                         for m in list(MINUTES)[-40:]],
             "routes": [{"route": k, "answers": n, "mean_ms": round(ms / n), "worst_ms": round(worst), "over_1500_ms": slow, "cpu_ms": round(c / n, 1)}
                        for k, (n, ms, worst, slow, c) in routes],
-            "slow": list(SLOW)[-60:]}
+            "slow": list(SLOW)[-60:], "turns": short_turns.stats()}
 
 
 def run_forever(sleep=time.sleep):

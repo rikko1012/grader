@@ -196,3 +196,32 @@ def test_a_rebuild_without_room_stays_asked_for_and_the_board_goes_on(con, tmp_p
         worker.build_loop()
     assert len(done) == builds and (tmp_path / "board.json").exists()
     assert bool(store.get_meta(con, "dirty")) == (builds == 0) and worker.ROOM["waited"] == (0 if builds else 1)
+
+
+# ---------------------------------------------------------------- one helper job at a time
+def test_a_rebuild_waits_while_another_helper_job_runs_and_the_board_goes_on(con, tmp_path, monkeypatch):  # noqa: F811
+    import membudget
+    monkeypatch.setattr(membudget, "process_memory", lambda: {})
+    other = membudget.take_turn("dota-pass", 350)
+    done = []
+    for how in ("busy", "free"):
+        if how == "free":
+            other.release()
+        with worker.turn("lol-build") as mine:
+            done.append(mine)
+    assert done == [False, True] and membudget.jobs()["lol-build"]["state"] == "idle"
+    export = type("E", (), {"export": staticmethod(lambda c: {"games": 1})})
+    monkeypatch.setattr(worker, "STATE", dict(worker.STATE))
+    store.set_meta(con, "export_pending", {"since": store.now_iso(), "tries": 0, "next": 0})
+    other = membudget.take_turn("learning", 500)
+    assert worker.export_step(con, export) is None and store.get_meta(con, "export_pending")["tries"] == 0      # still asked for
+    other.release()
+    assert worker.export_step(con, export) == {"games": 1} and store.get_meta(con, "export_pending") is None
+
+
+def test_the_first_rebuild_after_a_start_comes_when_the_site_is_warm(con, monkeypatch):  # noqa: F811
+    assert worker.first_build_s(con) == 300                                  # nothing built yet
+    store.set_meta(con, "built_at", "2026-12-23T00:00:00Z")
+    assert worker.first_build_s(con) == 900
+    monkeypatch.setenv("SCOUT_QUIET_START", "0")
+    assert worker.first_build_s(con) == 300
