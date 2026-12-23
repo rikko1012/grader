@@ -2398,6 +2398,9 @@
     box.dataset.v3side = sideOf(r, st) || '';        /* chart colours: green = went the side on screen, red = missed it (owner 2026-12-04) */
     var strip0 = box.querySelector(':scope > .v3p-tabs3 > .v3p-tabs3__in'), left0 = strip0 ? strip0.scrollLeft : 0;
     var aboveTabs = dec || lead;
+    /* bl-1222 (book-lines.js): every book's line, right under the selected line */
+    var books = V.bookLines && head.__v3Card ? V.bookLines(r, head.__v3Card, side, toText, schedule) : '';
+    if (books) aboveTabs = put(box, 'v3p-lines', books, aboveTabs); else drop(box, 'v3p-lines');
     if (panels.markets) aboveTabs = put(box, 'v3p-market-links', panels.markets, aboveTabs);
     else drop(box, 'v3p-market-links');
     var tabs = put(box, 'v3p-tabs3', tabs3Html(box, r, cur, g, panels), aboveTabs);

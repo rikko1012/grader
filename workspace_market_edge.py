@@ -46,6 +46,8 @@ SHORT = {"prizepicks": "PP", "underdog": "UD", "fanduel": "FD", "betrivers": "BR
          "bet365": "365", "sleeper": "SL", "dabble": "DB",
          "splash": "SP", "epick": "EP", "hotstreak": "HS"}
 ESPORTS_WHY = "Sportsbooks price only the match winner for this game, not player props, so there is no books' chance to compare."
+ESPORTS = ("cs2", "lol", "dota", "valorant", "cod")
+WHY_SPORT = "Market edge is measured on NBA and NFL lines."
 WHY = {
     "type": "No fixed per-pick payout is published for this line type, so there is nothing to measure it against.",
     "one": "One side only: the books' chance needs both sides of the line.",
@@ -520,9 +522,15 @@ def build(srv, sport, now=None):
     recs, s = wb.records(srv, sport)
     if recs is None:
         return 503, {"error": "board_unavailable"}
+    props = best_lines(srv, sport, recs, s, now)
+    import card_books                                     # bl-1222: the board's count and best line are the card's own
+    if card_books.on():
+        idx = card_books.index(srv, sport)
+        if idx:
+            props = card_books.summarise(props, idx, now)
     doc = {"sport": sport, "as_of": wb._iso(now), "min_books": MIN_BOOKS, "gap_min": GAP_MIN,
-           "why": None if sport in MARKET_SPORTS else ESPORTS_WHY,
-           "rows": edges(srv, sport, recs, now), "props": best_lines(srv, sport, recs, s, now)}
+           "why": None if sport in MARKET_SPORTS else ESPORTS_WHY if sport in ESPORTS else WHY_SPORT,
+           "rows": edges(srv, sport, recs, now), "props": props}
     return 200, doc
 
 

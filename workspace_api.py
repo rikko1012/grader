@@ -1685,6 +1685,7 @@ def get_me(h, srv, q, member, scratch, name):
     import research_pool
     import workspace_alerts
     import workspace_market_edge
+    import card_books
     welcome = not scratch and member and iphone_welcome.eligible("/", "", getattr(h, "headers", {}).get("User-Agent"))
     expansion = [s for s in ('soccer', 'tennis') if os.getenv(f'SCOUT_{s.upper()}_ENABLED') == '1']
     sports, new = access(h, srv, q), {}
@@ -1731,6 +1732,7 @@ def get_me(h, srv, q, member, scratch, name):
                                         if research_pool.enabled() and _v3_request(h) else {}),
                                      **({"pickem_ev": True} if os.getenv("SCOUT_PICKEM_EV", "").strip() == "1" else {}),
                                      **(workspace_market_edge.features() if workspace_market_edge.enabled() else {}),
+                                     **(card_books.features() if card_books.on() else {}),   # bl-1222: rollback SCOUT_BOOKS_ON_CARDS=0
                                      **({"board_h2h": _board_columns(srv)} if workspace_h2h.board_enabled() else {})}})
 
 
@@ -2020,6 +2022,12 @@ def get_market_edge(h, srv, q, member, scratch, name):
     if st != 200:
         return h.send(503, {"error": "market_edge_unavailable"})
     return h.send_shared(("ws_market_edge", sport), 200, body, keep=60)
+
+
+def get_card_lines(h, srv, q, member, scratch, name):
+    """bl-1222: every book's line for one prop, for the player card (card_books; the price detail the board does not carry)."""
+    import card_books
+    return card_books.get(h, srv, _sport_q(h, srv, q), q.get("prop"))
 
 
 def get_alert_delivery(h, srv, q, member, scratch, name):
@@ -4400,7 +4408,7 @@ def post_report_problem(h, srv, q, member, scratch, name, n):
 GET = {"game-books": get_game_books, "me": get_me, "board": get_board, "line": get_line, "mine": get_mine, "results": get_results, "state": get_state, "rules": get_rules,
        "diagnostics": get_diagnostics, "hits": get_hits, "stated": get_stated, "alert-delivery":get_alert_delivery,
        "market-tools":get_market_tools, "grade-review":get_grade_review, "generate": get_generate, "build-games": get_build_games, "ev-slips": get_ev_slips, "auto-slips": get_auto_slips, "market-slips": get_market_slips, "book-board": get_book_board,
-       "sport-lines": get_sport_lines, "book-lines": get_book_lines, "pickem-ev": get_pickem_ev, "market-edge": get_market_edge,
+       "sport-lines": get_sport_lines, "book-lines": get_book_lines, "pickem-ev": get_pickem_ev, "market-edge": get_market_edge, "card-lines": get_card_lines,
        "market-column": get_market_column}
 POST = {"recheck": post_recheck, "track": post_track, "state": post_state, "alert-delivery":post_alert_delivery,
         "book-line":post_book_line, "slip-advice": post_slip_advice}

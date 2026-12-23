@@ -1,0 +1,40 @@
+/* bl-1222: the card's Lines block. The card's own type, colours and hairlines; a table without boxes. Rows are 48 px. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-lines{min-width:0;margin:14px 16px 0;padding:0;border:0;background:none;box-shadow:none}
+@container v3card (min-width:900px){html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-lines{grid-column:2;margin:0}}
+html[data-ui-v3] #u-hub #hub-detail .bl{margin:0;padding:0;border:0;background:none;box-shadow:none;color:var(--c-text);font:400 13px/1.35 var(--c-body)}
+html[data-ui-v3] #u-hub #hub-detail .bl header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0;padding:0;border:0;background:none}
+html[data-ui-v3] #u-hub #hub-detail .bl h4{margin:0;padding:0;text-transform:none;font:600 17px/1.3 var(--c-head);letter-spacing:-.01em;color:var(--c-text)}
+html[data-ui-v3] #u-hub #hub-detail .bl header span{font:400 13px/1.3 var(--c-body);color:var(--c-muted);font-variant-numeric:tabular-nums}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-say{margin:3px 0 0;font:500 15px/1.4 var(--c-body);color:var(--c-text)}
+html[data-ui-v3] #u-hub #hub-detail .bl h5{margin:14px 0 2px;font:500 13px/1.4 var(--c-body);color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail .bl ul{list-style:none;margin:0;padding:0}
+html[data-ui-v3] #u-hub #hub-detail .bl li+li{border-top:1px solid var(--c-line)}
+html[data-ui-v3] #u-hub #hub-detail .bl :is(.bl-row,.bl-cols){display:grid;grid-template-columns:minmax(0,1fr) 42px 50px 56px 56px;gap:0 4px;align-items:center}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-cols{margin-top:10px;padding:0 0 6px;border-bottom:1px solid var(--c-line2);font:400 11px/1.3 var(--c-body);color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-cols span:not(:first-child),html[data-ui-v3] #u-hub #hub-detail .bl .bl-row>:not(.bl-bk){text-align:right}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-row{position:relative;width:100%;min-height:48px;margin:0;padding:6px 0;border:0;border-radius:0;background:none;box-shadow:none;color:var(--c-text);font:500 14px/1.25 var(--c-body);font-variant-numeric:tabular-nums;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-bk{display:flex;align-items:center;gap:9px;min-width:0}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-bk .pg-book-logo,html[data-ui-v3] #u-hub #hub-detail .bl .bl-nologo{flex:none;width:26px;height:26px;border-radius:7px}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-nologo{display:grid;place-items:center;background:var(--c-line);font:600 13px/1 var(--c-body);font-style:normal}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-nm{display:grid;min-width:0}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-nm b{font:500 14px/1.25 var(--c-body);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-nm small{font:400 11px/1.35 var(--c-body);color:var(--c-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-ln{font-weight:600;font-size:15px}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-ln.is-best{color:var(--c-over)}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-ch{font-weight:400;font-size:13px;color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-px{font-weight:400;color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-px.is-side{font-weight:600;color:var(--c-text)}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-px.is-word{font-size:12px;font-weight:400;color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-rep{grid-column:span 2}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-row.is-on::before{content:"";position:absolute;inset:0 -8px;border-radius:8px;background:color-mix(in srgb,var(--c-blue) 12%,transparent);pointer-events:none}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-row>*{position:relative}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-row[aria-busy="true"]{opacity:.55}
+@media (hover:hover){html[data-ui-v3] #u-hub #hub-detail .bl .bl-row:hover .bl-nm b{color:var(--c-blue)}}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-more{margin:0;padding:6px 0 12px 35px;font:400 13px/1.45 var(--c-body);color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-more b{font-weight:600;color:var(--c-text)}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-more a{color:var(--c-blue)}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-all{width:100%;min-height:44px;margin:0;padding:0;border:0;border-top:1px solid var(--c-line);border-radius:0;background:none;box-shadow:none;color:var(--c-blue);font:500 14px/1.2 var(--c-body);cursor:pointer}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-wait{display:block;min-height:48px;background:linear-gradient(var(--c-line),var(--c-line)) 0 50%/62% 10px no-repeat;border-radius:0;cursor:default}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-wait-say{color:var(--c-muted)}
+@media (max-width:359px){html[data-ui-v3] #u-hub #hub-detail .bl :is(.bl-row,.bl-cols){grid-template-columns:minmax(0,1fr) 38px 48px 50px 50px;gap:0 2px}html[data-ui-v3] #u-hub #hub-detail .bl .bl-nm small{display:none}}

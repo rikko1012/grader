@@ -1047,7 +1047,9 @@ export function mount(C) {
     if(!bk.length)return null;
     const has=(book,line,slot)=>bk.some(row=>row[2]===book&&row[1]===line&&(slot==null||row[slot]!=null));
     const choose=(sd,slot)=>[prop[sd],...(prop.after_expiry?.[sd]||[])].find(x=>x&&has(x.book,x.line,slot));
-    return {bk,n:new Set(bk.map(row=>row[2])).size,ls:(prop.ls||[]).filter(([,line,book])=>has(book,line)),
+    /* bl-1222: n counts every book on the card; bk lists some of them, so only the books whose quotes ran out come off */
+    const left=new Set(bk.map(row=>row[2])), gone=new Set(prop.bk.map(row=>row[2]).filter(b=>!left.has(b))).size;
+    return {bk,n:R.me?.features?.card_lines?Math.max(0,prop.n-gone):left.size,ls:(prop.ls||[]).filter(([,line,book])=>has(book,line)),
       over:choose('over',3),under:choose('under',4)};
   }
   const mxRow = r => unpricedPP(r)?{why:'No published break-even for this pick’s payout.'}:mxDoc(r)?.rows?.[r.offer.platform+'|'+r.offer.offer_id]||null;
@@ -1143,7 +1145,7 @@ export function mount(C) {
   const mxBusy=new Set(), mxNext=new Set();
   async function loadMarketEdge(sports) {
     if(!MX)return;
-    sports=sports.filter(s=>{if(['soccer','tennis'].includes(s))return false;if(FAST&&mxBusy.has(s)){mxNext.add(s);return false;}return true;});
+    sports=sports.filter(s=>{if(['soccer','tennis'].includes(s)&&!R.me?.features?.card_lines)return false;if(FAST&&mxBusy.has(s)){mxNext.add(s);return false;}return true;});
     if(FAST&&!sports.length)return;
     sports.forEach(s=>{H.mxAt[s]=Date.now();mxBusy.add(s);});
     const res=await Promise.allSettled(sports.map(s=>api('market-edge?sport='+encodeURIComponent(s)).then(d=>[s,d]).finally(()=>mxBusy.delete(s))));
@@ -2279,7 +2281,7 @@ export function mount(C) {
   function closeCard(restore=true) {
     const id=H.expanded;
     clearPendingLine();
-    H.expanded=null;H.detail=null;H.detailDoc=null;H.detailRev=null;H.detailReload=null;H.detailIssue=null;H.detailState='idle';H.detailSeq++;
+    H.expanded=null;H.detail=null;H.detailDoc=null;H.detailRev=null;H.detailReload=null;H.detailIssue=null;H.detailState='idle';H.detailSeq++;H.cardRecs=null;
     $('hub-card').hidden=true;$('u-hub').classList.remove('h-card-open');$('hub-detail').innerHTML='';
     /* closed in place (Back button, Escape, the row again): take the phone's extra history entry off, so Back then leaves as before.
        Closed by moving to another page: the entry stays behind as a plain board entry (Back shows the board) - its card marker is
@@ -2378,7 +2380,7 @@ export function mount(C) {
   }
   async function selectDetail(id) {
     const r=rec(id), parent=rec(H.expanded);
-    if(!r||!parent||!C.siblings(parent).some(x=>key(x)===id))return;
+    if(!r||!parent||!(C.siblings(parent).some(x=>key(x)===id)||H.cardRecs?.has(id)))return;
     const box=$('hub-detail'), want=detailRev(r);
     const prevId=box?.dataset?.id, keepScroll=cardOpen()&&prevId&&prevId!==id&&C.siblings(parent).some(x=>key(x)===prevId)?{tab:H.cardTab,v3tab:box?.dataset?.v3tab||null,top:$('hub-card-body')?.scrollTop||0,outer:box?.scrollTop||0}:null;
     clearPendingLine();
@@ -4727,8 +4729,22 @@ export function mount(C) {
     if(typeof id!=='string')return undefined;
     /* speed-1217: the row by its own id (sport|platform|offer id), not a key built for every line on the board; the same first match */
     const is=r=>id.endsWith('|'+r.offer.offer_id)&&key(r)===id;
-    return H.records.find(is)||H.extraRecs.find(is);};
+    return H.records.find(is)||H.extraRecs.find(is)||H.cardRecs?.get(id);};
+  /* bl-1222: a line tapped in the card's Lines block. A line only an extra book lists is read once and kept while this card is open. */
+  async function cardLine(id,button) {
+    const parent=rec(H.expanded);if(!parent||!id||id===H.detail)return;
+    if(!rec(id)){
+      const [sport,book,...rid]=id.split('|'), was=H.expanded;button?.setAttribute('aria-busy','true');
+      let r=null;try{r=(await api('line?sport='+encodeURIComponent(sport)+'&book='+encodeURIComponent(book)+'&id='+encodeURIComponent(rid.join('|'))))?.record;}catch(e){}
+      button?.removeAttribute('aria-busy');
+      if(H.expanded!==was||!cardOpen())return;
+      if(!r||key(r)!==id||propKeyOf(r)!==propKeyOf(parent))return C.say('This line changed. Refresh the board for the latest data.');
+      (H.cardRecs||(H.cardRecs=new Map())).set(id,r);
+    }
+    return selectDetail(id);
+  }
   const actions={
+    'card-line':cardLine,
     'share-card'(){C.shareSlip();},
     quick(id){if(!V2||!['freshOnly','soonOnly','movedOnly'].includes(id))return;H[id]=!H[id];H.page=0;paintBoard();},
     // By game keeps the board's filters: the games listed are the ones those filters show
