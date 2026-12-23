@@ -84,7 +84,7 @@ def test_catalog_join_does_not_change_forecasts(monkeypatch, sport):
     assert x["offer"]["over"]["price"] is None
     assert x["scout"]["grade"] is x["scout"]["p_side"] is x["scout"]["units"] is None
     assert x["offer"]["source_period"] == ("regulation" if sport == "soccer" else "full_game")
-    assert sq.attach(sport, snap, raw, lambda: T+179) is raw
+    assert sq.attach(sport, snap, raw, lambda: T-1+n.TTL) is raw
     monkeypatch.setenv("SCOUT_BOOK_NOVIG", "0")
     assert read() is raw
     monkeypatch.setenv("SCOUT_BOOK_NOVIG", "1")
@@ -239,7 +239,7 @@ def test_incomplete_response_never_publishes_first_page():
 
 
 @pytest.mark.parametrize("header", [{"Age":"999"}, {"Age":"x"}, {"Age":-1}, {"Date":""},
-                                    {"Date":formatdate(T+30,usegmt=True)}, {"Date":formatdate(T-181,usegmt=True)}])
+                                    {"Date":formatdate(T+30,usegmt=True)}, {"Date":formatdate(T-1-n.TTL,usegmt=True)}])
 def test_reject_old_or_unsupported_provider_clock(header):
     h = dict({"Date":formatdate(T-2,usegmt=True)}, **header)
     with pytest.raises(n.Failure):
