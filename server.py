@@ -6555,7 +6555,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(st_, body_, "text/html; charset=utf-8")
             if u.path == "/admin/self_audit.json" and self.authed(q.get("token")):   # sa-1221: holds + last run, owner only
                 return self.send(200, dict(__import__("self_audit").status(), every_prop=__import__("grade_every").state(),
-                                           app_lists=__import__("workspace_listings").state()), headers={"Cache-Control": "no-store"})
+                                           app_lists=__import__("workspace_listings").state(),
+                                           leagues_ready=__import__("league_ready").state()), headers={"Cache-Control": "no-store"})
             if u.path == "/admin/diagnostics" and self.authed(q.get("token")):
                 return self.send(200, (WEB / "diagnostics.html").read_bytes(), "text/html; charset=utf-8")
             if u.path in ("/admin/coverage", "/admin/coverage.json") and self.authed(q.get("token")):
@@ -8322,6 +8323,10 @@ if __name__ == "__main__":
     # speed-1222 (SCOUT_BOARD_READY): the NBA / NFL answers stay made in the background, from the first second after a start
     threading.Thread(target=__import__("workspace_ready").warm_forever, args=(sys.modules[__name__], __import__("workspace_api")._league_board),
                      daemon=True, name="board-ready-warm").start()
+    # boards-1223 (SCOUT_LEAGUES_READY): the other leagues' finished answers, one thread, one league at a time, only while the app is read
+    threading.Thread(target=__import__("league_ready").warm_forever, args=(sys.modules[__name__], __import__("workspace_api")._ready_board,
+                                                                           __import__("workspace_api")._league_snapshot),
+                     kwargs={"ready": lambda: WARM_START["finished"]}, daemon=True, name="leagues-ready").start()
     threading.Thread(target=__import__("workspace_api").autobuild_warm_forever, args=(sys.modules[__name__],), daemon=True, name="autobuild-warm").start()
     # potd-1 (SCOUT_POTD): the Pick of the Day pass - chooses, freezes and settles each sport's POTD from the boards' own snapshots,
     # every few minutes, never on a member request (the route reads the frozen store only). Off = the thread idles.

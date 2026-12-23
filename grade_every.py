@@ -905,6 +905,11 @@ def origin(sport, body):
     return hit["src"] if hit and hit["body"] is body else body
 
 
+def forget_tail(sport):
+    """boards-1223: that answer was compressed and is kept that way (league_ready); the text is made again if somebody needs it."""
+    _OUT.pop((sport, "+"), None)
+
+
 def _tail(text, sport, base, now):
     dec, dump = json.JSONDecoder().raw_decode, json.JSONEncoder(separators=(",", ":"), ensure_ascii=True).encode
     out, last, n = [], 0, 0
