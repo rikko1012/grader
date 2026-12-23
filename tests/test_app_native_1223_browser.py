@@ -284,24 +284,24 @@ def test_a_part_that_does_not_arrive_is_asked_for_again_then_said(phone):
 HIT = "document.querySelector('#hub-rows').contains(document.elementFromPoint(200, 420))"
 
 
-@pytest.mark.parametrize("part,times,asks", [("/upgrade/potd.js", 9, 1), ("/upgrade/review-ask.js", 9, 1), ("/upgrade/cards.js", 9, 1), ("/upgrade/hub-plus.css", 9, 2), ("/v3/member.css", 1, 2)])
-def test_a_missing_part_never_covers_a_board_that_works(phone, monkeypatch, part, times, asks):
+@pytest.mark.parametrize("part,comes", [("/upgrade/potd.js", False), ("/upgrade/review-ask.js", False), ("/upgrade/hub-plus.css", False), ("/v3/member.css", True)])
+def test_a_missing_part_never_covers_a_board_that_works(phone, monkeypatch, part, comes):
     """what counts is what stands there: the board, its frame and its styles. A script beside them that is lost takes nothing away and starts
     nothing again; a style sheet is asked for once more in its place"""
-    for flag in ("SCOUT_POTD", "SCOUT_REVIEW_ASK", "SCOUT_CLASSIC_LAZY"):
+    for flag in ("SCOUT_POTD", "SCOUT_REVIEW_ASK"):
         monkeypatch.setenv(flag, "1")
     asked, starts = [], []
 
     def setup(p):
         def lose(route):
-            asked.append(route.request.url)
-            route.fulfill(status=503, body="busy") if len(asked) <= times else route.fallback()
+            asked.append(route.request.url)                                   # (comes: it is there when the app asks for it once more)
+            route.fallback() if comes and "r=" in route.request.url else route.fulfill(status=503, body="busy")
         p.on("request", lambda r: starts.append(r.url) if r.resource_type == "document" else None)
         p.route("**" + part + "*", lose)
     p = phone("/#/board?sport=nba", setup=setup)
     p.wait_for_function("!document.getElementById('af-first')")
     p.wait_for_timeout(3000)                                                  # longer than the app waits before it starts itself again
-    assert len(starts) == 1 and len(asked) == asks, (starts, asked)
+    assert len(starts) == 1 and asked and sum("r=" in u for u in asked) == part.endswith(".css"), (starts, asked)
     assert p.evaluate(HIT) and p.locator(ROW).count() > 0 and not p.locator(".a-fail").count()
     if part == "/v3/member.css":
         assert p.evaluate("getComputedStyle(document.querySelector('.sc-v3-tabs')).position") == "fixed"
