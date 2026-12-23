@@ -1194,7 +1194,8 @@ def advise(slip, legs_by_key, ranked, entry_type=None, lines="all"):
             row.update(rank=me["rank"], band=_brief(me)["band"], rank_p=round(me["rank_p"], 4))
         others = [legs_by_key.get(leg_key(o.get("book"), o.get("row_id"), o.get("side"))) or _loose(o) for j, o in enumerate(slip) if j != i]
         others = [o for o in others if o and o.get("book") == s.get("book")]
-        bar = (me["rank_p"] + REPLACE_GAIN) if me is not None else -1.0
+        shown = me["rank_p"] if me is not None else s.get("shown")     # et-1: outside the pool, the chance the board shows for this leg
+        bar = shown + REPLACE_GAIN if shown is not None else -1.0
         base = set(problems(others, s.get("book"), entry_type)) if others else set()     # what the other legs already break is theirs
         for c in ranked:                                    # best first: the first fitting leg above the bar is the answer
             # Order can incorporate matched history. A replacement still
