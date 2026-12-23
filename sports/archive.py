@@ -780,6 +780,22 @@ SCAN_RESUME = (("source = ? AND league IS ? AND source_key > ?", lambda s, lg, s
 SCAN_EMIT_ROWS = int(os.environ.get("SPORTS_ARCHIVE_SCAN_ROWS", str(40 * 5000)))   # cold rows per scan batch
 SCAN_MAX_ROWS = int(os.environ.get("SPORTS_ARCHIVE_SCAN_MAX", "1000000"))          # rows read per scan batch
 PENDING_MAX = 2 * SCAN_EMIT_ROWS          # cold rids held between batches (ints; ~10 MB at 400k)
+# canonical-room 2026-12-22 (SPORTS_CANONICAL_ROOM_1222, default on; 0 = the pass as it was). Why: on Dec 22-23 every pass read the
+# same first 1,000,000 index rows again (a few held rows pinned the resume key, so later sources waited) and a part took 17-30 s,
+# most of it one-at-a-time page reads inside the write transaction. The files, the index rows and every check stay as they are.
+ROOM_EMIT_ROWS = 25000                    # cold rows per scan batch: about five parts, so little is read twice after a stop
+ROOM_SCAN_ROWS = 250000                   # rows read per scan batch
+ROOM_HOLD_BATCHES = 4                     # a league's rest below one part waits at most this many batches (it holds the resume key)
+ROOM_PRESET = 3                           # lzma level: a fifth of level 6's time and a third of its memory, ~14 B a row larger
+ROOM_CACHE_KB = 65536                     # one part's changed pages (~45 MB) stay in memory; level 3 frees more than this adds
+WARM_THREADS = int(os.environ.get("SPORTS_ARCHIVE_WARM_THREADS", "4"))   # 0 = no read-ahead
+WARM_MAX_S = 15.0                         # a read-ahead slower than this is given up; the part goes on without it
+
+
+def room_on():
+    return os.environ.get("SPORTS_CANONICAL_ROOM_1222", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 CACHE_KB = int(os.environ.get("SPORTS_ARCHIVE_CACHE_KB", "32768"))   # pass connection page cache: index pages reused across deletes (measured 64 MB: -38 % reads, +79 MB)
 
 
@@ -931,7 +947,66 @@ class PayloadRejected(RuntimeError):
         self.rids = tuple(rids)
 
 
-def _archive_part(con, league, day, rids, now_s, kinds=("offer",), adir=None, label="offer", preset=6):
+_IDENT = "x.source = r.source AND x.source_key = r.source_key"
+WARM_LOOKUPS = (                                    # every index of records: the entry of row r (a delete changes each of them)
+    ("sqlite_autoindex_records_1", f"x.kind = r.kind AND {_IDENT} AND x.content_hash = r.content_hash"),
+    ("records_rid", "x.record_id = r.record_id"),
+    ("records_ident", f"x.kind = r.kind AND {_IDENT} AND x.revision = r.revision"),
+    ("records_ident_rev", f"x.kind = r.kind AND {_IDENT} AND x.revision = r.revision"),
+    ("records_event", "x.kind = r.kind AND x.event_id IS r.event_id AND x.known_at = r.known_at"),
+    ("records_player", "x.kind = r.kind AND x.player_id IS r.player_id AND x.stat IS r.stat AND x.known_at = r.known_at"),
+    ("records_league", "x.kind = r.kind AND x.league IS r.league AND x.known_at = r.known_at"),
+    ("records_current", f"x.kind = r.kind AND {_IDENT} AND x.late = r.late AND x.revision = r.revision"),
+    ("records_feed_seen", "x.kind = 'offer' AND x.platform IS r.platform AND "
+                          "coalesce(x.last_seen_at, x.observed_at) IS coalesce(r.last_seen_at, r.observed_at)"),
+    ("records_current_league", f"x.late = 0 AND x.kind = r.kind AND x.league IS r.league AND {_IDENT} AND x.revision = r.revision"),
+    ("records_offer_seen", f"x.kind = 'offer' AND x.league IS r.league AND {_IDENT} AND x.late = r.late AND x.revision = r.revision"),
+    ("records_current_stat", f"x.late = 0 AND x.kind = r.kind AND x.league IS r.league AND x.stat IS r.stat AND {_IDENT} "
+                             "AND x.revision = r.revision"),
+)
+
+
+def warm_sql(con):
+    """One statement that visits the table row and every index entry of the rids in temp.warm_ids."""
+    have = {r[1] for r in con.execute("PRAGMA main.index_list(records)")}
+    looks = "".join(f", TOTAL(EXISTS(SELECT 1 FROM main.records x INDEXED BY {name} WHERE {cond}))"
+                    for name, cond in WARM_LOOKUPS if name in have)
+    return ("SELECT TOTAL(LENGTH(r.payload))" + looks +
+            " FROM temp.warm_ids w CROSS JOIN main.records r NOT INDEXED ON r.rid = w.r")
+
+
+def _warm_chunk(path, rids, until):
+    con = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
+    try:
+        con.execute("PRAGMA cache_size = -2000")
+        con.set_progress_handler(lambda: 1 if time.monotonic() > until else 0, PROGRESS_OPS)
+        con.execute("CREATE TEMP TABLE warm_ids (r INTEGER PRIMARY KEY)")
+        con.executemany("INSERT INTO temp.warm_ids (r) VALUES (?)", ((r,) for r in rids))
+        return con.execute(warm_sql(con)).fetchone()
+    finally:
+        con.close()
+
+
+def _warm(con, rids):
+    """Read the pages a part is about to change into the system's file cache, on a few read-only connections side by side and
+    BEFORE the write transaction: its deletes then find them in memory, so the write lock is short. Advice only: it changes
+    nothing, and any failure or a slow disk just leaves the reads to the part itself."""
+    if WARM_THREADS <= 0 or not rids:
+        return False
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+        path = con.execute("PRAGMA database_list").fetchone()[2]
+        ids, until = sorted(rids), time.monotonic() + WARM_MAX_S
+        n = -(-len(ids) // WARM_THREADS)
+        with ThreadPoolExecutor(WARM_THREADS) as pool:
+            for job in [pool.submit(_warm_chunk, path, ids[i:i + n], until) for i in range(0, len(ids), n)]:
+                job.result()
+        return True
+    except Exception:                                   # noqa: BLE001
+        return False
+
+
+def _archive_part(con, league, day, rids, now_s, kinds=("offer",), adir=None, label="offer", preset=6, warm=False):
     """Archive one part: exactly these rids (all of kind in `kinds`) into one verified file in adir (default: the
     NBA / NFL store's archive/records), manifest kind `label`, file name '<label>-<league>-<day>-<seq>.jsonl.xz'."""
     sql = part_sql(kinds)
@@ -949,6 +1024,8 @@ def _archive_part(con, league, day, rids, now_s, kinds=("offer",), adir=None, la
                       (label, league, day)).fetchone()[0]
     name = f"{label}-{league}-{day}-{seq:04d}.jsonl.xz"
     final, tmp = adir / name, adir / f".{name}.tmp"
+    if warm:
+        _warm(con, rids)
     con.execute("CREATE TEMP TABLE IF NOT EXISTS arch_ids (r INTEGER PRIMARY KEY)")
     con.execute("DELETE FROM temp.arch_ids")
     con.executemany("INSERT INTO temp.arch_ids (r) VALUES (?)", ((r,) for r in rids))
@@ -990,6 +1067,7 @@ def _archive_part(con, league, day, rids, now_s, kinds=("offer",), adir=None, la
     dims = {}
     t_move = time.monotonic()
     con.execute("BEGIN IMMEDIATE")
+    t_lock = time.monotonic()
     try:
         again = con.execute(sql["stat"]).fetchone()
         if tuple(again) != tuple(stat):
@@ -1011,7 +1089,8 @@ def _archive_part(con, league, day, rids, now_s, kinds=("offer",), adir=None, la
         raise
     end = time.monotonic()
     return {"file": name, "rows": len(rows), "bytes": size, "split_s": {
-        "read": t_write - t_read, "write": t_check - t_write, "check": t_move - t_check, "move": end - t_move}}
+        "read": t_write - t_read, "write": t_check - t_write, "check": t_move - t_check, "move": end - t_move,
+        **({"lock": end - t_lock} if warm else {})}}
 
 
 def _epoch(ts):
@@ -1149,8 +1228,9 @@ def run_pass(con=None, now=None, max_parts=None, time_budget_s=1200):
     own = con is None
     con = con or store.connect()
     con.isolation_level = None
+    room = room_on()
     try:
-        con.execute(f"PRAGMA cache_size = -{CACHE_KB}")
+        con.execute(f"PRAGMA cache_size = -{max(CACHE_KB, ROOM_CACHE_KB) if room else CACHE_KB}")
     except sqlite3.Error:
         pass
     out = {"at": None, "parts": [], "rows": 0, "bytes": 0, "error": None, "stages": []}
@@ -1181,6 +1261,8 @@ def run_pass(con=None, now=None, max_parts=None, time_budget_s=1200):
                 try:
                     prog["freelist_pages"] = con.execute("PRAGMA freelist_count").fetchone()[0]
                     prog["page_count"] = con.execute("PRAGMA page_count").fetchone()[0]
+                    if room:                            # rows ever kept in quarantine: one index seek, not a count
+                        prog["quarantine_rows"] = con.execute("SELECT MAX(qid) FROM quarantine").fetchone()[0] or 0
                 except sqlite3.Error:
                     pass
         except OSError:                                 # progress files never fail a pass
@@ -1189,7 +1271,7 @@ def run_pass(con=None, now=None, max_parts=None, time_budget_s=1200):
 
     def do_part(league, day, rids):
         tp = time.time()
-        r = _archive_part(con, league, day, rids, out["at"])
+        r = _archive_part(con, league, day, rids, out["at"], **({"preset": ROOM_PRESET, "warm": True} if room else {}))
         part_s.append(time.time() - tp)
         split = prog.setdefault("part_split_s", {})     # admin ops: seconds of all parts by step
         for k, v in (r.get("split_s") or {}).items():
@@ -1228,7 +1310,8 @@ def run_pass(con=None, now=None, max_parts=None, time_budget_s=1200):
                 save()
             stage("parts")
         else:
-            out["stopped"] = _drain(con, now, deadline, max_parts, out, prog, do_part, save, stage, state)
+            out["stopped"] = (_drain_room if room else _drain)(con, now, deadline, max_parts, out, prog, do_part, save, stage,
+                                                               state)
             if out["stages"][-1][0] != "parts":
                 stage("parts")
         try:                                            # bounded wait on readers (was the store's 30 s busy timeout)
@@ -1409,6 +1492,137 @@ def _drain(con, now, deadline, max_parts, out, prog, do_part, save, stage, state
     update_state()
     out["pending_parts"] = sum(-(-len(g) // PART_ROWS) for g in pending.values())
     out["more_pending"] = bool(n_pending) or not exhausted
+    return stopped
+
+
+def _key_order(cur):
+    """A resume key in the scan's own order (a NULL league sorts first)."""
+    return (cur[0], cur[1] is not None, cur[1] or "", cur[2])
+
+
+def _drain_room(con, now, deadline, max_parts, out, prog, do_part, save, stage, state):
+    """The streaming loop of SPORTS_CANONICAL_ROOM_1222: small scan batches, and every league's cold rows leave in the order they
+    were found, PART_ROWS at a time. The rows still held are therefore always the newest finds, and the saved resume key (from
+    before the oldest of them, as in _drain) moves on with every part: no row is skipped and the next pass goes on where this
+    one stopped. _drain groups by (league, day), so a few held rows of a rare day kept the key at the first batch.
+    A rest below one part waits for the next batches and is written once it is ROOM_HOLD_BATCHES old, the whole index was
+    read, or the last 15 % of the budget (>= 20 s) begins."""
+    cutoff = (now - timedelta(hours=AFTER_H)).strftime(TS)
+    saved = _read_json(_state_path())
+    cursor = start = _cursor_of(saved.get("cursor"))
+    lap = dict(saved.get("lap") or {"scanned": 0, "cold": 0})
+    last_lap = saved.get("last_lap") or None
+    flush_reserve = max(20.0, 0.15 * (deadline - time.time()))
+    try:                                                # an upper bound on the hot rows without a COUNT, as in _drain
+        hot_upper0 = max(0, int(con.execute("SELECT MAX(rid) FROM records").fetchone()[0] or 0)
+                         - int(con.execute("SELECT COALESCE(SUM(rows), 0) FROM archive_files").fetchone()[0] or 0))
+    except sqlite3.Error:
+        hot_upper0 = None
+    pending = {}                                        # league -> [(rid, day, batch)] in scan order
+    marks = {}                                          # batch -> the resume key from before it
+    held, emitted, batch, slowest, exhausted, wrapped = set(), set(), 0, 0.0, False, False
+    refused = {str(k): int(v) for k, v in (saved.get("refused") or {}).items()}
+    skip = {int(k) for k, v in refused.items() if v >= REFUSE_AFTER}
+    if refused:
+        prog["refused_rows"] = len(refused)
+
+    def oldest():
+        return min((g[0][2] for g in pending.values()), default=None)
+
+    def update_state():
+        first = oldest()
+        resume = cursor if first is None else marks[first]
+        state.clear()
+        state.update(cursor=list(resume) if resume else None, lap=dict(lap), last_lap=last_lap, cutoff=cutoff,
+                     updated_at=datetime.now(timezone.utc).strftime(TS))
+        if refused:
+            state["refused"] = dict(refused)
+        prog.update(cold_rows_held=len(held), lap_rows_scanned=lap["scanned"], last_lap=last_lap, cursor=state["cursor"])
+        prog["hot_rows_upper_bound"] = None if hot_upper0 is None else max(0, hot_upper0 - prog["rows_moved"])
+        seen = lap if lap["scanned"] else (last_lap or {})
+        share = seen["cold"] / seen["scanned"] if seen.get("scanned") else None
+        size, basis = ((last_lap["scanned"], "last full lap's size") if last_lap else
+                       (hot_upper0, "hot-row upper bound (rough)"))
+        if exhausted:
+            prog.update(remaining_estimate_rows=len(held), remaining_basis="full lap read in this pass")
+        elif share is not None and size is not None:
+            prog.update(remaining_estimate_rows=int(len(held) + share * max(0, size - lap["scanned"])),
+                        remaining_basis="cold share so far x " + basis)
+        else:
+            prog.update(remaining_estimate_rows=None, remaining_basis=None)
+
+    while True:
+        if max_parts and len(out["parts"]) >= max_parts:
+            stopped = "max parts"
+            break
+        left = deadline - time.time()
+        if left <= slowest:
+            stopped = "time budget"
+            break
+        final = exhausted or left < flush_reserve
+        ready = [lg for lg, g in pending.items() if len(g) >= PART_ROWS]
+        if not ready and pending:
+            if final:
+                ready = [max(pending, key=lambda lg: len(pending[lg]))]
+            elif batch - oldest() >= ROOM_HOLD_BATCHES:
+                ready = [min(pending, key=lambda lg: pending[lg][0][2])]
+        if ready:
+            lg = min(ready, key=lambda k: pending[k][0][2])
+            part = pending[lg][:PART_ROWS]
+            rids = [r for r, _, _ in part]
+            try:
+                slowest = max(slowest, do_part(lg, max(d for _, d, _ in part), rids))
+            except PayloadRejected as e:                # as in _drain: the pass ends, the refused rows are remembered
+                for r in e.rids:
+                    refused[str(r)] = refused.get(str(r), 0) + 1
+                while len(refused) > REFUSED_MAX:
+                    refused.pop(next(iter(refused)))
+                if not state:
+                    state.update(saved)
+                state["refused"] = dict(refused)
+                prog["refused_rows"] = len(refused)
+                raise
+            held.difference_update(rids)
+            pending[lg] = pending[lg][PART_ROWS:]
+            if not pending[lg]:
+                del pending[lg]
+            update_state()
+            _step("part done")
+            save()
+            continue
+        if final:                                       # nothing held: the index was read in full, or no time for a batch
+            stopped = "done" if exhausted else "time budget"
+            break
+        batch += 1
+        marks[batch] = cursor
+        b = scan(con, cutoff, cursor, deadline=deadline - slowest, emit_rows=ROOM_EMIT_ROWS, max_rows=ROOM_SCAN_ROWS,
+                 emitted=emitted)
+        prog["scan_s"] = round(prog["scan_s"] + b["seconds"], 2)
+        prog["scan_batches"] += 1
+        prog["rows_scanned"] += b["scanned"]
+        prog["cold_rows_found"] += b["cold"]
+        lap["scanned"] += b["scanned"]
+        lap["cold"] += b["cold"]
+        for rid, lg, day in b["rows"]:
+            if rid not in held and rid not in skip:
+                held.add(rid)
+                pending.setdefault(lg, []).append((rid, day, batch))
+        cursor = b["cursor"]
+        if b["lap_done"]:
+            last_lap = {"scanned": lap["scanned"], "cold": lap["cold"], "finished_at": datetime.now(timezone.utc).strftime(TS)}
+            lap = {"scanned": 0, "cold": 0}
+            exhausted, wrapped = wrapped or start is None, True
+        elif wrapped and _key_order(cursor) >= _key_order(start):
+            exhausted = True                            # back at the key this pass began with: every row was read once
+        first = oldest()
+        marks = {k: v for k, v in marks.items() if first is not None and k >= first}
+        stage("candidates")
+        update_state()
+        save()
+    update_state()
+    stage("parts")
+    out["pending_parts"] = sum(-(-len(g) // PART_ROWS) for g in pending.values())
+    out["more_pending"] = bool(held) or not exhausted
     return stopped
 
 
