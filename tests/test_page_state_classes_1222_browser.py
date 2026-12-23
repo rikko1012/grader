@@ -10,6 +10,7 @@ import pytest
 
 import whop_auth
 from tests.test_plans_browser import member_page
+from tests.test_app_speed_1222_open_browser import UA
 from tests.test_ui_v3_player_browser import setup
 from tests.test_upgrade_browser import env  # noqa: F401
 
@@ -40,8 +41,8 @@ def test_no_member_sheet_asks_the_whole_page():
 
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
-@pytest.mark.parametrize("size", [PHONE, DESKTOP], ids=["phone", "desktop"])
-def test_each_state_class_is_the_state_it_stands_for(env, monkeypatch, engine, size):  # noqa: F811
+@pytest.mark.parametrize("size,app", [(PHONE, False), (PHONE, True), (DESKTOP, False)], ids=["phone", "phone-app", "desktop"])
+def test_each_state_class_is_the_state_it_stands_for(env, monkeypatch, engine, size, app):  # noqa: F811
     from playwright.sync_api import sync_playwright
     setup(env, monkeypatch, "dark")
     monkeypatch.setenv("UI_NEXT", "0")
@@ -60,11 +61,12 @@ def test_each_state_class_is_the_state_it_stands_for(env, monkeypatch, engine, s
         same(p, "gate")
         c.close()
         monkeypatch.setattr(whop_auth, "session", lambda v: {"user": v[5:], "name": "Tester", "ok": True} if v and v.startswith("good-") else None)
-        c = br.new_context(viewport=size, has_touch=phone, is_mobile=phone)
+        c = br.new_context(viewport=size, has_touch=phone, is_mobile=phone, **({"user_agent": UA} if app else {}))
         c.add_cookies([{"name": whop_auth.COOKIE, "value": "good-state1", "url": env.url}])
         p = c.new_page()
         p.goto(env.url + "/#scout/board?sport=cs2")
         p.wait_for_selector("#hub-rows tr[data-record]", state="attached", timeout=60000)
+        assert p.evaluate("document.documentElement.hasAttribute('data-pg-iphone')") is app
         same(p, "board")
         for where in ("slips", "board", "slips", "picks"):
             p.evaluate("h=>{location.hash=h}", "#/" + where)
@@ -76,6 +78,14 @@ def test_each_state_class_is_the_state_it_stands_for(env, monkeypatch, engine, s
         p.locator(row).first.tap() if phone else p.locator(row).first.click()
         p.wait_for_selector("#hub-detail .h-card-head", timeout=30000)
         same(p, "card")
+        p.goto("about:blank")
+        p.goto(env.url + "/#scout/board?sport=cs2")                    # the classic page, built only now, without a new load
+        p.wait_for_selector("#hub-rows tr[data-record]", state="attached", timeout=60000)
+        assert p.evaluate("!document.querySelector('body>.wrap>.modes')")
+        p.evaluate("location.hash='#matches'")
+        p.wait_for_selector("body>.wrap>.modes", state="attached", timeout=20000)
+        same(p, "classic built later")
+        assert p.evaluate(SAME, {"nav": PAIRS["nav"]})[0][1] == 1
         p.goto("about:blank")
         p.goto(env.url + "/?view=classic#board")
         p.wait_for_selector("#u-tray-btn", state="attached", timeout=30000)
