@@ -28,7 +28,7 @@ LOG_RETRY_S = 1800                  # a player whose identity was not proved is 
 LOG_PROPS = 160                     # props per sport and run whose past games are looked up
 VARIANTS = ("goblin", "demon")
 PROP = ("event_id", "player_id", "player", "role", "team", "team_name", "teams", "opponent", "opponent_name", "match", "stat",
-        "label", "scope", "start")
+        "label", "scope", "start", "competition_code", "team_aliases", "team_names")
 KEY = ("event_id", "player_id", "stat", "scope", "start")
 SIDES = {("over",): 1, ("under",): 2, ("over", "under"): 3}
 
@@ -37,9 +37,8 @@ def prop_id(o):
     return "|".join(str(o.get(k)) for k in KEY)
 
 
-def compact(rows):
-    """[{"o": the prop, "l": [[offer id, line, variant, sides, revision], ...]}], each prop's lines in line order."""
-    props = {}
+def gather(rows, props):
+    """Add rows to `props` ({prop: entry}): soccer gives its list in parts, so its 10,000 rows never stand in memory together."""
     for r in rows:
         k = prop_id(r)
         p = props.get(k)
@@ -47,6 +46,15 @@ def compact(rows):
             p = props[k] = {"o": {f: r[f] for f in PROP if r.get(f) is not None}, "l": []}
         p["l"].append([r["offer_id"], r["line"], r["variant"], SIDES[tuple(s for s in ("over", "under") if s in r["sides"])],
                        r["revision"][:16]])
+    return props
+
+
+def compact(rows):
+    """[{"o": the prop, "l": [[offer id, line, variant, sides, revision], ...]}], each prop's lines in line order."""
+    return _sorted(gather(rows, {}))
+
+
+def _sorted(props):
     for p in props.values():
         p["l"].sort(key=lambda x: (x[1], x[2], x[0]))
     return sorted(props.values(), key=lambda p: (p["o"]["start"], p["o"].get("player") or "", p["o"]["stat"], p["o"]["scope"]))
@@ -61,9 +69,20 @@ def _write(path, doc):
         tmp.unlink(missing_ok=True)
 
 
-def publish(directory, sport, observed, rows):
-    """Replace the sport's list. An answer without alternates takes the old ones off."""
-    _write(Path(directory) / FILE, {"schema": SCHEMA, "sport": sport, "built_at": observed, "lines": len(rows), "props": compact(rows)})
+def publish(directory, sport, observed, rows, props=None):
+    """Replace the sport's list (rows, or props already gathered). An answer without alternates takes the old ones off."""
+    props = compact(rows) if props is None else _sorted(props)
+    _write(Path(directory) / FILE, {"schema": SCHEMA, "sport": sport, "built_at": observed,
+                                    "lines": sum(len(p["l"]) for p in props), "props": props})
+
+
+def beside(body, lines):
+    """An encoded answer with the lines added, and a stamp of what it holds: the caller knows an unchanged board without reading it."""
+    if not isinstance(body, bytes) or not body.startswith(b'{"') or not body.endswith(b"}"):
+        return body
+    h = hashlib.blake2b(body, digest_size=12)
+    h.update(lines or b"")
+    return b"".join((memoryview(body)[:-1], *((b',"alternates":', lines) if lines else ()), b',"stamp":"', h.hexdigest().encode(), b'"}'))
 
 
 def _load(path, sport):

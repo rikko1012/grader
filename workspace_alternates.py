@@ -9,6 +9,7 @@ grade_every then gives it a side, a grade and a stake like any other one-sided l
 
 MEMORY. The rows live in the board's answer only. An index entry (Line) keeps the prop and the line's five values and makes its row
 when somebody opens it, so 2,600 college football lines hold about 3 MB beside the answer. Off: SCOUT_PP_ALL_LINES=0 (both services)."""
+import hashlib
 import time
 from datetime import datetime, timezone
 
@@ -17,12 +18,14 @@ from scout_flags import pp_all_lines
 
 VARIANTS = ("goblin", "demon")
 QUOTE_MAX_AGE_S = 300               # = workspace_newsports.QUOTE_MAX_AGE_S
-MAX_LINES = 6000                    # per sport; the most seen was 2,641 (college football, Dec 23 2026)
+MAX_LINES = 6000                    # per newer league; the most seen was 2,641 (college football, Dec 23 2026)
+SOCCER = (*VARIANTS, "standard")      # standard: a market of the app no reader of ours names (two players on one line), kept in its words
+MAX_SOCCER = 12000                  # 9,946 on the same day; the soonest matches first
 _SIDES = {1: ("over",), 2: ("under",), 3: ("over", "under")}
 
 
-def on():
-    return pp_all_lines.on()
+def on(sport=None):
+    return pp_all_lines.on(sport)
 
 
 def tally(games, line, scope, scope_label):
@@ -38,42 +41,41 @@ def tally(games, line, scope, scope_label):
 
 
 class Line(dict):
-    """One goblin or demon in a board index: reads like the other entries ("rec", "row", "offer"), made when asked."""
+    """One goblin or demon in a board index: reads like the other entries (its prop's KEYS), made when asked."""
     __slots__ = ("prop", "line")
-    KEYS = ("rec", "row", "offer")
 
     def __init__(self, prop, line):
         super().__init__()
         self.prop, self.line = prop, line
 
     def __getitem__(self, k):
-        if k not in self.KEYS:
+        if k not in self.prop.KEYS:
             raise KeyError(k)
         return getattr(self.prop, k)(self.line)
 
     def get(self, k, default=None):
-        return self[k] if k in self.KEYS else default
+        return self[k] if k in self.prop.KEYS else default
 
     def __contains__(self, k):
-        return k in self.KEYS
+        return k in self.prop.KEYS
 
     def __iter__(self):
-        return iter(self.KEYS)
+        return iter(self.prop.KEYS)
 
     def __len__(self):
-        return len(self.KEYS)
+        return len(self.prop.KEYS)
 
     def __bool__(self):
         return True
 
     def keys(self):
-        return self.KEYS
+        return self.prop.KEYS
 
     def items(self):
-        return [(k, self[k]) for k in self.KEYS]
+        return [(k, self[k]) for k in self.prop.KEYS]
 
     def values(self):
-        return [self[k] for k in self.KEYS]
+        return [self[k] for k in self.prop.KEYS]
 
 
 _LAST = (None, None)
@@ -82,6 +84,7 @@ _LAST = (None, None)
 class Prop:
     """One player's stat in one match: what its lines share."""
     __slots__ = ("sport", "o", "at", "expires", "link", "log", "meetings", "lock")
+    KEYS = ("rec", "row", "offer")
 
     def __init__(self, sport, o, at, expires, link, log, meetings, lock):
         self.sport, self.o, self.at, self.expires = sport, o, at, expires
@@ -122,16 +125,70 @@ class Prop:
 
     def rec(self, x):
         import workspace_newsports as wn
-        rid, line, variant, sides, rev = x
-        (games, b), open_ = self.shared(), _SIDES[sides]
-        key = b["key"].rsplit("|", 1)[0] + "|" + str(line)
-        out = {**b, "key": key, "event": dict(b["event"]), "player": dict(b["player"]), "market": dict(b["market"], line_type=variant),
-               "offer": dict(b["offer"], offer_id=wn.row_id(self.sport, "prizepicks", rid), revision=rev, line=line,
-                             over={"offered": "over" in open_, "payout": None, "price": None},
-                             under={"offered": "under" in open_, "payout": None, "price": None}),
-               "scout": dict(b["scout"], hold=dict(b["scout"]["hold"]), validation=dict(b["scout"]["validation"])),
-               "history": tally(games, line, self.o["scope"], b["market"]["period_label"]), "state": dict(b["state"])}
-        return out
+        games, base = self.shared()
+        return _at(base, wn.row_id(self.sport, "prizepicks", x[0]), x, tally(games, x[1], self.o["scope"], base["market"]["period_label"]))
+
+
+def _at(b, rid, x, history):
+    """The row of one line: a copy of its prop's row at the line's own number, side and kind."""
+    _, line, variant, sides, rev = x
+    open_ = _SIDES[sides]
+    return {**b, "key": b["key"].rsplit("|", 1)[0] + "|" + str(line), "event": dict(b["event"]), "player": dict(b["player"]),
+            "market": dict(b["market"], line_type=variant),
+            "offer": dict(b["offer"], offer_id=rid, revision=rev, line=line, over={"offered": "over" in open_, "payout": None, "price": None},
+                          under={"offered": "under" in open_, "payout": None, "price": None}),
+            "scout": dict(b["scout"], hold=dict(b["scout"]["hold"]), validation=dict(b["scout"]["validation"])),
+            "history": history, "state": dict(b["state"])}
+
+
+class SoccerProp:
+    """The same for soccer (workspace_expansion): the match, player and games come from the board's own research of the prop."""
+    __slots__ = ("o", "at", "found", "view_only", "projection", "clock")
+    KEYS = ("rec", "research", "offer", "forecast", "events")
+
+    def __init__(self, o, at, found, view_only, projection, clock):
+        self.o, self.at, self.found, self.view_only, self.projection, self.clock = o, at, found, view_only, projection, clock
+
+    def shared(self):
+        global _LAST
+        last = _LAST
+        if last[0] is self:
+            return last[1]
+        import workspace_expansion as wx
+        base = wx._record(self.offer(["", 0.0, "demon", 1, ""]), self.found, None)
+        if self.view_only:
+            wx.no_forecast(base, self.view_only)
+        base["event"].update(start_utc=self.clock[0], lock_utc=self.clock[1])
+        base["slip_ok"] = False
+        if self.projection is not None:
+            base["scout"]["projection"] = self.projection
+        _LAST = (self, (wx.member_games(self.found), base))
+        return _LAST[1]
+
+    offer = Prop.offer
+    sport = "soccer"
+
+    def research(self, x):
+        return self.found
+
+    def forecast(self, x):
+        return None
+
+    def events(self, x):
+        return []
+
+    def rec(self, x):
+        games, b = self.shared()
+        h = b["history"]
+        t = tally(games, x[1], h.get("scope"), h.get("scope_label"))
+        if h.get("scope") != b["market"]["period"]:
+            t.pop("trend", None)
+        return _at(b, soccer_id(x[0]), x, t)
+
+
+def soccer_id(offer_id):
+    """= workspace_expansion._record's row id"""
+    return "e-" + hashlib.sha256(str(offer_id).encode()).hexdigest()[:24]
 
 
 def _log(row, rec):
@@ -204,8 +261,7 @@ def add(sport, doc, records, index, props, now=None, ends=None):
             if n >= MAX_LINES:
                 out("over_line_cap")
                 continue
-            if (not isinstance(x, list) or len(x) != 5 or x[2] not in VARIANTS or x[3] not in _SIDES or not wn._num(x[1])
-                    or not isinstance(x[0], str) or not isinstance(x[4], str) or not x[4]):
+            if not _line(x, wn._num):
                 out("malformed")
                 continue
             k = "prizepicks", wn.row_id(sport, "prizepicks", x[0])
@@ -219,3 +275,79 @@ def add(sport, doc, records, index, props, now=None, ends=None):
             if ends is not None:
                 ends.append(end)
     return n, until, left
+
+
+def _line(x, num, kinds=VARIANTS):
+    return (isinstance(x, list) and len(x) == 5 and x[2] in kinds and x[3] in _SIDES and num(x[1]) and isinstance(x[0], str)
+            and isinstance(x[4], str) and bool(x[4]))
+
+
+def add_soccer(doc, records, index, props, now, ends):
+    """Soccer's goblins and demons on the board being built -> rows added. The board's research is kept per prop, not per line, so a
+    player with goblins only has his past games too; a player the results do not know keeps the app's own words."""
+    import workspace_expansion as wx
+    import workspace_newsports as wn
+    alt = doc.get("alternates")
+    if not on("soccer") or not isinstance(alt, dict) or not isinstance(alt.get("props"), list):
+        return 0
+    at = wn._ts(alt.get("at"))
+    if at is None or not 0 <= now - at < QUOTE_MAX_AGE_S:
+        return 0
+    known, saved = doc.get("research") or {}, doc.get("forecasts") or {}
+    model, who = {}, {}                           # a carried goblin's saved forecast holds the prop's projection
+    for o in doc.get("offers") or ():
+        if isinstance(o, dict) and o.get("platform") == "prizepicks":
+            try:                                  # the player in this match, known from any of his lines
+                identity = (known.get(wx._key(o)) or {}).get("identity")
+                if identity:
+                    who.setdefault((o["event_id"], o["player_id"]), identity)
+            except (KeyError, TypeError, ValueError, AttributeError):
+                pass
+        if isinstance(o, dict) and o.get("variant") in VARIANTS:
+            try:
+                k = wx._key(o)
+                if k not in model:
+                    f = wx._forecast(o, known.get(k) or {}, saved, doc.get("forecasts_at"))
+                    if f and wn._num(f.get("projection")):
+                        model[k] = float(f["projection"])
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue
+    n = 0
+    for p in alt["props"]:
+        try:
+            o = dict(p["o"], sport="soccer", platform="prizepicks")
+            key = wx._key(o)
+            found = known.get(key) or {}
+            clock = wx._soccer_fixture(o, found, now)
+            if not clock:
+                continue
+            view_only = None
+            if not wx._history_ok(found):
+                found = {}
+            identity = found.get("identity") or who.get((o["event_id"], o["player_id"]))
+            if not identity:
+                found, view_only = wx.provider_research(o, found), "unlinked"
+            elif not found.get("identity"):       # his other lines are linked, this stat has no results of ours: the same card
+                found, view_only = dict(wx.provider_research(o, found), identity=identity), "no_history"
+            elif not wx.member_games(found):
+                view_only = "no_history"
+            end = min(wn._ts(clock[0]), wn._ts(clock[1]), at + QUOTE_MAX_AGE_S)
+            if end <= now:
+                continue
+            prop = SoccerProp(o, alt["at"], found, view_only, model.get(key), clock)
+            base = prop.shared()[1]
+            pk = base["event"]["id"], base["player"]["key"], base["market"]["stat"], base["market"]["period"]
+        except (KeyError, TypeError, ValueError, AttributeError, IndexError, ArithmeticError):
+            continue
+        for x in p["l"]:
+            if n >= MAX_SOCCER:
+                return n
+            k = "prizepicks", soccer_id(x[0]) if isinstance(x, list) and x else ""
+            if not _line(x, wn._num, SOCCER) or k in index:
+                continue
+            entry = index[k] = Line(prop, x)
+            records.append(entry["rec"])
+            props.setdefault(pk, []).append(k)
+            ends.append(end)
+            n += 1
+    return n

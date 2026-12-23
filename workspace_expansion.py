@@ -17,6 +17,7 @@ import expansion_leagues
 from offer_contracts import expansion_cal_tier, expansion_px, expansion_reliability as reliability
 import offer_sides
 import units_all
+import workspace_alternates
 import workspace_sports as remote
 
 SPORTS = ('soccer', 'tennis')
@@ -43,11 +44,18 @@ def _tally(games, line, n):
             'under': sum(g['value'] < line for g in window), 'push': sum(g['value'] == line for g in window)}
 
 
-def _eligible(offer, sport, now):
+def _epoch(t):
+    return datetime.fromisoformat(t.replace('Z', '+00:00')).timestamp()
+
+
+REUSE_S = 60            # a built board is given again for an unchanged answer at most this long
+
+
+def _eligible(offer, sport, now, others=()):
     try:
         return (offer['sport'] == sport and
                 ('stat' not in offer or offer.get('variant') == 'standard' or
-                 (offer.get('platform') == 'underdog' and offer.get('variant') == 'balanced')) and
+                 (offer.get('platform') == 'underdog' and offer.get('variant') == 'balanced') or offer.get('variant') in others) and
                 datetime.fromisoformat(offer['start'].replace('Z', '+00:00')).timestamp() > now and
                 # datetime keeps microseconds. Binary epoch seconds can differ by one ULP
                 # even within that same microsecond on Windows. Keep the exact 300s expiry.
@@ -862,7 +870,8 @@ def _current_document(srv, sport):
     No re-use of a prior board, no alternate host, no provider fetch."""
     path = '/api/sports/expansion/board'
     try:
-        doc, _ = remote.call(srv, path, {'sport': sport, 'research': '1'})
+        doc, _ = remote.call(srv, path, {'sport': sport, 'research': '1',
+                                         **({'alternates': '1'} if sport == 'soccer' and workspace_alternates.on(sport) else {})})
         if not isinstance(doc, dict) or doc.get('sport') != sport:
             raise remote.Down('wrong sport')
         if not isinstance(doc.get('offers'), list):
@@ -984,6 +993,12 @@ def _soccer_fixture(offer, research, now):
 
 def _build(srv, sport):
     doc, quote_only = _current_document(srv, sport)
+    # every-line-1223: the same answer, with no line started or run out since, is the same board (at most REUSE_S old)
+    stamp, old, ends = doc.get('stamp'), _SNAP.get(sport), []
+    if (isinstance(stamp, str) and not quote_only and old is not None and old.get('stamp') == stamp and old.get('ua') == units_all.key()
+            and time.time() < old['next_end'] and time.time() - old['made'] < REUSE_S and not old['pending']):
+        old['at'] = time.time()
+        return 200, old['body']
     sources = doc.get('sources') or {}
     if not isinstance(sources, dict):
         raise remote.Down('invalid source states')
@@ -1018,6 +1033,7 @@ def _build(srv, sport):
                 soccer_clocks[o['platform'], o['offer_id']] = fixture
         eligible += 1
         current.add((o['platform'], o['offer_id']))
+        ends.append(min(_epoch(o['start']), _epoch(o['observed_at']) + 300))
         if quote_only or o['platform'] in carried:
             pending.add((o['platform'], 'e-' + hashlib.sha256(o['offer_id'].encode()).hexdigest()[:24]))
             if view_only_on():
@@ -1138,6 +1154,7 @@ def _build(srv, sport):
             cards[k] = item
             records.append(r)
             shown_view += 1
+    added = workspace_alternates.add_soccer(doc, records, index, props, now, ends) if sport == 'soccer' and not quote_only else 0
     # remembered only while the offer is current (bounded by the board itself)
     _LINKED[sport] = {k for k in _LINKED.get(sport, set()) | linked_now if k in current}
     feeds = {k: {'state': 'ok' if v.get('ok') else 'failed', 'at': v.get('checked_at'),
@@ -1145,7 +1162,8 @@ def _build(srv, sport):
     body = json.dumps({'sport': sport, 'records': records, 'feeds': feeds,
         # bc-1212: with_history / pending_history keep their meaning (lines with a saved history or forecast); view_only = the
         # pending lines now shown without a forecast
-        'coverage': {'current_offers': eligible, 'with_history': len(records)-shown_view, 'pending_history': eligible-len(records)+shown_view,
+        'coverage': {'current_offers': eligible, 'with_history': len(records)-added-shown_view, 'pending_history': eligible-len(records)+added+shown_view,
+                     **({'alternates': added} if added else {}),
                      **({'quote_only': True} if quote_only else {}),
                      **({'refreshing_sources': sorted(carried)} if carried else {}),
                      **({'invalid_rows': doc['invalid_rows']} if doc.get('invalid_rows') else {}),
@@ -1159,8 +1177,8 @@ def _build(srv, sport):
     images = doc.get('images') if isinstance(doc.get('images'), dict) else {}
     _SNAP[sport] = {'body': body, 'index': index, 'props': props, 'at': now, 'images': images, 'feeds': feeds,   # feeds: slip pool + recheck
                     'ua': units_all.key(), 'pending': pending, 'pending_cards': cards,
-                    'research_at': doc.get('research_at')}
-    _watch(sport, {'current_offers': eligible, 'with_history': len(records)-shown_view, 'no_identity': no_identity,
+                    'research_at': doc.get('research_at'), 'stamp': stamp, 'made': now, 'next_end': min(ends) if ends else 0}
+    _watch(sport, {'current_offers': eligible, 'with_history': len(records)-added-shown_view, 'no_identity': no_identity,
                    'no_history': no_history}, now)
     return 200, body
 
@@ -1277,6 +1295,8 @@ def _keeper_context(snap, offer, now):
             return rows
         matched = {}
         for item in snap['index'].values():
+            if type(item) is workspace_alternates.Line:      # a goblin of the same keeper is not another line of his
+                continue
             o = item["offer"]
             if (o.get("stat") != "saves" or o.get("player") not in names
                     or any(o.get(k) != offer.get(k) for k in ("sport", "platform", "event_id", "start", "scope"))
@@ -1354,7 +1374,7 @@ def _soccer_prior(f):
 def line_doc(srv, sport, book, rid, snap=None):
     snap = (_SNAP.get(sport) or {}) if snap is None else snap
     x = snap.get('index', {}).get((book, rid)) or snap.get('pending_cards', {}).get((book, rid))
-    if not x or not _eligible(x['offer'], sport, time.time()):
+    if not x or not _eligible(x['offer'], sport, time.time(), workspace_alternates.SOCCER if type(x) is workspace_alternates.Line else ()):
         return 404, {'error': 'offer_unavailable'}
     r, research = x['rec'], x['research']
     pk = (r['event']['id'], r['player']['key'], r['market']['stat'], r['market']['period'])

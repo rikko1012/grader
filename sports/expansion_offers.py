@@ -11,6 +11,7 @@ import os
 import re
 
 from . import pp_wager
+from .new_sports.alternates import key as unnamed_key
 from .contracts import utc
 
 PP_MARKETS = {
@@ -110,11 +111,13 @@ def _pp_team_names(included, game_rel, side):
     return team.get("abbreviation"), names
 
 
-def prizepicks(body, sport, observed_at, league=None):
+def prizepicks(body, sport, observed_at, league=None, every=False):
     """league=None: the original reader (tennis, and soccer's mixed tab 82), byte for byte. league=<PrizePicks soccer
     league id in PP_SOCCER_LEAGUES>: keep only that tab's players by numeric league_id (never by name), and add
     pp_league / competition_code (the exact competition pin) / team_aliases (the game's own full team names, exact
-    equality only). Those keys exist only on per-league rows, so tab-82 rows and their revisions never change."""
+    equality only). Those keys exist only on per-league rows, so tab-82 rows and their revisions never change.
+    every=True (every-line-1223, the list of new_sports/alternates.py only): a market we have no name for keeps the app's
+    words, and two players on one line keep their names; such a line never enters the forecast path."""
     now = timestamp(observed_at)
     if now is None or sport not in PP_MARKETS:
         raise ValueError("sport and observation time required")
@@ -152,22 +155,26 @@ def prizepicks(body, sport, observed_at, league=None):
             pair = (scope == "full_game" and player.get("combo") is True and a.get("event_type") == "combo"
                     and a.get("odds_type") == "standard" and len(names) == 2
                     and all(n.strip() for n in names) and names[0].strip() != names[1].strip())
-            if not pair:
+            if not pair and not every:
                 continue
-            stat = "goalie_saves_combo"
+            stat = "goalie_saves_combo" if pair else None
+        both = (every and not pair and player.get("combo") is True
+                and len(str(player.get("display_name") or player.get("name") or "").split(" + ")) == 2)
+        if every and (both or not stat) and isinstance(a.get("stat_type"), str) and a["stat_type"].strip():
+            stat = unnamed_key(a["stat_type"], both)
         if a.get("stat_type") in PP_SET_LABELS and scope != PP_SET_LABELS[a.get("stat_type")]:
             continue                                   # the label and the period must agree
         if scope in ("set1", "set2") and sport != "tennis":
             continue
         line, start = number(a.get("line_score")), timestamp(a.get("start_time"))
         if (not stat or not scope or line is None or line < 0 or not start or start <= now
-                or not p.get("id") or not rid("game") or not rid("new_player") or (player.get("combo") and not pair)
+                or not p.get("id") or not rid("game") or not rid("new_player") or (player.get("combo") and not pair and not both)
                 or a.get("is_live") or a.get("in_game") or a.get("is_promo")
                 or a.get("flash_sale_line_score") is not None or a.get("status") != "pre_game"
                 or (a.get("projection_type") != "Single Stat" and
                     # soccer-grades-1120: PrizePicks lists the one-player tennis Fantasy Score as its own projection
                     # type (13 of 13 rows, 2026-11-20); the sg-stats component model grades it
-                    not (a.get("projection_type") == "Fantasy Score" and stat == "fantasy_tennis"))):
+                    not (a.get("projection_type") == "Fantasy Score" and stat == "fantasy_tennis") and not every)):
             continue
         # wl-1 (2026-12-03) + Codex decision 5: one rule with the NBA / NFL readers (sports/pp_wager.py). An unknown or
         # conflicting allowed_wager_types is quarantined on every variant (counted + logged, no side - never invented).

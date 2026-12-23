@@ -141,11 +141,11 @@ def test_700_readers_share_one_build(all_lines, monkeypatch):
     out, lock = [], threading.Lock()
 
     def one():
-        for _ in range(12):
+        for _ in range(30):
             st, b = board(all_lines, "wnba")
             with lock:
                 out.append((st, len(b["records"])))
-    ts = [threading.Thread(target=one) for _ in range(60)]
+    ts = [threading.Thread(target=one) for _ in range(24)]          # more at once than the test server queues is refused on Windows
     [t.start() for t in ts]; [t.join() for t in ts]
     assert len(out) == 720 and set(out) == {(200, 41)} and len(built) <= 3
 

@@ -18,9 +18,11 @@ import tempfile
 import threading
 import time
 
+from scout_flags import pp_all_lines
 from . import expansion_wire as wire
 from .contracts import now_utc, parse_utc
 from . import expansion_offers as adapters
+from .new_sports import alternates
 
 MAX_AGE = 300
 SPORTS = ("soccer", "tennis")
@@ -177,7 +179,14 @@ def _research_response(req, sport):
     code, data = board(SimpleNamespace(query={k:v for k,v in req.query.items() if k != 'version'}))
     if code != 200:
         return code, data
-    return code, research_body(sport, data), 'application/json'
+    body = research_body(sport, data)
+    if sport == "soccer" and req.query.get("alternates") == "1" and pp_all_lines.on(sport):     # every-line-1223
+        try:
+            lines = alternates.panel(root(sport).parent, sport)
+        except Exception:
+            lines = None                       # the standard board never waits for them
+        body = alternates.beside(body, lines)
+    return code, body, 'application/json'
 
 
 def http_board(req):
@@ -1925,6 +1934,25 @@ def soccer_underdog_on():
     return os.environ.get("SCOUT_SOCCER_UNDERDOG", "1").strip() != "0"
 
 
+def _every_alternate(body, at, lid, props, met, step=400):
+    """Compact every goblin and demon of one league's answer, and the standard lines whose market or pair of players the reader
+    has no name for, `step` lines at a time: the job's memory limit is 80 MB."""
+    who = {str(x.get("id")) for x in body["included"] if x.get("type") == "new_player" and (x.get("attributes") or {}).get("combo")}
+    def wanted(p):
+        a = p.get("attributes") or {}
+        if a.get("odds_type") in PP_ALT:
+            return True
+        word = a.get("stat_type")
+        player = ((p.get("relationships") or {}).get("new_player") or {}).get("data") or {}
+        return (a.get("odds_type") == "standard" and word != "Goalie Saves (Combo)"
+                and (word not in adapters.PP_MARKETS["soccer"] or str(player.get("id")) in who))
+    data = [p for p in body["data"] if str(p.get("id")) not in met and wanted(p)]
+    for i in range(0, len(data), step):
+        rows = adapters.prizepicks({"data": data[i:i + step], "included": body["included"]}, "soccer", at, None if lid == 82 else lid, every=True)
+        met.update(r["offer_id"] for r in rows)
+        alternates.gather(rows, props)
+
+
 def _shared_pp(sport):
     """Consume a complete, fresh slate with the original check time. A single
     exact league mismatch or a broken cache returns control to the backed-off
@@ -1949,12 +1977,16 @@ def _shared_pp(sport):
                 del previous
             directory.mkdir(parents=True,exist_ok=True)
             rows,seen,status=[],set(),[]
+            every=sport=="soccer" and pp_all_lines.on(sport)
+            others,met={},set()                # every-line-1223: every goblin and demon, in a file of their own (new_sports/alternates.py)
             for lid,(name,code) in tabs.items():
                 body=snap.league(lid)
                 names=[v["attributes"]["name"] for v in body["included"]
                        if v["type"]=="league" and str(v["id"])==str(lid)]
                 if body["data"] and names!=[name]:
                     return None
+                if every:
+                    _every_alternate(body,at,lid,others,met)
                 picked=pp_reduce(body,pp_alt_max() if lid==82 else 10**9 if lid==5 else 0,at)
                 found=adapters.prizepicks(body,sport,at,None if lid in (82,5) else lid)
                 remember(body,sport,directory)
@@ -1971,6 +2003,12 @@ def _shared_pp(sport):
                     refresh_age_s=_age_s(at,now_utc()),parsed=len(found),kept=count,on_board=count,
                     seen=picked["seen"],alt_seen=picked["alt_seen"],alt_kept=picked["alt_kept"]))
             source=dict(ok=True,checked_at=at,offers=len(rows),received=sum(x["seen"] for x in status),combined=True)
+            if every:
+                try:
+                    alternates.publish(directory,sport,at,None,others)
+                    source["alternates"]=len(met)
+                except OSError:
+                    pass                       # the standard board never waits for them
             if sport=="soccer":
                 doc=dict(at=at,mode="combined",calls=0,every_s=pp_slate.REFRESH,source=source,leagues=status,
                          coverage={"full":True,"sources_with_lines":sum(x["covered"] for x in status)})
