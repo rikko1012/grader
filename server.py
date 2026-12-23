@@ -3030,9 +3030,11 @@ def _lol_member_rebuild(path, mt):
 
 # Learning cycles (bug sweep 2026-11-06 #18): learning.forever() spawned a child every 15 min without checking a cycle
 # already running, and /admin/learning.json?fresh=1 checked STATE['running'] before the thread set it, so two
-# `learning.py run --child` processes could run on learning.db together. learning.py is a hash-frozen model file
-# (tests/test_workspace_api.py), so the server owns ONE non-blocking lock that both starters take atomically.
+# `learning.py run --child` processes could run on learning.db together. The server owns ONE non-blocking lock that both
+# starters take atomically. (Nothing checks a hash of learning.py any more: the frozen-file pins left the tests in 62fa966b2.)
 _LEARNING_SPAWN = threading.Lock()
+LEARNING_PEAK_MB = 578                 # 450 MB for the child + 128 MB for bursts (membudget.worker_headroom)
+LEARNING_WAIT_S, LEARNING_RETRY_S = 3600, 30
 
 
 def _learning_os_lock():
@@ -3073,23 +3075,30 @@ def _learning_os_unlock(fh):
 
 def learning_cycle_once():
     """One learning cycle (learning._cycle_safe: child process, errors recorded) unless one is already running from
-    this server or another server process on the same disk. -> True when it ran.
-    Known limit: a manual `python learning.py run` takes neither lock (learning.py is hash-frozen)."""
+    this server or another server process on the same disk, there is no room, or it is another helper job's turn
+    (membudget.take_turn). -> True when it ran; learning_forever asks again soon otherwise.
+    Known limit: a manual `python learning.py run` takes neither lock."""
     import learning
+    import membudget
     if not _LEARNING_SPAWN.acquire(blocking=False):
         return False
+    turn = fh = None
     try:
-        fh = _learning_os_lock()
+        admission = membudget.worker_headroom(membudget.process_memory(), reserve_mb=LEARNING_PEAK_MB)
+        learning.STATE["memory_admission"] = admission
+        turn = membudget.take_turn("learning", LEARNING_PEAK_MB, max_wait_s=LEARNING_WAIT_S)
+        if turn is None or not admission["allowed"]:
+            return False
+        fh = _learning_os_lock()                       # after the turn: a waiting cycle never holds up a Dota fit
         if fh is None:
+            turn.outcome = "another cycle runs"
             return False
         try:
-            import membudget
-            admission = membudget.worker_headroom(membudget.process_memory())
-            learning.STATE["memory_admission"] = admission
-            if not admission["allowed"]:
-                return False                         # retry next cycle; never kill an active worker
-            learning._cycle_safe()
-            if not learning.STATE.get("last_error") and learning.DB_PATH.is_file():
+            learning._cycle_safe(turn)
+            if learning.STATE.get("last_error"):
+                turn.outcome = "failed"
+            if (not learning.STATE.get("last_error") and not (learning.STATE.get("last_child") or {}).get("stopped")
+                    and learning.DB_PATH.is_file()):
                 try:
                     from forecast_feedback import cs2_cache
                     learning.STATE["quality"] = cs2_cache.capture(learning.DB_PATH)
@@ -3099,6 +3108,8 @@ def learning_cycle_once():
         finally:
             _learning_os_unlock(fh)
     finally:
+        if turn is not None:
+            turn.release()
         _LEARNING_SPAWN.release()
 
 
@@ -3110,8 +3121,8 @@ def learning_forever():
         return
     time.sleep(learning.START_DELAY_S)
     while True:
-        learning_cycle_once()
-        time.sleep(learning.CYCLE_S)
+        # waiting for its turn or for room: asked again soon, the cycle is late, never left out
+        time.sleep(learning.CYCLE_S if learning_cycle_once() else LEARNING_RETRY_S)
 
 
 def learning_http(path, q):
@@ -3247,6 +3258,9 @@ def memprof(action):
     if action == "history":                       # the server's own minute samples (last 24 h) - read-only
         import membudget
         return {"memory": _memory_report(), "history": list(membudget.HISTORY)}
+    if action == "jobs":                          # helper jobs: who runs, who waits since when, the last durations
+        import membudget
+        return {"one_at_a_time": membudget.one_job(), "jobs": membudget.jobs()}
     if action == "exceptions":
         return {"memory": _memory_report(), **_scan_exceptions()}
     if action == "map":                           # Dec 23, 2026: what holds the memory, store by store (made in the background)
@@ -3353,6 +3367,7 @@ def _memory_report():
     out["history_minutes"] = len(membudget.HISTORY)       # /admin/memprof.json?action=history
     learning_module = sys.modules.get("learning")
     out["learning_memory_admission"] = dict(getattr(learning_module, "STATE", {}).get("memory_admission") or {})
+    out["jobs"] = membudget.jobs()
     out["caches"] = {"bo3_finished": bo3._MEM.stats(), "bo3_expiring": bo3._TMEM.stats(), "contexts": cs2_scout._CONTEXT.stats(),
                      "hltv_source": (sys.modules["hltv_source"]._MEM.stats() if "hltv_source" in sys.modules else None),
                      "results": {"entries": len(_RESULTS), "mb": round(_RES_BYTES[0] / 1e6, 1),

@@ -3432,19 +3432,40 @@ def dashboard(db=None, max_age=30):
 CHILD_TIMEOUT_S = 1800
 
 
-def spawn_cycle(timeout=CHILD_TIMEOUT_S):
+YIELDS_MAX = 2          # so many cycles in a row may end early for a waiting job; the next one runs to its end
+
+
+def _child_stop():
+    """Why the running child has to end now, or None. It repeats its work in the next cycle, nothing is lost: every step commits
+    whole, and the last stored dashboard stays."""
+    import membudget
+    if membudget.must_yield(membudget.process_memory()):
+        return "memory"
+    if STATE.get("yields", 0) < YIELDS_MAX:
+        late = membudget.urgent_overdue()
+        if late:
+            return f"{late} waits"
+    return None
+
+
+def spawn_cycle(timeout=CHILD_TIMEOUT_S, turn=None):
     """One learning cycle in a SEPARATE, low-priority process: a refit is minutes of pure-Python CPU (about 220 s on
     4,000 units) and must never hold the server's GIL while members are grading (700-concurrent rule). The server thread
-    only waits on the child (no CPU) and then reads the stored dashboard."""
+    only waits on the child, looks every 5 s whether it has to end (_child_stop) and then reads the stored dashboard."""
     import shutil
-    import subprocess
     import sys
+    import membudget
     cmd = [sys.executable, str(Path(__file__).resolve()), "run", "--child"]
     if os.name == "posix" and shutil.which("nice"):
         cmd = ["nice", "-n", "15"] + cmd
     STATE["running"] = True
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=str(Path(__file__).resolve().parent))
+        p = membudget.run_child(cmd, timeout, turn, _child_stop, cwd=str(Path(__file__).resolve().parent))
+        STATE["last_child"] = {"at": _iso(_now()), "seconds": p.seconds, "stopped": p.stopped}
+        if p.stopped:
+            STATE["yields"] = STATE.get("yields", 0) + (p.stopped != "memory")
+            return
+        STATE["yields"] = 0
         if p.returncode != 0:
             raise RuntimeError((p.stderr or p.stdout or "").strip()[-600:] or f"exit code {p.returncode}")
         STATE["last_error"] = None
@@ -3453,9 +3474,9 @@ def spawn_cycle(timeout=CHILD_TIMEOUT_S):
         STATE["dashboard_at"] = 0                      # re-read the stored dashboard on the next request
 
 
-def _cycle_safe():
+def _cycle_safe(turn=None):
     try:
-        spawn_cycle()
+        spawn_cycle(turn=turn)
     except Exception as e:
         STATE["last_error"] = f"{type(e).__name__}: {str(e)[:400]}"
         traceback.print_exc()
@@ -3511,6 +3532,15 @@ def http(path, q, web_dir):
     return 200, res, "application/json"
 
 
+def _first_for_the_oom_killer(path="/proc/self/oom_score_adj", score=1000):
+    """Only this repeatable child dies when the container is out of memory, never the web process (as the LoL / Dota workers)."""
+    try:
+        Path(path).write_text(str(score))
+        return True
+    except OSError:
+        return False
+
+
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
@@ -3524,6 +3554,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     global N_NEW
     if a.cmd == "run":
+        if a.child:
+            _first_for_the_oom_killer()
         if a.n_new:
             N_NEW = a.n_new
         log = run_cycle(db=a.db, picks_path=a.picks, batches_path=a.batches, corrections_path=a.corrections, train=not a.no_train)

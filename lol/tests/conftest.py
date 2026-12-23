@@ -16,6 +16,9 @@ def private_lol_data(monkeypatch, tmp_path):
     # feeds-noblock-1221: the shared feed gate runs at its live default (ON); its store is private to each test
     import feedgate
     monkeypatch.setenv("FEEDGATE_DB", str(tmp_path / "feedgate-request-holds.db"))
+    import membudget                                  # helper jobs one at a time: every test has its own turn
+    monkeypatch.setenv("SCOUT_JOBS_DIR", str(tmp_path / "jobs-turn"))
+    monkeypatch.setattr(membudget, "_WAITS", {})
     monkeypatch.setattr(feedgate, "_GATES", {})
     for k in ("FEEDGATE", "FEEDGATE_SHARE"):          # a workstation's saved rollback never leaks in: tests run the live default
         monkeypatch.delenv(k, raising=False)
