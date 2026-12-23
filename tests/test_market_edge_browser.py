@@ -126,10 +126,13 @@ def test_sport_tabs_market_edge_and_best_lines_at_every_width(browser, live, wid
         p.wait_for_selector('#hub-rows tr[data-record^="nba|underdog|"]')
         row = p.locator('#hub-rows tr[data-record^="nba|underdog|"]', has_text='Deni Avdija').first
         cell = row.locator('td.h-c-medge')
-        # every line carries a side, a grade and a stake (owner 2026-12-23, grade_every); the books' own number stays beside it
-        assert row.locator('.h-direction').count() == 1 and re.search(r'\b(Over|Under)\b', row.locator('.h-direction').inner_text(), re.I)
-        given = row.locator('td.h-c-scout').inner_text()
-        assert re.search(r'\b(Lean|[ABCD][+-]?)(?![a-z])', given) and re.search(r'\b0?\.\d+U|\b[1-9]\d*(\.\d+)?U', given), given
+        # every line carries a side, a grade and a stake (owner 2026-12-23, grade_every); the books' own number stays beside it.
+        # This older design prints a Lean's stake on the card only (the members' design prints it on the row): read from the record here
+        sc = p.evaluate("""async () => (await (await fetch('/api/upgrade/board?sport=nba')).json()).records
+          .find(r => r.offer.platform === 'underdog' && r.player.name === 'Deni Avdija').scout""")
+        assert sc['side'] in ('over', 'under') and sc['grade'] and sc['units'] > 0, sc
+        assert row.locator('.h-direction').count() == 1 and sc['side'] in row.locator('.h-direction').inner_text().lower()
+        assert sc['grade'] in row.locator('td.h-c-scout .h-scout-grade').inner_text()
         assert cell.locator('.h-medge b').inner_text().startswith(('+', '−', '±'))
         assert cell.locator('.h-medge-side').first.inner_text() in ('Over', 'Under')
         title = cell.locator('.h-medge-wrap').get_attribute('title')
