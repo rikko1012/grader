@@ -270,7 +270,7 @@ export function mount(C) {
     if(b.error) return 'Refresh failed';
     if(b.refreshFailed){
       const age=C.serverNow()-Date.parse(r.offer.seen_at||feed?.at);
-      if(Date.now()-b.at>=45000||!Number.isFinite(age)||age<0||age>=300000)return 'Refresh failed';
+      if(Date.now()-b.at>=240000||!Number.isFinite(age)||age<0||age>=300000)return 'Refresh failed';
     }
     if(r.inventory_only)return Number.isFinite(r.inventory_until) && C.serverNow()<r.inventory_until*1000 ? null : 'Source needs a refresh';
     if(feed && feed.state!=='ok') return 'Source '+(feed.state||'unavailable');
@@ -1478,7 +1478,7 @@ export function mount(C) {
     const side=g.main.scout.side,dim=filtering()&&g.matched.length<g.total;
     const price=(q,sd)=>!q.offer[sd]?.offered?'<span class="h-ld-off">—</span>':esc(C.priceText(q,sd)||(q.market.line_type==='standard'?'Std':C.lineLabel(q)));
     const act=q=>{const k=esc(key(q)),on=C.onSlip(q),nm=esc(q.player.name);
-      if(R.boards[q.sport]?.refreshFailed||q.extra||C.oneSided(q)||notOffered(q)||!['prizepicks','underdog'].includes(q.offer.platform))return `<button class="h-ld-act" data-hub="expand" data-id="${k}" aria-label="Open ${nm} ${esc(q.offer.platform_label)} ${esc(q.offer.line)}">Card</button>`;
+      if(R.boards[q.sport]?.refreshFailed||q.extra||C.oneSided(q)||notOffered(q)||infoOnly(q)||!['prizepicks','underdog'].includes(q.offer.platform))return `<button class="h-ld-act" data-hub="expand" data-id="${k}" aria-label="Open ${nm} ${esc(q.offer.platform_label)} ${esc(q.offer.line)}">Card</button>`;
       const choose=!q.scout.side||!q.offer[q.scout.side]?.offered;
       return `<button class="h-ld-act${on?' is-on':''}" data-hub="add" data-id="${k}" aria-label="${on?`On slip: ${nm} ${esc(q.offer.platform_label)} ${esc(q.offer.line)}`:choose?`Choose a side for ${nm} ${esc(q.offer.platform_label)} ${esc(q.offer.line)}`:`Add ${nm} ${sideWord(q.scout.side)} ${esc(q.offer.line)} on ${esc(q.offer.platform_label)} to slip`}">${on?'On slip':choose?'Side':'+ Add'}</button>`;};
     const body=g.lines.map(q=>{const k=key(q),kind=kindOf(q)||(q.market.line_type!=='standard'?C.lineLabel(q):''),hit=g.match.has(lineId(q));
@@ -2020,11 +2020,12 @@ export function mount(C) {
     const b=R.boards[s], prior=retryBoards.get(s);
     if(prior)clearTimeout(prior.timer);
     if(!b.retry){retryBoards.delete(s);return;}
-    const n=Math.min((prior?.n||0)+1,4);
+    // start-1223: a restart is over in half a minute, so the first tries come soon; the spread keeps open tabs from asking together.
+    const wait=b.refreshFailed?[0,2500,4000,7000,12000,20000,30000]:[0,4000,12000,25000,55000], n=Math.min((prior?.n||0)+1,wait.length-1);
     const timer=setTimeout(()=>{
       if(!isOpen()||H.section!=='board'||document.hidden||!visibleSports().includes(s)||!b.retry)return;
       load(true,[s]);
-    },Math.min(2147480000,Math.max([0,4000,12000,25000,55000][n],(b.retryAt||0)-Date.now(),!b.refreshFailed&&b.coverage?.quote_only?20500:0))+Math.random()*950);
+    },Math.min(2147480000,Math.max(wait[n],(b.retryAt||0)-Date.now(),!b.refreshFailed&&b.coverage?.quote_only?20500:0))+Math.random()*(b.refreshFailed?wait[n]*.4:950));
     retryBoards.set(s,{n,timer});
   }
   function requestBoard(s,force){
@@ -2332,14 +2333,16 @@ export function mount(C) {
   }
   const detailRev = r => r?.offer&&r?.scout?r.offer.revision+'|'+r.scout.read_rev:null;
   const waitingHistory=r=>r.sport==='dota'&&!r.history?.l5?.n;
-  // One retry for a transient failure on an actively viewed card only.
+  // A transient failure on an actively viewed card only: four tries more, over about 25 s (start-1223: the length of a restart).
   async function cardRead(promise,r,seq,selected){
-    try{return await promise;}catch(e){
-      if(!([502,504,408].includes(e?.status)||e?.name==='AbortError'||e instanceof TypeError)||e?.retryAt)throw e;
-      await new Promise(resolve=>setTimeout(resolve,450+Math.random()*300));
-      if(seq!==H.detailSeq||!cardOpen()||!selected()||document.hidden||navigator.onLine===false||
-         detailRev(rec(key(r)))!==detailRev(r))throw e;
-      return C.researchDoc(r);
+    for(let i=0;;i++){
+      try{return await promise;}catch(e){
+        if(i>=4||!([502,504,408].includes(e?.status)||e?.name==='AbortError'||e instanceof TypeError)||e?.retryAt)throw e;
+        await new Promise(resolve=>setTimeout(resolve,[450,3000,7000,12000][i]*(1+Math.random()*.4)));
+        if(seq!==H.detailSeq||!cardOpen()||!selected()||document.hidden||navigator.onLine===false||
+           detailRev(rec(key(r)))!==detailRev(r))throw e;
+        promise=C.researchDoc(r);
+      }
     }
   }
   let pendingLine=null;

@@ -540,7 +540,9 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
             extra = tail if shown is rows else _tail(shown)
             if previous and previous[8] == extra:
                 extra = previous[8]
-            if previous and previous[0] is body and previous[8] is extra and previous[5] is not body:
+            if not extra:
+                result = body                   # every row is on the cards only: the board is the same object
+            elif previous and previous[0] is body and previous[8] is extra and previous[5] is not body:
                 result = previous[5]            # same rows on the same board: keep the bytes object
             else:
                 result = b"".join((memoryview(body)[:-1], extra, b"}"))
@@ -555,7 +557,7 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
         shown = _body_rows(sport, rows, len(body)) if prop_lines_all.on() else rows
         tail = _tail(rows) if rows else b""
         extra = tail if shown is rows else _tail(shown)
-        result = b"".join((memoryview(body)[:-1], extra, b"}")) if rows else body
+        result = b"".join((memoryview(body)[:-1], extra, b"}")) if extra else body
     until = min(until, hard)
     if not now <= finish < until or later is not data or newer != flags:
         if keep_on() and now <= finish < hard and gone is not None:
