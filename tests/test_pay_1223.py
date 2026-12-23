@@ -492,7 +492,7 @@ def test_without_a_script_the_plan_can_still_be_bought(browser, env):
     v.ctx.close()
 
 
-@pytest.mark.parametrize("size", [(320, 568), (390, 763), (402, 700), (402, 778), (430, 839), (768, 1024), (900, 700), (1440, 900)])
+@pytest.mark.parametrize("size", [(320, 568), (390, 763), (402, 700), (402, 778), (430, 839), (768, 1024), (1000, 700), (1440, 900)])
 def test_every_state_fits_every_screen(browser, env, size):
     for app in (False, True) if size[0] < 700 else (False,):
         v = Visit(browser, env, "/pay?plan=yearly", app=app, size=size, how="hold", reduced_motion="reduce")

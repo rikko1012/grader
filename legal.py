@@ -148,10 +148,10 @@ PRIVACY = [
         "trackers and no third-party analytics scripts. Our offer page counts page views and button taps as anonymous daily "
         "totals: no IP address, cookie or per-visit record is saved, and nothing is counted when your browser sends a Global "
         "Privacy Control or Do Not Track signal.",
-        "<b>Whop's payment form.</b> Our pay page loads Whop's payment form from Whop (cdn.whop.com) and, depending on how you "
-        "pay, from the payment companies Whop uses. They receive your IP address and browser details, and can store data in your "
-        "browser, for example to remember you for a faster checkout. No other page of ours loads this form, and the pay page does "
-        "not load the Whop Pixel.",
+        "<b>Whop's payment form.</b> Our pay page loads Whop's payment form from Whop (cdn.whop.com) and from the payment and "
+        "security companies Whop uses. They receive your IP address and browser details, and can store data in your browser, for "
+        "example to remember you for a faster checkout. No other page of ours loads this form, and the pay page does not load the "
+        "Whop Pixel.",
         "The home page can carry Google and Bing "
         "site-verification tags, which only prove we own the site and do not track visitors. Some pages load fonts from Google "
         "Fonts, and some NBA and NFL views load player photos and team logos from ESPN's image server (a.espncdn.com); those "
