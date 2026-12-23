@@ -99,6 +99,15 @@ class Page:
         self.p.wait_for_function("([k,v])=>{const t=document.querySelector(`#hub-rows>tr[data-record=\"${k}\"] .h-c-line`);return t&&(t.textContent.match(/[\\d.]+/)||[''])[0]===v}",
                                  arg=[rid, line], timeout=ms)
 
+    def still(self):
+        """Until the parts above the list have all arrived (they push it down as they come, with or without this change)."""
+        last, since = None, time.time()
+        while time.time() - since < 2:
+            now = self.p.evaluate(TOP)
+            if now != last:
+                last, since = now, time.time()
+            self.p.wait_for_timeout(100)
+
     def __enter__(self):
         return self
 
@@ -119,7 +128,7 @@ def test_a_moved_line_shows_in_its_place_without_a_download(engine, board, size)
     with Page(engine, board, size) as g:
         p = g.p
         p.evaluate(DOWN)
-        p.wait_for_timeout(500)
+        g.still()
         before, place = p.evaluate(SHOWN), p.evaluate(TOP)
         downloads = len(g.full())
         p.evaluate("()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].forEach(t=>{t.__same=1})")
