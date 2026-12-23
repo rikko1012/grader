@@ -1496,11 +1496,11 @@ export function mount(C) {
     const d=edgeValue(r), low=belowBreakEven(r), par=evOf(r)||edgeBe(r), be=d!=null?(par?par.be:COLS?.ud_standard_break_even):low?.be;
     if(!num(be))return '';
     const x=mxRow(r), q=x?.fav?.side===s.side?x.fav:x?.scout?.side===s.side?x.scout:null, bk=q&&num(q.p)?q.p:null, us=s.p_side;
-    const all=[us,be,bk].filter(num).map(v=>v*100), lo=Math.min(45,Math.floor(Math.min(...all)/5)*5-1), hi=Math.max(75,Math.ceil(Math.max(...all)/5)*5+1), at=v=>((v*100-lo)/(hi-lo)*100).toFixed(1)+'%';
+    const all=[us,be,bk].filter(num).map(v=>v*100), lo=Math.min(45,Math.floor(Math.min(...all)/5)*5-1), hi=Math.max(75,Math.ceil(Math.max(...all)/5)*5+1), at=v=>((v*100-lo)/(hi-lo)*100).toFixed(1)+'%', even=Math.abs(us-be)<.0005;   /* prints 0.0: neither side of the mark */
     const say=`${beChance(r)}. One pick has to win ${pct(be)}${bk!=null?`. The books’ chance: ${pct(bk)}`:''}`;
-    return `<${tag} class="pc h-c-edge${us>=be?' pc-good':' pc-poor'}" title="${esc(say)}" style="--us:${at(us)};--be:${at(be)}${bk!=null?`;--bk:${at(bk)}`:''}"><span class="pc-scale" aria-hidden="true"><i class="pc-fill"></i><i class="pc-band"></i><i class="pc-need"></i>${bk!=null?'<i class="pc-ring"></i>':''}</span><span class="pc-keys"><span class="pc-k-need">Needs <b>${pct(be)}</b></span>${bk!=null?`<span class="pc-k-books">Books <b>${pct(bk)}</b></span>`:''}</span>${d!=null?edgeCell(r).replace('<small>pts</small>','<small>edge</small>').replace('<b>−0.0<','<b>0.0<'):''}${belowChip(r)}</${tag}>`;
+    return `<${tag} class="pc h-c-edge${even?' pc-even':us>=be?' pc-good':' pc-poor'}" title="${esc(say)}" style="--us:${at(us)};--be:${at(be)}${bk!=null?`;--bk:${at(bk)}`:''}"><span class="pc-scale" aria-hidden="true"><i class="pc-fill"></i><i class="pc-band"></i><i class="pc-need"></i>${bk!=null?'<i class="pc-ring"></i>':''}</span><span class="pc-keys"><span class="pc-k-need">Needs <b>${pct(be)}</b></span>${bk!=null?`<span class="pc-k-books">Books <b>${pct(bk)}</b></span>`:''}</span>${d!=null?edgeCell(r).replace('<small>pts</small>','<small>edge</small>').replace(/<b>[+−±]0\.0</,'<b>0.0<'):''}${belowChip(r)}</${tag}>`;
   }
-  /* recent games as level bars: the desktop strip's own cells (counts, sample, tooltip), only the windows with a result */
+  /* recent games as tiles, filled along the foot (the Form view's too): the desktop strip's own cells (counts, sample, tooltip), only the windows with a result */
   const runText=n=>n==='O'?'Overs':'Unders';
   const hasRun=f=>num(f?.streak)&&f.streak>1&&(f.run==='O'||f.run==='U');
   function cardPast(r,f) {
@@ -1513,8 +1513,8 @@ export function mount(C) {
       return `<span class="pc-w pc-w-${w}${share==null?'':sd?share>=.6?' pc-good':share>=.4?' pc-mid':' pc-poor':' pc-ou'}"${share==null?'':` style="--p:${(share*100).toFixed(0)}%"`}><i class="pc-lvl" aria-hidden="true"></i>${both}<small>${l}</small></span>`;
     }).filter(Boolean);
     if(!sd&&list.length)list[0]=list[0].replace('</small>','<u> O-U</u></small>');
-    const run=hasRun(f)&&list.length>0&&list.length<5;
-    if(run)list.push(`<span class="pc-w pc-run${sideTone(f.run==='O',sd)}" title="The last results in a row on one side of this line"><b>${f.streak} ${runText(f.run)}</b><small>in a row</small></span>`);
+    const run=hasRun(f)&&list.length>0&&list.length<4;   /* it takes two places; beside four windows it is a fact below */
+    if(run)list.push(`<span class="pc-w pc-run${sideTone(f.run==='O',sd)}" title="The last results in a row on one side of this line"><b>${f.streak} ${runText(f.run)}</b><small>Run</small></span>`);
     return {html:list.length?`<td class="pc h-c-hits">${list.join('')}</td>`:'',run};
   }
   /* the matchup: what tonight's opponent allows (rank 1 = the most), the team's price to win, the player's place among the players listed
@@ -1532,7 +1532,7 @@ export function mount(C) {
     const moved=bumpHtml(r);if(moved)out.push([null,moved,'']);
     if(m&&m.total>3)out.push(['',`<b>#${m.rank}</b> of ${m.total} in match`,`Number ${m.rank} of ${m.total} players listed in this match for this stat, by ${m.basis}${m.share!=null?`; ${m.share}% of the team’s listed total`:''}`]);
     /* two columns, two lines: a fact wider than its column takes the whole line, and what comes last in the order above waits for the open card */
-    const wide=h=>emOf(h.replace(/<[^>]*>|&[a-z]+;/g,''))*12>134, list=[];
+    const wide=h=>emOf(h.replace(/<[^>]*>|&[a-z]+;/g,''))*12>144, list=[];
     for(let left=4;out.length&&left>0;){const i=out.findIndex(x=>left%2?!wide(x[1]):true);if(i<0){left--;continue;}const x=out.splice(i,1)[0], w=wide(x[1]);left-=w?2:1;list.push([...x,w]);}
     return list.length?`<td class="pc pc-facts">${list.map(([tone,h,say,w])=>tone===null?h.replace('class="h-bump',`class="${w?'pc-f-w ':''}h-bump`):`<span class="pc-f${tone}${w?' pc-f-w':''}" title="${esc(say)}">${h}</span>`).join('')}</td>`:'';
   }
@@ -1573,10 +1573,11 @@ export function mount(C) {
   function cardLead(r) {
     const k=esc(key(r)), s=r.scout, name=esc(r.player.name), open=H.expanded===key(r)||H.detail===key(r), f=H.research?.card?.(r)||null;
     const pick=s.side&&!notOffered(r)&&!C.oneSided(r)?s.side:'', seal=cardSeal(r);
-    const full=cardMatch(r), teams=r.sport==='soccer'&&emOf(full)*12+emOf(cardWhen(r.event.start_utc))*12>205?clubShort(full):full, at=cardWhen(r.event.start_utc), lg=compOf(r)&&['soccer','tennis'].includes(r.sport)?compOf(r):SPORTS[r.sport]||'', role=ROLE_SHORT[cardRole(r)]||cardRole(r), chip=!role?'':role===cardRole(r)?rowRole(r):rowRole(r).replace('>',` title="${esc(cardRole(r))}">`).replace(esc(cardRole(r))+'</em>',role+'</em>');
+    const full=cardMatch(r), at=cardWhen(r.event.start_utc), long2=t=>emOf(t)*12+emOf(at)*12>205, short=r.sport==='soccer'&&long2(full)?clubShort(full):full, teams=short!==full&&long2(short)&&num(f?.win)&&r.player.opponent?'vs '+clubTail(r.player.opponent):short,   /* a long pair: the facts below name the player's own club */
+      lg=compOf(r)&&['soccer','tennis'].includes(r.sport)?compOf(r):SPORTS[r.sport]||'', role=ROLE_SHORT[cardRole(r)]||cardRole(r), chip=!role?'':role===cardRole(r)?rowRole(r):rowRole(r).replace('>',` title="${esc(cardRole(r))}">`).replace(esc(cardRole(r))+'</em>',role+'</em>');
     /* one line where the words allow it on a 390 px phone: the name's size, the role beside it or before the teams, the league only when it fits */
     const nm=emOf(r.player.name||''), size=[16.2,14.7].find(px=>nm*px<=178)||13.2, tag=role?emOf(role)*11+16:0, up=!!role&&size>14&&nm*size+tag<=178;
-    const base=(up?0:tag)+emOf(teams)*12+(at?14+emOf(at)*12:0), league=lg&&(H.sport==='all'||base+14+emOf(lg)*12<=219);
+    const base=(up?0:tag)+emOf(teams)*12+(at?14+emOf(at)*12:0), comp=['soccer','tennis'].includes(r.sport)&&compOf(r), league=lg&&(base+14+emOf(lg)*12<=219?H.sport==='all'||comp:H.sport==='all'&&(up?0:tag)+emOf(teams)*12<=219&&14+emOf(at+lg)*12<=205);   /* the lit tab names the league already; on All it never starts a third line */
     const line2=[[teams,` class="pc-tm"${teams===full?'':` title="${esc(full)}"`}`],[at,''],[league?lg:'',H.sport==='all'?'':' class="pc-lg"']].filter(x=>x[0]).map(([x,c])=>`<span${c}>${esc(x)}</span>`).join('');
     const kd=kindOf(r)&&kindOf(r)!=='Standard'?kindOf(r):(!r.comparison_only&&!kindOf(r)&&r.market.line_type!=='standard'?C.lineLabel(r):''), per=/^full (?:game|match)$/i.test(r.market.period_label||'')||/\bmaps? \d|^[12]H |^[1-4]Q /i.test(r.market.stat_label||'')?'':r.market.period_label||'';
     const v=num(s.projection)?s.projection:num(r.dota_estimate?.projection)?r.dota_estimate.projection:null;

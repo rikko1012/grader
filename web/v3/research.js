@@ -1013,7 +1013,7 @@
         td((m.pct==null?'rx-empty-cell ':tone(m.pct)).trim(),m.pct!=null?plus(m.pct)+'%':'—')+
         td(!m.streak?'rx-empty-cell':'',m.streak?m.runSide+' ×'+m.streak:'—')+
         wins.map(rv=>td(rv==='—'?'rx-empty-cell':'',rv)).join('')+
-        td((m.versus==null?'rx-empty-cell ':sign(m.versus)).trim(),m.versus!=null?plus(m.versus)+' pts':'—')+
+        td((m.versus==null?'rx-empty-cell ':sign(m.versus)).trim(),m.versus!=null?plus(m.versus)+(lead?'':' pts'):'—')+
         td(!rank?'rx-empty-cell':'',rank?text('#'+rank[6]+' / '+rank[7],fix(rank[2])+' per '+cats.unit):'—')+
         td(!mr?'rx-empty-cell':'',mrHtml)+'</tr>';
       }).join(''),'rx-form'))+'<p class="rx-foot">Fair is the offered side’s market estimate after removing the margin. BE is the break-even rate for the listed two-pick entry. Match rank shows where this player sits in this match’s stat distribution (by L10 average, else projection or line) and their share of their team’s listed players. The comparison excludes pushes. Runs stop at a push. Diff compares the last 10 available results to this line. Historical percentages include pushes in the sample.</p>';

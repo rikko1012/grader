@@ -151,13 +151,13 @@ def test_the_card_says_the_decision_first_and_every_number_is_the_records_own(br
     try:
         t = words(card(p, "Marlon Reyes"))
         assert re.match(r"^B 60\.2% Stake 0\.5U ", t), t                                        # the decision leads
-        for part in ("Over 22.5 Points", "Proj 24.4 +1.9", "4/5 L5", "7/10 L10", "12/20 L20", "1/2 H2H", "18/27 SZN", "+2.5 pts", "Needs 57.7%", "Books 56.1%", "SAS 4th most allowed"):
+        for part in ("Over 22.5 Points", "Proj 24.4 +1.9", "L5 4/5", "L10 7/10", "L20 12/20", "H2H 1/2", "SZN 18/27", "+2.5 edge", "Needs 57.7%", "Books 56.1%", "SAS 4th most allowed"):
             assert part in t, (part, t)
         # +130 against -150 with the margin taken out: 42.0%
         assert "BKN win 42.0%" in t, t
         bar = card(p, "Marlon Reyes").locator(".h-c-edge").evaluate("e=>['--us','--be','--bk'].map(k=>parseFloat(e.style.getPropertyValue(k)))")
         assert bar[2] < bar[1] < bar[0], bar                                                      # books' chance, what a pick needs, ours: in that order on one scale
-        assert "Under 6.5 Rebounds" in words(card(p, "Teo Lindqvist")) and "1/5 L5" in words(card(p, "Teo Lindqvist"))   # counted on Grader's side
+        assert "Under 6.5 Rebounds" in words(card(p, "Teo Lindqvist")) and "L5 1/5" in words(card(p, "Teo Lindqvist"))   # counted on Grader's side
         assert not p.errors
     finally:
         c.close()
@@ -173,7 +173,7 @@ def test_letters_leans_and_the_small_stakes_read_as_published(browser, v3):
             assert re.sub(r"\s+", " ", x.locator(".h-c-scout").inner_text()).startswith(want), (name, x.locator(".h-c-scout").inner_text())
         assert card(p, "Dario Pell").locator("button.h-add").inner_text() == "Info"               # no saved forecast behind it: the card, never the slip
         side = words(card(p, "Sam Orly"))
-        assert "Stake" not in side and "pts" not in side, side                                    # Grader's side is not offered: no stake, no edge
+        assert "Stake" not in side and "edge" not in side, side                                    # Grader's side is not offered: no stake, no edge
     finally:
         c.close()
 
