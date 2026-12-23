@@ -40,6 +40,7 @@ WAITED = {}                         # why a reader had to wait for a board -> ho
 _USED = [0.0]
 _GUARD, _WAKE = threading.Lock(), threading.Event()
 _LOCKS = {s: threading.Lock() for s in SPORTS}
+_RUNS = {}                          # a league nobody made yet -> the pass that makes it (an Event)
 STATS = {"served": 0, "late": 0, "inline": 0, "refreshed": 0, "unchanged": 0, "dropped": 0, "errors": 0, "last_s": None}
 
 
@@ -127,7 +128,12 @@ def answer(srv, sport, make):
     used(now)
     _ASKED[sport] = now
     e = _READY.get(sport)
-    why = _why_not(sport, e, now)
+    if e is None:                                                   # start-1223: the first minute after a start
+        first = _first(srv, sport, make, now)
+        if first is not None:
+            return first
+        e = _READY.get(sport)
+    why = _why_not(sport, e, now if e is None else max(now, e["at"]))
     if why and _late_ok(sport, e, why, now):
         STATS["late"] += 1
         _DUE.add(sport)
@@ -153,6 +159,48 @@ def answer(srv, sport, make):
         _DUE.add(sport)
         _WAKE.set()
     return e
+
+
+def _first(srv, sport, make, now):
+    """Nothing is kept of this league (a start, or thirty quiet minutes): one pass makes it behind the readers. They get the finished
+    answer of the process before this one, by board_handoff's own rules, else they wait for that pass FIRST_WAIT_S at most
+    (board_handoff.NotYet: the page asks again by itself). None = that pass is over, or the switch is off: answer() goes on."""
+    import board_handoff
+    if sport in LIVE or not board_handoff.on() or now <= _FAILED.get(sport, 0) + FAIL_S:
+        return None
+    with _GUARD:
+        run, mine = _RUNS.get(sport), sport not in _RUNS
+        if mine:
+            run = _RUNS[sport] = threading.Event()
+
+    def work():
+        try:
+            with _LOCKS[sport]:
+                if _READY.get(sport) is None:
+                    STATS["inline"] += 1
+                    WAITED["none yet"] = WAITED.get("none yet", 0) + 1
+                    if _make(srv, sport, make) is None:
+                        _FAILED[sport] = time.time()
+        except Exception:                                           # noqa: BLE001 - the reader's own path says what is wrong
+            _FAILED[sport] = time.time()
+        finally:
+            with _GUARD:
+                _RUNS.pop(sport, None)
+            run.set()
+    if mine:
+        try:
+            threading.Thread(target=work, name="first-board", daemon=True).start()
+        except BaseException:                                       # noqa: BLE001 - no thread: the reader makes it itself
+            with _GUARD:
+                _RUNS.pop(sport, None)
+            run.set()
+            return None
+    got = board_handoff.first(sport, now)
+    if got is None:
+        board_handoff.wait_first(run)
+        return None
+    return {"etag": got["etag"], "br": got["br"], "gz": None, "raw": got["body"] if len(got["body"]) < srv.GZIP_MIN else None,
+            "size": len(got["body"]), "lock": threading.Lock()}
 
 
 def _make(srv, sport, make):
@@ -192,6 +240,8 @@ def _keep(srv, sport, body, snap, src):
         e["gz"] = gzip.compress(body, 6, mtime=0)
     with _GUARD:
         _READY[sport] = e
+    import board_handoff
+    board_handoff.drop(sport)                                       # this process has its own answer now
     _DUE.discard(sport)
     _trim()
     return e

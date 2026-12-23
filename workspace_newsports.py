@@ -820,13 +820,13 @@ def _build(srv, sport):
                                     "history_at": doc.get("analysis_at", doc.get("built_at"))},
                        "platforms": {k: {"label": v, "kind": "pickem"} for k, v in remote.LABEL.items()}},
                       separators=(",", ":")).encode()
-    if prev and prev["body"] == body:
-        body = prev["body"]                             # the same bytes = the same object: nothing is graded or compressed again
     import spent                              # mem-1223: one player's games and match lie on dozens of lines; kept once from here on
     spent.equal([x["rec"] for x in index.values()])
     spent.equal([x["row"] for x in index.values()])
     for x in index.values():
         x["offer"] = x["row"]["offer"]
+    if prev and prev["body"] == body:
+        body = prev["body"]                             # the same bytes = the same object: nothing is graded or compressed again
     _SNAP[sport] = {"body": body, "index": index, "props": props, "at": now, "built_at": built, "feeds": feeds,
                     "etag": etag if isinstance(etag, str) else None, "query": query,
                     "good_until": _held_until([x["row"] for x in index.values()], checked, now),

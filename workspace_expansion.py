@@ -1187,13 +1187,13 @@ def _build(srv, sport):
         'platforms': {k: {'label': v, 'kind': 'pickem'} for k, v in remote.LABEL.items()}}, separators=(',', ':')).encode()
     # v3 card pictures (img_index.py): the sports service's per-player PrizePicks picture map, kept beside the board (never in it)
     images = doc.get('images') if isinstance(doc.get('images'), dict) else {}
-    if prev and prev['body'] == body:
-        body = prev['body']                     # the same bytes = the same object: nothing is graded or compressed again
     import spent                              # mem-1223: one player's games and match lie on dozens of lines; kept once from here on
     held = [*index.values(), *cards.values()]
     for part in ('rec', 'research', 'offer', 'forecast'):
         spent.equal([x[part] for x in held if part in x])
     spent.equal(held, (), ('research', 'forecast', 'events', 'lu'))
+    if prev and prev['body'] == body:
+        body = prev['body']                     # the same bytes = the same object: nothing is graded or compressed again
     _SNAP[sport] = {'etag': etag if isinstance(etag, str) else None,
                     'good_until': _good_until([o for o in doc.get('offers', []) if isinstance(o, dict) and
                                                (o.get('platform'), o.get('offer_id')) in current], soccer_clocks, now) if etag else 0,
