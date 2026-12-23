@@ -263,9 +263,10 @@ def test_what_the_native_shell_holds_on_to_still_works(app):
     p.locator('.sc-v3-tabs [data-v3="more"]').click()
     p.wait_for_timeout(300)
     assert p.evaluate("""!!document.querySelector('#sc-v3-more > .sc-more__g[aria-label="Legal"]')""")          # its own rows go before this group
-    assert p.evaluate("getComputedStyle(document.activeElement).outlineColor") == "rgba(0, 0, 0, 0)"         # a finger opened it: no ring round the first row
+    ring = "(() => { const n = document.activeElement, c = getComputedStyle(n); return [!!n.closest('#sc-v3-more'), c.outlineStyle !== 'none' && c.outlineColor !== 'rgba(0, 0, 0, 0)']; })()"
+    assert p.evaluate(ring) == [True, False]         # a finger opened it: no ring round the first row
     p.keyboard.press("Tab")
-    assert p.evaluate("getComputedStyle(document.activeElement).outlineColor") != "rgba(0, 0, 0, 0)"         # a key: there it is
+    assert p.evaluate(ring) == [True, True]         # a key: there it is
     p.evaluate("document.querySelector('.sc-v3-scrim:not([hidden])').click()")
     p.wait_for_function("document.querySelector('#sc-v3-more').hidden")
     p.locator(ROW + " .h-player").first.click()
