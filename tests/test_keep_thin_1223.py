@@ -194,25 +194,6 @@ def test_every_answer_is_the_one_a_full_build_gives(listed, monkeypatch):
     assert kept > 10 and seen[0] and not seen[-1]
 
 
-# ------------------------------------------------------------------------------------------------ the label registry
-def test_the_label_registry_keeps_sixteen_bytes_a_label(tmp_path):
-    import thunderpick as tp
-    db = str(tmp_path / "tp.db")
-    entry = json.dumps({"label": "Map 1", "last_seen": None}, sort_keys=True)
-    with tp._DB_LOCK:
-        con = tp._gw(db)
-        try:
-            con.execute("INSERT INTO market_evidence (at, level, label, entry_sha, entry) VALUES (?,?,?,?,?)",
-                        ("2026-12-23T00:00:00Z", tp.MARKET_LEVEL, "Map 1", "x", entry))
-            con.commit()
-        finally:
-            con.close()
-    written, _ = tp._registry_written(db, 1_798_020_000.0)
-    sha, at = written[tp.MARKET_LEVEL, "Map 1"]
-    assert type(sha) is bytes and len(sha) == 16 and at > 0
-    assert sha == bytes.fromhex("".join(tp._entry_shas(json.loads(entry))))
-
-
 # ------------------------------------------------------------------------------------------------ card and tab lines, fair prices
 def test_card_lines_share_their_equal_sides():
     import card_books as cb

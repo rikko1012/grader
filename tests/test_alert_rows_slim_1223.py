@@ -127,3 +127,29 @@ def test_slim_rows_are_the_same_rows_in_the_same_order(monkeypatch):
     assert [(r["sport"], r["offer"].get("offer_id")) for r in slim] == [(r["sport"], r["offer"].get("offer_id")) for r in whole]
     assert all("history" not in r for r in slim) and all("history" in r for r in whole)
     assert not any(r["offer"].get("offer_id") == "o4" for r in slim) and answers(slim) == answers(whole)
+
+
+def test_somebody_who_subscribes_while_the_boards_are_read_is_not_flooded(monkeypatch, tmp_path):
+    """Their sport's board was not read this minute: no baseline without it, so its lines are no "new" matches a minute later."""
+    b = Board(monkeypatch)
+    for i, r in enumerate(b.docs["cs2"]["records"] + b.docs["soccer"]["records"]):
+        r["offer"].update(offer_id=f"o{i + 100}", revision=1)
+    for k, v in (("SCOUT_BACKGROUND_ALERTS", "1"), ("WHOP_API_KEY", "test"), ("WHOP_NOTIFICATION_EXPERIENCE_ID", "exp_test")):
+        monkeypatch.setenv(k, v)
+    state = lambda m: {"prefs": {"researchHub": {"alerts": [{"name": "All", "filters": {"minGrade": "all"}}]}}}
+    sent = []
+
+    def minute(at, late=None):
+        sports = wa.wanted_sports(tmp_path, at)
+        rows = wa.live_rows(None, sports)
+        if late:
+            wa.subscription(tmp_path, "m2", True, "user_two", (late,), now=at)
+        return wa.tick(tmp_path, state, rows, lambda d: True, send=lambda *a, **k: sent.append(a) or "queued", now=at, sports=sports)
+    wa.subscription(tmp_path, "m1", True, "user_one", ("soccer",), now=NOW)
+    minute(NOW, late="cs2")
+    minute(NOW + 60)
+    minute(NOW + 120)
+    assert sent == []
+    with wa.connect(tmp_path) as db:
+        assert {r[0] for r in db.execute("SELECT member FROM baselines")} == {"m1", "m2"}
+        assert db.execute("SELECT count(*) FROM seen WHERE member='m2'").fetchone()[0] > 0
