@@ -2,6 +2,7 @@
 from tests.test_ui_v3_board_browser import browser, env, open_board  # noqa: F401
 
 
+@pytest.mark.usefixtures("old_card")
 def test_soccer_form_labels(browser, env, monkeypatch):
     import workspace_expansion as adapter
     import workspace_sports

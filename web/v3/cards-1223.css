@@ -133,6 +133,7 @@ tr.pg-card:not(#_#_#_#_#_) .pc-w u{text-decoration:none}
 tr.pg-card:not(#_#_#_#_#_) .pc-w small{order:-1;font:500 11px/1.25 Inter,system-ui,sans-serif;color:var(--sc-muted);white-space:nowrap}
 tr.pg-card:not(#_#_#_#_#_) .pc-run{grid-column:span 2}
 tr.pg-card:not(#_#_#_#_#_) .pc-run b{font:700 13px/1.1 var(--pc-strong);letter-spacing:-.02em;white-space:nowrap;color:color-mix(in srgb,var(--v) 78%,var(--pc-lift))}
+tr.pg-card:not(#_#_#_#_#_) :is(.pc-w .h-hit,.h-edge b,.pc-keys b){font-variant-numeric:tabular-nums!important}
 
 /* the matchup */
 tr.pg-card:not(#_#_#_#_#_)>td.pc-facts{grid-area:facts!important;display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;align-content:start!important;gap:1px 8px!important;padding:5px 10px 0!important;font:400 12px/15px Inter,system-ui,sans-serif!important;color:var(--sc-muted)!important}
@@ -339,6 +340,7 @@ tr.pc-form:not(#_#_#_#_#_)>td:nth-child(17)::before{content:"vs needs"!important
 #hub-board-section:not([hidden],#_#_#_#_#_) .h-table-title>*{grid-column:1/-1!important;display:none!important}
 #hub-board-section:not([hidden],#_#_#_#_#_) .h-table-title>#hub-chips:has(>*){display:flex!important;flex-wrap:wrap;gap:6px;padding:4px 0 2px}
 #hub-board-section:not([hidden],#_#_#_#_#_) .h-table-title>#hub-clear:not([hidden]){display:inline-flex!important;justify-self:start;min-height:36px;align-items:center}
+#hub-board-section:has(#hub-empty:not([hidden]) [data-hub="clear-filters"]):not([hidden],#_#_#_#_#_) .h-table-title>#hub-clear{display:none!important}   /* the empty board has its own */
 #hub-board-section:not([hidden],#_#_#_#_#_) .h-table-title>#hub-sort-note:not(:empty,[hidden]){display:block!important}
 #hub-board-section:not([hidden],#_#_#_#_#_)>#hub-health,#hub-board-section:not([hidden],#_#_#_#_#_)>#sc-bd-legend{display:none!important}
 
