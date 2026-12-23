@@ -507,25 +507,68 @@ def _summary(con, out, lgs):
             "chunks_read": read, "chunks_uncached": uncached, "fill_s": out["fill_s"], **phases}
 
 
+FPS_FULL_S = 6 * 3600
+
+
+def _fps_now(cc, tabs, lg, have):
+    """_fps, looking only at the shown.db rows written since the last complete fill -> ({entry id: fingerprint}, what the
+    fill keeps when it completes). jobs-1223: live 39 s of a run that found nothing.
+
+    An entry whose forecasts have no newer row still has the fingerprint it was last found equal to; one that has is read
+    again exactly (_fp_upto). The kept high-water is the one BEFORE that fill compared anything. The rows are written
+    once and never changed; an edit or a removal of an old row is found by the full read every FPS_FULL_S, and at once
+    when a table lost its newest rows. SPORTS_RESULTS_FPS_NEW=0: the full read every run."""
+    hw, now = _hw(cc, tabs), time.time()
+    if os.environ.get("SPORTS_RESULTS_FPS_NEW", "1").strip().lower() in ("0", "false", "no", "off"):
+        return _fps(cc, tabs, lg), None
+    full = json.dumps({"hw": hw, "tabs": list(tabs), "full_at": now})
+    try:
+        kept = json.loads(cc.execute("SELECT v FROM meta WHERE k = ?", (f"fps:{lg}",)).fetchone()[0])
+        old, full_at = [int(x) for x in kept["hw"]], float(kept["full_at"])
+        if (kept["tabs"] != list(tabs) or len(old) != len(hw) or any(a > b for a, b in zip(old, hw))
+                or not 0 <= now - full_at < FPS_FULL_S):
+            return _fps(cc, tabs, lg), full
+    except (TypeError, ValueError, KeyError):
+        return _fps(cc, tabs, lg), full
+    cc.execute("CREATE TEMP TABLE IF NOT EXISTS newfid (fid TEXT PRIMARY KEY) WITHOUT ROWID")
+    cc.execute("DELETE FROM temp.newfid")
+    for i, t in enumerate(SHOWN_TABLES):
+        if t in tabs:
+            cc.execute(f"INSERT OR IGNORE INTO temp.newfid SELECT forecast_id FROM sh.{t} WHERE rowid > ? AND "
+                       "forecast_id IS NOT NULL", (old[i],))
+    out = {e[0]: e[3] for e in have.values()}
+    if cc.execute("SELECT 1 FROM temp.newfid LIMIT 1").fetchone():
+        for (b,) in cc.execute("SELECT DISTINCT b FROM fid WHERE fid IN (SELECT fid FROM temp.newfid)").fetchall():
+            if b in out:
+                out[b] = _fp_upto(cc, tabs, b, [2 ** 62] * len(SHOWN_TABLES))
+    return out, json.dumps({"hw": hw, "tabs": list(tabs), "full_at": full_at})
+
+
 def _fill_league(con, cc, tabs, lg, code, t0, budget):
     from . import settled_scan
     # sched-sweep-1212 (telemetry only, never read by the build): where an all-hit fill spends its time - live
     # 2026-12-12 14:39Z fill_s 498 of a 583.8 s run with 106 / 106 chunks cached and 0 read
     tm = time.monotonic()
     ctx = _context(lg, code)
-    batches = settled_scan.batches(con, lg)
+    from . import event_marks                           # jobs-1223: only the rows stored since the last run
+    marks = event_marks.read(con, lg)
+    if marks is None:
+        batches = settled_scan.batches(con, lg)
+    else:
+        n, evs = snapshots.RESULTS_EVENTS_PER_PASS, list(marks)
+        batches = [evs[i:i + n] for i in range(0, len(evs), n)]
     t_batches = time.monotonic() - tm
     have = {bkey: (eid, c, s, fp) for eid, bkey, c, s, fp in cc.execute(
         "SELECT id, bkey, ctx, sig, fp FROM entry WHERE lg = ?", (lg,))}
     tm = time.monotonic()
-    fps = _fps(cc, tabs, lg)
+    fps, fps_seen = _fps_now(cc, tabs, lg, have)
     t_fps = time.monotonic() - tm
     plan, st = [], {"chunks": len(batches), "hits": 0, "read": 0, "uncached": 0, "read_s": 0.0,
                     "batches_s": round(t_batches, 2), "fps_s": round(t_fps, 2), "sig_s": 0.0}
     for part in batches:
         bkey = json.dumps(part)
         tm = time.monotonic()
-        sig = _sig(con, part)
+        sig = _sig(con, part) if marks is None else "|".join(x for ev in part for x in marks[ev])
         st["sig_s"] = round(st["sig_s"] + time.monotonic() - tm, 3)
         e = have.get(bkey)
         if e is not None and e[1] == ctx and e[2] == sig and e[3] == fps.get(e[0], _EMPTY_FP):
@@ -561,6 +604,11 @@ def _fill_league(con, cc, tabs, lg, code, t0, budget):
             cc.execute(f"DELETE FROM entry WHERE id IN ({marks})", part)
         cc.execute("COMMIT")
         st["dropped"] = len(gone)
+    if fps_seen:                                        # every chunk was compared: the next run looks at newer rows only
+        cc.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (f"fps:{lg}", fps_seen))
+    if plan and min(plan) > 0:                          # what the league is assembled from (results_public.unchanged)
+        rows = {r[0]: r[1:] for r in cc.execute("SELECT id, bkey, ctx, sig, fp, made_at FROM entry WHERE lg = ?", (lg,))}
+        st["inputs"] = hashlib.sha256(json.dumps([rows[x] for x in plan]).encode()).hexdigest()
     _PLANS[lg] = plan
     return st
 
