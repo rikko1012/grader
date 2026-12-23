@@ -89,7 +89,7 @@ def test_privacy_claims_match_the_served_code():
     for f in (ROOT / "web").rglob("*"):
         if f.suffix in (".html", ".js", ".css") and f.is_file():
             hosts |= set(re.findall(r"https://([a-z0-9.-]+\.[a-z]{2,})", f.read_text(encoding="utf-8", errors="ignore")))
-    loaded = hosts - {"app.underdogsports.com", "app.prizepicks.com", "www.prizepicks.com", "underdogfantasy.onelink.me", "discord.gg"}   # links (discord.gg: the free Discord invite, owner 2026-12-19)
+    loaded = hosts - {"app.underdogsports.com", "app.prizepicks.com", "www.prizepicks.com", "underdogfantasy.onelink.me", "discord.gg", "whop.com"}   # links (discord.gg: the free Discord invite, owner 2026-12-19; whop.com: the buyer's own card and account there)
     assert "fonts.googleapis.com" in loaded and loaded <= {"fonts.googleapis.com", "fonts.gstatic.com", "a.espncdn.com", "cdn.whop.com"}, loaded
     policy = _text(legal.page("/privacy"))
     assert "Our pay page loads Whop's payment form from Whop (cdn.whop.com)" in policy and "not through our servers" in policy
@@ -149,7 +149,7 @@ def test_pages_are_built_once():
 
 def test_the_policy_names_a_feature_only_while_it_is_switched_on(monkeypatch):
     """SCOUT_PAY=0 and SCOUT_APP_TOUR=0 give back the pages of before, and the policy is one of them: no word about a form or a note that is not there."""
-    form = ("Our pay page", "Whop's payment form", "On our pay page you type")
+    form = ("Our pay page", "Whop's payment form", "On our pay page you type", "your browser tab remembers for up to an hour when you used it and whether you paid")
     note = ("Our iPhone app also keeps, on that phone only",)
     plain = "<b>Payments.</b> Checkout and billing happen on Whop. We never receive or store your card or bank details.</p>"
 

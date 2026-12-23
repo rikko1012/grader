@@ -233,7 +233,7 @@ def test_it_only_says_what_is_true(site, monkeypatch):
     for word in ("hit rate", "guarantee", "win rate", "no bet", "free trial", "coming soon", "beta", "trusted by", "best price", " he ", " she "):
         assert word not in said, word
     assert "/api/" not in said and "t.whop.tw" not in said
-    assert set(re.findall(r"https?://[a-z0-9.\-]+", said)) == {"https://whop.com"} and len(re.findall(r"https?://", said)) == 3      # the three plans' own pages, as links; nothing is loaded from anyone else
+    assert set(re.findall(r"https?://[a-z0-9.\-]+", said)) == {"https://whop.com"} and len(re.findall(r"https?://", said)) == 4      # the three plans' own pages and the member's card there, as links; nothing is loaded from anyone else
     assert legal.AGE_LINE in html and "4.83" in said
     assert [(p["key"], p["price"], p["text"]) for p in data["plans"]] == [
         (k, plans.money(plans.get(k).price_cents), plans.price_text(plans.get(k))) for k in plans.DEFAULT_SHOWN]

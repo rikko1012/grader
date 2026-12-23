@@ -133,7 +133,8 @@ def panel(state, plan, where, form=True) -> str:
     url, elsewhere = plans.checkout(plan).replace("&", "&amp;"), ELSEWHERE.get(where, "Finish on Whop")
     signin = ("Sign in with Whop", LOGIN, "")
     there = (elsewhere, url, OUT)
-    tries = [("Try again", _own(plan, where), ""), there] if form else [there]
+    back = _own(plan, where) + "#form"                             # they were just told how it ended: web/pay/pay.js opens the form without asking
+    tries = [("Try again", back, ""), there] if form else [there]
     if state == "succeeded" and where == "away":
         title, text, links = "You're in.", "Go back to the Prop Grader app and sign in with the email you paid with.", [("Open it in this browser", LOGIN, "")]
     else:
@@ -146,7 +147,7 @@ def panel(state, plan, where, form=True) -> str:
             "confirm": ("Your bank wants to confirm it.", "Do that in your browser. Then come back here and sign in with the email you used.",
                         [(ELSEWHERE["app"], url, OUT), signin]),
             "unknown": ("Did you finish paying?", "If you did, sign in with the email you paid with. If not, " + ("go back to the form." if form else "the same plan is on Whop's own page."),
-                        [signin, ("Back to the form", _own(plan, where), "") if form else there]),
+                        [signin, ("Back to the form", back, "") if form else there]),
             "member": ("You already have Prop Grader.", "Your plan is running, so there is nothing to pay here.",
                        [("Open your board", BOARD, ""), ("See your plan on Whop", MEMBERSHIPS, OUT)]),
             "due": ("Your last payment did not go through.", "Update your card on Whop. Your board opens again once the payment is through.",

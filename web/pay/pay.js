@@ -100,8 +100,28 @@
   }
   function done(r) {                                                  // words only: Whop itself says who has paid when they sign in
     if (!r || r.result !== 'payment') return;
-    history.replaceState({pgPaid: true}, '');                         // Back or a reload brings this page again: the same words, never an empty form to pay twice
+    note('pgPaid');
     end('#in');
+  }
+  /* "Paid" and "has been in the form" are kept in this tab for an hour, as a time and nothing else. Every address of this page asks for them
+     first, with whatever plan and however it was opened: after a payment nobody finds an empty form to pay twice. The entry in the history
+     holds the same time, for a browser that lets us store nothing. */
+  const KEEP = 36e5;
+  function note(name) {
+    const at = Date.now();
+    history.replaceState({...history.state, [name]: at}, '');
+    try { sessionStorage.setItem(name, at); } catch { /* then this entry alone knows */ }
+  }
+  function noted(name) {
+    let at = (history.state || {})[name];
+    try { at = sessionStorage.getItem(name) || at; } catch { /* as above */ }
+    return Math.abs(Date.now() - at) < KEEP;
+  }
+  function forget() {                                                 // they say it was not paid, or Whop said so: the form may open again
+    const u = new URL(location.href);
+    u.hash = '';
+    history.replaceState(null, '', u.href.replace(/#$/, ''));
+    try { sessionStorage.removeItem('pgTried'); } catch { /* as above */ }
   }
 
   /* Inside our iPhone app a bank's own page cannot open: Whop's script asks for it with location.assign, and the app drops that. So the
@@ -127,7 +147,7 @@
     plan = D.plans.find(p => p.key === a.dataset.plan);
     const u = new URL(location.href);
     u.searchParams.set('plan', plan.key);
-    history.replaceState(null, '', u);                                // a reload keeps the plan that was picked
+    history.replaceState(history.state, '', u);                       // a reload keeps the plan that was picked, and what happened here before
     run++; paint(); shut(); state('wait');
     pause = setTimeout(open, 300);                                    // three quick taps open one form, not three
   });
@@ -136,15 +156,15 @@
   /* Every load of this page is a new checkout at Whop, and Whop has no sign for "a payment is running". So once a buyer has been in the form,
      leaving it (a reload, the phone closing the page, a bank's page and Back) brings the question first, never a silent second form. */
   addEventListener('blur', () => setTimeout(() => {
-    if (document.body.dataset.state === 'form' && $('#whop').contains(document.activeElement)) history.replaceState({pgTried: true}, '');
+    if (document.body.dataset.state === 'form' && $('#whop').contains(document.activeElement)) note('pgTried');
   }));
   $('#ask .alt').addEventListener('click', e => {
     e.preventDefault();
-    history.replaceState(null, '');
+    forget();
     $('#ask').hidden = true; $('#buy').hidden = false;
     open();
   });
-  const kept = history.state || {};
+  if (location.hash === '#form') forget();                            // "Try again" and "Back to the form" of /pay/done: that question has been answered
   paint();
-  kept.pgPaid ? end('#in') : kept.pgTried ? end('#ask') : open();
+  noted('pgPaid') ? end('#in') : noted('pgTried') ? end('#ask') : open();
 })();

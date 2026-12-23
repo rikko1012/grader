@@ -127,7 +127,8 @@ PRIVACY = [
         "We also check with Whop whether your membership is active.",
         "<b>Payments.</b> Checkout and billing are run by Whop. On our pay page you type into Whop's own payment form, and what "
         "you type goes straight to Whop and the payment companies it uses, not through our servers. We never receive or store "
-        "your card or bank details.",
+        "your card or bank details. So that you are not offered the form twice by mistake, your browser tab remembers for up to "
+        "an hour when you used it and whether you paid, nothing else.",
         "<b>What you save.</b> Picks and slips you track, watchlists, alerts and your settings, stored with your Whop user id. "
         "If you turn on alert notifications, they are sent to your Whop account through Whop; we keep only your Whop user id for "
         "that, never a phone number or email address.",
@@ -213,7 +214,8 @@ def _origin():
 
 # What the policy says only while a feature is on, and what stands there while it is off.
 PAY_WORDS = ("Checkout and billing are run by Whop. On our pay page you type into Whop's own payment form, and what you type goes straight "
-             "to Whop and the payment companies it uses, not through our servers. We never receive or store your card or bank details.",
+             "to Whop and the payment companies it uses, not through our servers. We never receive or store your card or bank details. So that you "
+             "are not offered the form twice by mistake, your browser tab remembers for up to an hour when you used it and whether you paid, nothing else.",
              "Checkout and billing happen on Whop. We never receive or store your card or bank details.")
 PAY_PARAGRAPH = "<b>Whop's payment form.</b>"
 APP_WORDS = ("Our iPhone app also keeps, on that phone only, that the sign-in was used there and on which day, without a name or an email "

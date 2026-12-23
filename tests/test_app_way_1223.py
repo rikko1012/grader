@@ -198,7 +198,7 @@ def test_a_form_that_does_not_open_offers_the_same_plan_outside(way):
 def test_every_sign_in_error_has_a_next_step_that_works(way, code):
     w = way("/?signin_error=" + code)
     w.on("html[data-open='in']")
-    assert w.page.locator("#note").inner_text() and w.names("#in .cta") == ["Continue with Whop"]
+    assert w.page.locator("#note").inner_text() and w.names("#in .cta:visible") == ["Continue with Whop"]
     w.tap("#whop"); w.left(whop=[LOGIN])
     w.tap("#in [data-act='start']"); w.scene(0)            # or it is somebody who never paid: the tour, and the plans one tap on
     w.tap("#skip"); w.scene(4)
@@ -209,7 +209,7 @@ def test_every_sign_in_error_has_a_next_step_that_works(way, code):
 def test_an_account_without_a_membership_can_pay_in_the_app_and_gets_in(way, site):
     w = way(session=cookie(False))
     w.on("html[data-open='in']")
-    assert w.names("#in .cta") == ["Use another Whop account"]
+    assert w.names("#in .cta:visible") == ["Use another Whop account"]
     w.tap("[data-act='offers']"); w.scene(4)
     w.tap("#dock .alt"); w.on("body[data-state='form']")
     w.paid({"result": "payment", "paymentId": "pay_abcdef1"}); w.on("body[data-state='done']")
