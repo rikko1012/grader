@@ -15,11 +15,13 @@ SPORTS_BOARD_KEEP_FULL_S (3 h). The same switch lets a board row with several li
 (market_view.book_list, `once`).
 
 SPORTS_BOARD_NEWEST_1223 (default on; 0 = the build carries what was stored when its process started).
-  pinned()     the build's clock is read together with ONE view of the store, held until the offers are read. A read that is
-               still being stored is therefore on the board whole or not at all, and the time the board states for an app is
-               the time of the read whose lines it carries.
+  pinned()     the build's clock is read together with ONE view of the store, held until the offers are read. The lines a
+               read stores in one transaction are therefore on the board together or not at all, and the time the board
+               states for an app is the time of the read whose lines it carries. (A read's withdrawals are a second
+               transaction, worker._store_offers: they can still come with the next build.)
   Watch        just before files are written: an app's lines the board holds are older than SPORTS_BOARD_NEWER_S (240 s) and
                a newer read of that app was stored meanwhile -> the build starts again, once, with that read.
+               Seen by its new rows: a read that only confirmed every line does not start a build again.
 """
 from __future__ import annotations
 
