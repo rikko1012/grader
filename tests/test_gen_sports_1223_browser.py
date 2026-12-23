@@ -7,7 +7,7 @@ from tests.test_every_track_1223_browser import env  # noqa: F401
 from tests.test_every_track_sports_1223 import every  # noqa: F401
 from tests.test_gen_sports_1223 import lines
 from tests.test_ui_v3_browser import v3_page, shot
-from tests.test_upgrade_browser import browser, no_h_scroll  # noqa: F401
+from tests.test_upgrade_browser import OWNER, browser, no_h_scroll  # noqa: F401
 from tests.test_upgrade_browser import env as page_env  # noqa: F401
 from tests.test_workspace_newsports_1211 import SW, ns, publish  # noqa: F401
 
@@ -88,8 +88,8 @@ def test_a_made_newer_slip_is_opened_and_tracked_with_the_boards_numbers(browser
         p.wait_for_selector("#hub-studio-body .u-entry.ready", timeout=20000)
         shot(p, "gen-slip-402-dark")
         p.locator('#hub-studio-body [data-u="track"]').first.click()
-        p.wait_for_function("document.querySelector('#hub-studio-body').textContent.includes('racked')", timeout=20000)
-        got = mine(gen)["receipts"]
+        p.wait_for_selector("#hub-studio-body .u-note.good", timeout=20000)
+        got = mine(gen, OWNER)["receipts"]
         assert len(got) == 2 and all(v["sport"] in ("nhl", "cfb") and v["grade"] and v["units"] > 0 and v["displayed_p"] for v in got), got
         assert not p.errors
     finally:
@@ -103,7 +103,12 @@ def test_a_sport_with_nothing_to_pick_is_said_in_one_sentence(browser, gen, monk
         tick(p, "cbb")
         said = build(p)
         assert said == "PrizePicks offers one side only on every CBB line right now, so none of them can go on a slip."
+        assert p.locator("#hub-generation-why .h-elig-short").inner_text() == said          # the phone's bar cuts it: whole beside the counts
         shot(p, "gen-none-402-dark")
+        tick(p, "cbb", "nhl")                                                              # and with slips: where the batch is read
+        assert "slips generated and rechecked" in build(p)
+        assert said in p.locator("#hub-generated .h-batch-status").inner_text()
+        shot(p, "gen-short-402-dark")
         assert not p.errors
     finally:
         c.close()

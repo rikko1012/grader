@@ -3498,7 +3498,7 @@ export function mount(C) {
     if(st.state==='partly_started')return `${st.started} of ${st.total} picks have started. A slip with a started pick cannot be opened; the others are rechecked before they open.`;
     if(st.state==='current'){
       const fromView=String(b.note||'').match(/^(Props|Form|Line gaps|Community|Model vs\. market) · \d+ lines reviewed\./);
-      return (fromView?fromView[0]+' ':'')+'Built from the board at '+when(at)+'. We recheck each slip when you open it.';
+      return (fromView?fromView[0]+' ':'')+'Built from the board at '+when(at)+'. We recheck each slip when you open it.'+(b.said?' '+b.said:'');      /* gen-1: a ticked sport that came up short, said where the batch is read */
     }
     const moved=Object.values(st.legs).filter(l=>!['started','unchanged','unknown'].includes(l.state)).length;
     if(moved)return `${moved} ${moved===1?'pick has':'picks have'} changed since generation. Each slip is rechecked before it opens.`;
@@ -3522,6 +3522,7 @@ export function mount(C) {
     line_rule:{line_rule:genAll()?'goblin or demon lines':'goblin or demon lines (your line rule)'}};
   function shortLine(b,o){
     const e=b.pool?.eligible, got=(b.slips||[]).length, want=o.count||0, size=o.size||0;
+    if(!got&&b.said)return esc(b.said);
     if(!e||!e.need||got>=want)return '';
     const lab=esc(C.PLATFORMS[o.platform]?.label||'this platform');
     if(!o.games||o.games!=='stacks'){if(e.matches<e.need.matches){const m=e.need.matches-e.matches;
