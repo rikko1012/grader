@@ -83,6 +83,8 @@ def test_the_same_bytes_keep_their_object_and_compressed_copy(board):
 
 @pytest.mark.parametrize("change", ["listing stop", "board age", "hold", "switch", "source gone", "prices superseded", "older board"])
 def test_a_deadline_or_a_withdrawal_is_never_served_through(board, monkeypatch, change):
+    """Without the 45 s in which the next board is made (SCOUT_BOARD_GRACE, tests/test_board_wait_1223.py)."""
+    monkeypatch.setenv("SCOUT_BOARD_GRACE", "0")
     board["inputs"] = ((), (("dabble", 1, ()),), ("stamp",), None, ())
     wr.answer(SRV, "nba", board["make"])
     board["body"] = b'{"records":[3]}' + b" " * 3000
@@ -242,7 +244,7 @@ def test_the_ready_answer_is_graded_like_the_direct_one(env, monkeypatch):  # no
     monkeypatch.setattr(workspace_listings, "view", lambda *a: None)
     made = {}
 
-    def attach(sport, s, body):
+    def attach(sport, s, body, ahead=0.0):
         if body not in made:
             made[body] = body[:-1] + b',"novig_rows":' + json.dumps([row(9, player="p0", line=21.5, app="novig", over=1.9, under=1.9)]).encode() + b"}"
             sq.CACHE[sport] = (body, None, None, 0, time.time() + 40, made[body], time.time() + 40, None)

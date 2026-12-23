@@ -3249,6 +3249,8 @@ def memprof(action):
         return {"memory": _memory_report(), "history": list(membudget.HISTORY)}
     if action == "exceptions":
         return {"memory": _memory_report(), **_scan_exceptions()}
+    if action == "map":                           # Dec 23, 2026: what holds the memory, store by store (made in the background)
+        return __import__("memmap").view(str(BASE))
     if action == "containers":
         return {"memory": _memory_report(), "containers": _scan_containers()}
     if action == "stop":
