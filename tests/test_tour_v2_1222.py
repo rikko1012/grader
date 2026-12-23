@@ -37,7 +37,7 @@ def test_page_is_whole_and_only_says_what_is_true(env):
     assert not re.search(r"__[A-Z][A-Z_]+__|/\*TOUR_", html)
     data = _data(html)
     said = re.sub(r"data:[a-z/0-9]+;base64,[A-Za-z0-9+/=]+", "", html).lower()
-    for word in ("hit rate", "guarantee", "sharp book", "genie ai", "free trial", "no bet", "win rate", "coming soon"):
+    for word in ("hit rate", "guarantee", "sharp book", "genie ai", "free trial", "no bet", "win rate", "coming soon", "your slip"):
         assert word not in said, word
     assert "http" not in re.sub(r'https://(whop\.com/checkout/|propsgrader\.com/tour)|http://www\.w3\.org', "", said)     # nothing is fetched from anyone else
     assert [p["key"] for p in data["plans"]] == list(plans.DEFAULT_SHOWN)
@@ -51,6 +51,8 @@ def test_page_is_whole_and_only_says_what_is_true(env):
     shown = {a[0] for a in data["apps"]}
     for row in [*data["props"].values(), data["swap"], *data["board"]]:
         assert {l["app"] for l in row["lines"]} <= shown
+    assert "door" not in data and "pay" not in data         # the app's own screens never reach the website
+    assert data["quote"]["by"].startswith("Whop review")
     assert [r["name"] for r in data["board"]] == [r["name"] for r in sorted(data["board"], key=lambda r: -next(l["p"] for l in r["lines"] if l["app"] == r["app"]))]
 
 
@@ -59,7 +61,8 @@ def test_saved_slips_never_hold_a_lean_a_player_twice_or_one_game_twice(env):
         data = _data(r.read().decode("utf-8"))
     board = {(r["name"], r["stat"]): r for r in data["board"]}
     built = [m for m in data["modes"] if m["legs"]]
-    assert len(built) >= 5
+    assert len(data["modes"]) == 7 and {"top", "soon"} <= {m["id"] for m in built}
+    assert not SAME_GAME & {m["id"] for m in built}         # Auto-build takes no CS2 kills any more, and those two saved slips hold them
     for m in built:
         legs = m["legs"]
         assert all(l["g"][0] in "AB" for l in legs), m["id"]
@@ -100,6 +103,10 @@ def _fits(p):
     assert not out, out
 
 
+def _bar(p):
+    return float(p.locator("#prog").evaluate("e => e.style.getPropertyValue('--at')"))
+
+
 def _next(p, act="next"):
     p.locator(f"#dock [data-act='{act}']").tap()
 
@@ -135,12 +142,15 @@ def test_whole_way_from_the_first_call_to_the_checkout(browser, env):
         _fits(p)
 
         _next(p)                                            # two more calls
-        assert "Kyrie Irving" in text("#who")
+        assert "Kyrie Irving" in text("#who") and "Two more calls." in text("h1")
+        assert "PrizePicks slip" in text("#slip .phead") and "Chance" in text("#slip .cols") and "Grade" in text("#slip .cols")
+        at = [_bar(p)]
         p.locator(".half.over").tap()
         p.wait_for_selector("#dock [data-act='turn']:visible")
         p.wait_for_function("document.querySelector('h1').textContent.includes('The grader said Under.')")
         _next(p, "turn")
-        assert "nilo" in text("#who")
+        assert "nilo" in text("#who") and "The last one is Counter-Strike 2." in text("h1")
+        at.append(_bar(p))
         p.locator(".half.over").tap()
         p.wait_for_function("document.querySelector('h1').textContent.includes('So did the grader.')")
         assert p.locator(".mate").count() == 5 and "4 of the last 10" in text("#head p")
@@ -148,22 +158,28 @@ def test_whole_way_from_the_first_call_to_the_checkout(browser, env):
 
         _next(p, "turn")                                    # the slip, its weak pick and the replacement
         assert "agreed on 2 of 3" in text("#head p")
-        assert p.locator("#slip .g").all_inner_texts() == ["Lean", "B", "B"] and "zeRRoFIX" in text("#more")
+        assert p.locator("#slip .g").all_inner_texts() == ["Lean", "B", "B"] and "Jayson Kent" in text("#more")
+        at.append(_bar(p))
         _next(p, "swap")
         p.wait_for_function("[...document.querySelectorAll('#slip .g')].every(g => g.textContent !== 'Lean')")
-        assert p.locator("#slip .row").count() == 3 and "zeRRoFIX" in text("#slip")
+        assert p.locator("#slip .row").count() == 3 and "Jayson Kent" in text("#slip")
+        at.append(_bar(p))
+        assert at == sorted(set(at)) and at[0] > .25 and at[-1] < .75, at           # four screens in this step, and the bar moves on each
         for b in p.locator("#more [data-act='mode']").all():
             b.tap()
             assert "Lean" not in "".join(p.locator("#slip .g").all_inner_texts())
-        p.locator("[data-act='mode'][data-id='corr']").tap()
+        p.locator("[data-act='mode'][data-id='soon']").tap()
+        assert "IceBerg" in text("#slip") and "Starting soon." in text("h1")
+        p.locator("[data-act='mode'][data-id='corr']").tap()       # no saved slip for this one: the visitor's own is back, with its words
         assert "They can also miss together." in text("#built")
+        assert "Jayson Kent" in text("#slip") and "Kyrie Irving" in text("#slip") and "Swapped." in text("h1")
         _fits(p)
 
         _next(p)                                            # the board
-        assert "You made 3 calls." in text("h1") and "1,219" in text("h1")
+        assert "You called 3 lines." in text("h1") and "1,219 were graded." in text("h1")
         assert p.locator("#slip .row").count() >= 15
         p.locator("#slip .rmain").nth(1).tap()
-        assert p.locator("#slip .row.open .tile").count() == 5
+        assert "8 of the last 10" in text("#slip .row.open .said") and p.locator("#slip .row.open .apps span").count() == 2
         p.locator("[data-act='sport'][data-id='nba']").tap()
         assert 5 <= p.locator("#slip .row").count() < 15
         _fits(p)
@@ -239,7 +255,7 @@ def test_the_line_alert_comes_and_goes_whatever_is_tapped(browser, env):
         p.locator("[data-act='app'][data-id='prizepicks']").tap()
         p.locator("[data-act='app'][data-id='betrivers']").tap()       # before the alert: it still comes
         p.wait_for_selector("#ping.on", timeout=4000)
-        assert "4.5 to 5.5" in p.locator("#ping").inner_text()
+        assert "Underdog moved McConkey to 5.5" in p.locator("#ping").inner_text() and "it was 4.5" in p.locator("#ping").inner_text()
         p.locator("[data-act='app'][data-id='underdog']").tap()        # while it is up: it still goes
         p.wait_for_selector("#ping:not(.on)", timeout=7000, state="attached")
         p.locator("[data-act='why']").tap()
@@ -268,6 +284,46 @@ def test_the_tag_can_be_pulled_to_a_side(browser, env):
         p.mouse.up()
         p.wait_for_function("document.querySelector('h1').textContent.includes('You said Over.')")
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    finally:
+        ctx.close()
+    assert not errors, errors
+
+
+def test_a_link_can_open_the_plans_on_one_plan(browser, env):
+    """The app's own link to our site: /tour?plan=yearly#plan. An unknown plan is the site's own first one, and the answer is the
+    website's page for the app's web view too."""
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, user_agent="PropGraderApp/1.0")
+    p, errors = ctx.new_page(), []
+    p.on("pageerror", lambda e: errors.append(str(e)))
+    try:
+        for query, words in (("?plan=yearly#plan", "Join for $249.99 a year"), ("?plan=nothing#plan", "Join for $9.99 a week")):
+            p.goto("about:blank"); p.goto(env.base + "/tour" + query)
+            p.wait_for_selector("#tour[data-scene='4']")
+            assert p.locator("#dock a.cta").inner_text() == words
+            assert p.locator("#in").count() == 0
+        p.goto("about:blank"); p.goto(env.base + "/tour?plan=yearly")       # without the mark the tour starts at its start
+        p.wait_for_selector("#tour[data-scene='0']")
+    finally:
+        ctx.close()
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("size", [(320, 568), (390, 763), (402, 700)])
+def test_every_game_stays_in_sight_beside_the_apps(browser, env, size):
+    """The second step's ten games: none under a logo or a line's number, none outside the field, whatever the phone."""
+    ctx, p, errors = _phone(browser, env, size, reduced_motion="reduce")
+    try:
+        p.locator(".half.under").tap(); _next(p)
+        for app in ("prizepicks", "betrivers", "underdog"):
+            p.locator(f"[data-act='app'][data-id='{app}']").tap()
+            bad = p.evaluate("""async () => { await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+              const box = e => e.getBoundingClientRect(), f = box(document.querySelector('#field')),
+              solid = [...document.querySelectorAll('.rail button .lg, .rail span, .knob span')].map(box);
+              return [...document.querySelectorAll('.bead')].map(b => ({t: b.textContent, r: box(b)})).filter(({r}) => r.left < 0 || r.right > innerWidth || r.top < f.top - 2 || r.bottom > f.bottom + 2 ||
+                solid.some(s => r.left < s.right - 2 && r.right > s.left + 2 && r.top < s.bottom - 2 && r.bottom > s.top + 2)).map(({t, r}) => [t, Math.round(r.left), Math.round(r.top)]); }""")
+            assert not bad, (app, bad)
+            rails = p.locator(".rail button").evaluate_all("l => l.map(b => { const r = b.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })")
+            assert all(a[2] <= b[0] + 1 or b[2] <= a[0] + 1 or a[3] <= b[1] + 1 or b[3] <= a[1] + 1 for i, a in enumerate(rails) for b in rails[i + 1:]), rails
     finally:
         ctx.close()
     assert not errors, errors

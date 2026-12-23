@@ -43,6 +43,7 @@ ASSETS = {
 def request_page(auth, monkeypatch):
     for name in ("SCOUT_IPHONE_WELCOME", "SCOUT_RESEARCH_1220"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("SCOUT_APP_TOUR", "0")              # this page is what the app opens with when the tour is switched off
     for name in ("SCOUT_UI_V3", "SCOUT_SEO", "SCOUT_UPGRADE", "SCOUT_WHOP_PIXEL"):
         monkeypatch.setenv(name, "1")
     for sport in NEW:
