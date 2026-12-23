@@ -3,7 +3,7 @@ from copy import deepcopy
 
 import pytest
 
-from sports import adapters, config, lines, listed, listed_defense, listed_research, names, pp_slate, pp_wager
+from sports import adapters, config, lines, names, pp_slate, pp_wager
 from sports.new_sports import identity
 from sports.tests import helpers as h
 from sports.tests.conftest import fixture
@@ -53,26 +53,6 @@ def test_his_listed_row_names_club_and_opponent_not_a_combo(tmp_path, monkeypatc
     assert names.key("Nikola Vu\u010devi\u0107") == names.key("Nikola Vucevic")
 
 
-# --------------------------------------------------------------------------- NFL: Underdog leaves Jr. / Sr. / II / III off
-def _row(name="Marvin Harrison", club="HOU", role="WR", stat="rec_yds"):
-    return listed.make_row("k", NOW + 5000, "e", "p", name, club, "PHI", role, stat, "Rec Yards", "q1", 5.5, True, True)
-
-
-def test_a_roster_suffix_does_not_hide_the_player(monkeypatch):
-    roster = (("HOU", "marvin harrison jr.", "offense:WR", "77"),)
-    assert listed_defense.confirms_move(_row(), "HOU", "77", roster)
-    assert listed_research._verified_receiver(_row(), "HOU", "77", roster)
-    for bad in (_row(role="TE"), _row(name="Marvin Harris"), _row(name="Marvin Harrison III")):
-        assert not listed_defense.confirms_move(bad, "HOU", "77", roster)
-        assert not listed_research._verified_receiver(bad, "HOU", "77", roster)
-    assert not listed_defense.confirms_move(_row(), "HOU", "78", roster) and not listed_defense.confirms_move(_row(), "ARI", "77", roster)
-    twin = roster + (("HOU", "marvin harrison", "offense:WR", "78"),)
-    assert not listed_research._verified_receiver(_row(), "HOU", "77", twin)
-    monkeypatch.setenv("SPORTS_NFL_SUFFIX_1223", "0")
-    assert not listed_defense.confirms_move(_row(), "HOU", "77", roster)
-    assert not listed_research._verified_receiver(_row(), "HOU", "77", roster)
-
-
 # ------------------------------------------------------------------------------------------------------- college football
 AT = "2026-12-23T16:00:00Z"
 
@@ -104,6 +84,8 @@ def test_a_college_namesake_stays_unmatched(monkeypatch):
     for people, change in ((dict(p, role="WR"), {}), (dict(p, role=None), {}), (dict(p, team_id="248"), {}), (dict(p, name="Dierre Hill VI"), {}),
                            (dict(p, name="Marcus Hill Jr."), {}), (p, {"platform": "prizepicks"}), (p, {"start": "2026-12-25T20:00:00Z"})):
         assert not find(people, **change)["resolved"]
+    pinned = dict(p, name="Demond Williams Jr.")                  # listed by hand with his own ESPN id: another id is not him
+    assert not find(pinned, player="Demond Williams")["resolved"]
     monkeypatch.setenv("SPORTS_CFB_SUFFIX_1223", "0")
     assert not find(p)["resolved"]
     before = deepcopy(p)

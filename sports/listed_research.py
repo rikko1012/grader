@@ -122,9 +122,8 @@ def _verified_receiver(row, club, pid, rosters):
     name = listed_roster.exact_name(row[4])
     # listed_defense.read verifies the active offense, both clocks, and
     # duplicates including inactive players before returning these entries.
-    matches = [r for r in rosters if r[3] == pid or (r[0] == club and listed_defense.same_name(name, r[1]))]
-    return (len(matches) == 1 and matches[0][0] == club and listed_defense.same_name(name, matches[0][1])
-            and matches[0][2:] == ("offense:" + row[7], pid))
+    matches = [r for r in rosters if r[3] == pid or (r[0] == club and r[1] == name)]
+    return matches == [(club, name, "offense:" + row[7], pid)]
 
 
 def identities(db, lg, rows, at, *, rosters=(), participants=None, related=None, prior_only=None):

@@ -250,6 +250,8 @@ def _generation_twin(offer, player):
     if (offer.get('sport') != 'cfb' or offer.get('platform') != 'underdog' or not _suffix_on()
             or not str(player.get('id') or '').startswith('cfb:espn:')):
         return False
+    if key(offer.get('player')) in {key(n.rsplit(' ', 1)[0]) for n in _CFB_PLAYERS.values()}:
+        return False                    # a listed player is his listed ESPN id and nobody else
     parts = str(player.get('name') or '').split()
     if len(parts) < 3 or parts[-1].rstrip('.').lower() not in _GENERATION:
         return False
