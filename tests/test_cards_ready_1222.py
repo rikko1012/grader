@@ -69,8 +69,19 @@ def test_pieces_join_into_one_plain_gzip_file():
     assert cr.Piece(parts[2]).raw() == parts[2]
 
 
+def every_prop_graded(monkeypatch, on=True):
+    """ap-1 (grade_every): on the site every line carries a grade, put on after the snapshot"""
+    import grade_every
+    grade_every.reset()
+    monkeypatch.setenv("SCOUT_GRADE_EVERY", "1" if on else "0")
+    monkeypatch.setenv("SCOUT_GRADE_EVERY_WAIT", "1")
+    return grade_every
+
+
+@pytest.mark.parametrize("graded", [True, False], ids=["graded", "plain"])
 @pytest.mark.parametrize("sport", ["cs2", "lol", "nba", "nfl"])
-def test_an_early_copy_is_the_single_read_byte_for_byte(env, sport):  # noqa: F811
+def test_an_early_copy_is_the_single_read_byte_for_byte(env, monkeypatch, sport, graded):  # noqa: F811
+    every_prop_graded(monkeypatch, graded)
     keys = cards(env, sport)
     assert keys
     single = {k: raw(env, f"line?sport={k[0]}&book={k[1]}&id={k[2]}")[1] for k in keys}
@@ -88,6 +99,75 @@ def test_an_early_copy_is_the_single_read_byte_for_byte(env, sport):  # noqa: F8
     assert doc["research"], done
     plain = batch(env, keys, gz=False)
     assert set(json.loads(plain[1])["cards"]) == set(doc["cards"])
+
+
+@pytest.mark.parametrize("sport", ["cs2", "lol", "nba", "nfl"])
+def test_a_copy_carries_the_grade_of_its_board_row_and_ends_when_that_changes(env, monkeypatch, sport):  # noqa: F811
+    every = every_prop_graded(monkeypatch)
+    real = every.view
+
+    def stakes(u):                                                             # the layer gives every open row this stake
+        monkeypatch.setattr(every, "view", lambda rec, read=None, now=None: (
+            rec if every.closed(rec, time.time()) else (lambda r: dict(r, scout=dict(r["scout"], units=u)))(real(rec, read, now))))
+    stakes(2.25)
+    keys = cards(env, sport)
+    shown = {(sport, r["offer"]["platform"], str(r["offer"]["offer_id"])): r["scout"] for r in get(env, f"board?sport={sport}")[1]["records"]}
+    keys = [k for k in keys if shown[k]["units"] == 2.25]
+    assert keys and set(make(keys)) <= {"ok", "settled"}
+    doc = json.loads(batch(env, keys)[1])["cards"]
+    assert all(doc[cr.name_of(k)]["record"]["scout"] == shown[k] for k in keys)
+    hit = every._OUT[(sport, None)]
+    every._OUT[(sport, None)] = dict(hit, at=hit["at"] + 1)                     # the next answer, the same grades: the copies stand
+    assert all(cr.ready(k) for k in keys)
+    stakes(9.0)
+    every._OUT[(sport, None)] = dict(hit, at=hit["at"] + 2)                     # the same rows, another stake
+    assert not any(cr.ready(k) for k in keys)
+
+
+@pytest.mark.parametrize("graded", [True, False], ids=["graded", "plain"])
+@pytest.mark.parametrize("sport", ["cs2", "nba", "nfl"])
+def test_every_books_lines_travel_with_the_card_as_their_own_read_gives_them(env, monkeypatch, sport, graded):  # noqa: F811
+    import card_books
+    from workspace_market_edge import prop_key
+    every_prop_graded(monkeypatch, graded)
+    keys = cards(env, sport, 4)
+    make(keys)
+    with monkeypatch.context() as m:
+        m.setattr(card_books, "index", lambda *a: pytest.fail("the batch put a block together"))
+        doc = json.loads(batch(env, keys)[1])
+    assert keys and set(doc["books"]) == set(doc["cards"]) == {cr.name_of(k) for k in keys}
+    for k in keys:
+        early, prop = doc["books"][cr.name_of(k)], prop_key(doc["cards"][cr.name_of(k)]["record"])
+        st, own = get(env, f"card-lines?sport={sport}&prop=" + quote(prop, safe=""))
+        assert st == 200 and early["prop"] == prop and early["lines"]
+        assert {**early, "as_of": 0} == {**own, "as_of": 0}
+
+
+def test_a_lines_block_is_renewed_with_the_index_and_never_sent_old_or_under_a_changed_hold(env, monkeypatch):  # noqa: F811
+    import card_books
+    import self_audit
+    key = cards(env, "nba", 1)[0]
+    make([key])
+    name, now, one = cr.name_of(key), time.time(), lambda: json.loads(batch(env, [key])[1])
+    assert name in one()["books"]
+    e = cr._STORE.get(key)
+    first = e["books"]
+    cr._keep_books(server, now)
+    assert e["books"] is first                                       # the same index: nothing is made again
+    card_books._IDX["nba"] = (card_books._IDX["nba"][0], now + 1)     # all members' next index
+    cr._keep_books(server, now)
+    assert e["books"] is not first and name in one()["books"]
+    cr._keep_books(server, now + cr.BOOKS_ASKED_S + 5)                # nobody asks for the card any more: left alone
+    e["books"]["at"] -= cr.BOOKS_S + 1
+    doc = one()
+    assert not doc["books"] and name in doc["cards"]                  # too old: the card is sent, its block is read when it is open
+    e["books"]["at"] = time.time()
+    assert name in one()["books"]
+    with monkeypatch.context() as m:
+        m.setattr(self_audit, "gen", lambda: "another hold")
+        assert not cr._part(e, "books", time.time())
+    monkeypatch.setenv("SCOUT_BOOKS_ON_CARDS", "0")
+    assert not json.loads(batch(env, [key])[1])["books"]
 
 
 def test_an_id_with_a_colon_travels_and_answers_under_the_name_it_was_sent():
@@ -133,7 +213,7 @@ def test_a_shared_copy_holds_nothing_about_a_member(env):  # noqa: F811
         for k in keys:
             raw(env, f"line?sport={k[0]}&book={k[1]}&id={k[2]}", user=u)
     make(keys)
-    text = b"".join(p.raw() for _, e in cr._STORE.items() for p in e["parts"].values())
+    text = b"".join(p.raw() for _, e in cr._STORE.items() for p in [*e["parts"].values(), e["books"]["piece"]])
     st, me, _ = raw(env, "me", user="alice")
     for private in (b"alice", b"bob", b"Tester", json.loads(me)["member"].encode(), b"wm-"):
         assert private not in text
@@ -279,6 +359,23 @@ def test_700_members_asking_for_the_same_8_cards_cost_8_builds(env, monkeypatch)
     print(f"700 members: {took:.1f} s, {len(made)} card builds, {cr.STATS}")
     assert sorted(set(made)) == sorted(keys) and len(made) == 8, len(made)
     assert took < 90
+
+
+def test_700_members_asking_for_different_cards_build_nothing_and_the_list_stays_bounded(monkeypatch):
+    """5,600 cards nobody has ready, asked for at once: each answer names them, none is made in a request, and phones are told to wait."""
+    now = time.time()
+    monkeypatch.setattr(cr, "_current", lambda sport, rid, t: ({"at": now}, sport))
+    monkeypatch.setattr(cr, "signature", lambda *k, now=None: (b"s", b"f", None))
+    for word in ("prepare", "_books", "_refresh_board"):
+        monkeypatch.setattr(cr, word, lambda *a, **k: pytest.fail("a request made a copy"))
+
+    def member(i):
+        items = cr.parse({"items": ",".join(f"nba:underdog:s-{i}-{n}" for n in range(8))})
+        return json.loads(gzip.decompress(cr.join(cr.answer(server, items, {"nba"}))))
+    with ThreadPoolExecutor(max_workers=700) as ex:
+        got = list(ex.map(member, range(700)))
+    assert all(len(d["not_ready"]) == 8 and not d["cards"] and not d["none"] for d in got)
+    assert len(cr._WANT) == cr.WANT_MAX and got[-1]["busy"] is True and len(cr._POP["nba"]) <= 200
 
 
 def test_the_store_and_the_list_of_cards_stay_inside_their_limits(monkeypatch):

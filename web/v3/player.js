@@ -266,6 +266,7 @@
         if (ru) hold(ru, part('research'), x.good, true);
         if (main && !HM[hmUrl(r)]) hold(hmUrl(r), part('maps'), null, true);
         if (main && !TM[tmKey(r)]) hold(tmUrl(r), part('series'), null, true);
+        if (V.bookLinesHeld) part('books').then(function (a) { if (a) V.bookLinesHeld(r, a.doc, a.at); });      /* every book's line for it */
         return all[0];
       }));
     },

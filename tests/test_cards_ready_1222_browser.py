@@ -471,6 +471,33 @@ def test_the_page_and_the_servers_own_batch_route_agree(browser, env, monkeypatc
         c.close()
 
 
+@pytest.mark.parametrize("name", ["nba", "cs2"])
+def test_every_books_lines_are_on_the_card_as_it_opens(browser, env, monkeypatch, name):  # noqa: F811
+    """the Lines block came with the early copy: no read of its own after the tap, no "Reading every book" first, the same block as ever"""
+    c, p = phone(browser, env, monkeypatch, lines=False)
+    try:
+        sport(p, name)
+        settle(p, 4000)
+        rid = on_screen(p)[0]
+        sent = []
+        p.on("request", lambda r: sent.append(r.url) if "/card-lines" in r.url else None)
+        p.evaluate("""() => { window.waits = 0; new MutationObserver(() => { if (document.querySelector('#hub-detail .bl-wait')) window.waits++; })
+          .observe(document.querySelector('#hub-detail'), {childList: true, subtree: true}); }""")
+        tap(p, rid)
+        early = p.locator("#hub-detail .v3p-lines").inner_text()
+        assert sent == [] and p.evaluate("waits") == 0 and "Lines" in early, (sent, early)
+        q = switched_off(c, env)
+        sport(q, name)
+        q.on("request", lambda r: sent.append(r.url) if "/card-lines" in r.url else None)
+        tap(q, rid)
+        q.wait_for_selector("#hub-detail .v3p-lines .bl-row:not(.bl-wait)")
+        clock = lambda t: re.sub(r"\b(Just now|\d+ (min|h) ago)", "T", t)
+        assert len(sent) == 1 and clock(q.locator("#hub-detail .v3p-lines").inner_text()) == clock(early)
+        assert not p.errs and not q.errs, (p.errs, q.errs)
+    finally:
+        c.close()
+
+
 def test_team_prices_that_come_from_polymarket_wait_for_an_open_card(browser, env, monkeypatch):  # noqa: F811
     """team_odds.py: those sports are read "only while somebody has a card of that sport open" """
     import team_odds

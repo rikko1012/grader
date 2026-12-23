@@ -12,10 +12,13 @@ board row (79 rows on Dec 22; it is the sport with database reads behind its car
 only while the member readers have room, resting after each in proportion to what it cost. Cost follows the number of cards.
 
 When a copy is served: never by age alone. The board row on the published board NOW must hash the same as the row the copy was made from
-(line, revision, sides, chances, grade, stake, projection, hold, the other apps' lines of the same prop, the self-audit generation, the
-withheld lines of an NFL / NBA prop; only read clocks are left out) and the copy must be under LIFE_S old. An extra book's line has no
+(line, revision, sides, chances, grade, stake, projection, hold, the other apps' lines of the same prop, each as grade_every shows it
+(ap-1), the self-audit generation, the withheld lines of an NFL / NBA prop; only read clocks are left out) and the copy must be under LIFE_S old. An extra book's line has no
 row in memory: its copy lives LINE_TTL, as the single read's does. The batch answers from finished copies only: it never reads a source,
 builds a card or board, or waits. A card it does not have goes to the thread and is named in "not_ready".
+
+The books' lines of a card (GET card-lines: card_books, one index per sport kept for every member) travel with it: the thread puts the
+block together from that index while phones ask for the card, so the answer itself still works nothing out.
 
 Nothing is recorded: no view, no open, no pick. Contract: cs2_scout_ops/logs/cards_ready_1222/CONTRACT.md."""
 import gzip
@@ -45,12 +48,15 @@ SEED_FRESH_S = 75.0         # a CS2 row nobody asked for
 RESEARCH_S = 240.0          # CS2 research reads the HLTV database: made again this often (or when the row changes)
 TOP = 16                    # cards made ready when a sport's board is opened: the most asked for there
 PUBLISHED_S = 100.0         # a board older than this is no proof of what the row says now
+BOOKS_S = 45.0              # a card's Lines block (every book's line) put together longer ago than this is not sent
+BOOKS_ASKED_S = 150.0       # ... it is renewed while phones ask for the card (one that shows it asks again within 40 s)
+BOOKS_EVERY = 5.0           # ... by a look this often; one is made again only when card_books has a newer index
 SPORT_STEPS = deque(maxlen=400)
 KEEP_CHARS = "!~*'()"       # encodeURIComponent leaves these
 _ID = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 # read clocks: they move while the offer and the grade stay the same
 CLOCKS = frozenset(("seen_at", "forecast_at", "confirmed_at", "projection_at", "checked_at", "made_at"))
-PARTS = ("cards", "research", "maps", "series")
+PARTS = ("cards", "research", "maps", "series", "books")
 
 _LOCK = threading.Lock()
 _WANT = OrderedDict()       # (sport, book, id) -> {"asked", "due", "tries", "seed"}; least recently asked first
@@ -62,7 +68,7 @@ _THREAD = [None]
 _HITS = {}
 _CUT = {}                   # shared research answer -> when it was made with a stage left out (research_cut)
 STATS = {"asks": 0, "items": 0, "served": 0, "not_ready": 0, "none": 0, "builds": 0, "research": 0, "changed": 0, "incomplete": 0,
-         "gave_way": 0, "errors": 0}
+         "books": 0, "gave_way": 0, "errors": 0}
 
 
 def on():
@@ -199,16 +205,24 @@ def _rec(x):
     return r if isinstance(r, dict) else json.loads(r)
 
 
+def _graded(sport):
+    """ap-1 (grade_every): the answer the board's grades come from now ({"at", "rows"}), or {} (off, or nobody read this board yet)."""
+    import grade_every
+    return (grade_every._OUT.get((sport, None)) or {}) if grade_every.enabled() else {}
+
+
 def _read_row(sport, book, rid, board):
-    """(record, the other lines its card prints, whatever else decides what the card may show) or None."""
+    """(record, the other lines its card prints, whatever else decides what the card may show) or None. Records as a member reads them."""
+    import grade_every
     import workspace_api as api
+    seen = lambda r: grade_every.member_row(sport, r)
     if sport in ("nba", "nfl") and rid.startswith("i-"):
         got = board["cards"].get((book, rid))
-        return None if got is None else (json.loads(got[0]), [], hashlib.blake2b(repr(got[1:]).encode(), digest_size=8).hexdigest())
+        return None if got is None else (seen(json.loads(got[0])), [], hashlib.blake2b(repr(got[1:]).encode(), digest_size=8).hexdigest())
     x = board["index"].get((book, rid))
     if x is None:
         x = (board.get("pending_cards") or board.get("warming") or {}).get((book, rid))
-        return None if x is None else (_rec(x), [], "pending")
+        return None if x is None else (seen(_rec(x)), [], "pending")
     props, more = board.get("props") or {}, None
     if sport == "cs2":
         rec = api.record_of(x)
@@ -223,7 +237,7 @@ def _read_row(sport, book, rid, board):
         else:
             key = (rec["event"]["id"], rec["player"]["key"], rec["market"]["stat"], rec["market"]["period"])
     others = [board["index"].get(k) for k in props.get(key, []) if tuple(k) != (book, rid)]
-    return rec, [api.record_of(o) if sport == "cs2" else _rec(o) for o in others if o is not None], more
+    return seen(rec), [seen(api.record_of(o) if sport == "cs2" else _rec(o)) for o in others if o is not None], more
 
 
 def _current(sport, rid, now):
@@ -249,7 +263,7 @@ def signature(sport, book, rid, now=None):
     if here is None:
         return None
     s, slot = here
-    cut = (s.get("gen"), s.get("at"), self_audit.gen(), units_all.key())
+    cut = (s.get("gen"), s.get("at"), self_audit.gen(), units_all.key(), _graded(sport).get("at"))
     kept = _SIGS.get(slot)
     if kept is None or kept[0] != cut:
         kept = _SIGS[slot] = (cut, {})
@@ -389,11 +403,17 @@ def _is_now(srv, api, sport, book, rid, doc):
     x = s["index"].get((book, rid))
     if x is None:
         return False
+    import grade_every
     face = lambda r: ([(r.get("offer") or {}).get(k) for k in ("line", "revision", "over", "under")], [(r.get("scout") or {}).get(k) for k in _SCOUT])
-    side = lambda r: [r["offer"]["line"], r["offer"]["over"], r["offer"]["under"], r["scout"]["p_side"], r["scout"]["grade"]]
-    now = {i: side(_rec(s["index"][(bk, i)])) for bk, i in s["props"].get((x["e"], x["pkey"], x["st"], x["scope"]), []) if (bk, i) in s["index"]}
+    marks = _graded(sport).get("rows") or {}
+
+    def side(bk, i):                                  # another app's line as the card lists it: its own letter, else the one ap-1 gave its row
+        r = _rec(s["index"][(bk, i)])
+        sc = r["scout"] if r["scout"]["grade"] else marks.get((str(bk), str(i))) or r["scout"]
+        return [r["offer"]["line"], r["offer"]["over"], r["offer"]["under"], sc.get("p_side"), sc.get("grade")]
+    now = {i: side(bk, i) for bk, i in s["props"].get((x["e"], x["pkey"], x["st"], x["scope"]), []) if (bk, i) in s["index"]}
     then = {b["row_id"]: [b["line"], b["over"], b["under"], b["p_side"], b["grade"]] for b in doc.get("books") or []}
-    if face(doc.get("record") or {}) == face(_rec(x)) and now == then:
+    if face(doc.get("record") or {}) == face(grade_every.member_row(sport, _rec(x))) and now == then:
         return True
     import self_audit                                 # a held line's card is scrubbed, so it differs from its row: its age decides
     import dfs_platforms
@@ -521,13 +541,57 @@ def prepare(srv, key, settle=False):
             return "later"
     odds = _odds_here(srv, api, sport)
     until = sig[2] if sig and sig[2] and sig[2] > at else None
+    import workspace_market_edge
     e = {"sig": sig[0] if sig else None, "full": sig[1] if sig else None, "at": at, "until": until, "research_at": research_at, "odds": odds,
          "life": api.LINE_TTL if not sig else SHORT_S if short else LIFE_S, "parts": parts, "key": Piece((json.dumps(name_of(key)) + ":").encode()),
-         "bytes": sum(len(p.data) + 200 for p in parts.values()) + 800}
+         "prop": workspace_market_edge.prop_key(rec), "books": (old or {}).get("books"),
+         "bytes": sum(len(p.data) + 200 for p in parts.values()) + 2000}
+    _books(srv, sport, e)
+    clock.mark("books")
     _STORE.put(key, e)
     STATS["builds"] += 1
     clock.done()
     return "partly" if not whole else "settled" if short or empty else "ok"
+
+
+def _books(srv, sport, e):
+    """The card's Lines block, the answer GET card-lines gives for it, when card_books has a newer index than the one in hand. A copy whose
+    block cannot be made has none: the phone reads it when the card is open."""
+    import card_books
+    if not card_books.on() or not _may_build(srv, sport):
+        return
+    try:
+        if card_books.index(srv, sport) is None:
+            return
+        built, had = card_books._IDX[sport][1], e.get("books")
+        if had and had["built"] == built and had["prop"] == e["prop"]:
+            return
+        import self_audit
+        gen = self_audit.gen()
+        st, doc = card_books.card(srv, sport, e["prop"])
+        if st == 200:
+            e["books"] = {"piece": Piece(json.dumps(doc, separators=(",", ":")).encode()), "at": time.time(), "built": built, "gen": gen, "prop": e["prop"]}
+            STATS["books"] += 1
+    except Exception:                                 # noqa: BLE001 - the card is whole without it
+        STATS["errors"] += 1
+
+
+def _keep_books(srv, now):
+    """The Lines blocks of the cards phones ask for, renewed with card_books' own index (one build per sport every 30 s, all members')."""
+    with _LOCK:
+        keys = [k for k, w in _WANT.items() if w["asked"] is not None and now - w["asked"] < BOOKS_ASKED_S]
+    for key in keys:
+        e = _STORE.get(key)
+        if e is not None:
+            _books(srv, key[0], e)
+
+
+def _part(e, name, now):
+    if name != "books":
+        return e["parts"].get(name)
+    import self_audit
+    b = e.get("books")
+    return b["piece"] if b and now - b["at"] <= BOOKS_S and b["gen"] == self_audit.gen() else None
 
 
 def _odds_here(srv, api, sport):
@@ -658,7 +722,7 @@ def _keep_boards(srv, now):
 
 
 def _run(srv):
-    kept = 0.0
+    kept = booked = 0.0
     while True:
         try:
             if not on():
@@ -668,6 +732,9 @@ def _run(srv):
             if now - kept > 10:
                 kept = now
                 _keep_boards(srv, now)
+            if now - booked > BOOKS_EVERY:
+                booked = now
+                _keep_books(srv, now)
             if not step(srv, pause=_pause):
                 _WAKE.wait(1.0)
                 _WAKE.clear()
@@ -735,7 +802,7 @@ def answer(srv, items, sports, parts=PARTS, now=None):
         out.append(_OPEN[name])
         first = True
         for item, key, e in got:
-            piece = e["parts"].get(name) if name in parts else None
+            piece = _part(e, name, now) if name in parts else None
             if piece is None:
                 continue
             if not first:
@@ -770,8 +837,10 @@ def get_lines(h, srv, q, member, scratch, name):
         return h.send(429, {"error": "slow down"}, headers={"Retry-After": "60"})
     allowed = api.access(h, srv, q)
     sports = {s for s in api.read_sports() if s == "cs2" or allowed.get(s)}
+    import card_books
     v3 = api._v3_request(h)
-    parts = ("cards",) + (("research",) if v3 and api._research_on() else ()) + (("maps",) if v3 else ()) + (("series",) if v3 and api._series_on() else ())
+    parts = (("cards",) + (("research",) if v3 and api._research_on() else ()) + (("maps",) if v3 else ()) + (("series",) if v3 and api._series_on() else ())
+             + (("books",) if v3 and card_books.on() else ()))
     body = join(answer(srv, items, sports, parts))
     start(srv)
     headers = {"X-Served-At": datetime.now(timezone.utc).isoformat(timespec="milliseconds"), "Vary": "Accept-Encoding"}
