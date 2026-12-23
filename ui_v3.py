@@ -143,6 +143,16 @@ POLISH_PARTS = {"member.css": ("bell.css",), "member.js": ("bell.js", "page-tour
 DISTINCT_PARTS = ("distinct.css", "distinct.js")
 
 
+# look-b-1222 (owner 2026-12-22: "too zoomed in and cluttered", "BORING"): the phone look, one sheet after every other one so it needs no
+# edit in them. SCOUT_LOOK_B=0 (read per request, no deploy) leaves it out: the member stylesheet is then the earlier bytes.
+LOOK_PART = "look-b.css"
+
+
+def look_on():
+    """The phone look for members: ON unless SCOUT_LOOK_B=0 / false / off / no."""
+    return os.environ.get("SCOUT_LOOK_B", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 def _distinct_on():
     import distinct_api
     return distinct_api.any_on()
@@ -165,6 +175,8 @@ def bundle(name):
     if name in POLISH_PARTS and os.environ.get("SCOUT_WB_POLISH", "").strip() == "1":
         parts = tuple(parts) + POLISH_PARTS[name]
     # --- /changelog-bell-1220 ---
+    if name == "member.css" and look_on():
+        parts = tuple(parts) + (LOOK_PART,)
     mtimes = tuple((V3 / p).stat().st_mtime for p in parts)
     hit = _BUNDLE.get(name)
     if hit and hit[0] == mtimes:
