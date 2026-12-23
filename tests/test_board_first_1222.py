@@ -724,6 +724,42 @@ def same_first_page(browser, site, monkeypatch, me, sport, body, now, **kw):
     return full, block
 
 
+def test_the_place_in_the_match_is_the_pages_own_number(chromium, flags, monkeypatch):
+    """The phone card's "In match #5 of 12" counts the whole board: the server's rule against web/v3/research.js's own functions."""
+    import random
+    js = (Path(server.__file__).parent / "web/v3/research.js").read_text("utf-8")
+    trend = js[js.index(" function trend(r,hits){"):js.index(" function create(env){")]
+    index = js[js.index("   function matchRankIndex("):js.index("   /* cards-1223: what the phone board's card prints")]
+    now, rnd = time.time(), random.Random(5)
+    p = chromium.new_page()
+    try:
+        for sport in ("nba", "nhl", "lol", "cs2"):
+            hits, recs = {}, []
+            for i in range(260):
+                avg = rnd.choice([None, 0, -1, 7, 7, round(rnd.uniform(0, 30), 1)])
+                history = rnd.choice([{}, {"avg": avg, "l10": {"n": rnd.choice([0, 10])}}, {"trend": [avg, 3, 7, 10, 2]}, {"trend": [avg, 3]}])
+                r = line(i, now, sport, player=f"p{rnd.randrange(60)}", game=f"g{i % 3}", ln=rnd.choice([7, 10.5, 0.5]), history=history,
+                         stat=rnd.choice(["points", "assists"]), period=rnd.choice(["game", "h1"]), book=rnd.choice(["underdog", "prizepicks"]),
+                         scout__projection=rnd.choice([None, -2, 7, 12.25]), player__team=rnd.choice(["A", " a ", "B", "", None]))
+                if i % 9 == 0:
+                    r["event"]["start_utc"] = r["event"]["lock_utc"] = stamp(now - 60)                  # started: not on the board
+                recs.append(r)
+                if sport == "cs2" and i % 2:
+                    hits[f'{r["offer"]["platform"]}|{r["offer"]["offer_id"]}'] = {"line": rnd.choice([r["offer"]["line"], 99]), "trend": [avg, 3, 7, 10, 2]}
+            monkeypatch.setitem(workspace_api._HITS_DOC, "published", (0, 0, hits, {}))
+            doc = cut(recs, sport, now=now)[1]
+            want = p.evaluate("""([recs,shown,hits,now])=>{const finite=Number.isFinite,playerKey=r=>r.sport+'|'+r.player.key;
+              %s
+              %s
+              const of=matchRankIndex(recs.filter(r=>Date.parse(r.event.start_utc)>now),q=>trend(q,hits).avg10??null);
+              return shown.map(r=>{const m=of(r);return m?[m.rank,m.total,m.share,['L10 avg','projection','line'].indexOf(m.basis)]:0;});}""" % (trend, index.replace("avgOf=r=>meta(r).avg", "avgOf")),
+                              [recs, doc["records"], hits, now * 1000])
+            assert doc["first"]["place"] == want and sum(1 for x in want if x) > 20, sport
+            assert {x[3] for x in want if x} >= {0, 1}
+    finally:
+        p.close()
+
+
 @pytest.mark.parametrize("sport", ["nba", "nfl", "nhl", "cfb", "cbb", "soccer", "cs2", "dota", "valorant"])
 def test_the_saved_real_boards_give_the_pages_own_first_page(chromium, site, monkeypatch, sport):
     if not (SAVED / f"board_{sport}.json").is_file():

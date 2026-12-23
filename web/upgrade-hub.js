@@ -186,9 +186,16 @@ export function mount(C) {
     p.sig=cut+(r?'\u0000'+r.scout.units+'|'+r.offer.revision:'');p.ages=ages;
     return p;
   }
-  /* the kept row's own "BOOK · age" text (the line cell's first small; v3 keeps it as the accessible copy). false = not that shape */
+  /* the kept row's own "BOOK · age" text (the line cell's first small; v3 keeps it as the accessible copy), or the end of the phone card's
+     "3 books · 5m". false = not that shape */
   function tickAge(nodes,was,now){
     if(was.length!==1||now.length!==1||nodes.length!==1)return false;
+    if(nodes[0].classList?.contains('pg-card')){
+      const t=nodes[0].querySelector('.pc-books>strong')?.firstChild;
+      if(!t||t.nodeType!==3||!t.nodeValue.endsWith(was[0]))return false;
+      t.nodeValue=t.nodeValue.slice(0,-was[0].length)+now[0];
+      return true;
+    }
     const t=nodes[0].querySelector?.('td.h-c-line>small')?.firstChild,a=' · '+was[0];
     if(!t||t.nodeType!==3||t.nodeValue.split(a).length!==2)return false;
     t.nodeValue=t.nodeValue.replace(a,' · '+now[0]);
@@ -1600,13 +1607,14 @@ export function mount(C) {
     const quote=r.comparison_only||r.exchange_only?`<span class="pc-b">${H.research?.bookLogo?.(own)||`<i class="pc-nologo">${esc(BOOK_SHORT[own]||r.offer.platform_label)}</i>`}${bookPriceSummary(r)}</span>`:'';
     const n=Math.max(/^(\d+) books?$/.exec(count)?.[1]||0,new Set(list.map(x=>x.book)).size), read=age(r.offer.seen_at).replace(' ago','').replace('Just now','now').replace('Time unavailable','');
     const say=[n>1?n+' books':quote||H.research?.bookLogo?.(own)?r.offer.platform_label:'',read].filter(Boolean).join(' · ');
-    if(quote)return `${tag}<span class="pc-list">${quote}</span><strong>${esc(say)}</strong></button>`;
+    const said=()=>{if(!ageCut||!read)return esc(say);ageCut.push(read);return esc(say.slice(0,-read.length))+AGE_CUT;};      /* the age alone never makes the card again (rowPart); its width still decides below what fits */
+    if(quote)return `${tag}<span class="pc-list">${quote}</span><strong>${said()}</strong></button>`;
     /* what fits, in this order: this row's app, the best one, the count with the time of the last read, further books */
     const lead=list.filter((x,i)=>!i||top(x)), short=lead.reduce((s,x)=>s+10+wideOf(x),-10)>room, shown=new Set(lead);
     let left=room-lead.reduce((s,x)=>s+10+wideOf(x,short&&!mineAt(x)),-10);
     const counted=emOf(say)*12.5+10<=left;if(counted)left-=emOf(say)*12.5+10;
     if(counted)for(const x of list)if(!shown.has(x)&&wideOf(x)+10<=left){shown.add(x);left-=wideOf(x)+10;}
-    return `${tag}<span class="pc-list">${list.filter(x=>shown.has(x)).map(x=>one(x,short&&!mineAt(x))).join('')}</span>${counted?`<strong>${esc(say)}</strong>`:''}</button>`;
+    return `${tag}<span class="pc-list">${list.filter(x=>shown.has(x)).map(x=>one(x,short&&!mineAt(x))).join('')}</span>${counted?`<strong>${said()}</strong>`:''}</button>`;
   }
   /* today: the hour; the next six days: the weekday; later: the date */
   function cardWhen(iso) {
