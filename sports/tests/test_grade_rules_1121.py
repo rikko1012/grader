@@ -34,7 +34,7 @@ def test_round2_defaults_only_the_side_hold_is_on():
     assert grade_rules.pp_side_hold_on()
     assert not grade_rules.pp_onesided_on() and not grade_rules.side_fix_on() and not grade_rules.best_prop_on("nba")
     assert not grade_rules.mvlean_on("nba") and not grade_rules.latest_line_on("nba")
-    assert grade_rules.mvlean_from() is None                       # never relabel unless set
+    assert grade_rules.mvlean_from() == grade_rules.MVLEAN_FROM    # and forecasts saved before it are never relabelled
     assert not grade_rules.pp_onesided_record_drop("2026-11-21T00:00:00Z")
 
 
@@ -97,7 +97,7 @@ def test_mark_quote_demotes_a_letter_when_the_line_moved_toward_the_side(monkeyp
     at = "2026-11-20T18:00:00Z"
     x = {"ln": "over", "gr": "A", "pl": 0.62}
     assert grade_rules.mark_quote("nba", _row(), q, x, o, at) is None and x["gr"] == "A"   # default OFF
-    monkeypatch.setenv("NBA_MVLEAN1", "1")                      # on but NBA_MVLEAN1_FROM unset: never applies
+    monkeypatch.setenv("NBA_MVLEAN1", "1")                      # on: a forecast saved before MVLEAN_FROM keeps its letter
     assert grade_rules.mark_quote("nba", _row(), q, x, o, at) is None and x["gr"] == "A"
     _mv_on(monkeypatch)
     assert grade_rules.mark_quote("nba", _row(), q, x, o, at) == 1.0   # +1.0 toward Over -> Lean, side kept
@@ -387,7 +387,7 @@ def test_record_relabels_mvlean_only_from_the_effective_time(monkeypatch):
     rows = [_rec("f1", 20.5, "2026-11-20T12:00:00Z", p=0.7, mean=24.0),
             _rec("f2", 21.5, "2026-11-20T18:00:00Z", p=0.7, mean=24.0)]
     reps = results_public.representative(rows)
-    monkeypatch.setenv("NBA_MVLEAN1", "1")                                # on, FROM unset: never relabels
+    monkeypatch.setenv("NBA_MVLEAN1", "1")                                # on: forecasts saved before MVLEAN_FROM keep theirs
     assert {x["grade"]: x["n"] for x in results_public.grades(reps, "nba")["rows"]}["A"] == 1
     _mv_on(monkeypatch, "2026-11-21T00:00:00Z")                           # forecast before the rule went live
     g = {x["grade"]: x["n"] for x in results_public.grades(reps, "nba")["rows"]}

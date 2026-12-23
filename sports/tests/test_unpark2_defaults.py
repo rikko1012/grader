@@ -50,16 +50,24 @@ def test_settle_switch_reads_a_passed_env_the_same_way():
 
 
 # ------------------------------------------------------------------------------------------------ S01 mvlean-1
-def test_mvlean_stays_off_by_default(monkeypatch):
-    """unpark-2 review: mvlean-1 is dropped (no evidence of gain on the stats that still carry letters after sel-1) -
-    off with no env, and with the flag on it still never relabels until NBA_MVLEAN1_FROM is set (main's rule)."""
+def test_mvlean_is_on_for_the_sports_service_from_its_start_time(monkeypatch):
+    """2026-12-22: later results (Nov 22 - Dec 21) agree with the frozen holdout, so scout_flags turns it on for the sports
+    service. A forecast saved before MVLEAN_FROM keeps the letter members saw; 0 and 'never' both turn it off."""
+    import scout_flags
     monkeypatch.delenv("NBA_MVLEAN1", raising=False)
     monkeypatch.delenv("NBA_MVLEAN1_FROM", raising=False)
     r = {"lean": "over", "line": 21.5, "mv_open": 20.5, "model": "sm-1", "forecast_at": "2026-12-25T06:00:00Z"}
-    assert not grade_rules.mvlean_on("nba") and grade_rules.mvlean_from() is None
-    assert not grade_rules.mvlean_active("nba", r["forecast_at"]) and grade_rules.shown_letter("nba", r, "A") == "A"
-    monkeypatch.setenv("NBA_MVLEAN1", "1")                       # on, FROM unset: still never relabels
-    assert not grade_rules.mvlean_active("nba", r["forecast_at"]) and grade_rules.shown_letter("nba", r, "A") == "A"
+    assert grade_rules.shown_letter("nba", r, "A") == "A"        # the reader alone stays off
+    env = {}
+    scout_flags.apply(scout_flags.SPORTS, env)
+    monkeypatch.setenv("NBA_MVLEAN1", env["NBA_MVLEAN1"])
+    assert grade_rules.shown_letter("nba", r, "A") == "Lean"
+    assert grade_rules.shown_letter("nba", dict(r, forecast_at="2026-12-23T11:59:59Z"), "A") == "A"
+    monkeypatch.setenv("NBA_MVLEAN1_FROM", "never")
+    assert grade_rules.shown_letter("nba", r, "A") == "A"
+    monkeypatch.delenv("NBA_MVLEAN1_FROM")
+    monkeypatch.setenv("NBA_MVLEAN1", "0")
+    assert grade_rules.shown_letter("nba", r, "A") == "A"
 
 
 # ------------------------------------------------------------------------------------------------ S48 mr-1

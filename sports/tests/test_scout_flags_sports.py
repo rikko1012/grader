@@ -1,10 +1,10 @@
 """The sports service starts with the switch values it had before scout_flags (frozen from b2f81d9f2) plus APPROVED."""
-from sports import expansion_forecasts, expansion_thin_tennis, flags, service
+from sports import expansion_forecasts, expansion_thin_tennis, flags, grade_rules, service
 from sports.model import ac2
 from sports.tests.test_service import _auth, _get, svc  # noqa: F401  (svc = the shared fixture)
 
-# Turned on for this service by the owner on 2026-12-22; until then they were set only on cs2-scout, which never reads them.
-APPROVED = ["NBA_ASSISTS_CAL2", "TENNIS_POP_SHRINK", "TENNIS_THIN_LEAN_CAP"]
+# Turned on for this service on 2026-12-22. The first three were set only on cs2-scout until then, which never reads them.
+APPROVED = ["NBA_ASSISTS_CAL2", "TENNIS_POP_SHRINK", "TENNIS_THIN_LEAN_CAP", "NBA_MVLEAN1"]
 START = APPROVED + ["SPORTS_CONTEXT_RECONCILE", "SPORTS_MARKET_FALLBACK", "SCOUT_BOARD_H2H", "CAL_TIER_1220"]
 SOCCER = ["SOCCER_FM_ZERO_FILL", "SOCCER_GA_PRIOR", "SOCCER_FM_LINK_1203", "SOCCER_HALF_THIN_GUARD"]
 RENDER = ["SPORTS_AUDIT1215_ROSTER", "SPORTS_AUDIT1215_PP_COMPLETE", "SPORTS_UD_COMPLETE_1215", "SPORTS_AUDIT1215_FOTMOB_PENDING",
@@ -47,7 +47,7 @@ def test_admin_switches_read_needs_an_admin_and_never_prints_a_value(svc, monkey
 
 def test_approved_switches_reach_their_readers_and_zero_rolls_each_back(monkeypatch):
     readers = {"NBA_ASSISTS_CAL2": ac2.enabled, "TENNIS_POP_SHRINK": expansion_thin_tennis.shrink_on,
-               "TENNIS_THIN_LEAN_CAP": expansion_forecasts.tennis_thin_cap_on}
+               "TENNIS_THIN_LEAN_CAP": expansion_forecasts.tennis_thin_cap_on, "NBA_MVLEAN1": grade_rules.mvlean_on}
     for off in (None, *APPROVED):
         env = {off: "0"} if off else {}
         service.apply_default_flags(env)
