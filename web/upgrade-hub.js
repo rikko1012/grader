@@ -189,6 +189,10 @@ export function mount(C) {
       return;
     }
     const keep=new Set(next.flatMap(q=>q.nodes));
+    /* a card whose figures changed keeps its loaded photo: drawn anew it shows the initials again until the picture is put back */
+    const faces=new Map();
+    for(const n of box.querySelectorAll(':scope>tr.pg-card'))if(!keep.has(n)&&n.dataset.faceId){const f=n.querySelector('.u-face.v3f-on');if(f)faces.set(n.dataset.record,[n.dataset.faceId,f]);}
+    if(faces.size)for(const [q] of fresh)for(const n of q.nodes){const had=faces.get(n.dataset.record),f=had&&had[0]===n.dataset.faceId&&n.querySelector('.u-face');if(f){f.replaceWith(had[1]);faces.delete(n.dataset.record);}}
     for(const n of [...box.childNodes])if(!keep.has(n))n.remove();
     let at=box.firstChild;
     for(const q of next)for(const n of q.nodes){if(n===at)at=at.nextSibling;else box.insertBefore(n,at);}
