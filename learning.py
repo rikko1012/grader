@@ -68,7 +68,7 @@ BOOT_B = 300                        # bootstrap resamples (match-grouped) for sc
 
 TRAIN_RULE = {
     "family": "perf-refit-1",
-    "trigger": "at least N_NEW new distinct settled matches since the last training run; a new fit replaces the one in shadow",
+    "trigger": "at least N_NEW new distinct settled matches since the last training run; a new fit replaces the one in shadow once that one has had a review",
     "n_new": N_NEW,
     "min_rows": 200, "min_matches": 60,
     "rows": "scored evaluation units (latest settlement version) with match start < cutoff and processed <= cutoff, whose "
@@ -2758,6 +2758,9 @@ def training_step(con, now, force=False):
     new = _distinct_new_matches(con, since)
     if len(new) < N_NEW and not force:
         return {"ran": False, "why": f"{len(new)} of {N_NEW} new distinct settled matches since the last training"}
+    cur = con.execute("SELECT id FROM challengers WHERE status = 'shadow' AND family = ?", (TRAIN_RULE["family"],)).fetchone()
+    if cur and not force and not con.execute("SELECT 1 FROM reviews WHERE challenger_id = ?", (cur["id"],)).fetchone():
+        return {"ran": False, "why": f"{cur['id']} gets its first review before a new fit replaces it"}
     sid, h, rows = build_snapshot(con, now)
     nm = len({r["match"] for r in rows})
     detail = {"rows": len(rows), "matches": nm, "new_matches": len(new)}
