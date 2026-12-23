@@ -228,6 +228,7 @@
     var host = document.querySelector('#hub-board-section .h-table-title');
     if (!host) return;
     var lg = $('sc-bd-legend');
+    if (CARDS && DESK && !DESK.matches) return cardLegend(host, lg);
     var labels = [].map.call(document.querySelectorAll('#hub-table thead .h-strip-th .h-th-l'), function (x) { return x.textContent.trim(); });
     var sided = !!document.querySelector('#hub-rows .h-hit[class*="sc-hit-"]');
     if (!labels.length || !sided) { if (lg) lg.hidden = true; return; }
@@ -252,8 +253,40 @@
     lg.hidden = false;
     if (lg.getAttribute('data-h') !== html) { lg.innerHTML = html; lg.setAttribute('data-h', html); }
   }
+  /* cards-1223: how to read a phone card - its edge bar and its recent-games bars - under the tools button */
+  function cardLegend(host, lg) {
+    var any = !!document.querySelector('#hub-rows>.pg-card');
+    if (!any) { if (lg) lg.hidden = true; return; }
+    var edge = document.querySelector('#hub-table thead th.h-c-edge'), et = edge ? edge.getAttribute('title') || '' : '';
+    var html = '<p><span class="pc-lg-bar" aria-hidden="true"><i></i><b></b></span><span>The bar fills to Grader’s chance. White mark: what one pick has to win. Ring: the books’ chance.</span></p>' +
+      '<p class="sc-key"><i class="g" aria-hidden="true"></i>60%+ <i aria-hidden="true"></i>40–59% <i class="p" aria-hidden="true"></i>under 40% of past games on Grader’s side at this line</p>' +
+      (et ? '<details class="rx-edge-note"><summary>How edge works</summary><span class="sc-lg-edge">' + V.esc(et.replace(/^(?:Grader|Scout) chance/, 'Grader chance (model estimate)')) + '</span></details>' : '');
+    if (!lg) {
+      lg = document.createElement('div');
+      lg.id = 'sc-bd-legend';
+      lg.className = 'sc-bd-legend';
+      host.insertAdjacentElement('afterend', lg);
+    }
+    lg.hidden = false;
+    if (lg.getAttribute('data-h') !== html) { lg.innerHTML = html; lg.setAttribute('data-h', html); }
+  }
+  /* cards-1223: the phone board's head is two rows - sports and apps, then the views with Build, Refine and the tools button. Everything
+     else (app pills, sort, quick filters, saved views, refresh, what loaded, how to read a card) opens under the tools button. Laid out
+     in cards-1223.css; here only the apps button changes its place, and goes back above 1100px. */
+  var CARDS = root.dataset.pgCards === '1';
+  var SORT_WORD = {edge: 'Edge', medge: 'Market', chance: 'Chance', start: 'Start', l5: 'L5', l10: 'L10', l20: 'L20', h2h: 'H2H', season: 'Season', line: 'Line', player: 'Name', hit: 'Past'};
+  function phoneHead(board, toggle, sort) {
+    var on = !!DESK && !DESK.matches, apps = document.querySelector('#u-hub .rx-book-list'), bar = board.querySelector('.rx-bar'), h = $('hub-title');
+    if (apps && bar && on && apps.parentNode !== board) bar.before(apps);
+    if (apps && !on && apps.parentNode === board && h && h.parentNode) h.parentNode.after(apps);
+    if (bar && toggle.previousElementSibling !== bar) bar.after(toggle);
+    var games = !!board.querySelector('.h-viewmode [data-id="games"][aria-pressed="true"]'), word = games ? 'Games' : SORT_WORD[sort.value] || 'Sort';
+    if (toggle.lastChild.textContent !== word) toggle.lastChild.textContent = word;
+    var say = 'Board tools. ' + (games ? 'Grouped by game' : 'Sorted by ' + sort.selectedOptions[0].textContent);
+    if (toggle.getAttribute('aria-label') !== say) toggle.setAttribute('aria-label', say);
+  }
   function phoneTools() {
-    if (!root.hasAttribute('data-pg-iphone')) return;
+    if (!root.hasAttribute('data-pg-iphone') && !CARDS) return;
     var board = $('hub-board-section'), sort = $('hub-sort');
     if (!board || !sort || !sort.selectedOptions.length) return;
     var title = board.querySelector('.h-table-title');
@@ -264,13 +297,15 @@
       toggle.className = 'pg-board-tools';
       toggle.type = 'button';
       toggle.setAttribute('aria-expanded','false');
-      toggle.innerHTML = '<span></span><strong>Board tools</strong>';
+      toggle.innerHTML = CARDS ? '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4v12M3 13l3 3 3-3M14 16V4M11 7l3-3 3 3"/></svg><span></span>' : '<span></span><strong>Board tools</strong>';
       toggle.addEventListener('click',function () {
         toggle.setAttribute('aria-expanded',toggle.getAttribute('aria-expanded') === 'true' ? 'false' : 'true');
+        if (CARDS) board.dataset.pgTools = toggle.getAttribute('aria-expanded') === 'true' ? 'open' : '';
       });
       title.before(toggle);
       board.addEventListener('change',function (e) { if (e.target.id === 'hub-sort') phoneTools(); });
     }
+    if (CARDS) return phoneHead(board, toggle, sort);
     var active = board.querySelector('.h-viewmode [aria-pressed=true]');
     var label = (active && active.dataset.id === 'games' ? 'By game · ' : '') + sort.selectedOptions[0].textContent;
     if (toggle.firstChild.textContent !== label) toggle.firstChild.textContent = label;
