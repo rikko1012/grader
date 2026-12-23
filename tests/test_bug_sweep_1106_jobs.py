@@ -9,17 +9,17 @@ import pytest
 
 # ---------------------------------------------------------------------------------------------------------- #18
 def _fake_children(monkeypatch):
-    import subprocess
+    import membudget
     started, release = [], threading.Event()
 
     class P:
-        returncode, stdout, stderr = 0, "", ""
+        returncode, stdout, stderr, stopped, seconds = 0, "", "", None, 1.0
 
-    def run(cmd, **kw):
+    def run(cmd, *a, **kw):
         started.append(cmd)
         release.wait(5)
         return P()
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(membudget, "run_child", run)
     return started, release
 
 

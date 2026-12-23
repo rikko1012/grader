@@ -216,6 +216,31 @@ def test_only_one_child_at_a_time(tmp_path, monkeypatch):
     assert "busy" not in info["error"]                                # the lock was released
 
 
+def test_the_child_waits_for_another_helper_job_instead_of_giving_no_answer(tmp_path, monkeypatch):
+    """No answer = the new line is saved with another model's grade: it waits, and starts in any case at its last moment."""
+    import membudget
+    stay, other = False, membudget.take_turn("learning", 500)
+    clock = [1_800_000_000.0]
+    real = membudget.job
+
+    def sleep(s):
+        clock[0] += 30
+        if clock[0] == 1_800_000_090.0 and not stay:
+            other.release()
+    monkeypatch.setattr(membudget, "job", lambda *a, **k: real(*a, sleep=sleep, clock=lambda: clock[0], **k))
+    monkeypatch.setattr(membudget, "process_memory", lambda: {"container_limit_mb": 4295.0, "container_mb": 4200.0, "container_anon_mb": 3700.0}
+                        if stay else {})
+    ran = []
+    for stay in (False, True):
+        if stay:
+            clock[0] += 10_000
+            other = membudget.take_turn("learning", 500) or membudget.Turn("learning", "free")
+        ans, info = C.run_child({"k": {}}, None, tmp_path / "c.db", runner=lambda *a, **k: ran.append(1) or (_ for _ in ()).throw(OSError("x")))
+        assert "busy" not in info["error"] and info["turn"] == ("late" if stay else "turn")
+        assert info["waited_s"] == (C.TURN_LATE_S if stay else 90)
+    assert len(ran) == 2
+
+
 def test_shipped_artifact_loads_and_has_the_accepted_configuration():
     art = L.load_artifact()
     assert art is not None and art["version"] == C.VERSION and art["variant"] == "W" and art["offset_live"] is True

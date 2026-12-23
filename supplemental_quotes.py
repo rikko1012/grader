@@ -31,6 +31,7 @@ _LOCKS = {s: threading.Lock() for s in SPORTS}
 _CUT = {s: threading.Lock() for s in SPORTS}     # one reader brings the last rows onto the board of now, the others take his copy
 CACHE = {}
 _GUARD = threading.Lock()
+_SWAP = threading.Lock()            # CACHE writes: graded() below never puts an older entry back over a newer one
 _BUILDING = {}                      # sport -> Event of the one running attach build
 WAIT_S = 2.0                        # a reader with no usable copy waits at most this long for the running build
 BACK_S = 20.0                       # ... and a background pass, whose answer everybody gets next, this long
@@ -271,9 +272,22 @@ def _switches():
                                         "SCOUT_BOOK_POLYMARKET", "SCOUT_BOOK_NOVIG", "SCOUT_ALL_PROPS")))
 
 
-def _keep(sport, body, data, flags, now, until, result, hard=None, tail=None):
-    # (board body, Novig snapshot, switches/publications, built at, refresh at, attached body, stale-serving deadline, rows bytes)
-    CACHE[sport] = (body, data, flags, now, until, result, until if hard is None else hard, tail)
+def _keep(sport, body, data, flags, now, until, result, hard=None, tail=None, shown=None):
+    # (board body, Novig snapshot, switches/publications, built at, refresh at, attached body, stale-serving deadline, rows bytes,
+    #  the bytes added to the board body)
+    with _SWAP:
+        CACHE[sport] = (body, data, flags, now, until, result, until if hard is None else hard, tail, tail if shown is None else shown)
+
+
+def graded(sport, attached, final):
+    """mem-1223: the answer `attached` got its grades (grade_every): from now on attach() gives the finished one, and the ungraded copy
+    of 20 to 30 MB is let go. -> True when this cache now holds the finished one."""
+    with _SWAP:
+        c = CACHE.get(sport)
+        if not c or c[5] is c[0] or c[5] is not attached and c[5] is not final:
+            return False
+        CACHE[sport] = c[:5] + (final,) + c[6:]
+    return True
 
 
 def _fresh(current, body, data, flags, now, ahead=0.0):
@@ -332,7 +346,7 @@ def _left(current, data, flags, now):
     gone = _gone(current[2], flags, current[1], data)
     if gone is None:
         return None
-    shown = current[5][len(current[0]) - 1:-1]
+    shown = current[8]
     if not gone and now < current[6]:
         return shown, current[6], True
     doc = json.loads(b"{" + shown[1:] + b"}")
@@ -351,9 +365,11 @@ def _carry(sport, snap, body, data, flags, now, current):
     if left is None:
         return current
     shown, end, whole = left
-    if CACHE.get(sport) is current:     # refresh time = now: served only while the build runs. The cards keep their last full list.
+    held = CACHE.get(sport)             # the same entry, also when grade_every put the finished answer into it meanwhile
+    if held and held[0] is current[0] and held[3] == current[3] and held[8] is current[8]:
+        # refresh time = now: served only while the build runs. The cards keep their last full list.
         _keep(sport, body, *((current[1], current[2]) if whole else (data, flags)), current[3], now, body[:-1] + shown + b"}",
-              min(end, stamp + age), current[7] if whole else None)
+              min(end, stamp + age), current[7] if whole else None, shown)
     return CACHE.get(sport)
 
 
@@ -413,7 +429,7 @@ def attach(sport, snap, body, clock=time.time, ahead=0.0):
             current = CACHE.get(sport)
             last = _last(current, body, data, flags, now) if keep_on() and flags is not None else None
             if last is not None and last is not body:            # the rows of a moment ago stay, each until its own end
-                _keep(sport, body, data, flags, current[3], min(now + NEGATIVE_S, current[6]), last, current[6], current[7])
+                _keep(sport, body, data, flags, current[3], min(now + NEGATIVE_S, current[6]), last, current[6], current[7], current[8])
                 return last
             BARE["a build failed"] += 1
             _keep(sport, body, data, flags, now, now + NEGATIVE_S, body)
@@ -462,7 +478,7 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
         quotes = [q for q in quotes if not isinstance(q, dict) or q.get("book") not in SPORTSBOOKS]     # the board of 21 December
     if data:
         quotes.extend(novig_quotes.offers(sport, now, data))
-    rows, result, tail = [], body, b""
+    rows, result, tail, extra = [], body, b"", b""
     sleeper = flags[-1]
     if quotes or sleeper:
         records, meetings = record_iter(sport, snap, body), None
@@ -519,12 +535,17 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
                 _observed(sport, now, now, quotes, error="byte_budget")
                 _keep(sport, body, data, flags, now, now + NEGATIVE_S, body)
                 return body
-            if previous and previous[0] is body and previous[7] == tail:
+            if previous and previous[7] == tail:
+                tail = previous[7]              # one copy: the card's and the tabs' rows were read from it
+            extra = tail if shown is rows else _tail(shown)
+            if previous and previous[8] == extra:
+                extra = previous[8]
+            if not extra:
+                result = body                   # every row is on the cards only: the board is the same object
+            elif previous and previous[0] is body and previous[8] is extra and previous[5] is not body:
                 result = previous[5]            # same rows on the same board: keep the bytes object
             else:
-                result = body[:-1] + (tail if shown is rows else _tail(shown)) + b"}"
-                if previous and previous[0] is body and previous[5] == result:
-                    result = previous[5]        # only card rows changed: the board's own bytes object stays
+                result = b"".join((memoryview(body)[:-1], extra, b"}"))
     finish = clock()
     later, newer = novig_quotes.snapshot(sport, finish), _inputs(sport, finish)
     gone = _gone(flags, newer, data, later)
@@ -535,7 +556,8 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
         hard = min([stamp + age] + [_row_end(r) for r in rows])
         shown = _body_rows(sport, rows, len(body)) if prop_lines_all.on() else rows
         tail = _tail(rows) if rows else b""
-        result = body[:-1] + (tail if shown is rows else _tail(shown)) + b"}" if rows else body
+        extra = tail if shown is rows else _tail(shown)
+        result = b"".join((memoryview(body)[:-1], extra, b"}")) if extra else body
     until = min(until, hard)
     if not now <= finish < until or later is not data or newer != flags:
         if keep_on() and now <= finish < hard and gone is not None:
@@ -543,11 +565,11 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
             # it began with, and the whole board then went out without one Novig or extra-book price. The rows are seconds old and end
             # at their own times: they are served, and the next reader's build takes the newer ones.
             _observed(sport, now, min(finish + CHANGED_S, hard), quotes, rows)
-            _keep(sport, body, later, newer, finish, min(finish + CHANGED_S, hard), result, hard, tail)
+            _keep(sport, body, later, newer, finish, min(finish + CHANGED_S, hard), result, hard, tail, extra)
             return result
         BARE["a switch moved" if gone is None else "every price ended during the build"] += 1
         _keep(sport, body, later, newer, finish, finish + CHANGED_S, body)
         return body
     _observed(sport, now, until, quotes, rows)
-    _keep(sport, body, data, flags, now, until, result, hard, tail)
+    _keep(sport, body, data, flags, now, until, result, hard, tail, extra)
     return result
