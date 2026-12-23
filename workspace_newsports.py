@@ -33,6 +33,7 @@ from datetime import datetime, timezone
 
 import offer_sides
 import units_all
+import workspace_alternates
 import workspace_sports as remote
 
 NEW_SPORTS = ("wnba", "cbb", "cfb", "mlb", "nhl", "valorant", "cod")
@@ -51,9 +52,11 @@ MAX_ROWS = 7000                     # = sports/new_sports/member.MAX_ROWS (ns-es
 SETTLE_IDS = 40                     # = member.SETTLE_IDS_MAX
 SETTLE_CALLS = 6
 VARIANTS = ("standard",)
+ALTERNATE = ("goblin", "demon")         # every-line-1223: PrizePicks lines of workspace_alternates, never a joined row
 _FID_RE = re.compile(r"^nsf-[0-9a-f]{32}$")
 _RID_RE = re.compile(r"^n-[0-9a-f]{24}$")
-FULL = {"full_game": "Full game", "q1": "1st quarter", "first_half": "1st half"}
+FULL = {"full_game": "Full game", "q1": "1st quarter", "q2": "2nd quarter", "q3": "3rd quarter", "q4": "4th quarter",
+        "first_half": "1st half", "second_half": "2nd half", "p1": "1st period", "p2": "2nd period", "p3": "3rd period"}
 # ns-all-lines-1212: an unjoined row's coverage code (sports/new_sports/member.coverage) -> the pipeline text main's
 # workspace_sports.no_forecast reads ("Stat not graded" / "Line not graded" / "No forecast")
 NO_FORECAST = {"no_forecast": "", "stat_not_graded": "Market not supported", "line_not_graded": "Line not modelled"}
@@ -155,6 +158,11 @@ def period_label(scope):
     return str(scope)
 
 
+def row_id(sport, platform, offer_id):
+    """= sports/new_sports/member.row_id"""
+    return "n-" + hashlib.sha256(f"{sport}|{platform}|{offer_id}".encode()).hexdigest()[:24]
+
+
 def _bare_problem(row, sport, now):
     """ns-all-lines-1212: the same structural checks for an UNJOINED row (an offer with no forecast): sport, row id, provider ids,
     platform / variant, sides, start in the future, quote age, line. It never carries a chance, a letter or a leg."""
@@ -165,7 +173,7 @@ def _bare_problem(row, sport, now):
         if not _RID_RE.match(row["row_id"]) or row["row_id"] != "n-" + hashlib.sha256(
                 f"{sport}|{o['platform']}|{o['offer_id']}".encode()).hexdigest()[:24]:
             return "row_id"
-        if o["platform"] not in remote.PICKEM or o["variant"] not in VARIANTS:
+        if o["platform"] not in remote.PICKEM or o["variant"] not in VARIANTS + (ALTERNATE if o["platform"] == "prizepicks" else ()):
             return "variant"
         sides = o["sides"]
         if not isinstance(sides, dict) or not sides or any(s not in ("over", "under") for s in sides):
@@ -713,6 +721,8 @@ def _build(srv, sport):
     import supplemental_books
     if sport in supplemental_books.panels() and os.getenv("SCOUT_RESEARCH_1220") != "0":
         query["supplemental"] = "1"
+    if workspace_alternates.on():
+        query["alternates"] = "1"
     doc, _ = remote.call(srv, "/api/sports/newsports/board", query)
     now = time.time()
     if (not isinstance(doc, dict) or doc.get("schema") != SCHEMA or doc.get("sport") != sport
@@ -753,6 +763,14 @@ def _build(srv, sport):
         index[k] = {"rec": rec, "row": row, "offer": row["offer"]}
         pk = (rec["event"]["id"], rec["player"]["key"], rec["market"]["stat"], rec["market"]["period"])
         props.setdefault(pk, []).append(k)
+    # every-line-1223: PrizePicks' goblins and demons, after every row of the board itself
+    added, last, gone = workspace_alternates.add(sport, doc, records, index, props, now)
+    doc.pop("alternates", None)
+    if added:
+        shown["prizepicks"] = shown.get("prizepicks", 0) + added
+        open_until = max(open_until, last)
+    for why, n in gone.items():
+        left[why] = left.get(why, 0) + n
     feeds = {p: {"state": v.get("state") if v.get("state") in ("ok", "stale", "failed") else "failed", "at": v.get("at"),
                  "error": None if v.get("state") == "ok" else "Source unavailable"}
              for p, v in (doc.get("feeds") or {}).items() if p in remote.PICKEM and isinstance(v, dict)}
@@ -766,7 +784,8 @@ def _build(srv, sport):
             f.update(state="stale", at=datetime.fromtimestamp(expired[p], timezone.utc).isoformat(), error=None)
         else:
             f.update(state="empty", error=None)
-    with_history=sum(1 for x in index.values() if "forecast" in x["row"] or x["rec"]["history"]["l10"])
+    with_history=sum(1 for x in index.values() if type(x) is dict and ("forecast" in x["row"] or x["rec"]["history"]["l10"]))
+    with_history+=sum(1 for r in records[len(records)-added:] if added and r["history"]["l10"])
     body = json.dumps({"sport": sport, "records": records, "feeds": feeds,
                        "coverage": {"current_offers": len(records),
                                     "with_history": with_history,
