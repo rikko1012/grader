@@ -718,3 +718,27 @@ const C = { autoSlip: async s => s, useGenerated: async () => used++ };
 })().catch(err=>{console.error(err);process.exitCode=1;});
 """
     assert _node(js, tmp_path) == [0, 0, 0]
+
+def test_cs2_history_recovery_and_backoff(tmp_path):
+    body = _slice(_src("upgrade.js"), "  let hitsFailures", "  /* the shared pass has not reached")
+    result = _node("""
+const assert = require('node:assert/strict');
+let now = 100000, calls = 0, reply;
+const Date = { now: () => now }, BOARD_KEEP = 45000, HITS_RETRY = 10000;
+const R = {hitsAt:0, hitsComplete:false, hits:{a:{line:22}}};
+async function api(){calls++; if(reply?.status)throw reply;return reply;}
+""" + body + """
+(async()=>{
+  reply={status:502};await loadHits();await loadHits();
+  assert.equal(calls,1);assert.equal(R.hitsComplete,false);
+  now+=10500;reply={};await loadHits();assert.equal(R.hits.a.line,22);
+  now+=10500;await loadHits();assert.equal(R.hitsComplete,true);
+  now+=10500;await loadHits();assert.equal(calls,3);
+  now+=45000;reply={rows:{b:{line:21}},complete:true};await loadHits();
+  assert.deepEqual(R.hits,reply.rows);
+  now+=45000;reply={status:403};await loadHits();assert.equal(R.hitsComplete,true);
+  now+=45000;reply={status:502};await loadHits();assert.equal(R.hitsComplete,false);
+  console.log(JSON.stringify({calls}));
+})();
+""", tmp_path)
+    assert result["calls"] == 6

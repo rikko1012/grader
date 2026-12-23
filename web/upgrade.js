@@ -378,10 +378,22 @@
       b.publishing = false;
     }
   }
+  let hitsFailures = 0;
   async function loadHits() {                                     /* CS2 only: a board row carries L10, the shared pass adds L5 and L20 */
     if (Date.now() - R.hitsAt < (R.hitsComplete ? BOARD_KEEP : HITS_RETRY)) return;
     R.hitsAt = Date.now();
-    try { const d = await api("hits"); R.hits = d.rows || {}; R.hitsComplete = d.complete !== false; } catch (e) { R.hitsComplete = true; /* the row keeps its L10 */ }
+    try {
+      const d = await api("hits");
+      if (!d?.rows || typeof d.rows !== "object" || Array.isArray(d.rows)) throw new Error("invalid hits");
+      R.hits = d.rows;
+      R.hitsComplete = d.complete !== false;
+      hitsFailures = 0;
+    } catch (e) {
+      // Keep the previous exact-line rows. Let the visible board's existing
+      // timer try twice before falling back to the regular refresh interval.
+      const temporary = !e?.status || [408,500,502,503,504].includes(e.status);
+      R.hitsComplete = !temporary || ++hitsFailures > 2;
+    }
   }
   /* the shared pass has not reached this CS2 row yet (it fills a slice per request): a quiet placeholder, never a dash */
   const hitsPending = (rec) => {
