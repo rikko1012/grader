@@ -77,3 +77,34 @@ def test_server_hides_version_banner_and_sets_permissions_policy(site):
     assert hdrs.get("Permissions-Policy") == "geolocation=(), microphone=(), camera=(), payment=()"
     assert "SCOUT_AI_SHIELD" in server.DEFAULT_ON
     assert "SCOUT_HSTS" in server.DEFAULT_ON
+
+
+def test_cooldown_never_stops_a_member_or_the_sign_in_pages(site, monkeypatch, capsys):
+    """An address can be a phone network, a campus or a proxy: one stranger's failures must not lock out the members behind it."""
+    import whop_auth
+    monkeypatch.setenv("SCOUT_AI_SHIELD", "1")
+    monkeypatch.setattr(whop_auth, "enabled", lambda: True)
+    monkeypatch.setattr(whop_auth, "session", lambda v: {"user": "user_9", "name": "", "ok": True} if v == "good" else None)
+    ip = "203.0.113.40"
+    for _ in range(ai_shield.AUTH_FAIL_LIMIT):
+        ai_shield.record_status(ip, "/admin/x", 401)
+    err = capsys.readouterr().err
+    assert err.count("put in cooldown") == 1 and ip not in err            # one line per block, never the address
+    fwd = {"X-Forwarded-For": ip}
+    good = dict(fwd, Cookie=f"{whop_auth.COOKIE}=good")
+    assert get("/no-such-page", headers=fwd).code == 429                  # a stranger behind it waits
+    assert get("/no-such-page", headers=dict(fwd, Cookie=f"{whop_auth.COOKIE}=bad")).code == 429
+    assert get("/no-such-page", headers=good).code != 429                 # a member never does
+    assert get("/auth/me", headers=fwd).code != 429                       # nor does someone signing back in
+    assert get("/.env", headers=good).code in (404, 429)                  # probe paths stay refused, member or not
+
+
+def test_member_check_reads_this_requests_cookie(site, monkeypatch):
+    """A reused proxy connection keeps the handler: the previous visitor's session must not exempt the next one."""
+    import whop_auth
+    from tests.test_audit13_site import H
+    monkeypatch.setattr(whop_auth, "enabled", lambda: True)
+    monkeypatch.setattr(whop_auth, "session", lambda v: {"user": "user_9"} if v == "good" else None)
+    h = H("/sports", headers={})
+    h._sess = {"user": "user_9"}
+    assert h._shield_exempt("cooldown") is False

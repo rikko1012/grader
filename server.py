@@ -6035,10 +6035,24 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
 
+    def _shield_exempt(self, reason):
+        """A cooldown is per address, and one address can be a phone network, a campus or a proxy: it never stops a signed-in member
+        or the sign-in pages (they keep their own 120-per-window limit). Probe paths stay refused for everyone."""
+        path = urlparse(self.path).path
+        if reason != "cooldown" or ai_shield.is_recon_path(path):
+            return False
+        if path.startswith("/auth/"):
+            return True
+        self._sess = False                             # this request's own cookie: a proxy connection serves many visitors
+        try:
+            return bool(self.member())
+        except Exception:
+            return False
+
     def do_GET(self):
         if ai_shield.enabled():
             ok, retry_after, reason = ai_shield.check(self.client_ip(), urlparse(self.path).path)
-            if not ok:
+            if not ok and not self._shield_exempt(reason):
                 self._t0 = time.time()
                 if reason == "cooldown":
                     return self.send(429, {"error": "Too many requests"}, headers={"Retry-After": str(retry_after)})
@@ -7942,7 +7956,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if ai_shield.enabled():
                 ok, retry_after, reason = ai_shield.check(self.client_ip(), urlparse(self.path).path)
-                if not ok:
+                if not ok and not self._shield_exempt(reason):
                     if reason == "cooldown":
                         return self.send(429, {"error": "Too many requests"}, headers={"Retry-After": str(retry_after)})
                     return self.send(404, {"error": "not found"})
