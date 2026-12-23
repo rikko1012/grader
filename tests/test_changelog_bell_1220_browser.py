@@ -342,8 +342,9 @@ def test_narrow_bell_ignores_quote_sheet_only_contracts(request, engine, seeded,
         p.evaluate("scoutBell.refresh()")
         p.wait_for_function("k => JSON.parse(localStorage.getItem(k)).base.mine", arg=BELL_KEY)
         choose(p, "kalshi")
-        row = p.locator(BOARD_ROW, has_text="Jay Brown").first
-        assert "View only" in row.inner_text()
+        # the chip is pressed before the board has repainted: wait for the Kalshi row itself (a row being replaced reads as '')
+        p.wait_for_function("s => [...document.querySelectorAll(s)].some(r => /Jay Brown/.test(r.innerText) && /View only/.test(r.innerText))",
+                            arg=BOARD_ROW, timeout=10000)
         press(p, "[data-v3-bell]", True)
         assert p.evaluate("GraderBell().records.length > 0 && !GraderBell().records.some(r => r.exchange_only)")
         assert not p.locator("#sc-bell .sc-bi--follow").count()
