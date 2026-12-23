@@ -263,6 +263,7 @@ def test_the_storage_report_does_not_charge_archived_prices_to_the_rows_left(db,
     play(db, games=("old",), reads=60)
     finish(db)
     play(db, games=("now",), reads=10, start="2026-12-30T01:00:00Z")
+    db.con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     whole = tmp_path.joinpath("books.db").stat().st_size / 1e6
     got = storage_report.report(tmp_path, now=at(80))
     rows = got["dbs"]["books.db"]["quotes_24h"]

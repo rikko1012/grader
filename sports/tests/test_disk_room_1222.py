@@ -86,7 +86,7 @@ def test_the_trial_limit_is_one_number_for_every_process_of_the_sports_service(m
     assert jr.disk_mb() == 512                                          # the website: its own small disk
     monkeypatch.setenv("SPORTS_DATA_DIR", str(tmp_path))
     size = jr.disk_mb()
-    assert size == int(158.4 * GB * .016) // dr.MIB == 2417
+    assert size == int(158.4 * GB * .016) // dr.MIB == 2416
     disk(monkeypatch, 158.4, 1)                                         # free space never changes it
     assert jr.disk_mb() == size and jr.apply() == op.CAP == size * dr.MIB
     disk(monkeypatch, 4000, 1)

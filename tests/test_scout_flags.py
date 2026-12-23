@@ -136,6 +136,7 @@ ELSEWHERE = {
     ("sports", "SCOUT_LINE_MOVE_NOTES"): "on unless 0",
     ("sports", "SCOUT_HSTS"): "off unless set: the sports address answers without the https-only header",
     ("web", "SOCCER_FM_LINK_1203"): "on unless 0",
+    ("web", "SPORTS_DISK_ROOM_1222"): "does nothing there: the trial journal limit only follows a disk named by SPORTS_DATA_DIR",
 }
 
 
