@@ -201,7 +201,9 @@ export function mount(C) {
   /* Codex decision 4 (2026-12-03): a letter counts only on a side the app offers - a row whose Grader side is not offered (or whose
      offered side the model does not favour, os-3 scout.offer_fact) has no pick, so Minimum grade never lists it as one */
   const pickOn=r=>!(r.scout.offer_fact&&r.scout.offer_fact.actionable===false)&&!((r.scout.side==='over'||r.scout.side==='under')&&r.offer[r.scout.side]&&r.offer[r.scout.side].offered===false);
-  const gradeMatches = (r,minimum) => !minimum||minimum==='all'||(gradeOrder.includes(minimum)&&!r.scout.hold&&pickOn(r)&&gradeOrder.indexOf(r.scout.grade)>=gradeOrder.indexOf(minimum));
+  /* qol-1223: the C letters can be asked for too (workspace_alerts.match reads the same list); gradeOrder stays the board's own cut */
+  const gradeAll = ['C-','C','C+',...gradeOrder];
+  const gradeMatches = (r,minimum) => !minimum||minimum==='all'||(gradeAll.includes(minimum)&&!r.scout.hold&&pickOn(r)&&gradeAll.indexOf(r.scout.grade)>=gradeAll.indexOf(minimum));
   const gameKey = r => r.sport+'|'+r.event.id;
   const statKey = r => r.sport+'|'+r.market.stat;
   /* soccer-epl (owner 2026-11-20 "add EPL league for soccer"): League filter for soccer / tennis boards, keyed by the competition code
@@ -747,6 +749,10 @@ export function mount(C) {
       if(initial)Object.assign(H,{sport:initial,stat:'all',league:'all',game:'all',page:0});
     }
     $('hub-minGrade').closest('label').hidden=!gradeFilterOn();
+    if(QOL()){      /* only the letters on this board, C included; a chosen one that has just left stays listed */
+      const on=new Set(tabLines().filter(r=>H.sport==='all'||r.sport===H.sport).map(r=>r.scout.grade));
+      setHtml($('hub-minGrade'),'<option value="all">Any grade</option>'+gradeAll.filter(g=>on.has(g)||g===H.minGrade).reverse().map(g=>`<option value="${g}">${g} or higher</option>`).join(''));
+    }
     for(const n of ['side','q','minGrade']) $('hub-'+n).value=H[n];
     $('hub-sort').value=SORT_KEYS.includes(H.sort)?H.sort:DEFAULT_SORT;
     const dirBtn=$('hub-sort-dir');if(dirBtn){const asc=H.sortDir==='asc';dirBtn.setAttribute('aria-label',`${sortName(H.sort)}: ${asc?'low to high':'high to low'}. Reverse order`);dirBtn.dataset.dir=asc?'asc':'desc';dirBtn.textContent=asc?'↑':'↓';}
@@ -758,6 +764,10 @@ export function mount(C) {
     syncSportTabs();
     const sportRows=(isExchange(H.book)||isExtra(H.book)&&additionalCount(H.book,visibleSports())?boardSource():H.records).filter(r=>!C.started(r)&&(H.sport==='all'||r.sport===H.sport));
     const markets=[...new Map(sportRows.map(r=>[statKey(r),r.market.stat_label+(H.sport==='all'?' · '+SPORTS[r.sport]:'')])).entries()];
+    if(QOL()&&new Set(markets.map(m=>m[1])).size<markets.length){      /* "Points" and the Points of two players together read as two names */
+      const pairs=new Map(sportRows.filter(r=>/ \+ /.test(r.player.name)).map(r=>[statKey(r),r.player.name.split(' + ').length]));
+      for(const m of markets)if(pairs.has(m[0])&&markets.some(x=>x!==m&&x[1]===m[1]))m[1]=m[1].replace(/( · [^·]*)?$/,` (${pairs.get(m[0])} players)$1`);
+    }
     setHtml($('hub-stat'),'<option value="all">All markets</option>'+markets.sort((a,b)=>a[1].localeCompare(b[1])).map(([id,name])=>`<option value="${esc(id)}">${esc(name)}</option>`).join(''));
     if(!FAST||$('hub-stat').value!==H.stat)$('hub-stat').value=H.stat;
     const lgs=[...new Map(sportRows.filter(r=>r.event.competition&&['soccer','tennis'].includes(r.sport)).map(r=>[leagueKey(r),leagueName(r)+(H.sport==='all'?' · '+SPORTS[r.sport]:'')])).entries()]
@@ -1808,6 +1818,43 @@ export function mount(C) {
   /* an empty board says only what the member can act on: how many current lines the filters hide (with Clear filters), or that no
      current line exists (with Refresh). Owner rule: a failed, stale or held line is left off, never labelled. When the visible boards
      did not load, it says so (not "No current lines"); when a source is delayed, the source line above names it. */
+  /* qol-1223 (features.qol, SCOUT_QOL_1223): the chosen app stays through Clear filters, and an empty board names what emptied it
+     with one tap per way out. Only ways that really bring lines back are offered; the counts are the chosen app's own lines. */
+  const QOL=()=>R.me.features?.qol===true&&V3UI();
+  const appName=id=>C.PLATFORMS[id]?.label||EXTRA?.find(x=>x.id===id)?.label||H.research?.exchange?.bookName?.(id)||id;
+  function emptyHelp(f,base) {
+    const on=base.filter(r=>H.sport==='all'||r.sport===H.sport), mine=on.filter(r=>f.book==='all'||r.offer.platform===f.book), where=f.book==='all'?'':' on '+appName(f.book), sport=H.sport==='all'?'':SPORTS[H.sport]+' ';
+    if(H.research?.active()||f.q&&H.research?.exchange&&isExchange(H.book))return '';
+    const back=(text,action,id)=>`<button data-hub="${action}"${id==null?'':` data-id="${esc(id)}"`}>${text}</button>`;
+    if(!mine.length)return on.length&&f.book!=='all'&&!isExtra(f.book)&&!isExchange(f.book)?`<b class="h-empty-title" role="status">${esc(appName(f.book))} has no ${esc(sport)}lines right now</b>${back('Show all apps','book','all')}`:'';
+    const left=mine.filter(r=>!matches(r,f)).length;if(!left)return '';
+    const without=k=>mine.filter(r=>matches(r,{...f,[k]:k==='q'?'':typeof f[k]==='boolean'?false:'all'})).length;
+    const WAYS=[['minGrade','Show all grades',`${f.minGrade} or better`],['stat','Show all markets',$('hub-stat').selectedOptions[0]?.textContent||'line in this market'],['league','Show all leagues',$('hub-league')?.selectedOptions[0]?.textContent||'line in this league'],
+      ['game','Show all games','line for this game'],['side','Show both sides',f.side==='over'?'Over':'Under'],['watched','Show every player','player from your watchlist'],['soonOnly','Show later games','game starting within the hour'],
+      ['movedOnly','Show lines that did not move','moved line'],['onlyDiff','Show matching lines','line that differs between apps'],['freshOnly','Show every line','fresh line']]
+      .filter(([k])=>typeof f[k]==='boolean'?f[k]:f[k]&&f[k]!=='all');
+    const word=String(f.q||'').trim(), n=`${left.toLocaleString()} ${left===1?'line':'lines'} hidden by `;
+    let title,note,ways=[];
+    if(word){
+      /* the player may be on another sport's board that is already here: named with one tap, no request */
+      const all={...f,sport:'all',stat:'all',league:'all',game:'all',side:'all',minGrade:'all',onlyDiff:false,watched:false,freshOnly:false,soonOnly:false,movedOnly:false}, seen=new Map();
+      if(H.sport!=='all')for(const r of liveOf(H.records)){if(r.sport!==H.sport&&!seen.has(r.sport)&&matches(r,all))seen.set(r.sport,r);if(seen.size>2)break;}
+      title=`No ${esc(sport)}player matches “${esc(word)}”${esc(where)}`;note=n+(WAYS.length?'your search and filters':`your search “${esc(word)}”`);
+      if(WAYS.length&&mine.some(r=>matches(r,{...all,sport:f.sport})))ways.push(back('Clear the filters, keep the search','qol-keep-search'));
+      for(const [s,r] of seen)ways.push(back(`${esc(fold(r.player.name).includes(foldQ(word))?r.player.name:r.event.label)} · ${esc(SPORTS[s])}`,'sport',s));
+      if(H.sport!=='all'&&!seen.size)ways.push(back('Search all sports','sport','all'));
+      if(f.book!=='all'&&!isExtra(f.book)&&!isExchange(f.book)&&on.some(r=>matches(r,{...f,book:'all'})))ways.push(back('Show all apps','book','all'));
+      ways.push(back(WAYS.length?'Clear filters':'Clear search','clear-filters'));
+    }else{
+      if(!WAYS.length)return '';
+      title=WAYS.length===1?`No ${esc(WAYS[0][2])}${esc(where)} right now`:`Nothing${esc(where)} fits all ${WAYS.length} filters`;note=n+'filters';
+      for(const [k,text] of WAYS){const c=without(k);if(c)ways.push(back(`${text} <small>${c.toLocaleString()}</small>`,k==='game'?'game-clear':'filter-remove',k==='game'?null:k));}
+      if(f.book!=='all'&&!isExtra(f.book)&&!isExchange(f.book)&&on.some(r=>matches(r,{...f,book:'all'})))ways.push(back('Show all apps','book','all'));
+      if(WAYS.length>1||!ways.length)ways.push(back('Clear filters','clear-filters'));
+      else if(!ways.some(w=>w.includes('clear-filters')))ways.push(back('Clear filters','clear-filters'));
+    }
+    return `<b class="h-empty-title" role="status">${title}</b><span class="q-empty-note">${note}</span><span class="q-ways">${ways.join('')}</span>`;
+  }
   function emptyReasons() {
     /* qa-boards-1210 (boards-3) + books-3: an extra book's tab is read from its own book board and counts only ITS rows. While that read
        runs, or when its feed is stale / failing / empty, the reason is said once, here (the banner above steps aside while the board is
@@ -1816,7 +1863,7 @@ export function mount(C) {
       const u=extraUnready();
       if(u)return `<b class="h-empty-title" role="status">${u.text}</b>${u.loading?'':u.none?'<button data-hub="book" data-id="all">Show all books</button>':'<button data-hub="refresh">Refresh</button>'}`;
     }
-    const f=boardFilter(), base=tabLines();
+    const f=boardFilter(), base=tabLines(), help=QOL()?emptyHelp(f,base):'';if(help)return help;
     const hidden=base.filter(r=>(H.sport==='all'||r.sport===H.sport)&&!matches(r,f)).length;
     /* H17: an empty search says it is the search ("15 lines hidden by filters" with only a search typed) */
     const q=NEXT||V3UI()?String(H.q||'').trim():'',only=q&&!activeFilters()&&H.book==='all';
@@ -1836,7 +1883,8 @@ export function mount(C) {
   /* #30 / H13: the tab title names the sport on the board (it stayed "Prop Grader · CS2" on every sport; /sports said "Slate · NBA") */
   function hubTitle() {
     const t=H.section==='board'?`Prop Grader · ${H.sport==='all'?'All sports':SPORTS[H.sport]||H.sport}`:`${TITLES[H.section]||'Player props'} · Prop Grader`;
-    if(document.title!==t)document.title=t;
+    const c=QOL()&&cardOpen()&&rec(H.expanded), now=c?`${c.player.name} · ${c.market.stat_label} ${c.offer.line} · Prop Grader`:t;
+    if(document.title!==now)document.title=now;
   }
   /* audit-1215 #12: the book tab's rows go to the v3 board like the main board's (upgrade.js publishBoard), once per new list */
   let extraPub=null;
@@ -1865,6 +1913,7 @@ export function mount(C) {
       if(allowed().some(s=>!R.boards[s]?.at))queueMicrotask(()=>{if(H.sport==='all'&&!H.loading)load(false);});
     }
     const restoreFocus=focusAfter($('hub-board-section'));
+    restoreLater();
     syncFields(true);
     hubTitle();
     const list=rows(), grouped=new Map();
@@ -1889,7 +1938,7 @@ export function mount(C) {
         part(row(r,group),r);if(openPlayers.has(boardPlayerKey(r)))for(const x of group.slice(1))part(row(x),x);}
       putRows($('hub-rows'),parts);}
     if(!NEXT||H.loading&&!list.length)setText($('hub-count'),H.loading&&!list.length?'Loading lines…':`${players.length.toLocaleString()} ${players.length===1?'player':'players'} · ${list.length.toLocaleString()} ${list.length===1?'line':'lines'}`);
-    $('hub-clear').hidden=!activeFilters()&&H.book==='all'&&!H.q&&!H.research?.active();
+    $('hub-clear').hidden=!activeFilters()&&(H.book==='all'||QOL())&&!H.q&&!H.research?.active();
     setHtml($('hub-chips'),filterChips());
     try{quick1209();}catch(e){/* the toolbar keeps its own controls */}
     if(!H.loading){const src=sourcesHtml();if($('hub-sources').innerHTML!==src)$('hub-sources').innerHTML=src;try{paintStudioSources();}catch(e){/* Slips keeps its own content */}}
@@ -1940,7 +1989,15 @@ export function mount(C) {
   const BOARD_SS=()=>'scout-board-state:'+(R.me?.member||'me');
   const BOARD_KEEP=['q','book','side','minGrade','onlyDiff','watched','freshOnly','soonOnly','movedOnly'];
   let deferredBook;
-  function keepBoard(){try{sessionStorage.setItem(BOARD_SS(),JSON.stringify(Object.fromEntries(BOARD_KEEP.map(k=>[k,H[k]]))));}catch(e){/* private mode: nothing kept */}}
+  function keepBoard(){try{sessionStorage.setItem(BOARD_SS(),JSON.stringify({...Object.fromEntries(BOARD_KEEP.map(k=>[k,H[k]])),...(QOL()?{at:H.later||{sport:H.sport,stat:H.stat,league:H.league,game:H.game}}:{})}));}catch(e){/* private mode: nothing kept */}}
+  /* qol-1223: the market, league and game of a reload come back too, on the same sport and only while the board still lists them */
+  function restoreLater(){
+    const l=H.later;if(!l)return;
+    if(l.sport!==H.sport){H.later=null;return;}
+    const recs=H.records.filter(r=>(H.sport==='all'||r.sport===H.sport)&&!C.started(r));
+    for(const [k,of] of [['stat',statKey],['league',leagueKey],['game',gameKey]])if(l[k]&&l[k]!=='all'&&H[k]==='all'&&recs.some(r=>of(r)===l[k])){H[k]=l[k];l[k]='all';}
+    if(!H.loading&&recs.length||['stat','league','game'].every(k=>!l[k]||l[k]==='all'))H.later=null;
+  }
   function restoreBoard(){
     let v=null;try{v=JSON.parse(sessionStorage.getItem(BOARD_SS())||'null');}catch(e){return;}
     if(!v||typeof v!=='object')return;
@@ -1948,8 +2005,9 @@ export function mount(C) {
     if(exchanges.has(v.book)&&!H.research)deferredBook={id:v.book,member:R.me.member,route:location.hash};
     else if(boardBook(v.book))H.book=v.book;
     if(['all','over','under'].includes(v.side))H.side=v.side;
-    if(v.minGrade==='all'||gradeOrder.includes(v.minGrade))H.minGrade=v.minGrade;
+    if(v.minGrade==='all'||gradeAll.includes(v.minGrade))H.minGrade=v.minGrade;
     for(const k of ['onlyDiff','watched',...(V2?['freshOnly','soonOnly','movedOnly']:[])])if(typeof v[k]==='boolean')H[k]=v[k];
+    if(QOL()&&v.at&&typeof v.at==='object'&&typeof v.at.sport==='string')H.later={sport:v.at.sport,...Object.fromEntries(['stat','league','game'].filter(k=>typeof v.at[k]==='string').map(k=>[k,v.at[k].slice(0,200)]))};
   }
   /* N12 (site audit 2026-11-06): "Show this game's props" (By game) or a game header limits the board to one game; a chip by the
      count names that game and removes the limit (the Filters badge alone did not say which filter was on) */
@@ -2216,6 +2274,17 @@ export function mount(C) {
     boardRequests.set(s,task);
     return task;
   }
+  /* qol-1223: the line of the open card moved and its research could not be read again. The card emptied (past games, matchup, everything);
+     what does not depend on the line stays: the past games, counted at the new line as every row does, team and role facts. The
+     new row brings its own chance, grade and prices; what was worked out for the old line goes. The next board read asks again. */
+  function keepPast(r,want){
+    const d=H.detailDoc;
+    if(!d?.record||d.record.player?.key!==r.player.key||d.record.market.stat!==r.market.stat||d.record.market.period!==r.market.period||!d.history?.series?.length)return false;
+    const kept={...d,record:r,kept:true};
+    for(const k of ['forecast','books','market_books','market','grade_inputs','matchup_estimate','h2h'])delete kept[k];
+    if(kept.sports_card){kept.sports_card={...kept.sports_card};for(const k of ['forecast','detail','quotes','kalshi','engine'])delete kept.sports_card[k];}
+    H.detailDoc=kept;H.detailRev=want;H.detailIssue=null;H.detailState='ready';H.detailReload=null;paintDetail();return true;
+  }
   async function load(force=false, sports=visibleSports(),tabPainted=false) {
     // One flight per sport. Switching to another tab is never queued behind
     // unrelated requests, including a timed-out all-sports refresh.
@@ -2243,7 +2312,7 @@ export function mount(C) {
       /* H4: the open card's line moved (or its research was re-read) during a refresh: research for the new revision loads in place,
          the old one stays on screen until it lands (same tab and scroll). Only a line that left the board says it changed. */
       const historyArrived=current?.sport==='dota'&&current.history?.l5?.n&&H.awaitingHistory&&!shown?.history?.l5?.n;
-      if((shown||activeRev)&&(!current||want!==activeRev||historyArrived)){
+      if((shown||activeRev)&&(!current||want!==activeRev||historyArrived||H.detailDoc?.kept)){
         if(!current){clearPendingLine();H.detailDoc=null;H.detailRev=null;H.detailIssue='removed';H.detailState='error';H.detailReload=null;H.detailSeq++;paintDetail();}
         else if(H.detailReload!==want){
           clearPendingLine();H.awaitingHistory=waitingHistory(current);H.detailReload=want;const seq=++H.detailSeq,id=H.detail;
@@ -2253,12 +2322,13 @@ export function mount(C) {
             const fresh=rec(id);
             if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want)return;
             if(!doc?.record||key(doc.record)!==id||detailRev(doc.record)!==want){
+              if(keepPast(fresh,want))return;
               H.detailDoc=null;H.detailRev=want;H.detailIssue='changed';H.detailState='error';H.detailReload=null;paintDetail();return;
             }
             H.detailDoc=doc;H.detailRev=want;H.detailIssue=null;H.detailState='ready';H.detailReload=null;paintDetail();
           },e=>{
             const fresh=rec(id);
-            if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want)return;
+            if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want||keepPast(fresh,want))return;
             H.detailDoc=null;H.detailRev=want;H.detailIssue=researchIssue(e);H.detailState='error';H.detailReload=null;paintDetail();
           });
         }
@@ -2335,6 +2405,10 @@ export function mount(C) {
     }
     return preferencesRead;
   }
+  let saveFails=0,saveTimer=0;
+  const saveRetry=()=>{if(H.saveError&&!document.hidden)savePreferences();};
+  window.addEventListener('online',saveRetry);
+  document.addEventListener('visibilitychange',saveRetry);
   async function savePreferences() {
     if(H.saveBusy) {H.saveAgain=true;return;}
     H.saveBusy=true;
@@ -2345,10 +2419,14 @@ export function mount(C) {
         const state=await api('state');
         try {
           await api('state',{rev:state.rev,prefs:{...state.prefs,researchHub:{...(H.research?{apps:H.research.apps()}:state.prefs?.researchHub?.apps?{apps:state.prefs.researchHub.apps}:{}),views:H.views,watch:H.watch,alerts:H.alerts,slipLines:H.slipLines,awpHs:H.awpHs,genEntry:H.genEntry,...(H.sortChosen?{sort:{key:H.sort,dir:H.sortDir}}:{}),...(H.parKeep?{parity:H.parKeep}:{})}}});
-          H.saveError=false; break;
+          H.saveError=false;saveFails=0; break;
         } catch(e) { if(e.status!==409||i===2) throw e; }
       }
-    } catch(e) {H.saveError=true;C.say('Could not save research preferences. Your slip is separate; retry from Saved views.');}
+    } catch(e) {
+      /* qol-1223: a star or a view saved offline was dropped at the next visit. It is kept here and sent by itself. */
+      H.saveError=true;if(!saveFails++)C.say(navigator.onLine===false?'Not saved yet. It saves when you are back online.':'Not saved yet. Grader tries again by itself.');
+      clearTimeout(saveTimer);if(![401,403,404].includes(e?.status))saveTimer=setTimeout(saveRetry,[15000,30000][saveFails-1]||60000+Math.random()*9000);
+    }
     H.saveBusy=false;
     if(H.saveAgain){H.saveAgain=false;savePreferences();}
     paintAlerts();
@@ -2365,7 +2443,7 @@ export function mount(C) {
       const clean = values => !Array.isArray(values)?[]:values.filter(v=>v&&typeof v.name==='string'&&v.filters&&typeof v.filters==='object').slice(0,12).map((v,i)=>{
         const f=v.filters;
         return {id:typeof v.id==='string'?v.id.slice(0,100):'saved-'+i,name:v.name.slice(0,80),filters:{...(f.research&&H.research?{research:H.research.clean(f.research)}:{}),
-          minGrade:gradeOrder.includes(f.minGrade)?f.minGrade:'all',freshOnly:f.freshOnly===true,soonOnly:f.soonOnly===true,movedOnly:f.movedOnly===true,
+          minGrade:gradeAll.includes(f.minGrade)?f.minGrade:'all',freshOnly:f.freshOnly===true,soonOnly:f.soonOnly===true,movedOnly:f.movedOnly===true,
           sport:['all',...allowed()].includes(f.sport)?f.sport:'all',book:boardBook(f.book)?f.book:'all',
           q:typeof f.q==='string'?f.q.slice(0,100):'',side:['all','over','under'].includes(f.side)?f.side:'all',
           sort:SORT_KEYS.includes(f.sort)?f.sort:'start',sortDir:f.sortDir==='asc'||f.sortDir==='desc'?f.sortDir:sortDirOf(SORT_KEYS.includes(f.sort)?f.sort:'start'),stat:typeof f.stat==='string'?f.stat.slice(0,150):'all',league:typeof f.league==='string'?f.league.slice(0,150):'all',game:typeof f.game==='string'?f.game.slice(0,150):'all',onlyDiff:f.onlyDiff===true,watched:f.watched===true}};
@@ -2460,7 +2538,7 @@ export function mount(C) {
        can still switch); otherwise the offered side as before */
     const dd=disp(r.scout), hi=num(dd?.p_over)&&num(dd?.p_under)&&r.offer.over?.offered&&r.offer.under?.offered&&dd.p_over!==dd.p_under?(dd.p_under>dd.p_over?'under':'over'):null;
     H.expanded=id;H.histN=10;H.dotaAll=false;H.histSide=sd==='over'||sd==='under'?sd:hi||(r.offer.over.offered?'over':r.offer.under.offered?'under':'over');
-    $('hub-card').hidden=false;$('u-hub').classList.add('h-card-open');
+    $('hub-card').hidden=false;$('u-hub').classList.add('h-card-open');hubTitle();
     $('hub-card').setAttribute('aria-modal',String(!DESKTOP.matches));   /* journey 2026-11-30: on a phone the card covers the board */
     const done=selectDetail(id);
     $('hub-card-title')?.focus({preventScroll:true});
@@ -2470,13 +2548,15 @@ export function mount(C) {
     const id=H.expanded;
     clearPendingLine();
     H.expanded=null;H.detail=null;H.detailDoc=null;H.detailRev=null;H.detailReload=null;H.detailIssue=null;H.detailState='idle';H.detailSeq++;H.cardRecs=null;
-    $('hub-card').hidden=true;$('u-hub').classList.remove('h-card-open');$('hub-detail').innerHTML='';
+    $('hub-card').hidden=true;$('u-hub').classList.remove('h-card-open');$('hub-detail').innerHTML='';hubTitle();
     /* closed in place (Back button, Escape, the row again): take the phone's extra history entry off, so Back then leaves as before.
        Closed by moving to another page: the entry stays behind as a plain board entry (Back shows the board) - its card marker is
        cleared, or the next card would find it, add no entry of its own, and Back would leave the card open. */
-    if(H.cardPushed){H.cardPushed=false;if(history.state?.hubCard){if(restore){H.popSkip=true;history.back();}else{try{history.replaceState(null,'',location.href);}catch(e){}}}}
+    if(H.cardPushed){H.cardPushed=false;if(history.state?.hubCard){if(restore&&!H.slipBack){H.popSkip=true;history.back();}else{try{history.replaceState(null,'',location.href);}catch(e){}}}}
+    const slip=H.slipBack;H.slipBack=null;
     if(!markOpen())paintBoard();
     if(!restore)return;
+    if(slip){H.studioTab=slip.tab;section('studio');$('hub-center').scrollTop=slip.top;return;}
     const back=id&&document.querySelector(`#hub-rows .h-player[data-id="${CSS.escape(id)}"]`);
     (back||(H.cardFrom?.isConnected?H.cardFrom:null)||$('hub-q')).focus({preventScroll:true});
   }
@@ -3363,6 +3443,7 @@ export function mount(C) {
   }
   /* "On slip ✓" shows where the pick is: the slip column on desktop, the Slip tab on phone. Remove lives in the slip itself. */
   function revealSlip(r) {
+    const just=T.justAdded;if(just&&just.key===r.key&&just.book===r.offer.platform&&Date.now()-just.at<700)return;   /* the second half of a double tap */
     const leg=T.legs.find(l=>l.key===r.key&&l.book===r.offer.platform);
     if(!DESKTOP.matches||H.section==='studio'){if(cardOpen())closeCard(false);H.studioTab='slip';section('studio');}
     const box=H.section==='studio'?$('hub-studio-body'):$('hub-slip-content');
@@ -4938,6 +5019,19 @@ export function mount(C) {
     quick(id){if(!V2||!['freshOnly','soonOnly','movedOnly'].includes(id))return;H[id]=!H[id];H.page=0;paintBoard();},
     // By game keeps the board's filters: the games listed are the ones those filters show
     'game-board'(id){H.research?.home();H.game=id;H.view='list';H.page=0;section('board');$('hub-center').scrollTop=0;},
+    /* qol-1223: "Add 1 more pick" on an entry: the board on that app, and on that sport when the entry has one */
+    'slip-more'(id){const [app,sport]=id.split('|');H.research?.home();if(sport&&allowed().includes(sport)&&H.sport!==sport)Object.assign(H,{sport,stat:'all',league:'all',game:'all'});
+      if(boardBook(app))H.book=app;H.view='list';H.page=0;section('board');scrollTop();load(false);},
+    /* qol-1223: a pick on the slip opens its card; closing the card goes back to the slip where the member was */
+    async 'slip-card'(id){
+      const top=$('hub-center')?.scrollTop||0, sp=id.split('|')[0], here=H.section, tab=H.studioTab;
+      if(!rec(id)){try{await C.loadBoard(sp);}catch(e){/* said below */}collectBoards();if(H.section!==here)return;}
+      const r=rec(id), name=T.legs.find(l=>[l.sport,l.book,l.row_id].join('|')===id)?.player;
+      if(!r||unavailableReason(r)||C.started(r))return C.say('This line has left the board.',name?()=>{H.research?.home();Object.assign(H,{sport:allowed().includes(sp)?sp:'all',book:'all',stat:'all',league:'all',game:'all',side:'all',minGrade:'all',onlyDiff:false,watched:false,freshOnly:false,soonOnly:false,movedOnly:false,q:name.slice(0,100),view:'list',page:0});section('board');scrollTop();load(false);}:undefined,'Current lines');
+      if(here==='studio'){H.view='list';section('board');}
+      openCard(id);
+      if(here==='studio')H.slipBack={top,tab};
+    },
     'price-draft':id=>priceDraft(id), 'copy-price-draft':()=>priceDraft(priceDraftRequest,true), 'price-draft-copy':id=>priceDraft(id,true),
     'gen-fix'(id,el){if(U9A()||BM())return genFix(id,el);},
     'build-mode':buildMode, 'build-window':buildWindow, 'build-game':buildGame, 'build-around':buildAround,
@@ -4954,7 +5048,7 @@ export function mount(C) {
       if(sport!==H.sport){H.sport=sport;H.stat='all';H.league='all';H.game='all';}
       H.book=id;H.page=0;H.view='list';H.extraState=null;H.extraRecs=[];section('board');scrollTop();load(false);loadExtra();},
     'mt-jump'(){$('hub-market-tools')?.scrollIntoView({block:'start'});$('hub-market-tools')?.querySelector('h2')?.focus?.({preventScroll:true});},
-    'clear-filters'(){H.research?.clear();Object.assign(H,{book:'all',q:'',stat:'all',league:'all',side:'all',minGrade:'all',onlyDiff:false,watched:false,freshOnly:false,soonOnly:false,movedOnly:false,game:'all',page:0});paintBoard();},
+    'clear-filters'(){H.research?.clear();Object.assign(H,{...(QOL()?{}:{book:'all'}),q:'',stat:'all',league:'all',side:'all',minGrade:'all',onlyDiff:false,watched:false,freshOnly:false,soonOnly:false,movedOnly:false,game:'all',page:0});paintBoard();},
     'filter-remove'(id){const defaults={q:'',book:'all',stat:'all',league:'all',side:'all',minGrade:'all',onlyDiff:false,watched:false,freshOnly:false,soonOnly:false,movedOnly:false};if(!Object.hasOwn(defaults,id))return;H[id]=defaults[id];H.page=0;paintBoard();$('hub-filters-toggle').focus({preventScroll:true});},
     'focus-board'(){const on=$('u-hub').classList.toggle('h-focus-board');$('hub-focus').setAttribute('aria-pressed',String(on));$('hub-focus').textContent=on?'Show slip':'Hide slip';fitBar();},
     view(id){H.research?.home();H.view=id==='games'?'games':'list';H.page=0;section('board');},
@@ -4966,6 +5060,7 @@ export function mount(C) {
     sport(id){H.research?.sport();waitingSport=H.pendingOpen=H.pendingShare=null;H.sport=id;H.stat='all';H.league='all';H.game='all';H.page=0;H.view==='games'?section('games'):section('board');scrollTop();load(false,visibleSports(),true);},
     'sort-col'(id){if(!SORT_KEYS.includes(id))return;setSort(id,H.sortBy===id&&H.sort===id?(H.sortDir==='asc'?'desc':'asc'):sortDirOf(id));document.querySelector(`#hub-table [data-hub="sort-col"][data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});},
     'sort-dir'(){setSort(H.sort,H.sortDir==='asc'?'desc':'asc');},
+    'qol-keep-search'(){const q=H.q;actions['clear-filters']();H.q=q;paintBoard();},
     'game-clear'(){H.game='all';H.page=0;paintBoard();$('hub-filters-toggle')?.focus({preventScroll:true});},
     game(id){H.game=H.game===id?'all':id;H.page=0;paintBoard();document.querySelector(`#hub-rows [data-hub="game"][data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});},
     page(id){H.page+=Number(id);paintBoard();$('hub-table').scrollIntoView({block:'start'});},
@@ -5038,7 +5133,14 @@ export function mount(C) {
   function scrollTop(){const c=$('hub-center');if(c)c.scrollTop=0;if(document.scrollingElement)document.scrollingElement.scrollTop=0;}
   const sectionFocus=(action,id)=>document.querySelector(`#u-hub [data-hub="${action}"][data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});
   const PAGE_BACK=location.pathname==='/sports'?'#/board':location.pathname==='/lol'?'':'#board';
-  function openSave(kind) {H.saveKind=kind;$('hub-save-title').textContent=kind==='alert'?(BG?'Alert on these filters':'Live highlight these filters'):'Save this research view';$('hub-save-note').textContent=kind!=='alert'?'Saved to your account.':BG?'Saved to your account. Whop delivers matches when Grader is closed once delivery is on under Alerts; this screen highlights them live.':'Saved to your account. New matches are highlighted while this research screen is open. Nothing is sent when it is closed.';$('hub-save-name').value='';$('hub-save-dialog').showModal();$('hub-save-name').focus();}
+  function openSave(kind) {H.saveKind=kind;$('hub-save-title').textContent=kind==='alert'?(BG?'Alert on these filters':'Live highlight these filters'):'Save this research view';$('hub-save-note').textContent=kind!=='alert'?'Saved to your account.':BG?'Saved to your account. Whop delivers matches when Grader is closed once delivery is on under Alerts; this screen highlights them live.':'Saved to your account. New matches are highlighted while this research screen is open. Nothing is sent when it is closed.';$('hub-save-name').value='';if(QOL())saveHelp(kind);$('hub-save-dialog').showModal();$('hub-save-name').focus();$('hub-save-name').select();}
+  /* qol-1223: the name is filled in (typing replaces it), and the filters that will be saved are read out */
+  function saveHelp(kind){
+    const f=boardFilter(), parts=[H.sport==='all'?'':SPORTS[H.sport]||H.sport, H.book==='all'?'':appName(H.book), H.stat==='all'?'':$('hub-stat').selectedOptions[0]?.textContent, H.league==='all'?'':$('hub-league')?.selectedOptions[0]?.textContent, H.game==='all'?'':H.records.find(r=>gameKey(r)===H.game)?.event.label, f.minGrade==='all'?'':f.minGrade+' or better', H.side==='all'?'':sideWord(H.side), ...[['onlyDiff','Different lines'],['watched','Watchlist'],['freshOnly','Fresh only'],['soonOnly','Starting soon'],['movedOnly','Moved lines']].filter(([k])=>H[k]).map(x=>x[1]), String(H.q||'').trim()?`“${String(H.q).trim()}”`:''].filter(Boolean);
+    let list=$('q-save-list');if(!list){list=document.createElement('p');list.id='q-save-list';$('hub-save-note').before(list);}
+    list.textContent=parts.length?'Filters: '+parts.join(' · '):kind==='alert'?'No filter is on, so this matches every line on the board. Set a filter first to hear about fewer.':'No filter is on, so this view shows every line.';
+    $('hub-save-name').value=(parts.map(p=>p.replace(/[“”]/g,'')).slice(0,3).join(' ')||(kind==='alert'?'Every line':'All lines')).slice(0,48);
+  }
   const NAV=[['board','Board'],['studio','Slips'],...(EV_ON?[['ev','EV']]:[]),...(ARB_ON?[['arb','Arbitrage']]:[]),...(BOOKS_ON?[['books','Sportsbooks']]:[]),['picks','My picks'],['record','Public Record'],['tools','Tools']];
   const pickStatus=[['all','All outcomes'],['pending','Pending'],['hit','Won'],['miss','Lost'],['push','Pushed'],['void','Void']];
   document.body.insertAdjacentHTML('beforeend',`<section id="u-hub" class="scout-hub" aria-label="All sports research" hidden>
@@ -5209,7 +5311,7 @@ export function mount(C) {
       v.filters.research=H.research.snapshot();
     }
     if(H.saveKind==='alert'){H.alerts=[...H.alerts,v].slice(-12);checkAlerts();}else H.views=[...H.views,v].slice(-12);
-    savePreferences();paintBoard();C.say(H.saveKind==='alert'?(BG?'Alert saved. Turn on Whop delivery under Alerts to get it when Grader is closed.':'Live highlight saved for this research screen.'):'Research view saved.');
+    savePreferences();paintBoard();C.say(H.saveKind==='alert'?(BG?'Alert saved. Turn on Whop delivery under Alerts to get it when Grader is closed.':'Live highlight saved for this research screen.'):'Research view saved.',...(QOL()&&H.saveKind==='alert'?[()=>section('alerts'),'Open Alerts']:[]));
   });
   if(P('report')){   /* SCOUT_PARITY_REPORT: one report per line and reason; it goes to the Grader team's data issues list */
     const reasons=Array.isArray(PAR.reasons)?PAR.reasons:[];

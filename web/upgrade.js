@@ -213,6 +213,9 @@
       : `<p><b>Your sign-in has ended.</b> Sign in with Whop to come back to this page. Your slip is kept on this browser.</p>` +
         `<div class="u-session-act"><a class="u-session-go" href="${go}">Sign in with Whop</a></div>`;
     if (!document.documentElement.dataset.uiV3) box.style.cssText = "position:fixed;z-index:1000;left:12px;right:12px;top:12px;max-width:560px;margin:0 auto;padding:14px 16px;border-radius:12px;background:#141925;color:#f4f6fb;box-shadow:0 8px 30px rgba(0,0,0,.4)";
+    /* qol-1223: the way back is the page the member is on when the link is pressed, not the one the notice came up on */
+    const back = (e) => { const a = e.target.closest?.('a[href^="/auth/login"]'); if (a) a.href = signInHref(); };
+    for (const type of ["pointerdown", "click", "auxclick"]) box.addEventListener(type, back, true);
     const hubEl = $("u-hub");
     (hubEl && !hubEl.hidden ? hubEl : document.body).appendChild(box);   /* inside the open hub: the hub keeps its own children live */
     try { document.dispatchEvent(new CustomEvent("scout:session-ended", { detail: { signedIn: s.signedIn } })); } catch (e) { /* old browser */ }
@@ -500,8 +503,13 @@
       if (!m.has(l.book)) m.set(l.book, { key: l.book, platform: l.book, label: PLATFORMS[l.book].label, legs: [] });
       m.get(l.book).legs.push(l);
     });
-    const c = freshCheck(), bad = (e) => (c && c.entries[e.key] && c.entries[e.key].ok ? 1 : 0);
-    return [...m.values()].sort((a, b) => bad(a) - bad(b));
+    const c = freshCheck();
+    if (!qol()) { const bad = (e) => (c && c.entries[e.key] && c.entries[e.key].ok ? 1 : 0); return [...m.values()].sort((a, b) => bad(a) - bad(b)); }
+    /* qol-1223: a real problem first, then the entries ready to track, then the ones that only need more picks. While the check runs
+       every entry stays where it was. */
+    const rank = (e) => { const x = c && c.entries[e.key]; if (x) T.ranks[e.key] = x.ok ? 1 : progressOf(e, x) ? 2 : 0; return T.ranks[e.key] ?? 1; };
+    T.ranks = T.ranks || {};
+    return [...m.values()].map((e) => [rank(e), e]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
   }
   function mergeLegs(theirs) {
     const t = (theirs || []).filter(cleanLeg), tIds = legIds(t), base = T.synced;
@@ -548,7 +556,7 @@
       T.rev = doc.rev;
       T.synced = sent;
       if (gen === T.gen) { T.pending = false; clearDraft(); }
-      T.saveFail = false;
+      T.saveFail = false; T.checkNext = 0;                         /* the server answers again: a check that failed is asked now */
     } catch (e) {
       if (e.status === 409 && e.doc) { adoptRemote(e.doc); conflict = retried !== true; T.saveFail = retried === true; } else T.saveFail = true;
     }
@@ -638,13 +646,53 @@
     });
     return [...new Set(out)];
   }
+  /* qol-1223: the small helps are on (SCOUT_QOL_1223), on the v3 pages only */
+  const qol = () => R.me?.features?.qol === true && !!document.documentElement.dataset.uiV3;
+  const putBack = (leg, at) => {                                 /* a pick returns to its own place, unless the slip has since taken it, its player or its room */
+    if (T.legs.some((l) => l.id === leg.id)) return;
+    if (T.legs.some((l) => l.book === leg.book && l.sport === leg.sport && l.player_key === leg.player_key)) { say(`${leg.player} is already on your slip.`); return; }
+    if (T.legs.length >= MAX_LEGS) { say(`A slip holds ${MAX_LEGS} picks.`); return; }
+    T.legs.splice(Math.min(at, T.legs.length), 0, leg);
+    slipChanged();
+    say(`${leg.player} is back on your slip.`);
+  };
+  function dropLeg(id) {                                          /* the x on a pick: says what went, with an Undo */
+    const at = T.legs.findIndex((l) => l.id === id), leg = T.legs[at];
+    removeLeg(id);
+    if (leg && qol()) say(`Removed ${leg.player} ${cap(leg.side)} ${leg.line}`, () => putBack(leg, at));
+  }
+  /* one leg per player: when the pick already there is the only thing in the way, the refusal carries a Swap */
+  function swapOffer(rec, side) {
+    if (!qol()) return undefined;
+    const find = () => T.legs.findIndex((l) => l.book === rec.offer.platform && l.sport === rec.sport && l.player_key === rec.player.key), at = find(), all = T.legs;
+    if (at < 0) return undefined;
+    T.legs = all.filter((l, i) => i !== at);
+    const why = addRefusal(rec, side);
+    T.legs = all;
+    if (why) return undefined;
+    return () => {
+      const i = find(), old = T.legs[i];
+      if (i < 0) { addLeg(rec, side); return; }
+      if (old.id !== all[at].id || started(rec)) { say("Your slip changed. Review it and try again."); return; }
+      const next = makeLeg(rec, side), same = old.stat === next.stat && old.period === next.period;
+      T.legs = T.legs.map((l, j) => (j === i ? next : l));
+      slipChanged();
+      const words = (l) => same ? `${cap(l.side)} ${l.line}` : l.stat === next.stat && l.stat === old.stat ? `${l.stat_label}, ${l.period_label}` : l.stat_label;
+      say(`Swapped ${words(old)} for ${words(next)}`, () => {
+        if (!T.legs.some((l) => l.id === next.id)) return;
+        T.legs = T.legs.map((l) => (l.id === next.id ? old : l));
+        slipChanged();
+      });
+    };
+  }
   function addLeg(rec, side) {
     const why = addRefusal(rec, side);
-    if (why) { say(why); return false; }
+    if (why) { const swap = swapOffer(rec, side); say(why, swap, "Swap"); return false; }
     const id = legId(rec, side);
     if (T.legs.some((l) => l.id === id)) return true;
     const leg = makeLeg(rec, side);
     T.legs.push(leg);
+    T.justAdded = { key: rec.key, book: rec.offer.platform, at: Date.now() };   /* hub revealSlip: a double tap is one add */
     slipChanged();
     const notes = legNotes(leg);
     /* journey 2026-11-30: the add carries its own Undo (8 s, the T10 toast) that removes exactly this pick. The v3 board's Undo pressed
@@ -962,7 +1010,13 @@
     try {
       const doc = await askCheck();
       if (sig() === before) { T.check = doc; T.checkSig = before; T.checkErr = null; }
-    } catch (e) { T.checkErr = e.status === 429 ? "limit" : "down"; }
+      T.checkFails = 0;
+    } catch (e) {
+      T.checkErr = e.status === 429 ? "limit" : "down";
+      /* qol-1223: a check that did not answer stayed that way until the member pressed Retry. Asked again after 15, 30, then every 60 s,
+         and at once when the phone is back online or the page is looked at again (see the listeners in mountShell) */
+      if (T.checkErr === "down") { T.checkFails = (T.checkFails || 0) + 1; T.checkNext = Date.now() + ([15, 30][T.checkFails - 1] || 60) * 1000 + Math.random() * 3000; }
+    }
     T.checking = false;
     if (sig() !== before) scheduleCheck();
     paintTray();
@@ -1091,7 +1145,7 @@
       T.check = null;
       saveSlip();
       T.tracked = { n, label: e.label, receipt: doc.receipts[0].id };
-      say(`${plural(n, "pick")} tracked.`);
+      say(`${plural(n, "pick")} tracked.`, qol() ? () => { if (HUB && !$("u-hub").hidden) location.hash = "#/picks"; else openTray("picks"); } : undefined, "View");
       loadMine(true);  // supersede any read started before this save
       if (T.legs.length) { scheduleCheck(); scheduleAdvice(); }
     } catch (err) {
@@ -1316,7 +1370,7 @@
     const noteHtml = notes.length ? `<div class="u-leg-notes">${notes.map((t) => `<p>${esc(t)}</p>`).join("")}</div>` : "";
     const advHtml = adv && (adv.band || rep) ? `<p class="u-leg-advice">${adv.band ? esc(adv.band) + "." : ""}${rep ? ` ${adv.in_pool ? "Ranks higher here" : "Best replacement"}: ${esc(rep.player)} ${cap(rep.side)} ${esc(rep.line)} ${esc(rep.stat_label)}, ${esc(rep.period_label)} · ${pct(rep.p)}<button class="u-btn" type="button" data-u="replace" data-id="${esc(l.id)}">Swap in</button>` : ""}</p>` : "";
     const lr = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id)), lt = l.line_type || (lr && lr.market.line_type);
-    return `<div class="u-leg${c && !c.ok ? " bad" : ""}${below ? " u-leg-below" : ""}${FACE_LG[l.sport] ? " u-leg-face" : ""}"><span class="u-leg-index" aria-hidden="true">${String(position).padStart(2,'0')}</span><span class="u-leg-name">${legFace(l, 28)}${esc(l.player)}<i>${esc(SPORTS[l.sport])}</i></span>
+    return `<div class="u-leg${c && !c.ok ? " bad" : ""}${below ? " u-leg-below" : ""}${FACE_LG[l.sport] ? " u-leg-face" : ""}"><span class="u-leg-index" aria-hidden="true">${String(position).padStart(2,'0')}</span><span class="u-leg-name"${HUB && qol() ? ` role="button" tabindex="0" data-hub="slip-card" data-id="${esc([l.sport, l.book, l.row_id].join("|"))}" aria-label="Open the card for ${esc(l.player)}"` : ""}>${legFace(l, 28)}${esc(l.player)}<i>${esc(SPORTS[l.sport])}</i></span>
       <span class="u-leg-pick">${cap(l.side)} <b>${esc(l.line)}</b> ${esc(l.stat_label)} · ${esc(l.period_label)}${lineKindHtml(l.book, lt)}</span>
       <span class="u-leg-meta">${read}${evText}${safeBookLink(link,l.book) ? ` · <button class="u-btn" data-u="open-leg" data-id="${esc(l.id)}">Open this line</button>` : ""}${R.me?.features?.build_modes && document.getElementById("hub-studio-section") && lr && lr.scout?.side === l.side && !legWithheld(l) && !started(lr) && buildable(lr) ? ` · <button class="u-btn" type="button" data-hub="build-around" data-id="${esc([l.sport, l.book, l.row_id].join("|"))}">Build around this</button>` : ""}</span>
       <button class="u-x" type="button" aria-label="Remove ${esc(l.player)} ${cap(l.side)} ${esc(l.line)}" data-u="leg-x" data-id="${esc(l.id)}">${X_ICON}</button>${need2}${noteHtml}${advHtml}${problems}</div>`;
@@ -1338,7 +1392,8 @@
     const c = phase === "fresh" ? T.check.entries[e.key] : null, ready = !!(c && c.ok), can = !!(c && c.trackable), busy = !!T.trackBusy[e.key];
     const types = PLATFORMS[e.platform].types, cur = typeOf(e), prog = progressOf(e, c);
     const seg = `<div class="u-seg" role="group" aria-label="${esc(e.label)} entry type">${types.map(([v, l]) => `<button type="button" aria-pressed="${cur === v}" data-u="etype" data-id="${esc(e.platform + ":" + v)}">${l}</button>`).join("")}</div>`;
-    const entryP = prog ? `<p class="u-progress">${esc(prog.join(" · "))}</p>` : c && c.problems.length ? `<div class="u-problems">${c.problems.map((p) => `<p>${esc(p.text)}</p>`).join("")}</div>` : "";
+    const more = prog && qol() && HUB && !$("u-hub").hidden, one = [...new Set(e.legs.map((l) => l.sport))];
+    const entryP = more ? `<p class="u-progress"><button class="u-btn u-more" type="button" data-hub="slip-more" data-id="${esc(e.platform + "|" + (one.length === 1 ? one[0] : ""))}">${esc(prog.join(" · "))}</button></p>` : prog ? `<p class="u-progress">${esc(prog.join(" · "))}</p>` : c && c.problems.length ? `<div class="u-problems">${c.problems.map((p) => `<p>${esc(p.text)}</p>`).join("")}</div>` : "";
     const rules = c && c.rules && c.rules.length ? `<details class="u-det" ${det("rules:" + c.platform)}><summary>Platform rules checked</summary><ul>${c.rules.map((r) => `<li>${esc(r.label)}: ${esc(r.text)}.${r.note ? ` ${esc(r.note)}` : ""}${r.source ? ` <a href="${esc(r.source)}" target="_blank" rel="noopener">Source</a>${r.page_date ? `, ${esc(shortDate(r.page_date))}` : ""}` : ""}</li>`).join("")}</ul></details>` : "";
     const open = c && c.open && safeBookLink(c.open.url,e.platform) ? `<button class="u-btn u-gold" data-u="open-entry" data-id="${esc(e.key)}">${esc(c.open.label)}</button>` : "";
     const metric = (value, label) => `<div><b>${value}</b><span>${label}</span></div>`;
@@ -1396,7 +1451,7 @@
   }
   function picksTab() {
     const d = mineDoc();
-    if (!d) return T.mineState === "unavailable" ? '<p class="u-empty">Your receipts are saved. Grader could not read them just now.</p>' : '<p class="u-empty">Loading receipts</p>';
+    if (!d) return T.mineState === "unavailable" ? '<p class="u-empty">Your receipts are saved. Grader could not read them just now. <button class="u-btn" type="button" data-u="mine-retry">Try again</button></p>' : '<p class="u-empty">Loading receipts</p>';
     if (!d.receipts.length) return '<p class="u-empty">No tracked picks yet.</p>';
     return d.slips.map((t) => {
       const legs = d.receipts.filter((r) => r.slip_id === t.slip_id);
@@ -1690,13 +1745,13 @@
 
   /* ---- feedback + shell ---- */
   let toastT;
-  function say(msg, undo) {
+  function say(msg, undo, label) {
     const box = document.querySelector("dialog[open].u-dialog"), t = (box && box.querySelector(".u-toast")) || $("u-toast");
     document.querySelectorAll(".u-toast").forEach((x) => { x.textContent = ""; x.classList.remove("on"); });
     t.textContent = msg; t.classList.add("on");
     /* T10: an action that empties the slip carries an Undo for as long as its note shows (8 s) */
-    if (undo) { const b = document.createElement("button"); b.type = "button"; b.className = "u-toast-undo"; b.textContent = "Undo";
-      b.addEventListener("click", () => { undo(); t.classList.remove("on"); }); t.append(" ", b); }
+    if (undo) { const b = document.createElement("button"); b.type = "button"; b.className = "u-toast-undo"; b.textContent = label || "Undo";
+      b.addEventListener("click", () => { t.classList.remove("on"); undo(); }); t.append(" ", b); }
     clearTimeout(toastT);
     toastT = setTimeout(() => t.classList.remove("on"), undo ? 8000 : 3200);
   }
@@ -1768,8 +1823,17 @@
       if (document.hidden) return;
       removeStarted();
       if (T.saveFail) { if (T.ready) pushState(); else loadState(); }
-      if (T.legs.length && !T.checking && !freshCheck() && T.checkErr !== "down") { T.checkErr = null; scheduleCheck(); }
+      if (T.legs.length && !T.checking && !freshCheck() && (T.checkErr !== "down" || Date.now() >= (T.checkNext || 0))) { T.checkErr = null; scheduleCheck(); }
     }), 5000);
+    /* qol-1223: back online, or back on this page: whatever could not be read or saved while away is asked for again, once */
+    const back = guard(() => {
+      if (document.hidden || !R.me) return;
+      if (T.saveFail) { if (T.ready) pushState(); else loadState(); }
+      if (T.legs.length && !T.checking && T.checkErr === "down") { T.checkErr = null; T.checkNext = 0; scheduleCheck(); }
+      if (T.mineState === "unavailable" || T.mineState === "stale") loadMine();
+    });
+    addEventListener("online", back);
+    document.addEventListener("visibilitychange", back);
   }
   const ACT = {
     research(id, el) { const rec = recOfEl(el); if (rec) research(rec); else say("Research for this line is not ready yet."); },
@@ -1792,11 +1856,12 @@
     pclose() { $("u-drawer").close(); },
     tab(id) { T.tab = id; if (id !== "slip") loadMine(); paintTray(); },
     check() { T.checkErr = null; T.check = null; runCheck(); },
+    "mine-retry"() { T.mineState = "idle"; loadMine(true); paintTray(); },
     clear() { const was = T.legs.slice(); T.legs = []; slipChanged();
       say(HUB && !$("u-hub").hidden ? `Slip cleared (${plural(was.length, "pick")})` : "Slip tray cleared", () => { if (!T.legs.length) { T.legs = was; slipChanged(); say("Slip restored"); } }); },
     swap: swapLeg,
     replace: replaceLeg,
-    "leg-x": removeLeg,
+    "leg-x": dropLeg,
     etype(v) { const i = v.indexOf(":"); T.types[v.slice(0, i)] = v.slice(i + 1); slipChanged(); },
     track: trackEntry,
     copy: copyEntry,
@@ -2200,19 +2265,69 @@
     });
     return added;
   }
+  /* qol-1223: one failed answer is not "not a member", and one lost file is not "no app". The page used to fall back to the old CS2
+     page for the whole visit. Now only a real refusal (401 / 403 / 404 ...) does; a dropped connection, a busy or failing server is asked
+     again after 1, 3 and 8 s, then every 30 s, and at once when the phone is back online or the page is looked at again. */
+  const BOOT = { covered: document.documentElement.classList.contains("scout-boot"), wake: null };
+  function bootCover(text, button, press) {                      /* only over a page that was going to open the app, never over classic */
+    let box = $("u-boot-note");
+    if (!text) { if (box) box.remove(); return; }
+    if (!BOOT.covered || window.scoutClassic) return;
+    clearTimeout(window.scoutBootTimer);                         /* the 8 s release would show the old page behind this */
+    if (!box) {
+      const mode = document.documentElement.dataset.theme, light = mode ? mode === "light" : matchMedia("(prefers-color-scheme: light)").matches;
+      box = document.createElement("div");
+      box.id = "u-boot-note"; box.setAttribute("role", "status");
+      box.style.cssText = "position:fixed;inset:0;z-index:2147483601;visibility:visible;display:grid;place-content:center;justify-items:center;gap:16px;padding:24px;text-align:center;font:500 16px/1.45 Inter,system-ui,sans-serif;" + (light ? "background:#f6f7f9;color:#0e1320" : "background:#0c0e11;color:#f3f5f7");
+      box.innerHTML = `<p style="margin:0;max-width:320px"></p><button type="button" style="min-height:44px;padding:0 22px;border:0;border-radius:12px;font:600 15px/1 Inter,system-ui,sans-serif;cursor:pointer;${light ? "background:#0e1320;color:#fff" : "background:#f3f5f7;color:#0c0e11"}"></button>`;
+      document.body.appendChild(box);
+    }
+    const p = box.querySelector("p"), b = box.querySelector("button");
+    if (p.textContent !== text) p.textContent = text;
+    b.textContent = button; b.onclick = press;
+  }
+  const refused = (e) => e instanceof ApiError && e.status >= 400 && e.status < 500 && ![408, 425, 429].includes(e.status);
+  async function askMe() {
+    const again = () => { if (BOOT.wake && !document.hidden) BOOT.wake(); };
+    addEventListener("online", again); document.addEventListener("visibilitychange", again);
+    try {
+      for (let i = 0; ; i++) {
+        let hold = 0;
+        try { const me = await api("me"); if (isObj(me)) return me; }
+        catch (e) { if (refused(e)) return null; hold = Math.max(0, (e?.retryAt || 0) - Date.now()); }
+        if (i) bootCover(navigator.onLine === false ? "You are offline. The app opens as soon as you are back online." : "The app could not reach the server. It keeps trying.", "Try again", () => BOOT.wake?.());
+        await new Promise((r) => { const t = setTimeout(r, Math.max(hold, [1000, 3000, 8000][i] || 27000 + Math.random() * 6000)); BOOT.wake = () => { clearTimeout(t); BOOT.wake = null; r(); }; });
+      }
+    } finally { BOOT.wake = null; removeEventListener("online", again); document.removeEventListener("visibilitychange", again); bootCover(""); }
+  }
+  /* the app's own files: asked for again under a fresh address (a browser remembers a module that failed), then one reload, then a line */
+  function lostApp() {
+    if (!BOOT.covered || window.scoutClassic) return false;
+    let last = 0;
+    try { last = Number(sessionStorage.getItem("scout.boot.reload")) || 0; sessionStorage.setItem("scout.boot.reload", String(Date.now())); } catch (e) { last = Date.now(); }
+    if (navigator.onLine !== false && Date.now() - last > 60000) { location.reload(); return true; }
+    bootCover("The app did not load.", "Reload", () => location.reload());
+    addEventListener("online", () => location.reload(), { once: true });
+    return true;
+  }
   async function start() {
     document.documentElement.classList.add("scout-upgrade");
     if (PAGE === "sports-results") { startSportsResults(); return; }
     mountShell();
     (PAGE === "cs2" ? hookCs2 : PAGE === "lol" ? hookLol : hookSports)();     /* on before the first await: a draw in the meantime is not missed */
-    try { R.me = await api("me"); } catch (e) { R.me = null; }
+    R.me = await askMe();
     if (!R.me) { $("u-tray-btn").hidden = true; window.scoutClassicMount?.(); window.scoutBootDone?.(); return; }        /* not a member the API knows: the page stays as it is */
     /* ns-member-1: a hidden new sport (WNBA ... CoD) is named only when the server sends it (its SCOUT_NEWSPORT_MEMBER_<SPORT> switch is
        on and its snapshot is current); never a key the page already has */
     registerSports(R.me);
     try {
       await window.scoutStylesReady;
-      const hub = await import("/upgrade/hub.js");
+      const hub = await import("/upgrade/hub.js").catch(async () => {
+        window.scoutBuild?.assetFailed?.();
+        await new Promise((r) => setTimeout(r, 1200));
+        return import("/upgrade/hub.js?r=" + Date.now()).catch(() => null);
+      });
+      if (!hub && lostApp()) return;
       HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
         research, researchDoc, cachedResearch, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, gaRow, gaBlocked, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
