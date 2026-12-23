@@ -98,8 +98,10 @@ SERVED_LEFT = 0.25              # ... and no more than this share of the last lo
 FEW_PEOPLE = 8                  # fewer people than this say nothing
 PEOPLE_MAX = 5000               # counted between two looks (one small number each)
 
-MIN_GAMES = 3                   # a board with this many games never ends in one step: lists end game by game
+MIN_GAMES = 5                   # a list with this many games never ends in one step: it ends game by game
+MIN_ROWS = 500                  # the same for the player lines on the NBA and NFL board (Dec 10 to 23: 148 to 2,315, one game has up to about 230)
 MIN_LINES = 120                 # the same for a list of CS2 lines (one match has up to about 60, a normal day 70 to 350)
+NO_LINES_S = 12 * H             # games listed and no line on the board: at night until the next lines come, but not for this long
 HELD_MANY = 25                  # lines the extreme-chance check holds back at once (0 to 3 in every run so far)
 OLD_MORE = 10                   # more picks that never settled than a week ago (about one match)
 
@@ -323,16 +325,35 @@ def by_age(rid, age, note=""):
 
 
 def _emptied(mem, key, size, now, least):
-    """Did a list of `least` or more empty in one step? Lists end game by game, so that is a fault and not the end of a day. -> how much was
-    on it, or 0. size None = not known now."""
+    """Did a list of `least` or more go in one step? Lists end game by game, so that is a fault and not the end of a day.
+    -> (for how long nothing has been on it, how much went in that one step, 0 = it ended by itself), or None: something is on it, nothing
+    ever was, or it is not known now (size None)."""
     had = mem.setdefault("had", {})
-    if size is None:
-        return 0
-    if size > 0:
+    if size:
         had[key] = [now, size]
-        return 0
-    t, n = had.get(key) or (0, 0)
-    return int(n) if n >= least and now - t < DAY else 0
+    t, n = had.get(key) or (None, 0)
+    return None if size is None or size or t is None else (max(0.0, now - t), int(n) if n >= least else 0)
+
+
+def _without_lines(mem, lg, games, rows, now):
+    """(level, note) of an NBA or NFL board without a single line, or None: it has lines, or that is not known. rows: the player lines of the
+    games that have not started; games: those and the ones that started in the last four hours."""
+    slate, lines, first = _emptied(mem, lg, games, now, MIN_GAMES), _emptied(mem, f"{lg}_lines", rows, now, MIN_ROWS), mem.setdefault("first", {})
+    if not games or rows != 0:
+        first.pop(f"{lg}_lines", None)
+    if games == 0:
+        n = slate and (slate[1] or lines and lines[1])
+        if n and slate[0] < DAY:
+            return "wrong", "All games went from the board in one step"
+        return ("off", "No games listed for a day") if n else ("good", "No games listed")       # nothing got better: never told as over
+    if not games or rows != 0:
+        return None
+    if lines and lines[1]:
+        return "wrong", f"Games are listed, but all {lines[1]} lines went in one step"
+    began = first.setdefault(f"{lg}_lines", now)
+    if lines and lines[0] >= NO_LINES_S and began - (now - lines[0]) < 2 * DAY:      # not after a break: the first games are listed days before a line
+        return "wrong", f"Games are listed, but there has been no line for {age_text(lines[0])}"
+    return "look", "Games are listed, but there are no lines for them yet"
 
 
 # ------------------------------------------------------------------------------------------------- what cs2-scout says about itself
@@ -369,9 +390,11 @@ def read_checks(doc, mem, now, up_s):
         else:                                           # a warning without an age (e.g. "no Underdog read in 15 minutes") is no more than that
             out[rid] = Seen("look" if c.get("state") == "warn" or not BY_ID[rid].wrong_s else "wrong", None, "No good read since the restart")
     for rid in ("cs2_underdog", "cs2_prizepicks"):      # read on time, and nothing on it although a whole day of matches was there
-        n = _emptied(mem, rid, _num(_d(checks.get(STAGE[rid])).get("lines")), at, MIN_LINES)
-        if n and out[rid].level in ("good", "look"):
-            gone = by_age(rid, max(0.0, at - mem["had"][rid][0]), f"All {n} lines went at once")
+        for_s, n = _emptied(mem, rid, _num(_d(checks.get(STAGE[rid])).get("lines")), at, MIN_LINES) or (0, 0)
+        if n and for_s >= DAY and out[rid].level == "good":
+            out[rid] = Seen("off", None, "No lines listed for a day")      # nothing got better: never told as over
+        elif n and for_s < DAY and out[rid].level in ("good", "look"):
+            gone = by_age(rid, for_s, f"All {n} lines went at once")
             out[rid] = gone._replace(level="look") if gone.level == "good" else gone
 
     for rid, stages in STAGES.items():
@@ -631,24 +654,25 @@ def read_sports_doc(doc, mem, now, up=False):
     for lg in LEAGUES:
         b, rid = _d(builds.get(lg)), f"{lg}_board"
         fresh, counts, built = _d(b.get("freshness")), _d(b.get("counts")), mem.setdefault("built", {})
-        games, offers, age = _num(counts.get("events")), _num(counts.get("offers")), _num(_d(fresh.get("snapshot")).get("age_s"))
+        games, rows, age = _num(counts.get("events")), _num(counts.get("markets")), _num(_d(fresh.get("snapshot")).get("age_s"))
         if age is not None:
             built[lg] = now - max(0.0, age)
         elif _past(built.get(lg), now) is not None:     # its report did not load: the board we knew goes on getting older
             age = max(0.0, now - built[lg])
-        gone = _emptied(mem, lg, None if games is None or offers is None else games if offers else 0, now, MIN_GAMES)
-        playing[lg] = None if games is None or gone else games > 0
-        if gone:
-            out[rid] = Seen("wrong", age, "Games are listed, but their lines went in one step" if games else
-                            f"All {gone} games went from the board in one step")
+        empty = _without_lines(mem, lg, games, rows, now)
+        playing[lg] = None if games is None or (empty and empty[0] == "wrong") else games > 0
+        if empty and empty[0] == "wrong":
+            out[rid] = Seen("wrong", age, empty[1])
         elif age is None:
             t = now - mem.setdefault("first", {}).setdefault(rid, now)
             out[rid] = by_age(rid, t, "No finished board seen yet") if t > BY_ID[rid].look_s else Seen("unknown", None, "No finished board seen yet")
         else:
             mem.setdefault("first", {}).pop(rid, None)
-            out[rid] = by_age(rid, age, "No games listed" if playing[lg] is False else "")
-            if games and offers == 0 and out[rid].level == "good":
-                out[rid] = Seen("look", age, "Games are listed, but nobody has lines for them yet")
+            out[rid] = by_age(rid, age, empty[1] if empty else "")
+            if empty and out[rid].level == "good":
+                out[rid] = Seen(empty[0], None if empty[0] == "off" else age, empty[1])
+            elif games is None and out[rid].level == "good":        # its report did not load: young, but nobody knows whether anything is on it
+                out[rid] = Seen("unknown", age)
         for bk in PICKEM:                               # the last time a line of this app was read; "the job ran" would hide a source it left out
             key, src = f"{lg}_{bk}", _d(_d(fresh.get("source")).get(bk))
             a, listed = _num(src.get("age_s")), mem.setdefault("listed", {})
@@ -661,7 +685,7 @@ def read_sports_doc(doc, mem, now, up=False):
             elif playing[lg] is None or not b:
                 out[key] = UNKNOWN
             elif out[rid].level != "good":
-                out[key] = Seen("unknown", None, "The board itself has no lines" if offers == 0 else "The board itself is old")
+                out[key] = Seen("unknown", None, "The board itself has no lines" if rows == 0 else "The board itself is old")
             elif on:
                 out[key] = by_age(key, a)
             elif t is not None and now - t < DAY and games >= MIN_GAMES:

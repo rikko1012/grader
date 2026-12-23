@@ -52,7 +52,8 @@ def test_the_starts_it_reads_are_the_ones_this_service_writes_down(tmp_path, mon
 def test_what_a_board_says_about_itself_has_the_numbers_it_reads():
     """An empty service has no board, so the code that writes them is read: a board with games and without lines is seen by these."""
     src = {p.name: p.read_text(encoding="utf-8") for p in Path(service.__file__).parent.glob("*.py")}
-    assert any(all(f'"{k}":' in s for k in ("events", "offers", "unmatched_offers", "players")) for s in src.values()), "counts"
+    assert any(all(f'"{k}":' in s for k in ("events", "markets", "unmatched_offers", "players")) for s in src.values()), "counts"
+    assert '"markets": len(board_rows)' in src["snapshots.py"] and "started games leave the board" in src["snapshots.py"], "the lines members see on it"
     assert '"offers": s.get("offers")' in src["service.py"] and '"age_s"' in src["service.py"], "the lines of each source, with their age"
 
 
