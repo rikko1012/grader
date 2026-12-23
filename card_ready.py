@@ -423,8 +423,9 @@ def _is_now(srv, api, sport, book, rid, doc):
 
     def side(bk, i):                                  # another app's line as the card lists it: its own letter, else the one ap-1 gave its row
         r = _rec(s["index"][(bk, i)])
-        sc = r["scout"] if r["scout"]["grade"] else marks.get((str(bk), str(i))) or r["scout"]
-        return [r["offer"]["line"], r["offer"]["over"], r["offer"]["under"], sc.get("p_side"), sc.get("grade")]
+        sc, mark = r["scout"], marks.get((str(bk), str(i)))          # mark: (grade, chance, side), grade_every's own form
+        p, g = (mark[1], mark[0]) if mark and not sc["grade"] else (sc.get("p_side"), sc.get("grade"))
+        return [r["offer"]["line"], r["offer"]["over"], r["offer"]["under"], p, g]
     now = {i: side(bk, i) for bk, i in s["props"].get((x["e"], x["pkey"], x["st"], x["scope"]), []) if (bk, i) in s["index"]}
     then = {b["row_id"]: [b["line"], b["over"], b["under"], b["p_side"], b["grade"]] for b in doc.get("books") or []}
     import workspace_listings

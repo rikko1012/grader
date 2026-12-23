@@ -251,9 +251,9 @@ def test_the_thread_works_out_what_is_due_once_a_second_and_leaves_cards_nobody_
         cr.want(k, now - 10 + n)
     got = [cr._next(server, now + .01 * n) for n in range(6)]
     assert [g[0] for g in got] == keys and {g[2] for g in got} == {0}                    # asked for first, made first
-    assert len(looks) == 12                                                                # six looks for the plan, one more per card (36 + before)
+    assert len(looks) == 12                                                                # six looks for the plan, one more per card (six a card before)
     cr.want(keys[0], now)
-    assert cr._next(server, now + .1)[0] == keys[0]                                        # a new ask does not wait for the next plan
+    assert [cr._next(server, now + .1)[0] for _ in keys] == keys[1:] + keys[:1]            # an empty plan is made again at once; asked again = last in line
     make(keys[:2])
     e = cr._STORE.get(keys[0])
     e["at"] = cr._STORE.get(keys[1])["at"] = now - 60                                      # both are getting old
