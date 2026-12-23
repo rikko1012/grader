@@ -346,7 +346,7 @@ export function mount(C) {
       if(H.sortBy==='line'||WINDOWS.has(H.sortBy)) return byValue(sortValue(a,H.sortBy),sortValue(b,H.sortBy))||byStart(a,b);
       if(H.sortBy==='medge') return byValue(mxValue(a),mxValue(b))||byStart(a,b);   /* rows with no market edge last, in either direction */
       if(H.sortBy==='edge'){const x=edgeValue(a),y=edgeValue(b),ea=P('edge')&&!!evOf(a),eb=P('edge')&&!!evOf(b);   /* rated EV % first, then points, then sharp-book Market edge tie-break */
-        return x==null&&y==null?byStart(a,b):x==null?1:y==null?-1:(noStakeTier(a)-noStakeTier(b))||(eb-ea)||(asc?x-y:y-x)||byValue(mxValue(a),mxValue(b))||byStart(a,b);}
+        return x==null&&y==null?byStart(a,b):x==null?1:y==null?-1:(noStakeTier(a)-noStakeTier(b))||(eb-ea)||(asc?x-y:y-x)||byValue(mxSide(a),mxSide(b))||byStart(a,b);}
       /* SCOUT_PARITY_HIT_SORT: hit rate minus break-even (the server's key); a line whose hit rate is under its break-even sorts after
          every line above it, and a line with no key after both, so 100% hit rates at a price that cannot pay never flood the top */
       if(H.sortBy==='hit'){const x=parOf(a)?.hit,y=parOf(b)?.hit,rk=h=>!h?2:h.below?1:0;return rk(x)-rk(y)||(x&&y?y.key-x.key:0)||byStart(a,b);}
@@ -359,7 +359,7 @@ export function mount(C) {
     const by=H.sortBy, win=by==='line'||WINDOWS.has(by), useEv=P('edge');
     const rows=list.map(r=>{const gk=gameKey(r);return {r,t:start(r),gk,re:researched.size&&researched.has(gk)?1:0,vo:r.view_only?1:0,n:r.player.name,
       v:by==='chance'?sortValue(r,'chance'):win?sortValue(r,by):by==='medge'?mxValue(r):by==='edge'?edgeValue(r):null,
-      mx:by==='edge'?mxValue(r):null,
+      mx:by==='edge'?mxSide(r):null,
       tier:by==='chance'||by==='edge'?noStakeTier(r):0, ev:by==='edge'&&useEv&&evOf(r)?1:0, h:by==='hit'?parOf(r)?.hit:null};});
     const byStart=(a,b)=>a.t-b.t||b.re-a.re||(a.gk===b.gk?0:a.gk.localeCompare(b.gk))||a.vo-b.vo||(a.n===b.n?0:a.n.localeCompare(b.n));
     const byValue=(x,y)=>x==null&&y==null?0:x==null?1:y==null?-1:(asc?x-y:y-x);
@@ -1052,6 +1052,9 @@ export function mount(C) {
   }
   const mxRow = r => unpricedPP(r)?{why:'No published break-even for this pick’s payout.'}:mxDoc(r)?.rows?.[r.offer.platform+'|'+r.offer.offer_id]||null;
   const mxValue = r => {const v=mxRow(r)?.fav;return v&&num(v.edge)?v.edge*100:null;};
+  /* the Edge sort's tie-break: the books' edge on GRADER'S side only. The column's own number is the side the books favour, which can be
+     the other side: ranking by it moved a pick up because the books like the opposite of it */
+  const mxSide = r => {const s=r.scout?.side,x=mxRow(r),v=x?.fav?.side===s?x.fav:x?.scout?.side===s?x.scout:null;return v&&num(v.edge)?v.edge*100:null;};
   const ptsText = e => `${e>0?'+':e<0?'−':'±'}${Math.abs(e*100).toFixed(1)}`;
   const MX_WHY = () => `The books’ chance for a side with their margin removed (at least ${MX?.min_books||2} books with a current price), minus what one pick needs to break even (${Object.values(MX?.entries||{}).map(e=>`${e.label} ${pct(e.be)}`).join(', ')}), in points. Shown for the side the books favour, and for Grader’s side too when Grader picks the other one. This is the books’ number, not Grader’s grade.`;
   function mxWhy(r) {
@@ -3309,7 +3312,7 @@ export function mount(C) {
   const STAGE_WORDS={
     readable:{invalid:'that could not be read from the feed'},
     eligible:{held:'with the grade held',contained:'with the letter held',feed:'on a delayed book feed',started:'starting within 2 minutes',side:'where the book does not offer Grader’s side',
-      settle:'that cannot be settled',chance:'with no published chance',degenerate:'with a projection far from the line',team:'with no team on the feed',grade:'graded below the slip cut',role_change:'headshot lines of a player who just changed role',
+      settle:'that cannot be settled',chance:'with no published chance',degenerate:'with a projection far from the line',team:'with no team on the feed',grade:'graded below the slip cut',zero_signal:'from a market Auto-build leaves out',sharp_disagree:'where sportsbook prices disagree with Grader’s side',role_change:'headshot lines of a player who just changed role',
       stake:'with no CS2 stake',no_stake:'at 0U on the board',research:'from a sport not ticked',invalid:'that could not be read',platform:'not on a pick’em book',sport:'from an unsupported sport'},
     trackable:{no_forecast:'with no saved forecast to track',settle:'that cannot be settled'},
     fresh:{feed:'from a source not refreshed in the last 2 minutes',stale:'from a source past its refresh limit'},

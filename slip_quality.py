@@ -59,28 +59,56 @@ LOL_GRADES = ("A+", "A", "A-", "B+", "B")
 EXPANSION_GRADES = ("A+", "A", "A-", "B+", "B")    # gradecore.policy letters; a "Lean" is not a quality leg
 DOTA_GRADES = ("A+", "A", "A-", "B+", "B")         # dota-grades-on-1211: the shared gradecore.policy letters, as LoL; a Lean is not a leg
 RESEARCH_GRADES = ("A", "B", "C")                   # a research "Lean" is not a quality leg
-RESEARCH_GRADES_V2 = ("A+", "A", "A-", "B+", "B")   # SLIP_QUALITY_V2: drop negative-EV C coin flips from NBA/NFL Auto-build
-# Six settled ~50% zero-signal markets excluded by SLIP_QUALITY_V2 (see 2026-12-22 settled-record deep dive)
+# SLIP_DROP_C: no C letters from NBA / NFL. Whole slips replayed on past boards with the other parts in place (2 / 3 / 4 / 6 picks together, back per
+# 1.00 at the full payout table; chosen on Nov 22 - Dec 4, checked on Dec 5-21): default PrizePicks page 1.37 without C, 0.92 with C, then 1.17
+# and 1.18. So it is kept for the earlier dates and shown no gain on the later ones; a C letter still fills a batch that would be empty (pool).
+RESEARCH_GRADES_V2 = ("A+", "A", "A-", "B+", "B")
+# SLIP_SKIP_MARKETS. Letters in these markets, wins / settled before Dec 5 -> Dec 5-21 2026 (the list was written on Dec 22 from that same record,
+# so the split is the only check there is): NFL passing yards 36/72 -> 21/50 (no letters there, so sides at 57%+, split at Nov 29), tennis games played 187/376 -> 107/205, tennis
+# first-set games won 228/476 -> 120/246, CS2 Map 1 kills 78/161 -> 29/47 (never a leg today: sel-1), soccer passes 144/252 -> 197/356 (not a coin flip, but
+# under the rest of soccer both times). Tennis sets played was on the list until the evening of Dec 22: its letters won 117/184 -> 73/131, and
+# Underdog slips with it back won 96/416 -> 96/480 against 92/416 -> 91/480 without it.
 ZERO_SIGNAL_MARKETS = (
     ("nfl", "pass_yds", None),
-    ("cs2", "kills", "1"),
     ("cs2", "kills", "map1"),
     ("soccer", "passes_attempted", None),
     ("tennis", "games_played", "full_game"),
-    ("tennis", "sets_played", "full_game"),
     ("tennis", "games_won", "set1"),
 )
-SHARP_DISAGREE_EDGE = -3.0                          # exclude leg if sharp books disagree by > 3.0 pts below break-even
-SHARP_DISAGREE_FAIR_P = 0.47                        # exclude leg if sharp-book devigged consensus on our side < 47%
-SHARP_AGREE_BOOST_CAP = 0.04                        # max +4 pts rank boost when sharp books agree with model
+# The books' chance is the row's OWN market_chance (workspace_sports: the books' margin-free chance at this row's exact line, the
+# app's own price family left out, prices read within 15 minutes, built in the same board snapshot as the leg). Until 2026-12-22
+# evening V2 read the Market edge answer kept for the page instead: empty unless a member had an NBA / NFL board open, matched by
+# offer id with no line check, and its edge is a FRACTION (-0.027) that was compared with -3.0, so the rule never fired once.
+SHARP_DISAGREE_FAIR_P = 0.47                        # exclude a leg when the books give our side under 47%
+# ... and, where earlier AND later settled results both show it, when the books are over 3 points under what the pick needs.
+# NBA on PrizePicks (Power 2-pick, 57.7% a pick; whole slips, default page: 61/357 -> 61/354 before Dec 5, 77/470 -> 80/469 after), chosen on 57%+ threes, rebounds and assists before Nov 29 (dropped 374/747, kept
+# 1150/2011) and scored after it: dropped 302/606, kept 545/930, +8.8 points (95% interval +4.3 to +13.2, by game). Points were not
+# used to choose it: dropped 294/590, kept 336/620. NFL had no book prices before Nov 29 and shows
+# no difference on PrizePicks; Underdog changes its payout per pick, so no fixed need exists there: both keep the 47% rule only.
+SHARP_NEED = {("nba", "prizepicks"): 0.57735}
+SHARP_DISAGREE_PTS = 0.03
+
+
+# SLIP_QUALITY_V2 is four separate rules, each with its own switch (2026-12-22: one switch for four rules meant a weak one could not be
+# taken out alone). A part runs only while SLIP_QUALITY_V2 is on; "0" on Render turns that part off.
+V2_PARTS = {"c": "SLIP_DROP_C", "markets": "SLIP_SKIP_MARKETS", "books": "SLIP_BOOK_CHECK", "rank": "SLIP_RANK_C1"}
 
 
 def quality_v2_on():
-    """SLIP_QUALITY_V2 (default OFF in library, ON in server.DEFAULT_ON; =0 rolls back):
-    drops C-grade NBA/NFL coin flips, blocks 6 settled ~50% zero-signal markets,
-    applies sharp-book agreement/disagreement gating, and promotes monotone slip_rank_c1 ranking."""
+    """SLIP_QUALITY_V2 (default OFF in library, ON for the website: scout_flags; =0 turns all four parts off)."""
     import os
     return os.environ.get("SLIP_QUALITY_V2", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def part_on(part):
+    """One of V2_PARTS is in force."""
+    import os
+    return quality_v2_on() and os.environ.get(V2_PARTS[part], "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def research_grades():
+    """The NBA / NFL letters a leg may have."""
+    return RESEARCH_GRADES_V2 if part_on("c") else RESEARCH_GRADES
 
 
 def _is_zero_signal(sport, stat, period):
@@ -91,16 +119,33 @@ def _is_zero_signal(sport, stat, period):
     return False
 
 
-def _sharp_edge(rec):
-    """Extract (edge_pts, fair_p) on Grader's side from optional _market_edge / market_edge attachment."""
-    me = rec.get("_market_edge") if isinstance(rec, dict) else None
-    if not isinstance(me, dict):
-        me = rec.get("market_edge") if isinstance(rec, dict) else None
-    if not isinstance(me, dict):
-        return None, None
-    edge = me.get("edge")
-    fair_p = me.get("fair_p")
-    return (float(edge) if _num(edge) else None), (float(fair_p) if _num(fair_p) else None)
+def book_floor(sport, book, line_type="standard"):
+    """The lowest books' chance a leg of this sport and app may have."""
+    need = SHARP_NEED.get((sport, book)) if (line_type or "standard") == "standard" else None
+    return max(SHARP_DISAGREE_FAIR_P, need - SHARP_DISAGREE_PTS) if need else SHARP_DISAGREE_FAIR_P
+
+
+def book_disagrees(rec, relaxed=False):
+    """relaxed: the plain 47% rule on every app. True when the books' own chance for Grader's side at this exact line is under book_floor. No book price = False."""
+    side = (rec.get("scout") or {}).get("side")
+    mc = rec.get("market_chance") or {}
+    p, other = mc.get("p_" + str(side)), mc.get("p_under" if side == "over" else "p_over")
+    if not all(_num(x) and 0 < x < 1 for x in (p, other)) or p + other > 1.001:
+        return False
+    # a whole-number line carries the push in what is left of 1 (0.4648 / 0.3815 = 54.9% of decided results): a push is returned
+    return p / (p + other) < SHARP_DISAGREE_FAIR_P if relaxed else p / (p + other) < book_floor(rec.get("sport"), (rec.get("offer") or {}).get("platform"), (rec.get("market") or {}).get("line_type"))
+
+
+def page_rules():
+    """The rules in force that a page needs so it never offers "Build around this" on a pick the server then refuses; None with V2 off."""
+    if not quality_v2_on():
+        return None
+    books = part_on("books")
+    return {"research_grades": list(research_grades()), "skip": [list(z) for z in ZERO_SIGNAL_MARKETS] if part_on("markets") else [],
+            "book_floor": SHARP_DISAGREE_FAIR_P if books else 0,
+            "book_floors": {f"{s}|{b}": round(book_floor(s, b), 5) for s, b in SHARP_NEED} if books else {}}
+
+
 # Stake gate per sport, explicit (audit 2026-11-28; behaviour unchanged). A leg needs its sport's published letter (the GRADES lists
 # above) and, where the sport publishes stakes, a stake:
 #   cs2   "staked": units > 0, or a 0U whose only reason is the same-match exposure cap (the line itself is staked). A 0U from the
@@ -314,8 +359,9 @@ def slip_team(rec):
     return p.get("team") or ""
 
 
-def exclusion(rec, now, feeds=None, research_ok=False):
-    """None when this record is a pool leg, else the reason it is not. feeds: {platform: {"state"}} of the record's sport."""
+def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
+    """None when this record is a pool leg, else the reason it is not. feeds: {platform: {"state"}} of the record's sport.
+    relaxed: also accept an NBA / NFL C letter and a side the books put between 47% and the app's own floor (pool's reserve only)."""
     sport, sc, offer = rec.get("sport"), rec.get("scout") or {}, rec.get("offer") or {}
     book, side = offer.get("platform"), sc.get("side")
     if book not in PLATFORMS:
@@ -369,14 +415,11 @@ def exclusion(rec, now, feeds=None, research_ok=False):
         return "team"
     if sport == "cs2" and (rec.get("market") or {}).get("stat") == "hs" and (rec.get("player") or {}).get("role_change"):
         return "role_change"                        # rf-1205: his headshot projection still rests on games in his old role
-    v2 = quality_v2_on()
-    if v2:
-        mkt = rec.get("market") or {}
-        if _is_zero_signal(sport, mkt.get("stat"), mkt.get("period")):
-            return "zero_signal"
-        s_edge, s_fair = _sharp_edge(rec)
-        if (s_edge is not None and s_edge < SHARP_DISAGREE_EDGE) or (s_fair is not None and s_fair < SHARP_DISAGREE_FAIR_P):
-            return "sharp_disagree"
+    mkt = rec.get("market") or {}
+    if part_on("markets") and _is_zero_signal(sport, mkt.get("stat"), mkt.get("period")):
+        return "zero_signal"
+    if part_on("books") and book_disagrees(rec, relaxed):
+        return "sharp_disagree"
     grade = sc.get("grade")
     if sport == "cs2":
         if (sc.get("validation") or {}).get("kind") != "live" or grade not in CS2_GRADES:
@@ -396,8 +439,7 @@ def exclusion(rec, now, feeds=None, research_ok=False):
         if not research_ok:
             return "research"
     else:
-        allowed_grades = RESEARCH_GRADES_V2 if v2 else RESEARCH_GRADES
-        if grade not in allowed_grades:
+        if grade not in (RESEARCH_GRADES if relaxed else research_grades()):
             return "grade"
         if sc.get("no_stake"):
             return "no_stake"                       # n4s-1 / pb-1 (workspace_sports): a 0U side is never an Auto-build leg
@@ -467,15 +509,11 @@ def make_leg(rec, table):
         table = table["cs2_periods"].get(m["period"])
     push = 0.0 if dota or typed or decided_cs2 else sc.get("p_push")
     q, band = ranked_chance(rec["sport"], m["stat"], side, p_rank, push, research, table)
-    if quality_v2_on():
-        if research:
-            import slip_rank_c1
-            q_mono = slip_rank_c1.rank_p(rec["sport"], p_rank, 0.0, table)
-            if q_mono is not None:
-                q = q_mono
-        s_edge, _ = _sharp_edge(rec)
-        if s_edge is not None and s_edge > 0:
-            q = min(0.99, q + min(SHARP_AGREE_BOOST_CAP, 0.25 * (s_edge / 100.0)))
+    if research and part_on("rank"):
+        import slip_rank_c1
+        q_mono = slip_rank_c1.rank_p(rec["sport"], p_rank, 0.0, table)
+        if q_mono is not None:
+            q = q_mono
     if typed or decided_cs2:
         q *= 1 - (sc.get("p_push") or 0.0)
     elif (dota or rec["sport"] in EXPANSION_SPORTS) and _num(sc.get("p_push")) and 0 < sc["p_push"] < 1:
@@ -502,10 +540,12 @@ def make_leg(rec, table):
             "awper_hs": rec["sport"] == "cs2" and m["stat"] == "hs" and bool(rec["player"].get("awper"))}
 
 
-def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(), by_book=None):
+def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(), by_book=None, reserve=None):
     """(legs ranked best first, {reason: count}). feeds: {sport: {platform: {"state"}}} or None to skip the feed check.
     by_book: an optional dict that also receives the counts per platform ({book: {reason: count}}), so Auto-build can say why legs of
-    the member's own platform were left out (2026-11-30, display only: the legs and the totals are the same with or without it)."""
+    the member's own platform were left out (2026-11-30, display only: the legs and the totals are the same with or without it).
+    reserve: an optional list that receives the NBA / NFL legs whose only fault is a C letter (SLIP_DROP_C) or a books' chance
+    between 47% and the app's own floor (SLIP_BOOK_CHECK). They carry "reserve": the reason, and are counted as left out here; the route uses them only when a batch would otherwise be empty."""
     now = now or datetime.now(timezone.utc)
     skip = set(exclude or ())
     legs, why = [], {}
@@ -519,6 +559,12 @@ def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(
                 leg = make_leg(rec, table)
             except (KeyError, TypeError, AttributeError, ValueError):     # one malformed row never takes the sport's pool down
                 leg, r = None, "invalid"
+        if r in ("grade", "sharp_disagree") and reserve is not None and rec["sport"] in ("nba", "nfl"):
+            try:
+                if exclusion(rec, now, None if feeds is None else feeds.get(rec.get("sport")) or {}, research_ok, relaxed=True) is None:
+                    reserve.append(dict(make_leg(rec, table), reserve=r))
+            except (KeyError, TypeError, AttributeError, ValueError):
+                pass
         if r is None:
             if leg["key"] in skip:
                 r = "excluded"

@@ -100,7 +100,7 @@ def test_flag_on_prizepicks_rates_power_on_its_verified_table(env, monkeypatch):
     monkeypatch.delenv("SCOUT_SLIP_HEADER", raising=False)
     before = check(env, pair(env, "prizepicks"))[1]["entries"]["prizepicks"]
     pw = before["slip_header"]["types"]["power"]
-    assert pw["rated"] is False and pw["reason"] == before["ev"]["reason"] and "settled matches" in pw["reason"]   # 0 settled
+    assert pw["rated"] is False and pw["reason"] == before["ev"]["reason"] and "settled results" in pw["reason"]   # 0 settled
     assert pw["payout"] == 3.0 and pw["break_even"] == pytest.approx(3.0 ** -0.5, abs=1e-6) and "ev" not in pw
     monkeypatch.setattr(server, "_p1_export", calibrated_export)
     st, doc = check(env, pair(env, "prizepicks"))
@@ -121,7 +121,7 @@ def test_flag_on_underdog_rates_only_where_the_live_ev_check_does(env, monkeypat
     monkeypatch.setenv("SCOUT_SLIP_HEADER_V2", "1")
     e = check(env, pair(env))[1]["entries"]["underdog"]
     std = e["slip_header"]["types"]["standard"]
-    assert std["rated"] is False and std["reason"] == e["ev"]["reason"] and "settled matches" in std["reason"]    # 0 settled
+    assert std["rated"] is False and std["reason"] == e["ev"]["reason"] and "settled results" in std["reason"]    # 0 settled
     assert std["payout"] == 3.5 and "ev" not in std and "win" not in std
     assert {k: v for k, v in e.items() if k != "slip_header"} == before       # checks, rules, EV unchanged by the header
     monkeypatch.setattr(server, "_p1_export", calibrated_export)
