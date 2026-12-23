@@ -449,14 +449,20 @@ def test_a_server_out_of_reach_is_found_again(phone, how):
     p = phone("/#/board?sport=nba", setup=b)
     rows = p.evaluate(ROWS)
     b.mode = how
-    p.route("**/site.webmanifest", lambda route: route.fulfill(status=200, body="{}") if b.mode == "ok" else route.abort("connectionrefused") if how == "lost" else route.fulfill(status=502, content_type="text/html", body="<h1>Bad Gateway</h1>"))
+
+    def gone(route):                                                          # nothing of it answers, neither a board nor anything small
+        if b.mode == "ok":
+            return route.fulfill(status=200, body="{}") if "webmanifest" in route.request.url else route.fallback()
+        return route.abort("connectionrefused") if how == "lost" else route.fulfill(status=502, content_type="text/html", body="<h1>Bad Gateway</h1>")
+    for part in ("**/api/**", "**/site.webmanifest"):
+        p.route(part, gone)
     for _ in range(50):                                                       # the page asks for the NBA every two minutes, on a round of half a minute
         seconds(p, 5, 5)
         if p.evaluate(LINE).startswith("Offline"):
             break
     assert p.evaluate(LINE).startswith("Offline")
     minutes(p, 3)
-    assert p.evaluate(ROWS) == rows
+    assert p.evaluate(ROWS) == rows and p.evaluate(LINE).startswith("Offline")
     b.mode = "ok"
     minutes(p, 1)
     p.wait_for_function(f"!{LINE}.startsWith('Offline')")
