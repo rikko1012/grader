@@ -155,7 +155,7 @@ def line_timing():
     return {"n": len(rows), "total": {"p50": pct(tot, .5), "p90": pct(tot, .9), "max": max(tot) if tot else None},
             "by_history": {k: {"n": len(v), "p50": pct(v, .5), "p90": pct(v, .9)} for k, v in by_hist.items()},
             "steps": {k: {"n": len(v), "p50": pct(v, .5), "p90": pct(v, .9), "max": max(v)} for k, v in steps.items()},
-            "slowest": sorted(rows, key=lambda r: -r["total_ms"])[:15], "card_warm": dict(CARD_WARM, on=card_warm_on())}
+            "slowest": sorted(rows, key=lambda r: -r["total_ms"])[:15], "card_warm": dict(CARD_WARM, on=card_warm_on(), cards_ready=__import__("card_ready").stats())}
 _HITS = {"recheck": {}, "track": {}, "state": {}, "mine": {}, "genie": {}, "generate": {}, "build_games": {}, "advice": {}, "report": {}, "review_ask": {}}
 _ST = {"store": None, "test_store": None}
 _ST_LOCK = threading.Lock()
@@ -341,7 +341,7 @@ def reset():
     _LINE_TYPE_CACHE.clear()
     for d in _HITS.values():
         d.clear()
-    for name in ("workspace_lol", "workspace_sports", "workspace_expansion", "workspace_dota", "workspace_genie", "workspace_books", "review_ask", "workspace_newsports"):
+    for name in ("workspace_lol", "workspace_sports", "workspace_expansion", "workspace_dota", "workspace_genie", "workspace_books", "review_ask", "workspace_newsports", "card_ready"):
         mod = sys.modules.get(name)
         if mod is not None:
             mod.reset()
@@ -1716,6 +1716,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      "market_tools": os.getenv('SCOUT_MARKET_TOOLS')=='1', "book_links": bool(srv.PP_OPEN_LINK),
                                      **({"ui_tokens": True} if os.getenv('SCOUT_UI_TOKENS', '').strip() == '1' else {}),
                                      **({"genie": True} if os.environ.get("SCOUT_GENIE") == "1" else {}),
+                                     **({} if __import__("card_ready").on() else {"cards_ready": False}),   # cards-1222: absent = on
                                      **({"tour": True} if _tour_on() else {}),   # tour-1220: absent when SCOUT_TOUR=0, so /me is as before
                                      **({"ga_guards": True} if ga_client_guard_on() else {}),   # ga-guards-1221: rollback SCOUT_GA_CLIENT_GUARD=0
                                      **({"genie_persona": True} if os.environ.get("SCOUT_GENIE") == "1" and os.environ.get("SCOUT_GENIE_PERSONA") == "1" else {}),
@@ -2165,6 +2166,11 @@ def _line_shared(h, srv, q):
     book, rid, sport = q.get("book"), q.get("id"), _sport_q(h, srv, q)
     if sport is None or not isinstance(book, str) or not book or len(book) > 40 or not isinstance(rid, str) or not rid or not _ID_RE.match(rid):
         return None
+    return _line_answer(srv, sport, book, rid)
+
+
+def _line_answer(srv, sport, book, rid):
+    """GET line's answer for one card, the same for every member (cards-1222: card_ready makes its early copies through this)."""
     got = _line_for(srv, sport, book, rid)
     return got if got is None else _held_card(sport, book, rid, got)
 
@@ -2260,9 +2266,11 @@ def _line_for(srv, sport, book, rid):
 
 
 def get_line(h, srv, q, member, scratch, name):
+    t = time.perf_counter()
     got = _line_shared(h, srv, q)
     if got is None:
         return h.send(404, {"error": "not found"})
+    __import__("card_ready").note(q.get("sport") or "cs2", "whole_line", (time.perf_counter() - t) * 1000)   # diagnostics only
     st, body = got
     return h.send(st, body)
 
@@ -2314,6 +2322,41 @@ _RESEARCH_READERS = threading.BoundedSemaphore(3)
 _RESEARCH_SPLIT_HITS = {}
 
 
+def _research_on():
+    return os.environ.get("SCOUT_RESEARCH_1220") != "0"
+
+
+def _research_key(raw):
+    # Identical card revisions share a result. The document may also change with no line move.
+    return ("ws_player_research", hashlib.sha256(raw).digest())
+
+
+def _research_answer(srv, raw, background=False):
+    """GET player-research's shared answer for one card's /line bytes. background (card_ready's one thread): takes none of the members'
+    three reader places, so making an early copy never answers a member "busy"."""
+    def compute():
+        if not background and not _RESEARCH_READERS.acquire(blocking=False):
+            return 503, b'{"error":"busy"}'
+        try:
+            import player_research
+            source = json.loads(raw)
+            cs2 = (source.get("record") or {}).get("sport") == "cs2"
+            if cs2:
+                import player_research_cs2
+                player_research_cs2._EARLY.short = False
+            doc = player_research.for_line(srv, source)
+            if cs2:
+                __import__("card_ready").research_cut(_research_key(raw), player_research_cs2._EARLY.short)
+            if (source.get("record") or {}).get("sport") in ("cs2", "lol"):
+                import player_research_split
+                player_research_split.prepare(srv, source["record"], doc)
+            return 200, json.dumps(doc, allow_nan=False, separators=(",", ":")).encode()
+        finally:
+            if not background:
+                _RESEARCH_READERS.release()
+    return srv.shared(_research_key(raw), compute, ttl=15, wait=3)
+
+
 def get_player_split(h, srv, q, member, scratch, name):
     return get_player_research(h, srv, q, member, scratch, name, split=True)
 
@@ -2333,25 +2376,9 @@ def get_player_research(h, srv, q, member, scratch, name, *, split=False):
     st, raw = got
     if st != 200:
         return h.send(st, raw)
-    # Identical card revisions share a result. The document may also change with no line move.
-    key = ("ws_player_research", hashlib.sha256(raw).digest())
-
-    def compute():
-        if not _RESEARCH_READERS.acquire(blocking=False):
-            return 503, b'{"error":"busy"}'
-        try:
-            import player_research
-            source = json.loads(raw)
-            doc = player_research.for_line(srv, source)
-            if (source.get("record") or {}).get("sport") in ("cs2", "lol"):
-                import player_research_split
-                player_research_split.prepare(srv, source["record"], doc)
-            return 200, json.dumps(doc, allow_nan=False, separators=(",", ":")).encode()
-        finally:
-            _RESEARCH_READERS.release()
-
+    key = _research_key(raw)
     try:
-        st, body = srv.shared(key, compute, ttl=15, wait=3)
+        st, body = _research_answer(srv, raw)
         if st == 200 and (split or q.get("rev")):
             data = json.loads(body)
             ident = data.get("identity") or {}
@@ -2479,6 +2506,23 @@ def get_player_compare(h, srv, q, member, scratch, name):
     return h.send(st, body)
 
 
+def _series_on():
+    return os.environ.get("SCOUT_TWO_MAP_HISTORY") == "1"
+
+
+def _pseries_job(x):
+    """(shared key, compute) of the player-series answer for a board row (the card's read and card_ready share both)."""
+    nick, team = _nick(x), x.get("team_name") or x.get("team")
+
+    def compute():
+        import two_map_history
+        doc = two_map_history.for_player(nick, team)
+        if doc.get("state") == "unavailable":
+            return 503, json.dumps({"error": "hltv_unavailable"}).encode()
+        return 200, json.dumps(doc, default=str, separators=(",", ":")).encode()
+    return ("ws_pseries", _norm(nick), _norm(team)), compute
+
+
 def get_player_series(h, srv, q, member, scratch, name):
     """tm-1 (owner 2026-11-30): the board row's player's completed HLTV BO3s of the last 12 months with the maps in order and the
     verified kills / headshots per map (two_map_history.py), for the v3 card's two-map history. One answer per player, not per map
@@ -2490,17 +2534,9 @@ def get_player_series(h, srv, q, member, scratch, name):
         return h.send(404, {"error": "not found"})
     if snapshot(srv) is None or (book, rid) not in _SNAP["index"]:
         return h.send(404, {"error": "not found"})
-    x = _SNAP["index"][(book, rid)]
-    nick, team = _nick(x), x.get("team_name") or x.get("team")
-
-    def compute():
-        import two_map_history
-        doc = two_map_history.for_player(nick, team)
-        if doc.get("state") == "unavailable":
-            return 503, json.dumps({"error": "hltv_unavailable"}).encode()
-        return 200, json.dumps(doc, default=str, separators=(",", ":")).encode()
+    key, compute = _pseries_job(_SNAP["index"][(book, rid)])
     try:
-        st, body = srv.shared(("ws_pseries", _norm(nick), _norm(team)), compute, ttl=PMAPS_TTL)
+        st, body = srv.shared(key, compute, ttl=PMAPS_TTL)
     except Exception:
         return h.send(503, {"error": "hltv_unavailable"}, headers={"Retry-After": "5"})
     if st == 503:
@@ -4391,6 +4427,9 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
     """Every workspace API route, under /preview/workspace/api/ or /api/upgrade/. The caller has already passed that prefix's gate."""
     name = path[len(prefix or srv.WORKSPACE_API):]
     fn = (GET if method == "GET" else POST).get(name)
+    if fn is None and method == "GET" and name == "lines":      # cards-1222 (card_ready.py, SCOUT_CARDS_READY): early copies of cards
+        import card_ready
+        fn = card_ready.get_lines if card_ready.on() else None
     if fn is None and name == "review-ask" and os.environ.get("SCOUT_REVIEW_ASK", "").strip() == "1":
         fn = REVIEW_ASK["GET" if method == "GET" else "POST"]
     # --- changelog-bell-1220 (bell_feed.py, SCOUT_WB_POLISH): GET bell, POST tour-step; off = the unknown-route answer ---
@@ -4475,6 +4514,8 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
             return h.send(409, {"error": "account_changed"}, headers={"Cache-Control": "private, no-store"})
     try:
         if method == "GET":
+            if name == "board":
+                __import__("card_ready").board_opened(srv, q.get("sport") or "cs2")      # its most asked-for cards, made while the page draws
             return fn(h, srv, q, member, scratch, who)
         return fn(h, srv, q, member, scratch, who, n)
     except wstore.Busy:
@@ -4643,6 +4684,7 @@ def card_warm_pass(srv, now=None, sleep=time.sleep):
                     reads += step()
                 except Exception:                     # noqa: BLE001 - one row never stops the pass
                     CARD_WARM["errors"] += 1
+        __import__("card_ready").seed(srv, live)     # cards-1222: every CS2 row's finished copy (its second answer reads HLTV)
     except Exception:                                 # noqa: BLE001 - the next pass tries again
         CARD_WARM["errors"] += 1
     CARD_WARM["passes"] += 1
