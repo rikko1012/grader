@@ -291,7 +291,7 @@
       } finally { clearTimeout(t); }
     }
   }
-  /* live-1223 (SCOUT_LIVE_LINES, the page part web/v3/live-lines.js): a page that holds a board asks for what changed since its version
+  /* live-1223 (SCOUT_LIVE_LINES, the page part live-lines.js): a page that holds a board asks for what changed since its version
      and works out the next one. held = {v, doc} from the last read. null = no such answer (off, too old, did not fit): read the whole board. */
   const LIVE = { off: false, rest: 0, books: new Map() };
   const liveVersion = (etag) => (/[0-9a-f]{24}/.exec(etag || "") || [null])[0];
