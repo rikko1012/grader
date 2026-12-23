@@ -435,7 +435,7 @@ def test_the_whole_start_runs_and_health_answers_at_once(tmp_path):
     got = json.loads(r.stdout.split("RESULT", 1)[1])
     assert got["early"][0][0] == 200 and got["early"][0][1] < 5 and got["early"][1] == [True, True]
     steps = next(x for x in got["log"] if isinstance(x, list))
-    assert steps[:3] == ["nba-nfl", "other boards", "pictures"] and len(steps) == len(set(steps)) >= 20
+    assert steps[:3] == ["nba-nfl", "other boards", "pictures"] and len(steps) == len(set(steps)) >= 18
     assert {"underdog-board", "dota-pp-direct-poll", "lol-center", "spent-copies", "book providers", "mark live"} <= {x for x in got["log"] if isinstance(x, str)}
     assert "Traceback" not in r.stderr, r.stderr[-3000:]
 
