@@ -418,6 +418,7 @@ def test_rowid_cursor_audit_every_reader_is_listed():
         "sports/new_sports/nhl_window.py",      # batch-local tie-break/order, segmented stores use store.history (test_nhl_window_1213)
         "sports/new_sports/forecast.py",        # same (population_rows)
         "sports/new_sports/role_league.py",        # revision tie-break across verified segments, resume by player only
+        "sports/new_sports/cfb_role.py",           # latest revision tie-break across source_archive.view, tested below
         "sports/new_sports/cod_maps.py",           # latest revision tie-break across source_archive.view, tested below
         "sports/new_sports/shadow_population.py",  # same tie-break via source_archive.view, verified across rotation
         "sports/new_sports/settle.py",          # same (event_rows)
@@ -1295,3 +1296,29 @@ def test_cod_roster_reader_survives_rotation_and_equal_time_correction(tmp_path)
     assert r["status"]=="archived" and live_count(d)==1, r
     assert cod_maps.recent_lineups(d,at.isoformat())==before
     assert not cod_maps.recent_lineups(d,NOW.isoformat())
+
+def test_cfb_passer_reader_survives_rotation_and_equal_time_correction(tmp_path):
+    """cfb-role-1 reads who threw how often: the same rows, and the later of two revisions seen at one time, from an archive."""
+    from collections import Counter
+    from sports.new_sports import cfb_role
+    d = tmp_path / "cfb"
+    at = NOW - timedelta(days=500)
+    seen, start = (at - timedelta(hours=2)).isoformat(), (at - timedelta(hours=5)).isoformat()
+
+    def row(pid, att, event="cfb:espn:1"):
+        return dict(sport="cfb", source="espn", event_id=event, team="UNM", opponent="LIB", player_id=pid, name=pid, scope="full_game",
+                    start=start, known_at=seen, observed_at=seen, context=dict(completed=True), stats=dict(pass_att=float(att)))
+    for entry in (row("cfb:espn:90", 12), row("cfb:espn:90", 31), row("cfb:espn:91", 4), row("cfb:espn:92", 9, "cfb:espn:2")):
+        store.append(H(d), [entry])
+
+    def read():
+        counts = Counter()
+        p = cfb_role._Passers(d, NOW, time.monotonic() + 30, counts)
+        assert p.load({"cfb:espn:1": start, "cfb:espn:2": start}) and not counts, counts
+        return {e: sorted(v["rows"]) for e, v in p.events.items()}
+    before = read()
+    assert before == {"cfb:espn:1": [["cfb:espn:90", "UNM", 31.0], ["cfb:espn:91", "UNM", 4.0]],
+                      "cfb:espn:2": [["cfb:espn:92", "UNM", 9.0]]}
+    r = sa.rotate(d, "history", now=NOW, reserve_bytes=0)
+    assert r["status"] == "archived" and live_count(d) < 4, r
+    assert read() == before

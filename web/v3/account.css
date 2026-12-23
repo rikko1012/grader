@@ -32,6 +32,7 @@ html[data-ui-v3] #gate a.go{display:flex!important;align-items:center;justify-co
 :root[data-ui-v3][data-theme="light"] #gate a.go{box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 1px 2px rgba(16,24,48,.2)}
 html[data-ui-v3] #gate a:not(.go),html[data-ui-v3] #who a{color:var(--sc-text);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--sc-text) 40%,transparent);text-underline-offset:3px}
 html[data-ui-v3] #gate a:not(.go){display:inline-flex;align-items:center;min-height:44px}
+html[data-ui-v3] #gate .gate-who a{display:inline;padding:13px 0}              /* a link in a sentence: the line keeps its height, the finger still finds 44 px */
 html[data-ui-v3] #gate .small[style*="--warn"]{padding:10px 14px;border-radius:var(--sc-r-lg);background:var(--sc-poor-tint);color:var(--sc-text)!important;
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-poor) 35%,transparent),inset 3px 0 0 var(--sc-poor)}
 html[data-ui-v3] #gate .perks{display:block;margin:26px 0 8px;border-top:1px solid var(--sc-hair)}

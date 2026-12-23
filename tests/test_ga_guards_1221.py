@@ -219,9 +219,59 @@ def test_automated_pools_and_potd_refuse_ga_with_flags_missing():
     legs, why = slip_quality.pool([rec, plain], now=NOW, research_ok=True)
     assert [l["row_id"] for l in legs] == [str(plain["offer"]["offer_id"])] and why.get("no_stake") == 1
     src = (ROOT / "workspace_api.py").read_text(encoding="utf-8")
-    assert "legs, why = sq.pool(recs, feeds={sport: snap.get(\"feeds\") or {}}, research_ok=True, table=table, by_book=per)" in src
+    assert "sq.pool(recs, feeds={sport: snap.get(\"feeds\") or {}}, research_ok=True, table=table, by_book=per" in src
     assert potd.exclusion("nba", rec, NOW, "2026-12-21") is not None
     assert not units_all.approved(rec["scout"])
+
+
+@pytest.mark.parametrize("grade,fair", [("A", None), ("C", None), ("A", 0.48)])
+def test_the_reserve_of_an_empty_build_never_takes_a_ga_leg(grade, fair):
+    """The reserve (cbf4d867e) relaxes the C letter and the books' chance for a build that would be empty, never the ga mark."""
+    import slip_quality
+    def shaped(rec):
+        rec = json.loads(json.dumps(rec))
+        rec["scout"]["grade"] = grade
+        if fair is not None:
+            rec["market_chance"] = {"p_over": fair, "p_under": 1 - fair}
+        return rec
+    ga, plain = shaped(_no_flags(_rec()[0])), shaped(_rec(PLAIN)[0])
+    spare = []
+    legs, why = slip_quality.pool([ga], now=NOW, research_ok=True, reserve=spare)
+    assert (legs, spare, why) == ([], [], {"no_stake": 1})
+    assert slip_quality.exclusion(ga, NOW, None, True, relaxed=True) == "no_stake"
+    legs, _ = slip_quality.pool([plain], now=NOW, research_ok=True, reserve=spare)
+    assert len(legs) + len(spare) == 1                      # the same line without the mark is a leg, or a reserve leg
+
+
+def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
+    """ap-1 (f7c8bda4d) puts a letter and a stake on lines the model held. That copy is for reading: its new letters carry the ga
+    mark every picker refuses, and no module that picks reads the copy at all."""
+    import ast
+    import grade_every
+    import potd
+    import slip_quality
+    import workspace_alerts
+    monkeypatch.setenv("SCOUT_GRADE_EVERY", "1")
+    held = _rec(PLAIN)[0]
+    held["scout"].update(side=None, grade=None, p_side=None, units=0, hold={"label": "Held", "reason": "held"})
+    shown = grade_every.view(held, now=NOW.timestamp())
+    assert shown["scout"]["units"] > 0 and shown["scout"]["ga"]                                    # the member sees a stake
+    assert slip_quality.exclusion(shown, NOW, None, True) == "no_stake"
+    assert slip_quality.exclusion(shown, NOW, None, True, relaxed=True) == "no_stake"
+    assert potd.exclusion("nba", shown, NOW, "2026-12-21") is not None
+    assert not workspace_alerts.match(shown, {}, set(), [shown], NOW.timestamp())
+    readers = {p.name for p in ROOT.glob("*.py") if "grade_every" in p.read_text(encoding="utf-8")
+               and any(isinstance(n, (ast.Import, ast.ImportFrom)) and "grade_every" in ast.unparse(n) or
+                       isinstance(n, ast.Constant) and n.value == "grade_every" for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))))}
+    assert readers <= {"server.py", "workspace_api.py", "workspace_ready.py", "book_tabs.py", "card_books.py",
+                       # what members read (a shared slip, the side a market edge belongs to), the kept copies of it, one line of page text
+                       "community_slips.py", "workspace_market_edge.py", "league_ready.py", "spent.py", "landing_multi2.py"}, readers
+    tree = ast.parse((ROOT / "workspace_api.py").read_text(encoding="utf-8"))
+    users = {f.name for f in tree.body if isinstance(f, ast.FunctionDef)
+             and any(isinstance(n, ast.Name) and n.id in ("grade_every", "_member_body", "_league_board") for n in ast.walk(f))}
+    # board, tab and card answers, the /me switch, and the stake a pressed Track keeps beside the model's own
+    # std-1: _slip_pool_of only takes letters away (a side line, a side that pays less); it never adds one
+    assert users == {"_member_tab", "get_board", "_league_board", "_priced_body", "_member_body", "_held_card", "get_me", "post_track", "_slip_pool_of", "_ready_board"}, users
 
 
 # ------------------------------------------------------------------------------------------------ (3) units 0, (4) unoffered side

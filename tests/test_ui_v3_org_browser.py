@@ -38,6 +38,7 @@ SURFACE = r"""(()=>{
   const h=document.getElementById('u-hub'), vis=e=>!!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);
   const key=e=>{const a=e.getAttribute('data-hub')||'',id=e.getAttribute('data-id')||'',href=e.getAttribute('href')||'';
     if(e.hasAttribute('data-v3x-more-view'))return e.getAttribute('data-v3x-more-view');
+    if(e.hasAttribute('data-v3x-community'))return 'community';
     if(e.hasAttribute('data-v3x-ml')||/#moneylines$|[?&]v3=moneylines$/.test(href))return 'moneylines';
     if(a==='section')return id; if(a==='studio-open'||a==='studio-tab')return 'studio-'+id; if(a==='view')return 'view-'+id;
     if(/#one$/.test(href))return 'grader'; if(/#matches$/.test(href))return 'matches'; if(a==='close')return 'classic';
@@ -66,7 +67,8 @@ def test_every_destination_is_reachable_once_per_surface(browser, env, monkeypat
         p.wait_for_selector(".sc-v3-more:not([hidden])")
         keys = p.evaluate("[...document.querySelectorAll('.sc-v3-more [data-v3-more-key]')].map(e=>e.getAttribute('data-v3-more-key'))")
         heads = p.evaluate("[...document.querySelectorAll('.sc-v3-more .sc-more__h')].map(e=>e.textContent.trim())")
-        assert heads == ["Edge", "Slips", "Research", "Grader", "Legal"], heads          # legal-1210: Terms / Privacy / Contact last
+        assert heads == ["Edge", "Slips", "Community", "Research", "Grader", "Legal"], heads      # legal-1210: Terms / Privacy / Contact last
+        assert "community" in keys, keys                                  # community-1223: members' slips
         offered = s["bar"] + keys
         assert len(offered) == len(set(offered)), ("listed twice", s["bar"], keys)
         missing = [d for d in s["dest"] if d not in offered]

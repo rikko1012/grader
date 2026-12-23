@@ -10,6 +10,7 @@ FILES = {                                               # address -> (file under
     "/landing/board-first.mp4": ("start/board-first.mp4", "video/mp4"),
     "/landing/board-first.webm": ("start/board-first.webm", "video/webm"),
     "/landing/board-first-poster.webp": ("start/board-first-poster.webp", "image/webp"),
+    "/landing/board-first-poster-564.webp": ("start/board-first-poster-564.webp", "image/webp"),        # the same still for two-pixel phones
     # the home page's wide board (home_hero.py): the rows of the same saved board, for one and two pixels per css pixel
     "/landing/home-board-1180.webp": ("landing/home-board-1180.webp", "image/webp"),
     "/landing/home-board-2360.webp": ("landing/home-board-2360.webp", "image/webp"),

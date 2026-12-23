@@ -165,6 +165,8 @@ def test_board_rows_carry_parity_only_with_a_row_flag(env, monkeypatch):
     _, me = get(env, "me")
     assert "parity" not in me["features"]
     monkeypatch.setenv("SCOUT_PARITY_EDGE", "1")
+    # no settled result of any version (since 66f0b1602 the fixture's own 30 settled matches already rate a line)
+    monkeypatch.setattr(server, "_p1_export", lambda: dict(calibrated_export(), rows=[]))
     workspace_api.reset()
     r = records(env)
     v = r[("vargo", "underdog")]
