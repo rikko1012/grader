@@ -55,12 +55,24 @@ def transition(row):
                            "pass_yds","pass_int","pass_rush_yds","first_td_scorer"})
 
 
+def suffix_on():
+    """SPORTS_NFL_SUFFIX_1223=0: the app's name must carry the roster's Jr. / Sr. / II / III, as before."""
+    return os.environ.get("SPORTS_NFL_SUFFIX_1223", "1").strip().lower() in ("1","true","yes","on")
+
+
+def same_name(offered, name):
+    """The app's exact name, or the roster's without its generational suffix (Underdog leaves it off: "Marvin Harrison"). read() has
+    already refused a club with two players of that name, active or not."""
+    return offered == name or suffix_on() and offered == _base(name)
+
+
 def confirms_move(row,club,pid,roster):
     """Only a current active exact name, exact position and earlier ESPN id."""
     if not moves_enabled() or not transition(row):
         return False
     proof = [t for t in roster if t[3]==pid]
-    return proof == [(club,exact_name(row[4]),"offense:"+row[7],pid)]
+    return (len(proof) == 1 and proof[0][0] == club and same_name(exact_name(row[4]), proof[0][1])
+            and proof[0][2] == "offense:"+row[7])
 
 
 def _fresh(body, window):

@@ -70,7 +70,7 @@ def get_roster(tmp_path, d, at=NOW - 45):
         "prefix",
     ],
 )
-def test_do_not_bridge_clubs_when_identity_or_current_role_is_unproved(tmp_path, bad):
+def test_do_not_bridge_clubs_when_identity_or_current_role_is_unproved(tmp_path, monkeypatch, bad):
     d = body()
     person = d["athletes"][0]["items"][0]
     if bad == "expired":
@@ -97,6 +97,7 @@ def test_do_not_bridge_clubs_when_identity_or_current_role_is_unproved(tmp_path,
         person["status"] = {}
     if bad == "prefix":
         person["displayName"] = "One Player Jr."
+        monkeypatch.setenv("SPORTS_NFL_SUFFIX_1223", "0")     # on: the same ESPN id with its Jr. is him (test_names_1223)
     assert not ld.confirms_move(market(), "JAX", "77", get_roster(tmp_path, d))
 
 
