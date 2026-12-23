@@ -121,7 +121,9 @@ def test_cf1_rows_sort_with_the_no_stake_rows():
     """boards-6 (NFL): a cf-1 row (scout.uncalibrated) sorts after every staked row in the Edge and Grader chance sorts."""
     hub = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
     assert "const noStakeTier=r=>r.scout&&(r.scout.no_stake||r.scout.uncalibrated||r.scout.ga)?1:0;" in hub   # ga-1: opened letters (0U)
-    assert hub.count("(noStakeTier(a)-noStakeTier(b))") == 2
+    # std-1: the chance sort's tier holds these rows and the sides that pay less than a standard pick
+    assert "const chanceTier=r=>r.scout?.pays_less||noStakeTier(r)?1:0;" in hub
+    assert hub.count("(noStakeTier(a)-noStakeTier(b))") == 1 and hub.count("(chanceTier(a)-chanceTier(b))") == 1
 
 
 HEADER_JS = r"""
