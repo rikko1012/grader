@@ -135,11 +135,12 @@
   }
   function lineInsight(c,q){
     const pair=replayPairs(c,10);
-    if(!pair || !pair.changes.length)return '';
+    if(!pair || !pair.changes.length || pair.lo.side!=='under')return '';
     const n=pair.changes.length;
     if(!pair.changes.every(r=>r.v===pair.lo.line))return '';
     const note=q===pair.lo?'right on this line':'below this line';
-    return '<div class="insight"><i aria-hidden="true"></i>'+n+(n===1?' game at ':' games at ')+pair.lo.line+' catches · '+note+'</div>';
+    const dates=pair.changes.map(r=>esc(r.date)).join(' &amp; ');
+    return '<div class="swing"><strong>'+dates+'</strong><span>'+pair.lo.line.toFixed(1)+' · Tie</span>'+icon('right')+'<span>'+pair.hi.line.toFixed(1)+' · Under</span></div><div class="insight"><i aria-hidden="true"></i>'+n+(n===1?' game at ':' games at ')+pair.lo.line+' catches · '+note+'</div>';
   }
   function homeCard(c) {
     const q=lineOf(c);
@@ -152,13 +153,14 @@
   function home(){
     const c=cards.nfl;
     const pair=replayPairs(c,10);
-    const split=pair&&pair.lo.g!==pair.hi.g;
-    const title=split?'Same prop. <br>Two <em>grades.</em>':'Same prop. <br>Two <em>lines.</em>';
     const delta=pair&&[pair.hi.p,pair.lo.p].every(Number.isFinite)?Math.abs(pair.hi.p-pair.lo.p).toFixed(1):null;
-    const hint=delta?'Switch lines. See the <strong>'+delta+' pt</strong> shift.':'Tap a line to compare the estimates.';
-    stage.innerHTML='<div class="hero"><div class="eyeline">'+icon('swap')+' NFL <i></i> Line replay</div>'+
-      '<h1 tabindex="-1">'+title+'</h1><p>'+hint+'</p></div>'+
-      '<div class="feature-area" id="lead">'+homeCard(c)+'</div>';
+    const ribbon=data.apps.map(([id,name])=>badge(id,name)).join('');
+    stage.innerHTML=
+      '<div class="hero"><div class="eyeline"><i></i> Line Lab · NFL replay · Swipe <i></i></div>'+
+      '<h1 tabindex="-1">What’s half a catch <em>worth?</em></h1>'+
+      '<p>'+(delta?'The Under estimate shifts by <strong>'+delta+' points.</strong>':'Compare both lines and the last ten games.')+'</p></div>'+
+      '<div class="feature-area" id="lead">'+homeCard(c)+'</div>'+
+      '<div class="ticker" aria-hidden="true"><b>'+data.apps.length+' apps &amp; books</b><div><div><span>'+ribbon+'</span><span>'+ribbon+'</span></div></div></div>';
     dock.innerHTML=button('start','Set up my board '+icon('right'),'primary')+
       '<nav class="home-note" aria-label="Explore player research">'+
         (cards.nba?button('detail',icon('nba')+'NBA form','quiet','data-id="nba"'):'')+
@@ -711,6 +713,24 @@
     const z=stats(c,q.line,page==='home'?10:sample[c.sport]);
     tell(q.label+' '+lineName(q)+'. '+countFor(z,q)+' out of '+z.n+' on this side. '+z.ties+' tied. Model estimate '+q.p+'%.');
   }
+  // A horizontal sweep changes the offer. Keep native vertical scrolling and taps.
+  let swipeStart=null;
+  stage.addEventListener('touchstart',e=>{
+    swipeStart=page==='home' && e.touches.length===1 && e.target.closest('#lead')?e.touches[0]:null;
+  },{passive:true});
+  stage.addEventListener('touchcancel',()=>{swipeStart=null;},{passive:true});
+  stage.addEventListener('touchend',e=>{
+    const start=swipeStart;swipeStart=null;
+    if(!start||page!=='home'||e.touches.length||!e.changedTouches.length)return;
+    const end=e.changedTouches[0],dx=end.clientX-start.clientX;
+    if(Math.abs(dx)<46||Math.abs(dx)<2*Math.abs(end.clientY-start.clientY))return;
+    const next=stage.querySelector('#lead .book[aria-pressed=false]');
+    if(!next)return;
+    if(e.cancelable)e.preventDefault();
+    next.click();
+    if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
+      $('lead').animate([{transform:'translateX('+Math.sign(dx)*14+'px) rotate('+Math.sign(dx)*2+'deg)'},{transform:'none'}],{duration:300,easing:'ease-out'});
+  },{passive:false});
   root.addEventListener('click',e=>{
     const el=e.target.closest('button[data-do]');
     if(!el)return;

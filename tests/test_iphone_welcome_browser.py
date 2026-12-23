@@ -642,3 +642,19 @@ def test_setup_replay_tracks_selection_and_keeps_login(phone, goal, sport, choic
     tap(p, "back")
     assert control(p, "preview", choice).get_attribute("aria-pressed") == "true"
     assert destination(p, "#enter") == before
+
+def test_welcome_swipe_changes_line_only_on_horizontal_motion(phone):
+    p = phone()
+    def sweep(x, y):
+        p.locator(".featured").evaluate("""(card, point)=>{
+            const fire=(type,x,y)=>{
+                const touch=new Touch({identifier:1,target:card,clientX:x,clientY:y});
+                card.dispatchEvent(new TouchEvent(type,{bubbles:true,cancelable:true,
+                    touches:type==='touchstart'?[touch]:[],changedTouches:[touch]}));
+            };
+            fire('touchstart',200,160);
+            fire('touchend',point[0],point[1]);
+        }""", [x, y])
+    for x, y, expected in [(175, 60, "underdog"), (90, 160, "prizepicks"), (295, 170, "underdog")]:
+        sweep(x, y)
+        assert control(p, "line", expected).get_attribute("aria-pressed") == "true"

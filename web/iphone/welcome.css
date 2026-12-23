@@ -761,3 +761,65 @@ table .brand{display:inline-flex;width:19px;height:19px;margin-right:6px;vertica
  .choice[aria-pressed=true] .option,.goal-item[aria-pressed=true] .option{animation:pg-select .28s ease-out}
  @keyframes pg-select{0%{transform:scale(.72)}65%{transform:scale(1.1)}100%{transform:scale(1)}}
 }
+
+/* Product-first opening. The controls stay level for accurate touch targets. */
+#welcome[data-page=home] .stadium{height:100%;width:100%;max-width:none}
+#welcome[data-page=home] .stadium:before{background:
+ radial-gradient(ellipse at 24% 34%,#029aff55,transparent 47%),
+ radial-gradient(ellipse at 90% 45%,#ff782e3d,transparent 35%),
+ linear-gradient(180deg,#050d1e88,#07101bba 28%,#060d19 68%),
+ url('/iphone/field.webp') 72% 0/auto 74% no-repeat}
+#welcome[data-page=home] .stadium:after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(105deg,transparent 0 52px,#9cdcff22 53px,transparent 54px 106px);mask-image:linear-gradient(transparent,#0008 28%,transparent 80%)}
+#welcome[data-page=home] #stage{display:flex;flex-direction:column;justify-content:space-evenly;justify-content:safe space-evenly;gap:6px;padding-block:7px}
+#welcome #lead{position:relative;isolation:isolate;flex:none;width:100%;margin:0}
+#welcome #lead .featured{padding:0;background:none;border:none;box-shadow:none;border-radius:0}
+#welcome #lead .featured:before{display:none}
+#welcome #lead .avatar{width:46px;height:46px}
+#welcome #lead .player{margin:0;padding:0}
+#welcome #lead .bookswitch{position:relative;gap:1px;background:linear-gradient(90deg,#13487d66,transparent 48%,#fa8d3e24);margin:10px 0 0;border-block:1px solid #a1cdff42}
+#welcome #lead .bookswitch:after{content:'';position:absolute;left:50%;height:100%;width:1px;background:#b4d6ff40;pointer-events:none}
+#welcome #lead .book{--tone:#85d7ff;display:flex;flex-wrap:wrap;justify-content:center;gap:3px 6px;padding:8px 2px;box-shadow:none;background:none;border:0;border-radius:0;color:white;font-size:.78rem}
+#welcome #lead .book+.book{--tone:#ffbc83}
+#welcome #lead .book[aria-pressed=true]{box-shadow:inset 0 -3px var(--tone);background:linear-gradient(transparent,color-mix(in srgb,var(--tone) 16%,transparent))}
+#welcome #lead .book b{flex:0 0 100%;text-align:center;font:800 min(18vw,9cqh)/.96 Display,sans-serif;color:var(--tone);letter-spacing:-.025em}
+#welcome #lead .compare-grade{border:none;padding:1px 0;justify-content:center;gap:8px}
+#welcome #lead .compare-grade span{color:#e7f1ff}
+#welcome #lead .chart{margin-top:10px}
+#welcome #lead .graph{height:clamp(64px,10.6cqh,115px)}
+#welcome #lead .insight{margin:6px 0 0;justify-content:center}
+#welcome #lead .readout{margin-top:6px}
+.swing{display:flex;justify-content:center;gap:7px;align-items:center;font-size:.74rem;margin-top:11px}
+.swing svg{width:16px;height:16px}
+.swing span{color:#85d7ff;font-weight:700}
+.swing span:last-child{color:#ffbc83}
+#welcome #stage .hero{padding:0;text-align:center;flex:none}
+#welcome #stage .hero .eyeline{justify-content:center;color:#a4d9ff;margin:0 0 6px;letter-spacing:.14em;font-size:.6rem}
+#welcome #stage .hero h1{font:800 min(7.9vw,4.3cqh)/1.05 var(--head)!important;text-transform:none;letter-spacing:-.055em;word-spacing:0}
+#welcome #stage .hero h1 em{font:italic 700 1.12em/1 Display,sans-serif;letter-spacing:0;background:none;color:#ffbc83;-webkit-text-fill-color:currentColor}
+#welcome #stage .hero p{font-size:.8rem;margin:6px auto 0;line-height:1.3}
+.ticker{display:flex;align-items:center;gap:9px;color:#a9c1d9;font-size:.71rem;flex:none}
+.ticker>div{flex:1;overflow:hidden;mask-image:linear-gradient(90deg,transparent,#000 10%,#000 90%,transparent)}
+.ticker>div>div,.ticker span:not(.brand){display:flex;width:max-content}
+.ticker .brand{margin-right:15px}
+@media(prefers-reduced-motion:no-preference){
+ .ticker>div>div{animation:glide 25s linear infinite}
+ @keyframes glide{to{transform:translateX(-50%)}}
+}
+@container phone (max-height:740px){
+ .ticker{display:none}
+ #welcome #lead .avatar{width:40px;height:40px}
+ #welcome #lead .book b{font-size:7cqh}
+ #welcome #lead .graph{height:64px}
+ #welcome #lead .book{padding:5px 0}
+ #welcome #stage .hero p{font-size:.73rem}
+}
+@container phone (max-height:625px){
+ #welcome[data-page=home] #stage{gap:3px;padding-block:2px}
+ #welcome #lead .book b{font-size:6cqh}
+ #welcome #lead .book{padding:3px 0;gap:1px 5px}
+ #welcome #lead .chart,#welcome #lead .bookswitch,.swing{margin-top:4px}
+ #welcome #lead .insight,#welcome #lead .readout{margin-top:2px}
+ #welcome #stage .hero p,.swing{font-size:.67rem}
+}
+#welcome:is([data-page=goals],[data-page=sports],[data-page=apps],[data-page=ready]) #stage h1{font:800 clamp(32px,9.7vw,48px)/.98 Display,sans-serif;letter-spacing:.002em;text-transform:uppercase}
+#welcome:is([data-page=goals],[data-page=sports],[data-page=apps],[data-page=ready]) #stage h1 em{font:italic 700 1em/.98 Display,sans-serif;color:#86dbff}
