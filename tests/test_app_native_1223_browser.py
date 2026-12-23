@@ -195,7 +195,7 @@ def test_the_first_frame_waits_for_nothing(phone, env, monkeypatch):  # noqa: F8
 
 
 @pytest.mark.parametrize("path,want", [
-    ("/#/slips?tab=build", dict(title="SlipsSaved to your account", lit="Slips 0", slip="Auto-build", rows=0)), ("/#/ev", dict(title="EV", lit="Edge", tool="EV", rows=0)),
+    ("/#/slips?tab=build", dict(title="SlipsSaved to your account · available on your other devices", lit="Slips 0", slip="Auto-build", rows=0)), ("/#/ev", dict(title="EV", lit="Edge", tool="EV", rows=0)),
     ("/#/tools?v3=moneylines", dict(title="", lit="Edge", tool="Moneylines", rows=0)), ("/#/picks", dict(title="My picks", lit="My picks", tool="", rows=0)), ("/#/board", dict(title="", lit="Board", all="All", rows=6)),
     ("/#/board?v3=moves&sport=nba", dict(title="", lit="Edge", tool="Line moves", view="Props", all="")), ("/?sport=soccer", dict(title="", lit="Board", view="Props", all="")),
     ("/?view=classic", dict(brand="Prop Grader", title="", view="", rows=0))])

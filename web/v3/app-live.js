@@ -97,6 +97,20 @@
     }
     if (line.textContent !== t) line.textContent = t;
     line.hidden = !t;
+    clearInterval(eye); eye = 0;
+    if (t) { low(); eye = setInterval(low, 500); }
+  }
+  /* it stands on whatever stands at the bottom right now: the bottom bar, the Generate bar of Slips once it is reached, the card's own bar */
+  var eye = 0;
+  function low() {
+    if (D.hidden) return;
+    var bar = D.querySelector('.sc-v3-tabs'), top = bar && bar.getClientRects().length ? bar.getBoundingClientRect().top : W.innerHeight;
+    [].forEach.call(D.querySelectorAll('#hub-studio-section .sb-rail,#hub-detail>.v3p-dock:not(.is-view),.u-tray-btn'), function (n) {
+      var r = n.getBoundingClientRect();
+      if (r.height && r.bottom > top - 40 && r.top < top) top = r.top;
+    });
+    var up = Math.round(W.innerHeight - top + 8) + 'px';
+    if (root.style.getPropertyValue('--af-low') !== up) root.style.setProperty('--af-low', up);
   }
   function head(t) { if (V.offline === t || !V.offline && !t) return; V.offline = t; paint(); }
   V.onHub(function () { var sec = $('hub-board-section'); if (sec && W.MutationObserver) new MutationObserver(paint).observe(sec, {attributes: true, attributeFilter: ['hidden']}); });
