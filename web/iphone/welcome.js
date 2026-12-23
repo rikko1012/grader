@@ -157,10 +157,6 @@
     const delta=pair&&[pair.hi.p,pair.lo.p].every(Number.isFinite)?Math.abs(pair.hi.p-pair.lo.p).toFixed(1):null;
     const hint=delta?'Switch lines. See the <strong>'+delta+' pt</strong> shift.':'Tap a line to compare the estimates.';
     stage.innerHTML='<div class="hero"><div class="eyeline">'+icon('swap')+' NFL <i></i> Line replay</div>'+
-      '<svg class="route-art" viewBox="0 0 120 128" fill="none" aria-hidden="true" stroke-linecap="round" stroke-linejoin="round">'+
-      '<g stroke="#93caff" stroke-width="2" opacity=".48"><path d="M24 94l8 8m0-8-8 8M58 97l8 8m0-8-8 8M92 106l8 8m0-8-8 8"/><path d="M28 85V58Q28 49 38 49H66" stroke-dasharray="4 6"/><circle cx="95" cy="58" r="5"/><circle cx="43" cy="23" r="5"/></g>'+
-      '<path class="trace" d="M62 87V71Q62 63 69 56L106 17M90 19L106 17L104 33" stroke="#80d4ff" stroke-width="3"/>'+
-      '<circle cx="62" cy="87" r="10" fill="#ffb677" opacity=".17"/><circle cx="62" cy="87" r="5" fill="#ffb677"/></svg>'+
       '<h1 tabindex="-1">'+title+'</h1><p>'+hint+'</p></div>'+
       '<div class="feature-area" id="lead">'+homeCard(c)+'</div>';
     dock.innerHTML=button('start','Set up my board '+icon('right'),'primary')+
@@ -371,6 +367,16 @@
       policies;
     dock.innerHTML=button('continue','Choose sports '+icon('right'),'primary');
   }
+  function markings(id){
+    let d='M4 31h17m12 0h12M27 9v14m0 16v14M27 15a16 16 0 1 0 .01 0';
+    if(['nba','cbb','wnba'].includes(id))d='M3 0v62M3 19h21v24H3M24 24a7 7 0 1 1 0 14M3 3h9a28 28 0 0 1 0 56H3';
+    if(['nfl','cfb'].includes(id))d='M6 0v62M28 0v62M50 0v62M10 16h2m4 0h2m4 0h2m8 0h2m4 0h2m4 0h2M10 46h2m4 0h2m4 0h2m8 0h2m4 0h2m4 0h2';
+    if(id==='soccer')d='M4 0v62M4 9h24v44H4M4 20h9v22H4M28 21q12 10 0 20';
+    if(id==='tennis')d='M4 3v56h102V3H4M4 10h102M4 52h102M19 10v42M19 31h36M55 3v56';
+    if(id==='mlb')d='M4 31L35 0M4 31l31 31M4 31l16-16 16 16-16 16zM32 3q25 28 0 56';
+    if(id==='nhl')d='M4 0v62M39 0v62M20 5a10 10 0 1 0 .01 0M20 37a10 10 0 1 0 .01 0';
+    return '<svg class="blueprint" aria-hidden="true" viewBox="0 0 110 62" preserveAspectRatio="xMidYMid slice" fill="none" stroke="currentColor"><path d="'+d+'"/></svg>';
+  }
   function collection(mode) {
     return ['Sports','Esports'].map((title,k)=>{
       const rows=data.sports.filter(x=>!!k===esports.includes(x));
@@ -378,7 +384,7 @@
       const inner=rows.map(id=>{
         const content='<span class="emblem">'+icon(id)+'</span><span>'+labels[id]+'</span>';
         return mode==='catalog'?'<span class="catalog-sport '+id+'">'+content+'</span>':
-          button('sport',content+'<i class="option">'+icon('ok')+'</i>','choice '+id,
+          button('sport',markings(id)+content+'<i class="option">'+icon('ok')+'</i>','choice '+id,
             'aria-label="'+(full[id]?labels[id]+', '+full[id]:labels[id])+'" data-id="'+id+'" aria-pressed="'+checked(id,sports)+'"');
       }).join('');
       return '<section class="block"><h2>'+title+'</h2><div class="'+mode+'" role="group" aria-label="'+title+'">'+inner+'</div></section>';

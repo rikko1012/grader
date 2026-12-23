@@ -695,19 +695,13 @@ table .brand{display:inline-flex;width:19px;height:19px;margin-right:6px;vertica
 #stage .hero p{max-width:none;line-height:1.4;color:#c1d1e2;font-size:.9rem}
 #stage .hero p strong{color:#e5f5ff;font-weight:700}
 #stage .hero{position:relative}
-.route-art{position:absolute;right:-3%;width:34%;height:74%;top:7%;overflow:visible;pointer-events:none}
-.route-art .trace{stroke-dasharray:180;filter:drop-shadow(0 0 5px #4eb7ff99)}
-@media(prefers-reduced-motion:no-preference){
- .route-art .trace{animation:route-in .8s ease-out both}
- @keyframes route-in{from{stroke-dashoffset:180}to{stroke-dashoffset:0}}
-}
 #actions .primary{background:linear-gradient(115deg,#93dcff,#58aeff 85%);color:#031327;box-shadow:inset 0 1px #def6ffad,0 4px 26px #008cff24}
 @container phone (max-height:600px){
  #stage .hero{padding-block:0 6px}
  #stage .hero h1 br{display:none}
  #stage .hero h1 em{white-space:nowrap}
  #stage .hero h1{font-size:7.05vw!important}
- #stage .hero .route-art{display:none}
+
 }
 #stage .hero h1 em{color:#ffb677;-webkit-text-fill-color:currentColor;background:none}
 #lead .pivot .bar,.insight i{background:repeating-linear-gradient(135deg,#ffffff32 0 2px,transparent 2px 6px),linear-gradient(#68caff,#246fb0)}
@@ -729,10 +723,18 @@ table .brand{display:inline-flex;width:19px;height:19px;margin-right:6px;vertica
 
 /* The field stays behind the controls, including during setup. */
 #welcome .stadium{height:clamp(320px,57svh,550px)}
-#welcome .stadium:before{background:linear-gradient(180deg,#06101fd9,#0a1a3180 40%,var(--ink) 94%),linear-gradient(100deg,#071321e8 6%,#18385955 86%),url('/iphone/field.webp') center 35%/cover;opacity:1}
-#welcome:not([data-page=home]) .stadium:after{display:none}
-#welcome[data-page=home] .stadium:before{background:linear-gradient(180deg,#08132699,#0a1a3121 35%,var(--ink) 92%),linear-gradient(95deg,#071321fa 2%,#0b1e39bb 46%,#0a3a6966),url('/iphone/field.webp') center 35%/cover}
-#welcome[data-page=home] .signal{opacity:.15}
+#welcome:not([data-page=home]) .stadium:before,
+#welcome[data-page=home] .stadium:before{opacity:1;background:
+ linear-gradient(180deg,#07142780,transparent 35%,var(--ink) 90%),
+ linear-gradient(100deg,#071424fb 5%,#0c2342e6 48%,#0e366744 88%),
+ url('/iphone/field.webp') right -29px top 0/auto 86% no-repeat}
+#welcome:not([data-page=home]) .stadium:before{opacity:.68;background-position:center,center,right -42px top 0}
+#welcome:not([data-page=home]) .stadium:after,#welcome[data-page=home] .signal{display:none}
+.choices .choice{overflow:hidden;isolation:isolate}
+.choices .blueprint{position:absolute;inset:0;width:100%;height:100%;z-index:-1;color:#8bcfff;opacity:.22;mask-image:linear-gradient(95deg,black,transparent 57%,#0007)}
+.choices .choice[aria-pressed=true] .blueprint{opacity:.48}
+.choices .choice[aria-pressed=false]{background:radial-gradient(ellipse at 5% 0%,#1f405f88,transparent 80%),#0b1626}
+.choices .emblem svg{filter:drop-shadow(0 0 6px #77bcff40)}
 #lead .featured,.try-card{box-shadow:0 16px 30px -14px #000a,inset 0 1px #b6e2ff1c}
 .store-proof{margin:18px auto 0;text-align:center;color:#cfdbed;font-size:.81rem}
 .store-proof span{color:var(--amber);margin-right:3px}
