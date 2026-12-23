@@ -30,7 +30,7 @@
     prizepicks: { label: "PrizePicks", short: "PP", slip: true, kind: "modifier", types: [["power", "Power"], ["flex", "Flex"]] },
     underdog: { label: "Underdog", short: "UD", slip: true, kind: "multiplier", types: [["standard", "Standard"], ["flex", "Flex"]] }
   };
-  const STATUS = { hit: "Hit", miss: "Miss", push: "Push", void: "Void", pending: "Pending" };
+  const STATUS = { hit: "Hit", miss: "Miss", push: "Push", void: "Void", pending: "Pending", none: "No result" };
   /* NBA / NFL faces (audit 2026-11-05): ESPN headshots and team logos, as the classic sports board shows them. The ESPN id is read
      from the player id ("nba:player:espn:4432194") or the normalized key the board and receipts carry ("nbaplayerespn4432194").
      Lazy images over the initials: a missing image hides itself and the initials show. Esports get no face. */
@@ -470,20 +470,26 @@
   }
   const lineLabel = (o) => (o.market.line_type !== "standard" ? cap(o.market.line_type) : "Standard");
   const legId = (r, side) => [r.sport, r.event.id, r.player.id || r.player.name, r.market.stat, r.market.period, r.offer.platform, side, r.offer.line].join("|");
+  /* et-1 (features.every_track; rollback SCOUT_EVERY_TRACK=0): a PrizePicks / Underdog line the every-line layer graded is a full slip
+     leg: the server checks it (every_track.py) and answers with the board's grade, chance and stake. The member's own Add only -
+     gaBlocked keeps every automated leg and alert to the tested grades. NBA / NFL letters of the model itself keep their own check. */
+  const layerLeg = (r) => { const s = r && r.scout; return !!(R.me?.features?.every_track === true && s && (s.ga || r.sport === "soccer" && r.offer.platform === "underdog" && r.slip_ok === true && !s.chance_withheld && !!r.offer.over?.offered !== !!r.offer.under?.offered && r.offer[s.side]?.offered) && s.units > 0 && !s.hold && !r.extra && slipOffer(r) && (s.ap || !["nba", "nfl", "cs2", "lol", "dota"].includes(r.sport))); };
   function makeLeg(r, side, addedAt) {
     return {
       id: legId(r, side), key: r.key, sport: r.sport, book: r.offer.platform, row_id: r.offer.offer_id, side, line: r.offer.line, rev: r.offer.revision, read_rev: r.scout.read_rev || null, shown_p: chanceOf(r, side),
+      ...(layerLeg(r) ? { shown_grade: side === r.scout.side ? r.scout.grade || null : null, shown_units: side === r.scout.side ? r.scout.units : 0, shown_side: r.scout.side } : {}),
       ...(shownBasis(r) ? { shown_d: printedChanceOf(r, side) } : {}),     /* pb-2: the printed chance, display only (wireLeg never sends it) */
       event_id: r.event.id, event_label: r.event.label, player: r.player.name, player_key: r.player.key, team: r.player.team, stat: r.market.stat, stat_label: r.market.stat_label,
       period: r.market.period, period_label: r.market.period_label, platform_label: r.offer.platform_label, shown_label: verdictText(r, side), added_at: addedAt || new Date().toISOString(),
       start_utc: r.event.lock_utc || r.event.start_utc || null      /* audit 2026-11-05: the tray clears the leg once this has passed */
     };
   }
-  const wireLeg = (l) => ({ id: l.id, sport: l.sport, book: l.book, row_id: l.row_id, side: l.side, line: l.line, rev: l.rev, read_rev: l.read_rev, shown_p: l.shown_p, team: l.team, player: l.player, event: l.event_id });
+  const wireLeg = (l) => ({ id: l.id, sport: l.sport, book: l.book, row_id: l.row_id, side: l.side, line: l.line, rev: l.rev, read_rev: l.read_rev, shown_p: l.shown_p, ...("shown_units" in l ? { shown_grade: l.shown_grade, shown_units: l.shown_units } : {}), team: l.team, player: l.player, event: l.event_id });
   const LEG_TEXT = ["id", "key", "book", "row_id", "event_id", "event_label", "player", "player_key", "team", "stat", "stat_label", "period", "period_label", "platform_label", "rev", "shown_label"];
   const cleanLeg = (l) => isObj(l) && LEG_TEXT.every((k) => isStr(l[k])) && own(SPORTS, l.sport) && own(PLATFORMS, l.book) && (l.side === "over" || l.side === "under") && isNum(l.line)
     && (l.shown_p == null || isNum(l.shown_p)) && (l.read_rev == null || isStr(l.read_rev)) && isStr(l.added_at) && Number.isFinite(Date.parse(l.added_at))
-    && (l.start_utc == null || isStr(l.start_utc));
+    && (l.start_utc == null || isStr(l.start_utc))
+    && (l.shown_units == null || isNum(l.shown_units)) && (l.shown_grade == null || isStr(l.shown_grade));
 
   /* ---- account slip: the workspace's saved slip. Every device merges three ways against the copy it last synced ---- */
   const T = {
@@ -492,7 +498,7 @@
     awpHs: "out",             /* the member's AWPer-headshot rule (hub Slip Studio sets it from saved prefs); the adder never suggests one while "out" */
     slipLines: "no_goblins"   /* the member's goblin rule (hub Slip Studio sets it from saved prefs); the adder suggests only lines it allows */
   };
-  const sig = () => T.legs.map((l) => [l.id, l.rev, l.read_rev, l.shown_p].join(":")).join(";") + "|" + JSON.stringify(T.types);
+  const sig = () => T.legs.map((l) => [l.id, l.rev, l.read_rev, l.shown_p, ...("shown_units" in l ? [l.shown_grade, l.shown_units] : [])].join(":")).join(";") + "|" + JSON.stringify(T.types);
   const legIds = (legs) => new Set(legs.map((l) => l.id));
   const typeOf = (e) => T.types[e.platform] || PLATFORMS[e.platform].types[0][0];
   function freshCheck() {
@@ -616,19 +622,20 @@
   const gaRow = (r) => { const s = (r && r.scout) || {}; return !!(s.ga || s.no_stake === 'grade_only' || (r && r.research_only && r.slip_ok !== true)); };
   const gaBlocked = (r) => gaGuards() && gaRow(r);
   function addRefusal(rec, side) {
-    if (rec.scout?.ga && rec.slip_ok === false && rec.manual_track !== true) return 'Model grade only. This line is excluded from slips.';
+    const open = layerLeg(rec);                /* et-1: the every-line layer's grade is a slip pick; each older reason below stays for every other row */
+    if (!open && rec.scout?.ga && rec.slip_ok === false && rec.manual_track !== true) return 'Model grade only. This line is excluded from slips.';
     if (R.boards[rec.sport]?.refreshFailed || R.boards[rec.sport]?.error)
       return "Rechecking this line. Try again when the board reconnects.";
-    if (rec.inventory_only) return 'Line for research only. No tracked slip for this market.';
-    if (rec.scout?.chance_withheld && (rec.sport === 'soccer' || rec.sport === 'tennis'))
+    if (!open && rec.inventory_only) return 'Line for research only. No tracked slip for this market.';
+    if (!open && rec.scout?.chance_withheld && (rec.sport === 'soccer' || rec.sport === 'tennis'))
       return rec.scout.hold?.reason || 'This line is available for research only.';
-    if (rec.scout?.reliability && rec.scout.hold?.reason) return rec.scout.hold.reason;
-    if (rec.research_only && !rec.slip_ok && rec.sport === 'dota') return 'View only.';     /* dw-1211: Dota letters are live; never "needs a released forecast" */
-    if (rec.research_only && !rec.slip_ok && rec.manual_track !== true) return 'This prop has verified history; tracked slips need a released forecast and settlement rules.';
+    if (!open && rec.scout?.reliability && rec.scout.hold?.reason) return rec.scout.hold.reason;
+    if (!open && rec.research_only && !rec.slip_ok && rec.sport === 'dota') return 'View only.';     /* dw-1211: Dota letters are live; never "needs a released forecast" */
+    if (!open && rec.research_only && !rec.slip_ok && rec.manual_track !== true) return 'This prop has verified history; tracked slips need a released forecast and settlement rules.';
     if (started(rec)) return `${startWord(rec)} at ${when(rec.event.start_utc)}.`;
     if (!slipOffer(rec)) return `${rec.offer.platform_label} is shown for comparison. Slips cover PrizePicks and Underdog.`;
     if (oneSided(rec)) return oneSidedNote(rec);
-    if (rec.sport==='soccer' && rec.offer.platform==='underdog' && (!rec.offer.over.offered || !rec.offer.under.offered)) return 'One side offered. Open this line in Underdog instead.';
+    if (!open && rec.sport==='soccer' && rec.offer.platform==='underdog' && (!rec.offer.over.offered || !rec.offer.under.offered)) return 'One side offered. Open this line in Underdog instead.';
     if (!side) return "Choose a side first.";
     if (!rec.offer[side]?.offered) return `${cap(side)} is not offered on ${rec.offer.platform_label}.`;
     if (held(rec)) return "The grade on this line is held.";
@@ -1332,11 +1339,20 @@
      the saved letter is not repeated, since it may since have been held; the side and the saved chance stay. Lean stays Lean. */
   /* pb-2: a leg's printed chance - the live record's printed chance while its raw chance is still the saved one, else the saved
      display copy (shown_d, excl_push legs only), else the saved raw chance */
+  /* et-1: what the slip prints for a line the every-line layer graded: the server's own numbers once its check passed (current.shown),
+     until then the ones on the board when it was added. A check that found another grade says so under the pick, with its swap. */
+  function layerShown(l) {
+    if (!("shown_units" in l)) return null;
+    const c = freshCheck()?.legs?.[l.id], s = c && c.ok && c.current && c.current.shown;
+    return s ? { grade: s.grade, units: s.units, side: s.side, p: s.p } : { grade: l.shown_grade, units: l.shown_units, side: l.shown_side || l.side, p: l.shown_p };
+  }
   function legPrinted(l) {
     const r = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id)), now = r && r.event.id === l.event_id ? chanceOf(r, l.side) : null;
     /* combined-1204 fix 1c: a draft (untracked) leg is a current surface - its line held since it was added prints no chance
        (not the saved one); tracking it is refused (check_leg). Tracked receipts keep theirs ("Model estimate when tracked"). */
     if (r && r.event.id === l.event_id && r.scout && r.scout.chance_withheld) return null;
+    const seen = layerShown(l);
+    if (seen) return seen.p;
     if (isNum(now) && isNum(l.shown_p) && Math.abs(now - l.shown_p) < 1e-9) return printedChanceOf(r, l.side);
     return isNum(l.shown_d) ? l.shown_d : l.shown_p;
   }
@@ -1360,6 +1376,8 @@
     return !!(r && r.event.id === l.event_id && r.scout && r.scout.chance_withheld);
   }
   function legLabel(l) {
+    const seen = layerShown(l);
+    if (seen) return seen.side !== l.side ? `Grader side is ${cap(seen.side)}` : seen.grade && seen.grade !== "Lean" ? `${seen.grade} ${cap(l.side)}` : `Lean ${cap(l.side)}`;
     const r = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id));
     if (r && r.event.id === l.event_id) return verdictText(r, l.side);
     return /^[A-F][+-]? /.test(l.shown_label) ? cap(l.side) : l.shown_label;
@@ -1370,14 +1388,16 @@
     const below = leg2 && leg2.below, need2 = below ? `<p class="u-below">Below the ${pct(leg2.need)} each leg needs</p>` : "";
     const problems = c && !c.ok ? `<div class="u-problems">${c.problems.map((p) => `<p>${esc(p.text)}${p.swap ? ` <button class="u-btn" type="button" data-u="swap" data-id="${esc(l.id)}">Use current offer</button>` : ""}${p.retry ? ` <button class="u-btn" type="button" data-u="check">Check again</button>` : ""}</p>`).join("")}</div>` : "";
     const label = legLabel(l), against = /^(?:Grader|Scout) side/.test(label), read = against || legWithheld(l) ? esc(label) : `${esc(label)} ${pct(legPrinted(l))}`;
+    const seen = layerShown(l), stake = seen && !against && seen.units ? seen.units : null, plain = stake != null && !document.documentElement.dataset.uiV3 ? ` · Stake ${esc(stake)}U` : "";     /* the v3 slip draws the stake itself (slips.js legStake) */
+    const noResult = c && c.ok && c.current && c.current.no_result ? `<div class="u-leg-notes"><p>${esc(c.current.no_result)}</p></div>` : "";
     const notes = legNotes(l), adv = T.advice && T.advice.sig === sig() ? T.advice.legs[l.id] : null, rep = adv && adv.replacement;
     const noteHtml = notes.length ? `<div class="u-leg-notes">${notes.map((t) => `<p>${esc(t)}</p>`).join("")}</div>` : "";
     const advHtml = adv && (adv.band || rep) ? `<p class="u-leg-advice">${adv.band ? esc(adv.band) + "." : ""}${rep ? ` ${adv.in_pool ? "Ranks higher here" : "Best replacement"}: ${esc(rep.player)} ${cap(rep.side)} ${esc(rep.line)} ${esc(rep.stat_label)}, ${esc(rep.period_label)} · ${pct(rep.p)}<button class="u-btn" type="button" data-u="replace" data-id="${esc(l.id)}">Swap in</button>` : ""}</p>` : "";
     const lr = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id)), lt = l.line_type || (lr && lr.market.line_type);
-    return `<div class="u-leg${c && !c.ok ? " bad" : ""}${below ? " u-leg-below" : ""}${FACE_LG[l.sport] ? " u-leg-face" : ""}"><span class="u-leg-index" aria-hidden="true">${String(position).padStart(2,'0')}</span><span class="u-leg-name"${HUB && qol() ? ` role="button" tabindex="0" data-hub="slip-card" data-id="${esc([l.sport, l.book, l.row_id].join("|"))}" aria-label="Open the card for ${esc(l.player)}"` : ""}>${legFace(l, 28)}${esc(l.player)}<i>${esc(SPORTS[l.sport])}</i></span>
+    return `<div class="u-leg${c && !c.ok ? " bad" : ""}${below ? " u-leg-below" : ""}${FACE_LG[l.sport] ? " u-leg-face" : ""}"${stake != null ? ` data-stake="${esc(stake)}"` : ""}><span class="u-leg-index" aria-hidden="true">${String(position).padStart(2,'0')}</span><span class="u-leg-name"${HUB && qol() ? ` role="button" tabindex="0" data-hub="slip-card" data-id="${esc([l.sport, l.book, l.row_id].join("|"))}" aria-label="Open the card for ${esc(l.player)}"` : ""}>${legFace(l, 28)}${esc(l.player)}<i>${esc(SPORTS[l.sport])}</i></span>
       <span class="u-leg-pick">${cap(l.side)} <b>${esc(l.line)}</b> ${esc(l.stat_label)} · ${esc(l.period_label)}${lineKindHtml(l.book, lt)}</span>
-      <span class="u-leg-meta">${read}${evText}${safeBookLink(link,l.book) ? ` · <button class="u-btn" data-u="open-leg" data-id="${esc(l.id)}">Open this line</button>` : ""}${R.me?.features?.build_modes && document.getElementById("hub-studio-section") && lr && lr.scout?.side === l.side && !legWithheld(l) && !started(lr) && buildable(lr) ? ` · <button class="u-btn" type="button" data-hub="build-around" data-id="${esc([l.sport, l.book, l.row_id].join("|"))}">Build around this</button>` : ""}</span>
-      <button class="u-x" type="button" aria-label="Remove ${esc(l.player)} ${cap(l.side)} ${esc(l.line)}" data-u="leg-x" data-id="${esc(l.id)}">${X_ICON}</button>${need2}${noteHtml}${advHtml}${problems}</div>`;
+      <span class="u-leg-meta">${read}${plain}${evText}${safeBookLink(link,l.book) ? ` · <button class="u-btn" data-u="open-leg" data-id="${esc(l.id)}">Open this line</button>` : ""}${R.me?.features?.build_modes && document.getElementById("hub-studio-section") && lr && lr.scout?.side === l.side && !legWithheld(l) && !started(lr) && buildable(lr) ? ` · <button class="u-btn" type="button" data-hub="build-around" data-id="${esc([l.sport, l.book, l.row_id].join("|"))}">Build around this</button>` : ""}</span>
+      <button class="u-x" type="button" aria-label="Remove ${esc(l.player)} ${cap(l.side)} ${esc(l.line)}" data-u="leg-x" data-id="${esc(l.id)}">${X_ICON}</button>${need2}${noteHtml}${noResult}${advHtml}${problems}</div>`;
   }
   /* an entry that only needs more picks is in progress, not refused: its size and two-team rules read as the next step, in
      neutral text; red stays for real conflicts. null = at least one problem is a real conflict (or a leg did not pass). */
@@ -1443,13 +1463,15 @@
     return out;
   }
   const moveRow = (m, cols, cls) => (m ? `<tr class="${cls || "u-moved"}"><td colspan="${cols}">${moveHtml(m)}</td></tr>` : "");
+  /* et-1: a pick no box score carries says so from the start of its game on; it is never a pending pick without an end */
+  const noScore = (r) => !!r.no_result && r.status === "pending" && Date.parse(r.start_utc) <= serverNow();
   function receiptHtml(r) {
-    const st = r.status, open = T.openPick === r.id, scoutSide = cap(r.scout_side || ""), against = r.scout_side && r.side !== r.scout_side;
+    const st = noScore(r) ? "none" : r.status, open = T.openPick === r.id, scoutSide = cap(r.scout_side || ""), against = r.scout_side && r.side !== r.scout_side;
     const read = `${r.grade || (r.hold === "Research estimate" ? "Model estimate" : r.hold) || (r.research ? "Model estimate" : "Lean")} ${scoutSide}`.trim();   /* sweep-1212: a receipt frozen before it keeps the old hold label; printed in the approved wording */
     const kv = [[r.chance_label || "Model estimate when tracked", r.displayed_p == null ? "None saved for this side" : pct(r.displayed_p)], ["Grader read", read],
       ...("units_model" in r && r.units != null && scoutSide ? [["Grader stake", `${r.units}U on ${scoutSide}`]] : []),   /* ua-1 receipts: the stake shown when tracked */
       ...(against ? [["Your side", `${cap(r.side)}, against Grader`]] : []),
-      ["Projection", r.projection == null ? "--" : tenth(r.projection)], ["Book", r.platform_label], ["Tracked", when(r.tracked_at)], ["Receipt", r.id]];
+      ["Projection", r.projection == null ? "--" : tenth(r.projection)], ["Book", r.platform_label], ...(r.no_result ? [["Result", r.no_result]] : []), ["Tracked", when(r.tracked_at)], ["Receipt", r.id]];
     const body = open ? `<div class="u-pick-body"><dl class="u-kv">${kv.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl><ol class="u-time">${(r.timeline || []).map((t) => `<li><time>${esc(when(t.at))}</time>${esc(t.text)}</li>`).join("")}</ol></div>` : "";
     return `<article class="u-pick${FACE_LG[r.sport] ? " u-pick-face" : ""}"><button type="button" aria-expanded="${open}" data-u="pick" data-id="${esc(r.id)}">${faceHtml(r.sport, { key: r.nick, name: r.player, team: r.team, size: 32 })}<span><b>${esc(r.player)} ${cap(r.side)} ${esc(r.line)}</b><small>${esc(SPORTS[r.sport] || "")} · ${esc(r.stat_label)} · ${esc(r.period_label)}${r.platform === "prizepicks" ? " · " + lineKind(r.platform, r.line_type) : ""} · ${esc(r.matchup)}</small>${r.line_move ? `<small class="u-move">${moveHtml(r.line_move)}</small>` : ""}</span><span class="u-st ${esc(st)}">${esc(STATUS[st] || st)}${r.final != null ? ` ${esc(r.final)}` : ""}</span></button>${body}</article>`;
   }
@@ -2346,7 +2368,7 @@
       }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
       HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        research, researchDoc, cachedResearch, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, gaRow, gaBlocked, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        research, researchDoc, cachedResearch, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, layerLeg, noScore, gaRow, gaBlocked, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     // Let the hub claim its routes first. The classic summary can then load

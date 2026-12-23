@@ -28,7 +28,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "
 // upgrade.js: the raw chance and the print helpers, as written
 const helpers = [block(up, "  const chanceOf = (rec, side) =>", ";\n"), block(up, "  const shownBasis = (rec) =>", "};\n"),
                  block(up, "  const printedChanceOf = (rec, side) =>", "};\n"), block(up, "  const printedSide = (rec) =>", "};\n"),
-                 block(up, "  const chanceNote = (rec) =>", "};\n"), block(up, "  function legPrinted(l) {", "\n  }\n")].join("");
+                 block(up, "  const chanceNote = (rec) =>", "};\n"), block(up, "  function layerShown(l) {", "\n  }\n"), block(up, "  function legPrinted(l) {", "\n  }\n")].join("");
 const U = new Function("pct", "isNum", "R", "offerKey", helpers + "\nreturn {chanceOf, printedChanceOf, chanceNote, legPrinted};");
 // every other hub helper is a stub (returns ""): only the chance, the grade chip and the side words matter here
 const stub = new Proxy({}, {has: (t, k) => !(k in globalThis), get: (t, k) => (k === Symbol.unscopables ? undefined : t[k] !== undefined ? t[k] : () => "")});
