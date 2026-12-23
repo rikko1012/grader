@@ -276,6 +276,20 @@ def test_a_long_figure_keeps_clear_of_the_next_one(browser, v3, width):
         c.close()
 
 
+@pytest.mark.parametrize("width", [320, 351, 360, 390, 402, 700])
+def test_the_stake_is_whole_on_every_phone(browser, v3, width):
+    """at 360 px a card read "Stake 0...", and so did the smaller cards of a player's other props at every width"""
+    c, p = nba(browser, v3, width)
+    try:
+        for sub in (False, True):
+            gap = p.evaluate("""sub=>{const t=[...document.querySelectorAll('tr.pg-card')].find(t=>/0\\.5U/.test(t.querySelector('.pc-stake')?.textContent||'')&&!t.matches('.pc-is-lean'));t.classList.toggle('is-sub',sub);
+              const s=t.querySelector('.pc-stake'),r=document.createRange();r.selectNodeContents(s);
+              return Math.round((t.querySelector('.h-c-scout>.pc-n').getBoundingClientRect().left-r.getBoundingClientRect().right)*10)/10}""", sub)
+            assert gap >= 3, (sub, gap)
+    finally:
+        c.close()
+
+
 def test_the_card_is_short_and_two_and_a_half_fit_the_first_screen(browser, v3):
     c, p = nba(browser, v3, 402)
     try:
