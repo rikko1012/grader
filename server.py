@@ -3337,6 +3337,7 @@ def memprof(action):
         out["growth"] = [{"mb": round(d.size_diff / 1e6, 2), "count": d.count_diff,
                           "where": [f"{f.filename.rsplit('/', 1)[-1]}:{f.lineno}" for f in d.traceback][:8]}
                          for d in diff[:30]]
+    gc.unfreeze()                                 # short_turns puts what is there aside once a minute; an admin's look counts it too
     out["objects"] = Counter(type(o).__name__ for o in gc.get_objects()).most_common(20)
     return out
 
@@ -3348,6 +3349,7 @@ def _scan_exceptions():
     import concurrent.futures
     import gc
     from collections import Counter
+    gc.unfreeze()                                 # see memprof()
     objs = gc.get_objects()
     futs = [o for o in objs if isinstance(o, (concurrent.futures.Future, asyncio.Future))]
     excs = [o for o in objs if isinstance(o, BaseException) and o.__traceback__ is not None]
@@ -8353,6 +8355,7 @@ if __name__ == "__main__":
     apply_default_flags()
     apply_container_cache_limits()
     __import__("hs_cache").install()                 # headshot distributions kept in memory, same numbers; rollback SCOUT_HS_CACHE=0
+    __import__("short_turns").start()                 # turns-1223 (SCOUT_TURNS=0 = as before): no thread holds the others up for a second
     __import__("membudget").tune_allocator()          # before any thread starts (2026-10-18 out-of-memory fix)
     threading.Thread(target=warm_start, daemon=True, name="warm-start").start()
     threading.Thread(target=board_forever, daemon=True, name="underdog-board").start()
