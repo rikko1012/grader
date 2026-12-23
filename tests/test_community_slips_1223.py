@@ -31,14 +31,22 @@ NAMES = {"jordan": "jordan smith", "mail": "jordan@example.com", "upper": "MCKEN
 ROUTE = "community-slips"
 
 
+def signed_in(cookie):
+    """As whop_auth.session answers: "name" is the Whop username, "first" the first word of a real name, there only when the profile had one."""
+    if not cookie or not cookie.startswith("good-"):
+        return None
+    user = cookie[5:]
+    first = NAMES.get(user, "Tester Person").split()[:1]
+    return {"user": user, "name": "handle" + user, "ok": user != "lapsed", **({"first": first[0]} if first else {})}
+
+
 @pytest.fixture
 def fx(env, monkeypatch):
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     for k in ("SCOUT_COMMUNITY_SLIPS", "SCOUT_RESEARCH_1220"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("SPORTS_UI_ALLOW", server.sports_allow_id("owner"))
-    monkeypatch.setattr(whop_auth, "session", lambda v: {"user": v[5:], "name": NAMES.get(v[5:], "Tester Person"), "ok": v[5:] != "lapsed"}
-                        if v and v.startswith("good-") else None)
+    monkeypatch.setattr(whop_auth, "session", signed_in)
     cs.reset()
     assert get(env, "board")[0] == 200
     return env
@@ -212,6 +220,46 @@ def test_one_app_per_slip_seven_picks_and_junk_are_refused(fx):
         assert say(fx, "preview", legs=bad)[0] == 400, bad
 
 
+BUSY = {"error": "board", "message": "The board did not answer just now. Try again in a moment."}
+
+
+def both(fx, ls, proof):
+    """preview and share of the same picks."""
+    return [say(fx, "preview", legs=ls), say(fx, "share", legs=ls, proof=proof)]
+
+
+@pytest.mark.parametrize("how", ["stale", "failed", "old"])
+def test_a_board_that_was_not_read_just_now_is_not_shared_from(fx, monkeypatch, how):
+    """The slip builder's own recheck refuses the same picks at that moment; Community must not call an hour-old line "on the board now"."""
+    import distinct_api
+    ls, pp = legs(fx, *PAIR), legs(fx, *PAIR, app="prizepicks")
+    proof = say(fx, "preview", legs=ls)[1]["proof"]
+    real_payload, real_board = fx.payload, distinct_api.board
+    if how == "stale":                                                                      # Underdog was last read an hour ago
+        monkeypatch.setattr(server, "board_payload", lambda book="underdog": dict(real_payload(book), **({"updated": time.time() - 3600} if book == "underdog" else {})))
+    elif how == "failed":
+        monkeypatch.setattr(server, "board_payload", lambda book="underdog": dict(real_payload(book), **({"error": "down"} if book == "underdog" else {})))
+    else:                                                                                   # every rebuild has failed for a while
+        monkeypatch.setattr(distinct_api, "board", lambda *a, **k: (lambda b, s: (b, dict(s, at=time.time() - wa.SNAP_MAX_AGE_S - 5)))(*real_board(*a, **k)))
+    fresh()
+    assert both(fx, ls, proof) == [(503, BUSY)] * 2 and db(fx, "SELECT COUNT(*) FROM slips") == [(0,)]
+    assert say(fx, "preview", "u2", legs=pp)[0] == (503 if how == "old" else 200)           # PrizePicks did answer: its slips go on
+    monkeypatch.setattr(server, "board_payload", real_payload)
+    monkeypatch.setattr(distinct_api, "board", real_board)
+    fresh()
+    assert [r[0] for r in both(fx, ls, proof)] == [200, 200]                                # the board is back: the same proof still holds
+
+
+def test_each_sport_keeps_the_limits_of_its_own_slip_check():
+    now, ok = 1e9, {"state": "ok"}
+    for sport, limit in (("cs2", wa.SNAP_MAX_AGE_S), ("lol", 120), ("nba", 120), ("nfl", 120), ("dota", 120), ("soccer", 120), ("tennis", 120), ("wnba", 120), ("cod", 120)):
+        said = lambda feeds, age=1: bool(cs._answered(sport, "underdog", {"at": now - age, "feeds": feeds}, now))
+        assert said({"underdog": ok}, limit) and not said({"underdog": ok}, limit + 1), sport
+        assert not any(said({"underdog": {"state": s}, "prizepicks": ok}) for s in ("stale", "failed", "loading")), sport
+        assert said({"underdog": {"state": "empty"}}) and said({"prizepicks": ok}) is (sport == "lol"), sport
+    assert not cs._answered("nba", "underdog", {"feeds": {"underdog": ok}}, now)            # no read time at all
+
+
 def test_what_was_read_is_what_is_posted(fx):
     ls = legs(fx, *PAIR)
     st, pre = say(fx, "preview", legs=ls)
@@ -241,6 +289,75 @@ def test_first_name_rules(fx, user, shown):
     assert st == 200 and pre["first"] == shown and re.fullmatch(r"Member \d{4,6}", pre["name"])
     share(fx, user, first=True)
     assert feed(fx, "u2")["slips"][0]["by"] == (shown or pre["name"])
+
+
+@pytest.mark.parametrize("name, shown", [
+    ("Nazir", "Nazir"), ("NAZIM", "Nazim"), ("nazia k", "Nazia"), ("shital", "Shital"), ("Harshit Rao", "Harshit"),         # real first names
+    ("José", "José"), ("Jose\u0301", "José"), ("ŁUKASZ", "Łukasz"), ("Søren", "Søren"), ("Nguyễn", "Nguyễn"), ("İSMAİL", "İsmail"), ("McKenna", "McKenna"),
+    ("Ｊｏｒｄａｎ", "Jordan"),                                                                # full-width letters are the letters they stand for
+    ("Аnna", None), ("Jоrdan", None), ("Ιvan", None), ("Иван", None), ("李雷", None), ("ɑnna", None),      # Cyrillic А and о, Greek Ι: they look like Latin letters
+    ("Ａｄｍｉｎ", None), ("Ádmin", None), ("Admín", None), ("ówner", None), ("Štaff", None),                          # a reserved word in disguise
+    ("TheAdmin", None), ("Administrators", None), ("PropGraderTeam", None), ("Graderbot", None), ("ScoutJay", None), ("Supporter", None), ("OfficialJay", None),
+    ("Moderators", None), ("Módérator", None),
+    ("Shit", None), ("shìt", None), ("Bullshit", None), ("Shithead", None), ("NAZI", None), ("Názi", None), ("Neonazi", None), ("Fück", None), ("ｆｕｃｋ", None),
+    ("ß" + "a" * 15, None), ("ǰordan", None), ("a" * 16, "A" + "a" * 15), ("a" * 17, None), ("J", None), ("\ud800x", None), (None, None), ("", None)])
+def test_first_names_are_latin_letters_and_no_reserved_or_foul_word_in_disguise(name, shown):
+    """The eye reads "Аdmin" with a Cyrillic A as Admin; ß becomes two letters as a capital."""
+    assert cs.first_name(name) == shown
+    assert shown is None or (2 <= len(shown) <= 16 and shown.isalpha())
+
+
+def test_a_session_without_a_real_name_gets_no_switch_and_never_shows_the_username(fx):
+    """Everybody signed in before this release, and everybody whose Whop profile has only a username."""
+    st, pre = say(fx, "preview", "none", legs=legs(fx, *PAIR))
+    assert st == 200 and pre["first"] is None
+    share(fx, "none", first=True)                                                           # asked for all the same
+    raw = json.dumps([feed(fx, u) for u in ("none", "u2")] + [pre])
+    assert feed(fx, "u2")["slips"][0]["by"] == pre["name"] and "handle" not in raw.lower()
+    assert db(fx, "SELECT first_name FROM slips") == [(None,)]
+
+
+def sign_in(monkeypatch, profile):
+    """The real sign-in with Whop's three answers made up. -> the session cookie."""
+    class Answer:
+        status_code, text = 200, ""
+
+        def __init__(self, doc):
+            self.json = lambda: doc
+    for k, v in (("WHOP_CLIENT_ID", "app_x"), ("WHOP_API_KEY", "k"), ("SESSION_SECRET", "s")):
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(whop_auth.requests, "post", lambda *a, **k: Answer({"access_token": "t"}))
+    monkeypatch.setattr(whop_auth.requests, "get", lambda *a, **k: Answer(dict(profile, sub="user_x")))
+    monkeypatch.setattr(whop_auth, "has_access", lambda *a, **k: True)
+    url, pkce = whop_auth.start_login()
+    cookie, said = whop_auth.finish_login("code", re.search(r"[?&]state=([^&]+)", url)[1], pkce)
+    assert said == "ok"
+    return cookie
+
+
+@pytest.mark.parametrize("profile, first", [
+    ({"preferred_username": "vargofan", "name": "Jordan Smith"}, "Jordan"), ({"preferred_username": "vargofan", "name": " jordan "}, "jordan"),
+    ({"preferred_username": "jordan23", "name": "Jordan Smith"}, "Jordan"), ({"name": "Jordan Smith"}, "Jordan"),
+    ({"preferred_username": "vargofan"}, None), ({"preferred_username": "vargofan", "name": None}, None), ({"preferred_username": "vargofan", "name": ""}, None),
+    ({"preferred_username": "vargofan", "name": "VargoFan"}, None), ({"preferred_username": "@vargo_fan7", "name": "Vargofan"}, None),       # the username again
+    ({"preferred_username": "jordan", "name": "Jordan Smith"}, None), ({"name": "Vargofan"}, None),
+    ({"preferred_username": "vargofan", "name": ["Jordan"]}, None), ({"preferred_username": "vargofan", "name": "J" * 200}, None), ({}, None)])
+def test_sign_in_keeps_the_real_first_word_apart_from_the_username(monkeypatch, profile, first):
+    cookie = sign_in(monkeypatch, profile)
+    s = whop_auth.session(cookie)
+    assert s == {"user": "user_x", "name": profile.get("preferred_username") or profile.get("name") or "", "ok": True, **({"first": first} if first else {})}
+    chk = whop_auth._unsign(cookie)["chk"] + whop_auth.PAID_RECHECK_S + 5                    # later the cookie is renewed: the field stays
+    monkeypatch.setattr(whop_auth.time, "time", lambda: chk)
+    monkeypatch.setitem(whop_auth._ACCESS_CACHE, "user_x", (chk, True))
+    again = whop_auth.session(whop_auth.session(cookie)["renew"][0])
+    assert (again.get("first"), again["name"]) == (first, s["name"])
+
+
+@pytest.mark.parametrize("off", ["SCOUT_COMMUNITY_SLIPS", "SCOUT_RESEARCH_1220"])
+def test_with_community_off_the_session_cookie_is_the_one_of_before(monkeypatch, off):
+    monkeypatch.setenv(off, "0")
+    s = whop_auth._unsign(sign_in(monkeypatch, {"preferred_username": "vargofan", "name": "Jordan Smith"}))
+    assert list(s) == ["u", "n", "exp", "chk", "ok"] and s["n"] == "vargofan"
 
 
 def test_the_default_name_is_a_kept_random_number(fx):
@@ -339,6 +456,57 @@ def test_the_owner_restores_and_removes_and_old_reports_do_not_hide_again(fx):
     st, adm = call(fx, "GET", f"/admin/community.json?token={ADMIN}")
     assert st == 200 and adm["removed"] == 1 and adm["hidden_by_reports"] == 1 and {r["id"] for r in adm["reported"]} == {a, b}
     assert call(fx, "GET", "/admin/community.json?token=nope")[0] != 200
+
+
+@pytest.mark.parametrize("path, words", [("reports", "This slip is hidden after reports and cannot be shared again."),
+                                         ("owner", "This slip was removed by the owner and cannot be shared again.")])
+def test_a_slip_taken_away_stays_away_when_its_author_deletes_it_and_shares_the_same_picks(fx, path, words):
+    def again():
+        ls = list(reversed(legs(fx, *PAIR)))                                                # the same picks in another order
+        return say(fx, "share", legs=ls, proof=say(fx, "preview", legs=ls)[1]["proof"])
+    a = share(fx, first=True)
+    if path == "reports":
+        for u in ("u2", "u3", "u4"):
+            say(fx, "report", u, slip=a, reason="spam")
+    else:
+        assert say(fx, "remove", "owner", slip=a)[0] == 200
+    assert again() == (403, {"error": "held", "message": words})
+    assert say(fx, "delete", slip=a)[0] == 200 and feed(fx, "u1", "?view=mine")["slips"] == []          # a member may always delete
+    for _ in range(2):
+        assert again() == (403, {"error": "held", "message": words})
+        cs.reset()                                                                          # also after a release: it is in the file
+    rebuild()
+    assert [ids(feed(fx, u)) for u in ("u1", "u2", "u9")] == [[], [], []] and db(fx, "SELECT COUNT(*) FROM slips") == [(0,)]
+    (member, same, state, until), = db(fx, "SELECT * FROM kept_away")
+    assert member == wa.member_key("whop:u1") and re.fullmatch(r"[0-9a-f]{32}", same) and state == path and until > time.time()   # no pick, no name
+    share(fx, "u2")                                                                         # the picks themselves are free for everybody else
+    share(fx, picks=(("brandr", "under"), ("orlo", "over")))
+    db(fx, "UPDATE kept_away SET last_lock = ?", time.time() - 1, write=True)               # its games have started: the marker has ended
+    assert again()[0] == 200
+    b = share(fx, "u3")
+    assert say(fx, "delete", "u3", slip=b)[0] == 200 and db(fx, "SELECT * FROM kept_away") == []         # an ended marker is not stored for ever
+
+
+@pytest.mark.parametrize("odd", [["spam"], {"a": 1}, [], None, True, 7, 1e300, "", "\ud800", "\udc00abc", "a\x00b", "x" * 300, "' OR 1=1 --"])
+def test_an_odd_value_gets_a_clean_refusal_and_changes_nothing(fx, odd):
+    a, ls = share(fx), legs(fx, *PAIR)
+    rows = db(fx, "SELECT * FROM slips")
+    st, out = say(fx, "report", "u2", slip=a, reason=odd)
+    assert (st, out) == (400, {"error": "reason", "message": "Choose a reason."})
+    for action, user in (("report", "u2"), ("like", "u2"), ("hide_member", "u2"), ("delete", "u1"), ("remove", "owner"), ("restore", "owner")):
+        st, out = say(fx, action, user, slip=odd, reason="spam")
+        assert (st, out) == (404, {"error": "gone", "message": "This slip is no longer shared."}), action
+    assert say(fx, odd, slip=a)[0] == 400                                                   # the action itself
+    for body in ({"legs": odd}, {"legs": [odd, odd]}, {"legs": [dict(ls[0], id=odd), ls[1]]}, {"legs": [dict(ls[0], side=odd), ls[1]]},
+                 {"legs": [dict(ls[0], sport=odd), ls[1]]}, {"legs": [dict(ls[0], app=odd), ls[1]]}):
+        assert say(fx, "preview", **body)[0] == 400 and say(fx, "share", **body)[0] == 400, body
+    assert say(fx, "share", "u2", legs=ls, proof=odd)[0] == 409
+    assert db(fx, "SELECT * FROM slips") == rows and db(fx, "SELECT COUNT(*) FROM reports") == [(0,)] and ids(feed(fx, "u2")) == [a]
+
+
+def test_a_slip_nobody_took_away_can_be_deleted_and_shared_again(fx):
+    a = share(fx)
+    assert say(fx, "delete", slip=a)[0] == 200 and db(fx, "SELECT * FROM kept_away") == [] and share(fx) != a
 
 
 def test_hide_this_member_hides_all_their_slips_for_me_only(fx):
@@ -563,6 +731,32 @@ def bank(monkeypatch, fx):
         return 200, json.dumps({"slips": [{"platform": "prizepicks", "legs": [leg("vargo"), leg("orlo")]}, {"platform": "prizepicks", "legs": [leg("brandr"), leg("orlo")]}]}).encode()
     monkeypatch.setattr(wa, "_generate", fake)
     return built
+
+
+@pytest.mark.parametrize("name", ["", "   ", None])
+def test_a_board_row_without_a_name_is_refused_and_does_not_break_the_tab(fx, monkeypatch, name):
+    """Feeds do send one now and then. It cannot go on a slip, and one such row must not take Community away from everybody."""
+    import distinct_api
+    bank(monkeypatch, fx)
+    assert get(fx, BUILD)[0] == 200                                                         # Prop Grader's slip: vargo and orlo
+    a, b = share(fx, "u3"), share(fx, "u4", picks=(("brandr", "under"), ("raiko", "over")))
+    ls = legs(fx, *PAIR)
+    real = distinct_api.board
+
+    def board(*args, **kw):
+        held, snap = real(*args, **kw)
+        for r in held.by_offer.values():
+            if r["player"].get("name") == "vargo":
+                r["player"]["name"] = name
+        return held, snap
+    monkeypatch.setattr(distinct_api, "board", board)
+    rebuild()
+    for action in ("preview", "share"):
+        st, out = say(fx, action, legs=ls, proof="x")
+        assert (st, out["message"]) == (422, "Pick 1: this line is not on the board now.") and out["problems"][0]["player"] is None
+    d = feed(fx)
+    assert ids(d) == [b, a] and [l["player"] for l in d["slips"][1]["legs"]] == ["vargo", "orlo"]
+    assert [l["player"] for l in d["ours"]["legs"]] == ["brandr", "orlo"]                   # the next remembered slip whose rows are whole
 
 
 def test_the_first_card_is_auto_builds_top_slip_and_no_visit_builds_one(fx, monkeypatch):

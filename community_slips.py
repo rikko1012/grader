@@ -8,10 +8,14 @@ or a combination the slip builder refuses is refused by name, so a slip that say
 "preview" returns the slip as others will see it with a proof; "share" must send the same proof back, so what was read is what is posted.
 
 Privacy. No text field. The name on a slip is "Member 4821" (a random number kept for that member, derived from nothing) or, when the
-member switches it on for that slip, the first word of their Whop name if it is letters only. Member keys never leave this module.
+member switches it on for that slip, the first word of the name in their Whop profile if it is letters only. Never their Whop username: the
+session keeps the two apart (whop_auth.finish_login), and one signed before that has no first word, so no switch until the next sign-in.
+Member keys never leave this module.
 
 Safety. A report hides the slip for that member at once; three different members hide it for everyone until the owner looks. "Hide this
-member" hides all of their slips for me. A member deletes their own slip for real. The owner removes and restores.
+member" hides all of their slips for me. A member deletes their own slip for real. The owner removes and restores. A slip that was hidden
+or removed cannot come back by deleting it and sharing the same picks again: until its last game starts a marker (kept_away: the member,
+the hash of the picks, why, until when) stands in its place. It holds nothing of the slip itself.
 
 Load (~700 members). One shared copy of the open slips, rebuilt at most every FEED_TTL seconds by one request while the others read the
 copy before it; each card is one kept piece of JSON. A member's own part (liked, hidden, reported) is one indexed read kept a minute and
@@ -30,6 +34,7 @@ import secrets
 import sqlite3
 import threading
 import time
+import unicodedata
 from collections import OrderedDict
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -62,6 +67,8 @@ OURS_RETRY = 600.0
 BUILD_TOP = 20                  # slips remembered of one Auto-build answer
 ANSWERS_BYTES = 4 * 1024 * 1024 # compressed answers kept ready, all members together
 WRITE_WAIT = 5.0
+BOARD_AGE = 120.0               # an older board is not shared from: each sport's own slip check refuses it (CS2: workspace_api.SNAP_MAX_AGE_S)
+LISTED = ("nba", "nfl")         # sports whose board members read with the apps' newest lists over it (workspace_listings)
 REASONS = (("name", "Offensive name"), ("fake", "Pretends to be someone else"), ("spam", "Spam"), ("other", "Something else"))
 PRIVATE = {"Cache-Control": "private, no-store"}
 
@@ -80,6 +87,8 @@ CREATE INDEX IF NOT EXISTS reports_member ON reports(member, at);
 CREATE TABLE IF NOT EXISTS hidden(member TEXT NOT NULL, author TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(member, author)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS shares(member TEXT NOT NULL, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS shares_member ON shares(member, at);
+CREATE TABLE IF NOT EXISTS kept_away(member TEXT NOT NULL, same TEXT NOT NULL, state TEXT NOT NULL, last_lock REAL NOT NULL,
+  PRIMARY KEY(member, same)) WITHOUT ROWID;
 """
 FEED_SQL = """SELECT s.id, s.member, s.created, s.first_name, s.app, s.sports, s.last_lock, s.state, s.legs, p.number,
   (SELECT COUNT(*) FROM likes l WHERE l.slip = s.id) AS likes, (SELECT COUNT(*) FROM likes l WHERE l.slip = s.id AND l.at > ?) AS today
@@ -245,19 +254,29 @@ def _leave(st, sid):
 
 _NOT_A_NAME = frozenset("admin administrator anonymous bot grader prop props propgrader owner mod moderator official support staff team "
                         "scout whop onetime member members user guest null none system http https www discord telegram whatsapp instagram "
-                        "prizepicks underdog".split())
-_FOUL = re.compile(r"fuck|shit|cunt|nigg|fagg|rapist|nazi|hitler|whore|slut|penis|vagin|pussy|bitch|asshole|porn|pedo|molest|retard")
+                        "prizepicks underdog "
+                        "shit shits shitty shithead shitface bullshit dipshit nazi nazis neonazi".split())      # whole words: Shital and Nazir are names
+_NEVER = re.compile(r"admin|grader|scout|support|official|moderator"
+                    r"|fuck|cunt|nigg|fagg|rapist|hitler|whore|slut|penis|vagin|pussy|bitch|asshole|porn|pedo|molest|retard")
+_PLAIN = str.maketrans({"\u00df": "ss", "\u00e6": "ae", "\u0153": "oe", "\u00f8": "o", "\u0111": "d", "\u00f0": "d", "\u00fe": "th", "\u0142": "l",
+                        "\u0131": "i", "\u014b": "n", "\u0127": "h", "\u0167": "t", "\u0259": "e"})       # Latin letters that are no letter + accent
+
+
+def _plain(w):
+    """The word as an eye reads it: lower case, without accents. "" when a letter of it is not a Latin one (a Cyrillic A looks the same)."""
+    out = "".join(c for c in unicodedata.normalize("NFKD", w.lower()) if not unicodedata.combining(c)).translate(_PLAIN)
+    return out if re.fullmatch("[a-z]+", out) else ""
 
 
 def first_name(name):
-    """The first word of the name the member's account already has, or None. Checked, never repaired: a word with a digit, an @, a dot
-    or anything else that is not a letter is not shown at all."""
-    words = str(name or "").split()
+    """The first word of the name in the member's profile, or None. Checked, never repaired: a word with a digit, an @, a dot or anything
+    else that is not a Latin letter is not shown at all, nor is a reserved or foul word, whatever accents or wide letters it wears."""
+    words = unicodedata.normalize("NFKC", str(name or "")).split()
     w = words[0] if words else ""
-    low = w.lower()
-    if not 2 <= len(w) <= 16 or not w.isalpha() or low in _NOT_A_NAME or _FOUL.search(low):
-        return None
-    return w.capitalize() if w.isupper() or w.islower() else w
+    if w.isupper() or w.islower():
+        w = w.capitalize().replace("i\u0307", "i")          # a Turkish capital I with a dot leaves its dot behind
+    plain = _plain(w) if w.isalpha() and 2 <= len(w) <= 16 else ""      # measured as it will be shown: some letters become two as a capital
+    return w if plain and plain not in _NOT_A_NAME and not _NEVER.search(plain) else None
 
 
 def _number(con, member):
@@ -328,13 +347,43 @@ def _leg(rec, side):
     lock = core.lock_of(rec)
     out = {"sport": rec.get("sport"), "id": str(of.get("offer_id")), "side": side, "line": of.get("line"),
            "kind": m.get("line_type") if m.get("line_type") in ("goblin", "demon") else None,
-           "player": str(pl.get("name") or ""), "pid": pl.get("id"), "pkey": pl.get("key"), "team": pl.get("team"), "abbr": pl.get("team_abbr"),
+           "player": str(pl.get("name") or "").strip(), "pid": pl.get("id"), "pkey": pl.get("key"), "team": pl.get("team"), "abbr": pl.get("team_abbr"),
            "opp": pl.get("opponent"), "stat": m.get("stat"), "stat_label": m.get("stat_label") or m.get("stat"), "period": m.get("period"),
            "period_label": m.get("period_label"), "event": str(ev.get("id")), "match": ev.get("label"),
            "start": _iso(start if start is not None else lock), "lock": lock, "grade": letter or ("Lean" if lean else None),
            "chance": round(chance, 6) if chance is not None else None, "units": units if core.num(units) else None,
            "grader": ours if ours and ours != side else None}
     return {k: v for k, v in out.items() if v not in (None, "")}
+
+
+def _answered(sport, app, snap, now):
+    """This board was read just now and that app's list with it, by the rules the slip builder's own recheck has (check_leg of each sport):
+    its numbers are what the app shows, not what it showed an hour ago. An app with nothing listed ("empty") did answer, and LoL's
+    board names no feed for an app whose read time it does not know."""
+    import workspace_api as wa
+    state, at = ((snap.get("feeds") or {}).get(app) or {}).get("state"), snap.get("at")
+    if state not in ("ok", "empty") and not (state is None and sport == "lol"):
+        return False
+    return core.num(at) and now - at <= (wa.SNAP_MAX_AGE_S if sport == "cs2" else BOARD_AGE)
+
+
+def _whole(leg):
+    """A pick on a slip has a player's name and a number. A board row without one of them is on no slip (_leg leaves out what is missing)."""
+    return bool(leg.get("player")) and core.num(leg.get("line"))
+
+
+def _row(board, sport, app, oid):
+    """The row members see under this offer id now, or None. NBA and NFL members read the last full board with the apps' newest lists laid
+    over it (workspace_listings): a line its app has pulled or moved since then is not there, although the board held here still has it,
+    and a line only those lists have is there to look at. Lookups only, no second board."""
+    rec = board.by_offer.get((app, oid))
+    if sport in LISTED:
+        import workspace_listings as lists
+        if rec is None:
+            return lists.now_row(sport, app, oid) if oid.startswith("i-") else None
+        if lists.gone(sport, app, oid):
+            return None
+    return rec
 
 
 def _draft(srv, acc, raw):
@@ -355,19 +404,21 @@ def _draft(srv, acc, raw):
         asked.append((sport, app, oid, side))
     if len({a[1] for a in asked}) > 1:
         raise Refused(422, "A slip is placed in one app. Share your PrizePicks and Underdog picks separately.", "two_apps")
-    app, now = asked[0][1], time.time()
-    boards = {s: _board(srv, s)[0] for s in dict.fromkeys(a[0] for a in asked)}
-    if any(b is None for b in boards.values()):
+    app = asked[0][1]
+    read = {s: _board(srv, s) for s in dict.fromkeys(a[0] for a in asked)}
+    now = time.time()                               # after the reads: one of them may have waited for a new board
+    if any(b is None or not _answered(s, app, snap, now) for s, (b, snap) in read.items()):
         raise Refused(503, "The board did not answer just now. Try again in a moment.", "board")
+    boards = {s: b for s, (b, _) in read.items()}
     legs, checks, problems = [], [], []
     for i, (sport, _, oid, side) in enumerate(asked):
-        rec = boards[sport].by_offer.get((app, oid))
+        rec = _row(boards[sport], sport, app, oid)
         leg = _leg(rec, side) if rec else None
         why = _why_not(rec, side, now) if rec else ("unknown", "this line is not on the board now.")
-        if why is None and not (leg["player"] and core.num(leg.get("line"))):
+        if why is None and not _whole(leg):
             why = ("unknown", "this line is not on the board now.")
         if why:
-            problems.append({"pick": i, "player": leg["player"] if leg else None, "code": why[0], "text": why[1]})
+            problems.append({"pick": i, "player": leg.get("player") if leg else None, "code": why[0], "text": why[1]})
             continue
         team = sq.slip_team(rec)
         legs.append(leg)
@@ -476,7 +527,7 @@ def _leg_now(leg, lines, feeds_ok, now):
     rec, state = core.resolve_leg({"sport": leg["sport"], "book": leg["app"], "row_id": leg["id"], "line": leg["line"], "event_id": leg["event"],
                                    "player_key": leg.get("pkey"), "stat": leg.get("stat"), "period": leg.get("period"),
                                    "line_type": leg.get("kind") or "standard"}, have[0], now, feeds_ok)
-    if rec is not None and core.norm((rec.get("player") or {}).get("name")) != core.norm(leg["player"]):
+    if rec is not None and core.norm((rec.get("player") or {}).get("name")) != core.norm(leg.get("player")):
         return {}
     if state == "started":
         return {"st": "started"}
@@ -484,9 +535,18 @@ def _leg_now(leg, lines, feeds_ok, now):
         return {"st": "closed"}
     if rec is None or state not in ("same", "moved"):
         return {}
-    if _why_not(rec, leg["side"], now):
-        return {"st": "closed"}
     oid = str((rec.get("offer") or {}).get("offer_id"))
+    if leg["sport"] in LISTED and _row(have[0], leg["sport"], leg["app"], oid) is None:
+        import workspace_listings as lists
+        rec = lists.now_row(leg["sport"], leg["app"], oid)          # what the app lists in its place: the same prop, there to look at
+        lock = core.lock_of(rec) if rec else None
+        if rec is None or not (rec["offer"].get(leg["side"]) or {}).get("offered") or not core.num(rec["offer"].get("line")):
+            return {"st": "closed"}
+        if lock is not None and lock <= now:
+            return {"st": "started"}
+        oid, state = str(rec["offer"]["offer_id"]), "same" if float(rec["offer"]["line"]) == float(leg["line"]) else "moved"
+    elif _why_not(rec, leg["side"], now):
+        return {"st": "closed"}
     out = {"st": "open"}
     if oid != leg["id"]:
         out["nid"] = oid
@@ -567,10 +627,13 @@ def _ours(st, lines, feeds_ok, now):
             legs = []
             for sport, oid, side, line in picks:
                 have = lines.get(sport)
-                rec = have[0].by_offer.get((app, oid)) if have else None
+                rec = _row(have[0], sport, app, oid) if have else None
                 if rec is None or core.scout_side(rec) != side or (rec.get("offer") or {}).get("line") != line or _why_not(rec, side, now):
                     break
-                legs.append(dict(_leg(rec, side), app=app))
+                leg = _leg(rec, side)
+                if not _whole(leg):
+                    break
+                legs.append(dict(leg, app=app))
             if len(legs) >= LEGS_MIN and len(legs) == len(picks):
                 c = _Card()
                 sports = list(dict.fromkeys(l["sport"] for l in legs))
@@ -846,8 +909,10 @@ def _share(a, d):
         same = _same(a.member, draft)
         row = con.execute("SELECT id, state FROM slips WHERE member = ? AND same = ? AND last_lock > ? ORDER BY created DESC LIMIT 1",
                           (a.member, same, now)).fetchone()
-        if row and row["state"]:
-            raise Refused(403, "This slip is hidden after reports and cannot be shared again.", "held")
+        away = row["state"] if row else (con.execute("SELECT state FROM kept_away WHERE member = ? AND same = ? AND last_lock > ?",
+                                                     (a.member, same, now)).fetchone() or ("",))[0]
+        if away:
+            raise Refused(403, AWAY[away], "held")
         again = bool(row)
         if not again:
             left = _left(con, a.member, now)
@@ -870,9 +935,15 @@ def _share(a, d):
     return {"ok": True, "again": again, "id": sid, "slip": json.loads(card.json)}
 
 
+AWAY = {"reports": "This slip is hidden after reports and cannot be shared again.", "owner": "This slip was removed by the owner and cannot be shared again."}
+
+
+_SLIP_ID = re.compile("[a-z0-9]{1,24}")            # as _share makes them; broken Unicode never reaches the database
+
+
 def _slip(con, d):
     sid = d.get("slip")
-    row = con.execute("SELECT id, member, state, cleared FROM slips WHERE id = ?", (sid,)).fetchone() if isinstance(sid, str) and len(sid) <= 24 else None
+    row = con.execute("SELECT id, member, state, cleared, same, last_lock FROM slips WHERE id = ?", (sid,)).fetchone() if isinstance(sid, str) and _SLIP_ID.fullmatch(sid) else None
     if row is None:
         raise Refused(404, "This slip is no longer shared.", "gone")
     return row
@@ -902,7 +973,7 @@ def _like(a, d):
 
 def _report(a, d):
     reason, now = d.get("reason"), time.time()
-    if reason not in dict(REASONS):
+    if not isinstance(reason, str) or reason not in dict(REASONS):
         raise Refused(400, "Choose a reason.", "reason")
     with _writer(a.st) as con:
         row = _slip(con, d)
@@ -942,11 +1013,17 @@ def _show_hidden(a, d):
 
 
 def _delete(a, d):
-    """The member's own slip, really deleted with its likes and reports (secure_delete overwrites the bytes)."""
+    """The member's own slip, really deleted with its likes and reports (secure_delete overwrites the bytes). One that was hidden after
+    reports or removed by the owner leaves its marker, so the same picks are not public again a tap later."""
+    now = time.time()
     with _writer(a.st) as con:
         row = _slip(con, d)
         if row["member"] != a.member:
             raise Refused(403, "Only the member who shared a slip can delete it.", "not_yours")
+        con.execute("DELETE FROM kept_away WHERE last_lock <= ?", (now,))
+        if row["state"] and row["last_lock"] > now:
+            con.execute("INSERT OR REPLACE INTO kept_away(member, same, state, last_lock) VALUES(?,?,?,?)",
+                        (row["member"], row["same"], row["state"], row["last_lock"]))
         for sql in ("DELETE FROM likes WHERE slip = ?", "DELETE FROM reports WHERE slip = ?", "DELETE FROM slips WHERE id = ?"):
             con.execute(sql, (row["id"],))
     a.st.legs.pop(row["id"], None)
@@ -996,7 +1073,8 @@ def post_slips(h, srv, q, member, scratch, name, n):
     if _too_many(h, srv, "post", member, POSTS_MIN):
         return None
     a = _Ask()
-    a.h, a.srv, a.st, a.member, a.name, a.acc, a.owner = h, srv, _state(), member, name, wa.access(h, srv, q), _is_owner(h, scratch)
+    a.h, a.srv, a.st, a.member, a.acc, a.owner = h, srv, _state(), member, wa.access(h, srv, q), _is_owner(h, scratch)
+    a.name = (h.member() or {}).get("first")         # not `name`: that one is the Whop username
     try:
         out = fn(a, d)
     except Refused as e:

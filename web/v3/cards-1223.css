@@ -138,6 +138,9 @@ html[data-theme=light] tr.pg-card.pc-is-c:not(#_#_#_#_#_){--pc-chip:#e2b453;--pc
 html[data-theme=light] tr.pg-card:not(#_#_#_#_#_) .h-star[aria-pressed=true]{color:#c08509!important}
 html[data-theme=light] tr.pg-card:not(#_#_#_#_#_) .h-add.is-on{color:#fff!important}
 
+/* community-1223 switched off (its row has no [data-community]): on a phone its old view stays inside Explore, as before the Community tab */
+@media (max-width:940px){#hub-board-section .rx-bar:not([data-community]) .rx-tabs>button[data-rid=community]{display:none!important}}
+
 /* ---- the board's head: two rows (sports and apps; views, Build, Refine, tools). Everything else opens under the tools button. ---- */
 #u-hub.h-board-mode .h-top.sc-bd-band:not(#_#_#_#_#_){position:absolute!important;width:1px!important;height:1px!important;min-height:0!important;margin:0!important;padding:0!important;overflow:hidden!important;clip-path:inset(50%)!important;border:0!important}
 #hub-board-section:not([hidden],#_#_#_#_#_){position:relative!important;display:grid!important;grid-template-columns:auto minmax(0,1fr) auto auto!important;align-items:center!important;column-gap:6px!important;

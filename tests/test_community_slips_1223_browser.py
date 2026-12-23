@@ -28,7 +28,8 @@ def site(env, monkeypatch):
         monkeypatch.setenv(k, "1")
     for k in ("SCOUT_COMMUNITY_SLIPS", "SCOUT_RESEARCH_1220"):
         monkeypatch.delenv(k, raising=False)
-    monkeypatch.setattr(whop_auth, "session", lambda v: {"user": v[5:], "name": NAMES.get(v[5:], "Tester Person"), "ok": True} if v and v.startswith("good-") else None)
+    monkeypatch.setattr(whop_auth, "session", lambda v: {"user": v[5:], "name": "handle" + v[5:], "first": NAMES.get(v[5:], "Tester Person").split()[0], "ok": True}
+                        if v and v.startswith("good-") else None)
     cs.reset()
     return env
 
