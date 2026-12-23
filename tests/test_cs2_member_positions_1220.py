@@ -94,13 +94,9 @@ def test_letter_containment_preserves_research_only(graded, monkeypatch):
 
 
 def test_map_comparison_matches_scoped_release_only(graded, monkeypatch):
-    from pathlib import Path
     import picklog
 
-    # Match the LF bytes deployed by the Linux worker even on CRLF checkouts.
-    read = Path.read_bytes
-    monkeypatch.setattr(Path, "read_bytes", lambda path: read(path).replace(b"\r\n", b"\n"))
-    assert picklog._model_version({"CS2_N0_KEEP_2400942_1215": "1"}) == release.BASE
+    assert release.BASE == picklog.MODEL_VERSION                  # a new grading version never takes the comparison off the cards
     g, o, pts = graded
     release.capture(g, o, pts)
     assert g["_map_total"]["base"] == release.BASE

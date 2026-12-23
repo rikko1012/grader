@@ -1,6 +1,7 @@
 """Put both Render services on one commit and wait until both say they run it.
 
     python scripts/release_both.py <commit>                                release
+    python scripts/release_both.py <commit> --web-only                     website files only: no restart of the sports service
     python scripts/release_both.py --web-back <commit> --sports-back <commit>    undo (the release prints this line filled in)
 
 cs2-scout deploys itself on every push to main, so the commit is pushed to main (fast-forward only, never forced). scout-sports-api
@@ -24,6 +25,7 @@ from pathlib import Path
 HEALTH = {"web": "https://cs2-scout.onrender.com/health", "sports": "https://scout-sports-api.onrender.com/api/sports/health"}
 LABEL = {"web": "cs2-scout", "sports": "scout-sports-api"}
 HOOK = "RENDER_DEPLOY_HOOK_SPORTS"
+SPORTS_FILES = ("sports/", "gradecore/", "forecast_feedback/", "scout_flags/")     # what a website-only release leaves behind there
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 
 
@@ -151,23 +153,27 @@ def finish(targets, before, timeout, every, refused=(), exact=()):
     return 1
 
 
-def release(commit, timeout, every):
+def release(commit, timeout, every, web_only=False):
     git("fetch", "-q", "origin")
     sha, main = full(commit), full("origin/main")
     if sha != main and contains(main, sha):
         raise Stop(f"main is already past {sha[:9]}. Release {main}, or go back with --web-back.")
     if not contains(sha, main):
         raise Stop(f"main has moved on: merge origin/main ({main[:9]}) into {sha[:9]} first")
-    url = hook()                                                # before the push: a missing hook must not leave half a release
+    url = None if web_only else hook()                          # before the push: a missing hook must not leave half a release
     before = {s: live(s) for s in HEALTH}
     before["web"] = before["web"] or main
     print(f"now: cs2-scout {before['web'][:9]}, scout-sports-api {(before['sports'] or 'unknown')[:9]}", flush=True)
-    targets = {"web": sha, "sports": sha}
+    targets = {"web": sha} if web_only else {"web": sha, "sports": sha}
+    if web_only and before["sports"] and contains(sha, before["sports"]):
+        left = [f for f in git("diff", "--name-only", before["sports"], sha).splitlines() if f.startswith(SPORTS_FILES) and "/tests/" not in f]
+        if left:
+            print(f"scout-sports-api stays on {before['sports'][:9]} without: {', '.join(left[:8])}{' ...' if len(left) > 8 else ''}", flush=True)
     with Lock():
         if sha != main:
             git("push", "-q", "origin", f"{sha}:refs/heads/main")
             print(f"cs2-scout: main is {sha[:9]}, Render deploys it", flush=True)
-        refused = () if before["sports"] == sha else ask_sports(url, sha)
+        refused = () if web_only or before["sports"] == sha else ask_sports(url, sha)
     return finish(targets, before, timeout, every, refused)
 
 
@@ -193,6 +199,7 @@ def back(web, sports, timeout, every):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("commit", nargs="?")
+    p.add_argument("--web-only", action="store_true", help="leave scout-sports-api on its commit; its jobs need about 25 minutes after a restart")
     p.add_argument("--web-back", metavar="COMMIT")
     p.add_argument("--sports-back", metavar="COMMIT")
     p.add_argument("--timeout", type=float, default=1500, help="seconds to wait for both health pages (default 1500)")
@@ -200,9 +207,11 @@ def main(argv=None):
     a = p.parse_args(argv)
     if bool(a.commit) == bool(a.web_back or a.sports_back):
         p.error("give one commit, or --web-back / --sports-back")
+    if a.web_only and not a.commit:
+        p.error("--web-only goes with a commit to release")
     try:
         if a.commit:
-            return release(a.commit, a.timeout, a.every)
+            return release(a.commit, a.timeout, a.every, a.web_only)
         return back(a.web_back, a.sports_back, a.timeout, a.every)
     except Stop as e:
         print(f"Nothing released: {e}")
