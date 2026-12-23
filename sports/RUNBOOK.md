@@ -317,6 +317,16 @@ Rules now (scheduling only; no grade, chance, stake, projection or settlement ch
   old. Deleting the file is safe (boot behaviour). It takes the place of `scheduler_next.json`.
 - Board turn (turns-1223, kill switch `SPORTS_SCHED_BOARD_TURN=0`, default on): while an urgent NBA / NFL board build
   waits for memory, the history / import jobs that would take it wait too, at most 300 s each.
+- Kept work (join-1223): forecasts, boards, sheets, the Results page and the event counts keep what they read and continue
+  behind the last stored row. Every such file holds that row's number AND name (`store.row_name`), so a restored or
+  exchanged store is read whole. Each is also read whole on a timer: board 3 h, forecasts 4 h, Results page 3 h, counts 24 h.
+  Deleting any of them is safe: the next run is as slow as before. The switches are in `scout_flags` (`SPORTS_*_1223` and
+  the rows beside them). A forecast run that finds a difference at its full read says so in its stages
+  (`slate_read.mismatch`, expected 0).
+- One read, one transaction (`SPORTS_OFFERS_ONE_TX_1223=0` = two, as before): new lines and the lines the same read
+  withdrew are stored together, so a board build never sees one without the other.
+- `NIGHT_1223_JOINED` / `_CAUTIOUS` in `sports/tests/sched_sim.py` are projected run times. Replace them with the real
+  ones from admin/ops (`board_builds`, `scheduler.jobs.*.runs`) after a day live.
 - `scheduler.jobs.*.last_exit.cpu_s` and `scheduler.cpu` (cpu.max, throttled time) in admin/ops: telemetry only.
 - Lock hand-off (sched-sweep-1212, kill switch `SPORTS_SCHED_LOCK_HANDOFF=0`, default on; `SPORTS_JOB_HANDOFF_MAX_S`
   300): a STARVED member-facing heavy job that shares the canonical lock with the collectors (settle on Standard) and
