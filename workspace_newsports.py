@@ -857,6 +857,15 @@ def _vlr_previous(row, games):
         return []
 
 
+def _bare_books(snap, r):
+    """The line itself; with goblins and demons on the prop (every-line-1223) every line of it."""
+    keys = snap["props"].get((r["event"]["id"], r["player"]["key"], r["market"]["stat"], r["market"]["period"]), [])
+    several = any(type(snap["index"].get(k)) is workspace_alternates.Line for k in keys)
+    recs = [snap["index"][k]["rec"] for k in keys] if several else [r]
+    return [{**x["offer"], "row_id": x["offer"]["offer_id"], "key": x["key"], "line_type": x["market"]["line_type"],
+             "scout_side": x["scout"]["side"], "p_side": x["scout"]["p_side"], "grade": x["scout"]["grade"]} for x in recs]
+
+
 def line_doc(srv, sport, book, rid, snap=None):
     snap = (_SNAP.get(sport) or {}) if snap is None else snap
     x = snap.get("index", {}).get((book, rid))
@@ -938,9 +947,7 @@ def line_doc(srv, sport, book, rid, snap=None):
             context.append({"label": "Role", "value": r["player"]["role"], "group": "Player"})
         return 200, {"record": r, "forecast": None,
                      "history": {"series": games, "tally": r["history"]["l10"], "avg": r["history"]["avg"], "scope": row["offer"]["scope"]},
-                     "context": {"rows": context}, "books": [{**r["offer"], "row_id": r["offer"]["offer_id"], "key": r["key"],
-                                                               "line_type": r["market"]["line_type"], "scout_side": None,
-                                                               "p_side": None, "grade": None}],
+                     "context": {"rows": context}, "books": _bare_books(snap, r),
                      "market_books": {"same": [], "other": []}, "h2h": hh, "map_mix": maps,
                      "market": {"available": False, "reason": "No verified price for this exact player market."}}
     f, h = row["forecast"], row.get("history") or {}

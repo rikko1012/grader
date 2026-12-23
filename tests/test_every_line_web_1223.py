@@ -93,11 +93,12 @@ def test_a_prop_with_no_standard_line_uses_the_games_the_sports_service_found(al
     o = offer(oid="pts", line=14.5)
     publish(all_lines, monkeypatch, "wnba", [o])
     monkeypatch.setenv(SW["wnba"], "1")
+    event = next(iter(recs(all_lines, "wnba").values()))["event"]["id"]
     p = alt(dict(o, player_id="wnba:prizepicks:777", player="Other One", stat="rebounds", label="Rebounds"), "x", 8.5)
     q = alt(dict(o, player_id="wnba:prizepicks:778", player="Third One", stat="pp_1234567890abcdef", label="Dunks"), "y", 0.5, "goblin")
     lay(all_lines, "wnba", [p, q])
     games = [[f"wnba:espn:g{i}", f"2026-1{1 if i < 9 else 0}-{10 + i % 9}T00:00:00+00:00", "LVA", 7 + i % 4] for i in range(12)]
-    log = {"player_id": "wnba:espn:42", "event_id": "wnba:espn:E", "stat": "rebounds", "scope": "full_game", "games": games}
+    log = {"player_id": "wnba:espn:42", "event_id": event, "stat": "rebounds", "scope": "full_game", "games": games}
     alternates._write(all_lines.root / "wnba" / alternates.LOGS,
                       {"schema": 1, "sport": "wnba", "logs": {alternates.prop_id(p): {"at": time.time(), "log": log}}})
     fresh(); grade_every.reset()
