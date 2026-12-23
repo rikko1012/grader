@@ -32,7 +32,7 @@ html[data-app-feel] .sc-v3-bar.sc-app .sc-appbar__end>.sc-iconbtn svg{width:20px
 html[data-app-feel] .sc-v3-bar.sc-app .sc-appbar__end>:is([hidden],[data-v3=theme],[data-v3-help],[data-v3=more],.sc-slip){display:none!important}
 html[data-app-feel] .sc-v3-bar.sc-app :is(button,a):focus-visible{outline:2px solid #8bdcff;outline-offset:-3px}
 /* the Apps picker: the same button, the band's own look, a width that holds "Apps 13" from the first frame */
-html[data-app-feel] .sc-v3-bar.sc-app .rx-book-list{position:relative;box-sizing:border-box;flex:none;display:inline-flex;align-items:center;justify-content:center;gap:5px;min-width:88px;max-width:112px;height:34px;min-height:34px;margin:0 2px 0 0;padding:0 9px;
+html[data-app-feel] .sc-v3-bar.sc-app .rx-book-list{position:relative;box-sizing:border-box;flex:none;display:inline-flex;align-items:center;justify-content:center;gap:5px;min-width:94px;max-width:112px;height:34px;min-height:34px;margin:0 2px 0 0;padding:0 9px;
   border:1px solid #98cbff6b;border-radius:12px;background:#0c1a2cde;box-shadow:none;color:#fff;font:600 13px/1 var(--sc-font);font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer}
 html[data-app-feel] .sc-v3-bar.sc-app .rx-book-list::after{content:"";position:absolute;inset:-6px -2px}
 html[data-app-feel] .sc-v3-bar.sc-app .rx-book-list b{overflow:hidden;text-overflow:ellipsis;color:inherit;font-weight:700}
@@ -62,7 +62,7 @@ html[data-app-feel] #u-hub#u-hub .af-cardbar.af-named .af-name{opacity:1;transfo
 html[data-app-feel] #u-hub#u-hub #hub-detail>.h-card-head>:is(.h-back,.h-share,.h-star){display:none!important}
 
 /* ------------------------------------------------------------------ 4. the board's controls: sports, apps + Refine, views + sort */
-html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls{position:sticky;top:0;z-index:7;display:grid;grid-template-columns:minmax(0,1fr) auto;margin:0 -16px 8px;padding:0 16px;background:var(--sc-bg);box-shadow:inset 0 -1px 0 var(--af-line);
+html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls{position:sticky;top:0;z-index:7;display:grid;grid-template-columns:minmax(0,max-content) minmax(0,1fr);margin:0 -16px 8px;padding:0 16px;background:var(--sc-bg);box-shadow:inset 0 -1px 0 var(--af-line);
   transition:transform .24s cubic-bezier(.2,.8,.2,1)}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls.af-away{transform:translate3d(0,-101%,0)}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.h-toolbar{position:relative!important;top:auto!important;grid-column:1/-1;display:grid!important;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:44px 44px;gap:0!important;align-items:center;margin:0!important;padding:0!important;
@@ -91,13 +91,14 @@ html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls .af-refine b{co
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls .af-refine b:empty{display:none}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls::after{content:"";grid-area:2/1;height:40px;width:0}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.rx-bar{grid-area:2/1;box-sizing:border-box;height:40px;min-width:0;margin:0!important;padding:0;gap:0;border:0!important;background:none}
-html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.rx-bar .rx-tabs{height:40px;gap:18px;overflow:visible;padding:0;-webkit-mask-image:none;mask-image:none}
+html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.rx-bar .rx-tabs{height:40px;gap:18px;overflow:visible;-webkit-mask-image:none;mask-image:none}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.rx-bar .rx-tabs button{height:40px;min-height:40px;padding:0 1px;font-size:14px}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.rx-bar .rx-tabs button::before{content:"";position:absolute;inset:-2px -8px}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.rx-bar .rx-actions{display:none!important}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.pg-board-tools{grid-area:2/2;display:none}
+html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.rx-bar .rx-tabs{padding-right:16px}
 html[data-app-feel] #u-hub#u-hub #hub-board-section:not([data-rx-mode]) .af-controls>.pg-board-tools,
-html[data-app-feel] #u-hub#u-hub #hub-board-section[data-rx-mode=board] .af-controls>.pg-board-tools{position:relative;display:inline-flex;align-items:center;justify-content:flex-end;gap:0;width:auto;max-width:176px;height:40px;min-height:40px;margin:0;padding:0;border:0;background:none;box-shadow:none;color:var(--sc-muted);font:500 13px/1 var(--sc-font)}
+html[data-app-feel] #u-hub#u-hub #hub-board-section[data-rx-mode=board] .af-controls>.pg-board-tools{position:relative;display:inline-flex;align-items:center;justify-content:flex-end;justify-self:end;gap:0;width:auto;min-width:0;max-width:100%;height:40px;min-height:40px;margin:0;padding:0;border:0;background:none;box-shadow:none;color:var(--sc-muted);font:500 13px/1 var(--sc-font)}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.pg-board-tools::before{content:"";position:absolute;inset:-2px -6px}
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.pg-board-tools>.af-sort:empty,
 html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls>.pg-board-tools>span:has(+.af-sort:not(:empty)){display:none}
@@ -111,10 +112,26 @@ html[data-app-feel] #u-hub#u-hub #hub-board-section.sc-bd-search .af-controls>.h
 html[data-app-feel] #u-hub#u-hub #hub-board-section.sc-bd-search .af-controls>.h-toolbar>.af-cancel{grid-area:1/2;display:block!important;height:44px;min-width:44px;margin:0 -6px 0 8px;padding:0 6px;border:0;background:none;color:var(--sc-link);font:500 15px/1 var(--sc-font)}
 html[data-app-feel] #u-hub#u-hub #hub-board-section.sc-bd-search .af-controls>.h-toolbar>:is(#hub-sports,.rx-sport-list){visibility:hidden}
 
+/* ------------------------------------------------------------------ 7. the first frame: everything in its place, no number before the real one */
+html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls #hub-sports>.af-now{flex:none;box-sizing:border-box;display:grid;place-items:center;height:34px;margin:0!important;padding:0 11px;border-radius:10px;color:var(--sc-text);font:600 14px/1 var(--sc-font);white-space:nowrap;background:var(--sc-s2);box-shadow:inset 0 0 0 1px var(--sc-edge)}
+html[data-app-feel] #u-hub#u-hub #hub-board-section .af-controls #hub-sports>button[data-reserving]::before{content:"";display:block;width:34px;height:10px;border-radius:4px;background:var(--sc-s2)}
+html[data-app-feel][data-af-wait] .sc-v3-bar.sc-app .rx-book-list b{width:15px;height:10px;border-radius:4px;color:transparent;background:#ffffff24}
+html[data-app-feel][data-af-wait] #u-hub#u-hub #hub-board-section .af-controls #hub-platform>button .h-plays{min-width:22px;height:9px;border-radius:4px;color:transparent!important;background:var(--sc-s3)!important}
+html[data-app-feel][data-af-wait] #u-hub#u-hub #hub-board-section .af-controls>.pg-board-tools{visibility:hidden}
+html[data-app-feel] #u-hub#u-hub #hub-empty.sc-bd-loading{position:absolute!important;width:1px;height:1px;margin:0;padding:0!important;overflow:hidden;clip-path:inset(50%)}      /* the header says it on screen */
+html[data-app-feel] #u-hub#u-hub .sc-bd-skel{display:block;padding:0 8px;border-radius:0;background:none;box-shadow:none}
+html[data-app-feel] #u-hub#u-hub .sc-bd-skel .sc-skrow{box-sizing:border-box;height:236px;min-height:0;margin:0 0 10px;padding:14px 12px;grid-template:36px 44px 41px/36px minmax(0,1fr) 84px;align-content:start;align-items:center;gap:8px 12px;border:1px solid var(--sc-edge);border-radius:14px;background:var(--sc-s1)}
+html[data-app-feel] #u-hub#u-hub .sc-bd-skel .sc-skrow:nth-child(n+5){display:none}
+html[data-app-feel] #u-hub#u-hub .sc-bd-skel .sc-sk.c{width:36px;height:36px}
+html[data-app-feel] #u-hub#u-hub .sc-bd-skel .sc-skrow>.sc-sk:nth-child(3){grid-area:1/3;height:16px}
+html[data-app-feel] #u-hub#u-hub .sc-bd-skel .sc-skrow>.sc-sk:nth-child(4){grid-area:2/1/3/3;width:56%;height:14px}
+html[data-app-feel] #u-hub#u-hub .sc-bd-skel .sc-skrow::after{content:"";grid-area:3/1/4/4;height:41px;border-radius:8px;background:repeating-linear-gradient(90deg,var(--sc-s2) 0 calc((100% - 20px)/5),transparent 0 calc((100% - 20px)/5 + 5px))}
+
 /* what stays on the board under them: a filter that is on (chips + Clear), a feed notice, and the sort panel while it is open */
 html[data-app-feel] #u-hub#u-hub #hub-health>details{display:none!important}
 html[data-app-feel] #u-hub#u-hub #hub-health{margin:0!important;padding:0!important;min-height:0!important;border:0!important}
-html[data-app-feel] #u-hub#u-hub #hub-health>:not(details){margin-bottom:8px}
+html[data-app-feel] #u-hub#u-hub #hub-health:has(>:not(details):not([hidden])){margin-bottom:8px!important}
+html[data-app-feel] #u-hub#u-hub #hub-board-section #hub-empty:not(.sc-bd-loading){margin:0 16px}
 html[data-app-feel] #u-hub#u-hub.h-board-mode #hub-board-section[data-rx-mode=board]:has(.pg-board-tools[aria-expanded=false]) :is(.h-table-title:not(:has(#hub-clear:not([hidden]))),#sc-bd-legend){display:none!important}
 
 /* a filter that is on: one row of chips with Clear at its end; the sort controls only with the sort panel */
@@ -151,6 +168,10 @@ html[data-app-feel] body dialog.af-sheet .af-row[aria-expanded=true]>svg:last-ch
 html[data-app-feel] body dialog.af-sheet .af-row b{color:var(--sc-accent);font-variant-numeric:tabular-nums}
 html[data-app-feel] body dialog.af-sheet .af-note{padding:0 14px 14px 46px}
 html[data-app-feel] body dialog.af-sheet .af-note p{margin:0;font:400 13px/1.5 var(--sc-font);color:var(--sc-muted)}
+/* every sheet of the app: no focus frame round its Close unless a keyboard is in use, and its menus in the app's own look */
+html[data-app-feel]:not([data-af-keys]) body dialog.rx-sheet .rx-x button:focus-visible{outline:none;box-shadow:none}
+html[data-app-feel] body dialog.rx-sheet select,html[data-app-feel] #u-hub#u-hub #hub-tools-section select{-webkit-appearance:none;appearance:none;border:1px solid var(--sc-edge);border-radius:10px;padding-right:32px;color:var(--sc-text);background-color:var(--sc-s2);background-repeat:no-repeat;background-position:right 12px center;background-size:12px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%239BA6BA' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5L6 8l3.5-3.5'/%3E%3C/svg%3E")}
 /* the page's own filter fields and saved views, laid out in the sheet */
 html[data-app-feel] #u-hub#u-hub #hub-board-section dialog.af-filters .h-pop{position:static!important;inset:auto!important;display:grid!important;gap:12px!important;width:auto!important;max-width:none!important;max-height:none!important;min-width:0!important;margin:0!important;padding:0!important;overflow:visible!important;transform:none!important;
   border:0!important;border-radius:0!important;background:none!important;box-shadow:none!important}
@@ -164,6 +185,8 @@ html[data-app-feel] #u-hub#u-hub #hub-board-section dialog.af-filters :is(.h-qui
 html[data-app-feel] #u-hub#u-hub #hub-board-section dialog.af-filters #hub-quick9[hidden]{display:none!important}
 html[data-app-feel] #u-hub#u-hub #hub-board-section dialog.af-filters :is(.h-quick>button,.h-q9){position:relative;flex:none;height:36px;min-height:36px;margin:0!important}
 html[data-app-feel] #u-hub#u-hub #hub-board-section dialog.af-filters :is(.h-quick>button,.h-q9)::before{content:"";position:absolute;inset:-4px 0}
+html[data-app-feel] #u-hub#u-hub #hub-board-section dialog.af-filters .h-q9[aria-pressed=true]{color:var(--sc-text)!important;box-shadow:inset 0 0 0 1.5px var(--sc-accent)!important}
+html[data-app-feel] #u-hub#u-hub #hub-board-section dialog.af-filters .h-q9[aria-pressed=true] b{color:var(--sc-accent)!important}
 /* a quick filter already in the first row (with its count) is not drawn a second time */
 html[data-app-feel] #u-hub#u-hub #hub-board-section dialog.af-filters:has(.h-q9[data-id=soonOnly]) #hub-soonOnly,
 html[data-app-feel] #u-hub#u-hub #hub-board-section dialog.af-filters:has(.h-q9[data-id=movedOnly]) #hub-movedOnly,
@@ -175,10 +198,12 @@ html[data-app-feel] #u-hub#u-hub #hub-board-section dialog.af-filters .af-slot:e
 html[data-app-feel] .sc-tabbar.sc-v3-tabs.sc-app{box-sizing:border-box;height:var(--af-tabs);padding-bottom:env(safe-area-inset-bottom);border-top:0;box-shadow:inset 0 1px 0 var(--af-line)}
 html[data-app-feel] .sc-v3-tabs.sc-app a{gap:3px;color:var(--sc-muted);font:500 11px/14px var(--sc-font)}
 html[data-app-feel] .sc-v3-tabs.sc-app a svg{width:23px;height:23px}
-html[data-app-feel] .sc-v3-tabs.sc-app a[aria-current=page]{color:var(--af-lit);font-weight:700}
-html[data-app-feel] .sc-v3-tabs.sc-app a[aria-current=page] svg{stroke:var(--af-lit);stroke-width:1.8}
+html[data-app-feel] .sc-v3-tabs.sc-app a:is([aria-current=page],.af-cur){color:var(--af-lit);font-weight:700}
+html[data-app-feel] .sc-v3-tabs.sc-app a:is([aria-current=page],.af-cur) svg{stroke:var(--af-lit);stroke-width:1.8}
 html[data-app-feel] .sc-v3-tabs.sc-app a::before{content:"";position:absolute;top:0;left:50%;width:32px;height:2px;margin-left:-16px;border-radius:0 0 2px 2px;background:var(--af-lit);opacity:0}
-html[data-app-feel] .sc-v3-tabs.sc-app a[aria-current=page]::before{opacity:1}
+html[data-app-feel] .sc-v3-tabs.sc-app a:is([aria-current=page],.af-cur)::before{opacity:1}
+html[data-app-feel][data-af-boot] .sc-v3-tabs.sc-app a[data-v3-nav=edge][hidden]{display:flex!important}
+html[data-app-feel][data-af-boot] .sc-v3-tabs.sc-app a[data-v3-nav=record]{display:none!important}
 html[data-app-feel] .sc-v3-tabs.sc-app .sc-nav__n:empty{display:none}
 html[data-app-feel] .sc-v3-tabs.sc-app b[data-v3-count=slip]{position:absolute;top:4px;left:calc(50% + 5px);box-sizing:border-box;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--af-lit);color:#04131D;font:700 11px/17px var(--sc-font);text-align:center}
 html[data-app-feel] .sc-v3-tabs.sc-app b.af-none{display:none}
@@ -216,7 +241,8 @@ html[data-app-feel] #u-hub#u-hub .sc-v3-edge__list{padding:0 24px 0 16px;gap:8px
 html[data-app-feel] #u-hub#u-hub .sc-v3-edge .sc-pill{position:relative;min-height:36px;margin:4px 0}
 html[data-app-feel] #u-hub#u-hub .sc-v3-edge .sc-pill::after{content:"";position:absolute;inset:-4px 0}
 html[data-app-feel] #u-hub#u-hub .sc-v3-edge .sc-pill>svg:last-child:not(:first-child){display:none}
-html[data-app-feel] :is(#u-hub#u-hub,.sc-v3-more,.sc-help) a{text-decoration:none}
+/* the cards keep their own marks (the grade letter is an underlined link there) */
+html[data-app-feel] :is(#u-hub#u-hub,.sc-v3-more,.sc-help) a:not(:is(#hub-rows,#hub-detail) *){text-decoration:none}
 }
 @media (max-width:760px) and (prefers-reduced-motion:reduce){
 html[data-app-feel] #u-hub#u-hub :is(.af-controls,.af-cardbar .af-name){transition:none}

@@ -7,6 +7,7 @@
      4. the board's controls are one block of 44 + 44 + 40 px that slides under the header while the list moves down; the rest is in
         one Refine sheet
      5. the bottom bar counts only real picks
+     6. from the first frame every row has its final place: the picked sport is lit, and numbers wait for the real ones
    Ids and classes the native shell uses (.sc-v3-tabs [data-v3-nav], .sc-v3-scrim, .h-refresh[data-hub=refresh], #hub-card,
    #hub-detail > .v3p-tabs3, #sc-v3-more) stay as they are. */
 (function () {
@@ -91,7 +92,7 @@
     host.innerHTML = '<span>' + V.esc(a) + '</span>' + (b ? '<span>' + V.esc(b) + '</span>' : '');
   }
   var ROUTE = {slips: 'Slips', ev: 'EV', arb: 'Arbitrage', books: 'Sportsbooks', picks: 'My picks', record: 'Public Record', results: 'Public Record', tools: 'Tools', alerts: 'Alerts'};
-  var shown = null;
+  var shown = null, ready = false;
   function paintHead() {
     var sc = screenNow(), t = '', s = '';
     if (sc) t = text($('hub-title'));
@@ -104,6 +105,11 @@
       var sync = $('hub-studio-sync');
       s = text(sync) || 'Saved to your account';
       if (sync) sync.classList.toggle('af-bad', /fail/i.test(s));      /* a failed save stays on the page in full */
+    }
+    if (!ready) {                                               /* no number stands in the frame before the first lines are in */
+      ready = !!sc && !!text($('hub-count')) && !/^Loading/.test(text($('hub-count')));
+      root.toggleAttribute('data-af-wait', !ready && PHONE.matches);
+      if (ready) early();
     }
     var p = s.indexOf(' · ');
     two(head.lastChild, p > 0 ? s.slice(0, p) : s, p > 0 ? s.slice(p) : '');
@@ -131,11 +137,13 @@
 
   /* ---------------------------------------------------------------- sheets of the frame (the page's own dialog look) */
   var sheets = [];
-  function sheet(cls, title, host) {
+  function sheet(cls, title, host, from) {
     var d = make('dialog', 'rx-sheet u-dialog af-sheet ' + cls, '<div class="rx-x"><button type="button" data-af="close" aria-label="Close">' + ICON.close + '</button></div>' +
       '<div class="rx-inner"><h2 id="' + cls + '-h" tabindex="-1" autofocus>' + V.esc(title) + '</h2><div class="af-body"></div></div>');
     d.setAttribute('aria-labelledby', cls + '-h');
     d.addEventListener('click', function (e) { if (e.target === d || e.target.closest('[data-af="close"]')) d.close(); });
+    /* a tap does not focus a button on the iPhone, so the page would have nowhere to give the focus back to */
+    d.addEventListener('close', function () { var a = D.activeElement, b = from(); if (b && (!a || a === D.body || d.contains(a))) b.focus({preventScroll: true}); });
     host.appendChild(d);
     sheets.push(d);
     return d;
@@ -147,7 +155,7 @@
   function openInfo() {
     var list = introOf(screenNow());
     if (!list.length) return;
-    if (!about) about = sheet('af-about', '', D.body);
+    if (!about) about = sheet('af-about', '', D.body, function () { return info.hidden ? null : info; });
     put(about.querySelector('h2'), text($('hub-title')));
     about.querySelector('.af-body').innerHTML = list.map(function (n) {
       return /^H\d$/.test(n.tagName) ? '<h3>' + V.esc(text(n)) + '</h3>' : '<p>' + V.esc(text(n)) + '</p>';
@@ -184,6 +192,13 @@
       setTimeout(function () { help.click(); }, 0);           /* after this press has bubbled: a press outside its menu closes it */
     });
   }
+  /* a tap beside the open help menu only closes it (it does not also open the card under the finger) */
+  window.addEventListener('click', function (e) {
+    var h = $('sc-help'), b = bar.querySelector('[data-v3-help]');
+    if (!h || h.hidden || !b || !PHONE.matches || h.contains(e.target) || e.target.closest('[data-v3-help]')) return;
+    e.preventDefault(); e.stopPropagation();
+    b.click();
+  }, true);
   function findMore() { var s = $('sc-v3-more'); if (!s || s.__af) return !!s; s.__af = 1; moreRows(); watch(s, {childList: true}, moreRows); return true; }
   if (!findMore()) {
     var mo = new MutationObserver(function () { if (findMore()) mo.disconnect(); });
@@ -199,6 +214,17 @@
     paint();
   }
   noZero(tabs.querySelector('[data-v3-count="slip"]'));
+  /* the page learns about its Edge tools when it is mounted and swaps Public Record for Edge then: the app shows its five from the start */
+  function boot(yes) {
+    var m = /^#\/(\w+)/.exec(location.hash), k = {slips: 'slips', ev: 'edge', arb: 'edge', books: 'edge', picks: 'picks'}[m && m[1]] || (m && ROUTE[m[1]] ? '' : 'board');
+    root.toggleAttribute('data-af-boot', yes);
+    tabs.querySelectorAll('[data-v3-nav]').forEach(function (a) { a.classList.toggle('af-cur', yes && a.getAttribute('data-v3-nav') === k); });
+  }
+  if (V.page === 'cs2' && !$('u-hub') && !/[?&]view=classic\b/.test(location.search)) {
+    boot(true);
+    watch(tabs, {subtree: true, attributes: true, attributeFilter: ['hidden', 'aria-current']}, function () { if (root.hasAttribute('data-af-boot') && tabs.querySelector('[aria-current]')) boot(false); });
+    setTimeout(function () { boot(false); }, 6000);
+  }
 
   /* ---------------------------------------------------------------- 3. the card's own bar */
   function cardBar() {
@@ -277,7 +303,7 @@
     if (open) n.scrollIntoView({block: 'nearest'});
   }
   function buildRefine(sec) {
-    refine = sheet('af-filters', 'Refine', sec);
+    refine = sheet('af-filters', 'Refine', sec, function () { return refineB; });
     refine.querySelector('.af-body').innerHTML = '<div class="af-slot" data-slot="quick"></div><div class="af-slot" data-slot="filters"></div><div class="af-rows">' +
       row('ranges', ICON.dates, 'Teams, dates and price ranges', true) + row('views', ICON.save, 'Saved views', true, 'af-views') + '<div class="af-slot af-views" id="af-views" data-slot="views" hidden></div>' +
       row('build', V.ICON.slip, 'Build from this view', true) + row('share', ICON.link, 'Copy link to this view') + row('refresh', ICON.again, 'Refresh all boards') +
@@ -327,6 +353,16 @@
       var q = l[i].getBoundingClientRect(), d = q.width ? q.left - edge : 99;
       if (d > -17 && d < 17) { if (Math.abs(d) > .5) r.scrollLeft += d; return; }
     }
+  }
+  /* the page adds the picked sport's pill only when its lines are in; until then its name stands lit in the same place */
+  function early() {
+    var r = $('hub-sports'), g = r && r.querySelector('.af-now'), t = r && /^(.+\S) player props$/i.exec(text($('hub-title')));
+    var need = !!(box && t && !ready && !r.querySelector('[aria-pressed="true"]'));
+    if (need === !!g) return;
+    if (g) { g.remove(); return; }
+    g = make('span', 'af-now');
+    g.textContent = t[1]; g.setAttribute('aria-hidden', 'true');
+    r.insertBefore(g, r.firstChild);
   }
   function pillRow(r) {
     if (!r) return;
@@ -416,6 +452,8 @@
     if (refineB) refineB.remove();
     if (cancel) cancel.remove();
     if (box) { box.remove(); box = null; away = false; }
+    root.removeAttribute('data-af-wait');
+    early();
     helpDot();
   }
   function apply() { if (PHONE.matches) on(); else off(); }
@@ -438,8 +476,18 @@
       watch(sec, {attributes: true, attributeFilter: ['class']}, function () { if (sec.classList.contains('sc-bd-search')) showControls(); sortNote(); });
       watch(sec.querySelector('.h-table-title'), {childList: true, subtree: true}, function () { if (PHONE.matches) adopt(); });
       pillRow($('hub-sports')); pillRow($('hub-platform'));
+      watch($('hub-sports'), {childList: true}, early);
+      early();
       watch($('hub-filter-n'), {childList: true, characterData: true, subtree: true}, paintRefine);
     }
+    /* a direction on the Alerts page names the place this control has in the app */
+    var al = $('hub-alerts-body');
+    function where() {
+      if (!al || !PHONE.matches) return;
+      al.querySelectorAll('p').forEach(function (n) { if (/choose Views \u203a/.test(n.textContent) && !n.firstElementChild) n.textContent = n.textContent.replace('choose Views \u203a', 'choose Refine \u203a Saved views \u203a'); });
+    }
+    watch(al, {childList: true, subtree: true}, where);
+    where();
     /* the public record's page links: the arrow that says "opens another page" is a browser mark */
     var rec = $('hub-record-body');
     watch(rec, {childList: true, subtree: true}, arrows);
