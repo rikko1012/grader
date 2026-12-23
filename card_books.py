@@ -1,0 +1,549 @@
+"""SCOUT_BOOKS_ON_CARDS (owner 2026-12-22: "sportsbooks count as dfs books ... line is better at"): every book's line for one prop,
+in one place, for every sport. ON unless SCOUT_BOOKS_ON_CARDS=0. Display only: no grade, chance, stake or slip rule reads this.
+
+One line per book (the book's MAIN line) plus its other rungs, gathered from what the web process already holds - no request ever
+leaves this module:
+  the sport's board records (PrizePicks, Underdog, and the sportsbook rows the NBA / NFL snapshots publish as records)
+  the NBA / NFL snapshot's book rows (Hard Rock Bet and any other book the sports service keeps)
+  every enabled extra book's board (Sleeper, Splash, HotStreak, DraftKings' reported lines, ...)
+  the price-only comparison rows (Novig, Kalshi, Polymarket and every book supplemental_books stores, on every sport)
+A line is {book, book_label, kind app|sportsbook|exchange, player, stat, period, line, line_type, price_kind, over, under,
+seen_at, expires_at, link?} plus: id (the card this line opens, when it has one), main, p_over / p_under (Grader's printed chance at
+exactly that line, only when a record on the board already carries it - never worked out here), side, grade.
+
+True data only: same event, player, stat and period (workspace_market_edge.prop_key); a feed that is not current is left out, a
+quote is dropped at its own expiry and at the event's lock, and a price that is not known is None, never 0.
+
+"Better" (rank): the easier line first (Over lower, Under higher); on one line the better price, compared only between
+sportsbooks' odds. A pick'em multiplier, a published chance, a Dabble price or an exchange ask (before fees) is never compared. Alternate rungs
+(goblins, demons, ladders, one-sided boosts) are listed, never called better.
+
+The board gets the count and the best line per side through workspace_market_edge (summarise), from this same index."""
+import json
+import os
+import threading
+import time
+
+import book_providers as bp
+import workspace_books as wb
+import workspace_ev as we
+
+FLAG = "SCOUT_BOOKS_ON_CARDS"
+TTL, STALE_S, WAIT = 30, 60, 10
+LASTS_S = 600
+MAX_OTHER = 24                                   # other rungs sent with a card, nearest to the main lines first
+OK_STATES = (None, "ok", "fresh", "ready", "live")
+EXCHANGES = ("novig", "kalshi", "polymarket")
+WIDE_ASK = 1.15                                  # an exchange whose two asks cost more than this together has no usable price
+
+_LOCK = threading.Lock()
+_IDX = {}                                        # sport -> (index, built at)
+_EXTRA = {}                                      # (sport, book) -> (body bytes, [line])
+_BOARD = {}                                      # sport -> (records list, snapshot, [(prop key, line)])
+_TAIL = {}                                       # sport -> (tail bytes, [line])
+
+
+def on():
+    return os.environ.get(FLAG, "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) != float("inf")
+
+
+def kind_of(book):
+    if book in EXCHANGES:
+        return "exchange"
+    if book in we.APPS:
+        return "app"
+    return "app" if (bp.providers().get(book) or {}).get("kind") == "pickem" else "sportsbook"
+
+
+def _ts(v):
+    return wb._ts(v) if isinstance(v, str) else None
+
+
+def _limit(book):
+    """Seconds a sportsbook or exchange quote is shown after it was read (the limits the board and comparison rows use)."""
+    import supplemental_quotes as sq
+    from gradecore import fair
+    return sq._AGE.get(book, 900) if book in EXCHANGES else fair.FRESHNESS_S["sportsbook"]
+
+
+def _expiry(book, seen_at, lock, given=None):
+    ends = [t for t in (lock, _ts(given)) if t is not None]
+    if kind_of(book) != "app" or book in EXCHANGES:
+        t = _ts(seen_at)
+        if t is None:
+            return 0.0                           # a quote with no read time is never shown
+        ends.append(t + _limit(book))
+    return min(ends) if ends else float("inf")
+
+
+def _side(v, kind):
+    """One side as the card prints it: {"offered": True, "price": number or None}; None = that side is not offered."""
+    if not isinstance(v, dict) or v.get("offered") is not True:
+        return None
+    x = v.get({"ask": "ask", "multiplier": "payout"}.get(kind, "price"))
+    ok = _num(x) and x > 0 and (kind != "decimal" or x > 1) and (kind not in ("ask", "chance") or x < 1)
+    return {"offered": True, "price": round(float(x), 6) if ok else None}
+
+
+def _chances(r, extra=False):
+    """(p_over, p_under) exactly as that record's own card prints them (pb-2: scout.shown on a whole line), or (None, None)."""
+    s = r.get("scout") or {}
+    if s.get("chance_withheld") or (extra and (s.get("hold") or not s.get("side"))):
+        return None, None
+    d = s.get("shown") if isinstance(s.get("shown"), dict) else None
+    d = d if d and d.get("basis") == "excl_push" and _num(d.get("p_push")) else s
+    a, b = d.get("p_over"), d.get("p_under")
+    return (round(float(a), 4) if _num(a) else None), (round(float(b), 4) if _num(b) else None)
+
+
+def line_of(r, price_kind, *, open_id=None, extra=False, expires=None, main=None):
+    """A board-shaped record -> one contract line, or None when it has no number to show."""
+    e, p, m, o, s = (r.get(k) or {} for k in ("event", "player", "market", "offer", "scout"))
+    book, line = o.get("platform"), o.get("line")
+    if not isinstance(book, str) or not _num(line):
+        return None
+    lock = _ts(e.get("lock_utc") or e.get("start_utc"))
+    end = _expiry(book, o.get("seen_at"), lock, expires if expires is not None else o.get("expires_at"))
+    a, b = _side(o.get("over"), price_kind), _side(o.get("under"), price_kind)
+    lt = m.get("line_type") or "standard"
+    out = {"book": book, "book_label": o.get("platform_label") or book, "kind": kind_of(book), "player": p.get("name"),
+           "stat": m.get("stat"), "period": m.get("period"), "line": float(line), "line_type": lt, "price_kind": price_kind,
+           "over": a, "under": b, "seen_at": o.get("seen_at"), "expires_at": wb._iso(end) if end != float("inf") else None,
+           "id": open_id, "main": bool(lt in ("standard", "main", "balanced", "book line") if main is None else main), "_end": end}
+    po, pu = _chances(r, extra)
+    if po is not None or pu is not None:
+        out["p_over"], out["p_under"] = po, pu
+    if s.get("grade") and not s.get("hold"):
+        out["side"], out["grade"] = s.get("side"), s["grade"]
+    link = o.get("link")
+    if isinstance(link, str) and link.startswith("https://"):
+        out["link"] = link
+    return out
+
+
+def _price_kind(book, o):
+    """What the numbers on a board record are."""
+    sides = [o.get(k) or {} for k in ("over", "under")]
+    if any(_num(v.get("ask")) for v in sides):
+        return "ask"
+    if book in we.APPS or kind_of(book) == "app":
+        if any(_num(v.get("price")) for v in sides):
+            p = bp.providers().get(book) or {}
+            return "chance" if p.get("implied_chance") == "price" else "raw" if p.get("price_comparable") is False else "decimal"
+        return "multiplier"
+    return "decimal"
+
+
+def _board(sport, recs, s):
+    feeds = (s or {}).get("feeds") or {}
+    for r in recs:
+        o = r.get("offer") or {}
+        book = o.get("platform")
+        if (r.get("event") or {}).get("status") == "started" or (r.get("state") or {}).get("kind") not in OK_STATES:
+            continue
+        if (feeds.get(book) or {}).get("state", "ok") != "ok":
+            continue                             # the board hides a feed that is not current; so does the card
+        x = line_of(r, _price_kind(book, o), open_id=f"{sport}|{book}|{o.get('offer_id')}")
+        if x:
+            yield _key(r), x
+
+
+def _board_lines(sport, recs, s):
+    """The board's own lines, worked out once per board build (the records list is replaced only by a new build)."""
+    hit = _BOARD.get(sport)
+    if not hit or hit[0] is not recs or hit[1] is not s:
+        hit = _BOARD[sport] = (recs, s, list(_board(sport, recs, s)))
+    return hit[2]
+
+
+def _key(r):
+    import workspace_market_edge as wme
+    return wme.prop_key(r)
+
+
+def _snapshot_rows(sport, recs, s):
+    """The book rows the NBA / NFL snapshot keeps beside its records (Hard Rock Bet, ladder rungs, exchanges)."""
+    index = (s or {}).get("index") or {}
+    seen = {}
+    for r in recs if index else ():
+        o = r.get("offer") or {}
+        x = index.get((o.get("platform"), o.get("offer_id")))
+        books = x.get("books") if isinstance(x, dict) else None
+        if not books:
+            continue
+        pk = _key(r)
+        for b in list(books[0]) + list(books[1]):
+            if not _num(b.get("line")) or b.get("kind") in (None, "none"):
+                continue
+            k = pk, we.base_book(b.get("platform")), float(b["line"])
+            t = _ts(b.get("seen_at")) or 0.0
+            if k not in seen or t > seen[k][0]:
+                seen[k] = (t, b, r)
+    for (pk, book, line), (_t, b, r) in seen.items():
+        exch = b.get("kind") == "mid" or book in EXCHANGES
+        if exch:
+            bid, ask = we._exchange(b.get("over"))
+            sides = {"over": {"offered": _num(ask) and 0 < ask < 1, "ask": ask},
+                     "under": {"offered": _num(bid) and 0 < bid < 1, "ask": 1 - bid if _num(bid) else None}}
+        else:
+            sides = {k: {"offered": we._num(b.get(k)) is not None, "price": we._num(b.get(k))} for k in ("over", "under")}
+        if not (sides["over"]["offered"] or sides["under"]["offered"]):
+            continue
+        rec = {"event": r.get("event"), "player": r.get("player"),
+               "market": dict(r.get("market") or {}, line_type="alternate" if b.get("variant") in ("ladder_rung", "alternate") else "standard"),
+               "offer": dict(sides, platform=book, platform_label=we._label(book), line=line, seen_at=b.get("seen_at"))}
+        x = line_of(rec, "ask" if exch else "decimal")
+        if x:
+            yield pk, x
+
+
+def _extra_lines(srv, sport):
+    """Every enabled extra book on this sport, from the shared copy its own tab reads (parsed once per build)."""
+    for pid in bp.enabled_ids():
+        p = bp.providers().get(pid) or {}
+        if sport not in (p.get("sports") or ()) or p.get("source") == "sports_service":
+            continue                             # a sports-service book is already on the snapshot
+        try:
+            st, body = wb.board(srv, sport, pid)
+        except Exception:                        # noqa: BLE001 - one book failing never hides the others
+            continue
+        if st != 200:
+            continue
+        hit = _EXTRA.get((sport, pid))
+        if not hit or hit[0] is not body:
+            doc, rows = json.loads(body), []
+            if (doc.get("feed") or {}).get("state") == "ok":
+                for r in doc.get("records") or ():
+                    if (r.get("event") or {}).get("status") == "started":
+                        continue
+                    o = r.get("offer") or {}
+                    x = line_of(r, _price_kind(pid, o), open_id=f"{sport}|{pid}|{o.get('offer_id')}", extra=True,
+                                main=(r.get("market") or {}).get("line_type") != "alternate")
+                    if not x:
+                        continue
+                    if (r.get("extra") or {}).get("reference_only"):
+                        x["reported"] = True     # DraftKings through ESPN: the number is known, whose price is whose is not
+                    rows.append((_key(r), x))
+            hit = _EXTRA[(sport, pid)] = (body, rows)
+        yield from hit[1]
+
+
+def _comparison_lines(sport, now):
+    """The price-only rows of the board as it was last attached (supplemental_quotes): every source the books store holds."""
+    import supplemental_quotes as sq
+    c = sq.CACHE.get(sport)
+    tail = c[7] if c and len(c) > 7 else None
+    if not tail or now >= c[6]:
+        return
+    hit = _TAIL.get(sport)
+    if not hit or hit[0] != tail:
+        doc, rows = json.loads(b"{" + tail[1:] + b"}"), []
+        for r in (doc.get("novig_rows") or []) + (doc.get("comparison_rows") or []):
+            x = line_of(r, r["offer"].get("price_kind") or "decimal", main=True)
+            if x:
+                rows.append((_key(r), x))
+        hit = _TAIL[sport] = (tail, rows)
+    yield from hit[1]
+
+
+def _listing_records(sport, now):
+    """The period lines the app-listing view adds to the NBA / NFL board (ids i-...): their cards show the same block."""
+    import workspace_listings as wl
+    v = wl.LIVE.get(sport)
+    if not v or not now < v.get("stop", 0):
+        return []
+    out = []
+    for (_book, rid), entry in (v.get("cards") or {}).items():
+        if str(rid).startswith("i-"):
+            try:
+                out.append(json.loads(entry[0]))
+            except (ValueError, TypeError, IndexError):
+                continue
+    return out
+
+
+def _skew(x):
+    """How far a rung is from even: the book's main line is its most balanced one."""
+    a, b = (x[k] and x[k]["price"] for k in ("over", "under"))
+    if not x["over"] or not x["under"]:
+        return 9.0
+    if a is None or b is None:
+        return 0.0 if x["price_kind"] == "multiplier" else 5.0
+    if x["price_kind"] == "decimal":
+        return abs(1 / a - 1 / b)
+    return abs(a - b)
+
+
+def _mains(lines):
+    """Mark one main line per book in place: its own standard two-sided line, else the most balanced rung, else the rung nearest
+    the other books' lines."""
+    by = {}
+    for x in lines:
+        by.setdefault(x["book"], []).append(x)
+    settled = [xs[0]["line"] for xs in by.values() if len(xs) == 1 and xs[0]["main"]]
+    settled.sort()
+    mid = settled[len(settled) // 2] if settled else None
+    for xs in by.values():
+        best = min(xs, key=lambda x: (not x["main"], round(_skew(x), 4), abs(x["line"] - mid) if mid is not None else 0.0, x["line"]))
+        for x in xs:
+            x["main"] = x is best
+    return lines
+
+
+def collect(srv, sport, recs, s, now):
+    """{prop key: [line]} over every source. A later source never repeats a book and line an earlier one already has."""
+    out, seen = {}, {}
+
+    def add(pairs):
+        for pk, x in pairs:
+            if now >= x["_end"]:
+                continue
+            k = (pk, x["book"], x["line"])
+            old = seen.get(k)
+            if old is not None:
+                # one book and line twice on the board (a standard and a boosted offer): both stay when their type differs
+                if x["id"] is None or old["id"] is None or old["line_type"] == x["line_type"]:
+                    continue
+            seen[k] = x
+            out.setdefault(pk, []).append(dict(x))
+    for source in (lambda: _board_lines(sport, recs, s), lambda: _board(sport, _listing_records(sport, now), s), lambda: _snapshot_rows(sport, recs, s),
+                   lambda: _extra_lines(srv, sport), lambda: _comparison_lines(sport, now)):
+        try:
+            add(source())
+        except Exception as e:                   # noqa: BLE001 - one source failing never hides the others
+            print("[card-books]", sport, type(e).__name__, str(e)[:120], flush=True)
+    for lines in out.values():
+        reads = {}
+        for x in sorted(lines, key=lambda x: x["book"] not in we.APPS):   # a line without its own read: the read at that number
+            if x["id"] and (x.get("p_over") is not None or x.get("p_under") is not None):
+                reads.setdefault(x["line"], x)
+        for x in lines:
+            got = reads.get(x["line"])
+            if got and not x["id"]:
+                x["p_over"], x["p_under"] = got.get("p_over"), got.get("p_under")
+        _mains(lines)
+    return out
+
+
+def index(srv, sport):
+    """The sport's index, one build every TTL s for every member (single flight, last copy served while the next is built)."""
+    def compute():
+        now = time.time()
+        recs, s = wb.records(srv, sport)
+        if recs is None:
+            return 503, b""
+        built = collect(srv, sport, recs, s, now)
+        with _LOCK:
+            _IDX[sport] = (built, now)
+        return 200, str(now).encode()
+    st, _ = srv.shared(("ws_card_books", sport), compute, ttl=TTL, wait=WAIT, stale=STALE_S)
+    got = _IDX.get(sport)
+    return got[0] if st == 200 and got else None
+
+
+# ------------------------------------------------------------------------------------------------------------------- ranking
+
+def _cost(x, side):
+    """What $1 of return costs at a sportsbook's decimal odds. None for every other unit (an exchange ask is before its fees)."""
+    v = (x[side] or {}).get("price")
+    return 1.0 / v if v is not None and x["kind"] == "sportsbook" and x["price_kind"] == "decimal" else None
+
+
+def _wide(x):
+    a, b = (((x[k] or {}).get("price")) for k in ("over", "under"))
+    return x["price_kind"] == "ask" and (a is None or b is None or a + b > WIDE_ASK)
+
+
+def usable(x, side):
+    """This line can be called a better line on this side: the book's main line, offered on this side, on ordinary terms."""
+    if not x["main"] or not x[side] or _wide(x):
+        return False
+    if x["line_type"] not in ("standard", "main", "balanced", "book line", "alternate"):
+        return False                             # goblins, demons, promos and one-sided boosts pay differently
+    if x["line_type"] == "alternate" or x["price_kind"] == "ask":
+        return _skew(x) <= 0.3                   # a far ladder rung is not that book's line, whatever its number
+    a, b = ((x[k] or {}).get("price") for k in ("over", "under"))
+    if x["price_kind"] == "multiplier" and a and b:
+        return abs(a - b) / max(a, b) <= 0.4     # a lopsided multiplier prices a different pick
+    return True
+
+
+def rank(lines, side, now):
+    """(main lines best first, other rungs, verdict) for one side. verdict: {"kind": "only"|"same"|"better", "line", "books":
+    [labels at the best line], "book" the one to name, "price": {"book", "price", "price_kind"} the best comparable price there}."""
+    live = [x for x in lines if now < x["_end"]]
+    up = side == "under"
+
+    def order(x):
+        c = _cost(x, side)
+        return (not usable(x, side), not x[side], -x["line"] if up else x["line"], c is None, c or 0.0, x["book_label"].lower())
+    mains = sorted((x for x in live if x["main"]), key=order)
+    lo = min((x["line"] for x in mains), default=0.0)
+    hi = max((x["line"] for x in mains), default=0.0)
+    other = sorted((x for x in live if not x["main"]),
+                   key=lambda x: (max(lo - x["line"], x["line"] - hi, 0.0), x["book_label"].lower(), x["line"]))[:MAX_OTHER]
+    good = [x for x in mains if usable(x, side)]
+    if len({x["line"] for x in mains}) == 1:
+        good = good or mains                     # one number everywhere: nothing is compared, whatever the terms
+    if not good:
+        return mains, other, None
+    top = [x for x in good if x["line"] == good[0]["line"]]
+    kind = ("only" if len(mains) == 1 else "same" if all(x["line"] == top[0]["line"] for x in mains)
+            else "better" if any(x["line"] != top[0]["line"] for x in good) else None)
+    if kind is None:
+        return mains, other, None                # the only other numbers are on terms that cannot be compared: nothing is claimed
+    v = {"kind": kind, "line": top[0]["line"], "book": top[0]["book"], "label": top[0]["book_label"], "books": [x["book"] for x in top]}
+    priced = [x for x in top if _cost(x, side) is not None]
+    if len(priced) > 1 and _cost(priced[-1], side) - _cost(priced[0], side) > 1e-6:
+        v["price"] = {"book": priced[0]["book"], "label": priced[0]["book_label"], "price": priced[0][side]["price"],
+                      "price_kind": priced[0]["price_kind"]}
+    return mains, other, v
+
+
+def _trackable(srv, sport, lines, now):
+    import book_track
+    try:
+        return book_track.mark(srv, sport, lines, now)
+    except Exception:                            # noqa: BLE001 - the lines are shown without the button
+        return set()
+
+
+def _public(x):
+    return {k: v for k, v in x.items() if v is not None and not k.startswith("_")}
+
+
+def card(srv, sport, prop, now=None):
+    """The card's Lines block for one prop: {"lines": [...], "over": {"order": [i], "say"}, "under": {...}, "books": n}."""
+    idx = index(srv, sport)
+    if idx is None:
+        return 503, {"error": "lines_unavailable"}
+    now = time.time() if now is None else now
+    lines = [x for x in idx.get(prop) or () if now < x["_end"]]
+    keep, doc = [], {"sport": sport, "prop": prop, "as_of": wb._iso(now), "ttl": TTL}
+    at = {}
+    for side in ("over", "under"):
+        mains, other, say = rank(lines, side, now)
+        for x in mains + other:
+            if id(x) not in at:
+                at[id(x)] = len(keep)
+                keep.append(x)
+        doc[side] = {"order": [at[id(x)] for x in mains], "say": say}
+        doc.setdefault("other", [at[id(x)] for x in other])
+    can = _trackable(srv, sport, keep, now)
+    doc["books"] = len({x["book"] for x in keep if x["main"]})
+    doc["lines"] = [dict(_public(x), **({"track": True} if id(x) in can else {})) for x in keep]
+    return 200, doc
+
+
+# ------------------------------------------------------------------------------------------------------ the board's own summary
+
+def _text(x, side):
+    v = (x[side] or {}).get("price")
+    if v is None or x["price_kind"] not in ("decimal", "ask", "multiplier") or (x["price_kind"] == "multiplier" and abs(v - 1) < 1e-9):
+        return None
+    return f"{v:.2f}x" if x["price_kind"] == "multiplier" else f"{v:.2f}"
+
+
+def on_board(srv, sport, props, now):
+    """The board's count and best lines from the card's index; the board's own summary as it was when that index cannot be read."""
+    import copy
+    try:
+        idx = index(srv, sport)
+        return summarise(copy.copy(props), idx, now) if idx else props
+    except Exception as e:                       # noqa: BLE001 - the board never waits on this
+        print("[card-books] board", sport, type(e).__name__, str(e)[:120], flush=True)
+        return props
+
+
+def summarise(props, idx, now):
+    """The count and the best line per side the board prints, from the card's own index (in place; no per-book detail is added
+    beyond a best quote's own row). A best quote that can expire carries its deadline and what replaces it."""
+    import workspace_market_edge as wme
+
+    def quote(x, side):
+        c = _cost(x, side)
+        return {"book": x["book"], "label": x["book_label"], "short": wme._short(x["book"], x["book_label"]), "line": x["line"],
+                "price": _text(x, side), "needs": None if c is None else round(c, 6)}
+    for pk, lines in idx.items():
+        n = len({x["book"] for x in lines if x["main"] and now < x["_end"]})
+        if not n or n == 1 and pk not in props:
+            continue                             # one book: the board row already names it
+        ent = props.get(pk) or {"ls": [], "bk": []}
+        bk = [list(row) for row in ent.get("bk") or ()]
+        have = {(row[2], row[1]): row for row in bk}
+        later, best = {}, {}
+        for side in ("over", "under"):
+            mains0 = rank(lines, side, now)[0]
+            mains = list(mains0)
+            if not any(usable(x, side) for x in mains):
+                continue
+            # on one line the board already names the cheapest payout across apps and books (best_lines, by break-even): kept
+            was = ent.get(side) or {}
+            mains.sort(key=lambda x: not (x["line"] == was.get("line") and x["book"] == was.get("book")
+                                          and x["line"] == next(y["line"] for y in mains0 if usable(y, side))))
+            chain, t = [], now
+            while True:
+                x = next((x for x in mains if usable(x, side) and x["_end"] > t), None)
+                if x is None:
+                    break
+                chain.append(x)
+                if _lasts(x, now) or len(chain) > 6:
+                    break
+                t = x["_end"]
+            best[side] = was if (was.get("book"), was.get("line")) == (chain[0]["book"], chain[0]["line"]) else quote(chain[0], side)
+            if len(chain) > 1:
+                later[side] = [quote(x, side) for x in chain[1:]]
+            for x in chain:
+                row = have.get((x["book"], x["line"]))
+                if row is None:
+                    row = [x["book_label"], x["line"], x["book"], None, None]
+                    have[x["book"], x["line"]] = row
+                    bk.append(row)
+                i = 3 if side == "over" else 4
+                row[i] = row[i] if row[i] is not None else _text(x, side) or ""
+                if not _lasts(x, now):
+                    while len(row) < 6:
+                        row.append({})
+                    row[5] = dict(row[5] or {}, expires_at=(row[5] or {}).get("expires_at") or x["expires_at"])
+        if not best:
+            if pk in props:
+                props[pk] = dict(ent, n=n)
+            continue
+        ends = [row[5]["expires_at"] for row in bk if len(row) > 5 and (row[5] or {}).get("expires_at")]
+        ent = {k: v for k, v in ent.items() if k not in ("over", "under", "expires_at", "after_expiry")}
+        ent.update(best, n=n, bk=sorted(bk, key=lambda v: (v[1], v[0])))
+        if ends:
+            ent["expires_at"] = min(ends, key=lambda t: wb._ts(t) or 0.0)
+            if later:
+                ent["after_expiry"] = later
+        props[pk] = ent
+    return props
+
+
+def _lasts(x, now):
+    """True when this quote outlives every copy of the board summary a page can hold (its cache windows and the page's own reads);
+    a shorter one is sent with its deadline."""
+    return x["_end"] - now >= LASTS_S
+
+
+# --------------------------------------------------------------------------------------------------------------------- route
+
+def features():
+    return {"card_lines": True}
+
+
+def get(h, srv, sport, prop):
+    """GET /api/upgrade/card-lines (the caller has checked the member's access to this sport)."""
+    if not on() or sport is None:
+        return h.send(404, {"error": "not found"})
+    if not isinstance(prop, str) or not 0 < len(prop) <= 400 or prop.count("|") < 3:
+        return h.send(400, {"error": "prop is required"})
+    try:
+        st, doc = card(srv, sport, prop)
+    except Exception:                            # noqa: BLE001 - the card stays usable without it
+        return h.send(503, {"error": "lines_unavailable"})
+    return h.send(st, doc)

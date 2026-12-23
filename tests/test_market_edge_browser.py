@@ -196,6 +196,7 @@ def test_expired_extra_price_leaves_independent_edge_and_next_best_price(browser
                 b["n"] += 1
         return rows
     monkeypatch.setattr(wme, "best_lines", with_dabble)
+    monkeypatch.setenv("SCOUT_BOOKS_ON_CARDS", "0")        # the board's own summary; the all-books one: tests/test_card_books_1222.py
     p = open_hub(browser, live, 1280)
     try:
         pick(p, "nba")

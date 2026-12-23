@@ -161,6 +161,9 @@ def bundle(name):
         parts = tuple(p for p in parts if not p.startswith("research-tickets."))
     if not tour_on():
         parts = tuple(p for p in parts if p not in TOUR_PARTS)
+    if name.startswith("member."):                      # bl-1222 (SCOUT_BOOKS_ON_CARDS, card_books.py): every book's line on the card
+        import card_books
+        parts = tuple(parts) + (("book-lines" + name[6:],) if card_books.on() else ())
     # --- changelog-bell-1220 (SCOUT_WB_POLISH, server DEFAULT_ON): bell + What's new + Share to Discord + page tours, last ---
     if name in POLISH_PARTS and os.environ.get("SCOUT_WB_POLISH", "").strip() == "1":
         parts = tuple(parts) + POLISH_PARTS[name]

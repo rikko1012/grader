@@ -173,7 +173,7 @@ def read(srv,sport):
 # ---------------------------------------------------------------------------------------------------- slips (props vs slips)
 SLIPS_SQL=("SELECT s.slip_id, s.platform, s.sports, s.legs, r.sport, "
            "(SELECT x.result FROM settlements x WHERE x.receipt_id = r.receipt_id ORDER BY x.revision DESC LIMIT 1) AS result "
-           "FROM (SELECT slip_id, platform, sports, legs FROM slips WHERE scratch = 0 ORDER BY rowid DESC LIMIT ?) s "
+           "FROM (SELECT slip_id, platform, sports, legs FROM slips WHERE scratch = 0 AND entry_type IS NOT 'single' ORDER BY rowid DESC LIMIT ?) s "
            "JOIN receipts r ON r.slip_id = s.slip_id AND r.scratch = 0")
 
 

@@ -103,7 +103,7 @@
       // The cookie still authenticates the request. Send only the opaque
       // account handle on the same-origin reads and writes that need it.
       const distinct = /^(?:pick-events|my-review|slip-explain|genie-slip)(?:\?|$)/.test(path);
-      const expected = (distinct || /^(?:state|mine|track)(?:\?|$)/.test(path)) && R.me?.member;
+      const expected = (distinct || /^(?:state|mine|track|card-track)(?:\?|$)/.test(path)) && R.me?.member;
       if (expected) {
         headers["X-Upgrade-Member"] = expected;
         opt.redirect = "error";
@@ -1400,7 +1400,7 @@
     if (!d.receipts.length) return '<p class="u-empty">No tracked picks yet.</p>';
     return d.slips.map((t) => {
       const legs = d.receipts.filter((r) => r.slip_id === t.slip_id);
-      return legs.length ? `<section class="u-slipcard"><div class="u-slip-h"><b>${esc((PLATFORMS[t.platform] || {}).label || t.platform)}${t.entry_type ? ` · ${esc(cap(t.entry_type))}` : ""}</b><span>${esc(when(t.tracked_at))}</span><span>${esc(countsText(t.counts))}</span></div>${legs.map(receiptHtml).join("")}</section>` : "";
+      return legs.length ? `<section class="u-slipcard"><div class="u-slip-h"><b>${esc((PLATFORMS[t.platform] || {}).label || legs[0].platform_label || t.platform)}${t.entry_type ? ` · ${esc(cap(t.entry_type))}` : ""}</b><span>${esc(when(t.tracked_at))}</span><span>${esc(countsText(t.counts))}</span></div>${legs.map(receiptHtml).join("")}</section>` : "";
     }).join("");
   }
   function recordTab() {
