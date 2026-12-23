@@ -389,12 +389,12 @@ TABLE_FILE = "scheduler_table.json"
 TABLE_SAVE_S = 5.0
 TABLE_MAX_CUTS = 2
 # turns-1223 (2) BOARD TURN (SPORTS_SCHED_BOARD_TURN, DEFAULT ON; "0" = as before). Light jobs pass every waiting job. An
-# urgent NBA / NFL board build (540 / 640 MB) waited for memory while history, import and learning jobs of 180-400 MB came
-# and went in the room it needed ('budget' was its first gate in the replay whenever nothing else held it). While such a
-# build is the job every other one waits for, a job of TURN_LIGHTS (no price, no member pick, no board of its own) that
-# would leave less than the build's cap free does not start, at most TURN_HOLD_S per wait of its own; then as before.
-TURN_LIGHTS = frozenset(("new-sports-import", "new-sports-history", "new-sports-shadow", "soccer-history",
-                         "soccer-learning", "tennis-history", "tennis-learning", "games-backfill"))
+# urgent NBA / NFL board build (640 / 540 MB) waited for memory while history and import jobs of 108-216 MB came and went in
+# the room it needed ('budget' was its first gate in the replay whenever nothing else held it). While such a
+# build is the job every other one waits for, a job of TURN_LIGHTS (no price, no pick, no forecast, no
+# grade: the learning and shadow jobs publish the other sports' grades and are not on it) that would leave less than the build's cap free does not start, at most TURN_HOLD_S per wait of its own; then as before.
+TURN_LIGHTS = frozenset(("new-sports-import", "new-sports-history", "soccer-history", "tennis-history",
+                         "games-backfill"))
 TURN_HOLD_S = 300.0
 # Replayed for 2026-12-23 on one SHARED CPU (sched_sim.night; sports/tests/test_sched_turns_1223.py) and NOT shipped: with
 # the CPU full, more jobs at once only make each slower. Caps cut to 1.5 x the real peak so that a build or a collector

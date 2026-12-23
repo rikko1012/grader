@@ -316,6 +316,7 @@ def _boot(monkeypatch, tmp_path, now, carry="1", jobs=None):
     monkeypatch.setenv("SPORTS_SCHED_STARVE_CARRY", carry)
     monkeypatch.setenv("SPORTS_API", "1")
     monkeypatch.delenv("SPORTS_JOB_STARVE_S", raising=False)
+    monkeypatch.setenv("SPORTS_SCHED_TABLE", "0")      # this file is about the older scheduler_due.json alone
     monkeypatch.setattr(scheduler, "JOBS", {})
     monkeypatch.setattr(scheduler, "rss_mb", lambda pid: 1.0)
     monkeypatch.setattr(scheduler, "spawn", lambda spec: _P())

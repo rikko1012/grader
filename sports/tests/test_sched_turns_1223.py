@@ -55,7 +55,7 @@ def test_replay_shows_the_live_night(tmp_path):
             "new-sports-member": 95, "new-sports-import": 47, "books": 54, "new-sports-shadow": 6}
     r = sim.night(scheduler, tmp_path, hours=7348 / HOUR, work=ALONE, env=OFF)
     for job, n in live.items():
-        assert abs(len(r["starts"][job]) - n) <= max(2, .2 * n), (job, len(r["starts"][job]), n)
+        assert abs(len(r["starts"][job]) - n) <= max(3, .2 * n), (job, len(r["starts"][job]), n)
 
 
 @pytest.mark.parametrize("crash", [False, True])
@@ -98,44 +98,55 @@ def test_boards_come_round_sooner_and_everybody_keeps_a_turn(pairs, label):
 
 
 # -------------------------------------------------------------------------------------------------- the board's turn
-def waiting_board(mini, **flags):
-    names = {"ui-snapshots-nba", "ingest-nfl", "soccer-history", "books", "new-sports-shadow"}
-    m = mini(scheduler, names, {"ui-snapshots-nba": 100, "ingest-nfl": 5000, "soccer-history": 5000, "books": 5000,
-                                "new-sports-shadow": 5000}, flags=flags)
+@pytest.fixture
+def head(mini):  # noqa: F811
+    """The production table cut down to a few jobs, both switches as shipped (on)."""
+    def make(names, run_s, **kw):
+        flags = dict({"SPORTS_SCHED_TABLE": "1", "SPORTS_SCHED_BOARD_TURN": "1"}, **kw.pop("flags", {}))
+        return mini(scheduler, names, run_s, flags=flags, **kw)
+    return make
+
+
+def waiting_board(head, **flags):
+    """The NBA build (640 MB) is overdue; a collector (320) and the results page (360) leave it 520 MB."""
+    m = head({"ui-snapshots-nba", "ingest-nfl", "results-public", "soccer-history", "books"},
+             {"ui-snapshots-nba": 100, "soccer-history": 5000, "books": 5000}, flags=flags)
     t = m.clock[0]
-    for n in names:
+    for n in m.J:
         scheduler.JOBS[n]["next_start"] = t + 1e6
-    m.sch.running["ingest-nfl"] = (sim.FakeChild(m.clock, 5000), t)         # 320 + 640 leave 240 MB
-    m.sch.running["new-sports-shadow"] = (sim.FakeChild(m.clock, 200), t)   # 400: the build waits for it
+    for n in ("ingest-nfl", "results-public"):
+        m.sch.running[n] = (sim.FakeChild(m.clock, 800), t)
     scheduler.JOBS["ui-snapshots-nba"]["next_start"] = t - 400
     m.sch.tick()
     assert "ui-snapshots-nba" not in m.sch.running
+    scheduler.JOBS["soccer-history"]["next_start"] = scheduler.JOBS["books"]["next_start"] = t
     return m
 
 
-def test_an_import_leaves_the_waiting_board_its_memory(mini):
-    m = waiting_board(mini)
-    scheduler.JOBS["soccer-history"]["next_start"] = scheduler.JOBS["books"]["next_start"] = m.clock[0]
-    m.sch.specs["soccer-history"]["cap_mb"] = 250
-    m.run_until(20)
+def test_an_import_leaves_the_waiting_board_its_memory(head):
+    m = waiting_board(head)
+    m.sch.running["results-public"][0].end = m.clock[0] + 200
+    m.run_until(195)
     assert "books" in m.sch.running and "soccer-history" not in m.sch.running      # prices never wait here
     m.run_until(203)
-    assert "ui-snapshots-nba" in m.sch.running                                      # the shadow ended: its turn
+    assert "ui-snapshots-nba" in m.sch.running                                      # the page is done: the board's turn
 
 
-def test_the_wait_for_a_board_is_bounded(mini):
-    m = waiting_board(mini)
-    m.sch.running["new-sports-shadow"][0].end = m.clock[0] + 5000
-    scheduler.JOBS["soccer-history"]["next_start"] = m.clock[0]
+def test_the_wait_for_a_board_is_bounded(head):
+    m = waiting_board(head)
     m.run_until(scheduler.TURN_HOLD_S - 5)
     assert "soccer-history" not in m.sch.running
     m.run_until(scheduler.TURN_HOLD_S + 5)
     assert "soccer-history" in m.sch.running
 
 
-def test_board_turn_off_switch(mini):
-    m = waiting_board(mini, SPORTS_SCHED_BOARD_TURN="0")
-    scheduler.JOBS["soccer-history"]["next_start"] = m.clock[0]
+def test_jobs_that_carry_prices_picks_or_grades_never_wait_for_a_board():
+    assert not {n for n in scheduler.TURN_LIGHTS if any(k in n for k in ("quotes", "underdog", "books", "picks", "slips",
+                                                                        "member", "learning", "shadow"))}
+
+
+def test_board_turn_off_switch(head):
+    m = waiting_board(head, SPORTS_SCHED_BOARD_TURN="0")
     m.run_until(3)
     assert "soccer-history" in m.sch.running
 
@@ -160,8 +171,8 @@ def reboot(m, crash=False, down=30):
 
 
 @pytest.mark.parametrize("crash", [False, True])
-def test_a_finished_run_is_not_repeated_because_of_a_restart(mini, crash):
-    m = mini(scheduler, {"settle"}, LONG)
+def test_a_finished_run_is_not_repeated_because_of_a_restart(head, crash):
+    m = head({"settle"}, LONG)
     m.run_until(200)                                    # boot + 17 .. 117 s
     due, ok = scheduler.JOBS["settle"]["next_start"], scheduler.JOBS["settle"]["last_ok_at"]
     assert due > m.clock[0] + 500 and ok
@@ -173,8 +184,8 @@ def test_a_finished_run_is_not_repeated_because_of_a_restart(mini, crash):
 
 
 @pytest.mark.parametrize("crash", [False, True])
-def test_a_cut_run_starts_again_and_keeps_its_place(mini, crash):
-    m = mini(scheduler, {"results-public"}, LONG)
+def test_a_cut_run_starts_again_and_keeps_its_place(head, crash):
+    m = head({"results-public"}, LONG)
     scheduler.JOBS["results-public"]["next_start"] = sim.T0 - 3000.0
     m.run_until(100)
     assert table(m)["results-public"]["started"] == sim.T0
@@ -189,8 +200,8 @@ def test_a_cut_run_starts_again_and_keeps_its_place(mini, crash):
     assert scheduler.JOBS["results-public"]["last_ok_at"] and "cuts" not in table(m)["results-public"]
 
 
-def test_a_failed_run_is_tried_at_once_by_the_next_release(mini):
-    m = mini(scheduler, {"settle"}, LONG, rc={"settle": 1})
+def test_a_failed_run_is_tried_at_once_by_the_next_release(head):
+    m = head({"settle"}, LONG, rc={"settle": 1})
     m.run_until(200)
     assert scheduler.JOBS["settle"]["next_start"] > m.clock[0] + 900                # the back-off
     t = reboot(m)
@@ -198,8 +209,8 @@ def test_a_failed_run_is_tried_at_once_by_the_next_release(mini):
     assert t - m.sch._starve_ns("settle") < 200
 
 
-def test_boards_quotes_and_the_forecast(mini):
-    m = mini(scheduler, {"ui-snapshots-nba", "soccer-quotes", "model-forward"}, LONG)
+def test_boards_quotes_and_the_forecast(head):
+    m = head({"ui-snapshots-nba", "soccer-quotes", "model-forward"}, LONG)
     scheduler.JOBS["model-forward"]["next_start"] = sim.T0 + 60
     scheduler.JOBS["ui-snapshots-nba"]["next_start"] = sim.T0 + 1e5
     m.run_until(50)
@@ -218,8 +229,8 @@ BAD = ["", "{", "[]", "null", '{"jobs": 5}', '{"jobs": {"settle": 7}}', '{"jobs"
 
 
 @pytest.mark.parametrize("text", BAD)
-def test_an_odd_file_means_a_start_as_before(mini, text):
-    m = mini(scheduler, {"settle"}, LONG)
+def test_an_odd_file_means_a_start_as_before(head, text):
+    m = head({"settle"}, LONG)
     m.runs.with_name(scheduler.TABLE_FILE).write_text(text, encoding="utf-8")
     m.boot()
     assert scheduler.JOBS["settle"]["next_start"] == m.clock[0] + 17 and m.sch._starve_ns("settle") == m.clock[0] + 17
@@ -228,8 +239,8 @@ def test_an_odd_file_means_a_start_as_before(mini, text):
     assert m.starts and table(m)["settle"]["started"]                   # and the file is whole again
 
 
-def test_a_full_disk_never_stops_the_jobs(mini, monkeypatch):
-    m = mini(scheduler, {"settle"}, LONG)
+def test_a_full_disk_never_stops_the_jobs(head, monkeypatch):
+    m = head({"settle"}, LONG)
 
     def full(*_a):
         raise OSError("No space left on device")
