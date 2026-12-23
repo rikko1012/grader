@@ -1,5 +1,17 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-22 · ungate-1222: no waiting periods; two model changes that members see (owner directive; branch `claude/ungate-models-1222`, NOT deployed)
+
+- **Owner, 2026-12-22 (verbatim):** "whatever release gates you have up i need you to GET RID OF THEM ALL". Upgrades that did better on past results go on; the ones that did worse stay off.
+- **CS2 version:** unchanged, `3983c08dbc` live and `36b31540b4` at the code defaults. No hashed file was edited: none of the parked CS2 versions won more than the live one.
+- **Tennis, side and chance (`SCOUT_TENNIS_SIDES=c6`, sports service):** singles lines at a standard two-sided price use the average of the live model and the joint model (`tennis-sides-1`). Each forecast carries `px` = `tennis-sides-1:c6` and keeps the live values beside it.
+  - Matches that started after the rule was frozen (Dec 17-20), against the numbers members saw: the same 252 props, 143 -> 152 won, +3.6 points, 95% interval +1.7 to +5.7. All props: 153 -> 160 of 266.
+  - Before that, week by week on 3,530 props: 57.5% -> 60.2%.
+  - No line is taken off the board. Off: `SCOUT_TENNIS_SIDES=shadow` (keeps recording) or `0`.
+- **NBA letters (`NBA_MVLEAN1=1`, sports service, `mvlean-1`):** a line that already moved more than 0.75 toward the pick since it opened is shown as a Lean. Nov 22 - Dec 21: letters 3,663 of 6,493 (56.4%) -> 3,546 of 6,261 (56.6%), interval -0.07 to +0.50; the frozen holdout before it, +0.60 (+0.15 to +1.07). Applies to forecasts saved from 2026-12-23 12:00 UTC. Off: `NBA_MVLEAN1=0`.
+- **Unchanged forecasts, different rules around them:** new-sports groups and Dota versions pass or fail on the results they have, with a wider interval for a small sample; the CS2 / LoL slip EV reads earlier versions' results too; CS2 challengers are reviewed every 25 matches.
+- **Tests:** files are no longer pinned byte for byte. A CS2 change needs its new version tag written in this file (tests/test_map_weighted.py).
+
 ## 2026-12-21 · ga-1 grade-all: LETTERS ONLY on evidence-only gates, every sport (owner directive; Codex release scope; branch `claude/grade-all-1221`, NOT deployed)
 
 - **Owner, 2026-12-21 (verbatim):** "You may grade any sport, any prop, any market, with any data, at any time. There are no minimum games, sample-size requirements, data thresholds, or other limits. Prior restrictions do not apply. You can change, upgrade, expand, or invent any aspect of grading freely. Nothing is locked."
