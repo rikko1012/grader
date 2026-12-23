@@ -165,6 +165,7 @@ def test_an_incomplete_comparison_is_tried_again_sooner(season, monkeypatch):
 
 
 def test_new_shown_rows_are_found_without_reading_the_old_ones(season, monkeypatch):
+    monkeypatch.setattr(rc, "_code", lambda: "fixed")   # the code hash would see the replaced _fps
     with store.opened() as con:
         rc.fill(con)
         rc._PLANS.clear()
@@ -180,6 +181,27 @@ def test_new_shown_rows_are_found_without_reading_the_old_ones(season, monkeypat
         monkeypatch.setattr(rc, "FPS_FULL_S", 0)
         rc.fill(con)
         assert len(seen) == 2                           # the full read still happens
+
+
+def test_an_edited_old_shown_row_is_found_by_the_next_full_read(season, monkeypatch):
+    """No job edits a shown row; a hand edit is found at the next full read, at once with the switch off."""
+    import sqlite3
+
+    from sports.model import shown
+    with store.opened() as con:
+        rc.fill(con)
+        for n, setting in enumerate((("FPS_FULL_S", 0), None)):
+            c = sqlite3.connect(str(shown.path()))
+            c.execute("UPDATE shown SET p_over = p_over - 0.05 WHERE rowid = (SELECT MIN(rowid) FROM shown)")
+            c.commit()
+            c.close()
+            assert rc.fill(con)["results_cache"]["chunks_read"] == 0
+            with monkeypatch.context() as m:
+                if setting:
+                    m.setattr(rc, *setting)
+                else:
+                    m.setenv("SPORTS_RESULTS_FPS_NEW", "0")
+                assert rc.fill(con)["results_cache"]["chunks_read"] == 1
 
 
 # ------------------------------------------------------------------------------------------------------ games without
