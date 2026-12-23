@@ -191,6 +191,17 @@ def _claim_state(state):
         return True
 
 
+def _first_word(info):
+    """The first word of the real name in the Whop profile, for the member who chooses to show it on a shared slip (community_slips);
+    "" = none. Never the username: Whop can give it as the name too, so a name of one word counts only beside a username with other letters."""
+    name, user = info.get("name"), str(info.get("preferred_username") or "").strip().lstrip("@").casefold()
+    words = name.split() if isinstance(name, str) else []
+    if not words or len(words[0]) > 40 or _env("SCOUT_COMMUNITY_SLIPS", "1") == "0" or _env("SCOUT_RESEARCH_1220") == "0":
+        return ""
+    first, letters = words[0].casefold(), lambda s: [c for c in s if c.isalpha()]
+    return "" if first == user or (len(words) == 1 and (not user or letters(first) == letters(user))) else words[0]
+
+
 def finish_login(code, state, pkce_cookie):
     """-> (session cookie value or None, message)."""
     p = _unsign(pkce_cookie)
@@ -231,7 +242,8 @@ def finish_login(code, state, pkce_cookie):
         return None, "Whop didn't return your account - please try again"
     ok = has_access(uid, force=True)
     now = int(time.time())
-    return _sign({"u": uid, "n": info.get("preferred_username") or info.get("name") or "",
+    first = _first_word(info)
+    return _sign({"u": uid, "n": info.get("preferred_username") or info.get("name") or "", **({"f": first} if first else {}),
                   "exp": now + SESSION_DAYS * 86400, "chk": now, "ok": bool(ok)}), ("ok" if ok else "no_access")
 
 
@@ -408,7 +420,8 @@ def cookie_refused(cookie_value):
 
 
 def session(cookie_value):
-    """-> {'user', 'name', 'ok'} for a valid session cookie, else None. Re-checks access every PAID_RECHECK_S seconds.
+    """-> {'user', 'name', 'ok'} for a valid session cookie, else None; 'first' = the first word of the member's real name, there only
+    when the sign-in found one ('name' is the username). Re-checks access every PAID_RECHECK_S seconds.
     After a CLEAR answer from Whop newer than the cookie's own check, 'renew' = (new cookie value, max-age s) carrying
     that answer and its time (2026-10-13 audit: 'chk' was never refreshed, so after a restart a member signed in more than
     five minutes ago was re-checked with Whop on every request); the caller re-issues the cookie."""
@@ -417,6 +430,8 @@ def session(cookie_value):
         return None
     ok = s.get("ok", False)
     out = {"user": s["u"], "name": s.get("n", "")}
+    if s.get("f"):
+        out["first"] = s["f"]
     # A newer decision from another tab or device must take precedence.
     with _LOCK:
         latest = _ACCESS_CACHE.get(s["u"])

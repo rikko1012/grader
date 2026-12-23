@@ -31,14 +31,22 @@ NAMES = {"jordan": "jordan smith", "mail": "jordan@example.com", "upper": "MCKEN
 ROUTE = "community-slips"
 
 
+def signed_in(cookie):
+    """As whop_auth.session answers: "name" is the Whop username, "first" the first word of a real name, there only when the profile had one."""
+    if not cookie or not cookie.startswith("good-"):
+        return None
+    user = cookie[5:]
+    first = NAMES.get(user, "Tester Person").split()[:1]
+    return {"user": user, "name": "handle" + user, "ok": user != "lapsed", **({"first": first[0]} if first else {})}
+
+
 @pytest.fixture
 def fx(env, monkeypatch):
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     for k in ("SCOUT_COMMUNITY_SLIPS", "SCOUT_RESEARCH_1220"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("SPORTS_UI_ALLOW", server.sports_allow_id("owner"))
-    monkeypatch.setattr(whop_auth, "session", lambda v: {"user": v[5:], "name": NAMES.get(v[5:], "Tester Person"), "ok": v[5:] != "lapsed"}
-                        if v and v.startswith("good-") else None)
+    monkeypatch.setattr(whop_auth, "session", signed_in)
     cs.reset()
     assert get(env, "board")[0] == 200
     return env
@@ -297,6 +305,59 @@ def test_first_names_are_latin_letters_and_no_reserved_or_foul_word_in_disguise(
     """The eye reads "Аdmin" with a Cyrillic A as Admin; ß becomes two letters as a capital."""
     assert cs.first_name(name) == shown
     assert shown is None or (2 <= len(shown) <= 16 and shown.isalpha())
+
+
+def test_a_session_without_a_real_name_gets_no_switch_and_never_shows_the_username(fx):
+    """Everybody signed in before this release, and everybody whose Whop profile has only a username."""
+    st, pre = say(fx, "preview", "none", legs=legs(fx, *PAIR))
+    assert st == 200 and pre["first"] is None
+    share(fx, "none", first=True)                                                           # asked for all the same
+    raw = json.dumps([feed(fx, u) for u in ("none", "u2")] + [pre])
+    assert feed(fx, "u2")["slips"][0]["by"] == pre["name"] and "handle" not in raw.lower()
+    assert db(fx, "SELECT first_name FROM slips") == [(None,)]
+
+
+def sign_in(monkeypatch, profile):
+    """The real sign-in with Whop's three answers made up. -> the session cookie."""
+    class Answer:
+        status_code, text = 200, ""
+
+        def __init__(self, doc):
+            self.json = lambda: doc
+    for k, v in (("WHOP_CLIENT_ID", "app_x"), ("WHOP_API_KEY", "k"), ("SESSION_SECRET", "s")):
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(whop_auth.requests, "post", lambda *a, **k: Answer({"access_token": "t"}))
+    monkeypatch.setattr(whop_auth.requests, "get", lambda *a, **k: Answer(dict(profile, sub="user_x")))
+    monkeypatch.setattr(whop_auth, "has_access", lambda *a, **k: True)
+    url, pkce = whop_auth.start_login()
+    cookie, said = whop_auth.finish_login("code", re.search(r"[?&]state=([^&]+)", url)[1], pkce)
+    assert said == "ok"
+    return cookie
+
+
+@pytest.mark.parametrize("profile, first", [
+    ({"preferred_username": "vargofan", "name": "Jordan Smith"}, "Jordan"), ({"preferred_username": "vargofan", "name": " jordan "}, "jordan"),
+    ({"preferred_username": "jordan23", "name": "Jordan Smith"}, "Jordan"), ({"name": "Jordan Smith"}, "Jordan"),
+    ({"preferred_username": "vargofan"}, None), ({"preferred_username": "vargofan", "name": None}, None), ({"preferred_username": "vargofan", "name": ""}, None),
+    ({"preferred_username": "vargofan", "name": "VargoFan"}, None), ({"preferred_username": "@vargo_fan7", "name": "Vargofan"}, None),       # the username again
+    ({"preferred_username": "jordan", "name": "Jordan Smith"}, None), ({"name": "Vargofan"}, None),
+    ({"preferred_username": "vargofan", "name": ["Jordan"]}, None), ({"preferred_username": "vargofan", "name": "J" * 200}, None), ({}, None)])
+def test_sign_in_keeps_the_real_first_word_apart_from_the_username(monkeypatch, profile, first):
+    cookie = sign_in(monkeypatch, profile)
+    s = whop_auth.session(cookie)
+    assert s == {"user": "user_x", "name": profile.get("preferred_username") or profile.get("name") or "", "ok": True, **({"first": first} if first else {})}
+    chk = whop_auth._unsign(cookie)["chk"] + whop_auth.PAID_RECHECK_S + 5                    # later the cookie is renewed: the field stays
+    monkeypatch.setattr(whop_auth.time, "time", lambda: chk)
+    monkeypatch.setitem(whop_auth._ACCESS_CACHE, "user_x", (chk, True))
+    again = whop_auth.session(whop_auth.session(cookie)["renew"][0])
+    assert (again.get("first"), again["name"]) == (first, s["name"])
+
+
+@pytest.mark.parametrize("off", ["SCOUT_COMMUNITY_SLIPS", "SCOUT_RESEARCH_1220"])
+def test_with_community_off_the_session_cookie_is_the_one_of_before(monkeypatch, off):
+    monkeypatch.setenv(off, "0")
+    s = whop_auth._unsign(sign_in(monkeypatch, {"preferred_username": "vargofan", "name": "Jordan Smith"}))
+    assert list(s) == ["u", "n", "exp", "chk", "ok"] and s["n"] == "vargofan"
 
 
 def test_the_default_name_is_a_kept_random_number(fx):

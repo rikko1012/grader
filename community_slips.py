@@ -8,7 +8,9 @@ or a combination the slip builder refuses is refused by name, so a slip that say
 "preview" returns the slip as others will see it with a proof; "share" must send the same proof back, so what was read is what is posted.
 
 Privacy. No text field. The name on a slip is "Member 4821" (a random number kept for that member, derived from nothing) or, when the
-member switches it on for that slip, the first word of their Whop name if it is letters only. Member keys never leave this module.
+member switches it on for that slip, the first word of the name in their Whop profile if it is letters only. Never their Whop username: the
+session keeps the two apart (whop_auth.finish_login), and one signed before that has no first word, so no switch until the next sign-in.
+Member keys never leave this module.
 
 Safety. A report hides the slip for that member at once; three different members hide it for everyone until the owner looks. "Hide this
 member" hides all of their slips for me. A member deletes their own slip for real. The owner removes and restores. A slip that was hidden
@@ -1060,7 +1062,8 @@ def post_slips(h, srv, q, member, scratch, name, n):
     if _too_many(h, srv, "post", member, POSTS_MIN):
         return None
     a = _Ask()
-    a.h, a.srv, a.st, a.member, a.name, a.acc, a.owner = h, srv, _state(), member, name, wa.access(h, srv, q), _is_owner(h, scratch)
+    a.h, a.srv, a.st, a.member, a.acc, a.owner = h, srv, _state(), member, wa.access(h, srv, q), _is_owner(h, scratch)
+    a.name = (h.member() or {}).get("first")         # not `name`: that one is the Whop username
     try:
         out = fn(a, d)
     except Refused as e:
