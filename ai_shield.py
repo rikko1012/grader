@@ -14,6 +14,7 @@ Aligned with Cloudflare's "Defending against AI-powered cyber attacks" (2026-12-
 Controlled by SCOUT_AI_SHIELD=1 (in server.DEFAULT_ON; set SCOUT_AI_SHIELD=0 to disable).
 """
 import os
+import sys
 import threading
 import time
 from collections import deque
@@ -70,6 +71,11 @@ def is_recon_path(path):
     return any(low.startswith(p) for p in _RECON_PREFIXES)
 
 
+def _note():
+    """One log line per block, without the address (server logs hold no visitor addresses)."""
+    sys.stderr.write(f"  ai_shield: an address was put in cooldown (total {_COUNTERS['blocks']})\n")
+
+
 def _prune(dq, cutoff):
     while dq and dq[0] < cutoff:
         dq.popleft()
@@ -120,6 +126,7 @@ def check(ip, path, now=None, *, allow_loopback=False):
             if len(st["recon"]) >= RECON_STRIKE_LIMIT:
                 st["blocked_until"] = now + COOLDOWN_S
                 _COUNTERS["blocks"] += 1
+                _note()
                 return False, int(COOLDOWN_S), "cooldown"
             return False, 0, "recon"
     return True, 0, ""
@@ -141,6 +148,7 @@ def record_status(ip, path, status, now=None, *, allow_loopback=False):
             if len(st["auth"]) >= AUTH_FAIL_LIMIT:
                 st["blocked_until"] = now + COOLDOWN_S
                 _COUNTERS["blocks"] += 1
+                _note()
         elif status == 404:
             _prune_pairs(st["nf"], cutoff)
             st["nf"].append((now, str(path or "")[:120]))
@@ -149,6 +157,7 @@ def record_status(ip, path, status, now=None, *, allow_loopback=False):
                 if distinct >= ENUM_DISTINCT_PATHS:
                     st["blocked_until"] = now + COOLDOWN_S
                     _COUNTERS["blocks"] += 1
+                    _note()
 
 
 def stats(now=None):
