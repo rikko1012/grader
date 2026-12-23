@@ -87,7 +87,7 @@ def way(browser, env, monkeypatch, sport, r, size, settle, from_card=False):
         p.wait_for_function("window.GraderDistinct.legs().length===2", timeout=10000)
 
         p.goto(env.url + "/#/slips?tab=slip")
-        leg = p.locator("#hub-studio-body .u-leg").filter(has_text=r["player"]["name"])
+        leg = p.locator("#hub-studio-body .u-leg").filter(has=p.locator(".u-leg-name", has_text=r["player"]["name"]))
         leg.first.wait_for(timeout=15000)
         p.wait_for_selector("#hub-studio-body [data-u=track]:not([disabled])", timeout=20000)
         text = leg.first.inner_text()
