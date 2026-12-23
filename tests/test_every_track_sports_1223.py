@@ -36,7 +36,7 @@ def against(fx, sport, *at):
     for i in at:
         o = doc["offers"][i]
         o["sides"] = {"over": {}}
-        next(f for f in doc["forecasts"].values() if f["offer_id"] == o["offer_id"]).update(side="under", p_over=.4, p_under=.6, p_side=.6, projection=2.1)
+        next(f for f in doc["forecasts"].values() if f["offer_id"] == o["offer_id"]).update(side="under", p_over=.4, p_under=.6, p_side=.6, projection=2.1, grade=None)
 
 
 def layer(fx, sport):

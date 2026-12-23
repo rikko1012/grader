@@ -181,11 +181,19 @@ def test_started_gone_and_unreadable_lines_are_refused(ap, monkeypatch):
     assert [p["code"] for p in got["problems"]] == ["retry"]
 
 
-def test_a_line_on_hold_is_never_a_pick(ap, monkeypatch):
+def test_a_line_on_hold_is_checked_with_what_the_board_shows_for_it(ap, monkeypatch):
+    """A held forecast is hidden before the layer reads the row, on the board and in the check alike: never the held numbers."""
     import self_audit
     r = pick(ap, "rebounds", "underdog")
     monkeypatch.setattr(self_audit, "holds_of", lambda sport: {("underdog", r["offer"]["offer_id"]): {}} if sport == "nba" else {})
-    assert not one(ap, r)["ok"]
+    grade_every.reset()
+    fresh()
+    held = next(x for x in get(ap, "board?sport=nba")[1]["records"] if x["offer"]["offer_id"] == r["offer"]["offer_id"])
+    got = one(ap, held)
+    if held["scout"].get("ga"):
+        assert got["ok"] and got["current"]["shown"]["p"] == held["scout"]["p_side"] and got["current"]["shown"]["grade"] == held["scout"]["grade"]
+    else:
+        assert not got["ok"]
 
 
 # ---------------------------------------------------------------------------------------------------------------- nothing picks one

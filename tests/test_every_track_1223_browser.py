@@ -7,10 +7,11 @@ import pytest
 
 import grade_every
 from tests import test_every_track_1223 as T
+from tests import test_workspace_all_sports as sports_tests
 from tests.test_every_track_sports_1223 import against, pair
 from tests.test_slip_expansion_1126 import exp  # noqa: F401
 from tests.test_ui_v3_browser import v3_page, shot
-from tests.test_upgrade_browser import browser, no_h_scroll  # noqa: F401
+from tests.test_upgrade_browser import OWNER, browser, no_h_scroll  # noqa: F401
 from tests.test_upgrade_browser import env as page_env  # noqa: F401
 from tests.test_workspace_newsports_1211 import SW, ns, publish  # noqa: F401
 
@@ -18,9 +19,17 @@ PHONE, DESK = {"width": 402, "height": 778}, {"width": 1440, "height": 900}
 
 
 @pytest.fixture
-def env(page_env):
+def env(page_env, monkeypatch):
     page_env.port = int(page_env.url.rsplit(":", 1)[1])          # the server tests' helpers ask the same service
+    monkeypatch.setattr(sports_tests, "API", "/api/upgrade/")
     return page_env
+
+
+def find(p, name):
+    """The board's search box; on a phone it opens from the header's button."""
+    if p.locator("#hub-q").is_hidden():
+        p.locator(".sc-v3-bar [data-v3=search]").click()
+    p.locator("#hub-q").fill(name)
 
 
 def pct(p):
@@ -48,7 +57,7 @@ def way(browser, env, monkeypatch, sport, r, size, settle, from_card=False):
     try:
         p.goto(env.url + f"/#/board?sport={sport}")
         p.wait_for_selector("#hub-rows tr[data-record]", timeout=20000)
-        p.locator("#hub-q").fill(r["player"]["name"])
+        find(p, r["player"]["name"])
         row = p.locator(f'#hub-rows tr[data-record="{k}"]')
         if row.count() == 0:                                  # its line sits under the player's main one
             for b in p.locator("#hub-rows [aria-expanded=false][data-hub]").all():
@@ -73,7 +82,7 @@ def way(browser, env, monkeypatch, sport, r, size, settle, from_card=False):
         else:
             add.click()
         p.wait_for_function("window.GraderDistinct.legs().length===1", timeout=10000)
-        p.locator("#hub-q").fill(mate["player"]["name"])
+        find(p, mate["player"]["name"])
         p.locator(f'#hub-rows tr[data-record="{key_of(mate)}"] [data-hub="add"]').first.click()
         p.wait_for_function("window.GraderDistinct.legs().length===2", timeout=10000)
 
@@ -170,7 +179,7 @@ def test_soccer_over_only_line_the_whole_way(browser, exp, every, monkeypatch):
 def test_a_two_player_line_says_it_has_no_result_and_the_switch_brings_the_old_button_back(browser, env, monkeypatch):
     T.setup(env, monkeypatch)
     r = next(x for x in T.board(env) if " + " in x["player"]["name"])
-    T.tracked(env, T.wire(r))
+    T.tracked(env, T.wire(r), user=OWNER)
     c, p = v3_page(browser, env, monkeypatch, "slips", PHONE, "light")
     try:
         p.goto(env.url + "/#/picks")
