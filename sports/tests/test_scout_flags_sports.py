@@ -1,8 +1,11 @@
-"""The sports service starts with the switch values it had before scout_flags (frozen from b2f81d9f2)."""
-from sports import flags, service
+"""The sports service starts with the switch values it had before scout_flags (frozen from b2f81d9f2) plus APPROVED."""
+from sports import expansion_forecasts, expansion_thin_tennis, flags, service
+from sports.model import ac2
 from sports.tests.test_service import _auth, _get, svc  # noqa: F401  (svc = the shared fixture)
 
-START = ["SPORTS_CONTEXT_RECONCILE", "SPORTS_MARKET_FALLBACK", "SCOUT_BOARD_H2H", "CAL_TIER_1220"]
+# Turned on for this service by the owner on 2026-12-22; until then they were set only on cs2-scout, which never reads them.
+APPROVED = ["NBA_ASSISTS_CAL2", "TENNIS_POP_SHRINK", "TENNIS_THIN_LEAN_CAP"]
+START = APPROVED + ["SPORTS_CONTEXT_RECONCILE", "SPORTS_MARKET_FALLBACK", "SCOUT_BOARD_H2H", "CAL_TIER_1220"]
 SOCCER = ["SOCCER_FM_ZERO_FILL", "SOCCER_GA_PRIOR", "SOCCER_FM_LINK_1203", "SOCCER_HALF_THIN_GUARD"]
 RENDER = ["SPORTS_AUDIT1215_ROSTER", "SPORTS_AUDIT1215_PP_COMPLETE", "SPORTS_UD_COMPLETE_1215", "SPORTS_AUDIT1215_FOTMOB_PENDING",
           "SPORTS_AUDIT1215_QUOTE_SEEN"]
@@ -40,3 +43,14 @@ def test_admin_switches_read_needs_an_admin_and_never_prints_a_value(svc, monkey
         assert code == 200 and body["service"] == "sports" and body["commit"] == "c" * 40
         assert on["CAL_TIER_1220"] is True and on["SPORTS_MARKET_FALLBACK"] is False and "SCOUT_SEO" not in on
         assert "secret-looking-text" not in str(body) and "a" * 30 not in str(body)
+
+
+def test_approved_switches_reach_their_readers_and_zero_rolls_each_back(monkeypatch):
+    readers = {"NBA_ASSISTS_CAL2": ac2.enabled, "TENNIS_POP_SHRINK": expansion_thin_tennis.shrink_on,
+               "TENNIS_THIN_LEAN_CAP": expansion_forecasts.tennis_thin_cap_on}
+    for off in (None, *APPROVED):
+        env = {off: "0"} if off else {}
+        service.apply_default_flags(env)
+        for k in APPROVED:
+            monkeypatch.setenv(k, env[k])
+        assert {k: on() for k, on in readers.items()} == {k: k != off for k in APPROVED}

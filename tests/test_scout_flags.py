@@ -130,9 +130,6 @@ def test_no_switch_is_set_on_a_service_that_never_reads_it():
 
 # Read by a service that does not set it: there the reader's own default applies.
 ELSEWHERE = {
-    ("sports", "NBA_ASSISTS_CAL2"): "off unless set, so the row for cs2-scout does nothing",
-    ("sports", "TENNIS_POP_SHRINK"): "off unless set, so the row for cs2-scout does nothing",
-    ("sports", "TENNIS_THIN_LEAN_CAP"): "off unless set, so the row for cs2-scout does nothing",
     ("sports", "SCOUT_MARKET_TOOLS"): "off unless set: the sports market-tools file and route stay off; no page asks for them",
     ("sports", "SCOUT_LINE_USUAL"): "on unless 0",
     ("sports", "SCOUT_LINE_MOVE_NOTES"): "on unless 0",

@@ -89,10 +89,10 @@ SWITCHES = (
     Switch("SCOUT_WB_POLISH", _W, "Bell, What's new, page tours and Share to Discord."),
     Switch("SCOUT_WB_ALERTS", _W, "New-board notices in the bell."),
     # ---- grading
-    Switch("NBA_ASSISTS_CAL2", _W, "NBA assists: shown chance pulled toward 50% (ac-2)."),
+    Switch("NBA_ASSISTS_CAL2", _BOTH, "NBA assists: shown chance pulled toward 50% (ac-2)."),
     Switch("SOCCER_GA_PRIOR", _BOTH, "Soccer goals and assists start from the usual rate for the position.", group="soccer"),
-    Switch("TENNIS_POP_SHRINK", _W, "Tennis: chances pulled toward the tour's usual scores (tp-shrink-1)."),
-    Switch("TENNIS_THIN_LEAN_CAP", _W, "Tennis: a player with under 5 past matches at a stat is a Lean at most (tt-cap-1)."),
+    Switch("TENNIS_POP_SHRINK", _BOTH, "Tennis: chances pulled toward the tour's usual scores (tp-shrink-1)."),
+    Switch("TENNIS_THIN_LEAN_CAP", _BOTH, "Tennis: a player with under 5 past matches at a stat is a Lean at most (tt-cap-1)."),
     Switch("SLIP_QUALITY_V2", _W, "Auto-build ranking, second version."),
     # ---- protection
     Switch("SCOUT_AI_SHIELD", _W, "Slows down and blocks automated attacks."),
