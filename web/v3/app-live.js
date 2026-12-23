@@ -83,7 +83,8 @@
   }
   function up(board) {
     if (board) good = Date.now();
-    if (!off) return;
+    /* the phone has just said it has no network: an answer that was still on its way is no connection */
+    if (!off || navigator.onLine === false && Date.now() - off < 5000) return;
     off = 0; clearTimeout(next); V.offline = '';
     if (V.paintHead) V.paintHead();
     say('Connected again.');

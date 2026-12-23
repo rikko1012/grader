@@ -262,6 +262,9 @@ html[data-app-feel] #u-hub#u-hub #hub-studio-section .bm-tip{margin-top:6px}
    only what comes after them (there it could not rise and lay half under the bottom bar) */
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-bcols{display:contents}
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-rail{margin-top:14px;margin-bottom:0}
+/* the list's own room at its end held the bar up: the page keeps that room, the bar rests on the bottom bar */
+html[data-app-feel]:not([data-af-kb]) #u-hub#u-hub.h-studio-mode #hub-center{padding-bottom:0!important}
+html[data-app-feel] #u-hub#u-hub.h-studio-mode #hub-studio-section{padding-bottom:22px}
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-rail~details{margin-top:14px}
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-band .h-sync.af-bad::before{background:#f0a13a}
 html[data-app-feel] #u-hub#u-hub :is(#hub-picks-section,#hub-record-section,#hub-tools-section)>.h-section-head{margin:0!important;padding:0!important;gap:0}
@@ -314,7 +317,8 @@ html[data-app-feel] #u-hub#u-hub .sc-v3-edge .sc-pill>svg:last-child:not(:first-
 html[data-app-feel] :is(#u-hub#u-hub,.sc-v3-more,.sc-help) a:not(:is(#hub-rows,#hub-detail) *){text-decoration:none}
 }
 /* the narrowest phones: the count under the title keeps its whole word */
-@media (max-width:340px){html[data-app-feel] .sc-v3-bar .af-title{margin:0 4px 0 8px}}
+@media (max-width:340px){html[data-app-feel] .sc-v3-bar .af-title{margin:0 4px 0 8px}
+html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-rail .sb-big{font-size:15px;white-space:nowrap}}
 @media (max-width:760px) and (prefers-reduced-motion:reduce){
 html[data-app-feel] #u-hub#u-hub :is(.af-controls,.af-cardbar .af-name){transition:none}
 }

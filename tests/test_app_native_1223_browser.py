@@ -416,6 +416,18 @@ def test_a_server_out_of_reach_is_found_again(phone, how):
     assert p.evaluate(ROWS) == rows and not p.errors
 
 
+def test_an_answer_that_was_on_its_way_does_not_end_the_offline_line(phone):
+    b = Boards()
+    p = phone("/#/board?sport=nba", setup=b)
+    quiet(p, b, 1)
+    p.context.set_offline(True)
+    p.wait_for_function(f"{LINE}.startsWith('Offline')")
+    p.route("**/api/upgrade/board?late=1", lambda route: route.fulfill(status=200, content_type="application/json", body="{}"))
+    assert p.evaluate("Object.defineProperty(navigator, 'onLine', {configurable: true, get: () => false}), fetch('/api/upgrade/board?late=1').then(r => r.status)") == 200
+    p.wait_for_timeout(200)
+    assert p.evaluate(LINE).startswith("Offline") and not p.errors
+
+
 def test_a_server_that_answers_with_an_error_is_not_offline(phone):
     b = Boards()
     p = phone("/#/board?sport=nba", setup=b)
@@ -494,7 +506,8 @@ def test_a_list_the_page_moved_itself_still_holds_the_row(phone):
     p.evaluate("id => { const c = document.querySelector('#hub-center'), r = [...document.querySelectorAll('#hub-rows>tr[data-record]')].find(n => n.dataset.record === id); c.scrollTop += r.getBoundingClientRect().top - 200; }", row)
     p.wait_for_timeout(900)
     was, now, st, left = p.evaluate("""async id => { const c = document.querySelector('#hub-center'), f = () => new Promise(requestAnimationFrame), row = [...document.querySelectorAll('#hub-rows>tr[data-record]')].find(n => n.dataset.record === id);
-      c.scrollTop -= 6; await f(); await f(); const was = row.getBoundingClientRect().top, st = c.scrollTop;    // no finger, no key: the page did it
+      await new Promise(ok => { c.addEventListener('scroll', () => setTimeout(ok, 0), {once: true}); c.scrollTop -= 6; });      // no finger, no key: the page did it
+      const was = row.getBoundingClientRect().top, st = c.scrollTop;                                          // and the new lines come right after it
       row.parentNode.querySelector('tr[data-record]').remove(); await f(); await f(); return [was, row.getBoundingClientRect().top, st - c.scrollTop, c.scrollHeight - c.clientHeight - c.scrollTop]; }""", row)
     assert left > 300                                                         # not the end of the list
     assert abs(was - now) <= 1 and st > 100 and not p.errors, (was, now, st)
