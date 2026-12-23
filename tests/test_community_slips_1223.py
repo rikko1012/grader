@@ -283,6 +283,22 @@ def test_first_name_rules(fx, user, shown):
     assert feed(fx, "u2")["slips"][0]["by"] == (shown or pre["name"])
 
 
+@pytest.mark.parametrize("name, shown", [
+    ("Nazir", "Nazir"), ("NAZIM", "Nazim"), ("nazia k", "Nazia"), ("shital", "Shital"), ("Harshit Rao", "Harshit"),         # real first names
+    ("José", "José"), ("Jose\u0301", "José"), ("ŁUKASZ", "Łukasz"), ("Søren", "Søren"), ("Nguyễn", "Nguyễn"), ("İSMAİL", "İsmail"), ("McKenna", "McKenna"),
+    ("Ｊｏｒｄａｎ", "Jordan"),                                                                # full-width letters are the letters they stand for
+    ("Аnna", None), ("Jоrdan", None), ("Ιvan", None), ("Иван", None), ("李雷", None), ("ɑnna", None),      # Cyrillic А and о, Greek Ι: they look like Latin letters
+    ("Ａｄｍｉｎ", None), ("Ádmin", None), ("Admín", None), ("ówner", None), ("Štaff", None),                          # a reserved word in disguise
+    ("TheAdmin", None), ("Administrators", None), ("PropGraderTeam", None), ("Graderbot", None), ("ScoutJay", None), ("Supporter", None), ("OfficialJay", None),
+    ("Moderators", None), ("Módérator", None),
+    ("Shit", None), ("shìt", None), ("Bullshit", None), ("Shithead", None), ("NAZI", None), ("Názi", None), ("Neonazi", None), ("Fück", None), ("ｆｕｃｋ", None),
+    ("ß" + "a" * 15, None), ("ǰordan", None), ("a" * 16, "A" + "a" * 15), ("a" * 17, None), ("J", None), ("\ud800x", None), (None, None), ("", None)])
+def test_first_names_are_latin_letters_and_no_reserved_or_foul_word_in_disguise(name, shown):
+    """The eye reads "Аdmin" with a Cyrillic A as Admin; ß becomes two letters as a capital."""
+    assert cs.first_name(name) == shown
+    assert shown is None or (2 <= len(shown) <= 16 and shown.isalpha())
+
+
 def test_the_default_name_is_a_kept_random_number(fx):
     share(fx, "jordan")
     share(fx, "jordan", picks=(("brandr", "under"), ("orlo", "over")))

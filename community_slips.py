@@ -32,6 +32,7 @@ import secrets
 import sqlite3
 import threading
 import time
+import unicodedata
 from collections import OrderedDict
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -251,19 +252,29 @@ def _leave(st, sid):
 
 _NOT_A_NAME = frozenset("admin administrator anonymous bot grader prop props propgrader owner mod moderator official support staff team "
                         "scout whop onetime member members user guest null none system http https www discord telegram whatsapp instagram "
-                        "prizepicks underdog".split())
-_FOUL = re.compile(r"fuck|shit|cunt|nigg|fagg|rapist|nazi|hitler|whore|slut|penis|vagin|pussy|bitch|asshole|porn|pedo|molest|retard")
+                        "prizepicks underdog "
+                        "shit shits shitty shithead shitface bullshit dipshit nazi nazis neonazi".split())      # whole words: Shital and Nazir are names
+_NEVER = re.compile(r"admin|grader|scout|support|official|moderator"
+                    r"|fuck|cunt|nigg|fagg|rapist|hitler|whore|slut|penis|vagin|pussy|bitch|asshole|porn|pedo|molest|retard")
+_PLAIN = str.maketrans({"\u00df": "ss", "\u00e6": "ae", "\u0153": "oe", "\u00f8": "o", "\u0111": "d", "\u00f0": "d", "\u00fe": "th", "\u0142": "l",
+                        "\u0131": "i", "\u014b": "n", "\u0127": "h", "\u0167": "t", "\u0259": "e"})       # Latin letters that are no letter + accent
+
+
+def _plain(w):
+    """The word as an eye reads it: lower case, without accents. "" when a letter of it is not a Latin one (a Cyrillic A looks the same)."""
+    out = "".join(c for c in unicodedata.normalize("NFKD", w.lower()) if not unicodedata.combining(c)).translate(_PLAIN)
+    return out if re.fullmatch("[a-z]+", out) else ""
 
 
 def first_name(name):
-    """The first word of the name the member's account already has, or None. Checked, never repaired: a word with a digit, an @, a dot
-    or anything else that is not a letter is not shown at all."""
-    words = str(name or "").split()
+    """The first word of the name in the member's profile, or None. Checked, never repaired: a word with a digit, an @, a dot or anything
+    else that is not a Latin letter is not shown at all, nor is a reserved or foul word, whatever accents or wide letters it wears."""
+    words = unicodedata.normalize("NFKC", str(name or "")).split()
     w = words[0] if words else ""
-    low = w.lower()
-    if not 2 <= len(w) <= 16 or not w.isalpha() or low in _NOT_A_NAME or _FOUL.search(low):
-        return None
-    return w.capitalize() if w.isupper() or w.islower() else w
+    if w.isupper() or w.islower():
+        w = w.capitalize().replace("i\u0307", "i")          # a Turkish capital I with a dot leaves its dot behind
+    plain = _plain(w) if w.isalpha() and 2 <= len(w) <= 16 else ""      # measured as it will be shown: some letters become two as a capital
+    return w if plain and plain not in _NOT_A_NAME and not _NEVER.search(plain) else None
 
 
 def _number(con, member):
