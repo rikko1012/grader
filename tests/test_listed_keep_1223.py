@@ -101,6 +101,7 @@ def test_an_app_missing_from_one_answer_keeps_its_last_list(monkeypatch):
     assert read(t0, "a", both) == {"prizepicks", "underdog"}
     alone = {"books": [both["books"][0]]}
     assert read(t0 + 160, "b", alone) == {"prizepicks", "underdog"}                    # Underdog's list is 260 s old and was left out
+    assert read(t0 + 300, "none", {"books": []}) == {"prizepicks", "underdog"}         # both late: the service sends no list at all
     newer = {"books": [source(t0 + 700, prizepicks=20)["books"][0]]}
     assert read(t0 + 700, "c", newer) == {"prizepicks", "underdog"}
     assert read(t0 + 810, "d", newer) == {"prizepicks"}                                # 910 s
