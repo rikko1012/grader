@@ -7,6 +7,8 @@ does not travel compressed, is the one exception). All leagues together stay und
 When a kept answer may be served, else the reader waits for a new one:
   - the board under it is no older than the board layer itself serves: 80 s (20 s + the 60 s stale window), CS2 and LoL LIVE_S;
   - no price row inside it has ended, no hold or switch changed, no price source was withdrawn (workspace_ready's own comparison).
+A price that ended moments ago follows workspace_ready's own rule (SCOUT_BOARD_GRACE): that answer is still served for at most 45 s
+while the next one is made, never after a hold or a switch changed and never past the age of the sports service's document.
 Readers of one league share one build and all wait for the whole answer. Everything behind the readers is made by ONE thread, one league
 at a time, and never beside an NBA / NFL remake (workspace_ready.ONE).
 
@@ -32,11 +34,12 @@ MAX_BYTES = 60 * 1024 * 1024
 UNKNOWN_S = 2.0                     # rows whose end is not known here (their build ran beside this one): again after this long
 WAIT_NEW_S = 15.0
 FAIL_S = 2.0
-_READY, _ASKED, _FAILED, _LATER, _DUE = {}, {}, {}, {}, set()      # _FAILED: for the readers; _LATER: the worker's own pause
+_READY, _ASKED, _FAILED, _LATER, _DUE = {}, {}, {}, {}, set()      # _FAILED: when a reader's build failed; _LATER: the worker's pause
+WAITED = {}                         # why a reader had to wait for a board -> how often (admin page)
 _USED = [0.0]
 _GUARD, _WAKE = threading.Lock(), threading.Event()
 _LOCKS = {s: threading.Lock() for s in SPORTS}
-STATS = {"served": 0, "inline": 0, "refreshed": 0, "unchanged": 0, "dropped": 0, "errors": 0, "last_s": None}
+STATS = {"served": 0, "late": 0, "inline": 0, "refreshed": 0, "unchanged": 0, "dropped": 0, "errors": 0, "last_s": None}
 
 
 def on():
@@ -50,7 +53,7 @@ def warm_on():
 
 def reset():
     with _GUARD:
-        for d in (_READY, _ASKED, _FAILED, _LATER, _DUE):
+        for d in (_READY, _ASKED, _FAILED, _LATER, _DUE, WAITED):
             d.clear()
         _USED[0] = 0.0
         _WAKE.clear()
@@ -92,14 +95,29 @@ def _slot(sport):
     return got if sport in LIVE else got.get(sport)
 
 
-def _usable(sport, e, now):
+def _why_not(sport, e, now):
+    """None while the kept answer may be served, else why a reader waits for a new one (the words of workspace_ready.SOFT)."""
+    if e is None:
+        return "none yet"
     snap = _slot(sport)
-    if not snap or snap.get("body") is None or snap["at"] < e["snap_at"]:          # the board under it was taken away
-        return False
-    if not e["at"] <= now < e["until"] or now - e["snap_at"] >= _limits(sport)[0]:
-        return False
+    if not snap or snap.get("body") is None or snap["at"] < e["snap_at"] or now < e["at"]:
+        return "board replaced"
+    if now >= e["hard"]:
+        return "document too old"
+    if now >= e["until"] or now - e["snap_at"] >= _limits(sport)[0]:
+        return "price or list ended" if now >= e["until"] else "board too old"
     same, have, prices = _sources(sport, now)
-    return same == e["same"] and e["have"] <= have and (now - e["at"] < wr.PRICES_S or prices == e["prices"])
+    if same != e["same"]:
+        return "switch or hold changed"
+    if not e["have"] <= have:
+        return "price source gone"
+    return "newer prices" if now - e["at"] >= wr.PRICES_S and prices != e["prices"] else None
+
+
+def _late_ok(sport, e, why, now):
+    """workspace_ready's rule, while there is a worker to make the next one. CS2 and LoL never on a board older than LIVE_S."""
+    return bool(why and e and warm_on() and wr._late_ok(e, why, now) and (sport not in LIVE or now - e["snap_at"] < LIVE_S)
+                and _sources(sport, now)[0] == e["same"])
 
 
 def answer(srv, sport, make):
@@ -108,19 +126,26 @@ def answer(srv, sport, make):
     used(now)
     _ASKED[sport] = now
     e = _READY.get(sport)
-    if e is None or not _usable(sport, e, now):
+    why = _why_not(sport, e, now)
+    if why and _late_ok(sport, e, why, now):
+        STATS["late"] += 1
+        _DUE.add(sport)
+        _WAKE.set()
+        return e
+    if why:
         with _LOCKS[sport]:                                         # 700 first readers: one build, everybody gets the whole answer
             e = _READY.get(sport)
-            if e is None or not _usable(sport, e, time.time()):
-                if time.time() < _FAILED.get(sport, 0):
+            if _why_not(sport, e, time.time()):
+                if _FAILED.get(sport, 0) >= now:                    # the build this reader waited for found no board
                     return None
                 STATS["inline"] += 1
+                WAITED[why] = WAITED.get(why, 0) + 1
                 e = None
                 try:
                     e = _make(srv, sport, make)
                 finally:
                     if e is None:                                   # those who waited hear the same, they do not all try again
-                        _FAILED[sport] = time.time() + FAIL_S
+                        _FAILED[sport] = time.time()
         return e
     STATS["served"] += 1
     if now - e["at"] >= _limits(sport)[1] and sport not in _DUE and warm_on():
@@ -136,6 +161,14 @@ def _make(srv, sport, make):
     return None if body is None else _keep(srv, sport, body, snap, src)
 
 
+def _hard(sport, snap):
+    """The sports service's own document ends here (new sports only): past it there is no board at all."""
+    if sport not in LEAGUES or not snap.get("built_at"):
+        return float("inf")
+    import workspace_newsports as wn
+    return snap["built_at"] + wn.SNAPSHOT_MAX_AGE_S
+
+
 def _keep(srv, sport, body, snap, src):
     import grade_every
     import supplemental_quotes as sq
@@ -145,15 +178,13 @@ def _keep(srv, sport, body, snap, src):
         until = cur[6]                                              # the end of the first price row on the board or on its cards
     elif cur or b'"novig_rows":' in body or b'"comparison_rows":' in body:
         until = now + UNKNOWN_S
-    if snap.get("built_at") and sport in LEAGUES:
-        import workspace_newsports as wn
-        until = min(until, snap["built_at"] + wn.SNAPSHOT_MAX_AGE_S)
+    hard = _hard(sport, snap)
     del rows, cur
     grade_every.forget_tail(sport)                                  # the graded copy with the price rows: compressed now, not needed as text
     etag, br = srv.compress_br(body, "application/json")
     old = _READY.get(sport)
     e = {"etag": etag, "br": br, "gz": None, "raw": body if len(body) < srv.GZIP_MIN else None, "size": len(body), "lock": threading.Lock(),
-         "at": now, "snap_at": snap["at"], "src": hash(snap["body"]), "until": max(until, now + 1), "same": src[0], "have": src[1],
+         "at": now, "snap_at": snap["at"], "src": hash(snap["body"]), "until": max(until, now + 1), "hard": hard, "same": src[0], "have": src[1],
          "prices": src[2]}
     if old and old["etag"] == etag:
         e.update(br=old["br"], gz=old["gz"])
@@ -248,8 +279,8 @@ def refresh(srv, sport, make, snapshot):
                 snap = snapshot(srv, sport) or snap
         with wr.ONE, _LOCKS[sport]:
             now, e = time.time(), _READY.get(sport)
-            if e and now < e["until"] and e["src"] == hash(snap["body"]) and _sources(sport, now) == (e["same"], e["have"], e["prices"]):
-                e.update(at=now, snap_at=snap["at"])
+            if e and now < e["until"] - wr.LEAD_S and e["src"] == hash(snap["body"]) and _sources(sport, now) == (e["same"], e["have"], e["prices"]):
+                e.update(at=now, snap_at=snap["at"], hard=_hard(sport, snap))
                 STATS["unchanged"] += 1
             elif _make(srv, sport, make) is None:
                 raise ValueError("no board")
@@ -279,7 +310,7 @@ def _next(sport, now):
     e = _READY.get(sport)
     if e is None or sport in _DUE:
         return now
-    return min(e["snap_at"] + _limits(sport)[2], e["until"])
+    return max(e["at"] + wr.LEAST_S, min(e["snap_at"] + _limits(sport)[2], e["until"] - wr.LEAD_S))
 
 
 def warm_once(srv, make, snapshot, ready=lambda: True, now=None):
@@ -315,6 +346,6 @@ def warm_forever(srv, make, snapshot, ready=lambda: True):
 def state():
     """For the admin page: what is kept and how much memory it takes."""
     now = time.time()
-    return {"on": on(), "warm": warm_on(), **STATS, "mb": round(sum(_weight(e) for e in list(_READY.values())) / 2**20, 2),
+    return {"on": on(), "warm": warm_on(), **STATS, "waited": dict(WAITED), "mb": round(sum(_weight(e) for e in list(_READY.values())) / 2**20, 2),
             "leagues": {s: {"age_s": round(now - e["at"]), "board_age_s": round(now - e["snap_at"]), "kb": round(_weight(e) / 1024),
-                            "text_kb": round(e["size"] / 1024)} for s, e in list(_READY.items())}}
+                            "text_kb": round(e["size"] / 1024), "servable": _why_not(s, e, now) or "yes"} for s, e in list(_READY.items())}}

@@ -127,8 +127,12 @@ def test_each_client_gets_what_the_old_path_sends(site, accept, coding):
     assert again.code == 304 and again.body == b"" and again.sent["ETag"] == new.sent["ETag"]
 
 
-@pytest.mark.parametrize("change", ["price ended", "board age", "hold", "switch", "source gone", "board taken away", "document age"])
-def test_a_deadline_or_a_withdrawal_is_never_served_through(site, monkeypatch, change):
+@pytest.mark.parametrize("change,late", [("price ended", True), ("board age", True), ("source gone", True), ("hold", False), ("switch", False),
+                                         ("price ended, then a hold", False), ("board taken away", False), ("document age", False)])
+@pytest.mark.parametrize("grace", ["1", "0"])
+def test_a_deadline_or_a_withdrawal_follows_the_nba_boards_rule(site, monkeypatch, change, late, grace):
+    """workspace_ready's rule: what ended moments ago is served while the next answer is made, a hold or a switch counts at once."""
+    monkeypatch.setenv("SCOUT_BOARD_GRACE", grace)
     site["inputs"] = ((), (("dabble", 1, ()),), None, None, ())
     b = wn._SNAP["cfb"]["body"]
     sq.CACHE["cfb"] = (b, None, None, site["now"][0], site["now"][0] + 45, b, site["now"][0] + 60, b"")
@@ -138,9 +142,10 @@ def test_a_deadline_or_a_withdrawal_is_never_served_through(site, monkeypatch, c
     first = site["get"]()
     site["now"][0] += 10
     assert site["get"]() is first and site["n"] == 1
-    new = None
-    if change == "price ended":
+    if change.startswith("price ended"):
         site["now"][0] += 50
+        if "hold" in change:
+            monkeypatch.setitem(self_audit._STATE, "gen", self_audit._STATE["gen"] + 1)
     elif change == "document age":
         site["now"][0] += 20
     elif change == "board age":
@@ -158,7 +163,22 @@ def test_a_deadline_or_a_withdrawal_is_never_served_through(site, monkeypatch, c
         return
     new = site["put"]("cfb", 2)
     sq.CACHE.clear()
+    if late and grace == "1":
+        assert site["get"]() is first and "cfb" in lr._DUE and site["n"] == 1
+        site["now"][0] += wr.BOARD_S                                                   # ... and never for long
+        new = site["put"]("cfb", 3)
     assert text(site["get"]()) == new and site["n"] == 2
+
+
+def test_cs2_is_never_served_past_its_own_short_limit(site, monkeypatch):
+    monkeypatch.setattr(workspace_api, "_SNAP", {"body": b"{}", "at": site["now"][0]})
+    monkeypatch.setattr(lr, "_make", lambda *a: pytest.fail("made"))
+    e = {"at": site["now"][0], "snap_at": site["now"][0], "until": float("inf"), "hard": float("inf"), "have": set(), "prices": None}
+    e["same"], e["have"], e["prices"] = lr._sources("cs2", site["now"][0])
+    site["now"][0] += lr.LIVE_S - 1
+    assert lr._why_not("cs2", e, site["now"][0]) is None
+    site["now"][0] += 1
+    assert not lr._late_ok("cs2", e, lr._why_not("cs2", e, site["now"][0]), site["now"][0])
 
 
 def test_an_answer_whose_price_rows_have_no_known_end_is_made_again_soon(site):
