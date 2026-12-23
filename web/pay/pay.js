@@ -29,7 +29,7 @@
       'whop-CheckoutPriceContext': {display: 'block', textAlign: 'left', fontSize: '12.5px', lineHeight: '17px', color: '#a3adbb'},
       'whop-EmailInput': {fontSize: '16px', backgroundColor: '#1c2026', borderRadius: '12px'},
       // A buyer Whop knows: "Welcome back" with "Not you?", or the code from their email. Whop writes these at 12 pixels; they are what tells
-      // somebody whose card is about to pay. (EmailNotYou is in the form's own list of names, read Dec 24, 2026, and not yet in Whop's docs.)
+      // somebody whose card is about to pay. (EmailNotYou is in the form's own list of names, read Dec 23, 2026, and not yet in Whop's docs.)
       ...Object.fromEntries(['EmailNotYou', 'EmailSignOut', 'EmailSignIn'].map(n => ['whop-' + n, {color: '#72c6ff', fontSize: '14px', fontWeight: '600', minHeight: '44px'}])),
       'whop-EmailCodeHint': {fontSize: '14px', lineHeight: '20px', color: '#cbd4e0'},
       'whop-EmailSignInError': {fontSize: '13px', lineHeight: '18px'},
