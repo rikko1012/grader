@@ -932,9 +932,10 @@ def _studio_build(p):
 
 
 @pytest.mark.parametrize('size', [DESK, PHONE])
-def test_goblin_rule_defaults_to_no_goblins_is_saved_and_obeyed(ctx, env, browser, size):
+def test_goblin_rule_defaults_to_no_goblins_is_saved_and_obeyed(ctx, env, browser, size, monkeypatch):
     """Slip Studio's Goblins rule: No goblins by default, explained in one plain line, saved to the account (a reload and a second
     browser keep it), and every generated slip and every adder suggestion follows it."""
+    monkeypatch.setenv("SCOUT_GEN_ALL_SPORTS", "0")            # the member's goblin rule: gen-1 (standard lines only) switched off
     p = hub(ctx, env, size)
     _studio_build(p)
     sel = p.locator('#hub-generation-lines')
@@ -971,10 +972,11 @@ def test_goblin_rule_defaults_to_no_goblins_is_saved_and_obeyed(ctx, env, browse
 
 
 @pytest.mark.parametrize('old,shown', [('all', 'no_goblins'), ('standard', 'standard')])
-def test_a_batch_saved_before_the_goblin_rule_does_not_turn_goblins_back_on(ctx, env, old, shown):
+def test_a_batch_saved_before_the_goblin_rule_does_not_turn_goblins_back_on(ctx, env, old, shown, monkeypatch):
     """Review 2026-11-05: members who generated before the Goblins control have studio.options.lines == 'all' saved (the old Lines
     select's first option and default) and no prefs slipLines. That is not a choice to allow goblins: the control shows No goblins
     and Generate asks for lines=no_goblins. The old 'Standard lines only' was a deliberate opt-out and carries over."""
+    monkeypatch.setenv("SCOUT_GEN_ALL_SPORTS", "0")            # the member's goblin rule: gen-1 (standard lines only) switched off
     p = hub(ctx, env)
     p.evaluate("""async (old) => {
       const s=await (await fetch('/api/upgrade/state')).json();
@@ -992,6 +994,23 @@ def test_a_batch_saved_before_the_goblin_rule_does_not_turn_goblins_back_on(ctx,
     with p.expect_request(lambda r: '/api/upgrade/generate?' in r.url) as req:
         p.locator('#hub-generate').click()
     assert f'lines={shown}' in req.value.url
+    assert not p.errors
+
+
+@pytest.mark.parametrize('size', [DESK, PHONE])
+def test_auto_build_offers_standard_lines_only(ctx, env, size):
+    """gen-1 (owner 2026-12-23): no goblin choice on the Slips page any more; every batch asks for standard lines."""
+    p = hub(ctx, env, size)
+    p.goto(p.url.split('#')[0] + '#slips?tab=build')
+    p.wait_for_selector('#hub-generate')
+    assert p.locator('.h-goblin-rule:not(.h-awp-rule)').count() == 0 and not p.locator('#hub-generation-lines').is_visible()
+    text = p.locator('.h-generator').text_content()
+    assert 'Goblins' not in text and 'Slips and suggested swaps use standard lines only: no goblins, demons or alternate lines.' in text
+    with p.expect_request(lambda r: '/api/upgrade/generate?' in r.url) as req:
+        p.locator('#hub-generate').click()
+    assert 'lines=standard' in req.value.url
+    p.wait_for_function("document.querySelector('#hub-generation-status').textContent.includes('generated and rechecked')", timeout=30000)
+    no_h_scroll(p)
     assert not p.errors
 
 

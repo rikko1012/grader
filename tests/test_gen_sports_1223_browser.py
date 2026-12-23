@@ -1,0 +1,121 @@
+"""gen-1 in a real browser on the Slips page members see (v3): a box for every sport of the board, unticked at first; a made slip from a newer
+sport goes Auto-build -> My slip -> Track -> My picks with the board's grade, chance and stake. V3_SHOTS=<folder> keeps the pictures."""
+import pytest
+
+from tests.test_every_track_1223 import mine
+from tests.test_every_track_1223_browser import env  # noqa: F401
+from tests.test_every_track_sports_1223 import every  # noqa: F401
+from tests.test_gen_sports_1223 import lines
+from tests.test_ui_v3_browser import v3_page, shot
+from tests.test_upgrade_browser import browser, no_h_scroll  # noqa: F401
+from tests.test_upgrade_browser import env as page_env  # noqa: F401
+from tests.test_workspace_newsports_1211 import SW, ns, publish  # noqa: F401
+
+SIZES = [(402, 700), (390, 763), (320, 568), (1440, 900)]
+BOX = '#hub-generation-sports input[value={}]'
+DONE = (r"/\w/.test(document.querySelector('#hub-generation-status').textContent) && !document.querySelector('#hub-generate').disabled")
+
+
+@pytest.fixture
+def gen(ns, every, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("SCOUT_GEN_ALL_SPORTS", "1")
+    publish(ns, monkeypatch, "nhl", lines("nhl", 6), p_over=.7)
+    publish(ns, monkeypatch, "cfb", lines("cfb", 6), p_over=.62)
+    one_side = lines("cbb", 4)
+    for o in one_side:
+        o["sides"] = {"over": {}}
+    publish(ns, monkeypatch, "cbb", one_side, p_over=.7)
+    for s in ("nhl", "cfb", "cbb"):
+        monkeypatch.setenv(SW[s], "1")
+    return ns
+
+
+def studio(p, fx):
+    p.goto(fx.url + "/#/slips?tab=build")
+    p.wait_for_selector('.sb-seg[data-for="hub-generation-book"]', timeout=20000)
+
+
+def tick(p, *sports):
+    for x in p.locator("#hub-generation-sports input").all():
+        want = x.get_attribute("value") in sports
+        if x.is_checked() != want:
+            x.set_checked(want)
+
+
+def build(p):
+    p.locator("#hub-generate").click()
+    p.wait_for_function(DONE, timeout=45000)
+    return p.locator("#hub-generation-status").inner_text()
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+@pytest.mark.parametrize("w,h", SIZES)
+def test_the_page_offers_every_sport_and_stays_calm(browser, gen, monkeypatch, w, h, theme):
+    c, p = v3_page(browser, gen, monkeypatch, "slips", {"width": w, "height": h}, theme)
+    try:
+        studio(p, gen)
+        for s in ("nhl", "cfb", "cbb"):
+            assert p.locator(BOX.format(s)).count() == 1 and not p.locator(BOX.format(s)).is_checked()
+        assert p.locator(BOX.format("cs2")).is_checked()
+        assert p.locator(".h-goblin-rule:not(.h-awp-rule)").count() == 0 and "Goblins" not in p.locator(".h-generator").inner_text()
+        for lab in p.locator("#hub-generation-sports label").all():
+            assert lab.bounding_box()["height"] >= 44
+        no_h_scroll(p)
+        shot(p, f"gen-form-{w}-{theme}")
+        p.locator("#hub-generation-sports").scroll_into_view_if_needed()
+        shot(p, f"gen-sports-{w}-{theme}")
+        tick(p, "nhl")
+        assert "slips generated and rechecked" in build(p)
+        no_h_scroll(p)
+        p.wait_for_timeout(500)
+        shot(p, f"gen-made-{w}-{theme}")
+        assert not p.errors
+    finally:
+        c.close()
+
+
+def test_a_made_newer_slip_is_opened_and_tracked_with_the_boards_numbers(browser, gen, monkeypatch):
+    c, p = v3_page(browser, gen, monkeypatch, "slips", {"width": 402, "height": 778}, "dark")
+    try:
+        studio(p, gen)
+        tick(p, "nhl", "cfb")
+        assert "8 of 8 slips generated and rechecked" in build(p)
+        assert not p.locator(".h-batch-state").inner_text().startswith("Needs")            # these picks are not "refused" on the page
+        p.locator("#hub-generated [data-hub=use-generated]").first.click()
+        p.locator("[role=tab][data-hub=studio-tab][data-id=slip]").click()
+        p.wait_for_selector("#hub-studio-body .u-entry.ready", timeout=20000)
+        shot(p, "gen-slip-402-dark")
+        p.locator('#hub-studio-body [data-u="track"]').first.click()
+        p.wait_for_function("document.querySelector('#hub-studio-body').textContent.includes('racked')", timeout=20000)
+        got = mine(gen)["receipts"]
+        assert len(got) == 2 and all(v["sport"] in ("nhl", "cfb") and v["grade"] and v["units"] > 0 and v["displayed_p"] for v in got), got
+        assert not p.errors
+    finally:
+        c.close()
+
+
+def test_a_sport_with_nothing_to_pick_is_said_in_one_sentence(browser, gen, monkeypatch):
+    c, p = v3_page(browser, gen, monkeypatch, "slips", {"width": 402, "height": 700}, "dark")
+    try:
+        studio(p, gen)
+        tick(p, "cbb")
+        said = build(p)
+        assert said == "PrizePicks offers one side only on every CBB line right now, so none of them can go on a slip."
+        shot(p, "gen-none-402-dark")
+        assert not p.errors
+    finally:
+        c.close()
+
+
+def test_switched_off_the_page_is_the_one_before(browser, gen, monkeypatch):
+    monkeypatch.setenv("SCOUT_GEN_ALL_SPORTS", "0")
+    c, p = v3_page(browser, gen, monkeypatch, "slips", {"width": 402, "height": 700}, "dark")
+    try:
+        studio(p, gen)
+        assert p.locator(BOX.format("nhl")).count() == 0 and p.locator('.sb-seg[data-for="hub-generation-lines"] button').count() == 4
+        shot(p, "gen-off-402-dark")
+        p.set_viewport_size({"width": 1440, "height": 900})
+        shot(p, "gen-off-1440-dark")
+        assert not p.errors
+    finally:
+        c.close()
