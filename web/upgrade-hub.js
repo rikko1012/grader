@@ -2206,22 +2206,24 @@ export function mount(C) {
     boardOrder={sig,list};
     return list;
   }
-  function keepPlace(draw){
+  /* where the rows on screen stand now -> what puts them back there after the list was drawn again */
+  function placeNow(){
     const c=scroller();
-    if(!c||c.scrollTop<=0)return draw();
+    if(!c||c.scrollTop<=0)return ()=>{};
     const top=Math.max(0,c===document.scrollingElement?0:c.getBoundingClientRect().top),marks=[];
     for(const n of document.querySelectorAll('#hub-rows>tr[data-record]')){const b=n.getBoundingClientRect();if(b.height&&b.bottom>top+1)marks.push([n.dataset.record,b.top]);if(marks.length>11)break;}
-    draw();
     const fix=()=>{for(const [id,y] of marks){const n=document.querySelector(`#hub-rows>tr[data-record="${CSS.escape(id)}"]`);if(!n)continue;
       const d=n.getBoundingClientRect().top-y;if(Math.abs(d)>.5)c.scrollTop+=d;return;}};
-    fix();
-    /* v3 finishes its rows, and Safari measures the ones off screen, a few frames later: held until then, never against the member's own finger */
-    const from=performance.now(),again=()=>{if(movedAt<from)fix();};
-    requestAnimationFrame(again);for(const ms of [60,150,300])setTimeout(again,ms);
+    return ()=>{
+      fix();
+      /* v3 finishes its rows, and Safari measures the ones off screen, a few frames later: held until then, never against the member's own finger */
+      const from=performance.now(),again=()=>{if(movedAt<from)fix();};
+      requestAnimationFrame(again);for(const ms of [60,150,300])setTimeout(again,ms);
+    };
   }
+  const keepPlace=draw=>{const back=placeNow();draw();back();};
   const light=moved=>{for(const n of document.querySelectorAll('#hub-rows>tr[data-record]'))if(moved.has(n.dataset.record)){
     n.classList.add('sc-live');setTimeout(()=>n.classList.remove('sc-live'),1900);}};
-  const keepPlaceIfHeld=draw=>orderHeld?keepPlace(draw):draw();
   function showLive(sports,before){
     const moved=new Set(),props=new Set();let changed=false;
     for(const s of sports){
@@ -2312,6 +2314,7 @@ export function mount(C) {
     const changed=collectBoards(), unchanged=reuse&&!changed;
     if(BF)firstIdle();
     if(!isOpen())return;
+    const back=!unchanged&&orderHeld?placeNow():null;                       /* live-1223 */
     // An old completion cannot close or reload an unrelated open card.
     const detailSport=H.detailDoc?.record?.sport||rec(H.detail)?.sport||(H.detail?String(H.detail).split('|')[0]:null);
     if(H.detail&&(!detailSport||(!R.boards[detailSport]?.error&&!boardRequests.has(detailSport)))){
@@ -2345,7 +2348,8 @@ export function mount(C) {
     }
     if(H.cardLive){H.cardLive=false;if(cardOpen()&&!H.detailReload)paintDetail();}
     if(live){showLive(sports,before);return;}
-    if(!unchanged)keepPlaceIfHeld(paintBoard);
+    if(!unchanged)paintBoard();
+    back?.();
     refreshHints();checkAlerts();
     if(isExtra(H.book))loadExtra();else loadMore();
     loadBookLines();

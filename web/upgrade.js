@@ -291,45 +291,6 @@
       } finally { clearTimeout(t); }
     }
   }
-  /* live-1223 (SCOUT_LIVE_LINES, the page part live-lines.js): a page that holds a board asks for what changed since its version
-     and works out the next one. held = {v, doc} from the last read. null = no such answer (off, too old, did not fit): read the whole board. */
-  const LIVE = { off: false, rest: 0, books: new Map() };
-  const liveVersion = (etag) => (/[0-9a-f]{24}/.exec(etag || "") || [null])[0];
-  const liveOn = () => !LIVE.off && !!window.ScoutLiveSteps && !TOKEN;
-  function liveHold(etag, doc) {                                       /* own copies of the lists: the page sorts and cuts its own */
-    const v = liveOn() ? liveVersion(etag) : null;
-    if (!v) return null;
-    const copy = Object.assign({}, doc);
-    for (const k of window.ScoutLiveSteps.LISTS) if (Array.isArray(copy[k])) copy[k] = copy[k].slice();
-    return { v, doc: copy };
-  }
-  async function liveRead(board, held) {
-    if (!held || !liveOn() || SESSION.ended || SESSION.changed || performance.now() < LIVE.rest) return null;
-    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 4000);
-    try {
-      const r = await fetch(API + "live?board=" + encodeURIComponent(board) + "&since=" + held.v, { signal: ctl.signal, credentials: "same-origin", cache: "no-store" });
-      if (r.status === 404) LIVE.off = true;
-      if (!r.ok) return null;
-      const d = await r.json();
-      if (!d || d.full) return null;
-      if (d.same) return d.to === held.v ? { same: true } : null;
-      const next = window.ScoutLiveSteps.apply(held, d.steps);
-      return next.v === d.to ? { doc: next.doc, etag: '"' + next.v + '"', rows: next.rows } : null;
-    } catch (e) { LIVE.rest = performance.now() + 30000; return null; }          /* late or odd: whole boards for half a minute */
-    finally { clearTimeout(t); }
-  }
-  /* one app's own tab the same way (book-board): the copies of the app on screen only */
-  async function bookRead(board, path) {
-    const app = board.split(":")[1], held = LIVE.books.get(board);
-    if (!liveOn()) return api(path);
-    for (const k of LIVE.books.keys()) if (k.split(":")[1] !== app) LIVE.books.delete(k);
-    const read = await liveRead(board, held) || await boardRead(path, held ? '"' + held.v + '"' : null);
-    if (read.same) return held.doc;
-    const now = liveHold(read.etag, read.doc);
-    if (now) LIVE.books.set(board, now); else LIVE.books.delete(board);
-    return read.doc;
-  }
-  const heldVersion = (board) => { const b = board.includes(":") ? LIVE.books.get(board) : R.boards[board]?.held; return b ? b.v : null; };
   document.addEventListener('scout-board-subscribed', () => Object.keys(R.boards).forEach(publishBoard));
   /* ---- board-first-1222 (owner 2026-12-22: "the whole board should be loaded soon as the app/site is loaded"; SCOUT_BOARD_FIRST, read as
      window.scoutFlags.first; SCOUT_FAST_PAGES=0 turns it off too). A small real piece of the finished board - every line of the props on page 1 -
@@ -511,7 +472,7 @@
     if (!force && !b.error && !b.refreshFailed && Date.now() - b.at < BOARD_KEEP) return b;
     const readOnce = async () => {
       try {
-        const news = b.at && !b.error && !b.early ? await liveRead(sport, b.held) : null;
+        const news = b.held && b.at && !b.error && !b.early ? await liveRead(sport, b.held) : null;
         if (live && !news) return b;
         const read = news || await boardRead(sport === "cs2" ? "board" : "board?sport=" + sport, b.at && !b.error ? b.etag : null, () => firstHold(sport));
         if (read.same) {
@@ -614,6 +575,45 @@
       b.publishing = false;
     }
   }
+  /* live-1223 (SCOUT_LIVE_LINES, the page part live-lines.js): a page that holds a board asks for what changed since its version
+     and works out the next one. held = {v, doc} from the last read. null = no such answer (off, too old, did not fit): read the whole board. */
+  const LIVE = { off: false, rest: 0, books: new Map() };
+  const liveVersion = (etag) => (/[0-9a-f]{24}/.exec(etag || "") || [null])[0];
+  const liveOn = () => !LIVE.off && !!globalThis.ScoutLiveSteps && !TOKEN;
+  function liveHold(etag, doc) {                                       /* own copies of the lists: the page sorts and cuts its own */
+    const v = liveOn() ? liveVersion(etag) : null;
+    if (!v) return null;
+    const copy = Object.assign({}, doc);
+    for (const k of window.ScoutLiveSteps.LISTS) if (Array.isArray(copy[k])) copy[k] = copy[k].slice();
+    return { v, doc: copy };
+  }
+  async function liveRead(board, held) {
+    if (!held || !liveOn() || SESSION.ended || SESSION.changed || performance.now() < LIVE.rest) return null;
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 4000);
+    try {
+      const r = await fetch(API + "live?board=" + encodeURIComponent(board) + "&since=" + held.v, { signal: ctl.signal, credentials: "same-origin", cache: "no-store" });
+      if (r.status === 404) LIVE.off = true;
+      if (!r.ok) return null;
+      const d = await r.json();
+      if (!d || d.full) return null;
+      if (d.same) return d.to === held.v ? { same: true } : null;
+      const next = window.ScoutLiveSteps.apply(held, d.steps);
+      return next.v === d.to ? { doc: next.doc, etag: '"' + next.v + '"', rows: next.rows } : null;
+    } catch (e) { LIVE.rest = performance.now() + 30000; return null; }          /* late or odd: whole boards for half a minute */
+    finally { clearTimeout(t); }
+  }
+  /* one app's own tab the same way (book-board): the copies of the app on screen only */
+  async function bookRead(board, path) {
+    const app = board.split(":")[1], held = LIVE.books.get(board);
+    if (!liveOn()) return api(path);
+    for (const k of LIVE.books.keys()) if (k.split(":")[1] !== app) LIVE.books.delete(k);
+    const read = await liveRead(board, held) || await boardRead(path, held ? '"' + held.v + '"' : null);
+    if (read.same) return held.doc;
+    const now = liveHold(read.etag, read.doc);
+    if (now) LIVE.books.set(board, now); else LIVE.books.delete(board);
+    return read.doc;
+  }
+  const heldVersion = (board) => { const b = board.includes(":") ? LIVE.books.get(board) : R.boards[board]?.held; return b ? b.v : null; };
   let hitsFailures = 0;
   async function loadHits() {                                     /* CS2 only: a board row carries L10, the shared pass adds L5 and L20 */
     if (Date.now() - R.hitsAt < (R.hitsComplete ? BOARD_KEEP : HITS_RETRY)) return;
