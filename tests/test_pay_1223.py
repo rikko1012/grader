@@ -255,18 +255,26 @@ def test_the_site_wide_policy_never_joins_the_pay_pages_own(site, monkeypatch):
             assert hdr(get(other), name) == [v for k, v in server.csp_headers() if k == name], other
 
 
-def test_switched_off_both_pages_are_gone_for_everybody(site, monkeypatch):
+def test_switched_off_the_form_is_gone_and_whoever_paid_a_moment_ago_still_gets_an_answer(site, monkeypatch):
     monkeypatch.setattr(whop_auth, "enabled", lambda: True)                                # as live: signed out, inside the app, and signed in
     monkeypatch.setattr(whop_auth, "session", lambda v: {"user": v[5:], "name": "Tester", "ok": True} if v and v.startswith("good-") else None)
     monkeypatch.setattr(whop_auth, "cookie_valid", lambda v: bool(v and v.startswith("good-")))
     monkeypatch.setenv("SCOUT_PAY", "0")
     assert not pay.on()
-    for path in ("/pay", "/pay?plan=weekly&from=app", "/pay/done?status=succeeded"):
-        for who in ({}, {"User-Agent": APP_UA}, {"Cookie": "cs2s=good-u1"}):
+    for who in ({}, {"User-Agent": APP_UA}, {"Cookie": "cs2s=good-u1"}):
+        for path in ("/pay", "/pay?plan=weekly&from=app"):
             h = get(path, headers=who)
             assert h.code == 404 and b"whop.com" not in h.wfile.getvalue(), (path, who)
+        for status, heading in (("succeeded", "You’re in."), ("processing", "Your payment is still going through."), ("failed", "That payment did not go through."),
+                                ("canceled", "You left before paying."), ("", "Did you finish paying?")):
+            for came in ("", "&from=app"):                                                 # Whop sends the bank's customer back here: words, never a 404
+                html = page(f"/pay/done?plan=weekly{came}&status={status}&payment=pay_abc123456", **who)[1]
+                assert heading in words(html) and 'href="/pay' not in html and "go back to the form" not in html, (status, came, who)
+                if status in ("failed", "canceled", ""):                                    # no form to lead back to: the same plan on Whop's own page
+                    assert f'href="{plans.checkout("weekly")}">' + ("Finish in your browser" if "User-Agent" in who else "Finish on Whop") in html
     monkeypatch.setenv("SCOUT_PAY", "1")
     assert pay.on() and get("/pay").code == 200
+    assert 'href="/pay?plan=weekly">Try again' in page("/pay/done?plan=weekly&status=failed")[1]       # and the copy without the form is not kept for later
 
 
 def test_the_owners_own_link_to_the_same_plan_is_used(site, monkeypatch):

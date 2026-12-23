@@ -10,7 +10,8 @@ this server. The pages are the same bytes for everybody, built once: no account 
 goes out: a visitor who is signed in and whose plan runs gets the way to the board instead, so nobody pays for a second plan by mistake.
 That can only be asked where the sign-in cookie is sent, so /pay on any other address of ours goes to the same page on PUBLIC_URL first.
 
-SCOUT_PAY=0 takes both pages away (404). The iPhone app's plan step asks on() before it offers this page.
+SCOUT_PAY=0 takes the form away: /pay is 404 and nothing leads to it. /pay/done keeps answering, because somebody may be at their bank with
+a payment running at that moment. The iPhone app's plan step asks on() before it offers this page.
 """
 from __future__ import annotations
 
@@ -68,7 +69,7 @@ OUT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.500 16.500 16.500
 
 
 def on() -> bool:
-    """SCOUT_PAY=0 takes the pay page away: /pay answers 404 and the app's plan step offers only our site."""
+    """Is there a form? SCOUT_PAY=0: /pay answers 404 and the app's plan step offers only our site. /pay/done does not ask this."""
     return os.environ.get("SCOUT_PAY", "1") != "0"
 
 
@@ -111,11 +112,13 @@ def _own(plan, where) -> str:
     return "/pay?plan=" + plan + ("&amp;from=app" if where != "site" else "")
 
 
-def panel(state, plan, where) -> str:
-    """The words for one outcome, the same on /pay (the form just finished) and on /pay/done."""
+def panel(state, plan, where, form=True) -> str:
+    """The words for one outcome, the same on /pay (the form just finished) and on /pay/done. Without a form to go back to, the way on is
+    the same plan on Whop's own page."""
     url, elsewhere = plans.checkout(plan).replace("&", "&amp;"), ELSEWHERE.get(where, "Finish on Whop")
     signin = ("Sign in with Whop", LOGIN, "")
-    again, there = ("Try again", _own(plan, where), ""), (elsewhere, url, OUT)
+    there = (elsewhere, url, OUT)
+    tries = [("Try again", _own(plan, where), ""), there] if form else [there]
     if state == "succeeded" and where == "away":
         title, text, links = "You're in.", "Go back to the Prop Grader app and sign in with the email you paid with.", [("Open it in this browser", LOGIN, "")]
     else:
@@ -123,12 +126,12 @@ def panel(state, plan, where) -> str:
             "succeeded": ("You're in.", "Sign in with the email you paid with to open your board.", [signin]),
             "pending": ("Your payment is still going through.", "No need to pay again. Once Whop shows it as paid, sign in with the email you used.",
                         [("See it on Whop", MEMBERSHIPS, OUT), signin]),
-            "failed": ("That payment did not go through.", "Try again with the same plan, or use another card.", [again, there]),
-            "canceled": ("You left before paying.", "Your plan is still here when you want it.", [again, there]),
+            "failed": ("That payment did not go through.", "Try again with the same plan, or use another card.", tries),
+            "canceled": ("You left before paying.", "Your plan is still here when you want it.", tries),
             "confirm": ("Your bank wants to confirm it.", "Do that in your browser. Then come back here and sign in with the email you used.",
                         [(ELSEWHERE["app"], url, OUT), signin]),
-            "unknown": ("Did you finish paying?", "If you did, sign in with the email you paid with. If not, go back to the form.",
-                        [signin, ("Back to the form", _own(plan, where), "")]),
+            "unknown": ("Did you finish paying?", "If you did, sign in with the email you paid with. If not, " + ("go back to the form." if form else "the same plan is on Whop's own page."),
+                        [signin, ("Back to the form", _own(plan, where), "") if form else there]),
             "member": ("You already have Prop Grader.", "Your plan is running, so there is nothing to pay here.",
                        [("Open your board", BOARD, ""), ("See your plan on Whop", MEMBERSHIPS, OUT)]),
         }[state]
@@ -163,7 +166,7 @@ def _policy(script) -> str:
 
 
 @lru_cache(maxsize=96)
-def _render(path, plan, where, state, files, rows_json):
+def _render(path, plan, where, state, form, files, rows_json):
     """-> (body, headers). Page code first, the data last: nothing inside the data is ever read as a placeholder."""
     files, rows = dict(files), json.loads(rows_json)
     # A browser hashes a script after turning CRLF into LF, so the page is built with LF whatever the checkout has on disk.
@@ -173,7 +176,7 @@ def _render(path, plan, where, state, files, rows_json):
     fill = {"/*PAY_CSS*/": text["pay/pay.css"], "/*PAY_JS*/": script or "", "__PLACE__": where, "__PLAN__": plan, "__LOGIN__": LOGIN, "__OUT__": OUT,
             "__SWITCH__": _switch(rows, plan, where), "__TAG__": mine["tag"], "__DUE__": mine["price"], "__WHOP__": mine["url"].replace("&", "&amp;"),
             "__ELSEWHERE__": ELSEWHERE.get(where, "Finish on Whop"),
-            "__PANEL__": panel(state or "succeeded", plan, where), "__ASK__": panel("unknown", plan, where), "__BANK__": panel("confirm", plan, where) if where == "app" else ""}
+            "__PANEL__": panel(state or "succeeded", plan, where, form), "__ASK__": panel("unknown", plan, where), "__BANK__": panel("confirm", plan, where) if where == "app" else ""}
     for mark, value in fill.items():
         page = page.replace(mark, value)
     for mark, (name, kind) in INLINE.items():
@@ -224,8 +227,8 @@ def handle_get(handler, srv, path, q):
     state = outcome(q.get("status"), q.get("payment")) if path == "/pay/done" else None
     if path == "/pay" and (handler.member() or {}).get("ok"):     # the words alone, on the page that has no form and no script
         path, state = "/pay/done", "member"
-    names = (*FILES[path], *(v[0] for v in INLINE.values()))
+    names, form = (*FILES[path], *(v[0] for v in INLINE.values())), on()
     with _LOCK:                                                   # 700 people at once: each page is built once, then only read
-        body, headers = _render(path, plan, where, state, tuple((n, srv.web_file(n)) for n in names), json.dumps(_plan_rows()))
+        body, headers = _render(path, plan, where, state, form, tuple((n, srv.web_file(n)) for n in names), json.dumps(_plan_rows()))
     with _only_policy(handler, headers["Content-Security-Policy"]):
-        return handler.send_shared(("page", path, plan, where, state), 200, body, "text/html; charset=utf-8", keep=600, headers=headers)
+        return handler.send_shared(("page", path, plan, where, state, form), 200, body, "text/html; charset=utf-8", keep=600, headers=headers)

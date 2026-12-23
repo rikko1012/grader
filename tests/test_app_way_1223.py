@@ -220,7 +220,7 @@ def test_an_account_without_a_membership_can_pay_in_the_app_and_gets_in(way, sit
 
 def test_with_both_switches_off_everything_is_as_it_was(way, site, monkeypatch):
     monkeypatch.setenv("SCOUT_PAY", "0")
-    assert [get(site, path)[0] for path in pay.PATHS] == [404, 404]
+    assert [get(site, path)[0] for path in pay.PATHS] == [404, 200]      # the form is gone; whoever comes back from a bank still gets words
     w = way(state={"step": 4})                             # the pay page alone is off: the step offers Whop only, before and after
     assert w.names(ACTS) == ["Pay on Whop in your browser"] and w.names("#dock .have") == ["Already paid? Sign in"]
     w.fits()
