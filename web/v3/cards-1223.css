@@ -54,7 +54,7 @@ tr.pg-card:is(.pc-is-plain,.pc-is-hold,.pc-is-fact):not(#_#_#_#_#_) .h-direction
 tr.pg-card:is(.pc-is-plain,.pc-is-hold,.pc-is-fact):not(#_#_#_#_#_) .h-direction-options b{font-weight:600!important;color:var(--pc-ink)!important}
 tr.pg-card:is(.pc-is-plain,.pc-is-hold,.pc-is-fact):not(#_#_#_#_#_) .h-direction>b{display:inline!important;margin-right:5px!important;font:600 13px/16px var(--pc-b)!important}
 tr.pg-card:not(#_#_#_#_#_) .h-grade-text{font:500 12px/16px Inter,system-ui,sans-serif!important;color:var(--pc-soft)!important}
-tr.pg-card:not(#_#_#_#_#_) .h-grade-text.h-est{display:none!important}
+tr.pg-card.pc-is-fact:not(#_#_#_#_#_) .h-grade-text.h-est{display:none!important}
 tr.pg-card:not(#_#_#_#_#_) .pc-seal :is(.h-below,.rx-unit-tag,.h-alt-note){display:none!important}
 tr.pg-card:not(#_#_#_#_#_) .pc-n{display:block!important;position:relative!important;min-width:0!important;white-space:nowrap!important}
 tr.pg-card:not(#_#_#_#_#_) .pc-n>small{display:block!important;margin:0!important;font:400 11px/14px Inter,system-ui,sans-serif!important;letter-spacing:0!important;color:var(--pc-dim)!important}

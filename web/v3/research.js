@@ -1025,7 +1025,7 @@
      const q=r.offer[sd], offer=finite(q.ask)&&q.ask>0&&q.ask<1?fix(100*q.ask,1)+'¢ ask':
        finite(q.price)&&q.price>1?'Decimal '+fix(q.price,2):
        finite(q.payout)&&r.offer.platform==='underdog'?'Payout ×'+fix(q.payout,2):'';
-     return line+(offer?'<small>'+e(offer)+'</small>':'')+'<div class="rx-track">'+(g?'<b>'+e(g)+(stakeNote(r)?' · 0U':'')+'</b> ':'')+(p!=null?pct(p)+' model':offer?'':'Line only')+'</div>'+
+     return line+(offer?'<small>'+e(offer)+'</small>':'')+'<div class="rx-track">'+(g?'<b>'+e([g,stakeNote(r)].filter(Boolean).join(' · '))+'</b> ':'')+(p!=null?pct(p)+' model':offer?'':'Line only')+'</div>'+
        (edge!=null?'<small class="'+sign(edge)+'">'+plus(100*edge)+' pts vs BE</small>':'')+
        (cost!=null?'<small>'+pct(cost)+' BE'+(v?.ev!=null&&Math.abs(v.be-cost)<=.00051?' · '+plus(100*v.ev)+'% EV':'')+'</small>':'')+
        (category(r)==='standard'?'':'<small>'+e(kinds[category(r)])+'</small>');
@@ -1128,7 +1128,7 @@
      const r=x.r;
      return button('open',avatar(r,30)+'<span>'+text(r.player.name,[r.offer.platform_label||r.offer.platform,r.market.period_label||r.market.period].filter(Boolean).join(' · '),r.offer.platform)+'</span>'+
         '<strong>'+e(x.side==='under'?'Under':'Over')+' '+e(r.offer.line)+'<small>'+e(r.market.stat_label||r.market.stat)+'</small></strong>'+
-        '<b class="rx-grade-seal">'+e(x.letter)+(stakeNote(r)?'<small>0U</small>':'')+'</b>',key(r),'class="rx-leading-prop"');
+        '<b class="rx-grade-seal">'+e(x.letter)+(stakeNote(r)?'<small>'+e(stakeNote(r))+'</small>':'')+'</b>',key(r),'class="rx-leading-prop"');
    }
    function gameCard(k,rs,d,insight){
      const r=rs[0], ev=r.event,p=team(r),apps=[...new Map(rs.map(x=>[x.offer.platform,x.offer.platform_label||x.offer.platform])).entries()];
@@ -1276,7 +1276,8 @@
    let crowdMode='',room;
    try{room=W.ScoutRoom?.create({...env,key,root:area});}catch{/* the aggregate works without the optional room */}
    const showCount=n=>n>50?'≈'+Math.round(n/5)*5:String(n);
-   const stakeNote=r=>r?.scout?.units===0||r?.scout?.units_model===0||r?.scout?.no_stake?'0U':'';
+   /* the stake the board prints for the line (board.js stakeOf), so one line never shows two stakes */
+   const stakeNote=r=>{const u=W.ScoutV3?.stakeOf?.(r);return u!=null?u+'U':r?.scout?.units===0||r?.scout?.no_stake?'0U':'';};
    function crowdView(){
      request('community',90000);
      const d=data('community');
@@ -1457,7 +1458,7 @@
        const o=q.offer,k=key(q),sd=M.pick(q),grade=M.grade(q,sd,currentTime),val=M.chance(q,sd,currentTime),kind=category(q);
        const name=o.platform_label||display(o.platform);
        const tag=kind==='standard'?'':(M.kind(q)==='standard'?'Multiple lines':C.lineLabel?.(q)||kind);
-       const md=val!=null?(sd==='over'?'Over ':'Under ')+pct(val)+(grade?' · '+grade+(stakeNote(q)?' · 0U':''):''):'';
+       const md=val!=null?(sd==='over'?'Over ':'Under ')+pct(val)+(grade?' · '+grade+(stakeNote(q)?' · '+stakeNote(q):''):''):'';
        const checked=Date.parse(o.seen_at), recency=finite(checked)&&currentTime>=checked?stamp(o.seen_at):'';
        const sub=[tag,md,recency?'Checked '+recency:''].filter(Boolean).join(' · ');
        return button('open','<span>'+bookLogo(o.platform)+e(name)+'</span><b>'+e(o.line)+'</b><span>'+sideCell(q,'over')+'</span><span>'+sideCell(q,'under')+

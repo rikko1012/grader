@@ -6,6 +6,7 @@ CARDS_1223_SHOTS=<folder> keeps a screenshot of each."""
 import json
 import os
 import re
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -89,7 +90,7 @@ def answers(sent):
              "players": [], "defense": [["SAS", "points", 26.4, 300, 28, 23.9, 4, 30, "", "", "nba:team:espn:24"]] + [
                  [f"T{i:02d}", "points", 24 - i / 10, 300, 28, 23.9, i if i < 4 else i + 1, 30, "", "", f"nba:team:espn:{100 + i}"] for i in range(1, 30)]}
     ok = {"state": "ok", "at": datetime.now(timezone.utc).isoformat(), "error": None}
-    docs = {"board": {"sport": "nba", "version": "t1", "board_at": ok["at"], "feeds": {"prizepicks": ok, "underdog": ok}, "records": board(),
+    docs = {"board": lambda: {"sport": "nba", "version": "t1", "board_at": ok["at"], "feeds": {"prizepicks": ok, "underdog": ok}, "records": board(),
                       "platforms": {"prizepicks": {"label": "PrizePicks", "kind": "pickem"}, "underdog": {"label": "Underdog", "kind": "pickem"}, "bovada": {"label": "Bovada", "kind": "sportsbook"}}},
             "market-edge": market(), "team-odds": odds(), "research-index": index}
 
@@ -99,7 +100,7 @@ def answers(sent):
         if (parse_qs(u.query).get("sport") or [""])[0] != "nba" or name not in docs:
             return route.fallback()
         sent.append(name)
-        route.fulfill(status=200, content_type="application/json", body=json.dumps(docs[name]))
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(docs[name]() if callable(docs[name]) else docs[name]))
     return go
 
 
@@ -309,24 +310,30 @@ def test_search_opens_from_the_top_bar_and_filters_the_cards(browser, v3):
         c.close()
 
 
-def test_a_new_stake_reaches_the_card_on_the_next_read(browser, v3):
+def test_a_new_stake_reaches_the_card_on_the_next_read(browser, v3, monkeypatch):
     """the stake is part of the card, so the row has to be drawn again when only the stake changed"""
     c, p = nba(browser, v3, 390)
     try:
-        key = p.locator(CARD).filter(has=p.locator(".pc-stake")).first.get_attribute("data-record")
-        stake = f"document.querySelector('#hub-rows>tr[data-record=\"{key}\"] .pc-stake')?.textContent"
-        assert p.evaluate(stake) != "Stake 0.3U"
-
-        def change(route):
-            got = route.fetch()
-            doc = got.json()
-            for r in doc.get("records", []):
-                if "|".join((r["sport"], r["offer"]["platform"], str(r["offer"]["offer_id"]))) == key:
-                    r["scout"]["units"] = 0.3
-            route.fulfill(response=got, json=doc)
-        p.route("**/api/upgrade/board?*", change)
+        stake = "document.querySelector('#hub-rows>tr[data-record=\"nba|prizepicks|o1\"] .pc-stake')?.textContent"
+        assert p.evaluate(stake) == "Stake 0.5U"
+        rows = [dict(r, scout=dict(r["scout"], units=.3)) if r["offer"]["offer_id"] == "o1" else r for r in board()]
+        monkeypatch.setattr(sys.modules[__name__], "board", lambda: rows)
         p.evaluate("document.querySelector('.h-toolbar [data-hub=refresh]').click()")
         p.wait_for_function(stake + "==='Stake 0.3U'", timeout=15000)
+    finally:
+        c.close()
+
+
+def test_the_form_view_prints_the_boards_stake(browser, v3, monkeypatch):
+    """one stake per line: a line the every-prop rule stakes (the model's own stake is 0) read "0U" in the Form view and 0.5U on the board"""
+    rows = [dict(r, scout=dict(r["scout"], units_model=0.0)) for r in board()]
+    monkeypatch.setattr(sys.modules[__name__], "board", lambda: rows)
+    c, p = nba(browser, v3, 402, form=True)
+    try:
+        texts = [re.sub(r"\s+", " ", t) for t in p.locator(".rx-form tbody tr").all_inner_texts()]
+        for name, says in (("Marlon Reyes", "B · 0.5U"), ("Teo Lindqvist", "A · 1U"), ("Maximiliano", "D · 0.1U")):
+            assert says in next(t for t in texts if name in t), texts
+        assert not any("0U" in t.replace("0.0U", "") and " 0U" in t for t in texts), texts
     finally:
         c.close()
 

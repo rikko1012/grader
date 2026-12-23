@@ -1,4 +1,6 @@
 """Research rows must display both the sample window and Over-Under counts."""
+import pytest
+
 from tests.test_ui_v3_board_browser import browser, env, open_board  # noqa: F401
 
 
