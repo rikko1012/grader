@@ -690,6 +690,8 @@ def make_forecast(offer, facts, now):
     if fitted is None:
         return None, reason
     fitted = prior_shrink(fitted, offer)          # ps-1 (SOCCER_PRIOR_SHRINK=1, default OFF): 0-game chances only
+    from . import soccer_home
+    fitted = soccer_home.apply(fitted, offer)     # soccer-home-1 (SOCCER_HOME_SIDE=1): home / away in the shots projection
     nonpush = 1-fitted['p_push']
     if nonpush <= 1e-9:
         return None, 'no_decisive_probability'

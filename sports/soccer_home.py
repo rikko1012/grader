@@ -1,4 +1,4 @@
-"""soccer-home-1: home and away in the soccer shots and shots-on-target projections.
+"""soccer-home-1: home and away in the soccer shots projection.
 
     projection' = projection x exp(c / 2) for a home player, x exp(-c / 2) for an away player
 
@@ -7,14 +7,14 @@ home and away. The projection moves; the model's own spread stays; chance, 80% r
 they cannot disagree with each other. c is a Poisson fit of the result on the projection over 95,624 player matches in 10 competitions
 before 2026-11-21. Scores: MODEL_VERSIONS.md, 2026-12-22 soccer-home-1 (working files cs2_scout_ops/logs/soccer_cal_1222).
 
-Only what was scored is touched: full matches at PrizePicks / Underdog, 5+ past games, the plain count model. These keep the model's
-numbers: a player whose club is not exactly one of the offer's two; a line at 85% or more before or after the change (so this step
-never makes or lifts an expansion-reliability-1 hold); and a two-way line whose new side would newly sit across the line from its new
-projection (move(two_way=False) lifts that rule; what it costs is in MODEL_VERSIONS.md).
+Only what was scored is touched: full-match shots lines at PrizePicks / Underdog that settle on 90 minutes, 5+ past games, the plain
+count model. These keep the model's numbers: a player whose club is not exactly one of the offer's two; a line at 85% or more before
+or after the change (so this step never makes or lifts an expansion-reliability-1 hold); and a two-way line whose new side would newly
+sit across the line from its new projection (move(two_way=False) lifts that rule; what it costs is in MODEL_VERSIONS.md).
 
-Stats, by one rule on every settled line taken together (standard, Underdog Over-only, alternates), sides and share of letters both up:
-shots 334/571 -> 384/639 and shots on target 100/170 -> 122/207 are in (on PrizePicks standard lines alone the second fell, 43/72 ->
-41/75); clearances 87/159 -> 87/163 is out. px-1 already corrects passes, saves, tackles and dribbles.
+Which stats, by one rule: on all its settled lines together (standard, Underdog Over-only, alternates) both the sides won and the share
+of letters won must go up. Shots 320/543 -> 369/611 letters: in. Shots on target 99/169 -> 120/205 (58.6% -> 58.5%) and clearances
+77/140 -> 78/143: out. px-1 already corrects passes, saves, tackles and dribbles.
 
 SOCCER_HOME_SIDE=1 turns it on (scout_flags sets it on the sports service); anything else returns the forecast untouched.
 """
@@ -25,7 +25,7 @@ from offer_contracts.expansion_reliability import EXTREME
 
 VERSION = "soccer-home-1"
 MARK = "home_side"                                  # payload key: the side, the factor and the model's numbers before the change
-C = {"shots": 0.204, "shots_on_target": 0.195}
+C = {"shots": 0.204}
 HOME_AT = {"underdog": 0, "prizepicks": 1}          # the home club in offer["teams"] (expansion_offers reads each app's own home field)
 MODEL = "overdispersed-count-predictive"
 MIN_GAMES = 5
@@ -116,8 +116,11 @@ def move(before, mu, alpha, line, stat, side, two_way):
 
 
 def tested(offer, fitted):
+    """The scored lines only. A knockout line that settles with extra time has the same distribution name while expansion_scope's
+    ET_SHARE is 0, so it is left out by its settlement scope."""
     return (offer["sport"] == "soccer" and offer["stat"] in C and offer["scope"] == "full_game" and offer.get("platform") in HOME_AT
             and fitted.get("distribution") == MODEL and fitted["sample"] >= MIN_GAMES
+            and fitted.get("settlement_scope") != "regulation_plus_extra_time"
             and not fitted.get("component_model") and not fitted.get("thin_model"))
 
 
