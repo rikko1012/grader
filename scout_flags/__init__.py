@@ -93,6 +93,7 @@ SWITCHES = (
     Switch("NBA_ASSISTS_CAL2", _BOTH, "NBA assists: shown chance pulled toward 50% (ac-2)."),
     Switch("SCOUT_TENNIS_SIDES", _S, "Tennis singles: the side and chance are the average of the live model and the joint model "
            "(tennis-sides-1); shadow or 0 = the live model alone.", value="c6"),
+    Switch("SPORTS_CFB_ROLE", _S, "College football: passing and rushing come from the games a player started (cfb-role-1)."),
     Switch("SOCCER_GA_PRIOR", _BOTH, "Soccer goals and assists start from the usual rate for the position.", group="soccer"),
     Switch("TENNIS_POP_SHRINK", _W, "Tennis: chances pulled toward the tour's usual scores (tp-shrink-1). Off for sports: its letters won less on settled props."),
     Switch("TENNIS_THIN_LEAN_CAP", _BOTH, "Tennis: a player with under 5 past matches at a stat is a Lean at most (tt-cap-1)."),
