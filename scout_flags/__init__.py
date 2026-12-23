@@ -103,6 +103,7 @@ SWITCHES = (
     Switch("SLIP_SKIP_MARKETS", _W, "Auto-build leaves out the markets whose letters settled near a coin flip."),
     Switch("SLIP_BOOK_CHECK", _W, "Auto-build leaves out a side the sportsbooks price against."),
     Switch("SLIP_RANK_C1", _W, "Auto-build never ranks a higher chance under a lower one."),
+    Switch("SPORTS_SM3_RESIDUAL", _S, "NBA and NFL anchored residual factor layer (sm3-1)."),
     # ---- protection
     Switch("SCOUT_AI_SHIELD", _W, "Slows down and blocks automated attacks."),
     Switch("SCOUT_HSTS", _W, "Tells browsers to use https only."),

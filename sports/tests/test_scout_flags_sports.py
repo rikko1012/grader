@@ -1,12 +1,12 @@
 """The sports service starts with the switch values it had before scout_flags (frozen from b2f81d9f2) plus APPROVED."""
 from sports import expansion_forecasts, flags, service, tennis_sides
-from sports.model import ac2
+from sports.model import ac2, sm3_residual
 from sports.new_sports import cfb_role
 from sports.tests.test_service import _auth, _get, svc  # noqa: F401  (svc = the shared fixture)
 
 # Turned on for this service by the owner on 2026-12-22; until then they were set only on cs2-scout, which never reads them.
 # TENNIS_POP_SHRINK stays off here: the same method's letters went 45-57 on settled props, the live ones 93-83.
-APPROVED = ["NBA_ASSISTS_CAL2", "TENNIS_THIN_LEAN_CAP", "SPORTS_CFB_ROLE"]
+APPROVED = ["NBA_ASSISTS_CAL2", "TENNIS_THIN_LEAN_CAP", "SPORTS_CFB_ROLE", "SPORTS_SM3_RESIDUAL"]
 VALUES = {"SCOUT_TENNIS_SIDES": "c6"}                 # on 2026-12-22: the averaged tennis chance; every other switch is "1"
 MODELS_1222 = ["SCOUT_TENNIS_SIDES", "SPORTS_BOOK_AGREES_1222"]
 START = APPROVED + MODELS_1222 + ["SPORTS_CONTEXT_RECONCILE", "SPORTS_MARKET_FALLBACK", "SCOUT_BOARD_H2H", "CAL_TIER_1220"]
@@ -52,7 +52,8 @@ def test_admin_switches_read_needs_an_admin_and_never_prints_a_value(svc, monkey
 def test_approved_switches_reach_their_readers_and_zero_rolls_each_back(monkeypatch):
     readers = {"NBA_ASSISTS_CAL2": ac2.enabled,
                "TENNIS_THIN_LEAN_CAP": expansion_forecasts.tennis_thin_cap_on,
-               "SPORTS_CFB_ROLE": cfb_role.on}
+               "SPORTS_CFB_ROLE": cfb_role.on,
+               "SPORTS_SM3_RESIDUAL": sm3_residual.enabled}
     for off in (None, *APPROVED):
         env = {off: "0"} if off else {}
         service.apply_default_flags(env)
