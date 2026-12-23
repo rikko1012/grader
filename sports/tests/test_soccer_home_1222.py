@@ -108,7 +108,7 @@ def test_switch_off_is_main(monkeypatch, value):
     offer = underdog()
     fact = facts(offer)
     got = model.make_forecast(offer, fact, NOW)
-    monkeypatch.setattr(soccer_home, "apply", lambda fitted, offer: fitted)           # make_forecast without this step
+    monkeypatch.setattr(soccer_home, "apply", lambda fitted, offer, facts: fitted)    # make_forecast without this step
     assert model.encode(got[0]) == model.encode(model.make_forecast(offer, fact, NOW)[0]) and "home_side" not in got[0]
 
 
@@ -134,8 +134,10 @@ def test_lines_that_were_not_scored_keep_every_byte(monkeypatch):
     for share in (0.0, 1 / 3):                                                                            # 0 = live: the plain name
         monkeypatch.setattr(expansion_scope, "ET_SHARE", share)
         assert same(cup, {**facts(cup, competition="mex.1"), "scope_rule": rule})["settlement_scope"] == "regulation_plus_extra_time"
-    league = {**facts(cup, competition="mex.1"), "scope_rule": {**rule, "extra_time": "none"}}             # the same cup, 90 minutes only
-    assert "home_side" in both(monkeypatch, cup, league)[1]
+    ninety = {"scope_rule": {**rule, "extra_time": "none"}}                                                # the same cup, 90 minutes only
+    assert "home_side" in both(monkeypatch, cup, {**facts(cup, competition="mex.1"), **ninety})[1]
+    for name in ("fifa.friendly", "uefa.nations", "fifa.world", "ned.1"):                                 # not in the fit; national teams
+        same(cup, {**facts(cup, competition=name), **ninety})                                             # often play on neutral ground
 
 
 def test_no_club_no_change(monkeypatch):
@@ -148,15 +150,23 @@ def test_no_club_no_change(monkeypatch):
     without({**o, "team": "Chelsea"})                                          # neither club
     without({**o, "team": "KOE", "team_names": ["Bayern München"]})            # both clubs
     without({**o, "platform": "sleeper"})
+    for key in ("teams", "team", "team_names", "team_aliases"):               # missing, empty or of the wrong type: never an error
+        for value in (None, "", [], [[], []], {}, {1: 2, 3: 4}, 5, True, [1, 2], [None, None], [5, [6]]):
+            odd = {**o, "team": "Nobody", key: value}
+            assert soccer_home.side_of(odd) is None or key == "team_aliases", (key, value)
+            old, new = both(monkeypatch, odd, facts(o))
+            assert model.encode(old) == model.encode(new)
+        gone = {k: v for k, v in o.items() if k != key}
+        assert model.make_forecast(gone, facts(o), NOW)[0]
     # PrizePicks: a short label that is neither side's name, with the player's own full club name beside it
     mine = prizepicks(True, team="Gunners", team_name="Arsenal FC")
     assert mine["team_names"] == ["Arsenal FC"] and soccer_home.side_of(mine) == "home"
 
 
-def moved(values, line, side, two_way=True):
+def moved(values, line, side, rule=True):
     mean, alpha = soccer_home.spread(values)
     before = soccer_home.read(mean, alpha, line)
-    return before, soccer_home.move(before, mean, alpha, line, "shots", side, two_way)
+    return before, soccer_home.move(before, mean, alpha, line, "shots", side, rule)
 
 
 def test_a_line_at_85_percent_before_or_after_keeps_its_numbers(monkeypatch):
@@ -187,22 +197,39 @@ def test_a_withheld_row_never_carries_the_old_chance():
     assert reliability.protected(held) and "home_side" not in held
 
 
-def test_a_two_way_line_never_newly_sits_across_from_its_projection():
+def test_a_line_never_newly_sits_across_from_its_projection():
     kept = across = 0
     for n in range(400):
         values = [(n * 7 + i * i * 3 + i * n) % 6 for i in range(5 + n % 9)]
         for line in (.5, 1.5, 2.5, 3.5):
             for side in ("home", "away"):
                 before, after = moved(values, line, side)
-                free = moved(values, line, side, two_way=False)[1]
+                free = moved(values, line, side, rule=False)[1]
                 if after is None and free is not None:
                     kept += 1
-                    assert soccer_home.across(free, line) and not soccer_home.across(before, line)
+                    assert soccer_home.across(free, line) > soccer_home.across(before, line)
                 if after is not None:
-                    across += soccer_home.across(after, line)
-                    assert not soccer_home.across(after, line) or soccer_home.across(before, line)
+                    was, now = ([r["projection"] > line, round(r["projection"], 1) > line] if r["p_under"] > r["p_over"] else [False] * 2 for r in (before, after))
+                    across += now[0]
+                    assert was[0] >= now[0] and was[1] >= now[1]                                          # exactly, and as printed
                     assert not (after["p_over"] > after["p_under"] and after["projection"] < line)        # never an Over under its line
     assert kept > 50 and across > 20
+
+
+def test_one_line_prints_the_same_numbers_at_both_apps(monkeypatch):
+    """Underdog often offers the Over only. The same player, games and line never read one projection there and another at PrizePicks."""
+    moves = keeps = 0
+    for values in (GAMES, [1, 2, 0, 1, 3, 1, 2, 1], [2, 0, 1, 1, 3], [1, 4, 0, 3, 1, 2]):
+        for line in (.5, 1.5, 2.5, 3.5, 4.5):
+            for home in (True, False):
+                seen = []
+                for offer in (prizepicks(home, line), underdog(home, str(line)), underdog(home, str(line), choices=("higher",))):
+                    new = both(monkeypatch, offer, facts(offer, values))[1]
+                    seen.append([new.get(k) for k in ("projection", "range80", "p_over", "p_under", "home_side")])
+                assert seen[0] == seen[1] == seen[2], (values, line, home)
+                moves += seen[0][-1] is not None
+                keeps += seen[0][-1] is None and moved(values, line, "home" if home else "away", rule=False)[1] is not None
+    assert moves > 10 and keeps >= 2                                           # lines that move and lines the rule keeps
 
 
 def test_an_over_only_line_moves_and_keeps_its_side(monkeypatch):
@@ -214,10 +241,10 @@ def test_an_over_only_line_moves_and_keeps_its_side(monkeypatch):
 def test_another_model_under_the_same_name_is_left_alone():
     offer = underdog()
     fitted, _ = model.fit(offer, facts(offer), NOW)
-    assert "home_side" in soccer_home.apply(fitted, offer)
+    assert "home_side" in soccer_home.apply(fitted, offer, facts(offer))
     for change in ({"p_over": fitted["p_over"] + .01}, {"projection": fitted["projection"] * 1.01}):
         other = {**fitted, **change}
-        assert soccer_home.apply(other, offer) is other
+        assert soccer_home.apply(other, offer, facts(offer)) is other
 
 
 def test_publish_reissues_a_line_once_and_the_switch_brings_the_old_one_back(tmp_path, monkeypatch):

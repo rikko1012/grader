@@ -36,7 +36,7 @@ def without_soccer_home(raw):
     assert [i for i, line in enumerate(lines) if b"soccer_home" in line or b"soccer-home-1" in line] == [692, 693]
     assert lines[692:694] == [
         b"    from . import soccer_home\n",
-        b"    fitted = soccer_home.apply(fitted, offer)     # soccer-home-1 (SOCCER_HOME_SIDE=1): home / away in the shots projection\n"]
+        b"    fitted = soccer_home.apply(fitted, offer, facts)     # soccer-home-1 (SOCCER_HOME_SIDE=1): home / away in the shots projection\n"]
     del lines[692:694]
     return b"".join(lines)
 
@@ -82,7 +82,7 @@ def test_old_model_and_new_holds_are_separately_frozen():
                    data.replace(b"eligible.discard(k)", b"pass"),
                    data.replace(b"if conflict(offer, facts)", b"if False"),
                    data.replace(b"1-fitted['p_push']", b"1.0"),
-                   data.replace(b"soccer_home.apply(fitted, offer)", b"soccer_home.apply(fitted, {})"),
+                   data.replace(b"soccer_home.apply(fitted, offer, facts)", b"soccer_home.apply(fitted, {}, facts)"),
                    data.replace(b"tennis_sides.second_pass(fc, c, current,", b"tennis_sides.second_pass(fc, c, {},")):
         assert edited != data
         with pytest.raises(AssertionError):
