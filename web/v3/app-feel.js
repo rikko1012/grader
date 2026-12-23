@@ -57,11 +57,12 @@
     if (n.nodeName === 'DIALOG') s = {el: n, box: n, dlg: true, shut: function () { if (n.open && n.dispatchEvent(new Event('cancel', {cancelable: true}))) n.close(); }};
     else if (n.id === 'sc-v3-more') s = {el: n, box: n, veil: D.querySelector('.sc-v3-scrim'), shut: function () { s.veil.click(); }};
     else if (n.id === 'sc-bell') s = {el: n, box: n.querySelector('.sc-bell__box'), veil: n.querySelector('.sc-bell__scrim'), shut: function () { s.veil.click(); }};
-    else if (n.id === 'sc-help') s = {el: n, box: n, shut: function () {}};
+    else if (n.id === 'sc-help') s = {el: n, box: n, menu: true};
     else if (n.id === 'hub-filter-pop' || n.id === 'hub-views-pop')
       s = {el: n, box: n, own: true, shut: function () { var b = D.querySelector('[aria-controls="' + n.id + '"]'); if (b && !n.hidden) b.click(); }};
     if (!s || !s.box) return null;
     s.moves = []; s.on = false;
+    sheets = sheets.filter(function (x) { return x.el.isConnected; });
     n.__fe = s; sheets.push(s);
     return s;
   }
@@ -95,8 +96,8 @@
     if (!PHONE.matches || s.own && up(s.el, 'dialog')) return;
     var r = s.box.getBoundingClientRect();
     s.h = r.height; s.r = r; s.disp = getComputedStyle(s.el).display;
-    s.low = r.height > 0 && r.width >= W.innerWidth * .8 && r.bottom > W.innerHeight - 110;
-    s.box.classList.toggle('fe-low', s.low);
+    s.low = !s.menu && r.height > 0 && r.width >= W.innerWidth * .8 && r.bottom > W.innerHeight - 110;
+    s.box.classList.toggle('fe-low', s.low); s.box.classList.toggle('fe-grab', s.low && r.top > 20);       /* a full screen has no bar to pull */
     if (s.own) { s.veil = make('fe-veil'); s.el.parentNode.insertBefore(s.veil, s.el); }
     if (s.low && !s.ready) { s.ready = true; follow(s); }
     if (CALM.matches) return;
@@ -192,10 +193,10 @@
     var s = closing(e), t = e.target;
     if (!s || CALM.matches && !(s.own && t === s.veil)) return false;
     e.preventDefault(); e.stopImmediatePropagation();
-    var from = s.moves.length ? Math.max(0, shiftOf(s.box, 1)) : 0;
+    var from = s.moves.length ? Math.max(0, shiftOf(s.box, 1)) : 0, b = t === s.veil || t === s.el ? t : up(t, SHUT);
     function press() {
       again = true;
-      try { if (t === s.veil && s.own) s.shut(); else t.click(); } finally { again = false; }
+      try { if (t === s.veil && s.own) s.shut(); else b.click(); } finally { again = false; }
       if (s.dlg && s.el.open && t === s.el) s.shut();
     }
     if (CALM.matches) press(); else away(s, from, 220, 'cubic-bezier(.4,0,.8,.4)', press);

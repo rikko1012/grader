@@ -31,7 +31,7 @@ html[data-app-feel] #u-hub>.fe-copy{position:fixed;inset:auto;z-index:41;display
 html[data-app-feel] #u-hub>.fe-copy>#hub-detail{flex:1 1 0;min-height:0}
 
 /* ------------------------------------------------------------------ 3. sheets: a grab bar, and a scrim that follows the finger */
-html[data-app-feel] :is(dialog.fe-low,.sc-bell__box.fe-low,#u-hub .h-pop.fe-low)::before{content:"";position:absolute;top:6px;left:50%;z-index:3;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:var(--sc-edge);pointer-events:none}
+html[data-app-feel] :is(dialog,.sc-bell__box,#u-hub .h-pop).fe-grab::before{content:"";position:absolute;top:6px;left:50%;z-index:3;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:var(--sc-edge);pointer-events:none}
 html[data-app-feel] dialog::backdrop{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 html[data-app-feel] dialog.fe-low::backdrop{opacity:var(--fe-k,1)}
 html[data-app-feel] .fe-veil{position:fixed;inset:0;z-index:44;background:rgba(4,6,12,.55)}
