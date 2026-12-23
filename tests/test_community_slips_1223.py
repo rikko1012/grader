@@ -17,6 +17,7 @@ import pytest
 
 import book_providers as bp
 import community_slips as cs
+import grade_every
 import picklog
 import server
 import whop_auth
@@ -124,6 +125,28 @@ def test_a_sub_letter_pick_says_lean(fx):
     share(fx, picks=(("raiko", "under"), ("vargo", "over")))
     l = feed(fx)["slips"][0]["legs"][0]
     assert l["grade"] == "Lean" and l["chance"] == .531 and "units" not in l
+
+
+def test_with_every_line_graded_the_slip_carries_the_boards_stake_and_no_view_only_line(fx, monkeypatch):
+    """ap-1 (SCOUT_GRADE_EVERY, on where members are): the board prints a stake beside a Lean, and a line only ap-1 graded opens its card
+    instead of going on a slip. A shared slip says the same as that board."""
+    monkeypatch.setenv("SCOUT_GRADE_EVERY", "1")
+    monkeypatch.setenv("SCOUT_GRADE_EVERY_WAIT", "1")
+    grade_every.reset()
+    fx.by("raiko").update(p=.531, grade="LEAN", model_grade="LEAN", units=0.0)
+    board = records(fx)
+    assert board[("raiko", "underdog")]["scout"]["units"] == .5
+    share(fx, picks=(("raiko", "under"), ("vargo", "over")))
+    lean, letter = feed(fx)["slips"][0]["legs"]
+    assert (lean["grade"], lean["chance"], lean["units"]) == ("Lean", .531, .5)
+    assert (letter["grade"], letter["units"]) == tuple(board[("vargo", "underdog")]["scout"][k] for k in ("grade", "units"))
+    ls = legs(fx, *PAIR)
+    fx.by("orlo").update(side=None)
+    row = records(fx)[("orlo", "underdog")]
+    assert row["scout"]["ap"] and row["scout"]["grade"] and row["slip_ok"] is False     # the board shows ap-1's own letter; its button opens the card
+    st, d = say(fx, "preview", legs=ls)
+    assert st == 422 and d["message"] == "orlo: this line is for viewing only and cannot go on a slip."
+    grade_every.reset()
 
 
 def test_an_unknown_offer_is_refused_and_named(fx):

@@ -35,6 +35,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 
 import distinct_core as core
+import grade_every
 import smoke_ns
 import workspace_store as wstore
 from sqlite_ro import ro_connect
@@ -296,7 +297,8 @@ def _why_not(rec, side, now):
     if (app not in wa.BOOKS or rec.get("inventory_only") or rec.get("comparison_only")
             or (s.get("ga") and rec.get("slip_ok") is False and not own_track)
             or (rec.get("research_only") and not rec.get("slip_ok") and not own_track)
-            or (s.get("chance_withheld") and sport in ("soccer", "tennis")) or (s.get("reliability") and hold.get("reason"))):
+            or (s.get("chance_withheld") and sport in ("soccer", "tennis")) or (s.get("reliability") and hold.get("reason"))
+            or (grade_every.enabled() and not grade_every.graded(rec) and not grade_every.closed(rec, now))):   # ap-1 rows: no slip leg
         return "view_only", "this line is for viewing only and cannot go on a slip."
     sides = [bool((of.get(k) or {}).get("offered")) for k in ("over", "under")]
     if hold.get("label") in ("Over only", "Under only") or (sport == "soccer" and app == "underdog" and not all(sides)):
@@ -309,13 +311,15 @@ def _why_not(rec, side, now):
 
 
 def _leg(rec, side):
-    """One leg as the board has it now. The letter, Lean and stake belong to Grader's side; the other side shows its chance only where
-    the board prints one. A value the board does not show is left out, never 0."""
+    """One leg as the board shows it now (ap-1's stake included). The letter, Lean and stake belong to Grader's side; the other side
+    shows its chance only where the board prints one. A value the board does not show is left out, never 0."""
+    if grade_every.enabled() and grade_every.graded(rec):
+        rec = grade_every.view(rec)
     ev, pl, m, of, s = (rec.get(k) or {} for k in ("event", "player", "market", "offer", "scout"))
     ours, chance = core.scout_side(rec), core.printed_chance(rec, side)
     letter = core.letter(rec) if ours == side else None
     lean = ours == side and not letter and not s.get("chance_withheld")
-    units = s.get("units") if letter else None
+    units = s.get("units") if letter or (lean and core.num(s.get("units")) and s["units"] > 0) else None
     start = core.ts(ev.get("start_utc"))
     lock = core.lock_of(rec)
     out = {"sport": rec.get("sport"), "id": str(of.get("offer_id")), "side": side, "line": of.get("line"),
