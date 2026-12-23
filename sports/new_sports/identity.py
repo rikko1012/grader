@@ -1,4 +1,5 @@
 """Exact identity proof for new sports. No fuzzy name-only join or cross-sport fallback."""
+import os
 import unicodedata
 from price_contracts.nhl_clubs import _NHL_CLUBS, _NHL_SHORT
 from datetime import datetime,timezone
@@ -233,6 +234,31 @@ def player_keys(player, *, espn):
     return names
 
 
+_GENERATION = frozenset(('jr', 'sr', 'ii', 'iii', 'iv', 'v'))
+
+
+def _suffix_on():
+    """SPORTS_CFB_SUFFIX_1223=0: only the names listed in _CFB_PLAYERS match without their suffix, as before."""
+    return os.environ.get('SPORTS_CFB_SUFFIX_1223', '1').strip().lower() not in ('0', 'false', 'off', 'no')
+
+
+def _generation_twin(offer, player):
+    """feeds-1223: Underdog leaves Jr. / Sr. / II / III off college names ("Dierre Hill"); ESPN's roster and PrizePicks have it. On
+    December 23, 14 of its 22 players without results stood on the same board with the suffix, from PrizePicks, in the same game. The
+    caller has already proved the event, both teams and the start. The same position and the whole remaining name must agree here, and
+    every roster player who fits is counted, so a father's namesake or a "Jr." beside a "III" stays ambiguous."""
+    if (offer.get('sport') != 'cfb' or offer.get('platform') != 'underdog' or not _suffix_on()
+            or not str(player.get('id') or '').startswith('cfb:espn:')):
+        return False
+    if key(offer.get('player')) in {key(n.rsplit(' ', 1)[0]) for n in _CFB_PLAYERS.values()}:
+        return False                    # a listed player is his listed ESPN id and nobody else
+    parts = str(player.get('name') or '').split()
+    if len(parts) < 3 or parts[-1].rstrip('.').lower() not in _GENERATION:
+        return False
+    role = key(offer.get('role'))
+    return bool(role) and role == key(player.get('role')) and key(offer.get('player')) == key(' '.join(parts[:-1]))
+
+
 _INDEX = object()
 
 
@@ -408,7 +434,7 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
                     verified = _val_name(offer, e, team, p)
                     if verified:
                         names.add(verified)
-                if key(offer.get('player')) not in names:
+                if key(offer.get('player')) not in names and not _generation_twin(offer, p):
                     if (sport!='cbb' or spelling or not offer.get('cbb_number')
                             or not (p.get('context') or {}).get('cbb_number')):
                         continue
