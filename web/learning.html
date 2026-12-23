@@ -92,7 +92,7 @@ function draw() {
       <div class="small muted">${esc(c.status_reason || "")}</div>
       <div class="small">Frozen ${when(c.frozen_at)} · training cutoff ${when(c.training_cutoff)} · snapshot ${esc(c.snapshot)} · data hash ${esc((c.data_hash || "").slice(0, 16))}… · ${c.shadow_forecasts} shadow forecasts${c.revises ? ` · revises ${esc(c.revises)}` : ""}</div>
       <div class="small">Freeze check: ${fc.forward_units ?? 0} forward units, ${fc.units_started_or_logged_before_freeze ?? 0} started or logged before the freeze${fc.earliest_forward_start ? ` · earliest forward match ${when(fc.earliest_forward_start)}` : ""} <span class="muted">(${esc(fc.rule || "")})</span></div>
-      ${c.next_review ? `<div class="small">Next review ${esc(c.next_review)}. Decisions are made only at ${esc((D.review_rule?.windows || []).join(" / "))} matches.</div>` : ""}
+      ${c.next_review ? `<div class="small">Next review ${esc(c.next_review)}, on all forward matches so far.</div>` : ""}
       ${table(["Parameter", "Live", "Challenger"], Object.keys(c.config).map(k => `<tr><td>${esc(k)}</td><td>${esc(c.base_config[k] ?? "each row's own")}</td><td>${esc(typeof c.config[k] === "object" ? JSON.stringify(c.config[k]) : c.config[k])}</td></tr>`))}
       <h3>Paired forward results <span class="small muted">(${esc(f.label || "interim")})</span></h3>
       ${table(["Units", "Matches", "Changed units", "Log loss live (logged)", "Live replay", "Challenger", "Gain vs live replay", "Gain 95%", "Replay gap"],

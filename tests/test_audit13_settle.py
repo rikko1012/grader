@@ -527,14 +527,14 @@ def test_d8_review_decision_is_unchanged_and_records_the_split(tmp_path):
     now = datetime(2026, 10, 13, tzinfo=timezone.utc)
     con.execute("INSERT INTO challengers (id, family, frozen_at, status) VALUES ('c1', 'x', '2026-10-01T00:00:00+00:00', 'shadow')")
     rule = dict(learning.REVIEW_RULE)
-    for i in range(learning.REVIEW_RULE["windows"][0]):
+    for i in range(rule["every"]):
         con.execute("INSERT INTO ledger (unit_key, forecast_id, settlement_version, bucket, match_slug, match_start, forecast_logged_at, "
                     "prop, scope, line, actual, over_hit, p_over, lam, dims, diag) VALUES (?,?,1,'scored',?,?,?,'kills','12',30.5,31,?,0.5,31,?,'{}')",
                     (f"u{i}", i, f"m{i}", f"2026-10-05T{i % 24:02d}:00:00+00:00", "2026-10-04T00:00:00+00:00", i % 2,
                      json.dumps({"version": "aaa" if i % 3 else "bbb"})))
         con.execute("INSERT INTO shadow (challenger_id, forecast_id, p_over_ch, p_over_base, p_over_logged, changed) VALUES ('c1', ?, 0.5, 0.5, 0.5, 0)", (i,))
     out = learning.review_step(con, now)
-    assert out == [{"challenger": "c1", "window": rule["windows"][0], "passed": False}] and learning.REVIEW_RULE == rule
+    assert out == [{"challenger": "c1", "window": rule["every"], "passed": False}] and learning.REVIEW_RULE == rule
     res = json.loads(con.execute("SELECT result FROM reviews").fetchone()[0])
     assert {v["version"] for v in res["by_version"]} == {"aaa", "bbb"} and res["pooled_across_versions"] is True
 

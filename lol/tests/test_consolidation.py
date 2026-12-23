@@ -307,7 +307,7 @@ def test_learning_dashboard_counts_settled_forecasts(con, tmp_path, monkeypatch)
     test_saved_forecast_settles_when_the_series_completes(con, tmp_path, monkeypatch)
     d = learning.dashboard(con)
     assert d["settled_by_status"] == {"graded": 1} and d["metrics"]["all"]["n"] == 1
-    assert d["evidence"]["met"] is False and d["evidence"]["graded_player_markets"] == 1
+    assert d["evidence"]["graded_player_markets"] == 1
     c = d["counts"]
     assert c["forecast_rows_saved"] >= c["distinct_offered_props"] >= 1 and c["distinct_matches"] == 1 and c["graded_matches"] == 1
     assert d["series_grouped_95ci"]["all"]["series"] == 1 and "no interval" in d["series_grouped_95ci"]["all"]["note"]

@@ -169,7 +169,7 @@ def test_review_decision_uses_the_registered_stored_baseline(tmp_path, monkeypat
     checks, _ = L.review_checks(st_)
     assert checks["live replay reproduces the logged chances"] is (want["replay_gap"] <= L.REVIEW_RULE["replay_gap_max"])
     # a stored review window: main's decision numbers, and the record names the baseline
-    monkeypatch.setitem(L.REVIEW_RULE, "windows", (1,))
+    monkeypatch.setitem(L.REVIEW_RULE, "every", 1)
     out = L.review_step(con, st + timedelta(days=1))
     assert [o["challenger"] for o in out] == [ch["id"]]
     rv = json.loads(con.execute("SELECT result FROM reviews WHERE challenger_id = ?", (ch["id"],)).fetchone()["result"])
