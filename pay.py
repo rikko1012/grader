@@ -11,7 +11,8 @@ goes out: a visitor who is signed in and whose plan runs gets the way to the boa
 That can only be asked where the sign-in cookie is sent, so /pay on any other address of ours goes to the same page on PUBLIC_URL first.
 
 SCOUT_PAY=0 takes the form away: /pay is 404 and nothing leads to it. /pay/done keeps answering, because somebody may be at their bank with
-a payment running at that moment. The iPhone app's plan step asks on() before it offers this page.
+a payment running at that moment. Inside the iPhone app the form has a switch of its own, off until SCOUT_PAY_APP=1: Apple's rules do not
+clearly allow another company's payment form there. The app's plan step asks on_in_app() before it offers this page.
 """
 from __future__ import annotations
 
@@ -69,8 +70,19 @@ OUT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.500 16.500 16.500
 
 
 def on() -> bool:
-    """Is there a form? SCOUT_PAY=0: /pay answers 404 and the app's plan step offers only our site. /pay/done does not ask this."""
+    """Is there a form? SCOUT_PAY=0: /pay answers 404. /pay/done does not ask this."""
     return os.environ.get("SCOUT_PAY", "1") != "0"
+
+
+def on_in_app() -> bool:
+    """Is there a form inside the iPhone app? Only with SCOUT_PAY_APP=1. Without it the app's plan step offers our site alone, in the
+    phone's own browser."""
+    return on() and os.environ.get("SCOUT_PAY_APP", "0") == "1"
+
+
+def open_to(user_agent) -> bool:
+    """Is there a form for this visitor?"""
+    return on_in_app() if iphone_welcome.APP_UA.search(user_agent or "") else on()
 
 
 def plan_key(raw) -> str:
@@ -227,7 +239,7 @@ def handle_get(handler, srv, path, q):
     state = outcome(q.get("status"), q.get("payment")) if path == "/pay/done" else None
     if path == "/pay" and (handler.member() or {}).get("ok"):     # the words alone, on the page that has no form and no script
         path, state = "/pay/done", "member"
-    names, form = (*FILES[path], *(v[0] for v in INLINE.values())), on()
+    names, form = (*FILES[path], *(v[0] for v in INLINE.values())), open_to(handler.headers.get("User-Agent"))
     with _LOCK:                                                   # 700 people at once: each page is built once, then only read
         body, headers = _render(path, plan, where, state, form, tuple((n, srv.web_file(n)) for n in names), json.dumps(_plan_rows()))
     with _only_policy(handler, headers["Content-Security-Policy"]):

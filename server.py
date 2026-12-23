@@ -6196,9 +6196,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/tour":
                 import tour_v2
                 return tour_v2.handle_get(self, sys.modules[__name__])
-            if u.path in ("/pay", "/pay/done"):            # pay-1223: Whop's own checkout form in our look; SCOUT_PAY=0 = no /pay (404)
+            if u.path in ("/pay", "/pay/done"):            # pay-1223: Whop's own checkout form in our look; SCOUT_PAY=0 = no /pay (404), SCOUT_PAY_APP=1 = in the iPhone app too
                 import pay
-                if u.path == "/pay/done" or pay.on():      # the way back from a bank answers whatever the switch says: a payment may be running
+                if u.path == "/pay/done" or pay.open_to(self.headers.get("User-Agent")):      # the way back from a bank answers whatever the switch says: a payment may be running
                     return pay.handle_get(self, sys.modules[__name__], u.path, q)
             if u.path.startswith("/iphone/"):           # Exact public art/font allowlist. No account or example files.
                 import iphone_welcome as welcome

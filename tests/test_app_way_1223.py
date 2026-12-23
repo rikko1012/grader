@@ -76,7 +76,8 @@ class Way:
 
 
 @pytest.fixture
-def way(phone, site):
+def way(phone, site, monkeypatch):
+    monkeypatch.setenv("SCOUT_PAY_APP", "1")               # the form inside the app is switched on
     return lambda path="/", **how: Way(*phone, site, path, **how)
 
 

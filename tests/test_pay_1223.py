@@ -14,6 +14,7 @@ import pytest
 import pay
 import plans
 import server
+import tour_v2
 import whop_auth
 from tests.test_audit13_site import get, site  # noqa: F401
 from tests.test_upgrade_gate import env  # noqa: F401
@@ -35,6 +36,7 @@ STATES = ("succeeded", "pending", "failed", "canceled", "unknown")
 def _clean(monkeypatch):
     for name in ("SCOUT_PAY", "PUBLIC_URL", "SCOUT_CSP", "SCOUT_CSP_POLICY", "SCOUT_HSTS", "SCOUT_FRAME_ANCESTORS", *plans.URL_ENV.values()):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("SCOUT_PAY_APP", "1")               # both forms are looked at here; what holds without it has a test of its own
 
 
 def hdr(h, name):
@@ -275,6 +277,25 @@ def test_switched_off_the_form_is_gone_and_whoever_paid_a_moment_ago_still_gets_
     monkeypatch.setenv("SCOUT_PAY", "1")
     assert pay.on() and get("/pay").code == 200
     assert 'href="/pay?plan=weekly">Try again' in page("/pay/done?plan=weekly&status=failed")[1]       # and the copy without the form is not kept for later
+
+
+def test_inside_the_app_the_form_has_a_switch_of_its_own_and_starts_switched_off(site, monkeypatch):
+    app = {"User-Agent": APP_UA}
+    for pay_app in (None, "", "0", "1"):
+        monkeypatch.setenv("SCOUT_PAY_APP", pay_app) if pay_app is not None else monkeypatch.delenv("SCOUT_PAY_APP")
+        there = pay_app == "1"
+        assert pay.on() and pay.on_in_app() is there and tour_v2.pay_on() is there                 # the app's plan step offers what is there
+        h = get("/pay?plan=weekly&from=app", headers=app)
+        assert h.code == (200 if there else 404) and (b"pg-pay-data" in h.wfile.getvalue()) is there
+        for status in ("failed", "canceled", ""):
+            html = page(f"/pay/done?plan=weekly&from=app&status={status}", **app)[1]
+            assert ('href="/pay?plan=weekly&amp;from=app"' in html) is there
+            assert there or f'href="{plans.checkout("weekly")}">Finish in your browser' in html
+        for came in ("", "&from=app"):                                                              # a browser has its form either way
+            assert "pg-pay-data" in page("/pay?plan=weekly" + came)[1]
+            assert "Try again" in page(f"/pay/done?plan=weekly{came}&status=failed")[1]
+    monkeypatch.setenv("SCOUT_PAY", "0")                                                            # the one switch takes both forms away
+    assert not pay.on_in_app() and not tour_v2.pay_on() and get("/pay", headers=app).code == 404
 
 
 def test_the_owners_own_link_to_the_same_plan_is_used(site, monkeypatch):

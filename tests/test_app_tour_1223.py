@@ -32,7 +32,7 @@ F0 = {"step": 0, "calls": {}, "app": "", "k": 1, "mode": "", "sport": "all", "pl
 @pytest.fixture
 def site(env, monkeypatch):
     """A local server with real session cookies. `site.access[user]` is what Whop answers about a user."""
-    for name in ("SCOUT_APP_TOUR", "SCOUT_IPHONE_WELCOME", "SCOUT_RESEARCH_1220", "SCOUT_PAY"):
+    for name in ("SCOUT_APP_TOUR", "SCOUT_IPHONE_WELCOME", "SCOUT_RESEARCH_1220", "SCOUT_PAY", "SCOUT_PAY_APP", "PUBLIC_URL"):
         monkeypatch.delenv(name, raising=False)
     for name in ("SCOUT_UI_V3", "SCOUT_SEO"):
         monkeypatch.setenv(name, "1")
@@ -251,8 +251,11 @@ def test_the_plan_step_asks_the_pay_page_itself(site, monkeypatch):
     monkeypatch.setattr(tour_v2, "_has_pay", lambda: False)
     assert tour_v2.pay_on() is False and data_of(get(site)[2])["pay"] is False
     monkeypatch.setattr(tour_v2, "_has_pay", lambda: True)
+    assert tour_v2.pay_on() is False and data_of(get(site)[2])["pay"] is False               # the form inside the app waits for its own switch
+    monkeypatch.setenv("SCOUT_PAY_APP", "1")
+    assert tour_v2.pay_on() is True and data_of(get(site)[2])["pay"] is True
     for answer in (True, False):
-        monkeypatch.setitem(sys.modules, "pay", SimpleNamespace(on=lambda: answer))
+        monkeypatch.setitem(sys.modules, "pay", SimpleNamespace(on_in_app=lambda: answer))
         assert tour_v2.pay_on() is answer and data_of(get(site)[2])["pay"] is answer
 
 

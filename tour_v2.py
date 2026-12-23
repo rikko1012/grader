@@ -76,11 +76,11 @@ def _has_pay() -> bool:
 
 
 def pay_on() -> bool:
-    """The page /pay is there and switched on (pay.py says so itself). The app's plan step offers it only then."""
+    """The page /pay is there and switched on for the app (pay.py says so itself). The app's plan step offers it only then."""
     if not _has_pay():
         return False
     import pay
-    return bool(pay.on())
+    return bool(pay.on_in_app())
 
 
 def _plans_payload():
