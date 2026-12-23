@@ -391,11 +391,12 @@ def _leg(rec, side):
     """One leg as the board shows it now (ap-1's stake included). The letter, Lean and stake belong to Grader's side; the other side
     shows its chance only where the board prints one. A value the board does not show is left out, never 0."""
     if grade_every.enabled() and grade_every.graded(rec):
-        rec = grade_every.view(rec)
+        shown = grade_every.member_row(rec.get("sport"), rec)               # std-1: with the prop's standard line known, as on the board
+        rec = shown if shown is not rec else grade_every.view(rec)
     ev, pl, m, of, s = (rec.get(k) or {} for k in ("event", "player", "market", "offer", "scout"))
     ours, chance = core.scout_side(rec), core.printed_chance(rec, side)
     letter = core.letter(rec) if ours == side else None
-    lean = ours == side and not letter and not s.get("chance_withheld")
+    lean = ours == side and not letter and not s.get("chance_withheld") and not s.get("std")       # std-1: a goblin, demon or alternate has no grade
     units = s.get("units") if letter or (lean and core.num(s.get("units")) and s["units"] > 0) else None
     start = core.ts(ev.get("start_utc"))
     lock = core.lock_of(rec)

@@ -25,7 +25,7 @@ def test_the_app_is_told_apart_by_the_name_the_iphone_shell_sends():
 def test_only_the_app_gets_the_copy_and_the_switch_takes_it_back(v3env, monkeypatch):
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     monkeypatch.setenv("SCOUT_UPGRADE", "1")
-    monkeypatch.delenv("SCOUT_APP_FEEL", raising=False)
+    monkeypatch.setenv("SCOUT_APP_FEEL", "1")
     tab, app = ask(v3env.base, SAFARI)[1], ask(v3env.base, APP)[1]
     assert OPEN not in tab and app.count(OPEN) == 1
     # a browser tab's page is what the page builder sent before the copy existed
@@ -42,7 +42,7 @@ def test_no_style_sheet_script_or_answer_holds_up_the_apps_first_paint(v3env, mo
     at once and switched on when it is in, in its old place; the three sheets server.upgrade_page's script adds are too."""
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     monkeypatch.setenv("SCOUT_UPGRADE", "1")
-    monkeypatch.delenv("SCOUT_APP_FEEL", raising=False)
+    monkeypatch.setenv("SCOUT_APP_FEEL", "1")
     tab, app = ask(v3env.base, SAFARI)[1], ask(v3env.base, APP)[1]
     top = app[:app.index(b'id="af-first"')]
     assert re.search(rb'<body[^>]*>\s*<style>[^<]*</style>\s*<div $', top) and b'af-first' not in tab
