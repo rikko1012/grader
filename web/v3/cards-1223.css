@@ -40,7 +40,7 @@ tr.pg-card:not(#_#_#_#_#_) .h-direction>span{grid-area:pct!important;font:600 17
 tr.pg-card:not(#_#_#_#_#_) .h-model-band{display:contents!important}
 tr.pg-card:not(#_#_#_#_#_) .h-model-band small{display:none!important}
 tr.pg-card:not(#_#_#_#_#_) :is(.h-grade,.h-model-band>b){grid-area:chip!important;box-sizing:border-box!important;display:grid!important;place-items:center!important;min-width:32px!important;height:32px!important;padding:0 5px!important;border-radius:9px!important;background:var(--pc-chip)!important;color:var(--pc-on-chip)!important;font:600 16px/1 var(--pc-b)!important;letter-spacing:-.02em!important}
-tr.pg-card:not(#_#_#_#_#_) .pc-stake{grid-area:stake!important;font:400 12px/15px Inter,system-ui,sans-serif!important;color:var(--pc-soft)!important;white-space:nowrap!important}
+tr.pg-card:not(#_#_#_#_#_) .pc-stake{grid-area:stake!important;overflow:visible!important;text-overflow:clip!important;max-width:none!important;font:400 12px/15px Inter,system-ui,sans-serif!important;color:var(--pc-soft)!important;white-space:nowrap!important}
 tr.pg-card:not(#_#_#_#_#_) .pc-stake b{font:600 12px/15px var(--pc-b)!important;color:var(--pc-ink)!important}
 /* a Lean carries its words instead of a letter */
 tr.pg-card.pc-is-lean:not(#_#_#_#_#_) .pc-seal{grid-template-areas:"pct stake" "chip chip"!important;column-gap:7px!important}
@@ -106,11 +106,21 @@ tr.pg-card.is-sub:not(#_#_#_#_#_) .h-player::after{inset:-12px -14px -6px!import
 tr.pg-card.is-sub:not(#_#_#_#_#_) .pc-bet{font-size:15px!important}
 tr.pg-card.is-sub:not(#_#_#_#_#_) .pc-l2{margin:0!important}
 tr.pg-card.is-sub:not(#_#_#_#_#_) .pc-stat{margin:0!important;max-width:none!important;font-size:14px!important;text-align:left!important}
+/* the stake is never cut ("Stake 0..."): where a card is narrow the letter and the stake take a little more of its width, in both rows alike */
+@media (max-width:699px){
+tr.pg-card.is-sub:not(#_#_#_#_#_){--pc-cols:minmax(0,1.2fr) minmax(0,1.2fr) repeat(3,minmax(min-content,1fr)) minmax(min-content,1.35fr)}
+}
 /* narrow phones, and a tablet's two columns */
 @media (max-width:400px),(min-width:700px) and (max-width:840px){
 tr.pg-card:not(#_#_#_#_#_) .pc-seal{column-gap:7px!important}
 tr.pg-card:not(#_#_#_#_#_) :is(.h-grade,.h-model-band>b){min-width:29px!important;height:29px!important;padding:0 3px!important;font-size:15px!important}
 tr.pg-card:not(#_#_#_#_#_) .h-direction>span{font-size:16px!important}
+}
+@media (max-width:374px),(min-width:700px) and (max-width:743px){
+tr.pg-card:not(#_#_#_#_#_){--pc-cols:minmax(0,1.08fr) minmax(0,1.08fr) repeat(3,minmax(min-content,1fr)) minmax(min-content,1.35fr)}
+tr.pg-card:not(#_#_#_#_#_) .pc-seal{column-gap:5px!important}
+tr.pg-card:not(#_#_#_#_#_) :is(.h-grade,.h-model-band>b){min-width:28px!important;height:28px!important}
+tr.pg-card.is-sub:not(#_#_#_#_#_){margin-left:14px!important}
 }
 @media (max-width:389px){
 tr.pg-card:not(#_#_#_#_#_){padding-left:12px!important;padding-right:12px!important}
@@ -122,6 +132,7 @@ tr.pg-card:not(#_#_#_#_#_)>td.h-c-compare{margin:11px -12px 0!important;padding:
 }
 @media (max-width:350px){
 tr.pg-card:not(#_#_#_#_#_){--pc-cols:minmax(0,1fr) minmax(0,1fr) repeat(3,minmax(min-content,1fr))}
+tr.pg-card.is-sub:not(#_#_#_#_#_){--pc-cols:minmax(0,1.2fr) minmax(0,1.2fr) repeat(3,minmax(min-content,1fr))}
 tr.pg-card:not(#_#_#_#_#_)>td.h-c-scout>:nth-child(n+5),tr.pg-card:not(#_#_#_#_#_)>td.h-c-hits>:nth-child(n+6){display:none!important}
 tr.pg-card:not(#_#_#_#_#_) .h-prop-toggle{padding:0 0 0 6px!important}
 }
@@ -207,6 +218,8 @@ html[data-theme=light] tr.pg-card:not(#_#_#_#_#_) .h-add.is-on{color:#fff!import
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.rx-bar[data-community],#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-actions{gap:4px}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button:is([data-rid=board],[data-rid=form],[data-rid=community],.rx-explore){padding:0 3px}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button[aria-pressed=true]::after{inset:auto 3px 6px}
+#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button.rx-explore{min-width:22px}
+#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-actions>button[data-rx=filters],#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.rx-bar[data-community]~.pg-board-tools{width:36px;min-width:36px;padding:0}
 }
 @media (max-width:359px){
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button:is([data-rid=board],[data-rid=form],[data-rid=community],.rx-explore){padding:0 3px;font-size:13px}
@@ -216,7 +229,7 @@ html[data-theme=light] tr.pg-card:not(#_#_#_#_#_) .h-add.is-on{color:#fff!import
 @media (max-width:345px){
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button:is([data-rid=board],[data-rid=form],[data-rid=community],.rx-explore){padding:0 2px;font-size:12.5px}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button[aria-pressed=true]::after{inset:auto 2px 6px}
-#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-actions>button:is([data-rx=use-view],[data-rx=filters]),#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.rx-bar[data-community]~.pg-board-tools{width:36px;min-width:36px;padding:0}
+#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-actions>button[data-rx=use-view]{width:36px}
 }
 /* what is on stays in view: a notice, the chips of the filters in use, Clear filters */
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.h-table-title{display:contents!important}
