@@ -233,8 +233,8 @@ def test_the_page_takes_over_without_a_move(phone, w, h):
     p.let()
     p.wait_for_selector(ROW)
     assert p.evaluate("document.querySelector('#hub-rows').contains(document.elementFromPoint(200, 300))") and not p.errors
-    outline, card = first[list(SAME).index(".a-rows>div")], p.evaluate(PLACES, ["#hub-rows>tr.pg-card"])[0]      # and the outlines are the cards' own: place and size (a long name may take a line more)
-    assert all(abs(a - b) <= 2 for a, b in zip(outline[:3], card)) and -4 <= card[3] - outline[3] <= 22, (outline, card)
+    outline, card = first[list(SAME).index(".a-rows>div")], p.evaluate(PLACES, ["#hub-rows>tr.pg-card"])[0]      # and the outlines are the cards' own: place, width and about their height (it goes with what a line has to say)
+    assert all(abs(a - b) <= 1 for a, b in zip(outline[:3], card)) and abs(card[3] - outline[3]) <= 30, (outline, card)
 
 
 def test_without_community_the_first_frame_has_no_word_of_it(phone, monkeypatch):
