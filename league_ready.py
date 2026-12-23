@@ -10,7 +10,7 @@ When a kept answer may be served, else the reader waits for a new one:
 A price that ended moments ago follows workspace_ready's own rule (SCOUT_BOARD_GRACE): that answer is still served for at most 45 s
 while the next one is made, never after a hold or a switch changed and never past the age of the sports service's document.
 Readers of one league share one build and all wait for the whole answer. Everything behind the readers is made by ONE thread, one league
-at a time, and never beside an NBA / NFL remake (workspace_ready.ONE).
+at a time, and in turn with the NBA / NFL remakes and the picture lists (background_turn, SCOUT_ONE_HEAVY).
 
 Who counts as a reader: a league's own board read keeps that league ready. Opening the app (/me) or any board keeps the leagues of the
 sports service ready too, so the first tap on a league does not pay for its whole build. CS2 and LoL change every few seconds and stay
@@ -21,6 +21,7 @@ import os
 import threading
 import time
 
+import background_turn
 import workspace_ready as wr
 
 LEAGUES = ("cfb", "soccer", "cbb", "nhl", "wnba", "mlb", "valorant", "cod", "tennis")     # the biggest first
@@ -180,7 +181,6 @@ def _keep(srv, sport, body, snap, src):
         until = now + UNKNOWN_S
     hard = _hard(sport, snap)
     del rows, cur
-    grade_every.forget_tail(sport)                                  # the graded copy with the price rows: compressed now, not needed as text
     etag, br = srv.compress_br(body, "application/json")
     old = _READY.get(sport)
     e = {"etag": etag, "br": br, "gz": None, "raw": body if len(body) < srv.GZIP_MIN else None, "size": len(body), "lock": threading.Lock(),
@@ -278,7 +278,7 @@ def refresh(srv, sport, make, snapshot):
             while time.monotonic() < stop and snap["at"] <= seen:
                 time.sleep(0.05)
                 snap = snapshot(srv, sport) or snap
-        with wr.ONE, _LOCKS[sport]:
+        with _LOCKS[sport]:
             now, e = time.time(), _READY.get(sport)
             if e and now < e["until"] - wr.LEAD_S and e["src"] == hash(snap["body"]) and _sources(sport, now) == (e["same"], e["have"], e["prices"]):
                 e.update(at=now, snap_at=snap["at"], hard=_hard(sport, snap))
@@ -323,7 +323,9 @@ def warm_once(srv, make, snapshot, ready=lambda: True, now=None):
     todo = [s for s in SPORTS if _wanted(s, now) and _open(s) and _next(s, now) <= now and now >= _LATER.get(s, 0) and (own(s) or ready())]
     todo.sort(key=lambda s: not own(s))
     for sport in todo:
-        if not refresh(srv, sport, make, snapshot):
+        with background_turn.turn(wr.TURN_S):
+            made = refresh(srv, sport, make, snapshot)
+        if not made:
             _LATER[sport] = time.time() + FAIL_S * (1 if own(sport) else 15)
     return todo
 

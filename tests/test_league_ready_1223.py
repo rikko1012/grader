@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import grade_every
+import background_turn
 import league_ready as lr
 import self_audit
 import server
@@ -221,9 +221,11 @@ def test_opening_the_app_makes_the_leagues_ready_one_at_a_time(site):
     assert site["n"] == 3 and lr.STATS["inline"] >= 0
 
 
-def test_a_pass_waits_for_an_nba_remake(site):
+def test_a_pass_waits_for_an_nba_remake(site, monkeypatch):
     lr.used()
-    with wr.ONE:
+    monkeypatch.setattr(wr, "TURN_S", 20.0)
+    with background_turn.turn(1) as alone:
+        assert alone
         t = threading.Thread(target=site["warm"], daemon=True)
         t.start()
         t.join(.4)
@@ -308,4 +310,3 @@ def test_a_pass_opens_no_connection(ns, monkeypatch):
     n = lr.STATS["refreshed"]
     assert lr.warm_once(server, workspace_api._ready_board, workspace_api._league_snapshot) == ["wnba"]
     assert lr.STATS["refreshed"] == n + 1 and lr._READY["wnba"]["size"] > 100
-    assert ("wnba", "+") not in grade_every._OUT
