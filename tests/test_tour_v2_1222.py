@@ -347,3 +347,22 @@ def test_still_version_shows_the_answer_at_once(browser, env, size):
     finally:
         ctx.close()
     assert not errors, errors
+
+
+@pytest.mark.parametrize("size", [(320, 568), (360, 640), (375, 667), (390, 763)])
+def test_no_name_on_the_board_is_cut(browser, env, size):
+    """"Christian McCaffrey" is the longest of the day. A row never shortens a name or a line, on any sport and any phone."""
+    ctx, p, errors = _phone(browser, env, size, reduced_motion="reduce")
+    try:
+        p.evaluate("""() => { history.replaceState({pgTour: {step: 3, calls: {nfl: 'under', nba: 'over', cs2: 'over'}, app: '', k: 4, mode: '', sport: 'all', plan: ''}}, ''); location.reload(); }""")
+        p.wait_for_selector("#tour[data-scene='3']")
+        seen = set()
+        for sport in ("nfl", "nba", "cs2"):
+            p.locator(f"[data-act='sport'][data-id='{sport}']").tap()
+            words = p.locator("#slip .rn > *").evaluate_all("l => l.map(e => [e.textContent.trim(), e.scrollWidth - e.clientWidth])")
+            assert not [w for w in words if w[1] > 0], (sport, words)
+            seen |= {w[0] for w in words}
+        assert "Christian McCaffrey" in seen, seen
+    finally:
+        ctx.close()
+    assert not errors, errors
