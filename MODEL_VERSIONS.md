@@ -1,5 +1,34 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-23 - `std-1`: the grade and the stake belong to the standard line, in every sport
+
+Owner: "make sure we are grading off standard line for all sports not demons, goblins or alt lines". A rule, not a gain: nothing here was tested to win more often.
+
+- **Which line is the standard one (`standard_line.py`):** PrizePicks' own standard line(s); Underdog's line with both sides, the one paying nearest to even where it lists
+  several. A sportsbook or exchange counts with the number those two use, else with its own two-sided line nearest to even, and beside a PrizePicks / Underdog line only
+  if it is priced within 40-60%. A book's "alternate" at the very standard number is that line. Goblins, demons, alternates, other rungs of a ladder and lines with one side
+  only at another number are side lines. The feeds' own type is not enough: an exchange sends its whole ladder as "standard".
+- **A side line** keeps its own chance and side, has no letter and no stake, and names the grade: "Graded at 6.5 · C". A prop that exists only with one side keeps its grade;
+  one that exists only as a goblin or demon has a Lean with 0.5U at most, as before.
+- **The payout counts in every letter:** until now only the new grades, hockey and college letters counted it. A side that pays under 0.97 of a standard pick (Underdog 1.0x, a
+  sportsbook at -115) has its letter read again with min(p, p x payout / standard payout). It only goes down. PrizePicks' standard picks are not touched.
+- **On the board:** the standard line stands for its prop in every sort; sorted by chance, sides that pay less stand behind the others, as they are likelier for that very reason.
+- **Auto-build** reads the same letters as the board: side lines are out, a pick that fell to a Lean only through its payout waits in the reserve for an otherwise empty batch.
+
+| saved live board, Dec 23 22:02Z | rows | side lines | letters on them before -> now | A to C before -> now |
+|---|---|---|---|---|
+| NBA | 9,412 | 285 | 86 -> 0 | 935 -> 499 |
+| NFL | 7,572 | 533 | 5 -> 0 | 586 -> 560 |
+| hockey (with ap-3) | 1,494 | 0 | 0 | 358 -> 137 |
+| college basketball (with ap-3) | 266 | 22 | 1 -> 0 | 82 -> 8 |
+| college football (with ap-3) | 2,320 | 24 | 0 | 38 -> 30 |
+| soccer | 899 | 16 | 1 -> 0 | 53 -> 51 |
+| CS2, Dota, Valorant | 182 | 0 | 0 | unchanged |
+
+  NBA letters that fell for the payout: 241 on Underdog (median payout 0.84x), 99 on an exchange, 25 at two sportsbooks. No side and no chance changed anywhere.
+- **What the model itself does is untouched:** the pick log, the CS2 tag and the saved forecasts keep the model's own letters; a tracked pick keeps both.
+- **Way back:** `SCOUT_STD_LINE=0`, `SCOUT_LETTER_PAYS=0`. Scripts: cs2_scout_ops/logs/night_1223/std_line.
+
 ## 2026-12-23 - `ap-3` and `px-2`: honest college chances, payouts in the hockey and college letters, two soccer stats, NFL receptions
 
 None of these makes picks win more often. They make printed chances honest, or stop stakes that nothing supports. Errors are one standard error, grouped by

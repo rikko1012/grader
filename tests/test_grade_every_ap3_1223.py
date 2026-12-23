@@ -100,7 +100,8 @@ def test_a_stake_the_hockey_model_set_follows_the_letter_down_and_is_kept_beside
     b = body(row(1, sport="nhl", over=.65, scout=own(.794, "A+", units=3.0)), keep, sport="nhl")
     out = g.board_body("nhl", b)
     s = read(out)["o1"]["scout"]
-    assert (s["grade"], s["units"], s["units_model"], s["stake_reason"]) == ("Lean", .5, 3.0, "A Lean carries 0.5U.")
+    assert (s["grade"], s["units"], s["units_model"], s["stake_reason"]) == (
+        "Lean", .5, 3.0, "This side pays less than a standard pick and the letter counts that. A Lean carries 0.5U.")
     assert json.dumps(keep, separators=(",", ":")).encode() in out         # an unchanged letter: the model's own row, byte for byte
 
 
@@ -114,7 +115,8 @@ def test_a_tracked_hockey_pick_keeps_what_the_member_saw_and_what_the_model_said
         got = g.receipt("nhl", pay, rec)
         assert (got["grade"], got["units"], got["units_model"], got["displayed_p"]) == ("Lean", .5, 3.0, .794)
         assert (got["forecast_grade"], got["forecast_units"]) == ("A+", 3.0) and pay["grade"] == "A+"
-    assert g.receipt("nba", pay, rec) is pay and g.receipt("nhl", dict(pay, on_side=False), rec)["grade"] == "A+"
+    full = row(1, sport="nba", app="prizepicks", scout=own(.794, "A+", units=3.0))                         # a standard pick: nothing to count
+    assert g.receipt("nba", pay, full) is pay and g.receipt("nhl", dict(pay, on_side=False), rec)["grade"] == "A+"
 
 
 def test_receipts_and_cards_go_the_old_way_with_the_switches_off_and_on_a_row_the_model_did_not_grade(monkeypatch):
@@ -125,6 +127,8 @@ def test_receipts_and_cards_go_the_old_way_with_the_switches_off_and_on_a_row_th
     assert g.receipt("nhl", held, bare) == g.receipt("nhl", held) and g.receipt("nhl", held, bare)["displayed_p"] == .7
     monkeypatch.setenv("SCOUT_NEWSPORT_HONEST", "0")
     monkeypatch.setenv("SCOUT_CFB_HALF", "0")
+    monkeypatch.setenv("SCOUT_LETTER_PAYS", "0")                            # std-1: its two switches stand beside these
+    monkeypatch.setenv("SCOUT_STD_LINE", "0")
     for sport in ("nhl", "cbb", "cfb"):
         r = dict(rec, sport=sport)
         assert g.receipt(sport, pay, r) == g.receipt(sport, pay) and g.receipt(sport, pay, r)["grade"] == "A+"
@@ -137,7 +141,10 @@ def test_receipts_and_cards_go_the_old_way_with_the_switches_off_and_on_a_row_th
 def test_the_track_route_hands_over_the_new_sports_record():
     import inspect
     import workspace_api
-    assert 'x.get("rec") if l["sport"] in NEW_SPORTS else None' in inspect.getsource(workspace_api.post_track)
+    assert '_leg_record(l["sport"], x)' in inspect.getsource(workspace_api.post_track)
+    rec = {"sport": "nba"}
+    assert workspace_api._leg_record("nba", {"rec": rec}) is rec and workspace_api._leg_record("nba", {"rec": '{"sport": "nba"}'}) == rec
+    assert workspace_api._leg_record("cs2", {"line": 3}) is None and workspace_api._leg_record("nba", {"rec": "{"}) is None
 
 
 # ------------------------------------------------------------------------------------------------------------ college football
@@ -182,6 +189,7 @@ def test_each_part_has_its_own_way_back(monkeypatch):
         b = scout(nhl, sport="nhl")["o1"]
         return round(a["p_side"], 2), a["grade"], b["grade"]
     assert now() == (.53, "Lean", "Lean")
+    monkeypatch.setenv("SCOUT_LETTER_PAYS", "0")                            # std-1 counts the payout in every sport: its own switch
     for name, want in (("SCOUT_CBB_WIDTH", (.71, "A", "Lean")), ("SCOUT_NEWSPORT_PAID", (.53, "Lean", "A+")),
                        ("SCOUT_NEWSPORT_HONEST", (.71, "A", "A+"))):
         monkeypatch.setenv(name, "0")

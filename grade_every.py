@@ -30,7 +30,12 @@ offered. Off switch: SCOUT_GRADE_EVERY=0 on cs2-scout (the answers are then the 
 
 AP-3 also touches rows a new sport's own model graded, in this member copy only (see "ap-3" below and in MODEL_VERSIONS.md): the college
 basketball chance as far as it stood up on finished lines, the payout in the hockey and college letters, half a unit at most on college
-football. Each part has its own off switch."""
+football. Each part has its own off switch.
+
+STD-1 (owner, Dec 23 2026: "make sure we are grading off standard line for all sports not demons, goblins or alt lines"). The letter and
+the stake belong to a prop's standard line (standard_line.py). Any other line of the prop keeps its own chance and names that grade
+("Graded at 6.5 \u00b7 C"). In every sport a letter also counts what its side pays: Underdog's 0.62x Under is no "A+". Off:
+SCOUT_STD_LINE=0, SCOUT_LETTER_PAYS=0."""
 import collections
 import itertools
 import json
@@ -41,6 +46,8 @@ import threading
 import time
 import unicodedata
 from datetime import datetime
+
+import standard_line
 
 VERSION = "ap-3"
 MARK = "ga-1"                       # the existing "display grade" mark: never a slip leg, alert or build by itself
@@ -86,9 +93,17 @@ def half(sport):
     return sport in HALF and _on("SCOUT_CFB_HALF")
 
 
+def pays_on():
+    """std-1: every sport's own letter counts what its side pays where that is less than a standard pick."""
+    return _on("SCOUT_LETTER_PAYS")
+
+
+SHORT = .97                          # of a standard pick's payout (Underdog 1.0x, a book's -115): below it the letter counts the price
+
+
 def reread(sport):
-    """Members read this sport's own chance or letter through ap-3; with its switches at 0 every path below is the one of before."""
-    return width(sport) is not None or paid(sport)
+    """Members read this sport's own chance or letter through ap-3 / std-1; with the switches at 0 every path below is the one of before."""
+    return width(sport) is not None or paid(sport) or pays_on() or standard_line.on()
 
 
 def soft(rec, po, both=False):
@@ -397,16 +412,20 @@ def _own_price(rec):
 # ---------------------------------------------------------------------------------------------------------------- one prop's read
 class Read:
     """What is known about one prop over every app: prices and model chances per line."""
-    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "both", "mid")
+    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "both", "mid", "lines", "given")
 
     def __init__(self, sport, stat, label=""):
         self.sport, self.stat, self.label = sport, stat, label
         self.books, self.own, self.model, self.form, self.both, self.mid = {}, {}, {}, None, set(), ()
+        self.lines, self.given = None, None                  # std-1: the prop's standard numbers, and the letter given at its standard line
 
-    def _prices(self):
-        """{line: logit of Over} of every priced line; the books before the apps' own payouts."""
+    def _prices(self, every=False):
+        """{line: logit of Over} of every priced line; the books before the apps' own payouts. std-1: only the standard lines' prices where
+        one of those has a price, so a goblin, a demon or a ladder's far rung never steers the grade."""
         own = {k: sum(a * w for a, w in v) / sum(w for _, w in v) for k, v in self.own.items()}
-        return {**own, **{k: v[0] for k, v in self.books.items()}}
+        table = {**own, **{k: v[0] for k, v in self.books.items()}}
+        std = {} if every or self.lines is None else {k: v for k, v in table.items() if k in self.lines.numbers()}
+        return std or table
 
     def published(self):
         return any(sure for _, sure in self.model.values())
@@ -468,9 +487,9 @@ class Read:
         """(logit, number of books, line it was read at) or None."""
         if line in self.books:
             return self.books[line][0], self.books[line][1], line
+        if line in self.own:
+            return self._prices(True)[line], len(self.own[line]), line
         table = self._prices()
-        if line in table:
-            return table[line], len(self.own[line]), line
         if not table:
             return None
         x, at = self._moved(table, line)
@@ -668,7 +687,7 @@ def _counted(rec, sc, read=None):
     """ap-3: a new sport's own graded row as members see it: its chance at the measured width, its letter with the payout counted. The side
     stays, a letter only goes down, a row without a letter gets none. The block itself where nothing changes."""
     sport, side, po = rec.get("sport"), sc.get("side"), _own(sc)
-    k, pays = width(sport), paid(sport)
+    k, pays = width(sport), paid(sport) or _short(rec, side)
     if (k is None and not pays) or po is None or sc.get("ap"):
         return sc
     new = {}
@@ -682,6 +701,14 @@ def _counted(rec, sc, read=None):
     if not new:
         return sc
     return dict({k: v for k, v in sc.items() if k != "shown" or "p_side" not in new}, **new)
+
+
+def _short(rec, side):
+    """std-1: this side pays less than a standard pick, so the letter has to count it."""
+    if not pays_on():
+        return False
+    r = ratio(rec, side)
+    return r is not None and r < SHORT
 
 
 def closed(rec, now):
@@ -705,7 +732,45 @@ _DROP = ("hold", "chance_withheld", "reliability", "uncalibrated", "no_stake", "
 
 
 def view(rec, read=None, now=None):
-    """The member's copy of one row (a new dict), or the row itself when nothing changes."""
+    """The member's copy of one row (a new dict), or the row itself when nothing changes: its own grade on a standard line, its chance and
+    the standard line's grade on any other one (std-1)."""
+    out = _view(rec, read, now)
+    lines = getattr(read, "lines", None)
+    if lines is None or not isinstance(rec, dict):
+        return out
+    x = standard_line.entry(as_offered(rec))
+    if lines.side(x):
+        return _aside(out, lines, read.given)
+    if x is not None and lines.at == x[:2] and read.given is None:
+        sc = out.get("scout") or {}
+        read.given = None if sc.get("hold") else sc.get("grade")
+    return out
+
+
+_ASIDE = ("grade", "units", "units_model", "stake_reason", "no_stake", "featured", "letter_held", "model_grade", "line_chance")
+
+
+def _aside(rec, lines, given=None):
+    """std-1: a goblin, a demon, an alternate or a ladder's other rung. Its own chance stays; the letter and the stake are the standard
+    line's. A prop without any standard line has nothing to point at: there a Lean at the smallest stake is the most such a line gets."""
+    sc = rec.get("scout") or {}
+    if sc.get("side") not in SIDES or not (sc.get("grade") or sc.get("units")):
+        return rec
+    if lines.at is None:
+        if sc.get("grade") in (None, "Lean", "D"):
+            return rec
+        u = min(sc["units"], LEAN_STAKE) if _num(sc.get("units")) else LEAN_STAKE
+        return dict(rec, scout=dict(sc, grade="Lean", units=u, stake_reason=_stake_text("Lean", u)))
+    at = f"{lines.at[1]:g}"
+    new = {k: v for k, v in sc.items() if k not in _ASIDE}
+    new.update(grade=None, units=None, stake_reason=None, std={"line": lines.at[1], "grade": given},
+               hold={"label": "Model estimate", "short": f"Graded at {at} \u00b7 {given}" if given else f"Standard line {at}", "code": "std_line",
+                     "reason": f"Grader grades the standard line, {at}. This is another line for the same prop, so it shows its own chance only."})
+    return dict(rec, scout=new)
+
+
+def _view(rec, read=None, now=None):
+    """One row by itself."""
     now = time.time() if now is None else now
     if not isinstance(rec, dict):
         return rec
@@ -716,6 +781,8 @@ def view(rec, read=None, now=None):
     if graded(rec):
         was = sc
         sc = _counted(rec, sc, read)
+        if _short(rec, sc["side"]):
+            sc = dict(sc, pays_less=True)                    # std-1: such a pick stands behind the standard-price ones on the board
         proj = _fits(rec, sc)
         if proj is not None:
             sc = dict(sc, projection=proj)
@@ -726,7 +793,8 @@ def view(rec, read=None, now=None):
             return real if sc is was else dict(real, scout=sc)
         u = stake(sport, name, ratio(rec, side), _cap(sc))
         u = min(u, own) if own else u                        # the model's own stake never rises here
-        new = dict(sc, units=u, units_model=own, stake_reason=_stake_text(name, u))
+        less = "" if sc.get("grade") == was.get("grade") or not _short(rec, side) else "This side pays less than a standard pick and the letter counts that. "
+        new = dict(sc, units=u, units_model=own, stake_reason=less + _stake_text(name, u))
         said = _said(sc.get("validation"))
         if said is not None:
             new["validation"] = said
@@ -758,6 +826,8 @@ def view(rec, read=None, now=None):
                validation={"kind": "every_prop", "label": "Model grade", "detail": text})
     if mid is not None:
         new["projection"] = round(mid, 2)
+    if _short(rec, side):
+        new["pays_less"] = True
     if not new.get("model_version"):
         new["model_version"] = VERSION
     out = dict(real, scout=new, slip_ok=False, research_only=True)    # the same marks the new sports' grade-only rows carry
@@ -898,6 +968,7 @@ def build(sport, body, base=None, now=None, drop=True):
     dec = json.JSONDecoder().raw_decode
     known = {k: v for k, v in (base or {}).items() if not v.bare()}
     reads, i, spans, people, pairs = {}, start, [], {}, []
+    found = {} if standard_line.on() else None               # std-1: {read: what the rule needs of each of its rows}
     n = len(text)
     while i < n and text[i] != "]":
         rec, j = dec(text, i)
@@ -920,18 +991,21 @@ def build(sport, body, base=None, now=None, drop=True):
                     reads[k].add(rec)
                     if " + " in str((rec.get("player") or {}).get("name")):
                         pairs.append((k, rec))
+                if found is not None:
+                    found.setdefault(id(reads[k]), (reads[k], []))[1].append(standard_line.entry(rec))
         except Exception:                                    # noqa: BLE001 - one odd row never stops the other apps' lines on its prop
             STATS["errors"] += 1
         i = j
         while i < n and text[i] in ", \n\r\t":
             i += 1
+    _standard(found)
     _parts(sport, people)
     for k, rec in pairs:
         if reads[k].bare():
             reads[k].form, reads[k].mid = _both_players(rec, people), ()
     # mem-1223: the answer is written once, from pieces of the body and the changed rows (four copies of 20 MB lay side by side here)
     raw = memoryview(body) if len(body) == n else None         # one byte per character: a place in the text is a place in the body
-    parts, rows, changed, gone = [], {}, 0, 0
+    parts, rows, changed, gone, later = [], {}, 0, 0, []
     dump = json.JSONEncoder(separators=(",", ":"), ensure_ascii=True).encode
     for a, b in spans:
         rec, _ = dec(text, a)
@@ -940,7 +1014,10 @@ def build(sport, body, base=None, now=None, drop=True):
             if drop and empty(rec):
                 gone += 1
                 continue
-            new = view(rec, reads.get(prop_key(rec)), now)
+            read = reads.get(prop_key(rec))
+            new = view(rec, read, now)
+            if (new.get("scout") or {}).get("std") and read.given is None:
+                later.append((len(parts) + 1, rec, read))    # its standard line comes further down: this row is written once that is graded
         except Exception:                                    # noqa: BLE001 - one odd row stays as it was, the board goes out
             STATS["errors"] += 1
         if new is rec:
@@ -950,12 +1027,49 @@ def build(sport, body, base=None, now=None, drop=True):
         parts += (b",", dump(new).encode())
         o, s = rec.get("offer") or {}, new["scout"]
         rows[str(o.get("platform")), str(o.get("offer_id"))] = s.get("grade"), s.get("p_side"), s.get("side")
+    for at, rec, read in later:
+        if read.given is not None:
+            parts[at] = dump(view(rec, read, now)).encode()
     STATS["rows"], STATS["graded"] = len(spans), changed
     if not (changed or gone):
         return body, reads, rows
     first, last = (text[:start].encode("utf-8"), text[i:].encode("utf-8")) if raw is None else (raw[:start], raw[i:])
     del text, spans
     return b"".join((first, *parts[1:], last)), reads, rows
+
+
+def _standard(found):
+    """std-1: settle every prop's standard numbers from all its rows. A tab's or a price list's apps join the board's own."""
+    for read, rows in (found or {}).values():
+        try:
+            read.lines = (read.lines or standard_line.Lines()).more(rows)
+        except Exception:                                    # noqa: BLE001 - an odd prop keeps its rows' own letters
+            STATS["errors"] += 1
+
+
+def for_slips(sport, recs):
+    """std-1: the rows Auto-build picks from, with the letters members read on the board: a side line has none, and a letter counts what its
+    side pays. A row that keeps its letter comes back as the same object; the input rows are never changed."""
+    if not enabled() or not (standard_line.on() or pays_on()):
+        return recs
+    by = {}
+    for r in recs if standard_line.on() else ():
+        by.setdefault(prop_key(r), []).append(standard_line.entry(r))
+    by = {k: standard_line.Lines(v) for k, v in by.items()}
+    out = []
+    for r in recs:
+        try:
+            lines = by.get(prop_key(r))
+            if lines is not None and lines.side(standard_line.entry(r)):
+                r = _aside(r, lines)
+            elif graded(r) and _short(r, r["scout"]["side"]):
+                was, sc = r["scout"], _counted(r, r["scout"])
+                if sc is not was:
+                    r = dict(r, scout=dict(sc, paid_from=was.get("grade")))
+        except Exception:                                    # noqa: BLE001 - one odd row stays as it was
+            STATS["errors"] += 1
+        out.append(r)
+    return out
 
 
 def _make(key, body, cut=0):
@@ -1018,9 +1132,30 @@ def forget_tail(sport):
     _OUT.pop((sport, "+"), None)
 
 
+def _listed(text, dec):
+    """The price-only rows one by one."""
+    for name in ("novig_rows", "comparison_rows"):
+        m = re.search(r'"%s"\s*:\s*\[\s*' % name, text)
+        i = m.end() if m else len(text)
+        while i < len(text) and text[i] != "]":
+            rec, i = dec(text, i)
+            if isinstance(rec, dict):
+                yield rec
+            while i < len(text) and text[i] in ", \n\r\t":
+                i += 1
+
+
 def _tail(text, sport, base, now):
     dec, dump = json.JSONDecoder().raw_decode, json.JSONEncoder(separators=(",", ":"), ensure_ascii=True).encode
     out, last, n = [], 0, 0
+    if base and standard_line.on():
+        found = {}
+        for rec in _listed(text, dec):
+            read = base.get(prop_key(rec))
+            if read is not None:
+                found.setdefault(id(read), (read, []))[1].append(standard_line.entry(rec))
+        _standard(found)
+        del found
     for name in ("novig_rows", "comparison_rows"):
         m = re.search(r'"%s"\s*:\s*\[\s*' % name, text[last:])
         if not m:
@@ -1170,8 +1305,8 @@ def receipt(sport, payload, rec=None):
         read = ((_OUT.get((sport, None)) or {}).get("reads") or {}).get(prop_key(rec))
         s, own = view(rec, read).get("scout") or {}, rec.get("scout") or {}
         if s.get("side") == payload["scout_side"] and any(s.get(k) != own.get(k) for k in ("grade", "p_side", "units")):
-            return dict(payload, displayed_p=s.get("p_side"), grade=s.get("grade"), units=s.get("units"),
-                        units_model=s.get("units_model") or 0.0, stake_reason=s.get("stake_reason"))
+            return dict(payload, displayed_p=s.get("p_side"), grade=s.get("grade"), units=s.get("units") or 0.0,
+                        units_model=s.get("units_model") or 0.0, stake_reason=s.get("stake_reason") or (s.get("hold") or {}).get("reason"))
     if _num(payload.get("units")) and payload["units"] > 0:
         return payload
     name = payload.get("grade")
