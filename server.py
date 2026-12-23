@@ -3994,6 +3994,7 @@ def settled_batches():
 
 
 _STUDIO_HITS, _STUDIO_EV_HITS, _STUDIO_GUARD = {}, {}, threading.Lock()
+_APPLE_PURCHASE_HITS = {}
 _LOGIN_HITS, _CALLBACK_HITS = {}, {}                 # separate from member activity and each other
 _SLIP_LOG_HITS = {}                                   # /api/slip_log: its own per-member bucket (studio_rate_ok)
 _MC_HITS = {}                                         # /api/match_compare: its own per-member bucket (audit 20)
@@ -6347,6 +6348,10 @@ class Handler(BaseHTTPRequestHandler):
                 body = lol_member_board()
                 return self.send_shared(("lolboard",), 200, body, keep=300) if body else self.send(503, {"error": "lol board not ready"})
             # ---- Sign in with Whop (paid product only). Off until the WHOP_* variables are set.
+            if u.path == "/auth/apple/status":
+                import apple_purchase
+                return self.send(200, apple_purchase.readiness(self.headers.get("Host")),
+                                 headers={"Cache-Control": "private, no-store"})
             if u.path == "/auth/me":
                 sess = self.member()
                 return self.send(200, {"required": whop_auth.enabled(), "signed_in": bool(sess), "plans": plans.public_list(),
@@ -8135,6 +8140,15 @@ class Handler(BaseHTTPRequestHandler):
         if n < 0:
             self.close_connection = True
             return self.send(400, {"error": "bad Content-Length"})
+        if u.path == "/auth/apple/purchase":
+            if smoke_ns.active() or self.load_test():
+                self.close_connection = True
+                return self.send(403, {"error": "unavailable"})
+            if not studio_rate_ok(self.client_ip(), bucket=_APPLE_PURCHASE_HITS, limit=20):
+                self.close_connection = True
+                return self.send(429, {"error": "busy"}, headers={"Retry-After": "60"})
+            import apple_purchase
+            return apple_purchase.handle_post(self, n)
         if u.path.startswith("/api/slip_studio/"):
             return self.studio_post(u.path, n)
         if reviews.handles_post(u.path):                # before POST_MAX: the photo upload is larger; each route caps its own body,
