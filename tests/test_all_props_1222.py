@@ -235,6 +235,29 @@ def test_a_books_own_tab_and_the_card_of_a_line_no_app_lists(monkeypatch):
     assert json.dumps(b["records"], sort_keys=True) == before              # the board's own rows are never touched
 
 
+def test_every_line_of_every_books_tab_opens_its_card(monkeypatch):
+    import workspace_api as api
+    b, snap, _ = serve(monkeypatch)
+    asked = []
+
+    def app_card(srv, sport, book, rid):                                    # the app's own card of the same prop
+        asked.append((book, rid))
+        return 200, json.dumps({"record": snap["index"][book, rid]["rec"], "history": {"series": []}, "books": [], "h2h": None}).encode()
+    monkeypatch.setattr(api, "_line_for", app_card)
+    monkeypatch.setattr(api, "_held_card", lambda sport, book, rid, got: got)
+    monkeypatch.setattr(wb, "board", lambda srv, sport, pid: (200, boards[pid]))
+    boards, kinds = {}, set()
+    for pid in ("fanduel", "betrivers", "bovada"):
+        boards[pid] = json.dumps(wb.build(Srv(), "nhl", pid, now=NOW)[1]).encode()
+        rows = json.loads(boards[pid])["records"]
+        assert rows
+        for r in rows:
+            status, doc = wb.line_doc(Srv(), "nhl", pid, r["offer"]["offer_id"])
+            assert status == 200 and doc["record"]["offer"] == r["offer"] and doc["books"][-1]["line"] == r["offer"]["line"]
+            kinds.add((bool(r["extra"].get("line_only")), r["extra"]["same_line_as"] is not None))
+    assert {(True, False), (False, True), (False, False)} <= kinds and asked
+
+
 def test_too_many_rows_lose_far_rungs_not_the_board(monkeypatch):
     _, snap, body = serve(monkeypatch)
     monkeypatch.setattr(sq, "CARD_ROWS", 20)

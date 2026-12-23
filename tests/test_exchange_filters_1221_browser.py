@@ -448,10 +448,13 @@ def test_research_only_sport_does_not_get_graded_or_ev_labels_in_coverage(phone,
     def setup(p):
         p.emulate_media(color_scheme="dark")
         p.route("**/api/upgrade/book-lines", lambda x: x.fulfill(json={
-            "books": {"dabble":{"nba":0}, "fanduel":{"nba":0}},
+            "books": {"dabble":{"nba":0}, "fanduel":{"nba":0, "wnba":1}},
             "about":{"fanduel":{"group":"sportsbook","priced":["nba","nfl"]}}}))
     p = phone("/#/board?sport=wnba", setup=setup)
     settled(p,"wnba")
+    # bl-1222: a sportsbook's lines in this league are its own tab, counted by the server for every league it lists
+    counts = p.request.get(ns.url+"/api/upgrade/book-lines", headers={"User-Agent":p.evaluate("navigator.userAgent")}).json()["books"]
+    assert counts["fanduel"]["wnba"] == 1
     p.evaluate("location.hash='#/books'")
     for book in ("fanduel","dabble","novig"):
         row = p.locator('[data-cov-id="'+book+'"]')
@@ -461,13 +464,19 @@ def test_research_only_sport_does_not_get_graded_or_ev_labels_in_coverage(phone,
         assert "Arbitrage" not in label and "EV" not in label
     shot(p,"comparison-coverage")
     p.locator('[data-cov-id=fanduel] .h-cov-open').click()
-    p.wait_for_selector(ROW+".h-comparison-offer",timeout=5000)
-    assert "-125" in p.locator(ROW).first.inner_text()
+    p.wait_for_selector(ROW+'[data-record^="wnba|fanduel|"]',timeout=5000)
+    row = p.locator(ROW).first.inner_text()
+    assert p.locator(ROW).count() == 1 and "-125" in row and "+110" in row
+    assert not p.locator(ROW+" .h-add:not(.h-add-info):not([disabled])").count()        # to read, never a slip leg
     shot(p,"fd-390")
+    opened = []
+    p.on("response", lambda x: opened.append(x.status) if "/api/upgrade/line?" in x.url else None)
     p.locator(ROW+" .h-player").first.click()
-    sheet = p.locator('dialog[open] .rx-exchange')
-    sheet.wait_for(timeout=5000)
-    assert "American odds" in sheet.inner_text() and "+110" in sheet.inner_text()
+    card = p.locator("#hub-detail")
+    card.locator("text=14.5").first.wait_for(timeout=5000)
+    p.wait_for_function("()=>!/Research unavailable|Loading/.test(document.getElementById('hub-detail').innerText)", timeout=8000)
+    assert opened and set(opened) == {200}
+    assert "Jordan Avery-Holloway" in card.inner_text() and "FanDuel" in card.inner_text()
     no_h_scroll(p)
     shot(p,"fd-quote-390")
     assert not p.errors

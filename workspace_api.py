@@ -1943,7 +1943,8 @@ def get_book_lines(h, srv, q, member, scratch, name):
         return h.send(404, {"error": "not found"})
     book_providers.start(data_dir())
     allowed = access(h, srv, q)
-    sports = tuple(s for s in SPORTS if allowed.get(s))
+    listed = {s for pid in book_providers.enabled_ids() for s in book_providers.providers()[pid]["sports"]}   # bl-1222: NHL, soccer, college, ... too
+    sports = tuple(s for s in SPORTS if allowed.get(s)) + tuple(sorted(s for s in listed if s not in SPORTS and allowed.get(s)))
     try:
         st, body = _book_lines(srv, sports)
         doc = json.loads(body)

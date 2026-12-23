@@ -1075,7 +1075,7 @@ def line_doc(srv, sport, pid, oid):
     recs, s = records(srv, sport)
     idx_entry = ((s or {}).get("index") or {}).get((base.get("platform"), str(base.get("offer_id"))))
     if idx_entry and idx_entry.get("rec"):
-        brec = json.loads(idx_entry["rec"])
+        brec = idx_entry["rec"] if isinstance(idx_entry["rec"], dict) else json.loads(idx_entry["rec"])   # the newer leagues keep it parsed
     else:
         brec = next((r for r in recs or [] if r["offer"]["platform"] == base.get("platform") and str(r["offer"].get("offer_id")) == str(base.get("offer_id"))), None)
     ser, bx = series_of(srv, sport, s, brec) if brec else (None, None)
