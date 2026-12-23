@@ -416,7 +416,7 @@ export function mount(C) {
     if(k==='chance'){const d=disp(r.scout);return num(d.p_side)?d.p_side:null;}   /* pb-2: the printed chance */
     /* et-1: best grade / biggest stake first; on a tie the models' own rows, then the higher chance */
     if(k==='grade'||k==='stake'){const s=r.scout,v=k==='stake'?s.units:Math.max(0,GRADE_LADDER.indexOf(s.grade||'Lean'));
-      return !s.side||s.hold||notOffered(r)||!num(v)?null:v*10+(s.ap?0:5)+(disp(s).p_side||0);}
+      return !s.side||s.hold||notOffered(r)||!num(v)?null:v*(k==='stake'?1000:10)+(s.ap?0:5)+(disp(s).p_side||0);}
     if(k==='line')return Number.isFinite(Number(r.offer.line))?Number(r.offer.line):null;
     if(WINDOWS.has(k)){const t=C.tallies(r)[k];if(!t||!t.n||!r.scout.side)return null;return countOf(t,r.scout.side)/t.n;}
     return null;
