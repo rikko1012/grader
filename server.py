@@ -6749,6 +6749,10 @@ class Handler(BaseHTTPRequestHandler):
                 # owner 2026-11-30: the plan registry the site prints; ?check=1 compares it with Whop's plan API (admin only, one
                 # check at a time, bounded timeout, no retry; never on a visitor request)
                 return self.send(200, plans_admin(q.get("check") == "1"))
+            if u.path == "/admin/landing_funnel.json" and self.authed(q.get("token")):
+                # lf-1222: daily totals of the /start page's own events (views, taps, Join clicks by position and plan). Totals only
+                import landing_funnel
+                return self.send(200, landing_funnel.admin_view())
             if u.path == "/admin/whop_check" and self.authed(q.get("token")):
                 # read-only health of the member gate for NEW and existing members (no names, emails or tokens returned)
                 import requests as _rq
@@ -7991,6 +7995,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self.send(403, {"error": "not in the test namespace"})
             return reviews.handle_post(self, sys.modules[__name__], u.path, n)   # and refuses unread (members/same-origin first)
+        if u.path == "/api/landing_funnel":
+            # lf-1222: the /start page's own click counter (same-origin beacon, anonymous daily totals only). It caps and reads its
+            # own small body and always answers 204; the owner's load tests and the smoke-test namespace are never counted. Page
+            # switched off: still 204, not counted - a 403 to pages left open would add up against a shared phone address (ai_shield)
+            import landing_funnel
+            on = seo.on() and seo.start_page_on() and seo.start2_on()
+            return landing_funnel.handle_post(self, n, count=on and not (self.load_test() or smoke_ns.active()))
         if u.path == "/alerts/unsubscribe":
             if n > 512:
                 self.close_connection = True

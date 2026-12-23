@@ -70,6 +70,7 @@ def test_route_switch_pixel_and_sitemap(monkeypatch):
 
 def test_700_visitors_get_one_body_and_build_nothing(srv, monkeypatch):  # noqa: F811
     monkeypatch.setenv("SCOUT_SEO", "1")                                        # on in production (the /research route rides on it)
+    monkeypatch.setenv("SCOUT_START_V2", "0")                                   # this page is what /start serves with that switch off
     monkeypatch.setattr(ThreadingHTTPServer, "request_queue_size", 2048)
     builds, reads, real = [], [], seo._build_start
 
