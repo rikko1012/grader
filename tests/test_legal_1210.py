@@ -56,7 +56,7 @@ def test_sitemap_lists_terms_and_privacy(live):
 
 def test_terms_cover_the_required_points():
     t = _text(legal.page("/terms"))
-    assert "Last updated December 22, 2026" in t
+    assert "Last updated December 23, 2026" in t
     for need in ("Nothing on Prop Grader is betting, financial or professional advice", "promise of any outcome", "at least 18 years old",
                  "21 where local law requires", "laws where you live", "not affiliated with or endorsed by PrizePicks, Underdog",
                  "sold and billed by Whop", "renew automatically", "cancel at any time from your Whop account",
@@ -68,7 +68,7 @@ def test_terms_cover_the_required_points():
 
 def test_privacy_states_the_checked_facts():
     t = _text(legal.page("/privacy"))
-    assert "Last updated December 22, 2026" in t
+    assert "Last updated December 23, 2026" in t
     assert whop_auth.SESSION_DAYS == 7 and "up to 7 days" in t           # the session cookie's real lifetime
     for need in ("Whop user id", "username or display name", "membership is active", "never receive or store your card",
                  "Picks and slips you track", "Reviews, ratings and photos", "metadata", "no advertising or analytics cookies of our own",
@@ -84,13 +84,19 @@ def test_privacy_claims_match_the_served_code():
     assert '"scope": "openid profile"' in src
     srv_src = (ROOT / "server.py").read_text(encoding="utf-8")                # the cookies the policy lists, with their lifetimes
     assert "Max-Age=900" in srv_src and "Max-Age=7776000" in srv_src and "UI_NEXT_COOKIE" in srv_src
-    # every external host a page asks the browser to load is named in the policy (Google Fonts, ESPN's image host)
+    # every external host a page asks the browser to load is named in the policy (Google Fonts, ESPN's image host, Whop's form on /pay)
     hosts = set()
     for f in (ROOT / "web").rglob("*"):
         if f.suffix in (".html", ".js", ".css") and f.is_file():
             hosts |= set(re.findall(r"https://([a-z0-9.-]+\.[a-z]{2,})", f.read_text(encoding="utf-8", errors="ignore")))
     loaded = hosts - {"app.underdogsports.com", "app.prizepicks.com", "www.prizepicks.com", "underdogfantasy.onelink.me", "discord.gg"}   # links (discord.gg: the free Discord invite, owner 2026-12-19)
-    assert "fonts.googleapis.com" in loaded and loaded <= {"fonts.googleapis.com", "fonts.gstatic.com", "a.espncdn.com"}, loaded
+    assert "fonts.googleapis.com" in loaded and loaded <= {"fonts.googleapis.com", "fonts.gstatic.com", "a.espncdn.com", "cdn.whop.com"}, loaded
+    policy = _text(legal.page("/privacy"))
+    assert "Our pay page loads Whop's payment form from Whop (cdn.whop.com)" in policy and "not through our servers" in policy
+    asks = {f.relative_to(ROOT).as_posix() for f in (ROOT / "web").rglob("*") if f.suffix in (".html", ".js", ".css") and f.is_file()
+            and "cdn.whop.com" in f.read_text(encoding="utf-8", errors="ignore")}
+    assert asks == {"web/pay/pay.html", "web/pay/pay.js"}                  # "No other page of ours loads this form"
+    assert "skipPixel: true" in (ROOT / "web/pay/pay.js").read_text(encoding="utf-8")       # "the pay page does not load the Whop Pixel"
     trackers = re.compile(r"googletagmanager|google-analytics|gtag\(|plausible|posthog|hotjar|clarity\.ms|fbq\(|mixpanel|umami", re.I)
     for rel in ("web/landing.html", "web/v3/landing-story.html", "web/v3/landing.html", "web/v3/landing-demo.html",
                 "web/v3/landing-multi.html", "web/seo/sport.html", "web/reviews.html", "web/record.html"):
