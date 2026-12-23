@@ -412,3 +412,37 @@ def test_a_slow_phone_shows_the_player_and_the_pick_first_and_nothing_above_them
         assert p.calls == [] and not p.errs, (p.calls, p.errs)
     finally:
         c.close()
+
+
+def test_a_research_read_that_fails_is_not_sent_twice(browser, env, monkeypatch):  # noqa: F811
+    """the tap sends the research beside the card's own read; when the server is busy the card says so after that one request"""
+    c, p = phone(browser, env, monkeypatch, status=503)
+    c.route("**/api/upgrade/player-research?*", lambda r: r.fulfill(status=503, json={"error": "busy"}))
+    try:
+        sport(p, "nba")
+        settle(p)
+        rid = on_screen(p)[0]
+        p.calls.clear()
+        tap(p, rid)
+        p.wait_for_selector('#hub-detail [data-split-action="retry"]')
+        assert len(p.calls.of("/line?")) == 1 and len(p.calls.of("/player-research?")) == 1, p.calls
+        assert not p.errs, p.errs
+    finally:
+        c.close()
+
+
+def test_a_held_answer_does_not_move_the_page_clock(browser, env, monkeypatch):  # noqa: F811
+    """prices run out by the server's clock, which the page takes from each answer: an answer used ten seconds later must not set it back"""
+    c, p = phone(browser, env, monkeypatch)
+    try:
+        sport(p, "nba")
+        settle(p)
+        rid = on_screen(p)[0]
+        p.wait_for_timeout(10000)
+        p.calls.clear()
+        p.locator(f'#hub-rows tr[data-record="{rid}"] .h-player').click()
+        ready3(p)
+        off = p.evaluate("document.querySelector('#hub-detail > .h-card-head').__v3Card.now() - Date.now()")
+        assert p.calls == [] and -2100 < off <= 0, (off, p.calls)      # the Date header has whole seconds
+    finally:
+        c.close()
