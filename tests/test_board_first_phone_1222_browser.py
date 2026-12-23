@@ -34,7 +34,7 @@ ROWS = """()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(tr
   [...tr.cells].map(c=>c.innerText.replace(/\\s+/g,' ').trim()).join(' | ')])"""
 LOOK = """()=>{const t=s=>(document.querySelector(s)||{}).innerText||'',q=s=>{const e=document.querySelector(s);return e?e.getBoundingClientRect().height:0};
  return {count:t('#hub-count').replace(/\\s+/g,' '),pages:t('#hub-pagination').replace(/\\s+/g,' '),chips:t('#hub-chips'),health:t('#hub-health'),head:t('#hub-table thead'),
-  note:t('#hub-sort-note'),sort:(document.querySelector('#hub-sort')||{}).value,league:document.querySelector('#hub-league').closest('label').hidden,
+  note:t('#hub-sort-note'),games:[...document.querySelectorAll('#hub-rows>tr.h-game-row')].map(t=>t.innerText.replace(/\\s+/g,' ').trim()),sort:(document.querySelector('#hub-sort')||{}).value,league:document.querySelector('#hub-league').closest('label').hidden,
   quick:[...document.querySelectorAll('#hub-quick9 button')].map(b=>b.innerText.replace(/\\s+/g,' ').trim())}}"""
 TAG = "()=>{const r=[...document.querySelectorAll('#hub-rows>tr[data-record]')];r.forEach((tr,i)=>{tr.__kept='k'+i;});window.__box=[scrollY,...r.map(x=>x.getBoundingClientRect().height)];return r.length}"
 KEPT = "()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(tr=>tr.__kept||'')"
@@ -105,7 +105,7 @@ class Site:
         self.c.add_cookies([{"name": whop_auth.COOKIE, "value": f"good-bf{tag}", "url": env.url}])
         self.c.route("https://**/*", lambda r: r.abort())
         self.c.add_init_script("try{localStorage.setItem('scout-tour-v1','seen')}catch(e){}")
-        self.pack, self.held, self.hold, self.asks, self.calls, self.fail = None, [], False, [], [], None
+        self.pack, self.held, self.hold, self.asks, self.calls, self.fail, self.prefs = None, [], False, [], [], None, None
         self.c.route("**/api/upgrade/**", self.answer)
         self.p = self.c.new_page()
         self.errs, self.console = [], []
@@ -134,13 +134,17 @@ class Site:
             if self.hold:
                 return self.held.append((r, path))
             return self.board(r, path)
-        if path == "hits" and self.boards is None:
+        if path == "state" and self.prefs and r.request.method == "GET":
+            doc = r.fetch().json()
+            doc["prefs"] = {**(doc.get("prefs") or {}), "researchHub": self.prefs}
+            return self.send(r, doc)
+        if path == "hits":
             return self.send(r, {"rows": self.env.hits, "complete": True})
         if self.me is not None:
             if path == "me":                            # the saved sports and switches, for the member who is signed in here
                 mine = r.fetch().json()
                 return self.send(r, {**self.me, "member": mine["member"], "name": mine.get("name")})
-            if path in ("state", "bell", "mine", "hits", "alert-delivery") or path.startswith(("market-edge", "sport-lines", "book-lines", "research-games", "team-odds")):
+            if path in ("state", "bell", "mine", "alert-delivery") or path.startswith(("market-edge", "sport-lines", "book-lines", "research-games", "team-odds")):
                 return self.send(r, {"error": "not saved"}, 503) if path != "state" else r.continue_()
         r.continue_()
 
@@ -292,7 +296,8 @@ def test_the_first_page_is_todays_page_and_the_full_board_replaces_it_in_place(e
         assert p.evaluate(KEPT) == [f"k{i}" for i in range(40)], "every row kept its own nodes"
         assert p.evaluate(BOXES) == box
         assert p.evaluate(LOOK) == old["look"]
-        assert [sorted(set(a) - set(b)) for a, b in zip(p.evaluate(STORES), old["stores"])] == [[], []], "no new storage key"
+        # (scout-visit-v1 is the page's own "since your last visit" note, written when the browser is idle after a full board: old or new)
+        assert not [k for a, b in zip(p.evaluate(STORES), old["stores"]) for k in set(a) - set(b) if not k.startswith("scout-visit-v1:")], "no new storage key"
         assert not s.errs and not s.console, (s.errs, s.console)
         assert s.asks == ["board-first?sport=cs2"]
     finally:
@@ -454,6 +459,46 @@ def test_a_press_that_needs_the_whole_board_runs_once_on_it(chrome, members):
         assert got[0] == got[1], name
 
 
+CARD = """()=>{const c=document.querySelector('#hub-card');return c&&!c.hidden?c.innerText.replace(/\\s+/g,' ').trim():''}"""
+
+
+def test_a_card_opens_from_an_early_row_and_ends_as_todays_card(chrome, members):
+    """P5 / P7: a card does not wait for the board, and once the board is in it reads as the card opened from the full board."""
+    old = today(chrome, members)
+    tap = "id=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].find(t=>t.dataset.record===id).querySelector('.h-player').click()"
+    rec = old["rows"][2][0]
+    got = []
+    for on in (False, True):
+        members.first(on)
+        if on:
+            s, p = early_page(chrome, members, "card1", old)
+        else:
+            s = Site(chrome, members, "card0")
+            p = s.open()
+            s.live()
+        try:
+            p.evaluate(tap, rec)
+            p.wait_for_function("()=>{const c=document.querySelector('#hub-card');return c&&!c.hidden&&c.innerText.length>80}", timeout=8000)
+            if on:
+                p.wait_for_timeout(500)
+                assert p.evaluate("GraderBell().records.length") == 0, "opened while the full board was still away"
+                s.release()
+                s.live()
+            text = None
+            for _ in range(30):
+                p.wait_for_timeout(300)
+                now = p.evaluate(CARD)
+                if now == text:
+                    break
+                text = now
+            got.append(text)
+            assert not s.errs, s.errs
+        finally:
+            s.close()
+            members.first(True)
+    assert got[0] == got[1]
+
+
 def test_no_early_row_outlives_the_members_access(chrome, members):
     """Rule 6: a sign-out answer, a 401 or 403 on the board, another member's answer, and Back never leave an early row or picture list."""
     old = today(chrome, members)
@@ -523,6 +568,37 @@ def test_a_board_the_member_set_up_is_todays_board(chrome, members):
         assert got[0] == got[1] and got[0][0] != plain["rows"], name
 
 
+def test_hidden_or_reordered_apps_are_todays_board(chrome, members):
+    """Rule 8: apps the member hid or put in his own order (known when his settings arrive) end the early page; the board is today's."""
+    plain = today(chrome, members)
+    for name, apps in {"hidden": {"hide": ["prizepicks"], "order": []}, "own order": {"hide": [], "order": ["underdog", "prizepicks"]}}.items():
+        got = []
+        for on in (False, True):
+            members.first(on)
+            s = Site(chrome, members, "apps")
+            try:
+                s.prefs = {"apps": apps}
+                s.pack, s.hold = pack_of(plain, members), on
+                p = s.open(rows=False)
+                if on:
+                    p.wait_for_function("window.GraderBell", timeout=20000)
+                    p.wait_for_timeout(1500)
+                    assert s.held and p.evaluate(EARLY) == 0, name
+                    s.release()
+                s.rows()
+                s.live()
+                p.wait_for_timeout(500)
+                got.append((s.quiet(), p.evaluate(LOOK)))
+                assert not s.errs, s.errs
+            finally:
+                s.close()
+        assert got[0] == got[1], name
+
+
+PICKS = """()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(tr=>[tr.dataset.record,...['proj','scout'].map(c=>
+  tr.querySelector('.h-c-'+c).innerText.replace(/\\s+/g,' ').replace(/ ?Stake [\\d.]+U/,'').trim())])"""
+
+
 def test_a_failed_full_read_changes_no_grade(chrome, members):
     """Rule 10: the early rows stay as they are, an add says why it cannot, and the next good answer takes over."""
     old = today(chrome, members)
@@ -531,13 +607,13 @@ def test_a_failed_full_read_changes_no_grade(chrome, members):
             r["offer"]["seen_at"] = datetime.fromtimestamp(members.at - 20, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     s, p = early_page(chrome, members, "fail", old, change=fresh)
     try:
+        want = p.evaluate(PICKS)
         s.fail = 503
         s.release()
         p.wait_for_timeout(1500)
-        rows = [[r[0], re.sub(r"\s+", " ", r[1])] for r in p.evaluate(ROWS)]
+        rows = p.evaluate(PICKS)
         # the stake line leaves while a refresh has failed, as on any board already read (v3 board.js); grade, chance and projection stay
-        grade = lambda t: [re.sub(r" Stake [\d.]+U", "", c).strip() for c in t.split(" | ")][4:6]
-        assert [r[0] for r in rows] == [r[0] for r in old["rows"]] and [grade(r[1]) for r in rows] == [grade(r[1]) for r in old["rows"]]
+        assert rows == want and len(rows) == 40
         n = len(writes(s))
         p.evaluate("()=>document.querySelector('#hub-rows [data-hub=add]').click()")
         p.wait_for_timeout(1200)
@@ -601,6 +677,9 @@ def test_saved_boards_draw_the_same_first_page(engine, members, locale):
     seen = [datetime.fromisoformat(r["offer"]["seen_at"].replace("Z", "+00:00")).timestamp() for b in boards.values() for r in json.loads(b)["records"]]
     at, packs, kw = max(seen) + 8, {}, {"me": me, "locale": locale}
     members.at = at                                     # every answer carries the server's Date
+    tally = lambda n, k: {"over": n - k, "under": k, "push": 0, "n": n}
+    members.hits = {f"{r['offer']['platform']}|{r['offer']['offer_id']}": {"line": r["offer"]["line"], "l5": tally(5, 2), "l10": tally(10, 4), "l20": tally(20, 9), "h2h": None, "season": None}
+                    for r in json.loads(boards["cs2"])["records"]}
     for sport in SPORTS + ["all"]:
         path = "/" if sport == "cs2" else "/#/board" if sport == "all" else f"/#/board?sport={sport}"
         have = json.loads(boards[sport])["records"] if sport != "all" else True

@@ -274,109 +274,6 @@
     }
   }
   document.addEventListener('scout-board-subscribed', () => Object.keys(R.boards).forEach(publishBoard));
-  function indexBoard(sport, doc) {
-    let invalid = 0;
-    Object.entries(doc.platforms || {}).forEach(([p, v]) => { if (!own(PLATFORMS, p)) PLATFORMS[p] = v; });
-    const recs = new Map(), props = new Map(), keys = new Map();
-    doc.records.forEach((r) => {
-      if (r?.exchange_only) return; // Never index a display-only contract as an ordinary offer.
-      if (!r || r.sport !== sport || !r.offer?.platform || r.offer.offer_id == null ||
-          !r.event || !r.player || !r.market || !r.state || !r.scout || !r.history) {
-        invalid++; return;
-      }
-      recs.set(offerKey(r.offer.platform, r.offer.offer_id), r);
-      keys.set(sportKey(r.event.id, r.player.key, r.market.stat, r.market.period, r.offer.line, r.offer.platform), r);
-      const k = propKey(r);
-      if (!props.has(k)) props.set(k, []);
-      props.get(k).push(r);
-    });
-    props.forEach((l) => l.sort((a, b2) => a.offer.line - b2.offer.line));
-    return { recs, props, keys, invalid };
-  }
-  async function loadBoard(sport, force) {
-    const b = R.boards[sport];
-    if (b.publishing) return b;
-    if (b.busy) {
-      if (force && !b.followed && !(b.retryAt > Date.now())) b.follow = true;
-      return b.busy;
-    }
-    if (b.retryAt > Date.now()) {
-      if (!b.at || Date.now() < b.at || Date.now() - b.at >= BOARD_KEEP) { b.error = true; b.etag = null; }
-      if (b.error) publishBoard(sport);
-      return b;
-    }
-    b.retryAt = 0;
-    if (!force && !b.error && !b.refreshFailed && Date.now() - b.at < BOARD_KEEP) return b;
-    const readOnce = async () => {
-      try {
-        const read = await boardRead(sport === "cs2" ? "board" : "board?sport=" + sport, b.at && !b.error ? b.etag : null, () => firstHold(sport));
-        if (read.same) {
-          Object.assign(b, { at: Date.now(), error: false, refreshFailed: false, retry: Boolean(b.coverage?.quote_only) });
-          return b;
-        }
-        const doc = read.doc;
-        /* site audit 2026-11-06 N2: the server keeps the last good NBA / NFL board when a refresh fails or comes back empty
-           (workspace_sports._keep_last; CS2 / LoL keep their last rows when a read fails), so an answer is taken as it is here: an
-           empty one is a slate that really emptied, never shown as a failed refresh */
-        if (!doc || !Array.isArray(doc.records) || (doc.sport && doc.sport !== sport))
-          throw new Error("Incomplete board");
-        // Validate a whole replacement before retiring the previous indexes and ETag.
-        // A malformed line cannot poison the other cards or become an empty slate.
-        const { recs, props, keys, invalid } = indexBoard(sport, doc);
-        if (invalid && !recs.size) throw new Error("No usable rows");
-        // Supplemental exchange strikes travel outside records. Keep them out of
-        // prop/sibling, card, slip and search indexes and out of publishBoard.
-        const exchangeRows = R.me?.features?.exchange_filters === true && ["nba", "nfl"].includes(sport) &&
-          Array.isArray(doc.exchange_rows) && doc.exchange_rows.length <= 1024 ? doc.exchange_rows : [];
-        const novigRows = R.me?.features?.novig_quotes === true &&
-          Array.isArray(doc.novig_rows) && doc.novig_rows.length <= 4096 ? doc.novig_rows : [];
-        const comparisonRows = R.me?.features?.exchange_filters === true &&
-          Array.isArray(doc.comparison_rows) && doc.comparison_rows.length <= 4096 ? doc.comparison_rows : [];
-        Object.assign(b, { at: Date.now(), etag: invalid ? null : read.etag, invalid, exchangeRows, novigRows, comparisonRows,
-          retry: Boolean(invalid || doc.coverage?.quote_only), refreshFailed: false, recs, props, keys, feeds: doc.feeds || {}, coverage: doc.coverage || null, omitted: doc.omitted || null, error: false, early: false, first: null });   /* audit-nbacap-1210: rows the row cap left out, counted */
-      } catch (e) {
-        const temporary = !(e instanceof ApiError) || e.status >= 500 || e.status === 408 || e.status === 429;
-        if (temporary && e?.retryAt > Date.now()) b.retryAt = e.retryAt;
-        /* board-first-1222: the short copy on screen follows the rule below for rows already read (shown while recent, read-only, tried
-           again); it goes at once when access failed or its own time is over */
-        if (b.early && temporary && firstValid(b.first)) { b.refreshFailed = true; b.retry = true; b.error = false; return b; }
-        if (b.early) { b.early = false; b.first = null; }
-        // One transient refresh cannot relabel fresh rows as gone. No TTL or
-        // quote timestamp is ever reset on failure. Access errors fail closed.
-        const age = Date.now() - b.at;
-        b.refreshFailed = true;
-        b.retry = temporary;
-        b.error = !temporary || b.error || !b.at || age < 0 || age >= BOARD_KEEP;
-        if (!b.at) b.at = Date.now() - BOARD_KEEP;
-        if (b.error) b.etag = null;
-      }
-      return b;
-    };
-    b.busy = (async () => {
-      b.follow = false;
-      b.followed = false;
-      try {
-        await readOnce();
-        if (b.follow) {
-          b.follow = false;
-          b.followed = true;
-          if (b.retryAt > Date.now()) {
-            if (!b.at || Date.now() < b.at || Date.now() - b.at >= BOARD_KEEP) { b.error = true; b.etag = null; }
-          } else if (!b.refreshFailed) {
-            b.retryAt = 0;
-            await readOnce();
-          }
-        }
-      } finally {
-        b.busy = null;
-        b.follow = false;
-        b.followed = false;
-        publishBoard(sport);
-      }
-      return b;
-    })();
-    return b.busy;
-  }
   /* ---- board-first-1222 (owner 2026-12-22: "the whole board should be loaded soon as the app/site is loaded"; SCOUT_BOARD_FIRST, read as
      window.scoutFlags.first; SCOUT_FAST_PAGES=0 turns it off too). A small real piece of the finished board - every line of the props on page 1 -
      arrives with /me, long before the full board. The hub draws it only when it can prove it is its own page 1 (upgrade-hub.js firstProof);
@@ -540,6 +437,109 @@
     const at = new URLSearchParams(m?.[1] || ""), s = q.has("player") ? null : m ? at.get("welcome") === "1" ? "all" : at.get("sport") || "all"
       : !h || /^#board(?:\/(?:all|prizepicks|underdog))?$/.test(h) ? { "/": "cs2", "/lol": "lol" }[location.pathname] : null;
     if (s && /^[a-z0-9]{2,12}$/.test(s)) firstAsk(s);
+  }
+  async function loadBoard(sport, force) {
+    const b = R.boards[sport];
+    if (b.publishing) return b;
+    if (b.busy) {
+      if (force && !b.followed && !(b.retryAt > Date.now())) b.follow = true;
+      return b.busy;
+    }
+    if (b.retryAt > Date.now()) {
+      if (!b.at || Date.now() < b.at || Date.now() - b.at >= BOARD_KEEP) { b.error = true; b.etag = null; }
+      if (b.error) publishBoard(sport);
+      return b;
+    }
+    b.retryAt = 0;
+    if (!force && !b.error && !b.refreshFailed && Date.now() - b.at < BOARD_KEEP) return b;
+    const readOnce = async () => {
+      try {
+        const read = await boardRead(sport === "cs2" ? "board" : "board?sport=" + sport, b.at && !b.error ? b.etag : null, () => firstHold(sport));
+        if (read.same) {
+          Object.assign(b, { at: Date.now(), error: false, refreshFailed: false, retry: Boolean(b.coverage?.quote_only) });
+          return b;
+        }
+        const doc = read.doc;
+        /* site audit 2026-11-06 N2: the server keeps the last good NBA / NFL board when a refresh fails or comes back empty
+           (workspace_sports._keep_last; CS2 / LoL keep their last rows when a read fails), so an answer is taken as it is here: an
+           empty one is a slate that really emptied, never shown as a failed refresh */
+        if (!doc || !Array.isArray(doc.records) || (doc.sport && doc.sport !== sport))
+          throw new Error("Incomplete board");
+        // Validate a whole replacement before retiring the previous indexes and ETag.
+        // A malformed line cannot poison the other cards or become an empty slate.
+        const { recs, props, keys, invalid } = indexBoard(sport, doc);
+        if (invalid && !recs.size) throw new Error("No usable rows");
+        // Supplemental exchange strikes travel outside records. Keep them out of
+        // prop/sibling, card, slip and search indexes and out of publishBoard.
+        const exchangeRows = R.me?.features?.exchange_filters === true && ["nba", "nfl"].includes(sport) &&
+          Array.isArray(doc.exchange_rows) && doc.exchange_rows.length <= 1024 ? doc.exchange_rows : [];
+        const novigRows = R.me?.features?.novig_quotes === true &&
+          Array.isArray(doc.novig_rows) && doc.novig_rows.length <= 4096 ? doc.novig_rows : [];
+        const comparisonRows = R.me?.features?.exchange_filters === true &&
+          Array.isArray(doc.comparison_rows) && doc.comparison_rows.length <= 4096 ? doc.comparison_rows : [];
+        Object.assign(b, { at: Date.now(), etag: invalid ? null : read.etag, invalid, exchangeRows, novigRows, comparisonRows,
+          retry: Boolean(invalid || doc.coverage?.quote_only), refreshFailed: false, recs, props, keys, feeds: doc.feeds || {}, coverage: doc.coverage || null, omitted: doc.omitted || null, error: false, early: false, first: null });   /* audit-nbacap-1210: rows the row cap left out, counted */
+      } catch (e) {
+        const temporary = !(e instanceof ApiError) || e.status >= 500 || e.status === 408 || e.status === 429;
+        if (temporary && e?.retryAt > Date.now()) b.retryAt = e.retryAt;
+        /* board-first-1222: the short copy on screen follows the rule below for rows already read (shown while recent, read-only, tried
+           again); it goes at once when access failed or its own time is over */
+        if (b.early && temporary && firstValid(b.first)) { b.refreshFailed = true; b.retry = true; b.error = false; return b; }
+        if (b.early) { b.early = false; b.first = null; }
+        // One transient refresh cannot relabel fresh rows as gone. No TTL or
+        // quote timestamp is ever reset on failure. Access errors fail closed.
+        const age = Date.now() - b.at;
+        b.refreshFailed = true;
+        b.retry = temporary;
+        b.error = !temporary || b.error || !b.at || age < 0 || age >= BOARD_KEEP;
+        if (!b.at) b.at = Date.now() - BOARD_KEEP;
+        if (b.error) b.etag = null;
+      }
+      return b;
+    };
+    b.busy = (async () => {
+      b.follow = false;
+      b.followed = false;
+      try {
+        await readOnce();
+        if (b.follow) {
+          b.follow = false;
+          b.followed = true;
+          if (b.retryAt > Date.now()) {
+            if (!b.at || Date.now() < b.at || Date.now() - b.at >= BOARD_KEEP) { b.error = true; b.etag = null; }
+          } else if (!b.refreshFailed) {
+            b.retryAt = 0;
+            await readOnce();
+          }
+        }
+      } finally {
+        b.busy = null;
+        b.follow = false;
+        b.followed = false;
+        publishBoard(sport);
+      }
+      return b;
+    })();
+    return b.busy;
+  }
+  function indexBoard(sport, doc) {
+    let invalid = 0;
+    Object.entries(doc.platforms || {}).forEach(([p, v]) => { if (!own(PLATFORMS, p)) PLATFORMS[p] = v; });
+    const recs = new Map(), props = new Map(), keys = new Map();
+    doc.records.forEach((r) => {
+      if (r?.exchange_only) return; // Never index a display-only contract as an ordinary offer.
+      if (!r || r.sport !== sport || !r.offer?.platform || r.offer.offer_id == null ||
+          !r.event || !r.player || !r.market || !r.state || !r.scout || !r.history) {
+        invalid++; return;
+      }
+      recs.set(offerKey(r.offer.platform, r.offer.offer_id), r);
+      keys.set(sportKey(r.event.id, r.player.key, r.market.stat, r.market.period, r.offer.line, r.offer.platform), r);
+      const k = propKey(r);
+      if (!props.has(k)) props.set(k, []);
+      props.get(k).push(r);
+    });
+    props.forEach((l) => l.sort((a, b2) => a.offer.line - b2.offer.line));
+    return { recs, props, keys, invalid };
   }
   // Notify subscribers only after the page has accepted or rejected the response.
   // No subscriber (including the main layout) can hold the board's request lock.

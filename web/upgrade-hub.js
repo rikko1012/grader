@@ -2039,6 +2039,7 @@ export function mount(C) {
       return prev&&prev.at===b.at&&prev.recs===b.recs&&prev.first===(b.first||null)&&prev.error===b.error&&prev.refreshFailed===b.refreshFailed;
     }))return false;
     if(!FAST||visible.length!==paintedBoards.size||!visible.every(s=>paintedBoards.get(s)?.recs===R.boards[s].recs))H.records=visible.flatMap(s=>[...R.boards[s].recs.values()]);
+    if(H.shown&&H.detail&&!firstOf(String(H.detail).split('|')[0]))H.cardLive=true;      /* a card opened from an early row: drawn once more with the whole board */
     H.shown=visible.some(firstOf)?visible.flatMap(s=>[...(firstOf(s)||R.boards[s]).recs.values()]):null;
     paintedBoards=new Map(visible.map(s=>{
       const {at,recs,error,refreshFailed,first=null}=R.boards[s];
@@ -2219,6 +2220,7 @@ export function mount(C) {
         H.detailReload=null;
       }
     }
+    if(H.cardLive){H.cardLive=false;if(cardOpen()&&!H.detailReload)paintDetail();}
     if(!unchanged)paintBoard();
     refreshHints();checkAlerts();
     if(isExtra(H.book))loadExtra();
