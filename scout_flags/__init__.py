@@ -98,6 +98,8 @@ SWITCHES = (
     Switch("TENNIS_POP_SHRINK", _W, "Tennis: chances pulled toward the tour's usual scores (tp-shrink-1). Off for sports: its letters won less on settled props."),
     Switch("TENNIS_THIN_LEAN_CAP", _BOTH, "Tennis: a player with under 5 past matches at a stat is a Lean at most (tt-cap-1)."),
     Switch("SPORTS_BOOK_AGREES_1222", _S, "NBA assists, rebounds, threes on Underdog keep their letter when the books agree (ba-1)."),
+    Switch("SPORTS_SM3_RESIDUAL", _S, "NBA assists and points anchored residual factor layer (sm3-2)."),
+    Switch("SOCCER_HOME_CAL", _S, "Soccer zero-intercept home/away and recent-form calibration (v1.2)."),
     Switch("SLIP_QUALITY_V2", _W, "Auto-build leg rules, second version: off turns the next four off together."),
     Switch("SLIP_DROP_C", _W, "Auto-build leaves out NBA and NFL C letters unless a batch would be empty."),
     Switch("SLIP_SKIP_MARKETS", _W, "Auto-build leaves out the markets whose letters settled near a coin flip."),

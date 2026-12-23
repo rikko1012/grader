@@ -15,7 +15,7 @@ from functools import lru_cache
 
 from gradecore import policy
 from . import expansion_board as boards, expansion_research as research, expansion_scope, expansion_stats as stats, store
-from . import expansion_thin_tennis as thin_tennis
+from . import expansion_thin_tennis as thin_tennis, soccer_home_cal
 from .contracts import now_utc, parse_utc
 from .expansion import COMPETITIONS, isolated_database
 from .expansion_history import atomic_json, FM_ZERO_STATS, fm_zero_fill_on, fm_zero_settle_on, tennis_history_depth_on, HISTORY_DEPTH_VERSION
@@ -623,6 +623,13 @@ def fit(offer, facts, now):
     line = offer['line']
     probs = {name: sum(p for k,p in zip(support,mass) if rule(k)) for name,rule in
              [('over', lambda k:k>line), ('under', lambda k:k<line), ('push', lambda k:k==line)]}
+    model_ver = VERSION
+    if sport == 'soccer' and soccer_home_cal.enabled():
+        _po, _pu, _pp, _ok = soccer_home_cal.adjust_probs(
+            stat, values, event, facts, offer, probs['over'], probs['under'], probs['push'])
+        if _ok:
+            probs['over'], probs['under'], probs['push'] = _po, _pu, _pp
+            model_ver = soccer_home_cal.VERSION
     cumulative, quantiles = 0, []
     for k,p in zip(support,mass):
         cumulative += p
@@ -631,7 +638,7 @@ def fit(offer, facts, now):
         if len(quantiles) == 1 and cumulative >= .9:
             quantiles.append(k)
             break
-    out = {'model_version': VERSION, 'distribution': model, 'sample': n,
+    out = {'model_version': model_ver, 'distribution': model, 'sample': n,
            'projection': sum(k*p for k,p in zip(support,mass)), 'range80': quantiles,
            'p_over': probs['over'], 'p_under': probs['under'], 'p_push': probs['push'],
            'inputs': games, 'history_scope': expected_scope,

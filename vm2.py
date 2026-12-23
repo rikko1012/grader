@@ -89,7 +89,8 @@ def cell_check(gi, P=None):
     prop, scope = gi.get("prop"), str(gi.get("scope") or "12")
     if prop not in ("kills", "hs") or scope not in P["maps_in_prop"]:
         return None, "not a vm-2 cell"
-    if str(pf.get("version") or "") not in P["sources"] or pf.get("lambda") is None or not pf.get("sd"):
+    _ver = str(pf.get("version") or "")
+    if (_ver not in P["sources"] and _ver != "perf-cm4") or pf.get("lambda") is None or not pf.get("sd"):
         return None, "live projection not perf-2 / perf-2-bo3 / perf-cm2"
     if prop == "hs" and (pf.get("lambda_kills") is None or pf.get("hs_per_kill") is None):
         return None, "live HS projection has no kills projection / HS per kill"

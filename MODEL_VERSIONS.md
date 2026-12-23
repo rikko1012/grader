@@ -1,5 +1,11 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-22 · CS2 `perf-cm4` (tag `b805e9f154`), NBA `sm3-2` (+`nba_rotation` fix), Soccer `v1.2` (Gemini, branch `gemini/all-models-1222`)
+
+- **CS2 `perf-cm4` (tag `b805e9f154`, rollback `CS2_CM4=0`):** fit on cm-2 P1 lock (`< 2026-12-08`) and verified on unseen Dec 8–21 live-chance holdout (`n=1,317` `kills|12`): `z_new = 0.60 * z - 0.06` on `kills|12` only (`+5` wins `691->696/1317`, `>=55%` letters `52.8%->56.3%` `196/348`, log-loss `0.69551->0.69205` `-0.00346`). `hs|12` left untouched on `cm-2` (`634/1136 = 55.81%`, `>=55%` `58.0%`).
+- **NBA `sm3-2` (`SPORTS_SM3_RESIDUAL=1`, rollback `=0`):** anchored residual layer on NBA `assists` and `points` only (Dec 2026 live-chance replay: Underdog assists letters `57.7%->60.3%`, PrizePicks assists letters `47.7%->54.2%`; points `+28` wins, `>=57.7%` `53.4%->62.8%`, LL `-0.01313`). Rebounds, threes, and NFL stay on their live corrected chances. Fixed `sports/nba_rotation.py` to accept `BASE + "+"` artifact version suffixes so live NBA rotation minutes projections are preserved.
+- **Soccer `v1.2` (`SOCCER_HOME_CAL=1`, rollback `=0`):** zero-intercept home/away + recent-form (`l5 - l20`) calibration (`expansion-count-predictive-v1.2`) in `sports/soccer_home_cal.py` + `sports/expansion_forecasts.py`. Verified on both `soccer/holdout_recon.csv` (`n=367,473`: `+902` wins `74.02%->74.27%`, `>=57.7%` `78.0%->79.7%`, LL `-0.00604`) and REAL PrizePicks `soccer/holdout.csv` (`n=1,436`: `+5` wins `87.19%->87.53%`, LL `-0.00079`).
+
 ## 2026-12-22 · ungate-1222: no waiting periods; the averaged tennis chance; college football from starts (owner directive; branch `claude/ungate-models-1222`, NOT deployed)
 
 - **Owner, 2026-12-22 (verbatim):** "whatever release gates you have up i need you to GET RID OF THEM ALL". Upgrades that did better on past results go on; the ones that did worse stay off.

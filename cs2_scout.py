@@ -1417,7 +1417,7 @@ def bo3_perf_rows(pb, rule=BO3_ENV_RULE):
             for r in rows if r.get("kills") is not None and r.get("rounds") and r.get("date")]
 
 
-CM2_LIVE_VERSION = "perf-cm2"     # owner 2026-10-20: kills Maps 1-2 projected by cm-2 (cm2.py); rollback: CM2_LIVE=0
+CM2_LIVE_VERSION = "perf-cm4" if os.environ.get("CS2_CM4", "1") != "0" else "perf-cm2"     # cm-4 (2026-12-22): Dec 8-21 live-chance verified kills|12 calibration (a=0.60, b=-0.06); hs|12 untouched; rollback: CS2_CM4=0 or CM2_LIVE=0
 CM2_KEEP = ("version", "lambda", "lambda_kills", "rate", "rate_all_envs", "opp_factor", "hs_per_kill", "sd", "rounds_per_map",
             "spread_c", "spread_c_kills", "data_quality")
 CM2_HS_LIVE = os.environ.get("CM2_HS_LIVE", "1") != "0"   # hs-cm2 (research/hs_cm2_2026_10_21): HS Maps 1-2 on cm-2 kills

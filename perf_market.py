@@ -126,7 +126,7 @@ def shadow_entry(gi, grade):
     inputs with the candidate projection in place of perf-2's). None when there is no perf-2 projection to compare."""
     pf = (gi or {}).get("perf")
     published = pf.get("version") if isinstance(pf, dict) else None
-    if published == "perf-cm2" and isinstance(pf.get("perf2"), dict):
+    if published in ("perf-cm2", "perf-cm4") and isinstance(pf.get("perf2"), dict):
         pf = dict(pf, **pf["perf2"])     # cm-2 graded this line (2026-10-20): compared with perf-2's own numbers, as fh-1 is
     if not isinstance(pf, dict) or pf.get("version") != "perf-2" or pf.get("lambda_kills") is None:
         return None

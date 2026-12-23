@@ -86,7 +86,7 @@ CONFIG = {
     # 2026-10-08 release (PROVISIONAL - confirmation on matches from Oct 9 on):
     #  perf-1-bo3: the performance model on BO3.gg maps for players HLTV has no history for (proxy test: short-history
     #  model beat the old pipeline on 414 board lines, MAE 5.08 -> 4.91, log-loss -0.017, range crosses 0)
-    "perf_versions": ("perf-3", "perf-3-bo3", "perf-2", "perf-2-bo3", "perf-1", "perf-1-bo3", "perf-cm2"),   # perf-3 (2026-12-22); perf-cm2: kills Maps 1-2 by cm-2
+    "perf_versions": ("perf-3", "perf-3-bo3", "perf-2", "perf-2-bo3", "perf-1", "perf-1-bo3", "perf-cm4", "perf-cm2"),   # perf-cm4 (2026-12-22); perf-3 (2026-12-22)
     #  perf2_hs: headshot probabilities from perf.hs_probs (HS | kills beta-binomial, kappa 100 on TRAIN; board HS
     #  log-loss 0.6666 -> 0.6592, 95% -0.0144 to -0.0000)
     "perf_hs_dist": True,
@@ -762,8 +762,8 @@ def grade_leg(d, cfg=CONFIG):
     if perf_on:
         # performance model (perf.py): its projection and spread replace the old pipeline's; the old pipeline's
         # corrections for its own biases (gap compression, Over margin, confidence halving) do not apply to it
-        if pf.get("version") == "perf-cm2":
-            flags.append(f"Projection {pf['lambda']:.1f} from the complete model (perf-cm2: his kill rates overall and in tonight's "
+        if pf.get("version") in ("perf-cm2", "perf-cm4"):
+            flags.append(f"Projection {pf['lambda']:.1f} from the complete model ({pf.get('version')}: his kill rates overall and in tonight's "
                          f"setting, opponent-adjusted kills, kills the opponent allows, both teams' Elo and rounds per map, fitted together"
                          + (f"; {pf.get('lambda_kills') or 0:.1f} kills x {(pf.get('hs_per_kill') or 0) * 100:.1f}% headshots per kill"
                             if prop == "hs" else "") + ") - perf-2 projected "
@@ -832,6 +832,15 @@ def grade_leg(d, cfg=CONFIG):
         cap = cfg["p_cap_kills"]
         if pm > cap or pm < 1 - cap:
             flags.append(f"CAP: model chance {max(pm, 1 - pm):.1%} shown as {cap:.0%} (kills cap - fat tails)")
+        pm = min(max(pm, 1 - cap), cap)
+    # cm-4 (2026-12-22): fit on cm-2 P1 lock (<Dec 8), verified on Dec 8-21 live-chance holdout (n=1,317 kills|12):
+    #   kills|12: +5 wins (691->696/1317, 52.47%->52.85%), >=55% letters 52.8%->56.3% (196/348), LL 0.69551->0.69205 (-0.00346)
+    #   hs|12:    untouched on cm-2 (634/1136 = 55.81%, >=55% = 58.0%, LL = 0.68639)
+    if perf_on and pf.get("version") == "perf-cm4" and scope == "12" and prop == "kills":
+        _pc = min(max(pm, 1e-4), 1.0 - 1e-4)
+        _z_new = 0.60 * math.log(_pc / (1.0 - _pc)) - 0.06
+        pm = 1.0 / (1.0 + math.exp(-max(min(_z_new, 20.0), -20.0)))
+        cap = cfg["p_cap_kills"]
         pm = min(max(pm, 1 - cap), cap)
     m_o = cfg.get("over_margin", {}).get(prop, 0.0) * min(scale, 1.2)
     if pm > 0.5 and m_o and not perf_on:   # an Over is scored as if he projected m_o lower (never flips side)

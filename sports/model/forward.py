@@ -22,7 +22,7 @@ import numpy as np
 from .. import capabilities, config, identity, started_games, store
 from ..contracts import ContractError, Forecast, now_utc, parse_utc
 from . import (GRADE_POLICY_VERSION, MARKET_INFORMED_VERSION, MODEL_VERSION, STAKE_POLICY_VERSION, datasets, dists,
-               featurize, grade_policy, market, model, nflfix, study)
+               featurize, grade_policy, market, model, nflfix, sm3_residual, study)
 from .frame import Frame
 
 ART_DIR = Path(__file__).resolve().parent / "artifacts"
@@ -318,9 +318,15 @@ def registry():
 
 
 def build_forecast(o, rid, forecast_at, model_version, artifact_version, pmf, lo, mean, input_ids, codes,
-                   data_version, calibration_version, extra_dist=(), vstate=None):
+                   data_version, calibration_version, extra_dist=(), vstate=None, row=None, apply_sm3=False):
     ks = np.arange(lo, lo + len(pmf))
     po, pu, pp = dists.line_probs(pmf, lo, o.line)
+    if apply_sm3:
+        po, pu, pp, _applied = sm3_residual.adjust_probs(o.league, o.stat, o.line, row, po, pu, pp)
+        if _applied and sm3_residual.CODE not in codes:
+            codes = list(codes) + [sm3_residual.CODE]
+            artifact_version = f"{artifact_version}+{sm3_residual.VERSION}"
+            calibration_version = f"{calibration_version}+{sm3_residual.VERSION}"
     sides = o.offered_sides()
     pol = grade_policy.apply(po, pu, sides, vstate or _validation_state(model_version, o.stat), mean=mean, line=o.line)
     dec = 1 - pp
@@ -727,7 +733,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
             if code:
                 codes.append(code)
             fc, pol = build_forecast(o, rid, forecast_at, MODEL_VERSION, av, pmf_o, lo, shown_mean, (rid,),
-                                     codes, data_version, cv, (("family_fit", am["family"]),))
+                                     codes, data_version, cv, (("family_fit", am["family"]),),
+                                     row=row, apply_sm3=(not tw_m and sm3_residual.enabled()))
             written.append(("sm-1", fc, pol, pmf_o, {"row": row}))
             if f12 is not None:
                 f12.add(fc, o, row, pmf, lo)

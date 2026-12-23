@@ -86,7 +86,8 @@ def collect(rows, recorder, market, items, events):
             if (not stored_id or offer.league != "nba" or offer.platform not in ("prizepicks", "underdog")
                     or offer.scope != "full_game" or offer.stat != market or offer.promotional
                     or offer.variant not in ("standard", "balanced") or offer.availability != "open"
-                    or set(offer.offered_sides()) != {"over", "under"} or fc.artifact_version != BASE
+                    or set(offer.offered_sides()) != {"over", "under"}
+                    or not (fc.artifact_version == BASE or fc.artifact_version.startswith(BASE + "+"))
                     or fc.forecast_at != at or tuple(fc.input_snapshot_ids) != (rid,)
                     or tuple(fc.offer_snapshot_ids) != (rid,) or fc.player_id != offer.player_id
                     or fc.event_id != offer.event_id or fc.stat != market or fc.line != offer.line

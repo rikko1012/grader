@@ -571,11 +571,11 @@ def cs2(x, rec, saved=None, card=None, lvu=None):
     live_cm2 = pf.get("cm2_live") if isinstance(pf.get("cm2_live"), dict) and not pf["cm2_live"].get("ineligible") else None
     src = str(pf.get("version") or "") if pf and not pf.get("error") and _num(pf.get("lambda")) else str(card.get("source") or "")
     if sc.get("side") and src.startswith("perf") and not src.endswith("-bo3"):
-        model = {"name": "hs-cm2" if (src == "perf-cm2" and hs) else src}
+        model = {"name": "hs-cm2" if (src in ("perf-cm2", "perf-cm4") and hs) else src}
         _put(model, "version", sc.get("model_version"))
         out["model"] = model
         factors = []
-        if pf and src == "perf-cm2" and live_cm2:
+        if pf and src in ("perf-cm2", "perf-cm4") and live_cm2:
             try:
                 context = pf.get("match_context")
                 factors = _cm2_factors(dict(live_cm2, **{"lambda": pf["lambda_kills"]}) if context else live_cm2, hs)
@@ -588,7 +588,7 @@ def cs2(x, rec, saved=None, card=None, lvu=None):
                                                100 * context["delta_kills"] / context["base_kills"], "pct"))
             except Exception:
                 factors = []
-        elif pf and src != "perf-cm2":
+        elif pf and src not in ("perf-cm2", "perf-cm4"):
             factors = _perf2_factors(pf, hs)
             if factors:
                 out["effect_note"] = PERF2_NOTE
@@ -597,7 +597,7 @@ def cs2(x, rec, saved=None, card=None, lvu=None):
         ctx = dict({"rating": st.get("rating"), "adr": st.get("adr"), "kast": st.get("kast"), "kpr_last5": st.get("kpr_recent"), "trade_pr": ck.get("trade_pr"),
                     "days_since_last_map": ck.get("days_since_last_map"), "p_team_market": card.get("p_win"),
                     "round_swing": (card.get("hltv") or {}).get("round_swing")}, **{k: v for k, v in gi.items() if _num(v) and k != "round_swing"})
-        if src == "perf-cm2" and _num((pf.get("perf2") or {}).get("lambda")):
+        if src in ("perf-cm2", "perf-cm4") and _num((pf.get("perf2") or {}).get("lambda")):
             factors.append(_factor("perf2_projection", "Previous model's projection", f"{pf['perf2']['lambda']:.1f}", False))
         for key, label, show in CS2_CONTEXT:
             if key == "p_team_market" and any(f and f.get("id") == key for f in factors):
