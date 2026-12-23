@@ -120,7 +120,9 @@ def test_build_share_see_add_report(browser, site):
     try:
         add_two(a)
         open_slip(a)
-        a.locator("#hub-studio-body [data-cs-share=slip]").scroll_into_view_if_needed()
+        a.wait_for_selector("#hub-studio-body [data-u=track]:not([disabled])")                      # the slip is checked: its last repaint
+        a.locator("#hub-studio-body [data-cs-share=slip]").wait_for()
+        a.evaluate("document.querySelector('#hub-studio-body [data-cs-share=slip]').scrollIntoView({block:'center'})")
         shot(a, "j1-slip")
         a.locator("#hub-studio-body [data-cs-share=slip]").click()                                  # tap 1: exactly what others will see
         sheet = a.locator("dialog.cs-sheet")
