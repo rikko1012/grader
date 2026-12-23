@@ -961,8 +961,9 @@ html[data-ui-v3] #u-hub #hub-table .h-add:not(.h-add-info):not(.h-add-alt):not(.
      margin-top:3px!important;max-width:var(--side-space)!important;flex-wrap:wrap!important;justify-content:end;row-gap:4px!important}
  }
  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record]:not(.h-comparison-offer):has(td.h-c-edge .h-edge):is(:not(.h-nohits),html[data-pg-iphone] tr){
-   & .h-c-edge{grid-row:2!important;grid-column:1/-1!important;margin:0!important;width:auto!important;max-width:101px;align-self:center!important;justify-self:end!important}
-   & .h-c-market .h-mcell>div:first-child{grid-row:2!important;grid-column:1/-1!important;margin-right:123px!important;min-width:0!important}
+   & .h-c-edge{grid-row:2!important;grid-column:1/-1!important;margin:0!important;width:auto!important;max-width:128px;align-self:center!important;justify-self:end!important}
+   & .h-c-edge .h-below{white-space:nowrap!important;font-size:10.5px!important;line-height:1.25!important;margin-top:2px!important}
+   & .h-c-market .h-mcell>div:first-child{grid-row:2!important;grid-column:1/-1!important;margin-right:134px!important;min-width:0!important}
    & .h-c-hits{margin:5px 0 1px!important;grid-column:1/-1!important;width:100%!important;max-width:none!important}
    & .h-strip{gap:5px!important;width:100%!important;max-width:none!important}
  }
@@ -1217,6 +1218,13 @@ html[data-ui-v3][data-pg-iphone] #u-hub .pg-board-tools{display:none}
 /* zero-lag-1222: skip layout/paint for offscreen board rows during scroll and filter switches (zero visual change) */
 @media (max-width:1100px){
   html[data-ui-v3] #u-hub #hub-board-section #hub-table>tbody#hub-rows>tr[data-record]{content-visibility:auto;contain-intrinsic-size:auto 220px}
+  /* uniform-cards-1223: consistent header pill, hit-strip borders, and card rhythm across all 14 sports */
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-player small{gap:4px 6px!important;align-items:center!important}
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-player .h-role{flex:0 0 auto;font-size:10.5px!important;line-height:15px!important;padding:1px 6px!important;border-radius:5px!important;white-space:nowrap!important}
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-player small i{font-style:normal;opacity:.78;flex:0 0 auto}
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-strip-cell{min-height:46px;justify-content:center;box-shadow:inset 0 0 0 1px var(--sc-hair)}
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-strip-cell:has(.sc-hit-g){box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-good) 32%,transparent)}
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-strip-cell:has(.sc-hit-p){box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-poor) 30%,transparent)}
 }
 @media (min-width:1101px){
   html[data-ui-v3] #u-hub #hub-board-section #hub-table>tbody#hub-rows>tr[data-record]{content-visibility:auto;contain-intrinsic-size:auto 56px}

@@ -354,6 +354,46 @@
         "sources": [{"url": "THUNDERPICK.md (partner odds feed, measured)", "read_at": "2026-12-20"}]
       }
     },
+    "kalshi_props": {
+      "label": "Kalshi",
+      "short": "KL",
+      "kind": "pickem",
+      "flag": "SCOUT_BOOK_KALSHI_PROPS",
+      "board_flag": "SCOUT_DFS_KALSHI_PROPS",
+      "source": "direct",
+      "board_only": true,
+      "sports": ["nba", "nfl"],
+      "match": {"team": "required", "event": "same teams or same start", "start_tolerance_s": 21600,
+                "note": "Kalshi public player prop contracts (CFTC exchange, also powering Robinhood Sports Predictions). Matched strictly by player name, exact team code from ticker, and same game."},
+      "price_comparable": false,
+      "price_label": "Kalshi contract price",
+      "price_note": "Kalshi exchange contract ask in dollars ($0.01-$0.99 = implied 1%-99% chance). Shown as implied chance, never in +EV or arbitrage math.",
+      "implied_chance": "price",
+      "feed": {
+        "markets_url": "https://api.elections.kalshi.com/trade-api/v2/markets?series_ticker={series}&status=open&limit=200",
+        "series": {
+          "nba": {"KXNBAPTS": ["points", "game"], "KXNBAREB": ["rebounds", "game"], "KXNBAAST": ["assists", "game"], "KXNBA3PT": ["threes", "game"]},
+          "nfl": {"KXNFLPASSYDS": ["pass_yds", "game"], "KXNFLRECYDS": ["rec_yds", "game"], "KXNFLRUSHYDS": ["rush_yds", "game"], "KXNFLREC": ["rec", "game"], "KXNFLPASSTDS": ["pass_td", "game"]}
+        },
+        "page_gap_s": 0.4,
+        "poll_s": 240,
+        "stale_after_s": 1200,
+        "timeout_s": 15,
+        "tries": 2,
+        "backoff_base_s": 60,
+        "backoff_max_s": 1800,
+        "refused_backoff_s": 3600,
+        "max_offers": 4000,
+        "checked_at": "2026-12-23T06:08:00Z",
+        "checked_note": "Plain unauthenticated GETs to Kalshi public trade-api/v2/markets answered HTTP 200 with active NBA/NFL player prop contracts (floor_strike + yes_ask_dollars/no_ask_dollars)."
+      },
+      "rules": {
+        "member": {"pick_price": "Each side carries Kalshi's exchange ask price (implied chance). Same CFTC contracts offered on Robinhood.", "entry_payout": "Binary $1.00 event contract per player stat threshold."},
+        "pick_price": "binary contract ask ($0.01-$0.99) per $1.00 payout",
+        "entry_payout": "$1.00 per winning contract",
+        "sources": [{"url": "https://docs.kalshi.com/", "read_at": "2026-12-23"}]
+      }
+    },
     "fanduel": {
       "label": "FanDuel",
       "short": "FD",
