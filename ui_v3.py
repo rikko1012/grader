@@ -165,7 +165,7 @@ def qol_on():
 # opened from the home screen) gets its own frame and touch: app-frame.* = one header, less above the first card; app-feel.* = screens
 # that slide, sheets that follow the finger, nothing that bounces, selects or flashes. Everything is under html[data-app-feel], a mark the
 # head sets before the first paint, so a browser tab is untouched. SCOUT_APP_FEEL=0 (read per request) leaves the parts and the mark out.
-APP_PARTS = {"member.css": ("app-frame.css", "app-feel.css"), "member.js": ("app-open.js", "app-frame.js", "app-feel.js", "app-live.js")}
+APP_PARTS = {"member.css": ("app-feel.css", "app-live.css"), "member.js": ("app-open.js", "app-feel.js", "app-live.js")}
 APP_MARK = (b"if(/(?:^|\\s)PropGraderApp\\/1\\.0(?:\\s|$)/.test(navigator.userAgent)){r.setAttribute('data-pg-iphone','');r.setAttribute('data-app-feel','')}"
             b"else if(navigator.standalone===true)r.setAttribute('data-app-feel','');")
 

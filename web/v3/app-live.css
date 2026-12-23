@@ -1,0 +1,6 @@
+/* app-live.css (app-native-1223): the few styles of app-live.js. Every rule starts with html[data-app-feel], a mark only the iPhone app and a page opened from the home screen
+   carry (ui_v3.APP_MARK). At rest nothing here is on the screen: the app's pages are the site's phone pages. */
+html[data-app-feel] .af-say{position:fixed;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* the keyboard is up: what lies under it can be scrolled into sight */
+html[data-app-feel][data-af-kb] #u-hub#u-hub #hub-center{padding-bottom:calc(var(--af-kb) + 16px)!important}
+html[data-app-feel][data-af-kb] body dialog.rx-sheet .rx-inner{padding-bottom:calc(var(--af-kb) + 16px)!important}
