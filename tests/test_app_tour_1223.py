@@ -552,20 +552,122 @@ def test_the_plan_step_opens_the_plans_own_page_on_whop_first(phone, monkeypatch
     assert q.locator("#dock .acts > *").all_inner_texts() == ["Pay on Whop in your browser"] and "/pay" not in q.locator("#dock").inner_html()
 
 
-def test_apple_only_when_the_server_and_the_app_both_have_it(phone, monkeypatch):
-    make, show = phone
-    real = tour_v2.app_page
-    offer = lambda ctx: show(ctx).locator("#dock [data-act='apple']").count()
-    assert offer(make(state={"step": 4}, shell="apple")) == 0                                  # the shell alone is not enough
-    monkeypatch.setattr(tour_v2, "app_page", lambda f, account=False: real(f, account).replace(b'"pay":', b'"purchases":true,"pay":'))
+@pytest.fixture
+def sells(monkeypatch):
+    """The server says that Apple subscriptions can be bought (apple_purchase has tests of its own)."""
+    import apple_purchase
+    monkeypatch.setattr(apple_purchase, "offered", lambda: True)
     server._RESULTS.clear()
-    assert offer(make(state={"step": 4}, shell="lab")) == 0 and offer(make(state={"step": 4})) == 0
+    yield
+    server._RESULTS.clear()
+
+
+def dock(p):
+    return p.locator("#dock .acts").locator("a, button").all_inner_texts()
+
+
+def test_apple_only_when_the_server_and_the_app_both_have_it(phone, monkeypatch):
+    import apple_purchase
+    make, show = phone
+    html = lambda **k: show(make(state={"step": 4}, **k)).locator("#dock").inner_html()          # noqa: E731
+    today = html()
+    assert "Apple" not in today and html(shell="apple") == today                                # the shell alone is not enough
+    monkeypatch.setattr(apple_purchase, "offered", lambda: True)
+    server._RESULTS.clear()
+    assert html() == today and html(shell="lab") == today                                       # nor is the server: the app on the phones of today
     p = show(make(state={"step": 4}, shell="apple"))
-    assert p.locator("#dock .acts > *").last.inner_text() == "Subscribe with Apple"
+    assert dock(p) == ["Subscribe with Apple", "Restore purchases", "Pay on Whop"]
+    fine = p.locator("#dock .fine").inner_text()
+    assert "$" not in fine and "Apple shows the price before you confirm." in fine and "Renews every month until you cancel" in fine
+    assert p.locator("#dock .links a").evaluate_all("l => l.map(a => a.getAttribute('href'))") == ["/privacy", "/terms", "/contact"]
     p.locator("[data-act='apple']").tap(); p.locator("[data-act='restore']").tap()
+    p.locator("[data-act='plan'][data-id='yearly']").tap()
+    assert "Renews every year" in p.locator("#dock .fine").inner_text()
+    p.locator("[data-act='apple']").tap()
     sent = [m for name, m in p.evaluate("__sent") if name == "buy"]
-    assert [m["action"] for m in sent] == ["subscribe", "restore"]
-    assert {m["next"] for m in sent} == {"/#/board?welcome=1&sports=&apps=&focus=board"} and reviews.safe_next(sent[0]["next"]) == sent[0]["next"]
+    assert [(m["action"], m.get("plan")) for m in sent] == [("prices", None), ("subscribe", "monthly"), ("restore", "monthly"), ("subscribe", "yearly")]
+    assert {m["next"] for m in sent[1:]} == {"/#/board?welcome=1&sports=&apps=&focus=board"} and reviews.safe_next(sent[1]["next"]) == sent[1]["next"]
+    p.evaluate("document.querySelector(\"[data-act='apple']\").click()")                       # only a finger opens Apple's sheet
+    assert len([1 for name, _ in p.evaluate("__sent") if name == "buy"]) == 4
+    p.locator("[data-act='plan'][data-id='weekly']").tap()                                       # weekly is sold on Whop only
+    assert dock(p) == ["Pay on Whop in your browser", "Restore purchases"] and "Apple" not in p.locator("#dock .fine").inner_text()
+    p.evaluate("delete webkit.messageHandlers.pgPurchase")
+    p.locator("[data-act='restore']").tap()                                                      # the app took it back: the step of today
+    assert dock(p) == ["Pay on Whop in your browser"]
+
+
+def test_apples_prices_are_the_app_stores_own(phone, sells):
+    make, show = phone
+    p = show(make(state={"step": 4}, shell="apple"))
+    price = lambda key: p.locator(f".stop[data-id='{key}'] span").inner_text()                  # noqa: E731
+    for bad in ("null", "'x'", "{monthly: '$24.99'}", "{monthly: 24.99, yearly: 249.99}", "{monthly: '<b>1</b> and much more text', yearly: '$1'}"):
+        p.evaluate(f"pgPrices({bad})")
+        assert "Apple shows the price" in p.locator("#dock .fine").inner_text() and price("monthly") == "$24.99"
+    p.evaluate("pgPrices({monthly: '27,99 €', yearly: '279,99 €'})")
+    assert (price("weekly"), price("monthly"), price("yearly")) == ("$9.99", "27,99 €", "279,99 €")
+    assert p.locator(".knob").inner_text() == "27,99 € a month"
+    assert "27,99 € a month through Apple. Renews every month until you cancel, at least 24 hours before it ends" in p.locator("#dock .fine").inner_text()
+    clean(p)
+
+
+def test_someone_who_went_to_pay_on_whop_is_not_offered_a_second_plan(phone, sells):
+    make, show = phone
+    p = show(make(state={"step": 4}, shell="apple"))
+    p.locator("#dock [data-out]").tap()
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    assert dock(p) == ["I paid, sign me in", "Pay on Whop in your browser"]
+    assert "$24.99 a month" in p.locator("#dock .fine").inner_text()
+
+
+def test_a_whop_account_without_a_plan_steps_aside_for_the_purchase(phone, sells):
+    make, show = phone
+    ctx = make(state={"step": 4}, shell="apple", session=cookie(False))
+    p = show(ctx)
+    assert dock(p)[0] == "Subscribe with Apple" and ctx.cookies()
+    p.locator("[data-act='apple']").tap()
+    p.wait_for_function("__sent.some(([n, m]) => m.action === 'subscribe')")
+    assert ctx.cookies() == []                             # the app refuses a purchase while another account is signed in
+
+
+def test_a_running_plan_never_sees_the_apple_offer(phone, site, sells, monkeypatch):
+    make, show = phone
+    monkeypatch.setattr(whop_auth, "past_due", lambda user: True)
+    assert "purchases" not in data_of(get(site, session=cookie(False))[2])                       # Whop is still trying their card
+    site.access["user_1"] = True
+    assert b"pg-tour-data" not in get(site, session=cookie(True))[2]                             # a member gets the board, never the plans
+
+
+@pytest.mark.parametrize("size", [(320, 568), (402, 778)])
+@pytest.mark.parametrize("due", [False, True])
+def test_an_apple_subscription_that_ended_or_was_not_paid(phone, sells, monkeypatch, size, due):
+    import apple_purchase
+    state = {"ok": False, "user": "apple_x", "name": "Apple member", "billing_provider": "apple", **({"due": True} if due else {})}
+    monkeypatch.setattr(apple_purchase, "user_of", lambda value: "apple_x")
+    monkeypatch.setattr(apple_purchase, "refused", lambda value: True)
+    monkeypatch.setattr(apple_purchase, "session", lambda value: dict(state))
+    make, show = phone
+    ctx = make(size, shell="apple", session="apple.x.y")
+    p = show(ctx)
+    clean(p)
+    assert p.locator("#in-title").inner_text() == ("Apple could not take your last payment" if due else "Your Apple subscription has ended")
+    said = p.locator("#in .go :is(a, button):visible").all_inner_texts()
+    assert said[:2] == ["Open my Apple subscription" if due else "See the plans", "Sign in with Whop"]
+    if due:
+        p.locator("[data-act='manage']").tap()
+        assert [m for n, m in p.evaluate("__sent") if n == "buy"] == [{"action": "manage"}]     # no plan to buy twice
+    else:
+        p.locator("#in [data-act='offers']").tap()
+        assert dock(p)[0] == "Subscribe with Apple"
+        assert ctx.cookies()                               # their own Apple sign-in stays: the app renews that very one
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_the_apple_plan_step_fits_every_phone(phone, sells, size):
+    make, show = phone
+    p = show(make(size, state={"step": 4}, shell="apple"))
+    for plan in ("weekly", "yearly", "monthly"):
+        p.locator(f"[data-act='plan'][data-id='{plan}']").tap()
+        clean(p)
 
 
 def test_the_whole_way_and_what_the_app_is_told(phone):

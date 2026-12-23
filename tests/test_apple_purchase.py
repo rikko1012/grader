@@ -1,6 +1,5 @@
 """Subscriptions bought in the iPhone app (apple_purchase.py). No network, receipts or keys: the real Handler and Apple's library with a store
 of our own behind them."""
-import io
 import subprocess
 import sys
 import threading
@@ -367,11 +366,12 @@ def test_the_answers_as_apples_own_library_reads_them(apple, monkeypatch):
     from appstoreserverlibrary.models.StatusResponse import StatusResponse
     read = lambda cls, doc: _get_cattrs_converter(cls).structure(doc, cls)              # noqa: E731
     now = int(time.time() * 1000)
-    apple.latest = apple.tx = read(JWSTransactionDecodedPayload, {
+    bought = read(JWSTransactionDecodedPayload, {
         "transactionId": "2000000000000002", "originalTransactionId": "2000000000000001", "webOrderLineItemId": "1", "bundleId": ap.BUNDLE,
         "productId": ap.BUNDLE + ".pro.monthly", "subscriptionGroupIdentifier": "22743782", "purchaseDate": now - 9000, "expiresDate": now + 900000,
         "originalPurchaseDate": now - 9000, "quantity": 1, "type": "Auto-Renewable Subscription", "inAppOwnershipType": "PURCHASED",
         "signedDate": now - 500, "environment": "Production", "transactionReason": "PURCHASE", "storefront": "USA", "price": 24990, "currency": "USD"})
+    apple.verify_and_decode_transaction = lambda jws: bought
     state = lambda n: read(StatusResponse, {"environment": "Production", "bundleId": ap.BUNDLE, "appAppleId": ap.APPLE_ID, "data": [       # noqa: E731
         {"subscriptionGroupIdentifier": "22743782", "lastTransactions": [{"originalTransactionId": "2000000000000001", "status": n,
          "signedTransactionInfo": "fresh", "signedRenewalInfo": "grace"}]}]})
