@@ -3,7 +3,8 @@ and MLB in season), bounded by the existing sports books job.
 
 This is not a new scheduler. Only tick() may contact an existing provider,
 under the normal worker lease, jurisdiction, refusal and Retry-After rules.
-Every book requires a successful primary read in this same job. Unibet AU shares Kambi with BetRivers.
+Every book requires a successful primary read in this same job; turn() accepts the last job's, still fresh. Unibet AU shares Kambi
+with BetRivers.
 A pass gives each book its share of MAX_WALL_S, one request at a time under the host's own spacing (sports/net.py), and reads the
 matches whose prices are the oldest (league_store). The service reads only the resulting small, atomic files.
 Switches: SCOUT_ALL_PROPS=0 (NHL / MLB / WNBA only), SPORTS_SUPPLEMENTAL_BOOKS=0 (nothing), SPORTS_<BOOK>=0 / SCOUT_BOOK_<BOOK>=0.
@@ -27,6 +28,9 @@ MAX_WALL_S = 25
 MIN_LEFT_S = 2
 READS = 8                       # requests per book per pass
 INTERVAL = 60
+TURN_S = 240                    # no pass for this long: the next books job starts with one (turn)
+TURN_WALL_S = 20
+SEEN_OK_S = 2700                # that job's books: their ordinary reader answered this recently and has not failed since
 PANEL_S = 20                    # one built panel is reused this long while its files are unchanged
 STATUS_KEY = "supplemental:status"
 
@@ -384,15 +388,39 @@ def _pass(db, sports, approved, budget, end):
     return {book: dict(entries[0], **({"more": entries[1:]} if len(entries) > 1 else {})) for book, entries in log.items()}
 
 
-def tick(budget, report):
+def turn(budget):
+    """The other leagues' pass at the START of a job when none ran for TURN_S (books-turn-1223). On a night full of NBA and NFL games
+    the ordinary passes use the whole job, so the time left over for tick() never came and those prices went unread for hours.
+    Same lease, spacing, Retry-After, jurisdiction and refusal rules; a book takes part only while its ordinary reader is well."""
+    from . import store
+    if not active(SOURCES):
+        return None
+    db, now = store.connect(), time.time()
+    try:
+        last = max((quotes.epoch(store.setting(db, f"supplemental:{b}:{s}", "")) or 0 for b in SOURCES for s in quotes.LEAGUES), default=0)
+        if now - last < TURN_S:
+            return None
+        well = {b for b in SOURCES if _well(store.provider_state(db, b), now)}
+    finally:
+        db.close()
+    return tick(budget, None, approved=well, wall=TURN_WALL_S) if well else None
+
+
+def _well(state, now):
+    ok = quotes.epoch(state["last_ok_at"]) if state["last_ok_at"] else None
+    return (bool(ok) and 0 <= now - ok <= SEEN_OK_S and not state["failures"] and not state["blocked"]
+            and (quotes.epoch(state["cooldown_until"]) or 0 if state["cooldown_until"] else 0) <= now)
+
+
+def tick(budget, report, approved=None, wall=MAX_WALL_S):
     """Run after both ordinary passes, never concurrently with another books collector."""
     from . import store, worker
-    approved = successful_primary(report)
+    approved = successful_primary(report) if approved is None else approved
     sports = active(approved)
     if (not sports or budget.skipped or budget.over() or
             (budget.left() is not None and budget.left() < MIN_LEFT_S + 1)):
         return {"state": "skipped"}
-    end = budget.clock() + MAX_WALL_S
+    end = budget.clock() + wall
     if budget.end is not None:
         end = min(end, budget.end - 1)
     db = store.connect()

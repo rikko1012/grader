@@ -223,7 +223,8 @@ def _inventory(sport, platform, observed, parsed):
 # pp-left-out-1223: the one PrizePicks list can leave a league out (NHL, 2026-12-23: 0 rows under its number while
 # Underdog listed the games). Such a league is read on its own, inside the send budget the per-league schedule reserved:
 # the list takes SEND_WINDOW_S / 120 s = 15 of the 28 sends of a window, these reads at most OWN_CAP. Nothing is asked for a
-# league no other app lists. SCOUT_NEW_SPORTS_OWN_READ=0 = the one list alone, as before.
+# league no other app lists. OFF since Dec 23, 2026: the list was right. PrizePicks had no hockey that night until 08:13Z, when all of
+# it came through the one list; the extra reads only asked for an empty page. SCOUT_NEW_SPORTS_OWN_READ=1 turns them on.
 OWN_EVERY_S=180         # while its own read has rows (inside the 300 s member TTL)
 OWN_EMPTY_S=900         # while its own read is empty too
 OWN_CAP=12
@@ -232,7 +233,7 @@ OWN_FILE='own-prizepicks.zip'
 
 def own_read_on():
     import os
-    return os.environ.get('SCOUT_NEW_SPORTS_OWN_READ','1')!='0'
+    return os.environ.get('SCOUT_NEW_SPORTS_OWN_READ','0')=='1'
 
 
 def _other_app_lists(root,sport,now):
