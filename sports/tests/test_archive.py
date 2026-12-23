@@ -255,9 +255,9 @@ def test_no_part_starts_past_the_budget(world, monkeypatch):
     monkeypatch.setattr(archive.time, "time", lambda: clock[0])
     real = archive._archive_part
 
-    def part(*a):
+    def part(*a, **k):
         clock[0] += 250                                 # each part takes 250 s
-        return real(*a)
+        return real(*a, **k)
     monkeypatch.setattr(archive, "_archive_part", part)
     out = archive.run_pass(con, now=NOW, time_budget_s=600)
     assert out["error"] is None and out["stopped"] == "time budget"

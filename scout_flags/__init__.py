@@ -124,6 +124,7 @@ SWITCHES = (
     Switch("SPORTS_BOOK_ARCHIVE_1222", _S, "Sportsbook prices of finished games move into compressed, checked blocks inside books.db."),
     Switch("SPORTS_DISK_ROOM_1222", _S, "Store limits follow the free disk space instead of small fixed sizes."),
     Switch("NS_PACK_FORECAST_SHARED_1222", _S, "Archived forecast receipts keep each repeated part once; off = the Dec 21 layout."),
+    Switch("SPORTS_CANONICAL_ROOM_1222", _S, "The archive of old lines goes on where it stopped and moves more per run; a rejected line read again is counted, not stored again."),
     Switch("SPORTS_AUDIT1215_ROSTER", _S, "A team whose roster read failed keeps its last saved roster.", RENDER, "offers"),
     Switch("SPORTS_AUDIT1215_PP_COMPLETE", _S, "PrizePicks lines are removed only after a complete read.", RENDER, "offers"),
     Switch("SPORTS_UD_COMPLETE_1215", _S, "Underdog lines are removed only after a complete read.", RENDER, "offers"),

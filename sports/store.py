@@ -123,6 +123,12 @@ MIGRATIONS = [
         # forecast_at and its content hash are never touched: an as-shown forecast stays exactly as it was saved.
         "ALTER TABLE forecast_keys ADD COLUMN confirmed_at TEXT",
     ]),
+    (10, [
+        # canonical-room 2026-12-22: a rejected record read again unchanged is counted on its first row (quarantine()).
+        # NULL last_seen_at = seen once, at observed_at.
+        "ALTER TABLE quarantine ADD COLUMN last_seen_at TEXT",
+        "ALTER TABLE quarantine ADD COLUMN seen_count INTEGER NOT NULL DEFAULT 1",
+    ]),
 ]
 # the newest sighting of a stored row - records_offer_seen holds its three plain columns, so the expression is read
 # from the index on every SQLite version (an expression index is only covering on newer SQLite; CI's was not)
@@ -593,11 +599,30 @@ def repair_prefix_duplicates(con, dry_run=False, _in_tx=False) -> dict:
 
 
 def quarantine(con, kind, source, source_key, reason, payload=None, league=None, observed_at=None, commit=True):
-    """Keep an unreliable record OUT of the canonical tables, with its reason. Idempotent per (reason, payload)."""
+    """Keep an unreliable record OUT of the canonical tables, with its reason. Idempotent per (reason, payload).
+
+    canonical-room 2026-12-22 (SPORTS_CANONICAL_ROOM_1222): an invalid record's payload is the whole record WITH its read
+    times, so the same bad line made a new row on every read; and SQLite never finds two NULL keys equal, so an entry
+    without a key did too. The read times are not part of the content (as in contracts' HASH_EXCLUDE): such a repeat moves
+    last_seen_at / seen_count of the first row. Any other change is still a new row. 0 = a row per read, as before."""
     import hashlib
     raw = json.dumps(payload, sort_keys=True, default=str) if payload is not None else ""
-    ph = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    room = _archive().room_on()
+    timed = room and isinstance(payload, dict) and "kind" in payload and "observed_at" in payload
+    content = json.dumps({k: v for k, v in payload.items() if k not in ("observed_at", "known_at")}, sort_keys=True,
+                         default=str) if timed else raw
+    ph = hashlib.sha256(content.encode("utf-8")).hexdigest()
     with _WRITE_LOCK:
+        if timed or (room and source_key is None):
+            at = observed_at or now_utc()
+            seen = con.execute("UPDATE quarantine SET last_seen_at = MAX(COALESCE(last_seen_at, observed_at), ?), "
+                               "seen_count = seen_count + 1 WHERE qid = (SELECT qid FROM quarantine WHERE kind = ? AND "
+                               "source = ? AND source_key IS ? AND reason = ? AND payload_hash = ? LIMIT 1)",
+                               (at, kind, source, source_key, reason, ph)).rowcount
+            if seen:
+                if commit:
+                    con.commit()
+                return
         con.execute("INSERT OR IGNORE INTO quarantine (kind, source, source_key, league, reason, payload_hash, "
                     "observed_at, payload) VALUES (?,?,?,?,?,?,?,?)",
                     (kind, source, source_key, league, reason, ph, observed_at or now_utc(), raw[:4000]))

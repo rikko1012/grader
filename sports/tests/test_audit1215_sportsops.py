@@ -339,6 +339,7 @@ def test_a_holds_db_failure_before_the_send_still_sends_nothing(monkeypatch, tmp
 def test_one_bad_payload_row_stays_hot_and_the_next_passes_drain_the_rest(monkeypatch):
     from sports import archive
     from sports.tests.test_archive_drain_1119 import NOW, _all, _reference, _world
+    monkeypatch.setenv("SPORTS_CANONICAL_ROOM_1222", "0")   # the largest group first; the new loop: test_canonical_room_1222.py
     con = store.connect()
     try:
         _world(con)

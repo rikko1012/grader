@@ -239,6 +239,7 @@ def test_identity_lookups_use_the_identity_index(world, monkeypatch):
 
 
 def test_a_pass_cut_short_before_its_first_full_lap_still_estimates_what_is_left(world, monkeypatch):
+    monkeypatch.setenv("SPORTS_CANONICAL_ROOM_1222", "0")   # the loop as it was; the new one: test_canonical_room_1222.py
     monkeypatch.setattr(archive, "PART_ROWS", 10)
     monkeypatch.setattr(archive, "SCAN_EMIT_ROWS", 20)
     ref = {r[0] for r in _reference(world)}
