@@ -2,6 +2,7 @@
 import json
 from contextlib import closing
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -153,3 +154,25 @@ def test_a_read_that_ends_during_a_build_brings_the_next_build_at_once(mini, on)
     assert 20 <= again - began <= 23
     m.run_until(75)                                      # nothing was read during the second one: the ordinary minute
     assert scheduler.JOBS["ui-snapshots-nba"]["last_start"] == again
+
+
+# ------------------------------------------------------------------------------------------------------- the night again
+def test_the_night_with_all_parts_brings_fresher_boards_and_leaves_nobody_out(tmp_path):
+    """sched_sim.night: 6 h of 2026-12-23 with its ten restarts, before (that night's run times, switches off) and with the
+    parts together (the cautious projection, the runs that use nothing kept, builds that start again)."""
+    alone = json.loads((Path(__file__).parent / "fixtures" / "night_1223_alone_s.json").read_text(encoding="utf-8"))
+    scaled = lambda n, v: alone[n] * v / sim.NIGHT_1223_RUN_S[n]                                             # noqa: E731
+    work = {n: scaled(n, v) for n, v in sim.NIGHT_1223_CAUTIOUS.items()}
+    full = {n: (scaled(n, v), every) for n, (v, every) in sim.NIGHT_1223_FULL.items()}
+    off = {"SPORTS_SCHED_TABLE": "0", "SPORTS_SCHED_BOARD_TURN": "0"}
+    kw = dict(hours=22000 / 3600, restarts=sim.NIGHT_1223_RESTARTS)
+    old = [sim.night(scheduler, tmp_path / "o", seed=s, work=alone, env=off, **kw) for s in (1118, 2)]
+    new = [sim.night(scheduler, tmp_path / "n", seed=s, work=work, full=full, again=True, **kw) for s in (1118, 2)]
+    for lg in ("nba", "nfl"):
+        for key in ("board", "age"):
+            a, b = (sum(r[key][lg][0] for r in rs) / 2 for rs in (old, new))
+            print(lg, key, round(a, 1), "->", round(b, 1))
+            assert b < .9 * a
+    for r in new:
+        assert r["reserved_ok"] and r["heavy_ok"] and r["locks_ok"] and r["kills"] == 0 and r["peak_mb"] <= 1000
+        assert set(r["starts"]) >= set(old[0]["starts"])

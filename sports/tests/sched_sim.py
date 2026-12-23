@@ -290,6 +290,17 @@ NIGHT_1223_RUN_S = {
 }
 NIGHT_1223_SHORT = dict(NIGHT_1223_RUN_S, **{"model-forward": 200, "ui-snapshots-nba": 60, "ui-snapshots-nfl": 60,
                                               "results-public": 60, "settle": 30, "sheets": 40})
+# join-1223: the run times after the four parts together, PROJECTED from that night's stages (forward_leagues, sheets_stages,
+# results_stages, settle_stages of the same ops file) and the parts' bench ratios - nothing here was measured live. Not
+# shortened, because not built: settle, settle-post, archive, the learning and member jobs. `full` = the seconds of a run that
+# uses nothing kept, and how often one is due (a build that finds other inputs is one too, at least every 3 h for Results).
+NIGHT_1223_JOINED = dict(NIGHT_1223_RUN_S, **{"model-forward": 220, "ui-snapshots-nba": 85, "ui-snapshots-nfl": 75, "sheets": 25,
+                                              "results-public": 45, "prebuilt": 10, "results-ledger": 205})
+NIGHT_1223_CAUTIOUS = dict(NIGHT_1223_RUN_S, **{"model-forward": 310, "ui-snapshots-nba": 105, "ui-snapshots-nfl": 88, "sheets": 40,
+                                                "results-public": 90, "prebuilt": 20, "results-ledger": 220})
+NIGHT_1223_FULL = {"model-forward": (653, 4 * 3600), "ui-snapshots-nba": (143, 3 * 3600), "ui-snapshots-nfl": (105, 3 * 3600),
+                   "sheets": (181, 12 * 3600), "results-public": (377, 3 * 3600)}
+AGAIN_AT = 0.45                       # how far into a board build board_keep.Watch looks (live: board rows, 77 s before the end)
 # the largest real memory of each job in that process (peak_rss_mb; model-report had no run: its Dec 20 value)
 NIGHT_1223_PEAK_MB = {
     "archive": 149, "archive-verify": 27, "books": 78, "games-backfill": 39, "grades-daily": 121, "history": 56,
@@ -322,7 +333,7 @@ class CpuChild:
     def __init__(self, name, work, share, peak):
         FakeChild.n += 1
         self.pid, self.name, self.left, self.total, self.share, self.peak = 90000 + FakeChild.n, name, work, work, share, peak
-        self.rc = None
+        self.rc, self.again = None, False
 
     def step(self, dt, load):
         slow = (1 - self.share) + self.share * max(1.0, load)
@@ -346,12 +357,14 @@ class CpuChild:
 
 
 def night(mod, tmp, hours=6.0, seed=1118, work=None, env=None, restarts=(), crash=False, down_s=30.0, tick_s=1.0,
-          cpu_scale=1.0, peaks=None, spread=0.15, watch=None, files=None):
+          cpu_scale=1.0, peaks=None, spread=0.15, watch=None, files=None, full=None, again=False):
     """The production table of 2026-12-23 on ONE shared CPU, with restarts (s after the start; crash=True: the process
     dies without terminate_all). `work` = seconds per run when alone (see night_work). -> dict: starts, ends (t, code),
     ran {job: [s]}, gap {job: longest start-to-start gap, both edges counted}, board {league: (mean, p90, max) minutes
     of the age of the app read the board carries}, age {league: the same for the board's own read}, held {(waiting, held)}
-    ticks, ok flags, peak_mb (real), declared (peak sum of the caps that count), kills."""
+    ticks, ok flags, peak_mb (real), declared (peak sum of the caps that count), kills.
+    full {job: (seconds alone, every s)}: the first run and then one that often uses nothing kept. again: a board build that a
+    finished app read overtakes starts again once (board_keep.Watch: within 240 s, lines 240 s older) -> out["again"]."""
     import json
     from pathlib import Path
     from sports import kalshi_window
@@ -365,9 +378,9 @@ def night(mod, tmp, hours=6.0, seed=1118, work=None, env=None, restarts=(), cras
     runs.write_text(json.dumps({n: [float(v)] * 3 for n, v in NIGHT_1223_RUN_S.items()}), encoding="utf-8")
     for name, doc in (files or {}).items():
         (tmp / name).write_text(doc if isinstance(doc, str) else json.dumps(doc), encoding="utf-8")
-    clock, rnd = [T0], random.Random(seed * 7 + 1)
+    clock, rnd, whole = [T0], random.Random(seed * 7 + 1), {}
     out = {"starts": {}, "ends": {}, "ran": {}, "kills": 0, "reserved_ok": True, "heavy_ok": True, "locks_ok": True,
-           "peak_mb": 0.0, "declared": 0, "boots": [0.0], "held": {}}
+           "peak_mb": 0.0, "declared": 0, "boots": [0.0], "held": {}, "again": 0}
     saved = (kalshi_window.waiting, mod.LANE_RANDOM, mod._service_draining)
     kalshi_window.waiting, mod.LANE_RANDOM, mod._service_draining = (lambda *_: False), random.Random(seed), (lambda: False)
     try:
@@ -376,7 +389,10 @@ def night(mod, tmp, hours=6.0, seed=1118, work=None, env=None, restarts=(), cras
 
             def spawn(spec):
                 n = next(k for k, s in box["J"].items() if s is spec)
-                w = work.get(n, 30) * (1 + rnd.uniform(-spread, spread))
+                w = work.get(n, 30)
+                if n in (full or {}) and clock[0] - whole.get(n, -1e9) >= full[n][1]:
+                    w, whole[n] = full[n][0], clock[0]
+                w *= 1 + rnd.uniform(-spread, spread)
                 c = CpuChild(n, w, min(1.0, NIGHT_CPU.get(n, .85) * cpu_scale), peaks.get(n, 60) * rnd.uniform(.9, 1.0))
                 box["kids"][c.pid] = c
                 return c
@@ -414,6 +430,14 @@ def night(mod, tmp, hours=6.0, seed=1118, work=None, env=None, restarts=(), cras
                 load = sum(c.share for c in kids)
                 for c in kids:
                     c.step(tick_s, load)
+                for lg in read if again else ():
+                    p, began = sch.running.get(f"ui-snapshots-{lg}") or (None, 0)
+                    if p is None or p.again is None or p.left > (1 - AGAIN_AT) * p.total:
+                        continue
+                    had, p.again = carry[lg][1], None
+                    if read[lg] and read[lg] - (had or 0) >= 240 and clock[0] - began <= 240:
+                        p.left, carry[lg] = p.total, (clock[0], read[lg])
+                        out["again"] += 1
                 sch.tick()
                 t = clock[0] - T0
                 for n in names:
