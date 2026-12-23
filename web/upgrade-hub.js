@@ -2311,7 +2311,7 @@ export function mount(C) {
       if(!live)setBoardBusy();
     }
     H.lastLoad=Date.now();
-    const changed=collectBoards(), unchanged=reuse&&!changed;
+    const changed=collectBoards(), unchanged=live||reuse&&!changed;               /* live: showLive draws, below */
     if(BF)firstIdle();
     if(!isOpen())return;
     const back=!unchanged&&orderHeld?placeNow():null;                       /* live-1223 */
@@ -2347,9 +2347,9 @@ export function mount(C) {
       }
     }
     if(H.cardLive){H.cardLive=false;if(cardOpen()&&!H.detailReload)paintDetail();}
-    if(live){showLive(sports,before);return;}
     if(!unchanged)paintBoard();
     back?.();
+    if(live){showLive(sports,before);return;}
     refreshHints();checkAlerts();
     if(isExtra(H.book))loadExtra();else loadMore();
     loadBookLines();
