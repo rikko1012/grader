@@ -290,6 +290,28 @@ def test_search_opens_from_the_top_bar_and_filters_the_cards(browser, v3):
         c.close()
 
 
+def test_a_new_stake_reaches_the_card_on_the_next_read(browser, v3):
+    """the stake is part of the card, so the row has to be drawn again when only the stake changed"""
+    c, p = nba(browser, v3, 390)
+    try:
+        key = p.locator(CARD).filter(has=p.locator(".pc-stake")).first.get_attribute("data-record")
+        stake = f"document.querySelector('#hub-rows>tr[data-record=\"{key}\"] .pc-stake')?.textContent"
+        assert p.evaluate(stake) != "Stake 0.3U"
+
+        def change(route):
+            got = route.fetch()
+            doc = got.json()
+            for r in doc.get("records", []):
+                if "|".join((r["sport"], r["offer"]["platform"], str(r["offer"]["offer_id"]))) == key:
+                    r["scout"]["units"] = 0.3
+            route.fulfill(response=got, json=doc)
+        p.route("**/api/upgrade/board?*", change)
+        p.evaluate("document.querySelector('.h-toolbar [data-hub=refresh]').click()")
+        p.wait_for_function(stake + "==='Stake 0.3U'", timeout=15000)
+    finally:
+        c.close()
+
+
 def test_an_open_sheet_lies_over_the_tools(browser, v3):
     c, p = nba(browser, v3, 390)
     try:

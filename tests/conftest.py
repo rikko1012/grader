@@ -194,3 +194,16 @@ def tour_off(monkeypatch):
     written before it runs with it off (the member bundle then holds no tour code, byte for byte the earlier bundle);
     tests/test_tour_1220.py and tests/test_tour_1220_browser.py cover the default itself."""
     monkeypatch.setenv("SCOUT_TOUR", "0")
+
+@pytest.fixture
+def old_card(monkeypatch):
+    """The phone board's card and head before cards-1223 (SCOUT_CARDS_1223=0, the way back). Only the tests that measure that layout
+    ask for it; tests/test_cards_1223_browser.py measures the new one, and every other suite runs on the default."""
+    monkeypatch.setenv("SCOUT_CARDS_1223", "0")
+
+
+def board_tools(p, shut=False):
+    """On a phone the sort, app pills, Filters, Views and Refresh sit under the tools button (cards-1223): open it, or shut it again."""
+    b = p.locator(".pg-board-tools")
+    if b.count() and b.is_visible() and (b.get_attribute("aria-expanded") == "true") == shut:
+        b.click()
