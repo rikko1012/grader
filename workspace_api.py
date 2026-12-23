@@ -2268,9 +2268,9 @@ def _line_for(srv, sport, book, rid):
 def get_line(h, srv, q, member, scratch, name):
     t = time.perf_counter()
     got = _line_shared(h, srv, q)
-    __import__("card_ready").note(q.get("sport") or "cs2", "whole_line", (time.perf_counter() - t) * 1000)   # diagnostics only
     if got is None:
         return h.send(404, {"error": "not found"})
+    __import__("card_ready").note(q.get("sport") or "cs2", "whole_line", (time.perf_counter() - t) * 1000)   # diagnostics only
     st, body = got
     return h.send(st, body)
 
@@ -2340,7 +2340,13 @@ def _research_answer(srv, raw, background=False):
         try:
             import player_research
             source = json.loads(raw)
+            cs2 = (source.get("record") or {}).get("sport") == "cs2"
+            if cs2:
+                import player_research_cs2
+                player_research_cs2._EARLY.short = False
             doc = player_research.for_line(srv, source)
+            if cs2:
+                __import__("card_ready").research_cut(_research_key(raw), player_research_cs2._EARLY.short)
             if (source.get("record") or {}).get("sport") in ("cs2", "lol"):
                 import player_research_split
                 player_research_split.prepare(srv, source["record"], doc)
@@ -4508,7 +4514,7 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
             return h.send(409, {"error": "account_changed"}, headers={"Cache-Control": "private, no-store"})
     try:
         if method == "GET":
-            if name == "board" and _sport_q(h, srv, q):
+            if name == "board":
                 __import__("card_ready").board_opened(srv, q.get("sport") or "cs2")      # its most asked-for cards, made while the page draws
             return fn(h, srv, q, member, scratch, who)
         return fn(h, srv, q, member, scratch, who, n)

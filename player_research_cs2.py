@@ -7,6 +7,7 @@ historical team IDs. A current teammate never stands in for a player missing fro
 from collections import Counter, defaultdict
 from contextlib import closing
 from datetime import timedelta
+import os
 import re
 import sqlite3
 import threading
@@ -27,8 +28,8 @@ DAYS = 120
 TTL = 600
 SLOTS = threading.BoundedSemaphore(2)
 # cards-1222: a 79-row board needs one entry per team pair and about three per player (own games, prices, lines), more than the
-# 64 entries it was held to. Same 12 MB.
-_MEM = membudget.BudgetLRU("supplemental_hltv", 12, max_items=512)
+# 64 entries it was held to. Same 12 MB. SCOUT_CARDS_READY=0 = 64, as before (read at start).
+_MEM = membudget.BudgetLRU("supplemental_hltv", 12, max_items=64 if os.environ.get("SCOUT_CARDS_READY", "1").strip().lower() in ("0", "false", "off", "no") else 512)
 _EARLY = threading.local()                    # .on: card_ready's thread, which reads an entry again EARLY_S before a member would have to
 EARLY_S = 270
 SCOPES = {"map1": 1, "maps12": 2, "maps13": 3}
@@ -185,7 +186,10 @@ def _available(end):
     # Leave the last three connections to card and board readers. Check before
     # each optional stage and stop scheduling new work after the time budget.
     pool = hltv._CONNS.stats()
-    return time.monotonic() < end and pool["max"] - pool["open"] + pool["idle"] > 3
+    if time.monotonic() < end and pool["max"] - pool["open"] + pool["idle"] > 3:
+        return True
+    _EARLY.short = True                       # this thread's answer left a stage out: card_ready makes it again
+    return False
 
 
 def _archive(ids):
@@ -212,6 +216,7 @@ def _load(rec, today):
     skip = int(eid[1])
     pid = int(pid)
     if not SLOTS.acquire(timeout=.12):
+        _EARLY.short = True
         return {}, (), ()
     try:
         end = time.monotonic() + 4

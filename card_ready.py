@@ -32,7 +32,7 @@ from urllib.parse import quote, unquote
 
 import membudget
 
-ITEMS_MAX = 12              # one request (the phone sends at most 8); the rest is cut
+ITEMS_MAX = 8               # one request, as many as the phone sends; the rest is cut
 ASKS_PER_MIN = 60           # one member
 WANT_S = 600                # a card stays prepared this long after the last ask
 WANT_MAX = 240              # cards kept prepared at once, all sports
@@ -60,6 +60,7 @@ _SIGS = {}                  # sport -> (publication, {(book, id): (row hash, row
 _WAKE = threading.Event()
 _THREAD = [None]
 _HITS = {}
+_CUT = {}                   # shared research answer -> when it was made with a stage left out (research_cut)
 STATS = {"asks": 0, "items": 0, "served": 0, "not_ready": 0, "none": 0, "builds": 0, "research": 0, "changed": 0, "incomplete": 0,
          "gave_way": 0, "errors": 0}
 
@@ -78,7 +79,7 @@ _STORE = membudget.BudgetLRU("cards_ready", membudget.env_mb("SCOUT_CARDS_READY_
 
 def reset():
     with _LOCK:
-        for d in (_WANT, _POP, _OPENED, _SIGS, _HITS):
+        for d in (_WANT, _POP, _OPENED, _SIGS, _HITS, _CUT):
             d.clear()
         SPORT_STEPS.clear()
         for k in STATS:
@@ -235,7 +236,7 @@ def _current(sport, rid, now):
     s = _board(sport)
     if s is None or not -5 <= now - (s.get("at") or 0) <= PUBLISHED_S or s.get("ua", units_all.key()) != units_all.key():
         return None
-    return s, sport
+    return dict(s), sport                             # CS2 and LoL publish by replacing fields of one mapping: one whole board, not a mix
 
 
 def signature(sport, book, rid, now=None):
@@ -311,7 +312,7 @@ def _count(key):
 def board_opened(srv, sport):
     """A member is reading this sport's board: the cards most asked for on it are made ready while the page draws. At most one look every
     LIFE_S / 2 per sport, a dict read otherwise."""
-    if not on():
+    if sport not in _POP or not on():                 # only sports a batch named; the word itself is checked by the board read
         return
     now = time.time()
     if now - _OPENED.get(sport, 0) < LIFE_S / 2:
@@ -374,6 +375,32 @@ def _room(sport):
     return True
 
 
+_SCOUT = ("side", "p_side", "p_over", "p_under", "grade", "units", "projection", "read_rev")
+
+
+def _is_now(srv, api, sport, book, rid, doc):
+    """False when the shared answer was built from an earlier board. Every other sport's answer carries its board in its shared key; the
+    NBA / NFL key carries the revision, the read and the holds, not the stake or the other apps' prices, and a copy must not make an
+    answer that is up to 15 s behind live for 90."""
+    if sport not in ("nba", "nfl") or rid.startswith("i-") or extra_line(rid):
+        return True
+    import workspace_sports as ws
+    s = ws._SNAP[sport]
+    x = s["index"].get((book, rid))
+    if x is None:
+        return False
+    face = lambda r: ([(r.get("offer") or {}).get(k) for k in ("line", "revision", "over", "under")], [(r.get("scout") or {}).get(k) for k in _SCOUT])
+    side = lambda r: [r["offer"]["line"], r["offer"]["over"], r["offer"]["under"], r["scout"]["p_side"], r["scout"]["grade"]]
+    now = {i: side(_rec(s["index"][(bk, i)])) for bk, i in s["props"].get((x["e"], x["pkey"], x["st"], x["scope"]), []) if (bk, i) in s["index"]}
+    then = {b["row_id"]: [b["line"], b["over"], b["under"], b["p_side"], b["grade"]] for b in doc.get("books") or []}
+    if face(doc.get("record") or {}) == face(_rec(x)) and now == then:
+        return True
+    import self_audit                                 # a held line's card is scrubbed, so it differs from its row: its age decides
+    import dfs_platforms
+    age = api._shared_age(srv, ("ws_line", sport, book, rid) + dfs_platforms.key(book) + (ws.line_state(s, book, rid, sport),))
+    return bool(self_audit.holds_of(sport)) and age is not None and time.time() - age >= s["at"]
+
+
 def _whole_line(srv, api, sport, book, rid):
     """False when an input was missing for now (a busy reader, a service that did not answer): the card is made again."""
     if sport == "cs2":
@@ -387,18 +414,33 @@ def _whole_line(srv, api, sport, book, rid):
     return True
 
 
+def research_cut(key, short):
+    """workspace_api's research build says whether a stage was left out. The answer is shared for 15 s, so the one a copy is made from may
+    be a member's: what this thread saw itself is not enough."""
+    now = time.time()
+    with _LOCK:
+        _CUT.pop(key, None)
+        if short:
+            for k in [k for k, t in _CUT.items() if now - t > 60]:
+                _CUT.pop(k)
+            _CUT[key] = now
+
+
 def _whole_research(rec, doc):
+    """False when a CS2 answer has no team form at all: usually a read that failed, now and then a pair of teams with no saved games."""
     if rec.get("sport") != "cs2" or (rec.get("market") or {}).get("stat") not in ("kills", "hs"):
         return True
-    return not str((rec.get("event") or {}).get("id") or "").startswith("hltv:") or "matchup" in doc
+    return not str((rec.get("event") or {}).get("id") or "").startswith("hltv:") or bool(doc.get("matchup"))
 
 
 def prepare(srv, key, settle=False):
     """Make this card's copy through the single reads' own functions. settle: an input was missing on earlier tries too (a player with no
-    saved file), so keep what a tap would show now, for SHORT_S. -> "ok", "same" (nothing to do), "gone", "later" (an input is
-    missing or the row moved while it was made)."""
+    saved file), so keep what a tap would show now, for SHORT_S. -> "ok", "settled" (kept that way), "partly" (kept without its
+    research, which the phone then reads on its own), "gone", "later" (an input is missing or the row moved while it was made)."""
     import workspace_api as api
     sport, book, rid = key
+    if not _may_build(srv, sport):
+        return "later"
     clock = _Clock(sport)
     old = _STORE.get(key)
     sig = None
@@ -424,6 +466,9 @@ def prepare(srv, key, settle=False):
     if st != 200:
         return "later"
     doc = json.loads(raw)
+    if not _is_now(srv, api, sport, book, rid, doc):
+        STATS["changed"] += 1
+        return "later"
     short = not _whole_line(srv, api, sport, book, rid)
     if short:
         STATS["incomplete"] += 1
@@ -431,9 +476,10 @@ def prepare(srv, key, settle=False):
             return "later"
     rec = doc.get("record") or {}
     parts = {"cards": Piece(raw)}
-    research_at, whole = at, True
+    research_at, whole, empty = at, True, False
     if api._research_on():
-        if (old and sport == "cs2" and sig and old["sig"] == sig[0] and "research" in old["parts"] and at - old["research_at"] < RESEARCH_S):
+        had = old if old and sport == "cs2" and sig and old["sig"] == sig[0] and "research" in old["parts"] else None
+        if had and at - had["research_at"] < RESEARCH_S:
             parts["research"], research_at = old["parts"]["research"], old["research_at"]
         else:
             if sport == "cs2":
@@ -446,10 +492,15 @@ def prepare(srv, key, settle=False):
             finally:
                 if sport == "cs2":
                     player_research_cs2._EARLY.on = False
-            whole = st == 200 and _whole_research(rec, json.loads(body))
+            whole = st == 200 and api._research_key(raw) not in _CUT
+            if whole and not _whole_research(rec, json.loads(body)):
+                whole = empty = settle
+                research_at = 0.0                     # never carried over: read again with the next renewal
             if whole:
                 parts["research"] = Piece(body)
                 STATS["research"] += 1
+            elif had and at - had["research_at"] < 2 * RESEARCH_S:       # a short read never takes away what the same row already had
+                parts["research"], research_at = had["parts"]["research"], had["research_at"]
             clock.mark("research")
     if sport == "cs2" and book in api.BOOKS:
         x = api._SNAP["index"].get((book, rid))
@@ -476,7 +527,7 @@ def prepare(srv, key, settle=False):
     _STORE.put(key, e)
     STATS["builds"] += 1
     clock.done()
-    return "ok" if whole else "partly"
+    return "partly" if not whole else "settled" if short or empty else "ok"
 
 
 def _odds_here(srv, api, sport):
@@ -484,8 +535,20 @@ def _odds_here(srv, api, sport):
     return api._peek_shared(srv, ("ws_team_odds", sport)) is not None
 
 
+def _may_build(srv, sport):
+    """False when reading this sport's board here could start a read of a pick'em app. Dota's Underdog lines have no reader of their own:
+    a board build starts it. Its cards are therefore made only from a board a member's read has just built, never from one built here."""
+    if sport != "dota":
+        return True
+    with srv._RG:
+        hit = srv._RESULTS.get(("ws_dota",))
+    return bool(hit) and len(hit) > 3 and hit[1] == 200 and hit[3] - time.time() > 5
+
+
 def _refresh_board(srv, api, sport):
     """The board's own shared read (its ttl, its single flight): nothing when it is current."""
+    if not _may_build(srv, sport):
+        return
     if sport == "cs2":
         api.snapshot(srv)
     elif sport == "lol":
@@ -500,7 +563,7 @@ def _refresh_board(srv, api, sport):
 # ---------------------------------------------------------------------------------------------------------------- the thread
 def _due(srv, key, w, now):
     """0 = asked for and not there, 1 = there and getting old, None = nothing to do."""
-    if now < w["due"]:
+    if now < w["due"] or not _may_build(srv, key[0]):
         return None
     asked = w["asked"] is not None and now - w["asked"] < WANT_S
     e = _STORE.get(key)
@@ -539,8 +602,14 @@ def _next(srv, now):
     return best and (best[1], best[2], best[0][0])
 
 
-def step(srv, sleep=time.sleep):
+def _pause(seconds):
+    """The rest after a renewal: an ask for a card that is not there ends it."""
+    _WAKE.wait(seconds)
+
+
+def step(srv, sleep=time.sleep, pause=None):
     """One card. -> True when there was something to do."""
+    _WAKE.clear()
     now = time.time()
     got = _next(srv, now)
     if got is None:
@@ -551,13 +620,13 @@ def step(srv, sleep=time.sleep):
         w["due"] = now + (.3 if rank == 0 else 2.0)
         sleep(.1)
         return True
-    t = time.perf_counter()
+    t, cpu = time.perf_counter(), time.thread_time()
     try:
         out = prepare(srv, key, settle=w["tries"] >= 2)
     except Exception:                                 # noqa: BLE001 - one card never stops the thread
         STATS["errors"] += 1
         out = "later"
-    cost = time.perf_counter() - t
+    took, cpu = time.perf_counter() - t, time.thread_time() - cpu
     if out == "gone":
         with _LOCK:
             _WANT.pop(key, None)
@@ -565,9 +634,12 @@ def step(srv, sleep=time.sleep):
     elif out in ("later", "partly"):
         w["tries"] += 1
         w["due"] = time.time() + min(120, (1 if out == "later" else 15) * 2 ** min(w["tries"], 7))
-    else:
+    elif out == "ok":
         w["tries"] = 0
-    sleep(min(.25, cost * .5) if rank == 0 else min(2.0, max(.02, cost * 3)))    # at most 2/3 of one core for asks, 1/4 for renewals
+    if rank == 0:
+        sleep(min(.25, max(.005, cpu * .5)))           # at most 2/3 of one core for cards a phone waits for
+    else:
+        (pause or sleep)(min(2.0, max(.05, cpu * 3, took * .5)))      # at most 1/4 of one core for renewals
     return True
 
 
@@ -596,7 +668,7 @@ def _run(srv):
             if now - kept > 10:
                 kept = now
                 _keep_boards(srv, now)
-            if not step(srv):
+            if not step(srv, pause=_pause):
                 _WAKE.wait(1.0)
                 _WAKE.clear()
         except Exception:                             # noqa: BLE001 - the next turn tries again

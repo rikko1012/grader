@@ -76,7 +76,7 @@ def test_an_early_copy_is_the_single_read_byte_for_byte(env, sport):  # noqa: F8
     single = {k: raw(env, f"line?sport={k[0]}&book={k[1]}&id={k[2]}")[1] for k in keys}
     studies = {k: raw(env, f"player-research?sport={k[0]}&book={k[1]}&id={k[2]}")[1] for k in keys}
     done = make(keys)
-    assert set(done) <= {"ok", "partly"}, done
+    assert set(done) <= {"ok", "settled"}, done
     st, body, head = batch(env, keys)
     assert st == 200 and head["Content-Encoding"] == "gzip" and head["Cache-Control"] == "no-store" and head["X-Served-At"]
     doc = json.loads(body)
@@ -230,6 +230,7 @@ def test_a_card_made_while_a_file_was_missing_is_not_kept(env, monkeypatch):  # 
 # ---- many members, bounded memory
 def test_700_members_asking_for_the_same_8_cards_cost_8_builds(env, monkeypatch):  # noqa: F811
     from http.server import ThreadingHTTPServer
+    monkeypatch.setattr(cr, "_whole_research", lambda rec, doc: True)       # the fixture has no HLTV database: no team form to wait for
     whole = [k for s in ("cs2", "nba") for k in cards(env, s, 12) if cr.prepare(server, k) == "ok"]      # fixture players with every file
     keys = [k for k in whole if k[0] == "cs2"][:5] + [k for k in whole if k[0] == "nba"][:3]
     keys += [k for k in whole if k not in keys][:8 - len(keys)]
@@ -328,3 +329,155 @@ def test_both_player_files_leave_together_when_neither_is_kept(monkeypatch):
     monkeypatch.setenv("SCOUT_CARD_FILES_TOGETHER", "0")
     workspace_sports._player_files(srv, "nba", "p")
     assert [p for p, _ in order] == ["/api/sports/history", "/api/sports/player"] and len({n for _, n in order}) == 1
+
+
+def test_a_shared_answer_from_an_earlier_board_never_becomes_a_copy(env, monkeypatch):  # noqa: F811
+    """The NBA / NFL answer is shared for 15 s under a key without the stake: a copy made in that window would keep the old stake 90 s."""
+    key = cards(env, "nba", 1)[0]
+    raw(env, f"line?sport=nba&book={key[1]}&id={key[2]}")                  # a member's open: the shared answer
+    x = workspace_sports._SNAP["nba"]["index"][(key[1], key[2])]
+    rec = json.loads(x["rec"])
+    rec["scout"]["units"] = (rec["scout"].get("units") or 0) + 1.5
+    x["rec"] = json.dumps(rec).encode()
+    cr._SIGS.clear()
+    assert cr.prepare(server, key, settle=True) == "later" and cr._STORE.get(key) is None
+    with server._RG:
+        for k in [k for k in server._RESULTS if k[0] == "ws_line"]:
+            server._RESULTS.pop(k)
+    assert cr.prepare(server, key, settle=True) in ("ok", "settled")
+    assert json.loads(cr._STORE.get(key)["parts"]["cards"].raw())["record"]["scout"]["units"] == rec["scout"]["units"]
+
+
+def test_a_word_a_member_sends_as_sport_is_not_kept(env):  # noqa: F811
+    for i in range(5):
+        get(env, f"board?sport=junk{i}")
+        raw(env, f"line?sport=junk{i}&book=underdog&id=1")
+    assert not cr._OPENED and not any(r["sport"].startswith("junk") for r in cr.SPORT_STEPS)
+
+
+def test_an_ask_ends_the_rest_after_a_renewal():
+    threading.Timer(.1, cr._WAKE.set).start()
+    t = time.perf_counter()
+    cr._pause(5)
+    assert time.perf_counter() - t < 2
+    cr._WAKE.clear()
+
+
+def test_a_new_hold_drops_the_copy_and_the_next_one_prints_no_chance(env, monkeypatch):  # noqa: F811
+    import self_audit
+    key = next(k for k in cards(env, "nba", 20) if json.loads(workspace_sports._SNAP["nba"]["index"][k[1:]]["rec"])["scout"]["p_side"] is not None)
+    make([key])
+    assert cr.ready(key)
+    row = json.loads(workspace_sports._SNAP["nba"]["index"][key[1:]]["rec"])
+    held = {key[1:]: {"line": row["offer"]["line"], "prop": None, "player": row["player"]["name"], "hide_as": "ratio_low", "why": ["test"]}}
+    monkeypatch.setitem(self_audit._STATE, "loaded", True)
+    monkeypatch.setitem(self_audit._STATE, "holds", {"nba": held})
+    monkeypatch.setitem(self_audit._STATE, "gen", (self_audit._STATE["gen"] or 0) + 1)
+    assert self_audit.holds_of("nba") and not cr.ready(key)                 # the same board, one hold later
+    with server._RG:
+        for k in [k for k in server._RESULTS if k[0] == "ws_line"]:
+            server._RESULTS.pop(k)
+    single = raw(env, f"line?sport=nba&book={key[1]}&id={key[2]}")[1]
+    assert make([key])[0] in ("ok", "settled")
+    st, body, _ = batch(env, [key])
+    assert single in body and json.loads(single)["record"]["scout"]["p_side"] is None
+
+
+def test_a_line_without_a_grade_and_another_apps_line_have_early_copies_too(env, monkeypatch):  # noqa: F811
+    import workspace_books
+    import workspace_listings
+    first = cards(env, "nba", 1)[0]
+    rec = json.loads(workspace_sports._SNAP["nba"]["index"][first[1:]]["rec"])
+    rec["offer"]["offer_id"] = "i-0000000000000000000000aa"
+    k = ("prizepicks", rec["offer"]["offer_id"])
+    now = time.time()
+    view = {"cards": {k: (json.dumps(rec), json.dumps([["2026-12-01", "BOS", 21]]))}, "supporting": {}, "stop": now + 300, "gen": workspace_sports._SNAP["nba"]["gen"],
+            "at": now - 1, "body": b"{}"}
+    monkeypatch.setitem(workspace_listings.LIVE, "nba", view)
+    monkeypatch.setattr(workspace_listings, "view", lambda srv, lg, snap: view)
+    only = ("nba",) + k
+    assert cr.prepare(server, only, settle=True) in ("ok", "settled")
+    single = raw(env, f"line?sport=nba&book={k[0]}&id={k[1]}")[1]
+    assert cr._STORE.get(only)["parts"]["cards"].raw() == single
+    rec["offer"]["line"] += 1
+    monkeypatch.setitem(workspace_listings.LIVE, "nba", dict(view, cards={k: (json.dumps(rec), "[]")}, at=now - .5))
+    assert not cr.ready(only)
+    extra = ("nba", "sleeper", "x-abc")                                      # its row is not in memory: kept as long as the single read's copy
+    monkeypatch.setenv("SCOUT_BOOK_SLEEPER", "1")
+    monkeypatch.setattr(workspace_api, "_line_answer", lambda srv, *a: (200, json.dumps({"record": rec, "history": {}, "books": []}).encode()))
+    assert cr.prepare(server, extra) in ("ok", "settled")
+    e = cr._STORE.get(extra)
+    assert e["life"] == workspace_api.LINE_TTL and cr.ready(extra) and not cr.ready(extra, time.time() + workspace_api.LINE_TTL + 1)
+
+
+def test_a_cs2_research_read_cut_short_is_made_again(env, monkeypatch):  # noqa: F811
+    import player_research_cs2 as rcs
+    key = next(k for k in cards(env, "cs2", 30) if k[1] == "underdog")
+    import player_research
+    real, cut = player_research.for_line, [True]
+
+    def for_line(srv, source):
+        doc = real(srv, source)
+        rcs._EARLY.short = cut[0]                                       # what _load says when the pool or its slots are taken
+        return doc
+    monkeypatch.setattr(player_research, "for_line", for_line)
+    assert cr.prepare(server, key, settle=True) == "partly"
+    assert "cards" in cr._STORE.get(key)["parts"] and "research" not in cr._STORE.get(key)["parts"]
+    cut[0] = False
+    assert cr.prepare(server, key, settle=True) == "partly"             # the short answer is still the shared one for 15 s
+    server._RESULTS.clear()
+    assert cr.prepare(server, key, settle=True) in ("ok", "settled") and "research" in cr._STORE.get(key)["parts"]
+    good = cr._STORE.get(key)["parts"]["research"].raw()
+    cr._STORE.get(key)["research_at"], cut[0] = time.time() - cr.RESEARCH_S - 1, True
+    server._RESULTS.clear()
+    assert cr.prepare(server, key) == "partly" and cr._STORE.get(key)["parts"]["research"].raw() == good      # the same row keeps what it had
+
+
+def test_the_cs2_reader_says_when_it_leaves_a_stage_out(monkeypatch):
+    import player_research_cs2 as rcs
+    rcs._EARLY.short = False
+    pool = {"max": 8, "open": 2, "idle": 1}
+    monkeypatch.setattr(rcs.hltv, "_CONNS", type("P", (), {"stats": lambda self: pool})())
+    assert rcs._available(time.monotonic() + 5) and not rcs._EARLY.short
+    pool.update(open=8, idle=0)
+    assert not rcs._available(time.monotonic() + 5) and rcs._EARLY.short
+
+
+def test_a_members_research_cut_short_is_not_kept_as_a_copy(env, monkeypatch):  # noqa: F811
+    """The research answer is shared for 15 s: the one the thread finds may have been made short by a member's own read."""
+    import player_research
+    import player_research_cs2 as rcs
+    key = next(k for k in cards(env, "cs2", 30) if k[1] == "underdog")
+    real, cut = player_research.for_line, [True]
+
+    def for_line(srv, source):
+        doc = real(srv, source)
+        rcs._EARLY.short = cut[0]
+        return doc
+    monkeypatch.setattr(player_research, "for_line", for_line)
+    assert raw(env, f"player-research?sport=cs2&book={key[1]}&id={key[2]}")[0] == 200       # the member's own, on its own thread
+    cut[0] = False
+    assert cr.prepare(server, key, settle=True) == "partly" and "research" not in cr._STORE.get(key)["parts"]
+
+
+def test_a_dota_board_is_never_built_here(monkeypatch):
+    """Underdog's Dota lines are read when a Dota board is built, so an early copy would add requests to that app once members left."""
+    import workspace_dota
+    built = []
+    monkeypatch.setattr(workspace_dota, "_build", lambda: built.append(1) or (200, b"{}"))
+    monkeypatch.setattr(workspace_dota, "_SNAP", {"at": time.time() - 70, "body": b"{}", "index": {}, "feeds": {}})
+    server._RESULTS.pop(("ws_dota",), None)
+    key = ("dota", "underdog", "1")
+    cr.want(key)
+    cr._keep_boards(server, time.time())
+    assert cr._next(server, time.time()) is None and cr.prepare(server, key) == "later" and not built
+    workspace_dota.snapshot(server, "dota")                                 # a member's read
+    assert built == [1] and cr._may_build(server, "dota")
+    cr._keep_boards(server, time.time())
+    assert built == [1]
+    server._RESULTS.pop(("ws_dota",), None)
+
+
+def test_eight_cards_at_most_in_one_read():
+    items = cr.parse({"items": ",".join(f"nba:underdog:{i}" for i in range(20))})
+    assert len(items) == cr.ITEMS_MAX == 8
