@@ -3458,9 +3458,11 @@ def _reserve_legs(sources):
 
 
 def _held_legs(sport, legs):
-    """sa-1221: a line the self-audit holds is never a slip leg (no hold on this sport = the same list)."""
+    """sa-1221: a line the self-audit holds is never a slip leg (no hold on this sport = the same list). fresh-1223: nor is an NBA / NFL
+    line its app has pulled, moved or repriced since the last full board."""
     import self_audit
-    return self_audit.drop_legs(sport, legs)
+    import workspace_listings
+    return workspace_listings.drop_legs(sport, self_audit.drop_legs(sport, legs))
 
 
 # owner 2026-11-16: "awper hs are costing alot of slips add a filter to disable them when people have cs2 enabled in slip studio".

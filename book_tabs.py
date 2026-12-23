@@ -217,7 +217,7 @@ def more_props(srv, sport, now=None):
     recs, snap = wb.records(srv, sport)
     if recs is None:
         return 503, {"error": "board_unavailable"}
-    idx, props, people, by = card_books.index(srv, sport) or {}, {wb._prop_key(r): r for r in recs}, {}, {}
+    idx, props, people, by = card_books.ready(srv, sport)[0] or {}, {wb._prop_key(r): r for r in recs}, {}, {}
     for r in recs:
         people.setdefault((r["event"]["id"], r["player"]["key"]), r)
     for pid in BOOKS:
