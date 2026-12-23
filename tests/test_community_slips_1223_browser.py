@@ -263,6 +263,10 @@ def test_off_leaves_nothing(browser, site, monkeypatch):
     try:
         assert p.evaluate("typeof window.ScoutCommunity") == "undefined"
         assert not p.locator(".rx-tabs [data-rx=pane][data-rid=community]").is_visible()        # phone: Community is the old view, inside Explore
+        p.locator("[data-v3=more]:visible").first.click()
+        p.wait_for_selector(".sc-v3-more:not([hidden])")
+        assert p.locator(".sc-v3-more").get_by_text("Community slips", exact=True).count() == 0
+        p.keyboard.press("Escape")
         add_two(p)
         open_slip(p)
         assert p.locator(".cs-share, .cs, [data-v3x-community]").count() == 0

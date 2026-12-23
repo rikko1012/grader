@@ -731,9 +731,37 @@ def test_a_board_the_app_replaced_leaves_memory(fx):
     fx.by("vargo", "underdog").update(units=2)
     fresh()
     workspace_books.records(server, "cs2")                                                  # any other part of the app reads the new board
-    gc.collect()
+    end = time.time() + 5
+    while old() is not None and time.time() < end:                                          # a request thread may still be on its way out
+        gc.collect()
+        time.sleep(.05)
     assert old() is None
     assert feed(fx)["slips"][0]["legs"]                                                     # and the tab still opens
+
+
+def test_an_index_finished_after_the_board_changed_is_not_kept(fx, monkeypatch):
+    """A slow index of the old body, a new body in the meantime: the old index must not move back in."""
+    import distinct_api
+    import distinct_core
+    import workspace_books
+    distinct_api.reset()
+    fresh()
+    real = distinct_core.Board
+
+    def slow(recs):
+        fx.by("vargo", "underdog").update(units=2)
+        fresh()
+        monkeypatch.setattr(distinct_core, "Board", real)
+        t = threading.Thread(target=workspace_books.records, args=(server, "cs2"))          # another part of the app reads the new body
+        t.start()
+        end = time.time() + 20
+        while workspace_books._PARSED["cs2"][1] is recs and time.time() < end:
+            time.sleep(.01)
+        return real(recs)
+    monkeypatch.setattr(distinct_core, "Board", slow)
+    board, _ = distinct_api.board(server, "cs2")
+    assert board.by_offer and distinct_api.held("cs2") is None
+    assert distinct_api.board(server, "cs2")[0] is distinct_api.held("cs2") is not None
 
 
 def test_twenty_shares_on_a_new_board_read_it_once(fx, monkeypatch):

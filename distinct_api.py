@@ -124,7 +124,10 @@ def board(srv, sport, gen=False):
             hit = _BOARDS.get(sport)
             if not (hit and hit[0] is recs):
                 _BOARD_GEN[0] += 1
-                hit = _BOARDS[sport] = (recs, core.Board(recs), _BOARD_GEN[0])
+                hit = (recs, core.Board(recs), _BOARD_GEN[0])
+                newest = workspace_books._PARSED.get(sport)
+                if newest is None or newest[1] is recs:     # a new body came in while this one was indexed: this caller uses it, nobody keeps it
+                    _BOARDS[sport] = hit
     return (hit[1], s, hit[2]) if gen else (hit[1], s)
 
 
