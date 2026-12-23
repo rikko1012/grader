@@ -1723,7 +1723,7 @@
    return {matches,prepare,sorted,paint,home,sport,route,clear,resetOrder,exchange,bookLogo,clean:M.clean,resetUI:removeExtras,active:()=>active,
      snapshot:()=>M.clean(f),restore:x=>{update(x);page=0;},apps:()=>({order,hide,density,inlineLook}),desktopTile,
      tileLabel:()=>inlineLook==='none'?'':'<span class="rx-inline-title">'+(inlineLook==='form'?'Recent form':'Lines · Start')+'</span>',
-     setApps,ordered,preference,gradeLink,startBoard,sportPriority,awaitingDiscovery:()=>discovery&&entry.pending};
+     setApps,ordered,preference,gradeLink,startBoard,sportPriority,awaitingDiscovery:()=>discovery&&entry.pending,pane:()=>pane};
  }
  // Register the optional mark with the shared shell. Its base board also ships without research.
  if (W.ScoutV3) W.ScoutV3.bookLogo=bookLogo;

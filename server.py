@@ -5610,7 +5610,7 @@ else if(document.body.classList.contains('locked')){document.body.classList.remo
 # older than that is simply asked for again. Each is stamped when it lands (scoutAt): the page sets its clock by the answer's Date, and
 # an answer that waited for the scripts must not set it back (prices would look newer). The board here is the one the address opens;
 # the server's own gates answer it exactly as a later read. Never with ?token= (the owner's link sends a header).
-FAST_HEAD = br"""<link rel="modulepreload" href="/upgrade/hub.js"><script>(function(){
+_FAST_OLD = br"""<link rel="modulepreload" href="/upgrade/hub.js"><script>(function(){
 window.scoutFast=true;
 if(!document.documentElement.classList.contains('scout-boot'))return;
 var q=new URLSearchParams(location.search),h=location.hash,e={};if(q.has('token'))return;
@@ -5622,12 +5622,47 @@ if(s&&s!=='all'&&/^[a-z0-9]{2,12}$/.test(s)){ask(s==='cs2'?'board':'board?sport=
 window.scoutEarly=function(p){var x=e[p];delete e[p];return x&&Date.now()<x.end?x.r:null;};
 })();</script>"""
 
+# board-instant 1222. scoutFlags tells the page's scripts which of its switches are on. With SCOUT_BOARD_FIRST the small first page of the
+# board (/api/upgrade/board-first, board_first.py) is asked for right after the sign-in answer, the whole board after it at low priority;
+# "#/board" with no sport (and the first run's ?welcome=1) opens All, whose first page comes from the sports' packs in one answer.
+_FAST_ASKS = _FAST_OLD[_FAST_OLD.index(b"var m=/^#"):_FAST_OLD.index(b"window.scoutEarly=")]
+_FAST_IMG = _FAST_ASKS[_FAST_ASKS.index(b"window.scoutEarlyImg="):_FAST_ASKS.rindex(b"}")]      # the picture list, asked for beside the board
+_FIRST_ASKS = br"""var m=/^#(?:\/|scout\/)board(?:\?(.*))?$/.exec(h),s=null,b;
+if(!q.has('player')){if(m){b=new URLSearchParams(m[1]||'');s=b.get('welcome')==='1'?'all':b.get('sport')||'all';}
+else if(!h||/^#board(?:\/(?:all|prizepicks|underdog))?$/.test(h))s=location.pathname==='/'?'cs2':location.pathname==='/lol'?'lol':null;}
+if(s&&/^[a-z0-9]{2,12}$/.test(s)){ask('board-first?sport='+s);if(s!=='all'){ask(s==='cs2'?'board':'board?sport='+s,1);""" + _FAST_IMG + b"""}}
+"""
+
+
+def _switch(name):
+    return os.environ.get(name, "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def head_first_on():
+    """SCOUT_HEAD_FIRST (default on): the loading veil and the early asks sit before every style sheet, so they do not wait for one.
+    "0" = at the end of the head, as before. The sheets keep their places and order either way."""
+    return _switch("SCOUT_HEAD_FIRST")
+
+
+def page_flags():
+    """(first page of the board, its pictures, the other sports when idle): SCOUT_BOARD_FIRST, SCOUT_FACES_FIRST, SCOUT_SPORTS_IDLE."""
+    return tuple(_switch(k) for k in ("SCOUT_BOARD_FIRST", "SCOUT_FACES_FIRST", "SCOUT_SPORTS_IDLE"))
+
+
+def fast_head(flags):
+    flags = tuple(int(bool(x)) for x in flags)
+    out = _FAST_OLD.replace(b"window.scoutFast=true;\n", b"window.scoutFast=true;\nwindow.scoutFlags={first:%d,faces:%d,idle:%d};\n" % flags, 1)
+    return out.replace(_FAST_ASKS, _FIRST_ASKS, 1) if flags[0] else out
+
+
+FAST_HEAD = fast_head((1, 1, 1))
+
 
 def upgrade_page(body, name):
     """The upgraded copy of a member page. Memoised per page OBJECT, as sports_nav is: send_shared caches the ETag + gzip by body
     identity, so a fresh copy per request would recompress the page every time."""
     tokens, lazy = ui_tokens_on(), name == "cs2" and classic_lazy_on()
-    tokens = (tokens, ui_next_default(), fast_pages_on())   # the memo key carries the design switches and SCOUT_FAST_PAGES
+    tokens = (tokens, ui_next_default(), fast_pages_on(), head_first_on(), page_flags())   # the memo key carries every page switch
     hit = _UPGRADE_MEMO.get((id(body), name, tokens, lazy))
     if hit is not None and hit[0] is body:
         return hit[1]
@@ -5638,9 +5673,26 @@ def upgrade_page(body, name):
         return _upgrade_build(body, name, tokens, lazy)
 
 
+_VIEWPORT = re.compile(rb'<meta name="viewport"[^>]*>')
+_LATE_FONT = (b"const f=document.createElement('link');", b"document.head.appendChild(f);")
+_LATE_SHEETS = (b"window.scoutStylesReady=", b"})));\n")
+
+
+def _split_head(head):
+    """(what must run first, what must stay after the page's own sheets) of the veil block: the style sheets it adds keep their place in
+    the cascade, so nothing looks different; only the veil, its timer and the page's design choice move up."""
+    def cut(marks):
+        a = head.index(marks[0])
+        return head[a:head.index(marks[1], a) + len(marks[1])]
+    font, sheets = cut(_LATE_FONT), cut(_LATE_SHEETS)
+    return (head.replace(font, b"", 1).replace(sheets, b"window.scoutNext=NEXT;\n", 1),
+            b"<script>\n(function(){\nconst NEXT=window.scoutNext;if(NEXT){" + font + b"}\n" + sheets + b"})();\n</script>")
+
+
 def _upgrade_build(body, name, tokens, lazy):
     # Runs in the head, before the original board can paint. Classic keeps its
     # tools and renderers; a failed workspace load always releases the page.
+    page = body
     head = br'''<style>
 html.scout-boot body{visibility:hidden!important}
 html.scout-boot{background:#101215}
@@ -5666,18 +5718,23 @@ const link=document.createElement('link');link.rel='stylesheet';link.href=href;l
 </script>'''
     tail = f'<script src="/upgrade/upgrade.js" data-page="{name}"></script>'.encode()
     mark = f'<html data-upgrade="{name}" '
-    tokens, nxt, fast = (tuple(tokens) + (False, False))[:3] if isinstance(tokens, tuple) else (tokens, False, False)
-    key = (id(body), name, (tokens, nxt, fast), lazy)
+    key = (id(body), name, tokens, lazy)
+    tokens, nxt, fast, early, flags = tokens
     if nxt:                                             # UI_NEXT=1 only: the redesign is the default; one literal flips
         head = head.replace(b"(false/*UI_NEXT*/&&", b"(true/*UI_NEXT*/&&", 1)
     if tokens:                                          # flag on only: the token sheet joins the two hub sheets, nothing else moves
         head = head.replace(b"html.scout-boot{background:#101215}", b"html.scout-boot{background:#080808}", 1)
         head = head.replace(b"['/upgrade/upgrade.css','/upgrade/hub.css']", b"['/upgrade/upgrade.css','/upgrade/hub.css','" + UI_TOKENS_ROUTE.encode() + b"']", 1)
         mark += 'data-ui-tokens="1" '
-    if fast:
-        head += FAST_HEAD
+    fast = fast_head(flags) if fast else b""
     i, j = body.rfind(b"</head>"), body.rfind(b"</body>")
     out = body
+    v = _VIEWPORT.search(body, 0, max(i, 0)) if early else None
+    if v and i < j:                                     # board-instant 1222: the veil and the asks first, the sheets where they were
+        top, head = _split_head(head)
+        body, i, j = body[:v.end()] + top + fast + body[v.end():], i + len(top) + len(fast), j + len(top) + len(fast)
+    else:
+        head += fast
     if 0 <= i < j:                                      # a page without its markers goes out as it is
         k = body.find(b"<body", i)
         k = body.find(b">", k) + 1 if 0 <= k < j else 0
@@ -5688,7 +5745,7 @@ const link=document.createElement('link');link.rel='stylesheet';link.href=href;l
         out = out.replace(b"<html ", mark.encode(), 1)
     if len(_UPGRADE_MEMO) > 16:                         # a handful of pages; old versions drop when a file changes
         _UPGRADE_MEMO.clear()
-    _UPGRADE_MEMO[key] = (body, out)
+    _UPGRADE_MEMO[key] = (page, out)
     return out
 
 
@@ -8332,6 +8389,10 @@ if __name__ == "__main__":
     # speed-1222 (SCOUT_BOARD_READY): the NBA / NFL answers stay made in the background, from the first second after a start
     threading.Thread(target=__import__("workspace_ready").warm_forever, args=(sys.modules[__name__], __import__("workspace_api")._league_board),
                      daemon=True, name="board-ready-warm").start()
+    # board-instant 1222 (SCOUT_BOARD_WARM_BOOT): one pass that makes the boards and their small first pages, one sport at a time, so the
+    # first member after a deploy does not wait for them. No outside read, no picture download; "0" = the thread ends at once.
+    threading.Thread(target=__import__("board_first").warm_boot, args=(sys.modules[__name__], __import__("workspace_api")._first_board),
+                     daemon=True, name="board-first-warm").start()
     threading.Thread(target=__import__("workspace_api").autobuild_warm_forever, args=(sys.modules[__name__],), daemon=True, name="autobuild-warm").start()
     # potd-1 (SCOUT_POTD): the Pick of the Day pass - chooses, freezes and settles each sport's POTD from the boards' own snapshots,
     # every few minutes, never on a member request (the route reads the frozen store only). Off = the thread idles.

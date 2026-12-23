@@ -94,7 +94,7 @@
     if (SESSION.changed) throw accountChanged();
     if (SESSION.ended) throw sessionError();
     // These two shared GETs can wait for a cold build. Price age checks still use the original timestamps.
-    const pre = body === undefined && path === "me" ? await early(path) : null;
+    const pre = body === undefined ? path === "me" ? await early(path) : path === "state" && PREFS.r ? await takePrefs() : null : null;
     const priceRead = body === undefined && (path === "market-tools" || path === "auto-slips");
     const timeout = path.startsWith("sport-lines?") ? 7000 : priceRead ? 30000 : 15000;
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeout), headers = TOKEN ? { "X-Admin-Token": TOKEN } : {};
@@ -116,13 +116,30 @@
       try { doc = await r.json(); } catch (e) { if (priceRead && r.ok) throw e; }
       if (SESSION.changed || (expected && (expected !== R.me?.member ||
           (r.status === 409 && doc?.error === "account_changed") ||
-          (r.ok && doc?.member != null && doc.member !== expected)))) throw accountChanged();
+          (r.ok && doc?.member != null && doc.member !== expected)))) { firstClear(); throw accountChanged(); }
       if (!r.ok) {
+        if (r.status === 401 || r.status === 403) firstClear();
         const err = await failed(r.status, doc);
         throw distinct || path.startsWith("sport-lines?") ? withRetryTime(r, err) : err;
       }
+      if (path === "me") askPrefs(doc?.member);
       return doc;
     } finally { if (path === "slip-advice") adviceReads.delete(ctl); clearTimeout(t); }
+  }
+  /* board-first-1222: the first read of the account's own settings leaves the moment /me names the member, not after the hub is built, so
+     the early first page is drawn by those settings (hidden apps, own order, saved sort) or not at all. The same one request, earlier */
+  const PREFS = { r: null, asked: false };
+  function askPrefs(member) {
+    if (PREFS.asked || !FIRST_ON || typeof member !== "string") return;
+    PREFS.asked = true;
+    PREFS.r = fetch(API + "state", { credentials: "same-origin", redirect: "error", headers: { "X-Upgrade-Member": member } }).then((r) => r.ok ? { r, member } : null, () => null);
+    setTimeout(() => { PREFS.r = null; }, 10000);
+  }
+  async function takePrefs() {
+    const p = PREFS.r;
+    PREFS.r = null;
+    const a = await Promise.race([p, new Promise((res) => setTimeout(res, 8000))]);
+    return a && a.member === R.me?.member ? a.r : null;           /* failed, slow or not this member: asked again as before */
   }
   async function api(path, body, keepalive) {                     /* a read told to wait by a busy server tries again; a press never repeats here */
     for (let i = 0; ; i++) {
@@ -249,17 +266,21 @@
   const sportKey = (ev, pkey, stat, period, line, book) => [ev, pkey, stat, period, Number(line), book].join("|");
   /* a board read sends back the ETag of the copy it holds: an unchanged board answers 304 with no body (audit 2026-11-04, polling).
      Its own path, so a 304 is never an error and the browser cache never adds a second copy. A busy server is retried as api() does. */
-  async function boardRead(path, etag) {
+  async function boardRead(path, etag, hold) {
     for (let i = 0; ; i++) {
       if (SESSION.ended) throw sessionError();                        /* signed out mid-visit: the board poll stops asking */
       const pre = !etag && i === 0 ? await early(path) : null;
-      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000), headers = Object.assign(TOKEN ? { "X-Admin-Token": TOKEN } : {}, etag ? { "If-None-Match": etag } : {});
+      const ctl = new AbortController(), headers = Object.assign(TOKEN ? { "X-Admin-Token": TOKEN } : {}, etag ? { "If-None-Match": etag } : {});
+      let t = setTimeout(() => ctl.abort(), 15000);
       try {
         const r = pre || await fetch(API + path, { signal: ctl.signal, credentials: "same-origin", headers, cache: "no-store" });
         if (r.status === 304 && etag) return { same: true };
+        const wait = r.ok && hold ? hold() : null;                     /* board-first-1222: the first cards are on screen before the long parse */
+        if (wait) { clearTimeout(t); await wait; t = setTimeout(() => ctl.abort(), 15000); }
         let doc = null;
         try { doc = await r.json(); } catch (e) { doc = null; }
         if (!r.ok) {
+          if (r.status === 401 || r.status === 403) firstClear();
           const err = await failed(r.status, doc);
           throw withRetryTime(r, err);
         }
@@ -271,6 +292,170 @@
     }
   }
   document.addEventListener('scout-board-subscribed', () => Object.keys(R.boards).forEach(publishBoard));
+  /* ---- board-first-1222 (owner 2026-12-22: "the whole board should be loaded soon as the app/site is loaded"; SCOUT_BOARD_FIRST, read as
+     window.scoutFlags.first; SCOUT_FAST_PAGES=0 turns it off too). A small real piece of the finished board - every line of the props on page 1 -
+     arrives with /me, long before the full board. The hub draws it only when it can prove it is its own page 1 (upgrade-hub.js firstProof);
+     the full board then replaces it in place. Held in this page's memory only: never stored, dropped at its own `until`, when a game in it starts,
+     and on any 401 / 403, sign-out or other member. It sits beside the board's own indexes (R.boards[s].first, never .recs), so slips,
+     Auto-build, alerts, the bell and counts read what they always read: nothing until the full board is here. ---- */
+  const FIRST_ON = window.scoutFast === true && !TOKEN && !!(window.scoutFlags && window.scoutFlags.first);
+  const FIRST = { packs: new Map(), busy: new Map(), asked: new Map(), holds: new Map(), gen: 0, off: false, timer: 0 };
+  const FIRST_PAINT_MS = 4000, FIRST_FACES_MS = 1500;
+  const firstValid = (p) => !!p && serverNow() < p.until && p.starts.every((e) => !started({ event: e }));
+  function firstPack(sport, doc) {                                 /* one sport's document, checked by the full board's own rules; null = not usable */
+    const f = isObj(doc) && isObj(doc.first) ? doc.first : null;
+    if (!f || f.v !== 1 || doc.sport !== sport || !own(R.boards, sport) && !/^[a-z0-9]{2,12}$/.test(sport) || !Array.isArray(doc.records) || !(Number(f.until) > 0) ||
+        !Number.isInteger(f.counts?.players) || !Number.isInteger(f.counts?.lines) || (doc.records.length ? !["edge", "start"].includes(f.sort) : f.counts.players !== 0)) return null;
+    const ix = indexBoard(sport, doc);
+    if (ix.invalid || ix.recs.size !== doc.records.length) return null;
+    const starts = [...new Map(doc.records.map((r) => [[r.event.id, r.event.status, r.event.start_utc, r.event.lock_utc].join(), r.event])).values()];
+    return { ...ix, sport, f, more: isObj(f.more) ? f.more : {}, starts, until: Number(f.until) * 1000, landed: Date.now(), feeds: doc.feeds || {}, coverage: doc.coverage || null, omitted: doc.omitted || null };
+  }
+  /* asks for one pack (or "all"), or takes the one the page head asked for. now = for the board on screen; false = ahead of a tap (idle) */
+  function firstAsk(sport, now = true) {
+    if (!FIRST_ON || FIRST.off || SESSION.ended || SESSION.changed) return Promise.resolve(false);
+    const going = FIRST.busy.get(sport);
+    if (going) return going;
+    if (now && Date.now() - (FIRST.asked.get(sport) || 0) < 60000) return Promise.resolve(false);     /* no usable copy a moment ago: the full board is on its way */
+    const gen = FIRST.gen, path = "board-first?sport=" + encodeURIComponent(sport);
+    FIRST.asked.set(sport, Date.now());
+    const p = (async () => {
+      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);
+      try {
+        const head = window.scoutEarly ? window.scoutEarly(path) : null;
+        const r = head ? await head : await fetch(API + path, Object.assign({ signal: ctl.signal, credentials: "same-origin", cache: "no-store" }, now ? {} : { priority: "low" }));
+        if (!r) return false;
+        if (r.status === 401 || r.status === 403) { firstClear(); return false; }
+        if (r.status === 404) FIRST.off = true;                    /* switched off on the server: never asked again in this visit */
+        if (!r.ok) return false;
+        noteServerTime(r);
+        const doc = await r.json();
+        if (gen !== FIRST.gen || SESSION.ended || SESSION.changed || !isObj(doc)) return false;
+        const got = sport === "all" ? (isObj(doc.packs) ? Object.entries(doc.packs) : []) : [[sport, doc]];
+        let any = false;
+        for (const [s, d] of got) {
+          const b = own(R.boards, s) ? R.boards[s] : null;
+          if (b && b.at && !b.error) continue;                      /* the full board is already here */
+          const pack = firstPack(s, d);
+          if (!pack) continue;
+          any = true;
+          FIRST.packs.set(s, pack);
+          if (isObj(pack.f.pics)) {
+            (window.scoutFirstPics = window.scoutFirstPics || {})[s] = pack.f.pics;
+            document.dispatchEvent(new CustomEvent("scout-first-pics", { detail: { sport: s, now } }));
+          }
+        }
+        firstWatch();
+        return any;
+      } catch (e) { return false; }                                /* the board loads as it always did */
+      finally { clearTimeout(t); FIRST.busy.delete(sport); }
+    })();
+    FIRST.busy.set(sport, p);
+    return p;
+  }
+  function firstDoc(sport) {
+    const p = FIRST.packs.get(sport);
+    if (!p || !R.me?.member || !R.me.sports?.[sport] || SESSION.ended || SESSION.changed) return null;
+    if (firstValid(p)) return p;
+    FIRST.packs.delete(sport);
+    return null;
+  }
+  function firstSeed(sport) {
+    const b = R.boards[sport];
+    if (!b || b.at || b.error || b.publishing) return false;
+    if (b.early) return true;
+    const p = firstDoc(sport);
+    if (!p) return false;
+    p.shown = new Promise((done) => { p.painted = done; });
+    Object.assign(b, { early: true, etag: null, first: p, hurry: false });
+    if (isObj(p.f.hits)) R.hits = Object.assign({}, p.f.hits, R.hits);
+    publishBoard(sport);
+    return true;
+  }
+  /* the short copy leaves the board. A read that already failed is then the failed first read it always was */
+  function firstDrop(sports) {
+    let any = false;
+    for (const s of sports) {
+      FIRST.packs.delete(s);
+      const b = R.boards[s];
+      if (!b?.early) continue;
+      any = true;
+      Object.assign(b, { early: false, first: null });
+      if (b.refreshFailed) { b.error = true; b.at = b.at || Date.now() - BOARD_KEEP; }
+      FIRST.holds.get(s)?.();
+      publishBoard(s);
+    }
+    return any;
+  }
+  function firstClear() {                                          /* access gone or not this member's: nothing of a pack is left in the page */
+    if (!FIRST_ON) return;
+    FIRST.gen++;
+    FIRST.packs.clear();
+    delete window.scoutFirstPics;
+    const any = firstDrop(Object.keys(R.boards));
+    R.first.changed?.(any);
+  }
+  function firstWatch() {                                          /* each pack goes at its own time, also one already on screen */
+    clearTimeout(FIRST.timer);
+    const live = [...FIRST.packs.values(), ...Object.values(R.boards).map((b) => b.first).filter(Boolean)];
+    if (!live.length) return;
+    const next = Math.min(...live.map((p) => Math.min(p.until - serverNow(), ...p.starts.map((e) => Date.parse(e.lock_utc || e.start_utc) - Date.now()).filter((n) => n > 0))));
+    FIRST.timer = setTimeout(firstSweep, Math.max(50, Math.min(2147480000, next + 5)));
+  }
+  function firstSweep() {
+    for (const [s, p] of FIRST.packs) if (!firstValid(p)) FIRST.packs.delete(s);
+    if (firstDrop(Object.keys(R.boards).filter((s) => R.boards[s].early && !firstValid(R.boards[s].first)))) R.first.changed?.(true);
+    firstWatch();
+  }
+  /* the full board's answer waits, unread, until the first cards are painted and their pictures are in (or a press needs it) */
+  function firstHold(sport) {
+    const b = R.boards[sport];
+    if (!b || !b.early && !b.soon || b.hurry || document.hidden) return null;
+    return new Promise((res) => {
+      let t = 0;
+      const done = () => { clearTimeout(t); if (FIRST.holds.get(sport) === done) FIRST.holds.delete(sport); res(); };
+      FIRST.holds.set(sport, done);
+      t = setTimeout(done, FIRST_PAINT_MS);
+      Promise.resolve(b.soon).then(() => b.first?.shown).then(() => {
+        if (!b.early) return done();
+        clearTimeout(t); t = setTimeout(done, FIRST_FACES_MS);
+        Promise.resolve(window.scoutFacesSettled).then(done, done);
+      });
+    });
+  }
+  /* the first page is about to be drawn: a board answer that lands in between waits too. Returns the call that ends it */
+  function firstSoon(sports) {
+    let go;
+    const p = new Promise((done) => { go = done; }), list = sports.map((s) => R.boards[s]).filter(Boolean);
+    list.forEach((b) => { b.soon = p; });
+    return () => { list.forEach((b) => { if (b.soon === p) b.soon = null; }); go(); };
+  }
+  function firstPainted(sports) {                                  /* after the frame that shows them */
+    const on = sports.map((s) => R.boards[s]?.first).filter((p) => p?.painted);
+    if (!on.length) return;
+    const go = () => on.forEach((p) => p.painted());
+    requestAnimationFrame(() => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); go(); }; c.port2.postMessage(0); });
+  }
+  function firstHurry(sports) {
+    for (const s of sports) if (R.boards[s]?.early) { R.boards[s].hurry = true; FIRST.holds.get(s)?.(); }
+  }
+  async function firstFull(sport) {                                /* resolves when the full board is applied (true) or could not be read (false) */
+    const list = (sport === "all" ? Object.keys(R.boards) : [sport]).filter((s) => R.boards[s]?.early);
+    firstHurry(list);
+    await Promise.all(list.map((s) => loadBoard(s)));
+    return list.every((s) => R.boards[s].at && !R.boards[s].error);
+  }
+  R.first = { on: () => FIRST_ON && !FIRST.off, doc: firstDoc, seed: firstSeed, full: firstFull, clear: firstClear, ask: firstAsk, drop: firstDrop, soon: firstSoon, painted: firstPainted, hurry: firstHurry, changed: null };
+  if (FIRST_ON) {
+    document.addEventListener("scout:session-ended", firstClear);
+    window.addEventListener("pagehide", firstClear);                /* a page kept for Back never comes back with an early board */
+    document.addEventListener("visibilitychange", () => { if (document.hidden) firstHurry(Object.keys(R.boards)); else firstSweep(); });
+    /* the pack the page head asked for, taken now: its pictures start before the hub is there. The same addresses as server.FAST_HEAD */
+    const q = new URLSearchParams(location.search), h = location.hash, m = /^#(?:\/|scout\/)board(?:\?(.*))?$/.exec(h);
+    const at = new URLSearchParams(m?.[1] || ""), s = q.has("player") ? null : m ? at.get("welcome") === "1" ? "all" : at.get("sport") || "all"
+      : !h || /^#board(?:\/(?:all|prizepicks|underdog))?$/.test(h) ? { "/": "cs2", "/lol": "lol" }[location.pathname] : null;
+    if (s && /^[a-z0-9]{2,12}$/.test(s)) firstAsk(s);
+  }
   async function loadBoard(sport, force) {
     const b = R.boards[sport];
     if (b.publishing) return b;
@@ -287,7 +472,7 @@
     if (!force && !b.error && !b.refreshFailed && Date.now() - b.at < BOARD_KEEP) return b;
     const readOnce = async () => {
       try {
-        const read = await boardRead(sport === "cs2" ? "board" : "board?sport=" + sport, b.at && !b.error ? b.etag : null);
+        const read = await boardRead(sport === "cs2" ? "board" : "board?sport=" + sport, b.at && !b.error ? b.etag : null, () => firstHold(sport));
         if (read.same) {
           Object.assign(b, { at: Date.now(), error: false, refreshFailed: false, retry: Boolean(b.coverage?.quote_only) });
           return b;
@@ -300,22 +485,7 @@
           throw new Error("Incomplete board");
         // Validate a whole replacement before retiring the previous indexes and ETag.
         // A malformed line cannot poison the other cards or become an empty slate.
-        let invalid = 0;
-        Object.entries(doc.platforms || {}).forEach(([p, v]) => { if (!own(PLATFORMS, p)) PLATFORMS[p] = v; });
-        const recs = new Map(), props = new Map(), keys = new Map();
-        doc.records.forEach((r) => {
-          if (r?.exchange_only) return; // Never index a display-only contract as an ordinary offer.
-          if (!r || r.sport !== sport || !r.offer?.platform || r.offer.offer_id == null ||
-              !r.event || !r.player || !r.market || !r.state || !r.scout || !r.history) {
-            invalid++; return;
-          }
-          recs.set(offerKey(r.offer.platform, r.offer.offer_id), r);
-          keys.set(sportKey(r.event.id, r.player.key, r.market.stat, r.market.period, r.offer.line, r.offer.platform), r);
-          const k = propKey(r);
-          if (!props.has(k)) props.set(k, []);
-          props.get(k).push(r);
-        });
-        props.forEach((l) => l.sort((a, b2) => a.offer.line - b2.offer.line));
+        const { recs, props, keys, invalid } = indexBoard(sport, doc);
         if (invalid && !recs.size) throw new Error("No usable rows");
         // Supplemental exchange strikes travel outside records. Keep them out of
         // prop/sibling, card, slip and search indexes and out of publishBoard.
@@ -326,10 +496,14 @@
         const comparisonRows = R.me?.features?.exchange_filters === true &&
           Array.isArray(doc.comparison_rows) && doc.comparison_rows.length <= 4096 ? doc.comparison_rows : [];
         Object.assign(b, { at: Date.now(), etag: invalid ? null : read.etag, invalid, exchangeRows, novigRows, comparisonRows,
-          retry: Boolean(invalid || doc.coverage?.quote_only), refreshFailed: false, recs, props, keys, feeds: doc.feeds || {}, coverage: doc.coverage || null, omitted: doc.omitted || null, error: false });   /* audit-nbacap-1210: rows the row cap left out, counted */
+          retry: Boolean(invalid || doc.coverage?.quote_only), refreshFailed: false, recs, props, keys, feeds: doc.feeds || {}, coverage: doc.coverage || null, omitted: doc.omitted || null, error: false, early: false, first: null });   /* audit-nbacap-1210: rows the row cap left out, counted */
       } catch (e) {
         const temporary = !(e instanceof ApiError) || e.status >= 500 || e.status === 408 || e.status === 429;
         if (temporary && e?.retryAt > Date.now()) b.retryAt = e.retryAt;
+        /* board-first-1222: the short copy on screen follows the rule below for rows already read (shown while recent, read-only, tried
+           again); it goes at once when access failed or its own time is over */
+        if (b.early && temporary && firstValid(b.first)) { b.refreshFailed = true; b.retry = true; b.error = false; return b; }
+        if (b.early) { b.early = false; b.first = null; }
         // One transient refresh cannot relabel fresh rows as gone. No TTL or
         // quote timestamp is ever reset on failure. Access errors fail closed.
         const age = Date.now() - b.at;
@@ -366,6 +540,25 @@
     })();
     return b.busy;
   }
+  function indexBoard(sport, doc) {
+    let invalid = 0;
+    Object.entries(doc.platforms || {}).forEach(([p, v]) => { if (!own(PLATFORMS, p)) PLATFORMS[p] = v; });
+    const recs = new Map(), props = new Map(), keys = new Map();
+    doc.records.forEach((r) => {
+      if (r?.exchange_only) return; // Never index a display-only contract as an ordinary offer.
+      if (!r || r.sport !== sport || !r.offer?.platform || r.offer.offer_id == null ||
+          !r.event || !r.player || !r.market || !r.state || !r.scout || !r.history) {
+        invalid++; return;
+      }
+      recs.set(offerKey(r.offer.platform, r.offer.offer_id), r);
+      keys.set(sportKey(r.event.id, r.player.key, r.market.stat, r.market.period, r.offer.line, r.offer.platform), r);
+      const k = propKey(r);
+      if (!props.has(k)) props.set(k, []);
+      props.get(k).push(r);
+    });
+    props.forEach((l) => l.sort((a, b2) => a.offer.line - b2.offer.line));
+    return { recs, props, keys, invalid };
+  }
   // Notify subscribers only after the page has accepted or rejected the response.
   // No subscriber (including the main layout) can hold the board's request lock.
   function publishBoard(sport) {
@@ -374,7 +567,7 @@
     b.publishing = true;
     try {
       document.dispatchEvent(new CustomEvent('scout-board-committed', {detail: {
-        sport, records: b.error || b.refreshFailed ? null : b.recs
+        sport, records: b.error || b.refreshFailed ? null : b.early ? b.first.recs : b.recs, ...(b.early ? { early: true } : {})
       }}));
     } finally {
       b.publishing = false;
@@ -399,13 +592,13 @@
   }
   /* the shared pass has not reached this CS2 row yet (it fills a slice per request): a quiet placeholder, never a dash */
   const hitsPending = (rec) => {
-    if (rec.sport === "dota") return !rec.player.source_id && !!R.boards.dota?.feeds?.[rec.offer.platform]?.history_pending;
+    if (rec.sport === "dota") return !rec.player.source_id && !!(R.boards.dota?.first || R.boards.dota)?.feeds?.[rec.offer.platform]?.history_pending;
     if (rec.sport !== "cs2") return false;
     const saved = R.hits[offerKey(rec.offer.platform, rec.offer.offer_id)];
     return (!R.hitsAt || !R.hitsComplete) && !(saved && saved.line === rec.offer.line);
   };
   /* an extra book's line (Sleeper, Dabble) sits with the board's lines of that player and market, first, so its card can switch between them */
-  const siblings = (rec) => { const b = R.boards[rec.sport].props.get(propKey(rec)) || []; return rec.extra ? [rec, ...b.filter((x) => x !== rec)] : (b.length ? b : [rec]); };
+  const siblings = (rec) => { const b = R.boards[rec.sport].props.get(propKey(rec)) || R.boards[rec.sport].first?.props.get(propKey(rec)) || []; return rec.extra ? [rec, ...b.filter((x) => x !== rec)] : (b.length ? b : [rec]); };
   /* v3 HLTV only (the v3 player script marks the page: data-hltv-only): a CS2 row's L10 is the shared pass's HLTV count (/hits l10, the same series the
      card counts), never the board's saved L10 (BO3.gg + HLTV) - so the row's L5 / L10 / L20 come from one series and match the card */
   const hltvL10 = (rec) => rec.sport === "cs2" && !rec.extra && document.documentElement.dataset.hltvOnly === "cs2";   /* an extra book's line (not in /hits) keeps its own counts */
@@ -607,7 +800,7 @@
   const gaBlocked = (r) => gaGuards() && gaRow(r);
   function addRefusal(rec, side) {
     if (rec.scout?.ga && rec.slip_ok === false && rec.manual_track !== true) return 'Model grade only. This line is excluded from slips.';
-    if (R.boards[rec.sport]?.refreshFailed || R.boards[rec.sport]?.error)
+    if (R.boards[rec.sport]?.refreshFailed || R.boards[rec.sport]?.error || R.boards[rec.sport]?.early)
       return "Rechecking this line. Try again when the board reconnects.";
     if (rec.inventory_only) return 'Line for research only. No tracked slip for this market.';
     if (rec.scout?.chance_withheld && (rec.sport === 'soccer' || rec.sport === 'tennis'))

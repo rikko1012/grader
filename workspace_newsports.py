@@ -69,6 +69,18 @@ _INVENTORY_LOCK = threading.Lock()
 _INVENTORY = {}
 
 
+def me_nowait():
+    """SCOUT_ME_NOWAIT (default on; "0" = as before): /me does not wait up to 1.5 s for a sport whose kept copy can be shown."""
+    return os.environ.get("SCOUT_ME_NOWAIT", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _inventory_done(sport, future):
+    """A finished read nobody waits for leaves the table (its result would keep an old board in memory)."""
+    with _INVENTORY_LOCK:
+        if _INVENTORY.get(sport) is future:
+            del _INVENTORY[sport]
+
+
 def inventory(srv, sports, budget=1.5):
     from concurrent.futures import wait
     reads, listed = {}, set()
@@ -82,11 +94,20 @@ def inventory(srv, sports, budget=1.5):
             if visible(sport):
                 listed.add(sport)
             continue
+        shown = me_nowait() and snap is not None and visible(sport)
         with _INVENTORY_LOCK:
             future = _INVENTORY.get(sport)
-            if future is None or future.done():
+            started = future is None or future.done()
+            if started:
                 future = _INVENTORY_POOL.submit(snapshot,srv,sport)
                 _INVENTORY[sport] = future
+        if shown:
+            # The same test as after the timeout below, made before the wait: a tab with an open, in-date offer is listed now and its
+            # copy is read again behind this answer. Not a retry: the member already has the tab.
+            listed.add(sport)
+            if started:
+                future.add_done_callback(lambda f, s=sport: _inventory_done(s, f))
+        else:
             reads[sport] = future
     if not reads:
         return listed, False
