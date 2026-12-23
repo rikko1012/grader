@@ -6183,6 +6183,11 @@ class Handler(BaseHTTPRequestHandler):
                                        "offer_controls": live_offer_controls.status(),
                                        "commit": os.environ.get("RENDER_GIT_COMMIT", "")[:40],
                                        **({"sports_transport": ws_.transport_status()} if ws_ and hasattr(ws_, "transport_status") else {})})
+            if u.path == "/health/watch":                # sw-1: what is wrong right now, in fixed words, from memory (site_watch.public);
+                import site_watch                        # the GitHub look reads it. SCOUT_SITE_WATCH=0 = {"on": false}
+                if q.get("from") == "outside":
+                    site_watch.note_outside()
+                return self.send(200, site_watch.public(time.time() - STATS["since"]), headers={"Cache-Control": "no-store"})
             if u.path.rstrip("/") in OFFER_PATHS:        # the win-back link: the landing's own bytes for every visitor
                 if self._v3_on():
                     return self.send_shared(("page", "landing", "v3"), 200, landing_v3_page(), "text/html; charset=utf-8", keep=600)
@@ -6545,6 +6550,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(st_, body_, "text/html; charset=utf-8")
             if u.path == "/admin/self_audit.json" and self.authed(q.get("token")):   # sa-1221: holds + last run, owner only
                 return self.send(200, __import__("self_audit").status(), headers={"Cache-Control": "no-store"})
+            if u.path in ("/admin/watch", "/admin/watch.json") and self.authed(q.get("token")):   # sw-1: the owner's status page
+                import site_watch
+                doc_ = site_watch.status(time.time() - STATS["since"])
+                if u.path.endswith(".json"):
+                    return self.send(200, doc_, headers={"Cache-Control": "no-store"})
+                return self.send(200, __import__("site_watch_page").page(doc_), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
             if u.path == "/admin/diagnostics" and self.authed(q.get("token")):
                 return self.send(200, (WEB / "diagnostics.html").read_bytes(), "text/html; charset=utf-8")
             if u.path in ("/admin/coverage", "/admin/coverage.json") and self.authed(q.get("token")):
@@ -8315,6 +8326,12 @@ if __name__ == "__main__":
     # sa-1221 self-audit (SCOUT_SELF_AUDIT, on unless "0"): the extreme-chance audit every 3 h on this service (never while the
     # sports scheduler runs grades-daily / model-forward); a flagged row is held from members until an audit reads it clean
     __import__("self_audit").start(sys.modules[__name__], ready=lambda: WARM_START["finished"])
+    # sw-1 (SCOUT_SITE_WATCH, on unless "0"): the watch over both services: judges what they report about themselves every 5 minutes,
+    # repairs a hung LoL / Dota worker or a missed settling run (SCOUT_SITE_WATCH_REPAIR), keeps what is wrong in site_watch.json
+    try:
+        __import__("site_watch").start(sys.modules[__name__], ready=lambda: WARM_START["finished"])
+    except Exception:                                      # the watch never keeps the site from starting
+        traceback.print_exc()
     # lc-1: the CS2 / LoL letter containment check, its own thread (reads the stored P1 export and the LoL worker's
     # learning.json every 6 h; requests only read the cached state)
     letter_containment.start(sys.modules[__name__], DATA_DIR)

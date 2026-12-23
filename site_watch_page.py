@@ -69,14 +69,14 @@ def _verdict(doc, now):
     return "good", "Everything members see is working", said
 
 
-def _open(doc, now):
+def _open(doc, now, outside):
     out = []
     for p in sorted(doc["open"].values(), key=lambda p: p["since"]):
-        told = _ago(p.get("told"), now)
+        due = p.get("told")
         if p.get("good"):
             what = "Good again. It counts as over after three good looks in a row."
-        elif told:
-            what = f"You were told {told}."
+        elif due:                                       # GitHub sends it, so it is only said once GitHub has read it
+            what = f"You were told {_ago(due, now)}." if outside and outside >= due else "The message goes out at the next look from GitHub."
         else:
             what = "You get a message if it lasts."
         out.append(f'<div class="card {"good" if p.get("good") else "wrong"}"><b>{escape(p["text"])}</b>'
@@ -117,7 +117,7 @@ def page(doc, now=None):
         level, head, said = _verdict(doc, now)
         outside = _epoch(doc.get("outside_look_at"))
         body = (f'<div class="card verdict {level}" role="status"><i class="lamp" aria-hidden="true"></i><div><b>{escape(head)}</b>'
-                f'<span class="muted">{escape(said)}</span></div></div>{_open(doc, now)}'
+                f'<span class="muted">{escape(said)}</span></div></div>{_open(doc, now, outside)}'
                 f'<div class="groups">{"".join(_group(g, [r for r in doc["rows"] if r["group"] == g]) for g in GROUPS)}'
                 f'<section class="card log"><h2>Last repairs and messages <small>Repairs are {"on" if doc["repairs"] else "off"}</small></h2>'
                 f'{_log(doc["log"], now)}</section></div>'

@@ -1020,7 +1020,7 @@ def look(srv, now=None):
         # rows read from the site's checks count only when those checks are new: one reading is never taken for two
         news = {k: s for k, s in seen.items() if facts["checks_new"] or k not in SITE_ROWS}
         for kind, rid in update(st, news, now, mend):
-            lines.append((kind, rid, BY_ID[rid].wrong + (". You are told." if kind == "wrong" else ": this is over.")))
+            lines.append((kind, rid, BY_ID[rid].wrong + (". A message is due." if kind == "wrong" else ": this is over.")))
         st.update(looked_at=now, looks=st["looks"] + 1,
                   seen={k: [s.level, None if s.age_s is None else round(s.age_s), s.note] for k, s in seen.items()})
         _publish()

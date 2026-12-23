@@ -1,0 +1,41 @@
+name: Site watch
+# The half of the watch that runs on GitHub (scripts/site_watch_outside.py): looks at both services from outside, reads what the
+# watch inside the site says is wrong, opens one issue per problem (assigned to the owner, so GitHub mails them) and closes it when
+# it is over. It also starts the schedule keeper again when nobody runs it.
+# Started by the schedule keeper every 10 minutes. The push and the clock below are the second way in, for when the keeper is dead.
+# "Run workflow" with the box ticked sends one test message.
+# Off: repository variable SCOUT_SITE_WATCH=0 (this job), SCOUT_SITE_WATCH_REPAIR=0 (its repairs).
+on:
+  workflow_dispatch:
+    inputs:
+      drill:
+        description: 'Send one test message (it closes by itself at the next look)'
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+  schedule:
+    - cron: '*/15 * * * *'
+permissions:
+  contents: read
+  issues: write
+  actions: write
+concurrency:
+  group: site-watch
+  cancel-in-progress: false
+jobs:
+  look:
+    if: vars.SCOUT_SITE_WATCH != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Look, repair the keeper, tell the owner
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SCOUT_SITE_WATCH_REPAIR: ${{ vars.SCOUT_SITE_WATCH_REPAIR }}
+          DRILL: ${{ inputs.drill }}
+        run: python scripts/site_watch_outside.py
