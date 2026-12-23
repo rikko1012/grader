@@ -34,6 +34,7 @@ LASTS_S = 600
 MAX_OTHER = 24                                   # other rungs sent with a card, nearest to the main lines first
 OK_STATES = (None, "ok", "fresh", "ready", "live")
 EXCHANGES = ("novig", "kalshi", "polymarket")
+SAME_BOOK = {"kalshi_props": "kalshi"}           # a second feed of one exchange: one book on the card and in every count
 LEVEL = 0.3                                      # two sides further apart than this are a ladder rung, not a book's own line
 WIDE_ASK = 1.15                                  # an exchange whose two asks cost more than this together has no usable price
 
@@ -202,6 +203,12 @@ def _snapshot_rows(sport, recs, s):
             yield pk, x
 
 
+def _as_exchange(o, book):
+    """That feed's offer as the exchange's own: its contract prices are asks, under the exchange's rules (time limit, far rungs)."""
+    sides = {k: {"offered": (o.get(k) or {}).get("offered") is True, "ask": (o.get(k) or {}).get("price")} for k in ("over", "under")}
+    return dict(o, platform=book, **sides)
+
+
 def _extra_lines(srv, sport):
     """Every enabled extra book on this sport, from the shared copy its own tab reads (parsed once per build)."""
     for pid in bp.enabled_ids():
@@ -222,7 +229,11 @@ def _extra_lines(srv, sport):
                     if (r.get("event") or {}).get("status") == "started":
                         continue
                     o = r.get("offer") or {}
-                    x = line_of(r, _price_kind(pid, o), open_id=f"{sport}|{pid}|{o.get('offer_id')}", extra=True,
+                    oid = o.get("offer_id")
+                    if pid in SAME_BOOK:
+                        o = _as_exchange(o, SAME_BOOK[pid])
+                        r = dict(r, offer=o)
+                    x = line_of(r, _price_kind(pid, o), open_id=f"{sport}|{pid}|{oid}", extra=True,
                                 main=(r.get("market") or {}).get("line_type") != "alternate")
                     if not x:
                         continue

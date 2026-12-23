@@ -131,7 +131,7 @@
     var mine = model.mine ? model.mine() : [];
     return html(e.doc, {side: sideOn, track: ui.track, tracked: function (x, sd) {
       return mine.some(function (m) { return m.platform === x.book && m.nick === r.player.key && m.prop === r.market.stat && m.line === x.line && m.side.toLowerCase() === sd && m.match_slug === r.event.id && m.scope === r.market.period; });
-    }, id: [r.sport, r.offer.platform, r.offer.offer_id].join('|'), here: {book: r.offer.platform, line: r.offer.line},
+    }, id: [r.sport, r.offer.platform, r.offer.offer_id].join('|'), here: {book: r.offer.platform === 'kalshi_props' ? 'kalshi' : r.offer.platform, line: r.offer.line},
       now: model.now ? model.now() : Date.now(), all: !!ui.all, open: ui.open, odds: function (v) { return odds('decimal', v); }, logo: V.bookLogo || function () { return ''; }});
   };
   function track(t) {

@@ -168,6 +168,35 @@ def test_a_one_sided_ladders_main_line_is_the_one_the_other_books_use():
     assert cb.rank(xs, "under", NOW)[2]["line"] == 0.5
 
 
+def test_the_second_kalshi_feed_is_one_kalshi_and_a_far_contract_is_never_better(monkeypatch):
+    def row(oid, at, over, under):
+        side = lambda p: {"offered": True, "price": p, "payout": None}         # noqa: E731
+        return {"sport": "nba", "event": {"id": "e", "lock_utc": wb._iso(NOW + 9000)}, "player": {"key": "p", "name": "P"},
+                "market": {"stat": "points", "period": "full_game", "line_type": "standard"}, "scout": {},
+                "offer": {"platform": "kalshi_props", "platform_label": "Kalshi", "offer_id": oid, "line": at, "over": side(over),
+                          "under": side(under), "seen_at": wb._iso(NOW - 60)}}
+    rows = [row("a", 19.5, .52, .51), row("b", 29.5, .05, .97)]
+    body = json.dumps({"feed": {"state": "ok"}, "records": rows}).encode()
+    monkeypatch.setattr(cb.bp, "enabled_ids", lambda: ["kalshi_props"])
+    monkeypatch.setattr(wb, "board", lambda srv, sport, pid: (200, body))
+    pk = cb._key(rows[0])
+    fd, old = ln("fanduel", 20.5, 1.9, 1.9), ln("kalshi", 19.5, .5, .52, kind="exchange", pk="ask")
+
+    def lines(comparison):
+        cb._EXTRA.clear()
+        for name, got in (("_listing_records", []), ("_board_lines", [(pk, fd)]), ("_board", []), ("_snapshot_rows", []), ("_comparison_lines", comparison)):
+            monkeypatch.setattr(cb, name, lambda *a, got=got: got)
+        return cb.collect(None, "nba", [], {}, NOW)[pk]
+    xs = lines([(pk, old)])
+    assert {x["book"] for x in xs} == {"fanduel", "kalshi"} and len(xs) == 3           # 19.5 once, not once a feed
+    k = next(x for x in xs if x["book"] == "kalshi" and x["main"])
+    assert (k["line"], k["kind"], k["price_kind"], k["over"]["price"], k["id"]) == (19.5, "exchange", "ask", .52, "nba|kalshi_props|a")
+    assert cb.rank(xs, "over", NOW)[2]["line"] == 19.5 and cb.rank(xs, "under", NOW)[2]["line"] == 20.5
+    rows[:] = rows[1:]                                                      # only the far contract is left
+    body = json.dumps({"feed": {"state": "ok"}, "records": rows}).encode()
+    assert cb.rank(lines([]), "under", NOW)[2] is None                      # Under 29.5 at 97 cents is nobody's better line: nothing is said
+
+
 NODE = r"""
 const B=require(process.argv[1]);const odds=d=>d>=2?'+'+Math.round((d-1)*100):'\u2212'+Math.round(100/(d-1));
 const say=p=>B.say({over:{say:{kind:'price',line:.5,book:'fanduel',label:'FanDuel',books:['fanduel'],price:p}}},'over',{book:'x',line:.5},odds,()=>'');
