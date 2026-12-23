@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 import threading
+import time
 
 import pytest
 
@@ -15,9 +16,16 @@ import plans
 import server
 import whop_auth
 from tests.test_audit13_site import get, site  # noqa: F401
-from tests.test_upgrade_browser import browser  # noqa: F401
 from tests.test_upgrade_gate import env  # noqa: F401
 
+try:
+    from tests.test_upgrade_browser import browser  # noqa: F401
+except pytest.skip.Exception:                    # a job without Playwright still runs every test above the browser ones
+    @pytest.fixture
+    def browser():
+        pytest.skip("Playwright is not installed here")
+
+SAFARI_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1"
 APP_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 PropGraderApp/1.0"
 ELSEWHERE = {"weekly": "plan_4zOzRl7roBDFf", "monthly": "plan_8d2GVuU7671mD", "yearly": "plan_G9ohvBxAxCheT"}
 STATES = ("succeeded", "pending", "failed", "canceled", "unknown")
@@ -193,7 +201,16 @@ def test_the_owners_own_link_to_the_same_plan_is_used(site, monkeypatch):
     assert set(re.findall(r'data-whop href="([^"]+)"', html)) == {"https://whop.com/checkout/plan_4zOzRl7roBDFf?d2c=true"}
 
 
-def test_seven_hundred_people_at_once_share_nine_pages():
+def test_whops_script_is_asked_for_on_this_page_only(site):
+    asks = "cdn.whop.com/elements"
+    site.setattr(whop_auth, "enabled", lambda: True)                                       # as live, signed out
+    assert asks in page("/pay")[1]
+    for path in ("/pay/done?status=succeeded", "/tour", "/privacy", "/terms", "/"):
+        h = get(path)
+        assert h.code == 200 and asks not in h.wfile.getvalue().decode("utf-8"), path
+
+
+def test_seven_hundred_people_at_once_share_four_pages():
     get("/pay")                                                                            # the modules are loaded, as they are on the live server
     pay._render.cache_clear()
     asked = ["/pay?plan=weekly", "/pay?plan=monthly", "/pay?plan=yearly&from=app", "/pay/done?plan=monthly&status=succeeded&payment=pay_abcdef123"]
@@ -211,3 +228,284 @@ def test_seven_hundred_people_at_once_share_nine_pages():
     assert len(out) == 700 and {code for code, _, _ in out} == {200}
     assert len({(which, body) for _, which, body in out}) == 4                              # everybody got the same bytes
     assert pay._render.cache_info().misses == 4                                            # and each page was built once
+
+
+# ---------------------------------------------------------------------------------------------------- the page in a real browser, with a stand-in for Whop
+# Names from Whop's docs, read Dec 23, 2026 (elements 1.10.0): getting-started, appearance, checkout/overview and checkout/checkout.
+STAND_IN = """(() => {
+  const only = (what, given, known) => { for (const k of Object.keys(given || {})) if (!known.includes(k)) throw new Error(what + ' has no ' + k); };
+  const W = window.__whop = {forms: []};
+  window.WhopElements = g => {
+    only('WhopElements', g, ['appearance', 'locale', 'environment', 'toasts', 'skipPixel']);
+    only('appearance', g.appearance, ['theme', 'variables', 'classes']);
+    only('theme', g.appearance.theme, ['appearance', 'accentColor', 'grayColor', 'dangerColor', 'warningColor', 'successColor', 'infoColor']);
+    only('variables', g.appearance.variables, Object.keys(g.appearance.variables).filter(k => k.startsWith('--')));
+    only('classes', g.appearance.classes, DOCUMENTED);
+    W.global = g;
+    return {checkout: {create: o => {
+      only('checkout.create', o, ['plan', 'quantity', 'items', 'checkoutConfiguration', 'promoCode', 'affiliateCode', 'attribution', 'metadata', 'returnUrl', 'appearance', 'locale', 'onComplete', 'onLoadingChange']);
+      only('attribution', o.attribution, ['utmSource', 'utmMedium', 'utmCampaign', 'utmTerm', 'utmContent', 'trackingLinkId', 'funnelId', 'source', 'utm']);
+      if (window.__refuse) throw new Error('refused');
+      const form = {sent: JSON.parse(JSON.stringify(o)), done: o.onComplete, closed: false};
+      W.forms.push(form);
+      return {
+        create: (kind, e) => {
+          only('elements', {[kind]: 1}, ['checkout']);
+          only('checkout element', e, ['buyerEmail', 'lockBuyerEmail', 'defaultValues', 'onLoaderStart', 'onReady', 'onError']);
+          form.on = e;
+          return {mount: box => {
+            if (form.closed) throw new Error('mounted after destroy');
+            const f = form.frame = document.createElement('iframe');
+            f.allow = 'payment; publickey-credentials-get; clipboard-write';
+            f.style.cssText = 'display:block;width:100%;height:881px;border:0';
+            f.src = 'https://cdn.whop.com/elements/amber/checkout/checkout/en/index.html';
+            f.onload = () => { if (!form.closed && !window.__hold) e.onReady(); };
+            box.append(f);
+          }};
+        },
+        destroy: () => { form.closed = true; if (form.frame) form.frame.remove(); },
+      };
+    }}};
+  };
+})();""".replace("DOCUMENTED", json.dumps(["whop-" + n for n in (
+    "AddressFieldInput AddressFieldSelect AddressGroup AddressSearchInput CardFieldGroup CheckoutCollection CheckoutDetails CheckoutDetailsToggle "
+    "CheckoutItem CheckoutItemHeadline CheckoutPayButton CheckoutPhoneVerificationInput CheckoutPrice CheckoutPriceContext CheckoutPromoInput "
+    "CheckoutRequirementInput CheckoutSeller CheckoutSellerLogo CheckoutSummary CheckoutSummaryHead CheckoutTotal EmailInput PaymentFieldInput "
+    "PaymentMethods TaxIdInput TaxIdTypeSelect VerificationInput").split()]))
+WATCH = "window.__v = []; document.addEventListener('securitypolicyviolation', e => window.__v.push(e.effectiveDirective + ' ' + e.blockedURI));"
+FITS = """() => { const bad = [], W = document.documentElement.clientWidth;
+  if (innerWidth !== W) bad.push('zoomed out ' + innerWidth);
+  for (const e of [document.documentElement, document.body]) if (e.scrollWidth > W) bad.push(e.tagName + ' is ' + e.scrollWidth + ' wide');
+  for (const e of document.querySelectorAll('body *')) {
+    if (!e.checkVisibility({visibilityProperty: true}) || e.closest('.sr,.grain,#whop')) continue;
+    const r = e.getBoundingClientRect(), text = [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()), what = e.textContent.trim().slice(0, 30);
+    if (text && parseFloat(getComputedStyle(e).fontSize) < 11) bad.push('small: ' + what);
+    if (text && (r.left < -.5 || r.right > W + .5)) bad.push('cut: ' + what);
+    if (/^(A|BUTTON)$/.test(e.tagName) && r.height < 43.5) bad.push('low: ' + what + ' ' + r.height); }
+  return bad; }"""
+
+
+class Visit:
+    """One visitor. `how` answers Whop's script address: ok, blocked, missing, broken, or hold (answered later by let_go)."""
+
+    def __init__(self, browser, env, path, how="ok", app=False, size=(402, 778), clock=False, before="", **more):
+        self.how, self.held, self.errors, self.outside = how, [], [], []
+        phone = size[0] < 700
+        self.ctx = browser.new_context(viewport={"width": size[0], "height": size[1]}, is_mobile=phone, has_touch=phone, user_agent=APP_UA if app else SAFARI_UA, **more)
+        self.ctx.set_default_timeout(8000)
+        self.ctx.route(lambda url: not url.startswith((env.base, "data:")), self.answer)
+        self.ctx.add_init_script("if (window === top) { " + WATCH + before + " }")
+        self.page = p = self.ctx.new_page()
+        if clock:
+            p.clock.install()
+        p.on("pageerror", lambda e: self.errors.append(str(e)))
+        p.on("console", lambda m: self.errors.append(m.text) if m.type == "error" else None)
+        assert p.goto(env.base + path, wait_until="commit").status == 200
+        p.wait_for_selector("body[data-state]", state="attached")
+
+    def answer(self, route):
+        url = route.request.url
+        if url == "https://cdn.whop.com/elements/amber/elements.js":
+            if self.how == "hold":
+                self.held.append(route)
+            elif self.how == "blocked":
+                route.abort("blockedbyclient")
+            else:
+                route.fulfill(status=404 if self.how == "missing" else 200, content_type="text/javascript",
+                              body={"ok": STAND_IN, "missing": "", "broken": "window.nothing = 1;"}[self.how])
+        elif url.startswith("https://cdn.whop.com/elements/amber/checkout/"):
+            route.fulfill(content_type="text/html", body="<!doctype html><body style='margin:0;background:#14171c;color:#f2f5f9;font:16px sans-serif'><p>Stand-in for the form</p>")
+        else:
+            self.outside.append(url)
+            route.fulfill(content_type="text/html", body="<!doctype html><title>elsewhere</title>elsewhere")
+
+    def let_go(self):
+        self.how = "ok"
+        for route in self.held:
+            self.answer(route)
+        self.held = []
+
+    def state(self, name):
+        self.page.wait_for_selector(f"body[data-state={name}]", state="attached")
+        return self.page
+
+    def until(self, js):
+        """wait_for_function would need eval, which this page's own policy refuses."""
+        end = time.monotonic() + 8
+        while not self.page.evaluate(js):
+            assert time.monotonic() < end, js
+            time.sleep(0.03)
+
+    def forms(self):
+        return self.page.evaluate("window.__whop ? window.__whop.forms.map(f => ({...f.sent, closed: f.closed})) : []")
+
+    def quiet(self):
+        """No refused request, no script error, nobody else called."""
+        assert self.page.evaluate("window.__v") == [] and self.errors == [] and self.outside == []
+        self.ctx.close()
+
+
+def test_the_form_opens_for_the_picked_plan_with_our_look_and_the_ads_own_tags(browser, env):
+    v = Visit(browser, env, "/pay?plan=weekly&utm_source=meta&utm_campaign=x%26y&fbclid=secret&promo=FREE&trial=1&affiliate=me")
+    p = v.state("form")
+    [form] = v.forms()
+    assert form == {"plan": ELSEWHERE["weekly"], "returnUrl": env.base + "/pay/done?plan=weekly", "closed": False,       # no promo code, trial, amount or person
+                    "attribution": {"source": "propsgrader-site", "utmSource": "meta", "utmCampaign": "x&y"}}
+    assert p.evaluate("window.__whop.global.skipPixel") is True
+    assert p.evaluate("Object.keys(window.__whop.global).sort().join()") == "appearance,skipPixel"
+    link = plans.checkout("weekly") + "?utm_source=meta&utm_campaign=x%26y"
+    assert p.eval_on_selector_all("[data-whop]", "a => a.map(x => x.href)") == [link, link]
+    assert p.locator("#whop iframe").bounding_box()["width"] == p.locator("#card").bounding_box()["width"]
+    v.until("getComputedStyle(document.querySelector('#whop')).opacity === '1'")
+    assert p.locator("#stuck").is_hidden() and p.locator(".outline").is_hidden() and p.locator("#side a").is_visible()
+    assert p.evaluate("""['https://cdn.whop.com', 'https://evil.example'].map(o => document.featurePolicy.allowsFeature('payment', o))""") == [True, False]
+    v.quiet()
+
+
+def test_the_pages_own_policy_refuses_everybody_else(browser, env):
+    v = Visit(browser, env, "/pay")
+    p = v.state("form")
+    p.evaluate("""() => { const s = document.createElement('script'); s.src = 'https://evil.example/x.js'; document.head.append(s);
+      const i = document.createElement('script'); i.textContent = 'window.hurt = 1'; document.head.append(i);
+      const f = document.createElement('iframe'); f.src = 'https://evil.example/'; document.body.append(f); fetch('https://evil.example/y').catch(() => 0); }""")
+    v.until("window.__v.length >= 4")
+    assert {x.split(" ")[0] for x in p.evaluate("window.__v")} == {"script-src-elem", "frame-src", "connect-src"}
+    assert p.evaluate("window.hurt === undefined") and v.outside == []
+    v.ctx.close()
+
+
+@pytest.mark.parametrize("how, before", [("blocked", ""), ("missing", ""), ("broken", ""), ("ok", "window.__refuse = true;"), ("error", "window.__hold = true;")])
+def test_a_form_that_cannot_open_becomes_a_button_to_the_same_plan(browser, env, how, before):
+    v = Visit(browser, env, "/pay?plan=yearly&utm_source=meta", how="ok" if how == "error" else how, before=before)
+    p = v.page
+    if how == "error":
+        v.until("!!(window.__whop && window.__whop.forms.length && window.__whop.forms[0].on)")
+        p.evaluate("window.__whop.forms[0].on.onError({message: 'x', code: 'y'})")
+    v.state("stuck")
+    assert p.locator("#why").inner_text() == "The form did not open."
+    button = p.locator("#finish")
+    assert button.is_visible() and button.inner_text().strip() == "Finish on Whop"
+    assert button.get_attribute("href") == plans.checkout("yearly") + "?utm_source=meta"
+    assert "The form did not open. Finish on Whop" in p.locator("#say").inner_text()
+    assert p.locator("#whop iframe").count() in (0, 1) and p.locator(".outline").is_hidden()
+    assert p.evaluate(FITS) == []
+    p.evaluate("window.__refuse = window.__hold = false")                                     # and once whatever was in the way is gone, the form still opens
+    v.how = "ok"
+    p.get_by_role("button", name="Try the form again").tap()
+    v.state("form")
+    assert v.forms()[-1]["plan"] == ELSEWHERE["yearly"] and [f["closed"] for f in v.forms()].count(False) == 1
+    v.ctx.close()
+
+
+def test_a_slow_form_gives_the_button_after_eight_seconds_and_still_opens_later(browser, env):
+    v = Visit(browser, env, "/pay?plan=weekly", how="hold", clock=True)
+    p = v.page
+    v.until("!!document.querySelector('script[data-whop-elements]')")
+    p.clock.run_for(7800)
+    assert p.evaluate("document.body.dataset.state") == "wait" and p.locator(".outline").is_visible() and p.locator("#side a").is_visible()
+    p.clock.run_for(400)
+    v.state("stuck")
+    assert p.locator("#why").inner_text() == "The form is slow to open." and p.locator("#finish").is_visible()
+    v.let_go()
+    v.state("form")
+    assert p.locator("#stuck").is_hidden() and len(v.forms()) == 1
+    p.clock.run_for(20000)
+    assert p.evaluate("document.body.dataset.state") == "form"                               # the clock of a form that opened has stopped
+    v.quiet()
+
+
+def test_the_switch_closes_one_form_and_opens_one_other(browser, env):
+    v = Visit(browser, env, "/pay?plan=monthly&utm_source=meta&from=site")
+    p = v.state("form")
+    first = p.evaluate_handle("window.__whop.forms[0]")
+    for name in ("Weekly", "Monthly", "Yearly"):                                             # three quick taps
+        p.locator("#plans a", has_text=name).tap()
+    assert p.locator("#price").inner_text() == "$249.99/yr" and p.evaluate("document.body.dataset.state") == "wait"
+    assert p.locator("#plans a[aria-current]").inner_text().split() == ["Yearly", "renews", "yearly"]
+    v.state("form")
+    made = v.forms()
+    assert [(f["plan"], f["closed"]) for f in made] == [(ELSEWHERE["monthly"], True), (ELSEWHERE["yearly"], False)]
+    assert made[1]["returnUrl"].endswith("/pay/done?plan=yearly") and p.locator("#whop iframe").count() == 1
+    assert p.url == env.base + "/pay?plan=yearly&utm_source=meta&from=site"
+    assert set(p.eval_on_selector_all("[data-whop]", "a => a.map(x => x.href)")) == {plans.checkout("yearly") + "?utm_source=meta"}
+    p.evaluate("f => { f.on.onError({message: 'late'}); f.done({result: 'payment', paymentId: 'pay_x'}); f.on.onReady(); }", first)
+    assert p.evaluate("document.body.dataset.state") == "form" and p.locator("#in").is_hidden()        # a closed form has no say any more
+    p.locator("#plans a", has_text="Yearly").tap()
+    p.wait_for_timeout(500)
+    assert len(v.forms()) == 2                                                                # the plan that is on already: nothing opens again
+    p.reload()
+    v.state("form")
+    assert v.forms()[0]["plan"] == ELSEWHERE["yearly"]
+    v.quiet()
+
+
+def test_paid_on_the_page_reads_the_same_as_the_way_back(browser, env):
+    v = Visit(browser, env, "/pay?plan=monthly")
+    p = v.state("form")
+    p.evaluate("window.__whop.forms[0].done({result: 'waitlist_entry', entryId: 'ent_1', sessionId: 'chs_1'})")
+    assert p.evaluate("document.body.dataset.state") == "form"                               # only a payment is a payment
+    p.evaluate("window.__whop.forms[0].done({result: 'payment', paymentId: 'pay_1', sessionId: 'chs_1'})")
+    v.state("done")
+    assert p.locator("#buy").is_hidden() and p.locator("#bank").is_hidden() and p.evaluate("document.activeElement.tagName") == "H1"
+    here = p.locator("#in").inner_text()
+    p.evaluate("window.__whop.forms[0].on.onError({message: 'late'})")
+    assert p.evaluate("document.body.dataset.state") == "done" and p.evaluate(FITS) == []
+    assert "cs2s" not in {c["name"] for c in v.ctx.cookies()}
+    p.goto(env.base + "/pay/done?plan=monthly&payment=pay_1&status=succeeded")
+    assert p.locator("#in").inner_text() == here and here.split("\n")[0] == "You’re in."
+    assert p.get_by_role("link", name="Sign in with Whop").get_attribute("href") == pay.LOGIN
+    v.quiet()
+
+
+def test_a_banks_own_page_becomes_a_safari_button_inside_the_app(browser, env):
+    bank = "https://bank.example/3ds?token=abc&x=1"
+    v = Visit(browser, env, "/pay?plan=monthly&from=app", app=True)
+    p = v.state("form")
+    assert v.forms()[0]["returnUrl"] == env.base + "/pay/done?plan=monthly&from=app" and v.forms()[0]["attribution"] == {"source": "propsgrader-app"}
+    assert p.locator("#side").inner_text().split("\n")[0].startswith("Bank asks you to confirm?") and "Finish in Safari" in p.locator("#side").inner_text()
+    p.evaluate("u => location.assign(u)", bank)                                              # what Whop's own script does for an off-site step
+    v.state("done")
+    assert p.url.startswith(env.base) and v.outside == []                                     # nothing left the app by itself
+    assert p.locator("#bank h1").inner_text() == "Your bank wants to confirm it." and p.locator("#in").is_hidden()
+    assert p.locator("#bank .cta").inner_text().strip() == "Finish in Safari" and p.locator("#bank .cta").get_attribute("href") == bank
+    assert p.locator("#bank .alt").get_attribute("href") == pay.LOGIN and p.evaluate(FITS) == []
+    p.locator("#bank .cta").tap()                                                             # a real tap on a link is left alone: the app opens it in Safari
+    p.wait_for_url(bank)
+    v.ctx.close()
+    v = Visit(browser, env, "/pay?plan=monthly")                                              # in a browser the bank's page simply opens
+    v.state("form").evaluate("u => location.assign(u)", bank)
+    v.page.wait_for_url(bank)
+    v.ctx.close()
+
+
+def test_without_a_script_the_plan_can_still_be_bought(browser, env):
+    v = Visit(browser, env, "/pay?plan=weekly", java_script_enabled=False)
+    p = v.page
+    assert p.locator("#finish").is_visible() and p.locator("#finish").get_attribute("href") == plans.checkout("weekly")
+    assert p.locator("#again").is_hidden() and p.locator(".outline").is_hidden()
+    p.locator("#plans a", has_text="Yearly").tap()
+    p.wait_for_url(env.base + "/pay?plan=yearly")
+    assert p.locator("#price").inner_text() == "$249.99/yr" and p.locator("#finish").get_attribute("href") == plans.checkout("yearly")
+    v.ctx.close()
+
+
+@pytest.mark.parametrize("size", [(320, 568), (390, 763), (402, 700), (402, 778), (430, 839), (768, 1024), (1440, 900)])
+def test_every_state_fits_every_screen(browser, env, size):
+    for app in (False, True) if size[0] < 700 else (False,):
+        v = Visit(browser, env, "/pay?plan=yearly", app=app, size=size, how="hold", reduced_motion="reduce")
+        p = v.page
+        v.until("!!document.querySelector('script[data-whop-elements]')")
+        p.evaluate("document.fonts.ready.then(() => 1)")
+        assert p.evaluate(FITS) == [] and p.evaluate("document.getAnimations().length") == 0  # the outline stands still for whoever asked for that
+        first = p.locator(".outline .f").first.bounding_box()
+        assert first["y"] + first["height"] <= size[1]                                        # the first field is on the first screen
+        v.let_go()
+        v.state("form")
+        assert p.evaluate(FITS) == []
+        for state in STATES:
+            p.goto(f"{env.base}/pay/done?plan=yearly&from=app&status={state}")
+            p.evaluate("document.fonts.ready.then(() => 1)")
+            assert p.evaluate(FITS) == [], (state, app)
+            box = p.locator(".acts a").first.bounding_box()
+            assert box["y"] + box["height"] <= size[1], (state, app)                          # the button is on the screen without scrolling
+        v.quiet()

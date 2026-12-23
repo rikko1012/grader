@@ -63,8 +63,9 @@
     return script || (script = new Promise((ok, no) => {
       const s = document.createElement('script');
       s.src = SRC; s.async = true; s.setAttribute('data-whop-elements', '');
-      s.onload = ok;
-      s.onerror = () => { script = null; s.remove(); no(new Error('blocked')); };
+      const bad = () => { script = null; s.remove(); no(new Error('no form')); };      // the next try asks again
+      s.onerror = bad;
+      s.onload = () => window.WhopElements ? ok() : bad();
       document.head.append(s);
     }));
   }
