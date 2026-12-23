@@ -84,9 +84,11 @@ def members(big, monkeypatch):  # noqa: F811
     monkeypatch.setenv("UI_NEXT", "0")
     monkeypatch.setenv("SCOUT_CARD_LAYOUT", "3")
     monkeypatch.setenv("SCOUT_FAST_PAGES", "1")
-    if b"board-first" in _HEAD:
-        pytest.skip("the server side is in: run its own end-to-end tests")
-    big.first = lambda on=True, idle=False: (monkeypatch.setattr(server, "FAST_HEAD", head("true" if on else "false", "true" if idle else "false")), server._UPGRADE_MEMO.clear())
+    def real(on=True, idle=False):                      # the server's own head, once it is in: the same page with its switches
+        for key, val in (("SCOUT_BOARD_FIRST", on), ("SCOUT_FACES_FIRST", False), ("SCOUT_SPORTS_IDLE", idle)):
+            monkeypatch.setenv(key, "1" if val else "0")
+        server._UPGRADE_MEMO.clear()
+    big.first = real if hasattr(server, "page_flags") else lambda on=True, idle=False: (monkeypatch.setattr(server, "FAST_HEAD", head("true" if on else "false", "true" if idle else "false")), server._UPGRADE_MEMO.clear())
     big.first()
     big.reset()
     tally = lambda n, k: {"over": n - k, "under": k, "push": 0, "n": n}
