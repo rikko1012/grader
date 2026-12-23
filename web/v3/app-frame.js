@@ -118,8 +118,9 @@
       root.toggleAttribute('data-af-wait', !ready && PHONE.matches);
       if (ready) early();
     }
-    if (V.offline) s = sc === 'board' ? V.offline : V.offline.split(' · ')[0];      /* app-live.js: no connection, and from when the lines on the board are */
-    head.classList.toggle('af-off', !!V.offline);
+    var off = V.offline && (sc === 'board' || /^Offline/.test(V.offline));      /* app-live.js: no connection, or a server that is slow, and from when the lines on the board are */
+    if (off) s = sc === 'board' ? V.offline : V.offline.split(' · ')[0];
+    head.classList.toggle('af-off', !!off);
     var p = s.indexOf(' · ');
     two(head.lastChild, p > 0 ? s.slice(0, p) : s, p > 0 ? s.slice(p) : '');
     head.classList.toggle('af-one', !s);
