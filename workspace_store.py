@@ -430,7 +430,7 @@ class Store:
                     con.execute("INSERT INTO pick_watch(pick_id, mark, active, last_tracked) VALUES(?, NULL, 1, ?) ON CONFLICT(pick_id) DO UPDATE SET "
                                 "last_tracked = excluded.last_tracked, mark = CASE WHEN pick_watch.active = 1 THEN pick_watch.mark END, active = 1",
                                 (r["pick_id"], r["tracked_at"]))
-                else:
+                elif r["settle_ref"] is not None:          # et-1: None = no result can be read for this line, so nothing is watched
                     rechecks.revive(con, r)
                     con.execute("INSERT INTO leg_watch(settle_key, sport, ref, start_utc, mark, active, last_tracked) VALUES(?,?,?,?,NULL,1,?) ON CONFLICT(settle_key) DO UPDATE SET "
                                 "last_tracked = excluded.last_tracked, mark = CASE WHEN leg_watch.active = 1 THEN leg_watch.mark END, active = 1",

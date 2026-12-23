@@ -32,6 +32,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import board_parity
+import every_track
 import grade_every
 import payout_modifiers
 import smoke_ns
@@ -242,8 +243,10 @@ def _sources():
             return workspace_newsports.settle(_ST["srv"], sport, rows) if _ST.get("srv") else {}
         read.page = LEG_PAGE
         return read
-    return {"lol": lol, "nba": league("nba"), "nfl": league("nfl"), "soccer": expansion("soccer"), "tennis": expansion("tennis"), "dota": dota,
+    read = {"lol": lol, "nba": league("nba"), "nfl": league("nfl"), "soccer": expansion("soccer"), "tennis": expansion("tennis"), "dota": dota,
             **{s: newsport(s) for s in NEW_SPORTS}}
+    # et-1: picks whose result is a box score value are read there; every other reference goes to its own reader as before
+    return {s: every_track.reader(s, r, lambda: _ST.get("srv")) if s in every_track.BOX_SPORTS else r for s, r in read.items()}
 
 
 def test_store_path():
@@ -819,6 +822,11 @@ def _legs_of(d):
         for k in ("team", "player", "event"):
             if l.get(k) is not None and (not isinstance(l[k], str) or len(l[k]) > 120):
                 return None
+        u = l.get("shown_units")                  # et-1: the grade and stake on the slip, only ever compared with the server's own
+        if l.get("shown_grade") is not None and (not isinstance(l["shown_grade"], str) or len(l["shown_grade"]) > 8):
+            return None
+        if u is not None and (isinstance(u, bool) or not isinstance(u, (int, float)) or not 0 <= u <= 10):
+            return None
         out.append(l)
     return out if len({l["id"] for l in out}) == len(out) else None
 
@@ -1063,14 +1071,14 @@ def _open_link(srv, platform, entry_legs, results):
     if platform == "prizepicks":
         # All IDs come from freshly checked server rows. No projection ID from
         # the browser is trusted, and every sport uses Classic's exact builder.
-        pl = [srv._pp_leg(_feed_leg(results[l["id"]]["_x"], l["side"]), results[l["id"]].get("_hit"))
+        pl = [results[l["id"]]["_open"]["pp"] if "_open" in results[l["id"]] else srv._pp_leg(_feed_leg(results[l["id"]]["_x"], l["side"]), results[l["id"]].get("_hit"))
               if l['sport']=='cs2' else _adapter(l['sport']).entry_projection(results[l['id']]['_x'],l['side'])
               for l in entry_legs]
         if any(p is None for p in pl):
             return None
         url, _why = srv.pplink.pp_link(pl)
         return {"url": url, "label": "Open in PrizePicks"} if url else None
-    links = [srv.ud_row_link(l["row_id"]) if l["sport"] == "cs2" else _adapter(l["sport"]).entry_link(results[l["id"]]["_x"], l["side"]) for l in entry_legs]
+    links = [results[l["id"]]["_open"]["ud"] if "_open" in results[l["id"]] else srv.ud_row_link(l["row_id"]) if l["sport"] == "cs2" else _adapter(l["sport"]).entry_link(results[l["id"]]["_x"], l["side"]) for l in entry_legs]
     return {"url": srv.pplink.UD_HOME, "label": "Open Underdog", "legs": links if any(links) else None}
 
 
@@ -1084,12 +1092,20 @@ def _check_one(srv, l, snap, feeds, now, allowed, *, automated=False):
         import self_audit
         if self_audit.held_key(l["sport"], l.get("book"), l.get("row_id")):
             return {"ok": False, "problems": [_pr(2, "not_gradable", "This line is on hold.")], "current": None}
+    if l["sport"] == "cs2" and snap is None:
+        return {"ok": False, "problems": [_pr(1, "retry", "Grader could not check this line just now.", retry=True)], "current": None}
+    if not automated and l["sport"] in every_track.ESPORTS:
+        own = (check_leg(srv, l, snap, feeds, now) if l["sport"] == "cs2" else _adapter("lol").check_leg(srv, l, now) if l["sport"] == "lol"
+               else _adapter("dota").check_leg(srv, l, "dota", now))
+        return every_track.esport(srv, l, own)
     if l["sport"] == "cs2":
-        if snap is None:
-            return {"ok": False, "problems": [_pr(1, "retry", "Grader could not check this line just now.", retry=True)], "current": None}
         return check_leg(srv, l, snap, feeds, now)
     if l["sport"] == "lol":
         return _adapter("lol").check_leg(srv, l, now)
+    if not automated:                             # et-1: a member's own leg on a line the every-line layer graded; None = not one
+        got = every_track.check(srv, l, now)
+        if got is not None:
+            return got
     if automated and l["sport"] in ("nba", "nfl"):
         return _adapter(l["sport"]).check_leg(srv, l, l["sport"], now, automated=True)
     return _adapter(l["sport"]).check_leg(srv, l, l["sport"], now)
@@ -4231,12 +4247,15 @@ def post_book_line(h, srv, q, member, scratch, name, n):
     l=legs[0]
     allowed = access(h, srv, q)
     now = datetime.now(timezone.utc)
-    if l['sport'] == 'soccer' and allowed.get('soccer'):
+    result = every_track.check(srv, l, now) if allowed is None or allowed.get(l['sport']) else None
+    if result is not None and result['ok']:
+        pass
+    elif l['sport'] == 'soccer' and allowed.get('soccer'):
         result = _adapter('soccer').check_leg(srv, l, 'soccer', now, open_market=True)
     else:
         result = _check_one(srv, l, snapshot(srv) if l['sport']=='cs2' else None, {}, now, allowed)
     if not result.get('ok'):return h.send(409,{'error':'This line changed, started or could not be verified. Refresh it first.'})
-    url=srv.ud_row_link(l['row_id']) if l['sport']=='cs2' else _adapter(l['sport']).entry_link(result['_x'],l['side'])
+    url=result['_open']['ud'] if '_open' in result else srv.ud_row_link(l['row_id']) if l['sport']=='cs2' else _adapter(l['sport']).entry_link(result['_x'],l['side'])
     if not srv.pplink.ud_link_ok(url):return h.send(409,{'error':'The provider did not supply a verified link for this market.'})
     return h.send(200,{'url':url,'label':'Open in Underdog'})
 
@@ -4257,6 +4276,20 @@ def _payload(x, leg, res, e):
             "forecast_grade": "LEAN" if rec["scout"].get("letter_held") else fc.get("grade"),
             "forecast_units": 0.0 if rec["scout"].get("letter_held") or rec["scout"].get("ga") else fc.get("units"), "l10": rec["history"]["l10"], "feed_at": rec["offer"]["seen_at"],
             "rules_version": e.get("rules_version"), "entry_type": e.get("entry_type")}
+
+
+def _own_fields(x, l, r, e):
+    """The receipt fields of one checked leg, by its own sport."""
+    if l["sport"] == "cs2":
+        fc = r["_fc"]
+        f = {"sport": "cs2", "row_id": l["row_id"], "offer_rev": offer_rev(x), "side": l["side"], "line": x.get("line"), "line_type": line_type_of(x), "pick_id": fc["pick_id"], "forecast_id": fc["id"],
+             "match_slug": _slug_of(x), "match_id": x.get("match_id"), "match_key": event_id(x)[0], "nick": _nick(x), "prop": x.get("prop"), "scope": x.get("scope") or "12", "start_utc": x.get("start"),
+             "model_version": x.get("graded_model"), "payload": _payload(x, l, r, e)}
+    elif l["sport"] == "lol":
+        f = _adapter("lol").receipt_fields(x, l, r, e)
+    else:
+        f = _adapter(l["sport"]).receipt_fields(x, l, l["sport"], r, e)
+    return f
 
 
 def post_track(h, srv, q, member, scratch, name, n):
@@ -4290,15 +4323,12 @@ def post_track(h, srv, q, member, scratch, name, n):
     for i, l in enumerate(legs):
         r = res["legs"][l["id"]]
         x = r["_x"]
-        if l["sport"] == "cs2":
-            fc = r["_fc"]
-            f = {"sport": "cs2", "row_id": l["row_id"], "offer_rev": offer_rev(x), "side": l["side"], "line": x.get("line"), "line_type": line_type_of(x), "pick_id": fc["pick_id"], "forecast_id": fc["id"],
-                 "match_slug": _slug_of(x), "match_id": x.get("match_id"), "match_key": event_id(x)[0], "nick": _nick(x), "prop": x.get("prop"), "scope": x.get("scope") or "12", "start_utc": x.get("start"),
-                 "model_version": x.get("graded_model"), "payload": _payload(x, l, r, e)}
-        elif l["sport"] == "lol":
-            f = _adapter("lol").receipt_fields(x, l, r, e)
+        if "_every" in r:                                                     # et-1: graded by the every-line layer
+            f = every_track.receipt_fields(x, l, r, e)
+        elif "_shown" in r:
+            f = every_track.esport_fields(lambda: _own_fields(x, l, r, e), l, r, e)
         else:
-            f = _adapter(l["sport"]).receipt_fields(x, l, l["sport"], r, e)
+            f = _own_fields(x, l, r, e)
         f["payload"] = grade_every.receipt(l["sport"], f["payload"])         # ap-1: the stake the member saw
         rid = "rc-" + hashlib.sha256(f"{member}|{key}|{l['row_id']}|{f['line']}|{l['side']}|{f['offer_rev']}".encode()).hexdigest()[:20]
         receipts.append(dict(f, receipt_id=rid, member=member, slip_id=slip_id, leg_no=i, tracked_at=now, platform=key, scratch=scratch))

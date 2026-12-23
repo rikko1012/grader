@@ -692,7 +692,7 @@ def build(lg, snap, src, now):
                 if x:
                     omit.add(orig)
                     got["replaced"] += 1
-                cards[app, rid] = (blob, _dump(series))
+                cards[app, rid] = (blob, _dump(series), r[0])     # r[0]: the app's own id of this offer (a link only)
                 extra.append(blob)
                 # Keep artwork separate from the member record, keyed by the ID we actually displayed.
                 if isinstance(entry.get("images"), dict):
