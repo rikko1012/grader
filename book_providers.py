@@ -157,6 +157,33 @@ def _retry_after(v):
         return None
 
 
+_IP_TEXT = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b|\b(?:[0-9A-Fa-f]{1,4}:){2,7}[0-9A-Fa-f]{0,4}\b")
+
+
+def _refusal_note(e):
+    """What a refusing server said, for the owner's coverage page: which system answered and its own sentence. No address, no cookie."""
+    note = {"status": e.code}
+    try:
+        h = e.headers or {}
+        for name, key in (("Server", "server"), ("cf-mitigated", "mitigated"), ("CF-Ray", "ray"), ("Content-Type", "type")):
+            if h.get(name):
+                note[key] = _IP_TEXT.sub("[address]", str(h.get(name)))[:80]
+        raw = e.read(65536) or b""
+        if (h.get("Content-Encoding") or "").lower() == "gzip":
+            raw = gzip.decompress(raw)
+        text = raw.decode("utf-8", "replace")
+        title = re.search(r"<title[^>]*>(.*?)</title>", text, re.S | re.I)
+        if title:
+            note["title"] = _IP_TEXT.sub("[address]", " ".join(title.group(1).split()))[:120]
+        text = re.sub(r"<(script|style|head)\b.*?</\1>|<[^>]+>", " ", text, flags=re.S | re.I)
+        text = _IP_TEXT.sub("[address]", " ".join(text.split()))[:200]
+        if text:
+            note["text"] = text
+    except Exception:                       # noqa: BLE001 - a note never changes how a refusal is handled
+        pass
+    return note
+
+
 def http_get(url, etag=None, timeout=12.0, tries=2, opener=None, sleep=time.sleep, headers=None):
     """-> (status, body bytes or None for 304, etag). Retries network errors and 5xx only; raises FetchError otherwise.
     headers: extra request headers a provider's config names (HotStreak's client version field only); the User-Agent, Accept and
@@ -181,6 +208,8 @@ def http_get(url, etag=None, timeout=12.0, tries=2, opener=None, sleep=time.slee
                 return 304, None, etag
             ra = _retry_after(e.headers.get("Retry-After") if e.headers else None)
             last = FetchError(f"HTTP {e.code}", e.code, ra)
+            if e.code in (401, 403, 451):
+                last.note = _refusal_note(e)
             if e.code < 500 or (ra and url.startswith(providers()["dabble"]["feed"]["base_url"] + "/")):
                 raise last
         except FetchError:
@@ -208,10 +237,12 @@ def on_failure(st, feed, now, err, rand=random.random):
     if getattr(err, "retry_after", None):
         cap = dabble_resume.MAX_UTC - now if st.get("id") == "dabble" else 6 * 3600
         wait = max(wait, min(err.retry_after, cap))
-    if getattr(err, "status", None) in (403, 410):
+    if getattr(err, "status", None) in (403, 410):      # 410 = the provider took this address away (EPICK, 2026-12-22)
         wait = max(wait, feed.get("refused_backoff_s", feed["backoff_max_s"]))
     st.update(backoff_until=now + wait, next_at=now + max(wait, feed["poll_s"]), last_error=str(err)[:80],
               last_status=getattr(err, "status", None))
+    if getattr(err, "note", None):
+        st["refusal"] = dict(err.note, at=now)
     if st.get("id") == "dabble":            # feeds-noblock-1221: the next Dabble poll is one probe request (_dabble_probe)
         st.update(probe=True, ramp_step=None, lone_fails=0)
 
@@ -2079,6 +2110,8 @@ def health(now=None):
                        poll_s=feed["poll_s"], stale_after_s=feed["stale_after_s"])
             if row["enabled"] and st["backoff_until"] > now:
                 row["state"] = "refused" if st["last_status"] == 403 else "backoff"
+                if st.get("refusal"):                   # what the refusing server said (admin coverage page only)
+                    row["refusal"] = st["refusal"]
             if pid == "dabble" and row["enabled"]:
                 # A fixture may lock before the next detail poll or while a
                 # refusal is on hold. Count only quotes still visible to readers.
