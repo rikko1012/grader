@@ -11,7 +11,7 @@
  const HEART='M12 20.3 4.6 13a4.7 4.7 0 0 1 6.6-6.7l.8.8.8-.8a4.7 4.7 0 0 1 6.6 6.7z', DOTS='M5 12h.01M12 12h.01M19 12h.01',
    EYE='M3 3l18 18M10.6 5.2A9.8 9.8 0 0 1 12 5.1c5 0 8.3 4 9.4 6.9a13 13 0 0 1-2.6 3.9M6.4 6.9A13 13 0 0 0 2.6 12c1.1 2.9 4.4 6.9 9.4 6.9 1.7 0 3.2-.5 4.5-1.2M9.9 9.9a3 3 0 0 0 4.2 4.2',
    BIN='M4 7h16M9 7V4.5h6V7M6.5 7l1 12.5h9l1-12.5M10 11v5M14 11v5', BACK='M4 9h10a5 5 0 0 1 0 10H9M4 9l4-4M4 9l4 4',
-   CLOCK='M12 7.4V12l3 1.9M12 3.2a8.8 8.8 0 1 0 0 17.6 8.8 8.8 0 0 0 0-17.6z';
+   CLOCK='M12 7.4V12l3 1.9M12 3.2a8.8 8.8 0 1 0 0 17.6 8.8 8.8 0 0 0 0-17.6z', STOP='M5.8 5.8l12.4 12.4M12 3.2a8.8 8.8 0 1 0 0 17.6 8.8 8.8 0 0 0 0-17.6z';
  const side=s=>s==='under'?'Under':'Over';
  const pct=p=>finite(p)?(100*p).toFixed(1)+'%':'';
  const plural=(n,one,many)=>n+' '+(n===1?one:many||one+'s');
@@ -195,6 +195,8 @@
            (narrowed?btn('unfilter','Show every sport and app'):'')+(d.can_share?btn('compose','Share my slip','cs-go'):''));
      }
      if(d.more&&size()<PAGE_MAX)out+='<button type="button" class="cs-more" data-cs="more">Show more slips</button>';
+     // Members the owner stopped, by number: one who deleted every slip leaves no slip to open.
+     if(S.view==='review')out+=(d.off||[]).map(n=>'<p class="cs-quiet">Member '+n+' cannot share. <button type="button" data-cs="allow" data-n="'+n+'">Allow sharing again</button></p>').join('');
      if(d.hidden&&['new','liked'].includes(S.view))out+='<p class="cs-quiet">You hid '+plural(d.hidden,'member')+'. '+btn('unhide','Show their slips again')+'</p>';
      return out;
    }
@@ -445,7 +447,9 @@
      chosen=s.id;
      const report=mine?'':'<h3 class="cs-sub">Report this slip</h3><div class="cs-reasons">'+(S.doc?.reasons||[]).map(([k,label])=>'<button type="button" data-cs="report" data-reason="'+esc(k)+'">'+esc(label)+'</button>').join('')+'</div>'+
        '<p class="cs-fine">You stop seeing it at once. Three reports hide it for everyone.</p>';
-     const owner=!S.doc?.owner?'':'<h3 class="cs-sub">Owner</h3><div class="rx-menu cs-options">'+(held?row('restore',svg(BACK,19),'Put it back','Reports so far no longer count.'):row('remove',svg(EYE,19),'Remove for everyone','You can put it back.'))+'</div>';
+     const stopped=!!S.doc?.stopped?.includes(s.id);
+     const owner=!S.doc?.owner?'':'<h3 class="cs-sub">Owner</h3><div class="rx-menu cs-options">'+(held?row('restore',svg(BACK,19),'Put it back','Reports so far no longer count.'):row('remove',svg(EYE,19),'Remove for everyone','You can put it back.'+(mine?'':' Their first name is off for 30 days.')))+
+       (mine?'':stopped?row('allow',svg(BACK,19),'Allow sharing again','This member can share new slips.'):row('stop',svg(STOP,19),'Stop this member from sharing','Slips already here stay. You can allow it again.'))+'</div>';
      openSheet('Slip by '+esc(s.by),'<div class="rx-menu cs-options">'+(held?'':row('copy-chosen',icon('link',19),'Copy link'))+(mine?row('delete',svg(BIN,19),'Delete this slip','It is gone for everyone, with its likes.'):row('hide',svg(EYE,19),'Hide '+esc(s.by),'You no longer see any of their slips.'))+'</div>'+report+owner,btn('close','Close','rx-primary'),from);
      chosen=s.id;
    }
@@ -512,6 +516,7 @@
        case 'more':S.n=Math.min(PAGE_MAX,S.n+PAGE);b.disabled=true;void load();return;
        case 'retry':S.error='';S.wait=0;S.at=0;draw();void load();return;
        case 'unfilter':if(H.book!=='all')actions.book('all');if(H.sport!=='all')actions.sport('all');return;
+       case 'allow':b.disabled=true;void act({action:'allow',number:Number(b.dataset.n)},'This member can share again.').then(a=>{b.disabled=false;if(a)wrote(true);});return;
        case 'unhide':b.disabled=true;void act({action:'show_hidden'},'You see every member’s slips again.').then(a=>{b.disabled=false;if(a){S.gone.clear();wrote(true);}});return;
      }
      if(!s)return;
@@ -549,6 +554,8 @@
        case 'hide':return void leave(s,{action:'hide_member'},'You no longer see slips from '+s.by+'.').then(again);
        case 'remove':return void act({action:'remove',slip:s.id},'Removed for everyone.').then(a=>{again();if(a)wrote(true);});
        case 'restore':return void act({action:'restore',slip:s.id},'It is back in Community.').then(a=>{again();if(a)wrote(true);});
+       case 'stop':return void act({action:'stop',slip:s.id},'This member can no longer share.').then(a=>{again();if(a)wrote(true);});
+       case 'allow':return void act({action:'allow',slip:s.id},'This member can share again.').then(a=>{again();if(a)wrote(true);});
      }
    });
    D.addEventListener('click',ev=>{

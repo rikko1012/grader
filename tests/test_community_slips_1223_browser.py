@@ -3,6 +3,7 @@ again only while it is on screen; it fits every size; the off switch leaves noth
 import json
 import os
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -212,6 +213,34 @@ def test_the_feed_fits(browser, site, name, size, theme, ua):
         p.locator(f".cs-card[data-slip='{sid}'] [data-cs=menu]").scroll_into_view_if_needed()
         shot(p, "feed2-" + name)
         assert not p.errors
+    finally:
+        c.close()
+
+
+def test_the_owner_stops_a_member_and_allows_it_again(browser, site, monkeypatch):
+    monkeypatch.setenv("SPORTS_UI_ALLOW", server.sports_allow_id("boss"))
+    sid = seed(site, "anna", "vargo", "orlo")
+    c, p = open_as(browser, site, "boss", ua=APP)
+    sheet, card = p.locator("dialog.cs-sheet"), p.locator(f".cs-card[data-slip='{sid}']")
+    try:
+        select_view(p, "community")
+        card.locator("[data-cs=menu]").click()
+        sheet.locator("[data-cs=stop]").wait_for()
+        fits(p, "owner options")
+        shot(p, "owner-options")
+        sheet.locator("[data-cs=stop]").click()
+        p.wait_for_function("[...document.querySelectorAll('.u-toast')].some(t => t.textContent.includes('can no longer share'))")
+        with pytest.raises(urllib.error.HTTPError) as no:
+            ask(site, "anna", "community-slips", {"action": "preview", "legs": list(offers(site).values())[:2]})
+        assert no.value.code == 403 and json.load(no.value)["message"] == "The owner has turned off sharing for you."
+        ask(site, "anna", "community-slips", {"action": "delete", "slip": sid})                  # no slip of theirs is left
+        p.locator(".cs-tabs [data-v=review]").click()
+        p.locator(".cs-end [data-cs=allow]").wait_for()
+        shot(p, "owner-stopped")
+        fits(p, "stopped members")
+        p.locator(".cs-end [data-cs=allow]").click()
+        p.locator(".cs-end [data-cs=allow]").wait_for(state="detached")
+        assert seed(site, "anna", "vargo", "orlo") and not p.errors
     finally:
         c.close()
 
