@@ -533,7 +533,7 @@ def _latest_memberships(con, league):
 REMOVAL_WINDOW_H = float(os.environ.get("SPORTS_ARCHIVE_AFTER_H", "72"))
 
 
-def _board_offers(con, league, platform_prefix, observed_at):
+def _board_offers(con, league, platform_prefix, observed_at, seen=()):
     """Current revision of every offer of this platform whose identity was SEEN (last_seen_at / observed_at /
     known_at) within REMOVAL_WINDOW_H - the offers a board read can still withdraw. Through store._latest_rows, so the
     store's own definition of "current" applies (and any later refinement of it). For every offer seen in the window
@@ -541,6 +541,8 @@ def _board_offers(con, league, platform_prefix, observed_at):
     unresolved, started - the caller's per-offer checks are unchanged), so withdrawal semantics are kept; only offers
     unseen for longer (cold, as sports/archive.py defines it) are left out. The window applies to the whole identity
     (its latest sighting over all its rows), so the result does not depend on which revision a re-sighting touched.
+    `seen`: offer ids the read just listed; they are passed over without decoding their payload (feeds-1223: PrizePicks'
+    14,293 NBA offers were each decoded a second time here while the answer itself was still in memory).
     Filtered in SQL: no payload of another platform or of cold history is decoded (measured 2026-10-24: the
     league-wide scan decoded every offer of the league on every board read and drove the ingest child from ~120 to
     ~250 MB)."""
@@ -557,8 +559,8 @@ def _board_offers(con, league, platform_prefix, observed_at):
         f"league = ? AND {store.CURRENT_SQL} AND source_key IN (SELECT source_key FROM records WHERE kind = 'offer' AND "
         f"source = ? AND league = ? GROUP BY source_key HAVING MAX({store.SEEN_SQL}) >= ?) GROUP BY source_key) z "
         "CROSS JOIN records r WHERE r.rid = z.rid ORDER BY r.known_at DESC, r.source, r.source_key",
-        (platform_prefix, league, platform_prefix, league, since)).fetchall()
-    return [(r["record_id"], store._rec(r)) for r in rows]
+        (platform_prefix, league, platform_prefix, league, since))
+    return [(r["record_id"], store._rec(r)) for r in rows if r["source_key"] not in seen]
 
 
 def _store_offers(con, platform_prefix, league, batch, observed_at, read_ok):
@@ -570,7 +572,7 @@ def _store_offers(con, platform_prefix, league, batch, observed_at, read_ok):
     if read_ok:
         seen = {r.offer_id for r in batch.records}
         stale = []
-        for _, o in _board_offers(con, league, platform_prefix, observed_at):
+        for _, o in _board_offers(con, league, platform_prefix, observed_at, seen):
             if not o.platform.startswith(platform_prefix) or o.offer_id in seen or o.availability == "removed":
                 continue
             if o.listed_start_utc and o.listed_time_kind == "start" and o.listed_start_utc <= observed_at:
@@ -665,46 +667,126 @@ def _save_player_batch(con, lg, resolver, read):
     return result
 
 
-def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
+# feeds-1223. ingest-nba reads PrizePicks, Underdog, the injury report, Polymarket and ESPN's games in one 320 MB child. PrizePicks' NBA
+# list grew from 8,410 to 14,293 offers on December 23 (peak 294.7 MB RSS; virtual size runs ~60 MB above that, see vm_cap_mb), and its
+# answer and records were still held while Underdog's loaded. Only HttpError / ValueError were caught per source, so anything else ended the
+# league's whole pass: from 13:47Z to 16:47Z no Underdog, Polymarket or DraftKings read for the NBA, and Jobs.run started the pass
+# again up to 3 times, asking PrizePicks again each time. Now each source's memory is given back before the next one starts and one
+# source's failure is written down (OUTCOMES, on admin/ops) and leaves the others alone. SPORTS_INGEST_ISOLATE=0: as before.
+OUTCOMES = "ingest_sources.json"
+
+
+def _isolate_on():
+    return os.environ.get("SPORTS_INGEST_ISOLATE", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _give_back():
+    """Between two sources: what the last one held is free before the next one's answer arrives (glibc; no-op elsewhere)."""
+    if not _isolate_on():
+        return
+    import gc
+    gc.collect()
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
+def _source(out, name, step):
+    """out[name] = step(). A failed source is that source's own entry; a stopped or switched-off collection still ends the pass."""
+    try:
+        out[name] = step()
+    except (BudgetExceeded, flags.FlagOff):
+        raise
+    except (net.HttpError, ValueError) as e:
+        out[name] = {"ok": False, "error": str(e)[:200]}
+    except Exception as e:                              # noqa: BLE001 - recorded; the sources after it still run
+        if not _isolate_on():
+            raise
+        out[name] = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:160]}", "unexpected": True}
+    _give_back()
+
+
+def _write_outcomes(league, out):
+    """The last pass of each league, source by source: counts and error words only. Small, replaced in place, never fatal."""
+    if not _isolate_on():
+        return
+    try:
+        path = config.DATA_DIR / OUTCOMES
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            doc = {}
+        keep = ("ok", "error", "unexpected", "inserted", "duplicate", "revision", "removed", "quarantined", "offers", "events")
+        rows = {k: {x: v[x] for x in keep if x in v} for k, v in out.items() if isinstance(v, dict) and k != "games"}
+        games = out.get("games")
+        if isinstance(games, dict):
+            rows["games"] = {"ok": games.get("ok", True), **({"error": str(games["error"])[:160]} if games.get("error") else {})}
+        # Kalshi has its own job: a pass replaces the sources it read and keeps the others' last entry, each with its own time.
+        old = {k: v for k, v in (doc.get(league) or {}).items() if isinstance(v, dict)} if isinstance(doc, dict) else {}
+        doc = {**(doc if isinstance(doc, dict) else {}), league: {**old, **{k: dict(v, at=now_utc()) for k, v in rows.items()}}}
+        tmp = path.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(doc, separators=(",", ":"), default=str), encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception as e:                              # noqa: BLE001 - a report never costs a read
+        print(f"ingest outcome not saved: {type(e).__name__}", file=sys.stderr)
+
+
+def _read_pp(con, lg, resolver):
     from . import board_images
+    league = lg["key"]
+    body = cache.fetch("lines:prizepicks", league, lines.REFRESH_S, lambda: lines._fetch_pp(lg), refresh=True)
+    # Resolver and feed reads take time. Neither an offer nor a
+    # withdrawal was known at run start. Date each successful read.
+    received = now_utc()
+    if _pp_guard_on() and (not isinstance(body, dict) or not isinstance(body.get("data"), list)):
+        return {"ok": False, "error": "missing projections list", "removed": 0}
+    batch = adapters.pp_offers(body, lg, received, resolver)
+    complete = _pp_read_complete(body, batch)
+    res = _store_offers(con, "prizepicks", league, batch, received, complete)
+    board_images.remember(league, "prizepicks", body, batch)
+    if _pp_guard_on():
+        res["complete"] = complete
+    return res
+
+
+def _read_ud(con, lg, resolver):
+    from . import board_images
+    league = lg["key"]
+    body = cache.fetch("lines:underdog", league, lines.REFRESH_S, lambda: lines._fetch_ud(lg), refresh=True)
+    received = now_utc()
+    guard = os.environ.get("SPORTS_UD_COMPLETE_1215", "0").strip().lower() in ("1", "true", "yes", "on")
+    if guard and not _ud_shape(body):
+        return {"ok": False, "error": "incomplete player or offer lists", "removed": 0}
+    batch = adapters.ud_offers(body, lg, received, resolver)
+    complete = not guard or _ud_read_complete(body, batch)
+    res = _store_offers(con, "underdog", league, batch, received, complete)
+    board_images.remember(league, "underdog", body, batch)
+    if guard:
+        res["complete"] = complete
+    return res
+
+
+def _read_injuries(con, lg):
+    report = _espn_injuries_raw(lg)
+    received = now_utc()
+    ib = adapters.espn_injuries(report, lg, received)
+    res = store.put_many(con, ib.records)
+    store.quarantine_many(con, ib.quarantine, lg["key"], received)
+    return {k: res[k] for k in ("inserted", "duplicate", "revision", "invalid")}
+
+
+def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
     _check_budget()
     lg = config.league(league)
     observed_at = now_utc()
     out = {"league": league, "observed_at": observed_at}
     resolver = build_resolver(con, lg, observed_at, out)
     if "pp" in sources:
-        try:
-            body = cache.fetch("lines:prizepicks", league, lines.REFRESH_S, lambda: lines._fetch_pp(lg), refresh=True)
-            # Resolver and feed reads take time. Neither an offer nor a
-            # withdrawal was known at run start. Date each successful read.
-            received = now_utc()
-            if _pp_guard_on() and (not isinstance(body, dict) or not isinstance(body.get("data"), list)):
-                out["prizepicks"] = {"ok": False, "error": "missing projections list", "removed": 0}
-            else:
-                batch = adapters.pp_offers(body, lg, received, resolver)
-                complete = _pp_read_complete(body, batch)
-                out["prizepicks"] = _store_offers(con, "prizepicks", league, batch, received, complete)
-                board_images.remember(league, "prizepicks", body, batch)
-                if _pp_guard_on():
-                    out["prizepicks"]["complete"] = complete
-        except (net.HttpError, ValueError) as e:
-            out["prizepicks"] = {"ok": False, "error": str(e)[:200]}
+        _source(out, "prizepicks", lambda: _read_pp(con, lg, resolver))
     if "ud" in sources:
-        try:
-            body = cache.fetch("lines:underdog", league, lines.REFRESH_S, lambda: lines._fetch_ud(lg), refresh=True)
-            received = now_utc()
-            guard = os.environ.get("SPORTS_UD_COMPLETE_1215", "0").strip().lower() in ("1", "true", "yes", "on")
-            if guard and not _ud_shape(body):
-                out["underdog"] = {"ok": False, "error": "incomplete player or offer lists", "removed": 0}
-            else:
-                batch = adapters.ud_offers(body, lg, received, resolver)
-                complete = not guard or _ud_read_complete(body, batch)
-                out["underdog"] = _store_offers(con, "underdog", league, batch, received, complete)
-                board_images.remember(league, "underdog", body, batch)
-                if guard:
-                    out["underdog"]["complete"] = complete
-        except (net.HttpError, ValueError) as e:
-            out["underdog"] = {"ok": False, "error": str(e)[:200]}
+        _source(out, "underdog", lambda: _read_ud(con, lg, resolver))
     if "kalshi" in sources and kalshi.SERIES.get(league):
         from . import kalshi_cycle, kalshi_window
         kb, failed, progress = adapters.Batch(), [], []
@@ -793,23 +875,15 @@ def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
         if failed:
             out["kalshi"]["errors"] = failed[:5]
     if "injuries" in sources:
-        try:
-            report = _espn_injuries_raw(lg)
-            received = now_utc()
-            ib = adapters.espn_injuries(report, lg, received)
-            res = store.put_many(con, ib.records)
-            store.quarantine_many(con, ib.quarantine, league, received)
-            out["injuries"] = {k: res[k] for k in ("inserted", "duplicate", "revision", "invalid")}
-        except (net.HttpError, ValueError) as e:
-            out["injuries"] = {"ok": False, "error": str(e)[:200]}
+        _source(out, "injuries", lambda: _read_injuries(con, lg))
     if "oddsapi" in sources:                        # the one Odds API path (ledger; events / players resolved)
         from .books import sources as book_sources
-        out["oddsapi"] = book_sources.oddsapi_ingest(con, league, observed_at, resolver, _espn_teams(lg))
+        _source(out, "oddsapi", lambda: book_sources.oddsapi_ingest(con, league, observed_at, resolver, _espn_teams(lg)))
     if "polymarket" in sources:
         from .books import sources as book_sources
-        out["polymarket"] = book_sources.polymarket_ingest(con, league, observed_at, resolver)
+        _source(out, "polymarket", lambda: book_sources.polymarket_ingest(con, league, observed_at, resolver))
     if "books" in sources:
-        out["books"] = _ingest_books(con, lg, resolver)
+        _source(out, "books", lambda: _ingest_books(con, lg, resolver))
     if "games" in sources:
         from . import kalshi_window
         window = {}
@@ -840,6 +914,7 @@ def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
                     league, prices, out["player_prices"], parse_utc(observed_at).timestamp() + JOB_TIMEOUT_S - 30)
             except (ImportError, OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
                 out["supplemental"] = {"state": "failed", "error": type(exc).__name__}
+    _write_outcomes(league, out)
     return out
 
 
