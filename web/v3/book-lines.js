@@ -115,8 +115,9 @@
   };
   function load(key, sport, prop, model) {
     var e = DOCS[key] || (DOCS[key] = {doc: null, at: 0, tried: 0, busy: false});
-    if (e.busy || Date.now() - e.tried < (e.doc ? FRESH : RETRY) && e.tried) return e;
-    if (e.doc && Date.now() - e.at < FRESH) return e;
+    var fresh = window.ScoutLiveSteps ? 30000 : FRESH;                 /* live-1223: as often as the server makes a new one */
+    if (e.busy || Date.now() - e.tried < (e.doc ? fresh : RETRY) && e.tried) return e;
+    if (e.doc && Date.now() - e.at < fresh) return e;
     e.busy = true; e.tried = Date.now();
     model.api('card-lines?sport=' + encodeURIComponent(sport) + '&prop=' + encodeURIComponent(prop)).then(function (d) {
       if (isDoc(d)) {
@@ -163,6 +164,13 @@
       if (e && e.status === 409) me.idem = null;
     }).then(function () { if (redraw) redraw(); });
   }
+  /* live-1223: a line of the prop on the open card moved: its block is read again now, not at its next turn */
+  document.addEventListener('scout-live-moved', function (ev) {
+    var key = shown && shown.sport + '|' + propOf(shown), e = key && DOCS[key], card = document.getElementById('hub-card');
+    if (!e || e.busy || !redraw || !card || card.hidden || !ev.detail.props.has(key)) return;
+    e.at = e.tried = 0;
+    redraw();
+  });
   document.addEventListener('click', function (ev) {
     var tr = ev.target.closest && ev.target.closest('.v3p-lines [data-bl-track]');
     if (tr && shown && redraw) return track(tr);

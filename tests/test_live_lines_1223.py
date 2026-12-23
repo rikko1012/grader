@@ -1,0 +1,290 @@
+"""live-1223: moved lines on open pages in seconds (live_lines, SCOUT_LIVE_LINES). The small answers must always lead to exactly the board
+a full download brings, cost the server next to nothing per page, and step aside whenever anything is not as expected."""
+import gzip
+import hashlib
+import json
+import random
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import live_lines as ll
+import workspace_api
+from tests.test_workspace_api import env, get  # noqa: F401
+
+ROOT = Path(__file__).resolve().parent.parent
+NODE = shutil.which("node")
+HEAD = {"v": 1, "sport": "nba", "at": "2026-12-23T08:00:00+00:00", "feeds": {"prizepicks": {"state": "ok"}}, "coverage": None}
+
+
+def ver(body):
+    return hashlib.blake2b(body, digest_size=12).hexdigest()
+
+
+def dump(doc, ascii_=True):
+    return json.dumps(doc, separators=(",", ":"), ensure_ascii=ascii_).encode()
+
+
+def stamp(n):
+    return f"2026-12-23T{8 + n // 3600:02d}:{n // 60 % 60:02d}:{n % 60:02d}+00:00"
+
+
+def row(rng, n, app=None, tail=False, clock=0):
+    app = app or rng.choice(("prizepicks", "underdog", "fanduel", "novig"))
+    offer = {"platform": app, "platform_label": app.title(), "offer_id": f"{app[:2]}-{n}", "revision": f"r{n}", "revision_kind": "x",
+             "line": n % 40 + .5, "seen_at": stamp(clock)}
+    if tail:
+        offer["expires_at"] = stamp(clock + 300)
+    offer.update(over={"offered": True, "price": 1.9}, under={"offered": True, "price": 1.9})
+    out = {"sport": "nba", "event": {"id": f"e{n % 7}", "label": "A \"at\" B {x} }],\"", "sport_note": None}, "player": {"key": f"p{n % 50}", "name": rng.choice(("Luka Dončić", "J. Ball", "Bjørn"))},
+           "market": {"stat": "PTS", "period": "full_game"}, "offer": offer, "scout": {"side": "over", "p_over": .55, "grade": "B", "units": .5},
+           "state": {"kind": "ok"}, "history": {}}
+    if not tail and app == "novig":
+        out["inventory_until"] = 1782202000 + clock
+    return out
+
+
+def change(rng, doc, n, clock):
+    """The next board: some of everything a live board does."""
+    doc = json.loads(json.dumps(doc))
+    kind = rng.choice(("restamp", "restamp", "move", "move", "add", "drop", "grade", "order", "tail", "head", "all", "same line twice"))
+    recs = doc["records"]
+    if kind in ("restamp", "all"):
+        for r in recs:
+            if rng.random() < .9:
+                r["offer"]["seen_at"] = stamp(clock)
+            if "inventory_until" in r:
+                r["inventory_until"] = 1782202000 + clock + (rng.random() < .1) * .25
+        for r in doc.get("novig_rows") or ():
+            r["offer"].update(seen_at=stamp(clock), expires_at=stamp(clock + 300))
+    if kind in ("move", "all"):
+        for r in rng.sample(recs, min(len(recs), 5)):
+            r["offer"]["line"] += 1
+            r["offer"]["revision"] = f"r{clock}"
+    if kind in ("grade", "all"):
+        for r in rng.sample(recs, min(len(recs), 5)):
+            r["scout"].update(grade=rng.choice(("A", "C", None)), p_over=round(rng.random(), 3), units=1.5)
+    if kind in ("drop", "all"):
+        i = rng.randrange(len(recs) + 1)
+        del recs[i:i + rng.randrange(8)]
+        doc["records"] = recs = [r for r in recs if rng.random() > .03]
+    if kind in ("add", "all"):
+        for _ in range(rng.randrange(1, 9)):
+            n[0] += 1
+            recs.insert(rng.choice((0, len(recs), rng.randrange(len(recs) + 1))), row(rng, n[0], clock=clock))
+    if kind == "order":
+        rng.shuffle(recs) if rng.random() < .3 else recs.insert(0, recs.pop()) if recs else None
+    if kind == "tail":
+        if doc.get("novig_rows") and rng.random() < .5:
+            doc.pop("novig_rows")
+        else:
+            doc["novig_rows"] = [row(rng, 9000 + i, "novig", True, clock) for i in range(rng.randrange(0, 30))]
+    if kind == "head":
+        doc["at"], doc["feeds"] = stamp(clock), {"prizepicks": {"state": rng.choice(("ok", "stale"))}}
+    if kind == "same line twice" and recs:
+        recs.append(json.loads(json.dumps(recs[0])))
+    return doc
+
+
+@pytest.fixture
+def lines(monkeypatch):
+    monkeypatch.delenv("SCOUT_LIVE_LINES", raising=False)
+    ll.reset()
+    yield ll
+    ll.reset()
+
+
+def settle():
+    t0 = time.time()
+    while ll._QUEUE and time.time() - t0 < 20:
+        time.sleep(.002)
+    assert not ll._QUEUE
+
+
+def put(key, body):
+    ll.note(key, body, '"%s"' % ver(body))
+    settle()
+
+
+def node(tmp_path, job):
+    (tmp_path / "job.json").write_text(json.dumps(job), encoding="utf-8")
+    script = """const L=require(process.argv[2]),fs=require('fs'),assert=require('assert'),J=JSON.parse(fs.readFileSync(process.argv[3]));
+let odd=0;for(const c of J){const base=JSON.parse(c.base),was=JSON.stringify(base);let got;
+ try{got=L.apply({v:c.v,doc:base},JSON.parse(c.answer).steps);}catch(e){got=null;}
+ assert.strictEqual(JSON.stringify(base),was,'the board in hand was touched');
+ if(c.want===null){assert.strictEqual(got,null);odd++;continue;}
+ assert.ok(got,'step refused');assert.strictEqual(got.v,c.to);assert.deepStrictEqual(got.doc,JSON.parse(c.want));}
+console.log(J.length+' '+odd);"""
+    (tmp_path / "run.js").write_text(script, encoding="utf-8")
+    r = subprocess.run([NODE, str(tmp_path / "run.js"), str(ROOT / "web" / "v3" / "live-lines.js"), str(tmp_path / "job.json")],
+                       capture_output=True, text=True, encoding="utf-8", timeout=120)
+    assert r.returncode == 0, r.stderr[-1500:]
+    return r.stdout.split()
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+@pytest.mark.parametrize("seed", range(4))
+def test_a_long_series_of_changes_ends_with_the_full_downloads_rows(lines, tmp_path, seed):
+    rng, n, job, held = random.Random(seed), [200], [], {}
+    doc = dict(HEAD, records=[row(rng, i) for i in range(120)])
+    seen = []
+    for t in range(1, 121):
+        body = dump(doc, ascii_=seed % 2 == 0)
+        put("nba", body)
+        seen.append((ver(body), body.decode()))
+        since, base = rng.choice(seen[-12:])                     # a page that slept through up to eleven boards
+        raw, coding = ll.delta("nba", since, "gzip")
+        out = json.loads(gzip.decompress(raw) if coding else raw)
+        held[next(iter(out.keys() & {"same", "full", "steps"}))] = held.get(next(iter(out.keys() & {"same", "full", "steps"})), 0) + 1
+        if "steps" in out:
+            job.append({"v": since, "base": base, "answer": json.dumps(out), "to": ver(body), "want": body.decode()})
+        elif "same" in out:
+            assert base == body.decode()
+        doc = change(rng, doc, n, t * 20)
+    assert held["steps"] > 90 and ll.STATS["errors"] == 0
+    assert node(tmp_path, job)[0] == str(len(job))
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_step_that_does_not_fit_changes_nothing_on_the_page(lines, tmp_path):
+    rng = random.Random(3)
+    doc = dict(HEAD, records=[row(rng, i) for i in range(20)])
+    a = dump(doc)
+    put("nba", a)
+    b = dump(change(random.Random(1), dict(doc, records=doc["records"][3:]), [500], 40))
+    put("nba", b)
+    ans = json.loads(gzip.decompress(ll.delta("nba", ver(a), "gzip")[0]))
+    ok = {"v": ver(a), "base": a.decode(), "answer": json.dumps(ans), "to": ver(b), "want": b.decode()}
+    short = dict(ok, base=dump(dict(doc, records=doc["records"][1:])).decode(), want=None)
+    wrong = dict(ok, v="0" * 24, want=None)
+    count = json.loads(json.dumps(ans))
+    count["steps"][0]["lists"]["records"]["m"] += 1
+    hole = json.loads(json.dumps(ans))
+    hole["steps"][0]["lists"]["records"]["gone"] = [[0, 900]]
+    assert node(tmp_path, [ok, short, wrong, dict(ok, answer=json.dumps(count), want=None), dict(ok, answer=json.dumps(hole), want=None),
+                           dict(ok, answer='{"steps":[]}', want=None)]) == ["6", "5"]
+
+
+def test_only_read_times_moved_is_a_few_bytes(lines):
+    rng = random.Random(5)
+    doc = dict(HEAD, records=[row(rng, i, clock=0) for i in range(3000)])
+    a = dump(doc)
+    put("nba", a)
+    for r in doc["records"]:
+        r["offer"]["seen_at"] = stamp(30)
+    b = dump(doc)
+    put("nba", b)
+    raw, _ = ll.delta("nba", ver(a), "")
+    assert len(raw) < 500 and len(b) > 1_000_000 and b"put" not in raw
+
+
+def test_unknown_old_odd_and_late_versions_answer_full(lines, monkeypatch):
+    full = b'{"v":1,"full":true}'
+    assert ll.delta("nba", "a" * 24)[0] == full                  # nothing known yet
+    rng = random.Random(2)
+    docs = [dump(dict(HEAD, records=[row(rng, i, clock=k) for i in range(30)])) for k in range(4)]
+    monkeypatch.setattr(ll, "STEPS", 2)
+    for d in docs:
+        put("nba", d)
+    assert ll.delta("nba", ver(docs[0]))[0] == full              # its step has left the journal
+    assert b"steps" in ll.delta("nba", ver(docs[1]), "")[0]
+    assert b'"same":true' in ll.delta("nba", ver(docs[3]))[0]
+    assert ll.delta("nba", "b" * 24)[0] == full
+    put("nba", b'{"records": [1, 2]}')                           # an answer written another way
+    assert ll.STATS["odd"] >= 1 and ll.delta("nba", ver(docs[3]))[0] == full and not ll.stamps(["nba"])
+    put("nba", docs[2])
+    put("nba", docs[3])
+    assert b"steps" in ll.delta("nba", ver(docs[2]), "")[0]      # and it goes on after it
+    ll._B["nba"].at -= ll.CHECKED_S + 1                          # nobody confirmed this board for a while
+    assert ll.delta("nba", ver(docs[3]))[0] == full and not ll.stamps(["nba"])
+
+
+def test_the_journal_stays_inside_its_bytes(lines, monkeypatch):
+    monkeypatch.setenv("SCOUT_LIVE_LINES_KB", "20")
+    monkeypatch.setenv("SCOUT_LIVE_LINES_TOTAL_KB", "30")
+    rng = random.Random(9)
+    for t in range(25):
+        for key in ("nba", "nfl"):
+            put(key, dump(dict(HEAD, records=[row(rng, rng.randrange(10**6), clock=t) for _ in range(40)])))
+    assert all(b.bytes <= 20 * 1024 for b in ll._B.values()) and sum(b.bytes for b in ll._B.values()) <= 30 * 1024
+    assert all(b.bytes == sum(len(s[2]) for s in b.steps) for b in ll._B.values()) and ll._B["nba"].steps
+    kept = [v for b in ll._B.values() for r in b.rows.values() for v in (r.ids, r.marks)]
+    assert all(type(x).__name__ == "array" for x in kept)        # marks, never rows
+
+
+def test_700_pages_get_one_made_answer(lines, monkeypatch):
+    rng = random.Random(4)
+    doc = dict(HEAD, records=[row(rng, i) for i in range(400)])
+    a = dump(doc)
+    put("nba", a)
+    doc["records"] = [row(rng, 1000 + i) if i % 9 == 0 else r for i, r in enumerate(doc["records"])]
+    b = dump(doc)
+    put("nba", b)
+    made, pack = [], ll._pack
+    monkeypatch.setattr(ll, "_pack", lambda raw, coding: made.append(1) or pack(raw, coding))
+    got, gate = [], threading.Event()
+
+    def page():
+        gate.wait()
+        got.append(ll.delta("nba", ver(a), "br")[0])
+    ts = [threading.Thread(target=page) for _ in range(200)]
+    [t.start() for t in ts]
+    gate.set()
+    [t.join() for t in ts]
+    assert len(got) == 200 and len(set(got)) == 1 and len(made) == 1
+
+
+# ---- the route
+def _get(env, name, **q):
+    return get(env, name + "?" + "&".join(f"{k}={v}" for k, v in q.items()))
+
+
+def test_the_route_answers_from_memory_and_keeps_the_board_made(env, lines, monkeypatch):
+    asked = []
+    monkeypatch.setattr(ll, "PUMP_S", .05)
+    monkeypatch.setattr(workspace_api, "_v3_request", lambda h: True)
+    body = {"b": dump(dict(HEAD, sport="cs2", records=[]))}
+
+    def board(h, srv, key):
+        asked.append(key)
+        h.send_shared(("ws_board",), 200, body["b"], keep=60)
+    monkeypatch.setattr(workspace_api, "_live_board", board)
+    st, first = _get(env, "live", on="cs2,nope,cs2:nope")
+    assert st == 200 and first["b"] == {}
+    t0 = time.time()
+    while not ll.stamps(["cs2"]) and time.time() - t0 < 5:
+        time.sleep(.01)
+    got = _get(env, "live", on="cs2")[1]
+    assert got["b"]["cs2"]["v"] == ver(body["b"]) and got["every"] >= 5 and set(asked) == {"cs2"}
+    old, body["b"] = body["b"], dump(dict(HEAD, sport="cs2", records=[dict(row(random.Random(1), 1), sport="cs2")]))
+    t0 = time.time()
+    while _get(env, "live", on="cs2")[1]["b"]["cs2"]["v"] == ver(old) and time.time() - t0 < 5:
+        time.sleep(.01)
+    out = _get(env, "live", board="cs2", since=ver(old))[1]
+    assert out["to"] == ver(body["b"]) and out["steps"][0]["from"] == ver(old)
+    assert _get(env, "live", board="nope", since=ver(old))[0] == 404
+    assert _get(env, "live", board="cs2", since="../x")[1] == {"v": 1, "full": True}
+
+
+def test_switched_off_the_route_and_the_script_are_not_there(env, monkeypatch):
+    import ui_v3
+    monkeypatch.setattr(workspace_api, "_v3_request", lambda h: True)
+    assert b"ScoutLiveSteps" in ui_v3.bundle("member.js")
+    monkeypatch.setenv("SCOUT_LIVE_LINES", "0")
+    assert _get(env, "live", on="cs2")[0] == 404 and b"ScoutLiveSteps" not in ui_v3.bundle("member.js")
+    ll.reset()
+    ll.note("nba", b"{}", '"%s"' % ver(b"{}"))
+    assert not ll._B and not ll._QUEUE
+
+
+def test_a_reader_that_fails_never_reaches_the_member(env, lines, monkeypatch):
+    monkeypatch.setattr(ll, "note", lambda *a: 1 / 0)
+    h = SimpleNamespace(_v3_on=lambda: True)
+    before = ll.STATS["errors"]
+    ll.sent(h, ("ws_board",), b"{}", '"x"')
+    assert ll.STATS["errors"] == before + 1

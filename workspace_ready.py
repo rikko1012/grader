@@ -132,6 +132,7 @@ def keep(srv, sport, body, snap, listing, src):
     try:                                                # board-instant 1222: the small first page is cut from these same bytes
         import board_first
         board_first.note(srv, sport, body, snap, src, until)
+        __import__("live_lines").note(sport, body, etag)      # live-1223: what changed since the last one, for the pages that hold it
     except Exception:                                   # noqa: BLE001 - never the board's problem
         STATS["errors"] += 1
     return e

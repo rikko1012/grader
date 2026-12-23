@@ -164,6 +164,8 @@ def bundle(name):
     if name.startswith("member."):                      # bl-1222 (SCOUT_BOOKS_ON_CARDS, card_books.py): every book's line on the card
         import card_books
         parts = tuple(parts) + (("book-lines" + name[6:],) if card_books.on() else ())
+        import live_lines                               # live-1223 (SCOUT_LIVE_LINES): moved lines on open pages in seconds
+        parts = parts + (("live-lines" + name[6:],) if live_lines.on() else ())
     # --- changelog-bell-1220 (SCOUT_WB_POLISH, server DEFAULT_ON): bell + What's new + Share to Discord + page tours, last ---
     if name in POLISH_PARTS and os.environ.get("SCOUT_WB_POLISH", "").strip() == "1":
         parts = tuple(parts) + POLISH_PARTS[name]

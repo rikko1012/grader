@@ -1,0 +1,6 @@
+/* live-1223 (SCOUT_LIVE_LINES): a line that just moved is lit softly for a moment. Colour only: no size, no place, nothing left behind. */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-ui-v3] #u-hub #hub-rows > tr.sc-live { animation: sc-live 1.8s ease-out }
+  html[data-ui-v3] #u-hub #hub-rows > tr.sc-live > td.h-c-line { animation: sc-live 1.8s ease-out }
+}
+@keyframes sc-live { 0%, 25% { background-color: color-mix(in srgb, var(--sc-accent-fill) 20%, transparent) } }

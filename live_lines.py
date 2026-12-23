@@ -34,6 +34,7 @@ EVERY_S = 5                      # an open page asks this often (the page adds i
 PUMP_S = 4.0                     # a board somebody has open is brought at most this often (its own TTL decides if it is built)
 ASKED_S = 25.0                   # ... for this long after the last ask
 CHECKED_S = 95.0                 # a board not confirmed for this long is not answered from here: the page reads it the ordinary way
+FORGET_S = 1200.0                # ... and not kept past this long
 STEPS = 60                       # steps kept per board
 YIELD_EVERY, YIELD_S = 250, 0.0005
 FULL_SHARE = 0.45                # changes larger than this share of the board: the whole board is the better answer
@@ -43,7 +44,7 @@ _B = {}                          # key -> _Board
 _QUEUE = collections.OrderedDict()                   # key -> (body, version): the newest answer not compared yet
 _WAKE = threading.Event()
 _WORKER, _PUMP = [None], [None]
-_ASKED, _TRIED, _MAKING = {}, {}, set()
+_ASKED, _DUE, _MAKING = {}, {}, set()
 _ANSWERS = collections.OrderedDict()                 # (key, since, to, coding) -> bytes
 _ANSWERS_B = [0]
 _MAKE = threading.Lock()
@@ -74,7 +75,7 @@ def total_limit():
 
 def reset():
     with _L:
-        for d in (_B, _QUEUE, _ASKED, _TRIED, _MAKING, _ANSWERS):
+        for d in (_B, _QUEUE, _ASKED, _DUE, _MAKING, _ANSWERS):
             d.clear()
         _ANSWERS_B[0] = 0
 
@@ -432,6 +433,8 @@ def _one(key, body, v, at):
             while over > 0 and b.steps:
                 n = len(b.steps.popleft()[2])
                 b.bytes, over = b.bytes - n, over - n
+        for k in [k for k, b in _B.items() if at - b.at > FORGET_S]:     # nobody has read it for a while
+            del _B[k]
         for k in [k for k in _ANSWERS if k[0] == key]:                   # answers to the version before
             _ANSWERS_B[0] -= len(_ANSWERS.pop(k))
     STATS["versions"] += 1
@@ -539,19 +542,24 @@ class _Reader:
 
     def send_shared(self, key, status, body, ctype="application/json", headers=None, keep=60, made=None):
         if status == 200 and isinstance(body, bytes):
-            etag = made[0] if made else self.srv.encoded_br(key, body, ctype, keep)[0]
+            srv = self.srv
+            etag = made[0] if made else (srv.encoded(key, body, keep) if srv.brotli is None else srv.encoded_br(key, body, ctype, keep))[0]
             note(board_key(key), body, etag)
 
 
 def board_key(key):
-    """The journal's name of a board answer's shared key: ("ws_board",) is CS2, ("ws_board", sport) any other."""
-    return key[1] if len(key) > 1 else "cs2"
+    """The journal's name of a board answer's shared key: ("ws_board",) is CS2, ("ws_board", sport) any other, ("ws_book", sport, book)
+    one app's own tab."""
+    return "cs2" if len(key) == 1 else key[1] if len(key) == 2 else key[1] + ":" + key[2]
 
 
 def sent(h, key, body, etag):
     """Handler.send_shared's one line: a board answer that goes out as the v3 pages read it."""
-    if key[:1] == ("ws_board",) and on() and h._v3_on():
-        note(board_key(key), body, etag)
+    try:
+        if on() and h._v3_on():
+            note(board_key(key), body, etag)
+    except Exception:                                        # noqa: BLE001 - never the reader's problem
+        STATS["errors"] += 1
 
 
 def ask(srv, keys, make):
@@ -574,10 +582,9 @@ def _pump(srv, make):
             if not _ASKED and not _MAKING:
                 _PUMP[0] = None
                 return
-            for k in sorted(_ASKED, key=lambda k: _TRIED.get(k, 0)):
-                if k not in _MAKING and now - _TRIED.get(k, 0) >= PUMP_S and len(_MAKING) < 3:
+            for k in sorted(_ASKED, key=lambda k: _DUE.get(k, 0)):
+                if k not in _MAKING and now >= _DUE.get(k, 0) and len(_MAKING) < 3:
                     _MAKING.add(k)
-                    _TRIED[k] = now
                     due.append(k)
         for k in due:
             try:
@@ -591,13 +598,15 @@ def _pump(srv, make):
 def _make(srv, make, key):
     t0 = time.perf_counter()
     try:
-        make(_Reader(srv), srv, {"sport": key}, None, False, None)
+        make(_Reader(srv), srv, key)
     except Exception:                                        # noqa: BLE001 - the last version stands until CHECKED_S, then pages read whole
         STATS["errors"] += 1
     finally:
-        STATS["pump_ms"][key] = round((time.perf_counter() - t0) * 1000, 1)
+        took = time.perf_counter() - t0
+        STATS["pump_ms"][key] = round(took * 1000, 1)
         with _L:
             _MAKING.discard(key)
+            _DUE[key] = time.time() + max(PUMP_S, min(60.0, 4 * took))       # a slow board rests four times as long as it took
 
 
 # ------------------------------------------------------------------------------------------------------------------------- the route
@@ -606,12 +615,12 @@ _SINCE = re.compile(r"[0-9a-f]{24}\Z")
 
 
 def answer(h, srv, q, allowed, make):
-    """GET live?on=nba,nfl -> the stamps of those boards; GET live?sport=nba&since=<version> -> the changes since then. From memory
-    only: nothing is built, parsed or waited for on this request. allowed: the sports this member sees."""
+    """GET live?on=nba,nfl:novig -> the stamps of those boards; GET live?board=nba&since=<version> -> the changes since then. From
+    memory only: nothing is built, parsed or waited for on this request. allowed(board): this member sees it."""
     head = {"Cache-Control": "private, no-store"}
-    sport, since = q.get("sport"), q.get("since")
+    sport, since = q.get("board"), q.get("since")
     if sport is not None:
-        if sport not in allowed:
+        if not allowed(sport):
             return h.send(404, {"error": "not found"})
         ask(srv, (sport,), make)
         if not isinstance(since, str) or not _SINCE.match(since):
@@ -622,7 +631,7 @@ def answer(h, srv, q, allowed, make):
         if used:
             head.update({"Content-Encoding": used, "Vary": "Accept-Encoding"})
         return h.send(200, body, "application/json", headers=head)
-    want = [s for s in dict.fromkeys(str(q.get("on") or "").split(",")[:24]) if s in allowed]
+    want = [s for s in dict.fromkeys(str(q.get("on") or "").split(",")[:24]) if allowed(s)]
     if want:
         ask(srv, want, make)
     return h.send(200, json.dumps({"v": 1, "every": EVERY_S, "now": round(time.time(), 1), "b": stamps(want)}, separators=(",", ":")).encode(),

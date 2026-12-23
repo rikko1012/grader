@@ -1749,6 +1749,7 @@ export function mount(C) {
     let list=rows();
     /* board-first-1222: rows from the short first copy stay only while they are provably this tab's own first page; else as if it never came */
     if(H.shown&&onFirst()&&!firstProof(list)){R.first.drop(visibleSports());collectBoards();syncFields(true);list=rows();}
+    list=holdOrder(list);
     const grouped=new Map(), firsts=onFirst();
     boardShown={rows:list.length,slip:slipKeys()};             /* speed-1222: what this paint showed (load's first paint, refreshSlip) */
     /* the default sort fell back to start time: the menu names the order on screen (the saved choice is unchanged) */
@@ -1937,7 +1938,7 @@ export function mount(C) {
     if(H.book!=='all'||H.sport!==sp||!Array.isArray(d?.records)||!d.records.length&&!H.extraRecs.length)return;
     H.extraRecs=d.records;paintBoard();
   }
-  async function loadExtra() {
+  async function loadExtra(live=false) {
     const b=H.book;if(!isExtra(b))return;
     /* a sport the server counted 0 for is skipped; a sport with no count yet is still read (a feed blip never drops the member to All) */
     /* health-6 (qa-1210): only the sport tab on screen (All = every sport this member has). A DraftKings click on the NFL tab read the
@@ -1950,7 +1951,7 @@ export function mount(C) {
       paintBoard();return;
     }   // counted empty here: back to All, never an error
     if(H.extraState?.book!==b||H.extraState?.want!==want){H.extraState={book:b,want,state:'loading'};H.extraRecs=[];paintBoard();}
-    const res=await Promise.allSettled(sports.map(s=>api('book-board?sport='+encodeURIComponent(s)+'&book='+encodeURIComponent(b))));
+    const res=await Promise.allSettled(sports.map(s=>{const path='book-board?sport='+encodeURIComponent(s)+'&book='+encodeURIComponent(b);return C.bookRead?C.bookRead(s+':'+b,path):api(path);}));
     if(H.book!==b||H.extraState?.want!==want)return;   // the member moved to another book or sport tab: this read is not what is on screen
     const docs=res.filter(x=>x.status==='fulfilled').map(x=>x.value),states=docs.map(d=>d.feed?.state);
     /* audit-nbacap-1210: the NBA / NFL board's row cap leaves some of this book's lines off the main board; the tab says how many
@@ -1969,7 +1970,7 @@ export function mount(C) {
     H.extraCut=cut;
     H.extraRecs=dedupeOffers(docs.flatMap(d=>Array.isArray(d.records)?d.records:[]).concat(paged));
     H.extraState={book:b,want,state:!docs.length?'error':states.includes('ok')?'ok':states.find(x=>x&&x!=='not_offered')||'empty',at:docs.map(d=>d.feed?.at).filter(Boolean).sort().pop()||null,...(docs.some(d=>d.platforms?.[b]?.graded)?{graded:true}:{})};   /* dfs-1 */
-    paintBoard();
+    if(live)keepPlace(paintBoard);else paintBoard();
   }
   const cutPath=(b,sp,cur)=>'book-board?sport='+encodeURIComponent(sp)+'&book='+encodeURIComponent(b)+'&cursor='+encodeURIComponent(cur);
   const dedupeOffers=list=>{const seen=new Set();return list.filter(r=>{const k=r.offer?.platform+'|'+r.offer?.offer_id;if(seen.has(k))return false;seen.add(k);return true;});};
@@ -2182,12 +2183,85 @@ export function mount(C) {
     },Math.min(2147480000,Math.max([0,4000,12000,25000,55000][n],(b.retryAt||0)-Date.now(),!b.refreshFailed&&b.coverage?.quote_only?20500:0))+Math.random()*950);
     retryBoards.set(s,{n,timer});
   }
-  function requestBoard(s,force){
+  /* ---- live-1223 (SCOUT_LIVE_LINES, web/v3/live-lines.js asks): a line an app moved is on screen seconds after the server knows it. Only the
+     rows that changed are drawn again, each where it stands: the order on screen holds until the member sorts, filters, refreshes or is back
+     at the top of the list, and what is being read keeps its place on the screen. ---- */
+  let boardOrder=null,orderHeld=false,pressedAt=0,scrolledAt=0;
+  const LINES_ON=()=>!!window.ScoutLive;
+  for(const t of ['pointerdown','keydown'])document.addEventListener(t,()=>{pressedAt=Date.now();},{passive:true,capture:true});
+  document.addEventListener('scroll',()=>{scrolledAt=Date.now();},{passive:true,capture:true});
+  const scroller=()=>{const c=$('hub-center');return c&&c.scrollHeight>c.clientHeight+2&&getComputedStyle(c).overflowY!=='visible'?c:document.scrollingElement;};
+  function holdOrder(list){
+    if(!LINES_ON())return list;
+    const sig=JSON.stringify(filters())+'|'+H.view+'|'+H.sortBy,was=boardOrder;
+    if(!was||was.sig!==sig)orderHeld=false;
+    if(orderHeld&&H.sortBy!=='start'){
+      const at=new Map(was.list.map((r,i)=>[key(r),i])),prop=r=>key(r).split('|',2).join('|')+'|'+C.propKey(r),place=r=>at.get(key(r))??left.get(prop(r)),left=new Map();
+      if(list.some(r=>!at.has(key(r)))){const here=new Set(list.map(key));was.list.forEach((r,i)=>{if(!here.has(key(r))&&!left.has(prop(r)))left.set(prop(r),i);});}
+      const known=list.filter(r=>place(r)!=null).sort((a,b)=>place(a)-place(b));let i=0;
+      list=list.map(r=>place(r)!=null?known[i++]:r);
+    }
+    boardOrder={sig,list};
+    return list;
+  }
+  function keepPlace(draw){
+    const c=scroller();
+    if(!c||c.scrollTop<=0)return draw();
+    const top=Math.max(0,c===document.scrollingElement?0:c.getBoundingClientRect().top),marks=[];
+    for(const n of document.querySelectorAll('#hub-rows>tr[data-record]')){const b=n.getBoundingClientRect();if(b.height&&b.bottom>top+1)marks.push([n.dataset.record,b.top]);if(marks.length>11)break;}
+    draw();
+    const fix=()=>{for(const [id,y] of marks){const n=document.querySelector(`#hub-rows>tr[data-record="${CSS.escape(id)}"]`);if(!n)continue;
+      const d=n.getBoundingClientRect().top-y;if(Math.abs(d)>.5)c.scrollTop+=d;return;}};
+    fix();
+    const seen=scrolledAt;requestAnimationFrame(()=>{if(scrolledAt===seen||Date.now()-pressedAt>1000)fix();});      /* v3 finishes its rows before this frame */
+  }
+  const keepPlaceIfHeld=draw=>orderHeld?keepPlace(draw):draw();
+  function showLive(sports,before){
+    const moved=new Set(),props=new Set();let changed=false;
+    for(const s of sports){
+      const b=R.boards[s],old=before.get(s);
+      if(!old||b.recs===old.recs)continue;
+      if(b.changed!==0)changed=true;
+      for(const [id,r] of b.recs){
+        let was=old.recs.get(id);
+        if(was&&(was===r||was.scout===r.scout&&was.market===r.market))continue;            /* the same row with a newer read time */
+        props.add(s+'|'+C.propKey(r));
+        if(!was){const same=(old.props.get(C.propKey(r))||[]).filter(x=>x.offer.platform===r.offer.platform&&!b.recs.has(x.offer.platform+'|'+x.offer.offer_id));if(same.length===1)was=same[0];}
+        if(was&&was.offer.line!==r.offer.line)moved.add(key(r));
+      }
+      for(const [id,r] of old.recs)if(!b.recs.has(id))props.add(s+'|'+C.propKey(r));
+    }
+    if(!changed)return;                                        /* only read times moved: the next timed paint prints them */
+    orderHeld=true;
+    keepPlace(paintBoard);
+    for(const n of document.querySelectorAll('#hub-rows>tr[data-record]'))if(moved.has(n.dataset.record)){
+      n.classList.add('sc-live');setTimeout(()=>n.classList.remove('sc-live'),1900);}
+    document.dispatchEvent(new CustomEvent('scout-live-moved',{detail:{props}}));
+    checkAlerts();
+    edgeIfStale(sports);
+  }
+  /* never under a moving finger: the change waits until the list rests (at most 4 s) */
+  const atRest=async()=>{const t=Date.now();while(Date.now()-scrolledAt<250&&Date.now()-t<4000)await new Promise(r=>setTimeout(r,120));};
+  const tabBooks=()=>{const p=isExtra(H.book)&&H.section==='board'&&EXTRA.find(x=>x.id===H.book);return p?visibleSports().filter(s=>p.sports.includes(s)).map(s=>s+':'+H.book):[];};
+  window.scoutLiveHooks={api,say:C.say,now:C.serverNow,held:C.heldVersion,label:p=>C.PLATFORMS[p]?.label||EXTRA.find(x=>x.id===p)?.label||p,
+    on:()=>isOpen()&&(H.section==='board'||cardOpen()),
+    books:()=>['prizepicks','underdog',H.book],
+    keys:()=>{const open=cardOpen()&&H.detail?String(H.detail).split('|')[0]:null;
+      return [...new Set([...(H.section==='board'?visibleSports():[]),...(open&&allowed().includes(open)?[open]:[]),...tabBooks()])];},
+    async take(keys){
+      await atRest();
+      const sports=keys.filter(k=>!k.includes(':')&&!boardRequests.has(k));
+      if(sports.length)await load(true,sports,false,true,true);
+      if(keys.some(k=>k.includes(':'))&&isExtra(H.book)){orderHeld=true;await loadExtra(true);}
+    }};
+  window.ScoutLive?.start(window.scoutLiveHooks);
+  function requestBoard(s,force,live){
     if(boardRequests.has(s))return boardRequests.get(s);
     const b=R.boards[s],hint=slateHints.get(s);
     const freshInventory=hint&&hint.at>b.at&&Date.now()-hint.at<120000;
-    const task=Promise.resolve().then(()=>C.loadBoard(s,force||freshInventory)).finally(()=>{
+    const task=Promise.resolve().then(()=>C.loadBoard(s,force||freshInventory,live)).finally(()=>{
       boardRequests.delete(s);
+      if(live){H.loading=visibleSports().some(x=>boardRequests.has(x));return;}
       H.polledAt[s]=Date.now();
       observeWarmup(s,!b.retry&&!b.error&&Object.values(b.feeds||{}).some(f=>f?.state==='loading'||(s==='dota'&&f?.history_pending)));
       retryBoard(s);
@@ -2208,23 +2282,24 @@ export function mount(C) {
     boardRequests.set(s,task);
     return task;
   }
-  async function load(force=false, sports=visibleSports(),tabPainted=false,painted=false) {
+  async function load(force=false, sports=visibleSports(),tabPainted=false,painted=false,live=false) {
     // One flight per sport. Switching to another tab is never queued behind
     // unrelated requests, including a timed-out all-sports refresh.
     sports=[...new Set(sports.filter(s=>allowed().includes(s)))];
     const reuse=tabPainted&&!force&&!isExtra(H.book)&&sports.every(s=>R.boards[s]?.at&&!R.boards[s].error);
-    const tasks=sports.map(s=>requestBoard(s,force));
+    const before=live&&new Map(sports.map(s=>[s,{recs:R.boards[s].recs,props:R.boards[s].props}]));
+    const tasks=sports.map(s=>requestBoard(s,force,live));
     // Give the selected request first place, without queueing every other
     // tab behind a multi-megabyte board or its timeout.
-    if(H.sport!=='all')setTimeout(refreshHints,100);
-    setBoardBusy();
+    if(H.sport!=='all'&&!live)setTimeout(refreshHints,100);
+    if(!live)setBoardBusy();
     try{
       /* speed-1222: `painted` = the caller's board is already on screen as it is (the route's own paint, a timed refresh): with
          rows showing, the paint before the read printed the same board again. An empty board still says it is loading. */
-      if(!reuse&&!(FAST&&(painted||onFirst())&&boardShown.rows>0))paintBoard();
+      if(!live&&!reuse&&!(FAST&&(painted||onFirst())&&boardShown.rows>0))paintBoard();
       await Promise.allSettled(tasks);
     }finally{
-      setBoardBusy();
+      if(!live)setBoardBusy();
     }
     H.lastLoad=Date.now();
     const changed=collectBoards(), unchanged=reuse&&!changed;
@@ -2262,7 +2337,8 @@ export function mount(C) {
       }
     }
     if(H.cardLive){H.cardLive=false;if(cardOpen()&&!H.detailReload)paintDetail();}
-    if(!unchanged)paintBoard();
+    if(live){showLive(sports,before);return;}
+    if(!unchanged)keepPlaceIfHeld(paintBoard);
     refreshHints();checkAlerts();
     if(isExtra(H.book))loadExtra();else loadMore();
     loadBookLines();
@@ -5000,7 +5076,7 @@ export function mount(C) {
       try{const w=navigator.clipboard?.writeText(url);if(!w)return manual();w.then(()=>C.say('Link copied. It opens this prop for any member, after sign-in too.'),manual);}catch(e){manual();}},
     watch(id){const r=rec(id)||H.research?.exchange?.localQuote?.(id);if(!r)return;const k=playerKey(r);H.watch=H.watch.includes(k)?H.watch.filter(x=>x!==k):[...H.watch,k].slice(-100);savePreferences();paintBoard();if(cardOpen())paintDetail();},
     diff(){H.onlyDiff=!H.onlyDiff;H.page=0;paintBoard();}, watched(){H.watched=!H.watched;H.page=0;paintBoard();},
-    refresh(){H.bookLinesAt=0;discoverSports(true);load(true);},   /* H4: refreshing keeps the open card (it closed it); load() reloads its research if its line moved */ tray(){H.studioTab='slip';section('studio');},receipts(){section('picks');},close(){const u=new URL(location.href);u.searchParams.set('view','classic');u.hash=PAGE_BACK;hubLayer(false);try{location.assign(u.href);}catch(e){hubLayer(true);throw e;}},
+    refresh(){H.bookLinesAt=0;orderHeld=false;discoverSports(true);load(true);void window.ScoutLive?.tell?.();},   /* H4: refreshing keeps the open card (it closed it); load() reloads its research if its line moved */ tray(){H.studioTab='slip';section('studio');},receipts(){section('picks');},close(){const u=new URL(location.href);u.searchParams.set('view','classic');u.hash=PAGE_BACK;hubLayer(false);try{location.assign(u.href);}catch(e){hubLayer(true);throw e;}},
     'save-view'(){togglePop(null);openSave('view');}, 'save-alert'(){togglePop(null);openSave('alert');}, 'save-retry':savePreferences,
     'pick-older'(){C.loadOlderMine?.().then(paintPicks);},
     'pick-clear'(){H.pickSport='all';H.pickStatus='all';$('hub-pick-sport').value='all';$('hub-pick-status').value='all';paintPicks();},
@@ -5484,7 +5560,7 @@ export function mount(C) {
     return active.filter(s=>!boardRequests.has(s)&&(warmingSports.get(s)?.due||
       now-(H.polledAt[s]||0)>=(POLL_MS[s]||POLL_DEFAULT)-1500));
   }
-  function pollBoards(){if(!isOpen()||document.hidden||H.section!=='board')return;const due=pollDue();if(due.length)load(true,due,false,true);}
+  function pollBoards(){if(!isOpen()||document.hidden||H.section!=='board')return;if(!cardOpen()&&!(scroller()?.scrollTop>40))orderHeld=false;const due=pollDue();if(due.length)load(true,due,false,true);}
   setInterval(pollBoards,30000);
   function resumeBoards(){
     if(!isOpen()||document.hidden||H.section!=='board')return;
@@ -5547,7 +5623,7 @@ export function mount(C) {
     H.research=window.ScoutResearch.create({H,R,C,SPORTS,api,esc,when,allowed,gradeOrder,SORT_KEYS,EXTRA,key,boardFilter,matches,ready:()=>preferencesReady,
       welcome,exchanges,noteDeadline,openBoardLines:()=>liveOf(boardSource()),
       checkingSport:s=>!!(discovering||discoveryTimer||discoveryDeferred)&&waitForSport(s),
-      gameKey,playerKey,mxRow,section,unavailableReason,refresh:paintBoard,filters,savePreferences,openCard,actions,cardOpen,
+      gameKey,playerKey,mxRow,section,unavailableReason,refresh:()=>{if(Date.now()-pressedAt<2000)orderHeld=false;paintBoard();},filters,savePreferences,openCard,actions,cardOpen,
       async buildView(rows,options,progress,present,label){
         if(bmBusy())return;
         H.generating=true;bmBusyMark(true);
