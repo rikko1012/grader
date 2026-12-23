@@ -271,7 +271,11 @@ def autofit(p, day, state, log=print, replay=None):
     for k, d in dec.items():                            # record why an ON market is still ON after a fail
         if k in obj["params"]:
             obj["params"][k]["autofit"] = {"passed": d["passed"], "fails_in_a_row": d["fails"]}
-    layer_lines = _fit_layer(rows, obj["params"], pp, today)
+    try:
+        layer_lines = _fit_layer(rows, obj["params"], pp, today)
+    except Exception as e:                              # noqa: BLE001 - every other market keeps its fit; the layer its last one
+        layer_lines = []
+        layer_note = dict(layer_note or {}, error=f"{type(e).__name__}: {str(e)[:120]}")
     obj["sha"] = cal._sha(obj["params"])
     obj = cal.validate(obj)
     _atomic(cal.weights_path(), json.dumps(obj, indent=1))
@@ -311,11 +315,11 @@ def _attach_layer(rows, icon):
     hcon, note = None, {}
     try:
         hcon = fwd.open_history()
-    except sqlite3.Error as e:
+    except (sqlite3.Error, OSError) as e:
         note["history"] = type(e).__name__
     try:
         note["rows"] = sm3_residual.attach(rows, icon, hcon)
-    except sqlite3.Error as e:                          # today's fit goes on without the layer's
+    except Exception as e:                              # noqa: BLE001 - today's fit goes on without the layer's
         note["error"] = f"{type(e).__name__}: {str(e)[:120]}"
         for r in rows:
             r.pop("ps3", None)
@@ -337,7 +341,7 @@ def _fit_layer(rows, params, prev, today):
     if not any("ps3" in r for r in rows):
         return []
     blocks, rep = sm3_residual.fit_blocks(rows, today)
-    dec = hysteresis({k: rep.get(k) or {} for k in blocks}, {k: old.get(k, {"on": True}) for k in blocks},
+    dec = hysteresis({k: rep.get(k) or {"on": True} for k in blocks}, {k: old.get(k, {"on": True}) for k in blocks},
                      {k: b.get("fails", 0) for k, b in old.items()})
     out = []
     for k, d in dec.items():

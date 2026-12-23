@@ -270,6 +270,16 @@ def test_the_daily_fit_keeps_todays_numbers_and_adds_the_layers(monkeypatch, tmp
     assert all(x["verdict"].endswith("than today") for x in log if "sm3" in x["market"])
 
 
+@pytest.mark.parametrize("broken", ["attach", "fit_blocks"])
+def test_a_fault_in_the_layer_never_costs_the_other_markets_their_fit(monkeypatch, tmp_path, broken):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "a")
+    _, off = _fit(monkeypatch, tmp_path / "a", "0")
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "b")
+    monkeypatch.setattr(sm3_residual, broken, lambda *a, **k: 1 / 0)
+    out, on = _fit(monkeypatch, tmp_path / "b", "1")
+    assert on["params"] == off["params"] and out["sm3"]["error"].startswith("ZeroDivisionError") and "error" not in out
+
+
 def test_a_layer_that_is_worse_twice_in_a_row_goes_back_to_the_previous_chance(monkeypatch):
     rows = [{"fid": i, "league": "nba", "stat": "assists", "ps3": 0.5} for i in range(3)]
     fresh = {"v": sm3_residual.VERSION, "on": False, "M": [0.0, 0.5, 0.9], "S": [0.0, 0.5], "verdict": "worse than today"}
@@ -280,6 +290,10 @@ def test_a_layer_that_is_worse_twice_in_a_row_goes_back_to_the_previous_chance(m
     day2 = {"nba:assists": dict(RAW, on=True)}
     daily._fit_layer(rows, day2, day1, {})
     assert day2["nba:assists"]["sm3"]["on"] is False and sm3_residual.block("nba:assists", day2["nba:assists"]) is None
+    unchecked = {"nba:assists": dict(RAW, on=True)}      # a day without a check is not a failed check
+    monkeypatch.setattr(sm3_residual, "fit_blocks", lambda r, t: ({"nba:assists": dict(fresh, on=True)}, {}))
+    daily._fit_layer(rows, unchecked, day1, {})
+    assert unchecked["nba:assists"]["sm3"]["on"] is True and unchecked["nba:assists"]["sm3"]["fails"] == 0
     kept = {"nba:assists": dict(RAW, on=True)}
     daily._fit_layer([], kept, day2, {})                 # a day without the layer's rows keeps its last state
     assert kept["nba:assists"]["sm3"] == day2["nba:assists"]["sm3"]

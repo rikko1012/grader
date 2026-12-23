@@ -20,6 +20,8 @@ days only. Scripts: cs2_scout_ops/logs/gemini_check_1222/sports_fix (m1 - m5, sl
 - Auto-build, same dates: Underdog slips 184/696 -> 184/696, back 1.72 -> 1.78 (+0.06 [-0.19, +0.35]). PrizePicks legs 239/424 (56.4%) -> 263/455 (57.8%), slips
   109/645 -> 107/647, back 0.96 -> 0.80 (-0.16 [-0.46, +0.12]; 6-pick slips 4 -> 1 of 112, the other sizes the same). No gain shown for slips.
 - Board saved 2026-12-23 02:15Z: assists letters 25 -> 22 (Underdog 21 -> 19, PrizePicks 4 -> 3); every other stat the same letters.
+  - Points Leans on that board: Over 32 -> 24, Under 75 -> 74, no side 82 -> 91 of 189. Favoured side changes on 38 of 189 points lines and 11 of 81 assists lines;
+    the chance moves by a median 0.8 (points) and 1.1 (assists) points.
 
 **Off, formulas kept in the code (`sm3_residual.LIVE`), with the layer as first written:**
 
@@ -39,6 +41,7 @@ days only. Scripts: cs2_scout_ops/logs/gemini_check_1222/sports_fix (m1 - m5, sl
 - The daily job also compares the layer with the chance it replaces; worse with 95% certainty two days in a row = that stat shows today's chance again
   (`cal_mi_log.jsonl`, "nba:assists sm3-2").
 - **Rollback:** `SPORTS_SM3_RESIDUAL=0`: 0 of 16,463 replayed lines differ from today, no refit needed.
+- **Grade check page:** letters, sides and results are the ones shown; its average expected chance for these two stats is still worked out without the layer.
 - **Known limit:** the replay's book prices are thinner than production's (cal-mi weighs books 0.77 there, 0.92 live), so the live gain may be smaller.
 
 ## 2026-12-22 · ungate-1222: no waiting periods; the averaged tennis chance; college football from starts (owner directive; branch `claude/ungate-models-1222`, NOT deployed)
