@@ -2,11 +2,12 @@
 import os
 import time
 
+import picklog
 from forecast_feedback import opportunity as op
 
 
-# Match context 1220 with scoped N0. Map research uses the same worker and new baseline.
-BASE = "3983c08dbc"
+# The grading version this worker runs. It was a fixed tag, so perf-3 on 2026-12-22 took the comparison off every card.
+BASE = picklog.MODEL_VERSION
 MODEL = "cs2-mr12-positions-1@0405b4780c11932a224a"
 
 
