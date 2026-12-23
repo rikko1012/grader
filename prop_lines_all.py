@@ -29,13 +29,13 @@ LABELS = {
             "blocked_shots": "Blocked Shots", "hits": "Hits", "faceoffs_won": "Faceoffs Won", "power_play_points": "Power Play Points",
             "first_goal_scorer": "First Goalscorer"},
     "soccer": {"goals": "Goals", "assists": "Assists", "goals_assists": "Goals + Assists", "shots": "Shots", "shots_on_target": "Shots On Target",
-               "saves": "Goalie Saves", "tackles": "Tackles", "passes_attempted": "Passes Attempted", "shots_assisted": "Shots Assisted"},
+               "saves": "Goalie Saves", "tackles": "Tackles", "first_goal_scorer": "First Goalscorer", "passes_attempted": "Passes Attempted", "shots_assisted": "Shots Assisted"},
     "cfb": _BALL, "cbb": _HOOPS, "wnba": _HOOPS, "nba": _HOOPS, "nfl": _BALL,
     "mlb": {"hits": "Hits", "home_runs": "Home Runs", "total_bases": "Total Bases", "runs": "Runs", "rbi": "RBIs", "stolen_bases": "Stolen Bases",
             "pitcher_strikeouts": "Pitcher Strikeouts", "pitcher_outs": "Pitching Outs", "hits_allowed": "Hits Allowed",
             "walks_allowed": "Walks Allowed", "earned_runs": "Earned Runs Allowed"},
 }
-PERIOD = {"full_game": "Full game", "first_half": "1st half", "q1": "1st quarter"}
+PERIOD = {"p1": "1st period", "p2": "2nd period", "p3": "3rd period", "full_game": "Full game", "first_half": "1st half", "q1": "1st quarter"}
 SPORTS = tuple(LABELS)
 COLLEGE = ("cfb", "cbb")
 # A book's short college name -> the name the apps print (each pair read in the books' own lists, 2026-12-22). Exact, never a rule.
@@ -87,6 +87,8 @@ def _college_same(name, label):
     if _COLLEGE.get(_token(name)):
         rest = long[1:] if long and _token(long[0]) == a else ()
     elif [_token(x) if x.isalnum() else x for x in long[:len(short)]] != [_token(x) if x.isalnum() else x for x in short]:
+        return False
+    if any("(" in x for x in rest):                  # "Miami (OH) RedHawks" is not "Miami"
         return False
     return 0 < len(rest) <= 3 and not set(rest) & _NOT_NICKNAMES
 

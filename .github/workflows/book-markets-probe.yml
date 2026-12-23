@@ -1,10 +1,7 @@
 name: Book market names probe
 # One polite read of each public book listing and one game per league, to learn the exact market names a reader may map.
-# Runs only when this file or the script changes on the props branch, or by hand. Stores nothing on either service.
+# Runs by hand only. Stores nothing on either service.
 on:
-  push:
-    branches: [claude/all-props-1222]
-    paths: [.github/workflows/book-markets-probe.yml, scripts/probe_book_markets.py]
   workflow_dispatch:
 permissions:
   contents: read

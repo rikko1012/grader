@@ -8,13 +8,13 @@ A rule for each of the four shapes a book uses:
   over / under at a line          "Player's shots on goal"             the selection's own line
   N or more                       "2+ Assists", "To score at least 2"  Over N - 0.5
   yes / no, to do it once         "Anytime Goal Scorer"                Over 0.5
-  the first / last / nth of       "First Goalscorer"                   first_goal_scorer, Over 0.5 (last / 2nd / 3rd: not a board stat)
+  the first / last / nth of       "First Goalscorer"                   first_goal_scorer, Over 0.5 (last / 2nd / 3rd: not read)
 A name that fits none of them is not guessed: it is returned as None and counted by its own words (drops)."""
 import re
 
 PERIODS = {
     # sport: (the period a full-game market settles on, the shorter periods the board also uses)
-    "soccer": ("regulation", ("first_half",)), "tennis": ("full_game", ()), "nhl": ("full_game", ()), "mlb": ("full_game", ()),
+    "soccer": ("regulation", ("first_half",)), "tennis": ("full_game", ()), "nhl": ("full_game", ("p1", "p2", "p3")), "mlb": ("full_game", ()),
     "wnba": ("full_game", ()), "cbb": ("full_game", ()), "nba": ("full_game", ("q1",)),
     "nfl": ("full_game", ("first_half", "q1")), "cfb": ("full_game", ("first_half", "q1")),
 }
@@ -53,8 +53,7 @@ STATS = {
 _ONCE = {
     "nhl": {"to score": "goals", "anytime goal scorer": "goals", "anytime goalscorer": "goals", "1st goalscorer": "first_goal_scorer",
             "first goal scorer": "first_goal_scorer", "player to score 1st goal": "first_goal_scorer"},
-    # soccer first goalscorer is priced by every book but is no board stat here (no app lists it), so it stays unmapped
-    "soccer": {"to score": "goals", "anytime goalscorer": "goals", "to score a hat-trick": ("goals", 3), "to give an assist": "assists",
+    "soccer": {"to score": "goals", "anytime goalscorer": "goals", "1st goalscorer": "first_goal_scorer", "first goalscorer": "first_goal_scorer", "to score a hat-trick": ("goals", 3), "to give an assist": "assists",
                "to score or give an assist": "goals_assists"},
     "nfl": {"touchdown scorer": "rush_rec_td", "any time touchdown scorer": "rush_rec_td", "anytime touchdown scorer": "rush_rec_td",
             "first touchdown scorer": "first_td_scorer", "1st touchdown scorer": "first_td_scorer", "1st td scorer - inc. ot": "first_td_scorer"},
@@ -165,7 +164,7 @@ def kambi(sport, label, lifetime):
     return stat, period, n
 
 
-_FD_PART = (("1st qtr ", "q1"), ("1st quarter - ", "q1"), ("1st half ", "first_half"))
+_FD_PART = (("1st period ", "p1"), ("2nd period ", "p2"), ("3rd period ", "p3"), ("1st qtr ", "q1"), ("1st quarter - ", "q1"), ("1st half ", "first_half"))
 
 
 _PART = re.compile(r"PERIOD|QUARTER|QTR|HALF|INNING")
@@ -178,6 +177,8 @@ def fanduel_type_ok(market_type, period):
         return "1ST_QUARTER" in t or "1ST_QTR" in t
     if period == "first_half":
         return "1ST_HALF" in t and "EACH" not in t
+    if period in ("p1", "p2", "p3"):
+        return {"p1": "1ST", "p2": "2ND", "p3": "3RD"}[period] + "_PERIOD" in t and "EACH" not in t
     return not _PART.search(t)
 
 
@@ -190,7 +191,11 @@ def fanduel(sport, label):
     for head, part in _FD_PART:
         if t.startswith(head):
             t, period = t[len(head):], part
+    if period in ("p1", "p2", "p3"):
+        t = {"any time goal scorer": "anytime goal scorer"}.get(t, t.removeprefix("player ").removeprefix("alt "))
     got = named(sport, t)
+    if got and got[0] == "first_goal_scorer" and period != full_period(sport):
+        return None
     if not got or not allowed(sport, period) or (got[0] == "rush_rec_td" and period != "full_game"):
         return None
     return got[0], period, got[1]

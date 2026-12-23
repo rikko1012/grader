@@ -34,6 +34,7 @@ _BAD = re.compile(r"\b(virtual|simulated|esports?|futures?|specials?|boosted|pro
 _SIDE = re.compile(r"(.+?)(?: -)? (Over|Under)(?: ([0-9]+(?:\.[0-9]+)?))?")
 _RUNG = re.compile(r"(?:(.+) )?([0-9]{1,3})\+(?: [A-Za-z ]+)?")
 _TYPE_NO = re.compile("INNING|REGULATION|BOOST|PROMO|SPECIAL|EITHER|EACH_|OUTSIDE|HEADER")
+_PERIOD_HEAD = re.compile(r"((?:1st|2nd|3rd) Period) (.+)")
 _PLAYER = re.compile(r"(.+?) - (.+) \(([A-Z0-9]{2,5})\)")
 _NAMED = re.compile(r"(.+) \(([A-Z0-9]{2,5})\)")
 _BV_RUNG = re.compile(r"(?:To (?:Score|Record) )?([0-9]{1,3})\+ (.+)")
@@ -179,6 +180,8 @@ def _fd(market, sport, event, seen, drops=None):
                 yield from _pairs("fanduel", sport, event, market["marketId"], r.get("runnerName"), stat,
                                   [(n - .5, "over", p, r.get("selectionId"))], seen, r.get("teamAbbr") or None, period)
         return
+    part = _PERIOD_HEAD.fullmatch(name)              # "1st Period Carter Hart Alt Saves"
+    part, name = (part[1] + " ", part[2]) if part else ("", name)
     # "Carter Hart Alt Saves": the player is in the market's own name and its selections are only "17+"
     bare = odds and " Alt " in name and all(_RUNG.fullmatch(str(r.get("runnerName") or "")) and not r.get("handicap") for r in runners)
     if not bare and any(r.get("isPlayerSelection") is not True for r in runners):
@@ -208,9 +211,9 @@ def _fd(market, sport, event, seen, drops=None):
     if len(people) != 1 or len(teams) > 1 or not name.startswith(player + " ") or (not odds and len({s[0] for s in sides}) > 1):
         return
     label = name[len(player):].strip().removeprefix("- ")
-    got = prop_labels.fanduel(sport, label)
+    got = prop_labels.fanduel(sport, part + label)
     if not got or got[2] is not None or odds != label.startswith("Alt ") or (odds and "ALT" not in typ) or not prop_labels.fanduel_type_ok(typ, got[1]):
-        _drop(drops, "fanduel", sport, label)
+        _drop(drops, "fanduel", sport, part + label)
         return
     yield from _pairs("fanduel", sport, event, market["marketId"], player, got[0], sides, seen, next(iter(teams), None), got[1])
 
