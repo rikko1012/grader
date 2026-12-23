@@ -1055,6 +1055,19 @@ html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] 
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-poor) 26%,transparent);
   border-radius:8px;
 }
+/* desktop: the same rounded pill as before, drawn on the chip alone (28% / 26% = the two layers of tint it replaces) */
+@media (min-width:1101px) {
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-hit.sc-hit-g {
+    background:color-mix(in srgb,var(--sc-good) 28%,transparent)!important;
+    box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-good) 28%,transparent)!important;
+    border-radius:8px!important;
+  }
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-hit.sc-hit-p {
+    background:color-mix(in srgb,var(--sc-poor) 26%,transparent)!important;
+    box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-poor) 26%,transparent)!important;
+    border-radius:8px!important;
+  }
+}
 @media (min-width:301px) and (max-width:1100px) {
   html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-strip-cell:has(.sc-hit-g) {
     background:color-mix(in srgb,var(--sc-good) 15%,transparent)!important;
