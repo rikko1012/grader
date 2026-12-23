@@ -234,10 +234,10 @@ START_PATH = "/start"
 START_SPORTS = ("nba", "nfl", "cs2")
 START_HELD = {("nba", "Points"), ("nfl", "Receiving yards"), ("nfl", "Rush yards"), ("nfl", "Rush attempts"), ("cs2", "Kills")}   # = sel-1 (test ties them)
 DISCORD_MEMBERS = "4,600+"                                          # Discord API, 2026-12-19: ~4,684 members
-# start-v2-1221: the Whop rating of the whole membership ("Prop Grader + 1Time Esports Plays"), read on Whop 2026-12-21 (owner brief):
+# The Whop rating of the whole 1Time Esports store, which sells Prop Grader (owner 2026-12-22: "We clearly had 740 reviews"), read 2026-12-22:
 # (average, published reviews, the day it was read). No code path reads Whop for it, so it is a dated constant: refresh all three
 # together. None = the page shows the site's own rating only.
-WHOP_RATING = ("4.83", "670", "Dec 21, 2026")
+WHOP_RATING = ("4.83", "740", "Dec 22, 2026")
 ROLE = {"C": "Center", "PF": "Power forward", "SF": "Small forward", "PG": "Point guard", "SG": "Shooting guard", "G": "Guard", "F": "Forward",
         "WR": "Wide receiver", "RB": "Running back", "FB": "Fullback", "TE": "Tight end", "QB": "Quarterback"}
 

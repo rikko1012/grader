@@ -1,8 +1,8 @@
 """home-proof-1222 (owner 2026-12-22: "We have more than 630 member reviews"): the home page (landing_multi3) leads with the
-membership's rating on Whop, not with the count of reviews left on this site.
+1Time Esports store's rating on Whop (740 reviews: owner, same day), not with the count of reviews left on this site.
 
 - one dated constant (seo.WHOP_RATING, the one /start reads on start-v2-1221): average, published reviews, the day it was read;
-- the hero line and the reviews section's head print it as "membership reviews on Whop" (never the bare count); the day it was
+- the hero line and the reviews section's head print it as "reviews on Whop" (never the bare count); the day it was
   read and whose rating it is are on every page that prints the figure: in the section's line, or in the footer's when the page
   has no reviews section (no featured review, the reviews page off, the first page built after a restart);
 - two sources, never added or blended: with the proof on, the site's count and average are not printed in either place, and the
@@ -90,7 +90,7 @@ def test_one_dated_constant_with_its_source():
     assert re.fullmatch(r"[1-5]\.\d\d", avg) and 1 <= float(avg) <= 5 and re.fullmatch(r"[1-9]\d*", n)
     assert datetime.strptime(day, "%b %d, %Y").year >= 2026
     src = (landing_v3.ROOT / "landing_multi3.py").read_text(encoding="utf-8")
-    assert "prod_lrOIT837iGaIE" in src and "published_reviews_count" in src and "average_review_rating" in src   # where to read it again
+    assert "biz_DUcXFafFOEEKqo" in src and "never calls the" in src   # where to read it again, and whose rating it is
     # one constant only: no page or module types the figure in again
     for f in ("landing_multi3.py", "landing_v3.py", "web/v3/landing-multi3.html", "web/v3/landing-multi3.js", "web/v3/landing-multi3.css"):
         body = (landing_v3.ROOT / f).read_text(encoding="utf-8")
@@ -116,19 +116,25 @@ def test_hero_line_is_the_whop_rating_not_the_site_count(page, monkeypatch):  # 
     s = text(page, monkeypatch, rv(15, 5.0))
     h = hero(s)
     assert h.startswith('<a class="pill pill-w" href="#members">') and h.count("<a ") == 1 and 'id="members"' in s
-    assert f'<span class="sr-only">Rated {avg} out of 5 from {n} membership reviews on Whop</span>' in h        # read aloud as one sentence
-    assert f'<span class="pw-t" aria-hidden="true"><span><b>{avg}</b> · {n} membership</span> <span>reviews on Whop</span></span>' in h
-    assert seen(h) == f"★ {avg} · {n} membership reviews on Whop"           # the visible line names the membership too, as /start does
-    assert f"{n} reviews" not in s and f"{n} reviews" not in words(s.encode())     # never the bare figure, anywhere
+    assert f'<span class="sr-only">Rated {avg} out of 5 from {n} reviews on Whop</span>' in h        # read aloud as one sentence
+    assert f'<span class="pw-t" aria-hidden="true"><span><b>{avg}</b> · {n} reviews</span> <span>on Whop</span></span>' in h
+    assert seen(h) == f"★ {avg} · {n} reviews on Whop"           # the visible line says where the reviews are
+    assert bare(s, n) == [] and "membership reviews" not in s            # never the bare figure, never called the membership's
     assert not re.search(r"\b15\b|\b5\.0\b", seen(h)) and "member reviews" not in h
     assert "from 15 member reviews" not in s and "15 member reviews" not in words(s.encode()) and "All 15 reviews" not in s
     # the section: the Whop figure with its day, whose rating it is, and whose reviews the cards are
     hd = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", head(s)))
-    assert f"{avg} out of 5 from {n} membership reviews on Whop, read {day}." in hd
+    assert f"{avg} out of 5 from {n} reviews on Whop, read {day}." in hd
     assert landing_multi3.PROOF_FOR in hd and landing_multi3.PROOF_SITE in hd and "left on this site" in landing_multi3.PROOF_SITE
     assert '<a class="tl" href="/reviews">All site reviews</a>' in head(s) and not re.search(r"\b15\b|\b5\.0\b", hd.replace(day, ""))
     assert s.count("Paying member, ") >= 1                             # the site's own review cards stay
     assert s.count(f"read {day}.") == 1 and "foot-src" not in s.split("</head>")[1] and landing_multi3.PROOF_ID not in s   # said once, in the section
+
+
+def bare(s, n):
+    """Every print of the Whop count that is not followed by "on Whop" (tags dropped, spaces folded)."""
+    w = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", s.split("</head>")[-1]))
+    return re.findall(rf"\b{n} reviews(?! on Whop)", w)
 
 
 def sourced(s):
@@ -137,11 +143,11 @@ def sourced(s):
     avg, n, day = seo.WHOP_RATING
     body = s.split("</head>")[1]
     w = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body))
-    assert "reviews on Whop" in w and f"{n} reviews" not in s
-    line = f"{avg} out of 5 from {n} membership reviews on Whop, read {day}. {landing_multi3.PROOF_FOR}"
-    assert w.count(line) == 1 and w.count(f"read {day}") == 1 and w.count(f"{n} membership reviews on Whop") == 3
+    assert "reviews on Whop" in w and bare(s, n) == []
+    line = f"{avg} out of 5 from {n} reviews on Whop, read {day}. {landing_multi3.PROOF_FOR}"
+    assert w.count(line) == 1 and w.count(f"read {day}") == 1 and w.count(f"{n} reviews on Whop") == 3
     h = hero(s)
-    assert seen(h) == f"★ {avg} · {n} membership reviews on Whop" and h.count("<a ") == 1 and not re.search(r"<p\b", h)
+    assert seen(h) == f"★ {avg} · {n} reviews on Whop" and h.count("<a ") == 1 and not re.search(r"<p\b", h)
     to = re.match(r'<a class="pill pill-w" href="#([a-z-]+)">', h).group(1)
     assert body.count(f'id="{to}"') == 1                                # the line it opens is on this page
     part = re.search(rf'<(section|p)\b[^>]*\bid="{to}"[^>]*>(.*?)</\1>', body, re.S).group(2)
@@ -195,7 +201,7 @@ def test_two_sources_are_never_added_or_blended(page, monkeypatch):  # noqa: F81
         proof = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", hero(s) + " " + head(s)))
         # every print of the Whop count is the Whop sentence, and nothing else in the proof lines is a rating
         assert len(re.findall(rf"\b{n}\b", proof)) == 3
-        assert len(re.findall(rf"\b{n} membership reviews on Whop\b", proof)) == 3
+        assert len(re.findall(rf"\b{n} reviews on Whop\b", proof)) == 3
         assert set(re.findall(r"\b\d\.\d+\b", proof)) == {avg}
         assert sorted(re.findall(r"\b\d+\b", re.sub(r"\b\d\.\d+\b|[A-Z][a-z]{2} \d{1,2}, \d{4}", "", proof))) == sorted([n] * 3 + ["5"] * 2)
         # the site's own figures are not beside it, and the sum is nowhere (a pooled mean would be a second decimal above)
@@ -294,7 +300,7 @@ def test_request_path_follows_the_switch(page, monkeypatch):  # noqa: F811
     monkeypatch.setattr(seo, "WHOP_RATING", ("4.84", "671", "Jan 5, 2027"))     # a refreshed constant is a new page, not a stale one
     c = landing_v3.page(page, JOIN)
     wait_builder()
-    assert "671 membership reviews on Whop" in c.decode("utf-8") and "671 reviews" not in c.decode("utf-8") and "read Jan 5, 2027." in c.decode("utf-8") and b"670" not in hero(c.decode("utf-8")).encode()
+    assert "671 reviews on Whop" in c.decode("utf-8") and bare(c.decode("utf-8"), "671") == [] and "read Jan 5, 2027." in c.decode("utf-8") and b"740" not in hero(c.decode("utf-8")).encode()
 
 
 def test_fallback_pages_do_not_read_the_switch(page, monkeypatch):  # noqa: F811
