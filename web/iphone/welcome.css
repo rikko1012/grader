@@ -726,3 +726,36 @@ table .brand{display:inline-flex;width:19px;height:19px;margin-right:6px;vertica
  .signal g+g{animation-delay:.09s}
  @keyframes unfold{from{transform:translate(20px,12px) scale(.85);opacity:0}to{transform:none;opacity:1}}
 }
+
+/* The field stays behind the controls, including during setup. */
+#welcome .stadium{height:clamp(320px,57svh,550px)}
+#welcome .stadium:before{background:linear-gradient(180deg,#06101fd9,#0a1a3180 40%,var(--ink) 94%),linear-gradient(100deg,#071321e8 6%,#18385955 86%),url('/iphone/field.webp') center 35%/cover;opacity:1}
+#welcome:not([data-page=home]) .stadium:after{display:none}
+#welcome[data-page=home] .stadium:before{background:linear-gradient(180deg,#08132699,#0a1a3121 35%,var(--ink) 92%),linear-gradient(95deg,#071321fa 2%,#0b1e39bb 46%,#0a3a6966),url('/iphone/field.webp') center 35%/cover}
+#welcome[data-page=home] .signal{opacity:.15}
+#lead .featured,.try-card{box-shadow:0 16px 30px -14px #000a,inset 0 1px #b6e2ff1c}
+.store-proof{margin:18px auto 0;text-align:center;color:#cfdbed;font-size:.81rem}
+.store-proof span{color:var(--amber);margin-right:3px}
+.store-proof strong{color:#fff}
+.store-proof small{display:block;font-size:.72rem;margin-top:5px;color:#afc2d6}
+#stage .try-card{margin-top:17px;border-radius:20px;padding:14px 16px 0;background:radial-gradient(ellipse at top right,#20436488,transparent 76%),linear-gradient(135deg,#101e2e,#0d131d);border:1px solid #6892b859}
+.try-heading,.try-result,.try-more,.try-picks,.try-picks button{display:flex;align-items:center;gap:6px}
+.try-heading,.try-result,.try-more{justify-content:space-between;flex-wrap:wrap}
+.try-heading{font-size:.74rem;color:#becde1;margin-bottom:14px}
+.try-heading span{font-size:.65rem;font-weight:750;letter-spacing:.09em;text-transform:uppercase;color:#98d9ff}
+.try-picks{margin-top:12px}
+.try-picks button{flex:1;min-width:0;justify-content:center;min-height:46px;border:1px solid #344255;border-radius:12px;background:#080f19;font-weight:700;font-size:.91rem}
+.try-picks button[aria-pressed=true]{background:#12345b;border-color:#79cbff;color:#bceaff;box-shadow:inset 0 1px 12px #74bdff1c}
+.try-picks .avatar{width:32px;height:32px}
+.try-result{margin:10px 0;font-size:.76rem;color:#d6e4f7;line-height:1.35}
+.try-result b{color:#9edbff}
+.try-card .formbars{height:38px;gap:4px}
+.try-more{width:100%;color:#8ed5ff;border-top:1px solid var(--border);min-height:44px;font-weight:700;font-size:.82rem}
+.try-more svg{width:16px}
+[data-page=ready] .summary{margin-top:14px}
+[data-page=ready] .summary-row{padding:10px 0}
+@media(prefers-reduced-motion:no-preference){
+ .choice,.goal-item,.try-picks button{transition:background-color .16s,border-color .16s,box-shadow .16s}
+ .choice[aria-pressed=true] .option,.goal-item[aria-pressed=true] .option{animation:pg-select .28s ease-out}
+ @keyframes pg-select{0%{transform:scale(.72)}65%{transform:scale(1.1)}100%{transform:scale(1)}}
+}

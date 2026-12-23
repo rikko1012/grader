@@ -65,6 +65,8 @@
     gaps:['Line comparison','Find apps with different lines for the same prop.'],
     form:['Recent form','See how often a player cleared the line.']
   };
+  const questions={board:'Understand a grade',gaps:'Compare my lines',form:'Check recent form'};
+  const benefits={board:'See what changes the model estimate.',gaps:'Find the same prop across apps.',form:'Compare the last 5, 10 and 20 games.'};
   const stats = (c, line, n) => {
     const games = c.games.slice(-n), values = games.map(x=>x[1]);
     const lower=values.filter(x=>x<line).length, upper=values.filter(x=>x>line).length;
@@ -153,7 +155,7 @@
     const split=pair&&pair.lo.g!==pair.hi.g;
     const title=split?'Same prop. <br>Two <em>grades.</em>':'Same prop. <br>Two <em>lines.</em>';
     const delta=pair&&[pair.hi.p,pair.lo.p].every(Number.isFinite)?Math.abs(pair.hi.p-pair.lo.p).toFixed(1):null;
-    const hint=delta?'Tap a line to explore the <strong>'+delta+' pt</strong> gap.':'Tap a line to compare the estimates.';
+    const hint=delta?'Switch lines. See the <strong>'+delta+' pt</strong> shift.':'Tap a line to compare the estimates.';
     stage.innerHTML='<div class="hero"><div class="eyeline">'+icon('swap')+' NFL <i></i> Line replay</div>'+
       '<svg class="route-art" viewBox="0 0 120 128" fill="none" aria-hidden="true" stroke-linecap="round" stroke-linejoin="round">'+
       '<g stroke="#93caff" stroke-width="2" opacity=".48"><path d="M24 94l8 8m0-8-8 8M58 97l8 8m0-8-8 8M92 106l8 8m0-8-8 8"/><path d="M28 85V58Q28 49 38 49H66" stroke-dasharray="4 6"/><circle cx="95" cy="58" r="5"/><circle cx="43" cy="23" r="5"/></g>'+
@@ -355,12 +357,17 @@
     return sampleHeader(c,q.g==='Lean'?'Lean':'Grade '+q.g)+
       '<div class="mini-line">'+badge(q.app,q.label)+'<b>'+lineName(q)+'</b><span>'+q.p.toFixed(1)+'% estimate</span></div>';
   }
+  function proof(){
+    const [score,count,date]=data.store||[];
+    if(!score||!count||!date)return '';
+    return '<aside class="store-proof"><span aria-hidden="true">★</span> <strong>'+esc(score)+'/5</strong> · '+esc(count)+' reviews on Whop<small>1Time Esports store · '+esc(date)+'</small></aside>';
+  }
   function goals(){
-    stage.innerHTML=setupHeading('Choose your <em>view.</em>','Choose what opens first when you sign in.')+
-      '<div class="goal-grid" role="group" aria-label="Starting view">'+Object.entries(copy).map(([key,words])=>
-      button('focus','<span class="emblem">'+icon(key)+'</span><span class="goal"><b>'+words[0]+'</b><span>'+
-        words[1]+'</span></span><i class="option">'+icon('ok')+'</i>','goal-item '+key,'data-id="'+key+'" aria-pressed="'+(key===focus)+'"')).join('')+'</div>'+
-      '<div id="goal-sample" role="status" aria-label="Board preview">'+goalSample()+'</div>'+
+    stage.innerHTML=setupHeading('What do you want<br>to <em>check first?</em>','Your choice sets the first view on your board.')+
+      '<div class="goal-grid" role="group" aria-label="Starting view">'+Object.keys(copy).map(key=>
+      button('focus','<span class="emblem">'+icon(key)+'</span><span class="goal"><b>'+questions[key]+'</b><span>'+
+        benefits[key]+'</span></span><i class="option">'+icon('ok')+'</i>','goal-item '+key,'data-id="'+key+'" aria-pressed="'+(key===focus)+'"')).join('')+'</div>'+
+      '<div id="goal-sample" role="status" aria-label="Board preview">'+goalSample()+'</div>'+proof()+
       policies;
     dock.innerHTML=button('continue','Choose sports '+icon('right'),'primary');
   }
@@ -509,9 +516,11 @@
     paint();
   }
   function prioritize(){
+    // Only the NFL replay has two complete line estimates and a game log.
+    if(focus==='gaps'&&cards.nfl)return 'nfl';
     const first=sports.find(x=>cards[x]);
     if(first)return first;
-    return focus==='form'?'nba':'nfl';
+    return focus==='form'&&cards.nba?'nba':'nfl';
   }
   function passToBoard() {
     const target='/#/board?welcome=1&sports='+sports.join(',')+'&apps='+apps.join(',')+'&focus='+focus;
@@ -526,16 +535,43 @@
     return button('edit','<span><small>'+title+'</small><b>'+esc(values)+'</b></span>'+strip+icon('edit'),'summary-row',
       'data-id="'+k+'" aria-label="Edit '+title.toLowerCase()+', '+esc(values)+'"');
   }
+  let previewWindow=10, previewApp='', previewRival=0, previewKey='';
+  function previewCard(c){
+    const available=c.lines.filter(q=>q.side && Number.isFinite(q.p));
+    const q=available.find(x=>x.app===previewApp)||lineOf(c);
+    const duel=c.sport==='cs2', compare=!duel&&focus!=='form'&&available.length>1;
+    const other=duel?c.duo.rivals[previewRival]:null;
+    const n=compare?10:previewWindow;
+    const z=duel?null:stats(c,q.line,n);
+    const tag=duel?'vs '+other.name:focus==='form'?lineName(q):q.g==='Lean'?q.g:'Grade '+q.g;
+    const options=duel?c.duo.rivals.map((x,i)=>[i,photo(x),i===previewRival,x.name]):
+      compare?available.map(x=>[x.app,badge(x.app,x.label)+x.line.toFixed(1),x.app===q.app,x.label+' '+x.line.toFixed(1)]):
+      [5,10,20].map(k=>[k,'L'+k,k===n,'Last '+k+' games']);
+    const controls=options.map(([id,label,active,title])=>button('preview',label,'','data-id="'+id+'" aria-pressed="'+active+'" aria-label="'+esc(title)+'"')).join('');
+    const caption=duel?other.stats[0][0]+' · '+c.duo.days+' days':lineName(q)+' · '+countFor(z,q)+' of '+n+' games';
+    const stat=duel?other.stats[0][1]+' vs '+other.stats[0][2]:compare?q.p.toFixed(1)+'% estimate':'Avg '+z.avg;
+    const bars=duel?'':'<div class="formbars" aria-hidden="true">'+z.games.map(([,v])=>'<i class="'+(v===q.line?'push':(q.side==='over'?v>q.line:v<q.line)?'made':'short')+'" style="--size:'+Math.max(5,100*v/Math.max(1,...z.games.map(g=>g[1])))+'%"></i>').join('')+'</div>';
+    return sampleHeader(c,tag)+'<div class="try-picks" role="group" aria-label="'+(duel?'Opponent':compare?'Platform line':'Game window')+'">'+controls+'</div>'+bars+
+      '<div class="try-result" role="status"><span>'+esc(caption)+'</span><b>'+esc(stat)+'</b></div>';
+  }
   function ready() {
     const example=prioritize(), card=cards[example];
     const names=apps.map(x=>data.apps.find(row=>row[0]===x)[1]);
-    stage.innerHTML=setupHeading('Your <em>board.</em>','Review your starting view before you sign in.')+
+    const selection=JSON.stringify([example,focus,sports,apps]);
+    if(previewKey!==selection){
+      previewKey=selection;
+      previewApp=apps.find(id=>card.lines.some(q=>q.app===id&&q.side))||lineOf(card).app;
+      previewWindow=10;previewRival=0;
+    }
+    const demo=example==='cs2'?'Pick an opponent':focus==='form'?'Switch game windows':card.lines.filter(x=>x.side).length>1?'Switch lines':'Switch game windows';
+    stage.innerHTML=setupHeading('Your <em>board.</em>','First view · '+esc(copy[focus][0]))+
+      '<article class="try-card"><div class="try-heading"><span>'+esc(labels[example])+' replay</span>'+demo+'</div>'+
+      '<div id="try-body">'+previewCard(card)+'</div>'+
+      button('detail','Full breakdown '+icon('next'),'try-more','data-id="'+example+'"')+'</article>'+
       '<div class="panel summary">'+summaryRow('goals','Start with',copy[focus][0])+
       summaryRow('sports','Sports',sports.length?sports.map(x=>labels[x]).join(' · '):'All available sports')+
       summaryRow('apps','Apps',names.length?names.join(' · '):'All available apps')+'</div>'+
-      '<p class="footnote">This order applies to your first visit only.</p>'+
-      '<h2>Explore a replay</h2>'+more(example,card.name,'Explore '+(example==='cs2'?'the matchup':example==='nba'?'recent form':'both lines'))+
-      policies;
+      '<p class="footnote">This order applies to your first visit only.</p>'+policies;
     dock.innerHTML='<a id="enter" class="primary" href="'+passToBoard()+'">Sign in to open my board '+icon('right')+'</a>'+
       '<div class="home-note"><span>Use your Prop Grader account on Whop.</span></div>';
   }
@@ -575,6 +611,12 @@
     ({home,library,goals,sports:selectSports,apps:selectApps,experiment,ready,detail,error:errorPage})[next]();
     if(['sports','apps'].includes(next))rankChoices();
     refreshLogin();
+    if(stage.animate&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+      const items=next==='home'?'.hero,.featured':'.goal-item,.block,.try-card,.summary';
+      stage.querySelectorAll(items).forEach((el,i)=>el.animate(
+        [{opacity:.5,translate:'0 9px'},{opacity:1,translate:'0 0'}],
+        {duration:340,delay:i*55,easing:'cubic-bezier(.2,.8,.2,1)',fill:'backwards'}));
+    }
     if(!initial){
       stage.querySelector('h1')?.focus({preventScroll:true});
       stage.scrollTop=0;
@@ -587,7 +629,12 @@
   function back(){
     if(page==='experiment'){returnToApps();return;}
     if(page==='error'){show('home');return;}
-    if(page==='detail'){show(source);return;}
+    if(page==='detail'){
+      if(source==='ready'){
+        previewApp=appKey[sport];previewWindow=sample[sport]||10;previewRival=rival;
+      }
+      show(source);return;
+    }
     if(editing){
       ({sports,apps,focus}=originalSetup);
       editing=false; originalSetup=null; show('ready');return;
@@ -665,11 +712,28 @@
     switch(key){
     case 'experiment':returnTop=stage.scrollTop;show('experiment');break;
     case 'lab':if(e.isTrusted && page==='home')openSavedLab(el);break;
+    case 'preview':{
+      const c=cards[prioritize()];
+      if(c.sport==='cs2')previewRival=Number(id);
+      else if(['5','10','20'].includes(id))previewWindow=Number(id);
+      else previewApp=id;
+      $('try-body').innerHTML=previewCard(c);
+      $('try-body').querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
+      tell($('try-body').querySelector('.try-result').innerText);
+      break;
+    }
     case 'start': editing=false;show('goals');break;
     case 'back': back();break;
     case 'library':show('library');break;
-    case 'home':editing=false;focus='board';sports=[];apps=[];show('home');break;
-    case 'detail':source=page;sport=id;rival=0;show('detail');break;
+    case 'home':editing=false;previewKey='';focus='board';sports=[];apps=[];show('home');break;
+    case 'detail':
+      source=page;sport=id;rival=0;
+      if(source==='ready'){
+        appKey[id]=previewApp;
+        if(id==='cs2')rival=previewRival;
+        else sample[id]=focus==='form'||id==='nba'?previewWindow:10;
+      }
+      show('detail');break;
     case 'continue':show(editing?'ready':screens[step+1]);editing=false;break;
     case 'edit':originalSetup={focus,sports:[...sports],apps:[...apps]};editing=true;show(id);dock.innerHTML=button('continue','Done '+icon('ok'),'primary');break;
     case 'focus':

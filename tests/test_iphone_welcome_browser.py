@@ -613,3 +613,32 @@ def test_home_research_shortcuts(phone, sport):
     assert CARDS[sport]["name"] in p.locator("#inspect").inner_text()
     tap(p, "back")
     layout(p, "home")
+
+@pytest.mark.parametrize("goal,sport,choice", [
+    ("form", "nba", "5"), ("gaps", "nfl", "prizepicks"), ("board", "cs2", "2")
+])
+def test_setup_replay_tracks_selection_and_keeps_login(phone, goal, sport, choice):
+    p = phone(320)
+    tap(p, "start")
+    assert "1Time Esports store" in p.locator(".store-proof").inner_text()
+    tap(p, "focus", goal)
+    tap(p, "continue")
+    tap(p, "sport", sport)
+    tap(p, "continue")
+    tap(p, "app", "underdog")
+    tap(p, "continue")
+    layout(p, "ready")
+    before = destination(p, "#enter")
+    tap(p, "preview", choice)
+    assert control(p, "preview", choice).get_attribute("aria-pressed") == "true"
+    assert destination(p, "#enter") == before
+    tap(p, "detail", sport)
+    if sport == "nba":
+        assert control(p, "bar").count() == 5
+    elif sport == "nfl":
+        assert control(p, "line", choice).get_attribute("aria-pressed") == "true"
+    else:
+        assert control(p, "rival", choice).get_attribute("aria-pressed") == "true"
+    tap(p, "back")
+    assert control(p, "preview", choice).get_attribute("aria-pressed") == "true"
+    assert destination(p, "#enter") == before
