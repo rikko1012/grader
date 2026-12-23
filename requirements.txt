@@ -5,4 +5,4 @@ numpy>=1.26
 psycopg2-binary>=2.9   # hltv.py: reads the hltv-scraper database (optional)
 pillow>=11,<13      # reviews.py: member review photos re-encoded (metadata stripped); imported on the first upload only
 brotli>=1.1,<2      # server.py: smaller copies of the shared bodies (SCOUT_FAST_PAGES); not installed = gzip, as before
-app-store-server-library==4.0.0  # Apple StoreKit signed data and subscription status
+app-store-server-library==4.0.0  # apple_purchase.py: checks Apple's signed subscriptions; imported only once SCOUT_APPLE_IAP=1 and its keys exist (then ~13 MB)

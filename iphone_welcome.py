@@ -137,7 +137,7 @@ def purchases_ready():
     # solicit transactions that the server cannot verify or disrupt Whop login.
     try:
         import apple_purchase
-        return apple_purchase.enabled() is True
+        return apple_purchase.offered() is True
     except (ImportError, OSError, ValueError, RuntimeError):
         return False
 

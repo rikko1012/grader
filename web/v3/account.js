@@ -31,13 +31,13 @@
     if (hub.dataset.billing === 'apple') {
       sec.querySelector('b').textContent = 'Subscribed through Apple';
       var help = sec.querySelector('p');
-      help.textContent = 'Manage renewal in iPhone Settings under your name, then Subscriptions.';
+      help.textContent = 'Change or cancel it in your iPhone\'s Settings: tap your name, then Subscriptions.';
       var channel = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.pgPurchase;
       if (channel && typeof channel.postMessage === 'function') {
         var manage = document.createElement('button');
         manage.type = 'button';
         manage.textContent = 'Manage subscription';
-        manage.addEventListener('click', function () { channel.postMessage({ action: 'manage' }); });
+        manage.addEventListener('click', function (e) { if (e.isTrusted) try { channel.postMessage({ action: 'manage' }); } catch (err) { manage.remove(); } });
         help.parentElement.appendChild(manage);
       }
     }

@@ -75,12 +75,15 @@
 .hello{position:relative;margin-top:calc(var(--line) + 4px);padding:0 calc(var(--pad) + 6px);text-align:center}
 .hello h2{font:800 30px/35px var(--head);letter-spacing:-.03em;text-wrap:balance}
 .hello p{margin-top:7px;color:#cbd4e0;font:400 15.5px/22px var(--body);text-wrap:balance}
-#in .known,[data-known] #in .new,#in :is(.nomem,.due),[data-account] #in :is(.new,.known,.any){display:none}
+#in .known,[data-known] #in .new,#in :is(.nomem,.due,.aend,.adue,.ap),[data-account] #in :is(.new,.known,.any){display:none}
 [data-known]:not([data-account]) #in .known{display:inline}
 [data-account=none] #in span.nomem{display:inline}[data-account=none] #in p.nomem{display:block}[data-account=none] #in .alt.nomem{display:flex}
 [data-account=due] #in span.due,[data-account=due] #whop .nomem{display:inline}[data-account=due] #in p.due{display:block}[data-account=due] #in .cta.due{display:flex}
 [data-account=due] #whop{margin-top:9px;color:var(--text);background:var(--s2);box-shadow:inset 0 0 0 1px var(--hair)}      /* the card first, another account second, no plan to buy twice */
 [data-account] #in h2{font-size:26px;line-height:31px}
+[data-account=apple-ended] #in span.aend,[data-account=apple-due] #in span.adue,[data-account^=apple-] #whop .ap{display:inline}
+[data-account=apple-ended] #in p.aend,[data-account=apple-due] #in p.adue{display:block}[data-account=apple-ended] #in .cta.aend,[data-account=apple-due] #in .cta.adue{display:flex}
+[data-account^=apple-] #whop{margin-top:9px;color:var(--text);background:var(--s2);box-shadow:inset 0 0 0 1px var(--hair)}
 #note{padding:20px 16px 0}
 #note:empty{display:none}
 #note>div{flex:1}
@@ -97,6 +100,8 @@
 /* ---------------------------------------------------------------- the app's plan step: two ways to pay, and the way in for who already did */
 [data-app][data-stage=last] .acts{flex-direction:column;gap:9px}
 [data-app][data-stage=last] :is(.cta,.alt){width:100%;flex:none}
+[data-app][data-stage=last] .pair{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+[data-app][data-stage=last] .pair .alt{padding:0 8px;white-space:nowrap}
 [data-app][data-stage=last] #dock{padding:10px 16px 0}
 [data-app][data-stage=last] .have{height:44px}
 [data-app][data-stage=last] #dock .fine{margin-top:0;color:var(--mut);font-size:12.5px}

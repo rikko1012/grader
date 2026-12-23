@@ -21,7 +21,23 @@
   const shell = name => { try { const h = window.webkit.messageHandlers[name]; return typeof h.postMessage === 'function' ? h : null; } catch (e) { return null; } };
   const send = (name, message) => { try { shell(name).postMessage(message); return true; } catch (e) { return false; } };
   const tick = (kind, ms) => { if (Array.isArray(ms)) setTimeout(() => send('propGraderResearch', {action: 'haptic', kind: 'medium'}), ms[1]); else send('propGraderResearch', {action: 'haptic', kind: kind || 'light'}); };
-  const apple = () => D.purchases === true && Boolean(shell('pgPurchase'));
+  // Apple: only if the server can check a purchase AND the installed app has Apple's payment sheet. Weekly is sold on Whop only.
+  const APPLE = ['monthly', 'yearly'], apple = () => D.purchases === true && window.top === window && Boolean(shell('pgPurchase'));
+  let priced = false;                                       // the App Store's own prices are on the line
+  function prices(said) {                                   // the shell's answer to {action: 'prices'}: {monthly: '$24.99', yearly: '$249.99'}, as the App Store writes them
+    if (!said || typeof said !== 'object' || !apple()) return;
+    const good = v => typeof v === 'string' && /[0-9]/.test(v) && v.length <= 16;
+    if (!APPLE.every(k => good(said[k]) || !D.plans.some(p => p.key === k))) return;
+    D.plans.forEach(p => { if (APPLE.includes(p.key)) { p.whop = p.whop || p.text; p.text = p.text.replace(p.price, () => said[p.key]); p.price = said[p.key]; } });
+    priced = true;
+    if (S.step === T.LAST) Last.show();
+  }
+  async function buy(action) {                              // the app's own sheet does the rest: price, period, terms, Apple's confirmation, then the board
+    if (page.dataset.account === 'none') {                  // signed in with a Whop account that has no plan: the app takes a purchase only without it
+      try { await Promise.race([fetch('/auth/logout', {redirect: 'manual', cache: 'no-store'}), new Promise(r => setTimeout(r, 1200))]); } catch (e) { /* the app says it in its sheet */ }
+    }
+    if (!send('pgPurchase', {action, plan: Last.plan().key, next: BOARD})) dock();
+  }
 
   // ---- the opening screen
   const later = (ms, f) => timers.push(setTimeout(f, ms));
@@ -127,14 +143,22 @@
 
   // ---- the plan step
   function dock() {
-    const {esc} = T, p = Last.plan(), here = '/pay?plan=' + encodeURIComponent(p.key) + '&amp;from=app', been = S.out === p.key;
+    const {esc} = T, p = Last.plan(), here = '/pay?plan=' + encodeURIComponent(p.key) + '&amp;from=app', been = S.out === p.key, sells = apple();
     const whop = look => '<a class="' + look + '" data-out href="' + esc(Last.checkout(p)) + '">Pay on Whop in your browser' + OUT + '</a>';
+    const restore = '<button type="button" class="alt" data-act="restore">Restore purchases</button>', has = '<a class="have" data-login href="' + LOGIN + '">Already paid? <b>Sign in</b></a>',
+      links = '<nav class="links" aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Support</a></nav>';
+    if (sells && !been && APPLE.includes(p.key)) {
+      T.dock.innerHTML = '<div class="acts"><button type="button" class="cta" data-act="apple">Subscribe with Apple</button><div class="pair">' + restore +
+        '<a class="alt" data-out href="' + esc(Last.checkout(p)) + '">Pay on Whop' + OUT + '</a></div></div>' + has +
+        '<p class="fine">' + (priced ? esc(p.text) + ' through Apple. ' : 'Apple shows the price before you confirm. ') + 'Renews every ' + (p.key === 'yearly' ? 'year' : 'month') +
+        ' until you cancel, at least 24 hours before it ends, in Settings, your name, Subscriptions.</p>' + links;
+      return;
+    }
     T.dock.innerHTML = '<div class="acts">' + (been ? '<a class="cta" data-login href="' + LOGIN + '">I paid, sign me in</a>' + whop('alt') : whop('cta') +
       (D.pay ? '<a class="alt" href="' + here + '">Pay here in the app</a>' : '')) +
-      (apple() ? '<button type="button" class="alt" data-act="apple">Subscribe with Apple</button>' : '') + '</div>' +
-      (!been ? '<a class="have" data-login href="' + LOGIN + '">Already paid? <b>Sign in</b></a>' : D.pay ? '<a class="have" href="' + here + '">Not yet? <b>Pay here in the app</b></a>' : '') +
-      '<p class="fine">' + esc(p.text) + '. ' + esc(p.terms) + (apple() ? ' <button type="button" data-act="restore">Restore an Apple purchase</button>' : '') + '</p>' +
-      '<nav class="links" aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Support</a></nav>';
+      (sells && !been ? restore : '') + '</div>' +
+      (!been ? has : D.pay ? '<a class="have" href="' + here + '">Not yet? <b>Pay here in the app</b></a>' : '') +
+      '<p class="fine">' + esc(p.whop || p.text) + '. ' + esc(p.terms) + '</p>' + links;
   }
 
   Object.assign(Last, {
@@ -142,6 +166,7 @@
     start(t) {
       T = t; ({S, D} = t); site.start(t);
       words = [T.h1.innerHTML, T.sub.innerHTML, T.dock.innerHTML];
+      if (apple()) send('pgPurchase', {action: 'prices'});     // an app that does not know the question says nothing: then no Apple price is shown
       const code = (/^\?signin_error=([a-z_]+)$/.exec(location.search) || [])[1], say = Object.prototype.hasOwnProperty.call(NOTE, code) ? NOTE[code] : null;
       if (!T.saved) S.in = 'account' in page.dataset || known() || Boolean(code);
       if (S.in && say && !('account' in page.dataset)) $('note').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v6M12 17v.1"/><circle cx="12" cy="12" r="9"/></svg><div><b>' + say[0] + '</b><p>' + say[1] + '</p></div>';
@@ -186,6 +211,8 @@
       if (!send('propGraderResearch', {action: 'lab', study: {title: HERO.name + ' · ' + HERO.stat, subtitle: appName(F.app) + ' ' + one(F.line) + ' · ' + HERO.team + ' vs ' + HERO.opp, target: F.line,
         samples: HERO.vals.map((value, i) => ({label: HERO.days[i], value})), historyNote: 'Line replay · ' + day + ', ' + D.date.slice(0, 4)}})) b.remove();
     },
-    apple(_, b, e) { if (e.isTrusted && !send('pgPurchase', {action: 'subscribe', next: BOARD})) b.remove(); },
-    restore(_, b, e) { if (e.isTrusted && !send('pgPurchase', {action: 'restore', next: BOARD})) b.remove(); }});
+    apple(_, b, e) { if (e.isTrusted) buy('subscribe'); },
+    restore(_, b, e) { if (e.isTrusted) buy('restore'); },
+    manage(_, b, e) { if (e.isTrusted && !send('pgPurchase', {action: 'manage'})) b.remove(); }});
+  window.pgPrices = prices;
 })();

@@ -1,8 +1,21 @@
-"""StoreKit 2 entitlement exchange. No Apple credentials or receipts in logs or storage.
+"""apple_purchase.py - subscriptions bought in the iPhone app with Apple (StoreKit 2).
 
-Production requires SCOUT_APPLE_IAP=1 plus the In-App Purchase key, ID and
-issuer. A dedicated test instance must use SCOUT_APPLE_IAP=sandbox and its
-own PUBLIC_URL and SESSION_SECRET. Test receipts never unlock production.
+The app posts Apple's signed transaction (POST /auth/apple/purchase). We check the signature, ask Apple for the state of that very
+subscription, and hand out our normal sign-in cookie ("cs2s", value "apple.<signed>"). Nothing is stored here: the cookie carries the
+subscription's number, the time of Apple's last answer and the day it is paid until, so a restart asks Apple nothing.
+
+Switched OFF until SCOUT_APPLE_IAP=1 and the three keys exist (names only, the values live in Render):
+  SCOUT_APPLE_IAP_KEY        text of the In-App Purchase key (.p8)
+  SCOUT_APPLE_IAP_KEY_ID     its key ID
+  SCOUT_APPLE_IAP_ISSUER_ID  the issuer ID shown above the key
+SCOUT_APPLE_OFFER=0 keeps everyone who subscribed but stops offering it on our pages (default on). A test instance uses
+SCOUT_APPLE_IAP=sandbox with its own SCOUT_APPLE_SANDBOX_HOST, PUBLIC_URL and SESSION_SECRET; receipts of Apple's test store never
+unlock the live product. Apple's library is imported on first use only, so without it (or without keys) the server is as before.
+
+How often Apple is asked: once per subscription and RECHECK_S, in the background, WORKERS at a time, however many members are on. While
+Apple gives no clear answer a member keeps what Apple last said, at most KEEP_S past the day it is paid until. Apple's own notifications
+(POST /auth/apple/notify) make the next request ask at once, so a refund or an ended plan closes access within seconds.
+No receipt, key or subscription number is ever written to a log.
 """
 from collections import OrderedDict
 from functools import lru_cache
@@ -22,25 +35,39 @@ APPLE_ID = 6849933534
 PRODUCTS = frozenset((BUNDLE + ".pro.monthly", BUNDLE + ".pro.yearly"))
 HOSTS = frozenset(("propsgrader.com", "www.propsgrader.com", "cs2-scout.onrender.com"))
 PREFIX = "apple."
-RECHECK = 180
+SESSION_S = 180 * 86400     # the cookie's life, started again with every answer from Apple; Apple alone decides about access
+RECHECK_S = 3600            # a yes is good for this long, then it is asked again behind the member's back
+NO_RECHECK_S = 30           # a no, for people who are renewing right now
+KEEP_S = 6 * 3600           # Apple does not answer: how long past the paid day the last yes still counts
+DOWN_S = 20                 # after no clear answer the same subscription is not asked again for this long
+WORKERS = 4                 # background questions to Apple at once
 MAX_BODY = 32768
+MAX_NOTICE = 262144
+KEPT = 20000                # answers held (about 200 bytes each)
 # Public Apple Root CA G3 from https://www.apple.com/certificateauthority/
 ROOT_SHA = "63343abfb89a6a03ebb57e9b3f5fa7be7c4f5c756f3017b3a8c488c3653e9179"
 _guard = threading.Lock()
-_slots = threading.BoundedSemaphore(6)
-_recent = OrderedDict()
-_locks = tuple(threading.Lock() for _ in range(256))
-_read_slots = threading.BoundedSemaphore(8)
+_buying = threading.BoundedSemaphore(6)      # purchases and restores at once
+_asking = threading.BoundedSemaphore(8)      # questions inside a request at once
+_told = threading.BoundedSemaphore(4)        # notifications at once
+_known = OrderedDict()                       # subscription -> (time of Apple's answer, "yes" / "ended" / "due", paid until)
+_stale = {}                                  # subscription -> when Apple said that something changed: ask before the next answer
+_quiet = {}                                  # subscription -> no new question before this time
+_flights = {}                                # subscription -> Event of the question under way
+_queue = OrderedDict()                       # subscriptions waiting for a background question
+_workers = [0]
+_broken = [0.0, None]                        # a key or library that does not work is not tried again by every request
 
 
 class Denied(Exception):
-    """Invalid proof or inactive subscription."""
+    """Invalid proof, or Apple says the subscription is not running. args[0]: "ended" or "due" (Apple could not charge)."""
 
 
 class Busy(Exception):
-    """Local verification is at capacity."""
+    """Too many purchases at this moment."""
 
 
+# ---------------------------------------------------------------- setup
 def _environment():
     mode = os.getenv("SCOUT_APPLE_IAP")
     if mode == "1":
@@ -88,28 +115,49 @@ def _config():
 
 
 def enabled():
+    """Everything is there to sell and to check: the switch, the three keys, Apple's library."""
+    config = _config()
+    if not config:
+        return False
+    if _broken[1] == config and time.time() < _broken[0]:
+        return False
     try:
-        config = _config()
-        return bool(config and _services(*config))
+        return bool(_services(*config))
     except Exception:
+        _broken[:] = [time.time() + 60, config]
         return False
 
 
+def offered():
+    """Our pages may offer it (SCOUT_APPLE_OFFER=0: no new subscriptions, everybody who has one keeps it)."""
+    return os.getenv("SCOUT_APPLE_OFFER", "1") != "0" and enabled()
+
+
+def _hosts():
+    return {os.getenv("SCOUT_APPLE_SANDBOX_HOST", "").strip().lower()} if _environment() == "Sandbox" else HOSTS
+
+
 def readiness(host):
-    allowed = {os.getenv("SCOUT_APPLE_SANDBOX_HOST", "")} if _environment() == "Sandbox" else HOSTS
-    if (host or "").lower() not in allowed or not enabled():
+    """GET /auth/apple/status: the app asks this right before Apple's payment sheet opens."""
+    if (host or "").lower() not in _hosts() or not offered():
         return {"ready": False}
     return {"ready": True, "environment": _environment()}
 
 
-def _transaction(verifier, jws, env):
+# ---------------------------------------------------------------- Apple's answers
+def _decoded(verify, jws):
+    """A signature that is wrong is a refusal; a certificate check that could not be made is no answer."""
     from appstoreserverlibrary.signed_data_verifier import VerificationException, VerificationStatus
     try:
-        tx = verifier.verify_and_decode_transaction(jws)
+        return verify(jws)
     except VerificationException as exc:
         if exc.status == VerificationStatus.RETRYABLE_VERIFICATION_FAILURE:
             raise
-        raise Denied from None
+        raise Denied("ended") from None
+
+
+def _transaction(verifier, jws, env):
+    tx = _decoded(verifier.verify_and_decode_transaction, jws)
     now = time.time() * 1000
     if (tx.bundleId != BUNDLE or tx.environment != env or tx.productId not in PRODUCTS
             or tx.type != "Auto-Renewable Subscription" or tx.inAppOwnershipType != "PURCHASED"
@@ -118,146 +166,274 @@ def _transaction(verifier, jws, env):
             or not tx.signedDate or tx.signedDate > now + 60000
             or not re.fullmatch(r"[0-9]{1,32}", tx.originalTransactionId or "")
             or not re.fullmatch(r"[0-9]{1,32}", tx.transactionId or "")):
-        raise Denied
+        raise Denied("ended")
     return tx
 
 
-def _active_until(config, original, proof=None):
-    """Never accept a locally signed historical purchase as proof of current status."""
+def _active_until(config, original):
+    """Apple's word of this moment. The phone's own record only proves whose subscription it is: it may be a renewal or a plan change old."""
     from appstoreserverlibrary.models.Status import Status
     client, verifier = _services(*config)
     env = config[0]
     status = client.get_all_subscription_statuses(original)
     if (status.environment != env or status.bundleId != BUNDLE or
             (status.appAppleId != APPLE_ID and not (env == "Sandbox" and status.appAppleId is None))):
-        raise Denied
+        raise Denied("ended")
     rows = [r for g in status.data or [] for r in g.lastTransactions or []
             if r.originalTransactionId == original]
-    if len(rows) != 1 or rows[0].status not in (Status.ACTIVE, Status.BILLING_GRACE_PERIOD):
-        raise Denied
+    if len(rows) != 1:
+        raise Denied("ended")
     row = rows[0]
+    if row.status == Status.BILLING_RETRY:
+        raise Denied("due")
+    if row.status not in (Status.ACTIVE, Status.BILLING_GRACE_PERIOD):
+        raise Denied("ended")
     tx = _transaction(verifier, row.signedTransactionInfo, env)
     if tx.originalTransactionId != original:
-        raise Denied
-    if proof and (proof.transactionId != tx.transactionId or proof.productId != tx.productId
-                  or proof.expiresDate != tx.expiresDate):
-        raise Denied
+        raise Denied("ended")
     until = tx.expiresDate
     if row.status == Status.BILLING_GRACE_PERIOD:
-        renewal = verifier.verify_and_decode_renewal_info(row.signedRenewalInfo)
+        renewal = _decoded(verifier.verify_and_decode_renewal_info, row.signedRenewalInfo)
         if (renewal.originalTransactionId != original or renewal.productId != tx.productId
                 or renewal.environment != env or not renewal.gracePeriodExpiresDate):
-            raise Denied
+            raise Denied("due")
         until = renewal.gracePeriodExpiresDate
     if until <= time.time() * 1000:
-        raise Denied
+        raise Denied("ended")
     return until / 1000
 
 
-def _check(config, original, proof=None):
-    """Coalesce concurrent board reads. A new purchase/restore must always contact Apple."""
-    key = (config, original)
-    lock = _locks[hash(key) % len(_locks)]
-    if not lock.acquire(timeout=10):
-        raise Busy
-    try:
+def _ask(config, original, fresh=False):
+    """One question to Apple per subscription at a time; whoever comes meanwhile waits for the same answer (fresh: asks after it).
+    -> (time, "yes" / "ended" / "due", paid until). Raises when Apple gave no clear answer."""
+    while True:
         with _guard:
-            if not proof and key in _recent:
-                deadline, allowed = _recent[key]
-                if deadline > time.time():
-                    if not allowed:
-                        raise Denied
-                    return
-            _recent.pop(key, None)
-        if not _read_slots.acquire(blocking=False):
-            raise Busy
-        allowed = False
-        deadline = time.time() + 10
-        try:
-            expiry = _active_until(config, original, proof)
-            allowed = True
-            deadline = min(expiry, time.time() + RECHECK)
-        finally:
-            _read_slots.release()
-            # Throttle repeated failed reads. A purchase/restore always bypasses this.
+            flight = _flights.get(original)
+            if flight is None:
+                flight = _flights[original] = threading.Event()
+                break
+        flight.wait(20)
+        if not fresh:
             with _guard:
-                _recent[key] = (deadline, allowed)
-                if len(_recent) > 10000:
-                    _recent.popitem(last=False)
-    finally:
-        lock.release()
-
-
-def exchange(jws):
-    config = _config()
-    if not config:
-        raise RuntimeError("Disabled")
-    if not _slots.acquire(blocking=False):
-        raise Busy
+                hit = _known.get(original)
+            if hit and time.time() - hit[0] < 20:
+                return hit
+            raise Busy
     try:
-        _, verifier = _services(*config)
-        proof = _transaction(verifier, jws, config[0])
-        original = proof.originalTransactionId
-        _check(config, original, proof)
-        ttl = whop_auth.SESSION_DAYS * 86400
-        # A separate shape prevents the signed suffix from becoming a Whop session.
-        payload = {"apple": original, "env": config[0], "until": int(time.time()) + ttl}
-        return PREFIX + whop_auth._sign(payload), ttl
+        began = time.time()
+        try:
+            hit = (began, "yes", _active_until(config, original))
+        except Denied as no:
+            hit = (began, no.args[0] if no.args else "ended", 0)
+        with _guard:
+            _known[original] = hit
+            _known.move_to_end(original)
+            _quiet.pop(original, None)
+            if _stale.get(original, 0) <= began:
+                _stale.pop(original, None)
+            while len(_known) > KEPT:
+                _known.popitem(last=False)
+        return hit
+    except Exception:
+        with _guard:
+            if len(_quiet) > KEPT:
+                _quiet.clear()
+            _quiet[original] = time.time() + DOWN_S
+        raise
     finally:
-        _slots.release()
+        with _guard:
+            _flights.pop(original, None)
+        flight.set()
+
+
+def _later(config, original):
+    """Ask in the background: the member who came by does not wait for Apple."""
+    with _guard:
+        if original in _queue or original in _flights or time.time() < _quiet.get(original, 0) or len(_queue) > KEPT:
+            return
+        _queue[original] = config
+        start = _workers[0] < WORKERS
+        _workers[0] += start
+    if start:
+        threading.Thread(target=_work, name="apple-recheck", daemon=True).start()
+
+
+def _work():
+    while True:
+        with _guard:
+            if not _queue:
+                _workers[0] -= 1
+                return
+            original, config = _queue.popitem(last=False)
+        try:
+            _ask(config, original)
+        except Exception:
+            pass                                 # no clear answer: the last one stays, _quiet spaces the next question
+
+
+# ---------------------------------------------------------------- the cookie
+def _cookie(config, original, hit):
+    now = int(time.time())
+    # A separate shape prevents the signed suffix from becoming a Whop session.
+    # chk is cut, never rounded up: the answer kept here must stay at least as new as the cookie made from it. paid 0 = Apple said no.
+    return PREFIX + whop_auth._sign({"apple": original, "env": config[0], "until": now + SESSION_S, "chk": int(hit[0] * 1000) / 1000, "paid": int(hit[2])})
+
+
+def _read(value):
+    """-> (config, what the cookie says) for one of ours that is signed, of this store and not run out. Asks nobody."""
+    if not isinstance(value, str) or not value.startswith(PREFIX):
+        return None
+    config = _config()
+    s = whop_auth._unsign(value[len(PREFIX):]) if config else None
+    if not s or s.get("env") != config[0] or s.get("until", 0) <= time.time() or not s.get("apple") or not enabled():
+        return None
+    return config, s
+
+
+def _newest(s):
+    """The latest answer from Apple this process or the cookie knows of."""
+    mine = (s.get("chk", 0), "yes", s.get("paid", 0))
+    with _guard:
+        hit = _known.get(s["apple"])
+    return hit if hit and hit[0] >= mine[0] else mine
+
+
+def user_of(value):
+    """Who a cookie of ours names, or None. Asks nobody."""
+    got = _read(value)
+    return _user(got[1]) if got else None
+
+
+def refused(value):
+    """True when Apple's last word on this cookie was no, or it has to be asked first: the caller then asks session()."""
+    got = _read(value)
+    hit = _newest(got[1]) if got else None
+    return bool(hit) and (hit[1] != "yes" or hit[2] <= time.time() or _changed(got[1]["apple"], hit))
+
+
+def _changed(original, hit):
+    with _guard:
+        return _stale.get(original, 0) > hit[0]
+
+
+def _user(s):
+    return "apple_" + hashlib.sha256((BUNDLE + "|" + s["env"] + "|" + s["apple"]).encode()).hexdigest()[:32]
 
 
 def session(value):
-    try:
-        config = _config()
-        if not config or not value.startswith(PREFIX):
-            return None
-        s = whop_auth._unsign(value[len(PREFIX):])
-        if not s or s.get("env") != config[0] or s.get("until", 0) <= time.time() or not s.get("apple"):
-            return None
-        _check(config, s["apple"])
-        uid = hashlib.sha256((BUNDLE + "|" + config[0] + "|" + s["apple"]).encode()).hexdigest()[:32]
-        return {"user": "apple_" + uid, "name": "Apple member", "ok": True, "billing_provider": "apple"}
-    except Exception:
-        # No stale-positive fallback, including on a network error.
+    """The member behind a cookie: {'user', 'name', 'ok', 'billing_provider'}; ok False: Apple says it ended, or ('due') it could not
+    charge. 'renew' as in whop_auth.session: the cookie with Apple's newer answer in it."""
+    got = _read(value)
+    if not got:
         return None
+    config, s = got
+    now, original, hit = time.time(), s["apple"], _newest(s)
+    if hit[1] == "yes" and hit[2] > now and not _changed(original, hit):
+        if now - hit[0] >= RECHECK_S:
+            _later(config, original)
+    elif hit[1] == "yes" or _changed(original, hit) or now - hit[0] >= NO_RECHECK_S:
+        # The paid day has passed (Apple normally has renewed it by now), it was told to ask again, or a no is old: now it is worth waiting for.
+        with _guard:
+            wait = time.time() < _quiet.get(original, 0)
+        if not wait and _asking.acquire(blocking=False):
+            try:
+                hit = _ask(config, original)
+            except Exception:
+                pass                             # no clear answer: decided below by the paid day
+            finally:
+                _asking.release()
+    ok = hit[1] == "yes" and hit[2] + KEEP_S > now
+    out = {"user": _user(s), "name": "Apple member", "ok": ok, "billing_provider": "apple"}
+    if hit[1] == "due":
+        out["due"] = True
+    if hit[0] > s.get("chk", 0) + 1:
+        out["renew"] = (_cookie(config, original, hit), SESSION_S)
+    return out
 
 
-def handle_post(handler, n):
+# ---------------------------------------------------------------- the two addresses that take something
+def exchange(jws):
+    """The phone's signed record -> (cookie value, seconds). Always asks Apple."""
+    config = _config()
+    if not config or not enabled():
+        raise RuntimeError("Disabled")
+    if not _buying.acquire(blocking=False):
+        raise Busy
+    try:
+        _, verifier = _services(*config)
+        original = _transaction(verifier, jws, config[0]).originalTransactionId
+        hit = _ask(config, original, fresh=True)
+        if hit[1] != "yes":
+            raise Denied(hit[1])
+        return _cookie(config, original, hit), SESSION_S
+    finally:
+        _buying.release()
+
+
+def notified(payload):
+    """Apple tells us that something changed (renewed, refunded, ended, could not be charged). We believe only that it is about this
+    subscription: the next request of that member asks Apple itself. -> True when it was one of ours."""
+    config = _config()
+    if not config or not enabled():
+        raise RuntimeError("Disabled")
+    _, verifier = _services(*config)
+    note = _decoded(verifier.verify_and_decode_notification, payload)
+    signed = getattr(note.data, "signedTransactionInfo", None) if note.data else None
+    if not signed:
+        return False                             # a test message or a summary
+    tx = _decoded(verifier.verify_and_decode_transaction, signed)
+    original = tx.originalTransactionId
+    if not re.fullmatch(r"[0-9]{1,32}", original or ""):
+        return False
+    with _guard:
+        if len(_stale) > KEPT:
+            _stale.clear()                       # every answer is asked again within RECHECK_S anyway
+        _stale[original] = time.time()
+        _quiet.pop(original, None)
+    return True
+
+
+def handle_post(handler, n, notice=False):
     def refuse(code):
         handler.close_connection = True
         return handler.send(code, {"error": {400: "invalid_request", 403: "not_entitled",
                             429: "busy", 503: "unavailable"}.get(code, "unavailable")}, headers={"Connection": "close"})
 
     h = handler.headers
-    if not 0 < n <= MAX_BODY or h.get("Transfer-Encoding") or len(h.get_all("Content-Length", [])) != 1:
+    if not 0 < n <= (MAX_NOTICE if notice else MAX_BODY) or h.get("Transfer-Encoding") or len(h.get_all("Content-Length", [])) != 1:
         return refuse(400)
+    if not enabled():                            # off: nothing is read, nothing is imported
+        return refuse(503)
     raw = handler.rfile.read(n)
     host = (h.get("Host") or "").lower()
-    hosts = {os.getenv("SCOUT_APPLE_SANDBOX_HOST", "")} if _environment() == "Sandbox" else HOSTS
-    if (host not in hosts or h.get("Origin", "https://" + host) != "https://" + host
+    if (host not in _hosts() or h.get("Origin", "https://" + host) != "https://" + host
             or h.get("Sec-Fetch-Site", "none") not in ("none", "same-origin")):
         return refuse(403)
     if len(raw) != n or h.get_content_type() != "application/json" or urlsplit(handler.path).query:
         return refuse(400)
-    if not enabled():
-        return refuse(503)
+    field = "signedPayload" if notice else "transaction"
     try:
         data = json.loads(raw)
-        if not isinstance(data, dict) or set(data) != {"transaction"}:
-            return refuse(400)
-        jws = data["transaction"]
+        jws = data[field] if isinstance(data, dict) and set(data) == {field} else None
         if not isinstance(jws, str) or not re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", jws):
             return refuse(400)
     except (ValueError, RecursionError):
         return refuse(400)
     try:
+        if notice:
+            if not _told.acquire(blocking=False):
+                return refuse(429)               # Apple sends it again later
+            try:
+                notified(jws)
+            finally:
+                _told.release()
+            return handler.send(200, {"ok": True}, headers={"Cache-Control": "private, no-store"})
         value, ttl = exchange(jws)
     except Denied:
         return refuse(403)
     except Busy:
         return refuse(429)
-    except Exception:
+    except Exception:                            # never the reason: it could quote what was sent
         return refuse(503)
     return handler.send(200, {"ok": True}, headers={
         "Set-Cookie": f"{whop_auth.COOKIE}={value}; Max-Age={ttl}; Path=/; HttpOnly; Secure; SameSite=Lax",

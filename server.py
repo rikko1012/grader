@@ -6358,6 +6358,7 @@ class Handler(BaseHTTPRequestHandler):
                                        "member": bool(sess and sess["ok"]), "name": (sess or {}).get("name"),
                                        "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "slip_studio": SLIP_STUDIO, "lol": lol_public(),
                                        **({"past_due": True} if sess and not sess["ok"] and whop_auth.past_due(sess.get("user")) else {}),
+                                       **({"billing": "apple"} if sess and sess.get("billing_provider") == "apple" else {}),
                                        **({"pp_open_link": True} if PP_OPEN_LINK else {})})
             if u.path == "/auth/login" and whop_auth.enabled():
                 if not studio_rate_ok(self.client_ip(), bucket=_LOGIN_HITS, limit=120):
@@ -7994,6 +7995,8 @@ class Handler(BaseHTTPRequestHandler):
             if who.get("ok") is not False:
                 return False
             account = "due" if whop_auth.past_due(who.get("user")) else "none"      # a payment that failed, or no membership at all
+            if who.get("billing_provider") == "apple":      # subscribed in the app: Apple says it ended, or that it could not charge
+                account = "apple-due" if who.get("due") else "apple-ended"
 
         def tour():
             import tour_v2
@@ -8149,6 +8152,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(429, {"error": "busy"}, headers={"Retry-After": "60"})
             import apple_purchase
             return apple_purchase.handle_post(self, n)
+        if u.path == "/auth/apple/notify":              # Apple's own server: signed, and only ever makes us ask Apple again
+            if not studio_rate_ok(self.client_ip(), bucket=_APPLE_PURCHASE_HITS, limit=600):
+                self.close_connection = True
+                return self.send(429, {"error": "busy"}, headers={"Retry-After": "60"})
+            import apple_purchase
+            return apple_purchase.handle_post(self, n, notice=True)
         if u.path.startswith("/api/slip_studio/"):
             return self.studio_post(u.path, n)
         if reviews.handles_post(u.path):                # before POST_MAX: the photo upload is larger; each route caps its own body,
