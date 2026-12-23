@@ -1,0 +1,334 @@
+"""start-1223 (SCOUT_BOARD_HANDOFF, default on; "0" = every start as before): the board answers members read, carried over a restart.
+
+Every release stops the website and starts it anew. Until Dec 23, 2026 the new process began with nothing: the first NBA board took
+7.7 to 75 s. Now the old process writes the finished answers it already holds (compressed, shared by all members, nothing personal) to
+one file on the data disk when Render tells it to stop, and the new one sends them until its own first board is made.
+
+A carried answer is sent only while every one of these holds, else the start is as before:
+  - the board under it is at most workspace_ready.BOARD_S old (110 s; a slip check refuses a board at 120 s), and no price deadline in
+    it ended longer ago than workspace_ready allows for its own answers (GRACE_S);
+  - no game in it has reached its lock or start since the answer was made;
+  - the code that makes the board, every switch and the self-audit holds are the same as when it was made;
+  - this process has no board of that sport yet.
+The file is read once and deleted at that moment; a copy in memory leaves with its first own board or at its age limit.
+
+early(): whoever opens a board while this process makes it for the first time waits FIRST_WAIT_S at most and is then told to ask again
+in a moment (503 + Retry-After, which the page repeats by itself), so no request hangs until the browser gives up."""
+import hashlib
+import json
+import os
+import re
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+NAME = "board_handoff.bin"
+MAGIC = b"PGBOARDS1\n"
+MOST_BYTES = 12 * 1024 * 1024        # all answers together (a full NBA board is 0.8 MB)
+FIRST_WAIT_S = 9.0                   # the page gives up on a board read after 15 s
+RETRY_S = 2
+ASKED_S = 1800                       # a sport asked for this recently is made first by the next process
+HERE = Path(__file__).resolve().parent
+# what an answer is made by: another version of any of these = the answer is not carried over
+FILES = ("board_handoff.py", "workspace_sports.py", "workspace_listings.py", "workspace_ready.py", "workspace_expansion.py",
+         "workspace_newsports.py", "grade_every.py", "supplemental_quotes.py", "supplemental_books.py", "market_column.py",
+         "novig_quotes.py", "pickem_extra.py", "sleeper_extra.py", "self_audit.py", "units_all.py", "offer_sides.py", "grade_display.py")
+STEPS = ("_league_board", "_with_comparison", "_comparison_body", "_priced_body", "_held_body", "_member_body")   # of workspace_api
+SWITCHES = re.compile(r"^(SCOUT|SPORTS|EXPANSION|NEWSPORTS?|NBA|NFL|SOCCER|TENNIS|UI|PICKEM|KALSHI|AUTOBUILD)_|^RENDER$")
+_TIMES = re.compile(rb'"(?:lock_utc|start_utc)"\s*:\s*"([^"]{10,40})"')
+_LOCK = threading.Lock()
+_NOTED, _KEPT, _RUNS, _DONE = {}, {}, {}, set()
+_CODE = [None]
+FIRST = []                           # sports members were reading when the last process stopped, the latest asked first
+_READ = threading.Event()            # set = the last process's file has been looked at (or nobody said it would be)
+_READ.set()
+READ_WAIT_S = 4.0
+STATS = {"saved": None, "loaded": None, "sent": 0, "asked_again": 0, "refused": {}}
+
+
+def on():
+    return os.environ.get("SCOUT_BOARD_HANDOFF", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def reset():
+    with _LOCK:
+        for d in (_NOTED, _KEPT, _RUNS):
+            d.clear()
+        _DONE.clear()
+        del FIRST[:]
+        _CODE[0] = None
+        STATS.update(saved=None, loaded=None, sent=0, asked_again=0, refused={})
+
+
+def code():
+    """One number for the program text that makes the answers."""
+    if _CODE[0] is None:
+        import inspect
+
+        import workspace_api
+        h = hashlib.sha256()
+        for name in FILES:
+            h.update(name.encode() + b"\0" + (HERE / name).read_bytes().replace(b"\r\n", b"\n") + b"\0")
+        for name in STEPS:
+            h.update(inspect.getsource(getattr(workspace_api, name)).encode("utf-8") + b"\0")
+        _CODE[0] = h.hexdigest()
+    return _CODE[0]
+
+
+def state_of(sport):
+    """One number for the switches and the held lines an answer depends on. Values are never written, only this digest."""
+    import self_audit
+    env = sorted((k, v) for k, v in os.environ.items() if SWITCHES.match(k))
+    holds = sorted((str(k), repr(v)) for k, v in (self_audit.holds_of(sport) or {}).items())
+    return hashlib.sha256(repr((env, self_audit.enabled(), holds)).encode("utf-8", "replace")).hexdigest()
+
+
+def first_lock(body, after):
+    """The first lock or start in the answer that comes after `after` (None = none does). Raises on a time nobody can read."""
+    due = None
+    for raw in set(_TIMES.findall(body)):
+        t = datetime.fromisoformat(raw.decode("ascii").replace("Z", "+00:00"))
+        if t.tzinfo is None:
+            raise ValueError("time without a zone")
+        ts = t.timestamp()
+        if ts > after and (due is None or ts < due):
+            due = ts
+    return due
+
+
+def note(sport, body, snap, now=None):
+    """A board answer other than NBA / NFL just went out: remember which one (its address and size, never the answer itself) and how old
+    the board under it is, so that save() can tell whether the kept compressed copy is that very answer."""
+    if on() and isinstance(body, bytes) and snap:
+        import supplemental_quotes as sq
+        now = time.time() if now is None else now
+        cur = sq.CACHE.get(sport)
+        priced = b'"comparison_rows":' in body[-sq.MAX_BYTES:]
+        ends = [x for x in (snap.get("exchange_due"), snap.get("price_due"), snap.get("open_until"), cur[6] if cur and priced else None) if x]
+        _NOTED[sport] = (id(body), len(body), snap.get("at") or 0, min([x for x in ends if x > now], default=None), now,
+                         not (priced and cur is None))
+
+
+def _answers(srv, now):
+    """[(sport, entry)] of what this process holds finished and compressed right now. Nothing is made here."""
+    import workspace_ready as wr
+    out = []
+    for sport, e in list(wr._READY.items()):
+        if e.get("br"):
+            until = e["until"]
+            out.append((sport, {"body": e["body"], "br": e["br"], "etag": e["etag"], "at": e["at"], "snap_at": e["snap_at"],
+                                "until": until if until < 1e12 else None}))
+    for sport, (oid, size, snap_at, until, _, known) in list(_NOTED.items()):
+        hit = getattr(srv, "_RESULTS", {}).get(("!br", ("ws_board", sport)))
+        if not hit or not known or not hit[2] or not isinstance(hit[1], tuple):
+            continue
+        body, etag = hit[1]
+        if id(body) == oid and len(body) == size:        # the entry holds that object, so its address cannot be another one's
+            out.append((sport, {"body": body, "br": hit[2], "etag": etag, "at": min(hit[0], now), "snap_at": snap_at, "until": until}))
+    return out
+
+
+def _asked(now):
+    import workspace_ready as wr
+    at = {**{s: n[4] for s, n in list(_NOTED.items())}, **dict(wr._ASKED)}
+    return [s for s, t in sorted(at.items(), key=lambda x: -x[1]) if now - t < ASKED_S]
+
+
+def save(srv, folder, now=None):
+    """Write the answers this process holds. One file, replaced in one step. -> what was written."""
+    import workspace_ready as wr
+    now = time.time() if now is None else now
+    done, parts, total = [], [], 0
+    if not on():
+        return done
+    for sport, e in sorted(_answers(srv, now), key=lambda x: x[0] not in wr.SPORTS):
+        try:
+            if now - e["snap_at"] >= wr.BOARD_S or total + len(e["br"]) > MOST_BYTES:
+                continue
+            row = {"sport": sport, "etag": e["etag"], "at": e["at"], "snap_at": e["snap_at"], "until": e["until"],
+                   "lock": first_lock(e["body"], e["at"]), "state": state_of(sport), "size": len(e["body"]),
+                   "bytes": len(e["br"]), "sha": hashlib.sha256(e["br"]).hexdigest()}
+        except Exception:                                # noqa: BLE001 - this one is not carried over
+            continue
+        done.append(row)
+        parts.append(e["br"])
+        total += len(e["br"])
+    head = json.dumps({"saved_at": now, "code": code(), "asked": _asked(now), "boards": done}, separators=(",", ":")).encode()
+    path = Path(folder) / NAME
+    tmp = path.with_name(NAME + ".tmp")
+    with open(tmp, "wb") as f:
+        f.write(MAGIC + str(len(head)).encode() + b"\n" + head)
+        for p in parts:
+            f.write(p)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    STATS["saved"] = {"boards": [r["sport"] for r in done], "bytes": total}
+    return done
+
+
+def expect():
+    """The start says a load() follows: a reader who comes before it is over waits for it (READ_WAIT_S at most)."""
+    if on():
+        _READ.clear()
+
+
+def load(folder, now=None):
+    """Read and delete the file of the last process. Never raises; anything odd = nothing was carried over."""
+    try:
+        return _load(folder, now)
+    finally:
+        _READ.set()
+
+
+def _load(folder, now=None):
+    import workspace_ready as wr
+    now = time.time() if now is None else now
+    path = Path(folder) / NAME
+    raw = None
+    try:
+        path.with_name(NAME + ".tmp").unlink(missing_ok=True)
+        if path.is_file():
+            if path.stat().st_size <= MOST_BYTES + 256 * 1024:
+                raw = path.read_bytes()
+            path.unlink()
+    except OSError:
+        raw = None                                       # a file that cannot be deleted is not used: it would be read again
+    if not raw or not on():
+        return []
+    try:
+        if not raw.startswith(MAGIC):
+            raise ValueError("not ours")
+        cut = raw.index(b"\n", len(MAGIC))
+        size = int(raw[len(MAGIC):cut])
+        doc = json.loads(raw[cut + 1:cut + 1 + size])
+        FIRST[:] = [s for s in doc["asked"] if isinstance(s, str)][:20]
+        at, got = cut + 1 + size, []
+        same = doc["code"] == code()
+        for r in doc["boards"]:
+            br = raw[at:at + r["bytes"]]
+            at += r["bytes"]
+            why = ("other program" if not same else "damaged" if hashlib.sha256(br).hexdigest() != r["sha"]
+                   else "too old" if not 0 <= now - r["snap_at"] < wr.BOARD_S else None)
+            if why:
+                _refuse(why)
+                continue
+            _KEPT[r["sport"]] = {**r, "br": br, "body": None}
+            got.append(r["sport"])
+        STATS["loaded"] = {"boards": got, "file_age_s": round(now - doc["saved_at"], 1)}
+    except Exception as e:                               # noqa: BLE001 - a damaged file: the start is as before
+        _KEPT.clear()
+        _refuse("damaged file " + type(e).__name__)
+        return []
+    if got:
+        t = threading.Timer(wr.BOARD_S, _KEPT.clear)     # nothing of it can be sent after that
+        t.daemon = True
+        t.start()
+    return got
+
+
+def _refuse(why):
+    STATS["refused"][why] = STATS["refused"].get(why, 0) + 1
+
+
+def _why_not(sport, e, now):
+    import workspace_ready as wr
+    grace = wr.GRACE_S if os.environ.get("SCOUT_BOARD_GRACE", "1").strip().lower() not in ("0", "false", "off", "no") else 0
+    if not 0 <= now - e["snap_at"] < wr.BOARD_S:
+        return "too old"
+    if e["lock"] is not None and now >= e["lock"]:
+        return "a game started"
+    if e["until"] is not None and now >= e["until"] + grace:
+        return "a price ended"
+    if now - e.get("same_at", 0) >= 1:                    # 700 readers in a second: one look at the switches and holds
+        if e["state"] != state_of(sport):
+            return "switch or hold changed"
+        e["same_at"] = now
+    return None
+
+
+def first(sport, now=None):
+    """The carried answer {"body", "etag", "br"} of a sport this process has no board of yet, or None."""
+    if not _READ.is_set():
+        _READ.wait(READ_WAIT_S)
+    e = _KEPT.get(sport)
+    if e is None:
+        return None
+    now = time.time() if now is None else now
+    why = _why_not(sport, e, now)
+    if why is None and e["body"] is None:
+        with _LOCK:                                      # one unpacking, however many readers came at once
+            if e["body"] is None:
+                try:
+                    import brotli
+                    body = brotli.decompress(e["br"])
+                    if len(body) != e["size"] or '"' + hashlib.blake2b(body, digest_size=12).hexdigest() + '"' != e["etag"]:
+                        raise ValueError("other bytes")
+                    e["body"] = body
+                except Exception:                        # noqa: BLE001
+                    why = "damaged"
+    if why:
+        if _KEPT.pop(sport, None) is not None:
+            _refuse(why)
+        return None
+    STATS["sent"] += 1
+    return e
+
+
+def drop(sport):
+    """This process has its own board of the sport now."""
+    _KEPT.pop(sport, None)
+
+
+class NotYet(Exception):
+    """The first board of this process is still being made: the reader is asked to come again."""
+
+
+def wait_first(ev):
+    if ev is not None and not ev.wait(FIRST_WAIT_S):
+        STATS["asked_again"] += 1
+        raise NotYet()
+
+
+def early(srv, sport, read, carried=True):
+    """A board other than NBA / NFL, before this process has one: the carried answer (while `read` makes the own one behind it), else at
+    most FIRST_WAIT_S for that build (NotYet). None = go on as always: there is a board, or the first try is over."""
+    if not on() or sport in _DONE:
+        return None
+    import spent
+    if spent._snap(sport) is not None:
+        _DONE.add(sport)
+        drop(sport)
+        return None
+    with _LOCK:
+        ev, mine = _RUNS.get(sport), False
+        if ev is None:
+            ev, mine = _RUNS.setdefault(sport, threading.Event()), True
+
+    def run():
+        try:
+            read()
+        except Exception:                                # noqa: BLE001 - the reader's own path says what is wrong
+            pass
+        finally:
+            _DONE.add(sport)
+            drop(sport)
+            _RUNS.pop(sport, None)
+            ev.set()
+    if mine:
+        try:
+            threading.Thread(target=run, name="first-board", daemon=True).start()
+        except BaseException:                            # no thread: the reader reads it itself
+            _RUNS.pop(sport, None)
+            ev.set()
+            return None
+    got = first(sport) if carried else None
+    if got is not None:
+        return got
+    wait_first(ev)
+    return None
+
+
+def state():
+    return {"on": on(), **STATS, "kept": sorted(_KEPT), "asked_first": list(FIRST)}
