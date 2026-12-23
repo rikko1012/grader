@@ -166,12 +166,14 @@ def q_of(p, ps, pm):
     return _sig(b + vs * _logit(ps)), "S"
 
 
-def adjust(league, stat, po, pu, pp, mkc=None, weights=None):
+def adjust(league, stat, po, pu, pp, mkc=None, weights=None, ps3=None):
     """THE serving function. -> {"po", "pu", "pp", "raw": [po, pu, pp], "v": "cal-mi-1:<sha>", "mode": "M" | "S",
     "src": "file" | "default"} or None (off / market OFF / no Scout chance / invalid inputs - input_problem).
     cf-1 (2026-12-03): when the parameters of the mode used are a known identity fallback (mode_provenance) the dict
     also carries "calfb": "identity-fallback:<reason>" - the chance is the raw model estimate, not a calibrated one. A
-    fitted market gets no new key (its dict is byte-identical to before)."""
+    fitted market gets no new key (its dict is byte-identical to before).
+    ps3 (sm3_residual.chance): this quote's sm3 P(Over | no push). The market's sm3 parameters then read it in place of the
+    raw chance and the dict carries "sm3": its version; "raw" stays the raw sm-1 chance. No ps3 or no parameters = as before."""
     if weights is None:
         weights, src = load()
     else:
@@ -187,6 +189,12 @@ def adjust(league, stat, po, pu, pp, mkc=None, weights=None):
     if ps is None:
         return None
     ppv = float(pp or 0.0)
+    layer = None
+    if ps3 is not None:
+        from . import sm3_residual
+        layer = sm3_residual.block(f"{league}:{stat}", p)
+        if layer:
+            p, ps = layer, ps3
     q, mode = q_of(p, ps, market_chance(mkc))
     dec = 1.0 - ppv
     out = {"po": round(dec * q, 6), "pu": round(dec * (1 - q), 6), "pp": round(ppv, 6),
@@ -195,6 +203,8 @@ def adjust(league, stat, po, pu, pp, mkc=None, weights=None):
     prov = mode_provenance(p, mode)
     if prov and prov["kind"] == IDENTITY_FALLBACK:
         out["calfb"] = f"{IDENTITY_FALLBACK}:{prov['reason']}"
+    if layer:
+        out["sm3"] = layer["v"]
     return out
 
 

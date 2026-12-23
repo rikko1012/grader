@@ -8,7 +8,7 @@ from pathlib import Path
 from gradecore import new_sports_policy, runtime_state as state
 
 from . import board_view, capabilities, expansion_elig, expansion_forecasts, slate_read
-from .model import cal, chance_cal, daily, nflpa
+from .model import cal, chance_cal, daily, nflpa, sm3_residual
 from .new_sports import forecast, member
 
 
@@ -20,6 +20,7 @@ def inspect():
         "sports.slate_read": slate_read.enabled(),
         "sports.cal_mi": cal.enabled(),
         "sports.cal_chance": chance_cal.enabled(),
+        "sports.sm3": sm3_residual.enabled(),
         "sports.autofit": daily.autofit_on(),
         "sports.gradecheck": daily.gradecheck_on(),
         "sports.role_guard": board_view.role_guard_on(),
