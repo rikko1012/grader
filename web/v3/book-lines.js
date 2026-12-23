@@ -102,10 +102,12 @@
   if (!V) return;
   var DOCS = {}, UI = {}, timer = 0, next = 0, redraw = null, shown = null, card = null, sideOn = 'over';
   var propOf = function (r) { return [r.event && r.event.id, r.player && r.player.key, r.market && r.market.stat, r.market && r.market.period].join('|'); };
+  var pace = function () { if (window.ScoutLiveSteps) FRESH = 30000; };                          /* live-1223: as often as the server makes a new one */
   var isDoc = function (d) { return !!d && Array.isArray(d.lines) && !!d.over && !!d.under; };
   /* cards-1222: the lines that came with a card's early copy (player.js many). The card opens with its block in place; later it reads its
      own, as ever. The newest answer is kept, and never one for another prop. */
   V.bookLinesHeld = function (r, d, at) {
+    pace();
     var prop = propOf(r), key = r.sport + '|' + prop, e = DOCS[key];
     if (!isDoc(d) || d.prop !== prop || d.sport !== r.sport || e && (e.busy || e.at >= at)) return;
     if (d.again > 0) at += d.again * 1000 - FRESH;      /* made from a copy a few minutes old: shown as the card opens, and read again then */
@@ -145,7 +147,7 @@
   /* r = the line on screen, model = the card's own model, side = the side on screen */
   V.bookLines = function (r, model, side, odds, again) {
     if (!r || !model || !model.features || model.features.card_lines !== true || !r.event || !r.player || !r.market) return '';
-    if (window.ScoutLiveSteps) FRESH = 30000;                          /* live-1223: as often as the server makes a new one */
+    pace();
     redraw = again; shown = r; card = model; sideOn = side === 'under' ? 'under' : 'over';
     var prop = propOf(r), key = r.sport + '|' + prop, e = load(key, r.sport, prop, model), ui = UI[key] || {};
     tick();
