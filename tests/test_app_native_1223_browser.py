@@ -301,7 +301,7 @@ def test_a_missing_part_never_covers_a_board_that_works(phone, monkeypatch, part
     p = phone("/#/board?sport=nba", setup=setup)
     p.wait_for_function("!document.getElementById('af-first')")
     p.wait_for_timeout(3000)                                                  # longer than the app waits before it starts itself again
-    assert len(starts) == 1 and asked and sum("r=" in u for u in asked) == part.endswith(".css"), (starts, asked)
+    assert len(starts) == 1 and asked and len({u for u in asked if "r=" in u}) == part.endswith(".css"), (starts, asked)      # (WebKit reads a sheet again when its media changes)
     assert p.evaluate(HIT) and p.locator(ROW).count() > 0 and not p.locator(".a-fail").count()
     if part == "/v3/member.css":
         assert p.evaluate("getComputedStyle(document.querySelector('.sc-v3-tabs')).position") == "fixed"
@@ -403,10 +403,15 @@ ROWS = "[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(r => r.d
 LINE = "document.querySelector('.af-s').textContent"
 
 
+def seconds(p, n, step=3):
+    """in small steps: a jump over 15 s would end the page's own patience and the app's second question in the same moment"""
+    for _ in range(int(n // step)):
+        p.clock.fast_forward(step * 1000)
+        p.wait_for_timeout(90)
+
+
 def minutes(p, n):
-    for _ in range(int(n * 2)):
-        p.clock.fast_forward(30000)
-        p.wait_for_timeout(250)
+    seconds(p, n * 60, 5)
 
 
 def test_without_a_connection_the_last_board_stays_and_it_comes_back_by_itself(phone):
@@ -459,10 +464,10 @@ def test_an_answer_that_was_on_its_way_does_not_end_the_offline_line(phone):
     b = Boards()
     p = phone("/#/board?sport=nba", setup=b)
     quiet(p, b, 1)
-    p.context.set_offline(True)
-    p.wait_for_function(f"{LINE}.startsWith('Offline')")
     p.route("**/api/upgrade/board?late=1", lambda route: route.fulfill(status=200, content_type="application/json", body="{}"))
-    assert p.evaluate("Object.defineProperty(navigator, 'onLine', {configurable: true, get: () => false}), fetch('/api/upgrade/board?late=1').then(r => r.status)") == 200
+    p.evaluate("Object.defineProperty(navigator, 'onLine', {configurable: true, get: () => false}), window.dispatchEvent(new Event('offline'))")
+    p.wait_for_function(f"{LINE}.startsWith('Offline')")
+    assert p.evaluate("fetch('/api/upgrade/board?late=1').then(r => r.status)") == 200
     p.wait_for_timeout(200)
     assert p.evaluate(LINE).startswith("Offline") and not p.errors
 
@@ -473,12 +478,6 @@ def test_a_server_that_answers_with_an_error_is_not_offline(phone):
     b.mode = "busy"
     minutes(p, 1.5)
     assert len(b.asked) > 1 and "Offline" not in p.evaluate(LINE)             # the page's own words for that, as on the site
-
-
-def seconds(p, n, step=3):
-    for _ in range(n // step):
-        p.clock.fast_forward(step * 1000)
-        p.wait_for_timeout(90)
 
 
 @pytest.mark.parametrize("how", ["slow", "lost"])
@@ -506,6 +505,7 @@ def test_it_never_asks_a_struggling_server_for_more_than_the_page_itself(phone, 
         assert not any("Offline" in line or say for line, say, _ in seen), seen
         assert re.match(r"^Lines from \d+:\d\d\s[AP]M$", seen[-1][0]) and "Lines from" not in seen[0][0], seen
         b.mode = "ok"
+        seconds(p, 18)                                                        # a question that is still open is given up first
         p.locator("#u-hub .h-refresh").first.dispatch_event("click")
         p.wait_for_function(f"!{LINE}.startsWith('Lines from')")
         assert p.evaluate(ROWS) == rows and not p.errors

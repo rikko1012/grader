@@ -336,8 +336,7 @@ def test_a_press_answers_and_nothing_is_selected_by_mistake(browser, env, expans
         p.wait_for_timeout(2500)                                                      # the hover rules are taken out when the page is idle
         a = p.evaluate(CARD)
         f.put("touchStart", a["x"], a["y"])
-        p.wait_for_timeout(100)
-        assert p.evaluate(look, a["id"]) == [.9, "0.985"]                             # the whole card, not only the name under the finger
+        p.wait_for_function(f"id => String(({look})(id)) === '0.9,0.985'", arg=a["id"], timeout=1500)      # the whole card, not only the name under the finger
         f.put("touchMove", a["x"], a["y"] - 14)
         f.put("touchMove", a["x"], a["y"] - 40)
         p.wait_for_timeout(300)

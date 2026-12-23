@@ -280,8 +280,9 @@ html[data-app-feel] #u-hub#u-hub #hub-studio-section .bm-tip{margin-top:6px}
    only what comes after them (there it could not rise and lay half under the bottom bar) */
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-bcols{display:contents}
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-rail{margin-top:14px;margin-bottom:0}
-/* the list's own room at its end held the bar up: the page keeps that room, the bar rests on the bottom bar */
-html[data-app-feel]:not([data-af-kb]) #u-hub#u-hub.h-studio-mode #hub-center{padding-bottom:0!important}
+/* the list's own room at its end held the bar up: the page keeps that room, the bar rests on the bottom bar (the list runs on under it,
+   so its end is the bottom bar's height: with none the button lay under the bar) */
+html[data-app-feel]:not([data-af-kb]) #u-hub#u-hub.h-studio-mode #hub-center{padding-bottom:var(--af-tabs)!important}
 html[data-app-feel] #u-hub#u-hub.h-studio-mode #hub-studio-section{padding-bottom:22px}
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-rail~details{margin-top:14px}
 html[data-app-feel] #u-hub#u-hub #hub-studio-section .sb-band .h-sync.af-bad::before{background:#f0a13a}

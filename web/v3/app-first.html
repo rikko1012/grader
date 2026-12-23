@@ -175,7 +175,7 @@ var t=e.target,u=t&&(t.src||t.href)||'',n;
 if(!f.parentNode||!(t.tagName==='SCRIPT'||t.rel==='stylesheet')||u.indexOf(L.origin+'/'))return;
 bad=bad||Date.now();
 if(t.rel!=='stylesheet'||t.dataset.again)return;
-n=D.createElement('link');n.rel='stylesheet';n.media='print';n.dataset.afCss=n.dataset.again='';
+n=D.createElement('link');n.rel='stylesheet';n.media='print';n.dataset.afCss='';t.dataset.again=n.dataset.again='1';
 n.onload=n.onerror=function(){n.onload=n.onerror=null;n.media='all';};
 t.after(n);
 setTimeout(function(){n.href=u+(u.indexOf('?')<0?'?':'&')+'r='+Date.now();},1200);

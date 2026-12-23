@@ -75,7 +75,7 @@
      "No connection"; the lines stay, the header says from when they are once that is some minutes ago, and the page asks at its own next
      time. This file adds no question to a server that is behind: one more after a lost answer (twice: not again until that board has come),
      one after "Connected again", later each time no board came of it (tries), and none while the last board was slow (slow). */
-  var ask = W.fetch, off = 0, good = D.querySelector('#hub-rows [data-record]') ? Date.now() : 0, asked = {}, next = 0, gap = 0, voice = null, twice = {}, tries = 0, slow = 0, pause = 0;
+  var ask = W.fetch, off = 0, good = D.querySelector('#hub-rows [data-record]') ? Date.now() : 0, asked = {}, next = 0, gap = 0, voice = null, twice = {}, tries = 0, slow = 0, pause = 0, old = 0;
   var BOARD = /^\/api\/upgrade\/board(?:\?(?:.*&)?sport=([a-z0-9]+)|\?|$)/;
   function wait(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
   /* what the proxy says in place of a server that is not there is no answer either (the server's own words are always JSON) */
@@ -87,8 +87,15 @@
   }
   function head(t) { if (V.offline === t || !V.offline && !t) return; V.offline = t; if (V.paintHead) V.paintHead(); }
   function clock(t) { return new Date(t).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}); }
+  /* the server is behind: once the lines on screen are three minutes old the header says from when they are */
+  function aged() {
+    clearTimeout(old);
+    if (off || !good || !slow) return;
+    var left = good + 180000 - Date.now();
+    if (left > 0) old = setTimeout(aged, left); else head('Lines from ' + clock(good));
+  }
   function up(board) {
-    if (board) { good = Date.now(); if (!off) head(''); }
+    if (board) { good = Date.now(); clearTimeout(old); if (!off) head(''); }
     /* the phone has just said it has no network: an answer that was still on its way is no connection */
     if (!off || navigator.onLine === false && Date.now() - off < 5000) return;
     off = 0; clearTimeout(next); head('');
@@ -133,7 +140,8 @@
       up(came);
       return r;
     }
-    function late() { slow = Date.now(); if (!off && good && slow - good > 180000) head('Lines from ' + clock(good)); }
+    /* (the page gives a read 15 s: one that ends much later was cut off by a phone that slept, and says nothing about the server) */
+    function late() { if (Date.now() - from < 30000) { slow = Date.now(); aged(); } }
     /* the page itself has stopped waiting: slow, not lost */
     function stopped() { if (!page || !page.aborted) return false; late(); return true; }
     if (!board || !how || !how.headers || !how.headers['If-None-Match']) { real(p).then(ok, function () { if (board) stopped(); }); return p; }
