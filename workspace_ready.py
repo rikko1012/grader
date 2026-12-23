@@ -24,6 +24,7 @@ FRESH_S = 5.0            # an answer older than this is served and made again be
 ASKED_S = 1800           # how long after the last ask a sport stays warm
 WARM_AGE_S = 45.0        # the warm pass makes an answer again at this age (the snapshot may be served until 80 s)
 WARM_EVERY_S = 10.0
+PRICES_S = 45.0          # an answer whose price sources published again is served no longer than this (attach's own refresh window)
 WAIT_NEW_S = 15.0        # a pass waits at most this long for the running board build
 FAIL_S = 5.0
 _READY, _RUNNING, _ASKED, _FAILED = {}, {}, {}, {}
@@ -48,15 +49,15 @@ def reset():
 
 
 def _sources(sport, now):
-    """(everything that must be equal, the price sources' publications). A newer publication of the same source is an ordinary refresh;
-    a source that is gone (withdrawn, expired, switched off) is not."""
+    """(everything that must be equal, the price sources that have prices, their publications). A newer publication of the same source is
+    an ordinary refresh (PRICES_S); a source that is gone (withdrawn, expired, switched off) is not."""
     import self_audit
     import supplemental_quotes as sq
     import units_all
     switches, pickem, secondary, member, sleeper = sq._inputs(sport, now)
     env = tuple(os.environ.get(k) for k in ("SCOUT_RESEARCH_1220", "SCOUT_PRICE_COMPARISON", "SCOUT_PERIOD_LISTINGS", "SCOUT_MARKET_COLUMN"))
     have = {x[0] for x in pickem or ()} | ({"secondary"} if secondary else set()) | ({"sleeper"} if sleeper else set())
-    return (switches, member, env, units_all.key(), self_audit.enabled(), self_audit._STATE["gen"]), have
+    return (switches, member, env, units_all.key(), self_audit.enabled(), self_audit._STATE["gen"]), have, (pickem, secondary, sleeper)
 
 
 def _usable(srv, sport, e, now):
@@ -66,8 +67,8 @@ def _usable(srv, sport, e, now):
         return False
     if now - e["snap_at"] >= ws.BOARD_TTL + (srv._board_stale(("ws_sports",)) or 0):
         return False
-    same, have = _sources(sport, now)
-    return same == e["same"] and e["have"] <= have
+    same, have, prices = _sources(sport, now)
+    return same == e["same"] and e["have"] <= have and (now - e["at"] < PRICES_S or prices == e["prices"])
 
 
 def answer(srv, sport, make):
@@ -77,18 +78,18 @@ def answer(srv, sport, make):
     e = _READY.get(sport)
     if e is None or not _usable(srv, sport, e, now):
         STATS["inline"] += 1
-        same_have = _sources(sport, now)
+        src = _sources(sport, now)
         body, snap, listing = make(srv, sport)
         if body is None:
             return None
-        return keep(srv, sport, body, snap, listing, same_have) or {"body": body, "etag": None, "br": None}
+        return keep(srv, sport, body, snap, listing, src) or {"body": body, "etag": None, "br": None}
     if now - e["at"] >= FRESH_S and now >= _FAILED.get(sport, 0):
         _start(srv, sport, make)
     STATS["served"] += 1
     return e
 
 
-def keep(srv, sport, body, snap, listing, same_have):
+def keep(srv, sport, body, snap, listing, src):
     """Store a finished answer with the deadlines of what is inside it. Same bytes = the same object, ETag and compressed copy."""
     import supplemental_quotes as sq
     now = time.time()
@@ -102,7 +103,7 @@ def keep(srv, sport, body, snap, listing, same_have):
     elif b'"novig_rows":' in body[-sq.MAX_BYTES:] or b'"comparison_rows":' in body[-sq.MAX_BYTES:]:
         return None                                     # rows whose deadline is no longer known: never kept
     until = min(ends, default=float("inf"))
-    same, have = same_have
+    same, have, prices = src
     with _KEEP[sport]:
         old = _READY.get(sport)
         if old and (old["body"] is body or old["body"] == body):
@@ -111,7 +112,7 @@ def keep(srv, sport, body, snap, listing, same_have):
         else:
             etag, br = srv.compress_br(body, "application/json")
         e = {"body": body, "etag": etag, "br": br, "at": now, "snap_at": snap["at"], "gen": snap["gen"], "until": until, "same": same,
-             "have": have}
+             "have": have, "prices": prices}
         if old is None or (old["gen"], old["at"]) <= (e["gen"], now):   # a slower pass never replaces a newer board
             _READY[sport] = e
     return e
@@ -148,15 +149,16 @@ def refresh(srv, sport, make):
     t0 = time.time()
     try:
         snap = ws.snapshot(srv, sport)
-        if snap and time.time() - snap["at"] >= ws.BOARD_TTL:       # served stale: its replacement is being built
+        seen = snap["at"] if snap else 0                            # a number: an unchanged board's own dict gets its new time in place
+        if snap and time.time() - seen >= ws.BOARD_TTL:             # served stale: its replacement is being built
             stop = time.time() + WAIT_NEW_S
-            while time.time() < stop and ws._SNAP[sport]["at"] <= snap["at"]:
+            while time.time() < stop and ws._SNAP[sport]["at"] <= seen:
                 time.sleep(0.05)
-        same_have = _sources(sport, time.time())                    # read before the build: a change meanwhile is a mismatch later
+        src = _sources(sport, time.time())                    # read before the build: a change meanwhile is a mismatch later
         body, snap, listing = make(srv, sport)
         if body is None:
             raise ValueError("no board")
-        keep(srv, sport, body, snap, listing, same_have)
+        keep(srv, sport, body, snap, listing, src)
         STATS["refreshed"] += 1
         STATS["last_s"] = round(time.time() - t0, 2)
         return True

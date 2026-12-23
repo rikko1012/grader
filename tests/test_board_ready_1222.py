@@ -81,7 +81,7 @@ def test_the_same_bytes_keep_their_object_and_compressed_copy(board):
     assert again is not first and again["body"] is first["body"] and again["br"] is first["br"]
 
 
-@pytest.mark.parametrize("change", ["listing stop", "board age", "hold", "switch", "source gone", "older board"])
+@pytest.mark.parametrize("change", ["listing stop", "board age", "hold", "switch", "source gone", "prices superseded", "older board"])
 def test_a_deadline_or_a_withdrawal_is_never_served_through(board, monkeypatch, change):
     board["inputs"] = ((), (("dabble", 1, ()),), ("stamp",), None, ())
     wr.answer(SRV, "nba", board["make"])
@@ -96,6 +96,11 @@ def test_a_deadline_or_a_withdrawal_is_never_served_through(board, monkeypatch, 
         monkeypatch.setenv("SCOUT_PRICE_COMPARISON", "0")
     elif change == "source gone":
         board["inputs"] = ((), (), ("stamp",), None, ())
+    elif change == "prices superseded":
+        board["inputs"] = ((), (("dabble", 2, ()),), ("stamp",), None, ())
+        assert wr.answer(SRV, "nba", board["make"])["body"] != board["body"]         # an ordinary refresh, for a while
+        wr._READY["nba"]["at"] -= wr.PRICES_S
+        _settle()
     else:
         wr._READY["nba"]["gen"] += 1
     assert wr.answer(SRV, "nba", board["make"])["body"] == board["body"]
@@ -113,6 +118,21 @@ def test_a_failed_pass_keeps_the_last_answer_and_does_not_hammer(board):
         assert wr.answer(SRV, "nba", broken) is first
         _settle()
     assert board["n"] == 2
+
+
+def test_a_pass_over_an_unchanged_board_does_not_wait_out_its_limit(board, monkeypatch):
+    """A 304 upstream gives the kept board its new time in place (same dict): the pass must see that and go on."""
+    ws._SNAP["nba"]["at"] = time.time() - ws.BOARD_TTL - 5
+
+    def stale(srv, lg):
+        def later():
+            time.sleep(.1)
+            ws._SNAP[lg]["at"] = time.time()
+        threading.Thread(target=later, daemon=True).start()
+        return ws._SNAP[lg]
+    monkeypatch.setattr(ws, "snapshot", stale)
+    t0 = time.time()
+    assert wr.refresh(SRV, "nba", board["make"]) and time.time() - t0 < 1.5
 
 
 def test_no_board_is_no_answer(board):
