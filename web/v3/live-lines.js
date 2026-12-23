@@ -101,7 +101,11 @@
       clearTimeout(timer);
       if (!off && !document.hidden) timer = setTimeout(tick, ms === undefined ? every * (1 + Math.random() * .3) : ms);
     }
-    function ask() { return h.api('live?on=' + h.keys().map(encodeURIComponent).join(',')); }
+    var last = null;                                          /* the newest answer: {q, at, d} */
+    function ask() {
+      var q = h.keys().map(encodeURIComponent).join(',');
+      return h.api('live?on=' + q).then(function (d) { last = {q: q, at: performance.now(), d: d}; return d; });
+    }
     async function tick() {
       if (busy || off || document.hidden) return;
       var keys = h.on() ? h.keys().filter(h.held) : [];
@@ -128,7 +132,9 @@
     window.addEventListener('online', function () { later(50); });
     root.ScoutLive.tell = function () {
       if (off || !h.keys().length) return Promise.resolve('');
-      return ask().then(function (d) {
+      /* what the page was told in the last seconds is said at once; otherwise the server is asked */
+      var known = last && last.q === h.keys().map(encodeURIComponent).join(',') && performance.now() - last.at < 10000;
+      return (known ? Promise.resolve(last.d) : ask()).then(function (d) {
         var t = told(d && d.b, h.now(), h.label, h.books());
         if (t) h.say(t);
         return t;
