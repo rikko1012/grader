@@ -224,6 +224,7 @@ html[data-ui-v3] .sc-v3-more [data-v3-bell-group]:has([data-v3-more-key=communit
   :is(#u-hub .rx-body,dialog.rx-sheet) .cs-est{gap:5px}
   #u-hub .rx-body .cs-starts{padding:0 4px 0 2px}
   #u-hub .rx-body .cs-starts svg{display:none}
+  #u-hub .rx-body .cs-acts>.cs-starts:first-child{padding-left:8px}   /* no buttons before it: the start stays on the card's own edge */
 }
 
 /* ---- Light theme: the Form cards' light surface and inks that stay readable on it */
