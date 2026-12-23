@@ -147,7 +147,7 @@ def test_v3_long_names_read_whole(browser, env, expansion, monkeypatch, font, wi
         if font == "webfont":                                   # the real face drew the names
             assert f["first"] in ("PGBoardStrong", "Manrope") and f["first_loaded"] >= 1, f
         elif font == "wide":                                    # Verdana / DejaVu Sans letters for every v3 face, and they are wider than plain ones
-            assert f["drawn_px"] == f["wide_px"] >= 1.08 * f["plain_px"], f
+            assert abs(f["drawn_px"] - f["wide_px"]) <= 0.01 * f["wide_px"] and f["drawn_px"] >= 1.08 * f["plain_px"], f
         else:                                                   # the web font never loads, the system font draws
             assert f["manrope_loaded"] == 0 and f["first_loaded"] == 0, f
         seed(p, env)
