@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.conftest import board_tools
 from tests.test_upgrade_browser import browser, env, no_h_scroll  # noqa: F401
 from tests.test_ui_v3_board_browser import ROW, open_board
 
@@ -88,6 +89,7 @@ def test_sport_picker_reflects_resolved_tabs_and_preserves_book_row(browser, env
         assert "all" in sports
         assert trigger.inner_text().strip() == f"{len(sports)-1} sports"
         if width < 450:
+            board_tools(p)                       # cards-1223: on a phone the app pills stand under the tools button
             assert book.bounding_box()["width"] > 100
             assert book.bounding_box()["y"] >= rail.bounding_box()["y"] + rail.bounding_box()["height"] - 1
             assert book.locator("[data-id=all]").is_visible()

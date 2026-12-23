@@ -372,8 +372,8 @@ def test_roles_show_on_board_rows_where_the_record_has_one(browser, env, monkeyp
         c, p = open_board(browser, env, monkeypatch, "/#all-sports", size, "dark")
         try:
             m = p.evaluate("""() => { const recs = window.ScoutV3.boardRecs(); return [...document.querySelectorAll('#hub-rows>tr[data-record]')].map(tr => {
-              const r = recs[tr.dataset.record], chip = tr.querySelector('.h-row-role');
-              return [r && r.player && r.player.role || '', chip ? chip.textContent : '', chip ? chip.getClientRects().length > 0 : false]; }); }""")
+              const r = recs[tr.dataset.record], chip = tr.querySelector('.h-row-role, .pc-role');   /* cards-1223: the phone card says it in its second line */
+              return [r && r.player && r.player.role || '', chip ? chip.title || chip.textContent : '', chip ? chip.getClientRects().length > 0 : false]; }); }""")
             with_role = [x for x in m if x[0]]
             assert with_role, m
             assert all(x[1] == x[0] and x[2] for x in with_role), m

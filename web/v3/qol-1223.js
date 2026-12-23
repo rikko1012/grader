@@ -31,7 +31,9 @@
       $(n.id === 'hub-filter-pop' ? 'hub-filters-toggle' : 'hub-views-toggle');
     if (b) b.click();
   }
-  function stepOver() { setTimeout(function () { if (mine() && !top()) { skip = true; history.back(); } }, 0); }
+  /* one step only: Back onto the entry of a sheet that is gone asks for it here and once more when the view draws itself; Chrome took
+     both steps and left the site */
+  function stepOver() { setTimeout(function () { if (mine() && !top() && !skip) { skip = true; history.back(); } }, 0); }
   function look() {
     held = false;
     if (top()) {
