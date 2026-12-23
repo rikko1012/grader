@@ -914,6 +914,7 @@ def ops():
             "prebuilt": prebuilt_state(),
             "board_builds": board_builds(),
             "period_research": settle_stages("new_sports/period-research.json"),
+            "ingest_sources": settle_stages("ingest_sources.json"),     # feeds-1223: each league's last pass, source by source
             "settle_stages": settle_stages(), "settle_post_stages": settle_stages("settle_post_stages.json"),
             "results_ledger_stages": settle_stages("results_ledger_stages.json"),
             "sheets_stages": sheets_stages(),

@@ -520,6 +520,14 @@ def gone(lg, book, rid):
     return bool(v) and (book, rid) in v["omit"]
 
 
+def now_row(lg, book, rid):
+    """The row members read in place of board row `rid`, whose line its app has moved since the last full board, or the extra row with
+    that id itself; None = there is none (pulled, or the board row still stands). One lookup, nothing is built."""
+    v = _now(lg)
+    entry = v["cards"].get((book, (v.get("moved") or {}).get((book, rid), rid))) if v else None
+    return json.loads(entry[0]) if entry else None
+
+
 def drop_legs(lg, legs):
     """Auto-build's legs without the ones the app has pulled, moved or repriced since the last full board (the same list when none)."""
     v = _now(lg) if lg in ("nba", "nfl") else None
@@ -605,6 +613,7 @@ def build(lg, snap, src, now):
         hold = min(hold, proof["at"] + 2400)
     seen = set()
     omit = set()
+    moved = {}                                           # board row -> the extra row that stands in its place (the app's new number)
     again, stamped, stats, payouts, at_of = {}, {}, {}, {}, {}
     cards = {}
     supporting = {}
@@ -702,6 +711,7 @@ def build(lg, snap, src, now):
                 allocated += len(blob)
                 if x:
                     omit.add(orig)
+                    moved[orig] = rid
                     got["replaced"] += 1
                 cards[app, rid] = (blob, _dump(series))
                 extra.append(blob)
@@ -767,6 +777,7 @@ def build(lg, snap, src, now):
         "full_at": now,
         "counts": counts,
         "omit": omit,
+        "moved": moved,
         "again": again,
         "payouts": payouts,
         "missing": missing,

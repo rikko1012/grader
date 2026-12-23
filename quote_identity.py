@@ -10,6 +10,7 @@ import math
 import re
 import unicodedata
 from collections import defaultdict
+from functools import lru_cache
 
 from scripts import novig_coverage as nv
 from price_contracts.nhl_clubs import _NHL_CLUBS, _NHL_SHORT
@@ -63,7 +64,16 @@ ALIAS["mlb"].update({"CHW": "CWS", "SDP": "SD", "SFG": "SF", "TBR": "TB", "KCR":
 
 
 def text(s):
-    if type(s) is not str or len(s) > 160 or any(ord(c) < 32 for c in s):
+    if type(s) is not str or len(s) > 160:
+        raise ValueError("identity")
+    return _text(s)
+
+
+# boards-1223: one college board asked for the same few hundred names 147,000 times per read of its prices. Pure functions of a short
+# string, so each is worked out once; a refusal (an error) is never kept. Bounded: about 1.5 MB when all are full.
+@lru_cache(maxsize=4096)
+def _text(s):
+    if any(ord(c) < 32 for c in s):
         raise ValueError("identity")
     normalized = " ".join(unicodedata.normalize("NFC", s).casefold().split())
     if not normalized:
@@ -72,6 +82,13 @@ def text(s):
 
 
 def _token(s):
+    if type(s) is not str or len(s) > 160:
+        raise ValueError("identity")
+    return _token_of(s)
+
+
+@lru_cache(maxsize=4096)
+def _token_of(s):
     return "".join(c for c in unicodedata.normalize("NFKD", text(s)) if c.isalnum())
 
 
@@ -80,6 +97,13 @@ _ALIASES = {s: {_token(k): _token(v) for k, v in a.items()} for s, a in ALIAS.it
 
 
 def club(sport, s):
+    if type(s) is not str or len(s) > 160:
+        raise ValueError("identity")
+    return _club(sport, s)
+
+
+@lru_cache(maxsize=4096)
+def _club(sport, s):
     n = text(s)
     if sport in ESPORTS:
         return n

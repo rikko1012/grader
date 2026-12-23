@@ -273,6 +273,10 @@
   }
   document.addEventListener('scout-board-subscribed', () => Object.keys(R.boards).forEach(publishBoard));
   async function loadBoard(sport, force) {
+    /* start-1223: every release stops the server for up to half a minute. NBA / NFL are read every two minutes, so a failed read found a
+       copy older than BOARD_KEEP and the whole board went blank. The last board stays for four minutes while the page asks again (the
+       hub's retryBoard). Nothing else is relaxed: a line whose price ended, whose game began or that is five minutes old still leaves. */
+    const BOARD_HOLD = 240000, held = (b) => b.at && Date.now() >= b.at && Date.now() - b.at < BOARD_HOLD;
     const b = R.boards[sport];
     if (b.publishing) return b;
     if (b.busy) {
@@ -280,7 +284,7 @@
       return b.busy;
     }
     if (b.retryAt > Date.now()) {
-      if (!b.at || Date.now() < b.at || Date.now() - b.at >= BOARD_KEEP) { b.error = true; b.etag = null; }
+      if (!held(b)) { b.error = true; b.etag = null; }
       if (b.error) publishBoard(sport);
       return b;
     }
@@ -333,10 +337,9 @@
         if (temporary && e?.retryAt > Date.now()) b.retryAt = e.retryAt;
         // One transient refresh cannot relabel fresh rows as gone. No TTL or
         // quote timestamp is ever reset on failure. Access errors fail closed.
-        const age = Date.now() - b.at;
         b.refreshFailed = true;
         b.retry = temporary;
-        b.error = !temporary || b.error || !b.at || age < 0 || age >= BOARD_KEEP;
+        b.error = !temporary || b.error || !held(b);
         if (!b.at) b.at = Date.now() - BOARD_KEEP;
         if (b.error) b.etag = null;
       }
@@ -351,7 +354,7 @@
           b.follow = false;
           b.followed = true;
           if (b.retryAt > Date.now()) {
-            if (!b.at || Date.now() < b.at || Date.now() - b.at >= BOARD_KEEP) { b.error = true; b.etag = null; }
+            if (!held(b)) { b.error = true; b.etag = null; }
           } else if (!b.refreshFailed) {
             b.retryAt = 0;
             await readOnce();
@@ -2310,6 +2313,19 @@
     addEventListener("online", () => location.reload(), { once: true });
     return true;
   }
+  /* start-1223: the app's file is asked for again after short, growing pauses with the loading screen up; the page gave up at once and
+     showed the old one. How long the server may take to come back is askMe()'s part, above: it waits as long as that lasts. */
+  const START_PAUSES = [1000, 2000, 4000];
+  async function patiently(read, again) {
+    for (let i = 0; ; i++) {
+      try { return await read(i); }
+      catch (e) {
+        if (i >= START_PAUSES.length || !again(e)) throw e;
+        clearTimeout(window.scoutBootTimer);                       /* scoutBootDone() below takes the loading screen away */
+        await new Promise((r) => setTimeout(r, START_PAUSES[i] * (1 + Math.random() * .3)));
+      }
+    }
+  }
   async function start() {
     document.documentElement.classList.add("scout-upgrade");
     if (PAGE === "sports-results") { startSportsResults(); return; }
@@ -2322,12 +2338,12 @@
     registerSports(R.me);
     try {
       await window.scoutStylesReady;
-      const hub = await import("/upgrade/hub.js").catch(async () => {
-        window.scoutBuild?.assetFailed?.();
-        await new Promise((r) => setTimeout(r, 1200));
-        return import("/upgrade/hub.js?r=" + Date.now()).catch(() => null);
-      });
-      if (!hub && lostApp()) return;
+      /* a file that did not arrive is asked for under another address: a browser may remember that the first one failed */
+      const hub = await patiently(async (n) => {
+        try { return n ? await import("/upgrade/hub.js?r=" + n) : await import("/upgrade/hub.js"); }
+        catch (e) { if (!n) window.scoutBuild?.assetFailed?.(); throw e; }
+      }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
+      if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
       HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
         research, researchDoc, cachedResearch, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, gaRow, gaBlocked, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }

@@ -28,7 +28,8 @@ def site(env, monkeypatch):
         monkeypatch.setenv(k, "1")
     for k in ("SCOUT_COMMUNITY_SLIPS", "SCOUT_RESEARCH_1220"):
         monkeypatch.delenv(k, raising=False)
-    monkeypatch.setattr(whop_auth, "session", lambda v: {"user": v[5:], "name": NAMES.get(v[5:], "Tester Person"), "ok": True} if v and v.startswith("good-") else None)
+    monkeypatch.setattr(whop_auth, "session", lambda v: {"user": v[5:], "name": "handle" + v[5:], "first": NAMES.get(v[5:], "Tester Person").split()[0], "ok": True}
+                        if v and v.startswith("good-") else None)
     cs.reset()
     return env
 
@@ -210,6 +211,23 @@ def test_the_feed_fits(browser, site, name, size, theme, ua):
                 assert x[1] <= y[0] + 1 or y[1] <= x[0] + 1 or x[3] <= y[2] + 1 or y[3] <= x[2] + 1, (name, "tabs overlap", x, y)
         p.locator(f".cs-card[data-slip='{sid}'] [data-cs=menu]").scroll_into_view_if_needed()
         shot(p, "feed2-" + name)
+        assert not p.errors
+    finally:
+        c.close()
+
+
+def test_the_start_stays_inside_a_card_without_buttons_on_the_narrowest_phone(browser, site):
+    """the "Built by Prop Grader" slip has no like or link before its start time: at 320 px the time stood on the card's border"""
+    seed(site, "u1", "vargo", "orlo")
+    cs._state().feed = None
+    c, p = open_as(browser, site, "ben", {"width": 320, "height": 640})
+    try:
+        p.locator(".rx-tabs [data-rid=community]").click()
+        p.locator(".cs-card").first.wait_for()
+        got = p.evaluate("""() => { const card = document.querySelector('.cs-card'), acts = card.querySelector('.cs-acts'), t = acts.querySelector('.cs-starts');
+          for (const b of [...acts.children]) if (b !== t && !b.classList.contains('cs-add')) b.remove();
+          const r = document.createRange(); r.selectNodeContents(t); return [r.getBoundingClientRect().left, card.querySelector('.cs-leg').getBoundingClientRect().left]; }""")
+        assert got[0] >= got[1] - 1, got
         assert not p.errors
     finally:
         c.close()

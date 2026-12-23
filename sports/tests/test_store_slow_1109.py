@@ -106,7 +106,8 @@ def test_withdrawals_are_unchanged(db, tmp_path):
     db.commit()
     db.backup(other)
     try:
-        worker._board_offers = B.old_board
+        # the old read decodes every current row; the new one passes over those the batch lists
+        worker._board_offers = lambda con, lg, prefix, at, seen=(): B.old_board(con, lg, prefix, at)
         old = worker._store_offers(other, "prizepicks", "nba", batch, obs, True)
     finally:
         worker._board_offers = orig

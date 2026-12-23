@@ -11,6 +11,7 @@ expect = pytest.importorskip('playwright.sync_api').expect
 
 import expansion_leagues
 import workspace_expansion as adapter
+from tests.conftest import board_tools
 from tests.test_expansion_main_board import source, expansion  # noqa: F401
 from tests.test_upgrade_browser import browser, env, ctx, open_page, no_h_scroll, DESK, PHONE  # noqa: F401
 
@@ -57,6 +58,7 @@ def test_league_filter_lists_premier_league_first_and_filters_the_board(ctx, env
     expect(p.locator('#hub-rows')).to_contain_text('Verified Player')
     assert p.locator('#hub-league option').all_inner_texts() == ['All leagues', 'Premier League', 'La Liga']
     assert p.locator('#hub-league').evaluate("e => getComputedStyle(e.closest('label')).display") != 'none'
+    board_tools(p)
     p.locator('#hub-filters-toggle').click()
     p.locator('#hub-league').select_option('soccer|eng.1')
     p.wait_for_function("!document.querySelector('#hub-rows').textContent.includes('Spanish Player')")

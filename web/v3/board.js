@@ -258,7 +258,7 @@
     var any = !!document.querySelector('#hub-rows>.pg-card');
     if (!any) { if (lg) lg.hidden = true; return; }
     var edge = document.querySelector('#hub-table thead th.h-c-edge'), et = edge ? edge.getAttribute('title') || '' : '';
-    var html = '<p><span class="pc-lg-bar" aria-hidden="true"><i></i><b></b></span><span>The bar fills to Grader’s chance. White mark: what one pick has to win. Violet mark: the books’ chance.</span></p>' +
+    var html = '<p>Letter and chance: Grader’s own. Edge: how far that chance is above what one pick has to win. Books: the sportsbooks’ chance for the same side.</p>' +
       '<p class="sc-key"><i class="g" aria-hidden="true"></i>60%+ <i aria-hidden="true"></i>40–59% <i class="p" aria-hidden="true"></i>under 40% of past games on Grader’s side at this line</p>' +
       (et ? '<details class="rx-edge-note"><summary>How edge works</summary><span class="sc-lg-edge">' + V.esc(et.replace(/^(?:Grader|Scout) chance/, 'Grader chance (model estimate)')) + '</span></details>' : '');
     if (!lg) {
@@ -276,12 +276,13 @@
   var CARDS = root.dataset.pgCards === '1';
   var SORT_WORD = {edge: 'Edge', medge: 'Market', chance: 'Chance', start: 'Start', l5: 'L5', l10: 'L10', l20: 'L20', h2h: 'H2H', season: 'Season', line: 'Line', player: 'Name', hit: 'Past'};
   function phoneHead(board, toggle, sort) {
-    var on = !!DESK && !DESK.matches, apps = document.querySelector('#u-hub .rx-book-list'), bar = board.querySelector('.rx-bar'), h = $('hub-title');
-    if (apps && bar && on && apps.parentNode !== board) bar.before(apps);
+    var on = !!DESK && !DESK.matches && !board.hasAttribute('data-af-frame'), apps = document.querySelector('#u-hub .rx-book-list'), bar = board.querySelector('.rx-bar'), h = $('hub-title');
+    if (apps && bar && on && apps.parentNode !== board) bar.before(apps);          /* the app's own head keeps it in its top bar (app-frame.js) */
     if (apps && !on && apps.parentNode === board && h && h.parentNode) h.parentNode.after(apps);
     if (bar && toggle.previousElementSibling !== bar) bar.after(toggle);
     var games = !!board.querySelector('.h-viewmode [data-id="games"][aria-pressed="true"]'), word = games ? 'Games' : SORT_WORD[sort.value] || 'Sort';
-    if (toggle.lastChild.textContent !== word) toggle.lastChild.textContent = word;
+    var label = toggle.querySelector('span');                                      /* the first one: the app adds its own after it */
+    if (label.textContent !== word) label.textContent = word;
     var say = 'Board tools. ' + (games ? 'Grouped by game' : 'Sorted by ' + sort.selectedOptions[0].textContent);
     if (toggle.getAttribute('aria-label') !== say) toggle.setAttribute('aria-label', say);
   }
