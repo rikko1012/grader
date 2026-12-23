@@ -143,6 +143,7 @@
   function accountChanged() {
     if (!SESSION.changed) {
       SESSION.changed = true;
+      window.scoutCardsReady = false;
       forgetMine();
       // Keep this tab's unsynced draft in its original account's storage.
       // A modal blocks stale controls and covers any previously drawn data.
@@ -184,6 +185,7 @@
         const me = r.ok ? await r.json() : null;
         if (isObj(me) && me.required && !me.member) {
           SESSION.ended = { signedIn: !!me.signed_in, upgrade: isStr(me.upgrade) && /^https:\/\/whop\.com\//.test(me.upgrade) ? me.upgrade : "" };
+          window.scoutCardsReady = false;
           sessionBanner();
         }
       } catch (e) { /* offline, busy or past 8 s: nothing is decided, the next failure asks again */ }
@@ -1620,31 +1622,114 @@
   // Same exact identity for prefetched, in-flight and already returned cards.
   const researchKey = rec => JSON.stringify([rec.sport, rec.offer.platform, rec.offer.offer_id, rec.offer.revision,
     rec.scout.read_rev, rec.event.id, rec.player.key, rec.market.stat, rec.market.period, rec.offer.line]);
+  /* cards-1222 (features.cards_ready, on unless the server sends false; SCOUT_FAST_PAGES=0 turns it off too): a card on screen is read
+     before it is tapped. A copy is used for as long as the board itself is kept (BOARD_KEEP), and only while its row is the row it was
+     read for: line, prices, side, chances, letter, stake, projection, hold. A row that changed drops the copy and the card reads again. */
+  const cardsReady = () => window.scoutFast === true && !TOKEN && !SESSION.ended && !SESSION.changed && R.me?.features?.cards_ready !== false && !!window.ScoutV3?.cards;
+  const rowSig = (r) => JSON.stringify([r.offer.line, r.offer.revision, r.offer.moved_from, r.offer.over, r.offer.under, r.state, r.event.start_utc, r.event.status, r.slip_ok,
+    Object.entries(r.scout).filter(([f]) => f !== "forecast_at").sort(([a], [b]) => (a < b ? -1 : 1))]);
+  const SHOWN = ["side", "p_side", "p_over", "p_under", "grade", "units", "projection", "hold"];
+  const sameShown = (a, b) => a.offer.line === b.offer.line && SHOWN.every((f) => JSON.stringify(a.scout[f] ?? null) === JSON.stringify(b.scout[f] ?? null));
   function cachedResearch(rec, k = researchKey(rec)) {
     const had = R.lines[k], age = had && Date.now() - had.at;
-    return had && age >= 0 && age < 15000 && researchKey(had.doc.record) === k ? had.doc : null;
+    return had && age >= 0 && age < (had.early && cardsReady() ? BOARD_KEEP : 15000) && researchKey(had.doc.record) === k
+      && (!had.sig || had.sig === rowSig(rec)) ? had.doc : null;
   }
-  function researchShared(rec) {
-    const k = researchKey(rec), doc = cachedResearch(rec, k);
+  function researchShared(rec, again) {
+    const k = researchKey(rec), doc = again ? null : cachedResearch(rec, k);
     if (doc) return Promise.resolve(doc);
     if (LINE_INFLIGHT[k]) return LINE_INFLIGHT[k];
-    const p = researchRead(rec, k);
+    const p = researchRead(rec, k, again);
+    if (cardsReady() && !again) try { window.ScoutV3.cards.beside(rec, stillRow(rec)); } catch (e) { /* the card asks for it itself */ }
     LINE_INFLIGHT[k] = p;
     const clear = () => { if (LINE_INFLIGHT[k] === p) delete LINE_INFLIGHT[k]; };
     p.then(clear, clear);
     return p;
   }
-  async function researchRead(rec, k) {
+  async function researchRead(rec, k, ahead) {
     const doc = await api(`line?${rec.sport === "cs2" ? "" : "sport=" + rec.sport + "&"}book=${encodeURIComponent(rec.offer.platform)}&id=${encodeURIComponent(rec.offer.offer_id)}`);
     // A refresh may return a different revision. Never chart/add it as the selected offer.
-    const now = doc.record;
+    const now = doc.record, on = cardsReady();
+    /* a tap that was handed an early copy which is not what its row says: the copy goes and the card is read, once, as always */
+    if (on && !ahead && !(now && now.scout && now.offer && now.offer.revision === rec.offer.revision && now.scout.read_rev === rec.scout.read_rev && sameShown(now, rec))
+      && window.ScoutV3.cards.drop(rec)) return researchRead(rec, k, ahead);
     if (!now || now.sport !== rec.sport || propKey(now) !== propKey(rec) || now.offer.platform !== rec.offer.platform
       || now.offer.offer_id !== rec.offer.offer_id || now.offer.revision !== rec.offer.revision || now.offer.line !== rec.offer.line
       || now.scout.read_rev !== rec.scout.read_rev) throw new Error('offer_changed');
-    R.lines[k] = {doc, at: Date.now()};
+    if (ahead && !sameShown(now, rec)) throw Error("offer_changed");      /* read early and not what the row says: never kept, the tap reads */
+    delete R.lines[k];                                            /* the newest read goes last: the oldest leaves first */
+    R.lines[k] = {doc, at: Date.now(), sig: on ? rowSig(rec) : null, early: on && sameShown(now, rec)};
     const keys = Object.keys(R.lines);
-    keys.slice(0, Math.max(0, keys.length - 32)).forEach(x => delete R.lines[x]);
+    keys.slice(0, Math.max(0, keys.length - (on ? 48 : 32))).forEach(x => delete R.lines[x]);
     return doc;
+  }
+  /* true while the board still carries this row as it was read (the hub names the row: also an extra book's) */
+  const AHEAD = { row: null, batch: null, stop: 0, tried: new Map(), asked: new Map() };
+  function stillRow(rec) {
+    const id = offerKey(rec.offer.platform, rec.offer.offer_id), sig = rowSig(rec);
+    return () => { const r = AHEAD.row ? AHEAD.row(rec.sport + "|" + id) : R.boards[rec.sport]?.recs.get(id); return !!r && rowSig(r) === sig; };
+  }
+  /* how old this row's copy is (ms), or null when there is none the card could open on */
+  function cardAge(rec) { const k = researchKey(rec); return cachedResearch(rec, k) && R.lines[k].early ? Date.now() - R.lines[k].at : null; }
+  const itemOf = (r) => [r.sport, r.offer.platform, r.offer.offer_id].map(encodeURIComponent).join(":");
+  const breath = () => new Promise((res) => setTimeout(res, 30));
+  /* Reads these rows' cards ahead of the tap. One request for all of them (GET lines); where the server has no such route, one card
+     after the other. Never retried, never an open or a view: the same shared answers a tap reads. go() false = the member is doing
+     something: stop between cards. -> "ok" | "later" (some are still being made) | "stop" (server busy or no connection: nothing more for a minute) | "single" (no batch route) */
+  async function cardsAhead(recs, go = () => true, renew = 0) {
+    if (!cardsReady()) return "stop";
+    if (Date.now() < AHEAD.stop) return "stop";
+    const V = window.ScoutV3.cards;
+    const due = recs.filter((r) => { const a = cardAge(r), k = researchKey(r); return (a == null || (renew && a >= renew)) && !LINE_INFLIGHT[k] && AHEAD.tried.get(k) !== rowSig(r); });
+    if (!due.length) return AHEAD.batch === false ? "single" : "ok";
+    const rest = (ms) => { AHEAD.stop = Date.now() + ms; return "stop"; };
+    new Set(due.map((r) => r.sport)).forEach((s) => V.odds(s));
+    /* the held answer goes through the card's own read (record, revision and HLTV checks), one card at a time */
+    const done = (r) => AHEAD.tried.set(researchKey(r), rowSig(r));
+    const take = async (r) => { try { await researchShared(r, true); V.pictures(r); } catch (e) { V.drop(r); done(r); } };
+    for (const m of [AHEAD.tried, AHEAD.asked]) if (m.size > 200) m.clear();
+    if (AHEAD.batch !== false) {
+      const list = due.slice(0, 8).map((r) => ({ rec: r, item: itemOf(r), good: stillRow(r) }));
+      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);
+      let st = 0, wait = 0, b = null;
+      const p = fetch(API + "lines?items=" + encodeURIComponent(list.map((x) => x.item).join(",")), { signal: ctl.signal, credentials: "same-origin", cache: "no-store", priority: "low" })
+        .then(async (r) => {
+          st = r.status; wait = +(r.headers.get("Retry-After") || 0) * 1000 || 0;
+          const at = Date.now(), doc = r.ok ? await r.json() : null;
+          return isObj(doc) && isObj(doc.cards) ? (b = { doc, at, date: Date.parse(r.headers.get("Date") || ""), served: Date.parse(r.headers.get("X-Served-At") || "") || Date.parse(r.headers.get("Date") || "") }) : null;
+        }).catch(() => null).finally(() => clearTimeout(t));
+      const got = await V.many(list, p);
+      if (!b) {
+        if (st === 404 || st === 200) AHEAD.batch = false;        /* no such route here: single reads from now on */
+        else return rest(st === 429 || st === 503 ? Math.max(60000, wait) : 60000);
+      } else {
+        AHEAD.batch = true;
+        /* a card the server is still making (not_ready) is asked for again a little later, three times at most */
+        const making = new Set(Array.isArray(b.doc.not_ready) ? b.doc.not_ready : []);
+        let later = false;
+        for (let i = 0; i < list.length; i++) {
+          const r = list[i].rec;
+          if (!got[i]) {
+            const k = researchKey(r), n = (AHEAD.asked.get(k) || 0) + 1;
+            AHEAD.asked.set(k, n);
+            if (making.has(list[i].item) && n < 4) later = true; else done(r);
+            continue;
+          }
+          AHEAD.asked.delete(researchKey(r));
+          if (go()) { await take(r); await breath(); }  /* stopped: the answers stay held, a tap takes them */
+        }
+        return b.doc.busy === true ? rest(60000) : later || due.length > list.length ? "later" : "ok";
+      }
+    }
+    for (const r of due.slice(0, 4)) {
+      if (!go()) break;
+      if (AHEAD.batch === false && cardAge(r) != null) continue;
+      const st = await V.one(r, stillRow(r));
+      if (st === 200) await take(r); else if (st === 429 || st === 503 || st === 0) return rest(60000);
+      done(r);                                                    /* once per row: 700 phones never poll single cards */
+      await breath();
+    }
+    return "single";
   }
   async function loadLine() {
     const rec = P.rec, seq = ++P.seq;
@@ -2187,6 +2272,7 @@
     mountShell();
     (PAGE === "cs2" ? hookCs2 : PAGE === "lol" ? hookLol : hookSports)();     /* on before the first await: a draw in the meantime is not missed */
     try { R.me = await api("me"); } catch (e) { R.me = null; }
+    window.scoutCardsReady = !!R.me && R.me.features?.cards_ready !== false;      /* cards-1222: the card files follow the same switch */
     if (!R.me) { $("u-tray-btn").hidden = true; window.scoutClassicMount?.(); window.scoutBootDone?.(); return; }        /* not a member the API knows: the page stays as it is */
     /* ns-member-1: a hidden new sport (WNBA ... CoD) is named only when the server sends it (its SCOUT_NEWSPORT_MEMBER_<SPORT> switch is
        on and its snapshot is current); never a key the page already has */
@@ -2195,7 +2281,7 @@
       await window.scoutStylesReady;
       const hub = await import("/upgrade/hub.js");
       HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        research, researchDoc, cachedResearch, chartSvg, addLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, gaRow, gaBlocked, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        research, researchDoc, cachedResearch, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, gaRow, gaBlocked, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     await loadState();
