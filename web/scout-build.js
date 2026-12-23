@@ -360,13 +360,44 @@
       if (!u) return;
       try { if (new URL(u, location.href).origin !== location.origin) return; } catch (x) { return; }
       assetFailed();
+      again(t);
     }, true);
+    window.addEventListener('load', function () {                       /* a sheet above this script can fail before it listens */
+      [].forEach.call(document.querySelectorAll('link[rel="stylesheet"][href^="/"]'), function (l) { if (!l.sheet && l.isConnected) again(l); });
+    });
     /* a lazily loaded module (import('/upgrade/hub.js'), import('/upgrade/ev.js')) fires no 'error' event: the pages' own catch calls
        scoutBuild.assetFailed(); one nobody caught is seen here by its message */
     window.addEventListener('unhandledrejection', function (e) {
       var m = e && e.reason && (e.reason.message || String(e.reason));
       if (m && /dynamically imported module|Importing a module script failed|module script/i.test(m)) assetFailed();
     });
+  }
+  /* qol-1223: the app's own script or style sheet lost once (a tunnel, a lift) left a broken or an old page for the whole visit. It is
+     asked for once more under a fresh address; still missing = one line and a Reload button, never a half-drawn page. The iPhone app's
+     first frame (#af-first) reloads itself, so there only the second request is made. */
+  var APP_FILE = /^\/(?:upgrade\/(?:upgrade|hub|hub-plus)\.(?:js|css)|v3\/member\.(?:js|css))$/;
+  function again(el) {
+    var js = el.tagName === 'SCRIPT', u = new URL(js ? el.src : el.href, location.href);
+    if (!APP_FILE.test(u.pathname) || el.getAttribute('data-again')) return;
+    el.setAttribute('data-again', '1');
+    if (u.searchParams.get('r')) return lost();
+    u.searchParams.set('r', Date.now().toString(36));
+    var n = document.createElement(js ? 'script' : 'link'), at = el.attributes;
+    for (var i = 0; i < at.length; i++) if (!/^(?:src|href|data-again|defer|async|onload|onerror|media)$/.test(at[i].name)) n.setAttribute(at[i].name, at[i].value);
+    n[js ? 'src' : 'href'] = u.pathname + u.search;
+    setTimeout(function () { if (el.parentNode) el.parentNode.insertBefore(n, el.nextSibling); }, 700);
+  }
+  function lost() {
+    if (window.scoutClassic || document.getElementById('af-first') || document.getElementById('u-boot-note') || !document.body) return;
+    var mode = document.documentElement.getAttribute('data-theme'), light = mode ? mode === 'light' : window.matchMedia('(prefers-color-scheme: light)').matches;
+    var b = document.createElement('div');
+    b.id = 'u-boot-note';
+    b.setAttribute('role', 'status');
+    b.style.cssText = 'position:fixed;inset:0;z-index:2147483601;visibility:visible;display:grid;place-content:center;justify-items:center;gap:16px;padding:24px;text-align:center;font:500 16px/1.45 Inter,system-ui,sans-serif;' + (light ? 'background:#f6f7f9;color:#0e1320' : 'background:#0c0e11;color:#f3f5f7');
+    b.innerHTML = '<p style="margin:0">The app did not load.</p><button type="button" style="min-height:44px;padding:0 22px;border:0;border-radius:12px;font:600 15px/1 Inter,system-ui,sans-serif;cursor:pointer;' + (light ? 'background:#0e1320;color:#fff' : 'background:#f3f5f7;color:#0c0e11') + '">Reload</button>';
+    b.querySelector('button').onclick = refresh;
+    document.body.appendChild(b);
+    window.addEventListener('online', refresh, {once: true});
   }
   function assetFailed() {                                              /* one check per page, only after a failed asset */
     if (!BASE || probed || typeof window.fetch !== 'function') return;

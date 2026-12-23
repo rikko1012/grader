@@ -143,6 +143,13 @@ POLISH_PARTS = {"member.css": ("bell.css",), "member.js": ("bell.js", "page-tour
 DISTINCT_PARTS = ("distinct.css", "distinct.js")
 
 
+def qol_on():
+    """qol-1223: the small helps on the board, the slip and My picks (features.qol for upgrade.js and the hub, web/v3/qol-1223.* for the rest):
+    ON unless SCOUT_QOL_1223=0 / false / off / no (read per request, no deploy). Off = the pages work as before; the repairs in upgrade.js, upgrade-hub.js
+    and scout-build.js stay, the two in web/v3/qol-1223.* (Back closes a sheet, the place of the ended sign-in notice) go with it."""
+    return os.environ.get("SCOUT_QOL_1223", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 def _distinct_on():
     import distinct_api
     return distinct_api.any_on()
@@ -164,6 +171,8 @@ def bundle(name):
     if name.startswith("member."):                      # bl-1222 (SCOUT_BOOKS_ON_CARDS, card_books.py): every book's line on the card
         import card_books
         parts = tuple(parts) + (("book-lines" + name[6:],) if card_books.on() else ())
+        if qol_on():
+            parts += ("qol-1223" + name[6:],)
     # --- changelog-bell-1220 (SCOUT_WB_POLISH, server DEFAULT_ON): bell + What's new + Share to Discord + page tours, last ---
     if name in POLISH_PARTS and os.environ.get("SCOUT_WB_POLISH", "").strip() == "1":
         parts = tuple(parts) + POLISH_PARTS[name]

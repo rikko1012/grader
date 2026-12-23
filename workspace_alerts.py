@@ -186,7 +186,7 @@ def match(r,f,watch,rows,now,differences=None):
             # (or whose offered side the model does not favour, os-3 offer_fact) has none, so it never alerts as one
             return False
         if minimum!='all':
-            order=('B-','B','B+','A-','A','A+')
+            order=('C-','C','C+','B-','B','B+','A-','A','A+')      # the board's own list (upgrade-hub.js gradeAll)
             grade=r['scout'].get('grade')
             if minimum not in order or grade not in order or r['scout'].get('hold') or order.index(grade)<order.index(minimum):return False
             if r['scout'].get('ga'):return False   # ga-1 (owner 2026-12-21, letters only): an opened letter never alerts as a pick
