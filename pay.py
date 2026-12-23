@@ -1,0 +1,207 @@
+"""The pay page: /pay holds Whop's own checkout form inside our look, /pay/done is where Whop sends people back (Dec 23, 2026).
+
+    GET /pay?plan=weekly|monthly|yearly[&from=app|site][&utm_...]      the plan on top, Whop's form under it
+    GET /pay/done?plan=&from=&status=&payment=                         what happened, in words
+
+Nobody gets in here. Whoever paid signs in with the same Whop account (/auth/login), and whop_auth asks Whop itself, as before. The
+address of /pay/done only picks the words: nothing in it is trusted, stored or printed back. Card details go to Whop's own frames
+and never reach this server. The pages are the same bytes for everybody, built once: no account, session or price API is read.
+
+SCOUT_PAY=0 takes both pages away (404). The iPhone app's plan step asks on() before it offers this page.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import re
+import threading
+from contextlib import contextmanager
+from functools import lru_cache
+
+import iphone_welcome
+import plans
+
+PATHS = ("/pay", "/pay/done")
+LOGIN = "/auth/login?next=%2F%23%2Fboard"
+MEMBERSHIPS = "https://whop.com/@me/settings/memberships"        # the buyer's own page, as Whop's docs give it
+SHORT = {"week": "/wk", "month": "/mo", "year": "/yr"}
+INLINE = {"__FONT_HEAD__": ("tour/font-head.woff2", "font/woff2"), "__FONT_BODY__": ("tour/font-body.woff2", "font/woff2"),
+          "__GRAIN__": ("tour/grain.png", "image/png"), "__MARK__": ("tour/mark.webp", "image/webp")}
+FILES = {"/pay": ("pay/pay.html", "pay/pay.css", "pay/pay.js"), "/pay/done": ("pay/done.html", "pay/pay.css")}
+
+# What the form needs from our page: the production column of Whop's own table ("Content security policy",
+# docs.whop.com/elements/latest/getting-started, read Dec 23, 2026 at package 1.10.0), without its two pixel rows - this page asks
+# for no pixel (skipPixel in web/pay/pay.js). The table names no form-action, so none is set on that page. The docs add that the
+# wallets' own scripts can ask for more: on a desktop browser Apple's asks for its own font, so that host is in font-src as well.
+WHOP_CSP = {
+    "script-src": "https://cdn.whop.com https://pay.google.com https://applepay.cdn-apple.com https://js.braintreegateway.com "
+                  "https://assets.braintreegateway.com https://www.paypal.com https://c.paypal.com https://cdn.plaid.com",
+    "frame-src": "https://cdn.whop.com https://checkout.paypal.com https://assets.braintreegateway.com https://www.paypal.com "
+                 "https://cdn.plaid.com",
+    "connect-src": "https://api.whop.com https://pay.google.com https://google.com https://account.google.com https://www.google.com "
+                   "https://api.basistheory.com https://payments.braintree-api.com https://api.braintreegateway.com "
+                   "https://api-m.paypal.com https://www.paypal.com https://production.plaid.com",
+    "img-src": "https://www.paypalobjects.com",
+    "font-src": "https://applepay.cdn-apple.com",
+}
+# Whop's docs name no Permissions-Policy. Every other page of ours answers payment=(); here the page and the frames in that table
+# may ask for a payment sheet, and nothing else is let in.
+PERMISSIONS = ('geolocation=(), microphone=(), camera=(), payment=(self "https://cdn.whop.com" "https://pay.google.com" '
+               '"https://www.paypal.com" "https://checkout.paypal.com")')
+
+_LOCK = threading.Lock()
+_PAYMENT = re.compile(r"pay_[A-Za-z0-9]{6,64}\Z")
+_ICONS = {"succeeded": '<path d="m5 12.500 4.500 4.500L19 7.500"/>', "pending": '<path d="M12 6.500V12l3.500 2.500"/><circle cx="12" cy="12" r="8.500"/>',
+          "failed": '<path d="M12 6.500v6.500M12 17v.1"/>', "canceled": '<path d="m7 7 10 10M17 7 7 17"/>',
+          "confirm": '<rect x="6" y="11" width="12" height="8.500" rx="2.500"/><path d="M8.500 11V8.300a3.500 3.500 0 0 1 7 0V11"/>',
+          "unknown": '<path d="M9.200 9.300a2.900 2.900 0 1 1 4 2.700c-.8.4-1.200.9-1.200 1.800M12 17.200v.1"/>'}
+OUT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.500 16.500 16.500 7.500M9 7.500h7.500V15"/></svg>'
+
+
+def on() -> bool:
+    """SCOUT_PAY=0 takes the pay page away: /pay answers 404 and the app's plan step offers only our site."""
+    return os.environ.get("SCOUT_PAY", "1") != "0"
+
+
+def plan_key(raw) -> str:
+    """One of the three plans on sale. Anything else in the address is monthly."""
+    key = str(raw or "").strip().lower()
+    return key if key in plans.DEFAULT_SHOWN else plans.FEATURED
+
+
+def place(user_agent, came_from) -> str:
+    """'app' inside our iPhone app, 'away' in a browser on the way back to the app, 'site' anywhere else."""
+    if iphone_welcome.APP_UA.search(user_agent or ""):
+        return "app"
+    return "away" if came_from == "app" else "site"
+
+
+def outcome(status, payment) -> str:
+    """Which words /pay/done shows. Whop appends succeeded, failed or canceled; any other status with a payment is still pending."""
+    s = str(status or "").strip().lower()
+    if s in ("succeeded", "failed", "canceled"):
+        return s
+    if s == "cancelled":
+        return "canceled"
+    if s in ("pending", "processing") or (re.fullmatch(r"[a-z_]{3,40}", s) and _PAYMENT.match(str(payment or ""))):
+        return "pending"
+    return "unknown"
+
+
+def _plan_rows():
+    rows = []
+    for key in plans.DEFAULT_SHOWN:
+        p = plans.get(key)
+        rows.append({"key": key, "label": p.label, "plan": p.plan_id, "url": plans.checkout(key), "tag": plans.money(p.price_cents) + SHORT[p.period],
+                     "price": plans.price_text(p), "renews": plans.terms(p)})
+    return rows
+
+
+def _own(plan, where) -> str:
+    """This page again with the same plan. A browser that came from the app keeps knowing that."""
+    return "/pay?plan=" + plan + ("&amp;from=app" if where != "site" else "")
+
+
+def panel(state, plan, where) -> str:
+    """The words for one outcome, the same on /pay (the form just finished) and on /pay/done."""
+    url, elsewhere = plans.checkout(plan).replace("&", "&amp;"), "Finish in Safari" if where == "app" else "Finish on Whop"
+    signin = ("Sign in with Whop", LOGIN, "")
+    again, there = ("Try again", _own(plan, where), ""), (elsewhere, url, OUT)
+    if state == "succeeded" and where == "away":
+        title, text, links = "You're in.", "Go back to the Prop Grader app and sign in with the same Whop account.", [("Open it in this browser", LOGIN, "")]
+    else:
+        title, text, links = {
+            "succeeded": ("You're in.", "Sign in with the same Whop account to open your board.", [signin]),
+            "pending": ("Your payment is still going through.", "No need to pay again. Once Whop shows it as paid, sign in with the same Whop account.",
+                        [("See it on Whop", MEMBERSHIPS, OUT), signin]),
+            "failed": ("That payment did not go through.", "Try again with the same plan, or use another card.", [again, there]),
+            "canceled": ("You left before paying.", "Your plan is still here when you want it.", [again, there]),
+            "confirm": ("Your bank wants to confirm it.", "Do that in Safari. Then come back here and sign in with the same Whop account.",
+                        [("Finish in Safari", url, OUT), signin]),
+            "unknown": ("Did you finish paying?", "If you did, sign in with the same Whop account. If not, go back to the form.",
+                        [signin, ("Back to the form", _own(plan, where), "")]),
+        }[state]
+    title, text = title.replace("'", "’"), text.replace("'", "’")
+    acts = "".join(f'<a class="{"cta" if i == 0 else "alt"}" href="{href}">{label}{icon}</a>' for i, (label, href, icon) in enumerate(links))
+    return (f'<div class="end" data-end="{state}"><div class="tag" aria-hidden="true"><span><svg viewBox="0 0 24 24">{_ICONS[state]}</svg></span></div>'
+            f'<h1 tabindex="-1">{title}</h1><p>{text}</p><div class="acts">{acts}</div></div>')
+
+
+def _switch(rows, plan, where) -> str:
+    """The three plans as three links, so the switch works before (and without) the script."""
+    out = []
+    for r in rows:
+        mine = ' aria-current="true"' if r["key"] == plan else ""
+        price, renews = r["price"], "renews " + r["renews"].split()[1]
+        out.append(f'<a href="{_own(r["key"], where)}" data-plan="{r["key"]}"{mine}><b>{r["label"]}</b><i></i><small><span>{price}</span><em>{renews}</em></small></a>')
+    return "".join(out)
+
+
+def _policy(script) -> str:
+    """The page's own Content-Security-Policy. Our one script is allowed by its hash; without a script there is nothing to allow."""
+    rows = {"default-src": "'none'", "base-uri": "'none'", "frame-ancestors": "'none'", "style-src": "'unsafe-inline'",
+            "font-src": "data:", "img-src": "'self' data:"}
+    if script is None:
+        rows["form-action"] = "'none'"
+    else:
+        digest = base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii")
+        rows["script-src"] = f"'sha256-{digest}'"
+        for name, sources in WHOP_CSP.items():
+            rows[name] = (rows.get(name, "") + " " + sources).strip()
+    return "; ".join(name + " " + sources for name, sources in rows.items())
+
+
+@lru_cache(maxsize=96)
+def _render(path, plan, where, state, files, rows_json):
+    """-> (body, headers). Page code first, the data last: nothing inside the data is ever read as a placeholder."""
+    files, rows = dict(files), json.loads(rows_json)
+    # A browser hashes a script after turning CRLF into LF, so the page is built with LF whatever the checkout has on disk.
+    text = {n: files[n].decode("utf-8").replace("\r\n", "\n") for n in FILES[path]}
+    page, script = text[FILES[path][0]], text.get("pay/pay.js")
+    mine = next(r for r in rows if r["key"] == plan)
+    fill = {"/*PAY_CSS*/": text["pay/pay.css"], "/*PAY_JS*/": script or "", "__PLACE__": where, "__PLAN__": plan, "__LOGIN__": LOGIN, "__OUT__": OUT,
+            "__SWITCH__": _switch(rows, plan, where), "__TAG__": mine["tag"], "__WHOP__": mine["url"].replace("&", "&amp;"),
+            "__ELSEWHERE__": "Finish in Safari" if where == "app" else "Finish on Whop",
+            "__PANEL__": panel(state or "succeeded", plan, where), "__BANK__": panel("confirm", plan, where) if where == "app" else ""}
+    for mark, value in fill.items():
+        page = page.replace(mark, value)
+    for mark, (name, kind) in INLINE.items():
+        page = page.replace(mark, "data:" + kind + ";base64," + base64.b64encode(files[name]).decode("ascii"))
+    left = re.search(r"__[A-Z][A-Z_]+__|/\*PAY_[A-Z]+\*/", page.replace("__PAY_DATA__", "", 1))
+    if left:
+        raise ValueError("unfilled pay template: " + left.group(0))
+    headers = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Content-Security-Policy": _policy(script)}
+    if script is not None:
+        data = {"place": where, "plan": plan, "plans": rows}
+        data = json.dumps(data, ensure_ascii=True, separators=(",", ":"))
+        page = page.replace("__PAY_DATA__", data.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e"))
+        headers.update({"Permissions-Policy": PERMISSIONS, "Referrer-Policy": "strict-origin-when-cross-origin"})
+    return page.encode("utf-8"), headers
+
+
+@contextmanager
+def _only_policy(handler, ours):
+    """SCOUT_CSP puts a site-wide policy on every answer. A browser obeys two policies at once and the form would not open, so while
+    one of these pages is sent, its own policy is the only one that goes out. No other page's answer passes through here."""
+    send = handler.send_header
+
+    def header(name, value):
+        if value == ours or not name.lower().startswith("content-security-policy"):
+            send(name, value)
+    handler.send_header = header
+    try:
+        yield
+    finally:
+        del handler.send_header
+
+
+def handle_get(handler, srv, path, q):
+    where, plan = place(handler.headers.get("User-Agent"), q.get("from")), plan_key(q.get("plan"))
+    state = outcome(q.get("status"), q.get("payment")) if path == "/pay/done" else None
+    names = (*FILES[path], *(v[0] for v in INLINE.values()))
+    with _LOCK:                                                   # 700 people at once: each page is built once, then only read
+        body, headers = _render(path, plan, where, state, tuple((n, srv.web_file(n)) for n in names), json.dumps(_plan_rows()))
+    with _only_policy(handler, headers["Content-Security-Policy"]):
+        return handler.send_shared(("page", path, plan, where, state), 200, body, "text/html; charset=utf-8", keep=600, headers=headers)

@@ -1,0 +1,191 @@
+/* What the iPhone app adds to the tour. It comes after plans.js, before tour.js, and only into the app's page (tour_v2.app_page).
+   - the opening screen (step -1): the same line; every pull on its tag brings the next saved prop, which then takes its grade;
+   - the way in: one button that leaves for Whop. Nothing here gives anybody a session, and no name or address is kept on the phone;
+   - the plan step: the plan's own page on Whop first, then /pay if the server says that page is there, then Apple if the server and the shell
+     both have it. The shell keeps every link to propsgrader.com inside the app, so a link to our own site could not open the browser: Whop's
+     can. Whoever comes back from it finds the sign-in on top;
+   - the shell's own calls (haptics, Line Lab, Apple). Each goes out only if its handler is there, so the page never waits for one. */
+(() => {
+  'use strict';
+  const page = document.documentElement, $ = id => document.getElementById(id), site = {start: Last.start}, KEY = 'pgDoor';
+  const OUT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.500 16.500 16.500 7.500M9 7.500h7.500V15"/></svg>';
+  const LOGIN = '/auth/login?next=%2F%23%2Fboard', BOARD = '/#/board?welcome=1&sports=&apps=&focus=board';
+  const NOTE = {                                           // our own words for the codes the server can send back; never text from the address
+    expired: ['That sign-in ran out of time.', 'It has to be finished within 15 minutes. Please continue again.'],
+    whop: ['Whop could not finish the sign-in.', 'Nothing changed on your account. Please continue again.'],
+    no_account: ['Whop did not say which account that was.', 'Please continue again. If it happens twice, use the help link below.'],
+    failed: ['The sign-in did not go through.', 'Wait a minute, then continue again. If it happens twice, use the help link below.']};
+  let T, S, D, now = null, words = null, timers = [], opening = false, touched = false, rounds = 0, mine = false, from = null, fresh = 0, ready = false;
+
+  // ---- the shell
+  const shell = name => { try { const h = window.webkit.messageHandlers[name]; return typeof h.postMessage === 'function' ? h : null; } catch (e) { return null; } };
+  const send = (name, message) => { try { shell(name).postMessage(message); return true; } catch (e) { return false; } };
+  const tick = (kind, ms) => { if (Array.isArray(ms)) setTimeout(() => send('propGraderResearch', {action: 'haptic', kind: 'medium'}), ms[1]); else send('propGraderResearch', {action: 'haptic', kind: kind || 'light'}); };
+  const apple = () => D.purchases === true && Boolean(shell('pgPurchase'));
+
+  // ---- the opening screen
+  const later = (ms, f) => timers.push(setTimeout(f, ms));
+  const calmDown = () => { timers.forEach(clearTimeout); timers = []; };
+  function door() {
+    const {h1, sub, dock, rails, stage, clean} = T;
+    calmDown(); stage('door'); clean(); rails.innerHTML = '';
+    if (h1.innerHTML !== words[0]) { h1.innerHTML = words[0]; sub.innerHTML = words[1]; dock.innerHTML = words[2]; }
+    take(S.door % D.door.length, opening && !S.in);
+    opening = false;
+  }
+  function take(i, play) {                                 // one saved prop: its ten games leave the line, then the grade lands on the side it takes
+    const {F, root, field, who, legend, one, letter, day, Side} = T, p = D.door[i], l = p.lines.find(x => x.app === p.app), won = field.querySelector('.vd');
+    play = play && !T.calm; calmDown(); S.door = i; now = {p, l, out: play ? 0 : 10};
+    F.p = p; F.app = p.app; F.line = l.line;
+    T.person(p, p.app); T.sides(p, l.line);
+    who.querySelector('.who-t small').textContent = p.team + ' vs ' + p.opp + ' · ' + (T.SPORT[p.sport] || p.sport);
+    T.setKnob(p.app, one(l.line));
+    if (!play) field.dataset.take = '';
+    legend.innerHTML = '<span>Projection <b>' + one(p.proj) + '</b> · ' + Side(l.side) + ' in <b>' + p.hist.l10[l.side] + ' of the last 10</b></span>';
+    won.firstChild.classList.remove('on');
+    const box = won.firstChild, fill = () => {
+      won.dataset.side = l.side;
+      box.innerHTML = letter(l.g) + '<div><b><span>' + one(l.p) + '</span>%<em>chance</em></b><small><i class="' + (l.side === 'over' ? 'o' : '') + '">' + Side(l.side) + ' ' + one(l.line) + '</i> ' + T.esc(p.stat.toLowerCase()) + (p.per === 'Full game' ? '' : ', ' + T.esc(p.per).toLowerCase()) + '</small></div>';
+    };
+    const land = quiet => {
+      fill(); field.dataset.take = l.side; root.dataset.lit = l.g === 'Lean' ? 'lean' : l.side; field.classList.add('has-legend'); box.offsetWidth; box.classList.add('on');
+      if (quiet) return;
+      won.querySelector('.g').classList.add('stamp'); T.roll(won.querySelector('b span'), 50, l.p, 520); T.pluck(l.side === 'over' ? -900 : 900, F.kx.x);
+      if (touched) { tick('light', [0, 200]); T.speak(p.name + ', ' + p.stat + ' ' + one(l.line) + '. ' + Side(l.side) + ', ' + one(l.p) + '%, ' + (l.g === 'Lean' ? 'Lean' : 'grade ' + l.g)); }
+      if (!touched && ++rounds < D.door.length) later(3600, () => { if (S.step < 0 && !S.in && !document.hidden) take((i + 1) % D.door.length, true); });
+    };
+    T.mode('door');
+    if (!play) { land(true); return; }
+    root.dataset.lit = field.dataset.take = ''; field.classList.remove('has-legend');
+    const at = opening ? 560 : 330;
+    for (let k = 1; k <= 10; k++) later(at + k * 42, () => { now.out = k; T.place(); T.pluck(k <= over(now) ? -150 : 150, T.beads[k - 1].x.to); });
+    later(at + 650, () => land(false));
+  }
+  const over = n => n.l.side === 'over' ? n.p.hist.l10.over : 10 - n.p.hist.l10.under;
+  function next() {
+    touched = true; tick('light'); T.pluck(1500, T.F.W / 2);
+    take((S.door + 1) % D.door.length, true); T.store();
+  }
+  function rest(pad, kw) {                                 // where the line, its tag and the ten games belong on the opening screen
+    const {F, to, beads, field} = T, {W, H} = F, tight = H < 260, y = Math.round(H * (tight ? .45 : .475)), off = tight ? 26 : 40, n = over(now);
+    const pitch = Math.min(tight ? 21 : 27, (W - 2 * pad - 24) / 9), gap = kw + 21, step = Math.min(27, (W / 2 - gap - 18) / 4);
+    if (Math.abs(F.b.x) < 1) F.bx = W / 2;
+    to(F.y, y); to(F.kx, W / 2); to(F.pr, 0);
+    beads.forEach((b, i) => {
+      const up = i < n, m = up ? n : 10 - n, j = up ? i : i - n, k = i < 5 ? i - 5 : i - 4, out = i < now.out;
+      b.on = 1; b.out = 0; b.of = ''; b.el.textContent = ''; b.el.className = 'bead' + (out ? up ? ' over' : ' under' : '');
+      to(b.x, out ? W / 2 + (j - (m - 1) / 2) * pitch : W / 2 + Math.sign(k) * (gap + (Math.abs(k) - 1) * step));
+      to(b.r, out ? up ? -off : off : 0); to(b.s, out ? tight ? 54 : 66 : 38);
+    });
+    field.style.setProperty('--ly', y + 'px'); field.style.setProperty('--far', off + (tight ? 13 : 24) + 'px');
+  }
+
+  // ---- the way in
+  const today = () => new Date().toISOString().slice(0, 10);
+  const known = () => 'known' in page.dataset;
+  function slide(quick) {                                  // the sign-in screen comes in over the page it was asked for on, and leaves the same way
+    const box = $('in'), on = S.in;
+    if (quick) page.dataset.quick = '';
+    if (on) box.style.setProperty('--line', Math.round(T.F.T + T.F.y.to) + 'px');       // both screens have their line at one height, so it runs on from one to the other
+    page.dataset.open = on ? 'in' : ''; box.inert = !on; T.root.querySelector('.frame').inert = on; box.dataset.from = S.step < 0 ? 'door' : 'tour';
+    if (quick) { box.offsetWidth; requestAnimationFrame(() => requestAnimationFrame(() => { delete page.dataset.quick; })); }
+    if (on) { calmDown(); touched = true; twang(); }
+    else $('note').innerHTML = '';
+  }
+  function twang() {                                       // our own mark sits on the line like a tag: it is put down once, and the line gives
+    const path = $('in').querySelector('.wire path'), icon = $('in').querySelector('.wire img');
+    let x = T.calm ? 0 : 46, v = 0, t0 = performance.now();
+    (function f(t) {
+      for (let dt = Math.min(.04, Math.max(0, (t - t0) / 1000)); dt > 0; dt -= .004) { v += (-520 * x - 13 * v) * .004; x += v * .004; }
+      t0 = t;
+      if (Math.abs(x) < .15 && Math.abs(v) < 2) x = 0;
+      const W = innerWidth, m = W / 2, b = Math.round(x * 100) / 100, q = W / 6;
+      path.setAttribute('d', 'M0 0C' + q + ' 0 ' + (m - q) + ' ' + b + ' ' + m + ' ' + b + 'S' + (W - q) + ' 0 ' + W + ' 0'); icon.style.transform = 'translate3d(0,' + b + 'px,0)';
+      if (x && S.in) requestAnimationFrame(f);
+    })(t0);
+  }
+  function openIn() {
+    if (S.in) return;
+    from = document.activeElement; T.store(); S.in = true;
+    history.pushState({pgTour: JSON.parse(JSON.stringify(S)), inside: true}, '');
+    slide(); $('in-title').focus({preventScroll: true});
+  }
+  function leave() {
+    if (history.state && history.state.inside) { mine = true; history.back(); return; }
+    S.in = false; T.store(); slide();
+  }
+  function away(step, back) {                               // from the sign-in screen into the tour. back: the back button returns to that screen
+    T.store(); S.in = false; S.step = step;
+    if (back) history.pushState({pgTour: JSON.parse(JSON.stringify(S)), inside: true}, ''); else T.store();
+    T.show(); T.h1.focus({preventScroll: true});
+  }
+  function remember() {                                    // a yes and a day, so the app opens here next time. Taken back if this very page is touched again
+    if (!known()) fresh = performance.now();               // (Whop's window was closed): after a real sign-in this page is gone
+    try { localStorage.setItem(KEY, JSON.stringify({in: 1, on: today()})); } catch (e) { /* storage is blocked: the opening screen it is */ }
+  }
+  function forget() { if (fresh && performance.now() - fresh > 1200) { fresh = 0; try { localStorage.removeItem(KEY); } catch (e) { /* nothing was kept */ } } }
+
+  // ---- the plan step
+  function dock() {
+    const {esc} = T, p = Last.plan(), here = '/pay?plan=' + encodeURIComponent(p.key) + '&amp;from=app', been = S.out === p.key;
+    const whop = look => '<a class="' + look + '" data-out href="' + esc(Last.checkout(p)) + '" aria-label="Subscribe on Whop, opens in your browser">Subscribe on Whop' + OUT + '</a>';
+    T.dock.innerHTML = '<div class="acts">' + (been ? '<a class="cta" data-login href="' + LOGIN + '">I paid, sign me in</a>' + whop('alt') : whop('cta') +
+      (D.pay ? '<a class="alt" href="' + here + '">Pay here in the app</a>' : '')) +
+      (apple() ? '<button type="button" class="alt" data-act="apple">Subscribe with Apple</button>' : '') + '</div>' +
+      (!been ? '<a class="have" data-login href="' + LOGIN + '">Already paid? <b>Sign in</b></a>' : D.pay ? '<a class="have" href="' + here + '">Not yet? <b>Pay here in the app</b></a>' : '') +
+      '<p class="fine">' + esc(p.text) + '. ' + esc(p.terms) + (apple() ? ' <button type="button" data-act="restore">Restore an Apple purchase</button>' : '') + '</p>' +
+      '<nav class="links" aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Support</a></nav>';
+  }
+
+  Object.assign(Last, {
+    door, dock, tick, modes: {door: rest}, pulls: {door: next},
+    start(t) {
+      T = t; ({S, D} = t); site.start(t);
+      words = [T.h1.innerHTML, T.sub.innerHTML, T.dock.innerHTML];
+      const code = (/^\?signin_error=([a-z_]+)$/.exec(location.search) || [])[1], say = Object.prototype.hasOwnProperty.call(NOTE, code) ? NOTE[code] : null;
+      if (!T.saved) S.in = 'account' in page.dataset || known() || Boolean(code);
+      if (S.in && say && !('account' in page.dataset)) $('note').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v6M12 17v.1"/><circle cx="12" cy="12" r="9"/></svg><div><b>' + say[0] + '</b><p>' + say[1] + '</p></div>';
+      T.field.insertAdjacentHTML('beforeend', '<div class="vd" aria-hidden="true"><div></div></div><p class="pull">' + T.day + ' replay. Pull the tag for the next one.</p><button type="button" class="again" data-act="again" aria-label="Show the next saved prop"></button>');
+      T.F.rider = T.field.querySelector('.vd');
+      opening = !T.saved && !T.calm && !S.in;
+      T.root.addEventListener('click', e => {
+        const a = e.target.closest('a[data-login], a[data-out]');
+        if (!a) return;
+        tick('light');
+        if ('out' in a.dataset) { S.out = Last.plan().key; T.store(); } else { e.preventDefault(); openIn(); }       // kept with the page: the phone may close it while the browser is in front
+      });
+      document.addEventListener('visibilitychange', () => { if (!document.hidden && S.out && S.step === T.LAST) dock(); });
+      $('whop').addEventListener('click', () => { tick('light'); remember(); });
+      addEventListener('pointerdown', forget, true);
+      addEventListener('keydown', e => { if (e.key === 'Escape' && S.in) leave(); });
+      if ('account' in page.dataset) {                     // they may be paying right now: the board opens as soon as Whop says so (today's gate does the same)
+        const ask = () => { if (!document.hidden) fetch('/auth/me', {cache: 'no-store'}).then(r => r.json()).then(s => { if (s.member) location.reload(); }).catch(() => {}); };
+        setInterval(ask, 20000); document.addEventListener('visibilitychange', ask);
+      }
+    },
+    shown(quiet) {
+      if (!ready || S.in !== (page.dataset.open === 'in')) slide(Boolean(quiet));
+      ready = true;
+      if (S.step >= 0) calmDown();
+    },
+    back(was) {                                            // only the sign-in screen came or went: the page under it stays as it is
+      if (was.in === S.in || was.step !== S.step) return false;
+      slide(!mine); mine = false;
+      if (!S.in && from && from.isConnected) from.focus({preventScroll: true});
+      return true;
+    },
+    beside: () => T.HERO.days && window.top === window && shell('propGraderResearch') ? '<button type="button" class="alt" data-act="lab">Line Lab</button>' : ''});
+  Object.assign(Last.acts, {
+    start() { tick('light'); if (S.in) away(0); else T.go(0); },
+    offers() { tick('light'); away(T.LAST, true); },
+    again: next, leave,
+    lab(_, b, e) {                                         // the app's own native Line Lab, with this very line and its ten games in it
+      const {HERO, F, one, appName, day} = T;
+      if (!e.isTrusted) return;
+      tick('light');
+      if (!send('propGraderResearch', {action: 'lab', study: {title: HERO.name + ' · ' + HERO.stat, subtitle: appName(F.app) + ' ' + one(F.line) + ' · ' + HERO.team + ' vs ' + HERO.opp, target: F.line,
+        samples: HERO.vals.map((value, i) => ({label: HERO.days[i], value})), historyNote: 'Line replay · ' + day + ', ' + D.date.slice(0, 4)}})) b.remove();
+    },
+    apple(_, b, e) { if (e.isTrusted && !send('pgPurchase', {action: 'subscribe', next: BOARD})) b.remove(); },
+    restore(_, b, e) { if (e.isTrusted && !send('pgPurchase', {action: 'restore', next: BOARD})) b.remove(); }});
+})();

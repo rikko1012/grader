@@ -1,0 +1,632 @@
+"""What the iPhone app opens with for someone without a board (SCOUT_APP_TOUR): the opening screen, the way in, the tour and the app's own
+plan step. First who gets which bytes from the real Handler, then the screens in WebKit, the engine the app runs on. No network."""
+import json
+import re
+import threading
+import time
+from datetime import date
+from http.client import HTTPConnection
+from urllib.parse import urlsplit
+
+import pytest
+
+import iphone_welcome
+import legal
+import plans
+import reviews
+import server
+import tour_v2
+import whop_auth
+from tests.test_tour_v2_1222 import APPS, SPORTS
+from tests.test_upgrade_gate import env  # noqa: F401
+
+APP = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 PropGraderApp/1.0"
+SAFARI = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Version/17.4 Mobile/15E148 Safari/604.1"
+CODES = ("expired", "whop", "no_account", "failed")
+SIZES = [(320, 568), (390, 763), (402, 778), (430, 839)]                  # what is left of the screen inside the app
+LANDING = b"<html><title>the landing</title></html>"
+REAL = whop_auth.session, whop_auth.cookie_valid                          # the shared fixture puts simple stand-ins in their place
+F0 = {"step": 0, "calls": {}, "app": "", "k": 1, "mode": "", "sport": "all", "plan": "", "door": 0, "in": False}
+
+
+@pytest.fixture
+def site(env, monkeypatch):
+    """A local server with real session cookies. `site.access[user]` is what Whop answers about a user."""
+    for name in ("SCOUT_APP_TOUR", "SCOUT_IPHONE_WELCOME", "SCOUT_RESEARCH_1220", "SCOUT_PAY"):
+        monkeypatch.delenv(name, raising=False)
+    for name in ("SCOUT_UI_V3", "SCOUT_SEO"):
+        monkeypatch.setenv(name, "1")
+    monkeypatch.setenv("SESSION_SECRET", "only-for-this-test")
+    env.access, env.asked = {}, []
+    monkeypatch.setattr(iphone_welcome, "catalog", lambda: (SPORTS, tuple((*a, "app") for a in APPS)))
+    monkeypatch.setattr(server, "landing_v3_page", lambda: LANDING)
+    monkeypatch.setattr(whop_auth, "session", REAL[0])
+    monkeypatch.setattr(whop_auth, "cookie_valid", REAL[1])
+    monkeypatch.setattr(whop_auth, "_ACCESS_CACHE", {})
+    monkeypatch.setattr(whop_auth, "has_access", lambda user, force=False, last_known=None: env.asked.append(user) or env.access.get(user, False))
+    monkeypatch.setattr(tour_v2, "_FAILED", {})
+    return env
+
+
+def cookie(ok, user="user_1", age=0):
+    now = int(time.time())
+    return whop_auth._sign({"u": user, "n": "Tester", "ok": ok, "chk": now - age, "exp": now + 86400})
+
+
+def get(site, path="/", ua=APP, session=None, **headers):
+    conn = HTTPConnection("127.0.0.1", urlsplit(site.base).port, timeout=20)
+    try:
+        conn.request("GET", path, headers={"Host": "propsgrader.com", "User-Agent": ua, **headers,
+                                           **({"Cookie": f"{whop_auth.COOKIE}={session}"} if session else {})})
+        r = conn.getresponse()
+        return r.status, r.headers, r.read()
+    finally:
+        conn.close()
+
+
+def data_of(body):
+    return json.loads(re.search(rb'<script type="application/json" id="pg-tour-data">(.*?)</script>', body, re.S)[1])
+
+
+# ---------------------------------------------------------------- who gets it
+def test_the_signed_out_app_gets_it_with_the_headers_of_before(site, monkeypatch):
+    status, h, body = get(site)
+    assert status == 200 and b"data-app" in body and b"Get started" in body and h.get_content_type() == "text/html"
+    assert not re.search(rb"__[A-Z][A-Z_]+__|/\*TOUR_|<!--part:", body)
+    monkeypatch.setenv("SCOUT_APP_TOUR", "0")
+    old = get(site)[1]
+    for name in ("Cache-Control", "Vary", "X-Robots-Tag", "Referrer-Policy", "Permissions-Policy", "X-Content-Type-Options", "Content-Type"):
+        assert h.get_all(name) == old.get_all(name) and h[name], name
+    assert h["Cache-Control"] == "private, no-store" and h["Referrer-Policy"] == "no-referrer" and "Set-Cookie" not in h
+    monkeypatch.delenv("SCOUT_APP_TOUR")
+    import gzip
+    status, z, wire = get(site, **{"Accept-Encoding": "gzip"})
+    assert z["Content-Encoding"] == "gzip" and gzip.decompress(wire) == body and len(wire) < 160_000
+    assert site.asked == []
+
+
+def test_a_sign_in_that_came_back_gets_the_same_bytes_and_any_other_address_does_not(site):
+    body = get(site)[2]
+    for code in whop_auth.SIGNIN_ERROR_CODES:
+        assert get(site, "/?signin_error=" + code)[2] == body, code
+    assert set(CODES) == set(whop_auth.SIGNIN_ERROR_CODES)
+    for path in ("/?signin_error=unknown", "/?signin_error=%3Cscript%3E", "/?signin_error=expired&next=/", "/?view=classic", "/index.html", "/save50"):
+        assert get(site, path)[2] == LANDING, path
+
+
+def test_safari_members_and_the_website_never_see_it(site, monkeypatch):
+    for ua in (SAFARI, "", APP + "-spoof", "PropGraderApp/1.1"):
+        assert get(site, ua=ua)[2] == LANDING, ua
+    site.access["user_1"] = True
+    for ok, age in ((True, 0), (True, 4000)):              # also with a check older than five minutes: the page itself still asks nobody
+        member, web = get(site, session=cookie(ok, age=age)), get(site, ua=SAFARI, session=cookie(ok, age=age))
+        monkeypatch.setenv("SCOUT_APP_TOUR", "0")
+        before = get(site, session=cookie(ok, age=age))
+        monkeypatch.delenv("SCOUT_APP_TOUR")
+        assert member[2] == web[2] == before[2] and b"data-app" not in member[2]
+        assert "Set-Cookie" not in member[1] and "Set-Cookie" not in before[1]
+    assert site.asked == []
+    tour = get(site, "/tour", ua=SAFARI)[2]
+    assert get(site, "/tour?plan=yearly", ua=APP)[2] == tour and b"data-app" not in tour
+
+
+def test_an_account_without_a_membership_is_told_so(site, monkeypatch):
+    status, h, body = get(site, session=cookie(False))
+    assert status == 200 and b'<html lang="en" data-account="none">' in body and b"No membership on this account" in body
+    assert h["Cache-Control"] == "private, no-store" and site.asked == ["user_1"]
+    assert b"Tester" not in body and b"user_1" not in body                                     # the same bytes for everybody
+    assert get(site, session=cookie(False, "user_2"))[2] == body
+    assert get(site, ua=SAFARI, session=cookie(False))[2] != body
+    site.access["user_1"] = True                           # paid a minute ago: Whop's answer of now decides, not the cookie's
+    assert b"data-account" not in get(site, session=cookie(False))[2]
+    site.access.clear()
+    monkeypatch.setenv("SCOUT_APP_TOUR", "0")              # off = the member page and its own gate, as before
+    assert get(site, session=cookie(False))[2] == get(site, ua=SAFARI, session=cookie(False))[2]
+    assert whop_auth.cookie_refused(cookie(False)) and not whop_auth.cookie_refused(cookie(True))
+    assert not whop_auth.cookie_refused(cookie(False)[:-1] + "x") and not whop_auth.cookie_refused(None)
+    old = whop_auth._sign({"u": "u", "ok": False, "chk": 0, "exp": int(time.time()) - 5})
+    assert not whop_auth.cookie_refused(old)
+
+
+def test_the_page_gives_nobody_a_session(site):
+    for path in ("/api/upgrade/me", "/api/upgrade/board?sport=nba", "/api/board"):
+        for session in (None, cookie(False)):
+            assert get(site, path, session=session)[0] in (401, 403, 404), path
+    status, h, _ = get(site, "/auth/me", session=cookie(False))
+    assert status == 200
+
+
+# ---------------------------------------------------------------- switches and what happens when something is broken
+def test_the_switch_brings_the_welcome_back_and_a_broken_page_never_strands_anyone(site, monkeypatch):
+    new = get(site)[2]
+    welcome = iphone_welcome.page(server.web_file)
+    assert new != welcome != LANDING
+    monkeypatch.setenv("SCOUT_APP_TOUR", "0")
+    assert get(site)[2] == welcome and get(site, "/?signin_error=whop")[2] == welcome
+    monkeypatch.delenv("SCOUT_APP_TOUR")
+    monkeypatch.setenv("SCOUT_IPHONE_WELCOME", "0")        # the older switch still takes the app back to the landing
+    assert get(site)[2] == LANDING
+    monkeypatch.delenv("SCOUT_IPHONE_WELCOME")
+
+    real, stats = server.web_file, server.STATS
+    before = stats.get("app_tour_fallback", 0), stats.get("iphone_welcome_fallback", 0)
+    for name, bad in (("tour/app.html", b"nothing"), ("tour/day.json", b"{}"), ("tour/tour.html", b"__NOT_FILLED__")):
+        monkeypatch.setattr(server, "web_file", lambda n, name=name, bad=bad: bad if n == name else real(n))
+        assert get(site)[2] == welcome, name
+        gate = get(site, session=cookie(False))[2]         # a broken page leaves this visitor the member page's own gate
+        assert b"data-app" not in gate and gate != welcome, name
+    assert stats["app_tour_fallback"] == before[0] + 6
+    monkeypatch.setattr(server, "web_file", lambda n: b"{}" if n == "v3/landing-multi3.json" else real(n))
+    assert get(site)[2] == LANDING and stats["iphone_welcome_fallback"] == before[1] + 1
+    monkeypatch.setattr(server, "web_file", real)
+    assert get(site)[2] == new
+
+
+def test_no_saved_prop_left_means_the_older_page(site, monkeypatch):
+    monkeypatch.setattr(iphone_welcome, "catalog", lambda: (("nhl",), tuple((*a, "app") for a in APPS)))
+    with pytest.raises(ValueError, match="no saved prop"):
+        tour_v2.app_page(server.web_file)
+
+
+def test_a_crowd_waits_for_one_build_and_a_broken_one_is_not_rebuilt_for_each(site, monkeypatch):
+    """700 people open the app after a deploy: one of them builds the page, the others wait for it, and nobody after them costs a build,
+    a question to Whop or a different answer."""
+    builds, real = [], tour_v2._genie
+    monkeypatch.setattr(tour_v2, "_genie", lambda card: (builds.append(1), time.sleep(.2), real(card))[2])
+    tour_v2._render.cache_clear()
+    got, took, gate = [], [], threading.Barrier(60)
+    lines = [HTTPConnection("127.0.0.1", urlsplit(site.base).port, timeout=30) for _ in range(60)]
+    for c in lines:
+        c.connect()
+
+    def visit(c):
+        gate.wait()
+        for i in range(12):
+            start = time.perf_counter()
+            c.request("GET", "/", headers={"Host": "propsgrader.com", "User-Agent": APP, "Accept-Encoding": "gzip"})
+            r = c.getresponse()
+            got.append((r.status, r.headers["ETag"], hash(r.read())))
+            if i:
+                took.append(time.perf_counter() - start)
+    crowd = [threading.Thread(target=visit, args=(c,)) for c in lines]
+    [t.start() for t in crowd]; [t.join(30) for t in crowd]; [c.close() for c in lines]
+    assert len(got) == 720 and len(set(got)) == 1 and got[0][0] == 200 and len(builds) == 1 and site.asked == []
+    took.sort()
+    print(f"660 warm answers over 60 lines: half within {took[330] * 1000:.0f} ms, 95% within {took[627] * 1000:.0f} ms")
+
+    fails = []
+    monkeypatch.setattr(tour_v2, "_genie", lambda card: fails.append(1) or 1 / 0)
+    tour_v2._render.cache_clear()
+    welcome = iphone_welcome.page(server.web_file)
+    assert {get(site)[2] for _ in range(5)} == {welcome} and len(fails) == 1
+    monkeypatch.setattr(tour_v2, "RETRY_S", 0)
+    tour_v2._FAILED.clear()
+    get(site), get(site)
+    assert len(fails) == 3                                 # after the pause it is tried again
+
+
+# ---------------------------------------------------------------- what it says
+def test_it_only_says_what_is_true(site, monkeypatch):
+    monkeypatch.setattr(tour_v2, "pay_on", lambda: True)
+    body = get(site)[2]
+    data, html = data_of(body), body.decode("utf-8")
+    said = re.sub(r"data:[a-z/0-9]+;base64,[A-Za-z0-9+/=]+", "", html).lower()
+    for word in ("hit rate", "guarantee", "win rate", "no bet", "free trial", "coming soon", "beta", "trusted by", "best price", " he ", " she "):
+        assert word not in said, word
+    assert "/api/" not in said and "t.whop.tw" not in said
+    assert set(re.findall(r"https?://[a-z0-9.\-]+", said)) == {"https://whop.com"} and len(re.findall(r"https?://", said)) == 3      # the three plans' own pages, as links; nothing is loaded from anyone else
+    assert legal.AGE_LINE in html and "4.83" in said
+    assert [(p["key"], p["price"], p["text"]) for p in data["plans"]] == [
+        (k, plans.money(plans.get(k).price_cents), plans.price_text(plans.get(k))) for k in plans.DEFAULT_SHOWN]
+    assert [p["price"] for p in data["plans"]] == ["$9.99", "$24.99", "$249.99"] and data["pick"] == plans.FEATURED
+    assert [p["url"] for p in data["plans"]] == [plans.checkout(k) for k in plans.DEFAULT_SHOWN] and "site" not in data
+    assert "purchases" not in data                         # Apple only once the server itself says so
+    day = json.loads(server.web_file("tour/day.json"))
+    rows = {(sp, r["name"], r["stat"]): r for sp, s in json.loads(server.web_file("v3/landing-multi3.json"))["sets"].items() for r in s["rows"]}
+    assert len(data["door"]) == 6 and data["date"] == iphone_welcome.VERSION
+    sides = {next(l["side"] for l in p["lines"] if l["app"] == p["app"]) for p in data["door"]}
+    grades = {next(l["g"] for l in p["lines"] if l["app"] == p["app"]) for p in data["door"]}
+    assert sides == {"over", "under"} and "Lean" in grades and "A" in grades
+    for p in data["door"]:                                 # every one is a saved row of that day, with its own ten games, and never its result
+        saved = rows[(p["sport"], p["name"], p["stat"])]
+        assert p["proj"] == saved["proj"] and p["hist"]["l10"] == {k: v for k, v in saved["hist"]["l10"].items() if k in ("n", "over", "under")}
+        assert p["hist"]["l10"]["n"] == 10 and not {"result", "won", "actual"} & set(p)
+        mine, line = next(l for l in p["lines"] if l["app"] == p["app"]), next(l for l in saved["lines"] if l["app"] == p["app"])
+        assert (mine["line"], mine["side"], mine["p"], mine["g"]) == (line["line"], line["side"], line["p"], line["g"])
+        assert mine["line"] % 1 == .5 and mine["side"] in p["hist"]["l10"]                     # no game can land on it, so ten games are ten sides
+        assert p["name"] not in {day["nba"]["name"], day["cs2"]["name"], "Ladd McConkey"}
+
+
+def test_the_plan_step_asks_the_pay_page_itself(site, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    monkeypatch.setattr(tour_v2, "_has_pay", lambda: False)
+    assert tour_v2.pay_on() is False and data_of(get(site)[2])["pay"] is False
+    monkeypatch.setattr(tour_v2, "_has_pay", lambda: True)
+    for answer in (True, False):
+        monkeypatch.setitem(sys.modules, "pay", SimpleNamespace(on=lambda: answer))
+        assert tour_v2.pay_on() is answer and data_of(get(site)[2])["pay"] is answer
+
+
+def test_the_way_in_is_the_existing_one(site):
+    html = get(site)[2].decode("utf-8")
+    links = set(re.findall(r'href="(/auth/[^"]+)"', html)) | set(re.findall(r"'(/auth/login[^']*)'", html))
+    assert links == {"/auth/login?next=%2F%23%2Fboard"}
+    assert reviews.safe_next("/#/board") == "/#/board"
+    assert set(re.findall(r'href="(/[a-z]*)"', html)) <= {"/tour", "/privacy", "/terms", "/contact"}
+
+
+# ---------------------------------------------------------------- the screens
+@pytest.fixture(scope="module")
+def kit():
+    """WebKit, as in the app. A PC that only has Chromium runs the same checks there."""
+    sync_api = pytest.importorskip("playwright.sync_api")  # asked for here, so the server's half above also runs where there is no browser
+    with sync_api.sync_playwright() as pw:
+        b = None
+        for engine in (pw.webkit, pw.chromium):
+            try:
+                b = engine.launch()
+                break
+            except sync_api.Error:
+                continue
+        if b is None:
+            pytest.skip("no browser for Playwright on this machine")
+        yield b
+        b.close()
+
+
+SHELL = """window.__sent = []; const take = name => ({postMessage: m => __sent.push([name, JSON.parse(JSON.stringify(m))])});
+  window.webkit = {messageHandlers: {propGraderResearch: take('research')%s}};"""
+
+
+@pytest.fixture
+def phone(kit, site):
+    """open(path, size, state, shell, moving, session): the app's web view. `p.away` is every address it tried to leave for."""
+    contexts, errors = [], []
+
+    def make(size=(402, 778), session=None, moving=False, shell=None, state=None, once=""):
+        ctx = kit.new_context(user_agent=APP, viewport={"width": size[0], "height": size[1]}, is_mobile=True, has_touch=True,
+                              reduced_motion="no-preference" if moving else "reduce")
+        ctx.set_default_timeout(8000)
+        ctx.away = []
+        contexts.append(ctx)
+        if session:
+            ctx.add_cookies([{"name": whop_auth.COOKIE, "value": session, "url": site.base}])
+
+        def route(r):
+            url = r.request.url
+            if url.startswith(site.base) and "/auth/login" not in url and urlsplit(url).path != "/pay":
+                return r.continue_()
+            ctx.away.append(url.removeprefix(site.base))   # the shell stops the page from leaving for a sign-in: it stays as it is
+            return r.fulfill(status=204, body="")
+        ctx.route("**/*", route)
+        if shell is not None:
+            ctx.add_init_script(SHELL % (", pgPurchase: take('buy')" if shell == "apple" else ""))
+        if state is not None:
+            ctx.add_init_script("if (!history.state && location.pathname === '/') history.replaceState({pgTour: %s}, '')" % json.dumps({**F0, **state}))
+        if once:
+            ctx.add_init_script(once)
+        return ctx
+
+    def show(ctx, path="/"):
+        p = ctx.new_page()
+        p.on("pageerror", lambda e: errors.append(str(e)))
+        p.on("response", lambda r: errors.append(f"{r.status} {r.url}") if r.status >= 400 else None)
+        assert p.goto(site.base + path).status == 200
+        p.wait_for_function("document.documentElement.dataset.open !== undefined && document.querySelector('.vd, h1 .in')")
+        p.evaluate("document.fonts.ready")
+        return p
+
+    yield make, show
+    for ctx in contexts:
+        ctx.close()
+    assert not errors, errors
+
+
+CHECK = """() => {
+  const W = innerWidth, H = innerHeight, bad = [], way = document.documentElement.dataset.open === 'in', live = document.querySelector(way ? '#in' : '.frame');
+  const seen = e => { const c = getComputedStyle(e), r = e.getBoundingClientRect(); return c.visibility !== 'hidden' && r.width > 0 && r.height > 0 && e.checkVisibility({opacityProperty: true}); };
+  if (document.documentElement.scrollWidth > W || scrollY) bad.push('the page scrolls');
+  for (const e of live.querySelectorAll('a, button')) {
+    if (!seen(e) || e.closest('.modes, .sports, .scroll, [inert]')) continue;
+    const r = e.getBoundingClientRect(), t = (e.textContent.trim() || e.getAttribute('aria-label') || '').slice(0, 30);
+    if (r.height < 43.5 || r.width < 40) bad.push('small: ' + t + ' ' + Math.round(r.width) + 'x' + Math.round(r.height));
+    if (r.left < -.5 || r.right > W + .5 || r.top < -.5 || r.bottom > H + 6) bad.push('outside: ' + t + ' ' + Math.round(r.bottom));
+  }
+  const walk = document.createTreeWalker(live, NodeFilter.SHOW_TEXT);
+  for (let n; (n = walk.nextNode());) {
+    const e = n.parentElement;
+    if (!n.data.trim() || !seen(e) || e.closest('.sr, script, style, .scroll, .modes, svg, .bead, [aria-hidden=true]:not(.vd):not(.vd *)')) continue;
+    if (parseFloat(getComputedStyle(e).fontSize) < 11) bad.push('tiny: ' + n.data.trim().slice(0, 30));
+    const g = document.createRange(); g.selectNodeContents(n);
+    for (const r of g.getClientRects()) if (r.left < -.5 || r.right > W + .5 || r.bottom > H + 2) bad.push('cut: ' + n.data.trim().slice(0, 30));
+  }
+  const parts = (way ? ['.hello', '#note', '.go'] : ['#top', '#head', '#who', '#field', '#slip', '#more', '#dock']).map(s => [s, document.querySelector(s)]).filter(([, e]) => e && seen(e) && e.childElementCount)
+    .map(([s, e]) => [s, e.getBoundingClientRect()]).sort((a, b) => a[1].top - b[1].top);
+  parts.forEach(([s, r], i) => { if (i && r.top < parts[i - 1][1].bottom - 1) bad.push(s + ' lies on ' + parts[i - 1][0]); });
+  return bad;
+}"""
+
+
+def clean(p):
+    p.wait_for_function("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))")
+    assert p.evaluate(CHECK) == []
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_every_screen_fits_the_phone_without_scrolling(phone, monkeypatch, size):
+    monkeypatch.setattr(tour_v2, "pay_on", lambda: True)
+    make, show = phone
+    ctx = make(size)
+    p = show(ctx)                                          # the opening screen, with each of its six lines
+    for _ in range(6):
+        clean(p)
+        p.locator(".again").tap()
+    for path in ("/?signin_error=" + c for c in CODES):    # the way in, with the longest and the shortest message
+        p = show(ctx, path)
+        clean(p)
+    p = show(make(size, session=cookie(False)))
+    assert p.locator("#in-title").inner_text() == "No membership on this account"
+    clean(p)
+    p = show(make(size, state={"step": 4}))                # the plan step, whichever plan is on
+    for plan in ("weekly", "yearly", "monthly"):
+        p.locator(f"[data-act='plan'][data-id='{plan}']").tap()
+        clean(p)
+
+
+def test_the_first_picture_needs_no_script(site):
+    """The words and both buttons are in the page itself, so nothing is blank while the script starts."""
+    html = get(site)[2].decode("utf-8")
+    first = html[:html.index("<script type=\"application/json\"")]
+    for words in ("Player props, graded.", "Get started", "Already have Prop Grader?", "Sign in", "18+"):
+        assert words in first, words
+    assert "<noscript>" not in html
+
+
+def test_a_pull_or_a_tap_brings_the_next_saved_prop(phone):
+    make, show = phone
+    p = show(make())
+    data = json.loads(p.locator("#pg-tour-data").text_content())
+    name, mid = p.locator(".who-t b"), (201, None)
+
+    def says(i):
+        q = data["door"][i % 6]
+        l = next(x for x in q["lines"] if x["app"] == q["app"])
+        p.wait_for_function("n => document.querySelector('.who-t b').textContent === n && document.querySelector('.vd .on')", arg=q["name"])
+        verdict = p.locator(".vd").inner_text()
+        assert f"{l['p']:.1f}%" in verdict and l["g"] in verdict and l["side"].title() + " " + f"{l['line']:.1f}" in verdict, verdict
+        assert p.locator(".vd").get_attribute("data-side") == l["side"]
+        own = q["hist"]["l10"][l["side"]]
+        assert f"{own} of the last 10" in p.locator("#legend").inner_text()
+        assert p.locator(".bead." + l["side"]).count() == own and p.locator(".bead.over").count() + p.locator(".bead.under").count() == 10
+    says(0)
+    p.locator(".again").tap(); says(1)
+    box = p.locator(".knob span").bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    p.mouse.move(x, y); p.mouse.down(); p.mouse.move(x, y + 10, steps=3); p.mouse.up()         # a small pull changes nothing
+    p.wait_for_timeout(500); says(1)
+    p.mouse.move(x, y); p.mouse.down(); p.mouse.move(x + 6, y - 90, steps=8); p.mouse.up()
+    says(2)
+    p.wait_for_timeout(500)
+    for i in range(3, 7):
+        p.locator(".again").focus(); p.keyboard.press("Enter"); says(i)
+    assert name.inner_text() == data["door"][0]["name"] and mid
+    assert not re.search(r"\b(won|lost|hit|missed|cashed)\b", p.locator("#tour").inner_text(), re.I)
+
+
+def test_the_first_line_takes_its_grade_by_itself(phone):
+    make, show = phone
+    p = show(make(moving=True))
+    p.wait_for_function("document.querySelector('.vd .on') && document.querySelector('.vd b span').textContent === '61.5'")
+    assert p.locator(".who-t b").inner_text() == "VJ Edgecombe" and p.locator(".vd .g").inner_text() == "A"
+    p.wait_for_function("document.querySelector('.who-t b').textContent === 'IceBerg'", timeout=9000)       # and the next one comes
+    p.locator("#dock [data-login]").tap()                  # behind the sign-in screen nothing goes on
+    who = p.locator(".who-t b").text_content()
+    p.wait_for_timeout(4300)
+    assert p.locator(".who-t b").text_content() == who
+    q = show(make(moving=True, shell="lab"))               # a line that moves by itself is never felt; one that was asked for is, when it lands
+    q.wait_for_function("document.querySelector('.vd .on')")
+    assert q.evaluate("__sent") == []
+    q.locator(".again").tap()
+    q.wait_for_function("__sent.length === 2")
+    assert [m["kind"] for _, m in q.evaluate("__sent")] == ["light", "medium"]
+
+
+def test_both_doors_and_the_way_back(phone):
+    make, show = phone
+    p = show(make())
+    at = lambda: p.evaluate("document.documentElement.dataset.open")
+    assert at() == "" and p.locator("#in").evaluate("e => e.inert")
+    p.locator("#dock [data-login]").tap()
+    p.wait_for_function("document.documentElement.dataset.open === 'in'")
+    assert p.locator("#in-title").inner_text() == "Sign in" and "Use the Whop account you paid with." in p.locator("#in").inner_text()
+    assert p.evaluate("document.activeElement.id") == "in-title" and p.locator(".frame").evaluate("e => e.inert")
+    assert p.locator("#whop").inner_text() == "Continue with Whop" and p.locator("#note").inner_text() == ""
+    assert p.locator("#in .links a").first.get_attribute("href") == "/contact"
+    p.locator("#in .back").tap()
+    p.wait_for_function("document.documentElement.dataset.open === ''")
+    p.go_forward(); p.wait_for_function("document.documentElement.dataset.open === 'in'")
+    p.go_back(); p.wait_for_function("document.documentElement.dataset.open === ''")            # the phone's own swipe back
+    p.locator("#dock [data-login]").tap(); p.wait_for_function("document.documentElement.dataset.open === 'in'")
+    p.keyboard.press("Escape"); p.wait_for_function("document.documentElement.dataset.open === ''")
+    p.locator("#dock [data-login]").tap()
+    p.locator("#in [data-act='start']").tap()              # "New to Prop Grader? Start here"
+    p.wait_for_selector("#tour[data-scene='0']")
+    assert at() == "" and "Make the call." in p.locator("h1").inner_text()
+    p.locator("[data-act='back']").first.tap()
+    p.wait_for_selector("#tour[data-scene='door']")
+    assert "Player props, graded." in p.locator("h1").inner_text()
+    p.locator("#dock [data-act='start']").tap()
+    p.wait_for_selector("#tour[data-scene='0']")
+
+
+def test_every_code_the_server_can_send_has_its_own_words(phone):
+    make, show = phone
+    ctx, seen = make(), set()
+    for code, words in (("expired", "ran out of time"), ("whop", "Whop could not finish"), ("no_account", "did not say which account"), ("failed", "did not go through")):
+        p = show(ctx, "/?signin_error=" + code)
+        note = p.locator("#note").inner_text()
+        assert p.evaluate("document.documentElement.dataset.open") == "in" and words in note and code + "=" not in note
+        assert "ontinue again" in note and p.locator("#note").get_attribute("role") == "alert"
+        seen.add(note)
+        p.locator("#in .back").tap()
+        p.wait_for_function("document.documentElement.dataset.open === ''")
+        assert p.locator("#note").text_content() == "" and p.locator("#tour").get_attribute("data-scene") == "door"
+    assert len(seen) == 4
+
+
+def test_the_phone_keeps_a_yes_and_a_day_and_nothing_else(phone):
+    make, show = phone
+    ctx = make()
+    kept = lambda p: p.evaluate("[Object.fromEntries(Object.entries(localStorage)), sessionStorage.length, document.cookie]")
+    p = show(ctx)
+    assert kept(p) == [{}, 0, ""]
+    p.locator("#dock [data-login]").tap()
+    p.locator("#whop").tap()
+    p.wait_for_function("localStorage.length === 1")
+    assert ctx.away == ["/auth/login?next=%2F%23%2Fboard"]
+    stored, session, jar = kept(p)
+    note = json.loads(stored["pgDoor"])
+    assert list(stored) == ["pgDoor"] and set(note) == {"in", "on"} and note["in"] == 1 and session == 0 and jar == ""
+    assert abs((date.fromisoformat(note["on"]) - date.today()).days) <= 1
+    p2 = show(ctx)                                         # the next start: straight on the way in, and the other door is one tap away
+    assert p2.evaluate("document.documentElement.dataset.open") == "in" and p2.locator("#in-title").inner_text() == "Welcome back"
+    p2.locator("#in .back").tap()
+    p2.wait_for_function("document.documentElement.dataset.open === ''")
+    assert p2.locator("#dock .cta").inner_text() == "Get started"
+    p.wait_for_timeout(1300)                               # Whop's window was closed again: this phone has not signed in after all
+    p.locator("#in .hello").tap()
+    p.wait_for_function("localStorage.length === 0")
+    assert show(ctx).evaluate("document.documentElement.dataset.open") == ""
+    for value in ('{"in":1,"on":"2020-01-01"}', '{"in":0,"on":"2099-01-01"}', "not json", '{"in":1}'):
+        p.evaluate("v => localStorage.setItem('pgDoor', v)", value)
+        assert show(ctx).evaluate("document.documentElement.dataset.open") == "", value
+
+
+def test_the_plan_step_opens_the_plans_own_page_on_whop_first(phone, monkeypatch):
+    monkeypatch.setattr(tour_v2, "pay_on", lambda: True)
+    make, show = phone
+    p = show(make(state={"step": 4}))
+    names = lambda: p.locator("#dock .acts > *").all_inner_texts()
+    links = lambda: p.locator("#dock .acts a").evaluate_all("l => l.map(a => a.getAttribute('href'))")
+    assert names() == ["Subscribe on Whop", "Pay here in the app"]
+    assert links() == [plans.checkout("monthly"), "/pay?plan=monthly&from=app"]
+    for key, text in (("weekly", "$9.99 a week"), ("monthly", "$24.99 a month"), ("yearly", "$249.99 a year")):
+        p.locator(f"[data-act='plan'][data-id='{key}']").tap()
+        assert links() == [plans.checkout(key), f"/pay?plan={key}&from=app"]
+        assert p.locator(".stop[aria-checked='true']").count() == 1 and text in p.locator("#dock .fine").inner_text()
+        assert plans.terms(plans.get(key)) in p.locator("#dock .fine").inner_text() and text in p.locator(".knob").inner_text()
+    assert p.evaluate("getComputedStyle(document.querySelector('#dock .cta')).backgroundImage") != "none"      # the first one is the loud one
+    p.locator("#dock [data-login]").tap()                  # "Already paid? Sign in", and back to the plans
+    p.wait_for_function("document.documentElement.dataset.open === 'in'")
+    assert p.locator("#in [data-act='start']").is_hidden()
+    p.locator("#in .back").tap()
+    p.wait_for_function("document.documentElement.dataset.open === ''")
+    assert "$249.99 a year" in p.locator(".knob").inner_text()
+    p.reload(); p.wait_for_selector("#tour[data-scene='4']")                                   # the plan stays through a pull to refresh
+    assert links()[1] == "/pay?plan=yearly&from=app"
+    monkeypatch.setattr(tour_v2, "pay_on", lambda: False)
+    q = show(make(state={"step": 4}))
+    assert q.locator("#dock .acts > *").all_inner_texts() == ["Subscribe on Whop"] and "/pay" not in q.locator("#dock").inner_html()
+
+
+def test_apple_only_when_the_server_and_the_app_both_have_it(phone, monkeypatch):
+    make, show = phone
+    real = tour_v2.app_page
+    offer = lambda ctx: show(ctx).locator("#dock [data-act='apple']").count()
+    assert offer(make(state={"step": 4}, shell="apple")) == 0                                  # the shell alone is not enough
+    monkeypatch.setattr(tour_v2, "app_page", lambda f, account=False: real(f, account).replace(b'"pay":', b'"purchases":true,"pay":'))
+    server._RESULTS.clear()
+    assert offer(make(state={"step": 4}, shell="lab")) == 0 and offer(make(state={"step": 4})) == 0
+    p = show(make(state={"step": 4}, shell="apple"))
+    assert p.locator("#dock .acts > *").last.inner_text() == "Subscribe with Apple"
+    p.locator("[data-act='apple']").tap(); p.locator("[data-act='restore']").tap()
+    sent = [m for name, m in p.evaluate("__sent") if name == "buy"]
+    assert [m["action"] for m in sent] == ["subscribe", "restore"]
+    assert {m["next"] for m in sent} == {"/#/board?welcome=1&sports=&apps=&focus=board"} and reviews.safe_next(sent[0]["next"]) == sent[0]["next"]
+
+
+def test_the_whole_way_and_what_the_app_is_told(phone):
+    make, show = phone
+    p = show(make(shell="lab"))
+    next_ = lambda act="next": p.locator(f"#dock [data-act='{act}']").tap()
+    scene = lambda n: p.wait_for_selector(f"#tour[data-scene='{n}']")
+    p.locator("#dock [data-act='start']").tap(); scene(0)
+    p.locator(".half.under").tap()
+    assert "So did the grader." in p.locator("h1").inner_text()
+    clean(p)
+    next_(); scene(1); clean(p)
+    p.locator("[data-act='lab']").tap()                    # the app's own Line Lab, with this very line
+    lab = [m for _, m in p.evaluate("__sent") if m["action"] == "lab"][-1]["study"]
+    assert lab["title"] == "Ladd McConkey · Receptions" and lab["target"] == 5.5 and len(lab["samples"]) == 10
+    assert sum(s["value"] < 5.5 for s in lab["samples"]) == 8 and [s["label"] for s in lab["samples"]][::9] == ["Sep 13", "Dec 13"]
+    assert set(lab) == {"title", "subtitle", "target", "samples", "historyNote"} and "Dec 17, 2026" in lab["historyNote"]
+    p.locator("[data-act='app'][data-id='prizepicks']").tap()
+    assert "The A is gone." in p.locator("h1").inner_text()
+    next_(); scene(2)
+    for _ in range(2):
+        p.locator(".half.over").tap(); clean(p); next_("turn")
+    next_("swap"); clean(p)
+    next_(); scene(3); clean(p)
+    next_(); scene(4); clean(p)
+    assert "Dec 17 replay" in p.locator("#when").text_content()
+    touches = [m for name, m in p.evaluate("__sent") if m["action"] != "lab"]
+    kinds = [m.get("kind") for m in touches]
+    assert kinds.count("light") >= 6 and "medium" in kinds, touches
+    assert all(set(m) == {"action", "kind"} and m["action"] == "haptic" and m["kind"] in ("light", "medium") for m in touches), touches
+    assert not [n for n, _ in p.evaluate("__sent") if n != "research"]
+    for n in (3, 2, 1, 0, "door"):                         # and all the way back
+        p.locator("#top [data-act='back']").tap(); scene(n)
+
+
+def test_without_the_apps_own_calls_nothing_is_missing(phone):
+    make, show = phone
+    p = show(make(state={"step": 1, "calls": {"nfl": "under"}}))
+    assert p.locator("[data-act='lab']").count() == 0 and p.locator("#dock .acts > *").count() == 2
+    q = show(make(state={"step": 1, "calls": {"nfl": "under"}}, once="window.webkit = {messageHandlers: {propGraderResearch: {postMessage() { throw new Error('gone'); }}}}"))
+    assert q.locator("[data-act='lab']").inner_text() == "Line Lab"
+    q.locator("[data-act='lab']").tap()                    # a shell that refuses the call: the button goes, the tour stays
+    assert q.locator("[data-act='lab']").count() == 0 and q.locator("#dock [data-act='next']").is_visible()
+
+
+def test_no_membership_leads_to_the_plans_or_another_account(phone, site):
+    make, show = phone
+    ctx = make(session=cookie(False))
+    p = show(ctx)
+    assert p.evaluate("document.documentElement.dataset.open") == "in" and p.locator("#whop").inner_text() == "Use another Whop account"
+    assert p.locator("#in").get_by_text("New to Prop Grader?").is_hidden()
+    p.locator("[data-act='offers']").tap()
+    p.wait_for_selector("#tour[data-scene='4']")
+    assert "Subscribe on Whop" in p.locator("#dock").inner_text()
+    p.locator("[data-act='back']").first.tap()             # back is back to where the plans were asked for
+    p.wait_for_function("document.documentElement.dataset.open === 'in'")
+    p.locator("#whop").tap()
+    p.wait_for_function("localStorage.length === 1")
+    assert ctx.away == ["/auth/login?next=%2F%23%2Fboard"]
+    site.access["user_1"] = True                           # paid meanwhile: the page asks, and the board opens by itself
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    p.wait_for_function("!document.documentElement.dataset.account")
+    assert p.locator("#in").count() == 0
+
+
+def test_reload_and_our_own_pages_bring_the_same_screen_back(phone):
+    make, show = phone
+    p = show(make())
+    p.locator(".again").tap()
+    p.wait_for_function("document.querySelector('.who-t b').textContent === 'IceBerg'")
+    p.locator("#dock .links a").first.tap()                # the privacy page, in the same web view
+    p.wait_for_url("**/privacy")
+    p.go_back()
+    p.wait_for_function("document.querySelector('.who-t b') && document.querySelector('.who-t b').textContent === 'IceBerg'")
+    p.locator("#dock [data-login]").tap()
+    p.wait_for_function("document.documentElement.dataset.open === 'in'")
+    p.reload()
+    p.wait_for_function("document.documentElement.dataset.open === 'in' && document.querySelector('.vd')")
+    p.locator("#in .back").tap()
+    p.wait_for_function("document.documentElement.dataset.open === ''")
+    p.locator("#dock [data-act='start']").tap()
+    p.wait_for_selector("#tour[data-scene='0']")
+    p.locator(".half.over").tap()
+    p.reload()
+    p.wait_for_selector("#tour[data-scene='0']")
+    assert "You said Over." in p.locator("h1").inner_text() and p.locator(".big .g").inner_text() == "A"
