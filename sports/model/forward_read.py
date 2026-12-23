@@ -156,8 +156,10 @@ class Window:
                 "SELECT 1 FROM records INDEXED BY records_league WHERE kind='offer' AND league=? AND known_at>? AND known_at<=? "
                 "AND rid<=? LIMIT 1", (league, self.cut, cut, self.top)).fetchone():
             return False                                           # a row dated ahead of the last read became current
-        new = db.execute("SELECT rid,source,source_key,revision,known_at FROM records WHERE rid>? AND rid<=? AND kind='offer' "
-                         "AND league=? AND late=0 LIMIT ?", (self.top, top, league, DELTA_MAX + 1)).fetchall()
+        # NOT INDEXED = the rid range. Left to choose, SQLite walked every stored offer of every league in records_offer_seen
+        # to find these few rows (52.6 s cold / 5.5 s cached on a 0.4M row store, 0.06 / 0.005 s with it) - twice per league and run.
+        new = db.execute("SELECT rid,source,source_key,revision,known_at FROM records NOT INDEXED WHERE rid>? AND rid<=? "
+                         "AND kind='offer' AND league=? AND late=0 LIMIT ?", (self.top, top, league, DELTA_MAX + 1)).fetchall()
         if len(new) > DELTA_MAX or any(r[4] > cut for r in new):
             return False
         heads, latest, fresh = dict(self.heads), {}, {}
