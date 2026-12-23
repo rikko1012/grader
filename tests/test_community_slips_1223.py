@@ -307,6 +307,28 @@ def test_first_names_are_latin_letters_and_no_reserved_or_foul_word_in_disguise(
     assert shown is None or (2 <= len(shown) <= 16 and shown.isalpha())
 
 
+FOUL = ("Kike Chink Spic Coon Gook Wetback Tranny Dyke Fag Fags Faggy Faggot Twat Wank Wanker Cock Cocks Dicks Dickhead Prick Cum Cumslut Jizz Tits Boobs Anal Anus Arse Rape Raper Raped Rapist Dildo "
+        "Blowjob Handjob Bastard Negro Nigger Nigga Paki Kkk Heil Hitler Nazi Phuck Fuk Fuq Fucc Fuck Fucker Motherfucker Biatch Bitch Nonce Slag Slut Whore Jerkoff Milf Sex Sexy Hoe Thot Kys Suicide "
+        "Terrorist Killjews Gasthejews Whitepower Shit Shithead Bullshit Crap Cunt Penis Vagina Pussy Asshole Porn Pedo Retard "
+        "KIKE kike Kìke Ｋｉｋｅ Kiike Kiiike Fuuck Fuuuuck Shiit Niigger Niiigga Cyka Kurwa Puta").split()
+STAFF = ("TheOwner Owner Owners CoOwner Ceo CEO Founder Boss Mod Mods HeadMod TheMod Modteam Helper Helpdesk Verified OnetimeStaff OneTimeEsports Onetimesports OnetimeTeam Onetime Whop Whopteam WhopStaff "
+         "PropG Pgrader Propgrader Propsgrader Prizepicks Prizepicksteam Underdog Underdogteam Employee Manager Billing Refunds Security Capper Guaranteed Guarantee Lock Locks Winner Free FreePicks Discordgg "
+         "Telegramme DiscordMod OwnerOfPropG Admin Staff StaffAnna Team Support").split()
+
+
+@pytest.mark.parametrize("words", [FOUL, STAFF], ids=["foul", "staff, brand, claim"])
+def test_no_slur_foul_word_staff_name_or_claim_is_a_first_name(words):
+    """The first name is the only word a member brings to Community (independent check, Dec 23: 58 foul and 35 staff words were shown)."""
+    assert [w for w in words if cs.first_name(w)] == []
+
+
+def test_real_first_names_that_contain_such_a_word_are_shown():
+    """Dick, Isis, Adolf and Semen are real first names too: they are shown on purpose, and three reports or the owner take a name off."""
+    real = ("Nazir Shital Harshit Stafford STAFFORD Staffan Sheila Neil Analia Analise Janus Titus Fukuko Dickson Dickie Assane Cassandra Hassan Cumali Cumhur Kunta Randi Fanny Nigar Nigel Modou Modesto "
+            "Mahmod Killian Spike Raphael Hoang Slaven Fagan Conn Arsen Arsène Winston Freeman Freddie Locksley Lockett Bosse Bossidy Manaeva Teamur Botond Propst Dick Isis Adolf Semen Jihad Pansy Gypsy Aaliyah").split()
+    assert [w for w in real if cs.first_name(w) != (w.capitalize() if w.isupper() else w)] == []
+
+
 def test_a_session_without_a_real_name_gets_no_switch_and_never_shows_the_username(fx):
     """Everybody signed in before this release, and everybody whose Whop profile has only a username."""
     st, pre = say(fx, "preview", "none", legs=legs(fx, *PAIR))

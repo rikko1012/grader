@@ -252,12 +252,31 @@ def _leave(st, sid):
 
 # ---------------------------------------------------------------------------------------------------------------- names
 
-_NOT_A_NAME = frozenset("admin administrator anonymous bot grader prop props propgrader owner mod moderator official support staff team "
-                        "scout whop onetime member members user guest null none system http https www discord telegram whatsapp instagram "
-                        "prizepicks underdog "
-                        "shit shits shitty shithead shitface bullshit dipshit nazi nazis neonazi".split())      # whole words: Shital and Nazir are names
-_NEVER = re.compile(r"admin|grader|scout|support|official|moderator"
-                    r"|fuck|cunt|nigg|fagg|rapist|hitler|whore|slut|penis|vagin|pussy|bitch|asshole|porn|pedo|molest|retard")
+# Whole words: Shital, Nazir, Sheila, Analia and Modou are first names. So are Dick, Isis, Adolf and Semen, left out here on purpose:
+# three reports or the owner take such a name off its member (_shown_first).
+# Every letter may stand there more than once: "Kiike" and "Fuuuck" are read as the word they stretch, and "Conn" is not "coon".
+_stretched = lambda words: re.sub("[a-z]", r"\g<0>+", words)
+_NOT_A_NAME = re.compile(_stretched("|".join((
+    # who runs the place, and claims a name must not make
+    "anonymous bot prop props mod mods headmod themod modteam team member members user guest null none system http https www "
+    "ceo founder founders cofounder boss theboss manager management employee helper helpers helpdesk helpline security billing refund refunds verified "
+    "capper cappers winner winners winning lock locks guarantee guarantees guaranteed profit profits jackpot pick picks parlay parlays free freebie vip "
+    # slurs
+    "kike kikes chink chinks chinky spic spics spick spicks wop coon coons gook gooks wetback wetbacks beaner beaners negro negros negroid niga nigas paki pakis jap japs "
+    "raghead towelhead kaffir kafir darkie darkies darky jigaboo redskin gyppo kkk klan klansman heil siegheil nazi nazis neonazi gestapo whitepower whitepride taliban binladen "
+    "fag fags homo homos lesbo dyke dykes tranny trannies trannie shemale ladyboy poof poofter "
+    # foul words
+    "shit shits shitty shithead shitface bullshit dipshit shite shyt crap ass asses arse arses arsehole dumbass jackass twat twats wank wanker wankers wanking "
+    "cock cocks cocksucker dicks dickhead dickheads dickface prick pricks cum cums cumming jizz sperm tit tits titties titty boob boobs boobies anal anus rectum scrotum ballsack nutsack "
+    "clit clitoris vulva labia dildo dildos blowjob handjob rimjob gangbang orgy orgasm boner horny hentai erotic fetish incest nude nudes naked sex sexy sexual milf gilf dilf hoe hoes thot thots "
+    "skank slag slags prostitute hooker bastard bastards bollocks bellend jerkoff jackoff biatch biotch beeatch fuk fuks fuker fukin fukker fuq fuc fucc fck fcuk phuck phuk effoff kunt cvnt "
+    "rape raped raper rapes raping rapey nonce nonces paedo groomer loli lolicon kys suicide terrorist terrorists killall killer murderer "
+    # the same in the languages members bring along
+    "puta puto putas putain putana pendejo maricon verga mierda cabron culo merde salope connard encule caralho buceta viado cyka suka blyat blyad pidor pidoras kurwa chuj pizda "
+    "hure fotze arschloch wichser schwuchtel scheisse chutiya madarchod bhenchod orospu siktir gago tangina putangina").split())))
+_NEVER = re.compile(_stretched(r"admin|grader|scout|support|official|moderator|owner|onetime|whop|propg|staff(?!(?:ord|an)$)"      # Stafford and Staffan are names
+                    r"|discord|telegram|whatsapp|instagram|prizepicks|underdog|freepick|guarant"
+                    r"|fuck|cunt|nigg|fagg|rapist|hitler|whore|slut|penis|vagin|pussy|bitch|asshole|porn|pedo|molest|retard|jews"))
 _PLAIN = str.maketrans({"\u00df": "ss", "\u00e6": "ae", "\u0153": "oe", "\u00f8": "o", "\u0111": "d", "\u00f0": "d", "\u00fe": "th", "\u0142": "l",
                         "\u0131": "i", "\u014b": "n", "\u0127": "h", "\u0167": "t", "\u0259": "e"})       # Latin letters that are no letter + accent
 
@@ -270,13 +289,13 @@ def _plain(w):
 
 def first_name(name):
     """The first word of the name in the member's profile, or None. Checked, never repaired: a word with a digit, an @, a dot or anything
-    else that is not a Latin letter is not shown at all, nor is a reserved or foul word, whatever accents or wide letters it wears."""
+    else that is not a Latin letter is not shown at all, nor is a reserved or foul word, whatever accents, wide or doubled letters it wears."""
     words = unicodedata.normalize("NFKC", str(name or "")).split()
     w = words[0] if words else ""
     if w.isupper() or w.islower():
         w = w.capitalize().replace("i\u0307", "i")          # a Turkish capital I with a dot leaves its dot behind
     plain = _plain(w) if w.isalpha() and 2 <= len(w) <= 16 else ""      # measured as it will be shown: some letters become two as a capital
-    return w if plain and plain not in _NOT_A_NAME and not _NEVER.search(plain) else None
+    return w if plain and not _NOT_A_NAME.fullmatch(plain) and not _NEVER.search(plain) else None
 
 
 def _number(con, member):
