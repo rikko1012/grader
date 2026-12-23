@@ -12,6 +12,8 @@ import math
 import os
 import zlib
 
+import perf
+
 from . import cs2_rounds as rounds, opportunity as op, tail_probability as tail
 
 REGISTERED = "2026-12-14T20:24:31Z"
@@ -86,7 +88,7 @@ def _history(res, start, made):
         or rec.get("line") != grade["line"]
         or rec.get("day") != day
         or (rec.get("n0_check") or {}).get("exact") is not True
-        or pub.get("proj_version") not in ("perf-2", "perf-2-bo3")
+        or pub.get("proj_version") not in perf.LIVE_VERSIONS + perf.LIVE_VERSIONS_BO3
         or pub.get("proj_version") != grade.get("projection_source")
         or pub.get("lambda") != grade["lambda_final"]
         or pub.get("p_more") != grade.get("p_more")
@@ -118,7 +120,7 @@ def _history(res, start, made):
         raise ValueError("snapshot_identity")
     pf = fh.project_arm("fh1", snap)
     if (
-        pf.get("version") != "perf-2"
+        pf.get("version") not in perf.LIVE_VERSIONS
         or not op.number(pf.get("lambda"))
         or pf["lambda"] <= 0
         or (rec.get("fh1") or {}).get("lambda_perf") != pf["lambda"]
@@ -217,7 +219,7 @@ def predict(res, verdict, model, at, event):
         or str(gi.get("bo")).lower() not in ("1", "bo1")
         or str(g.get("scope")) != "1"
         or str(gi.get("scope")) != "1"
-        or g.get("projection_source") not in ("perf-2", "perf-2-bo3")
+        or g.get("projection_source") not in perf.LIVE_VERSIONS + perf.LIVE_VERSIONS_BO3
         or g.get("prop") not in ("kills", "hs")
         or gi.get("prop") != g["prop"]
         or gi.get("line") != g.get("line")

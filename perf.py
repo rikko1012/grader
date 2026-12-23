@@ -15,6 +15,8 @@ Missing data stays missing: no history -> the shrinkage target alone, and the re
 import math
 
 VERSION = "perf-3"
+LIVE_VERSIONS = ("perf-3", "perf-2")              # same projection; the recorders in forecast_feedback/ accept either name
+LIVE_VERSIONS_BO3 = ("perf-3-bo3", "perf-2-bo3")
 # perf-3 (2026-12-22): settled P1 spread calibration (fit on train_p1.csv n=6,974, verified on holdout_p1.csv n=2,665):
 # - hs|12 c 1.264 -> 2.425: holdout log-loss -0.00390 (0.69657 -> 0.69267), ECE 0.0474 -> 0.0120, >=57.7% hit 52.8% -> 66.7%
 # - kills|12 c 1.457 -> 3.500: holdout log-loss -0.00847 (0.70381 -> 0.69534), ECE 0.0529 -> 0.0228
