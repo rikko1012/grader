@@ -2,6 +2,7 @@
 app-live.js, app-first.html). WebKit with the iPhone app's user agent and the real Handler over the local fixture; nothing leaves this
 computer. "Closing the app" keeps what a phone keeps (localStorage and cookies) and loses what it loses (sessionStorage)."""
 import json
+import re
 
 import pytest
 
@@ -348,7 +349,7 @@ class Boards:
     """what the page asks for its boards and what it gets: .asked = [(sport, held mark)]; .rows(doc) may change an answer; .mode"""
 
     def __init__(self, clock=True):
-        self.asked, self.mode, self.change, self.clock = [], "ok", None, clock
+        self.asked, self.mode, self.change, self.clock, self.held = [], "ok", None, clock, []
 
     def __call__(self, p):
         if self.clock:
@@ -361,6 +362,8 @@ class Boards:
         q = route.request
         mark = q.headers.get("if-none-match")
         self.asked.append((q.url.rpartition("sport=")[2] if "sport=" in q.url else "cs2", mark))
+        if self.mode == "slow":                                               # it takes the question and does not answer
+            return self.held.append(route)
         if self.mode == "lost":
             return route.abort("connectionrefused")
         if self.mode == "gate":                                               # the proxy in front of a server that is not there
@@ -460,6 +463,42 @@ def test_a_server_that_answers_with_an_error_is_not_offline(phone):
     b.mode = "busy"
     minutes(p, 1.5)
     assert len(b.asked) > 1 and "Offline" not in p.evaluate(LINE)             # the page's own words for that, as on the site
+
+
+def seconds(p, n, step=3):
+    for _ in range(n // step):
+        p.clock.fast_forward(step * 1000)
+        p.wait_for_timeout(90)
+
+
+@pytest.mark.parametrize("how", ["slow", "lost"])
+def test_it_never_asks_a_struggling_server_for_more_than_the_page_itself(phone, monkeypatch, how):
+    """five minutes with a server that takes every question for a board and does not answer, and five with one that loses them while every
+    small answer still comes: the same page without the app's parts (SCOUT_APP_FEEL=0) is the measure"""
+    asked, seen = {}, []
+    for feel in ("0", "1"):
+        monkeypatch.setenv("SCOUT_APP_FEEL", feel)
+        b = Boards()
+        p = phone("/#/board?sport=nba", setup=b)
+        quiet(p, b, 1)
+        rows = p.evaluate(ROWS)
+        b.mode, b.asked = how, []
+        p.locator("#u-hub .h-refresh").first.dispatch_event("click")
+        for _ in range(20):
+            seconds(p, 15)
+            if feel == "1":
+                seen.append((p.evaluate(LINE), p.evaluate("(document.querySelector('.af-say') || {}).textContent || ''"), p.evaluate(ROWS) == rows))
+        asked[feel] = len(b.asked)
+        assert rows and not p.errors
+    assert 1 <= asked["1"] <= asked["0"], asked
+    assert all(same for _, _, same in seen)                                   # the lines never leave the screen
+    if how == "slow":                                                         # slow is not lost: nobody is told so, and lines that are minutes old say from when
+        assert not any("Offline" in line or say for line, say, _ in seen), seen
+        assert re.match(r"^Lines from \d+:\d\d\s[AP]M$", seen[-1][0]) and "Lines from" not in seen[0][0], seen
+        b.mode = "ok"
+        p.locator("#u-hub .h-refresh").first.dispatch_event("click")
+        p.wait_for_function(f"!{LINE}.startsWith('Lines from')")
+        assert p.evaluate(ROWS) == rows and not p.errors
 
 
 # ---------------------------------------------------------------- back from the background
