@@ -62,7 +62,7 @@ dialog.cs-sheet{--cs-ink:var(--pg-left,var(--sc-accent))}
 #u-hub .rx-body .cs-add>span{color:var(--cs-ink);background:color-mix(in srgb,var(--cs-ink) 17%,var(--sc-s1));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--cs-ink) 46%,transparent)}
 #u-hub .rx-body .cs-add[data-have]>span{color:var(--sc-good);background:color-mix(in srgb,var(--sc-good) 13%,var(--sc-s1));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-good) 40%,transparent)}
 #u-hub .rx-body .cs-add:disabled{opacity:1}
-#u-hub .rx-body .cs-add:disabled>span{color:var(--sc-muted);background:var(--sc-s2);box-shadow:none}
+#u-hub .rx-body .cs-add:is(:disabled,[data-wait])>span{color:var(--sc-muted);background:var(--sc-s2);box-shadow:none}
 
 #u-hub .rx-body .cs-tabs{display:flex;gap:6px;max-width:100%;margin:0;overflow-x:auto;overscroll-behavior-inline:contain;scrollbar-width:none}
 #u-hub .rx-body .cs-tabs::-webkit-scrollbar{display:none}

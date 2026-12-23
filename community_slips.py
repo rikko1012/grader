@@ -571,7 +571,8 @@ def _lines(srv, st, sports, now):
 
 def _leg_now(leg, lines, feeds_ok, now):
     """What changed about a shared leg: {} (nothing to say), started, closed, or moved with the line now. A board that cannot be read
-    says nothing; the start time saved at sharing always counts."""
+    says nothing; the start time saved at sharing always counts. wait: the app changed this line since the last full board, so its new row
+    is there to look at (nid) and is a pick only when the next full board has it."""
     if leg["lock"] <= now:
         return {"st": "started"}
     have = lines.get(leg["sport"])
@@ -588,7 +589,7 @@ def _leg_now(leg, lines, feeds_ok, now):
         return {"st": "closed"}
     if rec is None or state not in ("same", "moved"):
         return {}
-    oid = str((rec.get("offer") or {}).get("offer_id"))
+    oid, wait = str((rec.get("offer") or {}).get("offer_id")), False
     if leg["sport"] in LISTED and _row(have[0], leg["sport"], leg["app"], oid) is None:
         import workspace_listings as lists
         rec = lists.now_row(leg["sport"], leg["app"], oid)          # what the app lists in its place: the same prop, there to look at
@@ -598,6 +599,7 @@ def _leg_now(leg, lines, feeds_ok, now):
         if lock is not None and lock <= now:
             return {"st": "started"}
         oid, state = str(rec["offer"]["offer_id"]), "same" if float(rec["offer"]["line"]) == float(leg["line"]) else "moved"
+        wait = (_why_not(rec, leg["side"], now) or ("held",))[0] != "held"
     else:
         why = _why_not(rec, leg["side"], now)
         if why and why[0] != "held":            # a grade held for a moment takes no line off the board; adding it says so
@@ -607,6 +609,8 @@ def _leg_now(leg, lines, feeds_ok, now):
         out["nid"] = oid
     if state == "moved":
         out.update(st="moved", now=rec["offer"]["line"])
+    if wait:
+        out["wait"] = True
     return out
 
 
@@ -614,13 +618,13 @@ def _wire(st, sid, by, created, app, sports, legs, lines, feeds_ok, now, extra=N
     """One card as JSON text, kept until something on it changes. Never a member key."""
     import workspace_api as wa
     states = [_leg_now(l, lines, feeds_ok, now) for l in legs]
-    sig = (by, tuple((s.get("st"), s.get("now"), s.get("nid")) for s in states), tuple(sorted((extra or {}).items())))
+    sig = (by, tuple((s.get("st"), s.get("now"), s.get("nid"), s.get("wait")) for s in states), tuple(sorted((extra or {}).items())))
     kept = st.frags.get(sid)
     if kept and kept[0] == sig:
         return kept[1]
     doc = {"id": sid, "by": by, "at": _iso(created), "app": app, "app_label": wa.LABEL.get(app, app), "sports": sports,
            "legs": [{k: v for k, v in {**l, **s}.items() if k not in ("lock", "app")} for l, s in zip(legs, states)],
-           "open": sum(s.get("st") not in ("started", "closed") for s in states), **(extra or {})}
+           "open": sum(s.get("st") not in ("started", "closed") and not s.get("wait") for s in states), **(extra or {})}
     text = json.dumps(doc, separators=(",", ":"), ensure_ascii=False, default=str)
     st.frags[sid] = (sig, text)
     return text

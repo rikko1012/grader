@@ -102,7 +102,10 @@
      return el;
    }
    const isOn=(s,l)=>T.legs.some(x=>x.sport===l.sport&&x.book===s.app&&x.side===l.side&&(x.row_id===(l.nid||l.id)||x.row_id===l.id));
-   const openLegs=s=>s.legs.filter(l=>!['started','closed'].includes(l.st));
+   const openLegs=s=>s.legs.filter(l=>!['started','closed'].includes(l.st)), left=s=>openLegs(s).filter(l=>!isOn(s,l));      // left: to add
+   // l.wait: the app changed this line since the last full board. Its new line is there to look at and is a pick once the next board has it.
+   const changed=legs=>legs.map(l=>l.st==='moved'?l.player+' is now '+l.now:l.player+'’s line changed').join(', ')+
+     '. The new line'+(legs.length>1?'s':'')+' can be added after the next board update.';
    // The parts that change without a new card: time, likes, and whether its picks are on my slip.
    function sync(el,s){
      const put=(q,html)=>{const n=el.querySelector(q);if(n&&n.innerHTML!==html)n.innerHTML=html;return n;};
@@ -113,11 +116,12 @@
        like.setAttribute(like.tagName==='BUTTON'?'aria-label':'title',(like.tagName==='BUTTON'?'Like this slip':'Likes')+(n?', '+plural(n,'like'):''));
        if(like.tagName==='BUTTON')like.setAttribute('aria-pressed',String(on));
      }
-     const add=el.querySelector('[data-cs=add]'), open=openLegs(s);
+     const add=el.querySelector('[data-cs=add]'), open=openLegs(s), rest=left(s);
      if(add){
-       const have=open.length>0&&open.every(l=>isOn(s,l)), text=S.adding===s.id?'Adding':!open.length?'Every pick closed':have?'On your slip':'Add to my slip';
+       const have=open.length>0&&!rest.length, wait=rest.length>0&&rest.every(l=>l.wait),
+         text=S.adding===s.id?'Adding':!open.length?'Every pick closed':have?'On your slip':wait?(rest.length>1?'Lines':'Line')+' changed':'Add to my slip';
        put('[data-cs=add]>span',text);
-       add.disabled=!open.length||S.adding===s.id;add.toggleAttribute('data-have',have);
+       add.disabled=!open.length||S.adding===s.id;add.toggleAttribute('data-have',have);add.toggleAttribute('data-wait',wait);      // a tap says when they can be added
      }
    }
 
@@ -285,13 +289,15 @@
    }
    async function add(s){
      if(S.adding)return;
-     const open=openLegs(s);
-     if(open.length&&open.every(l=>isOn(s,l)))return actions['studio-open']('slip');
+     const rest=left(s);
+     if(!rest.length&&openLegs(s).length)return actions['studio-open']('slip');
+     if(rest.length&&rest.every(l=>l.wait))return C.say(changed(rest));
      S.adding=s.id;draw();
-     const done=[], moved=[], out=[], asked=new Set();let already=0;
+     const done=[], moved=[], out=[], later=[], asked=new Set(), no=new Map();let already=0;        // no: a reason -> the players it is true for
      try{
        for(const l of s.legs){
          const name=l.player;
+         if(l.wait){if(isOn(s,l))already++;else later.push(l);continue;}
          if(l.st==='started'){out.push(name+' has started');continue;}
          let r=null;
          try{r=await record(l,s.app,asked);}catch{/* said below */}
@@ -302,15 +308,18 @@
          const refused=C.addRefusal(r,l.side);
          if(refused){
            const twin=T.legs.some(x=>x.book===s.app&&x.sport===l.sport&&x.player_key===r.player.key);
-           out.push(twin?name+' is already on your slip with another pick':refused.replace(/\.$/,''));continue;
+           if(twin)out.push(name+' is already on your slip with another pick');
+           else{const text=refused.replace(/\.$/,'');no.set(text,[...(no.get(text)||[]),name]);}
+           continue;
          }
          if(!C.addLeg(r,l.side))continue;
          done.push(id);
          if(r.offer.line!==l.line)moved.push(name+' is now '+r.offer.line);
        }
      }finally{S.adding='';}
-     const said=[done.length?'Added '+plural(done.length,'pick')+' to your slip.':already&&!out.length?'These picks are on your slip already.':'Nothing was added.',
-       moved.length?moved.join(', ')+'.':'',out.length?(done.length?'Left out: ':'')+out.join(', ')+'.':''].filter(Boolean).join(' ');
+     for(const [text,names] of no)out.push(text+' ('+names.join(', ')+')');                       // each reason once
+     const said=[done.length?'Added '+plural(done.length,'pick')+' to your slip.':already&&!out.length&&!later.length?'These picks are on your slip already.':'Nothing was added.',
+       moved.length?moved.join(', ')+'.':'',out.length?(done.length?'Left out: ':'')+out.join(', ')+'.':'',later.length?changed(later):''].filter(Boolean).join(' ');
      C.say(said,done.length?()=>{for(const id of done)C.removeLeg(id);draw();}:undefined);
      draw();
    }
@@ -318,6 +327,7 @@
      const l=s.legs[i];if(!l)return;
      let r=null;
      try{r=await record(l,s.app);}catch{}
+     if(!r&&l.wait)return C.say(changed([l]));
      if(!r)return C.say(l.player+(l.st==='started'?' has started.':known(l.sport)?' is off the board now.':' could not be read just now. Try again.'));
      env.openCard([l.sport,s.app,r.offer.offer_id].join('|'),'overview');
    }

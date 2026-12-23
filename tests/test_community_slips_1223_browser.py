@@ -277,6 +277,99 @@ def test_no_frame_around_a_sheets_title(request, site, engine):
         c.close()
 
 
+def toast(p):
+    p.wait_for_function("[...document.querySelectorAll('.u-toast')].some(t => t.textContent.trim())")
+    return " ".join(" ".join(t.split()) for t in p.locator(".u-toast").all_inner_texts() if t.strip())
+
+
+def app_changed(p, monkeypatch, *names):
+    """The app has these players one higher since the last full board: members' board has that row to look at only (workspace_listings), and
+    the server says so about a shared pick. On NBA and NFL this is every moved line until the next full board."""
+    real = cs._leg_now
+
+    def leg_now(leg, *a):
+        return {"st": "moved", "now": leg["line"] + 1, "nid": "i-" + leg["player"], "wait": True} if leg["player"] in names else real(leg, *a)
+
+    def board(route):
+        r = route.fetch()
+        d = r.json()
+        for x in list(d["records"]):
+            if x["player"]["name"] in names and x["offer"]["platform"] == "underdog":
+                y = json.loads(json.dumps(x))
+                y["offer"].update(offer_id="i-" + x["player"]["name"], line=x["offer"]["line"] + 1)
+                y.update(key=y["key"] + "-i", inventory_only=True, research_only=True, slip_ok=False)
+                d["records"][d["records"].index(x)] = y
+        route.fulfill(response=r, body=json.dumps(d))
+    monkeypatch.setattr(cs, "_leg_now", leg_now)
+    cs._state().feed = None
+    p.route("**/api/upgrade/board*", board)
+    p.reload()
+    p.wait_for_selector(ROW)
+    p.wait_for_function("!!window.ScoutV3 && !!document.querySelector('.rx-bar')")
+
+
+def test_a_slip_whose_lines_the_app_changed_says_when_they_can_be_added(browser, site, monkeypatch):
+    sid = seed(site, "u1", "vargo", "orlo")
+    c, p = open_as(browser, site, "ben", ua=APP)
+    try:
+        app_changed(p, monkeypatch, "vargo", "orlo")
+        select_view(p, "community")
+        card = p.locator(f".cs-card[data-slip='{sid}']")
+        card.wait_for()
+        words = card.inner_text()
+        assert "now 39.5" in words and "now 34.5" in words and "Lines changed" in words
+        assert "Add to my slip" not in words and "closed" not in words and "Off the board" not in words
+        fits(p, "changed lines")
+        card.locator("[data-cs=add]").click()
+        assert toast(p) == "vargo is now 39.5, orlo is now 34.5. The new lines can be added after the next board update."
+        shot(p, "changed-lines")
+        card.locator("[data-cs=leg]").first.click()                                             # the pick itself still opens its line of now
+        p.locator("#hub-card:visible").wait_for()
+        assert "39.5" in p.locator("#hub-card").inner_text() and not p.errors
+    finally:
+        c.close()
+
+
+def test_a_slip_with_one_changed_line_adds_the_others(browser, site, monkeypatch):
+    sid = seed(site, "u1", "vargo", "orlo")
+    c, p = open_as(browser, site, "ben", ua=APP)
+    try:
+        app_changed(p, monkeypatch, "vargo")
+        select_view(p, "community")
+        button = p.locator(f".cs-card[data-slip='{sid}'] [data-cs=add]")
+        button.get_by_text("Add to my slip", exact=True).click()
+        assert toast(p).startswith("Added 1 pick to your slip. vargo is now 39.5. The new line can be added after the next board update.")
+        shot(p, "one-changed-line")
+        assert button.inner_text().strip() == "Line changed"                                    # the pick left cannot be added now: no button that refuses
+        open_slip(p)
+        assert p.locator("#hub-studio-body .u-leg").count() == 1 and not p.errors
+    finally:
+        c.close()
+
+
+def test_held_grades_say_so_once_and_the_lines_stay_on_the_board(browser, site):
+    sid = seed(site, "u1", "vargo", "orlo")
+    for n in ("vargo", "orlo"):
+        site.by(n).update(hltv_retry=True)
+    server._GB.clear()
+    server._RESULTS.clear()
+    st = cs._state()
+    st.feed = None
+    st.lines.clear()
+    c, p = open_as(browser, site, "ben", ua=APP)
+    try:
+        select_view(p, "community")
+        card = p.locator(f".cs-card[data-slip='{sid}']")
+        card.wait_for()
+        assert "Off the board" not in card.inner_text() and "Every pick closed" not in card.inner_text()
+        card.get_by_text("Add to my slip", exact=True).click()
+        assert toast(p) == "Nothing was added. The grade on this line is held (vargo, orlo)."
+        shot(p, "held")
+        assert not p.errors
+    finally:
+        c.close()
+
+
 def test_the_page_asks_again_only_while_it_is_on_screen(browser, site):
     seed(site, "u1", "vargo", "orlo")
     c, p = open_as(browser, site, "ben")
