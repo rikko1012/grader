@@ -361,6 +361,7 @@
    const data=k=>cache.get(k)?.data;
    const state=k=>pending.has(k)?'loading':cache.get(k)?.error?'error':data(k)?'ready':'idle';
    const archive=()=>data('research-index?sport='+encodeURIComponent(activeSp()));
+   const archiveFor=sp=>data('research-index?sport='+encodeURIComponent(sp));
    function request(path,ttl,force=false){
      if(pending.has(path)||(!force&&(cache.get(path)?.retry||0)>Date.now()))return;
      pending.add(path);queue.push({path,ttl});pump();
@@ -893,22 +894,47 @@
      if(!list.length)return noLines();
      fetchTeam();
      if(H.sport!=='all')request('research-index?sport='+encodeURIComponent(H.sport),300000);
+     else{
+       const seenSp=new Set();
+       for(const r of list.slice(page*32,(page+1)*32)){
+         if(r.sport&&!seenSp.has(r.sport)&&allowed().includes(r.sport)){
+           seenSp.add(r.sport);
+           if(seenSp.size<=4)request('research-index?sport='+encodeURIComponent(r.sport),300000);
+         }
+       }
+     }
      const sort=(k,t)=>button('order',e(t)+(f.order===k?(f.asc?' ↑':' ↓'):' ↕'),k);
      const headers=['Player','Market','Line','Model',sort('book','Fair'),sort('team','Team'),sort('avg','Avg L10'),sort('diff','Diff'),sort('pct','Diff %'),sort('streak','Run'),'L5','L10',sort('l15','L15'),'L20','H2H','Season',sort('versus','L10 vs BE'),'Allowed'];
-     const cats=H.sport==='all'?null:archive();
-     const rankMap=cats?D.clubIndex(cats):()=>null;
+     const rankBySport=new Map();
+     const getRank=r=>{
+       const c=H.sport==='all'?archiveFor(r.sport):archive();
+       if(!c)return null;
+       let fn=rankBySport.get(r.sport);
+       if(!fn){fn=D.clubIndex(c);rankBySport.set(r.sport,fn);}
+       const rk=fn(r);
+       return rk?[rk,c]:null;
+     };
      return head('Form at this line','Recent results at each offer, on the side the Grader chose.',
       sel('sortForm',f.order||'',[['','Board order'],...Object.entries(orderNames)],'Order form rows'))+
       paginate(list,rs=>table(headers,rs.map(r=>{
         const m=meta(r), s=m.side, name=['Over','Under'][['over','under'].indexOf(s)]||'', line=r.offer.line;
-        const rank=rankMap(r);
+        const rkPair=getRank(r), rank=rkPair?.[0], cats=rkPair?.[1];
+        const gLetter=M.grade(r,m.side,currentTime);
+        const gAttr=gLetter?' data-grade="'+e(gLetter[0])+'"':'';
         const state=(m.avg==null&&!m.streak?'rx-no-trend ':'')+(m.book==null&&m.team==null&&!rank&&m.versus==null?'rx-no-context':'');
-        return '<tr class="'+state+'"><td>'+player(r)+'</td><td>'+prop(r)+'</td><td>'+button('open',text(name+' '+line,r.offer.platform_label,r.offer.platform),key(r))+'</td>'+
-        '<td>'+formModel(r,m)+'</td><td>'+text(pct(m.book),m.be!=null?'BE '+pct(m.be):'')+'</td><td>'+pct(m.team)+'</td>'+
-        '<td>'+fix(m.avg)+'</td><td class="'+sign(m.diff)+'">'+plus(m.diff)+'</td><td class="'+sign(m.pct)+'">'+(m.pct!=null?plus(m.pct)+'%':'—')+'</td>'+
-        '<td>'+(m.streak?m.runSide+' ×'+m.streak:'—')+'</td>'+formWindows.map(x=>'<td>'+rate(r,x)+'</td>').join('')+
-        '<td class="'+sign(m.versus)+'">'+(m.versus!=null?plus(m.versus)+' pts':'—')+'</td><td>'+(rank?text('#'+rank[6]+' / '+rank[7],fix(rank[2])+' per '+cats.unit):'—')+'</td></tr>';
-      }).join(''),'rx-form'))+'<p class="rx-foot">Fair is the offered side’s market estimate after removing the margin. BE is the break-even rate for the listed two-pick entry. The comparison excludes pushes. Runs stop at a push. Diff compares the last 10 available results to this line. Historical percentages include pushes in the sample. Select one sport for opponent ranks.</p>';
+        const td=(cls,val)=>'<td'+(cls?' class="'+cls+'"':'')+'>'+val+'</td>';
+        return '<tr class="'+state+'"'+gAttr+'><td>'+player(r)+'</td><td>'+prop(r)+'</td><td>'+button('open',text(name+' '+line,r.offer.platform_label,r.offer.platform),key(r))+'</td>'+
+        '<td>'+formModel(r,m)+'</td>'+
+        td(m.book==null?'rx-empty-cell':'',m.book==null?'—':text(pct(m.book),m.be!=null?'BE '+pct(m.be):''))+
+        td(m.team==null?'rx-empty-cell':'',pct(m.team))+
+        td(m.avg==null?'rx-empty-cell':'',fix(m.avg))+
+        td((m.diff==null?'rx-empty-cell ':sign(m.diff)).trim(),plus(m.diff))+
+        td((m.pct==null?'rx-empty-cell ':sign(m.pct)).trim(),m.pct!=null?plus(m.pct)+'%':'—')+
+        td(!m.streak?'rx-empty-cell':'',m.streak?m.runSide+' ×'+m.streak:'—')+
+        formWindows.map(x=>{const rv=rate(r,x);return td(rv==='—'?'rx-empty-cell':'',rv);}).join('')+
+        td((m.versus==null?'rx-empty-cell ':sign(m.versus)).trim(),m.versus!=null?plus(m.versus)+' pts':'—')+
+        td(!rank?'rx-empty-cell':'',rank?text('#'+rank[6]+' / '+rank[7],fix(rank[2])+' per '+cats.unit):'—')+'</tr>';
+      }).join(''),'rx-form'))+'<p class="rx-foot">Fair is the offered side’s market estimate after removing the margin. BE is the break-even rate for the listed two-pick entry. The comparison excludes pushes. Runs stop at a push. Diff compares the last 10 available results to this line. Historical percentages include pushes in the sample.</p>';
    }
    function bookEnd(r,sd){
      const p=M.chance(r,sd,currentTime), v=M.entry(r,sd,currentTime), g=M.grade(r,sd,currentTime);
