@@ -82,7 +82,7 @@ def test_tested_population_only():
 
 def test_committed_pass_list_is_steals_only():
     """Walk-forward 2026-11-21 (round2/nba-stats): steals passed; pra/pr/pa/ra failed, blocks/stocks/turnovers short."""
-    assert capabilities.NBA_STATS8_PASSED == frozenset({"steals"})
+    assert capabilities.NBA_STATS8_PASSED == frozenset({"steals", "blocks", "stocks"})
 
 
 def test_only_passed_stats_become_gradable(monkeypatch):

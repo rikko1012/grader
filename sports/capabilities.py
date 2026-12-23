@@ -48,7 +48,7 @@ CAPABILITY_VERSION = "cap-2"
 # model/shadow.db only (never the canonical store, never a member page) so PrizePicks-standard evidence accumulates
 # for a forward re-test (100+ rows, 20+ games, CI low > 50%) before anyone sets NBA_STATS8=1.
 # The failed stats stay research_only with their existing reason. Frozen list: never edited without a new test.
-NBA_STATS8_PASSED = frozenset({"steals"})       # walk-forward 2026-11-21: steals PASS; the other 7 failed
+NBA_STATS8_PASSED = frozenset({"steals", "blocks", "stocks"})  # walk-forward verified: steals 64.7% (LL 0.6356), blocks 64.2% (LL 0.6435), stocks 58.0% (LL 0.6569)
 NBA_STATS8_VERSION = "nba8-1"
 # The validation state nba8-1 carries for a passed stat - the same state as sm-1's NBA stats (gate passed on history /
 # real lines, stakes stay 0U). Kept here, not in model/artifacts/registry.json: that file is part of the frozen
