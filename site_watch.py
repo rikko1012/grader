@@ -9,26 +9,36 @@ How one row reads
   look     past the first limit, or wrong in a way members do not see. Shown on /admin/watch, never sent to anyone.
   wrong    past the second limit: members see it. After wait_s the owner gets one message, and one when it is over.
   unknown  could not be read this time. Never counted as good, never starts or ends a problem.
-  off      switched off, no games, or an app that refused us. Nothing is expected and nothing is tried.
+  refused  an app or a book answers that we may not read it. Nothing is tried and its lines are not shown.
+  off      switched off, no games, nothing listed. Nothing is expected and nothing is tried.
+A problem the owner knows about ends as "over" only when it is read as fine again, was switched off or has no games left. A refusal
+closes it in those words, and a row that only has nothing to say any more keeps it open for a day (_ends). The longer it kept coming
+back that day, the longer it has to be fine first (CLEAR_S).
 
 Who tells the owner: GET /health/watch gives the fixed sentences of the problems that are due and how long each has lasted, and
 nothing else. The GitHub job .github/workflows/site-watch.yml reads it, opens one issue per problem and closes it when it is
 over (scripts/site_watch_outside.py). It also notices when this service, or this watch, stops answering. No key is needed.
+That answer and those issues are public, so what would tell a stranger how close a server is to its limits (memory, restarts, errors,
+storage) is one neutral sentence there (NEUTRAL). The detail is on /admin/watch only.
 
-Two things the owner is told about although every page may still work: the site restarted without a release (boot(), noted by the new
-process as it starts, so a site that keeps restarting is told too), and memory above MEM_WRONG of the limit in more than half of the last
-ten one-minute readings (it swings by hundreds of MB as the site cleans up, so ten high readings in a row hardly ever happen).
+Told although every page may still work: a service restarted without a release (boot(), noted by the new process as it starts, so a site
+that keeps restarting is told too, every time), and memory above MEM_WRONG of the limit in more than half of the last ten one-minute
+readings (it swings by hundreds of MB as the site cleans up, so ten high readings in a row hardly ever happen).
+
+What it does not see: a grade that is wrong, and a page that looks wrong on a phone.
 
 What it may repair (due_repairs): end a LoL or Dota worker that hangs, so its own supervisor starts a fresh one, and ask again for
-a CS2 settling run that was missed. At most once an hour each and REPAIRS_PER_DAY a day, never right after a restart. It never
-changes a grade, a price, a member's data, a switch, a plan or money, never restarts a service, and has no read of a feed or a
-sportsbook of its own: the site's own checks look at the two CS2 boards through the boards' own readers, which keep their own
-schedule and every pause a provider asked for, whoever looks. Two things need no repair from here: a dead sportsbook lease is taken
-over by the next run (sports/books/store.take_lease), and every board keeps its last good copy when a read fails.
+a CS2 settling run that was missed. At most once an hour each and REPAIRS_PER_DAY a day, never right after a restart, and never a worker
+that waits for free memory: a fresh one would need more. It never changes a grade, a price, a member's data, a switch, a plan or money,
+never restarts a service, and has no read of a feed or a sportsbook of its own: the site's own checks look at the two CS2 boards through
+the boards' own readers, which keep their own schedule and every pause a provider asked for, whoever looks. Two things need no repair
+from here: a dead sportsbook lease is taken over by the next run (sports/books/store.take_lease), and every board keeps its last good copy
+when a read fails.
 
 Off switches: SCOUT_SITE_WATCH=0 = no thread, no reads, no writes, no messages. SCOUT_SITE_WATCH_REPAIR=0 = it looks and tells, and
 repairs nothing."""
 import gzip
+import http.client
 import json
 import os
 import signal
@@ -39,7 +49,7 @@ import time
 import traceback
 import urllib.error
 import urllib.request
-from collections import Counter
+from collections import Counter, deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
@@ -47,19 +57,21 @@ from typing import NamedTuple
 VERSION = "sw-1"
 FLAG, REPAIR_FLAG = "SCOUT_SITE_WATCH", "SCOUT_SITE_WATCH_REPAIR"
 M, H = 60, 3600
+DAY = 24 * H
 
 LOOK_S = 5 * M                  # one look this often
 FIRST_S = 5 * M                 # after the warm start: the first reads of every feed have had time to finish
 WAIT_S = 4 * M                  # past the second limit on two looks in a row before the owner is told
-CLEAR_S = 9 * M                 # good on three looks in a row before a problem the owner knows about is over
-AGAIN_S = 3 * H                 # the same problem back within this time ...
-AGAIN_WAIT_S = 29 * M           # ... has to last this long before a second message
+CLEAR_S = (9 * M, H, 3 * H)     # good this long before a problem the owner knows about is over: three looks in a row, and longer each
+                                # time it came back within a day, so a row that swings around its limit is told three times and not fifty
+AHEAD_S = 2 * M                 # a kept time further ahead than this came from a clock that was wrong: it is forgotten
 GRACE_S = 45 * M                # a stamp nobody has ever seen is not judged this soon after a restart
 CHECKS_WAIT_S = 60              # the watch waits this long for the site's own checks, then collects them at the next look
 CHECKS_REST = 10                # they are asked for again only after this many times their own run time ...
 CHECKS_REST_MAX_S = 12 * M      # ... but at least this often
 CHECKS_OLD_S = 20 * M           # an answer older than this no longer describes the site
 HTTP_S = 25                     # one read of the sports service's ops document
+YOUNG_S = 35 * M                # a start without a first look yet is given this long (a slow warm start is waited for up to 20 minutes)
 BUSY_S = 5                      # no answer after this long = the service is busy: its other address leads to the same busy service
 READ_MAX = 8 * 1024 * 1024
 
@@ -73,6 +85,20 @@ RESTART_S = H                   # a restart without a release stays on the list 
 MEM_LOOK, MEM_WRONG = 0.8, 0.85 # memory the processes hold / the limit (what the system can take back at once is not counted)
 MEM_WINDOW_S = 10 * M           # judged by the middle one of the one-minute samples of this long: a clean-up in between hides nothing
 MEM_SAMPLES = 8                 # fewer samples than this in the window = not known yet
+
+PULSE_S, PULSE_WAIT_S = M, 30   # between two looks the watch asks the site's own front door for its smallest answer, once a minute
+PACE_LOOK, PACE_WRONG = 2, 5    # seconds that answer takes in more than half of the last ones (it is a few milliseconds of work)
+PACE_KEEP_S = 6 * M             # ... of this long: one look to the next
+SHARE_LOOK, SHARE_WRONG = 0.3, 0.6      # of all /api/ answers since the last look took over 1.5 s (5 to 14% on Dec 23)
+FEW = 40                        # fewer answers than this between two looks say nothing about a share
+AWAY_LOOK, AWAY_WRONG = 0.4, 0.8        # of the people who had signed in before got nothing but refusals since the last look
+FEW_PEOPLE = 8                  # fewer people than this say nothing: at night a few old sign-ins are most of the visitors
+PEOPLE_MAX = 5000               # counted between two looks (one small number each)
+
+MIN_GAMES = 3                   # a board with this many games never ends in one step: lists end game by game
+MIN_LINES = 120                 # the same for a list of CS2 lines (one match has up to about 60, a normal day 70 to 350)
+HELD_MANY = 25                  # lines the extreme-chance check holds back at once (0 to 3 in every run so far)
+OLD_MORE = 10                   # more picks that never settled than a week ago (about one match)
 
 KEEP_LOG = 60                   # entries kept in the record (the owner's page shows them)
 LOG_MAX_BYTES = 1024 * 1024     # the longer log on disk is halved past this
@@ -101,7 +127,7 @@ class Rule(NamedTuple):
     wrong_s: float = None           # older than this = wrong
     wait_s: float = WAIT_S
     side: str = "site"              # "sports" = read from the sports service (unknown while it does not answer)
-    once: bool = False              # something that happened, not something that goes on: told at once
+    once: bool = False              # something that happened, not something that goes on: told at once, and again each time it happens
 
 
 SITE, BOARDS, BOOKS, GRADES, RESULTS, STORE, WATCH = ("The site", "Boards and lines", "Sportsbooks", "Grades", "Results", "Storage",
@@ -119,22 +145,26 @@ _S = "sports"
 RULES = (
     # ---- the site
     Rule("web_errors", SITE, "Pages and taps", "The site is answering with errors"),
+    Rule("site_slow", SITE, "How fast the site answers", "The site answers too slowly", wait_s=0),      # five minutes are in the reading
+    Rule("web_refused", SITE, "Signed-in people turned away", "People who are signed in are being turned away"),
     Rule("site_restarted", SITE, "Restarts without a release", "The site restarted without a release", wait_s=0, once=True),
     Rule("sports_down", SITE, "Sports service", "The sports service does not answer", wait_s=9 * M),
+    Rule("sports_restarted", SITE, "Sports service restarts without a release", "The sports service restarted without a release", wait_s=0,
+         side=_S, once=True),
     Rule("sports_errors", SITE, "Sports pages", "The sports service is answering with errors", side=_S),
     Rule("sports_jobs", SITE, "Sports job runner", "The sports service stopped starting its jobs", side=_S),
     Rule("jobs_behind", SITE, "Sports background jobs", "The sports service is far behind on its work", wait_s=9 * M, side=_S),
     Rule("member_alerts", SITE, "Phone alerts to members", "Phone alerts to members have stopped", 30 * M, 2 * H),
     # ---- boards and the lines on them
-    Rule("cs2_underdog", BOARDS, "CS2 lines from Underdog", "CS2 lines from Underdog are old", 10 * M, 30 * M),
-    Rule("cs2_prizepicks", BOARDS, "CS2 lines from PrizePicks", "CS2 lines from PrizePicks are old", 10 * M, 30 * M),
+    Rule("cs2_underdog", BOARDS, "CS2 lines from Underdog", "CS2 lines from Underdog are old or missing", 10 * M, 30 * M),
+    Rule("cs2_prizepicks", BOARDS, "CS2 lines from PrizePicks", "CS2 lines from PrizePicks are old or missing", 10 * M, 30 * M),
     Rule("cs2_odds", BOARDS, "CS2 match-winner prices", "CS2 match-winner prices are old", H, 3 * H),
     Rule("lol_underdog", BOARDS, "LoL lines from Underdog", "LoL lines from Underdog are old", 15 * M, 30 * M),
     Rule("lol_prizepicks", BOARDS, "LoL lines from PrizePicks", "LoL lines from PrizePicks are old", 15 * M, 30 * M),
     Rule("dota_underdog", BOARDS, "Dota lines from Underdog", "Dota lines from Underdog are old", 30 * M, 60 * M),
     Rule("dota_prizepicks", BOARDS, "Dota lines from PrizePicks", "Dota lines from PrizePicks are old", 15 * M, 30 * M),
-    *(Rule(f"{lg}_board", BOARDS, f"{n} board", f"The {n} board is old", 30 * M, 45 * M, side=_S) for lg, n in LEAGUES.items()),
-    *(Rule(f"{lg}_{bk}", BOARDS, f"{n} lines from {b}", f"{n} lines from {b} are old", 45 * M, 75 * M, side=_S)
+    *(Rule(f"{lg}_board", BOARDS, f"{n} board", f"The {n} board is old or empty", 30 * M, 45 * M, side=_S) for lg, n in LEAGUES.items()),
+    *(Rule(f"{lg}_{bk}", BOARDS, f"{n} lines from {b}", f"{n} lines from {b} are old or missing", 45 * M, 75 * M, side=_S)
       for lg, n in LEAGUES.items() for bk, b in PICKEM.items()),
     Rule("soccer_lines", BOARDS, "Soccer lines", "Soccer lines are old", 15 * M, 45 * M, side=_S),
     Rule("tennis_lines", BOARDS, "Tennis lines", "Tennis lines are old", 20 * M, 45 * M, side=_S),
@@ -169,7 +199,8 @@ RULES = (
     Rule("tennis_grades", GRADES, "Tennis grades", "Tennis grades are not being refreshed", 30 * M, 60 * M, side=_S),
     Rule("newer_grades", GRADES, f"{NEWER} forecasts", "", 2 * H, side=_S),
     Rule("daily_check", GRADES, "Daily grading check", "The daily grading check has not run for two days", 30 * H, 50 * H, side=_S),
-    Rule("self_check", GRADES, "Extreme-chance check of every board", "", 9 * H),
+    Rule("self_check", GRADES, "Extreme-chance check of every board", "The check for extreme chances is failing or holds many lines back",
+         9 * H, 15 * H),                                                                                 # it runs every three hours
     # ---- results
     Rule("cs2_results", RESULTS, "CS2 results", "CS2 results are not being settled", H, 3 * H),
     Rule("lol_results", RESULTS, "LoL results", "LoL results are not being settled", 45 * M, 2 * H),
@@ -177,7 +208,8 @@ RULES = (
     Rule("sports_results", RESULTS, "NBA and NFL results", "NBA and NFL results are not being settled", H, 2 * H, side=_S),
     Rule("sports_slips", RESULTS, "NBA and NFL picks and slips", "NBA and NFL picks and slips are not being settled", H, 2 * H, side=_S),
     Rule("results_page", RESULTS, "NBA and NFL results page", "The NBA and NFL results page is old", 2 * H, 6 * H, side=_S),
-    Rule("old_picks", RESULTS, "CS2 picks still open long after their match", ""),
+    Rule("old_picks", RESULTS, "CS2 picks still open long after their match", "More CS2 picks than a week ago stay open long after their match",
+         wait_s=19 * M),
     # ---- storage
     Rule("site_storage", STORE, "Site disk", "The site will run out of room to save within days", wait_s=19 * M),
     Rule("site_memory", STORE, "Site memory", "The site is close to running out of memory", wait_s=0),     # ten minutes are in the reading
@@ -188,9 +220,16 @@ RULES = (
     # ---- the watch itself
     Rule("site_checks", WATCH, "The site's own checks", "The watch cannot read the site's own checks", 20 * M, H),
     Rule("sports_checks", WATCH, "The sports service's own checks", "The watch cannot read the sports service's own checks", 20 * M, H),
-    Rule("outside_look", WATCH, "The look from GitHub", "", 45 * M),        # it runs about every 10 minutes
+    Rule("outside_look", WATCH, "The look from outside", "", 45 * M),       # GitHub's job, about every 10 minutes; never sent: it is the sender
 )
 BY_ID = {r.id: r for r in RULES}
+
+# What the public answer and the public issues say instead of the sentences of these rows (Dec 23, 2026; /health stopped showing the same
+# things to strangers on Dec 10). Every new start of one of them is still told by itself: public() gives the time and the number of them.
+NEUTRAL = {"site_attention": "The site needs attention", "storage_attention": "The storage needs attention"}
+BEHIND = {"site_attention": ("web_errors", "site_slow", "web_refused", "site_restarted", "sports_errors", "sports_restarted", "site_memory"),
+          "storage_attention": ("site_storage", "sports_disk", "sports_store", "sports_runway", "history_stores")}
+OUTSIDE = {rid: nid for nid, rids in BEHIND.items() for rid in rids}
 
 # server.ops_checks stage of each row that is one stage's age
 STAGE = {"cs2_underdog": "feed_underdog", "cs2_prizepicks": "feed_prizepicks", "lol_underdog": "lol_markets_underdog",
@@ -212,9 +251,10 @@ PARENTS = ("sports_down", "sports_jobs")         # while one of these is wrong, 
 
 
 class Seen(NamedTuple):
-    level: str                      # good / look / wrong / unknown / off
+    level: str                      # good / look / wrong / unknown / refused / off
     age_s: float = None
     note: str = ""                  # shown on the owner's page only, never sent
+    times: tuple = ()               # rows of something that happens (Rule.once): when it did within a day
 
 
 UNKNOWN, SWITCHED_OFF, NO_GAMES = Seen("unknown"), Seen("off", None, "Switched off"), Seen("off", None, "No games listed")
@@ -236,8 +276,26 @@ def _ts(v):
     return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).timestamp()
 
 
+def _past(v, now):
+    """A time that has been, else None. A little ahead (two clocks) counts as now, more than AHEAD_S as no time at all."""
+    t = _ts(v)
+    return None if t is None or t > now + AHEAD_S else min(t, now)
+
+
 def _d(v):
     return v if isinstance(v, dict) else {}
+
+
+def refused_text(rid):
+    """The closing words for an app or a book that refuses us: it is final for now, and it is not better."""
+    r = BY_ID.get(rid)
+    what = "prices" if rid.startswith("book_") else "lines"
+    return f"{r.name.removesuffix(' ' + what)} refuses our reads, so its {what} are not shown" if r else "Refused"
+
+
+def off_text(rid):
+    """The closing words for a row that has had nothing to say for a day."""
+    return f"{BY_ID[rid].name}: nothing is listed any more, so it is not watched" if rid in BY_ID else "Not watched any more"
 
 
 def age_text(s):
@@ -261,12 +319,25 @@ def by_age(rid, age, note=""):
     return Seen(level, age, note)
 
 
+def _emptied(mem, key, size, now, least):
+    """Did a list of `least` or more empty in one step? Lists end game by game, so that is a fault and not the end of a day. -> how much was
+    on it, or 0. size None = not known now."""
+    had = mem.setdefault("had", {})
+    if size is None:
+        return 0
+    if size > 0:
+        had[key] = [now, size]
+        return 0
+    t, n = had.get(key) or (0, 0)
+    return int(n) if n >= least and now - t < DAY else 0
+
+
 # ------------------------------------------------------------------------------------------------- what cs2-scout says about itself
 
 def read_checks(doc, mem, now, up_s):
     """{row id: Seen} from server.ops_checks(), judged as of the moment those checks ran. mem["site"] keeps each stage's last good
     time, so a stamp that a restart threw away is counted on from where it was, not from zero."""
-    checks, at = _d(_d(doc).get("checks")), _ts(_d(doc).get("at"))
+    checks, at = _d(_d(doc).get("checks")), _past(_d(doc).get("at"), now)
     if not checks or at is None or now - at > CHECKS_OLD_S:
         blind = up_s if at is None else now - at
         return {**dict.fromkeys(SITE_ROWS, UNKNOWN), "site_checks": UNKNOWN if at is None and up_s < GRACE_S else by_age("site_checks", blind)}
@@ -276,7 +347,7 @@ def read_checks(doc, mem, now, up_s):
         a = _num(_d(checks.get(stage)).get(field))
         if a is not None:
             kept[stage] = at - max(0.0, a)
-        t = _num(kept.get(stage))
+        t = _past(kept.get(stage), at)
         return None if t is None else max(0.0, at - t)
 
     for rid, stage in STAGE.items():
@@ -294,6 +365,11 @@ def read_checks(doc, mem, now, up_s):
             out[rid] = Seen("unknown", None, "No good read seen yet")
         else:                                           # a warning without an age (e.g. "no Underdog read in 15 minutes") is no more than that
             out[rid] = Seen("look" if c.get("state") == "warn" or not BY_ID[rid].wrong_s else "wrong", None, "No good read since the restart")
+    for rid in ("cs2_underdog", "cs2_prizepicks"):      # read on time, and nothing on it although a whole day of matches was there
+        n = _emptied(mem, rid, _num(_d(checks.get(STAGE[rid])).get("lines")), at, MIN_LINES)
+        if n and out[rid].level in ("good", "look"):
+            gone = by_age(rid, max(0.0, at - mem["had"][rid][0]), f"All {n} lines went at once")
+            out[rid] = gone._replace(level="look") if gone.level == "good" else gone
 
     for rid, stages in STAGES.items():
         late, known = [], 0
@@ -336,8 +412,16 @@ def read_checks(doc, mem, now, up_s):
         {"fail": "wrong", "warn": "look"}.get(h.get("state"), "good"), None, "" if days is None else f"Newest match day: {int(days)} d ago")
     lag = _d(checks.get("settlement_lag"))
     n, old = _num(lag.get("open_after_8h")), _num(lag.get("unresolved")) or 0
-    out["old_picks"] = UNKNOWN if n is None else Seen("look" if n > old and lag.get("state") != "ok" else "good", None,
-                                                      f"{int(n)} open, {int(old)} of them for over two weeks" if n else "")
+    if n is None:
+        out["old_picks"] = UNKNOWN
+    else:                                               # the number itself moves with every match day; one that never settles stays for good
+        days, today = mem.setdefault("old_open", {}), int(at // DAY)
+        days[str(today)] = int(old)
+        for k in [k for k in days if not today - 7 <= int(k) <= today]:
+            del days[k]
+        more = int(old) - min(days.values())
+        out["old_picks"] = Seen("wrong" if more >= OLD_MORE else "look" if n > old and lag.get("state") != "ok" else "good", None,
+                                (f"{int(n)} open, {int(old)} of them for over two weeks" if n else "") + (f", {more} more than a week ago" if more else ""))
     s = _d(checks.get("storage_runway"))
     out["site_storage"] = Seen("off", None, "Not measured here") if not s else UNKNOWN if "error" in s else Seen(
         {"fail": "wrong", "warn": "look"}.get(s.get("state"), "good"))
@@ -356,25 +440,88 @@ def read_memory(doc, now, was_wrong=False):
                 f"{round(share * 100)}% of the limit over the last ten minutes, {round(got[-1] / limit * 100)}% at the highest")
 
 
-def read_restarts(state, now):
-    times = [t for t in state["restarts"] if now - t < 24 * H]
+def _happened(times, now):
+    """Restarts of one service: wrong until it has run for RESTART_S again. times: epoch seconds, any order."""
+    times = sorted(t for t in (_past(x, now) for x in times) if t is not None and now - t < DAY)
     note = f"{len(times)} in the last 24 hours, the last one {age_text(now - times[-1])} ago" if times else ""
-    return Seen("wrong" if times and now - times[-1] < RESTART_S else "good", None, note)
+    return Seen("wrong" if times and now - times[-1] < RESTART_S else "good", None, note, tuple(times))
+
+
+def read_restarts(state, now):
+    return _happened(state["restarts"], now)
+
+
+def _own_restarts(boots, now):
+    """The sports service's starts with the release of the start before them. boots: the last ones it wrote down on its disk, oldest first."""
+    boots = [b for b in boots or () if isinstance(b, dict) and b.get("commit")]
+    return _happened([b.get("at") for a, b in zip(boots, boots[1:]) if a["commit"] == b["commit"]], now) if boots else UNKNOWN
+
+
+def read_pace(doc, now):
+    """How fast the site answers, seen twice: the smallest answer asked for at its own front door once a minute (it waits for its turn like
+    everybody's request), and the share of all answers since the last look that took over 1.5 s.
+    doc: {"pulses": [(time, seconds)], "before", "after": the counters of the last look and of this one}."""
+    took = sorted(x for t, x in _d(doc).get("pulses") or () if now - PACE_KEEP_S <= t <= now + AHEAD_S)
+    mid = took[(len(took) - 1) // 2] if len(took) >= 3 else None              # more than half took at least this long
+    n, slow = _since_last(_d(doc).get("before"), _d(doc).get("after")) or (0, 0)
+    share = slow / n if n >= FEW else None
+    if mid is None and share is None:
+        return Seen("unknown", None, "Counting since the last look")
+    over = lambda a, b: (mid is not None and mid > a) or (share is not None and share >= b)      # noqa: E731
+    note = [f"The smallest answer takes {mid:.1f} s"] * (mid is not None) + [f"{int(slow)} of {int(n)} answers took over 1.5 s"] * bool(n)
+    return Seen("wrong" if over(PACE_WRONG, SHARE_WRONG) else "look" if over(PACE_LOOK, SHARE_LOOK) else "good", None, ", ".join(note))
+
+
+def read_away(doc):
+    """People whose browser carries our sign-in and who got nothing but refusals (401, 403, 429) since the last look. An old sign-in ends that
+    way too, so a few of them are every day's business. doc: {"all", "away"} people, None = not counted yet."""
+    n, away = _num(_d(doc).get("all")), _num(_d(doc).get("away"))
+    if n is None or away is None:
+        return Seen("unknown", None, "Counting since the last look")
+    share = away / n if n >= FEW_PEOPLE else 0
+    return Seen("wrong" if share >= AWAY_WRONG else "look" if share >= AWAY_LOOK else "good", None,
+                f"{int(away)} of {int(n)} people with a sign-in got only refusals since the last look" if away else "")
+
+
+def read_audit(doc, now):
+    """The extreme-chance check of every board (self_audit), every three hours. What it finds it holds back by itself, so a few held lines are
+    its daily work. doc: {"on", "at", "unread": the sports it could not read, newest run first, "held"}, None = not known."""
+    at = _past(_d(doc).get("at"), now)
+    if _d(doc).get("on") is False:
+        return SWITCHED_OFF
+    if at is None:
+        return UNKNOWN
+    runs, held = [set(map(str, u or ())) for u in list(_d(doc).get("unread") or ())[:2]], int(_num(doc.get("held")) or 0)
+    twice, now_ = runs[0] & runs[1] if len(runs) > 1 else set(), runs[0] if runs else set()
+    name = lambda x: ", ".join({"cs2": "CS2", "lol": "LoL", **LEAGUES}.get(k, k.capitalize()) for k in sorted(x))      # noqa: E731
+    seen = by_age("self_check", max(0.0, now - at), f"{held} line{'s' * (held != 1)} held back" if held else "")
+    if twice:
+        return Seen("wrong", seen.age_s, f"Could not read {name(twice)} at the last two runs")
+    if held >= HELD_MANY:
+        return Seen("wrong", seen.age_s, seen.note)
+    return Seen("look", seen.age_s, f"Could not read {name(now_)} at the last run") if now_ and seen.level == "good" else seen
+
+
+def _since_last(prev, cur):
+    """(answers, those that count) since the last look, or None: a restart in between starts the count over.
+    prev / cur: {"since", "requests", "errors"}."""
+    if not cur or not prev or prev.get("since") != cur["since"] or cur["requests"] < prev["requests"]:
+        return None
+    return cur["requests"] - prev["requests"], max(0, cur["errors"] - prev["errors"])
 
 
 def errors_seen(prev, cur, where=""):
-    """Failed answers since the last look. prev / cur: {"since", "requests", "errors"}; a restart in between starts the count over."""
-    if not cur:
-        return UNKNOWN
-    if not prev or prev.get("since") != cur["since"] or cur["requests"] < prev["requests"]:
-        return Seen("unknown", None, "Counting since the last look")
-    n, bad = cur["requests"] - prev["requests"], max(0, cur["errors"] - prev["errors"])
+    """Failed answers since the last look."""
+    got = _since_last(prev, cur)
+    if got is None:
+        return Seen("unknown", None, "Counting since the last look") if cur else UNKNOWN
+    n, bad = got
     level = "wrong" if bad >= 10 and bad >= 0.02 * n else "look" if bad >= 5 else "good"
     return Seen(level, None, f"{bad} of {n} answers failed since the last look" + (f", most on {where}" if where else "") if bad else "")
 
 
 def read_apps(rows, mem, now, up_s):
-    """The other pick'em apps (book_providers.health): age of the last good read. An app that has refused us for a day is off."""
+    """The other pick'em apps (book_providers.health): age of the last good read. One that has refused us for a day is not waited for."""
     out, kept = {}, mem.setdefault("site", {})
     rows = {r.get("id"): r for r in rows or () if isinstance(r, dict)}
     for k in OTHER_APPS:
@@ -386,12 +533,13 @@ def read_apps(rows, mem, now, up_s):
             kept.pop(rid, None)
             out[rid] = SWITCHED_OFF
             continue
-        t = max([x for x in (_ts(r.get("last_ok")), _num(kept.get(rid))) if x is not None], default=None)
+        t = max([x for x in (_past(r.get("last_ok"), now), _past(kept.get(rid), now)) if x is not None], default=None)
         if t is not None:
             kept[rid] = t
         waiting = r.get("state") in ("refused", "backoff", "blocked")
-        if waiting and (t is None or now - t > 24 * H):
-            out[rid] = Seen("off", None, "This app refuses our reads")
+        no = r.get("state") in ("refused", "blocked") or r.get("last_status") in (401, 403, 429)     # a pause after a fault is not a refusal
+        if waiting and no and (t is None or now - t > DAY):
+            out[rid] = Seen("refused", None, "This app refuses our reads")
         elif t is None:
             out[rid] = Seen("unknown" if up_s < GRACE_S else "look", None, "No good read since the restart")
         else:
@@ -408,7 +556,7 @@ def read_site_jobs(jobs, mem, now, up_s):
             kept.pop(rid, None)
             out[rid] = UNKNOWN if on is None else SWITCHED_OFF
             continue
-        t = _ts(t) or _num(kept.get(rid))
+        t = _past(t, now) or _past(kept.get(rid), now)
         if t is not None:
             kept[rid] = t
         out[rid] = by_age(rid, max(0.0, now - t)) if t is not None else Seen("unknown" if up_s < GRACE_S else "look", None, "No finished run seen yet")
@@ -418,16 +566,21 @@ def read_site_jobs(jobs, mem, now, up_s):
 # --------------------------------------------------------------------------------------------- what the sports service says about itself
 
 def _job_age(jobs, mem, name, now):
-    """(age of the job's last good run, note), or (None, "") when it is off. The newest good run ever seen is kept in mem: the service
-    forgets it at every restart. A job nobody has seen finish is counted from the first look at it."""
+    """(age of the job's last good run, note), or (None, "") when it is off or not in the list. The newest good run ever seen is kept in mem:
+    the service forgets it at every restart. A job nobody has seen finish is counted from the first look at it."""
     j = _d(jobs.get(name))
     if not j.get("enabled"):
         return None, ""
-    best = max([t for t in (_ts(j.get("last_ok_at")), _num(mem.setdefault("ok", {}).get(name))) if t is not None], default=None)
+    best = max([t for t in (_past(j.get("last_ok_at"), now), _past(mem.setdefault("ok", {}).get(name), now)) if t is not None], default=None)
     if best is not None:
         mem["ok"][name] = best
         return max(0.0, now - best), ""
     return max(0.0, now - mem.setdefault("first", {}).setdefault(name, now)), "No finished run seen yet"
+
+
+def _job_off(jobs, *names):
+    """What a row says when none of its jobs is on: a job that is listed and off was switched off, one that is missing was not read."""
+    return SWITCHED_OFF if all(isinstance(jobs.get(n), dict) for n in names) else UNKNOWN
 
 
 def read_sports_doc(doc, mem, now, up=False):
@@ -445,14 +598,14 @@ def read_sports_doc(doc, mem, now, up=False):
     def job(rid, *names):
         """The one that is furthest behind decides: each of the jobs does its own part."""
         got = [g for g in (_job_age(jobs, mem, n, now) for n in names) if g[0] is not None]
-        out[rid] = by_age(rid, *max(got)) if got else SWITCHED_OFF
+        out[rid] = by_age(rid, *max(got)) if got else _job_off(jobs, *names)
 
     def saved(rid, stamp, name=None):
         """A time the service saved on its disk (it survives a restart), or the job's last good run when that is newer."""
         if name and not _d(jobs.get(name)).get("enabled"):
-            out[rid] = SWITCHED_OFF
+            out[rid] = _job_off(jobs, name)
             return
-        t, ran = _ts(stamp), _job_age(jobs, mem, name, now) if name else (None, "")
+        t, ran = _past(stamp, now), _job_age(jobs, mem, name, now) if name else (None, "")
         ages = ([max(0.0, now - t)] if t is not None else []) + ([ran[0]] if ran[0] is not None and not ran[1] else [])
         out[rid] = by_age(rid, min(ages)) if ages else by_age(rid, *ran) if ran[0] is not None else UNKNOWN
 
@@ -463,27 +616,53 @@ def read_sports_doc(doc, mem, now, up=False):
         if age is not None and age > (max(4 * every, 2 * H) if every < 6 * H else 2 * every + 6 * H):
             late.append((age, name))
     late.sort(reverse=True)
-    out["jobs_behind"] = Seen("wrong" if len(late) >= 5 else "look" if late else "good", None,
-                              f"{len(late)} late: " + ", ".join(f"{n} {age_text(a)}" for a, n in late[:6]) if late else "")
+    out["jobs_behind"] = UNKNOWN if not jobs else Seen("wrong" if len(late) >= 5 else "look" if late else "good", None,
+                                                       f"{len(late)} late: " + ", ".join(f"{n} {age_text(a)}" for a, n in late[:6]) if late else "")
+    out["sports_restarted"] = _own_restarts(doc.get("restarts"), now)
 
     playing = {}                                        # are there games on this league's board? None = not known
     for lg in LEAGUES:
-        b = _d(builds.get(lg))
-        fresh, counts = _d(b.get("freshness")), _d(b.get("counts"))
-        games, age = _num(counts.get("events")), _num(_d(fresh.get("snapshot")).get("age_s"))
-        playing[lg] = None if games is None else games > 0
-        rid = f"{lg}_board"
-        if age is None:
-            out[rid] = by_age(rid, max(0.0, now - mem.setdefault("first", {}).setdefault(rid, now)), "No finished board seen yet")
+        b, rid = _d(builds.get(lg)), f"{lg}_board"
+        fresh, counts, built = _d(b.get("freshness")), _d(b.get("counts")), mem.setdefault("built", {})
+        games, offers, age = _num(counts.get("events")), _num(counts.get("offers")), _num(_d(fresh.get("snapshot")).get("age_s"))
+        if age is not None:
+            built[lg] = now - max(0.0, age)
+        elif _past(built.get(lg), now) is not None:     # its report did not load: the board we knew goes on getting older
+            age = max(0.0, now - built[lg])
+        gone = _emptied(mem, lg, None if games is None or offers is None else games if offers else 0, now, MIN_GAMES)
+        playing[lg] = None if games is None or gone else games > 0
+        if gone:
+            out[rid] = Seen("wrong", age, "Games are listed, but their lines went in one step" if games else
+                            f"All {gone} games went from the board in one step")
+        elif age is None:
+            t = now - mem.setdefault("first", {}).setdefault(rid, now)
+            out[rid] = by_age(rid, t, "No finished board seen yet") if t > BY_ID[rid].look_s else Seen("unknown", None, "No finished board seen yet")
         else:
             mem.setdefault("first", {}).pop(rid, None)
             out[rid] = by_age(rid, age, "No games listed" if playing[lg] is False else "")
-            if playing[lg] and _num(counts.get("offers")) == 0:
-                out[rid] = Seen("wrong", age, "Games are listed, but the board has no lines")
-        for bk in PICKEM:
-            a = _num(_d(_d(fresh.get("source")).get(bk)).get("age_s"))
-            out[f"{lg}_{bk}"] = NO_GAMES if playing[lg] is False else UNKNOWN if age is None else Seen("off", None, "No lines listed") if a is None \
-                else Seen("unknown", None, "The board itself is old") if out[rid].level != "good" else by_age(f"{lg}_{bk}", a)
+            if games and offers == 0 and out[rid].level == "good":
+                out[rid] = Seen("look", age, "Games are listed, but nobody has lines for them yet")
+        for bk in PICKEM:                               # the last time a line of this app was read; "the job ran" would hide a source it left out
+            key, src = f"{lg}_{bk}", _d(_d(fresh.get("source")).get(bk))
+            a, listed = _num(src.get("age_s")), mem.setdefault("listed", {})
+            on = a is not None and _num(src.get("offers")) != 0
+            if on:
+                listed[key] = now - max(0.0, a)
+            t = _past(listed.get(key), now)
+            if playing[lg] is False:
+                out[key] = NO_GAMES
+            elif playing[lg] is None or not b:
+                out[key] = UNKNOWN
+            elif out[rid].level != "good":
+                out[key] = Seen("unknown", None, "The board itself has no lines" if offers == 0 else "The board itself is old")
+            elif on:
+                out[key] = by_age(key, a)
+            elif t is not None and now - t < DAY and games >= MIN_GAMES:
+                out[key] = by_age(key, now - t, "None of its lines is on the board any more")
+                if out[key].level == "good":
+                    out[key] = out[key]._replace(level="look")
+            else:
+                out[key] = Seen("off", None, "No lines listed")
         saved(f"{lg}_grades", _d(_d(doc.get("forward_leagues")).get(lg)).get("ok_at"))
 
     for sport in ("soccer", "tennis"):
@@ -514,17 +693,17 @@ def read_sports_doc(doc, mem, now, up=False):
 
 def _books(out, doc, jobs, feeds, leagues, now):
     worker, newest = _d(feeds.get("books_worker")), []
-    quiet = SWITCHED_OFF if not _d(jobs.get("books")).get("enabled") else None if leagues else NO_GAMES
+    quiet = _job_off(jobs, "books") if not _d(jobs.get("books")).get("enabled") else None if leagues else NO_GAMES
     for k in SPORTSBOOKS:
         rid, p = f"book_{k}", _d(_d(worker.get("providers")).get(k))
-        got = {lg: max(0.0, now - t) for lg, t in ((lg, _ts(_d(p.get("last_ok_by_league")).get(lg))) for lg in leagues) if t is not None}
+        got = {lg: max(0.0, now - t) for lg, t in ((lg, _past(_d(p.get("last_ok_by_league")).get(lg), now)) for lg in leagues) if t is not None}
         if got:
             newest.append(min(got.values()))
         if quiet or not p:
             out[rid] = quiet or UNKNOWN
         elif p.get("blocked"):
-            out[rid] = Seen("off", None, "This book refuses our reads")
-        elif not got or min(got.values()) > 7 * 24 * H:
+            out[rid] = Seen("refused", None, "This book refuses our reads")
+        elif not got or min(got.values()) > 7 * DAY:
             out[rid] = Seen("off", None, "Not read")
         else:
             lg, age = max(got.items(), key=lambda x: x[1])
@@ -533,8 +712,8 @@ def _books(out, doc, jobs, feeds, leagues, now):
     out["books_all"] = quiet or (by_age("books_all", min(newest)) if newest else UNKNOWN)
     kalshi = _d(_d(_d(doc.get("kalshi_pacing")).get("props")).get("sports"))
     for lg in LEAGUES:
-        t = _ts(_d(kalshi.get(lg)).get("last_series_ok"))
-        out[f"kalshi_{lg}"] = SWITCHED_OFF if not _d(jobs.get("ingest-kalshi")).get("enabled") else NO_GAMES if lg not in leagues \
+        t = _past(_d(kalshi.get(lg)).get("last_series_ok"), now)
+        out[f"kalshi_{lg}"] = _job_off(jobs, "ingest-kalshi") if not _d(jobs.get("ingest-kalshi")).get("enabled") else NO_GAMES if lg not in leagues \
             else UNKNOWN if t is None else by_age(f"kalshi_{lg}", max(0.0, now - t))
     a = _num(_d(_d(feeds.get("platforms")).get("polymarket")).get("age_min"))
     out["polymarket"] = UNKNOWN if a is None else by_age("polymarket", a * 60)
@@ -594,10 +773,12 @@ def judge(facts, state, now):
     else:
         seen.update({r.id: Seen("off", None, "No sports service here") for r in RULES if r.side == _S or r.id in ("sports_down", "sports_checks")})
     seen["web_errors"] = errors_seen(prev.get("site"), cur.get("site"), facts.get("failing") or "")
-    a = facts.get("audit_at")                           # None = switched off, 0 = no run known yet
-    seen["self_check"] = by_age("self_check", max(0.0, now - a)) if a else SWITCHED_OFF if a is None else UNKNOWN
-    o = _num(state.get("outside_at"))
-    seen["outside_look"] = by_age("outside_look", max(0.0, now - o)) if o else Seen("unknown" if up_s < GRACE_S else "look", None, "Not seen yet")
+    seen["web_refused"] = _part(read_away, facts.get("people"))
+    seen["site_slow"] = _part(read_pace, {"pulses": facts.get("pulses"), "before": prev.get("pace"), "after": cur.get("pace")}, now)
+    seen["self_check"] = _part(read_audit, facts.get("audit"), now)
+    o = _past(state.get("outside_at"), now)
+    seen["outside_look"] = by_age("outside_look", max(0.0, now - o), "Anybody can read it, so this is no proof that GitHub did") if o \
+        else Seen("unknown" if up_s < GRACE_S else "look", None, "Not seen yet")
     seen["site_memory"] = _part(read_memory, facts.get("memory"), now, "site_memory" in state["open"])
     seen["site_restarted"] = read_restarts(state, now)
     return {r.id: seen.get(r.id, UNKNOWN) for r in RULES}
@@ -606,8 +787,21 @@ def judge(facts, state, now):
 # --------------------------------------------------------------------------------------------------------- what is wrong, and since when
 
 def fresh_state():
-    return {"version": VERSION, "looked_at": None, "looks": 0, "open": {}, "over": {}, "mem": {}, "counts": {}, "repairs": {}, "log": [],
+    return {"version": VERSION, "looked_at": None, "looks": 0, "open": {}, "told": {}, "ended": {}, "mem": {}, "counts": {}, "repairs": {}, "log": [],
             "outside_at": None, "seen": {}, "boot": {}, "restarts": []}
+
+
+def _told(state, rid, now):
+    """When this row was told within a day (a row of something that happens: when it did)."""
+    return [t for t in state["told"].get(rid) or [] if now - t < DAY]
+
+
+def _ends(s):
+    """(how a problem the owner knows about ends with this reading, how long the reading has to last; None = see CLEAR_S), or None: it goes
+    on. "Over" is never said of a row that only has nothing to say any more."""
+    if s.level in ("good", "look") or s in (SWITCHED_OFF, NO_GAMES):
+        return "over", None
+    return ("refused", CLEAR_S[0]) if s.level == "refused" else ("off", DAY) if s.level == "off" else None
 
 
 def _effect(rid, rows):
@@ -618,7 +812,7 @@ def _effect(rid, rows):
 
 
 def update(state, seen, now, repairs=False):
-    """One look folded into the record. -> [(kind, row id)] with kind "wrong" (the owner is told) or "over"."""
+    """One look folded into the record. -> [(kind, row id)] with kind "wrong" (the owner is told), "over", "refused" or "off"."""
     events, rows = [], state["open"]
     for rid, s in seen.items():
         r, p = BY_ID[rid], rows.get(rid)
@@ -630,23 +824,63 @@ def update(state, seen, now, repairs=False):
                 p = rows[rid] = {"first": now, "since": now - max(0, past), "told": None}
             p["good"] = None
         elif p is not None:
+            how, wait = _ends(s)
+            if p.get("how") != how:                     # another ending than at the last look: it has to last as well
+                p["good"], p["how"] = None, how
             p["good"] = p.get("good") or now
+            if wait is None:
+                wait = CLEAR_S[0 if r.once else min(max(len(_told(state, rid, now)), 1), len(CLEAR_S)) - 1]
             if p["told"] is None:
                 del rows[rid]                           # nobody was told: nothing to take back
-            elif now - p["good"] >= CLEAR_S:
+            elif now - p["good"] >= wait:
                 del rows[rid]
-                state["over"][rid] = now
-                events.append(("over", rid))
+                events.append((how, rid))
+                if how != "over":                       # the closing message says so, for as long as GitHub may need to fetch it
+                    state["ended"][rid] = [how, now]
+        if s.level not in ("refused", "off"):
+            state["ended"].pop(rid, None)
     held = {rid for k, r in state["repairs"].items() if repairs and k in HELPS and now - max(r["times"], default=0) < REPAIR_HOLD_S for rid in HELPS[k]}
     for rid, p in rows.items():
-        r = BY_ID[rid]
-        if p["told"] is not None or not r.wrong or rid in held or _effect(rid, rows) or seen.get(rid, UNKNOWN).level != "wrong":
+        r, s = BY_ID[rid], seen.get(rid, UNKNOWN)
+        if not r.wrong or rid in held or _effect(rid, rows) or s.level != "wrong":
             continue                                    # told only on a look that read it as wrong once more, never on time alone
-        if now - p["first"] >= (max(r.wait_s, AGAIN_WAIT_S) if now - state["over"].get(rid, 0) < AGAIN_S else r.wait_s):
-            p["told"] = now
+        if r.once and s.times:                          # each time it happens is news, whether the last one is over or not
+            if p["told"] is None or s.times[-1] > max(state["told"].get(rid) or [0]):
+                p["told"], state["told"][rid] = now, list(s.times)
+                events.append(("wrong", rid))
+        elif p["told"] is None and now - p["first"] >= r.wait_s:
+            p["told"], state["told"][rid] = now, [*_told(state, rid, now), now]
             events.append(("wrong", rid))
-    state["over"] = {k: t for k, t in state["over"].items() if now - t < 24 * H}
+    state["told"] = {k: v for k, v in ((k, _told(state, k, now)) for k in state["told"]) if v}
+    state["ended"] = {k: v for k, v in state["ended"].items() if now - v[1] < 7 * DAY}
     return events
+
+
+def forget_future(st, now):
+    """Times from a clock that was wrong would keep a row green, or a repair away, until that hour came. What was last seen is forgotten, what
+    has begun counts from now. Done when the record is loaded and at every look."""
+    was = lambda t: _past(t, now) is not None           # noqa: E731
+    st["told"] = {k: [t for t in v if was(t)] for k, v in st["told"].items() if isinstance(v, list)}
+    st["ended"] = {k: v for k, v in st["ended"].items() if isinstance(v, list) and len(v) == 2 and was(v[1])}
+    st["restarts"] = [t for t in st["restarts"] if was(t)]
+    st["repairs"] = {k: {"times": [t for t in _d(r).get("times") or [] if was(t)]} for k, r in st["repairs"].items()}
+    for k in ("looked_at", "outside_at"):
+        st[k] = _past(st[k], now)
+    for p in st["open"].values():
+        for k in ("first", "since", "told", "good"):
+            if _num(p.get(k)) is not None:
+                p[k] = min(p[k], now)
+    mem = st["mem"]
+    for part in ("site", "ok", "first", "built", "listed"):
+        if part in mem:
+            mem[part] = {k: t for k, t in _d(mem[part]).items() if was(t)}
+    if "had" in mem:
+        mem["had"] = {k: v for k, v in _d(mem["had"]).items() if isinstance(v, list) and len(v) == 2 and was(v[0]) and _num(v[1]) is not None}
+    if "old_open" in mem:
+        mem["old_open"] = {k: n for k, n in _d(mem["old_open"]).items() if str(k).isdigit() and _num(n) is not None}
+    if "sports_read" in mem and not was(mem["sports_read"]):
+        del mem["sports_read"]
+    return st
 
 
 # ------------------------------------------------------------------------------------------------------------------------ repairs
@@ -660,7 +894,7 @@ WHY = {"silent": "had not reported for 15 minutes", "idle": "was running, but it
 def due_repairs(seen, state, now, up_s, running):
     """[(row id, why)] this look asks for. running: {row id: seconds that worker has been up, None = not running}.
     Every one needs the same trouble on this look and on the one before, and still getting older."""
-    done = [t for r in state["repairs"].values() for t in r["times"] if now - t < 24 * H]
+    done = [t for r in state["repairs"].values() for t in r["times"] if now - t < DAY]
     if up_s < REPAIR_MIN_UP_S or len(done) >= REPAIRS_PER_DAY:
         return []
 
@@ -727,6 +961,22 @@ def _worker(srv, rid):
     return (dota.SUP, dota.cap.journal_dir() / "status.json") if dota else ({}, Path("status.json"))
 
 
+def _spared(srv, rid, why):
+    """Why this repair is not done after all, or None. A worker that reported again a moment ago does not hang. One that only waits for free
+    memory is not helped by ending it, a fresh one would need more: the LoL worker says so in "room", the Dota worker by the check it makes
+    before every pass ("admission"), and the pass by the one it makes itself. Not a repair, so it uses up none and holds no message back."""
+    if rid not in WORKERS:
+        return None
+    name, report = BY_ID[rid].name, _worker(srv, rid)[1]
+    if why == "silent":
+        fresh = _quiet(lambda: time.time() - report.stat().st_mtime < SILENT_S, False)
+        return f"{name}: reported again just before the repair, so nothing was done" if fresh else None
+    doc = _d(_quiet(lambda: json.loads(report.read_text(encoding="utf-8"))))
+    waits = (_d(doc.get("room")).get("since") or _d(_d(doc.get("worker")).get("admission")).get("allowed") is False
+             or _d(doc.get("last_pass")).get("refused") == "memory_admission")
+    return f"{name}: waits until the server has memory free, so nothing was done" if waits else None
+
+
 def _running(srv, now):
     out = {}
     for rid in WORKERS:
@@ -740,12 +990,7 @@ def repair(srv, rid, why):
     """Do one repair. -> the line for the log, if it does not write its own. May raise: the caller writes that down too."""
     name = BY_ID[rid].name
     if rid in WORKERS:
-        sup, report = _worker(srv, rid)
-        if why == "silent" and report.exists() and time.time() - report.stat().st_mtime < SILENT_S:
-            return f"{name}: reported again just before the repair, so nothing was done"
-        if why == "idle" and _d(_d(_quiet(lambda: json.loads(report.read_text(encoding="utf-8")))).get("room")).get("since"):
-            return f"{name}: waits until the server has memory free (lol/center/worker.room), so nothing was done"      # a fresh one would need more
-        ended = end_worker(sup.get("proc"))
+        ended = end_worker(_worker(srv, rid)[0].get("proc"))
         return f"{name} {WHY[why]}: " + ("ended, and a fresh one starts by itself" if ended else "it was no longer running")
     if rid == "cs2_results":
         threading.Thread(target=_settle_once, args=(srv,), daemon=True, name="site-watch-settle").start()
@@ -772,7 +1017,8 @@ def reset():
     """Forget everything held in memory (tests)."""
     with _LOCK:
         _MEM.clear()
-        _MEM.update(state=None, public=None, thread=None, error=None, checks=None, checks_next=0.0, checks_took=None, outside_at=None, sides={})
+        _MEM.update(state=None, public=None, thread=None, error=None, checks=None, checks_next=0.0, checks_took=None, outside_at=None, sides={},
+                    pulses=deque(maxlen=10), people=None, spared={})
 
 
 reset()
@@ -797,18 +1043,16 @@ def _iso(t):
     return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if t else None
 
 
-def _loaded(doc):
+def _loaded(doc, now=None):
     """The record as saved, or as much of it as makes sense."""
     st = fresh_state()
     for k, v in _d(doc).items():
         if k in st and (st[k] is None or isinstance(v, type(st[k]))):
             st[k] = v
-    st["looked_at"], st["outside_at"] = _num(st["looked_at"]), _num(st["outside_at"])
     st["open"] = {k: {"told": None, **p} for k, p in st["open"].items() if k in BY_ID and isinstance(p, dict) and _num(p.get("first")) and _num(p.get("since"))}
-    st["over"] = {k: t for k, t in st["over"].items() if _num(t)}
-    st["repairs"] = {k: {"times": [t for t in _d(r).get("times") or [] if _num(t)]} for k, r in st["repairs"].items()}
     st["log"] = [e for e in st["log"] if isinstance(e, dict)][-KEEP_LOG:]
-    st["restarts"] = sorted(t for t in st["restarts"] if _num(t))
+    forget_future(st, time.time() if now is None else now)
+    st["restarts"].sort()
     return st
 
 
@@ -829,14 +1073,23 @@ def save():
     with _LOCK:
         raw = json.dumps(state(), separators=(",", ":"), default=str)
     p = path()
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.{threading.get_ident()}.tmp")        # two processes (a release) never write into one file
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(".json.tmp")
         tmp.write_text(raw, encoding="utf-8")
         os.replace(tmp, p)
         return True
     except OSError:                                     # a full disk: it goes on from memory
+        _quiet(tmp.unlink)
         return False
+
+
+def _sweep():
+    """Half-written copies of a process that was ended while it saved."""
+    p = path()
+    for x in _quiet(lambda: list(p.parent.glob(p.name + ".*.tmp")), []):
+        if _quiet(lambda: time.time() - x.stat().st_mtime > H, False):
+            _quiet(x.unlink)
 
 
 def note(kind, rid, text, now=None):
@@ -861,29 +1114,58 @@ def note(kind, rid, text, now=None):
 # ------------------------------------------------------------------------------------------------------------------- what others may read
 
 def _publish():
-    st = _MEM["state"]
-    _MEM["public"] = (st["looked_at"], tuple((r.id, r.wrong, st["open"][r.id]["since"]) for r in RULES if _d(st["open"].get(r.id)).get("told")),
-                      tuple(r.id for r in RULES if r.id in st["open"] and r.wrong and not st["open"][r.id].get("told")))
+    """What public() answers from, made once a look: (last look, {row id: its words, since when, last told, every time it was told},
+    ids that are watched, how rows ended that are not fine again). The rows of one neutral sentence are one thing here."""
+    st, wrong, watching = _MEM["state"], {}, []
+    for r in RULES:
+        p, rid = _d(st["open"].get(r.id)), OUTSIDE.get(r.id, r.id)
+        if p and p.get("told"):
+            text, since, told, _ = wrong.get(rid) or (NEUTRAL.get(rid) or r.wrong, p["since"], 0, ())
+            times = sorted(t for k in BEHIND.get(rid, (r.id,)) for t in st["told"].get(k) or [])
+            wrong[rid] = (text, min(since, p["since"]), max(told, p["told"]), times)
+        elif p and r.wrong and rid not in watching:
+            watching.append(rid)
+    _MEM["public"] = (st["looked_at"], wrong, tuple(watching), {k: v[0] for k, v in st["ended"].items() if k not in OUTSIDE})
 
 
 def public(up_s=None, now=None):
-    """GET /health/watch: safe for anyone. Fixed sentences from RULES, how long, and when the last look was. No notes, no numbers from
-    inside, no addresses, no error text. Answered from memory: it never waits for a look or for the disk.
-    wrong = due to be told; watching = seen, not told yet (a problem that is watched is not over)."""
+    """GET /health/watch: safe for anyone. Fixed sentences from RULES and NEUTRAL, how long, and when the last look was. No notes, no numbers
+    from inside, no uptime, no addresses, no error text. Answered from memory: it never waits for a look or for the disk.
+    wrong = due to be told (last_s = since it was last told, times = how often within a day); watching = seen, not told yet (a problem that is
+    watched is not over); ended = told, and closed although it is not fine again; starting = a new process that has not looked yet."""
     if not enabled():
         return {"on": False}
     if _MEM["public"] is None:
         state()
-    looked, wrong, watching = _MEM["public"]
+    looked, wrong, watching, ended = _MEM["public"]
     now = time.time() if now is None else now
-    return {"on": True, "repairs": repairs_on(), "looked_at": _iso(looked), "look_age_s": None if looked is None else max(0, round(now - looked)),
-            "up_s": None if up_s is None else max(0, round(up_s)), "state": "wrong" if wrong else "ok",
-            "wrong": [{"id": i, "text": t, "for_s": max(0, round(now - since))} for i, t, since in wrong], "watching": list(watching)}
+    ago = lambda t: max(0, round(now - t))              # noqa: E731
+    return {"on": True, "repairs": repairs_on(), "looked_at": _iso(looked), "look_age_s": None if looked is None else ago(looked),
+            "starting": up_s is not None and up_s < YOUNG_S and (looked is None or now - looked > up_s), "state": "wrong" if wrong else "ok",
+            "wrong": [{"id": i, "text": text, "for_s": ago(since), "last_s": ago(told), "times": sum(now - t < DAY for t in times) or 1}
+                      for i, (text, since, told, times) in wrong.items()], "watching": list(watching), "ended": dict(ended)}
 
 
 def note_outside(now=None):
-    """The GitHub look has just read public(); written into the record at the next look."""
+    """Somebody has just read public() at the address GitHub's look uses; written into the record at the next look. Anybody can, so this
+    is no proof that GitHub did, and nothing says "you were told" because of it."""
     _MEM["outside_at"] = time.time() if now is None else now
+
+
+def answered(who, code):
+    """server.Handler.send(): one answer to an /api/ call of a browser that carries our sign-in. Kept until the next look as one number per
+    person, never the sign-in itself. Costs a set.add; counts nothing until the watch runs."""
+    box = _MEM["people"]
+    if box is not None:
+        away = box[code in (401, 403, 429)]
+        if len(away) < PEOPLE_MAX:
+            away.add(hash(who))
+
+
+def _people():
+    """{"all", "away"} people since the last call, None the first time: from then on they are counted."""
+    box, _MEM["people"] = _MEM["people"], (set(), set())
+    return None if box is None else {"all": len(box[0] | box[1]), "away": len(box[1] - box[0])}
 
 
 def status(up_s=None, now=None):
@@ -899,9 +1181,10 @@ def status(up_s=None, now=None):
         level, age, words = (st["seen"].get(r.id) or ["unknown", None, ""])[:3]
         rows.append({"id": r.id, "group": r.group, "name": r.name, "level": level, "age_s": age, "note": words, "look_s": r.look_s,
                      "wrong_s": r.wrong_s, "sent": bool(r.wrong)})
-    return {**public(up_s, now), "version": VERSION, "every_s": LOOK_S, "looks": st["looks"], "running": bool(t and t.is_alive()),
+    return {**public(up_s, now), "up_s": None if up_s is None else max(0, round(up_s)), "version": VERSION, "every_s": LOOK_S,
+            "looks": st["looks"], "running": bool(t and t.is_alive()),
             "last_error": _MEM["error"], "checks_took_s": _MEM["checks_took"], "outside_look_at": _iso(_MEM["outside_at"] or st["outside_at"]),
-            "open": {k: {**p, "text": BY_ID[k].wrong or BY_ID[k].name} for k, p in st["open"].items()}, "log": st["log"][::-1], "rows": rows}
+            "open": {k: {**p, "text": BY_ID[k].wrong or BY_ID[k].name, "effect": _effect(k, st["open"])} for k, p in st["open"].items()}, "log": st["log"][::-1], "rows": rows}
 
 
 # ------------------------------------------------------------------------------------------------------------------------- one look
@@ -984,11 +1267,14 @@ def read_sports(srv, get=_http_json):
     return None, False
 
 
-def _counts(stats, ops, now):
-    """Answers and failed answers so far, per service, with the start of the count (a restart starts it over)."""
+def _counts(stats, ops, now, routes=None):
+    """Answers so far, per service, and the bad ones among them (pace: of the /api/ answers those over 1.5 s), with the start of the count
+    (a restart starts it over). routes: cpumap.ROUTES, which counts every answer whether its page is switched on or not."""
     out = {}
     if _num(_d(stats).get("since")):
         out["site"] = {"since": round(stats["since"]), "requests": int(stats.get("requests") or 0), "errors": int(stats.get("errors_5xx") or 0)}
+        rows = [v for k, v in list(_d(routes).items()) if " /api/" in k]
+        out["pace"] = {"since": out["site"]["since"], "requests": sum(v[0] for v in rows), "errors": sum(v[3] for v in rows)}
     s = _d(_d(ops).get("service"))
     if _num(s.get("uptime_s")) is not None:
         out["sports"] = {"since": now - s["uptime_s"], "requests": int(s.get("requests") or 0),
@@ -1011,9 +1297,36 @@ def _quiet(fn, default=None):
         return default
 
 
-def _audit_at():
+def _audit():
+    """The self-check's last runs, for read_audit()."""
     import self_audit
-    return (_ts(self_audit.status().get("last_run_at")) or 0) if self_audit.enabled() else None
+    st = self_audit.status()
+    return {"on": bool(st.get("enabled")), "at": st.get("last_run_at"), "held": st.get("held"),
+            "unread": [list(_d(h).get("unread") or ()) for h in reversed((st.get("history") or [])[-2:])]}
+
+
+def _routes():
+    import cpumap
+    return cpumap.ROUTES
+
+
+def pulse(srv):
+    """The site's smallest answer, asked for at its own front door: it waits for its turn like every visitor's request. Kept: how long it
+    took. No answer in PULSE_WAIT_S counts as that long; nobody listening (a start, an end) counts as nothing."""
+    port, t0 = _num(getattr(srv, "PORT", None)), time.monotonic()
+    if port:
+        try:
+            c = http.client.HTTPConnection("127.0.0.1", int(port), timeout=PULSE_WAIT_S)
+            try:
+                c.request("GET", "/health/watch", headers={"User-Agent": "site watch"})
+                c.getresponse().read(100_000)
+            finally:
+                c.close()
+        except TimeoutError:
+            pass
+        except (OSError, http.client.HTTPException):
+            return
+        _MEM["pulses"].append((time.time(), min(time.monotonic() - t0, PULSE_WAIT_S)))
 
 
 def _site_jobs():
@@ -1048,8 +1361,9 @@ def gather(srv, now):
         import book_providers
         return book_providers.health(now)
     return {"up_s": max(0.0, now - (_num(stats.get("since")) or now)), "checks": checks, "checks_new": checks is not before, "sports": sports, "ops": ops,
-            "sports_up": up, "apps": _quiet(apps), "jobs": _quiet(_site_jobs, {}), "counts": _counts(stats, ops, now),
-            "failing": _quiet(lambda: _failing(srv, now - LOOK_S), ""), "audit_at": _quiet(_audit_at, 0), "memory": _quiet(_memory)}
+            "sports_up": up, "apps": _quiet(apps), "jobs": _quiet(_site_jobs, {}), "counts": _counts(stats, ops, now, _quiet(_routes)),
+            "failing": _quiet(lambda: _failing(srv, now - LOOK_S), ""), "audit": _quiet(_audit), "memory": _quiet(_memory),
+            "pulses": list(_MEM["pulses"]), "people": _people()}
 
 
 def boot(srv, now=None):
@@ -1058,25 +1372,33 @@ def boot(srv, now=None):
     since, commit = _num(_d(getattr(srv, "STATS", None)).get("since")), (os.environ.get("RENDER_GIT_COMMIT") or "").strip()
     if not enabled() or since is None or not commit:
         return False
+    _sweep()
     now, due = time.time() if now is None else now, False
     with _LOCK:
         st = state()
         before, st["boot"] = st["boot"], {"since": since, "commit": commit}
         again = before.get("commit") == commit and before.get("since") != since
         if again:
-            st["restarts"] = [t for t in st["restarts"] if since - t < 24 * H] + [since]
+            st["restarts"] = [t for t in st["restarts"] if since - t < DAY] + [since]
             seen = read_restarts(st, now)
             due = ("wrong", "site_restarted") in update(st, {"site_restarted": seen}, now)
             memory = (st["seen"].get("site_memory") or [None, None, ""])[2]
             st["seen"]["site_restarted"] = list(seen)
             _publish()
     if again:
-        text = BY_ID["site_restarted"].wrong
-        note("restart", "site_restarted", text + (f". Memory at the last look before it: {memory}" if memory else ""), now)
+        note("restart", "site_restarted", BY_ID["site_restarted"].wrong + (f". Memory at the last look before it: {memory}" if memory else ""), now)
         if due:
-            note("wrong", "site_restarted", text + ". A message is due.", now)
+            note("wrong", "site_restarted", _said("wrong", "site_restarted"), now)
     save()
     return again
+
+
+def _said(kind, rid):
+    """The line in the log for one event of update()."""
+    if kind == "wrong":
+        n = len(state()["told"].get(rid) or ())
+        return BY_ID[rid].wrong + (f" ({n} times in 24 hours)" if n > 1 else "") + ". A message is due."
+    return {"refused": refused_text, "off": off_text}.get(kind, lambda x: BY_ID[x].wrong + ": this is over")(rid) + "."
 
 
 def look(srv, now=None):
@@ -1086,18 +1408,24 @@ def look(srv, now=None):
     now, mend = time.time() if now is None else now, repairs_on()
     facts = gather(srv, now)
     with _LOCK:
-        st = state()
-        st["outside_at"] = _MEM["outside_at"] or st["outside_at"]
+        st = forget_future(state(), now)
+        st["outside_at"] = _past(_MEM["outside_at"], now) or st["outside_at"]
         _same_start(st["counts"], facts["counts"])
         seen = judge(facts, st, now)
         st["counts"] = {**st["counts"], **facts["counts"]}
         asked = due_repairs(seen, st, now, facts["up_s"], _running(srv, now)) if mend else []
+    lines, spared = [], {rid: _spared(srv, rid, why) for rid, why in asked}
+    for rid, text in spared.items():
+        if text and now - _MEM["spared"].get(rid, 0) >= REPAIR_EVERY_S:
+            _MEM["spared"][rid] = now
+            lines.append(("repair", rid, text))
+    asked = [(rid, why) for rid, why in asked if not spared[rid]]
+    with _LOCK:
         for rid, _ in asked:                            # written down first: a repair that fails is not tried again for an hour
             times = _d(st["repairs"].get(rid)).get("times") or []
-            st["repairs"][rid] = {"times": [t for t in times if now - t < 24 * H] + [now]}
+            st["repairs"][rid] = {"times": [t for t in times if now - t < DAY] + [now]}
     if asked:
         save()
-    lines = []
     for rid, why in asked:
         try:
             text = repair(srv, rid, why)
@@ -1109,7 +1437,7 @@ def look(srv, now=None):
         # rows read from the site's checks count only when those checks are new: one reading is never taken for two
         news = {k: s for k, s in seen.items() if facts["checks_new"] or k not in SITE_ROWS}
         for kind, rid in update(st, news, now, mend):
-            lines.append((kind, rid, BY_ID[rid].wrong + (". A message is due." if kind == "wrong" else ": this is over.")))
+            lines.append((kind, rid, _said(kind, rid)))
         st.update(looked_at=now, looks=st["looks"] + 1,
                   seen={k: [s.level, None if s.age_s is None else round(s.age_s), s.note] for k, s in seen.items()})
         _publish()
@@ -1130,12 +1458,18 @@ def forever(srv, ready=lambda: True, sleep=time.sleep, clock=time.time):
         sleep(10)
     sleep(FIRST_S)
     while enabled():
+        t0 = clock()
         try:
             look(srv)
         except Exception as e:                          # noqa: BLE001 - the thread never dies; the next look tries again
             _MEM["error"] = type(e).__name__
             traceback.print_exc()
-        sleep(LOOK_S)
+        for _ in range(LOOK_S // PULSE_S):              # LOOK_S from start to start, however long the look and the pulses took
+            left = t0 + LOOK_S - clock()
+            if left <= 0 or not enabled():
+                break
+            sleep(min(PULSE_S, left))
+            _quiet(lambda: pulse(srv))
 
 
 def start(srv, ready=lambda: True):

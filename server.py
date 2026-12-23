@@ -5917,6 +5917,8 @@ class Handler(BaseHTTPRequestHandler):
         STATS["ms_total"] += (time.time() - getattr(self, "_t0", time.time())) * 1000
         if hasattr(self, "_c0"):
             cpumap.answer(getattr(self, "command", None), self.path, code, self._t0, (time.thread_time() - self._c0) * 1000)
+        if self.path.startswith("/api/"):
+            self._note_person(code)
         if self.path.startswith("/api/search"):        # server-side seconds: request received -> response sent
             SEARCH_TIMES.append(round(time.time() - getattr(self, "_t0", time.time()), 3))
         if code >= 500:
@@ -5928,6 +5930,15 @@ class Handler(BaseHTTPRequestHandler):
         except CLIENT_GONE:
             self.close_connection = True
             STATS["client_gone"] = STATS.get("client_gone", 0) + 1
+
+    def _note_person(self, code):
+        """sw-1: are people who signed in being turned away? The watch counts people, not requests, and never keeps the cookie."""
+        try:
+            who = self.cookie(whop_auth.COOKIE)
+            if who:
+                __import__("site_watch").answered(who, code)
+        except Exception:                              # noqa: BLE001 - counting never breaks an answer
+            pass
 
     def _write_response(self, code, data, ctype, headers):
         headers = dict(headers or {})

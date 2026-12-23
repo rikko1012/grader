@@ -4,16 +4,25 @@ Every run (.github/workflows/site-watch.yml) does three things:
   1. looks at both services from outside, and reads what the watch inside the site says is wrong (GET /health/watch: a list of row
      names and how long; the sentences come from our own table in site_watch.py, never from the answer);
   2. starts the schedule keeper again when nobody runs it (at most once an hour);
-  3. opens one issue per problem, assigned to the repository's owner so that GitHub mails them, and closes it when it is over.
-Nothing is kept between runs except those issues. This repository is public, so an issue says what is wrong and for how long and
-nothing else.
+  3. tells the owner: an issue assigned to them, so that GitHub mails it, and closes it when it is over.
+Nothing is kept between runs except those issues: a comment nobody sees in each of them says which row it is about and when it was
+told. This repository is public, so an issue says what is wrong and for how long and nothing else.
 
-It would rather stay silent than be wrong: "down" needs TRIES failed tries over about five minutes (a release is shorter), what
-cannot be read is neither a problem nor over, and when GitHub does not give the list of issues nothing is opened. At most PER_DAY
-issues a day, three or more new problems at once become one issue, and an issue the owner closes by hand is not opened again that day.
+One issue per problem
+  The same problem back within a day = the same issue again, with a comment that says how many times it has happened.
+  URGENT rows are always told on the first run that sees them, whatever else went out that day.
+  Small things: PER_DAY mails a day in issues of their own. What is over that, or three and more at once, goes into ONE collecting
+  issue: its list always shows what is wrong now, a row that ended leaves it, and one that comes back is told again.
+  About one issue the first FREE mails of a day go out at once, later ones at most one an hour (a site that restarts every ten
+  minutes would else send 144).
 
-Who starts it: the schedule keeper every 10 minutes, every push to main, and GitHub's own clock (rare in this repository). The last
-two are what brings a dead keeper back.
+It would rather stay silent than be wrong: "down", "too slow" and "the watch has stopped" need TRIES tries over about five minutes (a
+release is shorter), what cannot be read is neither a problem nor over, and an issue the owner closes by hand is not opened again while
+it goes on.
+It is never silent about itself: a message GitHub did not take is written as NOT told and the run ends red.
+
+Who starts it: the schedule keeper every 10 minutes. Every push to main, the end of the other jobs that GitHub's clock or a person started,
+and GitHub's own clock (hours apart in this repository) are the second way in: they are what brings a dead keeper back.
 
 Off switches: SCOUT_SITE_WATCH=0 on cs2-scout (nothing is told or repaired as long as the site answers) and the repository variable
 SCOUT_SITE_WATCH=0 (this job does not run at all). SCOUT_SITE_WATCH_REPAIR=0 at either place = no repairs.
@@ -36,36 +45,43 @@ for _p in (HERE, HERE.parent):
     if str(_p) not in sys.path:
         sys.path.append(str(_p))
 import schedule_keeper as gh  # noqa: E402 - _req and _runs never raise and never print the token
-from site_watch import BY_ID, age_text, repairs_on  # noqa: E402 - the table of rows and their sentences
+from site_watch import BY_ID, NEUTRAL, age_text, off_text, refused_text, repairs_on  # noqa: E402 - the table of rows and their sentences
 
 M, H = 60, 3600
+DAY = 24 * H
 SITE, DOMAIN, SPORTS = "https://cs2-scout.onrender.com", "https://propsgrader.com", "https://scout-sports-api.onrender.com"
-KEEPER, HARDROCK = "schedule-keeper.yml", "hardrock-collector.yml"
-TRIES, GAP_S, ASK_S = 5, 75, 15     # five tries over five minutes
+INSIDE = SITE + "/health/watch?from=outside"
+KEEPER, HARDROCK, SELF = "schedule-keeper.yml", "hardrock-collector.yml", "site-watch.yml"
+TRIES, GAP_S = 5, 75                # five tries over five minutes, counted from start to start
+ASK_S, SITE_ASK_S = 15, 30          # how long one question waits; the site gets longer, so that slow is told apart from gone
+SLOW_S = 5                          # the small answer of /health takes well under a second: no try quicker than this = too slow
+MISSES = 3                          # the site answers and its watch does not, this many tries in a row
 STOPPED_S = 20 * M                  # the watch inside looks every 5 minutes: no look for this long = it stopped
-YOUNG_S = 35 * M                    # ... unless the site has only just started: a slow warm start is waited for up to 25
+RELEASED_S = 3 * H                  # a site without the watch (404) is a release on its way for this long, after that it is a fault
 KEEPER_GAP_S = 5 * M                # a hand-over between two keepers takes seconds
 RESTART_EVERY_S = H
 HARDROCK_RUNS = 12                  # one hour of runs
-PER_DAY = 8
-LABEL, BOT = "site-watch", "github-actions[bot]"
+PER_DAY = 8                         # mails a day about small things, each in an issue of its own
+FREE, EVERY_S = 4, H                # one issue: this many mails a day at once, later ones at most this often
+SAME_S = 60                         # two clocks and rounded ages: less than this apart is the same moment
+LABEL, BOT, SEVERAL = "site-watch", "github-actions[bot]", "several"
+WORDS = {"seen", "fine", SEVERAL}   # words of the mark in an issue that are no row
 MARK = re.compile(r"<!-- site-watch: ([a-z0-9_ ]+) -->")
+ID = re.compile(r"[a-z][a-z0-9_]{1,39}")
 
 TEXT = {
     "site_down": "The site does not answer",
+    "too_slow": "The site answers too slowly",
     "domain_down": "propsgrader.com does not open, although the server behind it answers",
-    "watch_stopped": "The watch inside the site has stopped looking",
+    "watch_stopped": "The watch inside the site has stopped or does not answer",
     "keeper_down": "The job runner on GitHub has stopped (it starts the Hard Rock and history jobs)",
     "drill": "This is a test message from the site watch",
 }
+URGENT = frozenset({*TEXT, *NEUTRAL, "sports_down"})     # never counted, never held back, never put together with others
 
 
 def text(rid):
-    return TEXT.get(rid) or (BY_ID[rid].wrong if rid in BY_ID else "") or "Something else members see is wrong"
-
-
-def once(rid):
-    return rid in BY_ID and BY_ID[rid].once
+    return TEXT.get(rid) or NEUTRAL.get(rid) or (BY_ID[rid].wrong if rid in BY_ID else "") or "Something else members see is wrong"
 
 
 # ------------------------------------------------------------------------------------------------------------------------- reading
@@ -87,30 +103,59 @@ def fetch(url, timeout=ASK_S):
     return status, doc if isinstance(doc, dict) else None
 
 
-ASK = {
-    "site": (SITE + "/health", lambda status, doc: status == 200 and (doc or {}).get("ok") is True),
-    "domain": (DOMAIN + "/health", lambda status, doc: 0 < status < 500),      # any answer: the name and its certificate work
-    "sports": (SPORTS + "/api/sports/health", lambda status, doc: status == 200),
+ASK = {     # name: (address, is this a good answer?, seconds it may wait, quick enough to stop asking)
+    "site": (SITE + "/health", lambda status, doc: status == 200 and (doc or {}).get("ok") is True, SITE_ASK_S, SLOW_S),
+    "domain": (DOMAIN + "/health", lambda status, doc: 0 < status < 500, ASK_S, ASK_S),    # any answer: the name and its certificate work
+    "sports": (SPORTS + "/api/sports/health", lambda status, doc: status == 200, ASK_S, ASK_S),
 }
 
 
-def observe(get=fetch, sleep=time.sleep):
-    """{site, domain, sports: does it answer}. One good answer is enough; "no" needs every try over about five minutes."""
-    up = dict.fromkeys(ASK, False)
+def _seconds(v):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else None
+
+
+def _fresh(doc):
+    """Is the watch inside awake? doc: its own document."""
+    looked = _seconds(doc.get("look_age_s"))
+    return doc.get("on") is True and looked is not None and looked <= STOPPED_S
+
+
+def observe(get=fetch, sleep=time.sleep, clock=time.time):
+    """({site, domain, sports: seconds of its quickest good answer, None = none}, the watch's own document or None, {how reading it went:
+    tries, the last status, when}). One quick answer is enough; "no answer", "too slow" and a last look that is old need every try over
+    about five minutes."""
+    def settled(d):
+        return d is not None and (not d["on"] or _fresh(d) or d.get("starting") is True)
+
+    best, doc, read, t0 = dict.fromkeys(ASK), None, {"tries": 0, "status": None, "at": None}, clock()
     for k in range(TRIES):
         if k:
-            sleep(GAP_S)
-        for name, (url, good) in ASK.items():
-            up[name] = up[name] or good(*get(url))
-        if all(up.values()):
+            sleep(max(0.0, t0 + k * GAP_S - clock()))
+        for name, (url, good, wait, enough) in ASK.items():
+            if best[name] is not None and best[name] <= enough:
+                continue
+            t = clock()
+            if good(*get(url, wait)):
+                best[name] = min(clock() - t, wait if best[name] is None else best[name])
+        if best["site"] is not None and not settled(doc):
+            t = clock()
+            status, got = get(INSIDE, ASK_S)
+            if status == 200 and got and isinstance(got.get("on"), bool):
+                doc, read = got, {**read, "at": t}
+            read = {**read, "tries": read["tries"] + 1, "status": status}
+        if settled(doc) and all(b is not None and b <= ASK[n][3] for n, b in best.items()):
             break
-    return up
+    return best, doc, read
 
 
-def inside(get=fetch):
-    """What the watch inside the site says, or None when it cannot be read (an older release, a rate limit, no answer)."""
-    status, doc = get(SITE + "/health/watch?from=outside")
-    return doc if status == 200 and doc and isinstance(doc.get("on"), bool) else None
+def released(now):
+    """Has this job, and with it the watch inside, been part of main for hours? A site that knows nothing of it is no longer a release on
+    its way then. None = cannot be told."""
+    code, doc = gh._req("GET", f"/actions/workflows/{SELF}")
+    try:
+        return now - gh._ts(doc["created_at"]) >= RELEASED_S if code == 200 else None
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
 
 
 def keeper(now, mend, log):
@@ -142,122 +187,299 @@ def hardrock():
 
 # ------------------------------------------------------------------------------------------------------------------------ deciding
 
-def decide(up, doc, keeper_ok, hardrock_ok):
-    """({row id: seconds it has lasted, None = not known}, over(row id): is there proof that it is fine again?)"""
-    doc = doc or {}
-    looked = doc.get("look_age_s")
-    fresh = doc.get("on") is True and isinstance(looked, (int, float)) and looked <= STOPPED_S
-    wrong = {str(w.get("id")): w.get("for_s") for w in doc.get("wrong") or () if isinstance(w, dict) and re.fullmatch(r"[a-z0-9_]{2,40}", str(w.get("id")))}
-    not_over = {*wrong, *map(str, doc.get("watching") or ())}
-    # a restart is noted by the new process as it starts, so it counts before that process has looked for the first time
-    alarms = {k: v if isinstance(v, (int, float)) and v >= 0 else None for k, v in wrong.items() if fresh or (doc.get("on") is True and once(k))}
-    said = {"site_down": not up["site"], "domain_down": up["site"] and not up["domain"], "sports_down": not up["sports"],
-            "watch_stopped": doc.get("on") is True and not fresh and (doc.get("up_s") or 0) > YOUNG_S,
-            "keeper_down": keeper_ok is False, "book_hardrockbet": hardrock_ok is False}
+def decide(best, doc, read, keeper_ok, hardrock_ok, now, on_main=None):
+    """({row id: {"since": when it began, "fired": when the site last had to tell it, "times": how often in 24 hours}, each None = not known},
+    over(row id): None = not over or not known, "over" = there is proof that it is fine again, "refused" / "off" = the site closed it as that)"""
+    unread, doc, at = doc is None, doc or {}, read["at"] or now             # its ages count from the moment it was read
+    fresh = _fresh(doc)
+    wrong = {w["id"]: w for w in doc.get("wrong") or () if isinstance(w, dict) and ID.fullmatch(str(w.get("id"))) and w["id"] not in WORDS}
+    not_over, ended = {*wrong, *map(str, doc.get("watching") or ())}, doc.get("ended") if isinstance(doc.get("ended"), dict) else {}
+    when = lambda s: None if s is None else at - s      # noqa: E731
+    alarms = {}
+    for rid, w in wrong.items():
+        # what a new process notes as it starts counts before that process has looked for the first time
+        if fresh or (doc.get("on") is True and rid in NEUTRAL):
+            alarms[rid] = {"since": when(_seconds(w.get("for_s"))), "fired": when(_seconds(w.get("last_s"))), "times": _seconds(w.get("times"))}
+    up = {k: b is not None for k, b in best.items()}
+    stopped = doc.get("on") is True and not fresh and doc.get("starting") is not True
+    mute = up["site"] and unread and read["tries"] >= MISSES and (read["status"] != 404 or on_main is True)
+    said = {"site_down": not up["site"], "too_slow": up["site"] and best["site"] > SLOW_S, "domain_down": up["site"] and not up["domain"],
+            "sports_down": not up["sports"], "watch_stopped": stopped or mute, "keeper_down": keeper_ok is False,
+            "book_hardrockbet": hardrock_ok is False}
     for rid, bad in said.items():
         if bad:
-            alarms.setdefault(rid, None)
+            alarms.setdefault(rid, {"since": None, "fired": None, "times": None})
 
     def over(rid):
+        if rid in alarms:
+            return None
         inner = fresh and rid not in not_over           # the watch inside was read, is awake and does not name it
-        return rid not in alarms and bool({
-            "site_down": up["site"], "domain_down": up["domain"], "watch_stopped": fresh, "keeper_down": keeper_ok, "drill": True,
-            "sports_down": up["sports"] and inner, "book_hardrockbet": hardrock_ok and inner}.get(rid, inner))
+        if not {"site_down": up["site"], "too_slow": up["site"], "domain_down": up["domain"], "watch_stopped": fresh, "keeper_down": keeper_ok,
+                "drill": True, "sports_down": up["sports"] and inner, "book_hardrockbet": hardrock_ok and inner}.get(rid, inner):
+            return None
+        return ended[rid] if ended.get(rid) in ("refused", "off") else "over"
     return alarms, over
 
 
-# ------------------------------------------------------------------------------------------------------------------------- telling
+# ------------------------------------------------------------------------------------------------------- the issues, as they are now
+
+def _marks(words):
+    """'nba_board 1798049000 1798052000 fine 1798053000' -> {'nba_board': [1798049000, 1798052000], 'fine': [1798053000]}"""
+    out, last = {}, []
+    for w in words.split():
+        if w.isdigit():
+            last.append(int(w))
+        else:
+            last = out.setdefault(w, [])
+    return out
+
 
 def load_issues():
-    """This job's own issues, newest first, or None when GitHub does not give the list. Issues by anybody else are never touched."""
-    code, body = gh._req("GET", f"/issues?labels={LABEL}&state=all&sort=created&direction=desc&per_page=100")
+    """This job's own issues, last changed first, or None when GitHub does not give the list. Issues by anybody else are never touched.
+    rows: {row id: when it was told or put on the list}; mails: when this issue sent one; fine: good again since (still open); seen: the
+    newest time the site had to tell it that a mail of this issue covers."""
+    code, body = gh._req("GET", f"/issues?labels={LABEL}&state=all&sort=updated&direction=desc&per_page=100")
     if code != 200 or not isinstance(body, list):
         return None
     out = []
     for i in body:
         mark = MARK.search(str(i.get("body") or ""))
-        if mark and "pull_request" not in i and (i.get("user") or {}).get("login") == BOT:
-            out.append({"number": i["number"], "open": i.get("state") == "open", "title": str(i.get("title") or ""), "ids": mark[1].split(),
-                        "created": gh._ts(i["created_at"]), "closed": gh._ts(i["closed_at"]) if i.get("closed_at") else None})
+        if not mark or "pull_request" in i or (i.get("user") or {}).get("login") != BOT:
+            continue
+        rows = _marks(mark[1])
+        fine, seen, many = rows.pop("fine", None), rows.pop("seen", None), rows.pop(SEVERAL, None)
+        if not rows:
+            continue
+        mails = many if many is not None else [t for v in rows.values() for t in v]
+        out.append({"number": i["number"], "open": i.get("state") == "open", "title": str(i.get("title") or ""), "rows": rows, "many": many is not None,
+                    "mails": sorted(mails) or [gh._ts(i["created_at"])], "fine": fine[-1] if fine else None,
+                    "seen": seen[-1] if seen else None, "closed": gh._ts(i["closed_at"]) if i.get("closed_at") else None})
     return out
 
 
-def open_issue(ids, alarms, first, log):
-    one = len(ids) == 1
-    title = ("" if once(ids[0]) else "Wrong now: ") + text(ids[0]) if one else f"Wrong now: {len(ids)} things on the site"
-    lines = [f"- {text(r)}" + (f" ({age_text(alarms[r])} ago)" if once(r) else f" (for {age_text(alarms[r])})") * bool(alarms.get(r)) for r in ids]
-    end = ("If this reached your mail, messages from the site watch work. It closes by itself at the next look, in about ten minutes."
-           if ids == ["drill"] else "The site came back by itself. This issue closes by itself when it has run for an hour without another "
-           "restart.\n\nWhat was noted about it: the page /admin/watch on the site." if all(map(once, ids)) else "It has not been repaired by itself. This issue closes by itself when it is over.\n\n"
-           "Every board and feed with its age: the page /admin/watch on the site.")
-    doc = {"title": title, "body": "\n".join(lines) + f"\n\n{end}\n\n<!-- site-watch: {' '.join(ids)} -->", "labels": [LABEL]}
-    if first:
-        gh._req("POST", "/labels", {"name": LABEL, "color": "d73a4a", "description": "Opened and closed by the site watch"})
-    owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
-    code, _ = gh._req("POST", "/issues", {**doc, **({"assignees": [owner]} if owner else {})})
-    if code == 422 and owner:                           # refused, so not created: once more without the assignee
-        code, _ = gh._req("POST", "/issues", doc)
-    log(f"Told: {title} (HTTP {code})")                 # a lost answer is not repeated: the next run sees whether it exists
-    return code == 201
+# ------------------------------------------------------------------------------------------------------------------------- telling
+
+def _nth(n):
+    return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
+def _line(rid, alarm, now):
+    t = (alarm or {}).get("since")
+    return text(rid) + ("" if t is None else f" (for {age_text(now - t)}, since {time.strftime('%H:%M', time.gmtime(t))} UTC)")
+
+
+class Desk:
+    """What this run writes on GitHub. ok turns False when GitHub did not take something: the run ends red then."""
+
+    def __init__(self, issues, alarms, now, log):
+        self.issues, self.alarms, self.now, self.log, self.ok = issues, alarms, now, log, True
+
+    # ---- one request each
+    def _say(self, code, good, did, words):
+        """A message GitHub did not take is not told. It is not sent again in this run: the next one sees whether it exists."""
+        self.log(f"{did}: {words} (HTTP {code})" if good else f"NOT {did.lower()}: {words} (GitHub answered HTTP {code})")
+        self.ok = self.ok and good
+        return good
+
+    def _open(self, rows, mails, many):
+        doc = {**self._words(rows, mails, many, seen=None if many else self._fired(next(iter(rows)))), "labels": [LABEL]}
+        if not self.issues:
+            gh._req("POST", "/labels", {"name": LABEL, "color": "d73a4a", "description": "Opened and closed by the site watch"})
+        owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
+        code, _ = gh._req("POST", "/issues", {**doc, **({"assignees": [owner]} if owner else {})})
+        if code == 422 and owner:                       # refused, so not created: once more without the assignee
+            code, _ = gh._req("POST", "/issues", doc)
+        return self._say(code, code == 201, "Told", doc["title"])
+
+    def _edit(self, i, words, **change):
+        code, _ = gh._req("PATCH", f"/issues/{i['number']}", change)
+        return self._say(code, code == 200, "Changed", words)
+
+    def _comment(self, i, words):
+        code, _ = gh._req("POST", f"/issues/{i['number']}/comments", {"body": words})
+        return code
+
+    # ---- the words
+    def _words(self, rows, mails, many, fine=None, seen=None):
+        names = list(rows)
+        lines = [f"- {_line(r, self.alarms.get(r), self.now)}" for r in names]
+        times = max(len(self._today(mails)), (self.alarms.get(names[0]) or {}).get("times") or 0) if not many else 0
+        if times > 1:
+            lines += ["", f"The {_nth(times)} time in 24 hours."]
+        if names == ["drill"]:
+            end = "If this reached your mail, messages from the site watch work. It closes by itself at the next look, in about ten minutes."
+        else:
+            end = ("What is behind it: the page /admin/watch on the site." if names[0] in NEUTRAL and not many else
+                   "Every board and feed with its age: the page /admin/watch on the site.")
+            end = ("This list shows what is wrong now. It closes by itself when all of it is over.\n\n" if many else
+                   "This issue closes by itself when it is over.\n\n") + end
+        keep = [f"{r} {' '.join(str(round(t)) for t in v)}".strip() for r, v in rows.items()]
+        if many:
+            keep.insert(0, f"{SEVERAL} {' '.join(str(round(t)) for t in self._today(mails))}")
+        keep += [f"{k} {round(t)}" for k, t in (("seen", seen), ("fine", fine)) if t]
+        return {"title": f"Wrong now: {len(names)} thing{'s' * (len(names) != 1)} on the site" if many else "Wrong now: " + text(names[0]),
+                "body": "\n".join(lines) + f"\n\n{end}\n\n<!-- site-watch: {' '.join(keep)} -->"}
+
+    # ---- when a mail may go out
+    def _today(self, mails):
+        return [t for t in mails if self.now - t < DAY]
+
+    def _may(self, i):
+        mails = self._today(i["mails"])
+        if len(mails) < FREE or self.now - mails[-1] >= EVERY_S:
+            return True
+        self.log(f"Later: {', '.join(i['rows'])}. {len(mails)} mails went out about it today, the next one an hour after the last")
+        return False
+
+    def _fired(self, rid):
+        return (self.alarms.get(rid) or {}).get("fired")
+
+    def _newer(self, i, rid):
+        """Did the site have to tell it once more since the last mail about it? A restart while the memory alarm is open is such a case."""
+        fired = self._fired(rid)
+        if fired is None:
+            return False
+        if i["seen"] is None:                           # this job saw it before the site did: the same thing, now with the site's own time
+            self._edit(i, f"the time of it, {rid}", body=self._words(i["rows"], i["mails"], False, i["fine"], fired)["body"])
+            return False
+        return fired > i["seen"] + SAME_S
+
+    # ---- a problem of its own
+    def again(self, i, rid):
+        """The same problem once more: a comment, which is a mail, and then the issue open with the new count."""
+        if not self._may(i):
+            return False
+        mails = [*self._today(i["mails"]), self.now]
+        times = max(len(mails), (self.alarms[rid] or {}).get("times") or 0)
+        words = f"Again, the {_nth(times)} time in 24 hours: {_line(rid, self.alarms[rid], self.now)}"
+        code = self._comment(i, words)
+        if code in (403, 404, 410, 422):                # deleted or locked by a person: a new issue instead
+            return self._open({rid: mails}, mails, False)
+        if not self._say(code, code == 201, "Told", words):
+            return False
+        return self._edit(i, f"open, {rid}", state="open", **self._words({rid: mails}, mails, False, seen=self._fired(rid) or i["seen"]))
+
+    def one(self, rid):
+        old = next((i for i in self.issues if not i["open"] and not i["many"] and list(i["rows"]) == [rid] and rid != "drill"
+                    and self.now - max(i["closed"] or 0, i["mails"][-1]) < DAY), None)
+        return self.again(old, rid) if old else self._open({rid: [self.now]}, [self.now], False)
+
+    def end(self, i, how):
+        """Close what is over. An issue that sent FREE mails today waits until it has been fine for an hour. -> is it closed?"""
+        rid = next(iter(i["rows"]))
+        if not i["many"] and len(self._today(i["mails"])) >= FREE and self.now - (i["fine"] or self.now) < EVERY_S:
+            if i["fine"] is None:
+                self._edit(i, f"fine again, closed after an hour of that, {rid}", body=self._words(i["rows"], i["mails"], False, self.now, i["seen"])["body"])
+            return False
+        words = {"refused": refused_text, "off": off_text}.get(how)
+        title = "Closed: " + words(rid) if words and not i["many"] else "Over: " + i["title"].removeprefix("Wrong now: ")
+        return self._edit(i, title, state="closed", state_reason="completed", title=title)
+
+    # ---- the collecting issue
+    def collect(self, i, left, new):
+        """i: the collecting issue or None; left: its rows that go on; new: rows that join it now."""
+        rows = {**left, **{r: [self.now] for r in new}}
+        if i is None:
+            return self._open(rows, [self.now], True)
+        late = [r for r, t in rows.items() if not t or t[-1] > i["mails"][-1]]      # on the list, but no mail has named them yet
+        mails, back = i["mails"], {} if i["open"] else {"state": "open"}
+        if late:
+            if self._may({**i, "rows": dict.fromkeys(late)}):
+                words = "Also wrong now:\n" + "\n".join(f"- {_line(r, self.alarms.get(r), self.now)}" for r in late)
+                code = self._comment(i, words)
+                if code in (403, 404, 410, 422):
+                    return self._open(rows, [self.now], True)
+                if not self._say(code, code == 201, "Told", "also wrong now: " + ", ".join(late)):
+                    return False
+                mails = [*mails, self.now]
+            elif back:
+                return False                            # opening it again would be a mail as well
+        if new or len(left) < len(i["rows"]) or mails is not i["mails"]:
+            return self._edit(i, f"the list is now {', '.join(rows)}", **back, **self._words(rows, mails, True))
+        return True
 
 
 def sync(alarms, over, issues, now, log):
-    """Close what is over, then tell what is new. One issue per problem."""
-    known = set()
-    for i in issues:
-        if not i["open"]:
-            continue
-        if all(over(r) for r in i["ids"]):
-            code, _ = gh._req("PATCH", f"/issues/{i['number']}", {"state": "closed", "state_reason": "completed",
-                                                                 "title": "Over: " + i["title"].removeprefix("Wrong now: ")})
-            log(f"Over: {', '.join(i['ids'])} (HTTP {code})")
+    """Close what is over, then tell what is new. -> did GitHub take everything?"""
+    desk, known, many = Desk(issues, alarms, now, log), set(), None
+    open_ = sorted((i for i in issues if i["open"]), key=lambda i: -i["mails"][-1])     # the newest first: only it speaks for its row
+    for i in open_:
+        left = {r: t for r, t in i["rows"].items() if not over(r)}
+        if i["many"] and many is None:
+            many = (i, left)
+            known.update(left)
+        elif not left:
+            if not desk.end(i, over(next(iter(i["rows"])))):
+                known.update(i["rows"])
         else:
-            known.update(i["ids"])
+            rid = next(iter(left))
+            if not i["many"] and rid not in known and rid in alarms and (i["fine"] or desk._newer(i, rid)):
+                desk.again(i, rid)
+            known.update(i["rows"])
     for i in issues:                                    # closed by a person while it goes on: the owner knows
-        if not i["open"] and not i["title"].startswith("Over: ") and i["closed"] and now - i["closed"] < 24 * H:
-            known.update(r for r in i["ids"] if alarms.get(r) is None or now - alarms[r] <= i["closed"])
-    new = [r for r in alarms if r not in known]
-    today = sum(now - i["created"] < 24 * H and i["ids"] != ["drill"] for i in issues)
-    told = 0
-    for ids in [[r] for r in new] if len(new) <= 2 else [new]:
-        if today + told >= PER_DAY:
-            log(f"Not told, {PER_DAY} messages went out today already: {', '.join(ids)}")
+        if i["open"] or not i["closed"] or now - i["closed"] >= DAY or i["title"].startswith(("Over: ", "Closed: ")):
             continue
-        told += open_issue(ids, alarms, not issues and not told, log)
-    return new
+        if all(over(r) for r in i["rows"]):             # ... and now it is over: the next time is news again
+            desk._edit(i, f"over, {', '.join(i['rows'])}", title="Over: " + i["title"].removeprefix("Wrong now: "))
+            continue
+        for r in i["rows"]:
+            a = alarms.get(r) or {}
+            if max(a.get("fired") or 0, a.get("since") or 0) <= i["closed"] + SAME_S:
+                known.add(r)
+    new = [r for r in alarms if r not in known]
+    small = [r for r in new if r not in URGENT]
+    spent = sum(len(desk._today(i["mails"])) for i in issues if not i["many"] and not URGENT.intersection(i["rows"]))
+    alone = [r for r in new if r in URGENT] + (small if len(small) <= 2 and spent + len(small) <= PER_DAY else [])
+    for rid in alone:
+        desk.one(rid)
+    small = [r for r in small if r not in alone]
+    if many and not many[1] and not small:
+        desk.end(many[0], "over")
+    elif many or small:
+        i, left = many or (next((i for i in issues if i["many"] and i["closed"] and now - i["closed"] < DAY), None), {})
+        desk.collect(i, left, small)
+    return desk.ok
 
 
 def main(argv=(), get=fetch, sleep=time.sleep, clock=time.time):
-    lines = []
+    lines, ok = [], True
 
     def log(line):
         lines.append(line)
         print(line, flush=True)
-    up = observe(get, sleep)
-    doc = inside(get) if up["site"] else None
-    log("Answers: " + ", ".join(f"{k} {'yes' if v else 'NO'}" for k, v in up.items()))
+    best, doc, read = observe(get, sleep, clock)
+    log("Answers: " + ", ".join(f"{k} {'NO' if b is None else f'yes ({b:.1f} s)'}" for k, b in best.items()))
     if doc and not doc["on"]:
         log("The watch is switched off on the site: nothing is told and nothing is repaired.")
     else:
         now = clock()
         mend = repairs_on({k: v for k, v in os.environ.items() if k != "SCOUT_SITE_WATCH"}) and (doc or {}).get("repairs") is not False
         looked = age_text((doc or {}).get("look_age_s"))
-        log("The watch inside: " + ("could not be read" if doc is None else (f"last look {looked} ago, " if looked else "no look yet, ")
-                                    + f"{len(doc.get('wrong') or ())} wrong, {len(doc.get('watching') or ())} being watched"))
-        alarms, over = decide(up, doc, keeper(now, mend, log), hardrock())
+        log("The watch inside: " + (f"could not be read ({read['tries']} tries, the last answer HTTP {read['status']})" if doc is None else (
+            f"last look {looked} ago, " if looked else "no look yet, ") + f"{len(doc.get('wrong') or ())} wrong, {len(doc.get('watching') or ())} being watched"))
+        on_main = released(now) if doc is None and read["status"] == 404 else None
+        if on_main is False:
+            log("The site still runs a release without the watch: a new one is on its way.")
+        alarms, over = decide(best, doc, read, keeper(now, mend, log), hardrock(), now, on_main)
         if "--drill" in argv or os.environ.get("DRILL") == "true":
-            alarms["drill"] = None
-        issues = load_issues()
+            alarms["drill"] = {"since": None, "fired": None, "times": None}
+        for k in range(3):                              # a list that does not load once is asked for again before the run ends red
+            if k:
+                sleep(10)
+            issues = load_issues()
+            if issues is not None:
+                break
         if issues is None:
-            log("GitHub did not give the list of issues: nothing opened or closed this time.")
+            ok = False
+            log("GitHub did not give the list of issues. NOT told: " + (", ".join(alarms) or "nothing was wrong") + ".")
         else:
-            sync(alarms, over, issues, now, log)
+            ok = sync(alarms, over, issues, now, log)
         log("Wrong now: " + (", ".join(alarms) or "nothing"))
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as f:
             f.write("\n".join(f"- {x}" for x in lines) + "\n")
-    return 0
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

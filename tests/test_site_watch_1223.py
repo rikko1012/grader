@@ -6,6 +6,7 @@ Also: what survives a restart, what is never taken for good or bad, the limits o
 things worse (a read that hangs, a read that raises, a full disk, the off switches). The half on GitHub: test_site_watch_outside_1223.py."""
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -19,7 +20,7 @@ import site_watch as sw
 import site_watch_page as page
 
 M, H, D = 60, 3600, 86400
-T0 = 1_798_000_000
+T0 = 1_790_000_000                           # long ago: the record drops times that the real clock has not reached yet
 LOOK = sw.LOOK_S
 IDS = [r.id for r in sw.RULES]
 JOBS = {"books": 60, "ingest-nba": 300, "ingest-nfl": 600, "ingest-kalshi": 3600, "model-forward": 1800, "settle": 900, "picks-settle": 900,
@@ -31,6 +32,8 @@ def facts(now, up_s=5 * H):
     """One look at two healthy services."""
     ago = lambda s=30: sw._iso(now - s)      # noqa: E731
     checks = {s: {"state": "ok", "age_s": 30, "warn_s": 3600} for s in (*sw.STAGE.values(), *(s for g in sw.STAGES.values() for s in g))}
+    for feed in ("feed_underdog", "feed_prizepicks"):
+        checks[feed]["lines"] = 200
     checks.update(odds_polymarket={"state": "ok", "age_s": 30}, odds_kalshi={"state": "ok", "age_s": 30}, odds_thunderpick={"state": "ok", "upstream_age_s": 30},
                   grading_backlog={"state": "ok", "listed": 20, "graded": 19, "oldest_grade_age_s": 600}, hltv_db={"state": "ok", "latest_match_day_age_d": 1},
                   settlement_lag={"state": "ok", "open_after_8h": 0, "unresolved": 0}, storage_runway={"state": "ok"})
@@ -38,8 +41,9 @@ def facts(now, up_s=5 * H):
     ops = {
         "scheduler": {"jobs": {k: {"enabled": True, "every_s": e, "last_ok_at": now - 30} for k, e in JOBS.items()}}, "scheduler_alive": True,
         "service": {"uptime_s": up_s, "requests": n, "errors_5xx": 0, "rejected_busy": 0},
+        "restarts": [{"at": ago(30 * H), "commit": "aaa", "previous_exit": "x"}, {"at": ago(9 * H), "commit": "bbb", "previous_exit": "x"}],
         "board_builds": {lg: {"counts": {"events": 9, "offers": 900}, "freshness": {
-            "snapshot": {"age_s": 300}, "source": {bk: {"age_s": 400} for bk in sw.PICKEM}}} for lg in sw.LEAGUES},
+            "snapshot": {"age_s": 300}, "source": {bk: {"age_s": 400, "offers": 300} for bk in sw.PICKEM}}} for lg in sw.LEAGUES},
         "forward_leagues": {lg: {"ok_at": ago()} for lg in sw.LEAGUES}, "expansion_learning": {s: {"enabled": True, "forecasts_age_s": 60} for s in ("soccer", "tennis")},
         "new_sports_capture": [{"platform": bk, "sport": s, "age_s": 40} for bk in sw.PICKEM for s in ("nhl", "cbb", "cfb", "wnba", "mlb", "valorant", "cod")],
         "prebuilt": {"snapshots": {"slips_pool": {"age_s": 700}}}, "grades_daily": {"last_run_at": ago(5 * H)}, "settle_stages": {"at": ago()},
@@ -54,8 +58,14 @@ def facts(now, up_s=5 * H):
     return {"up_s": up_s, "checks": {"checks": checks, "at": sw._iso(now)}, "checks_new": True, "sports": True, "ops": ops, "sports_up": True,
             "apps": [{"id": k, "enabled": True, "last_ok": ago(), "state": "ok"} for k in sw.OTHER_APPS],
             "jobs": {"member_alerts": (True, now - 30), "potd": (True, now - 30)},
-            "counts": {"site": {"since": 1, "requests": n, "errors": 0}, "sports": {"since": 1, "requests": n, "errors": 0}},
-            "failing": "", "audit_at": now - 600, "memory": memory(now, *[1700] * 12)}
+            "counts": {k: {"since": 1, "requests": n, "errors": 0} for k in ("site", "sports", "pace")},
+            "failing": "", "audit": {"on": True, "at": ago(600), "held": 2, "unread": [[], []]}, "memory": memory(now, *[1700] * 12),
+            "pulses": pulses(now, *[.02] * 5), "people": {"all": 40, "away": 2}}
+
+
+def pulses(now, *took):
+    """The smallest answer once a minute, the newest just now: how many seconds each took."""
+    return [(now - 60 * k, s) for k, s in enumerate(reversed(took))]
 
 
 def memory(now, *mb):
@@ -121,7 +131,7 @@ OLD = {                                      # row id -> make exactly this `age`
     "cs2_grades": lambda f, now, age: stage(f, "grading_backlog").update(oldest_grade_age_s=age),
     "member_alerts": lambda f, now, age: f["jobs"].update(member_alerts=(True, now - age)),
     "potd": lambda f, now, age: f["jobs"].update(potd=(True, now - age)),
-    "self_check": lambda f, now, age: f.update(audit_at=now - age),
+    "self_check": lambda f, now, age: f["audit"].update(at=now - age),
     **{f"app_{k}": (lambda f, now, age, k=k: [r.update(last_ok=now - age) for r in f["apps"] if r["id"] == k]) for k in sw.OTHER_APPS},
     **{f"{lg}_board": _board_old(lg) for lg in sw.LEAGUES},
     **{f"{lg}_{bk}": _pickem_old(lg, bk) for lg in sw.LEAGUES for bk in sw.PICKEM},
@@ -140,7 +150,8 @@ OLD = {                                      # row id -> make exactly this `age`
 }
 # these carry their clock in the record itself, so they have tests of their own further down
 OWN_CLOCK = {"site_checks", "sports_checks", "outside_look"}
-EVENTS = {"site_restarted"}                  # something that happened, not a state: tests of its own too
+EVENTS = {"site_restarted", "sports_restarted"}                  # something that happened, not a state: tests of their own too
+MEMORY = {"old_picks"}                       # wrong only next to what the record remembers: the same
 
 
 def _late_stage(name):
@@ -171,7 +182,8 @@ BROKEN = {                                   # row id -> (how it becomes "look" 
                        lambda f, now: f["ops"]["expansion_storage"]["soccer"]["side_stores"]["quotes"].update(live_mb=500)),
     "cs2_model": (_late_stage("cs2_learning"), None), "lol_model": (_late_stage("lol_ingest"), None), "dota_model": (_late_stage("dota_history"), None),
     "hltv_pages": (_late_stage("hltv_collector_mapstats"), None), "dota_pages": (_late_stage("dota_collector_series"), None),
-    "old_picks": (lambda f, now: stage(f, "settlement_lag").update(state="warn", open_after_8h=143, unresolved=60), None),
+    "site_slow": (lambda f, now: f.update(pulses=pulses(now, *[2.5] * 5)), lambda f, now: f.update(pulses=pulses(now, *[9] * 5))),
+    "web_refused": (lambda f, now: f.update(people={"all": 40, "away": 18}), lambda f, now: f.update(people={"all": 40, "away": 38})),
     "site_memory": (lambda f, now: f.update(memory=memory(now, *[3500] * 12)), lambda f, now: f.update(memory=memory(now, *[3700] * 12))),
     "books_lease": (lambda f, now: f["ops"]["feeds"]["books_worker"]["lease"].update(expires_in_s=-20 * M), None),
 }
@@ -208,7 +220,7 @@ class Watch:
 
     @staticmethod
     def told():
-        return [(e["kind"], e["id"], e["t"]) for e in sw.state()["log"] if e.get("kind") in ("wrong", "over")]
+        return [(e["kind"], e["id"], e["t"]) for e in sw.state()["log"] if e.get("kind") in ("wrong", "over", "refused", "off")]
 
 
 @pytest.fixture(autouse=True)
@@ -248,14 +260,14 @@ def judged(f, now=T0, state=None):
 # ------------------------------------------------------------------------------------------------------------------------- the rules
 
 def test_every_row_has_a_test_and_plain_words():
-    assert set(OLD) | set(BROKEN) | OWN_CLOCK | EVENTS == set(IDS) and EVENTS == {r.id for r in sw.RULES if r.once} and len(set(IDS)) == len(IDS)
+    assert set(OLD) | set(BROKEN) | OWN_CLOCK | EVENTS | MEMORY == set(IDS) and EVENTS == {r.id for r in sw.RULES if r.once} and len(set(IDS)) == len(IDS)
     for r in sw.RULES:
         assert r.group in sw.GROUPS and r.name, r.id
         assert r.look_s is None or r.wrong_s is None or r.look_s < r.wrong_s, r.id
         assert not r.wrong or (r.wrong[0].isupper() and r.wrong[-1] not in ".!" and len(r.wrong) < 100), r.id
         assert r.wrong_s is None or r.wrong, f"{r.id}: a second limit without a sentence tells nobody"
-        assert r.wait_s >= 4 * M or r.id in {"site_memory", *EVENTS}, f"{r.id}: told only when it lasts for more than a few minutes"
-    assert sw.MEM_WINDOW_S == 10 * M, "the ten minutes of site_memory are in its reading"
+        assert r.wait_s >= 4 * M or r.id in {"site_memory", "site_slow", *EVENTS}, f"{r.id}: told only when it lasts for more than a few minutes"
+    assert sw.MEM_WINDOW_S == 10 * M and sw.PACE_KEEP_S >= 5 * M, "the minutes of these two are in their readings"
     assert {r.id for r in sw.RULES if r.group == sw.WATCH} == OWN_CLOCK
 
 
@@ -306,11 +318,11 @@ def test_the_owner_gets_one_message_and_one_when_it_is_over(watch, rid, monkeypa
     past = stopped + limit
     assert past + r.wait_s <= got[0][2] <= past + r.wait_s + 2 * LOOK, "not before it lasts, and not much later"
     assert {i for _, i, _ in watch.told()} == {rid}, "nothing else is said"
-    assert rid in [w["id"] for w in sw.public(now=watch.now)["wrong"]]
+    assert [w["id"] for w in sw.public(now=watch.now)["wrong"]] == [sw.OUTSIDE.get(rid, rid)]
     fixed, watch.broken = watch.now, None
     watch.look(20)
     got = [x for x in watch.told() if x[1] == rid]
-    assert [k for k, _, _ in got] == ["wrong", "over"] and fixed + sw.CLEAR_S <= got[1][2] <= fixed + sw.CLEAR_S + LOOK
+    assert [k for k, _, _ in got] == ["wrong", "over"] and fixed + sw.CLEAR_S[0] <= got[1][2] <= fixed + sw.CLEAR_S[0] + LOOK
     assert sw.state()["open"] == {} and sw.public()["wrong"] == []
 
 
@@ -331,20 +343,26 @@ def test_a_short_problem_is_never_told(watch):
     assert watch.told() == []
 
 
-def test_back_within_three_hours_has_to_last_longer(watch):
-    def stop():
-        watch.broken = lambda f, now, at=watch.now: breaker("slip_list")(f, now, at - H)
-    stop()
-    watch.look(3)
+def swinging(watch, rid, bad, good, hours):
+    """This row is wrong for `bad` seconds, then fine for `good` seconds, over and over."""
+    t0 = watch.now
+    watch.broken = lambda f, now: (now - t0) % (bad + good) < bad and breaker(rid)(f, now, now - sw.BY_ID[rid].wrong_s - 60)
+    watch.look(int(hours * H // LOOK))
     watch.broken = None
-    watch.look(6)
-    assert [k for k, _, _ in watch.told()] == ["wrong", "over"]
-    stop()                                   # back again
-    again = watch.now
-    watch.look(4)
-    assert len(watch.told()) == 2, "a second message within three hours waits half an hour"
-    watch.look(6)
-    assert watch.told()[2][0] == "wrong" and watch.told()[2][2] - again >= sw.AGAIN_WAIT_S
+
+
+@pytest.mark.parametrize("bad, good, most", [(H, 140 * M, 3), (15 * M, 15 * M, 2), (20 * M, 40 * M, 2), (H, 5 * H, 4)])
+def test_a_row_that_swings_around_its_limit_is_a_few_messages_and_not_fifty(watch, bad, good, most):
+    """Dec 23's review: a board that is slow every three hours was seven messages a day. Each time it comes back it has to be fine longer."""
+    swinging(watch, "nba_board", bad, good, 24)
+    kinds = [k for k, i, _ in watch.told() if i == "nba_board"]
+    assert 1 <= kinds.count("wrong") <= most and kinds == (["wrong", "over"] * most)[:len(kinds)]
+    watch.look(4 * H // LOOK)
+    assert watch.told()[-1][0] == "over" and sw.state()["open"] == {}
+    watch.look(D // LOOK)
+    swinging(watch, "nba_board", H, 23 * H, 1)
+    watch.look(3)
+    assert watch.told()[-1][0] == "over", "a day later it is news like any other: over after three good looks"
 
 
 def test_effects_of_a_bigger_problem_are_not_told_as_well(watch):
@@ -400,14 +418,14 @@ def test_off_means_nothing_is_expected():
     for lg in sw.LEAGUES:
         f["ops"]["board_builds"][lg]["counts"].update(events=0, offers=0)
     f["jobs"] = {"member_alerts": (False, None), "potd": (False, None)}
-    f["audit_at"] = None
+    f["audit"] = {"on": False, "at": None}
     seen = judged(f)
     assert not [k for k, s in seen.items() if s.level == "wrong"]
     assert {seen[k].level for k in (*sw.STAGE, *(f"app_{k}" for k in sw.OTHER_APPS), "member_alerts", "potd", "self_check", "soccer_lines", "books_all",
                                     "kalshi_nba", "nba_prizepicks", "nfl_underdog", "book_fanduel", "sports_slips")} == {"off"}
 
 
-def test_a_provider_that_refused_us_is_off_for_good(watch):
+def test_a_provider_that_refuses_us_is_never_waited_for(watch):
     def refused(f, now):
         for r in f["apps"]:
             if r["id"] in ("dabble", "epick"):
@@ -415,10 +433,101 @@ def test_a_provider_that_refused_us_is_off_for_good(watch):
         f["ops"]["feeds"]["books_worker"]["providers"]["hardrockbet"].update(blocked=True, last_ok_by_league={"nba": sw._iso(T0 - 2 * D)})
     watch.broken = refused
     seen = watch.look(D // LOOK)
-    assert {seen[k].level for k in ("app_dabble", "app_epick", "book_hardrockbet")} == {"off"} and watch.told() == []
+    assert {seen[k].level for k in ("app_dabble", "app_epick", "book_hardrockbet")} == {"refused"} and watch.told() == []
+    assert sw.public(now=watch.now)["ended"] == {}, "nobody was told anything, so there is nothing to close and nothing to show to strangers"
 
 
-def test_no_games_is_not_a_problem_but_games_without_lines_is():
+def test_a_pause_after_a_fault_is_not_a_refusal():
+    f = facts(T0)
+    f["apps"][0].update(state="backoff", last_status=503, last_ok=sw._iso(T0 - 2 * D))
+    f["apps"][1].update(state="backoff", last_status=429, last_ok=sw._iso(T0 - 2 * D))
+    seen = judged(f)
+    assert seen["app_sleeper"].level == "wrong" and seen["app_splash"].level == "refused"
+
+
+# ------------------------------------------------------------------------------------------ how a problem the owner knows about may end
+
+def test_a_refusal_closes_it_in_those_words_and_never_as_over(watch):
+    """Dec 23's review: Sleeper and FanDuel were told as "Over" although nobody could read them any more."""
+    def refuses(f, now):
+        for r in f["apps"]:
+            if r["id"] == "sleeper":
+                r.update(state="refused", last_status=403, last_ok=sw._iso(T0))
+        p = f["ops"]["feeds"]["books_worker"]["providers"]["fanduel"]
+        p.update(blocked=now > T0 + 5 * H, last_ok_by_league={lg: sw._iso(T0) for lg in sw.LEAGUES})
+    watch.broken = refuses
+    watch.look(30 * H // LOOK)
+    assert sorted((i, k) for k, i, _ in watch.told()) == [("app_sleeper", "refused"), ("app_sleeper", "wrong"), ("book_fanduel", "refused"), ("book_fanduel", "wrong")]
+    said = [e["text"] for e in sw.state()["log"] if e["kind"] == "refused"]
+    assert set(said) == {"Sleeper refuses our reads, so its lines are not shown.", "FanDuel refuses our reads, so its prices are not shown."}
+    pub = sw.public(now=watch.now)
+    assert pub["wrong"] == [] and pub["ended"] == {"app_sleeper": "refused", "book_fanduel": "refused"}
+    restart(watch)
+    assert sw.public(now=watch.now)["ended"] == pub["ended"], "GitHub may come later than the next release"
+    watch.broken = None
+    watch.look()
+    assert sw.public(now=watch.now)["ended"] == {}, "it is read again: from here on it is really over"
+
+
+def test_a_part_that_is_missing_from_the_report_ends_nothing(watch):
+    """Dec 23's review: a league without a report, and an empty list of jobs, closed what the owner had been told as "over"."""
+    since = T0 - 5 * H
+
+    def stopped(f, now):
+        for rid in ("nba_board", "soccer_lines", "sports_slips", "kalshi_nba", "book_fanduel"):
+            OLD[rid](f, now, now - since)
+    watch.broken = stopped
+    watch.look(20)
+    open_ = {"nba_board", "soccer_lines", "sports_slips", "kalshi_nba", "book_fanduel"}
+    assert {i for k, i, _ in watch.told()} == open_
+
+    def gone(f, now):
+        f["ops"]["board_builds"] = {"nba": None, "nfl": None} if now % (2 * LOOK) else {}
+        f["ops"]["scheduler"]["jobs"] = {}
+        f["ops"]["kalshi_pacing"] = f["ops"]["feeds"]["books_worker"] = None
+    watch.broken = gone
+    seen = watch.look(5 * H // LOOK)
+    assert {k for k, _, _ in watch.told()} == {"wrong"} and open_ <= set(sw.state()["open"])
+    assert {seen[k].level for k in open_ - {"nba_board"}} == {"unknown"} and seen["jobs_behind"].level == "unknown"
+    assert seen["nba_board"].level == seen["nfl_board"].level == "wrong", "the board we knew goes on getting older"
+    assert seen["nfl_board"].age_s > 4 * H
+
+
+def test_a_row_that_only_falls_silent_stays_open_for_a_day(watch):
+    def late(f, now):
+        OLD["nba_underdog"](f, now, now - T0 + 3 * H)
+        f["ops"]["board_builds"]["nba"]["counts"].update(events=2)      # two games: too few to say that a list was cut off
+    watch.broken = late
+    watch.look(3)
+
+    def silent(f, now):
+        late(f, now)
+        del f["ops"]["board_builds"]["nba"]["freshness"]["source"]["underdog"]
+    watch.broken, at = silent, watch.now
+    assert watch.look(D // LOOK - 1)["nba_underdog"] == sw.Seen("off", None, "No lines listed")
+    assert [k for k, _, _ in watch.told()] == ["wrong"], "nothing is listed: that is not the same as fine"
+    watch.look(3)
+    assert [k for k, _, _ in watch.told()] == ["wrong", "off"] and watch.told()[1][2] - at >= D
+    assert sw.public(now=watch.now)["ended"] == {"nba_underdog": "off"}
+    assert "NBA lines from Underdog: nothing is listed any more, so it is not watched" in sw.state()["log"][-1]["text"]
+
+
+def test_switched_off_or_no_games_left_is_over(watch):
+    watch.broken = lambda f, now: (OLD["app_sleeper"](f, now, now - T0 + 5 * H), OLD["nfl_prizepicks"](f, now, now - T0 + 5 * H))
+    watch.look(3)
+    assert {(k, i) for k, i, _ in watch.told()} == {("wrong", "app_sleeper"), ("wrong", "nfl_prizepicks")}
+
+    def off(f, now):
+        f["apps"][0].update(enabled=False)
+        f["ops"]["board_builds"]["nfl"]["counts"].update(events=0, offers=0)
+    watch.broken = lambda f, now: (f["ops"]["board_builds"]["nfl"]["counts"].update(events=2), OLD["nfl_prizepicks"](f, now, 5 * H))
+    watch.look()                             # the last games of the season ...
+    watch.broken = off
+    watch.look(4)
+    assert {(k, i) for k, i, _ in watch.told()[2:]} == {("over", "app_sleeper"), ("over", "nfl_prizepicks")}
+
+
+def test_no_games_is_not_a_problem():
     f = facts(T0)
     f["ops"]["board_builds"]["nfl"]["counts"].update(events=0, offers=0)
     f["ops"]["board_builds"]["nfl"]["freshness"]["source"] = {}
@@ -427,8 +536,75 @@ def test_no_games_is_not_a_problem_but_games_without_lines_is():
     seen = judged(f)
     assert seen["nfl_board"].level == "good" and seen["nfl_prizepicks"].level == "off" and seen["kalshi_nfl"].level == "off"
     assert seen["book_fanduel"].level == "good", "a league without games does not make a book old"
-    f["ops"]["board_builds"]["nba"]["counts"].update(offers=0)
-    assert judged(f)["nba_board"].level == "wrong"
+
+
+# ------------------------------------------------------------------------------------------------------------------------ empty boards
+
+def listed(lg, events, offers, sources=("prizepicks", "underdog")):
+    def go(f, now):
+        b = f["ops"]["board_builds"][lg]
+        b["counts"].update(events=events, offers=offers)
+        b["freshness"]["source"] = {k: v for k, v in b["freshness"]["source"].items() if k in sources}
+    return go
+
+
+def test_a_board_that_empties_in_one_step_is_wrong_and_one_that_ends_game_by_game_is_not(watch):
+    """Dec 23's review: an empty board, freshly built, counted as healthy."""
+    watch.look(2)
+    watch.broken = listed("nba", 0, 0, ())
+    seen = watch.look(3)
+    assert seen["nba_board"].level == "wrong" and "All 9 games went from the board in one step" in seen["nba_board"].note
+    assert [(k, i) for k, i, _ in watch.told()] == [("wrong", "nba_board")] and sw.BY_ID["nba_board"].wrong == "The NBA board is old or empty"
+    assert {seen[k].level for k in ("nba_prizepicks", "nba_underdog", "kalshi_nba")} <= {"unknown", "good"}, "no games listed is not believed here"
+    restart(watch)
+    assert watch.look()["nba_board"].level == "wrong", "remembered over a release"
+    watch.broken = None
+    watch.look(4)
+    assert [k for k, _, _ in watch.told()] == ["wrong", "over"]
+    for games in (4, 2, 1, 0, 0, 0, 0):                    # the last games of a season, one after the other
+        watch.broken = listed("nba", games, games * 90, ("prizepicks", "underdog") if games else ())
+        seen = watch.look()
+    assert seen["nba_board"].level == "good" and seen["nba_board"].note == "No games listed" and len(watch.told()) == 2
+
+
+def test_games_that_lose_their_lines_are_wrong_and_games_nobody_has_lines_for_yet_are_not(watch):
+    """Dec 23's review: a new slate without lines was told as "the board is old", with a fresh board on the page."""
+    watch.broken = listed("nfl", 0, 0, ())
+    watch.look(3)
+    watch.broken = listed("nfl", 6, 0, ())                 # the week's games are up, the first lines come tomorrow
+    seen = watch.look(2 * D // LOOK)
+    assert seen["nfl_board"].level == "look" and "nobody has lines for them yet" in seen["nfl_board"].note and watch.told() == []
+    assert {seen[k].level for k in ("nfl_prizepicks", "nfl_underdog")} == {"unknown"}
+    watch.broken = listed("nfl", 6, 500)
+    watch.look(2)
+    watch.broken = listed("nfl", 6, 0, ())
+    assert watch.look(3)["nfl_board"].level == "wrong" and [(k, i) for k, i, _ in watch.told()] == [("wrong", "nfl_board")]
+
+
+def test_an_app_whose_lines_leave_the_board_is_late_and_then_wrong(watch):
+    watch.look(2)
+    watch.broken = listed("nba", 9, 500, ("prizepicks",))
+    assert watch.look(5)["nba_underdog"].level == "look"
+    seen = watch.look(12)
+    assert seen["nba_underdog"].level == "wrong" and seen["nba_board"].level == "good" and "None of its lines is on the board" in seen["nba_underdog"].note
+    assert [(k, i) for k, i, _ in watch.told()] == [("wrong", "nba_underdog")] and "old or missing" in sw.BY_ID["nba_underdog"].wrong
+    watch.broken = lambda f, now: f["ops"]["board_builds"]["nba"]["freshness"]["source"]["underdog"].update(offers=0)      # named, with nothing on it
+    assert watch.look()["nba_underdog"].level == "wrong"
+
+
+def test_cs2_lines_that_go_all_at_once_are_told_and_the_end_of_a_day_is_not(watch):
+    lines = lambda n: lambda f, now: stage(f, "feed_underdog").update(lines=n)      # noqa: E731
+    for n in (200, 73, 19, 0, 0, 0, 0, 0, 0, 0, 0, 0):     # Dec 23 2026, the evening before a holiday
+        watch.broken = lines(n)
+        seen = watch.look()
+    assert seen["cs2_underdog"].level == "good" and watch.told() == []
+    watch.broken = lines(210)
+    watch.look()
+    watch.broken = lines(0)
+    assert watch.look()["cs2_underdog"].level == "look"
+    seen = watch.look(8)
+    assert seen["cs2_underdog"].level == "wrong" and "All 210 lines went at once" in seen["cs2_underdog"].note
+    assert [(k, i) for k, i, _ in watch.told()] == [("wrong", "cs2_underdog")] and sw.BY_ID["cs2_underdog"].wrong.endswith("are old or missing")
 
 
 def test_a_few_failed_answers_are_not_an_outage_and_a_restart_starts_the_count_over():
@@ -505,14 +681,78 @@ def test_a_damaged_record_starts_empty_and_a_half_damaged_one_keeps_the_rest(wat
         sw.reset()
         assert sw.state() == sw.fresh_state()
     good = {"first": T0 - H, "since": T0 - 2 * H, "told": T0 - H}
-    sw.path().write_text(json.dumps({"open": {"slip_list": good, "gone_row": good, "potd": "x", "nba_board": {"first": "y"}}, "over": {"a": "b"}, "log": [1, {"t": 1}],
+    sw.path().write_text(json.dumps({"open": {"slip_list": good, "gone_row": good, "potd": "x", "nba_board": {"first": "y"}}, "told": {"slip_list": [T0 - H], "x": 1}, "log": [1, {"t": 1}],
+                                     "ended": {"app_epick": ["refused", T0], "y": "z"},
                                      "repairs": {"lol_worker": {"times": [T0, "x"]}, "z": 3}, "mem": [], "looks": "9", "looked_at": "soon"}), encoding="utf-8")
     sw.reset()
     st = sw.state()
-    assert st["open"] == {"slip_list": good} and st["over"] == {} and st["log"] == [{"t": 1}] and st["mem"] == {} and st["looks"] == 0
+    assert st["open"] == {"slip_list": good} and st["told"] == {"slip_list": [T0 - H]} and st["log"] == [{"t": 1}] and st["mem"] == {} and st["looks"] == 0
+    assert st["ended"] == {"app_epick": ["refused", T0]}
     assert st["repairs"] == {"lol_worker": {"times": [T0]}, "z": {"times": []}} and st["looked_at"] is None
     watch.look(3)
     assert ("over", "slip_list") in [(k, i) for k, i, _ in watch.told()]
+
+
+def test_times_from_a_clock_that_was_wrong_are_dropped_at_every_look(watch):
+    """Dec 23's review: one look with a clock two days ahead kept rows green, and repairs away, until those days had passed."""
+    def ahead(f, now):
+        for rid in ("soccer_lines", "sports_slips", "app_sleeper", "cs2_results", "potd", "daily_check", "nba_grades"):
+            OLD[rid](f, now, -2 * D)
+        f["ops"]["board_builds"]["nba"]["freshness"]["snapshot"].update(age_s=-2 * D)
+    watch.look()
+    watch.broken = ahead
+    seen = watch.look()
+    assert seen["soccer_lines"].level == "good", "the last time that had already been is what counts"
+    st = sw.state()
+    st["repairs"] = {"lol_worker": {"times": [T0 - H, T0 + 2 * D]}}
+    st["told"], st["restarts"] = {"slip_list": [T0 - H, T0 + 2 * D]}, [T0 - H, T0 + 2 * D]
+    st["open"] = {"slip_list": {"first": T0 + 2 * D, "since": T0 + D, "told": T0 + 2 * D, "good": None}}
+    st["mem"]["had"] = {"nba": [T0 + 2 * D, 9]}
+    st["outside_at"], st["mem"]["sports_read"] = T0 + 2 * D, T0 + 2 * D
+    stopped = watch.now
+    watch.broken = lambda f, now: [OLD[rid](f, now, now - stopped) for rid in ("soccer_lines", "sports_slips", "app_sleeper", "cs2_results")]
+    watch.look()
+    st = sw.state()
+
+    def times(x):
+        return [t for v in (x.values() if isinstance(x, dict) else x if isinstance(x, (list, tuple)) else ()) for t in times(v)] + (
+            [x] if isinstance(x, float | int) and x > T0 - 9 * D else [])
+    assert max(times({k: v for k, v in st.items() if k not in ("log", "seen", "counts")})) <= watch.now, "nothing the record keeps is ahead of the clock"
+    assert st["repairs"]["lol_worker"]["times"] == [T0 - H] and st["restarts"] == [T0 - H]
+    watch.look(4 * H // LOOK)
+    assert {"soccer_lines", "sports_slips", "app_sleeper", "cs2_results"} <= {i for k, i, _ in watch.told() if k == "wrong"}, "told as on any other day"
+
+
+def test_times_from_a_clock_that_was_wrong_are_dropped_when_the_record_is_loaded():
+    now = time.time()
+    sw.path().parent.mkdir(parents=True, exist_ok=True)
+    sw.path().write_text(json.dumps({"mem": {"ok": {"settle": now + D, "books": now - 60}, "site": {"app_sleeper": now + 90}}, "looked_at": now + D,
+                                     "restarts": [now + D], "repairs": {"cs2_results": {"times": [now + D]}}, "outside_at": now + D}), encoding="utf-8")
+    st = sw.state()
+    assert st["mem"] == {"ok": {"books": now - 60}, "site": {"app_sleeper": now + 90}}, "two clocks may differ by a minute or two"
+    assert st["looked_at"] is None and st["outside_at"] is None and st["restarts"] == [] and st["repairs"] == {"cs2_results": {"times": []}}
+    assert sw.public()["looked_at"] is None
+
+
+def test_two_processes_never_write_into_one_half_made_file(monkeypatch):
+    """A release runs the old and the new process side by side for a minute."""
+    used, replace = [], os.replace
+    monkeypatch.setattr(sw.os, "replace", lambda a, b: (used.append(str(a)), replace(a, b)))
+    for pid in (11, 12):
+        monkeypatch.setattr(sw.os, "getpid", lambda pid=pid: pid)
+        assert sw.save()
+    ts = [threading.Thread(target=sw.save) for _ in range(20)]
+    [t.start() for t in ts], [t.join() for t in ts]
+    assert len(set(used)) >= 3 and all(".tmp" in u for u in used) and json.loads(sw.path().read_text(encoding="utf-8"))["version"] == sw.VERSION
+    assert [p.name for p in sw.path().parent.iterdir()] == ["site_watch.json"], "nothing half-made stays behind"
+    monkeypatch.setattr(sw.os, "replace", lambda *a: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+    assert sw.save() is False and [p.name for p in sw.path().parent.iterdir()] == ["site_watch.json"]
+    old, new = (sw.path().with_name(f"site_watch.json.{k}.tmp") for k in ("9.9", "8.8"))
+    old.write_text("{"), new.write_text("{")
+    os.utime(old, (time.time() - 2 * H,) * 2)
+    monkeypatch.setenv("RENDER_GIT_COMMIT", "aaa")
+    sw.boot(SimpleNamespace(STATS={"since": time.time()}))
+    assert not old.exists() and new.exists(), "a leftover of a process that was ended goes at the next start; one being written now stays"
 
 
 # --------------------------------------------------------------------------------------------------------------- the three own clocks
@@ -619,11 +859,60 @@ def test_a_worker_that_waits_for_free_memory_is_left_alone(watch, lol, tmp_path)
     assert '"room": ROOM' in Path(sw.__file__).with_name("lol").joinpath("center", "worker.py").read_text(encoding="utf-8")
     watch.broken = lambda f, now: _stage_old("lol_forecasts")(f, now, now - T0)
     (tmp_path / "status.json").write_text(json.dumps({"room": {"waited": 3, "since": "2026-12-23T17:30:00Z"}}), encoding="utf-8")
-    watch.look(2 * H // LOOK + 4)
-    assert lol.tries == [] and "waits until the server has memory free" in repairs_logged()[0]
+    watch.look(5 * H // LOOK)
+    assert lol.tries == [] and set(repairs_logged()) == {"LoL worker: waits until the server has memory free, so nothing was done"}
+    assert 2 <= len(repairs_logged()) <= 4 and sw.state()["repairs"] == {}, "said once an hour, and none of the day's six is used up"
+    told = {i: t - T0 for k, i, t in watch.told()}
+    assert 2 * H < told["lol_grades"] <= 2 * H + 3 * LOOK, "nothing was repaired, so the message waits for nothing"
     (tmp_path / "status.json").write_text(json.dumps({"room": {"waited": 3, "since": None}}), encoding="utf-8")
-    watch.look(H // LOOK + 1)
+    watch.look(2)
     assert len(lol.tries) == 1, "not waiting any more, and still no grades"
+
+
+@pytest.fixture
+def dota(monkeypatch, watch, tmp_path):
+    """A Dota worker with a fake process and the report the real one writes (its shape is checked against the real code further down)."""
+    box = SimpleNamespace(tries=[], doc={"at": None, "state": "ok", "worker": {"started_at": None, "passes": 3, "pass_timeouts": 0, "pass_refused": 0, "pid": 7,
+                                                                             "admission": {"allowed": True, "headroom_mb": 900.0, "required_mb": 450}},
+                                         "last_pass": {"at": None}})
+
+    def save(**change):
+        box.doc["worker"].update(change)
+        (tmp_path / "status.json").write_text(json.dumps(box.doc), encoding="utf-8")
+    box.save = save
+    save()
+    proc = SimpleNamespace(pid=77, poll=lambda: None)
+    monkeypatch.setitem(sys.modules, "dota_forecast_worker", SimpleNamespace(
+        SUP={"proc": proc, "started_at": sw._iso(T0 - 9 * H)}, cap=SimpleNamespace(journal_dir=lambda: tmp_path)))
+    monkeypatch.setattr(sw, "end_worker", lambda p: box.tries.append(watch.now) or True)
+    watch.broken = lambda f, now: breaker("dota_grades")(f, now, T0)
+    return box
+
+
+def test_a_dota_worker_that_waits_for_free_memory_is_left_alone(watch, dota):
+    """Dec 23's review: it was ended six times on a night without memory, and the CS2 and LoL repairs of that day were gone with it."""
+    dota.save(admission={"allowed": False, "headroom_mb": 120.0, "required_mb": 450, "reason": "memory"}, pass_refused=40)
+    watch.look(8 * H // LOOK)
+    assert dota.tries == [] and sw.state()["repairs"] == {}
+    assert set(repairs_logged()) == {"Dota worker: waits until the server has memory free, so nothing was done"} and len(repairs_logged()) <= 7
+    assert [(k, i) for k, i, _ in watch.told()] == [("wrong", "dota_grades")]
+    dota.doc["last_pass"]["refused"] = "memory_admission"        # the check before the pass was fine, the pass's own was not
+    dota.save(admission={"allowed": True})
+    watch.look(3)
+    assert dota.tries == []
+    dota.doc["last_pass"].pop("refused")
+    dota.save()
+    watch.look(2)
+    assert len(dota.tries) == 1 and "Dota worker was running, but its grades were not being refreshed: ended" in repairs_logged()[-1]
+
+
+def test_the_dota_report_really_has_these_fields():
+    import inspect
+
+    import dota_forecast_worker as real
+    src = inspect.getsource(real)
+    assert "worker['admission'] = adm" in src and "st['refused'] = 'memory_admission'" in src and "'last_pass': _read_json(" in src
+    assert "allowed" in real.admission(1) and real.admission(10 ** 9)["allowed"] is not None
 
 
 def test_the_message_waits_for_the_repair_and_comes_when_it_did_not_help(watch, lol):
@@ -678,9 +967,12 @@ def test_a_repair_is_written_down_before_it_is_done_and_a_failed_one_waits_too(w
 
 def test_a_worker_that_reported_just_before_is_left_alone(lol, watch, tmp_path):
     (tmp_path / "status.json").write_text("{}")
-    assert "nothing was done" in sw.repair(watch.srv, "lol_worker", "silent") and lol.tries == []
+    lol.silent_since = T0 - H
+    watch.look(3)
+    assert lol.tries == [] and repairs_logged() == ["LoL worker: reported again just before the repair, so nothing was done"] and sw.state()["repairs"] == {}
     os.utime(tmp_path / "status.json", (time.time() - H, time.time() - H))
-    assert "ended" in sw.repair(watch.srv, "lol_worker", "silent") and len(lol.tries) == 1
+    watch.look()
+    assert len(lol.tries) == 1 and "ended, and a fresh one starts by itself" in repairs_logged()[-1]
 
 
 def test_ending_a_worker_really_ends_it_and_the_job_it_had_started(monkeypatch):
@@ -788,11 +1080,11 @@ def test_the_watch_can_repair_only_three_things():
 
 class Site:
     """What the watch may touch on the server. Anything else is an error, and every use is written down."""
-    ALLOWED = {"ops_checks", "STATS", "RECENT_5XX", "LOL_SUP", "LOL_CENTER", "settle_pass"}
+    ALLOWED = {"ops_checks", "STATS", "RECENT_5XX", "LOL_SUP", "LOL_CENTER", "settle_pass", "PORT"}
 
     def __init__(self, ops_checks, tmp_path):
         self.used, self.have = [], {"ops_checks": ops_checks, "STATS": {"since": time.time() - 5 * H, "requests": 10, "errors_5xx": 0}, "RECENT_5XX": [],
-                                    "LOL_SUP": {}, "LOL_CENTER": tmp_path, "settle_pass": lambda: None}
+                                    "LOL_SUP": {}, "LOL_CENTER": tmp_path, "settle_pass": lambda: None, "PORT": None}
 
     def __getattr__(self, k):
         self.used.append(k)
@@ -827,6 +1119,8 @@ def test_a_real_look_touches_only_what_it_may(tmp_path, no_net):
     assert sorted(p.name for p in sw.path().parent.iterdir()) == ["site_watch.json"]
     sw.note("repair", "lol_worker", "x")
     assert sorted(p.name for p in sw.path().parent.iterdir()) == ["site_watch.json", "site_watch_log.jsonl"], "its own two files and nothing else"
+    sw.pulse(srv)
+    assert not sw._MEM["pulses"] and no_net == [], "without a port of its own there is no front door to ask at"
 
 
 def test_checks_that_hang_hold_nothing_up_and_never_pile_up(tmp_path, monkeypatch, no_net):
@@ -877,7 +1171,7 @@ def test_reads_that_raise_never_stop_the_look(tmp_path, monkeypatch, bad):
         raise bad("x")
     monkeypatch.setenv("SPORTS_API_BASE", "https://sports.invalid")
     monkeypatch.setattr(sw, "read_sports", boom)
-    for name in ("_site_jobs", "_audit_at", "_failing"):
+    for name in ("_site_jobs", "_audit", "_failing", "_routes", "_memory"):
         monkeypatch.setattr(sw, name, boom)
     import book_providers
     monkeypatch.setattr(book_providers, "health", boom)
@@ -890,9 +1184,10 @@ def test_reads_that_raise_never_stop_the_look(tmp_path, monkeypatch, bad):
                                   {"checks": {k: {"age_s": "old", "state": []} for k in (*sw.STAGE.values(), "grading_backlog", "memory", "hltv_db")}, "at": sw._iso(T0)}])
 def test_a_report_of_another_shape_is_unknown_not_a_crash(junk):
     f = facts(T0)
-    f.update(checks=junk, ops=junk, apps=junk if isinstance(junk, list) else [junk], jobs=junk)
+    f.update(checks=junk, ops=junk, apps=junk if isinstance(junk, list) else [junk], jobs=junk, audit=junk, people=junk, memory=junk, pulses=junk)
     assert set(judged(f)) == set(IDS)
-    for part in ("scheduler", "board_builds", "feeds", "kalshi_pacing", "expansion_storage", "new_sports_capture", "prebuilt", "storage_runway", "forward_leagues"):
+    for part in ("scheduler", "board_builds", "feeds", "kalshi_pacing", "expansion_storage", "new_sports_capture", "prebuilt", "storage_runway", "forward_leagues",
+                 "restarts"):
         f = facts(T0)
         f["ops"][part] = junk if part != "scheduler" else {"jobs": junk}
         assert set(judged(f)) == set(IDS)
@@ -903,28 +1198,56 @@ def test_a_full_disk_changes_nothing_for_members_or_the_watch(watch, monkeypatch
     watch.broken = lambda f, now: breaker("site_storage")(f, now, T0)
     watch.look(8)
     assert sw.save() is False
-    assert [w["id"] for w in sw.public()["wrong"]] == ["site_storage"], "it goes on from memory"
+    assert [w["id"] for w in sw.public()["wrong"]] == ["storage_attention"], "it goes on from memory"
 
 
 def test_the_thread_goes_on_after_a_crash_and_stops_with_the_switch(monkeypatch):
-    looks = []
+    looks, slept, clock, pulsed = [], [], [0.0], []
 
     def look(srv):
-        looks.append(1)
+        looks.append(clock[0])
+        clock[0] += 40                                     # a look takes a while ...
         if len(looks) == 2:
             raise RuntimeError("x")
         if len(looks) == 4:
             monkeypatch.setenv(sw.FLAG, "0")
-    slept = []
+
+    def sleep(s):
+        slept.append(s)
+        clock[0] += s
+
+    def pulse(srv):
+        pulsed.append(clock[0])
+        clock[0] += 5                                      # ... and so does an answer of a busy site
+        if len(pulsed) == 3:
+            raise RuntimeError("y")
     monkeypatch.setattr(sw, "look", look)
+    monkeypatch.setattr(sw, "pulse", pulse)
     monkeypatch.setattr(sw.traceback, "print_exc", lambda: None)
-    sw.forever(None, ready=lambda: len(slept) > 3, sleep=slept.append, clock=lambda: 0)
-    assert len(looks) == 4 and slept == [10] * 4 + [sw.FIRST_S] + [LOOK] * 4 and sw._MEM["error"] == "RuntimeError"
-    ticks = iter(range(0, 10 ** 6, 600))
+    sw.forever(None, ready=lambda: len(slept) > 3, sleep=sleep, clock=lambda: clock[0])
+    assert slept[:5] == [10] * 4 + [sw.FIRST_S] and sw._MEM["error"] == "RuntimeError"
+    assert [b - a for a, b in zip(looks, looks[1:])] == [LOOK] * 3, "every five minutes from start to start, however long a look takes"
+    assert len(pulsed) == 12 and max(slept[5:]) == sw.PULSE_S, "one small question a minute in between, and none once it is switched off"
     monkeypatch.delenv(sw.FLAG)
-    looks[:], slept[:] = [1, 1, 1], []
-    sw.forever(None, ready=lambda: False, sleep=slept.append, clock=lambda: next(ticks))
+    looks[:], slept[:], clock[0] = [1, 1, 1], [], 0.0
+    sw.forever(None, ready=lambda: False, sleep=sleep, clock=lambda: clock[0])
     assert len(looks) == 4, "a warm start that never ends does not keep the watch away"
+
+
+def test_a_clock_that_stands_still_or_jumps_does_not_stop_the_looks(monkeypatch):
+    looks = []
+
+    def look(srv):
+        looks.append(1)
+        if len(looks) == 5:
+            monkeypatch.setenv(sw.FLAG, "0")
+    monkeypatch.setattr(sw, "look", look)
+    monkeypatch.setattr(sw, "pulse", lambda srv: None)
+    for clock in (lambda: 0, lambda t=iter(range(10 ** 9, 0, -3600)): next(t)):
+        slept, looks[:] = [], []
+        monkeypatch.delenv(sw.FLAG, raising=False)
+        sw.forever(None, sleep=slept.append, clock=clock)
+        assert len(looks) == 5 and sum(slept) == sw.FIRST_S + 4 * LOOK
 
 
 def test_off_is_off(tmp_path, monkeypatch, no_net):
@@ -1066,16 +1389,49 @@ def test_the_public_answer_holds_fixed_words_only(watch):
     watch.broken = bad
     watch.look(4)
     pub = sw.public(up_s=10.4, now=watch.now)
-    assert set(pub) == {"on", "repairs", "looked_at", "look_age_s", "up_s", "state", "wrong", "watching"}
-    assert {(w["id"], w["text"]) for w in pub["wrong"]} <= {(r.id, r.wrong) for r in sw.RULES} and pub["state"] == "wrong" and pub["up_s"] == 10
-    assert {w["id"] for w in pub["wrong"]} == {"web_errors", "slip_list", "lol_grades"} and pub["look_age_s"] == LOOK
+    assert set(pub) == {"on", "repairs", "looked_at", "look_age_s", "starting", "state", "wrong", "watching", "ended"}
+    fixed = {(r.id, r.wrong) for r in sw.RULES if r.id not in sw.OUTSIDE} | set(sw.NEUTRAL.items())
+    assert {(w["id"], w["text"]) for w in pub["wrong"]} <= fixed and pub["state"] == "wrong"
+    assert all(set(w) == {"id", "text", "for_s", "last_s", "times"} for w in pub["wrong"])
+    assert {w["id"] for w in pub["wrong"]} == {"site_attention", "slip_list", "lol_grades"} and pub["look_age_s"] == LOOK
     assert "secret" not in json.dumps(pub) and "secret" in json.dumps(sw.status())
+
+
+def test_strangers_never_read_how_close_a_server_is_to_its_limits(watch):
+    """Dec 23's review: /health stopped showing memory and uptime on Dec 10, and this answer and the public issues showed them again."""
+    inside = [rid for rids in sw.BEHIND.values() for rid in rids]
+    tells = r"memory|restart|errors|disk|store|room|slowly|turned away"
+    assert sorted(inside) == sorted(r.id for r in sw.RULES if r.wrong and re.search(tells, (r.name + r.wrong).lower()))
+    broken = [rid for rid in inside if rid in BROKEN]
+
+    def everything(f, now):
+        for rid in broken:
+            BROKEN[rid][1](f, now)
+        f["ops"]["restarts"] = [{"at": sw._iso(now - H), "commit": "bbb"}, {"at": sw._iso(now - 60), "commit": "bbb"}]
+    watch.broken = everything
+    watch.look(8)
+    pub = sw.public(60, watch.now)
+    assert [w["id"] for w in pub["wrong"]] == ["site_attention", "storage_attention"] and pub["watching"] == [] and pub["ended"] == {}
+    assert [w["text"] for w in pub["wrong"]] == ["The site needs attention", "The storage needs attention"]
+    said = json.dumps({k: v for k, v in pub.items() if k != "looked_at"}).lower()
+    assert not re.search(r"memor|restart|error|disk|slow|full|%|uptime|up_s", said)
+    rows = {x["id"]: x for x in sw.status(60, watch.now)["rows"]}
+    assert all(rows[rid]["level"] == "wrong" for rid in broken) and "% of the limit" in rows["site_memory"]["note"], "the owner sees all of it"
+
+
+def test_a_start_is_given_time_and_then_no_more(watch):
+    assert sw.public(60, T0)["starting"] is True and sw.public(sw.YOUNG_S + 1, T0)["starting"] is False
+    watch.look()
+    assert sw.public(5 * H, watch.now)["starting"] is False
+    assert sw.public(60, watch.now)["starting"] is True, "the last look was made by the process before this one"
+    assert sw.public(LOOK + 10, watch.now)["starting"] is False, "this process has looked"
+    assert sw.public(None, watch.now)["starting"] is False
 
 
 def test_the_page_says_what_the_record_says(watch):
     watch.look(2)
     good = page.page(sw.status(now=watch.now), watch.now).decode()
-    assert "Everything members see is working" in good and "Nothing yet." in good and "<script" not in good and 'name="robots" content="noindex"' in good
+    assert "Everything the watch looks at is working" in good and "Nothing yet." in good and "<script" not in good and 'name="robots" content="noindex"' in good
     assert all(f"<div>{escape(r.name)}" in good for r in sw.RULES) and all(g in good for g in sw.GROUPS)
     assert "Repairs are on" in good and "SCOUT_SITE_WATCH=0" in good and "SCOUT_SITE_WATCH_REPAIR=0" in good
     watch.broken = lambda f, now: breaker("slip_list")(f, now, T0 - H)
@@ -1085,16 +1441,39 @@ def test_the_page_says_what_the_record_says(watch):
     watch.look()
     doc = sw.status(now=watch.now)
     told = page.page(doc, watch.now).decode()
-    assert "1 thing is wrong" in told and "The ready-made slip list is old" in told and "You were told" in told
-    doc["outside_look_at"] = sw._iso(watch.now - 2 * H)
-    assert "goes out at the next look from GitHub" in page.page(doc, watch.now).decode(), "never says told before GitHub has read it"
+    assert "1 thing is wrong" in told and "The ready-made slip list is old" in told and "Handed to the job on GitHub 5 min ago" in told
+    watch.broken = lambda f, now: BROKEN["site_memory"][1](f, now)
+    watch.look()
+    both = page.page(sw.status(now=watch.now), watch.now).decode()
+    assert "The message only says: The site needs attention." in both and "No longer seen as wrong for 5 min" in both
+
+
+def test_the_page_never_says_that_a_message_arrived(watch):
+    """Dec 23's review: anybody who opens the address GitHub reads turned the page to "You were told"."""
+    watch.broken = lambda f, now: breaker("slip_list")(f, now, T0 - H)
+    watch.look(3)
+    sw.note_outside(watch.now)
+    html = page.page(sw.status(now=watch.now + 30), watch.now + 30).decode()
+    assert "You were told" not in html and "you were told" not in html.lower() and "It sends the message at its next look" in html
+    assert "was last read 30 s ago, but anybody can read it" in html and "the issues with the label site-watch" in html
+    assert "It does not see a grade that is wrong, or a page that looks wrong on a phone." in html
+    assert "nobody can send you a message" in html
+
+
+def test_the_page_names_what_is_only_an_effect(watch):
+    def dead(f, now):
+        f["ops"]["scheduler_alive"] = False
+        OLD["slip_list"](f, now, now - T0 + 3 * H)
+    watch.broken = dead
+    watch.look(4)
+    assert "It comes with a bigger problem. That one is the message." in page.page(sw.status(now=watch.now), watch.now).decode()
 
 
 def test_the_page_says_when_the_watch_itself_stands_still(watch):
     assert "No look yet" in page.page(sw.status(now=watch.now), watch.now).decode()
     watch.look()
     late = page.page(sw.status(now=watch.now + H), watch.now + H).decode()
-    assert "The watch has not looked for 65 min" in late and "Everything members see is working" not in late
+    assert "The watch has not looked for 65 min" in late and "is working" not in late
 
 
 def test_the_page_escapes_everything(watch):
@@ -1163,26 +1542,199 @@ def test_a_release_or_the_first_start_is_no_news(watch, born):
     assert watch.told() == [] and sw.state()["restarts"] == []
 
 
-def test_a_restart_without_a_release_is_told_at_once_and_once(watch, born):
+def test_every_restart_without_a_release_is_told_with_its_number(watch, born):
+    """The four of Dec 23 2026 (14:15, 15:23, 16:44, 17:30 UTC): the watch of that morning told the first one and closed it an hour after the last."""
     born("aaa")
     watch.broken = lambda f, now: f.update(memory=memory(now, *[3600] * 12))
     watch.look(12)
-    began, watch.broken = watch.now, None
-    assert born("aaa") is True
-    pub = sw.public(5, watch.now + 5)                      # before the first look of the new process
-    assert pub["wrong"] == [{"id": "site_restarted", "text": "The site restarted without a release", "for_s": 0}]
+    first, watch.broken = watch.now, None
+    for k, minutes in enumerate((0, 68, 149, 195), 1):
+        while watch.now < first + minutes * M:
+            watch.look()
+        watch.now = first + minutes * M
+        assert born("aaa") is True
+        pub = sw.public(5, watch.now + 5)                  # before the first look of the new process
+        assert [(w["id"], w["text"], w["last_s"], w["times"]) for w in pub["wrong"]] == [("site_attention", "The site needs attention", 0, k)]
+        assert "84%" not in json.dumps(pub)
+        assert sw.state()["log"][-1]["text"] == "The site restarted without a release" + (f" ({k} times in 24 hours)" if k > 1 else "") + ". A message is due."
+        watch.look(8)
     assert any("Memory at the last look before it: 84% of the limit" in e["text"] for e in sw.state()["log"] if e["kind"] == "restart")
-    assert "84%" not in json.dumps(pub)
-    for _ in range(3):                                     # it keeps restarting: still the same message
+    assert [k for k, i, _ in watch.told() if i == "site_restarted"].count("wrong") == 4
+    assert "4 in the last 24 hours" in sw.status(now=watch.now)["rows"][IDS.index("site_restarted")]["note"]
+    last = first + 195 * M
+    watch.look(20)
+    assert watch.told()[-1][:2] == ("over", "site_restarted") and last + H <= watch.told()[-1][2] <= last + H + 4 * LOOK, "over once it has run for an hour"
+    told = len(watch.told())
+    watch.look(D // LOOK)
+    assert born("bbb") is False and len(watch.told()) == told
+
+
+def test_a_site_that_restarts_every_ten_minutes_tells_each_one_without_a_single_look(watch, born):
+    born("aaa")
+    watch.look(12)
+    for k in range(1, 10):
         watch.now += 10 * M
         assert born("aaa") is True
+        w = sw.public(5, watch.now + 5)["wrong"]
+        assert [(x["id"], x["times"], x["last_s"]) for x in w] == [("site_attention", k, 0)] and w[0]["for_s"] == (k - 1) * 10 * M
+
+
+def test_a_restart_is_told_while_the_memory_alarm_is_still_open(watch, born):
+    """Both say the same neutral sentence outside: the second one has to be seen as a new one, or it would be swallowed."""
+    born("aaa")
+    watch.broken = lambda f, now: f.update(memory=memory(now, *[3900] * 12))
+    watch.look(12)
+    one = sw.public(H, watch.now)["wrong"]
+    assert [(w["id"], w["times"]) for w in one] == [("site_attention", 1)] and one[0]["last_s"] >= 55 * M
+    assert born("aaa") is True
+    two = sw.public(5, watch.now + 5)["wrong"]
+    assert [(w["id"], w["times"], w["last_s"]) for w in two] == [("site_attention", 2, 0)] and two[0]["for_s"] >= one[0]["for_s"], "since the first of them"
+    watch.broken = None
     watch.look(30)
-    told = [x for x in watch.told() if x[1] == "site_restarted"]
-    assert [k for k, _, _ in told] == ["wrong", "over"] and told[0][2] == began + 5
-    assert began + 30 * M + H <= told[1][2] <= began + 30 * M + H + 4 * LOOK, "over once it has run for an hour"
-    assert "4 in the last 24 hours" in sw.status(now=watch.now)["rows"][IDS.index("site_restarted")]["note"]
+    assert sw.public(3 * H, watch.now)["wrong"] == [] and sw.state()["open"] == {}
+
+
+def test_restarts_of_the_sports_service_are_seen_in_the_list_it_keeps(watch):
+    """Twelve of its 147 starts from Dec 12 to Dec 23 had the release of the start before: it ended itself, and nobody was told."""
+    boot = lambda ago, commit: {"at": sw._iso(T0 - ago), "commit": commit, "previous_exit": {"reason": "rss_over_max"}}      # noqa: E731
+    row = lambda *boots, now=T0: sw._own_restarts(boots, now)      # noqa: E731
+    assert row(boot(9 * H, "a"), boot(5 * H, "b"), boot(600, "c")).level == "good", "releases"
+    assert row(boot(9 * H, "a"), boot(600, "a")) == sw.Seen("wrong", None, "1 in the last 24 hours, the last one 10 min ago", (T0 - 600.0,))
+    assert row(boot(9 * H, "a"), boot(2 * H, "a")).level == "good" and row(boot(40 * H, "a"), boot(30 * H, "a")).note == ""
+    assert row() == sw.UNKNOWN == sw._own_restarts(None, T0) and row({"at": 1}, "x").level == "unknown"
+    boots = [boot(9 * H, "bbb")]
+    watch.broken = lambda f, now: f["ops"].update(restarts=list(boots))
+    watch.look(3)
+    for k in (1, 2):
+        boots.append({"at": sw._iso(watch.now - 60), "commit": "bbb"})
+        watch.look(2)
+        assert [i for _, i, _ in watch.told()] == ["sports_restarted"] * k and sw.public(now=watch.now)["wrong"][0]["times"] == k
+    watch.look(20)
+    assert [k for k, _, _ in watch.told()] == ["wrong", "wrong", "over"]
+
+
+# ------------------------------------------------------------------------------- up but too slow, people turned away, the self-check
+
+def test_up_but_too_slow(watch):
+    """Dec 23 2026, 18:16 to 18:23 UTC: /health took over 50 seconds, and not one row of the watch said so."""
+    level = lambda took, n=0, slow=0: sw.read_pace({"pulses": pulses(T0, *took), "before": {"since": 1, "requests": 0, "errors": 0},      # noqa: E731
+                                                    "after": {"since": 1, "requests": n, "errors": slow}}, T0).level
+    assert level([30, 30, 30, 30, 30]) == level([.02, 6, .03, 9, 6]) == "wrong" and level([.02, .03, 9, 9, .02]) == "good", "more than half of them"
+    assert level([3] * 5) == "look" and level([30, 30]) == "unknown" and level([.02] * 5, 600, 84) == "good", "14% over 1.5 s is a busy evening of Dec 23"
+    assert level([.02] * 5, 600, 200) == "look" and level([.02] * 5, 600, 400) == "wrong" and level([.02] * 5, 39, 39) == "good", "too few answers to say"
+    assert sw.read_pace({"pulses": pulses(T0 - 20 * M, *[30] * 5)}, T0).level == "unknown" and sw.read_pace(None, T0).level == "unknown"
+    watch.look(3)
+    slow = watch.now
+    watch.broken = lambda f, now: f.update(pulses=pulses(now, *[.02] * 3, 30, 30) if now == slow else pulses(now, *[30] * 5))
+    watch.look(2)
+    assert [(k, i, t) for k, i, t in watch.told()] == [("wrong", "site_slow", slow + LOOK)], "the first look with five slow minutes behind it"
+    assert "The smallest answer takes 30.0 s" in sw.status(now=watch.now)["rows"][IDS.index("site_slow")]["note"]
+
+
+def test_the_pulse_is_a_real_question_at_the_front_door(monkeypatch):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    asked, wait = [], [0.0]
+
+    class S(BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path)
+            time.sleep(wait[0])
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *a):
+            pass
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), S)
+    httpd.daemon_threads = True
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    srv = SimpleNamespace(PORT=httpd.server_port)
+    try:
+        monkeypatch.setattr(sw, "PULSE_WAIT_S", 5)
+        sw.pulse(srv)
+        wait[0] = .4
+        sw.pulse(srv)
+        monkeypatch.setattr(sw, "PULSE_WAIT_S", .2)
+        sw.pulse(srv)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+    took = [s for _, s in sw._MEM["pulses"]]
+    assert asked == ["/health/watch"] * 3 and took[0] < .3 and .35 < took[1] < 3 and took[2] == .2, "no answer in time counts as the whole time"
+    sw.pulse(srv)
+    assert len(sw._MEM["pulses"]) == 3, "nobody listens (the service is starting or ending): that is not slow"
+
+
+def test_people_who_are_turned_away_are_counted_as_people():
+    level = lambda n, away: sw.read_away({"all": n, "away": away}).level      # noqa: E731
+    assert level(40, 2) == "good" and level(40, 16) == "look" and level(40, 32) == "wrong" and level(7, 7) == "good", "at night seven old sign-ins say nothing"
+    assert sw.read_away(None).level == "unknown"
+    sw.answered("a", 401)
+    assert sw._people() is None, "nothing is counted before the watch runs"
+    for _ in range(500):
+        sw.answered("one tab that asks all night", 401)
+    for who, code in (("b", 200), ("b", 403), ("c", 429), ("d", 304), ("e", 500)):
+        sw.answered(who, code)
+    assert sw._people() == {"all": 5, "away": 2}, "b got answers as well, and one tab is one person"
+    assert sw._people() == {"all": 0, "away": 0}
+
+
+def test_seven_hundred_people_at_once_are_counted_right_and_cost_nothing():
+    from concurrent.futures import ThreadPoolExecutor
+    sw._people()
+    seen = []
+
+    def person(k):
+        for _ in range(20):
+            sw.answered(f"cs2s-cookie-{k}", 401 if k % 7 == 0 else 200)
+        if k % 50 == 0:
+            seen.append(sw._people())                      # a look in the middle of it
+    t0 = time.perf_counter()
+    with ThreadPoolExecutor(100) as ex:
+        list(ex.map(person, range(700)))
+    took = time.perf_counter() - t0
+    assert took / 14000 < .001, "the lock-free counter is far under a millisecond an answer"
+    last = sw._people()
+    assert all(x["away"] <= x["all"] <= 700 for x in (*seen, last))
+    for k in range(700):
+        sw.answered(f"cs2s-cookie-{k}", 401 if k % 7 == 0 else 200)
+    assert sw._people() == {"all": 700, "away": 100}
+    for k in range(sw.PEOPLE_MAX + 500):
+        sw.answered(f"x{k}", 200)
+    assert sw._people()["all"] == sw.PEOPLE_MAX, "it cannot grow without an end"
+
+
+def test_the_self_check_tells_when_it_cannot_read_a_sport_twice_or_holds_a_lot(watch):
+    """Dec 23 2026: three runs in a row could not read CS2. A few held lines are its daily work, and so is one missed read."""
+    doc = lambda held=2, *unread: {"on": True, "at": T0 - 600, "held": held, "unread": [list(u) for u in unread]}      # noqa: E731
+    assert sw.read_audit(doc(3, [], []), T0).level == "good" and sw.read_audit(doc(0), T0).level == "good"
+    once = sw.read_audit(doc(2, ["dota", "lol", "tennis"], ["nba"]), T0)
+    assert once.level == "look" and once.note == "Could not read Dota, LoL, Tennis at the last run"
+    twice = sw.read_audit(doc(2, ["cs2"], ["cs2", "nba"]), T0)
+    assert twice.level == "wrong" and twice.note == "Could not read CS2 at the last two runs"
+    assert sw.read_audit(doc(25), T0).level == "wrong" and sw.read_audit(doc(24), T0).level == "good"
+    assert sw.read_audit({"on": True, "at": None}, T0) == sw.UNKNOWN == sw.read_audit(None, T0)
+    watch.broken = lambda f, now: f["audit"].update(unread=[["cs2"], ["cs2"]])
+    watch.look(4)
+    assert [(k, i) for k, i, _ in watch.told()] == [("wrong", "self_check")] and sw.BY_ID["self_check"].wrong
+
+
+def test_picks_that_never_settle_are_told_when_their_number_grows(watch):
+    """12 for days, then 37, then 60 (Nov 29 to Dec 23): each step was a match that never settled, and the row only ever said "check"."""
+    old = {"n": 12}
+    watch.broken = lambda f, now: stage(f, "settlement_lag").update(state="warn", open_after_8h=150, unresolved=old["n"])
+    watch.look(9 * D // LOOK)
+    assert watch.told() == [] and sw.state()["seen"]["old_picks"][0] == "look"
+    old["n"] = 21
     watch.look(D // LOOK)
-    assert born("bbb") is False and len(watch.told()) == 2
+    assert watch.told() == [], "nine more is one or two players"
+    old["n"] = 37
+    watch.look(8)
+    assert [(k, i) for k, i, _ in watch.told()] == [("wrong", "old_picks")] and "25 more than a week ago" in sw.state()["seen"]["old_picks"][2]
+    watch.look(9 * D // LOOK)
+    assert [k for k, _, _ in watch.told()] == ["wrong", "over"], "a week later the number is no news any more"
+    assert len(sw.state()["mem"]["old_open"]) <= 8
 
 
 def test_the_page_shows_a_restart(watch, born):
@@ -1282,6 +1834,7 @@ def test_routes_on_the_real_server(env, monkeypatch):      # noqa: F811
     assert r.status == 200 and b"<h1>Site watch</h1>" in body and "text/html" in r.getheader("Content-Type") and r.getheader("Cache-Control") == "no-store"
     r, body = raw(env, "/admin/watch.json", {"X-Admin-Token": ADMIN})
     assert r.status == 200 and [x["id"] for x in json.loads(body)["rows"]] == IDS
+    assert "up_s" not in doc and doc["starting"] is True and json.loads(body)["up_s"] >= 0, "how long it has run is for the owner only"
     monkeypatch.setenv(sw.FLAG, "0")
     assert json.loads(raw(env, "/health/watch")[1]) == {"on": False}
     assert set(json.loads(raw(env, "/health")[1])) == {"ok", "commit", "preload", "warm_start"}, "the health check Render reads is as it was"
@@ -1297,6 +1850,38 @@ def test_seven_hundred_at_once_read_memory_only(env, monkeypatch):       # noqa:
         with ThreadPoolExecutor(100) as ex:
             got = list(ex.map(lambda _: raw(env, "/health/watch")[0].status, range(700)))
     assert got == [200] * 700 and reads == []
+
+
+def test_the_server_counts_people_with_our_sign_in_and_nobody_else(env, monkeypatch):       # noqa: F811
+    """Through the real server from many threads: strangers, people with a sign-in, and what is not an /api/ call."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    import whop_auth
+    sw._people()
+    who = lambda k: {"Cookie": f"theme=dark; {whop_auth.COOKIE}=signed-{k}; x=1"}      # noqa: E731
+    codes = {}
+
+    def ask(k):
+        codes[k] = raw(env, "/api/this-does-not-exist", who(k) if k % 2 else None)[0].status
+        raw(env, "/health/watch", who(f"page-{k}"))
+    with ThreadPoolExecutor(50) as ex:
+        list(ex.map(ask, range(200)))
+    got = sw._people()
+    assert got["all"] == 100 and got["away"] == sum(codes[k] in (401, 403, 429) for k in range(1, 200, 2)), "one number per person, and only /api/ calls"
+    monkeypatch.setattr(sw, "answered", lambda *a: 1 / 0)
+    assert raw(env, "/api/this-does-not-exist", who(1))[0].status == codes[1], "a counter that fails never costs anybody an answer"
+
+
+def test_the_shield_always_lets_the_look_from_github_through(monkeypatch):
+    """GitHub's machines share their addresses with everybody's scanners there."""
+    import ai_shield
+    monkeypatch.setattr(ai_shield, "_STATE", {})
+    ip = "20.1.2.3"
+    for k in range(60):
+        ai_shield.check(ip, "/.env", now=T0 + k)
+        ai_shield.record_status(ip, f"/x{k}", 404, now=T0 + k)
+    assert ai_shield.check(ip, "/api/board", now=T0 + 61)[0] is False, "this address is locked out"
+    assert ai_shield.check(ip, "/health/watch", now=T0 + 61) == ai_shield.check(ip, "/health", now=T0 + 61) == (True, 0, "")
 
 
 def test_the_server_starts_the_watch_and_never_dies_of_it():
@@ -1350,7 +1935,15 @@ def test_what_the_watch_uses_on_the_server_is_really_there(monkeypatch, nobody_o
     assert {"since", "requests", "errors_5xx"} <= set(server.STATS)
     assert {"proc", "started_at"} <= set(server.LOL_SUP) & set(dota_forecast_worker.SUP) and callable(dota_forecast_worker.cap.journal_dir)
     assert all(v is not None for v in sw._site_jobs().values()) and "checked_at=" in inspect.getsource(workspace_alerts) and "last_at" in potd.STATUS
-    assert callable(book_providers.health) and "last_run_at" in inspect.getsource(self_audit.status)
+    assert callable(book_providers.health) and server.PORT and "last_status" in inspect.getsource(book_providers)
+    import cpumap
+    cpumap.answer("GET", "/api/x?sport=nba", 200, time.time() - 2, 1.0)
+    pace = sw._counts(server.STATS, None, time.time(), sw._routes())["pace"]
+    assert pace["requests"] >= pace["errors"] >= 1, "cpumap counts every answer of the site and those over 1.5 s"
+    monkeypatch.setattr(self_audit, "_STATE", {**self_audit._STATE, "loaded": True, "last_run_at": T0, "holds": {"nba": {"a": {}}}, "history": [
+        {"at": 1, "held": 0, "unread": {}, "clean": True, "seconds": 1}, {"at": 2, "held": 1, "unread": {"cs2": "index_mismatch"}, "clean": False, "seconds": 1}]})
+    audit = sw._audit()
+    assert sw._ts(audit.pop("at")) == T0 and audit == {"on": True, "held": 1, "unread": [["cs2"], []]}, "the newest run first"
     assert callable(workspace_sports.internal_base) and callable(workspace_sports.admin_token)
     seen = sw.look(server)                               # one whole look at the real server module, with nothing running behind it
     time.sleep(.2)
@@ -1359,13 +1952,17 @@ def test_what_the_watch_uses_on_the_server_is_really_there(monkeypatch, nobody_o
 
 def test_every_name_the_watch_reads_is_one_the_site_really_reports(monkeypatch):
     """The real ops_checks(): a stage that is renamed there turns a row to "not read" for good, so it has to fail here."""
+    import inspect
     from datetime import datetime, timezone
     doc = boards_read(monkeypatch).ops_checks(now=datetime.now(timezone.utc))
     import ops_freshness
+    import picklog
     dota = ops_freshness.dota_checks(True, {}, True, {}, True, time.time(), time.time())       # needs its worker, which no test has
     real = {*doc["checks"], *dota}
     names = {*sw.STAGE.values(), *(s for g in sw.STAGES.values() for s in g), "odds_polymarket", "odds_kalshi", "odds_thunderpick", "grading_backlog", "hltv_db",
              "settlement_lag"}
     assert names <= real, names - real
+    assert "lines" in doc["checks"]["feed_underdog"] and "lines" in doc["checks"]["feed_prizepicks"], "an empty list is seen by this number"
+    assert all(f'"{k}":' in inspect.getsource(picklog.settlement_lag) for k in ("open_after_8h", "unresolved")), "what old_picks reads"
     seen = sw.read_checks(doc, {}, time.time(), 5 * H)
     assert set(seen) == {*sw.SITE_ROWS, "site_checks"}

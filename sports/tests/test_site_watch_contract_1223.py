@@ -34,6 +34,28 @@ def test_an_empty_service_reads_without_an_error_and_without_an_alarm(ops):
     assert {k for k, s in seen.items() if s.level == "wrong"} <= this_machine
 
 
+def test_the_starts_it_reads_are_the_ones_this_service_writes_down(tmp_path, monkeypatch):
+    """Two real starts with one release number, as service_life writes them: that is a restart without a release."""
+    from sports import service_life
+    monkeypatch.setattr(service_life, "_dir", lambda: tmp_path)
+    monkeypatch.setenv("RENDER_GIT_COMMIT", "abc1234567890")
+    service_life.boot("v")
+    assert sw._own_restarts(service_life.recent(10), time.time() + 1).level == "good", "the first start is no news"
+    service_life.boot("v")
+    assert len(sw._own_restarts(service_life.recent(10), time.time() + 1).times) == 1, "oldest first, with a time and a release number"
+    monkeypatch.setenv("RENDER_GIT_COMMIT", "def1234567890")
+    service_life.boot("v")
+    assert len(sw._own_restarts(service_life.recent(10), time.time() + 1).times) == 1, "a release"
+    assert '"restarts": service_life.recent(10)' in inspect.getsource(service)
+
+
+def test_what_a_board_says_about_itself_has_the_numbers_it_reads():
+    """An empty service has no board, so the code that writes them is read: a board with games and without lines is seen by these."""
+    src = {p.name: p.read_text(encoding="utf-8") for p in Path(service.__file__).parent.glob("*.py")}
+    assert any(all(f'"{k}":' in s for k in ("events", "offers", "unmatched_offers", "players")) for s in src.values()), "counts"
+    assert '"offers": s.get("offers")' in src["service.py"] and '"age_s"' in src["service.py"], "the lines of each source, with their age"
+
+
 def test_every_job_it_reads_is_a_job_of_this_service(ops):
     jobs = ops["scheduler"]["jobs"]
     named = set(re.findall(r'"((?:new-sports|results|picks|slips|soccer|tennis|ingest)-[a-z]+|settle|books)"', READER)) | {"soccer-quotes", "tennis-quotes"}

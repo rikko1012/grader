@@ -2,14 +2,14 @@
 
 Every row the watch looks at, green or red with its age, what is wrong now and since when, and the last repairs and messages. It is
 plain HTML from the record in memory: no script, nothing is fetched, and it reloads itself once a minute. Behind the admin check in
-server.py; every text on it is escaped."""
+server.py; every text on it is escaped. It never says that a message has arrived: only GitHub knows that."""
 import time
 from datetime import datetime
 from html import escape
 
-from site_watch import GROUPS, age_text
+from site_watch import GROUPS, NEUTRAL, OUTSIDE, age_text
 
-WORD = {"good": "OK", "look": "Late", "wrong": "Wrong", "unknown": "Not read", "off": "Off"}
+WORD = {"good": "OK", "look": "Late", "wrong": "Wrong", "unknown": "Not read", "refused": "Refused", "off": "Off"}
 STOPPED_S = 20 * 60                                     # no look for this long = the watch itself is stuck
 
 CSS = """
@@ -28,7 +28,7 @@ h2 small,.muted{color:var(--muted);font-weight:450;font-size:12px}
 .verdict{display:flex;gap:12px;align-items:center;border-left:4px solid var(--c)}
 .verdict b{display:block;font-size:17px;line-height:1.25}
 .lamp{flex:none;width:10px;height:10px;border-radius:50%;background:var(--c);box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 22%,transparent)}
-.good{--c:var(--good)}.look{--c:var(--look)}.wrong{--c:var(--wrong)}.off,.unknown{--c:var(--off)}.repair{--c:var(--done)}.over{--c:var(--good)}.restart{--c:var(--look)}
+.good{--c:var(--good)}.look{--c:var(--look)}.wrong{--c:var(--wrong)}.off,.unknown,.refused{--c:var(--off)}.repair{--c:var(--done)}.over{--c:var(--good)}.restart{--c:var(--look)}
 .now{display:grid;gap:8px;margin-top:10px}
 .now .card{border-left:4px solid var(--c)}.now b{display:block;font-size:15px}
 .groups{margin-top:12px}.groups .card{break-inside:avoid;margin-bottom:12px}.groups .card:last-child{margin-bottom:0}
@@ -66,17 +66,20 @@ def _verdict(doc, now):
     said = f"Last look {_ago(looked, now)}. {every}" + (f" The last try failed ({doc['last_error']})." if doc.get("last_error") else "")
     if wrong:
         return "wrong", "1 thing is wrong" if len(wrong) == 1 else f"{len(wrong)} things are wrong", said
-    return "good", "Everything members see is working", said
+    return "good", "Everything the watch looks at is working", said
 
 
-def _open(doc, now, outside):
+def _open(doc, now):
     out = []
-    for p in sorted(doc["open"].values(), key=lambda p: p["since"]):
-        due = p.get("told")
+    for rid, p in sorted(doc["open"].items(), key=lambda x: x[1]["since"]):
         if p.get("good"):
-            what = "Good again. It counts as over after three good looks in a row."
-        elif due:                                       # GitHub sends it, so it is only said once GitHub has read it
-            what = f"You were told {_ago(due, now)}." if outside and outside >= due else "The message goes out at the next look from GitHub."
+            what = f"No longer seen as wrong for {age_text(now - p['good'])}. It is over when that lasts."
+        elif p.get("told"):                             # handed over, not delivered: that is all this service can know
+            what = f"Handed to the job on GitHub {_ago(p['told'], now)}. It sends the message at its next look."
+            if rid in OUTSIDE:
+                what += f" The message only says: {NEUTRAL[OUTSIDE[rid]]}."
+        elif p.get("effect"):
+            what = "It comes with a bigger problem. That one is the message."
         else:
             what = "You get a message if it lasts."
         out.append(f'<div class="card {"good" if p.get("good") else "wrong"}"><b>{escape(p["text"])}</b>'
@@ -102,7 +105,7 @@ def _group(name, rows):
 def _log(entries, now):
     if not entries:
         return '<p class="muted">Nothing yet.</p>'
-    kinds = {"repair": "Repair", "restart": "Restart", "wrong": "Message", "over": "Message"}
+    kinds = {"repair": "Repair", "restart": "Restart", "wrong": "Message", "over": "Message", "refused": "Message", "off": "Message"}
     return "<ul>" + "".join(
         f'<li class="{escape(str(e.get("kind")))}"><i class="lamp" aria-hidden="true"></i><div>{escape(str(e.get("text")))}</div>'
         f'<span class="age">{_ago(e.get("t"), now)}<small>{kinds.get(e.get("kind"), "")}</small></span></li>' for e in entries[:20]) + "</ul>"
@@ -117,13 +120,18 @@ def page(doc, now=None):
         level, head, said = _verdict(doc, now)
         outside = _epoch(doc.get("outside_look_at"))
         body = (f'<div class="card verdict {level}" role="status"><i class="lamp" aria-hidden="true"></i><div><b>{escape(head)}</b>'
-                f'<span class="muted">{escape(said)}</span></div></div>{_open(doc, now, outside)}'
+                f'<span class="muted">{escape(said)}</span></div></div>{_open(doc, now)}'
                 f'<div class="groups">{"".join(_group(g, [r for r in doc["rows"] if r["group"] == g]) for g in GROUPS)}'
                 f'<section class="card log"><h2>Last repairs and messages <small>Repairs are {"on" if doc["repairs"] else "off"}</small></h2>'
                 f'{_log(doc["log"], now)}</section></div>'
                 '<section class="card foot"><h2>How it works</h2><p class="muted">Red = members see it. When it lasts you get one message, and one '
-                'when it is over, as a GitHub issue in the grader repository. Late and Check = worth knowing, no message. A job on GitHub reads this '
-                f'watch about every ten minutes{f" (last seen {_ago(outside, now)})" if outside else ""}, so you are also told when the whole site is down.</p>'
+                'when it is over, as a GitHub issue in the grader repository. Late, Check and Refused = worth knowing, no message. Those issues can be '
+                'read by anybody, so about memory, restarts, errors and storage they only say that the site or the storage needs attention.</p>'
+                '<p class="muted">A job on GitHub reads this watch about every ten minutes and sends the messages, so you are also told when the whole '
+                f'site is down.{f" The answer it reads was last read {_ago(outside, now)}, but anybody can read it." if outside else ""} Whether a '
+                'message went out is only shown by the issues with the label site-watch. When that job stands still, nobody can send you a message, and '
+                'the row &ldquo;The look from outside&rdquo; turns late.</p>'
+                '<p class="muted">It does not see a grade that is wrong, or a page that looks wrong on a phone.</p>'
                 '<p class="muted">Off switches on cs2-scout: <code>SCOUT_SITE_WATCH_REPAIR=0</code> stops the repairs, <code>SCOUT_SITE_WATCH=0</code> '
                 'stops everything.</p></section>')
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
