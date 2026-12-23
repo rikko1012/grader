@@ -302,6 +302,11 @@ def test_frozen_files_untouched():
     # f63d468e: the comment on the first of those lines only (hidden recording is now the default; 0 = off).
     # Match context 1220. test_workspace_api reconstructs the exact pre-1220 inputs.
     reviewed = {"cs2_match_context.py": "6319df77abc29bc5fbc15511a13ae2dfcec6fa05",
+                # repair-1222: an unreviewed push (5ee1e7210) edited both files on main and moved the CS2 model tag off
+                # 3983c08dbc. These are the blobs of the last reviewed commit 5c7cdb9da, restored byte for byte (nothing new
+                # is approved here: any other content of either file still fails). tests/test_model_speed_parity_1222.py.
+                "perf.py": "465fa05471f348ee9641206103c892d275e70e6a",
+                "polymarket.py": "c5af208dccf1201281fe716b24450f9070b68149",
                 # PR #487. Verified FIFA Pick'em product identity, extra-time reviews and the
                 # regulation Fouls Drawn market. test_tennis_schedule_freeze_1213 separately
                 # verifies these eight edits and reconstructs the entire old f63d468e file.

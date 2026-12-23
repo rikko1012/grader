@@ -78,6 +78,15 @@ def text(p, sel="#hub-detail"):
     return p.locator(sel).first.inner_text()
 
 
+def written(p, sel="#hub-detail"):
+    """The text as it is written and as a screen reader gets it (textContent), one space between pieces: a label the
+    style sheet draws in capitals is still checked for its real wording. Same guard as text(), not a looser one."""
+    return " ".join(p.locator(sel).first.evaluate("""e => { const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), out = [];
+      while (w.nextNode()) { const el = w.currentNode.parentElement;
+        if (el && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' && w.currentNode.textContent.trim()) out.push(w.currentNode.textContent.trim()); }
+      return out.join(' '); }""").split())
+
+
 def clean(p):
     low = text(p).casefold()
     for w in HEDGE:
@@ -255,7 +264,7 @@ def test_layout3_views_and_game_tab(browser, env, monkeypatch, sport, size):
             assert p.locator(f'#hub-card-body details.h-fx[data-fx="{fx}"]').first.evaluate("e => e.open"), fx
         if sport == "cs2":
             hl = doc["cs2_card"]["hltv"]
-            assert "CT side rating" in g and f"{hl['ct_rating']:.2f}" in g and f"{hl['t_rating']:.2f}" in g
+            assert "CT side rating" in written(p, "#hub-detail > .v3p-game3") and f"{hl['ct_rating']:.2f}" in g and f"{hl['t_rating']:.2f}" in g
             assert f"{hl['maps']} maps" in g and "HLTV" in g
             assert "BO3.gg" not in text(p)
         if sport == "lol":
@@ -304,7 +313,7 @@ def test_layout3_soccer_and_tennis_profile(browser, env, expansion, monkeypatch,
     try:
         p.goto(env.url + "/#scout/board?sport=soccer")
         # Tennis fixture has a surface but no format: the heading must not promise absent facts.
-        for sport, words in (("soccer", ("Role and minutes", "Forward", "Minutes")), ("tennis", ("Surface and player context", "Surface", "Hard"))):
+        for sport, want in (("soccer", ("Role and minutes", "Forward", "Minutes")), ("tennis", ("Surface and player context", "Surface", "Hard"))):
             if sport == "tennis":
                 p.locator('#hub-sports [data-id="tennis"]').click()
                 p.wait_for_function("document.querySelector('#hub-rows').textContent.includes('Aces')")
@@ -313,8 +322,8 @@ def test_layout3_soccer_and_tennis_profile(browser, env, expansion, monkeypatch,
             ready3(p)
             names = [t for t, _ in tabs3(p)]
             assert "game" not in names and "maps" not in names, names         # a value list and a few facts: a strip, not an empty tab
-            g = text(p, "#hub-detail > .v3p-game3.is-inline")
-            for w in words:
+            g = written(p, "#hub-detail > .v3p-game3.is-inline")       # the written text: tile labels are drawn in capitals
+            for w in want:
                 assert w in g, (sport, w, g)
             assert p.locator("#hub-detail .v3p-c2__bar").count() > 0
             assert p.locator("#hub-detail [data-hub=detail-add]").count() == 0   # view-only stays view-only
