@@ -4,6 +4,7 @@ walk-forward, LOL_LPF1=0 changes nothing, and on (the default) saves the lpf-1 c
 Every team, player and number is a TEST FIXTURE."""
 import gzip
 import json
+import os
 import sqlite3
 
 import numpy as np
@@ -220,8 +221,37 @@ def test_shipped_artifact_loads_and_has_the_accepted_configuration():
     assert art is not None and art["version"] == C.VERSION and art["variant"] == "W" and art["offset_live"] is True
     assert set(art["boosters"]) == {"kills", "assists"} and len(art["features"]) == 93
     assert art["booster_inputs"][-3:] == ["gn", "decider", "win"]
-    T = L.Trees(art["boosters"]["kills"])
-    assert T.names == art["booster_inputs"] and len(T.trees) == art["rounds"]
+    for s, n in (("kills", 600), ("assists", 800)):       # each stat records the settings its trees were made with
+        T = L.Trees(art["boosters"][s])
+        assert T.names == art["booster_inputs"] and len(T.trees) == n == art["rounds"][s]
+    assert art["params"]["kills"]["num_leaves"] == 31 and art["params"]["assists"]["num_leaves"] == 15
+
+
+def test_lpf3_changes_assists_only_and_its_switch_brings_lpf2_back():
+    import subprocess
+    import sys
+    new, old = L.load_artifact(), L.load_artifact(C.REPO / "lol" / "lpf2_model.json.gz")
+    assert old["version"] == "lpf-2" and new["cutoff"] == old["cutoff"] and new["win"] == old["win"]
+    assert new["features"] == old["features"] and new["booster_inputs"] == old["booster_inputs"]
+    assert new["boosters"]["kills"] == old["boosters"]["kills"] and new["boosters"]["assists"] != old["boosters"]["assists"]
+    assert set(new["sizes"]) == set(old["sizes"]) and all(new["sizes"][k] == v for k, v in old["sizes"].items() if not k.startswith("assists"))
+    code = "import lol.lpf1_client as C, lol.lpf1_live as L; print(C.VERSION, C.ARTIFACT.name, L.load_artifact()['version'])"
+    for v, want in (("0", "lpf-2 lpf2_model.json.gz lpf-2"), ("1", "lpf-3 lpf1_model.json.gz lpf-3")):
+        out = subprocess.run([sys.executable, "-c", code], cwd=str(C.REPO), capture_output=True, text=True, env=dict(os.environ, LOL_LPF3=v))
+        assert out.stdout.strip() == want, out.stderr
+
+
+def test_a_saved_lpf_forecast_of_an_older_version_stands_when_the_child_fails(con, tmp_path, monkeypatch):
+    """A release changes the version name; a failed child right after it must not swap the saved lpf grade for a lol-1f one."""
+    monkeypatch.setenv("LOL_LPF1", "1")
+    db, start, raw = _future_world(con, tmp_path, monkeypatch)
+    monkeypatch.setattr(forecast, "lpf1_state", lambda c, h, *a, **k: {"proj": _Stub(), "stats": ("kills",), "version": "lpf-2",
+                                                                         "sha": "abc", "cutoff": "2026-11-09"})
+    assert forecast.run(con, db)["saved"] == 1
+    monkeypatch.setattr(forecast, "lpf1_state", lambda c, h, *a, **k: {"proj": None, "stats": ("kills",), "version": "lpf-3",
+                                                                         "sha": None, "cutoff": None, "error": "timeout"})
+    forecast.run(con, db)
+    assert [tuple(r) for r in con.execute("SELECT model_version, p_over FROM lol_forecasts")] == [("lpf-2", 0.71)]
 
 
 # ------------------------------------------------------------------ the child process (memory: nothing lpf-1 in the worker)

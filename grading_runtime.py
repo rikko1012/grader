@@ -167,7 +167,7 @@ def inspect(release, lol_center):
     }
     files = {
         "cs2.cm2": state.fingerprint(BASE / "cm2_model.json"),
-        "lol.lpf1": state.fingerprint(BASE / "lol" / "lpf1_model.json.gz"),
+        "lol.lpf1": state.fingerprint(BASE / "lol" / ("lpf2_model.json.gz" if league.get("model") == "lpf-2" else "lpf1_model.json.gz")),
         "lol.cal": calibration,
         "entry.rules": state.fingerprint(BASE / "gradecore" / "pickem_payouts.json"),
         "esports.chance": state.fingerprint(BASE / "gradecore" / "chance_cal_ec1.json"),

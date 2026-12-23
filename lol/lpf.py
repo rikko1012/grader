@@ -34,7 +34,7 @@ import numpy as np
 
 from . import lp1
 
-VERSION = "lpf-2"
+VERSION = "lpf-3"
 SCOPE_N = {"1": 1, "12": 2, "123": 3}
 ROLES = ("top", "jungle", "mid", "bot", "support")
 ROLE_I = {r: i for i, r in enumerate(ROLES)}
@@ -471,6 +471,9 @@ LGB_PARAMS = dict(objective="poisson", learning_rate=0.03, num_leaves=31, min_ch
                   bagging_fraction=0.8, bagging_freq=1, lambda_l2=10.0, verbose=-1, num_threads=8, seed=7,
                   deterministic=True, force_row_wise=True)
 N_ROUNDS = 600
+# lpf-3 (2026-12-22): shallower, stronger-L2 trees for assists. Offered lines and older months: MODEL_VERSIONS.md
+LGB_PARAMS_ASSISTS = dict(LGB_PARAMS, learning_rate=0.02, num_leaves=15, min_child_samples=150, lambda_l2=25.0)
+N_ROUNDS_ASSISTS = 800
 
 
 def fit_booster(X, y, names, rounds=N_ROUNDS, params=None, init=None):

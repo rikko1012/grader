@@ -49,6 +49,9 @@ def test_lol_scoreboard_revisions_and_maps(tmp_path, monkeypatch):
     )
     a = [g, dict(g, game_number=2, assists=5)]
     assert lc._row(AT, f, a)[9:11] == (1, 13)
+    for v in ("lpf-2", "lpf-3"):
+        assert lc._row(AT, dict(f, model_version=v), a) is None
+        assert lc._row(AT, dict(f, model_version=v, inputs={"lpf1": {"version": v, "artifact": "a"}}), a) is not None
     boosted = dict(f, model_version="lpf-1")
     assert lc._row(AT, boosted, a) is None
     ca = lc._row(AT, dict(boosted, inputs={"lpf1": {"version": "lpf-1", "artifact": "a"}}), a)

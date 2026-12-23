@@ -1,5 +1,19 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-23 - LoL `lpf-3` for assists (Gemini's settings, owner's order)
+
+A tie on past lines: "before" is lpf-2 replayed (these lines are from before lpf went live). Scripts: cs2_scout_ops/logs/gem_esports_1222.
+
+- **LoL assists: on** (`lpf-3`: 800 shallower trees). 430 offered lines, 37 series, Oct 17 - Nov 4:
+  - with the shipped file's spread: 251 -> 251 of 430, 12 sides change; letters 173/293 -> 177/298; log loss better by 0.0021 [-0.0027, +0.0068];
+  - trees and spread refit each month: 250 -> 254 of 430, +0.9 points [-0.7, +2.6].
+- **LoL kills: unchanged.** Kills trees, spread and win model equal lpf-2 exactly: 822/1365 before and after. Artifact `3db69614474c`.
+- **Fixed with it:** since lpf-2 the LoL card left out the correction, series-win and patch lines, two evidence recorders compared lpf with the wrong
+  model, and a failed run right after a release could swap a saved lpf grade for a lol-1f one. All now accept any `lpf-` version.
+- **Undo:** `LOL_LPF3=0` (lpf-2 with its own file, `lol/lpf2_model.json.gz`).
+- **Not taken from the same work:** CS2 `cm-3`. Kills lost (3498 -> 3457 of 6,446 sides; letters 1707/3001 -> 180/313) and headshots only dropped
+  letters that were winning (the 766 lines that would lose theirs had won 445). CS2 keeps its model and tag `db6d46d286`.
+
 ## 2026-12-22 · soccer-home-1: home and away in the soccer shots projection (branch `claude/soccer-cal-1222`, NOT deployed)
 
 - **What changes:** full-match soccer Shots at PrizePicks and Underdog, 5+ past games, lines that settle on 90 minutes, in the ten competitions the factor was fitted on (top leagues of Australia, Brazil, England, France, Germany, Italy, Mexico, Spain and the USA, and the Champions League). The projection is multiplied by 1.107 for a home player and by 0.903 for an away player. Chance, 80% range, side and letter are read from that one moved distribution. Until now the model printed the same number home and away.

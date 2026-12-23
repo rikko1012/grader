@@ -39,7 +39,8 @@ def test_role_volume_and_opposing_rate(stat):
     assert rp.prediction(dict(f, role="Mid"), h, AT, AT)["missing"] == "short_role_history"
     assert rp.prediction(dict(f, sides={"higher": {"offered": True}}), h, AT, AT) is None
     assert rp.prediction(dict(f, odds_type="demon"), h, AT, AT) is None
-    assert rp.prediction(dict(f, model_version="lpf-1"), h, AT, AT) is None
+    for v in ("lpf-1", "lpf-2", "lpf-3"):
+        assert rp.prediction(dict(f, model_version=v), h, AT, AT) is None
 
 
 def test_no_draft_or_future_inference_and_scope_mixture():

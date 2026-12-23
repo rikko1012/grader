@@ -5,8 +5,8 @@ requirements-test.txt; the server never imports this module).
       --out lol/lpf1_model.json.gz [--cache <dir>] [--rounds 600]
 
 Exactly the research refit of lol/lpf_eval (variant W, live offset, decider model; the configuration frozen on DEV on
-2026-11-05 and accepted on the forward lines 2026-11-09), done once at --cutoff: boosters, win / decider model and NB sizes
-from targets on days strictly before the cutoff. No book line is read. Production-only history (no --extra), the version
+2026-11-05 and accepted on the forward lines 2026-11-09; assists with its own settings since lpf-3), done once at --cutoff:
+boosters, win / decider model and NB sizes from targets on days strictly before the cutoff. No book line is read. Production-only history (no --extra), the version
 accepted 2026-11-09.
 """
 import argparse
@@ -44,7 +44,8 @@ def build_artifact(db, cutoff, cache=None, rounds=lpf.N_ROUNDS, log=print, stats
     wm = E.win_model_fit(fr, d)
     sizes = cand.fit_sizes(d, wm)
     boosters = cand.train(d)
-    art = {"version": lpf.VERSION, "variant": "W", "offset_live": True, "rounds": rounds, "cutoff": cutoff,
+    art = {"version": lpf.VERSION, "variant": "W", "offset_live": True, "cutoff": cutoff,
+           "rounds": {s: cand.settings(s)[1] for s in stats}, "params": {s: dict(cand.settings(s)[0]) for s in stats},
            "written_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
            "data": {"player_games": b["db_rows"], "targets_before_cutoff": int((fr.day < d).sum()), "last_day": E.iso(fr.day.max())},
            "features": list(cand.feat), "booster_inputs": cand.names(),

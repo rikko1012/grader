@@ -689,18 +689,19 @@ def lol(ix, rec, lvu=None):
     name = sc.get("model_version")
     panel = m.get("factors") if isinstance(m.get("factors"), dict) else {}
     l1 = gi.get("lpf1") if isinstance(gi.get("lpf1"), dict) else {}
+    lpf = str(name or "").startswith("lpf-")                 # the full-history model, any version (lpf-1, lpf-2, lpf-3)
     if sc.get("side") and name:
         model = {"name": str(name)}
-        _put(model, "version", str(l1["artifact"])[:16] if name == "lpf-1" and l1.get("artifact") else gi.get("fit"))
+        _put(model, "version", str(l1["artifact"])[:16] if lpf and l1.get("artifact") else gi.get("fit"))
         _put(model, "calibration", (gi.get("calibration") or {}).get("version") if isinstance(gi.get("calibration"), dict) else None)
         out["model"] = model
         factors = []
-        if name == "lpf-1" and l1:
+        if lpf and l1:
             base = l1.get("lambda_lol1f")
             if _num(base):
                 factors.append(_factor("lol1f_projection", "Starting projection", f"{base:.2f}", True))
                 if _num(sc.get("projection")):
-                    factors.append(_factor("lpf1_correction", "Projection after the full-history correction (lpf-1)", f"{sc['projection']:.2f}", True,
+                    factors.append(_factor("lpf1_correction", f"Projection after the full-history correction ({name})", f"{sc['projection']:.2f}", True,
                                            sc["projection"] - base, "stat"))
             if _num(l1.get("p_win_series_model")):
                 factors.append(_factor("p_win_series", "Series win chance, model", _pct(l1["p_win_series_model"]), True))
@@ -734,7 +735,7 @@ def lol(ix, rec, lvu=None):
         if _num(m.get("recent_per_game")):
             factors.append(_factor("recent_per_game", f"Recent average a game, last {m.get('recent_games')} games" if m.get("recent_games") else "Recent average a game",
                                    f"{m['recent_per_game']:.2f}", False))
-        if name == "lpf-1" and _num(gi.get("lambda_lol1")):
+        if lpf and _num(gi.get("lambda_lol1")):
             factors.append(_factor("lol1_projection", "lol-1 projection", f"{gi['lambda_lol1']:.2f}", False))
         factors = [f for f in factors if f]
         if factors:

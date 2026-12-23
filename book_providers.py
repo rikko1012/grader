@@ -1902,43 +1902,61 @@ def kalshi_props_offers(doc, sport, series_ticker, mapped, now):
     return offers, skipped
 
 
-def poll_kalshi_props(data_dir, fetch=http_get, clock=time.time, sleep=time.sleep):
-    """One poll of Kalshi's public player prop series (NBA & NFL)."""
+def _kalshi_get(url, timeout=None, tries=1):
+    """One request through kalshi.py's gate: one address, one spacing and one 429 hold for every Kalshi reader of this service."""
+    import kalshi
+    import requests
+    try:
+        r = kalshi._get(url)
+    except kalshi.RateLimited as e:
+        raise FetchError("HTTP 429", 429, e.retry_after)
+    except requests.RequestException as e:
+        raise FetchError(type(e).__name__, getattr(getattr(e, "response", None), "status_code", None))
+    return r.status_code, r.content, None
+
+
+def poll_kalshi_props(data_dir, fetch=_kalshi_get, clock=time.time, sleep=time.sleep):
+    """One turn of Kalshi's public player prop series (NBA and NFL): one request, for the series read longest ago.
+
+    2026-12-23: nine requests in a row on their own path ran this feed and the older Kalshi readers into HTTP 429. Now a series is
+    read per turn of the poller (5 s apart), each at most once in poll_s. A hold keeps what was read: a series leaves on its own age."""
     p = providers()["kalshi_props"]
     feed, st, now = p["feed"], state("kalshi_props"), clock()
     if now < max(st["next_at"], st["backoff_until"]):
         return st
+    todo = [(sport, ticker, mapped) for sport, smap in (feed.get("series") or {}).items() for ticker, mapped in smap.items()]
+    if not todo:
+        return st
+    held = st.setdefault("series", {})
+    read_at = lambda x: (held.get(x[1]) or {}).get("at") or 0
+    sport, ticker, mapped = min(todo, key=read_at)
     st["attempt_at"] = now
-    offers, skipped = [], {}
+    st["requests"] += 1
     try:
-        gap = feed.get("page_gap_s", 0.4)
-        first = True
-        for sport, smap in (feed.get("series") or {}).items():
-            for series_ticker, mapped in smap.items():
-                if not first and gap:
-                    sleep(gap)
-                first = False
-                url = feed["markets_url"].format(series=series_ticker)
-                st["requests"] += 1
-                code, raw, _ = fetch(url, timeout=feed["timeout_s"], tries=feed["tries"])
-                if code != 200:
-                    raise FetchError(f"HTTP {code}", code)
-                doc = json.loads(raw.decode("utf-8", "replace"))
-                got, sk = kalshi_props_offers(doc, sport, series_ticker, mapped, now)
-                offers.extend(got)
-                for k, v in sk.items():
-                    skipped[k] = skipped.get(k, 0) + v
+        code, raw, _ = fetch(feed["markets_url"].format(series=ticker), timeout=feed["timeout_s"], tries=1)
+        if code != 200:
+            raise FetchError(f"HTTP {code}", code)
+        got, skipped = kalshi_props_offers(json.loads(raw.decode("utf-8", "replace")), sport, ticker, mapped, now)
     except FetchError as e:
         on_failure(st, feed, now, e)
+        if e.status == 429 and e.retry_after:          # the gate already lengthens its own hold: wait it out once, no second doubling
+            st.update(failures=1, backoff_until=now + e.retry_after + 5, next_at=now + e.retry_after + 5)
         return st
-    except Exception as e:
+    except Exception as e:                    # noqa: BLE001 - any other bad answer is a failure with backoff, never a raise
         on_failure(st, feed, now, FetchError(f"unreadable answer ({type(e).__name__})"))
         return st
+    held[ticker] = {"at": now, "offers": got, "skipped": skipped}
+    fresh = [held[x[1]] for x in todo if now - read_at(x) <= feed["stale_after_s"]]
+    offers, skipped = [o for x in fresh for o in x["offers"]], {}
+    for x in fresh:
+        for k, v in x["skipped"].items():
+            skipped[k] = skipped.get(k, 0) + v
     if len(offers) > feed["max_offers"]:
         skipped["over the row cap"] = len(offers) - feed["max_offers"]
         offers = offers[:feed["max_offers"]]
     st.update(offers=offers, skipped=skipped, parsed_at=now)
     on_success(st, feed, now)
+    st["next_at"] = max(now, min(map(read_at, todo)) + feed["poll_s"])       # the next turn while a series is due, else when one is
     return st
 
 
@@ -1957,6 +1975,8 @@ def offers(pid, sport=None, now=None):
         return [o for o in st["offers"] if (sport is None or o["sport"] == sport)
                 and dabble_resume.number(o.get("observed_at")) and 0 < o["observed_at"] <= now
                 and now < dabble_resume.expiry(o, feed["stale_after_s"])]
+    if pid == "kalshi_props":                 # read a series at a time: each leaves on its own age
+        return [o for o in st["offers"] if (sport is None or o["sport"] == sport) and now - o["observed_at"] <= feed["stale_after_s"]]
     return [o for o in st["offers"] if sport is None or o["sport"] == sport]
 
 

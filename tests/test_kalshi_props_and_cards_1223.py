@@ -85,6 +85,59 @@ def test_poll_kalshi_props_updates_state_and_offers(tmp_path):
     assert st["offers"][0]["player"] == "OG Anunoby"
 
 
+class _Resp:
+    def __init__(self, code, body=b'{"markets": []}', headers=None):
+        self.status_code, self.content, self.headers = code, body, headers or {}
+
+    def raise_for_status(self):
+        assert self.status_code < 400
+
+
+def _market(ticker, player, line=24.5):
+    return {"ticker": f"{ticker}-26DEC23UTANYK-NYKX-1", "event_ticker": f"{ticker}-26DEC23UTANYK", "title": f"{player}: over", "floor_strike": line,
+            "yes_ask_dollars": "0.21", "no_ask_dollars": "0.85", "expected_expiration_time": "2027-12-24T03:30:00Z", "status": "active"}
+
+
+def test_one_series_per_turn_through_the_shared_gate_and_a_hold_keeps_what_was_read(monkeypatch, tmp_path):
+    """2026-12-23: nine requests in a row on their own path ran every Kalshi reader of the service into HTTP 429."""
+    import kalshi
+    monkeypatch.setenv("SCOUT_BOOK_KALSHI_PROPS", "1"); monkeypatch.setenv("SCOUT_DFS_KALSHI_PROPS", "1")
+    bp.reset()
+    t0, clock, sent, limited = 1798000000.0, [1798000000.0], [], []
+    kalshi.COOL.update(until=0.0, hits=0)
+
+    def get(url, params=None, headers=None, timeout=None):
+        sent.append(url)
+        if limited:
+            return _Resp(429, headers={"Retry-After": "40"})
+        ticker = url.split("series_ticker=")[1].split("&")[0]
+        return _Resp(200, json.dumps({"markets": [_market(ticker, "OG Anunoby")] if ticker.startswith("KXNBA") else []}).encode())
+    monkeypatch.setattr(kalshi.requests, "get", get)
+    turn = lambda: bp.poll_kalshi_props(str(tmp_path), clock=lambda: clock[0])
+    n = sum(len(x) for x in bp.providers()["kalshi_props"]["feed"]["series"].values())
+    for i in range(3):
+        st = turn(); clock[0] += 5
+        assert len(sent) == i + 1 and st["failures"] == 0 and len(st["offers"]) == i + 1        # one request a turn, shown at once
+    limited.append(1)
+    st = turn()
+    assert len(sent) == 4 and st["last_error"] == "HTTP 429" and len(bp.offers("kalshi_props", "nba", clock[0])) == 3
+    assert 40 <= st["next_at"] - clock[0] <= 46
+    turn(); assert len(sent) == 4                                            # nothing is sent during the hold
+    try:
+        kalshi.fetch_events(); raise AssertionError("the moneyline reader shares the hold")
+    except kalshi.RateLimited:
+        assert len(sent) == 4
+    limited.clear(); kalshi.COOL.update(until=0.0, hits=0); clock[0] = st["next_at"]
+    while len(sent) < 4 + n - 3:
+        turn(); clock[0] += 5
+    assert len({u for u in sent}) == n and all(u.startswith(kalshi.API + "/markets?") for u in sent)
+    st = turn(); assert len(sent) == n + 1 and st["next_at"] == t0 + 300       # every series once, then rest
+    clock[0] = t0 + 300; turn(); assert len(sent) == n + 2 and sent[-1] == sent[0]
+    assert len(bp.offers("kalshi_props", "nba", t0 + 1204)) == 3 and len(bp.offers("kalshi_props", "nba", t0 + 1211)) == 2      # each by its own age
+    kalshi.COOL.update(until=0.0, hits=0)
+    bp.reset()
+
+
 def test_uniform_card_css_rules_present():
     css = (Path(__file__).resolve().parent.parent / "web" / "v3" / "board.css").read_text(encoding="utf-8")
     assert "uniform-cards-1223" in css
