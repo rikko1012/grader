@@ -253,6 +253,44 @@ def player_name(doc, sport):
     return " ".join(x for x in (doc.get("first_name"), doc.get("last_name")) if x)
 
 
+_ESPORTS_SPORTS = frozenset({"cs2", "lol", "dota", "valorant", "cod"})
+
+
+def all_dfs_props_on():
+    """SCOUT_ALL_DFS_PROPS (default OFF in library, ON in scout_flags for web; =0 rolls back):
+    keep every player prop offered by Sleeper, Dabble, Splash, EPICK and HotStreak instead of
+    dropping unmapped stats. Unmapped offers carry unmapped_stat=True so they display as research
+    lines without entering automated recommendations."""
+    return os.environ.get("SCOUT_ALL_DFS_PROPS", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _fallback_stat(raw_stat, sport):
+    """Turn any provider stat key into a clean (stat_slug, period) pair when SCOUT_ALL_DFS_PROPS=1."""
+    raw = str(raw_stat or "").strip()
+    if not raw:
+        return None
+    slug = re.sub(r"[^a-z0-9]+", "_", raw.lower()).strip("_")[:48]
+    if not slug:
+        return None
+    if slug.startswith("player_"):
+        slug = slug[7:] or slug
+    if any(k in slug for k in ("map_1_3", "maps_1_3", "maps13")):
+        period = "maps13"
+    elif any(k in slug for k in ("map_1_2", "maps_1_2", "maps12")):
+        period = "maps12"
+    elif any(k in slug for k in ("map_1", "map1")):
+        period = "map1"
+    elif "set_1" in slug or "set1" in slug:
+        period = "set1"
+    elif any(k in slug for k in ("1st_q", "q1_", "_q1", "first_quarter")):
+        period = "q1"
+    elif any(k in slug for k in ("1st_half", "1h_", "_1h", "first_half")):
+        period = "1h"
+    else:
+        period = "maps12" if sport in _ESPORTS_SPORTS else "full_game"
+    return (slug, period)
+
+
 def parse_sleeper(body, now, players, stats):
     """Raw /lines/available answer -> (offers, skipped counts, wanted player ids). Pure: no network, no clock."""
     offers, skipped, wanted = [], {}, set()
@@ -271,6 +309,10 @@ def parse_sleeper(body, now, players, stats):
             if r.get("line_type") != "normal":
                 skip("alternate or promo line"); continue
             mapped = (stats.get(sport) or {}).get(r.get("wager_type"))
+            unmapped = False
+            if not mapped and all_dfs_props_on():
+                mapped = _fallback_stat(r.get("wager_type"), sport)
+                unmapped = bool(mapped)
             if not mapped:
                 skip(f"unmapped stat: {sport} {r.get('wager_type')}"[:60]); continue
             sides = {o.get("outcome"): o for o in r.get("options") or [] if o.get("status") == "active"}
@@ -298,6 +340,7 @@ def parse_sleeper(body, now, players, stats):
                            "period": mapped[1], "subject_id": sid, "player": pdoc.get("name") or "", "player_norm": norm(pdoc.get("name")),
                            "team": team or "", "team_norm": norm(team), "game_id": str(r.get("game_id") or ""), "line": line,
                            "over": side("over"), "under": side("under"),
+                           **({"unmapped_stat": True} if unmapped else {}),
                            "source_at": float(upd) / 1000.0 if isinstance(upd, (int, float)) else None, "observed_at": now})
         except (TypeError, ValueError, KeyError, AttributeError):
             skip("unreadable line")
@@ -536,6 +579,10 @@ def parse_dabble(doc, now, sport, stats):
             if any(dabble_stat_key(r.get("stats")) != key or r.get("playerId") != r0.get("playerId") for r in sides.values()):
                 skip("sides disagree"); continue
             mapped = smap.get(key)
+            unmapped = False
+            if not mapped and all_dfs_props_on():
+                mapped = _fallback_stat(key, sport)
+                unmapped = bool(mapped)
             if not mapped:
                 skip(f"unmapped stat: {sport} {key}"[:60]); continue
             name = r0.get("playerName")
@@ -558,6 +605,7 @@ def parse_dabble(doc, now, sport, stats):
             o = {"provider": "dabble", "book": "dabble", "sport": sport, "raw_stat": key, "stat": mapped[0], "period": mapped[1],
                  "subject_id": str(r0.get("playerId") or ""), "player": name, "player_norm": norm(name), "team": team,
                  "team_norm": norm(team), "game_id": fid, "line": line, "over": over, "under": under, "source_at": None, "observed_at": now,
+                 **({"unmapped_stat": True} if unmapped else {}),
                  "event_teams": event_teams, "event_start": start}
             cand.setdefault((o["player_norm"], o["stat"], o["period"]), []).append(o)
             ids.setdefault(o["player_norm"], set()).add(o["subject_id"])
@@ -1198,6 +1246,10 @@ def parse_splash(doc, now, stats, leagues, seen=None, team_by=None):
                 if r.get("status") != "active" or g.get("status") != "SCHEDULED" or start is None or start <= now:
                     skip("not open before the game"); continue
                 mapped = (stats.get(sport) or {}).get(r.get("type"))
+                unmapped = False
+                if not mapped and all_dfs_props_on():
+                    mapped = _fallback_stat(r.get("type"), sport)
+                    unmapped = bool(mapped)
                 if not mapped:
                     skip(f"unmapped stat: {sport} {r.get('type')}"[:60]); continue
                 name = r.get("entity_name")
@@ -1352,6 +1404,12 @@ def parse_epick(doc, now, stats, tournaments):
                 if not isinstance(m, dict) or not str(m.get("subType") or "").startswith("player_"):
                     continue
                 mapped = smap.get(m.get("subType"))
+                unmapped = False
+                if not mapped and all_dfs_props_on():
+                    fb = _fallback_stat(m.get("subType"), sport)
+                    if fb:
+                        mapped = ("", fb[0], fb[1])
+                        unmapped = True
                 if not mapped:
                     skip(f"unmapped stat: {sport} {m.get('subType')}"[:60]); continue
                 if e.get("status") != "not_started" or start is None or start <= now or m.get("status") != "active":
@@ -1655,6 +1713,12 @@ def parse_hotstreak(doc, now, stats, sport, opponents, team_codes, ladder_keep=2
             for mid, cat, rungs in markets:
                 n = _gid_num(cat, "Category")
                 mapped = smap.get(n) if n else None
+                unmapped = False
+                if not mapped and n and all_dfs_props_on():
+                    fb = _fallback_stat(f"cat_{n}", sport)
+                    if fb:
+                        mapped = fb
+                        unmapped = True
                 if not mapped:
                     skip(f"unmapped stat: {sport} {n or '?'}"[:60]); continue
                 key = (part.get("id"), n)

@@ -62,6 +62,7 @@ SWITCHES = (
     Switch("SCOUT_DFS_EPICK", _W, "Graded EPICK board tab."),
     Switch("SCOUT_BOOK_HOTSTREAK", _W, "Reads HotStreak lines."),
     Switch("SCOUT_DFS_HOTSTREAK", _W, "Graded HotStreak board tab."),
+    Switch("SCOUT_ALL_DFS_PROPS", _W, "Keep every player prop offered on Sleeper, Dabble, Splash, EPICK and HotStreak, including unmapped stats."),
     Switch("SCOUT_BOOK_THUNDERPICK", _W, "Thunderpick's Map 1 kill lines on the CS2 board."),
     # ---- display (never a grade input)
     Switch("SCOUT_PARITY_EDGE", _W, "Edge against break-even column on the boards."),
