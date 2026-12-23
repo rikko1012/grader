@@ -88,6 +88,10 @@ PROPS = {
     "valorant": {"graded": (), "more": ("Kills",)},
     "cod": {"graded": (), "more": ("Kills",)},
 }
+# named after the others where every line is graded (sports_tabs(every=True), the newest page): the scorer props, in the boards' own words.
+# On the boards of 2026-12-23, 16:45Z: NFL 1,118 of 7,745 lines, CFB 508 of 2,344, NHL 259 of 549
+SCORERS = {"nfl": ("Anytime TD", "First TD Scorer", "Rush + Rec TDs"), "cfb": ("Anytime TD", "First TD Scorer"),
+           "nhl": ("Anytime Goalscorer", "First Goalscorer")}
 DOTA_GRADED = {"graded": ("Kills",), "more": ("Fantasy Points",)}
 # one line per sport + what its player card adds (facts about the member card, read off one open card per sport on 2026-12-12;
 # LoL and Dota 2 had no line posted that day: their lines are the first pass's)
@@ -387,7 +391,7 @@ def sports_tabs(esc, sp, glyph, every=False):
         if every:
             adds = ["A side, a chance and a grade on every line" if "where the model has one" in a else a for a in adds]
             lists = ('<p class="sp-lab">On the board, every line with a side, a chance and a grade</p><ul class="sp-mk" aria-label="Props on the board">'
-                     + "".join(f"<li>{esc(m)}</li>" for m in pr["graded"] + pr["more"]) + "</ul>")
+                     + "".join(f"<li>{esc(m)}</li>" for m in pr["graded"] + pr["more"] + SCORERS.get(s, ())) + "</ul>")
         elif pr["graded"]:
             lists += ('<p class="sp-lab">Graded: side, model estimate, letter grade or Lean</p><ul class="sp-mk" aria-label="Graded props">'
                       + "".join(f"<li>{esc(m)}</li>" for m in pr["graded"]) + "</ul>")

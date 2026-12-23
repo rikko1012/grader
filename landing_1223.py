@@ -38,7 +38,7 @@ FACTS = (
     (_A(1), "{{SPORT_LONG}}. Lines come from {{APP_N}} pick’em apps<!--if:BOOKS-->, with sportsbook prices beside the props those books post"
             "<!--/if:BOOKS-->. {{COVER}}"),
     (_A(2), "All of them. Every line on the board carries a side, a model estimate and a letter grade or Lean. "
-            "The Sports section lists the props on each board."),
+            "The Sports section lists the main props on each board."),
     (_A(5), "From our own projection, sportsbook prices with the fees taken out, past results or what the line pays. The card says which ones "
             "a line uses. Together they give the chance of that side at the exact line, and the letter sums it up. It is a chance, not a promise."),
     (_A(6), "The model has a side, but its estimate falls short of a letter. D means the app offers only one side and the model thinks "

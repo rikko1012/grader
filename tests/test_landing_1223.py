@@ -228,6 +228,23 @@ def test_where_a_grade_comes_from_is_said_as_the_card_says_it(on, monkeypatch):
     assert "A model projects each player’s stat" in s and "Every factor behind the grade" in s
 
 
+def test_touchdown_and_goal_scorers_are_named_and_the_list_is_called_the_main_props(on):
+    import prop_lines_all
+    from price_contracts import prop_labels
+    s = home(on)
+    assert "The Sports section lists the main props on each board." in words(s) and "lists the props on each board" not in words(s)
+    want = {"nfl": ("Anytime TD", "First TD Scorer", "Rush + Rec TDs"), "cfb": ("Anytime TD", "First TD Scorer"),
+            "nhl": ("Anytime Goalscorer", "First Goalscorer")}
+    assert m2.SCORERS == want
+    for sp, names in want.items():
+        panel = re.search(rf'(?s)<div class="sp-panel" role="tabpanel" id="sp-p-{sp}".*?</ul>', s)[0]
+        said = re.findall(r"<li>([^<]+)</li>", panel)
+        assert said[-len(names):] == list(names) and len(said) == len(set(said)), sp
+        code = {*prop_lines_all.LABELS[sp].values(), *(x.title() for x in prop_labels._ONCE.get(sp, {})), "Rush + Rec TDs"}
+        assert set(names) <= code, sp                                   # each is a prop the boards' own code knows
+    assert '"Rush + Rec TDs"' in landing_v3.ROOT.joinpath("card_books.py").read_text(encoding="utf-8")
+
+
 def test_without_the_tours_slip_starting_soon_is_left_out(on, monkeypatch, tmp_path):
     monkeypatch.setattr(landing_1223, "SOON", tmp_path / "none")
     s = home(on)
