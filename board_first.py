@@ -36,6 +36,7 @@ TURN_S = 4.0                 # a pack lets a running board pass or card index fi
 FAIL_S = 5.0                 # a sport whose board could not be brought is asked again after this long
 MX_LEFT_S = 40.0             # Market edge rows travel only while their own answer has at least this long to live
 ALL_FRESH_S = 5.0            # the all-sports copy is put together again at most this often
+AGAIN_S = 50.0               # a pack of an unchanged board is given its new time this long before its end (league_ready looks every 45 s)
 COPY = ("sport", "version", "board_at", "feeds", "platforms", "coverage", "omitted")
 TAIL = ("exchange_rows", "novig_rows", "comparison_rows")        # always last in a board body, never in a pack
 NOT_OFFERED = ("nba", "nfl", "cs2", "lol", "soccer", "tennis", "dota")     # upgrade-hub.js NOT_OFFERED_SPORTS
@@ -461,6 +462,14 @@ def note(srv, sport, body, snap, same_have, until=None):
             _SEEN.pop(sport, None)
         return False
     return True
+
+
+def wants(sport, now=None):
+    """Is a new pack needed although the board's lines stayed the same: none in hand, its time is nearly over, or the hit rates changed."""
+    if not on():
+        return False
+    e, seen = _KEPT.get(sport), _SEEN.get(sport)
+    return e is None or seen is None or e["until"] - (time.time() if now is None else now) < AGAIN_S or seen[-1] != _hits_at(sport)
 
 
 def _hits_at(sport):

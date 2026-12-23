@@ -100,6 +100,7 @@ def _to_sport(p, sport):
     return True
 
 
+@pytest.mark.usefixtures("old_card")
 @pytest.mark.parametrize("theme", ["dark", "light"])
 @pytest.mark.parametrize("sport,path", PAGES, ids=[s for s, _ in PAGES])
 def test_phone_row_footer_items_never_overlap(browser, env, monkeypatch, sport, path, theme):
