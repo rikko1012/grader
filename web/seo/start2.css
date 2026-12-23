@@ -294,6 +294,11 @@ h2{font-size:26px}
 .rate{font-size:13px;gap:var(--sp-4)}.rate .stars{width:74px}
 .btn{font-size:16px;padding-inline:var(--sp-24)}
 .hero .btn{width:210px}
+/* the line under the headline, the terms and the tour link in less height, so the first row and its grade stay on the first screen */
+.hero-in>.sub{font-size:14.5px;line-height:20px;max-width:288px}
+.hero .try{margin-top:0}
+.hero .try+.stage{margin-top:0}
+.hero-in>.terms:has(+.try) .t3{display:none}
 .bub{font-size:14px;padding:var(--sp-8) var(--sp-12)}
 .bigq blockquote{font-size:26px}
 .score{font-size:80px}
