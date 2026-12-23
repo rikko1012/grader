@@ -239,6 +239,17 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
                 assert nodes and all(n.module == 'gradecore' and {a.name for a in n.names} <= {'fair', 'book_rules', 'market_tools'} for n in nodes)
                 assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
                 continue
+            if p.relative_to(ROOT).as_posix() in ('book_track.py', 'card_books.py'):
+                # Sportsbook picks read the books' settlement rules; a card's Lines block reads how long a price stays fresh.
+                # Those names only: never a grader, a stake, a calibration table or a writer.
+                mod, names = {'book_track.py': ('book_rules', {'rule', 'for_pickem'}), 'card_books.py': ('fair', {'FRESHNESS_S'})}[p.name]
+                tree = ast.parse(_src(p))
+                nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
+                assert nodes and all(n.module == 'gradecore' and [(a.name, a.asname) for a in n.names] == [(mod, None)] for n in nodes), p.name
+                assert {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)
+                        and isinstance(n.value, ast.Name) and n.value.id == mod} == names, p.name
+                assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
+                continue
             if p.relative_to(ROOT).as_posix() == 'workspace_ev.py':
                 # SCOUT_PICKEM_EV board: prices pick'em legs (fair, line shift, verified payouts); never grades, logs or stakes.
                 tree = ast.parse(_src(p))
