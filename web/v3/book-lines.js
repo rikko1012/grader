@@ -115,9 +115,8 @@
   };
   function load(key, sport, prop, model) {
     var e = DOCS[key] || (DOCS[key] = {doc: null, at: 0, tried: 0, busy: false});
-    var fresh = window.ScoutLiveSteps ? 30000 : FRESH;                 /* live-1223: as often as the server makes a new one */
-    if (e.busy || Date.now() - e.tried < (e.doc ? fresh : RETRY) && e.tried) return e;
-    if (e.doc && Date.now() - e.at < fresh) return e;
+    if (e.busy || Date.now() - e.tried < (e.doc ? FRESH : RETRY) && e.tried) return e;
+    if (e.doc && Date.now() - e.at < FRESH) return e;
     e.busy = true; e.tried = Date.now();
     model.api('card-lines?sport=' + encodeURIComponent(sport) + '&prop=' + encodeURIComponent(prop)).then(function (d) {
       if (isDoc(d)) {
@@ -143,6 +142,7 @@
   /* r = the line on screen, model = the card's own model, side = the side on screen */
   V.bookLines = function (r, model, side, odds, again) {
     if (!r || !model || !model.features || model.features.card_lines !== true || !r.event || !r.player || !r.market) return '';
+    if (window.ScoutLiveSteps) FRESH = 30000;                          /* live-1223: as often as the server makes a new one */
     redraw = again; shown = r; card = model; sideOn = side === 'under' ? 'under' : 'over';
     var prop = propOf(r), key = r.sport + '|' + prop, e = load(key, r.sport, prop, model), ui = UI[key] || {};
     tick();
