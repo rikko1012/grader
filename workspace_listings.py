@@ -412,12 +412,10 @@ def _base_id(app, key):
     return core.row_id_of(app, ("pp:" if app == "prizepicks" else "ud:") + key)
 
 
-def _skip(x, r, at, snap, book):
-    """Prefer an exact active primary row. Never transfer a grade to another number."""
-    if x.get("started") or "rec" not in x:
-        return True
+def _same(x, r, snap, book):
+    """The app's newest list still shows this board row: the same number, game time and sides."""
     healthy = (snap.get("feeds") or {}).get(book, {}).get("state", "ok") == "ok"
-    same = (
+    return healthy and (
         x.get("l") == r[11]
         and x.get("scope") == r[10]
         and x.get("st") == r[8]
@@ -425,10 +423,63 @@ def _skip(x, r, at, snap, book):
         and _ts(x.get("start")) == r[1]
         and list(map(bool, x.get("o") or [])) == list(map(_offered, r[12:14]))
     )
-    if healthy and same:
+
+
+def _skip(x, r, at, snap, book):
+    """Prefer an exact active primary row. Never transfer a grade to another number."""
+    if x.get("started") or "rec" not in x:
+        return True
+    if _same(x, r, snap, book):
         return True
     old = json.loads(x["rec"])
     return _ts(old["offer"]["seen_at"]) >= at
+
+
+def seen_again_on():
+    """SCOUT_LISTED_SEEN=0: a board row keeps the time of the last full board, although the app listed it again since."""
+    return os.environ.get("SCOUT_LISTED_SEEN", "1") != "0"
+
+
+def _restamp(rec, at):
+    """(record bytes read at `at`, True) of a row the app's newest list shows unchanged; (rec, False) when the row is as new already."""
+    i = rec.find(b'"seen_at":"', max(0, rec.find(b'"offer":{')))
+    j = rec.find(b'"', i + 11) if i >= 0 else -1
+    if j < 0 or _ts(rec[i + 11:j].decode("ascii", "replace")) >= int(at):
+        return rec, False
+    return rec[:i + 11] + _iso(int(at)).encode() + rec[j:], True
+
+
+def _payout_moved(x, r):
+    """An Underdog multiplier that changed under the same number (counted for the admin page only)."""
+    try:
+        o = json.loads(x["rec"])["offer"]
+        return any(_side(new)["payout"] != (o.get(k) or {}).get("payout") for k, new in zip(("over", "under"), r[12:14]))
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def confirmed(lg, book, rid):
+    """When the app's newest list showed this board row unchanged (epoch seconds), or None."""
+    v = LIVE.get(lg)
+    return (v.get("again") or {}).get((book, rid)) if v and seen_again_on() else None
+
+
+def confirm(lg, book, rid, doc):
+    """The card's answer with the time the app last listed its line (the document itself is shared and stays as it is)."""
+    at, r = confirmed(lg, book, rid), doc.get("record") if isinstance(doc, dict) else None
+    o = (r or {}).get("offer") or {}
+    if not at or not o.get("seen_at") or _ts(o["seen_at"]) >= int(at):
+        return doc
+    now = _iso(int(at))
+    rows = [dict(b, seen_at=now) if isinstance(b, dict) and b.get("row_id") == rid else b for b in doc.get("books") or ()]
+    return dict(doc, record=dict(r, offer=dict(o, seen_at=now)), **({"books": rows} if doc.get("books") else {}))
+
+
+def state():
+    """For the admin page: what the apps' newest lists say about the rows on the board."""
+    now = time.time()
+    return {"on": enabled(), "seen_again": seen_again_on(),
+            **{lg: {"age_s": round(now - v["at"]), "apps": v.get("stats")} for lg, v in list(LIVE.items()) if v}}
 
 
 def _period_portrait(verified, lg, app, row, rec, evidence):
@@ -470,6 +521,7 @@ def build(lg, snap, src, now):
     stop = now + FRESH
     seen = set()
     omit = set()
+    again, stamped, stats = {}, {}, {}
     cards = {}
     supporting = {}
     extra = []
@@ -496,6 +548,11 @@ def build(lg, snap, src, now):
         ):
             continue
         counts[app] = 0
+        got = stats[app] = dict(read_at=int(at), listed=len(rows), again=0, replaced=0, payout_moved=0)
+        last = ((LIVE.get(lg) or {}).get("stats") or {}).get(app) or {}
+        count_payouts = app == "underdog" and last.get("read_at") != int(at)       # once per read of the app, not on every rebuild
+        if app == "underdog" and not count_payouts:
+            got["payout_moved"] = last["payout_moved"]
         for r in rows:
             try:
                 if not isinstance(r, list) or len(r) not in (15, 16):
@@ -506,6 +563,12 @@ def build(lg, snap, src, now):
                 seen.add(orig)
                 x = index.get(orig)
                 if x and _skip(x, r, at, snap, app):
+                    if "rec" in x and not x.get("started") and _same(x, r, snap, app):
+                        got["again"] += 1
+                        got["payout_moved"] += _payout_moved(x, r) if count_payouts else 0
+                        fresh, newer = _restamp(x["rec"], at) if seen_again_on() else (None, False)
+                        if newer:
+                            again[orig], stamped[orig] = at, fresh
                     continue
                 item = _record(lg, app, at, r, events, proof, now, names)
                 if not item:
@@ -544,6 +607,7 @@ def build(lg, snap, src, now):
                 allocated += len(blob)
                 if x:
                     omit.add(orig)
+                    got["replaced"] += 1
                 cards[app, rid] = (blob, _dump(series))
                 extra.append(blob)
                 # Keep artwork separate from the member record, keyed by the ID we actually displayed.
@@ -563,14 +627,18 @@ def build(lg, snap, src, now):
                 stop = min(stop, at + FRESH, _ts(rec["event"].get("lock_utc") or rec["event"]["start_utc"]))
             except (TypeError, ValueError, IndexError, KeyError, AttributeError):
                 continue
-    if not cards:
+    for (app, rid), x in index.items():                  # board rows the app's newest list does not show, by line type
+        if app in stats and "rec" in x and not x.get("started") and (app, rid) not in seen:
+            kind = "missing_standard" if b'"line_type":"standard"' in x["rec"] else "missing_other"
+            stats[app][kind] = stats[app].get(kind, 0) + 1
+    if not cards and not stamped:
         return None
     if snap and snap.get("body"):
         raw = snap["body"]
         first, boundary, rest = raw.partition(b'"records":[')
         if not boundary:
             return None
-        if not omit:
+        if not omit and not stamped:
             body = b"".join((first, boundary, b",".join(extra), b"" if rest.startswith(b"]") else b",", rest))
         else:
             # workspace_sports emits the index in the same order as its body.
@@ -588,7 +656,7 @@ def build(lg, snap, src, now):
                 (
                     first,
                     boundary,
-                    b",".join(extra + [x["rec"] for k, x in index.items() if k not in omit]),
+                    b",".join(extra + [stamped.get(k) or x["rec"] for k, x in index.items() if k not in omit]),
                     rest[length:],
                 )
             )
@@ -603,6 +671,8 @@ def build(lg, snap, src, now):
         "stop": stop,
         "counts": counts,
         "omit": omit,
+        "again": again,
+        "stats": stats,
         "gen": (snap or {}).get("gen"),
         "at": now,
     }

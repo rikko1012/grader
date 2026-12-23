@@ -145,7 +145,8 @@ def test_primary_id_survives_exact_quote_once_no_grade_carried_to_a_move():
     }
     snapshot = {"body": lists._dump(dict(sport="nba", records=[old])), "index": {(app, rid): x}}
     same = lists.build("nba", snapshot, document(book=app), FIXTURE)
-    assert len(same["cards"]) == 1 and json.loads(same["body"])["records"].count(old) == 1
+    seen = {**old, "offer": {**old["offer"], "seen_at": lists._iso(FIXTURE)}}      # fresh-1223: listed again just now, all else as it was
+    assert len(same["cards"]) == 1 and json.loads(same["body"])["records"].count(seen) == 1
     r[11] = 8.5
     new = lists.build("nba", snapshot, document([r], book=app), FIXTURE)
     recs = json.loads(new["body"])["records"]

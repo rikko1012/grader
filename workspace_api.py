@@ -2308,6 +2308,9 @@ def _line_for(srv, sport, book, rid):
 
     def compute():
         st, doc = fn()
+        if st == 200 and sport in ("nba", "nfl"):         # fresh-1223: "checked" is when the app last listed this line
+            import workspace_listings
+            doc = workspace_listings.confirm(sport, book, rid, doc)
         if st == 200 and isinstance(doc, dict):
             import role_context
             doc = role_context.enrich(workspace_h2h.enrich(doc))
