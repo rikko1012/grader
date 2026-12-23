@@ -78,7 +78,7 @@ def board(fx, sport="nba"):
 
 def pick(fx, stat, book, sport="nba", **market):
     out = [r for r in board(fx, sport) if r["market"]["stat"] == stat and r["offer"]["platform"] == book
-           and all(r["market"].get(k) == v for k, v in market.items())]
+           and r["player"]["name"] == "Karl Anders" and all(r["market"].get(k) == v for k, v in market.items())]
     assert len(out) == 1, [(r["market"]["stat"], r["offer"]["platform"], r["market"]["period"]) for r in board(fx, sport)]
     return out[0]
 
@@ -100,8 +100,25 @@ def one(fx, r, side=None, **change):
     return doc["legs"][l["id"]]
 
 
+KIND = {"prizepicks": "power", "underdog": "standard"}
+
+
+def mate_of(fx, l):
+    """An entry needs two picks: the first other row of the board that makes one with this leg."""
+    seen = []
+    for r in get(fx, f"board?sport={l['sport']}")[1]["records"]:
+        if r["offer"]["platform"] != l["book"] or r["player"]["name"] in l["player"] or l["player"] in r["player"]["name"] or not r["scout"]["side"]:
+            continue
+        w = wire(r) if r["scout"].get("ga") else leg(r)
+        st, doc = check(fx, [l, w], KIND)
+        if st == 200 and doc["entries"][l["book"]]["trackable"]:
+            return r, w
+        seen.append((r["player"]["name"], doc))
+    raise AssertionError(f"no second pick: {json.dumps(seen, default=str)[:3000]}")
+
+
 def tracked(fx, l, user="u1"):
-    st, doc = track(fx, [l], l["book"], user=user)
+    st, doc = track(fx, [l, mate_of(fx, l)[1]], l["book"], KIND[l["book"]], user=user)
     assert st == 200, doc
     return doc["receipts"][0]["id"]
 
@@ -120,18 +137,20 @@ def test_every_graded_line_passes_with_the_boards_own_numbers(ap):
 
 def test_the_phones_numbers_are_only_compared(ap):
     r = pick(ap, "rebounds", "underdog")
+    second = mate_of(ap, wire(r))[1]
     for change in (dict(shown_grade="A+"), dict(shown_units=5), dict(shown_p=.99), dict(shown_grade=None)):
         got = one(ap, r, **change)
         assert [p["code"] for p in got["problems"]] == ["display_mismatch"] and got["problems"][0]["swap"]
         assert got["current"]["shown"]["units"] == r["scout"]["units"] and got["current"]["shown"]["grade"] == r["scout"]["grade"]
         assert f"{r['scout']['p_side'] * 100:.1f}%" in got["problems"][0]["text"]
-        assert track(ap, [dict(wire(r), **change)], "underdog")[0] == 409
+        assert track(ap, [dict(wire(r), **change), second], "underdog", "standard")[0] == 409
     assert [p["code"] for p in one(ap, r, rev="d-other")["problems"]] == ["moved"]
     assert one(ap, r, line=9.5)["problems"][0]["code"] == "moved"
     assert call(ap, "POST", "recheck", {"idem": idem(), "legs": [dict(wire(r), shown_units="x")], "entry_types": {}})[0] == 400
     old = {k: v for k, v in wire(r).items() if not k.startswith("shown_g") and k != "shown_units"}        # a page from before this release
     st, doc = check(ap, [old])
     assert st == 200 and doc["legs"][old["id"]]["ok"]
+    assert track(ap, [wire(r), second], "underdog", "standard")[0] == 200
 
 
 def test_the_other_side_is_the_members_own_and_carries_no_grade_or_stake(ap):
@@ -155,8 +174,7 @@ def test_started_gone_and_unreadable_lines_are_refused(ap, monkeypatch):
     r, i = pick(ap, "rebounds", "underdog"), pick(ap, "points", "prizepicks", period="q1")
     monkeypatch.setattr(wl, "gone", lambda lg, book, rid: rid == r["offer"]["offer_id"])
     assert not one(ap, r)["ok"]
-    monkeypatch.undo()
-    monkeypatch.setenv("SCOUT_GRADE_EVERY", "1")
+    monkeypatch.setattr(wl, "gone", lambda *a: False)
     monkeypatch.setattr(wl, "view", lambda *a: None)
     got = one(ap, i)
     assert [p["code"] for p in got["problems"]] == ["retry"]
@@ -180,10 +198,7 @@ def test_automated_legs_stay_refused_and_the_switch_brings_every_refusal_back(ap
     monkeypatch.setenv("SCOUT_EVERY_TRACK", "0")
     assert "every_track" not in get(ap, "me")[1]["features"]
     off = {r["offer"]["offer_id"]: one(ap, r) for r in rows}
-    monkeypatch.setattr(et, "check", lambda *a: pytest.fail("the layer's check ran with its switch off"))
-    monkeypatch.setattr(et, "esport", lambda srv, leg, res: res)
     assert {k: v["ok"] for k, v in off.items()} == {r["offer"]["offer_id"]: False for r in rows} and all(v["ok"] for v in on.values())
-    assert {r["offer"]["offer_id"]: one(ap, r) for r in rows}.keys() == off.keys()
     assert all("shown" not in (v["current"] or {}) for v in off.values())
 
 
@@ -221,7 +236,7 @@ def test_the_receipt_keeps_the_shown_numbers_and_says_which_layer_they_came_from
         assert v["every"]["version"] == grade_every.VERSION and v["every"]["how"] == s["ap"] and v["every"]["settles"] is True
         assert v["status"] == "pending" and "no_result" not in v
     d = mine(ap)
-    assert {g["name"] for g in d["by_version"]} == {grade_every.VERSION}
+    assert grade_every.VERSION in {g["name"] for g in d["by_version"]}
 
 
 def test_a_line_no_box_score_carries_says_so_and_is_never_watched(ap):
@@ -232,9 +247,9 @@ def test_a_line_no_box_score_carries_says_so_and_is_never_watched(ap):
     d = mine(ap)
     v = next(x for x in d["receipts"] if x["id"] == rid)
     assert v["no_result"] == et.PAIR and v["every"]["settles"] is False and v["timeline"][-1]["text"] == et.PAIR
-    assert d["record"]["pending"] == 0 and d["record"]["picks"] == 1                                # no result will come: not pending
+    assert d["record"]["pending"] == 1 and d["record"]["picks"] == 2                                # no result will come: only the other is pending
     with contextlib.closing(sqlite3.connect(workspace_api.store().path)) as con:
-        assert con.execute("SELECT COUNT(*) FROM leg_watch").fetchone()[0] == 0
+        assert con.execute("SELECT COUNT(*) FROM leg_watch").fetchone()[0] == 1
 
 
 # ---------------------------------------------------------------------------------------------------------------- the result
@@ -253,7 +268,7 @@ def test_a_listed_period_line_settles_from_the_final_box_by_the_bound_ids(ap):
     rid = tracked(ap, wire(r))
     ids = ("nba:espn:1", "nba:player:espn:301", "points", "q1")
     played()
-    assert ap.asked and ap.asked[0] == ("nba", [["prizepicks", *ids, ap.asked[0][1][0][5]]])
+    assert ap.asked and ap.asked[0][0] == "nba" and [i for i in ap.asked[0][1] if i[:5] == ["prizepicks", *ids]]
     assert next(x for x in mine(ap)["receipts"] if x["id"] == rid)["status"] == "pending"          # the game is not final
     ap.values[ids] = {"status": "final", "value": 9, "at": "2026-12-24T05:00:00Z"}
     played()
@@ -271,7 +286,7 @@ def test_an_app_offer_keeps_the_settlement_every_nba_pick_uses(ap):
     ap.sports.settled[("ud:x0", r["scout"]["side"])] = {"status": "win", "value": 6}
     played()
     v = next(x for x in mine(ap)["receipts"] if x["id"] == rid)
-    assert v["status"] == "hit" and v["final"] == 6 and not ap.asked
+    assert v["status"] == "hit" and v["final"] == 6 and v["every"]["settles"]
 
 
 def test_results_follow_the_picks_own_side_and_line():

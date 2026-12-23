@@ -23,6 +23,13 @@ def every(monkeypatch):
     grade_every.reset()
 
 
+def pair(sport, stat, **kw):
+    """Two games, so that the two lines make an entry."""
+    return [offer(sport, "c1", stat=stat, line=2.5, **kw),
+            offer(sport, "c2", stat=stat, line=2.5, team="CCC", team_name="Lynx", opponent="DDD", teams=["CCC", "DDD"], match="CCC @ DDD",
+                  player="Robin Vale")]
+
+
 def layer(fx, sport):
     st, doc = get(fx, f"board?sport={sport}")
     assert st == 200, doc
@@ -57,11 +64,12 @@ def test_a_line_offered_on_one_side_is_a_pick_on_that_side(exp, every):
 
 @pytest.mark.parametrize("sport, stat", [("cfb", "rec"), ("nhl", "points"), ("cbb", "points")])
 def test_a_new_sport_line_checks_and_tracks_with_the_layers_numbers(ns, every, monkeypatch, sport, stat):
-    publish(ns, monkeypatch, sport, [offer(sport, "c1", stat=stat, line=2.5)], p_over=.61)
+    publish(ns, monkeypatch, sport, pair(sport, stat), p_over=.61)
     monkeypatch.setenv(SW[sport], "1")
     rows = layer(ns, sport)
-    assert len(rows) == 1
-    r, s = rows[0], rows[0]["scout"]
+    assert len(rows) == 2
+    r = next(x for x in rows if x["player"]["team"] == "AAA")
+    s = r["scout"]
     got = one(ns, r)
     assert got["ok"], got["problems"]
     assert got["current"]["shown"]["grade"] == s["grade"] and got["current"]["shown"]["units"] == s["units"] > 0
@@ -78,7 +86,7 @@ def test_a_new_sport_line_checks_and_tracks_with_the_layers_numbers(ns, every, m
 START = "2026-12-26T18:00:00+00:00"
 
 
-def bare(sport, stat, scope="full_game", app="underdog", **log):
+def bare(sport, stat, scope="full_game", app="underdog", /, **log):
     """A line with no saved forecast, bound to the source's own game and player by the research pass."""
     src = "nhl" if sport == "nhl" else "espn"
     log = dict({"event_id": f"{sport}:{src}:55", "player_id": f"{sport}:{src}:7", "stat": stat, "scope": scope, "games": [{"value": 1}]}, **log)
@@ -87,8 +95,8 @@ def bare(sport, stat, scope="full_game", app="underdog", **log):
     return rec, {"x": {"row": {"offer": {"offer_id": "o", "start": START}, "research_log": log}}, "listing": False, "key": None, "rec": rec, "snap": {}}
 
 
-def kind(*a, **log):
-    rec, got = bare(*a, **log)
+def kind(*a, app="underdog", **log):
+    rec, got = bare(*(a + ("full_game",) if len(a) == 2 else a), app, **log)
     return et.settle_of(rec, got, "over")
 
 
@@ -99,7 +107,7 @@ def test_a_bound_line_without_a_forecast_reads_the_box_score():
     assert kind("cfb", "rec_yds", "first_half")["kind"] == et.BOX
 
 
-@pytest.mark.parametrize("log", [dict(games=[]), dict(stat="other"), dict(scope="q1"), dict(event_id="cfb:underdog:5"), dict(player_id="nhl:nhl:7"),
+@pytest.mark.parametrize("log", [dict(games=[]), dict(stat="other"), dict(scope="q2"), dict(event_id="cfb:underdog:5"), dict(player_id="nhl:nhl:7"),
                                  dict(prior_only=True), dict(participants=[1, 2]), dict(schedule_difference=True), dict(late_roster_at="x")])
 def test_an_unproved_binding_never_promises_a_result(log):
     s = kind("cfb", "rec", **log)

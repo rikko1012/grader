@@ -7,16 +7,21 @@ import pytest
 
 import grade_every
 from tests import test_every_track_1223 as T
+from tests.test_every_track_sports_1223 import pair
 from tests.test_slip_expansion_1126 import exp  # noqa: F401
 from tests.test_ui_v3_browser import v3_page, shot
 from tests.test_upgrade_browser import browser, env, no_h_scroll  # noqa: F401
-from tests.test_workspace_newsports_1211 import SW, ns, offer, publish  # noqa: F401
+from tests.test_workspace_newsports_1211 import SW, ns, publish  # noqa: F401
 
 PHONE, DESK = {"width": 402, "height": 778}, {"width": 1440, "height": 900}
 
 
 def pct(p):
     return f"{p * 100:.1f}%"
+
+
+def key_of(r):
+    return "|".join([r["sport"], r["offer"]["platform"], str(r["offer"]["offer_id"])])
 
 
 def rows_of(fx, sport):
@@ -26,9 +31,11 @@ def rows_of(fx, sport):
 
 
 def way(browser, env, monkeypatch, sport, r, size, settle, from_card=False):
-    """The whole way of one line; settle() makes the source's final answer and returns the number."""
+    """The whole way of one line with a second pick beside it (an entry needs two); settle() makes the source's final answer for the line
+    and returns the number."""
+    mate = T.mate_of(env, T.wire(r))[0]
     s, o, m = r["scout"], r["offer"], r["market"]
-    k = "|".join([r["sport"], o["platform"], str(o["offer_id"])])
+    k = key_of(r)
     word = "Over" if s["side"] == "over" else "Under"
     c, p = v3_page(browser, env, monkeypatch, "slips", size, "dark")
     try:
@@ -59,9 +66,12 @@ def way(browser, env, monkeypatch, sport, r, size, settle, from_card=False):
         else:
             add.click()
         p.wait_for_function("window.GraderDistinct.legs().length===1", timeout=10000)
+        p.locator("#hub-q").fill(mate["player"]["name"])
+        p.locator(f'#hub-rows tr[data-record="{key_of(mate)}"] [data-hub="add"]').first.click()
+        p.wait_for_function("window.GraderDistinct.legs().length===2", timeout=10000)
 
         p.goto(env.url + "/#/slips?tab=slip")
-        leg = p.locator("#hub-studio-body .u-leg")
+        leg = p.locator("#hub-studio-body .u-leg").filter(has_text=r["player"]["name"])
         leg.first.wait_for(timeout=15000)
         p.wait_for_selector("#hub-studio-body [data-u=track]:not([disabled])", timeout=20000)
         text = leg.first.inner_text()
@@ -77,7 +87,7 @@ def way(browser, env, monkeypatch, sport, r, size, settle, from_card=False):
         p.wait_for_selector("#hub-studio-body .u-note.good", timeout=20000)
 
         p.goto(env.url + "/#/picks")
-        pick = p.locator("#hub-picks-body .u-pick")
+        pick = p.locator("#hub-picks-body .u-pick").filter(has_text=r["player"]["name"])
         pick.first.wait_for(timeout=20000)
         assert "Pending" in pick.first.inner_text() and pct(s["p_side"]) in pick.first.inner_text()
         pick.first.locator("button[data-u=pick]").click()
@@ -88,8 +98,8 @@ def way(browser, env, monkeypatch, sport, r, size, settle, from_card=False):
         final = settle()
         T.played()
         p.reload()
-        p.wait_for_selector("#hub-picks-body .u-pick .u-st.hit", timeout=20000)
-        text = p.locator("#hub-picks-body .u-pick").first.inner_text()
+        pick.locator(".u-st.hit").first.wait_for(timeout=20000)
+        text = pick.first.inner_text()
         assert str(final) in text and "Pending" not in text, text
         shot(p, f"et-result-{sport}-{size['width']}")
         assert not p.errors, p.errors
@@ -121,9 +131,10 @@ def test_nba_listed_period_line_the_whole_way(browser, env, monkeypatch, size, f
 
 def test_college_football_line_the_whole_way(browser, ns, every, monkeypatch):
     import workspace_newsports
-    publish(ns, monkeypatch, "cfb", [offer("cfb", "c1", stat="rec", line=2.5, player="Dana Fields")], p_over=.61)
+    publish(ns, monkeypatch, "cfb", pair("cfb", "rec", player="Dana Fields"), p_over=.61)
     monkeypatch.setenv(SW["cfb"], "1")
-    r = rows_of(ns, "cfb")[0]
+    r = next(x for x in rows_of(ns, "cfb") if x["player"]["name"] == "Dana Fields")
+    fid = r["scout"]["read_rev"]
 
     def settle():
         v = 4 if r["scout"]["side"] == "over" else 1
@@ -132,7 +143,7 @@ def test_college_football_line_the_whole_way(browser, ns, every, monkeypatch):
         def answer(srv, path, query=None, **kw):
             if path.endswith("/settle"):
                 return {"sport": "cfb", "results": {i: {"line": 2.5, "sides": {r["scout"]["side"]: {"status": "win", "value": v, "receipt_id": "x"}}}
-                                                    for i in query["ids"].split(",")}}, None
+                                                    for i in query["ids"].split(",") if i == fid}}, None
             return real(srv, path, query, **kw)
         monkeypatch.setattr(workspace_newsports.remote, "call", answer)
         return v
@@ -156,7 +167,7 @@ def test_a_two_player_line_says_it_has_no_result_and_the_switch_brings_the_old_b
     c, p = v3_page(browser, env, monkeypatch, "slips", PHONE, "light")
     try:
         p.goto(env.url + "/#/picks")
-        p.locator("#hub-picks-body .u-pick button[data-u=pick]").first.click()
+        p.locator("#hub-picks-body .u-pick").filter(has_text=" + ").locator("button[data-u=pick]").first.click()
         assert T.et.PAIR in p.locator("#hub-picks-body .u-pick-body").inner_text()
         monkeypatch.setenv("SCOUT_EVERY_TRACK", "0")
         p.goto(env.url + "/#/board?sport=nba")
