@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 
+import scout_flags
+
 # Keep the operational controls separate from promotion, fit, grade or stake flags.
 # Each can be disabled in its own service without modifying a stored forecast.
 WEB = {
@@ -16,9 +18,7 @@ WEB = {
 def start_render(env=None):
     """Apply before starting any workers. Explicit operator settings always win."""
     env = os.environ if env is None else env
-    if env.get("RENDER", "").strip().lower() == "true":
-        for switch in WEB.values():
-            env.setdefault(switch, "1")
+    scout_flags.apply(scout_flags.WEB, env, when=scout_flags.RENDER)
 
 
 def status(env=None):

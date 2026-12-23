@@ -1,0 +1,143 @@
+"""The one list of the switches that are ON by default, for both Render services.
+
+cs2-scout runs `python server.py` (WEB); scout-sports-api runs `python -m sports.service` (SPORTS). Each one sets its own rows of
+SWITCHES at start, and its child processes inherit them. A value set in Render always wins: "0" there turns that switch off on that
+service. Nothing is set on import, so tests and scripts keep each reader's own default.
+
+To add a switch: one row, naming every service that must have it. tests/test_scout_flags.py fails when a row names a service whose
+code never reads the switch. A package, not a root module, because sports/ may not import root modules (test_sports_isolation.py).
+Standard library only.
+"""
+import os
+from typing import NamedTuple
+
+WEB, SPORTS = "web", "sports"
+PROCESSES = (WEB, SPORTS)
+START, RENDER = "start", "render"       # set at every start / only when Render runs the process (RENDER=true)
+_ON = ("1", "true", "yes", "on")
+
+
+class Switch(NamedTuple):
+    name: str
+    used_by: tuple                      # the services that set it
+    what: str                           # one plain line
+    when: str = START
+    group: str = ""
+    value: str = "1"
+
+
+_W, _S, _BOTH = (WEB,), (SPORTS,), (WEB, SPORTS)
+
+SWITCHES = (
+    # ---- member board, cards, slips and record (cs2-scout)
+    Switch("SCOUT_BOARD_H2H", _BOTH, "Head-to-head and season columns on the boards; the sports sheets job fills them."),
+    Switch("SCOUT_GENIE", _W, "The Genie question box."),
+    Switch("SCOUT_SLIP_HEADER", _W, "Payout, chance that every leg hits and expected return on a slip."),
+    Switch("SCOUT_PUBLIC_RECORD", _W, "The public record of settled picks."),
+    Switch("SCOUT_PUBLIC_RECORD_SLIPS", _W, "Slips on the public record."),
+    Switch("SCOUT_RECORD_RELIABILITY", _W, "Ranges and printed chance against results on the record."),
+    Switch("SCOUT_RECORD_STATUS", _W, "The record says whether each sport's letters are live."),
+    Switch("SCOUT_CLOSING_LINES", _W, "Saves each line's last value before the match."),
+    Switch("SCOUT_ALERT_DEEPLINK", _W, "Alerts open the exact prop."),
+    # ---- other apps and sportsbooks that need no key. Not here: SCOUT_BOOK_POINTSBET_AU and SCOUT_BOOK_HARDROCK (both feeds answer
+    # 403), SCOUT_BOOK_ODDSAPI (paid). Hard Rock returns with SCOUT_BOOK_HARDROCK=1 on cs2-scout + SPORTS_HARDROCK=1 on the sports service.
+    Switch("SCOUT_BOOK_SLEEPER", _W, "Reads Sleeper lines."),
+    Switch("SCOUT_BOOK_DABBLE", _W, "Reads Dabble lines."),
+    Switch("SCOUT_PICKEM_EXTRA", _W, "Shows the extra pick'em apps beside PrizePicks and Underdog."),
+    Switch("SCOUT_BOOK_FANDUEL", _W, "Reads FanDuel prices."),
+    Switch("SCOUT_BOOK_BETRIVERS", _W, "Reads BetRivers prices."),
+    Switch("SCOUT_MARKET_TOOLS", _W, "Price check: the EV and arbitrage sheet."),
+    Switch("SCOUT_BOOK_DRAFTKINGS", _W, "Reads DraftKings prices as ESPN reports them."),
+    Switch("SCOUT_BOOK_UNIBET_AU", _W, "Reads Unibet Australia prices."),
+    Switch("SCOUT_BOOK_BOVADA", _W, "Reads Bovada prices."),
+    Switch("SCOUT_GENIE_PERSONA", _W, "Genie's own voice in its answers."),
+    Switch("SCOUT_ADMIN_COVERAGE", _W, "The admin page with the health of every source."),
+    Switch("SCOUT_WB_ONETIME", _W, "The one-time purchase room."),
+    # ---- graded boards of the other pick'em apps: the reader above AND the board switch are both needed
+    Switch("SCOUT_DFS_SLEEPER", _W, "Graded Sleeper board tab; off = view-only rows."),
+    Switch("SCOUT_DFS_DABBLE", _W, "Graded Dabble board tab; off = view-only rows."),
+    Switch("SCOUT_BOOK_SPLASH", _W, "Reads Splash lines."),
+    Switch("SCOUT_DFS_SPLASH", _W, "Graded Splash board tab."),
+    Switch("SCOUT_BOOK_EPICK", _W, "Reads EPICK lines."),
+    Switch("SCOUT_DFS_EPICK", _W, "Graded EPICK board tab."),
+    Switch("SCOUT_BOOK_HOTSTREAK", _W, "Reads HotStreak lines."),
+    Switch("SCOUT_DFS_HOTSTREAK", _W, "Graded HotStreak board tab."),
+    Switch("SCOUT_BOOK_THUNDERPICK", _W, "Thunderpick's Map 1 kill lines on the CS2 board."),
+    # ---- display (never a grade input)
+    Switch("SCOUT_PARITY_EDGE", _W, "Edge against break-even column on the boards."),
+    Switch("SCOUT_PARITY_EV_BAND", _W, "Expected-value band on the boards."),
+    Switch("SCOUT_PARITY_HIT_SAMPLES", _W, "Hit rates show their sample, such as 6/10."),
+    Switch("SCOUT_PARITY_HIT_SORT", _W, "Sorts by hit rate against break-even."),
+    Switch("SCOUT_PARITY_PLAYS", _W, "How many lines each app has, on the app chips."),
+    Switch("SCOUT_PARITY_PREFS", _W, "Kelly sizing as a percent of bankroll, display only."),
+    Switch("SCOUT_PARITY_REPORT", _W, "Report a problem button."),
+    Switch("SCOUT_LINE_HISTORY", _W, "Line history chart on a prop."),
+    Switch("SCOUT_PICKEM_EV", _W, "The +EV board for pick'em apps."),
+    Switch("SCOUT_SLIP_HEADER_V2", _W, "Slip header for every entry type of the app at once."),
+    Switch("SCOUT_MARKET_EDGE", _W, "Market edge column, best line per side and line-difference chip."),
+    Switch("SCOUT_LINE_MOVE_NOTES", _W, "Settled rows say when the line moved; needs SCOUT_CLOSING_LINES."),
+    Switch("SCOUT_LINE_USUAL", _W, "CS2 card: this line against the player's usual line, and why."),
+    Switch("SCOUT_TWO_MAP_HISTORY", _W, "CS2 card: results on the two maps you pick."),
+    Switch("SCOUT_POTD", _W, "Pick of the Day tab."),
+    Switch("SCOUT_SEO", _W, "Search engine tags, sitemap and public sport pages."),
+    Switch("SCOUT_AUTOBUILD_WARM", _W, "Prepares Auto-build in the background so the first build is quick."),
+    Switch("SCOUT_REVIEW_ASK", _W, "Asks a member whose slip won for a review."),
+    Switch("SCOUT_LANDING_MULTI", _W, "Landing page names every sport and app."),
+    Switch("SCOUT_LANDING_MULTI2", _W, "Landing page, Dec 12 version; off = the version before."),
+    Switch("SCOUT_LANDING_MULTI3", _W, "Landing page, Dec 17 version; off = the Dec 12 version."),
+    Switch("CAL_TIER_1220", _BOTH, "Shown chance per grade tier where its test passed (NBA); CAL_TIER_1220_<SPORT>=0 for one sport."),
+    Switch("SCOUT_WB_POLISH", _W, "Bell, What's new, page tours and Share to Discord."),
+    Switch("SCOUT_WB_ALERTS", _W, "New-board notices in the bell."),
+    # ---- grading
+    Switch("NBA_ASSISTS_CAL2", _BOTH, "NBA assists: shown chance pulled toward 50% (ac-2)."),
+    Switch("SOCCER_GA_PRIOR", _BOTH, "Soccer goals and assists start from the usual rate for the position.", group="soccer"),
+    Switch("TENNIS_POP_SHRINK", _BOTH, "Tennis: chances pulled toward the tour's usual scores (tp-shrink-1)."),
+    Switch("TENNIS_THIN_LEAN_CAP", _BOTH, "Tennis: a player with under 5 past matches at a stat is a Lean at most (tt-cap-1)."),
+    Switch("SLIP_QUALITY_V2", _W, "Auto-build ranking, second version."),
+    # ---- protection
+    Switch("SCOUT_AI_SHIELD", _W, "Slows down and blocks automated attacks."),
+    Switch("SCOUT_HSTS", _W, "Tells browsers to use https only."),
+    # ---- set before the CS2 modules load (live_offer_controls.py)
+    Switch("SCOUT_AUDIT1215_DOTAPLAT", _W, "Dota: each app's lines go stale on their own clock.", RENDER, "offers"),
+    Switch("SCOUT_AUDIT1215_LOLCONFIRM", _W, "LoL: a line is shown only while its app still lists it.", RENDER, "offers"),
+    Switch("SCOUT_AUDIT1215_POOLMATCH", _W, "Auto-build adds legs from more matches when its pool is too narrow.", RENDER, "offers"),
+    # ---- NBA, NFL, soccer and tennis (scout-sports-api)
+    Switch("SPORTS_CONTEXT_RECONCILE", _S, "Same-game injury reports are matched between sources, display only."),
+    Switch("SPORTS_MARKET_FALLBACK", _S, "The books' own reading at this line when no market chance passed, display only."),
+    Switch("SOCCER_FM_ZERO_FILL", _S, "Soccer: a stat FotMob leaves out counts as 0, in history and settlement.", group="soccer"),
+    Switch("SOCCER_FM_LINK_1203", _S, "Soccer: links FotMob's Joshua King to ESPN's Josh King; cs2-scout reads it as on when unset.",
+           group="soccer"),
+    Switch("SOCCER_HALF_THIN_GUARD", _S, "Soccer: no forecast on a half line under 5 past halves.", group="soccer"),
+    Switch("SPORTS_AUDIT1215_ROSTER", _S, "A team whose roster read failed keeps its last saved roster.", RENDER, "offers"),
+    Switch("SPORTS_AUDIT1215_PP_COMPLETE", _S, "PrizePicks lines are removed only after a complete read.", RENDER, "offers"),
+    Switch("SPORTS_UD_COMPLETE_1215", _S, "Underdog lines are removed only after a complete read.", RENDER, "offers"),
+    Switch("SPORTS_AUDIT1215_FOTMOB_PENDING", _S, "Soccer: retries FotMob games that are not ready yet.", RENDER, "offers"),
+    Switch("SPORTS_AUDIT1215_QUOTE_SEEN", _S, "A price seen again after a forecast is judged by when it was first seen.", RENDER, "offers"),
+)
+
+
+def rows(process=None, when=None, group=None):
+    if process is not None and process not in PROCESSES:
+        raise ValueError(process)
+    return [s for s in SWITCHES if (process is None or process in s.used_by) and (when is None or s.when == when)
+            and (group is None or s.group == group)]
+
+
+def names(process=None, when=None, group=None):
+    return tuple(s.name for s in rows(process, when, group))
+
+
+def apply(process, env=None, when=None, group=None):
+    """Set this service's defaults on env. A value already there always wins."""
+    env = os.environ if env is None else env
+    on_render = env.get("RENDER", "").strip().lower() == "true"
+    for s in rows(process, when, group):
+        if s.when == START or on_render:
+            env.setdefault(s.name, s.value)
+
+
+def effective(process, env=None):
+    """The admin read: this service's switches as on / off. Never the text of a value."""
+    env = os.environ if env is None else env
+    return {"service": process, "commit": env.get("RENDER_GIT_COMMIT", "")[:40],
+            "switches": [{"name": s.name, "on": env.get(s.name, "").strip().lower() in _ON, "what": s.what} for s in rows(process)]}
