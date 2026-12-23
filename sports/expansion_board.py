@@ -1986,7 +1986,10 @@ def _shared_pp(sport):
                 if body["data"] and names!=[name]:
                     return None
                 if every:
-                    _every_alternate(body,at,lid,others,met)
+                    try:
+                        _every_alternate(body,at,lid,others,met)
+                    except Exception:          # noqa: BLE001 - the standard board never fails for them; a half list is not written
+                        every=False
                 picked=pp_reduce(body,pp_alt_max() if lid==82 else 10**9 if lid==5 else 0,at)
                 found=adapters.prizepicks(body,sport,at,None if lid in (82,5) else lid)
                 remember(body,sport,directory)

@@ -80,3 +80,12 @@ def test_the_board_route_adds_them_with_a_stamp_only_when_asked(shared, monkeypa
     assert body() == b'{"offers":[1]}'
     monkeypatch.delenv('SCOUT_PP_ALL_LINES_SOCCER'); Req.query = {'sport': 'soccer', 'research': '1'}
     assert body() == b'{"offers":[1]}'
+
+
+def test_a_failure_in_the_goblins_never_costs_the_standard_board(shared, monkeypatch):
+    whole = board._shared_pp('soccer')[0]
+    kept = (shared / 'soccer' / alternates.FILE).read_bytes()
+    monkeypatch.setattr(board, '_every_alternate', lambda *a: (_ for _ in ()).throw(KeyError('x')))
+    rows, source = board._shared_pp('soccer')
+    assert rows == whole and source['ok'] and 'alternates' not in source
+    assert (shared / 'soccer' / alternates.FILE).read_bytes() == kept          # no half list: the last one runs out by its own clock

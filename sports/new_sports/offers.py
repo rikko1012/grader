@@ -88,6 +88,7 @@ def market(sport,label,duration,part=None,combo=False):
         if part and scope!=part:return None,None,False
     if not scope:return None,None,False
     if combo:return alternates.key(words,True),scope,False
+    if label.rstrip().endswith('(Combo)'):return None,None,False   # says two players, names one: whose line it is, is not known
     stat=PP_MARKETS[sport].get(words) or PP_MORE.get(sport,{}).get(words)
     return stat or alternates.key(words),scope,bool(stat)
 

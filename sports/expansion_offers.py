@@ -160,7 +160,8 @@ def prizepicks(body, sport, observed_at, league=None, every=False):
             stat = "goalie_saves_combo" if pair else None
         both = (every and not pair and player.get("combo") is True
                 and len(str(player.get("display_name") or player.get("name") or "").split(" + ")) == 2)
-        if every and (both or not stat) and isinstance(a.get("stat_type"), str) and a["stat_type"].strip():
+        if (every and (both or not stat) and isinstance(a.get("stat_type"), str) and a["stat_type"].strip()
+                and (both or not a["stat_type"].rstrip().endswith("(Combo)"))):
             stat = unnamed_key(a["stat_type"], both)
         if a.get("stat_type") in PP_SET_LABELS and scope != PP_SET_LABELS[a.get("stat_type")]:
             continue                                   # the label and the period must agree

@@ -869,7 +869,7 @@ def _vlr_previous(row, games):
 
 def _bare_books(snap, r):
     """The line itself; with goblins and demons on the prop (every-line-1223) every line of it."""
-    keys = snap["props"].get((r["event"]["id"], r["player"]["key"], r["market"]["stat"], r["market"]["period"]), [])
+    keys = (snap.get("props") or {}).get((r["event"]["id"], r["player"]["key"], r["market"]["stat"], r["market"]["period"]), [])
     several = any(type(snap["index"].get(k)) is workspace_alternates.Line for k in keys)
     recs = [snap["index"][k]["rec"] for k in keys] if several else [r]
     return [{**x["offer"], "row_id": x["offer"]["offer_id"], "key": x["key"], "line_type": x["market"]["line_type"],

@@ -99,6 +99,8 @@ def test_cs2_and_lol_import_no_sports():
                                                          # and workspace_api.py themselves import no sports module)
         if p.name == "test_ns_sweep_1212.py":            # ns-sweep-1212: the same contract-test pattern (feed state of the web
             continue                                     # adapter over the REAL member.py), built on test_workspace_newsports_1211
+        if p.name == "test_every_line_web_1223.py":      # every-line-1223: the same pattern (the alternates the REAL board route adds)
+            continue
         if p.relative_to(ROOT).as_posix() in _CONTRACTS:
             _assert_contract(p, {"sports"})
             continue
