@@ -31,6 +31,8 @@ def isolated(tmp_path, monkeypatch):
     for sport in quotes.PRO:
         monkeypatch.setenv("SCOUT_NEWSPORT_MEMBER_" + sport.upper(), "1")
     monkeypatch.setattr(quotes, "_QUOTES", {})
+    monkeypatch.setattr(quotes, "_PANEL", {})
+    monkeypatch.setattr(job, "_PANELS", {})
     monkeypatch.setattr(net, "get_json", lambda *a, **k: pytest.fail("unexpected transport"))
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     open_book = store.connect
@@ -140,11 +142,11 @@ def test_broken_details_do_not_become_player_prices(isolated, book, kind):
         assert parsers.detail(book, "nhl", ev, d, t) == []
 
 
-def test_bovada_coupon_off_by_default_and_exact_mlb_player_price(isolated, monkeypatch):
+def test_bovada_on_with_its_off_switch_and_exact_mlb_player_price(isolated, monkeypatch):
     t = isolated
+    assert job._enabled("bovada", "mlb")                       # all-props-1222: every working book is on by default
+    monkeypatch.setenv("SPORTS_SUPPLEMENTAL_BOOKS", "0")
     assert not job._enabled("bovada", "mlb")
-    monkeypatch.setenv("SPORTS_SUPPLEMENTAL_BOOKS", "1")
-    assert job._enabled("bovada", "mlb")
     m = {"id": "9", "description": "Total Pitcher Strikeouts - Example Player (NS)", "key": "2W-OU",
          "status": "O", "period": {"description": "Game"}, "outcomes": [
              {"id": "77", "competitorId": "88", "type": "U", "status": "O",
@@ -174,7 +176,7 @@ def test_passive_kambi_expansion_never_transfers_team_totals_or_other_players(sp
     assert stored["line"] == 2.5 and stored["over"] == stored["under"] == 1.909
     assert stored["stat"] == ("shots_on_target" if sport == "soccer" else "aces")
     assert stored["period"] == ("regulation" if sport == "soccer" else "full_game")
-    assert not quotes.offers(sport, t + 300)
+    assert not quotes.offers(sport, t + 301)
     stored["teams"].clear()
     assert len(quotes.offers(sport, t + 3)[0]["teams"]) == 2
     doc["game_odds"][0]["label"] = "Total Games" if sport == "tennis" else "Total Goals by North Stars"
@@ -234,6 +236,8 @@ def test_full_worker_and_bounded_shared_transport(isolated, monkeypatch):
             return {"events": [{"event": event(t)}]}
         if url.endswith("betoffer/event/10.json"):
             return provider(t, "betrivers")
+        if url.endswith("/hockey/nhl"):
+            return []
         assert url.endswith(("/content-managed-page", "/event-page"))
         doc = fd(t)
         if url.endswith("/content-managed-page"):
@@ -241,14 +245,15 @@ def test_full_worker_and_bounded_shared_transport(isolated, monkeypatch):
         return doc
     monkeypatch.setattr(net, "get_json", get)
     status = job.tick(worker.TimeBudget(seconds=60), primary("fanduel", "betrivers", "bovada"))
-    assert len(calls) == 4 and set(status) == {"betrivers", "fanduel"}
-    assert all(s["quotes"] == 1 for s in status.values())
+    # a list and one match page at FanDuel and BetRivers; Bovada lists no game
+    assert len(calls) == 5 and set(status) == {"betrivers", "fanduel", "bovada"}
+    assert {b: s["quotes"] for b, s in status.items()} == {"betrivers": 1, "fanduel": 1, "bovada": 0}
     assert job.tick(worker.TimeBudget(seconds=60), primary("fanduel", "betrivers")) == {}
-    assert len(calls) == 4
+    assert len(calls) == 5
     db = store.connect()
     try:
         report = worker.ops_state(db)["supplemental"]
-        assert len(report) == 2 and all(r["quotes"] == 1 for r in report.values())
+        assert {k: r["quotes"] for k, r in report.items()} == {"betrivers:nhl": 1, "fanduel:nhl": 1, "bovada:nhl": 0}
         assert "Example Player" not in json.dumps(report)
     finally:
         db.close()
@@ -275,7 +280,7 @@ def test_full_worker_and_bounded_shared_transport(isolated, monkeypatch):
     workspace_newsports._build(None, "nhl")
     rows = quotes.offers("nhl", time.time())
     assert {r["book"] for r in rows} == {"betrivers", "fanduel", "kalshi", "polymarket"}
-    assert len(calls) == 4 and not quotes.offers("mlb", time.time())
+    assert len(calls) == 5 and not quotes.offers("mlb", time.time())
     monkeypatch.setenv("SCOUT_BOOK_FANDUEL", "0")
     monkeypatch.setenv("SCOUT_SUPPLEMENTAL_EXCHANGES", "0")
     rows = quotes.offers("nhl", time.time())
@@ -298,6 +303,12 @@ def test_job_reuses_populated_listings_and_runs_last(monkeypatch, isolated):
             assert kwargs["params"]["customPageId"] == "nhl"
             calls.append(("fanduel", "nhl"))
             return fd(isolated)
+        if url.endswith("event-page"):
+            calls.append(("fanduel", "match"))
+            return fd(isolated)
+        if url.endswith("betoffer/event/10.json"):
+            calls.append(("betrivers", "match"))
+            return provider(isolated, "betrivers")
         assert url.endswith("listView/ice_hockey/nhl.json")
         calls.append(("betrivers", "nhl"))
         return {"events": [{"event": event(isolated), "betOffers": [market(isolated)]}]}
@@ -306,12 +317,13 @@ def test_job_reuses_populated_listings_and_runs_last(monkeypatch, isolated):
     monkeypatch.setattr(host, "books_league", normal)
     answer = host.cmd_books(SimpleNamespace(leagues=["nba", "nfl"]), None)
     assert calls == [("primary", "nba"), ("primary", "nfl"), ("other", "nfl"), ("other", "nba"),
-                     ("fanduel", "nhl"), ("betrivers", "nhl")]
-    assert all(r["quotes"] == r["requests"] == r["listed"] == 1 for r in answer["supplemental_books"].values())
+                     ("fanduel", "nhl"), ("fanduel", "match"), ("betrivers", "nhl"), ("betrivers", "match")]
+    # the same market on the listing and on the match page is one line
+    assert all(r["quotes"] == r["listed"] == 1 and r["requests"] == 2 for r in answer["supplemental_books"].values())
     assert answer["resolver_builds"] == []
     monkeypatch.setenv("SPORTS_SUPPLEMENTAL_BOOKS", "0")
     assert "supplemental_books" not in host.cmd_books(SimpleNamespace(leagues=["nba"]), None)
-    assert len(calls) == 8
+    assert len(calls) == 10
 
 
 def test_retry_after_and_existing_host_cooldown_stop_reads(monkeypatch, isolated):
@@ -334,14 +346,17 @@ def test_retry_after_and_existing_host_cooldown_stop_reads(monkeypatch, isolated
     assert all(info["state"] == "cooling_down" for info in result.values()) and len(calls) == 1
 
 
-def test_wrong_sport_closed_market_future_observation_and_unsupported_scopes(isolated):
+def test_wrong_sport_closed_market_future_observation_and_unsupported_scopes(isolated, monkeypatch):
     d = provider(isolated, "betrivers")
     ev = parsers.events("betrivers", "nhl", d, isolated, detail=True)[0]
     assert not parsers.events("betrivers", "wnba", d, isolated, detail=True)
-    for sport in ("cbb", "cfb"):
-        with pytest.raises(ValueError):
-            parsers.events("betrivers", sport, d, isolated)
+    for sport in ("cbb", "cfb"):                       # all-props-1222: read like the others, with their own member switch
+        assert not parsers.events("betrivers", sport, d, isolated, detail=True)
         assert not job._enabled("betrivers", sport) and not job._enabled("fanduel", sport)
+        monkeypatch.setenv("SCOUT_NEWSPORT_MEMBER_" + sport.upper(), "1")
+        assert job._enabled("betrivers", sport) and job._enabled("fanduel", sport)
+    with pytest.raises(ValueError):
+        parsers.events("betrivers", "tennis", d, isolated)
     changed = copy.deepcopy(d)
     changed["betOffers"][0]["outcomes"][0]["changedDate"] = iso(isolated + 5)
     assert parsers.detail("betrivers", "nhl", ev, changed, isolated) == []
@@ -368,9 +383,10 @@ def test_indexed_full_slate_keeps_only_real_prices_and_no_account_fields(monkeyp
     assert b"discard" not in blob and len(blob) <= job.CAP + 100
     doc = {"sport": "nhl", "supplemental_books": json.loads(blob)}
     quotes.observe("nhl", doc)
-    assert len(quotes.offers("nhl", t)) == job.ROWS
+    kept = len(quotes.offers("nhl", t))
+    assert 4000 < kept <= job.ROWS                      # the byte cap ends it before the row cap
     quotes.observe("nhl", {"sport": "nhl", "supplemental_books": {"at": t - 1, "offers": []}})
-    assert len(quotes.offers("nhl", t)) == job.ROWS
+    assert len(quotes.offers("nhl", t)) == kept
     wrong = [dict(raw, source_id="bad-a", over=1), dict(raw, source_id="bad-b", under=0),
              dict(raw, source_id="bad-c", start=t), dict(raw, source_id="bad-d", teams=["NS", "NS"]),
              dict(raw, source_id="bad-e", stat="points", period="first_half"),

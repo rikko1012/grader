@@ -1,11 +1,12 @@
-"""Optional research-only pro-league quotes, bounded by the existing sports books job.
+"""Sportsbook player prices of every league beside NBA / NFL (all-props-1222: NHL, soccer, college football and basketball, WNBA
+and MLB in season), bounded by the existing sports books job.
 
 This is not a new scheduler. Only tick() may contact an existing provider,
 under the normal worker lease, jurisdiction, refusal and Retry-After rules.
-FanDuel and BetRivers require a successful primary read in this same job.
-Unibet AU additionally requires SPORTS_UNIBET_AU=1 and shares Kambi with BetRivers.
-The optional legacy Bovada coupon path additionally requires explicit opt-in.
-The service reads only the resulting small, atomic files.
+Every book requires a successful primary read in this same job. Unibet AU shares Kambi with BetRivers.
+A pass gives each book its share of MAX_WALL_S, one request at a time under the host's own spacing (sports/net.py), and reads the
+matches whose prices are the oldest (league_store). The service reads only the resulting small, atomic files.
+Switches: SCOUT_ALL_PROPS=0 (NHL / MLB / WNBA only), SPORTS_SUPPLEMENTAL_BOOKS=0 (nothing), SPORTS_<BOOK>=0 / SCOUT_BOOK_<BOOK>=0.
 """
 import json
 import os
@@ -14,14 +15,19 @@ from datetime import datetime, timezone
 from itertools import islice
 
 from price_contracts import player_prices as quotes
+from scout_flags import all_props
 from .. import flags
+from . import league_store
 
 SOURCES = quotes.SPORTSBOOKS
 CAP = 1024 * 1024
-ROWS = 2000
-MAX_WALL_S = 15
+ROWS = 6000                     # rows of one league's published panel, all books
+READ_ROWS = 4000                # rows taken from one answer
+MAX_WALL_S = 25
 MIN_LEFT_S = 2
-INTERVAL = 180
+READS = 8                       # requests per book per pass
+INTERVAL = 60
+PANEL_S = 20                    # one built panel is reused this long while its files are unchanged
 STATUS_KEY = "supplemental:status"
 
 
@@ -43,14 +49,25 @@ def successful_primary(report):
     return done - failed
 
 
+def leagues():
+    return tuple(s for s in quotes.LEAGUES if s != "tennis") if all_props.on() else quotes.PRO
+
+
+def _lists(book, sport):
+    """What to read for this league's open matches at this book; () = the book has no readable page for it."""
+    from . import supplemental_sources as parser
+    if book == "fanduel":
+        return (parser.FANDUEL_PAGES.get(sport, sport),)
+    if book == "bovada":
+        return (parser.PATHS[sport],) if sport in parser.PATHS else ()
+    return parser.KAMBI_PATHS[sport]
+
+
 def _enabled(book, sport):
-    switch = os.getenv("SPORTS_SUPPLEMENTAL_BOOKS")
-    return (sport in quotes.PRO and book in SOURCES and switch != "0"
-            and (book in ("fanduel", "betrivers") or switch == "1" or book == "unibet_au")
-            and (book != "unibet_au" or os.getenv("SPORTS_UNIBET_AU") == "1")
+    return (sport in leagues() and book in SOURCES and bool(_lists(book, sport)) and os.getenv("SPORTS_SUPPLEMENTAL_BOOKS") != "0"
             and os.getenv("SCOUT_RESEARCH_1220") != "0" and os.getenv("SPORTS_" + book.upper()) != "0"
             and os.getenv("SCOUT_BOOK_" + book.upper()) != "0"
-            and os.getenv("SCOUT_NEWSPORT_MEMBER_" + sport.upper()) == "1")
+            and (sport == "soccer" or os.getenv("SCOUT_NEWSPORT_MEMBER_" + sport.upper()) == "1"))
 
 
 def _read(path, limit):
@@ -71,8 +88,17 @@ def active(approved, now=None):
     from ..new_sports import member
     now = time.time() if now is None else now
     eligible = []
-    for sport in quotes.PRO:
+    for sport in leagues():
         if not any(_enabled(book, sport) for book in approved):
+            continue
+        if sport == "soccer":
+            try:
+                from .. import expansion_board
+                if (expansion_board.enabled(sport)
+                        and 0 <= now - (expansion_board.root(sport) / "board.json").stat().st_mtime <= 3600):
+                    eligible.append(sport)
+            except (OSError, ValueError):
+                pass
             continue
         doc = _read(member._default_root() / sport / member.STATUS_NAME, 4096)
         built = quotes.epoch(doc.get("built_at"))
@@ -85,7 +111,7 @@ def active(approved, now=None):
 
 def _path(book, sport):
     from .. import config
-    if book not in SOURCES or sport not in quotes.PRO:
+    if book not in SOURCES or sport not in quotes.LEAGUES:
         raise ValueError("unsupported sport")
     return config.DATA_DIR / "snapshots" / "supplemental_books" / f"{book}-{sport}.json"
 
@@ -108,35 +134,43 @@ def _compact(batch, limit, now):
     return chunks
 
 
-def _save(book, sport, rows, now):
-    """No raw responses, private data or odds history. An empty successful read withdraws previous lines."""
-    path = _path(book, sport)
-    path.parent.mkdir(exist_ok=True, parents=True)
-    rows = _compact(rows, CAP // 3 - 128, now)
-    temp = path.with_suffix(".tmp")
-    temp.write_bytes(b'{"offers":[' + b",".join(rows) + b"]}")
-    os.replace(temp, path)
-    return len(rows)
+_PANELS = {}                    # sport -> (file stamps, switches, built at, body)
+
+
+def _stamp(path):
+    try:
+        st = path.stat()
+        return st.st_mtime_ns, st.st_size
+    except OSError:
+        return None
 
 
 def panel(sport, now=None):
     """Called on the existing authenticated member board only. No collector or external request."""
-    if (sport not in quotes.PRO or os.getenv("SCOUT_NEWSPORT_MEMBER_" + sport.upper()) != "1"
-            or os.getenv("SCOUT_RESEARCH_1220") == "0"):
+    if (sport not in leagues() or os.getenv("SCOUT_RESEARCH_1220") == "0"
+            or (sport != "soccer" and os.getenv("SCOUT_NEWSPORT_MEMBER_" + sport.upper()) != "1")):
         return None
     now = time.time() if now is None else now
-    chunks = []
     active = [book for book in SOURCES if _enabled(book, sport)]
-    # Keep old per-book files readable. Split the panel budget only for active feeds.
-    for book in active:
-        data = _read(_path(book, sport), CAP // 3)
-        try:
-            batch = (r for r in data.get("offers", []) if r.get("sport") == sport and r.get("book") == book)
-            chunks.extend(_compact(batch, CAP // max(3, len(active)) - 128, now))
-        except (AttributeError, TypeError, ValueError):
-            continue
     exchanges = {k for k in quotes.EXCHANGES if os.getenv("SCOUT_BOOK_" + k.upper()) != "0"}
-    if exchanges and os.getenv("SCOUT_SUPPLEMENTAL_EXCHANGES") != "0":
+    if os.getenv("SCOUT_SUPPLEMENTAL_EXCHANGES") == "0" or sport not in quotes.PRO:
+        exchanges = set()
+    key = tuple(_stamp(_path(b, sport)) for b in active), tuple(active), tuple(sorted(exchanges))
+    held = _PANELS.get(sport)
+    if held and held[0] == key and 0 <= now - held[1] < PANEL_S:
+        return held[2]
+    chunks = []
+    for book in active:
+        doc = league_store.load(_path(book, sport))
+        try:
+            # one book's share: a full slate of one never takes the others' place
+            batch = league_store.fit(league_store.valid(doc, book, sport, now), ROWS // max(1, len(active)))
+            chunks.extend(_compact(batch, league_store.FILE_CAP, now))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+        finally:
+            doc = None
+    if exchanges:
         try:
             from sports.supplemental_exchanges import offers
             batch = (r for r in islice(offers(sport, now), ROWS * 2)
@@ -144,58 +178,61 @@ def panel(sport, now=None):
             chunks.extend(_compact(batch, CAP, now))
         except Exception:
             pass  # The exchange source is independently optional.
-    if not chunks:
-        return None
-    return b'{"at":' + str(now).encode() + b',"offers":[' + b",".join(chunks) + b"]}"
+    body = b'{"at":' + str(now).encode() + b',"offers":[' + b",".join(chunks) + b"]}" if chunks else None
+    _PANELS[sport] = key, now, body
+    return body
 
 
-def _read_book(book, sport, event, timeout):
+def _read_book(book, sport, listing, event, tab, timeout):
     """Use the same endpoints, location and headers as the existing worker. No retries or alternate hosts."""
     from .. import net
     from . import betrivers, bovada, fanduel, unibet_au, supplemental_sources as parser
     from .base import FetchResult
     params, headers = {}, None
-    if book == "betrivers":
-        base = f"{betrivers.BASE}/{betrivers.operator()}"
-        url = (f"{base}/betoffer/event/{event.id}.json" if event else
-               f"{base}/listView/{parser.KAMBI_PATHS[sport]}.json")
-        params = dict(betrivers.PARAMS)
-        if event:
-            params["includeParticipants"] = "true"
-    elif book == "unibet_au":
-        base = unibet_au.BASE
-        url = (f"{base}/betoffer/event/{event.id}.json" if event else
-               f"{base}/listView/{parser.KAMBI_PATHS[sport]}.json")
-        params = dict(unibet_au.PARAMS)
+    if book in ("betrivers", "unibet_au"):
+        own = betrivers if book == "betrivers" else unibet_au
+        base = f"{betrivers.BASE}/{betrivers.operator()}" if book == "betrivers" else unibet_au.BASE
+        url = f"{base}/betoffer/event/{event.id}.json" if event else f"{base}/listView/{listing}.json"
+        params = dict(own.PARAMS)
         if event:
             params["includeParticipants"] = "true"
     elif book == "fanduel":
         headers = fanduel.HEADERS
         if event:
             url = fanduel._base() + "/event-page"
-            params = {"eventId": event.id, "_ak": fanduel.AK}
-            if sport in ("nhl", "wnba"):
-                params["tab"] = "player-points"
+            params = {"eventId": event.id, "_ak": fanduel.AK, **({"tab": tab} if tab else {})}
         else:
             url = fanduel._base() + "/content-managed-page"
-            params = {"page": "CUSTOM", "customPageId": sport, "_ak": fanduel.AK}
+            page, _, kind = listing.partition(":")
+            params = ({"page": page, "eventTypeId": kind, "_ak": fanduel.AK} if kind else
+                      {"page": "CUSTOM", "customPageId": listing, "_ak": fanduel.AK})
     elif book == "bovada":
-        url = bovada.BASE + (event.link if event else parser.PATHS[sport])
+        url = bovada.BASE + (event.link if event else listing)
         if not event:
             params = {"marketFilterId": "def", "preMatchOnly": "true", "lang": "en"}
     else:
         raise ValueError("unsupported book")
+    drops = {}
     try:
         doc = net.get_json(url, params=params, headers=headers, tries=1, timeout=timeout, max_bytes=2 * CAP)
         seen = time.time()
         if event is None:
             games = parser.events(book, sport, doc, seen)
-            rows = list(islice(parser.listed(book, sport, games, doc, seen), ROWS))
-            return FetchResult(requests=1, http_status=200, events=games, offers=rows)
-        return FetchResult(requests=1, http_status=200, offers=parser.detail(book, sport, event, doc, seen))
+            rows = list(islice(parser.listed(book, sport, games, doc, seen, drops), READ_ROWS))
+            result = FetchResult(requests=1, http_status=200, events=games, offers=rows)
+        else:
+            rows = parser.detail(book, sport, event, doc, seen, drops)[:READ_ROWS]
+            result = FetchResult(requests=1, http_status=200, offers=rows)
+            if book == "fanduel":
+                result.tabs = parser.tabs(sport, doc)
+        result.drops = drops
+        return result
     except net.HttpError as exc:
-        return FetchResult(requests=int(not exc.held), http_status=exc.status, error="provider unavailable",
-                           blocked=exc.status in (401, 403), not_before=exc.not_before_iso)
+        result = FetchResult(requests=int(not exc.held), http_status=exc.status, error="provider unavailable",
+                             blocked=exc.status in (401, 403), not_before=exc.not_before_iso)
+        # One match's page is gone (withdrawn or started): this match only, never a book that is down.
+        result.gone = event is not None and exc.status == 404 and not exc.held
+        return result
     except Exception as exc:
         return FetchResult(requests=1, error=type(exc).__name__)
 
@@ -205,98 +242,146 @@ def status(db):
     from . import store
     try:
         raw = store.setting(db, STATUS_KEY, "{}")
-        if not isinstance(raw, str) or len(raw) > 8192:
+        if not isinstance(raw, str) or len(raw) > 32768:
             return {}
         obj = json.loads(raw)
         clean = {}
         for book in SOURCES:
-            for sport in quotes.PRO:
+            for sport in quotes.LEAGUES:
                 key = book + ":" + sport
                 v = obj.get(key)
                 if not isinstance(v, dict) or v.get("state") not in ("cooling_down", "budget", "unavailable",
                                                                      "blocked", "checked"):
                     continue
                 clean[key] = {"state": v["state"], **{k: v[k] for k in
-                              ("checked_at", "events", "requests", "quotes", "http", "listed")
+                              ("checked_at", "events", "requests", "quotes", "http", "listed", "left_out", "matches_priced")
                               if type(v.get(k)) is int and 0 <= v[k] < 10**11}}
+                # the book's own market names this app has no stat for (all-props-1222): words only, no price, no player
+                names = v.get("unmapped")
+                if isinstance(names, dict):
+                    clean[key]["unmapped"] = {str(k)[:90]: n for k, n in list(names.items())[:12] if type(n) is int}
         return clean
     except (AttributeError, ValueError, TypeError):
         return {}
 
 
-def _pass(db, sports, approved, budget, end):
-    from . import providers, store, worker
-    log = {}
-    # At most one eligible league and one event per provider on this pass.
-    # Revisit the least recent league first. The existing ladder runs first.
-    for book in SOURCES:
-        if budget.left(end) < MIN_LEFT_S:
-            break
-        chosen = [s for s in sports if _enabled(book, s)]
-        if not chosen or book not in approved or not providers.PROVIDERS[book].configured()[0]:
-            continue
-        key = "supplemental:" + book
-        state = store.provider_state(db, key)
-        last = {s: store.setting(db, key + ":" + s, "") for s in chosen}
-        sport = min(chosen, key=lambda s: last[s])
-        if time.time() - (quotes.epoch(last[sport]) or 0) < INTERVAL:
-            continue
-        if any((quotes.epoch(row["cooldown_until"]) or 0) > time.time() for row in
-               (state, store.provider_state(db, book))):
-            log[book] = {"state": "cooling_down", "sport": sport, "requests": 0}
-            continue
-        now = datetime.now(timezone.utc)
-        store.set_setting(db, key + ":" + sport, store.iso(now), now=now)
-        log[book] = entry = {"sport": sport, "requests": 0, "events": 0, "quotes": 0}
-        event, rows = None, []
-        for _ in range(2):
+def _visit(db, book, sport, budget, end, state, entry):
+    """This book's due reads of one league until its time or request share ends. False = stop this book for this pass."""
+    from . import store, supplemental_sources as parser, worker
+    path = _path(book, sport)
+    doc, names, dirty = league_store.load(path), {}, False
+    go_on = True
+    try:
+        while entry["reads"] < READS:
             left = budget.left(end)
             if left < MIN_LEFT_S:
-                entry["state"] = "budget"
+                go_on = False
                 break
-            start = budget.clock()
-            timeout = min(5., left - .5)
-            result = worker._bounded(_read_book, book, sport, event, timeout, timeout=timeout + .25)
+            now = time.time()
+            listing = next((p for p in _lists(book, sport)
+                            if now - (doc["lists"].get(p) or {}).get("at", 0) >= league_store.LIST_S), None)
+            event = tab = key = None
+            if listing is None:
+                wanted = league_store.due(doc, parser.FANDUEL_TABS[sport] if book == "fanduel" else (), now)
+                if wanted is None:
+                    break
+                key, row, tab = wanted
+                event = parser.Event(row[0], row[1], tuple(row[2]), row[3], row[4])
+            started, timeout = budget.clock(), min(5., left - .5)
+            result = worker._bounded(_read_book, book, sport, listing, event, tab, timeout, timeout=timeout + .25)
             entry["requests"] += result.requests
-            budget.spent(book, sport, fetch_s=budget.clock() - start, reads=result.requests)
-            if result.error:
-                # Do not overwrite the main provider's timestamps or failure state.
-                now = datetime.now(timezone.utc)
-                until = worker._cooldown(min(state["failures"], 8), result.blocked, now, result.not_before)
-                entry.update(state="blocked" if result.blocked else "unavailable", http=result.http_status)
-                result.error = entry["state"]
-                store.note_result(db, key, result, now=now, cooldown_until=store.iso(until))
-                if result.blocked:
-                    _save(book, sport, [], time.time())
-                break
+            entry["reads"] += 1
+            budget.spent(book, sport, fetch_s=budget.clock() - started, reads=result.requests)
             entry["http"] = result.http_status
-            if event is None and result.events:
-                entry["events"] = len(result.events)
-                entry["listed"] = len(result.offers)
-                rows = result.offers
-                priced = {(tuple(r["teams"]), r["start"]) for r in rows}
-                missing = [e for e in result.events if (e.teams, e.start) not in priced]
-                if missing and budget.left(end) >= MIN_LEFT_S:
-                    cursor = key + ":cursor:" + sport
-                    previous = store.setting(db, cursor, "")
-                    index = next((i + 1 for i, e in enumerate(missing) if e.id == previous), 0)
-                    event = missing[index % len(missing)]
-                    store.set_setting(db, cursor, event.id)
-                    continue
-            elif event is None:
-                rows = []
+            for (_, _, label), n in (getattr(result, "drops", None) or {}).items():
+                names[label] = names.get(label, 0) + n
+            if result.error and not getattr(result, "gone", False):
+                # Do not overwrite the main provider's timestamps or failure state.
+                at = datetime.now(timezone.utc)
+                until = worker._cooldown(min(state["failures"], 8), result.blocked, at, result.not_before)
+                entry["state"] = "blocked" if result.blocked else "unavailable"
+                result.error = entry["state"]
+                store.note_result(db, "supplemental:" + book, result, now=at, cooldown_until=store.iso(until))
+                if result.blocked:
+                    for s in quotes.LEAGUES:
+                        if _path(book, s).exists():
+                            league_store.clear(_path(book, s))
+                    doc, dirty = None, False
+                return False
+            now, dirty, entry["state"] = time.time(), True, "checked"
+            if listing is not None:
+                doc["lists"][listing] = {"at": int(now), "events": [[e.id, e.start, list(e.teams), e.competition, e.link]
+                                                                    for e in result.events]}
+                priced = {}
+                for r in result.offers:
+                    priced.setdefault((tuple(r["teams"]), r["start"]), []).append(r)
+                for k in [k for k in doc["groups"] if k.startswith("list|" + listing + "|")]:
+                    del doc["groups"][k]
+                for e in result.events:
+                    rows = priced.get((e.teams, e.start))
+                    if rows:
+                        league_store.put(doc, f"list|{listing}|{e.id}", e.start, rows, now)
+                        entry["listed"] += len(rows)
             else:
-                rows = [*rows, *result.offers]
-            entry.update(state="checked", quotes=_save(book, sport, rows, time.time()))
-            store.note_result(db, key, result, now=datetime.now(timezone.utc))
+                # A withdrawn match page has no prices: its old ones leave with it.
+                league_store.put(doc, key, event.start, [] if result.error else result.offers, now)
+                if getattr(result, "tabs", None) is not None:
+                    doc.setdefault("tabs", {})[event.id] = list(result.tabs)
+            if not result.error:
+                store.note_result(db, "supplemental:" + book, result, now=datetime.now(timezone.utc))
+    finally:
+        if doc is not None:
+            now = time.time()
+            if dirty:
+                entry["quotes"], entry["left_out"] = league_store.save(path, doc, now)
+            entry["events"] = len(league_store.events(doc, now))
+            entry["matches_priced"] = len({k.rpartition("|")[2] if k.startswith("list|") else k.partition("|")[0]
+                                           for k, g in doc["groups"].items() if g.get("rows")})
+        if names:
+            entry["unmapped"] = dict(sorted(names.items(), key=lambda x: -x[1])[:12])
+    return go_on
+
+
+def _pass(db, sports, approved, budget, end):
+    """Each approved book gets an equal share of the time left; inside it the league visited longest ago goes first."""
+    from . import providers, store
+    log = {}
+    waiting = [b for b in SOURCES if b in approved and any(_enabled(b, s) for s in sports) and providers.PROVIDERS[b].configured()[0]]
+    for i, book in enumerate(waiting):
+        if budget.left(end) < MIN_LEFT_S:
             break
+        stop = budget.clock() + budget.left(end) / (len(waiting) - i)
+        key = "supplemental:" + book
+        last = {s: store.setting(db, key + ":" + s, "") for s in sports if _enabled(book, s)}
+        entries = log.setdefault(book, [])
+        reads = 0
+        for sport in sorted(last, key=lambda s: last[s]):
+            if time.time() - (quotes.epoch(last[sport]) or 0) < INTERVAL:
+                continue
+            state = store.provider_state(db, key)
+            if any((quotes.epoch(row["cooldown_until"]) or 0) > time.time() for row in (state, store.provider_state(db, book))):
+                entries.append({"state": "cooling_down", "sport": sport, "requests": 0})
+                break
+            if reads >= READS or budget.left(stop) < MIN_LEFT_S:
+                break
+            now = datetime.now(timezone.utc)
+            store.set_setting(db, key + ":" + sport, store.iso(now), now=now)
+            entry = {"sport": sport, "state": "current", "requests": 0, "events": 0, "quotes": 0, "listed": 0, "reads": reads}
+            entries.append(entry)
+            going = _visit(db, book, sport, budget, stop, state, entry)
+            reads = entry.pop("reads")
+            if not going:
+                break
+    log = {book: entries for book, entries in log.items() if entries}
     if log:
         summary = status(db)
-        for book, entry in log.items():
-            if entry["state"] != "cooling_down":
-                summary[book + ":" + entry["sport"]] = dict(entry, checked_at=int(time.time()))
+        for book, entries in log.items():
+            for entry in entries:
+                if entry["state"] not in ("cooling_down", "current"):
+                    summary[book + ":" + entry["sport"]] = dict(entry, checked_at=int(time.time()))
         store.set_setting(db, STATUS_KEY, json.dumps(summary, separators=(",", ":")))
-    return log
+    # one league read: that entry itself (the job report's shape since 2026-12-20); more: the first, with the rest beside it
+    return {book: dict(entries[0], **({"more": entries[1:]} if len(entries) > 1 else {})) for book, entries in log.items()}
 
 
 def tick(budget, report):

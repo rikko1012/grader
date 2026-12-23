@@ -549,6 +549,11 @@ def display_book_quotes(s, pid):
 
 # ---------------------------------------------------------------------------------------------------------------- build
 
+def _serves(sport, pid):
+    import book_tabs
+    return book_tabs.serves(sport, pid)
+
+
 def build(srv, sport, pid, now=None):
     """-> (status, doc). The display records of one extra book on one sport, with coverage and feed freshness."""
     if pid == "draftkings":
@@ -654,6 +659,8 @@ def build(srv, sport, pid, now=None):
             ages.append(now - t)
             out.append(r)
         feed_at = newest
+        import book_tabs
+        book_tabs.more(srv, sport, pid, now, recs, s, read, out, cov, ages)      # all-props-1222: TD scorers, halves, longest gains, ...
         # audit-nbacap-1210: this book's rows the board's row cap left out are paged on this tab (cut_page), counted here
         n_cut = len(_cut_eligible(s, pid, p, now, {k for k, _, _ in quotes}))
         if n_cut:
@@ -664,6 +671,9 @@ def build(srv, sport, pid, now=None):
             # health-1 (qa-1210): every quote is past its freshness limit. at = the newest quote read (the stale feed's last good read,
             # as a direct book's 'stale' at is), so the tab says "Book · checked N min ago" instead of an empty tab with no time
             feed_state, feed_at = "stale", read_at
+    elif p["source"] == "sports_service" and _serves(sport, pid):      # all-props-1222: NHL, soccer, college, ...
+        import book_tabs
+        out, cov, feed_state, feed_at, ages = book_tabs.build(srv, sport, pid, now, recs, s)
     else:
         feed_state = "not_offered"
     board_subjects = len({(k, sk) for k, v in subjects(recs).items() for sk in v})
@@ -1053,6 +1063,9 @@ def line_doc(srv, sport, pid, oid):
         return 503, {"error": "line_unavailable"}
     if rec is None:
         return 404, {"error": "not found"}
+    if (rec.get("extra") or {}).get("line_only"):      # all-props-1222: a stat no app lists has no app card to open
+        import book_tabs
+        return 200, book_tabs.card(rec)
     base = (rec.get("extra") or {}).get("base") or {}
     got = api._line_for(srv, sport, base.get("platform"), str(base.get("offer_id")))
     got = got if got is None else api._held_card(sport, base.get("platform"), str(base.get("offer_id")), got)   # sa-1221

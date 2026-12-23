@@ -146,7 +146,9 @@ def attach_env(monkeypatch):
 
 
 def _row(i=0):
-    return {"offer": {"platform": "fanduel", "line": 5.5 + i}}
+    # an app's row: a sportsbook's goes to the card and its own tab, not into the board (all-props-1222)
+    side = {"offered": True, "price": 1.8}
+    return {"offer": {"platform": "hotstreak", "line": 5.5 + i, "over": side, "under": side}, "market": {"stat": "points"}}
 
 
 def test_attach_builds_once_under_concurrent_readers(attach_env, monkeypatch):
@@ -194,6 +196,7 @@ def test_attach_serves_the_last_body_while_rebuilding_and_never_waits(attach_env
 
 
 def test_attach_caches_fail_closed_outcomes(attach_env, monkeypatch):
+    monkeypatch.setenv("SCOUT_ALL_PROPS", "0")          # with it on, the ladders' far rungs leave instead (test_all_props_1222)
     body, snap = attach_env
     builds = []
 

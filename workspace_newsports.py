@@ -710,7 +710,8 @@ def _tab_deadline(row):
 
 def _build(srv, sport):
     query = {"sport": sport}
-    if sport in ("nhl", "mlb", "wnba") and os.getenv("SCOUT_RESEARCH_1220") != "0":
+    import supplemental_books
+    if sport in supplemental_books.panels() and os.getenv("SCOUT_RESEARCH_1220") != "0":
         query["supplemental"] = "1"
     doc, _ = remote.call(srv, "/api/sports/newsports/board", query)
     now = time.time()
@@ -721,7 +722,6 @@ def _build(srv, sport):
     if built is None or not 0 <= now - built <= SNAPSHOT_MAX_AGE_S:
         raise remote.Down("stale snapshot")
     if "supplemental" in query:
-        import supplemental_books
         supplemental_books.observe(sport, doc)
     records, index, props, left = [], {}, {}, {}
     open_until = 0

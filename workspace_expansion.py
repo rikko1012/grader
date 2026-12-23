@@ -991,6 +991,7 @@ def _build(srv, sport):
     if sport in ("soccer", "tennis") and os.getenv("SCOUT_RESEARCH_1220") != "0":
         import supplemental_books
         supplemental_books.observe(sport, doc)
+        supplemental_books.refresh(srv, sport)          # all-props-1222: soccer's own sportsbook panel (never delays or fails this board)
     carried = {k for k,v in sources.items() if isinstance(v,dict) and not v.get('ok') and v.get('carried')}
     records, index, props = [], {}, {}
     eligible = no_identity = no_history = shown_view = 0

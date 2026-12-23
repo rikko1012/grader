@@ -15,6 +15,7 @@ the limit only the least useful sportsbook / exchange rows are left out, counted
 from offer_contracts.projection_hold import initial_reason, original_side_reason
 import board_parity
 import research_trends
+import supplemental_books
 import payout_modifiers
 import card_grade_inputs
 import line_usual
@@ -1909,6 +1910,7 @@ def snapshot(srv, lg):
             srv.shared(("ws_sports", lg, units_all.key(), "again", _SNAP[lg]["gen"]), lambda: _build(srv, lg), ttl=BOARD_TTL)
     except Exception:
         pass
+    supplemental_books.refresh(srv, lg)                  # all-props-1222: the books' extra markets, on their own thread (one read a minute)
     return _expire_exchanges(lg) if _SNAP[lg]["body"] is not None else None
 
 

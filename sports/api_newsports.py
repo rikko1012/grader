@@ -16,10 +16,10 @@ def _sport(req):
 def board(req):
     sport = _sport(req)
     answer = member.board(_root(), sport)
-    if (sport in ("nhl", "mlb", "wnba") and req.query.get("supplemental") == "1" and answer[0] == 200
+    from .books.supplemental_leagues import leagues, panel       # all-props-1222: NHL, MLB, WNBA and the two college sports
+    if (sport in leagues() and req.query.get("supplemental") == "1" and answer[0] == 200
             and isinstance(answer[1], bytes) and answer[1].startswith(b'{"') and answer[1].endswith(b"}")):
         try:
-            from .books.supplemental_leagues import panel
             # The member snapshot is an immutable, already encoded object.
             # Keep its cache and all grading / validation fields untouched.
             quotes = panel(sport)

@@ -985,6 +985,8 @@ def cmd_books(a, con):
             for k in ("espn_events", "espn_rosters"):
                 if k in r and k not in prev:
                     prev[k] = r[k]
+    from .books import extra_markets
+    out["extra_markets"] = extra_markets.flush()         # all-props-1222: small files only, read back by /api/sports/books/lines
     # Only unused time after both regular passes. No new job, resolver or offer-store writes.
     if (leagues and not budget.over() and not budget.skipped and os.getenv("SPORTS_SUPPLEMENTAL_BOOKS") != "0"
             and os.getenv("SCOUT_RESEARCH_1220") != "0"):
