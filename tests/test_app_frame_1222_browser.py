@@ -327,6 +327,20 @@ def test_less_movement_means_none(app):
     assert not p.errors
 
 
+@pytest.mark.parametrize("w,h", [(402, 778), (320, 568)])
+def test_generate_is_whole_above_the_bottom_bar_whatever_stands_over_it(app, w, h):
+    p = app(w=w, h=h, path="/#/slips?tab=build", wait=False)
+    p.wait_for_selector("#hub-build-modes .bm-b")
+    p.wait_for_selector(".sb-rail #hub-generate")
+    for push in (0, 60, 400):                                                 # a sync line, a note, a long note above the ways to build
+        p.evaluate("n => { document.querySelector('#hub-build-modes').style.marginTop = n + 'px'; }", push)
+        still(p)
+        b, bar = p.locator("#hub-generate").bounding_box(), p.locator(".sc-v3-tabs").bounding_box()
+        assert b["y"] >= 52 and b["y"] + b["height"] <= bar["y"] + .5, (push, b, bar)
+        assert p.evaluate("(() => { const n = document.querySelector('#hub-generate'), r = n.getBoundingClientRect(); return n.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 4)); })()")
+    assert not p.errors
+
+
 def test_the_classic_page_keeps_every_control_too(app):
     p = app(path="/?view=classic", wait=False)
     p.wait_for_selector(".sc-v3-bar .af-title")

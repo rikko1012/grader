@@ -486,15 +486,18 @@ def test_new_lines_above_do_not_push_the_row_being_read(phone):
 
 
 def test_a_list_the_page_moved_itself_still_holds_the_row(phone):
-    """rows that take their real height move the list a little; new lines right after that found nothing to hold on to"""
+    """rows that take their real height move the list a little; new lines right after that found nothing to hold on to. The list is far
+    longer than what leaves it: at its end the browser's own stop would keep the row where it is, whatever this file does."""
     p = phone("/#/board?sport=nba", h=568)
-    ids = p.evaluate(ROWS)
-    p.evaluate("id => { const c = document.querySelector('#hub-center'), r = [...document.querySelectorAll('#hub-rows>tr[data-record]')].find(n => n.dataset.record === id); c.scrollTop += r.getBoundingClientRect().top - 260; }", ids[2])
+    p.evaluate("document.querySelector('#hub-board-section').style.paddingBottom = '1500px'")
+    row = p.evaluate(ROWS)[2]
+    p.evaluate("id => { const c = document.querySelector('#hub-center'), r = [...document.querySelectorAll('#hub-rows>tr[data-record]')].find(n => n.dataset.record === id); c.scrollTop += r.getBoundingClientRect().top - 200; }", row)
     p.wait_for_timeout(900)
-    was, now = p.evaluate("""async id => { const c = document.querySelector('#hub-center'), f = () => new Promise(requestAnimationFrame), row = [...document.querySelectorAll('#hub-rows>tr[data-record]')].find(n => n.dataset.record === id);
-      c.scrollTop -= 6; await f(); await f(); const was = row.getBoundingClientRect().top;                       // no finger, no key: the page did it
-      row.parentNode.querySelector('tr[data-record]').remove(); await f(); await f(); return [was, row.getBoundingClientRect().top]; }""", ids[2])
-    assert abs(was - now) <= 1 and not p.errors, (was, now)
+    was, now, st, left = p.evaluate("""async id => { const c = document.querySelector('#hub-center'), f = () => new Promise(requestAnimationFrame), row = [...document.querySelectorAll('#hub-rows>tr[data-record]')].find(n => n.dataset.record === id);
+      c.scrollTop -= 6; await f(); await f(); const was = row.getBoundingClientRect().top, st = c.scrollTop;    // no finger, no key: the page did it
+      row.parentNode.querySelector('tr[data-record]').remove(); await f(); await f(); return [was, row.getBoundingClientRect().top, st - c.scrollTop, c.scrollHeight - c.clientHeight - c.scrollTop]; }""", row)
+    assert left > 300                                                         # not the end of the list
+    assert abs(was - now) <= 1 and st > 100 and not p.errors, (was, now, st)
 
 
 # ---------------------------------------------------------------- the keyboard
