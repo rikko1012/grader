@@ -354,12 +354,15 @@ class KeptWindow(Window):
 
     def _fill(self, s, stamp, first):
         want = {h[1]: h[2] for h in s.heads.values()}
+        whose = {h[1]: k for k, h in s.heads.items()}
         offers = {rid: o for rid, o in self.offers.items() if rid in want}
         blobs, need = {}, {r: rec for r, rec in want.items() if r not in offers}
         for kept in (True, False):
             for rid, blob in (s.kept_payloads(need) if kept else s.stored_payloads(self.db, need)):
                 try:
                     o = board_read.record(store._unpack(blob))
+                    if kept and o.identity() != whose[rid]:
+                        raise ValueError("another offer")
                 except Exception:                        # noqa: BLE001 - a damaged kept payload is read from the store
                     if not kept:
                         raise

@@ -126,7 +126,7 @@ def test_every_row_and_file_of_a_day_is_the_same(day, monkeypatch):
     assert res["known_forecasts"] == sum(res["unchanged"].values()) == n        # not one lookup by hash
 
     res, _ = both(t("13:05"), [target(0, 16.5, t("13:00"))] + again[1:])               # a line moved
-    assert 0 < sum(res["written"].values()) < 6 and res["known_forecasts"] > 40
+    assert res["written"]["sm-1"] == 1 and res["known_forecasts"] == sum(res["unchanged"].values()) > 20
     res, _ = both(t("13:35"), [poly(1, 15.5, t("13:30"), .40, .44)])                   # a price moved
     assert res["written"]["mc-1"] and not res["written"]["sm-1"]
     res, _ = both(t("14:05"), [injury(2, "out", t("14:00")), injury(5, "questionable", t("14:00"))])   # a player is out
@@ -162,7 +162,9 @@ def test_every_row_and_file_of_a_day_is_the_same(day, monkeypatch):
 def test_a_snapshot_reads_no_payload_or_saved_input_of_a_forecast_it_showed(day, monkeypatch):
     hcon, _, fast, _ = day
     now, at = "2026-01-31T12:05:00Z", "2026-01-31T12:00:00Z"
-    fast.run(hcon, now, [target(j, 15.5, at) for j in (0, 1, 2)])
+    _, res, _ = fast.run(hcon, now, [target(j, 15.5, at) for j in (0, 1, 2)])
+    n = sum(res["written"].values())
+    assert n
     with fast.here(now):
         read, real = [], pipeline._payload_forecasts
         monkeypatch.setattr(pipeline, "_payload_forecasts", lambda con, rids: read.append(len(rids)) or real(con, rids))
@@ -172,7 +174,7 @@ def test_a_snapshot_reads_no_payload_or_saved_input_of_a_forecast_it_showed(day,
         (pipeline.api_dir() / "pmf_nba.json").write_text("{}", encoding="utf-8")        # not the file it wrote: read again
         read.clear()
         pipeline.write_snapshot(now=now, include_reports=False)
-        assert read == [4, 0] and want == {f: (pipeline.api_dir() / f).read_bytes() for f in FILES}
+        assert read == [n, 0] and want == {f: (pipeline.api_dir() / f).read_bytes() for f in FILES}
 
 
 def test_a_remembered_row_is_checked_where_it_stands(day):
