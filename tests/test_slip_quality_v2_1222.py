@@ -7,6 +7,8 @@
 """
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 import server
 import slip_quality as sq
 
@@ -122,6 +124,30 @@ def test_page_rules_match_the_server_cut(monkeypatch):
     assert r["research_grades"] == list(sq.RESEARCH_GRADES_V2) and "C" not in r["research_grades"]
     assert ["nfl", "pass_yds", None] in r["skip"]
     assert r["book_floors"] == {"nba|prizepicks": 0.54735} and r["book_floor"] == 0.47
+
+
+def test_build_around_button_follows_the_server_cut(monkeypatch, tmp_path):
+    """web/upgrade.js buildable against slip_quality.exclusion on the same records (an NBA letter carries 0 units on the live board)."""
+    import json
+    import pathlib
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    monkeypatch.setenv("SLIP_QUALITY_V2", "1")
+    recs = [_rec(), _rec(grade="C", p=0.54), _rec(books=0.50), _rec(books=0.56), _rec(books=0.50, book="underdog"),
+            _rec(sport="nfl", stat="pass_yds"), _rec(sport="nfl", stat="rec_yds", side="under", books=0.40), _rec(sport="cs2", stat="hs", period="maps12")]
+    recs.append(_rec())
+    recs[-1]["scout"]["no_stake"] = "market_disagrees"
+    want = [sq.exclusion(r, datetime.now(timezone.utc), research_ok=True) is None for r in recs]
+    assert want == [True, False, False, True, True, False, True, True, False]
+    src = (pathlib.Path(__file__).parents[1] / "web" / "upgrade.js").read_text(encoding="utf-8")
+    a = src.index("  const buildable = (r) =>")
+    js = tmp_path / "b.js"
+    js.write_text("const R=" + json.dumps({"me": {"features": {"slip_rules": sq.page_rules()}}})
+                  + ";const isNum=v=>typeof v==='number'&&Number.isFinite(v),gaBlocked=()=>false,gaGuards=()=>true;"
+                  + src[a:src.index("  function legWithheld", a)] + "\nconsole.log(JSON.stringify(" + json.dumps(recs) + ".map(buildable)));", encoding="utf-8")
+    assert json.loads(subprocess.run(["node", str(js)], capture_output=True, text=True, check=True).stdout) == want
 
 
 def test_v2_monotone_ranking_for_research_sports(monkeypatch):

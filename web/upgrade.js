@@ -1274,7 +1274,10 @@
   /* a pick Auto-build can put on a slip by its grade and stake (slip_quality.exclusion's own cut): what "Build around this" is offered on */
   const buildable = (r) => { const s = r && r.scout; if (!s || s.letter_held || s.hold || gaBlocked(r)) return false;
     if (gaGuards() && (!r.offer?.[s.side]?.offered || s.offer_fact?.actionable === false)) return false;
-    const u = r.sport === "cs2" && "units_model" in s ? s.units_model : s.units;
+    /* the server's own stake cut (slip_quality.exclusion): CS2 needs a stake; elsewhere only a marked 0U side (no_stake) is out. Every NBA and
+       NFL letter carries "Stakes remain 0", so reading units there hid Build around this on every one of them */
+    const u = r.sport !== "cs2" ? (s.no_stake ? 0 : null) : "units_model" in s ? s.units_model : s.units;
+    if (["soccer", "tennis", "dota"].includes(r.sport) && !(r.offer?.over?.offered && r.offer?.under?.offered)) return false;   /* the server never uses a one-sided line there */
     const v2 = R.me?.features?.slip_rules, research = r.sport === "nba" || r.sport === "nfl";   /* slip_quality.page_rules: the server's own cut */
     if (v2) {
       if ((v2.skip || []).some(([sp, st, pr]) => sp === r.sport && st === r.market?.stat && (pr == null || pr === r.market?.period))) return false;
