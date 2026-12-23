@@ -94,6 +94,9 @@ def records(srv, sport):
     import spent                                  # spent-1223: equal parts of the rows kept once (61 MB of parsed NBA lines are 25)
     recs = spent.share(self_audit.hide_records(sport, json.loads(body).get("records") or []))   # held lines: no chance / letter on any app
     _PARSED[sport] = (body, recs, g)
+    da = sys.modules.get("distinct_api")
+    if da is not None:                            # community-1223: its index of the old records must not hold a second board in memory
+        da.drop_old(sport, recs)
     return recs, s
 
 

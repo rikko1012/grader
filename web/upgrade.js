@@ -103,7 +103,7 @@
       // The cookie still authenticates the request. Send only the opaque
       // account handle on the same-origin reads and writes that need it.
       const distinct = /^(?:pick-events|my-review|slip-explain|genie-slip)(?:\?|$)/.test(path);
-      const expected = (distinct || /^(?:state|mine|track|card-track)(?:\?|$)/.test(path)) && R.me?.member;
+      const expected = (distinct || /^(?:state|mine|track|card-track|community-slips)(?:\?|$)/.test(path)) && R.me?.member;
       if (expected) {
         headers["X-Upgrade-Member"] = expected;
         opt.redirect = "error";
@@ -2214,7 +2214,7 @@
       await window.scoutStylesReady;
       const hub = await import("/upgrade/hub.js");
       HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        research, researchDoc, cachedResearch, chartSvg, addLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, gaRow, gaBlocked, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        research, researchDoc, cachedResearch, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, gaRow, gaBlocked, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     // Let the hub claim its routes first. The classic summary can then load

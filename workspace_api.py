@@ -343,7 +343,7 @@ def reset():
     _LINE_TYPE_CACHE.clear()
     for d in _HITS.values():
         d.clear()
-    for name in ("workspace_lol", "workspace_sports", "workspace_expansion", "workspace_dota", "workspace_genie", "workspace_books", "review_ask", "workspace_newsports"):
+    for name in ("workspace_lol", "workspace_sports", "workspace_expansion", "workspace_dota", "workspace_genie", "workspace_books", "review_ask", "workspace_newsports", "community_slips"):
         mod = sys.modules.get(name)
         if mod is not None:
             mod.reset()
@@ -1682,6 +1682,7 @@ def ui_1209_features():
 def get_me(h, srv, q, member, scratch, name):
     import iphone_welcome
     import market_column
+    import community_slips
     import research_focus
     import research_pool
     import workspace_alerts
@@ -1729,6 +1730,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({"onetime_room": True} if os.getenv("SCOUT_WB_ONETIME") == "1"
                                         and os.getenv("SCOUT_RESEARCH_1220") != "0" and _v3_request(h)
                                         and not scratch and not smoke_ns.active() and not h.load_test() else {}),
+                                     **({"community_slips": True} if community_slips.enabled() and _v3_request(h) else {}),   # community-1223
                                      **({"view_build": [s for s in SLIP_SPORTS if sports.get(s)]}
                                         if research_pool.enabled() and _v3_request(h) else {}),
                                      **({"pickem_ev": True} if os.getenv("SCOUT_PICKEM_EV", "").strip() == "1" else {}),
@@ -4092,6 +4094,8 @@ def get_generate(h, srv, q, member, scratch, name, *, view=None):
             st_, body = build_modes.kept(smoke_ns.shared_key(key), compute, GEN_TTL)
         else:
             st_, body = srv.shared(key, compute, ttl=GEN_TTL)
+            if not mode:
+                _community_note(o, (st_, body))
     except Exception:
         return h.send(503, {"error": "Grader could not build slips just now. Try again."})
     finally:
@@ -4100,6 +4104,15 @@ def get_generate(h, srv, q, member, scratch, name, *, view=None):
         GEN_TIMES.append({"at": round(time.time(), 1), "s": round(time.perf_counter() - t0, 3), "built": built[0], "ok": st_ == 200,
                           "mode": "from_view" if view is not None else mode["mode"] if mode else "top", "platform": o["platform"], "sports": ",".join(o["sports"]), "slips": o["count"], "picks": o["size"]})
     return h.send(st_, body)
+
+
+def _community_note(o, out):
+    """community-1223: the Community tab's own card is the top slip of an answer Auto-build already sent. Only remembered here."""
+    try:
+        import community_slips
+        community_slips.note_build(o, out)
+    except Exception:                                  # noqa: BLE001 - Auto-build's answer never depends on it
+        pass
 
 
 # audit 2026-12-17: how long /generate takes on live, for /admin/timings. Settings and seconds only, never who asked.
@@ -4546,6 +4559,10 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
         if research_room.enabled():
             fn = {("GET", "onetime-room"): research_room.get_room, ("GET", "onetime-drafts"): research_room.get_drafts,
                   ("POST", "onetime-room"): research_room.post_room}.get((method, name))
+    if fn is None and name == "community-slips" and _v3_request(h):
+        import community_slips
+        if community_slips.enabled():
+            fn = community_slips.get_slips if method == "GET" else community_slips.post_slips
     if (fn is None and name == "research-tickets" and method in ("GET", "POST")
             and os.environ.get("SCOUT_RESEARCH_1220") != "0"
             and os.environ.get("SCOUT_RESEARCH_TICKETS") != "0" and _v3_request(h)):
@@ -4600,7 +4617,7 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
     # An older browser tab may still have a draft after another tab signed
     # into a different account. The signed-in session alone grants access.
     # This optional consistency check can only refuse a mismatched request.
-    if name in ("state", "mine", "track", "card-track", "pick-events", "my-review", "slip-explain", "genie-slip"):
+    if name in ("state", "mine", "track", "card-track", "pick-events", "my-review", "slip-explain", "genie-slip", "community-slips"):
         expected = getattr(h, "headers", {}).get("X-Upgrade-Member")
         if expected is not None and expected != member:
             if method == "POST":
@@ -4844,7 +4861,7 @@ def autobuild_warm_once(srv, board_wait_s=AUTOBUILD_WARM_BOARD_WAIT_S, sleep=tim
         stage("pool", lambda: _slip_pool(srv, "cs2", table))
         o, _why = _gen_opts(_WARM_OPTS, {"cs2": True})
         if o is not None:
-            stage("build", lambda: _generate(srv, o, log=False))
+            _community_note(o, stage("build", lambda: _generate(srv, o, log=False)))
     for sport in WARM_MORE:                           # audit 2026-12-17: the first NBA / NFL build after a deploy took about 8 s
         left = WARM_YIELD_S
         while _GEN_NOW[0] and left > 0:               # members first: one sport at a time, and only while no member's build runs
@@ -4893,6 +4910,19 @@ def autobuild_warm_refresh(srv, now=None):
     return stored
 
 
+def community_keep(srv):
+    """community-1223: while somebody reads the Community tab and no remembered Auto-build answer still has an open slip, this thread builds
+    Auto-build's default once (community_slips.wants_build: at most every 10 minutes). It gives way to members' own builds. -> built?"""
+    import community_slips
+    if _GEN_NOW[0] or not community_slips.wants_build():
+        return False
+    o, _why = _gen_opts(_WARM_OPTS, {"cs2": True})
+    if o is None:
+        return False
+    _community_note(o, _generate(srv, o, log=False))
+    return True
+
+
 def autobuild_warm_forever(srv, sleep=time.sleep):
     """The Auto-build warm thread (server.py __main__): the boot pass once, then the table refresh every AUTOBUILD_WARM_EVERY_S.
     The flag is read on every pass (Render "0": the thread idles, nothing is read)."""
@@ -4904,6 +4934,7 @@ def autobuild_warm_forever(srv, sleep=time.sleep):
                     autobuild_warm_once(srv, sleep=sleep)
                 else:
                     autobuild_warm_refresh(srv)
+                    community_keep(srv)
             except Exception:                         # noqa: BLE001 - the next pass tries again
                 AUTOBUILD_WARM["errors"] += 1
                 AUTOBUILD_WARM["boot_done"] = True    # a boot pass that raised is not repeated: the refresh keeps the table

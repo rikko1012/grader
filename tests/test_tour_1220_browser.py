@@ -301,7 +301,7 @@ def test_flag_off_no_tour_no_rows(browser, env, monkeypatch):
         p.wait_for_selector(".sc-v3-more:not([hidden])")
         assert p.locator(".sc-v3-more [data-v3-tour]").count() == 0
         heads = p.evaluate("[...document.querySelectorAll('.sc-v3-more .sc-more__h')].map(e => e.textContent.trim())")
-        assert heads == ["Edge", "Slips", "Research", "Grader", "Legal"], heads
+        assert heads == ["Edge", "Slips", "Community", "Research", "Grader", "Legal"], heads      # community-1223
         assert not p.errors, p.errors
     finally:
         c.close()

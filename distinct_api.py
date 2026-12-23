@@ -124,8 +124,26 @@ def board(srv, sport, gen=False):
             hit = _BOARDS.get(sport)
             if not (hit and hit[0] is recs):
                 _BOARD_GEN[0] += 1
-                hit = _BOARDS[sport] = (recs, core.Board(recs), _BOARD_GEN[0])
+                hit = (recs, core.Board(recs), _BOARD_GEN[0])
+                newest = workspace_books._PARSED.get(sport)
+                if newest is None or newest[1] is recs:     # a new body came in while this one was indexed: this caller uses it, nobody keeps it
+                    _BOARDS[sport] = hit
     return (hit[1], s, hit[2]) if gen else (hit[1], s)
+
+
+def held(sport):
+    """The core.Board in memory for a sport now, or None. Reads nothing: a caller that remembers this keeps no board alive itself."""
+    hit = _BOARDS.get(sport)
+    return hit[1] if hit else None
+
+
+def drop_old(sport, recs):
+    """workspace_books.records parsed a new body: an index over the records before it goes at once (150 MB and more on a big board), not
+    at the next reader here. The next board() indexes the new records."""
+    with _BOARDS_LOCK:
+        hit = _BOARDS.get(sport)
+        if hit and hit[0] is not recs:
+            _BOARDS.pop(sport, None)
 
 
 def _feeds_ok(snaps, now):

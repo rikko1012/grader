@@ -6779,6 +6779,10 @@ class Handler(BaseHTTPRequestHandler):
                 # lf-1222: daily totals of the /start page's own events (views, taps, Join clicks by position and plan). Totals only
                 import landing_funnel
                 return self.send(200, landing_funnel.admin_view())
+            if u.path == "/admin/community.json" and self.authed(q.get("token")):
+                # community-1223: counts and the slips members reported (no member ids); the owner removes and restores in the app
+                import community_slips
+                return self.send(200, community_slips.admin())
             if u.path == "/admin/whop_check" and self.authed(q.get("token")):
                 # read-only health of the member gate for NEW and existing members (no names, emails or tokens returned)
                 import requests as _rq

@@ -691,7 +691,8 @@
       ['Games', 'Match odds, game props and Auto-build.'],
       ['Players', 'Find and follow a player, even between games.'],
       window.ScoutDefense ? ['Defense', 'Opponent rankings: what each opponent allows for a stat, like-for-like only, from teams with enough completed games. Rank 1 allows the most.'] : null,
-      ['Community', 'See where tracked picks and the model differ.' +
+      /* community-1223: members' slips, when this account has them */
+      ['Community', (f.community_slips === true ? 'Slips members shared, with Grader\u2019s letter and chance as they were then. Add one to your slip, like it, copy its link, or report or hide it. Share to Community stands on your slip, on Auto-build results and on open tracked slips. Others see a made-up name unless you choose your first name. Most tracked lists where tracked picks and the model differ.' : 'See where tracked picks and the model differ.') +
         (f.onetime_room === true && cs2 ? ' When the owner has posted picks in the past 48 hours, the 1Time Room shows them with the numbers saved at posting.' : '')],
       ['Refine', 'Narrows the view with filters and ranges. Results use the exact line on Grader\u2019s side.'],
       viewBuild ? ['Build from view', 'Runs Auto-build on the lines in the view.'] : null,
@@ -769,7 +770,7 @@
       ['Bell', 'In the header: one list of what changed for you, each with Grader\u2019s number. Pick of the Day, your tracked picks as they settle, moved lines on your open picks, saved-view matches, new lines for starred players, and new batches of PrizePicks or Underdog lines that include a saved view or a starred player. Never a win, loss or money total.'],
       ['What\u2019s new', 'New features with their date, in the bell\u2019s second tab.'],
       ['Share', 'On a bell item, Share (Copy for Discord) copies the pick\u2019s saved numbers (line, side, letter, model estimate and forecast time) with a link to the prop.'],
-      ['Community', 'In More: What\u2019s new' + (discord ? ' and the Discord invite' : '') + '.'],
+      ['Community', 'In More: ' + (f.community_slips === true ? 'Community slips, ' : '') + 'What\u2019s new' + (discord ? ' and the Discord invite' : '') + '.'],
       pageTours ? ['?', 'Beside the bell: Tour this page walks through the page on screen, plus the full tour, What everything does and What\u2019s new.'] : null
     ])});
     S.push({id: 'more', h: 'More, account and help', show: true, html: dl([
