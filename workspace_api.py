@@ -2134,7 +2134,13 @@ def get_sport_lines(h, srv, q, member, scratch, name):
 
 def _comparison_body(h, sport, snap, body):
     # Keep separate quotes off all ordinary record, grade, card and slip indexes.
-    if not snap or not _v3_request(h) or os.getenv("SCOUT_RESEARCH_1220") == "0":
+    if not snap or not _v3_request(h):
+        return body
+    return _with_comparison(sport, snap, body)
+
+
+def _with_comparison(sport, snap, body):
+    if os.getenv("SCOUT_RESEARCH_1220") == "0":
         return body
     if sport in ("nba", "nfl") and not snap.get("exchange_on"):
         return body
@@ -2157,6 +2163,12 @@ def get_board(h, srv, q, member, scratch, name):
         if snap is None:
             return h.send(503, {"error": "board_unavailable"})
         return h.send_shared(("ws_board",), 200, _comparison_body(h, sport, snap, _held_body(sport, snap["body"], snap)), keep=60)
+    import workspace_ready
+    if sport in workspace_ready.SPORTS and workspace_ready.on() and _v3_request(h):   # speed-1222: the finished answer, kept ready
+        got = workspace_ready.answer(srv, sport, _league_board)
+        if got is None:
+            return h.send(503, {"error": "board_unavailable"})
+        return h.send_shared(("ws_board", sport), 200, got["body"], keep=60, **({"made": (got["etag"], got["br"])} if got["br"] else {}))
     snap = _adapter("lol").snapshot(srv) if sport == "lol" else _adapter(sport).snapshot(srv, sport)
     if sport in ("nba","nfl"):
         import workspace_listings
@@ -2168,6 +2180,18 @@ def get_board(h, srv, q, member, scratch, name):
     if snap is None:
         return h.send(503, {"error": "board_unavailable"})
     return h.send_shared(("ws_board", sport), 200, _comparison_body(h, sport, snap, _held_body(sport, snap["body"], snap)), keep=60)
+
+
+def _league_board(srv, sport):
+    """(board body, its snapshot, its listing view) of NBA / NFL as a v3 member gets it; (None, None, None) with no board. The same calls,
+    in the same order, as get_board's own path."""
+    import workspace_listings
+    snap = _adapter(sport).snapshot(srv, sport)
+    listing = workspace_listings.view(srv, sport, snap)
+    if not (listing or snap):
+        return None, None, None
+    body = _held_body(sport, (listing or snap)["body"], snap)
+    return (_with_comparison(sport, snap, body) if snap else body), snap, listing
 
 
 def _held_body(sport, body, snap):

@@ -255,22 +255,46 @@
     c.comparable = data?.comparable !== false && !(scope && c.r.market.period && scope !== c.r.market.period);
     c.scope = hist.scope_label || original.scope_label || (c.comparable ? c.period : fieldTitle(plain(data?.history_scope) || scope || ''));
   }
+  const researchQuery = e => String(new URLSearchParams({sport: e.sport, book: e.book, id: e.id, rev: e.revision}));
+  /* speed-1222 (SCOUT_FAST_PAGES): the tap sends this beside the card's own request (the server reads the same line for both, once).
+     One at a time; load() takes it only for exactly the same line and revision, and checks its answer as before. */
+  const send = window.fetch;
+  let asked = null;
+  function ask(r) {
+    if (window.scoutFast !== true || typeof send !== 'function') return;
+    const e = r && r.offer && r.market && r.player && r.event ? identity(r) : null;
+    if (!e || !Object.values(e).every(v => v != null && v !== '')) return;
+    const query = researchQuery(e);
+    if (asked && asked.query === query && Date.now() - asked.at < 10000) return;
+    if (asked) asked.controller.abort();
+    const controller = new AbortController(), mine = asked = {query, controller, at: Date.now()};
+    mine.answer = send.call(window, '/api/upgrade/player-research?' + query, {credentials: 'same-origin', cache: 'no-store', signal: controller.signal})
+      .then(res => { mine.received = Date.now(); return res; });
+    mine.answer.catch(() => { if (asked === mine) asked = null; });
+  }
+  document.addEventListener('scout-card-ask', e => { try { ask(e.detail.record); } catch (_) { /* load() asks itself */ } });
+  function taken(query) {
+    const a = asked;
+    if (!a || a.query !== query || Date.now() - a.at >= 10000) return null;
+    asked = null;
+    return a;
+  }
   async function load(c) {
     if (c.researchState === 'loading' || !selected(c)) return;
     const expected = identity(c.r);
     if (!c.fetch || !Object.values(expected).every(v => v != null && v !== '')) return;
-    const query = new URLSearchParams({sport: expected.sport, book: expected.book, id: expected.id, rev: expected.revision});
-    const controller = new AbortController();
+    const query = researchQuery(expected), early = taken(query);
+    const controller = early ? early.controller : new AbortController();
     c.controller = controller;
     c.researchState = 'loading';
     c.timer = setTimeout(() => controller.abort(), 15000);
     try {
-      const res = await c.fetch.call(window, '/api/upgrade/player-research?' + query, {
+      const res = early ? await early.answer : await c.fetch.call(window, '/api/upgrade/player-research?' + query, {
         credentials: 'same-origin', cache: 'no-store', signal: controller.signal
       });
       if (!res.ok) throw new Error('unavailable');
       const served = Date.parse(res.headers.get('X-Served-At') || '');
-      if (num(served)) c.timeOffset = served - Date.now();
+      if (num(served)) c.timeOffset = served - (early?.received || Date.now());
       const data = await res.json();
       if (!selected(c)) return;
       if (!data?.identity || !Object.entries(expected).every(([k, v]) => data.identity[k] === (v ?? null))

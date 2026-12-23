@@ -237,7 +237,7 @@
       R.doc = d; addDiscord();
       try { D.dispatchEvent(new CustomEvent('scout:bell-doc', {detail: d})); } catch (e) { /* old browser */ }   /* page-tours.js: video paths */
     });
-    if (D.querySelector('script[src="/upgrade/potd.js"]') && due('potd', soon ? 60000 : 300000)) get(H, 'potd', function (d) { R.potd = d; });
+    if (D.querySelector('script[src="/upgrade/potd.js"],script[src^="/upgrade/potd.js?v="]') && due('potd', soon ? 60000 : 300000)) get(H, 'potd', function (d) { R.potd = d; });
     if (due('mine', soon ? 120000 : 600000)) get(H, 'mine', function (d) { R.mine = d; });
     collect();
     paint();

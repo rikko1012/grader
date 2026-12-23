@@ -68,6 +68,7 @@ import plans                    # membership plans shown on the site (display on
 import reviews                  # member reviews (/reviews): its own SQLite file + photo store; never grades
 import ui_v3                    # v3 interface, SCOUT_UI_V3 / owner preview only (web/UI_V3.md); display only, off = nothing changes
 import landing_media            # home-hero-1222: the public pages' recording of the app, with byte ranges
+import asset_versions           # speed-1222: hash-named scripts and styles kept by the browser (SCOUT_ASSET_VERSIONS)
 import legal                    # legal-1210: /terms /privacy /contact (static public pages, always on)
 import ai_shield
 import seo                      # seo-1210: robots / sitemap / icons / sport pages / X-Robots-Tag (SCOUT_SEO; off = nothing changes)
@@ -512,6 +513,15 @@ def accepts_brotli(header):
             except ValueError:
                 return False
     return False
+
+
+def compress_br(body, ctype):
+    """(etag, brotli bytes or None) of a body, kept by nobody here: workspace_ready holds the copy it serves. The same ETag and the same
+    compressed bytes as encoded_br."""
+    etag = '"' + hashlib.blake2b(body, digest_size=12).hexdigest() + '"'
+    if brotli is None or not GZIP_MIN <= len(body) <= BROTLI_MAX:
+        return etag, None
+    return etag, brotli.compress(body, quality=BROTLI_FAST_Q if str(ctype).startswith("application/json") else BROTLI_PAGE_Q) or None
 
 
 def encoded_br(key, body, ctype, keep=60):
@@ -5965,15 +5975,16 @@ class Handler(BaseHTTPRequestHandler):
         themselves and the classic routes (/api/board, /api/lol/board) keep gzip (tests/test_qol_compression.py holds them to it)."""
         return self.path.startswith((UPGRADE_API, WORKSPACE_API, "/upgrade/", "/v3/"))
 
-    def send_shared(self, key, status, body, ctype="application/json", headers=None, keep=60):
+    def send_shared(self, key, status, body, ctype="application/json", headers=None, keep=60, made=None):
         """A shared member body (board, LoL board, moneylines, the pages) with its once-made ETag and gzip copy:
         If-None-Match on the same body -> 304, Accept-Encoding gzip -> the compressed copy, Cache-Control private, no-cache.
-        Anything that is not a 200 body goes through send() unchanged (no-store)."""
+        Anything that is not a 200 body goes through send() unchanged (no-store).
+        made (speed-1222): this body's (etag, brotli bytes), already made in the background."""
         if status != 200 or not isinstance(body, bytes):
             return self.send(status, body, ctype, headers)
         accept = self.headers.get("Accept-Encoding")
         if brotli is not None and self._br_body() and fast_pages_on() and accepts_brotli(accept) and str(ctype).lower().startswith(_GZIP_TYPES):
-            etag, gz = encoded_br(key, body, ctype, keep)
+            etag, gz = made or encoded_br(key, body, ctype, keep)
             coding = "br"
         else:
             etag, gz = encoded(key, body, keep)
@@ -6159,7 +6170,8 @@ class Handler(BaseHTTPRequestHandler):
                 status,body=shared(key,record_read,ttl=300)
                 return self.send_shared(key,status,body,keep=300)
             if u.path == "/scout-ui.css":
-                return self.send_shared(("asset", "scout-ui"), 200, web_file("scout-ui.css"), "text/css; charset=utf-8", keep=600)
+                return self.send_shared(("asset", "scout-ui"), 200, web_file("scout-ui.css"), "text/css; charset=utf-8",
+                                        self._long_lived(u, q, "scout-ui.css"), keep=600)
             if u.path.startswith(("/v3/", ui_v3.PREVIEW)) and self._v3_route(u, q):   # v3 (web/UI_V3.md): False = not sent, so
                 return                                                              # off / not the owner = the unknown-route answer below
             if u.path.startswith("/img/") and self._img_route(u, q):                       # v3 card pictures (img_cache.py): v3 off =
@@ -6231,15 +6243,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.redirect("/#all-sports", cookies=(f"{UI_NEXT_COOKIE}={want}; Max-Age=7776000; Path=/; SameSite=Lax{secure}",))
             if u.path in UPGRADE_ROUTES and self._upgrade_on(q):        # not allowed = the unknown-route answer below
                 name, ctype = UPGRADE_ROUTES[u.path]
-                return self.send_shared(("upgrade", name), 200, web_file(name), ctype, headers={"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
+                # speed-1222: a name made from these very bytes is kept for good; any other ask gets the copy that is refreshed behind the page
+                return self.send_shared(("upgrade", name), 200, web_file(name), ctype, self._long_lived(u, q, name) or {"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
             if u.path == UI_TOKENS_ROUTE and ui_tokens_on() and self._upgrade_on(q):    # SCOUT_UI_TOKENS only
                 return self.send_shared(("upgrade", "upgrade-tokens.css"), 200, web_file("upgrade-tokens.css"), "text/css; charset=utf-8", headers={"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
             if u.path == PICKEM_EV_ROUTE and os.environ.get("SCOUT_PICKEM_EV", "").strip() == "1" and self._upgrade_on(q):
-                return self.send_shared(("upgrade", "upgrade-ev.js"), 200, web_file("upgrade-ev.js"), "text/javascript; charset=utf-8", headers={"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
+                return self.send_shared(("upgrade", "upgrade-ev.js"), 200, web_file("upgrade-ev.js"), "text/javascript; charset=utf-8",
+                                        self._long_lived(u, q, "upgrade-ev.js") or {"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
             if u.path == POTD_ROUTE and potd_on() and self._upgrade_on(q):      # potd-1: off = the unknown-route answer below
-                return self.send_shared(("upgrade", "upgrade-potd.js"), 200, web_file("upgrade-potd.js"), "text/javascript; charset=utf-8", headers={"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
+                return self.send_shared(("upgrade", "upgrade-potd.js"), 200, web_file("upgrade-potd.js"), "text/javascript; charset=utf-8",
+                                        self._long_lived(u, q, "upgrade-potd.js") or {"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
             if u.path == REVIEW_ASK_ROUTE and review_ask_on() and self._upgrade_on(q):    # ra-1210: off = the unknown-route answer below
-                return self.send_shared(("upgrade", "upgrade-review-ask.js"), 200, web_file("upgrade-review-ask.js"), "text/javascript; charset=utf-8", headers={"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
+                return self.send_shared(("upgrade", "upgrade-review-ask.js"), 200, web_file("upgrade-review-ask.js"), "text/javascript; charset=utf-8",
+                                        self._long_lived(u, q, "upgrade-review-ask.js") or {"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
             if u.path.startswith(UPGRADE_API) and self._upgrade_on(q):
                 return self._workspace_api("GET", u.path, q, prefix=UPGRADE_API)
             if u.path in ("/", "/index.html"):
@@ -7891,7 +7907,12 @@ class Handler(BaseHTTPRequestHandler):
         """-> (key, 200, body) for send_shared: unchanged when v3 is off; else the v3 copy under its own cache key."""
         if not self._v3_on():
             return key, 200, body
-        return key + ("v3",), 200, ui_v3.page(body, name)
+        key, body = asset_versions.page(sys.modules[__name__], key + ("v3",), ui_v3.page(body, name))    # speed-1222
+        return key, 200, body
+
+    def _long_lived(self, u, q, file):
+        """speed-1222 (SCOUT_ASSET_VERSIONS): the headers of a file asked for by the hash of its own bytes; None = as before."""
+        return asset_versions.headers(u.path, web_file(file) if isinstance(file, str) else file, q.get("v")) if q.get("v") else None
 
     def _v3_owner(self, q):
         """Who may turn the v3 preview on: the owner by the admin token (?token= / X-Admin-Token) or on the SPORTS_UI_ALLOW list, the
@@ -7942,7 +7963,7 @@ class Handler(BaseHTTPRequestHandler):
             cc = ("public, max-age=604800, immutable"
                   if u.path.startswith(("/v3/font/", "/v3/art/", "/v3/photo/"))
                   else "public, max-age=120, stale-while-revalidate=86400")
-            self.send_shared(key, 200, body, ctype, headers={"Cache-Control": cc}, keep=600)
+            self.send_shared(key, 200, body, ctype, self._long_lived(u, q, body) or {"Cache-Control": cc}, keep=600)
             return True
         if u.path == ui_v3.PREVIEW + "/landing" and self._v3_on():       # the signed-out page in v3, for the owner to look at
             self.send_shared(("page", "landing", "v3"), 200, landing_v3_page(), "text/html; charset=utf-8", keep=600)
@@ -8308,6 +8329,9 @@ if __name__ == "__main__":
     if os.environ.get("SCOUT_RESEARCH_1220") != "0" and ui_v3.ui_v3_default():
         threading.Thread(target=__import__("research_index").run, args=(sys.modules[__name__],),
                          daemon=True, name="research-index").start()
+    # speed-1222 (SCOUT_BOARD_READY): the NBA / NFL answers members asked for lately stay made in the background (idle otherwise)
+    threading.Thread(target=__import__("workspace_ready").warm_forever, args=(sys.modules[__name__], __import__("workspace_api")._league_board),
+                     daemon=True, name="board-ready-warm").start()
     threading.Thread(target=__import__("workspace_api").autobuild_warm_forever, args=(sys.modules[__name__],), daemon=True, name="autobuild-warm").start()
     # potd-1 (SCOUT_POTD): the Pick of the Day pass - chooses, freezes and settles each sport's POTD from the boards' own snapshots,
     # every few minutes, never on a member request (the route reads the frozen store only). Off = the thread idles.
