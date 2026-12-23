@@ -238,3 +238,40 @@ def test_roster_time_needs_role_and_stand_in_and_the_latest_unbroken_run():
                       {'observed_at': '2026-12-03T02:00:00+00:00', 'lineup': swapped}]
     di.apply_snapshot(g)
     assert g['roster_source'] == 'series_players'             # the latest snapshot is not this lineup: unverified
+
+@pytest.mark.parametrize("book,key,name,dltv,account,official", [
+    ("prizepicks", "375635", "panto", 12991, 108958769, "Pantomem"),
+    ("underdog", "7ec83db8-07ba-4c90-a9a8-f1cdd56f4cf7", "Aidar", 42573, 188351504, "Aid"),
+])
+def test_registered_pro_name_proves_card_alias_only_with_account_and_platform(book, key, name, dltv, account, official):
+    import dota_history
+    f = fixture()
+    f['players'][0].update(player_id=dltv, steam_id=account, nickname=official, current_nickname=official)
+    s = state(name, platform=book, pid=key, sid='x')
+    con = di.aliases_db()
+    try:
+        assert di.resolve([state(name, platform=book, pid='wrong', sid='x')], [f], con)['x']['status'] == 'unmatched'
+        f['players'][0]['steam_id'] = account + 1
+        assert di.resolve([s], [f], con)['x']['status'] == 'unmatched'
+        assert not di.current_aliases(con, book)
+        f['players'][0]['steam_id'] = account
+        r = di.resolve([s], [f], con)['x']
+        assert r['tier'] == 'registered_pro_name' and r['dltv_player_id'] == dltv
+        assert dota_history.verified_aliases({(book, key)}) == {(book, key): dltv}
+        di.add_event(con, book, 'player', key, dltv, 'revoked', {})
+        assert di.resolve([s], [f], con)['x']['status'] == 'conflict'
+        assert dota_history.verified_aliases({(book, key)}) == {(book, key): None}
+    finally:
+        con.close()
+
+
+def test_registered_pro_name_can_complete_but_never_inflate_roster_core():
+    f = fixture()
+    f['players'][0].update(player_id=42573, steam_id=188351504, nickname='Aid', current_nickname='Aid')
+    named = state('Aidar', team='OG Academy', pid='7ec83db8-07ba-4c90-a9a8-f1cdd56f4cf7', sid='x')
+    rows = [named, state('Aid', team='OG Academy', pid='other'), state('ceb', team='OG Academy', pid='ceb')]
+    assert di.resolve(rows, [f])['x']['reason'] == 'no_dltv_series'
+    rows[1] = state('Topson', team='OG Academy', pid='topson')
+    assert di.resolve(rows, [f])['x']['team_basis'] == 'roster_core_3'
+    f['players'][1]['nickname'] = 'Aidar'
+    assert di.resolve(rows, [f])['x']['reason'] == 'registered_name_disagrees'

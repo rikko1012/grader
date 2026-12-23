@@ -19,7 +19,8 @@ Proof chain for one platform offer (all names compared after dota_history.norm_n
   3. Player -> DLTV player: a stored, non-revoked, non-conflicted alias for the platform's stable player id is used first and
      re-checked against that side's lineup in that series. Without an alias: exactly one lineup player of that side whose
      current nickname equals the platform name ('current_nickname'); else exactly one whose past DLTV nicknames include it
-     ('dltv_name_history'). Name similarity never matches.
+     ('dltv_name_history'); else an exact registered pro name verified for the platform id and Steam account.
+     Name similarity never matches.
 Every uniquely resolved event appends 'proven' team / event aliases for its stable ids (kinds 'team', 'event'; players 'player').
 Ambiguous at any step = unmatched, counted, never guessed. A name chain that proves a DIFFERENT DLTV player than the stored alias, or two platform players mapping to one DLTV player = unmatched + a 'conflict' event. An aliased player who is
 simply absent from this lineup (benched, stand-in) is unmatched for that offer only; the alias is kept.
@@ -70,13 +71,14 @@ def load_fixtures(con, horizon_days=7, limit=4000):
     Read-only; optional tables and columns are detected and skipped cleanly."""
     with con.cursor() as cur:
         stand = _has(cur, 'series_players', 'stand_in')
+        steam = _has(cur, 'players', 'steam_id')
         snaps = _has(cur, 'series_lineup_snapshots')
         listed = _has(cur, 'listed_matches')
         start = 'COALESCE(l.scheduled_at,s.started_at)' if listed else 's.started_at'
         join = ' LEFT JOIN dota.listed_matches l USING(series_id)' if listed else ''
         fmt = 'l.format' if listed else 'NULL'
         cur.execute(f'''SELECT s.series_id,{start},s.started_at,s.scraped_at,s.best_of,{fmt},s.team1_id,s.team1_name,s.team2_id,
-            s.team2_name,p.player_id,p.nickname,p.team_id,p.role,{'p.stand_in' if stand else 'NULL'},pl.nickname
+            s.team2_name,p.player_id,p.nickname,p.team_id,p.role,{'p.stand_in' if stand else 'NULL'},pl.nickname,{'pl.steam_id' if steam else 'NULL'}
             FROM dota.series s JOIN dota.series_players p USING(series_id){join}
             LEFT JOIN dota.players pl ON pl.player_id=p.player_id
             WHERE s.status='upcoming' AND {start}>now() AND {start}<now()+interval '{int(horizon_days)} days'
@@ -86,14 +88,14 @@ def load_fixtures(con, horizon_days=7, limit=4000):
             raise ValueError('fixture budget exceeded')
         read_at = datetime.now(timezone.utc).isoformat()
         fixtures = {}
-        for (sid, start_at, s_start, scraped, best_of, fmt_, t1, t1n, t2, t2n, pid, nick, tid, role, stand_in, cur_nick) in rows:
+        for (sid, start_at, s_start, scraped, best_of, fmt_, t1, t1n, t2, t2n, pid, nick, tid, role, stand_in, cur_nick, steam_id) in rows:
             f = fixtures.setdefault(sid, {'series_id': sid, 'started_at': ts(start_at).isoformat(),
                                           'series_started_at': ts(s_start).isoformat() if s_start else None,
                                           'observed_at': ts(scraped).isoformat() if scraped else None,
                                           'best_of': best_of or _parse_format(fmt_), 'teams': {1: t1, 2: t2},
                                           'team_names': {1: t1n, 2: t2n}, 'players': [], 'read_at': read_at,
                                           'roster_source': 'series_players', 'roster_basis': 'series.scraped_at (mutable upper bound)'})
-            f['players'].append({'player_id': pid, 'nickname': nick, 'current_nickname': cur_nick, 'team_id': tid,
+            f['players'].append({'player_id': pid, 'nickname': nick, 'current_nickname': cur_nick, 'team_id': tid, 'steam_id': steam_id,
                                  'role': role, 'stand_in': stand_in})
         team_ids = {t for f in fixtures.values() for t in f['teams'].values() if t is not None}
         teams = {}
@@ -202,6 +204,26 @@ def platform_team_key(state):
     return str(ids['ud_team_id']) if ids.get('ud_team_id') not in (None, '') else None
 
 
+# Profile.name (registered pro name, NEVER mutable personaname), verified 2026-12-23
+# against https://api.opendota.com/api/players/{account_id} and the DLTV lineup.
+# A platform id alone is insufficient. Recheck the exact name, DLTV id and account
+# on the actual team at fixture resolution, then journal via the normal proof chain.
+# No external calls in the worker or card path.
+PRO_NAMES = {
+    ('prizepicks', '375635', 'panto'): (12991, 108958769),
+    ('underdog', '7ec83db8-07ba-4c90-a9a8-f1cdd56f4cf7', 'aidar'): (42573, 188351504),
+}
+
+
+def _pro_name(s, lineup):
+    proof = PRO_NAMES.get((s['platform'], platform_player_key(s), norm(s['player'])))
+    if not proof:
+        return None
+    pid, account = proof
+    hits = [p for p in lineup if p['player_id'] == pid and str(p.get('steam_id')) == str(account)]
+    return hits[0] if len(hits) == 1 else None
+
+
 def _side_of_team(name, listed, f):
     """(side, basis) for one platform team inside fixture f, or (None, reason)."""
     n = norm(name)
@@ -269,7 +291,15 @@ def resolve_events(states, fixtures, aliases=None):
         window = [f for f in fixtures if abs((ts(f['started_at']) - start).total_seconds()) <= SERIES_WINDOW_S]
 
         def sides_in(f):
-            return {n: _side_with_alias(n, listed[norm(n)], f, talias.get(tkey[n], False) if tkey[n] else False) for n in names}
+            # Use a verified nickname in place of the platform spelling, never
+            # in addition to it. One player cannot supply two roster-core hits.
+            candidates = {n: listed[norm(n)].copy() for n in names}
+            for r in rows:
+                p = _pro_name(r, f['players'])
+                if p and r['team'] in candidates and p.get('nickname'):
+                    candidates[r['team']].discard(norm(r['player']))
+                    candidates[r['team']].add(norm(p['nickname']))
+            return {n: _side_with_alias(n, candidates[n], f, talias.get(tkey[n], False) if tkey[n] else False) for n in names}
         base = {'team_keys': tkey, 'event_key': ekey}
         if ealias is None:
             out[key] = {'fixture': None, 'reason': 'event_alias_conflicted'}
@@ -357,12 +387,15 @@ def resolve(states, fixtures, con=None):
         n = norm(s['player'])
         current = [p for p in lineup if n and n in {norm(p['nickname']), norm(p.get('current_nickname'))}]
         past = [p for p in lineup if n and n in set(p.get('past_nicknames') or ())]
+        pro = _pro_name(s, lineup)
         if len(current) == 1:
             by_name, tier = current[0], 'current_nickname'
         elif len(current) > 1:
             by_name, tier = None, 'two_lineup_players_same_name'
         elif len(past) == 1:
             by_name, tier = past[0], 'dltv_name_history'
+        elif not past and pro:
+            by_name, tier = pro, 'registered_pro_name'
         else:
             by_name, tier = None, 'ambiguous_name_history' if len(past) > 1 else 'name_not_in_lineup'
         key = platform_player_key(s)
@@ -371,6 +404,9 @@ def resolve(states, fixtures, con=None):
         alias = (aliases.get(s['platform']) or {}).get(key, False)
         base = {'fixture': f, 'dltv_team_id': team_id, 'team_basis': basis, 'platform_player_key': key,
                 'series_id': f['series_id'], 'event_basis': ev['basis']}
+        if pro and (by_name is None or by_name['player_id'] != pro['player_id']):
+            out[sid] = {**base, 'status': 'conflict', 'reason': 'registered_name_disagrees'}
+            continue
         if alias is None:                                   # a conflicted / revoked alias: never guessed again by name
             out[sid] = {**base, 'status': 'conflict', 'reason': 'alias_conflicted_or_revoked'}
             continue
