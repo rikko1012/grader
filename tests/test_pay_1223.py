@@ -158,6 +158,22 @@ def test_the_price_is_written_beside_the_form_for_the_moment_of_the_press():
         assert words(line) == plans.price_text(plans.get(key)) + " plus any tax"
 
 
+def test_a_member_whose_plan_runs_gets_the_board_and_no_second_form(site):
+    who = {"good-in": True, "good-out": False}
+    site.setattr(whop_auth, "enabled", lambda: True)
+    site.setattr(whop_auth, "session", lambda v: {"user": v[5:], "name": "Tester", "ok": who[v]} if v in who else None)
+    form = page("/pay?plan=yearly")[1]
+    assert "cdn.whop.com/elements" in form and page("/pay?plan=yearly", Cookie="cs2s=good-out")[1] == form == page("/pay?plan=yearly", Cookie="cs2s=old")[1]
+    for ua in ({}, {"User-Agent": APP_UA}):
+        h, html = page("/pay?plan=yearly&from=app", Cookie="cs2s=good-in", **ua)
+        assert re.findall(r'data-end="(\w+)"', html) == ["member"] and "You already have Prop Grader." in words(html)
+        assert "<script" not in html and "cdn.whop.com" not in html and "plan_" not in html and "Tester" not in html     # nothing to pay with, and nobody's name
+        links = [(re.sub(r"<[^>]+>", "", label), href) for href, label in re.findall(r'<a class="(?:cta|alt)" href="([^"]+)">(.*?)</a>', html)]
+        assert links == [("Open your board", "/#/board"), ("See your plan on Whop", pay.MEMBERSHIPS)]
+        assert hdr(h, "Cache-Control") == ["no-store"]                                       # so no copy of it can reach somebody else
+    assert "You’re in." in page("/pay/done?status=succeeded", Cookie="cs2s=good-in")[1]      # the way back keeps its own words
+
+
 # ---------------------------------------------------------------------------------------------------- headers
 def test_the_headers_of_the_pay_page():
     h, html = page("/pay?plan=weekly")
@@ -502,6 +518,23 @@ def test_paid_on_the_page_reads_the_same_as_the_way_back(browser, env):
     assert p.locator("#in").inner_text() == here and here.split("\n")[0] == "You’re in."
     assert p.locator("body").inner_text().split() == shown                     # nothing else on it either: one sign-in, no word about a card
     assert p.get_by_role("link", name="Sign in with Whop").get_attribute("href") == pay.LOGIN
+    v.quiet()
+
+
+def test_whoever_paid_never_finds_an_empty_form_by_going_back_or_reloading(browser, env):
+    v = Visit(browser, env, "/pay?plan=weekly")
+    p = v.state("form")
+    p.evaluate("window.__whop.forms[0].done({result: 'payment', paymentId: 'pay_1'})")
+    v.state("done")
+    p.reload()
+    v.state("done")
+    assert p.locator("#in h1").inner_text() == "You’re in." and p.locator("#buy").is_hidden() and v.forms() == []
+    p.goto(env.base + "/pay/done?plan=weekly&status=succeeded&payment=pay_abcdef1")          # what Whop's script does next
+    p.go_back()
+    v.state("done")
+    assert p.locator("#in h1").inner_text() == "You’re in." and v.forms() == []
+    p.goto(env.base + "/pay?plan=monthly")                                                   # asked for anew: the form
+    v.state("form")
     v.quiet()
 
 

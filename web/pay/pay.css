@@ -104,7 +104,7 @@ footer a{display:inline-flex;align-items:center;min-height:44px;padding:0 9px;co
 /* ---------------------------------------------------------------- how it ended */
 :is(#in,#bank){flex:1;display:flex;flex-direction:column;justify-content:center;padding-bottom:8vh}
 .end{--glow:48,156,255;text-align:center}
-.end[data-end=succeeded]{--glow:30,214,122}
+.end:is([data-end=succeeded],[data-end=member]){--glow:30,214,122}
 .end[data-end=failed]{--glow:236,150,40}
 .tag{position:relative;height:56px;display:grid;place-items:center}
 .tag::before{top:28px;height:460px;opacity:.72;background:radial-gradient(450px 228px at 50% 0,rgba(var(--glow),.6),transparent 72%),linear-gradient(to bottom,rgba(var(--glow),.34),rgba(var(--glow),.12) 30%,transparent 72%)}
@@ -112,7 +112,7 @@ footer a{display:inline-flex;align-items:center;min-height:44px;padding:0 9px;co
 .tag span{position:relative;z-index:1;width:72px;height:50px;border-radius:15px;display:grid;place-items:center;background:#fff;color:var(--ink);box-shadow:0 12px 30px rgba(0,0,0,.5);animation:land .5s cubic-bezier(.2,1.3,.4,1) both}
 .tag svg{width:28px;height:28px;stroke-width:2.8}
 [data-state=done] :is(header .link,footer p:not(:has(a))){display:none}      /* the words have their own sign-in, and there is no card any more: the same screen as /pay/done */
-[data-end=succeeded] .tag span{background:var(--good);color:#04160c}
+:is([data-end=succeeded],[data-end=member]) .tag span{background:var(--good);color:#04160c}
 @keyframes land{from{opacity:0;transform:translateY(-16px) scale(.86)}}
 .end h1{margin-top:22px;padding:0 var(--pad);font-size:29px;line-height:35px}
 .end p{max-width:370px;margin:9px auto 0;padding:0 var(--pad);color:rgba(255,255,255,.78);font:400 15.5px/22px var(--body);text-wrap:balance}

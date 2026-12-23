@@ -6,7 +6,8 @@
 Nobody gets in here. Whoever paid signs in with Whop (/auth/login), and whop_auth asks Whop itself, as before. The words name the email
 they paid with: the form asks for nothing else, and Whop finds or makes the buyer's account by it. The address of
 /pay/done only picks the words: nothing in it is trusted, stored or printed back. Card details go to Whop's own frames and never reach
-this server. The pages are the same bytes for everybody, built once: no account, session or price API is read.
+this server. The pages are the same bytes for everybody, built once: no account or price API is read. One thing is asked before the form
+goes out: a visitor who is signed in and whose plan runs gets the way to the board instead, so nobody pays for a second plan by mistake.
 
 SCOUT_PAY=0 takes both pages away (404). The iPhone app's plan step asks on() before it offers this page.
 """
@@ -25,7 +26,7 @@ import iphone_welcome
 import plans
 
 PATHS = ("/pay", "/pay/done")
-LOGIN = "/auth/login?next=%2F%23%2Fboard"
+LOGIN, BOARD = "/auth/login?next=%2F%23%2Fboard", "/#/board"
 MEMBERSHIPS = "https://whop.com/@me/settings/memberships"        # the buyer's own page, as Whop's docs give it
 SHORT = {"week": "/wk", "month": "/mo", "year": "/yr"}
 ELSEWHERE = {"app": "Finish in your browser"}                     # the app hands every other site to the phone's own browser, Safari or not
@@ -55,7 +56,7 @@ PERMISSIONS = ('geolocation=(), microphone=(), camera=(), payment=(self "https:/
 
 _LOCK = threading.Lock()
 _PAYMENT = re.compile(r"pay_[A-Za-z0-9]{6,64}\Z")
-_ICONS = {"succeeded": '<path d="m5 12.500 4.500 4.500L19 7.500"/>', "pending": '<path d="M12 6.500V12l3.500 2.500"/><circle cx="12" cy="12" r="8.500"/>',
+_ICONS = {"succeeded": '<path d="m5 12.500 4.500 4.500L19 7.500"/>', "member": '<path d="m5 12.500 4.500 4.500L19 7.500"/>', "pending": '<path d="M12 6.500V12l3.500 2.500"/><circle cx="12" cy="12" r="8.500"/>',
           "failed": '<path d="M12 6.500v6.500M12 17v.1"/>', "canceled": '<path d="m7 7 10 10M17 7 7 17"/>',
           "confirm": '<rect x="6" y="11" width="12" height="8.500" rx="2.500"/><path d="M8.500 11V8.300a3.500 3.500 0 0 1 7 0V11"/>',
           "unknown": '<path d="M9.200 9.300a2.900 2.900 0 1 1 4 2.700c-.8.4-1.200.9-1.200 1.800M12 17.200v.1"/>'}
@@ -124,6 +125,8 @@ def panel(state, plan, where) -> str:
                         [(ELSEWHERE["app"], url, OUT), signin]),
             "unknown": ("Did you finish paying?", "If you did, sign in with the email you paid with. If not, go back to the form.",
                         [signin, ("Back to the form", _own(plan, where), "")]),
+            "member": ("You already have Prop Grader.", "Your plan is running, so there is nothing to pay here.",
+                       [("Open your board", BOARD, ""), ("See your plan on Whop", MEMBERSHIPS, OUT)]),
         }[state]
     title, text = title.replace("'", "’"), text.replace("'", "’")
     acts = "".join(f'<a class="{"cta" if i == 0 else "alt"}" href="{href}">{label}{icon}</a>' for i, (label, href, icon) in enumerate(links))
@@ -202,6 +205,8 @@ def _only_policy(handler, ours):
 def handle_get(handler, srv, path, q):
     where, plan = place(handler.headers.get("User-Agent"), q.get("from")), plan_key(q.get("plan"))
     state = outcome(q.get("status"), q.get("payment")) if path == "/pay/done" else None
+    if path == "/pay" and (handler.member() or {}).get("ok"):     # the words alone, on the page that has no form and no script
+        path, state = "/pay/done", "member"
     names = (*FILES[path], *(v[0] for v in INLINE.values()))
     with _LOCK:                                                   # 700 people at once: each page is built once, then only read
         body, headers = _render(path, plan, where, state, tuple((n, srv.web_file(n)) for n in names), json.dumps(_plan_rows()))

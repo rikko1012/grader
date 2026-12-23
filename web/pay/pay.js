@@ -98,7 +98,11 @@
     scrollTo(0, 0);
     $(panel + ' h1').focus({preventScroll: true});
   }
-  function done(r) { if (r && r.result === 'payment') end('#in'); }   // words only: Whop itself says who has paid when they sign in
+  function done(r) {                                                  // words only: Whop itself says who has paid when they sign in
+    if (!r || r.result !== 'payment') return;
+    history.replaceState({pgPaid: true}, '');                         // Back or a reload brings this page again: the same words, never an empty form to pay twice
+    end('#in');
+  }
 
   /* Inside our iPhone app a bank's own page cannot open: Whop's script asks for it with location.assign, and the app drops that. So the
      address goes onto a button of ours, because a real tap on a link of ours opens the phone's browser. (iOS 26.2 and later; the line under
@@ -130,5 +134,5 @@
   $('#again').addEventListener('click', open);
   new IntersectionObserver(([e]) => document.body.toggleAttribute('data-tag', e.intersectionRatio === 1), {threshold: [0, 1]}).observe($('#price'));   // the line at the foot rests while the tag itself is in sight
   paint();
-  open();
+  history.state && history.state.pgPaid ? end('#in') : open();
 })();
