@@ -108,6 +108,7 @@
   V.bookLinesHeld = function (r, d, at) {
     var prop = propOf(r), key = r.sport + '|' + prop, e = DOCS[key];
     if (!isDoc(d) || d.prop !== prop || d.sport !== r.sport || e && (e.busy || e.at >= at)) return;
+    if (d.again > 0) at += d.again * 1000 - FRESH;      /* made from a copy a few minutes old: shown as the card opens, and read again then */
     delete DOCS[key];
     DOCS[key] = {doc: d, at: at, tried: at, busy: false, fail: false};
     var keys = Object.keys(DOCS), open = shown && shown.sport + '|' + propOf(shown);
@@ -119,7 +120,14 @@
     if (e.doc && Date.now() - e.at < FRESH) return e;
     e.busy = true; e.tried = Date.now();
     model.api('card-lines?sport=' + encodeURIComponent(sport) + '&prop=' + encodeURIComponent(prop)).then(function (d) {
-      if (isDoc(d)) { e.doc = d; e.at = Date.now(); e.fail = false; } else e.fail = true;
+      if (isDoc(d)) {
+        e.doc = d; e.at = Date.now(); e.fail = false;
+        if (!(d.again > 0)) e.asks = 0;
+        else if ((e.asks = (e.asks || 0) + 1) < 5) {      /* a copy from a few minutes ago: the newest one is seconds away */
+          e.at = e.tried = Date.now() - FRESH + d.again * 1000;
+          setTimeout(function () { var card = document.getElementById('hub-card'); if (redraw && card && !card.hidden) redraw(); }, d.again * 1000 + 40);
+        }
+      } else e.fail = true;
     }, function () { e.fail = true; }).then(function () {      /* the last answer stays until its own quotes expire */
       e.busy = false;
       var keys = Object.keys(DOCS);

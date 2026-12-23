@@ -608,3 +608,37 @@ def test_making_and_sending_copies_writes_no_row_in_any_database(env):  # noqa: 
     assert cr.step(server, sleep=lambda s: None)
     assert batch(env, keys)[0] == 200
     assert rows() == before
+
+
+# ---- beside main's kept lines and pulled app lines (ready-1223, fresh-1223)
+def test_the_early_block_is_cut_from_the_one_kept_index_and_never_waits_for_the_next(env, monkeypatch):  # noqa: F811
+    import card_books
+    key = cards(env, "nba", 1)[0]
+    make([key])
+    assert "again" not in json.loads(cr._STORE.get(key)["books"]["piece"].raw())
+    idx, at = card_books._IDX["nba"]
+    monkeypatch.setattr(card_books, "prepare", lambda *a, **k: True)                    # the next index is still being made
+    monkeypatch.setattr(card_books, "index", lambda *a: pytest.fail("the early copy waited for an index of its own"))
+    card_books._IDX["nba"] = (idx, at - 120)
+    cr._books(server, "nba", cr._STORE.get(key))
+    assert json.loads(cr._STORE.get(key)["books"]["piece"].raw())["again"] == card_books.AGAIN_S          # the page reads it once more
+
+
+def test_a_changed_payout_a_pulled_line_and_a_new_listing_time_reach_the_early_copy(env, monkeypatch):  # noqa: F811
+    import workspace_listings as wl
+    key = next(k for k in cards(env, "nba", 40) if k[1] == "underdog")
+    assert make([key])[0] in ("ok", "settled")
+    same, clocked = cr.signature(*key)[:2]
+    row, now, base = key[1:], time.time(), dict(wl.LIVE.get("nba") or {}, at=time.time(), omit=set(), payouts={}, again={})
+    monkeypatch.setitem(wl.LIVE, "nba", dict(base, again={row: now + 5}))
+    got = cr.signature(*key)
+    assert got[0] == same and got[1] != clocked and cr.ready(key)                       # listed again: the copy stands and is renewed soon
+    monkeypatch.setitem(wl.LIVE, "nba", dict(base, omit={row}))
+    assert cr.signature(*key)[0] != same and not cr.ready(key)
+    monkeypatch.setitem(wl.LIVE, "nba", dict(base, again={row: now + 5}, payouts={row: (0.91, 1.07)}))
+    assert cr.signature(*key)[0] != same and not cr.ready(key)
+    with server._RG:
+        server._RESULTS.clear()                                                         # the line's own shared answer ran out
+    assert make([key])[0] in ("ok", "settled")                                          # and is not held back as "from an older board"
+    offer = json.loads(batch(env, [key])[1])["cards"][cr.name_of(key)]["record"]["offer"]
+    assert (offer["over"]["payout"], offer["under"]["payout"]) == (0.91, 1.07)

@@ -253,6 +253,16 @@ def _current(sport, rid, now):
     return dict(s), sport                             # CS2 and LoL publish by replacing fields of one mapping: one whole board, not a mix
 
 
+def _listed(sport, book, rid):
+    """What the app's newest list says about an NBA / NFL board row since the full board (fresh-1223): taken down, the payout it shows now,
+    and when it was listed last. GET line prints the last two."""
+    if sport not in ("nba", "nfl") or rid.startswith("i-"):
+        return (False, None, None)
+    import workspace_listings as wl
+    at = wl.confirmed(sport, book, rid)
+    return wl.gone(sport, book, rid), at and wl.payout(sport, book, rid), at and int(at)
+
+
 def signature(sport, book, rid, now=None):
     """(hash of the row as a member sees it now, the same with its read clocks, its start) or None: not on a current board in memory.
     Worked out once per row and published board, however many phones ask."""
@@ -267,7 +277,7 @@ def signature(sport, book, rid, now=None):
     kept = _SIGS.get(slot)
     if kept is None or kept[0] != cut:
         kept = _SIGS[slot] = (cut, {})
-    k = (book, rid)
+    k = (book, rid) + _listed(sport, book, rid)
     if k in kept[1]:
         return kept[1][k]
     got = _read_row(sport, book, rid, s)
@@ -275,7 +285,7 @@ def signature(sport, book, rid, now=None):
         return None
     rec, others, more = got
     event = rec.get("event") or {}
-    out = (_hash(_bare(rec), _bare(others), more, cut[2], cut[3]), _hash(rec, others), _epoch(event.get("lock_utc") or event.get("start_utc")))
+    out = (_hash(_bare(rec), _bare(others), more, cut[2], cut[3], k[2:4]), _hash(rec, others, k[4:]), _epoch(event.get("lock_utc") or event.get("start_utc")))
     kept[1][k] = out
     return out
 
@@ -413,7 +423,12 @@ def _is_now(srv, api, sport, book, rid, doc):
         return [r["offer"]["line"], r["offer"]["over"], r["offer"]["under"], sc.get("p_side"), sc.get("grade")]
     now = {i: side(bk, i) for bk, i in s["props"].get((x["e"], x["pkey"], x["st"], x["scope"]), []) if (bk, i) in s["index"]}
     then = {b["row_id"]: [b["line"], b["over"], b["under"], b["p_side"], b["grade"]] for b in doc.get("books") or []}
-    if face(doc.get("record") or {}) == face(grade_every.member_row(sport, _rec(x))) and now == then:
+    import workspace_listings
+    here = workspace_listings.confirm(sport, book, rid, {"record": grade_every.member_row(sport, _rec(x)), "books": [{"row_id": rid}]})
+    own = here["books"][0]
+    if rid in now and "over" in own:                  # the payout the app shows now, as the card prints it
+        now[rid][1:3] = own["over"], own["under"]
+    if face(doc.get("record") or {}) == face(here["record"]) and now == then:
         return True
     import self_audit                                 # a held line's card is scrubbed, so it differs from its row: its age decides
     import dfs_platforms
@@ -561,9 +576,10 @@ def _books(srv, sport, e):
     if not card_books.on() or not _may_build(srv, sport):
         return
     try:
-        if card_books.index(srv, sport) is None:
+        idx, built = card_books.ready(srv, sport)      # card_books' one kept index per sport: at once, its next one made behind it
+        if idx is None:
             return
-        built, had = card_books._IDX[sport][1], e.get("books")
+        had = e.get("books")
         if had and had["built"] == built and had["prop"] == e["prop"]:
             return
         import self_audit
