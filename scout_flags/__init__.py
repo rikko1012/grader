@@ -89,6 +89,7 @@ SWITCHES = (
     Switch("SCOUT_WB_POLISH", _W, "Bell, What's new, page tours and Share to Discord."),
     Switch("SCOUT_WB_ALERTS", _W, "New-board notices in the bell."),
     # ---- grading
+    Switch("SCOUT_ROLE_WEEK", _W, "CS2: this week's HLTV weapon page can change a player's role between AWPer and rifler (rr-1205)."),
     Switch("NBA_ASSISTS_CAL2", _BOTH, "NBA assists: shown chance pulled toward 50% (ac-2)."),
     Switch("NBA_MVLEAN1", _S, "NBA: a line that already moved more than 0.75 toward the pick is shown as a Lean (mvlean-1)."),
     Switch("SOCCER_GA_PRIOR", _BOTH, "Soccer goals and assists start from the usual rate for the position.", group="soccer"),
