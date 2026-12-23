@@ -47,6 +47,8 @@ def big(env, monkeypatch):  # noqa: F811
     """The fixture's own CS2 board, its lines copied to N players with mixed chances, letters, starts, books and missing values."""
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     monkeypatch.setenv("UI_NEXT", "1")
+    import grade_every
+    grade_every.reset()                                                             # a graded copy of the test before is served for some seconds by design
     real = workspace_api.snapshot(server)
     doc = json.loads(real["body"])
     base, now, recs = doc["records"], time.time(), []
