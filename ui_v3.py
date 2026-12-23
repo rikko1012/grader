@@ -151,7 +151,7 @@ CARDS_PART = "cards-1223.css"
 
 def cards_on():
     """The phone board's card of 2026-12-23: ON unless SCOUT_CARDS_1223=0 / false / off / no."""
-    return os.environ.get("SCOUT_CARDS_1223", "0").strip().lower() not in ("0", "false", "off", "no")
+    return os.environ.get("SCOUT_CARDS_1223", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 def _distinct_on():

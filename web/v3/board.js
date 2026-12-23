@@ -286,8 +286,8 @@
     if (toggle.getAttribute('aria-label') !== say) toggle.setAttribute('aria-label', say);
   }
   function phoneTools() {
-    if (!root.hasAttribute('data-pg-iphone') && !CARDS) return;
     var board = $('hub-board-section'), sort = $('hub-sort');
+    if (!root.hasAttribute('data-pg-iphone') && !(CARDS && (DESK && !DESK.matches || board && board.querySelector('.pg-board-tools')))) return;
     if (!board || !sort || !sort.selectedOptions.length) return;
     var title = board.querySelector('.h-table-title');
     if (!title) return;

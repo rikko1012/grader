@@ -1455,7 +1455,7 @@ export function mount(C) {
      phone board's own card. Grader's decision first (letter or Lean, chance, stake), then the side and line, then what backs it: our
      chance beside the books' chance and what one pick has to win, recent games, the matchup, every app's line. Every number, word and
      gate is the row's own helper above; this part only lays them out. A fact the answers do not carry has no element at all: no dash,
-     no empty box, no 0. Drawn by web/v3/cards-1223.css. The desktop row above is untouched. ---- */
+     no empty box, no 0. Drawn by cards-1223.css. The desktop row above is untouched. ---- */
   const CARDS=()=>document.documentElement.dataset.pgCards==='1'&&V3UI()&&!DESKTOP.matches;
   DESKTOP.addEventListener?.('change',()=>{if(document.documentElement.dataset.pgCards==='1'&&isOpen()&&H.section==='board')paintBoard();});
   const gapText=v=>{const n=Number(v.toFixed(1));return (n>0?'+':n<0?'−':'')+Math.abs(n).toFixed(1);};
@@ -1532,7 +1532,7 @@ export function mount(C) {
     for(let room=line;rest.length;){let i=rest.findIndex(x=>wide(x[1])<=room);if(i<0){room=line;i=Math.max(0,rest.findIndex(x=>wide(x[1])<=room));}const x=rest.splice(i,1)[0];room-=wide(x[1]);list.push(x);}
     return list.length?`<td class="pc pc-facts">${list.map(([tone,h,say])=>tone===null?h:`<span class="pc-f${tone}" title="${esc(say)}">${h}</span>`).join('')}</td>`:'';
   }
-  /* a book's price in its own form (web/v3/book-lines.js price, the open card's rule): American or decimal odds, an app's multiplier or
+  /* a book's price in its own form (book-lines.js price, the open card's rule): American or decimal odds, an app's multiplier or
      two-decimal price, an exchange's cents. '' = listed without a price of its own */
   const cardPrice=(book,p)=>{if(p==null||p==='')return '';const n=Number(p);if(!Number.isFinite(n))return String(p).replace(/^App price /,'');return n>0&&n<1?+(n*100).toFixed(1)+'¢':['underdog','epick'].includes(book)?n.toFixed(2):fmtDec(n)||'';};
   /* every app and sportsbook with this prop, for Grader's side: this card's own app first, then the best one, marked; another app's easier
