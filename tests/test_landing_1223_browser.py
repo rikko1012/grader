@@ -39,7 +39,7 @@ def site(base, monkeypatch):  # noqa: F811
 
 
 @pytest.mark.parametrize("path", ["/", "/start"])
-@pytest.mark.parametrize("w", [320, 402, 768, 1024, 1440])
+@pytest.mark.parametrize("w", [320, 402, 768, 1024, 1180, 1440])
 def test_nothing_is_cut_or_scrolls_sideways(browser, site, path, w):  # noqa: F811
     c, p = go(browser, site + path, {"width": w, "height": 800}, reduced_motion="reduce")
     try:
