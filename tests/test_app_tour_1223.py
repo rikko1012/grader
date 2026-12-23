@@ -103,8 +103,11 @@ def test_safari_members_and_the_website_never_see_it(site, monkeypatch):
         monkeypatch.setenv("SCOUT_APP_TOUR", "0")
         before = get(site, session=cookie(ok, age=age))
         monkeypatch.delenv("SCOUT_APP_TOUR")
-        assert member[2] == web[2] == before[2] and b"data-app" not in member[2]
+        assert member[2] == before[2] and b'data-app="1"' not in member[2]
         assert "Set-Cookie" not in member[1] and "Set-Cookie" not in before[1]
+        monkeypatch.setenv("SCOUT_APP_FEEL", "0")
+        assert get(site, session=cookie(ok, age=age))[2] == get(site, ua=SAFARI, session=cookie(ok, age=age))[2]
+        monkeypatch.delenv("SCOUT_APP_FEEL")
     assert site.asked == []
     tour = get(site, "/tour", ua=SAFARI)[2]
     assert get(site, "/tour?plan=yearly", ua=APP)[2] == tour and b"data-app" not in tour
@@ -121,7 +124,9 @@ def test_an_account_without_a_membership_is_told_so(site, monkeypatch):
     assert b"data-account" not in get(site, session=cookie(False))[2]
     site.access.clear()
     monkeypatch.setenv("SCOUT_APP_TOUR", "0")              # off = the member page and its own gate, as before
+    monkeypatch.setenv("SCOUT_APP_FEEL", "0")
     assert get(site, session=cookie(False))[2] == get(site, ua=SAFARI, session=cookie(False))[2]
+    monkeypatch.delenv("SCOUT_APP_FEEL")
     assert whop_auth.cookie_refused(cookie(False)) and not whop_auth.cookie_refused(cookie(True))
     assert not whop_auth.cookie_refused(cookie(False)[:-1] + "x") and not whop_auth.cookie_refused(None)
     old = whop_auth._sign({"u": "u", "ok": False, "chk": 0, "exp": int(time.time()) - 5})
@@ -154,7 +159,7 @@ def test_the_switch_brings_the_welcome_back_and_a_broken_page_never_strands_anyo
         monkeypatch.setattr(server, "web_file", lambda n, name=name, bad=bad: bad if n == name else real(n))
         assert get(site)[2] == welcome, name
         gate = get(site, session=cookie(False))[2]         # a broken page leaves this visitor the member page's own gate
-        assert b"data-app" not in gate and gate != welcome, name
+        assert b'data-app="1"' not in gate and gate != welcome, name
     assert stats["app_tour_fallback"] == before[0] + 6
     monkeypatch.setattr(server, "web_file", lambda n: b"{}" if n == "v3/landing-multi3.json" else real(n))
     assert get(site)[2] == LANDING and stats["iphone_welcome_fallback"] == before[1] + 1
