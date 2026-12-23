@@ -20,6 +20,8 @@ import os
 import threading
 import time
 
+import background_turn
+
 SPORTS = ("nba", "nfl")
 FRESH_S = 15.0           # an answer older than this is served and made again behind it (5 s kept one of the two processors busy, Dec 23)
 ASKED_S = 1800           # how long after the last ask a sport stays warm
@@ -34,6 +36,7 @@ BOARD_S = 110.0          # ... never on a board older than this (a slip check re
 SOFT = ("price or list ended", "board too old", "price source gone", "newer prices")   # a switch or a hold counts at once
 WAIT_NEW_S = 15.0        # a pass waits at most this long for the running board build
 FAIL_S = 5.0
+TURN_S = 4.0             # a background pass lets another sport's finish first for at most this long, then it goes on beside it
 _READY, _RUNNING, _ASKED, _FAILED, _ENDED = {}, {}, {}, {}, {}
 _TRIED = {}              # when the first pass a reader asked for was over (start-1223)
 WAITED = {}              # why a reader had to wait for a board -> how often (admin page)
@@ -224,7 +227,8 @@ def _start(srv, sport, make, first=False):
 
 def _run(srv, sport, make, token, first=False):
     try:
-        refresh(srv, sport, make)
+        with background_turn.turn(TURN_S):
+            refresh(srv, sport, make)
     finally:
         if first:                                       # not a refresh: the next one is due by the answer's own age
             _ENDED.pop(sport, None)
@@ -289,7 +293,8 @@ def warm_once(srv, make, now=None):
     for sport in done:                                              # after every board: pictures, then the cards opened from one
         try:
             import img_index
-            img_index.index(srv, sport, wait=True)
+            with background_turn.turn(TURN_S):
+                img_index.index(srv, sport, wait=True)
         except Exception:                                           # noqa: BLE001 - pictures are optional
             pass
         _cards(srv, sport)
