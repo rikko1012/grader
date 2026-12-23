@@ -113,12 +113,22 @@ def run_exchanges(out):
             {"limit": 5000, "eventStatus": "OPEN_PREGAME", "league": lg})
 
 
+def run_soccer_exchange(out):
+    """Which soccer player markets Polymarket lists for the next days, and how big one page is. Ten matches a league at most."""
+    now = datetime.now(timezone.utc)
+    t = lambda d: datetime.fromtimestamp(now.timestamp() + d, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for name, sid in (("epl", 10188), ("lal", 10193), ("bun", 10194), ("sea", 10203), ("fl1", 10195)):
+        get(out, "pmu_" + name, "https://gamma-api.polymarket.com/events",
+            {"series_id": sid, "active": "true", "closed": "false", "limit": 20, "order": "endDate", "ascending": "true",
+             "end_date_min": t(0), "end_date_max": t(6 * 86400)})
+
+
 def main():
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("Run only in GitHub Actions")
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
-    for f in (run_fanduel, run_bovada, run_more):
+    for f in ((run_soccer_exchange,) if sys.argv[2:] == ["soccer"] else (run_fanduel, run_bovada, run_more)):
         try:
             f(out)
         except Exception as e:                               # noqa: BLE001
