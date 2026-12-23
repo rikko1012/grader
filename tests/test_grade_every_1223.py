@@ -160,6 +160,46 @@ def test_switch_off_returns_the_same_objects(monkeypatch):
     assert g.board_body("nba", b) is b                                                            # tests and scripts: off unless asked
 
 
+def test_a_reset_forgets_the_copy_a_background_pass_was_still_to_make(monkeypatch):
+    """The next board is graded behind the readers: a pass that starts after a reset must not bring the forgotten board back."""
+    monkeypatch.setenv("SCOUT_GRADE_EVERY_WAIT", "0")
+    late = []
+
+    class Later:
+        def __init__(self, target, **k):
+            late.append(target)
+
+        def start(self):
+            pass
+    g.board_body("nba", body(row(1)))
+    monkeypatch.setattr(g.threading, "Thread", Later)
+    g.board_body("nba", body(row(1), row(2, player="p2")))              # served from the last copy; the next one is still to be made
+    assert len(late) == 1
+    g.reset()
+    late[0]()
+    b3 = body(row(3))
+    assert set(read(g.board_body("nba", b3))) == {"o3"}
+
+
+def test_the_off_switch_set_on_render_reaches_the_real_server():
+    """The browser fixtures set every default switch to 1 themselves; the server only fills in what the environment leaves out."""
+    import server
+    off, unset = {"SCOUT_GRADE_EVERY": "0"}, {}
+    server.apply_default_flags(off)
+    server.apply_default_flags(unset)
+    assert off["SCOUT_GRADE_EVERY"] == "0" and unset["SCOUT_GRADE_EVERY"] == "1"
+
+
+def test_a_new_workspace_never_serves_the_board_of_the_one_before(monkeypatch):
+    """Members keep the last board while the next is made; after workspace_api.reset (each browser test) there is no last board."""
+    import workspace_api
+    monkeypatch.setenv("SCOUT_GRADE_EVERY_WAIT", "0")
+    b1, b2 = body(row(1)), body(row(1), row(2, player="p2"))
+    g.board_body("nba", b1)
+    workspace_api.reset()
+    assert set(read(g.board_body("nba", b2))) == {"o1", "o2"}
+
+
 def test_one_copy_per_board_and_the_last_one_while_the_next_is_made(monkeypatch):
     b1, b2 = body(row(1)), body(row(1), row(2, player="p2"))
     first = g.board_body("nba", b1)

@@ -41,6 +41,7 @@ BRAND = "https://propsgrader.com"
 # The day the public pages' copy last changed (the sitemap's lastmod): a fixed date, never "now". Bump it with the copy
 # (tests/test_seo_1210.py pins a fingerprint of the sport pages' sources to this date: a copy change without a bump fails).
 CONTENT_DATE = "2026-12-10"
+HOME_DATE = "2026-12-23"                         # the same for the home page alone
 
 # sport key -> path, in the board's order (landing_v3.SPORTS + the expansion sports). Dota has no public page while its letters
 # are not live.
@@ -434,7 +435,7 @@ def robots_txt():
 def sitemap_urls():
     """(path, lastmod, priority) for every public indexable page: the landing, the sport pages that are on, the reviews page,
     the Terms and Privacy pages (legal-1210)."""
-    out = [("/", CONTENT_DATE, "1.0")]
+    out = [("/", HOME_DATE, "1.0")]
     out += [(SPORT_PATHS[s], CONTENT_DATE, "0.8") for s in sports()]
     if _reviews_on():                                # REVIEWS_PAGE off: /reviews is not a page, so it is not listed
         out.append(("/reviews", CONTENT_DATE, "0.5"))

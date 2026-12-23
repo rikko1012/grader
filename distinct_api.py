@@ -125,8 +125,26 @@ def board(srv, sport, gen=False):
             if not (hit and hit[0] is recs):
                 import grade_every                   # std-1: explained, counted and picked with the letters members read
                 _BOARD_GEN[0] += 1
-                hit = _BOARDS[sport] = (recs, core.Board(grade_every.for_slips(sport, recs)), _BOARD_GEN[0])
+                hit = (recs, core.Board(grade_every.for_slips(sport, recs)), _BOARD_GEN[0])
+                newest = workspace_books._PARSED.get(sport)
+                if newest is None or newest[1] is recs:     # a new body came in while this one was indexed: this caller uses it, nobody keeps it
+                    _BOARDS[sport] = hit
     return (hit[1], s, hit[2]) if gen else (hit[1], s)
+
+
+def held(sport):
+    """The core.Board in memory for a sport now, or None. Reads nothing: a caller that remembers this keeps no board alive itself."""
+    hit = _BOARDS.get(sport)
+    return hit[1] if hit else None
+
+
+def drop_old(sport, recs):
+    """workspace_books.records parsed a new body: an index over the records before it goes at once (150 MB and more on a big board), not
+    at the next reader here. The next board() indexes the new records."""
+    with _BOARDS_LOCK:
+        hit = _BOARDS.get(sport)
+        if hit and hit[0] is not recs:
+            _BOARDS.pop(sport, None)
 
 
 def _feeds_ok(snaps, now):
@@ -220,7 +238,9 @@ def _legs(d, allowed):
 
 def _boards(srv, legs):
     """{sport: (Board or None, snapshot, generation)} for the sports on a slip (records() returns its kept parse: cheap)."""
-    return {s: board(srv, s, gen=True) for s in sorted({l["sport"] for l in legs})}
+    import every_track
+    got = {s: board(srv, s, gen=True) for s in sorted({l["sport"] for l in legs})}
+    return {s: (every_track.member_board(srv, s, b, snap), snap, gen) for s, (b, snap, gen) in got.items()}
 
 
 def _facts(srv, legs, bs=None):
@@ -352,9 +372,11 @@ def events_for(srv, member, now=None, complete=None):
     rows = _rows(_WATCH_SQL, (member, since, WATCH_ROWS))
     rows = [r for r in rows if (core.ts(r["start_utc"]) or now + 1) > now]
     sports = sorted({r["sport"] for r in rows})
+    import every_track
     boards, snaps = {}, {}
     for s in sports:
         boards[s], snaps[s] = board(srv, s)
+        boards[s] = every_track.member_board(srv, s, boards[s], snaps[s])
     if complete is not None:                        # review-1220: a sport whose board was not read -> the answer is not kept
         complete.append(all(b is not None for b in boards.values()))
     evs = core.watch_events(rows, boards, now=now, feeds_ok=_feeds_ok(snaps, now))

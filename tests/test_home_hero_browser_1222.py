@@ -96,7 +96,7 @@ def test_the_still_is_complete(browser, home, kw):  # noqa: F811
         assert img.is_visible() and img.bounding_box()["width"] > 250 and not p.locator("#vid").is_visible() and not p.locator("#ph-pause").is_visible()
         assert p.locator("#hero-cta .btn").is_visible() and p.locator("#ab-p-corr .leg").count() == 3
         if "reduced_motion" in kw:
-            assert img.evaluate("e => e.complete && e.naturalWidth") == 804
+            assert img.evaluate("e => e.complete && e.naturalWidth > 0") and "board-first-poster" in img.evaluate("e => e.currentSrc")
             assert p.evaluate("performance.getEntriesByType('resource').filter(e => /board-first\\.(mp4|webm)/.test(e.name)).length") == 0
             assert p.evaluate("document.getAnimations().filter(a => a.playState === 'running').length") == 0
         else:

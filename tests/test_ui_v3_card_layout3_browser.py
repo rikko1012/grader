@@ -8,6 +8,7 @@ team, Dota heroes and lanes, NBA minutes, NFL workload; soccer and tennis get th
 equal the doc's; no status words; no sideways scroll; no script errors."""
 import json
 import os
+import re
 
 import pytest
 
@@ -777,6 +778,26 @@ def test_card_rejected_and_late_replies_never_supply_history_or_face(browser, en
         assert panel.inner_text() == expected
         assert avatar.get_attribute("src") == urls[pid]
         assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_evidence_of_a_line_graded_from_prices_never_says_what_the_grade_left_out(browser, env, monkeypatch):
+    """ap-1 (grade_every): such a grade can be made from prices or from the player's own results, so the evidence neither calls those
+    results "not in the grade" nor the projection "Used in the grade"; the projection itself stays."""
+    monkeypatch.setenv("SCOUT_GRADE_EVERY", "1")
+    monkeypatch.setenv("SCOUT_GRADE_EVERY_WAIT", "1")
+    setup(env, monkeypatch, "dark")
+    c, p = l3_page(browser, env, PHONE)
+    try:
+        open3(p, "nba", "Karl Anders")
+        assert doc_of(p)["record"]["scout"]["ap"], "the fixture line is graded by ap-1"
+        for tab, box in (("results", "#hub-detail .v3p-top2 .v3p-ev3"), ("evidence", "#hub-detail > .v3p-evfull3 .v3p-ev3")):
+            tab3(p, tab)
+            ev = text(p, box)
+            assert re.search(r"Projection \d+\.\d against the 20\.5 line\.", ev), ev
+            assert "not in the grade" not in ev.lower() and "used in the grade" not in ev.lower(), ev
+        clean(p)
     finally:
         c.close()
 

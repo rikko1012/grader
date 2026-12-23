@@ -641,7 +641,7 @@
     var m = me(), f = m.features, names = sportNames(m), cs2 = m.sports.indexOf('cs2') >= 0, ms = modes(m), edge = edgeTools();
     var par = f.parity && typeof f.parity === 'object' ? f.parity : {}, h2hCols = !!f.board_h2h, quick = !!(f.ui_1209 && f.ui_1209.board), mx = !!f.market_edge;
     var l3 = cardLayout3(), genie = f.genie === true, ev = f.grade_every === true, bg = m.alerts === 'Alerts', links = f.book_links === true, desk = vis(D.querySelector('.sc-v3-bar .sc-nav [data-v3-nav="tools"]'));
-    var has = function (k) { return m.sports.indexOf(k) >= 0; };
+    var has = function (k) { return m.sports.indexOf(k) >= 0; }, qol = f.qol === true;   /* qol-1223 */
     /* tour-update-1221: what this page loaded for the features added since 8d2a06431 (read only) */
     var rx = researchOn(), dx = distinctOn(), bell = bellOn(), tickets = !!window.ScoutTickets, pageTours = !!window.scoutPageTours;
     var extras = (Array.isArray(f.extra_books) ? f.extra_books : []).filter(function (b) {
@@ -678,6 +678,9 @@
       ['Compare', 'Every app and book with this player and stat, and the best line on each side.'],
       ['+ Add', 'Puts Grader\u2019s side on your slip.'],
       ['Star', 'Adds the player to your watchlist.'],
+      qol ? ['An empty board', 'Says which filter or search emptied it and how many lines wait behind it. Each button takes off one of them.'] : null,
+      qol && desk ? ['Pages', 'The page buttons are above and below the list. The Left and Right arrow keys turn the page too.'] : null,
+      qol && desk ? ['New tab', 'Hold Ctrl (Cmd on a Mac) and click a player, or click with the middle button, to open that prop in a new tab.'] : null,
       ['+ more props', 'Opens the player\u2019s other lines on this board.'],
       quick ? ['\u25b2 / \u25bc Bump', 'The app opened this line at another number and moved it. The chip shows how far it moved and where it opened.'] : null,
       mx ? ['\u2260 Book line', 'Another book lists a different line for the same player and stat. For an Over the lower line is the easier one, for an Under the higher one; payouts can differ.'] : null
@@ -691,7 +694,8 @@
       ['Games', 'Match odds, game props and Auto-build.'],
       ['Players', 'Find and follow a player, even between games.'],
       window.ScoutDefense ? ['Defense', 'Opponent rankings: what each opponent allows for a stat, like-for-like only, from teams with enough completed games. Rank 1 allows the most.'] : null,
-      ['Community', 'See where tracked picks and the model differ.' +
+      /* community-1223: members' slips, when this account has them */
+      ['Community', (f.community_slips === true ? 'Slips members shared, with Grader\u2019s letter and chance as they were then. Add one to your slip, like it, copy its link, or report or hide it. Share to Community stands on your slip, on Auto-build results and on open tracked slips. Others see a made-up name unless you choose your first name. Most tracked lists where tracked picks and the model differ.' : 'See where tracked picks and the model differ.') +
         (f.onetime_room === true && cs2 ? ' When the owner has posted picks in the past 48 hours, the 1Time Room shows them with the numbers saved at posting.' : '')],
       ['Refine', 'Narrows the view with filters and ranges. Results use the exact line on Grader\u2019s side.'],
       viewBuild ? ['Build from view', 'Runs Auto-build on the lines in the view.'] : null,
@@ -702,7 +706,7 @@
       ['Grader chance', 'The model\u2019s estimate of the chance Grader\u2019s side comes in at this line. It is labelled Model estimate.'],
       ['Grade letter', ('How strong that chance is: the higher the letter, the higher the chance. ' + letters).trim()],
       ev ? ['Every prop is graded at its standard line', 'Goblins, demons and alternate lines show their own chance and name the standard line and its grade, such as Graded at 6.5 \u00b7 C. They carry no letter or stake of their own. When a side pays less than a standard pick, its letter counts that.'] : null,
-      ev ? ['Where a grade comes from', 'A prop the sport\u2019s own model leaves open still gets a grade and a stake: from the sportsbook prices on that prop, the player\u2019s own results and what the line pays. The card says which. These lines stay out of Auto-build and tracked slips.']
+      ev ? ['Where a grade comes from', 'A prop the sport\u2019s own model leaves open still gets a grade and a stake: from the sportsbook prices on that prop, the player\u2019s own results and what the line pays. The card says which. ' + (f.every_track === true ? 'You can add them to a slip and track them. They stay out of Auto-build.' : 'These lines stay out of Auto-build and tracked slips.')]
         : ['Model grade', 'A letter marked Model estimate describes the estimated chance at this line. These grades carry 0U and stay out of Auto-build.'],
       ['Stake', 'The units Grader puts on the pick, such as 0.5U or 1U. ' + (ev ? 'The lower the grade or the longer the payout, the smaller the stake.' : 'A graded pick can show Stake 0U when a stake rule holds it at zero; the card says why.')],
       ev ? ['D', 'The app offers one side of this line only, and that side is less likely than not. The stake is the smallest one, 0.1U.'] : null,
@@ -737,6 +741,8 @@
       ['Recheck', 'Slip legs are rechecked before tracking. Grader rechecks the exact line when you track.'],
       ['Track', 'Saves the slip to My picks with each line and chance as they were when you tracked.'],
       ['Copy', 'Copies the picks to paste into the app.'],
+      qol ? ['Open a pick', 'Tap a pick\u2019s name or picture to open its card. Back returns to the slip.'] : null,
+      qol ? ['Undo and Swap', 'Undo puts a pick you just removed back in its place. When that app\u2019s entry already has the player, Swap trades the old pick for the new one.'] : null,
       links ? ['Open in PrizePicks / Underdog', 'Takes you to that app from a checked slip.'] : null,
       ['Tracked slips', 'The slips you tracked, in More under Slips.'],
       /* tour-update-1221: distinct.js (slip check, Explain this slip, Genie slip) and research-tickets.js (Sportsbook slip) */
@@ -757,6 +763,7 @@
       dx ? ['My tendencies', 'Private counts of the picks you tracked, such as sides and sports. Results stay in your receipts.'] : null,
       dx ? ['Review this slip', 'On a settled slip: each leg\u2019s model estimate when tracked, the line seen against the close, and the final.'] : null,
       dx && bell ? ['Share', 'An image or text card for one pick, built from its saved forecast: player, line, side, Grader\u2019s letter and model estimate, and when it was made. No result or money on it.'] : null,
+      qol ? ['Settled since yesterday', 'At the top: the picks that settled today and yesterday, each with its result and final number.'] : null,
       tickets ? ['Sportsbook picks', 'The moneyline prices you tracked from the Sportsbook slip, with the final score once it is verified.'] : null
     ])});
     S.push({id: 'record', h: 'Public Record', show: !!hubBtn('record'), html: '<p>Grader\u2019s stated chances beside actual outcomes. Different sport cohorts stay separate, and each card says its counting rule.</p>' +
@@ -770,7 +777,7 @@
       ['Bell', 'In the header: one list of what changed for you, each with Grader\u2019s number. Pick of the Day, your tracked picks as they settle, moved lines on your open picks, saved-view matches, new lines for starred players, and new batches of PrizePicks or Underdog lines that include a saved view or a starred player. Never a win, loss or money total.'],
       ['What\u2019s new', 'New features with their date, in the bell\u2019s second tab.'],
       ['Share', 'On a bell item, Share (Copy for Discord) copies the pick\u2019s saved numbers (line, side, letter, model estimate and forecast time) with a link to the prop.'],
-      ['Community', 'In More: What\u2019s new' + (discord ? ' and the Discord invite' : '') + '.'],
+      ['Community', 'In More: ' + (f.community_slips === true ? 'Community slips, ' : '') + 'What\u2019s new' + (discord ? ' and the Discord invite' : '') + '.'],
       pageTours ? ['?', 'Beside the bell: Tour this page walks through the page on screen, plus the full tour, What everything does and What\u2019s new.'] : null
     ])});
     S.push({id: 'more', h: 'More, account and help', show: true, html: dl([

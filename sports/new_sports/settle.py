@@ -270,7 +270,7 @@ def _value(sport, stat, row):
     return None if any(v is None for v in vals) else sum(vals)
 
 
-def settle(offer, identity, side, rows, *, settled_at, participation=None):
+def settle(offer, identity, side, rows, *, settled_at, participation=None, bound=False):
     """-> receipt dict (not yet stored). `rows`: event_rows(...) for the identity's event as of settled_at.
     `participation`: optional source proof, {'status': 'did_not_play', 'source', 'ref', 'observed_at'} (the player took no
     part) or, esports only, {'status': 'map_not_played', 'positions': [...], 'source', 'ref', 'observed_at'}. No history
@@ -313,7 +313,8 @@ def settle(offer, identity, side, rows, *, settled_at, participation=None):
         return done("pending", "invalid_offer")
     if stat not in MARKETS.get(sport, {}):
         return done("pending", "stat_not_in_history")             # e.g. Valorant headshots: offered, never collected
-    problem = identity_problem(offer, identity)
+    # bound (results_values): the ids were proved before the start by the research pass of this very offer and kept with the pick
+    problem = None if bound else identity_problem(offer, identity)
     if problem:
         return done("pending", problem[0], identity_detail=problem[1])
     start = instant(offer["start"])

@@ -38,6 +38,7 @@ def base(srv, monkeypatch):  # noqa: F811
         monkeypatch.delenv(k, raising=False)
     for k in ("SCOUT_SOCCER_ENABLED", "SCOUT_TENNIS_ENABLED"):
         monkeypatch.setenv(k, "1")
+    monkeypatch.setenv("SCOUT_LANDING_1223", "0")                     # the round of 2026-12-23: tests/test_landing_1223_browser.py
     monkeypatch.setenv("SCOUT_HOME_HERO", "0")                        # this pass's own hero; the centred one: tests/test_home_hero_browser_1222.py
     _flags(monkeypatch, SCOUT_LANDING_MULTI2="1", SCOUT_LANDING_MULTI3="1")
     everything_on(monkeypatch)                                        # the longest page: every sport tab the page can name

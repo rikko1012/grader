@@ -26,8 +26,8 @@ PREVIEW = "/preview/v3"                      # owner only: ?off=1 clears; /previ
 
 # Bundles: served at /v3/<name>. Order matters (tokens, then components, then the shell, then the page groups).
 BUNDLES = {
-    "member.css": ("tokens.css", "typography.css", "components.css", "shell.css", "board.css", "slips.css", "picks.css", "player.css", "player3.css", "line-inspector.css", "account.css", "views.css", "faces.css", "duos.css", "matchup.css", "matchup-card.css", "matchup-record.css", "splits.css", "pricing.css", "research-book-logos.css", "research.css", "line-replay.css", "research-tape.css", "research-updates.css", "research-tickets.css", "research-room.css", "research-calls.css", "tour.css"),
-    "member.js": ("shell.js", "board.js", "slips.js", "picks.js", "art.js", "line-inspector.js", "duos.js", "duo-card.js", "player.js", "account.js", "views.js", "faces.js", "research-prices.js", "research-consensus.js", "research-metrics.js", "research-games.js", "research-defense.js", "splits.js", "pricing.js", "research-build.js", "research-updates.js", "research-tickets.js", "research-room.js", "research-calls.js", "research-focus.js", "research.js", "line-replay.js", "research-card.js", "research-tape.js", "tour.js"),
+    "member.css": ("tokens.css", "typography.css", "components.css", "shell.css", "board.css", "slips.css", "picks.css", "player.css", "player3.css", "line-inspector.css", "account.css", "views.css", "faces.css", "duos.css", "matchup.css", "matchup-card.css", "matchup-record.css", "splits.css", "pricing.css", "research-book-logos.css", "research.css", "research-community.css", "line-replay.css", "research-tape.css", "research-updates.css", "research-tickets.css", "research-room.css", "research-calls.css", "tour.css"),
+    "member.js": ("shell.js", "board.js", "slips.js", "picks.js", "art.js", "line-inspector.js", "duos.js", "duo-card.js", "player.js", "account.js", "views.js", "faces.js", "research-prices.js", "research-consensus.js", "research-metrics.js", "research-games.js", "research-defense.js", "splits.js", "pricing.js", "research-build.js", "research-updates.js", "research-tickets.js", "research-room.js", "research-calls.js", "research-focus.js", "research-community.js", "research.js", "line-replay.js", "research-card.js", "research-tape.js", "tour.js"),
     "record.css": ("tokens.css", "typography.css", "components.css", "shell.css", "record.css", "matchup.css", "matchup-record.css"),
     "record.js": ("shell.js", "record.js"),
     "landing.css": ("tokens.css", "components.css", "shell.css", "landing.css"),
@@ -154,6 +154,82 @@ def cards_on():
     return os.environ.get("SCOUT_CARDS_1223", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+def qol_on():
+    """qol-1223: the small helps on the board, the slip and My picks (features.qol for upgrade.js and the hub, web/v3/qol-1223.* for the rest):
+    ON unless SCOUT_QOL_1223=0 / false / off / no (read per request, no deploy). Off = the pages work as before; the repairs in upgrade.js, upgrade-hub.js
+    and scout-build.js stay, the two in web/v3/qol-1223.* (Back closes a sheet, the place of the ended sign-in notice) go with it."""
+    return os.environ.get("SCOUT_QOL_1223", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+# app-feel-1222 (owner 2026-12-22: "our app feels and act's like a site fix this issue also"): the installed iPhone app (and the page
+# opened from the home screen) gets its own frame and touch: app-frame.* = one header, less above the first card; app-feel.* = screens
+# that slide, sheets that follow the finger, nothing that bounces, selects or flashes. Everything is under html[data-app-feel], a mark the
+# head sets before the first paint, so a browser tab is untouched. SCOUT_APP_FEEL=0 (read per request) leaves the parts and the mark out.
+APP_PARTS = {"member.css": ("app-frame.css", "app-feel.css"), "member.js": ("app-open.js", "app-frame.js", "app-feel.js", "app-live.js")}
+APP_MARK = (b"if(/(?:^|\\s)PropGraderApp\\/1\\.0(?:\\s|$)/.test(navigator.userAgent)){r.setAttribute('data-pg-iphone','');r.setAttribute('data-app-feel','')}"
+            b"else if(navigator.standalone===true)r.setAttribute('data-app-feel','');")
+
+
+# app-native-1223: the iPhone app names itself in every request (iphone_welcome.APP_UA), so its member page can be its own copy (page(app=True)):
+#   the last sport, app and tab are in the address before the page asks for a board (app-open.js, first in the head), and
+#   the first frame (app-first.html: header, tabs, card outlines) is painted without waiting for a style sheet, a script or an answer.
+# Every other request gets the same bytes and cache key as before; SCOUT_APP_FEEL=0 sends the app those too.
+APP_UA = re.compile(r"(?:^|\s)PropGraderApp/1\.0(?=\s|$)")
+_SHEET = re.compile(rb'<link\b[^>]*\brel="stylesheet"[^>]*>')
+_OWN = re.compile(rb'\bhref="(/[^"/][^"]*)"')
+_ON = b"this.onload=this.onerror=null;this.media='all'"
+# the three sheets server.upgrade_page's script adds to the head: they wait beside the page too, and still answer scoutStylesReady
+UPGRADE_LINK = b"link.onload=link.onerror=resolve;"
+UPGRADE_LATE = b"link.media='print';link.dataset.afCss='';link.onload=link.onerror=()=>{link.onload=link.onerror=null;link.media='all';resolve();};"
+UPGRADE_SHEETS = (b"/upgrade/upgrade.css", b"/upgrade/hub.css", b"/upgrade/hub-plus.css")
+
+
+def community_on():
+    """The Community tab is in the member bundles (community-1223, bundle())."""
+    return os.environ.get("SCOUT_RESEARCH_1220") != "0" and os.environ.get("SCOUT_COMMUNITY_SLIPS", "1").strip() != "0"
+
+
+def app_feel_on():
+    # off until its own header is out of it (owner 2026-12-23: "keep this header and style"): the app gets the site's bytes. =1 turns it on
+    return os.environ.get("SCOUT_APP_FEEL", "0").strip().lower() not in ("", "0", "false", "off", "no")
+
+
+def for_app(name, user_agent):
+    return name == "cs2" and app_feel_on() and isinstance(user_agent, str) and len(user_agent) <= 1024 and bool(APP_UA.search(user_agent))
+
+
+def _script(part):
+    """one of our own script parts as an inline script: without the comment at its top"""
+    js = _file(V3 / part)
+    return b"<script>" + js[js.index(b"*/") + 2:].strip().replace(b"</", b"<\\/") + b"</script>"
+
+
+def _app_copy(out):
+    """The page as the iPhone app gets it. No style sheet holds up the first paint: each is fetched at once (preload) and switched on when it is
+    in (the same place in the head, so the same order of rules); app-first.html stands in front until they and the scripts are ready."""
+    i, j = out.find(b"<link"), out.find(b"</head>")
+    k = out.find(b">", out.find(b"<body", j)) + 1
+    if not 0 < i < j < k:
+        return out
+    own = []
+
+    def late(m):
+        ours = _OWN.search(m.group(0))
+        if ours:
+            own.append(ours.group(1))
+        return m.group(0)[:-1] + b' media="print" onload="' + _ON + b'"' + (b' onerror="' + _ON + b'" data-af-css>' if ours else b">")
+    head = _SHEET.sub(late, out[i:j])
+    if UPGRADE_LINK in head:
+        head = head.replace(UPGRADE_LINK, UPGRADE_LATE, 1)
+        own += UPGRADE_SHEETS
+    first = _file(V3 / "app-first.html")
+    if community_on():                       # the row of views the page will draw has Community in it
+        first = first.replace(b'<div class="a-vw">', b'<div class="a-vw a-cm">', 1)
+    return (out[:i] + _script("app-open.js") + b"".join(b'<link rel="preload" href="' + h + b'" as="style">' for h in own)
+            + b'<link rel="preload" href="/v3/font/board-display.woff2" as="font" type="font/woff2" crossorigin>'
+            + head + out[j:k] + first[first.index(b"-->") + 3:].strip() + out[k:])
+
+
 def _distinct_on():
     import distinct_api
     return distinct_api.any_on()
@@ -167,6 +243,8 @@ def bundle(name):
         parts = tuple(p for p in parts if p not in ("duos.css", "duos.js", "duo-card.js"))
     if name.startswith("member.") and os.environ.get("SCOUT_RESEARCH_1220") == "0":
         parts = tuple(p for p in parts if not p.startswith(("research", "splits.", "pricing.", "line-replay.")))
+    if name.startswith("member.") and os.environ.get("SCOUT_COMMUNITY_SLIPS", "1").strip() == "0":          # community-1223
+        parts = tuple(p for p in parts if not p.startswith("research-community."))
     if name.startswith("member.") and (os.environ.get("SCOUT_RESEARCH_TICKETS") == "0"
                                        or os.environ.get("SCOUT_TEAM_ODDS", "1").strip().lower() in ("0", "false", "off", "no")):
         parts = tuple(p for p in parts if not p.startswith("research-tickets."))
@@ -175,12 +253,16 @@ def bundle(name):
     if name.startswith("member."):                      # bl-1222 (SCOUT_BOOKS_ON_CARDS, card_books.py): every book's line on the card
         import card_books
         parts = tuple(parts) + (("book-lines" + name[6:],) if card_books.on() else ())
+        if qol_on():
+            parts += ("qol-1223" + name[6:],)
     if name == "member.css" and cards_on():            # cards-1223
         parts = tuple(parts) + (CARDS_PART,)
     # --- changelog-bell-1220 (SCOUT_WB_POLISH, server DEFAULT_ON): bell + What's new + Share to Discord + page tours, last ---
     if name in POLISH_PARTS and os.environ.get("SCOUT_WB_POLISH", "").strip() == "1":
         parts = tuple(parts) + POLISH_PARTS[name]
     # --- /changelog-bell-1220 ---
+    if name in APP_PARTS and app_feel_on():                                     # app-feel-1222, last: it only rearranges what is there
+        parts = tuple(parts) + APP_PARTS[name]
     mtimes = tuple((V3 / p).stat().st_mtime for p in parts)
     hit = _BUNDLE.get(name)
     if hit and hit[0] == mtimes:
@@ -208,7 +290,8 @@ def head(name):
     return (b'<script>(function(){var r=document.documentElement,t=null;window.scoutV3=true;'
             + (b"window.scoutCardDefault='" + lay.encode() + b"';" if lay != "1" else b"")
             + (b"r.dataset.pgCards='1';" if stem == "member" and cards_on() else b"") +
-            b"try{t=localStorage.getItem('scout-theme');}catch(e){}if(t==='light'||t==='dark')r.dataset.theme=t;})();</script>"
+            b"try{t=localStorage.getItem('scout-theme');}catch(e){}if(t==='light'||t==='dark')r.dataset.theme=t;"
+            + (APP_MARK if stem == "member" and app_feel_on() else b"") + b"})();</script>"
             b'<link rel="stylesheet" href="/v3/' + stem.encode() + b'.css">'
             # ct-1204 (card speed): the layout-3 card's two fonts load with the page, not on the first card open (a late swap re-flows it)
             + (b'<link rel="preload" href="/v3/font/manrope-latin.woff2" as="font" type="font/woff2" crossorigin>'
@@ -226,11 +309,11 @@ def sports_on():
     return " ".join(out)
 
 
-def page(body, name):
+def page(body, name, app=False):
     """The v3 copy of a page's bytes (already upgraded or not). Memoised per body OBJECT, as upgrade_page is (and per sport list on
-    the landing page, two env reads)."""
+    the landing page, two env reads). app = the iPhone app's own copy (for_app)."""
     sp = sports_on() if name == "landing" else ""
-    key = (id(body), name, sp, card_layout(), cards_on())
+    key = (id(body), name, sp, card_layout(), cards_on(), app_feel_on(), app and community_on(), app)
     hit = _PAGE.get(key)
     if hit is not None and hit[0] is body:
         return hit[1]
@@ -241,6 +324,8 @@ def page(body, name):
         out = _build(body, name)
         if sp:                               # the landing's sport list, on the <html> mark _build added
             out = out.replace(b'<html data-ui-v3="1"', b'<html data-v3-sports="' + sp.encode() + b'" data-ui-v3="1"', 1)
+        if app:
+            out = _app_copy(out)
         if len(_PAGE) > 24:                  # a handful of pages x variants; old versions drop when a file changes
             _PAGE.clear()
         _PAGE[key] = (body, out)

@@ -881,6 +881,10 @@ SERVE_OLD_S = 90                     # while a new board is graded (about a seco
 
 
 def reset():
+    """Tests: forget every answer. A copy being made is waited for, one not started yet finds nothing to replace."""
+    for lk in list(_LOCKS.values()):
+        with lk:
+            pass
     with _LOCK:
         _OUT.clear()
         _CARDS.clear()
@@ -1218,7 +1222,7 @@ def board_body(sport, body, book=None, wait=False, cut=0):
                 try:
                     with lk:
                         cur = _OUT.get(key)
-                        if not _made(cur, body):
+                        if cur and not _made(cur, body):         # forgotten meanwhile: the next reader makes its own
                             _make(key, body, cut)
                 finally:
                     with _LOCK:
@@ -1236,6 +1240,12 @@ def mark(sport):
     """The number of the board the current grades were made from, or None: for caches built from member_row (compare with ==). A number
     and not the board, so that nothing kept with it holds an old board in memory."""
     return (_OUT.get((sport, None)) or {}).get("id") if enabled() else None
+
+
+def shown_side(sport, app, rid):
+    """Grader's side members see on a line graded here (the last board made), or None: a dict read, nothing is graded again."""
+    kept = ((_OUT.get((sport, None)) or {}).get("rows") or {}).get((str(app), str(rid))) if enabled() else None
+    return kept[2] if kept else None                         # (grade, p_side, side): _build keeps these three
 
 
 def member_row(sport, rec):

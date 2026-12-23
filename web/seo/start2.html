@@ -21,7 +21,7 @@
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/site.webmanifest">
-<link rel="preload" as="image" type="image/webp" href="asset:board-first-poster.webp" fetchpriority="high">
+<link rel="preload" as="image" type="image/webp" href="asset:board-first-poster.webp" imagesrcset="asset:board-first-poster-564.webp 564w, asset:board-first-poster.webp 804w" imagesizes="(min-width:1024px) 300px, 280px" fetchpriority="high">
 <link rel="preload" as="font" type="font/woff2" href="asset:manrope-800-latin.woff2" crossorigin>
 <link rel="preload" as="font" type="font/woff2" href="asset:inter-400-latin.woff2" crossorigin>
 <style>{{CSS}}</style>
@@ -50,7 +50,8 @@
      reflection and, for under a second per loop, the touch dot (#tap). The recording is the real member app: the board, one tap on a line,
      that line's grade card, its chart, back to the board; the still is its first frame. Made by cs2_scout_ops/logs/landing_1221/footage/
      board_first_c (its log is clip.json there): when it changes, TAPS, BAR_UP and BAR_DOWN in start2.js and the still's alt come from
-     that log. The other phones hold whole app screens and the rows are plain rectangles (.crop: --fw file width, --x0/--y0 first
+     that log. The other phones hold whole app screens, the three rows are files cut from a capture pixel for pixel, and the
+     evidence block is a plain rectangle (.crop: --fw file width, --x0/--y0 first
      column/row shown, --w/--h columns/rows shown) of real captures. Nothing inside a capture is redrawn, re-lettered or covered. -->
 
 <header class="nav"><div class="wrap nav-in">
@@ -67,6 +68,7 @@
 <p class="sub" id="sub">{{SUB}}</p>
 {{JOIN_HERO}}
 <p class="terms" id="hero-terms">{{TERMS}}</p>
+<!--if:NEW--><a class="try" id="hero-tour" href="/tour" data-ev="tour_click">Try it first, no account needed<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></a><!--/if:NEW-->
 
 <figure class="stage" id="stage" aria-labelledby="stage-cap">
 <div class="stage-in" id="stage-in">
@@ -89,11 +91,12 @@
 <rect x="345.5" y="25" width="20" height="8" rx="2.1" fill="#fff"/>
 <path d="M369.2 27v4a2.2 2.2 0 0 0 0-4z" fill="#fff" fill-opacity=".45"/></g>
 </svg>
-<!-- The still is the recording's own first frame. It is what shows until the video has painted a frame (start.js reveals
-     the video on "playing"), and all that shows under reduced motion or when no video can play. -->
+<!-- The still is the recording's own first frame. It is what shows until the video has painted a frame (start2.js fetches
+     the video after the page and reveals it on "playing"), and all that shows without script, under reduced motion, with a data-saving
+     browser or when no video can play. -->
 <div class="vid" id="vid-box">
-<img class="vid-still" id="vid-still" src="asset:board-first-poster.webp" width="804" height="1592" decoding="async" fetchpriority="high" alt="The real member app on a phone, open on its main board. The first line is a CS2 player’s Headshots, Under 29.5: a 58.1% chance, grade B, a 0.5U stake and a projection of 28.2, with past results under it. The next line follows below.">
-<video class="vid-v" id="vid" width="600" height="1188" muted autoplay loop playsinline preload="metadata" poster="asset:board-first-poster.webp" aria-label="A recording of the member app on a phone. It opens on the main board. One tap on a CS2 Headshots line opens that line’s card: Under 29.5, a 58.1% chance, grade B, a 0.5U stake and a 28.2 projection, then the chart of its last ten results. Then it goes back to the board.">
+<img class="vid-still" id="vid-still" src="asset:board-first-poster.webp" width="804" height="1592" srcset="asset:board-first-poster-564.webp 564w, asset:board-first-poster.webp 804w" sizes="(min-width:1024px) 300px, 280px" decoding="async" fetchpriority="high" alt="The real member app on a phone, open on its main board. The first line is a CS2 player’s Headshots, Under 29.5: a 58.1% chance, grade B and a projection of 28.2, with past results under it. The next line follows below.">
+<video class="vid-v" id="vid" width="600" height="1188" muted loop playsinline preload="none" aria-label="A recording of the member app on a phone. It opens on the main board. One tap on a CS2 Headshots line opens that line’s card: Under 29.5, a 58.1% chance, grade B and a 28.2 projection, then the chart of its last ten results. Then it goes back to the board.">
 <source src="asset:board-first.mp4" type="video/mp4" media="(prefers-reduced-motion: no-preference)">
 <source src="asset:board-first.webm" type="video/webm" media="(prefers-reduced-motion: no-preference)">
 </video>
@@ -104,6 +107,7 @@
 <div class="ph-home" id="ph-home" aria-hidden="true"><i></i></div>
 <i class="ph-shine" aria-hidden="true"></i>
 </div>
+<!--if:NEW--><a class="ph-open" href="/tour" data-ev="tour_click" aria-label="Try the app yourself, no account needed"></a><!--/if:NEW-->
 </div>
 
 <!-- From 1024 only: the same app open on two more boards, a mirrored pair about the phone. Boards, never a card: the hero starts on
@@ -123,7 +127,7 @@
 <div class="ph-metal" aria-hidden="true"></div>
 <div class="ph-glass" aria-hidden="true"></div>
 <div class="ph-screen"><svg class="ph-status" viewBox="0 0 402 50" aria-hidden="true"><use href="#sbar"/></svg>
-<img class="scr" src="asset:dota-board.webp" width="804" height="1592" loading="lazy" decoding="async" alt="The same app open on its Dota 2 board: two kills lines, each graded A+, with their projections, chances, stakes and past results.">
+<img class="scr" src="asset:dota-board.webp" width="804" height="1592" loading="lazy" decoding="async" alt="The same app open on its Dota 2 board: two kills lines, each graded A+, with their projections, chances and past results.">
 <div class="ph-home" aria-hidden="true"><i></i></div><i class="ph-shine" aria-hidden="true"></i></div>
 </div>
 </div>
@@ -157,8 +161,9 @@
 <li>The member Discord</li>
 </ul>
 <p class="sum-n">Check any call on the board first. Ours included.</p>
+<!--if:NEW--><ol class="steps" aria-label="How joining works"><li><b>Join on Whop</b><span>Checkout is under 1Time Esports.</span></li><li><b>Sign in here</b><span>Use the same Whop account.</span></li><li><b>Open the board</b><span>Every sport, app and tool.</span></li></ol><!--/if:NEW-->
 <div class="plans-c" id="plans">{{PLANS}}</div>
-<p class="note">Checkout is on Whop, under 1Time Esports.</p>
+<!--if:OLD--><p class="note">Checkout is on Whop, under 1Time Esports.</p><!--/if:OLD-->
 </div>
 </section>
 
@@ -171,17 +176,17 @@
 <div class="gc g-a rv">
 <div class="gc-t"><span class="big" aria-hidden="true">A+</span>
 <p class="say"><span class="sr-only">Graded A+. </span>Projected 11.3 against a 14.5 line.</p></div>
-<div class="panel"><div class="crop" style="--fw:780;--w:728;--h:280;--x0:26;--y0:1838;--fh:2420"><img src="asset:board-dota-rows-780.webp" width="780" height="2420" loading="lazy" alt="A real board row, a Dota 2 kills line: the line and the projection, the Under with the model’s chance of it, the edge, grade A+ and the stake."></div></div>
+<div class="panel"><img class="row" src="asset:board-dota-row.webp" width="728" height="280" loading="lazy" decoding="async" alt="A real board row, a Dota 2 kills line: the line and the projection, the Under with the model’s chance of it, the edge and grade A+."></div>
 </div>
 <div class="gc g-b rv">
 <div class="gc-t"><span class="big" aria-hidden="true">B</span>
 <p class="say"><span class="sr-only">Graded B. </span>Projected 8.6 against a 7.5 line.</p></div>
-<div class="panel"><div class="crop" style="--fw:780;--w:728;--h:280;--x0:26;--y0:1194;--fh:2393"><img src="asset:board-cs2-rows-780.webp" width="780" height="2393" loading="lazy" alt="A real board row, a CS2 headshots line: the line and the projection, the Over with the model’s chance of it, the edge, grade B and the stake."></div></div>
+<div class="panel"><img class="row" src="asset:board-cs2-row.webp" width="728" height="280" loading="lazy" decoding="async" alt="A real board row, a CS2 headshots line: the line and the projection, the Over with the model’s chance of it, the edge and grade B."></div>
 </div>
 <div class="gc g-l rv">
 <div class="gc-t"><span class="big big-l" aria-hidden="true">Lean Under</span>
 <p class="say"><span class="sr-only">Lean Under. </span>No letter: the chance is below break-even.</p></div>
-<div class="panel"><div class="crop" style="--fw:780;--w:728;--h:352;--x0:26;--y0:1229;--fh:1929"><img src="asset:board-rows-780.webp" width="780" height="1929" loading="lazy" alt="A real board row, a basketball rebounds line: the line and the projection, the Under with the model’s chance of it, and the label Lean Under where a letter would be."></div></div>
+<div class="panel"><img class="row" src="asset:board-nba-row.webp" width="728" height="352" loading="lazy" decoding="async" alt="A real board row, a basketball rebounds line: the line and the projection, the Under with the model’s chance of it, and the label Lean Under where a letter would be."></div>
 </div>
 </div>
 <p class="cap cap-rows">Three real board rows, saved Dec 22, 2026.</p>
@@ -210,7 +215,7 @@
 <div class="ph-metal" aria-hidden="true"></div>
 <div class="ph-glass" aria-hidden="true"></div>
 <div class="ph-screen"><svg class="ph-status" viewBox="0 0 402 50" aria-hidden="true"><use href="#sbar"/></svg>
-<img class="scr" src="asset:dota-card.webp" width="804" height="1592" loading="lazy" decoding="async" alt="The same real card, a Dota 2 kills line: Under 17, a 63.1% chance, grade A-, a 0.5U stake and a projection of 15.6.">
+<img class="scr" src="asset:dota-card.webp" width="804" height="1592" loading="lazy" decoding="async" alt="The same real card, a Dota 2 kills line: Under 17, a 63.1% chance, grade A- and a projection of 15.6.">
 <div class="ph-home" aria-hidden="true"><i></i></div><i class="ph-shine" aria-hidden="true"></i></div>
 </div>
 <div class="phone still d-chart">
@@ -234,6 +239,7 @@
 <div class="last" id="last">
 {{JOIN_CLOSE}}
 <p class="terms">{{TERMS}}</p>
+<!--if:NEW--><a class="try" href="/tour" data-ev="tour_click">Try it first, no account needed<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></a><!--/if:NEW-->
 <a class="close-a" href="{{DISCORD}}" target="_blank" rel="noopener" data-ev="discord_click">Not ready? <b>The free Discord has {{DISCORD_N}} members</b></a>
 </div>
 </div>

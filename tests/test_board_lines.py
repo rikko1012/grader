@@ -97,6 +97,21 @@ def test_the_row_shows_a_graded_slip_line_when_the_sort_does_not_rank_lines(tmp_
     assert jd["main"] == "ud-j" and jd["total"] == 2 and jd["values"] == 1 and jd["books"] == 2
 
 
+def test_the_models_own_pick_leads_the_row_not_a_line_graded_beside_it(tmp_path):
+    """Dec 23 2026: every line carries a grade (grade_every, scout.ap). Such a line cannot be added to a slip, so the row still leads
+    with the line the model itself picked, whatever letter either has."""
+    lines = [rec("ud-6", "deni", "rebounds", "underdog", 6.5, "over", 0.53, "C", proj=6.5),
+             rec("pp-7", "deni", "rebounds", "prizepicks", 7.5, "under", 0.53, None, proj=6.5)]
+    lines[0]["scout"]["ap"] = "books"
+    js = tmp_path / "main.mjs"
+    js.write_text(f"import * as L from {json.dumps((ROOT / 'web' / 'upgrade-lines.js').as_uri())}; const x={json.dumps(lines)};"
+                  "const m=a=>L.pickMain(a,false).offer.offer_id; const y=x.map(r=>({...r,scout:{...r.scout,ap:'books'}}));"
+                  "console.log(JSON.stringify([m(x),m([x[1],x[0]]),m(y)]));", encoding="utf-8")
+    out = subprocess.run([NODE, str(js)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == ["pp-7", "pp-7", "ud-6"]           # neither line is the model's own: the letter leads, as before
+
+
 def test_a_ranked_sort_shows_the_line_that_ranked_the_row(tmp_path):
     # sorted by chance, high to low: the row leads with the line the sort put first
     order = ["pp-29g", "ud-j", "pp-j", "ud-a", "ud-q1", "bv-34", "ud-32", "pp-33", "bv-33", "br-33"]

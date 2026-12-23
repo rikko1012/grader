@@ -1325,7 +1325,8 @@ def page(srv, join_url):
         key += ("multi2",) + landing_multi2.switches()
     if multi3_enabled():                                # the third pass: the same inputs, its own page + its rating line (home-proof-1222)
         import landing_multi3
-        key += ("multi3", landing_multi3.whop_proof(), landing_multi3.home_hero.flag_on())
+        key += ("multi3", landing_multi3.whop_proof(), landing_multi3.home_hero.flag_on(), landing_multi3.landing_1223.flag_on(),
+                landing_multi3.landing_1223.names_on())
     pg = _STATE["page"]
     if pg is None or _STATE["key"] != key:
         with _LOCK:

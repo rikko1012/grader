@@ -74,7 +74,7 @@ def test_live_perf_input_saves_the_rule_labels_and_the_before_projection(monkeyp
     pb = dict(_pb(["lan", "absent", "online", "absent", "online"]), player={"nick": "tester"}, _env={"tonight": "online"})
     args = SimpleNamespace(scope="12", prop="kills", match_start=date.fromordinal(DAY).isoformat() + "T12:00:00Z", opponent="Opp")
     out = cs2_scout._perf_input_once(pb, args, "12")
-    assert out["version"] == "perf-2-bo3" and out["env_rule"] == "bo3-env-2"
+    assert out["version"] == "perf-3-bo3" == perf.VERSION + "-bo3" and out["env_rule"] == "bo3-env-2"
     assert out["env_labels"] == {"lan": 1, "online": 2, "unknown": 2}
     assert out["env_rule_before"]["rule"] == "bo3-env-1" and out["env_rule_before"]["lambda"] != out["lambda"]
     pb_known = dict(_pb(["lan", "online", "online"]), player={"nick": "tester"}, _env={"tonight": "online"})

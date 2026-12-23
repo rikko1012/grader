@@ -188,10 +188,14 @@ def resolve_leg(leg, board, now, feeds_ok=None):
             at = [r for r in rows if num((r.get("offer") or {}).get("line")) and num(leg.get("line")) and float(r["offer"]["line"]) == float(leg["line"])]
             rec = at[0] if len(at) == 1 else None
     if rec is None:
+        if hasattr(board, "unread") and board.unread((leg.get("book"), str(leg.get("row_id")))):
+            return None, "unknown"
         if rows:                                    # the market is listed, which line is the member's is not definite
             return None, "unknown"
         ok = feeds_ok is not None and feeds_ok(leg.get("sport"), leg.get("book"))
         return None, ("gone" if ok else "unknown")
+    if hasattr(board, "seen"):                      # et-1: Grader's side, grade and chance as the board shows them
+        rec = board.seen(rec)
     lk = lock_of(rec)
     if lk is not None and lk <= now:
         return rec, "started"
@@ -425,6 +429,10 @@ def watch_events(receipts, boards, now=None, feeds_ok=None):
         base = {"receipt_id": r["receipt_id"], "sport": r.get("sport"), "platform": r.get("platform"), "player": r.get("player"),
                 "stat_label": r.get("stat_label"), "period_label": r.get("period_label"), "side": side, "line_seen": line,
                 "tracked_at": r.get("tracked_at"), "start_utc": r.get("start_utc")}
+        if rec is None and hasattr(board, "unread") and board.unread((r.get("platform"), str(r.get("row_id")))):
+            continue
+        if rec is not None and hasattr(board, "seen"):
+            rec = board.seen(rec)
         if rec is None:
             if feeds_ok is not None and feeds_ok(r.get("sport"), r.get("platform")) and \
                     board.events.get((r.get("platform"), norm(r.get("matchup")))):

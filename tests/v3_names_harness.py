@@ -131,7 +131,12 @@ FONT_PROOF = """async () => { await document.fonts.ready;
 
 
 # ----------------------------------------------------------------------------------------------------------------- measurement
-MEASURE = r"""([rootSel, unitSel, names, tapMax]) => {
+# Board rows below the screen are not laid out (content-visibility:auto, web/v3/board.css): until a member scrolls to one, its boxes are
+# squeezed into a placeholder height and are never drawn. So every row is scrolled into view and read there, exactly as a member sees it.
+MEASURE = r"""async ([rootSel, unitSel, names, tapMax]) => {
+  const drawn = (u) => { const c = [...u.children].find(e => e.checkVisibility()); return !c || c.checkVisibility({contentVisibilityAuto: true}); };   /* a skipped row itself counts as visible, what is in it does not */
+  const frame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+  const show = async (u) => { if (drawn(u)) return; u.scrollIntoView({block: 'center', behavior: 'instant'}); for (let i = 0; i < 60 && !drawn(u); i++) await frame(); await frame(); };
   const vw = document.documentElement.clientWidth;
   const shown = (el) => { for (let e = el; e && e !== document.documentElement; e = e.parentElement) { const cs = getComputedStyle(e);
       if (e.hidden || cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) return false; } return true; };
@@ -142,8 +147,11 @@ MEASURE = r"""([rootSel, unitSel, names, tapMax]) => {
   const units = []; roots.forEach(r => r.querySelectorAll(unitSel).forEach(u => { if (shown(u) && u.getBoundingClientRect().height > 0) units.push(u); }));
   const textRects = (node, a, b) => { const rg = document.createRange(); rg.setStart(node, a); rg.setEnd(node, b);
       return [...rg.getClientRects()].filter(r => r.width > 0.5 && r.height > 0.5).map(r => ({l: r.left, t: r.top, r: r.right, b: r.bottom})); };
-  const out = {units: units.length, items: [], found: {}, hscroll: document.documentElement.scrollWidth > vw + 1, vw};
+  const out = {units: units.length, items: [], found: {}, undrawn: 0, vw};
+  const scrolled = []; for (let e = units[0]; e; e = e.parentElement) scrolled.push([e, e.scrollTop]);
   for (const u of units) {
+    await show(u);
+    if (!drawn(u)) { out.undrawn++; continue; }
     const w = document.createTreeWalker(u, NodeFilter.SHOW_TEXT); const nodes = []; let n;
     while ((n = w.nextNode())) { if (n.textContent.trim() && shown(n.parentElement) && !srOnly(n.parentElement)) nodes.push(n); }
     for (const node of nodes) {
@@ -205,6 +213,9 @@ MEASURE = r"""([rootSel, unitSel, names, tapMax]) => {
       }
     }
   }
+  out.hscroll = document.documentElement.scrollWidth > vw + 1;
+  for (const [e, top] of scrolled) e.scrollTop = top;
+  await frame();
   return out;
 }"""
 
@@ -218,6 +229,8 @@ def problems(m, expect=(), midword=True):
     on its own: nothing of the name is hidden, but it does not read whole)."""
     bad = [f"{i['name']} {x}" for i in m["items"] for x in i["issues"] if midword or not x.startswith("midword")]
     bad += [f"{n} missing" for n in expect if not m["found"].get(n)]
+    if m["undrawn"]:
+        bad.append(f"{m['undrawn']} rows never drawn")
     if m["hscroll"]:
         bad.append("hscroll")
     return bad
