@@ -540,7 +540,7 @@ _LOCK = threading.Lock()
 _LOCKS = {}
 _OUT = {}                            # (sport, book) -> {"src": input body, "body": answer, "reads": {...}, "rows": {...}, "at": epoch}
 _CARDS = collections.OrderedDict()    # (sport, app, line id) -> (card body, board body its reads came from, answer)
-CARDS_KEEP, PAGES_KEEP = 200, 24
+CARDS_KEEP, PAGES_KEEP, TAB_KEEP_S = 200, 24, 900
 _BUSY = set()
 STATS = {"built": 0, "ms": 0.0, "rows": 0, "graded": 0, "errors": 0}
 SERVE_OLD_S = 90                     # while a new board is graded (about a second) members keep the last one, at most this much longer
@@ -642,19 +642,26 @@ def _make(key, body):
     STATS["ms"] = round((time.perf_counter() - t) * 1000, 1)
     _OUT[key] = {"src": body, "body": out, "reads": reads if book is None else {}, "rows": rows if book is None else {},
                  "n": len(rows), "at": time.time()}
-    if book is not None and "#" in str(book):                # the further pages of a book's rows: the last few only
+    if book not in (None, "+"):                              # an app's tab nobody opened for a while; its further pages: the last few
+        gone = [k for k, v in list(_OUT.items()) if k[1] not in (None, "+") and time.time() - v["at"] > TAB_KEEP_S]
         pages = [k for k in list(_OUT) if "#" in str(k[1] or "")]
-        for k in pages[:max(0, len(pages) - PAGES_KEEP)]:
+        for k in gone + pages[:max(0, len(pages) - PAGES_KEEP)]:
             _OUT.pop(k, None)
     return out
 
 
-def tail_body(sport, base, attached):
+def tail_body(sport, base, attached, wait=False):
     """The price-only rows the comparison step added after the board (Novig, Kalshi, Splash ...): the grade and stake of the board's
     own read at each line. Same rules as board_body: one copy per answer, the last one stays while the next is made."""
     if not enabled() or attached is base or not isinstance(attached, (bytes, bytearray)):
         return attached
-    return board_body(sport, attached, "+")
+    return board_body(sport, attached, "+", wait=wait)
+
+
+def origin(sport, body):
+    """The answer whose price-only rows `body` carries graded (their deadlines are known by that object), else `body` itself."""
+    hit = _OUT.get((sport, "+"))
+    return hit["src"] if hit and hit["body"] is body else body
 
 
 def _tail(text, sport, base, now):
@@ -689,9 +696,9 @@ def _wait():
     return os.environ.get("SCOUT_GRADE_EVERY_WAIT", "").strip() == "1"
 
 
-def board_body(sport, body, book=None):
+def board_body(sport, body, book=None, wait=False):
     """The board answer with every prop graded: one copy per board body, shared by all members. While the next copy is made the
-    last one is served (at most SERVE_OLD_S old), so nobody waits for it."""
+    last one is served (at most SERVE_OLD_S old), so nobody waits for it. wait: a background pass that needs this very board."""
     if not enabled() or not isinstance(body, (bytes, bytearray)) or not body:
         return body
     key = (sport, book)
@@ -701,7 +708,7 @@ def board_body(sport, body, book=None):
     with _LOCK:
         lk = _LOCKS.setdefault(key, threading.Lock())
         old_ok = False
-        if hit is not None and not _wait():                  # from the moment the next board arrived, not from when this one was made
+        if hit is not None and not (wait or _wait()):        # from the moment the next board arrived, not from when this one was made
             old_ok = time.time() - hit.setdefault("next_at", time.time()) < SERVE_OLD_S
         kick = old_ok and key not in _BUSY
         if kick:
