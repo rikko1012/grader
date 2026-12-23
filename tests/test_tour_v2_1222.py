@@ -363,8 +363,11 @@ def test_no_name_on_the_board_is_cut(browser, env, size):
         seen = set()
         for sport in ("nfl", "nba", "cs2"):
             p.locator(f"[data-act='sport'][data-id='{sport}']").tap()
-            words = p.locator("#slip .rn > *").evaluate_all("l => l.map(e => [e.textContent.trim(), e.scrollWidth - e.clientWidth])")
-            assert not [w for w in words if w[1] > 0], (sport, words)
+            words = p.locator("#slip .rn > *").evaluate_all("""l => l.map(e => {
+                const r = document.createRange(); r.selectNodeContents(e);
+                return [e.textContent.trim(), Math.round(10 * (e.clientWidth - r.getBoundingClientRect().width)) / 10]; })""")
+            tight = [w for w in words if w[1] < 3]                                             # room left: Linux, Windows and an iPhone draw the same letters up to 4 px apart
+            assert not tight, (sport, tight)
             seen |= {w[0] for w in words}
         assert "Christian McCaffrey" in seen, seen
     finally:

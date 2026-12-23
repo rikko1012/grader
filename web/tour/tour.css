@@ -329,10 +329,10 @@ small .lg,.knob .lg{--lg:16px}
 @media (max-width:899px) and (max-height:640px){.why{display:none}}
 @media (max-width:899px) and (max-height:745px){.voice :is(blockquote,figcaption){display:none}.voice figcaption+p{margin:0;padding:0;border:0}}
 @media (max-width:899px) and (min-height:760px){.rmain{height:58px}.row .face{--f:38px}.rmain{grid-template-columns:38px minmax(0,1fr) 38px 46px 40px}}
-@media (max-width:392px){.rmain{column-gap:8px}}
-@media (max-width:389px){.rmain{padding:0 10px;column-gap:8px;grid-template-columns:34px minmax(0,1fr) 34px 45px 38px}.rn small{font-size:12px}}
-@media (max-width:374px){.rmain{column-gap:7px;grid-template-columns:32px minmax(0,1fr) 26px 45px 38px}.row .face{--f:32px}.rn b{font-size:14px}}
-@media (max-width:359px){:root{--pad:16px}h1{font-size:23px;line-height:27px}.rmain{grid-template-columns:32px minmax(0,1fr) 46px 40px}.row:not(.big) .meter{display:none}
+@media (max-width:392px){.rmain{column-gap:8px;grid-template-columns:34px minmax(0,1fr) 30px 46px 40px}.row:not(.big) .face{--f:34px}}   /* the longest name keeps room to spare: phones draw letters up to 4 px wider or narrower */
+@media (max-width:389px){.rmain{padding:0 10px;column-gap:8px;grid-template-columns:34px minmax(0,1fr) 26px 45px 38px}.rn small{font-size:12px}}
+@media (max-width:374px){.rmain{column-gap:7px;grid-template-columns:30px minmax(0,1fr) 20px 45px 38px}.row .face{--f:32px}.row:not(.big) .face{--f:30px}.rn b{font-size:14px}}
+@media (max-width:359px){:root{--pad:16px}h1{font-size:23px;line-height:27px}.rmain{padding:0 8px;column-gap:6px;grid-template-columns:28px minmax(0,1fr) 46px 40px}.row:not(.big) .face{--f:28px}.row:not(.big) .meter{display:none}
   .who-t b{font-size:15px}.row:not(.big) .rn b{font-size:13px}.row:not(.big) .rn small{font-size:11.5px}.big .rn b{font-size:13.5px}.big .rn small{font-size:12.5px}.big .pc{font-size:20px}.big .rmain{column-gap:8px;padding:10px}.big .g{min-width:38px;padding:0 7px}.big .g.L{font-size:13px}[data-mode=duel] .legend span+span{display:none}.gets{column-gap:8px}.gets li{font-size:13px;gap:6px}.modes{gap:6px}.chip{padding:0 10px}.cta,.alt{font-size:14.5px}.alt{padding:0 13px}}
 
 /* tablets upright: the words keep a phone's width, the line still runs from edge to edge */
