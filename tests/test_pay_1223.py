@@ -33,7 +33,7 @@ STATES = ("succeeded", "pending", "failed", "canceled", "unknown")
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
-    for name in ("SCOUT_PAY", "SCOUT_CSP", "SCOUT_CSP_POLICY", "SCOUT_HSTS", "SCOUT_FRAME_ANCESTORS", *plans.URL_ENV.values()):
+    for name in ("SCOUT_PAY", "PUBLIC_URL", "SCOUT_CSP", "SCOUT_CSP_POLICY", "SCOUT_HSTS", "SCOUT_FRAME_ANCESTORS", *plans.URL_ENV.values()):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -182,6 +182,34 @@ def test_a_member_whose_plan_runs_gets_the_board_and_no_second_form(site):
 
 
 # ---------------------------------------------------------------------------------------------------- headers
+HOME = "https://cs2-scout.onrender.com"
+
+
+@pytest.mark.parametrize("host", ["propsgrader.com", "www.propsgrader.com", "somebody.example"])
+def test_the_form_is_only_given_out_where_a_member_can_be_told_apart(site, host):
+    """The sign-in cookie lives on PUBLIC_URL alone. On propsgrader.com a member looked like a stranger and was offered the plan again."""
+    site.setattr(whop_auth, "enabled", lambda: True)
+    site.setattr(whop_auth, "session", lambda v: None)
+    site.setenv("PUBLIC_URL", HOME)
+    h = get("/pay?plan=Yearly&from=app&utm_source=x&utm_content=clip+7&status=succeeded&next=https://evil.example&secret=1", headers={"Host": host})
+    assert h.code == 302 and hdr(h, "Location") == [HOME + "/pay?plan=yearly&from=app&utm_source=x&utm_content=clip+7"]      # what the page reads, nothing else
+    assert b"pg-pay-data" not in h.wfile.getvalue() and hdr(h, "Set-Cookie") == []
+    assert hdr(get("/pay", headers={"Host": host}), "Location") == [HOME + "/pay?plan=monthly"]
+    # somebody Whop just charged reads the words at once, wherever Whop sent them back to
+    h = get("/pay/done?status=succeeded&payment=pay_abc123456", headers={"Host": host})
+    assert h.code == 200 and b"You\xe2\x80\x99re in." in h.wfile.getvalue()
+
+
+def test_at_home_and_without_a_sign_in_the_form_stays_where_it_is(site):
+    site.setattr(whop_auth, "session", lambda v: None)
+    for on, public, host in ((True, HOME, "cs2-scout.onrender.com"), (True, HOME + "/", "CS2-Scout.onrender.com"), (True, None, "propsgrader.com"),
+                             (True, "no address", "propsgrader.com"), (False, HOME, "propsgrader.com")):
+        site.setattr(whop_auth, "enabled", lambda: on)
+        site.setenv("PUBLIC_URL", public) if public else site.delenv("PUBLIC_URL", raising=False)
+        h = get("/pay?plan=weekly", headers={"Host": host})
+        assert h.code == 200 and b"pg-pay-data" in h.wfile.getvalue(), (on, public, host)
+
+
 def test_the_headers_of_the_pay_page():
     h, html = page("/pay?plan=weekly")
     assert hdr(h, "Cache-Control") == ["no-store"] and hdr(h, "X-Robots-Tag") == ["noindex, nofollow"]

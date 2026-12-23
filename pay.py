@@ -8,6 +8,7 @@ they paid with: the form asks for nothing else, and Whop finds or makes the buye
 /pay/done only picks the words: nothing in it is trusted, stored or printed back. Card details go to Whop's own frames and never reach
 this server. The pages are the same bytes for everybody, built once: no account or price API is read. One thing is asked before the form
 goes out: a visitor who is signed in and whose plan runs gets the way to the board instead, so nobody pays for a second plan by mistake.
+That can only be asked where the sign-in cookie is sent, so /pay on any other address of ours goes to the same page on PUBLIC_URL first.
 
 SCOUT_PAY=0 takes both pages away (404). The iPhone app's plan step asks on() before it offers this page.
 """
@@ -21,11 +22,14 @@ import re
 import threading
 from contextlib import contextmanager
 from functools import lru_cache
+from urllib.parse import urlencode
 
 import iphone_welcome
 import plans
+import whop_auth
 
 PATHS = ("/pay", "/pay/done")
+TAGS = ("utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content")      # the ad's own, the only ones web/pay/pay.js hands on
 LOGIN, BOARD = "/auth/login?next=%2F%23%2Fboard", "/#/board"
 MEMBERSHIPS = "https://whop.com/@me/settings/memberships"        # the buyer's own page, as Whop's docs give it
 SHORT = {"week": "/wk", "month": "/mo", "year": "/yr"}
@@ -202,8 +206,21 @@ def _only_policy(handler, ours):
         del handler.send_header
 
 
+def _elsewhere(host, plan, q):
+    """/pay on the address where the sign-in cookie lives, as /auth/login goes there too; None when this is that address, or nobody can
+    be signed in. Only what the page itself reads goes along: the plan, that they came from the app, the ad's own tags."""
+    try:
+        home = whop_auth.member_origin(host) if whop_auth.enabled() else None
+    except ValueError:                                            # a PUBLIC_URL nobody can read stops the sign-in, not the pay page
+        home = None
+    if home:
+        return home + "/pay?" + urlencode([("plan", plan), *([("from", "app")] if q.get("from") == "app" else []), *((k, q[k]) for k in TAGS if q.get(k))])
+
+
 def handle_get(handler, srv, path, q):
     where, plan = place(handler.headers.get("User-Agent"), q.get("from")), plan_key(q.get("plan"))
+    if path == "/pay" and (home := _elsewhere(handler.headers.get("Host"), plan, q)):
+        return handler.redirect(home)
     state = outcome(q.get("status"), q.get("payment")) if path == "/pay/done" else None
     if path == "/pay" and (handler.member() or {}).get("ok"):     # the words alone, on the page that has no form and no script
         path, state = "/pay/done", "member"

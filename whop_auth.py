@@ -79,17 +79,22 @@ def public_url():
     return _env("PUBLIC_URL", "https://cs2-scout-production.up.railway.app").rstrip("/")
 
 
-def login_origin_redirect(host):
-    """Issue PKCE only on the configured callback host (cookies are host-only)."""
+def member_origin(host):
+    """The address the sign-in cookie lives on (PUBLIC_URL), for a request that came in on another one. None on that address itself, and
+    while PUBLIC_URL is not set. The cookie is host-only: on any other address of ours a member looks like a stranger."""
     configured = _env("PUBLIC_URL")
     if not configured:
         return None
     origin = urlsplit(configured)
     if origin.scheme not in ("http", "https") or not origin.netloc or origin.username or origin.password:
         raise ValueError("PUBLIC_URL must be an HTTP(S) origin")
-    if (host or "").lower() != origin.netloc.lower():
-        return f"{origin.scheme}://{origin.netloc}/auth/login"
-    return None
+    return None if (host or "").lower() == origin.netloc.lower() else f"{origin.scheme}://{origin.netloc}"
+
+
+def login_origin_redirect(host):
+    """Issue PKCE only on the configured callback host (cookies are host-only)."""
+    origin = member_origin(host)
+    return origin + "/auth/login" if origin else None
 
 
 def upgrade_url():
