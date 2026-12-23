@@ -67,7 +67,7 @@ TIGHT = """e => [...e.querySelectorAll('.leg')].map(l => { const a = l.getBoundi
   return Math.round(Math.min(t.top - a.top, a.bottom - t.bottom)); }).filter(gap => gap < 8)"""      # words that touch the edge of their row
 
 
-@pytest.mark.parametrize("w", [320, 402, 768])
+@pytest.mark.parametrize("w", [320, 360, 402, 768])
 def test_every_slip_and_player_card_stays_inside_the_screen(browser, site, w):  # noqa: F811
     c, p = go(browser, site + "/", {"width": w, "height": 800}, reduced_motion="reduce")
     try:
