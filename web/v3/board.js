@@ -276,9 +276,10 @@
     if (toggle.firstChild.textContent !== label) toggle.firstChild.textContent = label;
   }
   function paintRows() {
-    var rows = document.querySelectorAll('#hub-rows>tr[data-record]:not([data-sc="1"])');
+    /* cards-1223: the phone card (.pg-card) comes from the hub complete - its stake, counts and labels are already in it */
+    var rows = document.querySelectorAll('#hub-rows>tr[data-record]:not([data-sc="1"]):not(.pg-card)');
     for (var i = 0; i < rows.length; i++) { try { decorateRow(rows[i]); } catch (e) { /* one odd row keeps the hub's own look */ } }
-    var all = document.querySelectorAll('#hub-rows>tr[data-record]');
+    var all = document.querySelectorAll('#hub-rows>tr[data-record]:not(.pg-card)');
     for (var j = 0; j < all.length; j++) { try { paintStake(all[j]); } catch (e) { /* the hub's own cell stays */ } }
     paintLegend();
     paintMeta();
@@ -290,7 +291,7 @@
      a row is wider than itself; rows that fit keep the one-line footer. Clear all, one layout, read all, write all. */
   function fitFooters(every) {
     if (!DESK || DESK.matches) return;
-    var all = document.querySelectorAll('#hub-rows>tr[data-record]'), wide = [];
+    var all = document.querySelectorAll('#hub-rows>tr[data-record]:not(.pg-card)'), wide = [];
     /* speed-1217: a row is measured once; a resize or the fonts arriving measures every row again. A row that kept its node kept its
        width, so a refresh that changed two rows lays out for two */
     if (FAST && every !== true) {
@@ -330,7 +331,7 @@
        goes away when the view changes (sport tab, List / By game, another section). */
   function avatars() {
     document.querySelectorAll('#hub-rows>tr[data-record]>td.h-c-player').forEach(function (td) {
-      if (td.querySelector('.h-face, .sc-bd-av')) return;
+      if (td.querySelector('.h-face, .sc-bd-av') || td.parentNode.classList.contains('pg-card')) return;
       var b = td.querySelector('.h-player b'), n = b ? b.textContent.trim() : '';
       if (!n) return;
       var av = document.createElement('span');
