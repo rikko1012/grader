@@ -57,6 +57,28 @@ def test_nothing_is_cut_or_scrolls_sideways(browser, site, path, w):  # noqa: F8
         c.close()
 
 
+PAST = """e => { const b = e.getBoundingClientRect(), out = [];                        /* what stands past the panel or the screen, or is cut off */
+  for (const x of e.querySelectorAll('*')) { const r = x.getBoundingClientRect(); if (!r.width || x.closest('svg') || x.matches('.arc')) continue;
+    if (r.right > Math.min(b.right, innerWidth) + 1 || r.left < b.left - 1) out.push(x.tagName + '.' + x.className);
+    if (!x.children.length && x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).display !== 'inline') out.push('cut ' + x.textContent); }
+  return b.right > innerWidth ? ['the panel', ...out] : out; }"""
+
+
+@pytest.mark.parametrize("w", [320, 402, 768])
+def test_every_slip_and_player_card_stays_inside_the_screen(browser, site, w):  # noqa: F811
+    c, p = go(browser, site + "/", {"width": w, "height": 800}, reduced_motion="reduce")
+    try:
+        for s in ("nba", "nfl", "cs2"):
+            p.click(f"#cd-t-{s}")
+            assert p.locator(f"#cd-p-{s}").evaluate(PAST) == [], s
+        for b in p.evaluate("[...document.querySelectorAll('.ab-b')].map(x => x.dataset.b)"):
+            p.click(f".ab-b[data-b={b}]")
+            assert p.locator(f".ab-b[data-b={b}]").evaluate(PAST) == [] and p.locator(f"#ab-p-{b}").evaluate(PAST) == [], b
+        assert not p.errs
+    finally:
+        c.close()
+
+
 @pytest.mark.parametrize("path,row", [("/", .135), ("/start", .135)])
 def test_the_first_line_and_its_chance_are_in_the_first_screen(browser, site, path, row):  # noqa: F811
     c, p = go(browser, site + path, {"width": 402, "height": 700}, reduced_motion="reduce")
