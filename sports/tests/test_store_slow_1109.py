@@ -269,6 +269,9 @@ def test_model_forward_writes_identical_forecasts_with_and_without_the_new_index
     # already written, so only its own counters differ (test_ro1 pins forecasts + board with the capture off and on)
     for o in (out_new, out_old):
         o["leagues"]["nba"].pop("shadow_ro1", None)
+        # sports-fast-1223: which way the slate was read. Without the two indexes the kept slate is not used at all.
+        o["leagues"]["nba"].pop("slate_read_why", None)
+        assert o["leagues"]["nba"].pop("slate_read", {"mismatch": 0})["mismatch"] == 0
         # The same index plan can run faster or slower on a different pass.
         # Pin every named phase, reject missing/extra or invalid observations,
         # and compare the stage list in order. The entire payload check above
