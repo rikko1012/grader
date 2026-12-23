@@ -538,13 +538,19 @@ def _export_now(con, export, now, p):
     return None
 
 
+def first_build_s(con):
+    """The first rebuild after a start waits until the web process is warm (15 min); the board and the forecasts go on with the last
+    one meanwhile. Without a finished build there is nothing to show: 5 min, as before."""
+    return 900 if os.environ.get("SCOUT_QUIET_START", "1") != "0" and store.get_meta(con, "built_at") else 300
+
+
 def build_loop():
     """When any source changed: the canonical build, the coverage report and the export to the one LoL history (at
-    most every BUILD_EVERY_S, the first after 5 min). Every LINK_EVERY_S: offer -> series / player links, the pre-match
+    most every BUILD_EVERY_S, the first after first_build_s). Every LINK_EVERY_S: offer -> series / player links, the pre-match
     forecasts, settlement of finished series, and the admin board."""
     from . import build, coverage, export, forecast, handoff, learning, line_usual_store, match, slips
     con = store.connect()
-    t_build, t_link = time.time() - BUILD_EVERY_S + 300, 0.0
+    t_build, t_link = time.time() - BUILD_EVERY_S + first_build_s(con), 0.0
     mark_rebuild_on_code_change(con)
     while True:
         try:

@@ -61,7 +61,7 @@ DATA_DIR = Path(os.environ.get("CS2_DATA_DIR") or Path(__file__).resolve().paren
 DB_PATH = DATA_DIR / ".cache" / "learning.db"
 EVAL_LEAD_MIN = 30                  # evaluation snapshot = latest forecast at least this long before the start
 CYCLE_S = 900                       # one learning cycle every 15 minutes
-START_DELAY_S = 240                 # after boot: grading threads first
+START_DELAY_S = 1800                # after a start: the warm-up, the boards and the LoL rebuild first (server.learning_first_delay_s)
 N_NEW = int(os.environ.get("LEARN_N_NEW") or 150)
 PLAUSIBLE_MAX = {"kills": {"1": 50, "12": 90, "123": 130}, "hs": {"1": 35, "12": 60, "123": 90}}   # = server.PLAUSIBLE_MAX
 BOOT_B = 300                        # bootstrap resamples (match-grouped) for scorecard intervals

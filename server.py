@@ -3113,13 +3113,67 @@ def learning_cycle_once():
         _LEARNING_SPAWN.release()
 
 
+# A calm start (Dec 23, 2026): after each deploy the warm-up, the research index, the pick of the day, the self-audit, the LoL rebuild
+# and a learning cycle all began within ten minutes, each at its own peak. Now one after the other; every step also has a longest
+# wait, so nothing depends on the one before it. The role averages (cards show them) begin at once as before. SCOUT_QUIET_START=0 = as before.
+_STARTED_AT = time.time()
+
+
+def quiet_start():
+    return os.environ.get("SCOUT_QUIET_START", "1") != "0"
+
+
+def after_start(done, at_most_s):
+    """ready() for a start-up job: the warm-up is over, and the step before it is `done` or took its `at_most_s` since the start."""
+    def ready():
+        if not WARM_START["finished"]:
+            return False
+        if not quiet_start() or time.time() - _STARTED_AT >= at_most_s:
+            return True
+        try:
+            return bool(done())
+        except Exception:                              # noqa: BLE001 - a step that cannot say so only costs its longest wait
+            return False
+    return ready
+
+
+def research_index_start(srv, sleep=time.sleep):
+    """The research index after the role averages' first round (no new sport for 20 s), three minutes later at the latest."""
+    import research_index
+    import role_context
+    if quiet_start() and os.getenv("SCOUT_ROLE_AVERAGES", "1") == "1":
+        have, calm = -1, 0
+        for _ in range(36):
+            n = len(role_context._CACHE)
+            calm = calm + 1 if n and n == have else 0
+            have = n
+            if calm >= 4:
+                break
+            sleep(5)
+    research_index.run(srv)
+
+
+def learning_first_delay_s():
+    """The first learning cycle comes 30 minutes after a start; ten when the last one is over two hours old (several starts in a row)."""
+    import learning
+    if not quiet_start():
+        return 240
+    try:
+        import ops_freshness
+        at = ops_freshness.learning_last_cycle_at(learning.DB_PATH)
+        old = at is None or time.time() - datetime.fromisoformat(at).timestamp() > 7200
+    except Exception:
+        old = True
+    return 600 if old else learning.START_DELAY_S
+
+
 def learning_forever():
-    """= learning.forever (LEARNING=0 off, START_DELAY_S, then every CYCLE_S) through learning_cycle_once."""
+    """= learning.forever (LEARNING=0 off, a first delay, then every CYCLE_S) through learning_cycle_once."""
     import learning
     if os.environ.get("LEARNING", "1") == "0":
         learning.STATE["disabled"] = True
         return
-    time.sleep(learning.START_DELAY_S)
+    time.sleep(learning_first_delay_s())
     while True:
         # waiting for its turn or for room: asked again soon, the cycle is late, never left out
         time.sleep(learning.CYCLE_S if learning_cycle_once() else LEARNING_RETRY_S)
@@ -8336,7 +8390,7 @@ if __name__ == "__main__":
         threading.Thread(target=__import__("role_context").refresh_forever,
                          args=(sys.modules[__name__],), daemon=True, name="role-averages").start()
     if os.environ.get("SCOUT_RESEARCH_1220") != "0" and ui_v3.ui_v3_default():
-        threading.Thread(target=__import__("research_index").run, args=(sys.modules[__name__],),
+        threading.Thread(target=research_index_start, args=(sys.modules[__name__],),
                          daemon=True, name="research-index").start()
     # speed-1222 (SCOUT_BOARD_READY): the NBA / NFL answers stay made in the background, from the first second after a start
     threading.Thread(target=__import__("workspace_ready").warm_forever, args=(sys.modules[__name__], __import__("workspace_api")._league_board),
@@ -8346,10 +8400,10 @@ if __name__ == "__main__":
     threading.Thread(target=__import__("spent").run_forever, args=(sys.modules[__name__],), daemon=True, name="spent-copies").start()
     # potd-1 (SCOUT_POTD): the Pick of the Day pass - chooses, freezes and settles each sport's POTD from the boards' own snapshots,
     # every few minutes, never on a member request (the route reads the frozen store only). Off = the thread idles.
-    __import__("potd").start(sys.modules[__name__], ready=lambda: WARM_START["finished"])
+    __import__("potd").start(sys.modules[__name__], ready=after_start(lambda: len(__import__("research_index")._STATUS) >= 6, 600))
     # sa-1221 self-audit (SCOUT_SELF_AUDIT, on unless "0"): the extreme-chance audit every 3 h on this service (never while the
     # sports scheduler runs grades-daily / model-forward); a flagged row is held from members until an audit reads it clean
-    __import__("self_audit").start(sys.modules[__name__], ready=lambda: WARM_START["finished"])
+    __import__("self_audit").start(sys.modules[__name__], ready=after_start(lambda: __import__("potd").STATUS["passes"], 900))
     # lc-1: the CS2 / LoL letter containment check, its own thread (reads the stored P1 export and the LoL worker's
     # learning.json every 6 h; requests only read the cached state)
     letter_containment.start(sys.modules[__name__], DATA_DIR)
