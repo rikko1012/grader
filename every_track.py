@@ -116,6 +116,26 @@ def shown(rec, side):
             "version": grade_every.VERSION}
 
 
+def chance(srv, leg):
+    """The chance the board shows for one slip leg this layer graded, None for any other leg: the slip's advice never offers a line
+    with a smaller chance as a "replacement" of it."""
+    if not on():
+        return None
+    sport, book, rid = leg["sport"], leg["book"], leg["row_id"]
+    try:
+        if sport in ("cs2", "lol"):
+            snap = _wa().snapshot(srv) if sport == "cs2" else _wa()._adapter("lol").snapshot(srv)
+            x = ((snap or {}).get("index") or {}).get((book, rid))
+            rec = x and (_wa().record_of(x) if sport == "cs2" else json.loads(x["rec"]))
+        else:
+            got = _find(srv, sport, book, rid)
+            snap, rec = (got["snap"], got["rec"]) if got else (None, None)
+        new = rec and member_record(srv, sport, rec, snap)
+        return _side_p(new["scout"], leg["side"]) if new else None
+    except (KeyError, TypeError, ValueError):                 # advice is extra: a row it cannot read has none
+        return None
+
+
 def _changed(leg, now):
     """The slip's copy is not what the board shows now. An older page sends no grade or stake: then the chance alone decides."""
     p = leg.get("shown_p")
@@ -385,6 +405,9 @@ def settle(srv, sport, rows, now=None):
             item = [ref["platform"], ref["event"], ref["player"], ref["stat"], ref["scope"], ref.get("start") or w["start_utc"]]
             due.setdefault(json.dumps(item), []).append(w)
     out, keys = {}, sorted(due)                               # one game's picks travel together
+    if len(keys) > ITEMS * CALLS:                             # games that never finish must not keep the others from being asked
+        at = int(ts // 300) * ITEMS * CALLS % len(keys)
+        keys = keys[at:] + keys[:at]
     for i in range(0, min(len(keys), ITEMS * CALLS), ITEMS):
         part = keys[i:i + ITEMS]
         doc, _ = ws.call(srv, "/api/sports/results/values", {"sport": sport, "items": "[" + ",".join(part) + "]"})

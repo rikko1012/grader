@@ -4194,7 +4194,8 @@ def post_slip_advice(h, srv, q, member, scratch, name, n):
     types = {s: _line_types(srv, s) for s in {l["sport"] for l in legs}}
     slip = [{"id": l["id"], "sport": l["sport"], "book": l["book"], "row_id": l["row_id"], "side": l["side"], "line": l["line"], "player": l.get("player"),
              "player_key": l.get("player_key"), "team": l.get("team"), "event": l.get("event"), "stat": l.get("stat"), "period": l.get("period"),
-             "line_type": types[l["sport"]].get((l["book"], l["row_id"])) or (l.get("line_type") if l.get("line_type") in _LINE_TYPES else "standard")}
+             "line_type": types[l["sport"]].get((l["book"], l["row_id"])) or (l.get("line_type") if l.get("line_type") in _LINE_TYPES else "standard"),
+             **({"shown": every_track.chance(srv, l)} if allowed.get(l["sport"]) and sq.leg_key(l["book"], l["row_id"], l["side"]) not in by_key else {})}
             for l in legs]
     et = d.get("entry_types") if isinstance(d.get("entry_types"), dict) else {}
     lines = d.get("lines") if d.get("lines") is not None else sq.LINE_RULE_DEFAULT

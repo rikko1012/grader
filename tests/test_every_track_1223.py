@@ -357,3 +357,19 @@ def test_the_first_check_after_a_restart_grades_the_board_itself(ap):
     grade_every.reset()
     fresh()
     assert one(ap, r)["ok"]
+
+
+# ---------------------------------------------------------------------------------------------------------------- the slip's advice
+def test_advice_never_calls_a_line_with_a_smaller_chance_a_replacement(ap):
+    import slip_quality as sq
+    from tests.test_slip_quality import legs_of, rec
+    r = pick(ap, "points", "prizepicks", period="q1")
+    side, p = r["scout"]["side"], r["scout"]["p_side"]
+    assert et.chance(server, wire(r)) == p and et.chance(server, wire(r, "under" if side == "over" else "over")) == pytest.approx(1 - p)
+    assert et.chance(server, dict(wire(r), row_id="i-gone")) is None and et.chance(server, dict(wire(r), sport="cs2")) is None
+    pool = legs_of([rec("s", "e4", .57)])[0]
+    mine_ = {"id": "a", "sport": "nba", "book": "prizepicks", "row_id": r["offer"]["offer_id"], "side": side, "line": r["offer"]["line"],
+             "player": r["player"]["name"], "event": r["event"]["id"], "stat": "points", "period": "q1"}
+    assert "replacement" not in sq.advise([dict(mine_, shown=.95)], {}, pool)[0]
+    assert sq.advise([dict(mine_, shown=.20)], {}, pool)[0]["replacement"]["key"] == pool[0]["key"]
+    assert sq.advise([mine_], {}, pool)[0]["replacement"]["key"] == pool[0]["key"]          # a leg nobody graded: as before
