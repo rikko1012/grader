@@ -36,7 +36,8 @@ BOARD_S = 110.0          # ... never on a board older than this (a slip check re
 SOFT = ("price or list ended", "board too old", "price source gone", "newer prices")   # a switch or a hold counts at once
 WAIT_NEW_S = 15.0        # a pass waits at most this long for the running board build
 FAIL_S = 5.0
-TURN_S = 4.0             # a background pass lets another sport's finish first for at most this long, then it goes on beside it
+TURN_S = 4.0             # the picture list lets another sport's pass finish first for at most this long, then it goes on beside it
+TURN_MAX_S = 30.0        # ... and a board pass this long, while its kept answer is still good (_patience)
 _READY, _RUNNING, _ASKED, _FAILED, _ENDED = {}, {}, {}, {}, {}
 WAITED = {}              # why a reader had to wait for a board -> how often (admin page)
 _GUARD = threading.Lock()
@@ -194,9 +195,18 @@ def _start(srv, sport, make):
     return True
 
 
+def _patience(srv, sport):
+    """How long this pass may let another one finish first: as long as the kept answer is still good with LEAD_S to spare, TURN_MAX_S at
+    most. Not at all when readers have no answer to be served meanwhile."""
+    now, e = time.time(), _READY.get(sport)
+    if _why_not(srv, sport, e, now):
+        return 0.0
+    return min(TURN_MAX_S, max(0.0, _end(srv, e) - LEAD_S - now))
+
+
 def _run(srv, sport, make, token):
     try:
-        with background_turn.turn(TURN_S):
+        with background_turn.turn(_patience(srv, sport)):
             refresh(srv, sport, make)
     finally:
         with _GUARD:
