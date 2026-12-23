@@ -190,6 +190,8 @@
 }
 @media (min-width:390px) and (max-width:640px){
  html[data-ui-v3]:not([data-pg-iphone]) #u-hub#u-hub.h-board-mode #hub-board-section[data-rx-mode=board]:not([hidden]):has(>#hub-health>details:only-child){
+   & >#sc-bd-legend>:is(.sc-lg-short,.sc-key){letter-spacing:-.022em}
+   & >#sc-bd-legend>.sc-key i{margin:0 3px 0 6px!important}
    & >#sc-bd-legend>.sc-lg-short{grid-column:1/13!important;margin-top:-6px!important;padding-bottom:7px}
    & >#sc-bd-legend>.sc-key{grid-column:13/-1!important;justify-self:end;margin-top:-6px!important}
  }
@@ -230,7 +232,7 @@
    & td.h-c-edge .h-edge small{font-size:11px!important;line-height:16px!important;color:var(--sc-faint)!important;opacity:1!important}
    & td.h-c-edge .h-below,& td.h-c-edge .h-alt-note{display:block!important;width:auto!important;max-width:none!important;margin:1px 0 0!important;font-size:11px!important;line-height:13px!important;color:var(--sc-faint)!important;white-space:nowrap!important;text-align:right!important}
    /* row 3: line, projection | grade, stake */
-   & td.h-c-line>b{margin-top:5px!important;font-size:18px!important;line-height:22px!important;font-weight:750!important;color:var(--sc-text)!important;gap:6px!important;align-items:center!important}
+   & td.h-c-line>b{margin-top:5px!important;font-size:18px!important;line-height:22px!important;font-weight:750!important;gap:6px!important;align-items:center!important}
    & .u-lt{font-size:11px!important;line-height:15px!important;padding:0 5px!important;border-radius:4px!important;box-shadow:none!important;background:var(--sc-s3)!important;color:var(--sc-muted)!important;font-weight:500!important}
    & td.h-c-proj{margin-top:5px!important;font-size:14px!important;line-height:22px!important;font-weight:700!important;color:var(--b-hero)!important;align-items:baseline!important}
    & td.h-c-proj::before{font-size:11px!important;color:var(--sc-faint)!important}
@@ -297,7 +299,7 @@
    & .h-direction>span{font-family:PGBoardDisplay,var(--pg-title,var(--sc-font))!important;font-size:27px!important;line-height:26px!important;font-weight:790!important;letter-spacing:-.04em!important;color:var(--b-hero)!important;font-variant-numeric:tabular-nums}
    /* the grade letter: a solid chip, coloured by the grade and by nothing else */
    & .h-scout-grade .h-grade:not(.sc-lean-word){position:relative!important;min-width:28px!important;height:22px!important;min-height:22px!important;padding:0 6px!important;border-radius:7px!important;border:0!important;box-shadow:none!important;
-      font-size:13px!important;font-weight:750!important;text-decoration:none!important}
+      font-size:13px!important;font-weight:750!important}
    & .h-scout-grade a.h-grade:not(.sc-lean-word)::after{content:""!important;position:absolute!important;inset:-11px -8px!important}
    & .h-scout-grade a.h-grade:not(.sc-lean-word){z-index:3!important}
    & :is(.h-scout-grade .h-grade.h-grade-a:not(.sc-lean-word),.h-model-band b.h-band-a){background:var(--b-ga)!important;color:var(--b-ga-ink)!important;box-shadow:0 0 14px -1px color-mix(in srgb,var(--b-ga) var(--b-glow),transparent)!important}
@@ -424,7 +426,7 @@
    & #hub-decision .h-dec-chance .v3p-me{font-size:12px!important;line-height:16px!important;color:var(--c-muted)!important}
    & #hub-decision .h-dec-chance .v3p-gl,& #hub-decision .h-dec-chance .v3p-gl span{font-size:12px!important;line-height:15px!important;color:var(--c-faint)!important}
    & #hub-decision .h-dec-size{margin-top:1px!important;font-size:12px!important;line-height:16px!important;color:var(--c-muted)!important}
-   & #hub-decision .h-dec-pick .h-grade:not(.sc-lean-word){position:relative;min-width:36px!important;height:30px!important;min-height:30px!important;border-radius:9px!important;border:0!important;font-size:17px!important;font-weight:750!important;text-decoration:none!important}
+   & #hub-decision .h-dec-pick .h-grade:not(.sc-lean-word){position:relative;min-width:36px!important;height:30px!important;min-height:30px!important;border-radius:9px!important;border:0!important;font-size:17px!important;font-weight:750!important}
    & #hub-decision .h-dec-pick a.h-grade:not(.sc-lean-word)::after{content:"";position:absolute;inset:-7px -4px}
    & #hub-decision .h-dec-pick .h-grade.h-grade-a:not(.sc-lean-word){background:var(--b-ga)!important;color:var(--b-ga-ink)!important;box-shadow:0 0 16px -1px color-mix(in srgb,var(--b-ga) var(--b-glow),transparent)!important}
    & #hub-decision .h-dec-pick .h-grade.h-grade-b:not(.sc-lean-word){background:color-mix(in srgb,var(--b-gb) 20%,transparent)!important;color:var(--b-gb)!important;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--b-gb) 62%,transparent),0 0 12px -1px color-mix(in srgb,var(--b-gb) var(--b-glow),transparent)!important}
@@ -443,6 +445,7 @@
    & #hub-decision .h-dec-act>.h-dec-add{flex:1.3 1 160px!important;font-size:16px!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),var(--c-cta-glow)!important}
    & .v3p-market-links{margin-block:8px 2px!important}
    & .v3p-market-links .rx-markets>button{min-height:48px!important;padding:6px 12px!important;border-radius:12px!important}
+   & .v3p-market-links .rx-markets>button[aria-pressed="true"]{background:color-mix(in srgb,var(--c-blue) 13%,var(--c-raise))!important;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c-blue) 50%,transparent)!important;border-color:transparent!important}
  }
 }
 
@@ -467,7 +470,7 @@
    & .v3p-parlay-sig>b{font-size:11.5px!important}
    /* figures in the static bold cut: WebKit paints the variable face's heavy weights as hairlines */
    & :is(.v3p-ps-cell>b,.v3p-support-strip b,.v3p-role__pair b,.mp-side b,.v3s-readout b){font-family:PGBoardDisplay,var(--c-head)!important;font-weight:790!important;letter-spacing:-.03em!important}
-   & :is(.v3p-role h4,.mp-form header h4){font-family:PGBoardStrong,var(--c-body)!important;font-weight:700!important}
+   & :is(.v3p-role h4,.v3p-role__head strong,.mp-form header h4){font-family:PGBoardStrong,var(--c-body)!important;font-weight:700!important}
    & .v3p-parlay-strip{margin-top:8px!important;border-radius:12px!important}
    & .v3p-ps-cell>small{font-size:11px!important;line-height:13px!important}
    & .v3p-ps-cell>span{font-size:11px!important;line-height:14px!important}
