@@ -725,7 +725,9 @@ def test_a_reading_that_is_no_better_never_ends_what_the_owner_knows(watch):
         n = len(watch.told())
         seen = watch.look(8)                                # forty minutes: far longer than fine has to last
         assert {seen[k].level for k in ids} == {"look"} and all(seen[k].still for k in ids)
-        assert len(watch.told()) == n and set(ids) <= set(sw.state()["open"]) and not [k for k in ids if k in sw.public(now=watch.now)["ended"]]
+        assert len(watch.told()) == n and set(ids) <= set(sw.state()["open"]), "nothing new to say, and not over"
+        said = sw.public(now=watch.now)                     # GitHub closes an issue when its problem leaves this list
+        assert set(ids) <= {p["id"] for p in said["wrong"]} and not set(ids) & set(said["ended"])
 
     def ends(*ids):
         watch.broken = None
