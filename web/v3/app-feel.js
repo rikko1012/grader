@@ -39,7 +39,8 @@
     try { a = n.animate(frames, o); a.onfinish = end; } catch (e) { /* an engine without ::backdrop movement: the scrim just changes */ }
     function late() { if (a && a.playState === 'paused') t = setTimeout(late, 200); else end(); }
     t = setTimeout(late, a ? ms + 200 : 0);
-    return {stop: function () { over = true; clearTimeout(t); try { if (a) a.cancel(); } catch (e) { /* gone */ } }};
+    return {stop: function () { over = true; clearTimeout(t); try { if (a) a.cancel(); } catch (e) { /* gone */ } },
+      far: function () { try { return +a.effect.getComputedTiming().progress || 0; } catch (e) { return 1; } }};
   }
   function shiftOf(n, axis) { var v = getComputedStyle(n).translate; return v && v !== 'none' ? parseFloat(v.split(' ')[axis]) || 0 : 0; }
 
@@ -67,6 +68,7 @@
     return s;
   }
   function hold(s) { s.moves.forEach(function (m) { m.stop(); }); s.moves = []; }
+  function standing(s) { return s.moves.length && s.path ? s.path[0] + (s.path[1] - s.path[0]) * s.moves[0].far() : 0; }
   /* where the sheet stands: y px below its place, the scrim as light as that */
   function place(s, y) {
     var k = Math.max(0, Math.min(1, 1 - y / (s.h || 1)));
@@ -76,6 +78,7 @@
   function glide(s, from, to, ms, ease, done) {
     var h = s.h || 1, k = [{opacity: 1 - Math.max(0, Math.min(1, from / h))}, {opacity: 1 - Math.max(0, Math.min(1, to / h))}];
     hold(s); place(s, 0);
+    s.path = [from, to];
     s.moves.push(run(s.box, [{translate: '0 ' + from + 'px'}, {translate: '0 ' + to + 'px'}], ms, ease, function () { hold(s); if (done) done(); }));
     if (s.scrim) s.moves.push(run(s.scrim, k, ms, 'linear'));
     else if (s.dlg) s.moves.push(run(s.el, k, ms, 'linear', null, {pseudoElement: '::backdrop'}));
@@ -98,11 +101,11 @@
     s.h = r.height; s.r = r; s.disp = getComputedStyle(s.el).display;
     s.low = !s.menu && r.height > 0 && r.width >= W.innerWidth * .8 && r.bottom > W.innerHeight - 110;
     s.box.classList.toggle('fe-low', s.low); s.box.classList.toggle('fe-grab', s.low && r.top > 20);       /* a full screen has no bar to pull */
-    if (s.own) { s.veil = make('fe-veil'); s.el.parentNode.insertBefore(s.veil, s.el); }
+    if (s.own && s.low) { s.veil = make('fe-veil'); s.el.parentNode.insertBefore(s.veil, s.el); }
     if (s.low && !s.ready) { s.ready = true; follow(s); }
     if (CALM.matches) return;
     if (s.low) glide(s, s.h, 0, 280);
-    else s.moves.push(run(s.box, [{opacity: 0}, {opacity: 1}], 140, 'ease-out', function () { hold(s); }));
+    else { s.path = null; s.moves.push(run(s.box, [{opacity: 0}, {opacity: 1}], 140, 'ease-out', function () { hold(s); })); }
   }
   /* the page has closed it already: what is seen slides away from where it stands */
   function fall(s, from) {
@@ -111,7 +114,7 @@
     if (s.dlg) {
       s.was = s.el.getAttribute('style');
       s.scrim = make('fe-scrim'); D.body.appendChild(s.scrim);
-      e.cssText = 'position:fixed!important;inset:auto!important;left:' + s.r.left + 'px!important;top:' + (s.r.top - from) + 'px!important;width:' + s.r.width + 'px!important;height:' + s.r.height +
+      e.cssText = 'position:fixed!important;inset:auto!important;left:' + s.r.left + 'px!important;top:' + s.r.top + 'px!important;width:' + s.r.width + 'px!important;height:' + s.r.height +
         'px!important;max-width:none!important;max-height:none!important;margin:0!important;z-index:299!important;pointer-events:none!important';
       s.h = s.r.height;
     } else { s.shown = true; e.setProperty('pointer-events', 'none'); if (s.veil && !s.own) s.veil.style.setProperty('display', 'block', 'important'); }
@@ -125,8 +128,7 @@
     var now = s.dlg ? n.open : !n.hidden;
     if (now === s.on) return;
     s.on = now;
-    if (now) rise(s); else fall(s, s.y || 0);
-    s.y = 0;
+    if (now) rise(s); else fall(s, Math.max(0, standing(s)));
   }
   /* slides an open sheet away, then lets the page close it */
   function away(s, from, ms, ease, shut) {
@@ -143,7 +145,7 @@
     var g = null, box = s.box;
     on(box, 'touchstart', function (e) {
       if (e.touches.length !== 1 || still() || !s.on) { g = null; return; }
-      var t = e.touches[0], moving = s.moves.length > 0, at = moving ? shiftOf(box, 1) : 0, sc = scroller(e.target, box), top = box.getBoundingClientRect();
+      var t = e.touches[0], moving = s.moves.length > 0, at = standing(s), sc = scroller(e.target, box), top = box.getBoundingClientRect();
       s.h = top.height;
       g = {x: t.clientX, y: t.clientY, from: at, on: moving, at: at, free: !sc || sc.scrollTop <= 0, no: !!up(e.target, 'input[type="range"],textarea'), pts: [[e.timeStamp, t.clientY]]};
       if (moving) { hold(s); place(s, at); }                /* caught on its way */
@@ -193,7 +195,7 @@
     var s = closing(e), t = e.target;
     if (!s || CALM.matches && !(s.own && t === s.veil)) return false;
     e.preventDefault(); e.stopImmediatePropagation();
-    var from = s.moves.length ? Math.max(0, shiftOf(s.box, 1)) : 0, b = t === s.veil || t === s.el ? t : up(t, SHUT);
+    var from = Math.max(0, standing(s)), b = t === s.veil || t === s.el ? t : up(t, SHUT);
     function press() {
       again = true;
       try { if (t === s.veil && s.own) s.shut(); else b.click(); } finally { again = false; }
@@ -251,7 +253,7 @@
     });
   }
   function soon(fn, ms) { setTimeout(function () { if (W.requestIdleCallback) W.requestIdleCallback(fn, {timeout: 1500}); else fn(); }, ms); }
-  soon(coolAll, 900); soon(coolAll, 4000);
+  soon(coolAll, 900);
 
   /* ---------------------------------------------------------------- 6. typing */
   function typing() { var n = D.activeElement; return n && /^(INPUT|TEXTAREA)$/.test(n.nodeName) && !/^(checkbox|radio|range|button|submit|file)$/.test(n.type) ? n : null; }
@@ -271,7 +273,11 @@
   on(D, 'touchstart', function (e) {
     if (!root.hasAttribute('data-fe-finger')) root.setAttribute('data-fe-finger', '');
     falling.slice().forEach(function (s) { if (Date.now() - s.fell > 60) rest(s); });
-    sheets.forEach(function (s) { if (s.on && s.dlg && s.low) s.r = s.box.getBoundingClientRect(); });
+    sheets.forEach(function (s) {
+      if (!s.on || !s.dlg || !s.low) return;
+      var r = s.box.getBoundingClientRect();
+      s.r = {left: r.left, top: r.top - standing(s), width: r.width, height: r.height};
+    });
     var t = e.touches[0];
     touch = {x: t.clientX, y: t.clientY, n: e.target};
     hints(e.target);
@@ -290,7 +296,7 @@
 
   /* a pull that nothing under the finger can follow goes nowhere. The two bars and the scrims always hold it; the lists only in an engine
      that cannot keep a scroll inside its own box (a listener that may say no makes every scroll under it wait for its answer) */
-  function hold1(e) {
+  function guard(e) {
     if (!touch || !e.cancelable || e.touches.length !== 1 || !PHONE.matches || !root.classList.contains('hub-open')) return;
     var dx = e.touches[0].clientX - touch.x, dy = e.touches[0].clientY - touch.y, n = e.target, x = Math.abs(dx) > Math.abs(dy);
     if (Math.abs(dx) + Math.abs(dy) < 10 || up(n, 'input[type="range"]')) return;
@@ -301,7 +307,7 @@
     }
     e.preventDefault();
   }
-  (W.CSS && CSS.supports && CSS.supports('overscroll-behavior', 'contain') ? [].slice.call(D.querySelectorAll('.sc-v3-bar,.sc-v3-tabs')) : [D]).forEach(function (n) { on(n, 'touchmove', hold1, {passive: false}); });
+  (W.CSS && CSS.supports && CSS.supports('overscroll-behavior', 'contain') ? [].slice.call(D.querySelectorAll('.sc-v3-bar,.sc-v3-tabs')) : [D]).forEach(function (n) { on(n, 'touchmove', guard, {passive: false}); });
 
   var card = null, change = null;                            /* set once the hub is in the page */
   /* ---------------------------------------------------------------- one look at what the page opens and closes, before it is painted */
@@ -402,7 +408,7 @@
     }
     function turn(id) {
       if (bringing) bringing();
-      at = id; since = Date.now();
+      at = id; since = Date.now(); soon(coolAll, 900);
       if (left[id] != null) bring(id, left[id]);
       if (!still() && !inPop) { var f = run(center, [{opacity: .3}, {opacity: 1}], 120, 'ease-out', function () { f.stop(); }); }
     }
@@ -539,7 +545,7 @@
     if (pressShut(e) || !card) return;
     card.keep();
     card.note();
-    if (!e.isTrusted) return;
+    if (!e.isTrusted || e.defaultPrevented) return;
     var a = up(e.target, '.sc-v3-tabs [data-v3-nav]');
     if (a) { card.tab(e, a); return; }
     if (up(e.target, ADD)) { var n = picks(); setTimeout(function () { if (picks() > n) tick('success'); }, 90); }
