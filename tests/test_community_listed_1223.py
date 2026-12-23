@@ -77,6 +77,18 @@ def now_of(leg, at=AT):
     return cs._leg_now(leg, {"nba": (held, {})}, lambda *a: True, at)
 
 
+def second_leg():
+    """The second player's leg, as it is on a slip shared now."""
+    held = distinct_api.board(server, "nba")[0]
+    return cs._leg(dict(held.by_offer[PP, "second"], sport="nba"), "over")
+
+
+def wire(shared_legs, at=AT):
+    """The card members get, from the board and lists held now."""
+    held = distinct_api.board(server, "nba")[0]
+    return json.loads(cs._wire(cs._state(), "abcd", "Member 1", at, PP, ["nba"], shared_legs, {"nba": (held, {})}, lambda *a: True, at))
+
+
 def member_lines(view):
     return sorted(r["offer"]["line"] for r in json.loads(view["body"])["records"])
 
@@ -101,9 +113,18 @@ def test_a_line_its_app_moved_says_where_it_is_now(board, monkeypatch):
     assert member_lines(view) == [6.5] and leg["line"] == 5.5
     assert refused(x["rid"]) == (422, "Pick 1: this line is not on the board now.")
     assert refused(new) == (422, "Fixture player: this line is for viewing only and cannot go on a slip.")      # that row is on their board
-    assert now_of(leg) == {"st": "moved", "now": 6.5, "nid": new}
-    card = json.loads(cs._wire(cs._state(), "abcd", "Member 1", AT, PP, ["nba"], [leg], {"nba": (distinct_api.board(server, "nba")[0], {})}, lambda *a: True, AT))
+    assert now_of(leg) == {"st": "moved", "now": 6.5, "nid": new, "wait": True}             # there to look at: no pick before the next full board
+    second = dict(second_leg(), app=PP)
+    card = wire([leg, second])
     assert (card["legs"][0]["line"], card["legs"][0]["st"], card["legs"][0]["now"]) == (5.5, "moved", 6.5) and made == [1]
+    assert [l.get("wait") for l in card["legs"]] == [True, None] and card["open"] == 1       # one pick can be added, not two
+
+
+def test_a_moved_line_the_full_board_has_is_a_pick_again(board, monkeypatch):
+    view, s, x = listed(monkeypatch)
+    board(view, s)
+    leg = dict(shared(x["rid"]), line=4.5)                                                  # shared at 4.5; the full board has it at 5.5, graded
+    assert now_of(leg) == {"st": "moved", "now": 5.5} and wire([leg])["open"] == 1
 
 
 @pytest.mark.parametrize("change, says", [((1, NOW + 5400), "open"), ((12, None), "closed"), ((13, None), "open")])
@@ -112,7 +133,7 @@ def test_the_same_number_with_a_new_start_or_one_side_closed(board, monkeypatch,
     view, s, x = listed(monkeypatch, change)
     board(view, s)
     (_, new), = view["cards"]
-    assert now_of(shared(x["rid"])) == ({"st": "open", "nid": new} if says == "open" else {"st": "closed"})
+    assert now_of(shared(x["rid"])) == ({"st": "open", "nid": new, "wait": True} if says == "open" else {"st": "closed"})
 
 
 def test_a_moved_line_whose_game_has_started_says_started(board, monkeypatch):

@@ -11,7 +11,7 @@
  const HEART='M12 20.3 4.6 13a4.7 4.7 0 0 1 6.6-6.7l.8.8.8-.8a4.7 4.7 0 0 1 6.6 6.7z', DOTS='M5 12h.01M12 12h.01M19 12h.01',
    EYE='M3 3l18 18M10.6 5.2A9.8 9.8 0 0 1 12 5.1c5 0 8.3 4 9.4 6.9a13 13 0 0 1-2.6 3.9M6.4 6.9A13 13 0 0 0 2.6 12c1.1 2.9 4.4 6.9 9.4 6.9 1.7 0 3.2-.5 4.5-1.2M9.9 9.9a3 3 0 0 0 4.2 4.2',
    BIN='M4 7h16M9 7V4.5h6V7M6.5 7l1 12.5h9l1-12.5M10 11v5M14 11v5', BACK='M4 9h10a5 5 0 0 1 0 10H9M4 9l4-4M4 9l4 4',
-   CLOCK='M12 7.4V12l3 1.9M12 3.2a8.8 8.8 0 1 0 0 17.6 8.8 8.8 0 0 0 0-17.6z';
+   CLOCK='M12 7.4V12l3 1.9M12 3.2a8.8 8.8 0 1 0 0 17.6 8.8 8.8 0 0 0 0-17.6z', STOP='M5.8 5.8l12.4 12.4M12 3.2a8.8 8.8 0 1 0 0 17.6 8.8 8.8 0 0 0 0-17.6z';
  const side=s=>s==='under'?'Under':'Over';
  const pct=p=>finite(p)?(100*p).toFixed(1)+'%':'';
  const plural=(n,one,many)=>n+' '+(n===1?one:many||one+'s');
@@ -102,7 +102,10 @@
      return el;
    }
    const isOn=(s,l)=>T.legs.some(x=>x.sport===l.sport&&x.book===s.app&&x.side===l.side&&(x.row_id===(l.nid||l.id)||x.row_id===l.id));
-   const openLegs=s=>s.legs.filter(l=>!['started','closed'].includes(l.st));
+   const openLegs=s=>s.legs.filter(l=>!['started','closed'].includes(l.st)), left=s=>openLegs(s).filter(l=>!isOn(s,l));      // left: to add
+   // l.wait: the app changed this line since the last full board. Its new line is there to look at and is a pick once the next board has it.
+   const changed=legs=>legs.map(l=>l.st==='moved'?l.player+' is now '+l.now:l.player+'’s line changed').join(', ')+
+     '. The new line'+(legs.length>1?'s':'')+' can be added after the next board update.';
    // The parts that change without a new card: time, likes, and whether its picks are on my slip.
    function sync(el,s){
      const put=(q,html)=>{const n=el.querySelector(q);if(n&&n.innerHTML!==html)n.innerHTML=html;return n;};
@@ -113,11 +116,12 @@
        like.setAttribute(like.tagName==='BUTTON'?'aria-label':'title',(like.tagName==='BUTTON'?'Like this slip':'Likes')+(n?', '+plural(n,'like'):''));
        if(like.tagName==='BUTTON')like.setAttribute('aria-pressed',String(on));
      }
-     const add=el.querySelector('[data-cs=add]'), open=openLegs(s);
+     const add=el.querySelector('[data-cs=add]'), open=openLegs(s), rest=left(s);
      if(add){
-       const have=open.length>0&&open.every(l=>isOn(s,l)), text=S.adding===s.id?'Adding':!open.length?'Every pick closed':have?'On your slip':'Add to my slip';
+       const have=open.length>0&&!rest.length, wait=rest.length>0&&rest.every(l=>l.wait),
+         text=S.adding===s.id?'Adding':!open.length?'Every pick closed':have?'On your slip':wait?(rest.length>1?'Lines':'Line')+' changed':'Add to my slip';
        put('[data-cs=add]>span',text);
-       add.disabled=!open.length||S.adding===s.id;add.toggleAttribute('data-have',have);
+       add.disabled=!open.length||S.adding===s.id;add.toggleAttribute('data-have',have);add.toggleAttribute('data-wait',wait);      // a tap says when they can be added
      }
    }
 
@@ -195,6 +199,8 @@
            (narrowed?btn('unfilter','Show every sport and app'):'')+(d.can_share?btn('compose','Share my slip','cs-go'):''));
      }
      if(d.more&&size()<PAGE_MAX)out+='<button type="button" class="cs-more" data-cs="more">Show more slips</button>';
+     // Members the owner stopped, by number: one who deleted every slip leaves no slip to open.
+     if(S.view==='review')out+=(d.off||[]).map(n=>'<p class="cs-quiet">Member '+n+' cannot share. <button type="button" data-cs="allow" data-n="'+n+'">Allow sharing again</button></p>').join('');
      if(d.hidden&&['new','liked'].includes(S.view))out+='<p class="cs-quiet">You hid '+plural(d.hidden,'member')+'. '+btn('unhide','Show their slips again')+'</p>';
      return out;
    }
@@ -283,13 +289,15 @@
    }
    async function add(s){
      if(S.adding)return;
-     const open=openLegs(s);
-     if(open.length&&open.every(l=>isOn(s,l)))return actions['studio-open']('slip');
+     const rest=left(s);
+     if(!rest.length&&openLegs(s).length)return actions['studio-open']('slip');
+     if(rest.length&&rest.every(l=>l.wait))return C.say(changed(rest));
      S.adding=s.id;draw();
-     const done=[], moved=[], out=[], asked=new Set();let already=0;
+     const done=[], moved=[], out=[], later=[], asked=new Set(), no=new Map();let already=0;        // no: a reason -> the players it is true for
      try{
        for(const l of s.legs){
          const name=l.player;
+         if(l.wait){if(isOn(s,l))already++;else later.push(l);continue;}
          if(l.st==='started'){out.push(name+' has started');continue;}
          let r=null;
          try{r=await record(l,s.app,asked);}catch{/* said below */}
@@ -300,15 +308,18 @@
          const refused=C.addRefusal(r,l.side);
          if(refused){
            const twin=T.legs.some(x=>x.book===s.app&&x.sport===l.sport&&x.player_key===r.player.key);
-           out.push(twin?name+' is already on your slip with another pick':refused.replace(/\.$/,''));continue;
+           if(twin)out.push(name+' is already on your slip with another pick');
+           else{const text=refused.replace(/\.$/,'');no.set(text,[...(no.get(text)||[]),name]);}
+           continue;
          }
          if(!C.addLeg(r,l.side))continue;
          done.push(id);
          if(r.offer.line!==l.line)moved.push(name+' is now '+r.offer.line);
        }
      }finally{S.adding='';}
-     const said=[done.length?'Added '+plural(done.length,'pick')+' to your slip.':already&&!out.length?'These picks are on your slip already.':'Nothing was added.',
-       moved.length?moved.join(', ')+'.':'',out.length?(done.length?'Left out: ':'')+out.join(', ')+'.':''].filter(Boolean).join(' ');
+     for(const [text,names] of no)out.push(text+' ('+names.join(', ')+')');                       // each reason once
+     const said=[done.length?'Added '+plural(done.length,'pick')+' to your slip.':already&&!out.length&&!later.length?'These picks are on your slip already.':'Nothing was added.',
+       moved.length?moved.join(', ')+'.':'',out.length?(done.length?'Left out: ':'')+out.join(', ')+'.':'',later.length?changed(later):''].filter(Boolean).join(' ');
      C.say(said,done.length?()=>{for(const id of done)C.removeLeg(id);draw();}:undefined);
      draw();
    }
@@ -316,6 +327,7 @@
      const l=s.legs[i];if(!l)return;
      let r=null;
      try{r=await record(l,s.app);}catch{}
+     if(!r&&l.wait)return C.say(changed([l]));
      if(!r)return C.say(l.player+(l.st==='started'?' has started.':known(l.sport)?' is off the board now.':' could not be read just now. Try again.'));
      env.openCard([l.sport,s.app,r.offer.offer_id].join('|'),'overview');
    }
@@ -445,7 +457,9 @@
      chosen=s.id;
      const report=mine?'':'<h3 class="cs-sub">Report this slip</h3><div class="cs-reasons">'+(S.doc?.reasons||[]).map(([k,label])=>'<button type="button" data-cs="report" data-reason="'+esc(k)+'">'+esc(label)+'</button>').join('')+'</div>'+
        '<p class="cs-fine">You stop seeing it at once. Three reports hide it for everyone.</p>';
-     const owner=!S.doc?.owner?'':'<h3 class="cs-sub">Owner</h3><div class="rx-menu cs-options">'+(held?row('restore',svg(BACK,19),'Put it back','Reports so far no longer count.'):row('remove',svg(EYE,19),'Remove for everyone','You can put it back.'))+'</div>';
+     const stopped=!!S.doc?.stopped?.includes(s.id);
+     const owner=!S.doc?.owner?'':'<h3 class="cs-sub">Owner</h3><div class="rx-menu cs-options">'+(held?row('restore',svg(BACK,19),'Put it back','Reports so far no longer count.'):row('remove',svg(EYE,19),'Remove for everyone','You can put it back.'+(mine?'':' Their first name is off for 30 days.')))+
+       (mine?'':stopped?row('allow',svg(BACK,19),'Allow sharing again','This member can share new slips.'):row('stop',svg(STOP,19),'Stop this member from sharing','Slips already here stay. You can allow it again.'))+'</div>';
      openSheet('Slip by '+esc(s.by),'<div class="rx-menu cs-options">'+(held?'':row('copy-chosen',icon('link',19),'Copy link'))+(mine?row('delete',svg(BIN,19),'Delete this slip','It is gone for everyone, with its likes.'):row('hide',svg(EYE,19),'Hide '+esc(s.by),'You no longer see any of their slips.'))+'</div>'+report+owner,btn('close','Close','rx-primary'),from);
      chosen=s.id;
    }
@@ -512,6 +526,7 @@
        case 'more':S.n=Math.min(PAGE_MAX,S.n+PAGE);b.disabled=true;void load();return;
        case 'retry':S.error='';S.wait=0;S.at=0;draw();void load();return;
        case 'unfilter':if(H.book!=='all')actions.book('all');if(H.sport!=='all')actions.sport('all');return;
+       case 'allow':b.disabled=true;void act({action:'allow',number:Number(b.dataset.n)},'This member can share again.').then(a=>{b.disabled=false;if(a)wrote(true);});return;
        case 'unhide':b.disabled=true;void act({action:'show_hidden'},'You see every member’s slips again.').then(a=>{b.disabled=false;if(a){S.gone.clear();wrote(true);}});return;
      }
      if(!s)return;
@@ -549,6 +564,8 @@
        case 'hide':return void leave(s,{action:'hide_member'},'You no longer see slips from '+s.by+'.').then(again);
        case 'remove':return void act({action:'remove',slip:s.id},'Removed for everyone.').then(a=>{again();if(a)wrote(true);});
        case 'restore':return void act({action:'restore',slip:s.id},'It is back in Community.').then(a=>{again();if(a)wrote(true);});
+       case 'stop':return void act({action:'stop',slip:s.id},'This member can no longer share.').then(a=>{again();if(a)wrote(true);});
+       case 'allow':return void act({action:'allow',slip:s.id},'This member can share again.').then(a=>{again();if(a)wrote(true);});
      }
    });
    D.addEventListener('click',ev=>{

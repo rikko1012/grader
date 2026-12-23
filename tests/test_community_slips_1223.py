@@ -308,6 +308,28 @@ def test_first_names_are_latin_letters_and_no_reserved_or_foul_word_in_disguise(
     assert shown is None or (2 <= len(shown) <= 16 and shown.isalpha())
 
 
+FOUL = ("Kike Chink Spic Coon Gook Wetback Tranny Dyke Fag Fags Faggy Faggot Twat Wank Wanker Cock Cocks Dicks Dickhead Prick Cum Cumslut Jizz Tits Boobs Anal Anus Arse Rape Raper Raped Rapist Dildo "
+        "Blowjob Handjob Bastard Negro Nigger Nigga Paki Kkk Heil Hitler Nazi Phuck Fuk Fuq Fucc Fuck Fucker Motherfucker Biatch Bitch Nonce Slag Slut Whore Jerkoff Milf Sex Sexy Hoe Thot Kys Suicide "
+        "Terrorist Killjews Gasthejews Whitepower Shit Shithead Bullshit Crap Cunt Penis Vagina Pussy Asshole Porn Pedo Retard "
+        "KIKE kike Kìke Ｋｉｋｅ Kiike Kiiike Fuuck Fuuuuck Shiit Niigger Niiigga Cyka Kurwa Puta").split()
+STAFF = ("TheOwner Owner Owners CoOwner Ceo CEO Founder Boss Mod Mods HeadMod TheMod Modteam Helper Helpdesk Verified OnetimeStaff OneTimeEsports Onetimesports OnetimeTeam Onetime Whop Whopteam WhopStaff "
+         "PropG Pgrader Propgrader Propsgrader Prizepicks Prizepicksteam Underdog Underdogteam Employee Manager Billing Refunds Security Capper Guaranteed Guarantee Lock Locks Winner Free FreePicks Discordgg "
+         "Telegramme DiscordMod OwnerOfPropG Admin Staff StaffAnna Team Support").split()
+
+
+@pytest.mark.parametrize("words", [FOUL, STAFF], ids=["foul", "staff, brand, claim"])
+def test_no_slur_foul_word_staff_name_or_claim_is_a_first_name(words):
+    """The first name is the only word a member brings to Community (independent check, Dec 23: 58 foul and 35 staff words were shown)."""
+    assert [w for w in words if cs.first_name(w)] == []
+
+
+def test_real_first_names_that_contain_such_a_word_are_shown():
+    """Dick, Isis, Adolf and Semen are real first names too: they are shown on purpose, and three reports or the owner take a name off."""
+    real = ("Nazir Shital Harshit Jaap Tiit Whoopi Stafford STAFFORD Staffan Sheila Neil Analia Analise Janus Titus Fukuko Dickson Dickie Assane Cassandra Hassan Cumali Cumhur Kunta Randi Fanny Nigar Nigel Modou Modesto "
+            "Mahmod Killian Spike Raphael Hoang Slaven Fagan Conn Arsen Arsène Winston Freeman Freddie Locksley Lockett Bosse Bossidy Manaeva Teamur Botond Propst Dick Isis Adolf Semen Jihad Pansy Gypsy Aaliyah").split()
+    assert [w for w in real if cs.first_name(w) != (w.capitalize() if w.isupper() else w)] == []
+
+
 def test_a_session_without_a_real_name_gets_no_switch_and_never_shows_the_username(fx):
     """Everybody signed in before this release, and everybody whose Whop profile has only a username."""
     st, pre = say(fx, "preview", "none", legs=legs(fx, *PAIR))
@@ -488,13 +510,103 @@ def test_a_slip_taken_away_stays_away_when_its_author_deletes_it_and_shares_the_
     assert say(fx, "delete", "u3", slip=b)[0] == 200 and db(fx, "SELECT * FROM kept_away") == []         # an ended marker is not stored for ever
 
 
+def take_away(fx, how, sid):
+    if how == "owner":
+        assert say(fx, "remove", "owner", slip=sid)[0] == 200
+    else:
+        for u in ("u2", "u3", "u4"):
+            assert say(fx, "report", u, slip=sid, reason="name")[0] == 200
+
+
+@pytest.mark.parametrize("how", ["reports", "owner"])
+def test_a_member_whose_slip_was_taken_away_has_no_first_name_for_30_days(fx, how):
+    """The offensive name came back with the next picks, for the three who reported it too (independent check, Dec 23)."""
+    a, b = share(fx, "jordan", first=True), share(fx, "jordan", first=True, picks=COMBOS[1])
+    rebuild()
+    assert [s["by"] for s in feed(fx, "u9")["slips"]] == ["Jordan", "Jordan"]
+    take_away(fx, how, a)
+    rebuild()
+    left, = feed(fx, "u9")["slips"]
+    number = left["by"]
+    assert left["id"] == b and re.fullmatch(r"Member \d{4}", number)                         # off the slip that is still open, too
+    assert feed(fx, "u9", f"?slip={b}")["linked"]["by"] == number and [s["by"] for s in feed(fx, "jordan", "?view=mine")["slips"]] == [number] * 2
+    assert [s["by"] for s in feed(fx, "owner", "?view=review")["slips"]] == ["Jordan"]       # the owner sees the name that was reported
+    ls = legs(fx, *COMBOS[2])
+    st, pre = say(fx, "preview", "jordan", legs=ls)
+    assert (st, pre["first"], pre["name"]) == (200, None, number)
+    st, out = say(fx, "share", "jordan", legs=ls, proof=pre["proof"], first=True)            # asked for all the same, past the page
+    assert st == 200 and out["slip"]["by"] == number and db(fx, "SELECT first_name FROM slips WHERE id = ?", out["id"]) == [(None,)]
+    assert say(fx, "delete", "jordan", slip=a)[0] == 200                                     # deleting that slip brings nothing back,
+    db(fx, "UPDATE kept_away SET last_lock = 1", write=True)                                 # nor does the start of its last game,
+    assert say(fx, "delete", "jordan", slip=out["id"])[0] == 200 and db(fx, "SELECT * FROM kept_away") == []
+    cs.reset()                                                                             # nor a release
+    assert say(fx, "preview", "jordan", legs=ls)[1]["first"] is None
+    assert not any(a in str(r) for r in db(fx, "SELECT * FROM taken"))                       # of a deleted slip not even its id is kept
+    rebuild()
+    assert [s["by"] for s in feed(fx, "u9")["slips"]] == [number]
+    assert say(fx, "preview", "upper", legs=ls)[1]["first"] == "Mckenna"                     # nobody else loses theirs
+    db(fx, "UPDATE taken SET at = at - ?", cs.NAME_OFF, write=True)                          # 30 days later
+    rebuild()
+    assert say(fx, "preview", "jordan", legs=ls)[1]["first"] == "Jordan" and feed(fx, "u9")["slips"][0]["by"] == "Jordan"
+
+
+def test_the_first_name_stays_with_two_reports_and_is_back_when_the_owner_puts_the_slip_back(fx):
+    ls, named = legs(fx, *COMBOS[1]), lambda: say(fx, "preview", "jordan", legs=ls)[1]["first"]
+    a = share(fx, "jordan", first=True)
+    for u in ("u2", "u3"):
+        say(fx, "report", u, slip=a, reason="name")
+    assert named() == "Jordan"
+    say(fx, "report", "u4", slip=a, reason="name")
+    assert named() is None
+    assert say(fx, "restore", "owner", slip=a)[0] == 200 and named() == "Jordan" and db(fx, "SELECT * FROM taken") == []
+    rebuild()
+    assert feed(fx, "u9")["slips"][0]["by"] == "Jordan"
+
+
+def test_the_owners_own_removed_slip_does_not_cost_the_owner_the_first_name(fx, monkeypatch):
+    monkeypatch.setitem(NAMES, "owner", "Riley K")
+    a = share(fx, "owner", first=True)
+    assert say(fx, "remove", "owner", slip=a)[0] == say(fx, "delete", "owner", slip=a)[0] == 200
+    assert say(fx, "preview", "owner", legs=legs(fx, *COMBOS[1]))[1]["first"] == "Riley"
+
+
+def test_the_owner_stops_a_member_from_sharing_and_allows_it_again(fx):
+    a, ls = share(fx, "jordan", first=True), legs(fx, *COMBOS[1])
+    proof = say(fx, "preview", "jordan", legs=ls)[1]["proof"]
+    for action in ("stop", "allow"):
+        assert say(fx, action, "u2", slip=a)[0] == say(fx, action, "u2", slip=a, headers=origin(fx, **{"X-Admin-Token": ADMIN}))[0] == 403
+    asked = lambda user="jordan": [say(fx, "preview", user, legs=ls)[0], say(fx, "share", user, legs=ls, proof=proof)[0]]
+    assert say(fx, "stop", "owner", slip=a)[0] == 200
+    assert say(fx, "preview", "jordan", legs=ls) == say(fx, "share", "jordan", legs=ls, proof=proof) == (
+        403, {"error": "stopped", "message": "The owner has turned off sharing for you."})
+    cs.reset()                                                                             # a release changes nothing
+    assert asked() == [403, 403] and asked("u5") == [200, 409]                               # everybody else shares on
+    rebuild()
+    assert ids(feed(fx, "u2")) == [a] and say(fx, "like", "u2", slip=a)[0] == 200             # the slip that is there stays
+    assert feed(fx, "owner")["stopped"] == [a] and not {"stopped", "off"} & set(feed(fx, "u2"))
+    assert say(fx, "allow", "owner", slip=a)[0] == 200 and feed(fx, "owner")["stopped"] == []
+    assert say(fx, "stop", "owner", slip=a)[0] == 200
+    assert say(fx, "delete", "jordan", slip=a)[0] == 200                                     # no slip of theirs is left to open:
+    number, = feed(fx, "owner", "?view=review")["off"]                                      # the owner still finds the member
+    assert say(fx, "preview", "u5", legs=ls)[1]["name"] != f"Member {number}"
+    for odd in (0, -1, 10 ** 30, 1.5, "7", True, None, [number]):
+        assert say(fx, "allow", "owner", number=odd)[0] == 404, odd
+    assert asked() == [403, 403]
+    assert say(fx, "allow", "owner", number=number)[0] == 200 and feed(fx, "owner", "?view=review")["off"] == []
+    assert say(fx, "preview", "jordan", legs=ls)[1]["name"] == f"Member {number}" and share(fx, "jordan", picks=COMBOS[1])
+    own = share(fx, "owner")
+    assert say(fx, "stop", "owner", slip=own)[0] == 400                                      # not themselves
+    keys = [wa.member_key("whop:" + u) for u in ("jordan", "owner")]
+    assert not any(k in json.dumps([feed(fx, "owner", q) for q in ("", "?view=review", "?view=mine")]) for k in keys)
+
+
 @pytest.mark.parametrize("odd", [["spam"], {"a": 1}, [], None, True, 7, 1e300, "", "\ud800", "\udc00abc", "a\x00b", "x" * 300, "' OR 1=1 --"])
 def test_an_odd_value_gets_a_clean_refusal_and_changes_nothing(fx, odd):
     a, ls = share(fx), legs(fx, *PAIR)
     rows = db(fx, "SELECT * FROM slips")
     st, out = say(fx, "report", "u2", slip=a, reason=odd)
     assert (st, out) == (400, {"error": "reason", "message": "Choose a reason."})
-    for action, user in (("report", "u2"), ("like", "u2"), ("hide_member", "u2"), ("delete", "u1"), ("remove", "owner"), ("restore", "owner")):
+    for action, user in (("report", "u2"), ("like", "u2"), ("hide_member", "u2"), ("delete", "u1"), ("remove", "owner"), ("restore", "owner"), ("stop", "owner"), ("allow", "owner")):
         st, out = say(fx, action, user, slip=odd, reason="spam")
         assert (st, out) == (404, {"error": "gone", "message": "This slip is no longer shared."}), action
     assert say(fx, odd, slip=a)[0] == 400                                                   # the action itself
@@ -662,6 +774,22 @@ def test_filters_and_a_closed_or_moved_leg(fx):
     fx.rows = [r for r in fx.rows if r["id"] != vargo["id"]]
     rebuild()
     assert {s["id"]: s for s in feed(fx, "u3")["slips"]}[a]["legs"][0]["st"] == "closed"
+
+
+def test_a_grade_held_for_a_moment_does_not_take_a_pick_off_the_board(fx):
+    """Four of 70 live CS2 lines were held on Dec 23 at 21:18 UTC: their lines stood on every member's board."""
+    a, ls = share(fx), legs(fx, *PAIR)
+    for n in ("vargo", "orlo"):
+        fx.by(n).update(hltv_retry=True)
+    rebuild()
+    board = records(fx)
+    assert [(board[(n, "underdog")]["state"]["kind"], board[(n, "underdog")]["offer"]["line"]) for n in ("vargo", "orlo")] == [("held", 38.5), ("held", 33.5)]
+    slip, = feed(fx, "u2")["slips"]
+    assert slip["id"] == a and [l["st"] for l in slip["legs"]] == ["open", "open"] and slip["open"] == 2
+    assert say(fx, "preview", "u3", legs=ls)[1]["message"] == "vargo: the grade on this line is held right now."     # still no new slip from it
+    fx.rows = [r for r in fx.rows if r["id"] != ls[0]["id"]]
+    rebuild()
+    assert [l["st"] for l in feed(fx, "u2")["slips"][0]["legs"]] == ["closed", "open"]        # Underdog took this one down
 
 
 def test_a_slip_leaves_when_every_game_has_started_and_its_member_keeps_it(fx):

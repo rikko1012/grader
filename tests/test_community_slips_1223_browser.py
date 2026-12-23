@@ -3,6 +3,7 @@ again only while it is on screen; it fits every size; the off switch leaves noth
 import json
 import os
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -14,6 +15,7 @@ import whop_auth
 from tests.test_research_views_browser import select_view
 from tests.test_ui_v3_board_browser import PROD_FLAGS, ROW
 from tests.test_upgrade_browser import browser, context, env, no_h_scroll  # noqa: F401
+from tests.test_workspace_api import fresh
 
 SHOTS = os.environ.get("COMMUNITY_SHOTS")
 PHONE = {"width": 402, "height": 778}
@@ -211,6 +213,153 @@ def test_the_feed_fits(browser, site, name, size, theme, ua):
                 assert x[1] <= y[0] + 1 or y[1] <= x[0] + 1 or x[3] <= y[2] + 1 or y[3] <= x[2] + 1, (name, "tabs overlap", x, y)
         p.locator(f".cs-card[data-slip='{sid}'] [data-cs=menu]").scroll_into_view_if_needed()
         shot(p, "feed2-" + name)
+        assert not p.errors
+    finally:
+        c.close()
+
+
+def test_the_owner_stops_a_member_and_allows_it_again(browser, site, monkeypatch):
+    monkeypatch.setenv("SPORTS_UI_ALLOW", server.sports_allow_id("boss"))
+    sid = seed(site, "anna", "vargo", "orlo")
+    c, p = open_as(browser, site, "boss", ua=APP)
+    sheet, card = p.locator("dialog.cs-sheet"), p.locator(f".cs-card[data-slip='{sid}']")
+    try:
+        select_view(p, "community")
+        card.locator("[data-cs=menu]").click()
+        sheet.locator("[data-cs=stop]").wait_for()
+        fits(p, "owner options")
+        shot(p, "owner-options")
+        sheet.locator("[data-cs=stop]").click()
+        p.wait_for_function("[...document.querySelectorAll('.u-toast')].some(t => t.textContent.includes('can no longer share'))")
+        with pytest.raises(urllib.error.HTTPError) as no:
+            ask(site, "anna", "community-slips", {"action": "preview", "legs": list(offers(site).values())[:2]})
+        assert no.value.code == 403 and json.load(no.value)["message"] == "The owner has turned off sharing for you."
+        ask(site, "anna", "community-slips", {"action": "delete", "slip": sid})                  # no slip of theirs is left
+        p.locator(".cs-tabs [data-v=review]").click()
+        p.locator(".cs-end [data-cs=allow]").wait_for()
+        shot(p, "owner-stopped")
+        fits(p, "stopped members")
+        p.locator(".cs-end [data-cs=allow]").click()
+        p.locator(".cs-end [data-cs=allow]").wait_for(state="detached")
+        assert seed(site, "anna", "vargo", "orlo") and not p.errors
+    finally:
+        c.close()
+
+
+def test_no_frame_around_a_sheets_title(browser, site):
+    """The title takes the focus when a sheet opens, so that a screen reader starts there. The page's own focus ring was drawn around it: in
+    Safari after every tap, in Chromium when the sheet was opened with a key."""
+    sid = seed(site, "u1", "vargo", "orlo", first=True)
+    c, p = open_as(browser, site, "ben", {"width": 402, "height": 700})
+    look = """() => { const h = document.activeElement, s = getComputedStyle(h); return [h.id, h.matches(':focus-visible'), s.outlineStyle]; }"""
+    try:
+        select_view(p, "community")
+        menu = p.locator(f".cs-card[data-slip='{sid}'] [data-cs=menu]")
+        menu.wait_for()
+        for name, opener in (("menu", menu), ("empty-slip", p.locator(".rx-share-slip"))):
+            opener.focus()
+            p.keyboard.press("Enter")
+            p.locator("dialog.cs-sheet #cs-title").wait_for()
+            shot(p, f"title-{name}")
+            assert p.evaluate(look) == ["cs-title", True, "none"], name
+            p.locator("dialog.cs-sheet [data-cs=close]").last.click()
+            p.locator("dialog.cs-sheet").wait_for(state="detached")
+        menu.focus()
+        p.keyboard.press("Enter")
+        p.locator("dialog.cs-sheet #cs-title").wait_for()
+        p.keyboard.press("Tab")                                                                 # every control of the sheet keeps its ring
+        assert p.evaluate(look)[1:] == [True, "solid"]
+    finally:
+        c.close()
+
+
+def toast(p):
+    p.wait_for_function("[...document.querySelectorAll('.u-toast')].some(t => t.textContent.trim())")
+    return " ".join(" ".join(t.split()) for t in p.locator(".u-toast").all_inner_texts() if t.strip())
+
+
+def app_changed(p, monkeypatch, *names):
+    """The app has these players one higher since the last full board: members' board has that row to look at only (workspace_listings), and
+    the server says so about a shared pick. On NBA and NFL this is every moved line until the next full board."""
+    real = cs._leg_now
+
+    def leg_now(leg, *a):
+        return {"st": "moved", "now": leg["line"] + 1, "nid": "i-" + leg["player"], "wait": True} if leg["player"] in names else real(leg, *a)
+
+    def board(route):
+        r = route.fetch()
+        d = r.json()
+        for x in list(d["records"]):
+            if x["player"]["name"] in names and x["offer"]["platform"] == "underdog":
+                y = json.loads(json.dumps(x))
+                y["offer"].update(offer_id="i-" + x["player"]["name"], line=x["offer"]["line"] + 1)
+                y.update(key=y["key"] + "-i", inventory_only=True, research_only=True, slip_ok=False)
+                d["records"][d["records"].index(x)] = y
+        route.fulfill(response=r, body=json.dumps(d))
+    monkeypatch.setattr(cs, "_leg_now", leg_now)
+    cs._state().feed = None
+    p.route("**/api/upgrade/board*", board)
+    p.reload()
+    p.wait_for_selector(ROW)
+    p.wait_for_function("!!window.ScoutV3 && !!document.querySelector('.rx-bar')")
+
+
+def test_a_slip_whose_lines_the_app_changed_says_when_they_can_be_added(browser, site, monkeypatch):
+    sid = seed(site, "u1", "vargo", "orlo")
+    c, p = open_as(browser, site, "ben", ua=APP)
+    try:
+        app_changed(p, monkeypatch, "vargo", "orlo")
+        select_view(p, "community")
+        card = p.locator(f".cs-card[data-slip='{sid}']")
+        card.wait_for()
+        words = card.inner_text()
+        assert "now 39.5" in words and "now 34.5" in words and "Lines changed" in words
+        assert "Add to my slip" not in words and "closed" not in words and "Off the board" not in words
+        fits(p, "changed lines")
+        card.locator("[data-cs=add]").click()
+        assert toast(p) == "vargo is now 39.5, orlo is now 34.5. The new lines can be added after the next board update."
+        shot(p, "changed-lines")
+        card.locator("[data-cs=leg]").first.click()                                             # the pick itself still opens its line of now
+        p.locator("#hub-card:visible").wait_for()
+        assert "39.5" in p.locator("#hub-card").inner_text() and not p.errors
+    finally:
+        c.close()
+
+
+def test_a_slip_with_one_changed_line_adds_the_others(browser, site, monkeypatch):
+    sid = seed(site, "u1", "vargo", "orlo")
+    c, p = open_as(browser, site, "ben", ua=APP)
+    try:
+        app_changed(p, monkeypatch, "vargo")
+        select_view(p, "community")
+        button = p.locator(f".cs-card[data-slip='{sid}'] [data-cs=add]")
+        button.get_by_text("Add to my slip", exact=True).click()
+        assert toast(p).startswith("Added 1 pick to your slip. vargo is now 39.5. The new line can be added after the next board update.")
+        shot(p, "one-changed-line")
+        assert button.inner_text().strip() == "Line changed"                                    # the pick left cannot be added now: no button that refuses
+        open_slip(p)
+        assert p.locator("#hub-studio-body .u-leg").count() == 1 and not p.errors
+    finally:
+        c.close()
+
+
+def test_held_grades_say_so_once_and_the_lines_stay_on_the_board(browser, site):
+    sid = seed(site, "u1", "vargo", "orlo")
+    for n in ("vargo", "orlo"):
+        site.by(n).update(hltv_retry=True)
+    fresh()
+    st = cs._state()
+    st.feed = None
+    st.lines.clear()
+    c, p = open_as(browser, site, "ben", ua=APP)
+    try:
+        select_view(p, "community")
+        card = p.locator(f".cs-card[data-slip='{sid}']")
+        card.wait_for()
+        assert "Off the board" not in card.inner_text() and "Every pick closed" not in card.inner_text()
+        card.get_by_text("Add to my slip", exact=True).click()
+        assert toast(p) == "Nothing was added. The grade on this line is held (vargo, orlo)."
+        shot(p, "held")
         assert not p.errors
     finally:
         c.close()

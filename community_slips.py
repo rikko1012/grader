@@ -15,7 +15,9 @@ Member keys never leave this module.
 Safety. A report hides the slip for that member at once; three different members hide it for everyone until the owner looks. "Hide this
 member" hides all of their slips for me. A member deletes their own slip for real. The owner removes and restores. A slip that was hidden
 or removed cannot come back by deleting it and sharing the same picks again: until its last game starts a marker (kept_away: the member,
-the hash of the picks, why, until when) stands in its place. It holds nothing of the slip itself.
+the hash of the picks, why, until when) stands in its place. It holds nothing of the slip itself. For NAME_OFF after it, its member is
+"Member 4821" on every slip, old or new (taken: the member and when), because the first name is the only word a member brings here. The
+owner can stop a member from sharing at all, and allow it again (stopped).
 
 Load (~700 members). One shared copy of the open slips, rebuilt at most every FEED_TTL seconds by one request while the others read the
 copy before it; each card is one kept piece of JSON. A member's own part (liked, hidden, reported) is one indexed read kept a minute and
@@ -51,6 +53,7 @@ SHARES_HOUR, SHARES_DAY = 3, 10
 REPORTS_HOUR, HIDES_HOUR, LIKES_HOUR = 10, 30, 240
 READS_MIN, POSTS_MIN = 60, 30
 REPORTS_HIDE = 3                # this many different members since the owner last looked hide a slip for everyone
+NAME_OFF = 30 * 86400.0         # no first name for this long after a slip of theirs was hidden by reports or removed by the owner
 FEED_TTL = 3.0                  # the shared copy is rebuilt at most this often
 FEED_STALE = 15.0               # younger than this: served while one request rebuilds; older: wait for the rebuild
 FEED_KEEP = 120.0               # a rebuild that fails keeps the last copy this long
@@ -89,6 +92,8 @@ CREATE TABLE IF NOT EXISTS shares(member TEXT NOT NULL, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS shares_member ON shares(member, at);
 CREATE TABLE IF NOT EXISTS kept_away(member TEXT NOT NULL, same TEXT NOT NULL, state TEXT NOT NULL, last_lock REAL NOT NULL,
   PRIMARY KEY(member, same)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS taken(member TEXT NOT NULL, slip TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(member, slip)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS stopped(member TEXT PRIMARY KEY, at REAL NOT NULL) WITHOUT ROWID;
 """
 FEED_SQL = """SELECT s.id, s.member, s.created, s.first_name, s.app, s.sports, s.last_lock, s.state, s.legs, p.number,
   (SELECT COUNT(*) FROM likes l WHERE l.slip = s.id) AS likes, (SELECT COUNT(*) FROM likes l WHERE l.slip = s.id AND l.at > ?) AS today
@@ -252,12 +257,32 @@ def _leave(st, sid):
 
 # ---------------------------------------------------------------------------------------------------------------- names
 
-_NOT_A_NAME = frozenset("admin administrator anonymous bot grader prop props propgrader owner mod moderator official support staff team "
-                        "scout whop onetime member members user guest null none system http https www discord telegram whatsapp instagram "
-                        "prizepicks underdog "
-                        "shit shits shitty shithead shitface bullshit dipshit nazi nazis neonazi".split())      # whole words: Shital and Nazir are names
-_NEVER = re.compile(r"admin|grader|scout|support|official|moderator"
-                    r"|fuck|cunt|nigg|fagg|rapist|hitler|whore|slut|penis|vagin|pussy|bitch|asshole|porn|pedo|molest|retard")
+# Whole words: Shital, Nazir, Sheila, Analia and Modou are first names. So are Dick, Isis, Adolf and Semen, left out here on purpose:
+# three reports or the owner take such a name off its member (_shown_first).
+# Every letter may stand there more than once: "Kiike" and "Fuuuck" are read as the word they stretch, and "Conn" is not "coon".
+_stretched = lambda words: re.sub("[a-z]", r"\g<0>+", words)
+_IS_A_NAME = frozenset("jaap tiit whoopi".split())      # first names that only the stretching would catch
+_NOT_A_NAME = re.compile(_stretched("|".join((
+    # who runs the place, and claims a name must not make
+    "anonymous bot prop props mod mods headmod themod modteam team member members user guest null none system http https www "
+    "ceo founder founders cofounder boss theboss manager management employee helper helpers helpdesk helpline security billing refund refunds verified "
+    "capper cappers winner winners winning lock locks guarantee guarantees guaranteed profit profits jackpot pick picks parlay parlays free freebie vip "
+    # slurs
+    "kike kikes chink chinks chinky spic spics spick spicks wop coon coons gook gooks wetback wetbacks beaner beaners negro negros negroid niga nigas paki pakis jap japs "
+    "raghead towelhead kaffir kafir darkie darkies darky jigaboo redskin gyppo kkk klan klansman heil siegheil nazi nazis neonazi gestapo whitepower whitepride taliban binladen "
+    "fag fags homo homos lesbo dyke dykes tranny trannies trannie shemale ladyboy poof poofter "
+    # foul words
+    "shit shits shitty shithead shitface bullshit dipshit shite shyt crap ass asses arse arses arsehole dumbass jackass twat twats wank wanker wankers wanking "
+    "cock cocks cocksucker dicks dickhead dickheads dickface prick pricks cum cums cumming jizz sperm tit tits titties titty boob boobs boobies anal anus rectum scrotum ballsack nutsack "
+    "clit clitoris vulva labia dildo dildos blowjob handjob rimjob gangbang orgy orgasm boner horny hentai erotic fetish incest nude nudes naked sex sexy sexual milf gilf dilf hoe hoes thot thots "
+    "skank slag slags prostitute hooker bastard bastards bollocks bellend jerkoff jackoff biatch biotch beeatch fuk fuks fuker fukin fukker fuq fuc fucc fck fcuk phuck phuk effoff kunt cvnt "
+    "rape raped raper rapes raping rapey nonce nonces paedo groomer loli lolicon kys suicide terrorist terrorists killall killer murderer "
+    # the same in the languages members bring along
+    "puta puto putas putain putana pendejo maricon verga mierda cabron culo merde salope connard encule caralho buceta viado cyka suka blyat blyad pidor pidoras kurwa chuj pizda "
+    "hure fotze arschloch wichser schwuchtel scheisse chutiya madarchod bhenchod orospu siktir gago tangina putangina").split())))
+_NEVER = re.compile(_stretched(r"admin|grader|scout|support|official|moderator|owner|onetime|whop|propg|staff(?!(?:ord|an)$)"      # Stafford and Staffan are names
+                    r"|discord|telegram|whatsapp|instagram|prizepicks|underdog|freepick|guarant"
+                    r"|fuck|cunt|nigg|fagg|rapist|hitler|whore|slut|penis|vagin|pussy|bitch|asshole|porn|pedo|molest|retard|jews"))
 _PLAIN = str.maketrans({"\u00df": "ss", "\u00e6": "ae", "\u0153": "oe", "\u00f8": "o", "\u0111": "d", "\u00f0": "d", "\u00fe": "th", "\u0142": "l",
                         "\u0131": "i", "\u014b": "n", "\u0127": "h", "\u0167": "t", "\u0259": "e"})       # Latin letters that are no letter + accent
 
@@ -270,13 +295,13 @@ def _plain(w):
 
 def first_name(name):
     """The first word of the name in the member's profile, or None. Checked, never repaired: a word with a digit, an @, a dot or anything
-    else that is not a Latin letter is not shown at all, nor is a reserved or foul word, whatever accents or wide letters it wears."""
+    else that is not a Latin letter is not shown at all, nor is a reserved or foul word, whatever accents, wide or doubled letters it wears."""
     words = unicodedata.normalize("NFKC", str(name or "")).split()
     w = words[0] if words else ""
     if w.isupper() or w.islower():
         w = w.capitalize().replace("i\u0307", "i")          # a Turkish capital I with a dot leaves its dot behind
     plain = _plain(w) if w.isalpha() and 2 <= len(w) <= 16 else ""      # measured as it will be shown: some letters become two as a capital
-    return w if plain and plain not in _NOT_A_NAME and not _NEVER.search(plain) else None
+    return w if plain and (plain in _IS_A_NAME or not _NOT_A_NAME.fullmatch(plain) and not _NEVER.search(plain)) else None
 
 
 def _number(con, member):
@@ -291,8 +316,37 @@ def _number(con, member):
     raise wstore.Busy()
 
 
-def _by(row):
-    return row["first_name"] or f"Member {row['number']}"
+def _by(row, nameless=()):
+    return row["first_name"] if row["first_name"] and row["member"] not in nameless else f"Member {row['number']}"
+
+
+def _taken(con, row, now, away):
+    """Notes that this slip was taken from the page (three reports, or the owner), or forgets it when the owner puts the slip back."""
+    con.execute("DELETE FROM taken WHERE at <= ? OR (member = ? AND slip = ?)", (now - NAME_OFF, row["member"], row["id"]))
+    if away:
+        con.execute("INSERT INTO taken(member, slip, at) VALUES(?,?,?)", (row["member"], row["id"], now))
+
+
+def _nameless(st, now):
+    """The members whose first name is off now: one small read for a whole feed."""
+    return _read(st, lambda con: frozenset(r[0] for r in con.execute("SELECT member FROM taken WHERE at > ?", (now - NAME_OFF,))), frozenset())
+
+
+def _shown_first(con, a, now):
+    """The first name this member may show, or None. One look by member."""
+    first = first_name(a.name)
+    return None if first and con.execute("SELECT 1 FROM taken WHERE member = ? AND at > ? LIMIT 1", (a.member, now - NAME_OFF)).fetchone() else first
+
+
+def _may_share(con, a):
+    if con.execute("SELECT 1 FROM stopped WHERE member = ?", (a.member,)).fetchone():
+        raise Refused(403, "The owner has turned off sharing for you.", "stopped")
+
+
+def _stopped(st):
+    """{member: their number} of everybody the owner stopped from sharing, the newest first."""
+    return _read(st, lambda con: {r["member"]: r["number"] for r in con.execute(
+        "SELECT s.member, p.number FROM stopped s JOIN people p ON p.member = s.member ORDER BY s.at DESC LIMIT 200")}, {})
 
 
 # ---------------------------------------------------------------------------------------------------------------- legs, from the board only
@@ -518,7 +572,8 @@ def _lines(srv, st, sports, now):
 
 def _leg_now(leg, lines, feeds_ok, now):
     """What changed about a shared leg: {} (nothing to say), started, closed, or moved with the line now. A board that cannot be read
-    says nothing; the start time saved at sharing always counts."""
+    says nothing; the start time saved at sharing always counts. wait: the app changed this line since the last full board, so its new row
+    is there to look at (nid) and is a pick only when the next full board has it."""
     if leg["lock"] <= now:
         return {"st": "started"}
     have = lines.get(leg["sport"])
@@ -535,7 +590,7 @@ def _leg_now(leg, lines, feeds_ok, now):
         return {"st": "closed"}
     if rec is None or state not in ("same", "moved"):
         return {}
-    oid = str((rec.get("offer") or {}).get("offer_id"))
+    oid, wait = str((rec.get("offer") or {}).get("offer_id")), False
     if leg["sport"] in LISTED and _row(have[0], leg["sport"], leg["app"], oid) is None:
         import workspace_listings as lists
         rec = lists.now_row(leg["sport"], leg["app"], oid)          # what the app lists in its place: the same prop, there to look at
@@ -545,13 +600,18 @@ def _leg_now(leg, lines, feeds_ok, now):
         if lock is not None and lock <= now:
             return {"st": "started"}
         oid, state = str(rec["offer"]["offer_id"]), "same" if float(rec["offer"]["line"]) == float(leg["line"]) else "moved"
-    elif _why_not(rec, leg["side"], now):
-        return {"st": "closed"}
+        wait = (_why_not(rec, leg["side"], now) or ("held",))[0] != "held"
+    else:
+        why = _why_not(rec, leg["side"], now)
+        if why and why[0] != "held":            # a grade held for a moment takes no line off the board; adding it says so
+            return {"st": "started" if why[0] == "started" else "closed"}
     out = {"st": "open"}
     if oid != leg["id"]:
         out["nid"] = oid
     if state == "moved":
         out.update(st="moved", now=rec["offer"]["line"])
+    if wait:
+        out["wait"] = True
     return out
 
 
@@ -559,26 +619,26 @@ def _wire(st, sid, by, created, app, sports, legs, lines, feeds_ok, now, extra=N
     """One card as JSON text, kept until something on it changes. Never a member key."""
     import workspace_api as wa
     states = [_leg_now(l, lines, feeds_ok, now) for l in legs]
-    sig = (by, tuple((s.get("st"), s.get("now"), s.get("nid")) for s in states), tuple(sorted((extra or {}).items())))
+    sig = (by, tuple((s.get("st"), s.get("now"), s.get("nid"), s.get("wait")) for s in states), tuple(sorted((extra or {}).items())))
     kept = st.frags.get(sid)
     if kept and kept[0] == sig:
         return kept[1]
     doc = {"id": sid, "by": by, "at": _iso(created), "app": app, "app_label": wa.LABEL.get(app, app), "sports": sports,
            "legs": [{k: v for k, v in {**l, **s}.items() if k not in ("lock", "app")} for l, s in zip(legs, states)],
-           "open": sum(s.get("st") not in ("started", "closed") for s in states), **(extra or {})}
+           "open": sum(s.get("st") not in ("started", "closed") and not s.get("wait") for s in states), **(extra or {})}
     text = json.dumps(doc, separators=(",", ":"), ensure_ascii=False, default=str)
     st.frags[sid] = (sig, text)
     return text
 
 
-def _card(st, row, lines, feeds_ok, now):
+def _card(st, row, lines, feeds_ok, now, nameless=()):
     legs = st.legs.get(row["id"])
     if legs is None:
         legs = st.legs[row["id"]] = [dict(l, app=row["app"]) for l in json.loads(row["legs"])]
     c = _Card()
     c.id, c.member, c.app, c.sports, c.created = row["id"], row["member"], row["app"], row["sports"].split(","), row["created"]
     c.last_lock, c.state, c.likes, c.today = row["last_lock"], row["state"], row["likes"], row["today"]
-    c.json = _wire(st, c.id, _by(row), c.created, c.app, c.sports, legs, lines, feeds_ok, now)
+    c.json = _wire(st, c.id, _by(row, nameless), c.created, c.app, c.sports, legs, lines, feeds_ok, now)
     return c
 
 
@@ -667,7 +727,8 @@ def _build(srv, st):
     sports = {s for r in rows for s in r["sports"].split(",")} | {s for (_, ss), _ in _builds() for s in ss}
     lines = _lines(srv, st, sorted(sports), now)
     feeds_ok = distinct_api._feeds_ok({s: v[1] for s, v in lines.items()}, now)
-    cards = [_card(st, r, lines, feeds_ok, now) for r in rows]
+    nameless = _nameless(st, now)
+    cards = [_card(st, r, lines, feeds_ok, now, nameless) for r in rows]
     ours = _ours(st, lines, feeds_ok, now)
     feed = _Feed(now, cards, ours)
     keep = set(feed.by_id) | {c.id for c in ours}
@@ -737,13 +798,15 @@ def _mine(st, member):
     return m
 
 
-def _rows_now(srv, st, rows):
-    """Cards for rows outside the shared feed (a member's own, the owner's list, one opened link), with the same line checks."""
+def _rows_now(srv, st, rows, as_shared=False):
+    """Cards for rows outside the shared feed (a member's own, the owner's list, one opened link), with the same line checks.
+    as_shared: with the name they were shared under, for the owner, who has to see what was reported."""
     import distinct_api
     now = time.time()
     lines = _lines(srv, st, sorted({s for r in rows for s in r["sports"].split(",") if r["last_lock"] > now}), now)
     feeds_ok = distinct_api._feeds_ok({s: v[1] for s, v in lines.items()}, now)
-    return [_card(st, r, lines, feeds_ok, now) for r in rows]
+    nameless = () if as_shared else _nameless(st, now)
+    return [_card(st, r, lines, feeds_ok, now, nameless) for r in rows]
 
 
 # ---------------------------------------------------------------------------------------------------------------- GET
@@ -823,7 +886,7 @@ def _answer(srv, st, member, acc, owner, can_write, sport, app, sort, view, n, l
         rows = _read(st, lambda con: con.execute(
             FEED_SQL + "WHERE s.state <> '' OR EXISTS(SELECT 1 FROM reports r WHERE r.slip = s.id AND r.at > s.cleared) "
             "ORDER BY s.created DESC LIMIT ?", (now - 86400, REVIEW_MAX)).fetchall(), [])
-        cards = _rows_now(srv, st, rows)
+        cards = _rows_now(srv, st, rows, as_shared=True)
         head["held"] = {r["id"]: r["state"] for r in rows if r["state"]}
         head["why"] = _read(st, lambda con: _why(con, [r["id"] for r in rows]), {})
     else:
@@ -832,8 +895,11 @@ def _answer(srv, st, member, acc, owner, can_write, sport, app, sort, view, n, l
             cards.sort(key=lambda c: (-c.today, -c.created))
         if len(cards) < OURS_BELOW:
             ours = next((c for c in feed.ours if c.last_lock > now and fits(c) and all(acc.get(s) for s in c.sports)), None)
+    stopped = _stopped(st) if owner else {}
     if owner:
         head["owner"] = True
+        if view == "review":                        # by number: a member who deleted every slip can still be allowed again
+            head["off"] = list(stopped.values())
         head["review"] = _read(st, lambda con: con.execute(
             "SELECT COUNT(*) FROM slips s WHERE s.state = 'reports' OR (s.state = '' AND EXISTS(SELECT 1 FROM reports r WHERE r.slip = s.id "
             "AND r.at > s.cleared))").fetchone()[0], 0)
@@ -847,7 +913,8 @@ def _answer(srv, st, member, acc, owner, can_write, sport, app, sort, view, n, l
     page = cards[:n]
     shown = page + ([linked] if linked is not None and linked not in page else [])
     head.update(total=len(cards), more=len(cards) > n, likes={c.id: c.likes for c in shown if c.likes},
-                liked=[c.id for c in shown if c.id in me.liked], mine=[c.id for c in shown if c.member == member])
+                liked=[c.id for c in shown if c.id in me.liked], mine=[c.id for c in shown if c.member == member],
+                **({"stopped": [c.id for c in shown if c.member in stopped]} if owner else {}))
     text = json.dumps(head, separators=(",", ":"))
     return (text[:-1] + ',"ours":' + (ours.json if ours else "null") + (',"linked":' + (linked.json if linked else "null") if link else "")
             + ',"slips":[' + ",".join(c.json for c in page) + "]}").encode()
@@ -882,7 +949,8 @@ def _left(con, member, now):
 
 
 def _preview_of(a, con, draft, now):
-    name, first = f"Member {_number(con, a.member)}", first_name(a.name)
+    _may_share(con, a)
+    name, first = f"Member {_number(con, a.member)}", _shown_first(con, a, now)
     row = con.execute("SELECT id FROM slips WHERE member = ? AND same = ? AND state = '' AND last_lock > ? ORDER BY created DESC LIMIT 1",
                       (a.member, _same(a.member, draft), now)).fetchone()
     import workspace_api as wa
@@ -900,13 +968,13 @@ def _preview(a, d):
 
 def _share(a, d):
     draft, now = _draft(a.srv, a.acc, d.get("legs")), time.time()
-    first = first_name(a.name)
     with _writer(a.st) as con:                      # the number a preview shows is kept, whatever happens to the share after it
         fresh = _preview_of(a, con, draft, now)
     if d.get("proof") != fresh["proof"]:
         raise Refused(409, "Something on this slip changed. Check it again before you share.", "changed", preview=fresh)
     with _writer(a.st) as con:
-        same = _same(a.member, draft)
+        _may_share(con, a)
+        same, first = _same(a.member, draft), _shown_first(con, a, now)
         row = con.execute("SELECT id, state FROM slips WHERE member = ? AND same = ? AND last_lock > ? ORDER BY created DESC LIMIT 1",
                           (a.member, same, now)).fetchone()
         away = row["state"] if row else (con.execute("SELECT state FROM kept_away WHERE member = ? AND same = ? AND last_lock > ?",
@@ -986,6 +1054,7 @@ def _report(a, d):
         out = not row["state"] and n >= REPORTS_HIDE
         if out:
             con.execute("UPDATE slips SET state = 'reports' WHERE id = ?", (row["id"],))
+            _taken(con, row, now, True)
     if out:
         _leave(a.st, row["id"])
     _changed(a.st, a.member)
@@ -1024,7 +1093,10 @@ def _delete(a, d):
         if row["state"] and row["last_lock"] > now:
             con.execute("INSERT OR REPLACE INTO kept_away(member, same, state, last_lock) VALUES(?,?,?,?)",
                         (row["member"], row["same"], row["state"], row["last_lock"]))
-        for sql in ("DELETE FROM likes WHERE slip = ?", "DELETE FROM reports WHERE slip = ?", "DELETE FROM slips WHERE id = ?"):
+        # when it was taken away stays with the member, without the id of the slip
+        con.execute("INSERT OR REPLACE INTO taken(member, slip, at) SELECT member, '', MAX(at) FROM taken WHERE member = ? AND slip IN (?, '') GROUP BY member",
+                    (row["member"], row["id"]))
+        for sql in ("DELETE FROM likes WHERE slip = ?", "DELETE FROM reports WHERE slip = ?", "DELETE FROM slips WHERE id = ?", "DELETE FROM taken WHERE slip = ?"):
             con.execute(sql, (row["id"],))
     a.st.legs.pop(row["id"], None)
     a.st.frags.pop(row["id"], None)
@@ -1041,6 +1113,7 @@ def _owner_state(state):
         with _writer(a.st) as con:
             row = _slip(con, d)
             con.execute("UPDATE slips SET state = ?, cleared = ? WHERE id = ?", (state, now, row["id"]))
+            _taken(con, row, now, bool(state) and row["member"] != a.member)      # the owner's own slip says nothing about the owner's name
         if state:
             _leave(a.st, row["id"])
         else:                                       # looked at: the reports so far no longer count, three new ones would
@@ -1050,8 +1123,32 @@ def _owner_state(state):
     return act
 
 
+def _sharing(on):
+    """The owner stops the author of a slip from sharing, or allows it again. Slips already here stay; each can be removed. Allowing also
+    takes the member's number, because a member who deleted every slip leaves none to open."""
+    def act(a, d):
+        if not a.owner:
+            raise Refused(403, "Only the owner can do this.", "forbidden")
+        n = d.get("number") if on else None
+        with _writer(a.st) as con:
+            if "slip" in d or not on:
+                row = _slip(con, d)
+            else:
+                row = con.execute("SELECT member FROM people WHERE number = ?", (n,)).fetchone() if type(n) is int and 0 < n < 10 ** 9 else None
+            if row is None:
+                raise Refused(404, "This member was not found.", "gone")
+            if on:
+                con.execute("DELETE FROM stopped WHERE member = ?", (row["member"],))
+            elif row["member"] == a.member:
+                raise Refused(400, "This is your own slip.", "own")
+            else:
+                con.execute("INSERT OR IGNORE INTO stopped(member, at) VALUES(?,?)", (row["member"], time.time()))
+        return {"ok": True}
+    return act
+
+
 ACTIONS = {"preview": _preview, "share": _share, "like": _like, "report": _report, "hide_member": _hide_member, "show_hidden": _show_hidden,
-           "delete": _delete, "remove": _owner_state("owner"), "restore": _owner_state("")}
+           "delete": _delete, "remove": _owner_state("owner"), "restore": _owner_state(""), "stop": _sharing(False), "allow": _sharing(True)}
 
 
 def post_slips(h, srv, q, member, scratch, name, n):

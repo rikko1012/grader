@@ -62,7 +62,7 @@ dialog.cs-sheet{--cs-ink:var(--pg-left,var(--sc-accent))}
 #u-hub .rx-body .cs-add>span{color:var(--cs-ink);background:color-mix(in srgb,var(--cs-ink) 17%,var(--sc-s1));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--cs-ink) 46%,transparent)}
 #u-hub .rx-body .cs-add[data-have]>span{color:var(--sc-good);background:color-mix(in srgb,var(--sc-good) 13%,var(--sc-s1));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-good) 40%,transparent)}
 #u-hub .rx-body .cs-add:disabled{opacity:1}
-#u-hub .rx-body .cs-add:disabled>span{color:var(--sc-muted);background:var(--sc-s2);box-shadow:none}
+#u-hub .rx-body .cs-add:is(:disabled,[data-wait])>span{color:var(--sc-muted);background:var(--sc-s2);box-shadow:none}
 
 #u-hub .rx-body .cs-tabs{display:flex;gap:6px;max-width:100%;margin:0;overflow-x:auto;overscroll-behavior-inline:contain;scrollbar-width:none}
 #u-hub .rx-body .cs-tabs::-webkit-scrollbar{display:none}
@@ -167,7 +167,8 @@ dialog.cs-sheet .cs-acts{min-height:30px;margin-bottom:-6px}
 html[data-ui-v3] dialog.cs-sheet .rx-avatar{display:inline-grid;place-items:center;width:var(--face);height:var(--face);border-radius:50%;flex:none;color:var(--pg-left,var(--sc-link));background:color-mix(in srgb,currentColor 9%,var(--sc-s1));
   border:1px solid color-mix(in srgb,currentColor 24%,transparent)}
 html[data-ui-v3] dialog.cs-sheet .rx-avatar i{font:600 12px/1 Inter,system-ui,sans-serif;font-style:normal}
-dialog.cs-sheet .rx-inner h2:focus{outline:none}
+/* the title has the focus only so that a screen reader starts there; !important, because the page's ring for every :focus-visible has it too (scout-ui.css) */
+dialog.cs-sheet .rx-inner h2:focus{outline:none!important}
 html[data-ui-v3] body dialog.cs-sheet .rx-x{right:10px;top:10px}
 html[data-ui-v3] body dialog.cs-sheet .rx-x button{width:44px;height:44px}
 dialog.cs-sheet .cs-card{margin:14px 0 6px;padding-bottom:12px}
