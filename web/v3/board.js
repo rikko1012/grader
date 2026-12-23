@@ -196,6 +196,24 @@
     b.insertAdjacentElement('afterend', seen);
     small.classList.add('sc-bd-orig');
   }
+  /* speed-1222: the hub keeps a row whose only change is the age of its last read and updates its own cell text in place
+     (upgrade-hub.js putRows, event scout-row-age); the "checked N min ago" copy printed here follows that text, same wording */
+  function tickLine(tr) {
+    var td = tr && tr.querySelector && tr.querySelector('td.h-c-line');
+    var small = td && td.querySelector(':scope>small'), seen = td && td.querySelector(':scope>.sc-seen');
+    if (!small || !seen) return;
+    var m = AGE.exec(small.textContent.replace(/\s+/g, ' ').trim()), c = m ? checked(m[2]) : '';
+    var sp = seen.querySelector(':scope>span:not(.sc-seen-px)');
+    if (c && sp) { if (sp.textContent !== c) sp.textContent = c; return; }
+    /* another shape (no time before, or none now): build the line's copy again from the cell's own text */
+    seen.remove(); small.classList.remove('sc-bd-orig');
+    var s = td.querySelector(':scope>b>s.sc-was'); if (s) s.remove();
+    decorateLine(td);
+  }
+  document.addEventListener('scout-row-age', function (e) {
+    var rows = e.detail && e.detail.rows;
+    if (rows && rows.length) for (var i = 0; i < rows.length; i++) { try { tickLine(rows[i]); } catch (x) { /* the hub's own text stays right */ } }
+  });
   function decorateHits(tr) {
     tr.querySelectorAll('.h-hit').forEach(function (h) {
       var r = parseFloat(h.style.getPropertyValue('--hit'));

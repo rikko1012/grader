@@ -238,6 +238,8 @@ def reset():
         _SNAP[lg] = _empty()
     import workspace_listings
     workspace_listings.LIVE.clear()
+    import workspace_ready
+    workspace_ready.reset()
     _MOVES.clear()
     with _SETTLED_LOCK:
         _SETTLED_MOVES.clear()
