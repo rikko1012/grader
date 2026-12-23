@@ -44,6 +44,9 @@ def world(tmp_path, monkeypatch):
         monkeypatch.setenv("SPORTS_BOARD_KEEP_1223", "1")
         snapshots.build(con, "nba", now=now, base=kept)
         (want, plain), (got, steps) = _files(tmp_path / f"full{n[0]}"), _files(kept)
+        shown = got["nba/manifest.json"]["as_shown"]     # one shared store, first write wins: the second build has nothing new
+        assert shown["new"] == 0 and shown == {**want["nba/manifest.json"]["as_shown"], "new": 0}
+        got["nba/manifest.json"]["as_shown"] = want["nba/manifest.json"]["as_shown"]
         assert not any("kept" in s or "in full" in s for s in plain) and slate in steps, steps
         if games is not None:
             assert f"player games ({games} kept) took_s" in steps, steps
@@ -141,7 +144,7 @@ def test_what_was_kept_is_not_used_when_it_is_damaged_gone_old_or_from_other_cod
         check(f"2026-10-23T21:01:{k:02d}Z", "slate read in full", "2 of 2")
     (keep / "games.bin").write_bytes(b"")
     check("2026-10-23T21:02:00Z", games="0 of 2")
-    kat.write_bytes(kat.read_bytes().replace(b'"home":true', b'"home":null', 1))        # his own file changed under us
+    kat.write_bytes(kat.read_bytes().replace(b'"home":false', b'"home":true ', 1))        # his own file changed under us
     check("2026-10-23T21:02:01Z", games="1 of 2")
     kat.unlink()
     check("2026-10-23T21:02:02Z", games="1 of 2")
