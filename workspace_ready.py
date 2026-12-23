@@ -23,15 +23,22 @@ import time
 SPORTS = ("nba", "nfl")
 FRESH_S = 15.0           # an answer older than this is served and made again behind it (5 s kept one of the two processors busy, Dec 23)
 ASKED_S = 1800           # how long after the last ask a sport stays warm
-WARM_AGE_S = 45.0        # the warm pass makes an answer again at this age (the snapshot may be served until 80 s)
-WARM_EVERY_S = 10.0
-PRICES_S = 45.0          # an answer whose price sources published again is served no longer than this (attach's own refresh window)
+LEAD_S, LEAST_S = 12.0, 5.0   # an answer that ends within LEAD_S is made again before it ends, never sooner than LEAST_S after the last
+WARM_AGE_S = 35.0        # the warm pass makes an answer again at this age (the snapshot may be served until 80 s)
+WARM_EVERY_S = 5.0
+AGAIN_S = 15.0           # an answer that cannot be served although a pass just made it: the warm pass tries again after this long
+PRICES_S = 90.0          # an answer whose price sources published again is served no longer than this. 45 s (Dec 22) ended it before the
+#                          warm pass had made the next one, and whoever opened a quiet board just then waited for the whole build
+GRACE_S = 45.0           # an answer that ended this recently is still served while the next one is made (SCOUT_BOARD_GRACE=0: never), ...
+BOARD_S = 110.0          # ... never on a board older than this (a slip check refuses a board at 120 s)
+SOFT = ("price or list ended", "board too old", "price source gone", "newer prices")   # a switch or a hold counts at once
 WAIT_NEW_S = 15.0        # a pass waits at most this long for the running board build
 FAIL_S = 5.0
-_READY, _RUNNING, _ASKED, _FAILED = {}, {}, {}, {}
+_READY, _RUNNING, _ASKED, _FAILED, _ENDED = {}, {}, {}, {}, {}
+WAITED = {}              # why a reader had to wait for a board -> how often (admin page)
 _GUARD = threading.Lock()
 _KEEP = {s: threading.Lock() for s in SPORTS}    # one hash + compression per new answer, however many readers made it at once
-STATS = {"served": 0, "inline": 0, "refreshed": 0, "same": 0, "errors": 0, "last_s": None}
+STATS = {"served": 0, "late": 0, "inline": 0, "refreshed": 0, "same": 0, "errors": 0, "last_s": None}
 
 
 def on():
@@ -45,7 +52,7 @@ def warm_on():
 
 def reset():
     with _GUARD:
-        for d in (_READY, _RUNNING, _ASKED, _FAILED):
+        for d in (_READY, _RUNNING, _ASKED, _FAILED, _ENDED, WAITED):
             d.clear()
 
 
@@ -62,15 +69,44 @@ def _sources(sport, now):
     return (switches, member, env, units_all.key(), self_audit.enabled(), self_audit._STATE["gen"]), have, (pickem, secondary, sleeper)
 
 
-def _usable(srv, sport, e, now):
+def _end(srv, e):
+    """When the kept answer stops being served: its own deadlines or the age limit of the board under it."""
     import workspace_sports as ws
+    return min(e["until"], e["snap_at"] + ws.BOARD_TTL + (srv._board_stale(("ws_sports",)) or 0))
+
+
+def _why_not(srv, sport, e, now):
+    """None while the kept answer may be served, else the reason a reader waits for a new one."""
+    import workspace_sports as ws
+    if e is None:
+        return "none yet"
     snap = ws._SNAP.get(sport) or {}
-    if snap.get("body") is None or snap["gen"] < e["gen"] or now >= e["until"] or now < e["at"]:
-        return False
-    if now - e["snap_at"] >= ws.BOARD_TTL + (srv._board_stale(("ws_sports",)) or 0):
-        return False
+    if snap.get("body") is None or snap["gen"] < e["gen"] or now < e["at"]:
+        return "board replaced"
+    if now >= _end(srv, e):
+        return "price or list ended" if now >= e["until"] else "board too old"
     same, have, prices = _sources(sport, now)
-    return same == e["same"] and e["have"] <= have and (now - e["at"] < PRICES_S or prices == e["prices"])
+    if same != e["same"]:
+        return "switch or hold changed"
+    if not e["have"] <= have:
+        return "price source gone"
+    return "newer prices" if now - e["at"] >= PRICES_S and prices != e["prices"] else None
+
+
+def _due(srv, sport, e, now, age):
+    """Time to make the next answer: this one has its age, or it ends before another pass would be done. One pass at most every LEAST_S,
+    also when a pass could not be kept."""
+    if now - _ENDED.get(sport, 0) < LEAST_S or now < _FAILED.get(sport, 0):
+        return False
+    old = now - e["at"]
+    return old >= age or old >= LEAST_S and now >= _end(srv, e) - min(20.0, max(LEAD_S, 1.5 * (STATS["last_s"] or 0)))
+
+
+def _late_ok(e, why, now):
+    """Dec 23, 2026: a price that ended while the server was busy made whoever opened the board wait 13 to 38 s for the next build. They
+    get the board of a moment ago, each row with its own read time, and the new one as soon as it is made."""
+    return (why in SOFT and now - e["until"] < GRACE_S and now - e["snap_at"] < BOARD_S
+            and os.environ.get("SCOUT_BOARD_GRACE", "1").strip().lower() not in ("0", "false", "off", "no"))
 
 
 def answer(srv, sport, make):
@@ -79,14 +115,21 @@ def answer(srv, sport, make):
     _ASKED[sport] = now
     _cards(srv, sport)
     e = _READY.get(sport)
-    if e is None or not _usable(srv, sport, e, now):
+    why = _why_not(srv, sport, e, now)
+    if why and _late_ok(e, why, now):
+        STATS["late"] += 1
+        if now - _ENDED.get(sport, 0) >= LEAST_S and now >= _FAILED.get(sport, 0):
+            _start(srv, sport, make)
+        return e
+    if why:
         STATS["inline"] += 1
+        WAITED[why] = WAITED.get(why, 0) + 1
         src = _sources(sport, now)
         body, snap, listing = make(srv, sport)
         if body is None:
             return None
         return keep(srv, sport, body, snap, listing, src) or {"body": body, "etag": None, "br": None}
-    if now - e["at"] >= FRESH_S and now >= _FAILED.get(sport, 0):
+    if _due(srv, sport, e, now, FRESH_S):
         _start(srv, sport, make)
     STATS["served"] += 1
     return e
@@ -180,6 +223,8 @@ def refresh(srv, sport, make):
         STATS["errors"] += 1
         _FAILED[sport] = time.time() + FAIL_S
         return False
+    finally:
+        _ENDED[sport] = time.time()
 
 
 def warm_once(srv, make, now=None):
@@ -187,7 +232,10 @@ def warm_once(srv, make, now=None):
     done = []
     for sport in SPORTS:
         e = _READY.get(sport)
-        if now - _ASKED.get(sport, -ASKED_S) >= ASKED_S or (e and now - e["at"] < WARM_AGE_S):
+        if now - _ASKED.get(sport, -ASKED_S) >= ASKED_S or now < _FAILED.get(sport, 0):
+            continue
+        why = _why_not(srv, sport, e, now)
+        if now - _ENDED.get(sport, 0) < AGAIN_S if why else not _due(srv, sport, e, now, WARM_AGE_S):
             continue
         with _GUARD:
             if sport in _RUNNING:
@@ -203,6 +251,14 @@ def warm_once(srv, make, now=None):
     for sport in done:                                              # after every board: a card is opened from one
         _cards(srv, sport)
     return done
+
+
+def state(srv):
+    """For the admin page: how often a reader had to wait for a board, why, and the kept answers of this moment."""
+    now = time.time()
+    return {"on": on(), "warm": warm_on(), **STATS, "waited": dict(WAITED),
+            "kept": {s: {"age_s": round(now - e["at"]), "board_age_s": round(now - e["snap_at"]), "ends_in_s": round(_end(srv, e) - now),
+                         "servable": _why_not(srv, s, e, now) or "yes"} for s, e in list(_READY.items())}}
 
 
 def warm_forever(srv, make, sleep=time.sleep):
