@@ -1,11 +1,12 @@
 """The sports service starts with the switch values it had before scout_flags (frozen from b2f81d9f2) plus APPROVED."""
-from sports import expansion_forecasts, expansion_thin_tennis, flags, grade_rules, service
+from sports import expansion_forecasts, expansion_thin_tennis, flags, grade_rules, service, tennis_sides
 from sports.model import ac2
 from sports.tests.test_service import _auth, _get, svc  # noqa: F401  (svc = the shared fixture)
 
 # Turned on for this service on 2026-12-22. The first three were set only on cs2-scout until then, which never reads them.
 APPROVED = ["NBA_ASSISTS_CAL2", "TENNIS_POP_SHRINK", "TENNIS_THIN_LEAN_CAP", "NBA_MVLEAN1"]
-START = APPROVED + ["SPORTS_CONTEXT_RECONCILE", "SPORTS_MARKET_FALLBACK", "SCOUT_BOARD_H2H", "CAL_TIER_1220"]
+VALUES = {"SCOUT_TENNIS_SIDES": "c6"}                 # on 2026-12-22: the averaged tennis chance; every other switch is "1"
+START = APPROVED + [*VALUES, "SPORTS_CONTEXT_RECONCILE", "SPORTS_MARKET_FALLBACK", "SCOUT_BOARD_H2H", "CAL_TIER_1220"]
 SOCCER = ["SOCCER_FM_ZERO_FILL", "SOCCER_GA_PRIOR", "SOCCER_FM_LINK_1203", "SOCCER_HALF_THIN_GUARD"]
 RENDER = ["SPORTS_AUDIT1215_ROSTER", "SPORTS_AUDIT1215_PP_COMPLETE", "SPORTS_UD_COMPLETE_1215", "SPORTS_AUDIT1215_FOTMOB_PENDING",
           "SPORTS_AUDIT1215_QUOTE_SEEN"]
@@ -20,7 +21,7 @@ def test_sports_starts_with_the_values_it_had_before_the_list():
         on_render = env.get("RENDER", "").strip().lower() == "true"
         got = dict(env)
         service.apply_default_flags(got)
-        assert got == {**dict.fromkeys(START + SOCCER + (RENDER if on_render else []), "1"), **env}, env
+        assert got == {**dict.fromkeys(START + SOCCER + (RENDER if on_render else []), "1"), **VALUES, **env}, env
         soccer = dict(env)
         flags.apply_soccer_live(soccer)                     # the GitHub history backfill sets only these
         assert soccer == {**dict.fromkeys(SOCCER, "1"), **env}, env
@@ -54,3 +55,8 @@ def test_approved_switches_reach_their_readers_and_zero_rolls_each_back(monkeypa
         for k in APPROVED:
             monkeypatch.setenv(k, env[k])
         assert {k: on() for k, on in readers.items()} == {k: k != off for k in APPROVED}
+    for value, mode in ((None, "c6"), ("0", ""), ("shadow", "shadow")):
+        env = {} if value is None else {"SCOUT_TENNIS_SIDES": value}
+        service.apply_default_flags(env)
+        monkeypatch.setenv("SCOUT_TENNIS_SIDES", env["SCOUT_TENNIS_SIDES"])
+        assert tennis_sides.mode() == mode

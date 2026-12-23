@@ -61,7 +61,7 @@ def test_web_starts_with_the_values_it_had_before_the_list():
 def test_rows_are_complete_and_named_once():
     assert len(set(sf.names())) == len(sf.SWITCHES)
     for s in sf.SWITCHES:
-        assert s.used_by and set(s.used_by) <= set(sf.PROCESSES) and s.when in (sf.START, sf.RENDER) and s.value == "1"
+        assert s.used_by and set(s.used_by) <= set(sf.PROCESSES) and s.when in (sf.START, sf.RENDER) and s.value == {"SCOUT_TENNIS_SIDES": "c6"}.get(s.name, "1")
         assert s.what.endswith(".") and "\n" not in s.what, s.name
 
 
