@@ -214,8 +214,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         o = row["offer"]
         extra = sport=="cod" and o.get("stat") in ("combo_kills","kd_ratio")
         detail = split_ready and splits.supported(sport,o) and "forecast" not in row
-        if (not detail and not extra and o.get("stat") not in research.MARKETS.get(sport, {})
-                and o.get("stat") not in research.LOG_ONLY.get(sport, {})):
+        if not detail and not extra and not research.formula(sport, o.get("stat")):
             continue
         try:
             maps = None if detail else (tuple(range(1,10)) if extra and o["scope"]=="series" else settle.positions(o["scope"]))

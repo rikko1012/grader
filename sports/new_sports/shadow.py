@@ -407,6 +407,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
     if env.get(ENV_FLAG) != "1":
         return {"job": RUNNER, "status": "disabled"}
     from . import discover, forecast, identity, settle, shadow_population
+    from .offers import view_only
     from .catalog import NEW_SPORTS
     root = Path(root)
     caps = _run_limits(root, env, store_caps_mb)
@@ -549,7 +550,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                             continue
                         # Same unsupported distributions/exposures as the frozen model.
                         # Keep view-only offers on the board without consuming forecast slots.
-                        if (sport == "cod" and offer.get("stat") in ("kd_ratio","combo_kills")) or (sport in ("cfb", "nhl") and offer.get("platform") in ("underdog", "prizepicks") and (
+                        if view_only(offer) or (sport == "cod" and offer.get("stat") in ("kd_ratio","combo_kills")) or (sport in ("cfb", "nhl") and offer.get("platform") in ("underdog", "prizepicks") and (
                             offer.get("scope") != "full_game" or
                             offer.get("stat") not in forecast.MARKETS[sport] or
                             forecast.exposure_field(sport, offer["stat"])[0] in (

@@ -13,6 +13,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
+from scout_flags import pp_all_lines
 from . import jsonstream, net
 from .lines import PP_HEADERS, PP_URL
 
@@ -59,6 +60,16 @@ def moved(header):
     return out
 
 
+def children(header):
+    """{number: (sport, period)} of the leagues the list carries under a known name and a period (CFB1H, CBB2H): every-line-1223."""
+    from .new_sports.offers import PARTS
+    if not pp_all_lines.on():
+        return {}
+    known = {name+part: (sport, scope) for sport, name in NAMES.items() for part, scope in PARTS.items()}
+    return {int(lid): known[n] for lid, (n, rows) in ((header or {}).get("listed") or {}).items()
+            if rows and n in known and lid.isdigit()}
+
+
 def last_header(path=None):
     """The header of the last complete list, whatever its age; {} when there is none."""
     try:
@@ -73,7 +84,8 @@ def last_header(path=None):
 def listed_now(path=None):
     """For ops: what the last list held, league by league -> {at, received, leagues: {number: [name, rows]}, moved}."""
     head = last_header(path)
-    return {"at":head.get("observed"),"received":head.get("received"),"leagues":head.get("listed") or {},"moved":moved(head)}
+    return {"at":head.get("observed"),"received":head.get("received"),"leagues":head.get("listed") or {},"moved":moved(head),
+            "periods":{str(lid):list(v) for lid,v in children(head).items()}}
 
 
 def chunks(response):
@@ -111,7 +123,9 @@ def save_stream(path, blocks, at, wanted=None):
     """Require complete pagination and references. A truncated 200 is never a clear."""
     from . import listed
     observer = listed.watch('prizepicks') if wanted is None else None
-    wanted = leagues() | set(moved(last_header(path)).values()) if wanted is None else wanted
+    if wanted is None:
+        last = last_header(path)
+        wanted = leagues() | set(moved(last).values()) | set(children(last))
     parts = {str(i):_Part() for i in wanted}
     seen, ids, refs, got = set(),set(),defaultdict(set),set()
     # Team resources can precede the game. Keep the display fields and the bounded

@@ -26,6 +26,22 @@ MARKETS['cfb'].update({k:(k,) for k in ('rush_td','rec_td','longest_rush','longe
 # never a Poisson count of events per minute.
 LOG_ONLY={"nhl":{"minutes":("minutes",)}}
 
+# every-line-1223: more app markets our box scores hold every part of, for the card's past games only: {stat: ((box field, weight), ...)}.
+# Kept out of MARKETS on purpose: its content is hashed into the forecast artifact, so one more name there would retire every receipt.
+# Basketball fantasy score: PrizePicks' own table (sports/nba_observed.fantasy). Hockey and college football fantasy are left out: no
+# checked table for the first, no two-point conversions in the college box for the second.
+EXTRA={s:{'fg_made':(('fgm',1),),'fg_attempted':(('fga',1),),'free_throws_made':(('ftm',1),),'free_throws_attempted':(('fta',1),),
+          'threes_attempted':(('fg3a',1),),'twos_made':(('fgm',1),('fg3m',-1)),'twos_attempted':(('fga',1),('fg3a',-1)),
+          'offensive_rebounds':(('oreb',1),),'defensive_rebounds':(('dreb',1),),'personal_fouls':(('fouls',1),),
+          'fantasy':(('pts',1),('reb',1.2),('ast',1.5),('stl',3),('blk',3),('tov',-1))} for s in ('wnba','cbb')}
+EXTRA['cfb']={'pass_rush_rec_td':(('pass_td',1),('rush_td',1),('rec_td',1))}
+
+
+def formula(sport,market):
+    """((box field, weight), ...) of a market, or None when our boxes do not hold it."""
+    fields=MARKETS.get(sport,{}).get(market) or LOG_ONLY.get(sport,{}).get(market)
+    return tuple((k,1) for k in fields) if fields else EXTRA.get(sport,{}).get(market)
+
 
 def card(rows, sport, player_id, market, line, scope='full_game', positions=None, *, before,context_filter=None,
          known_by=None,game_limit=200,include_map_stats=False,include_box_stats=False):
@@ -34,7 +50,7 @@ def card(rows, sport, player_id, market, line, scope='full_game', positions=None
     before is the prop's start time. Current research can use records collected later
     than their games; backtesting must additionally enforce known_at separately.
     """
-    parts=MARKETS.get(sport,{}).get(market) or LOG_ONLY.get(sport,{}).get(market)
+    parts=formula(sport,market)
     if not parts or number(line) is None:
         raise ValueError('unsupported research market or line')
     if isinstance(game_limit,bool) or not isinstance(game_limit,int) or not 20<=game_limit<=200:
@@ -59,9 +75,9 @@ def card(rows, sport, player_id, market, line, scope='full_game', positions=None
     selected=[]
     for r in revisions.values():
         if any(r.get('context',{}).get(k)!=v for k,v in (context_filter or {}).items()):continue
-        vals=[number(r['stats'].get(k)) for k in parts]
+        vals=[number(r['stats'].get(k)) for k,_ in parts]
         if any(v is None for v in vals):continue
-        selected.append({**r,'stats':{**r['stats'],'_target':sum(vals)}})
+        selected.append({**r,'stats':{**r['stats'],'_target':round(sum(v*w for v,(_,w) in zip(vals,parts)),6) if any(w!=1 for _,w in parts) else sum(vals)}})
     if positions is not None:
         if sport not in ('valorant','cod'):raise ValueError('maps only apply to esports')
         games=selected_series(selected,player_id,positions,'_target')

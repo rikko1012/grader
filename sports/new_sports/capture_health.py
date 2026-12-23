@@ -41,13 +41,16 @@ def status(root, *, env=None, now=None):
                 # Counts from the provider poll, separately from the last published
                 # snapshot. An empty source and a join failure are different problems.
                 if data.get('status') == 'captured':
-                    for key in ('received', 'offers'):
+                    for key in ('received', 'offers', 'alternates'):
                         if type(data.get(key)) is int and data[key] >= 0:
                             row[key] = data[key]
                     excluded = data.get('excluded')
                     if isinstance(excluded, dict):
                         row['excluded'] = {k: v for k, v in list(excluded.items())[:32]
                                            if k.isidentifier() and len(k) <= 64 and type(v) is int and v >= 0}
+                    unnamed = data.get('unnamed')
+                    if isinstance(unnamed, dict) and unnamed:      # every-line-1223: markets shown under the app's own words
+                        row['unnamed'] = {str(k)[:80]: v for k, v in list(unnamed.items())[:60] if type(v) is int and v >= 0}
                     row['within_quote_window'] = 0 <= age <= MEMBER_TTL_S
                     row['over_member_ttl'] = age > MEMBER_TTL_S
                 if data.get('status') == 'retry_scheduled':

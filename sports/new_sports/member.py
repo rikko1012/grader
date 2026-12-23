@@ -76,7 +76,8 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import cfb_role
+from scout_flags import pp_all_lines
+from . import alternates, cfb_role
 from .catalog import NEW_SPORTS
 
 VERSION = "ns-member-1"
@@ -1043,6 +1044,7 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
     # Only use spare time early in this 90 s job. Leave at least 48 s for
     # remaining sports, writes and the independent listed-research pass.
     form_deadline = time.monotonic() + 42 if env.get("SCOUT_FORM_WAIT_1221", "1") == "1" else None
+    began, extra_s = time.monotonic(), 10.              # every-line-1223: seconds for the alternates' past games, all sports together
     for sport in sports or NEW_SPORTS:
         if not (root / sport).is_dir():
             report["sports"][sport] = {"status": "no_data"}
@@ -1053,6 +1055,7 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
             doc = build(root, sport, now=now, env=env, form_deadline=form_deadline, **kw)
             n = write(root / sport / SNAPSHOT_NAME, doc)
             rows, counts, built = len(doc["rows"]), doc["counts"], doc["built_at"]
+            asks = alternates.missing(root, sport, doc, now.timestamp()) if pp_all_lines.on() else []
             del doc  # release the full board before parsing its read-back
             verified=read_snapshot(root, sport, now, cache=False)
             if verified is None:
@@ -1066,6 +1069,14 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
             del verified
             report["sports"][sport] = {"status": "ok", "rows": rows, "bytes": n, "counts": counts, "built_at": built}
             _status(root, sport, "written", rows=rows, built_at=built)
+            if asks and time.monotonic() - began < 50:
+                tick = time.monotonic()
+                try:
+                    found = alternates.logs(root, sport, asks, now.timestamp(), min(extra_s, 7.))
+                    report["sports"][sport]["alternates"] = {"asked": len(asks), "found": found}
+                except Exception as exc:                # noqa: BLE001 - optional past games never fail the board
+                    report["sports"][sport]["alternates"] = {"asked": len(asks), "error": type(exc).__name__}
+                extra_s -= time.monotonic() - tick
         except Exception as exc:                        # noqa: BLE001 - one sport never stops the others
             report["status"] = "error"
             report["sports"][sport] = {"status": "error", "error": type(exc).__name__, "message": str(exc)[:200]}

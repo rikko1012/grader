@@ -16,7 +16,8 @@ from .. import net
 from ..lines import PP_URL,PP_HEADERS
 from ..expansion_sources import pp_consumer_read
 from ..expansion_board import record_quote_history,ensure_quote_history
-from .offers import PP_LEAGUES,prizepicks
+from . import alternates
+from .offers import PP_LEAGUES,prizepicks,view_only
 from .archive import save
 from . import player_images
 
@@ -155,11 +156,12 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
             ensure_quote_history(directory,sport)
             board=_inventory(sport,platform,observed,parsed)
             save(directory/('offers.json' if platform=='prizepicks' else 'underdog-offers.json'),board)
+            _publish_alternates(directory,sport,observed,parsed)
             player_images.remember(directory,sport,platform,body)
             # Quotes cannot disappear because history archival is temporarily busy.
             history_error=None
             try:
-                history_status=record_quote_history(directory,parsed['offers'],observed,budget_s=3)
+                history_status=record_quote_history(directory,_stored(parsed),observed,budget_s=3)
                 if not isinstance(history_status,dict) or history_status.get('state')!='ok':
                     history_error='quote_history_'+str((history_status or {}).get('state','missing_status'))
                 elif (history_status.get('archive') or {}).get('error'):
@@ -168,7 +170,7 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
             result={'status':'captured','platform':platform,'sport':sport,'offers':len(parsed['offers']),
                     'received':parsed['received'],'excluded':parsed['excluded'],
                     **({'excluded_markets':parsed['excluded_markets']} if parsed.get('excluded_markets') else {}),
-                    'history_error':history_error}
+                    **_more(parsed),'history_error':history_error}
             # An empty board can gain markets at any time. Revisit in five
             # minutes instead of leaving newly listed lines unseen for an hour.
             # The durable provider pacing and Retry-After holds still win.
@@ -216,8 +218,45 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
 def _inventory(sport, platform, observed, parsed):
     # Stamp only successful complete parses. An error/retry leaves the last
     # captured file and all its original timestamps untouched.
-    return {**parsed, 'sport': sport, 'platform': platform, 'built_at': observed,
+    # every-line-1223: goblins and demons have a file of their own (alternates.py); no reader of this one meets them.
+    return {**{k: v for k, v in parsed.items() if k not in ('alternates','unnamed')},
+            'sport': sport, 'platform': platform, 'built_at': observed,
             'inventory_v': 1, 'inventory_rows': len(parsed['offers']), 'member_ready': False}
+
+
+def _publish_alternates(directory, sport, observed, parsed):
+    if 'alternates' in parsed:
+        alternates.publish(directory, sport, observed, parsed['alternates'])
+
+
+def _stored(parsed):
+    """The offers whose revisions are kept: never a market no model or result reads (offers.view_only)."""
+    return [o for o in parsed['offers'] if not view_only(o)]
+
+
+def _more(parsed):
+    """For ops: how many goblins and demons the app listed, and the markets shown under the app's own words."""
+    return ({'alternates': len(parsed['alternates']), 'unnamed': parsed['unnamed']} if 'alternates' in parsed else {})
+
+
+def _with_periods(sport, snap, parsed, reports):
+    """Add the lines of the sport's period leagues (CFB1H). One of them failing never takes the full games off."""
+    from .. import pp_slate
+    for lid, (owner, part) in pp_slate.children(snap.header).items():
+        if owner != sport or str(lid) not in snap.header['counts']:
+            continue                                    # first seen in this very list: its rows are kept from the next one
+        try:
+            more = prizepicks(snap.league(lid), sport, snap.observed, league=lid, part=part)
+        except (ValueError, KeyError, TypeError) as exc:
+            reports[str(lid)] = type(exc).__name__
+            continue
+        seen = {o['offer_id'] for k in ('offers','alternates') for o in parsed[k]}
+        for k in ('offers','alternates'):
+            parsed[k] += [o for o in more[k] if o['offer_id'] not in seen]
+        parsed['received'] += more['received']
+        for k in ('excluded','unnamed'):
+            for name, n in more[k].items():
+                parsed[k][name] = parsed[k].get(name, 0) + n
 
 
 # pp-left-out-1223: the one PrizePicks list can leave a league out (NHL, 2026-12-23: 0 rows under its number while
@@ -298,22 +337,25 @@ def _publish_series(root, sport, snap, platform, league, parser, prefix):
     directory = root/sport
     body = snap.league(league)
     parsed = parser(body,sport,snap.observed,**({'league':league} if platform=='prizepicks' and league!=PP_LEAGUES[sport] else {}))
-    observed = snap.observed
+    observed, periods = snap.observed, {}
+    if platform=='prizepicks' and 'alternates' in parsed:
+        _with_periods(sport, snap, parsed, periods)
     directory.mkdir(parents=True,exist_ok=True)
     save(directory/(prefix+'offers.json'),_inventory(sport,platform,observed,parsed))
+    _publish_alternates(directory,sport,observed,parsed)
     player_images.remember(directory,sport,platform,body)
     del body
     problem = None
     try:
         ensure_quote_history(directory,sport)
-        hist = record_quote_history(directory,parsed['offers'],observed,budget_s=2)
+        hist = record_quote_history(directory,_stored(parsed),observed,budget_s=2)
         if not isinstance(hist,dict) or hist.get('state')!='ok' or (hist.get('archive') or {}).get('error'):
             problem = 'quote_archive_error'
     except Exception as exc:
         problem = type(exc).__name__
     return {'status':'captured','platform':platform,'sport':sport,'offers':len(parsed['offers']),
             'received':parsed['received'],'excluded':parsed['excluded'],'history_error':problem,
-            'source':'combined','checked_at':snap.at,
+            'source':'combined','checked_at':snap.at,**_more(parsed),**({'periods_failed':periods} if periods else {}),
             **({'excluded_markets':parsed['excluded_markets']} if parsed.get('excluded_markets') else {})}
 
 
