@@ -128,7 +128,7 @@
   // ---- the plan step
   function dock() {
     const {esc} = T, p = Last.plan(), here = '/pay?plan=' + encodeURIComponent(p.key) + '&amp;from=app', been = S.out === p.key;
-    const whop = look => '<a class="' + look + '" data-out href="' + esc(Last.checkout(p)) + '" aria-label="Subscribe on Whop, opens in your browser">Subscribe on Whop' + OUT + '</a>';
+    const whop = look => '<a class="' + look + '" data-out href="' + esc(Last.checkout(p)) + '">Pay on Whop in your browser' + OUT + '</a>';
     T.dock.innerHTML = '<div class="acts">' + (been ? '<a class="cta" data-login href="' + LOGIN + '">I paid, sign me in</a>' + whop('alt') : whop('cta') +
       (D.pay ? '<a class="alt" href="' + here + '">Pay here in the app</a>' : '')) +
       (apple() ? '<button type="button" class="alt" data-act="apple">Subscribe with Apple</button>' : '') + '</div>' +

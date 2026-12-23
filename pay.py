@@ -28,6 +28,7 @@ PATHS = ("/pay", "/pay/done")
 LOGIN = "/auth/login?next=%2F%23%2Fboard"
 MEMBERSHIPS = "https://whop.com/@me/settings/memberships"        # the buyer's own page, as Whop's docs give it
 SHORT = {"week": "/wk", "month": "/mo", "year": "/yr"}
+ELSEWHERE = {"app": "Finish in your browser"}                     # the app hands every other site to the phone's own browser, Safari or not
 INLINE = {"__FONT_HEAD__": ("tour/font-head.woff2", "font/woff2"), "__FONT_BODY__": ("tour/font-body.woff2", "font/woff2"),
           "__GRAIN__": ("tour/grain.png", "image/png"), "__MARK__": ("tour/mark.webp", "image/webp")}
 FILES = {"/pay": ("pay/pay.html", "pay/pay.css", "pay/pay.js"), "/pay/done": ("pay/done.html", "pay/pay.css")}
@@ -107,7 +108,7 @@ def _own(plan, where) -> str:
 
 def panel(state, plan, where) -> str:
     """The words for one outcome, the same on /pay (the form just finished) and on /pay/done."""
-    url, elsewhere = plans.checkout(plan).replace("&", "&amp;"), "Finish in Safari" if where == "app" else "Finish on Whop"
+    url, elsewhere = plans.checkout(plan).replace("&", "&amp;"), ELSEWHERE.get(where, "Finish on Whop")
     signin = ("Sign in with Whop", LOGIN, "")
     again, there = ("Try again", _own(plan, where), ""), (elsewhere, url, OUT)
     if state == "succeeded" and where == "away":
@@ -119,8 +120,8 @@ def panel(state, plan, where) -> str:
                         [("See it on Whop", MEMBERSHIPS, OUT), signin]),
             "failed": ("That payment did not go through.", "Try again with the same plan, or use another card.", [again, there]),
             "canceled": ("You left before paying.", "Your plan is still here when you want it.", [again, there]),
-            "confirm": ("Your bank wants to confirm it.", "Do that in Safari. Then come back here and sign in with the email you used.",
-                        [("Finish in Safari", url, OUT), signin]),
+            "confirm": ("Your bank wants to confirm it.", "Do that in your browser. Then come back here and sign in with the email you used.",
+                        [(ELSEWHERE["app"], url, OUT), signin]),
             "unknown": ("Did you finish paying?", "If you did, sign in with the email you paid with. If not, go back to the form.",
                         [signin, ("Back to the form", _own(plan, where), "")]),
         }[state]
@@ -164,7 +165,7 @@ def _render(path, plan, where, state, files, rows_json):
     mine = next(r for r in rows if r["key"] == plan)
     fill = {"/*PAY_CSS*/": text["pay/pay.css"], "/*PAY_JS*/": script or "", "__PLACE__": where, "__PLAN__": plan, "__LOGIN__": LOGIN, "__OUT__": OUT,
             "__SWITCH__": _switch(rows, plan, where), "__TAG__": mine["tag"], "__WHOP__": mine["url"].replace("&", "&amp;"),
-            "__ELSEWHERE__": "Finish in Safari" if where == "app" else "Finish on Whop",
+            "__ELSEWHERE__": ELSEWHERE.get(where, "Finish on Whop"),
             "__PANEL__": panel(state or "succeeded", plan, where), "__BANK__": panel("confirm", plan, where) if where == "app" else ""}
     for mark, value in fill.items():
         page = page.replace(mark, value)

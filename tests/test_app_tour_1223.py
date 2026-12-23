@@ -73,6 +73,7 @@ def test_the_signed_out_app_gets_it_with_the_headers_of_before(site, monkeypatch
     status, h, body = get(site)
     assert status == 200 and b"data-app" in body and b"Get started" in body and h.get_content_type() == "text/html"
     assert not re.search(rb"__[A-Z][A-Z_]+__|/\*TOUR_|<!--part:", body)
+    assert b">Pay on Whop in your browser" in body and b">Pay here in the app<" in body        # each way to pay says where it happens
     monkeypatch.setenv("SCOUT_APP_TOUR", "0")
     old = get(site)[1]
     for name in ("Cache-Control", "Vary", "X-Robots-Tag", "Referrer-Policy", "Permissions-Policy", "X-Content-Type-Options", "Content-Type"):
@@ -516,7 +517,7 @@ def test_the_plan_step_opens_the_plans_own_page_on_whop_first(phone, monkeypatch
     p = show(make(state={"step": 4}))
     names = lambda: p.locator("#dock .acts > *").all_inner_texts()
     links = lambda: p.locator("#dock .acts a").evaluate_all("l => l.map(a => a.getAttribute('href'))")
-    assert names() == ["Subscribe on Whop", "Pay here in the app"]
+    assert names() == ["Pay on Whop in your browser", "Pay here in the app"]
     assert links() == [plans.checkout("monthly"), "/pay?plan=monthly&from=app"]
     for key, text in (("weekly", "$9.99 a week"), ("monthly", "$24.99 a month"), ("yearly", "$249.99 a year")):
         p.locator(f"[data-act='plan'][data-id='{key}']").tap()
@@ -534,7 +535,7 @@ def test_the_plan_step_opens_the_plans_own_page_on_whop_first(phone, monkeypatch
     assert links()[1] == "/pay?plan=yearly&from=app"
     monkeypatch.setattr(tour_v2, "pay_on", lambda: False)
     q = show(make(state={"step": 4}))
-    assert q.locator("#dock .acts > *").all_inner_texts() == ["Subscribe on Whop"] and "/pay" not in q.locator("#dock").inner_html()
+    assert q.locator("#dock .acts > *").all_inner_texts() == ["Pay on Whop in your browser"] and "/pay" not in q.locator("#dock").inner_html()
 
 
 def test_apple_only_when_the_server_and_the_app_both_have_it(phone, monkeypatch):
@@ -604,7 +605,7 @@ def test_no_membership_leads_to_the_plans_or_another_account(phone, site):
     assert p.locator("#in").get_by_text("New to Prop Grader?").is_hidden()
     p.locator("[data-act='offers']").tap()
     p.wait_for_selector("#tour[data-scene='4']")
-    assert "Subscribe on Whop" in p.locator("#dock").inner_text()
+    assert "Pay on Whop in your browser" in p.locator("#dock").inner_text()
     p.locator("[data-act='back']").first.tap()             # back is back to where the plans were asked for
     p.wait_for_function("document.documentElement.dataset.open === 'in'")
     p.locator("#whop").tap()

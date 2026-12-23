@@ -89,7 +89,7 @@ def test_from_the_first_screen_to_paid_in_the_app_and_signed_in(way, size):
     w.tap("#dock [data-act='start']"); w.scene(0)
     w.tap("#skip"); w.scene(4)
     w.tap("[data-act='plan'][data-id='yearly']"); w.fits()
-    assert w.names(ACTS) == ["Subscribe on Whop", "Pay here in the app"]
+    assert w.names(ACTS) == ["Pay on Whop in your browser", "Pay here in the app"]
     w.tap("#dock .alt")
     p = w.on("body[data-place='app'][data-state='form']")
     assert p.url.endswith("/pay?plan=yearly&from=app") and p.locator("#price").inner_text() == "$249.99/yr"
@@ -107,13 +107,13 @@ def test_from_the_first_screen_to_paid_in_the_app_and_signed_in(way, size):
 
 @pytest.mark.parametrize("key", plans.DEFAULT_SHOWN)
 def test_the_first_button_really_leaves_the_app(way, key):
-    """A link to our own site would stay inside the app, so the button goes to the plan's page on Whop and says Whop."""
+    """A link to our own site would stay inside the app, so the button goes to the plan's page on Whop, and says both: Whop, and your browser."""
     w = way(state={"step": 4, "plan": key})
     a = w.page.locator("#dock .cta")
     url = urlsplit(a.get_attribute("href"))
     assert url.scheme == "https" and url.hostname not in STAYS and url.port is None and not url.username
-    assert url.geturl() == plans.checkout(key) and plans.get(key).plan_id in url.path and a.inner_text().strip() == "Subscribe on Whop"
-    assert a.get_attribute("aria-label") == "Subscribe on Whop, opens in your browser" and a.get_attribute("target") is None
+    assert url.geturl() == plans.checkout(key) and plans.get(key).plan_id in url.path and a.inner_text().strip() == "Pay on Whop in your browser"
+    assert a.get_attribute("aria-label") is None and a.get_attribute("target") is None        # what is read out is what is written on it
     a.tap()
     w.left(browser=[plans.checkout(key)])
 
@@ -122,16 +122,16 @@ def test_whoever_comes_back_from_paying_outside_finds_the_sign_in_on_top(way):
     w = way(state={"step": 4, "plan": "monthly"})
     w.tap("#dock .cta")
     w.left(browser=[plans.checkout("monthly")])
-    assert w.names(ACTS)[0] == "Subscribe on Whop"         # nothing moves under the finger
+    assert w.names(ACTS)[0] == "Pay on Whop in your browser"         # nothing moves under the finger
     w.came_back()
-    assert w.names(ACTS) == ["I paid, sign me in", "Subscribe on Whop"]
+    assert w.names(ACTS) == ["I paid, sign me in", "Pay on Whop in your browser"]
     assert w.names("#dock .have") == ["Not yet? Pay here in the app"]
     assert w.page.locator("#dock .have").get_attribute("href") == "/pay?plan=monthly&from=app"
     w.fits()
     w.page.reload(); w.scene(4)                            # the phone closed the page meanwhile: the same screen
     assert w.names(ACTS)[0] == "I paid, sign me in"
     w.tap("[data-act='plan'][data-id='weekly']")           # another plan: nobody went out for that one
-    assert w.names(ACTS) == ["Subscribe on Whop", "Pay here in the app"]
+    assert w.names(ACTS) == ["Pay on Whop in your browser", "Pay here in the app"]
     w.tap("[data-act='plan'][data-id='monthly']")
     w.tap("#dock .cta")
     w.on("html[data-open='in']")
@@ -187,7 +187,7 @@ def test_a_form_that_does_not_open_offers_the_same_plan_outside(way):
     w.tap("#dock .alt")
     p = w.on("body[data-state='stuck']")
     w.fits()
-    assert p.locator("#finish").inner_text().strip() == "Finish in Safari"
+    assert p.locator("#finish").inner_text().strip() == "Finish in your browser"
     w.tap("#finish"); w.left(browser=[plans.checkout("yearly")])
     assert p.url.endswith("/pay?plan=yearly&from=app")
     p.locator("header .link").tap(); w.left(browser=[plans.checkout("yearly")], whop=[LOGIN])
@@ -222,10 +222,10 @@ def test_with_both_switches_off_everything_is_as_it_was(way, site, monkeypatch):
     monkeypatch.setenv("SCOUT_PAY", "0")
     assert [get(site, path)[0] for path in pay.PATHS] == [404, 404]
     w = way(state={"step": 4})                             # the pay page alone is off: the step offers Whop only, before and after
-    assert w.names(ACTS) == ["Subscribe on Whop"] and w.names("#dock .have") == ["Already paid? Sign in"]
+    assert w.names(ACTS) == ["Pay on Whop in your browser"] and w.names("#dock .have") == ["Already paid? Sign in"]
     w.fits()
     w.tap("#dock .cta"); w.left(browser=[plans.checkout("monthly")]); w.came_back()
-    assert w.names(ACTS) == ["I paid, sign me in", "Subscribe on Whop"] and "/pay" not in w.page.locator("#dock").inner_html()
+    assert w.names(ACTS) == ["I paid, sign me in", "Pay on Whop in your browser"] and "/pay" not in w.page.locator("#dock").inner_html()
     w.fits()
     monkeypatch.setenv("SCOUT_APP_TOUR", "0")
     import iphone_welcome

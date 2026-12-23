@@ -100,8 +100,8 @@
   function done(r) { if (r && r.result === 'payment') end('#in'); }   // words only: Whop itself says who has paid when they sign in
 
   /* Inside our iPhone app a bank's own page cannot open: Whop's script asks for it with location.assign, and the app drops that. So the
-     address goes onto a button of ours, because a real tap on a link of ours opens Safari. (Safari 26.2 and later; the line under the
-     form says "Finish in Safari" on every version.) The event's own userInitiated is no help here: it can be true for both. */
+     address goes onto a button of ours, because a real tap on a link of ours opens the phone's browser. (iOS 26.2 and later; the line under
+     the form says "Finish in your browser" on every version.) The event's own userInitiated is no help here: it can be true for both. */
   if (D.place === 'app' && window.navigation) {
     let tapped = 0;
     document.addEventListener('click', e => { const a = e.target.closest('a'); if (a && a.origin !== location.origin) tapped = Date.now(); }, true);

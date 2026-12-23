@@ -119,13 +119,15 @@ def test_nothing_from_the_address_is_printed_back():
     assert page("/pay/done?plan=weekly&next=https://evil.example")[1].count("evil") == 0
 
 
-def test_inside_the_app_it_says_safari_and_a_browser_on_the_way_back_says_the_app():
+def test_inside_the_app_it_says_your_browser_and_a_browser_on_the_way_back_says_the_app():
     app = page("/pay?plan=weekly&from=app", **{"User-Agent": APP_UA})[1]
-    assert "Finish in Safari" in words(app) and "Finish on Whop" not in words(app) and data(app)["place"] == "app"
+    assert "Finish in your browser" in words(app) and "Finish on Whop" not in words(app) and data(app)["place"] == "app"
+    for path in ("/pay?plan=weekly&from=app", *(f"/pay/done?plan=weekly&from=app&status={s}" for s in ("succeeded", "processing", "failed", "canceled", ""))):
+        assert "safari" not in words(page(path, **{"User-Agent": APP_UA})[1]).lower(), path     # the app opens whatever browser the phone's owner picked
     assert "Bank asks you to confirm?" in words(app)
-    for where in ("&from=app", "&from=site", ""):                                          # a browser never reads "Safari" because of the address
+    for where in ("&from=app", "&from=site", ""):                                          # somebody in a browser is not sent to "your browser" because of the address
         html = page("/pay?plan=weekly" + where)[1]
-        assert "Finish on Whop" in words(html) and "Finish in Safari" not in words(html)
+        assert "Finish on Whop" in words(html) and "Finish in your browser" not in words(html)
         assert data(html)["place"] == ("away" if where == "&from=app" else "site")
     back = page("/pay/done?plan=weekly&from=app&status=succeeded")[1]
     assert "Go back to the Prop Grader app and sign in with the email you paid with." in words(back)
@@ -475,20 +477,20 @@ def test_paid_on_the_page_reads_the_same_as_the_way_back(browser, env):
     v.quiet()
 
 
-def test_a_banks_own_page_becomes_a_safari_button_inside_the_app(browser, env):
+def test_a_banks_own_page_becomes_a_button_inside_the_app(browser, env):
     bank = "https://bank.example/3ds?token=abc&x=1"
     v = Visit(browser, env, "/pay?plan=monthly&from=app", app=True)
     p = v.state("form")
     assert v.forms()[0]["returnUrl"] == env.base + "/pay/done?plan=monthly&from=app" and v.forms()[0]["attribution"] == {"source": "propsgrader-app"}
-    assert p.locator("#side").inner_text().split("\n")[0].startswith("Bank asks you to confirm?") and "Finish in Safari" in p.locator("#side").inner_text()
+    assert p.locator("#side").inner_text().split("\n")[0].startswith("Bank asks you to confirm?") and "Finish in your browser" in p.locator("#side").inner_text()
     p.locator("#plans a", has_text="Monthly").tap()                                           # a tap on a link that stays here is not a way out
     p.evaluate("u => location.assign(u)", bank)                                              # what Whop's own script does for an off-site step
     v.state("done")
     assert p.url.startswith(env.base) and v.outside == []                                     # nothing left the app by itself
     assert p.locator("#bank h1").inner_text() == "Your bank wants to confirm it." and p.locator("#in").is_hidden()
-    assert p.locator("#bank .cta").inner_text().strip() == "Finish in Safari" and p.locator("#bank .cta").get_attribute("href") == bank
+    assert p.locator("#bank .cta").inner_text().strip() == "Finish in your browser" and p.locator("#bank .cta").get_attribute("href") == bank
     assert p.locator("#bank .alt").get_attribute("href") == pay.LOGIN and p.evaluate(FITS) == []
-    p.locator("#bank .cta").tap()                                                             # a real tap on a link is left alone: the app opens it in Safari
+    p.locator("#bank .cta").tap()                                                             # a real tap on a link is left alone: the app opens it in the phone's browser
     p.wait_for_url(bank)
     v.ctx.close()
     v = Visit(browser, env, "/pay?plan=monthly")                                              # in a browser the bank's page simply opens
