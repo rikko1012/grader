@@ -500,6 +500,43 @@ def test_every_books_lines_are_on_the_card_as_it_opens(browser, env, monkeypatch
         c.close()
 
 
+def test_early_lines_from_an_older_index_are_shown_at_once_and_swap_for_the_newest_by_themselves(browser, env, monkeypatch):  # noqa: F811
+    """ready-1223: the kept index was a few minutes old when the early copy was made ("again"): one read with the open card, not a loop"""
+    c, p = phone(browser, env, monkeypatch, lines=False)
+    asks = []
+
+    def early(route):
+        d = route.fetch().json()
+        for b in (d.get("books") or {}).values():
+            b["again"] = 2
+            for x in b["lines"]:
+                x["line"] = 77.5
+        route.fulfill(json=d)
+
+    def own(route):
+        asks.append(1)
+        d = route.fetch().json()
+        d.pop("again", None)
+        for x in d["lines"]:
+            x["line"] = 88.5
+        route.fulfill(json=d)
+    c.route("**/api/upgrade/lines?*", early)
+    c.route("**/api/upgrade/card-lines?*", own)
+    try:
+        sport(p, "nba")
+        settle(p, 4000)
+        p.evaluate("""() => { window.waits = 0; new MutationObserver(() => { if (document.querySelector('#hub-detail .bl-wait')) window.waits++; })
+          .observe(document.querySelector('#hub-detail'), {childList: true, subtree: true}); }""")
+        tap(p, on_screen(p)[0])
+        box = p.locator("#hub-detail .v3p-lines")
+        box.locator(".bl-row", has_text="88.5").first.wait_for(timeout=8000)
+        p.wait_for_timeout(3000)
+        assert len(asks) == 1 and p.evaluate("waits") == 0 and "77.5" not in box.inner_text()
+        assert not p.errs, p.errs
+    finally:
+        c.close()
+
+
 def test_team_prices_that_come_from_polymarket_wait_for_an_open_card(browser, env, monkeypatch):  # noqa: F811
     """team_odds.py: those sports are read "only while somebody has a card of that sport open" """
     import team_odds

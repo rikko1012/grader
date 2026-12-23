@@ -316,7 +316,7 @@ def test_a_player_without_a_ready_picture_keeps_the_monogram_and_starts_no_retry
     x["p"].pop(gone)
     x["n"] = {**{n: k for n, k in x["n"].items() if k != gone}, **({name: next(iter(x["p"]))} if name else {})}   # a wrong name entry
     count = "const st = window.setTimeout; window.__timers = []; window.setTimeout = (f, ms, ...a) => { __timers.push(ms); return st(f, ms, ...a); };"
-    c, p, release = opened(browser, env, faces=False, extra=count)                                       # the page without them: its own timers
+    c, p, release = opened(browser, env, flags_js="{first:0,faces:0,idle:1}", extra=count)                                       # the page without them: its own timers
     try:
         release("board")
         rows_in(p)
@@ -351,12 +351,14 @@ def test_a_repaint_and_a_new_team_mark_keep_the_loaded_picture(browser, env, pic
         p.evaluate("window.__im = [...document.querySelectorAll('#hub-rows .v3f-img')]")
         release("list")
         p.wait_for_selector("#hub-rows .v3f-badge.is-in", state="attached")
+        # every mark has arrived: a repaint takes over finished pictures only, one still on its way is asked for again
+        p.wait_for_function("[...document.querySelectorAll('#hub-rows .v3f img')].every(i => i.classList.contains('is-in'))")
         assert p.evaluate("__im.every(i => i.isConnected && i.parentNode.classList.contains('v3f-on'))")
         n = p.evaluate("""async () => { const b = document.querySelector('#hub-rows'); __log.length = 0;
             const clean = document.createElement('template'); clean.innerHTML = b.innerHTML; clean.content.querySelectorAll('.v3f img').forEach(i => i.remove());
             clean.content.querySelectorAll('.v3f').forEach(f => { f.classList.remove('v3f', 'v3f-on'); f.removeAttribute('data-v3f'); });
             b.innerHTML = clean.innerHTML; await 0;
-            return [__im.filter(i => i.isConnected).length, __im.length, __log.filter(x => x[0] === 'ask').length]; }""")
+            return [__im.filter(i => i.isConnected).length, __im.length, __log.filter(x => x[0] === 'ask').length, JSON.stringify(__log)]; }""")
         assert n[0] == n[1] > 0 and n[2] == 0, n                         # new rows, the same picture elements, nothing asked for
         assert not p.errors, p.errors
     finally:

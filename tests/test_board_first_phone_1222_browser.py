@@ -30,8 +30,9 @@ ASKS = (b"if(s&&s!=='all'&&/^[a-z0-9]{2,12}$/.test(s))ask(",
         b"if(m&&!s&&location.pathname!=='/sports')s='all';if(window.scoutFlags.first&&s&&/^[a-z0-9]{2,12}$/.test(s))ask('board-first?sport='+s);"
         b"if(s&&s!=='all'&&/^[a-z0-9]{2,12}$/.test(s))ask(")
 
-ROWS = """()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(tr=>[tr.dataset.record,
-  [...tr.cells].map(c=>c.innerText.replace(/\\s+/g,' ').trim()).join(' | ')])"""
+# rows off the screen are skipped by the browser (content-visibility) and WebKit gives no innerText for them: they are drawn while they are read
+ROWS = """()=>{const s=document.head.appendChild(document.createElement('style'));s.textContent='#hub-rows>tr[data-record]{content-visibility:visible!important}';
+ const out=[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(tr=>[tr.dataset.record,[...tr.cells].map(c=>c.innerText.replace(/\\s+/g,' ').trim()).join(' | ')]);s.remove();return out}"""
 LOOK = """()=>{const t=s=>(document.querySelector(s)||{}).innerText||'',q=s=>{const e=document.querySelector(s);return e?e.getBoundingClientRect().height:0};
  return {count:t('#hub-count').replace(/\\s+/g,' '),pages:t('#hub-pagination').replace(/\\s+/g,' '),chips:t('#hub-chips'),health:t('#hub-health'),head:t('#hub-table thead'),
   note:t('#hub-sort-note'),games:[...document.querySelectorAll('#hub-rows>tr.h-game-row')].map(t=>t.innerText.replace(/\\s+/g,' ').trim()),sort:(document.querySelector('#hub-sort')||{}).value,league:document.querySelector('#hub-league').closest('label').hidden,

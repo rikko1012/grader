@@ -376,6 +376,11 @@ def test_signed_in_launch_tools(phone,width):
     assert p.locator("#sc-bd-legend").is_visible()
     tools.click()
     assert p.locator("#hub-sort").is_hidden()
+    # Rows can be painted before the research bar is in: the bar still ends up above this row, as on every later open.
+    order = "()=>{const b=document.querySelector('.rx-bar').getBoundingClientRect().top;return b<document.querySelector('.pg-board-tools').getBoundingClientRect().top}"
+    assert p.evaluate(order)
+    p.evaluate("()=>{document.querySelector('.rx-bar').before(document.querySelector('.pg-board-tools'));document.querySelector('#hub-sort').dispatchEvent(new Event('change',{bubbles:true}))}")
+    p.wait_for_function(order)
     no_h_scroll(p)
     assert not p.errors
 
