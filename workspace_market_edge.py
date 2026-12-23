@@ -525,9 +525,7 @@ def build(srv, sport, now=None):
     props = best_lines(srv, sport, recs, s, now)
     import card_books                                     # bl-1222: the board's count and best line are the card's own
     if card_books.on():
-        idx = card_books.index(srv, sport)
-        if idx:
-            props = card_books.summarise(props, idx, now)
+        props = card_books.on_board(srv, sport, props, now)
     doc = {"sport": sport, "as_of": wb._iso(now), "min_books": MIN_BOOKS, "gap_min": GAP_MIN,
            "why": None if sport in MARKET_SPORTS else ESPORTS_WHY if sport in ESPORTS else WHY_SPORT,
            "rows": edges(srv, sport, recs, now), "props": props}

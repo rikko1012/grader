@@ -448,6 +448,17 @@ def _text(x, side):
     return f"{v:.2f}x" if x["price_kind"] == "multiplier" else f"{v:.2f}"
 
 
+def on_board(srv, sport, props, now):
+    """The board's count and best lines from the card's index; the board's own summary as it was when that index cannot be read."""
+    import copy
+    try:
+        idx = index(srv, sport)
+        return summarise(copy.copy(props), idx, now) if idx else props
+    except Exception as e:                       # noqa: BLE001 - the board never waits on this
+        print("[card-books] board", sport, type(e).__name__, str(e)[:120], flush=True)
+        return props
+
+
 def summarise(props, idx, now):
     """The count and the best line per side the board prints, from the card's own index (in place; no per-book detail is added
     beyond a best quote's own row). A best quote that can expire carries its deadline and what replaces it."""
@@ -466,9 +477,14 @@ def summarise(props, idx, now):
         have = {(row[2], row[1]): row for row in bk}
         later, best = {}, {}
         for side in ("over", "under"):
-            mains = rank(lines, side, now)[0]
+            mains0 = rank(lines, side, now)[0]
+            mains = list(mains0)
             if not any(usable(x, side) for x in mains):
                 continue
+            # on one line the board already names the cheapest payout across apps and books (best_lines, by break-even): kept
+            was = ent.get(side) or {}
+            mains.sort(key=lambda x: not (x["line"] == was.get("line") and x["book"] == was.get("book")
+                                          and x["line"] == next(y["line"] for y in mains0 if usable(y, side))))
             chain, t = [], now
             while True:
                 x = next((x for x in mains if usable(x, side) and x["_end"] > t), None)
@@ -478,7 +494,7 @@ def summarise(props, idx, now):
                 if _lasts(x, now) or len(chain) > 6:
                     break
                 t = x["_end"]
-            best[side] = quote(chain[0], side)
+            best[side] = was if (was.get("book"), was.get("line")) == (chain[0]["book"], chain[0]["line"]) else quote(chain[0], side)
             if len(chain) > 1:
                 later[side] = [quote(x, side) for x in chain[1:]]
             for x in chain:

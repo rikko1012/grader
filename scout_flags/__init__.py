@@ -78,7 +78,6 @@ SWITCHES = (
     Switch("SCOUT_LINE_MOVE_NOTES", _W, "Settled rows say when the line moved; needs SCOUT_CLOSING_LINES."),
     Switch("SCOUT_LINE_USUAL", _W, "CS2 card: this line against the player's usual line, and why."),
     Switch("SCOUT_TWO_MAP_HISTORY", _W, "CS2 card: results on the two maps you pick."),
-    Switch("SCOUT_BOOKS_ON_CARDS", _W, "Every book's line on the player card and in the board's book count."),
     Switch("SCOUT_POTD", _W, "Pick of the Day tab."),
     Switch("SCOUT_SEO", _W, "Search engine tags, sitemap and public sport pages."),
     Switch("SCOUT_AUTOBUILD_WARM", _W, "Prepares Auto-build in the background so the first build is quick."),

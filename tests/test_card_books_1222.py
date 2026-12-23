@@ -18,7 +18,7 @@ import review_ask
 import workspace_api
 import workspace_books as wb
 import workspace_market_edge as wme
-from tests.test_market_edge import board, fixture_books_settle_like_the_app  # noqa: F401
+from tests.test_market_edge import board  # noqa: F401
 from tests.test_pickem_ev import book, rec, snap
 from tests.test_workspace_all_sports import call, env, get, idem, mine, past, recs, track  # noqa: F401
 from tests.workspace_other_fixture import leg, market, quote
@@ -124,6 +124,18 @@ def test_the_board_counts_every_book_and_names_the_best_line(board, monkeypatch)
     assert d["props"][p3]["n"] == 2 >= (old.get(p3) or {"n": 0})["n"]           # PrizePicks and the sportsbook are two books
 
 
+def test_a_short_quote_leaves_the_board_with_what_replaces_it():
+    xs = [ln("novig", 6.5, 0.5, 0.52, kind="exchange", pk="ask", end=NOW + 100), ln("fanduel", 7.5, 1.9, 1.9, end=NOW + 1500),
+          ln("prizepicks", 7.5, kind="app", pk="multiplier", end=NOW + 9000)]
+    d = cb.summarise({}, {"p": xs}, NOW)["p"]
+    assert d["over"]["book"] == "novig" and d["over"]["line"] == 6.5 and d["expires_at"] == iso(NOW + 100)
+    assert [x["line"] for x in d["after_expiry"]["over"]] == [7.5] and d["under"]["line"] == 7.5 and d["n"] == 3
+
+
+def test_the_board_keeps_its_summary_when_the_index_cannot_be_read(board):
+    assert wme.build(None, "nba")[1]["props"]                                    # no shared cache to read from: the old answer
+
+
 def test_off_switch(env, monkeypatch):
     monkeypatch.setenv("SCOUT_BOOKS_ON_CARDS", "0")
     assert get(env, "card-lines?sport=nba&prop=a|b|c|d")[0] == 404
@@ -136,8 +148,8 @@ def test_off_switch(env, monkeypatch):
 
 # ------------------------------------------------------------------------------------------------------- the card and one pick
 def towns(env):
-    doc, _ = env.sports.boards["nba"]
-    doc["markets"][0]["q"][2]["f"] = "fc-aaaaaaaa00000001"                   # the sportsbook row carries its own forecast, as on the live board
+    # as on the live board: a sportsbook row has no forecast of its own, its chance is read at its line from the pick'em offer's forecast
+    env.sports.boards["nba"][0]["markets"][0]["q"][2]["lr"] = {"f": "fc-aaaaaaaa00000002", "ln": 20.5, "po": 0.4412, "pu": 0.5588, "pp": 0.0}
     r = recs(env, "nba")
     prop = wme.prop_key(r[("Karl Anders", "underdog")])
     st, d = get(env, "card-lines?sport=nba&prop=" + prop.replace("|", "%7C"))
@@ -173,6 +185,12 @@ def test_a_sportsbook_pick_is_saved_and_settles_at_its_own_line_from_the_officia
     assert (r["platform"], r["platform_label"], r["side"], r["line"], r["status"]) == ("fanduel", "FanDuel", "under", 20.5, "pending")
     assert r["displayed_p"] == pytest.approx(x["p_under"], abs=1e-4) and r["book_price"] == 1.91 and r.get("units") is None
     assert m["slips"][0]["entry_type"] == "single" and m["slips"][0]["platform"] == "fanduel"
+    import workspace_rechecks
+    with workspace_api.store().reader() as con:                                  # a late correction still finds it after its leg is archived
+        w, rc = dict(con.execute("SELECT * FROM leg_watch").fetchone()), con.execute("SELECT * FROM receipts").fetchone()
+    w["ref"] = json.loads(w["ref"])
+    assert rc["forecast_id"] in ("fc-aaaaaaaa00000001", "fc-aaaaaaaa00000002") and workspace_rechecks.same_leg(rc, w)
+    assert not workspace_rechecks.same_leg(rc, dict(w, ref=dict(w["ref"], book="betrivers")))
     past(env)
     # the box score is held by a pick'em offer of the same prop; its own line may differ, the pick is asked at 20.5
     asked = []
@@ -207,6 +225,27 @@ def test_pickem_slips_keep_their_own_rules(env):
     st, doc = track(env, [leg(r[("Karl Anders", "fanduel")], "under")], "fanduel")
     assert st == 400                                                             # a sportsbook line is never an entry leg
     assert mine(env)["receipts"] == []
+    assert press(env, prop)[0] == 200                                            # a single at a book never blocks the same prop on a slip
+    legs = [leg(r[("Karl Anders", "underdog")], "under"), leg(r[("Reed Lean", "underdog")], "over")]
+    assert track(env, legs, "underdog", "standard")[0] == 200
+    m = mine(env)
+    assert sorted((s["platform"], s["entry_type"]) for s in m["slips"]) == [("fanduel", "single"), ("underdog", "standard")]
+
+
+def test_a_book_whose_rules_differ_or_were_not_read_is_never_tracked():
+    x = ln("fanduel", 20.5, 1.9, 1.9)
+    assert book_track._can(x, "over", NOW, "nba") and book_track._can(dict(x, line=20.0), "over", NOW, "nfl")
+    assert not book_track._can(dict(x, line=20.0), "over", NOW, "nba")           # FanDuel NBA: what a tie does was not read
+    for bk in ("bovada", "pointsbet_au", "thunderpick"):
+        assert not book_track._can(dict(x, book=bk), "over", NOW, "nba") and not book_track._can(dict(x, book=bk), "over", NOW, "nfl")
+
+
+@pytest.mark.parametrize("sport", ["cs2", "lol"])
+def test_the_esports_cards_answer_with_their_apps(env, sport):
+    st, doc = get(env, f"board?sport={sport}")
+    r = next(r for r in doc["records"] if r["event"]["status"] != "started")
+    st, d = get(env, f"card-lines?sport={sport}&prop=" + wme.prop_key(r).replace("|", "%7C").replace(" ", "%20"))
+    assert st == 200 and r["offer"]["platform"] in {x["book"] for x in d["lines"]} and not any(x.get("track") for x in d["lines"])
 
 
 @pytest.mark.parametrize("bad", [{"line": 21.5}, {"book": "bovada"}, {"prop": "nba:espn:1|x|points|full_game"}])
@@ -225,8 +264,8 @@ def test_no_button_when_grader_has_no_chance_at_that_line(env):
     env.sports.boards["nba"][0]["markets"][0]["q"][2].update(f=None, l=22.5)
     r = recs(env, "nba")
     _, d = get(env, "card-lines?sport=nba&prop=" + wme.prop_key(r[("Karl Anders", "fanduel")]).replace("|", "%7C"))
-    x = next(x for x in d["lines"] if x["book"] == "fanduel")
-    assert x["line"] == 22.5 and "p_over" not in x and "track" not in x
+    x = next(x for x in d["lines"] if x["book"] == "fanduel" and x["line"] == 22.5)
+    assert "p_over" not in x and "track" not in x
 
 
 def test_no_button_without_a_pickem_offer_to_settle_from(env):

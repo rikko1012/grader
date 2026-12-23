@@ -5,8 +5,8 @@ never a leg of a PrizePicks or Underdog slip: those keep their own rules, and po
 
 Settlement: a sportsbook price is never settled on its own (sports/worker.settles_here). The same player, stat, period and game listed
 on PrizePicks or Underdog is, from the official box score, and the settler already scores a pick at ITS OWN line from that recorded
-value (sports/settlement.at_line). So a line can be tracked only while such an offer is on the board (the anchor), and only on
-NBA and NFL, where that settler runs. Everything saved is what the server holds at the press; nothing is trusted from the page except
+value (sports/settlement.at_line). So a line can be tracked only while such an offer is on the board (the anchor), only at a book whose
+read house rules settle like it (gradecore.book_rules), and only on NBA and NFL, where that settler runs. Everything saved is what the server holds at the press; nothing is trusted from the page except
 which line and side. The chance is Grader's printed chance at exactly that number, never one worked out here.
 
 Off with SCOUT_BOOKS_ON_CARDS=0 (card_books.on)."""
@@ -35,11 +35,32 @@ def _records(srv, sport, lines):
 
 def _read(rows, x):
     """The board record whose printed chance the card shows at this line: the book's own, else a pick'em record at that number."""
-    ok = [(y, r) for y, r in rows if y["line"] == x["line"] and r.get("fid") and r.get("po") is not None and r.get("pu") is not None
+    ok = [(y, r) for y, r in rows if y["line"] == x["line"] and r.get("po") is not None and r.get("pu") is not None
           and not r.get("wh") and not r.get("ga") and y.get("p_over") == x.get("p_over") and y.get("p_under") == x.get("p_under")
           and x.get("p_over") is not None]
     ok.sort(key=lambda v: (v[0]["book"] != x["book"], v[0]["book"] not in APPS))
     return ok[0][1] if ok else None
+
+
+def _forecast(rows, r):
+    """The saved forecast behind that chance. A sportsbook row is usually read at its own line from the forecast made for this prop's
+    pick'em offer (sports/sheets 'lr'), so it names none itself: then it is that offer's, when model and projection are the same."""
+    if r.get("fid"):
+        return r["fid"]
+    for y, a in rows:
+        if y["book"] in APPS and a.get("fid") and a.get("model") == r.get("model") and None not in (a.get("mu"), r.get("mu")) \
+                and abs(a["mu"] - r["mu"]) < 0.01:
+            return a["fid"]
+    return None
+
+
+def _settles_alike(x, sport):
+    """The book hands the stake back when the player sits out and counts overtime, as the pick'em apps do, and its push rule was read
+    when the total can land on the line (gradecore.book_rules). A rule that is not known, or differs, is never tracked."""
+    from gradecore import book_rules
+    if not book_rules.for_pickem(x["book"], sport)[0] or (book_rules.rule(x["book"], sport) or {}).get("dnp") != "void":
+        return False
+    return not float(x["line"]).is_integer() or (book_rules.rule(x["book"], sport) or {}).get("push") == "refund"
 
 
 def _anchor(rows, x, now):
@@ -54,8 +75,8 @@ def _anchor(rows, x, now):
     return ok[0][2] if ok else None
 
 
-def _can(x, side, now):
-    return x["kind"] == "sportsbook" and not x.get("reported") and x["price_kind"] == "decimal" and bool(x.get(side)) \
+def _can(x, side, now, sport):
+    return _settles_alike(x, sport) and x["kind"] == "sportsbook" and not x.get("reported") and x["price_kind"] == "decimal" and bool(x.get(side)) \
         and (x[side].get("price") is not None) and now < x["_end"]
 
 
@@ -64,7 +85,13 @@ def mark(srv, sport, lines, now):
     if sport not in SPORTS:
         return set()
     rows = _records(srv, sport, lines)
-    return {id(x) for x in lines if (_can(x, "over", now) or _can(x, "under", now)) and _read(rows, x) and _anchor(rows, x, now)}
+    out = set()
+    for x in lines:
+        if _can(x, "over", now, sport) or _can(x, "under", now, sport):
+            r = _read(rows, x)
+            if r and _forecast(rows, r) and _anchor(rows, x, now):
+                out.add(id(x))
+    return out
 
 
 def receipt(srv, sport, prop, book, side, line, now):
@@ -73,12 +100,13 @@ def receipt(srv, sport, prop, book, side, line, now):
     import workspace_sports as ws
     idx = card_books.index(srv, sport)
     lines = [x for x in (idx or {}).get(prop) or () if now < x["_end"]]
-    x = next((x for x in lines if x["book"] == book and x["line"] == line and _can(x, side, now)), None)
+    x = next((x for x in lines if x["book"] == book and x["line"] == line and _can(x, side, now, sport)), None)
     if x is None:
         return None
     rows = _records(srv, sport, lines)
     r, a = _read(rows, x), _anchor(rows, x, now)
-    if r is None or a is None:
+    fid = _forecast(rows, r) if r else None
+    if r is None or a is None or fid is None:
         return None
     oid = ws.offer_id(a["r"], a["p"])
     e = {"rules_version": None, "entry_type": ENTRY}
@@ -89,12 +117,12 @@ def receipt(srv, sport, prop, book, side, line, now):
              settles_from={"platform": a["p"], "row_id": a["rid"]})
     rid = "b-" + hashlib.sha256(f"{sport}|{book}|{prop}|{line}".encode()).hexdigest()[:24]
     return {"sport": sport, "row_id": rid, "offer_rev": hashlib.sha256(f"{x['seen_at']}|{x[side]['price']}".encode()).hexdigest()[:12],
-            "side": side, "line": x["line"], "line_type": "standard", "pick_id": None, "forecast_id": r["fid"], "match_slug": a["e"],
+            "side": side, "line": x["line"], "line_type": "standard", "pick_id": None, "forecast_id": fid, "match_slug": a["e"],
             "match_id": a["e"], "match_key": a["e"], "nick": a["pkey"], "prop": a["st"], "scope": a["scope"], "start_utc": a["start"],
             "model_version": r["model"], "payload": p,
             # the book is the key's platform, so no reader can take the anchor's own line history for this book's
             "settle_key": f"{sport}|{book}|{a['p']}:{oid}|{side}|{x['line']}",
-            "settle_ref": {"league": sport, "platform": a["p"], "offer_id": oid, "side": side, "line": x["line"], "team": a["team"], "multiplier": None}}
+            "settle_ref": {"league": sport, "book": book, "platform": a["p"], "offer_id": oid, "side": side, "line": x["line"], "team": a["team"], "multiplier": None}}
 
 
 def post(h, srv, d, member, scratch, st, sport, limited):

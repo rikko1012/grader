@@ -14,7 +14,7 @@ SIZES = """() => ({rows: [...document.querySelectorAll('.v3p-lines button')].map
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
 def test_the_lines_block_opens_a_book_and_tracks_one_pick(browser, env, monkeypatch, size):
     monkeypatch.setenv("SCOUT_CARD_LAYOUT", "3")
-    env.sports.boards["nba"][0]["markets"][0]["q"][2]["f"] = FID
+    env.sports.boards["nba"][0]["markets"][0]["q"][2]["lr"] = {"f": FID, "ln": 20.5, "po": 0.4412, "pu": 0.5588, "pp": 0.0}
     setup(env, monkeypatch, "dark")
     c, p = l3_page(browser, env, size)
     try:

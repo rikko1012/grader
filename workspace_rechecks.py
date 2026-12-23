@@ -131,6 +131,15 @@ def same_leg(receipt, watch):
         except ValueError:
             return False
     platform, line = ref.get("platform"), ref.get("line")
+    if ref.get("book") and sport in ("nba", "nfl"):         # bl-1222 (book_track): a book's pick, settled from a pick'em offer of the same prop
+        return (
+            ref["book"] == receipt["platform"]
+            and platform in ("prizepicks", "underdog")
+            and bool(ref.get("offer_id"))
+            and ref.get("league") == sport
+            and line == receipt["line"]
+            and key == f"{sport}|{ref['book']}|{platform}:{ref['offer_id']}|{side}|{line}"
+        )
     if (
         platform != receipt["platform"]
         or type(line) not in (int, float)
