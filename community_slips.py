@@ -564,8 +564,10 @@ def _leg_now(leg, lines, feeds_ok, now):
         if lock is not None and lock <= now:
             return {"st": "started"}
         oid, state = str(rec["offer"]["offer_id"]), "same" if float(rec["offer"]["line"]) == float(leg["line"]) else "moved"
-    elif _why_not(rec, leg["side"], now):
-        return {"st": "closed"}
+    else:
+        why = _why_not(rec, leg["side"], now)
+        if why and why[0] != "held":            # a grade held for a moment takes no line off the board; adding it says so
+            return {"st": "started" if why[0] == "started" else "closed"}
     out = {"st": "open"}
     if oid != leg["id"]:
         out["nid"] = oid

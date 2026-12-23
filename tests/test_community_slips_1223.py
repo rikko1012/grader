@@ -20,11 +20,13 @@ import pytest
 import book_providers as bp
 import community_slips as cs
 import grade_every
+import league_ready
 import picklog
 import server
 import whop_auth
 import workspace_api as wa
-from tests.test_workspace_api import ADMIN, API, call, env, fresh, get, post, records  # noqa: F401
+from tests import test_workspace_api as board_tests
+from tests.test_workspace_api import ADMIN, API, call, env, get, post  # noqa: F401
 
 NAMES = {"jordan": "jordan smith", "mail": "jordan@example.com", "upper": "MCKENNA R", "digits": "Max99 Power", "link": "www.site.com", "short": "J",
          "long": "Abcdefghijklmnopqrs T", "boss": "Admin", "dash": "Anne-Marie K", "ugly": "Fuckface T", "accent": "José Luis", "none": ""}
@@ -50,6 +52,17 @@ def fx(env, monkeypatch):
     cs.reset()
     assert get(env, "board")[0] == 200
     return env
+
+
+def fresh():
+    """The next board read is made from the rows a test has just edited: the finished answer league_ready keeps goes too."""
+    league_ready.reset()
+    board_tests.fresh()
+
+
+def records(fx):
+    fresh()
+    return board_tests.records(fx)
 
 
 def origin(fx, **more):
@@ -683,6 +696,22 @@ def test_filters_and_a_closed_or_moved_leg(fx):
     fx.rows = [r for r in fx.rows if r["id"] != vargo["id"]]
     rebuild()
     assert {s["id"]: s for s in feed(fx, "u3")["slips"]}[a]["legs"][0]["st"] == "closed"
+
+
+def test_a_grade_held_for_a_moment_does_not_take_a_pick_off_the_board(fx):
+    """Four of 70 live CS2 lines were held on Dec 23 at 21:18 UTC: their lines stood on every member's board."""
+    a, ls = share(fx), legs(fx, *PAIR)
+    for n in ("vargo", "orlo"):
+        fx.by(n).update(hltv_retry=True)
+    rebuild()
+    board = records(fx)
+    assert [(board[(n, "underdog")]["state"]["kind"], board[(n, "underdog")]["offer"]["line"]) for n in ("vargo", "orlo")] == [("held", 38.5), ("held", 33.5)]
+    slip, = feed(fx, "u2")["slips"]
+    assert slip["id"] == a and [l["st"] for l in slip["legs"]] == ["open", "open"] and slip["open"] == 2
+    assert say(fx, "preview", "u3", legs=ls)[1]["message"] == "vargo: the grade on this line is held right now."     # still no new slip from it
+    fx.rows = [r for r in fx.rows if r["id"] != ls[0]["id"]]
+    rebuild()
+    assert [l["st"] for l in feed(fx, "u2")["slips"][0]["legs"]] == ["closed", "open"]        # Underdog took this one down
 
 
 def test_a_slip_leaves_when_every_game_has_started_and_its_member_keeps_it(fx):
