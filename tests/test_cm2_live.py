@@ -81,7 +81,8 @@ def test_the_grader_grades_on_cm2_and_says_so(live):
                f"perf-2 projected {d['perf']['lambda']:.1f}" in f for f in g["flags"])
 
 
-def test_the_fh1_shadow_still_compares_against_perf2_on_cm2_lines(fake, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("version", cs2_cm3.VERSIONS)
+def test_the_fh1_shadow_still_compares_against_perf2_on_cm2_lines(fake, monkeypatch, version):  # noqa: F811
     from tests import test_fh1_shadow as F
     G = grader
     monkeypatch.setenv("CM2_LIVE", "0")
@@ -90,13 +91,13 @@ def test_the_fh1_shadow_still_compares_against_perf2_on_cm2_lines(fake, monkeypa
     gi = res["grader_inputs"]
     pf2 = gi["perf"]
     keep = {k: pf2.get(k) for k in cs2_scout.CM2_KEEP if k in pf2}
-    pf = dict(pf2, version="perf-cm2", perf2=keep, cm2_live={"model": "cm-2"}, **{"lambda": pf2["lambda"] + 2.0, "sd": pf2["sd"]})
+    pf = dict(pf2, version=version, perf2=keep, cm2_live={"model": "cm-2"}, **{"lambda": pf2["lambda"] + 2.0, "sd": pf2["sd"]})
     gi2 = dict(gi, perf=pf)
     g = G.grade_leg(copy.deepcopy(gi2))
-    assert g["projection_source"] == "perf-cm2" and g["p_more"] != res["grade"]["p_more"]
+    assert g["projection_source"] == version and g["p_more"] != res["grade"]["p_more"]
     rec, _ = perf_shadow.build(dict(res, grade=g, grader_inputs=gi2), r)
     assert rec["n0_check"]["published_reproduced"] and rec["n0_check"]["exact"]
-    assert rec["published"]["proj_version"] == "perf-cm2" and rec["published"]["p_more"] == g["p_more"]
+    assert rec["published"]["proj_version"] == version and rec["published"]["p_more"] == g["p_more"]
     assert rec["live"] == base["live"] and rec["fh1"] == base["fh1"]  # both arms still replay perf-2 exactly
 
 

@@ -2,7 +2,7 @@
 
 ## 2026-12-22 - CS2 `cm-3` for headshots (tag `89e20836e7`), LoL `lpf-3` for assists (Gemini, owner's order; branch `claude/gem-esports-1222`, NOT deployed)
 
-Both are ties in wins on past lines. "Before" is the chance members saw. Scripts: cs2_scout_ops/logs/gem_esports_1222.
+Both are ties in wins on past lines. "Before" is the chance members saw for CS2, and lpf-2 replayed for LoL (its lines are from before lpf went live). Scripts: cs2_scout_ops/logs/gem_esports_1222.
 
 - **CS2 headshots, Maps 1-2: on** (`perf-cm3`, `cs2_cm3.py`). The shown chance is pulled toward 50% (log-odds x 0.72538). The projection and the side stay cm-2's.
   5,196 lines, 366 matches, Nov 21 18Z - Dec 22 (after Gemini's test window):
@@ -21,7 +21,8 @@ Both are ties in wins on past lines. "Before" is the chance members saw. Scripts
   playable lines print what the card would print there. Every reader of a cm-2 grade accepts `perf-cm3`.
 - **LoL assists: on** (`lpf-3`: 800 shallower trees for assists). 430 offered lines, 37 series, Oct 17 - Nov 4:
   - with the shipped file's spread: 251 -> 251 of 430, 12 sides change; letters 173/293 -> 177/298; log loss better by 0.0021 [-0.0027, +0.0068];
-  - trees and spread refit each month: 250 -> 254 of 430, +0.9 points [-0.7, +2.6].
+  - trees and spread refit each month: 250 -> 254 of 430, +0.9 points [-0.7, +2.6];
+  - made-up typical lines, checked before this branch: May - Sep 39,286 -> 39,240 of 71,814, Oct - Nov 5,232 -> 5,248 of 8,853.
 - **LoL kills: unchanged.** The file was made again at the live file's cutoff (2026-11-09; Gemini's was 2026-11-16 on the same games, which only moved the
   spread and win numbers). Kills trees, spread and win model equal lpf-2 exactly: 822/1365 before and after. Artifact `3db69614474c`; it records rounds and
   settings per stat.

@@ -277,6 +277,7 @@ def test_matched_source_and_no_mutation(stat, source):
     row = trial.complete(item)
     cm3 = deepcopy(res)                                                 # the same projection with cm-3's chance step
     cm3["grade"]["projection_source"] = cm3["grader_inputs"]["perf"]["version"] = "perf-cm3"
+    cm3["grade"]["dist"]["log_odds"] = [0.72538, 0.0]
     assert trial.complete(prepare(cm3))["candidate"] == row["candidate"]
     assert row["candidate"] > 0 and not row.get("tail_missing") and row["tail_method"] == "score_mixture_mr12"
     ev = row["evidence"]
