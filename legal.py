@@ -24,7 +24,7 @@ Display only: nothing here is read by the grader, stakes, forecasts or settlemen
 import html
 import threading
 
-UPDATED = "December 22, 2026"
+UPDATED = "December 23, 2026"
 WHOP_STORE = "https://whop.com/1timeesports/"
 PATHS = ("/terms", "/privacy", "/contact")
 
@@ -129,7 +129,9 @@ PRIVACY = [
         "<b>Cookies and local storage.</b> A sign-in cookie that keeps you signed in (each visit renews it for up to 7 days); "
         "two short-lived cookies (15 minutes) used only during Whop sign-in, to secure it and to bring you back to the page you "
         "came from; and, only if you switch the site's design, a cookie that remembers that choice for 90 days. Your browser's "
-        "local storage keeps display choices such as the theme. We set no advertising or analytics cookies of our own; the Whop "
+        "local storage keeps display choices such as the theme. Our iPhone app also keeps, on that phone only, that the sign-in "
+        "was used there and on which day, without a name or an email address, so that it opens on the sign-in screen the next "
+        "time. We set no advertising or analytics cookies of our own; the Whop "
         "Pixel on our public pages (see Trackers and third parties) can store an identifier in your browser.",
         "<b>Server logs.</b> Like most websites, our hosting provider keeps standard request logs (such as IP address, browser "
         "type, the page requested and the time) used for security and fixing problems."]),
