@@ -6655,7 +6655,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/admin/self_audit.json" and self.authed(q.get("token")):   # sa-1221: holds + last run, owner only
                 return self.send(200, dict(__import__("self_audit").status(), every_prop=__import__("grade_every").state(),
                                            app_lists=__import__("workspace_listings").state(),
-                                           boards_ready=__import__("workspace_ready").state(sys.modules[__name__])),
+                                           boards_ready=__import__("workspace_ready").state(sys.modules[__name__]),
+                                           leagues_ready=__import__("league_ready").state(),
+                                           start=__import__("start_order").state()),
                                  headers={"Cache-Control": "no-store"})
             if u.path == "/admin/diagnostics" and self.authed(q.get("token")):
                 return self.send(200, (WEB / "diagnostics.html").read_bytes(), "text/html; charset=utf-8")
@@ -8373,13 +8375,91 @@ def apply_container_cache_limits():
 
 
 if __name__ == "__main__":
+    import start_order                                # start-1223: what waits its turn after a start, and the stop (SIGTERM)
+    start_order.on_signal()
     apply_default_flags()
     apply_container_cache_limits()
     __import__("hs_cache").install()                 # headshot distributions kept in memory, same numbers; rollback SCOUT_HS_CACHE=0
     __import__("short_turns").start()                 # turns-1223 (SCOUT_TURNS=0 = as before): no thread holds the others up for a second
     __import__("membudget").tune_allocator()          # before any thread starts (2026-10-18 out-of-memory fix)
-    threading.Thread(target=warm_start, daemon=True, name="warm-start").start()
-    threading.Thread(target=board_forever, daemon=True, name="underdog-board").start()
+    import cs2_holds
+    cs2_holds.apply_namesake_switch()                 # audit 2026-11-28; ON by default since 2026-12-20 (CS2_NAMESAKE_REFUSE=0 rolls back)
+    import board_handoff
+    import workspace_api
+    board_handoff.expect()                            # a board asked for in the first second waits for the file of the last process
+    # the port first: /health and the pages answer while everything below begins
+    ThreadingHTTPServer.request_queue_size = 2048     # accept hundreds of connections at once
+    ThreadingHTTPServer.daemon_threads = True
+    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+
+    def _serve():
+        try:
+            srv.serve_forever()
+        finally:
+            start_order.ASKED.put("the server loop ended")
+    threading.Thread(target=_serve, daemon=True, name="http").start()
+    print(f"cs2_scout running on {HOST}:{PORT} - open http://localhost:{PORT}  (Ctrl+C to stop)", flush=True)
+    board_handoff.load(DATA_DIR)                      # the boards of the process before this one, while they are honest
+
+    # At once: what a member's first screen or its prices need. Everything else waits its turn in `later` (start_order.Queue).
+    later = start_order.Queue()
+    # speed-1222 (SCOUT_BOARD_READY): the NBA / NFL answers stay made in the background, from the first second after a start
+    later.add("nba-nfl", threading.Thread(target=__import__("workspace_ready").warm_forever, args=(sys.modules[__name__], __import__("workspace_api")._league_board),
+                                          daemon=True, name="board-ready-warm"),
+              done=lambda: __import__("workspace_ready").first_made(sys.modules[__name__]), most=90)
+    threading.Thread(target=board_forever, daemon=True, name="underdog-board").start()     # the last CS2 grades from disk, the first pass after 20 s
+    # Dota PrizePicks: the grader's own partner-API read on its own timer (dota_pp_direct): board + line history stay current
+    # with nobody on the Dota board. Reads only while SCOUT_DOTA_ENABLED=1 and SCOUT_DOTA_PP_DIRECT is on.
+    threading.Thread(target=__import__("dota_pp_direct").poll_forever, daemon=True, name="dota-pp-direct-poll").start()
+    try:                                              # extra book providers' one poller (no-op with every SCOUT_BOOK_* off)
+        import book_providers, novig_quotes, market_column
+        if market_column.enabled() and ui_v3.ui_v3_default():
+            novig_quotes.arm()
+        book_providers.start(workspace_api.data_dir())
+    except Exception:
+        traceback.print_exc()
+    # LoL data center: one supervised low-priority child process (line archive + Leaguepedia), 90 s after the start
+    threading.Thread(target=lol_center_supervise, daemon=True, name="lol-center").start()
+    # spent-1223 (SCOUT_SPENT): copies made from a board that has been replaced leave memory within half a minute, not when somebody asks again
+    threading.Thread(target=__import__("spent").run_forever, args=(sys.modules[__name__],), daemon=True, name="spent-copies").start()
+    threading.Thread(target=cpumap.run_forever, daemon=True, name="cpu-map").start()       # from the first second: it shows what the start costs
+    try:                                              # ec-1: when this artifact first went live (the record maps forecasts
+        esports_cal.mark_live(DATA_DIR)               # logged after it at the calibrated chance; earlier ones stay as logged)
+    except Exception:
+        traceback.print_exc()
+
+    # One after another from here: the boards of the other sports, pictures, what members open next, then the server's own work.
+    later.add("other boards", lambda: start_order.boards_with_games(sys.modules[__name__]), most=60)
+    later.add("pictures", lambda: start_order.pictures(sys.modules[__name__]), most=30)
+    # matchid tables, then the moneyline refreshers: their own thread, failures isolated
+    later.add("research", threading.Thread(target=start_research, daemon=True, name="research"), most=45)
+    later.add("player search", lambda: hltv.search_players("a"), most=5)      # loads the HLTV player-search index in the background
+    later.add("warm-start", threading.Thread(target=warm_start, daemon=True, name="warm-start"), done=lambda: WARM_START["finished"], most=120)
+    # boards-1223 (SCOUT_LEAGUES_READY): the other leagues' finished answers, one thread, one league at a time, only while the app is read
+    later.add("leagues-ready", threading.Thread(target=__import__("league_ready").warm_forever,
+                                                args=(sys.modules[__name__], workspace_api._ready_board, workspace_api._league_snapshot),
+                                                kwargs={"ready": lambda: WARM_START["finished"]}, daemon=True, name="leagues-ready"), most=1)
+    # ab-warm-1210 (SCOUT_AUTOBUILD_WARM): Auto-build's shared slip table / CS2 pool / EV gate built in the background after boot and kept
+    # warm, so the first member's Auto-build is not the one that pays ~20 s. Its own daemon thread: /health never waits for it.
+    later.add("autobuild-warm", threading.Thread(target=__import__("workspace_api").autobuild_warm_forever, args=(sys.modules[__name__],), daemon=True, name="autobuild-warm"),
+              done=lambda: workspace_api.AUTOBUILD_WARM["boot_done"] or not workspace_api.autobuild_warm_on(), most=90)
+    # Dota line capture + frozen pre-match forecasts: one supervised low-priority worker process (dota_forecast_worker), never
+    # on a member request. SCOUT_DOTA_FORECAST_JOB=1 only; off = no thread, no process, no read, no write.
+    if os.environ.get("SCOUT_DOTA_FORECAST_JOB") == "1":
+        later.add("dota-forecast", threading.Thread(target=__import__("dota_forecast_worker").supervise, daemon=True, name="dota-forecast"), most=1)
+    if os.getenv("SCOUT_ROLE_AVERAGES", "1") == "1":
+        later.add("role-averages", threading.Thread(target=__import__("role_context").refresh_forever,
+                                                    args=(sys.modules[__name__],), daemon=True, name="role-averages"), most=30)
+    if PRELOAD:
+        later.add("preload", threading.Thread(target=preload_forever, daemon=True, name="preload"),        # cleans up first
+                  done=lambda: PRELOAD_STATUS["last_pass"], most=180)
+        later.add("settle", threading.Thread(target=settle_forever, daemon=True, name="settle"),           # own cadence (audit 2026-11-28)
+                  done=lambda: PRELOAD_STATUS.get("settle_last_pass"), most=60)
+        # settle-2399658 (2026-12-20): one-time committed correction of one match's settlements (SCOUT_SETTLE_2399658=0 = off)
+        later.add("settle-2399658", threading.Thread(target=__import__("settle_2399658").run_once, daemon=True, name="settle-2399658"))
+    else:
+        later.add("cleanup", threading.Thread(target=cleanup, daemon=True, name="cleanup"))
+
     def _pack_cache():   # one-time: old per-file cache -> one packed file (same data, ~1/3 the disk)
         try:
             import kvstore
@@ -8387,86 +8467,32 @@ if __name__ == "__main__":
             STORAGE["migrated_files"] = n
         except Exception:
             traceback.print_exc()
-    threading.Thread(target=_pack_cache, daemon=True, name="pack-cache").start()
-    # Dota PrizePicks: the grader's own partner-API read on its own timer (dota_pp_direct): board + line history stay current
-    # with nobody on the Dota board. Reads only while SCOUT_DOTA_ENABLED=1 and SCOUT_DOTA_PP_DIRECT is on.
-    threading.Thread(target=__import__("dota_pp_direct").poll_forever, daemon=True, name="dota-pp-direct-poll").start()
-    # Dota line capture + frozen pre-match forecasts: one supervised low-priority worker process (dota_forecast_worker), never
-    # on a member request. SCOUT_DOTA_FORECAST_JOB=1 only; off = no thread, no process, no read, no write.
-    if os.environ.get("SCOUT_DOTA_FORECAST_JOB") == "1":
-        threading.Thread(target=__import__("dota_forecast_worker").supervise, daemon=True, name="dota-forecast").start()
-    import cs2_holds
-    cs2_holds.apply_namesake_switch()                 # audit 2026-11-28; ON by default since 2026-12-20 (CS2_NAMESAKE_REFUSE=0 rolls back)
-    if PRELOAD:
-        threading.Thread(target=preload_forever, daemon=True, name="preload").start()   # cleans up first
-        threading.Thread(target=settle_forever, daemon=True, name="settle").start()     # own cadence (audit 2026-11-28)
-        # settle-2399658 (2026-12-20): one-time committed correction of one match's settlements (SCOUT_SETTLE_2399658=0 = off)
-        threading.Thread(target=__import__("settle_2399658").run_once, daemon=True, name="settle-2399658").start()
-    else:
-        threading.Thread(target=cleanup, daemon=True, name="cleanup").start()
-    # research tools last (matchid tables, then the moneyline refreshers): their own thread, failures isolated
-    threading.Thread(target=start_research, daemon=True, name="research").start()
-    # continuous learning (learning.py): measures settled matches every 15 min - shadow only, never touches grading
-    threading.Thread(target=learning_forever, daemon=True, name="learning").start()   # one cycle at a time (#18)
-    # LoL data center: one supervised low-priority child process (line archive + Leaguepedia); not released to members
-    threading.Thread(target=lol_center_supervise, daemon=True, name="lol-center").start()
+    later.add("pack-cache", threading.Thread(target=_pack_cache, daemon=True, name="pack-cache"))
     import workspace_alerts
-    workspace_alerts.start(sys.modules[__name__])
-    __import__("bell_feed").start(sys.modules[__name__])   # changelog-bell-1220: board-drop pass (idles unless SCOUT_WB_ALERTS)
-    # ab-warm-1210 (SCOUT_AUTOBUILD_WARM): Auto-build's shared slip table / CS2 pool / EV gate built in the background after boot and kept
-    # warm, so the first member's Auto-build is not the one that pays ~20 s. Its own daemon thread: /health never waits for it.
-    if os.getenv("SCOUT_ROLE_AVERAGES", "1") == "1":
-        threading.Thread(target=__import__("role_context").refresh_forever,
-                         args=(sys.modules[__name__],), daemon=True, name="role-averages").start()
-    if os.environ.get("SCOUT_RESEARCH_1220") != "0" and ui_v3.ui_v3_default():
-        threading.Thread(target=research_index_start, args=(sys.modules[__name__],),
-                         daemon=True, name="research-index").start()
-    # speed-1222 (SCOUT_BOARD_READY): the NBA / NFL answers stay made in the background, from the first second after a start
-    threading.Thread(target=__import__("workspace_ready").warm_forever, args=(sys.modules[__name__], __import__("workspace_api")._league_board),
-                     daemon=True, name="board-ready-warm").start()
-    threading.Thread(target=__import__("workspace_api").autobuild_warm_forever, args=(sys.modules[__name__],), daemon=True, name="autobuild-warm").start()
-    # spent-1223 (SCOUT_SPENT): copies made from a board that has been replaced leave memory within half a minute, not when somebody asks again
-    threading.Thread(target=__import__("spent").run_forever, args=(sys.modules[__name__],), daemon=True, name="spent-copies").start()
-    threading.Thread(target=cpumap.run_forever, daemon=True, name="cpu-map").start()
     # potd-1 (SCOUT_POTD): the Pick of the Day pass - chooses, freezes and settles each sport's POTD from the boards' own snapshots,
     # every few minutes, never on a member request (the route reads the frozen store only). Off = the thread idles.
-    __import__("potd").start(sys.modules[__name__], ready=after_start(lambda: len(__import__("research_index")._STATUS) >= 6, 600))
+    later.add("potd", lambda: __import__("potd").start(sys.modules[__name__], ready=after_start(lambda: len(__import__("research_index")._STATUS) >= 6, 600)), most=20)
+    later.add("alerts", lambda: workspace_alerts.start(sys.modules[__name__]), done=lambda: False, most=15)     # its first round reads every board
+    later.add("bell", lambda: __import__("bell_feed").start(sys.modules[__name__]), done=lambda: False, most=5)  # changelog-bell-1220: board-drop pass (idles unless SCOUT_WB_ALERTS)
+    if os.environ.get("SCOUT_RESEARCH_1220") != "0" and ui_v3.ui_v3_default():
+        later.add("research-index", threading.Thread(target=research_index_start, args=(sys.modules[__name__],),
+                                                     daemon=True, name="research-index"), most=1)
+    # continuous learning (learning.py): measures settled matches every 15 min - shadow only, never touches grading
+    later.add("learning", threading.Thread(target=learning_forever, daemon=True, name="learning"), most=1)       # one cycle at a time (#18)
     # sa-1221 self-audit (SCOUT_SELF_AUDIT, on unless "0"): the extreme-chance audit every 3 h on this service (never while the
     # sports scheduler runs grades-daily / model-forward); a flagged row is held from members until an audit reads it clean
-    __import__("self_audit").start(sys.modules[__name__], ready=after_start(lambda: __import__("potd").STATUS["passes"], 900))
+    later.add("self-audit", lambda: __import__("self_audit").start(sys.modules[__name__], ready=after_start(lambda: __import__("potd").STATUS["passes"], 900)))
     # lc-1: the CS2 / LoL letter containment check, its own thread (reads the stored P1 export and the LoL worker's
     # learning.json every 6 h; requests only read the cached state)
-    letter_containment.start(sys.modules[__name__], DATA_DIR)
+    later.add("letter-containment", lambda: letter_containment.start(sys.modules[__name__], DATA_DIR))
     # pgn-1 pre-game news archive (pregame_news/cs2_picks.py): its own thread reads the pick log read-only every 10 min
     # and archives the roster facts each forecast saw - research only, nothing on a request path (PREGAME_NEWS=0 = off)
+    later.add("pregame-news", lambda: __import__("pregame_news.cs2_picks").cs2_picks.start(Path(picklog.DB).parent))
+    # storage-1123 rot-1: the comparison log rotates into verified gzip segments on /data (its own thread; never a request)
+    later.add("storage-rotation", lambda: __import__("storage_ops").start())
+    later.start()
     try:
-        __import__("pregame_news.cs2_picks").cs2_picks.start(Path(picklog.DB).parent)
-    except Exception:
-        traceback.print_exc()
-    try:                                              # ec-1: when this artifact first went live (the record maps forecasts
-        esports_cal.mark_live(DATA_DIR)               # logged after it at the calibrated chance; earlier ones stay as logged)
-    except Exception:
-        traceback.print_exc()
-    try:                                              # storage-1123 rot-1: the comparison log rotates into verified gzip
-        __import__("storage_ops").start()             # segments on /data (its own thread; never a request; nothing deleted)
-    except Exception:
-        traceback.print_exc()
-    try:                                              # extra book providers' one poller (no-op with every SCOUT_BOOK_* off)
-        import book_providers, workspace_api, novig_quotes, market_column
-        if market_column.enabled() and ui_v3.ui_v3_default():
-            novig_quotes.arm()
-        book_providers.start(workspace_api.data_dir())
-    except Exception:
-        traceback.print_exc()
-    try:
-        hltv.search_players("a")                      # loads the HLTV player-search index in the background
-    except Exception:
-        pass
-    ThreadingHTTPServer.request_queue_size = 2048     # accept hundreds of connections at once
-    ThreadingHTTPServer.daemon_threads = True
-    srv = ThreadingHTTPServer((HOST, PORT), Handler)
-    print(f"cs2_scout running on {HOST}:{PORT} - open http://localhost:{PORT}  (Ctrl+C to stop)", flush=True)
-    try:
-        srv.serve_forever()
+        start_order.wait_for_stop()
     except KeyboardInterrupt:
-        pass
+        sys.exit(0)
+    start_order.stop(sys.modules[__name__], DATA_DIR)
