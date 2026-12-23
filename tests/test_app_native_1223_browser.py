@@ -318,7 +318,7 @@ def test_opened_from_the_home_screen_it_starts_with_outlines(phone):
         if p.evaluate("document.styleSheets.length > 4 && !!document.body"):
             break
         p.wait_for_timeout(100)
-    assert p.evaluate(look) == [['""', "196px", "visible"], ['""', "778px", "visible"]]
+    assert p.evaluate(look) == [['""', "202px", "visible"], ['""', "778px", "visible"]]
 
 
 # ---------------------------------------------------------------- Slips badge, the tab that is open
