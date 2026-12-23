@@ -33,7 +33,7 @@
   }
   function take(i, play) {                                 // one saved prop: its ten games leave the line, then the grade lands on the side it takes
     const {F, root, field, who, legend, one, letter, day, Side} = T, p = D.door[i], l = p.lines.find(x => x.app === p.app), won = field.querySelector('.vd');
-    calmDown(); S.door = i; now = {p, l, out: play ? 0 : 10};
+    play = play && !T.calm; calmDown(); S.door = i; now = {p, l, out: play ? 0 : 10};
     F.p = p; F.app = p.app; F.line = l.line;
     T.person(p, p.app); T.sides(p, l.line);
     who.querySelector('.who-t small').textContent = p.team + ' vs ' + p.opp + ' · ' + (T.SPORT[p.sport] || p.sport);
@@ -53,7 +53,7 @@
       if (!touched && ++rounds < D.door.length) later(3600, () => { if (S.step < 0 && !S.in && !document.hidden) take((i + 1) % D.door.length, true); });
     };
     T.mode('door');
-    if (!play || T.calm) { land(true); return; }
+    if (!play) { land(true); return; }
     root.dataset.lit = field.dataset.take = ''; field.classList.remove('has-legend');
     const at = opening ? 560 : 330;
     for (let k = 1; k <= 10; k++) later(at + k * 42, () => { now.out = k; T.place(); T.pluck(k <= over(now) ? -150 : 150, T.beads[k - 1].x.to); });
@@ -171,11 +171,11 @@
     offers() { tick('light'); away(T.LAST, true); },
     again: next, leave,
     lab(_, b, e) {                                         // the app's own native Line Lab, with this very line and its ten games in it
-      const {HERO, F, one, appName, day} = T, date = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', {month: 'short', day: 'numeric', timeZone: 'UTC'});
+      const {HERO, F, one, appName, day} = T;
       if (!e.isTrusted) return;
       tick('light');
       if (!send('propGraderResearch', {action: 'lab', study: {title: HERO.name + ' · ' + HERO.stat, subtitle: appName(F.app) + ' ' + one(F.line) + ' · ' + HERO.team + ' vs ' + HERO.opp, target: F.line,
-        samples: HERO.vals.map((value, i) => ({label: date(HERO.days[i]), value})), historyNote: 'Line replay · ' + day + ', ' + D.date.slice(0, 4)}})) b.remove();
+        samples: HERO.vals.map((value, i) => ({label: HERO.days[i], value})), historyNote: 'Line replay · ' + day + ', ' + D.date.slice(0, 4)}})) b.remove();
     },
     apple(_, b, e) { if (e.isTrusted && !send('pgPurchase', {action: 'subscribe', next: BOARD})) b.remove(); },
     restore(_, b, e) { if (e.isTrusted && !send('pgPurchase', {action: 'restore', next: BOARD})) b.remove(); }});

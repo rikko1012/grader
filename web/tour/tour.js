@@ -128,7 +128,7 @@
     if (mode === 'zoom') {                                 // close to the line: every app's own line is a rail
       const v = steps(p), mid = (v[0] + v[v.length - 1]) / 2, span = v[0] - v[v.length - 1] || 1, unit = Math.min(big ? 170 : 116, Math.max((H - (big ? 90 : 124)) / span, Math.min(48 / Math.min(...v.slice(1).map((x, i) => v[i] - x), 1), (H - 90) / span))), y = x => H / 2 + (mid - x) * unit;
       const past = Math.max(1, ...p.vals.map(g => Math.max(g - v[0], v[v.length - 1] - g))), room = Math.max(0, H / 2 - span * unit / 2 - 14);      // games beyond the outer lines keep their order in the room that is left
-      const spot = g => { const d = Math.max(g - v[0], v[v.length - 1] - g); if (d <= 0) return y(g); const near = Math.min(room, Math.max(31, Math.min(unit / 2, room * .42))), far = past * unit <= room ? d * unit : near + (d - .5) * (room - near) / Math.max(.5, past - .5); return g > v[0] ? y(v[0]) - far : y(v[v.length - 1]) + far; };
+      const spot = g => { const d = Math.max(g - v[0], v[v.length - 1] - g); if (d <= 0) return y(g); const near = Math.min(room, Math.max(35, Math.min(unit / 2, room * .42))), far = past * unit <= room ? d * unit : near + (d - .5) * (room - near) / Math.max(.5, past - .5); return g > v[0] ? y(v[0]) - far : y(v[v.length - 1]) + far; };
       to(F.y, y(F.line)); to(F.kx, pad + kw); if (Math.abs(F.b.x) < 1) F.bx = W * .55;
       [...rails.children].forEach((el, i) => { el.style.transform = 'translateY(' + r2(y(v[i])) + 'px)'; });
       const from = pad + 2 * kw + (big ? 46 : 26), till = W - pad - (big ? 150 : 106);

@@ -18,6 +18,7 @@ import json
 import os
 import re
 import threading
+import time
 from functools import lru_cache
 
 import iphone_welcome
@@ -72,15 +73,19 @@ def _has_pay() -> bool:
 
 
 def pay_on() -> bool:
-    """The page /pay is there (pay.py; SCOUT_PAY=0 takes it away). The app's plan step offers it only then."""
-    return os.environ.get("SCOUT_PAY", "1") != "0" and _has_pay()
+    """The page /pay is there and switched on (pay.py says so itself). The app's plan step offers it only then."""
+    if not _has_pay():
+        return False
+    import pay
+    return bool(pay.on())
 
 
-def _plans_payload():
-    """The plans on sale, in the registry's own words (plans.py): never a price Whop does not show."""
+def _plans_payload(app=False):
+    """The plans on sale, in the registry's own words (plans.py): never a price Whop does not show. The app gets no checkout link of its
+    own: its plan step goes to our site or to /pay."""
     rows = [p for p in plans.visible() if p.key in plans.DEFAULT_SHOWN] or [plans.get(k) for k in plans.DEFAULT_SHOWN]
     return [{"key": p.key, "label": p.label, "price": plans.money(p.price_cents), "text": plans.price_text(p), "terms": plans.terms(p),
-             "url": plans.checkout(p.key)} for p in rows]
+             **({} if app else {"url": plans.checkout(p.key)})} for p in rows]
 
 
 def _keep(row, keys):
@@ -109,8 +114,10 @@ def _board(source, day, sports, approved):
 
 
 def _door(board):
-    """The opening screen's lines, in the order they come up: from the saved board, each with a full count of its last ten games."""
-    have = {(p["sport"], p["name"]): p for p in board if (p["hist"].get("l10") or {}).get("n") == 10}
+    """The opening screen's lines, in the order they come up: from the saved board, each with a full count of its last ten games. A saved
+    row counts its own side only, so the line must be a half: then every other game went the other way, none landed on it."""
+    half = lambda p: next(r["line"] for r in p["lines"] if r["app"] == p["app"]) % 1 == .5      # noqa: E731
+    have = {(p["sport"], p["name"]): p for p in board if (p["hist"].get("l10") or {}).get("n") == 10 and half(p)}
     return [have[k] for k in DOOR if k in have]
 
 
@@ -220,6 +227,8 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
 
 
 _LOCK = threading.Lock()
+_FAILED = {}                                               # what a page could not be built from -> when it may be tried again
+RETRY_S = 30
 
 
 def _build(web_file, app: bool, account: bool = False) -> bytes:
@@ -230,10 +239,18 @@ def _build(web_file, app: bool, account: bool = False) -> bytes:
     names += ["tour/app.html", "tour/app.css", "tour/app.js", "tour/door-face.webp", "tour/door-mark.webp"] if app else []
     files = tuple((n, web_file(n)) for n in (*names, *(v[0] for v in INLINE.values())))
     face = web_file("iphone/" + iphone_welcome._PORTRAITS[("nfl", "LAC", "Ladd McConkey")])
-    args = (sports, apps, files, web_file("v3/landing-multi3.json"), face, json.dumps(_plans_payload(), separators=(",", ":")),
+    args = (sports, apps, files, web_file("v3/landing-multi3.json"), face, json.dumps(_plans_payload(app), separators=(",", ":")),
             app, account, app and pay_on())
     with _LOCK:                                             # a crowd at a cold start waits for one build; after that this is a lookup
-        return _render(*args)
+        if _FAILED.get(args, 0) > time.monotonic():         # and one that failed is not tried again by every visitor
+            raise ValueError("the tour could not be built from these files a moment ago")
+        try:
+            return _render(*args)
+        except Exception:
+            if len(_FAILED) >= 8:
+                _FAILED.clear()
+            _FAILED[args] = time.monotonic() + RETRY_S
+            raise
 
 
 def page(srv) -> bytes:

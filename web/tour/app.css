@@ -64,12 +64,12 @@
 #in header{position:relative;flex:none;height:48px;padding:0 14px 0 var(--pad)}
 #in .back{display:grid}
 #in{--line:215px}
-#in .light{position:absolute;inset:0}
+#in .light{position:absolute;inset:0;z-index:-1;pointer-events:none}
 #in .light::after{content:"";position:absolute;inset:0;background:linear-gradient(#0b0c10,rgba(11,12,16,0) 112px)}
 #in .light i{position:absolute;left:0;right:0}
 #in .light i:first-child{top:0;height:var(--line);background:radial-gradient(110% 82% at 50% 100%,rgba(255,138,48,.46),rgba(240,112,32,.2) 52%,transparent 84%),linear-gradient(to top,rgba(240,112,32,.3),rgba(226,96,28,.1) 46%,transparent 84%)}
 #in .light i:last-of-type{top:var(--line);height:420px;background:radial-gradient(110% 66% at 50% 0,rgba(48,156,255,.56),rgba(28,122,246,.2) 52%,transparent 84%),linear-gradient(to bottom,rgba(28,122,246,.42),rgba(24,96,220,.16) 42%,transparent 82%)}
-.wire{position:absolute;left:0;right:0;top:var(--line);height:0}
+.wire{position:absolute;left:0;right:0;top:var(--line);height:0;pointer-events:none}
 .wire svg{position:absolute;left:0;top:0;width:100%;height:1px;overflow:visible;stroke:#f4f8ff;stroke-width:2.5}
 .wire img{position:absolute;left:50%;top:-32px;margin-left:-32px;border-radius:16px;box-shadow:0 0 0 4px #0b0c10,0 14px 34px rgba(0,0,0,.55)}
 .hello{position:relative;margin-top:calc(var(--line) + 4px);padding:0 calc(var(--pad) + 6px);text-align:center}
@@ -110,7 +110,7 @@
   .hello h2{font-size:26px;line-height:30px}.hello p{font-size:14.5px;line-height:20px}#note{margin-top:14px;padding:11px 13px}[data-stage=door] .legend{font-size:13px}
 }
 @media (max-width:359px){[data-stage=door] h1{font-size:26px}.links a{padding:0 9px}[data-app][data-stage=field] .acts svg{display:none}[data-app][data-stage=last] #dock .fine{font-size:12px}}
-@media (max-height:640px){[data-app][data-stage=last] #more :is(.names,.voice){display:none}}
+@media (max-height:640px){[data-app][data-stage=last] #more :is(.names,.voice){display:none}#in:has(#note>*){--line:150px!important}}
 @media (min-width:900px){
   [data-stage=door] .frame{width:min(560px,100vw);grid-template-columns:minmax(0,1fr)!important}[data-stage=door] #field{grid-area:field;height:auto;margin-bottom:0!important}[data-stage=door] .sky{-webkit-mask:none;mask:none}[data-stage=door] .sky i{left:50%}
   .hello,.go,#note{width:min(480px,100%);margin-left:auto;margin-right:auto}

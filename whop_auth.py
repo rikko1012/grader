@@ -400,6 +400,13 @@ def cookie_user(cookie_value):
     return s.get("u") if s and time.time() <= s.get("exp", 0) else None
 
 
+def cookie_refused(cookie_value):
+    """True for a signed, unexpired session cookie that carries Whop's own "no membership on this account". No Whop call: whoever
+    needs the answer of right now asks session() after it."""
+    s = _unsign(cookie_value)
+    return bool(s) and time.time() <= s.get("exp", 0) and not s.get("ok", False)
+
+
 def session(cookie_value):
     """-> {'user', 'name', 'ok'} for a valid session cookie, else None. Re-checks access every PAID_RECHECK_S seconds.
     After a CLEAR answer from Whop newer than the cookie's own check, 'renew' = (new cookie value, max-age s) carrying
