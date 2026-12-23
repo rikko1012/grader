@@ -18,8 +18,7 @@ import supplemental_quotes as sq
 import workspace_api
 import workspace_newsports as wn
 import workspace_ready as wr
-from tests.test_workspace_api import env  # noqa: F401
-from tests.test_workspace_newsports_1211 import board as read_board, ns, offer, publish  # noqa: F401
+from tests.test_workspace_newsports_1211 import board as read_board, env, ns, offer, publish  # noqa: F401
 
 
 class Req:

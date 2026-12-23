@@ -27,7 +27,7 @@ def _college(games=12, players=4):
         a, b = f"North {g} State", f"South {g} Tech"
         for p in range(players):
             rows.append(({"sport": "cfb", "event": {"id": f"cfb:{g}", "teams": [a, b], "start_utc": start, "lock_utc": start, "status": "scheduled"},
-                          "player": {"name": f"Player {'abcdefghijkl'[g]} {'abcd'[p]}", "team": a, "opponent": b}, "state": {"kind": "ok"}}, {}))
+                          "player": {"name": f"Player {'abcdefghijkl'[g]} {'abcd'[p]}", "key": f"{g}-{p}", "team": a, "opponent": b}, "state": {"kind": "ok"}}, {}))
             quotes += [{"player": f"Player {'abcdefghijkl'[g]} {'abcd'[p]}", "teams": (a, b), "start": now + 7200}] * 10
     return pla.College("cfb", rows, now), quotes
 
@@ -70,6 +70,7 @@ def tagged(ns, monkeypatch):
             return ws._NOT_MODIFIED, etag
         return inner(srv, path, query)[0], st["tag"]
     monkeypatch.setattr(ws, "call", tagged_call)
+    monkeypatch.setenv(wn.switch_name("wnba"), "1")
     ns.tag = st
     return ns
 
