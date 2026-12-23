@@ -29,6 +29,18 @@ def without_soccer_1221(raw):
     return old
 
 
+def without_soccer_home(raw):
+    """soccer-home-1 (2026-12-22): its two lines in make_forecast(), pinned byte for byte, then removed. Every check below still
+    reads the module as it was reviewed before them."""
+    lines = raw.replace(b"\r\n", b"\n").splitlines(keepends=True)
+    assert [i for i, line in enumerate(lines) if b"soccer_home" in line or b"soccer-home-1" in line] == [692, 693]
+    assert lines[692:694] == [
+        b"    from . import soccer_home\n",
+        b"    fitted = soccer_home.apply(fitted, offer, facts)     # soccer-home-1 (SOCCER_HOME_SIDE=1): home / away in the shots projection\n"]
+    del lines[692:694]
+    return b"".join(lines)
+
+
 def without_tennis_sides(raw):
     """tennis-sides-1 (2026-12-17): its two calls in publish(), pinned byte for byte, then removed. Every check below still
     reads the module as it was reviewed before them."""
@@ -43,7 +55,7 @@ def without_tennis_sides(raw):
 
 
 def check_reviewed_schedule_guards(raw):
-    raw = without_tennis_sides(without_soccer_1221(raw))
+    raw = without_tennis_sides(without_soccer_1221(without_soccer_home(raw)))
     # The old model, the insertions, and the helper must ALL match. Keeping
     # the old digest here prevents moving a formula with an exclusion change.
     raw = raw.replace(b"\r\n", b"\n")
@@ -70,6 +82,7 @@ def test_old_model_and_new_holds_are_separately_frozen():
                    data.replace(b"eligible.discard(k)", b"pass"),
                    data.replace(b"if conflict(offer, facts)", b"if False"),
                    data.replace(b"1-fitted['p_push']", b"1.0"),
+                   data.replace(b"soccer_home.apply(fitted, offer, facts)", b"soccer_home.apply(fitted, {}, facts)"),
                    data.replace(b"tennis_sides.second_pass(fc, c, current,", b"tennis_sides.second_pass(fc, c, {},")):
         assert edited != data
         with pytest.raises(AssertionError):

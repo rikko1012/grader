@@ -250,6 +250,7 @@ def test_end_to_end_liga_mx_line_is_graded_with_and_without_stage_evidence(tmp_p
     from sports.tests.test_expansion_guard_1118 import _store, NOW as GNOW
     from sports.expansion_history import atomic_json
     monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
+    monkeypatch.setenv('SOCCER_HOME_SIDE', '0')         # the scope rule alone: soccer-home-1 moves only the 90-minute line
     root, offers = _store(tmp_path, 'mex.1', [])
     matches = json.loads((root / 'current-matches.json').read_text(encoding='utf-8'))
     matches[0].update(stage_type='14435', stage_slug='torneo-apertura-2026')
