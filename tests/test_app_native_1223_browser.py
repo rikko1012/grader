@@ -442,9 +442,9 @@ def test_without_a_connection_the_last_board_stays_and_it_comes_back_by_itself(p
     assert p.evaluate(ROWS) == rows and p.locator(".af-say").inner_text() == "Connected again." and not p.errors
 
 
-@pytest.mark.parametrize("how", ["lost", "gate"])
-def test_a_server_out_of_reach_is_found_again(phone, how):
-    b = Boards()
+def test_a_server_out_of_reach_is_found_again(phone):
+    """(a proxy that answers in its place is no lost connection: tests/test_app_way_repairs_1223_browser.py)"""
+    how, b = "lost", Boards()
     p = phone("/#/board?sport=nba", setup=b)
     rows = p.evaluate(ROWS)
     b.mode = how
@@ -452,7 +452,7 @@ def test_a_server_out_of_reach_is_found_again(phone, how):
     def gone(route):                                                          # nothing of it answers, neither a board nor anything small
         if b.mode == "ok":
             return route.fulfill(status=200, body="{}") if "webmanifest" in route.request.url else route.fallback()
-        return route.abort("connectionrefused") if how == "lost" else route.fulfill(status=502, content_type="text/html", body="<h1>Bad Gateway</h1>")
+        return route.abort("connectionrefused")
     p.route("**/*", gone)
     for _ in range(50):                                                       # the page asks for the NBA every two minutes, on a round of half a minute
         seconds(p, 5, 5)
