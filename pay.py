@@ -169,7 +169,7 @@ def _render(path, plan, where, state, files, rows_json):
     fill = {"/*PAY_CSS*/": text["pay/pay.css"], "/*PAY_JS*/": script or "", "__PLACE__": where, "__PLAN__": plan, "__LOGIN__": LOGIN, "__OUT__": OUT,
             "__SWITCH__": _switch(rows, plan, where), "__TAG__": mine["tag"], "__DUE__": mine["price"], "__WHOP__": mine["url"].replace("&", "&amp;"),
             "__ELSEWHERE__": ELSEWHERE.get(where, "Finish on Whop"),
-            "__PANEL__": panel(state or "succeeded", plan, where), "__BANK__": panel("confirm", plan, where) if where == "app" else ""}
+            "__PANEL__": panel(state or "succeeded", plan, where), "__ASK__": panel("unknown", plan, where), "__BANK__": panel("confirm", plan, where) if where == "app" else ""}
     for mark, value in fill.items():
         page = page.replace(mark, value)
     for mark, (name, kind) in INLINE.items():

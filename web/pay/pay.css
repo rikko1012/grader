@@ -102,7 +102,7 @@ footer{width:100%;margin-top:auto;padding:10px var(--pad) 20px;text-align:center
 footer a{display:inline-flex;align-items:center;min-height:44px;padding:0 9px;color:var(--mut)}
 
 /* ---------------------------------------------------------------- how it ended */
-:is(#in,#bank){flex:1;display:flex;flex-direction:column;justify-content:center;padding-bottom:8vh}
+:is(#in,#bank,#ask){flex:1;display:flex;flex-direction:column;justify-content:center;padding-bottom:8vh}
 .end{--glow:48,156,255;text-align:center}
 .end:is([data-end=succeeded],[data-end=member]){--glow:30,214,122}
 .end[data-end=failed]{--glow:236,150,40}

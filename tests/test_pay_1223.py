@@ -150,6 +150,13 @@ def test_a_buyer_who_only_gave_an_email_is_told_what_to_sign_in_with():
                 assert re.search(r"[Ss]ign in with the email you (paid with|used)", pages[s]), (s, who, came)
 
 
+def test_the_pay_page_carries_the_question_for_somebody_who_left_in_the_middle():
+    """Every load of the page is a new checkout at Whop, so a reload after "Join" must not be a silent, empty form."""
+    for who, came in (({}, ""), ({}, "&from=app"), ({"User-Agent": APP_UA}, "&from=app")):
+        [ask] = re.findall(r'<main id="ask" hidden>(.*?)</main>', page("/pay?plan=yearly" + came, **who)[1], re.S)
+        assert ask in page("/pay/done?plan=yearly" + came, **who)[1] and "Did you finish paying?" in ask          # the words of a way back that says nothing
+
+
 def test_the_price_is_written_beside_the_form_for_the_moment_of_the_press():
     """Whop's own button says only "Join", and on a phone the tag on the line has scrolled away by then. Whop adds tax on top of these prices."""
     for key in plans.DEFAULT_SHOWN:
@@ -535,6 +542,24 @@ def test_whoever_paid_never_finds_an_empty_form_by_going_back_or_reloading(brows
     assert p.locator("#in h1").inner_text() == "You’re in." and v.forms() == []
     p.goto(env.base + "/pay?plan=monthly")                                                   # asked for anew: the form
     v.state("form")
+    v.quiet()
+
+
+def test_leaving_in_the_middle_of_paying_asks_before_it_shows_a_form_again(browser, env):
+    v = Visit(browser, env, "/pay?plan=yearly&utm_source=meta")
+    p = v.state("form")
+    p.reload()                                                                                # nobody touched the form: it simply opens again
+    v.state("form")
+    p.locator("#whop iframe").click(position={"x": 30, "y": 30})                              # a buyer in Whop's fields, and whatever follows there
+    v.until("!!(history.state && history.state.pgTried)")
+    p.reload()
+    v.state("done")
+    assert p.locator("#ask h1").inner_text() == "Did you finish paying?" and v.forms() == [] and p.evaluate(FITS) == []
+    assert p.locator("#buy").is_hidden() and p.locator("#in").is_hidden() and p.locator("#ask .cta").get_attribute("href") == pay.LOGIN
+    p.locator("#ask .alt").tap()                                                              # not paid: the same plan's form, without a detour
+    v.state("form")
+    assert [f["plan"] for f in v.forms()] == [ELSEWHERE["yearly"]] and p.locator("#ask").is_hidden() and p.locator("#buy").is_visible()
+    assert p.url == env.base + "/pay?plan=yearly&utm_source=meta" and p.evaluate("history.state") is None
     v.quiet()
 
 

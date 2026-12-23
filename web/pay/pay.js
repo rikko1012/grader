@@ -90,11 +90,11 @@
       }).mount(box);
     }).catch(() => now() && stuck(false));
   }
-  function end(panel) {                                               // the form is over: one of the two panels the server wrote takes its place
+  function end(panel) {                                               // the form is over: one of the three panels the server wrote takes its place
     clearTimeout(timer);
     state('done'); say('');                                           // the heading is read out instead
     $('#buy').hidden = true;
-    for (const m of ['#in', '#bank']) $(m).hidden = m !== panel;
+    for (const m of ['#in', '#bank', '#ask']) $(m).hidden = m !== panel;
     scrollTo(0, 0);
     $(panel + ' h1').focus({preventScroll: true});
   }
@@ -133,6 +133,18 @@
   });
   $('#again').addEventListener('click', open);
   new IntersectionObserver(([e]) => document.body.toggleAttribute('data-tag', e.intersectionRatio === 1), {threshold: [0, 1]}).observe($('#price'));   // the line at the foot rests while the tag itself is in sight
+  /* Every load of this page is a new checkout at Whop, and Whop has no sign for "a payment is running". So once a buyer has been in the form,
+     leaving it (a reload, the phone closing the page, a bank's page and Back) brings the question first, never a silent second form. */
+  addEventListener('blur', () => setTimeout(() => {
+    if (document.body.dataset.state === 'form' && $('#whop').contains(document.activeElement)) history.replaceState({pgTried: true}, '');
+  }));
+  $('#ask .alt').addEventListener('click', e => {
+    e.preventDefault();
+    history.replaceState(null, '');
+    $('#ask').hidden = true; $('#buy').hidden = false;
+    open();
+  });
+  const kept = history.state || {};
   paint();
-  history.state && history.state.pgPaid ? end('#in') : open();
+  kept.pgPaid ? end('#in') : kept.pgTried ? end('#ask') : open();
 })();
