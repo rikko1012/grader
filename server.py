@@ -6541,7 +6541,8 @@ class Handler(BaseHTTPRequestHandler):
                 st_, body_ = shared(("content_book", units_all.key()), lambda: (200, content_book_page().encode()), ttl=60)
                 return self.send(st_, body_, "text/html; charset=utf-8")
             if u.path == "/admin/self_audit.json" and self.authed(q.get("token")):   # sa-1221: holds + last run, owner only
-                return self.send(200, __import__("self_audit").status(), headers={"Cache-Control": "no-store"})
+                return self.send(200, dict(__import__("self_audit").status(), every_prop=__import__("grade_every").state(),
+                                           app_lists=__import__("workspace_listings").state()), headers={"Cache-Control": "no-store"})
             if u.path == "/admin/diagnostics" and self.authed(q.get("token")):
                 return self.send(200, (WEB / "diagnostics.html").read_bytes(), "text/html; charset=utf-8")
             if u.path in ("/admin/coverage", "/admin/coverage.json") and self.authed(q.get("token")):
