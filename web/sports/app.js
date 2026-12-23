@@ -1424,7 +1424,12 @@
   // public results file (results/public, same member token), everything technical in collapsed Details (results.json)
   function renderResults() {
     var RP = window.SportsResultsPublic;
-    main.innerHTML = '<div class="sw-eyebrow">' + state.lg.toUpperCase() + ' · Results</div><h1 class="sw-h1">Results</h1>' + skeleton(4);
+    // The member summary uses an independent endpoint. Keep it mounted even
+    // when the separate technical breakdown is slow or unavailable.
+    main.innerHTML = '<div class="sw-eyebrow">' + state.lg.toUpperCase() + ' · Results</div><h1 class="sw-h1">Results</h1>' +
+      '<p class="sw-sub">Every settled forecast, scored against the final box score. Accuracy only - no returns, profit or ROI.</p>' +
+      '<div data-sw-results-details>' + skeleton(4) + '</div>';
+    var details = main.querySelector("[data-sw-results-details]");
     guard(Promise.all([Api.get("/api/sports/results", {league: state.lg}), loadManifest(),
                  Api.get("/api/sports/results/public", {}).catch(function () { return null; })])).then(function (res) {
       var got = res[0], R = got.data, man = res[1] && res[1].data, pub = res[2] && res[2].data;
@@ -1432,11 +1437,10 @@
       freshness(man, got); footer(man);
       SRC = []; LEGS = [];
       var statName = function (st) { return (R.stats && R.stats[st]) || L.statLabel(st); };
-      var h = '<div class="sw-eyebrow">' + state.lg.toUpperCase() + ' · Results</div><h1 class="sw-h1">Results</h1>' +
-        '<p class="sw-sub">Every settled forecast, scored against the final box score. Accuracy only - no returns, profit or ROI.</p>';
+      var h = "";
       var models = Object.keys(R.summary || {});
       if (!models.length && !(PL && PL.settled)) {
-        main.innerHTML = h + (PL && RP ? '<p class="rx-status" data-rx-status>' + esc(RP.validationLine(PL.gate)) + "</p>" : "") +
+        details.innerHTML = h + (PL && RP ? '<p class="rx-status" data-rx-status>' + esc(RP.validationLine(PL.gate)) + "</p>" : "") +
           stateBox("No settled forecasts yet", "Forecasts are scored after their games are final and Grader settles them from the box score. " + ((man && man.models || []).map(function (x) { return S.int(x.forecasts) + " forecasts waiting"; }).join(" · ") || ""));
         return;
       }
@@ -1476,9 +1480,15 @@
       if (R.method) det.push({id: "definitions", title: "Exact definitions", sub: "How every number on this page is computed.",
         html: '<ul class="sw-list sw-small">' + Object.keys(R.method).map(function (k) { return "<li><b>" + esc(k) + ":</b> " + esc(R.method[k]) + "</li>"; }).join("") + "</ul>"});
       h += RP ? RP.detailsHtml(det) : "";
-      main.innerHTML = h;
+      details.innerHTML = h;
       if (RP && PL) RP.bindRecent(main, PL.recent, statName, RP.isContained(PL));
-    }).catch(fail);
+    }).catch(function (e) {
+      if (!details.isConnected) return;
+      if (!(e instanceof ApiError) || e.kind === "auth") return fail(e);
+      details.innerHTML = errorBox(e);
+      var retry = details.querySelector("#sw-retry");
+      if (retry) retry.addEventListener("click", function () { Api.mem = {}; render(); });
+    });
   }
 
   function renderNotFound(r) {                          // unknown hash route: say so, never fall back silently

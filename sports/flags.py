@@ -11,6 +11,8 @@ package. Rollback = set the flags off (no database restore, no esports rollback)
 """
 import os
 
+import scout_flags
+
 FLAGS = ("SPORTS_UI", "SPORTS_API", "SPORTS_INGEST", "SPORTS_TRAIN")
 _ON = {"1", "true", "yes", "on"}
 
@@ -28,17 +30,16 @@ _ON = {"1", "true", "yes", "on"}
 #                           same games; rollback "0" on both services.
 #   SOCCER_HALF_THIN_GUARD  half-thin-guard-1: a 1H / 2H line under 5 exact half games gets no forecast instead of a
 #                           full-match prior priced as a half (correctness).
-SOCCER_LIVE_1220 = ("SOCCER_FM_ZERO_FILL", "SOCCER_GA_PRIOR", "SOCCER_FM_LINK_1203", "SOCCER_HALF_THIN_GUARD")
+SOCCER_LIVE_1220 = scout_flags.names(scout_flags.SPORTS, group="soccer")      # the rows in scout_flags/__init__.py
 
 
 def apply_soccer_live(env=os.environ):
     """setdefault "1" for SOCCER_LIVE_1220 on env (an explicit Render value, e.g. the rollback "0", always wins)."""
-    for k in SOCCER_LIVE_1220:
-        env.setdefault(k, "1")
+    scout_flags.apply(scout_flags.SPORTS, env, group="soccer")
 
 
-# tennis-live-1222 (owner 2026-12-22 "what have you did for models everything looks the same"): the web process set tennis
-# switches in server.DEFAULT_ON on 2026-12-22, but forecasts are made HERE, so they changed nothing. Set where they work:
+# tennis-live-1222 (owner 2026-12-22 "what have you did for models everything looks the same"): evidence for the tennis
+# rows this service starts with (the rows themselves: scout_flags/__init__.py):
 #   SCOUT_TENNIS_SIDES=c3   the joint win model replaces the live chance (sports/tennis_sides.py). Chosen on lines to Dec 16
 #                           (3,530 props: sides 62.2% vs live 57.5%); matches starting after that, never used: 164/268 vs
 #                           150/268 (+5.2 pts, match interval -1.5 to +11.1), log loss -0.070 (-0.121 to -0.017).
@@ -46,13 +47,6 @@ def apply_soccer_live(env=os.environ):
 #   TENNIS_THIN_LEAN_CAP=1  a letter made from under 5 past matches is a Lean. Those letters won 154/355 (Nov 18 - Dec 4) and
 #                           79/164 (Dec 5 - 20). Rollback "0".
 # Not here: TENNIS_POP_SHRINK. It moves the same chance as c3, is worse on the same rows, and its letters won 50/116.
-TENNIS_LIVE_1222 = {"SCOUT_TENNIS_SIDES": "c3", "TENNIS_THIN_LEAN_CAP": "1"}
-
-
-def apply_tennis_live(env=os.environ):
-    """setdefault TENNIS_LIVE_1222 on env (an explicit Render value always wins). Sports service start-up only."""
-    for k, v in TENNIS_LIVE_1222.items():
-        env.setdefault(k, v)
 
 
 def on(name: str) -> bool:

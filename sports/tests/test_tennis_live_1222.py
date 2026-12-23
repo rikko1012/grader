@@ -1,17 +1,22 @@
 """tennis-live-1222: the tennis switches act where forecasts are made (the sports service), with an off switch each."""
 import pytest
 
-from sports import expansion_forecasts as fc, expansion_thin_tennis as thin, flags, service, tennis_sides as ts
+import scout_flags
+from sports import expansion_forecasts as fc, expansion_thin_tennis as thin, service, tennis_sides as ts
 from sports.model import ac2
 from sports.tests.test_expansion_forecasts import NOW, fixture
+
+TENNIS_LIVE_1222 = ('SCOUT_TENNIS_SIDES', 'TENNIS_THIN_LEAN_CAP')
 
 
 def test_the_sports_service_starts_with_c3_and_the_thin_cap(monkeypatch):
     env = {}
     service.apply_default_flags(env)
     assert env['SCOUT_TENNIS_SIDES'] == 'c3' and env['TENNIS_THIN_LEAN_CAP'] == '1'
-    assert 'TENNIS_POP_SHRINK' not in env and 'NBA_ASSISTS_CAL2' not in env        # worse on the same rows; never reached
-    for k in flags.TENNIS_LIVE_1222:
+    assert 'TENNIS_POP_SHRINK' not in env                                          # worse than c3 on the same rows
+    row = {s['name']: s['on'] for s in scout_flags.effective('sports', env)['switches']}
+    assert row['SCOUT_TENNIS_SIDES'] is True                                       # the admin read: "c3" counts as on
+    for k in TENNIS_LIVE_1222:
         monkeypatch.setenv(k, env[k])
     assert ts.mode() == 'c3' and fc.tennis_thin_cap_on() and not thin.shrink_on()
 
@@ -24,7 +29,7 @@ def test_a_render_value_wins(sides, cap):
 
 
 def test_a_bare_import_is_unchanged(monkeypatch):
-    for k in flags.TENNIS_LIVE_1222:
+    for k in TENNIS_LIVE_1222:
         monkeypatch.delenv(k, raising=False)
     assert ts.mode() == 'shadow' and not fc.tennis_thin_cap_on()
 
