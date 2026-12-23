@@ -1,5 +1,32 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-22 · soccer-home-1: home and away in the soccer shots projection (branch `claude/soccer-cal-1222`, NOT deployed)
+
+- **What changes:** full-match soccer Shots at PrizePicks and Underdog, 5+ past games, lines that settle on 90 minutes. The projection is multiplied by 1.107 for a home player and by 0.903 for an away player. Chance, 80% range, side and letter are read from that one moved distribution. Until now the model printed the same number home and away.
+- **Why:** on 36,703 player matches after Mar 28 (factor fitted only on matches to Mar 28) the shots projection was 0.109 too low at home and 0.122 too high away. With the factor: 0.004 too low and 0.027 too high. Average miss 0.859 -> 0.855.
+- **Size of the gain on settled lines: small enough to be chance.** The factor was fitted on matches before Nov 21, the lines are from Nov 21 - Dec 21. Everything against what members saw, after every live correction. Intervals are 95%, whole matches resampled.
+
+| PrizePicks standard two-sided, all soccer props, 330 matches | sides won | letters won | change in the letters' share |
+|---|---|---|---|
+| today | 2923/5418 (53.9%) | 805/1403 (57.4%) | |
+| last-5 term only, no home | 2925/5418 (54.0%) | 817/1416 (57.7%) | +0.3 [-0.1, +0.7] |
+| **home and away, as built** | **2929/5418 (54.1%)** | **834/1443 (57.8%)** | **+0.4 [-0.4, +1.2]** |
+| home and away without the across-the-line rule | 2937/5418 (54.2%) | 811/1403 (57.8%) | +0.4 [-0.5, +1.3] |
+
+- **The 609 shots lines among them (189 matches):** sides 359 -> 365, letters 229/380 (60.3%) -> 258/420 (61.4%). 50 sides flip and the new side won 28.
+  - Nov 21-30: sides 118 -> 125 of 212, letters 79/133 -> 91/150. Dec 1-9: 132 -> 134 of 203, 87/133 -> 92/134.
+  - **Dec 11-21 did not gain:** 109 -> 106 of 194, 63/114 (55.3%) -> 75/136 (55.1%).
+- **Over-only shots lines:** Underdog, 78 matches Dec 12-21, letters 36/72 (50.0%) -> 52/95 (54.7%), +4.7 [-4.2, +14.6]; the payout per side was read back from the stored letter. PrizePicks alternates, 35 matches, 55/91 (60.4%) -> 59/96 (61.5%), +1.0 [-4.0, +6.4].
+- **26,136 rebuilt shots lines, Mar 29 - Nov 20 (factor fitted to Mar 28): flat.** Sides 16,676 -> 16,685; at 57.7%+ 13,170/19,522 (67.5%) -> 13,833/20,507 (67.5%). Without the across-the-line rule 16,776 and 13,468/19,870 (67.8%), both clear of zero.
+- **The across-the-line rule:** a two-way line whose new side would newly sit on the other side of the line from its new projection keeps today's numbers. Lines printing a side across from their projection: 101 -> 23 of 609; never an Over with the projection under its line. Its price is the last row of the table and the line above. 39 of the 40 extra letters come from it, not from better picks: 55 home-player Unders keep today's higher chance (the Under won 30 of 55). To lift it: `two_way=False` in `sports/soccer_home.py` `apply()`.
+- **Left as today:** lines at 85%+ before or after the change (every hold stays), under 5 games, first half, lines that settle with extra time, and an offer that does not name the player's club as one of its two teams.
+  - Extra-time lines were outside the scope written before any score, but the code only caught that after the first scores. Leaving them out helps the result: on those 43 shots lines the change would have gone from 24 to 20 sides (letters 14/28 -> 15/28), so with them the total is 2925/5418 and 835/1443.
+- **Other stats, by one rule (on all settled lines together, sides and the letters' share must both rise):** shots on target 99/169 (58.6%) -> 120/205 (58.5%) and clearances 77/140 (55.0%) -> 78/143 (54.5%) failed. Passes, saves, tackles and dribbles are px-1's. Crosses, goals and assists got new inputs on Dec 20, so their saved chances are not today's model.
+- **Home side:** the order of the two clubs in the offer itself (Underdog home first; PrizePicks from its feed's own home field). It matches ESPN's home flag on every offer of Dec 22 that could be checked: 578 PrizePicks (13 fixtures), 629 Underdog (10 fixtures). No new request.
+- **On the forecast:** the version name stays `expansion-count-predictive-v1.1`, so px-1, the 85% hold and Pick of the Day keep reading it. `home_side` keeps the side, the factor and the projection and chances from before. Each changed line is issued once more under a new forecast id.
+- **Replaces the soccer part of `gemini/all-models-1222`** (`sports/soccer_home_cal.py`, v1.2). As written that one took letters from 805/1403 (57.4%) to 1530/2700 (56.7%), because its new version name switched px-1 and the 85% hold off. Do not merge it beside this one.
+- **Off:** `SOCCER_HOME_SIDE=0` on the sports service brings back the old numbers and forecast ids. Working files: cs2_scout_ops/logs/soccer_cal_1222.
+
 ## 2026-12-22 · ungate-1222: no waiting periods; the averaged tennis chance; college football from starts (owner directive; branch `claude/ungate-models-1222`, NOT deployed)
 
 - **Owner, 2026-12-22 (verbatim):** "whatever release gates you have up i need you to GET RID OF THEM ALL". Upgrades that did better on past results go on; the ones that did worse stay off.
