@@ -95,7 +95,7 @@ def test_a_count_past_the_word_list_never_stops_the_page():
 def test_a_dead_feed_is_never_named_or_counted(on, monkeypatch):
     monkeypatch.setattr(landing_multi, "apps", lambda: [("prizepicks", "PrizePicks"), ("underdog", "Underdog"), ("dabble", "Dabble"), ("epick", "EPICK")])
     s = home(on)
-    assert "<b>2</b><em>pick’em apps</em>" in s and "dabble" not in s.lower() and "epick" not in s.lower()
+    assert "<b>2</b><em>pick’em apps</em>" in s and not re.search(r"(?i)\b(dabble|epick)\b", s)
     import tour_v2
     data = json.loads(re.search(rb'(?s)<script[^>]*application/json[^>]*>(.*?)</script>', tour_v2.page(on))[1])
     assert not {a[0] for a in data["apps"]} & set(landing_multi.DEAD_FEEDS)
