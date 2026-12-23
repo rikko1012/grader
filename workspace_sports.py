@@ -1147,26 +1147,31 @@ def _price_age_pass(lg, cands, now):
 # feeds-1223 (owner: "a price too old to use is excluded"; live December 23 16:47Z: sportsbook rows of NFL games 3 to 5 days away read
 # 11 and 12 hours before, and 430 Polymarket rows 3 hours old, on the board as if they were on offer). A sportsbook or exchange row
 # leaves the board BOOK_GONE_S after its price was last seen (the limit DraftKings' tab always had) and is back with the next read of
-# it. The apps' rows never leave this way: their list is read every few minutes and what it no longer holds is withdrawn there.
+# it. An app's list is read every few minutes and what it no longer holds is withdrawn there. That withdrawal stopped for the NBA on
+# December 23 (703 PrizePicks and Underdog rows up to 11 hours old, a moved line among them as the first card of the board), so an app's
+# row also leaves once the app's other rows (the middle one) were seen APP_GONE_S after it. When a whole read is late, no row leaves.
 BOOK_GONE_S = 5400
+APP_GONE_S = 1500
 
 
 def old_books_off():
-    """SCOUT_OLD_BOOK_ROWS_OFF=0: a sportsbook row stays however old its price is, as before 23 December."""
+    """SCOUT_OLD_BOOK_ROWS_OFF=0: a sportsbook's or an app's row stays however long ago it was seen, as before 23 December."""
     return os.environ.get("SCOUT_OLD_BOOK_ROWS_OFF", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 def _without_old_books(cands, now):
-    """The build's candidates without the sportsbook / exchange quotes last seen more than BOOK_GONE_S ago (a time nobody can read
-    is no proof of age: that quote stays held as before)."""
+    """The build's candidates without the sportsbook / exchange quotes last seen more than BOOK_GONE_S ago and without an app's rows
+    its later reads did not hold any more (a time nobody can read is no proof of age: that quote stays held as before)."""
     if not old_books_off():
         return cands
-
-    def gone(q):
-        p = str(q.get("p") or "").split(":", 1)[0]
-        t = _ts(q.get("t")) if p and p not in PICKEM else None
-        return t is not None and (now - t).total_seconds() > BOOK_GONE_S
-    return [c for c in cands if not gone(c[2])]
+    seen = [(str(q.get("p") or "").split(":", 1)[0], _ts(q.get("t"))) for _, _, q in cands]
+    limit = {}
+    for p in PICKEM:
+        times = sorted(t for a, t in seen if a == p and t is not None and t <= now + timedelta(seconds=120))
+        if times:
+            limit[p] = times[len(times) // 2] - timedelta(seconds=APP_GONE_S)
+    books = now - timedelta(seconds=BOOK_GONE_S)
+    return [c for c, (p, t) in zip(cands, seen) if not p or t is None or t >= limit.get(p, t if p in PICKEM else books)]
 
 
 # An independently corrected lineup can arrive before the next complete board.
