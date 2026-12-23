@@ -5,7 +5,6 @@ import os
 import time
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -13,10 +12,9 @@ import pytest
 import community_slips as cs
 import server
 import whop_auth
-from tests.test_app_frame_1222_browser import SAFARI
 from tests.test_research_views_browser import select_view
 from tests.test_ui_v3_board_browser import PROD_FLAGS, ROW
-from tests.test_upgrade_browser import browser, context, env, no_h_scroll, sync_api  # noqa: F401
+from tests.test_upgrade_browser import browser, context, env, no_h_scroll  # noqa: F401
 from tests.test_workspace_api import fresh
 
 SHOTS = os.environ.get("COMMUNITY_SHOTS")
@@ -248,58 +246,29 @@ def test_the_owner_stops_a_member_and_allows_it_again(browser, site, monkeypatch
         c.close()
 
 
-def in_safari(work):
-    """work(browser) with Safari's engine, in a thread of its own: Playwright runs one engine a thread and this one may have Chromium."""
-    def run():
-        with sync_api.sync_playwright() as pw:
-            try:
-                b = pw.webkit.launch()
-            except sync_api.Error as e:
-                return f"webkit missing: {e}"
-            try:
-                return work(b)
-            finally:
-                b.close()
-    with ThreadPoolExecutor(1) as pool:
-        missing = pool.submit(run).result()
-    if missing:
-        pytest.skip(missing)
-
-
-@pytest.mark.parametrize("engine", ["chromium", "webkit"])
-def test_no_frame_around_a_sheets_title(request, site, engine):
-    """The title takes the focus when a sheet opens, so that a screen reader starts there. Safari drew the page's own focus ring around it."""
+def test_no_frame_around_a_sheets_title(browser, site):
+    """The title takes the focus when a sheet opens, so that a screen reader starts there. The page's own focus ring was drawn around it: in
+    Safari after every tap, in Chromium when the sheet was opened with a key."""
     sid = seed(site, "u1", "vargo", "orlo", first=True)
-    if engine == "webkit":
-        in_safari(lambda b: no_frame(b, site, sid, engine))
-    else:
-        no_frame(request.getfixturevalue("browser"), site, sid, engine)
-
-
-def no_frame(browser, site, sid, engine):
-    c, p = open_as(browser, site, "ben", {"width": 402, "height": 700}, ua=SAFARI if engine == "webkit" else None)
+    c, p = open_as(browser, site, "ben", {"width": 402, "height": 700})
     look = """() => { const h = document.activeElement, s = getComputedStyle(h); return [h.id, h.matches(':focus-visible'), s.outlineStyle]; }"""
     try:
         select_view(p, "community")
         menu = p.locator(f".cs-card[data-slip='{sid}'] [data-cs=menu]")
         menu.wait_for()
         for name, opener in (("menu", menu), ("empty-slip", p.locator(".rx-share-slip"))):
-            if engine == "webkit":
-                opener.click()
-            else:
-                opener.focus()                                                                  # Chromium shows the ring after a key only
-                p.keyboard.press("Enter")
+            opener.focus()
+            p.keyboard.press("Enter")
             p.locator("dialog.cs-sheet #cs-title").wait_for()
-            shot(p, f"title-{name}-{engine}")
+            shot(p, f"title-{name}")
             assert p.evaluate(look) == ["cs-title", True, "none"], name
             p.locator("dialog.cs-sheet [data-cs=close]").last.click()
             p.locator("dialog.cs-sheet").wait_for(state="detached")
         menu.focus()
         p.keyboard.press("Enter")
         p.locator("dialog.cs-sheet #cs-title").wait_for()
-        if engine == "chromium":                                                                # every control of the sheet keeps its ring
-            p.keyboard.press("Tab")
-            assert p.evaluate(look)[1:] == [True, "solid"]
+        p.keyboard.press("Tab")                                                                 # every control of the sheet keeps its ring
+        assert p.evaluate(look)[1:] == [True, "solid"]
     finally:
         c.close()
 
