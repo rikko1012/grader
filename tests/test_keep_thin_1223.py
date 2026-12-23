@@ -211,3 +211,101 @@ def test_the_label_registry_keeps_sixteen_bytes_a_label(tmp_path):
     sha, at = written[tp.MARKET_LEVEL, "Map 1"]
     assert type(sha) is bytes and len(sha) == 16 and at > 0
     assert sha == bytes.fromhex("".join(tp._entry_shas(json.loads(entry))))
+
+
+# ------------------------------------------------------------------------------------------------ card and tab lines, fair prices
+def test_card_lines_share_their_equal_sides():
+    import card_books as cb
+    line = lambda: {"player": "Alpha Guard", "over": {"offered": True, "price": 1.9}, "under": None, "main": True}      # noqa: E731
+    pairs = [("k", line()), ("k", line())]
+    pairs[1][1]["player"] = "".join(["Alpha", " Guard"])
+    cb._thin(pairs)
+    a, b = pairs[0][1], pairs[1][1]
+    assert a["over"] is b["over"] and a["player"] is b["player"] and a is not b and a == line()
+
+
+def test_two_offers_of_one_market_are_priced_once(monkeypatch):
+    import workspace_ev as ev
+    from gradecore import ev_board
+    rows = [{"platform": "fanduel", "line": 5.5, "over": 1.9, "under": 1.9, "seen_at": wl._iso(int(NOW)), "kind": "odds"}]
+    leg = {"sport": "nba", "side": "over", "line": 5.5, "book_rows": rows}
+    legs = [dict(leg, key="a"), dict(leg, key="b"), dict(leg, key="c", line=6.5), dict(leg, key="d", book_rows=list(rows))]
+    monkeypatch.setattr(ev, "_legs", lambda srv: (("t",), legs))
+    monkeypatch.setattr(ev, "_FAIR", {})
+    calls, real = [], ev_board.price_leg
+    monkeypatch.setattr(ev_board, "price_leg", lambda *a, **k: calls.append(a[2]) or real(*a, **k))
+    _, out = ev._priced(None, ev.params({}, []), NOW)
+    assert out["a", "over"] is out["b", "over"] and len(calls) == 3
+    assert out["d", "over"] == out["a", "over"] and out["c", "over"] is not out["a", "over"]
+
+
+def test_the_book_list_does_not_hold_the_old_board(monkeypatch):
+    import workspace_ev as ev
+    legs = [{"sport": "nba", "book_rows": [{"platform": "fanduel"}]}]
+    monkeypatch.setattr(ev, "_LEGS", {"v": (("t",), NOW, legs)})
+    monkeypatch.setattr(ev, "_KNOWN", {})
+    monkeypatch.setattr(ev, "_legs", lambda srv: (("t",), legs))
+    got = ev.known_books(None)
+    assert ev.known_books(None) is got and legs not in ev._KNOWN["v"] and ev._KNOWN["v"][0] == (("t",), NOW)
+    ev._LEGS["v"] = (("t",), NOW + 30, legs)
+    assert ev.known_books(None) is not got
+
+
+# ------------------------------------------------------------------------------------------------ one large pass at a time
+def test_background_passes_take_turns_and_never_wait_for_ever(monkeypatch):
+    import threading
+    import time
+    import background_turn as bt
+    monkeypatch.delenv("SCOUT_ONE_HEAVY", raising=False)
+    monkeypatch.setattr(g.time, "time", time.time)
+    inside, most, lock = [], [0], threading.Lock()
+
+    def work():
+        with bt.turn(5):
+            with lock:
+                inside.append(1)
+                most[0] = max(most[0], len(inside))
+            time.sleep(.05)
+            with lock:
+                inside.pop()
+    ts = [threading.Thread(target=work) for _ in range(5)]
+    [t.start() for t in ts]
+    [t.join(10) for t in ts]
+    assert most[0] == 1 and not any(t.is_alive() for t in ts)
+    with bt.turn(1) as first, bt.turn(.05) as second:          # the other one hangs: this one goes on beside it
+        assert first is True and second is False
+    assert bt._ONE.acquire(blocking=False)
+    bt._ONE.release()
+    with pytest.raises(RuntimeError):
+        with bt.turn(1):
+            raise RuntimeError
+    assert not bt._ONE.locked()
+
+
+def test_a_member_never_waits_for_a_background_turn(monkeypatch):
+    """The board's own answer is given while another sport's pass holds the turn, and a pass takes no lock with it."""
+    import threading
+    import background_turn as bt
+    import card_books as cb
+    import workspace_ready as wr
+    monkeypatch.delenv("SCOUT_ONE_HEAVY", raising=False)
+    monkeypatch.setattr(wr, "_cards", lambda *a: None)
+    monkeypatch.setattr(wr, "_READY", {"nba": {"body": b"x", "at": NOW - 60}})
+    monkeypatch.setattr(wr, "_why_not", lambda *a: None)
+    monkeypatch.setattr(wr, "_due", lambda *a: True)
+    free, done = [], threading.Event()
+    real = bt.turn
+
+    def seen(most):
+        free.append((not wr._GUARD.locked(), not cb._LOCK.locked(), not cb._ONE.locked(), not wr._KEEP["nba"].locked()))
+        return real(most)
+    monkeypatch.setattr(bt, "turn", seen)
+    monkeypatch.setattr(wr, "refresh", lambda *a: done.set())
+    monkeypatch.setattr(wr, "TURN_S", .2)
+    assert bt._ONE.acquire(timeout=1)
+    try:
+        assert wr.answer(None, "nba", None)["body"] == b"x"               # at once; the pass behind it waits its .2 s and goes on
+        assert done.wait(5)
+    finally:
+        bt._ONE.release()
+    assert free and all(all(f) for f in free)
