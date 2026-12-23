@@ -2416,7 +2416,7 @@ export function mount(C) {
       let doc=cached;
       if(!cached){
         const pending=C.researchDoc(r);pending.catch(()=>{});
-        if(FAST)document.dispatchEvent(new CustomEvent('scout-card-ask',{detail:{record:r}}));   /* its research leaves with it */
+        if(FAST&&r.sport==='cs2')document.dispatchEvent(new CustomEvent('scout-card-ask',{detail:{record:r}}));   /* its research leaves with it: CS2's is the slow one (0.4-0.9 s); the others gained nothing */
         if(!markOpen())paintBoard();paintDetail();
         doc=await pending;
       } else if(!markOpen())paintBoard();

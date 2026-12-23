@@ -89,7 +89,10 @@ def test_the_research_leaves_with_the_tap_once_and_back_returns_to_the_place(pag
         assert q.evaluate(SCROLL) == before and not errs, errs
         q.close()
     assert seen[False][:2] == seen[True][:2]                   # the same request and, word for word, the same finished card
-    assert seen[True][2] < 0 < seen[False][2], seen            # it left before the card's own answer was back; it waited for it before
+    if sport == "cs2":
+        assert seen[True][2] < 0 < seen[False][2], seen        # it left before the card's own answer was back; it waited for it before
+    else:
+        assert seen[True][2] > 0 and seen[False][2] > 0, seen  # the other sports ask as before: leaving early gained them nothing
 
 
 def test_a_returning_open_asks_for_no_script_or_style_again(page, monkeypatch):
