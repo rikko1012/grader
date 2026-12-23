@@ -64,9 +64,9 @@ RESEARCH_GRADES = ("A", "B", "C")                   # a research "Lean" is not a
 # 1.00 at the full payout table; chosen on Nov 22 - Dec 4, checked on Dec 5-21): default PrizePicks page 1.37 without C, 0.92 with C, then 1.17
 # and 1.18. So it is kept for the earlier dates and shown no gain on the later ones; a C letter still fills a batch that would be empty (pool).
 RESEARCH_GRADES_V2 = ("A+", "A", "A-", "B+", "B")
-# SLIP_PP_RECORD (po-1, 2026-12-22): on PrizePicks the C letters stay in and slip_order_pp's settled record by market and side orders the legs.
-# Main page (CS2 + NBA + NFL) on PrizePicks, whole slips, Dec 5-21, record and settings from dates before Dec 5: 2-picks 39/124 -> 48/124, all sizes
-# 88/579 -> 88/576. Underdog keeps SLIP_DROP_C and its order.
+# SLIP_PP_RECORD (po-1, 2026-12-22), OFF: on PrizePicks the C letters stay in and slip_order_pp's settled record by market and side orders the legs.
+# Main page (CS2 + NBA + NFL), whole slips built five times a day from what existed at that moment, Nov 22 - Dec 19: 606/4332 -> 607/4372, so no better;
+# NBA alone 418/2819 -> 406/2897 and NFL alone 518/3299 -> 475/3377 did worse. Underdog keeps SLIP_DROP_C and its order either way.
 RESEARCH_GRADES_PP = RESEARCH_GRADES_V2 + ("C",)
 # SLIP_SKIP_MARKETS. Letters in these markets, wins / settled before Dec 5 -> Dec 5-21 2026 (the list was written on Dec 22 from that same record,
 # so the split is the only check there is): NFL passing yards 36/72 -> 21/50 (no letters there, so sides at 57%+, split at Nov 29), tennis games played 187/376 -> 107/205, tennis
@@ -95,8 +95,9 @@ SHARP_DISAGREE_PTS = 0.03
 
 
 # SLIP_QUALITY_V2 is five separate rules, each with its own switch (2026-12-22: one switch for all rules meant a weak one could not be
-# taken out alone). A part runs only while SLIP_QUALITY_V2 is on; "0" on Render turns that part off.
+# taken out alone). A part runs only while SLIP_QUALITY_V2 is on; "0" on Render turns that part off. V2_OFF: tested, did no better, runs only when set to 1.
 V2_PARTS = {"c": "SLIP_DROP_C", "markets": "SLIP_SKIP_MARKETS", "books": "SLIP_BOOK_CHECK", "rank": "SLIP_RANK_C1", "pp": "SLIP_PP_RECORD"}
+V2_OFF = ("pp",)
 
 
 def quality_v2_on():
@@ -108,7 +109,8 @@ def quality_v2_on():
 def part_on(part):
     """One of V2_PARTS is in force."""
     import os
-    return quality_v2_on() and os.environ.get(V2_PARTS[part], "1").strip().lower() not in ("0", "false", "off", "no")
+    v = os.environ.get(V2_PARTS[part], "").strip().lower()
+    return quality_v2_on() and (v in ("1", "true", "yes", "on") if part in V2_OFF else v not in ("0", "false", "off", "no"))
 
 
 def fill_empty_on():
@@ -118,7 +120,7 @@ def fill_empty_on():
 
 
 def pp_record_on():
-    """SLIP_PP_RECORD is in force: never without its record file, so C letters are not let in on PrizePicks without the order they were tested with."""
+    """SLIP_PP_RECORD=1 (default OFF): never without its record file, so C letters are not let in on PrizePicks without the order they were tested with."""
     return part_on("pp") and slip_order_pp.load() is not None
 
 

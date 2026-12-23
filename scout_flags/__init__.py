@@ -99,8 +99,8 @@ SWITCHES = (
     Switch("TENNIS_THIN_LEAN_CAP", _BOTH, "Tennis: a player with under 5 past matches at a stat is a Lean at most (tt-cap-1)."),
     Switch("SPORTS_BOOK_AGREES_1222", _S, "NBA assists, rebounds, threes on Underdog keep their letter when the books agree (ba-1)."),
     Switch("SLIP_QUALITY_V2", _W, "Auto-build leg rules, second version: off turns the leg rules below off together."),
-    Switch("SLIP_DROP_C", _W, "Auto-build leaves out NBA and NFL C letters unless a batch would be empty; PrizePicks keeps them while SLIP_PP_RECORD is on."),
-    Switch("SLIP_PP_RECORD", _W, "Auto-build on PrizePicks uses NBA and NFL C letters and orders picks by each market's settled record and Grader's chance."),
+    # Not here: SLIP_PP_RECORD (PrizePicks picks in the order of each market's settled record, C letters back): no better on settled slips.
+    Switch("SLIP_DROP_C", _W, "Auto-build leaves out NBA and NFL C letters unless a batch would be empty."),
     Switch("SLIP_SKIP_MARKETS", _W, "Auto-build leaves out the markets whose letters settled near a coin flip."),
     Switch("SLIP_BOOK_CHECK", _W, "Auto-build leaves out a side the sportsbooks price against."),
     Switch("SLIP_FILL_EMPTY", _W, "An Auto-build that would be empty uses C letters and picks with a closer sportsbook price, and says so."),

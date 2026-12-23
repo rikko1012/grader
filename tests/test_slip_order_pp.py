@@ -1,5 +1,6 @@
 """po-1 (switch SLIP_PP_RECORD, 2026-12-22): on PrizePicks the NBA / NFL C letters are Auto-build legs and slip_order_pp's settled record orders the
-picks. Underdog, the chance, the letter and the all-hit chance never change, and without the switch or the record file everything is as before."""
+picks. Underdog, the chance, the letter and the all-hit chance never change, and without the switch or the record file everything is as before.
+It is OFF unless set (it did no better on settled slips), so these tests turn it on."""
 import json
 import math
 from datetime import datetime, timezone
@@ -22,6 +23,7 @@ def on(monkeypatch):
     monkeypatch.setenv("SLIP_QUALITY_V2", "1")
     for name in (*sq.V2_PARTS.values(), "SLIP_FILL_EMPTY"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("SLIP_PP_RECORD", "1")
     monkeypatch.setattr(workspace_api, "_slip_table", lambda srv: None)
     monkeypatch.setattr(po, "load", lambda t=po.shares(DOC): t)
     workspace_api._SLIP_POOL.clear()
@@ -69,7 +71,7 @@ def test_score_is_the_record_plus_a_part_of_the_chance():
 def test_a_damaged_file_is_refused_and_the_old_rules_stay(monkeypatch, tmp_path, bad):
     monkeypatch.undo()
     monkeypatch.setenv("SLIP_QUALITY_V2", "1")
-    monkeypatch.delenv("SLIP_PP_RECORD", raising=False)
+    monkeypatch.setenv("SLIP_PP_RECORD", "1")
     f = tmp_path / "r.json"
     monkeypatch.setattr(po, "FILE", f)
     now = datetime.now(timezone.utc)
@@ -93,6 +95,17 @@ def test_the_committed_file_loads_and_covers_the_markets_with_letters(monkeypatc
     for cell in (("nba", "threes", "full_game", "under"), ("nba", "rebounds", "full_game", "over"), ("nba", "assists", "full_game", "under"),
                  ("nfl", "rec", "full_game", "under"), ("cs2", "hs", "maps12", "under"), ("soccer", "shots", "full_game", "under")):
         assert cell in t["cells"]
+
+
+def test_it_is_off_unless_set_and_the_website_does_not_set_it(monkeypatch):
+    import scout_flags
+    assert sq.pp_record_on() and "SLIP_PP_RECORD" not in {s.name for s in scout_flags.SWITCHES}
+    now, row = datetime.now(timezone.utc), _row(1, "C", p=0.54)
+    assert sq.exclusion(row, now, research_ok=True) is None
+    for v in (None, "", "0", "off"):
+        monkeypatch.delenv("SLIP_PP_RECORD", raising=False) if v is None else monkeypatch.setenv("SLIP_PP_RECORD", v)
+        assert not sq.pp_record_on() and sq.exclusion(row, now, research_ok=True) == "grade" and "selection_order" not in sq.make_leg(_row(1), None)
+        assert all(sq.part_on(p) for p in sq.V2_PARTS if p != "pp")
 
 
 def test_only_the_order_of_prizepicks_legs_changes(monkeypatch):

@@ -51,10 +51,10 @@ def test_v2_drops_c_grades_and_keeps_ab_on_nba_nfl(monkeypatch):
     assert sq.exclusion(rec_c, now, research_ok=True) is None
 
     monkeypatch.setenv("SLIP_QUALITY_V2", "1")
-    monkeypatch.setenv("SLIP_PP_RECORD", "0")
+    monkeypatch.delenv("SLIP_PP_RECORD", raising=False)       # off unless set
     assert sq.exclusion(rec_c, now, research_ok=True) == "grade"
     assert sq.exclusion(rec_b, now, research_ok=True) is None
-    monkeypatch.delenv("SLIP_PP_RECORD")                     # po-1: per app - PrizePicks keeps the C letter, Underdog does not
+    monkeypatch.setenv("SLIP_PP_RECORD", "1")                # po-1: per app - PrizePicks keeps the C letter, Underdog does not
     assert sq.exclusion(rec_c, now, research_ok=True) is None
     assert sq.exclusion(_rec(sport="nba", stat="points", grade="C", p=0.54, book="underdog"), now, research_ok=True) == "grade"
 
@@ -131,9 +131,9 @@ def test_page_rules_match_the_server_cut(monkeypatch):
     monkeypatch.setenv("SLIP_QUALITY_V2", "1")
     r = sq.page_rules()
     assert r["research_grades"] == list(sq.RESEARCH_GRADES_V2) and "C" not in r["research_grades"]
-    assert r["research_grades_by_app"] == {"prizepicks": list(sq.RESEARCH_GRADES_PP)} and "C" in sq.RESEARCH_GRADES_PP
-    monkeypatch.setenv("SLIP_PP_RECORD", "0")
-    assert "research_grades_by_app" not in sq.page_rules()
+    assert "research_grades_by_app" not in r
+    monkeypatch.setenv("SLIP_PP_RECORD", "1")
+    assert sq.page_rules()["research_grades_by_app"] == {"prizepicks": list(sq.RESEARCH_GRADES_PP)} and "C" in sq.RESEARCH_GRADES_PP
     assert ["nfl", "pass_yds", None] in r["skip"]
     assert r["book_floors"] == {"nba|prizepicks": 0.54735} and r["book_floor"] == 0.47
 
