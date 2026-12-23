@@ -168,6 +168,8 @@ html[data-ui-v3] dialog.cs-sheet .rx-avatar{display:inline-grid;place-items:cent
   border:1px solid color-mix(in srgb,currentColor 24%,transparent)}
 html[data-ui-v3] dialog.cs-sheet .rx-avatar i{font:600 12px/1 Inter,system-ui,sans-serif;font-style:normal}
 dialog.cs-sheet .rx-inner h2:focus{outline:none}
+html[data-ui-v3] body dialog.cs-sheet .rx-x{right:10px;top:10px}
+html[data-ui-v3] body dialog.cs-sheet .rx-x button{width:44px;height:44px}
 dialog.cs-sheet .cs-card{margin:14px 0 6px;padding-bottom:12px}
 dialog.cs-sheet .cs-skel{margin-top:14px}
 dialog.cs-sheet .cs-problem{margin:12px 0 4px;padding:11px 13px;border-radius:12px;font:500 14px/1.45 var(--sc-font);color:var(--sc-text);

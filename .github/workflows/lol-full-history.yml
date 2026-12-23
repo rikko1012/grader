@@ -180,6 +180,7 @@ jobs:
         run: >-
           python -m pytest -q --junitxml=test-results/browser-research.xml
           tests/test_changelog_bell_1220_browser.py
+          tests/test_community_slips_1223_browser.py
           tests/test_distinct_1220_browser.py
           tests/test_tour_1220_browser.py
           tests/test_tour_1221_browser.py

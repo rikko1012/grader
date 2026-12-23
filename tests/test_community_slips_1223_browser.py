@@ -1,0 +1,272 @@
+"""community-1223 in a real browser on synthetic boards: one member builds and shares a slip, another adds it and reports it; the page asks
+again only while it is on screen; it fits every size; the off switch leaves nothing. COMMUNITY_SHOTS=<folder> keeps the pictures."""
+import json
+import os
+import time
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+import community_slips as cs
+import server
+import whop_auth
+from tests.test_research_views_browser import select_view
+from tests.test_ui_v3_board_browser import PROD_FLAGS, ROW
+from tests.test_upgrade_browser import browser, context, env, no_h_scroll  # noqa: F401
+
+SHOTS = os.environ.get("COMMUNITY_SHOTS")
+PHONE = {"width": 402, "height": 778}
+APP = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 PropGraderApp/1.0"
+NAMES = {"anna": "Anna Tester", "ben": "Ben Tester"}
+API = "/api/upgrade/"
+
+
+@pytest.fixture
+def site(env, monkeypatch):
+    for k in PROD_FLAGS + ("SCOUT_UI_V3",):
+        monkeypatch.setenv(k, "1")
+    for k in ("SCOUT_COMMUNITY_SLIPS", "SCOUT_RESEARCH_1220"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(whop_auth, "session", lambda v: {"user": v[5:], "name": NAMES.get(v[5:], "Tester Person"), "ok": True} if v and v.startswith("good-") else None)
+    cs.reset()
+    return env
+
+
+def open_as(browser, site, user, size=PHONE, theme="dark", ua=None, path="/#all-sports"):
+    if ua:
+        c = browser.new_context(viewport=size, user_agent=ua, has_touch=True, is_mobile=True, device_scale_factor=2)
+        for host in ("https://fonts.*/**", "https://a.espncdn.com/**"):
+            c.route(host, lambda r: r.abort())
+        c.add_cookies([{"name": whop_auth.COOKIE, "value": f"good-{user}", "url": site.url}])
+    else:
+        c = context(browser, site, size, user)
+    c.add_init_script(f"try{{localStorage.setItem('scout-theme','{theme}')}}catch(e){{}}")
+    p = c.new_page()
+    p.errors, p.asked = [], []
+    p.on("pageerror", lambda e: p.errors.append(str(e)))
+    p.on("request", lambda r: p.asked.append(r.url) if r.method == "GET" and "community-slips" in r.url else None)
+    p.set_default_timeout(20000)
+    p.goto(site.url + path)
+    p.wait_for_selector(ROW)
+    p.wait_for_function("!!window.ScoutV3 && !!document.querySelector('.rx-bar')")
+    return c, p
+
+
+def shot(p, name):
+    if SHOTS:
+        Path(SHOTS).mkdir(parents=True, exist_ok=True)
+        p.wait_for_timeout(450)
+        p.screenshot(path=str(Path(SHOTS) / f"{name}.png"))
+
+
+def ask(site, user, name, body=None):
+    req = urllib.request.Request(site.url + API + name, data=json.dumps(body).encode() if body else None, method="POST" if body else "GET",
+                                 headers={"Cookie": f"{whop_auth.COOKIE}=good-{user}", "Origin": site.url, "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+
+def offers(site, sport="cs2", app="underdog"):
+    out = {}
+    for r in ask(site, "anna", "board?sport=" + sport)["records"]:
+        if r["offer"]["platform"] == app and r["state"]["kind"] == "ok" and r["market"]["line_type"] == "standard":
+            out.setdefault(r["player"]["name"], {"sport": sport, "app": app, "id": r["offer"]["offer_id"], "side": r["scout"].get("side") or "over"})
+    return out
+
+
+def seed(site, user, *names, app="underdog", first=False):
+    o = offers(site, app=app)
+    ls = [o[n] for n in names]
+    pre = ask(site, user, "community-slips", {"action": "preview", "legs": ls})
+    return ask(site, user, "community-slips", {"action": "share", "legs": ls, "proof": pre["proof"], "first": first})["id"]
+
+
+def fits(p, where):
+    """No sideways scroll; every control of the feed and the open sheet can be hit by a thumb; text is at least 11 px; nothing is cut."""
+    no_h_scroll(p)
+    bad = p.evaluate("""() => { const out = [], seen = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+      for (const e of document.querySelectorAll('.cs button, dialog.cs-sheet[open] button, .cs-share')) {
+        if (!seen(e)) continue;
+        const r = e.getBoundingClientRect(), a = getComputedStyle(e, '::after'), grow = a.content !== 'none' && a.position === 'absolute' ? -2 * (parseFloat(a.top) || 0) : 0;
+        if (r.height + Math.max(0, grow) < 43.5) out.push(['low', e.className || e.textContent, r.height]);
+        if (r.right > innerWidth + 1 && !e.closest('.cs-tabs')) out.push(['wide', e.className, r.right]);
+      }
+      for (const e of document.querySelectorAll('.cs *, dialog.cs-sheet[open] *')) {
+        if (!seen(e) || ![...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
+        const s = parseFloat(getComputedStyle(e).fontSize); if (s < 11) out.push(['small', e.className, s]);
+      }
+      return out.slice(0, 8); }""")
+    assert not bad, (where, bad)
+
+
+def add_two(p):
+    p.wait_for_selector("#hub-platform [data-id=underdog], [data-hub=book][data-id=underdog]", state="attached")
+    p.evaluate("(document.querySelector('#hub-platform [data-id=underdog]')||document.querySelector('[data-hub=book][data-id=underdog]')).click()")
+    for who in ("vargo", "orlo"):
+        p.locator("#hub-rows tr[data-record]").filter(has_text=who).first.locator("[data-hub=add]").first.click()
+    p.wait_for_timeout(200)
+
+
+def open_slip(p):
+    p.evaluate("document.querySelector('[data-hub=studio-open][data-id=slip],[data-hub=section][data-id=studio]').click()")
+    tab = p.locator("[role=tab][data-hub=studio-tab][data-id=slip]")
+    tab.click()
+    p.wait_for_selector("#hub-studio-body .u-leg")
+
+
+def test_build_share_see_add_report(browser, site):
+    ca, a = open_as(browser, site, "anna", ua=APP)
+    try:
+        add_two(a)
+        open_slip(a)
+        a.locator("#hub-studio-body [data-cs-share=slip]").scroll_into_view_if_needed()
+        shot(a, "j1-slip")
+        a.locator("#hub-studio-body [data-cs-share=slip]").click()                                  # tap 1: exactly what others will see
+        sheet = a.locator("dialog.cs-sheet")
+        sheet.locator(".cs-card .cs-leg").first.wait_for()
+        text = sheet.inner_text()
+        assert "vargo" in text and "orlo" in text and "Member " in text and "Tester" not in text and site_slips(site) == []
+        shot(a, "j2-confirm")
+        fits(a, "confirm")
+        sheet.locator("[data-csf=first]").check()
+        assert "Anna" in sheet.locator(".cs-who").inner_text()
+        sheet.locator("[data-cs=share]").click()                                                    # tap 2 shares
+        sheet.locator("[data-cs=see]").wait_for()
+        shot(a, "j3-shared")
+        sheet.locator("[data-cs=see]").click()
+        mine = a.locator(".cs-feed .cs-card:not(.cs-ours)")
+        mine.first.wait_for()
+        assert mine.count() == 1 and "Anna" in mine.inner_text()
+        shot(a, "j4-in-feed")
+        assert not a.errors
+    finally:
+        ca.close()
+    sid, = site_slips(site)
+    server_side = ask(site, "ben", "community-slips")["slips"][0]
+    cb, b = open_as(browser, site, "ben")
+    try:
+        select_view(b, "community")
+        card = b.locator(f".cs-card[data-slip='{sid}']")
+        card.wait_for()
+        words = card.inner_text()
+        for leg in server_side["legs"]:
+            assert leg["player"] in words and str(leg["line"]) in words
+            if "chance" in leg:
+                assert f"{100 * leg['chance']:.1f}%" in words
+        assert "Tester" not in b.locator(".cs").inner_text()
+        card.locator("[data-cs=add]").click()
+        b.wait_for_function("document.querySelector('.cs-card [data-cs=add]').textContent==='On your slip'")
+        card.locator("[data-cs=like]").click()
+        b.wait_for_function("document.querySelector('.cs-card [data-cs=like]').getAttribute('aria-pressed')==='true'")
+        shot(b, "j5-added")
+        card.locator("[data-cs=menu]").click()
+        b.locator("dialog.cs-sheet [data-reason=spam]").wait_for()
+        shot(b, "j6-report")
+        fits(b, "options")
+        b.locator("dialog.cs-sheet [data-reason=spam]").click()
+        card.wait_for(state="detached")
+        shot(b, "j7-after-report")
+        assert ask(site, "ben", "community-slips")["slips"] == [] and site_slips(site) == [sid]      # gone for this member only
+        open_slip(b)
+        assert b.locator("#hub-studio-body .u-leg").count() == 2                                     # the picks stay on the slip they added them to
+        assert not b.errors
+    finally:
+        cb.close()
+
+
+def site_slips(site):
+    cs._state().feed = None                                                                      # not the copy of up to 3 seconds ago
+    return [s["id"] for s in ask(site, "someone", "community-slips")["slips"]]
+
+
+@pytest.mark.parametrize("name,size,theme,ua", [
+    ("402app-dark", PHONE, "dark", APP), ("402app-light", PHONE, "light", APP), ("402-dark", {"width": 402, "height": 700}, "dark", None),
+    ("320-light", {"width": 320, "height": 568}, "light", None), ("320-dark", {"width": 320, "height": 568}, "dark", None),
+    ("768-dark", {"width": 768, "height": 1024}, "dark", None), ("1440-dark", {"width": 1440, "height": 900}, "dark", None),
+    ("1440-light", {"width": 1440, "height": 900}, "light", None)], ids=lambda v: v if isinstance(v, str) and len(v) < 14 else "")
+def test_the_feed_fits(browser, site, name, size, theme, ua):
+    seed(site, "u1", "vargo", "orlo")
+    seed(site, "u2", "vargo", "orlo", "brandr", first=True)
+    sid = seed(site, "u3", "vargo", "orlo", app="prizepicks", first=True)
+    for u in ("u4", "u5"):
+        ask(site, u, "community-slips", {"action": "like", "slip": sid})
+    cs._state().feed = None
+    c, p = open_as(browser, site, "ben", size, theme, ua)
+    try:
+        tab = p.locator(".rx-tabs [data-rx=pane][data-rid=community]")
+        assert tab.is_visible() and p.locator(".rx-tabs [data-rx=pane][data-rid=form]").is_visible()            # one tap away at every width
+        tab.click()
+        p.wait_for_function("document.querySelectorAll('.cs-feed .cs-card').length===3")
+        shot(p, "feed-" + name)
+        fits(p, name)
+        tops = p.evaluate("""() => { const m = document.querySelector('.rx-bar').getBoundingClientRect(); return [...document.querySelectorAll('.rx-bar button')]
+          .filter(b => b.getClientRects().length).map(b => b.getBoundingClientRect()).map(r => [r.left, r.right, r.top, r.bottom]); }""")
+        for i, x in enumerate(tops):
+            for y in tops[i + 1:]:
+                assert x[1] <= y[0] + 1 or y[1] <= x[0] + 1 or x[3] <= y[2] + 1 or y[3] <= x[2] + 1, (name, "tabs overlap", x, y)
+        p.locator(f".cs-card[data-slip='{sid}'] [data-cs=menu]").scroll_into_view_if_needed()
+        shot(p, "feed2-" + name)
+        assert not p.errors
+    finally:
+        c.close()
+
+
+def test_the_page_asks_again_only_while_it_is_on_screen(browser, site):
+    seed(site, "u1", "vargo", "orlo")
+    c, p = open_as(browser, site, "ben")
+    try:
+        p.clock.install()
+        assert p.asked == []                                                                    # the board alone never reads the feed
+        select_view(p, "community")
+        p.locator(".cs-card").first.wait_for()
+        n = len(p.asked)
+        assert n >= 1
+        p.clock.run_for(21000)
+        p.wait_for_timeout(400)
+        assert len(p.asked) == n + 1                                                            # once in 20 seconds
+        p.evaluate("""() => { Object.defineProperty(document, 'hidden', {configurable: true, get: () => true}); document.dispatchEvent(new Event('visibilitychange')); }""")
+        p.clock.run_for(90000)
+        p.wait_for_timeout(400)
+        assert len(p.asked) == n + 1                                                            # phone locked: nothing
+        p.evaluate("""() => { Object.defineProperty(document, 'hidden', {configurable: true, get: () => false}); document.dispatchEvent(new Event('visibilitychange')); }""")
+        p.wait_for_timeout(600)
+        back = len(p.asked)
+        assert back == n + 2                                                                    # back on screen: asked at once
+        select_view(p, "board")
+        p.clock.run_for(90000)
+        p.wait_for_timeout(400)
+        assert len(p.asked) == back
+    finally:
+        c.close()
+
+
+def test_the_more_row_opens_the_tab(browser, site):
+    c, p = open_as(browser, site, "ben", ua=APP)
+    try:
+        assert p.locator(".cs").count() == 0
+        p.locator("[data-v3=more]:visible").first.click()
+        row = p.locator(".sc-v3-more:not([hidden])").get_by_text("Community slips", exact=True)
+        shot(p, "more")
+        row.click()
+        p.locator(".cs-feed").wait_for()
+        shot(p, "empty")
+        assert "No open slips" in p.locator(".cs").inner_text() or p.locator(".cs-ours").count()   # never a blank page
+        assert not p.errors
+    finally:
+        c.close()
+
+
+def test_off_leaves_nothing(browser, site, monkeypatch):
+    monkeypatch.setenv("SCOUT_COMMUNITY_SLIPS", "0")
+    c, p = open_as(browser, site, "ben")
+    try:
+        assert p.evaluate("typeof window.ScoutCommunity") == "undefined"
+        assert not p.locator(".rx-tabs [data-rx=pane][data-rid=community]").is_visible()        # phone: Community is the old view, inside Explore
+        add_two(p)
+        open_slip(p)
+        assert p.locator(".cs-share, .cs, [data-v3x-community]").count() == 0
+        assert p.asked == [] and not p.errors
+        shot(p, "off")
+    finally:
+        c.close()
