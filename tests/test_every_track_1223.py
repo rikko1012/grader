@@ -450,11 +450,15 @@ def test_the_watch_and_the_slips_facts_read_the_row_members_see(ap, monkeypatch)
         got = real(srv, sport, book, row)
         return dict(got, rec=dict(got["rec"], offer=dict(got["rec"]["offer"], line=8.5))) if row == r["offer"]["offer_id"] else got
     monkeypatch.setattr(et, "_find", moved)
-    assert [(e["kind"], e["line_now"]) for e in events()] == [("line_moved", 8.5)] or events()[0]["kind"] == "line_moved"
+    assert [(e["kind"], e["line_now"]) for e in events()] == [("line_moved", 8.5)]
     monkeypatch.setattr(et, "_find", lambda *a: False)                       # the app's list cannot be read: nothing is said
     assert events() == [] and distinct_api._facts(server, legs)[0]["legs"][0]["state"] == "unknown"
     monkeypatch.setattr(et, "_find", lambda *a: None)                        # the app took it down
     assert distinct_api._facts(server, legs)[0]["legs"][0]["state"] == "gone"
     monkeypatch.setattr(et, "_find", real)
-    grade_every.reset()                                                      # after a restart, until the board is graded again
+    grade_every.reset()                                                      # after a restart the grades are made first
+    fact = distinct_api._facts(server, legs)[0]["legs"][0]
+    assert events() == [] and fact["state"] == "same" and fact["chance"] == r["scout"]["p_side"]
+    grade_every.reset()
+    monkeypatch.setattr(et, "_warm", lambda *a: None)                        # they cannot be made: nothing is said
     assert events() == [] and distinct_api._facts(server, legs)[0]["legs"][0]["state"] == "unknown"

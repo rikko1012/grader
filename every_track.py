@@ -129,10 +129,16 @@ class MemberBoard:
         return member_record(self.srv, self.sport, rec) or rec
 
 
-def member_board(srv, sport, board):
-    """board itself with the layer off, None while this sport's grades are not made yet (after a restart nothing is said)."""
+def member_board(srv, sport, board, snap=None):
+    """board itself with the layer off. After a restart the sport's grades are made first (once, shared with the board's own readers);
+    None when that failed: then nothing is said about these lines."""
     if board is None or not on():
         return board
+    if grade_every.mark(sport) is None:
+        try:
+            _warm(srv, sport, snap)
+        except Exception:                                    # noqa: BLE001 - a board blip
+            return None
     return MemberBoard(srv, sport, board) if grade_every.mark(sport) is not None else None
 
 

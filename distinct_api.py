@@ -221,7 +221,7 @@ def _boards(srv, legs):
     """{sport: (Board or None, snapshot, generation)} for the sports on a slip (records() returns its kept parse: cheap)."""
     import every_track
     got = {s: board(srv, s, gen=True) for s in sorted({l["sport"] for l in legs})}
-    return {s: (every_track.member_board(srv, s, b), snap, gen) for s, (b, snap, gen) in got.items()}
+    return {s: (every_track.member_board(srv, s, b, snap), snap, gen) for s, (b, snap, gen) in got.items()}
 
 
 def _facts(srv, legs, bs=None):
@@ -357,7 +357,7 @@ def events_for(srv, member, now=None, complete=None):
     boards, snaps = {}, {}
     for s in sports:
         boards[s], snaps[s] = board(srv, s)
-        boards[s] = every_track.member_board(srv, s, boards[s])
+        boards[s] = every_track.member_board(srv, s, boards[s], snaps[s])
     if complete is not None:                        # review-1220: a sport whose board was not read -> the answer is not kept
         complete.append(all(b is not None for b in boards.values()))
     evs = core.watch_events(rows, boards, now=now, feeds_ok=_feeds_ok(snaps, now))
