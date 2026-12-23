@@ -99,9 +99,10 @@ background:radial-gradient(ellipse 63% 140% at 96% 15%,#1c588c,transparent),line
 </div>
 <script>(function(){
 'use strict';
-var W=window,D=document,L=location,r=D.documentElement,f=D.getElementById('af-first'),hub=r.classList.contains('scout-boot'),t0=Date.now(),place=null,book='all',mo=null,bad=false;
+var W=window,D=document,L=location,r=D.documentElement,f=D.getElementById('af-first'),hub=r.classList.contains('scout-boot'),t0=Date.now(),place=null,book='all',mo=null,bad=0,said=false,calm=1200+Math.random()*1200;
 function q(s){return f.querySelector(s);}
-function css(){return ![].some.call(D.querySelectorAll('link[data-af-css]'),function(l){return l.media!=='all';});}
+/* every style sheet is in or lost; one that hangs is not waited for longer than 20 s */
+function css(){return Date.now()-t0>20000||![].some.call(D.querySelectorAll('link[data-af-css]'),function(l){return l.media!=='all';});}
 try{place=JSON.parse(localStorage.getItem('scout-app-place')||'null');
 for(var i=0;i<sessionStorage.length;i++)if(/^scout-board-state:/.test(sessionStorage.key(i)))book=(JSON.parse(sessionStorage.getItem(sessionStorage.key(i)))||{}).book||'all';}catch(e){}
 var light=(r.dataset.theme||(matchMedia('(prefers-color-scheme:light)').matches?'light':'dark'))==='light';
@@ -134,21 +135,34 @@ if(e.target.closest('button')){L.reload();return;}
 var a=e.target.closest('[data-k]');
 if(a&&hub){L.hash='#/'+a.dataset.k+(a.dataset.k==='board'&&place&&/^[a-z0-9]{2,12}$/.test(place.sport)?'?sport='+place.sport:'');paint();}
 });
-/* the page takes over in one step: its styles are in, its frame is built, and its board (or the classic page) stands under this one */
+/* the page takes over in one step: its styles are in, its frame is built, and its board (or the classic page) stands under this one. What
+   counts is what stands there, never which file is missing: without Pick of the Day the board is still the board */
 function look(){
 if(!f.parentNode)return;
 if(f.inert)f.inert=false;                       /* the page makes everything beside its board inert when it starts: taps would fall through */
 fit();
-if(!bad&&css()&&W.ScoutV3&&!r.classList.contains('scout-boot')&&(D.getElementById('u-hub')||!D.getElementById('scout-classic'))){mo.disconnect();clearInterval(iv);f.remove();D.dispatchEvent(new Event('scout-app-ready'));}
-else if(D.readyState==='complete'&&Date.now()-t0>25000)f.classList.add('a-fail');
+if(css()&&W.ScoutV3&&!r.classList.contains('scout-boot')&&(D.getElementById('u-hub')||!D.getElementById('scout-classic'))){mo.disconnect();clearInterval(iv);f.remove();D.dispatchEvent(new Event('scout-app-ready'));return;}
+if(D.readyState!=='complete')return;
+/* every script has run or is lost: without the frame's or the page's own no board will come, with both it may only be slow */
+var dead=bad&&!(W.ScoutV3&&r.classList.contains('scout-upgrade'));
+if(dead&&!said&&Date.now()-bad>calm){said=true;if(!again())f.classList.add('a-fail');}
+else if(!said&&Date.now()-t0>25000)f.classList.add('a-fail');
 }
-/* a script or style sheet of ours that did not arrive: the app loads itself once more, then it says so and asks */
+/* the app loads itself once more, not twice in a minute */
+function again(){
+try{if(Date.now()-(+sessionStorage.getItem('scout-app-retry')||0)>60000){sessionStorage.setItem('scout-app-retry',Date.now());L.reload();return true;}}catch(x){}
+return false;
+}
+/* a file of ours that did not arrive is only remembered here; a style sheet is asked for once more, in the same place, and waited for */
 function lost(e){
-var t=e.target,u=t&&(t.src||t.href)||'';
-if(bad||!f.parentNode||!(t.tagName==='SCRIPT'||t.rel==='stylesheet')||u.indexOf(L.origin+'/'))return;
-bad=true;
-try{if(Date.now()-(+sessionStorage.getItem('scout-app-retry')||0)>60000){sessionStorage.setItem('scout-app-retry',Date.now());setTimeout(function(){L.reload();},1200);return;}}catch(x){}
-f.classList.add('a-fail');
+var t=e.target,u=t&&(t.src||t.href)||'',n;
+if(!f.parentNode||!(t.tagName==='SCRIPT'||t.rel==='stylesheet')||u.indexOf(L.origin+'/'))return;
+bad=bad||Date.now();
+if(t.rel!=='stylesheet'||t.dataset.again)return;
+n=D.createElement('link');n.rel='stylesheet';n.media='print';n.dataset.afCss=n.dataset.again='';
+n.onload=n.onerror=function(){n.onload=n.onerror=null;n.media='all';};
+t.after(n);
+setTimeout(function(){n.href=u+(u.indexOf('?')<0?'?':'&')+'r='+Date.now();},1200);
 }
 W.addEventListener('error',lost,true);
 W.addEventListener('online',function(){if(f.parentNode&&f.classList.contains('a-fail'))L.reload();});
