@@ -25,6 +25,7 @@ FRESH = 225
 MAX_COUNT = 16000
 MAX_BYTES = 27_000_000
 READ_TTL = 20
+SKIP_S = 120                          # a view worked out this long ago is worked out again, changed or not
 
 
 def enabled():
@@ -597,7 +598,11 @@ def build(lg, snap, src, now):
     index = (snap or {}).get("index", {})
     ruled = _ruled_out(index, snap)
     counts = {}
-    stop = now + FRESH
+    limit = math.inf                                     # the first moment a shown extra line has to leave
+    # the first moment anything here can come out differently: a list or a history gets too old, a game day begins, a line locks
+    hold = (now // 86400 + 1) * 86400
+    if proof:
+        hold = min(hold, proof["at"] + 2400)
     seen = set()
     omit = set()
     again, stamped, stats, payouts, at_of = {}, {}, {}, {}, {}
@@ -615,6 +620,10 @@ def build(lg, snap, src, now):
         if not isinstance(entry, dict):
             continue
         app, at, rows = entry.get("book"), entry.get("at"), entry.get("rows")
+        if _val(at):
+            hold = min(hold, at + FRESH) if now - at < FRESH else hold
+            if at > now:
+                hold = now
         if (
             app not in APPS
             or entry.get("league") != lg
@@ -663,6 +672,8 @@ def build(lg, snap, src, now):
                     # extension must leave the original line-only record intact.
                     from history_point import paired
                     form=paired.checked(lg,app,r,src.get("pair_forms"),now)
+                    if form:
+                        hold = min(hold, form["valid_until"] - READ_TTL)
                     if form and form["valid_until"] > now + READ_TTL and allocated + 1800*len(rows) < MAX_BYTES:
                         rec["pair_form"]=form
                         why="Sum of two players’ recent form for this stat. No grade or stake."
@@ -708,7 +719,7 @@ def build(lg, snap, src, now):
                     except (TypeError, ValueError, IndexError, KeyError, AttributeError):
                         pass  # Optional art cannot cost a row or compromise its expiry.
                 counts[app] += 1
-                stop = min(stop, at + FRESH, _ts(rec["event"].get("lock_utc") or rec["event"]["start_utc"]))
+                limit = min(limit, at + FRESH, _ts(rec["event"].get("lock_utc") or rec["event"]["start_utc"]))
             except (TypeError, ValueError, IndexError, KeyError, AttributeError):
                 continue
     missing, pulled = _pulled(lg, index, stats, seen, at_of)
@@ -750,7 +761,10 @@ def build(lg, snap, src, now):
         "period_portraits": verified,
         "cards": cards,
         "supporting": supporting,
-        "stop": stop,
+        "stop": min(now + FRESH, limit),
+        "limit": limit,
+        "hold": min(hold, limit),
+        "full_at": now,
         "counts": counts,
         "omit": omit,
         "again": again,
@@ -760,6 +774,21 @@ def build(lg, snap, src, now):
         "gen": (snap or {}).get("gen"),
         "at": now,
     }
+
+
+def skip_on():
+    """SCOUT_LISTED_SKIP=0: the merged board is worked out again every 20 s although neither the app lists nor the board changed."""
+    return os.environ.get("SCOUT_LISTED_SKIP", "1") != "0"
+
+
+def _again(cur, gen, tag, now):
+    """The view of now when the sports service said "not modified", the board is the same and no line reached a time limit: what
+    build() would answer, without unpacking and joining 15 MB of text. None = build it."""
+    if not skip_on() or not cur or tag is None or cur.get("tag") != tag or gen is None or cur["gen"] != gen:
+        return None
+    if not cur["full_at"] <= now < min(cur["hold"], cur["full_at"] + SKIP_S):
+        return None
+    return dict(cur, at=now, stop=min(now + FRESH, cur["limit"]))
 
 
 def view(srv, lg, snap):
@@ -793,7 +822,13 @@ def view(srv, lg, snap):
             code, raw = srv.shared(key + ("source",), fetch, ttl=READ_TTL)
             if code != 200:
                 return code, b""
-            new = build(lg, snap, json.loads(gzip.decompress(raw)), time.time())
+            src = _SOURCES.get(lg)
+            tag = src[0] if src and src[1] is raw else None
+            new = _again(LIVE.get(lg), gen, tag, time.time())
+            if new is None:
+                new = build(lg, snap, json.loads(gzip.decompress(raw)), time.time())
+                if new:
+                    new["tag"] = tag
         except Exception:
             return 503, b""
         # An older, slower request cannot replace a newer board.

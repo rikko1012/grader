@@ -55,7 +55,11 @@ import dota_offer_trace as trace
 CAPTURE_EVERY = 60          # s: check for a new saved PrizePicks board (the web reader saves one every 2 min)
 UD_EVERY = 300              # s: one Underdog read (dota_underdog.REFRESH)
 PASS_EVERY = 300            # s: one forecast pass
-PASS_TIMEOUT = 30 * 60      # s: a pass still running after this is stopped (counted)
+PASS_TIMEOUT = 25 * 60      # s: a pass still running after this is stopped (counted). It was 30 min: see FIT_FRESH
+PASS_WAIT = 10 * 60         # s: a pass waits this long for its turn behind another helper job (membudget.take_turn); then it may
+                            # start beside it when there is clearly room, else the learning cycle ends for it
+FIT_FRESH = 10 * 60         # s: a fit starts only this soon after a finished pass. Members stop seeing Dota estimates 2,400 s after the
+                            # last one (esports_stale): 600 + a fit stopped at 1,500 + one worker turn + the next pass stay below that
 FIT_EVERY = 6 * 3600        # s: refit the engine
 FIT_RETRY_S = 30 * 60       # s: wait after a memory-refused fit; after a failed / killed one, doubling per failure up to FIT_EVERY
 MAPS_EVERY = 30 * 60        # s: reload the DLTV maps (cached copy otherwise)
@@ -918,6 +922,11 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
                 due = False                     # retried after the backoff, not every pass
                 st['fit_backoff'] = {'failures': fs.get('failures'), 'reason': fs.get('reason'), 'wait_s': wait}
         listed, now = _listed(st, now_fn)
+        if due and listed and now_fn is None and bundle is not None and bundle.get('model_version') == version:
+            ok = (_read_json(cap.journal_dir() / 'pass_status.json') or {}).get('ok_at')
+            if ok and time.time() - _ts(ok).timestamp() > FIT_FRESH:
+                due = False                     # late pass: the listed offers first, the fit in the pass right after this one
+                st['fit_after_next_pass'] = True
         trace.begin(st, listed)
         if not listed and not due:
             st['idle'] = True                   # nothing listed and no fit due: the maps are not even loaded
@@ -1278,6 +1287,32 @@ def _c2_enabled():
 
 # ------------------------------------------------------------------------------------------------------------ worker loop
 
+_TURN = {'turn': None}          # the helper-job turn the running child holds (membudget): released when the child is gone
+
+
+def _take_turn(name, reserve, **kw):
+    import membudget
+    _end_turn()
+    _TURN['turn'] = membudget.take_turn(name, reserve, **kw)
+    return _TURN['turn']
+
+
+def _end_turn(outcome=None):
+    turn, _TURN['turn'] = _TURN['turn'], None
+    if turn is not None:
+        turn.outcome = outcome or turn.outcome
+        turn.release()
+
+
+def _turn_popen():
+    return _TURN['turn'].popen() if _TURN['turn'] is not None else {}
+
+
+def _turn_child(child):
+    if _TURN['turn'] is not None and getattr(child, 'pid', None):
+        _TURN['turn'].child(child.pid)
+
+
 def _spawn_pass():
     cmd = [sys.executable, '-m', 'dota_forecast_worker', 'pass']
     if os.name == 'posix' and shutil.which('nice'):
@@ -1288,7 +1323,7 @@ def _spawn_pass():
         log.replace(log.with_suffix('.log.1'))
     fh = open(log, 'ab')
     try:
-        return subprocess.Popen(cmd, cwd=str(BASE), stdout=subprocess.DEVNULL, stderr=fh, env=_child_env(),
+        return subprocess.Popen(cmd, cwd=str(BASE), stdout=subprocess.DEVNULL, stderr=fh, env=_child_env(), **_turn_popen(),
                                 creationflags=getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0) if os.name == 'nt' else 0)
     finally:
         fh.close()
@@ -1398,6 +1433,7 @@ def main(sleep=time.sleep, loops=None, clock=time.time, spawn=None, getppid=os.g
                     worker['last_pass_exit'] = child.returncode
                     if child.returncode != 0 and _mark_fit_interrupted(f'pass_exit_{child.returncode}'):
                         worker['fit_interrupted'] = worker.get('fit_interrupted', 0) + 1
+                _end_turn(f'exit {child.returncode}' if child.returncode else None)
                 child, child_kind = None, 'pass'
             if child is not None and now - child_at > (_c2_fit_timeout() if child_kind == 'c2fit' else PASS_TIMEOUT):
                 child.kill()
@@ -1412,20 +1448,27 @@ def main(sleep=time.sleep, loops=None, clock=time.time, spawn=None, getppid=os.g
                     worker['pass_timeouts'] += 1
                     if _mark_fit_interrupted('pass_timeout_kill'):
                         worker['fit_interrupted'] = worker.get('fit_interrupted', 0) + 1
+                _end_turn('stopped: too long')
                 child, child_kind = None, 'pass'
             if child is None and now - last_pass >= PASS_EVERY:
                 try:
                     adm = admission(PASS_RESERVE_MB)
-                    if adm['allowed']:
+                    turn = _take_turn('dota-pass', PASS_RESERVE_MB, max_wait_s=PASS_WAIT, urgent=True)
+                    if adm['allowed'] and turn is not None:
                         child, child_at, last_pass = spawn(), now, now
                         worker['passes'] += 1
                         pass_pending = False
-                    else:
-                        worker['pass_refused'] += 1
-                        last_pass = now
+                        _turn_child(child)
+                        if child is None:
+                            _end_turn('not started')
+                    else:                               # no room, or another helper job's turn: asked again on the next worker turn
+                        _end_turn('no room')
+                        worker['pass_refused' if not adm['allowed'] else 'pass_waited'] = \
+                            worker.get('pass_refused' if not adm['allowed'] else 'pass_waited', 0) + 1
                         pass_pending = True
                     worker['admission'] = adm
                 except Exception as e:
+                    _end_turn('not started')
                     worker['spawn_error'] = cap.safe_error(e)
                     last_pass = now
             if child is None and not pass_pending and _c2_enabled():
@@ -1433,7 +1476,9 @@ def main(sleep=time.sleep, loops=None, clock=time.time, spawn=None, getppid=os.g
                     started = _c2_maybe_spawn(worker, spawn_c2)
                     if started is not None:
                         child, child_at, child_kind = started, now, 'c2fit'
+                        _turn_child(child)
                 except Exception as e:
+                    _end_turn('not started')
                     worker['c2_spawn_error'] = cap.safe_error(e)
             try:
                 _write_json(cap.journal_dir() / 'status.json', status_doc(capture, worker))
@@ -1454,6 +1499,7 @@ def main(sleep=time.sleep, loops=None, clock=time.time, spawn=None, getppid=os.g
                 except Exception:
                     pass
                 _c2_mark('worker_exit')
+        _end_turn('worker ended')
         unlock(lock)
     return worker
 
@@ -1486,6 +1532,9 @@ def _c2_maybe_spawn(worker, spawn_c2=None):
     worker['c2_admission'] = adm
     if not adm['allowed']:
         worker['c2_fit_refused'] = worker.get('c2_fit_refused', 0) + 1
+        return None
+    if _take_turn('dota-c2-fit', dota_cohort2.FIT_RESERVE_MB, max_wait_s=3600) is None:
+        worker['c2_fit_waited'] = worker.get('c2_fit_waited', 0) + 1
         return None
     worker['c2_fit_spawns'] = worker.get('c2_fit_spawns', 0) + 1     # spawns, not fits: outcomes are in c2_fit_daily.json
     dota_cohort2.count('spawned')
