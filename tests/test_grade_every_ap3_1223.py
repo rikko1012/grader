@@ -205,3 +205,29 @@ def test_the_input_is_never_changed_and_a_graded_copy_is_never_graded_twice():
         keep = json.dumps(r)
         g.view(r, None, NOW)
         assert json.dumps(r) == keep
+
+
+# --------------------------------------------------------------------------------------------- found by the check of the built code
+def test_a_college_board_read_again_keeps_its_chances():
+    """The test above looks at the input only. A graded row that comes back in (a saved board, a copied row) was drawn in twice."""
+    rows = [row(1, sport="cbb", app="prizepicks", scout=own(.8, "A+")),
+            row(2, sport="cbb", app="underdog", player="p2", under=None, scout=own(.62, "A-"))]
+    first = read(g.board_body("cbb", body(*rows, sport="cbb")))
+    again = {k: g.view(r)["scout"] for k, r in first.items()}
+    for k, r in first.items():
+        assert {x: again[k][x] for x in ("p_side", "p_over", "grade", "units")} == {x: r["scout"][x] for x in ("p_side", "p_over", "grade", "units")}
+    assert first["o1"]["scout"]["p_side"] == pytest.approx(.544933, abs=1e-6)
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_the_lower_line_is_never_less_likely_to_go_over(held):
+    """One-sided lines are drawn to what they pay, two-sided ones to even: Over 16.5 read 47.2% beside Over 17.5 at 48.1%."""
+    low = {"p_over": .50, "p_under": .50, "hold": {"short": "No clear side"}} if held else own(.50, "Lean")
+    out = scout(row(1, sport="cbb", app="underdog", line=16.5, under=None, scout=low),
+                row(2, sport="cbb", app="prizepicks", line=17.5, scout=own(.55, "Lean", "under")), sport="cbb")
+    assert out["o1"]["p_over"] >= out["o2"]["p_over"] - 1e-6
+    g.reset()                                                              # and a higher one never likelier
+    high = own(.60, "B+")
+    out = scout(row(1, sport="cbb", app="underdog", line=18.5, over=.7, under=None, scout=high),
+                row(2, sport="cbb", app="prizepicks", line=17.5, scout=own(.62, "A-")), sport="cbb")
+    assert out["o1"]["p_over"] <= out["o2"]["p_over"] + 1e-6
