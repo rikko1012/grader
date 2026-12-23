@@ -180,12 +180,17 @@
      for(const x of [o,m,t,r.state,...offered.map(sd=>o[sd])])if(x.expires_at!=null)end=Math.min(end,Date.parse(x.expires_at));
      if(now<end)return end;
    }
+   // cards-1222: on a phone the open card covers the whole board. A price that runs out behind it is taken off the board as the card
+   // closes, before the board is drawn again, not underneath the member's card. The card checks its own line itself.
+   const covered=()=>W.scoutFast===true&&W.scoutCardsReady!==false&&env.cardOpen?.()===true&&!matchMedia('(min-width:1101px)').matches;
+   if(W.scoutFast===true&&$('hub-card')&&typeof MutationObserver!=='undefined')
+     new MutationObserver(()=>{if(resumeExchange&&!covered())refreshQuotes();}).observe($('hub-card'),{attributes:true,attributeFilter:['hidden']});
    function expireExchanges(until,now){
      env.noteDeadline?.(until);
      if(until>=nextExchange)return;
      nextExchange=until;clearTimeout(exchangeTimer);
      exchangeTimer=setTimeout(()=>{
-       nextExchange=Infinity;resumeExchange=document.hidden;
+       nextExchange=Infinity;resumeExchange=document.hidden||covered();
        if(!resumeExchange&&H.section==='board')refresh();
      },Math.max(250,until-now+1));
    }
@@ -1701,7 +1706,8 @@
    // Holding the page open cannot keep quoting an expired price. Never refresh a hidden tab.
    function refreshQuotes(){
      if(document.hidden||H.section!=='board')return;
-     if(resumeExchange||nextExchange<=C.serverNow()){
+     if(covered()&&nextExchange<=C.serverNow())resumeExchange=true;
+     if(!covered()&&(resumeExchange||nextExchange<=C.serverNow())){
        clearTimeout(exchangeTimer);nextExchange=Infinity;resumeExchange=false;refresh();return;
      }
      if(['players','defense'].includes(pane)&&H.view!=='games'){
@@ -1710,7 +1716,7 @@
        return;
      }
      if((pane==='board'&&quickExpiry<=C.serverNow()+16)||H.view==='games'||f.team||f.match||f.book||f.model||f.agree||['book','team','residual'].includes(f.order)||
-        ['form','gaps','community','signals'].includes(pane))refresh();
+        ['form','gaps','community','signals'].includes(pane)){if(covered())resumeExchange=true;else refresh();}
    }
    document.addEventListener('visibilitychange',refreshQuotes);
    setInterval(refreshQuotes,15000);

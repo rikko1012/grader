@@ -53,6 +53,8 @@ MUTE = "window.addEventListener('scout-card-ask',e=>e.stopImmediatePropagation()
 
 @pytest.mark.parametrize("sport", ["cs2", "nba"])
 def test_the_research_leaves_with_the_tap_once_and_back_returns_to_the_place(page, monkeypatch, sport):
+    """without early cards (they read and send for every sport, test_cards_ready_1222_browser.py and the test below)"""
+    monkeypatch.setenv("SCOUT_CARDS_READY", "0")
     p = page
     seen = {}
     for early in (False, True):
@@ -93,6 +95,32 @@ def test_the_research_leaves_with_the_tap_once_and_back_returns_to_the_place(pag
         assert seen[True][2] < 0 < seen[False][2], seen        # it left before the card's own answer was back; it waited for it before
     else:
         assert seen[True][2] > 0 and seen[False][2] > 0, seen  # the other sports ask as before: leaving early gained them nothing
+
+
+@pytest.mark.parametrize("sport", ["cs2", "nba"])
+def test_a_card_nobody_read_ahead_sends_its_line_and_its_research_together_once(page, sport):
+    """early cards on, but none was read ahead (a phone that saves data here; every desktop): both answers are asked for at the tap"""
+    p, reads, errs = page, [], []
+    q = p.context.new_page()
+    q.phone = p.phone
+    q.add_init_script("Object.defineProperty(navigator,'connection',{value:{saveData:true},configurable:true})")
+    q.on("pageerror", lambda e: errs.append(str(e)))
+    q.on("request", lambda r: reads.append(r.url))
+    q.goto(p.url0.replace("sport=cs2", "sport=" + sport))
+    q.wait_for_selector(f"#hub-rows tr[data-record^='{sport}|']", state="attached", timeout=60000)
+    q.wait_for_timeout(2500)
+    cards = lambda: [u for u in reads if "/api/upgrade/line" in u or "/api/upgrade/player-research" in u]
+    assert not cards(), cards()
+    row = q.locator("#hub-rows tr[data-record]").first
+    rid = row.get_attribute("data-record").split("|", 2)[2]
+    _press(q, row.locator(".h-c-player").first)
+    q.wait_for_function("performance.getEntriesByType('resource').some(e=>e.name.includes('player-research')&&e.responseEnd>0)", timeout=30000)
+    q.wait_for_timeout(1500)
+    got = cards()
+    assert len(got) == 2 and all(rid in unquote(u) for u in got), got
+    gap = q.evaluate("()=>{const f=t=>performance.getEntriesByType('resource').find(e=>e.name.includes(t));return f('player-research').startTime-f('/api/upgrade/line?').responseEnd}")
+    assert gap < 0 and not errs, (gap, errs)
+    q.close()
 
 
 def test_a_returning_open_asks_for_no_script_or_style_again(page, monkeypatch):

@@ -28,6 +28,10 @@ FIXTURE = r"""
 (() => {
   const original = window.fetch;
   window.reads = 0;
+  // cards-1222: the read leaves with the tap, beside the card's own, and the answer below is made from the card. It waits for that card,
+  // and is told before the card is first drawn (this observer is the page's first), so what it puts on the card is there from the start.
+  const waiting = [], cardOf = id => { const h = document.querySelector('#hub-detail > .h-card-head')?.__v3Card; return h?.doc && String(h.doc.record.offer.offer_id) === id ? h : null; };
+  new MutationObserver(() => { for (const w of waiting.slice()) if (cardOf(w.id)) { waiting.splice(waiting.indexOf(w), 1); w.done(); } }).observe(document, {childList: true, subtree: true});
   window.fetch = async function(input,...rest) {
     const url = new URL(input.url || input, location.href);
     if (url.pathname.endsWith('/api/upgrade/team-odds') && url.searchParams.get('sport')==='soccer' && window.qaCase!=='details') {
@@ -35,15 +39,8 @@ FIXTURE = r"""
     }
     if (!url.pathname.endsWith('/api/upgrade/player-research')) return original.call(this,input,...rest);
     ++window.reads;
-    /* a CS2 card asks with the tap (speed-1222), before it is drawn; this answer is made from the drawn card, so it waits for it */
-    const card = () => document.querySelector('#hub-detail > .h-card-head')?.__v3Card;
-    const mounted = () => String(card()?.doc?.record?.offer?.offer_id) === url.searchParams.get('id');
-    if (!mounted()) await new Promise((done, fail) => {
-      const watch = new MutationObserver(() => { if (mounted()) { watch.disconnect(); done(); } });
-      watch.observe(document.querySelector('#hub-detail'), {childList: true, subtree: true});
-      setTimeout(() => { watch.disconnect(); fail(Error('wrong query')); }, 8000);
-    });
-    const h = card();
+    if (!cardOf(url.searchParams.get('id'))) await new Promise(done => waiting.push({id: url.searchParams.get('id'), done}));
+    const h = document.querySelector('#hub-detail > .h-card-head').__v3Card;
     const r = h.doc.record, line = +r.offer.line;
     if (url.searchParams.get('id')!==String(r.offer.offer_id)||url.searchParams.get('book')!==r.offer.platform||url.searchParams.get('sport')!==r.sport) throw Error('wrong query');
     h.member = 'fixture-account';

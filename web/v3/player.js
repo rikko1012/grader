@@ -60,7 +60,7 @@
     /* ct-1204: hover prefetches add docs while a card is open - the open card's doc is never the one dropped, and a doc for a card
        that is not on screen repaints nothing */
     var box = document.getElementById('hub-detail'), open = box && box.dataset.id;
-    while (ORDER.length > 24) {
+    while (ORDER.length > 48) {                /* cards-1222: the cards read ahead on a phone, and the last ones opened */
       var i = ORDER[0] === open ? 1 : 0;
       delete DOCS[ORDER.splice(i, 1)[0]];
     }
@@ -150,9 +150,149 @@
   }
   var HM_WAIT = 4000;     /* the card waits at most this long for the HLTV totals; later, they fill the same doc for the next repaint */
   var nativeFetch = window.fetch;
+  /* ---------------------------------------------------------------- cards-1222: a card's answers, held before the tap (owner 2026-12-22:
+     "everything should be ready soon as it loads"). One entry per address (the card's line, its research, a CS2 card's maps and series),
+     filled by upgrade.js cardsAhead (one answer for several cards, or one read) or by the read that leaves beside the card's own.
+     Whoever asks for that address next is given the held answer, or waits for the one on its way: every check the asker makes on an
+     answer (record, revision, HLTV only, identity) runs on it as on any other. An answer older than KEEP_MS, or whose board row is not
+     the same any more (good), is dropped and the address is read as always. Only good answers are held; nothing is sent from here on
+     its own, nothing is counted as an open, and the store lives in this page only. */
+  var HELD = {}, HELD_ORDER = [], KEEP_MS = 45000, PATIENCE_MS = 400;
+  function heldAt(url) {
+    var e = HELD[url];
+    if (!e) return null;
+    var old = e.ans ? Date.now() - e.ans.at : e.bad ? Date.now() - e.bad.at + KEEP_MS - 10000 : 0;      /* a failed answer waits 10 s for its card */
+    if (old >= 0 && old < KEEP_MS && (!e.good || e.good())) return e;
+    delete HELD[url];
+    return null;
+  }
+  /* p -> {doc, at (this page's clock when it landed), date, served (the server's clocks, ms)} or null. many: one answer for several cards */
+  function hold(url, p, good, many, once) {
+    var had = heldAt(url), keep = had && had.ans ? had : null;    /* a renewal: the copy in hand stays until the next one has landed */
+    var e = {ans: null, good: good || null, many: !!many, done: null};
+    if (!keep) HELD[url] = e;
+    if (HELD_ORDER.indexOf(url) < 0) HELD_ORDER.push(url);
+    while (HELD_ORDER.length > 200) delete HELD[HELD_ORDER.shift()];
+    e.done = Promise.resolve(p).then(function (a) {
+      if (a && a.doc) { e.text = JSON.stringify(a.doc); e.ans = a; if (keep && (HELD[url] === keep || !HELD[url])) HELD[url] = e; return a; }
+      e.bad = (a && a.bad) || null;
+      if (e.bad) e.bad.at = Date.now();
+      if (HELD[url] === e && !(once && e.bad)) delete HELD[url];      /* once: the card this read left with is told it failed, and nobody after it */
+      return null;
+    }, function () { if (HELD[url] === e) delete HELD[url]; return null; });
+    return e.done;
+  }
+  /* the answer as the asker would have had it: its own copy of the document, stamped with the age it has here */
+  function reply(e) {
+    var a = e.ans, text = e.text, h = {'Content-Type': 'application/json'}, now = Date.now();
+    if (a.date) h.Date = new Date(a.date).toUTCString();      /* with scoutAt below: the page sets its clock by when this landed, not by when it is used */
+    if (a.served) h['X-Served-At'] = new Date(a.served + now - a.at).toISOString();
+    var r = new Response(text, {status: 200, headers: h});
+    r.scoutAt = a.at;
+    try { Object.defineProperty(r, 'json', {value: function () { return Promise.resolve().then(function () { return JSON.parse(text); }); }}); } catch (x) { /* a plain Response */ }
+    return r;
+  }
+  function failed(bad) { return new Response(bad.text, {status: bad.status, headers: bad.headers}); }
+  /* null = nothing held for this address: read it */
+  function fromHeld(url, init) {
+    if (typeof url !== 'string' || (init && init.method && String(init.method).toUpperCase() !== 'GET')) return null;
+    var e = heldAt(url), signal = init && init.signal;
+    if (!e) return null;
+    if (e.ans) return Promise.resolve(reply(e));
+    if (e.bad) { delete HELD[url]; return e.bad.error ? Promise.reject(e.bad.error) : Promise.resolve(failed(e.bad)); }
+    return new Promise(function (done, fail) {
+      var alone = false, timer = 0;
+      function own() {
+        if (alone) return;
+        alone = true; clearTimeout(timer);
+        nativeFetch.call(window, url, init).then(done, function (x) { e.done.then(function (a) { if (a && !(signal && signal.aborted)) done(reply(e)); else fail(x); }); });
+      }
+      if (signal) signal.addEventListener('abort', function () { clearTimeout(timer); alone = true; fail(new DOMException('Aborted', 'AbortError')); });
+      e.done.then(function (a) {
+        var same = !e.good || e.good();
+        if (!same || (!a && !e.bad)) { own(); return; }
+        clearTimeout(timer);
+        if (!a && HELD[url] === e) delete HELD[url];
+        if (alone) return;
+        if (a) done(reply(e));
+        else if (e.bad.error) fail(e.bad.error);                /* the one read failed: so does the asker's, never a second request for it */
+        else done(failed(e.bad));
+      });
+      if (e.many) timer = setTimeout(own, PATIENCE_MS);   /* a tap never waits long for an answer that carries other cards too */
+    });
+  }
+  /* this file's own reads, and the research read it hands to splits.js */
+  function cardFetch(url, init) { return (cardsOn() && fromHeld(url, init)) || nativeFetch.call(window, url, init); }
+  /* one read, kept for whoever asks next: resolves to the HTTP status (0 = no answer) */
+  function readAhead(url, good, low) {
+    var had = heldAt(url);
+    if (had && had.bad) delete HELD[url];                      /* a new tap or pass: asked again */
+    else if (had) return had.done.then(function (a) { return a ? 200 : 0; });
+    var st = 0, o = {credentials: 'same-origin', cache: 'no-store'}, ctl = typeof AbortController === 'function' ? new AbortController() : null, t = 0;
+    if (ctl) { o.signal = ctl.signal; t = setTimeout(function () { ctl.abort(); }, 15000); }
+    if (low) o.priority = 'low';
+    var over = function () { clearTimeout(t); };
+    var p = nativeFetch.call(window, url, o).then(function (res) {
+      st = res.status;
+      var at = Date.now();
+      return res.ok ? res.json().then(function (d) { return {doc: d, at: at, date: Date.parse(res.headers.get('Date') || ''), served: Date.parse(res.headers.get('X-Served-At') || '')}; })
+        : res.text().then(function (text) {
+          var h = {'Content-Type': 'application/json'};
+          ['Retry-After', 'Date'].forEach(function (n) { if (res.headers.get(n)) h[n] = res.headers.get(n); });
+          return {bad: {status: st, text: text, headers: h}};
+        });
+    }).catch(function (x) { return {bad: {error: x}}; });
+    p.then(over, over);
+    return hold(url, p, good, false, !low).then(function () { return st; });
+  }
+  var L_URL = '/api/upgrade/';
+  function lineUrl(r) { return L_URL + 'line?' + (r.sport === 'cs2' ? '' : 'sport=' + r.sport + '&') + 'book=' + encodeURIComponent(r.offer.platform) + '&id=' + encodeURIComponent(r.offer.offer_id); }
+  /* the same address splits.js asks for, under the same condition (every part of the identity is known) */
+  function researchUrl(r) {
+    var ids = [r.sport, r.offer.platform, r.offer.offer_id, r.offer.revision, r.market.stat, r.market.period, r.player.key, r.event.id];
+    if (!ids.every(function (v) { return v != null && v !== ''; })) return null;
+    return L_URL + 'player-research?' + new URLSearchParams({sport: r.sport, book: r.offer.platform, id: r.offer.offer_id, rev: r.offer.revision});
+  }
+  var CARDS_ON = window.scoutFast === true && typeof nativeFetch === 'function';
+  /* the one switch (upgrade.js cardsReady: features.cards_ready, sent false by SCOUT_CARDS_READY=0): off = every card built and read as before */
+  function cardsOn() { return CARDS_ON && window.scoutCardsReady !== false; }
+  if (CARDS_ON) window.scoutCards = V.cards = {      /* the shared page script knows the card files by this name only */
+    /* upgrade.js: several cards' answers on their way -> their addresses. p resolves to the batch document (or null) */
+    many: function (list, p) {
+      return Promise.all(list.map(function (x) {
+        var r = x.rec, main = r.sport === 'cs2' && MAIN[r.offer.platform];
+        var part = function (name) { return p.then(function (b) { var d = b && b.doc[name] && b.doc[name][x.item]; return d ? {doc: d, at: b.at, date: b.date, served: b.served} : null; }); };
+        var ru = researchUrl(r), all = [hold(lineUrl(r), part('cards'), x.good, true)];
+        if (ru) hold(ru, part('research'), x.good, true);
+        if (main && !HM[hmUrl(r)]) hold(hmUrl(r), part('maps'), null, true);
+        if (main && !TM[tmKey(r)]) hold(tmUrl(r), part('series'), null, true);
+        return all[0];
+      }));
+    },
+    one: function (r, good) {
+      var ru = researchUrl(r), line = readAhead(lineUrl(r), good, true);
+      return ru ? Promise.all([line, readAhead(ru, good, true)]).then(function (a) { return a[0] !== 200 ? a[0] : a[1] === 429 || a[1] === 503 ? a[1] : 200; }) : line;
+    },
+    /* the research leaves with the card's own read: the row already names the line and revision it is asked for */
+    beside: function (r, good) { var ru = researchUrl(r); if (ru) readAhead(ru, good); },
+    /* -> true when there was an early copy of the card to drop */
+    drop: function (r) { var u = lineUrl(r), ru = researchUrl(r); if (!HELD[u]) return false; delete HELD[u]; if (ru) delete HELD[ru]; return true; },
+    /* before a tap only where the server already holds the prices; the other sports' prices are read from Polymarket, and only for an
+       open card (team_odds.py) */
+    odds: function (sport) { if (/^(cs2|lol|nba|nfl|soccer|tennis)$/.test(sport)) toLoad(sport); },
+    /* CS2: the card's two club marks (faces.js knows them by the board's own list) */
+    pictures: function (r) {
+      if (r.sport !== 'cs2' || !V.duoPhoto) return;
+      [r.player.team, r.player.opponent].forEach(function (team) {
+        var f = team && V.duoPhoto('', team), src = f && f.logo;
+        if (src && !SEEN_PIC[src]) { SEEN_PIC[src] = new Image(); SEEN_PIC[src].decoding = 'async'; SEEN_PIC[src].src = src; }
+      });
+    }
+  };
+  var SEEN_PIC = {};
   if (typeof nativeFetch === 'function') {
     window.fetch = function (input, init) {
-      var p = nativeFetch.apply(this, arguments);
+      var p = (cardsOn() && fromHeld(input, init)) || nativeFetch.apply(this, arguments);
       try {
         var u = typeof input === 'string' ? input : (input && input.url) || '';
         var m = (init && init.method) || (input && typeof input === 'object' && input.method) || 'GET';
@@ -183,6 +323,7 @@
                 keep(d);
                 var out = new Response(JSON.stringify(d), {status: r.status, statusText: r.statusText, headers: r.headers});
                 try { Object.defineProperty(out, 'json', {value: function () { return Promise.resolve(d); }}); } catch (x) { /* a plain Response */ }
+                if (r.scoutAt) out.scoutAt = r.scoutAt;
                 return out;
               });
             }, function () { return r; });
@@ -221,7 +362,7 @@
     e = HM[u] = {state: 'loading', at: Date.now(), doc: null};
     HM_ORDER.push(u);
     while (HM_ORDER.length > 40) delete HM[HM_ORDER.shift()];
-    var f = typeof nativeFetch === 'function' ? nativeFetch : window.fetch;
+    var f = typeof nativeFetch === 'function' ? cardFetch : window.fetch;
     e.done = f.call(window, u, {credentials: 'same-origin'}).then(function (res) {
       if (!res.ok) throw new Error(String(res.status));
       return res.json();
@@ -241,7 +382,7 @@
     e = TM[key] = {state: 'loading', at: Date.now(), doc: null, url: u};
     TM_ORDER.push(key);
     while (TM_ORDER.length > 40) delete TM[TM_ORDER.shift()];
-    var f = typeof nativeFetch === 'function' ? nativeFetch : window.fetch;
+    var f = typeof nativeFetch === 'function' ? cardFetch : window.fetch;
     e.done = f.call(window, u, {credentials: 'same-origin'}).then(function (res) {
       if (!res.ok) throw new Error(String(res.status));
       return res.json();
@@ -1288,8 +1429,11 @@
     var picker = strip.parentElement.querySelector(':scope > .v3p-picker3');
     if (!picker || !strip.clientWidth) return;
     // Include space occupied by the picker itself, so it can disappear on resize.
-    var fits = strip.scrollWidth <= strip.clientWidth + picker.offsetWidth + 1;
-    if (fits === picker.hidden) { tabEdges3(strip); return; }
+    var at = strip.scrollLeft, wide = strip.scrollWidth, seen = strip.clientWidth;
+    var fits = wide <= seen + picker.offsetWidth + 1;
+    if (fits === picker.hidden) { afterChart(function () { edges3(strip, at > 1, wide - seen > at + 1); }); return; }
+    /* cards-1222: the picker only narrows the row, so its end is still out of sight: no second measure */
+    if (cardsOn() && !fits && !at) { afterChart(function () { picker.hidden = false; edges3(strip, false, true); }); return; }
     if (fits && picker.contains(document.activeElement)) {
       var selected = strip.querySelector('[aria-selected="true"]');
       if (selected) selected.focus({preventScroll: true});
@@ -1297,10 +1441,14 @@
     picker.hidden = fits;
     tabEdges3(strip);
   }
+  /* cards-1222: a new card's name, tab row and chart are all measured on one frame before it is drawn. The tab row's marks wait until the
+     chart has been measured too: what is written in between would have the whole page worked out once more. */
+  var chartQ = null;
+  function afterChart(fn) { if (chartQ) chartQ.push(fn); else fn(); }
+  function edges3(strip, prev, next) { strip.classList.toggle('v3p-can-prev', prev); strip.classList.toggle('v3p-can-next', next); }
   function tabEdges3(strip) {
     var at = strip.scrollLeft;
-    strip.classList.toggle('v3p-can-prev', at > 1);
-    strip.classList.toggle('v3p-can-next', strip.scrollWidth - strip.clientWidth > at + 1);
+    edges3(strip, at > 1, strip.scrollWidth - strip.clientWidth > at + 1);
   }
   function tabPicker3(tabs) {
     var strip = tabs.firstElementChild;
@@ -1326,7 +1474,7 @@
     });
     picker.__strip = strip;
     strip.addEventListener('scroll', function () { tabEdges3(strip); }, {passive: true});
-    fitTabPicker(strip);
+    if (!cardsOn()) fitTabPicker(strip);          /* cards-1222: measured with the tab in view, on the next frame (paint3) */
   }
   /* ui-qol-1216: a repaint that rebuilds the tab strip leaves it scrolled back at the start, so a tab past the edge (Stats, Ask on a
      phone) became active out of sight. The rebuilt strip goes back to where it was, then moves just far enough to show the active tab
@@ -1468,7 +1616,8 @@
   function fitName(h3) {
     if (!h3) return;
     var s = h3.style;
-    s.fontSize = ''; s.overflowWrap = '';
+    if (s.fontSize) s.fontSize = '';
+    if (s.overflowWrap) s.overflowWrap = '';
     if (h3.scrollWidth <= h3.clientWidth + 1) return;
     var px = Math.max(FIT_MIN, Math.min(FIT_MAX - 1, Math.floor(FIT_MAX * h3.clientWidth / h3.scrollWidth)));
     s.fontSize = px + 'px';
@@ -1483,6 +1632,11 @@
     // Vertical scroll and a member's own horizontal browsing stay untouched.
     var strip = document.querySelector('#hub-detail > .v3p-tabs3 > .v3p-tabs3__in');
     if (strip) fitTabPicker(strip);
+    if (cardsOn() && strip && strip.firstElementChild) {
+      /* cards-1222: a new row opens on its first tab, which is in view: nothing to measure or move */
+      if (!strip.__fitWidth && strip.firstElementChild.getAttribute('aria-selected') === 'true') { strip.__fitWidth = -1; return; }
+      if (strip.__fitWidth === -1) { strip.__fitWidth = strip.clientWidth; return; }
+    }
     if (!strip || !strip.clientWidth || strip.__fitWidth === strip.clientWidth) return;
     strip.__fitWidth = strip.clientWidth;
     if (strip.scrollWidth <= strip.clientWidth) return;
@@ -2354,13 +2508,14 @@
     var cur = T3[id] || 'results', g = gameOf(r, doc);
     var study = null, panels = {}, side = sideOf(r, st);
     var focusedTab = box.contains(document.activeElement) && document.activeElement.getAttribute('data-v3p-tab');
+    var held = false;
     /* Only enhance the accepted header doc. Prefetches and a previous offer must never
        supply a player's comparisons. A failed extension cannot remove the base card. */
     if (head.__v3Card && doc && doc === head.__v3Card.doc && keyOf(r) === id) {
       if (V.splits) {
         try {
           study = V.splits.prepare({box: box, head: head, r: r, doc: doc, id: id, side: side, line: lineNum(r.offer.line),
-            source: series(doc), stat: stat3(r), period: per3(r), unit: unitOf(r, 2), fetch: nativeFetch,
+            source: series(doc), stat: stat3(r), period: per3(r), unit: unitOf(r, 2), fetch: cardsOn() ? cardFetch : nativeFetch,
             teamOdds: TO[r.sport], priceText: toText, selectedIndex: CHSEL[id],
             redraw: function (reset, showAll, selected) {
               if (reset) delete CHSEL[id];
@@ -2368,9 +2523,16 @@
               if (showAll) CHN[id] = 'all';
               schedule();
             }});
-          panels = V.splits.panels(study);
+          /* cards-1222: the research is already here (read ahead of the tap): it is in hand before this turn ends, so the card is built
+             once with it, not once without and once with. Once per card head; a late answer never holds the card (60 ms). */
+          /* the card refused this research, or could not have it: its Retry reads a new one, never the held one again */
+          if (study && study.researchState === 'error') { var refused = researchUrl(r); if (refused) delete HELD[refused]; }
+          var early = cardsOn() && study && study.researchState === 'loading' && !(performance.now() - head.__v3pHeld > 55) && researchUrl(r), ready = early && heldAt(early);
+          if (ready && ready.ans) { if (!head.__v3pHeld) { head.__v3pHeld = performance.now(); setTimeout(function () { if (head.isConnected && !box.querySelector(':scope > .v3p-tabs3')) schedule(); }, 60); } held = true; }
+          else panels = V.splits.panels(study);
         } catch (e) { study = null; }
       }
+      if (held) return null;
       if (V.playerExtras) {
         try {
           var extra = V.playerExtras({r: r, doc: doc, id: id, side: side, head: head,
@@ -2405,7 +2567,13 @@
     else drop(box, 'v3p-market-links');
     var tabs = put(box, 'v3p-tabs3', tabs3Html(box, r, cur, g, panels), aboveTabs);
     tabPicker3(tabs);
-    tabSeen3(tabs, strip0, left0);
+    if (cardsOn() && strip0 !== tabs.firstElementChild) {
+      /* cards-1222: the tab row is measured once, on the next frame before it is drawn, not in the middle of building the card */
+      requestAnimationFrame(function () { if (!tabs.isConnected || !tabs.firstElementChild) return; 
+        var now = tabs.firstElementChild;            /* its picker is fitted with the name (refit) */
+        if (left0 || now.firstElementChild.getAttribute('aria-selected') !== 'true') tabSeen3(tabs, strip0, left0);   /* the first tab is in view as it is */
+      });
+    } else tabSeen3(tabs, strip0, left0);
     if (focusedTab && strip0 !== tabs.firstElementChild) {
       var found = tabs.querySelector('[data-v3p-tab="' + focusedTab + '"]');
       if (found) found.focus({preventScroll: true});
@@ -2421,9 +2589,10 @@
       afterTabs.setAttribute('role', 'tabpanel');
       afterTabs.setAttribute('aria-label', tabs.querySelector('[data-v3p-tab="' + cur + '"]').textContent);
     } else drop(box, 'v3p-extra');
-    var snapshot = study && V.splits.capture(study);
+    var on = cardsOn(), fresh = on && !box.querySelector(':scope > .v3p-top2 .v3s-scroll');       /* a new card: no chart, table or focus of an earlier paint to keep */
+    var snapshot = study && (fresh ? {chartLeft: null, focus: null} : V.splits.capture(study));
     var anchor = put(box, 'v3p-top2', chart2Html(r, doc, st, id, study) + rolePanel(r, doc) + ev3Html(r, doc, st, id, true) + matchupPanel(doc), afterTabs);
-    if (study) V.splits.restore(study, snapshot);
+    if (study && !on) V.splits.restore(study, snapshot);
     var gh = prof3Html(r, doc) + opp3Html(r, doc);
     if (gh) { anchor = put(box, 'v3p-game3', gh, anchor); anchor.classList.toggle('is-inline', !g); } else drop(box, 'v3p-game3');
     if (cur === 'game') openFx(box);
@@ -2439,6 +2608,21 @@
       var th = mh ? tmhHtml(r, doc, id) : '';
       if (th) put(box, 'v3p-tmh', th, anchor); else drop(box, 'v3p-tmh');
     } else { drop(box, 'v3p-maps'); drop(box, 'v3p-tmh'); }
+    /* cards-1222: the chart is measured after every block is in (paint), so the page is laid out once for it, not once more for the rest.
+       A new card's chart is measured last on the next frame, before it is drawn, with the name and the tab row. */
+    return function () {
+      if (!study || !on) return;
+      if (!fresh) V.splits.restore(study, snapshot);
+      else {
+        if (!chartQ) chartQ = [];
+        requestAnimationFrame(function () {
+          var q = chartQ || []; chartQ = null;
+          if (box.isConnected && head.isConnected && box.dataset.id === id) try { V.splits.restore(study, snapshot); } catch (e) { /* the chart keeps its own width */ }
+          q.forEach(function (fn) { fn(); });
+          if (observer) observer.takeRecords();
+        });
+      }
+    };
   }
   function paint2(box, r, doc, st, id, head) {
     drop(box, 'v3p-tmh');
@@ -2457,6 +2641,8 @@
       if (th) put(box, 'v3p-tmh', th, anchor); else drop(box, 'v3p-tmh');
     } else { drop(box, 'v3p-maps'); drop(box, 'v3p-tmh'); }
   }
+  var STEP_MS = 150, tapAt = 0;        /* when the member last tapped (cards-1222) */
+  if (CARDS_ON) window.addEventListener('click', function () { tapAt = performance.now(); }, true);
   function paint() {
     var cur = current();
     if (!cur) { if (V.splits) V.splits.release(); return; }
@@ -2509,7 +2695,23 @@
     }
     var st = strip();
     box.classList.toggle('v3p-l2', L2); box.classList.toggle('v3p-l3', L3);
-    if (L3) paint3(box, r, doc, st, id, head);
+    /* cards-1222: a phone that has already spent STEP_MS on this tap shows the player, the line and the pick now, with the chart's place
+       held as while loading, and builds the rest right after. A quicker one goes straight to the finished card. Measured on an NBA card,
+       all answers in hand: 4x-slowed Chromium, first picture 5.0 s in one go, 2.4 s in two, finished at 5.0 / 5.1 s; WebKit at full
+       speed, finished at 659 ms in one go and 793 ms in two - so a quick phone does not take the extra step. */
+    if (L3 && cardsOn() && !head.__v3pStep && !box.querySelector(':scope > .v3p-tabs3')) {
+      head.__v3pStep = 1;
+      if (tapAt && performance.now() - tapAt > STEP_MS && performance.now() - tapAt < 8000) {
+        head.__v3pStep = 2; box.dataset.v3tab = 'results';
+        var lead1 = put(box, 'v3p-lead', matchHtml(r, doc) + metaHtml(r, doc), head);
+        put(box, 'v3p-top2', chart2Html(null, null, null, id), box.querySelector(':scope > #hub-decision') || lead1);
+        requestAnimationFrame(function () { setTimeout(function () { if (head.__v3pStep === 2) { head.__v3pStep = 3; schedule(); } }, 0); });
+      }
+      tapAt = 0;
+    }
+    if (head.__v3pStep === 2) return;
+    var chart3 = null;
+    if (L3) { chart3 = paint3(box, r, doc, st, id, head); if (!chart3) return; }     /* null: painted in full once its research is read (this same turn) */
     else if (L2) paint2(box, r, doc, st, id, head);
     else {
       var lead = put(box, 'v3p-lead', leadHtml(r, doc, st) + rolePanel(r, doc), head);
@@ -2532,6 +2734,7 @@
     /* nothing to add here (a view-only line, or the reason is already printed in the card): a phone shows no bar at all */
     box.querySelector(':scope > .v3p-dock').classList.toggle('is-view', LX && (!dockAdd || (dockAdd.disabled && !!box.querySelector(':scope > .v3p-dock .v3p-dock-why'))));
     watchAdd(box);
+    if (chart3) chart3();
     /* the hub repainted the whole card: keep the member where they were (a tab change keeps the tabs in view) */
     var tab = box.dataset.tab;
     if (keepTop !== null && keepView === box.dataset.v3tab && Math.abs(box.scrollTop - keepTop) > 0.5) {
@@ -2580,7 +2783,7 @@
   function schedule() {
     if (queued) return;
     queued = true;
-    Promise.resolve().then(function () { queued = false; try { paint(); } catch (e) { /* the hub's card stays as it is */ } });
+    Promise.resolve().then(function () { queued = false; try { paint(); if (cardsOn() && observer) observer.takeRecords(); /* cards-1222: its own blocks going in are not a reason to paint again */ } catch (e) { /* the hub's card stays as it is */ } });
   }
 
   /* ---------------------------------------------------------------- events: map picks, clear, slip */
@@ -2665,6 +2868,10 @@
     }
   }
   var observer = typeof MutationObserver === 'function' ? new MutationObserver(function (changes) {
+    /* cards-1222: a picture that has loaded (faces.js) changes nothing this file builds */
+    if (cardsOn()) changes = changes.filter(function (m) {
+      return m.removedNodes.length || ![].every.call(m.addedNodes, function (n) { return n.nodeName === 'IMG' && /(^|\s)v3f-/.test(n.className); });
+    });
     /* A draft range or an in-place game log sort does not change the chart.
        Replacing a sorted table here can reset the reader's scroll position. */
     if (changes.some(function (m) { return !m.target.closest || !m.target.closest('.v3s-modal,.v3s-log'); })) schedule();

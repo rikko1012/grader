@@ -2444,8 +2444,9 @@ export function mount(C) {
     if(model)model.restoreLine=restore;
     requestAnimationFrame(()=>{if(!model||model.restoreLine===restore)restore();});
   }
-  /* speed-1222: a CS2 card's research leaves with the tap (the slow one, 0.4-0.9 s; the other sports gained nothing) */
-  const askWithTap=r=>{if(r.sport==='cs2'&&FAST)document.dispatchEvent(new CustomEvent('scout-card-ask',{detail:{record:r}}));};
+  /* speed-1222: a CS2 card's research leaves with the tap (the slow one, 0.4-0.9 s). With early cards on (C.cardsReady) every sport's
+     research already leaves beside the card's own read (upgrade.js researchShared), so this is the way only when they are off. */
+  const askWithTap=r=>{if(r.sport==='cs2'&&FAST&&!C.cardsReady?.())document.dispatchEvent(new CustomEvent('scout-card-ask',{detail:{record:r}}));};
   async function selectDetail(id) {
     const r=rec(id), parent=rec(H.expanded);
     if(!r||!parent||!(C.siblings(parent).some(x=>key(x)===id)||H.cardRecs?.has(id)))return;
@@ -5135,13 +5136,14 @@ export function mount(C) {
   $('u-hub').addEventListener('change',e=>{if(e.target.id==='hub-card-line'&&rec(e.target.value))selectDetail(e.target.value);});
   $('u-hub').addEventListener('submit',e=>{if(e.target.id==='hub-ask'){e.preventDefault();genieAsk();}});
   $('u-hub').addEventListener('input',e=>{if(e.target.id==='hub-ask-q')G.q=e.target.value;});
-  /* ct-1204 (card speed): read a CS2 row's card before the click lands - after a short mouse hover over the row, and on a press of
+  /* ct-1204 (card speed): read a row's card before the click lands - after a short mouse hover over the row, and on a press of
      the control that opens it (a touch press 60 ms long with no scroll, a mouse button down). C.researchDoc shares one read per card,
      so the click reuses it. Presses on the row's other controls (star, ladder, add) and scrolls read nothing. */
   {
     let hoverT=null,pressT=null,press=null;
     const preId=e=>{const t=e.target?.closest?.('#hub-rows [data-hub]');return t&&t.dataset.hub==='expand'?t.closest('tr[data-record]')?.dataset.record:null;};
-    const pre=id=>{const r=id&&rec(id);if(!r||r.sport!=='cs2'||!r.offer?.offer_id)return;try{C.researchDoc(r).catch(()=>{});}catch(x){/* never in the way */}};
+    const pre=id=>{const r=id&&rec(id);if(!r||!r.offer?.offer_id||r.sport!=='cs2'&&!(C.cardsReady?.()&&!r.comparison_only&&!r.exchange_only))return;   /* cards-1222: every sport */
+      try{C.researchDoc(r).catch(()=>{});}catch(x){/* never in the way */}};
     const unpress=()=>{clearTimeout(pressT);press=null;};
     document.addEventListener('pointerover',e=>{if(e.pointerType!=='mouse')return;const id=preId(e);clearTimeout(hoverT);if(id)hoverT=setTimeout(()=>pre(id),120);},{passive:true});
     document.addEventListener('pointerdown',e=>{const id=preId(e);unpress();if(!id)return;
@@ -5150,6 +5152,54 @@ export function mount(C) {
     document.addEventListener('pointermove',e=>{if(press&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>8)unpress();},{passive:true});
     document.addEventListener('pointercancel',unpress,{passive:true});
     document.addEventListener('scroll',unpress,{passive:true,capture:true});
+  }
+  /* cards-1222 (owner 2026-12-22, from a phone: "everything should be ready soon as it loads"): once the board has stood still, the
+     cards on screen are read, then the next few below, then whatever a scroll stops on (C.cardsAhead: one shared answer for several
+     cards). It waits while the member scrolls, touches, or has a card, a sheet or another page open, and stops when the page is
+     hidden, the phone saves data, or the server is busy. Phones and tablets; a desktop keeps its hover. Never an open or a view. */
+  {
+    C.cardsRow?.(rec);
+    const NEXT_N=4, RENEW=38000, AWAY=180000;
+    let timer=0,running=false,down=false,moved=0,touched=Date.now(),tries=0;
+    const line=navigator.connection,saver=()=>!!line&&(line.saveData===true||/^(slow-)?2g$/.test(line.effectiveType||''));
+    const free=()=>!document.hidden&&!down&&!DESKTOP.matches&&isOpen()&&H.section==='board'&&H.view!=='games'&&!cardOpen()&&!openPop()&&
+      performance.now()-moved>300&&!document.querySelector('dialog[open]')&&!saver()&&C.cardsReady?.()===true;
+    const arm=ms=>{clearTimeout(timer);timer=setTimeout(pass,ms);};
+    const idle=()=>new Promise(done=>window.requestIdleCallback?requestIdleCallback(done,{timeout:1500}):setTimeout(done,150));
+    const near=()=>{
+      const on=[],next=[],end=innerHeight;
+      for(const tr of $('hub-rows').querySelectorAll('tr[data-record]')){
+        const b=tr.getBoundingClientRect();if(!b.height||b.bottom<=0)continue;
+        const r=rec(tr.querySelector('.h-player')?.dataset.id);if(!r?.offer?.offer_id||r.comparison_only||r.exchange_only)continue;
+        if(b.top<end)on.push(r);else if(next.push(r)>=NEXT_N)break;
+      }
+      return {on,next};
+    };
+    async function pass(){
+      if(running){arm(700);return;}running=true;
+      let how='stop',on=[];
+      try{
+        await idle();
+        if(free()){
+          let next;({on,next}=near());
+          how=on.length?await C.cardsAhead(on,free,Date.now()-touched<AWAY?RENEW:0):'stop';
+          if((how==='ok'||how==='later')&&free()){await idle();if(free()){const also=await C.cardsAhead(next,free);how=also==='ok'?how:also;}}
+        }else if(++tries<8&&!document.hidden&&isOpen()&&H.section==='board'&&!cardOpen()&&C.cardsReady?.())arm(700);   /* only a moment too early */
+      }catch(e){how='stop';/* never in the way: a tap reads its own card */}
+      running=false;
+      /* the copies on screen are made again shortly before their time is up, while somebody is there to tap them */
+      if(how==='later')arm(2500);
+      else if(how==='ok'&&Date.now()-touched<AWAY){const ages=on.map(C.cardAge).filter(a=>a!=null);if(ages.length)arm(Math.max(3000,RENEW+100-Math.max(...ages)));}
+    }
+    const soon=()=>{tries=0;arm(running?700:450);};
+    const seen=new MutationObserver(soon);
+    seen.observe($('hub-rows'),{childList:true});
+    for(const id of ['hub-card','hub-board-section'])seen.observe($(id),{attributes:true,attributeFilter:['hidden']});
+    document.addEventListener('scroll',()=>{moved=performance.now();touched=Date.now();soon();},{passive:true,capture:true});
+    document.addEventListener('pointerdown',()=>{down=true;touched=Date.now();},{passive:true,capture:true});
+    for(const ev of ['pointerup','pointercancel','touchend','touchcancel'])document.addEventListener(ev,()=>{down=false;soon();},{passive:true,capture:true});
+    document.addEventListener('visibilitychange',()=>{down=false;if(document.hidden)clearTimeout(timer);else soon();});
+    soon();
   }
   document.addEventListener('pointerdown',e=>{if(isOpen()&&openPop()&&!e.target.closest('.h-pop-wrap,#hub-more,#hub-more-toggle'))togglePop(null);});
   let chartWidth=0;window.addEventListener('resize',()=>{const el=document.querySelector('#hub-detail [data-hub-chart]');if(el&&Math.abs(el.clientWidth-chartWidth)>24){chartWidth=el.clientWidth;drawChart();}});
