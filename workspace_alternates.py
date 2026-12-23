@@ -95,7 +95,8 @@ class Prop:
             return last[1]
         import workspace_newsports as wn
         row = self.row(["", 0.0, "demon", 1, ""])
-        games, base = wn._past_games(row, self.sport), wn._bare_record(row, self.sport)
+        games = wn._past_games(row, self.sport)
+        base = wn._bare_record(row, self.sport, games)
         reason, short = (("Past results at this stat and period.", "Research") if games else ("The app lists this line.", "Line only"))
         base["scout"].update(hold={"short": short, "reason": reason}, validation={"kind": "no_forecast", "label": short, "detail": reason})
         if self.lock:
@@ -144,7 +145,7 @@ def _log(row, rec):
             "scope": row["offer"]["scope"], "games": games} if games else None
 
 
-def add(sport, doc, records, index, props, now=None):
+def add(sport, doc, records, index, props, now=None, ends=None):
     """Put the sport's goblins and demons on the board being built -> (rows added, last time one can be taken, rows left out by reason)."""
     import workspace_newsports as wn
     now = time.time() if now is None else now
@@ -215,4 +216,6 @@ def add(sport, doc, records, index, props, now=None):
             props.setdefault(pk, []).append(k)
             n += 1
             until = max(until, end)
+            if ends is not None:
+                ends.append(end)
     return n, until, left

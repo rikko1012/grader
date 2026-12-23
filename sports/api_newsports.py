@@ -1,6 +1,8 @@
 """Member routes of the hidden new sports (ns-member-1). Thin: every answer is read from the persisted snapshot or the
 append-only settlement receipts by sports/new_sports/member.py; no request builds, fits or forecasts anything.
 Registered in sports/web.py ROUTES only while member.routes_on() (all switches off: these paths are unknown routes)."""
+import hashlib
+
 from .new_sports import member
 
 
@@ -38,11 +40,17 @@ def _with_alternates(req, sport, answer):
         return answer
     from scout_flags import pp_all_lines
     from .new_sports import alternates
+    if not pp_all_lines.on():
+        return answer
     try:
-        lines = alternates.panel(_root(), sport) if pp_all_lines.on() else None
+        lines = alternates.panel(_root(), sport)
     except Exception:
         lines = None                                    # the standard board never waits for them
-    return (200, b"".join((memoryview(answer[1])[:-1], b',"alternates":', lines, b"}"))) if lines else answer
+    # stamp: what this answer holds, so the caller knows an unchanged board without reading it again
+    h = hashlib.blake2b(answer[1], digest_size=12)
+    h.update(lines or b"")
+    return 200, b"".join((memoryview(answer[1])[:-1], *((b',"alternates":', lines) if lines else ()),
+                          b',"stamp":"', h.hexdigest().encode(), b'"}'))
 
 
 def validate(req):

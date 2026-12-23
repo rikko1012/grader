@@ -148,3 +148,22 @@ def test_700_readers_share_one_build(all_lines, monkeypatch):
     ts = [threading.Thread(target=one) for _ in range(60)]
     [t.start() for t in ts]; [t.join() for t in ts]
     assert len(out) == 720 and set(out) == {(200, 41)} and len(built) <= 3
+
+
+def test_an_unchanged_answer_is_not_built_or_graded_again_and_a_changed_or_expired_one_is(all_lines, monkeypatch):
+    o = offer(oid="pts", line=14.5)
+    publish(all_lines, monkeypatch, "wnba", [o])
+    monkeypatch.setenv(SW["wnba"], "1")
+    lay(all_lines, "wnba", [alt(o, "d1", 19.5)])
+    fresh(); grade_every.reset()
+
+    class Srv:
+        shared = staticmethod(lambda k, f, ttl=0: f())
+    a = wn.snapshot(Srv, "wnba"); body, at = a["body"], a["at"]
+    b = wn.snapshot(Srv, "wnba")
+    assert b is a and b["body"] is body and b["at"] >= at and len(a["stamp"]) == 24
+    lay(all_lines, "wnba", [alt(o, "d1", 20.5)])                       # the app moved the line: a new board at once
+    c = wn.snapshot(Srv, "wnba")
+    assert c is not a and {x["rec"]["offer"]["line"] for x in c["index"].values()} == {14.5, 20.5}
+    c["next_end"] = time.time() - 1                                    # one of its lines ran out: built again
+    assert wn.snapshot(Srv, "wnba") is not c

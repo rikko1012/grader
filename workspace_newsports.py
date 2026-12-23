@@ -362,7 +362,7 @@ def _history_reason(row, sport, fallback):
     return f"{n} usable {unit}{'' if n == 1 else 's'} {context}. The model needs {minimum}."
 
 
-def _bare_record(row, sport):
+def _bare_record(row, sport, games=None):
     """ns-all-lines-1212: an offer with no forecast, worded as main's ungraded rows (workspace_sports.no_forecast): "No forecast"
     / "Stat not graded" / "Line not graded". Point-only research cannot supply a chance, letter, stake or slip."""
     o, link = row["offer"], row.get("link") or {}
@@ -385,7 +385,7 @@ def _bare_record(row, sport):
     pending = (row.get("quote") or {}).get("missing_reason") == "refresh_pending"
     if pending and not remote.no_status_labels_on():
         reason, short = "The book just updated this line. The next analysis runs automatically.", "Updating"
-    games = _past_games(row, sport)
+    games = _past_games(row, sport) if games is None else games
     if pending and remote.no_status_labels_on():
         # fix-labels-1220 (NS-1): a quote not yet joined to this snapshot - possibly a line whose saved forecast still exists
         # (member.py ns-sweep-1212) - states what the row shows, never "Updating" and never "No forecast"; the quote keeps
@@ -733,6 +733,14 @@ def _build(srv, sport):
         raise remote.Down("stale snapshot")
     if "supplemental" in query:
         supplemental_books.observe(sport, doc)
+    # every-line-1223: the answer is asked for every 20 s and changes about once a minute. The same answer, with none of its lines
+    # started or expired since, is the same board: nothing is rebuilt, and nothing after it is graded again.
+    stamp, old = doc.get("stamp"), _SNAP.get(sport)
+    if (workspace_alternates.on() and isinstance(stamp, str) and old is not None and old.get("stamp") == stamp and now < old["next_end"]
+            and old["built_at"] == built):
+        old["at"] = now
+        return 200, old["body"]
+    ends = []
     records, index, props, left = [], {}, {}, {}
     open_until = 0
     shown, expired = {}, {}                  # per book: rows on the board / rows that aged out (newest observed_at)
@@ -759,12 +767,13 @@ def _build(srv, sport):
         if k in index:
             continue
         records.append(rec)
-        open_until = max(open_until, _tab_deadline(row))
+        ends.append(_tab_deadline(row))
+        open_until = max(open_until, ends[-1])
         index[k] = {"rec": rec, "row": row, "offer": row["offer"]}
         pk = (rec["event"]["id"], rec["player"]["key"], rec["market"]["stat"], rec["market"]["period"])
         props.setdefault(pk, []).append(k)
     # every-line-1223: PrizePicks' goblins and demons, after every row of the board itself
-    added, last, gone = workspace_alternates.add(sport, doc, records, index, props, now)
+    added, last, gone = workspace_alternates.add(sport, doc, records, index, props, now, ends)
     doc.pop("alternates", None)
     if added:
         shown["prizepicks"] = shown.get("prizepicks", 0) + added
@@ -799,7 +808,8 @@ def _build(srv, sport):
                     **({"research_weather": doc["research_weather"]} if sport == "cfb" and doc.get("research_weather") else {}),
                     **({"research_maps": doc["research_maps"]} if sport in ("valorant", "cod") and doc.get("research_maps") else {}),
                     **({"research_boxes": doc["research_boxes"]} if sport in ("wnba","cbb","nhl","mlb","cfb") and doc.get("research_boxes") else {}),
-                    "rows": len(records), "left": left, "open_until": open_until}
+                    "rows": len(records), "left": left, "open_until": open_until,
+                    "stamp": stamp, "next_end": min(ends) if ends else 0}
     return 200, body
 
 
