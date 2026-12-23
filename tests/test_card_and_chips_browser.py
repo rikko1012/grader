@@ -173,7 +173,7 @@ def check_why(w, sp, extra=False):
     text = w['member'].lower()
     for word in JARGON:
         assert not re.search(r'(?<![\w-])' + re.escape(word) + r'(?![\w-])', text), (word, w['member'])
-    if sp in ('nba', 'nfl') or (extra and w['key'] is None):   # letters held / an extra line with no letter: no grade, no dot at all
+    if sp in ('nba', 'nfl') or (extra and w['key'] is None):   # no model letter (held, or graded by ap-1 from prices / results): no used / not used marks
         assert w['dots'] == 0 and w['key'] is None, w
     else:
         assert w['key'] and 'Used in the grade' in w['key'] and 'Not used in the grade' in w['key'], w
@@ -182,6 +182,9 @@ def check_why(w, sp, extra=False):
         assert w['scout'][0]['used']
 
 
+# grade_every._basis: every way a chance is made has its own sentence
+MADE_FROM = (r'book prices? at this line, averaged|two-way prices? on this prop, fees taken out|chance at this line\.|against this line\.|'
+             r'weighed against what this line pays|read from what this line pays|sit right on this line|usual share of all lines')
 CARDS = [('cs2', None), ('lol', 'Guigo'), ('nba', 'Karl Anders'), ('nfl', 'Dee Route'), ('nfl', 'Sam Field')]
 
 
@@ -196,6 +199,9 @@ def test_every_sport_card_explains_the_prop_with_real_data(browser, rich, size):
             check_why(w, sp)
             facts = w['scout'] + w['for'] + w['risk'] + w['also']
             assert len(facts) >= 3, (sp, w)
+            if sp in ('nba', 'nfl'):       # ap-1: instead of the marks, the card says in one sentence what the grade was made from
+                made = p.locator('#hub-detail').inner_text()
+                assert re.search(MADE_FROM, made), made[:1500]
             assert all(t not in ('—', '') for t in w['tiles']), (sp, name, w['tiles'])     # L5 / L10 / L20 counted, never dashes with games on file
             for cls in ('h-history-summary', 'h-history-panel'):
                 assert p.locator(f'#hub-detail .{cls}').count() == 1

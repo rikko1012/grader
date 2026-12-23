@@ -2664,7 +2664,7 @@ export function mount(C) {
   function whyFacts(r) {
     /* os-3: a line with no pick (offer_fact not actionable) has no lean: its numbers are told for the model's own side */
     const nf=offFact(r), doc=H.detailDoc, s=r.scout, line=Number(r.offer.line), lean=nf?null:s.side||null, side=lean||nf?.model_side||H.histSide, Side=sideWord(side);
-    const graded=!!s.grade&&!s.hold&&!nf;     /* a grade exists: only then does a fact say whether it is used in it */
+    const graded=!!s.grade&&!s.hold&&!nf&&!s.ap;     /* a model letter: only then does a fact say whether it is used in it. ap-1 (s.ap): made from prices, own results or a held chance, so fixed marks would be untrue; the card's sentence above says what it was made from */
     const out={scout:[],for:[],risk:[],also:[],lvu:[]};
     const fact=(html,used,dir)=>({html,used:!!used&&graded,dir});
     const add=(html,dir=0,first=false)=>{const l=dir>0?out.for:dir<0?out.risk:out.also;l[first?'unshift':'push'](fact(html,false,dir));};
