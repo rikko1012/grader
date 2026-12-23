@@ -91,7 +91,7 @@
   }
   function end(panel) {                                               // the form is over: one of the two panels the server wrote takes its place
     clearTimeout(timer);
-    state('done');
+    state('done'); say('');                                           // the heading is read out instead
     $('#buy').hidden = true;
     for (const m of ['#in', '#bank']) $(m).hidden = m !== panel;
     scrollTo(0, 0);

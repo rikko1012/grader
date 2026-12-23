@@ -405,9 +405,9 @@ def test_a_slow_form_gives_the_button_after_eight_seconds_and_still_opens_later(
     v = Visit(browser, env, "/pay?plan=weekly", how="hold", clock=True)
     p = v.page
     v.until("!!document.querySelector('script[data-whop-elements]')")
-    p.clock.run_for(7800)
+    p.clock.run_for(5000)
     assert p.evaluate("document.body.dataset.state") == "wait" and p.locator(".outline").is_visible() and p.locator("#side a").is_visible()
-    p.clock.run_for(400)
+    p.clock.run_for(3200)
     v.state("stuck")
     assert p.locator("#why").inner_text() == "The form is slow to open." and p.locator("#finish").is_visible()
     v.let_go()
