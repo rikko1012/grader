@@ -2,7 +2,9 @@ name: Site watch
 # The half of the watch that runs on GitHub (scripts/site_watch_outside.py): looks at both services from outside, reads what the
 # watch inside the site says is wrong, opens one issue per problem (assigned to the owner, so GitHub mails them) and closes it when
 # it is over. It also starts the schedule keeper again when nobody runs it.
-# Started by the schedule keeper every 10 minutes. The push and the clock below are the second way in, for when the keeper is dead.
+# Started by the schedule keeper every 10 minutes. The rest below is the second way in, for when the keeper is dead: a push, GitHub's own
+# clock (hours apart in this repository), and the end of any of the other jobs. GitHub creates that last event only for runs that its clock
+# or a person started, never for those the keeper starts, so it adds nothing while the keeper lives. It always runs the code of main.
 # "Run workflow" with the box ticked sends one test message.
 # Off: repository variable SCOUT_SITE_WATCH=0 (this job), SCOUT_SITE_WATCH_REPAIR=0 (its repairs).
 on:
@@ -16,6 +18,9 @@ on:
     branches: [main]
   schedule:
     - cron: '*/15 * * * *'
+  workflow_run:
+    workflows: ["Schedule keeper", "Hard Rock odds collector", "Parallel sport history backfill", "Scout release validation"]
+    types: [completed]
 permissions:
   contents: read
   issues: write
