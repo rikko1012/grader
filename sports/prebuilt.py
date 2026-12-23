@@ -157,6 +157,48 @@ def index(name):
         return None
 
 
+WANTED_S = 6 * 3600          # a snapshot asked for in this time is kept built
+_ASKED = {}                  # name -> when this process last noted a request
+
+
+def on_demand():
+    """SPORTS_PREBUILT_ON_DEMAND (jobs-1223, default on): no snapshot is built while no page can ask for it. 0 = build
+    every snapshot on every run, as before."""
+    return os.environ.get("SPORTS_PREBUILT_ON_DEMAND", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _wanted_file(name):
+    return snap_dir() / name / "wanted"
+
+
+def _ask(name):
+    """A request asked for this snapshot: note it for the worker, at most one small file touch a minute."""
+    now = time.time()
+    if now - _ASKED.get(name, 0) < 60:
+        return
+    _ASKED[name] = now
+    try:
+        f = _wanted_file(name)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.touch()
+    except OSError:
+        pass
+
+
+def idle(name):
+    """True while nothing reads this snapshot: the member page /sports is off (SPORTS_UI, its only reader; live 12-23:
+    0 hits and 0 misses against 143-173 s of a heavy slot per run) and no request asked for it in WANTED_S. The first
+    request marks it wanted and the next run builds it again."""
+    if not on_demand() or os.environ.get("SPORTS_UI", "").strip().lower() not in ("", "0", "false", "no", "off"):
+        return False
+    try:
+        return time.time() - _wanted_file(name).stat().st_mtime > WANTED_S
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+
+
 def lookup(key):
     """web.cached's first step: the prebuilt value for this cache key, or MISS."""
     return lookup_why(key)[0]
@@ -170,6 +212,7 @@ def lookup_why(key):
     entry = _table().get(key[0])
     if entry is None:
         return MISS, "miss"
+    _ask(key[0])
     o = _read_tagged(_key_file(key[0], key))
     if o is None or o.get("key") != key:
         with _LOCK:
@@ -188,6 +231,10 @@ def state():
     out = {"enabled": _key() is not None, "stats": dict(STATS), "snapshots": {}, "keys_in_memory": len(_MEM)}
     for name, (target, refresh_s, max_age_s) in _table().items():
         i = index(name)
+        if idle(name):                                  # not kept built, so its age is not a fault (service alerts)
+            out.setdefault("idle", {})[name] = {"age_s": round(time.time() - i["built_at"], 1) if i else None,
+                                                "why": "no page reads it"}
+            continue
         out["snapshots"][name] = ({"age_s": round(time.time() - i["built_at"], 1), "keys": len(i["keys"]),
                                    "built_ms": i.get("built_ms"), "bytes": i.get("bytes"), "refresh_s": refresh_s,
                                    "max_age_s": max_age_s}
@@ -201,6 +248,9 @@ def build(names=None):
     rep = {}
     for name, (target, refresh_s, max_age_s) in _table().items():
         if names and name not in names:
+            continue
+        if not names and idle(name):                    # reported ok: the run's research pass still follows
+            rep[name] = {"ok": True, "idle": "no page reads it"}
             continue
         t0 = time.time()
         try:
