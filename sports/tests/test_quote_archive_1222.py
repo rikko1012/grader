@@ -256,3 +256,15 @@ def test_the_books_job_moves_finished_games_and_never_fails_on_it(monkeypatch, t
     assert worker._archive_books(budget)["state"] == "failed"
     monkeypatch.setenv("SPORTS_BOOK_ARCHIVE_1222", "0")
     assert worker._archive_books(budget) == {"state": "off"}
+
+
+def test_the_storage_report_does_not_charge_archived_prices_to_the_rows_left(db, tmp_path):
+    from sports import storage_report
+    play(db, games=("old",), reads=60)
+    finish(db)
+    play(db, games=("now",), reads=10, start="2026-12-30T01:00:00Z")
+    whole = tmp_path.joinpath("books.db").stat().st_size / 1e6
+    got = storage_report.report(tmp_path, now=at(80))
+    rows = got["dbs"]["books.db"]["quotes_24h"]
+    assert rows == len(tables(db)[0]) > 0 and "sports_book_archive" in got["dbs"]["books.db"]["rows"]
+    assert 0 < got["written_mb_24h"] <= whole - got["dbs"]["books.db"]["free_mb"] + .1

@@ -406,12 +406,10 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
     env = os.environ if env is None else env
     if env.get(ENV_FLAG) != "1":
         return {"job": RUNNER, "status": "disabled"}
-    from .. import disk_room
     from . import discover, forecast, identity, settle, shadow_population
     from .catalog import NEW_SPORTS
     root = Path(root)
     caps = _run_limits(root, env, store_caps_mb)
-    disk_room.fit_trials(root, env)
     t0 = clock()
     supplied = now is not None
     at = identity.instant(now) if supplied else datetime.now(timezone.utc)

@@ -96,7 +96,10 @@ def report(data_dir=None, now=None, cap_mb=None):
                 n = max(d["rows"]["sports_book_quotes"], 1)
                 new = con.execute("SELECT COUNT(*) FROM sports_book_quotes WHERE observed_at >= ?", (since,)).fetchone()[0]
                 d["quotes_24h"] = new
-                written_mb_24h += new * _db_bytes(con) / n / 1e6
+                # storage-room-1222: finished games' rows are in blocks, so the file size no longer belongs to the rows left
+                blocks = con.execute("SELECT COALESCE(SUM(LENGTH(body)), 0) FROM sports_book_archive").fetchone()[0] if (
+                    "sports_book_archive" in d["rows"]) else 0
+                written_mb_24h += new * max(0, _db_bytes(con) - (_free_bytes(con) + blocks if blocks else 0)) / n / 1e6
             out["dbs"][p.name] = d
         except sqlite3.Error as e:
             out["dbs"][p.name] = {"error": str(e)[:120]}

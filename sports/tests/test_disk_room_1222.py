@@ -1,12 +1,13 @@
 """storage-room-1222: store limits follow the real disk, stop at the free-space floor and go back to the fixed ones when off."""
+import os
 import sqlite3
 from collections import namedtuple
 from contextlib import closing
 
 import pytest
 
-from forecast_feedback import opportunity as op
-from sports import config, disk_room as dr
+from forecast_feedback import journal_room as jr, opportunity as op
+from sports import disk_room as dr
 from sports.new_sports import history_capacity as hc, shadow
 
 Usage = namedtuple("Usage", "total used free")
@@ -18,7 +19,6 @@ def limits(monkeypatch):
     for name in ("SPORTS_DISK_ROOM_1222", "SCOUT_TRIAL_JOURNAL_MB", "NS_RECEIPT_HEADROOM_1215", "SPORTS_CBB_HISTORY_ROOM"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(op, "CAP", 512 * dr.MIB)
-    monkeypatch.setattr(dr, "_set", None)
 
 
 def disk(monkeypatch, total, free):
@@ -32,17 +32,8 @@ def test_the_live_disk_gives_every_store_its_share(monkeypatch, tmp_path):
     caps = shadow._run_limits(tmp_path, {}, None)
     for store, share in (("forecasts", .12), ("settlements", .03), ("ledger", .02)):
         assert caps[store] == pytest.approx(share * 126_720, abs=1)
-    assert dr.fit_trials(tmp_path, {}) == op.CAP == pytest.approx(.02 * 126.72 * GB, abs=9)
     disk(monkeypatch, 300, 250)                                         # a bigger disk raises them by itself
     assert shadow._run_limits(tmp_path, {}, None)["forecasts"] == pytest.approx(.12 * 240_000, abs=1)
-
-
-def test_the_rewrite_room_of_the_largest_database_is_part_of_the_floor(monkeypatch, tmp_path):
-    disk(monkeypatch, 158.4, 101.6)
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
-    sizes = {tmp_path / "canonical.db": 17.5 * GB, tmp_path / "books.db": 9 * GB}
-    monkeypatch.setattr(dr, "_size", lambda p: sizes.get(p, 0))
-    assert dr.room(tmp_path / "new_sports") == (pytest.approx(61.6 * GB, abs=9), pytest.approx(118.4 * GB, abs=9))
 
 
 def test_a_limit_does_not_move_ahead_of_a_growing_store(monkeypatch, tmp_path):
@@ -79,9 +70,8 @@ def test_stores_that_all_fill_their_limits_never_use_the_floor(monkeypatch, tmp_
 def test_the_switch_a_bad_reading_and_a_size_set_by_hand(monkeypatch, tmp_path):
     disk(monkeypatch, 158.4, 101.6)
     off = {"SPORTS_DISK_ROOM_1222": "0"}
-    assert dr.room(tmp_path, off) == (0, 0) and dr.fit_trials(tmp_path, off) == 512 * dr.MIB
+    assert dr.room(tmp_path, off) == (0, 0)
     assert shadow._run_limits(tmp_path, off, None) == shadow.HOT_CAPS_MB
-    assert dr.fit_trials(tmp_path, {"SCOUT_TRIAL_JOURNAL_MB": "300"}) == 512 * dr.MIB
     assert shadow._run_limits(tmp_path, {}, {"forecasts": 5})["forecasts"] == 5
 
     def fail(p):
@@ -90,25 +80,36 @@ def test_the_switch_a_bad_reading_and_a_size_set_by_hand(monkeypatch, tmp_path):
     assert dr.room(tmp_path) == (0, 0) and shadow._run_limits(tmp_path, {}, None) == shadow.STORE_CAPS_MB
 
 
-def test_the_trial_limit_comes_down_again_with_the_disk(monkeypatch, tmp_path):
+def test_the_trial_limit_is_one_number_for_every_process_of_the_sports_service(monkeypatch, tmp_path):
     disk(monkeypatch, 158.4, 101.6)
-    high = dr.fit_trials(tmp_path, {})
-    disk(monkeypatch, 158.4, 33)
-    low = dr.fit_trials(tmp_path, {})
-    disk(monkeypatch, 158.4, 10)
-    assert high > low > 512 * dr.MIB == dr.fit_trials(tmp_path, {})
-    disk(monkeypatch, 4000, 3900)
-    assert dr.fit_trials(tmp_path, {}) == dr.TRIALS_MOST
+    monkeypatch.delenv("SPORTS_DATA_DIR", raising=False)
+    assert jr.disk_mb() == 512                                          # the website: its own small disk
+    monkeypatch.setenv("SPORTS_DATA_DIR", str(tmp_path))
+    size = jr.disk_mb()
+    assert size == int(158.4 * GB * .016) // dr.MIB == 2417
+    disk(monkeypatch, 158.4, 1)                                         # free space never changes it
+    assert jr.disk_mb() == size and jr.apply() == op.CAP == size * dr.MIB
+    disk(monkeypatch, 4000, 1)
+    assert jr.disk_mb() == 4096
+    monkeypatch.setenv("SPORTS_DISK_ROOM_1222", "0")
+    assert jr.disk_mb() == 512
+    monkeypatch.delenv("SPORTS_DISK_ROOM_1222")
+    monkeypatch.setattr(jr.shutil, "disk_usage", lambda p: os.stat(tmp_path / "missing"))
+    assert jr.disk_mb() == 512
 
 
-def test_a_trial_journal_takes_pairs_past_the_old_stop(monkeypatch, tmp_path):
-    disk(monkeypatch, 158.4, 101.6)
-    (tmp_path / "published").mkdir()
-    (tmp_path / "published" / op.FILE).write_bytes(b"x" * 1_000_000)
-    assert dr.fit_trials(tmp_path, {}) == pytest.approx(.02 * 126.72 * GB, abs=9)
-    with closing(sqlite3.connect(":memory:")) as con:
-        pages = op.CAP // con.execute("PRAGMA page_size").fetchone()[0]
-        assert con.execute(f"PRAGMA max_page_count={pages}").fetchone()[0] == pages
+def test_a_journal_over_a_smaller_limit_refuses_results(monkeypatch, tmp_path):
+    """Why it is one number: the reason a limit must not differ between two writers of one journal."""
+    path = tmp_path / op.FILE
+    with closing(sqlite3.connect(path)) as con:
+        op._schema(con)
+        con.execute("CREATE TABLE filler(b)")
+        con.executemany("INSERT INTO filler VALUES(?)", ((b"x" * 4000,) for _ in range(600)))
+        con.commit()
+    monkeypatch.setattr(op, "CAP", 1 * dr.MIB)
+    with closing(sqlite3.connect(path)) as con, pytest.raises(sqlite3.OperationalError, match="full"):
+        op._schema(con)
+        con.executemany("INSERT INTO filler VALUES(?)", ((b"x" * 4000,) for _ in range(50)))
 
 
 def test_college_history_goes_past_one_gib_only_with_room(monkeypatch, tmp_path):
