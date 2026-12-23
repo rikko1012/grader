@@ -300,6 +300,34 @@ def test_every_way_a_board_goes_out_is_stamped(env, lines, monkeypatch, kept):
     assert ll.STATS["errors"] == errors, ll.state()
 
 
+def test_a_kept_boards_next_version_reaches_the_pages(env, lines, monkeypatch):
+    """CS2, LoL and the other leagues are sent from a kept answer that a worker makes again (league_ready): its next version is a step."""
+    import league_ready
+    import server
+    monkeypatch.setenv("SCOUT_LEAGUES_READY", "1")
+    monkeypatch.setattr("server.Handler._v3_on", lambda self: True)
+    monkeypatch.setattr(league_ready, "_feeds_due", lambda srv: False)
+    league_ready.reset()
+    before = _get(env, "board", sport="cs2")[1]
+    settle()
+    old = ll.stamps(["cs2"])["cs2"]["v"]
+    snap = dict(workspace_api.snapshot(server))
+    doc = json.loads(snap["body"])
+    doc["records"][0]["offer"]["line"] += 1
+    snap.update(body=dump(doc), gen=snap["gen"] + 1, at=time.time())
+    monkeypatch.setattr(workspace_api, "_SNAP", snap)
+    monkeypatch.setattr(workspace_api, "snapshot", lambda srv: snap)
+    assert league_ready.refresh(server, "cs2", workspace_api._ready_board, lambda srv, sport: snap), league_ready.STATS
+    after = _get(env, "board", sport="cs2")[1]
+    settle()
+    assert after["records"][0]["offer"]["line"] == before["records"][0]["offer"]["line"] + 1
+    now = ll.stamps(["cs2"])["cs2"]["v"]
+    assert now != old
+    out = _get(env, "live", board="cs2", since=old)[1]
+    assert out["to"] == now and out["steps"][0]["lists"]["records"]["put"][0] == [0, after["records"][0]]
+    league_ready.reset()
+
+
 def test_an_apps_own_tab_goes_the_same_way(env, lines, monkeypatch):
     import book_providers
     import workspace_books

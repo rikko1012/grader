@@ -22,8 +22,7 @@ ROW = "#hub-rows>tr[data-record][data-sc]"
 SHOWN = """()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(tr=>[tr.dataset.record,(tr.querySelector('.h-c-line').textContent.match(/[\\d.]+/)||[''])[0]])"""
 TOP = """()=>{const c=document.getElementById('hub-center'),s=c&&c.scrollHeight>c.clientHeight+2&&getComputedStyle(c).overflowY!=='visible'?c:document.scrollingElement,t=s===c?c.getBoundingClientRect().top:0;
  const r=[...document.querySelectorAll('#hub-rows>tr[data-record]')].find(x=>x.getBoundingClientRect().bottom>t+1);return [r.dataset.record,Math.round(r.getBoundingClientRect().top),Math.round(s.scrollTop)]}"""
-DRAWN = """async()=>{await new Promise(r=>{requestAnimationFrame(()=>requestAnimationFrame(r));setTimeout(r,300)});const h=innerHeight;
- return [...document.querySelectorAll('#hub-rows>tr[data-record]')].filter(r=>{const b=r.getBoundingClientRect();return b.bottom>0&&b.top<h}).every(r=>r.querySelector('.h-player').checkVisibility({contentVisibilityAuto:true}))}"""
+FRAMES = """()=>{if(!window.__fr){const f=()=>{window.__fr=requestAnimationFrame(f)};f()}}"""
 DOWN = """()=>{const c=document.getElementById('hub-center'),s=c&&c.scrollHeight>c.clientHeight+2&&getComputedStyle(c).overflowY!=='visible'?c:document.scrollingElement;s.scrollTop=900}"""
 
 
@@ -47,6 +46,7 @@ def engine(request, play):
 def quick(monkeypatch):
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     monkeypatch.setenv("SCOUT_FAST_PAGES", "1")
+    monkeypatch.setenv("SCOUT_LEAGUES_READY", "0")          # the board below is put in by hand; the kept boards: test_live_lines_1223.py
     monkeypatch.setattr(ll, "EVERY_S", 1)
     monkeypatch.setattr(ll, "PUMP_S", .3)
     ll.reset()
@@ -102,13 +102,14 @@ class Page:
                                  arg=[rid, line], timeout=ms)
 
     def still(self):
-        """Until the parts above the list have all arrived and the rows on screen are really drawn: headless Safari can leave them at their
-        stand-in height (content-visibility) for seconds after a jump, and moves the page itself when it draws them."""
+        """Until the parts above the list have all arrived. Frames keep coming from here on, as on a phone in a hand: headless Safari draws
+        none on a quiet page, leaves rows at their stand-in height (content-visibility) and moves the page itself at the next one."""
+        self.p.evaluate(FRAMES)
         last, since, end = None, time.time(), time.time() + 20
         while time.time() - since < 2:
-            now = self.p.evaluate(DRAWN), self.p.evaluate(TOP)
+            now = self.p.evaluate(TOP)
             assert time.time() < end, now
-            if now != last or not now[0]:
+            if now != last:
                 last, since = now, time.time()
             self.p.wait_for_timeout(100)
 
