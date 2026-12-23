@@ -1166,7 +1166,7 @@ class Poller:
         self._linked_index = None                    # matchid's index object the current links were made under
         self._labels = None                          # markets[] label registry (lazy): label -> observation
         self._sched_mem = {}                         # name -> this poller's last written schedule (hot-path reads)
-        self._written = None                         # (level, label) -> {"cls", "full", "at"} last market_evidence row
+        self._written = None                         # (level, label) -> (both shas in 16 bytes, at) of the last market_evidence row
         self._stop = threading.Event()
         self._thread = None
 
@@ -1722,10 +1722,11 @@ class Poller:
                 L["last_seen"] = _iso(now)
                 entry = _market_entry(label, L)
             cls, full = _entry_shas(entry)
+            sha = bytes.fromhex(cls + full)
             w = self._written.get((level, label))
-            if w is None or w["cls"] != cls or (level == MAIN_LEVEL and w["full"] != full and now - w["at"] >= REGISTRY_EVERY_S):
+            if w is None or w[0][:8] != sha[:8] or (level == MAIN_LEVEL and w[0] != sha and now - w[1] >= REGISTRY_EVERY_S):
                 rows.append((_iso(now), level, label, full, json.dumps(entry, sort_keys=True, default=str)))
-                self._written[(level, label)] = {"cls": cls, "full": full, "at": now}
+                self._written[(level, label)] = sha, now
         if rows:
             with _DB_LOCK:
                 con = _gw(self.db)
@@ -2078,7 +2079,8 @@ def _registry_written(db, now):
         except ValueError:
             continue
         cls, full = _entry_shas(e)
-        written[(level, label)] = {"cls": cls, "full": full, "at": _ts(at) or 0}
+        level = MAIN_LEVEL if level == MAIN_LEVEL else MARKET_LEVEL if level == MARKET_LEVEL else level        # one text for all
+        written[(level, label)] = bytes.fromhex(cls + full), _ts(at) or 0          # 65,000 labels: 16 bytes, not two texts in a dict
         if level == MARKET_LEVEL and now - (_ts(e.get("last_seen")) or _ts(at) or 0) <= 7 * 86400:
             labels[label] = {"outcomes": set(e.get("outcomes") or []), "draw": bool(e.get("draws_possible"))
                              and not str(label).lower().startswith("1x2"), "first_seen": e.get("first_seen"),
