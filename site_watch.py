@@ -89,8 +89,9 @@ MEM_SAMPLES = 8                 # fewer samples than this in the window = not kn
 PULSE_S, PULSE_WAIT_S = M, 30   # between two looks the watch asks the site's own front door for its smallest answer, once a minute
 PACE_LOOK, PACE_WRONG = 2, 5    # seconds that answer takes in more than half of the last ones (it is a few milliseconds of work)
 PACE_KEEP_S = 6 * M             # ... of this long: one look to the next
-SHARE_LOOK, SHARE_WRONG = 0.3, 0.6      # of all /api/ answers since the last look took over 1.5 s (5 to 14% on Dec 23)
-FEW = 40                        # fewer answers than this between two looks say nothing about a share
+SHARE_LOOK, SHARE_WRONG = 0.3, 0.6      # of the /api/ answers of the last two looks took over 1.5 s. Dec 23, 19 to 20 h UTC, by the five
+                                # minutes: 3 to 21%, and once 65% that was over five minutes later. So ten minutes, and not one bad moment
+FEW = 40                        # fewer answers than this say nothing about a share
 AWAY_LOOK, AWAY_WRONG = 0.4, 0.8        # of the people who had signed in before got nothing but refusals since the last look
 FEW_PEOPLE = 8                  # fewer people than this say nothing: at night a few old sign-ins are most of the visitors
 PEOPLE_MAX = 5000               # counted between two looks (one small number each)
@@ -459,8 +460,8 @@ def _own_restarts(boots, now):
 
 def read_pace(doc, now):
     """How fast the site answers, seen twice: the smallest answer asked for at its own front door once a minute (it waits for its turn like
-    everybody's request), and the share of all answers since the last look that took over 1.5 s.
-    doc: {"pulses": [(time, seconds)], "before", "after": the counters of the last look and of this one}."""
+    everybody's request), and the share of the /api/ answers since the look before the last one that took over 1.5 s.
+    doc: {"pulses": [(time, seconds)], "before", "after": the counters of the look before the last one and of this one}."""
     took = sorted(x for t, x in _d(doc).get("pulses") or () if now - PACE_KEEP_S <= t <= now + AHEAD_S)
     mid = took[(len(took) - 1) // 2] if len(took) >= 3 else None              # more than half took at least this long
     n, slow = _since_last(_d(doc).get("before"), _d(doc).get("after")) or (0, 0)
@@ -774,7 +775,7 @@ def judge(facts, state, now):
         seen.update({r.id: Seen("off", None, "No sports service here") for r in RULES if r.side == _S or r.id in ("sports_down", "sports_checks")})
     seen["web_errors"] = errors_seen(prev.get("site"), cur.get("site"), facts.get("failing") or "")
     seen["web_refused"] = _part(read_away, facts.get("people"))
-    seen["site_slow"] = _part(read_pace, {"pulses": facts.get("pulses"), "before": prev.get("pace"), "after": cur.get("pace")}, now)
+    seen["site_slow"] = _part(read_pace, {"pulses": facts.get("pulses"), "before": prev.get("pace_before"), "after": cur.get("pace")}, now)
     seen["self_check"] = _part(read_audit, facts.get("audit"), now)
     o = _past(state.get("outside_at"), now)
     seen["outside_look"] = by_age("outside_look", max(0.0, now - o), "Anybody can read it, so this is no proof that GitHub did") if o \
@@ -1412,7 +1413,7 @@ def look(srv, now=None):
         st["outside_at"] = _past(_MEM["outside_at"], now) or st["outside_at"]
         _same_start(st["counts"], facts["counts"])
         seen = judge(facts, st, now)
-        st["counts"] = {**st["counts"], **facts["counts"]}
+        st["counts"] = {**st["counts"], "pace_before": st["counts"].get("pace"), **facts["counts"]}
         asked = due_repairs(seen, st, now, facts["up_s"], _running(srv, now)) if mend else []
     lines, spared = [], {rid: _spared(srv, rid, why) for rid, why in asked}
     for rid, text in spared.items():

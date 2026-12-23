@@ -14,7 +14,8 @@ One issue per problem
   Small things: PER_DAY mails a day in issues of their own. What is over that, or three and more at once, goes into ONE collecting
   issue: its list always shows what is wrong now, a row that ended leaves it, and one that comes back is told again.
   About one issue the first FREE mails of a day go out at once, later ones at most one an hour (a site that restarts every ten
-  minutes would else send 144).
+  minutes would else send 144). So a small thing over the day's limit that is gone again within that hour is not mailed: it is in the
+  log of the site's own page /admin/watch.
 
 It would rather stay silent than be wrong: "down", "too slow" and "the watch has stopped" need TRIES tries over about five minutes (a
 release is shorter), what cannot be read is neither a problem nor over, and an issue the owner closes by hand is not opened again while

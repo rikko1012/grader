@@ -1631,6 +1631,28 @@ def test_up_but_too_slow(watch):
     assert "The smallest answer takes 30.0 s" in sw.status(now=watch.now)["rows"][IDS.index("site_slow")]["note"]
 
 
+def test_one_bad_moment_is_shown_and_ten_bad_minutes_are_told(watch):
+    """The hour from 19:12 UTC on Dec 23 as it was: (API answers, those over 1.5 s) of every five minutes. The sixth was bad, the seventh not."""
+    hour = [(164, 23), (87, 5), (70, 9), (99, 64), (107, 22), (137, 15), (208, 35), (187, 6), (198, 25), (192, 22)]
+    total = {"since": 1, "requests": 622, "errors": 85}
+
+    def broken(f, now):
+        n, slow = hour[0]
+        total.update(requests=total["requests"] + n, errors=total["errors"] + slow)
+        f["counts"]["pace"] = dict(total)
+    watch.broken, levels = broken, []
+    while hour:
+        levels.append(watch.look()["site_slow"].level)
+        hour.pop(0)
+    assert levels[4] == "look" and "wrong" not in levels and watch.told() == []
+    hour[:] = [(107, 22), *[(99, 64)] * 6]
+    for _ in range(4):
+        watch.look()
+        hour.pop(0)
+    assert [(k, i) for k, i, _ in watch.told()] == [("wrong", "site_slow")]
+    assert "of 198 answers took over 1.5 s" in sw.status(now=watch.now)["rows"][IDS.index("site_slow")]["note"]
+
+
 def test_the_pulse_is_a_real_question_at_the_front_door(monkeypatch):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     asked, wait = [], [0.0]
@@ -1662,6 +1684,7 @@ def test_the_pulse_is_a_real_question_at_the_front_door(monkeypatch):
         httpd.server_close()
     took = [s for _, s in sw._MEM["pulses"]]
     assert asked == ["/health/watch"] * 3 and took[0] < .3 and .35 < took[1] < 3 and took[2] == .2, "no answer in time counts as the whole time"
+    monkeypatch.setattr(sw, "PULSE_WAIT_S", 9)              # Windows knocks for two seconds before it says that nobody is there
     sw.pulse(srv)
     assert len(sw._MEM["pulses"]) == 3, "nobody listens (the service is starting or ending): that is not slow"
 

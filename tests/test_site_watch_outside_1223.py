@@ -1,7 +1,7 @@
 """sw-1 (Dec 23 2026): the half of the watch that runs on GitHub (scripts/site_watch_outside.py) against a pretend GitHub and a pretend
-web, on a clock moved by hand. No network. One issue per problem, what is urgent is never held back, small things are collected and
-never dropped, a message GitHub refuses is never called told, "the watch itself is down", what cannot be read is neither told nor
-over, the keeper is brought back, and at the end both real halves together: Dec 23's four restarts, and four days."""
+web, on a clock moved by hand. No network. One issue per problem, what is urgent is never held back, small things over the day's limit
+are collected in one list, a message GitHub refuses is never called told, "the watch itself is down", what cannot be read is neither
+told nor over, the keeper is brought back, and at the end both real halves together: Dec 23's four restarts, and four days."""
 import importlib.util
 import json
 import re
@@ -86,7 +86,7 @@ class Hub:
         if path == "/issues":
             self.issues.append({"number": len(self.issues) + 1, "state": "open", "title": body["title"], "body": body["body"], "labels": body["labels"],
                                 "assignees": body.get("assignees", []), "user": {"login": out.BOT}, "created_at": iso(self.now), "closed_at": None,
-                                "updated_at": iso(self.now)})
+                                "updated_at": iso(self.now), "opened": body["body"]})
             self.mails.append((self.now, body["title"]))
             return 201, {}
         if path.startswith("/issues/"):
@@ -212,18 +212,19 @@ def test_a_member_of_the_list_that_ends_leaves_it_and_one_that_comes_back_is_tol
     assert hub.titles() == [] and hub.titles("closed") == ["Over: 4 things on the site"] and len(hub.issues) == 1
 
 
-def test_nothing_is_ever_dropped_and_what_is_urgent_never_waits(hub):
+def test_what_goes_on_is_always_told_and_what_is_urgent_never_waits(hub):
     """Dec 23's review: a day's eight messages were used up by a slow board, and the site going down was told 24 hours later."""
     for k in SMALL[:20]:                     # a new small problem at every look, each over again at the next one
         hub.doc = hub.inside({k: 300})
         hub.look()
     alone = [i for i in hub.issues if "things" not in i["title"] and "1 thing" not in i["title"]]
     assert len(alone) == out.PER_DAY and len(hub.issues) == out.PER_DAY + 1, "eight of their own, the rest in one list"
-    assert {k for k in SMALL[:20] if any(out.text(k) in t for _, t in hub.mails)} >= set(SMALL[:out.PER_DAY + out.FREE - 1])
+    told = lambda k: any(out.text(k) in t for t in [*(t for _, t in hub.mails), *(i["opened"] for i in hub.issues)])      # noqa: E731
+    assert all(told(k) for k in SMALL[:out.PER_DAY + out.FREE]) and not told(SMALL[19]), "gone again before the list's next mail was due"
     hub.doc = hub.inside({SMALL[20]: 300, "nba_board": 60})
     for _ in range(7):
         hub.look()
-    assert any(out.text(SMALL[20]) in t for _, t in hub.mails), "the list may wait an hour with a mail, and nothing on it is lost"
+    assert told(SMALL[20]), "the list may wait an hour with a mail, and what goes on is on it"
     down = hub.now
     hub.up["site"] = hub.up["domain"] = False
     hub.look()
