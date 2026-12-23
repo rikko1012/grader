@@ -14,6 +14,8 @@ Do Not Track) and the optional Google / Bing site-verification meta tags (seo.VE
 classic / sports views and the POTD tab, ESPN's image host a.espncdn.com (web/sports/table.js, web/upgrade.js,
 web/upgrade-potd.js); v3 card pictures (HLTV, ESPN, PrizePicks) are fetched by the server and served from /img (img_cache.py).
 There is no support email address anywhere in the product, so contact goes through Whop.
+Since 2026-12-23 one page of ours, /pay (pay.py), shows Whop's own payment form: frames and one script from cdn.whop.com, without
+the Whop Pixel (skipPixel), and nothing a buyer types there reaches this server.
 Since 2026-12-22 the offer page (/start, start_v2.py) counts its own page views and button taps (landing_funnel.py): daily
 totals per page variant, ad angle, event and button, with no IP address, user agent, cookie, referrer or per-visit row, and
 nothing counted for Global Privacy Control / Do Not Track (checked in the page and again on the server).
@@ -120,7 +122,9 @@ PRIVACY = [
         "<b>Whop sign-in.</b> When you sign in with Whop, we ask Whop only for your basic profile: your Whop user id and "
         "username or display name. If Whop includes your email address in that profile, it is used only to run your account. "
         "We also check with Whop whether your membership is active.",
-        "<b>Payments.</b> Checkout and billing happen on Whop. We never receive or store your card or bank details.",
+        "<b>Payments.</b> Checkout and billing are run by Whop. On our pay page you type into Whop's own payment form, and what "
+        "you type goes straight to Whop and the payment companies it uses, not through our servers. We never receive or store "
+        "your card or bank details.",
         "<b>What you save.</b> Picks and slips you track, watchlists, alerts and your settings, stored with your Whop user id. "
         "If you turn on alert notifications, they are sent to your Whop account through Whop; we keep only your Whop user id for "
         "that, never a phone number or email address.",
@@ -146,6 +150,10 @@ PRIVACY = [
         "trackers and no third-party analytics scripts. Our offer page counts page views and button taps as anonymous daily "
         "totals: no IP address, cookie or per-visit record is saved, and nothing is counted when your browser sends a Global "
         "Privacy Control or Do Not Track signal.",
+        "<b>Whop's payment form.</b> Our pay page loads Whop's payment form from Whop (cdn.whop.com) and from the payment and "
+        "security companies Whop uses. They receive your IP address and browser details, and can store data in your browser, for "
+        "example to remember you for a faster checkout. No other page of ours loads this form, and the pay page does not load the "
+        "Whop Pixel.",
         "The home page can carry Google and Bing "
         "site-verification tags, which only prove we own the site and do not track visitors. Some pages load fonts from Google "
         "Fonts, and some NBA and NFL views load player photos and team logos from ESPN's image server (a.espncdn.com); those "

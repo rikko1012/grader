@@ -84,13 +84,19 @@ def test_privacy_claims_match_the_served_code():
     assert '"scope": "openid profile"' in src
     srv_src = (ROOT / "server.py").read_text(encoding="utf-8")                # the cookies the policy lists, with their lifetimes
     assert "Max-Age=900" in srv_src and "Max-Age=7776000" in srv_src and "UI_NEXT_COOKIE" in srv_src
-    # every external host a page asks the browser to load is named in the policy (Google Fonts, ESPN's image host)
+    # every external host a page asks the browser to load is named in the policy (Google Fonts, ESPN's image host, Whop's form on /pay)
     hosts = set()
     for f in (ROOT / "web").rglob("*"):
         if f.suffix in (".html", ".js", ".css") and f.is_file():
             hosts |= set(re.findall(r"https://([a-z0-9.-]+\.[a-z]{2,})", f.read_text(encoding="utf-8", errors="ignore")))
     loaded = hosts - {"app.underdogsports.com", "app.prizepicks.com", "www.prizepicks.com", "underdogfantasy.onelink.me", "discord.gg"}   # links (discord.gg: the free Discord invite, owner 2026-12-19)
-    assert "fonts.googleapis.com" in loaded and loaded <= {"fonts.googleapis.com", "fonts.gstatic.com", "a.espncdn.com"}, loaded
+    assert "fonts.googleapis.com" in loaded and loaded <= {"fonts.googleapis.com", "fonts.gstatic.com", "a.espncdn.com", "cdn.whop.com"}, loaded
+    policy = _text(legal.page("/privacy"))
+    assert "Our pay page loads Whop's payment form from Whop (cdn.whop.com)" in policy and "not through our servers" in policy
+    asks = {f.relative_to(ROOT).as_posix() for f in (ROOT / "web").rglob("*") if f.suffix in (".html", ".js", ".css") and f.is_file()
+            and "cdn.whop.com" in f.read_text(encoding="utf-8", errors="ignore")}
+    assert asks == {"web/pay/pay.html", "web/pay/pay.js"}                  # "No other page of ours loads this form"
+    assert "skipPixel: true" in (ROOT / "web/pay/pay.js").read_text(encoding="utf-8")       # "the pay page does not load the Whop Pixel"
     trackers = re.compile(r"googletagmanager|google-analytics|gtag\(|plausible|posthog|hotjar|clarity\.ms|fbq\(|mixpanel|umami", re.I)
     for rel in ("web/landing.html", "web/v3/landing-story.html", "web/v3/landing.html", "web/v3/landing-demo.html",
                 "web/v3/landing-multi.html", "web/seo/sport.html", "web/reviews.html", "web/record.html"):
