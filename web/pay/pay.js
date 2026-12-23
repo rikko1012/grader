@@ -44,6 +44,7 @@
   function paint() {                                                  // the picked plan: its stop on the line, its tag, its links
     $('#plans').dataset.plan = plan.key;
     $('#price').textContent = plan.tag;
+    $('#due b').textContent = plan.price;
     for (const a of document.querySelectorAll('#plans a')) a.dataset.plan === plan.key ? a.setAttribute('aria-current', 'true') : a.removeAttribute('aria-current');
     const t = new URLSearchParams(tags).toString();
     for (const a of document.querySelectorAll('[data-whop]')) a.href = t ? plan.url + (plan.url.includes('?') ? '&' : '?') + t : plan.url;
@@ -127,6 +128,7 @@
     pause = setTimeout(open, 300);                                    // three quick taps open one form, not three
   });
   $('#again').addEventListener('click', open);
+  new IntersectionObserver(([e]) => document.body.toggleAttribute('data-tag', e.intersectionRatio === 1), {threshold: [0, 1]}).observe($('#price'));   // the line at the foot rests while the tag itself is in sight
   paint();
   open();
 })();

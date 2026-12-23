@@ -150,6 +150,14 @@ def test_a_buyer_who_only_gave_an_email_is_told_what_to_sign_in_with():
                 assert re.search(r"[Ss]ign in with the email you (paid with|used)", pages[s]), (s, who, came)
 
 
+def test_the_price_is_written_beside_the_form_for_the_moment_of_the_press():
+    """Whop's own button says only "Join", and on a phone the tag on the line has scrolled away by then. Whop adds tax on top of these prices."""
+    for key in plans.DEFAULT_SHOWN:
+        html = page("/pay?plan=" + key)[1]
+        [line] = re.findall(r'<p class="due" id="due">(.*?)</p>', html)
+        assert words(line) == plans.price_text(plans.get(key)) + " plus any tax"
+
+
 # ---------------------------------------------------------------------------------------------------- headers
 def test_the_headers_of_the_pay_page():
     h, html = page("/pay?plan=weekly")
@@ -454,6 +462,26 @@ def test_the_switch_closes_one_form_and_opens_one_other(browser, env):
     p.reload()
     v.state("form")
     assert v.forms()[0]["plan"] == ELSEWHERE["yearly"]
+    v.quiet()
+
+
+@pytest.mark.parametrize("size", [(320, 568), (402, 778), (768, 1024), (1000, 700), (1440, 900)])
+def test_the_price_is_on_the_screen_at_every_place_of_the_form(browser, env, size):
+    v = Visit(browser, env, "/pay?plan=monthly", size=size)
+    p = v.state("form")
+    seen = """a => [...document.querySelectorAll('#price, #due b')].some(e => { const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      return e.textContent.startsWith(a) && e.checkVisibility({visibilityProperty: true, opacityProperty: true}) && r.top >= 0 && r.bottom <= innerHeight &&
+        (e.id === 'price' || e.parentNode.contains(document.elementFromPoint(x, y))); })"""      # the tag lets a tap through, the line does not
+    for name, amount in (("Monthly", "$24.99"), ("Yearly", "$249.99"), ("Weekly", "$9.99")):
+        p.evaluate("scrollTo(0, 0)")
+        p.locator("#plans a", has_text=name).click()
+        v.state("form")
+        p.wait_for_timeout(500)
+        end = p.evaluate("document.querySelector('#card').getBoundingClientRect().bottom + scrollY")
+        for y in range(0, int(end), 90):                                                      # as long as any of the form is on the screen
+            p.evaluate("y => new Promise(r => { scrollTo(0, y); requestAnimationFrame(() => requestAnimationFrame(r)); })", y)
+            assert p.evaluate(seen, amount), (size, name, y)
+        assert p.evaluate(FITS) == []
     v.quiet()
 
 
