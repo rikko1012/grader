@@ -25,6 +25,9 @@ API = "/preview/workspace/api/"
 def still(monkeypatch):
     """No thread unless a test starts one: the tests make copies themselves."""
     cr.reset()
+    import card_books
+    for d in (card_books._IDX, card_books._EXTRA, card_books._BOARD, card_books._TAIL):      # the index kept from another file's board
+        d.clear()
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     monkeypatch.setattr(cr, "start", lambda srv: None)
     yield
