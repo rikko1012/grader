@@ -7888,9 +7888,12 @@ class Handler(BaseHTTPRequestHandler):
         return bool(c) and ui_v3.preview_ok(c, ADMIN_TOKEN)
 
     def _v3(self, key, body, name):
-        """-> (key, 200, body) for send_shared: unchanged when v3 is off; else the v3 copy under its own cache key."""
+        """-> (key, 200, body) for send_shared: unchanged when v3 is off; else the v3 copy under its own cache key (the iPhone app's
+        own copy of the member page under one more: app-native-1223)."""
         if not self._v3_on():
             return key, 200, body
+        if ui_v3.for_app(name, self.headers.get("User-Agent")):
+            return key + ("v3", "app"), 200, ui_v3.page(body, name, app=True)
         return key + ("v3",), 200, ui_v3.page(body, name)
 
     def _v3_owner(self, q):

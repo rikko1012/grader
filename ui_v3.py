@@ -146,13 +146,34 @@ DISTINCT_PARTS = ("distinct.css", "distinct.js")
 # opened from the home screen) gets its own frame and touch: app-frame.* = one header, less above the first card; app-feel.* = screens
 # that slide, sheets that follow the finger, nothing that bounces, selects or flashes. Everything is under html[data-app-feel], a mark the
 # head sets before the first paint, so a browser tab is untouched. SCOUT_APP_FEEL=0 (read per request) leaves the parts and the mark out.
-APP_PARTS = {"member.css": ("app-frame.css", "app-feel.css"), "member.js": ("app-frame.js", "app-feel.js")}
+APP_PARTS = {"member.css": ("app-frame.css", "app-feel.css"), "member.js": ("app-open.js", "app-frame.js", "app-feel.js", "app-live.js")}
 APP_MARK = (b"if(/(?:^|\\s)PropGraderApp\\/1\\.0(?:\\s|$)/.test(navigator.userAgent)){r.setAttribute('data-pg-iphone','');r.setAttribute('data-app-feel','')}"
             b"else if(navigator.standalone===true)r.setAttribute('data-app-feel','');")
 
 
+# app-native-1223: the iPhone app names itself in every request (iphone_welcome.APP_UA), so its member page can be its own copy (page(app=True)):
+# the last sport, app and tab are in the address before the page asks for a board (app-open.js, first in the head). Every other request gets
+# the same bytes and cache key as before; SCOUT_APP_FEEL=0 sends the app those too.
+APP_UA = re.compile(r"(?:^|\s)PropGraderApp/1\.0(?=\s|$)")
+
+
 def app_feel_on():
     return os.environ.get("SCOUT_APP_FEEL", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def for_app(name, user_agent):
+    return name == "cs2" and app_feel_on() and isinstance(user_agent, str) and len(user_agent) <= 1024 and bool(APP_UA.search(user_agent))
+
+
+def _script(part):
+    """one of our own script parts as an inline script: without the comment at its top"""
+    js = _file(V3 / part)
+    return b"<script>" + js[js.index(b"*/") + 2:].strip().replace(b"</", b"<\\/") + b"</script>"
+
+
+def _app_copy(out):
+    i = out.find(b"<link")
+    return out[:i] + _script("app-open.js") + out[i:] if 0 < i < out.find(b"</head>") else out
 
 
 def _distinct_on():
@@ -227,11 +248,11 @@ def sports_on():
     return " ".join(out)
 
 
-def page(body, name):
+def page(body, name, app=False):
     """The v3 copy of a page's bytes (already upgraded or not). Memoised per body OBJECT, as upgrade_page is (and per sport list on
-    the landing page, two env reads)."""
+    the landing page, two env reads). app = the iPhone app's own copy (for_app)."""
     sp = sports_on() if name == "landing" else ""
-    key = (id(body), name, sp, card_layout(), app_feel_on())
+    key = (id(body), name, sp, card_layout(), app_feel_on(), app)
     hit = _PAGE.get(key)
     if hit is not None and hit[0] is body:
         return hit[1]
@@ -242,6 +263,8 @@ def page(body, name):
         out = _build(body, name)
         if sp:                               # the landing's sport list, on the <html> mark _build added
             out = out.replace(b'<html data-ui-v3="1"', b'<html data-v3-sports="' + sp.encode() + b'" data-ui-v3="1"', 1)
+        if app:
+            out = _app_copy(out)
         if len(_PAGE) > 24:                  # a handful of pages x variants; old versions drop when a file changes
             _PAGE.clear()
         _PAGE[key] = (body, out)
