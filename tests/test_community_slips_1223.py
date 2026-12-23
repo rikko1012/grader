@@ -152,6 +152,7 @@ def test_with_every_line_graded_the_slip_carries_the_boards_stake_and_no_view_on
     assert (letter["grade"], letter["units"]) == tuple(board[("vargo", "underdog")]["scout"][k] for k in ("grade", "units"))
     ls = legs(fx, *PAIR)
     fx.by("orlo").update(side=None)
+    fresh()
     row = records(fx)[("orlo", "underdog")]
     assert row["scout"]["ap"] and row["scout"]["grade"] and row["slip_ok"] is False     # the board shows ap-1's own letter; its button opens the card
     st, d = say(fx, "preview", legs=ls)
