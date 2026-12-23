@@ -2184,7 +2184,7 @@ export function mount(C) {
     },Math.min(2147480000,Math.max([0,4000,12000,25000,55000][n],(b.retryAt||0)-Date.now(),!b.refreshFailed&&b.coverage?.quote_only?20500:0))+Math.random()*950);
     retryBoards.set(s,{n,timer});
   }
-  /* ---- live-1223 (SCOUT_LIVE_LINES, web/v3/live-lines.js asks): a line an app moved is on screen seconds after the server knows it. Only the
+  /* ---- live-1223 (SCOUT_LIVE_LINES, live-lines.js asks): a line an app moved is on screen seconds after the server knows it. Only the
      rows that changed are drawn again, each where it stands: the order on screen holds until the member sorts, filters, refreshes or is back
      at the top of the list, and what is being read keeps its place on the screen. ---- */
   let boardOrder=null,orderHeld=false,pressedAt=-1e6,scrolledAt=-1e6,movedAt=-1e6;
