@@ -25,7 +25,7 @@ RHO = {'1_p2': 0.8004368718076132, '12_p2': 0.8332019232762377, '12_cm2': 0.7992
 TH = {'p2_1_D0': {'a': -0.11977786157633913, 's': 0.185454990044707}, 'p2_1_D1': {'a': -0.02880165543899591, 's': 0.10090171354922624}, 'p2_12_D0': {'a': -0.07784539974645702, 's': 0.22776566505073337}, 'p2_12_D1': {'a': -0.00937968841866812, 's': 0.10757562033406481}, 'cm2_D0': {'a': 0.0068723734519543535, 's': 0.153875606745285}, 'cm2_D1': {'a': 0.010549162955111345, 's': 0.08829967859466914}, 'F': {'a': -0.12281776554372499, 's': 0.25850319718562254}, 'p2_123_D0': {'a': 0.03762907924124197, 's': 0.1356160372023103}, 'p2_123_D1': {'a': 0.03941060867299691, 's': 0.04296416144229534}}
 RM1 = {"id": "rm-1", "family": "rounds-mixture-1", "version": "rm-1/2026-10-23", "cells": [["kills", "1"], ["kills", "123"], ["hs", "1"]]}
 TH1 = {"id": "th-1", "family": "thin-fallback-1", "version": "th-1/2026-10-23", "cells": [["kills", "1"]]}
-PERF_VERSIONS = ("perf-2", "perf-2-bo3")
+PERF_VERSIONS = ("perf-3", "perf-3-bo3", "perf-2", "perf-2-bo3")
 MAPS = {"1": 1, "12": 2, "123": 3}
 CONSTANTS_SHA = hashlib.sha256(json.dumps({"q": PI_Q, "reg": PI_REG, "ot": PI_OT, "rho": RHO, "th": TH}, sort_keys=True).encode()).hexdigest()
 
@@ -132,7 +132,7 @@ def _base(spec, gi, g):
     if [prop, scope] not in spec["cells"]:
         return out, None, f"not a {spec['id']} cell ({prop} {scope})"
     if ver not in PERF_VERSIONS or (g or {}).get("projection_source") != ver or pf.get("lambda") is None or not pf.get("sd"):
-        return out, None, "live grade not on perf-2 / perf-2-bo3"
+        return out, None, "live grade not on the performance model"
     if (g or {}).get("p_more") is None:
         return out, None, "live grade has no chance"
     return out, pf, None

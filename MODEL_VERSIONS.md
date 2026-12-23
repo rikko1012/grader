@@ -1,5 +1,13 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-22 - CS2 `perf-3` (Gemini, owner's order; tag `b446625869`) and its headshot fix (tag `72bb28cfbd`), LoL `lpf-2`
+
+- **perf-3 (145bda31f):** the kills spread goes from 1.457 to 3.500 (Maps 1-2, Maps 1-3), so chances sit closer to 50%. Maps 1-2 are served by cm-2 and Map 1 kept its value, so on the board it moves **Maps 1-3 only**.
+- **Kills Maps 1-3, 165 settled props in 17 matches:** no side changes. Log loss 0.7105 -> 0.6957, gain +0.0148 [-0.0047, +0.0349]. Picks at 55%+ go from 97 (49 won) to 32 (16 won): fewer letters, about the same share won.
+- **Headshots, fixed here:** a headshot forecast averages over the kills total, and 3.5 there cut that total at 0. Projections rose by about 1 (bias +0.25 -> +1.08) and 18 of 158 settled sides changed, 91 -> 83 right. `perf.HS_KILLS_SPREAD` keeps the real spread (results land 1.45 x sqrt(projection) away). The `hs` numbers of perf-3's spread table were never read by a live headshot chance.
+- **lpf-2 (LoL):** the win / loss start values for deaths were the wrong way round. Kills and assists are the only LoL props it serves; their sides hardly move.
+- **Replay:** `cs2_scout_ops/logs/ungate_1222/perf3_check.py`. **Rollback:** `SPREAD = SPREAD_PERF2` and `VERSION = "perf-2"` in perf.py.
+
 ## 2026-12-21 · ga-1 grade-all: LETTERS ONLY on evidence-only gates, every sport (owner directive; Codex release scope; branch `claude/grade-all-1221`, NOT deployed)
 
 - **Owner, 2026-12-21 (verbatim):** "You may grade any sport, any prop, any market, with any data, at any time. There are no minimum games, sample-size requirements, data thresholds, or other limits. Prior restrictions do not apply. You can change, upgrade, expand, or invent any aspect of grading freely. Nothing is locked."

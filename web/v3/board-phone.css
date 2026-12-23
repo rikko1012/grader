@@ -1,0 +1,62 @@
+/* The phone that plays the recording of the member app: the same rules, class names and markup as the ad page's phone (design/r12,
+   web/seo/start2.css), so the two pages show one device. Every part is a share of --pw, the body's width, to a real phone's
+   measurements: metal edge 1%, black border 2%, corner 13%, a 402 x 874 screen = status bar 50 + the app 796 + home strip 28. Over
+   the app's picture lie the glass's faint reflection and, for under a second at each tap, the touch dot. Nothing else. */
+:root{--pw:min(74.4vw,320px);--ph-pad:calc(var(--pw)*.03);--cap-bg:#0c0e11;--tap-x:51%;--tap-y:11.68%}
+/* whole pixels for the app picture's left, top and width: a video sits on whole pixels, a still on fractions, and the swap would show */
+@supports (width:round(1px,1px)){:root{--pw:min(100vw - 2*round(12.8vw,1px),320px);--ph-pad:round(calc(var(--pw)*.03),1px)}}
+/* THE PHONE. --pw is the body width. Edge 1%, border 2%, so the glass starts 3% in; the glass is 402 x 874. */
+.phone{position:relative;flex:none;width:var(--pw);padding:var(--ph-pad);z-index:1}
+.ph-shadow{position:absolute;inset:0;border-radius:calc(var(--pw)*.13);box-shadow:0 calc(var(--pw)*.03) calc(var(--pw)*.07) rgba(0,3,30,.34)}
+/* the contact shadow: where the phone meets the page, widest and darkest just under its bottom edge */
+.ph-shadow::after{content:"";position:absolute;left:-8%;right:-8%;top:calc(100% - var(--pw)*.09);height:calc(var(--pw)*.24);background:radial-gradient(closest-side,rgba(0,2,26,.62),rgba(0,2,26,.3) 42%,rgba(0,2,26,.08) 74%,rgba(0,2,26,0));border-radius:50%}
+/* side buttons: slivers of the same metal, behind the body, 0.7% proud of it */
+.ph-btn{position:absolute;width:calc(var(--pw)*.02);border-radius:calc(var(--pw)*.006)}
+.ph-btn.b1,.ph-btn.b2,.ph-btn.b3{left:calc(var(--pw)*-.007);background:linear-gradient(90deg,#9aa6c6,#4c5675 45%,#222840)}
+.ph-btn.b4{right:calc(var(--pw)*-.007);background:linear-gradient(270deg,#3f4763,#232940 45%,#12162a)}
+.ph-btn.b1{top:16.4%;height:4.6%}.ph-btn.b2{top:24%;height:8%}.ph-btn.b3{top:33.6%;height:8%}.ph-btn.b4{top:27.4%;height:12.6%}
+/* the metal edge: brushed tones round the rim, light from the top left, dark at the bottom right */
+.ph-metal{position:absolute;inset:0;border-radius:calc(var(--pw)*.13);background:
+ linear-gradient(128deg,rgba(255,255,255,.7) 0%,rgba(255,255,255,.16) 8%,rgba(255,255,255,0) 22%,rgba(2,4,20,0) 58%,rgba(2,4,20,.62) 100%),
+ conic-gradient(from 24deg,#5d6785 0%,#9aa5c4 4%,#566080 9%,#394260 20%,#6f7a9b 30%,#414a69 40%,#2b334e 52%,#5a6586 63%,#363e5b 74%,#7a85a6 86%,#47506f 94%,#5d6785 100%);
+ box-shadow:0 0 0 .5px rgba(3,6,28,.7),inset 0 0 0 calc(var(--pw)*.0028) rgba(214,224,255,.2)}
+.ant{position:absolute;background:rgba(14,18,38,.6)}
+.a1,.a2{top:0;width:calc(var(--pw)*.012);height:calc(var(--pw)*.01)}.a1{left:24%}.a2{right:17%}
+.a3,.a4{bottom:0;width:calc(var(--pw)*.012);height:calc(var(--pw)*.01)}.a3{left:17%}.a4{right:24%}
+.a5,.a6{width:calc(var(--pw)*.01);height:calc(var(--pw)*.012)}.a5{left:0;top:9.2%}.a6{right:0;bottom:9.2%}
+/* the black border under the glass, with the glass's own faint edge light */
+.ph-glass{position:absolute;inset:calc(var(--pw)*.01);border-radius:calc(var(--pw)*.12);background:linear-gradient(135deg,#0c0f18,#020306 30%,#010203 70%,#06080e);box-shadow:inset 0 0 0 1px rgba(255,255,255,.07)}
+.ph-screen{position:relative;border-radius:calc(var(--pw)*.1);overflow:hidden;background:var(--cap-bg);isolation:isolate}
+.ph-status{display:block;width:100%;height:auto}
+.scr{width:100%;height:auto}
+@supports (width:round(1px,1px)){.ph-status{height:round(calc((var(--pw) - 2*var(--ph-pad))*50/402),1px)}}
+.ph-time{font:600 17px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;letter-spacing:-.2px;fill:#fff}
+/* the home indicator, in a strip under the app: 139 x 5 of a 402 screen, 8 up from the glass */
+.ph-home{position:relative;aspect-ratio:402/28;background:var(--cap-bg)}
+.ph-home.act{background:#15181d}
+.ph-home i{position:absolute;left:50%;bottom:28%;width:34.6%;height:18%;translate:-50% 0;border-radius:9px;background:#f2f4f8}
+/* the glass: one faint diagonal reflection, 5% at its brightest */
+.ph-shine{position:absolute;inset:0;z-index:3;pointer-events:none;background:linear-gradient(116deg,rgba(255,255,255,.05) 0%,rgba(255,255,255,.022) 27%,rgba(255,255,255,0) 27.4%)}
+.vid{position:relative;aspect-ratio:804/1592;background:var(--cap-bg)}
+.vid-still,.vid-v{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:fill}
+/* with scripts off a browser draws its own player buttons over a video: not over this one */
+.vid-v::-webkit-media-controls{display:none!important}
+html.js .vid-v{opacity:0}
+html.js .vid.on .vid-v{opacity:1}
+/* THE TOUCH DOT: a screen recorder's touch marker, drawn by the page over the app at the two taps. start.js places it from the
+   clip's log, gives it .pre just before the tap (it fades in) and .hit after it (it ripples out). 32 px on a 290 px phone. */
+.tap{position:absolute;left:var(--tap-x);top:var(--tap-y);width:calc(var(--pw)*.11);aspect-ratio:1;translate:-50% -50%;border-radius:50%;z-index:2;pointer-events:none;opacity:0;background:radial-gradient(closest-side,rgba(255,255,255,.88),rgba(255,255,255,.9) 78%,#fff 90%,rgba(255,255,255,0));box-shadow:0 2px 10px rgba(0,0,0,.45)}
+.tap::after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid rgba(255,255,255,.85);opacity:0}
+/* the home page draws every svg as a line icon: the status bar is filled shapes */
+.ph-status{fill:#fff;stroke:none;stroke-width:1;stroke-linecap:butt;stroke-linejoin:miter}
+.vid-v{display:block}
+html:not(.js) .vid-v{display:none}
+@media (prefers-reduced-motion:reduce){.vid-v,.tap{display:none}}
+@media (prefers-reduced-motion:no-preference){
+html.js .vid.on .vid-v{transition:opacity .2s linear}
+.tap.pre{opacity:1;transition:opacity .22s ease-out}
+.tap.hit{animation:tap-dot .5s ease-out both}
+.tap.hit::after{animation:tap-ring .6s ease-out both}
+}
+@keyframes tap-dot{0%{opacity:1;scale:.86}40%{opacity:1;scale:1}100%{opacity:0;scale:1.1}}
+@keyframes tap-ring{0%{opacity:.9;scale:1}100%{opacity:0;scale:2.4}}

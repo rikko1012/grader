@@ -3285,7 +3285,7 @@ def finish_line(res, args):
     except Exception:
         n0_rev = None
     res["grade"]["input_revisions"] = {
-        "performance_model": ((pf_.get("hltv_data") or {}).get("input_revision") or n0_rev if v_.startswith("perf-2") and not v_.endswith("-bo3")
+        "performance_model": ((pf_.get("hltv_data") or {}).get("input_revision") or n0_rev if v_.startswith(("perf-3", "perf-2")) and not v_.endswith("-bo3")
                               else f"cm-2 tables {((pf_.get('cm2_live') or {}).get('tables_sha') or '')[:12]} (full HLTV history); "
                                    f"perf-2 comparison on {(pf_.get('hltv_data') or {}).get('input_revision') or n0_rev}" if v_ == CM2_LIVE_VERSION
                               else f"player: {'full HLTV history (outside N0)' if cs2_source.is_hltv() else 'BO3.gg maps'}; opponent: {n0_rev}" if v_.endswith("-bo3")

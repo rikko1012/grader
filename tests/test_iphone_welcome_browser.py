@@ -126,8 +126,9 @@ def test_first_screen_and_two_reception_lines(phone, width):
     p = phone(width)
     layout(p, "home")
     assert destination(p) == "/#/board"
-    assert "Dec 17, 2026" in p.locator(".dateline").inner_text()
-    assert p.locator(".dateline").evaluate("el=>el.getBoundingClientRect().bottom<=document.getElementById('stage').getBoundingClientRect().bottom+1")
+    assert "saved example" not in p.locator("body").inner_text().lower()
+    assert p.locator(".hero p").is_visible() and p.locator(".eyeline").is_visible()
+    assert p.locator("#lead").evaluate("el=>el.getBoundingClientRect().bottom<=document.getElementById('stage').getBoundingClientRect().bottom+1")
     assert CARDS["nfl"]["name"] in p.locator(".featured").inner_text()
     assert p.locator(".compare-grade").count() == 2
     assert "9.5" in p.locator(".hero p").text_content()
@@ -151,6 +152,7 @@ def test_first_screen_and_two_reception_lines(phone, width):
     assert "Oct 4" in p.locator("#point-note").inner_text() and "0 receptions" in p.locator("#point-note").inner_text()
     tap(p, "detail", "nfl")
     layout(p, "detail")
+    assert "DEC 17, 2026" in p.locator(".kicker").inner_text().upper()
     assert "2 tied" in p.locator(".key").inner_text()
     assert p.locator(".numbers b").all_text_contents() == ["Under 5.0", "3.6", "50.9%"]
     assert p.locator("tr.chosen td").all_text_contents() == ["5.0", "6/10", "2"]
@@ -583,7 +585,7 @@ def test_native_line_lab_uses_current_saved_selection_without_creating_a_share_l
         assert msg["action"] == "lab"
         doc = msg["study"]
         assert doc["target"] == line
-        assert app in doc["subtitle"] and "Saved" in doc["historyNote"]
+        assert app in doc["subtitle"] and "replay" in doc["historyNote"]
         assert "Dec 17, 2026" in doc["historyNote"]
         assert doc["title"] == CARDS["nfl"]["name"]
         assert doc["samples"] == [{"label": d, "value": v} for d,v in CARDS["nfl"]["games"][-10:]]
@@ -611,3 +613,48 @@ def test_home_research_shortcuts(phone, sport):
     assert CARDS[sport]["name"] in p.locator("#inspect").inner_text()
     tap(p, "back")
     layout(p, "home")
+
+@pytest.mark.parametrize("goal,sport,choice", [
+    ("form", "nba", "5"), ("gaps", "nfl", "prizepicks"), ("board", "cs2", "2")
+])
+def test_setup_replay_tracks_selection_and_keeps_login(phone, goal, sport, choice):
+    p = phone(320)
+    tap(p, "start")
+    assert "1Time Esports store" in p.locator(".store-proof").inner_text()
+    tap(p, "focus", goal)
+    tap(p, "continue")
+    tap(p, "sport", sport)
+    tap(p, "continue")
+    tap(p, "app", "underdog")
+    tap(p, "continue")
+    layout(p, "ready")
+    before = destination(p, "#enter")
+    tap(p, "preview", choice)
+    assert control(p, "preview", choice).get_attribute("aria-pressed") == "true"
+    assert destination(p, "#enter") == before
+    tap(p, "detail", sport)
+    if sport == "nba":
+        assert control(p, "bar").count() == 5
+    elif sport == "nfl":
+        assert control(p, "line", choice).get_attribute("aria-pressed") == "true"
+    else:
+        assert control(p, "rival", choice).get_attribute("aria-pressed") == "true"
+    tap(p, "back")
+    assert control(p, "preview", choice).get_attribute("aria-pressed") == "true"
+    assert destination(p, "#enter") == before
+
+def test_welcome_swipe_changes_line_only_on_horizontal_motion(phone):
+    p = phone()
+    def sweep(x, y):
+        p.locator(".featured").evaluate("""(card, point)=>{
+            const fire=(type,x,y)=>{
+                const touch=new Touch({identifier:1,target:card,clientX:x,clientY:y});
+                card.dispatchEvent(new TouchEvent(type,{bubbles:true,cancelable:true,
+                    touches:type==='touchstart'?[touch]:[],changedTouches:[touch]}));
+            };
+            fire('touchstart',200,160);
+            fire('touchend',point[0],point[1]);
+        }""", [x, y])
+    for x, y, expected in [(175, 60, "underdog"), (90, 160, "prizepicks"), (295, 170, "underdog")]:
+        sweep(x, y)
+        assert control(p, "line", expected).get_attribute("aria-pressed") == "true"

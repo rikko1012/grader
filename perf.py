@@ -14,18 +14,24 @@ Inputs are plain lists so the same code runs on the HLTV export (training/replay
 Missing data stays missing: no history -> the shrinkage target alone, and the result says so (data_quality)."""
 import math
 
-VERSION = "perf-2"
-# perf-2 (2026-10-09): newcomer prior (shrink toward 0.93 x the pro average - thin-history players were over-projected
-# +1.3 / +1.9 kills in the two later periods) and lighter HS/kill shrink (k_hs 25); both chosen on TRAIN, spreads
-# re-measured on TRAIN. HLTV held-out VALID / TEST: kills MAE -0.035 / -0.033, HS MAE -0.035 / -0.036 (match-grouped 95%
-# intervals below 0); 80% intervals hold 79.6% / 81.5%. Verified board lines (dev): same direction, within noise.
+VERSION = "perf-3"
+LIVE_VERSIONS = ("perf-3", "perf-2")              # same projection; the recorders in forecast_feedback/ accept either name
+LIVE_VERSIONS_BO3 = ("perf-3-bo3", "perf-2-bo3")
+# perf-3 (2026-12-22): settled P1 spread calibration (fit on train_p1.csv n=6,974, verified on holdout_p1.csv n=2,665):
+# - hs|12 c 1.264 -> 2.425: holdout log-loss -0.00390 (0.69657 -> 0.69267), ECE 0.0474 -> 0.0120, >=57.7% hit 52.8% -> 66.7%
+# - kills|12 c 1.457 -> 3.500: holdout log-loss -0.00847 (0.70381 -> 0.69534), ECE 0.0529 -> 0.0228
+# - hs|1 c 1.241 -> 3.500: holdout log-loss -0.00306, ECE 0.1239 -> 0.0491; kills|1 kept at 1.442 (widening hurt holdout)
 PARAMS = {"hl": 120.0, "k0": 300.0, "ko": 300.0, "ke": 800.0, "base_r": 21.74132969862184, "k_hs": 25.0,
           "pop": 0.66442, "pop_hs": 0.5106, "prior_m": 0.93}
-SPREAD = {("kills", "12"): 1.457, ("kills", "1"): 1.442, ("hs", "12"): 1.264, ("hs", "1"): 1.241,   # TRAIN residuals via this module
-          # Maps 1-3 (2026-10-11): three full maps; the Maps 1-2 spread per sqrt(lambda). Held out on 7,958 player-series
-          # that went to three maps (809 matches, Jul-Oct 2026): kills bias -0.59 (avg 43.6), 80% range 81.9%;
-          # headshots bias -0.44 (avg 22.9), 82.7%; Over rates within 0-4 pts at lines near the projection
-          ("kills", "123"): 1.457, ("hs", "123"): 1.264}
+SPREAD = {("kills", "12"): 3.500, ("kills", "1"): 1.442, ("hs", "12"): 2.425, ("hs", "1"): 3.500,
+          ("kills", "123"): 3.500, ("hs", "123"): 2.425}
+# The kills spread INSIDE a headshot forecast (hs_pmf averages the headshots over the kills total) is the real one: results
+# land 1.45 x sqrt(projection) away. 3.5 there cut the kills distribution at 0, which raised every Maps 1-3 headshot
+# projection by about 1 and changed 18 of 158 settled sides (91 -> 83 right, 2026-12-22).
+HS_KILLS_SPREAD = {"12": 1.457, "1": 1.442, "123": 1.457}
+# perf-2 (2026-10-09 - 2026-12-22): kept for replay and rollback
+SPREAD_PERF2 = {("kills", "12"): 1.457, ("kills", "1"): 1.442, ("hs", "12"): 1.264, ("hs", "1"): 1.241,
+                ("kills", "123"): 1.457, ("hs", "123"): 1.264}
 # perf-1 (G6/G7, live 2026-10-08 22:10Z - 2026-10-09): kept for the logged comparison "perf1_g7" and for rollback
 PARAMS_PERF1 = {"hl": 120.0, "k0": 300.0, "ko": 300.0, "ke": 800.0, "base_r": 21.74132969862184, "k_hs": 150.0,
                 "pop": 0.66442, "pop_hs": 0.5106}
@@ -45,6 +51,11 @@ def _wsum(rows, day, hl, f):
         a, b = f(r)
         tot_a += w * a; tot_b += w * b
     return tot_a, tot_b
+
+
+def _c_kills(spread, prop, scope):
+    """The kills spread saved with a projection: a headshot line's is the one its distribution is made with."""
+    return HS_KILLS_SPREAD[scope] if prop == "hs" and spread is SPREAD else spread[("kills", scope)]
 
 
 def project(player_maps, opp_maps, lan, day, scope="12", prop="kills", params=PARAMS, spread=None, version=None):
@@ -70,7 +81,7 @@ def project(player_maps, opp_maps, lan, day, scope="12", prop="kills", params=PA
     lam = lam_k * hsr if prop == "hs" else lam_k
     return {"version": version or VERSION, "lambda": lam, "lambda_kills": lam_k, "rate": rate, "rate_all_envs": rate_all, "opp_factor": opp,
             "hs_per_kill": hsr, "rounds_per_map": p["base_r"], "maps": MAPS[scope], "sd": spread[(prop, scope)] * math.sqrt(max(lam, 1.0)),
-            "spread_c": spread[(prop, scope)], "spread_c_kills": spread[("kills", scope)], "history_rounds_weighted": r, "env_rounds_weighted": env_rounds, "opp_rounds_weighted": cr,
+            "spread_c": spread[(prop, scope)], "spread_c_kills": _c_kills(spread, prop, scope), "history_rounds_weighted": r, "env_rounds_weighted": env_rounds, "opp_rounds_weighted": cr,
             "data_quality": "no history - pro average only" if r <= 0 else ("thin history" if r < 150 else "ok")}
 
 
@@ -96,7 +107,9 @@ def kills_c(pf, scope):
     """The kills spread of the model that produced projection pf (perf-1 inputs logged before 2026-10-09 carry none)."""
     if pf.get("spread_c_kills"):
         return float(pf["spread_c_kills"])
-    return (SPREAD_PERF1 if str(pf.get("version") or "").startswith("perf-1") else SPREAD)[("kills", scope)]
+    if str(pf.get("version") or "").startswith("perf-1"):
+        return SPREAD_PERF1[("kills", scope)]
+    return HS_KILLS_SPREAD[scope]                     # read by the headshot distributions only
 
 
 def kills_pmf(lam_kills, scope, c=None):
@@ -118,6 +131,7 @@ def hs_pmf(lam_kills, scope, hs_per_kill, kappa=HS_KAPPA, c=None):
     """Headshots: for each kill total k (kills_pmf), HS | k ~ BetaBinomial(k, a, b) with mean hs_per_kill and
     concentration kappa - so HS <= kills always and every kill total is averaged over. Sums to exactly 1."""
     from math import lgamma, exp
+    c = c or HS_KILLS_SPREAD[scope]
     hs_per_kill = min(max(hs_per_kill, 1e-6), 1 - 1e-6)   # 2026-10-13 audit: exactly 0 or 1 = lgamma(0), a math domain error
     a, b = hs_per_kill * kappa, (1 - hs_per_kill) * kappa
     out = {}

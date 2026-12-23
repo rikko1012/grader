@@ -11,6 +11,8 @@ from functools import lru_cache
 import os
 import zlib
 
+import perf
+
 from . import cs2_opening as opening, cs2_rounds as rounds, opportunity as op, tail_probability as tail
 
 REGISTERED = "2026-12-15T04:22:16.184770+00:00"
@@ -61,8 +63,8 @@ def _player(res, seed):
         or rec["prop"] != g["prop"]
         or rec["day"] != day
         or rec["line"] != g["line"]
-        or pub["proj_version"] != "perf-2"
-        or g["projection_source"] != "perf-2"
+        or pub["proj_version"] not in perf.LIVE_VERSIONS
+        or g["projection_source"] not in perf.LIVE_VERSIONS
         or pub["lambda"] != g["lambda_final"]
         or pub["p_more"] != g["p_more"]
         or rec["gi_sha"] != fh.sha({k: v for k, v in gi.items() if k not in ("perf", "odds_check")})
@@ -98,8 +100,8 @@ def _player(res, seed):
     live = fh.project_arm("live", snap)
     pf = fh.project_arm("fh1", snap)
     if (
-        live["version"] != "perf-2"
-        or pf["version"] != "perf-2"
+        live["version"] not in perf.LIVE_VERSIONS
+        or pf["version"] not in perf.LIVE_VERSIONS
         or abs(live["lambda"] - pub["lambda"]) > 0.0050001
         or rec["fh1"]["lambda_perf"] != pf["lambda"]
         or pf["opp_factor"] != 1.0

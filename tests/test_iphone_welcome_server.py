@@ -158,7 +158,9 @@ def test_welcome_contains_only_public_saved_examples_and_public_language(request
     monkeypatch.setattr(server, "web_file", lambda name: json.dumps(source).encode() if name == "v3/landing-multi3.json" else real(name))
     _, _, body = request_page()
     data = examples(body)
-    assert set(data) == {"apps", "sports", "examples", "date"} and data["date"] == "2026-12-17"
+    import seo
+    assert data["store"] == list(seo.WHOP_RATING)
+    assert set(data) == {"apps", "sports", "examples", "date", "store"} and data["date"] == "2026-12-17"
     assert set(data["examples"]) == {"nfl", "nba", "cs2"}
     for sport, card in data["examples"].items():
         raw = source["cards"][sport]

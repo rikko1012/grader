@@ -1,0 +1,168 @@
+/* The home page's centred hero and its spacing (home_hero.py), printed after landing-multi3.css and board-phone.css.
+   1. One centre axis at every width: rating, headline, sentence, button, terms, phone, section heads.
+   2. One side gutter per width (--g: 20 on phones, 32 from 768, 24 inside the 1228 column).
+   3. One rhythm: --sec between sections, --head from a heading block to its content, 16 inside a group.
+   4. The hero's light is the app's own pair, blue on the left and amber on the right, meeting behind the phone. */
+:root{--g:24px;--sec:144px;--head:48px;--hero-top:56px;--stage-gap:56px}
+.wrap{padding:0 var(--g)}
+.nav-in{display:grid;grid-template-columns:1fr auto 1fr;gap:16px}
+.links{margin:0;justify-self:center}
+.nav-cta{margin:0;justify-self:end}
+/* one Join button on the first screen: the header's own comes in once the hero's has gone (without script it is always there) */
+.js .btn-nav{opacity:0;visibility:hidden;transition:opacity .2s,visibility 0s .2s}
+.js.hero-past .btn-nav{opacity:1;visibility:visible;transition:opacity .2s}
+.js .nav-cta .tl{transform:translateX(82px);transition:transform .25s var(--ease)}
+.js.hero-past .nav-cta .tl{transform:none}
+
+/* hero copy */
+.hero{padding:var(--hero-top) 0 24px;background:
+ radial-gradient(48% 52% at 50% -6%,rgba(104,92,255,.5),transparent 72%),
+ radial-gradient(44% 58% at 12% 78%,rgba(24,134,255,.5),transparent 74%),
+ radial-gradient(44% 58% at 88% 78%,rgba(255,126,54,.36),transparent 74%),
+ linear-gradient(180deg,#0b0e26,#0a0d20 62%,var(--bg))}
+.hero-in{display:block}
+.hero-t{display:flex;flex-direction:column;align-items:center;max-width:none;text-align:center}
+.pill{gap:10px;margin:0;font-size:16px;font-weight:600;color:#fff}
+.pill svg{color:var(--mu)}
+.pill-w .star{width:108px;height:20px;font-size:0;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 119 22'%3E%3Cpath id='s' fill='%23ffd24a' d='M11 1.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L11 16.4l-5.8 3.1 1.1-6.5L1.6 8.4l6.5-.9zM35.2 1.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9zM59.4 1.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9zM83.6 1.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9zM107.8 1.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9z'/%3E%3C/svg%3E") center/contain no-repeat}
+.hero h1{margin-top:20px;font-size:68px;line-height:1.08;letter-spacing:-.045em}
+.hero h1 b{font-weight:inherit}
+.hero h1 span{display:block;padding-bottom:.08em}
+.hero h1 b,.hero h1 span{white-space:nowrap}   /* the wider stand-in font never adds a line, so nothing jumps when ours arrives */
+.hero-s{max-width:900px;margin:18px auto 0;font-size:20px;line-height:30px;color:#d3daf0;text-wrap:balance}
+.act{justify-content:center;margin-top:32px}
+.act .btn{min-width:240px;height:58px;font-size:18px;color:#04122a;background:#6cc3ff;box-shadow:0 18px 40px -16px rgba(70,160,255,.9),inset 0 1px 0 rgba(255,255,255,.55)}
+.micro{margin-top:14px;text-align:center;font-size:14px;line-height:20px;color:#b9c3e0}
+.err{text-align:center}
+
+/* the stage: the phone on the axis, the wide board behind it */
+.stage{position:relative;display:flex;flex-direction:column;align-items:center;margin-top:var(--stage-gap)}
+.phone{z-index:2}
+.deck{display:none}
+.ph-pause{position:relative;z-index:2;display:inline-flex;align-items:center;gap:8px;min-height:44px;margin-top:20px;padding:0 14px;font-size:13px;font-weight:600;color:#c3cce6;visibility:hidden}
+.ph-pause.on{visibility:visible}
+.ph-pause:hover{color:#fff}
+.ph-pause i{width:10px;height:11px;border:solid currentColor;border-width:0 3px}
+.ph-pause[aria-pressed=true] i{width:0;height:0;border-width:6px 0 6px 10px;border-color:transparent transparent transparent currentColor}
+
+/* the strip */
+.pf{margin-top:0}
+.pf ul{display:grid;grid-template-columns:repeat(3,1fr)}
+.pf li,.pf li:first-child{display:block;padding:36px 24px;text-align:center;border-left:1px solid var(--ln)}
+.pf li:first-child{border-left:0}
+.pf b{display:block;font-size:52px}
+.pf em{display:block;margin-top:8px;font-size:17px}
+.pf small{display:block;max-width:34ch;margin:8px auto 0;font-size:13.5px}
+
+/* sections: one gap, one heading block */
+.sec{padding:var(--sec) 0 0}
+.hd{max-width:780px;margin:0 auto var(--head);text-align:center}
+.hd h2,.rv-h h2,.faq h2{font-size:clamp(32px,3.4vw,48px);line-height:1.1}
+.hd p{max-width:60ch;margin:16px auto 0;font-size:18px;text-wrap:balance}
+.hd h2,.rv-h h2,.pf small,.rv-h>p,.cap,.sp-note,.pk-f{text-wrap:balance}
+.cap{margin-top:16px}
+.wrap>.cap,.sp-note,.pk-f{margin:16px auto 0;text-align:center}
+.tabs{justify-content:center;gap:8px;margin-bottom:16px}
+.sp-tabs{gap:8px;margin-bottom:16px}
+.ab{margin-top:var(--sec);padding:96px 0}
+.ab-in{gap:24px}
+.ab-l{gap:12px}
+.duo{gap:24px}
+.rv-h{flex-direction:column;align-items:center;gap:16px;text-align:center}
+.rv-h>p{flex:none}
+.review-window{margin-top:32px}
+.review-track{gap:16px}
+.pk{gap:16px}
+.plan{margin-top:40px;padding-top:32px}
+.plan h3{text-align:center}
+.plan ul{margin-top:16px}
+.faq-in{grid-template-columns:minmax(0,1fr);gap:var(--head);max-width:908px}
+.faq h2{text-align:center}
+.final{margin-top:var(--sec);padding:112px 0}
+.final .wrap{grid-template-columns:minmax(0,1fr);gap:32px;justify-items:center;text-align:center}
+.final h2{font-size:clamp(34px,4.4vw,56px)}
+.fin-lead{margin:16px auto 0}
+.fin-act{justify-items:center;gap:8px}
+.fin-act .btn{margin-bottom:8px}
+.foot{padding:48px 0 56px}
+.foot-in{justify-items:center;gap:12px;text-align:center}
+.foot nav{justify-content:center}
+
+/* a computer: the same board at computer width behind the phone. The phone stands on the columns between the start time and the
+   Grader's side, so no text of the board is cut by its edge. */
+@media (min-width:1180px){
+:root{--pw:300px;--ph-pad:9px}
+.stage{width:1180px;margin-inline:auto;margin-left:50%;translate:-50% 0}
+.deck{display:block;position:absolute;left:0;right:0;top:56px;border-radius:18px;overflow:hidden;background:#161a1f;box-shadow:0 0 0 1px rgba(190,205,255,.16),0 60px 90px -40px rgba(0,2,20,.95)}
+.deck::before{content:"";position:absolute;z-index:1;inset:0 0 auto;height:2px;background:linear-gradient(90deg,#52baff,rgba(120,130,255,.3) 50%,#ff9b54)}
+.deck img{width:100%;height:auto}
+.review-track>li{width:382.6px}   /* three fill the column */
+#pricing .hd h2{margin-inline:-140px}   /* its two sentences on one line */
+}
+@media (min-width:1180px) and (max-height:820px){:root{--hero-top:32px;--stage-gap:40px}.hero h1{font-size:60px;margin-top:12px}.act{margin-top:24px}}
+@media (max-width:1179px){.hero h1{font-size:min(60px,6.6vw)}}
+@media (max-width:1060px){
+:root{--g:32px;--sec:120px;--head:40px}
+.nav-in{grid-template-columns:auto auto;justify-content:space-between}
+.js .btn-nav{display:none}
+.js .nav-cta .tl{transform:none;padding-right:0}
+.hero-t{max-width:none}
+.sp-tabs{margin:0 calc(-1*var(--g)) 16px;padding:3px var(--g)}
+.review-window{--gx:var(--g)}
+.ab{padding:88px 0}
+.final{padding:104px 0}
+}
+@media (min-width:768px) and (max-width:1060px){.pk{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.pk-p b{font-size:32px}.pk-c{padding:22px 16px}}
+@media (max-width:767px){
+:root{--g:20px;--sec:96px;--head:32px;--hero-top:24px;--stage-gap:44px}
+.pill{gap:8px;font-size:14px}
+.pill-w .star{width:88px;height:17px}
+.hero{padding:var(--hero-top) 0 16px;background:
+ radial-gradient(110% 26% at 50% -2%,rgba(104,92,255,.55),transparent 74%),
+ radial-gradient(86% 36% at 0 68%,rgba(24,134,255,.55),transparent 76%),
+ radial-gradient(86% 36% at 100% 68%,rgba(255,126,54,.4),transparent 76%),
+ linear-gradient(180deg,#0b0e26,#0a0d20 62%,var(--bg))}
+.hero h1{margin-top:8px;font-size:min(10.2vw,42px);line-height:1.08}
+.hero h1 b{display:block}
+.hero-s{max-width:340px;margin-top:14px;font-size:16px;line-height:24px}
+.act{margin-top:28px}
+.act .btn{flex:0 1 auto;min-width:220px;height:54px;font-size:17px}
+.micro{margin-top:12px;font-size:13.5px}
+.ph-pause{margin-top:12px}
+.pf li,.pf li:first-child,.pf li:nth-child(odd){padding:26px 8px;border-left:1px solid var(--ln)}
+.pf li:nth-child(n+3){border-top:0}
+.pf li:first-child{border-left:0}
+.pf b{font-size:38px}
+.pf em{margin-top:6px;font-size:14px;line-height:1.3}
+.pf small{display:none}
+.hd h2,.rv-h h2,.faq h2{font-size:30px}
+.hd p{margin-top:12px;font-size:16px}
+#pricing .hd h2{max-width:260px;margin-inline:auto}   /* a line per sentence */
+.ab{padding:64px 0}
+.ab-in{gap:16px}
+.ab-l{gap:8px}
+.duo{gap:16px}
+.pk{gap:12px}
+.plan{margin-top:32px;padding-top:32px}
+.final{padding:72px 0 64px}
+.final .wrap{gap:28px}
+.final h2{font-size:34px}
+.fin-act{grid-template-columns:minmax(0,1fr);justify-content:stretch;justify-items:center;gap:4px}
+.fin-act .btn{margin-bottom:12px}
+.foot{padding:40px 0 48px}
+}
+/* an in-app browser or Safari with its bars up: the same stack one step tighter, so the first line and its grade are in view */
+@media (max-width:767px) and (max-height:759px){
+:root{--hero-top:10px;--stage-gap:28px}
+.hero h1{margin-top:2px;font-size:min(9.2vw,38px)}
+.hero-s{margin-top:10px}
+.act{margin-top:20px}
+.micro{margin-top:10px}
+}
+@media (max-width:359px){.pf b{font-size:32px}.pf em{font-size:13px}.micro{text-wrap:balance}}
+@media (max-width:299px){.hd h2,.rv-h h2,.faq h2{font-size:26px}.final h2{font-size:28px}.pf li,.pf li:first-child,.pf li:nth-child(odd){padding:22px 4px}.pf em{font-size:12px}}
+@media (prefers-reduced-motion:no-preference){
+.phone{animation:hh-rise .9s var(--ease) both}
+.deck{animation:hh-rise 1s .1s var(--ease) both}
+}
+@keyframes hh-rise{from{transform:translateY(44px)}}

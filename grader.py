@@ -86,7 +86,7 @@ CONFIG = {
     # 2026-10-08 release (PROVISIONAL - confirmation on matches from Oct 9 on):
     #  perf-1-bo3: the performance model on BO3.gg maps for players HLTV has no history for (proxy test: short-history
     #  model beat the old pipeline on 414 board lines, MAE 5.08 -> 4.91, log-loss -0.017, range crosses 0)
-    "perf_versions": ("perf-2", "perf-2-bo3", "perf-1", "perf-1-bo3", "perf-cm2"),   # perf-cm2: kills Maps 1-2 by cm-2 (2026-10-20)   # perf-1 inputs: the logged G7 comparison
+    "perf_versions": ("perf-3", "perf-3-bo3", "perf-2", "perf-2-bo3", "perf-1", "perf-1-bo3", "perf-cm2"),   # perf-3 (2026-12-22); perf-cm2: kills Maps 1-2 by cm-2
     #  perf2_hs: headshot probabilities from perf.hs_probs (HS | kills beta-binomial, kappa 100 on TRAIN; board HS
     #  log-loss 0.6666 -> 0.6592, 95% -0.0144 to -0.0000)
     "perf_hs_dist": True,

@@ -109,7 +109,7 @@ def first(queue, current, res, model):
         str(res["player_block"]["player"]["id"]) != seed["player"] or b["book"] != seed["platform"]
         or str(b["market_id"]) != seed["offer"] or g["line"] != seed["line"] or g["prop"] != seed["stat"]
         or g["lambda_final"] != seed["baseline"] or str(g["scope"]) != "1"
-        or pf["version"] != g["projection_source"] or pf["version"] != "perf-2"
+        or pf["version"] != g["projection_source"] or pf["version"] not in perf.LIVE_VERSIONS
         or pf["history_rounds_weighted"] <= 0 or pf.get("maps") != 1
         or [str(x) for x in pf.get("hltv_player_ids", [])] != [seed["player"]]
     ):

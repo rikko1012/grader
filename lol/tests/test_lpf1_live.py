@@ -217,7 +217,7 @@ def test_only_one_child_at_a_time(tmp_path, monkeypatch):
 
 def test_shipped_artifact_loads_and_has_the_accepted_configuration():
     art = L.load_artifact()
-    assert art is not None and art["version"] == "lpf-1" and art["variant"] == "W" and art["offset_live"] is True
+    assert art is not None and art["version"] == C.VERSION and art["variant"] == "W" and art["offset_live"] is True
     assert set(art["boosters"]) == {"kills", "assists"} and len(art["features"]) == 93
     assert art["booster_inputs"][-3:] == ["gn", "decider", "win"]
     T = L.Trees(art["boosters"]["kills"])
@@ -264,7 +264,7 @@ def test_flag_on_runs_the_real_child_once_and_reuses_its_answers(con, tmp_path, 
     assert out["lpf1_child"]["code"] == 0 and out["lpf1_child"]["answered"] == 1 and out["lpf1_child"]["peak_rss_mb"] is not None
     f = dict(con.execute("SELECT * FROM lol_forecasts").fetchone())
     inp = json.loads(f["inputs"])
-    assert f["model_version"] == "lpf-1" and inp["lpf1"]["cutoff"] == L.load_artifact()["cutoff"]
+    assert f["model_version"] == C.VERSION and inp["lpf1"]["cutoff"] == L.load_artifact()["cutoff"]
     assert abs(f["p_over"] + f["p_under"] + f["p_push"] - 1) < 1e-3
     out2 = forecast.run(con, db)                        # same history, same line: answered from memory, no child
     assert "lpf1_child" not in out2 and out2.get("unchanged") == 1
