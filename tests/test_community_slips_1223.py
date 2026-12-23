@@ -728,7 +728,7 @@ def test_a_board_the_app_replaced_leaves_memory(fx):
     assert feed(fx)["slips"]
     old = weakref.ref(distinct_api.held("cs2"))
     assert old() is not None and all(set(v[1]) == {"at", "feeds"} for v in cs._state().lines.values())      # no board, no snapshot body
-    fx.by("vargo", "underdog").update(units=2)
+    fx.by("vargo", "underdog").update(line=39.5, graded_line=39.5)
     fresh()
     workspace_books.records(server, "cs2")                                                  # any other part of the app reads the new board
     end = time.time() + 5
@@ -749,7 +749,7 @@ def test_an_index_finished_after_the_board_changed_is_not_kept(fx, monkeypatch):
     real = distinct_core.Board
 
     def slow(recs):
-        fx.by("vargo", "underdog").update(units=2)
+        fx.by("vargo", "underdog").update(line=39.5, graded_line=39.5)
         fresh()
         monkeypatch.setattr(distinct_core, "Board", real)
         t = threading.Thread(target=workspace_books.records, args=(server, "cs2"))          # another part of the app reads the new body
