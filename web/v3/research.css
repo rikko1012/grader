@@ -112,55 +112,6 @@ html[data-ui-v3] #u-hub #hub-board-section .rx-bar+.h-table-title{margin-top:8px
 #u-hub .rx-body .rx-players article:last-child{border-bottom:0}
 #u-hub .rx-body .rx-follow[aria-pressed=true]{border-color:var(--sc-sel-edge);color:var(--sc-accent)}
 #u-hub .rx-body .rx-follow[aria-pressed=true] svg{fill:currentColor}
-/* community-slips-1223: member slip-sharing composer & feed */
-#u-hub .rx-cslips{display:grid;gap:14px;margin:0 0 22px}
-#u-hub .rx-cslip-compose{
-  display:grid;gap:12px;padding:16px;border-radius:18px;
-  background:linear-gradient(165deg,color-mix(in srgb,var(--sc-accent) 8%,var(--sc-s1)),var(--sc-s1));
-  border:1px solid color-mix(in srgb,var(--sc-accent) 28%,var(--sc-edge));
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.06);
-}
-#u-hub .rx-cslip-compose header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-#u-hub .rx-cslip-compose h3{margin:0 0 3px;font:600 16px/1.25 var(--sc-font);color:var(--sc-text)}
-#u-hub .rx-cslip-compose.rx-cslip-empty{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
-#u-hub .rx-cslip-form{display:flex;gap:8px;flex-wrap:wrap}
-#u-hub .rx-cslip-form input{flex:1 1 200px;min-width:0}
-#u-hub .rx-cslip-post,#u-hub .rx-cslip-tail{
-  background:var(--sc-accent-fill,var(--sc-accent))!important;color:#06121f!important;border-color:transparent!important;font-weight:700!important;
-}
-#u-hub .rx-cslip-msg{color:var(--sc-good)!important;font-weight:500!important}
-#u-hub .rx-cslips-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr))}
-#u-hub .rx-cslip-card{
-  display:flex;flex-direction:column;gap:12px;padding:15px;border-radius:18px;
-  background:linear-gradient(165deg,color-mix(in srgb,var(--sc-s2) 52%,var(--sc-s1)),var(--sc-s1));
-  border:1px solid var(--sc-edge);box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 10px 24px -18px rgba(0,0,0,.65);
-}
-#u-hub .rx-cslip-card header{display:flex;align-items:center;justify-content:space-between;gap:10px}
-#u-hub .rx-cslip-who{display:flex;align-items:center;gap:10px;min-width:0}
-#u-hub .rx-cslip-av{
-  width:34px;height:34px;flex:none;border-radius:50%;display:grid;place-items:center;
-  background:color-mix(in srgb,var(--sc-accent) 18%,var(--sc-s2));color:var(--sc-accent);font:700 13px/1 var(--sc-font);
-  border:1px solid color-mix(in srgb,var(--sc-accent) 35%,transparent);
-}
-#u-hub .rx-cslip-note{font:500 13.5px/1.4 var(--sc-font)!important;color:var(--sc-text)!important;margin:0}
-#u-hub .rx-cslip-legs{list-style:none;margin:0;padding:0;display:grid;gap:6px}
-#u-hub .rx-cslip-legs li{
-  display:flex;align-items:center;justify-content:space-between;gap:10px;
-  padding:8px 10px;border-radius:11px;background:var(--sc-bg);border:1px solid var(--sc-hair);
-}
-#u-hub .rx-cslip-legs li.is-closed{opacity:.58}
-#u-hub .rx-cslip-leg-r{text-align:right;flex:none}
-#u-hub .rx-cslip-leg-r strong{display:block;font-size:13.5px;color:var(--sc-text)}
-#u-hub .rx-cslip-leg-r em{display:inline-block;margin-top:2px;font-style:normal;font:600 11.5px/1 var(--sc-font);color:var(--sc-good)}
-#u-hub .rx-cslip-card footer{display:flex;align-items:center;gap:8px;margin-top:auto;padding-top:8px;border-top:1px solid var(--sc-hair)}
-#u-hub .rx-cslip-card footer .rx-cslip-tail,#u-hub .rx-cslip-card footer .rx-cslip-done{margin-left:auto}
-#u-hub .rx-cslip-like.is-liked{color:var(--sc-poor)!important;border-color:color-mix(in srgb,var(--sc-poor) 45%,transparent)!important}
-#u-hub .rx-cslip-del{color:var(--sc-muted)!important}
-#u-hub .rx-cslip-done{font-size:12.5px;color:var(--sc-faint)}
-#u-hub .rx-cslips-none{padding:14px 16px;border-radius:14px;background:var(--sc-s1);border:1px solid var(--sc-hair);text-align:center}
-@media(max-width:745px){
-  #u-hub .rx-tabs [data-rx="pane"][data-rid="community"]{display:inline-flex!important}
-}
 
 dialog.rx-sheet{background:var(--sc-s1);color:var(--sc-text);border:1px solid var(--sc-edge);border-radius:20px;padding:0;width:min(536px,calc(100vw - 24px));max-width:100%;max-height:min(92dvh,980px);box-shadow:var(--sc-drop);overflow:hidden;overscroll-behavior:contain;margin:auto}
 dialog.rx-sheet[open]{display:flex;flex-direction:column}

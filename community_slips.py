@@ -695,7 +695,8 @@ def get_slips(h, srv, q, member, scratch, name):
     except ValueError:
         n = 0
     owner = _is_owner(h, scratch)
-    if (sport and sport not in wa.slip_sports()) or app not in ("",) + wa.BOOKS or sort not in ("", "new", "liked") or not 1 <= n <= PAGE_MAX \
+    # A sport no slip can hold is an empty view, not an error: the board's sport row names every league it knows
+    if not re.fullmatch(r"[a-z0-9_]{0,24}", sport) or app not in ("",) + wa.BOOKS or sort not in ("", "new", "liked") or not 1 <= n <= PAGE_MAX \
             or view not in ("", "all", "mine", "review") or (view == "review" and not owner) or (link and not re.fullmatch(r"[a-z0-9]{4,24}", link)):
         return h.send(400, {"error": "bad_request"}, headers=PRIVATE)
     _OURS["read"] = time.time()

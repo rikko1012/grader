@@ -779,7 +779,7 @@
      const count=Object.keys(f).filter(x=>!['asc','periods','role'].includes(x)).length;
      const tabs=Object.entries(panes).map(([id,label])=>button('pane',label,id,'aria-pressed="'+(id===mode)+'" title="'+labels[id]+'"')).join('');
      const links=(!env.exchanges?.has(H.book)&&!(list.length&&list.every(r=>r.comparison_only))&&buildFrom?.allows(mode)?button('use-view','Build<span> from view</span>','','aria-label="Build from this view" aria-haspopup="dialog" title="Auto-build from these lines"'):'')+button('share',icon('link'),'','aria-label="Copy link to this view" title="Copy link to this view"');
-     const mobile=button('more',(mode==='board'||mode==='form'||mode==='community'?'Explore':compact[mode]||panes[mode])+icon('down',14),'','aria-haspopup="dialog" aria-label="Explore research views" class="rx-explore" aria-expanded="'+(dlg.open&&dlg.dataset.kind==='pages')+'" aria-pressed="'+!['board','form','community'].includes(mode)+'"');
+     const mobile=button('more',(mode==='board'||mode==='form'?'Explore':compact[mode]||panes[mode])+icon('down',14),'','aria-haspopup="dialog" aria-label="Explore research views" class="rx-explore" aria-expanded="'+(dlg.open&&dlg.dataset.kind==='pages')+'" aria-pressed="'+!['board','form'].includes(mode)+'"');
      const markup='<div class="rx-tabs">'+tabs+mobile+'</div><div class="rx-actions">'+links+button('filters',icon('filters')+' Refine'+(count?'<b>'+count+'</b>':''),'','aria-haspopup="dialog" aria-expanded="'+(dlg.open&&dlg.dataset.kind==='filters')+'"')+'</div>';
      setMarkup(bar,markup);
      host.classList.toggle('rx-special-sort',!!f.order);
@@ -1245,68 +1245,11 @@
    try{room=W.ScoutRoom?.create({...env,key,root:area});}catch{/* the aggregate works without the optional room */}
    const showCount=n=>n>50?'≈'+Math.round(n/5)*5:String(n);
    const stakeNote=r=>r?.scout?.units===0||r?.scout?.units_model===0||r?.scout?.no_stake?'0U':'';
-   let cSlipBusy=false, cSlipNote='', cSlipMsg='';
-   function agoShort(sec){
-     const d=Math.max(0,Math.floor(Date.now()/1000-Number(sec||0)));
-     if(d<60)return 'just now';
-     if(d<3600)return Math.floor(d/60)+'m ago';
-     if(d<86400)return Math.floor(d/3600)+'h ago';
-     return Math.floor(d/86400)+'d ago';
-   }
-   function activeSlipRecs(){
-     const byKey=new Map();
-     for(const r of pool)if(C.onSlip?.(r)&&!byKey.has(key(r)))byKey.set(key(r),r);
-     return [...byKey.values()].slice(0,6);
-   }
-   function communitySlipsHtml(){
-     request('community-slips',20000);
-     const d=data('community-slips');
-     const slips=Array.isArray(d?.slips)?d.slips:[];
-     const mine=activeSlipRecs();
-     const composer=mine.length>=2?
-       '<div class="rx-cslip-compose"><header><div><h3>Share your current slip</h3><p>'+mine.length+' legs ready to share with the community</p></div>'+
-       '<span class="rx-badge">'+e(mine[0].offer.platform_label||mine[0].offer.platform)+'</span></header>'+
-       '<ul class="rx-cslip-legs">'+mine.map(r=>{
-         const sd=r.scout?.side==='under'?'Under':'Over';
-         return '<li><b>'+e(r.player.name)+'</b><span>'+sd+' '+e(r.offer.line)+' '+e(r.market.stat_label||r.market.stat)+'</span></li>';
-       }).join('')+'</ul>'+
-       '<div class="rx-cslip-form"><input type="text" maxlength="120" data-rxf="cslipNote" value="'+e(cSlipNote)+'" placeholder="Add a short note (optional)..." aria-label="Slip note">'+
-       button('shareSlip',cSlipBusy?'Sharing…':'Share slip','','class="rx-cslip-post"'+(cSlipBusy?' disabled':''))+'</div>'+
-       (cSlipMsg?'<p class="rx-cslip-msg">'+e(cSlipMsg)+'</p>':'')+'</div>'
-       :'<div class="rx-cslip-compose rx-cslip-empty"><div><h3>Share a slip with the community</h3><p>Add 2–6 picks to your slip on the Props board, then post it here so other members can tail it in one tap.</p></div>'+
-       button('pane','Go to Props','board')+(cSlipMsg?'<p class="rx-cslip-msg">'+e(cSlipMsg)+'</p>':'')+'</div>';
-     const byKey=new Map(pool.map(r=>[key(r),r]));
-     const cards=slips.length?'<div class="rx-cslips-grid">'+slips.map(s=>{
-       const legs=Array.isArray(s.legs)?s.legs:[];
-       const liveCount=legs.filter(l=>{const r=byKey.get([l.sport,l.platform,l.offer_id].join('|'));return r&&!unavailable(r);}).length;
-       const init=String(s.author||'M').split(/\s+/).filter(Boolean).slice(0,2).map(x=>x[0]).join('').toUpperCase();
-       return '<article class="rx-cslip-card"><header><div class="rx-cslip-who"><span class="rx-cslip-av">'+e(init)+'</span><div><b>'+e(s.author||'Member')+'</b><small>'+e(agoShort(s.created_at))+' · '+legs.length+'-leg slip</small></div></div>'+
-         '<span class="rx-badge">'+bookLogo(s.platform)+e(s.platform==='underdog'?'Underdog':'PrizePicks')+'</span></header>'+
-         (s.note?'<p class="rx-cslip-note">“'+e(s.note)+'”</p>':'')+
-         '<ul class="rx-cslip-legs">'+legs.map(l=>{
-           const sd=l.side==='under'?'Under':'Over';
-           const r=byKey.get([l.sport,l.platform,l.offer_id].join('|'));
-           const live=r&&!unavailable(r);
-           return '<li class="'+(live?'is-live':'is-closed')+'"><div><b>'+e(l.player)+'</b><small>'+e(l.team)+(l.opponent?' vs '+e(l.opponent):'')+' · '+e(l.period_label||'')+'</small></div>'+
-             '<div class="rx-cslip-leg-r"><strong>'+sd+' '+e(l.line)+' '+e(l.stat_label)+'</strong>'+
-             (l.grade?'<em>'+e(l.grade)+(finite(l.chance)?' · '+Math.round(100*l.chance)+'%':'')+'</em>':'')+'</div></li>';
-         }).join('')+'</ul>'+
-         '<footer>'+
-         button('likeSlip',(s.liked?'♥ ':'♡ ')+Number(s.likes||0),s.id,'class="rx-cslip-like'+(s.liked?' is-liked':'')+'" aria-pressed="'+(!!s.liked)+'"')+
-         (s.mine?button('delSlip','Delete',s.id,'class="rx-cslip-del"'):'')+
-         (liveCount?button('tailSlip','Tail slip ('+liveCount+')',s.id,'class="rx-cslip-tail"'):'<span class="rx-cslip-done">Lines closed</span>')+
-         '</footer></article>';
-     }).join('')+'</div>'
-       :'<p class="rx-cslips-none">'+(state('community-slips')==='loading'?'Loading community slips…':'No community slips shared yet — be the first to post yours above!')+'</p>';
-     return '<section class="rx-cslips" aria-label="Community shared slips">'+composer+cards+'</section>';
-   }
    function crowdView(){
      request('community',90000);
      const d=data('community');
      let roomHtml='';
      try{roomHtml=room?.view(pool)||'';}catch{}
-     let slipsHtml='';
-     try{slipsHtml=communitySlipsHtml();}catch{}
      const records=d?.kind==='tracked'&&Number.isInteger(d.at)&&d.at*1000<=currentTime+5000&&
        d.at*1000>currentTime-600000&&Array.isArray(d.rows)?d.rows:[];
      const cutoff=Number.isInteger(d?.minimum)?Math.max(10,d.minimum):10;
@@ -1336,7 +1279,7 @@
      selectedForBuild=visible.map(x=>x.r);
      const title=head('Community','Tracked in the past 24 hours. Each member counts once per offer. At least '+cutoff+' members per line.',
        rows.length?sel('crowd',crowdMode,[['','All tracked lines'],['both','Same side'],['opposed','Opposite sides'],['below','Popular side below cost']],'Filter by Grader side'):'');
-     const intro=slipsHtml+roomHtml+title;
+     const intro=roomHtml+title;
      if(!rows.length)return intro+empty(state('community')==='loading'?'Reading tracked picks…':state('community')==='error'?'Picks could not load':'No qualifying lines in view',
        'Individual picks stay private. Practice entries and closed lines are excluded.',state('community')==='error'?button('retryHeat','Try again'):button('all','Clear filters'));
      if(!visible.length)return intro+empty('No lines match this comparison','The same privacy minimum applies to every filter.',button('resetCrowd','All tracked lines'));
@@ -1709,46 +1652,7 @@
        case 'all':flag='';actions['clear-filters']();return;
        case 'resetPlayers':club=search=H.q='';page=0;break;
        case 'resetCrowd':crowdMode='';page=0;refresh();return;
-       case 'retryHeat':request('community',90000,true);request('community-slips',20000,true);break;
-       case 'shareSlip':{
-         if(cSlipBusy)return;
-         const mine=activeSlipRecs();
-         if(mine.length<2){cSlipMsg='Add at least 2 picks to your slip first.';refresh();return;}
-         cSlipBusy=true;cSlipMsg='';refresh();
-         const legs=mine.map(r=>({
-           sport:r.sport,player:r.player.name,team:r.player.team||'',opponent:r.player.opponent||'',
-           stat_label:r.market.stat_label||r.market.stat,period_label:r.market.period_label||r.market.period||'Full game',
-           side:r.scout?.side==='under'?'under':'over',line:Number(r.offer.line),
-           platform:r.offer.platform,offer_id:r.offer.offer_id,
-           grade:M.grade(r,r.scout?.side,currentTime)||'',chance:M.chance(r,r.scout?.side,currentTime)
-         }));
-         api('community-slips',{action:'share',platform:mine[0].offer.platform,note:cSlipNote.trim(),legs}).then(()=>{
-           cSlipNote='';cSlipMsg='Slip shared to Community!';request('community-slips',20000,true);
-         },err=>{cSlipMsg=err?.doc?.error==='rate_limit'?'Slow down — try again in a minute.':'Could not share slip right now.';})
-         .finally(()=>{cSlipBusy=false;refresh();});
-         return;
-       }
-       case 'likeSlip':{
-         api('community-slips',{action:'like',id}).then(()=>request('community-slips',20000,true),()=>{});
-         return;
-       }
-       case 'delSlip':{
-         api('community-slips',{action:'delete',id}).then(()=>request('community-slips',20000,true),()=>{});
-         return;
-       }
-       case 'tailSlip':{
-         const slips=data('community-slips')?.slips||[];
-         const s=slips.find(x=>x.id===id);
-         if(!s)return;
-         const byKey=new Map(pool.map(r=>[key(r),r]));
-         let added=0;
-         for(const l of (s.legs||[])){
-           const r=byKey.get([l.sport,l.platform,l.offer_id].join('|'));
-           if(r&&!unavailable(r)&&!C.onSlip?.(r)){actions.add(key(r));added++;}
-         }
-         C.say?.(added?`Added ${added} ${added===1?'leg':'legs'} to your slip.`:'All live legs from this slip are already on your slip.');
-         return;
-       }
+       case 'retryHeat':request('community',90000,true);break;
        case 'retryIndex':request('research-index?sport='+encodeURIComponent(activeSp()),45000,true);break;
        case 'prev':case 'next':page+=action==='next'?1:-1;refresh();bar.scrollIntoView({block:'nearest'});return;
        default:return;
@@ -1784,7 +1688,6 @@
    });
    area.addEventListener('input',ev=>{
      if(ev.target.dataset.rxf==='search'){search=ev.target.value;page=0;if(H.q){H.q='';$('hub-q').value='';}refresh();}
-     else if(ev.target.dataset.rxf==='cslipNote'){cSlipNote=ev.target.value.slice(0,120);}
    });
    // Holding the page open cannot keep quoting an expired price. Never refresh a hidden tab.
    function refreshQuotes(){

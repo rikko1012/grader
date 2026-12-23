@@ -454,7 +454,8 @@ def test_filters_and_a_closed_or_moved_leg(fx):
     assert ids(d) == [b, a] and d["have"] == {"sports": ["cs2"], "apps": ["prizepicks", "underdog"]} and d["total"] == 2
     assert ids(feed(fx, "u3", "?app=underdog")) == [a] and ids(feed(fx, "u3", "?sport=lol")) == [] and ids(feed(fx, "u3", "?sport=cs2&n=1")) == [b]
     assert feed(fx, "u3", "?n=1")["more"] is True
-    for bad in ("?app=fanduel", "?sport=chess", "?sort=best", "?n=0", "?n=9999", "?n=x", "?view=all'", "?slip=../x"):
+    assert get(fx, ROUTE + "?sport=chess")[1]["slips"] == []                                # a sport nobody has slips for: an empty page, not an error
+    for bad in ("?app=fanduel", "?sport=ch'ess", "?sort=best", "?n=0", "?n=9999", "?n=x", "?view=all'", "?slip=../x"):
         assert get(fx, ROUTE + bad)[0] == 400, bad
     fx.by("vargo").update(line=39.5, graded_line=39.5)
     past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(timespec="seconds")
