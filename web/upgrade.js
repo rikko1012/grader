@@ -1281,8 +1281,8 @@
     const v2 = R.me?.features?.slip_rules, research = r.sport === "nba" || r.sport === "nfl";   /* slip_quality.page_rules: the server's own cut */
     if (v2) {
       if ((v2.skip || []).some(([sp, st, pr]) => sp === r.sport && st === r.market?.stat && (pr == null || pr === r.market?.period))) return false;
-      const bp = r.market_chance?.["p_" + s.side], std = (r.market?.line_type || "standard") === "standard";
-      if (isNum(bp) && bp > 0 && bp < 1 && bp < ((std && v2.book_floors?.[r.sport + "|" + r.offer?.platform]) || v2.book_floor || 0)) return false;
+      const mc = r.market_chance || {}, bs = mc["p_" + s.side], bo = mc[s.side === "over" ? "p_under" : "p_over"], bp = isNum(bs) && isNum(bo) && bs > 0 && bo > 0 && bs + bo <= 1.001 ? bs / (bs + bo) : null, std = (r.market?.line_type || "standard") === "standard";
+      if (bp !== null && bp < ((std && v2.book_floors?.[r.sport + "|" + r.offer?.platform]) || v2.book_floor || 0)) return false;
     }
     return (research ? v2?.research_grades || ["A", "B", "C"] : ["A+", "A", "A-", "B+", "B"]).includes(String(s.grade || "").trim()) && u !== 0; };
   function legWithheld(l) {

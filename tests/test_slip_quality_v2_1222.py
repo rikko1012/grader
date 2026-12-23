@@ -93,6 +93,12 @@ def test_v2_books_rule_reads_the_rows_own_chance_for_graders_side(monkeypatch):
     # Grader's side is the Under: the books' Under is what counts, never the side they favour
     assert _why(monkeypatch, side="under", books=0.60) == "sharp_disagree"
     assert _why(monkeypatch, side="under", books=0.40) is None
+    # a whole-number line: 0.4648 / 0.3815 with a 15% push is 54.9% of decided results, kept; 0.4618 / 0.4116 is 52.9%, out
+    now = datetime.now(timezone.utc)
+    for over, under, want in ((0.4648, 0.3815, None), (0.4618, 0.4116, "sharp_disagree")):
+        r = _rec(stat="rebounds", p=0.60)
+        r["market_chance"] = {"p_over": over, "p_under": under, "sources": 3}
+        assert sq.exclusion(r, now, research_ok=True) == want
     # Underdog (payout moves per pick), NFL and a non-standard line keep the 47% rule only
     for k in ({"book": "underdog"}, {"sport": "nfl", "stat": "rec_yds"}, {"line_type": "goblin"}):
         assert _why(monkeypatch, books=0.4701, **k) is None

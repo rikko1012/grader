@@ -76,8 +76,9 @@ ZERO_SIGNAL_MARKETS = (
 # offer id with no line check, and its edge is a FRACTION (-0.027) that was compared with -3.0, so the rule never fired once.
 SHARP_DISAGREE_FAIR_P = 0.47                        # exclude a leg when the books give our side under 47%
 # ... and, where earlier AND later settled results both show it, when the books are over 3 points under what the pick needs.
-# NBA on PrizePicks (Power 2-pick, 57.7% a pick), 57%+ legs: dropped legs won 374/747 before Nov 29 and 302/606 after; kept legs
-# 1150/2011 and 545/930 (after: +8.8 points, 95% interval +4.3 to +13.2, by game). NFL had no book prices before Nov 29 and shows
+# NBA on PrizePicks (Power 2-pick, 57.7% a pick), chosen on 57%+ threes, rebounds and assists before Nov 29 (dropped 374/747, kept
+# 1150/2011) and scored after it: dropped 302/606, kept 545/930, +8.8 points (95% interval +4.3 to +13.2, by game). Points were not
+# used to choose it: dropped 294/590, kept 336/620. NFL had no book prices before Nov 29 and shows
 # no difference on PrizePicks; Underdog changes its payout per pick, so no fixed need exists there: both keep the 47% rule only.
 SHARP_NEED = {("nba", "prizepicks"): 0.57735}
 SHARP_DISAGREE_PTS = 0.03
@@ -108,10 +109,12 @@ def book_floor(sport, book, line_type="standard"):
 def book_disagrees(rec):
     """True when the books' own chance for Grader's side at this exact line is under book_floor. No book price = False."""
     side = (rec.get("scout") or {}).get("side")
-    p = (rec.get("market_chance") or {}).get("p_" + str(side))
-    if not _num(p) or not 0 < p < 1:
+    mc = rec.get("market_chance") or {}
+    p, other = mc.get("p_" + str(side)), mc.get("p_under" if side == "over" else "p_over")
+    if not all(_num(x) and 0 < x < 1 for x in (p, other)) or p + other > 1.001:
         return False
-    return p < book_floor(rec.get("sport"), (rec.get("offer") or {}).get("platform"), (rec.get("market") or {}).get("line_type"))
+    # a whole-number line carries the push in what is left of 1 (0.4648 / 0.3815 = 54.9% of decided results): a push is returned
+    return p / (p + other) < book_floor(rec.get("sport"), (rec.get("offer") or {}).get("platform"), (rec.get("market") or {}).get("line_type"))
 
 
 def page_rules():
