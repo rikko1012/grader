@@ -499,7 +499,7 @@ def _one(sport, srv, body, snap, same, have, until):
     until = min(until, rows_until, ends)
     if until <= time.time():
         raise NoPack("its board has ended")
-    first = {**block, "until": round(until, 3), **more}
+    first = {**block, "until": math.floor(until * 1000) / 1000, **more}
     raw = doc + json.dumps(first, separators=(",", ":"), allow_nan=False).encode() + b"}"
     e = {"raw": raw, "cut": len(doc), "block": block, "br": srv.compress_br(raw, "application/json")[1], "gz": None, "until": until,
          "rows_until": rows_until, "end": end, "digest": sign, "at": now, "snap_at": snap["at"], "same": same, "have": have}
@@ -544,7 +544,7 @@ def get_all(srv, sports):
             a = fresh()
             if a is None:
                 until = min(e["until"] for e in have.values())
-                raw = (b'{"sport":"all","first":' + json.dumps({"v": 1, "until": round(until, 3)}, separators=(",", ":")).encode() + b',"packs":{'
+                raw = (b'{"sport":"all","first":' + json.dumps({"v": 1, "until": math.floor(until * 1000) / 1000}, separators=(",", ":")).encode() + b',"packs":{'
                        + b",".join(json.dumps(s).encode() + b":" + e["raw"] for s, e in have.items()) + b"}}")
                 a = {"raw": raw, "br": srv.compress_br(raw, "application/json")[1], "gz": None, "until": until, "at": time.time(),
                      "parts": {s: id(e) for s, e in have.items()}, "same": {s: (e["same"], e["have"]) for s, e in have.items()}}

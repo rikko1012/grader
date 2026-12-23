@@ -389,6 +389,20 @@ def test_every_sport_a_member_sees_comes_in_one_answer(site):
     assert doc["first"]["until"] == min(p["first"]["until"] for p in doc["packs"].values())
 
 
+def test_the_me_answer_does_not_wait_for_a_stuck_refresh(site, stuck, monkeypatch):
+    """Rule 10 over HTTP: every new-sport refresh hangs, each has a copy that may be shown."""
+    for k in ("NHL", "CFB", "CBB"):
+        monkeypatch.setenv("SCOUT_NEWSPORT_MEMBER_" + k, "1")
+    get(site.port, API + "me")                                                                  # imports and stores of the first request
+    took = []
+    for _ in range(5):
+        t0 = time.perf_counter()
+        st, _, raw = get(site.port, API + "me")
+        took.append(time.perf_counter() - t0)
+        features = json.loads(raw)["features"]
+        assert st == 200 and set(features["new_sports"]) == {"nhl", "cfb", "cbb"} and "discovery_pending" not in features
+    assert min(took) < .05, took                                                                # the wait of before was 1.5 s on every one
+
 # ---------------------------------------------------------------------------------------------------------------- S4: the head
 
 OLD_HEAD = "a4595cd5947e1be6c34b04d4"         # blake2b of the early script as it was before this change
