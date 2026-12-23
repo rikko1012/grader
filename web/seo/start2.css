@@ -1,0 +1,433 @@
+/* The ad landing page at /start (start_v2.py), design r12 "board first" of 2026-12-22. start_v2 inlines this file; asset:<name> is a file
+   of web/start under its hashed address. Rules of this file:
+   1. Every section is one centred column on one side gutter (--side: 16 at 320, 20 at 390, 32 from 600, 48 from 1024).
+      Everything shares the viewport's centre. Nothing is tilted except the cyan headline block (the ad's own treatment).
+   2. AIR. Section padding 64 a side (96 from 1024); a heading group to its block 40 (64); a caption 12 under its picture.
+      SPACING_R9.md has the measured values beside the references.
+   3. THE PHONE is one upright device on the centre axis: 74.4% of a phone's viewport, running off the first screen. Every
+      part is a share of --pw (its width): metal edge 1%, black border 2%, body corner radius 13%, a 402 x 874 screen =
+      status bar 50 + app 796 + home-indicator strip 28. Over the picture: the reflection and the touch dot, nothing else.
+   4. Every other product picture is a .panel: a capture shown as itself, radius 18, a 1 px hairline, one soft shadow.
+      No picture sits in a coloured card.
+   5. The base styles are the finished, visible state. Motion lives in the one block at the end; it only moves things,
+      it never hides or clips them.
+   6. Fonts are static files, one per weight: WebKit on Windows draws a variable file at its lightest weight. */
+@font-face{font-family:"Inter";font-style:normal;font-weight:400;font-display:swap;src:url(asset:inter-400-latin.woff2) format("woff2")}
+@font-face{font-family:"Inter";font-style:normal;font-weight:600;font-display:swap;src:url(asset:inter-600-latin.woff2) format("woff2")}
+@font-face{font-family:"Inter";font-style:normal;font-weight:700;font-display:swap;src:url(asset:inter-700-latin.woff2) format("woff2")}
+@font-face{font-family:"Manrope";font-style:normal;font-weight:800;font-display:swap;src:url(asset:manrope-800-latin.woff2) format("woff2")}
+
+:root{
+--sp-4:4px;--sp-8:8px;--sp-12:12px;--sp-16:16px;--sp-20:20px;--sp-24:24px;--sp-32:32px;--sp-48:48px;--sp-64:64px;--sp-96:96px;
+--side:var(--sp-20);
+--col:440px;                   /* the widest the one column gets below 1024 */
+--sec:var(--sp-64);            /* section padding, each side */
+--nav-h:76px;                  /* the 28 mark sits 24 from the top */
+--logo-rate:var(--sp-12);      /* mark to rating text 48 */
+--rate-head:var(--sp-12);      /* + 12 inside the rating's 44 px box = 24 */
+--head-sub:14px;               /* 16 measured box to box: the cyan block sits 2 px inside the headline box */
+--sub-btn:28px;
+--btn-terms:var(--sp-12);
+--terms-pic:44px;
+--tap-x:51%;--tap-y:11.68%;    /* where the finger lands: share of the app picture, from the clip's log */
+--head-para:var(--sp-16);
+--para-btn:var(--sp-32);        /* references 30 and 36 */
+--group-block:40px;            /* references 44 and 36 */
+--card-gap:var(--sp-16);
+--card-pad:var(--sp-24);
+--cap-gap:var(--sp-12);
+
+--cobalt:#0c30bd;--cobalt-2:#0a2590;--cobalt-3:#081b74;--navy:#061150;--navy-2:#050c3c;--navy-3:#040930;
+--cy:#7fe1fc;--cy-2:#4cc5f1;--cy-hi:#a6ecff;--ink:#061032;
+--tx:#fff;--mu:rgba(255,255,255,.8);--dim:rgba(255,255,255,.68);
+--cap-bg:#0c0e11;              /* the captures' own ground: the app bar of the recording, read off its first row */
+--hf:"Manrope","Inter",Arial,sans-serif;--bf:"Inter",Arial,sans-serif;
+--ease:cubic-bezier(.22,1,.36,1);--snap:cubic-bezier(.2,1.3,.4,1);
+
+/* the hero picture: one upright phone on the centre axis */
+--pw:min(74.4vw,320px);        /* phone width; every part of the phone is a share of it */
+--ph-pad:calc(var(--pw)*.03);
+--pn-r:18px;
+--h1:min(8.5vw,33px);          /* the two longer headline pairs */
+--h1-s:min(10.3vw,40px);       /* the two short ones */
+}
+
+/* whole pixels for the app picture's left, top and width: a browser puts a video on whole pixels but a still on fractions, and the
+   swap from the still to the video then shows as a half-pixel jump. Without round() the sizes above stand. */
+@supports (width:round(1px,1px)){
+:root{--pw:min(100vw - 2*round(12.8vw,1px),320px);--ph-pad:round(calc(var(--pw)*.03),1px)}
+}
+
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;background:var(--navy-3)}
+body{margin:0;background:var(--navy-3);color:var(--tx);font:400 16px/1.5 var(--bf);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;overflow-x:hidden}
+h1,h2,h3,p,figure,blockquote,ul,ol{margin:0;padding:0}
+ul,ol{list-style:none}
+img,svg,video{display:block;max-width:100%}
+a{color:inherit;text-decoration:none}
+i,em,s{font-style:normal}
+.skip{position:absolute;left:-999px}
+.skip:focus{left:8px;top:8px;z-index:99;background:#fff;color:#000;padding:8px 12px;border-radius:8px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* the one column: centred, on the one gutter; everything in it is centred */
+.wrap{width:100%;max-width:calc(var(--col) + 2*var(--side));margin-inline:auto;padding-inline:var(--side);display:flex;flex-direction:column;align-items:center;text-align:center}
+section{position:relative}
+
+/* a plain rectangle of a capture. The picture's own box is only the rows shown: the file is fitted to that width and
+   slid up to row --y0, so a browser's lazy loading does not count unseen rows as "near the screen". */
+.crop{position:relative;overflow:hidden;width:100%;aspect-ratio:var(--w)/var(--h)}
+.crop>img{position:absolute;left:calc(var(--x0)/var(--w)*-100%);top:0;width:calc(var(--fw)/var(--w)*100%);max-width:none;height:100%;object-fit:cover;object-position:0 calc(var(--y0)/(var(--fh) - var(--h))*100%)}
+/* a capture shown as itself: rounded, a hairline round it, one soft shadow. No frame, no glow. */
+.panel{position:relative;width:100%;border-radius:var(--pn-r);overflow:hidden;background:var(--cap-bg);box-shadow:0 0 0 1px rgba(255,255,255,.12),0 24px 48px -20px rgba(0,3,34,.7)}
+
+/* the cyan block: the ad's second line */
+.blk{display:inline-block;background:linear-gradient(180deg,var(--cy-hi),var(--cy) 45%,var(--cy-2));color:var(--ink);padding:.04em .2em .1em;border-radius:.16em;box-shadow:0 14px 44px -6px rgba(76,197,241,.6);white-space:nowrap}
+.blk-s{font:800 13px/1 var(--hf);letter-spacing:.14em;text-indent:.14em;text-transform:uppercase;padding:var(--sp-8) var(--sp-12);border-radius:8px;box-shadow:none}
+
+/* buttons, small text */
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:var(--sp-12) var(--sp-32);border-radius:14px;font:800 17px/1.2 var(--hf);letter-spacing:-.01em;text-align:center;white-space:nowrap}
+.btn-w{position:relative;overflow:hidden;background:#fff;color:var(--ink);box-shadow:0 14px 30px -10px rgba(2,8,50,.6)}
+.btn-o{box-shadow:0 0 0 1.5px rgba(255,255,255,.5) inset;color:#fff}
+.terms{margin-top:var(--btn-terms);font-size:13px;line-height:18px;color:var(--mu)}
+.terms span{white-space:nowrap}
+.cap{font-size:13px;line-height:18px;color:var(--dim)}
+.lede{font-size:16px;line-height:24px;color:rgba(255,255,255,.88);max-width:340px;text-wrap:balance}
+h2{font:800 30px/1.14 var(--hf);letter-spacing:-.035em;text-wrap:balance}
+h2 .hi{display:block;color:var(--cy)}   /* the cyan block belongs to the hero; below it the second line is only coloured */
+.stars{width:92px;height:auto;fill:#ffd24a;flex:none}
+
+/* a chat bubble: page illustration */
+.bub{display:inline-block;font:600 15px/20px var(--bf);padding:var(--sp-12) var(--sp-16);border-radius:20px 20px 20px 6px;background:rgba(255,255,255,.08);color:#fff;box-shadow:0 0 0 1px rgba(255,255,255,.22) inset;white-space:nowrap}
+.bub s{position:relative;text-decoration:none;color:rgba(255,255,255,.62)}
+.bub s::after{content:"";position:absolute;left:-3px;right:-3px;top:54%;height:2px;border-radius:2px;background:#fff;transform-origin:left center}
+
+/* header: the logo alone, on the centre axis */
+.nav{position:absolute;left:0;right:0;top:0;z-index:20}
+.nav-in{height:var(--nav-h);justify-content:center}
+.brand{display:inline-flex;align-items:center;gap:var(--sp-8);min-height:44px;font:800 18px/1 var(--hf);letter-spacing:-.02em}
+.mark{flex:none;width:28px;height:28px;border-radius:8px;background:url(/favicon-96.png) center/100% 100% no-repeat;box-shadow:0 4px 14px rgba(0,0,40,.5)}
+
+/* 1. HERO (cobalt): one symmetric light from the top centre, one behind the phone */
+.hero{overflow:hidden;padding-bottom:var(--sec);background:
+ radial-gradient(60% 34% at 100% 4%,rgba(110,214,255,.42),rgba(110,214,255,0) 72%),
+ radial-gradient(56% 30% at 0% 62%,rgba(70,120,255,.5),rgba(70,120,255,0) 72%),
+ radial-gradient(90% 46% at 50% 0%,rgba(72,170,232,.7),rgba(72,170,232,0) 70%),
+ linear-gradient(180deg,var(--cobalt) 0%,#0b2aa6 46%,var(--cobalt-2) 76%,var(--cobalt-3) 100%)}
+.hero::after{content:"";position:absolute;inset:0;pointer-events:none;background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);background-size:26px 26px;background-position:50% 0;mask-image:linear-gradient(180deg,#000,transparent 60%);-webkit-mask-image:linear-gradient(180deg,#000,transparent 60%)}
+.hero-in{position:relative;z-index:2;padding-top:var(--nav-h)}
+.rate{display:inline-flex;align-items:center;gap:var(--sp-8);min-height:44px;margin-top:var(--logo-rate);font:600 14px/20px var(--bf);color:#fff}
+.rate b{font-weight:700}
+.h1{font:800 var(--h1)/1.06 var(--hf);letter-spacing:-.04em;margin-top:var(--rate-head)}
+html[data-angle="v4_check"] .h1,html[data-angle="v4_byhand"] .h1{font-size:var(--h1-s)}
+.h1 .l1,.h1 .l2{display:block;white-space:nowrap}
+.h1 .l2{margin-top:.24em}   /* the descenders of line 1 end above the block, never behind it */
+.h1 .blk{rotate:-1.5deg}
+.sub{margin-top:var(--head-sub);font-size:16px;line-height:24px;color:rgba(255,255,255,.92);max-width:350px;text-wrap:balance}
+.hero .btn{margin-top:var(--sub-btn);width:220px;padding-inline:var(--sp-12)}
+
+.stage{position:relative;width:100%;margin-top:var(--terms-pic);display:flex;flex-direction:column;align-items:center}
+/* light in the room, wide and soft, behind the whole stage: not a ring round the phone */
+.stage::before{content:"";position:absolute;left:50%;top:calc(var(--pw)*-.1);width:min(1400px,calc(var(--pw)*4.6));height:calc(var(--pw)*2.4);translate:-50% 0;background:radial-gradient(closest-side,rgba(96,188,255,.42),rgba(84,176,252,.18) 52%,rgba(80,170,250,0));pointer-events:none}
+.stage-in{position:relative;display:flex;flex-direction:column;align-items:center;width:100%}
+
+/* THE PHONE. --pw is the body width. Edge 1%, border 2%, so the glass starts 3% in; the glass is 402 x 874. */
+.phone{position:relative;flex:none;width:var(--pw);padding:var(--ph-pad);z-index:1}
+.ph-shadow{position:absolute;inset:0;border-radius:calc(var(--pw)*.13);box-shadow:0 calc(var(--pw)*.03) calc(var(--pw)*.07) rgba(0,3,30,.34)}
+/* the contact shadow: where the phone meets the page, widest and darkest just under its bottom edge */
+.ph-shadow::after{content:"";position:absolute;left:-8%;right:-8%;top:calc(100% - var(--pw)*.09);height:calc(var(--pw)*.24);background:radial-gradient(closest-side,rgba(0,2,26,.62),rgba(0,2,26,.3) 42%,rgba(0,2,26,.08) 74%,rgba(0,2,26,0));border-radius:50%}
+/* side buttons: slivers of the same metal, behind the body, 0.7% proud of it */
+.ph-btn{position:absolute;width:calc(var(--pw)*.02);border-radius:calc(var(--pw)*.006)}
+.ph-btn.b1,.ph-btn.b2,.ph-btn.b3{left:calc(var(--pw)*-.007);background:linear-gradient(90deg,#9aa6c6,#4c5675 45%,#222840)}
+.ph-btn.b4{right:calc(var(--pw)*-.007);background:linear-gradient(270deg,#3f4763,#232940 45%,#12162a)}
+.ph-btn.b1{top:16.4%;height:4.6%}.ph-btn.b2{top:24%;height:8%}.ph-btn.b3{top:33.6%;height:8%}.ph-btn.b4{top:27.4%;height:12.6%}
+/* the metal edge: brushed tones round the rim, light from the top left, dark at the bottom right */
+.ph-metal{position:absolute;inset:0;border-radius:calc(var(--pw)*.13);background:
+ linear-gradient(128deg,rgba(255,255,255,.7) 0%,rgba(255,255,255,.16) 8%,rgba(255,255,255,0) 22%,rgba(2,4,20,0) 58%,rgba(2,4,20,.62) 100%),
+ conic-gradient(from 24deg,#5d6785 0%,#9aa5c4 4%,#566080 9%,#394260 20%,#6f7a9b 30%,#414a69 40%,#2b334e 52%,#5a6586 63%,#363e5b 74%,#7a85a6 86%,#47506f 94%,#5d6785 100%);
+ box-shadow:0 0 0 .5px rgba(3,6,28,.7),inset 0 0 0 calc(var(--pw)*.0028) rgba(214,224,255,.2)}
+.ant{position:absolute;background:rgba(14,18,38,.6)}
+.a1,.a2{top:0;width:calc(var(--pw)*.012);height:calc(var(--pw)*.01)}.a1{left:24%}.a2{right:17%}
+.a3,.a4{bottom:0;width:calc(var(--pw)*.012);height:calc(var(--pw)*.01)}.a3{left:17%}.a4{right:24%}
+.a5,.a6{width:calc(var(--pw)*.01);height:calc(var(--pw)*.012)}.a5{left:0;top:9.2%}.a6{right:0;bottom:9.2%}
+/* the black border under the glass, with the glass's own faint edge light */
+.ph-glass{position:absolute;inset:calc(var(--pw)*.01);border-radius:calc(var(--pw)*.12);background:linear-gradient(135deg,#0c0f18,#020306 30%,#010203 70%,#06080e);box-shadow:inset 0 0 0 1px rgba(255,255,255,.07)}
+.ph-screen{position:relative;border-radius:calc(var(--pw)*.1);overflow:hidden;background:var(--cap-bg);isolation:isolate}
+.ph-status{display:block;width:100%;height:auto}
+.scr{width:100%;height:auto}
+@supports (width:round(1px,1px)){.ph-status{height:round(calc((var(--pw) - 2*var(--ph-pad))*50/402),1px)}}
+.ph-time{font:600 17px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;letter-spacing:-.2px;fill:#fff}
+/* the home indicator, in a strip under the app: 139 x 5 of a 402 screen, 8 up from the glass */
+.ph-home{position:relative;aspect-ratio:402/28;background:var(--cap-bg)}
+.ph-home.act{background:#15181d}
+.ph-home i{position:absolute;left:50%;bottom:28%;width:34.6%;height:18%;translate:-50% 0;border-radius:9px;background:#f2f4f8}
+/* the glass: one faint diagonal reflection, 5% at its brightest */
+.ph-shine{position:absolute;inset:0;z-index:3;pointer-events:none;background:linear-gradient(116deg,rgba(255,255,255,.05) 0%,rgba(255,255,255,.022) 27%,rgba(255,255,255,0) 27.4%)}
+.vid{position:relative;aspect-ratio:804/1592;background:var(--cap-bg)}
+.vid-still,.vid-v{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:fill}
+/* with scripts off a browser draws its own player buttons over a video: not over this one */
+.vid-v::-webkit-media-controls{display:none!important}
+html.js .vid-v{opacity:0}
+html.js .vid.on .vid-v{opacity:1}
+/* THE TOUCH DOT: a screen recorder's touch marker, drawn by the page over the app at the two taps. start2.js places it from the
+   clip's log, gives it .pre just before the tap (it fades in) and .hit after it (it ripples out). 32 px on a 290 px phone. */
+.tap{position:absolute;left:var(--tap-x);top:var(--tap-y);width:calc(var(--pw)*.11);aspect-ratio:1;translate:-50% -50%;border-radius:50%;z-index:2;pointer-events:none;opacity:0;background:radial-gradient(closest-side,rgba(255,255,255,.88),rgba(255,255,255,.9) 78%,#fff 90%,rgba(255,255,255,0));box-shadow:0 2px 10px rgba(0,0,0,.45)}
+.tap::after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid rgba(255,255,255,.85);opacity:0}
+
+/* the pair beside the phone, two more boards: wide screens only (the phone is alone on a phone) */
+.side{display:none}
+.stage .cap{position:relative;z-index:2;margin-top:var(--sp-20);color:var(--mu)}   /* in front of the phone's contact shadow */
+
+/* 2. PROOF (bright cyan) */
+.proof{background:linear-gradient(180deg,var(--cy-hi),var(--cy) 30%,var(--cy-2));color:var(--ink);padding:var(--sec) 0}
+.stars-xl{width:120px;fill:var(--ink)}
+.score{font:800 92px/1 var(--hf);letter-spacing:-.06em;text-indent:-.06em;margin-top:var(--sp-8)}
+.score-l{font:800 20px/1.2 var(--hf);letter-spacing:-.02em;margin-top:var(--sp-8)}
+.score-n{font-size:13px;line-height:18px;margin-top:var(--sp-4);color:rgba(6,16,50,.74)}
+.bigq{margin-top:var(--group-block);width:100%}
+.bigq blockquote{font:800 30px/1.12 var(--hf);letter-spacing:-.04em;text-wrap:balance}
+.bigq figcaption,.q figcaption{font:600 13px/18px var(--bf)}
+.bigq figcaption{margin-top:var(--sp-16);color:rgba(6,16,50,.74)}
+/* 5. THE CHECK (deep navy) */
+.check{background:radial-gradient(70% 40% at 50% 88%,rgba(72,150,255,.5),rgba(72,150,255,0) 74%),linear-gradient(180deg,var(--navy),var(--navy-2) 60%,var(--cobalt-3));padding:var(--sec) 0 0}
+.check .lede{margin-top:var(--head-para)}
+.beat{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:var(--sp-8);margin-top:var(--para-btn)}
+.bub-r{border-radius:20px 20px 6px 20px;background:linear-gradient(180deg,var(--cy-hi),var(--cy) 45%,var(--cy-2));color:var(--ink);font-weight:700;box-shadow:0 14px 34px -8px rgba(76,197,241,.55)}
+.why{width:100%;margin-top:var(--group-block);display:flex;flex-direction:column;align-items:center}
+/* the card on phones of the same build, running off the end of the section; on a narrow screen one phone, the chart */
+.why-m{width:100%}
+.duo{--pw:min(74.4vw,320px);--ph-pad:calc(var(--pw)*.03);display:flex;justify-content:center;align-items:flex-start;gap:var(--sp-48);width:100%;height:calc(var(--pw)*1.36);margin-top:var(--group-block);overflow:clip;overflow-clip-margin:0;padding-inline:24px}
+.duo .ph-shadow::after{display:none}
+@supports (width:round(1px,1px)){.duo{--ph-pad:round(calc(var(--pw)*.03),1px)}}
+.d-card{display:none}
+.why .cap{margin-top:var(--cap-gap)}
+
+/* 4. THE GRADES (cobalt): three real rows, frameless, each under the grade it prints */
+.grades{background:radial-gradient(70% 40% at 50% 46%,rgba(72,150,255,.38),rgba(72,150,255,0) 72%),linear-gradient(180deg,var(--cobalt-2),var(--cobalt) 45%,var(--cobalt-2));padding:var(--sec) 0}
+.gcards{display:grid;gap:var(--sp-48);width:100%;margin-top:var(--group-block)}
+.gc{display:flex;flex-direction:column;align-items:center}
+.gc-t{display:flex;flex-direction:column;align-items:center}
+.big{display:flex;align-items:center;height:56px;font:800 72px/1 var(--hf);letter-spacing:-.05em;text-indent:-.05em;white-space:nowrap}
+.g-a .big{color:var(--cy)}
+.big-l{height:44px;font-size:40px;letter-spacing:-.04em;text-indent:-.04em}
+.say{margin-top:var(--sp-12);font:400 16px/24px var(--bf);color:rgba(255,255,255,.88)}
+.gc .panel{margin-top:var(--sp-16);background:#181c21}
+.cap-rows{margin-top:var(--cap-gap);color:var(--mu)}
+
+/* 3. INCLUDES AND PLANS (cobalt, straight after the proof) */
+.incl{overflow-x:clip;background:radial-gradient(80% 30% at 50% 0%,rgba(72,150,255,.42),rgba(72,150,255,0) 72%),linear-gradient(180deg,var(--cobalt) 0%,var(--cobalt-2) 60%,var(--navy) 100%);padding:var(--sec) 0}
+.tape{margin-top:var(--sp-32);overflow:hidden;font:800 20px/28px var(--hf);letter-spacing:-.03em;white-space:nowrap;padding:var(--sp-8) 0;background:linear-gradient(180deg,var(--cy-hi),var(--cy));color:var(--ink)}
+.run{display:inline-flex}
+.run span{display:inline-flex;align-items:center;padding:0 var(--sp-12)}
+.run span::after{content:"";width:8px;height:8px;margin-left:var(--sp-24);border-radius:2px;background:currentColor;opacity:.5;rotate:45deg}
+.sum{margin-top:var(--sp-32)}
+.sum li{font:800 19px/28px var(--hf);letter-spacing:-.025em}
+.sum li+li{margin-top:var(--sp-8)}
+.sum-n{margin-top:var(--sp-16);font-size:15px;line-height:22px;color:var(--mu);text-wrap:balance}
+.plans-c{display:grid;gap:var(--card-gap);width:100%;margin-top:var(--group-block)}
+.plan{border-radius:20px;padding:var(--card-pad);display:flex;flex-direction:column;align-items:center}
+.plan-a{background:rgba(3,9,52,.82);box-shadow:inset 0 0 0 2px var(--cy),0 30px 60px -24px rgba(0,3,36,.9)}
+.plan-b{background:rgba(255,255,255,.05);box-shadow:0 0 0 1px rgba(255,255,255,.26) inset}
+.plan-k{display:flex;align-items:center;justify-content:center;min-height:29px}
+.plan-n{font:800 13px/1 var(--hf);letter-spacing:.14em;text-indent:.14em;text-transform:uppercase;color:rgba(255,255,255,.85)}
+.price{margin-top:var(--sp-12);font:600 15px/40px var(--bf);color:rgba(255,255,255,.85);white-space:nowrap}
+.price b{font:800 40px/40px var(--hf);letter-spacing:-.05em;color:#fff;margin-right:var(--sp-4)}
+.plan .btn{margin-top:var(--sp-16);width:100%}
+.plan .terms{font-size:13px}
+.plan .terms .d2{display:none}.plan .terms .t3{display:block}
+.note{margin-top:var(--sp-16);font-size:13px;line-height:18px;color:var(--mu)}
+
+/* 6. THE LAST WORD (bright cyan, as the first proof) */
+.words{background:linear-gradient(180deg,var(--cy-hi),var(--cy) 30%,var(--cy-2));color:var(--ink);padding:var(--sec) 0}
+.qs{display:grid;width:100%}
+.q+.q{margin-top:var(--sp-32);padding-top:var(--sp-32);border-top:1px solid rgba(6,16,50,.28)}
+.q blockquote{font:800 22px/1.25 var(--hf);letter-spacing:-.03em;text-wrap:balance}
+.q figcaption{margin-top:var(--sp-12);color:rgba(6,16,50,.74)}
+.last{display:flex;flex-direction:column;align-items:center;margin-top:var(--sp-48)}
+.btn-k{width:220px;padding-inline:var(--sp-12);background:var(--ink);color:#fff;box-shadow:0 14px 30px -12px rgba(6,16,50,.7)}
+.last .terms{color:rgba(6,16,50,.78)}
+.close-a{display:inline-block;margin-top:var(--sp-24);font:600 15px/22px var(--bf);padding:11px 0;color:var(--ink)}
+.close-a b{display:block;font-weight:700;text-decoration:underline;text-underline-offset:4px;text-decoration-color:rgba(6,16,50,.4)}
+
+/* footer */
+.foot{background:var(--navy-3);box-shadow:0 1px 0 rgba(255,255,255,.1) inset;padding:var(--sp-64) 0 calc(var(--sp-32) + env(safe-area-inset-bottom,0px));color:var(--mu);font-size:13px;line-height:20px}
+.foot .brand{font-size:15px;color:#fff}
+.foot .mark{width:24px;height:24px;border-radius:7px}
+.rg{margin-top:var(--sp-8);max-width:320px;text-wrap:balance}
+.foot nav{display:flex;flex-wrap:wrap;justify-content:center;gap:0 var(--sp-8);margin-top:var(--sp-8);color:#fff;font-weight:600}
+.foot nav a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;padding:0 var(--sp-4)}
+.cmp{margin-top:var(--sp-8);color:var(--dim);max-width:320px;text-wrap:balance}
+.cmp a{text-decoration:underline;padding:14px 0}
+
+/* join bar: one row (the rating, the button); not there unless start2.js puts it there; solid backing; away over the
+   hero button, the plans and the footer */
+.dock{display:none}
+html.js .dock{display:block;position:fixed;left:0;right:0;bottom:0;z-index:50;padding:var(--sp-12) var(--side) calc(var(--sp-12) + env(safe-area-inset-bottom,0px));background:#040a36;box-shadow:0 -1px 0 rgba(160,225,255,.3),0 -18px 40px -10px rgba(0,3,36,.8);transform:translateY(110%);visibility:hidden;transition:transform .35s var(--ease),visibility 0s .35s}
+html.js .dock.show{transform:none;visibility:visible;transition:transform .35s var(--ease)}
+.dock-in{display:flex;align-items:center;justify-content:center;gap:var(--sp-16);max-width:var(--col);margin-inline:auto}
+.dock-t{display:flex;align-items:center;gap:var(--sp-4);flex:none;font:600 13px/20px var(--bf);color:var(--mu);white-space:nowrap}
+.dock-t svg{width:16px;height:16px;fill:#ffd24a}
+.dock-t b{font:800 17px/20px var(--hf);color:#fff}
+.btn-dock{flex:1 1 0;max-width:264px;min-height:48px;font-size:16px;box-shadow:none;padding-inline:var(--sp-12)}
+
+/* 320 to 359: the same gaps; only the gutter, the card padding and the type steps change */
+@media (max-width:359px){
+:root{--side:var(--sp-16);--card-pad:var(--sp-20)}
+.terms .d2{display:none}.terms .t3{display:block}
+h2{font-size:26px}
+.rate{font-size:13px;gap:var(--sp-4)}.rate .stars{width:74px}
+.btn{font-size:16px;padding-inline:var(--sp-24)}
+.hero .btn{width:210px}
+.bub{font-size:14px;padding:var(--sp-8) var(--sp-12)}
+.bigq blockquote{font-size:26px}
+.score{font-size:80px}
+.q blockquote{font-size:20px}
+.sum li{font-size:18px}
+.big-l{font-size:36px}
+.btn-k{width:210px}
+.price b{font-size:36px}
+.cap{font-size:12px}
+.foot nav{gap:0}
+.dock-in{gap:var(--sp-12)}
+}
+
+
+
+/* An in-app browser or Safari with its bars up (under 760 tall): the same stack, its top band one step tighter, so
+   the tapped row and then its chance, grade and stake are inside the first screen. */
+@media (max-width:599px) and (max-height:759px){
+:root{--nav-h:56px;--logo-rate:var(--sp-4);--sub-btn:var(--sp-24);--terms-pic:var(--sp-32)}
+}
+
+/* 600 to 1023: the same single column, a little wider gutter */
+@media (min-width:600px){
+:root{--side:var(--sp-32)}
+}
+
+/* DESKTOP: the same centre axis, composed for a wide screen. One 1200 column; rows of equal cards where a phone stacks them. */
+@media (min-width:1024px){
+:root{--side:var(--sp-48);--col:1200px;--sec:var(--sp-96);--nav-h:90px;--logo-rate:var(--sp-16);--rate-head:var(--sp-24);--head-sub:var(--sp-24);--sub-btn:var(--sp-32);--terms-pic:52px;--head-para:var(--sp-24);--para-btn:var(--sp-32);--group-block:var(--sp-64);--card-gap:var(--sp-24);--card-pad:var(--sp-32);--cap-gap:var(--sp-16);
+--pw:300px;--ph-pad:9px;--stage-gap:var(--sp-48);--h1:56px;--h1-s:64px}
+body{font-size:18px}
+h2{font-size:48px;line-height:1.1}
+.lede{font-size:18px;line-height:28px;max-width:600px}
+.cap{font-size:14px;line-height:20px}
+.brand{font-size:21px}.mark{width:34px;height:34px;border-radius:10px}
+
+.rate{font-size:16px}.rate .stars{width:108px}
+.sub{font-size:20px;line-height:30px;max-width:800px}
+.hero .btn{width:252px;min-height:56px;font-size:18px}
+.hero .terms{font-size:14px;line-height:20px}
+/* the stage on a wide screen: three phones of one build, each open on a board. The middle one plays; the two beside it are smaller,
+   the same distance away, centred on its height. Nothing overlaps. */
+.stage-in{flex-direction:row;justify-content:center;align-items:center;gap:var(--stage-gap)}
+.side{--pw:260px;--ph-pad:8px;display:block}
+.p-l{order:-1}
+.stage .cap{margin-top:var(--sp-32)}
+
+.stars-xl{width:150px}
+.score{font-size:128px}
+.score-l{font-size:24px}.score-n{font-size:15px;line-height:22px}
+.bigq{max-width:820px;margin-top:var(--sp-48)}
+.bigq blockquote{font-size:52px}
+.bigq figcaption,.q figcaption{font-size:15px;line-height:22px}
+.bigq figcaption{margin-top:var(--sp-24)}
+.qs{grid-template-columns:repeat(var(--q,3),1fr)}
+.q{display:flex;flex-direction:column;justify-content:space-between;padding:0 var(--sp-32)}
+.q+.q{margin-top:0;padding-top:0;border-top:0;border-left:1px solid rgba(6,16,50,.28)}
+.q blockquote{font-size:28px;line-height:1.2}
+.q figcaption{margin-top:var(--sp-24)}
+.last{margin-top:var(--sp-64)}
+.btn-k{width:252px;min-height:56px;font-size:18px}
+
+.bub{font-size:17px;line-height:24px;padding:var(--sp-12) var(--sp-20)}
+.beat{gap:var(--sp-12)}
+/* one row: the card on one phone, its evidence between, its chart on the other; both phones run off the end of the section */
+.why{display:grid;grid-template-columns:auto 400px auto;justify-content:center;align-items:start;grid-template-rows:470px;gap:var(--sp-48);height:470px;overflow:clip;margin-top:var(--sp-48)}
+@supports (width:round(1px,1px)){.duo{--ph-pad:10px}}
+.duo{--pw:320px;--ph-pad:10px;display:contents}
+.duo>.phone{grid-row:1}
+.d-card{display:block;grid-column:1}.d-chart{grid-column:3}
+.why-m{grid-column:2;grid-row:1;align-self:center;padding-bottom:var(--sp-32)}
+
+.gcards{grid-template-columns:repeat(3,1fr);gap:var(--sp-32)}
+.big{height:80px;font-size:104px}
+.big-l{font-size:52px}
+.say{font-size:18px;line-height:28px;margin-top:var(--sp-16)}
+.big-l{height:80px}
+/* letters, lines and rows start level; the third row is the app's own 37 px taller and keeps its height */
+.gc .panel{margin-top:var(--sp-24)}
+
+.tape{font-size:28px;line-height:40px;padding:var(--sp-12) 0;margin-top:var(--sp-48)}
+.run span{padding:0 var(--sp-16)}.run span::after{margin-left:var(--sp-32);width:10px;height:10px}
+.sum{display:flex;justify-content:center;gap:56px;margin-top:var(--sp-48)}
+.sum li{font-size:24px;line-height:32px}.sum li+li{margin-top:0}
+.sum-n{font-size:17px;line-height:26px}
+.plans-c{grid-template-columns:1fr 1fr;max-width:880px}
+.plan{justify-content:flex-start}
+.price{font-size:17px;line-height:52px}.price b{font-size:52px;line-height:52px}
+.plan .btn{margin-top:var(--sp-24);min-height:56px;font-size:18px}
+.plan .terms{font-size:13px;line-height:20px}
+.plan .terms .d2{display:inline}.plan .terms .t3{display:inline}
+.close-a b{display:inline}
+.note{font-size:14px;line-height:20px;margin-top:var(--sp-24)}
+.close-a{font-size:16px}
+
+.foot{padding-top:var(--sp-64);font-size:14px;line-height:22px}
+.rg,.cmp{max-width:none}
+.foot nav{gap:0 var(--sp-24)}
+html.js .dock{display:none}
+}
+/* A desktop window under 860 tall (most laptops): the same stack one step tighter, so the tapped row and the verdict stay in the first screen. */
+@media (min-width:1024px) and (max-height:859px){
+:root{--nav-h:70px;--logo-rate:var(--sp-4);--rate-head:var(--sp-12);--head-sub:var(--sp-16);--sub-btn:var(--sp-24);--terms-pic:28px;--h1:46px;--h1-s:54px}
+}
+
+@media (min-width:1024px) and (max-width:1239px){
+:root{--h1:48px;--h1-s:56px;--stage-gap:var(--sp-32)}
+.bigq blockquote{font-size:44px}
+.big{font-size:88px}.big-l{font-size:44px}
+.sum li{font-size:20px}.sum{gap:40px}
+.why{grid-template-columns:auto 320px auto;grid-template-rows:410px;gap:var(--sp-24);height:410px}.duo{--pw:280px}
+}
+
+/* a wide and tall window: the three phones one step larger */
+@media (min-width:1240px) and (min-height:860px){
+:root{--pw:320px;--ph-pad:10px}
+.side{--pw:280px;--ph-pad:8px}
+}
+
+/* STILL PAGE: reduced motion shows the recording's first frame and the eleven sports as still lines */
+@media (prefers-reduced-motion:reduce){
+.vid-v,.tap{display:none}
+.tape{white-space:normal;padding:var(--sp-12) var(--side)}
+.run{display:flex;flex-wrap:wrap;justify-content:center;gap:var(--sp-4) var(--sp-20)}
+.run span{padding:0}
+.run span::after{display:none}
+.run .dup{display:none}
+}
+
+/* MOTION. Only with no reduced-motion request. Arrivals (.rv) also need html.js. */
+@media (prefers-reduced-motion:no-preference){
+.stage::before{animation:breathe 7s ease-in-out infinite alternate}
+.hero .l1{animation:up .5s var(--ease) both}
+.hero .l2{animation:up .5s .08s var(--ease) both}
+#phone{animation:rise .9s var(--ease) both}
+.side{animation:rise 1s .12s var(--ease) both}
+.run{animation:slide 38s linear infinite}
+
+html.js .vid.on .vid-v{transition:opacity .2s linear}   /* the still gives way in a fade: a browser that scales video softer than pictures never pops */
+.tap.pre{opacity:1;transition:opacity .22s ease-out}
+.tap.hit{animation:tap-dot .5s ease-out both}
+.tap.hit::after{animation:tap-ring .6s ease-out both}
+html.js .rv{transition:translate .7s var(--ease),scale .6s var(--snap)}
+html.js .rv:not(.in){translate:0 24px}
+html.js .score.rv:not(.in){translate:0 0;scale:.88}
+html.js .bub-b.go s::after{animation:strike .35s .15s var(--ease) both}
+}
+@keyframes up{from{transform:translateY(16px)}}
+@keyframes strike{from{transform:scaleX(0)}}
+@keyframes rise{from{transform:translateY(48px)}}
+@keyframes breathe{to{transform:scale(1.08);opacity:.78}}
+@keyframes slide{to{transform:translateX(-33.3333%)}}   /* the strip holds three copies of its list: one copy's width per loop */
+@keyframes tap-dot{0%{opacity:1;scale:.86}40%{opacity:1;scale:1}100%{opacity:0;scale:1.1}}
+@keyframes tap-ring{0%{opacity:.9;scale:1}100%{opacity:0;scale:2.4}}

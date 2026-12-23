@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en" style="color-scheme:dark" data-angle="{{ANGLE}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{TITLE}}</title>
+<meta name="description" content="{{DESC}}">
+<meta name="theme-color" content="#0c30bd">
+<link rel="canonical" href="{{URL}}">
+<meta name="robots" content="noindex">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Prop Grader">
+<meta property="og:title" content="{{TITLE}}">
+<meta property="og:description" content="{{DESC}}">
+<meta property="og:url" content="{{URL}}">
+<meta property="og:image" content="{{BASE}}/landing/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Prop Grader: player stat lines, projected and graded">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<link rel="preload" as="image" type="image/webp" href="asset:board-first-poster.webp" fetchpriority="high">
+<link rel="preload" as="font" type="font/woff2" href="asset:manrope-800-latin.woff2" crossorigin>
+<link rel="preload" as="font" type="font/woff2" href="asset:inter-400-latin.woff2" crossorigin>
+<style>{{CSS}}</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="st1" viewBox="0 0 22 22"><path d="M11 1.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L11 16.4l-5.8 3.1 1.1-6.5L1.6 8.4l6.5-.9z"/></symbol>
+<symbol id="st5" viewBox="0 0 130 22"><use href="#st1" width="22" height="22"/><use href="#st1" x="27" width="22" height="22"/><use href="#st1" x="54" width="22" height="22"/><use href="#st1" x="81" width="22" height="22"/><use href="#st1" x="108" width="22" height="22"/></symbol>
+<symbol id="sbar" viewBox="0 0 402 50">
+<rect width="402" height="50" fill="#0c0e11"/>
+<rect x="139" y="11" width="124" height="35" rx="17.5" fill="#000"/>
+<circle cx="245" cy="28.5" r="5.2" fill="#0a0d16"/><circle cx="245" cy="28.5" r="3" fill="#0e1424"/><circle cx="244" cy="27.5" r="1" fill="#33456f" opacity=".7"/>
+<text class="ph-time" x="71" y="34.6" text-anchor="middle">9:41</text>
+<g fill="#fff"><rect x="299" y="30.6" width="3.2" height="4.4" rx="1"/><rect x="303.9" y="28.2" width="3.2" height="6.8" rx="1"/><rect x="308.8" y="25.6" width="3.2" height="9.4" rx="1"/><rect x="313.7" y="23" width="3.2" height="12" rx="1"/></g>
+<g transform="translate(8 0)"><g fill="none" stroke="#fff" stroke-width="2.5"><path d="M318.2 27.4A12.4 12.4 0 0 1 335.8 27.4"/><path d="M321.2 30.4A8.2 8.2 0 0 1 332.8 30.4"/></g>
+<path d="M327 36.2l-3-3a4.2 4.2 0 0 1 6 0z" fill="#fff"/>
+<rect x="343.5" y="23" width="24" height="12" rx="3.7" fill="none" stroke="#fff" stroke-opacity=".42"/>
+<rect x="345.5" y="25" width="20" height="8" rx="2.1" fill="#fff"/>
+<path d="M369.2 27v4a2.2 2.2 0 0 0 0-4z" fill="#fff" fill-opacity=".45"/></g>
+</symbol>
+</defs></svg>
+
+<!-- PICTURES. The hero is one phone on the centre axis, built to a real phone's measurements (start2.css, "THE PHONE"). The status bar, the
+     home-indicator strip, the metal and the buttons are device chrome outside the picture; in front of it lie the glass's faint
+     reflection and, for under a second per loop, the touch dot (#tap). The recording is the real member app: the board, one tap on a line,
+     that line's grade card, its chart, back to the board; the still is its first frame. Made by cs2_scout_ops/logs/landing_1221/footage/
+     board_first_c (its log is clip.json there): when it changes, TAPS, BAR_UP and BAR_DOWN in start2.js and the still's alt come from
+     that log. The other phones hold whole app screens and the rows are plain rectangles (.crop: --fw file width, --x0/--y0 first
+     column/row shown, --w/--h columns/rows shown) of real captures. Nothing inside a capture is redrawn, re-lettered or covered. -->
+
+<header class="nav"><div class="wrap nav-in">
+<a class="brand" id="logo" href="#top" aria-label="Prop Grader"><span class="mark" aria-hidden="true"></span><span translate="no">Prop Grader</span></a>
+</div></header>
+
+<main id="main">
+
+<!-- 1. HERO: the ad, continued, on one centre axis. The markup is the default pair; the inline lines swap in the ad angle's pair. -->
+<section class="hero" id="top">
+<div class="wrap hero-in">
+<!--if:RATING--><a class="rate" id="rate" href="#proof"><svg class="stars" viewBox="0 0 130 22" aria-hidden="true"><use href="#st5"/></svg><span><b>{{AVG}}</b> · {{REVIEWS_N}} reviews on Whop</span></a><!--/if:RATING-->
+<h1 class="h1" id="h1"><span class="l1" id="h1a">{{H1_A}}</span> <span class="l2"><span class="blk" id="h1b">{{H1_B}}</span></span></h1>
+<p class="sub" id="sub">{{SUB}}</p>
+{{JOIN_HERO}}
+<p class="terms" id="hero-terms">{{TERMS}}</p>
+
+<figure class="stage" id="stage" aria-labelledby="stage-cap">
+<div class="stage-in" id="stage-in">
+<div class="phone" id="phone">
+<i class="ph-shadow" aria-hidden="true"></i>
+<i class="ph-btn b1" aria-hidden="true"></i><i class="ph-btn b2" aria-hidden="true"></i><i class="ph-btn b3" aria-hidden="true"></i><i class="ph-btn b4" aria-hidden="true"></i>
+<div class="ph-metal" aria-hidden="true"><i class="ant a1"></i><i class="ant a2"></i><i class="ant a3"></i><i class="ant a4"></i><i class="ant a5"></i><i class="ant a6"></i></div>
+<div class="ph-glass" aria-hidden="true"></div>
+<div class="ph-screen" id="ph-screen">
+<!-- Device chrome, above the app and outside the picture: the status bar on the app bar's own colour. -->
+<svg class="ph-status" viewBox="0 0 402 50" aria-hidden="true" focusable="false">
+<rect width="402" height="50" fill="#0c0e11"/>
+<rect x="139" y="11" width="124" height="35" rx="17.5" fill="#000"/>
+<circle cx="245" cy="28.5" r="5.2" fill="#0a0d16"/><circle cx="245" cy="28.5" r="3" fill="#0e1424"/><circle cx="244" cy="27.5" r="1" fill="#33456f" opacity=".7"/>
+<text class="ph-time" x="71" y="34.6" text-anchor="middle">9:41</text>
+<g fill="#fff"><rect x="299" y="30.6" width="3.2" height="4.4" rx="1"/><rect x="303.9" y="28.2" width="3.2" height="6.8" rx="1"/><rect x="308.8" y="25.6" width="3.2" height="9.4" rx="1"/><rect x="313.7" y="23" width="3.2" height="12" rx="1"/></g>
+<g transform="translate(8 0)"><g fill="none" stroke="#fff" stroke-width="2.5"><path d="M318.2 27.4A12.4 12.4 0 0 1 335.8 27.4"/><path d="M321.2 30.4A8.2 8.2 0 0 1 332.8 30.4"/></g>
+<path d="M327 36.2l-3-3a4.2 4.2 0 0 1 6 0z" fill="#fff"/>
+<rect x="343.5" y="23" width="24" height="12" rx="3.7" fill="none" stroke="#fff" stroke-opacity=".42"/>
+<rect x="345.5" y="25" width="20" height="8" rx="2.1" fill="#fff"/>
+<path d="M369.2 27v4a2.2 2.2 0 0 0 0-4z" fill="#fff" fill-opacity=".45"/></g>
+</svg>
+<!-- The still is the recording's own first frame. It is what shows until the video has painted a frame (start.js reveals
+     the video on "playing"), and all that shows under reduced motion or when no video can play. -->
+<div class="vid" id="vid-box">
+<img class="vid-still" id="vid-still" src="asset:board-first-poster.webp" width="804" height="1592" decoding="async" fetchpriority="high" alt="The real member app on a phone, open on its main board. The first line is a CS2 player’s Headshots, Under 29.5: a 58.1% chance, grade B, a 0.5U stake and a projection of 28.2, with past results under it. The next line follows below.">
+<video class="vid-v" id="vid" width="600" height="1188" muted autoplay loop playsinline preload="metadata" poster="asset:board-first-poster.webp" aria-label="A recording of the member app on a phone. It opens on the main board. One tap on a CS2 Headshots line opens that line’s card: Under 29.5, a 58.1% chance, grade B, a 0.5U stake and a 28.2 projection, then the chart of its last ten results. Then it goes back to the board.">
+<source src="asset:board-first.mp4" type="video/mp4" media="(prefers-reduced-motion: no-preference)">
+<source src="asset:board-first.webm" type="video/webm" media="(prefers-reduced-motion: no-preference)">
+</video>
+<i class="tap" id="tap" aria-hidden="true"></i>
+</div>
+<!-- Device chrome, below the app and outside the picture: the home indicator. start.js gives the strip the colour of
+     whichever of the app's own bottom bars is showing above it. -->
+<div class="ph-home" id="ph-home" aria-hidden="true"><i></i></div>
+<i class="ph-shine" aria-hidden="true"></i>
+</div>
+</div>
+
+<!-- From 1024 only: the same app open on two more boards, a mirrored pair about the phone. Boards, never a card: the hero starts on
+     the main page. -->
+<div id="left-panel" class="phone still side p-l">
+<i class="ph-shadow" aria-hidden="true"></i>
+<i class="ph-btn b1" aria-hidden="true"></i><i class="ph-btn b2" aria-hidden="true"></i><i class="ph-btn b3" aria-hidden="true"></i><i class="ph-btn b4" aria-hidden="true"></i>
+<div class="ph-metal" aria-hidden="true"></div>
+<div class="ph-glass" aria-hidden="true"></div>
+<div class="ph-screen"><svg class="ph-status" viewBox="0 0 402 50" aria-hidden="true"><use href="#sbar"/></svg>
+<img class="scr" src="asset:nba-board.webp" width="600" height="1188" loading="lazy" decoding="async" alt="The same app open on its NBA board: a 3-pointers Under graded A and a rebounds Under graded B, with their projections, chances and past results.">
+<div class="ph-home" aria-hidden="true"><i></i></div><i class="ph-shine" aria-hidden="true"></i></div>
+</div>
+<div id="right-panel" class="phone still side p-r">
+<i class="ph-shadow" aria-hidden="true"></i>
+<i class="ph-btn b1" aria-hidden="true"></i><i class="ph-btn b2" aria-hidden="true"></i><i class="ph-btn b3" aria-hidden="true"></i><i class="ph-btn b4" aria-hidden="true"></i>
+<div class="ph-metal" aria-hidden="true"></div>
+<div class="ph-glass" aria-hidden="true"></div>
+<div class="ph-screen"><svg class="ph-status" viewBox="0 0 402 50" aria-hidden="true"><use href="#sbar"/></svg>
+<img class="scr" src="asset:dota-board.webp" width="600" height="1188" loading="lazy" decoding="async" alt="The same app open on its Dota 2 board: two kills lines, each graded A+, with their projections, chances, stakes and past results.">
+<div class="ph-home" aria-hidden="true"><i></i></div><i class="ph-shine" aria-hidden="true"></i></div>
+</div>
+</div>
+<figcaption class="cap" id="stage-cap">The real app, board to grade. Saved Dec 22, 2026.</figcaption>
+</figure>
+</div>
+</section>
+
+<!-- 2. PROOF, short: the rating and one whole quote; the price follows at once. The rating is for the whole 1Time Esports store. -->
+<section class="proof" id="proof" aria-label="{{PROOF_LABEL}}">
+<div class="wrap proof-in">
+<!--if:RATING--><svg class="stars stars-xl" viewBox="0 0 130 22" aria-hidden="true"><use href="#st5"/></svg>
+<h2 id="pr-h" class="score rv"><span class="sr-only">Rated </span>{{AVG}}</h2>
+<p class="score-l">from {{REVIEWS_N}} reviews on Whop</p>
+<p class="score-n">The whole 1Time Esports store, read {{READ}}.</p><!--/if:RATING-->
+{{BIG_QUOTE}}
+</div>
+</section>
+
+<!-- 3. WHAT THE MEMBERSHIP INCLUDES AND WHAT IT COSTS, straight after the proof: inside two scrolls on a phone. -->
+<section class="incl" id="included" aria-labelledby="in-h">
+<div class="wrap">
+<h2 id="in-h">{{SPORTS_N}} sports. <span class="hi">One membership.</span></h2>
+</div>
+<div class="tape" aria-hidden="true"><div class="run">{{TAPE}}</div></div>
+<div class="wrap">
+<p class="sr-only">{{SPORTS_LINE}}.</p>
+<ul class="sum">
+<li>Prop Grader for every sport</li>
+<li>The 1Time Esports plays</li>
+<li>The member Discord</li>
+</ul>
+<p class="sum-n">Check any call on the board first. Ours included.</p>
+<div class="plans-c" id="plans">{{PLANS}}</div>
+<p class="note">Checkout is on Whop, under 1Time Esports.</p>
+</div>
+</section>
+
+<!-- 4. THE GRADES. Three real board rows, frameless. The big type repeats the grade that row prints, and the line under it
+     repeats what that row prints. -->
+<section class="grades" id="grades" aria-labelledby="gr-h">
+<div class="wrap grades-in">
+<h2 id="gr-h">Three real lines. <span class="hi">Three verdicts.</span></h2>
+<div class="gcards">
+<div class="gc g-a rv">
+<div class="gc-t"><span class="big" aria-hidden="true">A+</span>
+<p class="say"><span class="sr-only">Graded A+. </span>Projected 11.3 against a 14.5 line.</p></div>
+<div class="panel"><div class="crop" style="--fw:780;--w:728;--h:280;--x0:26;--y0:1838;--fh:2420"><img src="asset:board-dota-rows-780.webp" width="780" height="2420" loading="lazy" alt="A real board row, a Dota 2 kills line: the line and the projection, the Under with the model’s chance of it, the edge, grade A+ and the stake."></div></div>
+</div>
+<div class="gc g-b rv">
+<div class="gc-t"><span class="big" aria-hidden="true">B</span>
+<p class="say"><span class="sr-only">Graded B. </span>Projected 8.6 against a 7.5 line.</p></div>
+<div class="panel"><div class="crop" style="--fw:780;--w:728;--h:280;--x0:26;--y0:1194;--fh:2393"><img src="asset:board-cs2-rows-780.webp" width="780" height="2393" loading="lazy" alt="A real board row, a CS2 headshots line: the line and the projection, the Over with the model’s chance of it, the edge, grade B and the stake."></div></div>
+</div>
+<div class="gc g-l rv">
+<div class="gc-t"><span class="big big-l" aria-hidden="true">Lean Under</span>
+<p class="say"><span class="sr-only">Lean Under. </span>No letter: the chance is below break-even.</p></div>
+<div class="panel"><div class="crop" style="--fw:780;--w:728;--h:352;--x0:26;--y0:1229;--fh:1929"><img src="asset:board-rows-780.webp" width="780" height="1929" loading="lazy" alt="A real board row, a basketball rebounds line: the line and the projection, the Under with the model’s chance of it, and the label Lean Under where a letter would be."></div></div>
+</div>
+</div>
+<p class="cap cap-rows">Three real board rows, saved Dec 22, 2026.</p>
+</div>
+</section>
+
+<!-- 5. THE CHECK. A call with nothing behind it, struck, and what the card says instead; then another real line (Dota 2, Under 17
+     kills): its card's own sentence on what the grade used, and the card itself on phones that run off the section's end. -->
+<section class="check" id="check" aria-labelledby="ck-h">
+<div class="wrap check-in">
+<h2 id="ck-h">Don’t take anyone’s word for it. <span class="hi">Not even ours.</span></h2>
+<p class="lede">Every line gets a projection, a chance shown to one decimal place, a grade or a Lean Over/Under label, and the reasons.</p>
+<div class="beat">
+<p class="bub bub-b" aria-hidden="true"><s>Trust me.</s></p>
+<p class="bub bub-r">Projected 15.6 against 17.</p>
+</div>
+<figure class="why">
+<div class="why-m">
+<div class="panel panel-s rv"><div class="crop" style="--fw:780;--w:780;--h:396;--x0:0;--y0:42;--fh:532"><img src="asset:card-d-reasons-780.webp" width="780" height="532" loading="lazy" alt="The Evidence block of a real member card, a Dota 2 kills line: Over 17 in 3 of the last 10 series, marked research and not in the grade; and the projection 15.6 against the 17 line, marked used in the grade."></div></div>
+<figcaption class="cap">A real member card, saved Dec 22, 2026.</figcaption>
+</div>
+<div class="duo rv">
+<div class="phone still d-card">
+<i class="ph-shadow" aria-hidden="true"></i>
+<i class="ph-btn b1" aria-hidden="true"></i><i class="ph-btn b2" aria-hidden="true"></i><i class="ph-btn b3" aria-hidden="true"></i><i class="ph-btn b4" aria-hidden="true"></i>
+<div class="ph-metal" aria-hidden="true"></div>
+<div class="ph-glass" aria-hidden="true"></div>
+<div class="ph-screen"><svg class="ph-status" viewBox="0 0 402 50" aria-hidden="true"><use href="#sbar"/></svg>
+<img class="scr" src="asset:dota-card.webp" width="804" height="1592" loading="lazy" decoding="async" alt="The same real card, a Dota 2 kills line: Under 17, a 63.1% chance, grade A-, a 0.5U stake and a projection of 15.6.">
+<div class="ph-home" aria-hidden="true"><i></i></div><i class="ph-shine" aria-hidden="true"></i></div>
+</div>
+<div class="phone still d-chart">
+<i class="ph-shadow" aria-hidden="true"></i>
+<i class="ph-btn b1" aria-hidden="true"></i><i class="ph-btn b2" aria-hidden="true"></i><i class="ph-btn b3" aria-hidden="true"></i><i class="ph-btn b4" aria-hidden="true"></i>
+<div class="ph-metal" aria-hidden="true"></div>
+<div class="ph-glass" aria-hidden="true"></div>
+<div class="ph-screen"><svg class="ph-status" viewBox="0 0 402 50" aria-hidden="true"><use href="#sbar"/></svg>
+<img class="scr" src="asset:dota-chart.webp" width="804" height="1592" loading="lazy" decoding="async" alt="The same card’s results: Last 10 of 20, Under 17 in 70% (7 of 10), average 15.7, median 16, and the ten series as bars with the 17 line drawn across them.">
+<div class="ph-home act" aria-hidden="true"><i></i></div><i class="ph-shine" aria-hidden="true"></i></div>
+</div>
+</div>
+</figure>
+</div>
+</section>
+
+<!-- 6. THE LAST WORD: the other quotes, frameless, then the button once more and the free way in. -->
+<section class="words" id="reviews" aria-label="Reviews">
+<div class="wrap words-in">
+<!--if:QUOTES--><div class="qs" style="--q:{{QUOTES_N}}">{{QUOTES}}</div><!--/if:QUOTES-->
+<div class="last" id="last">
+{{JOIN_CLOSE}}
+<p class="terms">{{TERMS}}</p>
+<a class="close-a" href="{{DISCORD}}" target="_blank" rel="noopener" data-ev="discord_click">Not ready? <b>The free Discord has {{DISCORD_N}} members</b></a>
+</div>
+</div>
+</section>
+
+</main>
+
+<footer class="foot" id="foot"><div class="wrap foot-in">
+<a class="brand" href="#top" aria-label="Prop Grader"><span class="mark" aria-hidden="true"></span><span><span translate="no">Prop Grader</span> by 1Time Esports</span></a>
+<p class="rg">Prop Grader gives chances, not certainties. Play only what you can afford to lose.</p>
+<nav aria-label="Footer"><a href="/reviews">Reviews</a><a href="/auth/login">Sign in</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/contact">Contact</a></nav>
+<p class="cmp">18+ only (21+ where local law requires). Gambling problem? Call <a href="tel:18004262537">1-800-GAMBLER</a>.</p>
+</div></footer>
+
+<div class="dock" id="dock"><div class="dock-in">
+<!--if:RATING--><p class="dock-t"><svg viewBox="0 0 22 22" aria-hidden="true"><use href="#st1"/></svg><b>{{AVG}}</b><span>on Whop</span></p><!--/if:RATING-->
+{{JOIN_DOCK}}
+</div></div>
+<script>{{JS}}</script>
+</body>
+</html>
