@@ -258,7 +258,7 @@
     var any = !!document.querySelector('#hub-rows>.pg-card');
     if (!any) { if (lg) lg.hidden = true; return; }
     var edge = document.querySelector('#hub-table thead th.h-c-edge'), et = edge ? edge.getAttribute('title') || '' : '';
-    var html = '<p><span class="pc-lg-bar" aria-hidden="true"><i></i><b></b></span><span>The bar fills to Grader’s chance. White mark: what one pick has to win. Violet mark: the books’ chance.</span></p>' +
+    var html = '<p>Letter and chance: Grader’s own. Edge: how far that chance is above what one pick has to win. Books: the sportsbooks’ chance for the same side.</p>' +
       '<p class="sc-key"><i class="g" aria-hidden="true"></i>60%+ <i aria-hidden="true"></i>40–59% <i class="p" aria-hidden="true"></i>under 40% of past games on Grader’s side at this line</p>' +
       (et ? '<details class="rx-edge-note"><summary>How edge works</summary><span class="sc-lg-edge">' + V.esc(et.replace(/^(?:Grader|Scout) chance/, 'Grader chance (model estimate)')) + '</span></details>' : '');
     if (!lg) {

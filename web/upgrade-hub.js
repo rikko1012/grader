@@ -1512,7 +1512,7 @@ export function mount(C) {
   }
   /* recent games, each window's count over a thin level line: the desktop strip's own cells (counts, sample, tooltip), only the windows with
      a result */
-  const runText=n=>n==='O'?'Overs':'Unders';
+  const runText=n=>n==='O'?'Over':'Under';
   const hasRun=f=>num(f?.streak)&&f.streak>1&&(f.run==='O'||f.run==='U');
   function cardPast(r) {
     if(r.comparison_only)return [];
@@ -1561,7 +1561,8 @@ export function mount(C) {
     const one=x=>{const px=sd?cardPrice(x.book,sd==='over'?x.over:x.under):[['O',x.over],['U',x.under]].map(([n,v])=>v==null?'':(t=>t&&n+' '+t)(cardPrice(x.book,v))).filter(Boolean).join(' · ');
       return `<span class="pc-b${mineAt(x)?' is-own':''}${top(x)?' is-best':''}">${H.research?.bookLogo?.(x.book)||''}${mineAt(x)||!H.research?.bookLogo?.(x.book)?`<i class="pc-nologo">${esc(x.label)}</i>`:''}${x.line!==L?`<i class="pc-ln">${esc(x.line)}</i>`:''}${px?`<em>${esc(px)}</em>`:''}${top(x)?`<i class="pc-mark">${better?'Better line':'Best'}</i>`:''}</span>`;};
     const quote=r.comparison_only||r.exchange_only?`<span class="pc-b">${H.research?.bookLogo?.(own)||`<i class="pc-nologo">${esc(BOOK_SHORT[own]||r.offer.platform_label)}</i>`}${bookPriceSummary(r)}</span>`:'';
-    return `${tag}<span class="pc-list">${quote||list.map(one).join('')}</span><strong>${count}</strong></button>`;
+    const n=Math.max(/^(\d+) books?$/.exec(count)?.[1]||0,new Set(list.map(x=>x.book)).size), read=age(r.offer.seen_at).replace(' ago','').replace('Just now','now').replace('Time unavailable','');
+    return `${tag}<span class="pc-list">${quote||list.map(one).join('')}</span><strong>${[n>1?n+' books':quote||H.research?.bookLogo?.(own)?esc(r.offer.platform_label):'',read].filter(Boolean).join(' · ')}</strong></button>`;
   }
   /* today: the hour; the next six days: the weekday; later: the date */
   function cardWhen(iso) {
@@ -1582,15 +1583,17 @@ export function mount(C) {
     const full=cardMatch(r), at=cardWhen(r.event.start_utc), teams=r.sport==='soccer'&&emOf(full)*12.5>150?clubShort(full):full;
     const role=ROLE_SHORT[cardRole(r)]||cardRole(r), fits=[role,teams,at].filter(Boolean).join('....'), wide=x=>(emOf(fits+x)+3)*12.5+Math.min(emOf(r.market.stat_label)*13,175)<=280;   /* the league stands only where the line has room for it */
     const lg=[compOf(r)&&['soccer','tennis'].includes(r.sport)?compOf(r):'',H.sport==='all'?SPORTS[r.sport]||'':''].find(x=>x&&wide(x))||'';
-    const meta=[[lg,''],[role,role===cardRole(r)?'':` title="${esc(cardRole(r))}"`],[teams,teams===full?'':` title="${esc(full)}"`],[at,'']].filter(x=>x[0]).map(([x,c])=>`<span${c}>${esc(x)}</span>`).join('');
+    const roleOf=[role,role===cardRole(r)?'':` title="${esc(cardRole(r))}"`], matchOf=[teams,teams===full?'':` title="${esc(full)}"`], long=emOf(role+'....'+teams)*12.5+Math.min(emOf(r.market.stat_label)*13,175)>280;
+    const meta=[[lg,''],...(long?[matchOf,roleOf]:[roleOf,matchOf]),[at,'']].filter(x=>x[0]).map(([x,c])=>`<span${c}>${esc(x)}</span>`).join('');
     const kd=kindOf(r)&&kindOf(r)!=='Standard'?kindOf(r):(!r.comparison_only&&!kindOf(r)&&r.market.line_type!=='standard'?C.lineLabel(r):''), per=/^full (?:game|match)$/i.test(r.market.period_label||'')||/\bmaps? \d|^[12]H |^[1-4]Q /i.test(r.market.stat_label||'')?'':r.market.period_label||'';
     const nm=emOf(r.player.name||''), size=nm*16>172?nm*14.5>172?' pc-name-xs':' pc-name-s':'';
     /* the projection, or the row's own form estimate for a line with no graded projection */
     const v=num(s.projection)?s.projection:num(r.dota_estimate?.projection)?r.dota_estimate.projection:null, est=v==null?/title="([^"]*)">([\d.]+)<small>([^<]*)/.exec(historyProjection(r))?.slice(1):null;
     const {edge,books}=cardEdge(r), past=cardPast(r), facts=cardFacts(r,f,sub);
     const own=[edge,v!=null?figure('Proj',`<b>${v.toFixed(1)}</b>`):est?figure(esc(est[2]),`<b>${Number(est[1]).toFixed(1)}</b>`).replace('<span ',`<span title="${est[0]}" `):'',num(f?.avg)?figure('L10 avg',`<b>${f.avg.toFixed(1)}</b>`):'',books].filter(Boolean);
-    if(past.length)past.push(...facts.splice(0,6-past.length).sort((x,y)=>/pc-n-opp/.test(x)-/pc-n-opp/.test(y)));   /* the opponent's place takes the last, widest column */
-    own.push(...facts.splice(0,Math.max(0,4-own.length)));
+    const take=n=>facts.splice(0,Math.max(0,n)).sort((x,y)=>/pc-n-opp/.test(x)-/pc-n-opp/.test(y));   /* the opponent's place stands last, where its words have room */
+    if(past.length)past.push(...take(6-past.length));
+    own.push(...take(4-own.length));
     const bk=boardPlayerKey(r), propsOpen=openPlayers.has(bk), more=group?.length>1?group.length-1:0;
     return `<tr data-record="${k}" data-hub="expand" data-id="${k}" data-face-id="${esc(r.player.id||'')}" data-sc="1" data-offer-rev="${esc(r.offer.revision||'')}" class="h-row pg-card pc-is-${seal.kind}${pick?' pc-'+pick:''}${r.comparison_only?' h-comparison-offer':''}${open?' is-expanded':''}${sub?' is-sub':''}">`+
       `<td class="pc h-c-player">${sub?'':cardFace(r)}<button class="h-player" data-hub="expand" data-id="${k}" aria-haspopup="dialog" aria-expanded="${open}">`+
