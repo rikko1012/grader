@@ -146,6 +146,9 @@ def test_a_moved_line_shows_in_its_place_without_a_download(engine, board, size)
         g.shows(rid, want)
         took = time.time() - t0
         lit = p.evaluate("k=>document.querySelector(`#hub-rows>tr[data-record=\"${k}\"]`).classList.contains('sc-live')", rid)
+        look = p.evaluate("""k=>{const t=document.querySelector(`#hub-rows>tr[data-record="${k}"]`);t.getAnimations({subtree:true}).forEach(a=>{a.pause();a.currentTime=100});
+          const c=getComputedStyle(t),o=[c.outlineStyle,c.outlineWidth,c.outlineColor,getComputedStyle(t.querySelector('.h-c-line')).textShadow];t.getAnimations({subtree:true}).forEach(a=>a.play());return o}""", rid)
+        assert look[:2] == ["solid", "2px"] and look[2] not in ("transparent", "rgba(0, 0, 0, 0)") and look[3] != "none", look     # really seen, not only named
         p.wait_for_timeout(400)
         after = p.evaluate(SHOWN)
         assert [x[0] for x in after] == [x[0] for x in before] and [x for x in after if x[0] != rid] == [x for x in before if x[0] != rid]
