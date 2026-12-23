@@ -502,6 +502,8 @@ def test_a_board_that_does_not_answer_says_so_and_the_feed_still_opens(fx, monke
     rebuild()
     slip, = feed(fx, "u2")["slips"]
     assert slip["id"] == a and all("st" not in l and "now" not in l for l in slip["legs"])   # nothing is guessed about a line
+    now, leg = time.time(), {"sport": "cs2", "lock": time.time() - 1}
+    assert cs._leg_now(leg, {}, None, now) == {"st": "started"} and cs._leg_now(dict(leg, lock=now + 9), {}, None, now) == {}   # its saved start still counts
 
 
 def test_answers_are_private_and_unchanged_ones_are_not_sent_again(fx):
@@ -626,9 +628,13 @@ def test_700_members_read_while_20_write(fx, monkeypatch):
     first = [share(fx, f"a{i}", picks=COMBOS[i]) for i in range(6)]
     asks = {i: legs(fx, *COMBOS[i % len(COMBOS)]) for i in range(20)}
     rebuild()
-    st, reads, real = cs._state(), [], cs._mine
+    st, real = cs._state(), cs._build
     base = st.builds
-    monkeypatch.setattr(cs, "_mine", lambda s, m: (reads.append(m), real(s, m))[1])
+
+    def slow_build(srv, s):                                                                 # a cold board and a slow disk: a crowd waits on the first copy
+        time.sleep(.3)
+        return real(srv, s)
+    monkeypatch.setattr(cs, "_build", slow_build)
     slow, lock, go = [], threading.Lock(), threading.Event()
 
     def reader(i):
@@ -657,7 +663,7 @@ def test_700_members_read_while_20_write(fx, monkeypatch):
         took = time.perf_counter() - t0
     assert {c for c, _ in got} == {200} and all(n >= 1 for _, n in got)
     assert {c for w in wrote for c in w[:2]} == {200} and {c for w in wrote for c in w[2:]} <= {200, 404}    # 404: three reports hid it meanwhile
-    assert db(fx, "SELECT COUNT(*) FROM slips") == [(26,)] and st.builds - base <= took / cs.FEED_TTL + 2
+    assert db(fx, "SELECT COUNT(*) FROM slips") == [(26,)] and st.builds - base <= took / 3 + 2       # at most one every 3 seconds
     print(f"700 readers + 20 writers: {took:.1f} s, p95 {sorted(slow)[665]:.2f} s, max {max(slow):.2f} s, {st.builds - base} builds")
     rebuild()
     assert len(feed(fx, "m1")["slips"]) >= 20
