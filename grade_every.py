@@ -11,11 +11,15 @@ HOW A CHANCE IS MADE. One read per prop (event, player, stat, period), so two ap
   published  the sport's own model already prints a chance at this line on any app: exactly that number
   books      the no-vig chance of the independent books at this line, or of their nearest line moved with the stat's spread
   model      a chance the model itself held back: a small weight next to a price, close to even without one
-  form       the projection or average against the line: a small push only
+  form       the projection or average, as a typical game, against the line: a small push only
   share      one side offered: the player's own results at this line, pulled hard to what the payout asks
   usual      no result and no price yet: the usual share of the sport's lines
 Weights fitted on games before Dec 1, 2026 and checked on games after it (cs2_scout_ops/logs/grade_all_1223/weights.py): next to a
 book price the held model chance earned 0.11 of 0.85 in the NBA and nothing in the NFL. See MODEL_VERSIONS.md "ap-1".
+
+PROJECTION (ap-2). One number per prop beside the new grades: our projection drawn to the centre the prices imply (PULL), as a typical
+game (half the results above, half below). On finished lines it missed by less than our number alone in every sport with prices, and
+it is always on the side of the pick. Where a price is within NEAR of even it says nothing about the side; the projection decides.
 
 LETTER. The sport's own bands on min(p, p x payout / standard payout): a long payout never raises a letter, a short one lowers it.
 D is new: the app offers one side only and that side is less likely than not. STAKE: the owner's table (Nov 30: "Every prop, Leans
@@ -30,9 +34,10 @@ import os
 import re
 import threading
 import time
+import unicodedata
 from datetime import datetime
 
-VERSION = "ap-1"
+VERSION = "ap-2"
 MARK = "ga-1"                       # the existing "display grade" mark: never a slip leg, alert or build by itself
 SIDES = ("over", "under")
 WORD = {"over": "Over", "under": "Under"}
@@ -59,8 +64,13 @@ WEIGHT = (.80, .15, .35)
 # lines (the app's line is the newer one), so the chance is drawn in towards 60% and the letter stops at B
 CROWDED = {"nba": (.58, .02, .06)}
 EXCHANGES = ("polymarket", "kalshi", "novig")
-FORM_SLOPE = {"nba": .24, "nfl": .20}
-FORM = .08                          # other sports: own results won 48-51% of later lines, so form alone never earns a letter
+ESTIMATE = "Model estimate"
+# how much a typical game one spread over the line is worth (logit), fitted to Dec 1 and held well under the fit where lines are few
+FORM_SLOPE = {"nba": .24, "nfl": .20, "nhl": .50, "soccer": .50, "cs2": .12, "lol": .12, "tennis": .12}
+FORM = .08                          # other sports, CS2, LoL and tennis: own results won 48-51% of later lines, so form alone never earns a letter
+FORM_BASE = {"soccer": -.16}        # soccer Unders won 54% of lines at the standard payout, also where the average sits just over the line
+PULL = .80                          # the share of the prices' centre in the projection (.7 to .85 did best in NBA, NFL and LoL)
+NEAR, NEAR_OFF = .015, ("nfl",)     # a price this close to even picked the winner 47-52% of the time where the projection disagreed (NFL: 54%)
 SHARE_K = 80.                       # a 17-for-20 player went Over the next line 57% of the time: 20 games weigh 1 in 5
 
 # how far one result lands from its line (median size -> standard deviation), 150,000 settled lines
@@ -162,6 +172,18 @@ def _centre(p, line, sport, stat, label):
     return line + _probit(p) * spread(sport, stat, line, label)
 
 
+_EVEN = {}
+
+
+def typical(mean, line, sport, stat, label):
+    """An average as a typical game (half above, half below): on low counts the average sits above it (0.6 assists a game is 0 in most)."""
+    if line >= 7 or line <= 0 or _is_yards(stat, label):
+        return mean
+    if line not in _EVEN:
+        _EVEN[line] = line / _centre(.5, line, "", "", "")
+    return mean * _EVEN[line]
+
+
 # ------------------------------------------------------------------------------------------------------------ one row's facts
 def _epoch(s):
     try:
@@ -175,9 +197,69 @@ def _side(rec, side):
     return o if isinstance(o, dict) and o.get("offered") else None
 
 
+def _american(a):
+    return None if not _num(a) or abs(a) < 100 else 1 + (a / 100 if a > 0 else 100 / -a)
+
+
+def as_offered(rec):
+    """ESPN's DraftKings lines come without an offered side: "3+" is an Over, a line has both. Read that way here (a new dict; the
+    row's own offer block is never sent changed, so nothing can add it to a slip). Any other row = itself."""
+    o, x = rec.get("offer") or {}, rec.get("extra") or {}
+    if not (isinstance(x, dict) and x.get("reference_only")) or _side(rec, "over") or _side(rec, "under"):
+        return rec
+    listed = [d for d in map(_american, o.get("reported_prices") or ()) if d]
+    known = o.get("price_side_known") is True
+    off = {"offered": False, "payout": None, "price": None}
+    if o.get("reference_kind") == "milestone":
+        a = _american(o.get("price_over")) or (listed[0] if listed else None)
+        sides = {"over": {"offered": True, "payout": None, "price": a}, "under": off}
+    else:                                                    # which price is whose is not said: the shorter one, so a letter is never too high
+        short = min(listed) if listed else None
+        sides = {s: {"offered": True, "payout": None, "price": _american(o.get("price_" + s)) if known else None, "short": short}
+                 for s in SIDES}
+    return dict(rec, offer=dict(o, **sides))
+
+
 def prop_key(rec):
     m = rec.get("market") or {}
     return ((rec.get("event") or {}).get("id"), (rec.get("player") or {}).get("key"), m.get("stat"), m.get("period"))
+
+
+_NAMES, _GROUPS = {}, {}
+_SUFFIX = re.compile(r"[ ,]+(jr|sr|ii|iii|iv|v)\.?$", re.I)
+
+
+def person(rec):
+    """The same player under another app's spelling ("Dierre Hill" and "Dierre Hill Jr."): name without its suffix, team, start and
+    prop. Only the numbers of the two are shared; nothing else about either row changes. None where the team or start is missing."""
+    pl, ev, m, sport = rec.get("player") or {}, rec.get("event") or {}, rec.get("market") or {}, rec.get("sport")
+    name, team, start = pl.get("name"), str(pl.get("team") or "").strip().upper(), _epoch(ev.get("start_utc"))
+    if not name or not team or start is None or " + " in name:
+        return None
+    return _name(sport, name), team, int(start // 600), m.get("stat"), m.get("period")
+
+
+def _plain(name):
+    text = unicodedata.normalize("NFKD", str(name)).encode("ascii", "ignore").decode("ascii").strip()
+    return re.sub(r"[^a-z0-9]", "", _SUFFIX.sub("", text).lower())
+
+
+def _name(sport, name):
+    """One key per player name: no accents, dots or suffix; the verified spelling groups of the NBA and NFL count as one."""
+    key = _NAMES.get((sport, name))
+    if key is None:
+        if len(_NAMES) > 20000 or not _GROUPS:
+            _NAMES.clear()
+            _GROUPS.update({"": ""})
+            try:
+                import workspace_books
+                for g in json.loads(workspace_books._ALIAS_FILE.read_text(encoding="utf-8")).get("groups") or ():
+                    _GROUPS.update({_plain(n): _plain(g[0]) for n in g})
+            except (OSError, ValueError):
+                pass
+        key = _plain(name)
+        key = _NAMES[sport, name] = _GROUPS.get(key, key) if sport in ("nba", "nfl") else key
+    return key
 
 
 def _own(sc):
@@ -212,7 +294,7 @@ def _decimal(rec, side):
 
 def ratio(rec, side):
     """This side's payout against the standard pick's (1.0 = standard, 2.0 = pays twice as much); None = not published."""
-    offer, plat = rec.get("offer") or {}, str((rec.get("offer") or {}).get("platform") or "").split(":", 1)[0]
+    plat = str((rec.get("offer") or {}).get("platform") or "").split(":", 1)[0]
     lt = str((rec.get("market") or {}).get("line_type") or "standard").lower()
     if plat == "prizepicks":
         return None if lt in ("goblin", "demon", "promo", "alternate", "alt") else 1.
@@ -222,7 +304,7 @@ def ratio(rec, side):
     if plat == "underdog":
         m = o.get("payout")
         return float(m) if _num(m) and m > 0 else 1.
-    d = _decimal(rec, side)
+    d = _decimal(rec, side) or o.get("short")
     if d is not None:
         return d / STANDARD_DECIMAL
     be = ((rec.get("payout") or {}).get("break_even") or {}).get(side)
@@ -254,11 +336,41 @@ def _own_price(rec):
 # ---------------------------------------------------------------------------------------------------------------- one prop's read
 class Read:
     """What is known about one prop over every app: prices and model chances per line."""
-    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "both")
+    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "both", "mid")
 
     def __init__(self, sport, stat, label=""):
         self.sport, self.stat, self.label = sport, stat, label
-        self.books, self.own, self.model, self.form, self.both = {}, {}, {}, None, set()
+        self.books, self.own, self.model, self.form, self.both, self.mid = {}, {}, {}, None, set(), ()
+
+    def _prices(self):
+        """{line: logit of Over} of every priced line; the books before the apps' own payouts."""
+        own = {k: sum(a * w for a, w in v) / sum(w for _, w in v) for k, v in self.own.items()}
+        return {**own, **{k: v[0] for k, v in self.books.items()}}
+
+    def published(self):
+        return any(sure for _, sure in self.model.values())
+
+    def named(self):
+        """The model published this prop: its own projection is the one every app's line shows."""
+        return self.form[0] if self.form and self.form[2] == 2 and self.published() else None
+
+    def centre(self):
+        """The prop's one projection for the rows graded here, or None: the model's own where the model published a chance; else the
+        prices' centre (read at the line nearest even) and our number together. A typical game where the line is a two-sided one."""
+        if self.mid != ():
+            return self.mid
+        ours = self.form[0] if self.form else None
+        table, at = {} if self.named() is not None else self._prices(), None
+        got = ours
+        if table:
+            at = min(table, key=lambda x: (abs(table[x]), x))
+            theirs = _centre(_sig(table[at]), at, self.sport, self.stat, self.label)
+            got = theirs if ours is None else PULL * theirs + (1 - PULL) * ours
+        if got is not None and self.both:
+            line = at if at in self.both else min(self.both, key=lambda x: (abs(x - got), x))
+            got = typical(got, line, self.sport, self.stat, self.label)
+        self.mid = got = None if got is None else max(0., got)
+        return got
 
     def add(self, rec):
         sc, line = rec.get("scout") or {}, (rec.get("offer") or {}).get("line")
@@ -279,7 +391,8 @@ class Read:
             self.own.setdefault(line, []).append((_logit(op[0]), op[1]))
         p = None if sc.get("chance_withheld") else _own(sc)
         if p is not None:
-            sure = sc.get("grade") is not None and not sc.get("hold")
+            hold = sc.get("hold")                            # "Model estimate": the model's chance at this very line, one side offered
+            sure = sc.get("grade") is not None and not hold or isinstance(hold, dict) and hold.get("short") == ESTIMATE
             if line not in self.model or (sure and not self.model[line][1]):
                 self.model[line] = (_logit(p), sure)
 
@@ -294,10 +407,9 @@ class Read:
         """(logit, number of books, line it was read at) or None."""
         if line in self.books:
             return self.books[line][0], self.books[line][1], line
-        own = {k: sum(a * w for a, w in v) / sum(w for _, w in v) for k, v in self.own.items()}
-        if line in own:
-            return own[line], len(self.own[line]), line
-        table = {**own, **{k: v[0] for k, v in self.books.items()}}
+        table = self._prices()
+        if line in table:
+            return table[line], len(self.own[line]), line
         if not table:
             return None
         x, at = self._moved(table, line)
@@ -371,29 +483,35 @@ def chance(rec, read):
     """(chance of Over, how it was made, numbers for the sentence). Never None: every prop gets one."""
     line = rec["offer"]["line"]
     sport, m = rec.get("sport"), rec.get("market") or {}
+    stat, label = m.get("stat"), m.get("stat_label") or ""
     one = [s for s in SIDES if _side(rec, s)]
     form = read.form or _form(rec)
-    z = 0.
-    if form:
-        z = max(-1.5, min(1.5, (form[0] - line) / spread(sport, m.get("stat"), max(line, .3), m.get("stat_label") or "")))
+    z = lambda c: max(-1.5, min(1.5, (c - line) / spread(sport, stat, max(line, .3), label)))
     price, model = read.price(line), read.model_at(line)
     wb, wm, alone = WEIGHTS.get(sport, WEIGHT)
     if model and model[1] and (model[2] == line or not price):
         return _sig(model[0]), "model", {}
-    cap = lambda x: _crowded(sport, rec, _sig(x))
-    if model and price:
-        return cap(wb * price[0] + wm * model[0]), "model+books", {"books": price[1]}
-    if model:
-        return cap(alone * model[0]), "model", {}
+    both = line in read.both or len(one) == 2                # another app offers both sides of this very line: read it as that one
     if price:
-        return cap(wb * price[0] + .05 * z), "books", {"books": price[1], "at": price[2]}
-    if len(one) == 1 and line not in read.both:              # another app offers both sides of this very line: read it as that one
+        lo = wb * price[0] + (wm * model[0] if model else .05 * z(form[0]) if form else 0.)
+        po, mid = _crowded(sport, rec, _sig(lo)), read.centre()
+        if both and abs(po - .5) < NEAR and sport not in NEAR_OFF and mid is not None and mid != line and (mid > line) != (po >= .5):
+            po = 1 - po                                      # a price this even names no side: the projection does
+        return po, "model+books" if model else "books", {"books": price[1], "at": price[2]}
+    if model:                                                # the model held this chance back: its own projection counts as much
+        x, at = model[0], 0.
+        if form and form[2] == 2:
+            x = (x + _logit(_over(form[0], line, sport, stat, label))) / 2
+        if not both:                                         # one side offered: drawn to what that side pays, not to even
+            at = _logit(_share(rec, one[0])[0]) * (1 if one[0] == "over" else -1)
+        return _crowded(sport, rec, _sig(at + alone * (x - at))), "model", {}
+    if not both:
         p, n, won = _share(rec, one[0])
         return (p if one[0] == "over" else 1 - p), "share" if n else "payout", {"n": n, "won": won}
-    base = USUAL.get(sport, BASE)
-    if form:
-        return _sig(base + FORM_SLOPE.get(sport, FORM) * z), "form", {"n": form[1], "centre": form[0]}
-    return _sig(base), "usual", {}
+    mid = read.centre()
+    if mid is not None and round(mid, 2) != line:
+        return _sig(FORM_SLOPE.get(sport, FORM) * z(mid) + FORM_BASE.get(sport, 0.)), "form", {"n": form[1] if form else 0}
+    return _sig(USUAL.get(sport, BASE)), "usual", {"n": form[1] if form else 0}
 
 
 # -------------------------------------------------------------------------------------------------------------- letter and stake
@@ -428,6 +546,26 @@ def _cap(sc):
     return units_all.flag_cap({"flags": [sc.get("stake_reason") or ""]}, line_level=False)
 
 
+def shown(read, how, line, po, sport, stat, label):
+    """The projection beside a grade made here: the prop's one number, or where the chance at this line says otherwise this line's own."""
+    for mid in (read.named(), read.centre()):
+        if mid is not None and (round(mid, 1) == line or (mid > line) == (po >= .5)):
+            return mid
+    if how == "usual":
+        return None
+    return max(0., typical(_centre(po, line, sport, stat, label), line, sport, stat, label))
+
+
+def _fits(rec, sc):
+    """A published row's projection on the side of its pick: an average just over a low line (0.6 at 0.5, Under) as a typical game
+    (0.4). None = it already is, or the two really differ; then the model's number stays."""
+    p, m, line = sc.get("projection"), rec.get("market") or {}, rec["offer"]["line"]
+    if not _num(p) or (p > line) == (sc["side"] == "over") or round(p, 1) == line:
+        return None
+    t = typical(p, line, rec.get("sport"), m.get("stat"), m.get("stat_label") or "")
+    return round(t, 2) if (t > line) == (sc["side"] == "over") else None
+
+
 def _basis(how, x, rec, side, p, one):
     app = (rec.get("offer") or {}).get("platform_label") or "This app"
     n = x.get("n") or 0
@@ -438,14 +576,16 @@ def _basis(how, x, rec, side, p, one):
     elif how == "books":
         text = f"From {x['books']} two-way price{'s' if x['books'] != 1 else ''} on this prop, fees taken out."
     elif how == "form":
-        text = f"Projection {x['centre']:.1f} from the last {n} games against this line." if n else \
-               f"Projection {x['centre']:.1f} against this line."
+        text = f"Projection {x['shown']:.1f} from the last {n} games against this line." if n else \
+               f"Projection {x['shown']:.1f} against this line."
     elif how == "share":
         text = f"{WORD[one]} in {x['won']} of the last {n} games, weighed against what this line pays."
     elif how == "payout":
         text = "No past results yet: read from what this line pays."
     else:
-        text = "No past results yet: the usual share of all lines."
+        text = f"The last {n} games sit right on this line." if n else "No past results yet: the usual share of all lines."
+    if how in ("books", "model+books") and x.get("ours"):
+        text += f" Projection {x['shown']:.1f} joins our number with those prices."
     if one and p < .5:
         other = "under" if one == "over" else "over"
         text += f" {app} offers {WORD[one]} only; {WORD[other]} is the likelier side."
@@ -483,17 +623,29 @@ _DROP = ("hold", "chance_withheld", "reliability", "uncalibrated", "no_stake", "
 def view(rec, read=None, now=None):
     """The member's copy of one row (a new dict), or the row itself when nothing changes."""
     now = time.time() if now is None else now
-    if not isinstance(rec, dict) or closed(rec, now):
+    if not isinstance(rec, dict):
         return rec
+    real, rec = rec, as_offered(rec)
+    if closed(rec, now):
+        return real
     sc, sport = rec.get("scout") or {}, rec.get("sport")
     if graded(rec):
+        proj = _fits(rec, sc)
+        if proj is not None:
+            sc = dict(sc, projection=proj)
         if _num(sc.get("units")) and sc["units"] > 0:
-            return rec
+            return real if proj is None else dict(real, scout=sc)
         side = sc["side"]
         name = None if sc.get("letter_held") else sc.get("grade")
         u = stake(sport, name, ratio(rec, side), _cap(sc))
         new = dict(sc, units=u, units_model=0.0, stake_reason=_stake_text(name, u))
-        return dict(rec, scout=new)
+        said = _said(sc.get("validation"))
+        if said is not None:
+            new["validation"] = said
+        out = dict(real, scout=new)
+        if rec is not real:                                  # a line without an offered side of its own: the page prints its stake too
+            out["extra"] = dict(real["extra"], graded=real["extra"].get("graded") or VERSION)
+        return out
     if read is None:
         m = rec.get("market") or {}
         read = Read(sport, m.get("stat"), m.get("stat_label") or "")
@@ -504,20 +656,23 @@ def view(rec, read=None, now=None):
     p = po if side == "over" else 1 - po
     r = ratio(rec, side)
     name = letter(sport, p, r)
+    if sport in CROWDED and how in ("books", "model+books") and name in ("A+", "A", "A-"):
+        name = "B"
     u = stake(sport, name, r)
-    form = _form(rec)
-    text = _basis(how, x, rec, side, p, one[0] if len(one) == 1 else None)
+    m = rec.get("market") or {}
+    mid = shown(read, how, rec["offer"]["line"], po, sport, m.get("stat"), m.get("stat_label") or "")
+    text = _basis(how, dict(x, shown=mid, ours=read.form is not None), rec, side, p, one[0] if len(one) == 1 else None)
     new = {k: v for k, v in sc.items() if k not in _DROP}
     if new.get("range80") is None:
         new.pop("range80", None)
     new.update(side=side, p_side=round(p, 6), p_over=round(po, 6), p_under=round(1 - po, 6), p_push=0.0, grade=name, units=u,
                units_model=0.0, hold=None, ga=MARK, ap=how, stake_reason=_stake_text(name, u),
                validation={"kind": "every_prop", "label": "Model grade", "detail": text})
-    if not _num(new.get("projection")) and form:
-        new["projection"] = round(form[0], 2)
+    if mid is not None:
+        new["projection"] = round(mid, 2)
     if not new.get("model_version"):
         new["model_version"] = VERSION
-    out = dict(rec, scout=new, slip_ok=False, research_only=True)     # the same marks the new sports' grade-only rows carry
+    out = dict(real, scout=new, slip_ok=False, research_only=True)    # the same marks the new sports' grade-only rows carry
     out.pop("manual_track", None)
     if (rec.get("state") or {}).get("kind") == "held":
         out["state"] = {"kind": "ok", "reason": None}
@@ -526,6 +681,22 @@ def view(rec, read=None, now=None):
     out.pop("parity", None)
     import board_parity
     return board_parity.attach(out)                          # the break-even of the side now shown, as on every other row
+
+
+_NO_STAKE = re.compile(r"no stake|stakes? remain", re.I)
+
+
+def _said(v):
+    """The card's sentence of a line that now carries a stake: never "no stake" beside one. None = it says nothing of the kind."""
+    text = v.get("detail") if isinstance(v, dict) else None
+    if not isinstance(text, str) or not _NO_STAKE.search(text):
+        return None
+    new = "Our model's chance at this line."
+    if "market prices this side" in text:
+        new += " The books price this side at least as high."
+    elif "pushes" in text:
+        new += " It counts decided results only: a push gives the pick back."
+    return dict(v, detail=new)
 
 
 def _stake_text(name, u):
@@ -540,7 +711,7 @@ _LOCK = threading.Lock()
 _LOCKS = {}
 _OUT = {}                            # (sport, book) -> {"src": input body, "body": answer, "reads": {...}, "rows": {...}, "at": epoch}
 _CARDS = collections.OrderedDict()    # (sport, app, line id) -> (card body, board body its reads came from, answer)
-CARDS_KEEP, PAGES_KEEP = 200, 24
+CARDS_KEEP, PAGES_KEEP, TAB_KEEP_S = 200, 24, 900
 _BUSY = set()
 STATS = {"built": 0, "ms": 0.0, "rows": 0, "graded": 0, "errors": 0}
 SERVE_OLD_S = 90                     # while a new board is graded (about a second) members keep the last one, at most this much longer
@@ -564,9 +735,63 @@ def _rows(text):
 
 def empty(rec):
     """Neither side can be taken right now (an exchange line without a price): not an available prop, so not on the board."""
+    if (rec.get("extra") or {}).get("reference_only"):       # ESPN's DraftKings lines: as_offered reads them
+        return False
     o = rec.get("offer")
     return isinstance(o, dict) and all(isinstance(o.get(s), dict) and not o[s].get("offered") for s in SIDES) \
         and (rec.get("event") or {}).get("status") in (None, "scheduled")
+
+
+# how much of a full game falls in its first half or quarter: (share, take off), from the lines both apps post for one player
+_PART = {("nfl", "first_half"): {"rec_yds": (.51, 2.8), "rush_yds": (.54, 2.9), "": (.49, 0.)},
+         ("nfl", "q1"): {"rec_yds": (.26, 5.8), "rush_yds": (.31, 4.4), "": (.20, 0.)},
+         ("nba", "first_half"): {"": (.51, 0.)}, ("nba", "q1"): {"": (.25, 0.)}}
+
+
+# PrizePicks' two-player lines: the stat each player's own lines use
+_COMBO = {"passyards": "pass_yds", "receivingyards": "rec_yds", "rushyards": "rush_yds", "fgmade": "field_goals", "anytimetds": "rush_rec_td",
+          "points": "points", "rebounds": "rebounds", "assists": "assists", "3ptmade": "threes", "ptsrebs": "pr", "ptsasts": "pa",
+          "rebsasts": "ra", "pra": "pra", "ptsrebsasts": "pra"}
+
+
+def _both_players(rec, people):
+    """The two players' own projections added up for an "A + B" line, or None."""
+    m, pl, sport = rec.get("market") or {}, rec.get("player") or {}, rec.get("sport")
+    start = _epoch((rec.get("event") or {}).get("start_utc"))
+    stat = _COMBO.get(re.sub(r"[^a-z0-9]", "", str(m.get("stat_label") or "").lower().replace("(combo)", "")))
+    if stat is None or start is None:
+        return None
+    total, games = 0., []
+    for name in str(pl.get("name")).split(" + "):
+        got = [r for t in str(pl.get("team") or "").upper().split("/")
+               if (r := people.get((_name(sport, name), t.strip(), int(start // 600), stat, m.get("period")))) and r.centre() is not None]
+        if len(got) != 1:
+            return None
+        total += got[0].centre()
+        games.append(got[0].form[1] if got[0].form else 0)
+    return total, min(games), 1
+
+
+def _parts(sport, people):
+    """A projection for props with neither results nor prices: a half or a quarter from the player's full game, Underdog's NFL
+    fantasy points from PrizePicks' (a catch counts half as much there)."""
+    table = "nfl" if sport == "cfb" else sport
+    for who, read in people.items():
+        if not read.bare():
+            continue
+        (stat, period), same = who[3:], who[:3]
+        got = None
+        share = _PART.get((table, period))
+        full = people.get(same + (stat, "full_game")) if share else None
+        if full is not None and full is not read and full.centre() is not None:
+            a, b = share.get(stat) or share[""]
+            got = max(0., a * full.centre() - b), full.form[1] if full.form else 0
+        elif sport == "nfl" and str(stat).startswith("ud_") and read.label == "Fantasy Points":
+            pp, rec = people.get(same + ("pp_fantasy", period)), people.get(same + ("rec", period))
+            if pp is not None and pp.centre() is not None:
+                got = pp.centre() - .5 * ((rec.centre() if rec else None) or 0.), pp.form[1] if pp.form else 0
+        if got:
+            read.form, read.mid = (got[0], got[1], 1), ()
 
 
 def build(sport, body, base=None, now=None, drop=True):
@@ -580,11 +805,12 @@ def build(sport, body, base=None, now=None, drop=True):
         return body, {}, {}
     dec = json.JSONDecoder().raw_decode
     known = {k: v for k, v in (base or {}).items() if not v.bare()}
-    reads, i, spans = {}, start, []
+    reads, i, spans, people, pairs = {}, start, [], {}, []
     n = len(text)
     while i < n and text[i] != "]":
         rec, j = dec(text, i)
         spans.append((i, j))
+        rec = as_offered(rec) if isinstance(rec, dict) else rec
         try:
             if isinstance(rec, dict) and not closed(rec, now):
                 k = prop_key(rec)
@@ -592,14 +818,25 @@ def build(sport, body, base=None, now=None, drop=True):
                     reads[k] = known[k]
                 else:
                     if k not in reads:
-                        m = rec.get("market") or {}
-                        reads[k] = Read(rec.get("sport") or sport, m.get("stat"), m.get("stat_label") or "")
+                        m, who = rec.get("market") or {}, person(rec)
+                        read = people.get(who) if who else None
+                        if read is None:
+                            read = Read(rec.get("sport") or sport, m.get("stat"), m.get("stat_label") or "")
+                            if who:
+                                people[who] = read
+                        reads[k] = read
                     reads[k].add(rec)
+                    if " + " in str((rec.get("player") or {}).get("name")):
+                        pairs.append((k, rec))
         except Exception:                                    # noqa: BLE001 - one odd row never stops the other apps' lines on its prop
             STATS["errors"] += 1
         i = j
         while i < n and text[i] in ", \n\r\t":
             i += 1
+    _parts(sport, people)
+    for k, rec in pairs:
+        if reads[k].bare():
+            reads[k].form, reads[k].mid = _both_players(rec, people), ()
     parts, rows, changed, gone = [], {}, 0, 0
     dump = json.JSONEncoder(separators=(",", ":"), ensure_ascii=True).encode
     for a, b in spans:
@@ -642,19 +879,26 @@ def _make(key, body):
     STATS["ms"] = round((time.perf_counter() - t) * 1000, 1)
     _OUT[key] = {"src": body, "body": out, "reads": reads if book is None else {}, "rows": rows if book is None else {},
                  "n": len(rows), "at": time.time()}
-    if book is not None and "#" in str(book):                # the further pages of a book's rows: the last few only
+    if book not in (None, "+"):                              # an app's tab nobody opened for a while; its further pages: the last few
+        gone = [k for k, v in list(_OUT.items()) if k[1] not in (None, "+") and time.time() - v["at"] > TAB_KEEP_S]
         pages = [k for k in list(_OUT) if "#" in str(k[1] or "")]
-        for k in pages[:max(0, len(pages) - PAGES_KEEP)]:
+        for k in gone + pages[:max(0, len(pages) - PAGES_KEEP)]:
             _OUT.pop(k, None)
     return out
 
 
-def tail_body(sport, base, attached):
+def tail_body(sport, base, attached, wait=False):
     """The price-only rows the comparison step added after the board (Novig, Kalshi, Splash ...): the grade and stake of the board's
     own read at each line. Same rules as board_body: one copy per answer, the last one stays while the next is made."""
     if not enabled() or attached is base or not isinstance(attached, (bytes, bytearray)):
         return attached
-    return board_body(sport, attached, "+")
+    return board_body(sport, attached, "+", wait=wait)
+
+
+def origin(sport, body):
+    """The answer whose price-only rows `body` carries graded (their deadlines are known by that object), else `body` itself."""
+    hit = _OUT.get((sport, "+"))
+    return hit["src"] if hit and hit["body"] is body else body
 
 
 def _tail(text, sport, base, now):
@@ -689,9 +933,9 @@ def _wait():
     return os.environ.get("SCOUT_GRADE_EVERY_WAIT", "").strip() == "1"
 
 
-def board_body(sport, body, book=None):
+def board_body(sport, body, book=None, wait=False):
     """The board answer with every prop graded: one copy per board body, shared by all members. While the next copy is made the
-    last one is served (at most SERVE_OLD_S old), so nobody waits for it."""
+    last one is served (at most SERVE_OLD_S old), so nobody waits for it. wait: a background pass that needs this very board."""
     if not enabled() or not isinstance(body, (bytes, bytearray)) or not body:
         return body
     key = (sport, book)
@@ -701,7 +945,7 @@ def board_body(sport, body, book=None):
     with _LOCK:
         lk = _LOCKS.setdefault(key, threading.Lock())
         old_ok = False
-        if hit is not None and not _wait():                  # from the moment the next board arrived, not from when this one was made
+        if hit is not None and not (wait or _wait()):        # from the moment the next board arrived, not from when this one was made
             old_ok = time.time() - hit.setdefault("next_at", time.time()) < SERVE_OLD_S
         kick = old_ok and key not in _BUSY
         if kick:

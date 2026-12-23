@@ -405,12 +405,20 @@ def _body_id(srv, sport):
 EMPTY = b'{"n":{},"p":{},"tn":{}}'
 
 
-def index(srv, sport):
+def behind_on():
+    """SCOUT_IMG_INDEX_BG and SCOUT_IMG_INDEX_BEHIND (both default on): the reader who finds the list due for a rebuild gets the last one
+    too, and the rebuild runs behind it. Either at "0" = that reader waits for the whole build (1.8 to 2.2 s on the live NBA board)."""
+    off = ("0", "false", "off", "no")
+    return all(os.environ.get(k, "1").strip().lower() not in off for k in ("SCOUT_IMG_INDEX_BG", "SCOUT_IMG_INDEX_BEHIND"))
+
+
+def index(srv, sport, wait=False):
     """-> JSON bytes. Rebuilt only when the board body or the set of stored pictures changed (checked at most every
     MIN_REBUILD_S); one build at a time per sport and NO request waits for it: while one request builds, every other request gets
     the last list (or EMPTY before the first build) at once (review 2026-11-20: a blocking lock gave a 10 s cold p99 at 700). A
     failed build is remembered for MIN_REBUILD_S too (the last good list, or an empty one), so a sports-service outage never turns
-    into one rebuild per waiting member."""
+    into one rebuild per waiting member. The one request that starts a rebuild gets the last list too and the build runs on its own
+    thread (behind_on); the first list ever, a CS2 list from before a portrait was taken back, and wait=True are built in the call."""
     if sport not in ic.SPORTS:
         return None
     ic.start_warmer()
@@ -460,9 +468,13 @@ def index(srv, sport):
 
     # Warm stale-while-revalidate: when a valid non-empty list is already cached, never block a
     # member request thread to re-parse the multi-MB board JSON; refresh in one background thread.
-    if hit and hit[3] != EMPTY and os.environ.get("SCOUT_IMG_INDEX_BG", "1") != "0":
-        threading.Thread(target=_finish, daemon=True).start()
-        return hit[3]
+    prev = last()
+    if not wait and prev != EMPTY and behind_on():
+        try:
+            threading.Thread(target=_finish, name="img-index", daemon=True).start()
+        except BaseException:                              # no thread under load: the lock goes back and the next reader tries again
+            lock.release()
+        return prev
     return _finish()
 
 

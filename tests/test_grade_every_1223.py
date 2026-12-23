@@ -280,3 +280,110 @@ def test_speed_on_a_full_board():
     t = time.perf_counter()
     out = g.board_body("nba", b)
     assert time.perf_counter() - t < 4 and len(json.loads(out)["records"]) == 4000
+
+
+# ------------------------------------------------------------------------------------------------------------------------- ap-2
+def dk(n, kind="milestone", over=-150, **kw):
+    """ESPN's DraftKings line: no offered side, the American odds beside it."""
+    r = row(n, app="draftkings", over=None, under=None, **kw)
+    prices = [over, 120] if kind == "line" else [over]
+    r["offer"].update(reported_prices=prices, reference_kind=kind, price_side_known=kind == "milestone", price_over=over if kind == "milestone" else None,
+                      price_under=None)
+    return dict(r, extra={"platform": "draftkings", "view_only": True, "reference_only": True, "price_comparable": False})
+
+
+def test_draftkings_lines_are_graded_and_their_offer_is_sent_unchanged():
+    rows = [dk(1, line=9.5, history=hist(14, 6, 12.0)), dk(2, "line", player="p2", over=-125, history=hist(4, 16, 8.0)),
+            dk(3, player="p3", over=250, history=hist(3, 17, 7.0))]
+    src = copy.deepcopy(rows)
+    for book in (None, "draftkings"):
+        out = read(g.board_body("nba", body(*rows), book))
+        assert len(out) == 3
+        for r, was in zip((out["o1"], out["o2"], out["o3"]), src):
+            s = r["scout"]
+            assert s["side"] in g.SIDES and s["grade"] and s["units"] > 0 and r["extra"]["graded"] and r["extra"]["reference_only"]
+            assert r["offer"] == was["offer"] and r["slip_ok"] is False
+        assert out["o1"]["scout"]["side"] == "over" and out["o2"]["scout"]["side"] == "under"
+        assert out["o3"]["scout"]["side"] == "over" and out["o3"]["scout"]["grade"] == "D"     # "13+" has no Under to take
+
+
+def test_a_draftkings_line_the_board_knows_keeps_the_boards_side():
+    base = row(1, app="prizepicks", market={"p_over": .42, "p_under": .58, "sources": 3})
+    g.board_body("nba", body(base))
+    s = read(g.board_body("nba", body(dk(2, "line", over=-140)), "draftkings"))["o2"]["scout"]
+    assert s["side"] == "under"
+
+
+@pytest.mark.parametrize("rows", [
+    [row(1, line=1.5, stat="threes", app="prizepicks", history=hist(9, 11, 1.7))],                                      # an average over a low line
+    [row(1, line=20.5, app="fanduel", over=1.95, under=1.85, history=hist(12, 8, 24.0)), row(2, line=22.5, app="prizepicks")],   # prices against our number
+    [row(1, line=5.5, stat="assists", app="prizepicks", market={"p_over": .56, "p_under": .44, "sources": 4}, scout={"projection": 5.1})],
+    [row(1, line=.5, stat="rec_yds", sport="nfl", app="fanduel", over=2.4, under=1.55, history=hist(3, 10, 2.0))],
+    [row(1, line=3.5, stat="rebounds", sport="cbb", app="prizepicks", scout={"p_over": .598, "p_under": .402, "projection": 3.41, "hold": {"short": "Models differ"}})]])
+def test_the_projection_is_on_the_side_of_the_pick(rows):
+    out = read(g.board_body(rows[0]["sport"], body(*rows)))
+    seen = set()
+    for r in out.values():
+        s, line = r["scout"], r["offer"]["line"]
+        assert s["projection"] >= 0
+        assert round(s["projection"], 1) == line or (s["projection"] > line) == (s["side"] == "over"), (line, s["side"], s["projection"])
+        seen.add(s["projection"])
+    assert len(seen) == 1                                    # one number per prop
+
+
+def test_a_price_near_even_leaves_the_side_to_the_projection():
+    near = row(1, line=20.5, app="prizepicks", market={"p_over": .507, "p_under": .493, "sources": 3}, history=hist(4, 16, 14.0))
+    far = row(2, player="p2", line=20.5, app="prizepicks", market={"p_over": .56, "p_under": .44, "sources": 3}, history=hist(4, 16, 14.0))
+    out = read(g.board_body("nba", body(near, far)))
+    assert out["o1"]["scout"]["side"] == "under" and .5 <= out["o1"]["scout"]["p_side"] < .52
+    assert out["o2"]["scout"]["side"] == "over"
+
+
+def test_models_that_differ_stay_a_lean():
+    r = row(1, sport="cbb", line=3.5, stat="rebounds", app="prizepicks",
+            scout={"p_over": .60, "p_under": .40, "projection": 3.41, "hold": {"short": "Models differ"}})
+    s = read(g.board_body("cbb", body(r)))["o1"]["scout"]
+    assert s["grade"] == "Lean" and s["p_side"] < .55
+
+
+@pytest.mark.parametrize("text", [
+    "Grader grade. Stakes remain 0.", "No stake: the market prices this side at least as highly.", "Decided results only (pushes return). No stake."])
+def test_no_card_says_no_stake_beside_a_stake(text):
+    own = row(1, scout={"side": "over", "grade": "Lean", "units": 0.0, "p_side": .53, "p_over": .53, "p_under": .47, "hold": None,
+                        "validation": {"kind": "k", "label": "l", "detail": text}})
+    s = read(g.board_body("nba", body(own)))["o1"]["scout"]
+    assert s["units"] > 0 and "stake" not in s["validation"]["detail"].lower() and s["validation"]["detail"].startswith("Our model")
+    keep = copy.deepcopy(own)
+    keep["scout"]["units"] = 1.0
+    assert read(g.board_body("nba", body(keep)))["o1"]["scout"]["validation"]["detail"] == text      # its own stake, its own words
+
+
+def test_one_player_under_two_spellings_shares_the_numbers():
+    a = row(1, sport="cfb", player="cfb:pp:1", app="prizepicks", stat="rush_yds", line=40.5, history=hist(5, 15, 25.0))
+    b = row(2, sport="cfb", player="cfb:ud:9", stat="rush_yds", line=40.5)
+    c = row(3, sport="cfb", player="cfb:ud:7", stat="rush_yds", line=40.5)
+    a["player"]["name"], b["player"]["name"], c["player"]["name"] = "Dierre Hill Jr.", "Dierre Hill", "Dierre Hill"
+    b["event"] = dict(b["event"], id="other-id")
+    c["player"]["team"] = "OTHER"
+    out = read(g.board_body("cfb", body(a, b, c)))
+    assert out["o1"]["scout"]["projection"] == out["o2"]["scout"]["projection"] and out["o2"]["scout"]["ap"] == "form"
+    assert out["o3"]["scout"]["ap"] == "usual"               # another team: another player
+    assert g._name("nba", "Chris Anderson Jr.") == g._name("nba", "Christian Anderson")
+
+
+def test_a_half_a_quarter_and_two_players_get_a_projection():
+    full = row(1, sport="nfl", stat="rush_yds", line=60.5, app="prizepicks", history=hist(10, 10, 62.0))
+    half = row(2, sport="nfl", stat="rush_yds", line=28.5, app="prizepicks", period="first_half")
+    mate = row(3, sport="nfl", stat="rush_yds", line=40.5, app="prizepicks", player="p3", history=hist(9, 11, 41.0))
+    duo = row(4, sport="nfl", stat="pp_combo_x", line=99.5, app="prizepicks", player="duo")
+    duo["player"]["name"], duo["player"]["team"], duo["market"]["stat_label"] = "p1 + p3", "T/T2", "Rush Yards (Combo)"
+    mate["player"]["team"] = "T2"
+    out = read(g.board_body("nfl", body(full, half, mate, duo)))
+    assert 25 < out["o2"]["scout"]["projection"] < 35 and out["o2"]["scout"]["ap"] == "form"
+    assert abs(out["o4"]["scout"]["projection"] - 103) < 1 and out["o4"]["scout"]["side"] == "over"
+
+
+def test_the_page_prints_a_draftkings_grade_and_stake():
+    hub = open("web/upgrade-hub.js", encoding="utf-8").read()
+    line = next(x for x in hub.splitlines() if x.strip().startswith("const notOffered="))
+    assert "!!r.extra.graded&&!r.extra.reference_only" in line
