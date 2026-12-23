@@ -2304,7 +2304,7 @@
         (combinedYards ? 'Estimated directly from ' + esc(form.n) + ' full games with passing and rushing stats. ' :
           'Based on ' + esc(form.n) + ' full games with passing stats. ') + 'Uses pass volume, completions and recent workload.' :
         form.previous_clubs_only ? 'All ' + esc(form.n) + ' results for this period came before the team change. The new role may differ.' :
-        'Based on ' + esc(form.n) + ' results for this stat and period. Recent games carry more weight.') + ' No grade or stake.</small>';
+        'Based on ' + esc(form.n) + ' results for this stat and period. Recent games carry more weight.') + ((r.scout || {}).ga ? '' : ' No grade or stake.') + '</small>';
       if (firstScorer) {
         var recent = ((doc.history || {}).series || []).slice(0, form.n);
         if (form.n > 0 && recent.length === form.n && recent.every(function (g) { return g.value === 0 || g.value === 1; })) {
