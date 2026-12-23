@@ -162,17 +162,17 @@ def qol_on():
 
 
 # app-feel-1222 (owner 2026-12-22: "our app feels and act's like a site fix this issue also"): the installed iPhone app (and the page
-# opened from the home screen) gets its own frame and touch: app-frame.* = one header, less above the first card; app-feel.* = screens
-# that slide, sheets that follow the finger, nothing that bounces, selects or flashes. Everything is under html[data-app-feel], a mark the
+# opened from the home screen) gets its own touch, never its own look (owner 2026-12-23: "keep this header and style"): app-feel.* = screens
+# that slide, sheets that follow the finger, nothing that bounces, selects or flashes; app-live.* = the last place, no connection, fresh lines. Everything is under html[data-app-feel], a mark the
 # head sets before the first paint, so a browser tab is untouched. SCOUT_APP_FEEL=0 (read per request) leaves the parts and the mark out.
-APP_PARTS = {"member.css": ("app-frame.css", "app-feel.css"), "member.js": ("app-open.js", "app-frame.js", "app-feel.js", "app-live.js")}
+APP_PARTS = {"member.css": ("app-feel.css", "app-live.css"), "member.js": ("app-open.js", "app-feel.js", "app-live.js")}
 APP_MARK = (b"if(/(?:^|\\s)PropGraderApp\\/1\\.0(?:\\s|$)/.test(navigator.userAgent)){r.setAttribute('data-pg-iphone','');r.setAttribute('data-app-feel','')}"
             b"else if(navigator.standalone===true)r.setAttribute('data-app-feel','');")
 
 
 # app-native-1223: the iPhone app names itself in every request (iphone_welcome.APP_UA), so its member page can be its own copy (page(app=True)):
 #   the last sport, app and tab are in the address before the page asks for a board (app-open.js, first in the head), and
-#   the first frame (app-first.html: header, tabs, card outlines) is painted without waiting for a style sheet, a script or an answer.
+#   the first frame (app-first.html: the brand bar, the head of the page that opens, the bottom bar) is painted without waiting for a style sheet, a script or an answer.
 # Every other request gets the same bytes and cache key as before; SCOUT_APP_FEEL=0 sends the app those too.
 APP_UA = re.compile(r"(?:^|\s)PropGraderApp/1\.0(?=\s|$)")
 _SHEET = re.compile(rb'<link\b[^>]*\brel="stylesheet"[^>]*>')
@@ -190,8 +190,8 @@ def community_on():
 
 
 def app_feel_on():
-    # off until its own header is out of it (owner 2026-12-23: "keep this header and style"): the app gets the site's bytes. =1 turns it on
-    return os.environ.get("SCOUT_APP_FEEL", "0").strip().lower() not in ("", "0", "false", "off", "no")
+    # on again since apphead-1223: the app's own header is out of it, its signed-in pages are the site's phone pages
+    return os.environ.get("SCOUT_APP_FEEL", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 def for_app(name, user_agent):
