@@ -19,6 +19,7 @@ import hashlib
 import json
 import math
 import statistics
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -92,6 +93,9 @@ def records(srv, sport):
         return c[1], s
     recs = self_audit.hide_records(sport, json.loads(body).get("records") or [])   # held lines: no chance / letter on any app
     _PARSED[sport] = (body, recs, g)
+    da = sys.modules.get("distinct_api")
+    if da is not None:                            # community-1223: its index of the old records must not hold a second board in memory
+        da.drop_old(sport, recs)
     return recs, s
 
 

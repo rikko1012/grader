@@ -128,6 +128,21 @@ def board(srv, sport, gen=False):
     return (hit[1], s, hit[2]) if gen else (hit[1], s)
 
 
+def held(sport):
+    """The core.Board in memory for a sport now, or None. Reads nothing: a caller that remembers this keeps no board alive itself."""
+    hit = _BOARDS.get(sport)
+    return hit[1] if hit else None
+
+
+def drop_old(sport, recs):
+    """workspace_books.records parsed a new body: an index over the records before it goes at once (150 MB and more on a big board), not
+    at the next reader here. The next board() indexes the new records."""
+    with _BOARDS_LOCK:
+        hit = _BOARDS.get(sport)
+        if hit and hit[0] is not recs:
+            _BOARDS.pop(sport, None)
+
+
 def _feeds_ok(snaps, now):
     def ok(sport, platform):
         s = snaps.get(sport)

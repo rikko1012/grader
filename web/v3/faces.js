@@ -246,7 +246,7 @@
   /* board rows: name + sport tag in the row's button */
   function boardRows(scope) {
     // The Form and Players views pass the same exact ids as the main board.
-    scope.querySelectorAll('#u-hub .rx-body .u-face[data-rx-portrait], dialog.rx-sheet .u-face[data-rx-portrait]').forEach(function (box) {
+    scope.querySelectorAll('#u-hub .rx-body .u-face[data-rx-portrait], dialog.cs-sheet .u-face[data-rx-portrait]').forEach(function (box) {
       var sport = box.dataset.rxPortrait;
       if (WITH[sport]) paint(box, face(sport, box.dataset.name, recordPid(box, box.dataset.faceId)));
     });

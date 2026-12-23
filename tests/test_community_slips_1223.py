@@ -3,12 +3,14 @@
 Each protection has a test that fails without it: a phone cannot post its own grade, unknown offers and started games are refused by name,
 no name / id leaks, three reports hide a slip for everyone, hide, delete, limits, the file sits on the persistent disk, 700 readers while
 20 members write, the off switch, and practice sessions that read but never write."""
+import gc
 import http.client
 import json
 import re
 import sqlite3
 import threading
 import time
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -713,6 +715,58 @@ def test_many_stale_readers_share_one_rebuild(fx, monkeypatch):
     with ThreadPoolExecutor(40) as pool:
         took = list(pool.map(lambda i: (feed(fx, f"m{i}"), time.perf_counter() - t)[1], range(40)))
     assert st.builds - base == 1 and most[0] == 1 and sorted(took)[20] < .4                  # the rest read the copy before it
+
+
+# ---------------------------------------------------------------------------------------------------------------- what stays in memory
+
+def test_a_board_the_app_replaced_leaves_memory(fx):
+    """The live web service has no room for a second board: neither this module nor the index it reads may hold the one before."""
+    import distinct_api
+    import workspace_books
+    share(fx)
+    rebuild()
+    assert feed(fx)["slips"]
+    old = weakref.ref(distinct_api.held("cs2"))
+    assert old() is not None and all(set(v[1]) == {"at", "feeds"} for v in cs._state().lines.values())      # no board, no snapshot body
+    fx.by("vargo", "underdog").update(units=2)
+    fresh()
+    workspace_books.records(server, "cs2")                                                  # any other part of the app reads the new board
+    gc.collect()
+    assert old() is None
+    assert feed(fx)["slips"][0]["legs"]                                                     # and the tab still opens
+
+
+def test_twenty_shares_on_a_new_board_read_it_once(fx, monkeypatch):
+    import distinct_api
+    ls, real, running, most = legs(fx, *PAIR), distinct_api.board, [0], [0]
+    lock = threading.Lock()
+
+    def slow(srv, sport, *a, **k):
+        with lock:
+            running[0] += 1
+            most[0] = max(most[0], running[0])
+        time.sleep(.02)
+        try:
+            return real(srv, sport, *a, **k)
+        finally:
+            with lock:
+                running[0] -= 1
+    monkeypatch.setattr(distinct_api, "board", slow)
+    with ThreadPoolExecutor(20) as pool:
+        codes = list(pool.map(lambda i: say(fx, "preview", f"p{i}", legs=ls)[0], range(20)))
+    assert codes == [200] * 20 and most[0] == 1
+
+
+def test_auto_builds_answer_is_not_kept_and_ready_answers_have_a_byte_limit(fx, monkeypatch):
+    bank(monkeypatch, fx)
+    assert get(fx, BUILD)[0] == 200
+    (at, digest, top), = cs._BUILDS.values()
+    assert len(digest) == 16 and [len(x) for x in top] == [2, 2] and len(top[0][0]) == 4    # ids and lines, not the answer
+    assert get(fx, BUILD)[0] == 200 and next(iter(cs._BUILDS.values()))[0] == at            # the same answer again is not a newer one
+    st = cs._state()
+    for i in range(12):
+        st.answers.put(i, (b"x" * 1024 * 1024, True, "e", None))
+    assert st.answers.size <= cs.ANSWERS_BYTES
 
 
 def test_http_410_gone_uses_long_refused_backoff():

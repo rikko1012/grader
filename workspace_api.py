@@ -4916,6 +4916,8 @@ def community_keep(srv):
     if _GEN_NOW[0] or not community_slips.wants_build():
         return False
     o, _why = _gen_opts(_WARM_OPTS, {"cs2": True})
+    if o is None:
+        return False
     _community_note(o, _generate(srv, o, log=False))
     return True
 

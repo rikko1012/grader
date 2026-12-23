@@ -59,6 +59,8 @@ PAGE, PAGE_MAX = 30, 120
 OWN_MAX, REVIEW_MAX = 40, 50
 OURS_BELOW = 3                  # fewer member slips than this in view: Prop Grader's own slip leads
 OURS_RETRY = 600.0
+BUILD_TOP = 20                  # slips remembered of one Auto-build answer
+ANSWERS_BYTES = 4 * 1024 * 1024 # compressed answers kept ready, all members together
 WRITE_WAIT = 5.0
 REASONS = (("name", "Offensive name"), ("fake", "Pretends to be someone else"), ("spam", "Spam"), ("other", "Something else"))
 PRIVATE = {"Cache-Control": "private, no-store"}
@@ -108,9 +110,10 @@ class _State:
         self.gone = {}                  # slip id -> when it was deleted, removed or hidden: out of every answer at once
         self.fresh = {}                 # slip id -> _Card its own member sees before the next rebuild
         self.mine, self.ver = OrderedDict(), {}
-        self.answers = OrderedDict()    # digest of an answer -> its wire entry: the same view is compressed once
+        import workspace_api as wa
+        self.answers = wa.Lru(n=256, cap=ANSWERS_BYTES)     # digest of an answer -> its wire entry: the same view is compressed once
         self.legs, self.frags = {}, {}
-        self.lines, self.lining = {}, {}
+        self.lines, self.lining = {}, {}    # sport -> (looked at, its feeds): never a board, distinct_api holds the one copy
 
 
 class _Feed:
@@ -127,7 +130,8 @@ class _Card:
 
 _STATES, _STATES_LOCK = {}, threading.Lock()
 _HITS = {"read": {}, "post": {}}
-_BUILDS, _BUILDS_LOCK = OrderedDict(), threading.Lock()   # (app, sports) -> [at, body, parsed slips or None]: Auto-build's last plain answers
+_BUILDS, _BUILDS_LOCK = OrderedDict(), threading.Lock()   # (app, sports) -> [at, digest, top slips as (sport, id, side, line)]: never the answer itself
+_LOOKING, _LOOKING_LOCK = {}, threading.Lock()            # sport -> lock: one request reads a new board body, the others wait for it
 _OURS = {"read": 0.0, "missing": 0.0, "tried": 0.0}
 
 
@@ -335,7 +339,6 @@ def _leg(rec, side):
 
 def _draft(srv, acc, raw):
     """The slip as the board has it at this moment -> {"app", "sports", "legs"}, or Refused naming the leg. raw: what the page sent."""
-    import distinct_api
     import slip_quality as sq
     import workspace_api as wa
     import workspace_rules as rules
@@ -353,7 +356,7 @@ def _draft(srv, acc, raw):
     if len({a[1] for a in asked}) > 1:
         raise Refused(422, "A slip is placed in one app. Share your PrizePicks and Underdog picks separately.", "two_apps")
     app, now = asked[0][1], time.time()
-    boards = {s: distinct_api.board(srv, s)[0] for s in dict.fromkeys(a[0] for a in asked)}
+    boards = {s: _board(srv, s)[0] for s in dict.fromkeys(a[0] for a in asked)}
     if any(b is None for b in boards.values()):
         raise Refused(503, "The board did not answer just now. Try again in a moment.", "board")
     legs, checks, problems = [], [], []
@@ -397,12 +400,24 @@ def _same(member, draft):
 
 # ---------------------------------------------------------------------------------------------------------------- lines now
 
-def _look(srv, st, sport, done):
+def _board(srv, sport):
+    """distinct_api.board, one caller per sport at a time: twenty shares on a new board body index it once, not twenty times."""
     import distinct_api
+    with _LOOKING_LOCK:
+        lock = _LOOKING.setdefault(sport, threading.Lock())
+    if not lock.acquire(timeout=FEED_WAIT):
+        return None, None
     try:
-        board, snap = distinct_api.board(srv, sport)
+        return distinct_api.board(srv, sport)
+    finally:
+        lock.release()
+
+
+def _look(srv, st, sport, done):
+    try:
+        board, snap = _board(srv, sport)
         if board is not None:
-            st.lines[sport] = (time.time(), board, snap)
+            st.lines[sport] = (time.time(), {"at": snap.get("at"), "feeds": snap.get("feeds")})
     except Exception:                               # noqa: BLE001 - a board blip: the copy before it stands until LINES_KEEP
         pass
     finally:
@@ -412,11 +427,15 @@ def _look(srv, st, sport, done):
 
 
 def _lines(srv, st, sports, now):
-    """{sport: (Board, snapshot)} from copies looked at in the last LINES_TTL seconds; older ones are refreshed on a side thread, one per
-    sport. Only a sport with no copy at all is waited for, and briefly."""
+    """{sport: (Board, its feeds)} from boards looked at in the last LINES_TTL seconds; older ones are looked at again on a side thread,
+    one per sport. Only a sport with no board in memory is waited for, and briefly. The Board is the one distinct_api holds: this module
+    keeps no reference, so an old board can leave memory while nobody reads the tab."""
+    import distinct_api
     wait = []
     for sport in sports:
         have = st.lines.get(sport)
+        if have and distinct_api.held(sport) is None:
+            have = None
         if have and now - have[0] <= LINES_TTL:
             continue
         with st.guard:
@@ -436,7 +455,14 @@ def _lines(srv, st, sports, now):
     end = time.monotonic() + LINES_FIRST_WAIT
     for done in wait:
         done.wait(max(0.0, end - time.monotonic()))
-    return {s: st.lines[s][1:] for s in sports if s in st.lines and now - st.lines[s][0] <= LINES_KEEP}
+    for s in [s for s, v in list(st.lines.items()) if now - v[0] > LINES_KEEP]:
+        st.lines.pop(s, None)
+    out = {}
+    for s in sports:
+        kept, board = st.lines.get(s), distinct_api.held(s)
+        if kept and board is not None:
+            out[s] = (board, kept[1])
+    return out
 
 
 def _leg_now(leg, lines, feeds_ok, now):
@@ -508,11 +534,19 @@ def note_build(o, out):
         if (not enabled() or smoke_ns.active() or out[0] != 200 or o.get("exclude") or o.get("stats") or o.get("side", "any") != "any"
                 or o.get("same_match") or o.get("lines") != sq.LINE_RULE_DEFAULT or o.get("awp_hs") != wa.AWP_HS_DEFAULT):
             return
-        key = (o["platform"], tuple(o["sports"]))
+        key, body = (o["platform"], tuple(o["sports"])), out[1]
+        digest = hashlib.blake2b(body.encode() if isinstance(body, str) else body, digest_size=16).digest()
         with _BUILDS_LOCK:
             old = _BUILDS.get(key)
-            if not (old and old[1] is out[1]):
-                _BUILDS[key] = [time.time(), out[1], None]
+        top = None
+        if not (old and old[1] == digest):
+            top = [[(l.get("sport"), str(l.get("row_id")), l.get("side"), l.get("line")) for l in s.get("legs") or ()]
+                   for s in (json.loads(body).get("slips") or [])[:BUILD_TOP]]
+        with _BUILDS_LOCK:
+            if top is not None:
+                _BUILDS[key] = [time.time(), digest, top]
+            elif key not in _BUILDS:
+                _BUILDS[key] = old
             _BUILDS.move_to_end(key)
             while len(_BUILDS) > 8:
                 _BUILDS.popitem(last=False)
@@ -529,21 +563,15 @@ def _ours(st, lines, feeds_ok, now):
     """The top slip of each remembered Auto-build answer whose every leg is still on the board at the same line, on Grader's side."""
     out = []
     for (app, _), kept in _builds():
-        if kept[2] is None:
-            try:
-                kept[2] = json.loads(kept[1]).get("slips") or []
-            except (ValueError, AttributeError):
-                kept[2] = []
-        for s in kept[2]:
+        for picks in kept[2]:
             legs = []
-            for l in s.get("legs") or ():
-                have = lines.get(l.get("sport"))
-                rec = have[0].by_offer.get((app, str(l.get("row_id")))) if have else None
-                if (rec is None or core.scout_side(rec) != l.get("side") or (rec.get("offer") or {}).get("line") != l.get("line")
-                        or _why_not(rec, l["side"], now)):
+            for sport, oid, side, line in picks:
+                have = lines.get(sport)
+                rec = have[0].by_offer.get((app, oid)) if have else None
+                if rec is None or core.scout_side(rec) != side or (rec.get("offer") or {}).get("line") != line or _why_not(rec, side, now):
                     break
-                legs.append(dict(_leg(rec, l["side"]), app=app))
-            if len(legs) >= LEGS_MIN and len(legs) == len(s["legs"]):
+                legs.append(dict(_leg(rec, side), app=app))
+            if len(legs) >= LEGS_MIN and len(legs) == len(picks):
                 c = _Card()
                 sports = list(dict.fromkeys(l["sport"] for l in legs))
                 sid = "grader-" + hashlib.blake2b(json.dumps([app, [[l["id"], l["side"], l["line"], l.get("grade"), l.get("chance")] for l in legs]],
@@ -677,14 +705,10 @@ def _is_owner(h, scratch):
 def _send(h, srv, st, body):
     import workspace_api as wa
     key = hashlib.blake2b(body, digest_size=16).digest()
-    with st.guard:
-        ent = st.answers.get(key)
+    ent = st.answers.get(key)
     if ent is None:
         ent = wa._entry(body, None)
-        with st.guard:
-            st.answers[key] = ent
-            while len(st.answers) > 64:
-                st.answers.popitem(last=False)
+        st.answers.put(key, ent)
     return wa._send_private(h, srv, ent)
 
 
