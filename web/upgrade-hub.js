@@ -4647,7 +4647,7 @@ export function mount(C) {
     document.querySelectorAll('#u-hub .h-sidebar nav [data-hub="section"], #u-hub .h-tabbar [data-hub="section"]').forEach(b=>b.setAttribute('aria-current',b.dataset.id===here?'page':'false'));
     /* T13: a section reached from the More sheet (EV, Arbitrage, Sportsbooks, Tools, Alerts) lights up More on the phone's tab bar */
     {const inBar=[...document.querySelectorAll('#u-hub .h-tabbar [data-hub="section"]')].some(b=>b.dataset.id===here&&getComputedStyle(b).display!=='none');$('hub-more-toggle')?.setAttribute('aria-current',inBar?'false':'page');}
-    $('u-hub').classList.toggle('h-studio-mode',name==='studio');
+    $('u-hub').classList.toggle('h-studio-mode',name==='studio');document.documentElement.classList.toggle('sc-studio',name==='studio');
     $('u-hub').classList.toggle('h-board-mode',name==='board');
     $('hub-title').textContent=TITLES[name]||'Player props';hubTitle();
     if(name==='board'){paintBoard();edgeIfStale();if(from!=='board'&&H.boardScroll!=null&&center){if(!!H.boardScrollGames===games)center.scrollTop=H.boardScroll;H.boardScroll=null;}}else if(name==='studio'){paintStudio();paintBatch();C.loadMine();}else if(name==='record')showRecord();else if(name==='picks'){paintPicks();C.loadMine();}else if(name==='tools'){paintTools();paintMarkets(true);paintAlerts();}else if(name==='ev'){paintEv();paintMarkets(true);}else if(name==='arb')paintMarkets(true);else if(name==='books'){paintBookStrip();loadBookLines();

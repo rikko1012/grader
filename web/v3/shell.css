@@ -168,11 +168,16 @@ html[data-ui-v3] body.sc-v3-shell>.scout-rail{top:var(--sc-top-h)}
 html[data-ui-v3] body.sc-v3-shell>.scout-rail>:is(.rail-brand,.rail-edition){display:none}
 html[data-ui-v3] body.sc-v3-shell>.wrap>header>.logo{display:none}
 html[data-ui-v3] body.sc-v3-shell>.wrap>header>h1{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-html[data-ui-v3]:not(.hub-open):has(#u-tray-btn:not([hidden])) body.sc-v3-shell [data-v3-count="slip"]{display:none}
+/* speed-1222: a page state that a script sets is a class on <html>, never html:has(...) or body:has(...). In Chromium one such rule makes
+   any small change (a slip count, one row) restyle the whole page. Same rules, same weight (:not(#_) stands for the id in the test):
+   sc-tray-on = the Slip tray button is shown (upgrade.js); sc-modes = the page has the classic section nav (shell.js); sc-gate-on =
+   the sign-in gate is up (index.html showGate); sc-studio = the Slips page is the open section (upgrade-hub.js), sc-rail = its phone
+   generate bar is built (slips.js). */
+html[data-ui-v3].sc-tray-on:not(.hub-open):not(#_) body.sc-v3-shell [data-v3-count="slip"]{display:none}
 @media (max-width:760px){
   html[data-ui-v3] body.sc-v3-shell>.wrap>.modes{position:static;padding:10px 0 2px;background:none;border:0;backdrop-filter:none;-webkit-backdrop-filter:none}
-  html[data-ui-v3]:has(body.sc-v3-shell>.wrap>.modes){--u-tray-lift:calc(60px + env(safe-area-inset-bottom))!important}
+  html[data-ui-v3].sc-modes.sc-modes.sc-modes:not(_){--u-tray-lift:calc(60px + env(safe-area-inset-bottom))!important}
 }
-@media (max-width:640px){html[data-ui-v3] body.sc-v3-shell:has(>.wrap>.modes) .u-tray-btn:not(.u-docked){bottom:calc(60px + env(safe-area-inset-bottom))!important}}
+@media (max-width:640px){html[data-ui-v3].sc-modes.sc-modes body.sc-v3-shell .u-tray-btn:not(.u-docked){bottom:calc(60px + env(safe-area-inset-bottom))!important}}
 /* ui-qol-1216 (D): scrolled to its end, the Edge strip's last pill rests clear of the fade */
 @media (max-width:1023px){html[data-ui-v3] #u-hub .sc-v3-edge__list{padding-right:24px}}
