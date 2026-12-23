@@ -887,6 +887,9 @@ def test_start_makes_one_thread(monkeypatch):
     assert a is b and a.daemon and a.name == "site-watch" and sw.status()["running"]
     stop.set()
     a.join(5)
+    sw.reset()
+    monkeypatch.delenv("CS2_DATA_DIR")
+    assert sw.start(None) is None, "a copy on a PC has no members to watch for"
 
 
 def test_the_logs_stay_small(monkeypatch):
@@ -1080,10 +1083,10 @@ def test_the_server_starts_the_watch_and_never_dies_of_it():
     assert len(hook) == 1 and "Exception" in ast.unparse(hook[0].handlers[0].type) and "WARM_START" in ast.unparse(hook[0])
 
 
-def test_every_name_the_watch_reads_is_one_the_site_really_reports(monkeypatch, tmp_path):
+def test_every_name_the_watch_reads_is_one_the_site_really_reports(monkeypatch):
     """The real ops_checks(): a stage that is renamed there turns a row to "not read" for good, so it has to fail here."""
     import server
-    monkeypatch.setenv("CS2_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SCOUT_STORAGE_RUNWAY", "0")       # it would save its sample file beside the code here
     from datetime import datetime, timezone
     doc = server.ops_checks(now=datetime.now(timezone.utc))
     import ops_freshness

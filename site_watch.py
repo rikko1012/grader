@@ -1063,8 +1063,8 @@ def forever(srv, ready=lambda: True, sleep=time.sleep, clock=time.time):
 
 
 def start(srv, ready=lambda: True):
-    """Start the watch once (SCOUT_SITE_WATCH=0: nothing starts, nothing is read or written)."""
-    if not enabled():
+    """Start the watch once. SCOUT_SITE_WATCH=0, or a copy without the service's data disk (a PC): nothing starts, is read or written."""
+    if not enabled() or not os.environ.get("CS2_DATA_DIR"):
         return None
     with _LOCK:
         t = _MEM["thread"]

@@ -235,8 +235,9 @@ def main(argv=(), get=fetch, sleep=time.sleep, clock=time.time):
     else:
         now = clock()
         mend = repairs_on({k: v for k, v in os.environ.items() if k != "SCOUT_SITE_WATCH"}) and (doc or {}).get("repairs") is not False
-        log("The watch inside: " + ("could not be read" if doc is None else f"last look {age_text(doc.get('look_age_s')) or 'never'} ago, "
-                                    f"{len(doc.get('wrong') or ())} wrong, {len(doc.get('watching') or ())} being watched"))
+        looked = age_text((doc or {}).get("look_age_s"))
+        log("The watch inside: " + ("could not be read" if doc is None else (f"last look {looked} ago, " if looked else "no look yet, ")
+                                    + f"{len(doc.get('wrong') or ())} wrong, {len(doc.get('watching') or ())} being watched"))
         alarms, over = decide(up, doc, keeper(now, mend, log), hardrock())
         if "--drill" in argv or os.environ.get("DRILL") == "true":
             alarms["drill"] = None
