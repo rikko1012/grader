@@ -14,7 +14,8 @@ import time
 from datetime import datetime, timezone
 from itertools import islice
 
-from price_contracts import all_props, player_prices as quotes
+from price_contracts import player_prices as quotes
+from scout_flags import all_props
 from .. import flags
 from . import league_store
 

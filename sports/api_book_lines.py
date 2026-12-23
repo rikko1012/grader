@@ -6,7 +6,7 @@ SPORTS = ("soccer", "nba", "nfl")
 
 
 def view(req):
-    from price_contracts import all_props
+    from scout_flags import all_props
     sport = req.query.get("sport")
     if sport not in SPORTS or not all_props.on():
         return 404, {"error": "unknown_sport"}

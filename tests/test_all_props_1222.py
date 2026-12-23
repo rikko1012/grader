@@ -233,6 +233,14 @@ def test_a_books_own_tab_and_the_card_of_a_line_no_app_lists(monkeypatch):
     assert json.dumps(b["records"], sort_keys=True) == before              # the board's own rows are never touched
 
 
+def test_too_many_rows_lose_far_rungs_not_the_board(monkeypatch):
+    _, snap, body = serve(monkeypatch)
+    monkeypatch.setattr(sq, "CARD_ROWS", 20)
+    sq.attach("nhl", snap, body, lambda: NOW)
+    tail = json.loads(b"{" + sq.CACHE["nhl"][7][1:] + b"}")["comparison_rows"]
+    assert 0 < len(tail) <= 20
+
+
 def test_the_off_switch_brings_the_old_board_back(monkeypatch):
     _, snap, body = serve(monkeypatch, on=False)
     out = json.loads(sq.attach("nhl", snap, body, lambda: NOW))

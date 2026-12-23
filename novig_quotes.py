@@ -224,7 +224,7 @@ def _scorer(m):
 
 def _asks(m, strike, outcomes, sport):
     """(over ask, under ask): 1 - the opposite side's resting bid; a side nobody bids against is None (ONE_SIDED leagues only)."""
-    from price_contracts import all_props
+    from scout_flags import all_props
     rested = [o for o in m["outcomes"] if o.get("bid") is not None]
     if len(rested) == 1 and len(m["outcomes"]) == 2 and sport in ONE_SIDED and all_props.on():
         # every rule of the two-sided check, on the side that has a bid; the missing one stands in as the smallest bid there is

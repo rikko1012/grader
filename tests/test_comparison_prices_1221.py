@@ -119,7 +119,8 @@ def test_catalog_rejects_wrong_terms(invalid):
     if invalid == "half":
         m["marketType"] += "_1H"
     if invalid == "no_quote":
-        o["last"] = o.pop("bid")
+        for x in m["outcomes"]:                      # one resting bid is a real ask in hockey (novig_quotes.ONE_SIDED)
+            x["last"] = x.pop("bid")
     if invalid == "starts":
         m["startsTs"] -= 1000
     assert not n.parse("nhl", events, markets, T, T)["quotes"]

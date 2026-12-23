@@ -11,7 +11,7 @@ import hashlib
 import json
 
 import prop_lines_all
-from price_contracts import all_props
+from scout_flags import all_props
 
 LEAGUES = ("nhl", "soccer", "cfb", "cbb", "wnba", "mlb")
 # Bovada answers 404 for one soccer or college basketball match (read 2026-12-22), so it has no player lines there.

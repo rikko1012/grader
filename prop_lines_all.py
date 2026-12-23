@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict
 
-from price_contracts import all_props
+from scout_flags import all_props
 from quote_identity import SKEW, _timestamp, _token, club, numeric, person
 
 REGULATION = ("eng.1", "esp.1", "ita.1", "ger.1", "fra.1")      # round-robin leagues: the whole match is regulation time

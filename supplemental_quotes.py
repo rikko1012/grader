@@ -362,7 +362,7 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
         if sport in prop_lines_all.SPORTS and prop_lines_all.on():
             records = list(records)
         games = Fixtures(sport, records, now)
-        if isinstance(records, list) and sport in prop_lines_all.SPORTS and prop_lines_all.on():
+        if isinstance(records, list) and records and sport in prop_lines_all.SPORTS and prop_lines_all.on():
             everyone = prop_lines_all.People(sport, games, records, now)
         if sleeper or observe:
             # Resolve against exactly the same fixture generation as
@@ -374,7 +374,7 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
                 quotes.extend(sleeper_links.link(sport, games, candidates, now, meetings))
             except Exception:
                 pass
-        rows, expiry = build(sport, games, quotes, now, everyone)
+        rows, expiry = build(sport, games, quotes, now, *((everyone,) if everyone else ()))
         hard = min(hard, expiry)
         shown = rows
         if prop_lines_all.on():

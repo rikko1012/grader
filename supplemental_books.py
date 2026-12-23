@@ -8,7 +8,7 @@ import os
 import threading
 import time
 
-from price_contracts import all_props
+from scout_flags import all_props
 from price_contracts.player_prices import (
     LEAGUES, MAJOR, PRO, EXPANSION, SPORTSBOOKS, EXCHANGES, _MAX_ROWS, _AGE, _public,
     epoch, kambi_lines, make_row, decimal_price, numeric, pair,

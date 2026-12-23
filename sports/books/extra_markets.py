@@ -9,7 +9,8 @@ import json
 import os
 import time
 
-from price_contracts import all_props, player_prices as quotes
+from price_contracts import player_prices as quotes
+from scout_flags import all_props
 from . import league_store, supplemental_sources as parser
 
 SPORTS = ("nba", "nfl")
