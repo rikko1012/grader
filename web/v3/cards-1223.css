@@ -319,3 +319,14 @@ html[data-ui-v3] .u-toast.sc-added::before{flex:none;margin:-4px 2px 0 2px}
 html[data-ui-v3] .u-toast .u-toast-undo{float:none;flex:none;margin:0 0 0 auto}
 /* community-1223 switched off (its row has no [data-community]): on a phone its old view stays inside Explore, as before the Community tab */
 @media (max-width:940px){#hub-board-section .rx-bar:not([data-community]) .rx-tabs>button[data-rid=community]{display:none!important}}
+/* the same light colours when the phone itself is set to light and no theme was picked in the app (a copy of every light rule above, tested) */
+@media (prefers-color-scheme:light){
+  html:not([data-theme]) tr.pg-card:not(#_#_#_#_#_){--pc-bg:#fff;--pc-hair:rgba(14,19,32,.11);--pc-ink:#0e1320;--pc-soft:#465167;--pc-dim:#5d6880;--pc-good:#0f7a4a;--pc-poor:#c5303c;--pc-mid:#7b879b;--pc-track:rgba(14,19,32,.1);--pc-link:#1a63bd;--pc-chip:#e4e9f0;--pc-on-chip:#334155;--pc-disc:#e9edf3}
+  html:not([data-theme]) tr.pg-card.pc-is-a:not(#_#_#_#_#_){--pc-chip:#12875a;--pc-on-chip:#fff}
+  html:not([data-theme]) tr.pg-card.pc-is-b:not(#_#_#_#_#_){--pc-chip:#1d6bcb;--pc-on-chip:#fff}
+  html:not([data-theme]) tr.pg-card.pc-is-c:not(#_#_#_#_#_){--pc-chip:#e2b453;--pc-on-chip:#1c1303}
+  html:not([data-theme]) tr.pg-card:not(#_#_#_#_#_) .h-star[aria-pressed=true]{color:#c08509!important}
+  html:not([data-theme]) tr.pg-card:not(#_#_#_#_#_) .h-add.is-on{color:#fff!important}
+  html[data-ui-v3]:not([data-theme]) body.sc-v3-shell{background:#f6f7f9!important}
+  html:not([data-theme]) #hub-board-section:not([hidden],#_#_#_#_#_){--ph-btn:#fff;--ph-ring:rgba(14,19,32,.13);--ph-ink:#0e1320;--ph-hi:#0e1320;--ph-soft:#4b566a;--ph-bg:#fff;--ph-on:rgba(14,19,32,.08);--ph-main:#1a63bd;--ph-on-main:#fff;--ph-line:#1a63bd;--ph-panel:#fff}
+}
