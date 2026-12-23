@@ -117,6 +117,23 @@ def test_a_tracked_hockey_pick_keeps_what_the_member_saw_and_what_the_model_said
     assert g.receipt("nba", pay, rec) is pay and g.receipt("nhl", dict(pay, on_side=False), rec)["grade"] == "A+"
 
 
+def test_receipts_and_cards_go_the_old_way_with_the_switches_off_and_on_a_row_the_model_did_not_grade(monkeypatch):
+    rec = row(1, sport="nhl", over=.65, scout=own(.794, "A+"))
+    pay = {"on_side": True, "scout_side": "over", "grade": "A+", "units": 0.0, "displayed_p": .794, "forecast_grade": "A+"}
+    bare = row(2, sport="nhl", player="p2", scout={"p_over": .7, "p_under": .3, "side": "over", "hold": {"short": "No clear side"}})
+    held = dict(pay, grade=None, displayed_p=.7)
+    assert g.receipt("nhl", held, bare) == g.receipt("nhl", held) and g.receipt("nhl", held, bare)["displayed_p"] == .7
+    monkeypatch.setenv("SCOUT_NEWSPORT_HONEST", "0")
+    monkeypatch.setenv("SCOUT_CFB_HALF", "0")
+    for sport in ("nhl", "cbb", "cfb"):
+        r = dict(rec, sport=sport)
+        assert g.receipt(sport, pay, r) == g.receipt(sport, pay) and g.receipt(sport, pay, r)["grade"] == "A+"
+    line = {"platform": "underdog", "row_id": "o1", "scout_side": "over", "p_side": .6, "grade": "B"}
+    g.board_body("nhl", body(rec, sport="nhl"))
+    doc = json.loads(g.card_body("nhl", "underdog", "o1", json.dumps({"record": rec, "forecast": {"grade": "B", "p_side": .6}, "books": [line]}).encode()))
+    assert (doc["forecast"]["grade"], doc["books"][0]["grade"], doc["books"][0]["p_side"]) == ("B", "B", .6)
+
+
 def test_the_track_route_hands_over_the_new_sports_record():
     import inspect
     import workspace_api

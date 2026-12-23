@@ -41,7 +41,7 @@ number here is a fresh look.
 - **Refused, not built:** the soccer slope for shots, clearances, crosses and shots on target; 0.5U caps for hockey, Dota and college basketball. NBA ideas were never scored.
 - **Checked:** the shipped code against the study's formulas on 9,428 finished lines (college 3,169, hockey 1,715, football 83, soccer 1,076, NFL receptions 3,385).
 - **Undo:** `SCOUT_CBB_WIDTH=0`, `SCOUT_NEWSPORT_PAID=0` (`SCOUT_NEWSPORT_HONEST=0` for both), `SCOUT_CFB_HALF=0`, `SCOUT_NFL_REC_SPREAD=0`, `EXPANSION_PX2=0`, all on cs2-scout. With the
-  first ones at 0 every saved board is ap-2 byte for byte but for the version name. Scripts: cs2_scout_ops/logs/night_1223/models/build and /skeptic.
+  first ones at 0 every saved board is ap-2 byte for byte but for the version name, and so are the cards and tracked picks of the hockey and college boards. Scripts: cs2_scout_ops/logs/night_1223/models/build and /skeptic.
 
 ## 2026-12-23 - `ap-2`: the new grades read right (`grade_every.py`)
 

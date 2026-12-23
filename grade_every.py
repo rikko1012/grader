@@ -86,6 +86,11 @@ def half(sport):
     return sport in HALF and _on("SCOUT_CFB_HALF")
 
 
+def reread(sport):
+    """Members read this sport's own chance or letter through ap-3; with its switches at 0 every path below is the one of before."""
+    return width(sport) is not None or paid(sport)
+
+
 def soft(rec, po, both=False):
     """A new sport's own chance of Over as it is shown: drawn to even, or where one side is offered to what that side pays. both: another
     app offers both sides of this very line; then it is read as that one, so one prop never shows two chances at one line."""
@@ -1138,13 +1143,13 @@ def _card(sport, body):
         if hit:
             doc["record"] = new
             s, f = new["scout"], doc.get("forecast")
-            if sport in PAID and isinstance(f, dict) and f.get("grade") and not s.get("ap"):     # ap-3: the card's own line reads as the board's
+            if reread(sport) and isinstance(f, dict) and f.get("grade") and not s.get("ap"):     # ap-3: the card's own line reads as the board's
                 f.update({k: s[k] for k in ("grade", "p_side") if k in f and k in s})
         for q in doc.get("books") or ():
             if not isinstance(q, dict) or "row_id" not in q:
                 continue
             s = (base.get("rows") or {}).get((str(q.get("platform")), str(q.get("row_id"))))
-            if s and (not q.get("grade") or sport in PAID):
+            if s and (not q.get("grade") or reread(sport)):
                 q.update({k: v for k, v in (("grade", s[0]), ("p_side", s[1])) if k in q})
                 for k in ("scout_side", "side"):
                     if k in q:
@@ -1158,10 +1163,10 @@ def _card(sport, body):
 
 def receipt(sport, payload, rec=None):
     """A tracked pick keeps the letter, chance and stake the member saw; the model's own stay in forecast_* and units_model. Only on
-    Grader's side. rec: the board's own record, for the sports whose letters are read again here (ap-3)."""
+    Grader's side. rec: the board's own record, for the sports whose own graded rows are read again here (ap-3)."""
     if not enabled() or not isinstance(payload, dict) or not payload.get("on_side") or payload.get("scout_side") not in SIDES:
         return payload
-    if (sport in PAID or sport in HALF) and isinstance(rec, dict):
+    if (reread(sport) or half(sport)) and isinstance(rec, dict) and graded(rec):
         read = ((_OUT.get((sport, None)) or {}).get("reads") or {}).get(prop_key(rec))
         s, own = view(rec, read).get("scout") or {}, rec.get("scout") or {}
         if s.get("side") == payload["scout_side"] and any(s.get(k) != own.get(k) for k in ("grade", "p_side", "units")):
