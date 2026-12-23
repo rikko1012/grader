@@ -26,8 +26,8 @@ PREVIEW = "/preview/v3"                      # owner only: ?off=1 clears; /previ
 
 # Bundles: served at /v3/<name>. Order matters (tokens, then components, then the shell, then the page groups).
 BUNDLES = {
-    "member.css": ("tokens.css", "typography.css", "components.css", "shell.css", "board.css", "slips.css", "picks.css", "player.css", "player3.css", "line-inspector.css", "account.css", "views.css", "faces.css", "duos.css", "matchup.css", "matchup-card.css", "matchup-record.css", "splits.css", "pricing.css", "research-book-logos.css", "research.css", "line-replay.css", "research-tape.css", "research-updates.css", "research-tickets.css", "research-room.css", "research-calls.css", "tour.css"),
-    "member.js": ("shell.js", "board.js", "slips.js", "picks.js", "art.js", "line-inspector.js", "duos.js", "duo-card.js", "player.js", "account.js", "views.js", "faces.js", "research-prices.js", "research-consensus.js", "research-metrics.js", "research-games.js", "research-defense.js", "splits.js", "pricing.js", "research-build.js", "research-updates.js", "research-tickets.js", "research-room.js", "research-calls.js", "research-focus.js", "research.js", "line-replay.js", "research-card.js", "research-tape.js", "tour.js"),
+    "member.css": ("tokens.css", "typography.css", "components.css", "shell.css", "board.css", "slips.css", "picks.css", "player.css", "player3.css", "line-inspector.css", "account.css", "views.css", "faces.css", "duos.css", "matchup.css", "matchup-card.css", "matchup-record.css", "splits.css", "pricing.css", "research-book-logos.css", "research.css", "research-community.css", "line-replay.css", "research-tape.css", "research-updates.css", "research-tickets.css", "research-room.css", "research-calls.css", "tour.css"),
+    "member.js": ("shell.js", "board.js", "slips.js", "picks.js", "art.js", "line-inspector.js", "duos.js", "duo-card.js", "player.js", "account.js", "views.js", "faces.js", "research-prices.js", "research-consensus.js", "research-metrics.js", "research-games.js", "research-defense.js", "splits.js", "pricing.js", "research-build.js", "research-updates.js", "research-tickets.js", "research-room.js", "research-calls.js", "research-focus.js", "research-community.js", "research.js", "line-replay.js", "research-card.js", "research-tape.js", "tour.js"),
     "record.css": ("tokens.css", "typography.css", "components.css", "shell.css", "record.css", "matchup.css", "matchup-record.css"),
     "record.js": ("shell.js", "record.js"),
     "landing.css": ("tokens.css", "components.css", "shell.css", "landing.css"),
@@ -156,6 +156,8 @@ def bundle(name):
         parts = tuple(p for p in parts if p not in ("duos.css", "duos.js", "duo-card.js"))
     if name.startswith("member.") and os.environ.get("SCOUT_RESEARCH_1220") == "0":
         parts = tuple(p for p in parts if not p.startswith(("research", "splits.", "pricing.", "line-replay.")))
+    if name.startswith("member.") and os.environ.get("SCOUT_COMMUNITY_SLIPS", "1").strip() == "0":          # community-1223
+        parts = tuple(p for p in parts if not p.startswith("research-community."))
     if name.startswith("member.") and (os.environ.get("SCOUT_RESEARCH_TICKETS") == "0"
                                        or os.environ.get("SCOUT_TEAM_ODDS", "1").strip().lower() in ("0", "false", "off", "no")):
         parts = tuple(p for p in parts if not p.startswith("research-tickets."))
