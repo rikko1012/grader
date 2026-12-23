@@ -190,7 +190,7 @@
   /* new lines above the row being read push it nowhere (an iPhone does not hold a list by itself). Only for what arrives by itself:
      a sort, a filter or a finger moves the list as ever. */
   V.onHub(function () {
-    var list = $('hub-center'), sec = $('hub-board-section'), rows = $('hub-rows'), seen = null, due = 0, acted = 0, own = -1, finger = false, roll = false;
+    var list = $('hub-center'), sec = $('hub-board-section'), rows = $('hub-rows'), seen = null, stood = 0, due = 0, acted = 0, finger = false, roll = false;
     if (!list || !sec || !rows || !W.MutationObserver) return;
     function look() {
       clearTimeout(due); due = 0; seen = null;
@@ -203,16 +203,13 @@
         if (n.dataset.record) (at(t + 6) === n ? out : part).push([n, n.dataset.record, t]);       /* a row that shows its head comes before one that is half away */
       }
       out = out.concat(part);
-      if (out.length) seen = out;
+      if (out.length) { seen = out; stood = list.scrollTop; }
     }
     function later() { clearTimeout(due); due = setTimeout(function () { roll = false; look(); }, 160); }
     list.addEventListener('scroll', function () {
-      var ours = own >= 0 && Math.abs(list.scrollTop - own) < 2;      /* hold() put it there; anywhere else is somebody's scroll, and what stood where is old */
-      own = -1;
-      if (ours) { later(); return; }
       if (roll || finger || Date.now() - acted < 700) { roll = true; seen = null; }      /* a member moves it: what stood where is no longer known until it rests */
-      else return look();                                         /* the page moved it (rows took their real height): known again at once, the next lines may be a moment away */
-      later();
+      else if (!seen || Math.abs(list.scrollTop - stood) > 1) return look();      /* the page moved it (rows took their real height): known again at once, the next lines may be a moment away */
+      later();                                                    /* (or it stands where hold() has just put it) */
     }, {passive: true});
     list.addEventListener('touchstart', function () { finger = roll = true; }, {passive: true});
     ['touchend', 'touchcancel'].forEach(function (k) { list.addEventListener(k, function (e) { finger = e.touches.length > 0; later(); }, {passive: true}); });
@@ -221,11 +218,12 @@
       if (sec.hidden || !list.clientHeight) { seen = null; return; }      /* another page stands in the list: it is not ours to move */
       if (!seen || finger) return;
       if (Date.now() - acted < 700) { later(); return; }
+      if (Math.abs(list.scrollTop - stood) > 1) { look(); return; }      /* sent somewhere else, and its scroll is told only after this: what stood where is old, it is not pulled back */
       for (var i = 0; i < seen.length; i++) {
         var r = seen[i], n = r[0].parentNode === rows ? r[0] : rows.querySelector('tr[data-record="' + CSS.escape(r[1]) + '"]');
         if (!n || !n.getClientRects().length) continue;
         var d = n.getBoundingClientRect().top - r[2];
-        if (Math.abs(d) > .5) { list.scrollTop += d; own = list.scrollTop; }
+        if (Math.abs(d) > .5) { list.scrollTop += d; stood = list.scrollTop; }
         seen = [[n, r[1], r[2]]];                                /* the next answer, a moment later, holds the same row */
         break;
       }

@@ -225,6 +225,7 @@
     var n = up(e.target, TAP), t = e.touches[0];
     if (n && n.matches('#hub-rows [data-hub="expand"]')) n = up(n, 'tr[data-record]') || n;      /* what opens the card is the whole card */
     if (!n || n.disabled || n.getAttribute('aria-disabled') === 'true' || up(n, '[inert]')) return;
+    if (up(n, 'tr.pg-card')) return;                         /* the new cards and their buttons answer by their own :active (cards-1223.css); their rules let no animation through */
     var card = n.nodeName === 'TR' || n.offsetHeight > 120, wide = n.offsetWidth > 240, was = parseFloat(getComputedStyle(n).opacity);
     var to = {opacity: was * (card ? .9 : wide ? .6 : .72)};
     if (!CALM.matches && (card || !wide)) to.scale = card ? '.985' : '.96';

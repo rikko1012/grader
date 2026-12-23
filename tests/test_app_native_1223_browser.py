@@ -450,8 +450,11 @@ def test_a_server_out_of_reach_is_found_again(phone, how):
     rows = p.evaluate(ROWS)
     b.mode = how
     p.route("**/site.webmanifest", lambda route: route.fulfill(status=200, body="{}") if b.mode == "ok" else route.abort("connectionrefused") if how == "lost" else route.fulfill(status=502, content_type="text/html", body="<h1>Bad Gateway</h1>"))
-    minutes(p, 2.5)                                                           # the page asks for the NBA every two minutes
-    p.wait_for_function(f"{LINE}.startsWith('Offline')")
+    for _ in range(50):                                                       # the page asks for the NBA every two minutes, on a round of half a minute
+        seconds(p, 5, 5)
+        if p.evaluate(LINE).startswith("Offline"):
+            break
+    assert p.evaluate(LINE).startswith("Offline")
     minutes(p, 3)
     assert p.evaluate(ROWS) == rows
     b.mode = "ok"
@@ -589,18 +592,15 @@ def test_a_list_the_page_moved_itself_still_holds_the_row(phone):
 
 
 def test_a_list_that_is_sent_somewhere_is_not_pulled_back(phone):
-    """a tap on the phone's clock runs the list to its top without a touch on the page. An iPhone moves a list by whole pixels only, so a
-    correction of half a pixel moves nothing and no scroll tells of it: the holder took the next scroll for its own and pulled the list back"""
+    """the page sends the list to a place of its own and something above the rows changes in the same moment; the scroll itself is told only
+    after that. What stood where is old by then: the holder pulled the list back to where it was"""
     p = phone("/#/board?sport=nba", h=568)
     p.evaluate("document.querySelector('#hub-board-section').style.paddingBottom = '2500px'")
     p.evaluate("document.querySelector('#hub-center').scrollTop = 200")
     p.wait_for_timeout(900)
-    was, now = p.evaluate("""async () => { const c = document.querySelector('#hub-center'), s = document.querySelector('#hub-board-section'), rest = ms => new Promise(ok => setTimeout(ok, ms));
-      s.style.paddingTop = '.6px'; await rest(400);
-      const was = c.scrollTop;
-      await new Promise(ok => { c.addEventListener('scroll', () => setTimeout(ok, 0), {once: true}); c.scrollTop = was + 300; });
-      s.style.paddingTop = '9px'; await rest(500);                            // and something above the rows gets taller right after it
-      return [was, c.scrollTop]; }""")
+    was, now = p.evaluate("""async () => { const c = document.querySelector('#hub-center'), was = c.scrollTop;
+      c.scrollTop = was + 300; document.querySelector('#hub-board-section').insertAdjacentHTML('afterbegin', '<div style="height:9px"></div>');
+      await new Promise(ok => setTimeout(ok, 500)); return [was, c.scrollTop]; }""")
     assert was > 100 and 290 <= now - was <= 320 and not p.errors, (was, now)
 
 

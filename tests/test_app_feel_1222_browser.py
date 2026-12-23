@@ -329,18 +329,22 @@ def test_a_tab_brings_its_page_back_where_it_was(browser, env, expansion):  # no
         c.close()
 
 
-def test_a_press_answers_and_nothing_is_selected_by_mistake(browser, env, expansion):  # noqa: F811
+@pytest.mark.parametrize("cards", ["1", "0"])
+def test_a_press_answers_and_nothing_is_selected_by_mistake(browser, env, expansion, monkeypatch, cards):  # noqa: F811
+    monkeypatch.setenv("SCOUT_CARDS_1223", cards)
     c, p, f = member(browser, env)
-    look = "id => { const c = getComputedStyle([...document.querySelectorAll('#hub-rows [data-record]')].find(n => n.dataset.record === id)); return [+c.opacity, c.scale]; }"
+    look = "id => { const n = [...document.querySelectorAll('#hub-rows [data-record]')].find(n => n.dataset.record === id), c = getComputedStyle(n); return [+c.opacity, c.scale].concat(n.matches('.pg-card') ? c.transform : []); }"
+    down, up = ([1, "none", "matrix(0.985, 0, 0, 0.985, 0, 0)"], [1, "none", "none"]) if cards == "1" else ([0.9, "0.985"], [1, "none"])      # the new card answers by its own rule, once and not twice
     try:
         p.wait_for_timeout(2500)                                                      # the hover rules are taken out when the page is idle
         a = p.evaluate(CARD)
         f.put("touchStart", a["x"], a["y"])
-        p.wait_for_function(f"id => String(({look})(id)) === '0.9,0.985'", arg=a["id"], timeout=1500)      # the whole card, not only the name under the finger
+        assert p.evaluate("document.querySelectorAll('#hub-rows>.pg-card').length > 0") == (cards == "1")
+        p.wait_for_function(f"([id, down]) => String(({look})(id)) === String(down)", arg=[a["id"], down], timeout=1500)      # the whole card, not only the name under the finger
         f.put("touchMove", a["x"], a["y"] - 14)
         f.put("touchMove", a["x"], a["y"] - 40)
         p.wait_for_timeout(300)
-        assert p.evaluate(look, a["id"]) == [1, "none"]                               # a scroll is not a press
+        assert p.evaluate(look, a["id"]) == up                                        # a scroll is not a press
         f.put("touchEnd")
         p.wait_for_timeout(300)
         assert not p.evaluate(STATE)["card"]
