@@ -1,5 +1,6 @@
 """The sports service starts with the switch values it had before scout_flags (frozen from b2f81d9f2)."""
 from sports import flags, service
+from sports.tests.test_service import _auth, _get, svc  # noqa: F401  (svc = the shared fixture)
 
 START = ["SPORTS_CONTEXT_RECONCILE", "SPORTS_MARKET_FALLBACK", "SCOUT_BOARD_H2H", "CAL_TIER_1220"]
 SOCCER = ["SOCCER_FM_ZERO_FILL", "SOCCER_GA_PRIOR", "SOCCER_FM_LINK_1203", "SOCCER_HALF_THIN_GUARD"]
@@ -21,3 +22,21 @@ def test_sports_starts_with_the_values_it_had_before_the_list():
         flags.apply_soccer_live(soccer)                     # the GitHub history backfill sets only these
         assert soccer == {**dict.fromkeys(SOCCER, "1"), **env}, env
     assert set(service.OFFER_CONTROLS.values()) == set(RENDER) and set(flags.SOCCER_LIVE_1220) == set(SOCCER)
+
+
+def test_admin_switches_read_needs_an_admin_and_never_prints_a_value(svc, monkeypatch):
+    path = "/api/sports/admin/switches"
+    monkeypatch.setenv("SPORTS_TOKEN_SECRET", "s" * 40)
+    monkeypatch.setenv("SPORTS_API", "1")
+    monkeypatch.setenv("ADMIN_TOKEN", "a" * 30)
+    monkeypatch.setenv("SPORTS_MARKET_FALLBACK", "secret-looking-text")
+    monkeypatch.setenv("CAL_TIER_1220", "1")
+    monkeypatch.setenv("RENDER_GIT_COMMIT", "c" * 40)
+    assert _get(svc, path)[0] == 403 and _get(svc, path, _auth())[0] == 403
+    assert _get(svc, path, {"X-Admin-Token": "b" * 30})[0] == 403
+    for hdr in ({"X-Admin-Token": "a" * 30}, _auth("admin")):
+        code, body, _ = _get(svc, path, hdr)
+        on = {s["name"]: s["on"] for s in body["switches"]}
+        assert code == 200 and body["service"] == "sports" and body["commit"] == "c" * 40
+        assert on["CAL_TIER_1220"] is True and on["SPORTS_MARKET_FALLBACK"] is False and "SCOUT_SEO" not in on
+        assert "secret-looking-text" not in str(body) and "a" * 30 not in str(body)

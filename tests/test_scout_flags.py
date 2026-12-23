@@ -10,6 +10,7 @@ from pathlib import Path
 import live_offer_controls
 import scout_flags as sf
 import server
+from tests.test_audit13_site import H, site  # noqa: F401  (site = the shared fixture)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -145,3 +146,20 @@ def test_every_reader_without_the_default_is_known():
     missing = {(service, s.name) for s in sf.SWITCHES for service in sf.PROCESSES
                if service not in s.used_by and (service, s.name) in found}
     assert missing == set(ELSEWHERE), {k: sorted(found[k]) for k in missing ^ set(ELSEWHERE) if k in found}
+
+
+def test_admin_switches_read_needs_the_token_and_never_prints_a_value(site, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(server, "ADMIN_TOKEN", "a" * 30)
+    monkeypatch.setenv("SCOUT_POTD", "secret-looking-text")
+    monkeypatch.setenv("SCOUT_SEO", "1")
+
+    def read(headers):
+        h = H("/admin/switches.json", headers=headers)
+        h.do_GET()
+        return h
+    for headers in ({}, {"X-Admin-Token": "b" * 30}):
+        assert read(headers).code in (403, 404)
+    h = read({"X-Admin-Token": "a" * 30})
+    on = {s["name"]: s["on"] for s in h.body()["switches"]}
+    assert h.code == 200 and h.body()["service"] == "web" and on["SCOUT_SEO"] is True and on["SCOUT_POTD"] is False
+    assert set(on) == set(sf.names("web")) and "secret-looking-text" not in str(h.body()) and "a" * 30 not in str(h.body())

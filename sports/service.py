@@ -7,7 +7,8 @@ Serves sports/web.py's ROUTES. Every route needs a verified st1 token (sports/au
 server after ITS server-side paid-member check; the token arrives as "Authorization: Bearer ..." (browser, CORS) or from
 the esports gateway (proxy mode). The only unauthenticated path is GET /api/sports/health (no data). Admin ops:
 GET /api/sports/admin/ops (token role admin, or X-Admin-Token == ADMIN_TOKEN). Same auth: GET /api/sports/admin/ro1_summary
-(ro-1 shadow recorder counts; SPORTS_OPS_RO1_SUMMARY=0 removes it). Every other admin path needs a token of role admin.
+(ro-1 shadow recorder counts; SPORTS_OPS_RO1_SUMMARY=0 removes it) and GET
+/api/sports/admin/switches (default switches, on / off). Every other admin path needs a token of role admin.
 
 Resource limits (environment, defaults):
   SPORTS_SERVICE_THREADS   32    concurrent requests; beyond that a request waits SPORTS_SERVICE_QUEUE_MS (200 ms)
@@ -986,6 +987,9 @@ def storage_runway_state(o):
         return None
 
 
+SWITCHES_PATH = "/api/sports/admin/switches"             # this service's default switches, on / off only (scout_flags)
+
+
 # ------------------------------------------------------------------------------------ ro-1 summary for ops (fx1204)
 # GET /api/sports/admin/ro1_summary: the ro-1 shadow recorder's COUNTS ONLY (rows recorded, last write, size vs the
 # SPORTS_RO1_MAX_MB budget, per league), with the SAME auth as /admin/ops (X-Admin-Token == ADMIN_TOKEN, or a token of
@@ -1239,6 +1243,10 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/sports/admin/ops":
             if ops_admin or (claims and claims["role"] == "admin"):
                 return self._send(200, ops_with_alerts(), headers=cors)
+            return self._send(403, {"error": "admin_only"}, headers=cors)
+        if u.path == SWITCHES_PATH and method == "GET":     # same auth as /admin/ops
+            if ops_admin or (claims and claims["role"] == "admin"):
+                return self._send(200, scout_flags.effective(scout_flags.SPORTS), headers=cors)
             return self._send(403, {"error": "admin_only"}, headers=cors)
         if u.path == RO1_SUMMARY_PATH and method == "GET" and ro1_summary_on():   # same auth as /admin/ops
             if ops_admin or (claims and claims["role"] == "admin"):

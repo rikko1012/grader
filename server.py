@@ -6594,6 +6594,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(400, {"error":"unknown_sport"}, headers={"Cache-Control":"no-store"})
                 status, doc = response(root, source, q)
                 return self.send(status, doc, headers={"Cache-Control":"no-store"})
+            if u.path == "/admin/switches.json" and self.authed(None):      # this service's default switches, on / off only
+                return self.send(200, scout_flags.effective(scout_flags.WEB), headers={"Cache-Control": "no-store"})
             if u.path == "/admin/grading-runtime.json" and self.authed(None):
                 import grading_runtime
                 return self.send(200, grading_runtime.inspect(dota_release_status, LOL_CENTER), headers={"Cache-Control":"no-store"})
