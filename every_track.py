@@ -34,10 +34,10 @@ _LEAGUE_EVENT = re.compile(r"^(nba|nfl):espn:(\d{4,20})$")
 _LEAGUE_PLAYER = re.compile(r"^(nba|nfl):player:espn:(\d{1,20})$")
 _SOURCE_ID = re.compile(r"^(wnba|cbb|cfb|mlb):espn:\d{1,20}$|^nhl:nhl:\d{1,20}$|^mlb:mlb:\d{1,20}$")
 _STAT = re.compile(r"^[a-z0-9_]{1,60}$")
-PAIR = "Two-player lines have no result here."
-UNMATCHED = "This line has no box score result here."
-SOCCER_HALF = "Soccer halves have no box score result here."
-EXTRA_TIME = "Extra time may count on this line, so it has no result here."
+PAIR = "Two-player lines are not scored in My picks."
+UNMATCHED = "No box score carries this line, so My picks cannot score it."
+SOCCER_HALF = "No box score splits soccer halves, so My picks cannot score this line."
+EXTRA_TIME = "Extra time counts on this line and the box score does not carry it, so My picks cannot score it."
 
 
 def on():

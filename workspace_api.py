@@ -1751,6 +1751,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **(workspace_market_edge.features() if workspace_market_edge.enabled() else {}),
                                      **(card_books.features() if card_books.on() else {}),   # bl-1222: rollback SCOUT_BOOKS_ON_CARDS=0
                                      **({"grade_every": True} if grade_every.enabled() else {}),     # ap-1: rollback SCOUT_GRADE_EVERY=0
+                                     **({"every_track": True} if every_track.on() else {}),          # et-1: rollback SCOUT_EVERY_TRACK=0
                                      **({"board_h2h": _board_columns(srv)} if workspace_h2h.board_enabled() else {})}})
 
 
