@@ -5,15 +5,15 @@ WIDTH_TOWARD = "market" does exactly that. Brief section 2 says the opposite of 
 trust"); WIDTH_TOWARD = "model" is that reading. The direction is this one constant, for the owner to settle.
 Width = the overround (devig.width).
 
-Weights come from a table {"<sport>|<market>": w} built by fit_weight on settled forecasts. A pair with no fitted weight
-gets DEFAULT_WEIGHT = 1: the model alone, the same "change nothing until fitted" as calibrate's identity.
+Weights come from a table {"<sport>|<market>": w} built by fit_weight on settled forecasts, from the first settled leg: the model
+alone (w = 1) is worth SHRINK_N legs. A pair with no fitted weight gets DEFAULT_WEIGHT = 1.
 """
 import math
 
 import numpy as np
 
 EPS = 1e-6
-MIN_N = 300
+SHRINK_N = 100          # legs the model on its own is worth when a weight is fitted
 DEFAULT_WEIGHT = 1.0
 WIDTH_TOWARD = "market"
 WIDTH_CALM, WIDTH_FULL = 0.05, 0.15     # starting values: no shift up to a 5% margin, the whole shift at 15%
@@ -58,16 +58,18 @@ def _logits(p):
     return np.log(c / (1 - c))
 
 
-def fit_weight(p_model, p_mkt, y, grid=101, min_n=MIN_N):
-    """The w on an even grid with the lowest log loss, or None under min_n legs. y is 1 win / 0 loss: drop pushes and
-    voids first, any other value raises."""
+def fit_weight(p_model, p_mkt, y, grid=101, prior=SHRINK_N):
+    """The w on an even grid with the lowest log loss, where `prior` further legs won exactly as often as the model said (they
+    pull toward w = 1). None only with no leg at all. y is 1 win / 0 loss: drop pushes and voids first, any other value raises."""
     lm, lk, y = _logits(p_model), _logits(p_mkt), np.asarray(y, float)
     if not (len(lm) == len(lk) == len(y)):
         raise ValueError("p_model, p_mkt and y must be the same length")
     if not np.all((y == 0) | (y == 1)):
         raise ValueError("y must be 0 or 1: drop pushes and voids before fitting")
-    if len(y) < min_n:
+    if not len(y):
         return None
+    k = prior / len(y)
+    y = (y + k / (1.0 + np.exp(-lm))) / (1 + k)
     ws = np.linspace(0.0, 1.0, grid)
     p = np.clip(1.0 / (1.0 + np.exp(-(ws[:, None] * lm + (1 - ws[:, None]) * lk))), EPS, 1 - EPS)
     loss = -(y * np.log(p) + (1 - y) * np.log(1 - p)).mean(axis=1)

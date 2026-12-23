@@ -131,8 +131,17 @@ def test_fit_weight_finds_the_better_source():
     assert blend.fit_weight(noise, truth, y) < 0.2
 
 
-def test_fit_weight_holds_off_under_min_n_and_refuses_pushes():
-    assert blend.fit_weight([0.6] * 299, [0.5] * 299, [1] * 299) is None
+def test_fit_weight_starts_at_the_model_and_moves_with_the_sample():
+    rng = np.random.default_rng(1)
+    truth = rng.uniform(0.3, 0.7, 6000)
+    y = (rng.uniform(size=6000) < truth).astype(float)
+    noise = np.clip(truth + rng.normal(0, 0.25, 6000), 0.02, 0.98)     # the market is right, the model is noise
+    w = [blend.fit_weight(noise[:n], truth[:n], y[:n]) for n in (5, 50, 6000)]
+    assert w[0] > 0.8 and w[0] > w[1] > w[2] and w[2] < 0.2
+    assert blend.fit_weight([], [], []) is None
+
+
+def test_fit_weight_refuses_pushes():
     with pytest.raises(ValueError):
         blend.fit_weight([0.6] * 300, [0.5] * 300, [0.5] * 300)
 
@@ -145,10 +154,21 @@ def _overstated(n, seed=3):
     return p, (rng.uniform(size=n) < 0.5 + (p - 0.5) * 0.5).astype(float)
 
 
-def test_identity_under_300():
-    p, y = _overstated(299)
-    a = calibrate.fit(p, y, "cs2|kills|over", "2026-11-01")
-    assert a["kind"] == "identity" and a["n"] == 299 and calibrate.apply(a, 0.7) == 0.7
+def test_a_small_sample_moves_a_chance_by_its_size():
+    """No minimum count: 10 losses in a row barely move a 70% chance, thousands of overstated legs move it all the way."""
+    at = [calibrate.apply(calibrate.fit([0.7] * n, [0.0] * n), 0.7) for n in (1, 10, 100)]
+    assert 0.68 < at[0] < 0.70 and 0.60 < at[1] < at[0] and at[2] < 0.45 < at[1]
+    p, y = _overstated(6000)
+    assert abs(calibrate.apply(calibrate.fit(p[:20], y[:20]), 0.75) - 0.75) < 0.05
+    assert calibrate.apply(calibrate.fit(p, y), 0.75) == pytest.approx(0.625, abs=0.05)
+    assert calibrate.fit([], [])["kind"] == "identity"
+
+
+def test_the_stated_chance_is_the_starting_point():
+    """Legs that won exactly as often as stated leave it alone, at any size."""
+    for n in (10, 200, 5000):
+        a = calibrate.fit([0.6] * n, [1.0] * int(n * 0.6) + [0.0] * (n - int(n * 0.6)))
+        assert calibrate.apply(a, 0.6) == pytest.approx(0.6, abs=1e-6)
 
 
 def test_isotonic_with_its_provenance():
@@ -191,9 +211,15 @@ def test_flat_data_comes_back_flat(n):
     assert calibrate.apply(calibrate.fit(p, y), 0.72) == pytest.approx(0.53, abs=0.09)
 
 
-@pytest.mark.parametrize("n,kind", [(300, "platt"), (999, "platt"), (1000, "isotonic")])
-def test_platt_below_1000_legs_isotonic_from_there(n, kind):
-    assert calibrate.fit(*_overstated(n))["kind"] == kind
+def test_the_step_fit_takes_over_as_the_sample_grows():
+    """n / (n + ISOTONIC_N) of the way from the smooth fit to the steps."""
+    for n in (400, 4000):
+        p, y = _overstated(n)
+        a, (kx, ky) = calibrate.fit(p, y), calibrate.fit_isotonic(p, y)
+        smooth = dict(zip("ab", calibrate.fit_platt(p, y, calibrate.SHRINK_N)), kind="platt")
+        t = n / (n + calibrate.ISOTONIC_N)
+        want = t * float(np.interp(0.7, kx, ky)) + (1 - t) * calibrate.apply(smooth, 0.7)
+        assert a["kind"] == "isotonic" and calibrate.apply(a, 0.7) == pytest.approx(want, abs=1e-6)
 
 
 def test_too_few_isotonic_steps_fall_back_to_platt():
@@ -219,8 +245,8 @@ def test_platt_slope_never_goes_negative():
     assert a == 0.0 and 1 / (1 + math.exp(-b)) == pytest.approx(y.mean())
 
 
-def test_one_class_data_is_identity():
-    assert calibrate.fit([0.6] * 400, [1.0] * 400)["kind"] == "identity"
+def test_one_class_data_never_reaches_certainty():
+    assert 0.8 < calibrate.apply(calibrate.fit([0.6] * 400, [1.0] * 400), 0.6) < 0.95
     assert calibrate.fit_platt([0.6, 0.7], [1, 1]) is None
 
 
@@ -254,7 +280,7 @@ def test_build_splits_market_and_side_drops_pushes_and_round_trips(tmp_path):
     doc = calibrate.build(rows, "cs2", "2026-11-01")
     assert doc["dropped"] == 3
     assert doc["tables"]["kills|over"]["n"] == 800 and doc["tables"]["kills|over"]["kind"] != "identity"
-    assert calibrate.lookup(doc, "kills", "under")["kind"] == "identity"
+    assert calibrate.apply(calibrate.lookup(doc, "kills", "under"), 0.6) == pytest.approx(0.6, abs=0.01)    # one win: barely moved
     assert calibrate.lookup(doc, "hs", "over")["kind"] == "identity" and calibrate.lookup(None, "hs", "over")
     path = calibrate.artifact_path(tmp_path / "artifacts", "cs2")
     assert path.name == "calibration_cs2.json"

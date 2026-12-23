@@ -53,7 +53,8 @@ def test_warmup_one_main_line_prior_results_only_and_missing_moneyline():
     ans = run(rows, labels)
     assert ans[0].mean == 26.5 and all(z is not None for z in ans)
     assert ans == run(rows, labels[:-1]) == run(rows[::-1], labels[::-1])
-    assert run(rows, [replace(labels[0], known=1002 * DAY)] + labels[1:]) == (None, None, None)
+    assert all(z is not None for z in run(rows, [replace(labels[0], known=1002 * DAY)] + labels[1:]))   # 59 results: no wait
+    assert run(rows, labels[:1]) == (None, None, None)                                                  # one result fits nothing
     assert run([replace(rows[0], price=None)] + rows[1:], labels) == (*ans[:2], None)
     a = rows[-1]
     with pytest.raises(ValueError):

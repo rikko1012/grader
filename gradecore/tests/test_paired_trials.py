@@ -54,7 +54,11 @@ def test_priors_by_availability_and_event_not_by_event_date():
     assert r["market"].why == r["market_residual"].why == "no_market"
     assert r["line_residual"].mu is not None
     assert all(0 < r[k].p < 1 for k in ("empirical_line", "line_residual", "calibrated"))
-    assert result(rs[:-1] + [replace(rs[-1], known=T + DAY)])["calibrated"].why == "warmup"
+    late = result(rs[:-1] + [replace(rs[-1], known=T + DAY)])["calibrated"]
+    assert late.prior_offers == 59 and late.p is not None                      # known too late: left out, nothing waits
+    first = result(rs[:5])["calibrated"]                                       # 5 results move the live chance a little
+    assert first.prior_offers == 5 and abs(first.p - probe.control) < 0.12
+    assert result(rs[:1])["calibrated"].why == "warmup"                        # one result has no slope to fit
     assert result(rs, replace(probe, event=os[0].event))["calibrated"].prior_offers == 56
     assert result(rs + [Outcome(probe, 80, probe.start + 5)]) == r
     assert result(rs[::-1]) == r
@@ -129,9 +133,4 @@ def test_rounding_and_push_mass_are_explicit():
     os, r = corpus()
     p = row(160)
     ties = replace(os[-1], line=23)
-    assert (
-        dict(replay(os[:-1] + [ties, p], r[:-1] + [Outcome(ties, 23, ties.start + 5)]))[p][
-            "line_residual"
-        ].why
-        == "warmup"
-    )
+    assert dict(replay(os[:-1] + [ties, p], r[:-1] + [Outcome(ties, 23, ties.start + 5)]))[p]["line_residual"].prior_offers == 59
