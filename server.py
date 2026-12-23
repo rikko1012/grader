@@ -6133,7 +6133,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_shared(key,status,body,keep=300)
             if u.path == "/scout-ui.css":
                 return self.send_shared(("asset", "scout-ui"), 200, web_file("scout-ui.css"), "text/css; charset=utf-8",
-                                        self._long_lived(u, q, web_file("scout-ui.css")), keep=600)
+                                        self._long_lived(u, q, "scout-ui.css"), keep=600)
             if u.path.startswith(("/v3/", ui_v3.PREVIEW)) and self._v3_route(u, q):   # v3 (web/UI_V3.md): False = not sent, so
                 return                                                              # off / not the owner = the unknown-route answer below
             if u.path.startswith("/img/") and self._img_route(u, q):                       # v3 card pictures (img_cache.py): v3 off =
@@ -6205,18 +6205,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.redirect("/#all-sports", cookies=(f"{UI_NEXT_COOKIE}={want}; Max-Age=7776000; Path=/; SameSite=Lax{secure}",))
             if u.path in UPGRADE_ROUTES and self._upgrade_on(q):        # not allowed = the unknown-route answer below
                 name, ctype = UPGRADE_ROUTES[u.path]
-                return self.send_shared(("upgrade", name), 200, web_file(name), ctype, self._long_lived(u, q, web_file(name)), keep=600)
+                return self.send_shared(("upgrade", name), 200, web_file(name), ctype, self._long_lived(u, q, name), keep=600)
             if u.path == UI_TOKENS_ROUTE and ui_tokens_on() and self._upgrade_on(q):    # SCOUT_UI_TOKENS only
                 return self.send_shared(("upgrade", "upgrade-tokens.css"), 200, web_file("upgrade-tokens.css"), "text/css; charset=utf-8", keep=600)
             if u.path == PICKEM_EV_ROUTE and os.environ.get("SCOUT_PICKEM_EV", "").strip() == "1" and self._upgrade_on(q):
                 return self.send_shared(("upgrade", "upgrade-ev.js"), 200, web_file("upgrade-ev.js"), "text/javascript; charset=utf-8",
-                                        self._long_lived(u, q, web_file("upgrade-ev.js")), keep=600)
+                                        self._long_lived(u, q, "upgrade-ev.js"), keep=600)
             if u.path == POTD_ROUTE and potd_on() and self._upgrade_on(q):      # potd-1: off = the unknown-route answer below
                 return self.send_shared(("upgrade", "upgrade-potd.js"), 200, web_file("upgrade-potd.js"), "text/javascript; charset=utf-8",
-                                        self._long_lived(u, q, web_file("upgrade-potd.js")), keep=600)
+                                        self._long_lived(u, q, "upgrade-potd.js"), keep=600)
             if u.path == REVIEW_ASK_ROUTE and review_ask_on() and self._upgrade_on(q):    # ra-1210: off = the unknown-route answer below
                 return self.send_shared(("upgrade", "upgrade-review-ask.js"), 200, web_file("upgrade-review-ask.js"), "text/javascript; charset=utf-8",
-                                        self._long_lived(u, q, web_file("upgrade-review-ask.js")), keep=600)
+                                        self._long_lived(u, q, "upgrade-review-ask.js"), keep=600)
             if u.path.startswith(UPGRADE_API) and self._upgrade_on(q):
                 return self._workspace_api("GET", u.path, q, prefix=UPGRADE_API)
             if u.path in ("/", "/index.html"):
@@ -7865,9 +7865,9 @@ class Handler(BaseHTTPRequestHandler):
         key, body = asset_versions.page(sys.modules[__name__], key + ("v3",), ui_v3.page(body, name))    # speed-1222
         return key, 200, body
 
-    def _long_lived(self, u, q, body):
+    def _long_lived(self, u, q, file):
         """speed-1222 (SCOUT_ASSET_VERSIONS): the headers of a file asked for by the hash of its own bytes; None = as before."""
-        return asset_versions.headers(u.path, body, q.get("v")) if q.get("v") else None
+        return asset_versions.headers(u.path, web_file(file) if isinstance(file, str) else file, q.get("v")) if q.get("v") else None
 
     def _v3_owner(self, q):
         """Who may turn the v3 preview on: the owner by the admin token (?token= / X-Admin-Token) or on the SPORTS_UI_ALLOW list, the

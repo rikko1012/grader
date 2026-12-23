@@ -46,6 +46,7 @@ def test_a_changed_file_changes_its_name(site, monkeypatch):  # noqa: F811
     real = server.web_file
     body = real("upgrade-hub.js") + b"\n/* next */"
     monkeypatch.setattr(server, "web_file", lambda name: body if name == "upgrade-hub.js" else real(name))
+    av._SEEN["until"] = 0.0
     new = named(get(site.port, "/")[2])
     assert new["/upgrade/hub.js"] != old["/upgrade/hub.js"] and new["/upgrade/cards.js"] == old["/upgrade/cards.js"]
     assert get(site.port, "/upgrade/hub.js?v=" + old["/upgrade/hub.js"])[1]["cache-control"] == server.MEMBER_CACHE   # an open page's old name

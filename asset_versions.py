@@ -12,12 +12,14 @@ import hashlib
 import json
 import os
 import threading
+import time
 
 LONG = {"Cache-Control": "private, max-age=31536000, immutable"}
 DAY = {"Cache-Control": "private, max-age=86400"}
 MODULES = ("/upgrade/hub.js", "/upgrade/cards.js", "/upgrade/lines.js", "/upgrade/ev.js")
 SHEETS = ("/upgrade/upgrade.css", "/upgrade/hub.css", "/upgrade/hub-plus.css")      # the head script adds these by name
 _HASH, _PAGES = {}, {}
+_SEEN = {"until": 0.0, "vs": None}      # the page's names, looked up again at most once a second (an old name is only not long-lived)
 _LOCK = threading.Lock()
 _PRELOAD = b'<link rel="modulepreload" href="/upgrade/hub.js">'
 _LINK = b"link.rel='stylesheet';link.href=href;"
@@ -60,7 +62,10 @@ def page(srv, key, body):
     with the switch off, goes out as given. Made once per page object and set of files."""
     if not on() or not isinstance(body, bytes) or b'<script src="/upgrade/upgrade.js"' not in body or _PRELOAD not in body or _LINK not in body:
         return key, body
-    vs = {p: version(p, b) for p, b in _files(srv).items()}
+    vs = _SEEN["vs"]
+    if vs is None or time.monotonic() >= _SEEN["until"]:
+        vs = {p: version(p, b) for p, b in _files(srv).items()}
+        _SEEN.update(until=time.monotonic() + 1.0, vs=vs)
     mark = tuple(vs.values())
     hit = _PAGES.get(key)
     if hit is None or hit[0] is not body or hit[1] != mark:
