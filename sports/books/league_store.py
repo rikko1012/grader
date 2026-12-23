@@ -73,8 +73,8 @@ def due(doc, sport_tabs, now):
     return best[1:] if best else None
 
 
-def put(doc, key, start, rows, now):
-    doc["groups"][key] = {"at": int(now), "start": start, "rows": rungs(rows)}
+def put(doc, key, start, rows, now, keep=RUNGS):
+    doc["groups"][key] = {"at": int(now), "start": start, "rows": rungs(rows, keep)}
 
 
 def rows(doc):
@@ -100,7 +100,8 @@ def save(path, doc, now):
     temp = path.with_suffix(".tmp")
     temp.write_bytes(json.dumps(dict(doc, v=2, at=int(now)), separators=(",", ":"), allow_nan=False).encode())
     os.replace(temp, path)
-    return sum(len(g["rows"]) for g in kept.values()), left
+    # one market read on the listing and again on the match page is one line
+    return len({r["source_id"] for g in kept.values() for r in g["rows"]}), left
 
 
 def clear(path):

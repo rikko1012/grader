@@ -60,6 +60,7 @@ ROUTES = {
     **({"/api/sports/admin/history/existing": ("sports.api_existing_history:collect", ADMIN, ("GET", "POST"))} if os.environ.get("SCOUT_EXISTING_HISTORY_IMPORT") == "1" else {}),
     "/api/sports/admin/hardrock/collect": ("sports.api_hardrock:collect", ADMIN, ("GET", "POST")),
     "/api/sports/expansion/board": ("sports.expansion_board:http_board", MEMBER, ("GET",)),
+    "/api/sports/books/lines": ("sports.api_book_lines:view", MEMBER, ("GET",)),          # all-props-1222: soccer's sportsbook player lines
     "/api/sports/expansion/history": ("sports.expansion_history:history", MEMBER, ("GET",)),
     "/api/sports/expansion/settle": ("sports.expansion_settle:http_settle", MEMBER, ("GET",)),
     "/api/sports/expansion/record": ("sports.expansion_settle:http_record", MEMBER, ("GET",)),

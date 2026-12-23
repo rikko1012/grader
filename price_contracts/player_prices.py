@@ -12,6 +12,7 @@ PRO = ("nhl", "mlb", "wnba")
 EXPANSION = ("soccer", "tennis")
 # all-props-1222: every league the sportsbooks' player markets are read for beside NBA / NFL (those two have their own pass).
 LEAGUES = PRO + ("cfb", "cbb") + EXPANSION
+MAJOR = ("nba", "nfl")          # their boards come from the main books store; these rows add the markets it leaves out
 SPORTSBOOKS = ("fanduel", "betrivers", "unibet_au", "bovada")
 EXCHANGES = ("kalshi", "polymarket")
 _WIRE_KEYS = {"sport", "book", "source_id", "player", "team", "teams", "start", "stat", "period",
@@ -134,7 +135,7 @@ def _public(r, sport, now):
     """Project only the matcher fields. This cache never contains account or research records."""
     # Never strip an unknown suspension, live status or explicit league conflict
     # and then pass the remaining fields to the member price matcher.
-    if (sport not in LEAGUES or not isinstance(r, dict) or r.get("sport") != sport
+    if (sport not in LEAGUES + MAJOR or not isinstance(r, dict) or r.get("sport") != sport
             or not r.keys() <= _WIRE_KEYS):
         return None
     book, kind = r.get("book"), r.get("kind")

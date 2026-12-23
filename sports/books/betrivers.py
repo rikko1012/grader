@@ -136,6 +136,8 @@ class BetRivers(Provider):
             body = net.get_json(f"{BASE}/{operator()}/betoffer/event/{event.provider_event_id}.json",
                                 params={**PARAMS, "includeParticipants": "true"}, tries=1)
             res.requests, res.http_status, res.offers = 1, 200, parse_props(body, lg, event)
+            from . import extra_markets
+            extra_markets.note(self.name, lg["key"], event, body, res.offers)             # all-props-1222
         except net.HttpError as e:
             if e.status == 404 and not e.held and kambi_404_withdrawn():     # this event is gone, the book is fine
                 res.requests, res.http_status, res.offers, res.withdrawn = 1, 404, [], True

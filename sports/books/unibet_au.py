@@ -47,4 +47,6 @@ class UnibetAU(Provider):
         if lg['key'] not in self.leagues: return FetchResult()
         def read(body, res):
             res.offers = parse_props(body, lg, event, provider=self.name, book=self.name, region='AU')
+            from . import extra_markets
+            extra_markets.note(self.name, lg['key'], event, body, res.offers)             # all-props-1222
         return self._read('/betoffer/event/' + event.provider_event_id + '.json', read, event=True)

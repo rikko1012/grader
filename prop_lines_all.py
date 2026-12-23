@@ -2,7 +2,7 @@
 
 supplemental_quotes asks resolve() which board player(s) a book's quote is for. A quote is attached only to a player the board
 already identified in that match: both teams, the start (5 minutes) and the exact full name, unique in the match. Nothing is guessed:
-any other answer is a counted reason (reasons()). Where no app lists that stat for the player, the row says so by having no
+any other answer is a counted reason (People.why). Where no app lists that stat for the player, the row says so by having no
 projection, chance, side or letter at all - the line, the price and the player's own past games only.
 
 College boards name one match by each app's own ids until ESPN's are known, so a quote is attached to every board entry of that
@@ -30,7 +30,7 @@ LABELS = {
             "first_goal_scorer": "First Goalscorer"},
     "soccer": {"goals": "Goals", "assists": "Assists", "goals_assists": "Goals + Assists", "shots": "Shots", "shots_on_target": "Shots On Target",
                "saves": "Goalie Saves", "tackles": "Tackles", "passes_attempted": "Passes Attempted", "shots_assisted": "Shots Assisted"},
-    "cfb": _BALL, "cbb": _HOOPS, "wnba": _HOOPS,
+    "cfb": _BALL, "cbb": _HOOPS, "wnba": _HOOPS, "nba": _HOOPS, "nfl": _BALL,
     "mlb": {"hits": "Hits", "home_runs": "Home Runs", "total_bases": "Total Bases", "runs": "Runs", "rbi": "RBIs", "stolen_bases": "Stolen Bases",
             "pitcher_strikeouts": "Pitcher Strikeouts", "pitcher_outs": "Pitching Outs", "hits_allowed": "Hits Allowed",
             "walks_allowed": "Walks Allowed", "earned_runs": "Earned Runs Allowed"},
@@ -175,6 +175,12 @@ class People:
         self.labels = _words(rows)
         self.markets = {(r["event"]["id"], r["player"]["key"], r["market"]["stat"], r["market"]["period"]): r for r in rows
                         if not r.get("exchange_only")}
+        # A book's touchdown scorer counts a return touchdown. Underdog lists that market ("Anytime TD") beside "Rush + Rec TDs", which
+        # does not, and the board keeps both under one stat: the book's line goes to a prop that has the Anytime one, never to the other.
+        for r in rows:
+            m = r["market"]
+            if m["stat"] == "rush_rec_td" and str(m.get("stat_label") or "").casefold().startswith("anytime td") and not r.get("exchange_only"):
+                self.markets[r["event"]["id"], r["player"]["key"], "anytime_td", m["period"]] = r
         self.why = Counter()
 
     def resolve(self, q):
@@ -207,6 +213,10 @@ class People:
                     continue
                 period = "full_game"
             listed = self.markets.get((row["event"]["id"], row["player"]["key"], q["stat"], period))
+            if listed is not None and q["stat"] == "rush_rec_td":
+                listed = self.markets.get((row["event"]["id"], row["player"]["key"], "anytime_td", period))
+                if listed is None:
+                    continue
             if listed is not None:
                 out.append((listed, min(lock, q["start"]), True))
                 continue

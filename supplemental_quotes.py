@@ -143,11 +143,13 @@ def _matched(sport, games, quotes, now, people=None):
         try:
             if not _valid(q, sport, now) or ids[q["book"], q["source_id"]] != 1:
                 continue
-            if people is not None and q["kind"] in ("decimal", "ask"):
+            # NBA / NFL: only the books' extra markets come this way; the exchanges keep their rule there
+            if people is not None and q["kind"] in ("decimal", "ask") and (sport not in ("nba", "nfl") or q["book"] in SPORTSBOOKS):
                 # every board entry of this player, also for a stat no app lists (prop_lines_all)
                 for r, lock, listed in people.resolve(q):
                     end = min(lock, q["expires"], q["seen"] + _AGE.get(q["book"], 1800))
-                    if now + 15 < end:                 # a price about to end is left out, so it never ends the whole attach early
+                    # a price about to end is left out, so one row's end never cuts the whole attach short of its 45 s
+                    if now + (60 if q["expires"] - q["seen"] > 600 else 15) < end:
                         row = _record(sport, r, q, end)
                         if not listed:
                             row["book_only"] = True
@@ -236,7 +238,7 @@ def _switches():
     return (tuple(k for k in _PRICE if k not in _LABELS and book_providers.enabled(k)),
             tuple(os.getenv(k) for k in ("SCOUT_PICKEM_EXTRA", "SCOUT_SUPPLEMENTAL_BOOKS",
                                         "SCOUT_SUPPLEMENTAL_EXCHANGES", "SCOUT_BOOK_KALSHI",
-                                        "SCOUT_BOOK_POLYMARKET", "SCOUT_BOOK_NOVIG")))
+                                        "SCOUT_BOOK_POLYMARKET", "SCOUT_BOOK_NOVIG", "SCOUT_ALL_PROPS")))
 
 
 def _keep(sport, body, data, flags, now, until, result, hard=None, tail=None):
@@ -386,7 +388,11 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
             return body
         if rows:
             tail = _tail(rows)
-            if len(tail) > MAX_BYTES + 2_000_000 * (shown is not rows):
+            room = MAX_BYTES + 2_000_000
+            if len(tail) > room and prop_lines_all.on():
+                rows = prop_lines_all.nearest(rows, int(room * .95), lambda r: len(json.dumps(r, separators=(",", ":"))) + 1)
+                tail, shown = _tail(rows), _body_rows(sport, rows, len(body))
+            if len(tail) > (room if prop_lines_all.on() else MAX_BYTES):
                 _observed(sport, now, now, quotes, error="byte_budget")
                 _keep(sport, body, data, flags, now, now + NEGATIVE_S, body)
                 return body

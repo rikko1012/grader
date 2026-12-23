@@ -97,6 +97,12 @@ def club(sport, s):
         code, _, nick = n.partition(" ")
         if 2 <= len(code) <= 3 and code.isalpha():
             token = _NICKS.get(_token(nick), token) if nick else token
+    if sport in ("nba", "nfl") and token not in _ALIASES[sport]:
+        # Kambi's "DET Lions", "GS Warriors": the one club of the league whose full name ends with those words
+        code, _, nick = n.partition(" ")
+        if 2 <= len(code) <= 3 and code.isalpha() and nick:
+            hits = {v for k, v in ALIAS[sport].items() if text(k).endswith(" " + nick)}
+            token = _token(hits.pop()) if len(hits) == 1 else token
     return _ALIASES.get(sport, {}).get(token, token)
 
 

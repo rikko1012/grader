@@ -25,6 +25,8 @@ HEADERS = {"Accept": "application/json"}                     # the session's hon
 COMPETITION = {"nba": "NBA", "nfl": "NFL"}
 TABS = {"nba": ("player-points", "player-rebounds", "player-assists", "player-threes", "player-combos"),
         "nfl": ("passing-props", "receiving-props", "rushing-props")}
+# all-props-1222: one more read per NFL game (anytime / first touchdown scorer); its markets are extra_markets' rows only
+MORE_TABS = {"nfl": ("td-scorer-props",)}
 STAT = {
     "basketball": {"Points": "points", "Rebounds": "rebounds", "Assists": "assists", "Made Threes": "threes",
                    "Pts + Reb + Ast": "pra", "Pts + Reb": "pr", "Pts + Ast": "pa", "Reb + Ast": "ra",
@@ -165,15 +167,18 @@ class FanDuel(Provider):
         return res
 
     def props(self, lg, event):
+        from . import extra_markets
         res = FetchResult()
-        for tab in TABS.get(lg["key"], ()):
+        for tab in TABS.get(lg["key"], ()) + (MORE_TABS.get(lg["key"], ()) if extra_markets.on() else ()):
             before = res.requests
             try:
                 body = net.get_json(f"{_base()}/event-page", headers=HEADERS, tries=1,
                                     params={"eventId": event.provider_event_id, "tab": tab, "_ak": AK})
                 res.requests += 1
                 res.http_status = 200
-                res.offers += parse_props(body, lg, event)
+                own = parse_props(body, lg, event)
+                res.offers += own
+                extra_markets.note(self.name, lg["key"], event, body, own, tab)      # all-props-1222
             except net.HttpError as e:
                 res.requests += int(not e.held)
                 res.http_status, res.error = e.status, f"{tab}: {e}"

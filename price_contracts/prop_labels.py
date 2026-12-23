@@ -71,7 +71,8 @@ _AT_LEAST = {
             (r"player to score (\d+)\+ goals", "goals"), (r"who will score (\d+) or more goals", "goals")),
     "soccer": ((r"to score at least (\d+) goals?", "goals"), (r"to score (\d+) or more goals", "goals"),
                (r"player to have (\d+) or more shots on target", "shots_on_target"), (r"player to have (\d+) or more shots", "shots")),
-    "nfl": ((r"to score (\d+)\+ touchdowns", "rush_rec_td"), (r"player to score (\d+) or more touchdowns", "rush_rec_td")),
+    "nfl": ((r"to score (\d+)\+ touchdowns", "rush_rec_td"), (r"player to score (\d+) or more touchdowns", "rush_rec_td"),
+            (r"player to record a (\d+)\+ yard reception", "longest_reception")),
 }
 _AT_LEAST["cfb"] = _AT_LEAST["nfl"]
 _WORDS = {"two": "2", "three": "3", "four": "4"}

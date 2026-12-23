@@ -67,7 +67,8 @@ def config():
 
 
 def providers():
-    table = config()["providers"]
+    import book_tabs
+    table = book_tabs.widen(config()["providers"])           # all-props-1222: the sportsbooks' tabs on the other leagues
     # Keep the original NFL-only contract on rollback. The web tier never
     # contacts Hard Rock. Only the existing sports relay supplies NBA rows.
     # SPORTS_HARDROCK_NBA=0 (prices-fix-1221; same name and meaning as on scout-sports-api, set it on both) = NFL only.

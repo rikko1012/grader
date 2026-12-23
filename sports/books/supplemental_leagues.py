@@ -213,7 +213,7 @@ def _read_book(book, sport, listing, event, tab, timeout):
         raise ValueError("unsupported book")
     drops = {}
     try:
-        doc = net.get_json(url, params=params, headers=headers, tries=1, timeout=timeout, max_bytes=3 * CAP)
+        doc = net.get_json(url, params=params, headers=headers, tries=1, timeout=timeout, max_bytes=2 * CAP)
         seen = time.time()
         if event is None:
             games = parser.events(book, sport, doc, seen)

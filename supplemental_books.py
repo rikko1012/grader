@@ -6,17 +6,28 @@ an empty refresh replaces its old quotes and never changes their observed time.
 """
 import os
 import threading
+import time
 
+from price_contracts import all_props
 from price_contracts.player_prices import (
-    PRO, EXPANSION, SPORTSBOOKS, EXCHANGES, _MAX_ROWS, _AGE, _public,
+    LEAGUES, MAJOR, PRO, EXPANSION, SPORTSBOOKS, EXCHANGES, _MAX_ROWS, _AGE, _public,
     epoch, kambi_lines, make_row, decimal_price, numeric, pair,
 )
 
 _QUOTES = {}
+_PANEL = {}                     # sport -> (stamp, rows): the sports service's own book-lines section, read beside the board (all-props-1222)
+_NEXT = {}                      # sport -> [not before, a read is running]
+BESIDE = ("soccer",) + MAJOR
+REFRESH_S = 60
 _LOCK = threading.Lock()
 
 
-def _replace(sport, stamp, rows):
+def panels():
+    """Leagues whose board answer carries a supplemental_books section."""
+    return tuple(s for s in LEAGUES if s not in EXPANSION) if all_props.on() else PRO
+
+
+def _rows(sport, stamp, rows):
     keyed = {}
     for r in rows:
         q = _public(r, sport, stamp)
@@ -29,9 +40,49 @@ def _replace(sport, stamp, rows):
             keyed[k] = q
         if len(keyed) >= _MAX_ROWS:
             break
+    return stamp, tuple(r for r in keyed.values() if r)
+
+
+def _replace(sport, stamp, rows):
+    got = _rows(sport, stamp, rows)
     with _LOCK:
         if stamp >= _QUOTES.get(sport, (0,))[0]:
-            _QUOTES[sport] = stamp, tuple(r for r in keyed.values() if r)
+            _QUOTES[sport] = got
+
+
+def refresh(srv, sport, wait=False):
+    """Soccer's, NBA's and NFL's sportsbook panel from our sports service, on its own thread: the board build that calls this never
+    waits for it and never fails with it. One read per sport at a time, REFRESH_S apart; the cards show it from the next attach."""
+    if sport not in BESIDE or not all_props.on() or os.getenv("SCOUT_SUPPLEMENTAL_BOOKS") == "0":
+        return
+    now = time.time()
+    with _LOCK:
+        slot = _NEXT.setdefault(sport, [0.0, False])
+        if slot[1] or now < slot[0]:
+            return
+        slot[:] = [now + REFRESH_S, True]
+
+    def read():
+        try:
+            import workspace_sports as remote
+            doc, _ = remote.call(srv, "/api/sports/books/lines", {"sport": sport})
+            section = doc.get("supplemental_books") if isinstance(doc, dict) and doc.get("sport") == sport else None
+            stamp = epoch(section.get("at")) if isinstance(section, dict) else None
+            got = _rows(sport, stamp, section["offers"]) if stamp and isinstance(section.get("offers"), list) else None
+            with _LOCK:
+                if got is None:
+                    _PANEL.pop(sport, None)
+                elif stamp >= _PANEL.get(sport, (0,))[0]:
+                    _PANEL[sport] = got
+        except Exception:
+            pass                                    # the last good panel serves until its own age limit
+        finally:
+            with _LOCK:
+                slot[1] = False
+    if wait:
+        read()
+    else:
+        threading.Thread(target=read, daemon=True, name=sport + "-book-lines").start()
 
 
 def observe_expansion(sport, doc):
@@ -58,7 +109,7 @@ def observe_expansion(sport, doc):
 
 
 def observe_newsport(sport, doc):
-    if sport not in PRO or doc.get("sport") != sport:
+    if sport not in panels() or doc.get("sport") != sport:
         return
     section = doc.get("supplemental_books")
     if not isinstance(section, dict) or not epoch(section.get("at")):
@@ -72,7 +123,7 @@ def observe_newsport(sport, doc):
 def observe(sport, doc):
     """A damaged optional section cannot make the ordinary board unavailable."""
     try:
-        if sport in PRO:
+        if sport in panels():
             observe_newsport(sport, doc)
         elif sport in EXPANSION:
             observe_expansion(sport, doc)
@@ -81,21 +132,31 @@ def observe(sport, doc):
             _QUOTES.pop(sport, None)
 
 
+def _held(sport, now):
+    """(the board document's own rows, the panel read beside it), each None once it is too old. Immutable generations, no copy."""
+    with _LOCK:
+        both = _QUOTES.get(sport), _PANEL.get(sport)
+    return tuple(x if x and 0 <= now-x[0] < _AGE else None for x in both)
+
+
 def publication(sport, now):
     """Immutable generation for the member-body cache. No copy or I/O."""
-    with _LOCK:
-        current = _QUOTES.get(sport)
-    return current if current and 0 <= now-current[0] < _AGE else None
+    current, panel = _held(sport, now)
+    return (current, panel) if panel else current
 
 
 def offers(sport, now):
     """Local, bounded, copy-on-read. Disabled books are never a fallback for another provider."""
-    if (sport not in PRO + EXPANSION or not epoch(now) or os.getenv("SCOUT_RESEARCH_1220") == "0" or
-            (sport in PRO and os.getenv("SCOUT_NEWSPORT_MEMBER_" + sport.upper()) != "1")):
+    if (sport not in panels() + EXPANSION + MAJOR or not epoch(now) or os.getenv("SCOUT_RESEARCH_1220") == "0" or
+            (sport not in EXPANSION + MAJOR and os.getenv("SCOUT_NEWSPORT_MEMBER_" + sport.upper()) != "1")):
         return []
-    with _LOCK:
-        stamp, rows = _QUOTES.get(sport, (0, ()))
-    if not rows or not 0 <= now - stamp < _AGE:
+    board, panel = _held(sport, now)
+    rows = board[1] if board else ()
+    if panel:
+        # A match the panel prices at a book is that book's newer, fuller read: its few rows on the board document step back.
+        seen = {(q["book"], q["start"], frozenset(q["teams"])) for q in panel[1]}
+        rows = panel[1] + tuple(q for q in rows if (q["book"], q["start"], frozenset(q["teams"])) not in seen)
+    if not rows:
         return []
     import book_providers
     allowed = {book for book in SPORTSBOOKS if book_providers.enabled(book)}
