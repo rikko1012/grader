@@ -62,7 +62,7 @@
  html[data-ui-v3][data-v3-page] .sc-v3-tabs.sc-v3-tabs a[aria-current="page"] svg{stroke:var(--b-hero)}
 }
 
-@media (min-width:360px) and (max-width:640px){
+@media (max-width:640px){
  html[data-ui-v3][data-v3-page] .sc-v3-bar.sc-v3-bar .sc-iconbtn{min-width:44px;width:44px}
 }
 
@@ -75,7 +75,7 @@
  html[data-ui-v3] #u-hub#u-hub.h-board-mode .h-top.sc-bd-band::after{display:none!important}
  html[data-ui-v3] #u-hub#u-hub.h-board-mode .sc-bd-band .sc-bd-art{opacity:.4;background:none!important}
  html[data-ui-v3] #u-hub#u-hub.h-board-mode .sc-bd-band #hub-title{font-size:20px!important;line-height:23px!important;letter-spacing:-.03em!important;color:var(--sc-text)!important}
- html[data-ui-v3] #u-hub#u-hub.h-board-mode .sc-bd-band .sc-bd-meta{font-size:12px!important;line-height:15px!important;margin-top:0!important;color:var(--sc-muted)!important;font-weight:400!important}
+ html[data-ui-v3] #u-hub#u-hub.h-board-mode .sc-bd-band .sc-bd-meta{font-size:12px!important;line-height:15px!important;margin-top:0!important;color:color-mix(in srgb,var(--sc-text) 62%,var(--sc-muted))!important;font-weight:400!important}
  html[data-ui-v3] #u-hub#u-hub.h-board-mode .h-top.sc-bd-band>button.rx-book-list{position:relative;min-height:34px!important;height:34px!important;padding:0 10px!important;border-radius:10px!important;
    background:color-mix(in srgb,var(--sc-s1) 78%,transparent)!important;border:1px solid var(--sc-edge)!important;box-shadow:none!important;color:var(--sc-text)!important;font-size:13px!important}
  html[data-ui-v3] #u-hub#u-hub.h-board-mode .h-top.sc-bd-band>button.rx-book-list::after{content:"";position:absolute;inset:-6px -4px}
@@ -121,7 +121,7 @@
  html[data-ui-v3] #u-hub#u-hub.h-board-mode #hub-board-section[data-rx-mode=board] .h-table-title{position:relative;flex-wrap:nowrap!important;gap:6px!important;align-items:center!important;height:44px;min-height:44px;margin:0 -16px!important;padding:0 16px!important;
    overflow-x:auto!important;overflow-y:hidden!important;scrollbar-width:none;overscroll-behavior-x:contain}
  html[data-ui-v3] #u-hub#u-hub.h-board-mode #hub-board-section[data-rx-mode=board] .h-table-title::-webkit-scrollbar{display:none}
- html[data-ui-v3] #u-hub#u-hub.h-board-mode #hub-board-section[data-rx-mode=board] .h-table-title>*{flex:0 0 auto!important;width:auto!important;margin:0!important}
+ html[data-ui-v3] #u-hub#u-hub.h-board-mode #hub-board-section[data-rx-mode=board] .h-table-title>:not(h2){flex:0 0 auto!important;width:auto!important;margin:0!important}
  html[data-ui-v3] #u-hub#u-hub.h-board-mode #hub-board-section[data-rx-mode=board] .h-table-title>:is(#hub-clear,#hub-chips){order:-1!important;flex-wrap:nowrap!important;white-space:nowrap}
  html[data-ui-v3] #u-hub#u-hub.h-board-mode #hub-board-section[data-rx-mode=board] .h-table-title>.h-sortbar{order:0!important}
  html[data-ui-v3] #u-hub#u-hub.h-board-mode #hub-board-section[data-rx-mode=board] .h-table-title>#hub-quick9{order:1!important}
@@ -140,7 +140,7 @@
  html[data-ui-v3] #u-hub#u-hub.h-board-mode #hub-board-section[data-rx-mode=board] #hub-quick9{grid-template-columns:none!important;grid-auto-flow:column!important;grid-auto-columns:max-content!important}
  html[data-ui-v3] #u-hub#u-hub.h-board-mode #hub-board-section[data-rx-mode=board] #hub-quick9>.h-q9{width:auto!important;padding:0 11px!important}
  html[data-ui-v3] #u-hub#u-hub.h-board-mode #hub-board-section[data-rx-mode=board] #hub-quick9>.h-q9[data-zero="true"]{order:1}
- html[data-ui-v3] #u-hub#u-hub #hub-board-section #hub-quick9 .h-q9{position:relative;height:34px!important;min-height:34px!important;border-radius:17px!important;background:transparent!important;
+ html[data-ui-v3] #u-hub#u-hub #hub-board-section #hub-quick9 .h-q9{position:relative;display:inline-flex!important;flex-flow:row nowrap!important;align-items:center!important;gap:6px!important;white-space:nowrap!important;height:34px!important;min-height:34px!important;border-radius:17px!important;background:transparent!important;
    box-shadow:inset 0 0 0 1px var(--sc-hair)!important;border:0!important;color:var(--sc-text)!important;font-weight:550!important;opacity:1!important}
  html[data-ui-v3] #u-hub#u-hub #hub-board-section #hub-quick9 .h-q9::after{content:"";position:absolute;inset:-5px 0}
  html[data-ui-v3] #u-hub#u-hub #hub-board-section #hub-quick9 .h-q9 span{opacity:1!important}
@@ -168,7 +168,7 @@
 }
 /* On a board that has the "About ... grades" line, that line stands with "How edge works" (in the installed app: with Board tools)
    instead of taking a row of its own, and the colour key is one line right above the first pick. Opened, either takes the full width. */
-@media (min-width:375px) and (max-width:640px){
+@media (min-width:320px) and (max-width:640px){
  html[data-ui-v3] #u-hub#u-hub.h-board-mode #hub-board-section[data-rx-mode=board]:not([hidden]):has(>#hub-health>details:only-child){
    display:grid;grid-template-columns:repeat(24,minmax(0,1fr));column-gap:0;align-items:center;
    & >*{grid-column:1/-1;min-width:0;order:6}
@@ -202,6 +202,15 @@
    & >#hub-health:not(:has(>details[open]))~.pg-board-tools{grid-column:10/-1}
    & >.pg-board-tools>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  }
+}
+
+@media (max-width:359px){
+ /* the narrowest phones: four 44px taps beside the name, Explore's arrow clear of Build, the colour key on two lines */
+ html[data-ui-v3][data-v3-page] .sc-v3-bar.sc-v3-bar .sc-brand{font-size:16px;letter-spacing:-.035em}
+ html[data-ui-v3][data-v3-page] .sc-v3-bar.sc-v3-bar .sc-appbar__end{gap:0;margin-right:-4px}
+ html[data-ui-v3] #u-hub#u-hub.h-board-mode #hub-board-section .rx-bar .rx-actions>button{padding:0 6px!important;font-size:13px!important}
+ html[data-ui-v3] #u-hub#u-hub #hub-board-section #sc-bd-legend .sc-key{letter-spacing:-.03em;white-space:nowrap}
+ html[data-ui-v3] #u-hub#u-hub #hub-board-section #sc-bd-legend .sc-key i{margin:0 3px 0 4px!important}
 }
 
 /* ---- 5. the board card, scale: the same cells in the same grid areas and order; only sizes, gaps and paddings */
@@ -247,7 +256,7 @@
    & .h-strip-cell::before{font-size:11px!important;line-height:12px!important;font-weight:500!important;color:var(--sc-muted)!important}
    & .h-strip-cell .h-hit{position:static!important;background:none!important;box-shadow:none!important;border-radius:0!important;line-height:16px!important;gap:1px!important}
    & .h-strip-cell .h-hit b{font-size:14px!important;line-height:16px!important;font-weight:700!important;color:var(--sc-text)!important}
-   & .h-strip-cell .h-hit em{font-size:11px!important;line-height:16px!important;color:var(--sc-muted)!important}
+   & .h-strip-cell .h-hit em{font-size:11px!important;line-height:16px!important;color:color-mix(in srgb,var(--sc-text) 40%,var(--sc-muted))!important}
    & .h-strip-cell .h-hit.empty{color:var(--sc-muted)!important}
    /* rows 5-6, only on the cards that have them: market edge, model band */
    & td.h-c-medge{margin-top:6px!important;font-size:12px!important;line-height:16px!important;color:var(--sc-muted)!important}
@@ -260,7 +269,9 @@
    & .sc-seen{margin-top:6px!important;font-size:11px!important;line-height:14px!important;color:var(--sc-faint)!important}
    & .sc-seen *{font-size:11px!important;line-height:14px!important}
    & .sc-seen>b{color:var(--sc-muted)!important;font-weight:500!important}
-   & .h-history-projection small{opacity:1!important}
+   & .h-history-projection small{opacity:1!important;color:var(--sc-muted)!important}
+   & .h-one-side{opacity:1!important;color:var(--sc-muted)!important}
+   & .h-bump{color:color-mix(in srgb,var(--sc-accent) 78%,var(--sc-text))!important}
    & .h-bump small{opacity:1!important;color:var(--sc-muted)!important}
    & .h-bump>i{font-size:11px!important}
    & .h-reported-odds{font-size:11px!important;color:var(--sc-faint)!important}
@@ -286,7 +297,7 @@
    & .h-c-edge{max-width:132px!important;margin-top:6px!important;align-self:start!important;text-align:right!important}
    & .h-c-market .h-mcell>div:first-child{margin-right:138px!important}
    & .h-c-hits{margin:7px 0 0!important}
-   & .h-strip{gap:4px!important}
+   & .h-strip{gap:6px!important}
  }
 }
 
@@ -312,6 +323,8 @@
    & .h-edge.positive b,& .h-medge.positive b{color:var(--sc-good)!important}
    & .h-edge:not(.positive):not(.empty) b,& .h-medge:not(.positive):not(.empty) b{color:var(--sc-poor)!important}
    & .h-edge.empty,& .h-medge.empty{color:var(--sc-faint)!important}
+   /* Add keeps its green (board.css); the light theme's green is one step darker so "+ Add" reads on the tint */
+   & .h-c-add button:not(.is-on){color:var(--b-ig)!important}
    /* history tiles: the heat map: a full tint, a ring and a coloured count; the bar under the count is the share that went the Grader's way */
    & .h-strip-cell:has(.sc-hit-g){background:linear-gradient(var(--b-track),var(--b-track)) 7px calc(100% - 3px)/calc(100% - 14px) 2px no-repeat,var(--b-tg)!important;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--b-ig) 36%,transparent)!important}
    & .h-strip-cell:has(.sc-hit-p){background:linear-gradient(var(--b-track),var(--b-track)) 7px calc(100% - 3px)/calc(100% - 14px) 2px no-repeat,var(--b-tp)!important;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--b-ip) 34%,transparent)!important}
