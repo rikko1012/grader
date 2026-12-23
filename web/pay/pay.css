@@ -105,7 +105,7 @@ footer a{display:inline-flex;align-items:center;min-height:44px;padding:0 9px;co
 :is(#in,#bank,#ask){flex:1;display:flex;flex-direction:column;justify-content:center;padding-bottom:8vh}
 .end{--glow:48,156,255;text-align:center}
 .end:is([data-end=succeeded],[data-end=member]){--glow:30,214,122}
-.end[data-end=failed]{--glow:236,150,40}
+.end:is([data-end=failed],[data-end=due]){--glow:236,150,40}
 .tag{position:relative;height:56px;display:grid;place-items:center}
 .tag::before{top:28px;height:460px;opacity:.72;background:radial-gradient(450px 228px at 50% 0,rgba(var(--glow),.6),transparent 72%),linear-gradient(to bottom,rgba(var(--glow),.34),rgba(var(--glow),.12) 30%,transparent 72%)}
 .tag::after{top:26.5px}

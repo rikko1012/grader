@@ -136,6 +136,17 @@ def test_an_account_without_a_membership_is_told_so(site, monkeypatch):
     assert not whop_auth.cookie_refused(old)
 
 
+def test_an_account_whose_payment_failed_is_told_that_and_not_that_it_has_nothing(site, monkeypatch):
+    monkeypatch.setattr(whop_auth, "past_due", lambda user: user == "user_late")
+    status, h, body = get(site, session=cookie(False, "user_late"))
+    assert status == 200 and b'<html lang="en" data-account="due">' in body and h["Cache-Control"] == "private, no-store" and b"user_late" not in body
+    assert b'data-account="none"' in get(site, session=cookie(False))[2]                       # and nobody else reads it
+    me = lambda user: json.loads(get(site, "/auth/me", session=cookie(False, user))[2])         # noqa: E731
+    assert me("user_late")["past_due"] is True and "past_due" not in me("user_1")
+    site.access["user_late"] = True                        # the payment went through: the board, and no word about it
+    assert b"data-account" not in get(site, session=cookie(False, "user_late"))[2] and "past_due" not in me("user_late")
+
+
 def test_the_page_gives_nobody_a_session(site):
     for path in ("/api/upgrade/me", "/api/upgrade/board?sport=nba", "/api/board"):
         for session in (None, cookie(False)):
@@ -618,6 +629,24 @@ def test_no_membership_leads_to_the_plans_or_another_account(phone, site):
     p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     p.wait_for_function("!document.documentElement.dataset.account")
     assert p.locator("#in").count() == 0
+
+
+@pytest.mark.parametrize("size", [(320, 568), (402, 778)])
+def test_a_failed_payment_leads_to_the_card_not_to_the_plans(phone, site, monkeypatch, size):
+    monkeypatch.setattr(whop_auth, "past_due", lambda user: True)
+    make, show = phone
+    ctx = make(size=size, session=cookie(False))
+    p = show(ctx)
+    said = " ".join(p.locator("#in").inner_text().split())
+    assert "Your last payment did not go through Update your card on Whop. Your board opens here by itself once the payment is through." in said
+    assert "No membership" not in said and p.locator("[data-act='offers']").is_hidden() and p.evaluate(CHECK) == []
+    card = p.get_by_role("link", name="Update your card on Whop")
+    assert card.get_attribute("href") == "https://whop.com/@me/settings/memberships" and p.locator("#whop").inner_text() == "Use another Whop account"
+    a, b = card.bounding_box(), p.locator("#whop").bounding_box()
+    assert min(a["height"], b["height"]) >= 44 and a["y"] + a["height"] <= b["y"] and b["y"] + b["height"] <= size[1]
+    site.access["user_1"] = True                           # paid: the page asks, and the board opens by itself
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    p.wait_for_function("!document.documentElement.dataset.account")
 
 
 def test_reload_and_our_own_pages_bring_the_same_screen_back(phone):

@@ -183,6 +183,26 @@ def test_a_member_whose_plan_runs_gets_the_board_and_no_second_form(site):
     assert "You’re in." in page("/pay/done?status=succeeded", Cookie="cs2s=good-in")[1]      # the way back keeps its own words
 
 
+@pytest.mark.parametrize("status, state", [("past_due", "due"), ("active", "member"), ("canceled", None), ("expired", None)])
+def test_a_renewal_that_failed_leads_to_the_card_and_never_to_a_second_plan(site, status, state):
+    from tests.test_whop import WEEKLY, _whop
+    _whop(site, [{"user_id": "user_late", "plan_id": WEEKLY, "status": status}])
+    site.setattr(whop_auth, "enabled", lambda: True)
+    now = int(time.time())
+    cookie = "cs2s=" + whop_auth._sign({"u": "user_late", "n": "Tester", "ok": False, "chk": now, "exp": now + 86400})
+    for ua in ({}, {"User-Agent": APP_UA}):
+        h, html = page("/pay?plan=yearly", Cookie=cookie, **ua)
+        assert hdr(h, "Cache-Control") == ["no-store"] and "Tester" not in html
+        if state is None:                                                                    # the plan is over: they may buy one again
+            assert "pg-pay-data" in html
+            continue
+        assert re.findall(r'data-end="(\w+)"', html) == [state] and "<script" not in html and "plan_" not in html
+        if state == "due":
+            assert "Your last payment did not go through. Update your card on Whop." in words(html)
+            links = [(re.sub(r"<[^>]+>", "", label), href) for href, label in re.findall(r'<a class="(?:cta|alt)" href="([^"]+)">(.*?)</a>', html)]
+            assert links == [("Update your card on Whop", pay.MEMBERSHIPS), ("Open your board", "/#/board")]
+
+
 # ---------------------------------------------------------------------------------------------------- headers
 HOME = "https://cs2-scout.onrender.com"
 

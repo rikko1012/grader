@@ -130,6 +130,25 @@ def test_gate_lists_the_three_plans_for_a_signed_in_non_member(browser, env, mon
         c.close()
 
 
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
+def test_gate_after_a_failed_payment_leads_to_the_card_and_sells_no_second_plan(browser, env, monkeypatch, size):
+    monkeypatch.setattr(whop_auth, "past_due", lambda user: True)
+    c, p = member_page(browser, env, monkeypatch, "/", size, "dark", "#gate:not([hidden]) h3", member=False)
+    try:
+        p.wait_for_timeout(300)
+        g = p.locator("#gate")
+        assert g.locator("h3").inner_text() == "Your last payment did not go through"
+        assert g.get_by_text("Update your card on Whop. Your board opens here by itself once the payment is through.").is_visible()
+        assert [(a.inner_text(), a.get_attribute("href")) for a in g.locator("a.go").all()] == [("Update your card on Whop", "https://whop.com/@me/settings/memberships")]
+        assert g.locator("a.go").bounding_box()["height"] >= 44 and g.locator(".plan-opts").count() == 0 and "Join" not in g.locator("a").all_inner_texts()
+        assert g.locator('a[href*="checkout"]').count() == 0 and g.locator('a[href="/auth/logout"]').count() == 1
+        no_h_scroll(p)
+        shot(p, f"gate-pastdue-{size['width']}")
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
 def test_gate_without_a_plan_list_is_unchanged(browser, env, monkeypatch):
     """An older answer without 'plans' (or PLANS_HIDE hiding them all): the gate draws exactly what it drew before."""
     monkeypatch.setenv("PLANS_HIDE", ",".join(plans.KEYS))

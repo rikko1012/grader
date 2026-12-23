@@ -8,6 +8,7 @@ they paid with: the form asks for nothing else, and Whop finds or makes the buye
 /pay/done only picks the words: nothing in it is trusted, stored or printed back. Card details go to Whop's own frames and never reach
 this server. The pages are the same bytes for everybody, built once: no account or price API is read. One thing is asked before the form
 goes out: a visitor who is signed in and whose plan runs gets the way to the board instead, so nobody pays for a second plan by mistake.
+Nor does somebody whose renewal failed: Whop keeps trying their plan for days, and they get the way to their card there.
 That can only be asked where the sign-in cookie is sent, so /pay on any other address of ours goes to the same page on PUBLIC_URL first.
 
 SCOUT_PAY=0 takes the form away: /pay is 404 and nothing leads to it. /pay/done keeps answering, because somebody may be at their bank with
@@ -63,7 +64,7 @@ PERMISSIONS = ('geolocation=(), microphone=(), camera=(), payment=(self "https:/
 _LOCK = threading.Lock()
 _PAYMENT = re.compile(r"pay_[A-Za-z0-9]{6,64}\Z")
 _ICONS = {"succeeded": '<path d="m5 12.500 4.500 4.500L19 7.500"/>', "member": '<path d="m5 12.500 4.500 4.500L19 7.500"/>', "pending": '<path d="M12 6.500V12l3.500 2.500"/><circle cx="12" cy="12" r="8.500"/>',
-          "failed": '<path d="M12 6.500v6.500M12 17v.1"/>', "canceled": '<path d="m7 7 10 10M17 7 7 17"/>',
+          "failed": '<path d="M12 6.500v6.500M12 17v.1"/>', "due": '<path d="M12 6.500v6.500M12 17v.1"/>', "canceled": '<path d="m7 7 10 10M17 7 7 17"/>',
           "confirm": '<rect x="6" y="11" width="12" height="8.500" rx="2.500"/><path d="M8.500 11V8.300a3.500 3.500 0 0 1 7 0V11"/>',
           "unknown": '<path d="M9.200 9.300a2.900 2.900 0 1 1 4 2.700c-.8.4-1.200.9-1.200 1.800M12 17.200v.1"/>'}
 OUT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.500 16.500 16.500 7.500M9 7.500h7.500V15"/></svg>'
@@ -146,6 +147,8 @@ def panel(state, plan, where, form=True) -> str:
                         [signin, ("Back to the form", _own(plan, where), "") if form else there]),
             "member": ("You already have Prop Grader.", "Your plan is running, so there is nothing to pay here.",
                        [("Open your board", BOARD, ""), ("See your plan on Whop", MEMBERSHIPS, OUT)]),
+            "due": ("Your last payment did not go through.", "Update your card on Whop. Your board opens again once the payment is through.",
+                    [("Update your card on Whop", MEMBERSHIPS, OUT), ("Open your board", BOARD, "")]),
         }[state]
     title, text = title.replace("'", "’"), text.replace("'", "’")
     acts = "".join(f'<a class="{"cta" if i == 0 else "alt"}" href="{href}">{label}{icon}</a>' for i, (label, href, icon) in enumerate(links))
@@ -237,8 +240,9 @@ def handle_get(handler, srv, path, q):
     if path == "/pay" and (home := _elsewhere(handler.headers.get("Host"), plan, q)):
         return handler.redirect(home)
     state = outcome(q.get("status"), q.get("payment")) if path == "/pay/done" else None
-    if path == "/pay" and (handler.member() or {}).get("ok"):     # the words alone, on the page that has no form and no script
-        path, state = "/pay/done", "member"
+    if path == "/pay" and (who := handler.member()):              # the words alone, on the page that has no form and no script
+        state = "member" if who.get("ok") else "due" if whop_auth.past_due(who.get("user")) else None
+        path = "/pay/done" if state else path
     names, form = (*FILES[path], *(v[0] for v in INLINE.values())), open_to(handler.headers.get("User-Agent"))
     with _LOCK:                                                   # 700 people at once: each page is built once, then only read
         body, headers = _render(path, plan, where, state, form, tuple((n, srv.web_file(n)) for n in names), json.dumps(_plan_rows()))
