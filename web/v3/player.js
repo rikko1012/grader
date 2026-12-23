@@ -161,13 +161,13 @@
   function heldAt(url) {
     var e = HELD[url];
     if (!e) return null;
-    var old = e.ans ? Date.now() - e.ans.at : 0;
+    var old = e.ans ? Date.now() - e.ans.at : e.bad ? Date.now() - e.bad.at + KEEP_MS - 10000 : 0;      /* a failed answer waits 10 s for its card */
     if (old >= 0 && old < KEEP_MS && (!e.good || e.good())) return e;
     delete HELD[url];
     return null;
   }
   /* p -> {doc, at (this page's clock when it landed), date, served (the server's clocks, ms)} or null. many: one answer for several cards */
-  function hold(url, p, good, many) {
+  function hold(url, p, good, many, once) {
     var had = heldAt(url), keep = had && had.ans ? had : null;    /* a renewal: the copy in hand stays until the next one has landed */
     var e = {ans: null, good: good || null, many: !!many, done: null};
     if (!keep) HELD[url] = e;
@@ -175,7 +175,9 @@
     while (HELD_ORDER.length > 200) delete HELD[HELD_ORDER.shift()];
     e.done = Promise.resolve(p).then(function (a) {
       if (a && a.doc) { e.text = JSON.stringify(a.doc); e.ans = a; if (keep && (HELD[url] === keep || !HELD[url])) HELD[url] = e; return a; }
-      if (HELD[url] === e) delete HELD[url];
+      e.bad = (a && a.bad) || null;
+      if (e.bad) e.bad.at = Date.now();
+      if (HELD[url] === e && !(once && e.bad)) delete HELD[url];      /* once: the card this read left with is told it failed, and nobody after it */
       return null;
     }, function () { if (HELD[url] === e) delete HELD[url]; return null; });
     return e.done;
@@ -183,18 +185,21 @@
   /* the answer as the asker would have had it: its own copy of the document, stamped with the age it has here */
   function reply(e) {
     var a = e.ans, text = e.text, h = {'Content-Type': 'application/json'}, now = Date.now();
-    if (a.date) h.Date = new Date(a.date + now - a.at).toUTCString();      /* the server's clock now, never set back by the wait */
+    if (a.date) h.Date = new Date(a.date).toUTCString();      /* with scoutAt below: the page sets its clock by when this landed, not by when it is used */
     if (a.served) h['X-Served-At'] = new Date(a.served + now - a.at).toISOString();
     var r = new Response(text, {status: 200, headers: h});
+    r.scoutAt = a.at;
     try { Object.defineProperty(r, 'json', {value: function () { return Promise.resolve().then(function () { return JSON.parse(text); }); }}); } catch (x) { /* a plain Response */ }
     return r;
   }
+  function failed(bad) { return new Response(bad.text, {status: bad.status, headers: bad.headers}); }
   /* null = nothing held for this address: read it */
   function fromHeld(url, init) {
     if (typeof url !== 'string' || (init && init.method && String(init.method).toUpperCase() !== 'GET')) return null;
     var e = heldAt(url), signal = init && init.signal;
     if (!e) return null;
     if (e.ans) return Promise.resolve(reply(e));
+    if (e.bad) { delete HELD[url]; return e.bad.error ? Promise.reject(e.bad.error) : Promise.resolve(failed(e.bad)); }
     return new Promise(function (done, fail) {
       var alone = false, timer = 0;
       function own() {
@@ -203,7 +208,16 @@
         nativeFetch.call(window, url, init).then(done, function (x) { e.done.then(function (a) { if (a && !(signal && signal.aborted)) done(reply(e)); else fail(x); }); });
       }
       if (signal) signal.addEventListener('abort', function () { clearTimeout(timer); alone = true; fail(new DOMException('Aborted', 'AbortError')); });
-      e.done.then(function (a) { if (a && (!e.good || e.good())) { clearTimeout(timer); done(reply(e)); } else own(); });
+      e.done.then(function (a) {
+        var same = !e.good || e.good();
+        if (!same || (!a && !e.bad)) { own(); return; }
+        clearTimeout(timer);
+        if (!a && HELD[url] === e) delete HELD[url];
+        if (alone) return;
+        if (a) done(reply(e));
+        else if (e.bad.error) fail(e.bad.error);                /* the one read failed: so does the asker's, never a second request for it */
+        else done(failed(e.bad));
+      });
       if (e.many) timer = setTimeout(own, PATIENCE_MS);   /* a tap never waits long for an answer that carries other cards too */
     });
   }
@@ -211,7 +225,9 @@
   function cardFetch(url, init) { return (cardsOn() && fromHeld(url, init)) || nativeFetch.call(window, url, init); }
   /* one read, kept for whoever asks next: resolves to the HTTP status (0 = no answer) */
   function readAhead(url, good, low) {
-    if (heldAt(url)) return HELD[url].done.then(function (a) { return a ? 200 : 0; });
+    var had = heldAt(url);
+    if (had && had.bad) delete HELD[url];                      /* a new tap or pass: asked again */
+    else if (had) return had.done.then(function (a) { return a ? 200 : 0; });
     var st = 0, o = {credentials: 'same-origin', cache: 'no-store'}, ctl = typeof AbortController === 'function' ? new AbortController() : null, t = 0;
     if (ctl) { o.signal = ctl.signal; t = setTimeout(function () { ctl.abort(); }, 15000); }
     if (low) o.priority = 'low';
@@ -219,10 +235,15 @@
     var p = nativeFetch.call(window, url, o).then(function (res) {
       st = res.status;
       var at = Date.now();
-      return res.ok ? res.json().then(function (d) { return {doc: d, at: at, date: Date.parse(res.headers.get('Date') || ''), served: Date.parse(res.headers.get('X-Served-At') || '')}; }) : null;
-    });
+      return res.ok ? res.json().then(function (d) { return {doc: d, at: at, date: Date.parse(res.headers.get('Date') || ''), served: Date.parse(res.headers.get('X-Served-At') || '')}; })
+        : res.text().then(function (text) {
+          var h = {'Content-Type': 'application/json'};
+          ['Retry-After', 'Date'].forEach(function (n) { if (res.headers.get(n)) h[n] = res.headers.get(n); });
+          return {bad: {status: st, text: text, headers: h}};
+        });
+    }).catch(function (x) { return {bad: {error: x}}; });
     p.then(over, over);
-    return hold(url, p, good).then(function () { return st; });
+    return hold(url, p, good, false, !low).then(function () { return st; });
   }
   var L_URL = '/api/upgrade/';
   function lineUrl(r) { return L_URL + 'line?' + (r.sport === 'cs2' ? '' : 'sport=' + r.sport + '&') + 'book=' + encodeURIComponent(r.offer.platform) + '&id=' + encodeURIComponent(r.offer.offer_id); }
@@ -300,6 +321,7 @@
                 keep(d);
                 var out = new Response(JSON.stringify(d), {status: r.status, statusText: r.statusText, headers: r.headers});
                 try { Object.defineProperty(out, 'json', {value: function () { return Promise.resolve(d); }}); } catch (x) { /* a plain Response */ }
+                if (r.scoutAt) out.scoutAt = r.scoutAt;
                 return out;
               });
             }, function () { return r; });
@@ -2485,6 +2507,8 @@
             }});
           /* cards-1222: the research is already here (read ahead of the tap): it is in hand before this turn ends, so the card is built
              once with it, not once without and once with. Once per card head; a late answer never holds the card (60 ms). */
+          /* the card refused this research, or could not have it: its Retry reads a new one, never the held one again */
+          if (study && study.researchState === 'error') { var refused = researchUrl(r); if (refused) delete HELD[refused]; }
           var early = cardsOn() && study && study.researchState === 'loading' && !(performance.now() - head.__v3pHeld > 55) && researchUrl(r), ready = early && heldAt(early);
           if (ready && ready.ans) { if (!head.__v3pHeld) { head.__v3pHeld = performance.now(); setTimeout(function () { if (head.isConnected && !box.querySelector(':scope > .v3p-tabs3')) schedule(); }, 60); } held = true; }
           else panels = V.splits.panels(study);

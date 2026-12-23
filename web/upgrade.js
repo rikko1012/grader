@@ -1614,6 +1614,14 @@
     const res = seriesOf();
     if (res) box.querySelectorAll("[data-chart]").forEach((el) => { el.innerHTML = chartSvg(res.slice(0, +el.dataset.n), rec.offer.line, side, Math.max(240, Math.round(el.clientWidth))); });
   }
+  /* cards-1222 (features.cards_ready, on unless the server sends false; SCOUT_FAST_PAGES=0 turns it off too): a card on screen is read
+     before it is tapped. A copy is used for as long as the board itself is kept (BOARD_KEEP), and only while its row is the row it was
+     read for: line, prices, side, chances, letter, stake, projection, hold. A row that changed drops the copy and the card reads again. */
+  const cardsReady = () => window.scoutFast === true && !TOKEN && !SESSION.ended && !SESSION.changed && R.me?.features?.cards_ready !== false && !!window.ScoutV3?.cards;
+  const rowSig = (r) => JSON.stringify([r.offer.line, r.offer.revision, r.offer.moved_from, r.offer.over, r.offer.under, r.state, r.event.start_utc, r.event.status, r.slip_ok, !!r.history?.l5?.n,
+    Object.entries(r.scout).filter(([f]) => f !== "forecast_at").sort(([a], [b]) => (a < b ? -1 : 1))]);
+  const SHOWN = ["side", "p_side", "p_over", "p_under", "grade", "units", "projection", "hold"];
+  const sameShown = (a, b) => a.offer.line === b.offer.line && SHOWN.every((f) => JSON.stringify(a.scout[f] ?? null) === JSON.stringify(b.scout[f] ?? null));
   /* ct-1204 (card speed): one read per card at a time - a hover / press prefetch and the click that follows share it */
   const LINE_INFLIGHT = {};
   function researchDoc(rec) {
@@ -1622,14 +1630,6 @@
   // Same exact identity for prefetched, in-flight and already returned cards.
   const researchKey = rec => JSON.stringify([rec.sport, rec.offer.platform, rec.offer.offer_id, rec.offer.revision,
     rec.scout.read_rev, rec.event.id, rec.player.key, rec.market.stat, rec.market.period, rec.offer.line]);
-  /* cards-1222 (features.cards_ready, on unless the server sends false; SCOUT_FAST_PAGES=0 turns it off too): a card on screen is read
-     before it is tapped. A copy is used for as long as the board itself is kept (BOARD_KEEP), and only while its row is the row it was
-     read for: line, prices, side, chances, letter, stake, projection, hold. A row that changed drops the copy and the card reads again. */
-  const cardsReady = () => window.scoutFast === true && !TOKEN && !SESSION.ended && !SESSION.changed && R.me?.features?.cards_ready !== false && !!window.ScoutV3?.cards;
-  const rowSig = (r) => JSON.stringify([r.offer.line, r.offer.revision, r.offer.moved_from, r.offer.over, r.offer.under, r.state, r.event.start_utc, r.event.status, r.slip_ok,
-    Object.entries(r.scout).filter(([f]) => f !== "forecast_at").sort(([a], [b]) => (a < b ? -1 : 1))]);
-  const SHOWN = ["side", "p_side", "p_over", "p_under", "grade", "units", "projection", "hold"];
-  const sameShown = (a, b) => a.offer.line === b.offer.line && SHOWN.every((f) => JSON.stringify(a.scout[f] ?? null) === JSON.stringify(b.scout[f] ?? null));
   function cachedResearch(rec, k = researchKey(rec)) {
     const had = R.lines[k], age = had && Date.now() - had.at;
     return had && age >= 0 && age < (had.early && cardsReady() ? BOARD_KEEP : 15000) && researchKey(had.doc.record) === k
@@ -2272,11 +2272,11 @@
     mountShell();
     (PAGE === "cs2" ? hookCs2 : PAGE === "lol" ? hookLol : hookSports)();     /* on before the first await: a draw in the meantime is not missed */
     try { R.me = await api("me"); } catch (e) { R.me = null; }
-    window.scoutCardsReady = !!R.me && R.me.features?.cards_ready !== false;      /* cards-1222: the card files follow the same switch */
     if (!R.me) { $("u-tray-btn").hidden = true; window.scoutClassicMount?.(); window.scoutBootDone?.(); return; }        /* not a member the API knows: the page stays as it is */
     /* ns-member-1: a hidden new sport (WNBA ... CoD) is named only when the server sends it (its SCOUT_NEWSPORT_MEMBER_<SPORT> switch is
        on and its snapshot is current); never a key the page already has */
     registerSports(R.me);
+    window.scoutCardsReady = R.me.features?.cards_ready !== false;      /* cards-1222: the card files follow the same switch */
     try {
       await window.scoutStylesReady;
       const hub = await import("/upgrade/hub.js");
