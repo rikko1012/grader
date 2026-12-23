@@ -776,6 +776,13 @@ def test_a_reading_that_is_no_better_never_ends_what_the_owner_knows(watch):
     watch.broken, n = _cs2(0, 0), len(watch.told())
     assert watch.look(8)["cs2_underdog"].level == "wrong" and len(watch.told()) == n
     ends("cs2_underdog")
+    # one app's old CS2 list, and then a fresh one without a line at the end of a day
+    watch.broken = lambda f, now, at=watch.now: (_cs2(240, 220)(f, now), OLD["cs2_underdog"](f, now, now - at + 2 * H))
+    watch.look(3)
+    assert watch.told()[-1][:2] == ("wrong", "cs2_underdog")
+    watch.broken = _cs2(0, 0)
+    goes_on("cs2_underdog")
+    ends("cs2_underdog")
     # old grades, and then none at all
     watch.broken = lambda f, now, at=watch.now: OLD["cs2_grades"](f, now, now - at + 4 * H)
     watch.look(4)
@@ -783,6 +790,19 @@ def test_a_reading_that_is_no_better_never_ends_what_the_owner_knows(watch):
     watch.broken = lambda f, now: stage(f, "grading_backlog").update(oldest_grade_age_s=None, graded=0)
     goes_on("cs2_grades")
     ends("cs2_grades")
+
+
+def test_a_warning_without_one_good_read_ends_nothing(watch):
+    """A feed that never worked since the watch began has no age. Its check may go from failed to a warning without a single read."""
+    never = lambda state: lambda f, now: stage(f, "feed_underdog").update(age_s=None, lines=None, state=state)      # noqa: E731
+    watch.broken = never("fail")
+    watch.look(H // LOOK)
+    assert [(k, i) for k, i, _ in watch.told()] == [("wrong", "cs2_underdog")]
+    watch.broken = never("warn")
+    assert watch.look(8)["cs2_underdog"].level == "look" and len(watch.told()) == 1 and "cs2_underdog" in sw.state()["open"]
+    watch.broken = None
+    watch.look(8)
+    assert [k for k, _, _ in watch.told()] == ["wrong", "over"]
 
 
 def test_one_app_that_is_off_does_not_silence_the_other(watch):

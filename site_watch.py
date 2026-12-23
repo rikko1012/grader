@@ -397,7 +397,7 @@ def read_checks(doc, mem, now, up_s):
         elif up_s < GRACE_S or c.get("starting"):
             out[rid] = Seen("unknown", None, "No good read seen yet")
         else:                                           # a warning without an age (e.g. "no Underdog read in 15 minutes") is no more than that
-            out[rid] = Seen("look" if c.get("state") == "warn" or not BY_ID[rid].wrong_s else "wrong", None, "No good read since the restart")
+            out[rid] = Seen("look" if c.get("state") == "warn" or not BY_ID[rid].wrong_s else "wrong", None, "No good read since the restart", still=True)
     sizes, first = {rid: _num(_d(checks.get(STAGE[rid])).get("lines")) for rid in ("cs2_underdog", "cs2_prizepicks")}, mem.setdefault("first", {})
     gone = {rid: _emptied(mem, rid, size, at, MIN_LINES) for rid, size in sizes.items()}
     one, other = gone.values()                          # both known to be empty, and since the same moment
