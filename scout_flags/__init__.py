@@ -142,7 +142,7 @@ SWITCHES = (
     Switch("SPORTS_RESULTS_KEEP", _S, "Results: the public file stays while nothing it is made of changed (at most 3 hours)."),
     Switch("SPORTS_WITHOUT_KEPT", _S, "Sheets: who played and who was on which team is kept between builds, only new rows are read."),
     Switch("SPORTS_SCHED_TABLE", _S, "Jobs keep their due times over a restart instead of all starting again."),
-    Switch("SPORTS_SCHED_BOARD_TURN", _S, "Imports leave a waiting NBA / NFL board build its memory; a build is due again when a read ends during it."),
+    Switch("SPORTS_SCHED_BOARD_TURN", _S, "History and import jobs leave a waiting NBA / NFL board build its memory, at most 5 minutes each."),
     Switch("SPORTS_AUDIT1215_ROSTER", _S, "A team whose roster read failed keeps its last saved roster.", RENDER, "offers"),
     Switch("SPORTS_AUDIT1215_PP_COMPLETE", _S, "PrizePicks lines are removed only after a complete read.", RENDER, "offers"),
     Switch("SPORTS_UD_COMPLETE_1215", _S, "Underdog lines are removed only after a complete read.", RENDER, "offers"),

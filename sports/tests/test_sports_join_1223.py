@@ -4,15 +4,12 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
-import pytest
-
 from sports import adapters, board_keep, config, event_marks, results_public as rp, scheduler, snapshots, store, without, worker
 from sports.model import forward_slate
 from sports.tests import helpers as h
 from sports.tests import sched_sim as sim
 from sports.tests.test_board_keep_1223 import clock  # noqa: F401
 from sports.tests.test_results_cache_1210 import season  # noqa: F401
-from sports.tests.test_sched_sweep_1212 import mini  # noqa: F401
 
 E1, E2 = "nba:espn:1", "nba:espn:2"
 
@@ -133,27 +130,6 @@ def test_a_sportsbook_price_does_not_start_a_board_build_again(clock, tmp_path, 
     monkeypatch.setattr(snapshots.forecast_detail, "enrich", during)
     snapshots.build(con, "nba", base=tmp_path / "b")
     assert len(calls) == 1
-
-
-@pytest.mark.parametrize("on", ["1", "0"])
-def test_a_read_that_ends_during_a_build_brings_the_next_build_at_once(mini, on):  # noqa: F811
-    m = mini(scheduler, {"ui-snapshots-nba", "ingest-nba"}, {"ui-snapshots-nba": 20, "ingest-nba": 5000},
-             flags={"SPORTS_SCHED_BOARD_TURN": on})
-    t = m.clock[0]
-    scheduler.JOBS["ingest-nba"]["next_start"] = t + 1e6
-    scheduler.JOBS["ui-snapshots-nba"]["next_start"] = t
-    m.run_until(2)
-    began = scheduler.JOBS["ui-snapshots-nba"]["last_start"]
-    assert "ui-snapshots-nba" in m.sch.running
-    m.sch.running["ingest-nba"] = (sim.FakeChild(m.clock, 5), m.clock[0])
-    m.run_until(50)
-    again = scheduler.JOBS["ui-snapshots-nba"]["last_start"]
-    if on == "0":
-        assert again == began                            # its own minute
-        return
-    assert 20 <= again - began <= 23
-    m.run_until(75)                                      # nothing was read during the second one: the ordinary minute
-    assert scheduler.JOBS["ui-snapshots-nba"]["last_start"] == again
 
 
 # ------------------------------------------------------------------------------------------------------- the night again
