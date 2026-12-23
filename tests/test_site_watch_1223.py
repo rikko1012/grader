@@ -614,6 +614,18 @@ def test_a_worker_that_runs_but_makes_no_grades_is_ended_later(watch, lol):
     assert len(lol.tries) == 1 and repairs_logged()[0].startswith("LoL worker was running, but its grades were not being refreshed")
 
 
+def test_a_worker_that_waits_for_free_memory_is_left_alone(watch, lol, tmp_path):
+    from pathlib import Path
+    assert '"room": ROOM' in Path(sw.__file__).with_name("lol").joinpath("center", "worker.py").read_text(encoding="utf-8")
+    watch.broken = lambda f, now: _stage_old("lol_forecasts")(f, now, now - T0)
+    (tmp_path / "status.json").write_text(json.dumps({"room": {"waited": 3, "since": "2026-12-23T17:30:00Z"}}), encoding="utf-8")
+    watch.look(2 * H // LOOK + 4)
+    assert lol.tries == [] and "waits until the server has memory free" in repairs_logged()[0]
+    (tmp_path / "status.json").write_text(json.dumps({"room": {"waited": 3, "since": None}}), encoding="utf-8")
+    watch.look(H // LOOK + 1)
+    assert len(lol.tries) == 1, "not waiting any more, and still no grades"
+
+
 def test_the_message_waits_for_the_repair_and_comes_when_it_did_not_help(watch, lol):
     old = watch.broken
     watch.broken = lambda f, now: (old(f, now), _stage_old("lol_forecasts")(f, now, now - T0))

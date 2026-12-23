@@ -743,6 +743,8 @@ def repair(srv, rid, why):
         sup, report = _worker(srv, rid)
         if why == "silent" and report.exists() and time.time() - report.stat().st_mtime < SILENT_S:
             return f"{name}: reported again just before the repair, so nothing was done"
+        if why == "idle" and _d(_d(_quiet(lambda: json.loads(report.read_text(encoding="utf-8")))).get("room")).get("since"):
+            return f"{name}: waits until the server has memory free (lol/center/worker.room), so nothing was done"      # a fresh one would need more
         ended = end_worker(sup.get("proc"))
         return f"{name} {WHY[why]}: " + ("ended, and a fresh one starts by itself" if ended else "it was no longer running")
     if rid == "cs2_results":
