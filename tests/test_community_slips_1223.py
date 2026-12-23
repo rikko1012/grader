@@ -487,6 +487,23 @@ def test_a_slip_taken_away_stays_away_when_its_author_deletes_it_and_shares_the_
     assert say(fx, "delete", "u3", slip=b)[0] == 200 and db(fx, "SELECT * FROM kept_away") == []         # an ended marker is not stored for ever
 
 
+@pytest.mark.parametrize("odd", [["spam"], {"a": 1}, [], None, True, 7, 1e300, "", "\ud800", "\udc00abc", "a\x00b", "x" * 300, "' OR 1=1 --"])
+def test_an_odd_value_gets_a_clean_refusal_and_changes_nothing(fx, odd):
+    a, ls = share(fx), legs(fx, *PAIR)
+    rows = db(fx, "SELECT * FROM slips")
+    st, out = say(fx, "report", "u2", slip=a, reason=odd)
+    assert (st, out) == (400, {"error": "reason", "message": "Choose a reason."})
+    for action, user in (("report", "u2"), ("like", "u2"), ("hide_member", "u2"), ("delete", "u1"), ("remove", "owner"), ("restore", "owner")):
+        st, out = say(fx, action, user, slip=odd, reason="spam")
+        assert (st, out) == (404, {"error": "gone", "message": "This slip is no longer shared."}), action
+    assert say(fx, odd, slip=a)[0] == 400                                                   # the action itself
+    for body in ({"legs": odd}, {"legs": [odd, odd]}, {"legs": [dict(ls[0], id=odd), ls[1]]}, {"legs": [dict(ls[0], side=odd), ls[1]]},
+                 {"legs": [dict(ls[0], sport=odd), ls[1]]}, {"legs": [dict(ls[0], app=odd), ls[1]]}):
+        assert say(fx, "preview", **body)[0] == 400 and say(fx, "share", **body)[0] == 400, body
+    assert say(fx, "share", "u2", legs=ls, proof=odd)[0] == 409
+    assert db(fx, "SELECT * FROM slips") == rows and db(fx, "SELECT COUNT(*) FROM reports") == [(0,)] and ids(feed(fx, "u2")) == [a]
+
+
 def test_a_slip_nobody_took_away_can_be_deleted_and_shared_again(fx):
     a = share(fx)
     assert say(fx, "delete", slip=a)[0] == 200 and db(fx, "SELECT * FROM kept_away") == [] and share(fx) != a

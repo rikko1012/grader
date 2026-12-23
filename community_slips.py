@@ -930,9 +930,12 @@ def _share(a, d):
 AWAY = {"reports": "This slip is hidden after reports and cannot be shared again.", "owner": "This slip was removed by the owner and cannot be shared again."}
 
 
+_SLIP_ID = re.compile("[a-z0-9]{1,24}")            # as _share makes them; broken Unicode never reaches the database
+
+
 def _slip(con, d):
     sid = d.get("slip")
-    row = con.execute("SELECT id, member, state, cleared, same, last_lock FROM slips WHERE id = ?", (sid,)).fetchone() if isinstance(sid, str) and len(sid) <= 24 else None
+    row = con.execute("SELECT id, member, state, cleared, same, last_lock FROM slips WHERE id = ?", (sid,)).fetchone() if isinstance(sid, str) and _SLIP_ID.fullmatch(sid) else None
     if row is None:
         raise Refused(404, "This slip is no longer shared.", "gone")
     return row
@@ -962,7 +965,7 @@ def _like(a, d):
 
 def _report(a, d):
     reason, now = d.get("reason"), time.time()
-    if reason not in dict(REASONS):
+    if not isinstance(reason, str) or reason not in dict(REASONS):
         raise Refused(400, "Choose a reason.", "reason")
     with _writer(a.st) as con:
         row = _slip(con, d)
