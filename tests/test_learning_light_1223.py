@@ -270,3 +270,63 @@ def test_live_tables_are_renewed_before_anything_heavy(live, monkeypatch):
     live.run(NOW)
     live.run(NOW + timedelta(minutes=15))
     assert order[0] == "cm" and order.count("cm") == 2
+
+
+def batches_of(w):
+    a, b = [p for p in w.picks if p["status"] == "settled"][:2]
+    legs = [{"player": p["player"], "nick": p["player"], "prop": p["prop"], "scope": p.get("scope", "12"), "match_slug": p["match_slug"],
+             "line": p["line"], "side": "More", "p": .6} for p in (a, b)]
+    return [{"batch_id": "B1", "created_at": iso(T0), "slips": [{"kind": "diversified", "n": 2, "legs": legs}]}]
+
+
+@pytest.mark.parametrize("paused", [False, True])
+def test_slip_legs_are_recorded_as_before_also_while_learning_is_paused(tmp_path, monkeypatch, paused):
+    """The slip step now runs before the picks are let go: the same legs, the same card, once."""
+    w = world(5, 12)
+    w.batches = batches_of(w)
+    db = str(tmp_path / "learning.db")
+    if paused:
+        monkeypatch.setattr(learning, "faults", lambda *a: [{"code": "test", "detail": "x"}])
+    first = cycle(w, db, NOW)
+    again = cycle(w, db, NOW + timedelta(minutes=15))
+    con = learning.connect(db)
+    rows = [dict(r) for r in con.execute("SELECT * FROM slip_legs")]
+    n = len(rows)
+    assert n and first["slip_legs_added"] == n and again["slip_legs_added"] == 0
+    assert learning._meta(con, "slips")["kinds"][0]["kind"] == "diversified"
+    assert bool(learning._meta(con, "paused")) == paused and ("ingest" in first) != paused
+    con.close()
+
+
+def test_the_picks_are_gone_before_the_scorecards_and_the_ledger_is_read_once(live, monkeypatch):
+    import gc
+    import weakref
+
+    class Picks(list):
+        pass
+    refs, seen, reads = [], [], []
+    real_read, real_card, real_rows, real_review = learning.read_picklog, learning.scorecard, learning.latest_rows, learning.review_step
+
+    def read(*a, **k):
+        picks, fr = real_read(*a, **k)
+        picks = Picks(picks)
+        refs.append(weakref.ref(picks))
+        return picks, fr
+
+    def card(*a, **k):
+        gc.collect()
+        seen.append([r() is None for r in refs])
+        return real_card(*a, **k)
+
+    def review(*a, **k):
+        n = len(reads)
+        out = real_review(*a, **k)
+        reads.append(("review", len(reads) - n))
+        return out
+    monkeypatch.setattr(learning, "read_picklog", read)
+    monkeypatch.setattr(learning, "scorecard", card)
+    monkeypatch.setattr(learning, "latest_rows", lambda *a, **k: reads.append("rows") or real_rows(*a, **k))
+    monkeypatch.setattr(learning, "review_step", review)
+    live.run(NOW)
+    assert seen and all(seen[0])
+    assert ("review", 1) in reads                              # one read for all challengers, not one each

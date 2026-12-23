@@ -201,7 +201,7 @@ def match(r,f,watch,rows,now,differences=None):
             if (_market_key(r),r['offer']['platform'],r['offer']['line']) not in differences:return False
         text=' '.join(str(x or '') for x in (r['player']['name'],r['player'].get('team'),r['event'].get('label'),r['market']['stat_label']))
         return str(f.get('q') or '').lower() in text.lower()
-    except (KeyError,TypeError,ValueError):return False
+    except (KeyError,TypeError,ValueError,AttributeError):return False   # a row without a start time stopped every alert
 
 
 ALERTS_PATH='/?#/alerts'
@@ -276,7 +276,9 @@ def _scan(db,root,sub,state_for,rows,now,differences,write):
     return notices,sent>=daily_cap()
 
 
-def tick(root,state_for,rows,access,send=deliver,now=None,after=''):
+def tick(root,state_for,rows,access,send=deliver,now=None,after='',sports=None):
+    """sports: the sports `rows` were read for (None = all). Somebody who subscribed to another one since then waits for the next tick:
+    a baseline written without that board would make its every line a new match a minute later."""
     now=time.time() if now is None else now
     differences=_different_lines(rows)
     stats={'scanned':0,'queued':0,'capped':0,'cursor':''}
@@ -287,6 +289,7 @@ def tick(root,state_for,rows,access,send=deliver,now=None,after=''):
         db.commit()
         for sub in subs:
             m=sub['member']; stats['scanned']+=1; stats['cursor']=m
+            if sports is not None and not set(json.loads(sub['sports']))<=sports:continue
             if not access(sub['destination']):continue
             notices,capped=_scan(db,root,sub,state_for,rows,now,differences,True)
             db.commit()
@@ -438,8 +441,9 @@ def start(srv):
             cursor=''
             while configured():
                 try:
-                    rows=live_rows(srv,wanted_sports(api.data_dir()) if slim_on() else None)
-                    result=tick(api.data_dir(),api.store().get_state,rows,whop_auth.has_access,after=cursor)
+                    sports=wanted_sports(api.data_dir()) if slim_on() else None
+                    rows=live_rows(srv,sports)
+                    result=tick(api.data_dir(),api.store().get_state,rows,whop_auth.has_access,after=cursor,sports=sports)
                     del rows                          # nothing is held until the next minute
                     cursor=result['cursor'] if result['scanned']==100 else ''
                     _STATUS.update(state='running',checked_at=time.time(),**result)
