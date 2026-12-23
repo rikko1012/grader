@@ -397,3 +397,37 @@ def test_advice_never_calls_a_line_with_a_smaller_chance_a_replacement(ap):
     assert "replacement" not in sq.advise([dict(mine_, shown=.95)], {}, pool)[0]
     assert sq.advise([dict(mine_, shown=.20)], {}, pool)[0]["replacement"]["key"] == pool[0]["key"]
     assert sq.advise([mine_], {}, pool)[0]["replacement"]["key"] == pool[0]["key"]          # a leg nobody graded: as before
+
+
+# ---------------------------------------------------------------------------------------------------------------- CS2 and LoL
+def test_a_cs2_line_without_a_pick_in_the_log_is_a_pick_without_a_result(ap):
+    for x in ap.rows:
+        if x["nick"] == "vargo" and x["book"] == "underdog":
+            x.update(state="SCOUT", side=None, p=None, grade=None, model_grade=None, units=0.0, model_outcomes=None)
+    fresh()
+    workspace_api.reset()
+    grade_every.reset()
+    r = next(x for x in get(ap, "board")[1]["records"] if x["player"]["name"] == "vargo" and x["offer"]["platform"] == "underdog")
+    s = r["scout"]
+    assert s.get("ap") and s["units"] > 0, s
+    got = one(ap, r)
+    assert got["ok"], got["problems"]
+    assert got["current"]["no_result"] == et.NO_LOG and got["current"]["shown"]["grade"] == s["grade"] and got["current"]["shown"]["units"] == s["units"]
+    assert [p["code"] for p in one(ap, r, shown_units=9)["problems"]] == ["display_mismatch"]
+    rid = tracked(ap, wire(r))
+    v = next(x for x in mine(ap)["receipts"] if x["id"] == rid)
+    assert (v["grade"], v["units"], v["displayed_p"]) == (s["grade"], s["units"], s["p_side"]) and v["no_result"] == et.NO_LOG
+    assert v["model_version"] == grade_every.VERSION and v["every"]["settles"] is False
+    with contextlib.closing(sqlite3.connect(workspace_api.store().path)) as con:
+        assert con.execute("SELECT COUNT(*) FROM pick_watch WHERE pick_id < 0").fetchone()[0] == 0
+    workspace_api.store().settle_once()
+    assert next(x for x in mine(ap)["receipts"] if x["id"] == rid)["status"] == "pending"
+
+
+def test_lol_lines_keep_the_facts_their_own_check_found_and_print_the_boards_numbers(ap):
+    rows = [r for r in get(ap, "board?sport=lol")[1]["records"] if r["scout"].get("ga") and r["offer"]["platform"] in ("prizepicks", "underdog")]
+    assert rows
+    for r in rows:
+        got, s = one(ap, r), r["scout"]
+        assert got["current"]["shown"]["units"] == s["units"] and got["current"]["shown"]["grade"] == s["grade"], got
+        assert not {p["code"] for p in got["problems"]} & {"display_mismatch", "chance_withheld", "not_gradable", "no_forecast"}, got["problems"]

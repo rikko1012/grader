@@ -426,7 +426,9 @@ class Store:
                              r["match_key"], r["nick"], r["prop"], r["scope"], r.get("start_utc"), r.get("model_version"), int(bool(r.get("scratch"))),
                              json.dumps(r["payload"], separators=(",", ":")), r.get("settle_key")))
                 # a pick the settler had finished with is read again, so this new receipt cannot wait behind an old mark
-                if r["sport"] == "cs2":
+                if r["sport"] == "cs2" and (r["pick_id"] or 0) < 0:
+                    pass                                   # et-1: no pick in the log, so nothing is watched
+                elif r["sport"] == "cs2":
                     con.execute("INSERT INTO pick_watch(pick_id, mark, active, last_tracked) VALUES(?, NULL, 1, ?) ON CONFLICT(pick_id) DO UPDATE SET "
                                 "last_tracked = excluded.last_tracked, mark = CASE WHEN pick_watch.active = 1 THEN pick_watch.mark END, active = 1",
                                 (r["pick_id"], r["tracked_at"]))

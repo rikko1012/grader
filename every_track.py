@@ -38,6 +38,8 @@ STARTERS = {("mlb", None): ("pitcher_strikeouts", "pitcher_outs", "earned_runs",
 _STAT = re.compile(r"^[a-z0-9_]{1,60}$")
 PAIR = "Two-player lines are not scored in My picks."
 UNMATCHED = "No box score carries this line, so My picks cannot score it."
+NO_LOG = "Grader saved no forecast of its own for this line, so My picks cannot score it."
+NO_LOG_PICK = -1
 SOCCER_HALF = "No box score splits soccer halves, so My picks cannot score this line."
 STARTER = "The app publishes no rule for a pitcher or goalie who does not start, so My picks cannot score this line."
 EXTRA_TIME = "Extra time counts on this line and the box score does not carry it, so My picks cannot score it."
@@ -337,11 +339,13 @@ def mark_of(sc, settle=None, own=None):
 
 # ------------------------------------------------------------------------------------------------------------------- CS2, LoL, Dota 2
 _OURS = ("display_mismatch", "chance_withheld", "not_gradable", "side")     # what the sport's check says about its own chance or side
+NO_PICK = ("no_forecast", "forecast_mismatch")
 
 
 def esport(srv, leg, res):
     """The sport's own answer with the board's grade, chance and stake on a line this layer graded. Every fact it found stays (moved,
-    started, stale, a forecast still being saved); a line with no saved forecast is refused on CS2 only, whose results are the pick log's."""
+    started, stale, a forecast still being saved). A line with no saved forecast (CS2: no pick of this very line in the pick log) is a
+    pick without a result, and says so."""
     sport, side, x = leg["sport"], leg["side"], res.get("_x")
     if not on() or x is None or not isinstance(res.get("current"), dict):
         return res
@@ -358,16 +362,17 @@ def esport(srv, leg, res):
     view, layer = shown(rec, side), bool(rec["scout"].get("ap"))
     if not layer:                                             # the model's own letter: its own check stands, the slip prints the stake too
         return dict(res, current=dict(res["current"], shown=view), _shown=rec)
-    drop = _OURS + (() if sport == "cs2" else ("no_forecast",))
-    problems = [p for p in res["problems"] if p["code"] not in drop]
+    if sport == "cs2" and any(p["code"] in NO_PICK for p in res["problems"]):
+        fid = None
+    problems = [p for p in res["problems"] if p["code"] not in _OURS + NO_PICK]
     if not (rec["offer"].get(side) or {}).get("offered"):
         problems.append(wa._pr(1, "side", f"{wa.SIDE_WORD[side]} is not offered on {rec['offer'].get('platform_label')}."))
     if view["p"] is None or _changed(leg, view):
         problems.append(wa._pr(2, "display_mismatch", _now_text(view, side), swap=True))
     o = rec["offer"]
-    settle = {"kind": "forecast" if fid else None, "ref": None, "forecast_id": fid or NO_ID, "why": None if fid else UNMATCHED,
+    settle = {"kind": "forecast" if fid else None, "ref": None, "forecast_id": fid or NO_ID, "why": None if fid else NO_LOG,
               "key": f"every|none|{sport}|{o['platform']}|{o['offer_id']}|{side}|{o['line']}"}
-    now = dict(res["current"], shown=view, scout_side=view["side"], p_side=view["p"], **({} if fid else {"no_result": UNMATCHED}))
+    now = dict(res["current"], shown=view, scout_side=view["side"], p_side=view["p"], **({} if fid else {"no_result": NO_LOG}))
     ev = dict(res["_ev"], on_side=side == view["side"], p=None if sport == "cs2" else view["p"])
     return dict(res, ok=not problems, problems=problems, current=now, _ev=ev, _shown=rec, _settle=settle)
 
@@ -377,7 +382,8 @@ def esport_fields(own, leg, res, e):
     layer's mark are written over them. No saved forecast = the record alone, with no result to read."""
     rec, s = res["_shown"], res.get("_settle")
     if s is not None and not s["kind"]:
-        return receipt_fields(rec, leg, dict(res, _every=s), e)
+        # the store wants a pick number on every CS2 receipt; NO_LOG_PICK is no pick's number, so nothing is ever read for it
+        return dict(receipt_fields(rec, leg, dict(res, _every=s), e), **({"pick_id": NO_LOG_PICK} if rec["sport"] == "cs2" else {}))
     f, sc, now = own(), rec["scout"], res["current"]["shown"]
     layer, was = bool(sc.get("ap")), f["payload"]
     extra = {"every": mark_of(sc, None, f.get("model_version"))}
