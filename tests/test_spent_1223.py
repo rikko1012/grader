@@ -125,14 +125,15 @@ def test_time_limited_copies_leave_when_their_time_is_up(kept, monkeypatch):
     assert workspace_ev._LEGS and workspace_ev._FAIR and sq.CACHE and card_books._IDX and card_books._TAIL
     for at in (51, 51 + spent.HOLD_S):
         spent.sweep(kept.srv, T + at)
-    assert not workspace_ev._LEGS and not workspace_ev._FAIR and not sq.CACHE
+    assert not workspace_ev._LEGS and not workspace_ev._FAIR
+    assert sq.CACHE                                      # its first row ended a second ago: the others still go onto the next board
     assert card_books._IDX and card_books._TAIL          # the card's index is served for 5 minutes, its price rows for one
     for at in (80, 80 + spent.HOLD_S):
         spent.sweep(kept.srv, T + at)
     assert not card_books._TAIL and card_books._IDX
     for at in (card_books.READY_S + 1, card_books.READY_S + 1 + spent.HOLD_S):
         spent.sweep(kept.srv, T + at)
-    assert not card_books._IDX
+    assert not card_books._IDX and not sq.CACHE
 
 
 def test_a_tab_whose_answer_left_the_store_keeps_its_feed_state_only(kept):
