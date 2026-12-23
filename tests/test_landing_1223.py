@@ -188,6 +188,22 @@ def test_auto_build_shows_no_pick_it_no_longer_takes(on):
     assert ".ab-b[data-b=top]{" in whole and "[data-b=corr]" not in whole and "whose kills both tend" not in whole
 
 
+def test_two_picks_on_a_slip_never_carry_the_same_label(on, monkeypatch):
+    """Three CS2 players of three matches read as both sides of one line while all three said "CS2 player"."""
+    def slips():
+        panels = re.findall(r'(?s)<div class="ab-p" id="ab-p-(\w+)".*?(?=<div class="ab-p"|$)', part(home(on), "auto-build"))
+        whole = re.split(r'<div class="ab-p" id="ab-p-', part(home(on), "auto-build"))[1:]
+        return {i: re.findall(r'(?s)<li class="leg".*?<p><b>([^<]+)', x) for i, x in zip(panels, whole) if 'class="leg"' in x}
+    got = slips()
+    assert got["soon"] == ["CS2 player, match 1", "CS2 player, match 2", "CS2 player, match 3"]
+    assert got["top"][:2] == ["Power forward, game 1", "Power forward, game 2"] and set(got) == {"top", "around", "soon", "mixed"}
+    for i, said in got.items():
+        assert len(said) == 3 == len(set(said)), i
+    assert not re.search(r", (?:game|match) \d", " ".join(got["around"] + got["mixed"]))       # one of a kind needs no number
+    monkeypatch.setenv(landing_1223.NAMES, "1")
+    assert not re.search(r", (?:game|match) \d", " ".join(x for v in slips().values() for x in v))
+
+
 def test_without_the_tours_slip_starting_soon_is_left_out(on, monkeypatch, tmp_path):
     monkeypatch.setattr(landing_1223, "SOON", tmp_path / "none")
     s = home(on)

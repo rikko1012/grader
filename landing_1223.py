@@ -136,9 +136,11 @@ def _card(r):
 def _slip(b):
     if not b.get("legs"):
         return b
-    legs = []
-    for x in b["legs"]:
-        name, mark = _who(x)
+    who, legs = [_who(x) for x in b["legs"]], []
+    said, games = [name for name, _mark in who], list(dict.fromkeys(x["match"] for x in b["legs"]))
+    for x, (name, mark) in zip(b["legs"], who):
+        if said.count(name) > 1:                                        # two picks under one label are two players: the slip says of which game
+            name += f", {'match' if x['sport'] == 'cs2' else 'game'} {games.index(x['match']) + 1}"
         legs.append({**x, "name": name, "mark": mark, "team": ""})
     return {**b, "legs": legs, "on": "one app", **({"pick": " ".join(b["pick"].split()[-3:])} if "anchor" in b else {})}
 
