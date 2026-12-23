@@ -878,7 +878,7 @@
      const t=period==='l15'?ctx.trend(r).l15:ctx.tally(r)[period], p=meta(r)[period];
      if(p==null)return '—';
      const sd=meta(r).side;
-     return '<span class="rx-rate" data-tone="'+(p>=.60?'high':p<.40?'low':'mid')+'" title="'+t[sd]+' of '+t.n+' · '+(t.push??(t.n-t.over-t.under))+' pushes">'+pct(p,0)+'<small>'+t[sd]+'/'+t.n+'</small><i style="--p:'+Math.round(100*p)+'%;width:'+Math.round(100*p)+'%"></i></span>';
+     return '<span class="rx-rate" data-tone="'+(p>=.60?'high':p<.40?'low':'mid')+'" title="'+t[sd]+' of '+t.n+' · '+(t.push??(t.n-t.over-t.under))+' pushes">'+pct(p,0)+'<small>'+t[sd]+'/'+t.n+'</small><i style="width:'+Math.round(100*p)+'%"></i></span>';
    }
    function formModel(r,m){
      const g=M.grade(r,m.side,currentTime), st=stakeNote(r);
@@ -1007,20 +1007,16 @@
         const td=(cls,val)=>'<td'+(cls?' class="'+cls+'"':'')+'>'+val+'</td>';
         const mrTone=mr?(mr.rank/mr.total<=0.35?'high':mr.rank/mr.total>=0.7?'low':'mid'):'';
         const mrHtml=mr?'<span class="rx-rank" data-tone="'+mrTone+'" title="'+e('Ranked #'+mr.rank+' of '+mr.total+' players in this match by '+mr.basis+(mr.share!=null?' · '+mr.share+'% of team total':''))+'"><b>#'+mr.rank+' / '+mr.total+'</b>'+(mr.share!=null?'<small>'+mr.share+'% team</small>':'<small>in match</small>')+'<i style="width:'+mr.pct+'%"></i></span>':'—';
-        // cards-1223: on a phone the first four cells are the board card's own (upgrade-hub.js formCard), and a gap is green when it is on the Grader's side
-        const wins=formWindows.map(x=>rate(r,x));
-        const lead=env.formCard?.(r,{windows:wins.filter(x=>x!=='—').length,trend:[m.avg,m.diff,m.pct].filter(x=>x!=null).length+(m.streak?1:0),
-          context:[m.team,m.versus].filter(x=>x!=null).length+(rank?1:0)+(mr?1:0),fair:m.book!=null}), tone=x=>sign(lead&&s==='under'?-x:x);
-        return '<tr class="'+state+(lead?' '+lead.cls:'')+'"'+gAttr+(lead?lead.attrs:'')+'>'+(lead?lead.cells:'<td>'+player(r)+'</td><td>'+prop(r)+'</td><td>'+button('open',text(name+' '+line,r.offer.platform_label,r.offer.platform),key(r))+'</td>'+
-        '<td>'+formModel(r,m)+'</td>')+
+        return '<tr class="'+state+'"'+gAttr+'><td>'+player(r)+'</td><td>'+prop(r)+'</td><td>'+button('open',text(name+' '+line,r.offer.platform_label,r.offer.platform),key(r))+'</td>'+
+        '<td>'+formModel(r,m)+'</td>'+
         td(m.book==null?'rx-empty-cell':'',m.book==null?'—':text(pct(m.book),m.be!=null?'BE '+pct(m.be):''))+
         td(m.team==null?'rx-empty-cell':'',pct(m.team))+
         td(m.avg==null?'rx-empty-cell':'',fix(m.avg))+
-        td((m.diff==null?'rx-empty-cell ':tone(m.diff)).trim(),plus(m.diff))+
-        td((m.pct==null?'rx-empty-cell ':tone(m.pct)).trim(),m.pct!=null?plus(m.pct)+'%':'—')+
+        td((m.diff==null?'rx-empty-cell ':sign(m.diff)).trim(),plus(m.diff))+
+        td((m.pct==null?'rx-empty-cell ':sign(m.pct)).trim(),m.pct!=null?plus(m.pct)+'%':'—')+
         td(!m.streak?'rx-empty-cell':'',m.streak?m.runSide+' ×'+m.streak:'—')+
-        wins.map(rv=>td(rv==='—'?'rx-empty-cell':'',rv)).join('')+
-        td((m.versus==null?'rx-empty-cell ':sign(m.versus)).trim(),m.versus!=null?plus(m.versus)+(lead?'':' pts'):'—')+
+        formWindows.map(x=>{const rv=rate(r,x);return td(rv==='—'?'rx-empty-cell':'',rv);}).join('')+
+        td((m.versus==null?'rx-empty-cell ':sign(m.versus)).trim(),m.versus!=null?plus(m.versus)+' pts':'—')+
         td(!rank?'rx-empty-cell':'',rank?text('#'+rank[6]+' / '+rank[7],fix(rank[2])+' per '+cats.unit):'—')+
         td(!mr?'rx-empty-cell':'',mrHtml)+'</tr>';
       }).join(''),'rx-form'))+'<p class="rx-foot">Fair is the offered side’s market estimate after removing the margin. BE is the break-even rate for the listed two-pick entry. Match rank shows where this player sits in this match’s stat distribution (by L10 average, else projection or line) and their share of their team’s listed players. The comparison excludes pushes. Runs stop at a push. Diff compares the last 10 available results to this line. Historical percentages include pushes in the sample.</p>';
@@ -1036,7 +1032,7 @@
      const q=r.offer[sd], offer=finite(q.ask)&&q.ask>0&&q.ask<1?fix(100*q.ask,1)+'¢ ask':
        finite(q.price)&&q.price>1?'Decimal '+fix(q.price,2):
        finite(q.payout)&&r.offer.platform==='underdog'?'Payout ×'+fix(q.payout,2):'';
-     return line+(offer?'<small>'+e(offer)+'</small>':'')+'<div class="rx-track">'+(g?'<b>'+e(g)+(stakeNote(r)?' · 0U':'')+'</b> ':'')+(p!=null?pct(p)+' model':offer?'':'Line only')+'</div>'+
+     return line+(offer?'<small>'+e(offer)+'</small>':'')+'<div class="rx-track">'+(g?'<b>'+e([g,stakeNote(r)].filter(Boolean).join(' · '))+'</b> ':'')+(p!=null?pct(p)+' model':offer?'':'Line only')+'</div>'+
        (edge!=null?'<small class="'+sign(edge)+'">'+plus(100*edge)+' pts vs BE</small>':'')+
        (cost!=null?'<small>'+pct(cost)+' BE'+(v?.ev!=null&&Math.abs(v.be-cost)<=.00051?' · '+plus(100*v.ev)+'% EV':'')+'</small>':'')+
        (category(r)==='standard'?'':'<small>'+e(kinds[category(r)])+'</small>');
@@ -1139,7 +1135,7 @@
      const r=x.r;
      return button('open',avatar(r,30)+'<span>'+text(r.player.name,[r.offer.platform_label||r.offer.platform,r.market.period_label||r.market.period].filter(Boolean).join(' · '),r.offer.platform)+'</span>'+
         '<strong>'+e(x.side==='under'?'Under':'Over')+' '+e(r.offer.line)+'<small>'+e(r.market.stat_label||r.market.stat)+'</small></strong>'+
-        '<b class="rx-grade-seal">'+e(x.letter)+(stakeNote(r)?'<small>0U</small>':'')+'</b>',key(r),'class="rx-leading-prop"');
+        '<b class="rx-grade-seal">'+e(x.letter)+(stakeNote(r)?'<small>'+e(stakeNote(r))+'</small>':'')+'</b>',key(r),'class="rx-leading-prop"');
    }
    function gameCard(k,rs,d,insight){
      const r=rs[0], ev=r.event,p=team(r),apps=[...new Map(rs.map(x=>[x.offer.platform,x.offer.platform_label||x.offer.platform])).entries()];
@@ -1290,7 +1286,8 @@
    try{slips=W.ScoutCommunity?.create({...env,root:area,icon,avatar,bookLogo,setMarkup,show,pane:()=>H.view==='games'?'games':pane});}catch(x){console.warn('Community slips could not open.');}
    if(slips){bar.dataset.community='';if(slips.opened)pane='community';}
    const showCount=n=>n>50?'≈'+Math.round(n/5)*5:String(n);
-   const stakeNote=r=>r?.scout?.units===0||r?.scout?.units_model===0||r?.scout?.no_stake?'0U':'';
+   /* the stake the board prints for the line (board.js stakeOf), so one line never shows two stakes */
+   const stakeNote=r=>{const u=W.ScoutV3?.stakeOf?.(r);return u!=null?u+'U':r?.scout?.units===0||r?.scout?.no_stake?'0U':'';};
    function crowdView(){
      request('community',90000);
      const d=data('community');
@@ -1480,7 +1477,7 @@
        const o=q.offer,k=key(q),sd=M.pick(q),grade=M.grade(q,sd,currentTime),val=M.chance(q,sd,currentTime),kind=category(q);
        const name=o.platform_label||display(o.platform);
        const tag=kind==='standard'?'':(M.kind(q)==='standard'?'Multiple lines':C.lineLabel?.(q)||kind);
-       const md=val!=null?(sd==='over'?'Over ':'Under ')+pct(val)+(grade?' · '+grade+(stakeNote(q)?' · 0U':''):''):'';
+       const md=val!=null?(sd==='over'?'Over ':'Under ')+pct(val)+(grade?' · '+grade+(stakeNote(q)?' · '+stakeNote(q):''):''):'';
        const checked=Date.parse(o.seen_at), recency=finite(checked)&&currentTime>=checked?stamp(o.seen_at):'';
        const sub=[tag,md,recency?'Checked '+recency:''].filter(Boolean).join(' · ');
        return button('open','<span>'+bookLogo(o.platform)+e(name)+'</span><b>'+e(o.line)+'</b><span>'+sideCell(q,'over')+'</span><span>'+sideCell(q,'under')+

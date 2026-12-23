@@ -98,6 +98,7 @@ class College:
 
     def __init__(self, sport, records, now):
         self.sport, self.games = sport, []           # [start, {side code: names}, {(name): [(row, lock)]}]
+        self.sides = {}                              # (match, a book's team name) -> its side: a book sends one name with every line
         events = {}
         for row, raw in records:
             try:
@@ -147,11 +148,14 @@ class College:
     def find(self, q):
         """-> [(a row of that player, lock, team)], one per board entry of the player; [] = not identified."""
         out, name, self.near = [], person(self.sport, q["player"]), False
-        for game in self.events:
+        for i, game in enumerate(self.events):
             if abs(game["start"] - q["start"]) > START_SKEW:
                 continue
             self.near = True
-            sides = [self._side(game, t) for t in q["teams"]]
+            for t in q["teams"]:
+                if (i, t) not in self.sides:
+                    self.sides[i, t] = self._side(game, t)
+            sides = [self.sides[i, t] for t in q["teams"]]
             if None in sides or sides[0] == sides[1]:
                 continue
             own = [(team, row, lock) for n, team, row, lock in game["rows"] if n == name]

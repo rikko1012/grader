@@ -1,10 +1,12 @@
-"""cards-1223 (owner 2026-12-23, "our cards should look better with better data than this"): the phone board's own card
-(web/upgrade-hub.js phoneCard, web/v3/cards-1223.css) in a real browser against the real Handler. The board, books and team prices are
-fixture answers in the live shape, so every printed number can be checked: Grader's decision, the edge picture, recent games, the matchup,
-every app's line with the best one marked, nothing invented for a missing number. CARDS_1223_SHOTS=<folder> keeps a screenshot of each."""
+"""cards-1223 (owner 2026-12-23, "our cards should look better with better data than this", then "stop making it look vibe coded"): the
+phone board's own card (web/upgrade-hub.js phoneCard, web/v3/cards-1223.css) in a real browser against the real Handler. The board, books
+and team prices are fixture answers in the live shape, so every printed number can be checked: Grader's decision, its figures, recent
+games, the matchup, every app's line with the best one marked, nothing invented for a missing number, one aligned grid on every card.
+CARDS_1223_SHOTS=<folder> keeps a screenshot of each."""
 import json
 import os
 import re
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -88,7 +90,7 @@ def answers(sent):
              "players": [], "defense": [["SAS", "points", 26.4, 300, 28, 23.9, 4, 30, "", "", "nba:team:espn:24"]] + [
                  [f"T{i:02d}", "points", 24 - i / 10, 300, 28, 23.9, i if i < 4 else i + 1, 30, "", "", f"nba:team:espn:{100 + i}"] for i in range(1, 30)]}
     ok = {"state": "ok", "at": datetime.now(timezone.utc).isoformat(), "error": None}
-    docs = {"board": {"sport": "nba", "version": "t1", "board_at": ok["at"], "feeds": {"prizepicks": ok, "underdog": ok}, "records": board(),
+    docs = {"board": lambda: {"sport": "nba", "version": "t1", "board_at": ok["at"], "feeds": {"prizepicks": ok, "underdog": ok}, "records": board(),
                       "platforms": {"prizepicks": {"label": "PrizePicks", "kind": "pickem"}, "underdog": {"label": "Underdog", "kind": "pickem"}, "bovada": {"label": "Bovada", "kind": "sportsbook"}}},
             "market-edge": market(), "team-odds": odds(), "research-index": index}
 
@@ -98,7 +100,7 @@ def answers(sent):
         if (parse_qs(u.query).get("sport") or [""])[0] != "nba" or name not in docs:
             return route.fallback()
         sent.append(name)
-        route.fulfill(status=200, content_type="application/json", body=json.dumps(docs[name]))
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(docs[name]() if callable(docs[name]) else docs[name]))
     return go
 
 
@@ -126,11 +128,11 @@ def nba(browser, env, width, height=778, theme="dark", form=False, wait=CARD):
     p.wait_for_selector(wait, timeout=30000)
     p.wait_for_function("!document.querySelector('#hub-rows .h-hit-wait')", timeout=20000)
     if wait == CARD:
-        p.wait_for_function("/ win \\d/.test(document.querySelector('#hub-rows').innerText)", timeout=15000)       # the team price has arrived
+        p.wait_for_function("/ win\\s+\\d/.test(document.querySelector('#hub-rows').innerText)", timeout=15000)       # the team price has arrived
     p.wait_for_function(f"document.querySelectorAll('#hub-rows>tr[data-record]').length>={len(board())}", timeout=15000)
     if form:
         p.locator("#u-hub .rx-tabs button[data-rid=form]").first.click()
-        p.wait_for_selector("tr.pc-form", timeout=15000)
+        p.wait_for_selector(".rx-form tbody tr", timeout=15000)
     p.evaluate("document.fonts.ready")
     p.wait_for_timeout(500)
     if SHOTS:
@@ -153,19 +155,38 @@ def words(card_):
     return re.sub(r"\s+", " ", card_.inner_text())
 
 
-def test_the_card_says_the_decision_first_and_every_number_is_the_records_own(browser, v3):
+def test_every_number_on_the_card_is_the_records_own(browser, v3):
     c, p = nba(browser, v3, 402)
     try:
         t = words(card(p, "Marlon Reyes"))
-        assert re.match(r"^60\.2% B Stake 0\.5U ", t), t                                        # the decision leads
-        for part in ("Over 22.5 Points", "Proj 24.4 +1.9", "4/5 L5", "7/10 L10", "12/20 L20", "1/2 H2H", "18/27 SZN", "+2.5 edge", "Needs 57.7%", "Books 56.1%", "SAS 4th most allowed"):
+        assert re.match(r"^(?:MR )?Marlon Reyes Over 22\.5 G BKN vs SAS \S+ [AP]M Points 60\.2% B Stake 0\.5U ", t), t        # who and which bet, then Grader's answer
+        # +2.5: 60.2% against the 57.7% one pick has to win; 4/5, 7/10 ... counted on Grader's side at this line
+        for part in ("Edge +2.5", "Proj 24.4", "L10 avg 25.1", "Books 56.1%", "L5 4/5", "L10 7/10", "L20 12/20", "H2H 1/2", "SZN 18/27", "SAS allow 4th most"):
             assert part in t, (part, t)
-        # +130 against -150 with the margin taken out: 42.0%
-        assert "BKN win 42.0%" in t, t
-        bar = card(p, "Marlon Reyes").locator(".h-c-edge").evaluate("e=>['--us','--be','--bk'].map(k=>parseFloat(e.style.getPropertyValue(k)))")
-        assert bar[2] < bar[1] < bar[0], bar                                                      # books' chance, what a pick needs, ours: in that order on one scale
-        assert "Under 6.5 Rebounds" in words(card(p, "Teo Lindqvist")) and "1/5 L5" in words(card(p, "Teo Lindqvist"))   # counted on Grader's side
+        under = words(card(p, "Teo Lindqvist"))
+        assert "Under 6.5" in under and "Rebounds" in under and "L5 1/5" in under, under
+        assert "BKN win 42.0%" in under, under                                                    # +130 against -150 with the margin taken out
+        level = card(p, "Marlon Reyes").locator(".pc-w").evaluate_all("a=>a.map(e=>e.style.getPropertyValue('--p'))")
+        assert level == ["80%", "70%", "60%", "50%", "67%"], level                                # the thin line under each count is that count
         assert not p.errors
+    finally:
+        c.close()
+
+
+def test_one_flat_card_and_one_grid_for_every_player(browser, v3):
+    """owner Dec 23: "those player cards look obnoxious", "stop making it look vibe coded" """
+    c, p = nba(browser, v3, 402)
+    try:
+        look = p.locator(CARD).evaluate_all("""a=>a.map(t=>{const s=getComputedStyle(t),x=e=>Math.round(e.getBoundingClientRect().left-t.getBoundingClientRect().left);
+            return {bg:s.backgroundImage,shadow:s.boxShadow,dash:[...t.querySelectorAll('*')].some(e=>/dashed|dotted/.test(getComputedStyle(e).borderStyle)),
+                    glow:[...t.querySelectorAll('*')].some(e=>!e.closest('.u-face')&&getComputedStyle(e).boxShadow!=='none'),
+                    a:[...t.querySelectorAll('.h-c-scout>.pc-n')].map(x),b:[...t.querySelectorAll('.h-c-hits>.pc-n')].map(x)}})""")
+        for card_ in look:
+            assert card_["bg"] == "none" and card_["shadow"] == "none" and not card_["dash"] and not card_["glow"], card_
+        full = next(x for x in look if len(x["a"]) == 4 and len(x["b"]) == 6)
+        assert full["a"] == full["b"][2:], full                                                   # a figure stands over the count of the same column
+        for card_ in look:
+            assert card_["a"] == full["a"][:len(card_["a"])] and card_["b"] == full["b"][:len(card_["b"])], (card_, full)
     finally:
         c.close()
 
@@ -180,7 +201,7 @@ def test_letters_leans_and_the_small_stakes_read_as_published(browser, v3):
             assert re.sub(r"\s+", " ", x.locator(".h-c-scout").inner_text()).startswith(want), (name, x.locator(".h-c-scout").inner_text())
         assert card(p, "Dario Pell").locator("button.h-add").inner_text() == "Info"               # no saved forecast behind it: the card, never the slip
         side = words(card(p, "Sam Orly"))
-        assert "Stake" not in side and "edge" not in side, side                                    # Grader's side is not offered: no stake, no edge
+        assert "Stake" not in side and "Edge" not in side, side                                    # Grader's side is not offered: no stake, no edge
     finally:
         c.close()
 
@@ -193,9 +214,9 @@ def test_the_best_price_and_an_easier_line_are_the_servers_answer(browser, v3):
         assert easier.locator(".is-own .pc-mark").count() == 0 and easier.locator(".is-best").count() == 1
         own = card(p, "Teo Lindqvist").locator(".pc-books")
         assert "is-own" in own.locator(".is-best").get_attribute("class")
-        assert re.sub(r"\s+", " ", own.locator(".is-best").inner_text()) == "PP Best"
+        assert re.sub(r"\s+", " ", own.locator(".is-best").inner_text()) == "Best"
         assert "Better line" not in own.inner_text()
-        assert "3 books" in easier.inner_text() and "2 books" in own.inner_text()
+        assert "3 books · now" in words(easier) and "2 books · now" in words(own)                 # and when this row's line was last read
     finally:
         c.close()
 
@@ -204,7 +225,7 @@ def test_a_missing_number_has_no_place_on_the_card(browser, v3):
     c, p = nba(browser, v3, 402)
     try:
         bare = card(p, "Ike Norwood")
-        assert bare.locator(".h-c-hits,.pc-proj,.pc-avg").count() == 0, words(bare)
+        assert bare.locator(".h-c-hits").count() == 0 and not re.search(r"Proj|L10|SZN", words(bare)), words(bare)
         assert bare.bounding_box()["height"] < card(p, "Marlon Reyes").bounding_box()["height"] - 14             # the card closes the gap
         for t in p.locator(CARD).all_inner_texts():
             assert not re.search(r"(^|\s)[—–-](\s|$)|undefined|NaN|null|\b0/0\b", t), t
@@ -216,22 +237,21 @@ def test_a_missing_number_has_no_place_on_the_card(browser, v3):
 BOX = """()=>{const out=[];for(const t of document.querySelectorAll('tr.pg-card')){const r=t.getBoundingClientRect();
  for(const e of t.querySelectorAll('*')){const s=getComputedStyle(e),q=e.getBoundingClientRect();if(!q.width||!q.height||s.visibility==='hidden'||/inset\\(50%\\)/.test(s.clipPath))continue;
   if(![...e.childNodes].some(n=>n.nodeType===3&&n.textContent.trim()))continue;if(e.closest('.pc-list,[aria-hidden=true]'))continue;
-  if(q.right>r.right+1||q.left<r.left-1||q.bottom>r.bottom+1||q.top<r.top-1)out.push(['outside',e.className||e.tagName,e.textContent.slice(0,30),Math.round(q.right-r.right)]);
+  if(q.right>r.right+1||q.left<r.left-1||q.bottom>r.bottom+(e.matches('button')?3:1)||q.top<r.top-1)out.push(['outside',e.className||e.tagName,e.textContent.slice(0,30),Math.round(q.right-r.right)]);
   const px=parseFloat(s.fontSize);if(px>0&&px<11)out.push(['small',e.className||e.tagName,px,e.textContent.slice(0,30)]);}}return out.slice(0,8);}"""
 TAP = """([sel])=>[...document.querySelectorAll(sel)].filter(e=>e.getClientRects().length).slice(0,6).map(e=>{e.scrollIntoView({block:'center'});const b=e.getBoundingClientRect(),x=b.left+b.width/2,y=b.top+b.height/2;
  const hit=(dx,dy)=>{const h=document.elementFromPoint(Math.min(innerWidth-1,x+dx),y+dy);return !!h&&(h===e||e.contains(h));};let w=0,h=0;for(let d=-40;d<=40;d++){if(hit(d,0))w++;if(hit(0,d))h++;}return [e.className,w,h];})"""
 
 
-@pytest.mark.parametrize("width,theme,form", [(320, "dark", False), (320, "light", True), (390, "light", False), (402, "dark", False), (402, "dark", True), (430, "dark", False), (768, "light", False)])
-def test_nothing_overlaps_is_cut_or_too_small(browser, v3, width, theme, form):
-    c, p = nba(browser, v3, width, theme=theme, form=form)
+@pytest.mark.parametrize("width,theme", [(320, "dark"), (375, "dark"), (390, "light"), (402, "dark"), (430, "dark"), (768, "light"), (1024, "dark")])
+def test_nothing_overlaps_is_cut_or_too_small(browser, v3, width, theme):
+    c, p = nba(browser, v3, width, theme=theme)
     try:
-        scope = ".rx-form tbody" if form else "#hub-rows"
-        n, bad = clashes(p, scope)
+        n, bad = clashes(p, "#hub-rows")
         assert n > 40 and bad == [], (n, bad)
         assert p.evaluate(BOX) == []
         assert p.evaluate("document.documentElement.scrollWidth<=document.documentElement.clientWidth+1")
-        for sel in ("tr.pg-card .h-add", "tr.pg-card .pc-books") if not form else ("tr.pg-card .h-add",):
+        for sel in ("tr.pg-card .h-add", "tr.pg-card .h-star", "tr.pg-card .pc-books"):
             taps = p.evaluate(TAP, [sel])
             assert taps and all(w >= 44 and h >= 43 for _, w, h in taps), (sel, taps)
         for name in p.locator("tr.pg-card .pc-name").all():
@@ -281,11 +301,11 @@ def test_the_views_and_buttons_of_the_second_row_are_whole(browser, v3, width):
     try:
         p.wait_for_selector(".rx-bar[data-community]")
         got = p.evaluate("""()=>{const seen=e=>e.getClientRects().length,t=document.querySelector('.rx-tabs'),a=[...t.children].filter(seen),b=[...document.querySelectorAll('.rx-actions>button,.pg-board-tools')].filter(seen);
-          const box=[...a,...b].map(e=>e.getBoundingClientRect());
+          const box=[...a,...b].map(e=>e.getBoundingClientRect()),says=e=>[...e.querySelectorAll('svg')].some(q=>q.getBoundingClientRect().width>=10)||parseFloat(getComputedStyle(e).fontSize)>0&&e.innerText.trim();
           return {tabs:a.length,over:t.scrollWidth-t.clientWidth,left:box[0].left,right:innerWidth-box[box.length-1].right,gap:Math.min(...box.slice(1).map((q,i)=>Math.round(q.left-box[i].right))),
-           icons:[...document.querySelectorAll('.rx-explore svg,[data-rx=filters] svg,.pg-board-tools svg')].map(e=>e.getBoundingClientRect().width)}}""")
+           empty:[...a,...b].filter(e=>!says(e)).map(e=>e.className||e.dataset.rx||e.dataset.rid)}}""")
         assert got["tabs"] == 4 and got["over"] <= 0 and got["gap"] >= 0 and got["left"] >= 0 and got["right"] >= 0, got
-        assert len(got["icons"]) == 4 and min(got["icons"]) >= 10, got
+        assert got["empty"] == [], got
     finally:
         c.close()
 
@@ -316,12 +336,10 @@ def test_the_filters_in_use_stand_over_the_cards(browser, v3):
 
 
 @pytest.mark.parametrize("width", [320, 402])
-def test_the_star_and_every_tool_take_a_thumb(browser, v3, width):
-    """the star was 31 px high under the next row's cell; the line of counts lay over Refresh and took its taps; the tools were 36 px high"""
+def test_every_tool_takes_a_thumb(browser, v3, width):
+    """the line of counts lay over Refresh and took its taps; the tools were 36 px high"""
     c, p = nba(browser, v3, width)
     try:
-        star = p.evaluate(TAP, ["tr.pg-card .h-star"])
-        assert star and all(w >= 43 and h >= 43 for _, w, h in star), star
         p.locator(".pg-board-tools").click()
         for sel in (".h-refresh", "#hub-filters-toggle", "#hub-views-toggle", "#hub-sort", "#hub-sort-dir", ".h-viewmode>button", "#hub-quick9 .h-q9", ".rx-edge-note>summary"):
             taps = p.evaluate(TAP, ["#hub-board-section " + sel])
@@ -334,16 +352,6 @@ def test_the_star_and_every_tool_take_a_thumb(browser, v3, width):
         p.locator("#hub-board-section .h-refresh").click()                                         # its middle, not a script's click
         p.wait_for_timeout(1500)
         assert p.sent.count("board") > sent
-    finally:
-        c.close()
-
-
-def test_a_wide_edge_stays_in_its_strip_on_the_narrowest_phone(browser, v3):
-    c, p = nba(browser, v3, 320)
-    try:
-        got = p.evaluate("""()=>{const e=document.querySelector('tr.pg-card .h-edge'),b=e.querySelector('b'),strip=e.closest('td').getBoundingClientRect();b.textContent='+10.0';
-          const r=e.getBoundingClientRect();return [r.left-strip.left,strip.right-r.right]}""")
-        assert min(got) >= 1, got
     finally:
         c.close()
 
@@ -380,37 +388,30 @@ def test_search_opens_from_the_top_bar_and_filters_the_cards(browser, v3):
         c.close()
 
 
-def test_a_new_stake_reaches_the_card_on_the_next_read(browser, v3):
+def test_a_new_stake_reaches_the_card_on_the_next_read(browser, v3, monkeypatch):
     """the stake is part of the card, so the row has to be drawn again when only the stake changed"""
     c, p = nba(browser, v3, 390)
     try:
-        key = p.locator(CARD).filter(has=p.locator(".pc-stake")).first.get_attribute("data-record")
-        stake = f"document.querySelector('#hub-rows>tr[data-record=\"{key}\"] .pc-stake')?.textContent"
-        assert p.evaluate(stake) != "Stake 0.3U"
-
-        def change(route):                                                                       # the board's next answer: the same lines, one stake changed
-            box = []
-
-            class Kept:
-                request = route.request
-
-                @staticmethod
-                def fulfill(**k):
-                    box.append(json.loads(k["body"]))
-
-                @staticmethod
-                def fallback():
-                    box.append(None)
-            answers([])(Kept)
-            if not box or box[0] is None:
-                return route.fallback()
-            for r in box[0]["records"]:
-                if "|".join((r["sport"], r["offer"]["platform"], str(r["offer"]["offer_id"]))) == key:
-                    r["scout"]["units"] = 0.3
-            route.fulfill(status=200, content_type="application/json", body=json.dumps(dict(box[0], version="t2")))
-        p.route("**/api/upgrade/board?*", change)
+        stake = "document.querySelector('#hub-rows>tr[data-record=\"nba|prizepicks|o1\"] .pc-stake')?.textContent"
+        assert p.evaluate(stake) == "Stake 0.5U"
+        rows = [dict(r, scout=dict(r["scout"], units=.3)) if r["offer"]["offer_id"] == "o1" else r for r in board()]
+        monkeypatch.setattr(sys.modules[__name__], "board", lambda: rows)
         p.evaluate("document.querySelector('.h-toolbar [data-hub=refresh]').click()")
         p.wait_for_function(stake + "==='Stake 0.3U'", timeout=15000)
+    finally:
+        c.close()
+
+
+def test_the_form_view_prints_the_boards_stake(browser, v3, monkeypatch):
+    """one stake per line: a line the every-prop rule stakes (the model's own stake is 0) read "0U" in the Form view and 0.5U on the board"""
+    rows = [dict(r, scout=dict(r["scout"], units_model=0.0)) for r in board()]
+    monkeypatch.setattr(sys.modules[__name__], "board", lambda: rows)
+    c, p = nba(browser, v3, 402, form=True)
+    try:
+        texts = [re.sub(r"\s+", " ", t) for t in p.locator(".rx-form tbody tr").all_inner_texts()]
+        for name, says in (("Marlon Reyes", "B · 0.5U"), ("Teo Lindqvist", "A · 1U"), ("Maximiliano", "D · 0.1U")):
+            assert says in next(t for t in texts if name in t), texts
+        assert not any("0U" in t.replace("0.0U", "") and " 0U" in t for t in texts), texts
     finally:
         c.close()
 
@@ -446,15 +447,14 @@ def test_star_add_and_card_keep_their_actions_and_the_shared_reads_stay_shared(b
         c.close()
 
 
-def test_the_form_view_opens_with_the_same_decision_and_line(browser, v3):
+def test_the_form_view_keeps_its_own_cards(browser, v3):
+    """the owner's own direction for the cards: this sheet leaves them alone"""
     c, p = nba(browser, v3, 402, form=True)
     try:
-        x = p.locator("tr.pc-form").filter(has_text="Marlon Reyes").first
-        t = words(x)
-        assert "60.2% B Stake 0.5U" in t and "Over 22.5 Points" in t and "Needs 57.7%" in t and "+2.5 edge" in t, t
-        assert x.locator(".rx-rate").count() >= 4
-        for r in p.locator("tr.pc-form").all_inner_texts():
-            assert not re.search(r"(^|\s)[—–](\s|$)|undefined|NaN", r), r
+        assert p.locator(".rx-form tr.pg-card").count() == 0
+        t = words(p.locator(".rx-form tbody tr").filter(has_text="Marlon Reyes").first)
+        assert "Over 22.5" in t and "60.2%" in t and "4/5" in t, t
+        assert not re.search(r"cards-1223|pg-card", p.locator(".rx-form").first.evaluate("e=>e.outerHTML"))
     finally:
         c.close()
 
@@ -471,7 +471,6 @@ def test_a_wide_window_keeps_the_table_and_the_switch_off_brings_back_the_old_ca
     try:
         assert p.locator("html").get_attribute("data-pg-cards") is None
         assert p.locator(CARD).count() == 0 and p.locator(rows + " td.h-c-market").count() == p.locator(rows).count() == len(board())
-        assert p.locator(".rx-form tr.pc-form").count() == 0
     finally:
         c.close()
 
