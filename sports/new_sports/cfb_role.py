@@ -30,7 +30,9 @@ import time
 from datetime import timedelta
 from pathlib import Path
 
-from . import forecast as base
+# The forecaster (sports/new_sports/forecast.py) is loaded inside the functions that build a snapshot: member pages import this
+# module for on() and serves() and must not load it.
+
 
 VERSION = "cfb-role-1"
 STATS = frozenset({"pass_att", "pass_cmp", "pass_td", "pass_int", "rush_att"})
@@ -39,22 +41,25 @@ PASS = {"half": 12.0, "k": 2.0, "team_half": 4.0, "team_k": 5.0, "disp": 2.22}
 RUSH = {"half": 1.5, "k": 0.5, "disp": 2.83}
 QB_STARTS = 3                      # a quarterback's rushing counts only his starts once he has this many
 RATE_K, RATE_GAMES = 60.0, 20      # as ns-base-3
+# every team game Aug 29 - Dec 6 2026 (1,802): attempts by the leading passer, and results per attempt
+LEAGUE = {"lead": 27.46, "rates": {"pass_cmp": 0.6189, "pass_td": 0.0508, "pass_int": 0.0241}}
 DRAWS = 12                         # equal-chance attempt counts a per-attempt stat is spread over
 PULL = 0.46
-MIN_GAMES = base.MIN_GAMES
+MIN_GAMES = 5                      # as ns-base-3
 KNOWN_AFTER = timedelta(hours=12)  # a game counts 12 h after its start
 DAYS = 400
 
 TABLE_FILE = "cfb-role.json"
-TABLE_TTL_S, TABLE_MAX_S = 1800, 24 * 3600
+TABLE_TTL_S = 1800
 SHOWN_DB = "cfb-role-shown.db"
 MAX_SECONDS = 6.0
-_SQL = ("SELECT event, player, start, team, att, cmp, td, picks FROM (SELECT event, player, start, "
-        "json_extract(payload,'$.team') AS team, json_extract(payload,'$.stats.pass_att') AS att, "
-        "json_extract(payload,'$.stats.pass_cmp') AS cmp, json_extract(payload,'$.stats.pass_td') AS td, "
-        "json_extract(payload,'$.stats.pass_int') AS picks, "
+LAST_S = 24 * 3600                 # a build that runs out of time shows a row's last numbers, not ns-base-3's
+REREAD_DAYS, TEAM_TTL_S = 10, 6 * 3600     # a box score can be corrected for a while; a team's list of games grows weekly
+CHUNK = 40
+_SQL = ("SELECT event, player, team, att FROM (SELECT event, player, json_extract(payload,'$.team') AS team, "
+        "json_extract(payload,'$.stats.pass_att') AS att, "
         "ROW_NUMBER() OVER (PARTITION BY event, player ORDER BY observed DESC, rowid DESC) AS rn FROM observations "
-        "WHERE sport='cfb' AND scope='full_game' AND start>=? AND start<=? AND observed<=?) WHERE rn=1 AND att>0")
+        "WHERE sport='cfb' AND scope='full_game' AND observed<=? AND event IN ({})) WHERE rn=1 AND att>0")
 
 
 def on(env=None):
@@ -67,24 +72,17 @@ def serves(sport, stat, f):
 
 
 def table(passes):
-    """(event, player, start, team, attempts, completions, touchdowns, interceptions) rows ->
-    games {event|team: [attempts, leading passer]}, teams {team: [each starter's attempts, newest first]}, league numbers."""
+    """(event, player, start, team, attempts) rows -> games {event|team: [attempts, leading passer]} and
+    teams {team: [each starter's attempts, newest first]}."""
     sides = {}
-    for ev, pl, start, team, *n in passes:
-        sides.setdefault((ev, str(team)), []).append((n[0], pl, start))
+    for ev, pl, start, team, att in passes:
+        sides.setdefault((ev, str(team)), []).append((att, pl, start))
     games, teams = {}, {}
     for (ev, team), xs in sides.items():
         top = max(xs, key=lambda x: (x[0], x[1]))
         games[f"{ev}|{team}"] = [sum(x[0] for x in xs), top[1]]
         teams.setdefault(team, []).append((top[2], top[0]))
-    if not games:
-        return None
-    leads = [a for xs in teams.values() for _, a in xs]
-    att = sum(r[4] for r in passes)
-    return {"version": VERSION, "games": games,
-            "teams": {t: [a for _, a in sorted(xs, reverse=True)] for t, xs in teams.items()},
-            "lead": sum(leads) / len(leads),
-            "rates": {s: sum(r[i] or 0 for r in passes) / att for i, s in ((5, "pass_cmp"), (6, "pass_td"), (7, "pass_int"))}}
+    return {"games": games, "teams": {t: [a for _, a in sorted(xs, reverse=True)] for t, xs in teams.items()}, **LEAGUE}
 
 
 def _mean(values, half, k, prior):
@@ -95,6 +93,7 @@ def _mean(values, half, k, prior):
 
 def project(stat, history, tab):
     """-> {"mean", "pmf", "games", "starts"} or None. `history`: the player's own finished games, any order."""
+    from . import forecast as base
     rows = sorted((r for r in history if base.scope_ok("cfb", r)), key=lambda r: base.instant(r["start"]), reverse=True)
     num = lambda r, k: base.number((r.get("stats") or {}).get(k))
     thrown = [r for r in rows if (num(r, "pass_att") or 0) > 0]
@@ -138,6 +137,7 @@ def project(stat, history, tab):
 
 def shown(pmf, line):
     """The chances at the line with the pull toward 50%; the push chance is unchanged."""
+    from . import forecast as base
     c = base.at_line(pmf, line)
     left = c["over"] + c["under"]
     if left <= 0:
@@ -147,42 +147,84 @@ def shown(pmf, line):
     return {"over": p * left, "under": (1 - p) * left, "push": c["push"]}
 
 
-def _table(folder, now, until, counts):
-    """The table beside the store, read again every TABLE_TTL_S; a read that fails keeps the last one for a day."""
-    from . import source_archive
-    path, old = folder / TABLE_FILE, None
-    try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-        age = (now - base.instant(doc["built_at"])).total_seconds()
-        if doc.get("version") == VERSION and 0 <= age <= TABLE_MAX_S:
-            old = doc
-            if age <= TABLE_TTL_S:
-                return doc
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    since = (now - timedelta(days=DAYS)).isoformat()
-    try:
-        with source_archive.view(folder / "history.db", "history", "sport=? AND start>=?", ("cfb", since), start_from=since) as con:
-            con.set_progress_handler(lambda: 1 if time.monotonic() > until else 0, 20000)
+class _Passers:
+    """Who threw how often, for the games of the teams on the board only (production holds 255 MB of history: reading all of it
+    never ended inside the limit). Games already read are kept in TABLE_FILE, so each build goes on from the last one."""
+
+    def __init__(self, folder, now, until, counts):
+        self.folder, self.now, self.until, self.counts, self.changed = folder, now, until, counts, False
+        try:
+            doc = json.loads((folder / TABLE_FILE).read_text(encoding="utf-8"))
+            ok = doc.get("version") == VERSION
+        except (OSError, ValueError, AttributeError):
+            ok = False
+        self.events, self.teams, self.last = [(ok and doc.get(k)) or {} for k in ("events", "teams", "last")]
+
+    def _age(self, at):
+        from . import forecast as base
+        return (self.now - base.instant(at)).total_seconds()
+
+    def _due(self, ev, start):
+        e = self.events.get(ev)
+        return e is None or (self._age(start) - self._age(e["at"]) < REREAD_DAYS * 86400 and self._age(e["at"]) > TABLE_TTL_S)
+
+    def load(self, starts):
+        """Read the games of {event: start} that are missing or may still change. -> True when every one of them is on file."""
+        from . import source_archive
+        need = sorted((e for e in starts if self._due(e, starts[e])), key=lambda e: starts[e], reverse=True)
+        for k in range(0, len(need), CHUNK):
+            part = need[k:k + CHUNK]
+            if time.monotonic() >= self.until:
+                break
+            marks = ",".join("?" * len(part))
             try:
-                doc = table(con.execute(_SQL, (since, (now - KNOWN_AFTER).isoformat(), now.isoformat())).fetchall())
-            finally:
-                con.set_progress_handler(None, 0)
-    except Exception as exc:                            # noqa: BLE001 - the last table, or ns-base-3's rows, stand
-        counts["cfb_role_table"] = type(exc).__name__
-        return old
-    if doc is None:
-        return old
-    doc["built_at"] = now.isoformat()
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
-    os.replace(tmp, path)
-    return doc
+                with source_archive.view(self.folder / "history.db", "history", f"sport=? AND event IN ({marks})",
+                                         ("cfb", *part), start_from=min(starts[e] for e in part)) as con:
+                    rows = con.execute(_SQL.format(marks), (self.now.isoformat(), *part)).fetchall()
+            except Exception as exc:                    # noqa: BLE001 - the games on file, or ns-base-3's rows, stand
+                self.counts["cfb_role_table"] = type(exc).__name__
+                break
+            at = self.now.isoformat()
+            for e in part:
+                self.events[e] = {"at": at, "start": starts[e], "rows": []}
+            for ev, pl, team, att in rows:
+                self.events[ev]["rows"].append([pl, str(team), att])
+            self.changed = True
+        return all(e in self.events for e in starts)
+
+    def team(self, team, mine, games_of):
+        """{event: start} of the team's games: this player's, and those of every other passer in them."""
+        kept = self.teams.get(team) or {"at": None, "events": {}}
+        if kept["at"] and self._age(kept["at"]) <= TEAM_TTL_S and set(mine) <= set(kept["events"]):
+            return kept["events"]
+        found = {**kept["events"], **mine}
+        for pl in sorted({p for e in mine for p, t, _ in self.events[e]["rows"] if t == team}):
+            if time.monotonic() >= self.until:
+                return None
+            found.update((g["event_id"], g["start"]) for g in games_of(pl) if str(g.get("team")) == team)
+        self.teams[team] = {"at": self.now.isoformat(), "events": found}
+        self.changed = True
+        return found
+
+    def table(self, starts):
+        return table([(e, p, starts[e], t, a) for e in starts for p, t, a in self.events[e]["rows"]])
+
+    def save(self):
+        if not self.changed:
+            return
+        old = (self.now - timedelta(days=DAYS)).isoformat()
+        doc = {"version": VERSION, "events": {e: v for e, v in self.events.items() if v["start"] >= old}, "teams": self.teams,
+               "last": {k: v for k, v in self.last.items() if self._age(v["at"]) <= LAST_S}}
+        path = self.folder / TABLE_FILE
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp, path)
 
 
 def attach(root, doc, now, env=None, room=10 ** 9, seconds=60.0):
     """Background only (member.build). Replaces the shown chance, projection and letter of the rows it covers; a row it cannot
     forecast keeps ns-base-3's. Letters stay at 0 units: a release judged on ns-base-3's chances says nothing about these."""
+    from . import forecast as base
     from . import member, mlbwnba, store
     counts = doc.setdefault("counts", {})
     want = [r for r in doc.get("rows") or [] if r.get("forecast") and r["offer"].get("stat") in STATS
@@ -191,24 +233,48 @@ def attach(root, doc, now, env=None, room=10 ** 9, seconds=60.0):
         return 0
     folder = Path(root) / "cfb"
     until = time.monotonic() + min(MAX_SECONDS, max(0.0, seconds))
-    tab = _table(folder, now, until, counts)
-    if tab is None:
-        return 0
-    at, known, done, record = now.isoformat(), {}, 0, []
+    at, old, known, tabs, done, record = now.isoformat(), (now - timedelta(days=DAYS)).isoformat(), {}, {}, 0, []
+    want.sort(key=lambda r: -max(r["forecast"].get("p_over") or 0, r["forecast"].get("p_under") or 0))    # the surest rows first
+    passers = _Passers(folder, now, until, counts)
     with store.history_batch() as read:
+        def games_of(pid):
+            if pid not in known:
+                known[pid] = [g for g in read(folder / "history.db", "cfb", pid, 200, as_of=at) if g["start"] >= old
+                              and base.instant(g["start"]) + KNOWN_AFTER <= now and not (g.get("context") or {}).get("did_not_play")]
+            return known[pid]
+
+        def tab_of(pid):
+            """The table for this player's games and his team's, or None while they are still being read."""
+            mine = {g["event_id"]: g["start"] for g in games_of(pid)}
+            if not mine or not passers.load(mine):
+                return None
+            team = str(max(known[pid], key=lambda g: base.instant(g["start"])).get("team"))
+            group = passers.team(team, {g["event_id"]: g["start"] for g in games_of(pid) if str(g.get("team")) == team}, games_of)
+            return passers.table({**group, **mine}) if group and passers.load(group) else None
+
         for row in want:
-            if time.monotonic() > until or room < 512:
+            if room < 512:
                 counts["cfb_role_limited"] = 1
                 break
             f, o, pid = row["forecast"], row["offer"], row["identity"]["player_id"]
-            if pid not in known:
-                known[pid] = [g for g in read(folder / "history.db", "cfb", pid, 200, as_of=at)
-                              if base.instant(g["start"]) + KNOWN_AFTER <= now and not (g.get("context") or {}).get("did_not_play")]
-            pr = project(o["stat"], known[pid], tab)
-            ch = pr and shown(pr["pmf"], float(o["line"]))
-            if not ch:
-                counts["cfb_role_kept_base"] = counts.get("cfb_role_kept_base", 0) + 1
-                continue
+            key = f"{pid}|{o['stat']}|{o['line']}"
+            if pid not in tabs and time.monotonic() < until:
+                tabs[pid] = tab_of(pid)
+            if tabs.get(pid):
+                pr = project(o["stat"], known[pid], tabs[pid])
+                ch = pr and shown(pr["pmf"], float(o["line"]))
+                if not ch:
+                    counts["cfb_role_kept_base"] = counts.get("cfb_role_kept_base", 0) + 1
+                    continue
+                got = passers.last[key] = {"at": at, "ch": ch, **{k: pr[k] for k in ("mean", "games", "starts")}}
+                passers.changed = True
+            else:                                       # out of time, or games still to be read
+                got = passers.last.get(key)
+                if not got or passers._age(got["at"]) > LAST_S:
+                    counts["cfb_role_pending"] = counts.get("cfb_role_pending", 0) + 1
+                    continue
+                counts["cfb_role_last"] = counts.get("cfb_role_last", 0) + 1
+            pr, ch = got, got["ch"]
             new = dict(f, p_over=ch["over"], p_under=ch["under"], p_push=ch["push"], projection=round(pr["mean"], 4),
                        sample=pr["games"], shown_model=VERSION, starts=pr["starts"],
                        base={k: f.get(k) for k in ("p_over", "p_under", "p_push", "projection", "sample")})
@@ -228,6 +294,10 @@ def attach(root, doc, now, env=None, room=10 ** 9, seconds=60.0):
             record.append((f["id"], str(o.get("revision") or ""), str(o["offer_id"]), o["platform"], o["stat"], float(o["line"]),
                            ch["over"], ch["under"], ch["push"], new["projection"], f.get("p_over"), f.get("p_under"), at))
     counts["cfb_role"] = done
+    try:
+        passers.save()
+    except Exception as exc:                            # noqa: BLE001 - the next build reads those games again
+        counts["cfb_role_save"] = type(exc).__name__
     try:
         if record:
             counts["cfb_role_new"] = mlbwnba.record_shown(folder, record, SHOWN_DB, VERSION)

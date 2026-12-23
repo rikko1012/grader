@@ -26,14 +26,14 @@ def passer(i, pid, att, **kw):
 def world():
     him = [passer(i, "cfb:espn:1", a) for i, (a, _) in enumerate(MOGA)]
     rest = [passer(i, "cfb:espn:2", t - a) for i, (a, t) in enumerate(MOGA) if t > a]
-    rows = [(g["event_id"], g["player_id"], g["start"], g["team"], *(g["stats"][k] for k in ("pass_att", "pass_cmp", "pass_td", "pass_int")))
-            for g in him + rest]
+    rows = [(g["event_id"], g["player_id"], g["start"], g["team"], g["stats"]["pass_att"]) for g in him + rest]
     return him, cfb_role.table(rows)
 
 
 def test_bench_games_do_not_set_a_starters_attempts(world):
     him, tab = world
     pr = cfb_role.project("pass_att", him, tab)
+    assert cfb_role.MIN_GAMES == forecast.MIN_GAMES
     assert pr["starts"] == 3 and pr["games"] == 8 and 27 < pr["mean"] < 37           # his 40, 26, 44 and his team's starters
     old = sum(a for a, _ in MOGA) / 8
     assert old < 19
@@ -64,7 +64,7 @@ def test_a_quarterbacks_rushing_uses_his_starts_and_a_backs_uses_every_game(worl
     assert 13 < cfb_role.project("rush_att", back, tab)["mean"] < 20                  # recent games count more
 
 
-def _board(root, him, env, stat="pass_att", line=34.5):
+def _board(root, him, env, stat="pass_att", line=34.5, seconds=20):
     path = root / "cfb" / "history.db"
     path.parent.mkdir(parents=True, exist_ok=True)
     others = [passer(i, "cfb:espn:2", t - a) for i, (a, t) in enumerate(MOGA) if t > a]
@@ -76,7 +76,7 @@ def _board(root, him, env, stat="pass_att", line=34.5):
     row = {"row_id": "nsf-1", "offer": offer, "forecast": f, "identity": {"event_id": "cfb:espn:99", "player_id": "cfb:espn:1"},
            "policy": {"letters": True, "letter": "A+", "ga": "ga-1", "stake_units": 0.0, "slip_ok": False}}
     doc = {"sport": "cfb", "rows": [row], "counts": {}}
-    return doc, cfb_role.attach(root, doc, NOW, env, seconds=20)
+    return doc, cfb_role.attach(root, doc, NOW, env, seconds=seconds)
 
 
 def test_the_board_row_shows_the_new_chance_at_no_stake_and_keeps_the_old_numbers(tmp_path, world):
@@ -91,7 +91,28 @@ def test_the_board_row_shows_the_new_chance_at_no_stake_and_keeps_the_old_number
     with sqlite3.connect(tmp_path / "cfb" / cfb_role.SHOWN_DB) as con:
         got = con.execute("SELECT forecast_id, model, base_p_under FROM shown").fetchall()
     assert got == [("nsf-1", "cfb-role-1", .96)]
-    assert json.loads((tmp_path / "cfb" / cfb_role.TABLE_FILE).read_text())["version"] == "cfb-role-1"
+    kept = json.loads((tmp_path / "cfb" / cfb_role.TABLE_FILE).read_text())
+    assert kept["version"] == "cfb-role-1" and len(kept["events"]) == 8
+
+
+def test_a_build_without_time_shows_the_last_numbers_and_one_with_nothing_on_file_the_old_ones(tmp_path, world):
+    """Production, Dec 22: one read of all 255 MB of history never ended inside its limit, so the board kept Under 96.1%."""
+    env = {"SPORTS_CFB_ROLE": "1"}
+    doc, n = _board(tmp_path / "a", world[0], env)
+    first = doc["rows"][0]["forecast"]
+    again = {"sport": "cfb", "counts": {}, "rows": [dict(doc["rows"][0], forecast=dict(first["base"], id="nsf-1", version=forecast.VERSION,
+             artifact_sha256=forecast.ARTIFACT_SHA256, forecast_at=NOW.isoformat()))]}
+    assert cfb_role.attach(tmp_path / "a", again, NOW + timedelta(minutes=1), env, seconds=0) == 1
+    assert again["rows"][0]["forecast"]["p_under"] == first["p_under"] and again["counts"]["cfb_role_last"] == 1
+    late, n = _board(tmp_path / "b", world[0], env, seconds=0)
+    assert n == 0 and late["rows"][0]["forecast"]["p_under"] == .96 and late["counts"]["cfb_role_pending"] == 1
+
+
+def test_only_the_games_of_teams_on_the_board_are_read(tmp_path, world):
+    far = [passer(i, f"cfb:espn:{50 + i}", 30, team="OTHER") for i in range(20, 24)]
+    doc, n = _board(tmp_path, world[0] + far, {"SPORTS_CFB_ROLE": "1"})
+    kept = json.loads((tmp_path / "cfb" / cfb_role.TABLE_FILE).read_text())
+    assert n == 1 and sorted(kept["events"]) == [f"cfb:espn:{i}" for i in range(8)] and list(kept["teams"]) == ["UNM"]
 
 
 def test_off_and_other_stats_leave_the_row_alone(tmp_path, world):

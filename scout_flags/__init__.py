@@ -104,6 +104,7 @@ SWITCHES = (
     Switch("SLIP_DROP_C", _W, "Auto-build leaves out NBA and NFL C letters unless a batch would be empty."),
     Switch("SLIP_SKIP_MARKETS", _W, "Auto-build leaves out the markets whose letters settled near a coin flip."),
     Switch("SLIP_BOOK_CHECK", _W, "Auto-build leaves out a side the sportsbooks price against."),
+    Switch("SLIP_FILL_EMPTY", _W, "An Auto-build that would be empty uses C letters and picks with a closer sportsbook price, and says so."),
     Switch("SLIP_RANK_C1", _W, "Auto-build never ranks a higher chance under a lower one."),
     # ---- protection
     Switch("SCOUT_AI_SHIELD", _W, "Slows down and blocks automated attacks."),
@@ -119,6 +120,9 @@ SWITCHES = (
     Switch("SOCCER_FM_LINK_1203", _S, "Soccer: links FotMob's Joshua King to ESPN's Josh King; cs2-scout reads it as on when unset.",
            group="soccer"),
     Switch("SOCCER_HALF_THIN_GUARD", _S, "Soccer: no forecast on a half line under 5 past halves.", group="soccer"),
+    Switch("SPORTS_BOOK_ARCHIVE_1222", _S, "Sportsbook prices of finished games move into compressed, checked blocks inside books.db."),
+    Switch("SPORTS_DISK_ROOM_1222", _S, "Store limits follow the free disk space instead of small fixed sizes."),
+    Switch("NS_PACK_FORECAST_SHARED_1222", _S, "Archived forecast receipts keep each repeated part once; off = the Dec 21 layout."),
     Switch("SPORTS_AUDIT1215_ROSTER", _S, "A team whose roster read failed keeps its last saved roster.", RENDER, "offers"),
     Switch("SPORTS_AUDIT1215_PP_COMPLETE", _S, "PrizePicks lines are removed only after a complete read.", RENDER, "offers"),
     Switch("SPORTS_UD_COMPLETE_1215", _S, "Underdog lines are removed only after a complete read.", RENDER, "offers"),

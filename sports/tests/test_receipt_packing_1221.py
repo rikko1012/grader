@@ -65,6 +65,7 @@ def test_native_segment_and_rollback_preserve_bytes_and_indexes(tmp_path, monkey
 @pytest.mark.parametrize('case', ['no_repeats', 'sample_not_representative', 'writer_error', 'mismatch'])
 def test_aborted_trial_reverts_to_original_table(tmp_path, monkeypatch, case):
     monkeypatch.setenv('NS_PACK_FORECAST_ARCHIVE_1221', '1')
+    monkeypatch.setenv('NS_PACK_FORECAST_SHARED_1222', '0')             # the Dec 21 layout; the Dec 22 one is tested below
     before = populate(tmp_path, unique_after={'no_repeats': 0, 'sample_not_representative': 48}.get(case, 999))
     write = receipt_packing._write
     attempts = []
@@ -85,6 +86,52 @@ def test_aborted_trial_reverts_to_original_table(tmp_path, monkeypatch, case):
         assert ra._names(con) == {'seg_rows'}
         assert con.execute('SELECT * FROM seg_rows ORDER BY _rowid').fetchall() == before[:-1]
     assert not ra.verify(tmp_path)
+
+
+def layout(file):
+    with closing(ra._seg_ro(file)) as con:
+        return ra._names(con), con.execute('SELECT * FROM seg_rows ORDER BY _rowid').fetchall()
+
+
+def test_shared_layout_is_smaller_and_reads_back_byte_for_byte(tmp_path, monkeypatch):
+    before = populate(tmp_path, count=241)                              # every 17th payload has its keys in another order
+    file = seal(tmp_path)
+    monkeypatch.setenv('NS_PACK_FORECAST_SHARED_1222', '0')
+    older = seal(tmp_path)
+    assert file.stat().st_size < older.stat().st_size                    # only three different receipts here; real ones share more
+    names, rows = layout(file)
+    assert {'evidence', 'packed'} <= names and rows == before[:120]
+    with closing(sqlite3.connect(file)) as con:                         # some rows whole, the others in parts
+        assert 0 < con.execute('SELECT COUNT(*) FROM packed WHERE p1 IS NULL').fetchone()[0] < 60
+    path = tmp_path / forecast.DB_NAME
+    assert not ra.verify(tmp_path)
+    assert [ra.forecast_payload(path, r[0]) for r in before] == [r[-1] for r in before]
+
+
+@pytest.mark.parametrize('case', ['writer_error', 'mismatch', 'too_big'])
+def test_shared_layout_that_fails_leaves_the_older_one(tmp_path, monkeypatch, case):
+    before = populate(tmp_path)
+    write = receipt_packing._write_shared
+
+    def attempt(seg, *args):
+        packed, chars = write(seg, *args)
+        if case == 'writer_error':
+            raise sqlite3.OperationalError('simulated writer failure')
+        if case == 'mismatch':
+            seg.execute("UPDATE evidence SET body='wrong' WHERE k=0")
+        return packed, chars if case != 'too_big' else 1000
+    monkeypatch.setattr(receipt_packing, '_write_shared', attempt)
+    file = seal(tmp_path)
+    assert layout(file)[1] == before[:120] and not ra.verify(tmp_path)
+    with closing(sqlite3.connect(file)) as con:
+        assert 'p1' not in [r[1] for r in con.execute('PRAGMA table_info(packed)')]
+
+
+@pytest.mark.parametrize('text', ['', '{}', ',"inputs":[', ',"inputs_hash":,"inputs":[,"pmf":[,"prior":[', 'x' + ''.join(receipt_packing.CUTS) + '\u00e9'])
+def test_a_payload_is_the_sum_of_its_parts(text):
+    parts = receipt_packing._parts(text)
+    assert parts is None or (''.join(parts) == text and len(parts) == len(receipt_packing.CUTS) + 1)
+    assert receipt_packing._parts(None) is None
 
 
 def test_modified_sealed_dictionary_never_commits(tmp_path, monkeypatch):

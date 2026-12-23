@@ -372,6 +372,7 @@ def _run_limits(root, env, explicit):
     if explicit is not None or str(env.get("NS_RECEIPT_HEADROOM_1215", "1")).strip().lower() in {
             "0", "off", "no", "false"}:
         return caps
+    from .. import disk_room
     try:
         usage = shutil.disk_usage(root)
     except OSError:
@@ -381,8 +382,20 @@ def _run_limits(root, env, explicit):
     # A shrinking or unknown volume automatically loses the extension.
     if (0 < usage.free <= usage.total
             and usage.free - max(8_000_000_000, usage.total * 0.2) >= sum(HOT_CAPS_MB.values()) * 1e6):
-        return HOT_CAPS_MB.copy()
+        caps = HOT_CAPS_MB.copy()
+    # storage-room-1222: a share of the real disk. The step above went from 6144 MB straight back to 512 when the room fell
+    # under it; this one slides down to the size already stored.
+    space = disk_room.room(root, env)
+    if space[0]:
+        for store, name in _store_files().items():
+            live = _live_mb(Path(root) / name) or 0.0
+            caps[store] = round(max(caps[store], disk_room.limit(live * 1e6, store, space) / 1e6), 3)
     return caps
+
+
+def _store_files():
+    from . import forecast, settle
+    return {"forecasts": forecast.DB_NAME, "settlements": settle.DB_NAME, "ledger": LEDGER}
 
 
 # ---------------------------------------------------------------- the run

@@ -6103,6 +6103,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path in BOOK_LOGOS:
                 f, ct = BOOK_LOGOS[u.path]
                 return self.send(200, web_file(f), ct, {"Cache-Control": "public, max-age=604800"})
+            if u.path == "/tour":
+                import tour_v2
+                return tour_v2.handle_get(self, sys.modules[__name__])
             if u.path.startswith("/iphone/"):           # Exact public art/font allowlist. No account or example files.
                 import iphone_welcome as welcome
                 resource = u.path[len(welcome.PREFIX):]

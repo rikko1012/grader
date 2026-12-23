@@ -3769,7 +3769,7 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
     legs = _ranked(legs)
     build = lambda pool_: build_modes.build(pool_, dict(o, filtered=filtered), mode, anchor_out) if mode else sq.build(pool_, dict(o, filtered=filtered))
     b = build(legs)
-    if not b["slips"] and ev_doc is None and not b.get("blocked"):
+    if not b["slips"] and ev_doc is None and not b.get("blocked") and sq.fill_empty_on():
         # never an empty batch while usable legs exist: C letters and NBA PrizePicks sides the books put just under what the pick needs are
         # left out by choice, so they fill a build that has nothing else
         spare = [l for l in _reserve_legs(sources) if l["book"] == o["platform"] and left_out(l) is None]
