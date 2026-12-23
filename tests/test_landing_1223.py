@@ -4,7 +4,9 @@
 - while every line is graded no page says a board has no letters, and with grade_every off the careful sentences are back;
 - SCOUT_LANDING_1223: on unless "0"; "0", a missing file or a moved anchor = the page without the round, whole;
 - the free tour is linked from both pages, the ad's utm tags go on to checkout and tour, tour taps on /start are counted;
-- reviews and plans come right after the first look, the weekly price stands beside the monthly one, both pages say what follows a payment."""
+- reviews and plans come right after the first look, the weekly price stands beside the monthly one, both pages say what follows a payment;
+- the saved examples name no app, sportsbook, player or team (SCOUT_LANDING_NAMES=1 = with the names), their numbers stay as saved, and no
+  slip holds a pick Auto-build no longer takes."""
 import html
 import http.client
 import json
@@ -132,11 +134,72 @@ def test_start_says_no_banned_word_aloud(on):
     assert not re.search(r"(?i)\bstakes?\b|\bunits?\b|0\.5U|\brecord\b|\bprofit|guarantee|win rate", words(start()))
 
 
+# ------------------------------------------------------------------------------------------------------- the saved examples, in our words
+
+SOURCES = r"(?i)prizepicks|underdog|sleeper|\bsplash|hot ?streak|dabble|epick|draftkings|fanduel|betrivers|unibet|caesars|betmgm|bovada|pinnacle"
+
+
+def saved_names():
+    doc = landing_multi3.data()
+    rows = [r for st in doc["sets"].values() for r in st["rows"]] + list(doc["cards"].values()) + [x for b in doc["builds"] for x in b.get("legs") or []]
+    rows += json.loads(landing_1223.SOON.read_text(encoding="utf-8"))["soon"]["legs"]
+    rows += [v for c in doc["cards"].values() for v in (c.get("duo") or {}).get("rivals", [])]
+    return {n for r in rows for n in (r["name"], r.get("team"), r.get("opp")) if n} - set(landing_1223.POS)        # "SF" is a position here
+
+
+def part(s, i):
+    s = s[s.index(f'id="{i}"'):]
+    return s[:s.index("</section>")]
+
+
+def test_home_and_start_name_no_app_book_player_or_team(on, monkeypatch):
+    who = re.compile(r"(?<![\w-])(" + "|".join(sorted(map(re.escape, saved_names()), key=len, reverse=True)) + r")(?![\w-])")
+    assert len(saved_names()) > 40
+    for s in (home(on), start()):                                       # the whole file: attributes and scripts too
+        assert not re.search(SOURCES, s), re.search(SOURCES, s)
+        assert not who.search(s), who.search(s)
+    s = words(home(on))
+    for said in ("Shooting guard", "Home team", "3 books", "lines read on one app", "Not affiliated with any pick’em app, sportsbook, league or team."):
+        assert said in s, said
+    monkeypatch.setenv(landing_1223.NAMES, "1")
+    s = words(home(on))
+    assert "LeBron James" in s and "PrizePicks" in s and landing_1223.MARK in home(on)
+
+
+def test_the_examples_keep_every_saved_number(on, monkeypatch):
+    def numbers(s):
+        return [re.findall(p, part(s, i)) for i, p in (("board", r'<span class="ar.*?</li>|\b\d+\.\d%|/\d+<'), ("auto-build", r"\d+\.\d%|(?:Over|Under) [\d.]+|data-n=\"\d+\""),
+                                                       ("inside", r"\d+\.\d%|--v:[\d.]+|[−+]\d{3}|--[xy]:[\d.]+|left:[\d.]+%"))]
+    plain = numbers(home(on))
+    monkeypatch.setenv(landing_1223.NAMES, "1")
+    assert plain == numbers(home(on)) and all(len(x) > 15 for x in plain)
+
+
+def test_auto_build_shows_no_pick_it_no_longer_takes(on):
+    s = part(home(on), "auto-build")
+    legs = re.findall(r'(?s)<li class="leg".*?</li>', s)
+    assert len(legs) == 12 and not [x for x in legs if "Kills" in x]
+    panels = re.findall(r'(?s)<div class="ab-p" id="ab-p-(\w+)"[^>]*?( hidden)?>(.*?)(?=<div class="ab-p"|$)', s)
+    assert [p[0] for p in panels] == ["top", "corr", "game", "around", "soon", "watch", "mixed"]
+    assert [p[0] for p in panels if not p[1]] == ["top"] and 'class="leg"' in panels[0][2]          # a real slip is open first
+    for i in (1, 2):
+        assert 'class="leg"' not in panels[i][2] and panels[i][2].count("<li>") == 3
+    whole = home(on)
+    assert ".ab-b[data-b=top]{" in whole and "[data-b=corr]" not in whole and "whose kills both tend" not in whole
+
+
+def test_without_the_tours_slip_starting_soon_is_left_out(on, monkeypatch, tmp_path):
+    monkeypatch.setattr(landing_1223, "SOON", tmp_path / "none")
+    s = home(on)
+    assert landing_1223.MARK in s and 'data-b="soon"' not in s and 'data-b="mixed"' in s
+
+
 # -------------------------------------------------------------------------------------------------------------------- the switch
 
 def test_on_unless_zero():
     assert landing_1223.flag_on({}) and landing_1223.flag_on({FLAG: "1"})
     assert not any(landing_1223.flag_on({FLAG: v}) for v in ("0", "off", " No "))
+    assert landing_1223.names_on({landing_1223.NAMES: "1"}) and not any(landing_1223.names_on(e) for e in ({}, {landing_1223.NAMES: "0"}))
 
 
 def test_zero_a_missing_file_or_a_moved_anchor_is_the_page_without_the_round(on, monkeypatch, tmp_path):
@@ -161,6 +224,10 @@ def test_zero_a_missing_file_or_a_moved_anchor_is_the_page_without_the_round(on,
 def test_the_served_pages_follow_the_switch_with_no_restart(on, monkeypatch):
     landing_v3.reset()
     assert landing_1223.MARK.encode() in landing_v3.page(on, JOIN)
+    monkeypatch.setenv(landing_1223.NAMES, "1")
+    assert b"LeBron James" in landing_v3.page(on, JOIN)
+    monkeypatch.delenv(landing_1223.NAMES)
+    assert b"LeBron James" not in landing_v3.page(on, JOIN)
     monkeypatch.setattr(start_v2, "gone", lambda s: frozenset())
     assert b"hero-tour" in start_v2.page(server)[1]
     monkeypatch.setenv(FLAG, "0")
