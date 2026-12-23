@@ -92,7 +92,8 @@
     clearTimeout(old);
     if (off || !good || !slow) return;
     var left = good + 180000 - Date.now();
-    if (left > 0) old = setTimeout(aged, left); else head('Lines from ' + clock(good));
+    if (left > 0) old = setTimeout(aged, left);
+    else if (D.querySelector('#hub-rows [data-record]')) head('Lines from ' + clock(good));      /* (a sport whose lines never came has none to date) */
   }
   function up(board) {
     if (board) { good = Date.now(); clearTimeout(old); if (!off) head(''); }
