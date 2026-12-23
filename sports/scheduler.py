@@ -380,7 +380,7 @@ HANDOFF_MAX_S = 300.0
 #   cuts     runs in a row a restart cut short,
 # and `ok`, the last good end, for every job. It is written atomically at most every TABLE_SAVE_S when it changed and at
 # shutdown, so a crash loses at most those seconds. A new process: a due time ahead is kept (nothing runs again only
-# because of the restart); a due time in the past keeps its place in the starve rule (_carry) and the job starts at its
+# because of the restart; the two app collectors do, as before: kept, the NFL reads came later in the replay); a due time in the past keeps its place in the starve rule (_carry) and the job starts at its
 # usual staggered boot time; a cut run does the same, but after TABLE_MAX_CUTS cuts in a row its wait begins at the boot,
 # so a job longer than the time between restarts cannot be first at every one. Any entry that is not a finite number, too far
 # ahead or older than CARRY_MAX_AGE_S is ignored: that job boots as before. last_ok_at survives too: the "no success for
@@ -1489,6 +1489,8 @@ class Scheduler:
                 cuts += 1
                 st["restart_cuts"] = cuts               # ops (additive)
             if due > t:
+                if self.specs[name].get("collector"):
+                    continue                            # the app reads follow every start at once, as before
                 if due - t <= 1.1 * every + 1.0:        # else clock or file trouble
                     st["next_start"] = max(st["next_start"], due)
                     st["next_carry"] = due

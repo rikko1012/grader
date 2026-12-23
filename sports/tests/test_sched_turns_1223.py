@@ -183,6 +183,14 @@ def test_a_finished_run_is_not_repeated_because_of_a_restart(head, crash):
     assert [n for x, n in m.starts if x > t - sim.T0] == ["settle"]
 
 
+def test_the_app_collectors_read_right_after_a_start_as_before(head):
+    m = head({"ingest-nba"}, LONG)
+    m.run_until(200)
+    assert scheduler.JOBS["ingest-nba"]["next_start"] > m.clock[0] + 60
+    t = reboot(m)
+    assert scheduler.JOBS["ingest-nba"]["next_start"] < t + 20 and scheduler.JOBS["ingest-nba"]["last_ok_at"]
+
+
 @pytest.mark.parametrize("crash", [False, True])
 def test_a_cut_run_starts_again_and_keeps_its_place(head, crash):
     m = head({"results-public"}, LONG)
