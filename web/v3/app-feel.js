@@ -220,6 +220,7 @@
     lift(true);
     if (e.touches.length !== 1 || !PHONE.matches) return;
     var n = up(e.target, TAP), t = e.touches[0];
+    if (n && n.matches('#hub-rows [data-hub="expand"]')) n = up(n, 'tr[data-record]') || n;      /* what opens the card is the whole card */
     if (!n || n.disabled || n.getAttribute('aria-disabled') === 'true' || up(n, '[inert]')) return;
     var card = n.nodeName === 'TR' || n.offsetHeight > 120, wide = n.offsetWidth > 240, was = parseFloat(getComputedStyle(n).opacity);
     var to = {opacity: was * (card ? .9 : wide ? .6 : .72)};
@@ -376,29 +377,33 @@
       slide(copy, Math.max(0, Math.min(1, s.x)), 1, 300);
     }
 
-    /* 4. pages: each comes back where it was left (the hub does that for the board itself) */
+    /* 4. pages: each comes back where it was left */
     var PAGE = /^hub-[a-z]+-section$/, at = page(), left = {}, bringing = null, since = 0;
     function page() { for (var n = center.firstElementChild; n; n = n.nextElementSibling) if (PAGE.test(n.id) && !n.hidden) return n.id; return ''; }
-    function keep() { if (at && !bringing) left[at] = center.scrollTop; }
-    /* a page that is still filling: the place is taken as soon as it is long enough, unless something else moves it first */
-    function bring(id, y) {
-      var mine = null, t = 0, ro = null;
+    /* measured from the page's own top: what stands above it (the Edge strip, the title) differs from page to page */
+    function keep() { var n = $(at); if (n && !bringing) left[at] = center.scrollTop > 0 ? center.scrollTop - n.offsetTop : null; }
+    /* the first frames follow what the page still changes above it; a page that is still filling takes its place as soon as it is long
+       enough, unless something else moves it first */
+    function bring(id, from) {
+      var n = $(id), mine = null, t = 0, ro = null, first = 4;
       function stop() { clearTimeout(t); if (ro) ro.disconnect(); if (bringing === stop) bringing = null; }
       function set() {
-        if (mine !== null && Math.abs(center.scrollTop - mine) > 2) { stop(); return; }
-        center.scrollTop = y; mine = center.scrollTop;
-        if (mine >= y - 1) stop();
+        if (bringing !== stop) return;
+        var y = from + n.offsetTop, is = center.scrollTop;
+        if (!first && mine !== null && Math.abs(is - mine) > 2) { stop(); return; }
+        if (Math.abs(is - y) > 1) center.scrollTop = y;
+        mine = center.scrollTop;
+        if (first) { first--; requestAnimationFrame(set); } else if (mine >= y - 1 || !ro) stop();
       }
       bringing = stop;
+      if (W.ResizeObserver) { ro = new ResizeObserver(function () { if (!first) set(); }); ro.observe(n); t = setTimeout(stop, 4000); }
       set();
-      if (bringing !== stop || !W.ResizeObserver) return;
-      ro = new ResizeObserver(set); ro.observe($(id)); t = setTimeout(stop, 4000);
     }
     function turn(id) {
       if (bringing) bringing();
       at = id; since = Date.now();
-      if (id !== 'hub-board-section' && left[id] > 0) bring(id, left[id]);
-      if (!still() && !inPop) { var f = run(center, [{opacity: 0}, {opacity: 1}], 120, 'ease-out', function () { f.stop(); }); }
+      if (left[id] != null) bring(id, left[id]);
+      if (!still() && !inPop) { var f = run(center, [{opacity: .3}, {opacity: 1}], 120, 'ease-out', function () { f.stop(); }); }
     }
     on(center, 'touchstart', function () { if (bringing) bringing(); });
 
