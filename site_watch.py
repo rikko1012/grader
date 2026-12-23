@@ -29,11 +29,11 @@ What it does not see: a grade that is wrong, and a page that looks wrong on a ph
 
 What it may repair (due_repairs): end a LoL or Dota worker that hangs, so its own supervisor starts a fresh one, and ask again for
 a CS2 settling run that was missed. At most once an hour each and REPAIRS_PER_DAY a day, never right after a restart, and never a worker
-that waits for free memory: a fresh one would need more. It never changes a grade, a price, a member's data, a switch, a plan or money,
-never restarts a service, and has no read of a feed or a sportsbook of its own: the site's own checks look at the two CS2 boards through
-the boards' own readers, which keep their own schedule and every pause a provider asked for, whoever looks. Two things need no repair
-from here: a dead sportsbook lease is taken over by the next run (sports/books/store.take_lease), and every board keeps its last good copy
-when a read fails.
+that waits for free memory or for its turn, or is making its grades right now: a fresh one would need more, or wait longer. It never changes
+a grade, a price, a member's data, a switch, a plan or money, never restarts a service, and has no read of a feed or a sportsbook of its
+own: the site's own checks look at the two CS2 boards through the boards' own readers, which keep their own schedule and every pause a
+provider asked for, whoever looks. Two things need no repair from here: a dead sportsbook lease is taken over by the next run
+(sports/books/store.take_lease), and every board keeps its last good copy when a read fails.
 
 Off switches: SCOUT_SITE_WATCH=0 = no thread, no reads, no writes, no messages. SCOUT_SITE_WATCH_REPAIR=0 = it looks and tells, and
 repairs nothing."""
@@ -897,6 +897,7 @@ def forget_future(st, now):
 WORKERS = {"lol_worker": "lol_grades", "dota_worker": "dota_grades"}
 HELPS = {"lol_worker": ("lol_grades", "lol_underdog", "lol_prizepicks", "lol_results"), "dota_worker": ("dota_grades",),
          "cs2_results": ("cs2_results",)}                # rows that a repair may bring back: their message waits for it
+TURNS = {"lol_worker": "lol-lpf1", "dota_worker": "dota-pass"}      # the helper job that makes its grades: one runs at a time (membudget.take_turn)
 WHY = {"silent": "had not reported for 15 minutes", "idle": "was running, but its grades were not being refreshed"}
 
 
@@ -973,7 +974,9 @@ def _worker(srv, rid):
 def _spared(srv, rid, why):
     """Why this repair is not done after all, or None. A worker that reported again a moment ago does not hang. One that only waits for free
     memory is not helped by ending it, a fresh one would need more: the LoL worker says so in "room", the Dota worker by the check it makes
-    before every pass ("admission"), and the pass by the one it makes itself. Not a repair, so it uses up none and holds no message back."""
+    before every pass ("admission"), and the pass by the one it makes itself. Nor is one that waits for its turn behind another helper job: a
+    fresh one would wait from the beginning. And the job that makes the grades is ended by its own time limit when it hangs, never from here.
+    Not a repair, so it uses up none and holds no message back."""
     if rid not in WORKERS:
         return None
     name, report = BY_ID[rid].name, _worker(srv, rid)[1]
@@ -983,7 +986,12 @@ def _spared(srv, rid, why):
     doc = _d(_quiet(lambda: json.loads(report.read_text(encoding="utf-8"))))
     waits = (_d(doc.get("room")).get("since") or _d(_d(doc.get("worker")).get("admission")).get("allowed") is False
              or _d(doc.get("last_pass")).get("refused") == "memory_admission")
-    return f"{name}: waits until the server has memory free, so nothing was done" if waits else None
+    if waits:
+        return f"{name}: waits until the server has memory free, so nothing was done"
+    import membudget
+    job = _d(_d(_quiet(membudget.jobs)).get(TURNS[rid])).get("state")
+    return {"waiting": f"{name}: waits for its turn behind another job, so nothing was done",
+            "running": f"{name}: its grades are being made right now, so nothing was done"}.get(job)
 
 
 def _running(srv, now):

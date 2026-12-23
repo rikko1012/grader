@@ -916,6 +916,58 @@ def test_the_dota_report_really_has_these_fields():
     assert "allowed" in real.admission(1) and real.admission(10 ** 9)["allowed"] is not None
 
 
+@pytest.fixture
+def turns(monkeypatch, tmp_path):
+    """The server's real rule for helper jobs (one at a time), with its files in a folder of this test."""
+    import membudget
+    monkeypatch.setenv("SCOUT_JOBS_DIR", str(tmp_path / "jobs"))
+    monkeypatch.setattr(membudget, "_WAITS", {})
+    monkeypatch.setattr(membudget, "room_for", lambda mb: {"allowed": True})
+    return membudget
+
+
+def test_a_dota_worker_that_waits_for_its_turn_or_is_at_work_is_left_alone(watch, dota, turns):
+    """One helper job runs at a time since Dec 23. A pass that waits behind another one is late, but its worker does not hang: ending it would
+    only put it at the end of the line again, and ending it in the middle of the pass would throw away the grades it is making."""
+    other = turns.take_turn("learning", 500)
+    assert turns.take_turn("dota-pass", 450, urgent=True) is None, "it has to wait"
+    watch.look(3 * H // LOOK)
+    assert dota.tries == [] and sw.state()["repairs"] == {}
+    assert set(repairs_logged()) == {"Dota worker: waits for its turn behind another job, so nothing was done"}
+    assert [(k, i) for k, i, _ in watch.told()] == [("wrong", "dota_grades")], "the owner still hears that the grades are old"
+    other.release()
+    mine = turns.take_turn("dota-pass", 450, urgent=True)
+    watch.look(H // LOOK)
+    assert dota.tries == [] and repairs_logged()[-1] == "Dota worker: its grades are being made right now, so nothing was done"
+    mine.release()
+    watch.look(2)
+    assert len(dota.tries) == 1, "neither waiting nor at work, and still no grades"
+
+
+def test_a_lol_worker_whose_grades_wait_for_their_turn_is_left_alone(watch, lol, turns):
+    watch.broken = lambda f, now: _stage_old("lol_forecasts")(f, now, now - T0)
+    other = turns.take_turn("dota-pass", 450)
+    assert turns.take_turn("lol-lpf1", 300, urgent=True) is None
+    watch.look(3 * H // LOOK)
+    assert lol.tries == [] and set(repairs_logged()) == {"LoL worker: waits for its turn behind another job, so nothing was done"}
+    other.release()
+    mine = turns.take_turn("lol-lpf1", 300, urgent=True)
+    mine.release()
+    build = turns.take_turn("lol-build", 400)                    # a rebuild has no time limit of its own: this one may well be what hangs
+    watch.look(2)
+    assert len(lol.tries) == 1
+    build.release()
+
+
+def test_the_helper_jobs_really_have_these_names():
+    import inspect
+
+    import dota_forecast_worker
+    from lol import lpf1_client
+    assert f"_take_turn('{sw.TURNS['dota_worker']}'" in inspect.getsource(dota_forecast_worker)
+    assert f'membudget.job("{sw.TURNS["lol_worker"]}"' in inspect.getsource(lpf1_client)
+
+
 def test_the_message_waits_for_the_repair_and_comes_when_it_did_not_help(watch, lol):
     old = watch.broken
     watch.broken = lambda f, now: (old(f, now), _stage_old("lol_forecasts")(f, now, now - T0))
