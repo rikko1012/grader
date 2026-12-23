@@ -595,6 +595,14 @@ def test_without_the_collectors_own_notes_nothing_is_said_to_be_fine():
     f["ops"]["ingest_sources"] = {}
     f["ops"]["feeds"]["platforms"]["polymarket"].update(age_min=130)
     assert judged(f)["injuries"].level == "unknown" and judged(f)["polymarket"].level == "look", "Polymarket has a stamp of its own"
+    f = facts(T0)                                           # the switch SPORTS_INGEST_ISOLATE=0: the notes stay as they were, the reads go on
+    for x in f["ops"]["ingest_sources"].values():
+        [r.update(at=sw._iso(T0 - 9 * H)) for r in x.values()]
+    assert (judged(f)["injuries"].level, judged(f)["polymarket"].level) == ("unknown", "good")
+    [job(f, f"ingest-{lg}").update(last_ok_at=sw._iso(T0 - 9 * H)) for lg in sw.LEAGUES]
+    assert judged(f)["injuries"].level == "wrong", "the collector has not ended well since either"
+    [job(f, f"ingest-{lg}").update(last_ok_at=None) for lg in sw.LEAGUES]
+    assert judged(f)["injuries"].level == "wrong", "nor since the service started again"
     f = facts(T0)
     job(f, "ingest-nba").update(enabled=False)
     f["ops"]["ingest_sources"]["nba"]["injuries"].update(at=sw._iso(T0 - 3 * D))

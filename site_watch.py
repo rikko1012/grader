@@ -98,8 +98,8 @@ SERVED_LEFT = 0.25              # ... and no more than this share of the last lo
 FEW_PEOPLE = 8                  # fewer people than this say nothing
 PEOPLE_MAX = 5000               # counted between two looks (one small number each)
 
-MIN_GAMES = 3                   # a list with this many games never ends in one step: it ends game by game
-MIN_LINES = 120                 # the same for a list of lines (one CS2 match has up to about 60, a normal day 70 to 350)
+MIN_GAMES = 3                   # so many games never leave a board together with their lines: a line goes at the start, the game hours later
+MIN_LINES = 120                 # so many lines of CS2 never end in one step: they end match by match (one has up to about 60, a day 70 to 350)
 MIN_ROWS = {"nba": 1000, "nfl": 500}        # more than the last games of an evening take with them when they begin (up to about 230 lines each)
 NO_LINES_S = 36 * H             # games listed and not one line for them: a night, or the day between two games, but not for this long
 BEGAN_S = 5 * H                 # the lines of a game that began are in the sports report for four hours more, and get older
@@ -767,12 +767,18 @@ def _books(out, doc, jobs, feeds, leagues, now):
 
 def _sources(out, doc, jobs, leagues, mem, now):
     """Reads without a job of their own. The collector writes down how each source's last try went (sports/worker.py, OUTCOMES), so one that
-    fails while its neighbours go on is seen here. A failed try keeps the time of the last good one."""
-    kept, on = mem.setdefault("reads", {}), [lg for lg in leagues if _d(jobs.get(f"ingest-{lg}")).get("enabled")]
+    fails while its neighbours go on is seen here. A failed try keeps the time of the last good one. Notes much older than the collector's
+    last good run are not being written any more (SPORTS_INGEST_ISOLATE=0): nothing is known then."""
+    kept, on, notes = mem.setdefault("reads", {}), [lg for lg in leagues if _d(jobs.get(f"ingest-{lg}")).get("enabled")], {}
+    for lg in on:
+        tries = _d(_d(doc.get("ingest_sources")).get(lg))
+        wrote = max((t for t in (_past(_d(r).get("at"), now) for r in tries.values()) if t is not None), default=None)
+        if wrote is not None and (_past(jobs[f"ingest-{lg}"].get("last_ok_at"), now) or 0) - wrote < H:
+            notes[lg] = tries
     for rid in ("injuries", "polymarket"):
         ages = {}
-        for lg in on:
-            r, key = _d(_d(_d(doc.get("ingest_sources")).get(lg)).get(rid)), f"{lg}_{rid}"
+        for lg, tries in notes.items():
+            r, key = _d(tries.get(rid)), f"{lg}_{rid}"
             t = _past(r.get("at"), now)
             if t is not None and (r.get("ok") is not False or key not in kept):         # no good one seen yet: from the first try on
                 kept[key] = t
