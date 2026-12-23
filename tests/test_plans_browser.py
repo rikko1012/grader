@@ -166,6 +166,7 @@ def test_gate_after_a_failed_payment_leads_to_the_card_and_sells_no_second_plan(
         assert [(a.inner_text(), a.get_attribute("href")) for a in g.locator("a.go").all()] == [("Update your card on Whop", "https://whop.com/@me/settings/memberships")]
         assert g.locator("a.go").bounding_box()["height"] >= 44 and g.locator(".plan-opts").count() == 0 and "Join" not in g.locator("a").all_inner_texts()
         assert g.locator('a[href*="checkout"]').count() == 0 and g.locator('a[href="/auth/logout"]').count() == 1
+        assert "Membership ended" not in g.inner_text() and g.locator(".gate-who").is_visible()
         no_h_scroll(p)
         shot(p, f"gate-pastdue-{size['width']}")
         assert not p.errors, p.errors

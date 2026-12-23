@@ -120,7 +120,7 @@
   function forget() {                                                 // they say it was not paid, or Whop said so: the form may open again
     const u = new URL(location.href);
     u.hash = '';
-    history.replaceState(null, '', u.href.replace(/#$/, ''));
+    history.replaceState(null, '', u);
     try { sessionStorage.removeItem('pgTried'); } catch { /* as above */ }
   }
 
