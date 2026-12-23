@@ -94,6 +94,7 @@ SWITCHES = (
     Switch("TENNIS_POP_SHRINK", _W, "Tennis: chances pulled toward the tour's usual scores (tp-shrink-1). Off for sports: its letters won less on settled props."),
     Switch("TENNIS_THIN_LEAN_CAP", _BOTH, "Tennis: a player with under 5 past matches at a stat is a Lean at most (tt-cap-1)."),
     Switch("SLIP_QUALITY_V2", _W, "Auto-build ranking, second version."),
+    Switch("SPORTS_SM3_RESIDUAL", _S, "NBA and NFL anchored residual factor layer (sm3-1)."),
     # ---- protection
     Switch("SCOUT_AI_SHIELD", _W, "Slows down and blocks automated attacks."),
     Switch("SCOUT_HSTS", _W, "Tells browsers to use https only."),
