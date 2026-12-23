@@ -452,11 +452,13 @@ def test_paid_on_the_page_reads_the_same_as_the_way_back(browser, env):
     v.state("done")
     assert p.locator("#buy").is_hidden() and p.locator("#bank").is_hidden() and p.evaluate("document.activeElement.tagName") == "H1"
     here = p.locator("#in").inner_text()
+    shown = p.locator("body").inner_text().split()
     p.evaluate("window.__whop.forms[0].on.onError({message: 'late'})")
     assert p.evaluate("document.body.dataset.state") == "done" and p.evaluate(FITS) == []
     assert "cs2s" not in {c["name"] for c in v.ctx.cookies()}
     p.goto(env.base + "/pay/done?plan=monthly&payment=pay_1&status=succeeded")
     assert p.locator("#in").inner_text() == here and here.split("\n")[0] == "You’re in."
+    assert p.locator("body").inner_text().split() == shown                     # nothing else on it either: one sign-in, no word about a card
     assert p.get_by_role("link", name="Sign in with Whop").get_attribute("href") == pay.LOGIN
     v.quiet()
 
