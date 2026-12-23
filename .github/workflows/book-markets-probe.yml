@@ -1,0 +1,27 @@
+name: Book market names probe
+# One polite read of each public book listing and one game per league, to learn the exact market names a reader may map.
+# Runs only when this file or the script changes on the props branch, or by hand. Stores nothing on either service.
+on:
+  push:
+    branches: [claude/all-props-1222]
+    paths: [.github/workflows/book-markets-probe.yml, scripts/probe_book_markets.py]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install requests websocket-client
+      - run: python scripts/probe_book_markets.py probe_out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: book-markets
+          path: probe_out
+          retention-days: 7
