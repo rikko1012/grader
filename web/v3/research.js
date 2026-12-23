@@ -878,7 +878,7 @@
      const t=period==='l15'?ctx.trend(r).l15:ctx.tally(r)[period], p=meta(r)[period];
      if(p==null)return '—';
      const sd=meta(r).side;
-     return '<span class="rx-rate" data-tone="'+(p>=.60?'high':p<.40?'low':'mid')+'" title="'+t[sd]+' of '+t.n+' · '+(t.push??(t.n-t.over-t.under))+' pushes">'+pct(p,0)+'<small>'+t[sd]+'/'+t.n+'</small><i style="width:'+Math.round(100*p)+'%"></i></span>';
+     return '<span class="rx-rate" data-tone="'+(p>=.60?'high':p<.40?'low':'mid')+'" title="'+t[sd]+' of '+t.n+' · '+(t.push??(t.n-t.over-t.under))+' pushes">'+pct(p,0)+'<small>'+t[sd]+'/'+t.n+'</small><i style="--p:'+Math.round(100*p)+'%;width:'+Math.round(100*p)+'%"></i></span>';
    }
    function formModel(r,m){
      const g=M.grade(r,m.side,currentTime), st=stakeNote(r);
@@ -897,12 +897,12 @@
      }
      return '—';
    }
-   function matchRankIndex(rows){
+   function matchRankIndex(rows,avgOf=r=>meta(r).avg){
      const buckets=new Map();
      for(const r of rows){
        const ev=r.event?.id, st=r.market?.stat, per=r.market?.period, pk=playerKey(r);
        if(!ev||!st||!per||!pk)continue;
-       const m=meta(r);
+       const m={avg:avgOf(r)};
        const val=finite(m.avg)&&m.avg>=0?m.avg:finite(r.scout?.projection)&&r.scout.projection>=0?r.scout.projection:finite(r.offer?.line)&&r.offer.line>=0?r.offer.line:null;
        if(val==null)continue;
        const basis=finite(m.avg)&&m.avg>=0?'L10 avg':finite(r.scout?.projection)&&r.scout.projection>=0?'projection':'line';
@@ -937,6 +937,38 @@
        const ev=r.event?.id, st=r.market?.stat, per=r.market?.period, pk=playerKey(r);
        return ev&&st&&per&&pk?out.get(r.sport+'|'+ev+'|'+st+'|'+per+'|'+pk)||null:null;
      };
+   }
+   /* cards-1223: what the phone board's card prints beside Grader's own numbers - the recent run, what the opponent allows, the team's
+      price to win, the player's place in this match. This file's own helpers, so the card and the Form view never disagree. The two
+      shared documents are read once per sport on screen, never per card; an index is built once per document or board revision. */
+   const CARD_ODDS_MS=240000, CARD_INDEX_MS=1800000, cardSports=new Set(), allowedBy=new WeakMap(), placeBy=new WeakMap();
+   const matchKey=r=>r.event?.id+'|'+r.market?.stat+'|'+r.market?.period;
+   function placeOf(r){
+     const recs=R.boards[r.sport]?.recs;if(!recs)return null;
+     let at=placeBy.get(recs);
+     if(!at||at.size!==pool.length||at.hits!==R.hitsAt){
+       at={size:pool.length,hits:R.hitsAt,rows:new Map(),done:new Map()};
+       for(const q of pool){if(q.sport!==r.sport)continue;const id=matchKey(q),group=at.rows.get(id);if(group)group.push(q);else at.rows.set(id,[q]);}
+       placeBy.set(recs,at);
+     }
+     const id=matchKey(r);
+     if(!at.done.has(id))at.done.set(id,matchRankIndex(at.rows.get(id)||[],q=>trend(q,R.hits).avg10??null));
+     return at.done.get(id)(r);
+   }
+   function card(r){
+     const sp=r.sport;
+     if(allowed().includes(sp)&&(H.sport===sp||cardSports.has(sp)||cardSports.size<4)){
+       cardSports.add(sp);request(oddsPath(sp),CARD_ODDS_MS);request('research-index?sport='+encodeURIComponent(sp),CARD_INDEX_MS);
+     }
+     const t=trend(r,R.hits), c=archiveFor(sp), out={avg:t.avg10??null,streak:t.run||null,run:t.run_side||'',win:M.win(r,team(r)),match:placeOf(r),allowed:null};
+     if(c?.defense){
+       let by=allowedBy.get(c);
+       if(!by)allowedBy.set(c,by={roles:new Set(c.defense.map(x=>x[8])),read:new Map()});
+       const read=role=>{if(!by.roles.has(role))return null;if(!by.read.has(role))by.read.set(role,D.clubIndex(c,role));return by.read.get(role)(r);};
+       const x=(r.player.role&&read(r.player.role))||read('');
+       if(x)out.allowed={rate:x[2],mean:x[5],rank:x[6],total:x[7],unit:c.unit,role:x[8]||''};
+     }
+     return out;
    }
    function formView(){
      if(!list.length)return noLines();
@@ -975,16 +1007,20 @@
         const td=(cls,val)=>'<td'+(cls?' class="'+cls+'"':'')+'>'+val+'</td>';
         const mrTone=mr?(mr.rank/mr.total<=0.35?'high':mr.rank/mr.total>=0.7?'low':'mid'):'';
         const mrHtml=mr?'<span class="rx-rank" data-tone="'+mrTone+'" title="'+e('Ranked #'+mr.rank+' of '+mr.total+' players in this match by '+mr.basis+(mr.share!=null?' · '+mr.share+'% of team total':''))+'"><b>#'+mr.rank+' / '+mr.total+'</b>'+(mr.share!=null?'<small>'+mr.share+'% team</small>':'<small>in match</small>')+'<i style="width:'+mr.pct+'%"></i></span>':'—';
-        return '<tr class="'+state+'"'+gAttr+'><td>'+player(r)+'</td><td>'+prop(r)+'</td><td>'+button('open',text(name+' '+line,r.offer.platform_label,r.offer.platform),key(r))+'</td>'+
-        '<td>'+formModel(r,m)+'</td>'+
+        // cards-1223: on a phone the first four cells are the board card's own (upgrade-hub.js formCard), and a gap is green when it is on the Grader's side
+        const wins=formWindows.map(x=>rate(r,x));
+        const lead=env.formCard?.(r,{windows:wins.filter(x=>x!=='—').length,trend:[m.avg,m.diff,m.pct].filter(x=>x!=null).length+(m.streak?1:0),
+          context:[m.team,m.versus].filter(x=>x!=null).length+(rank?1:0)+(mr?1:0),fair:m.book!=null}), tone=x=>sign(lead&&s==='under'?-x:x);
+        return '<tr class="'+state+(lead?' '+lead.cls:'')+'"'+gAttr+(lead?lead.attrs:'')+'>'+(lead?lead.cells:'<td>'+player(r)+'</td><td>'+prop(r)+'</td><td>'+button('open',text(name+' '+line,r.offer.platform_label,r.offer.platform),key(r))+'</td>'+
+        '<td>'+formModel(r,m)+'</td>')+
         td(m.book==null?'rx-empty-cell':'',m.book==null?'—':text(pct(m.book),m.be!=null?'BE '+pct(m.be):''))+
         td(m.team==null?'rx-empty-cell':'',pct(m.team))+
         td(m.avg==null?'rx-empty-cell':'',fix(m.avg))+
-        td((m.diff==null?'rx-empty-cell ':sign(m.diff)).trim(),plus(m.diff))+
-        td((m.pct==null?'rx-empty-cell ':sign(m.pct)).trim(),m.pct!=null?plus(m.pct)+'%':'—')+
+        td((m.diff==null?'rx-empty-cell ':tone(m.diff)).trim(),plus(m.diff))+
+        td((m.pct==null?'rx-empty-cell ':tone(m.pct)).trim(),m.pct!=null?plus(m.pct)+'%':'—')+
         td(!m.streak?'rx-empty-cell':'',m.streak?m.runSide+' ×'+m.streak:'—')+
-        formWindows.map(x=>{const rv=rate(r,x);return td(rv==='—'?'rx-empty-cell':'',rv);}).join('')+
-        td((m.versus==null?'rx-empty-cell ':sign(m.versus)).trim(),m.versus!=null?plus(m.versus)+' pts':'—')+
+        wins.map(rv=>td(rv==='—'?'rx-empty-cell':'',rv)).join('')+
+        td((m.versus==null?'rx-empty-cell ':sign(m.versus)).trim(),m.versus!=null?plus(m.versus)+(lead?'':' pts'):'—')+
         td(!rank?'rx-empty-cell':'',rank?text('#'+rank[6]+' / '+rank[7],fix(rank[2])+' per '+cats.unit):'—')+
         td(!mr?'rx-empty-cell':'',mrHtml)+'</tr>';
       }).join(''),'rx-form'))+'<p class="rx-foot">Fair is the offered side’s market estimate after removing the margin. BE is the break-even rate for the listed two-pick entry. Match rank shows where this player sits in this match’s stat distribution (by L10 average, else projection or line) and their share of their team’s listed players. The comparison excludes pushes. Runs stop at a push. Diff compares the last 10 available results to this line. Historical percentages include pushes in the sample.</p>';
@@ -1728,7 +1764,7 @@
    return {matches,prepare,sorted,paint,home,sport,route,clear,resetOrder,exchange,bookLogo,clean:M.clean,resetUI:removeExtras,active:()=>active,
      snapshot:()=>M.clean(f),restore:x=>{update(x);page=0;},apps:()=>({order,hide,density,inlineLook}),desktopTile,
      tileLabel:()=>inlineLook==='none'?'':'<span class="rx-inline-title">'+(inlineLook==='form'?'Recent form':'Lines · Start')+'</span>',
-     setApps,ordered,preference,gradeLink,startBoard,sportPriority,awaitingDiscovery:()=>discovery&&entry.pending};
+     setApps,ordered,preference,gradeLink,card,startBoard,sportPriority,awaitingDiscovery:()=>discovery&&entry.pending};
  }
  // Register the optional mark with the shared shell. Its base board also ships without research.
  if (W.ScoutV3) W.ScoutV3.bookLogo=bookLogo;
