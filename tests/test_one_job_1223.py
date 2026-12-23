@@ -237,7 +237,7 @@ class Day:
     def __init__(self, monkeypatch, web):
         self.t, self.web, self.run = 1_800_000_000.0, web, {}
         monkeypatch.setattr(mb, "process_memory", lambda: mem(self.web + sum(r["mb"] for r in self.run.values())))
-        self.waits, self.together = {}, 0
+        self.waits, self.together, self.beside = {}, 0, set()
 
     def start(self, name, seconds, mb_, **kw):
         turn = mb.take_turn(name, mb_, now=self.t, **kw)
@@ -246,6 +246,8 @@ class Day:
         self.run[name] = {"turn": turn, "end": self.t + seconds, "mb": mb_}
         self.waits.setdefault(name, []).append(turn.waited_s)
         self.together = max(self.together, len(self.run))
+        if turn.how != "turn":
+            self.beside.add((name, turn.how))
         return True
 
     def ended(self, name):
@@ -257,8 +259,8 @@ class Day:
         return False
 
 
-@pytest.mark.parametrize("web, together", [(2000, 2), (3050, 1)])
-def test_dota_and_lol_stay_fresh_over_eight_hours_in_the_worst_case(monkeypatch, web, together):
+@pytest.mark.parametrize("web", [2000, 3050])
+def test_dota_and_lol_stay_fresh_over_eight_hours_in_the_worst_case(monkeypatch, web):
     import dota_forecast_worker as dota
     import esports_stale
     import learning
@@ -312,4 +314,5 @@ def test_dota_and_lol_stay_fresh_over_eight_hours_in_the_worst_case(monkeypatch,
     assert worst["dota"] < esports_stale.DOTA_PASS_MAX_AGE_S
     assert worst["lol"] < esports_stale.LOL_QUOTE_MAX_AGE_S < esports_stale.LOL_FORECAST_MAX_AGE_S
     assert learned >= 4 and len(d.waits["lol-export"]) >= 10 and len(d.waits["veto-table"]) == 1       # nobody is left out
-    assert d.together <= together                       # without room never two at once; with 2 GB free at most one beside
+    assert d.together <= 2                              # never three, and two only with clear room - or lpf-1 at its last moment
+    assert web == 2000 or d.beside <= {("lol-lpf1", "late")}
