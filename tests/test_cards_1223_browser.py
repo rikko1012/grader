@@ -323,10 +323,13 @@ def test_the_star_and_every_tool_take_a_thumb(browser, v3, width):
         star = p.evaluate(TAP, ["tr.pg-card .h-star"])
         assert star and all(w >= 43 and h >= 43 for _, w, h in star), star
         p.locator(".pg-board-tools").click()
-        for sel in (".h-refresh", "#hub-filters-toggle", "#hub-views-toggle", "#hub-sort-dir", ".h-viewmode>button"):
+        for sel in (".h-refresh", "#hub-filters-toggle", "#hub-views-toggle", "#hub-sort", "#hub-sort-dir", ".h-viewmode>button", "#hub-quick9 .h-q9", ".rx-edge-note>summary"):
             taps = p.evaluate(TAP, ["#hub-board-section " + sel])
-            assert taps and all(w >= 35 and h >= 40 for _, w, h in taps), (sel, taps)
-        assert p.locator("#hub-platform>button").first.bounding_box()["width"] >= 44
+            assert taps and all(w >= 35 and h >= 43 for _, w, h in taps), (sel, taps)
+        pill = p.locator("#hub-platform>button").first.bounding_box()
+        assert pill["width"] >= 44 and pill["height"] >= 44, pill
+        strip = p.evaluate("(e=>[e.scrollHeight,e.clientHeight])(document.querySelector('#hub-quick9'))")
+        assert strip[0] <= strip[1], strip                                                         # the larger tap area gives the strip nothing to scroll
         sent = p.sent.count("board")
         p.locator("#hub-board-section .h-refresh").click()                                         # its middle, not a script's click
         p.wait_for_timeout(1500)
