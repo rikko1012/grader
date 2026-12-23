@@ -29,13 +29,16 @@ WARM_EVERY_S = 5.0
 AGAIN_S = 15.0           # an answer that cannot be served although a pass just made it: the warm pass tries again after this long
 PRICES_S = 90.0          # an answer whose price sources published again is served no longer than this. 45 s (Dec 22) ended it before the
 #                          warm pass had made the next one, and whoever opened a quiet board just then waited for the whole build
+GRACE_S = 45.0           # an answer that ended this recently is still served while the next one is made (SCOUT_BOARD_GRACE=0: never), ...
+BOARD_S = 110.0          # ... never on a board older than this (a slip check refuses a board at 120 s)
+SOFT = ("price or list ended", "board too old", "price source gone", "newer prices")   # a switch or a hold counts at once
 WAIT_NEW_S = 15.0        # a pass waits at most this long for the running board build
 FAIL_S = 5.0
 _READY, _RUNNING, _ASKED, _FAILED, _ENDED = {}, {}, {}, {}, {}
 WAITED = {}              # why a reader had to wait for a board -> how often (admin page)
 _GUARD = threading.Lock()
 _KEEP = {s: threading.Lock() for s in SPORTS}    # one hash + compression per new answer, however many readers made it at once
-STATS = {"served": 0, "inline": 0, "refreshed": 0, "same": 0, "errors": 0, "last_s": None}
+STATS = {"served": 0, "late": 0, "inline": 0, "refreshed": 0, "same": 0, "errors": 0, "last_s": None}
 
 
 def on():
@@ -99,6 +102,13 @@ def _due(srv, sport, e, now, age):
     return old >= age or old >= LEAST_S and now >= _end(srv, e) - min(20.0, max(LEAD_S, 1.5 * (STATS["last_s"] or 0)))
 
 
+def _late_ok(e, why, now):
+    """Dec 23, 2026: a price that ended while the server was busy made whoever opened the board wait 13 to 38 s for the next build. They
+    get the board of a moment ago, each row with its own read time, and the new one as soon as it is made."""
+    return (why in SOFT and now - e["until"] < GRACE_S and now - e["snap_at"] < BOARD_S
+            and os.environ.get("SCOUT_BOARD_GRACE", "1").strip().lower() not in ("0", "false", "off", "no"))
+
+
 def answer(srv, sport, make):
     """-> {"body", "etag", "br"} to send ("br" None = not made here), or None = there is no board."""
     now = time.time()
@@ -106,6 +116,11 @@ def answer(srv, sport, make):
     _cards(srv, sport)
     e = _READY.get(sport)
     why = _why_not(srv, sport, e, now)
+    if why and _late_ok(e, why, now):
+        STATS["late"] += 1
+        if now - _ENDED.get(sport, 0) >= LEAST_S and now >= _FAILED.get(sport, 0):
+            _start(srv, sport, make)
+        return e
     if why:
         STATS["inline"] += 1
         WAITED[why] = WAITED.get(why, 0) + 1
