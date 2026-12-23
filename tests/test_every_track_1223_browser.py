@@ -7,13 +7,20 @@ import pytest
 
 import grade_every
 from tests import test_every_track_1223 as T
-from tests.test_every_track_sports_1223 import pair
+from tests.test_every_track_sports_1223 import against, pair
 from tests.test_slip_expansion_1126 import exp  # noqa: F401
 from tests.test_ui_v3_browser import v3_page, shot
-from tests.test_upgrade_browser import browser, env, no_h_scroll  # noqa: F401
+from tests.test_upgrade_browser import browser, no_h_scroll  # noqa: F401
+from tests.test_upgrade_browser import env as page_env  # noqa: F401
 from tests.test_workspace_newsports_1211 import SW, ns, publish  # noqa: F401
 
 PHONE, DESK = {"width": 402, "height": 778}, {"width": 1440, "height": 900}
+
+
+@pytest.fixture
+def env(page_env):
+    page_env.port = int(page_env.url.rsplit(":", 1)[1])          # the server tests' helpers ask the same service
+    return page_env
 
 
 def pct(p):
@@ -151,11 +158,11 @@ def test_college_football_line_the_whole_way(browser, ns, every, monkeypatch):
 
 
 def test_soccer_over_only_line_the_whole_way(browser, exp, every, monkeypatch):
-    r = next(x for x in rows_of(exp, "soccer") if not x["offer"]["under"]["offered"])
+    against(exp, "soccer", 0)
+    r = next(x for x in rows_of(exp, "soccer") if x["scout"].get("ap"))
 
     def settle():
-        for i in range(8):
-            exp.exp["settle"][f"fc-soccer-{i}"] = {"line": 2.5, "actual": 4, "known_at": "2026-12-24T01:00:00Z", "review_id": "r1"}
+        exp.exp["settle"]["fc-soccer-0"] = {"line": 2.5, "actual": 4, "known_at": "2026-12-24T01:00:00Z", "review_id": "r1"}
         return 4
     way(browser, exp, monkeypatch, "soccer", r, PHONE, settle, from_card=True)
 

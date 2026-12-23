@@ -30,6 +30,15 @@ def pair(sport, stat, **kw):
                   player="Robin Vale")]
 
 
+def against(fx, sport, *at):
+    """Lines sold on the Over only whose saved forecast is on the Under: the sport's own board leaves them without a pick."""
+    doc = fx.exp["docs"][sport]
+    for i in at:
+        o = doc["offers"][i]
+        o["sides"] = {"over": {}}
+        next(f for f in doc["forecasts"].values() if f["offer_id"] == o["offer_id"]).update(side="under", p_over=.4, p_under=.6, p_side=.6, projection=2.1)
+
+
 def layer(fx, sport):
     st, doc = get(fx, f"board?sport={sport}")
     assert st == 200, doc
@@ -38,8 +47,9 @@ def layer(fx, sport):
 
 @pytest.mark.parametrize("sport", ["soccer", "tennis"])
 def test_soccer_and_tennis_lines_check_track_and_settle_on_their_saved_forecast(exp, every, sport):
-    rows = layer(exp, sport)
-    assert rows
+    against(exp, sport, 0, 2)
+    rows = [r for r in layer(exp, sport) if r["scout"].get("ap")]
+    assert len(rows) == 2 and all(r["scout"]["side"] == "over" for r in rows)
     for r in rows:
         got, s = one(exp, r), r["scout"]
         assert got["ok"], got["problems"]
@@ -57,7 +67,8 @@ def test_soccer_and_tennis_lines_check_track_and_settle_on_their_saved_forecast(
 
 
 def test_a_line_offered_on_one_side_is_a_pick_on_that_side(exp, every):
-    r = next(x for x in layer(exp, "soccer") if not x["offer"]["under"]["offered"])
+    against(exp, "soccer", 0)
+    r = next(x for x in layer(exp, "soccer") if x["scout"].get("ap"))
     assert r["scout"]["side"] == "over" and one(exp, r)["ok"]
     assert "side" in [p["code"] for p in one(exp, r, "under")["problems"]]
 

@@ -10,6 +10,7 @@ import pytest
 
 import every_track as et
 import grade_every
+import server
 import workspace_api
 import workspace_listings as wl
 import workspace_sports
@@ -183,7 +184,7 @@ def test_started_gone_and_unreadable_lines_are_refused(ap, monkeypatch):
 def test_a_line_on_hold_is_never_a_pick(ap, monkeypatch):
     import self_audit
     r = pick(ap, "rebounds", "underdog")
-    monkeypatch.setattr(self_audit, "held_key", lambda sport, book, rid: rid == r["offer"]["offer_id"])
+    monkeypatch.setattr(self_audit, "holds_of", lambda sport: {("underdog", r["offer"]["offer_id"]): {}} if sport == "nba" else {})
     assert not one(ap, r)["ok"]
 
 
@@ -191,7 +192,7 @@ def test_a_line_on_hold_is_never_a_pick(ap, monkeypatch):
 def test_automated_legs_stay_refused_and_the_switch_brings_every_refusal_back(ap, monkeypatch):
     rows = board(ap)
     now = datetime.now(timezone.utc)
-    srv = __import__("server")
+    srv = server
     for r in rows:
         assert not workspace_api._check_one(srv, wire(r), None, {}, now, {"nba": True}, automated=True)["ok"]
     on = {r["offer"]["offer_id"]: one(ap, r) for r in rows}
@@ -210,7 +211,7 @@ def test_the_page_is_told_once_the_layer_is_on(ap, monkeypatch):
 
 # ---------------------------------------------------------------------------------------------------------------- the entry and its link
 def test_a_two_pick_entry_opens_in_prizepicks_with_the_apps_own_ids(ap, monkeypatch):
-    srv = __import__("server")
+    srv = server
     q1 = pick(ap, "points", "prizepicks", period="q1")
     st, doc = get(ap, "board?sport=nba")
     other = next(r for r in doc["records"] if r["player"]["name"] == "Jay Brown" and r["offer"]["platform"] == "prizepicks")
