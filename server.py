@@ -5698,11 +5698,24 @@ window.scoutEarly=function(p){var x=e[p];delete e[p];return x&&Date.now()<x.end?
 })();</script>"""
 
 
+# my-sports-1223 (ui_v3.my_sports_on): the page opened plainly ("/" or "/#/board") goes to the member's own first sport before anything reads the
+# address, so its board is the first one asked for and nothing on screen moves. Back within half an hour: the sport they were reading. The
+# device's copy (web/upgrade-hub.js H.my) says which; an address that names a sport, a prop, a tab or a view keeps its own.
+MY_SPORTS_HEAD = br"""<script>(function(){
+if(location.pathname!=='/'||location.search||!/^(?:#\/board)?$/.test(location.hash)||!document.documentElement.classList.contains('scout-boot'))return;
+window.scoutPlainOpen=true;
+try{var p=JSON.parse(localStorage.getItem('scout-my-sports')||'null'),v=p&&p.v,ago=p&&Date.now()-p.t,s=v&&v.length?(p.last&&ago>=0&&ago<1800000?p.last:v[0]):'';
+if(!/^[a-z0-9]{2,12}$/.test(s))return;
+history.replaceState(history.state,'','#/board?sport='+s);window.scoutOpenSport=s;}catch(e){}
+})();</script>"""
+
+
 def upgrade_page(body, name):
     """The upgraded copy of a member page. Memoised per page OBJECT, as sports_nav is: send_shared caches the ETag + gzip by body
     identity, so a fresh copy per request would recompress the page every time."""
     tokens, lazy = ui_tokens_on(), name == "cs2" and classic_lazy_on()
-    tokens = (tokens, ui_next_default(), fast_pages_on())   # the memo key carries the design switches and SCOUT_FAST_PAGES
+    import ui_v3
+    tokens = (tokens, ui_next_default(), fast_pages_on(), name == "cs2" and ui_v3.my_sports_on())   # the memo key carries the design switches and SCOUT_FAST_PAGES
     hit = _UPGRADE_MEMO.get((id(body), name, tokens, lazy))
     if hit is not None and hit[0] is body:
         return hit[1]
@@ -5741,14 +5754,16 @@ const link=document.createElement('link');link.rel='stylesheet';link.href=href;l
 </script>'''
     tail = f'<script src="/upgrade/upgrade.js" data-page="{name}"></script>'.encode()
     mark = f'<html data-upgrade="{name}" '
-    tokens, nxt, fast = (tuple(tokens) + (False, False))[:3] if isinstance(tokens, tuple) else (tokens, False, False)
-    key = (id(body), name, (tokens, nxt, fast), lazy)
+    tokens, nxt, fast, mine = (tuple(tokens) + (False, False, False))[:4] if isinstance(tokens, tuple) else (tokens, False, False, False)
+    key = (id(body), name, (tokens, nxt, fast, mine), lazy)
     if nxt:                                             # UI_NEXT=1 only: the redesign is the default; one literal flips
         head = head.replace(b"(false/*UI_NEXT*/&&", b"(true/*UI_NEXT*/&&", 1)
     if tokens:                                          # flag on only: the token sheet joins the two hub sheets, nothing else moves
         head = head.replace(b"html.scout-boot{background:#101215}", b"html.scout-boot{background:#080808}", 1)
         head = head.replace(b"['/upgrade/upgrade.css','/upgrade/hub.css']", b"['/upgrade/upgrade.css','/upgrade/hub.css','" + UI_TOKENS_ROUTE.encode() + b"']", 1)
         mark += 'data-ui-tokens="1" '
+    if mine:                                            # before FAST_HEAD, which asks for the board the address names
+        head += MY_SPORTS_HEAD
     if fast:
         head += FAST_HEAD
     i, j = body.rfind(b"</head>"), body.rfind(b"</body>")

@@ -161,6 +161,18 @@ def qol_on():
     return os.environ.get("SCOUT_QOL_1223", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+def my_sports_on():
+    """my-sports-1223 (owner 2026-12-23: members "can choose what sports they want to see first"): the sheet to pick and order sports, the row
+    that shows only those, the page that opens on the first one (features.my_sports for the hub, server.MY_SPORTS_HEAD, web/v3/my-sports.*):
+    ON unless SCOUT_MY_SPORTS=0 / false / off / no (read per request, no deploy). Off = every row and picker as before; a saved choice stays saved."""
+    return os.environ.get("SCOUT_MY_SPORTS", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def my_sports_ask_on():
+    """The one small question on a member's first plain visit ("Pick your sports"): ON unless SCOUT_MY_SPORTS_ASK=0."""
+    return my_sports_on() and os.environ.get("SCOUT_MY_SPORTS_ASK", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 # app-feel-1222 (owner 2026-12-22: "our app feels and act's like a site fix this issue also"): the installed iPhone app (and the page
 # opened from the home screen) gets its own frame and touch: app-frame.* = one header, less above the first card; app-feel.* = screens
 # that slide, sheets that follow the finger, nothing that bounces, selects or flashes. Everything is under html[data-app-feel], a mark the
@@ -255,6 +267,8 @@ def bundle(name):
         parts = tuple(parts) + (("book-lines" + name[6:],) if card_books.on() else ())
         if qol_on():
             parts += ("qol-1223" + name[6:],)
+        if my_sports_on():
+            parts += ("my-sports" + name[6:],)
     if name == "member.css" and cards_on():            # cards-1223
         parts = tuple(parts) + (CARDS_PART,)
     # --- changelog-bell-1220 (SCOUT_WB_POLISH, server DEFAULT_ON): bell + What's new + Share to Discord + page tours, last ---
