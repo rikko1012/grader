@@ -272,9 +272,9 @@ def refresh(srv, sport, make, snapshot):
         snap = snapshot(srv, sport)
         if snap is None:
             raise ValueError("no board")
-        seen, stop = snap["at"], time.time() + WAIT_NEW_S
+        seen, stop = snap["at"], time.monotonic() + WAIT_NEW_S
         if sport in LEAGUES and time.time() - seen >= 20:            # served stale: its replacement is being built
-            while time.time() < stop and snap["at"] <= seen:
+            while time.monotonic() < stop and snap["at"] <= seen:
                 time.sleep(0.05)
                 snap = snapshot(srv, sport) or snap
         with wr.ONE, _LOCKS[sport]:

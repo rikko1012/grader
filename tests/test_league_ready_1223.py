@@ -52,7 +52,10 @@ def site(monkeypatch):
         return body
 
     def snapshot(srv, sport):
-        return wn._SNAP.get(sport)
+        s = wn._SNAP.get(sport)
+        if s and now[0] - s["at"] >= wn.SNAP_TTL:                    # the board layer: read again, the same board
+            s.update(at=now[0], built_at=now[0])
+        return s
 
     def make(srv, sport):
         st["n"] += 1
