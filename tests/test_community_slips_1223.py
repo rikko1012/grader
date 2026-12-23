@@ -1,117 +1,693 @@
-"""Community Slips API + EPICK 410 backoff + frontend wiring tests."""
-import io
+"""community-1223: the Community tab's server side over real HTTP (server.Handler on 127.0.0.1, fixture board, no network).
+
+Each protection has a test that fails without it: a phone cannot post its own grade, unknown offers and started games are refused by name,
+no name / id leaks, three reports hide a slip for everyone, hide, delete, limits, the file sits on the persistent disk, 700 readers while
+20 members write, the off switch, and practice sessions that read but never write."""
+import http.client
 import json
-from types import SimpleNamespace
+import re
+import sqlite3
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
 
 import book_providers as bp
 import community_slips as cs
+import picklog
+import server
+import whop_auth
+import workspace_api as wa
+from tests.test_workspace_api import ADMIN, API, call, env, fresh, get, post, records  # noqa: F401
+
+NAMES = {"jordan": "jordan smith", "mail": "jordan@example.com", "upper": "MCKENNA R", "digits": "Max99 Power", "link": "www.site.com", "short": "J",
+         "long": "Abcdefghijklmnopqrs T", "boss": "Admin", "dash": "Anne-Marie K", "ugly": "Fuckface T", "accent": "José Luis", "none": ""}
+ROUTE = "community-slips"
 
 
-class _Headers(dict):
-    def get_content_type(self):
-        ct = self.get("Content-Type") or self.get("content-type") or ""
-        return ct.split(";", 1)[0].strip().lower()
+@pytest.fixture
+def fx(env, monkeypatch):
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
+    for k in ("SCOUT_COMMUNITY_SLIPS", "SCOUT_RESEARCH_1220"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("SPORTS_UI_ALLOW", server.sports_allow_id("owner"))
+    monkeypatch.setattr(whop_auth, "session", lambda v: {"user": v[5:], "name": NAMES.get(v[5:], "Tester Person"), "ok": v[5:] != "lapsed"}
+                        if v and v.startswith("good-") else None)
+    cs.reset()
+    assert get(env, "board")[0] == 200
+    return env
 
 
-class _FakeHandler:
-    def __init__(self, body=b"", origin="https://propsgrader.com", host="propsgrader.com", owner=False):
-        self.rfile = io.BytesIO(body)
-        self.headers = _Headers({
-            "Content-Type": "application/json",
-            "Origin": origin,
-            "Host": host,
-        })
-        self._owner = owner
-        self.sent = None
-
-    def load_test(self):
-        return False
-
-    def _sports_owner(self):
-        return self._owner
-
-    def send(self, status, body, ctype="application/json", headers=None):
-        self.sent = (status, body, headers or {})
-        return self.sent
+def origin(fx, **more):
+    return {"Origin": f"http://127.0.0.1:{fx.port}", "Content-Type": "application/json", **more}
 
 
-def _srv(tmp_path):
-    return SimpleNamespace(
-        data_dir=str(tmp_path),
-        studio_rate_ok=lambda member, ip, bucket=None, limit=10: True,
-    )
+def say(fx, action, user="u1", headers=None, **body):
+    return post(fx, ROUTE, dict(body, action=action), user=user, headers=headers or origin(fx))
 
 
-def _sample_legs():
-    return [
-        {
-            "sport": "nba", "player": "Dominick Barlow", "team": "PHI", "opponent": "HOU",
-            "stat_label": "3-pointers made", "period_label": "Full game",
-            "side": "under", "line": 0.5, "platform": "underdog", "offer_id": "ud-1",
-            "grade": "A", "chance": 0.732,
-        },
-        {
-            "sport": "soccer", "player": "Kiernan Dewsbury-Hall", "team": "Everton FC", "opponent": "Sunderland AFC",
-            "stat_label": "Shots Attempted", "period_label": "Full match",
-            "side": "over", "line": 1.5, "platform": "underdog", "offer_id": "ud-2",
-            "grade": "A", "chance": 0.71,
-        },
-    ]
+def legs(fx, *picks, app="underdog"):
+    r = records(fx)
+    return [{"sport": "cs2", "app": app, "id": r[(n, app)]["offer"]["offer_id"], "side": side} for n, side in picks]
 
 
-def test_community_slips_share_list_like_and_delete(tmp_path, monkeypatch):
-    monkeypatch.setenv("SCOUT_COMMUNITY_SLIPS", "1")
-    srv = _srv(tmp_path)
-
-    # 1. Share a 2-leg slip as Alice Smith
-    payload = json.dumps({"action": "share", "platform": "underdog", "note": "Two A-grade locks", "legs": _sample_legs()}).encode()
-    h = _FakeHandler(payload)
-    st, body, hdrs = cs.post_slips(h, srv, {}, "mem-alice", False, "Alice Smith", len(payload))
-    assert st == 200 and body["ok"] is True
-    slip = body["slip"]
-    assert slip["author"] == "Alice S."
-    assert slip["leg_count"] == 2 and slip["mine"] is True and slip["likes"] == 0
-    assert "no-store" in hdrs["Cache-Control"]
-    sid = slip["id"]
-
-    # 2. List as Bob -> sees Alice S.'s slip, mine=False, no private member_id leaked
-    h2 = _FakeHandler()
-    st, body, _ = cs.get_slips(h2, srv, {}, "mem-bob", False, "bob@example.com")
-    assert st == 200 and len(body["slips"]) == 1
-    row = body["slips"][0]
-    assert row["id"] == sid and row["author"] == "Alice S." and row["mine"] is False
-    assert "member_id" not in row
-
-    # 3. Bob likes and unlikes
-    like_raw = json.dumps({"action": "like", "id": sid}).encode()
-    st, body, _ = cs.post_slips(_FakeHandler(like_raw), srv, {}, "mem-bob", False, "Bob", len(like_raw))
-    assert st == 200 and body["likes"] == 1 and body["liked"] is True
-    st, body, _ = cs.post_slips(_FakeHandler(like_raw), srv, {}, "mem-bob", False, "Bob", len(like_raw))
-    assert st == 200 and body["likes"] == 0 and body["liked"] is False
-
-    # 4. Bob cannot delete Alice's slip (403)
-    del_raw = json.dumps({"action": "delete", "id": sid}).encode()
-    st, body, _ = cs.post_slips(_FakeHandler(del_raw), srv, {}, "mem-bob", False, "Bob", len(del_raw))
-    assert st == 403
-
-    # 5. Alice deletes her own slip (200)
-    st, body, _ = cs.post_slips(_FakeHandler(del_raw), srv, {}, "mem-alice", False, "Alice Smith", len(del_raw))
-    assert st == 200 and body["ok"] is True
-    st, body, _ = cs.get_slips(_FakeHandler(), srv, {}, "mem-bob", False, "Bob")
-    assert st == 200 and body["slips"] == []
+PAIR = (("vargo", "over"), ("orlo", "over"))
 
 
-def test_community_slips_rejects_bad_leg_count_and_email_author(tmp_path):
-    srv = _srv(tmp_path)
-    assert cs._display_author("secret@example.com") == "Member"
-    bad = json.dumps({"action": "share", "legs": [_sample_legs()[0]]}).encode()
-    st, body, _ = cs.post_slips(_FakeHandler(bad), srv, {}, "mem-1", False, "secret@example.com", len(bad))
-    assert st == 400 and body["error"] == "need_2_to_6_legs"
+def share(fx, user="u1", picks=PAIR, app="underdog", first=False, ls=None):
+    ls = ls or legs(fx, *picks, app=app)
+    st, pre = say(fx, "preview", user, legs=ls)
+    assert st == 200, pre
+    st, out = say(fx, "share", user, legs=ls, proof=pre["proof"], first=first)
+    assert st == 200, out
+    return out["id"]
+
+
+def feed(fx, user="u1", q="", **kw):
+    st, d = get(fx, ROUTE + q, user=user, **kw)
+    assert st == 200, d
+    return d
+
+
+def ids(d):
+    return [s["id"] for s in d["slips"]]
+
+
+def rebuild():
+    """The next read builds the shared copy again and looks at the boards again."""
+    fresh()
+    st = cs._state()
+    st.feed = None
+    st.lines.clear()
+
+
+def db(fx, sql, *a, write=False):
+    con = sqlite3.connect(fx.tmp / "community.db", timeout=10)
+    try:
+        out = con.execute(sql, a).fetchall()
+        if write:
+            con.commit()
+        return out
+    finally:
+        con.close()
+
+
+# ---------------------------------------------------------------------------------------------------------------- truth
+
+def test_a_forged_grade_chance_line_or_name_never_shows(fx):
+    ls = [dict(l, player="Somebody Else", grade="A+", letter="A", chance=.99, p=.99, line=1.5, units=5, team="Fake", note="join my chat") for l in legs(fx, *PAIR)]
+    sid = share(fx, ls=ls)
+    raw = json.dumps(feed(fx, "u2"))
+    slip, = feed(fx, "u2")["slips"]
+    board = {r["player"]["name"]: r for r in records(fx).values() if r["offer"]["platform"] == "underdog"}
+    assert slip["id"] == sid and [l["player"] for l in slip["legs"]] == ["vargo", "orlo"]
+    for l in slip["legs"]:
+        r = board[l["player"]]
+        assert (l["line"], l["side"], l["grade"], l["chance"], l["units"]) == (r["offer"]["line"], "over", r["scout"]["grade"], r["scout"]["p_over"], r["scout"]["units"])
+        assert (l["team"], l["opp"], l["stat_label"], l["period_label"]) == (r["player"]["team"], r["player"]["opponent"], "Kills", "Maps 1-2")
+    assert not re.search(r"Somebody|\bA\+|0\.99|Fake|join my chat|1\.5", raw)
+    assert not any("join my chat" in str(row) for t in ("slips", "people", "likes", "reports") for row in db(fx, f"SELECT * FROM {t}"))
+
+
+def test_a_side_against_grader_shows_no_letter_and_no_made_up_number(fx):
+    share(fx, picks=(("vargo", "under"), ("orlo", "over")))
+    l = feed(fx)["slips"][0]["legs"][0]
+    assert l["grader"] == "over" and not {"grade", "units", "chance"} & set(l)          # CS2 prints a chance on Grader's side only
+
+
+def test_a_sub_letter_pick_says_lean(fx):
+    fx.by("raiko").update(p=.531, grade="LEAN", model_grade="LEAN", units=0.0)
+    fresh()
+    share(fx, picks=(("raiko", "under"), ("vargo", "over")))
+    l = feed(fx)["slips"][0]["legs"][0]
+    assert l["grade"] == "Lean" and l["chance"] == .531 and "units" not in l
+
+
+def test_an_unknown_offer_is_refused_and_named(fx):
+    ls = legs(fx, *PAIR)
+    ls[1]["id"] = "00000000-dead-4000-8000-000000000000"
+    for action in ("preview", "share"):
+        st, d = say(fx, action, legs=ls)
+        assert st == 422 and d["message"] == "Pick 2: this line is not on the board now." and d["problems"] == [
+            {"pick": 1, "player": None, "code": "unknown", "text": "this line is not on the board now."}]
+    assert feed(fx)["slips"] == []
+
+
+def test_a_started_game_is_refused_by_the_players_name(fx):
+    ls = legs(fx, *PAIR)
+    past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(timespec="seconds")
+    fx.by("orlo").update(start=past, match_start=past, lock_at=past)
+    fresh()
+    st, d = say(fx, "share", legs=ls)
+    assert st == 422 and d["message"] == "orlo: the match has started." and d["problems"][0]["pick"] == 1
+    assert not (fx.tmp / "community.db").exists()
+
+
+def test_lines_the_slip_builder_refuses_are_refused(fx):
+    ls = legs(fx, *PAIR)
+    fx.by("orlo")["over_available"] = False
+    fresh()
+    assert say(fx, "preview", legs=ls)[1]["message"] == "orlo: Over is not offered on Underdog."
+    fx.by("orlo").update(over_available=True, hltv_retry=True)
+    fresh()
+    assert say(fx, "preview", legs=ls)[1]["message"] == "orlo: the grade on this line is held right now."
+    rec = dict(records(fx)[("vargo", "underdog")])
+    now = time.time()
+    assert cs._why_not(rec, "over", now) is None
+    for change, code in (({"inventory_only": True}, "view_only"), ({"comparison_only": True}, "view_only"), ({"research_only": True}, "view_only"),
+                         ({"scout": dict(rec["scout"], ga="ga-1"), "slip_ok": False}, "view_only"),
+                         ({"sport": "soccer", "scout": dict(rec["scout"], chance_withheld=True)}, "view_only"),
+                         ({"scout": dict(rec["scout"], hold={"label": "Over only"})}, "one_side"),
+                         ({"event": dict(rec["event"], lock_utc=None, start_utc=None)}, "no_start"), ({"event": dict(rec["event"], status="started")}, "started")):
+        assert cs._why_not(dict(rec, **change), "over", now)[0] == code, change
+    own = dict(rec, research_only=True, slip_ok=False, manual_track=True, scout=dict(rec["scout"], ga="ga-1"))
+    assert cs._why_not(own, "over", now) is None                                        # a line the member may track themselves
+
+
+@pytest.mark.parametrize("picks, app, words", [
+    ((("vargo", "over"),), "underdog", "2 to 6 picks"),
+    ((("vargo", "over"), ("vargo", "under")), "underdog", "vargo is on this slip twice"),
+    ((("orlo", "over"), ("sable", "under")), "prizepicks", "one team"),
+    ((("vargo", "over"), ("brandr", "under")), "prizepicks", "opposing players"),
+])
+def test_the_slip_builders_entry_rules_hold(fx, picks, app, words):
+    st, d = say(fx, "preview", legs=legs(fx, *picks, app=app))
+    assert st in (400, 422) and words in d["message"], d
+
+
+def test_one_app_per_slip_seven_picks_and_junk_are_refused(fx):
+    a, b = legs(fx, *PAIR), legs(fx, ("orlo", "over"), app="prizepicks")
+    assert "in one app" in say(fx, "preview", legs=[a[0], b[0]])[1]["message"]
+    assert say(fx, "preview", legs=a * 4)[0] == 400
+    for bad in (None, {}, "x", [1, 2], [a[0], dict(a[1], side="both")], [a[0], dict(a[1], sport="chess")], [a[0], dict(a[1], app="fanduel")],
+                [a[0], dict(a[1], id="x' OR 1=1")], [a[0], dict(a[1], id=7)], [a[0], dict(a[1], sport=["cs2"])]):
+        assert say(fx, "preview", legs=bad)[0] == 400, bad
+
+
+def test_what_was_read_is_what_is_posted(fx):
+    ls = legs(fx, *PAIR)
+    st, pre = say(fx, "preview", legs=ls)
+    assert st == 200 and pre["slip"]["legs"][0]["line"] == 38.5 and pre["shared"] is None
+    assert say(fx, "share", legs=ls)[0] == 409 and say(fx, "share", legs=ls, proof="0" * 32)[0] == 409
+    fx.by("vargo").update(line=39.5, graded_line=39.5)
+    fresh()
+    st, d = say(fx, "share", legs=ls, proof=pre["proof"])
+    assert st == 409 and d["error"] == "changed" and d["preview"]["slip"]["legs"][0]["line"] == 39.5
+    assert feed(fx)["slips"] == [] and d["preview"]["name"] == pre["name"]
+    assert say(fx, "share", legs=ls, proof=d["preview"]["proof"])[0] == 200                # the new preview's own proof is good
+
+
+def test_the_same_open_slip_is_not_posted_twice(fx):
+    a = share(fx)
+    st, pre = say(fx, "preview", legs=list(reversed(legs(fx, *PAIR))))
+    assert pre["shared"] == a and share(fx) == a and share(fx, picks=tuple(reversed(PAIR))) == a
+    assert len(ids(feed(fx))) == 1 and pre["left"] == {"hour": 2, "day": 9}
+
+
+# ---------------------------------------------------------------------------------------------------------------- names
+
+@pytest.mark.parametrize("user, shown", [("jordan", "Jordan"), ("upper", "Mckenna"), ("accent", "José"), ("mail", None), ("digits", None), ("link", None),
+                                         ("short", None), ("long", None), ("boss", None), ("dash", None), ("ugly", None), ("none", None)])
+def test_first_name_rules(fx, user, shown):
+    st, pre = say(fx, "preview", user, legs=legs(fx, *PAIR))
+    assert st == 200 and pre["first"] == shown and re.fullmatch(r"Member \d{4,6}", pre["name"])
+    share(fx, user, first=True)
+    assert feed(fx, "u2")["slips"][0]["by"] == (shown or pre["name"])
+
+
+def test_the_default_name_is_a_kept_random_number(fx):
+    share(fx, "jordan")
+    share(fx, "jordan", picks=(("brandr", "under"), ("orlo", "over")))
+    share(fx, "u2")
+    rebuild()
+    by = [s["by"] for s in feed(fx, "u3")["slips"]]
+    assert by[1] == by[2] != by[0] and all(re.fullmatch(r"Member \d{4}", b) for b in by)
+    first = by[1]
+    cs.reset()                                                                             # a release: the number stays
+    assert say(fx, "preview", "jordan", legs=legs(fx, *PAIR))[1]["name"] == first
+    n = {}
+    for i in range(3):                                                                     # another data folder draws another number
+        st = cs._State(fx.tmp / f"other{i}.db")
+        with cs._writer(st) as con:
+            n[i] = cs._number(con, "wm-same")
+    assert len(set(n.values())) > 1
+
+
+def test_no_answer_carries_an_id_an_email_or_a_full_name(fx):
+    share(fx, "jordan", first=True)
+    share(fx, "mail", first=True, picks=(("brandr", "under"), ("orlo", "over")))
+    sid = ids(feed(fx, "u3"))[0]
+    said = [say(fx, "report", "u3", slip=sid, reason="spam"), say(fx, "like", "u4", slip=sid), say(fx, "hide_member", "u5", slip=sid),
+            say(fx, "preview", "jordan", legs=legs(fx, *PAIR)), call(fx, "GET", f"/admin/community.json?token={ADMIN}")]
+    rebuild()
+    text = json.dumps([feed(fx, u, q) for u in ("jordan", "mail", "u3") for q in ("", "?view=mine", f"?slip={sid}")] + [feed(fx, "owner", "?view=review")] + said)
+    keys = [wa.member_key("whop:" + u) for u in ("jordan", "mail", "u3", "u4", "u5")]
+    for private in keys + ["whop:", "wm-", "smith", "Smith", "example.com", "@", "Tester", "Person"]:
+        assert private not in text, private
+    rows = " ".join(str(r) for t in ("people", "slips", "likes", "reports", "hidden", "shares") for r in db(fx, f"SELECT * FROM {t}"))
+    assert "smith" not in rows.lower() and "example.com" not in rows and "whop" not in rows
+
+
+# ---------------------------------------------------------------------------------------------------------------- likes, reports, hide, delete
+
+def test_likes_count_once_and_sort(fx):
+    a, b = share(fx, "u1"), share(fx, "u2", picks=(("brandr", "under"), ("orlo", "over")))
+    rebuild()
+    assert ids(feed(fx, "u3")) == [b, a]
+    assert say(fx, "like", "u1", slip=a)[0] == 400                                          # not their own
+    for u in ("u3", "u4", "u4"):
+        assert say(fx, "like", u, slip=a)[0] == 200
+    d = feed(fx, "u3")
+    assert d["likes"] == {a: 2} and d["liked"] == [a] and ids(feed(fx, "u3", "?sort=liked")) == [a, b]
+    assert say(fx, "like", "u3", slip=a, on=False)[1] == {"ok": True, "liked": False, "likes": 1}
+    rebuild()
+    assert feed(fx, "u3")["liked"] == [] and feed(fx, "u3")["likes"] == {a: 1}
+    assert say(fx, "like", "u3", slip="nosuchslip")[0] == 404
+
+
+def test_a_report_hides_for_that_member_and_three_members_for_everyone(fx):
+    a = share(fx)
+    rebuild()
+    assert say(fx, "report", "u2", slip=a, reason="because")[0] == 400
+    assert say(fx, "report", "u1", slip=a, reason="spam")[0] == 400                         # not their own
+    for _ in range(3):
+        assert say(fx, "report", "u2", slip=a, reason="spam")[0] == 200                     # one member counts once
+    assert ids(feed(fx, "u2")) == [] and ids(feed(fx, "u5")) == [a]
+    assert say(fx, "report", "u3", slip=a, reason="name")[0] == 200
+    assert ids(feed(fx, "u5")) == [a]
+    assert say(fx, "report", "u4", slip=a, reason="name")[0] == 200
+    assert ids(feed(fx, "u5")) == [] and ids(feed(fx, "u1")) == []                          # at once: the kept copy is not waited for
+    rebuild()
+    assert ids(feed(fx, "u5")) == [] and feed(fx, "u5", f"?slip={a}")["linked"] is None
+    mine = feed(fx, "u1", "?view=mine")
+    assert ids(mine) == [a] and mine["held"] == {a: "reports"}
+    st, d = say(fx, "preview", legs=legs(fx, *PAIR))
+    assert say(fx, "share", legs=legs(fx, *PAIR), proof=d["proof"])[0] == 403               # not posted again around the reports
+
+
+def test_the_owner_restores_and_removes_and_old_reports_do_not_hide_again(fx):
+    a = share(fx)
+    for u in ("u2", "u3", "u4"):
+        say(fx, "report", u, slip=a, reason="spam")
+    assert get(fx, ROUTE + "?view=review", user="u2")[0] == 400
+    for action in ("remove", "restore"):
+        assert say(fx, action, "u2", slip=a)[0] == 403
+        assert say(fx, action, "u2", slip=a, headers=origin(fx, **{"X-Admin-Token": ADMIN}))[0] == 403
+    d = feed(fx, "owner", "?view=review")
+    assert ids(d) == [a] and d["held"] == {a: "reports"} and d["why"] == {a: {"spam": 3}} and d["review"] == 1
+    assert say(fx, "restore", "owner", slip=a)[0] == 200
+    rebuild()
+    assert ids(feed(fx, "u5")) == [a] and ids(feed(fx, "u2")) == [] and feed(fx, "owner", "?view=review")["slips"] == []
+    say(fx, "report", "u5", slip=a, reason="spam")
+    say(fx, "report", "u2", slip=a, reason="spam")                                          # an old reporter again: still one new report
+    assert ids(feed(fx, "u6")) == [a]
+    for u in ("u7", "u8"):
+        say(fx, "report", u, slip=a, reason="spam")
+    assert ids(feed(fx, "u6")) == []
+    b = share(fx, "u2", picks=(("brandr", "under"), ("orlo", "over")))
+    rebuild()
+    assert say(fx, "remove", "owner", slip=b)[0] == 200
+    assert ids(feed(fx, "u6")) == []
+    st, adm = call(fx, "GET", f"/admin/community.json?token={ADMIN}")
+    assert st == 200 and adm["removed"] == 1 and adm["hidden_by_reports"] == 1 and {r["id"] for r in adm["reported"]} == {a, b}
+    assert call(fx, "GET", "/admin/community.json?token=nope")[0] != 200
+
+
+def test_hide_this_member_hides_all_their_slips_for_me_only(fx):
+    a, b = share(fx, "u1"), share(fx, "u1", picks=(("brandr", "under"), ("orlo", "over")), first=True)
+    c = share(fx, "u2", picks=(("raiko", "under"), ("vargo", "over")))
+    rebuild()
+    assert say(fx, "hide_member", "u1", slip=a)[0] == 400
+    assert say(fx, "hide_member", "u3", slip=a)[0] == 200
+    d = feed(fx, "u3")
+    assert ids(d) == [c] and d["hidden"] == 1 and feed(fx, "u3", f"?slip={b}")["linked"] is None and set(ids(feed(fx, "u4"))) == {a, b, c}
+    assert say(fx, "show_hidden", "u3")[0] == 200 and set(ids(feed(fx, "u3"))) == {a, b, c}
+
+
+def test_delete_is_the_authors_and_real(fx):
+    a = share(fx, "jordan", first=True)
+    rebuild()
+    say(fx, "like", "u2", slip=a)
+    say(fx, "report", "u3", slip=a, reason="other")
+    assert say(fx, "delete", "u2", slip=a)[0] == 403
+    assert say(fx, "delete", "jordan", slip=a)[0] == 200
+    assert ids(feed(fx, "u2")) == [] and ids(feed(fx, "jordan")) == [] and ids(feed(fx, "jordan", "?view=mine")) == []
+    assert feed(fx, "u2", f"?slip={a}")["linked"] is None and say(fx, "like", "u2", slip=a)[0] == 404
+    for t in ("slips", "likes", "reports"):
+        assert db(fx, f"SELECT COUNT(*) FROM {t}") == [(0,)]
+    db(fx, "PRAGMA wal_checkpoint(TRUNCATE)")
+    blob = b"".join(p.read_bytes() for p in fx.tmp.glob("community.db*"))
+    assert a.encode() not in blob and b"Jordan" not in blob and b"vargo" not in blob
+
+
+# ---------------------------------------------------------------------------------------------------------------- limits
+
+COMBOS = [((a, s1), (b, s2)) for a in ("vargo", "brandr") for b in ("orlo", "raiko") for s1 in ("over", "under") for s2 in ("over", "under")]
+
+
+def test_three_an_hour_ten_a_day_and_a_delete_gives_nothing_back(fx):
+    made = [share(fx, picks=p) for p in COMBOS[:3]]
+    st, pre = say(fx, "preview", legs=legs(fx, *COMBOS[3]))
+    assert st == 200 and pre["left"]["hour"] == 0 and pre["left"]["next"] > pre["slip"]["legs"][0]["start"][:4]
+    st, d = say(fx, "share", legs=legs(fx, *COMBOS[3]), proof=pre["proof"])
+    assert st == 429 and d["message"] == "You have shared 3 slips in the past hour." and d["next"] == pre["left"]["next"]
+    assert say(fx, "delete", slip=made[0])[0] == 200
+    assert say(fx, "share", legs=legs(fx, *COMBOS[3]), proof=pre["proof"])[0] == 429
+    for i in range(3, 10):
+        db(fx, "UPDATE shares SET at = at - 3700", write=True)
+        share(fx, picks=COMBOS[i])
+    db(fx, "UPDATE shares SET at = at - 3700", write=True)
+    st, pre = say(fx, "preview", legs=legs(fx, *COMBOS[10]))
+    assert pre["left"]["day"] == 0
+    st, d = say(fx, "share", legs=legs(fx, *COMBOS[10]), proof=pre["proof"])
+    assert st == 429 and d["message"] == "You have shared 10 slips today."
+    db(fx, "UPDATE shares SET at = at - 86400", write=True)
+    share(fx, picks=COMBOS[10])
+
+
+def test_ten_threads_cannot_pass_the_limit_together(fx):
+    asks = [legs(fx, *p) for p in COMBOS[:10]]
+    proofs = [say(fx, "preview", legs=ls)[1]["proof"] for ls in asks]
+    with ThreadPoolExecutor(10) as pool:
+        codes = [r[0] for r in pool.map(lambda x: say(fx, "share", legs=x[0], proof=x[1]), zip(asks, proofs))]
+    assert sorted(codes) == [200] * 3 + [429] * 7 and db(fx, "SELECT COUNT(*) FROM slips") == [(3,)]
+
+
+def test_reports_and_likes_have_limits(fx, monkeypatch):
+    a, b = share(fx), share(fx, picks=COMBOS[4])
+    monkeypatch.setattr(cs, "REPORTS_HOUR", 1)
+    monkeypatch.setattr(cs, "LIKES_HOUR", 1)
+    assert [say(fx, "report", "u2", slip=x, reason="spam")[0] for x in (a, b)] == [200, 429]
+    assert [say(fx, "like", "u2", slip=x)[0] for x in (a, b)] == [200, 429]
+    monkeypatch.setattr(cs, "POSTS_MIN", 3)
+    assert [say(fx, "show_hidden", "u9")[0] for _ in range(5)] == [200, 200, 200, 429, 429]
+
+
+def test_same_origin_json_and_size(fx):
+    body = {"action": "preview", "legs": legs(fx, *PAIR)}
+    assert post(fx, ROUTE, body)[0] == 403                                                  # neither Origin nor Referer
+    assert post(fx, ROUTE, body, headers=origin(fx, Origin="https://elsewhere.invalid"))[0] == 403
+    assert post(fx, ROUTE, body, headers=origin(fx, **{"Content-Type": "text/plain"}))[0] == 415
+    assert post(fx, ROUTE, dict(body, pad="x" * 5000), headers=origin(fx))[0] == 413
+    for bad in (b"{", b"[]", {"action": "drop"}, {"action": ["share"]}, {}):
+        assert post(fx, ROUTE, bad, headers=origin(fx))[0] == 400
+    assert say(fx, "preview", "u1", headers=origin(fx, **{"X-Upgrade-Member": "wm-other"}), legs=body["legs"])[0] == 409
+
+
+# ---------------------------------------------------------------------------------------------------------------- the file
+
+def test_slips_live_on_the_persistent_disk_and_survive_a_release(fx, monkeypatch, tmp_path):
+    here = set(p.name for p in Path.cwd().glob("*.db"))
+    a = share(fx)
+    assert cs.db_path() == wa.data_dir() / "community.db" == fx.tmp / "community.db" and (fx.tmp / "community.db").exists()
+    assert db(fx, "PRAGMA journal_mode") == [("wal",)] and set(p.name for p in Path.cwd().glob("*.db")) == here
+    wa.reset()                                                                             # a new process: every copy in memory is gone
+    assert not cs._STATES and ids(feed(fx, "u2")) == [a]
+    monkeypatch.delenv("CS2_DATA_DIR")
+    monkeypatch.setattr(picklog, "DB", tmp_path / "elsewhere" / "picks.db")
+    assert cs.db_path() == tmp_path / "elsewhere" / "community.db"                          # beside the pick log, never "."
+
+
+def test_tables_are_made_once_and_reads_never_make_the_file(fx, monkeypatch):
+    assert feed(fx)["slips"] == [] and not (fx.tmp / "community.db").exists()
+    made, real = [], sqlite3.connect
+
+    class Con(sqlite3.Connection):
+        def executescript(self, s):
+            made.append(1)
+            return super().executescript(s)
+    monkeypatch.setattr(cs.sqlite3, "connect", lambda *a, **k: real(*a, **dict(k, factory=Con)))
+    share(fx)
+    for u in ("u2", "u3", "u4"):
+        say(fx, "like", u, slip=ids(feed(fx))[0])
+    assert made == [1]
+
+
+def test_a_busy_file_answers_try_again_and_saves_nothing_by_half(fx, monkeypatch):
+    a = share(fx)
+    monkeypatch.setattr(cs, "WRITE_WAIT", .2)
+    con = sqlite3.connect(fx.tmp / "community.db", isolation_level=None)
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", fx.port, timeout=30)
+        c.request("POST", API + ROUTE, json.dumps({"action": "like", "slip": a}), dict(origin(fx), Cookie=f"{whop_auth.COOKIE}=good-u2"))
+        r = c.getresponse()
+        assert r.status == 503 and r.getheader("Retry-After") and json.loads(r.read())
+        c.close()
+        assert ids(feed(fx, "u3")) == [a]                                                   # readers are not held up by a writer
+    finally:
+        con.execute("ROLLBACK")
+        con.close()
+    assert say(fx, "like", "u2", slip=a)[0] == 200 and db(fx, "SELECT COUNT(*) FROM likes") == [(1,)]
+
+
+# ---------------------------------------------------------------------------------------------------------------- the feed
+
+def test_filters_and_a_closed_or_moved_leg(fx):
+    a = share(fx)
+    b = share(fx, "u2", picks=(("vargo", "over"), ("orlo", "over")), app="prizepicks")
+    rebuild()
+    d = feed(fx, "u3")
+    assert ids(d) == [b, a] and d["have"] == {"sports": ["cs2"], "apps": ["prizepicks", "underdog"]} and d["total"] == 2
+    assert ids(feed(fx, "u3", "?app=underdog")) == [a] and ids(feed(fx, "u3", "?sport=lol")) == [] and ids(feed(fx, "u3", "?sport=cs2&n=1")) == [b]
+    assert feed(fx, "u3", "?n=1")["more"] is True
+    for bad in ("?app=fanduel", "?sport=chess", "?sort=best", "?n=0", "?n=9999", "?n=x", "?view=all'", "?slip=../x"):
+        assert get(fx, ROUTE + bad)[0] == 400, bad
+    fx.by("vargo").update(line=39.5, graded_line=39.5)
+    past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(timespec="seconds")
+    fx.by("orlo", "prizepicks").update(start=past, match_start=past, lock_at=past)
+    rebuild()
+    d = {s["id"]: s for s in feed(fx, "u3")["slips"]}
+    vargo = d[a]["legs"][0]
+    assert vargo["line"] == 38.5 and vargo["st"] == "moved" and vargo["now"] == 39.5 and d[a]["legs"][1]["st"] == "open" and d[a]["open"] == 2
+    assert d[b]["legs"][1]["st"] == "started" and d[b]["open"] == 1
+    fx.rows = [r for r in fx.rows if r["id"] != vargo["id"]]
+    rebuild()
+    assert {s["id"]: s for s in feed(fx, "u3")["slips"]}[a]["legs"][0]["st"] == "closed"
+
+
+def test_a_slip_leaves_when_every_game_has_started_and_its_member_keeps_it(fx):
+    a = share(fx)
+    db(fx, "UPDATE slips SET last_lock = ?", time.time() - 1, write=True)
+    rebuild()
+    d = feed(fx, "u2")
+    assert d["slips"] == [] and d["total"] == 0 and ids(feed(fx, "u1", "?view=mine")) == [a]
+    assert feed(fx, "u2", f"?slip={a}")["linked"]["id"] == a                                # an opened link still shows what was shared
+
+
+def test_a_slip_from_a_sport_the_reader_cannot_open_is_not_sent(fx):
+    a = share(fx)
+    db(fx, "UPDATE slips SET sports = 'cs2,nba'", write=True)
+    rebuild()
+    d = feed(fx, "u2")
+    assert d["slips"] == [] and "nba" not in json.dumps(d) and feed(fx, "u2", f"?slip={a}")["linked"] is None
+
+
+def test_the_member_sees_their_share_and_delete_at_once(fx):
+    assert feed(fx)["slips"] == []                                                          # a kept copy exists, 0 seconds old
+    a = share(fx)
+    assert ids(feed(fx)) == [a] and feed(fx)["mine"] == [a] and feed(fx)["own"] == 1
+    assert say(fx, "delete", slip=a)[0] == 200 and ids(feed(fx)) == []
+
+
+def test_a_board_that_does_not_answer_says_so_and_the_feed_still_opens(fx, monkeypatch):
+    a, ls = share(fx), legs(fx, *PAIR)
+    import distinct_api
+    monkeypatch.setattr(distinct_api, "board", lambda *a, **k: (None, None))
+    st, d = say(fx, "preview", "u2", legs=ls)
+    assert st == 503 and "did not answer" in d["message"]
+    rebuild()
+    slip, = feed(fx, "u2")["slips"]
+    assert slip["id"] == a and all("st" not in l and "now" not in l for l in slip["legs"])   # nothing is guessed about a line
+
+
+def test_answers_are_private_and_unchanged_ones_are_not_sent_again(fx):
+    share(fx)
+    c = http.client.HTTPConnection("127.0.0.1", fx.port, timeout=30)
+    h = {"Cookie": f"{whop_auth.COOKIE}=good-u2", "Accept-Encoding": "gzip"}
+    c.request("GET", API + ROUTE, headers=h)
+    r = c.getresponse()
+    r.read()
+    assert r.status == 200 and "private" in r.getheader("Cache-Control") and r.getheader("ETag")
+    c.request("GET", API + ROUTE, headers=dict(h, **{"If-None-Match": r.getheader("ETag")}))
+    r2 = c.getresponse()
+    assert r2.status == 304 and r2.read() == b""
+    c.close()
+
+
+# ---------------------------------------------------------------------------------------------------------------- built by Prop Grader
+
+BUILD = "generate?platform=prizepicks&type=power&slips=2&picks=2&sports=cs2"
+
+
+def bank(monkeypatch, fx):
+    """An Auto-build answer as the route sends one, from the fixture board (the builder itself has its own tests)."""
+    r = records(fx)
+    leg = lambda n: {"sport": "cs2", "book": "prizepicks", "row_id": r[(n, "prizepicks")]["offer"]["offer_id"], "side": r[(n, "prizepicks")]["scout"]["side"],
+                     "line": r[(n, "prizepicks")]["offer"]["line"], "player": n}
+    built = []
+
+    def fake(srv, o, *a, **k):
+        built.append(o["platform"])
+        return 200, json.dumps({"slips": [{"platform": "prizepicks", "legs": [leg("vargo"), leg("orlo")]}, {"platform": "prizepicks", "legs": [leg("brandr"), leg("orlo")]}]}).encode()
+    monkeypatch.setattr(wa, "_generate", fake)
+    return built
+
+
+def test_the_first_card_is_auto_builds_top_slip_and_no_visit_builds_one(fx, monkeypatch):
+    built = bank(monkeypatch, fx)
+    assert feed(fx)["ours"] is None and built == []                                         # nothing remembered: an honest empty tab, no build
+    assert get(fx, BUILD)[0] == 200
+    rebuild()
+    for _ in range(3):
+        d = feed(fx, "u2")
+    ours = d["ours"]
+    assert built == ["prizepicks"] and d["slips"] == [] and ours["by"] == "Prop Grader" and ours["ours"] is True and ours["app"] == "prizepicks"
+    assert [l["player"] for l in ours["legs"]] == ["vargo", "orlo"] and ours["legs"][0]["grade"] == records(fx)[("vargo", "prizepicks")]["scout"]["grade"]
+    assert feed(fx, "u2", "?app=underdog")["ours"] is None and feed(fx, "u2", "?view=mine")["ours"] is None
+    for i, p in enumerate(COMBOS[:3]):
+        share(fx, f"u{i}", picks=p)
+    rebuild()
+    assert feed(fx, "u2")["ours"] is None                                                   # members share enough: theirs only
+    fx.by("vargo", "prizepicks").update(line=39.5, graded_line=39.5)
+    rebuild()
+    assert [l["player"] for l in feed(fx, "u2", "?app=prizepicks")["ours"]["legs"]] == ["brandr", "orlo"]   # a moved leg: the next slip that stands
+
+
+def test_a_members_own_filters_and_a_practice_build_are_not_ours(fx, monkeypatch):
+    bank(monkeypatch, fx)
+    assert get(fx, BUILD + "&side=over")[0] == 200 and get(fx, BUILD + "&exclude=pp:1")[0] in (200, 400)
+    assert get(fx, BUILD, user=None, headers={"X-Load-Test": ADMIN, "X-Test-Member": "smoke1"})[0] == 200
+    rebuild()
+    assert feed(fx)["ours"] is None
+
+
+def test_the_warm_thread_builds_only_when_the_tab_is_read_and_has_none(fx, monkeypatch):
+    built = bank(monkeypatch, fx)
+    assert wa.community_keep(server) is False                                               # nobody looks at the tab
+    feed(fx)
+    assert wa.community_keep(server) is True and built == ["prizepicks"]
+    rebuild()
+    assert feed(fx)["ours"]["legs"] and wa.community_keep(server) is False and built == ["prizepicks"]
+
+
+# ---------------------------------------------------------------------------------------------------------------- off switch and practice
+
+@pytest.mark.parametrize("setting", ["SCOUT_COMMUNITY_SLIPS", "SCOUT_RESEARCH_1220", "SCOUT_UI_V3"])
+def test_off_is_an_unknown_route_and_no_feature(fx, monkeypatch, setting):
+    a = share(fx)
+    assert get(fx, "me")[1]["features"]["community_slips"] is True
+    monkeypatch.setenv(setting, "0")
+    assert get(fx, ROUTE) == (404, {"error": "not found"}) and say(fx, "like", "u2", slip=a) == (403, {"error": "forbidden"})
+    assert "community_slips" not in get(fx, "me")[1]["features"]
+    monkeypatch.setenv(setting, "1")
+    assert ids(feed(fx, "u2")) == [a]                                                       # the rows stayed
+
+
+@pytest.mark.parametrize("headers", [{"X-Load-Test": ADMIN}, {"X-Load-Test": ADMIN, "X-Test-Member": "smoke1212ld02"}, {"X-Admin-Token": ADMIN}])
+def test_practice_sessions_read_the_feed_and_write_nothing(fx, headers):
+    a = share(fx)
+    rebuild()
+    before = {t: db(fx, f"SELECT * FROM {t}") for t in ("people", "slips", "likes", "reports", "hidden", "shares")}
+    for user in (None, "u2"):                                                               # also with a real session cookie beside the header
+        if user and "X-Load-Test" not in headers:
+            continue
+        d = feed(fx, user, headers=headers)
+        assert ids(d) == [a] and d["can_share"] is False
+        for action, body in (("preview", {"legs": legs(fx, *PAIR)}), ("share", {"legs": legs(fx, *PAIR), "proof": "x"}), ("like", {"slip": a}),
+                             ("report", {"slip": a, "reason": "spam"}), ("hide_member", {"slip": a}), ("show_hidden", {}), ("delete", {"slip": a}),
+                             ("remove", {"slip": a}), ("restore", {"slip": a})):
+            assert say(fx, action, user, headers=origin(fx, **headers), **body)[0] == 403, action
+    assert before == {t: db(fx, f"SELECT * FROM {t}") for t in before} and not (fx.tmp / "test_ns" / "community.db").exists()
+
+
+def test_practice_reads_do_not_make_the_file_and_are_not_rate_limited(fx):
+    h = {"X-Load-Test": ADMIN, "X-Test-Member": "smoke1212ld02"}
+    assert all(get(fx, ROUTE, user=None, headers=h)[0] == 200 for _ in range(cs.READS_MIN + 5))
+    assert not (fx.tmp / "community.db").exists()
+    codes = [get(fx, ROUTE, user="fast")[0] for _ in range(cs.READS_MIN + 1)]
+    assert codes[-1] == 429 and set(codes[:-1]) == {200}
+
+
+def test_signed_out_and_ended_memberships_get_nothing(fx):
+    share(fx)
+    for user in (None, "lapsed"):
+        assert get(fx, ROUTE, user=user)[0] in (401, 403, 404)
+        assert say(fx, "share", user, legs=[])[0] in (401, 403)
+
+
+# ---------------------------------------------------------------------------------------------------------------- 700 at once
+
+def test_700_members_read_while_20_write(fx, monkeypatch):
+    """Every answer is 200; the shared copy is built a handful of times, not 700; each member's part is one read; nothing is lost."""
+    first = [share(fx, f"a{i}", picks=COMBOS[i]) for i in range(6)]
+    asks = {i: legs(fx, *COMBOS[i % len(COMBOS)]) for i in range(20)}
+    rebuild()
+    st, reads, real = cs._state(), [], cs._mine
+    base = st.builds
+    monkeypatch.setattr(cs, "_mine", lambda s, m: (reads.append(m), real(s, m))[1])
+    slow, lock, go = [], threading.Lock(), threading.Event()
+
+    def reader(i):
+        go.wait()
+        t = time.perf_counter()
+        code, d = get(fx, ROUTE, user=f"m{i}")
+        with lock:
+            slow.append(time.perf_counter() - t)
+        return code, len(d.get("slips") or ()) if isinstance(d, dict) else 0
+
+    def writer(i):
+        go.wait()
+        out = []
+        code, pre = say(fx, "preview", f"w{i}", legs=asks[i])
+        out.append(code)
+        out.append(say(fx, "share", f"w{i}", legs=asks[i], proof=pre.get("proof"))[0])
+        out.append(say(fx, "like", f"w{i}", slip=first[i % 6])[0])
+        out.append(say(fx, "report", f"w{i}", slip=first[(i + 1) % 6], reason="spam")[0])
+        return out
+    with ThreadPoolExecutor(720) as pool:
+        rs = [pool.submit(reader, i) for i in range(700)]
+        ws = [pool.submit(writer, i) for i in range(20)]
+        t0 = time.perf_counter()
+        go.set()
+        got, wrote = [r.result(120) for r in rs], [w.result(120) for w in ws]
+        took = time.perf_counter() - t0
+    assert {c for c, _ in got} == {200} and all(n >= 1 for _, n in got)
+    assert {c for w in wrote for c in w[:2]} == {200} and {c for w in wrote for c in w[2:]} <= {200, 404}    # 404: three reports hid it meanwhile
+    assert db(fx, "SELECT COUNT(*) FROM slips") == [(26,)] and st.builds - base <= took / cs.FEED_TTL + 2
+    print(f"700 readers + 20 writers: {took:.1f} s, p95 {sorted(slow)[665]:.2f} s, max {max(slow):.2f} s, {st.builds - base} builds")
+    rebuild()
+    assert len(feed(fx, "m1")["slips"]) >= 20
+
+
+def test_many_stale_readers_share_one_rebuild(fx, monkeypatch):
+    share(fx)
+    st, real, running, most = cs._state(), cs._build, [0], [0]
+
+    def slow(srv, s):
+        running[0] += 1
+        most[0] = max(most[0], running[0])
+        time.sleep(.4)
+        try:
+            return real(srv, s)
+        finally:
+            running[0] -= 1
+    feed(fx)
+    monkeypatch.setattr(cs, "_build", slow)
+    base = st.builds
+    st.feed.at -= cs.FEED_TTL + 1                                                          # a copy 4 seconds old
+    t = time.perf_counter()
+    with ThreadPoolExecutor(40) as pool:
+        took = list(pool.map(lambda i: (feed(fx, f"m{i}"), time.perf_counter() - t)[1], range(40)))
+    assert st.builds - base == 1 and most[0] == 1 and sorted(took)[20] < .4                  # the rest read the copy before it
 
 
 def test_http_410_gone_uses_long_refused_backoff():
+    """EPICK answers 410 for a removed feed: that is a refusal, not a blip (Gemini, 2026-12-23)."""
     st = bp._blank("epick")
-    feed = {"poll_s": 300, "backoff_base_s": 120, "backoff_max_s": 3600, "refused_backoff_s": 21600}
-    now = 1000000.0
-    bp.on_failure(st, feed, now, bp.FetchError("HTTP 410", 410))
-    assert st["backoff_until"] >= now + 21600
+    feed_ = {"poll_s": 300, "backoff_base_s": 120, "backoff_max_s": 3600, "refused_backoff_s": 21600}
+    bp.on_failure(st, feed_, 1000000.0, bp.FetchError("HTTP 410", 410))
+    assert st["backoff_until"] >= 1000000.0 + 21600
