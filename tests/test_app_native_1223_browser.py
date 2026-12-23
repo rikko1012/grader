@@ -349,6 +349,17 @@ class Boards:
         route.fulfill(status=200, content_type="application/json", headers={"ETag": '"changed"'}, body=json.dumps(doc))
 
 
+def quiet(p, b, first=0):
+    """the page has asked what it wants to ask: at least `first` boards, and none for a second (this computer may be slow)"""
+    n, calm = -1, 0
+    for _ in range(150):
+        n, calm = len(b.asked), calm + 1 if len(b.asked) == n else 0
+        if calm >= 10 and n >= first:
+            return
+        p.wait_for_timeout(100)
+    raise AssertionError((first, b.asked))
+
+
 ROWS = "[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(r => r.dataset.record)"
 LINE = "document.querySelector('.af-s').textContent"
 
@@ -382,8 +393,8 @@ def test_without_a_connection_the_last_board_stays_and_it_comes_back_by_itself(p
     b.mode, b.asked = "ok", []
     p.context.set_offline(False)
     p.wait_for_function(f"!{LINE}.startsWith('Offline')")
+    quiet(p, b, 1)
     p.wait_for_function("document.querySelector('#u-hub .h-refresh').getAttribute('aria-busy') === 'false'")
-    p.wait_for_timeout(300)
     assert len(b.asked) == 1 and b.asked[0][0] == "nba" and b.asked[0][1]     # one question, with the mark of the copy it holds
     assert p.evaluate(ROWS) == rows and p.locator(".af-say").inner_text() == "Connected again." and not p.errors
 
@@ -427,11 +438,11 @@ def nap(p, ms):
 def test_it_wakes_up_with_fresh_lines_once(phone):
     b = Boards(clock=False)
     p = phone("/#/board?sport=nba", setup=b)
-    p.wait_for_timeout(500)
+    quiet(p, b, 1)                                                            # its own first reads are done
     for asleep, wanted in ((20000, 0), (70000, 1), (400000, 1)):              # the site reads the NBA every two minutes; the app after one minute away
         b.asked = []
         nap(p, asleep)
-        p.wait_for_timeout(900)
+        quiet(p, b, wanted)
         assert len(b.asked) == wanted and all(m for _, m in b.asked), (asleep, b.asked)
         assert "Offline" not in p.evaluate(LINE)
     assert not p.errors
@@ -455,7 +466,7 @@ def test_new_lines_above_do_not_push_the_row_being_read(phone):
     p = phone("/#/board?sport=nba", setup=b, h=568)
     ids = p.evaluate(ROWS)
     p.evaluate("id => { const c = document.querySelector('#hub-center'), r = [...document.querySelectorAll('#hub-rows>tr[data-record]')].find(n => n.dataset.record === id); c.scrollTop += r.getBoundingClientRect().top - 260; }", ids[3])
-    p.wait_for_timeout(500)
+    p.wait_for_function("() => { const c = document.querySelector('#hub-center'), k = c.scrollTop + '/' + c.scrollHeight; if (window.__k !== k) { window.__k = k; window.__n = 0; } return ++window.__n > 30; }", polling="raf")      # rows have their real height
     p.evaluate(FOLLOW, ids[3])
     p.wait_for_timeout(100)
     b.change = without(ids[:2])                                               # two rows above it leave the board while the app is away
@@ -472,6 +483,18 @@ def test_new_lines_above_do_not_push_the_row_being_read(phone):
     p.wait_for_function("n => document.querySelectorAll('#hub-rows>tr[data-record]').length === n", arg=len(ids))
     p.wait_for_timeout(300)
     assert p.evaluate("document.querySelector('#hub-center').scrollTop") == 0 and p.evaluate(ROWS)[0] == ids[0] and not p.errors
+
+
+def test_a_list_the_page_moved_itself_still_holds_the_row(phone):
+    """rows that take their real height move the list a little; new lines right after that found nothing to hold on to"""
+    p = phone("/#/board?sport=nba", h=568)
+    ids = p.evaluate(ROWS)
+    p.evaluate("id => { const c = document.querySelector('#hub-center'), r = [...document.querySelectorAll('#hub-rows>tr[data-record]')].find(n => n.dataset.record === id); c.scrollTop += r.getBoundingClientRect().top - 260; }", ids[2])
+    p.wait_for_timeout(900)
+    was, now = p.evaluate("""async id => { const c = document.querySelector('#hub-center'), f = () => new Promise(requestAnimationFrame), row = [...document.querySelectorAll('#hub-rows>tr[data-record]')].find(n => n.dataset.record === id);
+      c.scrollTop -= 6; await f(); await f(); const was = row.getBoundingClientRect().top;                       // no finger, no key: the page did it
+      row.parentNode.querySelector('tr[data-record]').remove(); await f(); await f(); return [was, row.getBoundingClientRect().top]; }""", ids[2])
+    assert abs(was - now) <= 1 and not p.errors, (was, now)
 
 
 # ---------------------------------------------------------------- the keyboard

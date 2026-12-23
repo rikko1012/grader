@@ -153,10 +153,10 @@
   /* new lines above the row being read push it nowhere (an iPhone does not hold a list by itself). Only for what arrives by itself:
      a sort, a filter or a finger moves the list as ever. */
   V.onHub(function () {
-    var list = $('hub-center'), sec = $('hub-board-section'), rows = $('hub-rows'), seen = null, due = 0, acted = 0, own = false, finger = false;
+    var list = $('hub-center'), sec = $('hub-board-section'), rows = $('hub-rows'), seen = null, due = 0, acted = 0, own = false, finger = false, roll = false;
     if (!list || !sec || !rows || !W.MutationObserver) return;
     function look() {
-      due = 0; seen = null;
+      clearTimeout(due); due = 0; seen = null;
       if (finger || sec.hidden || list.scrollTop < 40) return;
       var box = list.getBoundingClientRect(), x = box.left + box.width / 2, n = null, out = [], part = [];
       function at(y) { var e = D.elementFromPoint(x, y); return e && e.closest('#hub-rows>tr[data-record]'); }
@@ -168,13 +168,14 @@
       out = out.concat(part);
       if (out.length) seen = out;
     }
-    function later() { clearTimeout(due); due = setTimeout(look, 160); }
+    function later() { clearTimeout(due); due = setTimeout(function () { roll = false; look(); }, 160); }
     list.addEventListener('scroll', function () {
-      if (!own) seen = null;                                      /* it moves: what stood where is no longer known */
-      own = false;
+      if (own) own = false;
+      else if (roll || finger || Date.now() - acted < 700) { roll = true; seen = null; }      /* a member moves it: what stood where is no longer known until it rests */
+      else return look();                                         /* the page moved it (rows took their real height): known again at once, the next lines may be a moment away */
       later();
     }, {passive: true});
-    list.addEventListener('touchstart', function () { finger = true; }, {passive: true});
+    list.addEventListener('touchstart', function () { finger = roll = true; }, {passive: true});
     ['touchend', 'touchcancel'].forEach(function (k) { list.addEventListener(k, function (e) { finger = e.touches.length > 0; later(); }, {passive: true}); });
     ['pointerdown', 'click', 'keydown', 'input', 'change'].forEach(function (k) { D.addEventListener(k, function (e) { if (e.isTrusted) acted = Date.now(); }, {capture: true, passive: true}); });
     function hold() {
