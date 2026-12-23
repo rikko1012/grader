@@ -1,12 +1,38 @@
 """board-instant 2026-12-22, server part: /me does not wait for a sport it can already list (SCOUT_ME_NOWAIT), the first page of a board
 as a small answer of its own (board_first.py, SCOUT_BOARD_FIRST), the page head that asks for both before any style sheet
 (SCOUT_HEAD_FIRST) and the boards made once after a start (SCOUT_BOARD_WARM_BOOT). Contract: ops logs board_instant_1222/CONTRACT.md."""
+import gzip
+import hashlib
+import json
+import os
+import re
+import socket
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from email.utils import formatdate
+from pathlib import Path
 
 import pytest
 
+import board_first as bf
+import book_providers as bp
+import img_cache
+import img_index
+import prizepicks
+import server
+import underdog
+import whop_auth
+import workspace_api
+import workspace_market_edge as wme
 import workspace_newsports as wn
+import workspace_ready
+from tests.test_speed_pages_1217 import CHROME, get
+from tests.test_workspace_all_sports import env  # noqa: F401
+
+brotli = pytest.importorskip("brotli")
+API = "/api/upgrade/"
+BOARD_PAYLOAD, UD_BOARD, PP_BOARD = server.board_payload, underdog.board, prizepicks.board      # before any fixture replaces them
 
 
 # ---------------------------------------------------------------------------------------------------------------- S1: /me does not wait
@@ -68,3 +94,597 @@ def test_me_waits_as_before_with_the_switch_off(stuck, monkeypatch):
     t0 = time.perf_counter()
     assert wn.inventory(None, ["nhl", "cfb", "cbb"], .2) == ({"nhl", "cfb", "cbb"}, True)
     assert time.perf_counter() - t0 >= .2
+
+
+# ---------------------------------------------------------------------------------------------------------------- S2 / S3: the pack
+
+def stamp(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+
+def line(n, now, sport="nba", *, player=None, game="g1", start=7200, stat="points", period="game", book="underdog", ln=10.5, p=0.6, side="over", **kw):
+    """One board record with what the hub's order and its record check read."""
+    rec = {"sport": sport, "event": {"id": game, "label": "A @ B", "start_utc": stamp(now + start), "lock_utc": stamp(now + start), "status": "scheduled", "competition": None},
+           "player": {"id": str(n), "key": player or f"p{n}", "name": f"Player {player or n}", "team": "A"},
+           "market": {"stat": stat, "stat_label": stat.title(), "period": period, "line_type": "standard"},
+           "offer": {"platform": book, "platform_label": book.title(), "offer_id": f"{book[0]}{n}", "line": ln, "seen_at": stamp(now - 5), "moved_from": None,
+                     "over": {"offered": True, "payout": 1.0}, "under": {"offered": True, "payout": 1.0}},
+           "state": {"kind": "ok", "reason": None}, "scout": {"side": side, "p_side": p, "p_over": p, "p_under": None if p is None else 1 - p, "grade": "A", "units": 1, "hold": None}, "history": {}}
+    for k, v in kw.items():
+        node, _, field = k.partition("__")
+        if field:
+            rec[node][field] = v
+        else:
+            rec[node] = v
+    return rec
+
+
+def board_of(recs, sport="nba", tail=b"", **top):
+    doc = {"sport": sport, "version": "t", "board_at": "x", "feeds": {"underdog": {"state": "ok"}, "prizepicks": {"state": "ok"}}, "platforms": {}, "records": recs, **top}
+    return json.dumps(doc, separators=(",", ":")).encode()[:-1] + tail + b"}"
+
+
+@pytest.fixture
+def flags(monkeypatch):
+    monkeypatch.setenv("SCOUT_BOARD_H2H", "1")
+    monkeypatch.setenv("SCOUT_PARITY_EDGE", "1")
+    bf.reset()
+    yield
+    settle()
+    bf.reset()
+
+
+def settle(limit=20):
+    t0 = time.time()
+    while (bf._WORKER[0] or bf._FETCHING or bf._PENDING) and time.time() - t0 < limit:
+        time.sleep(.005)
+    assert not (bf._WORKER[0] or bf._FETCHING or bf._PENDING)
+
+
+def cut(recs, sport="nba", now=None, **kw):
+    now = now or time.time()
+    body = board_of(recs, sport, **kw)
+    doc, block, rows, until, end = bf.make(server, sport, body, {}, now=now)
+    return body, json.loads(doc + json.dumps(block).encode() + b"}"), until
+
+
+def keys(doc):
+    return [(r["offer"]["platform"], r["offer"]["offer_id"]) for r in doc["records"]]
+
+
+def test_records_are_byte_slices_and_no_price_only_row_travels(flags):
+    now = time.time()
+    recs = [line(i, now, p=.5 + i / 1000, player=f"p{i}") for i in range(90)]
+    recs[3]["player"]["name"] = 'Jokić "x" ]},{'
+    tail = b',"exchange_rows":[{"sport":"nba"}],"novig_rows":[{"a":1}],"comparison_rows":[{"b":2}]'
+    body = board_of(recs, tail=tail)
+    doc, block, rows, until, end = bf.make(server, "nba", body, {}, now=now)
+    assert len(rows) == block["players"] == 48 and block["all"] is False and body[end:].startswith(b'"exchange_rows"')
+    for r in rows:
+        assert json.dumps(r, separators=(",", ":")).encode() in body
+    raw = doc + b"0}"
+    assert not any(t.encode() in raw for t in bf.TAIL) and json.loads(raw)["feeds"]["underdog"] == {"state": "ok"}
+    assert {k[1] for k in keys(json.loads(raw))} == {f"u{i}" for i in range(42, 90)}               # the 48 best edges
+    spaced = json.dumps(json.loads(body), indent=1).encode()                                       # any legal JSON spacing
+    assert bf.make(server, "nba", spaced, {}, now=now)[2] == rows
+
+
+def test_ties_are_never_cut_and_a_start_tie_is_cut_between_games(flags):
+    now = time.time()
+    recs = [line(i, now, p=.7 if i < 40 else .6) for i in range(70)]                                # players 41-70 share one edge
+    assert cut(recs, now=now)[1]["first"]["players"] == 70
+    recs = [line(i, now, p=.6) for i in range(130)]
+    with pytest.raises(bf.NoPack):                                                                 # 130 on one edge: the page takes the old path
+        cut(recs, now=now)
+    recs = [line(i, now, sport="nhl", side=None, p=None, game=f"g{i // 10:02d}") for i in range(200)]
+    first = cut(recs, "nhl", now=now)[1]["first"]
+    assert first["sort"] == "start" and first["players"] == 50 and first["tie_games"] == [f"nhl|g{i:02d}" for i in range(20)]
+
+
+def test_the_counts_are_the_boards_and_unknown_ones_are_left_out(flags):
+    now = time.time()
+    recs = [line(i, now, p=.5 + i / 1000) for i in range(60)] + [line(100 + i, now, player="p59", stat="rebounds", p=.51) for i in range(3)]
+    recs[5]["offer"]["moved_from"] = 9.5
+    recs[6]["scout"]["grade"] = "B"
+    recs[7]["scout"]["hold"] = {"label": "Over only"}
+    started = line(200, now, start=-5)
+    stale = line(201, now, book="prizepicks")
+    first = cut(recs + [started, stale], now=now, feeds={"underdog": {"state": "ok"}, "prizepicks": {"state": "stale"}})[1]["first"]
+    assert first["counts"] == {"players": 60, "lines": 63, "books": {"underdog": 63}, "moved": 1, "grade_a": 61, "starts": [[stamp(now + 7200), 63]]}
+    assert first["more"]["nba|g1|p59"] == 3 and first["more"]["nba|g1|p58"] == 0
+    assert not {"re", "tie_games", "pics", "mx", "hits"} & set(first)
+    first = cut([line(1, now, sport="cbb", side=None, p=None, scout__grade=None)], "cbb", now=now)[1]["first"]
+    assert "grade_a" not in first["counts"] and "held" not in first["counts"] and first["all"] is True
+
+
+def test_the_next_start_of_any_open_line_ends_the_pack(flags):
+    now = float(int(time.time()))
+    recs = [line(i, now, p=.5 + i / 1000) for i in range(60)]
+    recs[0]["event"].update(start_utc=stamp(now + 30), lock_utc=stamp(now + 30))
+    assert cut(recs, now=now)[2] == now + 30
+    recs[59]["offer"]["expires_at"] = stamp(now + 9)
+    assert cut(recs, now=now)[2] == now + 9
+    recs[58].update(inventory_only=True, inventory_until=now + 4)
+    assert cut(recs, now=now)[2] == now + 4
+    recs[1]["event"].update(start_utc="soon", lock_utc=None)
+    with pytest.raises(ValueError):                                                                # a time nobody can read: no pack
+        cut(recs, now=now)
+
+
+@pytest.fixture
+def kept(flags, monkeypatch):
+    """The store alone, on a small NBA board; `st` is what the board and its sources are at this moment."""
+    now = time.time()
+    st = {"snap": {"body": b"x", "gen": 1, "at": now}, "sources": (("a",), {"s"}), "makes": 0}
+    monkeypatch.setattr(bf, "_board_now", lambda sport: st["snap"])
+    monkeypatch.setattr(workspace_ready, "_sources", lambda sport, now: st["sources"])
+    real = bf.make
+
+    def counted(*a, **k):
+        st["makes"] += 1
+        return real(*a, **k)
+    monkeypatch.setattr(bf, "make", counted)
+    st["body"] = board_of([line(i, now, p=.5 + i / 1000) for i in range(60)])
+    st["note"] = lambda body=None, until=None: bf.note(server, "nba", body or st["body"], st["snap"], st["sources"], until)
+    return st
+
+
+def test_a_hundred_readers_of_a_new_board_are_one_make(kept):
+    with ThreadPoolExecutor(max_workers=100) as pool:
+        list(pool.map(lambda _: kept["note"](), range(100)))
+        settle()
+        got = list(pool.map(lambda _: bf.get(server, "nba"), range(100)))
+    assert kept["makes"] == 1 and got[0] is not None and all(e is got[0] for e in got)
+    doc = json.loads(got[0]["raw"])
+    assert brotli.decompress(got[0]["br"]) == got[0]["raw"] == gzip.decompress(bf.gzipped(got[0]))
+    assert doc["first"]["until"] <= kept["snap"]["at"] + 80 and doc["first"]["players"] == 48
+
+
+def test_a_changed_price_row_does_not_scan_the_board_again(kept):
+    kept["note"]()
+    settle()
+    first = bf.get(server, "nba")
+    kept["note"](kept["body"][:-1] + b',"comparison_rows":[{"b":2}]}', time.time() + 20)
+    settle()
+    again = bf.get(server, "nba")
+    assert kept["makes"] == 2                       # the first body had no tail, so its end moved: read again once
+    kept["note"](kept["body"][:-1] + b',"comparison_rows":[{"b":3}]}', time.time() + 10)
+    settle()
+    third = bf.get(server, "nba")
+    assert kept["makes"] == 2 and third is not again and json.loads(third["raw"])["records"] == json.loads(first["raw"])["records"]
+    assert third["until"] <= time.time() + 10
+
+
+@pytest.mark.parametrize("why", ["hold", "source gone", "board withdrawn", "older board", "deadline"])
+def test_a_retired_pack_is_not_served_again(kept, why):
+    kept["note"](until=time.time() + (.3 if why == "deadline" else 60))
+    settle()
+    assert bf.get(server, "nba")
+    if why == "hold":
+        kept["sources"] = (("b",), {"s"})
+    elif why == "source gone":
+        kept["sources"] = (("a",), set())
+    elif why == "board withdrawn":
+        kept["snap"] = None
+    elif why == "older board":
+        kept["snap"] = dict(kept["snap"], at=kept["snap"]["at"] - 30)
+    else:
+        time.sleep(.35)
+    assert bf.get(server, "nba") is None and bf.get_all(server, ("nba",)) == (None, ["nba"]) and not bf._KEPT
+
+
+def test_a_hold_set_while_the_body_was_made_leaves_no_pack(kept):
+    before = kept["sources"]
+    kept["sources"] = (("held",), {"s"})
+    bf.note(server, "nba", kept["body"], kept["snap"], before)
+    settle()
+    assert bf.get(server, "nba") is None
+
+
+def test_the_all_answer_holds_every_pack_in_hand(kept):
+    kept["note"]()
+    settle()
+    a, missing = bf.get_all(server, ("nba", "nfl"))
+    doc = json.loads(a["raw"])
+    assert missing == ["nfl"] and doc["sport"] == "all" and list(doc["packs"]) == ["nba"]
+    assert doc["packs"]["nba"] == json.loads(bf.get(server, "nba")["raw"]) and doc["first"]["until"] == doc["packs"]["nba"]["first"]["until"]
+    assert bf.get_all(server, ("nba", "nfl"))[0] is a
+
+
+@pytest.fixture
+def site(env, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("SCOUT_UPGRADE", "1")
+    monkeypatch.setenv("SPORTS_UI", "1")
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
+    monkeypatch.setenv("SCOUT_BOARD_H2H", "1")
+    monkeypatch.setenv("SCOUT_PARITY_EDGE", "1")
+    monkeypatch.setattr(whop_auth, "cookie_valid", lambda v: bool(v and v.startswith("good-")))
+    for k in ("SCOUT_FAST_PAGES", "SCOUT_HEAD_FIRST", "SCOUT_BOARD_FIRST", "SCOUT_FACES_FIRST", "SCOUT_SPORTS_IDLE"):
+        monkeypatch.delenv(k, raising=False)
+    bf.reset()
+    yield env
+    settle()
+    bf.reset()
+
+
+def pack(site, sport, **kw):
+    """The answer once the background make is done: the first ask has nothing in hand and never waits."""
+    t0 = time.time()
+    while time.time() - t0 < 30:
+        st, h, raw = get(site.port, API + "board-first?sport=" + sport, **kw)
+        doc = json.loads(raw)
+        if st != 200 or doc["first"]:
+            return st, h, doc
+        settle()
+        time.sleep(.05)
+        bf._FAILED.clear()
+    raise AssertionError((sport, bf.STATS))
+
+
+@pytest.mark.parametrize("sport", ["cs2", "lol", "nba", "nfl"])
+def test_the_route_answers_from_the_members_own_board(site, sport):
+    st, h, raw = get(site.port, API + "board-first?sport=" + sport)
+    assert st == 200 and json.loads(raw) == {"sport": sport, "first": None} and h["cache-control"] == "private, no-store"
+    st, h, doc = pack(site, sport)
+    full = get(site.port, API + "board?sport=" + sport)[2]
+    assert st == 200 and h["cache-control"] == "private, no-store" and "etag" not in h and "date" in h and doc["sport"] == sport
+    for r in doc["records"]:
+        assert json.dumps(r, separators=(",", ":")).encode() in full or r in json.loads(full)["records"]
+    assert doc["records"] and set(doc) <= set(bf.COPY) | {"records", "first"}
+    st, h1, a = get(site.port, API + "board-first?sport=" + sport, CHROME, user="m1")
+    st, h2, b = get(site.port, API + "board-first?sport=" + sport, CHROME, user="m2")
+    assert a == b and h1["content-encoding"] == "br" and json.loads(brotli.decompress(a)) == json.loads(get(site.port, API + "board-first?sport=" + sport, "gzip")[2] and gzip.decompress(get(site.port, API + "board-first?sport=" + sport, "gzip")[2]))
+    assert b"good-m1" not in brotli.decompress(a) and workspace_api.member_key("m1").encode() not in brotli.decompress(a)
+
+
+def test_a_signed_out_unpaid_or_unlisted_ask_is_answered_as_the_board_is(site, monkeypatch):
+    for path in ("sport=nba", "sport=zzz", "sport=soccer"):
+        a, b = get(site.port, API + "board-first?" + path, user="x"), get(site.port, API + "board?" + path, user="x")
+        assert a[0] == b[0] and (a[0] == 200 or a[2] == b[2]), path
+    monkeypatch.setattr(whop_auth, "session", lambda v: None)
+    for path in ("sport=nba", "sport=all"):
+        a, b = get(site.port, API + "board-first?" + path), get(site.port, API + "board?sport=nba")
+        assert (a[0], a[2]) == (b[0], b[2]) and a[0] in (401, 403, 404) and b"records" not in a[2]
+    monkeypatch.setattr(whop_auth, "session", lambda v: {"user": v[5:], "name": "T", "ok": False})
+    a, b = get(site.port, API + "board-first?sport=nba"), get(site.port, API + "board?sport=nba")
+    assert (a[0], a[2]) == (b[0], b[2]) and a[0] in (401, 403, 404) and b"records" not in a[2]
+    monkeypatch.setattr(whop_auth, "cookie_valid", lambda v: False)
+    page = get(site.port, "/")[2]
+    assert b"board-first" not in page and b"scoutFlags" not in page and b'"records"' not in page
+
+
+def test_switch_off_or_no_sport_is_the_unknown_route(site, monkeypatch):
+    unknown = get(site.port, API + "no-such-thing")
+    assert get(site.port, API + "board-first")[::2] == unknown[::2]
+    monkeypatch.setenv("SCOUT_BOARD_FIRST", "0")
+    get(site.port, API + "board?sport=nba")
+    assert get(site.port, API + "board-first?sport=nba")[::2] == unknown[::2] and unknown[0] == 404
+    assert not bf._KEPT and not bf._SEEN and bf._WORKER[0] is None
+
+
+def test_a_hundred_asks_without_a_pack_are_quick_and_one_make(site, monkeypatch):
+    gate, calls = threading.Event(), []
+    real = workspace_api._first_board
+
+    def slow(srv, sport):
+        calls.append(sport)
+        assert gate.wait(30)
+        return real(srv, sport)
+    monkeypatch.setattr(workspace_api, "_first_board", slow)
+    with ThreadPoolExecutor(max_workers=25) as pool:
+        got = list(pool.map(lambda i: get(site.port, API + "board-first?sport=nba", user=f"m{i}"), range(100)))
+    assert calls == ["nba"] and all(st == 200 and json.loads(raw)["first"] is None for st, _, raw in got)
+    before = bf.STATS["made"]
+    gate.set()
+    settle()
+    assert bf.STATS["made"] == before + 1 and bf.get(server, "nba")
+
+
+def test_every_sport_a_member_sees_comes_in_one_answer(site):
+    for s in ("cs2", "lol", "nba", "nfl"):
+        pack(site, s)
+    st, h, raw = get(site.port, API + "board-first?sport=all")
+    doc = json.loads(raw)
+    assert st == 200 and h["cache-control"] == "private, no-store" and set(doc["packs"]) == {"cs2", "lol", "nba", "nfl"}
+    assert doc["first"]["until"] == min(p["first"]["until"] for p in doc["packs"].values())
+
+
+# ---------------------------------------------------------------------------------------------------------------- S4: the head
+
+OLD_HEAD = "a4595cd5947e1be6c34b04d4"         # blake2b of the early script as it was before this change
+
+
+@pytest.mark.parametrize("path", ["/", "/lol"])
+def test_the_head_asks_before_any_style_sheet(site, monkeypatch, path):
+    page = get(site.port, path)[2]
+    marks = [page.index(x) for x in (b'<meta charset', b'<meta name="viewport"', b"html.scout-boot body{", b"root.classList.add('scout-boot')", b"window.scoutFlags={first:1,faces:1,idle:1};",
+                                     b"ask('board-first?sport='", b'rel="preconnect"', b"fonts.googleapis.com/css2", b'href="/scout-ui.css', b"window.scoutStylesReady=", b"</head>")]
+    assert marks == sorted(marks)
+    for m in (b'<link rel="modulepreload" href="/upgrade/hub.js">', b"link.rel='stylesheet';link.href=href;", b"window.scoutEarly=function", b"window.scoutStylesReady="):
+        assert page.count(m) == 1, m                                                              # file versioning looks for these bytes
+    sheets = lambda b: re.findall(rb"<link[^>]+stylesheet[^>]*>|<style|\['/upgrade/upgrade.css'", b.replace(b"<style>\nhtml.scout-boot", b""))
+    monkeypatch.setenv("SCOUT_HEAD_FIRST", "0")
+    old = get(site.port, path)[2]
+    assert sheets(old) == sheets(page) and server.FAST_HEAD in old and old.index(server.FAST_HEAD) > old.index(b'href="/scout-ui.css')
+
+
+def test_switches_off_give_the_page_of_before(site, monkeypatch):
+    monkeypatch.setenv("SCOUT_HEAD_FIRST", "0")
+    monkeypatch.setenv("SCOUT_BOARD_FIRST", "0")
+    page = get(site.port, "/")[2]
+    old = server.fast_head((0, 1, 1)).replace(b"window.scoutFlags={first:0,faces:1,idle:1};\n", b"")
+    assert hashlib.blake2b(old, digest_size=12).hexdigest() == OLD_HEAD and server.fast_head((0, 1, 1)) in page and b"board-first" not in page
+    monkeypatch.setenv("SCOUT_FACES_FIRST", "0")
+    monkeypatch.setenv("SCOUT_SPORTS_IDLE", "off")
+    assert get(site.port, "/")[2] == page.replace(b"{first:0,faces:1,idle:1}", b"{first:0,faces:0,idle:0}")   # the memo follows a switch at once
+
+
+# ---------------------------------------------------------------------------------------------------------------- S5: rows of other kept answers
+
+def test_market_edge_is_read_only_from_the_kept_copy(kept, monkeypatch):
+    built = []
+    monkeypatch.setattr(wme, "enabled", lambda: True)
+    monkeypatch.setattr(wme, "build", lambda *a, **k: built.append(1))
+    monkeypatch.setattr(bp, "_dabble_key", lambda sports: ())
+    monkeypatch.setattr(bp, "_DABBLE_LAST", {})
+    assert wme.peek(server, "nba") is None
+    doc = {"sport": "nba", "as_of": "t", "rows": {"underdog|u59": {"fav": 1}, "underdog|u0": {"fav": 2}},
+           "props": {"g1|p59|points|game": {"over": 1}, "g1|p0|points|game": {"over": 2}}}
+    bp._DABBLE_LAST["ws_market_edge", "nba"] = ((), 200, json.dumps(doc).encode(), time.time())
+    kept["note"]()
+    settle()
+    first = json.loads(bf.get(server, "nba")["raw"])["first"]
+    assert first["mx"] == {**doc, "rows": {"underdog|u59": {"fav": 1}}, "props": {"g1|p59|points|game": {"over": 1}}} and not built
+    bp._DABBLE_LAST["ws_market_edge", "nba"] = ((), 200, json.dumps(doc).encode(), time.time() - wme.TTL - wme.STALE_S)
+    assert wme.peek(server, "nba") is None                                                    # past the time it would be served
+    bp._DABBLE_LAST["ws_market_edge", "nba"] = (("dabble", 1, 5, (0,)), 200, b"{}", time.time())
+    assert wme.peek(server, "nba") is None                                                    # a withdrawn quote is never carried
+    monkeypatch.setattr(wme, "enabled", lambda: False)
+    assert wme.peek(server, "nba") is None and not built
+
+
+def test_cs2_hit_rates_belong_to_their_exact_row(site, monkeypatch):
+    kicks = []
+    monkeypatch.setattr(workspace_api, "_hits_kick", lambda *a, **k: kicks.append(1))
+    snap = workspace_api.snapshot(server)
+    items, key, cols = workspace_api._hits_key(snap)
+    (a, x), (b, y) = items[0], items[1]
+    rows = {f"{k[0]}|{k[1]}": {"line": 1, "l5": {"n": 5}} for k in (a, b)}
+    sigs = {f"{a[0]}|{a[1]}": workspace_api._hits_sig(x, cols), f"{b[0]}|{b[1]}": ("another line",)}
+    monkeypatch.setitem(workspace_api._HITS_DOC, "published", (key, b"{}", rows, sigs))
+    doc = pack(site, "cs2")[2]
+    assert doc["first"]["hits"] == {f"{a[0]}|{a[1]}": rows[f"{a[0]}|{a[1]}"]} and not kicks
+
+
+# ---------------------------------------------------------------------------------------------------------------- S6: after a start
+
+def test_warming_opens_no_outside_connection_and_queues_no_picture(site, monkeypatch):
+    """Rule 5, on the real snapshot paths (CS2's own graded board over the two real feed readers, LoL's file, the sports service)."""
+    outside, real_connect, real_dns = [], socket.socket.connect, socket.getaddrinfo
+
+    def connect(self, address):
+        if isinstance(address, tuple) and address[0] not in ("127.0.0.1", "::1", "localhost"):
+            outside.append(address)
+            raise OSError("blocked")
+        return real_connect(self, address)
+
+    def dns(host, *a, **k):
+        if host not in ("127.0.0.1", "::1", "localhost", None, ""):
+            outside.append(host)
+            raise OSError("blocked")
+        return real_dns(host, *a, **k)
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(socket, "getaddrinfo", dns)
+    monkeypatch.setattr(img_index, "index", lambda *a, **k: pytest.fail("the picture list was built"))
+    now = time.time()
+    monkeypatch.setattr(server, "board_payload", BOARD_PAYLOAD)
+    monkeypatch.setattr(underdog, "board", UD_BOARD)
+    monkeypatch.setattr(prizepicks, "board", PP_BOARD)
+    ud = [r for r in site._feed("underdog")]
+    monkeypatch.setattr(underdog, "_BOARD", {**underdog._BOARD, "at": now, "tried": now, "rows": ud, "error": None})
+    monkeypatch.setitem(prizepicks._S, "at", now)
+    monkeypatch.setitem(prizepicks._S, "tried", now)
+    monkeypatch.setattr(server, "BOARD", {r["id"]: {**r, "graded_line": r["line"]} for r in site.rows})
+    queued = len(img_cache._QUEUE), len(img_cache._SRC)
+    assert bf.boot_order()[-2:] == ("nba", "nfl") and "dota" not in bf.boot_order()
+    done = bf.warm_boot(server, workspace_api._first_board, sleep=lambda s: None, wait_s=20)
+    settle()
+    assert done == list(bf.boot_order()) and outside == [] and (len(img_cache._QUEUE), len(img_cache._SRC)) == queued
+    assert set(bf._KEPT) == set(done) and bf.get(server, "cs2") and bf.get(server, "nba")
+    assert json.loads(bf.get(server, "cs2")["raw"])["records"]
+    assert "nba" not in workspace_ready._ASKED                                                 # a warmed sport is not kept warm for ever
+
+
+def test_cs2_is_not_warmed_while_its_feeds_are_due(flags, monkeypatch):
+    monkeypatch.setattr(underdog, "_BOARD", {**underdog._BOARD, "at": 0, "tried": 0})
+    asked = []
+    monkeypatch.setattr(bf, "boot_order", lambda: ("cs2", "lol"))
+    assert bf.warm_boot(server, lambda srv, s: asked.append(s) or True, sleep=lambda s: None, wait_s=.05) == ["lol"] and asked == ["lol"]
+
+
+@pytest.mark.parametrize("name", ["SCOUT_BOARD_WARM_BOOT", "SCOUT_BOARD_FIRST"])
+def test_nothing_is_warmed_with_its_switch_off(flags, monkeypatch, name):
+    monkeypatch.setenv(name, "0")
+    assert bf.warm_boot(server, lambda *a: pytest.fail("made"), sleep=lambda s: None) == []
+
+
+def test_a_failing_board_never_stops_the_pass(flags, monkeypatch):
+    monkeypatch.setattr(bf, "boot_order", lambda: ("lol", "nba"))
+
+    def board(srv, s):
+        if s == "lol":
+            raise RuntimeError("down")
+        return True
+    assert bf.warm_boot(server, board, sleep=lambda s: None, wait_s=.05) == ["nba"] and bf.BOOT["left"] == ["lol"]
+
+
+# ---------------------------------------------------------------------------------------------------------------- what this must not touch
+
+def test_no_model_file_board_sheet_or_landing_page_is_part_of_this():
+    text = (Path(server.__file__).parent / "picklog.py").read_text("utf-8")
+    hashed = re.search(r'for f in \(("grader\.py".*?)\):', text, re.S).group(1)
+    for f in ("board_first.py", "server.py", "workspace_api.py", "workspace_ready.py", "workspace_newsports.py", "workspace_market_edge.py"):
+        assert f'"{f}"' not in hashed
+
+
+# ---------------------------------------------------------------------------------------------------------------- rule 2: the browser's own order
+
+SAVED = Path(os.environ.get("BOARD_FIRST_SAVED") or "C:/Users/tikic/cs2_scout_ops/logs/board_instant_1222/plan_server/live")    # real boards of 2026-12-23 00:36Z, not in git
+SHOWN = """()=>{const t=s=>document.querySelector(s)?.textContent||'';
+ return {rows:[...document.querySelectorAll('#hub-rows tr[data-record]')].map(r=>r.dataset.record),count:t('#hub-count'),
+  quick:Object.fromEntries([...document.querySelectorAll('#hub-quick9 [data-id]')].map(b=>[b.dataset.id,b.querySelector('small')?.textContent])),
+  plays:Object.fromEntries([...document.querySelectorAll('#hub-platform [data-hub=book]')].map(b=>[b.dataset.id,b.querySelector('.h-plays')?.textContent])),
+  leagues:document.querySelector('#hub-league')?document.querySelector('#hub-league').options.length-1:null}}"""
+
+
+@pytest.fixture(scope="module")
+def chromium():
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as pw:
+        try:
+            b = pw.chromium.launch()
+        except sync_api.Error as e:
+            pytest.skip(f"chromium missing: {e}")
+        yield b
+        b.close()
+
+
+def shown(browser, site, me, sport, body, now, locale="en-US"):
+    """What the page itself draws of this board document (its own rows(), page 1), with the clock at `now`."""
+    c = browser.new_context(viewport={"width": 1440, "height": 900}, locale=locale)
+    c.add_cookies([{"name": whop_auth.COOKIE, "value": "good-m1", "url": f"http://127.0.0.1:{site.port}"}])
+    c.route("https://**/*", lambda r: r.abort())
+    api = f"http://127.0.0.1:{site.port}{API}"
+
+    def serve(route):
+        path = route.request.url[len(api):]
+        if path == "me":
+            return route.fulfill(json=me)
+        if path.split("&")[0] in ("board", "board?sport=" + sport) and (path != "board" or sport == "cs2"):
+            return route.fulfill(body=body, content_type="application/json")
+        if path.startswith("board-first"):
+            return route.fulfill(json={"sport": sport, "first": None})
+        if path.startswith(("board", "state")):
+            return route.fallback()
+        return route.fulfill(status=404, json={"error": "not found"})
+    c.route(api + "**", serve)
+    p = c.new_page()
+    try:
+        p.clock.set_fixed_time(now)
+        p.goto(f"http://127.0.0.1:{site.port}/#/board?sport={sport}")
+        p.wait_for_selector("#hub-rows tr[data-record]", state="attached", timeout=60000)
+        p.wait_for_function("!document.querySelector('#hub-count').textContent.includes('Loading')")
+        last = None
+        for _ in range(40):
+            p.wait_for_timeout(200)
+            got = p.evaluate(SHOWN)
+            if got == last:
+                return got
+            last = got
+        return last
+    finally:
+        c.close()
+
+
+def same_first_page(browser, site, monkeypatch, me, sport, body, now, **kw):
+    monkeypatch.setattr(server.Handler, "date_time_string", lambda self, t=None: formatdate(now, usegmt=True))
+    doc, block, rows, until, end = bf.make(server, sport, body, {}, now=now)
+    full = shown(browser, site, me, sport, body, now, **kw)
+    small = shown(browser, site, me, sport, doc + json.dumps(block).encode() + b"}", now, **kw)
+    assert small["rows"] == full["rows"], (sport, len(full["rows"]), [k for k in full["rows"] if k not in small["rows"]][:5])
+    counts = block["counts"]
+    assert len(full["rows"]) == min(40, counts["players"])
+    nums = [int(x.replace(",", "")) for x in re.findall(r"[\d,]+", full["count"])]
+    assert nums == [counts["players"], counts["lines"]], (sport, full["count"])
+    for b, n in full["plays"].items():
+        if b in ("prizepicks", "underdog") and n is not None:
+            assert int(n) == counts["books"].get(b, 0), (sport, b)
+    quick = {k: int(v.replace(",", "")) for k, v in full["quick"].items() if v}
+    assert quick.get("grade") == counts.get("grade_a") and quick.get("movedOnly", counts["moved"]) == counts["moved"], (sport, quick)
+    if "soonOnly" in quick:
+        assert quick["soonOnly"] == sum(n for at, n in counts["starts"] if 0 < bf._ts(at) - now <= 3600), sport
+    if "leagues" in counts:
+        assert full["leagues"] == counts["leagues"]
+    return full, block
+
+
+@pytest.mark.parametrize("sport", ["nba", "nfl", "nhl", "cfb", "cbb", "soccer", "cs2", "dota", "valorant"])
+def test_the_saved_real_boards_give_the_pages_own_first_page(chromium, site, monkeypatch, sport):
+    if not (SAVED / f"board_{sport}.json").is_file():
+        pytest.skip("saved boards are not on this machine")
+    body, me = (SAVED / f"board_{sport}.json").read_bytes(), json.loads((SAVED / "me.json").read_text("utf-8"))
+    now = max(bf._ts(r["offer"]["seen_at"]) for r in json.loads(body)["records"])
+    same_first_page(chromium, site, monkeypatch, me, sport, body, now)
+
+
+@pytest.mark.parametrize("sport,locale", [("cs2", "en-US"), ("cs2", "lt"), ("nba", "en-US")])
+def test_ties_maps_one_sided_started_and_view_only_lines(chromium, site, monkeypatch, sport, locale):
+    """A board made of every case the order knows, on the fixture's own records."""
+    me = json.loads(get(site.port, API + "me")[2])
+    real = json.loads(get(site.port, API + "board?sport=" + sport)[2])
+    base, now, recs = [r for r in real["records"] if r["market"]["line_type"] == "standard"], float(int(time.time())), []
+    for i in range(300):
+        r = json.loads(json.dumps(base[i % len(base)]))
+        n = i // 3                                                                              # three lines a player
+        r["sport"] = sport
+        r["event"].update(id=f"g-{'BbaZy'[n % 5]}{n % 7}", status="scheduled", start_utc=stamp(now + 1800 * (1 + n % 4)), lock_utc=None)
+        r["player"].update(key=f"k{n}", name=f"Player {'zyAa'[n % 4]}{n % 60}")                       # names repeat
+        r["offer"].update(offer_id=f"o{i}", line=10.5 + i % 9, seen_at=stamp(now - 20), moved_from=9.5 if i % 11 == 0 else None, expires_at=None)
+        for sd in ("over", "under"):
+            r["offer"][sd] = {**(r["offer"].get(sd) or {}), "offered": True, "payout": 1.0}
+        r["state"] = {"kind": "ok", "reason": None}
+        s = r["scout"]
+        s.update(side="over", p_side=round(.5 + (n * 7 % 12) / 100, 3), hold=None, grade=["A", "B", "A+", None][n % 4], units=1, no_stake=n % 9 == 0)   # 12 edges over 100 players
+        s.pop("offer_fact", None)
+        r.pop("parity", None)
+        if sport == "cs2":
+            r["market"].update(period=("map1", "maps12", "maps13")[i % 3])                       # the best row's prop is shown Maps 1-3 first
+        if i % 17 == 0:
+            s["hold"] = {"label": "Over only", "reason": "x"}
+            s.update(side=None, p_side=None, grade=None)
+        if i % 23 == 0:
+            r["event"]["status"] = "started"
+        if n % 13 == 0:
+            r["event"].update(start_utc=stamp(now - 60))                                         # its own game has begun
+        if i % 19 == 0:
+            r["offer"]["over"]["offered"] = False
+        if sport == "nba" and n % 5 == 0:
+            r["view_only"] = True
+            s.update(side=None, p_side=None, grade=None)
+        recs.append(r)
+    real.update(records=recs, sport=sport)
+    full, block = same_first_page(chromium, site, monkeypatch, me, sport, json.dumps(real).encode(), now, locale=locale)
+    assert block["sort"] == "edge" and block["all"] is False and ("re" in block) is (sport == "nba")
+
+
+ASKS = [("/", ["me", "board-first?sport=cs2", "board"]), ("/#board/underdog", ["me", "board-first?sport=cs2", "board"]), ("/lol", ["me", "board-first?sport=lol", "board?sport=lol"]),
+        ("/#/board?sport=nba", ["me", "board-first?sport=nba", "board?sport=nba"]), ("/#scout/board?sport=cs2", ["me", "board-first?sport=cs2", "board"]),
+        ("/#/board", ["me", "board-first?sport=all"]), ("/#/board?sport=all", ["me", "board-first?sport=all"]),
+        ("/#/board?welcome=1&sports=nba,nfl&apps=prizepicks&focus=props", ["me", "board-first?sport=all"]), ("/?token=x", []), ("/?player=vargo", ["me"]), ("/#/slips", ["me"])]
+
+
+def test_each_address_asks_for_its_own_first_answers_and_no_sheet_moves(chromium, site, monkeypatch):
+    c = chromium.new_context()
+    c.add_cookies([{"name": whop_auth.COOKIE, "value": "good-m1", "url": f"http://127.0.0.1:{site.port}"}])
+    c.route("https://**/*", lambda r: r.abort())
+    c.route("**/upgrade/upgrade.js*", lambda r: r.fulfill(body="", content_type="text/javascript"))         # only what the head itself asks for
+    c.add_init_script("""window.asked=[];const f=window.fetch;window.fetch=(u,o)=>{if(String(u).startsWith('/api/upgrade/'))
+      window.asked.push([String(u).slice(13),o&&o.priority||'',document.querySelectorAll('link[rel=stylesheet],head style').length]);return f(u,o)}""")
+    p, sheets = c.new_page(), []
+    try:
+        for path, want in ASKS:
+            p.goto("about:blank")
+            p.goto(f"http://127.0.0.1:{site.port}{path}", wait_until="commit")
+            p.wait_for_function("window.scoutStylesReady!==undefined")
+            got = p.evaluate("window.asked.map(x=>x)")
+            assert [x[0] for x in got] == want, path
+            assert all(x[1] == ("low" if x[0].startswith("board") and "first" not in x[0] else "") and x[2] == 1 for x in got), (path, got)     # 1 = the veil
+        for flag in ("1", "0"):
+            monkeypatch.setenv("SCOUT_HEAD_FIRST", flag)
+            p.goto("about:blank")
+            p.goto(f"http://127.0.0.1:{site.port}/")
+            p.evaluate("window.scoutStylesReady")
+            sheets.append(p.evaluate("""[...document.querySelectorAll('link[rel=stylesheet],style')].filter(x=>!x.textContent.includes('scout-boot::after')).map(x=>x.getAttribute('href')||x.textContent.slice(0,60))"""))
+        assert sheets[0] == sheets[1] and len(sheets[0]) > 6
+    finally:
+        c.close()
