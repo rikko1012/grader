@@ -39,6 +39,7 @@ import letter_containment as lc
 import offer_sides
 import slip_quality as sq
 import units_all
+import workspace_alternates
 import workspace_build_modes as build_modes
 import workspace_h2h
 import workspace_rules as rules
@@ -3399,7 +3400,7 @@ def _slip_pool_of(snap, sport, table, books_out=None):
         canon = _cs2_canon(index) if sport == "cs2" and cs2_canon_on() else {}
         empty = lambda: {"source": 0, "invalid": 0, "why": {}, "untrack": {}}       # noqa: E731
         for (book, _rid), x in list(index.items()):
-            if book not in sq.PLATFORMS:
+            if book not in sq.PLATFORMS or workspace_alternates.is_line(x):       # every-line-1223: never a leg
                 continue
             b = books.setdefault(book, empty())
             b["source"] += 1

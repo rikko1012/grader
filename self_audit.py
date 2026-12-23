@@ -45,6 +45,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import workspace_alternates
+
 VERSION = "sa-1221"
 SPORTS = ("cs2", "lol", "dota", "nba", "nfl", "soccer", "tennis")
 CW_LEAGUES = ("nfl", "nba")
@@ -919,6 +921,8 @@ def records_of(sport, snap):
     """Every display record of the snapshot index, one at a time (bytes decoded per row, never the whole body)."""
     import workspace_api
     for (book, rid), x in list(((snap or {}).get("index") or {}).items()):
+        if workspace_alternates.is_line(x):          # every-line-1223: no forecast of ours to audit
+            continue
         try:
             if sport == "cs2":
                 rec = workspace_api.record_of(x)

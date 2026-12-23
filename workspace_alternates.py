@@ -78,6 +78,20 @@ class Line(dict):
         return [self[k] for k in self.prop.KEYS]
 
 
+def is_line(x):
+    """One of these rows in a board index. The readers behind the board that work on model picks (slip pool, Pick of the Day, self-audit)
+    or on news (the bell, saved alerts, which store what they have seen per member) pass them over: no model letter is made for one, a
+    dozen stand on one prop, and 10,000 rows are not made for nothing."""
+    return type(x) is Line
+
+
+def others(snap):
+    """The index entries of a snapshot that are not goblins or demons of this module, when it has any; else None."""
+    index = (snap or {}).get("index") or {}
+    out = [x for x in index.values() if type(x) is not Line]
+    return out if len(out) < len(index) else None
+
+
 _LAST = (None, None)
 
 

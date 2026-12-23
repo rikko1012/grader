@@ -366,7 +366,9 @@ def live_rows(srv):
         if sport in ('nba','nfl') and os.getenv('SPORTS_UI','0') not in ('1','true','on'):continue
         snap=api.snapshot(srv) if sport=='cs2' else api._adapter(sport).snapshot(srv,*(() if sport=='lol' else (sport,)))
         if snap:
-            doc=json.loads(snap['body'])
+            import workspace_alternates  # every-line-1223: a prop's goblins and demons are not news, and nothing is stored about them
+            rest=workspace_alternates.others(snap)
+            doc=json.loads(snap['body']) if rest is None else {'feeds':snap.get('feeds'),'records':[x['rec'] for x in rest]+[x['rec'] for x in (snap.get('pending_cards') or {}).values()]}
             feeds=doc.get('feeds') or {}
             import self_audit  # sa-1221: a line the self-audit holds is never alerted (no hold = no change)
             records.extend(r for r in doc.get('records',[]) if (feeds.get(r['offer']['platform']) or {}).get('state')=='ok'

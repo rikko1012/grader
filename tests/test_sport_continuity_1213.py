@@ -202,7 +202,8 @@ def test_light_inventory_survives_research_timeout(boards, sport, monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(ws,"call",get)
         snap=we.snapshot(srv,sport)
-        assert calls==[{"sport":sport,"research":"1"},{"sport":sport}]
+        every={"alternates":"1"} if sport=="soccer" else {}          # every-line-1223: soccer's goblins and demons come with the research
+        assert calls==[{"sport":sport,"research":"1",**every},{"sport":sport}]
         body=json.loads(snap["body"])
         assert body["coverage"]["quote_only"] and not snap["index"]
         row,=body["records"]

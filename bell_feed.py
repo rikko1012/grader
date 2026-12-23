@@ -30,6 +30,8 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+import workspace_alternates
+
 VERSION = 1
 FLAG_POLISH = "SCOUT_WB_POLISH"
 FLAG_ALERTS = "SCOUT_WB_ALERTS"
@@ -256,7 +258,7 @@ class Rows:
 
     def keys(self):
         if self._keys is None:
-            self._keys = {k for k in self._index if k[0] == self._book}
+            self._keys = {k for k, x in self._index.items() if k[0] == self._book and not workspace_alternates.is_line(x)}
         return self._keys
 
     def rec(self, k):

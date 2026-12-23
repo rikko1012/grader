@@ -116,3 +116,32 @@ def test_seven_hundred_cards_at_once_read_the_right_line(board):
     ts = [threading.Thread(target=read, args=(n,)) for n in range(60)]
     [t.start() for t in ts]; [t.join() for t in ts]
     assert not wrong
+
+
+def test_goblins_never_reach_the_slip_pool_the_pick_of_the_day_the_bell_or_the_stored_alerts(board, monkeypatch):
+    import bell_feed
+    import potd
+    import self_audit
+    import workspace_alerts
+    import workspace_api as api
+    d = doc(3); d["stamp"] = "s" * 24
+    board(d)
+    monkeypatch.setenv("SCOUT_SOCCER_ENABLED", "1")
+    monkeypatch.setattr(we, "snapshot", lambda srv, sport: we._SNAP.get(sport) if sport == "soccer" else None)
+    monkeypatch.setattr(api, "SPORTS", ("soccer",))
+
+    def readers():
+        snap = we._SNAP["soccer"]
+        api._SLIP_POOL.clear()
+        pool = {}
+        api._slip_pool_of(snap, "soccer", None, pool)
+        return (pool, [k for k, _ in potd.board(Srv(), "soccer")[1]], sorted(bell_feed.Rows(snap["index"], "prizepicks", None).keys()),
+                [r["offer"]["offer_id"] for r in self_audit.records_of("soccer", snap)], workspace_alerts.live_rows(Srv()))
+    before = readers()
+    assert len(before[4]) == 3
+    d = doc(3)
+    board(alts(d, *[(o, [(f"g{i}", .5, "goblin"), (f"d{i}", 6.5, "demon")]) for i, o in enumerate(d["offers"])]))
+    assert len(we._SNAP["soccer"]["index"]) == 9
+    after = readers()
+    assert after[:4] == before[:4]
+    assert [r["offer"]["offer_id"] for r in after[4]] == [r["offer"]["offer_id"] for r in before[4]]

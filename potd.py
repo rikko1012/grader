@@ -41,6 +41,7 @@ import traceback
 from datetime import datetime, timedelta, timezone
 
 import posts
+import workspace_alternates
 
 VERSION = "potd-1"
 SPORTS = ("cs2", "lol", "dota", "nba", "nfl", "soccer", "tennis")
@@ -370,7 +371,7 @@ def board(srv, sport):
         return snap, []
     out = []
     for (book, rid), x in list(snap["index"].items()):
-        if book != BOOK:
+        if book != BOOK or workspace_alternates.is_line(x):       # every-line-1223: a goblin or demon without a forecast is never the pick
             continue
         try:
             rec = workspace_api.record_of(x) if sport == "cs2" else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"])
