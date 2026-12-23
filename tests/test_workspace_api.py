@@ -86,6 +86,7 @@ def fresh():
     """Next board read rebuilds: tests edit fixture rows and need the 5 s copies to go."""
     server._GB.clear()
     server._RESULTS.clear()
+    __import__("league_ready").reset()           # boards-1223: and the finished CS2 answer, kept 20 s
 
 
 def records(fx):

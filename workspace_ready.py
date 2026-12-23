@@ -159,11 +159,11 @@ def _first(srv, sport, make, now):
     if got is not None:
         STATS["carried"] += 1
         return got
+    STATS["inline"] += 1
+    WAITED["none yet"] = WAITED.get("none yet", 0) + 1              # counted also when the pass was over before this reader looked
     with _GUARD:
         run = _RUNNING.get(sport)
     if run is not None:
-        STATS["inline"] += 1
-        WAITED["none yet"] = WAITED.get("none yet", 0) + 1
         board_handoff.wait_first(run)
     e = _READY.get(sport)
     return e if _why_not(srv, sport, e, time.time()) is None else None
