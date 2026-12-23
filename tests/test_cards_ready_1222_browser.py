@@ -487,13 +487,14 @@ def test_every_books_lines_are_on_the_card_as_it_opens(browser, env, monkeypatch
         early = p.locator("#hub-detail .v3p-lines").inner_text()
         assert sent == [] and p.evaluate("waits") == 0 and "Lines" in early, (sent, early)
         q = switched_off(c, env)
+        q.on("pageerror", lambda e: p.errs.append(str(e)))
         sport(q, name)
         q.on("request", lambda r: sent.append(r.url) if "/card-lines" in r.url else None)
         tap(q, rid)
         q.wait_for_selector("#hub-detail .v3p-lines .bl-row:not(.bl-wait)")
         clock = lambda t: re.sub(r"\b(Just now|\d+ (min|h) ago)", "T", t)
         assert len(sent) == 1 and clock(q.locator("#hub-detail .v3p-lines").inner_text()) == clock(early)
-        assert not p.errs and not q.errs, (p.errs, q.errs)
+        assert not p.errs, p.errs
     finally:
         c.close()
 
