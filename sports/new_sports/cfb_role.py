@@ -30,7 +30,9 @@ import time
 from datetime import timedelta
 from pathlib import Path
 
-from . import forecast as base
+# The forecaster (sports/new_sports/forecast.py) is loaded inside the functions that build a snapshot: member pages import this
+# module for on() and serves() and must not load it.
+
 
 VERSION = "cfb-role-1"
 STATS = frozenset({"pass_att", "pass_cmp", "pass_td", "pass_int", "rush_att"})
@@ -41,7 +43,7 @@ QB_STARTS = 3                      # a quarterback's rushing counts only his sta
 RATE_K, RATE_GAMES = 60.0, 20      # as ns-base-3
 DRAWS = 12                         # equal-chance attempt counts a per-attempt stat is spread over
 PULL = 0.46
-MIN_GAMES = base.MIN_GAMES
+MIN_GAMES = 5                      # as ns-base-3
 KNOWN_AFTER = timedelta(hours=12)  # a game counts 12 h after its start
 DAYS = 400
 
@@ -95,6 +97,7 @@ def _mean(values, half, k, prior):
 
 def project(stat, history, tab):
     """-> {"mean", "pmf", "games", "starts"} or None. `history`: the player's own finished games, any order."""
+    from . import forecast as base
     rows = sorted((r for r in history if base.scope_ok("cfb", r)), key=lambda r: base.instant(r["start"]), reverse=True)
     num = lambda r, k: base.number((r.get("stats") or {}).get(k))
     thrown = [r for r in rows if (num(r, "pass_att") or 0) > 0]
@@ -138,6 +141,7 @@ def project(stat, history, tab):
 
 def shown(pmf, line):
     """The chances at the line with the pull toward 50%; the push chance is unchanged."""
+    from . import forecast as base
     c = base.at_line(pmf, line)
     left = c["over"] + c["under"]
     if left <= 0:
@@ -149,6 +153,7 @@ def shown(pmf, line):
 
 def _table(folder, now, until, counts):
     """The table beside the store, read again every TABLE_TTL_S; a read that fails keeps the last one for a day."""
+    from . import forecast as base
     from . import source_archive
     path, old = folder / TABLE_FILE, None
     try:
@@ -183,6 +188,7 @@ def _table(folder, now, until, counts):
 def attach(root, doc, now, env=None, room=10 ** 9, seconds=60.0):
     """Background only (member.build). Replaces the shown chance, projection and letter of the rows it covers; a row it cannot
     forecast keeps ns-base-3's. Letters stay at 0 units: a release judged on ns-base-3's chances says nothing about these."""
+    from . import forecast as base
     from . import member, mlbwnba, store
     counts = doc.setdefault("counts", {})
     want = [r for r in doc.get("rows") or [] if r.get("forecast") and r["offer"].get("stat") in STATS

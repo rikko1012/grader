@@ -34,6 +34,7 @@ def world():
 def test_bench_games_do_not_set_a_starters_attempts(world):
     him, tab = world
     pr = cfb_role.project("pass_att", him, tab)
+    assert cfb_role.MIN_GAMES == forecast.MIN_GAMES
     assert pr["starts"] == 3 and pr["games"] == 8 and 27 < pr["mean"] < 37           # his 40, 26, 44 and his team's starters
     old = sum(a for a, _ in MOGA) / 8
     assert old < 19
