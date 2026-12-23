@@ -330,6 +330,8 @@ def reset():
         _ST["sports"] = False
     if "board_first" in sys.modules:
         sys.modules["board_first"].reset()
+    if "live_lines" in sys.modules:
+        sys.modules["live_lines"].reset()
     _PRIVATE.clear()
     _SNAP.update(at=0.0, body=None, index={}, props={}, last={}, doc=None, gen=0, feeds={})
     _HITS_DOC.update(body=None, at=0.0, ttl=HITS_TTL, key=None, cursor=0, rows={}, sigs={}, open=None, built_for=None, published=None)
