@@ -37,6 +37,8 @@ def world(tmp_path, monkeypatch):
 
     def check(now, slate="slate kept", games=None):
         clock["now"], n[0] = now, n[0] + 1
+        if kept.exists():                                # both start from the same folder (a held prop is logged once, ...)
+            shutil.copytree(kept, tmp_path / f"full{n[0]}", ignore=shutil.ignore_patterns("keep"))
         monkeypatch.setenv("SPORTS_BOARD_KEEP_1223", "0")
         snapshots.build(con, "nba", now=now, base=tmp_path / f"full{n[0]}")
         monkeypatch.setenv("SPORTS_BOARD_KEEP_1223", "1")
@@ -45,11 +47,11 @@ def world(tmp_path, monkeypatch):
         assert not any("kept" in s or "in full" in s for s in plain) and slate in steps, steps
         if games is not None:
             assert f"player games ({games} kept) took_s" in steps, steps
+        assert got.keys() == want.keys() and len(want) > 10
         for name in want:
             assert got[name] == want[name], (n[0], name)
-        assert len(want) > 10
         shutil.rmtree(tmp_path / f"full{n[0]}")
-        return {k: json.loads(v) if isinstance(v, bytes) else v for k, v in want.items()}
+        return {k: json.loads(v) if isinstance(v, bytes) else v for k, v in want.items() if k.endswith(".json")}
     yield con, check, kept / "nba"
     con.close()
 

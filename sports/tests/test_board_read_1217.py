@@ -187,7 +187,7 @@ def test_every_file_of_a_build_is_byte_identical(tmp_path, monkeypatch):
             monkeypatch.setattr(slate_read, "offers", real)
             asked[flag] = [x is not None for x in stored]
             root = tmp_path / flag
-            out[flag] = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            out[flag] = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file() and p.parent.name != "keep"}
     assert asked == {"0": [False], "1": [True]}
     import json
     for files in out.values():                                              # the build's own timings
