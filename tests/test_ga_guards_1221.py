@@ -265,7 +265,9 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
                        isinstance(n, ast.Constant) and n.value == "grade_every" for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))))}
     assert readers <= {"server.py", "workspace_api.py", "workspace_ready.py", "book_tabs.py", "card_books.py",
                        # what members read (a shared slip, the side a market edge belongs to), the kept copies of it, one line of page text
-                       "community_slips.py", "workspace_market_edge.py", "league_ready.py", "spent.py", "landing_multi2.py"}, readers
+                       "community_slips.py", "workspace_market_edge.py",
+                       # et-1: the slip check and receipt of a member's own pick (an automated leg never reaches it)
+                       "every_track.py", "league_ready.py", "spent.py", "landing_multi2.py"}, readers
     tree = ast.parse((ROOT / "workspace_api.py").read_text(encoding="utf-8"))
     users = {f.name for f in tree.body if isinstance(f, ast.FunctionDef)
              and any(isinstance(n, ast.Name) and n.id in ("grade_every", "_member_body", "_league_board") for n in ast.walk(f))}
