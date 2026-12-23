@@ -445,8 +445,8 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
         if not research_ok:
             return "research"
     else:
-        if grade not in (RESEARCH_GRADES if relaxed else research_grades()):
-            return "grade"
+        if grade not in (RESEARCH_GRADES if relaxed else research_grades()) and not (relaxed and sc.get("paid_from") in RESEARCH_GRADES):
+            return "grade"                          # std-1 paid_from: a letter that fell only because the side pays less stays in the reserve
         if sc.get("no_stake"):
             return "no_stake"                       # n4s-1 / pb-1 (workspace_sports): a 0U side is never an Auto-build leg
         if not research_ok:

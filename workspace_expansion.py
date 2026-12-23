@@ -131,7 +131,9 @@ def _forecast(o, research, forecasts, published_at=None):
         regrade = lambda p: _letter_at(p, o, f['side'])
         # cal-tier-1220 after px-1: the shown chance per grade tier (gradecore/cal_tier.py; passed sports only, standard lines -
         # the member line type, so Underdog's 'balanced' two-way line counts as standard, as it did in the fit)
-        return expansion_cal_tier.correct(expansion_px.correct(f, regrade), regrade, line_type_of(o))
+        kind = line_type_of(o)
+        shown = expansion_px.correct(f, regrade, kind, all(s in o['sides'] for s in ('over', 'under')))      # px-1 / px-2
+        return expansion_cal_tier.correct(shown, regrade, kind)
     except (KeyError,ValueError,TypeError):
         return None
 

@@ -219,7 +219,7 @@ def test_automated_pools_and_potd_refuse_ga_with_flags_missing():
     legs, why = slip_quality.pool([rec, plain], now=NOW, research_ok=True)
     assert [l["row_id"] for l in legs] == [str(plain["offer"]["offer_id"])] and why.get("no_stake") == 1
     src = (ROOT / "workspace_api.py").read_text(encoding="utf-8")
-    assert "legs, why = sq.pool(recs, feeds={sport: snap.get(\"feeds\") or {}}, research_ok=True, table=table, by_book=per)" in src
+    assert "sq.pool(recs, feeds={sport: snap.get(\"feeds\") or {}}, research_ok=True, table=table, by_book=per" in src
     assert potd.exclusion("nba", rec, NOW, "2026-12-21") is not None
     assert not units_all.approved(rec["scout"])
 

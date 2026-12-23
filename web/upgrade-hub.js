@@ -345,7 +345,7 @@ export function mount(C) {
       if(H.sortBy==='start') return asc?byStart(a,b):byStart(b,a);
       if(H.sortBy==='player') return (asc?1:-1)*a.player.name.localeCompare(b.player.name)||byStart(a,b);
       if(H.sortBy==='chance'){const x=sortValue(a,'chance'),y=sortValue(b,'chance');   /* n4s-1 / pb-1: a 0U side after every staked one, either direction */
-        return x==null&&y==null?byStart(a,b):x==null?1:y==null?-1:(noStakeTier(a)-noStakeTier(b))||byValue(x,y)||byStart(a,b);}
+        return x==null&&y==null?byStart(a,b):x==null?1:y==null?-1:(chanceTier(a)-chanceTier(b))||byValue(x,y)||byStart(a,b);}
       if(H.sortBy==='grade'||H.sortBy==='stake')return byValue(sortValue(a,H.sortBy),sortValue(b,H.sortBy))||byStart(a,b);
       if(H.sortBy==='line'||WINDOWS.has(H.sortBy)){const x=sortValue(a,H.sortBy),y=sortValue(b,H.sortBy);return (x!=null&&y!=null&&H.sortBy!=='line'?apTier(a)-apTier(b):0)||byValue(x,y)||byStart(a,b);}
       if(H.sortBy==='medge') return byValue(mxValue(a),mxValue(b))||byStart(a,b);   /* rows with no market edge last, in either direction */
@@ -364,7 +364,7 @@ export function mount(C) {
     const rows=list.map(r=>{const gk=gameKey(r);return {r,t:start(r),gk,re:researched.size&&researched.has(gk)?1:0,vo:r.view_only?1:0,n:r.player.name,
       v:by==='chance'||by==='grade'||by==='stake'?sortValue(r,by):win?sortValue(r,by):by==='medge'?mxValue(r):by==='edge'?sortEdge(r):null,
       mx:by==='edge'?mxSide(r):null,
-      tier:by==='chance'||by==='edge'?noStakeTier(r):win&&by!=='line'?apTier(r):0, ev:by==='edge'&&useEv&&evOf(r)?1:0, h:by==='hit'?parOf(r)?.hit:null};});
+      tier:by==='chance'?chanceTier(r):by==='edge'?noStakeTier(r):win&&by!=='line'?apTier(r):0, ev:by==='edge'&&useEv&&evOf(r)?1:0, h:by==='hit'?parOf(r)?.hit:null};});
     const byStart=(a,b)=>a.t-b.t||b.re-a.re||(a.gk===b.gk?0:a.gk.localeCompare(b.gk))||a.vo-b.vo||(a.n===b.n?0:a.n.localeCompare(b.n));
     const byValue=(x,y)=>x==null&&y==null?0:x==null?1:y==null?-1:(asc?x-y:y-x);
     const rk=h=>!h?2:h.below?1:0;
@@ -392,6 +392,7 @@ export function mount(C) {
      letter reads the chance if no push - sorts after every staked row in the Edge and Grader chance sorts, in either direction */
   /* qa-boards-1210 (boards-6): a cf-1 row (scout.uncalibrated: the stat's chance is the raw model estimate, 0U) sorts there too */
   const apTier=r=>r.scout?.ap?1:0, sortEdge=r=>r.scout?.ap?null:edgeValue(r);   /* ap-1: the models' own rows first */
+  const chanceTier=r=>r.scout?.pays_less||noStakeTier(r)?1:0;   /* std-1: a side that pays less than a standard pick is likelier for that very reason */
   const noStakeTier=r=>r.scout&&(r.scout.no_stake||r.scout.uncalibrated||r.scout.ga)?1:0;   /* ga-1: an opened letter (0U) sorts with them */
   /* pb-2 (Codex decision 2026-12-03 A; workspace_sports scout.shown): an "excl_push" record (NBA whole line) PRINTS its chances
      excluding pushes, with the push chance beside them (title / aria); scout.p_side / p_over / p_under stay the raw chances the
@@ -936,7 +937,7 @@ export function mount(C) {
   const byPlayer=groups=>H.groupBy==='player'||(!!fold(H.q)&&new Set(groups.map(g=>g.player)).size<=3);
   function boardGroups(list){
     const src=liveOf(boardSource()).filter(r=>H.sport==='all'||r.sport===H.sport);
-    return groupProps(list,src,RANKED.has(H.sortBy),true);
+    return groupProps(list,src,RANKED.has(H.sortBy)&&(/edge$/.test(H.sortBy)?'price':'apps'),true);
   }
   /* NBA / NFL faces (audit 2026-11-05): ESPN headshot in a circle with the team logo; esports rows get none */
   const researchSport=r=>r.sport==='soccer'||r.sport==='tennis'||!!R.me.features?.new_sports?.[r.sport];

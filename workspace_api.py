@@ -3451,6 +3451,15 @@ def _pool_matches(hit, snap, sport):
     return sport not in ("nba", "nfl") or (len(hit) > 5 and hit[5] is snap.get("index"))
 
 
+def _leg_record(sport, x):
+    """The board's own record of a checked leg, or None (CS2 and Dota rows are the record's source themselves)."""
+    rec = x.get("rec") if isinstance(x, dict) else None
+    try:
+        return rec if isinstance(rec, dict) else json.loads(rec) if isinstance(rec, (str, bytes)) else None
+    except ValueError:
+        return None
+
+
 def _slip_pool_of(snap, sport, table, books_out=None):
     """The cached pool of one snapshot build. books_out receives the per-platform counts of that same build."""
     body = snap["body"]
@@ -3483,6 +3492,7 @@ def _slip_pool_of(snap, sport, table, books_out=None):
                 continue
         per = {}
         spare = []
+        recs = grade_every.for_slips(sport, recs)          # std-1: the letters members read on the board
         legs, why = sq.pool(recs, feeds={sport: snap.get("feeds") or {}}, research_ok=True, table=table, by_book=per, reserve=spare)
         if sport == "cs2":
             import entry_comparison
@@ -4381,7 +4391,7 @@ def post_track(h, srv, q, member, scratch, name, n):
             f = every_track.esport_fields(lambda: _own_fields(x, l, r, e), l, r, e)
         else:
             f = _own_fields(x, l, r, e)
-        f["payload"] = grade_every.receipt(l["sport"], f["payload"])         # ap-1: the stake the member saw
+        f["payload"] = grade_every.receipt(l["sport"], f["payload"], _leg_record(l["sport"], x))     # ap-1: the stake the member saw
         rid = "rc-" + hashlib.sha256(f"{member}|{key}|{l['row_id']}|{f['line']}|{l['side']}|{f['offer_rev']}".encode()).hexdigest()[:20]
         receipts.append(dict(f, receipt_id=rid, member=member, slip_id=slip_id, leg_no=i, tracked_at=now, platform=key, scratch=scratch))
     slip = {"slip_id": slip_id, "member": member, "tracked_at": now, "platform": key, "entry_type": e.get("entry_type"), "sports": e.get("sports"),
