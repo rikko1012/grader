@@ -2030,6 +2030,15 @@ def get_card_lines(h, srv, q, member, scratch, name):
     return card_books.get(h, srv, _sport_q(h, srv, q), q.get("prop"))
 
 
+def post_card_track(h, srv, q, member, scratch, name, n):
+    """bl-1222: one sportsbook line tracked as a single pick (book_track); pick'em slips keep post_track and its rules."""
+    import book_track
+    d = _read_json(h, srv, n)
+    sport = _sport_q(h, srv, {**q, "sport": (d or {}).get("sport")}) if isinstance((d or {}).get("sport"), str) else None
+    scratch = scratch or smoke_ns.active() or (h.load_test() and name == "Load test")      # as post_track
+    return book_track.post(h, srv, d, member, scratch, store(), sport, lambda: _limited(h, srv, "track", member, TRACK_PER_MIN))
+
+
 def get_alert_delivery(h, srv, q, member, scratch, name):
     import workspace_alerts
     return h.send(200,workspace_alerts.subscription(data_dir(),member))
@@ -4410,7 +4419,7 @@ GET = {"game-books": get_game_books, "me": get_me, "board": get_board, "line": g
        "market-tools":get_market_tools, "grade-review":get_grade_review, "generate": get_generate, "build-games": get_build_games, "ev-slips": get_ev_slips, "auto-slips": get_auto_slips, "market-slips": get_market_slips, "book-board": get_book_board,
        "sport-lines": get_sport_lines, "book-lines": get_book_lines, "pickem-ev": get_pickem_ev, "market-edge": get_market_edge, "card-lines": get_card_lines,
        "market-column": get_market_column}
-POST = {"recheck": post_recheck, "track": post_track, "state": post_state, "alert-delivery":post_alert_delivery,
+POST = {"recheck": post_recheck, "track": post_track, "card-track": post_card_track, "state": post_state, "alert-delivery":post_alert_delivery,
         "book-line":post_book_line, "slip-advice": post_slip_advice}
 FLAGGED_POST = {"report-problem": ("report", post_report_problem)}   # SCOUT_PARITY_REPORT only: off = the unknown-route answer
 
@@ -4533,7 +4542,7 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
     # An older browser tab may still have a draft after another tab signed
     # into a different account. The signed-in session alone grants access.
     # This optional consistency check can only refuse a mismatched request.
-    if name in ("state", "mine", "track", "pick-events", "my-review", "slip-explain", "genie-slip"):
+    if name in ("state", "mine", "track", "card-track", "pick-events", "my-review", "slip-explain", "genie-slip"):
         expected = getattr(h, "headers", {}).get("X-Upgrade-Member")
         if expected is not None and expected != member:
             if method == "POST":

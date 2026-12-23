@@ -167,7 +167,7 @@ def reviewed(user):
 
 
 SLIPS_SQL = ("SELECT s.slip_id, s.legs, x.result, x.recorded_at FROM "
-             "(SELECT slip_id, legs, tracked_at FROM slips WHERE member = ? AND scratch = 0 ORDER BY tracked_at DESC LIMIT ?) s "
+             "(SELECT slip_id, legs, tracked_at FROM slips WHERE member = ? AND scratch = 0 AND entry_type IS NOT 'single' ORDER BY tracked_at DESC LIMIT ?) s "
              "LEFT JOIN receipts r ON r.slip_id = s.slip_id AND r.member = ? AND r.scratch = 0 "
              "LEFT JOIN settlements x ON x.receipt_id = r.receipt_id AND "
              "x.revision = (SELECT MAX(y.revision) FROM settlements y WHERE y.receipt_id = r.receipt_id) "

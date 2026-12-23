@@ -404,6 +404,14 @@ def rank(lines, side, now):
     return mains, other, v
 
 
+def _trackable(srv, sport, lines, now):
+    import book_track
+    try:
+        return book_track.mark(srv, sport, lines, now)
+    except Exception:                            # noqa: BLE001 - the lines are shown without the button
+        return set()
+
+
 def _public(x):
     return {k: v for k, v in x.items() if v is not None and not k.startswith("_")}
 
@@ -425,8 +433,9 @@ def card(srv, sport, prop, now=None):
                 keep.append(x)
         doc[side] = {"order": [at[id(x)] for x in mains], "say": say}
         doc.setdefault("other", [at[id(x)] for x in other])
+    can = _trackable(srv, sport, keep, now)
     doc["books"] = len({x["book"] for x in keep if x["main"]})
-    doc["lines"] = [_public(x) for x in keep]
+    doc["lines"] = [dict(_public(x), **({"track": True} if id(x) in can else {})) for x in keep]
     return 200, doc
 
 

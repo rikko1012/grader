@@ -55,11 +55,16 @@
       + (x.reported ? '<span class="bl-px is-word bl-rep">Line only</span>' : cell('over') + cell('under'));
     var act = x.id ? 'data-hub="card-line" data-id="' + esc(x.id) + '"' + (on ? ' aria-current="true"' : '')
       : 'data-bl-open="' + esc(x.book + '|' + x.line) + '" aria-expanded="' + (open ? 'true' : 'false') + '"';
-    var html = '<li><button type="button" class="bl-row' + (on || open ? ' is-on' : '') + '" ' + act + '>' + body + '</button>';
-    if (open) {
-      var o = chance(x, 'over'), u = chance(x, 'under');
-      html += '<p class="bl-more">' + (o || u ? '<b>Grader at ' + esc(x.line) + ':</b> ' + [o && 'Over ' + o, u && 'Under ' + u].filter(Boolean).join(' · ') + '. ' : 'Grader has no chance at ' + esc(x.line) + '. ')
-        + 'Slips cover PrizePicks and Underdog.' + (x.link ? ' <a href="' + esc(x.link) + '" target="_blank" rel="noopener noreferrer">Open ' + esc(x.book_label) + '</a>' : '') + '</p>';
+    var html = '<li><button type="button" class="bl-row' + (on ? ' is-on' : '') + '" ' + act + '>' + body + '</button>';
+    if (open || on && (x.track || x.link)) {
+      var o = chance(x, 'over'), u = chance(x, 'under'), t = ctx.track || {}, can = x.track && x[ctx.side] && num(x[ctx.side].price), mine = can && ctx.tracked && ctx.tracked(x, ctx.side);
+      var id = x.book + '|' + x.line + '|' + ctx.side, st = t.id === id ? t : {};
+      html += '<div class="bl-more">' + (open ? '<p>' + (o || u ? '<b>Grader at ' + esc(x.line) + ':</b> ' + [o && 'Over ' + o, u && 'Under ' + u].filter(Boolean).join(' · ') + '. ' : 'Grader has no chance at ' + esc(x.line) + '. ')
+          + (can ? '' : 'Slips cover PrizePicks and Underdog.') + '</p>' : '')
+        + (can ? (mine || st.state === 'done' ? '<p class="bl-ok" role="status">' + word(ctx.side) + ' ' + esc(x.line) + ' is in My picks.</p>'
+          : '<button type="button" class="bl-track" data-bl-track="' + esc(id) + '"' + (st.state === 'busy' ? ' aria-busy="true"' : '') + '>Track ' + word(ctx.side) + ' ' + esc(x.line) + ' at ' + esc(x.book_label) + '</button>'
+            + '<small role="status">' + esc(st.text || 'Saved as one pick. Slips cover PrizePicks and Underdog.') + '</small>') : '')
+        + (x.link ? '<a href="' + esc(x.link) + '" target="_blank" rel="noopener noreferrer">Open ' + esc(x.book_label) + '</a>' : '') + '</div>';
     }
     return html + '</li>';
   }
@@ -70,7 +75,7 @@
     if (!mains.length) return '';
     var v = doc[ctx.side].say, whole = mains.length === doc[ctx.side].order.length;
     ctx.best = {};
-    if (v && v.kind === 'better') v.books.forEach(function (b) { ctx.best[b + '|' + v.line] = true; });
+    if (v && v.kind === 'better' && v.books.length * 2 <= mains.length) v.books.forEach(function (b) { ctx.best[b + '|' + v.line] = true; });
     var shown = ctx.all ? mains : mains.slice(0, FIRST);
     if (!ctx.all && ctx.id) mains.slice(FIRST).forEach(function (x) { if (x.id === ctx.id) shown = shown.slice(0, FIRST - 1).concat([x]); });
     var n = mains.length, hidden = n - shown.length + other.length;
@@ -94,7 +99,7 @@
   /* ---------------------------------------------------------------- the card */
   var V = window.ScoutV3;
   if (!V) return;
-  var DOCS = {}, UI = {}, timer = 0, redraw = null, shown = null;
+  var DOCS = {}, UI = {}, timer = 0, redraw = null, shown = null, card = null, sideOn = 'over';
   var propOf = function (r) { return [r.event && r.event.id, r.player && r.player.key, r.market && r.market.stat, r.market && r.market.period].join('|'); };
   function load(key, sport, prop, model) {
     var e = DOCS[key] || (DOCS[key] = {doc: null, at: 0, tried: 0, busy: false});
@@ -118,14 +123,30 @@
   /* r = the line on screen, model = the card's own model, side = the side on screen */
   V.bookLines = function (r, model, side, odds, again) {
     if (!r || !model || !model.features || model.features.card_lines !== true || !r.event || !r.player || !r.market) return '';
-    redraw = again; shown = r;
+    redraw = again; shown = r; card = model; sideOn = side === 'under' ? 'under' : 'over';
     var prop = propOf(r), key = r.sport + '|' + prop, e = load(key, r.sport, prop, model), ui = UI[key] || {};
     tick();
     if (!e.doc) return e.fail ? '' : waiting((model.offers || []).length);
-    return html(e.doc, {side: side === 'under' ? 'under' : 'over', id: [r.sport, r.offer.platform, r.offer.offer_id].join('|'), here: {book: r.offer.platform, line: r.offer.line},
+    var mine = model.mine ? model.mine() : [];
+    return html(e.doc, {side: sideOn, track: ui.track, tracked: function (x, sd) {
+      return mine.some(function (m) { return m.platform === x.book && m.nick === r.player.key && m.prop === r.market.stat && m.line === x.line && m.side.toLowerCase() === sd && m.match_slug === r.event.id && m.scope === r.market.period; });
+    }, id: [r.sport, r.offer.platform, r.offer.offer_id].join('|'), here: {book: r.offer.platform, line: r.offer.line},
       now: model.now ? model.now() : Date.now(), all: !!ui.all, open: ui.open, odds: function (v) { return odds('decimal', v); }, logo: V.bookLogo || function () { return ''; }});
   };
+  function track(t) {
+    var r = shown, key = r.sport + '|' + propOf(r), ui = UI[key] || (UI[key] = {}), id = t.getAttribute('data-bl-track'), p = id.split('|');
+    if (!card || !card.trackBook || ui.track && ui.track.state === 'busy') return;
+    var again = ui.track && ui.track.id === id && ui.track.idem;       /* a press repeated after a lost answer is the same press */
+    var me = ui.track = {id: id, state: 'busy', text: 'Saving', idem: again || Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12)};
+    redraw();
+    card.trackBook({sport: r.sport, prop: propOf(r), book: p[0], line: Number(p[1]), side: p[2], idem: me.idem}).then(function () { me.state = 'done'; }, function (e) {
+      me.state = 'failed'; me.text = e && e.doc && e.doc.text || 'This pick was not saved. Try again.';
+      if (e && e.status === 409) me.idem = null;
+    }).then(function () { if (redraw) redraw(); });
+  }
   document.addEventListener('click', function (ev) {
+    var tr = ev.target.closest && ev.target.closest('.v3p-lines [data-bl-track]');
+    if (tr && shown && redraw) return track(tr);
     var t = ev.target.closest && ev.target.closest('.v3p-lines [data-bl-all],.v3p-lines [data-bl-open]');
     var r = t && shown;
     if (!r || !redraw) return;
