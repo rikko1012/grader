@@ -492,13 +492,44 @@ def test_the_sports_results_page_sends_a_member_to_the_slate(ctx, env):
 
 
 def test_sports_results_add_stated_and_observed_above_the_page(ctx, env):
-    p = open_page(ctx, env, "/sports#/results")
+    # An unqualified #/results opens the member hub, not this classic table.
+    p = open_page(ctx, env, "/sports?view=classic#/results")
     p.wait_for_selector("#sw-main .u-res-box .u-res-tbl", timeout=20000)
     text = p.locator("#sw-main .u-res-box").inner_text()
     for word in ("BY CHANCE BAND", "BY MARKET", "PUSHES", "RESEARCH ESTIMATES"):
         assert word in text.upper(), word
     assert p.locator("#sw-main h1").inner_text() == "Results"
     shot(p, "sports-results")
+    assert not p.errors
+
+
+def test_phone_results_link_opens_member_record_without_hidden_table(ctx, env):
+    p = open_page(ctx, env, "/sports#/results", PHONE)
+    p.wait_for_selector("#hub-record-body .h-record-card .h-reliability")
+    assert not p.locator("#sw-main .u-res-box").count()
+    no_h_scroll(p)
+    assert not p.errors
+
+
+def test_phone_results_survive_blocked_tray_and_unavailable_detail(ctx, env):
+    # These are separate reads. The authenticated summary must never depend on
+    # the member's saved slip or the technical detail server being ready.
+    held = []
+    ctx.route("**/api/upgrade/state", lambda r: held.append(r))
+    ctx.route("**/api/sports/results?league=nba", lambda r: r.fulfill(
+        status=503, json={"error": "busy"}, headers={"Access-Control-Allow-Origin": "*"}), times=1)
+    p = open_page(ctx, env, "/sports?view=classic#/results", PHONE)
+    p.wait_for_selector("[data-sw-results-details] #sw-retry")
+    p.wait_for_selector("#sw-main .u-res-box .u-res-tbl")
+    assert held
+    for request in held:
+        request.continue_()
+    p.locator("#sw-retry").click()
+    p.wait_for_selector("[data-sw-results-details] .sw-skel", state="detached")
+    p.wait_for_selector("#sw-main .u-res-box .u-res-tbl")
+    assert p.locator("#sw-main .u-res-box").count() == 1
+    assert not p.locator("#sw-retry").count()
+    no_h_scroll(p)
     assert not p.errors
 
 
@@ -556,7 +587,7 @@ def test_phone_pages_have_no_sideways_scroll(browser, env):
         q.locator("tr.sw-tb-row .u-res-btn").first.click()
         q.wait_for_selector("#u-drawer[open] .u-tiles")
         shot(q, "sports-drawer")
-        q = open_page(c, env, "/sports#/results")
+        q = open_page(c, env, "/sports?view=classic#/results")
         q.wait_for_selector("#sw-main .u-res-box .u-res-tbl", timeout=20000)
         no_h_scroll(q)
         shot(q, "sports-results")

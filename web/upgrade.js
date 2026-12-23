@@ -2051,7 +2051,7 @@
     },
     results: guard(() => {
       const main = $("sw-main");
-      if (!main || !/^#\/results/.test(location.hash) || main.querySelector(".u-res-box")) return;
+      if (!main || !/^#\/results/.test(location.hash) || document.documentElement.classList.contains("hub-open") || main.querySelector(".u-res-box")) return;
       const sub = main.querySelector(".sw-sub");
       if (!sub) return;
       sub.insertAdjacentHTML("afterend", '<section class="u-res-box" aria-label="Stated and observed"></section>');
@@ -2151,15 +2151,11 @@
   }
   function startSports() {
     SP.hookCards();                                               /* after DOMContentLoaded: compare.js sets this hook again there */
-    const main = $("sw-main");
-    if (main) new MutationObserver(SP.results).observe(main, { childList: true });
-    window.addEventListener("hashchange", () => setTimeout(SP.results, 0));
     const seen = {};
     const load = guard(() => { const lg = SP.lg(); if (!seen[lg]) { seen[lg] = true; loadBoard(lg).then(guard(() => { if (location.hash.startsWith("#/board") && window.ScoutSportsApp) window.ScoutSportsApp.render(); })); } });
     const lgBox = $("sw-league");
     if (lgBox) lgBox.addEventListener("click", () => setTimeout(load, 0));
     load();
-    SP.results();
     if (window.ScoutSportsApp && location.hash.startsWith("#/board")) window.ScoutSportsApp.render();
   }
   function startSportsResults() {
@@ -2200,6 +2196,14 @@
         research, researchDoc, cachedResearch, chartSvg, addLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, gaRow, gaBlocked, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
+    // Let the hub claim its routes first. The classic summary can then load
+    // without waiting on a separate saved-slip request.
+    if (PAGE === "sports") {
+      const main = $("sw-main");
+      if (main) new MutationObserver(SP.results).observe(main, { childList: true });
+      window.addEventListener("hashchange", () => setTimeout(SP.results, 0));
+      SP.results();
+    }
     await loadState();
     paintTray();
     if (PAGE === "cs2") startCs2();
