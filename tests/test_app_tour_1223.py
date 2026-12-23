@@ -169,22 +169,30 @@ def test_no_saved_prop_left_means_the_older_page(site, monkeypatch):
 
 
 def test_a_crowd_waits_for_one_build_and_a_broken_one_is_not_rebuilt_for_each(site, monkeypatch):
-    """700 people open the app after a deploy: one of them builds the page, the others wait for it."""
+    """700 people open the app after a deploy: one of them builds the page, the others wait for it, and nobody after them costs a build,
+    a question to Whop or a different answer."""
     builds, real = [], tour_v2._genie
     monkeypatch.setattr(tour_v2, "_genie", lambda card: (builds.append(1), time.sleep(.2), real(card))[2])
     tour_v2._render.cache_clear()
-    got, gate, lines = [], threading.Barrier(60), [HTTPConnection("127.0.0.1", urlsplit(site.base).port, timeout=30) for _ in range(60)]
+    got, took, gate = [], [], threading.Barrier(60)
+    lines = [HTTPConnection("127.0.0.1", urlsplit(site.base).port, timeout=30) for _ in range(60)]
     for c in lines:
         c.connect()
 
     def visit(c):
         gate.wait()
-        c.request("GET", "/", headers={"Host": "propsgrader.com", "User-Agent": APP, "Accept-Encoding": "gzip"})
-        r = c.getresponse()
-        got.append((r.status, r.headers["ETag"], r.read()))
+        for i in range(12):
+            start = time.perf_counter()
+            c.request("GET", "/", headers={"Host": "propsgrader.com", "User-Agent": APP, "Accept-Encoding": "gzip"})
+            r = c.getresponse()
+            got.append((r.status, r.headers["ETag"], hash(r.read())))
+            if i:
+                took.append(time.perf_counter() - start)
     crowd = [threading.Thread(target=visit, args=(c,)) for c in lines]
     [t.start() for t in crowd]; [t.join(30) for t in crowd]; [c.close() for c in lines]
-    assert len(got) == 60 and len(set(got)) == 1 and got[0][0] == 200 and len(builds) == 1
+    assert len(got) == 720 and len(set(got)) == 1 and got[0][0] == 200 and len(builds) == 1 and site.asked == []
+    took.sort()
+    print(f"660 warm answers over 60 lines: half within {took[330] * 1000:.0f} ms, 95% within {took[627] * 1000:.0f} ms")
 
     fails = []
     monkeypatch.setattr(tour_v2, "_genie", lambda card: fails.append(1) or 1 / 0)
