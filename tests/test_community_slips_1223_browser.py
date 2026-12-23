@@ -16,6 +16,7 @@ from tests.test_app_frame_1222_browser import SAFARI, webkit  # noqa: F401
 from tests.test_research_views_browser import select_view
 from tests.test_ui_v3_board_browser import PROD_FLAGS, ROW
 from tests.test_upgrade_browser import browser, context, env, no_h_scroll  # noqa: F401
+from tests.test_workspace_api import fresh
 
 SHOTS = os.environ.get("COMMUNITY_SHOTS")
 PHONE = {"width": 402, "height": 778}
@@ -351,8 +352,7 @@ def test_held_grades_say_so_once_and_the_lines_stay_on_the_board(browser, site):
     sid = seed(site, "u1", "vargo", "orlo")
     for n in ("vargo", "orlo"):
         site.by(n).update(hltv_retry=True)
-    server._GB.clear()
-    server._RESULTS.clear()
+    fresh()
     st = cs._state()
     st.feed = None
     st.lines.clear()
