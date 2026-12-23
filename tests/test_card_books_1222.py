@@ -1,0 +1,288 @@
+"""bl-1222 (owner 2026-12-22: "sportsbooks count as dfs books ... on player cards here line is better at"): every book's line for one
+prop on its card (card_books), the board's own count and best line, and one sportsbook pick tracked (book_track). Fixture data only."""
+import json
+import shutil
+import subprocess
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+import book_track
+import card_books as cb
+import public_record
+import review_ask
+import workspace_api
+import workspace_books as wb
+import workspace_market_edge as wme
+from tests.test_market_edge import board, fixture_books_settle_like_the_app  # noqa: F401
+from tests.test_pickem_ev import book, rec, snap
+from tests.test_workspace_all_sports import call, env, get, idem, mine, past, recs, track  # noqa: F401
+from tests.workspace_other_fixture import leg, market, quote
+
+ROOT = Path(cb.__file__).parent
+NOW = 1_800_000_000.0
+
+
+def iso(t):
+    return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="seconds")
+
+
+def ln(name, line, over=None, under=None, kind="sportsbook", pk="decimal", end=NOW + 900, main=True, lt="standard"):
+    s = lambda v: None if v is False else {"offered": True, "price": v}            # noqa: E731
+    return {"book": name, "book_label": name.title(), "kind": kind, "line": line, "line_type": lt, "price_kind": pk, "over": s(over),
+            "under": s(under), "seen_at": iso(NOW - 60), "expires_at": iso(end), "id": None, "main": main, "_end": end}
+
+
+@pytest.fixture(autouse=True)
+def clean():
+    for d in (cb._IDX, cb._EXTRA, cb._BOARD, cb._TAIL):
+        d.clear()
+    yield
+    for d in (cb._IDX, cb._EXTRA, cb._BOARD, cb._TAIL):
+        d.clear()
+
+
+# ---------------------------------------------------------------------------------------------------------------- better line
+def test_the_higher_line_is_better_for_an_under_and_the_lower_for_an_over():
+    xs = [ln("fanduel", 7.5, 1.9, 1.9), ln("bovada", 6.5, 1.8, 2.0), ln("prizepicks", 6.5, kind="app", pk="multiplier")]
+    under, over = cb.rank(xs, "under", NOW), cb.rank(xs, "over", NOW)
+    assert (under[2]["kind"], under[2]["book"], under[2]["line"]) == ("better", "fanduel", 7.5) and under[0][0]["book"] == "fanduel"
+    assert over[2]["line"] == 6.5 and set(over[2]["books"]) == {"bovada", "prizepicks"}
+
+
+def test_on_one_line_the_better_price_wins_and_only_sportsbook_odds_are_compared():
+    xs = [ln("fanduel", 7.5, 1.83, 1.95), ln("betrivers", 7.5, 1.95, 1.83), ln("sleeper", 7.5, 3.0, 3.0, kind="app", pk="multiplier"),
+          ln("novig", 7.5, 0.4, 0.5, kind="exchange", pk="ask")]
+    mains, _, v = cb.rank(xs, "over", NOW)
+    assert v["kind"] == "same" and v["price"]["book"] == "betrivers" and mains[0]["book"] == "betrivers"
+    assert cb.rank(xs, "under", NOW)[2]["price"]["book"] == "fanduel"
+    assert "price" not in cb.rank(xs[2:], "over", NOW)[2]                 # a multiplier and an exchange price are never compared
+
+
+def test_goblins_ladders_wide_exchanges_and_closed_sides_are_never_called_better():
+    std = ln("fanduel", 20.5, 1.9, 1.9)
+    for x in (ln("prizepicks", 15.5, kind="app", pk="multiplier", lt="goblin"), ln("hardrockbet", 10.5, 1.02, 9.0, lt="alternate"),
+              ln("novig", 18.5, 0.9, 0.5, kind="exchange", pk="ask"), ln("underdog", 19.5, False, 1.2, kind="app", pk="multiplier"),
+              ln("sleeper", 19.5, 3.4, 1.2, kind="app", pk="multiplier")):
+        v = cb.rank([std, x], "over", NOW)[2]
+        assert v is None or v["book"] == "fanduel", x["book"]
+    assert cb.rank([std, ln("bovada", 15.5, 1.1, 6.0, main=False)], "over", NOW)[2]["kind"] == "only"
+
+
+def test_an_expired_quote_is_gone_from_the_order_and_the_verdict():
+    xs = [ln("fanduel", 6.5, 1.9, 1.9, end=NOW - 1), ln("bovada", 7.5, 1.9, 1.9)]
+    mains, _, v = cb.rank(xs, "over", NOW)
+    assert [x["book"] for x in mains] == ["bovada"] and v["kind"] == "only"
+
+
+def test_a_missing_price_is_none_never_zero_and_a_quote_without_a_time_is_never_shown():
+    r = rec("p1", 7.5, app="fanduel")
+    r["offer"].update(over={"offered": True, "price": 0}, under={"offered": False, "price": 1.9}, seen_at=iso(time.time()))
+    x = cb.line_of(r, "decimal")
+    assert x["over"] == {"offered": True, "price": None} and x["under"] is None
+    r["offer"]["seen_at"] = None
+    assert cb.line_of(r, "decimal")["_end"] == 0.0
+
+
+def test_the_chance_on_a_row_is_the_records_own_printed_chance_and_a_held_one_is_not_sent():
+    r = rec("p1", 7.5, app="fanduel", p_over=0.6123, p_under=0.3877)
+    r["offer"]["seen_at"] = iso(time.time())
+    assert cb.line_of(r, "decimal")["p_over"] == 0.6123
+    r["scout"]["shown"] = {"basis": "excl_push", "p_over": 0.65, "p_under": 0.35, "p_push": 0.1}
+    assert cb.line_of(r, "decimal")["p_over"] == 0.65
+    r["scout"]["chance_withheld"] = True
+    assert "p_over" not in cb.line_of(r, "decimal")
+
+
+# --------------------------------------------------------------------------------------------------------------------- collect
+def test_only_the_same_player_stat_and_period_share_a_prop(board):
+    recs_, s = wb.records(None, "nba")
+    idx = cb.collect(None, "nba", recs_, s, time.time())
+    pk = wme.prop_key(board[0][0])
+    assert {(x["book"], x["line"]) for x in idx[pk]} >= {("underdog", 6.5), ("prizepicks", 7.5), ("fanduel", 6.5), ("betrivers", 6.5)}
+    assert all(k.split("|")[1:3] == [x["player"].split()[-1], x["stat"]] for k, xs in idx.items() for x in xs)
+    stale = next(k for k in idx if "|p4|" in k)
+    assert {x["book"] for x in idx[stale]} == {"prizepicks"}                 # an hour-old price is not a current one
+
+
+def test_the_board_counts_every_book_and_names_the_best_line(board, monkeypatch):
+    monkeypatch.setenv("SCOUT_BOOKS_ON_CARDS", "0")
+    old = wme.build(None, "nba")[1]["props"]
+    monkeypatch.setenv("SCOUT_BOOKS_ON_CARDS", "1")
+
+    class Srv:
+        def shared(self, key, compute, **k):
+            return compute()
+    st, d = wme.build(Srv(), "nba")
+    pk = wme.prop_key(board[0][0])
+    assert st == 200 and d["props"][pk]["n"] == 4 and d["props"][pk]["over"]["line"] == 6.5 and d["props"][pk]["under"]["line"] == 7.5
+    p3 = next(k for k in d["props"] if "|p3|" in k)
+    assert d["props"][p3]["n"] == 2 >= (old.get(p3) or {"n": 0})["n"]           # PrizePicks and the sportsbook are two books
+
+
+def test_off_switch(env, monkeypatch):
+    monkeypatch.setenv("SCOUT_BOOKS_ON_CARDS", "0")
+    assert get(env, "card-lines?sport=nba&prop=a|b|c|d")[0] == 404
+    assert "card_lines" not in get(env, "me")[1]["features"]
+    import ui_v3
+    assert b"V.bookLines=" not in ui_v3.bundle("member.js").replace(b" ", b"")
+    monkeypatch.setenv("SCOUT_BOOKS_ON_CARDS", "1")
+    assert get(env, "me")[1]["features"]["card_lines"] is True and b"V.bookLines=" in ui_v3.bundle("member.js").replace(b" ", b"")
+
+
+# ------------------------------------------------------------------------------------------------------- the card and one pick
+def towns(env):
+    doc, _ = env.sports.boards["nba"]
+    doc["markets"][0]["q"][2]["f"] = "fc-aaaaaaaa00000001"                   # the sportsbook row carries its own forecast, as on the live board
+    r = recs(env, "nba")
+    prop = wme.prop_key(r[("Karl Anders", "underdog")])
+    st, d = get(env, "card-lines?sport=nba&prop=" + prop.replace("|", "%7C"))
+    assert st == 200, d
+    return r, prop, d
+
+
+def test_the_card_answer_over_http(env):
+    _, prop, d = towns(env)
+    by = {x["book"]: x for x in d["lines"]}
+    assert {"prizepicks", "underdog", "fanduel"} <= set(by) and d["books"] == len({x["book"] for x in d["lines"] if x["main"]})
+    assert by["fanduel"]["kind"] == "sportsbook" and by["fanduel"]["over"]["price"] == 1.91 and by["fanduel"]["seen_at"]
+    assert by["fanduel"]["track"] is True and "track" not in by["prizepicks"] and "track" not in by["underdog"]
+    assert not any(k.startswith("_") for x in d["lines"] for k in x)
+    assert get(env, "card-lines?sport=nba&prop=x")[0] == 400
+    assert get(env, "card-lines?sport=nba&prop=" + prop, user=None)[0] in (401, 404)
+
+
+def press(env, at, **kw):
+    return call(env, "POST", "card-track", dict({"sport": "nba", "prop": at, "book": "fanduel", "side": "under", "line": 20.5, "idem": idem()}, **kw))
+
+
+def test_a_sportsbook_pick_is_saved_and_settles_at_its_own_line_from_the_official_value(env):
+    _, prop, d = towns(env)
+    key = idem()
+    st, out = press(env, prop, idem=key)
+    assert st == 200 and press(env, prop, idem=key)[1]["receipts"] == out["receipts"]            # the same press, one receipt
+    st, again = press(env, prop)
+    assert st == 409 and again["text"] == "You already tracked this pick."
+    m = mine(env)
+    r, = m["receipts"]
+    x = next(x for x in d["lines"] if x["book"] == "fanduel")
+    assert (r["platform"], r["platform_label"], r["side"], r["line"], r["status"]) == ("fanduel", "FanDuel", "under", 20.5, "pending")
+    assert r["displayed_p"] == pytest.approx(x["p_under"], abs=1e-4) and r["book_price"] == 1.91 and r.get("units") is None
+    assert m["slips"][0]["entry_type"] == "single" and m["slips"][0]["platform"] == "fanduel"
+    past(env)
+    # the box score is held by a pick'em offer of the same prop; its own line may differ, the pick is asked at 20.5
+    asked = []
+    real = env.sports.route
+
+    def route(path, q):
+        if path == "/api/sports/slips/settle":
+            asked.extend(json.loads(q["slip"])["legs"])
+        return real(path, q)
+    env.sports.route = route
+    for k in ("ud:1", "pp:1"):
+        env.sports.settled[(k, "under")] = {"status": "win", "value": 18.0, "settlement_id": "st-1", "revision": 1}
+    assert workspace_api.store().settle_once()["first"] == 1
+    assert asked and asked[0]["platform"] in ("underdog", "prizepicks") and asked[0]["line"] == 20.5
+    r, = mine(env)["receipts"]
+    assert r["status"] == "hit" and r["final"] == 18.0
+
+
+def test_a_single_pick_is_never_a_slip_on_the_public_record_or_a_review_ask(env):
+    _, prop, _ = towns(env)
+    assert press(env, prop)[0] == 200
+    assert public_record.slip_rows(str(workspace_api.store().path)) == []
+    st = workspace_api.store()
+    with st.reader() as con:
+        member = con.execute("SELECT member FROM slips").fetchone()[0]
+    assert review_ask.read_member(st, member)[0] in ([], {}, None) or not list(review_ask.read_member(st, member)[0])
+
+
+def test_pickem_slips_keep_their_own_rules(env):
+    r, prop, _ = towns(env)
+    assert press(env, prop, book="underdog")[0] == 404 and press(env, prop, book="prizepicks")[0] == 404
+    st, doc = track(env, [leg(r[("Karl Anders", "fanduel")], "under")], "fanduel")
+    assert st == 400                                                             # a sportsbook line is never an entry leg
+    assert mine(env)["receipts"] == []
+
+
+@pytest.mark.parametrize("bad", [{"line": 21.5}, {"book": "bovada"}, {"prop": "nba:espn:1|x|points|full_game"}])
+def test_a_line_that_is_not_there_is_refused_in_words(env, bad):
+    _, prop, _ = towns(env)
+    st, d = press(env, prop, **bad)
+    assert st == 409 and d["text"] == book_track.GONE and mine(env)["receipts"] == []
+
+
+@pytest.mark.parametrize("bad", [{"side": "both"}, {"line": True}, {"line": "20.5"}, {"idem": "x"}, {"prop": 3}])
+def test_a_malformed_press_is_refused(env, bad):
+    assert press(env, towns(env)[1], **bad)[0] == 400
+
+
+def test_no_button_when_grader_has_no_chance_at_that_line(env):
+    env.sports.boards["nba"][0]["markets"][0]["q"][2].update(f=None, l=22.5)
+    r = recs(env, "nba")
+    _, d = get(env, "card-lines?sport=nba&prop=" + wme.prop_key(r[("Karl Anders", "fanduel")]).replace("|", "%7C"))
+    x = next(x for x in d["lines"] if x["book"] == "fanduel")
+    assert x["line"] == 22.5 and "p_over" not in x and "track" not in x
+
+
+def test_no_button_without_a_pickem_offer_to_settle_from(env):
+    doc, _ = env.sports.boards["nba"]
+    doc["markets"].append(market("nba", "nba:espn:1", "nba:player:espn:309", "Only Book", "G", "NYK", "nba:team:espn:NYK", "points",
+                                 [quote("fanduel", "fd:9", 9.5, "fc-aaaaaaaa00000001", decimal=[1.9, 1.9])]))
+    r = recs(env, "nba")
+    prop = wme.prop_key(r[("Only Book", "fanduel")])
+    _, d = get(env, "card-lines?sport=nba&prop=" + prop.replace("|", "%7C"))
+    assert d["lines"] and not any(x.get("track") for x in d["lines"])
+    assert press(env, prop, line=9.5)[0] == 409
+
+
+# ------------------------------------------------------------------------------------------------------------------------ load
+def test_700_cards_at_once_cost_one_collection(env, monkeypatch):
+    _, prop, _ = towns(env)
+    import server
+    n, lock, real = [0], threading.Lock(), cb.collect
+
+    def slow(*a):
+        with lock:
+            n[0] += 1
+        time.sleep(0.05)
+        return real(*a)
+    monkeypatch.setattr(cb, "collect", slow)
+    server._RESULTS.clear()
+    with ThreadPoolExecutor(64) as pool:
+        out = list(pool.map(lambda _: cb.card(server, "nba", prop)[0], range(700)))
+    assert set(out) == {200} and n[0] <= 2
+
+
+# ------------------------------------------------------------------------------------------------------------------------ text
+NODE = r"""
+const B=require(process.argv[1]);const now=Date.parse('2026-12-23T02:00:00Z');
+const odds=d=>d>=2?'+'+Math.round((d-1)*100):'\u2212'+Math.round(100/(d-1));
+const L=(book,line,o,u,x)=>Object.assign({book,book_label:book[0].toUpperCase()+book.slice(1),kind:'sportsbook',line,line_type:'standard',price_kind:'decimal',over:{offered:true,price:o},under:{offered:true,price:u},seen_at:'2026-12-23T01:55:00Z',main:true},x);
+const lines=[L('fanduel',7.5,1.9,1.9,{track:true,p_under:.6,p_over:.4}),L('bovada',6.5,1.8,null),L('<b>',6.5,1.8,2)];
+const doc={lines,other:[],over:{order:[1,2,0],say:{kind:'better',line:6.5,book:'bovada',label:'Bovada',books:['bovada','<b>']}},under:{order:[0,1,2],say:{kind:'better',line:7.5,book:'fanduel',label:'FanDuel',books:['fanduel']}}};
+const ctx={side:'under',now,odds,logo:()=>'',here:{book:'bovada',line:6.5}};
+const out={under:B.say(doc,'under',ctx.here,odds,()=>''),over:B.say(doc,'over',{book:'fanduel',line:7.5},odds,()=>''),mine:B.say(doc,'under',{book:'fanduel',line:7.5},odds,()=>''),
+ same:B.say({over:{say:{kind:'same',line:7.5,book:'fanduel',label:'FanDuel',books:['fanduel','bovada'],price:{book:'fanduel',label:'FanDuel',price:1.95,price_kind:'decimal'}}}},'over',{book:'x',line:7.5},odds,()=>''),
+ html:B.html(doc,Object.assign({open:'fanduel|7.5'},ctx)),gone:B.html({lines:[L('fanduel',7.5,1.9,1.9,{expires_at:'2026-12-23T01:59:00Z'})],other:[],over:{order:[0],say:null},under:{order:[0],say:null}},Object.assign({},ctx)),
+ done:B.html(doc,Object.assign({open:'fanduel|7.5',tracked:()=>true},ctx)),px:[B.price({over:null,price_kind:'decimal'},'over',odds),B.price({over:{offered:true,price:null},price_kind:'multiplier'},'over',odds),B.price({over:{offered:true,price:.61},price_kind:'ask'},'over',odds)]};
+process.stdout.write(JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node missing")
+def test_the_words_and_the_rows():
+    out = json.loads(subprocess.run(["node", "-e", NODE, str(ROOT / "web/v3/book-lines.js")], capture_output=True, check=True, encoding="utf-8").stdout)
+    assert out["under"] == "Line is better at FanDuel: Under 7.5." and out["over"] == "Line is better at Bovada and 1 more: Over 6.5."
+    assert out["mine"] == "Best line for the Under: 7.5." and out["same"].startswith("Same line everywhere. Best sportsbook price: FanDuel")
+    h = out["html"]
+    assert h.index("Fanduel") < h.index("Bovada") and "5 min ago" in h and "Track Under 7.5 at Fanduel" in h and "Under 60.0%" in h
+    assert "<b><b>" not in h and "&lt;b&gt;" in h                                # a label is always text
+    assert "Track Under" not in out["done"] and "Under 7.5 is in My picks." in out["done"]
+    assert out["gone"] == "" and out["px"] == ["\u2014", "Offered", "61\u00a2"]
+    for w in ("hit rate", "win ", "profit", "no bet", "0.00"):
+        assert w not in h.lower()
