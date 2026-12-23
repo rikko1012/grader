@@ -1170,7 +1170,7 @@ html[data-ui-v3][data-pg-iphone] #u-hub .pg-board-tools{display:none}
 /* Compact phone density (<= 640px): eliminate the zoomed-in/oversized card feel on mobile so ~2 cards fit comfortably */
 @media (min-width:301px) and (max-width:640px){
  html[data-ui-v3] #u-hub.h-board-mode .h-top.sc-bd-band{
-   padding:10px 14px 10px!important;
+   padding:10px 16px 10px!important;
  }
  html[data-ui-v3] #u-hub.h-board-mode .h-top h1#hub-title{
    font-size:20px!important;line-height:1.15!important;

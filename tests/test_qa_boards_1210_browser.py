@@ -22,7 +22,7 @@ STATES = [("light", None), ("dark", None), ("light", "light"), ("dark", "dark"),
 STATE_IDS = ["os-light", "os-dark", "saved-light", "saved-dark", "os-dark-saved-light", "os-light-saved-dark"]
 
 PROBE = """() => {
-  function rgb(c){const m=c.match(/[\\d.]+/g);return m?m.map(Number):null}
+  function rgb(c){const m=c.match(/[\\d.]+/g);return m?m.map((v,i)=>c.startsWith("color(srgb ")&&i<3?255*Number(v):Number(v)):null}
   function lum(c){const a=c.slice(0,3).map(v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4)});return 0.2126*a[0]+0.7152*a[1]+0.0722*a[2]}
   function bg(el){while(el){const c=rgb(getComputedStyle(el).backgroundColor);if(c&&(c.length<4||c[3]>0.5))return c;el=el.parentElement}return rgb(getComputedStyle(document.body).backgroundColor)||[255,255,255]}
   function op(el){let o=1;for(let e=el;e;e=e.parentElement)o*=parseFloat(getComputedStyle(e).opacity);return o}
@@ -107,11 +107,15 @@ def test_card_text_readable_in_every_theme_state(browser, env, monkeypatch, size
                 if p.evaluate("document.documentElement.classList.contains('v3p-dock-on') && !!document.querySelector('#hub-detail > .v3p-dock')"):
                     docked += 1
                     dock = p.evaluate("""(() => { const d = document.querySelector('#hub-detail > .v3p-dock'), cs = getComputedStyle(d), r = d.getBoundingClientRect();
-                      return {bg: cs.backgroundColor, bottom: r.bottom, vh: innerHeight, filter: cs.backdropFilter}; })()""")
+                      const tabs = document.querySelector('.sc-tabbar.sc-v3-tabs').getBoundingClientRect();
+                      return {bg: cs.backgroundColor, bottom: r.bottom, vh: innerHeight, filter: cs.backdropFilter,
+                              navTop: tabs.top, navBottom: tabs.bottom}; })()""")
                     bgc = parse(dock["bg"])
                     assert len(bgc) == 3 or bgc[3] >= 0.99, dock          # opaque: nothing behind it shows through
                     assert (lum(bgc) > 0.5) == want_light, dock
-                    assert dock["vh"] - dock["bottom"] <= 2, dock          # it sits on the bottom edge, no empty band under it
+                    # The compact player dock now floats above the visible bottom tabs.
+                    assert abs(dock["vh"] - dock["navBottom"]) <= 2, dock
+                    assert 0 <= dock["navTop"] - dock["bottom"] <= 26, dock
                     low += [dict(x, sport=sport, tab="dock") for x in p.evaluate(PROBE)["low"]]
                     if SHOTS:
                         p.screenshot(path=os.path.join(SHOTS, f"dock-{sport}-{STATE_IDS[STATES.index(state)]}.png"))
