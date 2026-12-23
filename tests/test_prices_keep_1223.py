@@ -61,12 +61,17 @@ def test_a_source_that_publishes_during_the_build_does_not_empty_the_board(monke
     assert sq.attach("nba", snap, raw, lambda: T) is raw             # as it was
 
 
-@pytest.mark.parametrize("later", [flags(switches=(("fanduel",), ("0",))), flags(dabble=None), flags(secondary=None)])
-def test_a_switch_or_a_withdrawn_source_still_takes_the_rows_off_at_once(monkeypatch, later):
-    raw, snap, *_ = _live(monkeypatch)
+@pytest.mark.parametrize("later,stay", [(flags(switches=(("fanduel",), ("0",))), None), (flags(secondary=None), ["novig"]),
+                                        (flags(), ["kalshi", "novig"])])
+def test_a_switch_takes_every_row_off_and_a_withdrawn_source_only_its_own(monkeypatch, later, stay):
+    raw, snap, quotes = _two(T + 100, T + 500)
+    e, m, _ = seed("nba")
+    n.SLOTS["nba"]["data"] = n.parse("nba", [e], [m], T - 1, T)
+    monkeypatch.setattr(sq, "_other", lambda *a: quotes)
     seen = []
     monkeypatch.setattr(sq, "_inputs", lambda s, now: seen.append(1) or (flags() if len(seen) == 1 else later))
-    assert sq.attach("nba", snap, raw, lambda: T) is raw
+    got = sq.attach("nba", snap, raw, lambda: T)
+    assert got is raw if stay is None else _books(got) == stay
 
 
 def test_a_refused_novig_read_during_the_build_takes_its_rows_off(monkeypatch):
@@ -80,6 +85,134 @@ def test_a_refused_novig_read_during_the_build_takes_its_rows_off(monkeypatch):
         return out
     monkeypatch.setattr(sq, "build", build)
     assert sq.attach("nba", snap, raw, lambda: T) is raw
+
+
+def _books(body):
+    doc = json.loads(body)
+    return sorted({r["offer"]["platform"] for f in ("novig_rows", "comparison_rows") for r in doc.get(f) or ()})
+
+
+def _both(monkeypatch, ends=T + 100):
+    """One line with a Novig price and two Kalshi prices, all of them on the board."""
+    raw, snap, quotes = _two(ends, T + 500)
+    e, m, _ = seed("nba")
+    n.SLOTS["nba"]["data"] = n.parse("nba", [e], [m], T - 1, T)
+    monkeypatch.setattr(sq, "_other", lambda *a: quotes)
+    monkeypatch.setattr(sq, "_inputs", lambda s, now: flags())
+    first = sq.attach("nba", snap, raw, lambda: T)
+    assert _books(first) == ["kalshi", "novig"]
+    return raw, snap, first
+
+
+def test_one_late_novig_read_takes_only_the_novig_rows_off(monkeypatch):
+    """Live, December 23: with Novig's rows every Kalshi, Polymarket and extra-book row left the board as well."""
+    raw, snap, _ = _both(monkeypatch)
+    n.SLOTS["nba"] = {}
+    new = json.dumps(dict(json.loads(raw), made=2), separators=(",", ":")).encode()
+    for body, at, lines in ((new, T + 20, [5.5, 6.5]), (new, T + 95, [6.5]), (raw, T + 299, [6.5])):     # each row at its own end
+        cur = sq._carry("nba", dict(snap, body=body), body, None, flags(), at, sq.CACHE["nba"])
+        assert cur[0] is body and _books(cur[5]) == ["kalshi"] and cur[7] is None
+        assert sorted(r["offer"]["line"] for r in json.loads(cur[5])["comparison_rows"]) == lines or at == T + 95
+        assert sq._last(cur, body, None, flags(), at + 1) is cur[5]            # everybody else takes this very copy
+
+
+def test_a_board_that_arrives_while_the_old_one_gets_its_prices_is_not_shown_without_any(monkeypatch):
+    """Live, December 23 18:34Z and 18:38Z: a card had the prices matched to the board of before while the next board came. That board's
+    answer waited two seconds, went out without one of 4,096 rows and was kept for everybody."""
+    raw, snap, first = _both(monkeypatch)
+    monkeypatch.setattr(sq, "WAIT_S", .05)
+    monkeypatch.setattr(sq, "BACK_S", .05)
+    sq.BARE.clear()
+    gate, inside, real = threading.Event(), threading.Event(), sq.build
+
+    def build(*a):
+        inside.set()
+        assert gate.wait(10)
+        return real(*a)
+    monkeypatch.setattr(sq, "build", build)
+    card = threading.Thread(target=sq.attach, args=("nba", snap, raw, lambda: T + 50))     # the card: the board of before
+    card.start()
+    assert inside.wait(5)
+    new = json.dumps(dict(json.loads(raw), made=2), separators=(",", ":")).encode()
+    with ThreadPoolExecutor(max_workers=32) as pool:
+        got = list(pool.map(lambda i: sq.attach("nba", dict(snap, body=new), new, lambda: T + 51, ahead=12.0 if i % 2 else 0.0), range(200)))
+    gate.set()
+    card.join(10)
+    assert all(g is got[0] for g in got) and json.loads(got[0])["made"] == 2 and _books(got[0]) == ["kalshi", "novig"]
+    assert not sq.BARE
+
+
+def test_a_first_price_that_ends_during_a_long_build_leaves_alone(monkeypatch):
+    raw, snap, _ = _both(monkeypatch, ends=T + 40)
+    monkeypatch.setattr(sq, "WAIT_S", .05)
+    gate, inside, real = threading.Event(), threading.Event(), sq.build
+
+    def build(*a):
+        inside.set()
+        assert gate.wait(10)
+        return real(*a)
+    monkeypatch.setattr(sq, "build", build)
+    slow = threading.Thread(target=sq.attach, args=("nba", snap, raw, lambda: T + 39, 12.0))
+    slow.start()
+    assert inside.wait(5)
+    got = sq.attach("nba", snap, raw, lambda: T + 45)                           # the 5.5 line's price ended at T + 40
+    gate.set()
+    slow.join(10)
+    assert [r["offer"]["line"] for r in json.loads(got)["comparison_rows"]] == [6.5] and _books(got) == ["kalshi", "novig"]
+
+
+def test_a_failed_build_keeps_the_last_prices_until_their_own_end(monkeypatch):
+    raw, snap, first = _both(monkeypatch)
+    sq.BARE.clear()
+
+    def boom(*a):
+        raise RuntimeError("x")
+    monkeypatch.setattr(sq, "build", boom)
+    assert sq.attach("nba", snap, raw, lambda: T + 50) is first and sq.CACHE["nba"][4] == T + 50 + sq.NEGATIVE_S and not sq.BARE
+    n.SLOTS["nba"]["data"]["at"] = T + 400                                      # Novig read again; both Kalshi prices have ended
+    assert sq.attach("nba", snap, raw, lambda: T + 600) is raw and sq.BARE == {"a build failed": 1}
+    monkeypatch.setenv("SCOUT_PRICE_ROWS_KEEP", "0")
+    sq.CACHE.clear()
+    assert sq.attach("nba", snap, raw, lambda: T + 10) is raw
+
+
+def test_the_card_takes_the_rows_the_board_just_matched(monkeypatch):
+    import card_books
+    import workspace_api as api
+    raw, snap, _ = _both(monkeypatch)
+    snap = dict(snap, body=raw, exchange_on=True)
+    calls = []
+    monkeypatch.setattr(sq, "attach", lambda *a, **k: calls.append(a))
+    monkeypatch.setattr(api, "_member_body", lambda *a: raw)
+    monkeypatch.setattr("workspace_listings.view", lambda *a: None)
+    monkeypatch.setattr(card_books.time, "time", lambda: T + 30)
+    assert card_books.attached(None, "nba", snap) is sq.CACHE["nba"][7] and not calls
+    monkeypatch.setattr(card_books.time, "time", lambda: T + 60)                # a minute later: brought up to date first
+    card_books.attached(None, "nba", snap)
+    assert len(calls) == 1
+
+
+def test_only_a_background_pass_waits_for_a_running_build(monkeypatch):
+    import grade_every
+    import workspace_api as api
+    import workspace_listings
+    import workspace_ready
+    seen, snap = [], {"body": b"{}", "exchange_on": True}
+
+    class Adapter:
+        @staticmethod
+        def snapshot(srv, sport):
+            return snap
+    monkeypatch.setattr(api, "_adapter", lambda sport: Adapter)
+    monkeypatch.setattr(workspace_listings, "view", lambda *a: None)
+    monkeypatch.setattr(api, "_held_body", lambda sport, body, s: body)
+    monkeypatch.setattr(grade_every, "board_body", lambda sport, body, *a, **k: body)
+    monkeypatch.setattr(grade_every, "tail_body", lambda sport, base, attached, wait=False: attached)
+    monkeypatch.setattr(api, "_with_comparison", lambda sport, s, body, ahead=0.0: seen.append(ahead) or body)
+    api._league_board(None, "nba")
+    monkeypatch.setattr(workspace_ready._BEHIND, "on", True, raising=False)
+    api._league_board(None, "nba")
+    assert seen == [0.0, workspace_ready.LEAD_S]
 
 
 def test_a_new_board_carries_the_last_prices_while_one_build_runs(monkeypatch):
@@ -121,7 +254,7 @@ def test_carried_prices_end_at_their_own_time_and_with_the_switch(monkeypatch):
     data = cur[1]
     assert sq._carry(*args[:3], data, flags(), T - 2 + n.TTL, cur)[0] is new
     assert sq._carry(*args[:3], data, flags(), T - 1 + n.TTL, cur) is cur                    # Novig: TTL s after its read
-    assert sq._carry(*args[:3], None, flags(), T + 5, cur) is cur                            # withdrawn
+    assert sq._carry(*args[:3], None, flags(), T + 5, cur) is cur                            # withdrawn, and it had the only rows
     assert sq._carry(*args[:3], data, flags(switches=(("fanduel",), ("0",))), T + 5, cur) is cur
 
 
