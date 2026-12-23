@@ -15,8 +15,10 @@ from .market_snapshot import Reference, finite
 
 VERSION = "pg-four-rivals-v1"
 DAY = 86400
-MIN_ROWS = 60
-MIN_EVENTS = 15
+# No warm-up of 60 results / 15 matches (owner 2026-12-22): every fit below already starts from the live chance (ridge weights 8
+# and 12), so a short history moves it a little. Two results from two matches are what a slope needs to exist at all.
+MIN_ROWS = 2
+MIN_EVENTS = 2
 
 
 def valid_name(x):
@@ -233,7 +235,7 @@ def _residual(x, y):
 
     center, scale = standardize(x)
     X = design(x, center, scale)
-    beta = np.linalg.solve(X.T @ X + np.diag([0.0] + [12.0] * (X.shape[1] - 1)), X.T @ y)
+    beta = np.linalg.solve(X.T @ X + np.diag([12.0] * X.shape[1]), X.T @ y)
     errors = np.sort(y - X @ beta)
     return lambda z: design(z, center, scale) @ beta, errors
 

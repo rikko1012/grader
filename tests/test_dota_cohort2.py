@@ -364,8 +364,10 @@ def test_a1_over_only_cell_is_evaluated_without_any_under(tmp_path):
     assert len(list(tmp_path.glob('dota_release_a1_*_[0-9].json'))) == 1
 
 
-def test_a1_cell_below_coverage_is_not_evaluable_and_shows_no_metric(tmp_path):
-    rows = _ud_cell(n=120, series=30)
+def test_a1_cell_is_judged_on_30_series_but_not_without_a_result(tmp_path):
+    looked = dota_release.run(_ud_cell(n=120, series=30), tmp_path / 'some')['cohorts'][MV]['cells']['underdog|kills|maps_1_2|over']
+    assert looked['look'] == 1                                                  # owner 2026-12-22: no 200 legs / 40 series / 7 days
+    rows = [r for r in _ud_cell(n=120, series=30) if r['kind'] != 'result']
     s = dota_release.run(rows, tmp_path)
     cell = s['cohorts'][MV]['cells']['underdog|kills|maps_1_2|over']
     assert cell['verdict'] == 'not_evaluable_yet' and cell['look'] is None
@@ -398,7 +400,7 @@ def test_cohort1_evaluation_is_unchanged_by_c2_rows(tmp_path):
                                  for r in _ud_cell(n=10, series=5, days=2)], tmp_path / 'b')
     strip = lambda d: {k: v for k, v in d.items() if k not in ('generated_at', 'file')}
     assert strip(s1['cohorts']['dota-lane-2+aaaa'])['thresholds'] == strip(s2['cohorts']['dota-lane-2+aaaa'])['thresholds']
-    assert s1['cohorts']['dota-lane-2+aaaa']['verdict'] == 'not_evaluable_yet' and MV in s2['cohorts']
+    assert s1['cohorts']['dota-lane-2+aaaa']['verdict'] == s2['cohorts']['dota-lane-2+aaaa']['verdict'] and MV in s2['cohorts']
 
 
 # --------------------------------------------------------------------------------------------------------- policy

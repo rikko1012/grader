@@ -26,14 +26,14 @@ One background thread (every CYCLE_S seconds), all state in CS2_DATA_DIR/.cache/
 4. Error diagnosis per unit (aggregates only - never an automatic bonus / penalty): expected-rounds error, kill-rate
    error, headshot-rate error, an exact decomposition of the projection miss into those parts, roster / identity flags,
    market-matching flags, PIT and 50% / 80% interval coverage of the forecast's own distribution.
-5. Challengers on a schedule: when >= N_NEW new distinct settled matches exist (and no challenger is in its forward
-   test) a reproducible dataset snapshot is saved (cutoff, ledger row ids, SHA-256 of the rows) and a challenger of the
+5. Challengers on a schedule: when >= N_NEW new distinct settled matches exist,
+   a reproducible dataset snapshot is saved (cutoff, ledger row ids, SHA-256 of the rows) and a challenger of the
    performance model's parameters is fitted with time-ordered validation (see TRAIN_RULE / refit()). A challenger is
    FROZEN (config + data hash) before any forward forecast exists; then every new forecast gets its shadow probability
    beside the live one (members never see it). Forward results that later feed a new training run are recorded as that
    version's development data.
-6. Reviews only at fixed windows (REVIEW_RULE: 300 / 600 / 1000 distinct forward matches). Passing makes a challenger
-   "eligible for review" - never more. promote() / rollback() are explicit admin actions recorded in an append-only,
+6. A review every 25 new forward matches (REVIEW_RULE), on all forward matches so far, the gain counted by its sample:
+   ahead of the live model = "eligible for review", behind = back to shadow. promote() / rollback() are explicit admin actions recorded in an append-only,
    versioned registry. Live grading is not wired to the registry.
 7. Safety: data / settlement faults (identity-resolution spikes, HLTV projection outages, recorded corrections the pick
    log does not show, settlement audit differences) pause ledger updates, training and reviews; the dashboard says why.
@@ -68,7 +68,7 @@ BOOT_B = 300                        # bootstrap resamples (match-grouped) for sc
 
 TRAIN_RULE = {
     "family": "perf-refit-1",
-    "trigger": "at least N_NEW new distinct settled matches since the last training run, and no challenger in its forward test",
+    "trigger": "at least N_NEW new distinct settled matches since the last training run; a new fit replaces the one in shadow once that one has had a review",
     "n_new": N_NEW,
     "min_rows": 200, "min_matches": 60,
     "rows": "scored evaluation units (latest settlement version) with match start < cutoff and processed <= cutoff, whose "
@@ -88,18 +88,22 @@ TRAIN_RULE = {
 GRID = {"k0": (150.0, 200.0, 300.0, 450.0, 600.0), "prior_m": (0.88, 0.90, 0.93, 0.96, 1.0), "ke": (400.0, 800.0, 1600.0),
         "k_hs": (10.0, 25.0, 50.0, 100.0), "c_mult": (0.9, 0.95, 1.0, 1.05, 1.1, 1.2), "kappa": (50.0, 100.0, 200.0)}
 BASE_R_PRIOR_MAPS = 400.0
+# Owner 2026-12-22 ("GET RID OF THEM ALL"): no 300 / 600 / 1,000-match clocks. Every "every" new matches a challenger is judged
+# on all its forward matches so far, its gain counted by its size (matches / (matches + prior_matches)): ahead = eligible,
+# behind = back to shadow, clearly behind = retired.
 REVIEW_RULE = {
-    "windows": (300, 600, 1000),    # distinct forward matches - decisions happen ONLY here (no peeking-until-good)
-    "cohort": "the first W distinct forward matches (by start) whose evaluation units are scored, frozen at decision time",
-    "min_gain": 0.002,              # mean per-unit log-loss improvement vs the live model replayed on the same inputs
-    "ci_level": round(1 - 0.05 / 3, 4),   # 95% family-wise over the 3 looks (Bonferroni) - stricter than a plain 95%
-    "slope_band": (0.8, 1.2),       # calibration slope CI must overlap this band around 1 ...
-    "slope_ci_max_width": 1.0,      # ... and be narrow enough to mean something (an interval like -7 to 13 overlaps anything)
+    "every": 25,                    # new distinct forward matches between two reviews (the first at 25)
+    "prior_matches": 100,           # matches the live model's own standing is worth
+    "cohort": "every distinct forward match so far whose evaluation units are scored",
+    "min_gain": 0.001,              # sized mean per-unit log-loss improvement vs the live model replayed on the same inputs
+    "ci_level": 0.95,
+    "slope_band": (0.8, 1.2),       # calibration slope CI must overlap this band around 1
     "slice_min_matches": 50, "slice_tol": 0.005,   # no stat x scope slice with >= 50 matches may lose more than this
     "replay_gap_max": 0.01,         # live replay must reproduce the logged live chance (mean abs gap) - else not comparable
-    "futility": "a failed window retires the challenger when its gain point estimate is <= 0 or it was the last window",
+    "futility": "retired when the whole gain interval is below 0",
     "automatic": False,
-    "on_pass": "status 'eligible for review' only; promotion is an explicit admin action with a written reason",
+    "on_pass": "status 'eligible for review', and back to 'shadow' when it falls behind; CS2 grades change with a code release, "
+               "because the model version is the hash of the code",
 }
 FAULTS = {
     "identity_window_h": 24, "identity_min_n": 20, "identity_share": 0.25, "identity_vs_week": 2.0,
@@ -110,7 +114,7 @@ FAULTS = {
 # data hash below) found that on Maps 1-2 the market line carried almost all the information for kills: pulling the
 # projection toward the line, w fitted on EARLIER days only, improved next-day log-loss by +0.0149 [0.0039, 0.0264]
 # (kills +0.0301 [0.0077, 0.0528]). Frozen here as a SHADOW challenger with the weights fitted on all 10 days - it never
-# changes a grade; the fixed 300 / 600 / 1000-match reviews decide whether it is even eligible for the owner's review.
+# changes a grade; the reviews (REVIEW_RULE) say whether it is ahead of the live model.
 # EXACT METHOD (CHALLENGERS.md): a transform of the live PROBABILITY, not of the projection or the kill rate:
 #   p_challenger = Phi(w x Phi^-1(p_live)),  p_live = the logged forecast's p_more = P(Over | no push), 3 decimals,
 #   after every live adjustment (kills cap, safety margins, HS beta-binomial). w = 0 -> exactly 0.5; w = 1 -> p_live.
@@ -2381,7 +2385,7 @@ def product_scorecard(con, rows=None):
             s = con.execute("SELECT * FROM shadow WHERE challenger_id = ? AND forecast_id = ?", (ch["id"], u["forecast_id"])).fetchone()
             if s is not None and s["p_over_ch"] is not None:
                 pr.append(dict(u, p_ch=s["p_over_ch"], p_logged=s["p_over_logged"], changed=s["changed"], **_paired_base(con, s)))
-        row = dict(paired_stats(pr, slope=False), id=ch["id"], label="P1 board lines, forward (interim - decisions only at the registered windows)")
+        row = dict(paired_stats(pr, slope=False), id=ch["id"], label="P1 board lines, forward")
         if ch["family"] == PROP_LINE["family"]:
             row.update(_prop_line_extras(con, ch["id"], pr))
             row["promotion"] = PL1_BLOCK if ch["status"] == "blocked" else None
@@ -2519,7 +2523,7 @@ def _fh1_extras(con, ch, us, arm="fh1"):
            "record_older_than_forecast": sum(1 for u in rs if u["t"].get("record_older_than_forecast")),
            "live_arm_vs_published_gap": _r(sum(abs(u["pL"] - u["pP"]) for u in rs) / len(rs), 5) if rs else None,
            "replay": _meta(con, "fh1_replay"),
-           "note": "Interim forward results on archived book lines (decisions only at the registered review windows). The "
+           "note": "Interim forward results on archived book lines (the review itself uses REVIEW_RULE). The "
                    "all-tier HLTV study is supporting evidence, not a substitute for results on the props members can play."}
     if not rs:
         return {arm: out}
@@ -2749,13 +2753,14 @@ def _distinct_new_matches(con, since):
 
 def training_step(con, now, force=False):
     """Train when the schedule says so (TRAIN_RULE). Returns what happened (or why not)."""
-    if con.execute("SELECT 1 FROM challengers WHERE status = 'shadow' AND family = ?", (TRAIN_RULE["family"],)).fetchone() and not force:
-        return {"ran": False, "why": "a challenger is in its forward test"}
     last = con.execute("SELECT * FROM trainings ORDER BY id DESC LIMIT 1").fetchone()
     since = last["cutoff"] if last else None
     new = _distinct_new_matches(con, since)
     if len(new) < N_NEW and not force:
         return {"ran": False, "why": f"{len(new)} of {N_NEW} new distinct settled matches since the last training"}
+    cur = con.execute("SELECT id FROM challengers WHERE status = 'shadow' AND family = ?", (TRAIN_RULE["family"],)).fetchone()
+    if cur and not force and not con.execute("SELECT 1 FROM reviews WHERE challenger_id = ?", (cur["id"],)).fetchone():
+        return {"ran": False, "why": f"{cur['id']} gets its first review before a new fit replaces it"}
     sid, h, rows = build_snapshot(con, now)
     nm = len({r["match"] for r in rows})
     detail = {"rows": len(rows), "matches": nm, "new_matches": len(new)}
@@ -2790,7 +2795,7 @@ def training_step(con, now, force=False):
         ch_hash = _sha(res["config"])
         cid = f"ch-{n:03d}-{ch_hash[:8]}"
         prev = con.execute("SELECT id FROM challengers ORDER BY created_at DESC, rowid DESC LIMIT 1").fetchone()
-        for old in con.execute("SELECT id FROM challengers WHERE status = 'shadow' AND family = ?", (TRAIN_RULE["family"],)).fetchall():   # only when forced
+        for old in con.execute("SELECT id FROM challengers WHERE status = 'shadow' AND family = ?", (TRAIN_RULE["family"],)).fetchall():
             _challenger_status(con, old["id"], "superseded", f"superseded by {cid}; its forward results so far are development data for {cid}", now)
         # FROZEN here (config + params + data hash), before any forward forecast exists: forward = logged after frozen_at
         con.execute("INSERT INTO challengers (id, family, created_at, frozen_at, snapshot_id, data_hash, training_cutoff, config, "
@@ -2988,14 +2993,20 @@ def _version_of(u):
     return (u.get("dims") or {}).get("version") or "untagged"
 
 
-def review_checks(st):
+def sized_gain(st):
+    """The gain counted by its sample: matches / (matches + prior_matches) of it. A good start on 25 matches is a fifth."""
+    m = st.get("matches") or 0
+    return None if st.get("gain") is None else st["gain"] * m / (m + REVIEW_RULE["prior_matches"])
+
+
+def review_checks(st, on=False):
+    """on = the challenger is already eligible: it stays so until its gain is gone, not at the first dip under the minimum."""
     R = REVIEW_RULE
     lo, hi = R["slope_band"]
+    g = sized_gain(st)
     checks = {
-        "log-loss gain >= minimum": st.get("gain") is not None and st["gain"] >= R["min_gain"],
-        "gain interval excludes 0": bool(st.get("gain_ci")) and st["gain_ci"][0] > 0,
+        "better than the live model on past results, counted by sample": g is not None and (g >= 0 if on else g >= R["min_gain"]),
         "calibration slope interval overlaps 0.8-1.2": bool(st.get("slope_ci")) and st["slope_ci"][0] <= hi and st["slope_ci"][1] >= lo,
-        "calibration slope interval narrow enough to judge": bool(st.get("slope_ci")) and st["slope_ci"][1] - st["slope_ci"][0] <= R["slope_ci_max_width"],
         "no major stat x scope slice worse than tolerance": all(s["gain"] >= -R["slice_tol"] for s in st.get("slices", [])
                                                                 if s["matches"] >= R["slice_min_matches"]),
         "live replay reproduces the logged chances": st.get("replay_gap") is not None and st["replay_gap"] <= R["replay_gap_max"],
@@ -3004,33 +3015,34 @@ def review_checks(st):
 
 
 def review_step(con, now):
-    """Decisions ONLY at the fixed windows; each decision is recorded once and never recomputed. Never promotes."""
+    """Every REVIEW_RULE["every"] new matches, on all forward matches so far: ahead -> eligible, behind -> shadow, clearly behind
+    -> retired. Each review is recorded once. Live CS2 grades change with a code release."""
     out = []
-    for ch in con.execute("SELECT * FROM challengers WHERE status = 'shadow'").fetchall():
-        done = {r["win"] for r in con.execute("SELECT win FROM reviews WHERE challenger_id = ?", (ch["id"],))}
-        nxt = next((w for w in REVIEW_RULE["windows"] if w not in done), None)
-        if nxt is None:
+    for ch in con.execute("SELECT * FROM challengers WHERE status IN ('shadow', 'eligible_for_review')").fetchall():
+        cohort = forward_units(con, ch)
+        n = len({u["match"] for u in cohort})
+        if n < _next_review(con, ch["id"]):
             continue
-        fu = forward_units(con, ch)
-        order = []
-        for u in fu:
-            if u["match"] not in order:
-                order.append(u["match"])
-        if len(order) < nxt:
-            continue
-        keep = set(order[:nxt])
-        cohort = [u for u in fu if u["match"] in keep]
         st = paired_stats(cohort, level=REVIEW_RULE["ci_level"])
-        checks, passed = review_checks(st)
-        st.update(checks=checks, window=nxt, cohort_from=cohort[0]["start"], cohort_to=cohort[-1]["start"])
+        on = ch["status"] == "eligible_for_review"
+        checks, passed = review_checks(st, on)
+        st.update(checks=checks, window=n, sized_gain=_r(sized_gain(st), 5), cohort_from=cohort[0]["start"], cohort_to=cohort[-1]["start"])
         con.execute("INSERT INTO reviews (challenger_id, win, decided_at, passed, result) VALUES (?,?,?,?,?)",
-                    (ch["id"], nxt, _iso(now), int(passed), json.dumps(st, default=str)))
-        if passed:
-            _challenger_status(con, ch["id"], "eligible_for_review", f"passed the {nxt}-match review - an admin may promote it", now)
-        elif nxt == REVIEW_RULE["windows"][-1] or (st.get("gain") is not None and st["gain"] <= 0):
-            _challenger_status(con, ch["id"], "retired", f"did not pass the {nxt}-match review", now)
-        out.append({"challenger": ch["id"], "window": nxt, "passed": passed})
+                    (ch["id"], n, _iso(now), int(passed), json.dumps(st, default=str)))
+        if passed and not on:
+            _challenger_status(con, ch["id"], "eligible_for_review", f"better than the live model over {n} matches", now)
+        elif not passed and st.get("gain_ci") and st["gain_ci"][1] < 0:
+            _challenger_status(con, ch["id"], "retired", f"clearly worse than the live model over {n} matches", now)
+        elif not passed and on:
+            _challenger_status(con, ch["id"], "shadow", f"no longer better than the live model over {n} matches", now)
+        out.append({"challenger": ch["id"], "window": n, "passed": passed})
     return out
+
+
+def _next_review(con, cid):
+    """Distinct forward matches at which this challenger is judged next."""
+    last = con.execute("SELECT MAX(win) AS w FROM reviews WHERE challenger_id = ?", (cid,)).fetchone()["w"] or 0
+    return last + REVIEW_RULE["every"]
 
 
 # ------------------------------------------------------------------------------------------------ registry (admin only)
@@ -3059,7 +3071,7 @@ def current_registry(con):
 
 
 def promote(challenger_id, reason, actor="admin", now=None, db=None, confirm=False):
-    """Explicit admin action. Only a challenger that PASSED a fixed review ('eligible_for_review') can be promoted. Records
+    """Explicit admin action. Only a challenger that is ahead of the live model ('eligible_for_review') can be promoted. Records
     training cutoff, evaluation period, configuration, activation time and reason as a new registry version. Does NOT
     switch live grading (a code release does - see MODEL_VERSIONS.md). confirm=False = dry run."""
     now = _now(now)
@@ -3072,7 +3084,7 @@ def promote(challenger_id, reason, actor="admin", now=None, db=None, confirm=Fal
         if ch is None:
             raise KeyError(f"no challenger {challenger_id}")
         if ch["status"] != "eligible_for_review":
-            raise PermissionError(f"{challenger_id} is '{ch['status']}' - only a challenger that passed a fixed review can be promoted")
+            raise PermissionError(f"{challenger_id} is '{ch['status']}' - only a challenger that is ahead of the live model can be promoted")
         rv = con.execute("SELECT * FROM reviews WHERE challenger_id = ? AND passed = 1 ORDER BY win DESC LIMIT 1", (challenger_id,)).fetchone()
         if rv is None:
             raise PermissionError(f"{challenger_id} has no passed review on record")
@@ -3334,12 +3346,11 @@ def build_dashboard(con, now=None):
     rows = latest_rows(con)
     scored = [r for r in rows if r["bucket"] == "scored"]
     new = {r["match_slug"] for r in scored if since is None or (r["processed_at"] or "") > since}
-    active = con.execute("SELECT id FROM challengers WHERE status = 'shadow' AND family = ?", (TRAIN_RULE["family"],)).fetchone()
     chs = []
     for ch in con.execute("SELECT * FROM challengers ORDER BY created_at DESC LIMIT 20").fetchall():
         fu = forward_units(con, ch) if ch["status"] in ("shadow", "eligible_for_review") else []
         done = [dict(r, result=json.loads(r["result"])) for r in con.execute("SELECT * FROM reviews WHERE challenger_id = ? ORDER BY win", (ch["id"],))]
-        nxt = next((w for w in REVIEW_RULE["windows"] if w not in {d["win"] for d in done}), None)
+        nxt = _next_review(con, ch["id"])
         nm = len({u["match"] for u in fu})
         early = [u for u in fu if (u["start"] or "") <= ch["frozen_at"] or (u["logged"] or "") <= ch["frozen_at"]]
         chs.append({"id": ch["id"], "family": ch["family"], "name": CHALLENGER_NAMES.get(ch["family"], ch["family"]),
@@ -3352,13 +3363,10 @@ def build_dashboard(con, now=None):
                     "revises": ch["revises"], "development": json.loads(ch["development"] or "[]"),
                     "provenance": json.loads(ch["provenance"]) if "provenance" in ch.keys() and ch["provenance"] else None,
                     "shadow_forecasts": con.execute("SELECT COUNT(*) FROM shadow WHERE challenger_id = ?", (ch["id"],)).fetchone()[0],
-                    "forward_interim": dict(paired_stats(fu, slope=False), label="interim - no decision is made between review windows") if fu else {"units": 0, "matches": 0},
+                    "forward_interim": dict(paired_stats(fu, slope=False), label="all forward matches so far") if fu else {"units": 0, "matches": 0},
                     "reviews": done,
-                    "next_review": (f"at {nxt} distinct forward matches (now {nm})" if nxt and ch["status"] == "shadow" else None)})
-    if active:
-        nxt_train = f"after the forward test of {active['id']} ends, and {N_NEW} new distinct settled matches (now {len(new)})"
-    else:
-        nxt_train = f"when {N_NEW} new distinct settled matches exist since the last training (now {len(new)})"
+                    "next_review": (f"at {nxt} distinct forward matches (now {nm})" if ch["status"] in ("shadow", "eligible_for_review") else None)})
+    nxt_train = f"when {N_NEW} new distinct settled matches exist since the last training (now {len(new)})"
     reg = [dict(r) for r in con.execute("SELECT * FROM registry ORDER BY id DESC LIMIT 30")]
     for r in reg:
         r["config"] = json.loads(r["config"] or "{}")

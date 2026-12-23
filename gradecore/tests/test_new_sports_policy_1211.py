@@ -147,11 +147,18 @@ def test_policy_refuses_an_artifact_with_the_wrong_protocol_sha(tmp_path):
     assert withheld(out) and "evaluation protocol is not registered" in out["withheld"]
 
 
-def test_policy_refuses_an_artifact_that_is_under_sample(tmp_path):
-    for counts in ({"settled_offers": 299, "events": 64}, {"settled_offers": 320, "events": 59}, {}):
-        doc = {**passing_doc(), "counts": counts}                 # every threshold row still says pass
-        out = g(write(tmp_path, doc, name=f"{len(counts)}-{counts.get('events')}.json"))
-        assert withheld(out) and "under the minimum sample" in out["withheld"], counts
+def test_a_small_sample_counts_by_its_size_and_never_waits_for_300(tmp_path):
+    """Owner 2026-12-22: no 300 offers / 60 matches. The interval over few matches is widened instead, so a gain that is
+    clear over 20 matches passes and the same interval over 3 matches does not."""
+    def out(events, ci, n="x"):
+        doc = {**passing_doc(), "counts": {"settled_offers": 5 * events, "events": events}}
+        doc["metrics"]["brier_delta"].update(mean=sum(ci) / 2, ci95=list(ci))
+        return g(write(tmp_path, doc, name=f"{n}-{events}.json"))
+    assert out(20, (-0.05, -0.01))["letters"] is True
+    few = out(3, (-0.05, -0.01))
+    assert withheld(few) and "Brier difference interval does not exclude zero" in few["withheld"]
+    none = g(write(tmp_path, {**passing_doc(), "counts": {}}, name="none.json"))
+    assert withheld(none) and "no settled result" in none["withheld"]
 
 
 def test_policy_rederives_brier_and_calibration(tmp_path):
@@ -159,7 +166,7 @@ def test_policy_rederives_brier_and_calibration(tmp_path):
     d["metrics"]["brier_delta"]["ci95"] = [-0.02, 0.001]
     assert "Brier difference interval does not exclude zero" in g(write(tmp_path, d))["withheld"]
     d = passing_doc()
-    d["metrics"]["calibration"]["pooled"]["n"] = 99                  # thin region never passes vacuously
+    d["metrics"]["calibration"]["pooled"]["n"] = 0                   # an empty region never passes vacuously
     assert "calibration in the >= 57% region not shown within 5 points" in g(write(tmp_path, d, "c.json"))["withheld"]
     d = passing_doc()
     d["metrics"]["calibration"]["bins"][0]["ci95"] = [-0.2, -0.06]    # a 60-offer bin shown > 5 pts overconfident

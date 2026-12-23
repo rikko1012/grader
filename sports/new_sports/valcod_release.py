@@ -26,11 +26,11 @@ two esports titles only, and it changes no rule of the frozen protocol:
                   Thresholds 1-5 are evaluated; verdict eligible_for_owner_review only when all pass. Only a COMPLETE pass
                   (index current, settlements read, every cohort scored) is published; otherwise the summary says why.
                3. write: every cohort's look (<root>/valcod-release-v2-looks/<cohort>.json, digest = protocol.body_digest).
-                  <root>/valcod-release-v2/ holds ONLY cohorts with STREAK_K (3) consecutive complete eligible looks, each >= 24 h
-                  and >= 50 settled offers after the previous counted one (evaluator-side stability rule; the protocol is
-                  unchanged). Rewritten on every complete passing look; a complete failing look resets the streak and removes
-                  the file. A constant-size summary (valcod-release-v2-summary.json) is read by the sports ops route: per cohort
-                  the counts, the threshold results, passing looks and what is still missing (settled offers / events).
+                  <root>/valcod-release-v2/ holds ONLY cohorts that passed the latest complete look (STREAK_K = 1 since
+                  2026-12-22: no three looks a day apart, no 300 offers / 60 events; a small sample widens the interval
+                  instead). Rewritten on every complete passing look; a complete failing look removes the file.
+                  A constant-size summary (valcod-release-v2-summary.json) is read by the sports ops route: per cohort
+                  the counts, the threshold results and passing looks.
                   Also reported, not gated: Brier difference on the offers settled with a registered assumption vs the rest.
   env_for()    VAL_GRADES / COD_GRADES (default "1"; "0" = rollback; SCOUT_VALCOD_RELEASE=0 also stops them): for a Valorant /
                CoD row whose cohort gate file is younger than STALE_S (6 h), the policy env names THIS cohort's own artifact, so gradecore.new_sports_policy re-derives it (every threshold, digest, protocol sha,
@@ -73,12 +73,10 @@ LOOKS = "valcod-release-v2-looks"
 SUMMARY_MAX = 256 * 1024
 CYCLE_S = 1800
 HELD_RETRY_S = 300                      # a held (incomplete) pass retries at most every 5 min, never on every shadow run
-# Release stability (review 2026-12-20, evaluator-side only; the frozen protocol is unchanged). A cohort's artifact goes to
-# the gate folder only after STREAK_K consecutive COMPLETE eligible looks, each at least STREAK_GAP_S after the previous
-# counted one and with at least STREAK_NEW more settled offers. Any complete failing look resets the streak and withdraws
-# the gate file. This limits letters from a lucky look among many 30-minute re-tests; it is not a formal correction for
-# repeated looks.
-STREAK_K = 3
+# A cohort goes on at its first COMPLETE passing look and off at its first failing one (owner 2026-12-22: no waiting period).
+# What keeps a lucky start out is protocol.better(): the interval over few matches is widened, so 2 or 3 good matches never
+# pass. The gap and new-offer spacing apply only when STREAK_K is above 1.
+STREAK_K = 1
 STREAK_GAP_S = 24 * 3600
 STREAK_NEW = 50
 STALE_S = 6 * 3600                      # a gate file older than this authorises nothing (stalled / switched-off evaluator)
@@ -148,7 +146,7 @@ def _authority(path, st, now):
         settled = doc["counts"]["settled_offers"]
         return (0 <= now - at < STALE_S and isinstance(checks, list) and len(checks) == STREAK_K
                 and type(settled) is int
-                and all(type(t) is int and type(n) is int and 0 < t <= at and protocol.MIN_SETTLED <= n <= settled
+                and all(type(t) is int and type(n) is int and 0 < t <= at and 0 < n <= settled
                         for t, n in checks)
                 and all(t1 - t0 >= STREAK_GAP_S and n1 - n0 >= STREAK_NEW
                         for (t0, n0), (t1, n1) in zip(checks, checks[1:])))
@@ -368,15 +366,12 @@ def score_cohort(cohort, items, now_source="wall_clock"):
                     "brier_delta_mean": (sum(brier(it["probs"], it["outcome"]) - brier(it["baseline"], it["outcome"])
                                              for it in mine) / len(mine)) if mine else None,
                     "calibration_region": cal([r for r in sr if r[0] >= protocol.CAL_REGION])}
-    cal_ok = (pooled["n"] >= protocol.CAL_MIN_REGION and pooled["gap"] is not None and abs(pooled["gap"]) <= protocol.CAL_TOL
-              and all(b["n"] < protocol.CAL_MIN_BIN or (b["gap"] is not None and abs(b["gap"]) <= protocol.CAL_TOL
-                                                       and b["ci95"] is not None and b["ci95"][0] <= protocol.CAL_TOL
-                                                       and b["ci95"][1] >= -protocol.CAL_TOL) for b in bins))
+    cal_ok = protocol.calibrated(pooled, bins)
     thresholds = [
-        {"id": 1, "rule": "settled_offers >= 300", "value": len(decided), "pass": len(decided) >= protocol.MIN_SETTLED},
-        {"id": 2, "rule": "events >= 60", "value": len(events), "pass": len(events) >= protocol.MIN_EVENTS},
-        {"id": 3, "rule": "Brier difference CI upper < 0", "value": bd["ci95"],
-         "pass": bool(bd["ci95"]) and bd["ci95"][1] < 0},
+        {"id": 1, "rule": "settled offers (counted, no minimum)", "value": len(decided), "pass": bool(decided)},
+        {"id": 2, "rule": "events (counted, no minimum)", "value": len(events), "pass": bool(events)},
+        {"id": 3, "rule": "Brier difference CI, widened for few events, upper < 0", "value": bd["ci95"],
+         "pass": protocol.better(bd["mean"], bd["ci95"], len(events))},
         {"id": 4, "rule": "calibration >= 57% within 5 points", "value": pooled["gap"], "pass": bool(cal_ok)},
         {"id": 5, "rule": "over and under reported separately", "value": sorted(sides), "pass": True},
     ]
@@ -972,8 +967,6 @@ def evaluate(root, *, seconds=20.0, now=None, clock=time.monotonic, force=False,
                          "events": c["events"], "exclusions": c["exclusions"],
                          "settled_by_rule_basis": c["settled_by_rule_basis"],
                          "by_settlement_basis": m["by_settlement_basis"],
-                         "missing": {"settled_offers": max(0, protocol.MIN_SETTLED - c["settled_offers"]),
-                                     "events": max(0, protocol.MIN_EVENTS - c["events"])},
                          "brier_delta": m["brier_delta"]["mean"], "brier_delta_ci95": m["brier_delta"]["ci95"],
                          "calibration_gap": m["calibration"]["pooled"]["gap"],
                          "projection": m["projection"],

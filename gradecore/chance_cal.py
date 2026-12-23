@@ -8,8 +8,8 @@ this is one layer on the printed probability, applied after the forecast is logg
 The layer (one per game, per side, per stat where the data supports it):
 
     p      = the model's own chance of the side it picks (no push), >= 50% by construction
-    c(p)   = fitted on settled forecasts of that game: (stat, side) when it has >= MIN_N settled forecasts, else (all
-             stats, side); identity below MIN_N. Served by default with INTERCEPT 0: logit(c) = a * logit(p), 0 <= a <= 1 (a
+    c(p)   = fitted on settled forecasts of that game: (stat, side) when it has a fit, else (all stats, side),
+             each pulled toward the printed chance by its size (SHRINK_N). Served by default with INTERCEPT 0: logit(c) = a * logit(p), 0 <= a <= 1 (a
              slope-only shrink toward 50% - the side can never flip). A variant with an intercept (shrunk, free =
              calibrate.fit) is served only when it beats intercept 0 on held-out log loss with a match-clustered 95% interval
              entirely below zero (select(); coordinator rule 2026-11-05 after an NFL intercept flipped 641 sides to Under).
@@ -23,8 +23,8 @@ The held-out test (evaluate()): chronological, no leakage. For each UTC day of t
 TEST_DAYS days) the tables are fitted ONLY on forecasts whose match started >= SETTLE_H hours before that day began, then
 applied to that day's forecasts (the procedure that is served: tables refitted on everything older). A game passes when,
 on its held-out forecasts (ct-3's calibration rule, gradecore/containment.py):
-    n >= MIN_TEST decided; |mean shown - hit| <= MAX_GAP overall; each side (Over, Under) >= MIN_SIDE decided with
-    |mean shown - hit| <= MAX_GAP; and log loss of the shown chance <= log loss of the raw chance.
+    |mean shown - hit| <= MAX_GAP overall and on each side (Over, Under), each gap counted by its size (autoswitch.shrink, no
+    minimum count since 2026-12-22); and log loss of the shown chance <= log loss of the raw chance.
 A game that fails keeps its printed chance calibrated but its letters are held (letter_containment reads held()).
 
 Artifact: gradecore/chance_cal_ec1.json (committed; written only by `python -m gradecore.chance_cal fit`). Serving reads
@@ -47,10 +47,10 @@ GAMES = ("cs2", "lol")
 SIDES = ("over", "under")
 FLOOR = 0.5
 CEIL = 0.99
-MIN_N = 300                      # = calibrate.MIN_N: a (stat, side) table needs this many settled forecasts
+SHRINK_N = 100                   # settled forecasts the printed chance itself is worth (no minimum count since 2026-12-22)
 TEST_DAYS = 7
 SETTLE_H = 6                     # a forecast enters a fit only when its match started >= 6 h before the fit's cutoff
-MIN_TEST, MIN_SIDE, MAX_GAP = 300, 60, 0.025          # ct-3 (gradecore/containment.py)
+MAX_GAP = 0.025                  # ct-3 (gradecore/containment.py)
 LETTER_CUTS = ((0.80, "A+"), (0.74, "A"), (0.68, "A-"), (0.63, "B+"), (0.57, "B"), (0.55, "B-"))
 PATH = Path(__file__).resolve().parent / "chance_cal_ec1.json"
 _ON = {"1", "true", "yes", "on"}
@@ -291,13 +291,16 @@ VARIANTS = ("zero", "shrunk", "free")
 # zero   = intercept 0: logit(c) = a * logit(p), 0 <= a <= 1 - a slope-only shrink toward 50%; the side can never flip and the
 #          50% floor never binds (THE DEFAULT, coordinator rule 2026-11-05 after the NFL intercept flipped 641 sides to Under)
 # shrunk = Platt (slope + intercept) with the intercept halved
-# free   = gradecore.calibrate.fit as is (Platt 300+, isotonic 1,000+: a free level shift)
+# free   = gradecore.calibrate.fit as is (a free level shift)
 # A variant with an intercept is served only when its held-out log loss beats intercept 0 with a match-clustered 95% interval
 # entirely below zero (select()).
 
 
-def fit_scale(p, y):
-    """a of logit(c) = a * logit(p), maximum likelihood by Newton, clipped to [0, 1]."""
+def fit_scale(p, y, prior=0):
+    """a of logit(c) = a * logit(p), maximum likelihood by Newton, clipped to [0, 1]. prior = further forecasts at the same chances
+    that won exactly as often as printed (they pull toward a = 1)."""
+    k = prior / len(y) if y else 0.0
+    y = [(t + k * v) / (1 + k) for v, t in zip(p, y)]
     xs = [math.log(min(max(v, EPS), 1 - EPS) / (1 - min(max(v, EPS), 1 - EPS))) for v in p]
     a = 1.0
     for _ in range(50):
@@ -315,8 +318,8 @@ def fit_scale(p, y):
     return min(max(a, 0.0), 1.0)
 
 
-def fit_tables(rows, min_n=MIN_N, variant="zero"):
-    """{"<stat>|<side>": fit, "*|<side>": fit} on settled rows; identity under min_n. variant: VARIANTS."""
+def fit_tables(rows, prior=SHRINK_N, variant="zero"):
+    """{"<stat>|<side>": fit, "*|<side>": fit} on settled rows, each pulled toward the printed chance by its size. variant: VARIANTS."""
     from . import calibrate
     groups = {}
     for r in rows:
@@ -326,17 +329,14 @@ def fit_tables(rows, min_n=MIN_N, variant="zero"):
             g[1].append(r["win"])
     out = {}
     for k, (p, y) in sorted(groups.items()):
-        if len(y) < min_n or min(y) == max(y):
-            out[k] = {"kind": "identity", "n": len(y)}
-            continue
         if variant == "zero":
-            out[k] = {"kind": "scale", "n": len(y), "a": round(fit_scale(p, y), 6)}
+            out[k] = {"kind": "scale", "n": len(y), "a": round(fit_scale(p, y, prior), 6)}
             continue
         if variant == "shrunk":
-            ab = calibrate.fit_platt(p, y)
+            ab = calibrate.fit_platt(p, y, prior)
             out[k] = {"kind": "identity", "n": len(y)} if ab is None else {"kind": "platt", "n": len(y), "a": ab[0], "b": ab[1] / 2}
             continue
-        f = calibrate.fit(p, y, k, None, min_n)
+        f = calibrate.fit(p, y, k, None, prior)
         f = {x: f[x] for x in ("kind", "n", "a", "b", "x", "y", "data_hash") if x in f}
         if f["kind"] == "isotonic":
             f["x"] = [round(v, 6) for v in f["x"]]
@@ -351,7 +351,7 @@ def _ts(s):
     return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
-def walk_forward(rows, test_from, settle_h=SETTLE_H, min_n=MIN_N, variant="zero", unfloored=None):
+def walk_forward(rows, test_from, settle_h=SETTLE_H, prior=SHRINK_N, variant="zero", unfloored=None):
     """Held-out predictions: each UTC day >= test_from scored with tables fitted only on rows whose match started
     >= settle_h hours before that day began. -> [(row, shown, fit key)] (rows of the held-out window). unfloored: a list that
     receives each row's calibrated chance before the 50% floor (a value under 50% = a side the fit would have flipped)."""
@@ -360,7 +360,7 @@ def walk_forward(rows, test_from, settle_h=SETTLE_H, min_n=MIN_N, variant="zero"
     for d in days:
         cut = _ts(d + "T00:00:00+00:00") - timedelta(hours=settle_h)
         train = [r for r in rows if _ts(r["t"]) < cut]
-        tables = fit_tables(train, min_n, variant)
+        tables = fit_tables(train, prior, variant)
         for r in rows:
             if r["t"][:10] != d:
                 continue
@@ -445,20 +445,20 @@ def summarize(scored):
     return out
 
 
-def verdict(summary, min_test=MIN_TEST, min_side=MIN_SIDE, max_gap=MAX_GAP):
-    """ct-3's calibration rule on the held-out window -> ("pass" | "fail", why)."""
+def verdict(summary, max_gap=MAX_GAP):
+    """ct-3's calibration rule on the held-out window -> ("pass" | "fail", why). A gap counts by its size: 5 points on 20
+    forecasts say little, on 500 they fail."""
+    from .autoswitch import shrink
     a = (summary or {}).get("all") or {}
     c, r = a.get("calibrated") or {}, a.get("raw") or {}
-    if (c.get("n") or 0) < min_test:
-        return "fail", f"needs >= {min_test} decided held-out forecasts (have {c.get('n') or 0})"
+    if not c.get("n"):
+        return "fail", "no decided held-out forecast yet"
     why = []
-    if abs(c["gap"]) > max_gap:
+    if abs(shrink(c["gap"], c["n"])) > max_gap:
         why.append(f"all: stated {c['stated']:.3f} vs hit {c['hit']:.3f} (gap {100 * c['gap']:+.1f} pts > {100 * max_gap:.1f})")
     for s in SIDES:
         sc = ((summary.get("sides") or {}).get(s) or {}).get("calibrated") or {}
-        if (sc.get("n") or 0) < min_side:
-            why.append(f"{s}: {sc.get('n') or 0} decided (< {min_side})")
-        elif abs(sc["gap"]) > max_gap:
+        if sc.get("n") and abs(shrink(sc["gap"], sc["n"])) > max_gap:
             why.append(f"{s}: stated {sc['stated']:.3f} vs hit {sc['hit']:.3f} (gap {100 * sc['gap']:+.1f} pts > {100 * max_gap:.1f})")
     if c["log_loss"] > r["log_loss"]:
         why.append(f"log loss {c['log_loss']:.5f} worse than raw {r['log_loss']:.5f}")
@@ -541,7 +541,7 @@ def build(rows_by_game, sources, test_from=None):
                        "test": {"from": e.get("test_from"), "to": e.get("test_to"), "summary": (e.get("summary") or {}).get("summary")}}
     obj = {"version": VERSION, "rule": "printed chance = max(50%, calibrated chance of the model's side); letters from the "
                                        "existing thresholds on that chance; stakes never above the model's own",
-           "fitted_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "min_n": MIN_N, "floor": FLOOR,
+           "fitted_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "shrink_n": SHRINK_N, "floor": FLOOR,
            "games": games}
     obj["sha"] = _sha(games)
     return validate(obj), ev

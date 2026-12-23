@@ -493,14 +493,14 @@ def _save_proj(sport_dir, proj, now):
     os.replace(tmp, p)
 
 
-def record_shown(sport_dir, items):
+def record_shown(sport_dir, items, db=SHOWN_DB, model=VERSION):
     """Append-only record of the mw-1 chance a member saw: one row per (forecast receipt id, offer revision, line), first
     sighting kept (INSERT OR IGNORE). Joined later to the settlement receipts by forecast id, it is what the frozen real-line
     rule (PROTOCOL.md) scores for the SHOWN markets. Stops adding at SHOWN_MAX_BYTES (counted, never prunes)."""
     import sqlite3
     from contextlib import closing
     from pathlib import Path
-    path = Path(sport_dir) / SHOWN_DB
+    path = Path(sport_dir) / db
     if path.exists() and path.stat().st_size >= SHOWN_MAX_BYTES:
         return -1
     with closing(sqlite3.connect(path, timeout=2)) as con, con:
@@ -510,7 +510,7 @@ def record_shown(sport_dir, items):
                     "PRIMARY KEY (forecast_id, revision, line))")
         before = con.total_changes
         con.executemany("INSERT OR IGNORE INTO shown VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        [(*x, VERSION) for x in items])
+                        [(*x, model) for x in items])
         return con.total_changes - before
 TABLES_MAX_AGE_S = 6 * 3600
 TABLES_STALE_MAX_S = 24 * 3600

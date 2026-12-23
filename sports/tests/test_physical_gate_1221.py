@@ -31,7 +31,7 @@ def _proof(root, sport="cbb", stat="points"):
     now = int(time.time()) - 2
     doc["counts"]["settled_offers"] = 420
     doc.update(producer=gate.TAG, settle_rules=settle.VERSION,
-               passing_looks=[[now - 172800, 320], [now - 86400, 370], [now, 420]])
+               passing_looks=[[now, 420]])
     doc = vr.finish(doc, _iso(now))
     vr._write_json(path, doc)
     return path, doc
@@ -96,13 +96,12 @@ def test_cached_board_rechecks_publication_expiry_withdrawal_and_switches(tmp_pa
 def test_reject_touched_old_foreign_partial_or_unverified_evaluations(tmp_path):
     path, doc = _proof(tmp_path)
     env = _board(tmp_path)
-    a, b, c = doc["passing_looks"]
+    c, = doc["passing_looks"]
     bad = [{"producer": vr.TAG}, {"settle_rules": "old"}, {"now_source": "supplied_clock"},
            {"evaluated_at": _iso(time.time() + 120)}, {"evaluated_at": _iso(time.time() - gate.STALE_S - 10)},
            {"counts": {"events": 3, "settled_offers": 420}}, {"thresholds": []}, {"metrics": {}},
            {"cohort": {**doc["cohort"], "stat": "assists"}}]
-    for seq in ([a, b], [a, b, [c[0], 419]], [a, [b[0] - 1, 370], c], [a, b, [c[0] + 1, 420]],
-                [a, b, [c[0], 480]], [a, b, None]):
+    for seq in ([], [c, c], [[c[0], 0]], [[c[0] + 1, 420]], [[c[0], 480]], [None]):
         bad.append({"passing_looks": seq})
     for change in bad:
         vr._write_json(path, vr.finish({**doc, **change}, change.get("evaluated_at", doc["evaluated_at"])))

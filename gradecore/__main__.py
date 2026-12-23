@@ -20,7 +20,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import calibrate, dota_release, evaluation, history
+from . import autoswitch, calibrate, dota_release, evaluation, history
 from .VERSION import GRADE_POLICY_VERSION
 
 MAX_GAP = 0.03                     # release.readiness: every held-out bin within three points
@@ -63,7 +63,7 @@ def _write(path, doc, replace=False):
 def run_evaluate(args):
     out = _out_dir(args.out)
     rows = read_rows(args.rows)
-    report = evaluation.evaluate(rows, args.fit_end, args.calibration_end, min_test=args.min_test, reps=args.reps)
+    report = evaluation.evaluate(rows, args.fit_end, args.calibration_end, reps=args.reps)
     present = sorted({r['sport'] for r in rows})
     written = []
     for sport in present:
@@ -83,29 +83,29 @@ def run_evaluate(args):
 
 
 # ---------------------------------------------------------------------------------------------------- reliability
-def reliability_report(rows, sport, fit_end, calibration_end, reps=2000, max_gap=MAX_GAP, min_test=500):
+def reliability_report(rows, sport, fit_end, calibration_end, reps=2000, max_gap=MAX_GAP):
     """-> the held-out reliability document for one sport (pure; the CLI writes it)."""
     rows = [r for r in rows if r.get('sport') == sport]
     counts = {k: 0 for k in ('fit', 'calibration', 'test', 'purged')}
     comparison = {}
     if rows:
-        report = evaluation.evaluate(rows, fit_end, calibration_end, min_test=min_test, reps=reps)
+        report = evaluation.evaluate(rows, fit_end, calibration_end, reps=reps)
         counts = report['counts']
         comparison = report['comparison'].get(sport, {})
     cand = (comparison.get('candidate') or {})
     old = (comparison.get('old') or {})
     bins = cand.get('reliability') or []
     gaps = [b.get('gap') for b in bins]
-    within = bool(bins) and all(isinstance(g, (int, float)) and abs(g) <= max_gap for g in gaps)
+    # a bin counts by its size (autoswitch.shrink): five points on 20 forecasts say little, on 500 they fail
+    within = bool(bins) and all(isinstance(g, (int, float)) and abs(autoswitch.shrink(g, b.get('n') or 0)) <= max_gap
+                                for g, b in zip(gaps, bins))
     decided = cand.get('n', 0)
     if not rows:
         verdict = 'not evaluable: no settled rows for this sport in the input'
     elif not decided:
         verdict = 'not evaluable: no decided held-out forecasts after the chronological split'
-    elif within and decided >= min_test:
-        verdict = f'held-out bins all within {max_gap * 100:g} points on {decided} decided forecasts (release still needs review)'
     elif within:
-        verdict = f'bins within {max_gap * 100:g} points but only {decided} decided held-out forecasts (< {min_test})'
+        verdict = f'held-out bins all within {max_gap * 100:g} points on {decided} decided forecasts'
     else:
         verdict = f'at least one held-out bin is more than {max_gap * 100:g} points off'
     return {'schema': 'grade-reliability-1', 'sport': sport, 'policy': GRADE_POLICY_VERSION, 'generated_at': _stamp(),
@@ -118,7 +118,7 @@ def reliability_report(rows, sport, fit_end, calibration_end, reps=2000, max_gap
             'published': {k: old.get(k) for k in ('n', 'hit_rate', 'hit_ci', 'stated', 'gap', 'brier', 'log_loss')},
             'bins': bins, 'published_bins': old.get('reliability') or [],
             'bins_within_max_gap': within, 'verdict': verdict, 'release_allowed': False,
-            'note': 'A passing report is evidence for the owner review, never permission to publish grades.'}
+            'note': 'This report never switches a version itself.'}
 
 
 def _md(doc):
@@ -148,7 +148,7 @@ def _md(doc):
 def run_reliability(args):
     out = _out_dir(args.out)
     doc = reliability_report(read_rows(args.rows), args.sport, args.fit_end, args.calibration_end,
-                             reps=args.reps, max_gap=args.max_gap, min_test=args.min_test)
+                             reps=args.reps, max_gap=args.max_gap)
     base = out / f"reliability_{args.sport}_{doc['generated_at']}"
     _write(base.with_suffix('.json'), doc, True)
     base.with_suffix('.md').write_text(_md(doc), encoding='utf-8')
@@ -239,7 +239,6 @@ def main(argv=None):
     e.add_argument('--rows', action='append', required=True, help='rows JSONL (repeatable)')
     e.add_argument('--fit-end', required=True)
     e.add_argument('--calibration-end', required=True)
-    e.add_argument('--min-test', type=int, default=500)
     e.add_argument('--reps', type=int, default=2000)
     e.add_argument('--out', default=None, help='artifact folder (default SCOUT_GRADECORE_ARTIFACTS)')
     e.add_argument('--replace', action='store_true', help='allow replacing an existing calibration_<sport>.json')
@@ -250,7 +249,6 @@ def main(argv=None):
     r.add_argument('--fit-end', required=True)
     r.add_argument('--calibration-end', required=True)
     r.add_argument('--reps', type=int, default=2000)
-    r.add_argument('--min-test', type=int, default=500)
     r.add_argument('--max-gap', type=float, default=MAX_GAP)
     r.add_argument('--out', default=None)
     r.set_defaults(fn=run_reliability)

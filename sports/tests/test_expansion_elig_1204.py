@@ -880,11 +880,6 @@ def test_budget_and_off_board_carry_never_republish_a_letter_the_holds_take(tmp_
     assert elig.carry_ok(dict(pre[model.offer_key(k)], grade='Lean'), None, model.forecast_inputs(), model.MIN_GAMES)
 
 
-def test_elig_module_is_frozen_with_the_model():
-    src = (ROOT / 'tests' / 'test_offer_sides_1201.py').read_text(encoding='utf-8')
-    assert '"sports/expansion_elig.py"' in src
-
-
 def test_a_lost_or_corrupt_collector_state_never_declares_a_ramp_on_a_store_the_source_already_read(tmp_path):
     """Review (advisor): a missing / unreadable detail-history-state.json reads as 'nothing processed'. Without the store
     check every league would be declared and FotMob rows stripped board-wide for days (a transient changing grades). The

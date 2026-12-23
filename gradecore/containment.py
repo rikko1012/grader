@@ -137,7 +137,7 @@ def snapshot():
             "env_requests": {s: env_request(s) for s in SPORTS}}
 
 
-def verdict(rows, min_legs=MIN_LEGS, max_gap=MAX_GAP):
+def verdict(rows, min_legs=MIN_LEGS, max_gap=MAX_GAP, min_side=MIN_SIDE_LEGS):
     """The check for one scope. rows, oldest first: {"p", "status", "match_key", "break_even", "stat"}. -> a dict with
     "verdict" = release | contain | contain:<stat,...> | insufficient. Legs with no known break-even cannot show an EV,
     so they do not count."""
@@ -171,10 +171,10 @@ def verdict(rows, min_legs=MIN_LEGS, max_gap=MAX_GAP):
         sc_side = scorecard.score(legs)
         sides[side] = {'n': len(legs), 'gap': sc_side.get('gap')}
     v['sides'] = sides
-    if any(s['n'] < MIN_SIDE_LEGS for s in sides.values()):
+    if any(s['n'] < min_side for s in sides.values()):
         return {**v, 'verdict': 'contain', 'side_balance_pass': False,
-                'why': f'needs at least {MIN_SIDE_LEGS} decided picks on each side in the latest window'}
-    if any(abs(s['gap']) > max_gap for s in sides.values()):
+                'why': f'needs at least {min_side} decided picks on each side in the latest window'}
+    if any(s['n'] and abs(s['gap']) > max_gap for s in sides.values()):
         return {**v, 'verdict': 'contain', 'side_balance_pass': False,
                 'why': 'Over or Under calibration exceeds the allowed gap'}
     return {**v, "verdict": "release", 'side_balance_pass': True,

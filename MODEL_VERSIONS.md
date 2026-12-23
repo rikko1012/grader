@@ -1,5 +1,20 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-22 · ungate-1222: no waiting periods; the averaged tennis chance; college football from starts (owner directive; branch `claude/ungate-models-1222`, NOT deployed)
+
+- **Owner, 2026-12-22 (verbatim):** "whatever release gates you have up i need you to GET RID OF THEM ALL". Upgrades that did better on past results go on; the ones that did worse stay off.
+- **Tennis, side and chance (`SCOUT_TENNIS_SIDES=c6`, sports service):** singles lines at a standard two-sided price use the average of the live model and the joint model (`tennis-sides-1`). Each forecast carries `px` = `tennis-sides-1:c6` and keeps the live values beside it.
+  - Matches that started after the rule was frozen (Dec 17-20), against the numbers members saw: the same 252 props, 143 -> 152 won, +3.6 points, 95% interval +1.7 to +5.7. All props: 153 -> 160 of 266.
+  - Before that, week by week on 3,530 props: 57.5% -> 60.2%.
+  - No line is taken off the board. Off: `SCOUT_TENNIS_SIDES=shadow` (keeps recording) or `0`.
+- **College football, passing and rushing (`SPORTS_CFB_ROLE=1`, sports service, `cfb-role-1`):** the forecast comes from the games a player started, not from every game he appeared in, and its chance is pulled toward 50% (log-odds x 0.46).
+  - Why: Luke Moga, 34.5 pass attempts. Five bench games and three starts were averaged to 18.7 and printed Under 96.1%. Now 32.3 and Under 55.8%.
+  - 100 settled lines (9 games) used for no setting: log loss 0.950 -> 0.726, better by 0.224, interval 0.106 to 0.372. Lines printed at 80%+ had won 2 of 13. Sides won 27 -> 30 of 74 props.
+  - Letters stay at 0 units. The receipt keeps `ns-base-3`; the row carries `shown_model` and the old numbers in `base`; `cfb-role-shown.db` keeps the first chance shown. Off: `SPORTS_CFB_ROLE=0`.
+- **NBA letters:** no change. `NBA_MVLEAN1` stays off: stat by stat it gains 0.2 points or less and takes about 4 in 100 letters away.
+- **Unchanged forecasts, different rules around them:** new-sports groups and Dota versions pass or fail on the results they have, with a wider interval for a small sample; the CS2 / LoL slip EV reads earlier versions' results too; CS2 challengers are reviewed every 25 matches.
+- **Tests:** files are no longer pinned byte for byte. A CS2 change needs its new version tag written in this file (tests/test_map_weighted.py).
+
 ## 2026-12-22 - CS2 `perf-3` (Gemini, owner's order; tag `b446625869`) and its headshot fix (tag `72bb28cfbd`), LoL `lpf-2`
 
 - **perf-3 (145bda31f):** the kills spread goes from 1.457 to 3.500 (Maps 1-2, Maps 1-3), so chances sit closer to 50%. Maps 1-2 are served by cm-2 and Map 1 kept its value, so on the board it moves **Maps 1-3 only**.

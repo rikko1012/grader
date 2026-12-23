@@ -46,7 +46,7 @@ def test_a_forecast_carries_no_letter_and_no_stake_before_gate_f():
     assert g["grade"] is None and g["stake_units"] == 0.0 and g["label"] == grade_policy.TEXT_HISTORY
 
 
-def test_gate_f_minimum_sample_opens_a_review_and_promotes_nothing(monkeypatch):
+def test_gate_f_answers_from_the_first_result_and_promotes_nothing(monkeypatch):
     art = ROOT / "model" / "artifacts" / "registry.json"
     before = hashlib.sha256(art.read_bytes()).hexdigest()
     row = {"league": "nba", "stat": "points", "graded": 300, "games": 100, "hit_minus_p": (0.0, -0.01, 0.01),
@@ -56,11 +56,16 @@ def test_gate_f_minimum_sample_opens_a_review_and_promotes_nothing(monkeypatch):
     monkeypatch.setattr(learning, "scorecard", lambda lcon=None, model_version=None: rows)
     out = learning.forward_gate()
     assert {r["model_version"] for r in out} == {"sm-1", "mi-1", "mc-1"}
-    for r in out:                                       # every criterion met at exactly the minimum sample
+    for r in out:
         assert r["calibration_ok"] is True and r["logloss_vs_sharp2"] < 0
-        assert r["state"] == "review window reached - decision by the registered review, never automatic"
-    below = [dict(r, graded=299) for r in rows]
-    monkeypatch.setattr(learning, "scorecard", lambda lcon=None, model_version=None: below)
-    assert all(r["state"].startswith("waiting (299/300 props") for r in learning.forward_gate())
+        assert r["state"] == "passing"
+
+    def states(**kw):
+        monkeypatch.setattr(learning, "scorecard", lambda lcon=None, model_version=None: [dict(r, **kw) for r in rows])
+        return {r["state"] for r in learning.forward_gate()}
+    assert states(graded=12, games=4) == {"passing"}    # no minimum sample
+    assert states(hit_minus_p=(-0.08, -0.12, -0.04)) == {"not passing"}
+    assert states(logloss=0.75) == {"not passing"}      # no better than the book's own reading
+    assert states(graded=0) == {"no settled props yet"}
     assert hashlib.sha256(art.read_bytes()).hexdigest() == before   # nothing written, nothing promoted
     assert forward._validation_state("sm-1", "points") == "history-validated"

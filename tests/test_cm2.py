@@ -230,7 +230,7 @@ def test_registration_once_with_its_rule_and_its_own_forward_clock(tmp_path):
     ch = chs["complete-model-2-kills"]
     cfg = json.loads(ch["config"])
     assert ch["id"].startswith("cm-002-") and ch["frozen_at"] == L._iso(reg) and ch["status"] == "shadow"
-    assert cfg["promotion_rule"]["on_pass"].startswith("status eligible_for_review only") and cfg["review_rule"]["windows"] == [300, 600, 1000]
+    assert cfg["promotion_rule"]["on_pass"].startswith("status eligible_for_review only") and cfg["review_rule"]["every"] == 25
     assert cfg["artifact_sha"] == cm2.ARTIFACT_SHA and chs["complete-model-1"]["frozen_at"] != ch["frozen_at"]   # cm-1 untouched
     cases = [  # (forecast logged, record logged, cm2 part)
         (reg + timedelta(hours=1), reg + timedelta(hours=1), {"version": "cm-2", "p_more": 0.62, "lambda": 24.1, "tables": {"tables_sha": "t1"}}),

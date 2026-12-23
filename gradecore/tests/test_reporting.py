@@ -24,16 +24,29 @@ def test_comparisons_are_bounded_readonly_and_sport_isolated(tmp_path, monkeypat
     with pytest.raises(ValueError): comparisons(path, 'other')
 
 
-def test_release_requires_all_evidence_and_actual_seven_days():
-    historical = {'historical_gate_pass': True, 'baseline_stage': 'published', 'candidate': {'reliability': [{'gap': .01}]}}
-    prospective = {'started_at': '2026-11-01T00:00:00Z', 'unique_forecasts': 500,
-                   'delta_ci': [-.03, -.001], 'side_balance_pass': True}
-    assert not readiness(historical, prospective, '2026-11-07T23:59:59Z')['eligible']
-    assert readiness(historical, prospective, '2026-11-08T00:00:00Z')['eligible']
-    for key, value in [('unique_forecasts', 499), ('delta_ci', [-.03, 0]), ('side_balance_pass', False)]:
-        assert not readiness(historical, dict(prospective, **{key: value}), '2026-11-09T00:00:00Z')['eligible']
-    historical['candidate']['reliability'][0]['gap'] = float('nan')
-    assert not readiness(historical, prospective, '2026-11-09T00:00:00Z')['eligible']
+def test_a_version_that_did_better_is_eligible_from_day_one():
+    now = '2026-11-01T06:00:00Z'
+    history = {'unique_forecasts': 400, 'log_loss_delta': -.01, 'candidate': {'reliability': [{'gap': .01, 'n': 400}]}}
+    live = {'started_at': '2026-11-01T00:00:00Z', 'unique_forecasts': 0}
+    out = readiness(history, live, now)
+    assert out['eligible'] and out['days'] == .25 and out['forecasts'] == 400        # days and counts are information only
+    worse = dict(live, unique_forecasts=600, log_loss_delta=.02)                      # it stopped winning: switched back off
+    assert not readiness(history, dict(worse, live=True), now)['eligible']
+    assert not readiness({}, live, now)['eligible']                                   # nothing compared = nothing claimed
+    assert not readiness(history, dict(live, side_balance_pass=False), now)['eligible']
+    history['candidate']['reliability'][0]['gap'] = float('nan')
+    assert not readiness(history, live, now)['eligible']
+
+
+def test_a_live_version_does_not_flicker_and_a_tiny_gain_is_no_gain():
+    from gradecore import autoswitch as a
+    assert not a.choose(False, .002, 20) and a.choose(False, .002, 400)               # 20 results count for a sixth
+    assert a.choose(True, .0001, 400) and not a.choose(True, -.0001, 400)             # on until the gain is gone
+    assert a.choose(True, None, 0) and not a.choose(False, float('nan'), 50)          # no result changes nothing
+    assert a.widen(-.05, [-.06, -.04], 2)[1] > 0 > a.widen(-.05, [-.06, -.04], 60)[1] # two matches are not an edge
+    assert a.widen(-.05, None, 1) is None
+    assert a.widen(-.3, [-.3, -.3], 3)[1] > 0 > a.widen(-.3, [-.3, -.3], 6)[1]            # three perfect matches, then six
+    lo, hi = a.widen(-.05, [-.06, -.04], 400); assert -.0601 < lo < -.06 and -.04 < hi < -.0399     # many: as measured
 
 
 def test_one_sided_success_cannot_release_both_sides():

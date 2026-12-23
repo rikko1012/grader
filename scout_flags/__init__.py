@@ -89,7 +89,11 @@ SWITCHES = (
     Switch("SCOUT_WB_POLISH", _W, "Bell, What's new, page tours and Share to Discord."),
     Switch("SCOUT_WB_ALERTS", _W, "New-board notices in the bell."),
     # ---- grading
+    Switch("SCOUT_ROLE_WEEK", _W, "CS2: this week's HLTV weapon page can change a player's role between AWPer and rifler (rr-1205)."),
     Switch("NBA_ASSISTS_CAL2", _BOTH, "NBA assists: shown chance pulled toward 50% (ac-2)."),
+    Switch("SCOUT_TENNIS_SIDES", _S, "Tennis singles: the side and chance are the average of the live model and the joint model "
+           "(tennis-sides-1); shadow or 0 = the live model alone.", value="c6"),
+    Switch("SPORTS_CFB_ROLE", _S, "College football: passing and rushing come from the games a player started (cfb-role-1)."),
     Switch("SOCCER_GA_PRIOR", _BOTH, "Soccer goals and assists start from the usual rate for the position.", group="soccer"),
     Switch("TENNIS_POP_SHRINK", _W, "Tennis: chances pulled toward the tour's usual scores (tp-shrink-1). Off for sports: its letters won less on settled props."),
     Switch("TENNIS_THIN_LEAN_CAP", _BOTH, "Tennis: a player with under 5 past matches at a stat is a Lean at most (tt-cap-1)."),
@@ -140,4 +144,4 @@ def effective(process, env=None):
     """The admin read: this service's switches as on / off. Never the text of a value."""
     env = os.environ if env is None else env
     return {"service": process, "commit": env.get("RENDER_GIT_COMMIT", "")[:40],
-            "switches": [{"name": s.name, "on": env.get(s.name, "").strip().lower() in _ON, "what": s.what} for s in rows(process)]}
+            "switches": [{"name": s.name, "on": env.get(s.name, "").strip().lower() in (*_ON, s.value), "what": s.what} for s in rows(process)]}
