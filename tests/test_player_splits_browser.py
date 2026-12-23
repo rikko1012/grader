@@ -35,7 +35,15 @@ FIXTURE = r"""
     }
     if (!url.pathname.endsWith('/api/upgrade/player-research')) return original.call(this,input,...rest);
     ++window.reads;
-    const h = document.querySelector('#hub-detail > .h-card-head').__v3Card;
+    /* a CS2 card asks with the tap (speed-1222), before it is drawn; this answer is made from the drawn card, so it waits for it */
+    const card = () => document.querySelector('#hub-detail > .h-card-head')?.__v3Card;
+    const mounted = () => String(card()?.doc?.record?.offer?.offer_id) === url.searchParams.get('id');
+    if (!mounted()) await new Promise((done, fail) => {
+      const watch = new MutationObserver(() => { if (mounted()) { watch.disconnect(); done(); } });
+      watch.observe(document.querySelector('#hub-detail'), {childList: true, subtree: true});
+      setTimeout(() => { watch.disconnect(); fail(Error('wrong query')); }, 8000);
+    });
+    const h = card();
     const r = h.doc.record, line = +r.offer.line;
     if (url.searchParams.get('id')!==String(r.offer.offer_id)||url.searchParams.get('book')!==r.offer.platform||url.searchParams.get('sport')!==r.sport) throw Error('wrong query');
     h.member = 'fixture-account';
@@ -1311,6 +1319,9 @@ def test_app_action_survives_tab_changes_and_uses_the_selected_offer(browser, en
 
 @pytest.mark.parametrize("size,theme", [(PHONE,"light"),(DESK,"dark")])
 def test_replay_preserves_full_history_when_matchup_filters_the_chart(browser, env, monkeypatch, size, theme):
+    # The fixture swaps the card's offers when the research is asked for, and Line Replay rightly shows nothing once the quote it chose is
+    # gone: the swap must come before the first paint, so this card asks the old way (a later swap fails with either way of asking).
+    monkeypatch.setenv("SCOUT_FAST_PAGES", "0")
     c, p = open_fixture(browser,env,monkeypatch,size,theme,mode='slow')
     try:
         prefix = "panel-"+str(size['width'])+'-'+theme+'-'
