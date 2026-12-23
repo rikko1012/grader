@@ -190,7 +190,8 @@ def community_on():
 
 
 def app_feel_on():
-    return os.environ.get("SCOUT_APP_FEEL", "1").strip().lower() not in ("0", "false", "off", "no")
+    # off until its own header is out of it (owner 2026-12-23: "keep this header and style"): the app gets the site's bytes. =1 turns it on
+    return os.environ.get("SCOUT_APP_FEEL", "0").strip().lower() not in ("", "0", "false", "off", "no")
 
 
 def for_app(name, user_agent):
