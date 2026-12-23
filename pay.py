@@ -3,9 +3,10 @@
     GET /pay?plan=weekly|monthly|yearly[&from=app|site][&utm_...]      the plan on top, Whop's form under it
     GET /pay/done?plan=&from=&status=&payment=                         what happened, in words
 
-Nobody gets in here. Whoever paid signs in with the same Whop account (/auth/login), and whop_auth asks Whop itself, as before. The
-address of /pay/done only picks the words: nothing in it is trusted, stored or printed back. Card details go to Whop's own frames
-and never reach this server. The pages are the same bytes for everybody, built once: no account, session or price API is read.
+Nobody gets in here. Whoever paid signs in with Whop (/auth/login), and whop_auth asks Whop itself, as before. The words name the email
+they paid with: the form asks for nothing else, and Whop finds or makes the buyer's account by it. The address of
+/pay/done only picks the words: nothing in it is trusted, stored or printed back. Card details go to Whop's own frames and never reach
+this server. The pages are the same bytes for everybody, built once: no account, session or price API is read.
 
 SCOUT_PAY=0 takes both pages away (404). The iPhone app's plan step asks on() before it offers this page.
 """
@@ -110,17 +111,17 @@ def panel(state, plan, where) -> str:
     signin = ("Sign in with Whop", LOGIN, "")
     again, there = ("Try again", _own(plan, where), ""), (elsewhere, url, OUT)
     if state == "succeeded" and where == "away":
-        title, text, links = "You're in.", "Go back to the Prop Grader app and sign in with the same Whop account.", [("Open it in this browser", LOGIN, "")]
+        title, text, links = "You're in.", "Go back to the Prop Grader app and sign in with the email you paid with.", [("Open it in this browser", LOGIN, "")]
     else:
         title, text, links = {
-            "succeeded": ("You're in.", "Sign in with the same Whop account to open your board.", [signin]),
-            "pending": ("Your payment is still going through.", "No need to pay again. Once Whop shows it as paid, sign in with the same Whop account.",
+            "succeeded": ("You're in.", "Sign in with the email you paid with to open your board.", [signin]),
+            "pending": ("Your payment is still going through.", "No need to pay again. Once Whop shows it as paid, sign in with the email you used.",
                         [("See it on Whop", MEMBERSHIPS, OUT), signin]),
             "failed": ("That payment did not go through.", "Try again with the same plan, or use another card.", [again, there]),
             "canceled": ("You left before paying.", "Your plan is still here when you want it.", [again, there]),
-            "confirm": ("Your bank wants to confirm it.", "Do that in Safari. Then come back here and sign in with the same Whop account.",
+            "confirm": ("Your bank wants to confirm it.", "Do that in Safari. Then come back here and sign in with the email you used.",
                         [("Finish in Safari", url, OUT), signin]),
-            "unknown": ("Did you finish paying?", "If you did, sign in with the same Whop account. If not, go back to the form.",
+            "unknown": ("Did you finish paying?", "If you did, sign in with the email you paid with. If not, go back to the form.",
                         [signin, ("Back to the form", _own(plan, where), "")]),
         }[state]
     title, text = title.replace("'", "’"), text.replace("'", "’")

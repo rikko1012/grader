@@ -128,12 +128,24 @@ def test_inside_the_app_it_says_safari_and_a_browser_on_the_way_back_says_the_ap
         assert "Finish on Whop" in words(html) and "Finish in Safari" not in words(html)
         assert data(html)["place"] == ("away" if where == "&from=app" else "site")
     back = page("/pay/done?plan=weekly&from=app&status=succeeded")[1]
-    assert "Go back to the Prop Grader app and sign in with the same Whop account." in words(back)
+    assert "Go back to the Prop Grader app and sign in with the email you paid with." in words(back)
     inside = page("/pay/done?plan=weekly&from=app&status=succeeded", **{"User-Agent": APP_UA})[1]
-    assert "Sign in with the same Whop account to open your board." in words(inside)
+    assert "Sign in with the email you paid with to open your board." in words(inside)
     assert re.search(r'<a class="cta" href="([^"]+)">Sign in with Whop', inside).group(1) == pay.LOGIN
     for state in ("failed", "canceled"):
         assert 'href="/pay?plan=yearly&amp;from=app">Try again' in page(f"/pay/done?plan=yearly&from=app&status={state}")[1]
+
+
+def test_a_buyer_who_only_gave_an_email_is_told_what_to_sign_in_with():
+    """The form asks for an email, not for an account: Whop finds or makes the account by that email (docs.whop.com). Words about "the same
+    Whop account" leave that buyer in front of a sign-in without knowing what to type."""
+    for who in ({}, {"User-Agent": APP_UA}):
+        for came in ("", "&from=app"):
+            pages = {s: words(page(f"/pay/done?plan=weekly{came}&status={s}", **who)[1]) for s in ("succeeded", "processing", "failed", "canceled", "")}
+            pages["form"] = words(page("/pay?plan=weekly" + came, **who)[1])                  # with its own panels: paid, and the bank's page
+            assert not [s for s, said in pages.items() if "same Whop account" in said], (who, came)
+            for s in ("succeeded", "processing", "", "form"):
+                assert re.search(r"[Ss]ign in with the email you (paid with|used)", pages[s]), (s, who, came)
 
 
 # ---------------------------------------------------------------------------------------------------- headers

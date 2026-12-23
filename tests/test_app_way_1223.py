@@ -99,7 +99,7 @@ def test_from_the_first_screen_to_paid_in_the_app_and_signed_in(way, size):
     w.paid({"result": "payment", "paymentId": "pay_abcdef1", "sessionId": "chs_1"})
     w.on("body[data-state='done']"); w.fits()
     assert p.locator("#in h1").inner_text() == "You’re in."
-    assert "Sign in with the same Whop account to open your board." in p.locator("#in").inner_text()
+    assert "Sign in with the email you paid with to open your board." in p.locator("#in").inner_text()
     assert whop_auth.COOKIE not in {c["name"] for c in w.ctx.cookies()} and w.whop == []       # paying opened nothing
     w.tap("#in .cta")
     w.left(whop=[LOGIN])                                   # Whop's sign-in, once, and nothing ever left the app

@@ -118,6 +118,8 @@ def test_an_account_without_a_membership_is_told_so(site, monkeypatch):
     assert status == 200 and b'<html lang="en" data-account="none">' in body and b"No membership on this account" in body
     assert h["Cache-Control"] == "private, no-store" and site.asked == ["user_1"]
     assert b"Tester" not in body and b"user_1" not in body                                     # the same bytes for everybody
+    said = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body.decode()))                          # Whop knows a buyer by the email, so that is what is named
+    assert "Use the email you paid with on Whop." in said and "Paid with another email? Sign in with that one." in said and "the Whop account that paid" not in said
     assert get(site, session=cookie(False, "user_2"))[2] == body
     assert get(site, ua=SAFARI, session=cookie(False))[2] != body
     site.access["user_1"] = True                           # paid a minute ago: Whop's answer of now decides, not the cookie's
@@ -444,7 +446,7 @@ def test_both_doors_and_the_way_back(phone):
     assert at() == "" and p.locator("#in").evaluate("e => e.inert")
     p.locator("#dock [data-login]").tap()
     p.wait_for_function("document.documentElement.dataset.open === 'in'")
-    assert p.locator("#in-title").inner_text() == "Sign in" and "Use the Whop account you paid with." in p.locator("#in").inner_text()
+    assert p.locator("#in-title").inner_text() == "Sign in" and "Use the email you paid with on Whop." in p.locator("#in").inner_text()
     assert p.evaluate("document.activeElement.id") == "in-title" and p.locator(".frame").evaluate("e => e.inert")
     assert p.locator("#whop").inner_text() == "Continue with Whop" and p.locator("#note").inner_text() == ""
     assert p.locator("#in .links a").first.get_attribute("href") == "/contact"
