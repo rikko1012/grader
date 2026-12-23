@@ -1,0 +1,89 @@
+"""turns-1223 (SCOUT_TURNS, default on; "0" = as before): no thread of the site holds all the others up for a second.
+
+Python runs one thread at a time. Two things made members' small answers wait (cpu page, "late", Dec 23 2026: two to ten times a
+minute a 50 ms sleeper came back more than a second late):
+
+1. The collector for reference cycles looked through every object of the process, over and over: two million lists and dicts are 1.1 s
+   per pass in which nothing else runs, and every new board brought the next pass. Now everything that is there once a minute is put
+   aside (gc.freeze) and a pass looks only at what is new since then. Everything is looked through once an hour, or when the process has
+   grown by GROWN_MB since the last time (not more often than every five minutes, as it was done until now): a cycle that was put
+   aside alive cannot hold a board for ever.
+2. A thread that computes gives its turn away only after 5 ms, and an answer beside it asks for a turn hundreds of times. On the
+   server's own system the same answer took 3.5 s beside a board build with 5 ms and .65 s with half a millisecond.
+
+No data, grade or answer changes. minute() is called by membudget's trim thread once a minute; stats() is on the cpu page."""
+import gc
+import os
+import sys
+import time
+
+INTERVAL_S = .0005
+FULL_EVERY_S = 3600.0
+FULL_APART_S = 300.0
+GROWN_MB = 250.0
+PASSES = {g: {"passes": 0, "s": 0.0, "longest_ms": 0.0} for g in range(3)}
+STATE = {"started": 0.0, "full_at": 0.0, "full_mb": None, "full_ms": None, "fulls": 0, "found": 0, "aside": 0, "began": 0.0}
+
+
+def on():
+    return os.environ.get("SCOUT_TURNS", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _note(phase, info, clock=time.perf_counter):
+    """The collector calls this before and after each pass: how long everybody stood still."""
+    if phase == "start":
+        STATE["began"] = clock()
+        return
+    s, x = clock() - STATE["began"], PASSES[info["generation"]]
+    x["passes"] += 1
+    x["s"] += s
+    x["longest_ms"] = max(x["longest_ms"], s * 1000)
+
+
+def start():
+    """Once, before the server's threads start. -> True when the short turns are on."""
+    if _note not in gc.callbacks:
+        gc.callbacks.append(_note)
+    STATE["started"] = STATE["full_at"] = time.time()
+    if not on():
+        return False
+    sys.setswitchinterval(INTERVAL_S)
+    young, middle, _ = gc.get_threshold()
+    gc.set_threshold(young, middle, 1_000_000)          # the oldest objects are looked through by minute() only
+    return True
+
+
+def full():
+    """Everything, also what was put aside. -> objects freed."""
+    t = time.perf_counter()
+    gc.unfreeze()
+    n = gc.collect()
+    STATE.update(full_ms=round((time.perf_counter() - t) * 1000), fulls=STATE["fulls"] + 1, found=STATE["found"] + n)
+    return n
+
+
+def minute(mb=None, now=None):
+    """mb = what the process holds. -> objects freed. Off = a full pass every five minutes, as before."""
+    now = time.time() if now is None else now
+    since = now - STATE["full_at"]
+    grown = mb is not None and STATE["full_mb"] is not None and mb - STATE["full_mb"] > GROWN_MB
+    due = since >= (FULL_EVERY_S if on() else FULL_APART_S) or since >= FULL_APART_S and grown
+    if due:
+        n = full()
+        STATE.update(full_at=now, full_mb=mb)
+    elif on():
+        n = gc.collect()                                 # what is new since the last minute, and is garbage by now
+        STATE["found"] += n
+    else:
+        return 0
+    if STATE["full_mb"] is None:
+        STATE["full_mb"] = mb
+    if on():
+        gc.freeze()
+        STATE["aside"] = gc.get_freeze_count()
+    return n
+
+
+def stats():
+    return {"on": on(), "turn_ms": sys.getswitchinterval() * 1000, "passes": {str(g): {k: round(v, 2) for k, v in x.items()} for g, x in PASSES.items()},
+            "put_aside": STATE["aside"], "freed": STATE["found"], "full": {"times": STATE["fulls"], "last_ms": STATE["full_ms"], "at_mb": STATE["full_mb"]}}

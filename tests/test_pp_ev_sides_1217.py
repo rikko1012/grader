@@ -98,19 +98,23 @@ def test_a_line_graded_beside_the_model_also_gets_the_books_number_for_its_side(
     import grade_every
     like_the_app(monkeypatch)
     r = row(None, "one", "nba")
-    r["scout"].update(side=None, p_side=None, units=None)
+    r["scout"] = {"side": None, "grade": None, "units": None, "p_side": None, "hold": {"short": "No clear side", "reason": "x"}}
+    r["market_chance"] = {"p_over": .4, "p_under": .6, "sources": 2}
     monkeypatch.setattr(wb, "records", lambda _, sport: ([r], snap([(r, [book(k, 20.5, 1.60, 2.40, 10) for k in ("fanduel", "betrivers")])]))
                         if sport == "nba" else (None, None))
     monkeypatch.setattr(ev, "_LEGS", {})
     monkeypatch.setattr(ev, "_FAIR", {})
     app, rid = r["offer"]["platform"], str(r["offer"]["offer_id"])
-    monkeypatch.setattr(grade_every, "_OUT", {("nba", None): {"rows": {(app, rid): {"side": "under"}}}})
     monkeypatch.setenv("SCOUT_GRADE_EVERY", "1")
+    grade_every.reset()
+    grade_every.board_body("nba", json.dumps({"records": [r]}).encode(), wait=True)      # the board members read: this line leans Under
+    assert grade_every.shown_side("nba", app, rid) == "under"
     got = edge.edges(None, "nba", [r], time.time())[f"{app}|{rid}"]
     assert got["fav"]["side"] == "over" and got["scout"]["side"] == "under"
     assert got["scout"]["p"] < .5 < got["fav"]["p"] and got["scout"]["edge"] < 0 < got["fav"]["edge"]
     monkeypatch.setenv("SCOUT_GRADE_EVERY", "0")                        # rollback: as before, no side = no second number
     assert "scout" not in edge.edges(None, "nba", [r], time.time())[f"{app}|{rid}"]
+    grade_every.reset()
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node required")

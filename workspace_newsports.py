@@ -30,6 +30,7 @@ import time
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from functools import lru_cache
 
 import offer_sides
 import units_all
@@ -69,6 +70,10 @@ _INVENTORY_LOCK = threading.Lock()
 _INVENTORY = {}
 
 
+def _readable(srv, sport):
+    return snapshot(srv, sport) is not None
+
+
 def inventory(srv, sports, budget=1.5):
     from concurrent.futures import wait
     reads, listed = {}, set()
@@ -85,7 +90,9 @@ def inventory(srv, sports, budget=1.5):
         with _INVENTORY_LOCK:
             future = _INVENTORY.get(sport)
             if future is None or future.done():
-                future = _INVENTORY_POOL.submit(snapshot,srv,sport)
+                # mem-1223: the pool's answer is yes or no. It was the snapshot itself: a read that outlived the member's deadline
+                # stayed here with a whole board (57 MB of college football) until that sport was asked for again.
+                future = _INVENTORY_POOL.submit(_readable,srv,sport)
                 _INVENTORY[sport] = future
             reads[sport] = future
     if not reads:
@@ -101,7 +108,7 @@ def inventory(srv, sports, budget=1.5):
                 listed.add(sport)
             continue
         try:
-            if future.result() is None:
+            if not future.result():
                 retry=True
             elif visible(sport):
                 listed.add(sport)
@@ -129,8 +136,14 @@ def reset():
 
 
 def _ts(v):
+    return _ts_text(v if type(v) is str else str(v))
+
+
+@lru_cache(maxsize=8192)
+def _ts_text(v):
+    """boards-1223: a college football board reads 79,000 times and only some 4,000 different ones; each is worked out once."""
     try:
-        d = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        d = datetime.fromisoformat(v.replace("Z", "+00:00"))
     except (TypeError, ValueError):
         return None
     return d.timestamp() if d.tzinfo is not None else None
@@ -708,13 +721,46 @@ def _tab_deadline(row):
     return deadline
 
 
+def _held_until(rows, checked, now):
+    """How long a snapshot shows exactly these lines while the sports service still sends the same document: to the first time one of
+    them ends. A row left off because one of its times lies ahead (a clock a second behind) = not at all: it is read again."""
+    for row, why in checked:
+        if why in ("expired", "forecast_stale", "source_stale") and not _over(row, now):
+            return 0
+    gaps = [_ts(((r.get("quote") or {}).get("history_requirement") or {}).get("until")) for r in rows
+            if isinstance((r.get("quote") or {}).get("history_requirement"), dict)]        # when that count's own sentence ends
+    return min([_tab_deadline(r) for r in rows] + [t for t in gaps if t and t > now], default=float("inf"))
+
+
+def _over(row, now):
+    """An ended row has every reading time behind it; only a new document can bring it back."""
+    try:
+        meta = row["join" if "forecast" in row else "quote"]
+        times = [_ts(row["offer"]["observed_at"])] + [_ts(meta.get(k)) for k in ("forecast_confirmed_at", "source_checked_at") if k in meta]
+        return all(t is None or t <= now for t in times)
+    except (KeyError, TypeError):
+        return False
+
+
 def _build(srv, sport):
     query = {"sport": sport}
     import supplemental_books
     if sport in supplemental_books.panels() and os.getenv("SCOUT_RESEARCH_1220") != "0":
         query["supplemental"] = "1"
-    doc, _ = remote.call(srv, "/api/sports/newsports/board", query)
+    # boards-1223: the sports service says "the same document as last time" in a few hundred bytes. Then the board stands as it is -
+    # not read, built, graded and compressed again - as long as none of its lines has reached its own end.
+    prev, path = _SNAP.get(sport), "/api/sports/newsports/board"
+    same = (prev if remote.same_on() and prev and prev.get("etag") and prev["query"] == query and time.time() < prev["good_until"]
+            else None)
+    doc, etag = remote.call(srv, path, query, **({"etag": same["etag"]} if same else {}))
     now = time.time()
+    if doc is remote._NOT_MODIFIED:
+        if now < same["good_until"] and 0 <= now - same["built_at"] <= SNAPSHOT_MAX_AGE_S:
+            same["at"] = now
+            _SNAP[sport] = same
+            return 200, same["body"]
+        doc, etag = remote.call(srv, path, query)       # a line ended while we asked
+        now = time.time()
     if (not isinstance(doc, dict) or doc.get("schema") != SCHEMA or doc.get("sport") != sport
             or not isinstance(doc.get("rows"), list) or not isinstance(doc.get("feeds"), dict)):
         raise remote.Down("wrong sport")
@@ -774,7 +820,16 @@ def _build(srv, sport):
                                     "history_at": doc.get("analysis_at", doc.get("built_at"))},
                        "platforms": {k: {"label": v, "kind": "pickem"} for k, v in remote.LABEL.items()}},
                       separators=(",", ":")).encode()
+    import spent                              # mem-1223: one player's games and match lie on dozens of lines; kept once from here on
+    spent.equal([x["rec"] for x in index.values()])
+    spent.equal([x["row"] for x in index.values()])
+    for x in index.values():
+        x["offer"] = x["row"]["offer"]
+    if prev and prev["body"] == body:
+        body = prev["body"]                             # the same bytes = the same object: nothing is graded or compressed again
     _SNAP[sport] = {"body": body, "index": index, "props": props, "at": now, "built_at": built, "feeds": feeds,
+                    "etag": etag if isinstance(etag, str) else None, "query": query,
+                    "good_until": _held_until([x["row"] for x in index.values()], checked, now),
                     # Private input for /img/index only. Neither the offer nor the public card includes upstream URLs.
                     "images": doc["images"] if isinstance(doc.get("images"), dict) else {},
                     **({"research_weather": doc["research_weather"]} if sport == "cfb" and doc.get("research_weather") else {}),

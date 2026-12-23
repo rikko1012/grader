@@ -115,9 +115,14 @@ def test_moved_fixture_has_a_new_deadline_and_cannot_borrow_another_source():
     recs, (x,_) = pair()
     assert run("nhl",recs,[x])
     for rec in recs:
-        rec["event"]["lock_utc"] = "2026-12-21T01:56:10Z"
+        rec["event"]["lock_utc"] = "2026-12-21T01:57:00Z"
     linked = run("nhl",recs,[x])
-    assert datetime.fromisoformat(linked[0]["offer"]["expires_at"]).timestamp()==T+50
+    assert datetime.fromisoformat(linked[0]["offer"]["expires_at"]).timestamp()==T+100
+    for rec in recs:                                     # a start seconds away: its price is left out, so it never ends the whole build
+        rec["event"]["lock_utc"] = "2026-12-21T01:55:50Z"
+    assert not run("nhl",recs,[x])
+    for rec in recs:
+        rec["event"]["lock_utc"] = "2026-12-21T01:57:00Z"
     recs[0]["player"]["id"] = "nhl:underdog:7"
     assert not run("nhl",recs,[x])
 

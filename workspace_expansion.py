@@ -856,13 +856,19 @@ def _history_ok(research):
                 and math.isfinite(g["value"]) for g in games[:20]))
 
 
-def _current_document(srv, sport):
+SAME_S = 60          # a board the sports service calls unchanged is still made again at this age: some of its rules look at the clock
+_TAG = {}            # sport -> the ETag of the last full document (kept with the board made from it)
+
+
+def _current_document(srv, sport, etag=None):
     """On a transport failure, try the smaller current snapshot once.
     Both reads use the internal service and independent bounded cooldowns.
     No re-use of a prior board, no alternate host, no provider fetch."""
     path = '/api/sports/expansion/board'
     try:
-        doc, _ = remote.call(srv, path, {'sport': sport, 'research': '1'})
+        doc, _TAG[sport] = remote.call(srv, path, {'sport': sport, 'research': '1'}, **({'etag': etag} if etag else {}))
+        if etag and doc is remote._NOT_MODIFIED:
+            return doc, False
         if not isinstance(doc, dict) or doc.get('sport') != sport:
             raise remote.Down('wrong sport')
         if not isinstance(doc.get('offers'), list):
@@ -982,8 +988,32 @@ def _soccer_fixture(offer, research, now):
     return kickoff, kickoff if start < price_end else first
 
 
+def _good_until(offers, clocks, now):
+    """When the first of these current lines ends (its start or lock, or 300 s after it was read), at most SAME_S from now."""
+    ends = [now + SAME_S]
+    for o in offers:
+        for t, more in ((o['start'], 0), (clocks.get((o['platform'], o['offer_id']), (None, None))[1], 0), (o['observed_at'], 300)):
+            if t:
+                ends.append(datetime.fromisoformat(t.replace('Z', '+00:00')).timestamp() + more)
+    return min(ends)
+
+
 def _build(srv, sport):
-    doc, quote_only = _current_document(srv, sport)
+    # boards-1223: an unchanged document (304) keeps the board made from it, until one of its lines ends (workspace_newsports._build)
+    prev = _SNAP.get(sport)
+    same = (prev if remote.same_on() and prev and prev.get('etag') and prev.get('ua') == units_all.key() and time.time() < prev['good_until']
+            else None)
+    doc, quote_only = _current_document(srv, sport, *((same['etag'],) if same else ()))
+    if same and doc is remote._NOT_MODIFIED:
+        if time.time() < same['good_until']:
+            if sport == "soccer" and os.getenv("SCOUT_RESEARCH_1220") != "0":
+                import supplemental_books
+                supplemental_books.refresh(srv, sport)
+            same['at'] = time.time()
+            _SNAP[sport] = same
+            return 200, same['body']
+        doc, quote_only = _current_document(srv, sport)
+    etag = _TAG.get(sport) if not quote_only else None
     sources = doc.get('sources') or {}
     if not isinstance(sources, dict):
         raise remote.Down('invalid source states')
@@ -1157,7 +1187,17 @@ def _build(srv, sport):
         'platforms': {k: {'label': v, 'kind': 'pickem'} for k, v in remote.LABEL.items()}}, separators=(',', ':')).encode()
     # v3 card pictures (img_index.py): the sports service's per-player PrizePicks picture map, kept beside the board (never in it)
     images = doc.get('images') if isinstance(doc.get('images'), dict) else {}
-    _SNAP[sport] = {'body': body, 'index': index, 'props': props, 'at': now, 'images': images, 'feeds': feeds,   # feeds: slip pool + recheck
+    import spent                              # mem-1223: one player's games and match lie on dozens of lines; kept once from here on
+    held = [*index.values(), *cards.values()]
+    for part in ('rec', 'research', 'offer', 'forecast'):
+        spent.equal([x[part] for x in held if part in x])
+    spent.equal(held, (), ('research', 'forecast', 'events', 'lu'))
+    if prev and prev['body'] == body:
+        body = prev['body']                     # the same bytes = the same object: nothing is graded or compressed again
+    _SNAP[sport] = {'etag': etag if isinstance(etag, str) else None,
+                    'good_until': _good_until([o for o in doc.get('offers', []) if isinstance(o, dict) and
+                                               (o.get('platform'), o.get('offer_id')) in current], soccer_clocks, now) if etag else 0,
+                    'body': body, 'index': index, 'props': props, 'at': now, 'images': images, 'feeds': feeds,   # feeds: slip pool + recheck
                     'ua': units_all.key(), 'pending': pending, 'pending_cards': cards,
                     'research_at': doc.get('research_at')}
     _watch(sport, {'current_offers': eligible, 'with_history': len(records)-shown_view, 'no_identity': no_identity,

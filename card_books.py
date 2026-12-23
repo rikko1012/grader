@@ -25,6 +25,7 @@ import os
 import threading
 import time
 
+import background_turn
 import book_providers as bp
 import grade_every
 import workspace_books as wb
@@ -34,6 +35,7 @@ FLAG = "SCOUT_BOOKS_ON_CARDS"
 TTL, STALE_S, WAIT = 30, 60, 10
 READY_S, WARM_S, AGAIN_S = 300, 200, 4           # ready-1223: ready() below
 LASTS_S = 600
+ROWS_S = 45                                      # price rows the board matched this recently are the card's too: no second build for them
 MAX_OTHER = 24                                   # other rungs sent with a card, nearest to the main lines first
 OK_STATES = (None, "ok", "fresh", "ready", "live")
 EXCHANGES = ("novig", "kalshi", "polymarket")
@@ -46,6 +48,7 @@ _IDX = {}                                        # sport -> (index, built at)
 _EXTRA = {}                                      # (sport, book) -> (body bytes, [line])
 _BOARD = {}                                      # sport -> (records list, snapshot, [(prop key, line)])
 _TAIL = {}                                       # sport -> (tail bytes, [line])
+TURN_S = 30.0                                     # a background index lets a board pass finish first for at most this long
 _MAKING = set()                                  # sports whose next index is being made behind a kept one
 _ONE = threading.Lock()                          # ... one after the other: never two at once beside members' requests
 
@@ -163,7 +166,7 @@ def _board_lines(sport, recs, s):
     """The board's own lines, worked out once per board build (the records list is replaced only by a new build)."""
     hit, made = _BOARD.get(sport), grade_every.mark(sport)
     if not hit or hit[0] is not recs or hit[1] is not s or hit[3] != made:
-        hit = _BOARD[sport] = (recs, s, list(_board(sport, recs, s)), made)
+        hit = _BOARD[sport] = (recs, s, _thin(list(_board(sport, recs, s))), made)
     return hit[2]
 
 
@@ -346,8 +349,15 @@ def _extra_lines(srv, sport):
                     if (r.get("extra") or {}).get("reference_only"):
                         x["reported"] = True     # DraftKings through ESPN: the number is known, whose price is whose is not
                     rows.append((_key(r), x))
-            hit = _EXTRA[(sport, pid)] = (body, rows, made)
+            hit = _EXTRA[(sport, pid)] = (body, _thin(rows), made)
         yield from hit[1]
+
+
+def _thin(pairs):
+    """mem-1223: the kept lines with equal texts and prices once (nobody writes into a side; a line itself stays its own)."""
+    import spent
+    spent.equal([x for _, x in pairs], ())
+    return pairs
 
 
 def attached(srv, sport, s):
@@ -358,7 +368,10 @@ def attached(srv, sport, s):
     import workspace_api as api
     if not s or s.get("body") is None:
         return None
-    shown = s
+    c = sq.CACHE.get(sport)
+    if c and len(c) > 7 and c[7] and 0 <= time.time() - c[3] < ROWS_S and time.time() < c[6]:
+        return c[7]                              # Dec 23, 2026: matched seconds ago for the board itself. Not once more for the card: that
+    shown = s                                    # build named the board of before and held up the next board's own prices
     if sport in ("nba", "nfl"):
         if not s.get("exchange_on"):
             return None
@@ -384,7 +397,7 @@ def _comparison_lines(srv, sport, s, now):
             x = line_of(r, r["offer"].get("price_kind") or "decimal", main=True)
             if x:
                 rows.append((_key(r), x))
-        hit = (tail, rows)
+        hit = (tail, _thin(rows))
     hit = _TAIL[sport] = (hit[0], hit[1], at)
     yield from hit[1]
 
@@ -545,7 +558,7 @@ def prepare(srv, sport, older=TTL):
 
     def run():
         try:
-            with _ONE:
+            with background_turn.turn(TURN_S), _ONE:
                 index(srv, sport)
         except Exception as e:                   # noqa: BLE001 - the kept copy stands; the next ask tries again
             print("[card-books]", sport, "not made", type(e).__name__, str(e)[:120], flush=True)

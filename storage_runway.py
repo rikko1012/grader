@@ -43,9 +43,11 @@ def website(data_dir, lol_dir, dota_dir, now=None):
     # the first writer to stop is the comparison log, at its free-space floor
     limits = {"disk": ((du.used + du.free) / 1048576 - comparison.DISK_FLOOR_MB, "comparison log, then every store on /data")}
     lol_db = [_mb(Path(lol_dir) / n) for n in ("lol.db", "lol.db-wal")]
-    if lol_db[0]:                         # the backup needs a full copy plus esports_backup.FREE_MARGIN free: it stops earlier
+    if lol_db[0]:                         # the backup needs its copy plus esports_backup.FREE_MARGIN free: it stops earlier
+        # start-1223: the copy is written packed, a share of the database known from the last one (before the first: a full copy)
+        share = min(1.0, (esports_backup.ratio("lol/lol.db") or 1.0) * 1.1) if esports_backup.packed_on() else 1.0
         sizes["backup_room"] = sizes["disk"]
-        limits["backup_room"] = ((du.used + du.free - esports_backup.FREE_MARGIN) / 1048576 - sum(x or 0 for x in lol_db),
+        limits["backup_room"] = ((du.used + du.free - esports_backup.FREE_MARGIN) / 1048576 - share * sum(x or 0 for x in lol_db),
                                  "lol.db backup")
     trial = (op.CAP * 0.8 / 1048576, "new forecast trial records")
     files = {"trials_cs2": (root / op.FILE, *trial), "trials_lol": (Path(lol_dir) / op.FILE, *trial),
