@@ -132,9 +132,10 @@ def test_the_scan_never_reads_the_forecast_table(tmp_path):
     con.close()
 
 
-def test_memory_does_not_grow_with_the_store(tmp_path):
+def test_memory_does_not_grow_with_the_store(tmp_path, monkeypatch):
     """5,000 forecasts of 20 KB: reading them one unit at a time holds a small part of what the old reading held."""
     import tracemalloc
+    monkeypatch.setitem(learning.FAULTS, "identity_share", .25)
     con = learning.connect(str(tmp_path / "l.db"))
     feat = json.dumps({"identity": "unresolved", "x": "y" * 20000})
     at = iso(T0 - timedelta(hours=1))
