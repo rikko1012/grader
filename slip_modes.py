@@ -317,6 +317,8 @@ def leg_words(l):
 
 # why a chosen prop cannot anchor a batch: slip_quality.exclusion's codes and the route's own, in member words
 AROUND_WHY = {
+    "sharp_disagree": "Sportsbook prices disagree with this side. Choose another pick.",
+    "zero_signal": "Settled results show no reliable advantage in this market. Choose another pick.",
     "gone": "That pick is no longer on the board. Choose another one.",
     "held": "Grader is holding its read on that pick right now. Choose another one.",
     "contained": "Grader gives no letter on that pick right now. Choose another one.",

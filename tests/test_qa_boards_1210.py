@@ -76,8 +76,8 @@ def test_lean_never_prints_bare_and_source_percents_print_to_a_tenth(tmp_path):
     assert res.returncode == 0, res.stderr
     out = json.loads(res.stdout)
     assert out["lean"] == ['<span class="h-grade h-grade-c sc-lean-word">Lean Over</span>', '<span class="h-grade h-grade-c sc-lean-word">Lean Under</span>']
-    assert "<small>Model estimate</small><b>B+</b>" in out["band"]
-    assert "<b>B+</b>" in out["detail"] and "No stake." in out["detail"]
+    assert "<small>Model estimate</small><b class=\"h-band-b\">B+</b>" in out["band"]
+    assert "<b class=\"h-band-b\">B+</b>" in out["detail"] and "No stake." in out["detail"]
     assert out["held"] == "HOLD"
     assert out["letter"].startswith('<span class="h-grade h-grade-b">B+</span>')
     assert "Lean" in out["noside"] and "Over" not in out["noside"]          # no side: the letter chip as before (nothing invented)
