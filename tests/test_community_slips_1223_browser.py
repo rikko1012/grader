@@ -182,6 +182,7 @@ def site_slips(site):
 
 @pytest.mark.parametrize("name,size,theme,ua", [
     ("402app-dark", PHONE, "dark", APP), ("402app-light", PHONE, "light", APP), ("402-dark", {"width": 402, "height": 700}, "dark", None),
+    ("402-light", {"width": 402, "height": 700}, "light", None),
     ("320-light", {"width": 320, "height": 568}, "light", None), ("320-dark", {"width": 320, "height": 568}, "dark", None),
     ("768-dark", {"width": 768, "height": 1024}, "dark", None), ("1440-dark", {"width": 1440, "height": 900}, "dark", None),
     ("1440-light", {"width": 1440, "height": 900}, "light", None)], ids=lambda v: v if isinstance(v, str) and len(v) < 14 else "")
@@ -253,6 +254,45 @@ def test_the_more_row_opens_the_tab(browser, site):
         shot(p, "empty")
         assert "No open slips" in p.locator(".cs").inner_text() or p.locator(".cs-ours").count()   # never a blank page
         assert not p.errors
+    finally:
+        c.close()
+
+
+def test_the_button_stands_on_auto_build_and_on_an_open_tracked_slip(browser, site):
+    """Auto-build and My picks share the same way: one tap opens the sheet with that slip's own picks."""
+    c, p = open_as(browser, site, "ben", {"width": 1280, "height": 900})
+    sheet = p.locator("dialog.cs-sheet")
+
+    try:
+        p.locator(".h-sidebar [data-id=studio]").evaluate("b => b.click()")
+        p.locator("[role=tab][data-hub=studio-tab][data-id=build]").click()
+        for sport in ("lol", "nba", "nfl"):
+            box = p.locator(f"#hub-generation-sports input[value={sport}]")
+            if box.count():
+                box.uncheck(force=True)
+        p.locator("#hub-generate").click()
+        card = p.locator("#hub-generated .h-generated-card").first
+        card.locator(".cs-share").wait_for()
+        words = card.inner_text()
+        card.locator(".cs-share").click()
+        sheet.locator(".cs-card .cs-leg").first.wait_for()
+        names = sheet.locator(".cs-leg strong").all_inner_texts()
+        assert len(names) >= 2 and all(n in words for n in names) and sheet.locator("[data-cs=share]").is_enabled()
+        sheet.locator("[data-cs=close]").first.click()
+        sheet.wait_for(state="detached")
+        p.goto(site.url + "/#all-sports")
+        p.wait_for_selector(ROW)
+        add_two(p)
+        open_slip(p)
+        p.wait_for_selector("#hub-studio-body [data-u=track]:not([disabled])")
+        p.locator("#hub-studio-body [data-u=track]").first.click()
+        p.wait_for_selector("#hub-studio-body .u-note.good")
+        p.goto(site.url + "/#/picks")
+        p.locator("#hub-picks-body .cs-share").first.wait_for()
+        p.locator("#hub-picks-body .cs-share").first.click()
+        sheet.locator(".cs-card .cs-leg").first.wait_for()
+        assert sorted(sheet.locator(".cs-leg strong").all_inner_texts()) == ["orlo", "vargo"]
+        assert site_slips(site) == [] and not p.errors                                          # nothing is shared before the second tap
     finally:
         c.close()
 
