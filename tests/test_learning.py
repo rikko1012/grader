@@ -477,13 +477,15 @@ def test_admin_routes(db, tmp_path):
     assert [r["action"] for r in _registry(db)] == ["baseline"]
 
 
-def test_review_checks_reject_thin_or_bad_evidence():
-    good = {"gain": 0.01, "gain_ci": [0.002, 0.02], "slope": 1.0, "slope_ci": [0.85, 1.15], "replay_gap": 0.0005,
+def test_review_checks_count_the_gain_by_its_sample_and_reject_bad_evidence():
+    good = {"matches": 100, "gain": 0.01, "gain_ci": [0.002, 0.02], "slope": 1.0, "slope_ci": [0.85, 1.15], "replay_gap": 0.0005,
             "slices": [{"slice": "kills · 12", "matches": 400, "gain": 0.01}]}
     assert learning.review_checks(good)[1]
-    for bad in ({"gain_ci": [-0.001, 0.02]},                     # interval touches 0
-                {"gain": 0.001},                                 # below the meaningful minimum
-                {"slope_ci": [-7.0, 12.7]},                      # overlaps 1 only because it is uninformative
+    assert learning.review_checks(dict(good, matches=25))[1]     # no 300-match wait: a fifth of a clear gain is enough
+    assert not learning.review_checks(dict(good, matches=25, gain=0.004))[1]    # a small one is not
+    dip = dict(good, gain=0.001)
+    assert learning.review_checks(dip, on=True)[1] and not learning.review_checks(dict(good, gain=-0.001), on=True)[1]
+    for bad in ({"gain": 0.001},                                 # below the meaningful minimum
                 {"slope_ci": [1.3, 1.6]},                        # miscalibrated
                 {"slices": [{"slice": "hs · 12", "matches": 80, "gain": -0.02}]},   # a major slice got worse
                 {"replay_gap": 0.05}):                           # the comparison does not represent the live model

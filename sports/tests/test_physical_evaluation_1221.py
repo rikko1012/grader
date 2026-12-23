@@ -185,7 +185,7 @@ def test_held_progress_resumes_after_restart_and_rotation(tmp_path, monkeypatch)
     assert status["index"] == {"read": 110, "live_remaining": 0, "segments_read": 1, "segments_remaining": 0}
     doc = json.loads((tmp_path / gate.LOOKS / "mlb.prizepicks.standard.hits.full_game.json").read_text())
     assert doc["counts"]["selected"] == doc["counts"]["settled_offers"] == 117
-    assert status["letters_authorised"] == 0
+    assert status["letters_authorised"] == 1                       # a clear lead over 117 offers is enough: no 300 minimum
 
 
 def test_ops_progress_cannot_expose_cursors_or_malformed_data(tmp_path):

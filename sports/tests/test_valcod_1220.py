@@ -170,7 +170,7 @@ def test_small_cohort_writes_a_failing_artifact_and_missing_counts(tmp_path):
     assert doc['counts']['settled_offers'] == 12 and doc['counts']['events'] == 4
     assert proto.artifact_problems(doc, {**doc['cohort']})                # the gate refuses it
     s = vr.read(tmp_path)
-    assert 1 in s['cohorts'][name]['failed'] and 2 in s['cohorts'][name]['failed']
+    assert s['cohorts'][name]['failed'] == [3]                            # not the count: four matches prove no difference
     assert s['complete'] is True and s['letters_authorised'] == []
     assert set(doc['metrics']) >= {'brier_delta', 'log_loss', 'projection', 'calibration', 'sides'}
 
@@ -203,7 +203,7 @@ def test_evaluate_is_incremental_and_respects_the_cycle(tmp_path):
 def _passing(tmp_path, monkeypatch):
     """One complete passing look puts a cohort on (no 300 offers, no three looks a day apart); the look is at the real wall
     clock so the gate file is fresh."""
-    offers = _cohort_receipts(tmp_path, 120, 120)
+    offers = _cohort_receipts(tmp_path, 200, 200)
     name = vr.cohort_name('valorant', 'prizepicks', 'standard', 'kills', 'maps1_2')
     vr.evaluate(tmp_path, force=True)
     return offers, json.loads((tmp_path / vr.LOOKS / (name + '.json')).read_text())
@@ -215,7 +215,7 @@ def test_a_cohort_that_passes_every_threshold_is_eligible_and_gate_accepted(tmp_
     gate = tmp_path / vr.FOLDER / (vr.cohort_name('valorant', 'prizepicks', 'standard', 'kills', 'maps1_2') + '.json')
     auth = json.loads(gate.read_text())
     assert auth['digest'] == proto.body_digest(auth) and auth['settle_rules'] == vs.OVERLAY_ID
-    assert [n for _, n in auth['passing_looks']] == [120]
+    assert [n for _, n in auth['passing_looks']] == [200]
     assert all(auth[k] == v for k, v in doc.items() if k != 'digest')
     assert vr.read(tmp_path)['letters_authorised'] == [gate.stem]
     assert doc['metrics']['brier_delta']['ci95'][1] < 0

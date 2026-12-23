@@ -104,8 +104,8 @@ def _board_and_cards(monkeypatch, mod, emod, show, body):
         sys.modules['workspace_dota'], sys.modules['dota_estimates'] = keep
 
 
-@pytest.mark.parametrize('flag', [None, 'dota-lane-1+000000000000', '1'])
-def test_rollback_unset_or_another_value_is_byte_identical_to_main(show, monkeypatch, flag):
+@pytest.mark.parametrize('flag', [None, '0', 'off'])
+def test_rollback_unset_or_zero_is_byte_identical_to_main(show, monkeypatch, flag):
     T = time.time()
     monkeypatch.setattr(time, 'time', lambda: T)
     body = show['body']
