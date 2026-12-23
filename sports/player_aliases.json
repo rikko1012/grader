@@ -13,7 +13,9 @@
     ["Cam Ward", "Cameron Ward"],
     ["Matt Hibner", "Matthew Hibner"],
     ["Greg Desrosiers Jr.", "Gregory Desrosiers Jr."],
-    ["Robert Williams III", "Robert Williams"]
+    ["Robert Williams III", "Robert Williams"],
+    ["Cameron Boozer", "Cam Boozer"],
+    ["Christian Anderson", "Chris Anderson Jr."]
   ],
   "evidence": {
     "_rule": "Added only when the book's spelling was listed in ONE game whose two ESPN rosters hold exactly one player with that surname, and that player is the board's player of that game (same team, same start); league-wide that player is the only ESPN roster player with either spelling (all NBA + NFL rosters read 2026-12-10). Never fuzzy. Two candidates, a team mismatch or no roster candidate = no group (left unresolved).",
@@ -26,6 +28,8 @@
     "Cam Ward": "nfl ESPN 4688380 TEN. 'Cameron Ward': Unibet AU + BetRivers TEN @ DET 2026-12-13T18:00Z (ESPN 401873117).",
     "Matt Hibner": "nfl ESPN 4432260 BAL. 'Matthew Hibner': Unibet AU + BetRivers + FanDuel TB @ BAL 2026-12-13T18:00Z (ESPN 401873116).",
     "Greg Desrosiers Jr.": "nfl ESPN 4691889 NYG. 'Gregory Desrosiers Jr.': PrizePicks team NYG, NYG @ SEA 2026-12-13T21:25Z (ESPN 401873121).",
-    "Robert Williams III": "nba ESPN 4066211 POR (the only Robert Williams on any NBA roster). 'Robert Williams': Dabble team POR, fixture DAL / POR 2026-12-11T01:00Z = POR @ DAL (ESPN 401938765). The sports key already drops the suffix; the group is for the book boards' exact match (workspace_books.name_key)."
+    "Robert Williams III": "nba ESPN 4066211 POR (the only Robert Williams on any NBA roster). 'Robert Williams': Dabble team POR, fixture DAL / POR 2026-12-11T01:00Z = POR @ DAL (ESPN 401938765). The sports key already drops the suffix; the group is for the book boards' exact match (workspace_books.name_key).",
+    "Cameron Boozer": "nba ESPN 5041935 MEM. 'Cam Boozer': Underdog team MEM, TOR at MEM 2026-12-24T01:00Z (ESPN 401910180); FanDuel, BetRivers, Polymarket, PrizePicks and Unibet AU list Cameron Boozer in that game, no other Boozer is in it. Read 2026-12-23.",
+    "Christian Anderson": "nba ESPN 5060701 CHA. 'Chris Anderson Jr.': Underdog team CHA, CHA at ORL 2026-12-24T00:00Z (ESPN 401910173); FanDuel, BetRivers, Polymarket, PrizePicks and Unibet AU list Christian Anderson in that game, no other Anderson is in it. Read 2026-12-23."
   }
 }

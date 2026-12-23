@@ -1,5 +1,66 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-23 - `ap-2`: the new grades read right (`grade_every.py`)
+
+Seen on the live site an hour after ap-1, fixed here:
+
+- **DraftKings tab:** 8,093 NBA lines had no stake. ESPN sends those lines without an offered side; "3+" is now read as an Over and a two-way line as
+  both. The line's own offer block goes out unchanged, so it still cannot be added to a slip. The shorter price sets the letter where the side is unnamed.
+- **Projection against the pick:** about 2,500 rows on one board. One projection per prop now: our number drawn 80% to the centre the book prices imply, as a typical
+  game (half the results above, half below) on low lines. On lines settled Dec 1-22 it missed by less in every sport:
+
+| miss in spreads | lines | our number alone | ap-2 |
+|---|---|---|---|
+| NBA with prices | 7,920 | 0.876 | 0.849 |
+| NFL with prices | 7,722 | 0.876 | 0.785 |
+| tennis with prices | 2,860 | 0.648 | 0.613 |
+| soccer | 3,542 | 0.834 | 0.802 |
+| CS2 | 5,864 | 0.832 | 0.831 |
+
+- **Side of the pick, same lines:** tennis 56.5% -> 58.6% (prices) and 53.7% -> 56.7% (own results); Dota own results 54.1% -> 64.7% (981 lines, few); NFL, NBA, CS2,
+  college and hockey unchanged within luck (-0.5 to +0.4 points). CS2, LoL and tennis own results alone never earn a letter (they won 49-50%).
+- **Held model chances:** where a model's chance and its own projection disagree ("Models differ") both count, so those college rows are Leans again, not B or B+.
+- **Card text:** about 3,700 cards said "Stakes remain 0" or "No stake" beside a stake. They now say what the chance is.
+- **More props with a real number:** the same player under two spellings ("Dierre Hill" / "Dierre Hill Jr.") shares his results; a half or a quarter, Underdog's NFL
+  fantasy points and PrizePicks' two-player lines are read from the full game or both players. NFL lines with no number of their own: 244 -> 54.
+- **NBA letters from prices stop at B** in every case.
+- **Undo:** as ap-1.
+
+## 2026-12-23 - `ap-1`: a grade and a stake on every line (`grade_every.py`, owner's order)
+
+Owner: "we need to have every single player prop available with a model grade and stake no expectations". Until now a line the sport's own model left
+open showed "No grade" and no stake: 14,795 of 18,845 board lines at 08:17Z on Dec 23; 833 more had a side the app does not offer.
+
+- **What members see:** every board line, every app's tab, every price-only line and every card has a side, a chance, a grade and a stake. A line a
+  model already grades keeps its number, letter and side; where the model gave it 0U it now shows the owner's table stake.
+- **What stays apart:** saved forecasts, Auto-build, Slip Studio, prop of the day, alerts, posts, the pick log and results read the models' own board as
+  before. The new rows carry `scout.ga` (nothing picks them) and `scout.ap` (how the chance was made). They sort after the models' own rows.
+- **How a chance is made** (one read per prop, so two apps never show opposite sides of one line): the model's own chance where any app has it at this
+  line; else book prices with a held model chance beside them; else the held chance pulled toward even; else the projection or average against the line;
+  else, with one side offered, the player's own results weighed against the payout; else the sport's usual share.
+- **Letters:** the sport's own bands on min(chance, chance x payout / standard payout). A long payout never raises a letter, a short one lowers it.
+  **D is new:** the app offers one side only and that side is less likely than not. New NBA letters stop at B.
+- **Stakes:** the owner's table, Lean 0.5U, D 0.1U; a payout of 1.5x the standard one or more 0.25U, 3x or more 0.1U.
+- **Not graded, on purpose:** started games, players ruled out, unconfirmed start times. A line with neither side offered leaves the board (78).
+- **Checked on lines settled Dec 1-22** (weights fitted on games before Dec 1):
+
+| | lines | side won | A | B | C | Lean |
+|---|---|---|---|---|---|---|
+| NBA, book prices | 6,000 | 54.5% | - | 57.0% of 1,024 | 56.5% of 757 | 53.7% of 3,032 |
+| NBA, model + books | 6,000 | 54.1% | - | 57.9% of 1,137 | 54.2% of 792 | 53.3% of 2,884 |
+| NBA, own results only | 6,000 | 53.2% | - | 52.2% of 134 | 57.9% of 451 | 52.8% of 5,347 |
+| NFL, book prices | 8,160 | 53.1% | 65.2% of 468 | 52.9% of 874 | 51.5% of 1,135 | 53.2% of 4,885 |
+| NFL, model + books | 8,160 | 53.9% | 64.3% of 473 | 52.0% of 890 | 52.0% of 1,158 | 52.8% of 4,799 |
+| NFL, own results only | 8,160 | 50.7% | - | 60.3% of 554 | 54.0% of 1,105 | 48.3% of 6,219 |
+| tennis, Underdog prices | 4,075 | 56.5% | - | - | - | all Leans |
+| tennis, own results only | 4,075 | 53.7% | - | - | - | all Leans |
+| CS2, own results only | 6,000 | 49.4% | - | - | - | all Leans |
+
+- **Honest limits:** a standard two-pick needs 57.7% (PrizePicks) or 53.5% (Underdog). Most new grades are Leans near a coin flip. NBA B rows and NFL A rows from
+  book prices won clearly more; NFL B and C rows (33 games) won no more than Leans. One-sided Overs at the standard payout won 40-44%, which is why they read D.
+- **Undo:** `SCOUT_GRADE_EVERY=0` on cs2-scout: the answers are the same objects as before. Scripts: cs2_scout_ops/logs/grade_all_1223.
+
+
 ## 2026-12-23 - LoL `lpf-3` for assists (Gemini's settings, owner's order)
 
 A tie on past lines: "before" is lpf-2 replayed (these lines are from before lpf went live). Scripts: cs2_scout_ops/logs/gem_esports_1222.

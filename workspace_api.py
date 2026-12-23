@@ -32,6 +32,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import board_parity
+import grade_every
 import payout_modifiers
 import smoke_ns
 import letter_containment as lc
@@ -1733,6 +1734,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({"pickem_ev": True} if os.getenv("SCOUT_PICKEM_EV", "").strip() == "1" else {}),
                                      **(workspace_market_edge.features() if workspace_market_edge.enabled() else {}),
                                      **(card_books.features() if card_books.on() else {}),   # bl-1222: rollback SCOUT_BOOKS_ON_CARDS=0
+                                     **({"grade_every": True} if grade_every.enabled() else {}),     # ap-1: rollback SCOUT_GRADE_EVERY=0
                                      **({"board_h2h": _board_columns(srv)} if workspace_h2h.board_enabled() else {})}})
 
 
@@ -1834,9 +1836,14 @@ def get_book_board(h, srv, q, member, scratch, name):
         if sport not in ("nba", "nfl") or book_providers.providers()[pid].get("source") != "sports_service":
             return h.send(404, {"error": "not found"})
         st, body = workspace_books.cut_page(srv, sport, pid, int(cur))
-        return h.send(st, body, "application/json")
+        return h.send(st, _member_tab(sport, f"{pid}#{cur}", st, body), "application/json")
     st, body = workspace_books.board(srv, sport, pid)
-    return h.send(st, body, "application/json")
+    return h.send(st, _member_tab(sport, pid, st, body), "application/json")
+
+
+def _member_tab(sport, book, st, body):
+    """ap-1: an extra app's tab with the grades and stakes the board shows for the same props."""
+    return grade_every.board_body(sport, body, book) if st == 200 else body
 
 
 BOOK_LINES_TTL = 30
@@ -2134,7 +2141,13 @@ def get_sport_lines(h, srv, q, member, scratch, name):
 
 def _comparison_body(h, sport, snap, body):
     # Keep separate quotes off all ordinary record, grade, card and slip indexes.
-    if not snap or not _v3_request(h) or os.getenv("SCOUT_RESEARCH_1220") == "0":
+    if not snap or not _v3_request(h):
+        return body
+    return _with_comparison(sport, snap, body)
+
+
+def _with_comparison(sport, snap, body):
+    if os.getenv("SCOUT_RESEARCH_1220") == "0":
         return body
     if sport in ("nba", "nfl") and not snap.get("exchange_on"):
         return body
@@ -2156,18 +2169,43 @@ def get_board(h, srv, q, member, scratch, name):
         snap = snapshot(srv)
         if snap is None:
             return h.send(503, {"error": "board_unavailable"})
-        return h.send_shared(("ws_board",), 200, _comparison_body(h, sport, snap, _held_body(sport, snap["body"], snap)), keep=60)
+        return h.send_shared(("ws_board",), 200, _priced_body(h, sport, snap, _member_body(sport, snap["body"], snap)), keep=60)
+    import workspace_ready
+    if sport in workspace_ready.SPORTS and workspace_ready.on() and _v3_request(h):   # speed-1222: the finished answer, kept ready
+        got = workspace_ready.answer(srv, sport, _league_board)
+        if got is None:
+            return h.send(503, {"error": "board_unavailable"})
+        return h.send_shared(("ws_board", sport), 200, got["body"], keep=60, **({"made": (got["etag"], got["br"])} if got["br"] else {}))
     snap = _adapter("lol").snapshot(srv) if sport == "lol" else _adapter(sport).snapshot(srv, sport)
     if sport in ("nba","nfl"):
         import workspace_listings
         listing=workspace_listings.view(srv,sport,snap)
         if listing or snap:
-            body = _held_body(sport, (listing or snap)["body"], snap)
-            body = _comparison_body(h, sport, snap, body)
+            body = _member_body(sport, (listing or snap)["body"], snap)
+            body = _priced_body(h, sport, snap, body)
             return h.send_shared(("ws_board", sport), 200, body, keep=60)
     if snap is None:
         return h.send(503, {"error": "board_unavailable"})
-    return h.send_shared(("ws_board", sport), 200, _comparison_body(h, sport, snap, _held_body(sport, snap["body"], snap)), keep=60)
+    return h.send_shared(("ws_board", sport), 200, _priced_body(h, sport, snap, _member_body(sport, snap["body"], snap)), keep=60)
+
+
+def _league_board(srv, sport):
+    """(board body, its snapshot, its listing view) of NBA / NFL as a v3 member reads it; (None, None, None) with no board. The same
+    steps, in the same order, as get_board's own path; it runs behind the readers, so each grading step is waited for here."""
+    import workspace_listings
+    snap = _adapter(sport).snapshot(srv, sport)
+    listing = workspace_listings.view(srv, sport, snap)
+    if not (listing or snap):
+        return None, None, None
+    body = grade_every.board_body(sport, _held_body(sport, (listing or snap)["body"], snap), wait=True)
+    if snap:
+        body = grade_every.tail_body(sport, body, _with_comparison(sport, snap, body), wait=True)
+    return body, snap, listing
+
+
+def _priced_body(h, sport, snap, body):
+    """The board with the price-only rows beside it, graded like the rest (ap-1)."""
+    return grade_every.tail_body(sport, body, _comparison_body(h, sport, snap, body))
 
 
 def _held_body(sport, body, snap):
@@ -2177,11 +2215,18 @@ def _held_body(sport, body, snap):
     return self_audit.board_body(sport, body, snap)
 
 
+def _member_body(sport, body, snap):
+    """ap-1 (grade_every, SCOUT_GRADE_EVERY): the board as members read it, every line with a grade and a stake. Slips, alerts and
+    every other picker keep reading the snapshot. Switch off = _held_body's own object."""
+    return grade_every.board_body(sport, _held_body(sport, body, snap))
+
+
 def _held_card(sport, book, rid, got):
-    """sa-1221: a held line's card prints no letter, stake or chance. Not held = `got` itself."""
+    """sa-1221: a held line's card prints no letter, stake or chance. ap-1: the card carries the grade and stake its board row
+    shows. Neither applies = `got` itself."""
     import self_audit
     st, body = got
-    b = self_audit.card_body(sport, book, rid, body) if st == 200 else body
+    b = grade_every.card_body(sport, book, rid, self_audit.card_body(sport, book, rid, body)) if st == 200 else body
     return got if b is body else (st, b)
 
 
@@ -2263,6 +2308,9 @@ def _line_for(srv, sport, book, rid):
 
     def compute():
         st, doc = fn()
+        if st == 200 and sport in ("nba", "nfl"):         # fresh-1223: "checked" is when the app last listed this line
+            import workspace_listings
+            doc = workspace_listings.confirm(sport, book, rid, doc)
         if st == 200 and isinstance(doc, dict):
             import role_context
             doc = role_context.enrich(workspace_h2h.enrich(doc))
@@ -3410,9 +3458,11 @@ def _reserve_legs(sources):
 
 
 def _held_legs(sport, legs):
-    """sa-1221: a line the self-audit holds is never a slip leg (no hold on this sport = the same list)."""
+    """sa-1221: a line the self-audit holds is never a slip leg (no hold on this sport = the same list). fresh-1223: nor is an NBA / NFL
+    line its app has pulled, moved or repriced since the last full board."""
     import self_audit
-    return self_audit.drop_legs(sport, legs)
+    import workspace_listings
+    return workspace_listings.drop_legs(sport, self_audit.drop_legs(sport, legs))
 
 
 # owner 2026-11-16: "awper hs are costing alot of slips add a filter to disable them when people have cs2 enabled in slip studio".
@@ -4249,6 +4299,7 @@ def post_track(h, srv, q, member, scratch, name, n):
             f = _adapter("lol").receipt_fields(x, l, r, e)
         else:
             f = _adapter(l["sport"]).receipt_fields(x, l, l["sport"], r, e)
+        f["payload"] = grade_every.receipt(l["sport"], f["payload"])         # ap-1: the stake the member saw
         rid = "rc-" + hashlib.sha256(f"{member}|{key}|{l['row_id']}|{f['line']}|{l['side']}|{f['offer_rev']}".encode()).hexdigest()[:20]
         receipts.append(dict(f, receipt_id=rid, member=member, slip_id=slip_id, leg_no=i, tracked_at=now, platform=key, scratch=scratch))
     slip = {"slip_id": slip_id, "member": member, "tracked_at": now, "platform": key, "entry_type": e.get("entry_type"), "sports": e.get("sports"),

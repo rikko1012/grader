@@ -28,6 +28,9 @@ import book_providers as bp
 import dabble_resume
 
 TTL = 30
+# ready-1223: past its 30 s a tab's last answer is served at once for up to this long while one build replaces it. A tab took 4-11 s to
+# build live (Dec 23), on the member who happened to open it. A started game's row is left out by the hub's own clock.
+TAB_STALE_S = 270
 PICKEM = ("underdog", "prizepicks")
 PREF = ("underdog", "prizepicks")
 GAME_PERIODS = ("full_game", "game")
@@ -1148,7 +1151,7 @@ def board(srv, sport, pid):
     key = ("ws_books", sport, pid, units_all.key()) + (() if own_on() else ("own-off",)) + dfs_platforms.key(pid)
     if pid == "dabble":
         return bp.shared_with_dabble(srv, key, compute, (sport,), ttl=TTL)
-    return srv.shared(key, compute, ttl=TTL)
+    return srv.shared(key, compute, ttl=TTL, stale=TAB_STALE_S)
 
 
 def open_lines(srv, sport, pid, now=None):

@@ -640,7 +640,7 @@
   function guideSections() {
     var m = me(), f = m.features, names = sportNames(m), cs2 = m.sports.indexOf('cs2') >= 0, ms = modes(m), edge = edgeTools();
     var par = f.parity && typeof f.parity === 'object' ? f.parity : {}, h2hCols = !!f.board_h2h, quick = !!(f.ui_1209 && f.ui_1209.board), mx = !!f.market_edge;
-    var l3 = cardLayout3(), genie = f.genie === true, bg = m.alerts === 'Alerts', links = f.book_links === true, desk = vis(D.querySelector('.sc-v3-bar .sc-nav [data-v3-nav="tools"]'));
+    var l3 = cardLayout3(), genie = f.genie === true, ev = f.grade_every === true, bg = m.alerts === 'Alerts', links = f.book_links === true, desk = vis(D.querySelector('.sc-v3-bar .sc-nav [data-v3-nav="tools"]'));
     var has = function (k) { return m.sports.indexOf(k) >= 0; };
     /* tour-update-1221: what this page loaded for the features added since 8d2a06431 (read only) */
     var rx = researchOn(), dx = distinctOn(), bell = bellOn(), tickets = !!window.ScoutTickets, pageTours = !!window.scoutPageTours;
@@ -701,11 +701,13 @@
     S.push({id: 'grades', h: 'Grades, chances, units and Lean', show: true, html: dl([
       ['Grader chance', 'The model\u2019s estimate of the chance Grader\u2019s side comes in at this line. It is labelled Model estimate.'],
       ['Grade letter', ('How strong that chance is: the higher the letter, the higher the chance. ' + letters).trim()],
-      ['Model grade', 'A letter marked Model estimate describes the estimated chance at this line. These grades carry 0U and stay out of Auto-build.'],
-      ['Stake', 'The units Grader puts on the pick, such as 0.5U or 1U. A graded pick can show Stake 0U when a stake rule holds it at zero; the card says why.'],
+      ev ? ['Every line is graded', 'A line the sport\u2019s own model leaves open still gets a grade and a stake: from the sportsbook prices on that prop, the player\u2019s own results and what the line pays. The card says which. These lines stay out of Auto-build and tracked slips.']
+        : ['Model grade', 'A letter marked Model estimate describes the estimated chance at this line. These grades carry 0U and stay out of Auto-build.'],
+      ['Stake', 'The units Grader puts on the pick, such as 0.5U or 1U. ' + (ev ? 'The lower the grade or the longer the payout, the smaller the stake.' : 'A graded pick can show Stake 0U when a stake rule holds it at zero; the card says why.')],
+      ev ? ['D', 'The app offers one side of this line only, and that side is less likely than not. The stake is the smallest one, 0.1U.'] : null,
       ['Lean Over / Lean Under', 'Grader\u2019s side and chance on a line that does not earn a letter: the chance is below the letter range or does not clear what the entry needs, or that kind of pick has not earned letters on past results. Its stake shows beside it.'],
       ['Held lines', 'When Grader holds a line, a few words in place of the letter say why, and the card gives the full reason. When Grader withholds the chance itself, no number shows. Rows marked Form only or No grade show recent form, not a graded pick.'],
-      ['Over only / Under only', 'The app offers one side of this line, so it cannot go on a slip.']
+      ['Over only / Under only', ev ? 'The app offers one side of this line. The grade is for that side.' : 'The app offers one side of this line, so it cannot go on a slip.']
     ])});
     var tabs = l3 ? [['Results', TAB_TEXT.results]].concat(cs2 ? [['Maps (CS2)', TAB_TEXT.maps + ' Picking maps never changes the pick, chance or stake.']] : [], cs2 && V.duos ? [['Head-to-head (CS2)', TAB_TEXT.duo]] : [],
       [['Sport tab', 'Sides & setting (CS2), Champions or Lane & team (LoL), Heroes & lanes (Dota 2), or game-part splits (NBA, NFL), when the card has them.'],

@@ -19,17 +19,20 @@ sportsbooks' odds. A pick'em multiplier, a published chance, a Dabble price or a
 (goblins, demons, ladders, one-sided boosts) are listed, never called better.
 
 The board gets the count and the best line per side through workspace_market_edge (summarise), from this same index."""
+import contextvars
 import json
 import os
 import threading
 import time
 
 import book_providers as bp
+import grade_every
 import workspace_books as wb
 import workspace_ev as we
 
 FLAG = "SCOUT_BOOKS_ON_CARDS"
 TTL, STALE_S, WAIT = 30, 60, 10
+READY_S, WARM_S, AGAIN_S = 300, 200, 4           # ready-1223: ready() below
 LASTS_S = 600
 MAX_OTHER = 24                                   # other rungs sent with a card, nearest to the main lines first
 OK_STATES = (None, "ok", "fresh", "ready", "live")
@@ -43,6 +46,8 @@ _IDX = {}                                        # sport -> (index, built at)
 _EXTRA = {}                                      # (sport, book) -> (body bytes, [line])
 _BOARD = {}                                      # sport -> (records list, snapshot, [(prop key, line)])
 _TAIL = {}                                       # sport -> (tail bytes, [line])
+_MAKING = set()                                  # sports whose next index is being made behind a kept one
+_ONE = threading.Lock()                          # ... one after the other: never two at once beside members' requests
 
 
 def on():
@@ -149,16 +154,16 @@ def _board(sport, recs, s):
             continue
         if (feeds.get(book) or {}).get("state", "ok") != "ok":
             continue                             # the board hides a feed that is not current; so does the card
-        x = line_of(r, _price_kind(book, o), open_id=f"{sport}|{book}|{o.get('offer_id')}")
+        x = line_of(grade_every.member_row(sport, r), _price_kind(book, o), open_id=f"{sport}|{book}|{o.get('offer_id')}")
         if x:
             yield _key(r), x
 
 
 def _board_lines(sport, recs, s):
     """The board's own lines, worked out once per board build (the records list is replaced only by a new build)."""
-    hit = _BOARD.get(sport)
-    if not hit or hit[0] is not recs or hit[1] is not s:
-        hit = _BOARD[sport] = (recs, s, list(_board(sport, recs, s)))
+    hit, made = _BOARD.get(sport), grade_every.mark(sport)
+    if not hit or hit[0] is not recs or hit[1] is not s or hit[3] is not made:
+        hit = _BOARD[sport] = (recs, s, list(_board(sport, recs, s)), made)
     return hit[2]
 
 
@@ -203,6 +208,107 @@ def _snapshot_rows(sport, recs, s):
             yield pk, x
 
 
+def live_on():
+    """SCOUT_CARD_LIVE_PRICES=0: a sportsbook's prices on a card are the last full board's, as before."""
+    return os.environ.get("SCOUT_CARD_LIVE_PRICES", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _live(srv, sport, recs, s, now):
+    """{(prop key, book): (read at, {line: (over, under, variant)}, a record of that prop)} from the last complete read of each NBA /
+    NFL game at FanDuel, BetRivers, Bovada and Hard Rock Bet (fresh-1223). The books job saves it within a minute of the read; the full
+    board carries the same prices 10 to 20 minutes later. A read that came back incomplete has no rows and changes nothing. No request
+    to a book."""
+    if sport not in ("nba", "nfl") or not live_on():
+        return {}
+    import workspace_live_prices as live
+    groups = live.active(srv, sport, now)
+    index = (s or {}).get("index") or {}
+    if not groups or not index:
+        return {}
+    props = {}                                   # (event, player, stat, scope) as the books job names them -> (prop key, a record)
+    for r in recs:
+        o = r.get("offer") or {}
+        x = index.get((o.get("platform"), o.get("offer_id"))) or {}
+        k = x.get("e"), x.get("pid"), x.get("st"), x.get("scope")
+        if x.get("started") or not all(k) or k[3] not in live._SCOPES:
+            continue
+        pk = _key(r)
+        if k not in props:
+            props[k] = pk, r
+        elif props[k] and props[k][0] != pk:
+            props[k] = None                      # two props under one name: neither is touched
+    games, out = {}, {}
+    for k, v in props.items():
+        if v:
+            games.setdefault(k[0], []).append((k[1:], v))
+    for (book, event), (at, rows) in groups.items():
+        read = {} if rows else None
+        for raw in rows:
+            got = live._revision(raw)
+            if got is None:
+                read = None                      # a row that cannot be read: nothing of this read is used
+                break
+            (player, stat, scope, line), value = got
+            lines = read.setdefault((player, stat, scope), {})
+            lines[line] = None if line in lines and lines[line] != value else value
+        for name, (pk, r) in games.get(event, ()) if read is not None else ():
+            out[pk, we.base_book(book)] = at, {n: v for n, v in read.get(name, {}).items() if v is not None}, r
+    return out
+
+
+def _newer(pairs, fresh, done):
+    """The board's lines with a sportsbook's prices from its last read of the game where that read is newer; a number its main line has
+    left is left out. An app's line carries the time the app last listed it and the payout it shows now, and leaves when the app took it
+    down. `done` collects what was brought up to date."""
+    import workspace_listings as wl
+    for pk, x in pairs:
+        if x["id"] and x["book"] in wl.APPS:
+            lg, book, rid = x["id"].split("|", 2)
+            again, pays = wl.confirmed(lg, book, rid), wl.payout(lg, book, rid)
+            if again and int(again) > (_ts(x["seen_at"]) or 0):
+                x = dict(x, seen_at=wb._iso(int(again)))
+                if pays:
+                    x.update({k: _side({"offered": True, "payout": p}, "multiplier") for k, p in zip(("over", "under"), pays) if x[k]})
+            if not wl.gone(lg, book, rid):
+                yield pk, x
+            continue
+        got = fresh.get((pk, we.base_book(x["book"]))) if x["kind"] == "sportsbook" else None
+        if not got or (_ts(x["seen_at"]) or 0) >= got[0]:
+            yield pk, x
+            continue
+        value = got[1].get(x["line"])
+        if value is None:
+            if any(v[2] == "main" for v in got[1].values()):
+                continue                         # its main number is another one now
+            # The books job leaves a number out when a book lists it in two markets, and says nothing of it: this price stays until it
+            # is half an hour old, as it did before.
+            yield pk, x
+            continue
+        lock = _ts((got[2].get("event") or {}).get("lock_utc") or (got[2].get("event") or {}).get("start_utc"))
+        seen = wb._iso(got[0])
+        end = _expiry(x["book"], seen, lock)
+        done.add((pk, we.base_book(x["book"]), x["line"]))
+        yield pk, dict(x, over=_price(value[0]), under=_price(value[1]), seen_at=seen, expires_at=wb._iso(end), _end=end)
+
+
+def _price(p):
+    return _side({"offered": p is not None, "price": p}, "decimal")
+
+
+def _live_rows(fresh, done):
+    """The lines of those reads the last full board did not have yet (a moved number, a prop put up since)."""
+    for (pk, book), (at, lines, r) in fresh.items():
+        for line, (over, under, variant) in lines.items():
+            if (pk, book, line) in done:
+                continue
+            sides = {k: {"offered": p is not None, "price": p} for k, p in (("over", over), ("under", under))}
+            x = line_of({"event": r.get("event"), "player": r.get("player"),
+                         "market": dict(r.get("market") or {}, line_type="standard" if variant == "main" else "alternate"),
+                         "offer": dict(sides, platform=book, platform_label=we._label(book), line=line, seen_at=wb._iso(at))}, "decimal")
+            if x:
+                yield pk, x
+
+
 def _as_exchange(o, book):
     """That feed's offer as the exchange's own: its contract prices are asks, under the exchange's rules (time limit, far rungs)."""
     sides = {k: {"offered": (o.get(k) or {}).get("offered") is True, "ask": (o.get(k) or {}).get("price")} for k in ("over", "under")}
@@ -221,8 +327,8 @@ def _extra_lines(srv, sport):
             continue
         if st != 200:
             continue
-        hit = _EXTRA.get((sport, pid))
-        if not hit or hit[0] is not body:
+        hit, made = _EXTRA.get((sport, pid)), grade_every.mark(sport)
+        if not hit or hit[0] is not body or hit[2] is not made:
             doc, rows = json.loads(body), []
             if (doc.get("feed") or {}).get("state") == "ok":
                 for r in doc.get("records") or ():
@@ -233,14 +339,14 @@ def _extra_lines(srv, sport):
                     if pid in SAME_BOOK:
                         o = _as_exchange(o, SAME_BOOK[pid])
                         r = dict(r, offer=o)
-                    x = line_of(r, _price_kind(pid, o), open_id=f"{sport}|{pid}|{oid}", extra=True,
+                    x = line_of(grade_every.member_row(sport, r), _price_kind(pid, o), open_id=f"{sport}|{pid}|{oid}", extra=True,
                                 main=(r.get("market") or {}).get("line_type") != "alternate")
                     if not x:
                         continue
                     if (r.get("extra") or {}).get("reference_only"):
                         x["reported"] = True     # DraftKings through ESPN: the number is known, whose price is whose is not
                     rows.append((_key(r), x))
-            hit = _EXTRA[(sport, pid)] = (body, rows)
+            hit = _EXTRA[(sport, pid)] = (body, rows, made)
         yield from hit[1]
 
 
@@ -258,7 +364,7 @@ def attached(srv, sport, s):
             return None
         import workspace_listings
         shown = workspace_listings.view(srv, sport, s) or s
-    sq.attach(sport, s, api._held_body(sport, shown["body"], s))
+    sq.attach(sport, s, api._member_body(sport, shown["body"], s))
     c = sq.CACHE.get(sport)
     if not c or len(c) < 8 or time.time() >= c[6]:
         return None
@@ -355,6 +461,11 @@ def collect(srv, sport, recs, s, now):
     """{prop key: [line]} over every source. A later source never repeats a book and line an earlier one already has."""
     out, seen, listing = {}, {}, _listing_records(sport, now)
     other_td = _touchdowns(sport, list(recs) + listing)
+    try:
+        fresh, done = _live(srv, sport, recs, s, now), set()
+    except Exception as e:                       # noqa: BLE001 - the last full board's prices stay
+        print("[card-books]", sport, "live prices", type(e).__name__, str(e)[:120], flush=True)
+        fresh, done = {}, set()
 
     def add(pairs):
         for pk, x in pairs:
@@ -368,7 +479,8 @@ def collect(srv, sport, recs, s, now):
                     continue
             seen[k] = x
             out.setdefault(pk, []).append(dict(x))
-    for source in (lambda: _board_lines(sport, recs, s), lambda: _board(sport, listing, s), lambda: _snapshot_rows(sport, recs, s),
+    for source in (lambda: _newer(_board_lines(sport, recs, s), fresh, done), lambda: _board(sport, listing, s),
+                   lambda: _newer(_snapshot_rows(sport, recs, s), fresh, done), lambda: _live_rows(fresh, done),
                    lambda: _extra_lines(srv, sport), lambda: _comparison_lines(srv, sport, s, now)):
         try:
             add(source())
@@ -403,11 +515,57 @@ def index(srv, sport):
     return got[0] if st == 200 and got else None
 
 
+def ready_on():
+    """SCOUT_CARD_LINES_READY=0: the first card after a quiet minute waits until every book's board is made, as before."""
+    return os.environ.get("SCOUT_CARD_LINES_READY", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def ready(srv, sport):
+    """(index, made at) for a card and the board's summary: the kept copy at once while it is under READY_S old, and its replacement is
+    made behind it (15.4 s for the first NBA card after a quiet minute, Dec 23; every line is still cut at its own expiry). Without one:
+    the read of before."""
+    got = _IDX.get(sport)
+    if got and ready_on() and 0 <= time.time() - got[1] <= READY_S:
+        prepare(srv, sport)
+        return got
+    idx = index(srv, sport)
+    got = _IDX.get(sport)
+    return (idx, got[1]) if idx is not None and got else (None, 0.0)
+
+
+def prepare(srv, sport, older=TTL):
+    """Make the sport's next index in the background when the kept one is `older` s old or there is none; one at a time per sport."""
+    got = _IDX.get(sport)
+    if not on() or not ready_on() or got and time.time() - got[1] < older:
+        return False
+    with _LOCK:
+        if sport in _MAKING:
+            return False
+        _MAKING.add(sport)
+
+    def run():
+        try:
+            with _ONE:
+                index(srv, sport)
+        except Exception as e:                   # noqa: BLE001 - the kept copy stands; the next ask tries again
+            print("[card-books]", sport, "not made", type(e).__name__, str(e)[:120], flush=True)
+        finally:
+            with _LOCK:
+                _MAKING.discard(sport)
+    try:
+        threading.Thread(target=contextvars.copy_context().run, args=(run,), name="card-lines", daemon=True).start()
+    except BaseException:                        # no thread under load: the kept copy stands
+        with _LOCK:
+            _MAKING.discard(sport)
+        return False
+    return True
+
+
 def counts(srv, sport, now):
     """{prop key: {book: its main line}} of every book that lists it, for a book's own tab: the count and the main line its card
     prints. {} when the index cannot be read."""
     try:
-        idx = (index(srv, sport) if on() else None) or {}
+        idx = (ready(srv, sport)[0] if on() else None) or {}
         return {pk: {x["book"]: x["line"] for x in lines if x["main"] and now < x["_end"]} for pk, lines in idx.items()}
     except Exception:                            # noqa: BLE001 - the tab's rows never depend on it
         return {}
@@ -486,12 +644,15 @@ def _public(x):
 
 def card(srv, sport, prop, now=None):
     """The card's Lines block for one prop: {"lines": [...], "over": {"order": [i], "say"}, "under": {...}, "books": n}."""
-    idx = index(srv, sport)
+    idx, made = ready(srv, sport)
     if idx is None:
         return 503, {"error": "lines_unavailable"}
+    old = ready_on() and time.time() - made >= TTL
     now = time.time() if now is None else now
     lines = [x for x in idx.get(prop) or () if now < x["_end"]]
     keep, doc = [], {"sport": sport, "prop": prop, "as_of": wb._iso(now), "ttl": TTL}
+    if old:
+        doc["again"] = AGAIN_S                   # the next copy is being made: the card asks once more in this many seconds
     at = {}
     for side in ("over", "under"):
         mains, other, say = rank(lines, side, now)
@@ -520,7 +681,7 @@ def on_board(srv, sport, props, now):
     """The board's count and best lines from the card's index; the board's own summary as it was when that index cannot be read."""
     import copy
     try:
-        idx = index(srv, sport)
+        idx = ready(srv, sport)[0]
         return summarise(copy.copy(props), idx, now) if idx else props
     except Exception as e:                       # noqa: BLE001 - the board never waits on this
         print("[card-books] board", sport, type(e).__name__, str(e)[:120], flush=True)
