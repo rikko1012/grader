@@ -643,21 +643,24 @@ def test_the_offline_line_never_lies_on_a_number(app, env, w, h, theme):  # noqa
     assert p.evaluate("getComputedStyle(document.querySelector('.af-room')).display") == "none" and not p.errors
 
 
-@pytest.mark.parametrize("path", ["/#/picks", "/#/books", "/#/tools"])
-def test_a_tap_on_the_offline_line_reaches_nothing_behind_it(app, path):
-    p = app(path, wait="#u-hub:not([hidden])")
-    p.wait_for_timeout(900)
+@pytest.mark.parametrize("to", ["picks", "books", "tools"])
+def test_a_tap_on_the_offline_line_reaches_nothing_behind_it(app, to):
+    """the line comes on the board, then the member goes to another page: the hub makes everything beside itself inert at that moment"""
+    p = app("/#/board?sport=nba")
+    p.wait_for_timeout(700)
     p.context.set_offline(True)
     p.wait_for_function(f"/^Offline/.test({LINE})")
-    p.wait_for_timeout(300)
-    clear(p, path)
+    p.evaluate("to => { location.hash = '#/' + to; }", to)
+    p.wait_for_function("to => document.querySelector('#hub-board-section').hidden && location.hash.startsWith('#/' + to)", arg=to)
+    p.wait_for_timeout(700)
+    clear(p, to)
     assert not p.errors
 
 
 @pytest.mark.parametrize("w,h", [(402, 778), (320, 568)])
 def test_a_long_line_is_never_cut(app, env, w, h):  # noqa: F811
     p = app("/#/board?sport=nba", w=w, h=h)
-    said = """t => { ScoutV3.offline = t; const s = document.querySelector('#hub-board-section'); s.hidden = true; s.hidden = false; return new Promise(ok => setTimeout(() => {
+    said = """t => { Object.defineProperty(ScoutV3, 'offline', {configurable: true, get: () => t, set() {}}); const s = document.querySelector('#hub-board-section'); s.hidden = true; s.hidden = false; return new Promise(ok => setTimeout(() => {
       const n = document.querySelector('.af-off'), r = n.getBoundingClientRect(); ok([n.textContent, n.scrollWidth <= n.clientWidth + 1 && r.left >= 0 && r.right <= innerWidth]); }, 60)); }"""
     assert p.evaluate(said, "College football, College basketball and 5 more: lines from 11:59 PM") == ["Some lines from 11:59 PM", True]
     assert p.evaluate(said, "NBA lines from 11:59 PM") == ["NBA lines from 11:59 PM", True]
