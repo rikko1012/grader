@@ -650,10 +650,11 @@ def note_build(o, out):
     per app and set of sports is remembered, and its top slip can lead the tab while members have shared little. Answers shaped by one
     member's own filters are left alone. Never raises into Auto-build."""
     try:
+        import gen_sports
         import slip_quality as sq
         import workspace_api as wa
         if (not enabled() or smoke_ns.active() or out[0] != 200 or o.get("exclude") or o.get("stats") or o.get("side", "any") != "any"
-                or o.get("same_match") or o.get("lines") != sq.LINE_RULE_DEFAULT or o.get("awp_hs") != wa.AWP_HS_DEFAULT):
+                or o.get("same_match") or o.get("lines") != gen_sports.lines_of(sq.LINE_RULE_DEFAULT) or o.get("awp_hs") != wa.AWP_HS_DEFAULT):
             return
         key, body = (o["platform"], tuple(o["sports"])), out[1]
         digest = hashlib.blake2b(body.encode() if isinstance(body, str) else body, digest_size=16).digest()

@@ -91,6 +91,7 @@ def test_a_saved_batchs_buttons_change_that_batch(browser, fx, monkeypatch):    
 
 
 def test_the_summary_card_after_a_reload_and_every_reuse_rule(browser, fx, monkeypatch):          # noqa: F811
+    monkeypatch.setenv("SCOUT_GEN_ALL_SPORTS", "0")          # gen-1 offers standard lines only; Any lines is the page with the switch off
     c, p = studio(browser, fx, monkeypatch, WIDE)
     try:
         for k, v in (("lines", "all"), ("awphs", "allow"), ("repeats", "players")):

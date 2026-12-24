@@ -150,7 +150,7 @@ def test_build_around_button_follows_the_server_cut(monkeypatch, tmp_path):
     a = src.index("  const buildable = (r) =>")
     js = tmp_path / "b.js"
     js.write_text("const R=" + json.dumps({"me": {"features": {"slip_rules": sq.page_rules()}}})
-                  + ";const isNum=v=>typeof v==='number'&&Number.isFinite(v),gaBlocked=()=>false,gaGuards=()=>true;"
+                  + ";const isNum=v=>typeof v==='number'&&Number.isFinite(v),autoBlocked=()=>false,newerGen=()=>false,gaGuards=()=>true;"
                   + src[a:src.index("  function legWithheld", a)] + "\nconsole.log(JSON.stringify(" + json.dumps(recs) + ".map(buildable)));", encoding="utf-8")
     assert json.loads(subprocess.run(["node", str(js)], capture_output=True, text=True, check=True).stdout) == want
 

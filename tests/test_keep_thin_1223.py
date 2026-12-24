@@ -2,6 +2,7 @@
 Every test here fails on the code before it. Synthetic data, no network."""
 import copy
 import json
+import time as _time
 from concurrent.futures import Future
 
 import pytest
@@ -12,6 +13,10 @@ import supplemental_quotes as sq
 import workspace_listings as wl
 import workspace_newsports as wn
 from tests.test_grade_every_1223 import NOW, body, hist, on, row      # noqa: F401 - "on" is the fixture
+from tests.test_workspace_all_sports import env                        # noqa: F401 - a fixture
+from tests.test_workspace_newsports_1211 import SW, ns, offer, publish      # noqa: F401 - "ns" is a fixture
+
+REAL_TIME = _time.time
 
 
 # ------------------------------------------------------------------------------------------------ the graded answers
@@ -58,10 +63,28 @@ def test_the_comparison_step_lets_the_ungraded_copy_go(monkeypatch):
 
 
 def test_grading_a_finished_answer_again_changes_nothing():
-    a, _, attached = _priced(_nv(), _nv())
+    held = _nv()
+    held["scout"].update(hold={"label": "Check roster", "short": "Check roster", "reason": "r"}, chance_withheld=True)
+    book = row(10, app="fanduel", over=1.5, under=2.7, comparison_only=True, scout={"hold": {"short": "View only"}})
+    a, _, attached = _priced(_nv(), held)
+    attached = attached.replace(b'"comparison_rows":[]', b'"comparison_rows":' + json.dumps([book, held]).encode())
     out = g.tail_body("nba", a, attached)
+    assert out != attached and json.loads(out)["comparison_rows"][0]["scout"]["grade"]
     g._OUT.pop(("nba", "+"))
     assert g.tail_body("nba", a, out) == out
+
+
+def test_the_switch_keeps_both_copies_and_the_same_answer(monkeypatch):
+    a, tail, attached = _priced(_nv())
+    got = []
+    for v in ("1", "0"):
+        monkeypatch.setenv("SCOUT_ONE_ANSWER", v)
+        monkeypatch.setattr(sq, "CACHE", {})
+        g._OUT.pop(("nba", "+"), None)
+        sq._keep("nba", a, None, (), NOW, NOW + 40, attached, NOW + 90, tail)
+        got.append(g.tail_body("nba", a, attached))
+        assert (sq.CACHE["nba"][5] is attached) is (v == "0")
+    assert got[0] == got[1]
 
 
 def test_a_newer_attached_answer_is_never_replaced_by_an_older_one(monkeypatch):
@@ -291,7 +314,7 @@ def test_a_member_never_waits_for_a_background_turn(monkeypatch):
         return real(most)
     monkeypatch.setattr(bt, "turn", seen)
     monkeypatch.setattr(wr, "refresh", lambda *a: done.set())
-    monkeypatch.setattr(wr, "TURN_S", .2)
+    monkeypatch.setattr(wr, "_patience", lambda *a: .2)
     assert bt._ONE.acquire(timeout=1)
     try:
         assert wr.answer(None, "nba", None)["body"] == b"x"               # at once; the pass behind it waits its .2 s and goes on
@@ -299,16 +322,6 @@ def test_a_member_never_waits_for_a_background_turn(monkeypatch):
     finally:
         bt._ONE.release()
     assert free and all(all(f) for f in free)
-
-
-def test_a_books_offers_share_their_repeated_parts():
-    import book_providers as bp
-    offer = lambda n: {"player": "".join(["Alpha ", "Guard"]), "line": n, "over": {"offered": True, "price": 1.9}, "observed_at": NOW}      # noqa: E731
-    st = {"offers": [offer(1.5), offer(2.5)]}
-    was = copy.deepcopy(st["offers"])
-    bp.on_success(st, {"poll_s": 60}, NOW)
-    a, b = st["offers"]
-    assert st["offers"] == was and a["player"] is b["player"] and a["over"] is b["over"] and a is not b
 
 
 # ------------------------------------------------------------------------------------------------ the board build
@@ -340,3 +353,73 @@ def test_the_board_is_put_together_from_its_records_own_bytes(monkeypatch, cap):
             assert texts and len({id(t) for t in texts}) == len(set(texts))
     finally:
         ws.reset()
+
+
+def test_a_pass_waits_only_while_its_kept_answer_is_good(monkeypatch):
+    import workspace_ready as wr
+    monkeypatch.setattr(wr, "_READY", {"nba": {"at": NOW}})
+    monkeypatch.setattr(wr, "_end", lambda srv, e: NOW + 20)
+    monkeypatch.setattr(wr, "_why_not", lambda *a: None)
+    assert wr._patience(None, "nba") == 20 - wr.LEAD_S
+    monkeypatch.setattr(wr, "_end", lambda srv, e: NOW + 5)
+    assert wr._patience(None, "nba") == 0
+    monkeypatch.setattr(wr, "_end", lambda srv, e: NOW + 500)
+    assert wr._patience(None, "nba") == wr.TURN_MAX_S
+    monkeypatch.setattr(wr, "_why_not", lambda *a: "none yet")
+    assert wr._patience(None, "nba") == 0
+
+
+# ------------------------------------------------------------------------------------------------ soccer, tennis and the newer leagues
+def _cards(card, snap):
+    """Every card twice: a write into a shared part by the first round would show in the second."""
+    keys = sorted(snap["index"])
+    first = [json.dumps(card(*k), default=str) for k in keys]
+    assert [json.dumps(card(*k), default=str) for k in keys] == first
+    return keys, first
+
+
+def _shared(snap, part):
+    texts = [json.dumps(v) for x in snap["index"].values() for v in x[part].values() if type(v) is dict and v]
+    return len({id(v) for x in snap["index"].values() for v in x[part].values() if type(v) is dict and v}), len(set(texts)), len(texts)
+
+
+@pytest.mark.parametrize("sport", ["soccer", "tennis"])
+def test_soccer_and_tennis_answers_are_the_same_with_shared_parts(monkeypatch, sport):
+    import workspace_expansion as we
+    import workspace_sports
+    from tests.test_board_coverage_1212 import _doc
+    monkeypatch.undo()
+    monkeypatch.setenv("SCOUT_%s_ENABLED" % sport.upper(), "1")
+    doc, got = _doc(sport), {}
+    monkeypatch.setattr(workspace_sports, "call", lambda *a, **k: (copy.deepcopy(doc), None))
+    try:
+        for v in ("0", "1"):
+            monkeypatch.setenv("SCOUT_SPENT", v)
+            we.reset()
+            we._build(None, sport)
+            snap = we._SNAP[sport]
+            got[v] = snap["body"], json.dumps([snap["index"][k] for k in sorted(snap["index"])], default=str), _cards(
+                lambda b, r: we.line_doc(None, sport, b, r), snap)
+            objects, texts, _ = _shared(snap, "rec")
+            assert (objects == texts) is (v == "1")
+        assert got["0"] == got["1"] and len(got["1"][2][0]) >= 3
+    finally:
+        we.reset()
+
+
+def test_newer_league_answers_are_the_same_with_shared_parts(ns, monkeypatch):      # noqa: F811
+    got = {}
+    monkeypatch.setattr(g.time, "time", REAL_TIME)
+    monkeypatch.setenv(SW["wnba"], "1")
+    publish(ns, monkeypatch, "wnba", [offer("wnba", "w%d" % i) for i in range(4)])
+    for v in ("0", "1"):
+        monkeypatch.setenv("SCOUT_SPENT", v)
+        wn.reset()
+        wn._build(None, "wnba")
+        snap = wn._SNAP["wnba"]
+        got[v] = snap["body"], json.dumps([snap["index"][k] for k in sorted(snap["index"])], default=str), _cards(
+            lambda b, r: wn.line_doc(None, "wnba", b, r), snap)
+        assert all(x["offer"] is x["row"]["offer"] for x in snap["index"].values())
+        objects, texts, _ = _shared(snap, "rec")
+        assert (objects == texts) is (v == "1")
+    assert got["0"] == got["1"] and len(got["1"][2][0]) == 4

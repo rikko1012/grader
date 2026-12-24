@@ -1038,6 +1038,23 @@ def slip_team(rec):
     return (rec.get("player") or {}).get("team") or ""
 
 
+VALIDATE_KEEP_S = 5                    # a board is read again every SNAP_TTL s: the same question within 5 s has the same answer
+
+
+def _validate(srv, query):
+    """The sports service's own word on one leg. gen-1: members who generate the same slips ask it once together (server.shared: one call,
+    an answer that is not ok is not kept for the next one)."""
+    import slip_quality
+
+    def ask():
+        doc, _ = remote.call(srv, "/api/sports/newsports/validate", query)
+        ok = isinstance(doc, dict) and doc.get("ok") is True
+        return (200, json.dumps(doc).encode()) if ok else (200, json.dumps(doc).encode(), 0.01)
+    if not slip_quality.gen_all_on() or not hasattr(srv, "shared"):
+        return remote.call(srv, "/api/sports/newsports/validate", query)[0]
+    return json.loads(srv.shared(("ws_ns_validate",) + tuple(sorted(query.items())), ask, ttl=VALIDATE_KEEP_S)[1])
+
+
 def check_leg(srv, leg, sport, now):
     """One new-sport leg: the local snapshot (structural), then the sports service's own re-validation against its current snapshot
     and the current policy. Any failed read refuses the leg."""
@@ -1053,6 +1070,8 @@ def check_leg(srv, leg, sport, now):
         return {"ok": False, "problems": [_pr(1, "gone", "Slips cover PrizePicks and Underdog.")], "current": None}
     r, row = x["rec"], x["row"]
     o, sc, label = r["offer"], r["scout"], remote.LABEL.get(book, book)
+    import grade_every
+    seen = (grade_every.member_row(sport, r).get("scout") or {}).get("p_side")     # gen-1: the chance the board prints (CBB's is drawn to even)
     problems = []
     if (snap["feeds"].get(book) or {}).get("state") != "ok" or now.timestamp() - snap["at"] > 120:
         problems.append(_pr(1, "board_failed", f"Grader could not read the {LABEL[sport]} board just now.", retry=True))
@@ -1072,13 +1091,13 @@ def check_leg(srv, leg, sport, now):
         problems.append(_pr(2, "not_gradable", "Grader grades the other side of this line."))
     else:
         shown_p = leg.get("shown_p")
-        if leg.get("read_rev") != sc["read_rev"] or shown_p is None or abs(shown_p - sc["p_side"]) > DISPLAY_MAX_GAP:
-            problems.append(_pr(2, "display_mismatch", f"Grader's read changed: now {SIDE_WORD[side]} {sc['p_side'] * 100:.1f}%.", swap=True))
+        near = shown_p is not None and any(_num(p) and abs(shown_p - p) <= DISPLAY_MAX_GAP for p in (sc["p_side"], seen))
+        if leg.get("read_rev") != sc["read_rev"] or not near:
+            problems.append(_pr(2, "display_mismatch", f"Grader's read changed: now {SIDE_WORD[side]} {(seen if _num(seen) else sc['p_side']) * 100:.1f}%.", swap=True))
     if not problems:
         # the authority: the sports service re-checks this exact leg against ITS current snapshot and the current policy
         try:
-            doc, _ = remote.call(srv, "/api/sports/newsports/validate",
-                                 {"sport": sport, "id": leg["row_id"], "side": side, "rev": leg.get("rev") or "",
+            doc = _validate(srv, {"sport": sport, "id": leg["row_id"], "side": side, "rev": leg.get("rev") or "",
                                   "line": repr(float(leg["line"])), "variant": row["offer"]["variant"]})
         except Exception:
             doc = None

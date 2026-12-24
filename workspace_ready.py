@@ -36,7 +36,8 @@ BOARD_S = 110.0          # ... never on a board older than this (a slip check re
 SOFT = ("price or list ended", "board too old", "price source gone", "newer prices")   # a switch or a hold counts at once
 WAIT_NEW_S = 15.0        # a pass waits at most this long for the running board build
 FAIL_S = 5.0
-TURN_S = 4.0             # a background pass lets another sport's finish first for at most this long, then it goes on beside it
+TURN_S = 4.0             # the picture list lets another sport's pass finish first for at most this long, then it goes on beside it
+TURN_MAX_S = 30.0        # ... and a board pass this long, while its kept answer is still good (_patience)
 _READY, _RUNNING, _ASKED, _FAILED, _ENDED = {}, {}, {}, {}, {}
 _TRIED = {}              # when the first pass a reader asked for was over (start-1223)
 WAITED = {}              # why a reader had to wait for a board -> how often (admin page)
@@ -158,11 +159,11 @@ def _first(srv, sport, make, now):
     if got is not None:
         STATS["carried"] += 1
         return got
+    STATS["inline"] += 1
+    WAITED["none yet"] = WAITED.get("none yet", 0) + 1              # counted also when the pass was over before this reader looked
     with _GUARD:
         run = _RUNNING.get(sport)
     if run is not None:
-        STATS["inline"] += 1
-        WAITED["none yet"] = WAITED.get("none yet", 0) + 1
         board_handoff.wait_first(run)
     e = _READY.get(sport)
     return e if _why_not(srv, sport, e, time.time()) is None else None
@@ -226,9 +227,18 @@ def _start(srv, sport, make, first=False):
     return True
 
 
+def _patience(srv, sport):
+    """How long this pass may let another one finish first: as long as the kept answer is still good with LEAD_S to spare, TURN_MAX_S at
+    most. Not at all when readers have no answer to be served meanwhile."""
+    now, e = time.time(), _READY.get(sport)
+    if _why_not(srv, sport, e, now):
+        return 0.0
+    return min(TURN_MAX_S, max(0.0, _end(srv, e) - LEAD_S - now))
+
+
 def _run(srv, sport, make, token, first=False):
     try:
-        with background_turn.turn(TURN_S):
+        with background_turn.turn(_patience(srv, sport)):
             refresh(srv, sport, make)
     finally:
         if first:                                       # not a refresh: the next one is due by the answer's own age
