@@ -100,6 +100,18 @@ def test_the_board_of_a_moment_ago_has_an_end_too(board, monkeypatch):
     assert wr.answer(SRV, "nba", board["make"]) is not first                             # as it was
 
 
+def test_a_first_pass_that_is_over_at_once_counts_its_reader_too(board, monkeypatch):
+    """The reader looks for the running pass a moment after starting it. Over by then = the admin page missed one "none yet"; two tests
+    of this file failed now and then on GitHub for it."""
+    def at_once(srv, sport, make, first=False):
+        t = threading.Thread(target=wr._run, args=(srv, sport, make, threading.Event(), first))
+        t.start()
+        t.join()
+        return True
+    monkeypatch.setattr(wr, "_start", at_once)
+    assert wr.answer(SRV, "nba", board["make"])["body"] == board["body"] and board["n"] == 1 and wr.WAITED == {"none yet": 1}
+
+
 def test_a_pass_that_fails_is_not_started_by_every_reader(board, monkeypatch):
     first, _ = _end_softly(board, monkeypatch, "price or list ended")
 
