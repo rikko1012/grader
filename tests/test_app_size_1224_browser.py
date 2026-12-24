@@ -3,10 +3,10 @@ shown at. A phone of 402 x 778 lays the page out 536 wide; the finger moves in t
 import pytest
 
 from tests.test_app_feel_1222_browser import APP, CARD, SAFARI, SPY, STATE, WHERE, Finger, one_pixel_is_one_pixel  # noqa: F401
-from tests.test_app_native_1223_browser import webkit  # noqa: F401
+from tests.test_launch_feel_browser import engines  # noqa: F401
 from tests.test_expansion_main_board import expansion  # noqa: F401
 from tests.test_ui_qol_1216_browser import member_flags, ROW  # noqa: F401
-from tests.test_upgrade_browser import browser, env, OWNER  # noqa: F401
+from tests.test_upgrade_browser import env, OWNER  # noqa: F401
 import whop_auth
 
 MORE = '.sc-v3-tabs [data-v3="more"]'
@@ -43,8 +43,8 @@ def opened(engine, env, w=402, h=778, ua=APP, theme="dark"):  # noqa: F811
 
 @pytest.mark.parametrize("w,h,page", [(402, 778, 536), (375, 667, 500), (430, 860, 573), (320, 568, 427)])
 @pytest.mark.parametrize("which", ["chromium", "webkit"])
-def test_the_page_is_a_third_wider_and_nothing_sticks_out(request, env, expansion, which, w, h, page):  # noqa: F811
-    c, p = opened(request.getfixturevalue("browser" if which == "chromium" else "webkit"), env, w, h)
+def test_the_page_is_a_third_wider_and_nothing_sticks_out(engines, env, expansion, which, w, h, page):  # noqa: F811
+    c, p = opened(engines(which), env, w, h)
     try:
         for hash_ in (None, "#/slips?tab=build", "#/ev", "#/picks", "#/games"):
             if hash_:
@@ -59,16 +59,16 @@ def test_the_page_is_a_third_wider_and_nothing_sticks_out(request, env, expansio
         c.close()
 
 
-def test_the_site_keeps_its_own_size(browser, env, expansion):  # noqa: F811
-    c, p = opened(browser, env, ua=SAFARI)
+def test_the_site_keeps_its_own_size(engines, env, expansion):  # noqa: F811
+    c, p = opened(engines("chromium"), env, ua=SAFARI)
     try:
         assert p.evaluate("[document.documentElement.clientWidth, visualViewport.scale]") == [402, 1]
     finally:
         c.close()
 
 
-def test_a_finger_on_the_list_a_sheet_and_a_card(browser, env, expansion):  # noqa: F811
-    c, p = opened(browser, env)
+def test_a_finger_on_the_list_a_sheet_and_a_card(engines, env, expansion):  # noqa: F811
+    c, p = opened(engines("chromium"), env)
     f = Small(c, p)
     try:
         s0 = p.evaluate(STATE)
@@ -106,8 +106,8 @@ def test_a_finger_on_the_list_a_sheet_and_a_card(browser, env, expansion):  # no
 
 
 @pytest.mark.parametrize("which", ["chromium", "webkit"])
-def test_a_field_is_not_taken_for_an_open_keyboard_and_a_keyboard_is(request, env, expansion, which):  # noqa: F811
-    c, p = opened(request.getfixturevalue("browser" if which == "chromium" else "webkit"), env)
+def test_a_field_is_not_taken_for_an_open_keyboard_and_a_keyboard_is(engines, env, expansion, which):  # noqa: F811
+    c, p = opened(engines(which), env)
     try:
         p.locator('.sc-v3-bar [data-v3="search"]').click()
         p.wait_for_function("document.activeElement.id === 'hub-q'")
