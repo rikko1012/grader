@@ -377,7 +377,7 @@ def build(srv, join_url, fetch=True):
     if est:
         cover += f" {_list([m2.LABEL[s] for s in est])} {'show' if len(est) > 1 else 'shows'} {m2.ESTIMATE}, never a letter grade."
     if every:
-        cover = "Every line on the board has a grade, and boards follow each sport’s season."
+        cover = "Every prop on the board has a grade, and boards follow each sport’s season."
     whop = whop_proof()
     w_pill, w_src, w_foot = proof_html(esc, whop, bool(rv)) if whop else ("", "", "")
     if new and w_src:

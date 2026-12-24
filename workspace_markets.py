@@ -431,7 +431,8 @@ def _research_model(g, sport, stat, now, released):
     import payout_modifiers
     first = g["recs"][0]
     event, player, market = first["event"], first["player"], first["market"]
-    for r in g["recs"]:
+    import grade_every                         # std-1: the letter and stake members read beside this chance (none on a side line)
+    for r, now_shown in zip(g["recs"], grade_every.for_slips(sport, g["recs"])):
         offer = r.get("offer") or {}
         seen = wb._ts(offer.get("seen_at"))
         if (not isinstance(offer.get("platform"), str) or not offer["platform"].strip()
@@ -461,10 +462,10 @@ def _research_model(g, sport, stat, now, released):
         if projection is not None and (type(projection) not in (int, float) or not math.isfinite(projection)):
             continue
         value = {"over": over, "under": under, "push": push, "version": sc["model_version"],
-                 "at": stamp, "side": sc["side"], "projection": projection, "grade": sc["grade"],
+                 "at": stamp, "side": sc["side"], "projection": projection, "grade": now_shown["scout"].get("grade"),
                  "source": _label(offer["platform"]), "until": int(seen + 1800) * 1000,
                  "printed": (sc.get("shown") or {}).get("p_side", sc.get("p_side"))}
-        units = sc.get("units")
+        units = now_shown["scout"].get("units")
         if type(units) in (int, float) and 0 < units < 100:
             value["units"] = units
         return value

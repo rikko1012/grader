@@ -617,7 +617,10 @@ def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(
         if r in ("grade", "sharp_disagree") and reserve is not None and rec["sport"] in ("nba", "nfl"):
             try:
                 if exclusion(rec, now, None if feeds is None else feeds.get(rec.get("sport")) or {}, research_ok, relaxed=True) is None:
-                    reserve.append(dict(make_leg(rec, table), reserve=r))
+                    spare = dict(make_leg(rec, table), reserve=r)
+                    if spare["grade"] == "Lean":        # its B or C fell to a Lean because the side pays less (std-1): the build says so
+                        spare["fill"], spare["margin"] = fill_of(spare)
+                    reserve.append(spare)
             except (KeyError, TypeError, AttributeError, ValueError):
                 pass
         if r == "grade" and reserve is not None and rec["sport"] in NEWER_SPORTS:

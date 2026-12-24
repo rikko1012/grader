@@ -357,6 +357,7 @@ def _fact(r):
     p = (shown or s).get("p_side")
     f = {"t": (r.get("offer") or {}).get("seen_at"), "sd": s.get("side"), "g": s.get("grade"),
          "h": ((s.get("hold") or {}).get("short") or (s.get("hold") or {}).get("label")) if s.get("hold") else None,
+         "st": True if s.get("hold") and s.get("std") else None,        # std-1: "h" names the standard line's grade, not a missing one
          # a held or sideless row (cap-3, dfs-1's payout hold, price age, view only) prints no chance on its tab: none is sent
          "p": None if s.get("chance_withheld") or s.get("hold") or not s.get("side") or not _num_any(p) else round(float(p), 4)}
     return {k: v for k, v in f.items() if v is not None}
@@ -445,7 +446,10 @@ def best_lines(srv, sport, recs, s, now):
                     continue                             # the same book and line as a board row (a FanDuel row): counted once
                 add(pk, offers)
     facts = {}
-    for r, comparable, kind, price_label in _extra_records(srv, sport):
+    extra = _extra_records(srv, sport)
+    import grade_every                                       # std-1: no letter on a side line, a lower one where the side pays less
+    shown = grade_every.for_slips(sport, [r for rs in rows_of.values() for r in rs] + [x[0] for x in extra])
+    for r, (_raw, comparable, kind, price_label) in zip(shown[len(shown) - len(extra):], extra):
         if _started(r, now):
             continue
         o = r.get("offer") or {}

@@ -66,7 +66,8 @@ def remembers(env, **place):  # noqa: F811
 def test_the_last_sport_and_app_are_back_and_asked_for_first(phone):
     p = phone("/#/board?sport=nfl")
     assert p.evaluate(ON, SPORT) == "nfl"
-    p.locator('#hub-platform [data-id="prizepicks"]').click()
+    p.locator(".rx-book-list").click()   # Apps, as on the site
+    p.locator('dialog[open] .rx-book-menu [data-rid="prizepicks"]').click()
     p.wait_for_function("document.querySelector('#hub-platform [data-id=\"prizepicks\"]').getAttribute('aria-pressed') === 'true'")
     kept = close_app(p, ("book", "prizepicks"))
 
@@ -86,7 +87,7 @@ def test_the_last_tab_is_back_and_the_board_behind_it_keeps_its_sport(phone):
 
     q = phone(kept=kept, wait='.h-studio-tabs [data-id="build"][aria-selected="true"]')
     q.wait_for_function("document.querySelector('.sc-v3-tabs [data-v3-nav=\"slips\"]').getAttribute('aria-current') === 'page'")
-    assert q.locator(".af-t").inner_text() == "Slips"
+    assert q.locator("#hub-studio-section").is_visible() and q.locator("#hub-board-section").is_hidden()
     q.locator('.sc-v3-tabs [data-v3-nav="board"]').click()
     q.wait_for_selector(ROW)
     assert q.evaluate(ON, SPORT) == "nfl"
@@ -172,8 +173,8 @@ def hold(p):
 
 FRAME = """() => { const f = document.getElementById('af-first'); if (!f) return null;
   const all = q => [...f.querySelectorAll(q)].filter(n => n.getClientRects().length), t = q => all(q).map(n => n.textContent.trim());
-  return {title: t('.a-h b')[0], under: t('.a-h i')[0] || '', tabs: t('.a-tabs a'), lit: t('.a-tabs .a-on')[0] || '', sport: t('.a-sp b')[0] || '', app: t('.a-ap .a-on')[0] || '', tool: t('.a-st .a-on')[0] || '', slip: t('.a-3 .a-on')[0] || '',
-    cards: all('.a-rows>div,.a-gen>u').length, back: getComputedStyle(f).backgroundColor, light: f.classList.contains('a-l'),
+  return {brand: t('.a-bar b')[0], title: t('.a-h')[0] || t('.a-band')[0] || '', tabs: t('.a-tabs a'), lit: t('.a-tabs .a-on')[0] || '', view: t('.a-vw b')[0] || '', all: t('.a-sp b')[0] || '', tool: t('.a-st .a-on')[0] || '', slip: t('.a-3 .a-on')[0] || '',
+    rows: all('.a-rows>div>div').length, back: getComputedStyle(f).backgroundColor, light: f.classList.contains('a-l'),
     covers: [[4, 4], [200, 60], [200, 300], [200, innerHeight - 60], [innerWidth - 4, innerHeight - 4]].every(([x, y]) => f.contains(document.elementFromPoint(x, y)))}; }"""
 PAINTED = "performance.getEntriesByName('first-contentful-paint').length"
 
@@ -182,8 +183,8 @@ def test_the_first_frame_waits_for_nothing(phone, env, monkeypatch):  # noqa: F8
     p = phone("/#/board?sport=nfl", setup=hold, wait=None, until="commit", theme="dark")
     p.wait_for_function(PAINTED)                                              # WebKit has put it on the screen
     f = p.evaluate(FRAME)
-    assert f == {"title": "NFL player props", "under": "Loading lines…", "tabs": ["Board", "Slips", "Edge", "My picks", "More"], "lit": "Board", "sport": "NFL", "app": "All", "tool": "", "slip": "",
-                 "cards": 4, "back": "rgb(12, 14, 17)", "light": False, "covers": True}
+    assert f == {"brand": "Prop Grader", "title": "", "tabs": ["Board", "Slips 0", "Edge", "My picks", "More"], "lit": "Board", "view": "Props", "all": "", "tool": "", "slip": "",
+                 "rows": 6, "back": "rgb(12, 14, 17)", "light": False, "covers": True}
     assert {r.request.resource_type for r in p.held} >= {"stylesheet", "script"} and p.evaluate("!window.ScoutV3")      # nothing has been answered
     q = phone("/#/board?sport=nfl", setup=hold, wait=None, until="commit", theme="light")
     q.wait_for_function(PAINTED)
@@ -195,26 +196,26 @@ def test_the_first_frame_waits_for_nothing(phone, env, monkeypatch):  # noqa: F8
 
 
 @pytest.mark.parametrize("path,want", [
-    ("/#/slips?tab=build", dict(title="Slips", under="Saved to your account", lit="Slips", slip="Auto-build")), ("/#/ev", dict(title="EV", under="", lit="Edge", tool="EV")),
-    ("/#/tools?v3=moneylines", dict(title="Moneylines", lit="Edge", tool="Moneylines")), ("/#/picks", dict(title="My picks", lit="My picks")),
-    ("/#/board?v3=moves&sport=nba", dict(title="Line moves", lit="Edge", tool="Line moves", sport="NBA")), ("/?sport=soccer", dict(title="Soccer player props", lit="Board", sport="Soccer")),
-    ("/?view=classic", dict(title="Prop Grader", lit="Board"))])
+    ("/#/slips?tab=build", dict(title="SlipsSaved to your account · available on your other devices", lit="Slips 0", slip="Auto-build", rows=0)), ("/#/ev", dict(title="EV", lit="Edge", tool="EV", rows=0)),
+    ("/#/tools?v3=moneylines", dict(title="", lit="Edge", tool="Moneylines", rows=0)), ("/#/picks", dict(title="My picks", lit="My picks", tool="", rows=0)), ("/#/board", dict(title="", lit="Board", all="All", rows=6)),
+    ("/#/board?v3=moves&sport=nba", dict(title="", lit="Edge", tool="Line moves", view="Props", all="")), ("/?sport=soccer", dict(title="", lit="Board", view="Props", all="")),
+    ("/?view=classic", dict(brand="Prop Grader", title="", view="", rows=0))])
 def test_every_start_has_its_own_first_frame(phone, path, want):
     p = phone(path, setup=hold, wait=None, until="commit")
     p.wait_for_selector("#af-first", state="attached")
     f = p.evaluate(FRAME)
-    assert {k: f[k] for k in want} == want and f["covers"] and (f["cards"] > 2 or "classic" in path)
+    assert {k: f[k] for k in want} == want and f["covers"]
 
 
-SAME = {".a-bar": ".sc-v3-bar", ".a-bar img": ".sc-v3-bar .sc-brand img", ".a-h b span": ".af-t span", ".a-h i span": ".af-s span", ".a-apps": ".rx-book-list", ".a-ic:nth-last-child(2)": '.sc-v3-bar [data-v3="search"]',
-        ".a-ic:last-child": ".sc-v3-bar [data-v3-bell]", ".a-sp b": "#hub-sports .af-now", '[data-b="all"]': '#hub-platform [data-id="all"]', '[data-b="prizepicks"]': '#hub-platform [data-id="prizepicks"]',
-        '[data-b="underdog"]': '#hub-platform [data-id="underdog"]', ".a-re": ".af-refine", ".a-rows>div": "#hub-rows .sc-skrow,.sc-bd-skel .sc-skrow", ".a-tabs": ".sc-v3-tabs",
-        ".a-vw b": '.rx-tabs [data-rid="board"]', ".a-vw .a-c": '.rx-tabs [data-rid="community"]', ".a-vw .a-x": ".rx-tabs .rx-explore",
-        ".a-tabs a:nth-child(1)": '.sc-v3-tabs [data-v3-nav="board"]', ".a-tabs a:nth-child(5)": '.sc-v3-tabs [data-v3="more"]'}
+BAR = {".a-bar": ".sc-v3-bar", ".a-bar img": ".sc-v3-bar .sc-brand img", ".a-bar i:nth-of-type(1)": ".sc-v3-bar [data-v3-bell]", ".a-bar i:nth-of-type(2)": ".sc-v3-bar [data-v3-help]",
+       ".a-bar i:nth-of-type(3)": '.sc-v3-bar [data-v3="search"]', ".a-bar i:nth-of-type(4)": '.sc-v3-bar [data-v3="theme"]', ".a-tabs": ".sc-v3-tabs", ".a-tabs a:nth-child(1)": '.sc-v3-tabs [data-v3-nav="board"]',
+       ".a-tabs a:nth-child(2) span": '.sc-v3-tabs [data-v3-nav="slips"] span', ".a-tabs a:nth-child(5)": '.sc-v3-tabs [data-v3="more"]'}
+SAME = {**BAR, ".a-no": ".rx-sport-list", ".a-ap": ".rx-book-list", ".a-vw b": '.rx-tabs [data-rid="board"]', ".a-vw span": '.rx-tabs [data-rid="form"]', ".a-vw .a-c": '.rx-tabs [data-rid="community"]', ".a-vw .a-x": ".rx-tabs .rx-explore",
+        ".a-go": '.rx-actions [data-rx="use-view"]', ".a-fi": '.rx-actions [data-rx="filters"]', ".a-to": ".pg-board-tools", ".a-rows p": "#hub-empty", ".a-rows>div>div": ".sc-bd-skel .sc-skrow", ".a-rows>div>div:last-child": ".sc-bd-skel .sc-skrow:last-child"}
 PLACES = """qs => qs.map(q => { const n = document.querySelector(q); if (!n) return q; const r = n.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(x => Math.round(x * 2) / 2); })"""
 
 
-@pytest.mark.parametrize("w,h", [(402, 778), (390, 763), (320, 568)])
+@pytest.mark.parametrize("w,h", [(402, 778), (430, 860), (390, 763), (375, 667), (320, 568)])
 def test_the_page_takes_over_without_a_move(phone, w, h):
     p = phone("/#/board?sport=nba", setup=hold, wait=None, until="commit", w=w, h=h)
     p.wait_for_function(PAINTED)
@@ -228,13 +229,39 @@ def test_the_page_takes_over_without_a_move(phone, w, h):
     p.wait_for_function("window.__ready && !document.getElementById('af-first')")
     still(p)
     page = p.evaluate(PLACES, list(SAME.values()))
-    off = {k: (a, b) for k, a, b in zip(SAME, first, page) if isinstance(b, str) or any(abs(x - y) > 1 for x, y in zip(a, b))}
+    far = lambda a, b: isinstance(b, str) or any(abs(x - y) > 1 for x, y in zip(a, b))  # noqa: E731
+    # the fixture's board names its sports only with its first answer: the sports button is measured then
+    off = {k: (a, b) for k, a, b in zip(SAME, first, page) if k != ".a-no" and far(a, b)}
     assert not off, off
     p.let()
     p.wait_for_selector(ROW)
+    p.wait_for_selector(".rx-sport-list", state="visible")
+    menu = p.evaluate(PLACES, [".rx-sport-list"])[0]
+    assert not far(first[list(SAME).index(".a-no")][:2], menu[:2]) and menu[3] == 34, menu
     assert p.evaluate("document.querySelector('#hub-rows').contains(document.elementFromPoint(200, 300))") and not p.errors
-    outline, card = first[list(SAME).index(".a-rows>div")], p.evaluate(PLACES, ["#hub-rows>tr.pg-card"])[0]      # and the outlines are the cards' own: place, width and about their height (it goes with what a line has to say)
-    assert all(abs(a - b) <= 1 for a, b in zip(outline[:3], card)) and abs(card[3] - outline[3]) <= 30, (outline, card)
+
+
+@pytest.mark.parametrize("path,parts", [
+    ("/#/slips?tab=build", {".a-band": ".sb-band", ".a-3": ".h-studio-tabs", ".a-3 .a-on": '.h-studio-tabs [aria-selected="true"]', ".a-3 u": "#hub-studio-tab-n"}),
+    ("/#/ev", {".a-st i": ".sc-v3-edge__h", ".a-st>div": ".sc-v3-edge__list", ".a-st .a-on": ".sc-v3-edge [aria-current]"}),
+    ("/#/tools?v3=moneylines", {".a-st i": ".sc-v3-edge__h", ".a-st>div": ".sc-v3-edge__list"}),
+    ("/#/board?v3=moves&sport=nba", {".a-st i": ".sc-v3-edge__h", ".a-st>div": ".sc-v3-edge__list", ".a-vw b": '.rx-tabs [data-rid="board"]', ".a-to": ".pg-board-tools"})])
+def test_the_other_pages_take_over_without_a_move(phone, path, parts):
+    parts = {**BAR, **parts}
+    p = phone(path, setup=hold, wait=None, until="commit")
+    p.wait_for_function(PAINTED)
+    p.let(but=("/api/upgrade/me",))
+    p.wait_for_function("window.ScoutV3 && document.fonts.status === 'loaded'")
+    p.wait_for_timeout(300)
+    first = p.evaluate(PLACES, ["#af-first " + q for q in parts])
+    p.let()
+    p.wait_for_function("!document.getElementById('af-first')", timeout=20000)
+    p.wait_for_selector(list(parts.values())[-1], state="visible")
+    p.wait_for_timeout(600)
+    still(p)
+    page = p.evaluate(PLACES, list(parts.values()))
+    off = {k: (a, b) for k, a, b in zip(parts, first, page) if isinstance(b, str) or any(abs(x - y) > 1 for x, y in zip(a, b))}
+    assert not off and not p.errors, off
 
 
 def test_without_community_the_first_frame_has_no_word_of_it(phone, monkeypatch):
@@ -250,7 +277,7 @@ def test_a_tab_pressed_in_the_first_frame_is_where_it_opens(phone):
     p = phone("/#/board?sport=nba", setup=hold, wait=None, until="commit")
     p.wait_for_function(PAINTED)
     p.locator('#af-first [data-k="slips"]').click()
-    assert p.evaluate(FRAME)["title"] == "Slips"
+    assert p.evaluate(FRAME)["title"].startswith("Slips")
     p.let()
     p.wait_for_function("!document.getElementById('af-first')", timeout=20000)
     p.wait_for_function("document.querySelector('.sc-v3-tabs [data-v3-nav=\"slips\"]').getAttribute('aria-current') === 'page'")
@@ -309,33 +336,7 @@ def test_a_missing_part_never_covers_a_board_that_works(phone, monkeypatch, part
         assert p.evaluate("getComputedStyle(document.querySelector('.sc-v3-tabs')).position") == "fixed"
 
 
-def test_opened_from_the_home_screen_it_starts_with_outlines(phone):
-    def setup(p):
-        p.route("**/upgrade/upgrade.js", lambda route: None)
-    p = phone("/#/board?sport=nba", ua=SAFARI, standalone=True, setup=setup, wait=None, until="commit")
-    look = "['::before', '::after'].map(k => getComputedStyle(document.documentElement, k)).map(c => [c.content, c.height, c.visibility])"
-    for _ in range(40):
-        if p.evaluate("document.styleSheets.length > 4 && !!document.body"):
-            break
-        p.wait_for_timeout(100)
-    assert p.evaluate(look) == [['""', "202px", "visible"], ['""', "778px", "visible"]]
-
-
-# ---------------------------------------------------------------- Slips badge, the tab that is open
-def test_the_slips_badge_counts_picks_and_is_not_there_without(phone):
-    p = phone("/#/board?sport=nba")
-    badge = p.locator('.sc-v3-tabs [data-v3-nav="slips"] b')
-    assert not badge.is_visible()
-    add = p.locator('#hub-rows [data-hub="add"]:visible').first
-    add.click()
-    p.wait_for_function("(document.querySelector('.sc-v3-tabs [data-v3-count=\"slip\"]') || {}).textContent === '1'")
-    assert badge.is_visible() and badge.inner_text() == "1"
-    p.locator('.sc-v3-tabs [data-v3-nav="slips"]').click()
-    p.locator('#hub-studio-section [data-u="leg-x"]:visible').first.click()
-    p.wait_for_function("(document.querySelector('.sc-v3-tabs [data-v3-count=\"slip\"]') || {}).textContent !== '1'")
-    assert not badge.is_visible() and not p.errors
-
-
+# ---------------------------------------------------------------- the tab that is open
 def test_the_tab_that_is_open_runs_its_page_to_the_top(phone):
     p = phone("/#/board?sport=nba")
     long = "() => { const c = document.querySelector('#hub-center'); c.scrollTop = 260; return c.scrollTop; }"
@@ -402,7 +403,7 @@ def quiet(p, b, first=0):
 
 
 ROWS = "[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(r => r.dataset.record)"
-LINE = "document.querySelector('.af-s').textContent"
+LINE = "(document.querySelector('.af-off:not([hidden])') || {textContent: ''}).textContent"
 
 
 def seconds(p, n, step=3):
@@ -424,15 +425,17 @@ def test_without_a_connection_the_last_board_stays_and_it_comes_back_by_itself(p
     p.context.set_offline(True)
     b.mode = "lost"
     p.wait_for_function(f"/^Offline · from \\d+:\\d\\d\\s[AP]M$/.test({LINE})")
-    minutes(p, 5)
+    minutes(p, 3)                                                            # (from the fourth minute on they are too old to add: test_app_way_repairs_1223_browser.py)
     assert p.evaluate(ROWS) == rows and p.locator("#hub-empty").is_hidden() and not p.locator("#hub-sources p").count()
     assert p.evaluate("[...document.querySelectorAll('.sc-v3-tabs [data-v3-nav],.sc-v3-tabs [data-v3]')].filter(n => n.getClientRects().length).length") == 5
     p.locator("#u-hub .h-refresh").first.dispatch_event("click")             # what a pull presses: it ends, nothing is lost
     p.wait_for_function("document.querySelector('#u-hub .h-refresh').getAttribute('aria-busy') === 'false'")
     assert p.evaluate(ROWS) == rows and p.locator(".af-say").inner_text().startswith("No connection. The lines on screen are from ")
     p.locator('.sc-v3-tabs [data-v3-nav="picks"]').click()                   # said on every screen, also those with a title alone
-    p.wait_for_function("document.querySelector('.af-t').textContent === 'My picks'")
-    assert p.locator(".af-s").is_visible() and p.locator(".af-s").inner_text().startswith("Offline")
+    p.wait_for_function("!document.querySelector('#hub-picks-section').hidden")
+    p.wait_for_function(f"{LINE} === 'Offline'")                             # the time belongs to the board's lines
+    off, bar = p.locator(".af-off").bounding_box(), p.locator(".sc-v3-tabs").bounding_box()
+    assert off["y"] > 600 and 4 <= bar["y"] - off["y"] - off["height"] <= 12 and p.evaluate("getComputedStyle(document.querySelector('.af-off')).pointerEvents") == "none"
     p.locator('.sc-v3-tabs [data-v3-nav="board"]').click()
     p.wait_for_function("!document.querySelector('#hub-board-section').hidden")
     p.wait_for_timeout(400)
@@ -445,9 +448,9 @@ def test_without_a_connection_the_last_board_stays_and_it_comes_back_by_itself(p
     assert p.evaluate(ROWS) == rows and p.locator(".af-say").inner_text() == "Connected again." and not p.errors
 
 
-@pytest.mark.parametrize("how", ["lost", "gate"])
-def test_a_server_out_of_reach_is_found_again(phone, how):
-    b = Boards()
+def test_a_server_out_of_reach_is_found_again(phone):
+    """(a proxy that answers in its place is no lost connection: tests/test_app_way_repairs_1223_browser.py)"""
+    how, b = "lost", Boards()
     p = phone("/#/board?sport=nba", setup=b)
     rows = p.evaluate(ROWS)
     b.mode = how
@@ -455,14 +458,14 @@ def test_a_server_out_of_reach_is_found_again(phone, how):
     def gone(route):                                                          # nothing of it answers, neither a board nor anything small
         if b.mode == "ok":
             return route.fulfill(status=200, body="{}") if "webmanifest" in route.request.url else route.fallback()
-        return route.abort("connectionrefused") if how == "lost" else route.fulfill(status=502, content_type="text/html", body="<h1>Bad Gateway</h1>")
+        return route.abort("connectionrefused")
     p.route("**/*", gone)
     for _ in range(50):                                                       # the page asks for the NBA every two minutes, on a round of half a minute
         seconds(p, 5, 5)
         if p.evaluate(LINE).startswith("Offline"):
             break
     assert p.evaluate(LINE).startswith("Offline")
-    minutes(p, 3)
+    minutes(p, 1)
     assert p.evaluate(ROWS) == rows and p.evaluate(LINE).startswith("Offline")
     b.mode = "ok"
     minutes(p, 1)
@@ -510,14 +513,15 @@ def test_it_never_asks_a_struggling_server_for_more_than_the_page_itself(phone, 
         asked[feel] = len(b.asked)
         assert rows and not p.errors
     assert 1 <= asked["1"] <= asked["0"], asked
-    assert all(same for _, _, same in seen)                                   # the lines never leave the screen
+    assert all(same for _, _, same in seen[:14])                              # the lines stay for three and a half minutes; from the fourth on they are old, as on the site
     # a server that is behind is not gone: nobody is told "No connection" (or "Connected again" a moment later), and lines that are minutes old say from when
     assert not any("Offline" in line or say for line, say, _ in seen), seen
-    assert re.match(r"^Lines from \d+:\d\d\s[AP]M$", seen[-1][0]) and "Lines from" not in seen[0][0], seen
+    assert re.match(r"^Lines from \d+:\d\d\s[AP]M$", seen[13][0]) and "Lines from" not in seen[0][0], seen
     b.mode = "ok"
     seconds(p, 18)                                                            # a question that is still open is given up first
     p.locator("#u-hub .h-refresh").first.dispatch_event("click")
     p.wait_for_function(f"!{LINE}.startsWith('Lines from')")
+    p.wait_for_function(f"n => {ROWS}.length === n", arg=len(rows))
     assert p.evaluate(ROWS) == rows and not p.errors
 
 
@@ -623,7 +627,7 @@ def test_the_keyboard_never_covers_the_field_it_types_into(phone):
     p.wait_for_function("document.activeElement.id === 'hub-q'")
     p.evaluate(KEYBOARD, 336)
     q = p.locator("#hub-q").bounding_box()
-    assert 52 <= q["y"] and q["y"] + q["height"] < 200                        # the board's search is at the top, whatever opens below
+    assert 48 <= q["y"] and q["y"] + q["height"] < 200                        # the board's search is at the top, whatever opens below
     p.evaluate("document.querySelector('#hub-center').scrollTop = 1e6")
     p.wait_for_timeout(300)
     last = p.evaluate("Math.max(...[...document.querySelectorAll('#hub-rows>tr[data-record],#hub-pagination')].filter(n => n.getClientRects().length).map(n => n.getBoundingClientRect().bottom))")

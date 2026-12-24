@@ -92,7 +92,8 @@ SWITCHES = (
     Switch("SCOUT_WB_ALERTS", _W, "New-board notices in the bell."),
     # ---- grading
     Switch("SCOUT_ROLE_WEEK", _W, "CS2: this week's HLTV weapon page can change a player's role between AWPer and rifler (rr-1205)."),
-    Switch("SCOUT_GRADE_EVERY", _W, "Every line on the board carries a grade and a stake (ap-1); off = the models' own letters only."),
+    Switch("SCOUT_GRADE_EVERY", _BOTH, "Every line on the board carries a grade and a stake (ap-1); off = the models' own letters only. On the sports "
+           "service it only lets std-1 mark the classic NBA / NFL pages' quotes (sports/std_lines.py)."),
     Switch("LOL_LPF3", _W, "LoL assists: newer model file (lpf-3); off = lpf-2 and its file."),
     Switch("NBA_ASSISTS_CAL2", _BOTH, "NBA assists: shown chance pulled toward 50% (ac-2)."),
     Switch("SCOUT_TENNIS_SIDES", _S, "Tennis singles: the side and chance are the average of the live model and the joint model "

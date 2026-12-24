@@ -50,6 +50,7 @@ from pathlib import Path
 from . import (availability, board_keep, board_read, board_view, cache, capabilities, config, context_reconcile, fair, flags, forecast_detail, game_lines,
                grade_rules, identity, market_view, markets, role_display, scout_chance, store)
 from offer_contracts.projection_hold import initial_reason
+from . import std_lines
 from .names import team_abbr
 from . import started_games
 from .model import sm3_residual
@@ -1461,6 +1462,7 @@ def build(con, league, now=None, base=None, history=True, results=True, began=No
                 r["sm3"] = sm3
             log = guard_row(league, r, forecasts, vrows.get(r["key"]) if history else None, now, avail=av, opens=opens,
                             counts=ue_counts)
+            std_lines.stamp(league, r["quotes"] + r["kalshi"] + r["alternates"], compact_quote)
             if events[r["event_id"]][1].start_utc > now:      # the admin log lists games still on the board
                 sanity_log.extend(log)
         wh_all.update(grade_rules.withheld_of(rows))     # cw-1204b: every marked record id, alternates included
@@ -1640,6 +1642,8 @@ def compact_quote(q):
         out["sc"] = 1
     if q.get("x"):
         out["x"] = q["x"]
+    if q.get("std"):                                     # std-1: std_lines.stamp (the classic pages print it, the main board has its own)
+        out["std"] = q["std"]
     if q.get("cal"):                                     # cal-mi-1 displayed chance (raw sm-1 chance in ca.raw)
         out["ca"] = q["cal"]
     if o.get("price_format") == "decimal" or u.get("price_format") == "decimal":    # a book's own decimal prices
