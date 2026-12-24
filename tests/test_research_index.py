@@ -301,7 +301,7 @@ def test_ordinary_service_uses_independent_backoff_and_sanitized_payload(monkeyp
 
 
 def _kept(sport="nba", at=None):
-    return json.dumps({"sport": sport, "at": NOW - 3600 if at is None else at, "players": [["p"]], "defense": [], "labels": {}}).encode()
+    return json.dumps({"sport": sport, "at": NOW - 3600 if at is None else at, "players": [["p"]], "defense": [], "labels": {}}, separators=(",", ":")).encode()
 
 
 def test_a_restart_shows_the_last_index_at_once(monkeypatch, tmp_path):
@@ -315,6 +315,16 @@ def test_a_restart_shows_the_last_index_at_once(monkeypatch, tmp_path):
     assert ri.snapshot("nba", NOW) == _kept()
     assert all(json.loads(ri.snapshot(sp, NOW))["at"] is None for sp in ("nfl", "soccer", "cs2", "nhl"))
     assert not list(tmp_path.rglob("*.tmp"))
+
+
+def test_the_saved_index_is_read_from_the_real_wire_format(monkeypatch, tmp_path):
+    """_restore reads only the head of pack()'s own bytes: a change of their order must fail here, not on the live site"""
+    monkeypatch.setenv("CS2_DATA_DIR", str(tmp_path))
+    blob = research.pack({"sport": "nba", "at": NOW - 60, "source": "ESPN", "days": 120, "unit": "game", "labels": {}, "min_games": research.MIN_GAMES,
+                          "min_teams": research.MIN_TEAMS, "players": [], "defense": []})
+    ri._save("nba", blob)
+    monkeypatch.setattr(ri, "_KEPT", None)
+    assert ri.snapshot("nba", NOW) == blob
 
 
 def test_a_newer_build_wins_over_the_saved_index_and_the_switch_keeps_nothing(monkeypatch, tmp_path):

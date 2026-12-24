@@ -29,6 +29,7 @@ _REFRESH = threading.Lock()
 _RUN = threading.Lock()
 _WORK = threading.BoundedSemaphore(1)
 _KEEP = threading.Lock()
+_HEAD = re.compile(rb'\{"sport":"([a-z0-9]+)","at":([0-9.]+),')
 _KEPT = None        # the folder whose saved answers this process has read
 
 
@@ -370,11 +371,11 @@ def _restore(now):
                 if sport in _LOADED or not path.is_file() or path.stat().st_size > min(_MAX_BYTES, _CACHE_BYTES - used):
                     continue
                 blob = path.read_bytes()
-                doc = json.loads(blob)
-                at = doc.get("at")
-                if doc.get("sport") == sport and doc.get("players") and type(at) in (int, float) and 0 <= now - at < _MAX_AGE:
-                    used += len(_LOADED.setdefault(sport, (at, blob))[1])
-            except (OSError, ValueError, AttributeError):
+                # pack() writes sport and time first, and a file is only ever swapped in whole: nothing is parsed while a member waits
+                head = _HEAD.match(blob)
+                if head and head[1].decode() == sport and blob.endswith(b"}") and 0 <= now - float(head[2]) < _MAX_AGE:
+                    used += len(_LOADED.setdefault(sport, (float(head[2]), blob))[1])
+            except (OSError, ValueError):
                 continue
         _KEPT = folder
 
