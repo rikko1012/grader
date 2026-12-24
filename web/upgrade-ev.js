@@ -511,7 +511,7 @@ function paintBox() {
   if (nextKey !== pageKey) { pageKey = nextKey; marketPage = modelPage = 0; }
   marketPage = Math.min(marketPage, Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1));
   modelPage = Math.min(modelPage, Math.max(0, Math.ceil(model.length / PAGE_SIZE) - 1));
-  const sportOpts = [['all', 'All sports'], ...d.sports.map(s => [s, C.SPORTS[s] || s])];
+  const sportOpts = [['all', 'All sports'], ...(C.sportOrder ? C.sportOrder(d.sports) : d.sports).map(s => [s, C.SPORTS[s] || s])];
   const banner = d.hidden && d.hidden.text ? `<p class="ev-banner" role="status">${esc(d.hidden.text)} Old, one-sided or wide prices never set a chance.</p>` : '';
   box.innerHTML = head()
     + `<div class="ev-apps" role="group" aria-label="App">${(d.apps || [d.app]).map(a => `<button data-ev="app" data-id="${a}" aria-pressed="${d.app === a}">${a === 'prizepicks' ? 'PrizePicks' : 'Underdog'} <span class="ev-chip">${d.plays[a] || 0} beat the entry</span></button>`).join('')}</div>`
@@ -648,11 +648,11 @@ function onClick(e) {
   }
   if (a === 'clearall') { S.notice = ''; const keepEv = S.f.evOnly; Object.assign(S.p, DEF_P()); S.f = Object.assign(DEF_F(), {evOnly: keepEv}); return fetchDoc(); }
   if (a === 'save') {
-    const m = box.querySelector('#ev-saved');
+    const m = box.querySelector('#ev-saved'), IN_APP = document.documentElement.hasAttribute('data-app-feel');
     if (S.loading || JSON.stringify(S.p) !== JSON.stringify(S.docP)) { if (m) m.textContent = 'Wait for the prices to load, then save.'; return; }
     if (filtersHideAll(S.doc)) { if (m) m.textContent = 'This view shows no legs right now, so it was not saved.'; return; }
     let ok = true; try { localStorage.setItem(KEY, JSON.stringify({v: VIEW_V, p: S.p, f: S.f})); } catch (err) { ok = false; }
-    if (m) m.textContent = ok ? 'Saved in this browser.' : 'This browser does not allow saving.'; return;
+    if (m) m.textContent = ok ? (IN_APP ? 'Saved on this phone.' : 'Saved in this browser.') : IN_APP ? 'It could not be saved on this phone.' : 'This browser does not allow saving.'; return;
   }
   if (a === 'reset') {
     try { localStorage.removeItem(KEY); } catch (err) { /* storage blocked */ }
