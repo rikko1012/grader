@@ -1790,6 +1790,8 @@
    }
    document.addEventListener('visibilitychange',refreshQuotes);
    setInterval(refreshQuotes,15000);
+   // launch-1225: the player card reads the board card's own facts (opponent allows, place in the match, win) through this
+   if(W.ScoutV3)W.ScoutV3.matchFacts=card;
    return {matches,prepare,sorted,paint,home,sport,route,clear,resetOrder,exchange,bookLogo,clean:M.clean,resetUI:removeExtras,active:()=>active,
      snapshot:()=>M.clean(f),restore:x=>{update(x);page=0;},apps:()=>({order,hide,density,inlineLook}),desktopTile,
      tileLabel:()=>inlineLook==='none'?'':'<span class="rx-inline-title">'+(inlineLook==='form'?'Recent form':'Lines · Start')+'</span>',
