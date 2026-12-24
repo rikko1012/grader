@@ -386,20 +386,30 @@ def _read_specs(con, specs):
     return out
 
 
-# Headshot counts stand on HLTV's map-stats page only, and that page can stay shut while match pages still open (since Dec 21, 2026).
+# The map-stats page can stay shut while match pages still open (since Dec 21, 2026).
 # So: played maps whose match page has been on file for more than a day and which still have no headshot count. A day without matches
 # leaves nothing waiting. Measured Dec 24, 2026: over the 3,000 maps from Oct 29 to Dec 21 not one waited a day (99% came within 7 minutes).
-# Match ids are not in the order of play, hence the 2,000 rows (7 ms, by index).
+# Match IDs are not in the order of play, hence the 2,000 rows. Check every recorded player on each map.
 HS_FLAG = "SCOUT_WATCH_HEADSHOTS"
 HS_WAIT_H = 24
 HS_LOOK, HS_WRONG = 3, 10
 HS_ROWS = 2000
 HS_SQL = f"""SELECT count(*), min(t.seen) FROM (
-  SELECT mm.mapstatsid, COALESCE(rp.earliest_known_at, rp.fetched_at) AS seen
-  FROM match_maps mm JOIN raw_pages rp ON rp.matchid = mm.matchid
-  WHERE mm.mapstatsid IS NOT NULL ORDER BY mm.matchid DESC LIMIT {HS_ROWS}) t
+  SELECT mm.matchid, mm.mapid, mm.number, mm.mapstatsid,
+         COALESCE(rp.earliest_known_at, rp.fetched_at, sq.found_at, mo.date::timestamptz) AS seen
+  FROM match_maps mm JOIN match_overview mo ON mo.matchid=mm.matchid
+  LEFT JOIN raw_pages rp ON rp.matchid = mm.matchid
+  LEFT JOIN scrape_queue sq ON sq.matchid = mm.matchid
+  WHERE mm.mapstatsid IS NOT NULL OR mo.source='cito' ORDER BY mm.matchid DESC LIMIT {HS_ROWS}) t
 WHERE t.seen < now() - interval '{HS_WAIT_H} hours'
-  AND NOT EXISTS (SELECT 1 FROM map_headshots h WHERE h.mapstatsid = t.mapstatsid)"""
+  AND NOT (SELECT count(*) > 0 AND bool_and(
+             CASE WHEN h.playerid IS NOT NULL THEN h.k=ps.k AND h.hs BETWEEN 0 AND ps.k
+                  ELSE f.hs IS NOT NULL END IS TRUE)
+           FROM player_stats ps
+           LEFT JOIN map_headshots h ON h.mapstatsid=t.mapstatsid AND h.matchid=t.matchid AND h.playerid=ps.playerid
+           LEFT JOIN feed_map_hs f ON f.matchid=t.matchid AND f.mapid=t.mapid AND f.number=t.number
+             AND f.playerid=ps.playerid AND f.teamid=ps.teamid AND f.k=ps.k AND f.hs BETWEEN 0 AND ps.k
+           WHERE ps.matchid=t.matchid AND ps.mapid=t.mapid AND ps.sideid=0)"""
 
 
 def headshots_on(env=None):
@@ -431,7 +441,7 @@ def read_hltv_watermarks(con):
 
 def headshots_check(got, on=True):
     """got: {"waiting", "since"} | {"error"} | None (the database was not read)."""
-    src = "public.match_maps without public.map_headshots"
+    src = "Maps with missing or conflicting headshot counts"
     if not on or not headshots_on():
         return dict(state="ok", enabled=False, source=src)
     if not got or got.get("error"):
