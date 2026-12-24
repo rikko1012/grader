@@ -86,7 +86,7 @@ def test_priorities_are_one_visit_only(phone):
     assert sport_ids[:3] == ["all", "nba", "nfl"]
     assert {"cs2", "lol"} <= set(sport_ids)
     assert p.locator(APPS + "[data-id=all]").get_attribute("aria-pressed") == "true"
-    ids = p.locator(APPS + "[data-id]").evaluate_all("buttons=>buttons.map(b=>b.dataset.id)")            # the row itself stands behind Apps, as on the site
+    ids = p.locator(APPS + "[data-id]").evaluate_all("buttons=>buttons.sort((a,b)=>a.style.order-b.style.order).map(b=>b.dataset.id)")            # the row itself stands behind Apps, as on the site
     assert ids.index("underdog") < ids.index("prizepicks")
     shot(p, "320-board")
     p.locator(".rx-sport-list").click()
