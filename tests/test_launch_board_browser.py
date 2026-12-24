@@ -175,6 +175,7 @@ def test_open_in_my_slip_lands_on_the_first_pick(phone, nba, w, h):
     build(p)
     p.evaluate("[...document.querySelectorAll('#hub-generated [data-hub=use-generated]')].pop().scrollIntoView({block: 'center'})")
     still(p, 300)
+    card = p.evaluate("[...[...document.querySelectorAll('#hub-generated .h-generated-card')].pop().querySelectorAll('li')].map(e => e.textContent.match(/Player \\d+/)[0]).sort()")
     p.evaluate("[...document.querySelectorAll('#hub-generated [data-hub=use-generated]')].pop().click()")
     p.wait_for_selector("#hub-studio-body .u-leg .sb-src", timeout=20000)
     p.wait_for_timeout(1300)
@@ -184,6 +185,7 @@ def test_open_in_my_slip_lands_on_the_first_pick(phone, nba, w, h):
       return {top: r.top, foot: r.bottom, from: c.top, to: Math.min(b.top, t.height ? t.top : 9999)}; }""")
     assert box["from"] <= box["top"] and box["foot"] <= box["to"] + 1, box
     assert p.locator("#hub-studio-section [data-studio-panel=slip]").is_visible()
+    assert p.evaluate("[...document.querySelectorAll('#hub-studio-body .u-leg')].map(e => e.textContent.match(/Player \\d+/)[0]).sort()") == card      # the very picks of that card
 
 
 def test_a_touch_ends_the_landing(phone, nba):
@@ -274,14 +276,14 @@ def test_lines_on_screen_stay_when_a_refresh_fails(phone, env):
     rows_ = p.locator(ROW).count()
     refuse(p)
     p.evaluate("document.querySelector('.h-toolbar [data-hub=refresh]').click()")
-    p.wait_for_function("/did not refresh/.test(document.getElementById('hub-sources').textContent)", timeout=20000)
+    p.wait_for_function("/did not refresh/.test(document.getElementById('hub-sources')?.textContent)", timeout=20000)
     assert p.locator(ROW).count() == rows_ and p.evaluate(SAID) == {"boxes": 1, "buttons": 1}
     assert "NBA did not refresh. You see the last lines we have." in " ".join(p.locator("#hub-sources").inner_text().split())
 
 
 def test_one_sport_that_failed_is_named_over_the_others(phone, env):
     p = phone("/#/board?sport=all", setup=lambda q: refuse(q, "nfl"))
-    p.wait_for_function("/NFL did not load/.test(document.getElementById('hub-sources').textContent)", timeout=20000)
+    p.wait_for_function("/NFL did not load/.test(document.getElementById('hub-sources')?.textContent)", timeout=20000)
     assert p.locator(ROW).count() and p.evaluate(SAID) == {"boxes": 1, "buttons": 1}
 
 
@@ -346,7 +348,7 @@ LIT = "[...document.querySelectorAll('#hub-sports [aria-pressed=true]')].map(b =
 @pytest.mark.parametrize("sport,name", [("lol", "LoL"), ("nfl", "NFL"), ("cs2", "CS2")])
 def test_a_sport_without_lines_stays_and_says_so(phone, env, sport, name):
     p = phone(f"/#/board?sport={sport}", wait="#hub-empty:not([hidden]) .h-empty-title", setup=no_lines(sport))
-    p.wait_for_function("/right now/.test(document.getElementById('hub-empty').textContent)", timeout=20000)
+    p.wait_for_function("/right now/.test(document.getElementById('hub-empty')?.textContent)", timeout=20000)
     p.wait_for_timeout(1500)
     assert p.locator("#hub-empty").inner_text().split("\n") == [f"No {name} lines right now", "Show all sports"]      # no start is held: no second line
     assert f"sport={sport}" in p.url and p.evaluate(LIT) == sport and p.title() == f"Prop Grader · {name}"
@@ -360,7 +362,7 @@ def test_the_next_games_are_named_when_their_start_is_held(phone, env):
     from datetime import datetime, timedelta, timezone
     at = (datetime.now(timezone.utc) + timedelta(days=3)).replace(minute=0, second=0, microsecond=0)
     p = phone("/#/board?sport=lol", wait=None, setup=no_lines("lol", at.strftime("%Y-%m-%dT%H:%M:%SZ")))
-    p.wait_for_function("/right now/.test(document.getElementById('hub-empty').textContent)", timeout=20000)
+    p.wait_for_function("/right now/.test(document.getElementById('hub-empty')?.textContent)", timeout=20000)
     want = p.evaluate("t => { const d = new Date(t); return d.toLocaleDateString([], {weekday: 'long'}) + ' ' + d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}); }", at.isoformat())
     assert p.locator("#hub-empty .q-empty-note").inner_text() == f"Next LoL games: {want}" and p.evaluate(LIT) == "lol"
 
