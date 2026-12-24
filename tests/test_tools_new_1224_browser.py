@@ -123,9 +123,11 @@ def test_which_old_addresses_open_a_new_tool(browser, monkeypatch, switch):  # n
 
 @pytest.mark.parametrize("switch", ["1", "0"])
 def test_a_page_without_the_board_points_at_the_same_places(go, monkeypatch, switch):  # noqa: F811
-    """the results page's More sheet: plain links. Off: the addresses and the mark of before"""
+    """the plain links of the More sheet, as on the old board while SCOUT_CLASSIC_BOARD brings it back. Off: the addresses and the mark of before"""
     monkeypatch.setenv("SCOUT_TOOLS_NEW", switch)
-    p = go("/sports/results")
+    monkeypatch.setenv("SCOUT_CLASSIC_BOARD", "1")
+    p = go("/?view=classic")
+    p.wait_for_function("document.documentElement.dataset.upgrade !== undefined && !document.querySelector('#u-hub:not([hidden])')")
     p.locator("[data-v3=more]:visible").first.click()
     p.wait_for_selector("#sc-v3-more .sc-more__a")
     got = {x[0]: x[1:] for x in p.evaluate("[...document.querySelectorAll('#sc-v3-more .sc-more__a')].map(a=>[a.innerText.trim(),a.getAttribute('href'),a.querySelectorAll('svg').length])")}
