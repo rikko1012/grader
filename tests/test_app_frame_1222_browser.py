@@ -17,14 +17,15 @@ APP = IPHONE + "Mobile/15E148 PropGraderApp/1.0"
 SAFARI = IPHONE + "Version/18.0 Mobile/15E148 Safari/604.1"
 V3 = Path(__file__).resolve().parents[1] / "web" / "v3"
 TOP = "q => Math.round(document.querySelector(q).getBoundingClientRect().top)"
-# everything that is seen of the page: what it is, where it stands, its colours and letters, its words
+# everything that is seen of the page: what it is, where it stands, its colours and letters, its words (as far as the screen's lower edge: how
+# long a page is below it hangs on counts the server learns while the test runs)
 LOOK = r"""() => { const out = [], w = innerWidth, h = innerHeight;
   for (const root of document.querySelectorAll('.sc-v3-bar, #u-hub, .sc-v3-tabs, dialog[open], #sc-v3-more, #sc-help')) for (const n of [root, ...root.querySelectorAll('*')]) {
     if (n.closest('svg') && n.tagName !== 'svg') continue;
     const r = n.getBoundingClientRect(), s = getComputedStyle(n);
     if (r.width < 1 || r.height < 1 || r.bottom <= 0 || r.top >= h || r.right <= 0 || r.left >= w || s.visibility === 'hidden') continue;
     const words = [...n.childNodes].filter(c => c.nodeType === 3).map(c => c.nodeValue.trim()).join(' ').replace(/\d+ ?(s|sec|min|m) ago|\d+:\d\d(:\d\d)?/g, '#');
-    out.push([n.tagName.toLowerCase() + (n.id ? '#' + n.id : '') + '.' + String(n.getAttribute('class') || '').replace(/(^| )fe-[\w-]+/g, '').trim(), [r.left, r.top, r.width, r.height].map(Math.round).join(' '), s.color, s.backgroundColor, s.fontSize, s.fontWeight, s.borderRadius, s.boxShadow, words].join(' | ')); }
+    out.push([n.tagName.toLowerCase() + (n.id ? '#' + n.id : '') + '.' + String(n.getAttribute('class') || '').replace(/(^| )fe-[\w-]+/g, '').trim(), [r.left, r.top, r.width, Math.min(r.bottom, h) - r.top].map(Math.round).join(' '), s.color, s.backgroundColor, s.fontSize, s.fontWeight, s.borderRadius, s.boxShadow, words].join(' | ')); }
   return out; }"""
 
 
