@@ -40,7 +40,7 @@ WEB = ROOT / "web" / "seo"
 BRAND = "https://propsgrader.com"
 # The day the public pages' copy last changed (the sitemap's lastmod): a fixed date, never "now". Bump it with the copy
 # (tests/test_seo_1210.py pins a fingerprint of the sport pages' sources to this date: a copy change without a bump fails).
-CONTENT_DATE = "2026-12-10"
+CONTENT_DATE = "2026-12-23"
 HOME_DATE = "2026-12-23"                         # the same for the home page alone
 
 # sport key -> path, in the board's order (landing_v3.SPORTS + the expansion sports). Dota has no public page while its letters

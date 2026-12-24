@@ -361,7 +361,7 @@ def _started_text(sport):
 
 def _layer(rec):
     """et-1 / gen-1: the row as members see it when the slip takes it for the grade and stake the every-line layer gave it (web/upgrade.js
-    layerLeg, read on the server), else None."""
+    layerLeg, read on the server), else None. A goblin, demon or alternate line is none."""
     import every_track
     import workspace_api as wa
     sport = rec.get("sport")
@@ -370,7 +370,7 @@ def _layer(rec):
     seen = grade_every.member_row(sport, rec)
     s = seen.get("scout") or {}
     open_ = ((s.get("ga") == grade_every.MARK or every_track.one_side(seen)) and core.num(s.get("units")) and s["units"] > 0 and not s.get("hold")
-             and (s.get("ap") or sport not in ("nba", "nfl", "cs2", "lol", "dota")))
+             and not s.get("std") and (s.get("ap") or sport not in ("nba", "nfl", "cs2", "lol", "dota")))
     return seen if open_ else None
 
 

@@ -31,7 +31,7 @@ Display only: nothing here is read by the grader, stakes, forecasts or settlemen
 import html
 import threading
 
-UPDATED = "December 23, 2026"
+UPDATED = "December 24, 2026"
 UPDATED_BEFORE = "December 22, 2026"                    # while neither the pay page nor the app's own first screens are switched on
 WHOP_STORE = "https://whop.com/1timeesports/"
 PATHS = ("/terms", "/privacy", "/contact")
@@ -131,7 +131,9 @@ PRIVACY = [
         "<b>Payments.</b> Checkout and billing are run by Whop. On our pay page you type into Whop's own payment form, and what "
         "you type goes straight to Whop and the payment companies it uses, not through our servers. We never receive or store "
         "your card or bank details. So that you are not offered the form twice by mistake, your browser tab remembers for up to "
-        "an hour when you used it and whether you paid, nothing else.",
+        "an hour when you used it and whether you paid, nothing else. "
+        "If an affiliate's link or a page on Whop brought you here, a cookie remembers that for up to 60 days, and the plan "
+        "buttons then open Whop's own checkout, so that the affiliate is credited for your purchase.",
         "<b>What you save.</b> Picks and slips you track, watchlists, alerts and your settings, stored with your Whop user id. "
         "If you turn on alert notifications, they are sent to your Whop account through Whop; we keep only your Whop user id for "
         "that, never a phone number or email address.",
@@ -219,7 +221,9 @@ def _origin():
 # What the policy says only while a feature is on, and what stands there while it is off.
 PAY_WORDS = ("Checkout and billing are run by Whop. On our pay page you type into Whop's own payment form, and what you type goes straight "
              "to Whop and the payment companies it uses, not through our servers. We never receive or store your card or bank details. So that you "
-             "are not offered the form twice by mistake, your browser tab remembers for up to an hour when you used it and whether you paid, nothing else.",
+             "are not offered the form twice by mistake, your browser tab remembers for up to an hour when you used it and whether you paid, nothing else. "
+        "If an affiliate's link or a page on Whop brought you here, a cookie remembers that for up to 60 days, and the plan "
+        "buttons then open Whop's own checkout, so that the affiliate is credited for your purchase.",
              "Checkout and billing happen on Whop. We never receive or store your card or bank details.")
 PAY_PARAGRAPH = "<b>Whop's payment form.</b>"
 PIXEL_WORDS = ("Whop's checkout or our pay page. ", "Whop's checkout. ")

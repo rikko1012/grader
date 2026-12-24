@@ -638,7 +638,7 @@ def record_of(x):
 
 def shown_letters(rows, beside=()):
     """std-1: {id(row): the scout block members read} for the CS2 board rows (in their own shape; beside: the other app's rows, which
-    help to name a prop's standard line and are not answered for; a function is only asked where a graded line has one side) whose letter is not the one on the row: none on another line than the prop's standard one, a lower one where its side pays less than a standard pick. Only props
+    help to name a prop's standard line and are not answered for; a function is only asked where a graded line is no ordinary one) whose letter is not the one on the row: none on another line than the prop's standard one, a lower one where its side pays less than a standard pick. Only props
     where that can happen are read again. The rows, their saved forecasts and the pick log keep the model's letter."""
     if not grade_every.enabled() or not grade_every.reread("cs2"):
         return {}
@@ -647,15 +647,15 @@ def shown_letters(rows, beside=()):
     for x in rows or ():
         by.setdefault(key(x), []).append(x)
     more = {}
+    ordinary = lambda x: line_type_of(x) == "standard" and _offered(x, "over") and _offered(x, "under") and not any(
+        isinstance(x.get(s), (int, float)) and x[s] < grade_every.SHORT for s in ("higher", "lower"))
     if callable(beside):
-        beside = beside() if any(x.get("grade") in lc.LETTERS and not (_offered(x, "over") and _offered(x, "under")) for xs in by.values() for x in xs) else ()
+        beside = beside() if any(x.get("grade") in lc.LETTERS and not ordinary(x) for x in rows or ()) else ()
     for x in beside or ():
         if (_book(x), x.get("id")) not in mine and key(x) in by:
             more.setdefault(key(x), []).append(x)
     for k, xs in by.items():
-        plain = len(xs) == 1 and line_type_of(xs[0]) == "standard" and _offered(xs[0], "over") and _offered(xs[0], "under") and not any(
-            _book(y) == _book(xs[0]) for y in more.get(k, ())) and not any(
-            isinstance(xs[0].get(k), (int, float)) and xs[0][k] < grade_every.SHORT for k in ("higher", "lower"))
+        plain = len(xs) == 1 and ordinary(xs[0]) and not any(_book(y) == _book(xs[0]) for y in more.get(k, ()))
         if plain or not any(x.get("grade") in lc.LETTERS for x in xs):
             continue
         recs = [record_of(x) for x in xs + more.get(k, [])]
