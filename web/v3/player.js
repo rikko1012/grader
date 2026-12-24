@@ -3035,6 +3035,26 @@
     box.addEventListener('scroll', function () { if (box.dataset.id === last.id) last.top = box.scrollTop; }, {passive: true});
     schedule();
   });
+  /* edge-1224: the books of a board row open the card at its Lines block (it opened at the top, a screen above them). The block, and what
+     stands over it, arrive with the detail: the place is kept until that has settled, or until a finger, a wheel or a key is there first. */
+  document.addEventListener('click', function (e) {
+    var t = e.target.closest && e.target.closest('#hub-rows [data-hub]');
+    if (!t || t.getAttribute('data-hub') !== 'books') return;
+    var id = t.getAttribute('data-id'), end = Date.now() + 8000, at = null, since = 0, own = ['touchstart', 'pointerdown', 'wheel', 'keydown', 'popstate'];
+    function stop() { end = 0; own.forEach(function (k) { window.removeEventListener(k, stop, true); }); }
+    own.forEach(function (k) { window.addEventListener(k, stop, {capture: true, passive: true}); });
+    (function keep() {
+      if (Date.now() > end) { stop(); return; }
+      var box = document.getElementById('hub-detail'), y = box && box.dataset.id === id && box.getClientRects().length ? spot(box, '.v3p-lines') : Infinity;
+      if (isFinite(y)) {
+        var head = box.querySelector(':scope > .h-card-head'), over = head && getComputedStyle(head).position === 'sticky' ? head.offsetHeight : 0;
+        var to = Math.min(Math.max(0, Math.round(y - over - 8)), box.scrollHeight - box.clientHeight);
+        if (Math.abs(box.scrollTop - to) > 1) box.scrollTop = to;
+        if (to !== at) { at = to; since = Date.now(); } else if (Date.now() - since > 1500 && box.__v3pPainted) { stop(); return; }
+      }
+      setTimeout(keep, 40);
+    })();
+  }, true);
 
   /* test hook: the pooled maths the page shows, for the browser tests' all-pairs check (no data of its own) */
   V.player = {fracText: fracText, pooled: function (sel) {
