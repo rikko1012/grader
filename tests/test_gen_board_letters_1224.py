@@ -276,7 +276,7 @@ def test_the_switch_brings_every_sport_back_to_its_own_letters(nba, monkeypatch)
     assert not make(nba)[1]["slips"]
 
 
-def test_price_based_slips_and_slip_advice_keep_to_the_sports_own_letters(nba):
+def test_price_based_slips_keep_to_the_sports_own_letters(nba):
     import workspace_price_slips as ps
     legs, _ = pool()
     assert legs and all(l["board"] for l in legs)
@@ -286,6 +286,13 @@ def test_price_based_slips_and_slip_advice_keep_to_the_sports_own_letters(nba):
                                    "p_market": .6, "sources": [{"kind": kind, "age_s": 1}]} for l in legs]}
     got = ps.positive_pool(legs, doc)
     assert got == [] and len(ps.positive_pool([{k: v for k, v in l.items() if k != "board"} for l in legs], doc)) == len(legs)
+
+
+def test_slip_advice_knows_a_made_pick(nba):
+    made = make(nba)[1]["slips"][0]["legs"]
+    legs = [dict(wire(seen(nba, l)), stat=l["stat"], period=l["period"], player_key=l["player_key"]) for l in made]
+    st, doc = call(nba, "POST", API + "slip-advice", {"legs": legs, "entry_types": {"underdog": "standard"}}, user="u1")
+    assert st == 200 and all(l["in_pool"] for l in doc["legs"]), doc
 
 
 def test_a_new_grade_run_makes_one_new_pool_and_700_members_share_it(nba, monkeypatch):

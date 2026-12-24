@@ -4183,9 +4183,9 @@ def _why_not_leg(snap, sport, book, rid):
         code = sq.exclusion(rec, now, feeds=snap.get("feeds") or {}, research_ok=True)
         if code in gen_sports.OWN and sport not in NEW_SPORTS and gen_sports.board_on():          # gen-2: what the board shows for it is the reason
             new, why = gen_sports.board_row(sport, x, rec, snap)
-            code = sq.exclusion(new, now, feeds=snap.get("feeds") or {}, research_ok=True) or "stale" if new else why or code
             if new:
-                return code
+                return sq.exclusion(new, now, feeds=snap.get("feeds") or {}, research_ok=True) or "stale"
+            code = why or code
     except (KeyError, TypeError, ValueError, AttributeError):
         return "invalid"
     if code is None and sport in UNTRACKABLE_SPORTS and untrackable_out():
@@ -4631,7 +4631,7 @@ def post_slip_advice(h, srv, q, member, scratch, name, n):
             # NBA / NFL legs (research=True) join too: their letters are released and Auto-build ranks them whenever the sport is on
             # the slip (_gen_opts, owner 2026-11-12), so the adder rates them the same way instead of "not in the pool"
             pool_legs += [x for x in got[0] if ((sq._ts(x["start"]) or now) - now).total_seconds() >= sq.LEAD_S]
-    pool_legs = _ranked([x for x in pool_legs if not x.get("board")])       # gen-2: advice keeps to the sport's own live letters
+    pool_legs = _ranked(pool_legs)
     by_key = {l["key"]: l for l in pool_legs}
     types = {s: _line_types(srv, s) for s in {l["sport"] for l in legs}}
     slip = [{"id": l["id"], "sport": l["sport"], "book": l["book"], "row_id": l["row_id"], "side": l["side"], "line": l["line"], "player": l.get("player"),
