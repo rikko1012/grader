@@ -132,6 +132,7 @@ def test_goblins_and_demons_never_carry_a_letter_or_a_stake(go):
     pick(p, "variant", "goblin")
     assert rows(p).count() > 0
     assert p.locator(".vt-sheet .vt-l").count() == 0 and not re.search(r"\d(\.\d)?U\b|Lean ", p.locator(".vt-sheet .c-pick").all_inner_texts().__str__())
+    assert p.locator(".vt-sheet .vt-cmp").count() == 0                                       # the old page's rule: these are never compared
     pick(p, "variant", "demon")
     assert p.locator(".vt-sheet .vt-l").count() == 0
 
@@ -159,8 +160,8 @@ def test_no_other_line_carries_a_letter_even_if_an_answer_has_one(go, kind):
                [q["platform"], q["offer_id"], q["line"], q["record_id"], PID, m["event_id"]])
     p.goto(p.url.split("#")[0] + "#/tools?v3=compare&lg=nba")
     p.reload()
-    p.wait_for_selector(".vt-x")
-    p.wait_for_function("!document.querySelector('.vt-compare .vt-wait')")
+    p.wait_for_selector(".vt-compare .vt-body > *", state="attached")
+    p.wait_for_timeout(2500)
     t = p.locator(".vt-compare").inner_text()
     assert p.locator(".vt-compare .vt-l").count() == 0 and not re.search(r"Stake \d|Lean ", t), t
 

@@ -40,6 +40,7 @@ SURFACE = r"""(()=>{
     if(e.hasAttribute('data-v3x-more-view'))return e.getAttribute('data-v3x-more-view');
     if(e.hasAttribute('data-v3x-community'))return 'community';
     if(e.hasAttribute('data-v3x-ml')||/#moneylines$|[?&]v3=moneylines$/.test(href))return 'moneylines';
+    const tool=/[?&]v3=(sheets|compare)$/.exec(href);if(tool)return tool[1];                             // tools-new-1224
     if(a==='section')return id; if(a==='studio-open'||a==='studio-tab')return 'studio-'+id; if(a==='view')return 'view-'+id;
     if(/#one$/.test(href))return 'grader'; if(/#matches$/.test(href))return 'matches'; if(a==='close')return 'classic';
     return 'x-'+(e.textContent||'').replace(/[↗→]/g,'').replace(/\s+/g,' ').trim().toLowerCase();};
