@@ -7,7 +7,7 @@ dialog.my-sheet .my-list h3{margin:16px 0 4px;color:var(--sc-muted);font:600 13p
 dialog.my-sheet .my-list li{display:flex;align-items:center;min-height:48px;border-bottom:1px solid var(--sc-hair)}
 dialog.my-sheet .my-list li:last-child{border-bottom:0}
 html[data-ui-v3] body dialog.my-sheet .my-list button{display:flex;align-items:center;min-height:48px;margin:0;padding:0;border:0;border-radius:0;background:none;box-shadow:none;color:var(--sc-text);font:600 16px/1.2 var(--sc-font);text-align:left;cursor:pointer}
-html[data-ui-v3] body dialog.my-sheet .my-list .my-pick{flex:1;min-width:0;gap:12px}
+html[data-ui-v3] body dialog.my-sheet .my-list .my-pick{flex:1;min-width:0;gap:12px;justify-content:flex-start}
 dialog.my-sheet .my-pick i{flex:none;display:grid;place-items:center;width:26px;height:26px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--sc-edge);color:var(--sc-muted);font:600 13px/1 var(--sc-font);font-style:normal}
 dialog.my-sheet .my-pick i svg{width:14px;height:14px}
 dialog.my-sheet .my-pick[aria-pressed=true] i{background:var(--sc-cta-bg);color:var(--sc-cta-ink);box-shadow:none}
