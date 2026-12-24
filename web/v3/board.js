@@ -156,7 +156,9 @@
   }
   function paintMeta() {
     var m = document.querySelector('#u-hub .sc-bd-meta'), c = $('hub-count');
-    if (m && c && m.textContent !== c.textContent) m.textContent = c.textContent;
+    if (!m || !c || m.textContent === c.textContent) return;
+    var n = m.firstChild;                                    /* live-1223: the text changes where it stands, a new one makes the browser style the page again */
+    if (n && n.nodeType === 3 && !n.nextSibling && c.textContent) n.data = c.textContent; else m.textContent = c.textContent;
   }
 
 
@@ -611,7 +613,7 @@
         paintMeta();
       });
       mo.observe(rows, {childList: true});
-      mo.observe(sports, {childList: true, subtree: true, attributes: true, attributeFilter: ['aria-pressed']});
+      mo.observe(sports, {childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['aria-pressed']});
       if (count) mo.observe(count, {childList: true, characterData: true, subtree: true});
       var head = $('hub-table') && $('hub-table').tHead;
       if (head) mo.observe(head, {childList: true});

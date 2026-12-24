@@ -193,7 +193,8 @@
      nextExchange=until;clearTimeout(exchangeTimer);
      exchangeTimer=setTimeout(()=>{
        nextExchange=Infinity;resumeExchange=document.hidden||covered();
-       if(!resumeExchange&&H.section==='board')refresh();
+       /* the hub's own price clock rings for the same quote: its paint a moment ago has left it out already */
+       if(!resumeExchange&&H.section==='board'&&!env.drawnSince?.(until))refresh();
      },Math.max(250,until-now+1));
    }
    // Additional strikes are quotes only. They have no card in the ordinary
@@ -396,7 +397,7 @@
        cache.set(path,{error:true,retry:Date.now()+(err?.status===404?300000:30000)});
      }).finally(()=>{
        jobs--;pending.delete(path);pump();
-       clearTimeout(timeout);timeout=setTimeout(()=>{if(H.section==='board'&&!document.hidden&&bar.isConnected)refresh();},80);
+       clearTimeout(timeout);timeout=setTimeout(()=>{if(H.section==='board'&&!document.hidden&&bar.isConnected)(env.news||refresh)();},80);
      });
    }
    const oddsPath=sp=>'team-odds?sport='+encodeURIComponent(sp);

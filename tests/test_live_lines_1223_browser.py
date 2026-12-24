@@ -75,11 +75,13 @@ def board(big, quick, monkeypatch):  # noqa: F811
 
 
 class Page:
-    def __init__(self, browser, env, size=PHONE, block=None, at=None, **ctx):  # noqa: F811
+    def __init__(self, browser, env, size=PHONE, block=None, at=None, init=None, **ctx):  # noqa: F811
         self.c = browser.new_context(viewport=size, **ctx)
         self.c.add_cookies([{"name": whop_auth.COOKIE, "value": "good-live", "url": env.url}])
         self.c.add_init_script("""try{localStorage.setItem('scout-tour-v1','seen')}catch(e){}
           window.__hide=v=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>v});document.dispatchEvent(new Event('visibilitychange'))};""")
+        if init:
+            self.c.add_init_script(init)
         self.c.route("https://**/*", lambda r: r.abort())
         self.p = self.c.new_page()
         if at:
@@ -451,3 +453,176 @@ def test_the_board_at_rest_is_the_same_page_with_the_switch_off(engine, board, m
     for a, b in zip(on["rows"], off["rows"]):
         i = next((n for n, (x, y) in enumerate(zip(a, b)) if x != y), None)
         assert a == b, (a[max(0, i - 60):i + 80], b[max(0, i - 60):i + 80])
+
+
+# ---- live2-1224: the timed refresh of a board that live steps keep up to date, and changes that are only another number
+
+# from here on: the stack of every whole paint of the board (it writes the search field), and the next timed read is due now
+WHOLE = """()=>{const q=document.getElementById('hub-q'),d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');window.__whole=[];
+  Object.defineProperty(q,'value',{configurable:true,get(){return d.get.call(q)},set(v){const s=new Error().stack;if(/paintBoard/.test(s))__whole.push(s);d.set.call(q,v)}})}"""
+MINUTE = """()=>{const d=Date.now;Date.now=()=>d.call(Date)+61000;window.dispatchEvent(new Event('online'))}"""
+AROUND = """()=>({count:document.getElementById('hub-count').textContent,quick:document.getElementById('hub-quick9')?.textContent,tabs:[...document.querySelectorAll('#hub-sports button[data-id]')].map(b=>b.textContent),
+  menu:document.getElementById('hub-stat').innerHTML,books:[...document.querySelectorAll('#hub-platform button:not([hidden])')].map(b=>b.textContent),pages:document.getElementById('hub-pagination').textContent,notes:document.getElementById('hub-sources').textContent+document.getElementById('hub-health').textContent,
+  rows:[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(t=>[t.dataset.record,t.textContent])})"""
+ANEW = "()=>{document.getElementById('hub-rows').__parts=[];const b=document.getElementById('hub-watch');b.click();b.click()}"       # two whole paints, every row made anew
+CHANCE = """k=>(document.querySelector(`#hub-rows>tr[data-record="${k}"] .h-c-scout`).textContent.match(/[\\d.]+%/)||[''])[0]"""
+HELD = "()=>scoutLiveHooks.held('cs2')"
+
+
+def numbers(chance):
+    """{record: chance}: our own model says another number; line, price, side, letter and stake stay."""
+    def go(recs):
+        for r in recs:
+            p = chance.get(f"cs2|{r['offer']['platform']}|{r['offer']['offer_id']}")
+            if p is not None:
+                s = r["scout"]
+                s.update(p_side=p, p_over=p if s["side"] == "over" else round(1 - p, 4), p_under=p if s["side"] == "under" else round(1 - p, 4), projection=round((s.get("projection") or 20) + .4, 1))
+    return go
+
+
+def sided(g):
+    """The rows on screen with a side and a printed chance."""
+    recs = {f"cs2|{r['offer']['platform']}|{r['offer']['offer_id']}": r for r in json.loads(workspace_api.snapshot(server)["body"])["records"]}
+    return [k for k, _ in g.p.evaluate(SHOWN) if recs[k]["scout"]["side"] and g.p.evaluate(CHANCE, k)]
+
+
+def timed(g):
+    n = len(g.asked("live?board=cs2"))
+    g.p.evaluate(MINUTE)
+    end = time.time() + 10
+    while len(g.asked("live?board=cs2")) == n and time.time() < end:
+        g.p.wait_for_timeout(50)
+    assert len(g.asked("live?board=cs2")) > n, g.reads[-10:]
+    g.p.wait_for_timeout(2500)
+
+
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["phone", "desk"])
+def test_the_timed_refresh_does_not_paint_a_board_that_steps_brought_up_to_date(engine, board, size):
+    """Every two minutes the whole board was painted again (half a second and more on a phone) though live steps had brought it to the server's
+    version. Now the ages, the counts and what ended change where they stand, and they read as after a whole paint."""
+    with Page(engine, board, size) as g:
+        p = g.p
+        g.still()
+        rows = p.evaluate(SHOWN)
+        shown = {k for k, _ in rows}
+        was = p.evaluate(AROUND)
+        p.evaluate(WHOLE)
+
+        def news(recs):                                      # a line moves on screen, and lines of players on another page leave: the counts are new
+            edit({rows[1][0]})(recs)
+            away = [r for r in recs if f"cs2|{r['offer']['platform']}|{r['offer']['offer_id']}" not in shown][-6:]
+            recs[:] = [r for r in recs if not any(r is x for x in away)]
+        board.put(news)
+        g.shows(rows[1][0], f"{float(rows[1][1]) + 1:g}")
+        p.wait_for_timeout(2600)
+        p.evaluate("()=>{document.querySelectorAll('#hub-rows>tr').forEach(t=>{t.__was=1});__whole.length=0}")
+        downloads = len(g.full())
+        timed(g)
+        assert p.evaluate("()=>__whole") == [] and len(g.full()) == downloads
+        assert p.evaluate("()=>[...document.querySelectorAll('#hub-rows>tr')].every(t=>t.__was)")
+        quiet = p.evaluate(AROUND)
+        assert quiet["count"] != was["count"] and quiet["rows"][5] != was["rows"][5], (was["count"], quiet["count"])       # new counts, older prices
+        p.evaluate(ANEW)
+        p.wait_for_timeout(1500)
+        assert len(p.evaluate("()=>__whole")) >= 2
+        whole = p.evaluate(AROUND)
+        assert {k: quiet[k] for k in quiet if k != "rows"} == {k: whole[k] for k in whole if k != "rows"}
+        assert dict(quiet["rows"]) == {k: dict(whole["rows"]).get(k, v) for k, v in quiet["rows"]} and len(set(dict(quiet["rows"])) & set(dict(whole["rows"]))) >= 30
+        assert not g.errs
+
+
+def test_the_timed_refresh_still_puts_the_board_in_order_and_drops_what_began(engine, board):
+    with Page(engine, board) as g:
+        p = g.p
+        p.evaluate("()=>{const q=document.getElementById('hub-sort');q.value='chance';q.dispatchEvent(new Event('change',{bubbles:true}))}")
+        p.wait_for_timeout(600)
+        ids = sided(g)
+        up, gone = ids[-1], ids[3]
+
+        def news(recs):
+            numbers({up: .991})(recs)
+            for r in recs:
+                if gone.endswith("|" + r["offer"]["offer_id"]):
+                    r["event"].update(start_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 40)))
+                    if r["event"].get("lock_utc"):
+                        r["event"]["lock_utc"] = r["event"]["start_utc"]
+        v = p.evaluate(HELD)
+        board.put(news)
+        p.wait_for_function("v=>scoutLiveHooks.held('cs2')!==v", arg=v, timeout=9000)
+        p.wait_for_timeout(1500)
+        assert p.evaluate(SHOWN)[0][0] != up                     # nothing moves under the reader in between
+        timed(g)
+        now = [k for k, _ in p.evaluate(SHOWN)]
+        assert now[0] == up and gone not in now and not g.errs
+
+
+def test_a_refresh_that_failed_is_said_and_taken_back(engine, board):
+    with Page(engine, board) as g:
+        p = g.p
+        p.route("**/api/upgrade/board*", lambda r: r.abort())
+        p.route("**/api/upgrade/live?board*", lambda r: r.abort())
+        rows = p.evaluate(SHOWN)
+        assert not p.evaluate("()=>document.getElementById('hub-sources').textContent.trim()")
+        p.evaluate(MINUTE)
+        p.wait_for_function("()=>document.getElementById('hub-sources').textContent.trim()", timeout=15000)
+        assert [k for k, _ in p.evaluate(SHOWN)] == [k for k, _ in rows]                          # the last lines stay
+        p.unroute("**/api/upgrade/board*")
+        p.unroute("**/api/upgrade/live?board*")
+        board.put(edit({rows[0][0]}))
+        g.shows(rows[0][0], f"{float(rows[0][1]) + 1:g}", 45000)
+        p.wait_for_function("()=>!document.getElementById('hub-sources').textContent.trim()", timeout=5000)
+        assert not g.errs
+
+
+def test_only_another_chance_waits_for_the_next_moved_line(engine, board):
+    """Four of five changes are only another chance or projection, and each cost as much as a moved line: they go in together with the next one."""
+    with Page(engine, board) as g:
+        p = g.p
+        ids = sided(g)
+        a, b, c = ids[0], ids[2], ids[4]
+        was = {k: p.evaluate(CHANCE, k) for k in (a, b)}
+        p.evaluate("()=>{window.__n=0;new MutationObserver(m=>{__n+=m.length}).observe(document.getElementById('hub-rows'),{childList:true,subtree:true,characterData:true})}")
+        v = p.evaluate(HELD)
+        board.put(numbers({a: .613, b: .587}))
+        p.wait_for_function("v=>scoutLiveHooks.held('cs2')!==v", arg=v, timeout=9000)
+        p.wait_for_timeout(1500)
+        assert {k: p.evaluate(CHANCE, k) for k in (a, b)} == was and p.evaluate("()=>__n") == 0
+        line = dict(p.evaluate(SHOWN))[c]
+        t0 = time.time()
+        board.put(edit({c}))
+        g.shows(c, f"{float(line) + 1:g}")
+        assert time.time() - t0 < 5                              # a moved line is as fast as before
+        assert [p.evaluate(CHANCE, k) for k in (a, b)] == ["61.3%", "58.7%"] and not g.errs
+
+
+def test_a_chance_that_waits_is_there_within_a_minute(engine, board):
+    clock = "const st=window.setTimeout;window.setTimeout=(f,ms,...a)=>{if(ms===55000)window.__late=(window.__late||0)+1;return st(f,ms===55000?2500:ms,...a)};"
+    with Page(engine, board, init=clock) as g:
+        a = sided(g)[1]
+        g.p.evaluate(WHOLE)
+        board.put(numbers({a: .613}))
+        g.p.wait_for_function("k=>document.querySelector(`#hub-rows>tr[data-record=\"${k}\"] .h-c-scout`).textContent.includes('61.3%')", arg=a, timeout=12000)
+        assert g.p.evaluate("()=>[__late,__whole.length]") == [1, 0] and not g.errs
+
+
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["phone", "desk"])
+def test_an_open_card_and_its_row_say_the_same_chance_at_every_moment(engine, board, size):
+    with Page(engine, board, size) as g:
+        p = g.p
+        a = sided(g)[1]
+        p.evaluate("""()=>{window.__odd=[];window.__seen=new Set();const of=(q,x)=>((x||document).querySelector(q)?.textContent.match(/[\\d.]+%/)||[''])[0];
+          const f=()=>{const c=document.getElementById('hub-card'),d=document.getElementById('hub-detail'),t=c&&!c.hidden&&d&&document.querySelector(`#hub-rows>tr[data-record="${d.dataset.id}"]`);
+            if(t){const x=of('.h-dec-chance',d),y=of('.h-c-scout',t);if(x){__seen.add(x);if(x!==y)__odd.push([x,y])}}requestAnimationFrame(f)};requestAnimationFrame(f)}""")
+        v = p.evaluate(HELD)
+        board.put(numbers({a: .613}))                            # known, not drawn yet
+        p.wait_for_function("v=>scoutLiveHooks.held('cs2')!==v", arg=v, timeout=9000)
+        p.wait_for_timeout(700)
+        p.evaluate("k=>document.querySelector(`#hub-rows>tr[data-record=\"${k}\"] .h-player`).click()", a)
+        p.wait_for_function("()=>__seen.has('61.3%')", timeout=9000)
+        p.wait_for_timeout(800)
+        for x in (.587, .602):                                   # the open card's own line gets another chance
+            board.put(numbers({a: x}))
+            p.wait_for_function("x=>__seen.has(x)", arg=f"{x * 100:.1f}%", timeout=9000)
+            p.wait_for_timeout(500)
+        assert p.evaluate("()=>[__odd,[...__seen]]") == [[], ["61.3%", "58.7%", "60.2%"]]
+        assert not p.evaluate("()=>document.getElementById('hub-card').hidden") and not g.errs

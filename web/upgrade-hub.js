@@ -186,11 +186,12 @@ export function mount(C) {
      - afterFrame: reads that need a finished layout wait until the frame is drawn instead of forcing a layout in the middle of one */
   const FAST=window.scoutFast===true;
   const BF=FAST&&!!R.first?.on?.(), waitFields=new Map();        /* board-first-1222: on for this visit; toolbar fields a press left waiting */
+  let paintedAt=0;                                               /* the board's clock when the last whole paint began */
   let LIVE=null,paintW=null,paints=0;                             /* paints: whole-board paints so far (paintRows gives way to one) */
   const openLines=src=>src.filter(r=>!C.started(r)&&!unavailableReason(r));
   const liveOf=src=>{if(!LIVE)return openLines(src);let l=LIVE.get(src);if(!l){l=openLines(src);LIVE.set(src,l);}return l;};
-  function setHtml(el,html){if(FAST&&el.__h===html)return;el.innerHTML=html;el.__h=html;}
-  function setText(el,t){if(!FAST||el.textContent!==t)el.textContent=t;}
+  function setHtml(el,html){if(FAST&&el.__h===html)return;if(window.ScoutLive)putHtml(el,el.__h,html);else el.innerHTML=html;el.__h=html;}
+  function setText(el,t){if(FAST&&el.textContent===t)return;const n=el.firstChild;if(window.ScoutLive&&n?.nodeType===3&&!n.nextSibling&&t)n.data=t;else el.textContent=t;}
   const laterJobs=new Map();let laterQ=false;
   function afterFrame(name,fn){
     laterJobs.set(name,fn);if(laterQ)return;laterQ=true;
@@ -203,6 +204,12 @@ export function mount(C) {
      asks for ONE repaint after the next frame instead of painting the whole board each (one open painted it 11 times, a timed
      refresh 4). A member's own action and the board read itself still paint at once, and any such paint retires the queued one. */
   function paintBoardSoon(){if(!FAST){paintBoard();return;}afterFrame('board',()=>paintBoard());}
+  /* live-1223: an answer that came by itself (the books' counts, the market edge, a team's odds) on a board that live steps keep up to date */
+  function boardNews(whole=paintBoardSoon){
+    if(!LINES_ON()||!rowsOnly()){whole();return;}
+    afterFrame('news',()=>paintQuiet().then(ok=>{if(!ok)wholeAgain();}));
+  }
+  const wholeAgain=()=>{if(orderHeld)keepPlace(paintBoard);else paintBoard();};
   const slipKeys=()=>T.legs.map(l=>l.sport+'|'+l.key+'|'+l.book).join('\n');
   let boardShown={rows:0,slip:null};
   // v3 prints the stake beside the hub's cells. A new stake or offer revision always means a new row.
@@ -261,6 +268,15 @@ export function mount(C) {
       return true;
     };
     return walk(node,was,now)?todo:null;
+  }
+  /* el.innerHTML = html, but where only digits or words differ (a tab's count) they change in place: any new node, a text too, costs the same 0.4 s */
+  function putHtml(el,was,html){
+    if(window.ScoutLive&&was!=null){
+      const of=h=>{const x=document.createElement('template');x.innerHTML=h;return [...x.content.childNodes];},a=of(was),b=of(html);
+      const todo=a.length===b.length&&a.map((x,i)=>el.childNodes[i]?cardChanges(el.childNodes[i],x,b[i]):null);      /* what v3 added stands behind them */
+      if(todo&&todo.every(Boolean)){todo.flat().forEach(f=>f());return;}
+    }
+    el.innerHTML=html;
   }
   /* parts: [{html, sig}] in order, each one or more <tr>; the same sig keeps the same nodes (with the v3 look already on them) */
   function putRows(box,parts){
@@ -620,7 +636,7 @@ export function mount(C) {
         if(d.feeds&&typeof d.feeds==='object')H.bookFeeds=d.feeds;
         if(d.about&&typeof d.about==='object')H.bookAbout=d.about;}
     }catch(e){H.bookLinesAt=0;/* keep the last good copy; try again on the next board refresh */}
-    if(H.section==='board')paintBoardSoon();else syncBooks();
+    if(H.section==='board')boardNews();else syncBooks();
     if(H.section==='books')paintBookStrip();
   }
   // A direct link loads only one board. Request book names for the others.
@@ -868,7 +884,7 @@ export function mount(C) {
     const ours=my.length>0, turned=!!strip.__mine!==ours;
     strip.__mine=ours;strip.classList.toggle('h-sports-mine',ours);
     if(strip.__tabs!==markup||turned){
-      strip.innerHTML=markup;
+      if(turned)strip.innerHTML=markup;else putHtml(strip,strip.__tabs,markup);
       strip.__tabs=markup;
       if(ours)fitMine();
       if(focused)Array.from(strip.querySelectorAll('button[data-id]')).find(b=>b.dataset.id===focused)?.focus({preventScroll:true});
@@ -1340,7 +1356,7 @@ export function mount(C) {
     let got=false;const miss=[];
     const tries=H.mxTries||(H.mxTries={});
     res.forEach((x,i)=>{if(x.status==='fulfilled'&&x.value[1]&&typeof x.value[1]==='object'){H.mx[x.value[0]]=x.value[1];tries[x.value[0]]=0;got=true;}else miss.push(sports[i]);});
-    if(got){if(H.section==='board'){if(live)paintRows(null).then(ok=>{if(!ok)paintBoardSoon();});else paintBoardSoon();}if(cardOpen()&&H.cardTab==='lines')paintDetail();}
+    if(got){if(H.section==='board'){if(live)paintRows(null).then(ok=>{if(!ok)paintBoardSoon();});else boardNews();}if(cardOpen()&&H.cardTab==='lines')paintDetail();}
     /* 2026-11-30: a failed read (a 503 while the server's board rebuilds, or the 15 s abort) with no copy yet left the Market edge
        cells waiting until the next board load; read those sports again while the board or a card shows them, after 5, 10 then 20 s
        (three tries, then the next board load reads them as before: a lasting outage never becomes a 5 s poll from every member).
@@ -2075,59 +2091,32 @@ export function mount(C) {
   // Match the unfiltered tab inventory. A stale or expired record cannot
   // keep a missing tab selected. Search, book and member filters still can.
   const someOpen=recs=>{for(const r of recs.values())if(!C.started(r)&&!unavailableReason(r))return true;return false;};
-  function paintBoard() {
-    /* innerWidth lays out whatever has changed since: read before the paint changes anything, once */
-    if(FAST&&!LIVE){LIVE=new Map();paintW=innerWidth;try{return paintBoard();}finally{LIVE=null;paintW=null;}}
-    laterJobs.delete('board');                                 /* speed-1222: this paint is the queued one */
-    paints++;
-    publishExtra();
-    if(!isOpen()||H.section!=='board') return;
-    if(!H.loading&&H.sport!=='all'&&R.boards[H.sport]?.at&&!R.boards[H.sport].error&&!R.boards[H.sport].refreshFailed&&
-       !(slateHints.get(H.sport)?.at>R.boards[H.sport].at&&slateHints.get(H.sport).books.length)&&
-       !isExtra(H.book)&&!isExchange(H.book)&&!keepsEmpty()&&!someOpen(R.boards[H.sport].recs)){
-      /* my-sports-1223: the page opened on the member's first sport and it has no lines today: their next one */
-      const next=H.mySport===H.sport&&!H.detail&&!H.pendingOpen?mySports().slice(mySports().indexOf(H.sport)+1).find(s=>allowed().includes(s)&&!noLines(s)):null;
-      if(next){openMine(next);return;}
-      Object.assign(H,{sport:'all',stat:'all',league:'all',game:'all',page:0});
-      if(!H.detail&&!H.pending&&location.hash.includes('sport=')){
-        const [prefix,query]=location.hash.split('?'),params=new URLSearchParams(query);
-        params.delete('sport');
-        history.replaceState(history.state,'',prefix+(params.size?'?'+params:''));
-      }
-      if(allowed().some(s=>!R.boards[s]?.at))queueMicrotask(()=>{if(H.sport==='all'&&!H.loading)load(false);});
-    }
-    const restoreFocus=focusAfter($('hub-board-section'));
-    restoreLater();
-    syncFields(true);
-    hubTitle();
-    let list=rows();
-    /* board-first-1222: rows from the short first copy stay only while they are provably this tab's own first page; else as if it never came */
-    if(H.shown&&onFirst()&&!firstProof(list)){R.first.drop(visibleSports());collectBoards();syncFields(true);list=rows();}
-    list=holdOrder(list);
+  /* a paint of the board in parts: the players and their page, what stands above the rows, what stands around them. paintBoard does all of
+     it at once; paintQuiet (live-1223) does the same parts one after the other and leaves the rows that did not change alone. */
+  function boardPage(list){
     const grouped=new Map(), firsts=onFirst();
     boardShown={rows:list.length,slip:slipKeys()};             /* speed-1222: what this paint showed (load's first paint, refreshSlip) */
-    /* the default sort fell back to start time: the menu names the order on screen (the saved choice is unchanged) */
-    if(H.sortFallback&&!H.sortChosen)$('hub-sort').value='start';
     if(!NEXT)for(const r of list){const k=boardPlayerKey(r);if(!grouped.has(k))grouped.set(k,[]);grouped.get(k).push(r);}
     H.groups=grouped;
     const players=[...grouped.values()],size=40,total=firsts?firstSum(c=>c.players,s=>players.filter(g=>g[0].sport===s).length):players.length,
       lines=firsts?firstSum(c=>c.lines,s=>list.filter(r=>r.sport===s).length):list.length,pages=Math.max(1,Math.ceil(total/size));
     if(!NEXT)H.page=Math.min(H.page,pages-1);
     const page=players.slice(H.page*size,(H.page+1)*size);
+    return {players,size,total,lines,pages,page};
+  }
+  function boardHead(list){
+    /* the default sort fell back to start time: the menu names the order on screen (the saved choice is unchanged) */
+    if(H.sortFallback&&!H.sortChosen)$('hub-sort').value='start';
     H.showEdge=HAS_EDGE;   /* B5: the same columns on every sport tab; a line with no published per-pick payout shows — */
     H.mxOff=!!MX&&isExtra(H.book)&&!list.some(r=>mxValue(r)!=null);   /* books-12 */
     setHtml($('hub-table').tHead,headHtml(H.showEdge));$('hub-table').classList.toggle('h-has-edge',H.showEdge);$('hub-table').classList.toggle('h-has-medge',MXC());
-    const cols=9+(H.showEdge?1:0)+(MXC()?1:0), headers=H.sortBy==='start';
     /* the default Edge sort falls back to start time quietly; a sort the member chose says why it fell back */
     const sortNote=H.sortFallback&&H.sortChosen?(H.sort==='hit'?'No line on screen has past results and a published payout, so the board is sorted by start time.':H.sort==='edge'?'No line on screen has an edge, so the board is sorted by start time.':H.sort==='medge'?'No line on screen has a market edge, so the board is sorted by start time.':`No line on screen has ${({l5:'L5',l10:'L10',l20:'L20',h2h:'H2H',season:'Season'})[H.sort]||sortName(H.sort)} results, so the board is sorted by start time.`)
       :H.sortBy==='hit'?'Lines whose past results on Grader’s side are below their break-even are listed last.':'';
     setText($('hub-sort-note'),sortNote);
-    let last=null,nx=null;
-    if(NEXT)nx=paintRowsNext(list,cols,headers);
-    else{const parts=[],part=(html,r)=>parts.push(boardPart(html,r));
-      for(const group of page){const r=group[0],g=gameKey(r);if(headers&&g!==last)part(gameRow(r,list,cols));last=g;
-        parts.push(rowPart(r,()=>row(r,group)));if(openPlayers.has(boardPlayerKey(r)))for(const x of group.slice(1))parts.push(rowPart(x,()=>row(x)));}
-      putRows($('hub-rows'),parts);if(firsts)R.first.painted(visibleSports());}
+    return {cols:9+(H.showEdge?1:0)+(MXC()?1:0),headers:H.sortBy==='start'};
+  }
+  function boardRest(list,{players,size,total,lines,pages},nx=null){
     if(!NEXT||H.loading&&!list.length)setText($('hub-count'),H.loading&&!list.length?'Loading lines…':`${total.toLocaleString()} ${total===1?'player':'players'} · ${lines.toLocaleString()} ${lines===1?'line':'lines'}`);
     $('hub-clear').hidden=!activeFilters()&&(H.book==='all'||QOL())&&!H.q&&!H.research?.active();
     setHtml($('hub-chips'),filterChips());
@@ -2164,6 +2153,47 @@ export function mount(C) {
     setHtml($('hub-views'),`<option value="">${H.views.length?'Choose a saved view':'No saved views yet'}</option>`+H.views.map((v,i)=>`<option value="${i}">${esc(v.name)}</option>`).join(''));
     if(FAST&&$('hub-views').value!=='')$('hub-views').value='';     /* as a rebuilt list: nothing chosen */
     $('hub-views').disabled=!H.views.length;
+  }
+  function paintBoard() {
+    /* innerWidth lays out whatever has changed since: read before the paint changes anything, once */
+    if(FAST&&!LIVE){LIVE=new Map();paintW=innerWidth;try{return paintBoard();}finally{LIVE=null;paintW=null;}}
+    laterJobs.delete('board');                                 /* speed-1222: this paint is the queued one */
+    laterJobs.delete('news');
+    paints++;paintedAt=C.serverNow();
+    publishExtra();
+    if(!isOpen()||H.section!=='board') return;
+    lateDone();                                                /* live-1223: every row is drawn from what is known now */
+    if(!H.loading&&H.sport!=='all'&&R.boards[H.sport]?.at&&!R.boards[H.sport].error&&!R.boards[H.sport].refreshFailed&&
+       !(slateHints.get(H.sport)?.at>R.boards[H.sport].at&&slateHints.get(H.sport).books.length)&&
+       !isExtra(H.book)&&!isExchange(H.book)&&!keepsEmpty()&&!someOpen(R.boards[H.sport].recs)){
+      /* my-sports-1223: the page opened on the member's first sport and it has no lines today: their next one */
+      const next=H.mySport===H.sport&&!H.detail&&!H.pendingOpen?mySports().slice(mySports().indexOf(H.sport)+1).find(s=>allowed().includes(s)&&!noLines(s)):null;
+      if(next){openMine(next);return;}
+      Object.assign(H,{sport:'all',stat:'all',league:'all',game:'all',page:0});
+      if(!H.detail&&!H.pending&&location.hash.includes('sport=')){
+        const [prefix,query]=location.hash.split('?'),params=new URLSearchParams(query);
+        params.delete('sport');
+        history.replaceState(history.state,'',prefix+(params.size?'?'+params:''));
+      }
+      if(allowed().some(s=>!R.boards[s]?.at))queueMicrotask(()=>{if(H.sport==='all'&&!H.loading)load(false);});
+    }
+    const restoreFocus=focusAfter($('hub-board-section'));
+    restoreLater();
+    syncFields(true);
+    hubTitle();
+    let list=rows();
+    /* board-first-1222: rows from the short first copy stay only while they are provably this tab's own first page; else as if it never came */
+    if(H.shown&&onFirst()&&!firstProof(list)){R.first.drop(visibleSports());collectBoards();syncFields(true);list=rows();}
+    list=holdOrder(list);
+    const at=boardPage(list), {page}=at, firsts=onFirst(), {cols,headers}=boardHead(list);
+    let last=null,nx=null;
+    if(NEXT)nx=paintRowsNext(list,cols,headers);
+    else{const parts=[],part=(html,r)=>parts.push(boardPart(html,r));
+      for(const group of page){const r=group[0],g=gameKey(r);if(headers&&g!==last)part(gameRow(r,list,cols));last=g;
+        parts.push(rowPart(r,()=>row(r,group)));if(openPlayers.has(boardPlayerKey(r)))for(const x of group.slice(1))parts.push(rowPart(x,()=>row(x)));}
+      putRows($('hub-rows'),parts);if(firsts)R.first.painted(visibleSports());}
+    boardRest(list,at,nx);
+    if(LINES_ON())aroundWas=aroundNow();
     paintStrip();
     fitGameRows();
     keepBoard();
@@ -2230,8 +2260,8 @@ export function mount(C) {
       /* board-first-1222: a count the first copy does not carry keeps its room, never a 0 */
       if(!on&&c==null)return `<button type="button" class="h-q9" data-hub="quick9" data-id="${id}" aria-pressed="false" aria-label="${esc(label)}"><span>${esc(label)}</span><small aria-hidden="true">&nbsp;</small></button>`;
       return `<button type="button" class="h-q9" data-hub="quick9" data-id="${id}" aria-pressed="${on}"${c===0?' data-zero="true"':''} aria-label="${esc(label+(c==null?', on':`, ${c} ${c===1?'line':'lines'}`))}"><span>${esc(label)}</span>${c==null?'<b aria-hidden="true">✕</b>':`<small aria-hidden="true">${c.toLocaleString()}</small>`}</button>`;}).join('');
-    if(box.innerHTML!==html)box.innerHTML=html;
-    box.hidden=!items.length;
+    if(LINES_ON()?box.__h!==html:box.innerHTML!==html)putHtml(box,box.__h,html);
+    box.__h=html;box.hidden=!items.length;
   }
   /* my-sports-1223 */
   /* launch 2.4: a sport the member asked for, by its tab or by an address, stays the open one when it has no lines, and says so. A page that
@@ -2363,7 +2393,8 @@ export function mount(C) {
     moreAt[sp]=Date.now();
     let d;try{d=await api('more-props?sport='+encodeURIComponent(sp));}catch(e){return;}
     if(H.book!=='all'||H.sport!==sp||!Array.isArray(d?.records)||!d.records.length&&!H.extraRecs.length)return;
-    H.extraRecs=d.records;paintBoard();
+    const again=H.extraRecs.some(isMore);
+    H.extraRecs=d.records;if(again)boardNews(paintBoard);else paintBoard();
   }
   async function loadExtra(live=false) {
     const b=H.book;if(!isExtra(b))return;
@@ -2663,52 +2694,131 @@ export function mount(C) {
   const rowsOnly=()=>FAST&&!NEXT&&!onFirst()&&H.view!=='games'&&(H.research?.pane?.()||'board')==='board'&&!isExchange(H.book)&&
     $('hub-rows').__sport===H.sport&&!!$('hub-rows').__parts?.some(p=>p.who);
   let rowsLast=Promise.resolve();                                 /* one after the other: the second would start from rows the first replaces */
-  const paintRows=(players,places)=>rowsLast=rowsLast.then(()=>rowsNow(players,places)).catch(()=>false);
+  const paintRows=(players,places)=>rowsLast=rowsLast.then(async()=>{for(;;){const did=await rowsNow(players,places);if(did!=='again')return did;}}).catch(()=>false);
+  /* four of five changes are only another chance or projection. Each cost the page the same as a moved line, so on their own they wait and go
+     in together: with the next moved line, price or new row, at the latest after LATE_MS. The open card's player never waits, and a card
+     that opens on a waiting player brings that row up to date in the same moment (lateWith): a card and its row say the same number. */
+  const LATE_MS=55000,late={players:new Set(),places:new Set(),timer:0};
+  function lateDone(){late.players.clear();late.places.clear();clearTimeout(late.timer);late.timer=0;}
+  function lateSoon(){
+    if(late.timer||!late.players.size&&!late.places.size)return;
+    late.timer=setTimeout(async()=>{
+      await atRest();late.timer=0;
+      if(isOpen()&&H.section==='board'&&(late.players.size||late.places.size)&&!await paintRows(new Set(),new Set()))keepPlace(paintBoard);
+    },LATE_MS);
+  }
+  function lateWith(r){
+    const k=boardPlayerKey(r);
+    if(!late.players.has(k)&&!(late.places.size&&H.groups?.get(k)?.some(x=>late.places.has(placeKey(x)))))return;
+    late.players.delete(k);
+    if(H.section==='board'&&rowsOnly())rowsNow(new Set([k]),null,null,true).catch(()=>{});      /* runs through at once */
+  }
+  /* the numbers our own model moves by themselves. Anything else that differs (line, price, side, letter, stake, state, match) is no soft change,
+     and neither is a number that came or went */
+  const SOFT=['p_side','p_over','p_under','p_push','projection','range80','ap','forecast_at','read_rev'];
+  function bare(r){
+    const n=v=>v==null?null:0,of=(o,ks)=>{if(!o||typeof o!=='object')return o;const c={...o};for(const k of ks)if(k in c)c[k]=n(c[k]);return c;},s=of(r.scout,SOFT);
+    if(s.shown)s.shown=of(s.shown,SOFT);
+    if(s.validation)s.validation=of(s.validation,['detail']);
+    return JSON.stringify({...r,scout:s,offer:of(r.offer,['seen_at','expires_at']),inventory_until:n(r.inventory_until),point_estimate:of(r.point_estimate,['projection']),pair_form:of(r.pair_form,['valid_until'])});
+  }
+  const onlyNumbers=(a,b)=>bare(a)===bare(b);
   /* a card also says its player's place among those listed for this stat in this match: who came or went there moves everyone's */
   const placeKey=r=>[r.sport,r.event.id,r.market.stat,r.market.period].join('|');
-  async function rowsNow(players,places){
+  /* plan (paintQuiet): the players of this page as a whole paint would list them, their match rows between them */
+  async function rowsNow(players,places,plan=null,now=false){
     const box=$('hub-rows'),was=box.__parts,seq=paints,same=()=>seq===paints&&box.__parts===was&&isOpen()&&H.section==='board'&&rowsOnly();
     if(!rowsOnly())return false;
-    const here=new Set(was.map(p=>p.who).filter(k=>k&&(!players||players.has(k)||places?.size&&H.groups.get(k)?.some(r=>places.has(placeKey(r))))));
+    if(!now&&!plan){                                           /* what waited goes in with this */
+      if(players){players=new Set([...players,...late.players]);places=new Set([...places||[],...late.places]);}
+      lateDone();
+    }
+    const width=innerWidth,made=new Map(),groups=plan?new Map(plan.page.map(g=>[boardPlayerKey(g[0]),g])):new Map();let n=0;
+    const here=plan?new Set(groups.keys()):new Set(was.map(p=>p.who).filter(k=>k&&(!players||players.has(k)||places?.size&&H.groups.get(k)?.some(r=>places.has(placeKey(r))))));
     if(!here.size)return true;
-    const src=boardSource(),lines=new Map([...here].map(k=>[k,[]]));let n=0;
-    for(const r of src){lines.get(boardPlayerKey(r))?.push(r);if(++n%2500===0){await breathe();if(!same())return true;}}
-    const f=boardFilter(),width=innerWidth;
-    H.research?.prepare(openLines(src));
-    await breathe();if(!same())return true;
-    const made=new Map(),groups=new Map();n=0;
-    for(const [k,all] of lines){
-      const list=openLines(all).filter(r=>matches(r,f)&&(!H.research||H.research.matches(r))),old=H.groups.get(k)||[];
-      const at=new Map(old.map((r,i)=>[key(r),i])),now=new Set(list.map(key)),left=new Map(),prop=r=>key(r).split('|',2).join('|')+'|'+C.propKey(r);
-      old.forEach((r,i)=>{if(!now.has(key(r))&&!left.has(prop(r)))left.set(prop(r),i);});
-      const place=r=>at.get(key(r))??left.get(prop(r))??1e9;
-      list.sort((a,b)=>place(a)-place(b));groups.set(k,list);
-      if(H.sortBy==='start'&&list.length!==old.length)return false;            /* the match's own row counts its lines */
+    /* a whole paint has drawn them all; an opened card has drawn its one row only: once more */
+    const undo=()=>{if(seq!==paints||box.__parts===was)return true;if(!now&&players)for(const k of here)late.players.add(k);return 'again';};
+    if(!plan){
+      const src=boardSource(),lines=new Map([...here].map(k=>[k,[]]));
+      for(const r of src){lines.get(boardPlayerKey(r))?.push(r);if(++n%2500===0&&!now){await breathe();if(!same())return undo();}}
+      const f=boardFilter();
+      H.research?.prepare(openLines(src));
+      if(!now){await breathe();if(!same())return undo();}
+      for(const [k,all] of lines){
+        const list=openLines(all).filter(r=>matches(r,f)&&(!H.research||H.research.matches(r))),old=H.groups.get(k)||[];
+        const at=new Map(old.map((r,i)=>[key(r),i])),now=new Set(list.map(key)),left=new Map(),prop=r=>key(r).split('|',2).join('|')+'|'+C.propKey(r);
+        old.forEach((r,i)=>{if(!now.has(key(r))&&!left.has(prop(r)))left.set(prop(r),i);});
+        const place=r=>at.get(key(r))??left.get(prop(r))??1e9;
+        list.sort((a,b)=>place(a)-place(b));groups.set(k,list);
+        if(H.sortBy==='start'&&list.length!==old.length)return false;          /* the match's own row counts its lines */
+      }
+    }
+    n=0;
+    for(const [k,list] of groups){
       if(!list.length)continue;
       paintW=width;
       const had=was.find(p=>p.who===k);
       try{made.set(k,[rowPart(list[0],()=>row(list[0],list)),...(openPlayers.has(k)?list.slice(1).map(x=>rowPart(x,()=>row(x))):[])]);}finally{paintW=null;}
-      const q=made.get(k)[0];if(had.html&&q.sig!==had.sig&&(q.old=cardOf(had.html))&&(q.card=cardOf(q.html)))q.from=had.html;
-      if(++n%3===0){await breathe();if(!same())return true;}
+      const q=made.get(k)[0];if(had?.html&&q.sig!==had.sig&&(q.old=cardOf(had.html))&&(q.card=cardOf(q.html)))q.from=had.html;
+      if(++n%3===0&&!now){await breathe();if(!same())return undo();}
     }
-    const next=[],done=new Set(),todo=[];
-    for(const p of was){
-      if(!here.has(p.who)){next.push({keep:p});continue;}
-      if(done.has(p.who))continue;
-      done.add(p.who);
-      const [q,...more]=made.get(p.who)||[],n=p.nodes[0];if(!q)continue;
-      const on=q.sig!==p.sig&&q.card&&p.nodes.length===1&&n.parentNode===box&&!n.__changed&&p.html===q.from?cardChanges(n,q.old,q.card):null;
+    const next=[],done=new Set(),todo=[],put=(k,p)=>{
+      if(done.has(k))return;
+      done.add(k);
+      const [q,...more]=made.get(k)||[],n=p?.nodes[0];if(!q)return;
+      const on=p&&q.sig!==p.sig&&q.card&&p.nodes.length===1&&n.parentNode===box&&!n.__changed&&p.html===q.from?cardChanges(n,q.old,q.card):null;
       if(on){todo.push(...on);next.push({keep:{sig:q.sig,nodes:p.nodes,ages:q.ages,who:q.who,html:q.html}});}else next.push(q);
       next.push(...more);
-    }
+    };
+    if(plan){
+      let last=null;
+      for(const [r] of plan.page){
+        const k=boardPlayerKey(r),g=gameKey(r);
+        if(plan.headers&&g!==last)next.push(boardPart(gameRow(r,plan.list,plan.cols)));
+        last=g;put(k,was.find(p=>p.who===k));
+      }
+    }else for(const p of was)if(here.has(p.who))put(p.who,p);else next.push({keep:p});
     if(!next.length)return false;
     for(const [k,l] of groups)if(l.length)H.groups.set(k,l);else H.groups.delete(k);
-    const focus=focusAfter(box);
-    keepPlace(()=>{todo.forEach(f=>f());putRows(box,next);});focus();
+    const focus=focusAfter(box),draw=()=>{todo.forEach(f=>f());putRows(box,next);};
+    if(plan&&!orderHeld)draw();else keepPlace(draw);             /* put in order anew at the top of the list: nobody follows a row */
+    focus();
+    return true;
+  }
+  /* the timed refresh found the version this page has already drawn, step by step. The board is not painted again: this goes through the same
+     parts as a paint, a breath between them, and touches only what reads differently now: ages, counts, menus, notes, order, lines whose
+     price or match ended. false = not certain: the whole paint. */
+  const aroundNow=()=>[JSON.stringify(filters()),H.view,H.my?.v,H.bookLines,H.extraRecs,R.me.sports,H.loading,liveOf(H.records).length,...allowed().map(s=>R.boards[s]?.recs)];
+  let aroundWas=null;
+  const paintQuiet=()=>rowsLast=rowsLast.then(quietNow).catch(()=>false);
+  async function quietNow(){
+    if(!isOpen()||H.section!=='board')return true;             /* the whole paint would not draw it either */
+    if(!LINES_ON()||!rowsOnly()||H.later||isExtra(H.book)||H.sport!=='all'&&!someOpen(R.boards[H.sport].recs)||visibleSports().some(s=>R.boards[s]?.error||R.boards[s]?.refreshFailed))return false;
+    const seq=paints,filter=JSON.stringify(filters()),over=()=>seq!==paints||!isOpen()||H.section!=='board',live=new Map(),width=innerWidth;
+    const part=fn=>{const focus=focusAfter($('hub-board-section'));LIVE=live;paintW=width;try{return fn();}finally{LIVE=null;paintW=null;focus();}};
+    publishExtra();
+    const around=part(aroundNow);
+    if(H.soonOnly||H.freshOnly||!aroundWas||around.some((x,i)=>x!==aroundWas[i])){await breathe();if(over())return true;part(()=>{syncFields(true);hubTitle();});}
+    for(;;){
+      await breathe();if(over())return true;
+      live.clear();lateDone();
+      const list=part(()=>holdOrder(rows()));
+      if(!rowsOnly()||!list.length||JSON.stringify(filters())!==filter)return false;
+      const at=boardPage(list), did=await rowsNow(null,null,{list,page:at.page,...part(()=>boardHead(list))});
+      if(did==='again')continue;
+      if(!did)return false;
+      if(over())return true;
+      part(()=>boardRest(list,at));                            /* in the same moment as the rows: the page is laid out once */
+      break;
+    }
+    if(cardOpen()){const r=rec(H.detail),el=$('hub-decision');if(r&&el&&el.__h!==decisionHtml(r))paintStrip();}
+    if(H.sortBy==='start')fitGameRows();
+    keepBoard();aroundWas=around;
     return true;
   }
   async function showLive(sports,before){
     const moved=new Set(),props=new Set(),players=new Set(),places=new Set(),others=[];let changed=false;
+    const shown=new Set(($('hub-rows').__parts||[]).map(p=>p.who)),own=cardOpen()&&rec(H.detail),mine=own?boardPlayerKey(own):null;
     for(const s of sports){
       const b=R.boards[s],old=before.get(s);
       if(!old||b.recs===old.recs)continue;
@@ -2716,11 +2826,13 @@ export function mount(C) {
       for(const [id,r] of b.recs){
         let was=old.recs.get(id);
         if(was&&(was===r||was.scout===r.scout&&was.market===r.market))continue;            /* the same row with a newer read time */
-        props.add(s+'|'+C.propKey(r));players.add(boardPlayerKey(r));
-        if(!H.groups?.has(boardPlayerKey(r)))others.push(r);
+        const who=boardPlayerKey(r);props.add(s+'|'+C.propKey(r));
+        if(!H.groups?.has(who))others.push(r);
         if(!was){const same=(old.props.get(C.propKey(r))||[]).filter(x=>x.offer.platform===r.offer.platform&&!b.recs.has(x.offer.platform+'|'+x.offer.offer_id));if(same.length===1)was=same[0];}
         if(was&&was.offer.line!==r.offer.line)moved.add(key(r));
-        if(!was||!num(r.scout.projection)||was.scout.projection!==r.scout.projection)places.add(placeKey(r));
+        const soft=was&&who!==mine&&shown.has(who)&&H.groups?.has(who)&&onlyNumbers(was,r);
+        (soft?late.players:players).add(who);
+        if(!was||!num(r.scout.projection)||was.scout.projection!==r.scout.projection)(was&&(soft||!shown.has(who))?late.places:places).add(placeKey(r));
       }
       for(const [id,r] of old.recs)if(!b.recs.has(id)){props.add(s+'|'+C.propKey(r));players.add(boardPlayerKey(r));places.add(placeKey(r));}
     }
@@ -2729,7 +2841,10 @@ export function mount(C) {
     await breathe();
     /* the list fits one page and a player who was not on it fits its filters now: the page is made whole */
     const f=boardFilter(), more=()=>H.groups?.size<40&&others.some(r=>matches(r,f)&&(!H.research||H.research.matches(r)));
-    if(!isOpen()||H.section!=='board'||more()||!await paintRows(players,places))keepPlace(paintBoard);
+    /* rows whose line, price, letter or player moved now; those with only another number wait for them */
+    const now=more()||[...shown].some(k=>k&&(players.has(k)||places.size&&H.groups?.get(k)?.some(r=>places.has(placeKey(r)))));
+    if(!isOpen()||H.section!=='board'||more()||now&&!await paintRows(players,places))keepPlace(paintBoard);
+    if(!now)lateSoon();
     light(moved);
     document.dispatchEvent(new CustomEvent('scout-live-moved',{detail:{props}}));
     checkAlerts();
@@ -2802,12 +2917,22 @@ export function mount(C) {
     if(kept.sports_card){kept.sports_card={...kept.sports_card};for(const k of ['forecast','detail','quotes','kalshi','engine'])delete kept.sports_card[k];}
     H.detailDoc=kept;H.detailRev=want;H.detailIssue=null;H.detailState='ready';H.detailReload=null;paintDetail();return true;
   }
+  /* the numbers of a row that the open card says too */
+  const SAID=r=>JSON.stringify([r.scout,r.state,r.dota_estimate??null,r.point_estimate??null].map(x=>x&&typeof x==='object'?{...x,forecast_at:0}:x));
+  /* the second reading of the same research did not come: the first one stays, under the row's numbers */
+  function sameRead(r,want){
+    const d=H.detailDoc;
+    if(!LINES_ON()||!d?.record||key(d.record)!==key(r)||detailRev(d.record)!==want)return false;
+    H.detailDoc={...d,record:r};H.detailRev=want;H.detailIssue=null;H.detailState='ready';H.detailReload=null;paintDetail();return true;
+  }
   async function load(force=false, sports=visibleSports(),tabPainted=false,painted=false,live=false) {
     // One flight per sport. Switching to another tab is never queued behind
     // unrelated requests, including a timed-out all-sports refresh.
     sports=[...new Set(sports.filter(s=>allowed().includes(s)))];
     const reuse=tabPainted&&!force&&!isExtra(H.book)&&sports.every(s=>R.boards[s]?.at&&!R.boards[s].error);
-    const before=live&&new Map(sports.map(s=>[s,{recs:R.boards[s].recs,props:R.boards[s].props}]));
+    const sound=s=>{const b=R.boards[s];return !!b.at&&!b.error&&!b.refreshFailed&&!b.early;};
+    const before=new Map(sports.map(s=>[s,{recs:R.boards[s].recs,props:R.boards[s].props,sound:sound(s)}]));
+    const cardWas=LINES_ON()&&cardOpen()&&H.detail?{id:H.detail,r:rec(H.detail)}:null;
     const tasks=sports.map(s=>requestBoard(s,force,live));
     // Give the selected request first place, without queueing every other
     // tab behind a multi-megabyte board or its timeout.
@@ -2825,7 +2950,9 @@ export function mount(C) {
     const changed=collectBoards(), unchanged=live||reuse&&!changed;               /* live: showLive draws, below */
     if(BF)firstIdle();
     if(!isOpen())return;
-    const back=!unchanged&&orderHeld?placeNow():null;                       /* live-1223 */
+    /* live-1223: every board of this timed read is the one on screen, or came to it in steps: nothing to paint anew */
+    const calm=!unchanged&&painted&&!live&&LINES_ON()&&sports.every(s=>before.get(s).sound&&sound(s)&&(R.boards[s].recs===before.get(s).recs||R.boards[s].changed!=null));
+    const back=!unchanged&&!calm&&orderHeld?placeNow():null;                /* live-1223 */
     // An old completion cannot close or reload an unrelated open card.
     const detailSport=H.detailDoc?.record?.sport||rec(H.detail)?.sport||(H.detail?String(H.detail).split('|')[0]:null);
     if(H.detail&&(!detailSport||(!R.boards[detailSport]?.error&&!boardRequests.has(detailSport)))){
@@ -2834,9 +2961,13 @@ export function mount(C) {
       /* H4: the open card's line moved (or its research was re-read) during a refresh: research for the new revision loads in place,
          the old one stays on screen until it lands (same tab and scroll). Only a line that left the board says it changed. */
       const historyArrived=current?.sport==='dota'&&current.history?.l5?.n&&H.awaitingHistory&&!shown?.history?.l5?.n;
-      if((shown||activeRev)&&(!current||want!==activeRev||historyArrived||H.detailDoc?.kept)){
+      /* live-1223: the chance or projection of the open card's own line moved, which leaves the research's revision as it was: the same
+         reading again, and what the card says from the row is said anew at once, together with the row */
+      const other=cardWas&&cardWas.id===H.detail&&cardWas.r&&current&&cardWas.r!==current, renewed=other&&shown&&want===activeRev&&SAID(cardWas.r)!==SAID(current);
+      if(renewed||other&&want!==activeRev)late.players.add(boardPlayerKey(current));
+      if((shown||activeRev)&&(!current||want!==activeRev||historyArrived||renewed||H.detailDoc?.kept)){
         if(!current){clearPendingLine();H.detailDoc=null;H.detailRev=null;H.detailIssue='removed';H.detailState='error';H.detailReload=null;H.detailSeq++;paintDetail();}
-        else if(H.detailReload!==want){
+        else if(H.detailReload!==want||renewed){
           clearPendingLine();H.awaitingHistory=waitingHistory(current);H.detailReload=want;const seq=++H.detailSeq,id=H.detail;
           if(!shown)H.detailRev=want;
           paintDetail();
@@ -2844,13 +2975,13 @@ export function mount(C) {
             const fresh=rec(id);
             if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want)return;
             if(!doc?.record||key(doc.record)!==id||detailRev(doc.record)!==want){
-              if(keepPast(fresh,want))return;
+              if(sameRead(fresh,want)||keepPast(fresh,want))return;
               H.detailDoc=null;H.detailRev=want;H.detailIssue='changed';H.detailState='error';H.detailReload=null;paintDetail();return;
             }
             H.detailDoc=doc;H.detailRev=want;H.detailIssue=null;H.detailState='ready';H.detailReload=null;paintDetail();
           },e=>{
             const fresh=rec(id);
-            if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want||keepPast(fresh,want))return;
+            if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want||sameRead(fresh,want)||keepPast(fresh,want))return;
             H.detailDoc=null;H.detailRev=want;H.detailIssue=researchIssue(e);H.detailState='error';H.detailReload=null;paintDetail();
           });
         }
@@ -2859,18 +2990,23 @@ export function mount(C) {
       }
     }
     if(H.cardLive){H.cardLive=false;if(cardOpen()&&!H.detailReload)paintDetail();}
-    if(!unchanged)paintBoard();
+    let quiet=false;
+    if(calm){quiet=await paintQuiet();if(!quiet)wholeAgain();}
+    else if(!unchanged)paintBoard();
     back?.();
-    if(live){await showLive(sports,before);return;}
+    if(live){
+      if(LINES_ON()&&sports.some(s=>!before.get(s).sound&&sound(s))){orderHeld=true;keepPlace(paintBoard);}       /* "did not refresh" is over */
+      await showLive(sports,before);return;
+    }
     refreshHints();checkAlerts();
     if(isExtra(H.book))loadExtra();else loadMore();
     loadBookLines();
     if(edgeVisible())loadMarketEdge(sports);
     openPending();
     if(sports.includes('cs2')){
-      const before=R.hits,complete=R.hitsComplete;
+      const before=R.hits,complete=R.hitsComplete,read=R.hitsAt;
       await C.loadHits();
-      if(before!==R.hits||complete!==R.hitsComplete)paintBoard();else if(!unchanged)paintBoardSoon();
+      if(before!==R.hits||complete!==R.hitsComplete)quiet?boardNews(paintBoard):paintBoard();else if(!unchanged&&!(quiet&&read===R.hitsAt))boardNews();
       pollHits();
     }
   }
@@ -4034,6 +4170,7 @@ export function mount(C) {
       return;
     }
     if(expiredOffer(r)){closeCard();return;}
+    lateWith(r);
     if(H.detailState!=='loading')H.cardWait=false;
     const restoreFocus=focusAfter(box), body=$('hub-card-body'), top=body?body.scrollTop:0, outer=box.scrollTop, wasTab=box.dataset.tab, wasId=box.dataset.id;
     const lineRef=wasTab==='lines'&&H.cardTab==='lines'&&wasId===H.detail?(box.querySelector('.h-line-shop [data-hub="detail-line"][aria-busy="true"]')||box.querySelector('.h-line-shop [data-hub="detail-line"][aria-pressed="true"]')):null;
@@ -6407,7 +6544,7 @@ export function mount(C) {
     H.research=window.ScoutResearch.create({H,R,C,SPORTS,api,esc,when,allowed:()=>mineFirst(allowed()),gradeOrder,SORT_KEYS,EXTRA,key,boardFilter,matches,ready:()=>preferencesReady,
       welcome:welcome||(MY_ON()?{member:R.me.member,get sports(){return H.my.v;},apps:[],focus:'board',pending:false,finish(){}}:undefined),exchanges,noteDeadline,openBoardLines:()=>liveOf(boardSource()),
       checkingSport:s=>!!(discovering||discoveryTimer||discoveryDeferred)&&waitForSport(s),
-      gameKey,playerKey,mxRow,section,unavailableReason,refresh:()=>{if(performance.now()-pressedAt<2000)orderHeld=false;paintBoard();},filters,savePreferences,openCard,actions,cardOpen,
+      gameKey,playerKey,mxRow,section,unavailableReason,refresh:()=>{if(performance.now()-pressedAt<2000)orderHeld=false;paintBoard();},drawnSince:until=>LINES_ON()&&paintedAt>=until,news:()=>boardNews(()=>{if(performance.now()-pressedAt<2000)orderHeld=false;paintBoard();}),filters,savePreferences,openCard,actions,cardOpen,
       async buildView(rows,options,progress,present,label){
         if(bmBusy())return;
         H.generating=true;bmBusyMark(true);
