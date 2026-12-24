@@ -248,7 +248,8 @@ def test_at_home_and_without_a_sign_in_the_form_stays_where_it_is(site):
         assert h.code == 200 and b"pg-pay-data" in h.wfile.getvalue(), (on, public, host)
 
 
-def test_the_headers_of_the_pay_page():
+def test_the_headers_of_the_pay_page(monkeypatch):
+    monkeypatch.setenv("SCOUT_WHOP_PIXEL", "1")                                            # as live (tests/conftest.py turns it off)
     h, html = page("/pay?plan=weekly")
     assert hdr(h, "Cache-Control") == ["no-store"] and hdr(h, "X-Robots-Tag") == ["noindex, nofollow"]
     [perm] = hdr(h, "Permissions-Policy")
@@ -259,7 +260,8 @@ def test_the_headers_of_the_pay_page():
     script = re.findall(r"<script>(.*?)</script>", html, re.S)
     assert len(script) == 1 and "\r" not in script[0]                                      # one script of ours, allowed by what it is
     assert rows["script-src"].split()[0] == "'sha256-" + base64.b64encode(hashlib.sha256(script[0].encode()).digest()).decode() + "'"
-    assert "unsafe-inline" not in rows["script-src"] and "unsafe-eval" not in csp and "*" not in csp and "t.whop.tw" not in csp
+    assert "unsafe-inline" not in rows["script-src"] and "unsafe-eval" not in csp and "*" not in csp
+    assert [n for n, v in rows.items() if "t.whop.tw" in v] == ["script-src", "connect-src"]       # Whop's own two rows for its pixel, which the site has too
     assert rows["frame-src"].split()[0] == "https://cdn.whop.com" and "https://api.whop.com" in rows["connect-src"].split()
     assert rows["font-src"] == "data: https://applepay.cdn-apple.com" and rows["img-src"] == "'self' data: https://www.paypalobjects.com"
     done, _ = page("/pay/done?status=succeeded")
@@ -270,7 +272,7 @@ def test_the_headers_of_the_pay_page():
 
 def test_every_other_page_keeps_its_headers_whatever_the_switch(site, monkeypatch):
     def sent(path):
-        h, other = get(path), ("Date", "X-Scout-Build", *(("Content-Length", "ETag") if path == "/privacy" else ()))      # its words follow the switch (test_legal_1210)
+        h, other = get(path), ("Date", "X-Scout-Build", *(("Content-Length", "ETag") if path in ("/privacy", "/", "/start", "/tour") else ()))      # their words and plan links follow the switch
         return h.code, [(k, v) for k, v in h.sent if k not in other]
     paths = ("/", "/tour", "/start", "/health", "/privacy", "/terms", "/api/nothing", "/reviews", "/favicon-96.png")
     on = [sent(p) for p in paths]
@@ -302,7 +304,7 @@ def test_switched_off_the_form_is_gone_and_whoever_paid_a_moment_ago_still_gets_
     for who in ({}, {"User-Agent": APP_UA}, {"Cookie": "cs2s=good-u1"}):
         for path in ("/pay", "/pay?plan=weekly&from=app"):
             h = get(path, headers=who)
-            assert h.code == 404 and b"whop.com" not in h.wfile.getvalue(), (path, who)
+            assert h.code == 302 and hdr(h, "Location") == [plans.checkout("weekly" if "weekly" in path else "monthly")], (path, who)       # a tab from before the switch
         for status, heading in (("succeeded", "You’re in."), ("processing", "Your payment is still going through."), ("failed", "That payment did not go through."),
                                 ("canceled", "You left before paying."), ("", "Did you finish paying?")):
             for came in ("", "&from=app"):                                                 # Whop sends the bank's customer back here: words, never a 404
@@ -315,14 +317,14 @@ def test_switched_off_the_form_is_gone_and_whoever_paid_a_moment_ago_still_gets_
     assert 'href="/pay?plan=weekly#form">Try again' in page("/pay/done?plan=weekly&status=failed")[1]       # and the copy without the form is not kept for later
 
 
-def test_inside_the_app_the_form_has_a_switch_of_its_own_and_starts_switched_off(site, monkeypatch):
+def test_inside_the_app_the_form_has_a_switch_of_its_own_and_starts_switched_on(site, monkeypatch):
     app = {"User-Agent": APP_UA}
     for pay_app in (None, "", "0", "1"):
         monkeypatch.setenv("SCOUT_PAY_APP", pay_app) if pay_app is not None else monkeypatch.delenv("SCOUT_PAY_APP")
-        there = pay_app == "1"
+        there = pay_app != "0"                                                                      # =0 while Apple reviews the app
         assert pay.on() and pay.on_in_app() is there and tour_v2.pay_on() is there                 # the app's plan step offers what is there
         h = get("/pay?plan=weekly&from=app", headers=app)
-        assert h.code == (200 if there else 404) and (b"pg-pay-data" in h.wfile.getvalue()) is there
+        assert h.code == (200 if there else 302) and (there or hdr(h, "Location") == [plans.checkout("weekly")]) and (b"pg-pay-data" in h.wfile.getvalue()) is there
         for status in ("failed", "canceled", ""):
             html = page(f"/pay/done?plan=weekly&from=app&status={status}", **app)[1]
             assert ('href="/pay?plan=weekly&amp;from=app#form"' in html) is there
@@ -331,7 +333,7 @@ def test_inside_the_app_the_form_has_a_switch_of_its_own_and_starts_switched_off
             assert "pg-pay-data" in page("/pay?plan=weekly" + came)[1]
             assert "Try again" in page(f"/pay/done?plan=weekly{came}&status=failed")[1]
     monkeypatch.setenv("SCOUT_PAY", "0")                                                            # the one switch takes both forms away
-    assert not pay.on_in_app() and not tour_v2.pay_on() and get("/pay", headers=app).code == 404
+    assert not pay.on_in_app() and not tour_v2.pay_on() and get("/pay", headers=app).code == 302
 
 
 def test_the_owners_own_link_to_the_same_plan_is_used(site, monkeypatch):
@@ -410,13 +412,15 @@ STAND_IN = """(() => {
     "AddressFieldInput AddressFieldSelect AddressGroup AddressSearchInput CardFieldGroup CheckoutCollection CheckoutDetails CheckoutDetailsToggle "
     "CheckoutItem CheckoutItemHeadline CheckoutPayButton CheckoutPhoneVerificationInput CheckoutPrice CheckoutPriceContext CheckoutPromoInput "
     "CheckoutRequirementInput CheckoutSeller CheckoutSellerLogo CheckoutSummary CheckoutSummaryHead CheckoutTotal EmailInput PaymentFieldInput "
-    "PaymentMethods TaxIdInput TaxIdTypeSelect VerificationInput").split()]))
+    "PaymentMethods TaxIdInput TaxIdTypeSelect VerificationInput "
+    "EmailCodeHint EmailSignIn EmailSignInError EmailSignOut "      # checkout/checkout, "Styling hooks"
+    "EmailNotYou").split()]))                                       # in the live form's own list of names, not in the docs yet
 WATCH = "window.__v = []; document.addEventListener('securitypolicyviolation', e => window.__v.push(e.effectiveDirective + ' ' + e.blockedURI));"
 FITS = """() => { const bad = [], W = document.documentElement.clientWidth;
   if (innerWidth !== W) bad.push('zoomed out ' + innerWidth);
   for (const e of [document.documentElement, document.body]) if (e.scrollWidth > W) bad.push(e.tagName + ' is ' + e.scrollWidth + ' wide');
   for (const e of document.querySelectorAll('body *')) {
-    if (!e.checkVisibility({visibilityProperty: true}) || e.closest('.sr,.grain,#whop')) continue;
+    if (!e.checkVisibility({visibilityProperty: true}) || e.closest('.sr,.grain,#whops-form')) continue;
     const r = e.getBoundingClientRect(), text = [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()), what = e.textContent.trim().slice(0, 30);
     if (text && parseFloat(getComputedStyle(e).fontSize) < 11) bad.push('small: ' + what);
     if (text && (r.left < -.5 || r.right > W + .5)) bad.push('cut: ' + what);
@@ -496,9 +500,9 @@ def test_the_form_opens_for_the_picked_plan_with_our_look_and_the_ads_own_tags(b
     assert p.evaluate("Object.keys(window.__whop.global).sort().join()") == "appearance,skipPixel"
     link = plans.checkout("weekly") + "?utm_source=meta&utm_campaign=x%26y"
     assert p.eval_on_selector_all("[data-whop]", "a => a.map(x => x.href)") == [link, link]
-    assert p.locator("#whop iframe").bounding_box()["width"] == p.locator("#card").bounding_box()["width"]
+    assert p.locator("#whops-form iframe").bounding_box()["width"] == p.locator("#card").bounding_box()["width"]
     assert p.evaluate("window.__whop.global.appearance.classes['whop-CheckoutCollection'].padding") == "8px 16px 18px"
-    v.until("getComputedStyle(document.querySelector('#whop')).opacity === '1'")
+    v.until("getComputedStyle(document.querySelector('#whops-form')).opacity === '1'")
     assert p.locator("#stuck").is_hidden() and p.locator(".outline").is_hidden() and p.locator("#side a").is_visible()
     assert p.evaluate("""['https://cdn.whop.com', 'https://evil.example'].map(o => document.featurePolicy.allowsFeature('payment', o))""") == [True, False]
     v.quiet()
@@ -529,7 +533,7 @@ def test_a_form_that_cannot_open_becomes_a_button_to_the_same_plan(browser, env,
     assert button.is_visible() and button.inner_text().strip() == "Finish on Whop"
     assert button.get_attribute("href") == plans.checkout("yearly") + "?utm_source=meta"
     assert "The form did not open. Finish on Whop" in p.locator("#say").inner_text()
-    assert p.locator("#whop iframe").count() in (0, 1) and p.locator(".outline").is_hidden()
+    assert p.locator("#whops-form iframe").count() in (0, 1) and p.locator(".outline").is_hidden()
     assert p.evaluate(FITS) == []
     p.evaluate("window.__refuse = window.__hold = false")                                     # and once whatever was in the way is gone, the form still opens
     v.how = "ok"
@@ -567,7 +571,7 @@ def test_the_switch_closes_one_form_and_opens_one_other(browser, env):
     v.state("form")
     made = v.forms()
     assert [(f["plan"], f["closed"]) for f in made] == [(ELSEWHERE["monthly"], True), (ELSEWHERE["yearly"], False)]
-    assert made[1]["returnUrl"].endswith("/pay/done?plan=yearly") and p.locator("#whop iframe").count() == 1
+    assert made[1]["returnUrl"].endswith("/pay/done?plan=yearly") and p.locator("#whops-form iframe").count() == 1
     assert p.url == env.base + "/pay?plan=yearly&utm_source=meta&from=site"
     assert set(p.eval_on_selector_all("[data-whop]", "a => a.map(x => x.href)")) == {plans.checkout("yearly") + "?utm_source=meta"}
     p.evaluate("f => { f.on.onError({message: 'late'}); f.done({result: 'payment', paymentId: 'pay_x'}); f.on.onReady(); }", first)
@@ -653,7 +657,7 @@ def test_leaving_in_the_middle_of_paying_asks_before_it_shows_a_form_again(brows
     p = v.state("form")
     p.reload()                                                                                # nobody touched the form: it simply opens again
     v.state("form")
-    p.locator("#whop iframe").click(position={"x": 30, "y": 30})                              # a buyer in Whop's fields, and whatever follows there
+    p.locator("#whops-form iframe").click(position={"x": 30, "y": 30})                              # a buyer in Whop's fields, and whatever follows there
     v.until("!!(history.state && history.state.pgTried)")
     p.reload()
     v.state("done")
@@ -669,7 +673,7 @@ def test_leaving_in_the_middle_of_paying_asks_before_it_shows_a_form_again(brows
 def test_after_join_no_plan_and_no_address_brings_a_silent_second_form(browser, env):
     v = Visit(browser, env, "/pay?plan=weekly&utm_source=meta")
     p = v.state("form")
-    p.locator("#whop iframe").click(position={"x": 30, "y": 30})                              # "Join" is pressed in there; nobody tells us what follows
+    p.locator("#whops-form iframe").click(position={"x": 30, "y": 30})                              # "Join" is pressed in there; nobody tells us what follows
     v.until("!!sessionStorage.pgTried")
     p.locator("#plans a", has_text="Yearly").tap()
     v.until("location.search.includes('yearly') && document.body.dataset.state === 'form'")
@@ -691,7 +695,7 @@ def test_after_join_no_plan_and_no_address_brings_a_silent_second_form(browser, 
 def test_a_browser_that_lets_us_store_nothing_still_asks_after_a_reload(browser, env):
     v = Visit(browser, env, "/pay?plan=weekly", before="Object.defineProperty(window, 'sessionStorage', {get() { throw new Error('refused'); }});")
     p = v.state("form")
-    p.locator("#whop iframe").click(position={"x": 30, "y": 30})
+    p.locator("#whops-form iframe").click(position={"x": 30, "y": 30})
     v.until("!!(history.state && history.state.pgTried)")
     p.reload()
     v.state("done")

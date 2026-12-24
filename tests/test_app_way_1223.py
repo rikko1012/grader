@@ -77,11 +77,13 @@ class Way:
 
 @pytest.fixture
 def way(phone, site, monkeypatch):
-    monkeypatch.setenv("SCOUT_PAY_APP", "1")               # the form inside the app is switched on
+    monkeypatch.delenv("SCOUT_PAY_APP", raising=False)     # the form inside the app is on unless somebody turns it off
     return lambda path="/", **how: Way(*phone, site, path, **how)
 
 
 ACTS = "#dock .acts > *"
+TWO = ["Pay here in the app", "Suggested: pay on Whop in your browser"]
+OUTSIDE = "#dock .acts [data-out]"
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -90,8 +92,8 @@ def test_from_the_first_screen_to_paid_in_the_app_and_signed_in(way, size):
     w.tap("#dock [data-act='start']"); w.scene(0)
     w.tap("#skip"); w.scene(4)
     w.tap("[data-act='plan'][data-id='yearly']"); w.fits()
-    assert w.names(ACTS) == ["Pay on Whop in your browser", "Pay here in the app"]
-    w.tap("#dock .alt")
+    assert w.names(ACTS) == TWO
+    w.tap("#dock .cta")
     p = w.on("body[data-place='app'][data-state='form']")
     assert p.url.endswith("/pay?plan=yearly&from=app") and p.locator("#price").inner_text() == "$249.99/yr"
     w.fits()
@@ -107,13 +109,13 @@ def test_from_the_first_screen_to_paid_in_the_app_and_signed_in(way, size):
 
 
 @pytest.mark.parametrize("key", plans.DEFAULT_SHOWN)
-def test_the_first_button_really_leaves_the_app(way, key):
-    """A link to our own site would stay inside the app, so the button goes to the plan's page on Whop, and says both: Whop, and your browser."""
+def test_the_suggested_way_really_leaves_the_app(way, key):
+    """A link to our own site would stay inside the app, so this link goes to the plan's page on Whop, and says both: Whop, and your browser."""
     w = way(state={"step": 4, "plan": key})
-    a = w.page.locator("#dock .cta")
+    a = w.page.locator(OUTSIDE)
     url = urlsplit(a.get_attribute("href"))
     assert url.scheme == "https" and url.hostname not in STAYS and url.port is None and not url.username
-    assert url.geturl() == plans.checkout(key) and plans.get(key).plan_id in url.path and a.inner_text().strip() == "Pay on Whop in your browser"
+    assert url.geturl() == plans.checkout(key) and plans.get(key).plan_id in url.path and " ".join(a.inner_text().split()) == TWO[1]
     assert a.get_attribute("aria-label") is None and a.get_attribute("target") is None        # what is read out is what is written on it
     a.tap()
     w.left(browser=[plans.checkout(key)])
@@ -121,9 +123,9 @@ def test_the_first_button_really_leaves_the_app(way, key):
 
 def test_whoever_comes_back_from_paying_outside_finds_the_sign_in_on_top(way):
     w = way(state={"step": 4, "plan": "monthly"})
-    w.tap("#dock .cta")
+    w.tap(OUTSIDE)
     w.left(browser=[plans.checkout("monthly")])
-    assert w.names(ACTS)[0] == "Pay on Whop in your browser"         # nothing moves under the finger
+    assert w.names(ACTS) == TWO                            # nothing moves under the finger
     w.came_back()
     assert w.names(ACTS) == ["I paid, sign me in", "Pay on Whop in your browser"]
     assert w.names("#dock .have") == ["Not yet? Pay here in the app"]
@@ -132,7 +134,7 @@ def test_whoever_comes_back_from_paying_outside_finds_the_sign_in_on_top(way):
     w.page.reload(); w.scene(4)                            # the phone closed the page meanwhile: the same screen
     assert w.names(ACTS)[0] == "I paid, sign me in"
     w.tap("[data-act='plan'][data-id='weekly']")           # another plan: nobody went out for that one
-    assert w.names(ACTS) == ["Pay on Whop in your browser", "Pay here in the app"]
+    assert w.names(ACTS) == TWO
     w.tap("[data-act='plan'][data-id='monthly']")
     w.tap("#dock .cta")
     w.on("html[data-open='in']")
@@ -154,7 +156,7 @@ def test_back_leads_through_the_pay_page_to_the_same_plan_and_to_the_start(way):
     w.tap("#dock [data-act='start']"); w.scene(0)
     w.tap("#skip"); w.scene(4)
     w.tap("[data-act='plan'][data-id='weekly']")
-    w.tap("#dock .alt")
+    w.tap("#dock .cta")
     p = w.on("body[data-state='form']")
     p.locator("#plans a", has_text="Yearly").tap()         # the plan can still be changed there, and Back is one step, not two
     w.on("body[data-state='form']")
@@ -185,7 +187,7 @@ def test_a_payment_that_did_not_go_through_leads_back_to_the_form(way, status, f
 
 def test_a_form_that_does_not_open_offers_the_same_plan_outside(way):
     w = way(state={"step": 4, "plan": "yearly"}, form="blocked")
-    w.tap("#dock .alt")
+    w.tap("#dock .cta")
     p = w.on("body[data-state='stuck']")
     w.fits()
     assert p.locator("#finish").inner_text().strip() == "Finish in your browser"
@@ -202,7 +204,7 @@ def test_every_sign_in_error_has_a_next_step_that_works(way, code):
     w.tap("#whop"); w.left(whop=[LOGIN])
     w.tap("#in [data-act='start']"); w.scene(0)            # or it is somebody who never paid: the tour, and the plans one tap on
     w.tap("#skip"); w.scene(4)
-    w.tap("#dock .alt"); w.on("body[data-state='form']")
+    w.tap("#dock .cta"); w.on("body[data-state='form']")
     w.page.go_back(); w.scene(4)
 
 
@@ -211,7 +213,7 @@ def test_an_account_without_a_membership_can_pay_in_the_app_and_gets_in(way, sit
     w.on("html[data-open='in']")
     assert w.names("#in .cta:visible") == ["Use another Whop account"]
     w.tap("[data-act='offers']"); w.scene(4)
-    w.tap("#dock .alt"); w.on("body[data-state='form']")
+    w.tap("#dock .cta"); w.on("body[data-state='form']")
     w.paid({"result": "payment", "paymentId": "pay_abcdef1"}); w.on("body[data-state='done']")
     w.page.go_back(); w.scene(4)                           # Back after paying: Whop has it by now, and the board opens
     site.access["user_1"] = True
@@ -221,7 +223,7 @@ def test_an_account_without_a_membership_can_pay_in_the_app_and_gets_in(way, sit
 
 def test_with_both_switches_off_everything_is_as_it_was(way, site, monkeypatch):
     monkeypatch.setenv("SCOUT_PAY", "0")
-    assert [get(site, path)[0] for path in pay.PATHS] == [404, 200]      # the form is gone; whoever comes back from a bank still gets words
+    assert [get(site, path)[0] for path in pay.PATHS] == [302, 200]      # the form is gone and leads on to Whop; whoever comes back from a bank still gets words
     w = way(state={"step": 4})                             # the pay page alone is off: the step offers Whop only, before and after
     assert w.names(ACTS) == ["Pay on Whop in your browser"] and w.names("#dock .have") == ["Already paid? Sign in"]
     w.fits()

@@ -5455,10 +5455,10 @@ LANDING_CHECKOUT_URL = LANDING_MONTHLY_URL
 
 
 def landing_join_url():
-    """The flag-off landing (web/landing.html)'s Join buttons: the Monthly checkout (plans.join_url). LANDING_JOIN_URL overrides it
+    """The flag-off landing (web/landing.html)'s Join buttons: Monthly (plans.button_url: our pay page, or Whop). LANDING_JOIN_URL overrides it
     without a deploy only with a whop.com link to an offered plan (plans.offered_link: Weekly, Monthly or Yearly by default); a link
     to the trial, 3 months, 6 months, Lifetime or anything else is ignored (owner 2026-11-30 "3 tops"; review 2026-11-30)."""
-    return plans.offered_link((os.environ.get("LANDING_JOIN_URL") or "").strip()) or plans.join_url()
+    return plans.offered_link((os.environ.get("LANDING_JOIN_URL") or "").strip()) or plans.button_url(plans.FEATURED)
 
 
 def _whop_url(name, default):
@@ -5467,14 +5467,14 @@ def _whop_url(name, default):
 
 
 def landing_monthly_url():
-    """The v3 landing's Join buttons: the Monthly checkout. LANDING_MONTHLY_URL (a whop.com link) overrides it without a deploy
-    (plans.join_url). The free trial is offered nowhere (owner 2026-11-30); LANDING_TRIAL_URL drives no button."""
-    return plans.join_url()
+    """The v3 landing's Join buttons: Monthly, on our pay page (plans.button_url; SCOUT_PAY_LINKS=0 = Whop's checkout). LANDING_MONTHLY_URL (a
+    whop.com link) overrides it without a deploy. The free trial is offered nowhere (owner 2026-11-30); LANDING_TRIAL_URL drives no button."""
+    return plans.button_url(plans.FEATURED)
 
 
 def landing_weekly_url():
-    """The Weekly plan's checkout. LANDING_WEEKLY_URL (a whop.com link) overrides it without a deploy."""
-    return plans.checkout("weekly")
+    """The Weekly plan's button, as landing_monthly_url. LANDING_WEEKLY_URL (a whop.com link) overrides it without a deploy."""
+    return plans.button_url("weekly")
 
 
 _PLAN_CHECK = {"at": None, "result": None}
@@ -6297,10 +6297,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/tour":
                 import tour_v2
                 return tour_v2.handle_get(self, sys.modules[__name__])
-            if u.path in ("/pay", "/pay/done"):            # pay-1223: Whop's own checkout form in our look; SCOUT_PAY=0 = no /pay (404), SCOUT_PAY_APP=1 = in the iPhone app too
+            if u.path in ("/pay", "/pay/done"):            # pay-1223: Whop's own checkout form in our look; SCOUT_PAY=0 (in the iPhone app SCOUT_PAY_APP=0) = handed on to Whop's page
                 import pay
-                if u.path == "/pay/done" or pay.open_to(self.headers.get("User-Agent")):      # the way back from a bank answers whatever the switch says: a payment may be running
-                    return pay.handle_get(self, sys.modules[__name__], u.path, q)
+                return pay.handle_get(self, sys.modules[__name__], u.path, q)
             if u.path.startswith("/iphone/"):           # Exact public art/font allowlist. No account or example files.
                 import iphone_welcome as welcome
                 resource = u.path[len(welcome.PREFIX):]
@@ -6450,7 +6449,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/lol/board" and lol_public():
                 if not self.allowed():
                     sess = self.member()
-                    return self.send(401, {"error": "members_only", "signed_in": bool(sess), "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(),
+                    return self.send(401, {"error": "members_only", "signed_in": bool(sess), "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "join_pay": plans.pay_url(plans.FEATURED),
                                            "plans": plans.public_list()})
                 raw_ = lol_member_board()
                 if not raw_:
@@ -6463,7 +6462,7 @@ class Handler(BaseHTTPRequestHandler):
                 sess = self.member()
                 return self.send(200, {"required": whop_auth.enabled(), "signed_in": bool(sess), "plans": plans.public_list(),
                                        "member": bool(sess and sess["ok"]), "name": (sess or {}).get("name"),
-                                       "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "slip_studio": SLIP_STUDIO, "lol": lol_public(),
+                                       "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "join_pay": plans.pay_url(plans.FEATURED), "slip_studio": SLIP_STUDIO, "lol": lol_public(),
                                        **({"past_due": True} if sess and not sess["ok"] and whop_auth.past_due(sess.get("user")) else {}),
                                        **({"pp_open_link": True} if PP_OPEN_LINK else {})})
             if u.path == "/auth/login" and whop_auth.enabled():
@@ -6515,7 +6514,7 @@ class Handler(BaseHTTPRequestHandler):
                           "/api/results") and not self.allowed():
                 sess = self.member()
                 return self.send(401, {"error": "members_only", "signed_in": bool(sess),
-                                       "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "plans": plans.public_list()})
+                                       "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "join_pay": plans.pay_url(plans.FEATURED), "plans": plans.public_list()})
             if u.path == "/api/search":
                 return self.search(q.get("q", "").strip())
             if u.path.startswith("/api/") and u.path not in ("/api/board", "/api/moneylines", "/api/moneyline-games", "/api/slip_studio/batch",
@@ -7672,7 +7671,7 @@ class Handler(BaseHTTPRequestHandler):
         if not SLIP_STUDIO or path not in ("/api/slip_studio/build", "/api/slip_studio/verify", "/api/slip_studio/event"):
             return self.send(404, {"error": "not found"})
         if not self.allowed():
-            return self.send(401, {"error": "members_only", "signed_in": bool(self.member()), "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(),
+            return self.send(401, {"error": "members_only", "signed_in": bool(self.member()), "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "join_pay": plans.pay_url(plans.FEATURED),
                                    "plans": plans.public_list()})
         sid = self.studio_member()
         if not sid:
