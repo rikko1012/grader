@@ -367,12 +367,15 @@ def _layer(rec):
     import workspace_api as wa
     sport = rec.get("sport")                        # a newer sport's row may carry no mark of its own: the board gives it one
     board = gen_sports.board_on()                   # gen-2: nor may a released sport's row, where its own letter is held
-    if not every_track.on() or not ((rec.get("scout") or {}).get("ga") or gen_sports.is_newer(sport) or board) or rec.get("extra") or (rec.get("offer") or {}).get("platform") not in wa.BOOKS:
+    known = (rec.get("scout") or {}).get("ga") or gen_sports.is_newer(sport)
+    if not every_track.on() or not (known or board) or rec.get("extra") or (rec.get("offer") or {}).get("platform") not in wa.BOOKS:
         return None
     seen = grade_every.member_row(sport, rec)
     s = seen.get("scout") or {}
     if board and not s.get("ga") and not gen_sports.is_newer(sport):
         return None                                 # the sport's own letter: its own rules below
+    if not known and not (gen_sports.letter_ok(seen) and all((seen["offer"].get(k) or {}).get("offered") for k in ("over", "under"))):
+        return None                                 # only what the generator itself would use: B or better, both sides offered
     open_ = (core.num(s.get("units")) and s["units"] > 0 and not s.get("hold") and not s.get("std")
              and (s.get("ap") or sport not in ("nba", "nfl", "cs2", "lol", "dota") or board and sport == "dota"))
     return seen if open_ else None
