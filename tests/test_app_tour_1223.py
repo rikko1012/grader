@@ -876,6 +876,8 @@ def test_the_apple_plan_step_fits_every_phone(phone, sells, size):
     for plan in ("weekly", "yearly", "monthly"):
         p.locator(f"[data-act='plan'][data-id='{plan}']").tap()
         clean(p)
+    assert p.evaluate("""() => { const top = document.querySelector('#dock').getBoundingClientRect().top;
+      return [...document.querySelectorAll('.gets li')].filter(e => e.offsetHeight && e.getBoundingClientRect().bottom > top).length; }""") == 0      # no row cut in half
 
 
 def test_the_whole_way_and_what_the_app_is_told(phone):
