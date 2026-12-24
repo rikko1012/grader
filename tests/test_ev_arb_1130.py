@@ -413,7 +413,7 @@ def test_700_members_read_market_tools_over_http_with_one_cut(big_queue, env, mo
     nba["closest_pairs"] = [dict(nba["arbitrage"][0], reference_only=True, margin_pct=-1.0 - i / 10) for i in range(15)]
     body = json.dumps(doc).encode()
     assert len(body) > 30000                                               # about the live owner body (51 KB on 2026-11-30)
-    monkeypatch.setattr(wm, "shared", lambda srv: (200, body))
+    monkeypatch.setattr(wm, "shared", lambda srv, view=False: (200, body))
     cuts = []
     real = wm.for_member
     monkeypatch.setattr(wm, "for_member", lambda b, a, owner=False: cuts.append(owner) or real(b, a, owner))
