@@ -96,7 +96,8 @@ def same(a, b, what):
         if x == y or time.time() > end:
             break
     assert len(x) > 25, (what, len(x))
-    assert x == y, (what, [k for k in x if k not in y][:6], [k for k in y if k not in x][:6])
+    if x != y:                                                  # short lines: pytest cuts a long comparison in the middle
+        pytest.fail("\n".join([what] + ["site " + k[:170] for k in x if k not in y][:8] + ["app  " + k[:170] for k in y if k not in x][:8]), pytrace=False)
 
 
 def both(app, **how):

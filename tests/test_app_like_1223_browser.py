@@ -116,9 +116,9 @@ def test_a_sheet_that_does_not_load_says_so(app):  # noqa: F811
 
 
 def test_a_page_that_may_not_stand_in_a_frame_is_a_page_as_before(app, monkeypatch):  # noqa: F811
+    p = app()                                                                # (the policy also stops Playwright's own waiting, so it comes after)
     monkeypatch.setenv("SCOUT_CSP", "yes")
     monkeypatch.setenv("SCOUT_FRAME_ANCESTORS", "https://whop.com")
-    p = app()
     p.locator('.sc-v3-tabs [data-v3="more"]').tap()
     p.locator('#sc-v3-more a[href="/terms"]').tap()
     p.wait_for_url("**/terms")
