@@ -141,6 +141,8 @@ def test_a_one_sided_line_reads_beside_the_other_apps_standard_line():
     other = lambda: asked.append(1) or [std]  # noqa: E731
     assert wa.shown_letters([raw(9, 30.5)], other) == {} and not asked  # the other app is read only where it can matter
     assert wa.shown_letters([only], other)[id(only)]["std"]["line"] == 30.5 and asked == [1]
+    demon, other = raw(8, 36.5, "A+", .8, kind="demon"), lambda: [raw(1, 30.5, book="underdog")]  # both sides shown, no standard line in its own app
+    assert wa.shown_letters([demon], other)[id(demon)]["std"]["line"] == 30.5
 
 
 def test_the_old_slip_studio_reads_one_shared_copy(monkeypatch):

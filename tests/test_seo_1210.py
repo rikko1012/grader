@@ -292,7 +292,7 @@ def test_sitemap_lists_only_public_pages_on_the_brand_domain(live):
     locs = re.findall(r"<loc>(.*?)</loc>", s)
     assert locs == (["https://propsgrader.com/"] + ["https://propsgrader.com" + p for p in SPORT_PATHS] + ["https://propsgrader.com/reviews"]
                     + ["https://propsgrader.com/terms", "https://propsgrader.com/privacy"])          # legal-1210
-    assert re.findall(r"<lastmod>(.*?)</lastmod>", s) == [seo.HOME_DATE] + [seo.CONTENT_DATE] * (len(locs) - 1)
+    assert re.findall(r"<lastmod>(.*?)</lastmod>", s) == [seo.HOME_DATE] + [seo.CONTENT_DATE] * (len(locs) - 3) + [seo.LEGAL_DATE] * 2
     assert all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) for d in (seo.HOME_DATE, seo.CONTENT_DATE))
     assert req(live, "/sitemap.xml")[2] == body                # stable: never 'now'
 
@@ -301,7 +301,7 @@ def test_sitemap_lists_only_public_pages_on_the_brand_domain(live):
 # template and style). A change moves the fingerprint: bump seo.CONTENT_DATE to the day of the change and re-pin both here, so
 # the sport pages' lastmod never goes stale silently. (The landing's and /reviews' entries share the date but are not pinned:
 # the landing template changes with other releases.)
-CONTENT_PIN = ("2026-12-10", "958254d457af143c")   # legal-1210: sport.html footer links Terms / Privacy / Contact
+CONTENT_PIN = ("2026-12-23", "b79a2609bc13cc81")   # std-2: the grade is for the prop's standard line
 
 
 def _sport_sources_fingerprint():

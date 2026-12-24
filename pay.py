@@ -27,10 +27,6 @@ Whop Pay (a buyer who paid with Whop before finds email, address and card filled
 name one condition for knowing a buyer before the email is typed: "if the browser permits cross-site cookies". Safari and the iPhone app do not
 permit them by default, so expect the ordinary form there. Nobody here has seen a recognised buyer: it takes one, and this page was checked signed out.
 
-A partner's sale stays theirs: whoever has an affiliate's code in our address, or came to us from whop.com, is handed on to Whop's own page, because
-only that page can read who sent them (referral.py; SCOUT_PAY_REFERRAL=0 = off). So is somebody who sees our site inside a frame of another page: the form's
-page is never shown in one, Whop's is.
-
 The Whop Pixel (an ad on Whop is credited with the sale by it) runs on the home page and links its visitor to whop.com by itself, but not to a page
 of ours. So our own button hands the visitor's id over (?wuid=, landing_v3.PIXEL_PAY), web/pay/pay.js puts it where the pixel looks for it and takes
 it out of the address, and the form loads the pixel (its default). Never in the app, and never with Global Privacy Control or Do Not Track.
@@ -45,11 +41,10 @@ import re
 import threading
 from contextlib import contextmanager
 from functools import lru_cache
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import iphone_welcome
 import plans
-import referral
 import whop_auth
 
 PATHS = ("/pay", "/pay/done")
@@ -110,6 +105,46 @@ def on_in_app() -> bool:
 def open_to(user_agent) -> bool:
     """Is there a form for this visitor?"""
     return on_in_app() if iphone_welcome.APP_UA.search(user_agent or "") else on()
+
+
+REF_COOKIE, REF_DAYS = "pg_from", 60                             # as long as Whop itself remembers an affiliate
+_CODE = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
+_WHOP = re.compile(r"https://(?:[a-z0-9\-]+\.)*whop\.com(?:[/:?#]|$)", re.I)
+
+
+def referral(handler, q=None):
+    """Who sent this visitor: an affiliate's code (?a=, now or on an earlier page), "" = Whop, None = nobody we know of. An affiliate's link
+    leaves its code in a cookie of whop.com that the form on our page cannot send, so the affiliate would get nothing for the sale (found
+    Dec 24, 2026). Whoever comes that way pays on Whop's own page, which reads it."""
+    q = q or {}
+    if _CODE.fullmatch(q.get("a") or ""):
+        return q["a"]
+    if q.get("via") == "whop":
+        return ""
+    kept = handler.cookie(REF_COOKIE) or ""
+    if kept.startswith("a:") and _CODE.fullmatch(kept[2:]):
+        return kept[2:]
+    return "" if kept == "whop" else None
+
+
+def referral_cookie(handler):
+    """The Set-Cookie that remembers it, or None when there is nothing new. Coming back from Whop's sign-in is not being sent by Whop: by then
+    the sign-in cookie is there."""
+    if not on():
+        return None
+    u = urlsplit(handler.path)
+    if u.path.startswith(("/api/", "/admin", "/auth/", "/pay")):
+        return None
+    code = (parse_qs(u.query).get("a") or [""])[0]
+    if _CODE.fullmatch(code):
+        value = "a:" + code
+    elif _WHOP.match(handler.headers.get("Referer") or "") and not handler.cookie(whop_auth.COOKIE) and referral(handler) is None:
+        value = "whop"
+    else:
+        return None
+    if handler.cookie(REF_COOKIE) == value:
+        return None
+    return f"{REF_COOKIE}={value}; Path=/; Max-Age={REF_DAYS * 86400}; HttpOnly; SameSite=Lax" + ("; Secure" if os.environ.get("PUBLIC_URL", "").startswith("https://") else "")
 
 
 def plan_key(raw) -> str:
@@ -258,20 +293,22 @@ def _only_policy(handler, ours):
 
 def _elsewhere(host, plan, q, ref=None):
     """/pay on the address where the sign-in cookie lives, as /auth/login goes there too; None when this is that address, or nobody can
-    be signed in. Only what the page itself reads goes along: the plan, that they came from the app, the ad's own tags, who sent them, the pixel's visitor."""
+    be signed in. Only what the page itself reads goes along: the plan, that they came from the app, the ad's own tags, the pixel's visitor."""
     try:
         home = whop_auth.member_origin(host) if whop_auth.enabled() else None
     except ValueError:                                            # a PUBLIC_URL nobody can read stops the sign-in, not the pay page
         home = None
     if home:
         return home + "/pay?" + urlencode([("plan", plan), *([("from", "app")] if q.get("from") == "app" else []), *((k, q[k]) for k in TAGS if q.get(k)),
-                                          *referral.tags(ref), *([("wuid", q["wuid"])] if _VISITOR.match(q.get("wuid") or "") else [])])
+                                          *([("wuid", q["wuid"])] if _VISITOR.match(q.get("wuid") or "") else []),
+                                          *([] if ref is None else [("a", ref)] if ref else [("via", "whop")])])
 
 
 def _whops_own(plan, q, ref=None):
-    """The same plan on Whop's own page, with the ad's tags and who sent them: where /pay leads while there is no form for this visitor."""
+    """The same plan on Whop's own page, with the ad's tags: where /pay leads while there is no form for this visitor."""
     url = plans.checkout(plan)
-    tags = urlencode([*referral.to_whop(ref, url), *((k, q[k]) for k in TAGS if q.get(k))])
+    code = [("a", ref)] if ref and "a" not in parse_qs(urlsplit(url).query) else []      # a link the owner put there keeps its own
+    tags = urlencode(code + [(k, q[k]) for k in TAGS if q.get(k)])
     return url + ("&" if "?" in url else "?") + tags if tags else url
 
 
@@ -282,17 +319,16 @@ def _pixel_on():
 
 def handle_get(handler, srv, path, q):
     where, plan = place(handler.headers.get("User-Agent"), q.get("from")), plan_key(q.get("plan"))
-    ref = referral.of(handler, q) if path == "/pay" else None
-    if path == "/pay" and (not open_to(handler.headers.get("User-Agent"))        # switched off a moment ago, or no form in the app: nobody is left in front of a 404
-                           or handler.headers.get("Sec-Fetch-Dest") in ("iframe", "frame")):      # our site inside another page: a browser would refuse this one there
-        return handler.redirect(_whops_own(plan, q, ref))
+    if path == "/pay" and not open_to(handler.headers.get("User-Agent")):      # switched off a moment ago, or no form in the app: nobody is left in front of a 404
+        return handler.redirect(_whops_own(plan, q, referral(handler, q)))
+    ref = referral(handler, q) if path == "/pay" and where != "app" else None
     if path == "/pay" and (home := _elsewhere(handler.headers.get("Host"), plan, q, ref)):
         return handler.redirect(home)
     state = outcome(q.get("status"), q.get("payment")) if path == "/pay/done" else None
     if path == "/pay" and (who := handler.member()):              # the words alone, on the page that has no form and no script
         state = "member" if who.get("ok") else "due" if whop_auth.past_due(who.get("user")) else None
         path = "/pay/done" if state else path
-    if path == "/pay" and ref:                                    # asked after the member: nobody pays twice to give somebody credit
+    if path == "/pay" and ref is not None:                        # an affiliate or Whop itself sent them: Whop's page credits the sale
         return handler.redirect(_whops_own(plan, q, ref))
     elif state == "succeeded" and where != "away" and (who := handler.member()) and who.get("ok"):      # signed in here before they paid, and Whop says so too
         state = "ready"
