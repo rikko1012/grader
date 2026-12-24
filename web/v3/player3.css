@@ -1762,7 +1762,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-parlay-sig.is-why span{color:var
 html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3{--c-blue:#0a58ac;--c-under:#835003;--c-over-ink:#0a6c4b;--c-miss:#c4233f}
 html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance.h-dec-chance .h-dec-pick .h-grade.h-grade-a:not(.sc-lean-word){color:#066345}
 html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 .h-dec-chance .h-below{font-size:11px!important;color:var(--c-muted)!important}
-html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 #hub-card-body :is(table,.h-tile,.h-odds-table,.h-stat-groups) small{font-size:11px}
+html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 #hub-card-body :is(:is(table,.h-tile,.h-odds-table,.h-stat-groups) small,.h-lh-chart text){font-size:11px}
 html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 #hub-card-body .h-dota-eff{color:var(--c-blue)}
 html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 #hub-card-body .h-dota-eff.down{color:var(--c-muted)}
 html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 .ns-study h3{color:var(--c-text)}
@@ -1770,7 +1770,7 @@ html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 .ns-study h3{colo
 html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3{--c-blue:#0a58ac;--c-under:#835003;--c-over-ink:#0a6c4b;--c-miss:#c4233f}
 html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance.h-dec-chance .h-dec-pick .h-grade.h-grade-a:not(.sc-lean-word){color:#066345}
 html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 .h-dec-chance .h-below{font-size:11px!important;color:var(--c-muted)!important}
-html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 #hub-card-body :is(table,.h-tile,.h-odds-table,.h-stat-groups) small{font-size:11px}
+html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 #hub-card-body :is(:is(table,.h-tile,.h-odds-table,.h-stat-groups) small,.h-lh-chart text){font-size:11px}
 html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 #hub-card-body .h-dota-eff{color:var(--c-blue)}
 html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 #hub-card-body .h-dota-eff.down{color:var(--c-muted)}
 html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 .ns-study h3{color:var(--c-text)}
