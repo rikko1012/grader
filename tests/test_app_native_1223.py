@@ -43,6 +43,7 @@ def test_no_style_sheet_script_or_answer_holds_up_the_apps_first_paint(v3env, mo
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     monkeypatch.setenv("SCOUT_UPGRADE", "1")
     monkeypatch.setenv("SCOUT_APP_FEEL", "1")
+    monkeypatch.setenv("SCOUT_ASSET_VERSIONS", "0")                          # the app's own frame keeps the plain file names (server._v3)
     tab, app = ask(v3env.base, SAFARI)[1], ask(v3env.base, APP)[1]
     top = app[:app.index(b'id="af-first"')]
     assert re.search(rb'<body[^>]*>\s*<style>[^<]*</style>\s*<div $', top) and b'af-first' not in tab

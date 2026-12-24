@@ -73,6 +73,8 @@ def test_the_last_sport_and_app_are_back_and_asked_for_first(phone):
     q = phone(kept=kept)                                                     # the iPhone app always opens "/#/board"
     assert q.evaluate(ON, SPORT) == "nfl" and q.evaluate(ON, BOOK) == "prizepicks"
     boards = [a for a in q.asked if a.startswith("board")]
+    assert boards[0] in ("board-first?sport=nfl", "board?sport=nfl")          # (its small first page goes ahead of it)
+    boards = [a for a in boards if not a.startswith("board-first")]
     assert boards and boards[0] == "board?sport=nfl"                         # the first board it asks for is the one it opens on
     assert set(q.evaluate("[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(r => r.dataset.record.split('|').slice(0, 2).join())")) == {"nfl,prizepicks"}
     assert not q.errors
@@ -372,6 +374,8 @@ class Boards:
 
     def answer(self, route):
         q = route.request
+        if "/board-first" in q.url:                                           # the small first page (board-first-1222) is not a board read
+            return route.fallback()
         mark = q.headers.get("if-none-match")
         self.asked.append((q.url.rpartition("sport=")[2] if "sport=" in q.url else "cs2", mark))
         if self.mode == "slow":                                               # it takes the question and does not answer

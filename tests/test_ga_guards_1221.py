@@ -266,6 +266,8 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
     assert readers <= {"server.py", "workspace_api.py", "workspace_ready.py", "book_tabs.py", "card_books.py",
                        # what members read (a shared slip, the side a market edge belongs to), the kept copies of it, one line of page text
                        "community_slips.py", "workspace_market_edge.py",
+                       # cards-1222: the finished copies of the cards members open
+                       "card_ready.py",
                        # et-1: the slip check and receipt of a member's own pick (an automated leg never reaches it)
                        "every_track.py", "league_ready.py", "spent.py", "landing_multi2.py"}, readers
     tree = ast.parse((ROOT / "workspace_api.py").read_text(encoding="utf-8"))
