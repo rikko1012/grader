@@ -196,7 +196,7 @@ RULES = (
     Rule("hltv_db", GRADES, "HLTV data", "The HLTV data cannot be read", wait_s=14 * M),
     Rule("hltv_pages", GRADES, "HLTV collector", ""),
     # a pause of the pages' own (they open a little and shut again) is no news: hours, not minutes
-    Rule("cs2_headshots", GRADES, "CS2 headshot counts", "CS2 headshot counts have not arrived for more than a day, although matches are being read",
+    Rule("cs2_headshots", GRADES, "CS2 headshot counts", "CS2 headshot counts are missing for matches played more than a day ago",
          wait_s=H),
     Rule("lol_grades", GRADES, "LoL grades", "LoL grades are not being refreshed", 45 * M, 2 * H),
     Rule("lol_worker", GRADES, "LoL worker", "", 10 * M),
