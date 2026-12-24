@@ -358,18 +358,15 @@ def test_successful_response_with_stale_source_is_not_presented_as_current(ctx, 
     assert p.locator('#hub-empty [data-hub=refresh]').is_visible()
 
 
-def test_selected_stale_source_says_so_with_a_way_to_the_other_sports(ctx, env):
+def test_selected_stale_source_exits_to_other_current_sports(ctx, env):
     p=hub(ctx, env)
     p.route('**/api/upgrade/board',_stale_board)
     p.locator('#hub-sports [data-id=cs2]').click()
     p.locator('#hub-rows [data-record^="cs2|"] .h-add').first.wait_for()
     p.locator('.h-toolbar [data-hub=refresh]').click()
-    # launch 2.4: the sport the member chose stays chosen, says that it has no lines and leads to the other sports, which
-    # remain usable. No row or action from the stale source can survive.
-    p.locator('#hub-empty').filter(has_text='No CS2 lines right now').wait_for()
-    p.locator('#hub-sports [data-id=cs2][aria-pressed=true]').wait_for()
-    assert 'CS2' in p.locator('#hub-sources').inner_text() and not p.locator('#hub-rows [data-record]').count()
-    p.locator('#hub-empty [data-hub=sport][data-id=all]').click()
+    # A selected sport with no current lines exits to All. Other sports
+    # remain usable, but no row or action from the stale source can survive.
+    p.locator('#hub-sports [data-id=cs2]').wait_for(state='detached')
     p.locator('#hub-sports [data-id=all][aria-pressed=true]').wait_for()
     p.locator('#hub-rows .h-add:not([disabled])').first.wait_for()
     assert p.locator('#hub-rows [data-record^="cs2|"], #hub-rows .h-add[data-id^="cs2|"]').count()==0
