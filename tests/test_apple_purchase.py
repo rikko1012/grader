@@ -192,14 +192,17 @@ def test_grace_period_and_a_phone_that_does_not_know_the_renewal_yet(apple):
     assert whop.session(cookie)["ok"]
 
 
-def test_a_new_proof_always_asks_and_the_cookie_cannot_cross_flows(apple, monkeypatch):
+def test_a_proof_and_the_cookie_cannot_cross_flows(apple, monkeypatch):
     cookie, _ = ap.exchange("a.b.c")
     assert whop.cookie_valid(cookie) and whop.cookie_user(cookie).startswith("apple_") and not whop.cookie_refused(cookie)
     who = whop.session(cookie)
     assert who["billing_provider"] == "apple" and who["user"] == whop.cookie_user(cookie) and "12345" not in str(who)
     for bad in (cookie.removeprefix("apple."), cookie + "bad", "apple." + whop._sign({"u": "user_x", "exp": time.time() + 50}), "apple.", "apple.x.y"):
         assert not whop.session(bad) and not whop.cookie_valid(bad) and not whop.cookie_user(bad) and not whop.cookie_refused(bad)
+    ap.exchange("a.b.c")                                    # the app starts again within the hour: Apple is not asked twice
+    assert apple.calls == 1
     apple.row.status = Status.REVOKED
+    ap._stale["12345"] = time.time()                        # Apple's notice
     with pytest.raises(ap.Denied):
         ap.exchange("a.b.c")
     assert whop.session(cookie)["ok"] is False and whop.cookie_refused(cookie) and apple.calls == 2
@@ -325,6 +328,7 @@ def test_offer_switch_keeps_the_members(apple, monkeypatch):
 def test_nothing_secret_reaches_the_log(apple, http, monkeypatch, capfd):
     client, url = http
     for state in ("ok", "denied", "down", "broken"):
+        ap._known.clear()
         apple.row.status = Status.REVOKED if state == "denied" else Status.ACTIVE
         apple.down = state == "down"
         if state == "broken":
@@ -346,9 +350,9 @@ off = sys.argv[1]
 if off == 'switch': del os.environ['SCOUT_APPLE_IAP']
 if off == 'key': os.environ['SCOUT_APPLE_IAP_KEY'] = ''
 if off == 'library': sys.modules['appstoreserverlibrary'] = None
-import apple_purchase as ap, iphone_welcome, legal, tour_v2, whop_auth
+import apple_purchase as ap, iphone_welcome, tour_v2, whop_auth
 assert not ap.enabled() and not ap.offered() and not tour_v2.apple_on() and not iphone_welcome.purchases_ready()
-assert ap.readiness('propsgrader.com') == {'ready': False} and legal._switches()[2] is False
+assert ap.readiness('propsgrader.com') == {'ready': False}
 assert whop_auth.session('apple.x.y') is None and not whop_auth.cookie_valid('apple.x.y') and not whop_auth.cookie_refused('apple.x.y')
 assert whop_auth.session(whop_auth._sign({'u': 'user_1', 'n': '', 'ok': True, 'chk': 9e9, 'exp': 9e9}))['ok']
 assert not [m for m in sys.modules if m.startswith(('appstoreserverlibrary.', 'OpenSSL', 'jwt'))], 'imported'
@@ -380,6 +384,7 @@ def test_the_answers_as_apples_own_library_reads_them(apple, monkeypatch):
         "environment": "Production", "gracePeriodExpiresDate": now + 1800000, "signedDate": now})
     for number, want in ((1, None), (2, "ended"), (3, "due"), (4, None), (5, "ended")):
         apple.get_all_subscription_statuses = lambda original, n=number: state(n)
+        ap._known.clear()
         if want is None:
             assert whop.session(ap.exchange("a.b.c")[0])["ok"]
         else:

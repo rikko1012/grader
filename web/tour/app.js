@@ -34,7 +34,10 @@
   }
   async function buy(action) {                              // the app's own sheet does the rest: price, period, terms, Apple's confirmation, then the board
     if (page.dataset.account === 'none') {                  // signed in with a Whop account that has no plan: the app takes a purchase only without it
-      try { await Promise.race([fetch('/auth/logout', {redirect: 'manual', cache: 'no-store'}), new Promise(r => setTimeout(r, 1200))]); } catch (e) { /* the app says it in its sheet */ }
+      const within = (ms, ask) => Promise.race([ask.catch(() => null), new Promise(r => setTimeout(r, ms))]);
+      const me = await within(800, fetch('/auth/me', {cache: 'no-store'}).then(r => r.json()));
+      if (me && me.member) { location.reload(); return; }   // the payment on Whop has just come through: the board, not a second plan
+      await within(800, fetch('/auth/logout', {redirect: 'manual', cache: 'no-store'}));
     }
     if (!send('pgPurchase', {action, plan: Last.plan().key, next: BOARD})) dock();
   }
@@ -143,14 +146,14 @@
 
   // ---- the plan step
   function dock() {
-    const {esc} = T, p = Last.plan(), here = '/pay?plan=' + encodeURIComponent(p.key) + '&amp;from=app', been = S.out === p.key, sells = apple();
+    const {esc} = T, p = Last.plan(), here = '/pay?plan=' + encodeURIComponent(p.key) + '&amp;from=app', been = S.out === p.key, sells = apple() && priced;
     const whop = look => '<a class="' + look + '" data-out href="' + esc(Last.checkout(p)) + '">Pay on Whop in your browser' + OUT + '</a>';
     const restore = '<button type="button" class="alt" data-act="restore">Restore purchases</button>', has = '<a class="have" data-login href="' + LOGIN + '">Already paid? <b>Sign in</b></a>',
       links = '<nav class="links" aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Support</a></nav>';
     if (sells && !been && APPLE.includes(p.key)) {
       T.dock.innerHTML = '<div class="acts"><button type="button" class="cta" data-act="apple">Subscribe with Apple</button><div class="pair">' + restore +
         '<a class="alt" data-out href="' + esc(Last.checkout(p)) + '">Pay on Whop' + OUT + '</a></div></div>' + has +
-        '<p class="fine">' + (priced ? esc(p.text) + ' through Apple. ' : 'Apple shows the price before you confirm. ') + 'Renews every ' + (p.key === 'yearly' ? 'year' : 'month') +
+        '<p class="fine">' + esc(p.text) + ' through Apple. Renews every ' + (p.key === 'yearly' ? 'year' : 'month') +
         ' until you cancel, at least 24 hours before it ends, in Settings, your name, Subscriptions.</p>' + links;
       return;
     }
@@ -166,7 +169,7 @@
     start(t) {
       T = t; ({S, D} = t); site.start(t);
       words = [T.h1.innerHTML, T.sub.innerHTML, T.dock.innerHTML];
-      if (apple()) send('pgPurchase', {action: 'prices'});     // an app that does not know the question says nothing: then no Apple price is shown
+      if (apple()) send('pgPurchase', {action: 'prices'});     // the offer waits for the answer: no price from the App Store, no offer
       const code = (/^\?signin_error=([a-z_]+)$/.exec(location.search) || [])[1], say = Object.prototype.hasOwnProperty.call(NOTE, code) ? NOTE[code] : null;
       if (!T.saved) S.in = 'account' in page.dataset || known() || Boolean(code);
       if (S.in && say && !('account' in page.dataset)) $('note').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v6M12 17v.1"/><circle cx="12" cy="12" r="9"/></svg><div><b>' + say[0] + '</b><p>' + say[1] + '</p></div>';

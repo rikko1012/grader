@@ -239,11 +239,10 @@ APPLE_NAMES = ("(Whop for sign-in, billing and ad measurement, and our hosting p
 
 
 def _switches():
-    """(is there a pay page, does the app keep its note, can the app sell through Apple): the switches this policy depends on."""
-    import apple_purchase
+    """(is there a pay page, does the app keep its note): the two switches this policy depends on, beside Apple (apple_purchase.enabled)."""
     import pay
     import tour_v2
-    return pay.on(), tour_v2.app_on(), apple_purchase.enabled()
+    return pay.on(), tour_v2.app_on()
 
 
 def _with_apple(heading, paras):
@@ -254,7 +253,7 @@ def _with_apple(heading, paras):
     return [p.replace(*APPLE_NAMES) for p in paras]
 
 
-def _named(sections, pay_on, app_on, apple_on=False):
+def _named(sections, pay_on, app_on, *, apple_on=False):
     out = []
     for h, paras in sections:
         paras = [p for p in paras if pay_on or not p.startswith(PAY_PARAGRAPH)]
@@ -266,9 +265,9 @@ def _named(sections, pay_on, app_on, apple_on=False):
     return out
 
 
-def _body(path, origin, pay_on=True, app_on=True, apple_on=False):
+def _body(path, origin, pay_on=True, app_on=True, *, apple_on=False):
     title, desc, sections = PAGES[path]
-    sections = sections and _named(sections, pay_on, app_on, apple_on)
+    sections = sections and _named(sections, pay_on, app_on, apple_on=apple_on)
     esc = html.escape
     out = []
     if sections is None:
@@ -301,9 +300,11 @@ def _body(path, origin, pay_on=True, app_on=True, apple_on=False):
 
 def page(path, *, iphone=False):
     """Keep the disclosure and all links identical across the two presentations."""
+    import apple_purchase
     import landing_v3
+    apple = apple_purchase.enabled()
     pixel = not iphone and landing_v3.whop_pixel_on()
-    key = (path, _origin(), iphone, pixel, *_switches())
+    key = (path, _origin(), iphone, pixel, apple, *_switches())
     hit = _CACHE.get(key)
     if hit is None:
         with _LOCK:
@@ -311,7 +312,7 @@ def page(path, *, iphone=False):
             if hit is None:
                 if len(_CACHE) > 16:
                     _CACHE.clear()
-                body = _body(path, key[1], *key[4:])
+                body = _body(path, key[1], *key[5:], apple_on=apple)
                 hit = _CACHE[key] = landing_v3.pixel_page(body) if pixel else body
     return hit
 

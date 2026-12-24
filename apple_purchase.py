@@ -353,7 +353,8 @@ def session(value):
 
 # ---------------------------------------------------------------- the two addresses that take something
 def exchange(jws):
-    """The phone's signed record -> (cookie value, seconds). Always asks Apple."""
+    """The phone's signed record -> (cookie value, seconds). The app sends it at every start too, so a yes of the last RECHECK_S is good here as
+    in session(); after a no, a notice from Apple or a longer time Apple is asked."""
     config = _config()
     if not config or not enabled():
         raise RuntimeError("Disabled")
@@ -362,7 +363,11 @@ def exchange(jws):
     try:
         _, verifier = _services(*config)
         original = _transaction(verifier, jws, config[0]).originalTransactionId
-        hit = _ask(config, original, fresh=True)
+        with _guard:
+            hit = _known.get(original)
+        now = time.time()
+        if not (hit and hit[1] == "yes" and hit[2] > now and now - hit[0] < RECHECK_S) or _changed(original, hit):
+            hit = _ask(config, original, fresh=True)
         if hit[1] != "yes":
             raise Denied(hit[1])
         return _cookie(config, original, hit), SESSION_S
