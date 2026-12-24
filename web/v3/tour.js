@@ -332,7 +332,7 @@
       target: function () { return first(['.sc-v3-bar [data-v3="more"]', '.sc-v3-tabs [data-v3="more"]']); },
       body: function () {
         var desk = vis(D.querySelector('.sc-v3-bar .sc-nav [data-v3-nav="tools"]'));
-        return '<p>More holds everything not in the bar: ' + esc(me().alerts) + ', By game, Tracked slips, the classic board and the legal pages. ' +
+        return '<p>More holds everything not in the bar: ' + esc(me().alerts) + ', By game, Tracked slips, the tools and the legal pages. ' +
           (desk ? '<b>Tools</b> in the header' : '<b>All tools</b> in More') + ' holds your account and preferences.</p>' +
           '<p>Under <b>Help</b> in More' + (helpBtn() ? ' or the <b>?</b> button in the header' : '') + ': <b>Take the tour</b> again, or <b>What everything does</b> for the full guide.</p>';
       }}
