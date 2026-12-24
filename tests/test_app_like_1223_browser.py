@@ -3,7 +3,10 @@ it stands where it was, nothing zooms, its own pages stay in it, no word about p
 WebKit with the iPhone app's user agent, the real page over the local fixture; nothing leaves this computer."""
 import re
 
+import pytest
+
 from tests.test_app_frame_1222_browser import APP, ROW, SAFARI, app, env, webkit  # noqa: F401
+from tests.workspace_other_fixture import big_nba_board
 
 SPOT = "JSON.parse(sessionStorage.getItem('scout-app-spot') || 'null')"
 TOP_ROW = """() => { const l = document.querySelector('#hub-center').getBoundingClientRect().top;
@@ -153,6 +156,161 @@ def test_the_ended_sign_in_speaks_of_the_phone_not_of_a_browser(app):  # noqa: F
         assert f"kept on this {word}." in p.locator("#u-session").inner_text() and ("this page" in p.locator("#u-session").inner_text()) == (word == "browser")
 
 
+TAB = "document.querySelector('#hub-studio-section .h-studio-tabs [aria-selected=\"true\"]').dataset.id"
+Y = "Math.round(document.querySelector('#hub-center').scrollTop)"
+
+
+def slips(p):
+    p.locator('.sc-v3-tabs [data-v3-nav="slips"]').tap()
+    p.wait_for_selector("#hub-studio-section", state="visible")
+    p.wait_for_timeout(500)
+
+
+def board(p):
+    p.locator('.sc-v3-tabs [data-v3-nav="board"]').tap()
+    p.wait_for_selector(ROW, state="visible")
+    p.wait_for_timeout(300)
+
+
+def on_auto_build(p):
+    slips(p)
+    p.locator('.h-studio-tabs [data-id="build"]').tap()
+    p.wait_for_selector("#hub-build-modes .bm-b", state="visible")
+    p.evaluate("document.querySelector('#hub-center').scrollTop = 400")
+    p.wait_for_timeout(300)
+
+
+def test_slips_stands_where_it_was_after_a_look_at_the_board(app):  # noqa: F811
+    p = app(path="/#/board?sport=nba")
+    on_auto_build(p)
+    board(p)
+    slips(p)
+    assert p.evaluate(TAB) == "build" and abs(p.evaluate(Y) - 400) < 3
+    # a pick added on the board is what the member comes to see: My slip, from its top
+    board(p)
+    p.locator("#hub-rows .h-add").first.tap()
+    p.wait_for_function("document.querySelector('#hub-slip-count').textContent === '1'")
+    slips(p)
+    assert p.evaluate(TAB) == "slip" and p.evaluate(Y) == 0
+    # and Auto-build still stands where it was left; seen once, the pick opens My slip no second time
+    p.locator('.h-studio-tabs [data-id="build"]').tap()
+    p.wait_for_function(f"Math.abs({Y} - 400) < 3")
+    board(p)
+    slips(p)
+    assert p.evaluate(TAB) == "build" and abs(p.evaluate(Y) - 400) < 3 and not p.errors
+
+
+def test_slips_loaded_again_is_on_its_tab(app):  # noqa: F811
+    p = app(path="/#/board?sport=nba")
+    on_auto_build(p)
+    p.reload()
+    p.wait_for_selector("#hub-build-modes .bm-b", state="visible", timeout=20000)
+    p.wait_for_function(f"Math.abs({Y} - 400) < 3")
+    assert p.evaluate(TAB) == "build" and not p.errors
+
+
+SHOWN = "document.querySelector('#hub-pagination span').textContent"
+
+
+def second_page(p):
+    first = p.evaluate(SHOWN)
+    p.locator('#hub-pagination [data-id="1"]').evaluate("n => n.click()")
+    p.wait_for_function(f"was => {SHOWN} !== was", arg=first)
+    p.evaluate("document.querySelector('#hub-center').scrollTop = 900")
+    p.wait_for_timeout(500)
+    return p.evaluate(SHOWN), p.evaluate(TOP_ROW)
+
+
+def test_loaded_again_on_the_second_page_it_is_the_second_page(app, env):  # noqa: F811
+    env.sports.boards["nba"] = big_nba_board(120)
+    p = app(path="/#/board?sport=nba")
+    shown, row = second_page(p)
+    p.reload()
+    p.wait_for_function(f"was => document.querySelector('#hub-pagination span') && {SHOWN} === was", arg=shown, timeout=20000)
+    p.wait_for_timeout(700)
+    now = p.evaluate(TOP_ROW)
+    assert now[0] == row[0] and abs(now[1] - row[1]) <= 2
+    # a card opened there is open again
+    p.evaluate("id => document.querySelector(`#hub-rows>tr[data-record=\"${CSS.escape(id)}\"] .h-player`).click()", row[0])
+    p.wait_for_selector("#hub-detail > .v3p-tabs3")
+    was = p.evaluate("document.querySelector('#hub-detail').dataset.id")
+    p.reload()
+    p.wait_for_selector("#hub-detail > .v3p-tabs3", timeout=20000)
+    assert p.evaluate("document.querySelector('#hub-detail').dataset.id") == was and p.evaluate(SHOWN) == shown and not p.errors
+
+
+def test_a_row_that_is_gone_is_not_replaced_by_a_strangers(app, env):  # noqa: F811
+    env.sports.boards["nba"] = big_nba_board(120)
+    p = app(path="/#/board?sport=nba")
+    second_page(p)
+    p.add_init_script("""try { const s = JSON.parse(sessionStorage.getItem('scout-app-spot')); if (s && s.row) { s.row[0] = 'nba|gone|1'; sessionStorage.setItem('scout-app-spot', JSON.stringify(s)); } } catch (e) {}""")
+    p.reload()
+    p.wait_for_selector(ROW, timeout=20000)
+    p.wait_for_timeout(1500)
+    assert p.evaluate(Y) == 0 and not p.errors
+
+
+def test_a_card_that_comes_back_has_no_frame_round_the_name(app):  # noqa: F811
+    p = app(path="/#/board?sport=nba")
+    p.locator(ROW + " .h-player").nth(1).tap()
+    p.wait_for_selector("#hub-detail > .v3p-tabs3")
+    p.reload()
+    p.wait_for_selector("#hub-detail > .v3p-tabs3", timeout=20000)
+    p.wait_for_timeout(400)
+    ring = p.evaluate("(() => { const n = document.activeElement, s = getComputedStyle(n); return [n.id, s.outlineStyle, s.outlineColor, s.outlineWidth]; })()")
+    assert ring[0] == "hub-card-title" and (ring[1] == "none" or ring[2] in ("transparent", "rgba(0, 0, 0, 0)")), ring
+
+
+def test_a_card_that_was_closed_stays_closed(app):  # noqa: F811
+    p = app(path="/#/board?sport=nba")
+    p.locator(ROW + " .h-player").nth(1).tap()
+    p.wait_for_selector("#hub-detail > .v3p-tabs3")
+    p.evaluate("""() => { Object.defineProperty(document, 'hidden', {configurable: true, get: () => window.away}); window.away = true; document.dispatchEvent(new Event('visibilitychange'));
+      window.away = false; document.dispatchEvent(new Event('visibilitychange')); }""")
+    assert p.evaluate(SPOT)["card"]
+    p.go_back()
+    p.wait_for_function("document.querySelector('#hub-card').hidden")
+    p.wait_for_function(f"!({SPOT} || {{}}).card")                          # the phone may take the page away without a word
+
+
+@pytest.mark.parametrize("close", ["back", "x"])
+def test_a_link_in_a_sheet_adds_no_step_back(app, close):  # noqa: F811
+    p = app(path="/#/board?sport=nba")
+    slips(p)
+    p.locator('.sc-v3-tabs [data-v3-nav="picks"]').tap()
+    p.wait_for_selector("#hub-picks-section", state="visible")
+    p.locator('.sc-v3-tabs [data-v3="more"]').tap()
+    p.locator('#sc-v3-more a[href="/terms"]').tap()
+    p.wait_for_selector(".al-page iframe.is-in")
+    p.wait_for_timeout(400)
+    n = p.evaluate("history.length")
+    for href, name in (("/privacy", "Privacy Policy"), ("/contact", "Contact")):
+        p.frame_locator(".al-page iframe").locator(f'footer a[href="{href}"]').click()
+        p.wait_for_function("name => document.querySelector('#al-title').textContent === name", arg=name)
+    p.wait_for_timeout(300)
+    assert p.evaluate("history.length") == n
+    if close == "back":
+        p.go_back()
+    else:
+        p.locator('.al-page [data-rx="close"]').tap()
+    p.wait_for_function("!document.querySelector('dialog[open]')")
+    p.wait_for_timeout(500)
+    assert p.evaluate("location.hash") == "#/picks"
+    p.go_back()                                                              # one press, one place
+    p.wait_for_selector("#hub-studio-section", state="visible")
+    assert p.evaluate("location.hash") == "#/slips" and not p.errors
+
+
+def test_a_sheet_in_the_light_theme_is_light_all_the_way(app):  # noqa: F811
+    p = app(theme="light")
+    p.locator('.sc-v3-tabs [data-v3="more"]').tap()
+    p.locator('#sc-v3-more a[href="/terms"]').tap()
+    p.wait_for_selector(".al-page iframe.is-in")
+    paper, ink = p.frame_locator(".al-page iframe").locator("main p").nth(1).evaluate("n => [getComputedStyle(n.ownerDocument.documentElement).backgroundColor, getComputedStyle(n).color]")
+    light = lambda c: sum(float(x) for x in re.findall(r"[\d.]+", c)[:3])  # noqa: E731
+    assert light(paper) > 690 and light(ink) < 380, (paper, ink)
+
+
 def test_the_switch(app, monkeypatch):  # noqa: F811
     monkeypatch.setenv("SCOUT_APP_LIKE", "0")
     p = app()
@@ -162,3 +320,7 @@ def test_the_switch(app, monkeypatch):  # noqa: F811
     p.wait_for_timeout(900)
     assert p.evaluate(SPOT) is None and p.evaluate("document.querySelector('#hub-center').scrollTop") == 0
     assert "user-scalable" not in p.evaluate("document.querySelector('meta[name=viewport]').content") and not p.errors
+    on_auto_build(p)
+    board(p)
+    slips(p)
+    assert p.evaluate(TAB) == "slip"
