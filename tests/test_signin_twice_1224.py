@@ -8,7 +8,7 @@ import pytest
 
 import whop_auth as w
 from tests.test_stay_signed_in_1223 import BRAND, SAFARI, cookie as member_cookie, site, whop  # noqa: F401
-from tests.test_upgrade_browser import env  # noqa: F401
+from tests.test_app_frame_1222_browser import app, env, webkit  # noqa: F401
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -112,3 +112,26 @@ def test_an_old_answer_opened_by_a_member_shows_no_error(site):  # noqa: F811
     assert site.ask("/auth/callback?code=x&state=y", member_cookie()).to == "/"
     assert site.ask("/auth/callback?code=x&state=y").to == "/?signin_error=expired"
     assert site.ask("/auth/callback?code=x&state=y", member_cookie("user_none", ok=False)).to == "/?signin_error=expired"
+
+
+def test_a_tap_on_sign_out_in_the_app_asks_and_cancel_stays(app):  # noqa: F811
+    p = app()
+    went, asked = [], []
+    p.on("request", lambda r: went.append(r.url) if "/auth/logout" in r.url else None)
+    p.evaluate("location.hash = '#/tools'")
+    link = p.locator("#hub-tools-body .v3-acct a[href='/auth/logout']")
+    link.wait_for()
+
+    def answer(yes):
+        def f(d):
+            asked.append(d.message)
+            d.accept() if yes else d.dismiss()
+        return f
+    p.once("dialog", answer(False))
+    link.tap()
+    p.wait_for_timeout(500)
+    assert asked == ["Sign out on this phone? You will need to sign in with Whop again."] and not went and link.is_visible()
+    p.once("dialog", answer(True))
+    with p.expect_request("**/auth/logout"):
+        link.tap()
+    assert len(asked) == 2

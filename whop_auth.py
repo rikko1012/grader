@@ -266,7 +266,7 @@ def start_login():
 
 
 # One claim per signed, validated state, before contacting the provider.
-# Only digests stay in memory, never cookies, codes or session values.
+# Only digests stay in memory, never cookies or codes. The one session value kept is a finished sign-in's own, for TWICE_S (finish_login).
 _STATE_LIMIT = 16384
 _USED_LOGIN = {}
 _STATE_LOCK = threading.Lock()
@@ -304,7 +304,7 @@ def _first_word(info):
 # second time (Dec 23, 2026: about every third sign-in on an iPhone). Now the second one gets the result of the first. Only the browser that
 # started the sign-in can ask for it: it has to hold the signed PKCE cookie with this state. Kept for TWICE_S in memory.
 TWICE_S = 120
-_ANSWERS = {}                  # digest of the state -> {"at", "done", "code", "value", "msg"}
+_ANSWERS = {}                  # digest of the state -> {"at", "done", "code" (its digest), "value", "msg"}
 
 
 def finish_login(code, state, pkce_cookie):
@@ -318,7 +318,7 @@ def finish_login(code, state, pkce_cookie):
         for old in [k for k, a in _ANSWERS.items() if now - a["at"] > TWICE_S]:
             del _ANSWERS[old]
         first = _claim_state(state)
-        mine = {"at": now, "done": threading.Event(), "code": code, "value": None, "msg": None}
+        mine = {"at": now, "done": threading.Event(), "code": hashlib.sha256(code.encode("utf-8")).digest(), "value": None, "msg": None}
         if first:
             _ANSWERS[key] = mine
         else:
@@ -329,7 +329,7 @@ def finish_login(code, state, pkce_cookie):
         before["done"].wait(40)
         if before["value"]:
             return before["value"], before["msg"]
-        if before["code"] == code or not before["done"].is_set() or not _claim_state(state + "|" + code):
+        if before["code"] == mine["code"] or not before["done"].is_set() or not _claim_state(state + "|" + code):
             return None, before["msg"] or expired[1]
         return _exchange(code, p)                # the first code did not work: this one still can
     try:

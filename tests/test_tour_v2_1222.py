@@ -147,7 +147,7 @@ def test_whole_way_from_the_first_call_to_the_checkout(browser, env):
     ctx, p, errors = _phone(browser, env)
     text = lambda sel: p.locator(sel).inner_text()
     try:
-        assert "Make the call." in text("h1") and "Dec 17" in text("#head p")
+        assert "Make the call." in text("h1") and text("#head p").startswith("A real prop. Tap")
         p.locator(".half.under").tap()
         p.wait_for_selector("#dock [data-act='next']:visible")
         p.wait_for_function("document.querySelector('h1').textContent.includes('So did the grader.') && document.querySelector('.big .pc').textContent === '60.4%'")
@@ -233,6 +233,7 @@ def test_whole_way_from_the_first_call_to_the_checkout(browser, env):
 
 BOARD = {"step": 3, "calls": {"nfl": "under", "nba": "over", "cs2": "over"}, "app": "", "k": 5, "mode": "", "sport": "all", "plan": "", "door": 0,
          "in": False, "out": ""}
+DATE = re.compile(r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d|\d:\d\d|\b\d{4}-\d\d-\d\d")
 LOOK = """() => { const W = innerWidth, bad = [], top = s => Math.round(document.querySelector(s).getBoundingClientRect().top);
   if (document.documentElement.scrollWidth > W || scrollY) bad.push('the page scrolls');
   for (const e of document.querySelectorAll('.sports .chip')) { const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
@@ -263,8 +264,9 @@ def test_each_sport_shows_its_own_rows_and_day_and_nothing_jumps(browser, env, m
         first = p.evaluate(LOOK)["at"]
         for sport in [*ids[1:], "all"]:
             p.locator(f".sports [data-id='{sport}']").click()
-            want = "Dec 17 and 23" if sport == "all" else "Dec 23" if sport in NEW else "Dec 17"
-            assert p.locator(".knob").text_content() == want and p.locator("#when").text_content() == want + " replay"
+            want = sum(c["graded"] for k, c in data["counts"].items() if sport in ("all", k))
+            assert p.locator(".knob").text_content() == f"{want:,} graded" and p.locator("#when").text_content() == "Replay"
+            assert not DATE.search(p.locator("body").inner_text()), sport        # owner, Dec 24: no dates on the tour
             assert p.locator("#slip .row").count() == sum(sport in ("all", r["sport"]) for r in data["board"]) > 0
             look = p.evaluate(LOOK)
             assert look == {"bad": [], "at": first}, sport
@@ -279,10 +281,10 @@ def test_each_sport_shows_its_own_rows_and_day_and_nothing_jumps(browser, env, m
         p.reload()                                          # the chosen sport is still there, its chip in sight
         p.wait_for_selector(".sports [data-id='cfb'][aria-pressed='true']")
         chip = p.locator(".sports [data-id='cfb']").bounding_box()
-        assert p.locator(".knob").text_content() == "Dec 23" and chip["x"] >= 0 and chip["x"] + chip["width"] <= size[0]
+        assert p.locator(".knob").text_content().endswith(" graded") and chip["x"] >= 0 and chip["x"] + chip["width"] <= size[0]
         p.locator("#dock .cta").click()
         p.wait_for_selector("#tour[data-scene='4']")
-        assert "That was a replay." in p.locator("h1").inner_text() and p.locator("#when").text_content() == "Dec 17 replay"
+        assert "That was a replay." in p.locator("h1").inner_text() and p.locator("#when").text_content() == "Replay"
     finally:
         ctx.close()
     assert not errors, errors

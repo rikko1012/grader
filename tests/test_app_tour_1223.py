@@ -930,7 +930,7 @@ def test_the_whole_way_and_what_the_app_is_told(phone):
     lab = [m for _, m in p.evaluate("__sent") if m["action"] == "lab"][-1]["study"]
     assert lab["title"] == "Ladd McConkey · Receptions" and lab["target"] == 5.5 and len(lab["samples"]) == 10
     assert sum(s["value"] < 5.5 for s in lab["samples"]) == 8 and [s["label"] for s in lab["samples"]][::9] == ["Sep 13", "Dec 13"]
-    assert set(lab) == {"title", "subtitle", "target", "samples", "historyNote"} and "Dec 17, 2026" in lab["historyNote"]
+    assert set(lab) == {"title", "subtitle", "target", "samples", "historyNote"} and lab["historyNote"] == "Line replay"
     p.locator("[data-act='app'][data-id='prizepicks']").tap()
     assert "The A is gone." in p.locator("h1").inner_text()
     next_(); scene(2)
@@ -939,7 +939,7 @@ def test_the_whole_way_and_what_the_app_is_told(phone):
     next_("swap"); clean(p)
     next_(); scene(3); clean(p)
     next_(); scene(4); clean(p)
-    assert "Dec 17 replay" in p.locator("#when").text_content()
+    assert p.locator("#when").text_content() == "Replay"
     touches = [m for name, m in p.evaluate("__sent") if m["action"] != "lab"]
     kinds = [m.get("kind") for m in touches]
     assert kinds.count("light") >= 6 and "medium" in kinds, touches

@@ -92,7 +92,7 @@
     opening = false;
   }
   function take(i, play) {                                 // one saved prop: its ten games leave the line, then the grade lands on the side it takes
-    const {F, root, field, who, legend, one, letter, day, Side} = T, p = D.door[i], l = p.lines.find(x => x.app === p.app), won = field.querySelector('.vd');
+    const {F, root, field, who, legend, one, letter, Side} = T, p = D.door[i], l = p.lines.find(x => x.app === p.app), won = field.querySelector('.vd');
     play = play && !T.calm; calmDown(); S.door = i; now = {p, l, out: play ? 0 : 10};
     F.p = p; F.app = p.app; F.line = l.line;
     T.person(p, p.app); T.sides(p, l.line);
@@ -236,7 +236,7 @@
       const code = (/^\?signin_error=([a-z_]+)$/.exec(location.search) || [])[1], say = Object.prototype.hasOwnProperty.call(NOTE, code) ? NOTE[code] : null;
       if (!T.saved) S.in = 'account' in page.dataset || known() || Boolean(code);
       if (S.in && say && !('account' in page.dataset)) $('note').innerHTML = MARK + '<div><b>' + say[0] + '</b><p>' + say[1] + '</p></div>';
-      T.field.insertAdjacentHTML('beforeend', '<div class="vd" aria-hidden="true"><div></div></div><p class="pull">' + T.day + ' replay. Pull the tag for the next one.</p><button type="button" class="again" data-act="again" aria-label="Show the next saved prop"></button>');
+      T.field.insertAdjacentHTML('beforeend', '<div class="vd" aria-hidden="true"><div></div></div><p class="pull">Replay. Pull the tag for the next one.</p><button type="button" class="again" data-act="again" aria-label="Show the next saved prop"></button>');
       T.F.rider = T.field.querySelector('.vd');
       opening = !T.saved && !T.calm && !S.in;
       T.root.addEventListener('click', e => {
@@ -273,11 +273,11 @@
     offers() { tick('light'); away(T.LAST, true); },
     again: next, leave,
     lab(_, b, e) {                                         // the app's own native Line Lab, with this very line and its ten games in it
-      const {HERO, F, one, appName, day} = T;
+      const {HERO, F, one, appName} = T;
       if (!e.isTrusted) return;
       tick('light');
       if (!send('propGraderResearch', {action: 'lab', study: {title: HERO.name + ' · ' + HERO.stat, subtitle: appName(F.app) + ' ' + one(F.line) + ' · ' + HERO.team + ' vs ' + HERO.opp, target: F.line,
-        samples: HERO.vals.map((value, i) => ({label: HERO.days[i], value})), historyNote: 'Line replay · ' + day + ', ' + D.date.slice(0, 4)}})) b.remove();
+        samples: HERO.vals.map((value, i) => ({label: HERO.days[i], value})), historyNote: 'Line replay'}})) b.remove();
     },
     apple(_, b, e) { if (e.isTrusted) buy('subscribe', b); },
     restore(_, b, e) { if (e.isTrusted) buy('restore', b); },
