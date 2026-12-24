@@ -372,6 +372,25 @@ class Boards:
         else:                                                                 # a phone that sleeps: its timers stand still, the time of day goes on
             p.add_init_script("{ const now = Date.now.bind(Date); window.__later = 0; Date.now = () => now() + window.__later; }")
         p.route("**/api/upgrade/board*", self.answer)
+        p.route("**/api/upgrade/live?*", self.live)
+
+    def live(self, route):
+        """the small questions between two board reads (live-1223, tests of their own): a server that is gone, slow or behind is it for them
+        too, and what changed on a board always comes with the whole board here"""
+        if self.mode != "ok":
+            return self.fail(route)
+        if "live?board=" in route.request.url:
+            return route.fulfill(status=200, content_type="application/json", body='{"v":1,"full":true}')
+        route.fallback()
+
+    def fail(self, route):
+        if self.mode == "slow":                                               # it takes the question and does not answer
+            return self.held.append(route)
+        if self.mode == "lost":
+            return route.abort("connectionrefused")
+        if self.mode == "gate":                                               # the proxy in front of a server that is not there
+            return route.fulfill(status=502, content_type="text/html", body="<h1>Bad Gateway</h1>")
+        route.fulfill(status=500, content_type="application/json", body='{"error":"read failed"}')      # "busy"
 
     def answer(self, route):
         q = route.request
@@ -379,14 +398,8 @@ class Boards:
             return route.fallback()
         mark = q.headers.get("if-none-match")
         self.asked.append((q.url.rpartition("sport=")[2] if "sport=" in q.url else "cs2", mark))
-        if self.mode == "slow":                                               # it takes the question and does not answer
-            return self.held.append(route)
-        if self.mode == "lost":
-            return route.abort("connectionrefused")
-        if self.mode == "gate":                                               # the proxy in front of a server that is not there
-            return route.fulfill(status=502, content_type="text/html", body="<h1>Bad Gateway</h1>")
-        if self.mode == "busy":
-            return route.fulfill(status=500, content_type="application/json", body='{"error":"read failed"}')
+        if self.mode != "ok":
+            return self.fail(route)
         if not self.change:
             return route.fallback()
         r = route.fetch(headers={k: v for k, v in q.headers.items() if k != "if-none-match"})

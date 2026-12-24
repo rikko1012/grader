@@ -21,6 +21,12 @@ WHY_ONE = "Its lines stay off the board and out of Auto-build until it updates. 
 WHY_READ = "Its lines stay off this board until a refresh completes. Slip legs are rechecked before tracking."
 
 
+@pytest.fixture(autouse=True)
+def whole_boards(monkeypatch):
+    """These tests change the board answer on its way to the page: every read is a whole board (live-1223 asks for the changed rows only)."""
+    monkeypatch.setenv("SCOUT_LIVE_LINES", "0")
+
+
 def ago(**kw):
     return (datetime.now(timezone.utc) - timedelta(**kw)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
