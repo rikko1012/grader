@@ -758,11 +758,12 @@ export function mount(C) {
       :`<button type="button"${rest(s)} data-hub="sport" data-id="${s}" aria-pressed="${H.sport===s}">${s==='all'?'All':SPORTS[s]}${read(s)?`<span>${tabCount(s)}</span>`:'<span class="h-n-wait" aria-hidden="true"></span>'}</button>`)).join('');
     const busy=pending.size?'true':'false';
     if(strip.getAttribute('aria-busy')!==busy)strip.setAttribute('aria-busy',busy);
-    if(strip.__tabs!==markup){
+    const ours=my.length>0, turned=!!strip.__mine!==ours;
+    strip.__mine=ours;
+    if(strip.__tabs!==markup||turned){
       strip.innerHTML=markup;
       strip.__tabs=markup;
-      strip.__mine=my.length>0;
-      if(strip.__mine)fitMine();
+      if(ours)fitMine();
       if(focused)Array.from(strip.querySelectorAll('button[data-id]')).find(b=>b.dataset.id===focused)?.focus({preventScroll:true});
     }
     /* ns-member-1: a strip wider than the screen scrolls sideways; keep the open tab fully in view (8 px clear of either edge).
@@ -2124,7 +2125,8 @@ export function mount(C) {
       savePreferences();
     }
   });
-  window.addEventListener('resize',()=>{if(H.section==='board')fitMine();});
+  /* the buttons beside the row (sports, Apps) come and grow after it: what fits is measured again before the next picture */
+  if(MY_ON()&&typeof ResizeObserver!=='undefined')queueMicrotask(()=>{const st=$('hub-sports');let w=-1;if(st)new ResizeObserver(()=>{if(st.clientWidth!==w){w=st.clientWidth;fitMine();}}).observe(st);document.fonts?.ready?.then(fitMine);});
   const myLeave=()=>{if(H.section==='board')myKeep(H.sport);};
   window.addEventListener('pagehide',myLeave);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)myLeave();});
