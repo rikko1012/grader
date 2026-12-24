@@ -309,7 +309,17 @@ export function mount(C) {
   const compOf = r => {const c=String(r.event.competition_label||r.event.competition||'').trim();return c&&c.toLowerCase()!==String(SPORTS[r.sport]||r.sport).toLowerCase()&&c.toLowerCase()!==String(r.sport).toLowerCase()?c:'';};   /* qa-boards-1210 (boards-10): never the raw key 'dota' */
   const eventTag = r => esc(SPORTS[r.sport]||r.sport)+(compOf(r)?' · '+esc(compOf(r)):'');
   const age = at => { const m = Math.max(0,Math.floor((C.serverNow()-Date.parse(at))/60000)); return Number.isFinite(m) ? m < 1 ? 'Just now' : m < 60 ? m+'m ago' : Math.floor(m/60)+'h ago' : 'Time unavailable'; };
-  const different = r => C.siblings(r).some(x => x.offer.platform !== r.offer.platform && x.offer.line !== r.offer.line);
+  /* differ-1224: each app counts with its one ordinary line. A goblin, demon or alternate is another product, and an app that lists a ladder
+     of lines for one prop (Polymarket does for most NBA props) disagrees with nobody. */
+  const ownLines = rows => {
+    const by = new Map();
+    for (const x of rows) if (!/^(?:goblin|demon|alternate|alt)$/.test(x.market.line_type || '') && x.offer.line != null) {
+      const a = by.get(x.offer.platform); by.set(x.offer.platform, a === undefined || a === x.offer.line ? x.offer.line : null);
+    }
+    return by;
+  };
+  const different = r => { const by = ownLines(C.siblings(r)), at = by.get(r.offer.platform);
+    return at != null && at === r.offer.line && [...by.values()].some(l => l != null && l !== at); };
   // An earlier fixture can expire while a newer one in the same feed is current.
   // Wake only for visible publications, never issue a book request from a client.
   let nextPriceExpiry=Infinity,expiryTimer=0;
@@ -1367,7 +1377,7 @@ export function mount(C) {
   function pairedBreakdown(r) {
     const pair=pairedForm(r);
     if(!pair)return '';
-    const rows=pair.components.map(p=>'<li><div><b>'+esc(p.name)+'</b><small>'+esc(p.team)+' · '+esc(p.n)+' games through '+esc(p.through)+'</small></div><strong>'+esc(p.mean.toFixed(2))+'</strong></li>').join('');
+    const rows=pair.components.map(p=>'<li><div><b>'+esc(p.name)+'</b><small>'+esc(p.team)+' · '+esc(p.n)+' games</small></div><strong>'+esc(p.mean.toFixed(2))+'</strong></li>').join('');
     return '<section class="h-pair-form" aria-label="Two-player form"><h4>Two-player form</h4><p>'+esc(r.market.stat_label)+' · Full game</p><ul>'+rows+'</ul>'+
       '<div class="h-pair-total"><span>Form total</span><strong>'+esc(pair.projection.toFixed(2))+'</strong></div>'+
       '<p>Recent games count more for each player. The sum shows past form only. No grade or stake.</p></section>';
@@ -3657,7 +3667,7 @@ export function mount(C) {
     /* books-4: a Sleeper / Dabble line's read and seen time as its own tab prints them (workspace_market_edge._fact, the row's 6th element) */
     const factRead=f=>!f?'—':f.h?(f.st?f.h:f.sd&&f.g?`${f.g} ${sideWord(f.sd)} · ${f.h}`:`No grade: ${f.h}`):!f.sd?'No lean':`${f.g||'Lean'} ${sideWord(f.sd)}${num(f.p)?' '+pct(f.p):''}`;
     const moreRows=more.map(([label,line,book,o,u,f])=>`<tr><td><span>${H.research?.bookLogo?.(base(book))||''}${esc(label)}</span> <b>${esc(line)}</b></td><td>${esc(side(o))}</td><td>${esc(side(u))}</td><td>${esc(factRead(f))}</td><td${f?.t?` title="${esc(f.t)}"`:''}>${f?.t?esc(age(f.t)):'—'}</td></tr>`).join('');
-    return `${PX().odds(r,doc,pxCtx(r))}${comparisonLines(r)}${MX?bestLinesHtml(r):''}<section class="h-line-shop"><div class="h-sec-head"><h4>Books and lines</h4><small>Same event · stat · period</small></div><div class="h-scroll-x"><table><thead><tr><th>Book / line</th><th>Over</th><th>Under</th><th>Grader</th><th>Seen</th></tr></thead><tbody>${quotes.map(q=>`<tr class="${key(q)===H.detail?'is-selected':''}"><td><button data-hub="detail-line" data-id="${esc(key(q))}" aria-pressed="${key(q)===H.detail}"><span>${H.research?.bookLogo?.(q.offer.platform)||''}${esc(q.offer.platform_label)}${kindOf(q)?` <small>${esc(kindOf(q))}</small>`:q.market.line_type!=='standard'?` <small>${esc(C.lineLabel(q))}</small>`:''}</span><b>${esc(q.offer.line)}</b></button></td><td>${esc(quoteText(q,'over'))}</td><td>${esc(quoteText(q,'under'))}</td><td>${C.oneSided(q)?esc(C.oneSided(q)):notOffered(q)?`${offFact(q)?.kind==='model_side_not_offered'?'Model '+sideWord(nfSide(q))+' · ':''}${esc(nfText(q))}`:q.scout.hold?esc(holdText(q.scout)):esc(C.verdictText(q))}${num(nfP(q))?` <b>${pct(nfP(q))}</b>`:''}</td><td title="${esc(q.offer.seen_at||'')}">${q.offer.seen_at?esc(age(q.offer.seen_at)):'—'}</td></tr>`).join('')}${moreRows}</tbody></table></div>
+    return `${PX().odds(r,doc,pxCtx(r))}${comparisonLines(r)}${MX?bestLinesHtml(r):''}<section class="h-line-shop"><div class="h-sec-head"><h4>Books and lines</h4><small>Same event · stat · period</small></div><div class="h-scroll-x"><table><thead><tr><th>Book / line</th><th>Over</th><th>Under</th><th>Grader</th><th>Seen</th></tr></thead><tbody>${quotes.map(q=>`<tr class="${key(q)===H.detail?'is-selected':''}"><td><button data-hub="detail-line" data-id="${esc(key(q))}" aria-pressed="${key(q)===H.detail}"><span>${H.research?.bookLogo?.(q.offer.platform)||''}${esc(q.offer.platform_label)}${kindOf(q)?` <small>${esc(kindOf(q))}</small>`:q.market.line_type!=='standard'?` <small>${esc(C.lineLabel(q))}</small>`:''}</span><b>${esc(q.offer.line)}</b></button></td><td>${esc(quoteText(q,'over'))}</td><td>${esc(quoteText(q,'under'))}</td><td>${C.oneSided(q)?esc(C.oneSided(q)):notOffered(q)?`${offFact(q)?.kind==='model_side_not_offered'?'Model '+sideWord(nfSide(q))+' · ':''}${esc(nfText(q))}`:q.scout.hold?esc(holdText(q.scout)):esc(C.verdictText(q))}${num(nfP(q))?q.scout.hold&&!C.oneSided(q)&&!notOffered(q)&&nfSide(q)?` · <b>${sideWord(nfSide(q))} ${pct(nfP(q))}</b>`:` <b>${pct(nfP(q))}</b>`:''}</td><td title="${esc(q.offer.seen_at||'')}">${q.offer.seen_at?esc(age(q.offer.seen_at)):'—'}</td></tr>`).join('')}${moreRows}</tbody></table></div>
       <p class="h-history-note">Choose a line to recount its past results. Each line is its own pick with its own forecast; payouts and availability differ.</p>
       ${extra.length||other.length?`<div class="h-sec-head"><h4>Market books</h4></div><div class="h-scroll-x"><table><thead><tr><th>Book</th><th>Over</th><th>Under</th><th>Its chance</th></tr></thead><tbody>${extra.map(b=>mrow(b,false)).join('')}${other.map(b=>mrow(b,true)).join('')}</tbody></table></div>`:''}${market}</section>`;
   }

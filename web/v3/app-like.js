@@ -5,6 +5,9 @@
      2. no zoom: not by a double tap, not by two fingers, not by a field that is pressed
      3. Terms, Privacy, Contact and the Public Record open as a sheet over the page that is there, without a new page being loaded; any
         other page of ours opens in the app, never in a browser beside it
+     1b. opened plainly less than twenty minutes after it was left ("place" in html[data-launch]): sport, search, row and open card are back,
+        after the first rows are there. localStorage "scout-app-left", this member's only, gone at Sign out. A shared line, a shortcut and a
+        sign-in step have an address of their own and win (app-open.js)
      5. Props, Form and Community each stand where they were left, and so do the tabs of Slips (app-feel.js)
      4. a page the phone kept as it was (Terms and back) reads its lines again when they are old */
 (function () {
@@ -111,6 +114,25 @@
 
   /* ---------------------------------------------------------------- 1. loaded again where it was */
   var SPOT = 'scout-app-spot', OLD = 6 * 3600000, hub = null, list = null, bringing = false, due = 0;
+  var LEFT = 'scout-app-left', KEEP = (' ' + (root.dataset.launch || '') + ' ').indexOf(' place ') >= 0, me = '', bye = null;
+  function who() { try { me = me || W.GraderBell().member || ''; } catch (e) { /* the hub is not ready */ } return me; }
+  function sportOf(hash) { return (/[?&]sport=([a-z0-9]+)/.exec(hash) || [])[1] || 'all'; }
+  function forget() { try { localStorage.removeItem(LEFT); if (bye) sessionStorage.removeItem(SPOT); } catch (e) { /* storage blocked */ } }
+  function signedOut() { return !!bye && !bye.defaultPrevented; }
+  if (!KEEP) forget();
+  /* Sign out (account.js asks first): what was left goes with it, and nothing is noted any more on the way out */
+  W.addEventListener('click', function (e) {
+    if (!e.target.closest || !e.target.closest('a[href="/auth/logout"]')) return;
+    bye = e; setTimeout(function () { if (signedOut()) forget(); }, 0);
+  }, true);
+  /* a filter other than the search and the app is not put back: another page of the list then holds other lines */
+  function filtered() {
+    try {
+      var b = JSON.parse(sessionStorage.getItem('scout-board-state:' + who()) || '{}'), a = b.at || {};
+      return ['side', 'minGrade'].some(function (k) { return b[k] && b[k] !== 'all'; }) || ['stat', 'league', 'game'].some(function (k) { return a[k] && a[k] !== 'all'; }) ||
+        ['onlyDiff', 'watched', 'freshOnly', 'soonOnly', 'movedOnly'].some(function (k) { return b[k] === true; });
+    } catch (e) { return true; }
+  }
   function page() { for (var n = list && list.firstElementChild; n; n = n.nextElementSibling) if (/^hub-[a-z]+-section$/.test(n.id) && !n.hidden) return n; return null; }
   function rowAt() {
     var top = list.getBoundingClientRect().top, rows = D.querySelectorAll('#hub-rows>tr[data-record]');
@@ -119,11 +141,17 @@
   }
   function note() {
     var sec = hub && !hub.hidden && page(), card = $('hub-card'), detail = $('hub-detail');
+    if (signedOut()) { forget(); return; }
     if (!sec || bringing) return;
     var q = sec.id === 'hub-board-section' ? null : sec.querySelector('input[type="search"][id]');      /* (the board keeps its own) */
     try {
-      sessionStorage.setItem(SPOT, JSON.stringify({hash: location.hash, sec: sec.id, page: P.page && sec.id === 'hub-board-section' ? P.page() : 0, y: Math.max(0, list.scrollTop - sec.offsetTop), row: sec.id === 'hub-board-section' && list.scrollTop > 0 ? rowAt() : null,
-        q: q && q.value ? [q.id, q.value] : null, card: card && !card.hidden && detail && detail.dataset.id || '', at: Date.now()}));
+      var s = {hash: location.hash, sec: sec.id, page: P.page && sec.id === 'hub-board-section' ? P.page() : 0, y: Math.max(0, list.scrollTop - sec.offsetTop), row: sec.id === 'hub-board-section' && list.scrollTop > 0 ? rowAt() : null,
+        q: q && q.value ? [q.id, q.value] : null, card: card && !card.hidden && detail && detail.dataset.id || '', at: Date.now()};
+      sessionStorage.setItem(SPOT, JSON.stringify(s));
+      if (!KEEP || !who()) return;
+      if (sec.id === 'hub-board-section') { s.find = ($('hub-q') || {}).value || ''; s.mode = modeOf(sec); s.sport = sportOf(s.hash); if (filtered()) s.page = 0; }
+      s.m = who();
+      localStorage.setItem(LEFT, JSON.stringify(s));
     } catch (e) { /* storage blocked: it opens at the top */ }
   }
   D.addEventListener('visibilitychange', function () { if (D.hidden) note(); });
@@ -131,21 +159,34 @@
   /* and after each move: the phone can take the page away while it is used, and what was closed by then stays closed */
   function soon() { clearTimeout(due); due = setTimeout(note, 700); }
   ['click', 'popstate', 'input'].forEach(function (k) { W.addEventListener(k, soon, true); });
+  /* the view of the board, Line moves and Lines differ too */
+  function modeOf(sec) { return (sec.getAttribute('data-rx-mode') || 'board') + ['hub-movedOnly', 'hub-diff'].filter(function (id) { var b = $(id); return b && b.getAttribute('aria-pressed') === 'true'; }).join(''); }
+  /* what app-open.js found for this opening, taken as strictly as an address: the page it opens on has to be the page that was left */
+  function cold() {
+    var s = KEEP && W.scoutAppLeft, t = function (v, n) { return typeof v === 'string' ? v.slice(0, n) : ''; };
+    if (!s || !/^hub-(?:board|studio|picks|ev|arb|books)-section$/.test(s.sec) || s.sec === 'hub-board-section' && sportOf(location.hash) !== s.sport) return null;
+    s = {cold: true, m: t(s.m, 200), sec: s.sec, mode: t(s.mode, 60), page: s.page > 0 && s.page < 1000 ? Math.floor(s.page) : 0, y: s.y > 0 && s.y < 1e7 ? s.y : 0, find: t(s.find, 100), card: t(s.card, 300), q: null,
+      row: Array.isArray(s.row) && typeof s.row[0] === 'string' && isFinite(s.row[1]) ? [s.row[0].slice(0, 300), +s.row[1]] : null};
+    return s.y || s.card || s.page || s.find ? s : null;
+  }
   function spot() {
+    if (W.scoutAppLeft) return cold();
     var how = performance.getEntriesByType && performance.getEntriesByType('navigation')[0], s = null;
     if (!how || !/^(?:reload|back_forward)$/.test(how.type)) return null;
     try { s = JSON.parse(sessionStorage.getItem(SPOT) || 'null'); } catch (e) { return null; }
     return !s || typeof s !== 'object' || s.hash !== location.hash || !(Date.now() - s.at < OLD) || !(s.y > 0 || s.card || s.page > 0 || s.q) ? null : s;
   }
   /* left on a later page of the board: the board's first page is not drawn ahead of the whole board (upgrade-hub.js plainView) */
-  P.later = !!((spot() || {}).page > 0);
+  P.later = !!((spot() || {}).page > 0) && !W.scoutAppLeft;      /* (a start from nothing shows that quick page first, always) */
   function again() {
     var s = spot();
+    if (s && s.cold && s.m !== who()) { forget(); s = null; }      /* somebody else's */
+    W.scoutAppLeft = null;
     if (!s) { P.later = false; return; }
-    var seen = null, t = 0, carded = !s.card, placed = !(s.y > 0), paged = !(s.page > 0), asked = '', typed = !s.q, rows = false, stops = ['touchstart', 'pointerdown', 'keydown', 'popstate', 'hashchange'];
+    var seen = null, t = 0, carded = !s.card, placed = !(s.y > 0), paged = !(s.page > 0), asked = '', typed = !s.q, found = !s.find, rows = false, stops = ['touchstart', 'pointerdown', 'keydown', 'popstate', 'hashchange'];
     bringing = true;
-    function stop() {
-      if (!bringing) return;
+    function stop(e) {
+      if (!bringing || e && e.type === 'popstate' && V.stepping) return;      /* the step of a sheet that is gone (qol-1223.js), nobody's press */
       bringing = P.later = false; clearTimeout(t); seen.disconnect();
       stops.forEach(function (k) { W.removeEventListener(k, stop, true); });
     }
@@ -155,6 +196,13 @@
       if (!bringing || !sec || sec.id !== s.sec || V.tools && V.tools.due && V.tools.due()) return;
       if (sec.id === 'hub-board-section' && !D.querySelector('#hub-rows>tr[data-record]')) return;
       if (sec.id === 'hub-board-section' && !rows && !(P.early && P.early())) { rows = true; clearTimeout(t); t = setTimeout(stop, 5000); }      /* what does not come with the lines does not come later */
+      if (s.cold && s.mode && sec.id === 'hub-board-section' && modeOf(sec) !== s.mode) return;      /* the Form view and the Edge lists are pressed a moment later (app-live.js, views.js) */
+      if (!found) {                                             /* never before the first rows: a board that is searched has no quick first page */
+        n = $('hub-q');
+        if (!n || P.early && P.early()) return;
+        found = true;
+        if (!n.value) { n.value = s.find; n.dispatchEvent(new Event('input', {bubbles: true})); }
+      }
       if (!typed) {
         n = $(s.q[0]);
         if (!n) return;
@@ -163,7 +211,7 @@
       }
       if (!paged) {                                             /* asked again only when the board has more or fewer lines than the last time */
         n = $('hub-pagination').textContent;
-        if (!P.go || n === asked) return;
+        if (!P.go || n === asked || P.early && P.early()) return;      /* (the quick first page has no second one) */
         asked = n;
         if (!P.go(s.page)) return;
         paged = true;
@@ -177,7 +225,7 @@
       if (!carded) {
         n = D.querySelector('#hub-rows .h-player[data-id="' + CSS.escape(String(s.card)) + '"]');
         carded = !!n;
-        if (n) setTimeout(function () { n = D.querySelector('#hub-rows .h-player[data-id="' + CSS.escape(String(s.card)) + '"]'); if (n && $('hub-card').hidden) { root.setAttribute('data-fe-finger', ''); n.click(); } }, 0);
+        if (n) setTimeout(function open() { if (V.stepping) { setTimeout(open, 30); return; } n = D.querySelector('#hub-rows .h-player[data-id="' + CSS.escape(String(s.card)) + '"]'); if (n && $('hub-card').hidden) { root.setAttribute('data-fe-finger', ''); n.click(); } }, 0);
       }
       if (placed && carded) stop();
     }

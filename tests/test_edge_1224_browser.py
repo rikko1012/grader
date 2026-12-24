@@ -168,6 +168,30 @@ def test_the_short_line_counts_no_goblin_or_demon(phone, monkeypatch):
     assert said and set(said) == {"Lines now: 22.5 to 23.5 · 2 books"} and not p.errors, said
 
 
+def test_a_ladder_or_a_goblin_puts_nobody_on_lines_differ(phone, monkeypatch):
+    """Five apps on 6.5 with Polymarket's ladder and a goblin do not differ; 18.5 against 19.5 does, and the ladder widens nothing"""
+    def more():
+        out = []
+        for i, (n, who, book, line, kind) in enumerate((
+                (41, "Ladder Only", "prizepicks", 6.5, "standard"), (41, "Ladder Only", "underdog", 6.5, "standard"),
+                (41, "Ladder Only", "polymarket", 1.5, "standard"), (41, "Ladder Only", "polymarket", 11.5, "standard"),
+                (43, "Goblin Only", "prizepicks", 38.5, "standard"), (43, "Goblin Only", "underdog", 38.5, "standard"), (43, "Goblin Only", "prizepicks", 34.5, "goblin"),
+                (42, "Truly Apart", "prizepicks", 18.5, "standard"), (42, "Truly Apart", "underdog", 19.5, "standard"),
+                (42, "Truly Apart", "polymarket", 9.5, "standard"), (42, "Truly Apart", "polymarket", 29.5, "standard"))):
+            r = record(n, who, market={"line_type": kind})
+            r["offer"].update(platform=book, platform_label=book.title(), offer_id=f"l{i}", revision=f"m{i}", line=line)
+            out.append(r)
+        return out + lines()
+    monkeypatch.setattr("tests.test_cards_1223_browser.board", more)
+    p = phone()
+    edge(p, "differ")
+    state(p, **DIFFER)
+    said = p.evaluate("[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(n => [n.textContent, (n.querySelector('.v3x-lines') || {}).textContent])")
+    assert not [t for t, _ in said if "Ladder Only" in t or "Goblin Only" in t], said
+    apart = {x for t, x in said if "Truly Apart" in t}
+    assert apart == {"Lines now: 18.5 to 19.5 · 2 books"} and not p.errors, said
+
+
 # ---------------------------------------------------------------- 2. the Board tab
 @pytest.mark.parametrize("kind", PHONES)
 @pytest.mark.parametrize("tool", ["differ", "moves"])

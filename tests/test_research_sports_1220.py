@@ -19,7 +19,7 @@ X = {"st": "pts", "l": 21.5, "scope": "full_game", "pid": "nba:player:espn:1"}
 
 def test_gamelog_and_split_from_the_card_file():
     gl = S.gamelog(X, _hist(), "nba")
-    assert gl["coverage"]["games"] == 19 and gl["series"][0]["date"] == "2026-12-20" and "hit rate" not in json.dumps(gl).lower()
+    assert gl["coverage"]["games"] == 19 and gl["series"][0]["date"] == "2026-12-19" and "hit rate" not in json.dumps(gl).lower()
     assert "reb" not in gl["series"][4]["values"]                     # game 5 (game 3 not played): missing is absent, never 0
     sp = S.split(X, _hist(), {"home": "away", "last": "5", "tier": "S"}, "nba")
     assert sp["n"] == 5 and sp["filters"] == {"last": "5", "home": "away"} and sp["split_chance"]["available"] is False

@@ -108,7 +108,7 @@
     const land = quiet => {
       fill(); field.dataset.take = l.side; root.dataset.lit = l.g === 'Lean' ? 'lean' : l.side; field.classList.add('has-legend'); box.offsetWidth; box.classList.add('on');
       if (quiet) return;
-      won.querySelector('.g').classList.add('stamp'); T.roll(won.querySelector('b span'), 50, l.p, 520); T.pluck(l.side === 'over' ? -900 : 900, F.kx.x);
+      T.settle(won.querySelector('b span'), won.querySelector('.g')); T.pluck(l.side === 'over' ? -900 : 900, F.kx.x);
       if (touched) { tick('light', [0, 200]); T.speak(p.name + ', ' + p.stat + ' ' + one(l.line) + '. ' + Side(l.side) + ', ' + one(l.p) + '%, ' + (l.g === 'Lean' ? 'Lean' : 'grade ' + l.g)); }
       if (!touched && ++rounds < D.door.length) later(3600, () => { if (S.step < 0 && !S.in && !document.hidden) take((i + 1) % D.door.length, true); });
     };

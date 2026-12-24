@@ -24,12 +24,57 @@
   function up(n, q) { return n && n.closest ? n.closest(q) : null; }
   function make(cls, html) { var n = D.createElement('div'); n.className = cls; n.setAttribute('aria-hidden', 'true'); if (html) n.innerHTML = html; return n; }
   function still() { return CALM.matches || !PHONE.matches; }
+  /* launch-1225 "throw" (html[data-launch]): a sheet goes where it was thrown. A finger's speed (px a ms, down is +) carries it on by speed x 499
+     (.998/.002, how far iOS lets a list coast); past the middle it goes, thrown up it stays */
+  var THROW = (' ' + (root.dataset.launch || '') + ' ').indexOf(' throw ') >= 0, COAST = 499;
+  function speed(pts, now) {                                    /* of its last 80 ms: a finger that turns round goes the way it goes now */
+    var b = pts[pts.length - 1], a = pts.filter(function (p) { return b[0] - p[0] <= 80; })[0]; return b[0] > a[0] && now - b[0] <= 90 ? (b[1] - a[1]) / (b[0] - a[0]) : 0;
+  }
 
   /* ---------------------------------------------------------------- 7. haptics: unknown to the native side until it learns the word */
+  var felt = 0, owed = 0;
+  function send(kind) { felt = performance.now(); try { W.webkit.messageHandlers.propGraderResearch.postMessage({action: 'haptic', kind: kind}); } catch (e) { /* no native side */ } }
+  /* one in 50 ms: an outcome that comes with its own press waits that long, anything smaller is left out */
   function tick(kind) {
-    try { W.webkit.messageHandlers.propGraderResearch.postMessage({action: 'haptic', kind: kind || 'light'}); } catch (e) { /* no native side */ }
+    var ago = performance.now() - felt;
+    if (ago >= 50 && !owed) { send(kind || 'light'); return; }
+    if (kind !== 'success' && kind !== 'error') return;
+    clearTimeout(owed); owed = setTimeout(function () { owed = 0; send(kind); }, Math.max(0, 60 - ago));
   }
   V.tick = tick;
+  /* what a press came to is read off the page's own words, never guessed at the press: success = it is done, error = the app said no. One
+     answer for one press; words that came by themselves answer nothing */
+  var DONE = /^(?:Added |Copied |Saved\.|Swapped |Shared\. |Slip restored|(?:Link|View link) copied|Share card downloaded|Rechecked and opened|Price tracked|Alert saved|Live highlight saved|Thanks\. )|is back on your slip\.|picks? tracked\./;
+  var ASIDE = / is on your slip\.$|^(?:Removed |Slip (?:tray )?cleared|Now |Showing |Connected again|No connection|Not saved yet)/;
+  var NO = /(?:did not|could not|cannot|failed|no longer|no eligible|not ready|not offered|has left|unavailable|needs a fresh|already on your|A slip holds|changed|Rechecking|is busy|again|wait a |Too many|expired|has started|Select |invalid|Nothing was)/i;
+  var asked = null, heard = W.WeakSet ? new WeakSet() : null;
+  function answer(kind, p) { if (!p || p.said || Date.now() - p.at > 20000) return; p.said = true; tick(kind); }
+  function words(t, p) { t = t.trim(); if (!t || ASIDE.test(t)) return; if (DONE.test(t)) answer('success', p); else if (NO.test(t)) answer('error', p); }
+  function once(n, how, fn) { if (n && heard && W.MutationObserver && !heard.has(n)) { heard.add(n); new MutationObserver(fn).observe(n, how); } }
+  function listen() {
+    [].forEach.call(D.querySelectorAll('.u-toast'), function (n) { once(n, {childList: true, characterData: true, subtree: true}, function () { words(n.textContent, asked); }); });
+    /* slips being built: Generate is held until they stand there, or the line under it says why not */
+    var b = $('hub-generate'), line = $('hub-generation-status'), run = null;
+    function built() {
+      if (b.disabled) { run = run || asked; return; }
+      var p = run || (asked && asked.build ? asked : null), t = line.textContent;
+      if (!p || p.made || !t) return;
+      run = null; p.made = true;
+      tick(/ generated and rechecked|^Built from /.test(t) ? 'success' : 'error');
+    }
+    if (b && line) { once(b, {attributes: true, attributeFilter: ['disabled']}, built); once(line, {childList: true, characterData: true, subtree: true}, built); }
+  }
+  function heed(e) {
+    var p = asked = {at: Date.now(), n: picks(), build: !!up(e.target, BUILD)}, box = up(e.target, '[data-hub="use-generated"]') && $('hub-generated'), mo;
+    listen();
+    setTimeout(listen, 0);
+    if (up(e.target, ADD)) setTimeout(function () { if (picks() > p.n) answer('success', p); }, 90);
+    if (box && W.MutationObserver) {                              /* a refused one says so in its own card */
+      mo = new MutationObserver(function () { if (/Not opened\.|Could not recheck/.test(box.textContent)) answer('error', p); if (p.said) mo.disconnect(); });
+      setTimeout(function () { if (!p.said) mo.observe(box, {childList: true, characterData: true, subtree: true}); }, 0);
+      setTimeout(function () { mo.disconnect(); }, 20000);
+    }
+  }
 
   /* one movement. stop() takes it off at once; done() always comes, also on a page that was put away before the last frame */
   function run(n, frames, ms, ease, done, more) {
@@ -120,7 +165,7 @@
     } else { s.shown = true; e.setProperty('pointer-events', 'none'); if (s.veil && !s.own) s.veil.style.setProperty('display', 'block', 'important'); }
     e.setProperty('display', s.disp, 'important');
     s.fell = Date.now(); falling.push(s);
-    glide(s, from, s.h, 230, 'cubic-bezier(.4,0,.8,.4)', function () { rest(s); });
+    glide(s, from, s.h, 230, THROW ? EASE : 'cubic-bezier(.4,0,.8,.4)', function () { rest(s); });
   }
   function sheetChanged(n) {
     var s = sheetOf(n);
@@ -144,7 +189,7 @@
   function follow(s) {
     var g = null, box = s.box;
     on(box, 'touchstart', function (e) {
-      if (e.touches.length !== 1 || still() || !s.on) { g = null; return; }
+      if (e.touches.length !== 1 || !PHONE.matches || CALM.matches && !THROW || !s.on) { g = null; return; }
       var t = e.touches[0], moving = s.moves.length > 0, at = standing(s), sc = scroller(e.target, box), top = box.getBoundingClientRect();
       s.h = top.height;
       g = {x: t.clientX, y: t.clientY, from: at, on: moving, at: at, free: !sc || sc.scrollTop <= 0, no: !!up(e.target, 'input[type="range"],textarea'), pts: [[e.timeStamp, t.clientY]]};
@@ -157,8 +202,8 @@
       if (!g.on) {
         if (Math.abs(dy) < 7 && Math.abs(dx) < 7) return;
         if (dy <= 0 || Math.abs(dx) > dy || !g.free) { g.no = true; return; }
-        g.on = true; g.y += Math.min(dy, 7); dy = t.clientY - g.y;
-        box.style.willChange = 'translate';
+        g.on = true; g.y += g.slack = Math.min(dy, 7); dy = t.clientY - g.y;
+        if (!CALM.matches) box.style.willChange = 'translate';
         lift(true);
       }
       if (e.cancelable) e.preventDefault();
@@ -166,15 +211,16 @@
       if (g.at < 0) g.at = Math.max(-10, g.at * .15);
       g.pts.push([e.timeStamp, t.clientY]);
       if (g.pts.length > 6) g.pts.shift();
-      place(s, g.at);
+      if (!CALM.matches) place(s, g.at);
     }, {passive: false});
     function end(e) {
       var k = g; g = null;
       if (!k || !k.on) return;
-      var a = k.pts[0], b = k.pts[k.pts.length - 1], late = e.timeStamp - b[0] > 90, v = b[0] > a[0] && !late ? (b[1] - a[1]) / (b[0] - a[0]) : 0;
+      var v = speed(k.pts, e.timeStamp), goes = e.type === 'touchend' && k.at > 0 && (THROW ? v > -.2 && (k.at > s.h * .25 || k.at + (k.slack || 0) + v * COAST > s.h / 2) : k.at > s.h * .25 && v > -.2 || v > .5 && k.at > 12);
       box.style.willChange = '';
-      tick('light');
-      if (e.type === 'touchend' && k.at > 0 && (k.at > s.h * .25 && v > -.2 || v > .5 && k.at > 12)) {
+      if (CALM.matches) { if (goes) s.shut(); return; }      /* nothing moved: it is gone at once, or stays */
+      if (goes) {
+        tick('light');                                            /* (one that springs back says nothing) */
         away(s, k.at, Math.round(Math.max(120, Math.min(240, (s.h - k.at) / Math.max(v, 1.6)))), 'cubic-bezier(.3,.6,.6,1)', s.shut);
       } else glide(s, k.at, 0, 260);
     }
@@ -201,7 +247,7 @@
       try { if (t === s.veil && s.own) s.shut(); else b.click(); } finally { again = false; }
       if (s.dlg && s.el.open && t === s.el) s.shut();
     }
-    if (CALM.matches) press(); else away(s, from, 220, 'cubic-bezier(.4,0,.8,.4)', press);
+    if (CALM.matches) press(); else away(s, from, 220, THROW ? EASE : 'cubic-bezier(.4,0,.8,.4)', press);
     return true;
   }
 
@@ -283,12 +329,13 @@
       s.r = {left: r.left, top: r.top - standing(s), width: r.width, height: r.height};
     });
     var t = e.touches[0];
-    touch = {x: t.clientX, y: t.clientY, n: e.target};
+    touch = {x: t.clientX, y: t.clientY, n: e.target, pts: [[e.timeStamp, t.clientY]], top: THROW && up(e.target, '#hub-card .h-card-head') ? $('hub-detail').scrollTop : 0};
     hints(e.target);
     press(e);
   }, {capture: true, passive: true});
   on(D, 'touchmove', function (e) {
     var t = e.touches[0], dx = t.clientX - (touch ? touch.x : t.clientX), dy = t.clientY - (touch ? touch.y : t.clientY);
+    if (touch) { touch.pts.push([e.timeStamp, t.clientY]); if (touch.pts.length > 6) touch.pts.shift(); }
     if (down && Math.abs(dx) + Math.abs(dy) > 8) lift(true);
     var n = Math.abs(dy) > 12 && touch ? typing() : null;
     if (n && n !== touch.n && !n.contains(touch.n)) n.blur();              /* the list is being moved: the keyboard goes */
@@ -448,7 +495,12 @@
       return true;
     }, flick: function (e) {                                  /* a pull down on the card's head, as the hub reads it */
       var t = e.changedTouches[0], n = touch && touch.n;
-      if (e.type === 'touchend' && !e.touches.length && t && up(n, '#hub-card .h-card-head') && !up(n, 'button,a,select') && t.clientY - touch.y > 70 && goOut()) { lift(true); e.stopImmediatePropagation(); }
+      if (e.type !== 'touchend' || e.touches.length || !t || !up(n, '#hub-card .h-card-head') || up(n, 'button,a,select')) return;
+      var dy = t.clientY - touch.y, v = THROW ? speed(touch.pts, e.timeStamp) : 0, thrown = THROW && dy > 12 && dy > Math.abs(t.clientX - touch.x) && touch.top <= 0 && dy + v * COAST > panel.offsetHeight / 2;
+      if (v < -.2 && dy > 70) { lift(true); e.stopImmediatePropagation(); return; }      /* pulled and pushed back up: it stays (the hub reads the distance alone) */
+      if (dy <= 70 && !thrown) return;
+      if (goOut()) { lift(true); e.stopImmediatePropagation(); }
+      else if (dy <= 70 && (n = detail.querySelector(CLOSE))) n.click();                          /* (further than that the hub closes it itself) */
     }, tab: function (e, a) {
       if (a.getAttribute('aria-current') !== 'page') { tick('select'); return false; }
       if (!panel.hidden) {                                   /* the board's tab over an open card: back to the board */
@@ -506,11 +558,14 @@
       var s = [].filter.call(center.children, function (n) { return n.nodeName === 'SECTION' && !n.hidden; })[0], b = s && s.querySelector('[data-hub="refresh-markets"]');
       return b && !b.disabled && b.getClientRects().length ? b : hub.querySelector('.h-refresh[data-hub="refresh"]') || hub.querySelector('[data-hub="refresh"]');
     }
+    /* did new lines come? An answer "nothing changed" leaves every line the object it was (board.js boardRecs) */
+    function lines() { return V.boardRecs ? V.boardRecs() : {}; }
+    function other(was) { var now = lines(), k = Object.keys(now); return k.length !== Object.keys(was).length || k.some(function (id) { return now[id] !== was[id]; }); }
     function refresh(from) {
       var b = button(), t0 = Date.now(), t = 0, mo = null, over = false;
       if (!b) { finish(from); return; }
       busy = true;
-      tick('success');
+      var was = Object.assign({}, lines());
       ring.classList.add('is-on');
       ring.style.opacity = 1; ring.style.transform = 'translate3d(0,12px,0)';
       ease(from, REST, function () {});
@@ -518,6 +573,7 @@
       function end() {
         if (over) return;
         over = true; clearTimeout(t); mo.disconnect();
+        if (V.offline) tick('error'); else if (other(was)) tick('success');      /* new lines, or none could come; nothing new says nothing */
         requestAnimationFrame(function () { busy = false; finish(CALM.matches ? 0 : REST); });       /* after the frame that shows the new board */
       }
       function check() { if (!working() && Date.now() - t0 > 600) end(); }
@@ -577,8 +633,8 @@
   /* ---------------------------------------------------------------- presses, before the page sees them */
   var ADD = '#hub-rows .h-add,[data-hub="add"],[data-hub="detail-add"],[data-v3p="add"]';
   var H_SELECT = '#hub-sports button,#hub-books button,.rx-tabs button,.sb-qs-book,.sb-seg button,#hub-card [role="tab"],#hub-card .v3p-seg button,#hub-card .h-series-bar,[data-hub="studio-tab"]';
-  var H_LIGHT = '.sb-preset,.rx-pool-preset,.bm-b,.sb-sport-btn,.h-star,#hub-quick9 button,[data-rx="use-view"]';
-  var H_SUCCESS = '#hub-generate,[data-rx="pool-run"],[data-hub="use-generated"],[data-u="copy"],[data-u="track"]';
+  var BUILD = '#hub-generate,.bm-b,.h-gen-act,#hub-build-panel button,[data-rx="pool-run"]';
+  var H_LIGHT = ADD + ',#hub-generate,[data-rx="pool-run"],[data-hub="use-generated"],[data-u="copy"],[data-u="track"],.sb-preset,.rx-pool-preset,.bm-b,.sb-sport-btn,.h-star,#hub-quick9 button,[data-rx="use-view"]';
   function picks() { var n = $('hub-slip-count') || $('hub-tab-slip-n'); return n ? parseInt(n.textContent, 10) || 0 : 0; }
   on(W, 'click', function (e) {
     if (pressShut(e) || !card) return;
@@ -587,8 +643,7 @@
     if (!e.isTrusted || e.defaultPrevented || card.back(e)) return;
     var a = up(e.target, '.sc-v3-tabs [data-v3-nav]');
     if (a) { card.tab(e, a); return; }
-    if (up(e.target, ADD)) { var n = picks(); setTimeout(function () { if (picks() > n) tick('success'); else tick('light'); }, 90); return; }
-    if (up(e.target, H_SUCCESS)) { tick('success'); return; }
+    heed(e);
     if (up(e.target, H_LIGHT)) { tick('light'); return; }
     if (up(e.target, H_SELECT)) { tick('select'); }
   }, true);

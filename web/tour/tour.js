@@ -197,10 +197,11 @@
       (o.cta ? '<div class="acts' + (o.wait ? ' hide' : '') + '">' + (o.alt ? '<button type="button" class="alt" data-act="' + o.altAct + '">' + o.alt + '</button>' : '') + (o.more || '') +
         (o.href ? '<a class="cta" rel="noopener" href="' + esc(o.href) + '">' + o.cta + '</a>' : '<button type="button" class="cta" data-act="' + (o.act || 'next') + '">' + o.cta + icon('next') + '</button>') + '</div>' : '') + (o.fine || '');
   }
-  function roll(el, from, end, ms = 650) {
-    if (still || calm) { el.textContent = one(end); return; }
-    const t0 = performance.now();
-    (function f(t) { const k = Math.min(1, Math.max(0, (t - t0) / ms)); el.textContent = one(from + (end - from) * (1 - (1 - k) ** 3)); if (k < 1 && el.isConnected) requestAnimationFrame(f); })(t0);
+  /* A chance is never counted up: a number on its way would be a wrong one. The final digits slide in as one piece, then the letter lands beside them. */
+  function settle(digits, g) {
+    if (still || calm || !digits.animate) return;
+    digits.animate([{transform: 'translateY(.4em)', opacity: 0}, {transform: 'none', opacity: 1}], {duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)'});
+    g.classList.add('stamp'); g.style.animationDelay = '.22s';
   }
   const speak = t => { $('say').textContent = t; };
   function counted(p, line) {
@@ -266,7 +267,7 @@
   function grade(p, l) {
     const el = slip.querySelector('.hide') || slip.querySelector('.row:last-child'), said = S.calls[p.sport], same = said === l.side;
     el.classList.remove('hide');
-    if (!still) { el.classList.add('rise'); const m = el.querySelector('.meter'), to_ = m.style.getPropertyValue('--p'); m.style.setProperty('--p', 0); m.offsetWidth; m.style.setProperty('--p', to_); el.querySelector('.g').classList.add('stamp'); roll(el.querySelector('.pc span'), 50, l.p); buzz([0, 260, 14]); }
+    if (!still) { el.classList.add('rise'); const m = el.querySelector('.meter'), to_ = m.style.getPropertyValue('--p'); m.style.setProperty('--p', 0); m.offsetWidth; m.style.setProperty('--p', to_); settle(el.querySelector('.pc span'), el.querySelector('.g')); buzz([0, 260, 14]); }
     root.dataset.lit = l.side; pluck(1500, F.kx.x);
     talk('You said ' + Side(said) + '.', same ? 'So did the grader.' : 'The grader said ' + Side(l.side) + '.', why(p, l));
     const a = dock.querySelector('.acts');
@@ -283,7 +284,7 @@
     rails.innerHTML = steps(p).map(v => '<div class="rail"><span>' + one(v) + '</span><div role="group" aria-label="' + one(v) + '">' + p.lines.filter(l => l.line === v).map(l => '<button type="button" data-act="app" data-id="' + esc(l.app) + '" aria-pressed="' + (l.app === F.app) + '" aria-label="' + esc(appName(l.app)) + ' ' + one(v) + '">' + logo(l.app) + '</button>').join('') + '</div></div>').join('');
     const l = at(p, F.app);
     verdict(p, l.g ? l : top(p), true); slip.firstChild.classList.remove('hide');
-    if (!l.g) paint(p, l, 0);
+    if (!l.g) paint(p, l);
     setKnob('', one(F.line));
     beads.forEach(b => { b.out = 1; });
     mode('zoom');
@@ -302,28 +303,27 @@
     talk(gap + ' lower.', 'Worse for ' + Side(side) + '.', esc(name) + ' has ' + plain(l.line) + '. ' + esc(appName(t.app)) + ' still has ' + plain(t.line) + '.');
   }
   /* The row for the picked app. A book without a grade shows its line and the ten games at that line, never a chance. */
-  function paint(p, l, from) {
+  function paint(p, l) {
     const r = slip.querySelector('.row'), t = tally(p, l.line), side = top(p).side, g = r.querySelector('.g'), pc = r.querySelector('.pc');
     r.classList.toggle('nog', !l.g); r.querySelector('.cap').textContent = l.g ? 'chance' : 'line'; r.querySelectorAll('.ten i').forEach((d, i) => { d.className = fate(p.vals[i], l.line); });
     r.querySelector('.rn b').textContent = Side(side) + ' ' + one(l.line) + ' ' + p.stat.toLowerCase();
     r.querySelector('.rn small').innerHTML = logo(l.app) + (l.g ? 'on ' + esc(appName(l.app)) : t[side] + ' of ' + p.vals.length + ' went ' + Side(side));
     if (l.g) {
-      g.outerHTML = letter(l.g); r.querySelector('.g').classList.add('stamp');
-      const was = Number(pc.dataset.v) || from || l.p;
-      pc.innerHTML = '<span></span>%'; roll(pc.firstChild, was, l.p, 420); pc.dataset.v = l.p;
+      g.outerHTML = letter(l.g);
+      pc.innerHTML = '<span>' + one(l.p) + '</span>%'; settle(pc.firstChild, r.querySelector('.g'));
       r.querySelector('.meter').style.setProperty('--p', shown(l.p).toFixed(3));
     } else { g.className = 'g L'; g.innerHTML = logo(l.app); pc.textContent = one(l.line); }
   }
   function app(id, auto) {
     if (F.mode !== 'zoom' || (id === F.app && !auto)) return;
     if (!auto) drop();
-    const p = F.p, was = at(p, F.app), l = at(p, id), moved = l.line - F.line;
+    const p = F.p, l = at(p, id), moved = l.line - F.line;
     F.app = id; F.line = l.line; if (!auto) { S.app = id; store(); } buzz(8);
     rails.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === id)));
     setKnob('', one(l.line)); place(); pluck(moved ? moved * -2400 : 900, F.W * .55);
     who.querySelector('.who-r small').innerHTML = logo(id) + esc(appName(id));
     tell(p, l);
-    paint(p, l, was.p);
+    paint(p, l);
     speak(appName(id) + ' ' + plain(l.line) + (l.g ? ': ' + one(l.p) + '%, ' + l.g : ''));
     if (!pinged && moved) { pinged = true; bell(1900, notify); }
   }
@@ -538,7 +538,7 @@
   new ResizeObserver(() => { if (width !== innerWidth) { width = innerWidth; still = true; place(); still = calm; draw(); } else place(); }).observe(field);
 
   Last.start({S, D, F, P, LAST, HERO, saved, root, field, rails, more, dock, who, h1, sub, beads, esc, icon, logo, appName, Side, one, letter, talk, foot, person, mode, stage, place, clean, setKnob, pluck,
-    to, look, roll, store, go, show, buzz, speak, sides, legend, calm, SPORT});
+    to, look, settle, store, go, show, buzz, speak, sides, legend, calm, SPORT});
   history.replaceState({pgTour: JSON.parse(JSON.stringify(S)), inside: Boolean(history.state && history.state.inside)}, '');
   show(true);                                              // the first picture is the finished one; on a first visit the line is then drawn out from its middle
   if (!saved && !calm) { const all = [F.x0, F.x1, ...beads.map(b => b.x)]; all.forEach(s => { s.x = F.W / 2; moving.add(s); }); draw(); wake(); }

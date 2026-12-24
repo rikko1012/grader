@@ -1,12 +1,14 @@
 /* app-open.js (app-native-1223): the last sport, app and tab are back when the installed app opens. app-live.js keeps them on this phone
    (localStorage "scout-app-place") while the member uses the app; this file puts them into the address before anything reads it, so the
-   page asks for the right board from its first request. It runs once per opening, and only when the app was opened plainly ("/" or
+   page asks for the right board from its first request. Left less than twenty minutes ago (app-like.js, "scout-app-left"), the sport is the
+   one the member was on, and app-like.js puts row, search and card back once the first rows are there.
+   It runs once per opening, and only when the app was opened plainly ("/" or
    "/#/board"): a shared link, a Home Screen shortcut, a sign-in step or a page that is loaded again keeps its own address.
    ui_v3 puts it into the head of the iPhone app's page (everything after this comment); a page opened from the home screen has it
    from the script bundle. */
 (function () {
   'use strict';
-  var L = location, p = null, first = false, at = '', chosen = '', mine = window.scoutMySports === true;
+  var L = location, p = null, left = null, first = false, at = '', chosen = '', mine = window.scoutMySports === true;
   if (!/(?:^|\s)PropGraderApp\/1\.0(?:\s|$)/.test(navigator.userAgent) && navigator.standalone !== true) return;
   try {
     first = !sessionStorage.getItem('scout-app-on');
@@ -19,8 +21,12 @@
       p = p && typeof p === 'object' ? p : {at: 'board', book: 'all'};
       p.sport = chosen = my.last && Date.now() - my.t >= 0 && Date.now() - my.t < 1800000 ? my.last : my.v[0];
     }
+    left = JSON.parse(localStorage.getItem('scout-app-left') || 'null');
+    if (!left || typeof left !== 'object' || !(Date.now() - left.at >= 0 && Date.now() - left.at < 1200000)) left = null;
+    if (left && p && typeof p === 'object' && typeof left.sport === 'string' && /^[a-z0-9]{2,12}$/.test(left.sport)) { p.sport = left.sport; if (chosen) chosen = left.sport; }
   } catch (e) { return; }
   if (!first || !p || typeof p !== 'object' || L.pathname !== '/' || L.search || !/^(?:#\/board)?$/.test(L.hash) || document.getElementById('u-hub')) return;
+  window.scoutAppLeft = left;
   window.scoutPlainOpen = true;   /* the address below gets a sport: the page still knows it was opened plainly (the sports question, the first sport of the account) */
   var sport = /^[a-z0-9]{2,12}$/.test(p.sport) ? p.sport : '', tab = /^(?:slip|build|tracked)$/.test(p.sub) ? p.sub : 'slip';
   var AT = {board: '#/board', moves: '#/board?v3=moves', differ: '#/board?v3=differ', moneylines: '#/tools?v3=moneylines', ev: '#/ev', arb: '#/arb', books: '#/books',

@@ -469,6 +469,20 @@ def test_the_first_line_takes_its_grade_by_itself(phone):
     assert [m["kind"] for _, m in q.evaluate("__sent")] == ["light", "medium"]
 
 
+def test_the_apps_first_screen_never_shows_a_chance_nobody_calculated(phone):
+    """launch-1225 4.1, the third place that counted up: the app's opening screen."""
+    from tests.test_tour_v2_1222 import WATCH, _never_false
+    make, show = phone
+    p = show(make(moving=True))
+    p.evaluate(WATCH, [".vd b", ".vd .g"])
+    p.wait_for_function("document.querySelector('.who-t b').textContent === 'IceBerg' && document.querySelector('.vd .on') && __f.length > 60", timeout=12000)
+    p.wait_for_timeout(700)
+    door = {f"{l['p']:.1f}%": l["g"] for q in json.loads(p.locator("#pg-tour-data").text_content())["door"] for l in q["lines"] if l["app"] == q["app"]}
+    frames = [[f[0].split("\n")[0].replace("chance", "").strip(), *f[1:]] for f in p.evaluate("__f")]
+    assert len({f[0] for f in frames}) >= 2
+    _never_false(frames, door)
+
+
 def test_both_doors_and_the_way_back(phone):
     make, show = phone
     p = show(make())

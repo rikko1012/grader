@@ -1164,12 +1164,12 @@
   function booksLine(r) {
     var all = (PROPS[propKey(r)] || []).concat([r]);
     function span(rows) {
-      var books = {}, nums = [];
-      rows.forEach(function (x) { if (x.offer.line != null && x.offer.line !== '' && isFinite(x.offer.line)) { books[x.offer.platform] = 1; nums.push(+x.offer.line); } });
+      var books = {}, nums = [], own = {};
+      rows.forEach(function (x) { if (x.offer.line != null && x.offer.line !== '' && isFinite(x.offer.line)) { var p = x.offer.platform; own[p] = own[p] === undefined || own[p] === +x.offer.line ? +x.offer.line : null; } });
+      Object.keys(own).forEach(function (p) { if (own[p] !== null) { books[p] = 1; nums.push(own[p]); } });      /* an app with a ladder of lines counts none (the hub's different()) */
       return {n: Object.keys(books).length, lo: Math.min.apply(null, nums), hi: Math.max.apply(null, nums)};
     }
-    var s = span(all.filter(function (x) { return x.market.line_type === 'standard'; }));
-    if (s.n < 2 || s.lo === s.hi) s = span(all);
+    var s = span(all.filter(function (x) { return !/^(?:goblin|demon|alternate|alt)$/.test(x.market.line_type || ''); }));
     return s.n < 2 ? '' : '<b>' + (s.lo === s.hi ? s.lo : s.lo + ' to ' + s.hi) + '</b> · ' + s.n + ' books';
   }
   function paintRows() {
