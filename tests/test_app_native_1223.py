@@ -1,8 +1,10 @@
 """app-native-1223: the iPhone app's own copy of the member page (ui_v3.page(app=True)), as the real Handler sends it. No browser."""
+import json
 import re
 import threading
 
 import iphone_welcome
+import server
 import ui_v3
 from tests.test_ui_v3_gate import env, get, v3env  # noqa: F401
 
@@ -49,12 +51,18 @@ def test_no_style_sheet_script_or_answer_holds_up_the_apps_first_paint(v3env, mo
     sheets = re.findall(rb'<link\b[^>]*rel="stylesheet"[^>]*>', top)
     assert len(sheets) == len(re.findall(rb'<link\b[^>]*rel="stylesheet"', tab[:tab.index(b"</head>")])) >= 3
     ours = [h.decode() for t in sheets for h in re.findall(rb'href="(/[^"/][^"]*)"', t)]
-    assert all(b'media="print"' in t and b"this.media='all'" in t for t in sheets) and "/v3/member.css" in ours
+    assert all(b'media="print"' in t and b"this.media='all'" in t for t in sheets) and any(h.startswith("/v3/member.css?v=") for h in ours)
     assert all(b"data-af-css" in t and b"onerror=" in t for t in sheets if b'href="/' in t)
     assert ui_v3.UPGRADE_LINK in tab and ui_v3.UPGRADE_LINK not in app and app.count(ui_v3.UPGRADE_LATE) == 1      # the literal server.py writes
     asked = re.findall(rb'<link rel="preload" href="([^"]+)" as="style">', app)
-    assert {a.decode() for a in asked} == set(ours) | {"/upgrade/upgrade.css", "/upgrade/hub.css", "/upgrade/hub-plus.css"}
+    named = lambda xs: {re.sub(r"\?v=.*", "", x) for x in xs}                 # speed-1222: a file is named with the hash of its bytes
+    assert named(a.decode() for a in asked) == named(ours) | {"/upgrade/upgrade.css", "/upgrade/hub.css", "/upgrade/hub-plus.css"}
+    late = re.search(rb"link\.href=\((\{[^)]*\})\)\[href\]", app)            # each sheet is fetched ahead by the very name it is then loaded by
+    assert {a.decode() for a in asked} == set(ours) | set(json.loads(late.group(1)).values())
     assert not re.search(rb"<script[^>]+src=", top)                          # no script file before the first frame either
+    # the app's last place, then the member's first sport, then the asks: each reads the address the one before it wrote
+    order = [app.index(x) for x in (b"scout-app-place", server.MY_SPORTS_HEAD, b"window.scoutEarly=")]
+    assert order == sorted(order) and app.count(server.MY_SPORTS_HEAD) == 1 and ui_v3.PLAIN_OPEN in server.MY_SPORTS_HEAD
     # the order of the rules is the page's own
     order = lambda b: re.findall(rb'rel="stylesheet"[^>]*href="([^"]+)"|href="([^"]+)"[^>]*rel="stylesheet"', b[:b.index(b"</head>")])  # noqa: E731
     assert order(app) == order(tab)

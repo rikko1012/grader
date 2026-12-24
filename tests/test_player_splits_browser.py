@@ -28,6 +28,10 @@ FIXTURE = r"""
 (() => {
   const original = window.fetch;
   window.reads = 0;
+  // cards-1222: the read leaves with the tap, beside the card's own, and the answer below is made from the card. It waits for that card,
+  // and is told before the card is first drawn (this observer is the page's first), so what it puts on the card is there from the start.
+  const waiting = [], cardOf = id => { const h = document.querySelector('#hub-detail > .h-card-head')?.__v3Card; return h?.doc && String(h.doc.record.offer.offer_id) === id ? h : null; };
+  new MutationObserver(() => { for (const w of waiting.slice()) if (cardOf(w.id)) { waiting.splice(waiting.indexOf(w), 1); w.done(); } }).observe(document, {childList: true, subtree: true});
   window.fetch = async function(input,...rest) {
     const url = new URL(input.url || input, location.href);
     if (url.pathname.endsWith('/api/upgrade/team-odds') && url.searchParams.get('sport')==='soccer' && window.qaCase!=='details') {
@@ -35,6 +39,7 @@ FIXTURE = r"""
     }
     if (!url.pathname.endsWith('/api/upgrade/player-research')) return original.call(this,input,...rest);
     ++window.reads;
+    if (!cardOf(url.searchParams.get('id'))) await new Promise(done => waiting.push({id: url.searchParams.get('id'), done}));
     const h = document.querySelector('#hub-detail > .h-card-head').__v3Card;
     const r = h.doc.record, line = +r.offer.line;
     if (url.searchParams.get('id')!==String(r.offer.offer_id)||url.searchParams.get('book')!==r.offer.platform||url.searchParams.get('sport')!==r.sport) throw Error('wrong query');
@@ -1311,6 +1316,9 @@ def test_app_action_survives_tab_changes_and_uses_the_selected_offer(browser, en
 
 @pytest.mark.parametrize("size,theme", [(PHONE,"light"),(DESK,"dark")])
 def test_replay_preserves_full_history_when_matchup_filters_the_chart(browser, env, monkeypatch, size, theme):
+    # The fixture swaps the card's offers when the research is asked for, and Line Replay rightly shows nothing once the quote it chose is
+    # gone: the swap must come before the first paint, so this card asks the old way (a later swap fails with either way of asking).
+    monkeypatch.setenv("SCOUT_FAST_PAGES", "0")
     c, p = open_fixture(browser,env,monkeypatch,size,theme,mode='slow')
     try:
         prefix = "panel-"+str(size['width'])+'-'+theme+'-'

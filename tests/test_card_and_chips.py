@@ -40,7 +40,7 @@ def test_period_line_carries_the_full_game_log_as_context(monkeypatch):
     st, doc = ws.line_doc(object(), "nfl", "underdog", "r1")
     assert st == 200 and doc["history"]["series"] is None and doc["history"]["avg"] is None   # nothing counted against a Q1 line
     assert [g["value"] for g in doc["history"]["full_game"]] == [4, 6, 3]
-    assert calls == ["/api/sports/history", "/api/sports/player"]                         # the same two shared reads as before
+    assert sorted(calls) == ["/api/sports/history", "/api/sports/player"]                 # the same two shared reads as before (cards-1222: they leave together)
     # a full-game line keeps its own series and no extra block
     monkeypatch.setitem(ws._SNAP, "nfl", {"index": {("underdog", "r1"): dict(x, scope="full_game")}, "props": {}})
     st, doc = ws.line_doc(object(), "nfl", "underdog", "r1")

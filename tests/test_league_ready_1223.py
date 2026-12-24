@@ -309,3 +309,44 @@ def test_a_pass_opens_no_connection(ns, monkeypatch):
     assert lr.warm_once(server, workspace_api._ready_board, workspace_api._league_snapshot) == ["wnba"]
     assert lr.STATS["refreshed"] == n + 1 and lr._READY["wnba"]["size"] > 100
     assert ("wnba", "+") not in grade_every._OUT
+
+
+def test_the_small_first_page_comes_with_the_kept_answer_and_lives_as_long(ns, monkeypatch):  # noqa: F811
+    """board-instant 1222 (board_first): cut from the bytes this answer is made of; an unchanged board gives it new time, nothing else."""
+    import board_first as bf
+    monkeypatch.setenv("SCOUT_LEAGUES_READY", "1")
+    _wnba(ns, monkeypatch)
+    lr.used()                                                       # the app was opened
+    bf.reset()
+
+    def page(after=0):
+        t0 = time.time()
+        while time.time() - t0 < 10:
+            e = bf.get(server, "wnba")
+            if e and e["snap_at"] > after:
+                return e
+            time.sleep(.02)
+        raise AssertionError((bf.STATS, lr.STATS))
+    try:
+        assert workspace_api._first_board(server, "wnba") is True
+        first = page()
+        doc = json.loads(first["raw"])
+        with lr._GUARD:
+            full = json.loads(lr._text(server, lr._READY["wnba"]))
+        assert doc["records"] and all(r in full["records"] for r in doc["records"]) and doc["first"]["until"] > time.time()
+        n, seen = lr.STATS["unchanged"], bf._SEEN["wnba"]
+        assert not bf.wants("wnba")
+        assert workspace_api._first_board(server, "wnba") is True and bf._SEEN["wnba"] == seen          # its time is long: nothing unpacked
+        assert lr.STATS["unchanged"] == n + 1
+        first["until"] = time.time() + 10
+        wn._SNAP["wnba"]["at"] = time.time()
+        made = lr.STATS["refreshed"]
+        assert workspace_api._first_board(server, "wnba") is True and lr.STATS["refreshed"] == made
+        again = page(first["snap_at"])
+        assert again is not first and again["until"] > time.time() + 50 and bf.STATS["same"] == 1
+        assert json.loads(again["raw"])["records"] == doc["records"]
+        monkeypatch.setenv("SCOUT_BOARD_FIRST", "0")
+        assert not bf.wants("wnba")
+    finally:
+        lr.reset()
+        bf.reset()
