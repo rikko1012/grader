@@ -3,7 +3,7 @@
   'use strict';
   var V = window.ScoutV3, D = document, W = window, FILE = {grader: 'cs2-tools', slate: 'cs2-tools', matches: 'cs2-tools'}, asked = {}, hub, sec, now;
   if (!V) return;
-  var T = V.tools = {open: open, sync: sync};
+  var T = V.tools = {open: open, sync: sync, due: function () { var q = at(location.hash); return !!q && !(now && T[now]); }};   /* due: a tool is asked for and not in the page yet (app-like.js waits for it) */
   function at(s) { var m = /#\/tools\?(.*)$/.exec(s), q = m && new URLSearchParams(m[1]); return q && FILE[q.get('v3')] ? q : null; }
   function box() { return D.getElementById('hub-tools-section'); }
   function sync() {

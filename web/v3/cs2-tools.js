@@ -633,7 +633,8 @@
   const rAddress = () => { store(localStorage, 'scout-c2-view', R); address(RK.reduce((o, k) => { if (R[k] && !(k === 'o' && R[k] === 'start')) o[k] = R[k]; return o; }, {})); };
 
   /* ================================================================ one set of listeners */
-  function focusTitle() { const h = $('h1'), c = $id('hub-center'); if (enter.fresh) { if (h) h.focus({preventScroll: true}); if (c) c.scrollTop = 0; } }
+  let opened = false;                                                    /* the tool the page itself opened with stays where the app puts it (app-like.js) */
+  function focusTitle() { const h = $('h1'), c = $id('hub-center'); if (enter.fresh) { if (h) h.focus({preventScroll: true}); if (c && opened) c.scrollTop = 0; } opened = true; }
   const $id = (x) => D.getElementById(x);
   /* true = this tool has to be drawn; false = it is on screen as asked */
   function enter(name, sec, q) {
