@@ -100,7 +100,7 @@ def test_five_steps_one_sentence_each_and_every_named_word_is_there(visit, size,
             seen = p.evaluate("() => { const r = document.querySelector('#hub-decision>.h-dec-chance>b').getBoundingClientRect(); return [r.top, r.bottom]; }")
             head = p.locator('#hub-decision').inner_text().lower()
             assert all(w in s['body'] and w in head for w in ('line', 'chance', 'stake')), (s, head)
-            assert size[0] > 900 or 0 < seen[0] < seen[1] <= s["box"][1], (seen, s)
+            assert size[0] > 900 or 0 < seen[0] < seen[1] <= tall and (seen[1] <= s["box"][1] or seen[0] >= s["box"][3]), (seen, s["box"], s)
             assert p.locator("#hub-card:not([hidden])").count() == 1
         press(p, "next" if i < 4 else "finish")
     p.wait_for_selector(".sc-tour", state="hidden")
