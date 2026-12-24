@@ -166,6 +166,9 @@ def qol_on():
 # that slide, sheets that follow the finger, nothing that bounces, selects or flashes; app-live.* = the last place, no connection, fresh lines. Everything is under html[data-app-feel], a mark the
 # head sets before the first paint, so a browser tab is untouched. SCOUT_APP_FEEL=0 (read per request) leaves the parts and the mark out.
 APP_PARTS = {"member.css": ("app-feel.css", "app-live.css"), "member.js": ("app-open.js", "app-feel.js", "app-live.js")}
+# applike-1223 (owner 2026-12-23: "make sure the app behaves like a app and not like a site"): back where it was after the phone loaded the page again,
+# no zoom, our own pages stay in the app. SCOUT_APP_LIKE=0 (read per request) leaves these two out.
+APP_LIKE = {"member.css": "app-like.css", "member.js": "app-like.js"}
 APP_MARK = (b"if(/(?:^|\\s)PropGraderApp\\/1\\.0(?:\\s|$)/.test(navigator.userAgent)){r.setAttribute('data-pg-iphone','');r.setAttribute('data-app-feel','')}"
             b"else if(navigator.standalone===true)r.setAttribute('data-app-feel','');")
 
@@ -192,6 +195,13 @@ def community_on():
 def app_feel_on():
     # on again since apphead-1223: the app's own header is out of it, its signed-in pages are the site's phone pages
     return os.environ.get("SCOUT_APP_FEEL", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def app_parts(name):
+    parts = APP_PARTS[name]
+    if os.environ.get("SCOUT_APP_LIKE", "1").strip().lower() in ("0", "false", "off", "no"):
+        return parts
+    return parts[:-1] + (APP_LIKE[name], parts[-1])               # app-live.js stays the last one: it takes the first frame away
 
 
 def for_app(name, user_agent):
@@ -262,7 +272,7 @@ def bundle(name):
         parts = tuple(parts) + POLISH_PARTS[name]
     # --- /changelog-bell-1220 ---
     if name in APP_PARTS and app_feel_on():                                     # app-feel-1222, last: it only rearranges what is there
-        parts = tuple(parts) + APP_PARTS[name]
+        parts = tuple(parts) + app_parts(name)
     mtimes = tuple((V3 / p).stat().st_mtime for p in parts)
     hit = _BUNDLE.get(name)
     if hit and hit[0] == mtimes:

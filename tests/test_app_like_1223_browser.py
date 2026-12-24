@@ -1,0 +1,94 @@
+"""The installed app behaves like an app (owner 2026-12-23: "make sure the app behaves like a app and not like a site"): loaded again by the phone
+it stands where it was, nothing zooms, its own pages stay in it, no word about pages or browsers. SCOUT_APP_LIKE=0 = as before.
+WebKit with the iPhone app's user agent, the real page over the local fixture; nothing leaves this computer."""
+import re
+from pathlib import Path
+
+import pytest
+
+from tests.test_app_frame_1222_browser import APP, ROW, SAFARI, app, env, webkit  # noqa: F401
+
+WEB = Path(__file__).resolve().parents[1] / "web"
+SPOT = "JSON.parse(sessionStorage.getItem('scout-app-spot') || 'null')"
+TOP_ROW = """() => { const l = document.querySelector('#hub-center').getBoundingClientRect().top;
+  for (const r of document.querySelectorAll('#hub-rows>tr[data-record]')) { const b = r.getBoundingClientRect(); if (b.height && b.bottom > l + 1) return [r.dataset.record, Math.round(b.top - l)]; } }"""
+
+
+def deep(p):
+    """the list is moved as a finger leaves it, and rests"""
+    p.evaluate("document.querySelector('#hub-center').scrollTop = 330")
+    p.wait_for_timeout(500)
+    return p.evaluate(TOP_ROW)
+
+
+def test_loaded_again_by_the_phone_the_list_stands_where_it_was(app):  # noqa: F811
+    p = app(path="/#/board?sport=nba")
+    row = deep(p)
+    p.reload()                                                               # Member.swift webViewWebContentProcessDidTerminate
+    p.wait_for_selector(ROW, timeout=20000)
+    p.wait_for_function("document.querySelector('#hub-center').scrollTop > 100")
+    p.wait_for_timeout(700)
+    now = p.evaluate(TOP_ROW)
+    assert now[0] == row[0] and abs(now[1] - row[1]) <= 2 and not p.errors
+
+
+def test_loaded_again_with_a_card_open_the_card_is_open(app):  # noqa: F811
+    p = app(path="/#/board?sport=nba")
+    p.locator(ROW + " .h-player").nth(1).click()
+    p.wait_for_selector("#hub-detail > .v3p-tabs3")
+    was = p.evaluate("document.querySelector('#hub-detail').dataset.id")
+    p.reload()
+    p.wait_for_selector("#hub-detail > .v3p-tabs3", timeout=20000)
+    assert p.evaluate("document.querySelector('#hub-detail').dataset.id") == was
+    p.go_back()                                                              # and Back closes it, as before
+    p.wait_for_function("document.querySelector('#hub-card').hidden")
+    assert p.locator(ROW).first.is_visible() and not p.errors
+
+
+def test_a_new_opening_starts_at_the_top_and_a_changed_address_is_left_alone(app, env):  # noqa: F811
+    p = app(path="/#/board?sport=nba")
+    deep(p)
+    p.goto("about:blank")
+    p.goto(env.url + "/#/board?sport=nba")                                # opened again, not loaded again
+    p.wait_for_selector(ROW, timeout=20000)
+    p.wait_for_timeout(900)
+    assert p.evaluate("document.querySelector('#hub-center').scrollTop") == 0 and not p.errors
+
+
+def test_another_page_keeps_its_place_too(app):  # noqa: F811
+    p = app(path="/#/slips?tab=build", wait=False)
+    p.wait_for_selector("#hub-build-modes .bm-b", timeout=20000)
+    p.wait_for_timeout(600)
+    p.evaluate("document.querySelector('#hub-center').scrollTop = 400")
+    p.wait_for_timeout(200)
+    p.reload()
+    p.wait_for_selector("#hub-build-modes .bm-b", timeout=20000)
+    p.wait_for_function("Math.abs(document.querySelector('#hub-center').scrollTop - 400) < 3")
+    assert not p.errors
+
+
+def test_nothing_zooms(app):  # noqa: F811
+    p = app()
+    assert re.search(r"maximum-scale=1, user-scalable=no$", p.evaluate("document.querySelector('meta[name=viewport]').content"))
+    assert p.evaluate("getComputedStyle(document.querySelector('#hub-center')).touchAction") == "pan-y"
+    assert p.evaluate("(() => { const e = new Event('gesturestart', {bubbles: true, cancelable: true}); document.body.dispatchEvent(e); return e.defaultPrevented; })()")
+    site = app(ua=SAFARI)                                                    # a browser keeps its own zoom
+    assert "user-scalable" not in site.evaluate("document.querySelector('meta[name=viewport]').content")
+
+
+def test_our_own_pages_open_in_the_app(app):  # noqa: F811
+    p = app()
+    go = """href => { const a = document.createElement('a'); a.href = href; a.target = '_blank'; a.textContent = 'x'; document.body.append(a);
+      a.addEventListener('click', e => e.preventDefault()); a.click(); const t = a.target; a.remove(); return t; }"""
+    assert p.evaluate(go, "/record") == "" and p.evaluate(go, "https://example.com/") == "_blank"
+
+
+def test_the_switch(app, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("SCOUT_APP_LIKE", "0")
+    p = app()
+    deep(p)
+    p.reload()
+    p.wait_for_selector(ROW, timeout=20000)
+    p.wait_for_timeout(900)
+    assert p.evaluate(SPOT) is None and p.evaluate("document.querySelector('#hub-center').scrollTop") == 0
+    assert "user-scalable" not in p.evaluate("document.querySelector('meta[name=viewport]').content") and not p.errors

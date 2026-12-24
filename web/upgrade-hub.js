@@ -4498,7 +4498,7 @@ export function mount(C) {
           await navigator.clipboard.writeText(text+'\n'+d.note);
           dlg.querySelector('[role="status"]').textContent='Rechecked and copied. No bets have been placed.';
         }catch(copyError){
-          dlg.querySelector('[role="status"]').textContent='Prices rechecked. Your browser blocked copying. Select the text below to copy manually. No bets have been placed.';
+          dlg.querySelector('[role="status"]').textContent='Prices rechecked. '+(document.documentElement.hasAttribute('data-app-feel')?'Copying did not work.':'Your browser blocked copying.')+' Select the text below to copy manually. No bets have been placed.';
           const label=document.createElement('label');
           label.textContent='Slip text';
           const field=document.createElement('textarea');

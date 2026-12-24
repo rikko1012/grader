@@ -1,0 +1,7 @@
+/* app-like.css (applike-1223): the few styles of app-like.js; every rule needs html[data-app-feel]. Nothing here changes a colour, a size or a place. */
+@media (max-width:1023px){
+html[data-app-feel] #u-hub #hub-center,html[data-app-feel] #u-hub #hub-detail{touch-action:pan-y}
+html[data-app-feel] :is(button,a,summary,label,select,[role="button"],[role="tab"]){touch-action:manipulation}
+/* what is pressed on the start, sign-in and tour screens is a control too, not text to select */
+html[data-app-feel] :is(button,a,summary,label,[role="button"],[role="tab"]){-webkit-user-select:none;user-select:none}
+}
