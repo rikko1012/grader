@@ -145,6 +145,7 @@ def test_lines_differ_is_one_short_line_and_the_head_keeps_its_height(phone, kin
     assert said and all(t == "Lines now: 5.5 to 7.5 · 7 books" and h <= 20 and not head and fits for t, h, head, fits in said), said
     assert max(p.evaluate(HEADS)) <= max(before), (before, p.evaluate(HEADS))                # a card's head stands as high as on the plain board
     shot(p, f"differ-{kind[2]}")
+    assert p.evaluate("(n => { const r = n.getBoundingClientRect(), y = r.top + r.height / 2; return [-20, 20].every(d => document.elementFromPoint(120, y + d).closest('[data-hub]').dataset.hub === 'books'); })(document.querySelector('#hub-rows .v3x-lines'))")      # 44 px for a finger
     tap(p, "#hub-rows .v3x-lines")                                                            # which book has which line
     p.wait_for_selector("#hub-card:not([hidden])")
     assert not p.errors
@@ -197,6 +198,17 @@ def test_the_edge_filter_stays_out_of_the_other_views(phone, kind, view):
     tap(p, ".rx-tabs [data-rid=form]")
     edge(p, "moves")                                                                          # and from Form it opens on the board
     state(p, moves=True, differ=False, view="board", tab="edge", strip=True)
+    assert not p.errors
+
+
+@pytest.mark.parametrize("view", ["games", "players", "gaps"])
+def test_the_edge_filter_stays_out_of_the_views_behind_explore(phone, view):
+    p = phone()
+    edge(p, "differ")
+    state(p, **DIFFER)
+    tap(p, ".rx-tabs .rx-explore")
+    p.locator(f'dialog[open] [data-rx="pane"][data-rid="{view}"]').tap()
+    state(p, differ=False, moves=False, strip=False, note=False, chips=[], view=view)
     assert not p.errors
 
 
