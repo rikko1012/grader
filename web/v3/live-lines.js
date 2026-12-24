@@ -8,7 +8,8 @@
   var TIME = {
     seen: { get: function (r) { return r.offer.seen_at; }, set: function (r, v) { r.offer.seen_at = v; } },
     ends: { get: function (r) { return r.offer.expires_at; }, set: function (r, v) { r.offer.expires_at = v; } },
-    until: { get: function (r) { return r.inventory_until; }, set: function (r, v) { r.inventory_until = Number(v); } }
+    /* a number on the board: the server names it as it was written ("1798013952.0"), the page has read it as 1798013952 */
+    until: { get: function (r) { return r.inventory_until; }, set: function (r, v) { r.inventory_until = Number(v); }, key: Number }
   };
   function fail(why) { throw new Error('live step: ' + why); }
   var isInt = function (n) { return Number.isInteger(n) && n >= 0; };
@@ -27,14 +28,16 @@
     });
     Object.keys(TIME).forEach(function (f) {
       if (!s[f] && !s[f + '_x']) return;
-      var to = new Map(s[f] || []), own = new Map(s[f + '_x'] || []);
+      var name = TIME[f].key || String, to = new Map((s[f] || []).map(function (p) { return [name(p[0]), p[1]]; })), own = new Map(s[f + '_x'] || []), n = 0;
       for (i = 0; i < s.n; i++) {
         if (gone[i] || !isRow(rows[i])) continue;
-        var was = TIME[f].get(old[i]), v = own.has(i) ? own.get(i) : was == null ? undefined : to.get(String(was));
+        var was = TIME[f].get(old[i]), v = own.has(i) ? own.get(i) : was == null ? undefined : to.get(name(was));
         if (v === undefined) continue;
+        n++;
         if (!mine.has(rows[i])) { rows[i] = Object.assign({}, rows[i]); rows[i].offer = Object.assign({}, rows[i].offer); mine.add(rows[i]); }
         TIME[f].set(rows[i], v);
       }
+      if (n !== s[f + '_n']) fail('times');                               /* a row whose time the page does not know by that name would keep an old end */
     });
     /* add: [place, [new row, or the old place of a row the board now lists here]] */
     (s.add || []).forEach(function (a) {

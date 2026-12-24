@@ -34,6 +34,7 @@ EVERY_S = 5                      # an open page asks this often (the page adds i
 PUMP_S = 4.0                     # a board somebody has open is brought at most this often (its own TTL decides if it is built)
 ASKED_S = 25.0                   # ... for this long after the last ask
 CHECKED_S = 95.0                 # a board not confirmed for this long is not answered from here: the page reads it the ordinary way
+LATE_S = 20.0                    # a version the board has left, or a board with older read times, is a slow reader's for this long
 FORGET_S = 1200.0                # ... and not kept past this long
 STEPS = 60                       # steps kept per board
 YIELD_EVERY, YIELD_S = 250, 0.0005
@@ -48,7 +49,7 @@ _ASKED, _DUE, _TOOK, _MAKING = {}, {}, {}, set()
 _ANSWERS = collections.OrderedDict()                 # (key, since, to, coding) -> bytes
 _ANSWERS_B = [0]
 _MAKE = threading.Lock()
-STATS = {"versions": 0, "steps": 0, "odd": 0, "big": 0, "dropped": 0, "errors": 0, "same": 0, "delta": 0, "full": 0, "ms": {}, "pump_ms": {},
+STATS = {"versions": 0, "steps": 0, "odd": 0, "big": 0, "dropped": 0, "late": 0, "errors": 0, "same": 0, "delta": 0, "full": 0, "ms": {}, "pump_ms": {},
          "last": {}}
 
 
@@ -257,12 +258,14 @@ def _runs(numbers):
 
 
 def _times(pairs, name):
-    """pairs [(old row, old time, new time)] of one kind -> "old time: new time" for all rows of that time, and the rows that differ."""
+    """pairs [(old row, old time, new time)] of one kind -> "old time: new time" for all rows of that time, the rows that differ, and how
+    many rows get a new time (_n): a page that finds another number reads the whole board."""
     by = {}
     for _, a, b in pairs:
         by.setdefault(a, collections.Counter())[b] += 1
     to = {a: c.most_common(1)[0][0] for a, c in by.items()}
     out = {name: [[a, b] for a, b in to.items() if a != b], name + "_x": [[i, b] for i, a, b in pairs if to[a] != b]}
+    out[name + "_n"] = sum(to[a] != a or a != b for _, a, b in pairs)
     return {k: v for k, v in out.items() if v}
 
 
@@ -319,13 +322,14 @@ def _list_step(old, was, new, now, body, spans):
 
 
 class _Board:
-    __slots__ = ("v", "size", "head", "rows", "table", "reads", "made", "at", "steps", "bytes", "odd")
+    __slots__ = ("v", "size", "head", "rows", "table", "reads", "made", "at", "steps", "bytes", "odd", "order", "rules", "past")
 
     def __init__(self):
         self.v, self.size, self.head, self.rows, self.table, self.reads = None, 0, b"", {}, (), {}
         self.made = self.at = 0.0
         self.steps, self.bytes = collections.deque(), 0      # (from, to, compressed, length)
         self.odd = None                                      # a version no step can be made of: not looked at again
+        self.order, self.rules, self.past = 0.0, None, {}    # the newest order told, the holds and switches of v, versions left -> when
 
     def held(self):
         return (self.bytes + 200 * len(self.steps) + len(self.head) + sum(r.size() for r in self.rows.values())
@@ -362,25 +366,53 @@ def compare(old, body, v):
 
 # ----------------------------------------------------------------------------------------------------------------------- the journal
 
-def note(key, body, etag):
+def _rules():
+    """The self-audit holds and switches of this moment. A version made under others is not vouched for: its grades may be gone."""
+    import workspace_ready
+    return workspace_ready.rules()
+
+
+def _known(key, v, now, rules=None):
+    """(_L is held) v is the newest version told of this board: it still stands, under these rules."""
+    b, waiting = _B.get(key), _QUEUE.get(key)
+    if b is None or v not in ((waiting[1],) if waiting else (b.v, b.odd)):
+        return False
+    b.at = now
+    if rules is not None and waiting:
+        _QUEUE[key] = (*waiting[:3], rules, waiting[4])
+    elif rules is not None:
+        b.rules = rules
+    return True
+
+
+def note(key, body, etag, order=None, rules=None):
     """This answer is the board of `key` now. Never costs its reader anything: a known version is one comparison, a new one is left for
-    the worker. body may be a call that gives the bytes (a board kept compressed): the worker makes it, once a version."""
+    the worker. body may be a call that gives the bytes (a board kept compressed): the worker makes it, once a version.
+    Many readers make and send boards side by side and a slow one comes with an older board after a newer one was told; pages would be led
+    back to an old line. order (a number that only rises, from whoever keeps one answer per board): anything below the newest one told is
+    dropped. Without one, a version the board left less than LATE_S ago is.
+    rules: _rules() from before this answer was put together."""
     if not on() or not (isinstance(body, bytes) or callable(body)):
         return
     v, now = version(etag), time.time()
     if v is None:
         return
+    rules = _rules() if rules is None else rules
     with _L:
         b = _B.get(key)
         if b is None:
             b = _B[key] = _Board()
-        waiting = _QUEUE.get(key)
-        if v in ((waiting[1],) if waiting else (b.v, b.odd)):
-            b.at = now
+        if order is not None and order < b.order or order is None and now - b.past.get(v, -LATE_S) < LATE_S:
+            STATS["late"] += 1
             return
+        b.order = max(b.order, order or 0.0)
+        if _known(key, v, now, rules):
+            return
+        waiting = _QUEUE.get(key)
         if waiting:
             STATS["dropped"] += 1
-        _QUEUE[key] = (body, v, now)
+            b.past[waiting[1]] = now
+        _QUEUE[key] = (body, v, now, rules, order is None)
         if _WORKER[0] is None or not _WORKER[0].is_alive():
             _WORKER[0] = threading.Thread(target=_work, name="live-lines", daemon=True)
             _WORKER[0].start()
@@ -394,25 +426,41 @@ def _work():
             if not _QUEUE:
                 _WAKE.clear()
                 continue
-            key, (body, v, at) = next(iter(_QUEUE.items()))
+            key, (body, v, at, rules, loose) = next(iter(_QUEUE.items()))
         try:
-            _one(key, body() if callable(body) else body, v, at)
+            _one(key, body() if callable(body) else body, v, at, rules, loose)
         except Exception as e:                               # noqa: BLE001 - pages read the whole board
             STATS["odd" if isinstance(e, Odd) else "errors"] += 1
             STATS["last"][key] = type(e).__name__ + " " + str(e)[:60]
             with _L:                                         # nothing is said about this version: older ones cannot be led to it
-                _B[key] = _Board()
+                was, _B[key] = _B.get(key), _Board()
                 _B[key].odd = v
+                if was is not None:
+                    _B[key].order, _B[key].past = was.order, was.past
         with _L:
             if _QUEUE.get(key, (None,))[0] is body:
                 del _QUEUE[key]
         body = None
 
 
-def _one(key, body, v, at):
+def _older(old, new, at):
+    """Every app on both boards was read no later on this one, and one of them earlier: a slow reader's board. For LATE_S only: an app whose
+    newest line has left looks the same, and then this really is the board."""
+    if old is None or old.v is None or at - old.made >= LATE_S:
+        return False
+    both = [(new.reads[a], old.reads[a]) for a in new.reads if a in old.reads]
+    return bool(both) and all(n <= o for n, o in both) and any(n < o for n, o in both)
+
+
+def _one(key, body, v, at, rules=None, loose=False):
     t0 = time.perf_counter()
     old = _B.get(key)
     new, step = compare(old, body, v)
+    if loose and _older(old, new, at):
+        STATS["late"] += 1
+        with _L:
+            old.past[v] = at                                 # not compared again for the next slow reader
+        return
     if step is not None:
         STATS["steps"] += 1
         if len(step) > max(262_144, FULL_SHARE * len(body)):
@@ -421,7 +469,12 @@ def _one(key, body, v, at):
     z = zlib.compress(step, 1) if step else None
     with _L:
         old = _B.get(key)
-        new.made, new.at = at, max(at, old.at if old else 0)
+        new.made, new.at, new.rules = at, max(at, old.at if old else 0), rules
+        if old is not None:
+            new.order, new.past = old.order, {k: t for k, t in old.past.items() if at - t < LATE_S}
+            if old.v:
+                new.past[old.v] = at
+            new.past.pop(v, None)
         if z is not None:
             new.steps, new.bytes = old.steps, old.bytes + len(z)
             new.steps.append((old.v, v, z, len(step)))
@@ -444,11 +497,11 @@ def _one(key, body, v, at):
 
 def stamps(keys, now=None):
     """{key: {"v": version, "at": when it was made here, "read": {app: the newest read time on it}}} of the boards known here."""
-    now, out = time.time() if now is None else now, {}
+    now, out, rules = time.time() if now is None else now, {}, _rules()
     with _L:
         for k in keys:
             b = _B.get(k)
-            if b is not None and b.v and now - b.at <= CHECKED_S:
+            if b is not None and b.v and now - b.at <= CHECKED_S and b.rules in (None, rules):
                 out[k] = {"v": b.v, "at": round(b.made, 1), "read": b.reads}
     return out
 
@@ -464,10 +517,12 @@ def _chain(b, since):
 
 
 def delta(key, since, coding="br"):
-    """(answer bytes, its coding or None). One answer per version a page can hold, made once."""
+    """(answer bytes, its coding or None). One answer per version a page can hold, made once. "wait": the next version is not known here
+    yet (a hold or a switch has just changed, nobody has read the board for a while), so the page may ask again soon."""
+    rules = _rules()
     with _L:
         b = _B.get(key)
-        fresh = b is not None and b.v and time.time() - b.at <= CHECKED_S
+        fresh = b is not None and b.v and time.time() - b.at <= CHECKED_S and b.rules in (None, rules)
         to = b.v if fresh else None
         steps = _chain(b, since) if fresh and since != to else None
         hit = _ANSWERS.get((key, since, to, coding)) if steps else None
@@ -478,7 +533,7 @@ def delta(key, since, coding="br"):
         return b'{"v":1,"same":true,"to":"%s"}' % to.encode(), None
     if not steps:
         STATS["full"] += 1
-        return b'{"v":1,"full":true}', None
+        return b'{"v":1,"full":true}' if to else b'{"v":1,"full":true,"wait":true}', None
     STATS["delta"] += 1
     if hit is not None:
         return hit, coding
@@ -544,7 +599,7 @@ class _Reader:
         if status == 200 and isinstance(body, bytes):
             srv = self.srv
             etag = made[0] if made else (srv.encoded(key, body, keep) if srv.brotli is None else srv.encoded_br(key, body, ctype, keep))[0]
-            note(board_key(key), body, etag)
+            tell(board_key(key), body, etag)
 
 
 def board_key(key):
@@ -553,20 +608,40 @@ def board_key(key):
     return "cs2" if len(key) == 1 else key[1] if len(key) == 2 else key[1] + ":" + key[2]
 
 
+def kept_elsewhere(key):
+    """NBA and NFL: workspace_ready.keep tells of each board it keeps, in the order it keeps them. Whoever sends or carries one afterwards
+    only says that it still stands (and tells of the first one after a start: the answer of the process before)."""
+    import workspace_ready
+    if key not in workspace_ready.SPORTS or not workspace_ready.on():
+        return False
+    with _L:
+        b = _B.get(key)
+        return key in _QUEUE or b is not None and bool(b.v or b.odd)
+
+
+def tell(key, body, etag):
+    if not kept_elsewhere(key):
+        return note(key, body, etag)
+    v = version(etag)
+    with _L:
+        if not _known(key, v, time.time()):
+            STATS["late"] += 1
+
+
 def sent(h, key, body, etag):
     """Handler.send_shared's one line: a board answer that goes out as the v3 pages read it."""
     try:
         if on() and h._v3_on():
-            note(board_key(key), body, etag)
+            tell(board_key(key), body, etag)
     except Exception:                                        # noqa: BLE001 - never the reader's problem
         STATS["errors"] += 1
 
 
-def ready(h, key, etag, text):
-    """A finished board that is kept compressed (league_ready) goes out. text() -> its bytes. True = nobody waits for it (_Reader)."""
+def ready(h, key, e, text):
+    """A finished board that is kept compressed (league_ready's entry e) goes out. text() -> its bytes. True = nobody waits for it."""
     try:
         if on() and h._v3_on():
-            note(key, text, etag)
+            note(key, text, e["etag"], order=e.get("at", 0.0), rules=e["same"][2:] if "same" in e else None)
     except Exception:                                        # noqa: BLE001 - never the reader's problem
         STATS["errors"] += 1
     return isinstance(h, _Reader)

@@ -41,11 +41,11 @@ def row(rng, n, app=None, tail=False, clock=0):
     if tail:
         offer["expires_at"] = stamp(clock + 300)
     offer.update(over={"offered": True, "price": 1.9}, under={"offered": True, "price": 1.9})
-    out = {"sport": "nba", "event": {"id": f"e{n % 7}", "label": "A \"at\" B {x} }],\"", "sport_note": None}, "player": {"key": f"p{n % 50}", "name": rng.choice(("Luka Dončić", "J. Ball", "Bjørn"))},
+    out = {"sport": "nba", "event": {"id": f"e{n % 7}", "label": "A \"at\" B {x} }],\"" if n % 3 else "A at B", "sport_note": None}, "player": {"key": f"p{n % 50}", "name": rng.choice(("Luka Dončić", "J. Ball", "Bjørn"))},
            "market": {"stat": "PTS", "period": "full_game"}, "offer": offer, "scout": {"side": "over", "p_over": .55, "grade": "B", "units": .5},
            "state": {"kind": "ok"}, "history": {}}
     if not tail and app == "novig":
-        out["inventory_until"] = 1782202000 + clock
+        out["inventory_until"] = float(1782202000 + clock)       # as workspace_expansion writes it: 1782202000.0
     return out
 
 
@@ -59,7 +59,7 @@ def change(rng, doc, n, clock):
             if rng.random() < .9:
                 r["offer"]["seen_at"] = stamp(clock)
             if "inventory_until" in r:
-                r["inventory_until"] = 1782202000 + clock + (rng.random() < .1) * .25
+                r["inventory_until"] = rng.choice((float, int))(1782202000 + clock) + (rng.random() < .1) * .25
         for r in doc.get("novig_rows") or ():
             r["offer"].update(seen_at=stamp(clock), expires_at=stamp(clock + 300))
     if kind in ("move", "all"):
@@ -106,8 +106,8 @@ def settle():
     assert not ll._QUEUE
 
 
-def put(key, body):
-    ll.note(key, body, '"%s"' % ver(body))
+def put(key, body, order=0):
+    ll.note(key, body, '"%s"' % ver(body), order=time.time() if order == 0 else order)
     settle()
 
 
@@ -170,6 +170,24 @@ def test_a_step_that_does_not_fit_changes_nothing_on_the_page(lines, tmp_path):
                            dict(ok, answer='{"steps":[]}', want=None)]) == ["6", "5"]
 
 
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_rows_end_written_as_a_decimal_moves_and_an_end_the_page_does_not_know_refuses_the_step(lines, tmp_path):
+    rng = random.Random(8)
+    doc = dict(HEAD, sport="soccer", records=[dict(row(rng, i, "underdog"), inventory_only=True, inventory_until=1798013952.0 + (i % 5 == 0) * .5) for i in range(20)])
+    a = dump(doc)
+    assert b"1798013952.0" in a
+    put("soccer", a)
+    for r in doc["records"]:
+        r["inventory_until"] += 60
+    b = dump(doc)
+    put("soccer", b)
+    ans = json.loads(ll.delta("soccer", ver(a), "")[0])
+    ok = {"v": ver(a), "base": a.decode(), "answer": json.dumps(ans), "to": ver(b), "want": b.decode()}
+    other = json.loads(json.dumps(ans))
+    other["steps"][0]["lists"]["records"]["until"][0][0] = "1798013951.0"
+    assert node(tmp_path, [ok, dict(ok, answer=json.dumps(other), want=None)]) == ["2", "1"]
+
+
 def test_only_read_times_moved_is_a_few_bytes(lines):
     rng = random.Random(5)
     doc = dict(HEAD, records=[row(rng, i, clock=0) for i in range(3000)])
@@ -184,24 +202,155 @@ def test_only_read_times_moved_is_a_few_bytes(lines):
 
 
 def test_unknown_old_odd_and_late_versions_answer_full(lines, monkeypatch):
-    full = b'{"v":1,"full":true}'
-    assert ll.delta("nba", "a" * 24)[0] == full                  # nothing known yet
+    full, soon = b'{"v":1,"full":true}', b'{"v":1,"full":true,"wait":true}'
+    assert ll.delta("nba", "a" * 24)[0] == soon                  # nothing known yet
     rng = random.Random(2)
-    docs = [dump(dict(HEAD, records=[row(rng, i, clock=k) for i in range(30)])) for k in range(4)]
+    docs = [dump(dict(HEAD, records=[row(rng, i, clock=k) for i in range(30)])) for k in range(6)]
     monkeypatch.setattr(ll, "STEPS", 2)
-    for d in docs:
+    for d in docs[:4]:
         put("nba", d)
     assert ll.delta("nba", ver(docs[0]))[0] == full              # its step has left the journal
     assert b"steps" in ll.delta("nba", ver(docs[1]), "")[0]
     assert b'"same":true' in ll.delta("nba", ver(docs[3]))[0]
     assert ll.delta("nba", "b" * 24)[0] == full
     put("nba", b'{"records": [1, 2]}')                           # an answer written another way
-    assert ll.STATS["odd"] >= 1 and ll.delta("nba", ver(docs[3]))[0] == full and not ll.stamps(["nba"])
-    put("nba", docs[2])
-    put("nba", docs[3])
-    assert b"steps" in ll.delta("nba", ver(docs[2]), "")[0]      # and it goes on after it
+    assert ll.STATS["odd"] >= 1 and ll.delta("nba", ver(docs[3]))[0] == soon and not ll.stamps(["nba"])
+    put("nba", docs[4])
+    put("nba", docs[5])
+    assert b"steps" in ll.delta("nba", ver(docs[4]), "")[0]      # and it goes on after it
     ll._B["nba"].at -= ll.CHECKED_S + 1                          # nobody confirmed this board for a while
-    assert ll.delta("nba", ver(docs[3]))[0] == full and not ll.stamps(["nba"])
+    assert ll.delta("nba", ver(docs[5]))[0] == soon and not ll.stamps(["nba"])
+
+
+SRV = SimpleNamespace(compress_br=lambda b, c: ('"%s"' % ver(b), b"x"), _board_stale=lambda key: 60)
+
+
+@pytest.fixture
+def kept(lines, monkeypatch):
+    """workspace_ready.keep with its own rules over boards of this test."""
+    import self_audit
+    import supplemental_quotes as sq
+    import workspace_ready as wr
+    import workspace_sports as ws
+    ws.reset()
+    wr.reset()
+    monkeypatch.setattr(sq, "CACHE", {})
+    monkeypatch.setattr(sq, "_inputs", lambda sport, now: ((), (), None, None, ()))
+    monkeypatch.setitem(self_audit._STATE, "gen", 5)
+    rng = random.Random(1)
+    base = [row(rng, i, "prizepicks") for i in range(20)]
+
+    def body(line, grade="B"):
+        first = json.loads(json.dumps(base[0]))
+        first["offer"]["line"] = line
+        first["scout"]["grade"] = grade
+        return dump(dict(HEAD, records=[first] + base[1:]))
+
+    def snap(gen):
+        ws._SNAP["nba"] = {"body": b"{}", "gen": gen, "at": time.time()}
+        return dict(ws._SNAP["nba"])
+    yield SimpleNamespace(wr=wr, body=body, snap=snap, hold=lambda: self_audit._STATE.__setitem__("gen", self_audit._STATE["gen"] + 1),
+                          keep=lambda b, s, src: wr.keep(SRV, "nba", b, s, None, src), src=lambda: wr._sources("nba", time.time()))
+    ws.reset()
+    wr.reset()
+
+
+def newest():
+    settle()
+    return ll.stamps(["nba"]).get("nba", {}).get("v")
+
+
+def test_a_slower_pass_with_an_older_board_leads_nobody_back(kept):
+    a, b, src = kept.body(1.5), kept.body(2.5), kept.src()
+    one = kept.snap(1)
+    kept.keep(a, one, src)
+    two = kept.snap(2)
+    kept.keep(b, two, src)
+    assert newest() == ver(b)
+    got = kept.keep(a, one, src)                                 # started before board 2 was there, over after it
+    assert got["body"] == b and kept.wr._READY["nba"]["body"] == b     # its reader gets the newer board
+    assert newest() == ver(b) and b'"same":true' in ll.delta("nba", ver(b))[0]
+    ll.sent(SimpleNamespace(_v3_on=lambda: True), ("ws_board", "nba"), a, '"%s"' % ver(a))
+    assert newest() == ver(b)                                    # nor does a reader who still sends the older one
+
+
+def test_an_answer_made_before_a_hold_never_brings_the_grade_back(kept):
+    kept.keep(kept.body(1.5), kept.snap(1), kept.src())
+    old_src, snap = kept.src(), kept.snap(2)
+    kept.hold()
+    held = kept.body(2.5, None)
+    kept.keep(held, snap, kept.src())
+    assert newest() == ver(held)
+    assert kept.keep(kept.body(2.5, "A"), snap, old_src)["body"] == held       # same board, made before the hold, over after it
+    assert newest() == ver(held) and kept.wr._READY["nba"]["body"] == held
+    kept.hold()                                                  # and over before the one made after the hold: nobody is told of it
+    kept.keep(kept.body(3.5, "A"), snap, old_src)
+    assert newest() is None and kept.wr._READY["nba"]["body"] == held
+
+
+def test_after_a_hold_nothing_is_vouched_for_until_the_board_is_made_again(kept):
+    a = kept.body(1.5)
+    kept.keep(a, kept.snap(1), kept.src())
+    assert newest() == ver(a)
+    kept.hold()
+    assert newest() is None and json.loads(ll.delta("nba", ver(a))[0]) == {"v": 1, "full": True, "wait": True}
+    kept.keep(a, kept.snap(2), kept.src())                       # the hold touched none of its rows: the same version stands again
+    assert newest() == ver(a) and b'"same":true' in ll.delta("nba", ver(a))[0]
+
+
+def test_readers_side_by_side_never_take_a_step_back(kept, monkeypatch):
+    """300 readers making and sending boards at their own pace while boards and holds change under them."""
+    wr, told, one = kept.wr, [], ll._one
+    state, stop = {"n": 1, "snap": kept.snap(1)}, []
+    place = {ver(kept.body(n + .5)): n for n in range(1, 60)}
+    monkeypatch.setattr(ll, "_one", lambda key, body, v, *a: (one(key, body, v, *a), told.append(place[v])))
+    h = SimpleNamespace(_v3_on=lambda: True)
+
+    def reader(seed):
+        r = random.Random(seed)
+        while not stop:
+            src, n, snap = kept.src(), state["n"], state["snap"]
+            time.sleep(r.uniform(0, .12))
+            e = kept.keep(kept.body(n + .5), snap, src)
+            ll.sent(h, ("ws_board", "nba"), e["body"], e["etag"] or '"%s"' % ver(e["body"]))
+    ts = [threading.Thread(target=reader, args=(i,)) for i in range(60)]
+    [t.start() for t in ts]
+    for n in range(2, 16):
+        time.sleep(.1)
+        kept.hold()
+        state.update(snap=kept.snap(n), n=n)
+    stop.append(1)
+    [t.join() for t in ts]
+    settle()
+    assert told == sorted(told) and len(set(told)) >= 5, told
+
+
+def test_a_board_without_an_order_ignores_a_slow_reader_for_a_moment_only(lines, monkeypatch):
+    rng = random.Random(12)
+    boards = [dump(dict(HEAD, records=[row(rng, i, clock=k) for i in range(30)])) for k in (10, 20, 30)]
+    put("dota", boards[1], None)
+    put("dota", boards[2], None)
+    late = ll.STATS["late"]
+    put("dota", boards[1], None)                                 # it has just been left
+    put("dota", boards[0], None)                                 # never told of, but its apps were read earlier
+    assert ll.stamps(["dota"])["dota"]["v"] == ver(boards[2]) and ll.STATS["late"] == late + 2
+    monkeypatch.setattr(ll, "LATE_S", 0.0)                       # later than that it is what the server really shows
+    put("dota", boards[0], None)
+    assert ll.stamps(["dota"])["dota"]["v"] == ver(boards[0])
+
+
+def test_every_boards_writer_uses_the_form_the_journal_reads():
+    """Dota's board was written with spaces after ':' and ',': every version was refused and its pages kept waiting for the timed read."""
+    import ast
+    seen = {}
+    for p in sorted(ROOT.glob("workspace_*.py")):
+        for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+            if (isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "dumps" and n.args and isinstance(n.args[0], ast.Dict)
+                    and "records" in {getattr(k, "value", None) for k in n.args[0].keys}):
+                form = [ast.literal_eval(k.value) for k in n.keywords if k.arg == "separators"]
+                seen.setdefault(p.name, []).append(form == [(",", ":")])
+    assert {"workspace_api.py", "workspace_dota.py", "workspace_expansion.py", "workspace_lol.py", "workspace_newsports.py"} <= set(seen)
+    assert all(all(v) for v in seen.values()), seen
 
 
 def test_the_journal_stays_inside_its_bytes(lines, monkeypatch):
