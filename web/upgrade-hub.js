@@ -779,7 +779,7 @@ export function mount(C) {
       if(s===H.sport&&b?.retry&&b.refreshFailed)return true;
       if(firstOf(s))return b.first.f.counts.lines>0;            /* the tab of lines on screen; its count still waits for the full board */
       /* the sport the member has just opened keeps its place and its light while its lines are on the way (it left the row until they came) */
-      if(s===H.sport&&!b?.at&&!b?.error)return true;
+      if(s===H.sport&&(!b?.at&&!b?.error||keepsEmpty()))return true;
       /* my-sports-1223: their own sport, open, and its board did not come: it is still the one that is open */
       if(s===H.sport&&b?.error&&mySports().includes(s))return true;
       if(!b?.at||b.error)return false;
@@ -2017,6 +2017,7 @@ export function mount(C) {
     /* books-3: a book read ok with nothing on this tab says so, with the way back to every book */
     if(isExtra(H.book))return `<b class="h-empty-title">${noLinesText()}</b><button data-hub="book" data-id="all">Show all books</button>`;
     if(launched('failed')){const on=unread();if(on.length)return failCard(on);}
+    if(emptySport())return emptySportHtml();
     if(H.sport!=='all'&&R.boards[H.sport]?.retry&&R.boards[H.sport]?.refreshFailed)
       return '<b class="h-empty-title" role="status">Reconnecting to '+esc(SPORTS[H.sport])+'</b><button data-hub="refresh">Retry now</button>';
     const read=visibleSports().filter(s=>R.boards[s]?.at);
@@ -2051,7 +2052,7 @@ export function mount(C) {
     if(!isOpen()||H.section!=='board') return;
     if(!H.loading&&H.sport!=='all'&&R.boards[H.sport]?.at&&!R.boards[H.sport].error&&!R.boards[H.sport].refreshFailed&&
        !(slateHints.get(H.sport)?.at>R.boards[H.sport].at&&slateHints.get(H.sport).books.length)&&
-       !isExtra(H.book)&&!isExchange(H.book)&&!someOpen(R.boards[H.sport].recs)){
+       !isExtra(H.book)&&!isExchange(H.book)&&!keepsEmpty()&&!someOpen(R.boards[H.sport].recs)){
       /* my-sports-1223: the page opened on the member's first sport and it has no lines today: their next one */
       const next=H.mySport===H.sport&&!H.detail&&!H.pendingOpen?mySports().slice(mySports().indexOf(H.sport)+1).find(s=>allowed().includes(s)&&!noLines(s)):null;
       if(next){openMine(next);return;}
@@ -2199,11 +2200,23 @@ export function mount(C) {
     box.hidden=!items.length;
   }
   /* my-sports-1223 */
+  /* launch 2.4: a sport the member asked for, by its tab or by an address, stays the open one when it has no lines, and says so. A page that
+     opened plainly on some sport goes on to the next of theirs, or to All, as before. The next start is one the board itself holds. */
+  let askedSport=null;
+  const keepsEmpty=()=>launched('empty')&&H.sport!=='all'&&H.sport===askedSport;
+  const emptySport=()=>{const b=R.boards[H.sport];return keepsEmpty()&&!!b?.at&&!b.error&&!someOpen(b.recs);};
+  function emptySportHtml(){
+    const name=esc(SPORTS[H.sport]||H.sport), now=C.serverNow(), day=t=>new Date(t).toDateString();
+    let next=Infinity;for(const r of R.boards[H.sport].recs.values()){const t=Date.parse(r.event.start_utc);if(t>now&&t<next)next=t;}
+    const d=new Date(next), clock=()=>d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+    const at=next===Infinity?'':(day(next)===day(now)?'today':day(next)===day(now+86400000)?'tomorrow':d.toLocaleDateString([],next-now<6*86400000?{weekday:'long'}:{month:'short',day:'numeric'}))+' '+clock();
+    return `<b class="h-empty-title" role="status">No ${name} lines right now</b>${at?`<span class="q-empty-note">Next ${name} games: ${esc(at)}</span>`:''}<button data-hub="sport" data-id="all">Show all sports</button>`;
+  }
   const noLines=s=>{const b=R.boards[s],h=slateHints.get(s);
     if(h&&Date.now()-h.at<120000&&h.at>(b?.at||0))return !h.books.length;
     return !!b?.at&&!b.error&&!b.refreshFailed&&!b.busy&&!someOpen(b.recs);};
   function openMine(s){
-    H.mySport=s;
+    H.mySport=s;askedSport=null;
     Object.assign(H,{sport:s,stat:'all',league:'all',game:'all',page:0});
     if(/^#\/board(?:\?sport=[a-z0-9]*)?$/.test(location.hash)||!location.hash){history.replaceState(history.state,'','#/board?sport='+s);H.routeHash=location.pathname+location.hash;}
     firstOpen();void load(false);
@@ -4705,6 +4718,7 @@ export function mount(C) {
     box.innerHTML=ordered.length?ordered.map(([k,rs])=>{const r=rs[0],players=new Set(rs.map(x=>x.player.key)),markets=new Set(rs.map(x=>x.market.stat)),books=new Set(rs.map(x=>x.offer.platform_label));return `<article class="h-game-card"><header><span class="h-eyebrow">${eventTag(r)}</span><time>${esc(when(r.event.start_utc))} ${countdownHtml(r)}</time></header><h2>${esc(r.event.label)}</h2><p>${plural(players.size,'player')} · ${plural(markets.size,'market')} · ${plural(rs.length,'line')}</p><div class="h-game-books">${[...books].map(b=>`<span>${esc(b)}</span>`).join('')}</div><button data-hub="game-board" data-id="${esc(k)}">Show this game's props <span aria-hidden="true">→</span></button></article>`;}).join('')
       :H.loading?'<div class="h-empty"><b class="h-empty-title">Loading games…</b></div>'
       :hidden?`<div class="h-empty"><b class="h-empty-title">${hidden} ${hidden===1?'game':'games'} hidden by filters</b><button data-hub="clear-filters">Clear filters</button></div>`
+      :emptySport()?`<div class="h-empty">${emptySportHtml()}</div>`
       :'<div class="h-empty"><b class="h-empty-title">No upcoming games</b><button data-hub="refresh">Refresh</button></div>';
   }
   /* Tools: the one index of everything that is not the board. Alerts / Live highlight are managed right here; SCOUT_MARKET_TOOLS adds the EV & arbitrage sheet. */
@@ -5477,10 +5491,15 @@ export function mount(C) {
       if(!allowed().includes(H.sport)){
         /* my-sports-1223: their first sport is out of season: the next one that is on */
         const want=H.sport!=='all'&&H.sport===window.scoutOpenSport&&!waitingSport&&mySports().find(s=>allowed().includes(s));
+        /* launch 2.4: a sport that is not on: the board says so once and the address names what is on screen */
+        if(launched('empty')&&!want&&!waitingSport&&modern?.[1]==='board'&&Object.hasOwn(SPORTS,H.sport)){
+          C.say(`No ${SPORTS[H.sport]} lines right now.`);history.replaceState(history.state,'','#/board?sport=all');H.routeHash=location.pathname+location.hash;
+        }
         H.sport=want||'all';
         if(want){window.scoutOpenSport=want;history.replaceState(history.state,'','#/board?sport='+want);H.routeHash=location.pathname+location.hash;}
       }
       if(!H.routed)H.mySport=window.scoutOpenSport===H.sport?H.sport:null;
+      askedSport=/[?&](?:sport|lg)=/.test(location.hash)&&(H.routed||!window.scoutPlainOpen)&&!H.mySport?H.sport:null;
       /* journey 2026-11-30: a shared prop link (the card's Copy link) carries the prop in the query, so it survives Whop sign-in through
          the server's ?next / Referer return: /?sport=..&player=..&stat=..&period=..&book=..&line=.. (open= stays the alerts link) */
       const deep=R.me.features?.background_alerts?new URLSearchParams((modern?modern[2]:scout?scout[2]:'')||'').get('open'):null;
@@ -5604,7 +5623,7 @@ export function mount(C) {
     section(id){if(id==='board')H.view='list';if(id==='studio'&&!slipsStay())H.studioTab='slip';section(id);},
     'studio-open'(id){H.studioTab=['slip','build','tracked'].includes(id)?id:'slip';section('studio');},
     'studio-tab'(id){if(!['slip','build','tracked'].includes(id))return;H.studioTab=id;paintStudio();if(id==='build')paintBatch();if(id==='tracked')C.loadMine();sectionFocus('studio-tab',id);},
-    sport(id){H.mySport=null;H.research?.sport();waitingSport=H.pendingOpen=H.pendingShare=null;H.sport=id;H.stat='all';H.league='all';H.game='all';H.page=0;firstOpen();H.view==='games'?section('games'):section('board');scrollTop();load(false,visibleSports(),true);},
+    sport(id){H.mySport=null;askedSport=id;H.research?.sport();waitingSport=H.pendingOpen=H.pendingShare=null;H.sport=id;H.stat='all';H.league='all';H.game='all';H.page=0;firstOpen();H.view==='games'?section('games'):section('board');scrollTop();load(false,visibleSports(),true);},
     'sort-col'(id){if(!SORT_KEYS.includes(id))return;setSort(id,H.sortBy===id&&H.sort===id?(H.sortDir==='asc'?'desc':'asc'):sortDirOf(id));document.querySelector(`#hub-table [data-hub="sort-col"][data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});},
     'sort-dir'(){setSort(H.sort,H.sortDir==='asc'?'desc':'asc');},
     'qol-keep-search'(){const q=H.q;actions['clear-filters']();H.q=q;paintBoard();},

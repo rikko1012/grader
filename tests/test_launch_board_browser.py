@@ -312,3 +312,79 @@ def test_an_empty_search_keeps_the_cards_margin(phone, env):
     p.wait_for_selector("#hub-empty:not([hidden])")
     box = p.locator("#hub-empty").bounding_box()
     assert abs(box["x"] - left) <= 1 and abs(402 - box["x"] - box["width"] - left) <= 1
+
+
+# ------------------------------------------------------------------------------------------------ 2.4: a sport without lines
+def no_lines(sport, start=None, books=()):
+    """this sport's board answers with no line; `start`: it still holds rows of a game at that time whose app has stopped answering"""
+    def on(p):
+        def go(r):
+            if f"sport={sport}" not in r.request.url and not (sport == "cs2" and "sport=" not in r.request.url):   # CS2's own board is asked for without its name
+                return r.continue_()
+            a = r.fetch(headers={k: v for k, v in r.request.headers.items() if k != "if-none-match"})
+            d = a.json()
+            if "records" in d:
+                if start:
+                    for x in d["records"]:
+                        x["event"]["start_utc"] = x["event"]["lock_utc"] = start
+                    for f in d["feeds"].values():
+                        f["state"] = "stale"
+                else:
+                    d["records"] = []
+            if "books" in d:
+                d["books"] = list(books)
+            r.fulfill(response=a, json=d)
+        p.route("**/api/upgrade/board*", go)
+        p.route("**/api/upgrade/sport-lines*", go)
+    return on
+
+
+LIT = "[...document.querySelectorAll('#hub-sports [aria-pressed=true]')].map(b => b.dataset.id).join()"
+
+
+@pytest.mark.parametrize("sport,name", [("lol", "LoL"), ("nfl", "NFL"), ("cs2", "CS2")])
+def test_a_sport_without_lines_stays_and_says_so(phone, env, sport, name):
+    p = phone(f"/#/board?sport={sport}", wait="#hub-empty:not([hidden]) .h-empty-title", setup=no_lines(sport))
+    p.wait_for_function("/right now/.test(document.getElementById('hub-empty').textContent)", timeout=20000)
+    p.wait_for_timeout(1500)
+    assert p.locator("#hub-empty").inner_text().split("\n") == [f"No {name} lines right now", "Show all sports"]      # no start is held: no second line
+    assert f"sport={sport}" in p.url and p.evaluate(LIT) == sport and p.title() == f"Prop Grader · {name}"
+    p.locator("#hub-empty [data-hub=sport]").click()
+    p.wait_for_selector(ROW)
+    assert p.evaluate(LIT) == "all" and "sport=" + sport not in p.url
+    no_h_scroll(p)
+
+
+def test_the_next_games_are_named_when_their_start_is_held(phone, env):
+    from datetime import datetime, timedelta, timezone
+    at = (datetime.now(timezone.utc) + timedelta(days=3)).replace(minute=0, second=0, microsecond=0)
+    p = phone("/#/board?sport=lol", wait=None, setup=no_lines("lol", at.strftime("%Y-%m-%dT%H:%M:%SZ")))
+    p.wait_for_function("/right now/.test(document.getElementById('hub-empty').textContent)", timeout=20000)
+    want = p.evaluate("t => { const d = new Date(t); return d.toLocaleDateString([], {weekday: 'long'}) + ' ' + d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}); }", at.isoformat())
+    assert p.locator("#hub-empty .q-empty-note").inner_text() == f"Next LoL games: {want}" and p.evaluate(LIT) == "lol"
+
+
+def test_a_plain_opening_still_goes_on_to_all(phone, env):
+    p = phone("/", wait=ROW, setup=no_lines("cs2"))
+    p.wait_for_function(f"({LIT}) === 'all'", timeout=20000)
+    assert "sport=cs2" not in p.url
+
+
+def test_my_sports_still_go_on_to_the_next_of_theirs(phone, env):
+    keep = "try { localStorage.setItem('scout-my-sports', JSON.stringify({m: '%s', v: ['lol', 'nba'], at: Date.now()})); } catch (e) {}" % OWNER
+    p = phone("/", wait=ROW, script=keep, setup=no_lines("lol"))
+    p.wait_for_function(f"({LIT}) !== 'lol'", timeout=20000)
+    assert "No LoL" not in p.locator("#hub-empty").text_content()
+
+
+def test_a_sport_that_is_not_on_leaves_the_address_true(phone, env):
+    p = phone("/#/board?sport=dota", wait=ROW)
+    p.wait_for_timeout(500)
+    assert p.evaluate(LIT) == "all" and "sport=dota" not in p.url
+
+
+def test_without_the_mark_an_empty_sport_goes_to_all(phone, env, monkeypatch):
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "empty")
+    p = phone("/#/board?sport=lol", wait=ROW, setup=no_lines("lol"))
+    p.wait_for_function(f"({LIT}) === 'all'", timeout=20000)
+    assert "sport=lol" not in p.url
