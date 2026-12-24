@@ -100,9 +100,10 @@ def test_research_decision_and_build_time_note_survive_reload(browser, env, monk
         for reload_page in (False, True):
             if reload_page:
                 reopen(p, env)
-                first = p.locator("#hub-generated .h-history-note").inner_text()  # the boards may not be read yet: no stake is denied
+                first = p.locator("#hub-generated .h-history-note").text_content()  # the boards may not be read yet: no stake is denied
                 assert "Check the final payout in your app." in first and "No stake is recommended" not in first
                 p.wait_for_selector("#hub-generated .h-gen-stake", timeout=20000)  # they come without a tap when the board does
+            p.locator('#hub-generated .h-batch-about > summary').click()     # launch 2.11: what explains a batch is behind one line
             generated = p.locator("#hub-generated")
             text = generated.inner_text()                                    # the picks print the board's stakes, so the sentence says whose they are
             assert re.search(r"Stake [\d.]+U", text) and "Each stake is for that pick, not for the whole slip. Check the final payout in your app." in text
@@ -130,6 +131,7 @@ def test_a_batch_whose_picks_print_no_stake_says_so(browser, env, monkeypatch):
         p.route("**/api/upgrade/board**", no_stakes)
         assert generate(p, env, slips=1)["slips"][0]["decision"]["kind"] == "research"
         assert set(p.locator("#hub-generated .h-gen-stake").all_inner_texts()) <= {"Stake 0U"}
+        p.locator('#hub-generated .h-batch-about > summary').click()
         text = p.locator("#hub-generated").inner_text()
         assert "Research drafts \u00b7 0U. Check the final payout in your app. No stake is recommended." in text and "Each stake is for" not in text
     finally:

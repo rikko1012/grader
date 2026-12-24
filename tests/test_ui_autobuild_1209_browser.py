@@ -32,6 +32,7 @@ def test_generated_legs_show_letter_stake_and_side_split(browser, env, monkeypat
     try:
         studio = generate(p, env, slips=2)
         legs = [l for s in studio["slips"] for l in s["legs"]]
+        p.locator('#hub-generated .h-batch-about > summary').click()                            # launch 2.11: what explains a batch is behind one line
         mix = p.locator('#hub-generated .h-gen-mix')
         assert mix.count() == 1
         u = sum(1 for l in legs if l["side"] == "under")

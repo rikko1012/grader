@@ -148,6 +148,7 @@ def test_autobuild_stake_reason_names_the_model_stake(browser, env, monkeypatch,
     c, p = v3_page(browser, env, monkeypatch, "slips", DESK, "dark")
     try:
         generate(p, env)
+        p.locator('#hub-generated .h-batch-about > summary').click()                            # launch 2.11: what explains a batch is behind one line
         el = p.locator('#hub-generated .h-elig')
         el.locator('summary').click()
         t = el.locator('.h-elig-stages').inner_text()

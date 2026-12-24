@@ -1,0 +1,224 @@
+"""The board and the Slips page for the launch (PLAN 2.1a, 2.2, 2.4, 2.7, 2.8, 2.9 and the part of 2.11 in web/upgrade-hub.js) in a real
+browser at the app's size (402x778, touch, the iPhone app's user agent) against the real server with fixture data. Each part has its mark
+on <html data-launch>; SCOUT_LAUNCH_OFF=<mark> gives the page as it was."""
+import json
+import re
+
+import pytest
+
+import whop_auth
+from tests.test_app_frame_1222_browser import APP
+from tests.test_every_track_1223 import setup
+from tests.test_every_track_1223_browser import env  # noqa: F401
+from tests.test_gen_board_letters_1224 import put, rows
+from tests.test_ui_v3_board_browser import PROD_FLAGS
+from tests.test_upgrade_browser import OWNER, no_h_scroll
+from tests.test_upgrade_browser import env as page_env  # noqa: F401
+from tests.workspace_fixture import row
+
+sync_api = pytest.importorskip("playwright.sync_api")
+ROW = "#hub-rows>tr[data-record]"
+PHONE = {"width": 402, "height": 778}
+FLAGS = ("SCOUT_UI_V3", "SCOUT_WORKSPACE_V2", "SCOUT_RESEARCH_1220", "SCOUT_APP_FEEL", "SCOUT_WB_POLISH", "SCOUT_WB_ALERTS", "SCOUT_PUBLIC_RECORD", *PROD_FLAGS)
+CLIP = "window.__copied = []; Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async (t) => { window.__copied.push(t); }}});"
+SHEET = """window.__shared = []; window.__sheet = 'ok'; navigator.share = async (d) => { window.__shared.push(d);
+  if (window.__sheet !== 'ok') throw new DOMException('x', window.__sheet); };"""
+TOAST = "document.getElementById('u-toast').textContent"
+BUILT = ("!document.querySelector('#hub-generate').disabled && (document.querySelector('#hub-generated .h-generated-card li')"
+         " || /\\w/.test(document.querySelector('#hub-generation-status').textContent))")
+
+
+@pytest.fixture(scope="module")
+def chrome():
+    with sync_api.sync_playwright() as pw:
+        try:
+            b = pw.chromium.launch()
+        except sync_api.Error as e:
+            pytest.skip(f"browser missing: {e}")
+        yield b
+        b.close()
+
+
+@pytest.fixture
+def phone(chrome, env, monkeypatch):  # noqa: F811
+    """phone(path, ...) -> a member page; every page is closed at the end and must have had no script error"""
+    for flag in FLAGS:
+        monkeypatch.setenv(flag, "1")
+    monkeypatch.setenv("SCOUT_CARD_LAYOUT", "3")
+    made = []
+
+    def open_(path="/#/board?sport=cs2", wait=ROW, theme="dark", size=PHONE, ua=APP, touch=True, script="", setup=None):
+        c = chrome.new_context(user_agent=ua, viewport=size, has_touch=touch)
+        c.route("https://**/*", lambda r: r.abort())
+        c.add_cookies([{"name": whop_auth.COOKIE, "value": f"good-{OWNER}", "url": env.url}])
+        c.add_init_script(f"try {{ localStorage.setItem('scout-tour-v1', 'seen'); localStorage.setItem('scout-theme', '{theme}'); }} catch (e) {{}}")
+        c.add_init_script(f"{{const m = window.matchMedia; window.matchMedia = q => q === '(pointer: coarse)' ? {{matches: {str(touch).lower()}}} : m.call(window, q);}}")
+        c.add_init_script(CLIP + script)
+        p = c.new_page()
+        p.errors, p.asked = [], []
+        p.on("pageerror", lambda e: p.errors.append(str(e)) if "ResizeObserver" not in str(e) else None)
+        p.on("request", lambda r: p.asked.append(r.url.split("/api/upgrade/")[1]) if "/api/upgrade/" in r.url else None)
+        if setup:
+            setup(p)
+        p.goto(env.url + path)
+        made.append((c, p))
+        p.wait_for_function("!!window.ScoutV3")
+        if wait:
+            p.wait_for_selector(wait, timeout=30000)
+        return p
+    yield open_
+    errors = [e for _, p in made for e in p.errors]
+    for c, _ in made:
+        c.close()
+    assert not errors, errors
+
+
+@pytest.fixture
+def nba(env, monkeypatch):  # noqa: F811
+    """an NBA board Auto-build can use: eight players in eight games on both apps, each with a letter and a stake"""
+    import grade_every
+    import league_ready
+    league_ready.reset()
+    setup(env, monkeypatch)
+    env.src = {"books": []}
+    monkeypatch.setenv("SLIP_QUALITY_V2", "1")
+    put(env, rows(8, own=0))
+    yield env
+    grade_every.reset()
+
+
+def more_rows(env, *extra):  # noqa: F811
+    env.rows.extend(extra)
+    env.seed(extra)
+
+
+def many(env, n=62):  # noqa: F811
+    """n more CS2 players, two lines a page apart"""
+    late = env.rows[-1]["start"]
+    more_rows(env, *[row(f"pp:88{i:02d}", "prizepicks", f"player{i:02d}", f"Team{i}", f"Other{i}", 20.5 + i / 2, "More", 0.62, 2000 + i, late) for i in range(n)])
+
+
+def refuse(p, sport=None, status=503):
+    """from now on the board answers `status` (all sports, or one)"""
+    p.route("**/api/upgrade/board*", lambda r: r.fulfill(status=status, body="{}", content_type="application/json")
+            if sport is None or f"sport={sport}" in r.request.url else r.continue_())
+
+
+def build(p, slips=2):
+    """Auto-build makes a batch from the NBA board"""
+    p.evaluate("location.hash = '/slips?tab=build'")
+    p.wait_for_selector("[role=tab][data-hub=studio-tab][data-id=build][aria-selected=true]")
+    p.evaluate("""n => { document.querySelectorAll('#hub-generation-sports input').forEach(x => { const on = x.value === 'nba'; if (x.checked !== on) { x.checked = on; x.dispatchEvent(new Event('change', {bubbles: true})); } });
+      const s = document.getElementById('hub-generation-slips'); s.value = String(n); s.dispatchEvent(new Event('change', {bubbles: true}));
+      document.getElementById('hub-generate').click(); }""", slips)
+    p.wait_for_function(BUILT, timeout=30000)
+    assert p.locator("#hub-generated .h-generated-card").count(), p.locator("#hub-generation-status").inner_text()
+    p.wait_for_function("/Saved to your account/.test(document.querySelector('#hub-generated .h-batch-head').textContent)", timeout=20000)
+
+
+def still(p, ms=700):
+    """what is on screen stays there: the list has come to rest"""
+    p.wait_for_function("""ms => { const c = document.getElementById('hub-center'), y = c.scrollTop, t = performance.now(), w = window.__still || {};
+      if (w.y !== y) { window.__still = {y, t}; return false; } return t - w.t >= ms; }""", arg=ms, timeout=15000)
+
+
+# ------------------------------------------------------------------------------------------------ 2.11: Slips
+TOP = "s => document.querySelector(s).getBoundingClientRect().top"
+DOT = "getComputedStyle(document.getElementById('hub-studio-sync'), '::before').backgroundColor"
+WAITS = "rgb(217, 138, 18)"
+
+
+def test_built_slips_come_first(phone, nba):
+    p = phone("/#/board?sport=nba")
+    build(p)
+    still(p)
+    assert p.evaluate(TOP, "#hub-generated .h-generated-card") < 500
+    about = p.locator("#hub-generated .h-batch-about")
+    assert about.count() == 1 and about.get_attribute("open") is None and about.locator("> summary").inner_text() == "About this batch"
+    assert about.locator("> summary").bounding_box()["height"] >= 44
+    for sel in (".h-batch-status", ".h-history-note", ".h-batch-exposure", ".h-elig", ".h-batch-coverage", "p.h-batch-note"):
+        assert p.locator(f"#hub-generated {sel}").count() == p.locator(f"#hub-generated .h-batch-about {sel}").count() == 1, sel
+    about.locator("> summary").click()
+    assert p.locator("#hub-generated .h-elig").is_visible()
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    p.locator("[role=tab][data-hub=studio-tab][data-id=tracked]").click()                              # drawn again: it stays open
+    p.locator("[role=tab][data-hub=studio-tab][data-id=build]").click()
+    assert p.locator("#hub-generated .h-batch-about").get_attribute("open") is not None
+    no_h_scroll(p)
+
+
+def test_without_the_mark_the_batch_is_as_it_was(phone, nba, monkeypatch):
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "slip slippic")
+    p = phone("/#/board?sport=nba")
+    build(p)
+    assert p.locator(".h-batch-about").count() == 0 and p.locator("#hub-generated .h-elig").is_visible()
+    assert p.locator("[data-hub=share-card]").text_content().strip() == "Download lineup image"
+
+
+def test_fewer_slips_than_asked_says_why_in_the_open(phone, nba):
+    """what the member can act on is never behind the quiet line: here a player may stand in one slip only and there are eight"""
+    p = phone("/#/board?sport=nba")
+    p.evaluate("location.hash = '/slips?tab=build'")
+    p.wait_for_selector("#hub-generation-repeats", state="attached")
+    p.evaluate("(() => { const s = document.getElementById('hub-generation-repeats'); s.value = 'players'; s.dispatchEvent(new Event('change', {bubbles: true})); })()")
+    build(p, 12)
+    n = p.locator("#hub-generated .h-generated-card").count()
+    assert 0 < n < 12
+    why = p.locator("#hub-generated .h-elig[open] .h-elig-short")
+    assert why.count() == 1 and why.is_visible() and p.locator(".h-batch-about .h-elig").count() == 0
+    assert p.evaluate(TOP, "#hub-generated .h-generated-card") < p.evaluate(TOP, "#hub-generated .h-elig")
+
+
+@pytest.mark.parametrize("w,h", [(402, 778), (402, 700), (390, 763), (320, 568)])
+def test_open_in_my_slip_lands_on_the_first_pick(phone, nba, w, h):
+    p = phone("/#/board?sport=nba", size={"width": w, "height": h})
+    build(p)
+    p.evaluate("[...document.querySelectorAll('#hub-generated [data-hub=use-generated]')].pop().scrollIntoView({block: 'center'})")
+    still(p, 300)
+    p.evaluate("[...document.querySelectorAll('#hub-generated [data-hub=use-generated]')].pop().click()")
+    p.wait_for_selector("#hub-studio-body .u-leg .sb-src", timeout=20000)
+    p.wait_for_timeout(1300)
+    still(p)
+    box = p.evaluate("""() => { const r = document.querySelector('#hub-studio-body .u-leg').getBoundingClientRect(), c = document.getElementById('hub-center').getBoundingClientRect(),
+      t = document.getElementById('u-toast').getBoundingClientRect(), b = document.querySelector('.sc-v3-tabs').getBoundingClientRect();
+      return {top: r.top, foot: r.bottom, from: c.top, to: Math.min(b.top, t.height ? t.top : 9999)}; }""")
+    assert box["from"] <= box["top"] and box["foot"] <= box["to"] + 1, box
+    assert p.locator("#hub-studio-section [data-studio-panel=slip]").is_visible()
+
+
+def test_a_touch_ends_the_landing(phone, nba):
+    p = phone("/#/board?sport=nba")
+    build(p)
+    p.evaluate("document.querySelector('#hub-generated [data-hub=use-generated]').click()")
+    p.wait_for_selector("#hub-studio-body .u-leg", timeout=20000)
+    p.evaluate("(() => { window.dispatchEvent(new Event('touchstart')); document.getElementById('hub-center').scrollTop = 300; })()")
+    p.wait_for_timeout(1200)
+    assert abs(p.evaluate("document.getElementById('hub-center').scrollTop") - 300) <= 2
+
+
+def test_the_sync_line_and_its_dot_tell_the_truth(phone, nba):
+    p = phone("/#/board?sport=nba")
+    build(p, 1)
+    p.evaluate("document.querySelector('#hub-generated [data-hub=use-generated]').click()")
+    p.wait_for_function("document.getElementById('hub-studio-sync').textContent.startsWith('Saved to your account')", timeout=20000)
+    line = p.locator("#hub-studio-sync")
+    good = p.evaluate(DOT)
+    assert good != WAITS
+    p.context.set_offline(True)
+    p.wait_for_function("document.getElementById('hub-studio-sync').textContent.startsWith('Saved on this phone')", timeout=5000)
+    assert p.evaluate(DOT) == WAITS and "account" not in line.inner_text()
+    p.context.set_offline(False)
+    p.wait_for_function("document.getElementById('hub-studio-sync').textContent.startsWith('Saved to your account')", timeout=5000)
+    assert p.evaluate(DOT) == good
+    p.route("**/api/upgrade/state", lambda r: r.fulfill(status=503, body="{}", content_type="application/json"))
+    p.evaluate("document.querySelector('#hub-studio-body [data-u=leg-x]').click()")
+    p.wait_for_function("document.getElementById('hub-studio-sync').textContent.startsWith('Sync failed')", timeout=15000)
+    assert p.evaluate(DOT) == WAITS
+    p.unroute("**/api/upgrade/state")
+    p.wait_for_function("document.getElementById('hub-studio-sync').textContent.startsWith('Saved to your account')", timeout=15000)
+    assert p.evaluate(DOT) == good
+
+
+def test_the_picture_button_says_what_it_does(phone, nba):
+    p = phone("/#/slips?tab=slip", wait="#hub-studio-section:not([hidden])")
+    assert p.locator("[data-hub=share-card]").text_content().strip() == "Share slip picture"

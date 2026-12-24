@@ -93,6 +93,7 @@ export function mount(C) {
   }
   const CARD_TABS=[['overview','Overview'],['lines','Lines'],['stats','Stats'],['ask','Ask']];
   const DESKTOP=matchMedia('(min-width:1101px)');
+  const launched=part=>` ${document.documentElement.dataset.launch||''} `.includes(` ${part} `);   /* launch parts that are on (ui_v3.LAUNCH) */
   const V3UI=()=>!!document.documentElement.dataset.uiV3;   /* journey 2026-11-30: the card's Copy link is styled by the v3 shell only */
   /* ui-1209 (workspace_api.ui_1209_features, each part DEFAULT OFF): SCOUT_BOARD_1209 = board quick filters + bump chip;
      SCOUT_AUTOBUILD_1209 = Auto-build leg reads, side counts, dead-end actions and sport line counts. v3 pages only (the live
@@ -2410,7 +2411,7 @@ export function mount(C) {
     $('hub-tab-slip').setAttribute('aria-label',`Slip, ${n} ${n==='1'?'pick':'picks'}`);
     // owner 2026-11-05 (structure review): the slip column keeps its width when empty, so a first add never squeezes the board
     $('u-hub').classList.toggle('h-slip-empty',empty);
-    setText($('hub-save-status'),empty?'':T.saveFail?'Waiting to sync':T.pending||T.saving?'Saving…':'Saved to your account');
+    setText($('hub-save-status'),empty?'':T.saveFail||launched('slip')&&navigator.onLine===false?'Waiting to sync':T.pending||T.saving?'Saving…':'Saved to your account');
     /* speed-1222: a board row shows the slip only as "On slip" (C.onSlip): the picks on it changed -> the board is painted now, as
        before; the same picks (a save finishing, a recheck) -> the one queued repaint */
     if(slipKeys()!==boardShown.slip)paintBoard();else paintBoardSoon();
@@ -3960,8 +3961,16 @@ export function mount(C) {
     if(u)box.querySelector(`[data-u="${CSS.escape(u)}"]${id==null?'':`[data-id="${CSS.escape(id)}"]`}`)?.focus({preventScroll:true});
     if($('hub-slip-history'))$('hub-slip-history').innerHTML=C.picksTab();
     $('hub-studio-tab-n').textContent=String(T.legs.length);
-    $('hub-studio-sync').textContent=T.saveFail?'Sync failed. Your changes are saved on this device.':T.pending||T.saving?'Saving your changes…':'Saved to your account · available on your other devices';
+    paintSync();
   }
+  /* launch 2.11: without a signal nothing reaches the account, so the line does not say it did; its dot is amber while something waits */
+  function paintSync() {
+    const el=$('hub-studio-sync');if(!el)return;
+    const offline=launched('slip')&&navigator.onLine===false;
+    setText(el,offline?`Saved on this ${matchMedia('(max-width: 700px)').matches?'phone':'device'} · syncs when you are back online`:T.saveFail?'Sync failed. Your changes are saved on this device.':T.pending||T.saving?'Saving your changes…':'Saved to your account · available on your other devices');
+    if(launched('slip'))el.toggleAttribute('data-wait',offline||T.saveFail);
+  }
+  for(const k of ['online','offline'])window.addEventListener(k,paintSync);
   function generationOptions(sports){
     return Object.assign({platform:$('hub-generation-book').value,count:Number($('hub-generation-slips').value),size:Number($('hub-generation-count').value),entryType:$('hub-generation-type').value,
         mix:$('hub-generation-mix').value,games:$('hub-generation-games').value,noRepeatProps:$('hub-generation-repeats').value!=='allow',noRepeatPlayers:$('hub-generation-repeats').value==='players',lines:$('hub-generation-lines').value,
@@ -4262,7 +4271,7 @@ export function mount(C) {
     try{paintGenCounts();}catch(e){/* the sport boxes keep their names */}
     clearTimeout(H.batchTimer);
     /* a repaint (the status timer, a recheck answer) keeps keyboard focus on the same control when it is still there */
-    const fa=document.activeElement, keep=fa&&box.contains(fa)&&fa.dataset?.hub?`[data-hub="${fa.dataset.hub}"]${fa.dataset.id!=null?`[data-id="${fa.dataset.id}"]`:''}`:'';
+    const fa=document.activeElement, keep=fa&&box.contains(fa)&&fa.dataset?.hub?`[data-hub="${fa.dataset.hub}"]${fa.dataset.id!=null?`[data-id="${fa.dataset.id}"]`:''}`:fa&&box.contains(fa)&&fa.matches('.h-batch-about>summary')?'.h-batch-about>summary':'';
     const refocus=()=>{if(!keep)return;const el=box.querySelector(keep);if(el&&!el.disabled)el.focus({preventScroll:true});};
     const b=H.batch, slips=b?.slips||[];
     if(!slips.length){box.innerHTML=b?.unreadable?'<div class="h-empty"><h3>An earlier batch could not be read</h3><p>Its slips were saved in an older format. Generate a fresh batch for current lines; your slip stays separate.</p><div class="h-empty-acts"><button data-hub="fresh-batch">Generate a fresh batch</button></div></div>'
@@ -4279,14 +4288,19 @@ export function mount(C) {
     const fresh='<button class="h-fresh" data-hub="fresh-batch">Generate a fresh batch</button>';
     const fold=st.state==='historical';
     if(fold&&!box.dataset.oldToggle){box.dataset.oldToggle='1';box.addEventListener('toggle',e=>{if(e.target.classList?.contains('h-batch-old'))H.batchOldOpen=e.target.open;},true);}
+    /* launch 2.11: the slips come first. What the member must act on (lines that changed, a run that did not finish, fewer slips than asked)
+       stays in the open; everything that explains the batch stands behind one quiet line */
+    const calm=launched('slip'), missing=slips.length<(b.options?.count||0), quietStatus=calm&&!old&&!H.genFailed&&!b.unreadable&&!b.said;
+    if(calm&&!box.dataset.aboutToggle){box.dataset.aboutToggle='1';box.addEventListener('toggle',e=>{if(e.target.isConnected&&e.target.classList?.contains('h-batch-about'))H.batchAbout=e.target.open;},true);}
     const statusHtml=`<div class="h-batch-status" data-state="${st.state}" role="status"><p>${H.genFailed?'<b>The latest Generate did not finish.</b> These are your earlier slips. ':''}${esc(batchWhy(st,b))}${old?` Chances, payouts and expected returns below are the values at generation (${genAt}), not current values.`:''}${b.unreadable?` ${b.unreadable} earlier ${b.unreadable===1?'slip':'slips'} could not be read.`:''}</p>${old?fresh:''}</div>`;
     box.innerHTML=(fold?statusHtml+`<details class="h-batch-old"${H.batchOldOpen?' open':''}><summary><b>Earlier batch</b> · ${slips.length} ${slips.length===1?'slip':'slips'} · generated ${genAt} · every game has started</summary>`:'')+`<header class="h-batch-head"><div><span class="h-eyebrow">GENERATED LINEUPS</span><h2>${slips.length} separate ${slips.length===1?'slip':'slips'}</h2><p><span class="h-batch-state" data-state="${st.state}">${BATCH_STATE[st.state]}</span> · generated ${genAt} · ${H.batchSaved?'Saved to your account':'Not yet saved across devices'}${b.options?.mode?' · '+esc(bmTitle(b.options)):''}${b.options?.noRepeatPlayers?' · No repeat players':b.options?.noRepeatProps?' · No repeat props':''}${{no_goblins:' · No goblins',one_goblin:' · At most 1 goblin',standard:' · No goblins or demons'}[b.options?.lines]||''}${b.options?.awpHs==='out'&&(b.options?.sports||[]).includes('cs2')?' · No AWPer headshots':''}${statsText(b)}</p></div>${!H.batchSaved?'<button data-hub="save-batch">Retry save</button>':''}</header>`
-      +(fold?'':statusHtml)
+      +(fold||quietStatus?'':statusHtml)
+      +(calm?`<details class="h-batch-about"${H.batchAbout?' open':''}><summary>About this batch</summary>${quietStatus?statusHtml:''}`:'')
       /* one sentence that agrees with the picks under it: they print the board's stakes, or none of them has one. After a reload the boards
          may not be read yet: then the picks print no stake and the sentence claims none */
       +(slips.some(s=>s.decision?.kind==='research')?`<p class="h-history-note">${slips.some(s=>s.legs.some(l=>readRow(l,legWh(l))?.scout.units>0))?'Each stake is for that pick, not for the whole slip. Check the final payout in your app.':slips.some(s=>s.legs.some(l=>!R.boards[l.sport]?.at))?'Check the final payout in your app.':'Research drafts \u00b7 0U. Check the final payout in your app. No stake is recommended.'}</p>`:'')
-      +exposureHtml(b)+eligibilityHtml(b,b.options||{},slips.length<(b.options?.count||0))
-      +`<p class="h-batch-note">${b.options?.source==='ev'?'Built from positive-EV book-priced legs using the selected entry rules. The chance beside each leg remains Grader’s published chance, not the book estimate. Every slip is rechecked when opened.':['corr','game'].includes(b.options?.mode)?'Each pick shows the model estimate. Same-game picks that move together do not make any single pick likelier, so these slips show no all-hit chance. Slips that share a game or a player can lose together.':'Each pick shows the model estimate. Ranking also uses settled results where available. The all-hit estimate assumes different matches are independent and counts a push as no win.'+(slips.some(s=>num(s.all_hit)&&s.legs.some(l=>l.gen?.research&&(l.gen.no_record||/^No settled record/.test(l.gen.record||''))))?' A pick with no settled record yet counts closer to 50% in it.':'')+' Slips that share a player can lose together.'}</p>${b.pool?.markets?.length?`<details class="h-batch-note"><summary>Available markets used for ranking</summary><p>${b.pool.markets.map(m=>`${esc(SPORTS[m.sport]||m.sport)} · ${esc(m.label)}: ${esc(m.legs)} eligible props`).join(" · ")}</p><p>We compare combinations that fit your rules. Several picks can come from the same market.</p></details>`:""}<div class="h-batch-grid">${slips.map((s,i)=>{
+      +exposureHtml(b)+(calm&&missing?'':eligibilityHtml(b,b.options||{},missing))
+      +`<p class="h-batch-note">${b.options?.source==='ev'?'Built from positive-EV book-priced legs using the selected entry rules. The chance beside each leg remains Grader’s published chance, not the book estimate. Every slip is rechecked when opened.':['corr','game'].includes(b.options?.mode)?'Each pick shows the model estimate. Same-game picks that move together do not make any single pick likelier, so these slips show no all-hit chance. Slips that share a game or a player can lose together.':'Each pick shows the model estimate. Ranking also uses settled results where available. The all-hit estimate assumes different matches are independent and counts a push as no win.'+(slips.some(s=>num(s.all_hit)&&s.legs.some(l=>l.gen?.research&&(l.gen.no_record||/^No settled record/.test(l.gen.record||''))))?' A pick with no settled record yet counts closer to 50% in it.':'')+' Slips that share a player can lose together.'}</p>${b.pool?.markets?.length?`<details class="h-batch-note"><summary>Available markets used for ranking</summary><p>${b.pool.markets.map(m=>`${esc(SPORTS[m.sport]||m.sport)} · ${esc(m.label)}: ${esc(m.legs)} eligible props`).join(" · ")}</p><p>We compare combinations that fit your rules. Several picks can come from the same market.</p></details>`:""}${calm?'</details>':''}<div class="h-batch-grid">${slips.map((s,i)=>{
       const ss=st.slips[i]||{state:st.state}, closed=ss.state==='historical'||ss.state==='partly_started', recheck=!closed&&ss.state!=='current';
       /* combined-1204 review: a leg held since generation prints no chance, and the slip's all-hit chance / expected return
          (which multiply that chance in) are not shown */
@@ -4299,7 +4313,7 @@ export function mount(C) {
       const repl=T.legs.some(l=>l.book===s.platform), lab=esc(C.PLATFORMS[s.platform].label);
       const useLabel=recheck?(repl?`Recheck and replace the ${lab} entry`:'Recheck and open in My slip'):(repl?`Replace the ${lab} entry in My slip`:'Open in My slip');
       return `<article class="h-generated-card" data-state="${esc(ss.state)}"><header><span>SLIP ${String(i+1).padStart(2,'0')}</span><strong>${lab} · ${esc(typeLabel(s))}</strong><small>${s.legs.length} picks · ${esc([...new Set(s.legs.map(l=>SPORTS[l.sport]))].join(' + '))}${ss.state!==st.state||st.state==='partly_started'?` · <span class="h-slip-state" data-state="${esc(ss.state)}">${BATCH_STATE[ss.state]}</span>`:''}</small></header>${s.why?`<p class="h-batch-why">${esc(s.why)}</p>`:''}${bmPairsHtml(s)}${metrics?`<div class="h-batch-range">${metrics}</div>`:''}<ol>${s.legs.map(l=>`<li${['nba','nfl'].includes(l.sport)?' class="h-leg-face"':''}>${legFace(l)}<div><strong>${esc(l.player)}</strong><small>${esc(SPORTS[l.sport])} · ${esc(l.event_label)}${l.start_utc?` · ${esc(when(l.start_utc))}`:''}</small><span>${esc(l.side)} <b>${esc(l.line)}</b> ${esc(l.stat_label)} · ${esc(l.period_label)}${lineTag(l)}</span>${legRead1209(l,legWh(l))}${legState(l,i)}<small>${use.get(l.sport+'|'+l.player_key)} of ${slips.length} ${slips.length===1?'slip uses':'slips use'} this player</small></div>${legWh(l)?'':`<b>${pct(l.shown_p)}</b>${old?'<small class="h-gen-at">at generation</small>':''}`}</li>`).join('')}</ol><footer><button data-hub="use-generated" data-id="${i}"${dis}>${useLabel}</button>${R.me.features?.book_links?`<button data-hub="open-generated" data-id="${i}"${dis}>${recheck?'Recheck and open':'Open'} in ${lab}</button>`:""}${why}${closed?fresh:''}<small id="hub-batch-message-${i}" role="status">${esc(H.batchMsg[i]||'')}</small></footer></article>`;
-    }).join('')}</div>`+(fold?'</details>':'');
+    }).join('')}</div>`+(calm&&missing?eligibilityHtml(b,b.options||{},true):'')+(fold?'</details>':'');
     refocus();
     if(st.recheck_in)H.batchTimer=setTimeout(()=>{if(box.isConnected)paintBatch();},Math.min(st.recheck_in,2147483647));
   }
@@ -4323,13 +4337,33 @@ export function mount(C) {
     try {
       const res=await C.useGenerated(s,sameBatch);
       if(!res||!sameBatch())return;
-      H.batchCheck[i]=res;H.batchMsg[i]='Rechecked and opened in My slip.';paintBatch();H.studioTab='slip';refreshSlip();C.say('Rechecked and opened in My slip.');
+      H.batchCheck[i]=res;H.batchMsg[i]='Rechecked and opened in My slip.';paintBatch();H.studioTab='slip';refreshSlip();if(launched('slip'))landOnSlip();C.say('Rechecked and opened in My slip.');
     }
     catch(e){
       if(!sameBatch())return;
       if(e.check)slipAnswer(i,e);else H.batchMsg[i]=e.status?'Could not recheck this slip. Your draft was kept.':e.message;paintBatch();
     }
     finally{if(H.usingBatch===run)H.usingBatch=null;}
+  }
+  /* launch 2.11: My slip opens at its top with the first pick whole on screen, clear of the note at the bottom. On a screen too short for
+     both, the page starts at its tabs, then at the entry. The slip's rows take their real height a moment later, so it looks again; the
+     member's first touch ends it. */
+  function landOnSlip(){
+    const c=$('hub-center'), sec=$('hub-studio-section');if(!c||!sec)return;
+    const STOP=['pointerdown','touchstart','wheel','keydown'];let over=false;
+    const end=()=>{over=true;STOP.forEach(k=>window.removeEventListener(k,end,true));};
+    STOP.forEach(k=>window.addEventListener(k,end,{capture:true,passive:true}));
+    const put=()=>{
+      if(over||H.section!=='studio'||H.studioTab!=='slip')return;
+      const leg=sec.querySelector('#hub-studio-body .u-leg');
+      if(!leg){c.scrollTop=0;return;}
+      const top=c.getBoundingClientRect().top, y=el=>el.getBoundingClientRect().top-top+c.scrollTop, bar=document.querySelector('.sc-v3-tabs'), b=bar?.getClientRects().length?bar.getBoundingClientRect().top:innerHeight;
+      const room=Math.min(c.getBoundingClientRect().bottom,b)-top-142, foot=y(leg)+leg.offsetHeight;
+      const from=[0,...['.h-studio-tabs','#hub-studio-body .u-entry'].map(s=>sec.querySelector(s)).filter(Boolean).map(el=>Math.max(0,y(el)-12))];
+      const at=from.find(v=>foot-v<=room)??Math.max(0,y(leg)-12);
+      if(Math.abs(c.scrollTop-at)>1)c.scrollTop=at;
+    };
+    put();requestAnimationFrame(()=>requestAnimationFrame(put));setTimeout(put,300);setTimeout(()=>{put();end();},900);
   }
   async function openGeneratedSlip(id){
     const batch=H.batch, i=Number(id), s=batch?.slips?.[i];if(!s)return;
@@ -5312,7 +5346,7 @@ export function mount(C) {
     if(!V2)return;
     $('u-hub').classList.add('h-v2');
     document.querySelector('#hub-filter-pop .h-quick').insertAdjacentHTML('afterbegin',[['freshOnly','Current only'],['soonOnly','Starts within 1h'],['movedOnly','Line moved']].map(([f,label])=>`<button id="hub-${f}" data-hub="quick" data-id="${f}" aria-pressed="false">${label}</button>`).join(''));
-    document.querySelector('#hub-studio-section .h-studio-intro').insertAdjacentHTML('beforeend','<button data-hub="share-card">Download lineup image</button>');
+    document.querySelector('#hub-studio-section .h-studio-intro').insertAdjacentHTML('beforeend',`<button data-hub="share-card">${launched('slippic')?'Share slip picture':'Download lineup image'}</button>`);
   }
 
   /* UI_NEXT (owner 2026-11-11: "where is EV and Arbitrage section"): both get their own screen and nav item. EV = the pick'em +EV

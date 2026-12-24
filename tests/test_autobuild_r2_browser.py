@@ -28,6 +28,7 @@ def test_batch_explains_eligible_legs_and_exposure(browser, env, monkeypatch, si
         studio = generate(p, env)
         stages = studio["pool"]["stages"]
         assert stages[0]["key"] == "source" and stages[-1]["kept"] == studio["pool"]["eligible"]["legs"]
+        p.locator('#hub-generated .h-batch-about > summary').click()                            # launch 2.11: what explains a batch is behind one line
         el = p.locator('#hub-generated .h-elig')
         assert el.count() == 1 and el.get_attribute('open') is None               # a full batch: folded
         e = studio["pool"]["eligible"]

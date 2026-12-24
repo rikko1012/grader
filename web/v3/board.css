@@ -1233,3 +1233,11 @@ html[data-ui-v3][data-pg-iphone] #u-hub .pg-board-tools{display:none}
 @media (min-width:1101px){
   html[data-ui-v3] #u-hub #hub-board-section #hub-table>tbody#hub-rows>tr[data-record]{content-visibility:auto;contain-intrinsic-size:auto 56px}
 }
+/* launch 2.11: what waits for a signal has an amber dot; what explains a batch is one quiet line under its head */
+html[data-ui-v3] #u-hub #hub-studio-section #hub-studio-sync[data-wait]::before{background:#d98a12}
+html[data-ui-v3] #u-hub #hub-studio-section .h-batch-about{margin:0 0 10px}
+html[data-ui-v3] #u-hub #hub-studio-section .h-batch-about>summary{display:inline-flex;align-items:center;gap:6px;min-height:44px;color:var(--sc-muted);font:500 13.5px/1.3 var(--sc-font);cursor:pointer;list-style:none}
+html[data-ui-v3] #u-hub #hub-studio-section .h-batch-about>summary::-webkit-details-marker{display:none}
+html[data-ui-v3] #u-hub #hub-studio-section .h-batch-about>summary::after{content:"";width:6px;height:6px;margin:-3px 0 0 2px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-batch-about[open]>summary::after{margin-top:3px;transform:rotate(225deg)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-batch-about[open]{margin-bottom:18px}

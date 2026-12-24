@@ -189,7 +189,7 @@ def test_v3_book_dialog_and_lineup_image_action(browser, env, monkeypatch, theme
         p.wait_for_selector('[role=tab][data-hub=studio-tab][data-id=build][aria-selected=true]')   # an empty slip opens on Auto-build
         p.locator('[role=tab][data-hub=studio-tab][data-id=slip]').click()
         p.wait_for_selector('.sb-band [data-hub=share-card] svg')                            # the hub's own button, in the band
-        assert 'Download lineup image' in p.locator('.sb-band [data-hub=share-card]').inner_text()
+        assert 'Share slip picture' in p.locator('.sb-band [data-hub=share-card]').inner_text()
         p.goto(env.url + '/#/board')
         p.wait_for_selector('#hub-rows tr[data-record]')
         p.locator('#hub-sports [data-id=cs2]').click()

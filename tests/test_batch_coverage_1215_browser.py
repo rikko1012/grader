@@ -15,6 +15,7 @@ def test_batch_overlap_counts_real_slips_and_strict_player_mode(browser, env, mo
     c, p = v3_page(browser, env, monkeypatch, "slips", size, theme)
     try:
         studio = generate(p, env, slips=4)
+        p.locator('#hub-generated .h-batch-about > summary').click()                            # launch 2.11: what explains a batch is behind one line
         address = p.locator("#hub-generated .h-batch-coverage")
         header = address.locator("summary")
         assert "Batch overlap" in header.inner_text()

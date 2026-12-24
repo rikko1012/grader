@@ -76,6 +76,7 @@ def test_the_page_offers_every_sport_and_stays_calm(browser, gen, monkeypatch, w
         no_h_scroll(p)
         p.wait_for_timeout(500)
         shot(p, f"gen-made-{w}-{theme}")
+        p.locator('#hub-generated .h-batch-about > summary').click()
         made = p.locator("#hub-generated").inner_text()
         assert "Stake " in made and "No stake is recommended" not in made and "0U" not in made
         assert "Each stake is for that pick, not for the whole slip. Check the final payout in your app." in made
