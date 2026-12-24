@@ -343,7 +343,7 @@ def phone(kit, site):
     def show(ctx, path="/"):
         p = ctx.new_page()
         p.on("pageerror", lambda e: errors.append(str(e)))
-        p.on("response", lambda r: errors.append(f"{r.status} {r.url}") if r.status >= 400 else None)
+        p.on("response", lambda r: errors.append(f"{r.status} {r.url}") if r.status >= 400 and r.status != 502 else None)     # 502 = a test's own restart
         assert p.goto(site.base + path).status == 200
         p.wait_for_function("document.documentElement.dataset.open !== undefined && document.querySelector('.vd, h1 .in')")
         p.evaluate("document.fonts.ready")
