@@ -301,7 +301,7 @@ def test_sitemap_lists_only_public_pages_on_the_brand_domain(live):
 # template and style). A change moves the fingerprint: bump seo.CONTENT_DATE to the day of the change and re-pin both here, so
 # the sport pages' lastmod never goes stale silently. (The landing's and /reviews' entries share the date but are not pinned:
 # the landing template changes with other releases.)
-CONTENT_PIN = ("2026-12-10", "958254d457af143c")   # legal-1210: sport.html footer links Terms / Privacy / Contact
+CONTENT_PIN = ("2026-12-23", "b79a2609bc13cc81")   # std-2: the grade is for the prop's standard line
 
 
 def _sport_sources_fingerprint():
