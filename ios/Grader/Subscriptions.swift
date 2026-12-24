@@ -201,7 +201,7 @@ private enum AppleMemberAPI {
         guard let scene=owner?.web.window?.windowScene else{return}
         Task {
             do {try await AppStore.showManageSubscriptions(in:scene)}
-            catch {UIApplication.shared.open(URL(string:"https://apps.apple.com/account/subscriptions")!)}
+            catch {await UIApplication.shared.open(URL(string:"https://apps.apple.com/account/subscriptions")!)}
         }
     }
     func observe(){
