@@ -125,9 +125,10 @@ def test_a_member_who_finished_the_longer_tour_is_not_asked_again(visit):
     assert "What everything does" in p.locator("#sc-guide").inner_text()
 
 
-def test_a_row_without_a_letter_is_read_as_it_is(visit):
+@pytest.mark.parametrize("chip", ["", "Lean Over"], ids=["none", "lean"])
+def test_a_row_without_a_letter_is_read_as_it_is(visit, chip):
     p = visit(store={"scout-tour-v1": "seen"})
-    p.evaluate("document.querySelectorAll('#hub-rows .h-grade').forEach(e => e.remove())")
+    p.evaluate("t => document.querySelectorAll('#hub-rows .h-grade').forEach(e => t ? e.textContent = t : e.remove())", chip)
     p.evaluate("window.scoutTour.start()")
     p.wait_for_function(READY % "sports")
     press(p, "next")

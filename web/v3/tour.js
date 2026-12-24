@@ -352,6 +352,7 @@
     {id: 'read', title: 'Read a card', has: STEPS[1].has, prep: STEPS[1].prep, target: STEPS[1].target, body: function (el) {
       var q = function (s) { return bold(el && el.querySelector(s)); };
       var g = q('.h-grade'), p = q('.h-direction span'), u = q('.pc-stake b') || q('.sc-stake b'), out = [];
+      if (/^<b>Lean\b/.test(g)) g = '';                             /* the side in words, not a letter */
       if (g) out.push(g + ' is the grade');
       if (p) out.push(p + (g ? ' the chance' : ' is the chance of Grader\u2019s side'));
       if (u && out.length) out.push(u + ' the stake');
