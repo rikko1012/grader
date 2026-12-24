@@ -261,13 +261,11 @@ def test_next_line_and_compare_keep_the_boards_numbers(member):
 def _board(p, change):
     """the board as the server sends it, with one change"""
     def handle(route):
-        if "sport=cs2" not in route.request.url:
-            return route.fallback()
         a = route.fetch(headers={k: v for k, v in route.request.headers.items() if k.lower() != "if-none-match"})
         d = a.json()
         change(d["records"])
         route.fulfill(status=200, content_type="application/json", body=json.dumps(d))
-    p.context.route("**/api/upgrade/board?*", handle)
+    p.context.route(re.compile(r"/api/upgrade/board(\?sport=cs2)?$"), handle)                     # CS2 is the board asked for without a sport
 
 
 def _demon(records):
@@ -323,7 +321,7 @@ def test_back_returns_to_the_same_place_in_the_slate(member):
     p.wait_for_timeout(300)
     was = p.evaluate(at)
     p.locator("[data-c2=slate-open]").last.click()
-    p.wait_for_selector("#c2-player")
+    p.wait_for_function("()=>/Prop grader/.test(document.querySelector('.c2-head h1').textContent)")
     p.wait_for_function("()=>document.getElementById('hub-center').scrollTop<5")   # a tap opens a tool from its top
     p.go_back()
     p.wait_for_selector(".c2-pick")

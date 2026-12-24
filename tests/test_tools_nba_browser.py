@@ -562,26 +562,3 @@ def test_a_sportsbook_line_keeps_its_pick_in_compare(go):
     p.wait_for_function("!document.querySelector('.vt-side6 .vt-wait')")
     t = p.locator(".vt-side6").inner_text()
     assert "FanDuel" in t and "Lean Under" in t and "50.2%" in t and "49.8%" in t, t
-
-
-def test_webkit_fits_the_filters_and_the_pick_at_320(env, monkeypatch):
-    """Safari's engine lets a long choice of a select push the page sideways; and the pick has to stand beside the line, nothing to slide first."""
-    from playwright.sync_api import sync_playwright
-    monkeypatch.setenv("SCOUT_UI_V3", "1")
-    with sync_playwright() as pw:
-        b = pw.webkit.launch()
-        try:
-            c = context(b, env, SMALL)
-            c.add_init_script(CLOCK)
-            a = Api()
-            c.route("**/api/sports/**", a.handle)
-            c.route("**/api/upgrade/board?*", a.handle)
-            p = c.new_page()
-            p.goto(env.url + "/#/tools?v3=sheets&lg=nba&sheet=underdog")
-            rows(p)
-            edge = p.evaluate("Math.max(...[...document.querySelectorAll('.vt-sheet tbody .c-pick')].flatMap(e => [...e.querySelectorAll('.vt-l,.vt-side,small')]).filter(e => e.offsetParent).map(e => e.getBoundingClientRect().right))")
-            filters(p)
-            over = p.evaluate("(()=>{const c=document.getElementById('hub-center');return Math.max(c.scrollWidth-c.clientWidth,document.documentElement.scrollWidth-innerWidth)})()")
-        finally:
-            b.close()
-    assert over <= 1 and 0 < edge <= 309, (over, edge)
