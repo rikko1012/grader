@@ -323,6 +323,7 @@ def test_a_sheet_in_the_light_theme_is_light_all_the_way(app):  # noqa: F811
 
 def test_the_switch(app, monkeypatch):  # noqa: F811
     monkeypatch.setenv("SCOUT_APP_LIKE", "0")
+    monkeypatch.setenv("SCOUT_APP_SCALE", "1")                            # the size (ui_v3.app_scale) is a switch of its own
     p = app()
     deep(p)
     p.reload()
