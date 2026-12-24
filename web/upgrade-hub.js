@@ -1667,7 +1667,7 @@ export function mount(C) {
      line is named. Which one is best is the server's answer (props[key][side]) and nothing here re-ranks it; a line on the row's own number
      shows no second number. */
   /* the footer's room for books: the card's inner width less the props link, the star and the add button */
-  const cardRoom=(more,sub)=>{const w=Math.min(innerWidth,1100);return (w>=700?(w-30)/2:w-20)-(w<390?16:20)-(more?emOf(`+${more} props`)*12.5+8:0)-(sub?24:40)-44;};
+  const cardRoom=(more,sub,open)=>{const w=Math.min(innerWidth,1100);return (w>=700?(w-30)/2:w-20)-(w<390?16:20)-(more?emOf(open?'Hide props':`+${more} props`)*12.5+8:0)-(sub?24:40)-44;};
   function cardBooks(r,room=212) {
     const cmp=compareCell(r), tag=/^<button [^>]*>/.exec(cmp)[0].replace('class="h-compare','class="pc-books h-compare'), count=/<b[^>]*>([^<]*)<\/b>/.exec(cmp)?.[1]||'';
     const own=r.offer.platform, L=Number(r.offer.line), b=bestOf(r), sd=r.scout.side?nfSide(r):null, list=[], seen=new Set();
@@ -1733,7 +1733,7 @@ export function mount(C) {
         `<span class="pc-l2"><small>${meta}</small><span class="pc-stat">${kd?`<i class="pc-kind">${esc(kd)}</i>`:''}${esc(r.market.stat_label)}${per?` <i>${esc(per)}</i>`:''}</span></span></button></td>`+
       `<td class="pc h-c-scout"><div class="pc-seal">${seal.html}</div>${own.join('')}</td>`+
       (past.length?`<td class="pc h-c-hits">${past.join('')}</td>`:'')+
-      `<td class="pc h-c-compare">${cardBooks(r,cardRoom(more,sub))}${more?`<button class="h-prop-toggle" data-hub="player-props" data-id="${esc(bk)}" aria-expanded="${propsOpen}" aria-label="${propsOpen?'Hide':'Show'} ${more} more ${more===1?'prop':'props'} for ${name}">${propsOpen?'−':'+'}${more} ${more===1?'prop':'props'}</button>`:''}`+
+      `<td class="pc h-c-compare">${cardBooks(r,cardRoom(more,sub,propsOpen))}${more?`<button class="h-prop-toggle" data-hub="player-props" data-id="${esc(bk)}" aria-expanded="${propsOpen}" aria-label="${propsOpen?'Hide':'Show'} ${more} more ${more===1?'prop':'props'} for ${name}">${propsOpen?`Hide ${more===1?'prop':'props'}`:`+${more} ${more===1?'prop':'props'}`}</button>`:''}`+
         `${sub?'':`<button class="h-star" data-hub="watch" data-id="${k}" aria-label="Watch ${name}" aria-pressed="${watched}">${watched?'★':'☆'}</button>`}${addControl(r)}</td></tr>`;
   }
   /* UI_NEXT: the row's Lines cell. One line = the app's name; more = a button that opens the ladder under the row, with the number
