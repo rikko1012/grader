@@ -2224,7 +2224,8 @@
       sumr += ' · ' + (gap === 0 ? 'at the line' : esc(Math.abs(gap).toFixed(1)) + (gap > 0 ? ' above' : ' below'));
     }
     var say = part('why') ? whyText(r, doc, side) : '';
-    if (say) sumr = esc(say);
+    /* a wide window has no summary row (the figures stand open): there the sentence takes the first line's place */
+    if (say) { sumr = esc(say); out = '<p class="v3p-cmp3__t v3p-cmp3__why">' + sumr + '</p>' + out; }
     return '<details class="v3p-fold3' + (say ? ' is-why' : '') + '"' + (FOLD3 || !window.matchMedia || !window.matchMedia('(max-width:899px)').matches ? ' open' : '') + '><summary data-v3p-fold><span>' + sumr + '</span></summary>' + out + '</details>';
   }
 

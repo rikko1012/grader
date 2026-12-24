@@ -1761,6 +1761,9 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-mr3 dd small{display:block;margi
    from the first paint, so the results coming in move nothing */
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .v3p-fold3.is-why>summary{min-height:52px;line-height:1.45}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-fold3.is-why>summary>span{text-wrap:balance}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .v3p-cmp3__why{color:var(--c-text);text-wrap:pretty}
+@media (max-width:899px){html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .v3p-cmp3__why{display:none}}
+@media (min-width:900px){html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .v3p-cmp3__why+.v3p-cmp3__t{display:none}}
 /* light theme: the card's small coloured words a little darker, so each reads at 4.5:1 or better on its own tint (measured on the opened
    NBA, NFL, soccer, CS2, NHL and Dota card). The same colours, the dark card is not touched */
 html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3{--c-blue:#0a58ac;--c-under:#835003;--c-over-ink:#0a6c4b;--c-miss:#c4233f}

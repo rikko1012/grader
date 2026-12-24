@@ -580,6 +580,18 @@ def test_the_reason_is_one_sentence_of_the_cards_own_numbers(browser, env, monke
         c.close()
 
 
+def test_on_a_computer_the_reason_stands_in_the_pick_itself(browser, env, monkeypatch):   # noqa: F811
+    c, p = open_fixture(browser, env, monkeypatch, DESK, "dark", "nba")
+    try:
+        first = p.locator("#hub-decision .v3p-cmp3__t:visible")
+        say = first.first.inner_text()
+        assert first.count() == 1 and re.search(r"^Projected \d+\.\d|in \d+ of the last \d+", say), say
+        assert p.locator("#hub-detail .v3p-parlay-sig").count() == 0
+        no_h_scroll(p)
+    finally:
+        c.close()
+
+
 def test_with_the_reason_off_the_two_figures_stay(browser, env, monkeypatch):   # noqa: F811
     monkeypatch.setenv("SCOUT_LAUNCH_OFF", "why")
     c, p = open_fixture(browser, env, monkeypatch, PHONE, "dark", "nba")
