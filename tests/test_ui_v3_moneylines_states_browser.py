@@ -238,7 +238,7 @@ def test_outage_empty_pending_then_signed_out_are_distinct_and_401_stops_polling
 
 
 def test_one_refusal_never_tells_a_member_that_the_session_ended(browser, env, monkeypatch):
-    """Owner, Dec 24: a member who is still signed in met "Your session has ended" after a single 401. The page asks /auth/me first."""
+    """A single 401 said "Your session has ended" to a member who was still signed in. The page asks /auth/me first."""
     c, p, f = open_page(browser, env, monkeypatch, PHONE)
     asked, refused = [], {}
     try:
