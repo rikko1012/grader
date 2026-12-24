@@ -1027,7 +1027,7 @@
           note = (bad.length ? c.legs?.[legs[s.legs.indexOf(bad[0])].id]?.problems?.[0]?.text : c.entries?.[platform]?.problems?.[0]?.text) || "Some current offers failed recheck.";
           failed = true; continue;
         }
-        const meta = s.legs.map((l) => ({ rank: l.rank, record: l.record, research: !!l.research, line_type: l.line_type, ...(l.source_event && l.event ? { group_event: l.event } : {}) }));
+        const meta = s.legs.map((l) => ({ rank: l.rank, ...(l.no_record ? { no_record: true } : {}), research: !!l.research, line_type: l.line_type, ...(l.source_event && l.event ? { group_event: l.event } : {}) }));
         /* R1 2026-11-30: the start / lock time the server built with backs up the board copy's, so a saved leg always knows when it starts */
         legs.forEach((l, i) => { if (typeof s.legs[i].start === "string" && Number.isFinite(Date.parse(s.legs[i].start))) l.start_utc = s.legs[i].start; });
         picked.push({ id: idem(), legs: legs.map((l, i) => Object.assign(l, { gen: meta[i] })), checked_at: (c && c.checked_at) || new Date().toISOString(), entry_type: entryType, platform,
@@ -1605,7 +1605,7 @@
     const noResult = c && c.ok && c.current && c.current.no_result ? `<div class="u-leg-notes"><p>${esc(c.current.no_result)}</p></div>` : "";
     const notes = legNotes(l), adv = T.advice && T.advice.sig === sig() ? T.advice.legs[l.id] : null, rep = adv && adv.replacement;
     const noteHtml = notes.length ? `<div class="u-leg-notes">${notes.map((t) => `<p>${esc(t)}</p>`).join("")}</div>` : "";
-    const advHtml = adv && (adv.band || rep) ? `<p class="u-leg-advice">${adv.band ? esc(adv.band) + "." : ""}${rep ? ` ${adv.in_pool ? "Ranks higher here" : "Best replacement"}: ${esc(rep.player)} ${cap(rep.side)} ${esc(rep.line)} ${esc(rep.stat_label)}, ${esc(rep.period_label)} · ${pct(rep.p)}<button class="u-btn" type="button" data-u="replace" data-id="${esc(l.id)}">Swap in</button>` : ""}</p>` : "";
+    const advHtml = rep ? `<p class="u-leg-advice">${rep ? `${adv.in_pool ? "Ranks higher here" : "Best replacement"}: ${esc(rep.player)} ${cap(rep.side)} ${esc(rep.line)} ${esc(rep.stat_label)}, ${esc(rep.period_label)} · ${pct(rep.p)}<button class="u-btn" type="button" data-u="replace" data-id="${esc(l.id)}">Swap in</button>` : ""}</p>` : "";
     const lr = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id)), lt = l.line_type || (lr && lr.market.line_type);
     return `<div class="u-leg${c && !c.ok ? " bad" : ""}${below ? " u-leg-below" : ""}${FACE_LG[l.sport] ? " u-leg-face" : ""}"${stake != null ? ` data-stake="${esc(stake)}"` : ""}><span class="u-leg-index" aria-hidden="true">${String(position).padStart(2,'0')}</span><span class="u-leg-name"${HUB && qol() ? ` role="button" tabindex="0" data-hub="slip-card" data-id="${esc([l.sport, l.book, l.row_id].join("|"))}" aria-label="Open the card for ${esc(l.player)}"` : ""}>${legFace(l, 28)}${esc(l.player)}<i>${esc(SPORTS[l.sport])}</i></span>
       <span class="u-leg-pick">${cap(l.side)} <b>${esc(l.line)}</b> ${esc(l.stat_label)} · ${esc(l.period_label)}${lineKindHtml(l.book, lt)}</span>

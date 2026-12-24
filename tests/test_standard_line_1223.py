@@ -135,7 +135,11 @@ def test_no_sport_grades_a_goblin_a_demon_or_an_alternate(sport):
     assert out["o1"]["scout"]["p_side"] == .81 and out["o7"]["scout"].get("std") is None and out["o7"]["scout"]["grade"]
 
 
-def test_a_prop_that_exists_as_a_goblin_only_never_gets_a_letter():
+def test_a_prop_that_exists_as_a_goblin_only_never_gets_a_letter(monkeypatch):
+    rows = lambda: (at(1, 4.5, kind="goblin", scout=own(.81, "A+", units=3.0), sport="soccer"), at(2, 9.5, kind="demon", sport="soccer", player="p2"))  # noqa: E731
+    for r in board(*rows(), sport="soccer").values():         # one-1 (Dec 24): no letter and no stake at all
+        assert r["scout"]["grade"] is None and r["scout"]["units"] is None and r["scout"]["std"] == {"line": None, "grade": None} and r["scout"]["p_side"]
+    monkeypatch.setenv("SCOUT_ONE_CHANCE", "0")
     out = board(at(1, 4.5, kind="goblin", scout=own(.81, "A+", units=3.0), sport="soccer"), at(2, 9.5, kind="demon", sport="soccer", player="p2"), sport="soccer")
     a, b = out["o1"]["scout"], out["o2"]["scout"]
     assert (a["grade"], a["units"], a.get("std")) == ("Lean", .5, None) and b["grade"] in ("Lean", "D") and 0 < b["units"] <= .5
@@ -214,7 +218,7 @@ def test_a_pick_that_only_pays_less_waits_in_the_reserve_and_a_side_line_nowhere
         r["player"].update(team="BOS", team_abbr="BOS")
     legs, why = sq.pool(g.for_slips("nba", recs), now=now, research_ok=True, reserve=spare)
     assert [l["row_id"] for l in legs] == ["o3"] and [(l["row_id"], l["reserve"], l["grade"]) for l in spare] == [("o1", "grade", "Lean")]
-    assert why == {"grade": 2, "held": 1}                    # the demon beside its standard line, and one that is all its prop has
+    assert why == {"grade": 1, "held": 2}                    # the demon beside its standard line, and one that is all its prop has: neither has a letter
 
 
 def test_a_tracked_pick_keeps_what_the_member_saw():
@@ -230,6 +234,7 @@ def test_a_tracked_pick_keeps_what_the_member_saw():
 def test_switched_off_every_row_is_the_one_of_before(monkeypatch):
     rows = [at(1, 4.5, kind="goblin", scout=own(.61, "A")), at(2, 6.5, scout=own(.6, "B")),
             at(3, 7.5, "underdog", scout=own(.685, "A", "under"), over=1.4, under=.7)]
+    monkeypatch.setenv("SCOUT_ONE_CHANCE", "0")
     monkeypatch.setenv("SCOUT_STD_LINE", "0")
     monkeypatch.setenv("SCOUT_LETTER_PAYS", "0")
     g.reset()

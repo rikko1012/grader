@@ -286,7 +286,8 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
     # board's copy before the first card or tracked pick reads it
     assert users == {"_member_tab", "get_board", "_league_board", "_priced_body", "_member_body", "_held_card", "get_me", "_slip_pool_of", "_pool_matches", "_ready_board",
                      "shown_letters", "_frozen", "std_ready", "_first_board",
-                     "_board_mark"}, users                     # gen-2: the number of the graded board a pool was built from
+                     "_board_mark",                            # gen-2: the number of the graded board a pool was built from
+                     "_one_and_own"}, users                    # one-1: the leg check's two chances of one line; it picks and letters nothing
 
 
 # ------------------------------------------------------------------------------------------------ (3) units 0, (4) unoffered side

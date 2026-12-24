@@ -204,7 +204,7 @@ def test_the_waiting_board_has_its_final_head(app):
     held, free = [], []
     hold = lambda page: page.route("**/api/upgrade/board**", lambda route: route.fallback() if free else held.append(route))  # noqa: E731
     p = app(setup=hold, wait=False)
-    p.wait_for_selector(".sc-bd-skel .sc-skrow")
+    p.wait_for_selector("#sc-bd-skel .k")
     p.wait_for_timeout(300)
     places = """() => [".sc-v3-bar", ".rx-bar", '.rx-tabs [data-rid="board"]', '.rx-tabs [data-rid="community"]', '[data-rx="use-view"]', '.rx-actions [data-rx="filters"]', ".pg-board-tools", ".sc-v3-tabs"].map(q => {
         const r = document.querySelector(q).getBoundingClientRect(); return [q, Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]; })"""

@@ -12,7 +12,6 @@ the last question. Only an answered question counts; an unmatched question or a 
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import sqlite3
@@ -234,10 +233,6 @@ def _say(topic, doc, side, q):
         out = [_read(rec, side, f" on {book} {line}")]
         if _num(p):
             out.append(f"The saved chance for {_cap(side)} {line} is {_pct(p)}.")
-        t = doc.get("tier_record") or {}
-        if t and s.get("grade") == t.get("name") and (not side or side == s.get("side")):
-            # site audit N9: the letter's own settled record beside it, as the record page counts it (a fact, with its sample)
-            out.append(f"Settled {t['name']} picks have won {t['wins']} of {t['decided']} ({_pct(t['observed'])}).")
         return out
     if topic == "projection":
         if not _num(s.get("projection")):
@@ -348,47 +343,6 @@ PERSONA_OPEN = {"pick": "🧞 Your wish: Grader's read on this line.", "projecti
                 "books": "🧞 I checked the other books for you.", "market": "🧞 The market prices on file.",
                 "move": "🧞 The line's travels so far.", "stats": "🧞 The saved stats, as recorded.",
                 "start": "🧞 When the lamp says go."}
-
-
-TIER_TTL = 300
-
-
-def _tier_rows(srv, sport):
-    """{letter: {"name", "wins", "losses", "decided", "observed"}} from the same record data the record page reads."""
-    if sport == "cs2":
-        import workspace_api                       # the stated route's own shared build: no second read of the export
-        st, body = workspace_api.stated_body(srv)
-        if st != 200:
-            raise RuntimeError("stated")
-        rows = json.loads(body).get("by_letter") or []
-    elif sport == "lol":
-        import workspace_lol
-        rows = (workspace_lol.results(srv).get("groups") or {}).get("chance") or []
-    else:
-        import workspace_sports
-        rows = workspace_sports.results(srv, sport).get("letters") or []
-    out = {}
-    for r in rows:
-        w, l, obs = r.get("wins"), r.get("losses"), r.get("observed")
-        if r.get("name") and isinstance(w, int) and isinstance(l, int) and w + l > 0 and _num(obs):
-            out[str(r["name"])] = {"name": str(r["name"]), "wins": w, "losses": l, "decided": w + l, "observed": round(float(obs), 4)}
-    return out
-
-
-def tier_record(srv, sport, rec):
-    """The settled record of this line's letter (site audit N9), or None. One read per sport every TIER_TTL s for every member
-    (srv.shared); a read that fails is not kept, and the answer then simply leaves the sentence out."""
-    g = (rec.get("scout") or {}).get("grade")
-    if not g:
-        return None
-
-    def compute():
-        try:
-            return 200, json.dumps(_tier_rows(srv, sport)).encode()
-        except Exception:                          # noqa: BLE001 - no record data: no sentence, never a guess
-            return 503, b"{}"
-    st, body = srv.shared(("genie_tiers", sport), compute, ttl=TIER_TTL)
-    return json.loads(body).get(g) if st == 200 else None
 
 
 def persona_on():
