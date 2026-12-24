@@ -6480,6 +6480,7 @@ class Handler(BaseHTTPRequestHandler):
                                        **({"past_due": True} if sess and not sess["ok"] and whop_auth.past_due(sess.get("user")) else {}),
                                        **({"pp_open_link": True} if PP_OPEN_LINK else {})})
             if u.path == "/auth/login" and whop_auth.enabled():
+                import pay
                 if not studio_rate_ok(self.client_ip(), bucket=_LOGIN_HITS, limit=120):
                     return self.redirect("/?signin_error=failed")
                 # journey 2026-11-30: ?next= is a NEXT_PAGES key or one of the app's own pages (reviews.safe_next: path allow-list,
@@ -6491,6 +6492,9 @@ class Handler(BaseHTTPRequestHandler):
                 if canonical:
                     if target:
                         canonical += "?next=" + quote(q["next"] if q.get("next") in reviews.NEXT_PAGES else target, safe="")
+                    sent_by = pay.referral_login(self, q)[0]            # an affiliate's code goes along: the plan buttons after the sign-in are there
+                    if sent_by:
+                        canonical += ("&" if target else "?") + sent_by
                     note = whop_auth.find_on() and seo.canonical_host(self.headers.get("Host"))
                     return self.redirect(canonical, [whop_auth.home_note("1")] if note else ())
                 if whop_auth.stay_on() and (self.member() or {}).get("ok"):
@@ -6503,7 +6507,7 @@ class Handler(BaseHTTPRequestHandler):
                     cookies.append(f"{reviews.NEXT_COOKIE}={reviews.next_cookie_value(target)}; Max-Age=900; Path=/; HttpOnly; Secure; SameSite=Lax")
                 elif self.cookie(reviews.NEXT_COOKIE):
                     cookies.append(f"{reviews.NEXT_COOKIE}=; Max-Age=0; Path=/")
-                return self.redirect(url, cookies)
+                return self.redirect(url, cookies + pay.referral_login(self, q)[1])
             if u.path == "/auth/callback" and whop_auth.enabled():
                 if not studio_rate_ok(self.client_ip(), bucket=_CALLBACK_HITS, limit=120):
                     return self.redirect("/?signin_error=failed")
