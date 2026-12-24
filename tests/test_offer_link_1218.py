@@ -29,5 +29,5 @@ def test_script_adds_the_fixed_code_to_the_monthly_buttons_only():
     block = re.search(r"safe\(function \(\) \{\s*if \(location\.pathname[^\n]*'/save50'\) return;.*?\n  \}\);", JS, re.S).group(0)
     assert "promoCode=SAVE50" in block and block.count("promoCode") == 1
     assert "location.search" not in block and "URLSearchParams" not in block      # a fixed code, never text from the URL
-    assert "a.getAttribute('href') === base" in block and "a.btn-nav[href*=\"whop.com/checkout/\"]" in block   # the Join button's own plan only
+    assert "a.getAttribute('href') === base" in block and "a.btn-nav[data-whop]" in block   # the Join button's own plan only, on Whop's own page: ours does not read a code
     assert server.OFFER_PATHS == ("/save50",)
