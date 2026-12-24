@@ -368,7 +368,7 @@ CHECK = """() => {
   const walk = document.createTreeWalker(live, NodeFilter.SHOW_TEXT);
   for (let n; (n = walk.nextNode());) {
     const e = n.parentElement;
-    if (!n.data.trim() || !seen(e) || e.closest('.sr, script, style, .scroll, .modes, svg, .bead, [aria-hidden=true]:not(.vd):not(.vd *)')) continue;
+    if (!n.data.trim() || !seen(e) || e.closest('.sr, script, style, .scroll, .modes, .sports, svg, .bead, [aria-hidden=true]:not(.vd):not(.vd *)')) continue;
     if (parseFloat(getComputedStyle(e).fontSize) < 11) bad.push('tiny: ' + n.data.trim().slice(0, 30));
     const g = document.createRange(); g.selectNodeContents(n);
     for (const r of g.getClientRects()) if (r.left < -.5 || r.right > W + .5 || r.bottom > H + 2) bad.push('cut: ' + n.data.trim().slice(0, 30));

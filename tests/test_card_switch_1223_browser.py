@@ -364,6 +364,7 @@ def test_a_tab_tapped_during_the_read_is_the_tab_that_opens(card, view, sport, t
     assert now[:2] == [True, [tab]], now
     if tab == "maps":
         p.wait_for_timeout(1700)
+        assert p.evaluate("getComputedStyle(document.querySelector('#hub-detail > .v3p-tabs3'), '::after').opacity") == "1"      # a long read: the placeholder, not black
         pic(p, f"tab-wait-{view}")
     settled(p, rid)
     pic(p, f"tab-{tab}-{sport}-{view}")
