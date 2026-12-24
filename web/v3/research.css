@@ -1402,30 +1402,13 @@ html[data-ui-v3] #u-hub #hub-table .h-comparison-offer .h-quote-sides{display:no
   }
 }
 
-/* ---- track6-ui-polish-1224: light-theme sheet contrast (>=4.5:1), non-overlapping close bar, card spacing & 320px/44px polish ---- */
-/* 6.1: Fixed non-overlapping sheet header with 44px close target so 'x' never covers 'Either side' or scrolled fields */
-html[data-ui-v3] body dialog.rx-sheet header{position:static;flex:none;display:flex;align-items:center;justify-content:flex-end;padding:10px 12px 0;background:var(--sc-s1)}
-html[data-ui-v3] body dialog.rx-sheet header button{min-width:44px;min-height:44px;width:44px;height:44px;padding:0;border-radius:50%;display:grid;place-items:center}
-html[data-ui-v3] body dialog.rx-sheet .rx-inner{padding:8px 20px 22px}
-html[data-ui-v3] body dialog.rx-sheet h2{padding-right:0}
+/* ---- track6-ui-polish-1224: light-theme sheet words (>=4.5:1; boxes and the chosen row keep their own colours), card spacing & 320px/44px polish ---- */
 /* 6.1: High-contrast light theme for Filter, Build, Apps, and Sports sheets (fixes 1.08:1 white-on-white headings & 1.88:1 labels) */
-html[data-ui-v3][data-theme="light"] body dialog.rx-sheet{
-  --sc-bg:#f6f7f9;--sc-s1:#ffffff;--sc-s2:#f1f3f7;--sc-s3:#e6eaf0;--sc-text:#0e1320;--sc-muted:#475467;--sc-faint:#5d6b82;--sc-edge:rgba(14,19,32,.14);--sc-hair:rgba(14,19,32,.09);--sc-link:#1657d6;--sc-accent:#1657d6;
-  background:#ffffff;color:#0e1320;border-color:rgba(14,19,32,.14)
-}
 html[data-ui-v3][data-theme="light"] body dialog.rx-sheet :is(h2,h3,strong,summary,.rx-pool-preset b,.rx-pool-apps button,.rx-checks label,.rx-switches label,.rx-applist label){color:#0e1320}
 html[data-ui-v3][data-theme="light"] body dialog.rx-sheet :is(p,label,small,summary span,.rx-pool-preset small){color:#475467}
-html[data-ui-v3][data-theme="light"] body dialog.rx-sheet :is(button,select,input:not([type=range],[type=checkbox])){color:#0e1320;background:#f1f3f7;border-color:rgba(14,19,32,.16)}
-html[data-ui-v3][data-theme="light"] body dialog.rx-sheet footer button.rx-primary{background:#1657d6;color:#ffffff;border-color:#1657d6}
 @media (prefers-color-scheme:light){
-  html[data-ui-v3]:not([data-theme]) body dialog.rx-sheet{
-    --sc-bg:#f6f7f9;--sc-s1:#ffffff;--sc-s2:#f1f3f7;--sc-s3:#e6eaf0;--sc-text:#0e1320;--sc-muted:#475467;--sc-faint:#5d6b82;--sc-edge:rgba(14,19,32,.14);--sc-hair:rgba(14,19,32,.09);--sc-link:#1657d6;--sc-accent:#1657d6;
-    background:#ffffff;color:#0e1320;border-color:rgba(14,19,32,.14)
-  }
   html[data-ui-v3]:not([data-theme]) body dialog.rx-sheet :is(h2,h3,strong,summary,.rx-pool-preset b,.rx-pool-apps button,.rx-checks label,.rx-switches label,.rx-applist label){color:#0e1320}
   html[data-ui-v3]:not([data-theme]) body dialog.rx-sheet :is(p,label,small,summary span,.rx-pool-preset small){color:#475467}
-  html[data-ui-v3]:not([data-theme]) body dialog.rx-sheet :is(button,select,input:not([type=range],[type=checkbox])){color:#0e1320;background:#f1f3f7;border-color:rgba(14,19,32,.16)}
-  html[data-ui-v3]:not([data-theme]) body dialog.rx-sheet footer button.rx-primary{background:#1657d6;color:#ffffff;border-color:#1657d6}
 }
 /* 6.4 & 6.6: Generous, non-squished card spacing on phone & PC + uniform Form tile grid + 44px taps + 320px zero overflow */
 html[data-ui-v3] body dialog.rx-sheet :is(.rx-checks,.rx-switches,.rx-applist) label{min-height:44px}
@@ -1442,7 +1425,7 @@ html[data-ui-v3] #u-hub .rx-body .rx-pager button{min-height:44px;min-width:44px
   html[data-ui-v3] #u-hub .rx-body :is(.rx-gaps,.rx-signals,.rx-games){gap:14px}
 }
 @media(max-width:360px){
-  html[data-ui-v3] body dialog.rx-sheet .rx-inner{padding:6px 14px 18px}
+  html[data-ui-v3] body dialog.rx-sheet .rx-inner{padding-inline:14px}
   html[data-ui-v3] body dialog.rx-sheet .rx-fields,
   html[data-ui-v3] body dialog.rx-sheet .rx-pool-opts{grid-template-columns:minmax(0,1fr);gap:10px}
   html[data-ui-v3] body dialog.rx-sheet [data-range]{grid-template-columns:72px 46px minmax(24px,1fr) 46px;gap:6px;font-size:12px}

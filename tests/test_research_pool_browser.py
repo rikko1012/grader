@@ -64,3 +64,35 @@ def test_build_view(browser, env, monkeypatch, width, theme):
         assert not page.errors
     finally:
         c.close()
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_every_word_of_the_build_sheet_can_be_read_and_the_chosen_app_stands_out(browser, env, monkeypatch, theme):
+    """Dec 24, 2026: in the light theme one heading was white on white; the first repair made the chosen app look like the others."""
+    monkeypatch.setenv("SCOUT_WB_PRESET_BUILD", "1")
+    c, page = open_board(browser, env, monkeypatch, "/#all-sports", {"width": 390, "height": 844}, theme)
+    try:
+        page.locator('#hub-sports [data-id=cs2]').click()
+        select_view(page, "form")
+        page.get_by_role("button", name="Build from this view").click()
+        page.locator('.rx-sheet[open] [data-rx=pool-app][data-rid=prizepicks]').click()
+        page.wait_for_timeout(400)          # colours fade in
+        low = page.evaluate("""() => {
+          const cv=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+          const px=(...l)=>{cv.clearRect(0,0,1,1);for(const s of l){cv.fillStyle=s;cv.fillRect(0,0,1,1)}return [...cv.getImageData(0,0,1,1).data].slice(0,3)};
+          const L=c=>{const f=c.map(v=>(v/=255)<=.04045?v/12.92:((v+.055)/1.055)**2.4);return .2126*f[0]+.7152*f[1]+.0722*f[2]};
+          const d=document.querySelector('dialog.rx-sheet[open]'), out=[];
+          for(const el of d.querySelectorAll('h2,strong,b,small,p,label')){
+            if(!el.getClientRects().length||![...el.childNodes].some(n=>n.nodeType===3&&n.data.trim()))continue;
+            const up=[];for(let n=el;n&&n!==d.parentElement;n=n.parentElement)up.unshift(getComputedStyle(n).backgroundColor);
+            const a=L(px(...up)),b=L(px(...up,getComputedStyle(el).color)),k=(Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+            if(k<4.5)out.push([el.textContent.trim().slice(0,40),+k.toFixed(2)]);
+          }
+          return out}""")
+        assert low == []
+        look = page.evaluate("""() => {const s=v=>{const e=document.querySelector('.rx-sheet[open] [data-rx=pool-app][aria-pressed='+v+']');
+          return e&&[getComputedStyle(e).backgroundColor,getComputedStyle(e).borderTopColor]};return [s('true'),s('false')]}""")
+        assert look[0] and look[1] and look[0][0] != look[1][0] and look[0][1] != look[1][1], look
+        assert not page.errors
+    finally:
+        c.close()
