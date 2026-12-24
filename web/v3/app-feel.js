@@ -576,6 +576,9 @@
 
   /* ---------------------------------------------------------------- presses, before the page sees them */
   var ADD = '#hub-rows .h-add,[data-hub="add"],[data-hub="detail-add"],[data-v3p="add"]';
+  var H_SELECT = '#hub-sports button,#hub-books button,.rx-tabs button,.sb-qs-book,.sb-seg button,#hub-card [role="tab"],#hub-card .v3p-seg button,#hub-card .h-series-bar,[data-hub="studio-tab"]';
+  var H_LIGHT = '.sb-preset,.rx-pool-preset,.bm-b,.sb-sport-btn,.h-star,#hub-quick9 button,[data-rx="use-view"]';
+  var H_SUCCESS = '#hub-generate,[data-rx="pool-run"],[data-hub="use-generated"],[data-u="copy"],[data-u="track"]';
   function picks() { var n = $('hub-slip-count') || $('hub-tab-slip-n'); return n ? parseInt(n.textContent, 10) || 0 : 0; }
   on(W, 'click', function (e) {
     if (pressShut(e) || !card) return;
@@ -584,7 +587,10 @@
     if (!e.isTrusted || e.defaultPrevented || card.back(e)) return;
     var a = up(e.target, '.sc-v3-tabs [data-v3-nav]');
     if (a) { card.tab(e, a); return; }
-    if (up(e.target, ADD)) { var n = picks(); setTimeout(function () { if (picks() > n) tick('success'); }, 90); }
+    if (up(e.target, ADD)) { var n = picks(); setTimeout(function () { if (picks() > n) tick('success'); else tick('light'); }, 90); return; }
+    if (up(e.target, H_SUCCESS)) { tick('success'); return; }
+    if (up(e.target, H_LIGHT)) { tick('light'); return; }
+    if (up(e.target, H_SELECT)) { tick('select'); }
   }, true);
   ['popstate', 'hashchange'].forEach(function (t) { on(W, t, function () { if (card) card.keep(); }, true); });
   on(W, 'keydown', function () { if (card) card.gone(); }, true);
