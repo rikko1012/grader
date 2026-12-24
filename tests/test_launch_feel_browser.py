@@ -535,6 +535,10 @@ def test_the_offline_line_never_lies_on_a_number(app, env, w, h, theme):  # noqa
         clear(p, f"card {y}")
         if y == 900:
             pic(p, f"offline-card-{tag}")
+    p.wait_for_timeout(600)
+    gap = p.evaluate("""() => { const t = document.querySelector('#u-toast'); t.textContent = 'Added Player 012 Over 20.5 to your slip.'; t.classList.add('on');
+      const d = document.querySelector('#hub-detail>.v3p-dock').getBoundingClientRect().top - t.getBoundingClientRect().bottom; t.classList.remove('on'); t.textContent = ''; return d; }""")
+    assert 0 <= gap <= 16, gap                                                # a message stands on the card's own bar, not over its Add
     p.go_back(wait_until="commit")
     p.wait_for_function("document.querySelector('#hub-card').hidden")
     p.locator('.sc-v3-tabs [data-v3-nav="slips"]').click()
