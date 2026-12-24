@@ -343,3 +343,50 @@ def test_v3_phone_generate_brings_the_batch_into_view(browser, env, monkeypatch)
         assert not p.errors, p.errors
     finally:
         c.close()
+
+
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
+def test_v3_autobuild_presets_and_sport_bar(browser, env, monkeypatch, size):
+    """Auto-build UX: 1-tap quick presets drive count/type/slips on both PrizePicks and Underdog, and All/Clear sport buttons
+    toggle every enabled sport with a live X / Y count badge and zero horizontal overflow."""
+    c, p = v3_page(browser, env, monkeypatch, "slips", size, "dark")
+    try:
+        p.wait_for_selector('.sb-presets .sb-preset[data-preset="2p"]')
+        seg(p, 'hub-generation-book', 'prizepicks')
+        p.locator('.sb-preset[data-preset="2p"]').click()
+        p.wait_for_function("document.getElementById('hub-generation-count').value==='2' && document.getElementById('hub-generation-type').value==='power' && document.getElementById('hub-generation-slips').value==='4'")
+        assert p.locator('.sb-preset[data-preset="2p"]').get_attribute('aria-pressed') == 'true'
+
+        p.locator('.sb-preset[data-preset="6f"]').click()
+        p.wait_for_function("document.getElementById('hub-generation-count').value==='6' && document.getElementById('hub-generation-type').value==='flex' && document.getElementById('hub-generation-slips').value==='2'")
+        assert p.locator('.sb-preset[data-preset="6f"]').get_attribute('aria-pressed') == 'true'
+        assert p.locator('.sb-preset[data-preset="2p"]').get_attribute('aria-pressed') == 'false'
+
+        # Underdog maps power -> standard and flex -> flex
+        seg(p, 'hub-generation-book', 'underdog')
+        p.locator('.sb-preset[data-preset="2p"]').click()
+        p.wait_for_function("document.getElementById('hub-generation-count').value==='2' && document.getElementById('hub-generation-type').value==='standard' && document.getElementById('hub-generation-slips').value==='4'")
+        assert p.locator('.sb-preset[data-preset="2p"]').get_attribute('aria-pressed') == 'true'
+        p.locator('.sb-preset[data-preset="3f"]').click()
+        p.wait_for_function("document.getElementById('hub-generation-count').value==='3' && document.getElementById('hub-generation-type').value==='flex' && document.getElementById('hub-generation-slips').value==='4'")
+        assert p.locator('.sb-preset[data-preset="3f"]').get_attribute('aria-pressed') == 'true'
+
+        # Instant All / Clear sport selection controls
+        bar = p.locator('#hub-generation-sports .sb-sport-bar')
+        assert bar.is_visible()
+        total = p.locator('#hub-generation-sports input[type="checkbox"]:not(:disabled)').count()
+        assert total >= 1
+        bar.locator('[data-sb-sports="none"]').click()
+        p.wait_for_function("document.querySelectorAll('#hub-generation-sports input[type=\"checkbox\"]:checked').length===0")
+        assert bar.locator('.sb-sport-n').inner_text() == f"0 / {total}"
+        assert bar.locator('[data-sb-sports="none"]').is_disabled()
+        assert not bar.locator('[data-sb-sports="all"]').is_disabled()
+
+        bar.locator('[data-sb-sports="all"]').click()
+        p.wait_for_function(f"document.querySelectorAll('#hub-generation-sports input[type=\"checkbox\"]:checked').length==={total}")
+        assert bar.locator('.sb-sport-n').inner_text() == f"{total} / {total}"
+        assert bar.locator('[data-sb-sports="all"]').is_disabled()
+        no_h_scroll(p)
+        assert not p.errors, p.errors
+    finally:
+        c.close()
