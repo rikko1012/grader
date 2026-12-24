@@ -154,11 +154,30 @@ def cards_on():
     return os.environ.get("SCOUT_CARDS_1223", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+def switch_on():
+    """cardswitch-1223 (owner 2026-12-23: "make sure player cards don't refresh after switching a different prop so people can check maps
+    easily"): the open card stays one card from prop to prop; the page's head marks it (data-pg-switch), web/upgrade-hub.js and
+    web/v3/player.js do the rest. ON unless SCOUT_CARD_SWITCH=0 / false / off / no (read per request, no deploy)."""
+    return os.environ.get("SCOUT_CARD_SWITCH", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 def qol_on():
     """qol-1223: the small helps on the board, the slip and My picks (features.qol for upgrade.js and the hub, web/v3/qol-1223.* for the rest):
     ON unless SCOUT_QOL_1223=0 / false / off / no (read per request, no deploy). Off = the pages work as before; the repairs in upgrade.js, upgrade-hub.js
     and scout-build.js stay, the two in web/v3/qol-1223.* (Back closes a sheet, the place of the ended sign-in notice) go with it."""
     return os.environ.get("SCOUT_QOL_1223", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def my_sports_on():
+    """my-sports-1223 (owner 2026-12-23: members "can choose what sports they want to see first"): the sheet to pick and order sports, the row
+    that shows only those, the page that opens on the first one (features.my_sports for the hub, server.MY_SPORTS_HEAD, web/v3/my-sports.*):
+    ON unless SCOUT_MY_SPORTS=0 / false / off / no (read per request, no deploy). Off = every row and picker as before; a saved choice stays saved."""
+    return os.environ.get("SCOUT_MY_SPORTS", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def my_sports_ask_on():
+    """The one small question on a member's first plain visit ("Pick your sports"): ON unless SCOUT_MY_SPORTS_ASK=0."""
+    return my_sports_on() and os.environ.get("SCOUT_MY_SPORTS_ASK", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 # app-feel-1222 (owner 2026-12-22: "our app feels and act's like a site fix this issue also"): the installed iPhone app (and the page
@@ -265,6 +284,8 @@ def bundle(name):
         parts = tuple(parts) + (("book-lines" + name[6:],) if card_books.on() else ())
         if qol_on():
             parts += ("qol-1223" + name[6:],)
+        if my_sports_on():
+            parts += ("my-sports" + name[6:],)
     if name == "member.css" and cards_on():            # cards-1223
         parts = tuple(parts) + (CARDS_PART,)
     # --- changelog-bell-1220 (SCOUT_WB_POLISH, server DEFAULT_ON): bell + What's new + Share to Discord + page tours, last ---
@@ -299,7 +320,8 @@ def head(name):
     lay = card_layout()
     return (b'<script>(function(){var r=document.documentElement,t=null;window.scoutV3=true;'
             + (b"window.scoutCardDefault='" + lay.encode() + b"';" if lay != "1" else b"")
-            + (b"r.dataset.pgCards='1';" if stem == "member" and cards_on() else b"") +
+            + (b"r.dataset.pgCards='1';" if stem == "member" and cards_on() else b"")
+            + (b"r.dataset.pgSwitch='1';" if stem == "member" and switch_on() else b"") +
             b"try{t=localStorage.getItem('scout-theme');}catch(e){}if(t==='light'||t==='dark')r.dataset.theme=t;"
             + (APP_MARK if stem == "member" and app_feel_on() else b"") + b"})();</script>"
             b'<link rel="stylesheet" href="/v3/' + stem.encode() + b'.css">'
@@ -323,7 +345,7 @@ def page(body, name, app=False):
     """The v3 copy of a page's bytes (already upgraded or not). Memoised per body OBJECT, as upgrade_page is (and per sport list on
     the landing page, two env reads). app = the iPhone app's own copy (for_app)."""
     sp = sports_on() if name == "landing" else ""
-    key = (id(body), name, sp, card_layout(), cards_on(), app_feel_on(), app and community_on(), app)
+    key = (id(body), name, sp, card_layout(), cards_on(), switch_on(), app_feel_on(), app and community_on(), app)
     hit = _PAGE.get(key)
     if hit is not None and hit[0] is body:
         return hit[1]

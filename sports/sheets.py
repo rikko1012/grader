@@ -34,7 +34,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import board_view, capabilities, snapshots
+from . import board_view, capabilities, snapshots, std_lines
 from .contracts import now_utc
 from offer_contracts.projection_hold import initial_reason
 from .model import nflpa
@@ -209,6 +209,8 @@ def sheet_markets(player_file, history_games, platform, events, now):
                     cq["x"] = dict(cq["x"], t=note[1])
             if not cq["x"].get("b") and nflpa.contradicts(ca, cq["x"].get("ln"), ln):       # pa-1b, as guard_row
                 cq["x"] = signal_at(ca["mu"])
+        have = {cq.get("r") for cq in qs}
+        std_lines.stamp(lg, qs, beside=[snapshots.compact_quote(q) for q in allq + (row.get("kalshi") or []) if q.get("record_id") not in have])
         markets_out.append({**({"nv": nv} if nv else {}), "k": row["key"], "e": row["event_id"], "pid": row["player_id"],
                             "n": row.get("player"),
                             "pos": row.get("position"), **({"ro": row["role"]} if row.get("role") else {}), "tm": row.get("team"), "tid": row.get("team_id"),

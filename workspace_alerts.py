@@ -423,8 +423,9 @@ def live_rows(srv,sports=None):
             doc=json.loads(snap['body'])
             feeds=doc.get('feeds') or {}
             import self_audit  # sa-1221: a line the self-audit holds is never alerted (no hold = no change)
+            import grade_every  # std-1: a rule matches the letters members read, never one on a side line or before its payout
             slim,shared=slim_on(),{}
-            records.extend(slim_row(r,shared) if slim else r for r in doc.get('records',[])
+            records.extend(slim_row(r,shared) if slim else r for r in grade_every.for_slips(sport,doc.get('records',[]))
                            if (feeds.get(r['offer']['platform']) or {}).get('state')=='ok' and not self_audit.held_record(sport,r))
             del doc,feeds,shared                      # before the next board is parsed
     return records

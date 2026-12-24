@@ -28,6 +28,10 @@ Owner: "make sure we are grading off standard line for all sports not demons, go
   NBA letters that fell for the payout: 241 on Underdog (median payout 0.84x), 99 on an exchange, 25 at two sportsbooks. No side and no chance changed anywhere.
 - **What the model itself does is untouched:** the pick log, the CS2 tag and the saved forecasts keep the model's own letters; a tracked pick keeps both.
 - **Way back:** `SCOUT_STD_LINE=0`, `SCOUT_LETTER_PAYS=0`. Scripts: cs2_scout_ops/logs/night_1223/std_line.
+- **Every other reader (`std-2`):** alert rules, the bell and its phone notices, the slip explanation and pick events, post drafts and the research room, the classic CS2, LoL,
+  NBA and NFL pages, the card's other books, the arbitrage sheet, the public page's rows, the Genie, tracked picks and their shared picture ask the same two functions
+  (`grade_every.for_slips`, `standard_line`). The sports service writes it beside each quote (`sports/std_lines.py`, `q.std`) and leaves the letter in `q.x` for the main board; the
+  same two switches there turn it off. Saved forecasts, the pick log and the CS2 version tag are unchanged.
 
 ## 2026-12-23 - `ap-3` and `px-2`: honest college chances, payouts in the hockey and college letters, two soccer stats, NFL receptions
 

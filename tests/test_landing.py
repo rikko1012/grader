@@ -216,14 +216,15 @@ def test_landing_bytes_are_one_object_per_version(srv, monkeypatch):
 def test_landing_join_goes_to_checkout_by_default(srv, monkeypatch):
     """Owner 2026-11-16: every Join button goes to Whop checkout, never the member app page that paywalls an ad visitor; the
     member upgrade link (WHOP_UPGRADE_URL) does not change it. Owner 2026-11-30 ("3 tops": Weekly, Monthly, Yearly, no free trial
-    anywhere): the checkout is Monthly ($24.99/month) again; the 2026-11-22 free-trial checkout is offered nowhere."""
+    anywhere): the checkout is Monthly ($24.99/month) again; the 2026-11-22 free-trial checkout is offered nowhere.
+    Owner 2026-12-23: the button opens Whop's form on our own pay page (plans.button_url)."""
     monkeypatch.delenv("LANDING_JOIN_URL")
     monkeypatch.setenv("WHOP_UPGRADE_URL", "https://whop.com/1timeesports/exp_W6a3m1Ps4dxbCG/app/")
     s = landing().decode("utf-8")
-    assert s.count('href="https://whop.com/checkout/plan_8d2GVuU7671mD"') >= 4 and "exp_W6a3m1Ps4dxbCG" not in s
+    assert s.count('href="/pay?plan=monthly"') >= 4 and "exp_W6a3m1Ps4dxbCG" not in s
     assert "plan_llXQ8ebwMzfRd" not in s                                       # the free trial: no button, no card
     # Monthly is also its own (marked) plan card beside Weekly and Yearly
-    assert '<a class="pk-c ft" href="https://whop.com/checkout/plan_8d2GVuU7671mD">' in s
+    assert '<a class="pk-c ft" href="/pay?plan=monthly">' in s
 
 
 def test_landing_ad_safe_wording(srv):

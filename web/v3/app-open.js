@@ -12,6 +12,13 @@
     first = !sessionStorage.getItem('scout-app-on');
     sessionStorage.setItem('scout-app-on', '1');
     p = JSON.parse(localStorage.getItem('scout-app-place') || 'null');
+    /* my-sports-1223: the board opens on the member's first sport, or on the one they were reading less than half an hour ago */
+    var my = JSON.parse(localStorage.getItem('scout-my-sports') || 'null');
+    if (my && my.v && my.v.length) {
+      p = p && typeof p === 'object' ? p : {at: 'board', book: 'all'};
+      p.sport = my.last && Date.now() - my.t >= 0 && Date.now() - my.t < 1800000 ? my.last : my.v[0];
+      window.scoutOpenSport = p.sport;
+    }
   } catch (e) { return; }
   if (!first || !p || typeof p !== 'object' || L.pathname !== '/' || L.search || !/^(?:#\/board)?$/.test(L.hash) || document.getElementById('u-hub')) return;
   var sport = /^[a-z0-9]{2,12}$/.test(p.sport) ? p.sport : '', tab = /^(?:slip|build|tracked)$/.test(p.sub) ? p.sub : 'slip';

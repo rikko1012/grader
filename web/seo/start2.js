@@ -65,7 +65,7 @@
 
     /* the ad's tags on the way out */
     var tags = location.search.slice(1).split('&').filter(function (p) { return /^utm_(source|medium|campaign|term|content)=/.test(p); }).join('&');
-    if (tags) $$('a[href*="whop.com/checkout/"],a[href="/tour"]').forEach(function (a) {
+    if (tags) $$('a[href*="whop.com/checkout/"],a[href^="/pay?"],a[href="/tour"]').forEach(function (a) {
       var h = a.getAttribute('href');
       a.setAttribute('href', h + (h.indexOf('?') < 0 ? '?' : '&') + tags);
     });
