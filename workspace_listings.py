@@ -937,7 +937,7 @@ def line(view, book, rid):
         r["scout"]["validation"].update(label="Line only",detail=why)
     elif pair:
         context.extend({"group":"Form total","label":part["name"],
-                        "value":f'{part["mean"]:.2f} · {part["n"]} games through {part["through"]}'}
+                        "value":f'{part["mean"]:.2f} · {part["n"]} games'}      # "through" is a UTC day: an evening game reads a day late
                        for part in pair["components"])
     if r["player"]["role"] and not pair:
         context.append({"label": "Role", "value": r["player"]["role"], "group": "Player"})

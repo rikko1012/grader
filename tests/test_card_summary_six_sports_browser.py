@@ -12,6 +12,7 @@ Each card:
 CS2 also when the card's list is the HLTV-only list (history.hltv_series, the saved L10 not reproduced by HLTV).
 AR_SHOTS=<folder> keeps one screenshot per sport, size and theme (fixture data, named so). AR_BEFORE=1 only takes the screenshots
 (for the same views on the base commit, where none of this exists)."""
+from datetime import date
 import json
 import os
 import re
@@ -27,6 +28,12 @@ from tests.test_ui_v3_player_browser import setup, page, open_card, close, PHONE
 SHOTS = Path(os.environ.get("AR_SHOTS") or "")
 BEFORE = os.environ.get("AR_BEFORE") == "1"
 UNIT = {"cs2": "series", "lol": "series", "tennis": "matches"}
+
+
+def said(day):
+    """2026-10-28 as the card prints it: Oct 28, with the year when it is not this one"""
+    d = date.fromisoformat(day)
+    return f"{d:%b} {d.day}" + ("" if d.year == date.today().year else f", {d.year}")
 
 
 @pytest.fixture(autouse=True)
@@ -58,7 +65,7 @@ def check(p, sport, size):
     unit = UNIT.get(sport, "games")
     assert re.search(rf"Recent {unit} shown\s*{info['shown']}\b", s), (sport, s)
     assert "Games on file" not in p.locator("#hub-detail").inner_text()
-    assert info["latest"] and re.search(rf"Latest result\s*{info['latest']}", s), (sport, s, info)
+    assert info["latest"] and re.search(rf"Latest result\s*{said(info['latest'])}\b", s), (sport, s, info)
     assert ("Model sample" in s) == bool(info.get("model")), (sport, s, info)
     if info.get("model"):
         assert re.search(rf"Model sample\s*{info['model']['n']} ", s), (sport, s, info)

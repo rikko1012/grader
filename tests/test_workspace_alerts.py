@@ -118,6 +118,18 @@ def test_line_difference_index_keeps_event_period_and_book_boundaries():
 
 # ---- SCOUT_BACKGROUND_ALERTS deep link: the alert opens the prop it names
 
+def test_a_ladder_of_lines_and_a_goblin_are_no_line_difference():
+    """differ-1224: the same rule as the Lines differ list on the page"""
+    def at(book,line,kind='standard'):
+        r=copy.deepcopy(row()); r['offer'].update(platform=book,line=line); r['market']['line_type']=kind
+        return r
+    same=[at('prizepicks',6.5),at('underdog',6.5),at('polymarket',1.5),at('polymarket',11.5)]
+    assert a._different_lines(same)==set()
+    assert a._different_lines([at('prizepicks',34.5,'goblin'),at('underdog',38.5,'goblin')])==set()
+    apart=a._different_lines(same+[at('bovada',7.5)])
+    assert {(b,l) for _,b,l in apart}=={('prizepicks',6.5),('underdog',6.5),('bovada',7.5)}
+
+
 def test_prop_path_is_the_hub_row_key_encoded_or_the_alerts_list():
     assert a.prop_path(row())=='/?#scout/board?sport=cs2&open=cs2%7Cunderdog%7Co'
     odd=row();odd['offer']['offer_id']='a&b=c#d e'

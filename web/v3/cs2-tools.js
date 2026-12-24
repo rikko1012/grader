@@ -51,7 +51,7 @@
     return {error: 'This did not load. Check your connection and try again.', retry: true};
   }
   /* a server's sentence as a member may read it, or '' */
-  const NEVER = /hit rate|no bet|no play|skip it|shadow|stand-?in for undefined|traceback|exception|bo3\.gg|faceit|unsure|unverified|not confirmed/i;
+  const NEVER = /hit\srate|no bet|no play|skip it|shadow|stand-?in for undefined|traceback|exception|bo3\.gg|faceit|unsure|unverified|not confirmed/i;
   function say(t) {
     t = String(t || '').trim();
     if (!t || t.length > 260 || NEVER.test(t)) return '';

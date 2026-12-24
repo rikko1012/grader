@@ -74,6 +74,11 @@ def _num(v):
     return None
 
 
+def has_hs(k, hs):
+    """Is this map's headshot count on file? 0 headshots with 12+ kills is a row that was never filled (perf_live's rule)."""
+    return hs is not None and not (int(hs) == 0 and int(k) >= 12)
+
+
 def totals(rows):
     """Raw totals of map rows (name, date, matchid, k, d, hs, own, opp, rating, adr, kast). None for no rows."""
     if not rows:
@@ -88,7 +93,7 @@ def totals(rows):
         t["rounds"] += rounds
         t["kills"] += int(k)
         t["deaths"] += int(d)
-        if hs is not None and not (int(hs) == 0 and int(k) >= 12):
+        if has_hs(k, hs):
             t["hs"] += int(hs)
             t["hs_kills"] += int(k)
             t["hs_maps"] += 1
@@ -109,10 +114,12 @@ def build(rows, today=None, hltv_id=None):
     """The card's document from his map rows (newest first): per window, all maps and each map."""
     today = today or date.today()
     out = {"v": 1, "source": "HLTV", "hltv_id": hltv_id, "windows": {}, "names": {},
-           "newest_map": None, "as_of": today.isoformat()}
+           "newest_map": None, "newest_hs_map": None, "as_of": today.isoformat()}
     dates = [r[1] for r in rows if r[1] is not None]
     if dates:
         out["newest_map"] = str(max(dates))[:10]
+    # his newest map WITH a headshot count (None = none has one). Before newest_map: HLTV's counts of his last map are not on file
+    out["newest_hs_map"] = max((str(r[1])[:10] for r in rows if r[1] is not None and has_hs(r[3], r[5])), default=None)
     for label, days in WINDOWS:
         since = (today - timedelta(days=days)).isoformat()
         win = [r for r in rows if r[1] is not None and str(r[1])[:10] >= since]

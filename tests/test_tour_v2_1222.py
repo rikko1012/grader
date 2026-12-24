@@ -338,6 +338,52 @@ def test_the_demo_switch_never_overrides_a_tap(browser, env):
     assert not errors, errors
 
 
+# Every frame: the number beside a letter as the eye gets it, and how much of the number and of the letter can be seen.
+WATCH = """([chance, letter]) => { window.__f = []; const see = (e, top) => { let o = 1; for (; e && e !== top; e = e.parentElement) o *= Number(getComputedStyle(e).opacity); return o; };
+  (function f() { const n = document.querySelector(chance), g = document.querySelector(letter), row = n && n.closest('.row, .vd');
+    if (n && g) __f.push([n.innerText.trim(), see(n.querySelector('span') || n, row), g.innerText.trim(), see(g, row), Math.round((n.querySelector('span') || n).getBoundingClientRect().top - n.getBoundingClientRect().top)]);
+    window.__w = requestAnimationFrame(f); })(); }"""
+
+
+def _frames(p, sel, act, last):
+    """What each frame showed from just before `act` until the letter had its time to land."""
+    p.evaluate(WATCH, sel)
+    act()
+    p.wait_for_function("t => __f.length > 60 && __f.at(-1)[0] === t && __f.at(-1)[3] > .99", arg=last, timeout=8000)
+    p.evaluate("cancelAnimationFrame(__w)")
+    return p.evaluate("__f")
+
+
+def _never_false(frames, pairs):
+    """pairs: number -> its letter. No other number is ever there, and no letter before its number stands."""
+    for text, there, g, seen, _off in frames:
+        assert text in pairs, (text, "is neither the old nor the final chance")
+        assert seen <= there + .03, (text, there, g, seen)  # both may leave together, but the letter never comes before its number
+        if seen > .02:
+            assert g == pairs[text], (text, g)
+
+
+@pytest.mark.parametrize("moving", [True, False])
+def test_no_frame_ever_shows_a_chance_nobody_calculated(browser, env, moving):
+    """launch-1225 4.1: it counted up through believable wrong values beside a finished letter (52.9% next to a B that is 56.0%)."""
+    ctx, p, errors = _phone(browser, env, reduced_motion="no-preference" if moving else "reduce")
+    tap = lambda app: (lambda: p.locator(f"[data-act='app'][data-id='{app}']").tap())
+    big = [".big .pc", ".big .g"]
+    try:
+        first = _frames(p, big, lambda: p.locator(".half.under").tap(), "60.4%")
+        _never_false(first, {"60.4%": "A"})
+        _next(p)
+        _never_false(_frames(p, big, tap("prizepicks"), "50.9%"), {"60.4%": "A", "50.9%": "Lean"})
+        _never_false(_frames(p, big, tap("underdog"), "60.4%"), {"60.4%": "A", "50.9%": "Lean"})
+        tap("betrivers")()                                  # a line of its own, no chance: it never comes back with a % sign
+        back = _frames(p, big, tap("prizepicks"), "50.9%")
+        _never_false([f for f in back if f[0] != "4.5"], {"50.9%": "Lean"})
+        assert any(f[1] < .9 for f in back) == moving      # it slides in, or with reduced motion it is there at once
+    finally:
+        ctx.close()
+    assert not errors, errors
+
+
 def test_the_line_alert_comes_and_goes_whatever_is_tapped(browser, env):
     ctx, p, errors = _phone(browser, env)
     try:

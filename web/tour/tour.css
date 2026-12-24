@@ -176,7 +176,7 @@ small .lg,.knob .lg{--lg:16px}
 .meter i{width:100%;background:var(--c);transform-origin:0 50%;transform:scaleX(var(--p,0));border-radius:3px;transition:transform .7s var(--e)}
 .meter u{position:absolute;inset:0;transform:translateX(calc(var(--p,0)*100%));transition:transform .7s var(--e)}
 .meter u::before{content:"";position:absolute;left:-2px;top:0;width:4px;height:16px;border-radius:2px;background:#fff;box-shadow:0 0 0 2px var(--s1)}
-.pc{font:600 14px/1 var(--body);font-feature-settings:"tnum";text-align:right;white-space:nowrap}
+.pc{font:600 14px/1 var(--body);font-feature-settings:"tnum";text-align:right;white-space:nowrap}.pc span,.vd b span{display:inline-block}
 .g{justify-self:end;min-width:32px;height:30px;padding:0 8px;border-radius:9px;display:grid;place-items:center;font:700 14px/1 var(--head);color:var(--mut);background:var(--s2);box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}
 .g.A{color:var(--good);background:rgba(30,232,130,.15);box-shadow:inset 0 0 0 1px rgba(30,232,130,.5)}
 .g.B{color:var(--under);background:rgba(114,198,255,.14);box-shadow:inset 0 0 0 1px rgba(114,198,255,.48)}

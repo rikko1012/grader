@@ -142,6 +142,8 @@ def _different_lines(rows):
         except (KeyError,TypeError,ValueError): continue
     out=set()
     for key,books in groups.items():
+        if (key[3] and json.loads(key[3]).get('line_type')) in ('goblin','demon','alternate','alt'):continue
+        books={b:v for b,v in books.items() if len(v)==1}      # differ-1224: an app with a ladder of lines disagrees with nobody (upgrade-hub.js different())
         for book,lines in books.items():
             other=set().union(*(v for b,v in books.items() if b!=book))
             for line in lines:

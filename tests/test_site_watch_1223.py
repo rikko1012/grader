@@ -35,6 +35,7 @@ def facts(now, up_s=5 * H):
     for feed in ("feed_underdog", "feed_prizepicks"):
         checks[feed]["lines"] = 200
     checks.update(odds_polymarket={"state": "ok", "age_s": 30}, odds_kalshi={"state": "ok", "age_s": 30}, odds_thunderpick={"state": "ok", "upstream_age_s": 30},
+                  hltv_headshots={"state": "ok", "waiting": 0, "look": 3, "wrong": 10},
                   grading_backlog={"state": "ok", "listed": 20, "graded": 19, "oldest_grade_age_s": 600}, hltv_db={"state": "ok", "latest_match_day_age_d": 1},
                   settlement_lag={"state": "ok", "open_after_8h": 0, "unresolved": 0}, storage_runway={"state": "ok"})
     n = (now - T0) * 2 + 1000
@@ -182,6 +183,7 @@ BROKEN = {                                   # row id -> (how it becomes "look" 
     "history_stores": (lambda f, now: f["ops"]["expansion_storage"]["soccer"]["side_stores"]["quotes"].update(live_mb=420),
                        lambda f, now: f["ops"]["expansion_storage"]["soccer"]["side_stores"]["quotes"].update(live_mb=500)),
     "cs2_model": (_late_stage("cs2_learning"), None), "lol_model": (_late_stage("lol_ingest"), None), "dota_model": (_late_stage("dota_history"), None),
+    "cs2_headshots": (lambda f, now: stage(f, "hltv_headshots").update(waiting=3), lambda f, now: stage(f, "hltv_headshots").update(waiting=10)),
     "hltv_pages": (_late_stage("hltv_collector_mapstats"), None), "dota_pages": (_late_stage("dota_collector_series"), None),
     "site_slow": (lambda f, now: f.update(pulses=pulses(now, *[2.5] * 5)), lambda f, now: f.update(pulses=pulses(now, *[9] * 5))),
     "web_refused": (lambda f, now: f.update(people={"all": 40, "away": 18}), lambda f, now: f.update(people={"all": 40, "away": 38})),

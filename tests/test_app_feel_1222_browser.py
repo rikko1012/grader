@@ -125,7 +125,7 @@ def test_only_the_list_moves_and_a_pull_refreshes_it(browser, env, expansion):  
         f.put("touchEnd")
         p.wait_for_function("document.querySelector('.fe-pull').classList.contains('is-on')")
         assert rest(p)["list"] == s0["list"] and p.evaluate("window.__n") == 1
-        assert {"action": "haptic", "kind": "success"} in p.evaluate("window.__felt")
+        assert [m["kind"] for m in p.evaluate("window.__felt")] == ["light"]            # felt where it catches; the lines are the same, so no "done" (launch-1225; new lines, no connection: test_launch_feel_browser)
         assert p.errors == []
     finally:
         c.close()

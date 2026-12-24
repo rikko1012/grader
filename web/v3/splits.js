@@ -692,7 +692,8 @@
       + '<div class="v3p-c2__scroll" tabindex="0" role="region" aria-label="Sortable game log"><table><thead><tr>' + th + '</tr></thead><tbody>'
       + ordered.map(({g,i}) => '<tr data-v3s-row="' + i + '">' + used.map(([k, , get]) => {
         const v = get(g);
-        const val = v == null || v === '' ? '—' : esc(num(v) ? /(^|[._])(kd|kpr|rating)$/.test(k) ? two(v) : Number.isInteger(v) ? v : one(v) : k === 'date' ? niceDay(v) : v);
+        /* the prop's own results keep what was recorded, as the bars do: 18.46 at 18.5 is an Under, never "18.5 Under" */
+        const val = v == null || v === '' ? '—' : esc(num(v) ? k === 'value' ? +v.toFixed(2) : /(^|[._])(kd|kpr|rating)$/.test(k) ? two(v) : Number.isInteger(v) ? v : one(v) : k === 'date' ? niceDay(v) : v);
         return '<td class="sc-num">' + (k === 'at' ? '<span class="v3s-at is-' + v.toLowerCase() + '">' + val + '</span>' : val) + '</td>';
       }).join('') + '</tr>').join('') + '</tbody></table></div></details>';
   }
@@ -743,7 +744,9 @@
       Math.ceil([...el.textContent].reduce((w, ch) => w + (ch === '.' ? 3.5 : digit), padding))));
     const axis = width('.v3p-c2__axis span', 24, 7);
     const line = width('.v3p-c2__line em', 0, 36);
-    const step = width('[data-v3p-bar] b', bars.length > 10 ? 36 : 24, 3, 6.7);
+    /* "slide" (ui_v3.py LAUNCH): ten games stand side by side on every phone from 375px, so the finger reaches each one without a swipe */
+    const ten = / slide /.test(' ' + (document.documentElement.dataset.launch || '') + ' ') ? 20 : 24;
+    const step = width('[data-v3p-bar] b', bars.length > 10 ? 36 : ten, 3, 6.7);
     plot.style.setProperty('--split-axis', axis + 'px');
     plot.style.setProperty('--split-line', line + 'px');
     let scroll = plot.closest('.v3s-scroll');
@@ -754,7 +757,7 @@
       scroll.append(plot);
     }
     if (scroll) {
-      scroll.__grid = {plot, step, line, axis, n: bars.length};
+      scroll.__grid = {plot, step, line, axis, n: bars.length, narrow: ten < 24};
       const range = document.createElement('div');
       range.className = 'v3s-window';
       range.hidden = true;
@@ -819,7 +822,8 @@
     const spacing = Math.max(1, Math.ceil((Math.max(...dates.map(el => el.offsetWidth)) + 7) / stride));
     const shownDates = [];
     dates.forEach((el,i) => {
-      const show = (anchor - i) % spacing === 0;
+      /* the oldest game's date is wider than its bar: half of the first letter stood behind the numbers on the left */
+      const show = (anchor - i) % spacing === 0 && !(i === 0 && chart.__grid.narrow && el.offsetWidth > stride + 4);
       if (show) shownDates.push([i, el]);
       el.style.visibility = show ? 'visible' : 'hidden';
     });

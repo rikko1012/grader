@@ -16,7 +16,7 @@
      Opening adds one entry at the same address ({qSheet}, beside what the entry already says about the card). Back takes it off and
      the sheet closes; the hub's own popstate never sees that press. Closed any other way, the entry is taken off again, unless the
      press that closed it went somewhere: then it stays underneath and is stepped over when Back reaches it. */
-  var SHEETS = '#sc-v3-more,#hub-filter-pop,#hub-views-pop,#sc-bell,dialog', skip = false, held = false;
+  var SHEETS = '#sc-v3-more,#hub-filter-pop,#hub-views-pop,#sc-bell,dialog', skip = false, held = false, undo = 0, was = '';
   function sheets() {
     return [].filter.call(D.querySelectorAll(SHEETS), function (n) {
       if (n.id === 'u-account-changed') return false;
@@ -36,17 +36,29 @@
   function stepOver() { setTimeout(function () { if (mine() && !top() && !skip) { skip = true; history.back(); } }, 0); }
   function look() {
     held = false;
+    if (undo) return;
     if (top()) {
       if (phone.matches && !mine() && !skip) try { history.pushState(Object.assign({}, history.state, {qSheet: 1}), '', location.href); } catch (e) { /* history blocked: Back leaves as before */ }
     } else if (mine() && !skip) stepOver();
   }
   W.addEventListener('popstate', function (e) {
+    if (undo) { e.stopPropagation(); if (leftover()) history.back(); else undone(); return; }
     if (skip) { skip = false; e.stopPropagation(); if (top()) look(); return; }
     var n = top();
     if (e.state && e.state.qSheet) { if (!n) stepOver(); return; }      /* an entry whose sheet is gone */
     if (n && phone.matches) { e.stopPropagation(); shut(n); }
   }, true);
-  if (mine()) try { var was = Object.assign({}, history.state); delete was.qSheet; history.replaceState(Object.keys(was).length ? was : null, '', location.href); } catch (e) { /* history blocked */ }
+  /* loaded again with a sheet or a card open: neither is open now, but their steps are still in the history, and the first Back would do
+     nothing. They are taken off (the step under them is always the board's own); a card that opens again adds a step of its own. V.stepping:
+     app-like.js waits with that card until this is done. */
+  function leftover() { var s = history.state, c = $('hub-card'); return !!s && !top() && !(c && !c.hidden) && !!(s.qSheet || s.hubCard || s.scV3Card); }
+  function undone() {
+    clearTimeout(undo); undo = 0; setTimeout(function () { V.stepping = false; }, 0);      /* once everybody has heard this step */
+    if (leftover()) try { history.replaceState(null, '', location.href); } catch (e) { /* history blocked */ }
+    if (location.href !== was) try { history.replaceState(history.state, '', was); } catch (e) { /* history blocked */ }
+    if (top()) look();
+  }
+  if (leftover()) { was = location.href; V.stepping = true; undo = setTimeout(undone, 1500); history.back(); }
   new MutationObserver(function (list) {
     if (held || !list.some(function (m) { return m.target.matches && m.target.matches(SHEETS); })) return;
     held = true; Promise.resolve().then(look);

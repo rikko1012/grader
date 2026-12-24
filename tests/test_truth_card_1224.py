@@ -83,11 +83,21 @@ const code=cut('  var shortDate = ',"\n")+cut('  var ymd = ',"\n")+cut('  var is
 const f=new Function('series',code+'return afterThrough;')(d=>d.s);
 const s=[{date:'2026-10-29',value:9}],r=(stat,label)=>({market:{stat,stat_label:label}});
 const hs=r('hs','Headshots'),k=r('kills','Kills');
-console.log(JSON.stringify([f(hs,{s,cs2_card:{hltv_v3:{newest:'2026-12-23',days:1}}}),f(hs,{s,cs2_card:{hltv:{newest_map:'2026-12-23'}}}),
- f(k,{s,cs2_card:{hltv_v3:{newest:'2026-12-23'}}}),f(k,{s,cs2_card:{hltv_v3:{newest:'2026-10-29'}}}),f(k,{s})]));
+const v=(newest,newestHs,rest)=>({s,cs2_card:Object.assign({hltv_v3:newestHs===undefined?{newest}:{newest,newestHs}},rest)});
+console.log(JSON.stringify([f(hs,v('2026-12-23','2026-12-20')),f(hs,v('2026-12-23',null)),
+ f(hs,v('2026-12-23','2026-12-23')),f(hs,v('2026-12-23')),f(hs,{s,cs2_card:{hltv:{newest_map:'2026-12-23'}}}),
+ f(hs,v('2026-12-22','2026-12-20',{hltv:{newest_map:'2026-12-23'}})),
+ f(k,v('2026-12-23','2026-12-20')),f(k,v('2026-10-29')),f(k,{s})]));
 """, ROOT / "web/v3/player.js")
+    # the count of that map is missing (older count, or none at all) | it is on file (a single-map match), an older answer without
+    # the key, a day only the other source knows (twice): the list simply does not hold it | kills
     assert out == ["Last map played Dec 23, 2026: no headshot count on file."] * 2 + [
-        "Last map played Dec 23, 2026: not in this list.", "No newer result on file.", "No newer result on file."]
+        "Last map played Dec 23, 2026: not in this list."] * 5 + ["No newer result on file."] * 2
+
+
+def test_the_card_carries_the_day_the_headshot_counts_reach():
+    js = (ROOT / "web/v3/player.js").read_text(encoding="utf-8")
+    assert "if ('newest_hs_map' in d) out.newestHs = d.newest_hs_map;" in js
 
 
 def test_every_place_that_said_it_asks_that_one_function():
