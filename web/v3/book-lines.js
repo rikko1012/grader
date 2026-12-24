@@ -8,6 +8,15 @@
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]; }); };
   var word = function (side) { return side === 'under' ? 'Under' : 'Over'; };
 
+  /* "2 apps" where only pick'em apps are counted, "books" as soon as a sportsbook or an exchange is among them: the board's own rule
+     (upgrade-hub.js APP_IDS; tests/test_launch_board_browser.py holds the two lists together) */
+  var APP_IDS = ['prizepicks', 'underdog', 'sleeper', 'dabble', 'splash', 'epick', 'hotstreak', 'betr', 'parlayplay'];
+  function places(n, books) {
+    var apps = n > 0 && books.every(function (b) { return APP_IDS.indexOf(String(b).split(':').pop().toLowerCase()) >= 0; });
+    return n + (apps ? ' app' : ' book') + (n === 1 ? '' : 's');
+  }
+  var bookOf = function (x) { return x.book; };
+
   /* ---------------------------------------------------------------- text (pure: the unit tests read these) */
   function price(x, side, odds) {
     var v = x[side];
@@ -96,14 +105,14 @@
     if (!ctx.all && ctx.id) mains.slice(FIRST).forEach(function (x) { if (x.id === ctx.id) shown = shown.slice(0, FIRST - 1).concat([x]); });
     var n = mains.length, hidden = n - shown.length + other.length;
     var line = whole ? say(doc, ctx.side, ctx.here, ctx.odds, ctx.names || function () { return ''; }) : '';
-    return '<section class="bl" aria-label="Lines at every book"><header><h4>Lines</h4><span>' + n + (n === 1 ? ' book' : ' books') + '</span></header>'
+    return '<section class="bl" aria-label="Lines at every book"><header><h4>Lines</h4><span>' + places(n, mains.map(bookOf)) + '</span></header>'
       + (line ? '<p class="bl-say">' + esc(line) + '</p>' : '')
       + (why ? '<p class="bl-why">' + word(ctx.side) + ' ' + esc(ctx.here.line) + ' has one chance at every app. The letter also counts the payout: where this side pays less than a standard pick, the letter is lower.</p>' : '')
       + '<div class="bl-cols" aria-hidden="true"><span>Book</span><span>Line</span><span>Grader</span><span>Over</span><span>Under</span></div>'
       + '<ul>' + shown.map(function (x, i) { return rowHtml(x, i, ctx); }).join('') + '</ul>'
       + (ctx.all && other.length ? '<h5>Other lines</h5><ul>' + other.map(function (x, i) { return rowHtml(x, i, ctx); }).join('') + '</ul>' : '')
       + (hidden > 0 || ctx.all && (n > FIRST || other.length) ? '<button type="button" class="bl-all" data-bl-all aria-expanded="' + (ctx.all ? 'true' : 'false') + '">'
-        + (ctx.all ? 'Show fewer' : n > shown.length ? 'Show all ' + n + ' books' : 'Show ' + other.length + ' other ' + (other.length === 1 ? 'line' : 'lines')) + '</button>' : '')
+        + (ctx.all ? 'Show fewer' : n > shown.length ? 'Show all ' + places(n, mains.map(bookOf)) : 'Show ' + other.length + ' other ' + (other.length === 1 ? 'line' : 'lines')) + '</button>' : '')
       + '</section>';
   }
   /* The Lines tab's own tables from the same answer: the same books, times and prices as the block above the tabs (Dec 24, 2026: the tab
@@ -214,7 +223,7 @@
     var rows = tabRows(d, ctx), sec = body.querySelector('.h-odds'), n = rows.length, m = new Set(rows.map(function (x) { return x.book; })).size;
     if (sec && n) {
       set(sec.querySelector('.h-odds-table tbody'), tabHtml(d, ctx));
-      set(sec.querySelector('.h-sec-head small'), n + (n === 1 ? ' line' : ' lines') + ' · ' + m + (m === 1 ? ' book' : ' books'));
+      set(sec.querySelector('.h-sec-head small'), n + (n === 1 ? ' line' : ' lines') + ' · ' + places(m, rows.map(bookOf)));
       set(sec.querySelector('.h-history-note'), 'Best marks a line another book does not have: the Over’s lowest, the Under’s highest, or the better sportsbook price at that line. Odds are shown for comparison: they never move Grader’s grade.');
     }
     var best = body.querySelector('.h-best-lines table tbody');
