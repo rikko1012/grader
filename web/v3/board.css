@@ -1207,19 +1207,32 @@ html[data-ui-v3][data-pg-iphone] #u-hub .pg-board-tools{display:none}
    & .h-strip-cell .h-hit em{font-size:11px!important}
  }
 }
-/* zero-lag-1222: skip layout/paint for offscreen board rows during scroll and filter switches (zero visual change) */
-/* recent searches strip below #hub-q (craft.md #1) */
-html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent{display:flex;flex-wrap:wrap;align-items:center;gap:6px;flex:1 1 100%;margin:4px 0 6px;padding:2px 0}
+/* recents-1224: the member's last searches while the empty field is open. Phone and tablet: one row that scrolls sideways, Clear always in
+   sight, 44px taps on 34px chips like the controls above it. Computer: a small list that lies over the page, so nothing moves */
+html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent{display:flex;align-items:center;gap:8px;flex:1 1 100%;min-width:0;height:44px;margin:0}
 html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent[hidden]{display:none!important}
-html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-lbl{font:500 12px/1 var(--sc-font);color:var(--sc-faint);margin-right:2px}
-html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-chip{display:inline-flex;align-items:center;min-height:36px;padding:0 12px;border:0;border-radius:999px;background:var(--sc-s2);color:var(--sc-text);box-shadow:inset 0 0 0 1px var(--sc-edge);font:500 13px/1 var(--sc-font);cursor:pointer;white-space:nowrap;max-width:180px;overflow:hidden;text-overflow:ellipsis}
-html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-chip:is(:hover,:focus-visible){background:var(--sc-s3,var(--sc-s2));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-accent) 55%,transparent)}
-html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-clr{display:inline-flex;align-items:center;min-height:36px;padding:0 8px;border:0;background:none;color:var(--sc-muted);font:500 12.5px/1 var(--sc-font);cursor:pointer;margin-left:auto}
-html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-clr:is(:hover,:focus-visible){color:var(--sc-text)}
-@media (max-width:640px){
-  html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-chip,
-  html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-clr{min-height:44px}
+html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-lbl{flex:none;font:500 12px/1 var(--sc-font);color:var(--sc-muted)}
+html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-row{display:flex;flex:1 1 0;gap:6px;min-width:0;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 16px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 16px),transparent)}
+html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-row::-webkit-scrollbar{display:none}
+html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-row::after{content:"";flex:0 0 10px}
+html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent button{flex:none;box-sizing:border-box;min-width:44px;height:44px;min-height:44px;margin:0;padding:0;border:0;background:none;box-shadow:none;color:var(--sc-text);font:500 13px/1.2 var(--sc-font);cursor:pointer;touch-action:manipulation}
+html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-chip>span{display:block;box-sizing:border-box;min-width:44px;max-width:180px;height:34px;padding:0 11px;overflow:hidden;border-radius:10px;background:var(--ph-btn,var(--sc-s2));box-shadow:inset 0 0 0 1px var(--ph-ring,var(--sc-edge));line-height:34px;text-align:center;text-overflow:ellipsis;white-space:nowrap}
+html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent .sc-bd-recent-clr{padding:0 4px;color:var(--sc-muted)}
+html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent .sc-bd-recent-clr:is(:hover,:focus-visible){color:var(--sc-text)}
+@media (min-width:1101px){
+  html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent{position:absolute;z-index:31;display:grid;grid-template-columns:1fr auto;gap:0;width:260px;height:auto;padding:4px;border-radius:12px;background:var(--sc-s1);box-shadow:inset 0 0 0 1px var(--sc-edge),0 18px 40px -16px rgba(0,0,0,.6)}
+  html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-lbl{padding-left:10px}
+  html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-row{grid-area:2/1/3/3;display:block;overflow:visible;-webkit-mask-image:none;mask-image:none}
+  html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-row::after{content:none}
+  html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent button{height:36px;min-height:36px;border-radius:8px}
+  html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent .sc-bd-recent-chip{display:block;width:100%}
+  html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-chip>span{max-width:none;height:36px;padding:0 10px;border-radius:0;background:none;box-shadow:none;line-height:36px;text-align:left}
+  html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent .sc-bd-recent-chip:is(:hover,:focus-visible){background:color-mix(in srgb,var(--sc-text) 7%,transparent)}
+  html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent .sc-bd-recent-clr{padding:0 10px}
 }
+@media (min-width:1101px){html[data-ui-v3][data-theme=light] #u-hub #hub-board-section .sc-bd-recent{box-shadow:inset 0 0 0 1px rgba(14,19,32,.1),0 18px 40px -16px rgba(16,24,48,.3)}}
+@media (min-width:1101px) and (prefers-color-scheme:light){html[data-ui-v3]:not([data-theme]) #u-hub #hub-board-section .sc-bd-recent{box-shadow:inset 0 0 0 1px rgba(14,19,32,.1),0 18px 40px -16px rgba(16,24,48,.3)}}
+/* zero-lag-1222: skip layout/paint for offscreen board rows during scroll and filter switches (zero visual change) */
 @media (max-width:1100px){
   html[data-ui-v3] #u-hub #hub-board-section #hub-table>tbody#hub-rows>tr[data-record]{content-visibility:auto;contain-intrinsic-size:auto 220px}
   /* uniform-cards-1223: consistent header pill, hit-strip borders, surface depth, and card rhythm across all 14 sports */
