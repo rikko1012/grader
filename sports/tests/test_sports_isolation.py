@@ -63,6 +63,7 @@ _CONTRACTS = {
     "tests/test_research_tickets_1220.py": _GAME_PRICES,
     # std-1: the classic pages ask the shared letter rule itself (grade_every, which loads standard_line and no game module)
     "sports/std_lines.py": {"grade_every"},
+    "sports/tests/test_std_lines_1223.py": {"standard_line", "workspace_sports"},     # compares its words with the web side's own
     "sports/tests/test_site_watch_contract_1223.py": {"site_watch"},      # the watch on cs2-scout reads this service's ops document
 }
 

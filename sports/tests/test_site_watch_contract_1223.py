@@ -24,6 +24,7 @@ def ops(monkeypatch):
     monkeypatch.setattr(service, "_OPS", {"t": 0.0, "v": None})
     monkeypatch.setattr(service, "_EXP_STORE", {"t": 0.0, "v": None})
     monkeypatch.setattr(scheduler, "JOBS", {})
+    monkeypatch.setitem(service._SCHED, "thread", None)   # another test of the same run may have left a finished one
     scheduler.Scheduler()                                 # the real job table; nothing is started
     return service.ops_with_alerts()
 
