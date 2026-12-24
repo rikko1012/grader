@@ -225,7 +225,7 @@
     ['proj', 'Proj', 1, r => r.scout && nn(r.scout.mu) ? num(r.scout.mu, 1) : '–'],
     ['l10', 'Last 10', 1, (r, lg) => { const h = r.hit && r.hit.l10; return h && h.n ? `${h.o} over, ${h.u} under<small>${h.p ? h.p + ' push · ' : ''}${h.n} games${seasons(h, lg)}</small>` : '–'; }],
     ['market', 'Books', 1, r => r.market ? `${pct(r.market.po)} over<small>${pct(r.market.pu)} under · ${S.plural(r.market.n, 'book')}</small>` : '–'],
-    ['edge', 'Edge', 1, r => r.wait ? wait : nn(r.edge) ? `<b class="${r.edge > 0 ? 'vt-up' : ''}">${R.edgeText(r.edge)}</b>${r.gap ? '<small>Far from the books</small>' : ''}` : '–'],
+    ['edge', 'vs books', 1, r => r.wait ? wait : nn(r.edge) ? `<b class="${r.edge > 0 ? 'vt-up' : ''}">${R.edgeText(r.edge)}</b>${r.gap ? '<small>Far from the books</small>' : ''}` : '–'],
     ['conf', 'Confidence', 1, r => r.conf && nn(r.conf.score) ? `<span title="${esc(r.conf.why.join('; '))}">${r.conf.score} of 5</span>` : r.wait ? wait : '–'],
     ['game', 'Game', 0, r => `${esc(r.matchup)}<small>${esc(when(r.start, DAY))}</small>`]];
   const cell = (r, side) => { const c = X.chanceCell(r, side); return c.p === null ? '–' : `<span${c.title ? ` title="${esc(c.title)}"` : ''}${r.lean === side ? ' class="vt-on"' : ''}>${pct(c.p)}</span>`; };
@@ -278,7 +278,7 @@
     }
     /* phones: the heads scroll out of sight, so the order is a choice too */
     const sortBy = () => select('sort', 'Sort by', cons ? [['r10', 'Last 10'], ['r20', 'Last 20'], ['cplayer', 'Player'], ['stat', 'Stat'], ['dir', 'Side'], ['avail', 'Games'], ['game', 'Game']]
-      : [['edge', 'Edge'], ['pick', 'Chance of the pick'], ['over', 'Over'], ['under', 'Under'], ['l10', 'Last 10'], ['market', 'Books'], ['proj', 'Projection'], ['conf', 'Confidence'], ['player', 'Player'], ['stat', 'Stat'], ['line', 'Line'], ['game', 'Game']], st.sort).replace('vt-field', 'vt-field vt-sortby');
+      : [['edge', 'Chance vs the books'], ['pick', 'Chance of the pick'], ['over', 'Over'], ['under', 'Under'], ['l10', 'Last 10'], ['market', 'Books'], ['proj', 'Projection'], ['conf', 'Confidence'], ['player', 'Player'], ['stat', 'Stat'], ['line', 'Line'], ['game', 'Game']], st.sort).replace('vt-field', 'vt-field vt-sortby');
     function frame(v) {
       body.innerHTML = `${kept(v)}<div class="vt-note0"></div><div class="vt-bar"><label class="vt-search"><span class="sc-sr">Player or team</span><input type="search" id="vt-q" data-key="q" autocomplete="off" placeholder="Player or team" value="${esc(st.q)}"></label>
         <button type="button" class="vt-btn vt-fbtn" data-vt="filters" aria-expanded="${open}">Filters</button>${cons ? '' : cmpLink(lg)}</div>
@@ -288,8 +288,8 @@
         <button type="button" class="vt-btn vt-more" data-vt="more" hidden></button>
         <details class="vt-det"><summary>${cons ? 'What each column counts' : 'How to read this sheet'}</summary>${cons ? '<ul><li><b>Line.</b> The PrizePicks standard line. Where there is none, Underdog’s main line.</li><li><b>Last 10 and Last 20.</b> How many of the player’s newest games finished on that side of today’s line. A push counts for neither side.</li><li><b>Who is listed.</b> Players with ten games or more. This is history, not a prediction.</li></ul>'
           : `<ul><li><b>Pick.</b> The side, letter and stake on the board. Goblins, demons and alternates have no letter.</li><li><b>Over and Under.</b> Grader’s chance at that line.</li><li><b>Books.</b> What sportsbook prices say at the same line. They do not list goblins or demons.</li>
-             <li><b>Edge.</b> Grader’s chance minus the books’ chance on the picked side, in points out of 100.</li><li><b>Far from the books.</b> The two are 10 points or more apart.</li><li><b>Last 10.</b> The player’s last ten games against this line.</li>
-             <li><b>Confidence.</b> 1 to 5: higher with a higher chance and edge, lower with few games or an old line.</li></ul>`}</details>`;
+             <li><b>vs books.</b> Grader’s chance minus the books’ chance on the picked side, in points out of 100. Edge on the board is a different number: it counts the payout.</li><li><b>Far from the books.</b> The two are 10 points or more apart.</li><li><b>Last 10.</b> The player’s last ten games against this line.</li>
+             <li><b>Confidence.</b> 1 to 5: higher with a higher chance and a bigger lead over the books, lower with few games or an old line.</li></ul>`}</details>`;
       paint();
     }
     function paint() {

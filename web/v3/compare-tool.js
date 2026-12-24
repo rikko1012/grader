@@ -89,7 +89,7 @@
       const F = [
         ['Pick', r => K.pick(r, true)],
         ['Chance', r => r.shown && r.lean ? `<b>${pct(r.pLean)}</b>${r.shown.basis === 'excl_push' ? '<small>Pushes left out</small>' : ''}` : '–'],
-        ['Edge', r => nn(r.edge) ? `<b class="${r.edge > 0 ? 'vt-up' : ''}">${R.edgeText(r.edge)}</b>${r.gap ? '<small>Far from the books</small>' : ''}` : '–'],
+        ['vs books', r => nn(r.edge) ? `<b class="${r.edge > 0 ? 'vt-up' : ''}">${R.edgeText(r.edge)}</b>${r.gap ? '<small>Far from the books</small>' : ''}` : '–'],
         ['Over', r => r.shown ? pct(r.shown.po) : '–'], ['Under', r => r.shown ? pct(r.shown.pu) : '–'], ['Push', r => r.shown && r.shown.pp > .0005 ? pct(r.shown.pp) : '–'],
         ['Books', r => r.market ? `${pct(r.market.po)} over<small>${pct(r.market.pu)} under · ${S.plural(r.market.n, 'book')}</small>` : '–'],
         ['Projection', r => r.scout && nn(r.scout.mu) ? `<b>${num(r.scout.mu, 1)}</b>${r.scout.iv && nn(r.scout.iv[0]) ? `<small>Usually ${line(r.scout.iv[0])} to ${line(r.scout.iv[1])}</small>` : ''}` : '–'],

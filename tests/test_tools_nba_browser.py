@@ -279,7 +279,7 @@ def test_compare_holds_six_and_takes_back_what_it_dropped(go, size):
     p.locator(".vt-cmplink").click()
     p.wait_for_selector(".vt-side6")
     heads = p.locator(".vt-side6 tbody th").all_inner_texts()
-    for w in ("Pick", "Chance", "Edge", "Over", "Under", "Push", "Books", "Projection", "Last 10", "Last 5", "Confidence", "Game", "Checked", "Rank"):
+    for w in ("Pick", "Chance", "vs books", "Over", "Under", "Push", "Books", "Projection", "Last 10", "Last 5", "Confidence", "Game", "Checked", "Rank"):
         assert w in heads, w
     body = p.locator(".vt-compare").inner_text()
     assert "etter line" in body and "Same game" in body and "The same prop on other books" in body and "Best line" in body
@@ -341,7 +341,7 @@ def test_the_player_page_has_every_part_of_the_old_one(go, size):
     p.wait_for_selector(".vt-hist .vt-b1")
     p.wait_for_function("!document.querySelector('.vt-block .vt-wait')")
     head = p.locator(".vt-body").inner_text()
-    for w in ("Jalen Brunson", "New York Knicks", "San Antonio Spurs", "All props in this game", "Points", "Rebounds", "Assists", "PrizePicks", "Underdog", "Over", "Under", "Projection", "Usually", "Books:", "Edge", "Compare",
+    for w in ("Jalen Brunson", "New York Knicks", "San Antonio Spurs", "All props in this game", "Points", "Rebounds", "Assists", "PrizePicks", "Underdog", "Over", "Under", "Projection", "Usually", "Books:", "the books on this side", "Compare",
               "Last 5", "Last 10", "Last 20", "Season", "Average", "Middle", "Low to high", "Spread", "Games as a table", "Home, away and other splits", "With and without a teammate", "Matchup", "Minutes and role",
               "Injury report since this projection", "Every book on this prop", "Chances at other lines", "What the projection uses", "Every factor for Points", "Where the numbers come from"):
         assert w in head, w
