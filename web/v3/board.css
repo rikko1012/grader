@@ -1233,3 +1233,28 @@ html[data-ui-v3][data-pg-iphone] #u-hub .pg-board-tools{display:none}
 @media (min-width:1101px){
   html[data-ui-v3] #u-hub #hub-board-section #hub-table>tbody#hub-rows>tr[data-record]{content-visibility:auto;contain-intrinsic-size:auto 56px}
 }
+/* launch 2.11: what waits for a signal has an amber dot; what explains a batch is one quiet line under its head */
+html[data-ui-v3] #u-hub #hub-studio-section #hub-studio-sync[data-wait]::before{background:#d98a12}
+html[data-ui-v3] #u-hub #hub-studio-section .h-batch-about{margin:0 0 10px}
+html[data-ui-v3] #u-hub #hub-studio-section .h-batch-about>summary{display:inline-flex;align-items:center;gap:6px;min-height:44px;color:var(--sc-muted);font:500 13.5px/1.3 var(--sc-font);cursor:pointer;list-style:none}
+html[data-ui-v3] #u-hub #hub-studio-section .h-batch-about>summary::-webkit-details-marker{display:none}
+html[data-ui-v3] #u-hub #hub-studio-section .h-batch-about>summary::after{content:"";width:6px;height:6px;margin:-3px 0 0 2px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-batch-about[open]>summary::after{margin-top:3px;transform:rotate(225deg)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-batch-about[open]{margin-bottom:18px}
+/* launch 2.2: a message in the list's place keeps the cards' side margin */
+@media (max-width:1100px){html[data-ui-v3][data-pg-cards] #u-hub #hub-board-section .h-table-wrap>#hub-empty:not(.sc-bd-loading){margin:8px 10px 0!important}}
+html[data-ui-v3] #u-hub #hub-board-section #hub-empty button[aria-disabled=true]{opacity:.6}
+/* launch 2.7: light: the counts in the sport row and the x of a filter chip are read, not guessed */
+html[data-ui-v3] #u-hub #hub-chips .h-chip b{color:var(--sc-muted)}
+html[data-ui-v3][data-theme=light] #u-hub #hub-sports>button span:not(.h-n-wait){color:var(--sc-muted)!important}
+/* launch 2.9: the four questions of the Ask tab are quiet chips; the one blue button is Ask */
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask .h-ask-sugg{gap:8px}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask .h-ask-sugg button{min-height:44px;padding:0 14px;background:var(--sc-s2);color:var(--sc-text);font-weight:500;box-shadow:inset 0 0 0 1px var(--sc-hair)}
+/* launch 2.2, 2.4: the way out of an empty board is a full tap high; so is the button of the line over the list */
+html[data-ui-v3] #u-hub #hub-board-section #hub-empty button{min-height:44px}
+html[data-ui-v3][data-launch~=failed] #u-hub #hub-board-section #hub-sources button{position:relative}
+html[data-ui-v3][data-launch~=failed] #u-hub #hub-board-section #hub-sources button::after{content:"";position:absolute;inset:-8px -6px}
+/* launch 2.2: the line over rows that did not refresh: words left, button right, clear of the first card and as wide as the cards on a phone */
+html[data-ui-v3] #u-hub #hub-board-section #hub-sources p.h-unread{display:flex;flex-wrap:nowrap;align-items:center;justify-content:space-between;gap:12px}
+@media (max-width:1100px){html[data-ui-v3][data-pg-cards] #u-hub #hub-board-section #hub-sources p.h-unread{margin:0 -6px 8px!important}}
+html[data-ui-v3] #u-hub #hub-board-section #hub-sources p.h-unread button{flex:none;white-space:nowrap}

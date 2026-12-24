@@ -71,7 +71,8 @@ def test_v3_slip_studio_my_slip_auto_build_and_tracked(browser, env, monkeypatch
         assert p.locator('.sb-build > details summary').inner_text() == 'How lineups are built'
         cards = p.locator('#hub-generated .h-generated-card')
         assert cards.count() >= 1 and p.locator('#hub-generated .h-batch-head h2').inner_text().endswith('separate slips')
-        market_detail = p.locator('#hub-generated details').filter(has_text='Available markets used for ranking')
+        p.locator('#hub-generated .h-batch-about > summary').click()                            # launch 2.11: what explains a batch is behind one line
+        market_detail = p.locator('#hub-generated details details').filter(has_text='Available markets used for ranking')
         market_detail.locator('summary').click()
         assert 'eligible props' in market_detail.inner_text()
         no_h_scroll(p)
@@ -189,7 +190,7 @@ def test_v3_book_dialog_and_lineup_image_action(browser, env, monkeypatch, theme
         p.wait_for_selector('[role=tab][data-hub=studio-tab][data-id=build][aria-selected=true]')   # an empty slip opens on Auto-build
         p.locator('[role=tab][data-hub=studio-tab][data-id=slip]').click()
         p.wait_for_selector('.sb-band [data-hub=share-card] svg')                            # the hub's own button, in the band
-        assert 'Download lineup image' in p.locator('.sb-band [data-hub=share-card]').inner_text()
+        assert 'Share slip picture' in p.locator('.sb-band [data-hub=share-card]').inner_text()
         p.goto(env.url + '/#/board')
         p.wait_for_selector('#hub-rows tr[data-record]')
         p.locator('#hub-sports [data-id=cs2]').click()

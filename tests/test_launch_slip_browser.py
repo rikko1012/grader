@@ -368,7 +368,7 @@ def test_track_sends_the_picks_on_the_screen(slip):
 
 
 def test_a_ready_slip_looks_the_same_with_and_without_the_change(slip, monkeypatch):
-    """no reason to give and no shared match: the page is the page it was, to the pixel (the minute of the check aside)"""
+    """no reason to give and no shared match: the page is the page it was, to the pixel (the minute of the check and the picture button's new words aside)"""
     shots = {}
     for off in ("", "slip slippic".replace(" ", ",")):
         monkeypatch.setenv("SCOUT_LAUNCH_OFF", off)
@@ -382,7 +382,7 @@ def test_a_ready_slip_looks_the_same_with_and_without_the_change(slip, monkeypat
         p.wait_for_timeout(9000)                                                             # past the notes
         assert ("slippic" in (p.evaluate("document.documentElement.dataset.launch") or "")) is (not off)
         p.add_style_tag(content="*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}")
-        p.evaluate("document.querySelectorAll('#hub-studio-body .u-status p > span').forEach(s => { s.textContent = 'Checked 1:00 PM.'; }); document.activeElement?.blur(); scrollTo(0, 0)")
+        p.evaluate("document.querySelectorAll('#hub-studio-body .u-status p > span').forEach(s => { s.textContent = 'Checked 1:00 PM.'; }); [...document.querySelector('[data-hub=share-card]').childNodes].filter(n => n.nodeType === 3).forEach(n => { n.nodeValue = 'x'; }); document.activeElement?.blur(); scrollTo(0, 0)")
         shots[off] = p.screenshot()
     a, b = shots.values()
     assert a == b

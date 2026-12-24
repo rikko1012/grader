@@ -93,6 +93,7 @@ export function mount(C) {
   }
   const CARD_TABS=[['overview','Overview'],['lines','Lines'],['stats','Stats'],['ask','Ask']];
   const DESKTOP=matchMedia('(min-width:1101px)');
+  const launched=part=>` ${document.documentElement.dataset.launch||''} `.includes(` ${part} `);   /* launch parts that are on (ui_v3.LAUNCH) */
   const V3UI=()=>!!document.documentElement.dataset.uiV3;   /* journey 2026-11-30: the card's Copy link is styled by the v3 shell only */
   /* ui-1209 (workspace_api.ui_1209_features, each part DEFAULT OFF): SCOUT_BOARD_1209 = board quick filters + bump chip;
      SCOUT_AUTOBUILD_1209 = Auto-build leg reads, side counts, dead-end actions and sport line counts. v3 pages only (the live
@@ -778,7 +779,7 @@ export function mount(C) {
       if(s===H.sport&&b?.retry&&b.refreshFailed)return true;
       if(firstOf(s))return b.first.f.counts.lines>0;            /* the tab of lines on screen; its count still waits for the full board */
       /* the sport the member has just opened keeps its place and its light while its lines are on the way (it left the row until they came) */
-      if(s===H.sport&&!b?.at&&!b?.error)return true;
+      if(s===H.sport&&(!b?.at&&!b?.error||keepsEmpty()))return true;
       /* my-sports-1223: their own sport, open, and its board did not come: it is still the one that is open */
       if(s===H.sport&&b?.error&&mySports().includes(s))return true;
       if(!b?.at||b.error)return false;
@@ -1507,6 +1508,9 @@ export function mount(C) {
   }
   // Member app order is local to research and never filters model/pricing inputs.
   function myBooks(rows,r){return H.research?.ordered(rows,r)||rows;}
+  /* launch 2.7: "2 apps" where only pick'em apps are counted, "books" as soon as a sportsbook or an exchange is among them */
+  const APP_IDS=new Set([...PICKEM,'sleeper','dabble','splash','epick','hotstreak','betr','parlayplay']);
+  const placeCount=(n,ids)=>{const s=new Set(ids);return `${n} ${n===s.size&&[...s].every(id=>APP_IDS.has(String(id).split(':').pop().toLowerCase()))?'apps':'books'}`;};
   function compareCell(r) {
     if(r.exchange_only)return '<button class="h-compare" data-hub="books" data-id="'+esc(key(r))+'"><b>Quote</b><small>View details</small></button>';
     const all=myBooks(C.siblings(r),r), others=all.filter(x=>key(x)!==key(r));
@@ -1514,7 +1518,7 @@ export function mount(C) {
     let main, sub, full;
     if(!others.length) { const only=otherAppLists(r)?'':' only'; main=`${BOOK_SHORT[r.offer.platform]||r.offer.platform_label}${only}`; sub=priceSummary(r); full=`${r.offer.platform_label}${only} · ${sub}`; }
     else {
-      main=lines.length>1?`${lines.length} lines`:`${books.size} books`;
+      main=lines.length>1?`${lines.length} lines`:placeCount(books.size,books);
       sub=lines.length>1?`${lines[0]}–${lines[lines.length-1]}`:`at ${lines[0]}`;
       full=`${main} · ${sub} · `+others.map(x=>`${x.offer.platform_label} ${x.offer.line}${x.market.line_type!=='standard'?' '+C.lineLabel(x):''}`).join(' · ');
     }
@@ -1522,13 +1526,13 @@ export function mount(C) {
        which they contain (lowest line for the Over, highest for the Under); the count names every book that lists the prop */
     const b=bestOf(r);
     if(b&&(b.over||b.under)){
-      if(b.n>books.size)main=`${b.n} books`;
+      if(b.n>books.size)main=placeCount(b.n,(b.bk||[]).map(x=>x[2]));
       const best=['over','under'].filter(sd=>b[sd]), y=R.me?.features?.card_lines===true&&b[r.scout.side], up=y&&(r.scout.side==='over'?y.line<r.offer.line:y.line>r.offer.line);   /* bl-1222: another book's easier line for Grader's side, printed on a phone too */
       full=best.map(sd=>bestSay(b[sd],sd)).join(' · ')+' · '+full;
       return `<button class="h-compare h-compare-best${different(r)?' differ':''}" data-hub="books" data-id="${esc(key(r))}" title="${esc(full)}" aria-label="Compare books and lines for ${esc(r.player.name)}: ${esc(full)}"><b${up?` data-better="${esc(y.label+' '+y.line)}"`:''}>${esc(main)}</b>${best.map(sd=>`<small class="h-best h-best-${sd}">${esc(bestText(b[sd],sd))}</small>`).join('')}</button>`;
     }
     const every=R.me?.features?.card_lines===true?Math.max(b?.n||0,r.extra?.books||0):0;   /* one count on the row, the card and its Lines block */
-    if(every>books.size){main=`${every} books`;full=`${main} · ${full}`;}
+    if(every>books.size){main=placeCount(every,(b?.bk||[]).map(x=>x[2]));full=`${main} · ${full}`;}
     return `<button class="h-compare${different(r)?' differ':''}" data-hub="books" data-id="${esc(key(r))}" title="${esc(full)}" aria-label="Compare books and lines for ${esc(r.player.name)}: ${esc(full)}"><b>${esc(main)}</b><small>${esc(sub)}</small></button>`;
   }
   /* owner 2026-11-08 ("i dont see players roles"): the row's second line opens with the player's role, the same text as the card's
@@ -1675,7 +1679,7 @@ export function mount(C) {
         `${opp} allow ${a.rate.toFixed(1)} ${r.market.stat_label} per player a ${a.unit}${to}: ${nth(n)} ${most?'most':'fewest'} of ${a.total} teams, average ${a.mean.toFixed(1)}`));
     }
     if(m&&m.total>3)out.push(figure('In match',`<b>#${m.rank}<i> of ${m.total}</i></b>`,'',`Number ${m.rank} of ${m.total} players listed in this match for this stat, by ${m.basis}${m.share!=null?`; ${m.share}% of the team’s listed total`:''}`));
-    if(num(f?.win)&&!sub){const tm=r.player.team_abbr&&r.player.team_abbr.length<6?r.player.team_abbr:'';out.push(figure(tm?esc(tm)+' win':'Team win',`<b>${pct(f.win)}</b>`,'',`${r.player.team} to win: ${pct(f.win)}, from the match odds`));}
+    if(num(f?.win)&&!sub){const t=String(r.player.team||''), tm=/^[A-Z]{2,4}$/.test(t)?t:r.player.team_abbr&&r.player.team_abbr.length<6?r.player.team_abbr:'';   /* the name the card's own line has (NYK, not ESPN's NY) */out.push(figure(tm?esc(tm)+' win':'Team win',`<b>${pct(f.win)}</b>`,'',`${r.player.team} to win: ${pct(f.win)}, from the match odds`));}
     if(hasRun(f))out.push(figure('Run',`<b>${f.streak} ${runText(f.run)}</b>`,'','The last results in a row on one side of this line'));
     return out;
   }
@@ -1704,8 +1708,8 @@ export function mount(C) {
       return `<span class="pc-b${mineAt(x)?' is-own':''}${top(x)?' is-best':''}">${logo}${mineAt(x)||!logo?`<i class="pc-nologo">${esc(x.label)}</i>`:''}${x.line!==L?`<i class="pc-ln">${esc(x.line)}</i>`:''}${px?`<em>${esc(px)}</em>`:''}${top(x)?`<i class="pc-mark">${markOf(x,short)}</i>`:''}</span>`;};
     const wideOf=(x,short)=>[x.line!==L?String(x.line):'',short?'':priceOf(x),markOf(x,short)].filter(Boolean).reduce((s,t)=>s+5+emOf(t)*12.5,logoOf(x)?18:emOf(x.label)*12.5);
     const quote=r.comparison_only||r.exchange_only?`<span class="pc-b">${H.research?.bookLogo?.(own)||`<i class="pc-nologo">${esc(BOOK_SHORT[own]||r.offer.platform_label)}</i>`}${bookPriceSummary(r)}</span>`:'';
-    const n=Math.max(/^(\d+) books?$/.exec(count)?.[1]||0,new Set(list.map(x=>x.book)).size), read=age(r.offer.seen_at).replace(' ago','').replace('Just now','now').replace('Time unavailable','');
-    const say=[n>1?n+' books':quote||H.research?.bookLogo?.(own)?r.offer.platform_label:'',read].filter(Boolean).join(' · ');
+    const n=Math.max(/^(\d+) (?:books?|apps)$/.exec(count)?.[1]||0,new Set(list.map(x=>x.book)).size), read=age(r.offer.seen_at).replace(' ago','').replace('Just now','now').replace('Time unavailable','');
+    const say=[n>1?placeCount(n,list.map(x=>x.book)):quote||H.research?.bookLogo?.(own)?r.offer.platform_label:'',read].filter(Boolean).join(' · ');
     const said=()=>{if(!ageCut||!read)return esc(say);ageCut.push(read);return esc(say.slice(0,-read.length))+AGE_CUT;};      /* the age alone never makes the card again (rowPart); its width still decides below what fits */
     if(quote)return `${tag}<span class="pc-list">${quote}</span><strong>${said()}</strong></button>`;
     /* what fits, in this order: this row's app, the best one, the count with the time of the last read, further books */
@@ -1911,8 +1915,8 @@ export function mount(C) {
   /* the one text: what is delayed, since when, and what it means for the lines on screen (definite facts, no status word). A feed the
      server holds back is out of Auto-build too (slip_quality.exclusion reads the same feed state); a board read that failed on this
      page hides that sport's lines here only (Auto-build pools from the server's own board), so its sentence names the board only. */
-  function sourcesText(sports) {
-    const out=sourceDelays(sports);
+  function sourcesText(sports,lateOnly=false) {
+    const out=sourceDelays(sports).filter(x=>!lateOnly||!x.read);
     if(!out.length)return '';
     const one=out.length===1&&out[0].n===1, reads=out.filter(x=>x.read).length;
     const why=!reads?`${one?'Its':'Their'} lines stay off the board and out of Auto-build until ${one?'it updates':'they update'}.`
@@ -1926,7 +1930,20 @@ export function mount(C) {
     }
     return `<b>Source updates:</b> <span class="h-src-items">${out.map(x=>esc(x.text)).join('; ')}.</span> <span class="h-src-why">${why} Slip legs are rechecked before tracking.</span>`;
   }
-  function sourcesHtml() {
+  /* launch 2.2: a board that did not load is one calm message with one button. With no line on screen the empty card says it; with lines on
+     screen this line does. Slips says nothing about it: a slip has its own check. Books whose prices are late keep their own words. */
+  const joined=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1];
+  const unread=()=>visibleSports().filter(s=>{const b=R.boards[s];return !!b&&(b.at||b.early)&&(b.error||b.refreshFailed);});
+  const unreadName=on=>H.sport==='all'&&on.length>2&&on.length===visibleSports().length?'The board':esc(joined(on.map(s=>SPORTS[s]||s)));
+  const againButton=()=>`<button data-hub="refresh"${H.askedAgain?' aria-disabled="true"':''}>${H.askedAgain?'Trying…':'Try again'}</button>`;
+  const failCard=on=>`<b class="h-empty-title" role="status" data-failed>${unreadName(on)} did not load</b>${againButton()}`;
+  function sourcesHtml(told=false) {
+    if(launched('failed')){
+      const late=sourcesText(visibleSports(),true), on=told?[]:unread();
+      const seen=on.filter(s=>{const b=R.boards[s];return !b.error&&[...(b.first||b).recs.values()].some(r=>!unavailableReason(r));});
+      const gone=on.filter(s=>!seen.includes(s)), say=[gone.length?`<b>${unreadName(gone)} did not load.</b>`:'',seen.length?`<b>${unreadName(seen)} did not refresh.</b> You see the last lines we have.`:''].filter(Boolean).join(' ');
+      return late||say?`<p${say&&!late?' class="h-unread"':''}>${say&&!late?`<span>${say}</span>`:[say,late].filter(Boolean).join(' ')} ${on.length?againButton():'<button data-hub="refresh">Refresh</button>'}</p>`:'';
+    }
     const t=sourcesText(visibleSports());
     return t?`<p>${t} <button data-hub="refresh">Refresh</button></p>`:'';
   }
@@ -1937,7 +1954,7 @@ export function mount(C) {
     if(!box){box=document.createElement('div');box.id='hub-studio-sources';box.className='h-sources';box.setAttribute('role','status');}
     const tabs=sec.querySelector('.h-studio-tabs');
     if(tabs&&box.nextElementSibling!==tabs)tabs.before(box);else if(!tabs&&!box.parentNode)sec.prepend(box);
-    const t=sourcesText(allowed().filter(s=>R.boards[s]?.at)), html=t?`<p>${t}</p>`:'';
+    const t=sourcesText(allowed().filter(s=>R.boards[s]?.at),launched('failed')), html=t?`<p>${t}</p>`:'';
     if(box.innerHTML!==html)box.innerHTML=html;
   }
   setTimeout(()=>{   /* after the hub's markup is in: repaint when Slips opens and after each Auto-build run (it re-reads the boards) */
@@ -2002,6 +2019,8 @@ export function mount(C) {
     if(hidden)return `<b class="h-empty-title">${hidden.toLocaleString()} ${hidden===1?'line':'lines'} hidden by ${only?`your search “${esc(q)}”`:q?'your search and filters':'filters'}</b><button data-hub="clear-filters">${only?'Clear search':'Clear filters'}</button>`;
     /* books-3: a book read ok with nothing on this tab says so, with the way back to every book */
     if(isExtra(H.book))return `<b class="h-empty-title">${noLinesText()}</b><button data-hub="book" data-id="all">Show all books</button>`;
+    if(launched('failed')){const on=unread();if(on.length)return failCard(on);}
+    if(emptySport())return emptySportHtml();
     if(H.sport!=='all'&&R.boards[H.sport]?.retry&&R.boards[H.sport]?.refreshFailed)
       return '<b class="h-empty-title" role="status">Reconnecting to '+esc(SPORTS[H.sport])+'</b><button data-hub="refresh">Retry now</button>';
     const read=visibleSports().filter(s=>R.boards[s]?.at);
@@ -2036,7 +2055,7 @@ export function mount(C) {
     if(!isOpen()||H.section!=='board') return;
     if(!H.loading&&H.sport!=='all'&&R.boards[H.sport]?.at&&!R.boards[H.sport].error&&!R.boards[H.sport].refreshFailed&&
        !(slateHints.get(H.sport)?.at>R.boards[H.sport].at&&slateHints.get(H.sport).books.length)&&
-       !isExtra(H.book)&&!isExchange(H.book)&&!someOpen(R.boards[H.sport].recs)){
+       !isExtra(H.book)&&!isExchange(H.book)&&!keepsEmpty()&&!someOpen(R.boards[H.sport].recs)){
       /* my-sports-1223: the page opened on the member's first sport and it has no lines today: their next one */
       const next=H.mySport===H.sport&&!H.detail&&!H.pendingOpen?mySports().slice(mySports().indexOf(H.sport)+1).find(s=>allowed().includes(s)&&!noLines(s)):null;
       if(next){openMine(next);return;}
@@ -2083,7 +2102,9 @@ export function mount(C) {
     $('hub-clear').hidden=!activeFilters()&&(H.book==='all'||QOL())&&!H.q&&!H.research?.active();
     setHtml($('hub-chips'),filterChips());
     try{quick1209();}catch(e){/* the toolbar keeps its own controls */}
-    if(!H.loading){const src=sourcesHtml();if($('hub-sources').innerHTML!==src)$('hub-sources').innerHTML=src;try{paintStudioSources();}catch(e){/* Slips keeps its own content */}}
+    /* an automatic try does not take the message away and put it back: it stays until lines or an answer come */
+    const failing=launched('failed')&&!list.length&&!isExtra(H.book)&&unread().length===visibleSports().length, blank=list.length||H.loading&&!failing?'':emptyReasons(), told=blank.includes('data-failed')&&H.view!=='games'&&(!H.research?.pane||H.research.pane()==='board');
+    if(!H.loading||told){const src=sourcesHtml(told);if($('hub-sources').innerHTML!==src)$('hub-sources').innerHTML=src;try{paintStudioSources();}catch(e){/* Slips keeps its own content */}}
     /* lc-1 (SCOUT_LETTER_CONTAINMENT, off unless the owner turns it on): one plain-fact banner per visible sport whose letters
        the server holds; those rows read Lean Over/Under with the chance, no letter, 0U */
     const heldSports=[...new Set(list.filter(r=>firstOf(r.sport)?firstOf(r.sport).f.counts.held:r.scout.letter_held).map(r=>r.sport))];
@@ -2103,7 +2124,7 @@ export function mount(C) {
       empty.hidden=true;
       setHtml(empty,'');
     }else{
-      setHtml(empty,H.loading?'Loading the available boards…':emptyReasons());
+      setHtml(empty,blank||'Loading the available boards…');
       empty.hidden=false;
     }
     if(nx)$('hub-pagination').innerHTML=games||!nx.n?'':`<span>${H.page*nx.size+1}–${Math.min((H.page+1)*nx.size,nx.n)} of ${nx.n.toLocaleString()} ${nx.word}</span><button data-hub="page" data-id="-1" ${H.page===0?'disabled':''}>Previous</button><button data-hub="page" data-id="1" ${H.page===nx.pages-1?'disabled':''}>Next</button>`;
@@ -2182,11 +2203,23 @@ export function mount(C) {
     box.hidden=!items.length;
   }
   /* my-sports-1223 */
+  /* launch 2.4: a sport the member asked for, by its tab or by an address, stays the open one when it has no lines, and says so. A page that
+     opened plainly on some sport goes on to the next of theirs, or to All, as before. The next start is one the board itself holds. */
+  let askedSport=null;
+  const keepsEmpty=()=>launched('empty')&&H.sport!=='all'&&H.sport===askedSport;
+  const emptySport=()=>{const b=R.boards[H.sport];return keepsEmpty()&&!!b?.at&&!b.error&&!someOpen(b.recs);};
+  function emptySportHtml(){
+    const name=esc(SPORTS[H.sport]||H.sport), now=C.serverNow(), day=t=>new Date(t).toDateString();
+    let next=Infinity;for(const r of R.boards[H.sport].recs.values()){const t=Date.parse(r.event.start_utc);if(t>now&&t<next)next=t;}
+    const d=new Date(next), clock=()=>d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+    const at=next===Infinity?'':(day(next)===day(now)?'today':day(next)===day(now+86400000)?'tomorrow':d.toLocaleDateString([],next-now<6*86400000?{weekday:'long'}:{month:'short',day:'numeric'}))+' '+clock();
+    return `<b class="h-empty-title" role="status">No ${name} lines right now</b>${at?`<span class="q-empty-note">Next ${name} games: ${esc(at)}</span>`:''}<button data-hub="sport" data-id="all">Show all sports</button>`;
+  }
   const noLines=s=>{const b=R.boards[s],h=slateHints.get(s);
     if(h&&Date.now()-h.at<120000&&h.at>(b?.at||0))return !h.books.length;
     return !!b?.at&&!b.error&&!b.refreshFailed&&!b.busy&&!someOpen(b.recs);};
   function openMine(s){
-    H.mySport=s;
+    H.mySport=s;askedSport=null;
     Object.assign(H,{sport:s,stat:'all',league:'all',game:'all',page:0});
     if(/^#\/board(?:\?sport=[a-z0-9]*)?$/.test(location.hash)||!location.hash){history.replaceState(history.state,'','#/board?sport='+s);H.routeHash=location.pathname+location.hash;}
     firstOpen();void load(false);
@@ -2410,7 +2443,7 @@ export function mount(C) {
     $('hub-tab-slip').setAttribute('aria-label',`Slip, ${n} ${n==='1'?'pick':'picks'}`);
     // owner 2026-11-05 (structure review): the slip column keeps its width when empty, so a first add never squeezes the board
     $('u-hub').classList.toggle('h-slip-empty',empty);
-    setText($('hub-save-status'),empty?'':T.saveFail?'Waiting to sync':T.pending||T.saving?'Saving…':'Saved to your account');
+    setText($('hub-save-status'),empty?'':T.saveFail||launched('slip')&&navigator.onLine===false?'Waiting to sync':T.pending||T.saving?'Saving…':'Saved to your account');
     /* speed-1222: a board row shows the slip only as "On slip" (C.onSlip): the picks on it changed -> the board is painted now, as
        before; the same picks (a save finishing, a recheck) -> the one queued repaint */
     if(slipKeys()!==boardShown.slip)paintBoard();else paintBoardSoon();
@@ -2614,6 +2647,7 @@ export function mount(C) {
       await Promise.allSettled(tasks);
     }finally{
       setBoardBusy();
+      if(!H.loading)H.askedAgain=false;
     }
     H.lastLoad=Date.now();
     const changed=collectBoards(), unchanged=reuse&&!changed;
@@ -3700,15 +3734,18 @@ export function mount(C) {
   /* seq: one number per question; a reply whose seq is no longer current is dropped (bug sweep 2026-11-06 #13: switching side or line
      mid-question left busy=true for good and the Genie said 'Checking…' on every line until a reload) */
   const G={key:null,q:'',busy:false,ans:null,err:null,quota:null,seq:0};
+  const plainSay=x=>String(x).replace(/That wish is outside my lamp\.\s*/,'').replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu,'').trim();
+  const phoneSheet=()=>launched('share')&&typeof navigator.share==='function'&&matchMedia('(pointer: coarse)').matches;
   const SUGGEST=['What is the projection?','How often did this line hit?','What is the head-to-head?','Is there a better line elsewhere?'];
   function askHtml(r) {
     const side=H.histSide, k=key(r)+'|'+r.offer.revision+'|'+side;
     if(G.key!==k){Object.assign(G,{key:k,ans:null,err:null,busy:false});G.seq++;}
     const genie=R.me.features?.genie===true, s=r.scout, t=hltvOnly(r)?windowTally(r,(H.detailDoc?.history?.series||[]).filter(g=>num(g.value)),10):C.tallies(r).l10, other=C.siblings(r).filter(x=>x.offer.platform!==r.offer.platform), chance=C.printedChanceOf(r,side), xs=r.scout.shown&&C.chanceNote(r)?r.scout.shown:null;
     // SCOUT_\u{1F9DE}_PERSONA (features.genie_persona): a light genie voice in the intro and the answer opener; the checked sentences are unchanged
-    const persona=genie&&R.me.features?.genie_persona===true;
-    const out=G.busy?'<p class="h-detail-loading">Checking this line’s saved numbers…</p>':G.err?`<p>${esc(G.err)}</p>`:G.ans?(persona&&G.intro?`<p class="h-genie-intro">${esc(G.intro)}</p>`:'')+G.ans.map(x=>`<p>${esc(x)}</p>`).join(''):'';
-    const form=genie?`${persona?`<p class="h-genie-intro">\u{1F9DE} Ask the Genie. I grant answers from this line's saved Grader data only, never a made-up stat.</p>`:''}<form class="h-ask" id="hub-ask" novalidate><label for="hub-ask-q">${persona?'Make a wish about this line':'Ask about this line'}</label><div class="h-ask-row"><input id="hub-ask-q" type="text" maxlength="300" autocomplete="off" value="${esc(G.q)}"><button type="submit"${G.busy?' aria-disabled="true"':''}>${G.busy?'Checking…':'Ask'}</button></div>
+    /* launch 2.9: the plain voice of the rest of the app. The checked sentences are the same; only the picture and the talk of wishes stay out */
+    const plain=launched('ask'), persona=genie&&!plain&&R.me.features?.genie_persona===true;
+    const out=G.busy?'<p class="h-detail-loading">Checking this line’s saved numbers…</p>':G.err?`<p>${esc(G.err)}</p>`:G.ans?(persona&&G.intro?`<p class="h-genie-intro">${esc(G.intro)}</p>`:'')+G.ans.map(x=>`<p>${esc(plain?plainSay(x):x)}</p>`).join(''):'';
+    const form=genie?`${persona?`<p class="h-genie-intro">\u{1F9DE} Ask the Genie. I grant answers from this line's saved Grader data only, never a made-up stat.</p>`:''}<form class="h-ask" id="hub-ask" novalidate>${plain?'':`<label for="hub-ask-q">${persona?'Make a wish about this line':'Ask about this line'}</label>`}<div class="h-ask-row"><input id="hub-ask-q" type="text" maxlength="300" autocomplete="off"${plain?' placeholder="Ask about this line" aria-label="Ask about this line"':''} value="${esc(G.q)}"><button type="submit"${G.busy?' aria-disabled="true"':''}>${G.busy?'Checking…':'Ask'}</button></div>
       <div class="h-ask-sugg" role="group" aria-label="Suggested questions">${SUGGEST.map(x=>`<button type="button" data-hub="genie-ask" data-id="${esc(x)}"${G.busy?' aria-disabled="true"':''}>${esc(x)}</button>`).join('')}</div>
       <div class="h-ask-out" id="hub-ask-out" role="status" aria-live="polite">${out}</div>${G.quota?`<p class="h-history-note">${Number(G.quota.remaining_questions)} of ${Number(G.quota.questions_limit)} questions left today.</p>`:''}</form>`:'';
     return `${form}<details class="h-guide"${genie?'':' open'}><summary>Grader evidence guide</summary><p class="h-history-note">Answers use this offer's saved forecast and research data only.</p>
@@ -3732,8 +3769,8 @@ export function mount(C) {
       if(G.seq!==tok)return;
       const c=e.status||0;
       if(c===429&&e.doc?.quota)G.quota=e.doc.quota;
-      G.err=c===429?(e.doc?.error==='daily_limit_reached'?(R.me.features?.genie_persona?"\u{1F9DE} Your wishes are spent for today. They reset at midnight UTC.":"You have used today's questions. They reset at midnight UTC."):'Too many questions in a minute. Try again shortly.')
-        :c===409?'This line changed. Reopen it to ask about the current offer.':c===413?'Keep the question under 300 characters.':'The Genie is unavailable right now.';
+      G.err=c===429?(e.doc?.error==='daily_limit_reached'?(R.me.features?.genie_persona&&!launched('ask')?"\u{1F9DE} Your wishes are spent for today. They reset at midnight UTC.":"You have used today's questions. They reset at midnight UTC."):'Too many questions in a minute. Try again shortly.')
+        :c===409?'This line changed. Reopen it to ask about the current offer.':c===413?'Keep the question under 300 characters.':launched('ask')?'Answers are not available right now. Try again.':'The Genie is unavailable right now.';
     } finally {if(G.seq===tok){G.busy=false;paintBody();}}
   }
   function tabHtml(r) {
@@ -3773,7 +3810,7 @@ export function mount(C) {
   /* cardswitch-1223: the card's parts, written once: a new card is built from them, the open card is patched with them */
   const cardHeadHtml=(r,watched)=>`<header class="h-card-head"><button class="h-back" data-hub="card-close" aria-label="Back to the board"><span aria-hidden="true">←</span> Back</button>
         ${faceOf(r,48)}<div class="h-card-id"><h3 id="hub-card-title" tabindex="-1">${esc(r.player.name)} <span>${esc(r.market.stat_label)} · ${esc(r.market.period_label)}</span></h3><p>${cardRole(r)?`<i class="h-role">${esc(cardRole(r))}</i>`:''}${esc(cardMatch(r))}${compOf(r)?`${cardMatch(r)?' · ':''}${esc(compOf(r))}`:''}${cardMatch(r)||compOf(r)?' · ':''}${esc(when(r.event.start_utc))} ${countdownHtml(r)}${r.offer.moved_from!=null?` · moved from ${esc(r.offer.moved_from)}`:''}</p></div>
-        ${V3UI()?`<button class="h-share" data-hub="copy-link" data-id="${esc(key(r))}" aria-label="Copy a link to ${esc(r.player.name)} ${esc(r.market.stat_label)} ${esc(r.market.period_label)}" title="Copy link"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8.5 11.5a3 3 0 004.2 0l2.6-2.6a3 3 0 00-4.2-4.2l-1 1M11.5 8.5a3 3 0 00-4.2 0l-2.6 2.6a3 3 0 004.2 4.2l1-1"/></svg></button>`:''}
+        ${V3UI()?`<button class="h-share" data-hub="copy-link" data-id="${esc(key(r))}" aria-label="${phoneSheet()?'Share':'Copy a link to'} ${esc(r.player.name)} ${esc(r.market.stat_label)} ${esc(r.market.period_label)}" title="${phoneSheet()?'Share':'Copy link'}"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8.5 11.5a3 3 0 004.2 0l2.6-2.6a3 3 0 00-4.2-4.2l-1 1M11.5 8.5a3 3 0 00-4.2 0l-2.6 2.6a3 3 0 004.2 4.2l1-1"/></svg></button>`:''}
         <button class="h-star" data-hub="watch" data-id="${esc(key(r))}" aria-label="Watch ${esc(r.player.name)}" aria-pressed="${watched}">${watched?'★':'☆'}</button></header>`;
   const marketsHtml=(list,r)=>list.length>1?`<nav class="h-player-markets" aria-label="Player markets">${list.map(x=>`<button data-hub="player-market" data-id="${esc(key(x))}" aria-pressed="${x.market.stat===r.market.stat&&x.market.period===r.market.period&&Number(x.offer.line)===Number(r.offer.line)}">${esc(x.market.stat_label)} <b>${esc(x.offer.line)}</b><small>${esc(x.market.period_label)}</small></button>`).join('')}</nav>`:'';
   /* cardswitch-1223 (SCOUT_CARD_SWITCH): the open card of one player at one match stays one card. A prop, line, map, side or price
@@ -3960,8 +3997,16 @@ export function mount(C) {
     if(u)box.querySelector(`[data-u="${CSS.escape(u)}"]${id==null?'':`[data-id="${CSS.escape(id)}"]`}`)?.focus({preventScroll:true});
     if($('hub-slip-history'))$('hub-slip-history').innerHTML=C.picksTab();
     $('hub-studio-tab-n').textContent=String(T.legs.length);
-    $('hub-studio-sync').textContent=T.saveFail?'Sync failed. Your changes are saved on this device.':T.pending||T.saving?'Saving your changes…':'Saved to your account · available on your other devices';
+    paintSync();
   }
+  /* launch 2.11: without a signal nothing reaches the account, so the line does not say it did; its dot is amber while something waits */
+  function paintSync() {
+    const el=$('hub-studio-sync');if(!el)return;
+    const offline=launched('slip')&&navigator.onLine===false;
+    setText(el,offline?`Saved on this ${matchMedia('(max-width: 700px)').matches?'phone':'device'} · syncs when you are back online`:T.saveFail?'Sync failed. Your changes are saved on this device.':T.pending||T.saving?'Saving your changes…':'Saved to your account · available on your other devices');
+    if(launched('slip'))el.toggleAttribute('data-wait',offline||!!T.saveFail);
+  }
+  for(const k of ['online','offline'])window.addEventListener(k,paintSync);
   function generationOptions(sports){
     return Object.assign({platform:$('hub-generation-book').value,count:Number($('hub-generation-slips').value),size:Number($('hub-generation-count').value),entryType:$('hub-generation-type').value,
         mix:$('hub-generation-mix').value,games:$('hub-generation-games').value,noRepeatProps:$('hub-generation-repeats').value!=='allow',noRepeatPlayers:$('hub-generation-repeats').value==='players',lines:$('hub-generation-lines').value,
@@ -4262,7 +4307,7 @@ export function mount(C) {
     try{paintGenCounts();}catch(e){/* the sport boxes keep their names */}
     clearTimeout(H.batchTimer);
     /* a repaint (the status timer, a recheck answer) keeps keyboard focus on the same control when it is still there */
-    const fa=document.activeElement, keep=fa&&box.contains(fa)&&fa.dataset?.hub?`[data-hub="${fa.dataset.hub}"]${fa.dataset.id!=null?`[data-id="${fa.dataset.id}"]`:''}`:'';
+    const fa=document.activeElement, keep=fa&&box.contains(fa)&&fa.dataset?.hub?`[data-hub="${fa.dataset.hub}"]${fa.dataset.id!=null?`[data-id="${fa.dataset.id}"]`:''}`:fa&&box.contains(fa)&&fa.matches('.h-batch-about>summary')?'.h-batch-about>summary':'';
     const refocus=()=>{if(!keep)return;const el=box.querySelector(keep);if(el&&!el.disabled)el.focus({preventScroll:true});};
     const b=H.batch, slips=b?.slips||[];
     if(!slips.length){box.innerHTML=b?.unreadable?'<div class="h-empty"><h3>An earlier batch could not be read</h3><p>Its slips were saved in an older format. Generate a fresh batch for current lines; your slip stays separate.</p><div class="h-empty-acts"><button data-hub="fresh-batch">Generate a fresh batch</button></div></div>'
@@ -4279,14 +4324,19 @@ export function mount(C) {
     const fresh='<button class="h-fresh" data-hub="fresh-batch">Generate a fresh batch</button>';
     const fold=st.state==='historical';
     if(fold&&!box.dataset.oldToggle){box.dataset.oldToggle='1';box.addEventListener('toggle',e=>{if(e.target.classList?.contains('h-batch-old'))H.batchOldOpen=e.target.open;},true);}
+    /* launch 2.11: the slips come first. What the member must act on (lines that changed, a run that did not finish, fewer slips than asked)
+       stays in the open; everything that explains the batch stands behind one quiet line */
+    const calm=launched('slip'), missing=slips.length<(b.options?.count||0), quietStatus=calm&&!old&&!H.genFailed&&!b.unreadable&&!b.said;
+    if(calm&&!box.dataset.aboutToggle){box.dataset.aboutToggle='1';box.addEventListener('toggle',e=>{if(e.target.isConnected&&e.target.classList?.contains('h-batch-about'))H.batchAbout=e.target.open;},true);}
     const statusHtml=`<div class="h-batch-status" data-state="${st.state}" role="status"><p>${H.genFailed?'<b>The latest Generate did not finish.</b> These are your earlier slips. ':''}${esc(batchWhy(st,b))}${old?` Chances, payouts and expected returns below are the values at generation (${genAt}), not current values.`:''}${b.unreadable?` ${b.unreadable} earlier ${b.unreadable===1?'slip':'slips'} could not be read.`:''}</p>${old?fresh:''}</div>`;
     box.innerHTML=(fold?statusHtml+`<details class="h-batch-old"${H.batchOldOpen?' open':''}><summary><b>Earlier batch</b> · ${slips.length} ${slips.length===1?'slip':'slips'} · generated ${genAt} · every game has started</summary>`:'')+`<header class="h-batch-head"><div><span class="h-eyebrow">GENERATED LINEUPS</span><h2>${slips.length} separate ${slips.length===1?'slip':'slips'}</h2><p><span class="h-batch-state" data-state="${st.state}">${BATCH_STATE[st.state]}</span> · generated ${genAt} · ${H.batchSaved?'Saved to your account':'Not yet saved across devices'}${b.options?.mode?' · '+esc(bmTitle(b.options)):''}${b.options?.noRepeatPlayers?' · No repeat players':b.options?.noRepeatProps?' · No repeat props':''}${{no_goblins:' · No goblins',one_goblin:' · At most 1 goblin',standard:' · No goblins or demons'}[b.options?.lines]||''}${b.options?.awpHs==='out'&&(b.options?.sports||[]).includes('cs2')?' · No AWPer headshots':''}${statsText(b)}</p></div>${!H.batchSaved?'<button data-hub="save-batch">Retry save</button>':''}</header>`
-      +(fold?'':statusHtml)
+      +(fold||quietStatus?'':statusHtml)
+      +(calm?`<details class="h-batch-about"${H.batchAbout?' open':''}><summary>About this batch</summary>${quietStatus?statusHtml:''}`:'')
       /* one sentence that agrees with the picks under it: they print the board's stakes, or none of them has one. After a reload the boards
          may not be read yet: then the picks print no stake and the sentence claims none */
       +(slips.some(s=>s.decision?.kind==='research')?`<p class="h-history-note">${slips.some(s=>s.legs.some(l=>readRow(l,legWh(l))?.scout.units>0))?'Each stake is for that pick, not for the whole slip. Check the final payout in your app.':slips.some(s=>s.legs.some(l=>!R.boards[l.sport]?.at))?'Check the final payout in your app.':'Research drafts \u00b7 0U. Check the final payout in your app. No stake is recommended.'}</p>`:'')
-      +exposureHtml(b)+eligibilityHtml(b,b.options||{},slips.length<(b.options?.count||0))
-      +`<p class="h-batch-note">${b.options?.source==='ev'?'Built from positive-EV book-priced legs using the selected entry rules. The chance beside each leg remains Grader’s published chance, not the book estimate. Every slip is rechecked when opened.':['corr','game'].includes(b.options?.mode)?'Each pick shows the model estimate. Same-game picks that move together do not make any single pick likelier, so these slips show no all-hit chance. Slips that share a game or a player can lose together.':'Each pick shows the model estimate. Ranking also uses settled results where available. The all-hit estimate assumes different matches are independent and counts a push as no win.'+(slips.some(s=>num(s.all_hit)&&s.legs.some(l=>l.gen?.research&&(l.gen.no_record||/^No settled record/.test(l.gen.record||''))))?' A pick with no settled record yet counts closer to 50% in it.':'')+' Slips that share a player can lose together.'}</p>${b.pool?.markets?.length?`<details class="h-batch-note"><summary>Available markets used for ranking</summary><p>${b.pool.markets.map(m=>`${esc(SPORTS[m.sport]||m.sport)} · ${esc(m.label)}: ${esc(m.legs)} eligible props`).join(" · ")}</p><p>We compare combinations that fit your rules. Several picks can come from the same market.</p></details>`:""}<div class="h-batch-grid">${slips.map((s,i)=>{
+      +exposureHtml(b)+(calm&&missing?'':eligibilityHtml(b,b.options||{},missing))
+      +`<p class="h-batch-note">${b.options?.source==='ev'?'Built from positive-EV book-priced legs using the selected entry rules. The chance beside each leg remains Grader’s published chance, not the book estimate. Every slip is rechecked when opened.':['corr','game'].includes(b.options?.mode)?'Each pick shows the model estimate. Same-game picks that move together do not make any single pick likelier, so these slips show no all-hit chance. Slips that share a game or a player can lose together.':'Each pick shows the model estimate. Ranking also uses settled results where available. The all-hit estimate assumes different matches are independent and counts a push as no win.'+(slips.some(s=>num(s.all_hit)&&s.legs.some(l=>l.gen?.research&&(l.gen.no_record||/^No settled record/.test(l.gen.record||''))))?' A pick with no settled record yet counts closer to 50% in it.':'')+' Slips that share a player can lose together.'}</p>${b.pool?.markets?.length?`<details class="h-batch-note"><summary>Available markets used for ranking</summary><p>${b.pool.markets.map(m=>`${esc(SPORTS[m.sport]||m.sport)} · ${esc(m.label)}: ${esc(m.legs)} eligible props`).join(" · ")}</p><p>We compare combinations that fit your rules. Several picks can come from the same market.</p></details>`:""}${calm?'</details>':''}<div class="h-batch-grid">${slips.map((s,i)=>{
       const ss=st.slips[i]||{state:st.state}, closed=ss.state==='historical'||ss.state==='partly_started', recheck=!closed&&ss.state!=='current';
       /* combined-1204 review: a leg held since generation prints no chance, and the slip's all-hit chance / expected return
          (which multiply that chance in) are not shown */
@@ -4299,7 +4349,7 @@ export function mount(C) {
       const repl=T.legs.some(l=>l.book===s.platform), lab=esc(C.PLATFORMS[s.platform].label);
       const useLabel=recheck?(repl?`Recheck and replace the ${lab} entry`:'Recheck and open in My slip'):(repl?`Replace the ${lab} entry in My slip`:'Open in My slip');
       return `<article class="h-generated-card" data-state="${esc(ss.state)}"><header><span>SLIP ${String(i+1).padStart(2,'0')}</span><strong>${lab} · ${esc(typeLabel(s))}</strong><small>${s.legs.length} picks · ${esc([...new Set(s.legs.map(l=>SPORTS[l.sport]))].join(' + '))}${ss.state!==st.state||st.state==='partly_started'?` · <span class="h-slip-state" data-state="${esc(ss.state)}">${BATCH_STATE[ss.state]}</span>`:''}</small></header>${s.why?`<p class="h-batch-why">${esc(s.why)}</p>`:''}${bmPairsHtml(s)}${metrics?`<div class="h-batch-range">${metrics}</div>`:''}<ol>${s.legs.map(l=>`<li${['nba','nfl'].includes(l.sport)?' class="h-leg-face"':''}>${legFace(l)}<div><strong>${esc(l.player)}</strong><small>${esc(SPORTS[l.sport])} · ${esc(l.event_label)}${l.start_utc?` · ${esc(when(l.start_utc))}`:''}</small><span>${esc(l.side)} <b>${esc(l.line)}</b> ${esc(l.stat_label)} · ${esc(l.period_label)}${lineTag(l)}</span>${legRead1209(l,legWh(l))}${legState(l,i)}<small>${use.get(l.sport+'|'+l.player_key)} of ${slips.length} ${slips.length===1?'slip uses':'slips use'} this player</small></div>${legWh(l)?'':`<b>${pct(l.shown_p)}</b>${old?'<small class="h-gen-at">at generation</small>':''}`}</li>`).join('')}</ol><footer><button data-hub="use-generated" data-id="${i}"${dis}>${useLabel}</button>${R.me.features?.book_links?`<button data-hub="open-generated" data-id="${i}"${dis}>${recheck?'Recheck and open':'Open'} in ${lab}</button>`:""}${why}${closed?fresh:''}<small id="hub-batch-message-${i}" role="status">${esc(H.batchMsg[i]||'')}</small></footer></article>`;
-    }).join('')}</div>`+(fold?'</details>':'');
+    }).join('')}</div>`+(calm&&missing?eligibilityHtml(b,b.options||{},true):'')+(fold?'</details>':'');
     refocus();
     if(st.recheck_in)H.batchTimer=setTimeout(()=>{if(box.isConnected)paintBatch();},Math.min(st.recheck_in,2147483647));
   }
@@ -4323,13 +4373,33 @@ export function mount(C) {
     try {
       const res=await C.useGenerated(s,sameBatch);
       if(!res||!sameBatch())return;
-      H.batchCheck[i]=res;H.batchMsg[i]='Rechecked and opened in My slip.';paintBatch();H.studioTab='slip';refreshSlip();C.say('Rechecked and opened in My slip.');
+      H.batchCheck[i]=res;H.batchMsg[i]='Rechecked and opened in My slip.';paintBatch();H.studioTab='slip';refreshSlip();if(launched('slip'))landOnSlip();C.say('Rechecked and opened in My slip.');
     }
     catch(e){
       if(!sameBatch())return;
       if(e.check)slipAnswer(i,e);else H.batchMsg[i]=e.status?'Could not recheck this slip. Your draft was kept.':e.message;paintBatch();
     }
     finally{if(H.usingBatch===run)H.usingBatch=null;}
+  }
+  /* launch 2.11: My slip opens at its top with the first pick whole on screen, clear of the note at the bottom. On a screen too short for
+     both, the page starts at its tabs, then at the entry. The slip's rows take their real height a moment later, so it looks again; the
+     member's first touch ends it. */
+  function landOnSlip(){
+    const c=$('hub-center'), sec=$('hub-studio-section');if(!c||!sec)return;
+    const STOP=['pointerdown','touchstart','wheel','keydown'];let over=false;
+    const end=()=>{over=true;STOP.forEach(k=>window.removeEventListener(k,end,true));};
+    STOP.forEach(k=>window.addEventListener(k,end,{capture:true,passive:true}));
+    const put=()=>{
+      if(over||H.section!=='studio'||H.studioTab!=='slip')return;
+      const leg=sec.querySelector('#hub-studio-body .u-leg');
+      if(!leg){c.scrollTop=0;return;}
+      const top=c.getBoundingClientRect().top, y=el=>el.getBoundingClientRect().top-top+c.scrollTop, bar=document.querySelector('.sc-v3-tabs'), b=bar?.getClientRects().length?bar.getBoundingClientRect().top:innerHeight;
+      const room=Math.min(c.getBoundingClientRect().bottom,b)-top-142, foot=y(leg)+leg.offsetHeight;
+      const from=[0,...['.h-studio-tabs','#hub-studio-body .u-entry'].map(s=>sec.querySelector(s)).filter(Boolean).map(el=>Math.max(0,y(el)-12))];
+      const at=from.find(v=>foot-v<=room)??Math.max(0,y(leg)-12);
+      if(Math.abs(c.scrollTop-at)>1)c.scrollTop=at;
+    };
+    put();requestAnimationFrame(()=>requestAnimationFrame(put));setTimeout(put,300);setTimeout(()=>{put();end();},900);
   }
   async function openGeneratedSlip(id){
     const batch=H.batch, i=Number(id), s=batch?.slips?.[i];if(!s)return;
@@ -4654,6 +4724,7 @@ export function mount(C) {
     box.innerHTML=ordered.length?ordered.map(([k,rs])=>{const r=rs[0],players=new Set(rs.map(x=>x.player.key)),markets=new Set(rs.map(x=>x.market.stat)),books=new Set(rs.map(x=>x.offer.platform_label));return `<article class="h-game-card"><header><span class="h-eyebrow">${eventTag(r)}</span><time>${esc(when(r.event.start_utc))} ${countdownHtml(r)}</time></header><h2>${esc(r.event.label)}</h2><p>${plural(players.size,'player')} · ${plural(markets.size,'market')} · ${plural(rs.length,'line')}</p><div class="h-game-books">${[...books].map(b=>`<span>${esc(b)}</span>`).join('')}</div><button data-hub="game-board" data-id="${esc(k)}">Show this game's props <span aria-hidden="true">→</span></button></article>`;}).join('')
       :H.loading?'<div class="h-empty"><b class="h-empty-title">Loading games…</b></div>'
       :hidden?`<div class="h-empty"><b class="h-empty-title">${hidden} ${hidden===1?'game':'games'} hidden by filters</b><button data-hub="clear-filters">Clear filters</button></div>`
+      :emptySport()?`<div class="h-empty">${emptySportHtml()}</div>`
       :'<div class="h-empty"><b class="h-empty-title">No upcoming games</b><button data-hub="refresh">Refresh</button></div>';
   }
   /* Tools: the one index of everything that is not the board. Alerts / Live highlight are managed right here; SCOUT_MARKET_TOOLS adds the EV & arbitrage sheet. */
@@ -5312,7 +5383,7 @@ export function mount(C) {
     if(!V2)return;
     $('u-hub').classList.add('h-v2');
     document.querySelector('#hub-filter-pop .h-quick').insertAdjacentHTML('afterbegin',[['freshOnly','Current only'],['soonOnly','Starts within 1h'],['movedOnly','Line moved']].map(([f,label])=>`<button id="hub-${f}" data-hub="quick" data-id="${f}" aria-pressed="false">${label}</button>`).join(''));
-    document.querySelector('#hub-studio-section .h-studio-intro').insertAdjacentHTML('beforeend','<button data-hub="share-card">Download lineup image</button>');
+    document.querySelector('#hub-studio-section .h-studio-intro').insertAdjacentHTML('beforeend',`<button data-hub="share-card">${launched('slippic')?'Share slip picture':'Download lineup image'}</button>`);
   }
 
   /* UI_NEXT (owner 2026-11-11: "where is EV and Arbitrage section"): both get their own screen and nav item. EV = the pick'em +EV
@@ -5426,10 +5497,15 @@ export function mount(C) {
       if(!allowed().includes(H.sport)){
         /* my-sports-1223: their first sport is out of season: the next one that is on */
         const want=H.sport!=='all'&&H.sport===window.scoutOpenSport&&!waitingSport&&mySports().find(s=>allowed().includes(s));
+        /* launch 2.4: a sport that is not on: the board says so once and the address names what is on screen */
+        if(launched('empty')&&!want&&!waitingSport&&modern?.[1]==='board'&&Object.hasOwn(SPORTS,H.sport)){
+          C.say(`No ${SPORTS[H.sport]} lines right now.`);history.replaceState(history.state,'','#/board?sport=all');H.routeHash=location.pathname+location.hash;
+        }
         H.sport=want||'all';
         if(want){window.scoutOpenSport=want;history.replaceState(history.state,'','#/board?sport='+want);H.routeHash=location.pathname+location.hash;}
       }
       if(!H.routed)H.mySport=window.scoutOpenSport===H.sport?H.sport:null;
+      askedSport=/[?&](?:sport|lg)=/.test(location.hash)&&(H.routed||!window.scoutPlainOpen)&&!H.mySport?H.sport:null;
       /* journey 2026-11-30: a shared prop link (the card's Copy link) carries the prop in the query, so it survives Whop sign-in through
          the server's ?next / Referer return: /?sport=..&player=..&stat=..&period=..&book=..&line=.. (open= stays the alerts link) */
       const deep=R.me.features?.background_alerts?new URLSearchParams((modern?modern[2]:scout?scout[2]:'')||'').get('open'):null;
@@ -5553,13 +5629,13 @@ export function mount(C) {
     section(id){if(id==='board')H.view='list';if(id==='studio'&&!slipsStay())H.studioTab='slip';section(id);},
     'studio-open'(id){H.studioTab=['slip','build','tracked'].includes(id)?id:'slip';section('studio');},
     'studio-tab'(id){if(!['slip','build','tracked'].includes(id))return;H.studioTab=id;paintStudio();if(id==='build')paintBatch();if(id==='tracked')C.loadMine();sectionFocus('studio-tab',id);},
-    sport(id){H.mySport=null;H.research?.sport();waitingSport=H.pendingOpen=H.pendingShare=null;H.sport=id;H.stat='all';H.league='all';H.game='all';H.page=0;firstOpen();H.view==='games'?section('games'):section('board');scrollTop();load(false,visibleSports(),true);},
+    sport(id){H.mySport=null;askedSport=id;H.research?.sport();waitingSport=H.pendingOpen=H.pendingShare=null;H.sport=id;H.stat='all';H.league='all';H.game='all';H.page=0;firstOpen();H.view==='games'?section('games'):section('board');scrollTop();load(false,visibleSports(),true);},
     'sort-col'(id){if(!SORT_KEYS.includes(id))return;setSort(id,H.sortBy===id&&H.sort===id?(H.sortDir==='asc'?'desc':'asc'):sortDirOf(id));document.querySelector(`#hub-table [data-hub="sort-col"][data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});},
     'sort-dir'(){setSort(H.sort,H.sortDir==='asc'?'desc':'asc');},
     'qol-keep-search'(){const q=H.q;actions['clear-filters']();H.q=q;paintBoard();},
     'game-clear'(){H.game='all';H.page=0;paintBoard();$('hub-filters-toggle')?.focus({preventScroll:true});},
     game(id){H.game=H.game===id?'all':id;H.page=0;paintBoard();document.querySelector(`#hub-rows [data-hub="game"][data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});},
-    page(id){H.page+=Number(id);paintBoard();$('hub-table').scrollIntoView({block:'start'});},
+    page(id){H.page+=Number(id);paintBoard();if(launched('more'))scrollTop();else $('hub-table').scrollIntoView({block:'start'});},   /* launch 2.1a: the next page opens like the first, its head in view */
     'player-props'(id){const open=rec(H.expanded);if(openPlayers.has(id)){openPlayers.delete(id);if(cardOpen()&&open&&boardPlayerKey(open)===id)closeCard(false);}else openPlayers.add(id);paintBoard();},
     expand(id){if(cardOpen()&&H.expanded===id)closeCard();else openCard(id,'overview');},
     ladder(id){if(openLadders.has(id))openLadders.delete(id);else openLadders.add(id);paintBoard();},
@@ -5584,10 +5660,15 @@ export function mount(C) {
       const manual=()=>{let f=$('hub-share-field');const head=btn?.closest('.h-card-head');if(!head)return;
         if(!f){f=document.createElement('input');f.id='hub-share-field';f.className='h-share-field';f.readOnly=true;f.setAttribute('aria-label','Link to this prop');head.after(f);}
         f.value=url;f.focus();f.select();C.say('Select the link to copy it.');};
-      try{const w=navigator.clipboard?.writeText(url);if(!w)return manual();w.then(()=>C.say('Link copied. It opens this prop for any member, after sign-in too.'),manual);}catch(e){manual();}},
+      const copy=()=>{try{const w=navigator.clipboard?.writeText(url);if(!w)return manual();w.then(()=>C.say('Link copied. It opens this prop for any member, after sign-in too.'),manual);}catch(e){manual();}};
+      if(!phoneSheet())return copy();
+      /* launch 2.8: the phone's own sheet. Closed by the member: nothing went wrong. Any other refusal: the link is copied as before */
+      const side=pickOn(r)&&['over','under'].includes(r.scout.side)?sideWord(r.scout.side)+' ':'', per=/^full (?:game|match)$/i.test(r.market.period_label||'')?'':' '+(r.market.period_label||'');
+      const title=`${r.player.name}, ${side}${r.offer.line} ${r.market.stat_label}${per}`.trim();
+      try{navigator.share({title,url}).catch(e=>{if(e?.name!=='AbortError')copy();});}catch(e){copy();}},
     watch(id){const r=rec(id)||H.research?.exchange?.localQuote?.(id);if(!r)return;const k=playerKey(r);H.watch=H.watch.includes(k)?H.watch.filter(x=>x!==k):[...H.watch,k].slice(-100);savePreferences();paintBoard();if(cardOpen())paintDetail();},
     diff(){H.onlyDiff=!H.onlyDiff;H.page=0;paintBoard();}, watched(){H.watched=!H.watched;H.page=0;paintBoard();},
-    refresh(){H.bookLinesAt=0;discoverSports(true);load(true);},   /* H4: refreshing keeps the open card (it closed it); load() reloads its research if its line moved */ tray(){H.studioTab='slip';section('studio');},receipts(){section('picks');},close(){const u=new URL(location.href);u.searchParams.set('view','classic');u.hash=PAGE_BACK;hubLayer(false);try{location.assign(u.href);}catch(e){hubLayer(true);throw e;}},
+    refresh(){H.bookLinesAt=0;discoverSports(true);if(launched('failed')&&unread().length)H.askedAgain=true;load(true);},   /* H4: refreshing keeps the open card (it closed it); load() reloads its research if its line moved */ tray(){H.studioTab='slip';section('studio');},receipts(){section('picks');},close(){const u=new URL(location.href);u.searchParams.set('view','classic');u.hash=PAGE_BACK;hubLayer(false);try{location.assign(u.href);}catch(e){hubLayer(true);throw e;}},
     'save-view'(){togglePop(null);openSave('view');}, 'save-alert'(){togglePop(null);openSave('alert');}, 'save-retry':savePreferences,
     'pick-older'(){C.loadOlderMine?.().then(paintPicks);},
     'pick-clear'(){H.pickSport='all';H.pickStatus='all';$('hub-pick-sport').value='all';$('hub-pick-status').value='all';paintPicks();},
