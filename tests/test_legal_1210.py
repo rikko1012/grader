@@ -69,7 +69,8 @@ def test_terms_cover_the_required_points():
 def test_privacy_states_the_checked_facts():
     t = _text(legal.page("/privacy"))
     assert "Last updated December 23, 2026" in t
-    assert whop_auth.SESSION_DAYS == 7 and "up to 7 days" in t           # the session cookie's real lifetime
+    assert whop_auth.member_days() == 180 and "each visit renews it for up to 180 days" in t           # the session cookie's real lifetime
+    assert "one on propsgrader.com that remembers for up to 180 days that a sign-in was started there, without your name" in t
     for need in ("Whop user id", "username or display name", "membership is active", "never receive or store your card",
                  "Picks and slips you track", "Reviews, ratings and photos", "metadata", "no advertising or analytics cookies of our own",
                  "no third-party analytics scripts", "anonymous daily totals: no IP address, cookie or per-visit record is saved", "Whop Pixel", "Global Privacy Control", "never load it", "the sport pages, Reviews, Terms, Privacy and Contact", "site-verification", "Google Fonts", "a.espncdn.com", "15 minutes", "90 days", "the sign-in was used there and on which day, without a name or an email address",
@@ -148,6 +149,14 @@ def test_served_landing_footer_has_the_links(live):
 
 def test_pages_are_built_once():
     assert legal.page("/terms") is legal.page("/terms")
+
+
+def test_the_policy_prints_the_sign_in_time_in_use(monkeypatch):
+    """signin-1223: SCOUT_STAY_SIGNED_IN=0 and SCOUT_FIND_SIGNIN=0 give back the 7 days and one cookie less."""
+    monkeypatch.setenv("SCOUT_STAY_SIGNED_IN", "0")
+    monkeypatch.setenv("SCOUT_FIND_SIGNIN", "0")
+    t = _text(legal.page("/privacy"))
+    assert "(each visit renews it for up to 7 days); two short-lived cookies (15 minutes)" in t and "180" not in t and "{days}" not in t
 
 
 def test_the_policy_names_a_feature_only_while_it_is_switched_on(monkeypatch):

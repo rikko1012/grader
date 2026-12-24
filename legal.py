@@ -4,8 +4,10 @@ the signed-out landing gate (like /reviews and /record). They are compliance pag
 do not depend on SCOUT_SEO (seo.py only adds them to the sitemap and lets the canonical host index them).
 
 Facts the privacy page states were checked in the code on 2026-12-10: Whop sign-in asks for scope "openid profile"
-(whop_auth.py) and the session cookie (cs2s) keeps the Whop user id, display name and membership check for 7 days, renewed
-while the member uses the site (server.py); the other cookies are cs2s_pkce and the reviews return-page cookie (15 minutes,
+(whop_auth.py) and the session cookie (cs2s) keeps the Whop user id, display name and membership check for 180 days after Whop's
+last yes (7 days with SCOUT_STAY_SIGNED_IN=0; the policy prints the number in use), renewed while the member uses the site
+(server.py); cs2s_home holds only 1, 2 or 0 on propsgrader.com, so that it can bring a member to their board (SCOUT_FIND_SIGNIN);
+the other cookies are cs2s_pkce and the reviews return-page cookie (15 minutes,
 sign-in only) and scout_design (90 days, only when a member switches the design); alert delivery is opt-in Whop push keyed by
 the Whop user id (workspace_alerts.py: no email, phone or webhook); reviews and review photos are public and photos are
 re-encoded with all metadata dropped (reviews.py); no member page carries an analytics or advertising script; since 2026-12-18
@@ -135,7 +137,8 @@ PRIVACY = [
         "that, never a phone number or email address.",
         "<b>Reviews and photos.</b> Reviews, ratings and photos you post, with the display name on the review. Photos are "
         "re-encoded on upload and all metadata (including location data) is removed.",
-        "<b>Cookies and local storage.</b> A sign-in cookie that keeps you signed in (each visit renews it for up to 7 days); "
+        "<b>Cookies and local storage.</b> A sign-in cookie that keeps you signed in (each visit renews it for up to {days} days); "
+        "one on propsgrader.com that remembers for up to 180 days that a sign-in was started there, without your name, so that we can bring you to your board; "
         "two short-lived cookies (15 minutes) used only during Whop sign-in, to secure it and to bring you back to the page you "
         "came from; and, only if you switch the site's design, a cookie that remembers that choice for 90 days. Your browser's "
         "local storage keeps display choices such as the theme. Our iPhone app also keeps, on that phone only, that the sign-in "
@@ -220,6 +223,8 @@ PAY_WORDS = ("Checkout and billing are run by Whop. On our pay page you type int
              "Checkout and billing happen on Whop. We never receive or store your card or bank details.")
 PAY_PARAGRAPH = "<b>Whop's payment form.</b>"
 PIXEL_WORDS = ("Whop's checkout or our pay page. ", "Whop's checkout. ")
+HOME_WORDS = ("one on propsgrader.com that remembers for up to 180 days that a sign-in was started there, without your name, so that we can bring "
+              "you to your board; ", "")
 APP_WORDS = ("Our iPhone app also keeps, on that phone only, that the sign-in was used there and on which day, without a name or an email "
              "address, so that it opens on the sign-in screen the next time. ", "")
 
@@ -231,19 +236,26 @@ def _switches():
     return pay.on(), tour_v2.app_on()
 
 
-def _named(sections, pay_on, app_on):
+def _signin_words():
+    """(how many days a sign-in lasts, is there a note on propsgrader.com): the sign-in's own two switches."""
+    import whop_auth
+    return whop_auth.member_days(), whop_auth.find_on()
+
+
+def _named(sections, pay_on, app_on, days, home_on):
     out = []
     for h, paras in sections:
         paras = [p for p in paras if pay_on or not p.startswith(PAY_PARAGRAPH)]
-        for on, words in ((pay_on, PAY_WORDS), (pay_on, PIXEL_WORDS), (app_on, APP_WORDS)):
+        for on, words in ((pay_on, PAY_WORDS), (pay_on, PIXEL_WORDS), (app_on, APP_WORDS), (home_on, HOME_WORDS)):
             paras = paras if on else [p.replace(*words) for p in paras]
+        paras = [p.replace("{days}", str(days)) for p in paras]
         out.append((h, paras))
     return out
 
 
-def _body(path, origin, pay_on=True, app_on=True):
+def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True):
     title, desc, sections = PAGES[path]
-    sections = sections and _named(sections, pay_on, app_on)
+    sections = sections and _named(sections, pay_on, app_on, days, home_on)
     esc = html.escape
     out = []
     if sections is None:
@@ -277,7 +289,7 @@ def page(path, *, iphone=False):
     """Keep the disclosure and all links identical across the two presentations."""
     import landing_v3
     pixel = not iphone and landing_v3.whop_pixel_on()
-    key = (path, _origin(), iphone, pixel, *_switches())
+    key = (path, _origin(), iphone, pixel, *_switches(), *_signin_words())
     hit = _CACHE.get(key)
     if hit is None:
         with _LOCK:

@@ -3124,6 +3124,26 @@ def quiet_start():
     return os.environ.get("SCOUT_QUIET_START", "1") != "0"
 
 
+def veto_build_in_turn(build):
+    """The map-veto table build waits for the other helper jobs, on its own thread; without a turn the last table stays and it is
+    asked again. Here and not in veto_serve.py: the text of that file is part of the version of the CS2 comparison on the cards
+    (cs2_veto_marginals.version), so any edit there takes the comparison off every card."""
+    if getattr(build, "in_turn", False):
+        return build
+
+    def run(*a, **k):
+        import membudget
+        with membudget.job("veto-table", VETO_BUILD_MB, max_wait_s=VETO_WAIT_S, give_up_s=2 * VETO_WAIT_S) as turn:
+            if turn is None:
+                raise RuntimeError("no room for the build yet")
+            return build(*a, **k)
+    run.in_turn = True
+    return run
+
+
+VETO_BUILD_MB, VETO_WAIT_S = 200, 1800
+
+
 def after_start(done, at_most_s):
     """ready() for a start-up job: the warm-up is over, and the step before it is `done` or took its `at_most_s` since the start."""
     def ready():
@@ -3471,6 +3491,7 @@ def start_research():
     try:                                   # map veto (veto_serve, veto-1): DISPLAY + LOGGING only - its own background thread
         import veto_serve                  # builds the table in a child process, predicts board matches once per input
         veto_serve.BUSY = members_busy     # change; members only read the stored answer; it steps aside for a crowd
+        veto_serve.run_build = veto_build_in_turn(veto_serve.run_build)
         RESEARCH["veto_started"] = veto_serve.start()
     except Exception as e:
         RESEARCH["errors"].append(f"veto: {type(e).__name__}: {str(e)[:160]}")
@@ -5988,6 +6009,8 @@ class Handler(BaseHTTPRequestHandler):
         STATS["ms_total"] += (time.time() - getattr(self, "_t0", time.time())) * 1000
         if hasattr(self, "_c0"):
             cpumap.answer(getattr(self, "command", None), self.path, code, self._t0, (time.thread_time() - self._c0) * 1000)
+        if self.path.startswith("/api/"):
+            self._note_person(code)
         if self.path.startswith("/api/search"):        # server-side seconds: request received -> response sent
             SEARCH_TIMES.append(round(time.time() - getattr(self, "_t0", time.time()), 3))
         if code >= 500:
@@ -5999,6 +6022,15 @@ class Handler(BaseHTTPRequestHandler):
         except CLIENT_GONE:
             self.close_connection = True
             STATS["client_gone"] = STATS.get("client_gone", 0) + 1
+
+    def _note_person(self, code):
+        """sw-1: are people who signed in being turned away? The watch counts people, not requests, and never keeps the cookie."""
+        try:
+            who = self.cookie(whop_auth.COOKIE)
+            if who:
+                __import__("site_watch").answered(who, code)
+        except Exception:                              # noqa: BLE001 - counting never breaks an answer
+            pass
 
     def _write_response(self, code, data, ctype, headers):
         headers = dict(headers or {})
@@ -6016,7 +6048,8 @@ class Handler(BaseHTTPRequestHandler):
         if code != 304:                                # a 304 carries no body (and no length of one)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", headers.pop("Cache-Control", "no-store"))   # no-store unless a member route says so
+        cache = headers.pop("Cache-Control", "no-store")   # no-store unless a member route says so
+        self.send_header("Cache-Control", cache)
         # audit 2026-10-26: no type sniffing; the admin ?token= never travels in a Referer to another site. No frame
         # header on purpose: Whop shows the member pages inside its app frame.
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -6036,8 +6069,8 @@ class Handler(BaseHTTPRequestHandler):
         for k, v in headers.items():
             self.send_header(k, v)
         renew, self._renew = getattr(self, "_renew", None), None
-        if renew:                                      # Whop just confirmed access: the cookie carries that check (B3)
-            self.send_header("Set-Cookie", f"{whop_auth.COOKIE}={renew[0]}; Max-Age={renew[1]}; Path=/; HttpOnly; Secure; SameSite=Lax")
+        if renew and self._may_renew(renew, cache):    # Whop just confirmed access: the cookie carries that check (B3)
+            self.send_header("Set-Cookie", whop_auth.set_cookie(*renew))
         self.end_headers()
         if code != 304 and not getattr(self, "_head", False):   # HEAD (qa-1210 tools-14, every page): the same headers, no body
             self.wfile.write(data)
@@ -6046,6 +6079,14 @@ class Handler(BaseHTTPRequestHandler):
                 ai_shield.record_status(self.client_ip(), urlparse(self.path).path, code)
             except Exception:
                 pass
+
+    def _may_renew(self, renew, cache):
+        """signin-1223: a member's cookie never travels on an answer that is kept for others or for later (the page's scripts are 'public' and
+        pass a shared cache), and an answer that was under way when the member signed out never signs them in again. Skipping loses
+        nothing: the next answer carries the renewal."""
+        if not whop_auth.stay_on():
+            return True
+        return ("no-store" in cache or "no-cache" in cache) and (not renew[0] or not whop_auth.session_ended(self.cookie(whop_auth.COOKIE)))
 
     def _br_body(self):
         """speed-1217: the bodies that travel as brotli - the member workspace's scripts, styles and shared API answers. The pages
@@ -6099,10 +6140,14 @@ class Handler(BaseHTTPRequestHandler):
     def signed_out(self):
         """Signed-out landing (2026-10-24): Whop sign-in is on and the request carries no valid session cookie (never
         signed in, signed out, expired). Decided from the signed cookie alone - no Whop call, no cookie written. A
-        signed-in visitor (member or not) and the owner's load tests get the pages exactly as before."""
+        signed-in visitor (member or not) and the owner's load tests get the pages exactly as before. Asked for pages only."""
         if not whop_auth.enabled() or self.load_test():
             return False
-        return not whop_auth.cookie_valid(self.cookie(whop_auth.COOKIE))
+        if whop_auth.cookie_valid(self.cookie(whop_auth.COOKIE)):
+            return False
+        if whop_auth.session_ended(self.cookie(whop_auth.COOKIE)):
+            self._renew = ("", 0)                      # a signed-out cookie a late answer put back: this page takes it away
+        return True
 
     def allowed(self):
         """Grading/search/board: paid Whop members (and the owner's load tests) only. On Railway the data
@@ -6276,10 +6321,17 @@ class Handler(BaseHTTPRequestHandler):
                                        "offer_controls": live_offer_controls.status(),
                                        "commit": os.environ.get("RENDER_GIT_COMMIT", "")[:40],
                                        **({"sports_transport": ws_.transport_status()} if ws_ and hasattr(ws_, "transport_status") else {})})
+            if u.path == "/health/watch":                # sw-1: what is wrong right now, in fixed words, from memory (site_watch.public);
+                import site_watch                        # the GitHub look reads it. SCOUT_SITE_WATCH=0 = {"on": false}
+                if q.get("from") == "outside":
+                    site_watch.note_outside()
+                return self.send(200, site_watch.public(time.time() - STATS["since"]), headers={"Cache-Control": "no-store"})
             if u.path.rstrip("/") in OFFER_PATHS:        # the win-back link: the landing's own bytes for every visitor
                 if self._v3_on():
                     return self.send_shared(("page", "landing", "v3"), 200, landing_v3_page(), "text/html; charset=utf-8", keep=600)
                 return self.send_shared(("page", "landing", ui_next_default()), 200, landing_page(), "text/html; charset=utf-8", keep=600)
+            if u.path == "/" and self._find_signin(u):      # our other address, opened by somebody who may be signed in on the member one
+                return
             if u.path == "/" and self._app_first_page(u):   # the iPhone app, opened by someone without a board
                 return
             if u.path in LANDING_PATHS and landing_route(u.path) and self.signed_out():     # signed-out visitors only
@@ -6365,7 +6417,12 @@ class Handler(BaseHTTPRequestHandler):
                 if canonical:
                     if target:
                         canonical += "?next=" + quote(q["next"] if q.get("next") in reviews.NEXT_PAGES else target, safe="")
-                    return self.redirect(canonical)
+                    note = whop_auth.find_on() and seo.canonical_host(self.headers.get("Host"))
+                    return self.redirect(canonical, [whop_auth.home_note("1")] if note else ())
+                if whop_auth.stay_on() and (self.member() or {}).get("ok"):
+                    # signed in here already, coming from our other address (the cookie is host-only) or an old tab: no second Whop sign-in.
+                    # Without a membership the way stays through Whop ("Check again", another account).
+                    return self.redirect(target or "/", [whop_auth.set_cookie(*self._renew)] if self._renew else ())
                 url, pkce = whop_auth.start_login()
                 cookies = [f"{whop_auth.PKCE_COOKIE}={pkce}; Max-Age=900; Path=/; HttpOnly; Secure; SameSite=Lax"]
                 if target:      # a NEXT_PAGES key as it is, a page target base64url-encoded - re-checked when the callback reads it
@@ -6384,12 +6441,14 @@ class Handler(BaseHTTPRequestHandler):
                         path, hash_, frag = back.partition("#")
                         return self.redirect(path + ("&" if "?" in path else "?") + "signin_error=" + whop_auth.error_code(msg) + hash_ + frag)
                     return self.redirect("/?signin_error=" + whop_auth.error_code(msg))
-                return self.redirect(back, [f"{whop_auth.COOKIE}={value}; Max-Age={whop_auth.SESSION_DAYS * 86400}; "
-                                            f"Path=/; HttpOnly; Secure; SameSite=Lax",
+                return self.redirect(back, [whop_auth.set_cookie(value, whop_auth.sign_in_age(value)),
                                             f"{whop_auth.PKCE_COOKIE}=; Max-Age=0; Path=/",
                                             f"{reviews.NEXT_COOKIE}=; Max-Age=0; Path=/"])
+            if u.path == whop_auth.HOME_PATH and whop_auth.enabled() and whop_auth.find_on():
+                return self._signin_home(q)
             if u.path == "/auth/logout":
-                return self.redirect("/", [f"{whop_auth.COOKIE}=; Max-Age=0; Path=/"])
+                whop_auth.end_session(self.cookie(whop_auth.COOKIE))
+                return self.redirect("/", [whop_auth.set_cookie("", 0)])
             if u.path in ("/api/search", "/api/grade", "/api/board", "/api/line_check", "/api/match_compare", "/api/moneylines", "/api/moneyline-games", "/api/veto",
                           "/api/slip_studio/batch", "/api/slip_studio/capacity", "/api/slip_studio/history", "/api/slip_studio/tails",
                           "/api/results") and not self.allowed():
@@ -6631,6 +6690,12 @@ class Handler(BaseHTTPRequestHandler):
                                            leagues_ready=__import__("league_ready").state(),
                                            start=__import__("start_order").state()),
                                  headers={"Cache-Control": "no-store"})
+            if u.path in ("/admin/watch", "/admin/watch.json") and self.authed(q.get("token")):   # sw-1: the owner's status page
+                import site_watch
+                doc_ = site_watch.status(time.time() - STATS["since"])
+                if u.path.endswith(".json"):
+                    return self.send(200, doc_, headers={"Cache-Control": "no-store"})
+                return self.send(200, __import__("site_watch_page").page(doc_), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
             if u.path == "/admin/diagnostics" and self.authed(q.get("token")):
                 return self.send(200, (WEB / "diagnostics.html").read_bytes(), "text/html; charset=utf-8")
             if u.path in ("/admin/coverage", "/admin/coverage.json") and self.authed(q.get("token")):
@@ -7969,6 +8034,42 @@ class Handler(BaseHTTPRequestHandler):
             body = ui_v3.page(body, "sports-results" if u.path == "/sports/results" else "sports")      # v3: styling only
         return self.send(code, body, ctype, hdrs)
 
+    def _find_signin(self, u):
+        """signin-1223: '/' on propsgrader.com while the sign-in lives on the member address (whop_auth.HOME_NOTE has the why). True = sent
+        there to look. Only for the iPhone app and a browser that started a sign-in here; everybody else, other pages, crawlers and a
+        sign-in that just failed get this page at once. The page's own part after # stays with the browser through both steps."""
+        if getattr(self, "_head", False) or not (whop_auth.enabled() and whop_auth.find_on()) or not seo.canonical_host(self.headers.get("Host")):
+            return False
+        note = self.cookie(whop_auth.HOME_NOTE)
+        if note == "0" or "signin_error" in u.query or whop_auth.HOME_ASKED in u.query:
+            return False
+        if note != "1":
+            import iphone_welcome
+            if not iphone_welcome.APP_UA.search(self.headers.get("User-Agent") or ""):
+                return False
+        home = whop_auth.member_origin(self.headers.get("Host"))
+        here = "/" + ("?" + u.query if u.query else "")
+        if not home or reviews.safe_next(here) != here:     # an address the sign-in could not bring back exactly is left alone
+            return False
+        self.redirect(home + whop_auth.HOME_PATH + ("?next=" + quote(here, safe="") if u.query else ""),
+                      [whop_auth.home_note("1" if note == "1" else "2")])
+        return True
+
+    def _signin_home(self, q):
+        """/auth/home. On the member address: the page asked for when this browser is signed in, else back to propsgrader.com. There: the page,
+        with the note not to look again for a while. Both addresses are ours and fixed; `next` passes the sign-in's own allow-list."""
+        target = reviews.safe_next(q.get("next") or "") or "/"
+        host = self.headers.get("Host")
+        if whop_auth.member_origin(host) is not None:
+            if not self.cookie(whop_auth.HOME_NOTE):        # sent away with a note and back without one: this browser keeps no cookies, so the address says it, or it would be sent round for ever
+                target += ("&" if "?" in target else "?") + whop_auth.HOME_ASKED
+            return self.redirect(target, [whop_auth.home_note("0")])
+        gone = self.signed_out()
+        away = [whop_auth.set_cookie("", 0)] if whop_auth.session_ended(self.cookie(whop_auth.COOKIE)) else []
+        if not gone or seo.canonical_host(host) or not os.environ.get("PUBLIC_URL"):
+            return self.redirect(target, away)
+        return self.redirect(seo.base() + whop_auth.HOME_PATH + ("?next=" + quote(target, safe="") if target != "/" else ""), away)
+
     def _app_first_page(self, u):
         """What the iPhone app opens with for someone without a board; True when it was sent. Only for '/' asked by the app's own web view
         (iphone_welcome.eligible: a sign-in that came back with a code counts too).
@@ -8422,6 +8523,13 @@ if __name__ == "__main__":
     threading.Thread(target=_serve, daemon=True, name="http").start()
     print(f"cs2_scout running on {HOST}:{PORT} - open http://localhost:{PORT}  (Ctrl+C to stop)", flush=True)
     board_handoff.load(DATA_DIR)                      # the boards of the process before this one, while they are honest
+    # sw-1 (SCOUT_SITE_WATCH, on unless "0"): the watch over both services: judges what they report about themselves every 5 minutes,
+    # repairs a hung LoL / Dota worker or a missed settling run (SCOUT_SITE_WATCH_REPAIR), keeps what is wrong in site_watch.json.
+    # Not one of the steps in `later`: it writes this start down now, and a site that keeps restarting never gets to the end of them
+    try:
+        __import__("site_watch").start(sys.modules[__name__], ready=lambda: WARM_START["finished"])
+    except Exception:                                 # the watch never keeps the site from starting
+        traceback.print_exc()
 
     # At once: what a member's first screen or its prices need. Everything else waits its turn in `later` (start_order.Queue).
     later = start_order.Queue()
