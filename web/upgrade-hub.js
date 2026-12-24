@@ -3734,6 +3734,7 @@ export function mount(C) {
   /* seq: one number per question; a reply whose seq is no longer current is dropped (bug sweep 2026-11-06 #13: switching side or line
      mid-question left busy=true for good and the Genie said 'Checking…' on every line until a reload) */
   const G={key:null,q:'',busy:false,ans:null,err:null,quota:null,seq:0};
+  const phoneSheet=()=>launched('share')&&typeof navigator.share==='function'&&matchMedia('(pointer: coarse)').matches;
   const SUGGEST=['What is the projection?','How often did this line hit?','What is the head-to-head?','Is there a better line elsewhere?'];
   function askHtml(r) {
     const side=H.histSide, k=key(r)+'|'+r.offer.revision+'|'+side;
@@ -3807,7 +3808,7 @@ export function mount(C) {
   /* cardswitch-1223: the card's parts, written once: a new card is built from them, the open card is patched with them */
   const cardHeadHtml=(r,watched)=>`<header class="h-card-head"><button class="h-back" data-hub="card-close" aria-label="Back to the board"><span aria-hidden="true">←</span> Back</button>
         ${faceOf(r,48)}<div class="h-card-id"><h3 id="hub-card-title" tabindex="-1">${esc(r.player.name)} <span>${esc(r.market.stat_label)} · ${esc(r.market.period_label)}</span></h3><p>${cardRole(r)?`<i class="h-role">${esc(cardRole(r))}</i>`:''}${esc(cardMatch(r))}${compOf(r)?`${cardMatch(r)?' · ':''}${esc(compOf(r))}`:''}${cardMatch(r)||compOf(r)?' · ':''}${esc(when(r.event.start_utc))} ${countdownHtml(r)}${r.offer.moved_from!=null?` · moved from ${esc(r.offer.moved_from)}`:''}</p></div>
-        ${V3UI()?`<button class="h-share" data-hub="copy-link" data-id="${esc(key(r))}" aria-label="Copy a link to ${esc(r.player.name)} ${esc(r.market.stat_label)} ${esc(r.market.period_label)}" title="Copy link"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8.5 11.5a3 3 0 004.2 0l2.6-2.6a3 3 0 00-4.2-4.2l-1 1M11.5 8.5a3 3 0 00-4.2 0l-2.6 2.6a3 3 0 004.2 4.2l1-1"/></svg></button>`:''}
+        ${V3UI()?`<button class="h-share" data-hub="copy-link" data-id="${esc(key(r))}" aria-label="${phoneSheet()?'Share':'Copy a link to'} ${esc(r.player.name)} ${esc(r.market.stat_label)} ${esc(r.market.period_label)}" title="${phoneSheet()?'Share':'Copy link'}"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8.5 11.5a3 3 0 004.2 0l2.6-2.6a3 3 0 00-4.2-4.2l-1 1M11.5 8.5a3 3 0 00-4.2 0l-2.6 2.6a3 3 0 004.2 4.2l1-1"/></svg></button>`:''}
         <button class="h-star" data-hub="watch" data-id="${esc(key(r))}" aria-label="Watch ${esc(r.player.name)}" aria-pressed="${watched}">${watched?'★':'☆'}</button></header>`;
   const marketsHtml=(list,r)=>list.length>1?`<nav class="h-player-markets" aria-label="Player markets">${list.map(x=>`<button data-hub="player-market" data-id="${esc(key(x))}" aria-pressed="${x.market.stat===r.market.stat&&x.market.period===r.market.period&&Number(x.offer.line)===Number(r.offer.line)}">${esc(x.market.stat_label)} <b>${esc(x.offer.line)}</b><small>${esc(x.market.period_label)}</small></button>`).join('')}</nav>`:'';
   /* cardswitch-1223 (SCOUT_CARD_SWITCH): the open card of one player at one match stays one card. A prop, line, map, side or price
@@ -5657,7 +5658,12 @@ export function mount(C) {
       const manual=()=>{let f=$('hub-share-field');const head=btn?.closest('.h-card-head');if(!head)return;
         if(!f){f=document.createElement('input');f.id='hub-share-field';f.className='h-share-field';f.readOnly=true;f.setAttribute('aria-label','Link to this prop');head.after(f);}
         f.value=url;f.focus();f.select();C.say('Select the link to copy it.');};
-      try{const w=navigator.clipboard?.writeText(url);if(!w)return manual();w.then(()=>C.say('Link copied. It opens this prop for any member, after sign-in too.'),manual);}catch(e){manual();}},
+      const copy=()=>{try{const w=navigator.clipboard?.writeText(url);if(!w)return manual();w.then(()=>C.say('Link copied. It opens this prop for any member, after sign-in too.'),manual);}catch(e){manual();}};
+      if(!phoneSheet())return copy();
+      /* launch 2.8: the phone's own sheet. Closed by the member: nothing went wrong. Any other refusal: the link is copied as before */
+      const side=pickOn(r)&&['over','under'].includes(r.scout.side)?sideWord(r.scout.side)+' ':'', per=/^full (?:game|match)$/i.test(r.market.period_label||'')?'':' '+(r.market.period_label||'');
+      const title=`${r.player.name}, ${side}${r.offer.line} ${r.market.stat_label}${per}`.trim();
+      try{navigator.share({title,url}).catch(e=>{if(e?.name!=='AbortError')copy();});}catch(e){copy();}},
     watch(id){const r=rec(id)||H.research?.exchange?.localQuote?.(id);if(!r)return;const k=playerKey(r);H.watch=H.watch.includes(k)?H.watch.filter(x=>x!==k):[...H.watch,k].slice(-100);savePreferences();paintBoard();if(cardOpen())paintDetail();},
     diff(){H.onlyDiff=!H.onlyDiff;H.page=0;paintBoard();}, watched(){H.watched=!H.watched;H.page=0;paintBoard();},
     refresh(){H.bookLinesAt=0;discoverSports(true);if(launched('failed')&&unread().length)H.askedAgain=true;load(true);},   /* H4: refreshing keeps the open card (it closed it); load() reloads its research if its line moved */ tray(){H.studioTab='slip';section('studio');},receipts(){section('picks');},close(){const u=new URL(location.href);u.searchParams.set('view','classic');u.hash=PAGE_BACK;hubLayer(false);try{location.assign(u.href);}catch(e){hubLayer(true);throw e;}},

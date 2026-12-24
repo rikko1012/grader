@@ -462,3 +462,41 @@ def test_without_the_mark_the_next_page_starts_at_its_rows(phone, env, monkeypat
     p.evaluate("document.querySelector('#hub-pagination [data-hub=page][data-id=\"1\"]').click()")
     still(p, 400)
     assert p.evaluate("document.getElementById('hub-center').scrollTop") > 40
+
+
+# ------------------------------------------------------------------------------------------------ 2.8: Share
+def share_button(phone, **kw):
+    p = phone("/#/board?sport=nba", **kw)
+    p.locator(f"{ROW} .h-player").first.click()
+    p.wait_for_selector("#hub-detail .h-share", timeout=20000)
+    return p, p.locator("#hub-detail .h-share")
+
+
+def test_share_opens_the_phones_sheet(phone, env):
+    p, b = share_button(phone, script=SHEET)
+    assert b.get_attribute("aria-label").startswith("Share ") and b.get_attribute("title") == "Share"
+    b.click()
+    p.wait_for_function("window.__shared.length === 1")
+    got = p.evaluate("window.__shared[0]")
+    assert re.fullmatch(r"[\w .'-]+, (Over|Under) \d+(\.\d)? [A-Z][\w +-]*", got["title"]), got
+    assert got["url"].startswith(env.url + "/?") and "sport=nba" in got["url"] and "line=" in got["url"] and set(got) == {"title", "url"}
+    p.evaluate("window.__sheet = 'AbortError'")                              # the member closes it: nothing is said, nothing is copied
+    b.click()
+    p.wait_for_function("window.__shared.length === 2")
+    p.wait_for_timeout(300)
+    assert p.evaluate("window.__copied.length") == 0 and "copied" not in p.evaluate(TOAST).lower()
+    p.evaluate("window.__sheet = 'NotAllowedError'")                         # the sheet is refused: the link is copied
+    b.click()
+    p.wait_for_function("window.__copied.length === 1")
+    assert p.evaluate("window.__copied[0]") == got["url"]
+
+
+@pytest.mark.parametrize("how", ["no sheet", "a computer", "switched off"])
+def test_share_copies_the_link_where_there_is_no_sheet(phone, env, monkeypatch, how):
+    if how == "switched off":
+        monkeypatch.setenv("SCOUT_LAUNCH_OFF", "share")
+    p, b = share_button(phone, script="navigator.share = undefined;" if how == "no sheet" else SHEET, touch=how != "a computer")
+    assert b.get_attribute("aria-label").startswith("Copy a link to ")
+    b.click()
+    p.wait_for_function("/Link copied/.test(document.getElementById('u-toast').textContent)")
+    assert len(p.evaluate("window.__copied")) == 1 and not p.evaluate("window.__shared || []")
