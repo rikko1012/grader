@@ -8,6 +8,9 @@
 (function () {
   'use strict';
   if (window.scoutReviewAsk) return;
+  /* launch-1225 4.5: inside the iPhone app only Apple's own prompt may ask for a rating (App Review 5.6.1). Nothing is asked of the server
+     either, so the one ask a won slip has is kept for the site. A home-screen web page is the site. */
+  if (/(?:^|\s)PropGraderApp\/1\.0(?:\s|$)/.test(navigator.userAgent)) return;
   window.scoutReviewAsk = true;
   var D = document, API = '/api/upgrade/review-ask', HREF = '/reviews#write', LS = 'pg_review_ask', QUIET = 30 * 864e5, RECHECK = 20 * 6e4;
   var TEXT = 'Tell other members what you think of Prop Grader. Every review is posted, good or bad.';

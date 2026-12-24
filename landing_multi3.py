@@ -123,8 +123,20 @@ def ready():
     return bool(isinstance(doc, dict) and doc.get("sets") and doc.get("cards") and doc.get("builds") and (doc.get("screens") or {}).get("date"))
 
 
-def mtimes():
-    return ("multi3", lm._mt(TEMPLATE)) + tuple(lm._mt(f) for f in ASSETS.values()) + (lm._mt(DATA),) + home_hero.mtimes() + landing_1223.mtimes()
+# launch-1225 4.3 (waiting part "store", ui_v3.launch_parts): "nothing to install" is true until the app's page in the App Store is live. On
+# that day SCOUT_LAUNCH_ON=store changes both places at once; until then the page is the same byte for byte.
+STORE = (("Runs in your browser, nothing to install", "Runs in your browser, and on iPhone from the App Store"),
+         ("Prop Grader runs in your browser on phone and desktop. There is nothing to install.",
+          "Prop Grader runs in your browser on phone and desktop, and on iPhone from the App Store."))
+
+
+def store_on():
+    import ui_v3
+    return "store" in ui_v3.launch_parts().split()
+
+
+def mtimes():                                                           # also part of the key landing_v3.page() keeps its page under
+    return ("multi3", lm._mt(TEMPLATE)) + tuple(lm._mt(f) for f in ASSETS.values()) + (lm._mt(DATA),) + home_hero.mtimes() + landing_1223.mtimes() + (("store",) if store_on() else ())
 
 
 # ------------------------------------------------------------------------------------------------------------------ pieces
@@ -336,6 +348,9 @@ def _template():
         text = landing_1223.facts(text)
     if new:                                                             # landing-1223: tour links, order, plan buttons; "0" = the page without them
         text = landing_1223.apply(text, every)
+    if store_on():
+        for old, now in STORE:
+            text = text.replace(old, now)
     _CACHE["tpl"] = (mt, text)
     return text
 
