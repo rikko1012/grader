@@ -3158,7 +3158,7 @@
   /* "slide": a finger drawn sideways along the bars picks one after the other and the last one stays; up and down is the page's own
      scroll. While it moves only the pressed bar and the line under the chart change: the finger stays on the bar it started on, and the
      card is painted once, when it is lifted. A chart wider than the card keeps its own sideways swipe: there the finger rests on a bar
-     for a moment first, as on any phone chart. */
+     for a moment first, as on any phone chart, and at its edge the older or newer games come in. */
   var HOLD_MS = 240, sliding = false;
   function chartFit(box) {
     var c = box.querySelector('.v3p-top2 .v3s-scroll');
@@ -3183,11 +3183,21 @@
     var chart = plot.closest('.v3s-scroll'), wide = !!chart && chart.scrollWidth > chart.clientWidth + 1, rest = 0;
     var bars = [].map.call(plot.querySelectorAll('[data-v3p-bar]'), function (b) { var q = b.getBoundingClientRect(); return [q.left + q.width / 2, +b.getAttribute('data-v3p-bar')]; });
     if (bars.length < 2) return;
+    var s0 = wide ? chart.scrollLeft : 0, side = wide && chart.getBoundingClientRect(), last0 = x0, turn = 0, way = 0;
     var pick = function (x) {
-      var i = bars.reduce(function (a, b) { return Math.abs(b[0] - x) < Math.abs(a[0] - x) ? b : a; })[1];
+      last0 = x;
+      var i = bars.reduce(function (a, b) { return Math.abs(b[0] - at0(x)) < Math.abs(a[0] - at0(x)) ? b : a; })[1];
       if (i !== at) { at = i; pickBar(box, i); }
     };
-    var off = function () { clearTimeout(rest); sliding = false; n.removeEventListener('touchmove', move); n.removeEventListener('touchend', end); n.removeEventListener('touchcancel', end); };
+    var at0 = function (x) { return wide ? x + chart.scrollLeft - s0 : x; };
+    /* a finger that rests at the edge of a wide chart goes on to the games beyond it, one after the other */
+    var edge = function (x) {
+      var to = !wide ? 0 : x > side.right - 22 ? 1 : x < side.left + 48 ? -1 : 0;
+      if (to === way) return;
+      clearInterval(turn); way = to;
+      if (to) turn = setInterval(function () { chart.scrollLeft += way * Math.abs(bars[1][0] - bars[0][0]); pick(last0); }, 160);
+    };
+    var off = function () { clearTimeout(rest); clearInterval(turn); sliding = false; n.removeEventListener('touchmove', move); n.removeEventListener('touchend', end); n.removeEventListener('touchcancel', end); };
     var move = function (m) {
       if (m.touches.length !== 1 || box.dataset.id !== id) return end();
       var x = m.touches[0].clientX, dx = Math.abs(x - x0), dy = Math.abs(m.touches[0].clientY - y0);
@@ -3197,7 +3207,7 @@
         on = sliding = true; pick(x0);
       }
       if (m.cancelable) m.preventDefault();
-      pick(x);
+      pick(x); edge(x);
     };
     var end = function () {
       off();

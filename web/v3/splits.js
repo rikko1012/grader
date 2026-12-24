@@ -748,7 +748,7 @@
       scroll.append(plot);
     }
     if (scroll) {
-      scroll.__grid = {plot, step, line, axis, n: bars.length};
+      scroll.__grid = {plot, step, line, axis, n: bars.length, narrow: ten < 24};
       const range = document.createElement('div');
       range.className = 'v3s-window';
       range.hidden = true;
@@ -813,7 +813,8 @@
     const spacing = Math.max(1, Math.ceil((Math.max(...dates.map(el => el.offsetWidth)) + 7) / stride));
     const shownDates = [];
     dates.forEach((el,i) => {
-      const show = (anchor - i) % spacing === 0;
+      /* the oldest game's date is wider than its bar: half of the first letter stood behind the numbers on the left */
+      const show = (anchor - i) % spacing === 0 && !(i === 0 && chart.__grid.narrow && el.offsetWidth > stride + 4);
       if (show) shownDates.push([i, el]);
       el.style.visibility = show ? 'visible' : 'hidden';
     });

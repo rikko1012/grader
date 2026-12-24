@@ -217,6 +217,34 @@ def test_a_finger_along_the_bars_shows_ten_games_in_order(browser, env, monkeypa
         c.close()
 
 
+def test_a_finger_resting_at_the_edge_of_twenty_games_goes_on_to_the_older_ones(browser, env, monkeypatch):   # noqa: F811
+    c, p = open_fixture(browser, env, monkeypatch, PHONE402, "dark", "nba")
+    try:
+        show_chart(p, "20")
+        put, q = finger(p), "document.querySelector('#hub-detail .v3p-top2 .v3s-scroll').scrollLeft"
+        left, b = p.evaluate(q), [b for b in p.evaluate(BARS) if 180 < b[0] < 330][-1]
+        put("touchStart", b[0], b[1])
+        p.wait_for_timeout(400)
+        got = []
+        for x in range(int(b[0]), 60, -8):
+            put("touchMove", x, b[1])
+            got.append(int(p.evaluate(PICKED)[0]))
+        for _ in range(9):
+            p.wait_for_timeout(170)
+            got.append(int(p.evaluate(PICKED)[0]))
+        games = list(dict.fromkeys(got))
+        assert games == list(range(games[0], games[0] + len(games))) and len(games) >= 10, got      # one game after the other, none left out
+        assert p.evaluate(q) < left
+        put("touchEnd")
+        p.wait_for_timeout(300)
+        assert int(p.evaluate(PICKED)[0]) == got[-1] or int(p.evaluate(PICKED)[0]) == got[-1] + 1
+        now = [x for x in p.evaluate(BARS) if x[2] == p.evaluate(PICKED)[0]][0]
+        assert 30 < now[0] < 372, now                                  # still in sight after the lift
+        assert p.errors == []
+    finally:
+        c.close()
+
+
 def test_up_and_down_over_the_bars_scrolls_and_picks_nothing(browser, env, monkeypatch):   # noqa: F811
     c, p = open_fixture(browser, env, monkeypatch, PHONE402, "dark", "nba")
     try:
