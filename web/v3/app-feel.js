@@ -24,6 +24,10 @@
   function up(n, q) { return n && n.closest ? n.closest(q) : null; }
   function make(cls, html) { var n = D.createElement('div'); n.className = cls; n.setAttribute('aria-hidden', 'true'); if (html) n.innerHTML = html; return n; }
   function still() { return CALM.matches || !PHONE.matches; }
+  /* launch-1225 "throw" (html[data-launch]): a sheet goes where it was thrown. A finger's speed (px a ms, down is +) carries it on by speed x 499
+     (.998/.002, how far iOS lets a list coast); past the middle it goes, thrown up it stays */
+  var THROW = (' ' + (root.dataset.launch || '') + ' ').indexOf(' throw ') >= 0, COAST = 499;
+  function speed(pts, now) { var a = pts[0], b = pts[pts.length - 1]; return b[0] > a[0] && now - b[0] <= 90 ? (b[1] - a[1]) / (b[0] - a[0]) : 0; }
 
   /* ---------------------------------------------------------------- 7. haptics: unknown to the native side until it learns the word */
   function tick(kind) {
@@ -120,7 +124,7 @@
     } else { s.shown = true; e.setProperty('pointer-events', 'none'); if (s.veil && !s.own) s.veil.style.setProperty('display', 'block', 'important'); }
     e.setProperty('display', s.disp, 'important');
     s.fell = Date.now(); falling.push(s);
-    glide(s, from, s.h, 230, 'cubic-bezier(.4,0,.8,.4)', function () { rest(s); });
+    glide(s, from, s.h, 230, THROW ? EASE : 'cubic-bezier(.4,0,.8,.4)', function () { rest(s); });
   }
   function sheetChanged(n) {
     var s = sheetOf(n);
@@ -144,7 +148,7 @@
   function follow(s) {
     var g = null, box = s.box;
     on(box, 'touchstart', function (e) {
-      if (e.touches.length !== 1 || still() || !s.on) { g = null; return; }
+      if (e.touches.length !== 1 || !PHONE.matches || CALM.matches && !THROW || !s.on) { g = null; return; }
       var t = e.touches[0], moving = s.moves.length > 0, at = standing(s), sc = scroller(e.target, box), top = box.getBoundingClientRect();
       s.h = top.height;
       g = {x: t.clientX, y: t.clientY, from: at, on: moving, at: at, free: !sc || sc.scrollTop <= 0, no: !!up(e.target, 'input[type="range"],textarea'), pts: [[e.timeStamp, t.clientY]]};
@@ -157,8 +161,8 @@
       if (!g.on) {
         if (Math.abs(dy) < 7 && Math.abs(dx) < 7) return;
         if (dy <= 0 || Math.abs(dx) > dy || !g.free) { g.no = true; return; }
-        g.on = true; g.y += Math.min(dy, 7); dy = t.clientY - g.y;
-        box.style.willChange = 'translate';
+        g.on = true; g.y += g.slack = Math.min(dy, 7); dy = t.clientY - g.y;
+        if (!CALM.matches) box.style.willChange = 'translate';
         lift(true);
       }
       if (e.cancelable) e.preventDefault();
@@ -166,15 +170,16 @@
       if (g.at < 0) g.at = Math.max(-10, g.at * .15);
       g.pts.push([e.timeStamp, t.clientY]);
       if (g.pts.length > 6) g.pts.shift();
-      place(s, g.at);
+      if (!CALM.matches) place(s, g.at);
     }, {passive: false});
     function end(e) {
       var k = g; g = null;
       if (!k || !k.on) return;
-      var a = k.pts[0], b = k.pts[k.pts.length - 1], late = e.timeStamp - b[0] > 90, v = b[0] > a[0] && !late ? (b[1] - a[1]) / (b[0] - a[0]) : 0;
+      var v = speed(k.pts, e.timeStamp), goes = e.type === 'touchend' && k.at > 0 && (THROW ? v > -.2 && (k.at > s.h * .25 || k.at + (k.slack || 0) + v * COAST > s.h / 2) : k.at > s.h * .25 && v > -.2 || v > .5 && k.at > 12);
       box.style.willChange = '';
+      if (CALM.matches) { if (goes) s.shut(); return; }      /* nothing moved: it is gone at once, or stays */
       tick('light');
-      if (e.type === 'touchend' && k.at > 0 && (k.at > s.h * .25 && v > -.2 || v > .5 && k.at > 12)) {
+      if (goes) {
         away(s, k.at, Math.round(Math.max(120, Math.min(240, (s.h - k.at) / Math.max(v, 1.6)))), 'cubic-bezier(.3,.6,.6,1)', s.shut);
       } else glide(s, k.at, 0, 260);
     }
@@ -201,7 +206,7 @@
       try { if (t === s.veil && s.own) s.shut(); else b.click(); } finally { again = false; }
       if (s.dlg && s.el.open && t === s.el) s.shut();
     }
-    if (CALM.matches) press(); else away(s, from, 220, 'cubic-bezier(.4,0,.8,.4)', press);
+    if (CALM.matches) press(); else away(s, from, 220, THROW ? EASE : 'cubic-bezier(.4,0,.8,.4)', press);
     return true;
   }
 
@@ -283,12 +288,13 @@
       s.r = {left: r.left, top: r.top - standing(s), width: r.width, height: r.height};
     });
     var t = e.touches[0];
-    touch = {x: t.clientX, y: t.clientY, n: e.target};
+    touch = {x: t.clientX, y: t.clientY, n: e.target, pts: [[e.timeStamp, t.clientY]], top: THROW && up(e.target, '#hub-card .h-card-head') ? $('hub-detail').scrollTop : 0};
     hints(e.target);
     press(e);
   }, {capture: true, passive: true});
   on(D, 'touchmove', function (e) {
     var t = e.touches[0], dx = t.clientX - (touch ? touch.x : t.clientX), dy = t.clientY - (touch ? touch.y : t.clientY);
+    if (touch) { touch.pts.push([e.timeStamp, t.clientY]); if (touch.pts.length > 6) touch.pts.shift(); }
     if (down && Math.abs(dx) + Math.abs(dy) > 8) lift(true);
     var n = Math.abs(dy) > 12 && touch ? typing() : null;
     if (n && n !== touch.n && !n.contains(touch.n)) n.blur();              /* the list is being moved: the keyboard goes */
@@ -448,7 +454,12 @@
       return true;
     }, flick: function (e) {                                  /* a pull down on the card's head, as the hub reads it */
       var t = e.changedTouches[0], n = touch && touch.n;
-      if (e.type === 'touchend' && !e.touches.length && t && up(n, '#hub-card .h-card-head') && !up(n, 'button,a,select') && t.clientY - touch.y > 70 && goOut()) { lift(true); e.stopImmediatePropagation(); }
+      if (e.type !== 'touchend' || e.touches.length || !t || !up(n, '#hub-card .h-card-head') || up(n, 'button,a,select')) return;
+      var dy = t.clientY - touch.y, v = THROW ? speed(touch.pts, e.timeStamp) : 0, thrown = THROW && dy > 12 && dy > Math.abs(t.clientX - touch.x) && touch.top <= 0 && dy + v * COAST > panel.offsetHeight / 2;
+      if (v < -.2 && dy > 70) { lift(true); e.stopImmediatePropagation(); return; }      /* pulled and pushed back up: it stays (the hub reads the distance alone) */
+      if (dy <= 70 && !thrown) return;
+      if (goOut()) { lift(true); e.stopImmediatePropagation(); }
+      else if (dy <= 70 && (n = detail.querySelector(CLOSE))) n.click();                          /* (further than that the hub closes it itself) */
     }, tab: function (e, a) {
       if (a.getAttribute('aria-current') !== 'page') { tick('select'); return false; }
       if (!panel.hidden) {                                   /* the board's tab over an open card: back to the board */

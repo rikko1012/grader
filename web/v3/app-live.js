@@ -88,32 +88,37 @@
     voice.textContent = t;
   }
   /* what is seen of it: one line above the bottom bar, there only while there is something to say (app-live.css). The time belongs to the
-     lines of the board: every other page says "Offline" alone, and a slow board says nothing there. The voice has read it out already. */
-  var line = null;
+     lines of the board: every other page says "Offline" alone, and a slow board says nothing there. The voice has read it out already.
+     It has a room of its own: list, card and the bars that stand under them end above it (.af-room and html.af-says, app-live.css). */
+  var line = null, room0 = null;
   function paint() {
     var sec = $('hub-board-section'), lines = !!sec && !sec.hidden, t = V.offline || '';
     if (!lines) t = /^Offline/.test(t) ? 'Offline' : '';
     if (!line) {
       if (!t) return;
+      room0 = D.createElement('div'); room0.className = 'af-room'; room0.setAttribute('aria-hidden', 'true'); D.body.appendChild(room0);
       line = D.createElement('div'); line.className = 'af-off'; line.setAttribute('aria-hidden', 'true'); D.body.appendChild(line);
     }
     if (line.textContent !== t) line.textContent = t;
-    line.hidden = !t;
+    line.hidden = room0.hidden = !t;
     root.classList.toggle('af-says', !!t);                      /* a class, not html:has(...): one page-wide :has() makes Chromium restyle the whole page at every small change */
     clearInterval(tick); tick = 0;
     if (t) { low(); tick = setInterval(low, 500); }
   }
-  /* it stands on whatever stands at the bottom right now: the bottom bar, the Generate bar of Slips once it is reached, the card's own bar */
+  /* it stands on the bottom bar. A message of the page stands above whatever ends above its room right now: the Generate bar of Slips once it
+     is reached, the card's own bar (--af-over) */
   var tick = 0;
   function low() {
     if (D.hidden) return;
-    var bar = D.querySelector('.sc-v3-tabs'), top = bar && bar.getClientRects().length ? bar.getBoundingClientRect().top : W.innerHeight;
+    var bar = D.querySelector('.sc-v3-tabs'), top = bar && bar.getClientRects().length ? bar.getBoundingClientRect().top : W.innerHeight, up = Math.round(W.innerHeight - top + 8) + 'px', over;
+    top -= 44; over = top;
     [].forEach.call(D.querySelectorAll('#hub-studio-section .sb-rail,#hub-detail>.v3p-dock:not(.is-view),.u-tray-btn'), function (n) {
       var r = n.getBoundingClientRect();
       if (r.height && r.bottom > top - 40 && r.top < top) top = r.top;
     });
-    var up = Math.round(W.innerHeight - top + 8) + 'px';
+    over = Math.round(W.innerHeight - top + (top < over ? 8 : 2)) + 'px';
     if (root.style.getPropertyValue('--af-low') !== up) root.style.setProperty('--af-low', up);
+    if (root.style.getPropertyValue('--af-over') !== over) root.style.setProperty('--af-over', over);
   }
   function head(t) { if (V.offline === t || !V.offline && !t) return; V.offline = t; paint(); }
   V.onHub(function () { var sec = $('hub-board-section'); if (sec && W.MutationObserver) new MutationObserver(paint).observe(sec, {attributes: true, attributeFilter: ['hidden']}); });
@@ -254,6 +259,11 @@
   V.onHub(function () {
     var list = $('hub-center'), sec = $('hub-board-section'), rows = $('hub-rows'), seen = null, stood = 0, due = 0, acted = 0, finger = false, roll = false;
     if (!list || !sec || !rows || !W.MutationObserver) return;
+    /* one owner of the place: Safari 27 (and Chromium) moves the list back by itself too, and both together move it twice. Off only while the
+       board stands in the list and hold() does it (app-live.css); every other page keeps the browser's own */
+    function own() { list.toggleAttribute('data-af-hold', !sec.hidden); }
+    own();
+    new MutationObserver(own).observe(sec, {attributes: true, attributeFilter: ['hidden']});
     function look() {
       clearTimeout(due); due = 0; seen = null;
       if (finger || sec.hidden || list.scrollTop < 40) return;
