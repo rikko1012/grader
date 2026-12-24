@@ -1756,3 +1756,24 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-mr3 dd small{display:block;margi
    from the first paint, so the results coming in move nothing */
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .v3p-fold3.is-why>summary{min-height:52px;line-height:1.45}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-parlay-sig.is-why span{color:var(--c-text);font:500 13.5px/1.45 var(--c-body)}
+/* light theme: the card's small coloured words a little darker, so each reads at 4.5:1 or better on its own tint (measured on the opened
+   NBA, NFL, soccer, CS2, NHL and Dota card). The same colours, the dark card is not touched */
+html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3{--c-blue:#0a58ac;--c-under:#835003;--c-over-ink:#0a6c4b;--c-miss:#c4233f}
+html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 .h-dec-pick .h-grade.h-grade-a:not(.sc-lean-word){color:#066345}
+html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 .h-dec-chance .h-below{font-size:11px!important;color:var(--c-muted)!important}
+html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 #hub-card-body :is(table,.h-tile,.h-odds-table) small{font-size:11px}
+html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 #hub-card-body .h-dota-eff{color:var(--c-blue)}
+html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 #hub-card-body .h-dota-eff.down{color:var(--c-muted)}
+html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 .ns-study h3{color:var(--c-text)}
+@media (prefers-color-scheme:light){
+html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3{--c-blue:#0a58ac;--c-under:#835003;--c-over-ink:#0a6c4b;--c-miss:#c4233f}
+html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 .h-dec-pick .h-grade.h-grade-a:not(.sc-lean-word){color:#066345}
+html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 .h-dec-chance .h-below{font-size:11px!important;color:var(--c-muted)!important}
+html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 #hub-card-body :is(table,.h-tile,.h-odds-table) small{font-size:11px}
+html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 #hub-card-body .h-dota-eff{color:var(--c-blue)}
+html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 #hub-card-body .h-dota-eff.down{color:var(--c-muted)}
+html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 .ns-study h3{color:var(--c-text)}
+}
+/* the two smallest words of the Lines tab, both themes */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 #hub-card-body .h-odds-best,
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 #hub-card-body .h-odds-seen-m{font-size:11px}

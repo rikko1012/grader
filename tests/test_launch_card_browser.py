@@ -17,13 +17,20 @@ import pytest
 
 import img_cache as ic
 import img_index as ix
+import workspace_alerts
 from tests.test_img_cache import cache, png, _rec  # noqa: F401
 from tests.test_player_splits_browser import open_fixture, switches  # noqa: F401  (switches: the card's feature flags)
-from tests.test_ui_v3_player_browser import DESK, PHONE
+from tests.test_ui_v3_card_layout3_browser import open3
+from tests.test_ui_v3_player_browser import DESK, PHONE, setup
+from tests.test_ui_v3_player_qa_browser import board_records, page_with
 from tests.test_upgrade_browser import browser, env, context, no_h_scroll  # noqa: F401
 from tests.test_expansion_main_board import expansion  # noqa: F401
+from tests.test_hub_shell_browser import deep_link
 
-LETTER = "#hub-decision .h-dec-chance :is(.h-grade,.h-grade-text,.h-model-band)"
+PHONE402 = {"width": 402, "height": 778}
+CARD = {"nba": "Karl", "nfl": "Sam"}
+LETTER = "#hub-decision .h-dec-chance :is(.h-grade,.h-grade-text,.h-model-band):visible"          # (Playwright's own :visible)
+PLAIN = LETTER.replace(":visible", "")
 SEEN = """() => { const b = document.getElementById('hub-detail'), u = b.querySelector('.v3p-evfull3 .v3p-ev3__used'), r = u && u.getBoundingClientRect();
   const at = r && document.elementFromPoint(r.left + 12, r.bottom - 4);
   return {tab: b.dataset.v3tab, on: (b.querySelector('.v3p-tabs3 [aria-selected=true]') || {dataset: {}}).dataset.v3pTab, used: u && u.textContent,
@@ -45,7 +52,7 @@ def finger(p):
 
 
 # ------------------------------------------------------------------------------------------------ the letter
-@pytest.mark.parametrize("sport,size", [("nba", PHONE), ("nfl", PHONE), ("cs2", PHONE), ("lol", PHONE), ("nba", DESK)])
+@pytest.mark.parametrize("sport,size", [("nfl", PHONE), ("cs2", PHONE), ("lol", PHONE), ("nfl", DESK)])
 def test_the_letter_opens_the_evidence_tab_at_the_projection(browser, env, monkeypatch, sport, size):   # noqa: F811
     c, p = open_fixture(browser, env, monkeypatch, size, "dark", sport)
     try:
@@ -68,23 +75,36 @@ def test_the_letter_opens_the_evidence_tab_at_the_projection(browser, env, monke
         c.close()
 
 
-def test_the_letter_of_a_held_grade_is_a_button_and_answers_to_the_keyboard(browser, env, monkeypatch):   # noqa: F811
-    c, p = open_fixture(browser, env, monkeypatch, PHONE, "dark", "nba")
+@pytest.mark.parametrize("key", [False, True], ids=["finger", "keyboard"])
+def test_a_lean_opens_the_evidence_tab_too(browser, env, monkeypatch, key):   # noqa: F811
+    """an NBA line graded Lean, as the live line answers it: "Lean Over" / "Lean Under" is no link, yet a button of the same tab"""
+    setup(env, monkeypatch, "dark")
+
+    def lean(r):
+        if (r.get("scout") or {}).get("side") in ("over", "under"):
+            r["scout"].update(grade="Lean", units=0, hold=None, chance_withheld=False)
+    c, p = page_with(browser, env, PHONE, "dark", [("**/api/upgrade/board?sport=nba*", lambda d: board_records(d, lean)), ("**/api/upgrade/line?sport=nba*", lambda d: lean(d["record"]))])
     try:
-        p.evaluate("""s => { const n = document.querySelector(s), x = document.createElement('span'); x.className = 'h-grade-text'; x.textContent = 'Lean Under';
-          n.closest('.h-dec-pick,.v3p-lean').replaceChildren(x); }""", LETTER)
-        p.wait_for_function("s => document.querySelector(s).getAttribute('role') === 'button'", arg=LETTER)
-        p.locator(LETTER).first.focus()
-        p.keyboard.press("Enter")
+        open3(p, "nba", CARD["nba"])
+        n = p.locator(LETTER).first
+        assert re.fullmatch("Lean (Over|Under)", n.inner_text().strip()) and n.get_attribute("role") == "button"
+        if key:
+            n.focus()
+            p.keyboard.press("Enter")
+        else:
+            n.click()
         p.wait_for_function("document.querySelector('#hub-detail').dataset.v3tab === 'evidence'")
+        p.wait_for_timeout(250)
         assert p.evaluate("document.activeElement.dataset.v3pTab") == "evidence"
+        f = p.evaluate(SEEN)
+        assert f["seen"] or not f["used"], f
     finally:
         c.close()
 
 
 def test_off_the_letter_does_not_touch_the_tabs(browser, env, monkeypatch):   # noqa: F811
     monkeypatch.setenv("SCOUT_LAUNCH_OFF", "evidence")
-    c, p = open_fixture(browser, env, monkeypatch, PHONE, "dark", "nba")
+    c, p = open_fixture(browser, env, monkeypatch, PHONE, "dark", "nfl")
     try:
         c.route("**/record*", lambda r: r.fulfill(status=200, body="record", content_type="text/html"))
         p.locator(LETTER).first.click()
@@ -96,7 +116,7 @@ def test_off_the_letter_does_not_touch_the_tabs(browser, env, monkeypatch):   # 
 
 
 def test_a_letter_tapped_before_the_answer_opens_evidence_when_it_is_in(browser, env, monkeypatch):   # noqa: F811
-    c, p = open_fixture(browser, env, monkeypatch, PHONE, "dark", "nba")
+    c, p = open_fixture(browser, env, monkeypatch, PHONE, "dark", "nfl")
     try:
         p.keyboard.press("Escape")
         p.wait_for_function("!document.querySelector('#hub-detail .h-card-head') || document.querySelector('#hub-detail').getClientRects().length === 0")
@@ -122,7 +142,7 @@ def test_a_letter_tapped_before_the_answer_opens_evidence_when_it_is_in(browser,
 
 
 def test_back_closes_the_card_after_the_letter(browser, env, monkeypatch):   # noqa: F811
-    c, p = open_fixture(browser, env, monkeypatch, PHONE, "dark", "nba")
+    c, p = open_fixture(browser, env, monkeypatch, PHONE, "dark", "nfl")
     try:
         p.locator('#hub-detail .v3p-tabs3 [data-v3p-tab="lines"]').click()
         p.locator("#hub-detail").evaluate("e => e.scrollTop = 0")
@@ -149,7 +169,7 @@ def show_chart(p, n):
 
 @pytest.mark.parametrize("n", ["10", "20"])
 def test_a_finger_along_the_bars_shows_ten_games_in_order(browser, env, monkeypatch, n):   # noqa: F811
-    c, p = open_fixture(browser, env, monkeypatch, (402, 778), "dark", "nba")
+    c, p = open_fixture(browser, env, monkeypatch, PHONE402, "dark", "nba")
     try:
         show_chart(p, n)
         put = finger(p)
@@ -181,7 +201,7 @@ def test_a_finger_along_the_bars_shows_ten_games_in_order(browser, env, monkeypa
 
 
 def test_up_and_down_over_the_bars_scrolls_and_picks_nothing(browser, env, monkeypatch):   # noqa: F811
-    c, p = open_fixture(browser, env, monkeypatch, (402, 778), "dark", "nba")
+    c, p = open_fixture(browser, env, monkeypatch, PHONE402, "dark", "nba")
     try:
         show_chart(p, "10")
         put, b = finger(p), p.evaluate(BARS)[4]
@@ -198,7 +218,7 @@ def test_up_and_down_over_the_bars_scrolls_and_picks_nothing(browser, env, monke
 
 
 def test_a_wide_chart_still_swipes(browser, env, monkeypatch):   # noqa: F811
-    c, p = open_fixture(browser, env, monkeypatch, (402, 778), "dark", "nba")
+    c, p = open_fixture(browser, env, monkeypatch, PHONE402, "dark", "nba")
     try:
         show_chart(p, "20")
         put, q = finger(p), "document.querySelector('#hub-detail .v3p-top2 .v3s-scroll').scrollLeft"
@@ -216,11 +236,12 @@ def test_a_wide_chart_still_swipes(browser, env, monkeypatch):   # noqa: F811
 
 # ------------------------------------------------------------------------------------------------ the ring round the name
 def test_no_ring_on_a_card_nobody_has_touched_and_one_for_the_keyboard(browser, env, monkeypatch):   # noqa: F811
+    monkeypatch.setattr(workspace_alerts, "configured", lambda: True)
     c, p = open_fixture(browser, env, monkeypatch, PHONE, "dark", "nba")
     try:
-        link = p.evaluate("location.href.split('#')[0] + '#/board?sport=nba&open=' + encodeURIComponent(document.getElementById('hub-detail').dataset.id)")
+        link = deep_link(p.evaluate("document.getElementById('hub-detail').dataset.id"))
         q = c.new_page()
-        q.goto(link)
+        q.goto(env.url + link)
         q.wait_for_selector("#hub-detail > .v3p-tabs3", timeout=30000)
         ring = "() => { const a = document.activeElement, s = getComputedStyle(a); return [a.id, s.outlineStyle, a.matches(':focus-visible')]; }"
         q.wait_for_function("document.querySelector('#hub-detail').contains(document.activeElement)")
@@ -334,7 +355,7 @@ def test_match_up_rows_are_the_board_cards_numbers_or_nothing(browser, env, monk
 # ------------------------------------------------------------------------------------------------ the reason in one sentence (waits)
 def test_the_reason_is_one_sentence_of_the_cards_own_numbers(browser, env, monkeypatch):   # noqa: F811
     monkeypatch.setenv("SCOUT_LAUNCH_ON", "why")
-    c, p = open_fixture(browser, env, monkeypatch, (402, 778), "dark", "nba")
+    c, p = open_fixture(browser, env, monkeypatch, PHONE402, "dark", "nba")
     try:
         say = p.locator("#hub-decision .v3p-fold3.is-why > summary span").inner_text()
         m = re.fullmatch(r"(?:Projected (\d+\.\d), line [\d.]+(?:\. |, but )?)?(?:(Over|Under) in (\d+) of the last (\d+)(?: \((\d+) push(?:es)?\))?(?:, but (?:Over|Under) in \d+ of the last \d+(?: \(\d+ push(?:es)?\))?)?\.)?(?: Projected \d+\.\d\.)?", say)

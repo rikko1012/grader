@@ -2586,7 +2586,8 @@
           var extra = V.playerExtras({r: r, doc: doc, id: id, side: side, head: head,
             sample: study ? {rows: study.rows, comparable: study.comparable, shown: function () { return study.shown || []; }} : null,
             research: study && study.context, researchState: study ? study.researchState : 'empty'}) || {};
-          panels.matchup = extra.matchup && matchRows3(r, doc, study, side) + extra.matchup; panels.history = extra.history; panels.markets = extra.markets;
+          var facts3 = matchRows3(r, doc, study, side);
+          panels.matchup = extra.matchup ? facts3 + extra.matchup : (facts3.match(/<dt>/g) || []).length > 1 ? facts3 : extra.matchup; panels.history = extra.history; panels.markets = extra.markets;
           if (cur === 'role' && panels.role && panels.matchup && V.matchFocus && V.matchFocus.hasRole && V.matchFocus.hasRole(doc)) {
             panels.role = '<button type="button" class="v3p-rolejump3" data-v3p-role>View role &amp; results in Matchup'
               + '<svg aria-hidden="true" viewBox="0 0 18 18" width="18" height="18"><path d="M3 9h12m-5-5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' + panels.role;
