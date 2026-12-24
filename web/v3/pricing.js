@@ -962,5 +962,10 @@
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {noVig, marketWidth, split, cents, windowOf, bookWindows, middleNet, valueAt, blend, defaults, evaluate, validField};
   }
-  if (root) root.ScoutPricing = {mount, openMiddles, openValue, marketWidth};
+  if (root) {
+    root.ScoutPricing = {mount, openMiddles, openValue, marketWidth};
+    // The host may have painted its first wait before this file arrived, and paints again only with an answer.
+    const tools = root.document?.querySelector('.h-market-tools');
+    if (tools && !tools.dataset.pgState && tools.querySelector('[data-hub="refresh-markets"]')?.disabled) tools.dataset.pgState = 'loading';
+  }
 })(typeof window === 'undefined' ? null : window);

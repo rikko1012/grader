@@ -205,7 +205,8 @@ READ = """root => { const S = document.createElement('canvas').getContext('2d', 
     const r = document.createRange(); r.selectNodeContents(n); const q = r.getBoundingClientRect(); if (q.width < 2 || q.height < 2) continue;
     const s = getComputedStyle(e); if (s.visibility === 'hidden') continue; seen++;
     let op = 1; const ch = []; for (let x = e; x; x = x.parentElement) { const c = getComputedStyle(x); op *= +c.opacity;
-      const b = c.backgroundImage; ch.push([c.backgroundColor, b.includes('gradient') ? b.match(/(rgba?|color|oklab|oklch|hsl)\\([^()]*\\)|#[0-9a-f]{3,8}/gi) || [] : []]); }
+      const z = c.backgroundSize.split(','), b = c.backgroundImage.split(/,\\s*(?=(?:repeating-)?(?:linear|radial|conic)-gradient)/).filter((_, k) => !/\\s[1-3]px$/.test((z[k % z.length] || '').trim())).join(',');   /* a 2 px line on top is not behind the words */
+      ch.push([c.backgroundColor, b.includes('gradient') ? b.match(/(rgba?|color|oklab|oklch|hsl)\\([^()]*\\)|#[0-9a-f]{3,8}/gi) || [] : []]); }
     let bgs = [[255, 255, 255, 1]];
     for (const [c, st] of ch.reverse()) { const p = P(c); bgs = bgs.map(b => over(p, b)); if (st.length) { const m = []; for (const b of bgs) for (const x of st) m.push(over(P(x), b)); bgs = m.slice(0, 12); } }
     const f = P(s.color); f[3] *= op; const m = Math.min(...bgs.map(b => R(over(f, b), b))), px = parseFloat(s.fontSize);

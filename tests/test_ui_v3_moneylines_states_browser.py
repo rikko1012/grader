@@ -395,6 +395,7 @@ def test_background_refresh_keeps_search_sport_details_focus_and_place(browser, 
     try:
         p.wait_for_selector(".v3x-division[aria-label=CS2] .v3x-ml")
         p.wait_for_selector(".v3x-division[aria-label=NBA] .v3x-ml")
+        p.wait_for_function("!document.querySelector('[data-v3x=ml-refresh][aria-busy]')")     # a feed still landing would repaint under the click
         assert p.locator(".v3x-ml-list").get_attribute("aria-live") is None                  # the list is not re-announced
         card = section(p, "CS2").locator(".v3x-ml").nth(1)
         key = card.get_attribute("data-ml-game")

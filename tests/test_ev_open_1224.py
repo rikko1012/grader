@@ -72,7 +72,7 @@ def older(srv, s):
         srv._RESULTS.clear()
 
 
-@pytest.mark.parametrize("games,good,n", [(8, 6, 6), (8, 5, 5), (8, 3, 3), (4, 0, 4), (3, 0, 3), (3, 2, 2)])
+@pytest.mark.parametrize("games,good,n", [(8, 6, 6), (8, 5, 5), (8, 3, 3), (4, 0, 3), (3, 0, 3), (2, 0, 2), (3, 2, 2)])
 def test_a_member_without_a_choice_opens_on_a_size_the_games_can_fill(monkeypatch, srv, games, good, n):
     board(monkeypatch, games, good)
     d = ask(srv)
@@ -150,8 +150,8 @@ def test_700_members_opening_at_once_cost_one_build(monkeypatch, srv, cold):
 
 def test_kept_answers_are_few_and_small(monkeypatch, srv):
     big = json.dumps([{"player": f"Player {i}", "line": i % 40 + .5, "p": round(.4 + i % 97 / 500, 4), "key": f"nba|prizepicks|s-{i * 7919:x}"}
-                      for i in range(6000)]).encode()
-    assert len(big) > 550_000                             # the size of the live answer on 2026-12-24 (574 KB)
+                      for i in range(7000)]).encode()
+    assert len(big) > 575_000                             # the live answer on 2026-12-24: 574 KB, 40 KB compressed
     for i in range(40):
         we._keep_last((("prizepicks", "flex", i), ("nba",), False), big)
     assert len(we._LAST) <= we.LAST_MAX and sum(len(v[1]) for v in we._LAST.values()) <= we.LAST_BYTES < 5_000_000

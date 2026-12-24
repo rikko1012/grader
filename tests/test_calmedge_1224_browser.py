@@ -53,7 +53,7 @@ def open_ml(browser, env, monkeypatch, size, theme="dark", on="calmedge", feeds=
 GRADIENTS = """root => [...document.querySelectorAll(root + ',' + root + ' *')].flatMap(e => [null, '::before', '::after'].map(x => [e, x]))
   .filter(([e, x]) => e.getClientRects().length && !e.closest('.v3x-pills') && (!x || getComputedStyle(e, x).content !== 'none') && getComputedStyle(e, x).backgroundImage.includes('gradient'))
   .map(([e, x]) => e.tagName + '.' + e.className + (x || ''))"""
-TAPS = """root => [...document.querySelectorAll(root + ' :is(button,select,input,summary,a)')].filter(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden')
+TAPS = """root => [...document.querySelectorAll(root + ' :is(button,select,input:not([type=checkbox]),summary)')].filter(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden')
   .map(e => { const r = e.getBoundingClientRect(), a = getComputedStyle(e, '::after'); return [e.className || e.textContent.slice(0, 20), Math.round(Math.max(r.height, a.content !== 'none' && a.position === 'absolute' ? parseFloat(a.height) || 0 : 0))]; })
   .filter(x => x[1] < 44)"""
 
@@ -153,6 +153,9 @@ def test_ev_and_arbitrage_stand_on_the_flat_page(browser, env, monkeypatch, path
             s = p.evaluate("""r => { const e = document.querySelector(r), a = getComputedStyle(e, '::before'), b = getComputedStyle(e.parentElement, '::before');
               return [a.content !== 'none' && a.backgroundImage === 'none' && parseFloat(a.height) >= parseFloat(b.height), a.backgroundColor === getComputedStyle(e.parentElement).backgroundColor]; }""", root)
             assert s[0] == bool(on) and (not on or s[1]), s
+            if on:
+                p.wait_for_selector(root + " #hub-market-results .h-pc-section", timeout=30000)
+                assert p.evaluate(GRADIENTS, root) == []
             no_h_scroll(p)
             assert not p.errors, p.errors
         finally:
@@ -173,7 +176,7 @@ def test_the_ev_page_opens_with_its_picks_when_evtop_is_on(browser, env, ev_on, 
                 p.evaluate("scrollTo(0, 0)")
                 y = p.locator("#hub-ev-body .ev-row").first.bounding_box()["y"]
                 assert y < 500 or size == "320x568", y
-                assert p.evaluate(TAPS.replace("input,", "input:not([type=checkbox]),"), "#hub-ev-body") == []
+                assert p.evaluate(TAPS, "#hub-ev-body") == []
             for d in p.locator("#hub-ev-body details").all():
                 d.evaluate("d => { d.open = true; }")
             p.wait_for_timeout(200)

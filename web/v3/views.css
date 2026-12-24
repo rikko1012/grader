@@ -271,3 +271,5 @@ html[data-ui-v3][data-launch~=calmedge] #u-hub :is(#hub-ev-section,#hub-arb-sect
 html[data-ui-v3][data-launch~=calmedge] #u-hub :is(#hub-ev-section,#hub-arb-section) .h-market-tools{padding:0;margin-top:14px;border:0;border-radius:0;background:none;box-shadow:none}
 html[data-ui-v3][data-launch~=calmedge] #u-hub :is(#hub-ev-section,#hub-arb-section) .h-market-tools :is(h2,h3){font:600 18px/23px PGBoardStrong,var(--sc-font);letter-spacing:-.016em}
 html[data-ui-v3][data-launch~=calmedge] #u-hub :is(#hub-ev-section,#hub-arb-section) .h-section-head{margin:0 0 12px}
+html[data-ui-v3][data-v3-page][data-launch~=calmedge] #u-hub :is(#hub-ev-section,#hub-arb-section) .h-market-tools :is(.h-pc-ask,.h-pc-none){padding:0;border:0;background:none;box-shadow:none}
+html[data-ui-v3][data-v3-page][data-launch~=calmedge] #u-hub :is(#hub-ev-section,#hub-arb-section) .h-market-tools .h-pc-row.h-pc-arb{border:0;background:var(--sc-s1);box-shadow:inset 0 0 0 1px var(--sc-hair)}
