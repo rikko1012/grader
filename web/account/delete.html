@@ -55,8 +55,8 @@ section a.btn{color:var(--text);display:flex}
 <!--[form-whop form-apple again-whop again-apple]-->
 <p class="who">{{NAME}}</p>
 <section>
-<h2>Your plan keeps running</h2>
-<p>Deleting does not cancel your plan, and you would still be charged. Cancel it first.</p>
+<h2>Deleting does not cancel your plan</h2>
+<p>If your plan renews, you are still charged. Cancel it first.</p>
 <!--[/]-->
 <!--[form-whop again-whop]-->
 <p><a href="{{MEMBERSHIPS}}" target="_blank" rel="noopener">Cancel on Whop</a></p>
@@ -81,9 +81,10 @@ section a.btn{color:var(--text);display:flex}
 <section>
 <h2>What stays, and why</h2>
 <ul>
-<li>A code made from your account id, without your name, for {{KEEP}} days. It keeps old sign-ins closed.</li>
-<li>A limit we set on your sharing or reviews, so that starting again does not lift it.</li>
-<li>Today’s count of assistant questions, for the daily limit. It is removed later.</li>
+<li>A code made from your account id, without your name, for about {{KEEP}} days. It keeps old sign-ins closed.</li>
+<li>A limit on your sharing or reviews, if we set one, so that starting again does not lift it.</li>
+<li>The counts behind our daily limits, such as assistant questions. They are removed later.</li>
+<li>Slips you built or copied, in our own records without a link to you. We use them to check our picks.</li>
 <li>Line problems you reported, without your name or your note. We need them to fix the lines.</li>
 <li>Your plan and payments. Whop or Apple keeps those.</li>
 <li>Older copies in backups and server logs, until they expire. We cannot take one person out of those.</li>
@@ -93,7 +94,7 @@ section a.btn{color:var(--text);display:flex}
 <!--[form-whop form-apple]-->
 <section>
 <form id="f" novalidate>
-<p><b>This cannot be undone.</b> You are signed out on every device. If you sign in again later, you start empty.</p>
+<p><b>This cannot be undone.</b> You will be signed out on every device. If you sign in again later, you start empty.</p>
 <p><label for="w">Type {{WORD}} to confirm</label></p>
 <input id="w" name="w" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done" maxlength="20">
 <button class="btn" id="go" type="submit" disabled>Delete my account data</button>
