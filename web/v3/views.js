@@ -336,7 +336,7 @@
     var lead = o.teams.map(function (t, j) {
       var b = (o.best && o.best[j]) || [], i = b.length ? b[0] : -1;
       if (i < 0) o.rows.some(function (r, k) { if (r.values[j] == null) return false; i = k; return true; });
-      return i < 0 ? null : {v: o.rows[i].values[j], by: o.rows[i].source, how: o.rows[i].type === 'Margin removed' ? ', no margin' : o.rows[i].type === 'Exchange midpoint' ? ' midpoint' : '', at: o.rows[i].at, best: b.length > 0};
+      return i < 0 ? null : {v: o.rows[i].values[j], by: o.rows[i].source, how: o.rows[i].type === 'Margin removed' ? ', margin removed' : o.rows[i].type === 'Exchange midpoint' ? ' midpoint' : '', at: o.rows[i].at, best: b.length > 0};
     });
     var many = o.rows.length > 1, split = lead.some(function (x) { return x && x.best; }), one = lead.filter(Boolean)[0] || {by: '', how: '', at: ''};
     var src = (o.older ? 'Older quote · ' : '') + (split ? 'Best of ' + o.rows.length + ' books' : one.by + one.how) + (one.at ? ' · ' + one.at : '');
