@@ -86,7 +86,7 @@ def card(engines, env, monkeypatch):  # noqa: F811
     workspace_api.reset()
     opened = []
 
-    def launch(view, sport, settle=2500, who=None):
+    def launch(view, sport, settle=2500, who=None, ahead=True):
         b = engines[view]
         if isinstance(b, str):
             pytest.skip("engine missing: " + b)
@@ -95,6 +95,8 @@ def card(engines, env, monkeypatch):  # noqa: F811
         c.route("https://**/*", lambda r: r.abort())
         c.add_cookies([{"name": whop_auth.COOKIE, "value": f"good-{OWNER}", "url": env.url}])
         c.add_init_script(INIT)
+        if not ahead:                                       # data saver: no prop is read before it is tapped
+            c.add_init_script("Object.defineProperty(navigator, 'connection', {value: {saveData: true}, configurable: true})")
         p = c.new_page()
         p.errors = []
         p.on("pageerror", lambda e: p.errors.append(str(e)) if "ResizeObserver" not in str(e) else None)
@@ -343,19 +345,22 @@ def test_a_card_with_one_prop_opens_at_its_top(card, view, who):
     assert not p.errors, p.errors
 
 
-@pytest.mark.parametrize("sport,tab", [("cs2", "maps"), ("cs2", "duo"), ("cs2", "game"), ("cs2", "evidence"), ("nba", "game"), ("nba", "matchup"), ("nba", "lines")])
+@pytest.mark.parametrize("sport,tab", [("cs2", "maps"), ("cs2", "duo"), ("cs2", "game"), ("cs2", "evidence"), ("nba", "game"), ("nba", "role"), ("nba", "lines")])
 @VIEWS
 def test_a_tab_tapped_during_the_read_is_the_tab_that_opens(card, view, sport, tab):
     """Headshots Map 1, then Maps before its results are in: the tab lights up at once and is what the member gets"""
-    p = card(view, sport)
+    p = card(view, sport, ahead=False)
     rid, btn = others(p)[-1], f'#hub-detail [data-v3p-tab="{tab}"]'
     assert p.locator(btn).count(), p.evaluate("[...document.querySelectorAll('#hub-detail [data-v3p-tab]')].map(b => b.dataset.v3pTab)")
+    place = "document.querySelector('#hub-detail > .v3p-tabs3').getBoundingClientRect().top"
+    p.evaluate(f"document.getElementById('hub-detail').scrollTop += Math.max(0, {place} - 400)")      # the tabs are on screen, as for a finger
+    p.wait_for_timeout(250)
     p.evaluate("window.__lag = 3500")
     p.evaluate(WATCH)
     press(p, rid)
     p.wait_for_function("document.getElementById('hub-detail').hasAttribute('data-v3wait')")
     now = p.evaluate("""s => { const b = document.getElementById('hub-detail'); document.querySelector(s).click();
-      return [b.hasAttribute('data-v3wait'), [...b.querySelectorAll('[data-v3p-tab][aria-selected=true]')].map(x => x.dataset.v3pTab), b.scrollTop]; }""", btn)
+      return [b.hasAttribute('data-v3wait'), [...b.querySelectorAll('[data-v3p-tab][aria-selected=true]')].map(x => x.dataset.v3pTab), document.querySelector('#hub-detail > .v3p-tabs3').getBoundingClientRect().top]; }""", btn)
     assert now[:2] == [True, [tab]], now
     if tab == "maps":
         p.wait_for_timeout(1700)
@@ -364,7 +369,9 @@ def test_a_tab_tapped_during_the_read_is_the_tab_that_opens(card, view, sport, t
     pic(p, f"tab-{tab}-{sport}-{view}")
     assert p.evaluate("[document.getElementById('hub-detail').dataset.v3tab, ...[...document.querySelectorAll('#hub-detail [data-v3p-tab][aria-selected=true]')].map(x => x.dataset.v3pTab)]") == [tab, tab]
     whole(frames(p), rid)
-    assert abs(p.evaluate("document.getElementById('hub-detail').scrollTop") - now[2]) <= 4, now
+    # the tabs stay where the finger was; only a card that ends sooner, or one at its very top, lets them down
+    y, top, end = p.evaluate(f"(() => {{ const b = document.getElementById('hub-detail'); return [{place}, b.scrollTop, b.scrollHeight - b.clientHeight - b.scrollTop]; }})()")
+    assert abs(y - now[2]) <= 4 or y > now[2] and (top <= 1 or end <= 1), (y, top, end, now)
     assert not p.errors, p.errors
 
 
