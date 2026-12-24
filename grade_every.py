@@ -37,7 +37,7 @@ the stake belong to a prop's standard line (standard_line.py). Any other line of
 ("Graded at 6.5 \u00b7 C"). In every sport a letter also counts what its side pays: Underdog's 0.62x Under is no "A+". Off:
 SCOUT_STD_LINE=0, SCOUT_LETTER_PAYS=0.
 
-LP-1 (Dec 24 2026): football's longest reception, rush and completion have their own spread and typical game. Off: SCOUT_LONGEST=0."""
+LP-1 (Dec 24 2026): football's longest reception, rush and completion are read as yards, at their typical game. Off: SCOUT_LONGEST=0."""
 import collections
 import itertools
 import json
@@ -165,9 +165,8 @@ _COUNT = ((.3, .7), (.5, .8), (1.5, 1.4), (2.5, 1.8), (4., 2.3), (6.5, 3.1), (9.
 _YARDS = ((1.5, 10.), (4., 13.), (7., 16.), (12., 19.), (20., 25.), (32., 27.), (48., 31.), (73., 42.), (100., 50.), (180., 72.),
           (240., 73.), (320., 80.))
 _PASSES = ((13., 6.1), (20., 7.6), (33., 10.7), (49., 15.9), (71., 23.3), (100., 32.))
-# football's longest plays (one play, in yards): 1,969 player games of NFL weeks 4 to 14, 2026. The spread around the typical game, and the
-# share of a player's average their typical game reaches: a few long plays lift the average, and the apps set the line at the typical game
-_LONGEST = ((5., 7.), (8.5, 7.5), (11.5, 9.3), (15., 10.5), (20., 12.5), (25., 15.), (35., 18.), (45., 18.))
+# football's longest plays (one play, in yards, read with the yards table): the share of a player's average their typical game reaches, 1,969
+# player games of NFL weeks 4 to 14, 2026. A few long plays lift the average, and the apps set the line at the typical game
 LONGEST = {"longest_reception": .85, "longest_rush": .83, "longest_completion": .95}
 
 
@@ -226,9 +225,7 @@ def _longest(stat):
 
 def spread(sport, stat, size, label=""):
     """The standard deviation of one result around a line of this size."""
-    if _longest(stat):
-        return _interp(_LONGEST, size)
-    if _is_yards(stat, label):
+    if _is_yards(stat, label) or _longest(stat):
         return _interp(_YARDS, max(size, 1.5))
     if sport == "soccer" and "pass" in str(stat).lower() and size >= 10:
         return _interp(_PASSES, size)

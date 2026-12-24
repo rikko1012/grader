@@ -1,4 +1,4 @@
-"""lp-1 (grade_every): football's longest plays have their own spread and typical game, and a card names the book prices a chance holds."""
+"""lp-1 (grade_every): football's longest plays are read as yards at their typical game, and a card names the book prices a chance holds."""
 import json
 
 import pytest
@@ -19,7 +19,7 @@ def one(r, sport):
 @pytest.mark.parametrize("stat", LONG)
 def test_a_longest_play_is_read_as_one_long_play(sport, stat):
     for line in (4.5, 9.5, 17.5, 24.5, 37.5):
-        assert 7 <= g.spread(sport, stat, line) <= 18 and g.spread(sport, stat, line) >= 1.4 * g._interp(g._COUNT, line)
+        assert g.spread(sport, stat, line) == g._interp(g._YARDS, line) >= 1.4 * g._interp(g._COUNT, line)
         even = line / g.LONGEST[stat]                        # the average whose typical game is this line: no side
         assert g._over(even, line, sport, stat, "") == pytest.approx(.5) and g.typical(even, line, sport, stat, "") == pytest.approx(line)
         assert g._over(line, line, sport, stat, "") < .5     # an average on the line is an Under
