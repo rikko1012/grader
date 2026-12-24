@@ -376,8 +376,8 @@ def test_signed_in_launch_tools(phone,width):
     assert p.locator("#sc-bd-legend").is_visible()
     tools.click()
     assert p.locator("#hub-sort").is_hidden()
-    # Rows can be painted before the research bar is in: the bar still ends up above this row, as on every later open.
-    order = "()=>{const b=document.querySelector('.rx-bar').getBoundingClientRect().top;return b<document.querySelector('.pg-board-tools').getBoundingClientRect().top}"
+    # Rows can be painted before the research bar is in: the tools still end up right after the bar, as on every later open.
+    order = "()=>document.querySelector('.rx-bar').nextElementSibling===document.querySelector('.pg-board-tools')"
     assert p.evaluate(order)
     p.evaluate("()=>{document.querySelector('.rx-bar').before(document.querySelector('.pg-board-tools'));document.querySelector('#hub-sort').dispatchEvent(new Event('change',{bubbles:true}))}")
     p.wait_for_function(order)
