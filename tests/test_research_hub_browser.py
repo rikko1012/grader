@@ -569,7 +569,8 @@ def test_single_prop_and_shared_legacy_filter_links_do_not_get_hidden(ctx,env):
     assert p.locator('#u-hub').is_hidden()
     assert p.url.endswith('#one')
 
-def test_generator_saves_eight_distinct_ranked_slips_without_replacing_draft(ctx, env, browser):
+def test_generator_saves_eight_distinct_ranked_slips_without_replacing_draft(ctx, env, browser, monkeypatch):
+    monkeypatch.setenv("SCOUT_GEN_ALL_SPORTS", "0")          # gen-1 offers standard lines only; Any lines is the page with the switch off
     p = hub(ctx, env)
     p.locator('.h-sidebar [data-id=studio]').click()
     p.locator('[role=tab][data-hub=studio-tab][data-id=build]').click()
