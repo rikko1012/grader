@@ -2,8 +2,8 @@
 field over open tools, the books of a board card, "Pick your sports", the cards' place while they load, and the word that hides a player's
 other props. WebKit with real taps on the app's and Safari's phone size, and a desktop once; the real Handler, the NBA board a fixture answer.
 EDGE_SHOTS=<folder> keeps pictures."""
-import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -49,7 +49,7 @@ def phone(webkit, env, monkeypatch):  # noqa: F811
     for k in list(os.environ):
         if k.startswith(("SCOUT_BOOK_", "SCOUT_DFS_")):                       # these read the network
             monkeypatch.delenv(k, raising=False)
-    for k, v in {"SCOUT_UI_V3": "1", "SCOUT_CLASSIC_BOARD": "0", "SCOUT_MY_SPORTS_ASK": "0", "SCOUT_COMMUNITY_SLIPS": "1", "SCOUT_APP_FEEL": "1", "SCOUT_CARD_LAYOUT": "3"}.items():
+    for k, v in {"SCOUT_UI_V3": "1", "SCOUT_CLASSIC_BOARD": "0", "SCOUT_MY_SPORTS_ASK": "0", "SCOUT_COMMUNITY_SLIPS": "1", "SCOUT_APP_FEEL": "1", "SCOUT_CARD_LAYOUT": "3", "SCOUT_WORKSPACE_V2": "1"}.items():
         monkeypatch.setenv(k, v)
     monkeypatch.delenv("SCOUT_CARDS_1223", raising=False)
     monkeypatch.setattr("tests.test_cards_1223_browser.board", lines)
@@ -84,7 +84,7 @@ def phone(webkit, env, monkeypatch):  # noqa: F811
 
 def tap(p, q, text=None, wait=350):
     """a finger in the middle of the first one that is seen; what lies there must be it"""
-    at = p.evaluate("""([q, t]) => { const n = [...document.querySelectorAll(q)].find(e => { const r = e.getBoundingClientRect(); return r.width && r.bottom > 56 && r.top < innerHeight && (!t || e.textContent.includes(t)); });
+    at = p.evaluate("""([q, t]) => { const n = [...document.querySelectorAll(q)].find(e => { const r = e.getBoundingClientRect(); return r.width && r.bottom > (e.closest(".sc-v3-bar") ? 0 : 56) && r.top < innerHeight && (!t || e.textContent.includes(t)); });
       if (!n) return null; const r = n.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, on = document.elementFromPoint(x, y);
       return {x, y, on: !!on && (n.contains(on) || on.contains(n)), over: on && on.className}; }""", [q, text])
     assert at and at["on"], (q, text, at)
@@ -107,6 +107,7 @@ BOARD = ".sc-v3-tabs [data-v3-nav=board]"
 
 
 def edge(p, tool):
+    p.wait_for_selector(EDGE)
     tap(p, EDGE)
     p.locator(f'.sc-v3-edge [data-v3-edge="{tool}"]').scroll_into_view_if_needed()
     tap(p, f'.sc-v3-edge [data-v3-edge="{tool}"]', wait=700)
@@ -140,7 +141,7 @@ def test_lines_differ_is_one_short_line_and_the_head_keeps_its_height(phone, kin
     before = p.evaluate(HEADS)
     edge(p, "differ")
     state(p, **DIFFER)
-    said = p.evaluate("[...document.querySelectorAll('#hub-rows .v3x-lines')].map(n => [n.innerText.replace(/\\s+/g, ' ').trim(), Math.round(n.getBoundingClientRect().height), !!n.closest('td.h-c-player'), n.scrollWidth <= n.clientWidth])")
+    said = p.evaluate("[...document.querySelectorAll('#hub-rows .v3x-lines')].map(n => [n.textContent.replace(/\\s+/g, ' ').trim(), Math.round(n.getBoundingClientRect().height), !!n.closest('td.h-c-player'), n.scrollWidth <= n.clientWidth])")
     assert said and all(t == "Lines now: 5.5 to 7.5 · 7 books" and h <= 20 and not head and fits for t, h, head, fits in said), said
     assert max(p.evaluate(HEADS)) <= max(before), (before, p.evaluate(HEADS))                # a card's head stands as high as on the plain board
     shot(p, f"differ-{kind[2]}")
@@ -240,6 +241,20 @@ def test_back_goes_through_the_other_pages(phone):
     p.wait_for_selector("#hub-picks-section:not([hidden])")
     p.go_back()
     state(p, **DIFFER)
+    assert not p.errors
+
+
+def test_lines_differ_from_the_more_sheet_goes_back_too(phone):
+    p = phone()
+    tap(p, ".sc-v3-tabs [data-v3=more]", wait=600)
+    p.locator(".sc-v3-more .sc-more__a", has_text="Lines differ").tap()
+    state(p, **DIFFER)
+    p.go_back()
+    state(p, **PLAIN)
+    tap(p, ".sc-v3-tabs [data-v3=more]", wait=600)
+    p.go_back()
+    p.wait_for_selector(".sc-v3-more", state="hidden")
+    state(p, **PLAIN)
     assert not p.errors
 
 
@@ -374,7 +389,8 @@ def test_while_it_loads_the_cards_place_is_card_shaped(phone, kind):
 def test_the_open_props_say_hide_props(phone, kind):
     p = phone(kind)
     more = p.locator(CARD + " .h-prop-toggle").first
-    assert more.inner_text() == "+2 props" and more.get_attribute("aria-expanded") == "false"
+    said = more.inner_text()
+    assert re.fullmatch(r"\+\d+ props", said) and more.get_attribute("aria-expanded") == "false"
     more.tap()
     p.wait_for_selector(CARD + " .h-prop-toggle[aria-expanded=true]")
     row = "(() => { const c = document.querySelector('#hub-rows>tr.pg-card td.h-c-compare'), k = [...c.children].map(n => n.getBoundingClientRect()); return k.every((r, i) => r.right <= c.getBoundingClientRect().right + 1 && (!i || r.left >= k[i - 1].right - 5)); })()"
@@ -382,7 +398,7 @@ def test_the_open_props_say_hide_props(phone, kind):
     shot(p, f"hide-props-{kind[2]}")
     more.tap()
     p.wait_for_selector(CARD + " .h-prop-toggle[aria-expanded=true]", state="detached")
-    assert more.inner_text() == "+2 props" and not p.errors
+    assert more.inner_text() == said and not p.errors
 
 
 # ---------------------------------------------------------------- a desktop

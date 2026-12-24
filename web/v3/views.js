@@ -950,12 +950,12 @@
     if (!onBoard() && board) board.click();
     /* over the board: one step in the history, so Back returns to what stood there (from another page its own step does that) */
     else if (!viewsOn() && !(s.edgeFrom && s.edgeFrom.hash === location.hash)) {
-      var from = {hash: location.hash, pane: pane(), page: pageNow(), top: list() ? list().scrollTop : 0};
+      var from = {hash: location.hash, pane: pane(), page: pageNow(), top: middle() ? middle().scrollTop : 0};
       try { history.replaceState(mark(''), '', location.href); history.pushState({edge: k, edgeFrom: from}, '', location.href); } catch (e) { /* history blocked: Back leaves as before */ }
     }
     only(k);
     paintNote();
-    if (list()) list().scrollTop = 0;
+    if (middle()) middle().scrollTop = 0;
   }
 
   /* edge-1224. Line moves and Lines differ belong to the Edge tab: they end with it. The Board tab, another view of the board (Form,
@@ -964,16 +964,17 @@
   var leaving = false, over = false, seen = null;
   function onBoard() { var n = $('hub-board-section'); return !!n && !n.hidden; }
   function pane() { var n = $('hub-board-section'); return n && n.getAttribute('data-rx-mode') || 'board'; }
-  function list() { return $('hub-center'); }
+  function middle() { return $('hub-center'); }
   function viewsOn() { return ['moves', 'differ'].filter(viewOn).join(' '); }
-  function only(k) { if (k && V.listLines) V.listLines(); ['moves', 'differ'].forEach(function (x) { if (x !== k) setView(x, false); }); if (k) setView(k, true); }
+  function only(k) { if (k && V.listLines) V.listLines(); var on = k.split(' '); ['moves', 'differ'].forEach(function (x) { setView(x, on.indexOf(x) > -1); }); }
   function mark(v) { return Object.assign({}, history.state, {edge: v}); }
-  /* the entry of an open card or sheet says nothing about the board under it */
+  function elsewhere() { return /^#(?:scout)?\/(?!(?:board|games)\b)/.test(location.hash); }
+  /* the entry of an open card or sheet: what is pressed there is written down once the board's own entry is back */
   function covered(s) { return !!s && !!(s.hubCard || s.scV3Card || s.qSheet); }
   function remember() {
     var s = history.state, v = viewsOn();
     seen = s; over = covered(s);
-    if (leaving || over || !onBoard() || !/^(?:#\/board(?:\?|$)|$)/.test(location.hash) || (s && s.edge || '') === v) return;
+    if (leaving || over || !onBoard() || elsewhere() || (s && s.edge || '') === v) return;
     try { history.replaceState(mark(v), '', location.href); seen = history.state; } catch (e) { /* history blocked */ }
   }
   function pageNow() { var p = window.AppPlace; return p && p.page ? p.page() : 0; }
@@ -982,7 +983,7 @@
     if (!onBoard() || !viewsOn() || pane() !== 'board') return false;
     var s = history.state;
     only('');
-    if (list()) list().scrollTop = 0;
+    if (middle()) middle().scrollTop = 0;
     if (s && s.edgeFrom && s.edgeFrom.hash === location.hash && !covered(s)) { leaving = true; history.back(); }      /* no second step for the same board */
     paintNote();
     return true;
@@ -993,7 +994,7 @@
     if (b) b.click();
     if (from.page && p && p.go) p.go(from.page);
     (function put() {
-      var n = list();
+      var n = middle();
       if (!n || viewsOn() || !onBoard()) return;
       if (n.scrollHeight - n.clientHeight >= from.top || tries > 20) n.scrollTop = from.top; else { tries++; requestAnimationFrame(put); }
     })();
@@ -1002,8 +1003,8 @@
     var was = seen, card = over, s = e.state;
     seen = s; over = covered(s);
     if (leaving) { leaving = false; soon(); return; }
-    if (card || over) { soon(); return; }
-    if (!/^(?:#\/board(?:\?|$)|$)/.test(location.hash)) { if (viewsOn()) only(''); return; }
+    if (card || s && (s.hubCard || s.scV3Card)) { soon(); return; }      /* (a sheet's entry copies the board's: qol-1223.js) */
+    if (elsewhere()) { if (viewsOn()) only(''); return; }
     if (s && s.edge) { if (viewsOn() !== s.edge) only(s.edge); return; }
     if (viewsOn() && (!was || was.edge)) only('');
     if (was && was.edgeFrom && was.edgeFrom.hash === location.hash) setTimeout(function () { putBack(was.edgeFrom); }, 0);      /* after the hub's own route() */
