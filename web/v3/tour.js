@@ -358,7 +358,7 @@
       return say(out.length ? list(out) + '.' : 'Each card shows the player, the line and Grader\u2019s side.');
     }},
     {id: 'open', title: 'Open it', low: true, has: STEPS[1].has, prep: function () { return openCard(); }, target: function () { return first(['#hub-detail>#hub-decision', '#hub-detail>.h-card-head']); }, body: function () {
-      return say('Tap a player\u2019s name to see the whole pick: line, chance, stake and past results.');
+      return say('Tap a player\u2019s name to see the whole pick: its line, chance and stake.');
     }},
     {id: 'slip', title: 'Build a slip', has: function () { return true; }, prep: function () { closeCard(); return Promise.resolve(true); },
       target: function () { return first(['.sc-v3-bar .sc-slip', '.sc-v3-tabs [data-v3-nav="slips"]']); }, body: function () {
@@ -366,7 +366,7 @@
       }},
     {id: 'picks', title: 'Find it in My picks', last: true, has: function () { return true; }, prep: function () { return Promise.resolve(true); },
       target: function () { return first(['.sc-v3-bar .sc-nav [data-v3-nav="picks"]', '.sc-v3-tabs [data-v3-nav="picks"]']); }, body: function () {
-        return say('Slips you track are in <b>My picks</b>, each pick with its line, chance and result.');
+        return say('The slips you track are in <b>My picks</b>.');
       }}
   ];
 

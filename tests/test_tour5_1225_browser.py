@@ -97,6 +97,8 @@ def test_five_steps_one_sentence_each_and_every_named_word_is_there(visit, size,
             assert re.fullmatch(r"\S+ is the grade, \d+\.\d% the chance and [\d.]+U the stake\.", s["body"]), s
         if step == "open":                                           # the line and the chance are in sight above the tour's card
             seen = p.evaluate("() => { const r = document.querySelector('#hub-decision>.h-dec-chance>b').getBoundingClientRect(); return [r.top, r.bottom]; }")
+            head = p.locator('#hub-decision').inner_text().lower()
+            assert all(w in s['body'] and w in head for w in ('line', 'chance', 'stake')), (s, head)
             assert size[0] > 900 or 0 < seen[0] < seen[1] <= s["box"][1], (seen, s)
             assert p.locator("#hub-card:not([hidden])").count() == 1
         press(p, "next" if i < 4 else "finish")
