@@ -284,6 +284,8 @@ def test_lines_on_screen_stay_when_a_refresh_fails(phone, env):
     tap = p.evaluate("""() => { const b = document.querySelector('#hub-sources button'), r = b.getBoundingClientRect(), x = r.left + r.width / 2, on = y => b.contains(document.elementFromPoint(x, y));
       let a = r.top, z = r.bottom - 1; while (on(a - 1)) a--; while (on(z + 1)) z++; return z - a + 1; }""")
     assert tap >= 44, tap
+    note, card = p.locator("#hub-sources p").bounding_box(), p.locator(ROW).first.bounding_box()
+    assert note["y"] + note["height"] + 4 <= card["y"] and abs(note["x"] - card["x"]) <= 1, (note, card)      # clear of the first card, as wide as it
     p.screenshot(path=SHOT.format("did-not-refresh")) if SHOT else None
     assert "NBA did not refresh. You see the last lines we have." in " ".join(p.locator("#hub-sources").inner_text().split())
 

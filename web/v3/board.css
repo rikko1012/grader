@@ -1256,5 +1256,5 @@ html[data-ui-v3][data-launch~=failed] #u-hub #hub-board-section #hub-sources but
 html[data-ui-v3][data-launch~=failed] #u-hub #hub-board-section #hub-sources button::after{content:"";position:absolute;inset:-8px -6px}
 /* launch 2.2: the line over rows that did not refresh: words left, button right, clear of the first card and as wide as the cards on a phone */
 html[data-ui-v3] #u-hub #hub-board-section #hub-sources p.h-unread{display:flex;flex-wrap:nowrap;align-items:center;justify-content:space-between;gap:12px}
-@media (max-width:1100px){html[data-ui-v3][data-pg-cards] #u-hub #hub-board-section #hub-sources p.h-unread{margin:0 -6px 8px}}
+@media (max-width:1100px){html[data-ui-v3][data-pg-cards] #u-hub #hub-board-section #hub-sources p.h-unread{margin:0 -6px 8px!important}}
 html[data-ui-v3] #u-hub #hub-board-section #hub-sources p.h-unread button{flex:none;white-space:nowrap}
