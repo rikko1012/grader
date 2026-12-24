@@ -24,8 +24,8 @@
     el.hidden = false;
   });
 
-  /* the win-back link (/save50): the Monthly buttons carry the owner's code to Whop's own checkout, which is the page that reads it: so not our pay page, whose
-     address the button holds otherwise. A fixed code, never text from the URL */
+  /* the win-back link (/save50): the Monthly buttons carry the owner's code to Whop's own checkout. That page reads the code, our
+     pay page (where the button leads otherwise) does not. A fixed code, never text from the URL */
   safe(function () {
     if (location.pathname.replace(/\/+$/, '') !== '/save50') return;
     var ref = $('a.btn-nav[data-whop]');

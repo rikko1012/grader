@@ -42,7 +42,7 @@ def test_page_is_whole_and_only_says_what_is_true(env):
     assert "http" not in re.sub(r'https://(whop\.com/checkout/|propsgrader\.com/(?:tour|landing/og\.png))|http://www\.w3\.org', "", said)     # nothing is fetched from anyone else
     assert [p["key"] for p in data["plans"]] == list(plans.DEFAULT_SHOWN)
     for p in data["plans"]:
-        assert p["url"] == plans.checkout(p["key"]) and p["price"] == plans.money(plans.get(p["key"]).price_cents)
+        assert p["url"] == plans.checkout(p["key"]) and p["pay"] == plans.pay_url(p["key"]) and p["price"] == plans.money(plans.get(p["key"]).price_cents)
     assert data["date"] == iphone_welcome.VERSION and set(data["props"]) == {"nfl", "nba", "cs2"}
     hero = {l["app"]: l for l in data["props"]["nfl"]["lines"]}
     assert (hero["underdog"]["line"], hero["underdog"]["p"], hero["underdog"]["g"]) == (5.5, 60.4, "A")
@@ -192,7 +192,7 @@ def test_whole_way_from_the_first_call_to_the_checkout(browser, env):
         cta = p.locator("#dock a.cta")
         assert cta.inner_text() == "Join for $9.99 a week"
         href = cta.get_attribute("href")
-        assert href == plans.checkout("weekly") + ("&" if "?" in plans.checkout("weekly") else "?") + "utm_source=meta&utm_campaign=x"
+        assert href == "/pay?plan=weekly&utm_source=meta&utm_campaign=x"
         p.locator("[data-act='plan'][data-id='yearly']").tap()
         assert "$249.99" in cta.inner_text() and plans.get("yearly").plan_id in cta.get_attribute("href")
         assert p.locator(".stop[aria-checked='true']").count() == 1 and "Whop" in text("#dock .fine")

@@ -248,7 +248,8 @@ def test_at_home_and_without_a_sign_in_the_form_stays_where_it_is(site):
         assert h.code == 200 and b"pg-pay-data" in h.wfile.getvalue(), (on, public, host)
 
 
-def test_the_headers_of_the_pay_page():
+def test_the_headers_of_the_pay_page(monkeypatch):
+    monkeypatch.setenv("SCOUT_WHOP_PIXEL", "1")                                            # as live (tests/conftest.py turns it off)
     h, html = page("/pay?plan=weekly")
     assert hdr(h, "Cache-Control") == ["no-store"] and hdr(h, "X-Robots-Tag") == ["noindex, nofollow"]
     [perm] = hdr(h, "Permissions-Policy")
@@ -259,7 +260,8 @@ def test_the_headers_of_the_pay_page():
     script = re.findall(r"<script>(.*?)</script>", html, re.S)
     assert len(script) == 1 and "\r" not in script[0]                                      # one script of ours, allowed by what it is
     assert rows["script-src"].split()[0] == "'sha256-" + base64.b64encode(hashlib.sha256(script[0].encode()).digest()).decode() + "'"
-    assert "unsafe-inline" not in rows["script-src"] and "unsafe-eval" not in csp and "*" not in csp and "t.whop.tw" not in csp
+    assert "unsafe-inline" not in rows["script-src"] and "unsafe-eval" not in csp and "*" not in csp
+    assert [n for n, v in rows.items() if "t.whop.tw" in v] == ["script-src", "connect-src"]       # Whop's own two rows for its pixel, which the site has too
     assert rows["frame-src"].split()[0] == "https://cdn.whop.com" and "https://api.whop.com" in rows["connect-src"].split()
     assert rows["font-src"] == "data: https://applepay.cdn-apple.com" and rows["img-src"] == "'self' data: https://www.paypalobjects.com"
     done, _ = page("/pay/done?status=succeeded")
@@ -270,7 +272,7 @@ def test_the_headers_of_the_pay_page():
 
 def test_every_other_page_keeps_its_headers_whatever_the_switch(site, monkeypatch):
     def sent(path):
-        h, other = get(path), ("Date", "X-Scout-Build", *(("Content-Length", "ETag") if path == "/privacy" else ()))      # its words follow the switch (test_legal_1210)
+        h, other = get(path), ("Date", "X-Scout-Build", *(("Content-Length", "ETag") if path in ("/privacy", "/", "/start", "/tour") else ()))      # their words and plan links follow the switch
         return h.code, [(k, v) for k, v in h.sent if k not in other]
     paths = ("/", "/tour", "/start", "/health", "/privacy", "/terms", "/api/nothing", "/reviews", "/favicon-96.png")
     on = [sent(p) for p in paths]
@@ -302,7 +304,7 @@ def test_switched_off_the_form_is_gone_and_whoever_paid_a_moment_ago_still_gets_
     for who in ({}, {"User-Agent": APP_UA}, {"Cookie": "cs2s=good-u1"}):
         for path in ("/pay", "/pay?plan=weekly&from=app"):
             h = get(path, headers=who)
-            assert h.code == 404 and b"whop.com" not in h.wfile.getvalue(), (path, who)
+            assert h.code == 302 and hdr(h, "Location") == [plans.checkout("weekly" if "weekly" in path else "monthly")], (path, who)       # a tab from before the switch
         for status, heading in (("succeeded", "You’re in."), ("processing", "Your payment is still going through."), ("failed", "That payment did not go through."),
                                 ("canceled", "You left before paying."), ("", "Did you finish paying?")):
             for came in ("", "&from=app"):                                                 # Whop sends the bank's customer back here: words, never a 404
@@ -315,14 +317,14 @@ def test_switched_off_the_form_is_gone_and_whoever_paid_a_moment_ago_still_gets_
     assert 'href="/pay?plan=weekly#form">Try again' in page("/pay/done?plan=weekly&status=failed")[1]       # and the copy without the form is not kept for later
 
 
-def test_inside_the_app_the_form_has_a_switch_of_its_own_and_starts_switched_off(site, monkeypatch):
+def test_inside_the_app_the_form_has_a_switch_of_its_own_and_starts_switched_on(site, monkeypatch):
     app = {"User-Agent": APP_UA}
     for pay_app in (None, "", "0", "1"):
         monkeypatch.setenv("SCOUT_PAY_APP", pay_app) if pay_app is not None else monkeypatch.delenv("SCOUT_PAY_APP")
-        there = pay_app == "1"
+        there = pay_app != "0"                                                                      # =0 while Apple reviews the app
         assert pay.on() and pay.on_in_app() is there and tour_v2.pay_on() is there                 # the app's plan step offers what is there
         h = get("/pay?plan=weekly&from=app", headers=app)
-        assert h.code == (200 if there else 404) and (b"pg-pay-data" in h.wfile.getvalue()) is there
+        assert h.code == (200 if there else 302) and (there or hdr(h, "Location") == [plans.checkout("weekly")]) and (b"pg-pay-data" in h.wfile.getvalue()) is there
         for status in ("failed", "canceled", ""):
             html = page(f"/pay/done?plan=weekly&from=app&status={status}", **app)[1]
             assert ('href="/pay?plan=weekly&amp;from=app#form"' in html) is there
@@ -331,7 +333,7 @@ def test_inside_the_app_the_form_has_a_switch_of_its_own_and_starts_switched_off
             assert "pg-pay-data" in page("/pay?plan=weekly" + came)[1]
             assert "Try again" in page(f"/pay/done?plan=weekly{came}&status=failed")[1]
     monkeypatch.setenv("SCOUT_PAY", "0")                                                            # the one switch takes both forms away
-    assert not pay.on_in_app() and not tour_v2.pay_on() and get("/pay", headers=app).code == 404
+    assert not pay.on_in_app() and not tour_v2.pay_on() and get("/pay", headers=app).code == 302
 
 
 def test_the_owners_own_link_to_the_same_plan_is_used(site, monkeypatch):
@@ -410,7 +412,9 @@ STAND_IN = """(() => {
     "AddressFieldInput AddressFieldSelect AddressGroup AddressSearchInput CardFieldGroup CheckoutCollection CheckoutDetails CheckoutDetailsToggle "
     "CheckoutItem CheckoutItemHeadline CheckoutPayButton CheckoutPhoneVerificationInput CheckoutPrice CheckoutPriceContext CheckoutPromoInput "
     "CheckoutRequirementInput CheckoutSeller CheckoutSellerLogo CheckoutSummary CheckoutSummaryHead CheckoutTotal EmailInput PaymentFieldInput "
-    "PaymentMethods TaxIdInput TaxIdTypeSelect VerificationInput").split()]))
+    "PaymentMethods TaxIdInput TaxIdTypeSelect VerificationInput "
+    "EmailCodeHint EmailSignIn EmailSignInError EmailSignOut "      # checkout/checkout, "Styling hooks"
+    "EmailNotYou").split()]))                                       # in the live form's own list of names, not in the docs yet
 WATCH = "window.__v = []; document.addEventListener('securitypolicyviolation', e => window.__v.push(e.effectiveDirective + ' ' + e.blockedURI));"
 FITS = """() => { const bad = [], W = document.documentElement.clientWidth;
   if (innerWidth !== W) bad.push('zoomed out ' + innerWidth);

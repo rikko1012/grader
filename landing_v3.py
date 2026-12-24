@@ -1077,6 +1077,23 @@ def whop_pixel_on(env=None):
     return (env.get("SCOUT_WHOP_PIXEL") or "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+# The pay page lives on PUBLIC_URL, where the sign-in cookie is, so a plan button on the brand domain leads to another address. The first finger or
+# pointer on such a button opens that connection early. Only the connection: nothing of ours and nothing of Whop's is loaded ahead.
+PAY_WARM = ('<script>(function(o){var n=["pointerover","touchstart","focusin"];if(location.origin===o)return;function f(e){'
+            'if(!e.target.closest||!e.target.closest(\'a[href^="/pay?"]\'))return;n.forEach(function(x){removeEventListener(x,f,true)});'
+            'var l=document.createElement("link");l.rel="preconnect";l.href=o;document.head.appendChild(l)}'
+            'n.forEach(function(x){addEventListener(x,f,{capture:true,passive:true})})})("%s")</script>')
+
+
+def _warm_pay(out):
+    """A page with a button to /pay, with PAY_WARM as the last thing in it; without such a button or without PUBLIC_URL the same bytes."""
+    home = _origin(os.environ.get("PUBLIC_URL"))
+    if not home or b'href="/pay?' not in out or b"</body>" not in out:
+        return out
+    head, tail = out.rsplit(b"</body>", 1)
+    return head + (PAY_WARM % home).encode("utf-8") + b"</body>" + tail
+
+
 def _pixel(out):
     """The landing bytes with the Whop Pixel as the last thing in <head> (once); flag off or no </head>: the same bytes."""
     if not whop_pixel_on() or b"</head>" not in out or b"t.whop.tw" in out:
@@ -1097,13 +1114,14 @@ def _pixel_page_cached(out):
 def pixel_page(out):
     """A public page other than the landing (sport pages, /reviews, /terms, /privacy, /contact) with the Whop Pixel once in <head>,
     above its other scripts (owner 2026-12-18). One bytes object per page body; flag off or no </head>: the same bytes."""
+    out = _warm_pay(out)
     return _pixel_page_cached(out) if whop_pixel_on() else out
 
 
 def _seo(out):
     """SCOUT_SEO on: the built page + JSON-LD, icon links and the footer's sport links (seo.landing_extras); off: the same bytes.
     Every landing build ends here, so the Whop Pixel (flag SCOUT_WHOP_PIXEL) is added here too."""
-    out = _pixel(out)
+    out = _pixel(_warm_pay(out))
     if not _seo_on():
         return out
     try:
