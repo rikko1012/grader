@@ -170,31 +170,45 @@
     return true;
   }
   function syncPresets(sec) {
-    var strip = sec.querySelector('.sb-presets');
-    if (!strip) return;
+    var qs = sec.querySelector('.sb-quickstart');
+    if (!qs) return;
+    var bSel = document.getElementById('hub-generation-book');
     var cSel = document.getElementById('hub-generation-count');
     var tSel = document.getElementById('hub-generation-type');
     var sSel = document.getElementById('hub-generation-slips');
-    strip.querySelectorAll('button[data-preset]').forEach(function (b) {
+    var isUd = !!(bSel && bSel.value === 'underdog');
+    qs.querySelectorAll('.sb-qs-book[data-book]').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(!!(bSel && bSel.value === b.getAttribute('data-book'))));
+    });
+    qs.querySelectorAll('button[data-preset]').forEach(function (b) {
       var p = PRESETS.filter(function (x) { return x.id === b.getAttribute('data-preset'); })[0];
       if (!p) return;
       var tv = entryValFor(tSel, p.entry);
       var on = !!(cSel && cSel.value === p.count && sSel && sSel.value === p.slips && (!tv || (tSel && tSel.value === tv)));
       b.setAttribute('aria-pressed', String(on));
+      if (p.id === '2p') {
+        var lbl = b.querySelector('b'), want = isUd ? '2-Pick Std' : '2-Pick Power';
+        if (lbl && lbl.textContent !== want) lbl.textContent = want;
+      }
     });
   }
   function syncSportBar(sec) {
     var sp = document.getElementById('hub-generation-sports');
     var bar = sp && sp.querySelector('.sb-sport-bar');
-    if (!bar) return;
-    var boxes = [].slice.call(sp.querySelectorAll('input[type="checkbox"]')).filter(function (i) { return !i.disabled; });
+    var boxes = sp ? [].slice.call(sp.querySelectorAll('input[type="checkbox"]')).filter(function (i) { return !i.disabled; }) : [];
     var on = boxes.filter(function (i) { return i.checked; }).length;
-    var nEl = bar.querySelector('.sb-sport-n'), txt = on + ' / ' + boxes.length;
-    if (nEl && nEl.textContent !== txt) nEl.textContent = txt;
-    var allB = bar.querySelector('[data-sb-sports="all"]'), wantAllDis = !boxes.length || on === boxes.length;
-    var clrB = bar.querySelector('[data-sb-sports="none"]'), wantClrDis = on === 0;
-    if (allB && allB.disabled !== wantAllDis) allB.disabled = wantAllDis;
-    if (clrB && clrB.disabled !== wantClrDis) clrB.disabled = wantClrDis;
+    var txt = on + ' / ' + boxes.length;
+    if (bar) {
+      var nEl = bar.querySelector('.sb-sport-n');
+      if (nEl && nEl.textContent !== txt) nEl.textContent = txt;
+      var allB = bar.querySelector('[data-sb-sports="all"]'), wantAllDis = !boxes.length || on === boxes.length;
+      var clrB = bar.querySelector('[data-sb-sports="none"]'), wantClrDis = on === 0;
+      if (allB && allB.disabled !== wantAllDis) allB.disabled = wantAllDis;
+      if (clrB && clrB.disabled !== wantClrDis) clrB.disabled = wantClrDis;
+    }
+    var jump = sec.querySelector('.sb-qs-jump-n');
+    var jTxt = on + (on === 1 ? ' sport' : ' sports');
+    if (jump && jump.textContent !== jTxt) jump.textContent = jTxt;
   }
 
   var NUMBERED = /^(\d+) (?:slips?|picks?)$/;
@@ -264,15 +278,25 @@
       if (el.classList.contains('h-generation-submit')) { rail.appendChild(el); return; }
       if (cur) cur.appendChild(el);
     });
-    /* 1-tap quick presets strip above the setup panels */
-    var presets = document.createElement('div');
-    presets.className = 'sb-presets';
-    presets.setAttribute('role', 'group');
-    presets.setAttribute('aria-label', 'Quick slip presets');
-    presets.innerHTML = PRESETS.map(function (p) {
-      return '<button type="button" class="sb-preset" data-preset="' + esc(p.id) + '" aria-pressed="false"><b>' + esc(p.label) + '</b><small>' + esc(p.sub) + '</small></button>';
-    }).join('');
-    build.appendChild(presets);
+    /* Above-the-fold Quick-Config bar: platform pill switcher + live sports jump + 1-tap slip presets */
+    var qs = document.createElement('div');
+    qs.className = 'sb-quickstart';
+    qs.innerHTML =
+      '<div class="sb-qs-top">' +
+        '<div class="sb-qs-books" role="group" aria-label="Slip platform">' +
+          '<button type="button" class="sb-qs-book" data-book="prizepicks" aria-pressed="false">PrizePicks</button>' +
+          '<button type="button" class="sb-qs-book" data-book="underdog" aria-pressed="false">Underdog</button>' +
+        '</div>' +
+        '<button type="button" class="sb-qs-jump"><span class="sb-qs-jump-n sc-num"></span><span class="sb-qs-jump-t">Customize</span></button>' +
+      '</div>' +
+      '<div class="sb-presets" role="group" aria-label="Quick slip presets">' +
+        PRESETS.map(function (p) {
+          return '<button type="button" class="sb-preset" data-preset="' + esc(p.id) + '" aria-pressed="false"><b>' + esc(p.label) + '</b><small>' + esc(p.sub) + '</small></button>';
+        }).join('') +
+      '</div>';
+    var modesEl = document.getElementById('hub-build-modes');
+    if (modesEl && modesEl.parentNode === gen) gen.insertBefore(qs, modesEl);
+    else build.appendChild(qs);
     panels.forEach(function (pn) { build.appendChild(pn); });
     /* instant All / Clear sport selection bar inside #hub-generation-sports */
     if (sports && !sports.querySelector('.sb-sport-bar')) {
@@ -340,7 +364,22 @@
       syncSeg(sel);
       new MutationObserver(function () { syncSeg(sel); }).observe(sel, {childList: true, subtree: true, attributes: true});
     });
-    cols.addEventListener('click', function (e) {
+    gen.addEventListener('click', function (e) {
+      var bk = e.target.closest('.sb-qs-book');
+      if (bk) {
+        e.preventDefault();
+        setSelectValue(document.getElementById('hub-generation-book'), bk.getAttribute('data-book'));
+        syncAll(sec);
+        mirrorSummary(sec);
+        return;
+      }
+      var jmp = e.target.closest('.sb-qs-jump');
+      if (jmp) {
+        e.preventDefault();
+        var target = cols.querySelector('.sb-panel') || cols;
+        if (target && target.scrollIntoView) target.scrollIntoView({behavior: 'smooth', block: 'start'});
+        return;
+      }
       var pre = e.target.closest('.sb-preset');
       if (pre) {
         e.preventDefault();
