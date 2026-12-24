@@ -638,7 +638,7 @@ def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(
                 leg = make_leg(rec, table)
             except (KeyError, TypeError, AttributeError, ValueError):     # one malformed row never takes the sport's pool down
                 leg, r = None, "invalid"
-        if r in ("grade", "sharp_disagree") and reserve is not None and rec["sport"] in ("nba", "nfl"):
+        if r in ("grade", "sharp_disagree") and reserve is not None and rec["sport"] in ("nba", "nfl") and not rec.get("gen_board"):
             try:
                 if exclusion(rec, now, None if feeds is None else feeds.get(rec.get("sport")) or {}, research_ok, relaxed=True) is None:
                     spare = dict(make_leg(rec, table), reserve=r)

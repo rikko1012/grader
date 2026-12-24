@@ -3672,7 +3672,7 @@ def _pool_matches(hit, snap, sport, grades=True):
     board, so nothing old stays in memory. A build that already holds the pool's legs asks without them (_reserve_legs)."""
     if not hit or hit[0] is not snap["body"]:
         return False
-    if grades and sport not in NEW_SPORTS and (hit[6] if len(hit) > 6 else None) != (grade_every.mark(sport) if gen_sports.board_on() else None):
+    if grades and sport not in NEW_SPORTS and (hit[6] if len(hit) > 6 else None) != (grade_every.mark(sport) if gen_sports.board_on() else "off"):
         return False
     if sport in NEW_SPORTS:                         # gen-1: made from the board as members read it, so also from these very grades
         return len(hit) > 5 and hit[5] == grade_every.mark(sport)
@@ -3772,7 +3772,7 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
                         leg["source_event"] = source_event
         _SLIP_RESERVE[sport] = (legs, spare)
         _SLIP_POOL[sport] = (body, table, legs, why, books, made if sport in NEW_SPORTS else snap.get("index") if sport in ("nba", "nfl") else None,
-                             *(() if sport in NEW_SPORTS else (made,)))
+                             *(() if sport in NEW_SPORTS else (made if gen_sports.board_on() else "off",)))
         _pool_time(sport, laps + [time.perf_counter()])
         if books_out is not None:
             books_out.update(books)

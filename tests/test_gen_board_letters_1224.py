@@ -1,0 +1,310 @@
+"""gen-2: the released sports in the slip generator with the letters members read on the board (gen_sports.board_row). Real routes over HTTP on
+the stub NBA board: made slip -> recheck -> Track -> receipt -> shared slip, the forged and moved legs, and every reason that still keeps a line off."""
+import json
+import threading
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import gen_sports
+import grade_every
+import server
+import slip_quality as sq
+import workspace_api
+import workspace_sports
+from tests.test_every_track_1223 import mine, setup
+from tests.test_workspace_all_sports import env, fresh, get, idem, track  # noqa: F401
+from tests.test_workspace_api import API, call
+from tests.workspace_other_fixture import event, forecast, market, quote
+
+OWN = {"v": "cf-2", "ln": "over", "pl": .66, "gr": "A", "e": 9.0, "g": 9.0, "c": 3, "cw": [], "s": 3.0}
+
+
+def rows(n=6, own=0, p=.72, first=10, stat="assists", **kw):
+    """n players in n games, both apps, both sides offered, a forecast; the first `own` with the sport's own live A, the others held back."""
+    markets, events, fcs, start = [], {}, {}, datetime.now(timezone.utc) + timedelta(hours=3)
+    for i in range(first, first + n):
+        home, away, eid = f"H{i}", f"A{i}", f"nba:espn:g{i}"
+        events[eid] = event(home, away, start + timedelta(minutes=5 * i))
+        a, b = f"fc-dddddddd{2 * i:08x}", f"fc-dddddddd{2 * i + 1:08x}"
+        fcs[a] = forecast(p, round(1 - p, 4), 9.6, line=7.5, iv=[5.0, 14.0])
+        fcs[b] = dict(fcs[a])
+        x = {"x": dict(OWN, pl=p)} if i < first + own else {}
+        markets.append(market("nba", eid, f"nba:player:espn:{i}", f"Player {i}", "G", home, f"nba:team:espn:{home}", stat,
+                              [quote("underdog", f"ud:g{i}", 7.5, a, mult=[1.0, 1.0], **x, **kw), quote("prizepicks", f"pp:g{i}", 7.5, b, **x, **kw)]))
+    return markets, events, fcs
+
+
+def put(fx, *parts):
+    doc, view = fx.sports.boards["nba"]
+    doc.update(markets=[m for p in parts for m in p[0]], events={k: v for p in parts for k, v in p[1].items()}, fc={k: v for p in parts for k, v in p[2].items()},
+               built_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    view["rows"] = {}
+    fresh()
+    workspace_api.reset()
+    grade_every.reset()
+
+
+@pytest.fixture
+def nba(env, monkeypatch):  # noqa: F811
+    setup(env, monkeypatch)
+    env.src = {"books": []}
+    for k in ("SLIP_QUALITY_V2", "SLIP_DROP_C", "SLIP_SKIP_MARKETS", "SLIP_BOOK_CHECK", "SLIP_FILL_EMPTY", "SCOUT_GEN_BOARD_LETTERS"):       # as live
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("SLIP_QUALITY_V2", "1")
+    put(env, rows())
+    yield env
+    grade_every.reset()
+
+
+def make(fx, user="u1", **q):
+    q = dict({"platform": "underdog", "type": "standard", "slips": 2, "picks": 2, "sports": "nba"}, **q)
+    return call(fx, "GET", API + "generate?" + "&".join(f"{k}={v}" for k, v in q.items()), user=user)
+
+
+def picks(doc):
+    return [l for s in doc["slips"] for l in s["legs"]]
+
+
+def seen(fx, l=None, **by):
+    st, doc = get(fx, "board?sport=nba")
+    assert st == 200, doc
+    if l is None:
+        return next(r for r in doc["records"] if r["player"]["name"] == by["who"] and r["offer"]["platform"] == by.get("book", "underdog"))
+    return next(r for r in doc["records"] if (r["offer"]["platform"], r["offer"]["offer_id"]) == (l["book"], l["row_id"]))
+
+
+def wire(r, **kw):
+    """The leg the page sends for a generated pick (web/upgrade.js makeLeg + wireLeg)."""
+    s, o = r["scout"], r["offer"]
+    return dict({"id": "|".join(str(x) for x in (r["sport"], r["event"]["id"], r["player"]["id"], r["market"]["stat"], r["market"]["period"], o["platform"], s["side"], o["line"])),
+                 "sport": r["sport"], "book": o["platform"], "row_id": o["offer_id"], "side": s["side"], "line": o["line"], "rev": o["revision"], "read_rev": s["read_rev"],
+                 "shown_p": s["p_side"], "shown_grade": s["grade"], "shown_units": s["units"], "team": r["player"]["team"], "player": r["player"]["name"],
+                 "event": r["event"]["id"]}, **kw)
+
+
+def recheck(fx, legs, automated=True):
+    st, doc = call(fx, "POST", API + "recheck", {"idem": idem(), "legs": legs, "automated": automated, "entry_types": {legs[0]["book"]: "standard"}}, user="u1")
+    assert st == 200, doc
+    return doc["legs"]
+
+
+def snap_of(fx, sport="nba"):
+    return workspace_api._sport_snap(server, sport)
+
+
+def pool(sport="nba", books=None):
+    """(legs, excluded per app) of the shared pool, read as a build reads it."""
+    snap, books = workspace_api._sport_snap(server, sport), {}
+    legs, _why = workspace_api._slip_pool_of(snap, sport, None, books, srv=server)
+    return legs, books
+
+
+# ------------------------------------------------------------------------------------------------------------- the whole way
+@pytest.mark.parametrize("app, kind", [("underdog", "standard"), ("prizepicks", "power")])
+def test_a_made_pick_is_the_boards_own_grade_through_check_track_receipt_and_share(nba, app, kind):
+    import community_slips as cs
+    import distinct_api
+    st, doc = make(nba, platform=app, type=kind)
+    assert st == 200 and len(doc["slips"]) == 2 and not doc.get("note"), json.dumps(doc)[:2500]
+    assert doc["pool"]["eligible"]["legs"] == 6 and len({l["row_id"] for l in picks(doc)}) == 4
+    made = doc["slips"][0]["legs"]
+    shown = [seen(nba, l) for l in made]
+    for l, r in zip(made, shown):
+        s = r["scout"]
+        assert s["ap"] and s["grade"] in sq.NEWER_GRADES and s["units"] > 0 and (l["side"], l["p"], l["line"]) == (s["side"], s["p_side"], r["offer"]["line"])
+    legs = [wire(r) for r in shown]
+    got = recheck(nba, legs)
+    for l, r in zip(legs, shown):
+        s, v = r["scout"], got[l["id"]]
+        assert v["ok"], v["problems"]
+        assert (v["current"]["shown"]["grade"], v["current"]["shown"]["units"], v["current"]["shown"]["p"]) == (s["grade"], s["units"], s["p_side"])
+    st, out = track(nba, legs, app, kind)
+    assert st == 200, out
+    kept = {x["id"]: x for x in mine(nba)["receipts"]}
+    for rc, r in zip(out["receipts"], shown):
+        s, v = r["scout"], kept[rc["id"]]
+        assert (v["grade"], v["units"], v["displayed_p"], v["line"]) == (s["grade"], s["units"], s["p_side"], r["offer"]["line"])
+        assert v["every"]["settles"] is True and v["forecast_id"].startswith("fc-dddddddd")
+    raw = distinct_api.board(server, "nba")[0].by_offer                       # what a share reads: the board without the layer's own numbers
+    for l, r in zip(legs, shown):
+        rec = raw[(app, l["row_id"])]
+        assert not rec["scout"].get("ga") and cs._why_not(rec, l["side"], datetime.now(timezone.utc).timestamp()) is None
+        card = cs._leg(rec, l["side"])
+        assert (card["grade"], card["units"], card["chance"]) == (r["scout"]["grade"], r["scout"]["units"], round(r["scout"]["p_side"], 6))
+
+
+def test_forged_moved_and_turned_legs_are_refused(nba, monkeypatch):
+    good = wire(seen(nba, who="Player 10"))
+
+    def codes(l):
+        v = recheck(nba, [l])[l["id"]]
+        return [] if v["ok"] else [p["code"] for p in v["problems"]]
+    assert codes(good) == []
+    for change in (dict(shown_grade="A+"), dict(shown_units=5.0), dict(shown_p=.91)):
+        assert "display_mismatch" in codes(dict(good, **change)), change
+    assert codes(dict(good, line=8.5)) and codes(dict(good, side="under")) and codes(dict(good, row_id="s-000000000000000000000000"))
+    # Prop of the Day calls the same check without the generator's word: as before
+    ask = lambda **kw: workspace_api._check_one(server, good, None, {}, datetime.now(timezone.utc), {"nba": True}, automated=True, **kw)
+    assert ask(generated=True)["ok"] and not ask()["ok"]
+    monkeypatch.setenv("SCOUT_GEN_BOARD_LETTERS", "0")
+    assert not ask(generated=True)["ok"] and codes(good)
+
+
+def test_a_pick_whose_grade_fell_or_whose_player_was_ruled_out_is_refused(nba):
+    good = wire(seen(nba, who="Player 10"))
+    put(nba, rows(p=.52))                                              # the same offers, a chance the board calls no B
+    s = seen(nba, who="Player 10")["scout"]
+    assert s["grade"] not in sq.NEWER_GRADES
+    v = recheck(nba, [dict(good, shown_p=s["p_side"], shown_grade=s["grade"], shown_units=s["units"], read_rev=s["read_rev"], side=s["side"])])
+    assert not next(iter(v.values()))["ok"]
+    put(nba, rows(x={"b": "av_out", "t": "Ruled out of this game"}))
+    assert not recheck(nba, [good])[good["id"]]["ok"] and not pool()[0]
+
+
+# ------------------------------------------------------------------------------------------------------------- which lines
+def change(raw, **kw):
+    out = json.loads(json.dumps(raw))
+    for path, v in kw.items():
+        at, keys = out, path.split("__")
+        for k in keys[:-1]:
+            at = at.setdefault(k, {})
+        at[keys[-1]] = v
+    return out
+
+
+@pytest.mark.parametrize("why, kw", [
+    ("side", dict(offer__under={"offered": False})),
+    ("held", dict(state={"kind": "unavailable", "reason": "x"})),
+    ("held", dict(scout__hold={"label": "No grade", "reason": "Out", "short": "Ruled out"})),
+    (None, dict(event__lock_utc="2020-01-01T00:00:00Z", event__start_utc="2020-01-01T00:00:00Z")),
+    ("side", dict(scout__offer_fact={"actionable": False, "kind": "model_side_not_offered"})),
+    ("degenerate", dict(scout__p_side=.97, scout__p_over=.97, scout__p_under=.03)),
+    ("degenerate", dict(scout__projection=.2)),
+    (None, dict(market__line_type="demon")), (None, dict(market__line_type="goblin")), (None, dict(extra=True)),
+])
+def test_every_real_reason_still_keeps_a_line_off(nba, why, kw):
+    get(nba, "board?sport=nba")
+    snap = snap_of(nba)
+    x = next(v for k, v in snap["index"].items() if k[0] == "underdog")
+    raw, now = gen_sports.raw_of("nba", x), datetime.now(timezone.utc)
+    good, _ = gen_sports.board_row("nba", x, raw, snap)
+    assert good and sq.exclusion(good, now, None, True) is None
+    bad = change(raw, **kw)
+    new, got = gen_sports.board_row("nba", x, bad, snap)
+    assert (new is None or sq.exclusion(new, now, None, True) is not None), (why, new and new["scout"])
+    left, = gen_sports.with_board("nba", [bad], [(x, bad)], snap, now)
+    assert sq.exclusion(left, now, None, True) is not None
+    if why:
+        assert sq.exclusion(left, now, None, True) == why, sq.exclusion(left, now, None, True)
+
+
+def test_a_stale_feed_a_side_the_books_oppose_and_a_result_nobody_can_read_stay_out(nba):
+    get(nba, "board?sport=nba")
+    snap, now = snap_of(nba), datetime.now(timezone.utc)
+    x = next(v for k, v in snap["index"].items() if k[0] == "underdog")
+    raw = gen_sports.raw_of("nba", x)
+    good, _ = gen_sports.board_row("nba", x, raw, snap)
+    assert sq.exclusion(good, now, {"underdog": {"state": "stale"}}, True) == "feed"
+    against = dict(good, market_chance={"p_over": .40, "p_under": .60, "sources": 3})
+    assert sq.exclusion(against, now, None, True) == "sharp_disagree"
+    spare = []
+    assert sq.pool([against], None, now, reserve=spare)[0] == [] and spare == []          # nor as a pick for an empty batch
+    assert gen_sports.board_row("nba", dict(x, fid=None, g=None), change(raw, event__id="nba:underdog:g1", player__id="nba:underdog:p1"), snap) == (None, "settle")
+
+
+def test_the_sports_own_letter_at_no_stake_of_its_own_goes_on_with_the_boards(nba):
+    """Luka Doncic Under 7.5 assists, Dec 24: the sport's own A, 0U in the sport's rules, 1U on the board."""
+    put(nba, rows(x=dict(OWN, pl=.72, pe=False)))
+    snap = snap_of(nba)
+    raw = gen_sports.raw_of("nba", next(v for k, v in snap["index"].items() if k[0] == "underdog"))
+    assert raw["scout"]["grade"] == "A" and raw["scout"]["no_stake"] == "no_edge" and sq.exclusion(raw, datetime.now(timezone.utc), None, True) == "no_stake"
+    st, doc = make(nba)
+    assert len(doc["slips"]) == 2 and all(l.get("board") for l in picks(doc)), doc["pool"]
+    rs = [seen(nba, l) for l in doc["slips"][0]["legs"]]
+    assert all(r["scout"]["grade"] == "A" and r["scout"]["units"] > 0 for r in rs)
+    legs = [wire(r) for r in rs]
+    got = recheck(nba, legs)
+    assert all(v["ok"] for v in got.values()), got
+    st, out = track(nba, legs, "underdog", "standard")
+    assert st == 200, out
+    v = {i["id"]: i for i in mine(nba)["receipts"]}[out["receipts"][0]["id"]]
+    assert (v["grade"], v["units"]) == ("A", rs[0]["scout"]["units"])
+    forged = dict(legs[0], shown_units=9)
+    assert not recheck(nba, [forged])[forged["id"]]["ok"]
+
+
+# ------------------------------------------------------------------------------------------------------------- order
+def test_the_sports_own_letters_come_first_and_leans_only_when_nothing_is_left(nba):
+    put(nba, rows(6, own=4))
+    st, doc = make(nba, slips=2)
+    assert not any(l.get("board") for l in picks(doc)) and {l["player"] for l in picks(doc)} == {f"Player {i}" for i in range(10, 14)}
+    st, doc = make(nba, slips=3, repeats="none")                                      # four of its own, six places
+    got = picks(doc)
+    assert len(got) == 6 and [bool(l.get("board")) for l in got] == [False] * 4 + [True] * 2 and not doc.get("note")
+    legs, _ = pool()
+    assert sorted({sq.last_of(l) for l in legs}) == [0.0, sq.BOARD_LAST] and sq.LAST > sq.BOARD_LAST
+
+
+def test_a_line_the_board_calls_a_lean_is_counted_as_graded_below_the_cut(nba):
+    put(nba, rows(6, p=.52))
+    legs, books = pool()
+    assert not legs and books["underdog"]["why"] == {"grade": 6}
+    st, doc = make(nba)
+    assert st == 200 and not doc["slips"]
+
+
+# ------------------------------------------------------------------------------------------------------------- the edges
+def test_the_switch_brings_every_sport_back_to_its_own_letters(nba, monkeypatch):
+    monkeypatch.setenv("SCOUT_GEN_BOARD_LETTERS", "0")
+    workspace_api.reset()
+    legs, books = pool()
+    assert legs == [] and set(books["underdog"]["why"]) == {"held"}
+    assert not make(nba)[1]["slips"] and "gen_board" not in get(nba, "me")[1]["features"]
+    monkeypatch.delenv("SCOUT_GEN_BOARD_LETTERS")
+    fresh()                                                            # the shared answer of these very options, a few seconds old
+    assert len(make(nba)[1]["slips"]) == 2 and get(nba, "me")[1]["features"]["gen_board"] is True      # read per build, no restart
+    monkeypatch.setenv("SCOUT_GRADE_EVERY", "0")                       # no letters on the board: none here
+    fresh()
+    assert not make(nba)[1]["slips"]
+
+
+def test_price_based_slips_and_slip_advice_keep_to_the_sports_own_letters(nba):
+    import workspace_price_slips as ps
+    legs, _ = pool()
+    assert legs and all(l["board"] for l in legs)
+    from workspace_ev import price_limits
+    kind, now = max(price_limits().items(), key=lambda kv: kv[1])[0], datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    doc = {"as_of": now, "rows": [{"key": "|".join((l["sport"], l["book"], str(l["row_id"]))), "side": l["side"], "line": l["line"], "basis": "market", "ev": .05,
+                                   "p_market": .6, "sources": [{"kind": kind, "age_s": 1}]} for l in legs]}
+    got = ps.positive_pool(legs, doc)
+    assert got == [] and len(ps.positive_pool([{k: v for k, v in l.items() if k != "board"} for l in legs], doc)) == len(legs)
+
+
+def test_a_new_grade_run_makes_one_new_pool_and_700_members_share_it(nba, monkeypatch):
+    made, real, lock = [], sq.pool, threading.Lock()
+
+    def counted(*a, **k):
+        with lock:
+            made.append(1)
+        return real(*a, **k)
+    monkeypatch.setattr(sq, "pool", counted)
+    snap = snap_of(nba)
+    gate, out = threading.Barrier(700), []
+
+    def ask():
+        gate.wait()
+        out.append(id(workspace_api._slip_pool_of(snap, "nba", None, srv=server)[0]))
+    threading.stack_size(262144)
+    try:
+        ts = [threading.Thread(target=ask) for _ in range(700)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+    finally:
+        threading.stack_size(0)
+    assert len(out) == 700 and len(set(out)) == 1 and len(made) == 1
+    hit = workspace_api._SLIP_POOL["nba"]
+    assert hit[6] == grade_every.mark("nba") and not any(isinstance(v, (bytes, bytearray)) for v in hit[1:])
+    monkeypatch.setitem(grade_every._MARK, "nba", grade_every.mark("nba") + 1) if hasattr(grade_every, "_MARK") else grade_every.reset()
+    workspace_api._slip_pool_of(snap, "nba", None, srv=server)
+    assert len(made) == 2
