@@ -263,6 +263,19 @@ def test_the_sports_own_letters_come_first_and_leans_only_when_nothing_is_left(n
     assert sorted({sq.last_of(l) for l in legs}) == [0.0, sq.BOARD_LAST] and sq.LAST > sq.BOARD_LAST
 
 
+@pytest.mark.parametrize("own", [1, 2])
+def test_one_player_is_not_on_every_slip_while_fresh_letters_are_left(nba, own):
+    """Independent check, Dec 24: one letter of its own and twelve usable players = that player on 6 of 6 slips; one miss lost the batch."""
+    put(nba, rows(12, own=own))
+    st, doc = make(nba, slips=6, picks=3)
+    slips = [[l["player"] for l in s["legs"]] for s in doc["slips"]]
+    assert len(slips) == 6 and all(len(set(s)) == 3 for s in slips), slips
+    first = {l["player"] for l in doc["slips"][0]["legs"] if not l.get("board")}
+    assert len(first) == own, slips                                                   # its own letters still open the batch ...
+    most = max(sum(x in s for s in slips) for x in {x for s in slips for x in s})
+    assert most <= 3, slips                                                           # ... 18 places, 12 or more players: nobody carries it
+
+
 def test_a_line_the_board_calls_a_lean_is_counted_as_graded_below_the_cut(nba):
     put(nba, rows(6, p=.52))
     legs, books = pool()

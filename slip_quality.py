@@ -499,7 +499,10 @@ FILL_WEIGHT = {"c": 0.9, "over": 0.8, "near": 0.7}
 LAST = 20.0             # a used letter loses 0.70 for its next slip (REUSE_PENALTY, prop and player): with the weight alone a fresh even Lean
                         # beat it, and a board with 6 letters gave one slip of letters and seven of Leans (live, Dec 24). More than 12
                         # slips can ever take off, so a reserve leg only fills a place no letter can
-BOARD_LAST = 10.0       # gen-2: a released sport's board letter stands behind that sport's own live letters and before every reserve leg
+BOARD_LAST = 0.5        # gen-2: a released sport's board letter stands behind that sport's own live letters and before every reserve leg. Less
+                        # than the 0.70 a used leg loses: with 10 a board with ONE letter of its own put that player on every slip of the
+                        # batch, and one miss took them all. A fresh board letter now goes before a player who is already on a slip
+FILL_STEP = 10.0        # gen-2: a Lean of the NBA / NFL reserve stands this far behind its C grades
 
 
 def last_of(leg):
@@ -646,7 +649,7 @@ def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(
                     if spare["grade"] == "Lean":        # its B or C fell to a Lean because the side pays less (std-1): the build says so
                         spare["fill"], spare["margin"] = fill_of(spare)
                     if board_letters_on():              # gen-2: the board's letters come before these, a C before a Lean, and each has its step
-                        spare["last"] = LAST + (BOARD_LAST if spare.get("fill") else 0.0)
+                        spare["last"] = LAST + (FILL_STEP if spare.get("fill") else 0.0)
                         spare.setdefault("fill", "c")
                     reserve.append(spare)
             except (KeyError, TypeError, AttributeError, ValueError):
