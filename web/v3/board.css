@@ -960,7 +960,7 @@ html[data-ui-v3] #u-hub #hub-table .h-add:not(.h-add-info):not(.h-add-alt):not(.
      grid-row:1!important;grid-column:1/-1!important;justify-self:end!important;align-self:start!important;
      margin-top:3px!important;max-width:var(--side-space)!important;flex-wrap:wrap!important;justify-content:end;row-gap:4px!important}
  }
- html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record]:not(.h-comparison-offer):has(td.h-c-edge .h-edge):is(:not(.h-nohits),html[data-pg-iphone] tr){
+ html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record]:not(.h-comparison-offer):has(td.h-c-edge .h-edge):not(.h-nohits){
    & .h-c-edge{grid-row:2!important;grid-column:1/-1!important;margin:0!important;width:auto!important;max-width:128px;align-self:center!important;justify-self:end!important}
    & .h-c-edge .h-below{white-space:nowrap!important;font-size:10.5px!important;line-height:1.25!important;margin-top:2px!important}
    & .h-c-market .h-mcell>div:first-child{grid-row:2!important;grid-column:1/-1!important;margin-right:134px!important;min-width:0!important}
@@ -1113,37 +1113,6 @@ html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] 
   }
 }
 
-/* Signed-in iPhone launch. Preserve the board controls and the member's active view. */
-@media(max-width:760px){
- html[data-ui-v3][data-pg-iphone] #u-hub.h-board-mode .h-top.sc-bd-band{
-  background:radial-gradient(ellipse 63% 140% at 96% 15%,#1c588c,transparent),linear-gradient(112deg,#0a101a,#12233b)!important;
-  padding:16px 16px 15px!important;color:#fff;border-bottom:1px solid #75cfff38
- }
- html[data-ui-v3][data-pg-iphone] #u-hub.h-board-mode .sc-bd-band #hub-title{
-  color:#f6faff!important;font-size:clamp(22px,6.5vw,30px)!important;letter-spacing:-.045em;line-height:1.14
- }
- html[data-ui-v3][data-pg-iphone] #u-hub.h-board-mode .sc-bd-band .sc-bd-meta{
-  color:#bddaf5!important;font-size:13px;margin-top:5px;font-weight:500
- }
- html[data-ui-v3][data-pg-iphone] #u-hub.h-board-mode .sc-bd-band .sc-bd-art{
-  display:block!important;position:absolute!important;inset:0 0 0 auto!important;width:50%;pointer-events:none;
-  background:repeating-radial-gradient(ellipse 125% 168% at 133% 159%,transparent 0 6px,#8bdcff55 6.5px 7px,transparent 7.5px 9px);
- }
- html[data-ui-v3][data-pg-iphone] #u-hub.h-board-mode .sc-bd-band .sc-bd-art svg{opacity:.14;filter:none}
- html[data-ui-v3][data-pg-iphone] #u-hub.h-board-mode #hub-sports{padding-block:5px;background:var(--sc-bg)}
- html[data-ui-v3][data-pg-iphone] #u-hub.h-board-mode #hub-sports [data-hub=sport][aria-pressed=true]{
-  border-radius:10px!important;background:color-mix(in srgb,var(--sc-accent) 14%,var(--sc-bg))!important;
-  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-accent) 42%,transparent)!important
- }
-}
-@media(max-width:760px){
- html[data-ui-v3][data-pg-iphone] #u-hub.h-board-mode .h-top.sc-bd-band::before,
- html[data-ui-v3][data-pg-iphone] #u-hub.h-board-mode .h-top.sc-bd-band::after{display:none!important}
- html[data-ui-v3][data-pg-iphone] #u-hub.h-board-mode .h-top.sc-bd-band .rx-book-list :is(b,span){color:inherit!important}
- html[data-ui-v3][data-pg-iphone] #u-hub.h-board-mode .h-top.sc-bd-band>button{
-  color:white!important;background:#0c1a2cde!important;border:1px solid #98cbff6b!important;border-radius:14px!important
- }
-}
 @media(min-width:301px) and (max-width:640px){
  /* a view-only quote row (Sleeper, Novig, ...) prints its price in this cell: it stays */
  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record].h-nohits:not(.h-comparison-offer) td.h-c-hits{
