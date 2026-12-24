@@ -6111,6 +6111,8 @@ class Handler(BaseHTTPRequestHandler):
         renew, self._renew = getattr(self, "_renew", None), None
         if renew and self._may_renew(renew, cache):    # Whop just confirmed access: the cookie carries that check (B3)
             self.send_header("Set-Cookie", whop_auth.set_cookie(*renew))
+        if code in (200, 304) and "public" not in cache and str(ctype).startswith("text/html"):
+            self._remember_who_sent_them()
         self.end_headers()
         if code != 304 and not getattr(self, "_head", False):   # HEAD (qa-1210 tools-14, every page): the same headers, no body
             self.wfile.write(data)
@@ -6119,6 +6121,17 @@ class Handler(BaseHTTPRequestHandler):
                 ai_shield.record_status(self.client_ip(), urlparse(self.path).path, code)
             except Exception:
                 pass
+
+    def _remember_who_sent_them(self):
+        """An affiliate's code (?a=) or a visit from whop.com, for the plan buttons (pay.referral). Never breaks a page."""
+        try:
+            import pay
+            c = pay.referral_cookie(self)
+        except Exception as e:                         # noqa: BLE001
+            sys.stderr.write(f"  referral cookie: {type(e).__name__}\n")
+            return
+        if c:
+            self.send_header("Set-Cookie", c)
 
     def _may_renew(self, renew, cache):
         """signin-1223: a member's cookie never travels on an answer that is kept for others or for later (the page's scripts are 'public' and
@@ -6206,6 +6219,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Location", location)
         for c in cookies:
             self.send_header("Set-Cookie", c)
+        self._remember_who_sent_them()
         self.send_header("Content-Length", "0")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
