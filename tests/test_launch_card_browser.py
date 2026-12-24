@@ -17,6 +17,7 @@ import pytest
 
 import img_cache as ic
 import img_index as ix
+import tests.test_player_splits_browser as splits
 import workspace_alerts
 from tests.test_img_cache import cache, png, _rec  # noqa: F401
 from tests.test_player_splits_browser import open_fixture, switches  # noqa: F401  (switches: the card's feature flags)
@@ -86,7 +87,8 @@ def test_a_lean_opens_the_evidence_tab_too(browser, env, monkeypatch, key):   # 
     try:
         open_card(p, "nba", "Karl")
         n = p.locator(LETTER).first
-        assert re.fullmatch("Lean (Over|Under)", n.inner_text().strip()) and n.get_attribute("role") == "button"
+        p.wait_for_selector(PLAIN + "[role=button]")
+        assert re.fullmatch("Lean (Over|Under)", n.inner_text().strip())
         if key:
             n.focus()
             p.keyboard.press("Enter")
@@ -160,6 +162,13 @@ BARS = """() => [...document.querySelectorAll('#hub-detail .v3p-top2 [data-v3p-b
 PICKED = "() => [(document.querySelector('#hub-detail .v3p-top2 [data-v3p-bar][aria-pressed=true]') || {dataset: {}}).dataset.v3pBar || null, (document.querySelector('#hub-detail .v3p-c2__who') || {}).textContent || null]"
 
 
+def whole_numbers(monkeypatch):
+    """games count whole rebounds: ten of them fit a phone (the shared fixture's 26.5 needs a wider bar, so its ten swipe)"""
+    old = "const value = i % 4 === 1 ? line : i % 4 === 2 ? Math.max(0, line - 4.5) : line + 3.5;"
+    assert old in splits.FIXTURE
+    monkeypatch.setattr(splits, "FIXTURE", splits.FIXTURE.replace(old, "const value = Math.max(1, Math.floor(line) + [3, 0, -4, 2][i % 4]);"))
+
+
 def show_chart(p, n):
     p.locator(f'#hub-detail [data-v3p-n="{n}"]').first.click()
     p.wait_for_timeout(300)
@@ -169,6 +178,7 @@ def show_chart(p, n):
 
 @pytest.mark.parametrize("n", ["10", "20"])
 def test_a_finger_along_the_bars_shows_ten_games_in_order(browser, env, monkeypatch, n):   # noqa: F811
+    whole_numbers(monkeypatch)
     c, p = open_fixture(browser, env, monkeypatch, PHONE402, "dark", "nba")
     try:
         show_chart(p, n)
