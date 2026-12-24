@@ -1,6 +1,7 @@
 """gen-2: the released sports in the slip generator with the letters members read on the board (gen_sports.board_row). Real routes over HTTP on
 the stub NBA board: made slip -> recheck -> Track -> receipt -> shared slip, the forged and moved legs, and every reason that still keeps a line off."""
 import json
+import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -8,13 +9,19 @@ import pytest
 
 import gen_sports
 import grade_every
+import picklog
 import server
 import slip_quality as sq
 import workspace_api
 import workspace_sports
+from tests import test_dota_grades_on as dota
+from tests.test_dota_forecast_show import journal, show  # noqa: F401
 from tests.test_every_track_1223 import mine, setup
+from tests.test_every_track_sports_1223 import every  # noqa: F401
+from tests.test_slip_expansion_1126 import exp  # noqa: F401
 from tests.test_workspace_all_sports import env, fresh, get, idem, track  # noqa: F401
-from tests.test_workspace_api import API, call
+from tests.test_workspace_api import API, call, fresh as fresh_board
+from tests.test_workspace_dota_ud import isolated, join_ud_threads, ud_loaded  # noqa: F401  (autouse there)
 from tests.workspace_other_fixture import event, forecast, market, quote
 
 OWN = {"v": "cf-2", "ln": "over", "pl": .66, "gr": "A", "e": 9.0, "g": 9.0, "c": 3, "cw": [], "s": 3.0}
@@ -308,3 +315,120 @@ def test_a_new_grade_run_makes_one_new_pool_and_700_members_share_it(nba, monkey
     monkeypatch.setitem(grade_every._MARK, "nba", grade_every.mark("nba") + 1) if hasattr(grade_every, "_MARK") else grade_every.reset()
     workspace_api._slip_pool_of(snap, "nba", None, srv=server)
     assert len(made) == 2
+
+
+# ------------------------------------------------------------------------------------------------------------- the other released sports
+def through(fx, sport, app, kind, n=2, **q):
+    """made slip -> recheck -> Track -> receipt, each with the letter, chance and stake the board prints; a forged stake is refused."""
+    st, doc = make(fx, platform=app, type=kind, sports=sport, slips=1, picks=n, **q)
+    assert st == 200 and doc["slips"], json.dumps(doc)[:2500]
+    made = doc["slips"][0]["legs"]
+    assert any(l.get("board") for l in made), made
+    recs = {(r["offer"]["platform"], r["offer"]["offer_id"]): r for r in get(fx, f"board?sport={sport}")[1]["records"]}
+    shown = [recs[(l["book"], l["row_id"])] for l in made]
+    for l, r in zip(made, shown):
+        s = r["scout"]
+        assert s["grade"] in sq.NEWER_GRADES and s["units"] > 0 and l["side"] == s["side"] and l["p"] == pytest.approx(s["p_side"], abs=1e-6), s
+        assert r["offer"]["over"]["offered"] and r["offer"]["under"]["offered"]
+    legs = [wire(r) for r in shown]
+    got = recheck(fx, legs)
+    assert all(v["ok"] for v in got.values()), {k: v["problems"] for k, v in got.items()}
+    i = next(i for i, l in enumerate(made) if l.get("board"))
+    assert not recheck(fx, [dict(legs[i], shown_units=9)])[legs[i]["id"]]["ok"]
+    st, out = track(fx, legs, app, kind)
+    assert st == 200, out
+    kept = {x["id"]: x for x in mine(fx)["receipts"]}
+    for rc, r in zip(out["receipts"], shown):
+        v, s = kept[rc["id"]], r["scout"]
+        assert (v["grade"], v["units"]) == (s["grade"], s["units"]) and not v.get("no_result"), v
+    return shown
+
+
+@pytest.mark.parametrize("sport", ["soccer", "tennis"])
+def test_soccer_and_tennis(exp, every, sport, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("SLIP_QUALITY_V2", "1")
+    for f in exp.exp["docs"][sport]["forecasts"].values():
+        f["grade"] = None                                               # the sport's own letters are held back
+    shown = through(exp, sport, "prizepicks", "power")
+    assert all(r["scout"]["ap"] for r in shown)
+    snap = workspace_api._sport_snap(server, sport)
+    legs, _ = workspace_api._slip_pool_of(snap, sport, None, srv=server)
+    one_sided = [r["offer"]["offer_id"] for r in get(exp, f"board?sport={sport}")[1]["records"] if not r["offer"]["under"]["offered"]]
+    assert one_sided and not {l["row_id"] for l in legs} & set(one_sided)
+
+
+def test_cs2_with_the_models_own_stake_at_zero(env, every, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("SLIP_QUALITY_V2", "1")
+    with sqlite3.connect(picklog.DB) as con:
+        con.execute("UPDATE picks SET units = 0")
+        con.execute("UPDATE forecasts SET units = 0")
+    con.close()
+    for x in env.rows:
+        x["units"] = 0.0
+    fresh()
+    workspace_api.reset()
+    shown = through(env, "cs2", "underdog", "standard")
+    assert {r["scout"]["units_model"] for r in shown} == {0.0}
+    for x in env.rows:                                                  # its HLTV page could not be read: held, as before
+        x["hltv_retry"] = True
+    fresh_board()
+    workspace_api.reset()
+    assert not workspace_api._slip_pool_of(workspace_api.snapshot(server), "cs2", None, srv=server)[0]
+
+
+def test_lol_line_held_by_the_sports_own_rules(env, every, monkeypatch):  # noqa: F811
+    import workspace_lol
+    monkeypatch.setenv("SLIP_QUALITY_V2", "1")
+    snap, now = workspace_lol.snapshot(server), datetime.now(timezone.utc)
+    key = next(k for k, x in snap["index"].items() if k[0] == "underdog" and all(json.loads(x["rec"])["offer"][s]["offered"] for s in ("over", "under")))
+    x = snap["index"][key]
+    rec = json.loads(x["rec"])
+    rec["scout"].update(side="over", grade=None, model_grade=None, p_side=.85, p_over=.85, p_under=.15, projection=rec["offer"]["line"] * 1.4, units=0.0,
+                        hold={"label": "No grade", "reason": "x"})
+    monkeypatch.setitem(x, "rec", json.dumps(rec).encode())
+    body = json.loads(snap["body"])
+    body["records"] = [rec if (r["offer"]["platform"], r["offer"]["offer_id"]) == key else
+                       dict(r, scout=dict(r["scout"], **{k: rec["scout"][k] for k in ("p_side", "p_over", "p_under", "projection")})) if r["player"]["name"] == rec["player"]["name"] else r
+                       for r in body["records"]]
+    monkeypatch.setitem(snap, "body", json.dumps(body).encode())
+    gen_sports.board_mark(server, "lol", dict(snap))
+    row, why = gen_sports.board_row("lol", x, rec, snap)
+    assert row and sq.exclusion(rec, now, None, True) == "held" and sq.exclusion(row, now, None, True) is None, why
+    l = wire(row)
+    ask = lambda l, **kw: workspace_api._check_one(server, l, None, {}, now, {"lol": True}, automated=True, **kw)
+    got = ask(l, generated=True)
+    assert got["ok"] and got["current"]["shown"]["units"] == row["scout"]["units"], got["problems"]
+    assert not ask(l)["ok"] and not ask(dict(l, shown_grade="A+"), generated=True)["ok"] and not ask(dict(l, line=l["line"] + 1), generated=True)["ok"]
+    monkeypatch.setitem(x, "fid", None)                                  # no saved forecast: no result, no pick
+    assert gen_sports.board_row("lol", x, rec, snap) == (None, "settle") and not ask(l, generated=True)["ok"]
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_dota_only_where_the_apps_rule_is_known(show, env, every, monkeypatch, known):  # noqa: F811
+    monkeypatch.setenv("SCOUT_DOTA_ENABLED", "1")
+    monkeypatch.setenv("GRADE_ALL_OPEN", "0")
+    records, snap = dota._http_snap(monkeypatch, show)
+    for r in records:
+        r["scout"].update(side=None, grade=None, model_grade=None, p_side=None, p_over=.85, p_under=.15, projection=7.0, units=None, offer_fact=None)
+        r["offer"]["under"] = dict(r["offer"]["over"])
+        r.update(slip_ok=False, research_only=True)
+    if not known:
+        for e in snap["estimates"].values():
+            e["settle"] = dict(e["settle"], graded_by=None)
+    snap["body"] = json.dumps(dict(json.loads(snap["body"]), records=records)).encode()
+    workspace_api.reset()
+    grade_every.reset()
+    gen_sports.board_mark(server, "dota", snap)
+    now, seen_ = datetime.now(timezone.utc), 0
+    for r in records:
+        row, why = gen_sports.board_row("dota", r, r, snap)
+        shown = grade_every.member_row("dota", r)["scout"]
+        if shown.get("grade") not in sq.NEWER_GRADES:
+            assert row is None
+            continue
+        seen_ += 1
+        l = dict(dota.wire(r, shown["side"]), shown_p=shown["p_side"], shown_grade=shown["grade"], shown_units=shown["units"])
+        got = workspace_api._check_one(server, l, None, {}, now, {"dota": True}, automated=True, generated=True)
+        assert (row is not None, got["ok"]) == (known, known), (why, got["problems"])
+        assert known or why == "settle"
+    assert seen_
