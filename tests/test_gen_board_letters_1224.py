@@ -621,7 +621,7 @@ def test_lol_line_held_by_the_sports_own_rules(env, every, monkeypatch):  # noqa
     monkeypatch.setitem(x, "rec", json.dumps(rec).encode())
     body = json.loads(snap["body"])
     body["records"] = [rec if (r["offer"]["platform"], r["offer"]["offer_id"]) == key else
-                       dict(r, scout=dict(r["scout"], grade="A+", **{k: rec["scout"][k] for k in ("p_side", "p_over", "p_under", "projection")})) if r["player"]["name"] == rec["player"]["name"] else r
+                       dict(r, scout=dict(r["scout"], grade="A", **{k: rec["scout"][k] for k in ("p_side", "p_over", "p_under", "projection")})) if r["player"]["name"] == rec["player"]["name"] else r
                        for r in body["records"]]
     monkeypatch.setitem(snap, "body", json.dumps(body).encode())
     gen_sports.board_mark(server, "lol", dict(snap))
