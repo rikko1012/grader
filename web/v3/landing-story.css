@@ -560,12 +560,9 @@ button,input,select{font-family:inherit}
 @media (hover:hover) and (pointer:fine){.review-track .rq:hover{border-color:var(--sc-edge-hover);transform:translateY(-2px)}}
 .feature-theatre{background:radial-gradient(55% 45% at 85% 22%,rgba(43,179,224,.09),transparent 65%),radial-gradient(45% 40% at 12% 78%,rgba(43,179,224,.05),transparent 65%),var(--sc-bg)}
 .proof{background:radial-gradient(60% 120% at 50% 50%,rgba(76,200,240,.055),transparent 72%),var(--sc-bg)}
-.plan{box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 24px 60px -30px rgba(0,0,0,.85);background:linear-gradient(180deg,rgba(20,30,48,.92),rgba(10,16,26,.98))}
-.pk-c{box-shadow:inset 0 1px 0 var(--sc-spec);transition:border-color 160ms var(--sc-ease),background-color 160ms var(--sc-ease),box-shadow 160ms var(--sc-ease)}
-.pk-c.ft{border-color:var(--sc-accent);background:linear-gradient(160deg,rgba(43,179,224,.14),rgba(13,22,34,.96) 58%);box-shadow:inset 0 1px 0 rgba(120,220,255,.28),0 14px 36px -20px rgba(43,179,224,.45)}
-.final{background:radial-gradient(55% 110% at 50% 100%,rgba(43,179,224,.11),transparent 72%),var(--sc-bg)}
+/* owner Dec 24: "I like the glow": the blue-violet of the featured plan and of the last section stays (landing-multi3.css); this is the light it throws */
+.pk-c.ft{box-shadow:inset 0 1px 0 rgba(255,255,255,.24),0 26px 70px -22px rgba(122,77,255,.6),0 12px 44px -14px rgba(43,140,255,.5)}
 @media (min-width:1280px){
   .proof .pf{max-width:1120px;margin:0 auto}
-  .final .wrap{max-width:1120px}
 }
 @media (prefers-reduced-motion:reduce){.review-track .rq:hover{transform:none}}
