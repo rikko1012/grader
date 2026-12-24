@@ -1,5 +1,14 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-24 - `one-1`: one chance per player, stat, period and line (`grade_every.py`)
+
+- **Why:** the sports service leaves a book's own price out of the chance beside it, so one NBA line had up to four chances on one card (Towns Over 3.5 assists: 52.1, 53.2, 53.7 and 55.7%).
+- **Now:** in the copy members read (board, tabs, price lists, card, receipt) and in the rows slips are built from, every app at a line shows the published pick of PrizePicks, else Underdog, else the first other app by name. A letter differs between apps only where a side pays less than a standard pick. A line graded from prices never has a better letter than the published one at that line.
+- **Goblins, demons and alternates** of a prop without any standard line have no letter and no stake. A book's "alternate" at the prop's standard number reads as standard.
+- **Unchanged:** the model, its constants, its projections and the saved model rows.
+- **Measured on saved boards** (member copies, so the model rows were rebuilt from them; approximate): NBA 392 of 2,376 lines at two or more apps had different chances, now 0; 43 letters down, 21 up, no stake moved. NBA live Dec 24: 161 of 1,032, now 0; 13 down, 2 up. NFL: nothing moved. CS2: 6 demons lost a D and its 0.1U.
+- **Off:** `SCOUT_ONE_CHANCE=0`. Not measured on finished lines: it settles which existing number is shown, it does not claim a better one.
+
 ## 2026-12-24 - `gen-2`: the slip generator uses the board's letters in every sport
 
 - No grade, chance or stake changes. In NBA, NFL, CS2, LoL, Dota 2, soccer and tennis the generator used only each sport's own live letters, so a line the board shows as an A with 1U could be left out while the batch came back with Leans.

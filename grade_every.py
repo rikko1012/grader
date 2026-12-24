@@ -530,7 +530,7 @@ class Read:
             return made()
         got = self.said.get(line)
         if got is None:
-            got = self.said[line] = made()
+            got = self.said.setdefault(line, made())         # two readers at once: the first answer stands for both
         return got
 
     def _moved(self, table, line):
