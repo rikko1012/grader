@@ -3672,7 +3672,7 @@ def _pool_matches(hit, snap, sport, grades=True):
     board, so nothing old stays in memory. A build that already holds the pool's legs asks without them (_reserve_legs)."""
     if not hit or hit[0] is not snap["body"]:
         return False
-    if grades and sport not in NEW_SPORTS and (hit[6] if len(hit) > 6 else None) != (grade_every.mark(sport) if gen_sports.board_on() else "off"):
+    if grades and sport not in NEW_SPORTS and len(hit) > 6 and hit[6] != (grade_every.mark(sport) if gen_sports.board_on() else "off"):
         return False
     if sport in NEW_SPORTS:                         # gen-1: made from the board as members read it, so also from these very grades
         return len(hit) > 5 and hit[5] == grade_every.mark(sport)
