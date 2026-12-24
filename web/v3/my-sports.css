@@ -30,5 +30,6 @@ html[data-ui-v3] #u-hub .my-ask [data-a=go]{background:var(--sc-cta-bg);color:va
 #u-hub:not(.h-board-mode) .my-ask,#u-hub.h-card-open .my-ask{display:none}
 /* a short message, or the line that says there is no connection, stands in the same place: the question waits until it is gone. (No html:has(...):
    it makes Chromium restyle the whole page at every small change; the message stands before #u-hub in the page, af-says is set by app-live.js) */
-#u-toast.on~#u-hub .my-ask,html.af-says .my-ask{visibility:hidden}
+#u-toast.on~#u-hub .my-ask,html.af-says .my-ask,html.sc-tour-on .my-ask{visibility:hidden}
+html[data-ui-v3] #u-hub .my-ask[hidden]{display:none}
 @media (max-width:1023px){.my-ask{left:8px;right:8px;bottom:calc(var(--sc-tab-h,56px) + env(safe-area-inset-bottom) + 8px)}}

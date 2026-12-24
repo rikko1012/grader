@@ -32,7 +32,7 @@ from tests.test_posts_lc1 import add, db, row as post_row  # noqa: F401
 from tests.test_workspace_all_sports import env  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
-OFF = ("SCOUT_STD_LINE", "SCOUT_LETTER_PAYS")
+OFF = ("SCOUT_STD_LINE", "SCOUT_LETTER_PAYS", "SCOUT_ONE_CHANCE")
 STAKED = {"no_stake": None, "units_model": 1.0}
 
 
@@ -476,7 +476,7 @@ def test_a_lower_letter_brings_its_own_stake():
            "stake_reason": "x"}
     page = lambda *rows: [(x["grade"], x["units"]) for x in json.loads(workspace_lol.shown_board(json.dumps({"rows": [dict(r, key=str(i), **who) for i, r in enumerate(rows)]}).encode()))["rows"]]  # noqa: E731
     assert page(lol_line(5.5, app="underdog", grade="A", pay=.62, units=2.0)) == [("Lean", .5)]
-    assert page(lol_line(2.5, "Goblin", grade="A+", units=3.0)) == [("Lean", .5)]
+    assert page(lol_line(2.5, "Goblin", grade="A+", units=3.0)) == [(None, None)]      # one-1: no standard line anywhere = no letter, no stake
     assert page(lol_line(5.5, app="underdog", grade="A", pay=.62, units=0.0)) == [("Lean", 0.0)]  # never more than the page's own
     _std, _demon, low = prop()
     got = g.for_slips("nba", [low])[0]["scout"]

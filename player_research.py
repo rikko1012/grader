@@ -11,6 +11,8 @@ import math
 import re
 import time
 
+from game_day import game_day
+
 MAX_SERIES = 82
 SOURCES = {"cs2": "HLTV", "dota": "DLTV", "lol": "League match records", "nba": "NBA game logs",
            "nfl": "NFL game logs", "tennis": "Tennis match records", "soccer": "Soccer match records"}
@@ -609,7 +611,7 @@ def _logs(x, sport, now):
     if "forecast" not in raw:
         games = adapter._past_games(raw, sport)
         return [dict(g, event_id=data[0]) for g, data in zip(games, (raw.get("research_log") or {}).get("games") or [])]
-    return [dict(g, date=str(g.get("start") or "")[:10]) for g in (raw.get("history") or {}).get("games", [])[:20]
+    return [dict(g, date=game_day(g.get("start"), sport)) for g in (raw.get("history") or {}).get("games", [])[:20]
             if num(g.get("value"))]
 
 

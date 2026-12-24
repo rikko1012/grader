@@ -57,6 +57,7 @@ TICK_S = 300
 FIRST_TICK_S = 90
 RECENT_N = 7
 KEEP_N = 30                        # frozen picks kept per sport (bounded store)
+MOVED_FOR_S = 12 * 3600             # an open pick's start still follows its match this long after the start it was written with
 SETTLE_FOR_S = 4 * 86400           # a final result is re-read this long after the start (a corrected settlement follows)
 BODY_TTL = 60
 CHICAGO = "America/Chicago"
@@ -690,6 +691,7 @@ def build_pick(srv, sport, day, rec, res, draft, now):
             "units": sc.get("units"), "start_utc": rec["event"].get("lock_utc") or rec["event"].get("start_utc"),
             "offer_id": str(rec["offer"]["offer_id"]), "forecast_id": (draft or {}).get("forecast_id") or ref.get("forecast_id"),
             "model_version": sc.get("model_version"), "match_id": x.get("match_id") if sport == "cs2" else None,
+            "event_id": rec["event"].get("id"),
             "read": read_line(rec, doc), "maps": maps_of(sport, rec, x), "settle": ref,
             "result": None, "actual": None, "settled_at": None}
     if res.get("_selection"):
@@ -813,6 +815,7 @@ def tick_sport(srv, sport, now):
         if not _STORE["loaded"]:
             return                                     # the store could not be read: nothing is chosen or settled over it
         todo = [d for d in _days(now) if not _frozen(doc, sport, d) and not _closed(doc, d)]
+    items = None
     if todo:
         snap, items = board(srv, sport)
         if evidence_on() and snap is not None:
@@ -825,8 +828,32 @@ def tick_sport(srv, sport, now):
             pick = choose(srv, sport, day, now, snap, items)
             if pick:
                 freeze(sport, pick)
+    refresh_starts(srv, sport, now, items)
     refresh_maps(srv, sport, now)
     settle(srv, sport, now)
+
+
+def refresh_starts(srv, sport, now, items=None):
+    """A frozen pick's start follows its match (Dec 24, 2026: Elimai vs WW moved from 3 to 4 AM CT; the board said 4, the bell and
+    the Pick of the Day 3). Only the time moves, never the pick, and only to a start still ahead on a line the board holds now:
+    a match that left the board keeps its last time. Matched by the event's own id, never by team names."""
+    due = {}
+    for p in picks(sport):
+        st = _ts(p.get("start_utc"))
+        eid = p.get("event_id") or (f"hltv:{p['match_id']}" if sport == "cs2" and p.get("match_id") else None)
+        if eid and st is not None and not p.get("result") and (now - st).total_seconds() < MOVED_FOR_S:
+            due.setdefault(eid, []).append(p)
+    if not due:
+        return
+    at = {}
+    for _, rec in (board(srv, sport)[1] if items is None else items):
+        ev = rec.get("event") or {}
+        if ev.get("id") in due and (_start_of(rec) or now) > now:
+            at.setdefault(ev["id"], ev.get("lock_utc") or ev.get("start_utc"))
+    for eid, start in at.items():
+        for p in due[eid]:
+            if _ts(start) != _ts(p["start_utc"]):
+                _update(sport, p["day"], start_utc=start, post=post_text(dict(p, start_utc=start)))
 
 
 def refresh_maps(srv, sport, now):
