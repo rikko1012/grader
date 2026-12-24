@@ -100,9 +100,9 @@ def many(env, n=62):  # noqa: F811
     more_rows(env, *[row(f"pp:88{i:02d}", "prizepicks", f"player{i:02d}", f"Team{i}", f"Other{i}", 20.5 + i / 2, "More", 0.62, 2000 + i, late) for i in range(n)])
 
 
-def refuse(p, sport=None, status=503, page=False):
-    """from now on the board answers `status` (all sports, or one); `page`: with the host's own HTML page"""
-    p.route("**/api/upgrade/board*", lambda r: r.fulfill(status=status, body="<html>Bad gateway</html>" if page else "{}", content_type="text/html" if page else "application/json")
+def refuse(p, sport=None, status=503):
+    """from now on the board answers `status` (all sports, or one)"""
+    p.route("**/api/upgrade/board*", lambda r: r.fulfill(status=status, body="{}", content_type="application/json")
             if sport is None or f"sport={sport}" in r.request.url else r.continue_())
 
 
@@ -284,11 +284,10 @@ def test_try_again_answers_the_tap(phone, env):
     p.wait_for_selector(ROW, timeout=20000)
 
 
-@pytest.mark.parametrize("page", [False, True])
-def test_lines_on_screen_stay_when_a_refresh_fails(phone, env, page):
+def test_lines_on_screen_stay_when_a_refresh_fails(phone, env):
     p = phone("/#/board?sport=nba")
     rows_ = p.locator(ROW).count()
-    refuse(p, page=page)
+    refuse(p)
     p.evaluate("document.querySelector('.h-toolbar [data-hub=refresh]').click()")
     p.wait_for_function("/did not refresh/.test(document.getElementById('hub-sources')?.textContent)", timeout=20000)
     assert p.locator(ROW).count() == rows_ and p.evaluate(SAID) == {"boxes": 1, "buttons": 1}

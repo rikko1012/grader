@@ -302,7 +302,9 @@ export function mount(C) {
     // Match the focused control, not its non-focusable row with the same action and ID.
     // A grouped prop can choose a different offer as data arrives. Keep keyboard focus on that prop,
     // even when the old offer ID no longer owns its main row.
-    return ()=>{const exact=container.querySelector(`${tag}[data-hub="${CSS.escape(action)}"]${id==null?'':`[data-id="${CSS.escape(id)}"]`}`);
+    /* a message's own button ("Try again") is found again in that message, not the toolbar's button of the same action before it */
+    const box=el.closest('#hub-empty,#hub-sources,#hub-games-body');
+    return ()=>{const same=`${tag}[data-hub="${CSS.escape(action)}"]${id==null?'':`[data-id="${CSS.escape(id)}"]`}`,exact=box?.querySelector(same)||container.querySelector(same);
       const fallback=prop?container.querySelector(`tr[data-prop="${CSS.escape(prop)}"] .h-player`):null;
       (exact||fallback)?.focus({preventScroll:true});};
   };
@@ -2103,7 +2105,8 @@ export function mount(C) {
     setHtml($('hub-chips'),filterChips());
     try{quick1209();}catch(e){/* the toolbar keeps its own controls */}
     /* an automatic try does not take the message away and put it back: it stays until lines or an answer come */
-    const failing=launched('failed')&&!list.length&&!isExtra(H.book)&&unread().length===visibleSports().length, blank=list.length||H.loading&&!failing?'':emptyReasons(), told=blank.includes('data-failed')&&H.view!=='games'&&(!H.research?.pane||H.research.pane()==='board');
+    const failing=launched('failed')&&!list.length&&!isExtra(H.book)&&unread().length===visibleSports().length, blank=list.length||H.loading&&!failing?'':emptyReasons(), told=blank.includes('data-failed')&&(!H.research?.pane||H.research.pane()==='board');
+    $('hub-sources').toggleAttribute('data-alone',!list.length);   /* no cards under it: as wide as the card that says why */
     if(!H.loading||told){const src=sourcesHtml(told);if($('hub-sources').innerHTML!==src)$('hub-sources').innerHTML=src;try{paintStudioSources();}catch(e){/* Slips keeps its own content */}}
     /* lc-1 (SCOUT_LETTER_CONTAINMENT, off unless the owner turns it on): one plain-fact banner per visible sport whose letters
        the server holds; those rows read Lean Over/Under with the chance, no letter, 0U */
@@ -4354,7 +4357,7 @@ export function mount(C) {
     if(st.recheck_in)H.batchTimer=setTimeout(()=>{if(box.isConnected)paintBatch();},Math.min(st.recheck_in,2147483647));
   }
   /* what the server's recheck found, in one line: "Started: A. Line moved 24.5 → 25.5: B." (the card marks each leg) */
-  const changedLine=res=>{const by=new Map();for(const c of res?.changed||[]){if(c.state==='retry')continue;const k=c.state==='moved'&&c.from!=null&&c.to!=null?`Line moved ${c.from} → ${c.to}`:{started:'Started',withdrawn:'No longer on the board',side:'Side no longer offered'}[c.state]||c.text||(c.state==='moved'?'Offer changed':'Did not pass recheck');
+  const changedLine=res=>{const by=new Map();for(const c of res?.changed||[]){if(c.state==='retry')continue;const k=c.state==='moved'&&c.from!=null&&c.to!=null?`Line moved ${c.from} → ${c.to}`:{started:'Started',withdrawn:'No longer on the board',side:'Side no longer offered'}[c.state]||String(c.text||'').replace(/\.$/,'')||(c.state==='moved'?'Offer changed':'Did not pass recheck');
     by.set(k,[...(by.get(k)||[]),c.player]);}return [...by].map(([k,ps])=>`${k}: ${ps.join(', ')}.`).join(' ');};
   function slipAnswer(i,e){
     const res=e&&e.check;
@@ -4718,6 +4721,10 @@ export function mount(C) {
        board is empty, and #hub-empty is not on screen in By game): reading / stale / failing / empty, and it counts only THIS book's
        games against the filters (tabLines), never the All board's */
     const extra=isExtra(H.book)&&!ordered.length&&!H.loading,u=extra?extraUnready():null;
+    /* launch 2.2: a board that was not read has no "upcoming games" to deny: the list view's message, decided as paintBoard decides it */
+    if(launched('failed')&&!ordered.length&&!isExtra(H.book)&&(!H.loading||unread().length===visibleSports().length)){
+      const why=emptyReasons();if(why.includes('data-failed')){const html=`<div class="h-empty">${why}</div>`;if(box.innerHTML!==html)box.innerHTML=html;return;}
+    }
     if(u){box.innerHTML=`<div class="h-empty"><b class="h-empty-title" role="status">${u.text}</b>${u.loading?'':u.none?'<button data-hub="book" data-id="all">Show all books</button>':'<button data-hub="refresh">Refresh</button>'}</div>`;return;}
     const hidden=!ordered.length&&!H.loading?new Set(tabLines().filter(r=>H.sport==='all'||r.sport===H.sport).map(gameKey)).size:0;
     if(extra&&!hidden){box.innerHTML=`<div class="h-empty"><b class="h-empty-title">${noLinesText()}</b><button data-hub="book" data-id="all">Show all books</button></div>`;return;}
@@ -5635,7 +5642,7 @@ export function mount(C) {
     'qol-keep-search'(){const q=H.q;actions['clear-filters']();H.q=q;paintBoard();},
     'game-clear'(){H.game='all';H.page=0;paintBoard();$('hub-filters-toggle')?.focus({preventScroll:true});},
     game(id){H.game=H.game===id?'all':id;H.page=0;paintBoard();document.querySelector(`#hub-rows [data-hub="game"][data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});},
-    page(id){H.page+=Number(id);paintBoard();if(launched('more'))scrollTop();else $('hub-table').scrollIntoView({block:'start'});},   /* launch 2.1a: the next page opens like the first, its head in view */
+    page(id){const keys=launched('more')&&document.activeElement?.matches('#hub-pagination button:focus-visible');H.page+=Number(id);paintBoard();if(launched('more')){scrollTop();if(keys)$('hub-rows').querySelector('.h-player')?.focus({preventScroll:true});}else $('hub-table').scrollIntoView({block:'start'});},   /* launch 2.1a: the next page opens like the first, its head in view */
     'player-props'(id){const open=rec(H.expanded);if(openPlayers.has(id)){openPlayers.delete(id);if(cardOpen()&&open&&boardPlayerKey(open)===id)closeCard(false);}else openPlayers.add(id);paintBoard();},
     expand(id){if(cardOpen()&&H.expanded===id)closeCard();else openCard(id,'overview');},
     ladder(id){if(openLadders.has(id))openLadders.delete(id);else openLadders.add(id);paintBoard();},
@@ -5665,7 +5672,9 @@ export function mount(C) {
       /* launch 2.8: the phone's own sheet. Closed by the member: nothing went wrong. Any other refusal: the link is copied as before */
       const side=pickOn(r)&&['over','under'].includes(r.scout.side)?sideWord(r.scout.side)+' ':'', per=/^full (?:game|match)$/i.test(r.market.period_label||'')?'':' '+(r.market.period_label||'');
       const title=`${r.player.name}, ${side}${r.offer.line} ${r.market.stat_label}${per}`.trim();
-      try{navigator.share({title,url}).catch(e=>{if(e?.name!=='AbortError')copy();});}catch(e){copy();}},
+      /* a second tap while the sheet is coming up is refused by the phone (InvalidStateError): the sheet is there, nothing to copy */
+      const again=Date.now()-(H.sharedAt||0)<3000;H.sharedAt=Date.now();
+      try{navigator.share({title,url}).catch(e=>{if(e?.name!=='AbortError'&&!(again&&e?.name==='InvalidStateError'))copy();});}catch(e){copy();}},
     watch(id){const r=rec(id)||H.research?.exchange?.localQuote?.(id);if(!r)return;const k=playerKey(r);H.watch=H.watch.includes(k)?H.watch.filter(x=>x!==k):[...H.watch,k].slice(-100);savePreferences();paintBoard();if(cardOpen())paintDetail();},
     diff(){H.onlyDiff=!H.onlyDiff;H.page=0;paintBoard();}, watched(){H.watched=!H.watched;H.page=0;paintBoard();},
     refresh(){H.bookLinesAt=0;discoverSports(true);if(launched('failed')&&unread().length)H.askedAgain=true;load(true);},   /* H4: refreshing keeps the open card (it closed it); load() reloads its research if its line moved */ tray(){H.studioTab='slip';section('studio');},receipts(){section('picks');},close(){const u=new URL(location.href);u.searchParams.set('view','classic');u.hash=PAGE_BACK;hubLayer(false);try{location.assign(u.href);}catch(e){hubLayer(true);throw e;}},
