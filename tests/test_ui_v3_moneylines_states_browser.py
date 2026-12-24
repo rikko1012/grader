@@ -214,6 +214,7 @@ def test_outage_empty_pending_then_signed_out_are_distinct_and_401_stops_polling
         # the session ends: one sign-in message, no prices, no 'refresh' advice, and no minute re-read while signed out
         for k in ("cs2", "nba", "nfl", "lol", "soccer", "tennis"):
             f.mode[k] = 401
+        c.route("**/auth/me", lambda r: r.fulfill(json={"required": True, "signed_in": False, "member": False}))
         p.locator("[data-v3x=ml-refresh]").click()
         p.clock.run_for(500)
         p.wait_for_selector("#v3-ml-section .v3x-auth", timeout=5000)
@@ -232,6 +233,43 @@ def test_outage_empty_pending_then_signed_out_are_distinct_and_401_stops_polling
         no_h_scroll(p)
         shot(p, f"fixture-ml-{size['width']}-dark-signed-out")
         assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_one_refusal_never_tells_a_member_that_the_session_ended(browser, env, monkeypatch):
+    """Owner, Dec 24: a member who is still signed in met "Your session has ended" after a single 401. The page asks /auth/me first."""
+    c, p, f = open_page(browser, env, monkeypatch, PHONE)
+    asked, refused = [], {}
+    try:
+        p.wait_for_selector(".v3x-division[aria-label=CS2] .v3x-ml")
+        c.route("**/auth/me", lambda r: (asked.append(1), r.fulfill(json={"required": True, "signed_in": True, "member": True})))
+
+        def once(key):
+            def answer(route):
+                refused[key] = refused.get(key, 0) + 1
+                f.mode[key] = "ok"
+                route.fulfill(status=401, json={"error": "members_only", "signed_in": False})
+            return answer
+        plain = f.handle
+
+        def handle(route):
+            u = urlsplit(route.request.url)
+            key = "cs2" if u.path.endswith("/api/moneylines") else parse_qs(u.query)["league"][0]
+            return once(key)(route) if key not in refused else plain(route)
+        c.route("**/api/moneyline-games?*", handle)
+        c.route("**/api/moneylines", handle)
+        p.evaluate("window.__said = 0; new MutationObserver(() => { if (document.querySelector('.v3x-auth')) window.__said++; }).observe(document.body, {childList: true, subtree: true})")
+        p.locator("[data-v3x=ml-refresh]").click()
+        for _ in range(100):
+            if len(refused) >= 2:
+                break
+            p.wait_for_timeout(50)
+        p.wait_for_timeout(300)
+        p.wait_for_function("!document.querySelector('[data-v3x=ml-refresh][aria-busy]')", timeout=15000)
+        assert len(refused) >= 2 and len(asked) == 1, (refused, asked)                         # refused together, asked once
+        assert p.evaluate("window.__said") == 0 and p.locator("#v3-ml-section .v3x-auth").count() == 0
+        assert p.locator(".v3x-division[aria-label=CS2] .v3x-ml").count() > 0 and not p.errors, p.errors
     finally:
         c.close()
 
