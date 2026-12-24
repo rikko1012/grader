@@ -116,3 +116,17 @@ console.log(JSON.stringify([go({side:'under',p_side:.675,hold:{short:'Graded at 
  go({side:null,p_side:null,hold:{short:'No forecast'}}),go({side:'under',p_side:.7,hold:{short:'x'}},{kind:'model_side_not_offered',text:'only Over offered'})]));
 """, ROOT / "web/upgrade-hub.js")
     assert out == ["Graded at 3.5 · C Under 67.5%", "C Under 57.1%", "No forecast", "Model Under · only Over offered 70.0%"]
+
+
+@node
+def test_the_minutes_table_and_the_meetings_print_no_database_date():
+    """The table under "Points and minutes, game by game" said "2026-12-22 at BOS" beside charts that say "Dec 22"."""
+    out = run(r"""
+const y=new Date().getFullYear(),code=cut('  const shortDate = ',"\n")+cut('  const dayYear = ',"\n");
+const f=new Function('esc',code+'return dayYear;')(String);
+console.log(JSON.stringify([f(y+'-12-22'),f('2019-03-05'),f(null)]));
+""", ROOT / "web/upgrade-cards.js")
+    assert out == ["Dec 22", "Mar 5, 2019", ""]
+    cards, player = ((ROOT / f).read_text(encoding="utf-8") for f in ("web/upgrade-cards.js", "web/v3/player.js"))
+    assert "esc(g.d)" not in cards and "esc(sm.from" not in cards and "dayYear(sm.from)" in cards
+    assert "esc(g.d ||" not in player and "esc(niceDate(g.d) || '\u2014')" in player

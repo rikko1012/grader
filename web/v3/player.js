@@ -2346,7 +2346,7 @@
       return '<div class="v3p-o3__col"><span class="v3p-o3__n sc-num">' + esc(raw(g.v)) + '</span><span class="v3p-o3__up"><i class="v3p-o3__bar' + cls(g) + '" style="height:' + Math.max(3, Math.round(g.v / vmax * 100)) + '%"></i></span>'
         + '<span class="v3p-o3__dn"><i style="height:' + Math.max(3, Math.round(g.p / pmax * 100)) + '%"></i></span><span class="v3p-o3__n sc-num">' + esc(raw(g.p)) + '</span><small>' + esc(g.o || '—') + '</small></div>';
     }).join('');
-    var rows = gs.slice().reverse().map(function (g) { return '<tr><td>' + esc(g.d || '—') + '</td><td>' + esc((g.h === true ? 'vs ' : g.h === false ? 'at ' : '') + (g.o || '—')) + '</td><td class="sc-num">' + esc(raw(g.v)) + '</td><td>' + esc(word(g)) + '</td><td class="sc-num">' + esc(raw(g.p)) + '</td></tr>'; }).join('');
+    var rows = gs.slice().reverse().map(function (g) { return '<tr><td>' + esc(niceDate(g.d) || '—') + '</td><td>' + esc((g.h === true ? 'vs ' : g.h === false ? 'at ' : '') + (g.o || '—')) + '</td><td class="sc-num">' + esc(raw(g.v)) + '</td><td>' + esc(word(g)) + '</td><td class="sc-num">' + esc(raw(g.p)) + '</td></tr>'; }).join('');
     return '<section class="v3p-o3"><header><div><h4>' + esc(stat + ' and ' + part.toLowerCase() + ', game by game') + '</h4><p>' + esc('Last ' + gs.length + ' games played, oldest on the left' + (num(line) ? '. Compared with today’s line of ' + line : '') + '.') + '</p></div></header>'
       + '<div class="v3p-o3__plot" role="img" aria-label="' + esc(stat + ' above, ' + part.toLowerCase() + ' below, for the last ' + gs.length + ' games played. The table below lists every game.') + '">'
       + '<span class="v3p-o3__lab is-a">' + esc(stat) + '</span><span class="v3p-o3__lab is-b">' + esc(part) + '</span>'
