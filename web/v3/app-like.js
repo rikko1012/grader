@@ -12,7 +12,7 @@
   var W = window, D = document, root = D.documentElement, V = W.ScoutV3;
   if (!V || !root.hasAttribute('data-app-feel')) return;
   function $(id) { return D.getElementById(id); }
-  var P = V.place = {};          /* the installed app keeps places: upgrade-hub.js (the tab of Slips; it adds page() and go() of the board) and app-feel.js read it */
+  var P = window.AppPlace = V.place = {};          /* the installed app keeps places: upgrade-hub.js (the tab of Slips; it adds page() and go() of the board) and app-feel.js read it */
 
   /* ---------------------------------------------------------------- 2. no zoom */
   var vp = D.querySelector('meta[name="viewport"]');

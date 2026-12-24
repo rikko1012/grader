@@ -99,11 +99,11 @@
     }
     if (line.textContent !== t) line.textContent = t;
     line.hidden = !t;
-    clearInterval(eye); eye = 0;
-    if (t) { low(); eye = setInterval(low, 500); }
+    clearInterval(tick); tick = 0;
+    if (t) { low(); tick = setInterval(low, 500); }
   }
   /* it stands on whatever stands at the bottom right now: the bottom bar, the Generate bar of Slips once it is reached, the card's own bar */
-  var eye = 0;
+  var tick = 0;
   function low() {
     if (D.hidden) return;
     var bar = D.querySelector('.sc-v3-tabs'), top = bar && bar.getClientRects().length ? bar.getBoundingClientRect().top : W.innerHeight;

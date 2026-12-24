@@ -5126,10 +5126,10 @@ export function mount(C) {
       ev.paint(box,{sportOrder:mineFirst,api,esc,when,SPORTS,fresh:freshState,serverNow:C.serverNow,generateEV,mtOn:MT_ON,checkEV:C.checkGenerated,openEV:C.openGenerated,bookLinks:!!R.me.features?.book_links,autoOn:EVB,autoSlip,useGenerated:C.useGenerated,legWithheld:C.legWithheld,addLeg(id,side){const r=rec(id);if(!r)return C.say('Open the board first, then add this line.');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.offer[side]?.offered)return openCard(id,'overview');if(C.addLeg(r,side)){refreshSlip();C.say('Added to your slip.');}}});}
     catch(e){if(!active())return;box.innerHTML=`<p class="h-mt-state">EV could not be loaded. Use Refresh to try again.</p>`;window.scoutBuild?.assetFailed?.();}
   }
-  /* applike-1223: in the installed app (ScoutV3.place, set by web/v3/app-like.js) Slips stays on the tab it was left on; only a pick added since
+  /* applike-1223: in the installed app (window.AppPlace, set by app-like.js) Slips stays on the tab it was left on; only a pick added since
      then opens My slip. Every other page opens My slip, as before. */
   const slipLeg=l=>[l.sport,l.book,l.row_id,l.side].join('|');
-  const slipsStay=()=>!!window.ScoutV3?.place&&(H.section==='studio'||!!H.slipSeen&&T.legs.every(l=>H.slipSeen.has(slipLeg(l))));
+  const slipsStay=()=>!!window.AppPlace&&(H.section==='studio'||!!H.slipSeen&&T.legs.every(l=>H.slipSeen.has(slipLeg(l))));
   function section(name,navigate=true) {
     if(name==='games'){H.view='games';name='board';}
     if(!SECTIONS.includes(name))name='board';
@@ -5794,7 +5794,7 @@ export function mount(C) {
   }
   const welcome=takeWelcome();
   /* applike-1223: the board's page, for app-like.js. go() answers whether the board has that page yet; a board that is still filling stays where it is */
-  if(window.ScoutV3?.place)Object.assign(window.ScoutV3.place,{page:()=>H.page,go(n){const was=H.page;if(n===was)return true;H.page=n;paintBoard();if(H.page===n)return true;H.page=was;paintBoard();return false;}});
+  if(window.AppPlace)Object.assign(window.AppPlace,{page:()=>H.page,go(n){const was=H.page;if(n===was)return true;H.page=n;paintBoard();if(H.page===n)return true;H.page=was;paintBoard();return false;}});
   function mountResearch(late=false){
     if(H.research||!V3UI()||!window.ScoutResearch)return;
     try{
