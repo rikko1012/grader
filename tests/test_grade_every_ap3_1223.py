@@ -8,7 +8,7 @@ import pytest
 import grade_every as g
 from tests.test_grade_every_1223 import NOW, body, hist, on, read, row  # noqa: F401 (`on` is the module's own fixture)
 
-SWITCHES = ("SCOUT_NEWSPORT_HONEST", "SCOUT_CBB_WIDTH", "SCOUT_NEWSPORT_PAID", "SCOUT_CFB_HALF", "SCOUT_NFL_REC_SPREAD", "SCOUT_CBB_ORDER")
+SWITCHES = ("SCOUT_NEWSPORT_HONEST", "SCOUT_CBB_WIDTH", "SCOUT_NEWSPORT_PAID", "SCOUT_CFB_HALF", "SCOUT_NFL_REC_SPREAD", "SCOUT_CBB_ORDER", "SCOUT_NBA_AGREE")
 
 
 @pytest.fixture(autouse=True)
@@ -266,3 +266,28 @@ def test_any_app_and_a_stat_nobody_knows_keep_the_side_and_never_gain_a_letter(s
                 assert s["side"] == side and g.RANK.index(s["grade"]) >= g.RANK.index("A") and s["units"] > 0
                 assert s["p_side"] == s["p_" + side] and s["p_over"] + s["p_under"] == pytest.approx(1, abs=2e-6)
     assert g.STATS["errors"] == before
+
+
+# ------------------------------------------------------------------------------------------------------- NBA: price and model on one side
+def _nba(model, book, **kw):
+    held = {"p_over": model, "p_under": 1 - model, "hold": {"short": "No clear side"}} if model else {"hold": {"short": "No clear side"}}
+    g.reset()
+    return scout(row(1, sport="nba", app="prizepicks", stat="points", scout=held,
+                     market_chance={"p_over": book, "p_under": 1 - book, "sources": 2}, **kw), sport="nba")["o1"]
+
+
+@pytest.mark.parametrize("model,book,side", [(.42, .66, "over"), (.58, .34, "under")])
+def test_an_nba_letter_needs_our_model_on_the_same_side(model, book, side, monkeypatch):
+    s = _nba(model, book)
+    assert (s["side"], s["grade"], s["units"], s["ap"]) == (side, "Lean", .5, "model+books") and s["p_side"] > .5559
+    assert s["validation"]["detail"].endswith("Our model is on the other side, so this stays a Lean.")
+    same = _nba(1 - model, book)
+    assert (same["side"], same["grade"]) == (side, "B") and "other side" not in same["validation"]["detail"]
+    monkeypatch.setenv("SCOUT_NBA_AGREE", "0")
+    off = _nba(model, book)
+    assert off["grade"] in ("B", "C") and off["p_side"] == s["p_side"] and "other side" not in off["validation"]["detail"]
+
+
+def test_an_nba_line_without_a_model_keeps_the_letter_of_its_price():
+    s = _nba(None, .66)
+    assert s["ap"] == "books" and s["grade"] in ("B", "C")

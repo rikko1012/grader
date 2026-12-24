@@ -10,7 +10,8 @@ What a surface fails on, per long name it shows:
              ellipsis, is line-clamped, or runs off the screen
   overlap    the name's text boxes cross any other text in the same row / leg / receipt / header
   missing    a name the surface is meant to show is not drawn in full anywhere visible on it (abbreviated, initials, or absent)
-  tap        the control the name sits in is under 44 px tall or wide (phone and tablet widths only, <= 768 CSS px)
+  tap        the control the name sits in answers a tap on less than 44 px in height or width (phone and tablet widths only, <= 768
+             CSS px); a control drawn smaller is pressed around its middle: its ::after may reach further than its box
   hscroll    the page scrolls sideways
 and, reported on its own (nothing is hidden, but the name does not read whole):
   midword    a word of the name broken across two lines ('Antetok' / 'ounmpo')"""
@@ -75,9 +76,12 @@ def rename(env, expansion):
 WIDE_CSS = ("html,html[data-ui-v3]{--pg-title:Verdana,sans-serif!important;--sc-font:Verdana,'DejaVu Sans',sans-serif!important}"
             # any face a v3 or hub rule names (Manrope / Inter / Geist) is drawn with Verdana's (DejaVu Sans') wide letters
             + "".join(f"@font-face{{font-family:'{fam}';font-weight:{w};src:local('Verdana{b}'),local('DejaVu Sans{b}'),local('DejaVuSans{bb}')}}"
-                      for fam in ("Manrope", "Inter", "Geist") for w, b, bb in (("100 500", "", ""), ("600 900", " Bold", "-Bold"))))
+                      for fam in ("Manrope", "Inter", "Geist") for w, b, bb in (("100 500", "", ""), ("600 900", " Bold", "-Bold")))
+            # the phone card's own faces (web/v3/research.css), at the same weights: of two equal faces the later one draws
+            + "".join(f"@font-face{{font-family:{fam};font-weight:{w};font-style:normal;src:local('Verdana Bold'),local('DejaVu Sans Bold'),local('DejaVuSans-Bold')}}"
+                      for fam, w in (("PGBoardStrong", "600 750"), ("PGBoardDisplay", "700 800"))))
 WIDE_JS = """(() => { const s = document.createElement('style'); s.id = 'v3names-wide'; s.textContent = %r;
-  const add = () => { const r = document.head || document.documentElement; if (r && !s.isConnected) r.appendChild(s); };
+  const add = () => { const r = document.head || document.documentElement; if (r && r.lastElementChild !== s) r.appendChild(s); };   /* after the page's own sheets */
   add(); document.addEventListener('DOMContentLoaded', add); })();""" % WIDE_CSS
 FONT_MODES = ("webfont", "blocked", "wide")
 
@@ -88,6 +92,7 @@ def font_routes(ctx, mode):
     ctx.route("https://fonts.*/**", lambda r: r.abort())
     if mode != "webfont":
         ctx.route("**/v3/font/**", lambda r: r.abort())
+        ctx.route("**/iphone/*.woff2", lambda r: r.abort())             # the phone card's names (PGBoardStrong)
     if mode == "wide":
         ctx.add_init_script(WIDE_JS)
 
@@ -126,7 +131,12 @@ def assert_v3(p):
 FONT_PROOF = """async () => { await document.fonts.ready;
   const faces = [...document.fonts].filter(f => /manrope/i.test(f.family)).map(f => f.status);
   const name = document.querySelector('#hub-rows .h-player b') || document.querySelector('.h-player b');
-  return {manrope_loaded: faces.filter(s => s === 'loaded').length, manrope_faces: faces.length, family: name ? getComputedStyle(name).fontFamily : null,
+  const cs = name && getComputedStyle(name), family = cs ? cs.fontFamily : '', first = family.split(',')[0].replace(/["']/g, '').trim();
+  const pen = document.createElement('canvas').getContext('2d'), long = 'Alejandro Davidovich Fokina';
+  const px = f => { pen.font = `${cs ? cs.fontWeight : 700} 40px ${f}`; return Math.round(pen.measureText(long).width); };
+  return {manrope_loaded: faces.filter(s => s === 'loaded').length, manrope_faces: faces.length, family: name ? family : null, first,
+          first_loaded: [...document.fonts].filter(f => f.family.replace(/["']/g, '') === first && f.status === 'loaded').length,
+          drawn_px: name ? px(family) : 0, wide_px: px("Verdana,'DejaVu Sans'"), plain_px: px("Arial,'Liberation Sans'"),
           name_px: name ? Math.round(name.getBoundingClientRect().width * 10) / 10 : null}; }"""
 
 
@@ -144,6 +154,11 @@ MEASURE = r"""async ([rootSel, unitSel, names, tapMax]) => {
       if ((r.width <= 2 || r.height <= 2) && cs.overflow !== 'visible') return true;
       if (cs.position === 'absolute' && ((cs.clip && cs.clip !== 'auto') || /inset\(50%\)/.test(cs.clipPath || ''))) return true; } return false; };
   const roots = rootSel ? [...document.querySelectorAll(rootSel)] : [document.body];
+  // what a thumb really gets: from the middle of the control outwards, pixel by pixel, as far as a press still lands on it (60 px at most)
+  const reach = (ctl) => { ctl.scrollIntoView({block: 'center', behavior: 'instant'}); const b = ctl.getBoundingClientRect(), x = (b.left + b.right) / 2, y = (b.top + b.bottom) / 2;
+    const on = (dx, dy) => { const e = document.elementFromPoint(x + dx, y + dy); return !!e && ctl.contains(e); };
+    const far = (dx, dy) => { let i = 0; while (i < 60 && on(dx * (i + 1), dy * (i + 1))) i++; return i; };
+    return on(0, 0) ? [far(-1, 0) + far(1, 0) + 1, far(0, -1) + far(0, 1) + 1] : [0, 0]; };
   const units = []; roots.forEach(r => r.querySelectorAll(unitSel).forEach(u => { if (shown(u) && u.getBoundingClientRect().height > 0) units.push(u); }));
   const textRects = (node, a, b) => { const rg = document.createRange(); rg.setStart(node, a); rg.setEnd(node, b);
       return [...rg.getClientRects()].filter(r => r.width > 0.5 && r.height > 0.5).map(r => ({l: r.left, t: r.top, r: r.right, b: r.bottom})); };
@@ -202,11 +217,11 @@ MEASURE = r"""async ([rootSel, unitSel, names, tapMax]) => {
         }
         // tap target: the control the name sits in
         const ctl = el.closest('button, a[href], [role=button], [data-hub], [data-u]');
-        let tap = null;
-        if (ctl && u.contains(ctl)) { const r = ctl.getBoundingClientRect(); tap = [Math.round(r.width * 10) / 10, Math.round(r.height * 10) / 10];
-          if (vw <= tapMax && (r.height < 44 - 0.5 || r.width < 44 - 0.5)) issues.push('tap:' + tap.join('x')); }
         const lh = parseFloat(getComputedStyle(el).lineHeight) || (rects[0].b - rects[0].t);
         const ub = u.getBoundingClientRect();
+        let tap = null;
+        if (ctl && u.contains(ctl)) { const r = ctl.getBoundingClientRect(); tap = [Math.round(r.width * 10) / 10, Math.round(r.height * 10) / 10];
+          if (vw <= tapMax && (r.height < 44 - 0.5 || r.width < 44 - 0.5)) { tap = reach(ctl); if (tap[0] < 44 || tap[1] < 44) issues.push('tap:' + tap.join('x')); } }
         out.items.push({name, cls: el.tagName + '.' + el.className, rel: [Math.round((Math.min(...rects.map(r => r.l)) - ub.left) * 10) / 10, Math.round((Math.min(...rects.map(r => r.t)) - ub.top) * 10) / 10], font: getComputedStyle(el).fontFamily.split(',')[0], size: getComputedStyle(el).fontSize,
                         lines: new Set(rects.map(r => Math.round(r.t))).size, width: Math.round(Math.max(...rects.map(r => r.r)) - Math.min(...rects.map(r => r.l))),
                         top: Math.round(Math.min(...rects.map(r => r.t))), tap, issues: [...new Set(issues)]});

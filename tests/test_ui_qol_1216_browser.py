@@ -129,18 +129,16 @@ def test_reading_card_draws_chance_grade_stake_apart(browser, env, expansion, mo
         p.locator(f"{ROW} .h-player").first.click()
         p.wait_for_selector("#hub-decision .h-dec-chance > b")
         p.wait_for_timeout(2000)
+        # main 8728a2030: the card opens in its finished layout and the detail only fills it in, so the labelled cells stand from the start
         got = p.evaluate("""(() => { const ch = document.querySelector('#hub-decision > .h-dec-chance'), box = s => { const e = ch.querySelector(s); if (!e || !e.getClientRects().length) return null;
-            const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)]; };
-          return {painted: ch.classList.contains('v3p-cgs'), b: box(':scope > b'), pick: box(':scope > .h-dec-pick'), stake: box(':scope > .h-dec-stake'), text: ch.innerText}; })()""")
-        assert not got["painted"], got                                                             # the line read is held / aborted above: the labelled cells are not there yet
-        b, pick, stake = got["b"], got["pick"], got["stake"]
-        assert b and pick and stake, got
-        assert stake[0] >= b[2] and pick[0] >= b[2] and stake[0] >= pick[2], got                   # chance | grade | stake, left to right
-        assert stake[1] >= b[1] - 2 and abs(stake[3] - pick[3]) <= 3, got                          # never above the chance; grade and stake share a baseline row
-        lab = p.evaluate("""(() => { const s = document.querySelector('#hub-decision > .h-dec-chance > .h-dec-stake'), r = document.createRange(); r.selectNodeContents(s);
-          return [r.getClientRects().length, getComputedStyle(s, '::first-line').fontSize, getComputedStyle(s).fontSize]; })()""")
-        assert lab[0] == 2 and lab[1] == "13px" and lab[2] == "17px", lab                          # "Stake" label over the figure, as on the loaded card
-        assert "Stake" in got["text"] and "0.5U" in got["text"] and h_scroll(p) <= 0, got
+            const r = document.createRange(); r.selectNodeContents(e); const q = r.getBoundingClientRect(); return [Math.round(q.left), Math.round(q.top), Math.round(q.right), Math.round(q.bottom), e.textContent.trim()]; };
+          return {b: box(':scope > b'), pick: box(':scope > .h-dec-pick'), stake: box('.v3p-sk > b'), grade_l: box(':scope > .v3p-gl'), stake_l: box('.v3p-sk > span')}; })()""")
+        b, pick, stake, gl, sl = (got[k] for k in ("b", "pick", "stake", "grade_l", "stake_l"))
+        assert all(got.values()), got                                                              # the line read is held / aborted above: chance, grade and stake are there all the same
+        assert b[2] <= pick[0] and pick[2] <= stake[0] and gl[2] <= sl[0], got                      # chance | grade | stake, left to right, never over each other
+        assert max(b[1], pick[1], stake[1]) < min(b[3], pick[3], stake[3]), got                    # one row of figures
+        assert gl[3] <= pick[1] + 2 and sl[3] <= stake[1] + 2, got                                 # each word over its figure
+        assert b[4].endswith("%") and (gl[4], sl[4], stake[4]) == ("Grade", "Stake", "0.5U") and h_scroll(p) <= 0, got
     finally:
         c.close()
 
