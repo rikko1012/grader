@@ -144,7 +144,73 @@
     card.hidden = false;
   }
 
-  /* ---------------------------------------------------------------- Auto-build: segmented controls over the hub's own selects */
+  /* ---------------------------------------------------------------- Auto-build: quick presets, sport shortcuts & segmented controls */
+  var PRESETS = [
+    {id: '2p', label: '2-Pick Power', sub: 'All picks hit', count: '2', entry: 'power', slips: '4'},
+    {id: '3f', label: '3-Pick Flex', sub: 'Balanced', count: '3', entry: 'flex', slips: '4'},
+    {id: '4f', label: '4-Pick Flex', sub: 'Higher payout', count: '4', entry: 'flex', slips: '4'},
+    {id: '6f', label: '6-Pick Max', sub: 'Big upside', count: '6', entry: 'flex', slips: '2'}
+  ];
+  function entryValFor(sel, mode) {
+    if (!sel) return '';
+    var want = mode === 'power' ? ['power', 'standard'] : ['flex', 'insured'];
+    for (var i = 0; i < want.length; i++) {
+      var o = sel.querySelector('option[value="' + want[i] + '"]');
+      if (o && !o.disabled) return want[i];
+    }
+    return '';
+  }
+  function setSelectValue(sel, val) {
+    if (!sel || !val || sel.value === val) return false;
+    var o = sel.querySelector('option[value="' + val + '"]');
+    if (!o || o.disabled) return false;
+    sel.value = val;
+    sel.dispatchEvent(new Event('input', {bubbles: true}));
+    sel.dispatchEvent(new Event('change', {bubbles: true}));
+    return true;
+  }
+  function syncPresets(sec) {
+    var qs = sec.querySelector('.sb-quickstart');
+    if (!qs) return;
+    var bSel = document.getElementById('hub-generation-book');
+    var cSel = document.getElementById('hub-generation-count');
+    var tSel = document.getElementById('hub-generation-type');
+    var sSel = document.getElementById('hub-generation-slips');
+    var isUd = !!(bSel && bSel.value === 'underdog');
+    qs.querySelectorAll('.sb-qs-book[data-book]').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(!!(bSel && bSel.value === b.getAttribute('data-book'))));
+    });
+    qs.querySelectorAll('button[data-preset]').forEach(function (b) {
+      var p = PRESETS.filter(function (x) { return x.id === b.getAttribute('data-preset'); })[0];
+      if (!p) return;
+      var tv = entryValFor(tSel, p.entry);
+      var on = !!(cSel && cSel.value === p.count && sSel && sSel.value === p.slips && (!tv || (tSel && tSel.value === tv)));
+      b.setAttribute('aria-pressed', String(on));
+      if (p.id === '2p') {
+        var lbl = b.querySelector('b'), want = isUd ? '2-Pick Std' : '2-Pick Power';
+        if (lbl && lbl.textContent !== want) lbl.textContent = want;
+      }
+    });
+  }
+  function syncSportBar(sec) {
+    var sp = document.getElementById('hub-generation-sports');
+    var bar = sp && sp.querySelector('.sb-sport-bar');
+    var boxes = sp ? [].slice.call(sp.querySelectorAll('input[type="checkbox"]')).filter(function (i) { return !i.disabled; }) : [];
+    var on = boxes.filter(function (i) { return i.checked; }).length;
+    var txt = on + ' / ' + boxes.length;
+    if (bar) {
+      var nEl = bar.querySelector('.sb-sport-n');
+      if (nEl && nEl.textContent !== txt) nEl.textContent = txt;
+      var allB = bar.querySelector('[data-sb-sports="all"]'), wantAllDis = !boxes.length || on === boxes.length;
+      var clrB = bar.querySelector('[data-sb-sports="none"]'), wantClrDis = on === 0;
+      if (allB && allB.disabled !== wantAllDis) allB.disabled = wantAllDis;
+      if (clrB && clrB.disabled !== wantClrDis) clrB.disabled = wantClrDis;
+    }
+    var jump = sec.querySelector('.sb-qs-jump-n');
+    var jTxt = on + (on === 1 ? ' sport' : ' sports');
+    if (jump && jump.textContent !== jTxt) jump.textContent = jTxt;
+  }
+
   var NUMBERED = /^(\d+) (?:slips?|picks?)$/;
   function syncSeg(sel) {
     var seg = sel.parentNode.querySelector('.sb-seg[data-for="' + sel.id + '"]');
@@ -162,7 +228,11 @@
     }
     seg.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-v') === sel.value)); });
   }
-  function syncAll(sec) { sec.querySelectorAll('.sb-panel select').forEach(syncSeg); }
+  function syncAll(sec) {
+    sec.querySelectorAll('.sb-panel select').forEach(syncSeg);
+    syncPresets(sec);
+    syncSportBar(sec);
+  }
 
   var SUMMARY_TAIL = {};
   function mirrorSummary(sec) {
@@ -208,7 +278,39 @@
       if (el.classList.contains('h-generation-submit')) { rail.appendChild(el); return; }
       if (cur) cur.appendChild(el);
     });
+    /* Above-the-fold Quick-Config bar: platform pill switcher + live sports jump + 1-tap slip presets */
+    var qs = document.createElement('div');
+    qs.className = 'sb-quickstart';
+    qs.innerHTML =
+      '<div class="sb-qs-top">' +
+        '<div class="sb-qs-books" role="group" aria-label="Slip platform">' +
+          '<button type="button" class="sb-qs-book" data-book="prizepicks" aria-pressed="false">PrizePicks</button>' +
+          '<button type="button" class="sb-qs-book" data-book="underdog" aria-pressed="false">Underdog</button>' +
+        '</div>' +
+        '<button type="button" class="sb-qs-jump"><span class="sb-qs-jump-n sc-num"></span><span class="sb-qs-jump-t">Customize</span></button>' +
+      '</div>' +
+      '<div class="sb-presets" role="group" aria-label="Quick slip presets">' +
+        PRESETS.map(function (p) {
+          return '<button type="button" class="sb-preset" data-preset="' + esc(p.id) + '" aria-pressed="false"><b>' + esc(p.label) + '</b><small>' + esc(p.sub) + '</small></button>';
+        }).join('') +
+      '</div>';
+    var modesEl = document.getElementById('hub-build-modes');
+    if (modesEl && modesEl.parentNode === gen) gen.insertBefore(qs, modesEl);
+    else build.appendChild(qs);
     panels.forEach(function (pn) { build.appendChild(pn); });
+    /* instant All / Clear sport selection bar inside #hub-generation-sports */
+    if (sports && !sports.querySelector('.sb-sport-bar')) {
+      var leg = sports.querySelector('legend');
+      var bar = document.createElement('div');
+      bar.className = 'sb-sport-bar';
+      bar.innerHTML = '<span class="sb-sport-n sc-num" aria-live="polite"></span>' +
+        '<button type="button" class="sb-sport-btn" data-sb-sports="all">All</button>' +
+        '<button type="button" class="sb-sport-btn" data-sb-sports="none">Clear</button>';
+      if (leg) leg.after(bar); else sports.prepend(bar);
+      new MutationObserver(function (list) {
+        if (list.some(function (m) { var t = m.target; return !(t && t.nodeType === 1 && t.closest && t.closest('.sb-sport-bar')); })) syncSportBar(sec);
+      }).observe(sports, {childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'checked']});
+    }
     var status = document.getElementById('hub-generation-status');
     if (status) rail.appendChild(status);
     /* 2026-11-30: a shortage explanation sits at the end of the form column, never in the phone's bottom bar (it would cover the form);
@@ -262,7 +364,54 @@
       syncSeg(sel);
       new MutationObserver(function () { syncSeg(sel); }).observe(sel, {childList: true, subtree: true, attributes: true});
     });
-    cols.addEventListener('click', function (e) {
+    gen.addEventListener('click', function (e) {
+      var bk = e.target.closest('.sb-qs-book');
+      if (bk) {
+        e.preventDefault();
+        setSelectValue(document.getElementById('hub-generation-book'), bk.getAttribute('data-book'));
+        syncAll(sec);
+        mirrorSummary(sec);
+        return;
+      }
+      var jmp = e.target.closest('.sb-qs-jump');
+      if (jmp) {
+        e.preventDefault();
+        var target = cols.querySelector('.sb-panel') || cols;
+        if (target && target.scrollIntoView) target.scrollIntoView({behavior: 'smooth', block: 'start'});
+        return;
+      }
+      var pre = e.target.closest('.sb-preset');
+      if (pre) {
+        e.preventDefault();
+        var p = PRESETS.filter(function (x) { return x.id === pre.getAttribute('data-preset'); })[0];
+        if (!p) return;
+        var cSel = document.getElementById('hub-generation-count');
+        var tSel = document.getElementById('hub-generation-type');
+        var sSel = document.getElementById('hub-generation-slips');
+        setSelectValue(cSel, p.count);
+        setSelectValue(tSel, entryValFor(tSel, p.entry));
+        setSelectValue(sSel, p.slips);
+        syncAll(sec);
+        mirrorSummary(sec);
+        return;
+      }
+      var spBtn = e.target.closest('.sb-sport-btn');
+      if (spBtn && !spBtn.disabled) {
+        e.preventDefault();
+        var wantAll = spBtn.getAttribute('data-sb-sports') === 'all';
+        var sp = document.getElementById('hub-generation-sports');
+        if (!sp) return;
+        var last = null;
+        sp.querySelectorAll('input[type="checkbox"]').forEach(function (cb) {
+          if (cb.disabled || cb.checked === wantAll) return;
+          cb.checked = wantAll;
+          last = cb;
+        });
+        if (last) last.dispatchEvent(new Event('change', {bubbles: true}));
+        syncSportBar(sec);
+        mirrorSummary(sec);
+        return;
+      }
       var b = e.target.closest('.sb-seg button');
       if (!b || b.disabled) return;
       e.preventDefault();                                    /* a click inside a <label> would otherwise focus / open its select */
