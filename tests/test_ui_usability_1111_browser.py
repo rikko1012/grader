@@ -51,9 +51,9 @@ def test_studio_summary_layout_and_settings(browser, env, width, tmp_path):
         p.locator('#hub-generation-side').select_option('under')
         assert 'Unders only' in p.locator('#hub-generation-summary').inner_text()
         assert p.locator('#hub-generation-filter-count').inner_text() == '1 active'
-        controls = p.locator('.h-generator-controls select').evaluate_all('(es)=>es.map(e=>({w:e.clientWidth,scroll:e.scrollWidth,h:e.getBoundingClientRect().height}))')
+        controls = p.locator('.h-generator-controls select:not([hidden])').evaluate_all('(es)=>es.map(e=>({w:e.clientWidth,scroll:e.scrollWidth,h:e.getBoundingClientRect().height}))')
         assert all(x['h'] >= 44 and x['w'] > 90 for x in controls)
-        for control in p.locator('.h-generator-controls select, #hub-generate').all():
+        for control in p.locator('.h-generator-controls select:not([hidden]), #hub-generate').all():
             control.scroll_into_view_if_needed()
             assert control.evaluate('(e)=>{const r=e.getBoundingClientRect();const at=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return at===e||e.contains(at)}')
         no_h_scroll(p)

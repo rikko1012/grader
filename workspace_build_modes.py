@@ -126,7 +126,7 @@ def settings(q, allowed, gen_opts, get_state):
             return None, None, "Choose a pick to build around first."
         sport, book, rid = a.split("|", 2)
         mode["around"] = (sport, book, rid)
-        if not allowed.get(sport) or sport not in sq.SPORTS:
+        if not allowed.get(sport) or sport not in sq.gen_sports():
             return None, None, sm.around_why("sport")
         if book != (q.get("platform") or "prizepicks"):
             return None, None, sm.around_why("platform")

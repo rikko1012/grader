@@ -6009,6 +6009,8 @@ class Handler(BaseHTTPRequestHandler):
         STATS["ms_total"] += (time.time() - getattr(self, "_t0", time.time())) * 1000
         if hasattr(self, "_c0"):
             cpumap.answer(getattr(self, "command", None), self.path, code, self._t0, (time.thread_time() - self._c0) * 1000)
+        if self.path.startswith("/api/"):
+            self._note_person(code)
         if self.path.startswith("/api/search"):        # server-side seconds: request received -> response sent
             SEARCH_TIMES.append(round(time.time() - getattr(self, "_t0", time.time()), 3))
         if code >= 500:
@@ -6020,6 +6022,15 @@ class Handler(BaseHTTPRequestHandler):
         except CLIENT_GONE:
             self.close_connection = True
             STATS["client_gone"] = STATS.get("client_gone", 0) + 1
+
+    def _note_person(self, code):
+        """sw-1: are people who signed in being turned away? The watch counts people, not requests, and never keeps the cookie."""
+        try:
+            who = self.cookie(whop_auth.COOKIE)
+            if who:
+                __import__("site_watch").answered(who, code)
+        except Exception:                              # noqa: BLE001 - counting never breaks an answer
+            pass
 
     def _write_response(self, code, data, ctype, headers):
         headers = dict(headers or {})
@@ -6311,6 +6322,11 @@ class Handler(BaseHTTPRequestHandler):
                                        "offer_controls": live_offer_controls.status(),
                                        "commit": os.environ.get("RENDER_GIT_COMMIT", "")[:40],
                                        **({"sports_transport": ws_.transport_status()} if ws_ and hasattr(ws_, "transport_status") else {})})
+            if u.path == "/health/watch":                # sw-1: what is wrong right now, in fixed words, from memory (site_watch.public);
+                import site_watch                        # the GitHub look reads it. SCOUT_SITE_WATCH=0 = {"on": false}
+                if q.get("from") == "outside":
+                    site_watch.note_outside()
+                return self.send(200, site_watch.public(time.time() - STATS["since"]), headers={"Cache-Control": "no-store"})
             if u.path.rstrip("/") in OFFER_PATHS:        # the win-back link: the landing's own bytes for every visitor
                 if self._v3_on():
                     return self.send_shared(("page", "landing", "v3"), 200, landing_v3_page(), "text/html; charset=utf-8", keep=600)
@@ -6675,6 +6691,12 @@ class Handler(BaseHTTPRequestHandler):
                                            leagues_ready=__import__("league_ready").state(),
                                            start=__import__("start_order").state()),
                                  headers={"Cache-Control": "no-store"})
+            if u.path in ("/admin/watch", "/admin/watch.json") and self.authed(q.get("token")):   # sw-1: the owner's status page
+                import site_watch
+                doc_ = site_watch.status(time.time() - STATS["since"])
+                if u.path.endswith(".json"):
+                    return self.send(200, doc_, headers={"Cache-Control": "no-store"})
+                return self.send(200, __import__("site_watch_page").page(doc_), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
             if u.path == "/admin/diagnostics" and self.authed(q.get("token")):
                 return self.send(200, (WEB / "diagnostics.html").read_bytes(), "text/html; charset=utf-8")
             if u.path in ("/admin/coverage", "/admin/coverage.json") and self.authed(q.get("token")):
@@ -8502,6 +8524,13 @@ if __name__ == "__main__":
     threading.Thread(target=_serve, daemon=True, name="http").start()
     print(f"cs2_scout running on {HOST}:{PORT} - open http://localhost:{PORT}  (Ctrl+C to stop)", flush=True)
     board_handoff.load(DATA_DIR)                      # the boards of the process before this one, while they are honest
+    # sw-1 (SCOUT_SITE_WATCH, on unless "0"): the watch over both services: judges what they report about themselves every 5 minutes,
+    # repairs a hung LoL / Dota worker or a missed settling run (SCOUT_SITE_WATCH_REPAIR), keeps what is wrong in site_watch.json.
+    # Not one of the steps in `later`: it writes this start down now, and a site that keeps restarting never gets to the end of them
+    try:
+        __import__("site_watch").start(sys.modules[__name__], ready=lambda: WARM_START["finished"])
+    except Exception:                                 # the watch never keeps the site from starting
+        traceback.print_exc()
 
     # At once: what a member's first screen or its prices need. Everything else waits its turn in `later` (start_order.Queue).
     later = start_order.Queue()

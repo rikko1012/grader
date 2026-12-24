@@ -91,7 +91,8 @@ def test_nba_leg_adds_from_the_board_and_passes_the_slip_check(ctx, env):
     assert "Research grade" not in leg["shown_label"]
 
 
-def test_auto_build_includes_nba_and_nfl_legs_when_ticked(ctx, env):
+def test_auto_build_includes_nba_and_nfl_legs_when_ticked(ctx, env, monkeypatch):
+    monkeypatch.setenv("SCOUT_GEN_ALL_SPORTS", "0")          # gen-1 offers standard lines only; Any lines is the page with the switch off
     p = open_page(ctx, env, '/#/slips?tab=build', DESK)
     p.wait_for_selector('#hub-generate')
     assert p.locator('#hub-generation-research').count() == 0                     # no opt-in: released letters are in
