@@ -401,7 +401,6 @@ def test_background_refresh_keeps_search_sport_details_focus_and_place(browser, 
         key = card.get_attribute("data-ml-game")
         card.locator("details[data-k=ctx] > summary").click()
         card.locator("details[data-k=ctx] > summary").focus()
-        card.scroll_into_view_if_needed()
         p.evaluate("k => { const c = [...document.querySelectorAll('[data-ml-game]')].find(e => e.getAttribute('data-ml-game') === k);"
                    " c.scrollIntoView({block: 'start'}); }", key)
         top = p.evaluate("k => [...document.querySelectorAll('[data-ml-game]')].find(e => e.getAttribute('data-ml-game') === k).getBoundingClientRect().top", key)
