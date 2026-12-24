@@ -484,7 +484,7 @@ def test_whop_clear_answer_renews_the_cookie_check(monkeypatch):
     s = whop_auth.session(cookie)
     assert s["ok"] is True and s["renew"]
     new = whop_auth._unsign(s["renew"][0])
-    assert new["chk"] >= now and new["ok"] is True and new["exp"] == now + 6 * 86400 and 0 < s["renew"][1] <= 6 * 86400
+    assert new["chk"] >= now and new["ok"] is True and abs(new["exp"] - now - whop_auth.STAY_DAYS * 86400) <= 5 and 0 < s["renew"][1] <= whop_auth.STAY_DAYS * 86400     # signin-1223: a yes moves the end
     n = len(calls)
     whop_auth._ACCESS_CACHE.clear()                                          # a restart: memory empty, the new cookie remembers
     assert whop_auth.session(s["renew"][0])["ok"] is True and len(calls) == n

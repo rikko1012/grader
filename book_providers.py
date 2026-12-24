@@ -229,8 +229,6 @@ def due(st, feed, now):
 
 def on_success(st, feed, now):
     st.update(at=now, failures=0, backoff_until=0.0, last_error=None, next_at=now + feed["poll_s"])
-    import spent
-    spent.equal(st["offers"], ())            # mem-1223: names, teams, links and prices repeat on dozens of lines: kept once
 
 
 def on_failure(st, feed, now, err, rand=random.random):

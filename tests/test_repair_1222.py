@@ -15,6 +15,6 @@ def test_novig_poller_arms_only_with_the_market_column_and_the_v3_default():
     assert src.count("novig_quotes.arm()") == 1
     at = src.index("novig_quotes.arm()")
     block = src[src.rfind("try:", 0, at):at]
-    assert "import book_providers, workspace_api, novig_quotes, market_column" in block
+    assert "import book_providers, novig_quotes, market_column" in block
     assert "if market_column.enabled() and ui_v3.ui_v3_default():" in block
 
