@@ -17,14 +17,14 @@
     cs2: 'CS2', lol: 'LoL', dota: 'Dota\u00a02', valorant: 'Valorant', cod: 'CoD'};
   const PATH = {next: 'M5 12h14m-6-6 6 6-6 6', spark: 'M12 3.500 13.900 9.100l5.600 1.900-5.600 1.900L12 18.500l-1.900-5.600L4.500 11l5.600-1.900Z', ok: 'm5 12.500 4.500 4.500L19 7.500',
     star: 'm12 3 2.700 5.700 6.200.9-4.500 4.300 1.100 6.200L12 17.100l-5.500 3 1.100-6.200L3.100 9.600l6.200-.9Z', swap: 'M4 8h15l-4-4M20 16H5l4 4'};
-  const SHORT = {'3-pointers made': '3-PT made', 'Receiving yards': 'Rec yards'};
+  const SHORT = {'3-pointers made': '3-PT made', 'Receiving yards': 'Rec yards', 'Passes attempted': 'Passes', 'Rush attempts': 'Rush att.'};
   const icon = (id, d) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + (d || '<path d="' + PATH[id] + '"/>') + '</svg>';
   const logo = id => { const n = D.logos.indexOf(id); return n < 0 ? '<i class="lg none" aria-hidden="true">' + esc(id.slice(0, 2).toUpperCase()) + '</i>' : '<i class="lg" style="--n:' + n + '" aria-hidden="true"></i>'; };
   const appName = id => (D.apps.find(a => a[0] === id) || [])[1] || id;
   const Side = s => s === 'under' ? 'Under' : 'Over';
   const one = v => Number(v).toFixed(1), plain = v => String(Number(v)), many = n => Number(n).toLocaleString('en-US');
   const last = p => p.name.split(' ').slice(-1)[0];
-  const day = new Date(D.date + 'T12:00:00Z').toLocaleDateString('en-US', {month: 'short', day: 'numeric', timeZone: 'UTC'});
+  const dated = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', {month: 'short', day: 'numeric', timeZone: 'UTC'}), day = dated(D.date);
   const face = p => {
     const n = D.faces.indexOf(p.sport + ':' + p.name), own = D.face[p.name];
     const w = p.name.split(/\s+/), two = (w[1] ? w[0][0] + w[1][0] : p.name.slice(0, 2)).toUpperCase();      // always two letters: one alone reads as a grade
@@ -189,8 +189,9 @@
   }
   const COLS = '<div class="cols" aria-hidden="true"><span>Chance</span><span>Grade</span></div>';
   const proof = (p, l) => { const h = p.hist.l10; return 'Projection <b>' + one(p.proj) + '</b>' + (h && h.n >= 10 ? ' · ' + Side(l.side) + ' in <b>' + h[l.side] + ' of the last ' + h.n + '</b>' : ''); };
+  const catch_ = (p, l) => p.only ? '. ' + esc(appName(l.app)) + ' has only the ' + Side(l.side) + ' here.' : p.less ? '. This side pays less, so the letter is lower.' : '';
   function fold(p, l) {                                    // an opened row says why in one sentence, then every app's own line
-    return '<div class="fold"><div><p class="said">' + proof(p, l) + '</p><div class="apps">' + p.lines.slice(0, 5).map(x => '<span>' + logo(x.app) + one(x.line) + '</span>').join('') + '</div></div></div>';
+    return '<div class="fold"><div><p class="said">' + proof(p, l) + catch_(p, l) + '</p><div class="apps">' + p.lines.slice(0, 5).map(x => '<span>' + logo(x.app) + one(x.line) + '</span>').join('') + '</div></div></div>';
   }
   function foot(o) {
     dock.innerHTML = (o.proof ? '<p class="proof in">' + o.proof + '</p>' : '') +
@@ -417,21 +418,31 @@
     if (!quiet) { pluck(n ? 1300 : 700, F.W * .7); speak(m.name + ': ' + (n ? m.legs.map(l => l.name + ' ' + Side(l.side) + ' ' + l.line).join(', ') : $('built').textContent)); }
   }
 
-  // ---- 4  The board
+  // ---- 4  The board: every sport there is a saved board of, and each says the day it was saved
+  const NUM = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen'];
+  const kinds = Object.keys(D.counts);
+  function days(id) {                                      // "Dec 23", or with All every day there is: "Dec 17 and 23"
+    const all = [...new Set(id === 'all' ? kinds.map(k => D.days[k]) : [D.days[id]])].sort().map(dated);
+    return all.map((d, i) => i && d.split(' ')[0] === all[i - 1].split(' ')[0] ? d.split(' ')[1] : d).join(' and ');
+  }
+  function tagged() { setKnob('', days(S.sport)); $('when').textContent = days(S.sport) + ' replay'; }
+  const chosen = b => b.scrollIntoView({behavior: calm || still ? 'auto' : 'smooth', inline: 'center', block: 'nearest'});
   function board() {
     const old = rects();
-    stage('board'); clean(); root.dataset.lit = 'calm'; F.sat = []; F.low = -1; setKnob('', day); mode('strip');
+    if (!kinds.includes(S.sport)) S.sport = 'all';
+    stage('board'); clean(); root.dataset.lit = 'calm'; F.sat = []; F.low = -1; tagged(); mode('strip');
     const n = Object.keys(S.calls).length, total = Object.values(D.counts).reduce((t, c) => t + c.graded, 0);
-    talk('You called ' + (n || 'no') + ' line' + (n === 1 ? '.' : 's.'), many(total) + ' were graded.', 'NFL, NBA and CS2 on one morning. Tap a row for the reason.');
-    const order = ['all', ...Object.keys(D.counts)];
+    talk('You called ' + (n || 'no') + ' line' + (n === 1 ? '.' : 's.'), many(total) + ' were graded.', '<span class="nb">' + (NUM[kinds.length] || kinds.length) + (kinds.length === 1 ? ' sport on a real board.' : ' sports on real boards.') + '</span> <span class="nb">Tap a row for the reason.</span>');
+    const order = ['all', ...kinds];
     slip.innerHTML = '<div class="sports" role="group" aria-label="Sports">' + order.map(s => '<button type="button" class="chip" data-act="sport" data-id="' + s + '" aria-pressed="' + (s === S.sport) + '">' + (s === 'all' ? 'All' : SPORT[s] || s) + '</button>').join('') + '</div><div class="panel">' + COLS + '<div class="scroll"><div class="rows"></div></div></div>';
     list();
+    if (S.sport !== 'all') chosen(slip.querySelector('.sports [aria-pressed=true]'));
     travel(old); pluck(900, F.W * .6);
     foot({cta: Last.enter});
   }
   function list() {
     const rows = D.board.filter(p => S.sport === 'all' || p.sport === S.sport), box = slip.querySelector('.rows');
-    box.innerHTML = rows.length ? rows.map((p, i) => row(p, p.lines.find(l => l.app === p.app), {fold: true, i: Math.min(i, 9), cls: still ? '' : 'deal'})).join('') + '<p class="none">' + (S.sport === 'cs2' ? '<b>CS2 has a stricter scale</b>Its A starts at 74%. In the NFL and NBA it starts at 60%.' : '<b>Also on the live board, in season</b>' + D.sports.filter(s => !D.counts[s]).map(s => esc(SPORT[s] || s)).join(', ')) + '</p>' : '';
+    box.innerHTML = rows.length ? rows.map((p, i) => row(p, p.lines.find(l => l.app === p.app), {fold: true, i: Math.min(i, 9), cls: still ? '' : 'deal'})).join('') + '<p class="none">' + (S.sport === 'cs2' ? '<b>CS2 has a stricter scale</b>Its A starts at 74%. In the NFL and NBA it starts at 60%.' : '<b>More sports when their lines are up</b>' + D.sports.filter(s => !D.counts[s]).map(s => esc(SPORT[s] || s)).join(', ')) + '</p>' : '';
     slip.querySelector('.scroll').scrollTop = 0;
   }
 
@@ -452,6 +463,7 @@
     if (still) root.classList.add('still');
     root.dataset.scene = S.step < 0 ? 'door' : String(S.step);
     progress();
+    $('when').textContent = day + ' replay';
     (STEPS[S.step] || Last.door)();
     if (Last.shown) Last.shown(quiet);
     if (quiet) { if (raf) cancelAnimationFrame(raf); raf = 0; draw(); requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('still'))); }
@@ -489,7 +501,7 @@
     turn() { S.k++; store(); show(); h1.focus({preventScroll: true}); },
     mode: id => { drop(); build(id); buzz(8); },
     genie: id => ask_(Number(id)),
-    sport(id, b) { S.sport = id; store(); slip.querySelectorAll('.sports .chip').forEach(x => x.setAttribute('aria-pressed', String(x === b))); b.scrollIntoView({behavior: calm ? 'auto' : 'smooth', inline: 'center', block: 'nearest'}); list(); },
+    sport(id, b) { S.sport = id; store(); slip.querySelectorAll('.sports .chip').forEach(x => x.setAttribute('aria-pressed', String(x === b))); chosen(b); list(); tagged(); place(); pluck(500, F.W * .6); speak(b.textContent + ', ' + days(id)); },
     open(_, b) { const r = b.closest('.row'), on = r.classList.toggle('open'); b.setAttribute('aria-expanded', String(on)); slip.querySelectorAll('.row.open').forEach(x => { if (x !== r) { x.classList.remove('open'); x.querySelector('.rmain').setAttribute('aria-expanded', 'false'); } }); }};
   let swallow = 0;
   root.addEventListener('click', e => {
@@ -529,7 +541,6 @@
   let width = innerWidth;
   new ResizeObserver(() => { if (width !== innerWidth) { width = innerWidth; still = true; place(); still = calm; draw(); } else place(); }).observe(field);
 
-  $('when').textContent = day + ' replay';
   Last.start({S, D, F, P, LAST, HERO, saved, root, field, rails, more, dock, who, h1, sub, beads, esc, icon, logo, appName, Side, one, letter, day, talk, foot, person, mode, stage, place, clean, setKnob, pluck,
     to, look, roll, store, go, show, buzz, speak, sides, legend, calm, SPORT});
   history.replaceState({pgTour: JSON.parse(JSON.stringify(S)), inside: Boolean(history.state && history.state.inside)}, '');

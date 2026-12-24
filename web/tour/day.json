@@ -1,5 +1,5 @@
 {
- "about": "The tour's own saved examples, all from the member app's answers on 2026-12-17 (12:10-12:17 UTC, read-only), beside web/v3/landing-multi3.json. counts: the lines on that morning's NFL, NBA and CS2 boards (rows kept out of members' view are not counted) and how many carried a letter or a Lean. nba: the board row; its per-game threes are the public ESPN game log the sports service reads, and give the same 5 of 5, 7 of 10 and 12 of 20 the board showed. cs2: the board row; the duel is web/v3/duos.js over that day's map list (headshots per map, last 90 days). swap: the pick ranked first of the 48 that fitted a PrizePicks slip that morning (landing-multi3 build 'top'; its board row). soon: the first slip of that day's Starting soon build, 13:06 UTC. CS2 kills are on no slip here: Auto-build leaves them out since Dec 18. faces: the order of the pictures in the strip web/iphone/tour-faces-*.webp, the app's own player pictures.",
+ "about": "The tour's own saved examples, all from the member app's answers on 2026-12-17 (12:10-12:17 UTC, read-only), beside web/v3/landing-multi3.json. counts: the lines on that morning's NFL, NBA and CS2 boards (rows kept out of members' view are not counted) and how many carried a letter or a Lean. nba: the board row; its per-game threes are the public ESPN game log the sports service reads, and give the same 5 of 5, 7 of 10 and 12 of 20 the board showed. cs2: the board row; the duel is web/v3/duos.js over that day's map list (headshots per map, last 90 days). swap: the pick ranked first of the 48 that fitted a PrizePicks slip that morning (landing-multi3 build 'top'; its board row). soon: the first slip of that day's Starting soon build, 13:06 UTC. CS2 kills are on no slip here: Auto-build leaves them out since Dec 18. boards: the other sports' boards, read the same way on Dec 23, 2026 US time (2026-12-24, 04:43 UTC): how many lines each held and how many carried a letter or a Lean, and six standard PrizePicks and Underdog lines of each, picked to show both sides and the range of letters, not the best plays. only: the app offers that side alone. less: that side pays less than the app's usual, and the letter counts it. Written by scripts/build_tour_assets.py. faces: the order of the pictures in the strip web/iphone/tour-faces-*.webp, the app's own player pictures.",
  "at": {
   "nfl": "2026-12-17T12:16:57Z",
   "nba": "2026-12-17T12:10:35Z",
@@ -19,7 +19,7 @@
    "graded": 67
   }
  },
- "strip": "tour-faces-397af89084.webp",
+ "strip": "tour-faces-5c47908492.webp",
  "faces": [
   "nfl:Ladd McConkey",
   "nba:Kyrie Irving",
@@ -54,7 +54,31 @@
   "nba:Ivica Zubac",
   "cs2:cptkurtka023",
   "cs2:BledarD",
-  "nfl:Konata Mumpfield"
+  "nfl:Konata Mumpfield",
+  "nhl:Tage Thompson",
+  "nhl:Mark Stone",
+  "nhl:Macklin Celebrini",
+  "nhl:Anton Lundell",
+  "nhl:Cole Hutson",
+  "nhl:Sidney Crosby",
+  "soccer:Kai Havertz",
+  "soccer:Harvey Barnes",
+  "soccer:Rio Ngumoha",
+  "soccer:Calvin Bassey",
+  "soccer:Florian Wirtz",
+  "soccer:Erling Haaland",
+  "cfb:Javion Kinnard",
+  "cfb:Devon Dampier",
+  "cfb:Darian Mensah",
+  "cfb:CJ Carr",
+  "cfb:Nathan Acevedo",
+  "cfb:Byrum Brown",
+  "dota:Niku",
+  "dota:gotthejuice",
+  "dota:Ainkrad",
+  "dota:Riddys",
+  "dota:WoE",
+  "dota:shigetsu"
  ],
  "nba": {
   "sport": "nba",
@@ -378,5 +402,35 @@
     "rank": 5
    }
   ]
+ },
+ "boards": {
+  "nhl": {"date": "2026-12-23", "at": "2026-12-24T04:43:56Z", "counts": {"lines": 1505, "graded": 1505}, "rows": [
+   {"sport": "nhl", "match": "NJ @ BUF", "name": "Tage Thompson", "team": "BUF", "opp": "NJ", "role": "F", "stat": "Shots on goal", "per": "Full game", "app": "prizepicks", "line": 3.5, "side": "under", "p": 71.3, "g": "A", "proj": 3.0, "hist": {"l5": {"under": 3, "n": 5}, "l10": {"under": 8, "n": 10}, "l20": {"under": 14, "n": 20}}, "lines": [{"app": "prizepicks", "label": "PrizePicks", "line": 3.5, "side": "under", "p": 71.3, "g": "A"}, {"app": "underdog", "label": "Underdog", "line": 3.5, "side": "under", "p": 71.3, "g": "B+"}]},
+   {"sport": "nhl", "match": "VGK @ SJ", "name": "Mark Stone", "team": "VGK", "opp": "SJ", "role": "F", "stat": "Assists", "per": "Full game", "app": "prizepicks", "line": 0.5, "side": "under", "p": 65.2, "g": "A-", "proj": 0.4, "hist": {"l5": {"under": 3, "n": 5}, "l10": {"under": 5, "n": 10}, "l20": {"under": 12, "n": 20}}, "lines": [{"app": "prizepicks", "label": "PrizePicks", "line": 0.5, "side": "under", "p": 65.2, "g": "A-"}, {"app": "underdog", "label": "Underdog", "line": 0.5, "side": "under", "p": 65.2, "g": "B+"}]},
+   {"sport": "nhl", "match": "VGK @ SJ", "name": "Macklin Celebrini", "team": "SJ", "opp": "VGK", "role": "F", "stat": "Assists", "per": "Full game", "app": "prizepicks", "line": 0.5, "side": "over", "p": 63.4, "g": "A-", "proj": 0.8, "hist": {"l5": {"over": 5, "n": 5}, "l10": {"over": 9, "n": 10}, "l20": {"over": 16, "n": 20}}, "lines": [{"app": "prizepicks", "label": "PrizePicks", "line": 0.5, "side": "over", "p": 63.4, "g": "A-"}, {"app": "underdog", "label": "Underdog", "line": 0.5, "side": "over", "p": 63.4, "g": "B"}]},
+   {"sport": "nhl", "match": "TB @ FLA", "name": "Anton Lundell", "team": "FLA", "opp": "TB", "role": "F", "stat": "Shots on goal", "per": "Full game", "app": "prizepicks", "line": 1.5, "side": "over", "p": 60.3, "g": "B+", "proj": 2.0, "hist": {"l5": {"over": 5, "n": 5}, "l10": {"over": 6, "n": 10}, "l20": {"over": 12, "n": 20}}, "lines": [{"app": "prizepicks", "label": "PrizePicks", "line": 1.5, "side": "over", "p": 60.3, "g": "B+"}, {"app": "underdog", "label": "Underdog", "line": 1.5, "side": "over", "p": 60.3, "g": "Lean"}]},
+   {"sport": "nhl", "match": "CBJ @ WSH", "name": "Cole Hutson", "team": "WSH", "opp": "CBJ", "role": "D", "stat": "Assists", "per": "Full game", "app": "prizepicks", "line": 0.5, "side": "under", "p": 52.1, "g": "Lean", "proj": 0.4, "hist": {"l5": {"under": 3, "n": 5}, "l10": {"under": 5, "n": 10}, "l20": {"under": 11, "n": 20}}, "lines": [{"app": "prizepicks", "label": "PrizePicks", "line": 0.5, "side": "under", "p": 52.1, "g": "Lean"}, {"app": "underdog", "label": "Underdog", "line": 0.5, "side": "under", "p": 52.1, "g": "Lean"}]},
+   {"sport": "nhl", "match": "PIT @ CAR", "name": "Sidney Crosby", "team": "PIT", "opp": "CAR", "role": "C", "stat": "Points", "per": "Full game", "app": "underdog", "line": 0.5, "side": "over", "p": 47.2, "g": "D", "proj": 0.5, "hist": {"l5": {"over": 3, "n": 5}, "l10": {"over": 6, "n": 10}, "l20": {"over": 11, "n": 20}}, "lines": [{"app": "underdog", "label": "Underdog", "line": 0.5, "side": "over", "p": 47.2, "g": "D"}], "only": true, "less": true}]},
+  "soccer": {"date": "2026-12-23", "at": "2026-12-24T04:43:58Z", "counts": {"lines": 982, "graded": 959}, "rows": [
+   {"sport": "soccer", "match": "Arsenal · Crystal Palace", "name": "Kai Havertz", "team": "Arsenal", "opp": "Crystal Palace", "role": "Attacker", "stat": "Shots", "per": "Full game", "app": "prizepicks", "line": 2.5, "side": "under", "p": 82.8, "g": "A+", "proj": 1.4, "hist": {"l5": {"under": 4, "n": 5}, "l10": {"under": 9, "n": 10}, "l20": {"under": 13, "n": 16}}, "lines": [{"app": "prizepicks", "label": "PrizePicks", "line": 2.5, "side": "under", "p": 82.8, "g": "A+"}]},
+   {"sport": "soccer", "match": "Man City · Newcastle", "name": "Harvey Barnes", "team": "Newcastle", "opp": "Man City", "role": "Midfielder", "stat": "Shots", "per": "Full game", "app": "prizepicks", "line": 2.0, "side": "over", "p": 70.2, "g": "A", "proj": 2.9, "hist": {"l5": {"over": 3, "n": 5}, "l10": {"over": 6, "n": 10}, "l20": {"over": 7, "n": 16}}, "lines": [{"app": "prizepicks", "label": "PrizePicks", "line": 2.0, "side": "over", "p": 70.2, "g": "A"}]},
+   {"sport": "soccer", "match": "Liverpool · Hull", "name": "Rio Ngumoha", "team": "Liverpool", "opp": "Hull", "role": "Attacker", "stat": "Shots", "per": "Full game", "app": "prizepicks", "line": 2.5, "side": "under", "p": 65.2, "g": "A-", "proj": 0.8, "hist": {"l5": {"under": 5, "n": 5}, "l10": {"under": 9, "n": 10}, "l20": {"under": 13, "n": 14}}, "lines": [{"app": "prizepicks", "label": "PrizePicks", "line": 2.5, "side": "under", "p": 65.2, "g": "A-"}]},
+   {"sport": "soccer", "match": "Brighton · Fulham", "name": "Calvin Bassey", "team": "Fulham", "opp": "Brighton", "role": "Defender", "stat": "Passes attempted", "per": "Full game", "app": "prizepicks", "line": 49.5, "side": "over", "p": 57.8, "g": "B", "proj": 54.6, "hist": {"l5": {"over": 3, "n": 5}, "l10": {"over": 8, "n": 10}, "l20": {"over": 12, "n": 15}}, "lines": [{"app": "prizepicks", "label": "PrizePicks", "line": 49.5, "side": "over", "p": 57.8, "g": "B"}]},
+   {"sport": "soccer", "match": "Liverpool · Hull", "name": "Florian Wirtz", "team": "Liverpool", "opp": "Hull", "role": "Midfielder", "stat": "Passes attempted", "per": "Full game", "app": "prizepicks", "line": 58.5, "side": "under", "p": 57.0, "g": "Lean", "proj": 55.4, "hist": {"l5": {"under": 4, "n": 5}, "l10": {"under": 7, "n": 10}, "l20": {"under": 13, "n": 16}}, "lines": [{"app": "prizepicks", "label": "PrizePicks", "line": 58.5, "side": "under", "p": 57.0, "g": "Lean"}]},
+   {"sport": "soccer", "match": "NEW vs MCI", "name": "Erling Haaland", "team": "Manchester City", "opp": "Newcastle United", "role": "Forward", "stat": "Goals", "per": "Full game", "app": "underdog", "line": 0.5, "side": "over", "p": 46.2, "g": "D", "proj": 0.4, "hist": {"l5": {"over": 5, "n": 5}, "l10": {"over": 7, "n": 10}, "l20": {"over": 12, "n": 16}}, "lines": [{"app": "prizepicks", "label": "PrizePicks", "line": 0.5, "side": "under", "p": 53.8, "g": "Lean"}, {"app": "underdog", "label": "Underdog", "line": 0.5, "side": "over", "p": 46.2, "g": "D"}], "only": true, "less": true}]},
+  "cfb": {"date": "2026-12-23", "at": "2026-12-24T04:44:00Z", "counts": {"lines": 1852, "graded": 1844}, "rows": [
+   {"sport": "cfb", "match": "SDSU @ UNLV", "name": "Javion Kinnard", "team": "SDSU", "opp": "UNLV", "role": "RB", "stat": "Rush attempts", "per": "Full game", "app": "prizepicks", "line": 14.5, "side": "under", "p": 75.1, "g": "A+", "proj": 11.5, "hist": {"l5": {"under": 3, "n": 5}, "l10": {"under": 7, "n": 10}, "l20": {"under": 9, "n": 12}}, "lines": [{"app": "prizepicks", "label": "PrizePicks", "line": 14.5, "side": "under", "p": 75.1, "g": "A+"}, {"app": "underdog", "label": "Underdog", "line": 14.5, "side": "over", "p": 24.9, "g": "D"}]},
+   {"sport": "cfb", "match": "MIA @ UTAH", "name": "Devon Dampier", "team": "UTAH", "opp": "MIA", "role": "QB", "stat": "Pass TDs", "per": "Full game", "app": "underdog", "line": 1.5, "side": "over", "p": 69.6, "g": "B", "proj": 2.4, "hist": {"l5": {"over": 5, "n": 5}, "l10": {"over": 9, "n": 10}, "l20": {"over": 13, "n": 14}}, "lines": [{"app": "underdog", "label": "Underdog", "line": 1.5, "side": "over", "p": 69.6, "g": "B"}], "less": true},
+   {"sport": "cfb", "match": "MIA @ UTAH", "name": "Darian Mensah", "team": "MIA", "opp": "UTAH", "role": "QB", "stat": "Interceptions", "per": "Full game", "app": "prizepicks", "line": 0.5, "side": "under", "p": 66.5, "g": "A", "proj": 0.4, "hist": {"l5": {"under": 4, "n": 5}, "l10": {"under": 7, "n": 10}, "l20": {"under": 11, "n": 15}}, "lines": [{"app": "prizepicks", "label": "PrizePicks", "line": 0.5, "side": "under", "p": 66.5, "g": "A"}, {"app": "underdog", "label": "Underdog", "line": 0.5, "side": "over", "p": 33.5, "g": "D"}]},
+   {"sport": "cfb", "match": "IOWA @ ND", "name": "CJ Carr", "team": "ND", "opp": "IOWA", "role": "QB", "stat": "Pass TDs", "per": "Full game", "app": "prizepicks", "line": 1.5, "side": "over", "p": 62.9, "g": "A-", "proj": 2.2, "hist": {"l5": {"over": 4, "n": 5}, "l10": {"over": 7, "n": 10}, "l20": {"over": 9, "n": 12}}, "lines": [{"app": "prizepicks", "label": "PrizePicks", "line": 1.5, "side": "over", "p": 62.9, "g": "A-"}, {"app": "underdog", "label": "Underdog", "line": 1.5, "side": "over", "p": 62.9, "g": "A-"}]},
+   {"sport": "cfb", "match": "SDSU @ UNLV", "name": "Nathan Acevedo", "team": "SDSU", "opp": "UNLV", "role": "WR", "stat": "Receiving yards", "per": "Full game", "app": "prizepicks", "line": 44.5, "side": "under", "p": 50.2, "g": "Lean", "proj": 42.1, "hist": {"l5": {"under": 3, "n": 5}, "l10": {"under": 5, "n": 10}, "l20": {"under": 6, "n": 13}}, "lines": [{"app": "prizepicks", "label": "PrizePicks", "line": 44.5, "side": "under", "p": 50.2, "g": "Lean"}, {"app": "underdog", "label": "Underdog", "line": 44.5, "side": "under", "p": 50.2, "g": "Lean"}]},
+   {"sport": "cfb", "match": "LOU @ AUB", "name": "Byrum Brown", "team": "AUB", "opp": "LOU", "role": "QB", "stat": "Rush yards", "per": "Full game", "app": "underdog", "line": 95.5, "side": "over", "p": 49.1, "g": "D", "proj": 72.4, "hist": {"l5": {"over": 2, "n": 5}, "l10": {"over": 4, "n": 10}, "l20": {"over": 4, "n": 11}}, "lines": [{"app": "prizepicks", "label": "PrizePicks", "line": 95.5, "side": "under", "p": 50.9, "g": "Lean"}, {"app": "underdog", "label": "Underdog", "line": 95.5, "side": "over", "p": 49.1, "g": "D"}], "only": true}]},
+  "dota": {"date": "2026-12-23", "at": "2026-12-24T04:44:05Z", "counts": {"lines": 93, "graded": 93}, "rows": [
+   {"sport": "dota", "match": "NAVI vs CyberHero", "name": "Niku", "team": "NAVI", "opp": "CyberHero", "role": "Mid", "stat": "Kills", "per": "Maps 1-2", "app": "prizepicks", "line": 17.5, "side": "under", "p": 77.9, "g": "A+", "proj": 13.5, "hist": {"l5": {"under": 2, "n": 5}, "l10": {"under": 6, "n": 10}, "l20": {"under": 13, "n": 20}}, "lines": [{"app": "prizepicks", "label": "PrizePicks", "line": 17.5, "side": "under", "p": 77.9, "g": "A+"}, {"app": "underdog", "label": "Underdog", "line": 18.5, "side": "over", "p": 19.0, "g": "D"}]},
+   {"sport": "dota", "match": "NAVI vs CyberHero", "name": "gotthejuice", "team": "NAVI", "opp": "CyberHero", "role": "Carry", "stat": "Kills", "per": "Maps 1-2", "app": "prizepicks", "line": 18.0, "side": "under", "p": 68.8, "g": "A", "proj": 15.3, "hist": {"l5": {"under": 3, "n": 5}, "l10": {"under": 7, "n": 10}, "l20": {"under": 14, "n": 20}}, "lines": [{"app": "prizepicks", "label": "PrizePicks", "line": 18.0, "side": "under", "p": 68.8, "g": "A"}]},
+   {"sport": "dota", "match": "CyberHero vs NAVI", "name": "Ainkrad", "team": "CyberHero", "opp": "NAVI", "role": "Mid", "stat": "Kills", "per": "Maps 1-2", "app": "prizepicks", "line": 11.5, "side": "over", "p": 62.2, "g": "A-", "proj": 13.8, "hist": {"l5": {"over": 4, "n": 5}, "l10": {"over": 7, "n": 10}, "l20": {"over": 16, "n": 20}}, "lines": [{"app": "prizepicks", "label": "PrizePicks", "line": 11.5, "side": "over", "p": 62.2, "g": "A-"}, {"app": "underdog", "label": "Underdog", "line": 14.5, "side": "over", "p": 42.4, "g": "D"}]},
+   {"sport": "dota", "match": "NAVI vs CyberHero", "name": "Riddys", "team": "NAVI", "opp": "CyberHero", "role": "Hard support", "stat": "Kills", "per": "Maps 1-2", "app": "prizepicks", "line": 6.5, "side": "under", "p": 61.2, "g": "B+", "proj": 6.0, "hist": {"l5": {"under": 4, "n": 5}, "l10": {"under": 5, "n": 10}, "l20": {"under": 14, "n": 20}}, "lines": [{"app": "prizepicks", "label": "PrizePicks", "line": 6.5, "side": "under", "p": 61.2, "g": "B+"}, {"app": "underdog", "label": "Underdog", "line": 6.5, "side": "over", "p": 38.8, "g": "D"}]},
+   {"sport": "dota", "match": "CyberHero vs NAVI", "name": "WoE", "team": "CyberHero", "opp": "NAVI", "role": "Carry", "stat": "Kills", "per": "Maps 1-2", "app": "prizepicks", "line": 12.0, "side": "over", "p": 55.9, "g": "Lean", "proj": 13.8, "hist": {"l5": {"over": 3, "n": 5}, "l10": {"over": 5, "n": 10}, "l20": {"over": 13, "n": 20}}, "lines": [{"app": "prizepicks", "label": "PrizePicks", "line": 12.0, "side": "over", "p": 55.9, "g": "Lean"}, {"app": "underdog", "label": "Underdog", "line": 12.5, "side": "over", "p": 52.4, "g": "Lean"}]},
+   {"sport": "dota", "match": "Froglings vs Kalmychata", "name": "shigetsu", "team": "Kalmychata", "opp": "Froglings", "role": "Carry", "stat": "Kills", "per": "Maps 1-2", "app": "underdog", "line": 15.5, "side": "over", "p": 46.9, "g": "D", "proj": 15.0, "hist": {"l5": {"over": 3, "n": 5}, "l10": {"over": 6, "n": 10}, "l20": {"over": 11, "n": 20}}, "lines": [{"app": "underdog", "label": "Underdog", "line": 15.5, "side": "over", "p": 46.9, "g": "D"}], "only": true}]}
  }
 }
