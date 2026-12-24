@@ -102,6 +102,11 @@ def _bucket(ip, now):
     return st
 
 
+# Always answered, never counted: Render's health check, and the look from GitHub (scripts/site_watch_outside.py). GitHub's machines share
+# their addresses with everybody who runs a scanner there, and a look that is refused would be told as "the watch does not answer".
+OPEN = ("/health", "/health/watch")
+
+
 def check(ip, path, now=None, *, allow_loopback=False):
     """Pre-dispatch behavioral check.
 
@@ -110,7 +115,7 @@ def check(ip, path, now=None, *, allow_loopback=False):
     - (False, retry_after, "cooldown") -> return 429 Too Many Requests + Retry-After
     - (False, 0, "recon") -> short-circuit with 404 (avoid disk/DB/upstream work)
     """
-    if not ip or path == "/health" or (not allow_loopback and ip in _LOOPBACK):
+    if not ip or path in OPEN or (not allow_loopback and ip in _LOOPBACK):
         return True, 0, ""
     now = time.time() if now is None else float(now)
     cutoff = now - WINDOW_S
@@ -134,7 +139,7 @@ def check(ip, path, now=None, *, allow_loopback=False):
 
 def record_status(ip, path, status, now=None, *, allow_loopback=False):
     """Post-response behavioral accounting for 401/403/404 bursts over the 5-min window."""
-    if status not in (401, 403, 404) or not ip or path == "/health" or (not allow_loopback and ip in _LOOPBACK):
+    if status not in (401, 403, 404) or not ip or path in OPEN or (not allow_loopback and ip in _LOOPBACK):
         return
     now = time.time() if now is None else float(now)
     cutoff = now - WINDOW_S

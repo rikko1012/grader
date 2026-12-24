@@ -114,6 +114,8 @@ SWITCHES = (
     # ---- protection
     Switch("SCOUT_AI_SHIELD", _W, "Slows down and blocks automated attacks."),
     Switch("SCOUT_HSTS", _W, "Tells browsers to use https only."),
+    Switch("SCOUT_SITE_WATCH", _W, "Watches both services and every feed and tells the owner when something members see stays wrong."),
+    Switch("SCOUT_SITE_WATCH_REPAIR", _W, "Lets the watch end a hung LoL or Dota worker and ask again for a missed settling run."),
     # ---- set before the CS2 modules load (live_offer_controls.py)
     Switch("SCOUT_AUDIT1215_DOTAPLAT", _W, "Dota: each app's lines go stale on their own clock.", RENDER, "offers"),
     Switch("SCOUT_AUDIT1215_LOLCONFIRM", _W, "LoL: a line is shown only while its app still lists it.", RENDER, "offers"),
