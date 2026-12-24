@@ -90,7 +90,7 @@ def test_each_state_class_is_the_state_it_stands_for(env, monkeypatch, engine, s
         p.goto(env.url + "/?view=classic#board")
         p.wait_for_selector("#u-tray-btn", state="attached", timeout=30000)
         same(p, "classic")
-        c.route("**/api/upgrade/me", lambda r: r.fulfill(status=503, body="{}"))
+        c.route("**/api/upgrade/me", lambda r: r.fulfill(status=403, body="{}"))      # a refusal; a busy server is asked again (qol-1223)
         p.goto("about:blank")
         p.goto(env.url + "/?view=classic#board")
         p.wait_for_function("()=>document.getElementById('u-tray-btn')?.hidden===true", timeout=60000)
