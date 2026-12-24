@@ -52,6 +52,7 @@ def test_flag_off_bundle_is_the_bundle_without_the_tour(monkeypatch, name):
     monkeypatch.setattr(ui_v3, "_distinct_on", lambda: False)        # int-1220g: distinct-1220 / changelog-bell-1220 parts follow the
     monkeypatch.setenv("SCOUT_WB_POLISH", "0")                         # tour in the bundle; this test compares the tour alone
     monkeypatch.setenv("SCOUT_BOOKS_ON_CARDS", "0")                    # bl-1222: the book-lines part follows the tour too
+    monkeypatch.setenv("SCOUT_LIVE_LINES", "0")                        # live-1223: and so does the live-lines part
     monkeypatch.setenv("SCOUT_CARDS_1223", "0")                        # cards-1223: the phone card's sheet follows it as well
     monkeypatch.setenv("SCOUT_QOL_1223", "0")                          # qol-1223: so do the small helps
     monkeypatch.setenv("SCOUT_MY_SPORTS", "0")                         # my-sports-1223: and the sports sheet
