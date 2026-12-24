@@ -3124,6 +3124,26 @@ def quiet_start():
     return os.environ.get("SCOUT_QUIET_START", "1") != "0"
 
 
+def veto_build_in_turn(build):
+    """The map-veto table build waits for the other helper jobs, on its own thread; without a turn the last table stays and it is
+    asked again. Here and not in veto_serve.py: the text of that file is part of the version of the CS2 comparison on the cards
+    (cs2_veto_marginals.version), so any edit there takes the comparison off every card."""
+    if getattr(build, "in_turn", False):
+        return build
+
+    def run(*a, **k):
+        import membudget
+        with membudget.job("veto-table", VETO_BUILD_MB, max_wait_s=VETO_WAIT_S, give_up_s=2 * VETO_WAIT_S) as turn:
+            if turn is None:
+                raise RuntimeError("no room for the build yet")
+            return build(*a, **k)
+    run.in_turn = True
+    return run
+
+
+VETO_BUILD_MB, VETO_WAIT_S = 200, 1800
+
+
 def after_start(done, at_most_s):
     """ready() for a start-up job: the warm-up is over, and the step before it is `done` or took its `at_most_s` since the start."""
     def ready():
@@ -3471,6 +3491,7 @@ def start_research():
     try:                                   # map veto (veto_serve, veto-1): DISPLAY + LOGGING only - its own background thread
         import veto_serve                  # builds the table in a child process, predicts board matches once per input
         veto_serve.BUSY = members_busy     # change; members only read the stored answer; it steps aside for a crowd
+        veto_serve.run_build = veto_build_in_turn(veto_serve.run_build)
         RESEARCH["veto_started"] = veto_serve.start()
     except Exception as e:
         RESEARCH["errors"].append(f"veto: {type(e).__name__}: {str(e)[:160]}")
