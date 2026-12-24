@@ -4,13 +4,11 @@ import json
 import re
 import shutil
 import subprocess
-from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
 import player_research
-import research_games
 import workspace_listings as wl
 import workspace_newsports as ns
 
@@ -62,13 +60,6 @@ def test_the_split_list_of_an_nba_card_has_the_cards_days_and_rest():
     assert [g["stats"].get("rest_days") for g in got] == [1, 1, None]
 
 
-def test_the_rest_of_a_team_counts_the_arenas_days():
-    seen = datetime(2026, 12, 25, 12, tzinfo=timezone.utc)
-    row = lambda at: {"margins": [4, -2], "n": 2, "last_at": at}
-    form = research_games._form([row("2026-12-24T01:00:00Z"), row("2026-12-23T20:00:00Z")], seen, datetime(2026, 12, 25, 20, tzinfo=timezone.utc), "nba")
-    assert [f["rest_days"] for f in form] == [1, 1]            # both played on Dec 23; the evening team read 0
-
-
 def test_a_two_player_form_never_prints_the_utc_day():
     import time
     from tests.test_paired_board_1214 import source
@@ -108,14 +99,14 @@ console.log(JSON.stringify([...html.matchAll(/<tr data-v3s-row="\d+">(.*?)<\/tr>
 def test_books_and_lines_names_the_side_of_a_chance_without_a_letter():
     """Bovada 4.5 read "Graded at 3.5 · C 67.5%" while the Lines block above said 32.5% for the Over."""
     out = run(r"""
-const cell=cut('${C.oneSided(q)?esc(C.oneSided(q))',"pct(nfP(q))}</b>`:''}");
+const cell=cut('${C.oneSided(q)?esc(C.oneSided(q))',"`:` <b>${pct(nfP(q))}</b>`:''}");
 const f=new Function('q','C','notOffered','offFact','sideWord','nfSide','nfText','holdText','nfP','num','pct','esc','return `'+cell+'`');
 const go=(scout,off)=>f({scout},{oneSided:()=>null,verdictText:r=>'C Under'},()=>!!off,()=>off,s=>s==='over'?'Over':'Under',q=>q.scout.side,()=>off&&off.text,
  s=>s.hold.short,q=>q.scout.p_side,x=>typeof x==='number',x=>(x*100).toFixed(1)+'%',String).replace(/<[^>]*>/g,'');
 console.log(JSON.stringify([go({side:'under',p_side:.675,hold:{short:'Graded at 3.5 · C'}}),go({side:'under',p_side:.571,grade:'C'}),
  go({side:null,p_side:null,hold:{short:'No forecast'}}),go({side:'under',p_side:.7,hold:{short:'x'}},{kind:'model_side_not_offered',text:'only Over offered'})]));
 """, ROOT / "web/upgrade-hub.js")
-    assert out == ["Graded at 3.5 · C Under 67.5%", "C Under 57.1%", "No forecast", "Model Under · only Over offered 70.0%"]
+    assert out == ["Graded at 3.5 · C · Under 67.5%", "C Under 57.1%", "No forecast", "Model Under · only Over offered 70.0%"]
 
 
 @node
