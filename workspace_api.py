@@ -2142,7 +2142,7 @@ def get_pickem_ev(h, srv, q, member, scratch, name):
         return h.send(503, {"error": "pickem_ev_unavailable"})
     if st != 200:
         return h.send(503, {"error": "pickem_ev_unavailable"})
-    return h.send(200, body)
+    return h.send_shared(("ws_pickem_ev", id(body)), 200, body)      # compressed once for everyone who gets this very answer
 
 
 def get_market_edge(h, srv, q, member, scratch, name):

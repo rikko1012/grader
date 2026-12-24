@@ -548,3 +548,34 @@ def test_the_switch_adds_one_sheet_and_one_mark(monkeypatch, raw, on):
     assert (b"dataset.pgCards='1'" in ui_v3.head("cs2")[0]) is on
     for page in ("landing", "record"):
         assert b"pgCards" not in ui_v3.head(page)[0]
+
+
+def test_an_opponent_list_that_was_not_built_yet_is_asked_for_again_on_an_untouched_board(browser, v3, monkeypatch):
+    """the first minutes after a start: the empty answer stood for 30 minutes on a page nobody touched"""
+    made = answers
+    asked = []
+
+    def first_empty(sent):
+        go = made(sent)
+
+        def route(r):
+            if "research-index" in r.request.url:
+                asked.append(r)
+                if len(asked) == 1:
+                    return r.fulfill(json={"sport": "nba", "at": None, "players": [], "defense": [], "labels": {}})
+            return go(r)
+        return route
+    monkeypatch.setattr(sys.modules[__name__], "answers", first_empty)
+
+    class Quick:                                                   # the 45 to 60 s wait passes in 2.5 s
+        def new_context(self, **kw):
+            c = browser.new_context(**kw)
+            c.add_init_script("{const st=window.setTimeout;window.setTimeout=(f,t,...a)=>st(f,t>=45000&&t<=60000?2500:t,...a);}")
+            return c
+    c, p = nba(Quick(), v3, 402)
+    try:
+        assert len(asked) == 1 and "allow" not in words(card(p, "Marlon Reyes"))
+        p.wait_for_function("/SAS allow/.test(document.querySelector('#hub-rows').innerText)", timeout=10000)
+        assert len(asked) == 2 and not p.errors, (len(asked), p.errors)
+    finally:
+        c.close()

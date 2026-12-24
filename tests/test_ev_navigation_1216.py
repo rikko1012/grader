@@ -138,7 +138,7 @@ def test_failed_first_sheet_retries_on_navigation_without_a_redraw_loop(member):
     with p.expect_request("**/api/upgrade/market-tools"):
         go(p, "arb")
     member.markets[0].fulfill(status=503, json={"error": "market_tools_unavailable"})
-    p.wait_for_selector("#hub-market-results .h-warning")
+    p.wait_for_selector("#hub-market-results :is(.h-warning, .pg-failed)")       # "Prices did not load" (edgetrue-1224)
     assert len(member.markets) == 1
     go(p, "slips")
     with p.expect_request("**/api/upgrade/market-tools"):
