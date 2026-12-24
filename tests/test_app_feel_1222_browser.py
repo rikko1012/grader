@@ -22,7 +22,7 @@ STATE = """() => { const q = s => document.querySelector(s), box = s => { const 
     details: document.querySelectorAll('#hub-detail').length, more: more && !more.hidden ? Math.round(more.getBoundingClientRect().top) : null, sheet: dlg ? Math.round(dlg.getBoundingClientRect().top) : null,
     focus: document.activeElement.className || document.activeElement.id || document.activeElement.nodeName}; }"""
 # the first prop card that is whole on the screen: a point on its name, its id and where it stands
-CARD = """() => { const top = (document.querySelector('.af-controls') || document.querySelector('.sc-v3-bar')).getBoundingClientRect().bottom, end = document.querySelector('.sc-v3-tabs').getBoundingClientRect().top;
+CARD = """() => { const top = document.querySelector('.sc-v3-bar').getBoundingClientRect().bottom, end = document.querySelector('.sc-v3-tabs').getBoundingClientRect().top;
   for (const r of document.querySelectorAll('#hub-rows [data-record]')) { const b = r.getBoundingClientRect(); if (b.top > top + 4 && b.bottom < end - 4) { const n = r.querySelector('.h-player').getBoundingClientRect(); return {x: n.left + 40, y: n.top + n.height / 2, id: r.dataset.record, top: Math.round(b.top)}; } }
   return null; }"""
 WHERE = "id => { const r = [...document.querySelectorAll('#hub-rows [data-record]')].find(n => n.dataset.record === id); return r ? Math.round(r.getBoundingClientRect().top) : null; }"
@@ -88,7 +88,7 @@ def scroll(p, y):
     p.wait_for_timeout(350)
 
 
-BACK = '#hub-card [data-af="back"], #hub-detail .h-back'
+BACK = '#hub-detail .h-back'
 # from now until the card is closed, frame by frame: how far off it is, how many parts it has, what else was built
 WAY = """() => { const c = document.querySelector('#hub-card'), w = window.__way = {far: [], parts: [], layers: 0, whole: c.querySelectorAll('*').length}; window.__moves = [];
   (function look() { if (c.hidden) return; const x = getComputedStyle(c).translate, n = c.querySelectorAll('*').length; w.layers += document.querySelectorAll('.fe-copy').length;

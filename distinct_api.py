@@ -123,8 +123,9 @@ def board(srv, sport, gen=False):
         with _BOARDS_LOCK:
             hit = _BOARDS.get(sport)
             if not (hit and hit[0] is recs):
+                import grade_every                   # std-1: explained, counted and picked with the letters members read
                 _BOARD_GEN[0] += 1
-                hit = (recs, core.Board(recs), _BOARD_GEN[0])
+                hit = (recs, core.Board(grade_every.for_slips(sport, recs)), _BOARD_GEN[0])
                 newest = workspace_books._PARSED.get(sport)
                 if newest is None or newest[1] is recs:     # a new body came in while this one was indexed: this caller uses it, nobody keeps it
                     _BOARDS[sport] = hit

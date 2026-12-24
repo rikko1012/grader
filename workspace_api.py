@@ -634,6 +634,38 @@ def record_of(x):
                       "reason": x.get("unavailable") if isinstance(x.get("unavailable"), str) else None}}), x)   # os-3: grader values untouched
 
 
+def shown_letters(rows, beside=()):
+    """std-1: {id(row): the scout block members read} for the CS2 board rows (in their own shape; beside: the other app's rows, which
+    help to name a prop's standard line and are not answered for; a function is only asked where a graded line has one side) whose letter is not the one on the row: none on another line than the prop's standard one, a lower one where its side pays less than a standard pick. Only props
+    where that can happen are read again. The rows, their saved forecasts and the pick log keep the model's letter."""
+    if not grade_every.enabled() or not grade_every.reread("cs2"):
+        return {}
+    by, out, mine = {}, {}, {(_book(x), x.get("id")) for x in rows or ()}
+    key = lambda x: (x.get("player_id") or _nick(x), x.get("prop"), x.get("scope") or "12")     # for_slips splits it by match
+    for x in rows or ():
+        by.setdefault(key(x), []).append(x)
+    more = {}
+    if callable(beside):
+        beside = beside() if any(x.get("grade") in lc.LETTERS and not (_offered(x, "over") and _offered(x, "under")) for xs in by.values() for x in xs) else ()
+    for x in beside or ():
+        if (_book(x), x.get("id")) not in mine and key(x) in by:
+            more.setdefault(key(x), []).append(x)
+    for k, xs in by.items():
+        plain = len(xs) == 1 and line_type_of(xs[0]) == "standard" and _offered(xs[0], "over") and _offered(xs[0], "under") and not any(
+            _book(y) == _book(xs[0]) for y in more.get(k, ())) and not any(
+            isinstance(xs[0].get(k), (int, float)) and xs[0][k] < grade_every.SHORT for k in ("higher", "lower"))
+        if plain or not any(x.get("grade") in lc.LETTERS for x in xs):
+            continue
+        recs = [record_of(x) for x in xs + more.get(k, [])]
+        for x, was, now in zip(xs, recs, grade_every.for_slips("cs2", recs)):
+            sc, side = now["scout"], now["scout"].get("side")
+            if x.get("grade") not in lc.LETTERS or sc.get("grade") == was["scout"].get("grade"):
+                continue
+            u = grade_every.stake("cs2", sc["grade"], grade_every.ratio(now, side)) if sc.get("grade") else 0.0
+            out[id(x)] = dict(sc, units=min(u, x["units"]) if isinstance(x.get("units"), (int, float)) else u)
+    return out
+
+
 ROLE_CHANGE_SHORT = "Role change"
 
 
@@ -1751,6 +1783,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({"ui_tokens": True} if os.getenv('SCOUT_UI_TOKENS', '').strip() == '1' else {}),
                                      **({"genie": True} if os.environ.get("SCOUT_GENIE") == "1" else {}),
                                      **({"qol": True} if __import__("ui_v3").qol_on() else {}),   # qol-1223: rollback SCOUT_QOL_1223=0
+                                     **({"my_sports": True} if __import__("ui_v3").my_sports_on() else {}), **({"my_sports_ask": True} if __import__("ui_v3").my_sports_ask_on() else {}),   # my-sports-1223: rollback SCOUT_MY_SPORTS=0
                                      **({"tour": True} if _tour_on() else {}),   # tour-1220: absent when SCOUT_TOUR=0, so /me is as before
                                      **({"slip_rules": sq.page_rules()} if sq.quality_v2_on() else {}),   # V2: "Build around this" follows the server's cut
                                      **({"ga_guards": True} if ga_client_guard_on() else {}),   # ga-guards-1221: rollback SCOUT_GA_CLIENT_GUARD=0
@@ -3715,6 +3748,7 @@ def _stages(o, stages, _filtered_by_book, before_ev, legs, ev):
     return out
 
 
+LEAN_NOTE = "Too few of Grader's first-choice picks fit this build right now, so it also uses Leans."
 RESERVE_NOTE = "Too few of Grader's first-choice picks fit this build right now, so it also uses C letters or picks with a closer sportsbook price."
 
 
@@ -3979,7 +4013,7 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
                 before_ev += len(spare)
                 stages = _with_reserve(stages, spare)
                 for s in b["slips"]:
-                    s["why"] = f'{s["why"]} {RESERVE_NOTE}'
+                    s["why"] = f'{s["why"]} {LEAN_NOTE if any(l.get("fill") in ("over", "near") for l in s["legs"]) else RESERVE_NOTE}'
     if len(b["slips"]) < o["count"] and ev_doc is None and not b.get("blocked") and any(s in NEW_SPORTS for s in o["sports"]):
         # gen-1: a newer sport with too few picks of B or better fills up step by step (gen_sports.steps); a step that makes no more
         # slips is not used

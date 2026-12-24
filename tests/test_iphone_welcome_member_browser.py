@@ -86,7 +86,8 @@ def test_priorities_are_one_visit_only(phone):
     assert sport_ids[:3] == ["all", "nba", "nfl"]
     assert {"cs2", "lol"} <= set(sport_ids)
     assert p.locator(APPS + "[data-id=all]").get_attribute("aria-pressed") == "true"
-    assert p.locator(APPS + "[data-id=underdog]").bounding_box()["x"] < p.locator(APPS + "[data-id=prizepicks]").bounding_box()["x"]
+    ids = p.locator(APPS + "[data-id]").evaluate_all("buttons=>buttons.sort((a,b)=>a.style.order-b.style.order).map(b=>b.dataset.id)")            # the row itself stands behind Apps, as on the site
+    assert ids.index("underdog") < ids.index("prizepicks")
     shot(p, "320-board")
     p.locator(".rx-sport-list").click()
     sheet = p.locator("dialog[open] .rx-sports-menu")
@@ -244,7 +245,7 @@ def test_approved_extra_only_if_tab_has_lines(phone, monkeypatch):
         p = phone(LINK.replace("underdog,prizepicks", "unsupported,draftkings,underdog") + "board", setup=setup)
         settled(p, "nba")
         check_clean(p)
-        p.wait_for_selector(APPS + "[data-id=draftkings]")
+        p.wait_for_selector(APPS + "[data-id=draftkings]", state="attached")
         p.locator(".rx-book-list").click()
         books = p.locator("dialog[open] .rx-book-menu [data-rx=book]")
         assert books.evaluate_all("buttons=>buttons.map(b=>b.dataset.rid)") == ["all", "draftkings", "underdog", "prizepicks"]

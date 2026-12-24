@@ -857,7 +857,7 @@
     sec = document.createElement('section');
     sec.id = 'v3-ml-section'; sec.className = 'v3x-ml-sec'; sec.hidden = true; sec.setAttribute('aria-labelledby', 'v3-ml-title');
     var pills = '<button type="button" class="sc-pill" data-v3x-sport="all" aria-pressed="true">All</button>' +
-      ML_SPORTS.map(function (k) { return '<button type="button" class="sc-pill" data-v3x-sport="' + k + '" aria-pressed="false"' + (REFERENCES.includes(k) ? ' hidden' : '') + '>' + NAMES[k] + '</button>'; }).join('');
+      (window.GraderMySports ? window.GraderMySports.order(ML_SPORTS) : ML_SPORTS).map(function (k) { return '<button type="button" class="sc-pill" data-v3x-sport="' + k + '" aria-pressed="false"' + (REFERENCES.includes(k) ? ' hidden' : '') + '>' + NAMES[k] + '</button>'; }).join('');
     sec.innerHTML = '<div class="sc-lit v3x-lit"><div class="sc-lit__in v3x-lit__in"><div><h1 class="sc-lit__title" id="v3-ml-title" tabindex="-1">Moneylines</h1>' +
       '<p class="sc-lit__meta">Compare game and series winners by team, source and start time.</p></div>' +
       '<button type="button" class="sc-btn v3x-refresh" data-v3x="ml-refresh">Refresh</button></div></div>' +
@@ -937,6 +937,7 @@
     if (!$(VIEWS[k].btn)) return;
     var bs = $('hub-board-section'), board = hubBtn('board');
     if (bs && bs.hidden && board) board.click();
+    if (V.listLines) V.listLines();
     setView(k, true);
     paintNote();
     var t = $('v3x-view-note'); if (t && t.scrollIntoView) t.scrollIntoView({block: 'nearest'});

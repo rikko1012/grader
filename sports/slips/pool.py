@@ -474,6 +474,11 @@ def _pb_lean(letter, demoted):
     return "Lean" if demoted and letter in ("A", "B", "C") else letter
 
 
+def _std_letter(std, letter):
+    """std-1: no letter on another line than the prop's standard one, the lower one where the side pays less than a standard pick."""
+    return None if "n" in std else std.get("g", letter) if letter in ("A", "B", "C") else letter
+
+
 def _early(rid, o, platform, events, seen, now, now_s):
     """The checks of _evaluate that need no forecast (platform, gate, start, lock, freshness), in _evaluate's order.
     -> (exclusion text or None, start). build runs only these on every current offer while streaming; an offer
@@ -541,6 +546,9 @@ def _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at
         return "chosen side not offered", None
     if grade_rules.cal_unfitted(o.league, rid, side):     # cf-1: calibration-fallback Lean -> never a slip leg
         return "calibration not fitted", None
+    std = grade_rules.standard(o.league, rid)            # std-1: a slip is made of standard lines; a low payout counts in the letter
+    if policy == "member" and "n" in std:
+        return "another line than the prop's standard one", None
     if policy == "member" and not f.research_only:
         if f.grade is None:
             return "no grade", None
@@ -574,8 +582,8 @@ def _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at
            # mvlean-1 / os-2 (grade_rules): the board's own letter on this quote; bp-1: the board's featured best prop
            # pb-1 limit: a letter only on the no-push basis is a Lean (as the board's x.gr), staked as main when the raw
            # basis gives the same side as a Lean (board_view.push_basis_stake False)
-           "research_grade": grade_rules.letter_for(o.league, rid, side, _pb_lean(board_view.research_grade(
-               cpo if side == "over" else cpu, o.league, o.stat), demoted))
+           "research_grade": _std_letter(std, grade_rules.letter_for(o.league, rid, side, _pb_lean(board_view.research_grade(
+               cpo if side == "over" else cpu, o.league, o.stat), demoted)))
            if board_view.lean_of(cpo, cpu, f.projection_mean, float(o.line)) == side else None,
            "featured": grade_rules.featured(o.league, rid, side) or None}     # True, else None (absent - see leg_view)
     return None, leg

@@ -142,6 +142,12 @@ def letter(rec):
     return g if isinstance(g, str) and re.match(r"^[A-F][+-]?$", g) else None
 
 
+def std_note(rec):
+    """std-1: "Graded at 6.5 \u00b7 C" on another line than the prop's standard one, which has no letter and no Lean of its own; else None."""
+    s = (rec or {}).get("scout") or {}
+    return (s.get("hold") or {}).get("short") if s.get("std") else None
+
+
 def read_text(rec):
     """Grader's read in member words: "B+ Under · 66.1%", "Lean Over · 54.2%", "Under" (no chance printed when withheld)."""
     side = scout_side(rec)
@@ -149,7 +155,7 @@ def read_text(rec):
         return None
     g, p = letter(rec), printed_chance(rec, side)
     head = f"{g} {SIDE[side]}" if g else f"Lean {SIDE[side]}"
-    if (rec.get("scout") or {}).get("chance_withheld"):
+    if (rec.get("scout") or {}).get("chance_withheld") or std_note(rec):
         head = SIDE[side]
     return head + (f" · {pct1(p)}" if p is not None else "")
 
@@ -228,6 +234,7 @@ def slip_facts(legs, boards, table, now=None, feeds_ok=None):
              "platform_label": of.get("platform_label") or PLATFORM_LABEL.get(l.get("book"), l.get("book")), "event_label": ev.get("label") or "",
              "team": pl.get("team") or l.get("team") or "", "state": state, "line_now": of.get("line") if rec else None,
              "grader_side": g_side, "on_side": bool(g_side) and g_side == side, "letter": letter(rec) if rec else None,
+             **({"std": std_note(rec)} if std_note(rec) else {}),
              "chance": printed_chance(rec, g_side) if rec and g_side else None, "read": read_text(rec) if rec else None,
              "event": str(ev.get("id")) if rec else (str(l.get("event_id")) if l.get("event_id") else None)}
         out_legs.append(f)

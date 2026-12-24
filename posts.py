@@ -77,8 +77,11 @@ def _letters_of_saved(p):
     return {grader.grade_from_p(p), grader.grade_from_p(p - 0.0005)}
 
 
-def drafts(board_rows, book, db_path, now=None, min_grade="B-"):
-    """{"drafts": [...], "skipped": [...]} for one platform's current board rows. Read-only on the pick log."""
+def drafts(board_rows, book, db_path, now=None, min_grade="B-", lines=None):
+    """{"drafts": [...], "skipped": [...]} for one platform's current board rows. Read-only on the pick log. lines: every row of both
+    apps' boards, or a function that reads them (which line of a prop is its standard one shows only beside the others)."""
+    import workspace_api
+    shown = workspace_api.shown_letters(board_rows, lines or ())
     now = now or datetime.now(timezone.utc)
     allowed = LETTERS[:LETTERS.index(min_grade) + 1] if min_grade in LETTERS else LETTERS
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
@@ -91,6 +94,11 @@ def drafts(board_rows, book, db_path, now=None, min_grade="B-"):
             label = f"{r.get('nick') or r.get('player')} {r.get('side')} {r.get('line')} {r.get('prop')}"
             if r.get("grade") not in allowed or not units_all.staked(r):      # ua-1: the model's stake, never the floor
                 continue                                            # Lean / 0U / below the asked grade: not a post
+            if id(r) in shown:                                      # std-1: a post never carries a letter members do not read
+                sc = shown[id(r)]
+                skipped.append({"line": label, "why": sc["hold"]["reason"] if sc.get("std") else
+                                f"this side pays less than a standard pick: members read {sc.get('grade') or 'Lean'}, the saved forecast {r['grade']}"})
+                continue
             st = r.get("start")
             if st and datetime.fromisoformat(str(st).replace("Z", "+00:00")) <= now:
                 skipped.append({"line": label, "why": "match started"})

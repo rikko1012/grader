@@ -1725,3 +1725,7 @@ html[data-ui-v3] #u-hub #hub-detail[data-touch] :focus-visible:not(input,select,
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision{border:1px solid var(--c-line);box-shadow:inset 0 1px 0 rgba(255,255,255,.04)}
 html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3>#hub-decision{box-shadow:0 4px 16px -12px rgba(14,19,32,.14)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-parlay-strip .v3p-ps-cell{border:1px solid var(--c-line);border-radius:10px;font-variant-numeric:tabular-nums}
+
+/* cardswitch-1223: the open player's next prop. A tapped prop answers at once; what is not in yet is out of sight at its old height. */
+#hub-detail :is(.h-player-markets,.rx-markets) button[aria-busy=true]{cursor:progress;background:color-mix(in srgb,var(--c-blue,#6fb1ff) 11%,transparent)!important;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c-blue,#6fb1ff) 57%,transparent)!important}
+#hub-detail[data-v3wait]>:is(.v3p-top2,.v3p-extra,.v3p-game3,.v3p-pool2,.v3p-evfull3,.v3p-res3,.v3p-maps,.v3p-tmh,.v3p-duo,.h-card-body){visibility:hidden!important}
