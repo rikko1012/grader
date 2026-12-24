@@ -41,6 +41,9 @@ _CONTRACTS = {
     "tests/test_portrait_expansion_1221.py": {
         "sports.expansion_images", "sports.expansion_offers", "sports.tests.test_expansion_offers"},
     "tests/test_combo_portraits_1221.py": {"sports.board_images", "sports.tests.conftest.fixture"},
+    # gen-1: a pick of a newer sport from the sports service's own check to its result
+    "tests/test_gen_sports_1223.py": {
+        "sports.new_sports.forecast", "sports.new_sports.settle", "sports.new_sports.member", "sports.tests.test_new_sports_member_1211"},
     "tests/test_tennis_quote_wire_1221.py": {
         "sports.expansion", "sports.expansion_history", "sports.expansion_offers"},
     "sports/tests/test_research_athlete_boxes.py": _BOX_ADAPTERS,
