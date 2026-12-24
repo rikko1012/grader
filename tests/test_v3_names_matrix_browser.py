@@ -143,12 +143,13 @@ def test_v3_long_names_read_whole(browser, env, expansion, monkeypatch, font, wi
     try:
         H.assert_v3(p)
         f = p.evaluate(H.FONT_PROOF)
-        if font == "webfont":                                   # the real Manrope drew the names
-            assert f["manrope_loaded"] >= 1 and f["family"].startswith("Manrope"), f
-        elif font == "wide":                                    # Verdana / DejaVu Sans letters for every v3 face (an aliased Manrope loads)
-            assert f["family"].startswith("Verdana"), f
+        # the phone card draws its names with its own face since cards-1223 (PGBoardStrong), every other surface with Manrope
+        if font == "webfont":                                   # the real face drew the names
+            assert f["first"] in ("PGBoardStrong", "Manrope") and f["first_loaded"] >= 1, f
+        elif font == "wide":                                    # Verdana / DejaVu Sans letters for every v3 face, and they are wider than plain ones
+            assert abs(f["drawn_px"] - f["wide_px"]) <= 0.01 * f["wide_px"] and f["drawn_px"] >= 1.08 * f["plain_px"], f
         else:                                                   # the web font never loads, the system font draws
-            assert f["manrope_loaded"] == 0, f
+            assert f["manrope_loaded"] == 0 and f["first_loaded"] == 0, f
         seed(p, env)
         # 100%
         surfaces(p, cell, midword=width >= 360, slip_midword=width >= 390, card_midword=True, cards=CARDS)
