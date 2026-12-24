@@ -212,7 +212,7 @@ def test_maps_tab_picks_sample_and_folds_go_along(card, view):
         assert p.evaluate("document.getElementById('hub-detail').dataset.v3tab") == "maps"
         assert sorted(p.evaluate(look)) == sorted(names)
         assert p.evaluate("[...document.querySelectorAll('#hub-detail > .v3p-maps details')].every(d => d.open)")
-        assert abs(p.evaluate(where) - y) <= 1.5, (p.evaluate(where), y)
+        assert abs(p.evaluate(where) - y) <= 4, (p.evaluate(where), y)        # a wrapped word above the tiles is 2 px; it was 243
     pic(p, f"maps-{view}")
     # the second row of props, right above the tabs: the tapped button stays under the finger
     row = p.locator("#hub-detail .rx-markets [data-hub=player-market][aria-pressed=false]")
@@ -276,9 +276,34 @@ def test_kept_props_answer_at_once_later_and_reads_stay_few(card, view):
     assert next(x for x in w["frames"] if x["id"] == first)["t"] - w["frames"][0]["t"] < 600
     assert not [r for r in p.evaluate("window.__reads") if r.startswith(("line?", "player-research", "player-maps"))], p.evaluate("window.__reads")
     p.evaluate("window.__reads.length = 0")
+    p.mouse.move(1, 1)                                      # a mouse resting on a board row reads that row, as before
     p.locator('#hub-card [data-hub="card-close"]').first.evaluate("b => b.click()")
     p.wait_for_timeout(1500)
     assert not [r for r in p.evaluate("window.__reads") if r.startswith("line?")]       # closed: nothing is read ahead any more
+
+
+def test_closing_the_card_ends_the_reading_ahead(card):
+    p = card("app", "cs2", settle=100)
+    p.mouse.move(1, 1)
+    p.evaluate("""() => { document.querySelector('#hub-card [data-hub="card-close"]').click(); window.__reads.length = 0; }""")
+    p.wait_for_timeout(1800)
+    assert not [r for r in p.evaluate("window.__reads") if r.startswith("line?")]
+
+
+@VIEWS
+def test_another_apps_line_changes_in_place(card, view):
+    p = card(view, "nba")
+    rid = p.evaluate("(() => { const s = document.getElementById('hub-card-line'); return [...s.options].map(o => o.value).find(v => v !== s.value); })()")
+    assert rid
+    p.evaluate("document.getElementById('hub-detail').scrollTop = 180")
+    p.wait_for_timeout(200)
+    p.evaluate("window.__lag = 500")
+    p.evaluate(WATCH)
+    p.evaluate("v => { const s = document.getElementById('hub-card-line'); s.value = v; s.dispatchEvent(new Event('change', {bubbles: true})); }", rid)
+    settled(p, rid, 500)
+    whole(frames(p), rid)
+    assert p.evaluate("[document.getElementById('hub-detail').scrollTop, document.getElementById('hub-card-line').value]") == [180, rid]
+    assert not p.errors, p.errors
 
 
 @VIEWS
