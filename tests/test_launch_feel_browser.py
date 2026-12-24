@@ -292,7 +292,11 @@ def test_when_the_place_is_not_used(app, env, monkeypatch, why):  # noqa: F811
     p = app("/#/board?sport=nba")
     row = deep(p)
     p.wait_for_function(f"{LEFT} && {LEFT}.row")
-    kept = later(close_app(p), 21 if why == "21 minutes" else 2, **({"row": ["nba|gone|1", row[1]], "card": "nba|gone|1"} if why == "line gone" else {}))
+    p.evaluate("window.dispatchEvent(new Event('pagehide'))")                # the app is left: the sport and the tab are kept too, without them no start comes back
+    assert p.evaluate("JSON.parse(localStorage.getItem('scout-app-place') || '{}').sport") == "nba"
+    kept = close_app(p)
+    good = later(json.loads(json.dumps(kept)), 2)
+    kept = later(kept, 21 if why == "21 minutes" else 2, **({"row": ["nba|gone|1", row[1]], "card": "nba|gone|1"} if why == "line gone" else {}))
     path, how = "/#/board", {}
     if why == "a shared line":
         path = "/?sport=nba&player=nba%3Aplayer%3Aespn%3Ab7&stat=points&period=full_game&book=underdog&line=20.5"
@@ -310,6 +314,35 @@ def test_when_the_place_is_not_used(app, env, monkeypatch, why):  # noqa: F811
     assert q.evaluate(ON) == ["hub-picks-section" if why == "a shortcut" else "hub-board-section", why == "a shared line" and q.evaluate(ON)[1]]
     if why in ("another member", "switched off"):
         assert not q.evaluate(LEFT) or q.evaluate(f"{LEFT}.m") != OWNER
+    q.context.close()
+    monkeypatch.delenv("SCOUT_LAUNCH_OFF", raising=False)                     # and with nothing against it the same phone comes back to the row
+    q = app(kept=good)
+    q.wait_for_function(f"{Y} > 100")
+    same(q, row)
+    assert not q.errors
+
+
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_the_row_is_back_when_the_whole_board_comes_seven_seconds_late(app, env, engine):  # noqa: F811
+    env.sports.boards["nba"] = big_nba_board(120)
+    p = app("/#/board?sport=nba", engine=engine)
+    p.evaluate("(() => { const r = [...document.querySelectorAll('#hub-rows>tr[data-record]')].filter(n => n.getClientRects().length), c = document.querySelector('#hub-center'); c.scrollTop += r[r.length - 5].getBoundingClientRect().top - 300; })()")
+    p.wait_for_timeout(1100)
+    row = p.evaluate(TOP_ROW)
+    p.evaluate("window.dispatchEvent(new Event('pagehide'))")
+    held, free = [], []
+
+    def late(route):
+        route.fallback() if free or "/board-first" in route.request.url else held.append(route)
+    q = app(kept=later(close_app(p), 2), engine=engine, setup=lambda p: p.route("**/api/upgrade/board**", late))
+    q.wait_for_timeout(7000)
+    assert held and q.locator(ROW).count()                                    # only the quick first page stands there
+    free.append(1)
+    for r in held:
+        r.fallback()
+    q.wait_for_function(f"{Y} > 100")
+    same(q, row)
+    assert not q.errors
 
 
 @pytest.mark.parametrize("yes", [True, False])
@@ -326,15 +359,43 @@ def test_sign_out_takes_the_place_with_it(app, env, yes):  # noqa: F811
 
 
 # ---------------------------------------------------------------- 3.3 one owner of the scroll
-def test_the_browser_leaves_the_place_of_the_board_to_us(app, env):  # noqa: F811
-    env.sports.boards["nba"] = big_nba_board(60)
-    p = app("/#/board?sport=nba", engine="chromium")
-    how = "getComputedStyle(document.querySelector('#hub-center')).overflowAnchor"
-    assert p.evaluate(how) == "none"
-    p.locator('.sc-v3-tabs [data-v3-nav="slips"]').click()
-    p.wait_for_function(f"{how} === 'auto'")
-    p.locator('.sc-v3-tabs [data-v3-nav="board"]').click()
-    p.wait_for_function(f"{how} === 'none'")
+HOLD_BY = {
+    "finger": "() => { const n = document.elementFromPoint(200, 300), e = new Event('touchstart', {bubbles: true, cancelable: true}); e.touches = e.targetTouches = e.changedTouches = [{identifier: 1, target: n, clientX: 200, clientY: 300}]; n.dispatchEvent(e); }",
+    "roll": "() => { const c = document.querySelector('#hub-center'); window.__iv = setInterval(() => { c.scrollTop += 1; window.__m++; }, 60); }",
+    "press": "() => {}",
+}
+WHERE = "id => { const r = [...document.querySelectorAll('#hub-rows>tr[data-record]')].find(n => n.dataset.record === id); return Math.round(r.getBoundingClientRect().top) + window.__m; }"
+
+
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+@pytest.mark.parametrize("how", list(HOLD_BY))
+def test_lines_that_leave_and_come_back_under_the_hand_do_not_move_the_row(app, env, engine, how):  # noqa: F811
+    """a finger down, a list that rolls, just after a press: our own hold() keeps still then, the browser's scroll anchoring holds the row"""
+    env.sports.boards["nba"] = big_nba_board(45)
+    b = Boards(clock=False)
+    p = app("/#/board?sport=nba", engine=engine, setup=b)
+    quiet(p, b, 1)
+    ids = p.evaluate(ROWS)
+    p.evaluate("id => { window.__m = 0; const c = document.querySelector('#hub-center'), r = [...document.querySelectorAll('#hub-rows>tr[data-record]')].find(n => n.dataset.record === id); c.scrollTop += r.getBoundingClientRect().top - 260; }", ids[25])
+    p.wait_for_timeout(1200)
+    was = p.evaluate(WHERE, ids[25])
+
+    def drop(doc):
+        keys = {r["player"]["key"] for r in doc["records"] if "|".join((r["sport"], r["offer"]["platform"], str(r["offer"]["offer_id"]))) in ids[:4]}
+        doc["records"] = [r for r in doc["records"] if r["player"]["key"] not in keys]
+    p.evaluate(HOLD_BY[how])
+    for change, first in ((drop, False), (None, True)):                       # four players above it leave, then they come back
+        b.change = change
+        nap(p, 90000)
+        for _ in range(120):
+            if how != "finger":
+                p.keyboard.press("Shift")                                     # the member has just pressed something, or moves the list
+            if (p.evaluate(ROWS)[0] == ids[0]) == first:
+                break
+            p.wait_for_timeout(50)
+        assert (p.evaluate(ROWS)[0] == ids[0]) == first
+        p.wait_for_timeout(300)
+        assert abs(p.evaluate(WHERE, ids[25]) - was) <= 3, (how, first, was, p.evaluate(WHERE, ids[25]))
     assert not p.errors
 
 
@@ -580,6 +641,26 @@ def test_the_offline_line_never_lies_on_a_number(app, env, w, h, theme):  # noqa
     p.context.set_offline(False)
     p.wait_for_function(f"!/^Offline/.test({LINE})")
     assert p.evaluate("getComputedStyle(document.querySelector('.af-room')).display") == "none" and not p.errors
+
+
+@pytest.mark.parametrize("path", ["/#/picks", "/#/books", "/#/tools"])
+def test_a_tap_on_the_offline_line_reaches_nothing_behind_it(app, path):
+    p = app(path, wait="#u-hub:not([hidden])")
+    p.wait_for_timeout(900)
+    p.context.set_offline(True)
+    p.wait_for_function(f"/^Offline/.test({LINE})")
+    p.wait_for_timeout(300)
+    clear(p, path)
+    assert not p.errors
+
+
+@pytest.mark.parametrize("w,h", [(402, 778), (320, 568)])
+def test_a_long_line_is_never_cut(app, env, w, h):  # noqa: F811
+    p = app("/#/board?sport=nba", w=w, h=h)
+    said = """t => { ScoutV3.offline = t; const s = document.querySelector('#hub-board-section'); s.hidden = true; s.hidden = false; return new Promise(ok => setTimeout(() => {
+      const n = document.querySelector('.af-off'), r = n.getBoundingClientRect(); ok([n.textContent, n.scrollWidth <= n.clientWidth + 1 && r.left >= 0 && r.right <= innerWidth]); }, 60)); }"""
+    assert p.evaluate(said, "College football, College basketball and 5 more: lines from 11:59 PM") == ["Some lines from 11:59 PM", True]
+    assert p.evaluate(said, "NBA lines from 11:59 PM") == ["NBA lines from 11:59 PM", True]
 
 
 # ---------------------------------------------------------------- 3.5 vibration tells the truth

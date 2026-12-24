@@ -98,10 +98,12 @@
     if (!line) {
       if (!t) return;
       room0 = D.createElement('div'); room0.className = 'af-room'; room0.setAttribute('aria-hidden', 'true'); D.body.appendChild(room0);
+      if (V._keepLive) V._keepLive(room0);                      /* the open hub makes what lies beside it inert: a tap on the room would reach the page behind it */
       line = D.createElement('div'); line.className = 'af-off'; line.setAttribute('aria-hidden', 'true'); D.body.appendChild(line);
     }
     if (line.textContent !== t) line.textContent = t;
     line.hidden = room0.hidden = !t;
+    if (t && line.scrollWidth > line.clientWidth + 1) line.textContent = t.replace(/^.* lines from /, 'Some lines from ');      /* more names than the phone is wide: the time stays readable */
     root.classList.toggle('af-says', !!t);                      /* a class, not html:has(...): one page-wide :has() makes Chromium restyle the whole page at every small change */
     clearInterval(tick); tick = 0;
     if (t) { low(); tick = setInterval(low, 500); }
@@ -260,11 +262,7 @@
   V.onHub(function () {
     var list = $('hub-center'), sec = $('hub-board-section'), rows = $('hub-rows'), seen = null, stood = 0, due = 0, acted = 0, finger = false, roll = false;
     if (!list || !sec || !rows || !W.MutationObserver) return;
-    /* one owner of the place: Safari 27 (and Chromium) moves the list back by itself too, and both together move it twice. Off only while the
-       board stands in the list and hold() does it (app-live.css); every other page keeps the browser's own */
-    function own() { list.toggleAttribute('data-af-hold', !sec.hidden); }
-    own();
-    new MutationObserver(own).observe(sec, {attributes: true, attributeFilter: ['hidden']});
+    /* the browser's own scroll anchoring stays on: it holds the row where hold() must not act (a finger down, a rolling list, just after a press) */
     function look() {
       clearTimeout(due); due = 0; seen = null;
       if (finger || sec.hidden || list.scrollTop < 40) return;

@@ -17,8 +17,6 @@ html[data-app-feel].af-says:not([data-af-kb]) #u-hub#u-hub:has(>#u-session) #hub
 html[data-app-feel].af-says #u-hub#u-hub .h-card-panel{bottom:calc(104px + env(safe-area-inset-bottom))}
 html[data-app-feel].af-says #u-hub#u-hub .h-pop{bottom:calc(104px + env(safe-area-inset-bottom))!important}
 }
-/* app-live.js hold() keeps the row being read in its place: the browser does not do it a second time */
-html[data-app-feel] #u-hub #hub-center[data-af-hold]{overflow-anchor:none}
 /* the keyboard is up: what lies under it can be scrolled into sight */
 html[data-app-feel][data-af-kb] #u-hub#u-hub #hub-center{padding-bottom:calc(var(--af-kb) + 16px)!important}
 html[data-app-feel][data-af-kb] body dialog.rx-sheet .rx-inner{padding-bottom:calc(var(--af-kb) + 16px)!important}
