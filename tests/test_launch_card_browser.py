@@ -352,6 +352,41 @@ def test_match_up_rows_are_the_board_cards_numbers_or_nothing(browser, env, monk
         c.close()
 
 
+# ------------------------------------------------------------------------------------------------ light theme
+PALE = """() => { const S = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
+  const P = c => { S.clearRect(0, 0, 1, 1); S.fillStyle = 'rgba(0,0,0,0)'; S.fillStyle = c; S.fillRect(0, 0, 1, 1); const d = S.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+  const mix = (a, b) => [0, 1, 2].map(i => a[i] * a[3] + b[i] * (1 - a[3])).concat(1);
+  const L = c => { const f = c.slice(0, 3).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * f[0] + .7152 * f[1] + .0722 * f[2]; };
+  const R = (a, b) => { a = L(a); b = L(b); return (Math.max(a, b) + .05) / (Math.min(a, b) + .05); };
+  const box = document.getElementById('hub-detail'), out = [], w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT); let n, seen = 0;
+  while (n = w.nextNode()) {
+    const e = n.parentElement, t = n.data.trim(), r = document.createRange(); r.selectNodeContents(n); const q = r.getBoundingClientRect(), s = getComputedStyle(e);
+    if (!t || e.closest('.v3p-match') || q.width < 2 || q.height < 2 || s.visibility === 'hidden') continue;         /* the match strip is a picture of two colours: measured on its pixels */
+    let op = 1; const ch = [];
+    for (let x = e; x; x = x.parentElement) { const c = getComputedStyle(x); op *= +c.opacity; if (c.clipPath.includes('inset(50') || c.clip.startsWith('rect(0')) op = 0;
+      ch.push([c.backgroundColor, c.backgroundImage.includes('gradient') ? c.backgroundImage.match(/(rgba?|color|oklab|oklch|hsl)\\([^()]*\\)|#[0-9a-f]{3,8}/gi) || [] : []]); }
+    if (op < .05) continue;
+    let bg = [[255, 255, 255, 1]];
+    for (const [c, st] of ch.reverse()) { const p = P(c); bg = bg.map(b => mix(p, b)); if (st.length) { const m = []; for (const b of bg) for (const g of st) m.push(mix(P(g), b)); bg = m.slice(0, 12); } }
+    const f = P(s.color); f[3] *= op; const m = Math.min(...bg.map(b => R(mix(f, b), b))); seen++;
+    if (m < 4.5 || parseFloat(s.fontSize) < 11) out.push([t.slice(0, 30), +m.toFixed(2), s.fontSize, e.className]);
+  }
+  return [seen, out]; }"""
+
+
+@pytest.mark.parametrize("sport", ["nba", "nfl", "cs2"])
+def test_every_word_of_the_light_card_can_be_read(browser, env, monkeypatch, sport):   # noqa: F811
+    c, p = open_fixture(browser, env, monkeypatch, PHONE402, "light", sport)
+    try:
+        for tab in p.evaluate("[...document.querySelectorAll('#hub-detail .v3p-tabs3 [data-v3p-tab]')].map(b => b.dataset.v3pTab)"):
+            p.evaluate("t => document.querySelector(`#hub-detail .v3p-tabs3 [data-v3p-tab=\"${t}\"]`).click()", tab)
+            p.wait_for_timeout(350)
+            seen, bad = p.evaluate(PALE)
+            assert seen > 15 and not bad, (tab, bad)
+    finally:
+        c.close()
+
+
 # ------------------------------------------------------------------------------------------------ the reason in one sentence (waits)
 def test_the_reason_is_one_sentence_of_the_cards_own_numbers(browser, env, monkeypatch):   # noqa: F811
     monkeypatch.setenv("SCOUT_LAUNCH_ON", "why")
