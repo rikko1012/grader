@@ -690,8 +690,17 @@
     });
     return Promise.race([go, dead]).then(function (x) { clearTimeout(timer); return x; }, function (e) { clearTimeout(timer); throw e; });
   }
-  /* one retry at most (a network error, a timeout or 502 / 503 / 504), after RETRY_WAIT_MS plus up to 700 ms of jitter, so tabs
-     do not retry in step; 401 / 404 / other answers are final. A source outage costs each tab two requests per feed per minute. */
+  /* one refusal alone never tells a member that the session ended: /auth/me is asked, as the board does (web/upgrade.js sessionCheck) */
+  var asked = null;
+  function member() {                                      /* six feeds refused at once ask once */
+    if (!asked) {
+      asked = attempt('/auth/me', {}).then(function (x) { return !!(x.status === 200 && x.doc && x.doc.member); }, function () { return false; });
+      asked.then(function () { setTimeout(function () { asked = null; }, 1000); });
+    }
+    return asked;
+  }
+  /* one retry at most (a network error, a timeout, 502 / 503 / 504, or a 401 while /auth/me still knows the member), after RETRY_WAIT_MS plus up to
+     700 ms of jitter, so tabs do not retry in step; 404 / other answers are final. A source outage costs each tab two requests per feed per minute. */
   function fetchFeed(url, f) {
     var n = 0;
     function again() {
@@ -701,6 +710,7 @@
     }
     function run() {
       return attempt(url, f).then(function (x) {
+        if (x.status === 401 && n < 1 && !f.cancelled) return member().then(function (yes) { return yes && !f.cancelled ? again() : x; });
         return (x.status === 502 || x.status === 503 || x.status === 504) && n < 1 && !f.cancelled ? again() : x;
       }, function (e) {
         if (f.cancelled || n >= 1) throw e;
