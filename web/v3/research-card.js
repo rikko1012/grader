@@ -13,7 +13,9 @@
  const row=(...items)=>'<tr><td>'+items.join('</td><td>')+'</td></tr>';
  const day=x=>{const d=typeof x==='string'&&x.length===10?new Date(x+'T12:00:00'):new Date(x);return x&&Number.isFinite(+d)?d.toLocaleDateString([],{month:'short',day:'numeric'}):'—';};
  const clock=x=>x&&n(Date.parse(x))?new Date(x).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):'—';
- const markets=(r,all,now)=>{
+ /* cardswitch-1223: the row keeps its order while the card is open: it put the picked prop first, so every tap moved every button */
+ const placed=new WeakMap(), SWITCH=document.documentElement.getAttribute('data-pg-switch')==='1';
+ const markets=(r,all,now,head)=>{
    const groups=new Map();
    for(const q of all){
      if(!(M.active(q,'over')||M.active(q,'under'))||q.event.id!==r.event.id||q.player.key!==r.player.key||r.sport!==q.sport)continue;
@@ -22,7 +24,10 @@
    if(groups.size<2)return '';
    const order=['A+','A','A-','B+','B','B-','C+','C','C-','D','F'];
    function rank(q){const i=order.indexOf(M.grade(q,q.scout?.side,now));return i>=0?i:100;}
-   const buttons=[...groups].sort(([a],[b])=>Number(b===M.lineKey(r))-Number(a===M.lineKey(r))).map(([k,rs])=>{
+   const place=SWITCH&&head?placed.get(head)||[]:[], where=k=>{const i=place.indexOf(k);return i<0?place.length:i;};
+   const row=[...groups].sort(([a],[b])=>where(a)-where(b)||(place.length?0:Number(b===M.lineKey(r))-Number(a===M.lineKey(r))));
+   if(SWITCH&&head)placed.set(head,row.map(x=>x[0]));
+   const buttons=row.map(([k,rs])=>{
      const here=k===M.lineKey(r);
      const same=x=>x.offer.platform===r.offer.platform;
      const ordered=rs.slice().sort((a,b)=>rank(a)-rank(b)||Number(same(b))-Number(same(a))||Number(M.kind(b)==='standard')-Number(M.kind(a)==='standard'));
@@ -243,7 +248,7 @@
    const header=head.__v3Card, offers=arr(header.offers);
    let news='', matches='', links='';
    if(!r.player?.key||!r.event?.id||header.doc!==doc)return {};
-   try{links=markets(r,arr(header.markets),header.now?.()??Date.now());}catch{}
+   try{links=markets(r,arr(header.markets),header.now?.()??Date.now(),head);}catch{}
    try{matches=matchup(r,research,header.now?.()??Date.now());}catch{}
    try{const extra=V.matchFocus?.({r,doc,head,header,research});if(extra)matches='<div class="rx-detail">'+extra+'</div>'+matches;}catch{}
    try{news=V.lineReplay?.({r,doc,head,header,side,offers,sample,local:rows=>replay(r,side,rows,sample)}) ?? replay(r,side,offers,sample);}catch{}

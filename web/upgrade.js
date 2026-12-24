@@ -139,6 +139,7 @@
      /auth/me once (single-flight, at most once a minute, never on a timer). When it says this browser is no longer a member, every
      later API call stops here (no request, so no polling goes on) and one banner says what happened, with a Whop sign-in link that
      returns to this exact page (/auth/login?next=, checked by the server). The slip stays saved (account copy + this browser). */
+  const IN_APP = document.documentElement.hasAttribute("data-app-feel");                /* applike-1223: the installed app never speaks of a page or a browser */
   const SESSION = { ended: null, busy: null, at: 0 };
   function accountChanged() {
     if (!SESSION.changed) {
@@ -151,7 +152,8 @@
       notice.setAttribute("aria-labelledby", "u-account-title");
       notice.style.cssText = "position:fixed;inset:0;margin:0;border:0;width:100%;height:100%;max-width:none;max-height:none;padding:24px;background:#101520;color:#e8edf4;z-index:2147483647";
       notice.innerHTML = '<div style="max-width:420px;margin:20vh auto"><h2 id="u-account-title">Your account changed</h2>' +
-        '<p>Reload this page to see the account signed in now.</p><button type="button" style="min-height:44px;padding:8px 16px">Reload page</button></div>';
+        (IN_APP ? '<p>Continue with the account signed in now.</p><button type="button" style="min-height:44px;padding:8px 16px">Continue</button></div>'
+          : '<p>Reload this page to see the account signed in now.</p><button type="button" style="min-height:44px;padding:8px 16px">Reload page</button></div>');
       notice.addEventListener("cancel", e => e.preventDefault());
       notice.querySelector("button").addEventListener("click", () => location.reload());
       document.body.append(notice);
@@ -208,9 +210,9 @@
     box.id = "u-session"; box.className = "u-session"; box.setAttribute("role", "alert");
     const go = esc(signInHref());
     box.innerHTML = s.signedIn
-      ? `<p><b>Your Whop membership no longer includes Grader.</b> Renew it on Whop, then press Check again to come back to this page. Your slip is kept on this browser.</p>` +
+      ? `<p><b>Your Whop membership no longer includes Grader.</b> Renew it on Whop, then press Check again to come back${IN_APP ? "" : " to this page"}. Your slip is kept on this ${IN_APP ? "phone" : "browser"}.</p>` +
         `<div class="u-session-act">${s.upgrade ? `<a class="u-session-go" href="${esc(s.upgrade)}">Renew on Whop</a>` : ""}<a href="${go}">Check again</a></div>`
-      : `<p><b>Your sign-in has ended.</b> Sign in with Whop to come back to this page. Your slip is kept on this browser.</p>` +
+      : `<p><b>Your sign-in has ended.</b> Sign in with Whop to come back${IN_APP ? "" : " to this page"}. Your slip is kept on this ${IN_APP ? "phone" : "browser"}.</p>` +
         `<div class="u-session-act"><a class="u-session-go" href="${go}">Sign in with Whop</a></div>`;
     if (!document.documentElement.dataset.uiV3) box.style.cssText = "position:fixed;z-index:1000;left:12px;right:12px;top:12px;max-width:560px;margin:0 auto;padding:14px 16px;border-radius:12px;background:#141925;color:#f4f6fb;box-shadow:0 8px 30px rgba(0,0,0,.4)";
     /* qol-1223: the way back is the page the member is on when the link is pressed, not the one the notice came up on */
@@ -773,7 +775,7 @@
       }
       /* bm-1: an answer that is not this build's is never shown as if it were */
       if (opts.mode && doc.mode?.id !== opts.mode && picked.length) { stopped = "That build is not available right now."; break; }
-      if (opts.mode && doc.mode?.id !== opts.mode) throw new Error("That build is not available right now, so nothing was built. Refresh the page or choose another build.");
+      if (opts.mode && doc.mode?.id !== opts.mode) throw new Error("That build is not available right now, so nothing was built. " + (IN_APP ? "Choose another build." : "Refresh the page or choose another build."));
       last = doc; let failed = false;
       for (const s of doc.slips || []) {
         if (picked.length >= count) break;
@@ -1733,6 +1735,12 @@
     const had = R.lines[k], age = had && Date.now() - had.at;
     return had && age >= 0 && age < 15000 && researchKey(had.doc.record) === k ? had.doc : null;
   }
+  /* cardswitch-1223: the open player's other props are read ahead. The same revision and forecast is the same document, so it is shown
+     at once for ten minutes; the hub reads it again quietly when it is older than a minute. */
+  function keptResearch(rec) {
+    const k = researchKey(rec), had = R.lines[k];
+    return had && Date.now() - had.at < 600000 && researchKey(had.doc.record) === k ? had : null;
+  }
   function researchShared(rec) {
     const k = researchKey(rec), doc = cachedResearch(rec, k);
     if (doc) return Promise.resolve(doc);
@@ -2337,7 +2345,7 @@
     let last = 0;
     try { last = Number(sessionStorage.getItem("scout.boot.reload")) || 0; sessionStorage.setItem("scout.boot.reload", String(Date.now())); } catch (e) { last = Date.now(); }
     if (navigator.onLine !== false && Date.now() - last > 60000) { location.reload(); return true; }
-    bootCover("The app did not load.", "Reload", () => location.reload());
+    bootCover("The app did not load.", IN_APP ? "Try again" : "Reload", () => location.reload());
     addEventListener("online", () => location.reload(), { once: true });
     return true;
   }
@@ -2373,7 +2381,7 @@
       }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
       HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        research, researchDoc, cachedResearch, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, layerLeg, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        research, researchDoc, cachedResearch, keptResearch, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, layerLeg, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     // Let the hub claim its routes first. The classic summary can then load

@@ -2,7 +2,8 @@
    (ui_v3.APP_MARK: the iPhone app, or a page opened from the home screen). It reads what the page shows and presses the page's own
    controls; it changes no number.
      1. the last sport, app and tab are kept on this phone (app-open.js brings them back)
-     2. without a connection the last board stays on screen, the header says since when, and it is read again when the connection is back
+     2. without a connection the last board stays on screen, one short line above the bottom bar says since when, and it is read again when
+        the connection is back
      3. back from the background after more than a minute: fresh lines, and the row being read stays where it is
      4. the keyboard never covers the field it types into
    The first frame (app-first.html, only in the iPhone app's own page) goes when this file, the last of the bundle, has run. */
@@ -71,35 +72,82 @@
   /* Only a board read the network lost, twice, with no answer to one small question either, counts, or the phone itself saying so: a
      server that answers, whatever it says, is handled by the page as on the site. The page asks for a board with the mark of the copy it holds (If-None-Match); without a
      connection that copy is still the last one there is, so the answer is "not changed" and nothing on screen goes away.
+     That holds for four minutes after a sport's last real answer (HOLD, the page's own BOARD_HOLD). From then on the page hears what really
+     happened: its own rule takes over, no line of that sport can be added any more, and the rows go if it lasts.
      A slow server is no lost connection. The page stops a read by itself after 15 s: that one is not asked again and nobody is told
-     "No connection"; the lines stay, the header says from when they are once that is some minutes ago, and the page asks at its own next
-     time. This file adds no question to a server that is behind: one more after a lost answer (twice: not again until that board has come),
+     "No connection"; the line above the bottom bar says from when the lines are once that is some minutes ago (on All it names the sport), and the page
+     asks at its own next time. Neither is a server that says something, whatever it is: during a release the proxy answers in its place. This file adds no question to a server that is behind: one more after a lost answer (twice: not again until that board has come),
      one after "Connected again", later each time no board came of it (tries), and none while the last board was slow (slow). */
-  var ask = W.fetch, off = 0, good = D.querySelector('#hub-rows [data-record]') ? Date.now() : 0, asked = {}, next = 0, gap = 0, voice = null, twice = {}, tries = 0, slow = 0, pause = 0, old = 0;
+  var ask = W.fetch, off = 0, born = D.querySelector('#hub-rows [data-record]') ? Date.now() : 0, last = {}, behind = {}, gone = {}, HOLD = 240000, asked = {}, next = 0, gap = 0, voice = null, twice = {}, tries = 0, slow = 0, pause = 0, old = 0;
   var BOARD = /^\/api\/upgrade\/board(?:\?(?:.*&)?sport=([a-z0-9]+)|\?|$)/;
   function wait(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
   /* what the proxy says in place of a server that is not there is no answer either (the server's own words are always JSON) */
   function real(p) { return p.then(function (r) { if (r.status > 501 && !/json/.test(r.headers.get('Content-Type') || '')) throw r; return r; }); }
   function say(t) {
     if (!voice) { voice = D.createElement('div'); voice.className = 'af-say'; voice.setAttribute('role', 'status'); D.body.appendChild(voice); }
-    voice.classList.toggle('is-off', !!off);
     voice.textContent = t;
   }
-  function head(t) { if (V.offline === t || !V.offline && !t) return; V.offline = t; if (V.paintHead) V.paintHead(); }
+  /* what is seen of it: one line above the bottom bar, there only while there is something to say (app-live.css). The time belongs to the
+     lines of the board: every other page says "Offline" alone, and a slow board says nothing there. The voice has read it out already. */
+  var line = null;
+  function paint() {
+    var sec = $('hub-board-section'), lines = !!sec && !sec.hidden, t = V.offline || '';
+    if (!lines) t = /^Offline/.test(t) ? 'Offline' : '';
+    if (!line) {
+      if (!t) return;
+      line = D.createElement('div'); line.className = 'af-off'; line.setAttribute('aria-hidden', 'true'); D.body.appendChild(line);
+    }
+    if (line.textContent !== t) line.textContent = t;
+    line.hidden = !t;
+    clearInterval(eye); eye = 0;
+    if (t) { low(); eye = setInterval(low, 500); }
+  }
+  /* it stands on whatever stands at the bottom right now: the bottom bar, the Generate bar of Slips once it is reached, the card's own bar */
+  var eye = 0;
+  function low() {
+    if (D.hidden) return;
+    var bar = D.querySelector('.sc-v3-tabs'), top = bar && bar.getClientRects().length ? bar.getBoundingClientRect().top : W.innerHeight;
+    [].forEach.call(D.querySelectorAll('#hub-studio-section .sb-rail,#hub-detail>.v3p-dock:not(.is-view),.u-tray-btn'), function (n) {
+      var r = n.getBoundingClientRect();
+      if (r.height && r.bottom > top - 40 && r.top < top) top = r.top;
+    });
+    var up = Math.round(W.innerHeight - top + 8) + 'px';
+    if (root.style.getPropertyValue('--af-low') !== up) root.style.setProperty('--af-low', up);
+  }
+  function head(t) { if (V.offline === t || !V.offline && !t) return; V.offline = t; paint(); }
+  V.onHub(function () { var sec = $('hub-board-section'); if (sec && W.MutationObserver) new MutationObserver(paint).observe(sec, {attributes: true, attributeFilter: ['hidden']}); });
   function clock(t) { return new Date(t).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}); }
-  /* the server is behind: once the lines on screen are three minutes old the header says from when they are */
+  /* each sport has a time of its own: last = its last real answer, behind = a read since then did not come, gone = the page has dropped its
+     lines (it asks without the mark of a copy) */
+  function age(k) { return last[k] || born; }
+  function shown() {
+    var on = pressed('#hub-sports [data-id][aria-pressed="true"]', 'data-id');
+    return on && on !== 'all' ? [on] : [].map.call(D.querySelectorAll('#hub-sports [data-id]'), function (n) { return n.getAttribute('data-id'); }).filter(function (k) { return k !== 'all'; });
+  }
+  function oldest(l) { return l.reduce(function (t, k) { var a = gone[k] ? 0 : age(k); return a && (!t || a < t) ? a : t; }, 0); }
+  function called(k) { var n = D.querySelector('#hub-sports [data-id="' + k + '"]'); return n && n.firstChild ? n.firstChild.textContent.trim() : ''; }
+  /* the server is behind: once the lines on screen are three minutes old it is said from when they are */
   function aged() {
     clearTimeout(old);
-    if (off || !good || !slow) return;
-    var left = good + 180000 - Date.now();
-    if (left > 0) old = setTimeout(aged, left);
-    else if (D.querySelector('#hub-rows [data-record]')) head('Lines from ' + clock(good));      /* (a sport whose lines never came has none to date) */
+    var l = shown(), now = Date.now(), wait = 0, late = [];
+    if (off) { var t = oldest(l); head('Offline' + (t ? ' \u00b7 from ' + clock(t) : '')); return; }
+    l.forEach(function (k) {
+      if (!behind[k] || gone[k] || !age(k)) return;
+      var left = age(k) + 180000 - now;
+      if (left > 0) wait = wait ? Math.min(wait, left) : left;
+      else late.push(k);
+    });
+    if (wait) old = setTimeout(aged, wait);
+    if (!late.length || !D.querySelector('#hub-rows [data-record]')) return head('');      /* (a sport whose lines never came has none to date) */
+    var who = late.length === l.length ? [] : late.map(called).filter(Boolean), more = who.length - 2;
+    head((who.length ? (more > 0 ? who.slice(0, 2).join(', ') + ' and ' + more + ' more: lines' : who.join(' and ') + ' lines') : 'Lines') + ' from ' + clock(oldest(late)));
   }
+  V.onHub(function () { var row = $('hub-sports'); if (row && W.MutationObserver) new MutationObserver(aged).observe(row, {childList: true}); });
   function up(board) {
-    if (board) { good = Date.now(); clearTimeout(old); if (!off) head(''); }
+    if (board && !off) aged();
     /* the phone has just said it has no network: an answer that was still on its way is no connection */
     if (!off || navigator.onLine === false && Date.now() - off < 5000) return;
-    off = 0; clearTimeout(next); head('');
+    off = 0; clearTimeout(next); aged();
     say('Connected again.');
     if (board) return;
     /* something answers, maybe not a board yet, and every phone that was cut off hears it at the same moment: each waits a little of its
@@ -116,56 +164,65 @@
   function down() {
     if (off) return;
     off = Date.now(); gap = Math.min(8000 * Math.pow(3, tries), 60000);
-    var at = good ? clock(good) : '';
-    head('Offline' + (at ? ' \u00b7 from ' + at : ''));
+    var t = oldest(shown()), at = t ? clock(t) : '';
+    aged();
     say('No connection.' + (at ? ' The lines on screen are from ' + at + '.' : ''));
     knock();
   }
-  /* the phone has a network but the server was out of reach: one small question, less and less often, until it answers */
+  /* the phone has a network but the server was out of reach: one small question, less and less often, until something answers */
   function knock() {
     clearTimeout(next);
     next = setTimeout(function () {
       if (!off) return;
       if (D.hidden || navigator.onLine === false) { knock(); return; }
-      real(ask.call(W, '/site.webmanifest', {cache: 'no-store'})).then(function () { up(); }, function () { gap = Math.min(gap * 1.5, 45000); knock(); });
+      ask.call(W, '/site.webmanifest', {cache: 'no-store'}).then(function () { up(); }, function () { gap = Math.min(gap * 1.5, 45000); knock(); });
     }, gap + Math.random() * 2000);
   }
   W.fetch = function (url, how) {
     var p = ask.apply(W, arguments), path = typeof url === 'string' ? url.replace(location.origin, '') : '';
     if (path.charAt(0) !== '/' || path.charAt(1) === '/') return p;
     var board = BOARD.exec(path), key = board && (board[1] || 'cs2'), from = Date.now(), page = how && how.signal;
-    if (board) asked[key] = from;
+    if (board) { asked[key] = from; if (last[key] && !(how && how.headers && how.headers['If-None-Match'])) gone[key] = true; }
     function ok(r) {
       var came = !!board && (r.ok || r.status === 304);       /* the server's own "no" is an answer, but no board */
-      if (came) { twice[key] = false; tries = 0; slow = Date.now() - from > 8000 ? Date.now() : 0; }
+      if (came) { twice[key] = behind[key] = gone[key] = false; last[key] = Date.now(); tries = 0; slow = Date.now() - from > 8000 ? Date.now() : 0; }
       up(came);
       return r;
     }
     /* (the page gives a read 15 s: one that ends much later was cut off by a phone that slept, and says nothing about the server) */
-    function late() { if (Date.now() - from < 30000) { slow = Date.now(); aged(); } }
+    function late() { if (Date.now() - from < 30000) { slow = Date.now(); behind[key] = true; aged(); } }
     /* the page itself has stopped waiting: slow, not lost */
     function stopped() { if (!page || !page.aborted) return false; late(); return true; }
-    if (!board || !how || !how.headers || !how.headers['If-None-Match']) { real(p).then(ok, function () { if (board) stopped(); }); return p; }
-    function same() { return new Response(null, {status: 304}); }
-    /* one small question tells whether the server is there. It answers: only the boards do not come, it is behind and not gone */
-    function lost() {
-      if (off || navigator.onLine === false) { down(); return same(); }
-      return Promise.race([real(ask.call(W, '/site.webmanifest', {cache: 'no-store'})), wait(8000).then(function () { throw 0; })]).then(late, down).then(same);
+    /* words that are not the server's own came all the same: the phone has its connection, the server is behind */
+    function proxy() { if (off) up(); if (board) late(); }
+    if (!board || !how || !how.headers || !how.headers['If-None-Match']) { real(p).then(ok, function (e) { if (e instanceof Response) proxy(); else if (board) stopped(); }); return p; }
+    /* "not changed" while the last real answer is young; after that the page gets what really came of its question (e) */
+    function same(e) {
+      if (!age(key)) last[key] = from;
+      if (Date.now() - age(key) < HOLD) return new Response(null, {status: 304});
+      if (e instanceof Response) return e;
+      throw e || new TypeError('No answer');
+    }
+    /* one small question tells whether the server is there. Anything answers: only the boards do not come, it is behind and not gone */
+    function lost(e) {
+      if (off || navigator.onLine === false) { down(); return same(e); }
+      return Promise.race([ask.call(W, '/site.webmanifest', {cache: 'no-store'}), wait(8000).then(function () { throw 0; })]).then(late, down).then(function () { return same(e); });
     }
     return real(off ? Promise.race([p, wait(4000).then(function () { throw 0; })]) : p).then(ok, function (e) {
-      if (stopped()) return same();
-      if (off || navigator.onLine === false || e instanceof Response || twice[key]) return lost();
+      if (stopped()) return same(e);
+      if (e instanceof Response) { proxy(); return same(e); }
+      if (off || navigator.onLine === false || twice[key]) return lost(e);
       /* one lost answer is no lost connection (a phone that wakes up loses what was under way): once more, then it is */
       twice[key] = true;
       return wait(1200).then(function () {
-        if (stopped()) return same();
+        if (stopped()) return same(e);
         var stop = new AbortController(), t = setTimeout(function () { stop.abort(); }, 8000);
         if (page) page.addEventListener('abort', function () { stop.abort(); }, {once: true});
-        return real(ask.call(W, url, Object.assign({}, how, {signal: stop.signal}))).then(function (r) { clearTimeout(t); return ok(r); }, function () { if (!stop.signal.aborted) return lost(); late(); return same(); });
+        return real(ask.call(W, url, Object.assign({}, how, {signal: stop.signal}))).then(function (r) { clearTimeout(t); return ok(r); }, function (x) { if (x instanceof Response) { proxy(); return same(x); } if (!stop.signal.aborted) return lost(x); late(); return same(x); });
       });
     });
   };
-  D.addEventListener('scout-board-committed', function (e) { if (!off && !slow && e.detail && e.detail.records) good = Date.now(); });      /* the page's first read is under way before this file */
+  D.addEventListener('scout-board-committed', function (e) { var d = e.detail; if (d && d.records && !last[d.sport]) last[d.sport] = Date.now(); });      /* the page's first read is under way before this file */
   W.addEventListener('offline', down);
   W.addEventListener('online', function () { if (off) up(); });
   if (navigator.onLine === false) down();

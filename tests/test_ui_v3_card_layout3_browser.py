@@ -71,7 +71,9 @@ def tab3(p, name):
 
 def doc_of(p):
     """the line doc the card is drawn from, re-read from the same URL (the server answers from its snapshot)"""
-    return p.evaluate("""(async () => { const u = performance.getEntriesByType('resource').map(e => e.name).filter(n => n.includes('/api/upgrade/line?')).pop();
+    return p.evaluate("""(async () => { const id = document.getElementById('hub-detail').dataset.id || '';   /* the open card's own read: its nearest props are read ahead after it */
+      const all = performance.getEntriesByType('resource').map(e => e.name).filter(n => n.includes('/api/upgrade/line?'));
+      const u = all.filter(n => id.includes(new URL(n).searchParams.get('id'))).pop() || all[0];
       return u ? await (await fetch(u)).json() : null; })()""")
 
 

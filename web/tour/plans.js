@@ -1,13 +1,13 @@
-/* The tour's last step: the plan is picked on the same line the calls were made on. On the site one button goes to the Whop checkout;
+/* The tour's last step: the plan is picked on the same line the calls were made on. On the site one button goes to our pay page (or to Whop);
    in the app app.js puts its own buttons under it. */
 const Last = (() => {
   'use strict';
   let T;
   const plan = () => T.D.plans.find(p => p.key === T.S.plan) || T.D.plans[0];
   const per = p => p.text.replace(p.price, '').trim();     // "a month", in the registry's own words
-  function checkout(p) {                                   // the ad's own utm tags go on to the checkout, nothing else does
+  function checkout(p, to = p.url) {                       // Whop's own page, or `to`. The ad's own utm tags go on to it, nothing else does
     const tags = new URLSearchParams([...new URLSearchParams(location.search)].filter(([k]) => /^utm_(source|medium|campaign|term|content)$/.test(k))).toString();
-    return tags ? p.url + (p.url.includes('?') ? '&' : '?') + tags : p.url;
+    return tags ? to + (to.includes('?') ? '&' : '?') + tags : to;
   }
   const tag = () => T.setKnob('', plan().text);
   return {
@@ -36,7 +36,7 @@ const Last = (() => {
     },
     dock() {
       const p = plan();
-      T.foot({cta: 'Join for ' + p.text, href: checkout(p),
+      T.foot({cta: 'Join for ' + p.text, href: checkout(p, p.pay || p.url),
         fine: '<p class="fine">' + T.esc(p.terms) + ' Checkout on Whop (1Time Esports).<br><a href="/privacy">Privacy</a> <a href="/terms">Terms</a> <a href="/contact">Support</a></p>'});
     },
     acts: {

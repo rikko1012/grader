@@ -660,7 +660,7 @@
     S.push({id: 'sports', h: 'Sports covered', show: names.length > 0,
       html: '<p>Your board covers ' + esc(list(names)) + '. A sport appears on the board when it has open lines for the apps you selected.</p>'});
     S.push({id: 'board', h: 'Board', show: true, html: dl([
-      ['Sport tabs', 'Choose a sport or select All to see the active boards together.' + (rx ? ' Open the sport count for the full list of sports and esports.' : '')],
+      ['Sport tabs', 'Choose a sport or select All to see the active boards together.' + (rx ? ' Open the sport count for the full list of sports and esports.' + (window.GraderMySports ? ' Choose my sports in that list puts yours first, in your order.' : '') : '')],
       ['Search', 'Find a player, team or game. The magnifier in the header jumps straight to it.'],
       ['App buttons', 'Show the lines of one app (PP is PrizePicks, UD is Underdog), with how many lines it has on this board.'],
       extras.length ? ['Other apps and books', 'Your board also has ' + list(extras.map(function (b) { return String(b.label); })) + '. Each has its own button with its own lines.' +
@@ -702,7 +702,7 @@
       ['Refine', 'Narrows the view with filters and ranges. Results use the exact line on Grader\u2019s side.'],
       viewBuild ? ['Build from view', 'Runs Auto-build on the lines in the view.'] : null,
       ['Copy link', 'The link button copies a link that reopens this view on any signed-in device.'],
-      window.ScoutUpdates ? ['Since you last looked', 'Above the board: what changed since your previous visit in this browser. New A grades, new lines for starred players, grade changes, and moved lines on your tracked picks and watchlist. Open a row for the latest line.'] : null
+      window.ScoutUpdates ? ['Since you last looked', 'Above the board: what changed since your previous visit' + (D.documentElement.hasAttribute('data-app-feel') ? '' : ' in this browser') + '. New A grades, new lines for starred players, grade changes, and moved lines on your tracked picks and watchlist. Open a row for the latest line.'] : null
     ])});
     S.push({id: 'grades', h: 'Grades, chances, units and Lean', show: true, html: dl([
       ['Grader chance', 'The model\u2019s estimate of the chance Grader\u2019s side comes in at this line. It is labelled Model estimate.'],

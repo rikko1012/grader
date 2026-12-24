@@ -91,8 +91,7 @@ def test_nba_leg_adds_from_the_board_and_passes_the_slip_check(ctx, env):
     assert "Research grade" not in leg["shown_label"]
 
 
-def test_auto_build_includes_nba_and_nfl_legs_when_ticked(ctx, env, monkeypatch):
-    monkeypatch.setenv("SCOUT_GEN_ALL_SPORTS", "0")          # gen-1 offers standard lines only; Any lines is the page with the switch off
+def test_auto_build_includes_nba_and_nfl_legs_when_ticked(ctx, env):
     p = open_page(ctx, env, '/#/slips?tab=build', DESK)
     p.wait_for_selector('#hub-generate')
     assert p.locator('#hub-generation-research').count() == 0                     # no opt-in: released letters are in
@@ -101,7 +100,7 @@ def test_auto_build_includes_nba_and_nfl_legs_when_ticked(ctx, env, monkeypatch)
     p.locator('#hub-generation-type').select_option('power')
     p.locator('#hub-generation-count').select_option('2')
     p.locator('#hub-generation-slips').select_option('8')
-    p.locator('#hub-generation-lines').select_option('all')
+    assert p.locator('#hub-generation-lines').input_value() == 'standard'          # gen-1: standard lines only
     p.locator('#hub-generate').click()
     p.wait_for_function(r"document.querySelector('#hub-generated .h-generated-card li') || /\w/.test(document.querySelector('#hub-generation-status').textContent) && !document.querySelector('#hub-generate').disabled", timeout=30000)
     legs = p.locator('#hub-generated .h-generated-card li')

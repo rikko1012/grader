@@ -1783,6 +1783,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({"ui_tokens": True} if os.getenv('SCOUT_UI_TOKENS', '').strip() == '1' else {}),
                                      **({"genie": True} if os.environ.get("SCOUT_GENIE") == "1" else {}),
                                      **({"qol": True} if __import__("ui_v3").qol_on() else {}),   # qol-1223: rollback SCOUT_QOL_1223=0
+                                     **({"my_sports": True} if __import__("ui_v3").my_sports_on() else {}), **({"my_sports_ask": True} if __import__("ui_v3").my_sports_ask_on() else {}),   # my-sports-1223: rollback SCOUT_MY_SPORTS=0
                                      **({"tour": True} if _tour_on() else {}),   # tour-1220: absent when SCOUT_TOUR=0, so /me is as before
                                      **({"slip_rules": sq.page_rules()} if sq.quality_v2_on() else {}),   # V2: "Build around this" follows the server's cut
                                      **({"ga_guards": True} if ga_client_guard_on() else {}),   # ga-guards-1221: rollback SCOUT_GA_CLIENT_GUARD=0
@@ -3747,6 +3748,7 @@ def _stages(o, stages, _filtered_by_book, before_ev, legs, ev):
     return out
 
 
+LEAN_NOTE = "Too few of Grader's first-choice picks fit this build right now, so it also uses Leans."
 RESERVE_NOTE = "Too few of Grader's first-choice picks fit this build right now, so it also uses C letters or picks with a closer sportsbook price."
 
 
@@ -4011,7 +4013,7 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
                 before_ev += len(spare)
                 stages = _with_reserve(stages, spare)
                 for s in b["slips"]:
-                    s["why"] = f'{s["why"]} {RESERVE_NOTE}'
+                    s["why"] = f'{s["why"]} {LEAN_NOTE if any(l.get("fill") in ("over", "near") for l in s["legs"]) else RESERVE_NOTE}'
     if len(b["slips"]) < o["count"] and ev_doc is None and not b.get("blocked") and any(s in NEW_SPORTS for s in o["sports"]):
         # gen-1: a newer sport with too few picks of B or better fills up step by step (gen_sports.steps); a step that makes no more
         # slips is not used

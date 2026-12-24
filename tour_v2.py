@@ -87,7 +87,7 @@ def _plans_payload():
     """The plans on sale, in the registry's own words (plans.py): never a price Whop does not show."""
     rows = [p for p in plans.visible() if p.key in plans.DEFAULT_SHOWN] or [plans.get(k) for k in plans.DEFAULT_SHOWN]
     return [{"key": p.key, "label": p.label, "price": plans.money(p.price_cents), "text": plans.price_text(p), "terms": plans.terms(p),
-             "url": plans.checkout(p.key)} for p in rows]
+             "url": plans.checkout(p.key), "pay": plans.pay_url(p.key)} for p in rows]
 
 
 def _keep(row, keys):

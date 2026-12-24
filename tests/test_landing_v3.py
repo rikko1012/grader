@@ -594,8 +594,8 @@ def test_links_go_to_the_monthly_and_weekly_checkouts(srv, monkeypatch):
     assert sorted(t for _h, t in btns) == sorted(["Join"] + ["Join Prop Grader"] * 5)
     assert re.findall(r'<a class="btn ss-cta" href="([^"]+)">Join Prop Grader</a>', s) == [join]   # the Slip pill (>=768)
     whop = re.findall(r'href="(https://whop\.com/[^"]+)"', s)
-    yearly = "https://whop.com/checkout/plan_G9ohvBxAxCheT"
-    assert set(whop) == {join, week, yearly} and whop.count(week) == 1 and whop.count(yearly) == 1
+    yearly = "/pay?plan=yearly"                                          # the two with a link of their own (JOIN, WEEK) keep it, the third leads to our pay page
+    assert set(whop) == {join, week} and whop.count(week) == 1 and s.count('href="' + yearly + '"') == 1
     grid = block(s, '<div class="plans" id="plans">')
     assert re.findall(r'<a class="pk-c(?: ft)?" href="([^"]+)">', grid) == [week, join, yearly]          # registry order
     assert re.findall(r'<a class="pk-c ft" href="([^"]+)">', grid) == [join]                          # Monthly marked
@@ -613,6 +613,8 @@ def test_links_go_to_the_monthly_and_weekly_checkouts(srv, monkeypatch):
 def test_monthly_and_weekly_urls_default_to_the_verified_plans(monkeypatch):
     for k in ("LANDING_TRIAL_URL", "LANDING_WEEKLY_URL", "LANDING_MONTHLY_URL", "LANDING_JOIN_URL"):
         monkeypatch.delenv(k, raising=False)
+    assert (server.landing_monthly_url(), server.landing_weekly_url(), server.landing_join_url()) == ("/pay?plan=monthly", "/pay?plan=weekly", "/pay?plan=monthly")
+    monkeypatch.setenv("SCOUT_PAY_LINKS", "0")
     assert server.landing_monthly_url() == "https://whop.com/checkout/plan_8d2GVuU7671mD"
     assert server.landing_weekly_url() == "https://whop.com/checkout/plan_4zOzRl7roBDFf"
     assert server.landing_join_url() == "https://whop.com/checkout/plan_8d2GVuU7671mD"
