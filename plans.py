@@ -19,7 +19,8 @@ Switches, read per call (no deploy needed):
   SCOUT_PAY_LINKS=0            every plan button leads straight to Whop's own checkout again (owner 2026-12-23, "Make our life easier": unset, the
                                Weekly, Monthly and Yearly buttons lead to our pay page, /pay?plan=<key>, which holds Whop's form and keeps the
                                Whop link under it). SCOUT_PAY=0 (no pay page) does the same. A plan with an override above keeps that very link:
-                               it can carry an affiliate or promo code, which only Whop's own page reads.
+                               it can carry an affiliate or promo code, which only Whop's own page reads. Whoever an affiliate or whop.com itself sent to us
+                               goes through /pay to Whop's page as well (referral.py).
   LANDING_TRIAL_URL            kept as config but unused while the trial is not offered: it changes the trial card's link only,
                                and that card shows only when PLANS_SHOW names 'trial'. No landing button reads it.
 

@@ -29,7 +29,7 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import html as htmllib
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 import time
 from datetime import datetime, timedelta, timezone
@@ -66,6 +66,7 @@ import line_chance
 import perf_shadow
 import whop_auth
 import plans                    # membership plans shown on the site (display only; access stays whop_auth)
+import referral                 # who sent a buyer: Whop's own page keeps an affiliate's credit (display and links only)
 import reviews                  # member reviews (/reviews): its own SQLite file + photo store; never grades
 import ui_v3                    # v3 interface, SCOUT_UI_V3 / owner preview only (web/UI_V3.md); display only, off = nothing changes
 import landing_media            # home-hero-1222: the public pages' recording of the app, with byte ranges
@@ -6111,6 +6112,9 @@ class Handler(BaseHTTPRequestHandler):
         renew, self._renew = getattr(self, "_renew", None), None
         if renew and self._may_renew(renew, cache):    # Whop just confirmed access: the cookie carries that check (B3)
             self.send_header("Set-Cookie", whop_auth.set_cookie(*renew))
+        if code in (200, 304):                         # a partner's link, or a page on whop.com, brought them here: /pay will ask (referral.py)
+            for c in referral.on_page(self, ctype, cache):
+                self.send_header("Set-Cookie", c)
         self.end_headers()
         if code != 304 and not getattr(self, "_head", False):   # HEAD (qa-1210 tools-14, every page): the same headers, no body
             self.wfile.write(data)
@@ -6461,6 +6465,9 @@ class Handler(BaseHTTPRequestHandler):
                 if canonical:
                     if target:
                         canonical += "?next=" + quote(q["next"] if q.get("next") in reviews.NEXT_PAGES else target, safe="")
+                    sent_by = referral.tags(referral.of(self, q))      # a cookie of ours stays on its own address, so it goes along in this one
+                    if sent_by:
+                        canonical += ("&" if target else "?") + urlencode(sent_by)
                     note = whop_auth.find_on() and seo.canonical_host(self.headers.get("Host"))
                     return self.redirect(canonical, [whop_auth.home_note("1")] if note else ())
                 if whop_auth.stay_on() and (self.member() or {}).get("ok"):
@@ -6473,7 +6480,7 @@ class Handler(BaseHTTPRequestHandler):
                     cookies.append(f"{reviews.NEXT_COOKIE}={reviews.next_cookie_value(target)}; Max-Age=900; Path=/; HttpOnly; Secure; SameSite=Lax")
                 elif self.cookie(reviews.NEXT_COOKIE):
                     cookies.append(f"{reviews.NEXT_COOKIE}=; Max-Age=0; Path=/")
-                return self.redirect(url, cookies)
+                return self.redirect(url, cookies + referral.cookies(self, q))
             if u.path == "/auth/callback" and whop_auth.enabled():
                 if not studio_rate_ok(self.client_ip(), bucket=_CALLBACK_HITS, limit=120):
                     return self.redirect("/?signin_error=failed")

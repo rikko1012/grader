@@ -27,6 +27,10 @@ Whop Pay (a buyer who paid with Whop before finds email, address and card filled
 name one condition for knowing a buyer before the email is typed: "if the browser permits cross-site cookies". Safari and the iPhone app do not
 permit them by default, so expect the ordinary form there. Nobody here has seen a recognised buyer: it takes one, and this page was checked signed out.
 
+A partner's sale stays theirs: whoever has an affiliate's code in our address, or came to us from whop.com, is handed on to Whop's own page, because
+only that page can read who sent them (referral.py; SCOUT_PAY_REFERRAL=0 = off). So is somebody who sees our site inside a frame of another page: the form's
+page is never shown in one, Whop's is.
+
 The Whop Pixel (an ad on Whop is credited with the sale by it) runs on the home page and links its visitor to whop.com by itself, but not to a page
 of ours. So our own button hands the visitor's id over (?wuid=, landing_v3.PIXEL_PAY), web/pay/pay.js puts it where the pixel looks for it and takes
 it out of the address, and the form loads the pixel (its default). Never in the app, and never with Global Privacy Control or Do Not Track.
@@ -45,6 +49,7 @@ from urllib.parse import urlencode
 
 import iphone_welcome
 import plans
+import referral
 import whop_auth
 
 PATHS = ("/pay", "/pay/done")
@@ -251,21 +256,22 @@ def _only_policy(handler, ours):
         del handler.send_header
 
 
-def _elsewhere(host, plan, q):
+def _elsewhere(host, plan, q, ref=None):
     """/pay on the address where the sign-in cookie lives, as /auth/login goes there too; None when this is that address, or nobody can
-    be signed in. Only what the page itself reads goes along: the plan, that they came from the app, the ad's own tags, the pixel's visitor."""
+    be signed in. Only what the page itself reads goes along: the plan, that they came from the app, the ad's own tags, who sent them, the pixel's visitor."""
     try:
         home = whop_auth.member_origin(host) if whop_auth.enabled() else None
     except ValueError:                                            # a PUBLIC_URL nobody can read stops the sign-in, not the pay page
         home = None
     if home:
         return home + "/pay?" + urlencode([("plan", plan), *([("from", "app")] if q.get("from") == "app" else []), *((k, q[k]) for k in TAGS if q.get(k)),
-                                          *([("wuid", q["wuid"])] if _VISITOR.match(q.get("wuid") or "") else [])])
+                                          *referral.tags(ref), *([("wuid", q["wuid"])] if _VISITOR.match(q.get("wuid") or "") else [])])
 
 
-def _whops_own(plan, q):
-    """The same plan on Whop's own page, with the ad's tags: where /pay leads while there is no form for this visitor."""
-    url, tags = plans.checkout(plan), urlencode([(k, q[k]) for k in TAGS if q.get(k)])
+def _whops_own(plan, q, ref=None):
+    """The same plan on Whop's own page, with the ad's tags and who sent them: where /pay leads while there is no form for this visitor."""
+    url = plans.checkout(plan)
+    tags = urlencode([*referral.to_whop(ref, url), *((k, q[k]) for k in TAGS if q.get(k))])
     return url + ("&" if "?" in url else "?") + tags if tags else url
 
 
@@ -276,14 +282,18 @@ def _pixel_on():
 
 def handle_get(handler, srv, path, q):
     where, plan = place(handler.headers.get("User-Agent"), q.get("from")), plan_key(q.get("plan"))
-    if path == "/pay" and not open_to(handler.headers.get("User-Agent")):      # switched off a moment ago, or no form in the app: nobody is left in front of a 404
-        return handler.redirect(_whops_own(plan, q))
-    if path == "/pay" and (home := _elsewhere(handler.headers.get("Host"), plan, q)):
+    ref = referral.of(handler, q) if path == "/pay" else None
+    if path == "/pay" and (not open_to(handler.headers.get("User-Agent"))        # switched off a moment ago, or no form in the app: nobody is left in front of a 404
+                           or handler.headers.get("Sec-Fetch-Dest") in ("iframe", "frame")):      # our site inside another page: a browser would refuse this one there
+        return handler.redirect(_whops_own(plan, q, ref))
+    if path == "/pay" and (home := _elsewhere(handler.headers.get("Host"), plan, q, ref)):
         return handler.redirect(home)
     state = outcome(q.get("status"), q.get("payment")) if path == "/pay/done" else None
     if path == "/pay" and (who := handler.member()):              # the words alone, on the page that has no form and no script
         state = "member" if who.get("ok") else "due" if whop_auth.past_due(who.get("user")) else None
         path = "/pay/done" if state else path
+    if path == "/pay" and ref:                                    # asked after the member: nobody pays twice to give somebody credit
+        return handler.redirect(_whops_own(plan, q, ref))
     elif state == "succeeded" and where != "away" and (who := handler.member()) and who.get("ok"):      # signed in here before they paid, and Whop says so too
         state = "ready"
     pixel = path == "/pay" and where == "site" and _pixel_on()
