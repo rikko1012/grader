@@ -970,7 +970,7 @@
     var pills = '<button type="button" class="sc-pill" data-v3x-sport="all" aria-pressed="true">All</button>' +
       (window.GraderMySports ? window.GraderMySports.order(ML_SPORTS) : ML_SPORTS).map(function (k) { return '<button type="button" class="sc-pill" data-v3x-sport="' + k + '" aria-pressed="false"' + (REFERENCES.includes(k) ? ' hidden' : '') + '>' + NAMES[k] + '</button>'; }).join('');
     sec.innerHTML = CALM ? '<div class="v3x-c-head"><h1 id="v3-ml-title" tabindex="-1">Moneylines</h1>' +
-      '<label class="v3x-search"><span class="sc-sr">Search moneylines</span><input type="search" placeholder="' + (window.innerWidth <= 360 ? 'Search' : 'Team or event') + '" aria-label="Search moneylines by team or event"></label>' +
+      '<label class="v3x-search"><span class="sc-sr">Search moneylines</span><input type="search" placeholder="' + (CALM && window.innerWidth <= 360 ? 'Search' : 'Team or event') + '" aria-label="Search moneylines by team or event"></label>' +
       '<button type="button" class="sc-btn v3x-refresh" data-v3x="ml-refresh" aria-label="Refresh"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16.2 3v3.4h-3.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>' +
       '<div class="v3x-ml-body"><div class="v3x-sport-row"><div class="v3x-pills" role="group" aria-label="Moneyline sport">' + pills + '</div>' +
       '<select hidden class="v3x-choose" aria-label="Choose a moneyline league or check prices"></select></div>' +

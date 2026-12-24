@@ -280,7 +280,16 @@ def test_a_kept_first_answer_tells_its_own_age_and_its_prices_age_now(browser, e
         p.locator("[data-ev=books]").first.click()
         src = p.locator(".ev-src").first.inner_text()
         assert re.search(r"One\b.*\b10m\b", src) and re.search(r"Two\b.*\b14m\b", src) and "10m old" in src and "42s" not in src, src
-        assert " right now" not in p.locator("#hub-ev-body section[aria-label='Market priced legs']").inner_text()
+        # nothing beat the entry in an answer 9 min old: told as of that check; in a new answer as of now
+        shown = p.locator("#hub-ev-body section[aria-label='Market priced legs']")
+        for old, words in ((540, "No leg beat the entry at that check"), (0, "No leg beats the entry right now")):
+            d = aged_doc(p, old)
+            for r in d["rows"]:
+                r["ev"] = -0.05
+            p.mode["ev"] = d
+            p.locator("[data-ev=refresh]").click()
+            p.wait_for_function("t => document.querySelector(\"#hub-ev-body section[aria-label='Market priced legs']\").innerText.includes(t)", arg=words, timeout=8000)
+            assert ("right now" in shown.inner_text()) == (old == 0), shown.inner_text()
         assert not p.errors, p.errors
     finally:
         c.close()
@@ -312,6 +321,11 @@ def test_the_age_goes_on_while_a_field_holds_the_minute_read_back(browser, env, 
         # written in place: no request, the list and the field are the same elements
         assert not [u for u in asked if "pickem-ev" in u], asked
         assert p.evaluate("window.__row.isConnected") and p.evaluate("document.activeElement.id") == field[1:]
+        # the field is left: the next minute asks again
+        p.evaluate("document.activeElement.blur()")
+        p.clock.run_for(61000)
+        p.wait_for_timeout(200)
+        assert [u for u in asked if "pickem-ev" in u], asked
         assert not p.errors, p.errors
     finally:
         c.close()

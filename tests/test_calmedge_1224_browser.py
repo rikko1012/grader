@@ -167,6 +167,16 @@ def test_the_apps_own_crests_stand_on_the_cards_and_letters_where_there_is_none(
         c.close()
 
 
+@pytest.mark.parametrize("on,hint", [("calmedge", "Search"), ("", "Team or event")])
+def test_only_the_calm_page_shortens_the_search_hint_on_the_smallest_phone(browser, env, monkeypatch, on, hint):  # noqa: F811
+    c, p = open_ml(browser, env, monkeypatch, "320x568", on=on)
+    try:
+        box = p.locator("#v3-ml-section input[type=search]")
+        assert box.get_attribute("placeholder") == hint and box.get_attribute("aria-label") == "Search moneylines by team or event"
+    finally:
+        c.close()
+
+
 def test_percentages_are_told_as_the_markets(browser, env, monkeypatch):  # noqa: F811
     c, p = open_ml(browser, env, monkeypatch, "402x778")
     try:
