@@ -3,7 +3,7 @@
      1. loaded again where it was: an iPhone takes the page of an app in the background away and loads it again. The page, the row at the
         top of the list and the open card are back (sessionStorage "scout-app-spot": this phone, this visit)
      2. no zoom: not by a double tap, not by two fingers, not by a field that is pressed
-     3. Terms, Privacy, Contact, the Public Record and the reviews open as a sheet over the page that is there, without a new page being loaded; any
+     3. Terms, Privacy, Contact and the Public Record open as a sheet over the page that is there, without a new page being loaded; any
         other page of ours opens in the app, never in a browser beside it
      5. Props, Form and Community each stand where they were left
      4. a page the phone kept as it was (Terms and back) reads its lines again when they are old */
@@ -19,7 +19,8 @@
   ['gesturestart', 'gesturechange'].forEach(function (t) { D.addEventListener(t, function (e) { if (e.cancelable) e.preventDefault(); }, {passive: false}); });
 
   /* ---------------------------------------------------------------- 3. our own pages */
-  var OWN = {'/terms': 'Terms of Service', '/privacy': 'Privacy Policy', '/contact': 'Contact', '/record': 'Public Record', '/reviews': 'Member reviews'}, box = null, came = 0;
+  /* (the reviews are typed into: the keyboard's room is made for fields of this page only, so they stay a page) */
+  var OWN = {'/terms': 'Terms of Service', '/privacy': 'Privacy Policy', '/contact': 'Contact', '/record': 'Public Record'}, box = null, came = 0;
   W.addEventListener('click', function (e) {
     var a = e.target.closest && e.target.closest('a[href]');
     if (!a || a.origin !== location.origin || e.ctrlKey || e.metaKey) return;
@@ -58,25 +59,29 @@
   }
   function word(t) { box.querySelector('.al-wait').textContent = t; }
   function lost() { box.querySelector('.al-wait').innerHTML = 'It did not load. <button type="button" data-al="again">Try again</button>'; }
+  /* the sheet's own step back in the history first (qol-1223.js): both at once and the phone does only one */
+  function away(to) { box.close(); setTimeout(function () { location.assign(to); }, 250); }
   function ready(f) {
     var d = null, w = f.contentWindow;
     try { d = f.contentDocument; } catch (e) { /* not a page of ours */ }
-    if (!d || !d.body || !OWN[w.location.pathname]) { if (w && d && w.location.href === 'about:blank') return; lost(); return; }
+    if (d && w.location.href === 'about:blank') return;
+    if (!d || !d.body || !OWN[w.location.pathname]) {
+      if (navigator.onLine === false || V.offline) { lost(); return; }
+      away(box.__to); return;        /* not allowed in a frame: a page of its own, as before */
+    }
     clearTimeout(came);
     box.querySelector('h2').textContent = f.title = OWN[w.location.pathname];
     /* the page's own head (its logo, "Sign in", its name) stands in the sheet's */
     var s = d.createElement('style');
     s.textContent = 'main>header,main>h1,.skip{display:none!important}html,body{overscroll-behavior:contain;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}main{padding-top:14px!important}';
     d.head.appendChild(s);
-    w.confirm = function (t) { return W.confirm(t); };       /* the app answers only the main page's questions */
     d.addEventListener('click', function (e) {
       var a = e.target.closest && e.target.closest('a[href]');
       if (!a || a.getAttribute('href').charAt(0) === '#') return;
       if (a.origin !== location.origin) { a.target = '_blank'; return; }      /* opened outside, by the app */
       if (OWN[a.pathname]) { a.removeAttribute('target'); return; }
       e.preventDefault();
-      box.close();
-      if (a.pathname !== '/') location.assign(a.href);
+      if (a.pathname === '/') box.close(); else away(a.href);
     }, true);
     word('');
     f.classList.add('is-in');

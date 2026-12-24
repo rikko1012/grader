@@ -115,6 +115,16 @@ def test_a_sheet_that_does_not_load_says_so(app):  # noqa: F811
     p.wait_for_selector(".al-page iframe.is-in")
 
 
+def test_a_page_that_may_not_stand_in_a_frame_is_a_page_as_before(app, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("SCOUT_CSP", "yes")
+    monkeypatch.setenv("SCOUT_FRAME_ANCESTORS", "https://whop.com")
+    p = app()
+    p.locator('.sc-v3-tabs [data-v3="more"]').tap()
+    p.locator('#sc-v3-more a[href="/terms"]').tap()
+    p.wait_for_url("**/terms")
+    assert p.locator("h1").inner_text() == "Terms of Service"
+
+
 def test_a_link_of_ours_never_asks_for_a_browser(app):  # noqa: F811
     p = app()
     go = """href => { const a = document.createElement('a'); a.href = href; a.target = '_blank'; a.textContent = 'x'; document.body.append(a);
