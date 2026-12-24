@@ -202,7 +202,8 @@ def test_an_open_card_stays_open_and_takes_the_new_line(engine, env, quick, monk
         while time.time() - t0 < 15 and f"{old + 1:g}" not in p.evaluate("()=>document.getElementById('hub-detail').innerText"):
             fresh()
             p.wait_for_timeout(400)
-        assert f"{old + 1:g}" in p.evaluate("()=>document.getElementById('hub-detail').innerText"), (old, p.evaluate(SHOWN)[:4], g.reads[-22:], ll.STATS, ll.stamps(["cs2"]))
+        print("card:", old, p.evaluate(SHOWN)[:4], g.reads[-30:], ll.STATS, ll.stamps(["cs2"]))         # shown when it fails
+        assert f"{old + 1:g}" in p.evaluate("()=>document.getElementById('hub-detail').innerText")
         assert not p.evaluate("()=>document.getElementById('hub-card').hidden") and not g.errs
 
 
