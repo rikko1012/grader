@@ -124,7 +124,7 @@ def add(p, sport, name, book="prizepicks"):
         p.evaluate("document.querySelector('#hub-detail [data-hub=detail-add]:not([disabled])').click()")
         p.wait_for_function("n => +document.getElementById('hub-slip-count').textContent === n", arg=n + 1, timeout=15000)
         for _ in range(3):                                                                   # the card goes, the board is next
-            if p.locator("dialog[open]").count():
+            if p.locator("#hub-card").is_visible():
                 p.keyboard.press("Escape")
                 p.wait_for_timeout(500)
     try:
@@ -243,16 +243,16 @@ def test_copy_equals_the_screen_twenty_times(slip, env, monkeypatch):  # noqa: F
             p.evaluate("id => document.querySelector(`#hub-studio-body [data-u=leg-x][data-id=\"${CSS.escape(id)}\"]`).click()", out[i % 3])
             on = set(p.evaluate("[...document.querySelectorAll('#hub-studio-body .u-leg [data-u=leg-x]')].map(x => x.getAttribute('aria-label').split(' ')[1])"))
             add(p, "cs2", next(n for n in names[i % 6:] + names if n not in on))
-        if i % 5 == 2:
-            p.wait_for_timeout(300 if i % 2 else 1500)                                   # with and without the save having gone out
-            p.reload()
-            p.wait_for_function("+document.getElementById('hub-slip-count')?.textContent === 3", timeout=30000)
         if i % 4 == 3:                                                                       # past the save (0.8 s) and the check, and Copy says nothing false
             p.wait_for_timeout(1500)
             p.evaluate("""() => { __copied.length = 0; document.querySelector('#hub-studio-body [data-u=copy]')?.click(); }""")
             p.wait_for_timeout(400)
             assert p.evaluate("__copied") == [], i
             c.set_offline(False)
+        if i % 5 == 2:
+            p.wait_for_timeout(300 if i % 2 else 1500)                                   # with and without the save having gone out
+            p.reload()
+            p.wait_for_function("+document.getElementById('hub-slip-count')?.textContent === 3", timeout=30000)
         my_slip(p)
         p.wait_for_selector("#hub-studio-body [data-u=copy]:not([disabled])", timeout=30000)
         if i % 3 == 1:
