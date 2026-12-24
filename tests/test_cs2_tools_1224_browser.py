@@ -208,3 +208,18 @@ def test_the_links_lead_into_the_page_and_the_switch_brings_the_old_ones_back(me
     p = member("/#/tools", DESK)
     p.wait_for_selector("#hub-tools-body .h-tool-grid", timeout=30000)
     assert p.locator("#hub-tools-body a[href='/?view=classic#one']").count() == 1 and p.locator("#hub-tools-body a[href*='v3=grader']").count() == 0
+
+
+def test_next_line_and_compare_keep_the_boards_numbers(member):
+    p = member("/#/tools?v3=matches")
+    r = first(p)
+    p = member(f"/#/tools?v3=grader&p={r['name']}&l={r['line']}&t=kills&bk={r['book']}")
+    done(p)
+    p.locator("[data-c2=compare]").click()
+    assert r["p"] in p.locator("#c2-more table").first.inner_text()
+    was = p.locator(".c2-ans").inner_text()
+    p.locator("[data-c2=turn][data-v='1']").click()
+    p.wait_for_function("t=>{const a=document.querySelector('.c2-ans');return a&&a.innerText!==t&&document.querySelector('#c2-tab')}", arg=was)
+    p.locator("[data-c2=turn][data-v='-1']").click()
+    p.wait_for_function("t=>(document.querySelector('.c2-ans')||{}).innerText.includes(t)", arg=r["name"])
+    assert r["p"] in p.locator(".c2-ans").inner_text() and not p.errors, p.errors

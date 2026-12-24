@@ -201,17 +201,22 @@
     loadBoard().then(() => { if (tool !== 'grader' || !on()) return; paintForm(); if (q.get('p') && n.p && n.l && !G.a && !G.busy) grade(); else if (G.a) relook(); });
   };
   const same = (a, b) => low(a.p) === low(b.p) && Number(a.l) === Number(b.l) && a.t === b.t && a.lt === b.lt && a.sc === b.sc && (a.vs || '') === (b.vs || '') && (a.bk || '') === (b.bk || '');
+  /* the board's lines in its own order: previous and next from the one on screen */
+  function turn(n) {
+    const l = recs().filter((x) => x.scout.side && B().look(x).kind !== 'fact'), i = G.a && G.a.key ? l.findIndex((x) => keyOf(x) === G.a.key) : -1;
+    return i < 0 || l.length < 2 ? null : l[(i + n + l.length) % l.length];
+  }
   /* once a line is graded the form steps aside: what was asked, and Change */
   function step(done, what) {
     const f = $('.c2-form'), a = $('#c2-asked');
     if (!f) return;
     f.classList.toggle('is-done', !!done); if (!a) return;
-    a.hidden = !done; a.innerHTML = what ? '<p>' + what + '</p>' + btn('change', 'Change', '', 'is-text') : '';
+    a.hidden = !done; a.innerHTML = what ? '<p>' + what + '</p><span>' + (turn(0) ? btn('turn', '‹', ' data-v="-1" aria-label="Previous line on the board"', 'is-text is-arrow') + btn('turn', '›', ' data-v="1" aria-label="Next line on the board"', 'is-text is-arrow') : '') + btn('change', 'Change', '', 'is-text') + '</span>' : '';
   }
   function paintForm() {
     const q = G.q, el = $('#c2-stat');
     if (!el) return;
-    step(!G.open && (G.a || G.busy), '<b>' + esc(q.p) + ' ' + esc(q.l) + '</b> ' + STAT[q.t] + ', ' + SCOPE[q.sc][1] + (q.lt !== 'standard' ? ', ' + q.lt : ''));
+    step(!G.open && (G.a || G.busy), '<b>' + esc(q.p) + ' ' + esc(q.l) + '</b> ' + STAT[q.t] + (q.sc !== '12' ? ', ' + SCOPE[q.sc][1] : '') + (q.lt !== 'standard' ? ', ' + q.lt : ''));
     el.innerHTML = '<span id="c2-stat-l">Stat</span>' + seg('Stat', 't', q.t, [['kills', 'Kills'], ['hs', 'Headshots']]);
     ['sc', 'lt'].forEach((k) => { $('[data-c2-set="' + k + '"]').value = q[k]; });
     const mine = q.p ? recs().filter((r) => nameIs(r, q.p)).sort((a, b) => Date.parse(a.event.start_utc) - Date.parse(b.event.start_utc) || (a.market.stat === 'kills' ? -1 : 1)) : [];
@@ -258,14 +263,22 @@
   function miss(sel, text) { const el = $(sel); G.err = null; G.open = true; paintForm(); $('#c2-out').innerHTML = '<p class="c2-hint" role="alert">' + text + '</p>'; if (el) el.focus(); }
   const missing = (d) => { const g = d && d.grade || {}; return !!(g.withheld || !('p_more' in g)); };
 
+  /* why a stake is lower than its letter: the server's own short reasons, in member words */
+  const CAPS = [[/small sample|recent Maps|no Maps 1-2/, 'few recent maps'], [/thin market/, 'little betting on this match'], [/bookmaker price/, 'only one bookmaker’s price'], [/no betting market/, 'no betting market for this match'], [/stand-in/, 'a stand-in'],
+    [/long break/, 'a month or more without an official map'], [/recent record disagrees|FORM FIGHT|TAPE FIGHT/i, 'the last 10 at this line point the other way'], [/same-match|exposure/, 'other picks on the same team'], [/not on the listed team/, 'not on this team’s roster'], [/AWPer on a headshot/, 'an AWPer on a headshots line']];
+  function lower(v, g) {
+    const t = [v.cap_reason, v.stake_reason, g.zero_reason, g.form_fight || g.tape_fight ? 'TAPE FIGHT' : ''].join('; '), w = CAPS.filter((c) => c[0].test(t)).map((c) => c[1]);
+    return w.length ? 'Lower stake: ' + w.join(', ') + '.' : '';
+  }
   function answerHead(a, d) {
     const other = num(a.p) ? 1 - a.p : null, over = a.side === 'over' ? a.p : other, lines = [];
-    const g = d && d.grade || {}, pb = d && d.player_block || {}, nm = d && d.next_match || {};
+    const g = d && d.grade || {}, pb = d && d.player_block || {}, nm = d && d.next_match || {}, v = d && d.verdict || {};
     if (a.note) lines.push(a.note);
     if (a.nomatch) lines.push('No match scheduled for this team yet, so there is nothing to enter.');
     if (a.type !== 'standard') lines.push('Goblin and demon lines are Over only.');
     if (pb.standin_for) lines.push('Stand-in for ' + pb.standin_for + '.');
-    if (g.form_fight || g.tape_fight) lines.push('The last 10 at this line point the other way, so the stake is held low.');
+    if (d && a.stake != null) lines.push(lower(v, g));
+    if (v.kept_from_board || d && d.hltv_outage) lines.push('This is the last grade for the line' + (v.graded_at ? ', from ' + when(v.graded_at) : '') + '.');
     if (nm.bo === 1 && g.scope !== '1') lines.push('This match is a best of 1. Grade Map 1 instead.');
     if (g.scope === '123') lines.push(nm.bo === 5 ? 'Best of 5: maps 1 to 3 are always played.' : 'Map 3 counts in full. If the series ends 2-0 Underdog voids the pick' + (num(g.p_map3) ? ' (map 3 is played ' + pc(g.p_map3) + ' of the time).' : '.'));
     if (a.stat === 'hs' && a.line >= 24) lines.push(a.line + ' headshots is the size of a kills line.');
@@ -277,7 +290,7 @@
       '<div class="c2-nums">' + seal(a) + '<span class="c2-pct"><b>' + pc(a.p) + '</b>' + stakeOf(a) + '</span>' +
       fig('Proj', f1(a.proj)) + fig('Vs line', signed(gap(a)), gap(a) == null ? '' : gap(a) > 0 === (a.side === 'over') ? 'is-good' : 'is-poor') + fig('Last 10', a.l10) + '</div>' +
       (num(over) ? '<div class="c2-two" role="img" aria-label="Over ' + pc(over) + ', Under ' + pc(1 - over) + '"><i style="width:' + (100 * over).toFixed(1) + '%"></i><i></i></div><p class="c2-two-l"><span><b>Over</b> ' + pc(over) + '</span>' + (num(a.push) && a.push > .0005 ? '<span>Push ' + pc(a.push) + '</span>' : '') + '<span><b>Under</b> ' + pc(1 - over) + '</span></p>' : '') +
-      (lines.length ? '<ul class="c2-say">' + lines.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '') +
+      (lines.some(Boolean) ? '<ul class="c2-say">' + lines.filter(Boolean).map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '') +
       '<div class="c2-acts">' + (a.rec ? btn('add', onSlip ? 'On your slip' : 'Add to slip', can && !onSlip ? '' : ' disabled', 'is-main') + openCard(a.key) : '') + btn('copy-pick', 'Copy pick') + btn('copy-link', 'Copy link') + btn('compare', inTray(a) ? 'In compare' : 'Compare', ' aria-pressed="' + inTray(a) + '"') + '</div>';
   }
   function paintAnswer() {
@@ -327,7 +340,7 @@
     return part('At a glance', (why.length + against.length ? '<div class="c2-why">' + col('For ' + Side(side), why, 'is-for') + col('Against', against, 'is-against') + '</div>' : '') +
       facts(fact('Expected range', num(dv.lo) && num(dv.hi) ? dv.lo + ' to ' + dv.hi + ' <small>8 times in 10</small>' : '') + fact('Over needs', whole ? Number(a.line) + 1 + ' or more, ' + Number(a.line) + ' pushes' : Math.ceil(a.line) + ' or more') +
         fact('Last ' + (l.length || 10), l.length ? f1(avg) + ' average · ' + f1(med) + ' median' : '') + fact(Side(k) + ', last 5', c5.n ? c5[k] + ' of ' + c5.n : '') +
-        fact('Team wins', num(det.p_win) && !/^NO/.test((d.grade || {}).market_quality || '') ? pc(det.p_win) : '') + fact('Headshots', num((d.player_block || {}).overall && d.player_block.overall.hs_all_envs) ? pc(d.player_block.overall.hs_all_envs / 100) + ' of kills' : ''))) +
+        fact('Graded', a.rec && a.rec.scout.forecast_at ? esc(when(a.rec.scout.forecast_at)) : '') + fact('Line seen', a.rec && a.rec.offer.seen_at ? esc(when(a.rec.offer.seen_at)) : '') + fact('Team wins', num(det.p_win) && !/^NO/.test((d.grade || {}).market_quality || '') ? pc(det.p_win) : '') + fact('Headshots', num((d.player_block || {}).overall && d.player_block.overall.hs_all_envs) ? pc(d.player_block.overall.hs_all_envs / 100) + ' of kills' : ''))) +
       part('Where the total lands', spread(dv, a)) + scripts(d, a);
   }
   function spread(dv, a) {
@@ -403,7 +416,7 @@
     const show = (a) => a.side && (M.side === 'both' || a.side === M.side), best = (e) => Math.max.apply(null, props.map((p) => { const a = read1(e, p); return show(a) && num(a.p) ? a.p : -1; }));
     const cell = (a) => [f1(a.proj), a.line == null ? '–' : '<b>' + a.line + '</b>', !a.side ? (a.line == null ? 'No line' : '–') : !show(a) ? '–' : (a.key ? '<button type="button" class="c2-cell" data-hub="expand" data-id="' + esc(a.key) + '">' : '<span class="c2-cell">') + '<b class="' + (a.side === 'over' ? 'o' : 'u') + '">' + word(a) + '</b> ' + pc(a.p) + (a.letter ? ' ' + a.letter : '') + (a.stake != null ? ' <small>' + a.stake + 'U</small>' : '') + (a.key ? '</button>' : '</span>')];
     const empty = !(x.doc.teams || []).some((t) => (t.players || []).length);
-    return h + '<div class="c2-filters c2-in2">' + pick('App', 'm.bk', M.bk, [['underdog', 'Underdog'], ['prizepicks', 'PrizePicks']]) + pick('Stat', 'm.prop', M.prop, [['both', 'Both stats'], ['kills', 'Kills'], ['hs', 'Headshots']]) + pick('Side', 'm.side', M.side, [['both', 'Over and Under'], ['over', 'Over'], ['under', 'Under']]) + pick('Sort', 'm.sort', M.sort, [['chance', 'Chance'], ['name', 'Name']]) + '</div>' +
+    return h + '<div class="c2-filters c2-in2">' + pick('App', 'm.bk', M.bk, [['underdog', 'Underdog'], ['prizepicks', 'PrizePicks']]) + pick('Stat', 'm.prop', M.prop, [['both', 'Both stats'], ['kills', 'Kills'], ['hs', 'Headshots']]) + pick('Side', 'm.side', M.side, [['both', 'Both sides'], ['over', 'Over'], ['under', 'Under']]) + pick('Sort', 'm.sort', M.sort, [['chance', 'Chance'], ['name', 'Name']]) + '</div>' +
       (empty ? '<p class="c2-hint">No projections for these teams yet.</p>' : x.doc.teams.map((t) => {
         const ps = (t.players || []).slice().sort((p, q) => (M.sort === 'name' ? p.nick.localeCompare(q.nick) : best(q) - best(p))), s = t.summary || {}, picks = ps.filter((e) => !e.benched).flatMap((e) => props.map((p) => read1(e, p))).filter((a) => show(a) && Number(a.stake) > 0);
         return '<h4 class="c2-team">' + mark(t.team) + esc(t.team) + (s.complete ? '<small>' + props.map((p) => f1(s[p]) + ' ' + STAT[p].toLowerCase()).join(', ') + ' expected</small>' : '') + '</h4>' + wide(t.team, ['Player'].concat(props.flatMap((p) => [p === 'hs' ? 'HS proj' : 'Kills proj', 'Line', 'Pick'])), ps.map((e) => { const r = [esc(e.nick) + (e.benched ? '<small>Benched</small>' : '')].concat(props.flatMap((p) => cell(read1(e, p)))); if (low(e.nick) === low(G.a && G.a.name)) r.cls = 'is-now'; return r; })) +
@@ -514,9 +527,9 @@
     await Promise.all([next(), next()]);
     if (S.run === id) { S.busy = false; slateOut(); }
   }
-  const SORTS = [['p', 'Chance'], ['name', 'Player'], ['stake', 'Stake'], ['proj', 'Projection']];
+  const SORTS = [['p', 'Chance'], ['name', 'Player'], ['start', 'Match time'], ['stake', 'Stake'], ['proj', 'Projection']];
   function ordered() {
-    const v = (x) => (S.sort === 'name' ? 0 : S.sort === 'stake' ? Number(x.a.stake) || 0 : S.sort === 'proj' ? (num(x.a.proj) ? x.a.proj : -1) : num(x.a.p) ? x.a.p : -1), last = (x) => (x.wait ? 1 : x.a && x.a.side ? (x.a.nomatch ? 2 : 0) : 3);
+    const v = (x) => (S.sort === 'name' ? 0 : S.sort === 'start' ? -(Date.parse(x.a.start) || 9e15) : S.sort === 'stake' ? Number(x.a.stake) || 0 : S.sort === 'proj' ? (num(x.a.proj) ? x.a.proj : -1) : num(x.a.p) ? x.a.p : -1), last = (x) => (x.wait ? 1 : x.a && x.a.side ? (x.a.nomatch ? 2 : 0) : 3);
     return S.rows.slice().sort((x, y) => last(x) - last(y) || (last(x) ? 0 : S.sort === 'name' ? x.a.name.localeCompare(y.a.name) : v(y) - v(x)));
   }
   const usable = () => S.rows.filter((x) => x.a && x.a.side && Number(x.a.stake) > 0 && !x.a.nomatch).map((x) => x.a);
@@ -543,23 +556,25 @@
   }
 
   /* ================================================================ match research */
-  const R = {q: '', bk: '', t: '', sd: '', g: '', o: 'start', x: '', open: '', veto: {}, more: false};
-  const RK = ['bk', 't', 'sd', 'g', 'o', 'x', 'q', 'open'];
+  const R = {q: '', bk: '', t: '', m: '', sd: '', g: '', o: 'start', x: '', open: ''}, vetos = {}; let more = false;
+  const RK = ['bk', 't', 'm', 'sd', 'g', 'o', 'x', 'q', 'open'];
   T.matches = function (sec, q) {
     if (!enter('matches', sec, q)) return;
     if (RK.some((k) => q.get(k))) RK.forEach((k) => { R[k] = q.get(k) || (k === 'o' ? 'start' : ''); });
+    else if (enter.fresh) { const was = store(localStorage, 'scout-c2-view') || {}; RK.forEach((k) => { if (k !== 'open' && k !== 'q' && typeof was[k] === 'string') R[k] = was[k]; }); }
     if (!APP[R.bk]) R.bk = '';
+    if (!SCOPE[R.m]) R.m = '';
     box.innerHTML = frame('<div class="c2-tools"><label class="c2-field c2-find"><span class="sc-sr">Search a player or team</span><input id="c2-find" type="search" placeholder="Player or team" autocapitalize="none"></label><button type="button" class="c2-btn" data-c2="filters" aria-expanded="false" aria-controls="c2-filters">Filters</button></div><div id="c2-filters" hidden></div><div id="c2-out"></div>');
     $('#c2-find').value = R.q; filters(); matches(); focusTitle();
     loadBoard().then(() => { if (tool === 'matches' && on()) matches(); });
   };
-  const DEF = () => !(R.bk || R.t || R.sd || R.g || R.x || R.o !== 'start');
+  const DEF = () => !(R.bk || R.t || R.m || R.sd || R.g || R.x || R.o !== 'start');
   function filters() {
-    const el = $('#c2-filters'), n = [R.bk, R.t, R.sd, R.g, R.x].filter(Boolean).length + (R.o !== 'start' ? 1 : 0), b = $('[data-c2="filters"]');
+    const el = $('#c2-filters'), n = [R.bk, R.t, R.m, R.sd, R.g, R.x].filter(Boolean).length + (R.o !== 'start' ? 1 : 0), b = $('[data-c2="filters"]');
     if (!el) return;
-    el.hidden = !R.more; b.setAttribute('aria-expanded', String(R.more)); b.textContent = n ? 'Filters ' + n : 'Filters';
-    el.innerHTML = '<div class="c2-in2">' + pick('App', 'r.bk', R.bk, [['', 'Both apps'], ['underdog', 'Underdog'], ['prizepicks', 'PrizePicks']]) + pick('Stat', 'r.t', R.t, [['', 'Kills and headshots'], ['kills', 'Kills'], ['hs', 'Headshots']]) + pick('Side', 'r.sd', R.sd, [['', 'Over and Under'], ['over', 'Over'], ['under', 'Under']]) +
-      pick('Grade', 'r.g', R.g, [['', 'Any'], ['A-', 'A- or better'], ['B+', 'B+ or better'], ['B', 'B or better'], ['B-', 'B- or better']]) + pick('Show', 'r.x', R.x, [['', 'All lines'], ['moved', 'Line moved'], ['differ', 'Apps differ'], ['watch', 'Watched players']]) + pick('Order', 'r.o', R.o, [['start', 'Start time'], ['chance', 'Best chance'], ['lines', 'Most lines']]) + '</div><div class="c2-row">' + btn('r-link', 'Copy this view') + (DEF() ? '' : btn('r-clear', 'Clear filters', '', 'is-text')) + '</div>';
+    el.hidden = !more; b.setAttribute('aria-expanded', String(more)); b.textContent = n ? 'Filters ' + n : 'Filters';
+    el.innerHTML = '<div class="c2-in2">' + pick('App', 'r.bk', R.bk, [['', 'Both apps'], ['underdog', 'Underdog'], ['prizepicks', 'PrizePicks']]) + pick('Stat', 'r.t', R.t, [['', 'Both stats'], ['kills', 'Kills'], ['hs', 'Headshots']]) + pick('Maps', 'r.m', R.m, [['', 'Any maps']].concat(MAPS)) + pick('Side', 'r.sd', R.sd, [['', 'Both sides'], ['over', 'Over'], ['under', 'Under']]) +
+      pick('Grade', 'r.g', R.g, [['', 'Any'], ['A-', 'A- or better'], ['B+', 'B+ or better'], ['B', 'B or better'], ['B-', 'B- or better'], ['60', '60% or better'], ['55', '55% or better'], ['u', 'With a stake']]) + pick('Show', 'r.x', R.x, [['', 'All lines'], ['moved', 'Line moved'], ['differ', 'Apps differ'], ['ready', 'Graded lines'], ['watch', 'Watched players']]) + pick('Order', 'r.o', R.o, [['start', 'Start time'], ['chance', 'Best chance'], ['lines', 'Most lines']]) + '</div><div class="c2-row">' + btn('r-link', 'Copy this view') + (DEF() ? '' : btn('r-clear', 'Clear filters', '', 'is-text')) + '</div>';
   }
   const RANK = ['A+', 'A', 'A-', 'B+', 'B', 'B-', 'C', 'D'];
   const prop = (r) => [r.event.id, r.player.key, r.market.stat, r.market.period].join('|');
@@ -569,8 +584,8 @@
     all.forEach((r) => { if (typeOf(r) === 'standard') (lines[prop(r)] = lines[prop(r)] || new Set()).add(Number(r.offer.line)); });
     all.forEach((r) => {
       const a = ofRecord(r);
-      if (R.bk && r.offer.platform !== R.bk || R.t && r.market.stat !== R.t || R.sd && a.side !== R.sd || R.g && !(a.letter && RANK.indexOf(a.letter) <= RANK.indexOf(R.g)) || R.x === 'moved' && r.offer.moved_from == null ||
-        R.x === 'differ' && (lines[prop(r)] || {size: 0}).size < 2 || w && !w.has(low(r.player.key)) && !w.has(low(r.player.name)) || q && ![r.player.name, r.player.team, r.player.opponent, r.event.label, r.event.competition].some((t) => flat(t).includes(q))) return;
+      if (R.bk && r.offer.platform !== R.bk || R.t && r.market.stat !== R.t || R.sd && a.side !== R.sd || R.m && r.market.period !== SCOPE[R.m][0] || R.g && !(R.g === 'u' ? a.side && Number(a.stake) > 0 : Number(R.g) ? a.side && a.p >= R.g / 100 : a.letter && RANK.indexOf(a.letter) <= RANK.indexOf(R.g)) || R.x === 'moved' && r.offer.moved_from == null ||
+        R.x === 'differ' && (lines[prop(r)] || {size: 0}).size < 2 || R.x === 'ready' && !(a.side && (r.state || {}).kind === 'ok') || w && !w.has(low(r.player.key)) && !w.has(low(r.player.name)) || q && ![r.player.name, r.player.team, r.player.opponent, r.event.label, r.event.competition].some((t) => flat(t).includes(q))) return;
       (by[r.event.id] = by[r.event.id] || {id: r.event.id, e: r.event, rows: []}).rows.push(a);
     });
     const top = (m) => Math.max.apply(null, m.rows.map((a) => (a.side && Number(a.stake) > 0 && num(a.p) ? a.p : 0)));
@@ -603,15 +618,15 @@
           l.sort((x, y) => (x.stat === y.stat ? (x.app === 'underdog' ? -1 : 1) : x.stat === 'kills' ? -1 : 1)).map((a) => '<button type="button" data-hub="expand" data-id="' + esc(a.key) + '" aria-label="' + esc(pickLine(a) + ', ' + a.rec.offer.platform_label) + '"><span><b>' + esc(bet(a)) + '</b> ' + STAT[a.stat] + '<small>' + esc(a.rec.offer.platform_label) + (a.type !== 'standard' ? ' · ' + a.type : '') + ' · Proj ' + f1(a.proj) + (a.rec.offer.moved_from != null ? ' · was ' + esc(a.rec.offer.moved_from) : '') + '</small></span><span class="c2-r"><b>' + pc(a.p) + '</b><small>' + (a.letter ? esc(a.letter) : esc(word(a) || '–')) + (a.stake != null ? ' · ' + esc(a.stake) + 'U' : '') + '</small></span></button>').join('') + '</div></div>').join('') + '</div>';
       }).join('') + '<div id="c2-veto">' + vetoPart(m.id) + '</div><p class="c2-sub">Picks from one match tend to win or lose together.</p></section>';
   }
-  const vetoPart = (id) => { const v = R.veto[id]; return !v || v.busy ? '<div class="c2-wait" role="status" aria-label="Loading the map veto"><i></i><i></i></div>' : v.error ? problem(v, 'veto-again') : v.html ? '<h3>Map veto</h3>' + v.html : ''; };
+  const vetoPart = (id) => { const v = vetos[id]; return !v || v.busy ? '<div class="c2-wait" role="status" aria-label="Loading the map veto"><i></i><i></i></div>' : v.error ? problem(v, 'veto-again') : v.html ? '<h3>Map veto</h3>' + v.html : ''; };
   async function loadVeto(id, force) {
-    if (R.veto[id] && !force && (R.veto[id].busy || Date.now() - R.veto[id].at < 300000)) return;
+    if (vetos[id] && !force && (vetos[id].busy || Date.now() - vetos[id].at < 300000)) return;
     const put = () => { const el = $('#c2-veto'); if (el && R.open === id) el.innerHTML = vetoPart(id); };
-    R.veto[id] = {busy: true}; put();
+    vetos[id] = {busy: true}; put();
     const x = /^hltv:\d+$/.test(id) ? await read('/api/veto?match=' + encodeURIComponent(id), 15000) : {doc: {}};
-    R.veto[id] = x.doc ? {html: vetoHtml(x.doc.veto), at: Date.now()} : Object.assign({at: Date.now()}, x); put();
+    vetos[id] = x.doc ? {html: vetoHtml(x.doc.veto), at: Date.now()} : Object.assign({at: Date.now()}, x); put();
   }
-  const rAddress = () => address(RK.reduce((o, k) => { if (R[k] && !(k === 'o' && R[k] === 'start')) o[k] = R[k]; return o; }, {}));
+  const rAddress = () => { store(localStorage, 'scout-c2-view', R); address(RK.reduce((o, k) => { if (R[k] && !(k === 'o' && R[k] === 'start')) o[k] = R[k]; return o; }, {})); };
 
   /* ================================================================ one set of listeners */
   function focusTitle() { const h = $('h1'), c = $id('hub-center'); if (enter.fresh) { if (h) h.focus({preventScroll: true}); if (c) c.scrollTop = 0; } }
@@ -636,7 +651,7 @@
     posted(b) { const r = V.boardRecs()[b.dataset.id]; if (r) fill(query(r)); },
     recent(b) { const x = recent()[+b.dataset.i]; if (x) fill({p: x.p, l: String(x.l), t: x.t === 'hs' ? 'hs' : 'kills', lt: x.lt || 'standard', sc: SCOPE[x.sc] ? x.sc : '12'}); },
     try(b) { const x = TRY[+b.dataset.i]; fill({p: x[0], l: x[1], t: x[2]}); }, forget() { store(localStorage, 'cs2s_hist', []); paintMore(); },
-    name(b) { G.q.p = b.dataset.v; fill(G.q); }, 'pick-name'(b) { choose(found[+b.dataset.i]); }, again() { grade(); }, change,
+    name(b) { G.q.p = b.dataset.v; fill(G.q); }, 'pick-name'(b) { choose(found[+b.dataset.i]); }, again() { grade(); }, change, turn(b) { const x = turn(+b.dataset.v); if (x) { fill(query(x)); again('[data-c2="turn"][data-v="' + b.dataset.v + '"]'); } },
     near(b) { if (Number(b.dataset.v) !== Number(G.q.l)) fill(Object.assign({}, G.q, {l: b.dataset.v, bk: ''})); }, step(b) { const l = Number(G.q.l) + Number(b.dataset.v); if (l > 0) fill(Object.assign({}, G.q, {l: String(l), bk: ''})); },
     tab(b) { G.tab = b.dataset.v; store(sessionStorage, 'scout-c2-tab', G.tab); paintAnswer(); again('#c2-t-' + G.tab); }, players: loadPlayers,
     match(b) { fill(Object.assign({}, G.q, {match: b.dataset.v, vs: b.dataset.vs, st: b.dataset.st, bk: ''})); },
@@ -647,7 +662,7 @@
     'slate-open'(b) { const x = S.rows[+b.dataset.i]; T.open('/#/tools?' + new URLSearchParams(Object.entries({v3: 'grader', p: x.a.name, l: x.q.l, t: x.q.t, lt: x.q.lt === 'standard' ? '' : x.q.lt, sc: x.q.sc === '12' ? '' : x.q.sc, bk: x.q.bk}).filter((e) => e[1]))); },
     'slate-add'() { let n = 0; usable().forEach((a) => { if (a.rec && !a.refuse && !B().on(a.rec) && B().add(a.rec)) n++; }); V.toast(n ? 'Added ' + n + ' to your slip' : 'Nothing was added'); slateOut(); }, 'slate-copy'() { const l = usable(); copy(l.map(pickLine).join('\n'), 'Copied ' + l.length + (l.length === 1 ? ' pick' : ' picks')); },
     game(b) { R.open = R.open === b.dataset.id ? '' : b.dataset.id; rAddress(); matches(); const n = [].find.call(box.querySelectorAll('.c2-game'), (g) => g.dataset.id === b.dataset.id); if (n) { n.focus({preventScroll: true}); const y = n.getBoundingClientRect().top; if (y < 60) n.scrollIntoView({block: 'start'}); } },
-    filters() { R.more = !R.more; filters(); }, 'r-clear'() { Object.assign(R, {q: '', bk: '', t: '', sd: '', g: '', o: 'start', x: ''}); $('#c2-find').value = ''; rAddress(); filters(); matches(); }, 'r-link'() { copy(location.origin + '/#/tools?' + params, 'Link copied'); },
+    filters() { more = !more; filters(); }, 'r-clear'() { Object.assign(R, {q: '', bk: '', t: '', m: '', sd: '', g: '', o: 'start', x: ''}); $('#c2-find').value = ''; rAddress(); filters(); matches(); }, 'r-link'() { copy(location.origin + '/#/tools?' + params, 'Link copied'); },
     'r-again'() { board.state = 'loading'; matches(); loadBoard().then(() => { if (tool === 'matches' && on()) matches(); }); }, 'veto-again'() { loadVeto(R.open, true); }
   };
   function again(sel) { const n = $(sel); if (n) n.focus({preventScroll: true}); }

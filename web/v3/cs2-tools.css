@@ -19,7 +19,7 @@ html[data-theme=light] #u-hub #v3-tool-section .c2{--bg:#f6f7f9;--s:#fff;--s2:#f
 #u-hub #v3-tool-section .c2-tabs::-webkit-scrollbar{display:none}
 #u-hub #v3-tool-section .c2-tabs>:is(a,button){flex:none;display:flex;align-items:center;min-height:44px;padding:0;border:0;border-bottom:2px solid transparent;background:none;color:var(--so);font:500 15px/20px Inter,system-ui,sans-serif;text-decoration:none}
 #u-hub #v3-tool-section .c2-tabs>:is([aria-current],[aria-selected=true]){border-color:var(--l);color:var(--i);font-weight:600}
-#u-hub #v3-tool-section .c2-sub-tabs{margin:22px 0 0}
+#u-hub #v3-tool-section .c2-sub-tabs{position:sticky;z-index:4;top:0;margin:22px 0 0;background:var(--bg);box-shadow:0 -22px 0 var(--bg)}
 #u-hub #v3-tool-section .c2-sub-tabs>button{font-size:14px}
 /* the form */
 #u-hub #v3-tool-section .c2-form{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;max-width:640px;margin:0;padding:0;border:0;border-radius:0;background:none;box-shadow:none}
@@ -57,7 +57,7 @@ html[data-theme=light] #u-hub #v3-tool-section .c2{--bg:#f6f7f9;--s:#fff;--s2:#f
 #u-hub #v3-tool-section .c2-pill{flex:none;min-height:52px;padding:6px 13px;border:1px solid var(--h);border-radius:11px;background:var(--s);color:var(--so);font-size:13px;line-height:18px;text-align:left}
 #u-hub #v3-tool-section .c2-pill b{color:var(--i);font-weight:600;font-size:14px}#u-hub #v3-tool-section .c2-pill small{display:block;color:var(--d);font-size:11px;line-height:15px}
 #u-hub #v3-tool-section .c2-pill.is-now{border-color:var(--l)}
-#u-hub #v3-tool-section .c2-asked{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:760px;min-height:44px}#u-hub #v3-tool-section .c2-asked p{min-width:0;color:var(--so)}#u-hub #v3-tool-section .c2-asked b{color:var(--i);font-weight:600}
+#u-hub #v3-tool-section .c2-asked{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:760px;min-height:44px}#u-hub #v3-tool-section .c2-asked p{min-width:0;color:var(--so)}#u-hub #v3-tool-section .c2-asked>span{flex:none;display:flex;align-items:center}#u-hub #v3-tool-section .c2-btn.is-arrow{min-width:44px;font-size:22px}#u-hub #v3-tool-section .c2-asked b{color:var(--i);font-weight:600}
 #u-hub #v3-tool-section .c2-form:is(.is-done){display:block}#u-hub #v3-tool-section .c2-form.is-done>:not(.c2-asked,#c2-lines){display:none}
 /* a card, as on the board */
 #u-hub #v3-tool-section .c2-card{display:block;width:100%;min-width:0;padding:14px 15px;border:1px solid var(--h);border-radius:14px;background:var(--s);color:var(--i);text-align:left}
