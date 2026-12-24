@@ -826,10 +826,12 @@
      a slip takes these rows there. Alerts, highlights and the released sports keep gaBlocked. */
   const newerGen = (r) => R.me?.features?.gen_all === true && !!R.me.features.new_sports?.[r && r.sport];
   /* gen-2 (features.gen_board; rollback SCOUT_GEN_BOARD_LETTERS=0): in the released sports a standard line with both sides offered and a B or
-     better with a stake on the board is a pick for the generator too. The server's pool and its check decide (gen_sports.board_row). */
+     better with a stake on the board is a pick for the generator too. The server's pool and its check decide (gen_sports.board_row). A line
+     only the app's newest list has (inventory_only) needs a box score behind it: every_track.settle_of's rule for it. */
   const boardGen = (r) => { const s = r && r.scout, o = (r && r.offer) || {}; return !!(R.me?.features?.gen_board === true && s && gaRow(r) && ["cs2", "lol", "nba", "nfl", "soccer", "tennis", "dota"].includes(r.sport)
     && ["A+", "A", "A-", "B+", "B"].includes(s.grade) && s.units > 0 && !s.hold && !s.std && !s.letter_held && !s.chance_withheld && !r.extra && r.state?.kind === "ok"
-    && (r.market?.line_type || "standard") === "standard" && o.over?.offered && o.under?.offered && slipOffer(r)); };
+    && (r.market?.line_type || "standard") === "standard" && o.over?.offered && o.under?.offered && slipOffer(r)
+    && !(r.inventory_only && (r.view_only || !r.history?.l10 || !/^(nba|nfl):espn:\d+$/.test(String(r.event?.id))))); };
   const autoBlocked = (r) => gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r);
   function addRefusal(rec, side) {
     const open = layerLeg(rec);                /* et-1: the every-line layer's grade is a slip pick; each older reason below stays for every other row */

@@ -17,6 +17,8 @@ the board graded over a closed letter ("every single player prop available with 
 an A with 1U and the generator said there was none. Such a line now goes on a slip too: standard line, both sides offered, B or better and a
 stake as the board shows them, a result Grader can read. board_row is the one place that says so; the pool, the final check and the shared
 slip all ask it. Order: the sport's own live letters, these, then the reserve. Every other reason to leave a line out stays as it is.
+NBA and NFL members also read lines that only the apps' newest lists have (workspace_listings, offer ids "i-"): the same rule, their result
+from the box score (listed). A short NBA / NFL batch is filled up from the reserve by the steps above.
 
 Off switches: SCOUT_GEN_ALL_SPORTS=0 (the seven sports and the member's goblin rule, as before), SCOUT_GEN_BOARD_LETTERS=0 (gen-2: the released
 sports with their own live letters only, as before)."""
@@ -27,6 +29,7 @@ import grade_every
 import slip_quality as sq
 
 LINES = "standard"
+LISTED = ("nba", "nfl")                   # members read the apps' newest lists over these boards
 MAX_AGE_S = 120                           # both checks (every_track.check, workspace_newsports.check_leg) refuse an older board
 
 
@@ -44,13 +47,19 @@ def lines_of(asked):
 
 
 # ------------------------------------------------------------------------------------------------------------------- the rows
-def board_mark(srv, sport, snap):
-    """The board's grades, made from this very board (shared with its readers) -> the number they carry, None with the layer off."""
+def laid_over(srv, sport, snap):
+    """The apps' newest lists laid over the NBA / NFL board, as its members read it (one shared copy), or None."""
+    if sport not in LISTED or srv is None:
+        return None
+    import workspace_listings
+    return workspace_listings.view(srv, sport, snap)
+
+
+def board_mark(srv, sport, snap, laid=None):
+    """The board's grades, made from this very board (shared with its readers) -> the number they carry, None with the layer off. laid:
+    laid_over's answer when the caller has it already."""
     import workspace_api as wa
-    body = snap["body"]
-    if sport in ("nba", "nfl") and srv is not None:
-        import workspace_listings                           # their members read the apps' newest lists laid over the board: the same body, one copy
-        body = (workspace_listings.view(srv, sport, snap) or snap)["body"]
+    body = (laid or laid_over(srv, sport, snap) or snap)["body"]
     grade_every.board_body(sport, wa._held_body(sport, body, snap), wait=True)
     return grade_every.mark(sport)
 
@@ -120,12 +129,13 @@ def readable(sport, x, raw, rec, snap=None):
         return (bool(est.get("forecast_id")) and workspace_dota.settleable(raw, est)
                 and (not est.get("letter") or dota_estimates.forecasts_fresh(now) and dota_estimates.platform_fresh(o["platform"], now)))
     if sport in ("nba", "nfl") and not layer:                # the sport's own letter is checked, tracked and settled by the sport's own forecast
-        return bool(x.get("fid") and x.get("g"))
-    return every_track.scored(rec, every_track.settle_of(rec, {"x": x, "listing": False}, sc["side"]))
+        return bool(x and x.get("fid") and x.get("g"))
+    return every_track.scored(rec, every_track.settle_of(rec, {"x": x, "listing": x is None}, sc["side"]))
 
 
 def board_row(sport, x, raw, snap=None):
-    """(the row as members see it, None) when its letter may go on a slip, else (None, why not). raw: raw_of(sport, x)."""
+    """(the row as members see it, None) when its letter may go on a slip, else (None, why not). raw: raw_of(sport, x); x None: an NBA / NFL
+    line only the apps' newest lists have."""
     sc, o, m = raw.get("scout") or {}, raw.get("offer") or {}, raw.get("market") or {}
     if o.get("platform") not in sq.PLATFORMS or not all((o.get(s) or {}).get("offered") for s in ("over", "under")):
         return None, "side"
@@ -164,6 +174,46 @@ def with_board(sport, recs, rows, snap, now):
     return out
 
 
+def listed(sport, laid, now):
+    """(records, {app: {"source", "why"}}) of the NBA / NFL lines only the apps' newest lists have. records: the ones whose letter may go on
+    a slip. Thousands of rows: what a row says about its sides and what the board graded it are read first, and only a B or better is
+    unpacked."""
+    out, books = [], {}
+    for (book, rid), entry in ((laid or {}).get("cards") or {}).items():
+        if book not in sq.PLATFORMS:
+            continue
+        b = books.setdefault(book, {"source": 0, "why": {}})
+        b["source"] += 1
+        blob, why = entry[0], None
+        seen = grade_every.shown_row(sport, book, rid)
+        if blob.count(b'"offered":true') < 2:
+            why = "side"
+        elif seen is None or seen[0] is None:
+            why = "held"
+        elif seen[0] not in sq.NEWER_GRADES:
+            why = "grade"
+        else:
+            try:
+                raw = json.loads(blob)
+                rec, why = board_row(sport, None, raw)
+                if rec is not None:
+                    out.append(rec)
+                    continue
+                why = why or "held"
+            except (KeyError, TypeError, ValueError, AttributeError):
+                why = "invalid"
+        b["why"][why] = b["why"].get(why, 0) + 1
+    return out, books
+
+
+def listed_row(sport, book, rid):
+    """The record of such a line as the app lists it at this moment, or None."""
+    if sport not in LISTED or not str(rid).startswith("i-") or not board_on():
+        return None
+    import workspace_listings
+    return workspace_listings.now_row(sport, book, rid)
+
+
 def needs_board(sport, raw, now):
     """This line is no pick by the sport's own live letter, now or as its reserve: only the board's letter can put it on a slip."""
     return sq.exclusion(raw, now, None, True) in OWN and sq.exclusion(raw, now, None, True, relaxed=True) is not None
@@ -186,7 +236,9 @@ def note_of(slips):
     got = [l for s in slips for l in s["legs"] if l.get("fill")]
     if not got:
         return None
-    what = _and([w for w, there in (("C grades", any(l["fill"] == "c" for l in got)), ("Leans", any(l["fill"] != "c" for l in got))) if there])
+    price = [l for l in got if l["fill"] == "c" and l.get("reserve") == "sharp_disagree"]          # gen-2, NBA / NFL: a letter the books' price is closer to
+    what = _and([w for w, there in (("C grades", any(l["fill"] == "c" and l not in price for l in got)), ("Leans", any(l["fill"] != "c" for l in got)),
+                                    ("picks with a closer sportsbook price", price)) if there])
     under = ", some of them below break-even" if any(l["fill"] == "near" for l in got) else ""
     names = _and(sorted({sq.SPORT_LABEL[l["sport"]] for l in got}))
     return f"Too few {names} picks have a B or better right now, so these slips also use {what}{under}."

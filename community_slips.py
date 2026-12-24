@@ -614,6 +614,14 @@ def _leg_now(leg, lines, feeds_ok, now):
     rec, state = core.resolve_leg({"sport": leg["sport"], "book": leg["app"], "row_id": leg["id"], "line": leg["line"], "event_id": leg["event"],
                                    "player_key": leg.get("pkey"), "stat": leg.get("stat"), "period": leg.get("period"),
                                    "line_type": leg.get("kind") or "standard"}, have[0], now, feeds_ok)
+    if leg["sport"] in LISTED and str(leg["id"]).startswith("i-"):          # gen-2: a line only the app's newest list has is on no full board
+        import workspace_listings as lists
+        new = lists.now_row(leg["sport"], leg["app"], leg["id"])
+        if new is not None:
+            lock, line = core.lock_of(new), (new.get("offer") or {}).get("line")
+            rec, state = new, "started" if lock is not None and lock <= now else "same" if core.num(line) and float(line) == float(leg["line"]) else "moved"
+        elif rec is None and lists._now(leg["sport"]) is None:              # that list was not read just now: nothing is said
+            return {}
     if rec is not None and core.norm((rec.get("player") or {}).get("name")) != core.norm(leg.get("player")):
         return {}
     if state == "started":

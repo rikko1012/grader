@@ -290,10 +290,15 @@ def board_pick(srv, leg, snap, feeds, now):
     else:
         snap = wa._sport_snap(srv, sport)
     x = ((snap or {}).get("index") or {}).get((book, rid))
+    raw = gen_sports.raw_of(sport, x) if x is not None else None
     if x is None:
-        return None
-    snap = dict(snap)
-    raw = gen_sports.raw_of(sport, x)
+        if sport not in gen_sports.LISTED or not str(rid).startswith("i-"):
+            return None
+        got = _find(srv, sport, book, rid)                    # a line only the app's newest list has
+        if not got:
+            return check(srv, leg, now)
+        raw = got["rec"]
+    snap = dict(snap or {})
     if not gen_sports.needs_board(sport, raw, now):
         return None
     if grade_every.mark(sport) is None:                       # after a restart: this sport's board has not been graded yet

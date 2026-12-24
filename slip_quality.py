@@ -624,7 +624,8 @@ def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(
     by_book: an optional dict that also receives the counts per platform ({book: {reason: count}}), so Auto-build can say why legs of
     the member's own platform were left out (2026-11-30, display only: the legs and the totals are the same with or without it).
     reserve: an optional list that receives the NBA / NFL legs whose only fault is a C letter (SLIP_DROP_C) or a books' chance
-    between 47% and the app's own floor (SLIP_BOOK_CHECK). They carry "reserve": the reason, and are counted as left out here; the route uses them only when a batch would otherwise be empty."""
+    between 47% and the app's own floor (SLIP_BOOK_CHECK). They carry "reserve": the reason, and are counted as left out here; the route uses them only when a batch would otherwise be empty (gen-2:
+    or short, step by step)."""
     now = now or datetime.now(timezone.utc)
     skip = set(exclude or ())
     legs, why = [], {}
@@ -644,8 +645,9 @@ def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(
                     spare = dict(make_leg(rec, table), reserve=r)
                     if spare["grade"] == "Lean":        # its B or C fell to a Lean because the side pays less (std-1): the build says so
                         spare["fill"], spare["margin"] = fill_of(spare)
-                    if board_letters_on():              # gen-2: the board's letters come before these, a C before a Lean
+                    if board_letters_on():              # gen-2: the board's letters come before these, a C before a Lean, and each has its step
                         spare["last"] = LAST + (BOARD_LAST if spare.get("fill") else 0.0)
+                        spare.setdefault("fill", "c")
                     reserve.append(spare)
             except (KeyError, TypeError, AttributeError, ValueError):
                 pass

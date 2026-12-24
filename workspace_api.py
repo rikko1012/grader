@@ -3691,13 +3691,13 @@ def _leg_record(sport, x):
         return None
 
 
-def _board_mark(srv, sport, snap):
+def _board_mark(srv, sport, snap, laid=None):
     """gen-2: the number of the graded board a released sport's pool reads its letters from; None = its own live letters alone (the switch
     is off, or the board could not be graded: a blip never costs a member the sport's own picks)."""
     if not gen_sports.board_on():
         return None
     try:
-        return gen_sports.board_mark(srv, sport, snap)
+        return gen_sports.board_mark(srv, sport, snap, laid)
     except Exception as e:                            # noqa: BLE001
         AUTOBUILD_WARM["errors"] += 1
         print("[gen-2]", sport, "board not graded for the pool:", type(e).__name__, str(e)[:120], flush=True)
@@ -3707,6 +3707,7 @@ def _board_mark(srv, sport, snap):
 def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
     """The cached pool of one snapshot build. books_out receives the per-platform counts of that same build."""
     body, t_in = snap["body"], time.perf_counter()
+    laid = gen_sports.laid_over(srv, sport, snap) if gen_sports.board_on() else None      # gen-2: NBA / NFL, the lists members read (shared copy)
     with _SLIP_LOCKS[sport]:
         hit = _SLIP_POOL.get(sport)
         if _pool_matches(hit, snap, sport) and hit[1] is table:
@@ -3716,7 +3717,7 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
         recs, rows, books, laps = [], [], {}, [t_in, time.perf_counter()]
         index = snap.get("index") or {}
         canon = _cs2_canon(index) if sport == "cs2" and cs2_canon_on() else {}
-        made = gen_sports.board_mark(srv, sport, snap) if sport in NEW_SPORTS else _board_mark(srv, sport, snap)
+        made = gen_sports.board_mark(srv, sport, snap) if sport in NEW_SPORTS else _board_mark(srv, sport, snap, laid)
         laps.append(time.perf_counter())
         empty = lambda: {"source": 0, "invalid": 0, "why": {}, "untrack": {}}       # noqa: E731
         for (book, _rid), x in list(index.items()):
@@ -3739,7 +3740,7 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
             except (KeyError, TypeError, ValueError):
                 b["invalid"] += 1                   # 2026-11-30: a row that cannot be read is counted, never dropped silently
                 continue
-        per = {}
+        per, extra = {}, {}
         spare = []
         now = datetime.now(timezone.utc)
         laps.append(time.perf_counter())
@@ -3747,6 +3748,9 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
             recs = grade_every.for_slips(sport, recs)      # std-1: the letters members read on the board
             if made is not None:                           # gen-2: and the board's own where the sport gives no live one
                 recs = gen_sports.with_board(sport, recs, rows, snap, now)
+                if laid:                                   # and the lines only the apps' newest lists have
+                    more, extra = gen_sports.listed(sport, laid, now)
+                    recs = recs + more
         del rows
         legs, why = sq.pool(recs, feeds={sport: snap.get("feeds") or {}}, research_ok=True, table=table, by_book=per, reserve=spare)
         if sport == "cs2":
@@ -3757,6 +3761,12 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
             why = dict(why, invalid=why.get("invalid", 0) + bad)
         for bk, c in per.items():
             books.setdefault(bk, empty())["why"] = c
+        for bk, c in extra.items():
+            b = books.setdefault(bk, empty())
+            b["source"] += c["source"]
+            b["why"] = dict(b["why"])
+            for k, n in c["why"].items():
+                b["why"][k], why[k] = b["why"].get(k, 0) + n, why.get(k, 0) + n
         if sport in UNTRACKABLE_SPORTS and untrackable_out():
             un = {}
             legs, why = _drop_untrackable(legs, why, index, un)
@@ -3999,6 +4009,19 @@ LEAN_NOTE = "Too few of Grader's first-choice picks fit this build right now, so
 RESERVE_NOTE = "Too few of Grader's first-choice picks fit this build right now, so it also uses C letters or picks with a closer sportsbook price."
 
 
+def _without_board(b, legs, spare, build, count):
+    """gen-2: the batch as it was made before the board's letters joined (the sports' own live letters, and the reserve when those give
+    nothing), or None unless it holds more slips than b: a letter more on the board never costs a member a slip."""
+    if not any(l.get("board") for l in legs):
+        return None
+    own = [l for l in legs if not l.get("board")]
+    got = build(_ranked(own))
+    if len(got["slips"]) < count and spare:
+        more = build(_ranked(own + spare))
+        got = more if len(more["slips"]) > len(got["slips"]) else got
+    return got if len(got["slips"]) > len(b["slips"]) else None
+
+
 def _with_reserve(stages, spare):
     """The stage counts of a batch that used the reserve: those legs were counted as left out. Copies: the pool's own counts are shared."""
     out = dict(stages)
@@ -4060,8 +4083,11 @@ def _settle_of(l, sources=None):
     if l.get("board") and sport in ("nba", "nfl"):               # gen-2: the result its receipt would name (a box score, or the app's offer)
         import workspace_sports as ws
         x = index(ws._SNAP.get(sport)).get(key)
-        s = every_track.settle_of(gen_sports.raw_of(sport, x), {"x": x, "listing": False}, side) if x else None
-        return {"key": s["key"], "ref": s["ref"], "start": x["start"]} if s and s["kind"] else None
+        raw = gen_sports.raw_of(sport, x) if x else gen_sports.listed_row(sport, *key)
+        if not raw or not x and raw["offer"]["revision"] != l.get("revision"):          # its app has moved it since the batch was made
+            return None
+        s = every_track.settle_of(raw, {"x": x, "listing": x is None}, side)
+        return {"key": s["key"], "ref": s["ref"], "start": x["start"] if x else raw["event"].get("lock_utc") or raw["event"].get("start_utc")} if s["kind"] else None
     if sport in ("nba", "nfl"):
         import workspace_sports as ws
         x = index(ws._SNAP.get(sport)).get(key)
@@ -4174,11 +4200,12 @@ def ev_eligibility(app, rows, supported, size, sports):
 def _why_not_leg(snap, sport, book, rid):
     """bm-1: slip_quality.exclusion's reason for one line that is not in its sport's pool, read from the snapshot that built the pool."""
     x = ((snap or {}).get("index") or {}).get((book, rid))
-    if x is None:
+    raw = gen_sports.listed_row(sport, book, rid) if x is None else None          # gen-2: a line only the apps' newest lists have
+    if x is None and raw is None:
         return "gone"
     try:
-        rec = (gen_sports.row_of(sport, x) if sport in NEW_SPORTS else record_of(x) if sport == "cs2" else x if sport == "dota"
-               else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"]))
+        rec = raw or (gen_sports.row_of(sport, x) if sport in NEW_SPORTS else record_of(x) if sport == "cs2" else x if sport == "dota"
+                      else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"]))
         now = datetime.now(timezone.utc)
         code = sq.exclusion(rec, now, feeds=snap.get("feeds") or {}, research_ok=True)
         if code in gen_sports.OWN and sport not in NEW_SPORTS and gen_sports.board_on():          # gen-2: what the board shows for it is the reason
@@ -4188,7 +4215,7 @@ def _why_not_leg(snap, sport, book, rid):
             code = why or code
     except (KeyError, TypeError, ValueError, AttributeError):
         return "invalid"
-    if code is None and sport in UNTRACKABLE_SPORTS and untrackable_out():
+    if code is None and x is not None and sport in UNTRACKABLE_SPORTS and untrackable_out():
         code = "no_forecast" if not x.get("fid") else "settle" if sport in ("nba", "nfl") and not x.get("g") else None
     return code or "stale"                  # an eligible record outside the pool: its sport's age rule left it out
 
@@ -4258,8 +4285,9 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
         legs = positive_pool(legs, ev_doc, horizon=GEN_TTL)
     legs = _ranked(legs)
     build = lambda pool_: build_modes.build(pool_, dict(o, filtered=filtered), mode, anchor_out) if mode else sq.build(pool_, dict(o, filtered=filtered))
-    b = build(legs)
-    if not b["slips"] and ev_doc is None and not b.get("blocked") and sq.fill_empty_on():
+    b, letters = build(legs), legs
+    stepped = gen_sports.board_on() and sq.fill_empty_on() and any(s in AGED_SPORTS for s in o["sports"])       # gen-2: NBA / NFL take the steps below
+    if not b["slips"] and ev_doc is None and not b.get("blocked") and sq.fill_empty_on() and not stepped:
         # never an empty batch while usable legs exist: C letters and NBA PrizePicks sides the books put just under what the pick needs are
         # left out by choice, so they fill a build that has nothing else
         spare = [l for l in _reserve_legs(sources) if l["book"] == o["platform"] and left_out(l) is None]
@@ -4272,10 +4300,11 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
                 stages = _with_reserve(stages, spare)
                 for s in b["slips"]:
                     s["why"] = f'{s["why"]} {LEAN_NOTE if any(l.get("fill") in ("over", "near") for l in s["legs"]) else RESERVE_NOTE}'
-    if len(b["slips"]) < o["count"] and ev_doc is None and not b.get("blocked") and any(s in NEW_SPORTS for s in o["sports"]):
+    if len(b["slips"]) < o["count"] and ev_doc is None and not b.get("blocked") and (stepped or any(s in NEW_SPORTS for s in o["sports"])):
         # gen-1: a newer sport with too few picks of B or better fills up step by step (gen_sports.steps); a step that makes no more
-        # slips is not used
-        fill, spare, with_ = [l for l in _fill_legs(sources) if l["book"] == o["platform"] and left_out(l) is None], [], legs
+        # slips is not used. gen-2: NBA and NFL too (a few board letters are no reason for a batch shorter than the reserve made it before)
+        fill = _fill_legs(sources) + (_reserve_legs(sources) if stepped else [])
+        fill, spare, with_ = [l for l in fill if l["book"] == o["platform"] and left_out(l) is None], [], legs
         for _step, more in gen_sports.steps(fill):
             spare = spare + more
             again = build(_ranked(legs + spare))
@@ -4293,6 +4322,17 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
             legs = with_
             before_ev += len(used)
             stages = _with_reserve(stages, used)
+        if stepped:
+            old = _without_board(b, letters, fill, build, o["count"]) if len(b["slips"]) < o["count"] else None
+            if old:
+                b = old
+                known = {l["key"] for l in legs}
+                missed = [l for l in fill if l["key"] not in known]
+                legs, before_ev, stages = _ranked(legs + missed), before_ev + len(missed), _with_reserve(stages, missed)
+            for s in b["slips"]:
+                got = [l for l in s["legs"] if l.get("reserve") and l["sport"] in AGED_SPORTS]
+                if got:
+                    s["why"] = f'{s["why"]} {LEAN_NOTE if any(l["fill"] in ("over", "near") for l in got) else RESERVE_NOTE}'
     mine = [l for l in legs if l["book"] == o["platform"]]
     ev_scope = None
     if ev_doc is not None:
