@@ -62,6 +62,10 @@ def test_the_page_offers_every_sport_and_stays_calm(browser, gen, monkeypatch, w
         assert p.locator(".h-goblin-rule:not(.h-awp-rule)").count() == 0 and "Goblins" not in p.locator(".h-generator").inner_text()
         boxes = [lab.bounding_box() for lab in p.locator("#hub-generation-sports label").all()]
         assert len({b["height"] for b in boxes}) == 1 and all(b["x"] >= 0 and b["x"] + b["width"] <= w for b in boxes)      # one kind of box, none cut off
+        row = p.locator("#hub-generation-sports").bounding_box()
+        assert all(b["x"] + b["width"] <= row["x"] + row["width"] + .5 for b in boxes), (row, boxes)                          # nor past its own row
+        taps = [x.bounding_box()["height"] for x in p.locator("#hub-generation-sports input").all()]
+        assert min(taps) >= 44, taps                                                                                        # the box is drawn as before, the tap is 44 px
         no_h_scroll(p)
         shot(p, f"gen-form-{w}-{theme}")
         p.locator("#hub-generation-sports").scroll_into_view_if_needed()
@@ -71,6 +75,10 @@ def test_the_page_offers_every_sport_and_stays_calm(browser, gen, monkeypatch, w
         no_h_scroll(p)
         p.wait_for_timeout(500)
         shot(p, f"gen-made-{w}-{theme}")
+        made = p.locator("#hub-generated").inner_text()
+        assert "Stake " in made and "No stake is recommended" not in made and "0U" not in made
+        assert "Each stake is for that pick, not for the whole slip. Check the final payout in your app." in made
+        assert "A pick with no settled record yet counts closer to 50% in it." in made and "All-hit chance" in made
         assert not p.errors
     finally:
         c.close()
@@ -99,6 +107,26 @@ def test_every_newer_sport_at_once_does_not_crowd_the_page(browser, gen, monkeyp
         assert not p.errors
     finally:
         c.close()
+
+
+def test_a_made_slip_is_shared_from_its_card(browser, gen, monkeypatch):
+    import community_slips as cs
+    monkeypatch.delenv("SCOUT_COMMUNITY_SLIPS", raising=False)
+    cs.reset()
+    c, p = v3_page(browser, gen, monkeypatch, "slips", {"width": 402, "height": 778}, "dark")
+    try:
+        studio(p, gen)
+        tick(p, "nhl")
+        assert "slips generated and rechecked" in build(p)
+        p.locator("#hub-generated [data-cs-share]").first.click()
+        p.wait_for_function("()=>[...document.querySelectorAll('dialog[open],[role=dialog]')].some(d=>/Robin Vale|Casey Moor|Jordan Pike|Taylor Reed|Morgan Lake|Avery Holt/.test(d.innerText))", timeout=20000)
+        said = p.evaluate("()=>[...document.querySelectorAll('dialog[open],[role=dialog]')].map(d=>d.innerText).join(' ')")
+        shot(p, "gen-share-402-dark")
+        assert "viewing only" not in said, said
+        assert not p.errors
+    finally:
+        c.close()
+        cs.reset()
 
 
 def test_a_made_newer_slip_is_opened_and_tracked_with_the_boards_numbers(browser, gen, monkeypatch):
