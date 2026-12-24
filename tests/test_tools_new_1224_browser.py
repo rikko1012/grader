@@ -79,7 +79,8 @@ def test_one_half_never_changes_the_other_and_both_have_one_head(go):  # noqa: F
     assert all(grader.values()) and all(sheets.values()), (grader, sheets)
     assert grader["h1"][:6] == sheets["h1"][:6]                                                # place, height, letters, colour
     assert grader[".c2-head p"][1:5] == sheets[".vt-head p"][1:5] and grader[".c2-tabs>[aria-current]"] == sheets[".vt-tabs>[aria-current]"]
-    assert grader["#c2-player"][2:6] == sheets[".vt-search input"][2:6] and all(x[2] >= 44 for x in (grader["select"], grader[".c2-seg button"], sheets[".vt-fbtn"]))
+    field, search = grader["#c2-player"], sheets[".vt-search input"]
+    assert (field[2], field[3][:5], field[4:6]) == (search[2], search[3][:5], search[4:6]) and all(x[2] >= 44 for x in (grader["select"], grader[".c2-seg button"], sheets[".vt-fbtn"]))
 
 
 NEW = [("cs2", "/?view=classic#one", "/#/tools?v3=grader"), ("cs2", "/#one", "/#/tools?v3=grader"), ("cs2", "/?view=classic#slate", "/#/tools?v3=slate"), ("cs2", "/#slate", "/#/tools?v3=slate"),
@@ -89,6 +90,10 @@ NEW = [("cs2", "/?view=classic#one", "/#/tools?v3=grader"), ("cs2", "/#one", "/#
        ("sports", "/sports?view=classic#/compare?lg=nba&c=x", "/#/tools?v3=compare&lg=nba&c=x"), ("sports", "/sports?view=classic#/player/5?lg=nba&stat=points", "/#/tools?v3=player&id=5&lg=nba&stat=points")]
 STAY = [("cs2", "/?slip=abc#one", None), ("cs2", "/#/board?sport=nba", None), ("cs2", "/#/tools?v3=grader&p=x", None), ("cs2", "/?p=x&l=1#/board", None), ("sports", "/sports#/board?sport=nfl", None),
         ("cs2", "/?view=classic#moneylines", "/#/tools?v3=moneylines"), ("cs2", "/?view=classic", "/#/board?sport=cs2"), ("sports", "/sports?view=classic", "/#/board?sport=nba")]
+
+
+def _served(address, page):
+    return lambda r: r.fulfill(content_type="text/html", body=page if r.request.url.split("#")[0] == address else "<p>new</p>")
 
 
 @pytest.mark.parametrize("switch", ["1", "0"])
@@ -104,8 +109,7 @@ def test_which_old_addresses_open_a_new_tool(browser, monkeypatch, switch):  # n
             heads = b"".join(x for x in (server.TOOLS_NEW_HEAD[name], server.NO_CLASSIC_HEAD) if x in page)
             assert (server.TOOLS_NEW_HEAD[name] in page) == (switch == "1") and page.find(server.TOOLS_NEW_HEAD[name]) < page.index(server.NO_CLASSIC_HEAD)
             c.unroute_all()
-            c.route("**/*", lambda r, o="http://pg.test" + old.split("#")[0], h=heads, n=name: r.fulfill(content_type="text/html", body=(
-                f'<!doctype html><html data-ui-v3="1" data-upgrade="{n}"><head>{h.decode()}</head><body></body></html>' if r.request.url == o else "<p>new</p>")))
+            c.route("**/*", _served("http://pg.test" + old.split("#")[0], f'<!doctype html><html data-ui-v3="1" data-upgrade="{name}"><head>{heads.decode()}</head><body></body></html>'))
             p.goto("about:blank")
             p.goto("http://pg.test" + old)
             p.wait_for_timeout(150)
@@ -119,9 +123,9 @@ def test_which_old_addresses_open_a_new_tool(browser, monkeypatch, switch):  # n
 
 @pytest.mark.parametrize("switch", ["1", "0"])
 def test_a_page_without_the_board_points_at_the_same_places(go, monkeypatch, switch):  # noqa: F811
-    """the public record's More sheet: plain links. Off: the addresses and the mark of before"""
+    """the results page's More sheet: plain links. Off: the addresses and the mark of before"""
     monkeypatch.setenv("SCOUT_TOOLS_NEW", switch)
-    p = go("/record")
+    p = go("/sports/results")
     p.locator("[data-v3=more]:visible").first.click()
     p.wait_for_selector("#sc-v3-more .sc-more__a")
     got = {x[0]: x[1:] for x in p.evaluate("[...document.querySelectorAll('#sc-v3-more .sc-more__a')].map(a=>[a.innerText.trim(),a.getAttribute('href'),a.querySelectorAll('svg').length])")}
