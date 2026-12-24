@@ -221,6 +221,7 @@
     }
     if (act === 'studio-open' || act === 'studio-tab') return ['slips', 'studio-' + id];
     if (act === 'view') return ['research', 'view-' + id];
+    if (/[?&]v3=(?:sheets|compare)$/.test(href)) return ['research', href.slice(href.lastIndexOf('=') + 1)];
     if (/#one$/.test(href)) return ['research', 'grader'];
     if (/#matches$/.test(href)) return ['research', 'matches'];
     if (act === 'close') return ['scout', 'classic'];
@@ -299,7 +300,7 @@
   /* the More groups: Edge · Slips · Community · Research · Grader. A destination already in this surface's bar is left out (desktop: the header
      nav; phone: the bottom bar), so nothing is listed twice on one screen. */
   var GROUPS = [['edge', 'Edge'], ['slips', 'Slips'], ['community', 'Community'], ['research', 'Research'], ['scout', 'Grader']];
-  var MORE_ICON = {ev: 'ev', arb: 'arb', books: 'books', moneylines: 'moneyline', moves: 'moves', differ: 'differ', tools: 'tools', alerts: 'alerts', 'view-games': 'games',
+  var MORE_ICON = {ev: 'ev', arb: 'arb', books: 'books', moneylines: 'moneyline', moves: 'moves', differ: 'differ', tools: 'tools', alerts: 'alerts', 'view-games': 'games', sheets: 'tools', compare: 'differ',
     'studio-build': 'slip', 'studio-tracked': 'picks', grader: 'grader', matches: 'board', record: 'record', classic: 'classic', community: 'chat'};
   var MORE_TEXT = {tools: 'All tools'};
   function desk() { return matchMedia('(min-width:1024px)').matches; }
