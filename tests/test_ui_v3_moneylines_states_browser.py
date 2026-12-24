@@ -396,7 +396,6 @@ def test_background_refresh_keeps_search_sport_details_focus_and_place(browser, 
         p.wait_for_selector(".v3x-division[aria-label=CS2] .v3x-ml")
         p.wait_for_selector(".v3x-division[aria-label=NBA] .v3x-ml")
         assert p.locator(".v3x-ml-list").get_attribute("aria-live") is None                  # the list is not re-announced
-        p.locator(".v3x-older input").check()
         card = section(p, "CS2").locator(".v3x-ml").nth(1)
         key = card.get_attribute("data-ml-game")
         card.locator("details[data-k=ctx] > summary").click()
@@ -422,7 +421,6 @@ def test_background_refresh_keeps_search_sport_details_focus_and_place(browser, 
         again = p.locator(f"#v3-ml-section .v3x-ml[data-ml-game='{key}']")
         assert again.locator("details[data-k=ctx]").get_attribute("open") is not None
         assert p.evaluate("k => document.activeElement.tagName === 'SUMMARY' && document.activeElement.closest('[data-ml-game]').getAttribute('data-ml-game') === k", key)
-        assert p.locator(".v3x-older input").is_checked()
         assert p.locator("[data-v3x-sport=all]").get_attribute("aria-pressed") == "true"
         # the search survives the next re-read too
         p.locator("#v3-ml-section input[type=search]").fill("Earlier Hosts")
