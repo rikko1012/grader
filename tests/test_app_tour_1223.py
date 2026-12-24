@@ -380,6 +380,11 @@ CHECK = """() => {
 }"""
 
 
+# rows of "what you get" that are cut in half by the edge above the buttons (a row wholly below it is not seen at all)
+HALF = """() => { const edge = document.querySelector('.gets').parentElement.getBoundingClientRect().bottom;
+  return [...document.querySelectorAll('.gets li')].map(e => e.getBoundingClientRect()).filter(r => r.height && r.top < edge - 3 && r.bottom > edge + 3).length; }"""
+
+
 def clean(p):
     p.wait_for_function("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))")
     assert p.evaluate(CHECK) == []
@@ -805,6 +810,7 @@ def test_an_apple_subscriber_finds_the_way_back_after_signing_out(phone, sells, 
         q.locator(f"[data-act='plan'][data-id='{plan}']").tap()
         assert q.locator("#dock [data-act='restore']").count() == 1 and ("Subscribe with Apple" in dock(q)) == (offer and plan != "weekly")
         clean(q)
+        assert q.evaluate(HALF) == 0, plan
     q.locator("#dock [data-login]").tap()
     q.wait_for_function("document.documentElement.dataset.open === 'in'")
     assert q.locator("#in [data-act='restore']").is_visible()
@@ -814,8 +820,13 @@ def test_an_apple_subscriber_finds_the_way_back_after_signing_out(phone, sells, 
 
 
 @pytest.mark.parametrize("size", [(320, 568), (402, 778)])
-def test_the_way_back_fits_beside_a_message_and_on_every_account(phone, sells, size):
+def test_the_way_back_fits_beside_a_message_and_on_every_account(phone, sells, monkeypatch, size):
     make, show = phone
+    with monkeypatch.context() as m:
+        m.setattr(whop_auth, "past_due", lambda user: True)
+        p = show(make(size, shell="apple", session=cookie(False)))
+        assert p.locator("#in [data-act='restore']").is_visible() and "Your last payment did not go through" in p.locator("#in").inner_text()
+        clean(p)
     for path in ("/?signin_error=no_account", "/?signin_error=expired"):
         p = show(make(size, shell="apple"), path)
         assert p.locator("#in [data-act='restore']").is_visible()
@@ -876,8 +887,7 @@ def test_the_apple_plan_step_fits_every_phone(phone, sells, size):
     for plan in ("weekly", "yearly", "monthly"):
         p.locator(f"[data-act='plan'][data-id='{plan}']").tap()
         clean(p)
-    assert p.evaluate("""() => { const top = document.querySelector('#dock').getBoundingClientRect().top;
-      return [...document.querySelectorAll('.gets li')].filter(e => e.offsetHeight && e.getBoundingClientRect().bottom > top).length; }""") == 0      # no row cut in half
+        assert p.evaluate(HALF) == 0, plan
 
 
 def test_the_whole_way_and_what_the_app_is_told(phone):

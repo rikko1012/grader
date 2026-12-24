@@ -365,7 +365,7 @@ def exchange(jws):
     config = _config()
     if not config or not enabled():
         raise RuntimeError("Disabled")
-    if not _reading.acquire(timeout=10):         # some milliseconds each: a crowd passes, it is not sent away
+    if not _reading.acquire(timeout=3):          # mostly milliseconds (now and then the library asks whether Apple's certificate still counts): a crowd passes
         raise Busy
     try:
         _, verifier = _services(*config)

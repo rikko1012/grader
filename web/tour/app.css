@@ -119,7 +119,7 @@
   .hello h2{font-size:26px;line-height:30px}.hello p{font-size:14.5px;line-height:20px}#note{margin-top:14px;padding:11px 13px}[data-stage=door] .legend{font-size:13px}
 }
 @media (max-width:359px){.have[data-act=restore]{font-size:13px}[data-stage=door] h1{font-size:26px}.links a{padding:0 9px}[data-app][data-stage=field] .acts svg{display:none}[data-app][data-stage=last] #dock .fine{font-size:12px}[data-app][data-stage=last] .acts .have{font-size:13px}}
-@media (max-height:580px){[data-app][data-stage=last] .frame:has([data-act=apple]) .gets li:nth-child(n+5){display:none}}      /* two whole rows, not two and a half */
+@media (max-height:580px){[data-app][data-stage=last] .frame:has(#dock [data-act=restore]) .gets li:nth-child(n+5){display:none}}      /* two whole rows, not two and a half */
 @media (max-height:640px){[data-app][data-stage=last] #more :is(.names,.voice){display:none}#in:has(#note>*),[data-restore][data-account] #in{--line:150px!important}[data-restore] #in:has(#note>*){--line:128px!important}}
 @media (min-width:900px){
   [data-stage=door] .frame{width:min(560px,100vw);grid-template-columns:minmax(0,1fr)!important}[data-stage=door] #field{grid-area:field;height:auto;margin-bottom:0!important}[data-stage=door] .sky{-webkit-mask:none;mask:none}[data-stage=door] .sky i{left:50%}
