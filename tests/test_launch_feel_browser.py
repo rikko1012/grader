@@ -140,6 +140,19 @@ def test_after_a_reload_in_a_browser_the_closed_card_leaves_no_dead_step(app, sh
     assert backs(p, 1) == [["hub-studio-section", False]] and not p.errors
 
 
+def test_on_a_computer_a_reload_with_a_card_open_leaves_no_dead_step(app):
+    p = app("/#/slips", engine="chromium", ua=SAFARI, w=1440, h=900, wait="#hub-studio-section:not([hidden])")
+    p.evaluate("location.hash = '#/board?sport=all'")
+    p.locator(ROW + " .h-player").nth(1).click()
+    p.wait_for_selector("#hub-detail > .v3p-tabs3")
+    p.wait_for_function("history.state && (history.state.scV3Card || history.state.hubCard)")
+    p.reload()
+    p.wait_for_selector(ROW, timeout=20000)
+    p.wait_for_timeout(900)
+    assert p.evaluate(ON) == ["hub-board-section", False]
+    assert backs(p, 1) == [["hub-studio-section", False]] and not p.errors
+
+
 def test_a_reload_with_a_sheet_open_keeps_the_place(app, env):  # noqa: F811
     """the step that is taken off is nobody's press: the row being read is back all the same"""
     env.sports.boards["nba"] = big_nba_board(60)
@@ -487,6 +500,20 @@ def test_a_card_is_thrown_shut_by_its_head(app, steps, shut):
     assert p.evaluate("document.querySelector('#hub-card').hidden") == shut and not p.errors
 
 
+def test_a_card_is_thrown_shut_with_reduced_motion_too(app):
+    p = app("/#/board?sport=nba", engine="chromium", calm=True, setup=lambda p: p.add_init_script(SPY))
+    p.locator(ROW + " .h-player").nth(1).click()
+    p.wait_for_selector("#hub-detail > .v3p-tabs3")
+    p.wait_for_timeout(500)
+    y = p.evaluate("(() => { const r = document.querySelector('#hub-card .h-card-id').getBoundingClientRect(); return r.top + r.height / 2; })()")
+    for steps, shut in ((path(0, 45, 500), False), (path(0, 45, 60), True)):
+        p.evaluate("window.__runs = []")
+        p.evaluate(FINGER, ["#hub-card .h-card-id", 200, [[ms, dy + y] for ms, dy in steps], 8])
+        p.wait_for_timeout(300)
+        assert p.evaluate("document.querySelector('#hub-card').hidden") == shut and p.evaluate("window.__runs") == []
+    assert p.evaluate(ON) == ["hub-board-section", False] and not p.errors
+
+
 # ---------------------------------------------------------------- 3.7 the offline line has its own room
 # what the finger or the eye would meet in the line's own room: the room itself, and every bar of the page ends above it
 CLEAR = """() => { const a = document.querySelector('.af-off').getBoundingClientRect(), r = document.querySelector('.af-room').getBoundingClientRect(), t = document.querySelector('.sc-v3-tabs').getBoundingClientRect(), bad = [];
@@ -544,10 +571,10 @@ def test_the_offline_line_never_lies_on_a_number(app, env, w, h, theme):  # noqa
     p.locator('.sc-v3-tabs [data-v3-nav="slips"]').click()
     p.wait_for_selector("#hub-studio-section:not([hidden])")
     p.locator('.h-studio-tabs [data-id="build"]').click()
-    for y in (0, 300, 99999):
+    for y in (0, 300, 800, 1100, 99999):
         p.evaluate("y => { document.querySelector('#hub-center').scrollTop = y; }", y)
         p.wait_for_timeout(350)
-        clear(p, f"slips {y}", () if y == 99999 else ("sb-rail",))           # (further up the Generate bar still comes in from below, as the page does)
+        clear(p, f"slips {y}", ("sb-rail",) if y <= 300 else ())             # (further up the Generate bar still comes in from below, as the page does; from 720 on it stands)
         if y == 300:
             pic(p, f"offline-slips-{tag}")
     p.context.set_offline(False)
