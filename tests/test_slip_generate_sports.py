@@ -32,8 +32,7 @@ def test_nba_nfl_letters_enter_by_default_without_research_label(env, monkeypatc
         # sb-1 (2026-11-17): an NBA / NFL leg ranks at its league's settled chance band when the sports Results file is up, so it no
         # longer outranks CS2 on its stated chance alone; whichever legs make a slip carry their own record line
         sports = [l for l in legs(doc) if l["sport"] in ("nba", "nfl")]
-        assert all(l["record"].startswith(("NBA picks stated", "NFL picks stated")) or l["record"] == "No settled record for this band yet"
-                   for l in sports), legs(doc)
+        assert all("record" not in l and l.get("no_record") in (None, True) for l in sports), legs(doc)
         assert all("research estimate" not in s["why"].lower() for s in doc["slips"])
 
 
@@ -104,7 +103,7 @@ def test_lol_band_table_leaves_out_one_sided_lines_rp1(env, monkeypatch):
 
 def test_advice_rates_an_nba_leg_the_way_auto_build_ranks_it(env, monkeypatch):
     """sweep SR-2: Auto-build puts NBA / NFL letters in its pool whenever the sport is ticked (owner 2026-11-12), so the slip adder rates an
-    NBA leg on a mixed PrizePicks slip the same way: in the pool, with its rank and band line, and never a lower-ranked CS2 swap."""
+    NBA leg on a mixed PrizePicks slip the same way: in the pool, with its rank, and never a lower-ranked CS2 swap."""
     from tests.workspace_fixture import leg_of
     monkeypatch.setattr(server.Handler, "_sports_owner", lambda self: True)
     st, gen_doc = gen(env, sports="cs2,nba", slips=8)
@@ -127,6 +126,6 @@ def test_advice_rates_an_nba_leg_the_way_auto_build_ranks_it(env, monkeypatch):
     assert st == 200, adv
     a = adv["legs"][0]
     assert a["in_pool"] is True and a.get("rank") == nba["rank"], a
-    assert a.get("band") == nba["record"], (a, nba)
+    assert "band" not in a and "record" not in nba, (a, nba)              # no win rate beside a member's pick
     rep = a.get("replacement")
     assert rep is None or rep["rank"] < nba["rank"], rep                   # a swap is only ever a better-ranked leg

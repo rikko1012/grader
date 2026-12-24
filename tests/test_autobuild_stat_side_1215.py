@@ -182,8 +182,9 @@ def test_equal_game_weight_shrinks_to_current_order_and_keeps_current_odds_and_r
     assert new["selection_score"] == pytest.approx((old["rank_p"] * 150 + 0.30 * 20) / 170)
     assert sq.all_hit([new]) == sq.all_hit([old])
     old, new = api._ranked([old])[0], api._ranked([new])[0]
-    assert "equal weight per game" in sq._brief(new)["band"]
-    assert "40 settled across 20 games" in sq._brief(new)["band"]
+    words = sq.band_text(new["selection_evidence"], new["sport"], new["line_type"])     # the admin's slip audit
+    assert "equal weight per game" in words and "band" not in sq._brief(new)
+    assert "40 settled across 20 games" in words
     assert old["band"] is None
     assert autobuild_log._leg(new)["selection_evidence"]["versions"] == list(V)
     assert "selection_score" not in autobuild_log._leg(old)

@@ -107,7 +107,7 @@ def _chances(r, extra=False):
     d = s.get("shown") if isinstance(s.get("shown"), dict) else None
     d = d if d and d.get("basis") == "excl_push" and _num(d.get("p_push")) else s
     a, b = d.get("p_over"), d.get("p_under")
-    return (round(float(a), 4) if _num(a) else None), (round(float(b), 4) if _num(b) else None)
+    return (round(float(a), 6) if _num(a) else None), (round(float(b), 6) if _num(b) else None)   # 6 places: a chance rounded twice printed 63.4% under a 63.5% head
 
 
 def line_of(r, price_kind, *, open_id=None, extra=False, expires=None, main=None):
