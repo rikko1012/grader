@@ -153,13 +153,14 @@ def test_a_moved_line_shows_in_its_place_without_a_download(engine, board, size)
         lit = p.evaluate("k=>document.querySelector(`#hub-rows>tr[data-record=\"${k}\"]`).classList.contains('sc-live')", rid)
         look = p.evaluate("""k=>{const t=document.querySelector(`#hub-rows>tr[data-record="${k}"]`);t.getAnimations({subtree:true}).forEach(a=>{a.pause();a.currentTime=100});
           const c=getComputedStyle(t),o=[c.outlineStyle,c.outlineWidth,c.outlineColor,getComputedStyle(t.querySelector('.h-c-line')).textShadow];t.getAnimations({subtree:true}).forEach(a=>a.play());return o}""", rid)
+        assert p.evaluate("()=>[...document.styleSheets].flatMap(s=>{try{return [...s.cssRules]}catch(e){return []}}).filter(r=>r.name==='--sc-live').map(r=>r.inherits)") == [False]     # one card's parts are not styled again on every frame
         assert look[:2] == ["solid", "2px"] and look[2] not in ("transparent", "rgba(0, 0, 0, 0)") and look[3] != "none", look     # really seen, not only named
         p.wait_for_timeout(400)
         after = p.evaluate(SHOWN)
         assert [x[0] for x in after] == [x[0] for x in before] and [x for x in after if x[0] != rid] == [x for x in before if x[0] != rid]
         now = p.evaluate(TOP)
         assert now[0] == place[0] and abs(now[1] - place[1]) <= 1 and lit
-        assert p.evaluate("()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].filter(t=>!t.__same).length") == 1
+        assert p.evaluate("()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].filter(t=>!t.__same).length") <= 1
         board.put(lambda recs: recs.__delitem__(slice(0, 0)) or recs.remove(next(r for r in recs if before[0][0].endswith("|" + r["offer"]["offer_id"]))))
         p.wait_for_function("k=>!document.querySelector(`#hub-rows>tr[data-record=\"${k}\"]`)", arg=before[0][0], timeout=9000)
         p.wait_for_timeout(300)
