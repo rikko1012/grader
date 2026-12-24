@@ -376,21 +376,29 @@ def test_v3_autobuild_presets_and_sport_bar(browser, env, monkeypatch, size):
         p.wait_for_function("document.getElementById('hub-generation-count').value==='3' && document.getElementById('hub-generation-type').value==='flex' && document.getElementById('hub-generation-slips').value==='4'")
         assert p.locator('.sb-preset[data-preset="3f"]').get_attribute('aria-pressed') == 'true'
 
-        # Instant All / Clear sport selection controls
+        # Instant All / Clear sport selection controls (only counts visible sports with open lines)
         bar = p.locator('#hub-generation-sports .sb-sport-bar')
         assert bar.is_visible()
-        total = p.locator('#hub-generation-sports input[type="checkbox"]:not(:disabled)').count()
+        total = p.locator('#hub-generation-sports > label:not(.sb-sport-empty) input[type="checkbox"]:not(:disabled)').count()
         assert total >= 1
         bar.locator('[data-sb-sports="none"]').click()
-        p.wait_for_function("document.querySelectorAll('#hub-generation-sports input[type=\"checkbox\"]:checked').length===0")
+        p.wait_for_function("document.querySelectorAll('#hub-generation-sports > label:not(.sb-sport-empty) input[type=\"checkbox\"]:checked').length===0")
         assert bar.locator('.sb-sport-n').inner_text() == f"0 / {total}"
         assert bar.locator('[data-sb-sports="none"]').is_disabled()
         assert not bar.locator('[data-sb-sports="all"]').is_disabled()
 
         bar.locator('[data-sb-sports="all"]').click()
-        p.wait_for_function(f"document.querySelectorAll('#hub-generation-sports input[type=\"checkbox\"]:checked').length==={total}")
+        p.wait_for_function(f"document.querySelectorAll('#hub-generation-sports > label:not(.sb-sport-empty) input[type=\"checkbox\"]:checked').length==={total}")
         assert bar.locator('.sb-sport-n').inner_text() == f"{total} / {total}"
         assert bar.locator('[data-sb-sports="all"]').is_disabled()
+        # A sport with 0 open lines (data-zero="true") is hidden from Eligible sports
+        p.evaluate("""() => {
+            const lab = document.querySelector('#hub-generation-sports > label:not(.sb-sport-empty)');
+            let n = lab.querySelector('.h-gen-n');
+            if (!n) { n = document.createElement('small'); n.className = 'h-gen-n'; (lab.querySelector('span') || lab).appendChild(n); }
+            n.textContent = '0 open'; n.setAttribute('data-zero', 'true');
+        }""")
+        p.wait_for_function("document.querySelectorAll('#hub-generation-sports > label.sb-sport-empty').length >= 1")
         no_h_scroll(p)
         assert not p.errors, p.errors
     finally:

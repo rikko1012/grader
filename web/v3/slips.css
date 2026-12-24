@@ -691,6 +691,8 @@ html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card>footer button:firs
 /* track6-ui-polish-1224: 320px zero-overflow safety on Quick-Config bar + Generate ping on preset tap + card breathing room */
 @keyframes sbGenPing{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--sc-accent-fill) 55%,transparent)}100%{box-shadow:0 0 0 10px transparent}}
 html[data-ui-v3] #u-hub .sb-rail #hub-generate.sb-gen-ping{animation:sbGenPing .45s ease-out}
+html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports label.sb-sport-empty{display:none!important}
+html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports .sb-sport-none{width:100%;margin:4px 0 0;color:var(--sc-muted);font:400 13px/1.4 var(--sc-font)}
 html[data-ui-v3] #u-hub #hub-studio-section .h-batch-grid{gap:18px}
 @media (max-width:360px){
   html[data-ui-v3] #u-hub .sb-qs-top{flex-wrap:wrap;gap:6px}

@@ -192,16 +192,54 @@
       }
     });
   }
+  function boardCounts() {
+    var strip = document.getElementById('hub-sports');
+    var btns = strip ? [].slice.call(strip.querySelectorAll('button[data-hub="sport"][data-id]')) : [];
+    var map = {}, hasSport = false;
+    btns.forEach(function (b) {
+      var id = b.getAttribute('data-id');
+      if (!id || id === 'all') return;
+      hasSport = true;
+      var sp = b.querySelector('span');
+      if (!sp || sp.classList.contains('h-n-wait')) { map[id] = null; return; }
+      var num = parseInt(sp.textContent.replace(/,/g, ''), 10);
+      map[id] = isFinite(num) ? num : 1;
+    });
+    return {ready: !!(strip && strip.getAttribute('aria-busy') !== 'true' && hasSport), map: map};
+  }
   function syncSportBar(sec) {
     var sp = document.getElementById('hub-generation-sports');
     var bar = sp && sp.querySelector('.sb-sport-bar');
-    var boxes = sp ? [].slice.call(sp.querySelectorAll('input[type="checkbox"]')).filter(function (i) { return !i.disabled; }) : [];
-    var on = boxes.filter(function (i) { return i.checked; }).length;
-    var txt = on + ' / ' + boxes.length;
+    var bc = boardCounts();
+    var visible = [];
+    if (sp) {
+      [].slice.call(sp.querySelectorAll(':scope > label')).forEach(function (lab) {
+        var cb = lab.querySelector('input[type="checkbox"]');
+        if (!cb) return;
+        var n = lab.querySelector('.h-gen-n');
+        var zeroN = !!(n && n.getAttribute('data-zero') === 'true');
+        var noBoard = !n && bc.ready && bc.map[cb.value] !== null && !(bc.map[cb.value] > 0);
+        var hide = zeroN || noBoard;
+        if (lab.classList.contains('sb-sport-empty') !== hide) lab.classList.toggle('sb-sport-empty', hide);
+        if (!hide && !cb.disabled) visible.push(cb);
+      });
+      var noneEl = sp.querySelector('.sb-sport-none');
+      var showNone = visible.length === 0 && (bc.ready || !!sp.querySelector('.h-gen-n'));
+      if (showNone && !noneEl) {
+        noneEl = document.createElement('p');
+        noneEl.className = 'sb-sport-none';
+        noneEl.textContent = 'No open lines on this platform right now.';
+        sp.appendChild(noneEl);
+      } else if (noneEl && noneEl.hidden !== !showNone) {
+        noneEl.hidden = !showNone;
+      }
+    }
+    var on = visible.filter(function (i) { return i.checked; }).length;
+    var txt = on + ' / ' + visible.length;
     if (bar) {
       var nEl = bar.querySelector('.sb-sport-n');
       if (nEl && nEl.textContent !== txt) nEl.textContent = txt;
-      var allB = bar.querySelector('[data-sb-sports="all"]'), wantAllDis = !boxes.length || on === boxes.length;
+      var allB = bar.querySelector('[data-sb-sports="all"]'), wantAllDis = !visible.length || on === visible.length;
       var clrB = bar.querySelector('[data-sb-sports="none"]'), wantClrDis = on === 0;
       if (allB && allB.disabled !== wantAllDis) allB.disabled = wantAllDis;
       if (clrB && clrB.disabled !== wantClrDis) clrB.disabled = wantClrDis;
@@ -308,8 +346,13 @@
         '<button type="button" class="sb-sport-btn" data-sb-sports="none">Clear</button>';
       if (leg) leg.after(bar); else sports.prepend(bar);
       new MutationObserver(function (list) {
-        if (list.some(function (m) { var t = m.target; return !(t && t.nodeType === 1 && t.closest && t.closest('.sb-sport-bar')); })) syncSportBar(sec);
-      }).observe(sports, {childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'checked']});
+        if (list.some(function (m) {
+          var t = m.target;
+          return !(t && t.nodeType === 1 && ((t.closest && t.closest('.sb-sport-bar')) || t.classList.contains('sb-sport-none') || m.attributeName === 'class'));
+        })) syncSportBar(sec);
+      }).observe(sports, {childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'checked', 'data-zero']});
+      var strip = document.getElementById('hub-sports');
+      if (strip) new MutationObserver(function () { syncSportBar(sec); }).observe(strip, {childList: true, subtree: true, attributes: true, attributeFilter: ['aria-busy']});
     }
     var status = document.getElementById('hub-generation-status');
     if (status) rail.appendChild(status);
@@ -407,14 +450,11 @@
         var wantAll = spBtn.getAttribute('data-sb-sports') === 'all';
         var sp = document.getElementById('hub-generation-sports');
         if (!sp) return;
-        var cbs = [].slice.call(sp.querySelectorAll('input[type="checkbox"]')).filter(function (cb) { return !cb.disabled; });
-        var hasOpen = wantAll && cbs.some(function (cb) { var n = cb.parentNode && cb.parentNode.querySelector('.h-gen-n'); return n && n.getAttribute('data-zero') !== 'true'; });
+        var cbs = [].slice.call(sp.querySelectorAll(':scope > label:not(.sb-sport-empty) input[type="checkbox"]')).filter(function (cb) { return !cb.disabled; });
         var last = null;
         cbs.forEach(function (cb) {
-          var n = cb.parentNode && cb.parentNode.querySelector('.h-gen-n');
-          var target = wantAll ? (!hasOpen || !n || n.getAttribute('data-zero') !== 'true') : false;
-          if (cb.checked === target) return;
-          cb.checked = target;
+          if (cb.checked === wantAll) return;
+          cb.checked = wantAll;
           last = cb;
         });
         if (last) last.dispatchEvent(new Event('change', {bubbles: true}));
