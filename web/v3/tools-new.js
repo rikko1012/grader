@@ -1,5 +1,4 @@
-/* tools-new.js (SCOUT_TOOLS_NEW): the tools of the old pages as sections of the hub. Only the door: it knows their addresses
-   (#/tools?v3=grader | slate | matches) and asks for their files when one is opened. T[name](section, params) then draws it. */
+/* tools-new.js (SCOUT_TOOLS_NEW): the door to the prop grader, slate and match research (#/tools?v3=...); their files load when one is opened. */
 (function () {
   'use strict';
   var V = window.ScoutV3, D = document, W = window, FILE = {grader: 'cs2-tools', slate: 'cs2-tools', matches: 'cs2-tools'}, asked = {}, hub, sec, now;
@@ -28,10 +27,10 @@
     D.head.append(l, s);
   }
   function open(href, swap) {
-    var far = box().hidden;                                  /* from another section: its Tools step is replaced; from the Tools page: Back returns there */
-    if (far) hub.querySelector('.h-sidebar [data-id="tools"]').click();
-    var bare = far && location.hash === '#/tools', other = hub.matches('.v3x-ml-on,.potd-on');
-    history[swap || bare ? 'replaceState' : 'pushState'](null, '', href.replace(/^[^#]*/, location.pathname + location.search));
+    var step = box().hidden;                                  /* the tools page opened on the way is no step of its own */
+    if (step) hub.querySelector('.h-sidebar [data-id="tools"]').click();
+    var other = hub.matches('.v3x-ml-on,.potd-on');
+    history[swap || step ? 'replaceState' : 'pushState'](null, '', href.replace(/^[^#]*/, location.pathname + location.search));
     T.went = 1;
     if (other) W.dispatchEvent(new HashChangeEvent('hashchange'));
     sync();

@@ -41,6 +41,7 @@ SURFACE = r"""(()=>{
     if(e.hasAttribute('data-v3x-community'))return 'community';
     if(e.hasAttribute('data-v3x-ml')||/#moneylines$|[?&]v3=moneylines$/.test(href))return 'moneylines';
     if(a==='section')return id; if(a==='studio-open'||a==='studio-tab')return 'studio-'+id; if(a==='view')return 'view-'+id;
+    {const t=/[?&]v3=(grader|slate|matches)$/.exec(href);if(t)return t[1];}
     if(/#one$/.test(href))return 'grader'; if(/#matches$/.test(href))return 'matches'; if(a==='close')return 'classic';
     return 'x-'+(e.textContent||'').replace(/[↗→]/g,'').replace(/\s+/g,' ').trim().toLowerCase();};
   const dest=new Set([...h.querySelectorAll('.h-sidebar nav [data-hub="section"], #hub-more > button, #hub-more > a, .h-sidebar-foot > button, .h-sidebar-foot > a')].map(key));

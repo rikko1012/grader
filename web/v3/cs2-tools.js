@@ -55,7 +55,7 @@
   function say(t) {
     t = String(t || '').trim();
     if (!t || t.length > 260 || NEVER.test(t)) return '';
-    return t.replace(/\b(?:his|her)\b/gi, 'the').replace(/\b(?:he|she|him)\b/gi, 'the player').replace(/\s-\s/g, '. ').replace(/\bUD\b/g, 'Underdog');
+    return t.replace(/\b(?:his|her)\b/gi, 'the').replace(/\b(?:he|she|him)\b/gi, 'the player').replace(/\s[-–]\s/g, ', ').replace(/\bUD\b/g, 'Underdog');
   }
 
   /* ---------------------------------------------------------------- the board's lines */
@@ -382,7 +382,7 @@
     return ((v.confirmed || []).length ? '<h4>Confirmed</h4>' + maps(v.confirmed.map((c) => [c.name, esc(c.slot) + (c.by ? ', ' + esc(c.by) : '')])) : '') + ((v.bans || []).length ? '<p class="c2-sub">Removed: ' + v.bans.map((b) => esc(b.name) + (b.by ? ' (' + esc(b.by) + ')' : '')).join(', ') + '</p>' : '') +
       slots.map((s) => '<h4>' + esc(s.slot) + ', expected</h4>' + maps(s.top.slice(0, 5).map((m) => [m[1], pc(m[2])]).concat(s.other > .0005 ? [['Other', pc(s.other)]] : []))).join('') +
       ((v.combos || []).length && !only ? '<h4>Most likely series</h4><ol class="c2-ol">' + v.combos.map((c) => '<li><span>' + c[0].map(esc).join(', ') + '</span><b>' + pc(c[1]) + '</b></li>').join('') + (num(v.combos_other) ? '<li><span>Any other</span><b>' + pc(v.combos_other) + '</b></li>' : '') + '</ol>' : '') +
-      ((v.facts || []).length ? '<ul class="c2-say">' + v.facts.map((f) => '<li>' + esc(f) + '</li>').join('') + '</ul>' : '');
+      ((v.facts || []).some(say) ? '<ul class="c2-say">' + v.facts.map(say).filter(Boolean).map((f) => '<li>' + esc(f) + '</li>').join('') + '</ul>' : '');
   }
   function matchTab(d, a) {
     const nm = d.next_match || {}, pb = d.player_block || {}, o = d.odds || {}, pr = (d.odds_info || {}).prices || {}, mo = d.match_options || [], hc = d.hltv_context || {}, mc = d.map_chances, rk = hc.ranking || {}, ork = hc.opp_ranking || {}, lc = pb.lineup_check || {}, sc = (d.grade || {}).scope;
