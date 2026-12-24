@@ -93,12 +93,13 @@
   }
 
   /* the asking. h (the hub's hooks): api, on() = a board or a card is on screen, keys() = the boards it shows, held(key) = the version the
-     page holds, take(keys) = bring these up to date, say, label, books() = the apps the refresh answer names first.
+     page holds, take(keys) = bring these up to date, wait(key) = not to be asked now (an answer was lost a moment ago, or the server
+     cannot lead this version on), stop() = switched off, say, label, books() = the apps the refresh answer names first.
      One small question every few seconds for all boards on screen; none while the page is hidden, one at once on return. A board the
      server cannot lead on from (too old, restarted) waits for the page's ordinary timed read, so pages never all download at once. */
   function start(h) {
     if (live) return;
-    var every = 5000, timer = 0, busy = false, off = false, fails = 0, stuck = {};
+    var every = 5000, timer = 0, busy = false, off = false, fails = 0;
     live = true;
     function later(ms) {
       clearTimeout(timer);
@@ -118,14 +119,10 @@
         var d = await ask(), b = d && d.b || {};
         fails = 0;
         if (d && d.every >= 1 && d.every <= 120) every = d.every * 1000;
-        var due = keys.filter(function (k) { return b[k] && b[k].v !== h.held(k) && stuck[k] !== h.held(k); });
-        if (due.length && !document.hidden) {
-          var was = due.map(h.held);
-          await h.take(due);
-          due.forEach(function (k, i) { if (h.held(k) === was[i]) stuck[k] = was[i]; });
-        }
+        var due = keys.filter(function (k) { return b[k] && b[k].v !== h.held(k) && !h.wait(k); });
+        if (due.length && !document.hidden) await h.take(due);
       } catch (e) {
-        if (e && e.status === 404) off = true;                           /* switched off on the server */
+        if (e && e.status === 404) { off = true; h.stop(); }             /* switched off on the server */
         fails++;
       }
       busy = false;

@@ -279,6 +279,74 @@ def test_a_bad_answer_keeps_the_board_and_the_ordinary_read_goes_on(engine, boar
         assert len(g.full()) == n + 1 and not g.errs
 
 
+@pytest.mark.parametrize("kind", ["late", "lost", "busy"])
+def test_one_lost_answer_costs_seconds_not_the_two_minutes_to_the_next_read(engine, board, kind):
+    hit = []
+
+    def once(route):
+        if "board=" not in route.request.url or hit:
+            return route.continue_()
+        hit.append(1)
+        if kind == "late":
+            return None                                          # never answered: the page gives up on it after four seconds
+        return route.abort() if kind == "lost" else route.fulfill(status=503, body='{"error":"busy"}')
+    with Page(engine, board, block=once) as g:
+        rid, line = g.p.evaluate(SHOWN)[0]
+        n = len(g.full())
+        board.put(edit({rid}))
+        g.shows(rid, f"{float(line) + 1:g}", 25000)
+        assert hit and len(g.full()) == n and not g.errs
+
+
+def test_a_board_this_member_does_not_get_stops_only_its_own_asking(engine, board):
+    def gone(route):
+        return route.fulfill(status=404, body='{"error":"not found"}') if "board=" in route.request.url else route.continue_()
+    with Page(engine, board, block=gone) as g:
+        p = g.p
+        rid, line = p.evaluate(SHOWN)[0]
+        board.put(edit({rid}))
+        p.wait_for_function("()=>scoutLiveHooks.wait('cs2')", timeout=9000)
+        n = len(g.asked("live?on"))
+        p.wait_for_timeout(3000)
+        assert len(g.asked("live?on")) > n and len(g.asked("live?board")) == 1
+        p.evaluate("()=>document.querySelector('#u-hub [data-hub=refresh]').click()")
+        g.shows(rid, f"{float(line) + 1:g}", 15000)
+        assert p.evaluate("()=>[scoutLiveHooks.wait('nba'),!!scoutLiveHooks.held('cs2')]") == [False, True]      # the others go on
+        assert not g.errs
+
+
+def test_switched_off_while_a_page_is_open_it_stops_asking(engine, board, monkeypatch):
+    with Page(engine, board) as g:
+        p = g.p
+        assert g.asked("live?on")
+        monkeypatch.setenv("SCOUT_LIVE_LINES", "0")
+        p.wait_for_timeout(3000)
+        n = len(g.asked("live"))
+        rid, line = p.evaluate(SHOWN)[0]
+        board.put(edit({rid}))
+        p.evaluate("()=>document.querySelector('#u-hub [data-hub=refresh]').click()")
+        g.shows(rid, f"{float(line) + 1:g}", 15000)
+        p.wait_for_timeout(2500)
+        assert len(g.asked("live")) == n and not g.errs
+
+
+def test_a_list_that_glides_is_never_pulled_back(engine, board):
+    """After a flick the list moves on without a finger. A line that moves meanwhile is drawn; the list is not put back to where it was."""
+    with Page(engine, board) as g:
+        p = g.p
+        p.evaluate(DOWN)
+        g.still()
+        ids = [r for r, _ in p.evaluate(SHOWN)]
+        p.evaluate("""()=>{const c=document.getElementById('hub-center'),s=c&&c.scrollHeight>c.clientHeight+2&&getComputedStyle(c).overflowY!=='visible'?c:document.scrollingElement;
+          window.__back=[];window.__drawn=0;new MutationObserver(()=>{__drawn++}).observe(document.getElementById('hub-rows'),{childList:true});let last=s.scrollTop,at=last;const t0=performance.now();
+          const f=()=>{const now=s.scrollTop;if(now<last-1)__back.push([Math.round(performance.now()-t0),last,now]);at=now+4;s.scrollTop=at;last=s.scrollTop;if(performance.now()-t0<9000)requestAnimationFrame(f)};requestAnimationFrame(f)}""")
+        board.put(edit(set(ids[::3])))
+        p.wait_for_timeout(9500)
+        assert p.evaluate("()=>__drawn") >= 1, "nothing was drawn during the glide"
+        assert max([a - b for _, a, b in p.evaluate("()=>__back")] + [0]) <= 8, p.evaluate("()=>__back")
+        assert not g.errs
+
+
 def test_the_board_at_rest_is_the_same_page_with_the_switch_off(engine, board, monkeypatch):
     look = """()=>({rows:[...document.querySelectorAll('#hub-rows>tr')].map(t=>t.outerHTML),box:[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(r=>{const b=r.getBoundingClientRect();return [b.x,b.width,b.height]})})"""
     at = time.time() + 2

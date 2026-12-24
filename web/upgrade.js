@@ -485,7 +485,8 @@
     if (!force && !b.error && !b.refreshFailed && Date.now() - b.at < BOARD_KEEP) return b;
     const readOnce = async () => {
       try {
-        const news = b.held && b.at && !b.error && !b.early ? await liveRead(sport, b.held) : null;
+        let news = b.held && b.at && !b.error && !b.early ? await liveRead(sport, b.held) : null;
+        if (news?.same && force === "sure") news = null;             /* the Refresh button: "nothing changed" is what the board's own route says (a few bytes) */
         if (news) document.dispatchEvent(new CustomEvent("scout-board-live", { detail: { sport } }));       /* as good as a whole read: whoever dates the lines hears of it */
         if (live && !news) return b;
         const read = news || await boardRead(sport === "cs2" ? "board" : "board?sport=" + sport, b.at && !b.error ? b.etag : null, () => firstHold(sport));
@@ -590,7 +591,7 @@
   }
   /* live-1223 (SCOUT_LIVE_LINES, the page part live-lines.js): a page that holds a board asks for what changed since its version
      and works out the next one. held = {v, doc} from the last read. null = no such answer (off, too old, did not fit): read the whole board. */
-  const LIVE = { off: false, rest: 0, books: new Map() };
+  const LIVE = { off: false, no: new Set(), full: new Map(), late: new Map(), books: new Map() };
   const liveVersion = (etag) => (/[0-9a-f]{24}/.exec(etag || "") || [null])[0];
   const liveOn = () => !LIVE.off && !!globalThis.ScoutLiveSteps && !TOKEN;
   function liveHold(etag, doc) {                                       /* own copies of the lists: the page sorts and cuts its own */
@@ -600,21 +601,33 @@
     for (const k of window.ScoutLiveSteps.LISTS) if (Array.isArray(copy[k])) copy[k] = copy[k].slice();
     return { v, doc: copy };
   }
+  /* why there was none decides when this board is asked again: lost or late = in a few seconds, with more patience each time; the server
+     cannot lead this version on, or its steps do not fit = not before the page holds another version; not this member's board = never */
   async function liveRead(board, held) {
-    if (!held || !liveOn() || SESSION.ended || SESSION.changed || performance.now() < LIVE.rest) return null;
-    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 4000);
+    const was = LIVE.late.get(board);
+    if (!held || !liveOn() || SESSION.ended || SESSION.changed || LIVE.no.has(board) || was && performance.now() < was.until) return null;
+    const late = () => { LIVE.late.set(board, { n: (was?.n || 0) + 1, until: performance.now() + 5000 + Math.random() * 4000 }); return null; };
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), [4000, 8000, 12000][Math.min(was?.n || 0, 2)]);
+    let d;
     try {
       const r = await fetch(API + "live?board=" + encodeURIComponent(board) + "&since=" + held.v, { signal: ctl.signal, credentials: "same-origin", cache: "no-store" });
-      if (r.status === 404) LIVE.off = true;
-      if (!r.ok) return null;
-      const d = await r.json();
-      if (!d || d.full) return null;
-      if (d.same) return d.to === held.v ? { same: true } : null;
-      const next = window.ScoutLiveSteps.apply(held, d.steps);
-      return next.v === d.to ? { doc: next.doc, etag: '"' + next.v + '"', rows: next.rows } : null;
-    } catch (e) { LIVE.rest = performance.now() + 30000; return null; }          /* late or odd: whole boards for half a minute */
+      if (r.status === 404) { LIVE.no.add(board); return null; }
+      if (!r.ok) return late();
+      d = await r.json();
+    } catch (e) { return late(); }
     finally { clearTimeout(t); }
+    if (!d || d.wait) return late();
+    LIVE.late.delete(board);
+    try {
+      if (d.same && d.to === held.v) return { same: true };
+      const next = d.full ? null : window.ScoutLiveSteps.apply(held, d.steps);
+      if (next && next.v === d.to) return { doc: next.doc, etag: '"' + next.v + '"', rows: next.rows };
+    } catch (e) { /* a step that does not fit */ }
+    LIVE.full.set(board, held.v);
+    return null;
   }
+  const liveWaits = (board) => LIVE.no.has(board) || performance.now() < (LIVE.late.get(board)?.until || 0) || LIVE.full.has(board) && LIVE.full.get(board) === heldVersion(board);
+  const liveStop = () => { LIVE.off = true; };                          /* the server switched it off */
   /* one app's own tab the same way (book-board): the copies of the app on screen only */
   async function bookRead(board, path) {
     const app = board.split(":")[1], held = LIVE.books.get(board);
@@ -2714,7 +2727,7 @@
       }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
       HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        research, researchDoc, cachedResearch, keptResearch, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, layerLeg, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml, bookRead, heldVersion, propKey });
+        research, researchDoc, cachedResearch, keptResearch, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, layerLeg, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml, bookRead, heldVersion, liveWaits, liveStop, propKey });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     // Let the hub claim its routes first. The classic summary can then load
