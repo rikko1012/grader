@@ -17,8 +17,6 @@ from tests.test_ui_v3_browser import PHONE, DESK
 
 SOURCES = "#hub-sources"
 WHY_ONE = "Its lines stay off the board and out of Auto-build until it updates. Slip legs are rechecked before tracking."
-# a board read that failed on this page hides its lines here only (Auto-build pools from the server's own board)
-WHY_READ = "Its lines stay off this board until a refresh completes. Slip legs are rechecked before tracking."
 
 
 def ago(**kw):
@@ -191,10 +189,9 @@ def test_a_failed_board_read_says_so_instead_of_no_current_lines(browser, env, m
         p.route("**/api/upgrade/board*", lambda r: r.fulfill(status=500, body="{}", content_type="application/json"))
         refresh(p)
         p.wait_for_selector("#hub-empty:not([hidden]) .h-empty-title", timeout=20000)
-        assert p.locator("#hub-empty .h-empty-title").inner_text() == "Reconnecting to CS2"
-        assert p.locator("#hub-empty [data-hub=refresh]").inner_text() == "Retry now"
-        assert words(p).startswith("Source updates: CS2 · the last refresh did not complete. " + WHY_READ)
-        assert "Auto-build" not in words(p)
+        assert p.locator("#hub-empty .h-empty-title").inner_text() == "CS2 did not load"          # launch 2.2: one message, one button
+        assert p.locator("#hub-empty [data-hub=refresh]").inner_text() == "Try again"
+        assert words(p) == ""
         p.unroute("**/api/upgrade/board*")
         p.locator("#hub-empty [data-hub=refresh]").click()
         p.wait_for_selector(f"{ROW}[data-record^='cs2|']", timeout=20000)

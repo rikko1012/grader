@@ -222,3 +222,93 @@ def test_the_sync_line_and_its_dot_tell_the_truth(phone, nba):
 def test_the_picture_button_says_what_it_does(phone, nba):
     p = phone("/#/slips?tab=slip", wait="#hub-studio-section:not([hidden])")
     assert p.locator("[data-hub=share-card]").text_content().strip() == "Share slip picture"
+
+
+# ------------------------------------------------------------------------------------------------ 2.2: a load that fails
+FAILED = "#hub-empty:not([hidden]) [data-failed]"
+SAID = """() => { const on = s => [...document.querySelectorAll(s)].filter(e => e.getClientRects().length && e.textContent.trim());
+  return {boxes: on('#hub-sources, #hub-studio-sources, #hub-empty, #hub-health').length, buttons: on('#hub-board-section [data-hub=refresh]').filter(b => !b.closest('.h-toolbar')).length}; }"""
+
+
+@pytest.mark.parametrize("how", ["503", "offline"])
+def test_a_board_that_did_not_load_is_one_message_with_one_button(phone, env, how):
+    p = phone("/#/board?sport=cs2")
+    left = p.evaluate(f"document.querySelector('{ROW}').getBoundingClientRect().left")
+    if how == "offline":
+        p.route("**/api/upgrade/board*", lambda r: r.abort("internetdisconnected"))
+    else:
+        refuse(p, "nba")
+    p.wait_for_selector("#hub-sports [data-id=nba]", state="attached", timeout=20000)
+    p.evaluate("document.querySelector('#hub-sports [data-id=nba]').click()")
+    p.wait_for_selector(FAILED, timeout=20000)
+    assert p.locator("#hub-empty").inner_text().split("\n") == ["NBA did not load", "Try again"]
+    assert p.evaluate(SAID) == {"boxes": 1, "buttons": 1}
+    box = p.locator("#hub-empty").bounding_box()
+    assert abs(box["x"] - left) <= 1 and abs(402 - box["x"] - box["width"] - left) <= 1                 # the cards' own margin
+    seen = p.evaluate("""() => new Promise(done => { const all = new Set(); const o = new MutationObserver(() => all.add(document.getElementById('hub-empty').textContent));
+      o.observe(document.getElementById('hub-empty'), {childList: true, subtree: true, characterData: true}); setTimeout(() => done([...all]), 4500); })""")
+    assert not [t for t in seen if "Loading" in t], seen                                                  # a try by itself does not blink
+    p.evaluate("location.hash = '/slips?tab=slip'")
+    p.wait_for_selector("#hub-studio-section:not([hidden])")
+    p.wait_for_timeout(500)
+    assert p.locator("#hub-studio-sources").count() == 0 or not p.locator("#hub-studio-sources").inner_text().strip()
+    p.evaluate("location.hash = '/board?sport=nba'")
+    p.wait_for_selector(FAILED)
+    p.unroute("**/api/upgrade/board*")
+    p.wait_for_selector(ROW + "[data-record^='nba|']", timeout=45000)                                     # heals by itself
+    assert p.evaluate(SAID)["boxes"] == 0 and p.locator("#hub-empty").is_hidden()
+
+
+def test_try_again_answers_the_tap(phone, env):
+    p = phone("/#/board?sport=nba", wait=FAILED, setup=refuse)
+    p.unroute("**/api/upgrade/board*")
+    p.route("**/api/upgrade/board*", lambda r: (p.wait_for_timeout(600), r.continue_()))
+    p.locator("#hub-empty [data-hub=refresh]").click()
+    assert p.locator("#hub-empty button, #hub-rows tr").first.inner_text().startswith(("Trying", "RE", "Reed"))
+    p.wait_for_selector(ROW, timeout=20000)
+
+
+def test_lines_on_screen_stay_when_a_refresh_fails(phone, env):
+    p = phone("/#/board?sport=nba")
+    rows_ = p.locator(ROW).count()
+    refuse(p)
+    p.evaluate("document.querySelector('.h-toolbar [data-hub=refresh]').click()")
+    p.wait_for_function("/did not refresh/.test(document.getElementById('hub-sources').textContent)", timeout=20000)
+    assert p.locator(ROW).count() == rows_ and p.evaluate(SAID) == {"boxes": 1, "buttons": 1}
+    assert "NBA did not refresh. You see the last lines we have." in " ".join(p.locator("#hub-sources").inner_text().split())
+
+
+def test_one_sport_that_failed_is_named_over_the_others(phone, env):
+    p = phone("/#/board?sport=all", setup=lambda q: refuse(q, "nfl"))
+    p.wait_for_function("/NFL did not load/.test(document.getElementById('hub-sources').textContent)", timeout=20000)
+    assert p.locator(ROW).count() and p.evaluate(SAID) == {"boxes": 1, "buttons": 1}
+
+
+def test_a_failed_board_asks_no_more_often_than_before(phone, env, monkeypatch):
+    """sixty seconds of a server that is starting: the same tries with the mark and without it"""
+    def asks():
+        p = phone("/#/board?sport=nba", wait=None, script="Math.random = () => .5;", setup=lambda q: (q.clock.install(), refuse(q)))
+        p.wait_for_function("document.querySelector('#hub-empty .h-empty-title')", timeout=20000)
+        for _ in range(60):
+            p.clock.run_for(1000)
+            p.wait_for_timeout(15)
+        return [a for a in p.asked if a.startswith("board?")]
+    on = asks()
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "failed")
+    off = asks()
+    assert 3 <= len(on) <= len(off), (len(on), len(off))
+
+
+def test_without_the_mark_a_failed_board_reads_as_it_did(phone, env, monkeypatch):
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "failed")
+    p = phone("/#/board?sport=nba", wait="#hub-empty:not([hidden]) .h-empty-title", setup=refuse)
+    assert p.locator("#hub-empty .h-empty-title").inner_text() == "Reconnecting to NBA" and p.evaluate(SAID)["buttons"] == 2
+
+
+def test_an_empty_search_keeps_the_cards_margin(phone, env):
+    p = phone()
+    left = p.evaluate(f"document.querySelector('{ROW}').getBoundingClientRect().left")
+    p.evaluate("(() => { const q = document.getElementById('hub-q'); q.value = 'zzzzz'; q.dispatchEvent(new Event('input', {bubbles: true})); })()")
+    p.wait_for_selector("#hub-empty:not([hidden])")
+    box = p.locator("#hub-empty").bounding_box()
+    assert abs(box["x"] - left) <= 1 and abs(402 - box["x"] - box["width"] - left) <= 1

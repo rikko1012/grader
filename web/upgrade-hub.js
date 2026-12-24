@@ -1912,8 +1912,8 @@ export function mount(C) {
   /* the one text: what is delayed, since when, and what it means for the lines on screen (definite facts, no status word). A feed the
      server holds back is out of Auto-build too (slip_quality.exclusion reads the same feed state); a board read that failed on this
      page hides that sport's lines here only (Auto-build pools from the server's own board), so its sentence names the board only. */
-  function sourcesText(sports) {
-    const out=sourceDelays(sports);
+  function sourcesText(sports,lateOnly=false) {
+    const out=sourceDelays(sports).filter(x=>!lateOnly||!x.read);
     if(!out.length)return '';
     const one=out.length===1&&out[0].n===1, reads=out.filter(x=>x.read).length;
     const why=!reads?`${one?'Its':'Their'} lines stay off the board and out of Auto-build until ${one?'it updates':'they update'}.`
@@ -1927,7 +1927,20 @@ export function mount(C) {
     }
     return `<b>Source updates:</b> <span class="h-src-items">${out.map(x=>esc(x.text)).join('; ')}.</span> <span class="h-src-why">${why} Slip legs are rechecked before tracking.</span>`;
   }
-  function sourcesHtml() {
+  /* launch 2.2: a board that did not load is one calm message with one button. With no line on screen the empty card says it; with lines on
+     screen this line does. Slips says nothing about it: a slip has its own check. Books whose prices are late keep their own words. */
+  const joined=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1];
+  const unread=()=>visibleSports().filter(s=>{const b=R.boards[s];return !!b&&(b.at||b.early)&&(b.error||b.refreshFailed);});
+  const unreadName=on=>H.sport==='all'&&on.length>2&&on.length===visibleSports().length?'The board':esc(joined(on.map(s=>SPORTS[s]||s)));
+  const againButton=()=>`<button data-hub="refresh"${H.askedAgain?' aria-disabled="true"':''}>${H.askedAgain?'Trying…':'Try again'}</button>`;
+  const failCard=on=>`<b class="h-empty-title" role="status" data-failed>${unreadName(on)} did not load</b>${againButton()}`;
+  function sourcesHtml(told=false) {
+    if(launched('failed')){
+      const late=sourcesText(visibleSports(),true), on=told?[]:unread();
+      const seen=on.filter(s=>{const b=R.boards[s];return !b.error&&[...(b.first||b).recs.values()].some(r=>!unavailableReason(r));});
+      const gone=on.filter(s=>!seen.includes(s)), say=[gone.length?`<b>${unreadName(gone)} did not load.</b>`:'',seen.length?`<b>${unreadName(seen)} did not refresh.</b> You see the last lines we have.`:''].filter(Boolean).join(' ');
+      return late||say?`<p>${[say,late].filter(Boolean).join(' ')} ${on.length?againButton():'<button data-hub="refresh">Refresh</button>'}</p>`:'';
+    }
     const t=sourcesText(visibleSports());
     return t?`<p>${t} <button data-hub="refresh">Refresh</button></p>`:'';
   }
@@ -1938,7 +1951,7 @@ export function mount(C) {
     if(!box){box=document.createElement('div');box.id='hub-studio-sources';box.className='h-sources';box.setAttribute('role','status');}
     const tabs=sec.querySelector('.h-studio-tabs');
     if(tabs&&box.nextElementSibling!==tabs)tabs.before(box);else if(!tabs&&!box.parentNode)sec.prepend(box);
-    const t=sourcesText(allowed().filter(s=>R.boards[s]?.at)), html=t?`<p>${t}</p>`:'';
+    const t=sourcesText(allowed().filter(s=>R.boards[s]?.at),launched('failed')), html=t?`<p>${t}</p>`:'';
     if(box.innerHTML!==html)box.innerHTML=html;
   }
   setTimeout(()=>{   /* after the hub's markup is in: repaint when Slips opens and after each Auto-build run (it re-reads the boards) */
@@ -2003,6 +2016,7 @@ export function mount(C) {
     if(hidden)return `<b class="h-empty-title">${hidden.toLocaleString()} ${hidden===1?'line':'lines'} hidden by ${only?`your search “${esc(q)}”`:q?'your search and filters':'filters'}</b><button data-hub="clear-filters">${only?'Clear search':'Clear filters'}</button>`;
     /* books-3: a book read ok with nothing on this tab says so, with the way back to every book */
     if(isExtra(H.book))return `<b class="h-empty-title">${noLinesText()}</b><button data-hub="book" data-id="all">Show all books</button>`;
+    if(launched('failed')){const on=unread();if(on.length)return failCard(on);}
     if(H.sport!=='all'&&R.boards[H.sport]?.retry&&R.boards[H.sport]?.refreshFailed)
       return '<b class="h-empty-title" role="status">Reconnecting to '+esc(SPORTS[H.sport])+'</b><button data-hub="refresh">Retry now</button>';
     const read=visibleSports().filter(s=>R.boards[s]?.at);
@@ -2084,7 +2098,9 @@ export function mount(C) {
     $('hub-clear').hidden=!activeFilters()&&(H.book==='all'||QOL())&&!H.q&&!H.research?.active();
     setHtml($('hub-chips'),filterChips());
     try{quick1209();}catch(e){/* the toolbar keeps its own controls */}
-    if(!H.loading){const src=sourcesHtml();if($('hub-sources').innerHTML!==src)$('hub-sources').innerHTML=src;try{paintStudioSources();}catch(e){/* Slips keeps its own content */}}
+    /* an automatic try does not take the message away and put it back: it stays until lines or an answer come */
+    const failing=launched('failed')&&!list.length&&!isExtra(H.book)&&unread().length===visibleSports().length, blank=list.length||H.loading&&!failing?'':emptyReasons(), told=blank.includes('data-failed')&&H.view!=='games'&&(!H.research?.pane||H.research.pane()==='board');
+    if(!H.loading||told){const src=sourcesHtml(told);if($('hub-sources').innerHTML!==src)$('hub-sources').innerHTML=src;try{paintStudioSources();}catch(e){/* Slips keeps its own content */}}
     /* lc-1 (SCOUT_LETTER_CONTAINMENT, off unless the owner turns it on): one plain-fact banner per visible sport whose letters
        the server holds; those rows read Lean Over/Under with the chance, no letter, 0U */
     const heldSports=[...new Set(list.filter(r=>firstOf(r.sport)?firstOf(r.sport).f.counts.held:r.scout.letter_held).map(r=>r.sport))];
@@ -2104,7 +2120,7 @@ export function mount(C) {
       empty.hidden=true;
       setHtml(empty,'');
     }else{
-      setHtml(empty,H.loading?'Loading the available boards…':emptyReasons());
+      setHtml(empty,blank||'Loading the available boards…');
       empty.hidden=false;
     }
     if(nx)$('hub-pagination').innerHTML=games||!nx.n?'':`<span>${H.page*nx.size+1}–${Math.min((H.page+1)*nx.size,nx.n)} of ${nx.n.toLocaleString()} ${nx.word}</span><button data-hub="page" data-id="-1" ${H.page===0?'disabled':''}>Previous</button><button data-hub="page" data-id="1" ${H.page===nx.pages-1?'disabled':''}>Next</button>`;
@@ -2615,6 +2631,7 @@ export function mount(C) {
       await Promise.allSettled(tasks);
     }finally{
       setBoardBusy();
+      if(!H.loading)H.askedAgain=false;
     }
     H.lastLoad=Date.now();
     const changed=collectBoards(), unchanged=reuse&&!changed;
@@ -5621,7 +5638,7 @@ export function mount(C) {
       try{const w=navigator.clipboard?.writeText(url);if(!w)return manual();w.then(()=>C.say('Link copied. It opens this prop for any member, after sign-in too.'),manual);}catch(e){manual();}},
     watch(id){const r=rec(id)||H.research?.exchange?.localQuote?.(id);if(!r)return;const k=playerKey(r);H.watch=H.watch.includes(k)?H.watch.filter(x=>x!==k):[...H.watch,k].slice(-100);savePreferences();paintBoard();if(cardOpen())paintDetail();},
     diff(){H.onlyDiff=!H.onlyDiff;H.page=0;paintBoard();}, watched(){H.watched=!H.watched;H.page=0;paintBoard();},
-    refresh(){H.bookLinesAt=0;discoverSports(true);load(true);},   /* H4: refreshing keeps the open card (it closed it); load() reloads its research if its line moved */ tray(){H.studioTab='slip';section('studio');},receipts(){section('picks');},close(){const u=new URL(location.href);u.searchParams.set('view','classic');u.hash=PAGE_BACK;hubLayer(false);try{location.assign(u.href);}catch(e){hubLayer(true);throw e;}},
+    refresh(){H.bookLinesAt=0;discoverSports(true);if(launched('failed')&&unread().length)H.askedAgain=true;load(true);},   /* H4: refreshing keeps the open card (it closed it); load() reloads its research if its line moved */ tray(){H.studioTab='slip';section('studio');},receipts(){section('picks');},close(){const u=new URL(location.href);u.searchParams.set('view','classic');u.hash=PAGE_BACK;hubLayer(false);try{location.assign(u.href);}catch(e){hubLayer(true);throw e;}},
     'save-view'(){togglePop(null);openSave('view');}, 'save-alert'(){togglePop(null);openSave('alert');}, 'save-retry':savePreferences,
     'pick-older'(){C.loadOlderMine?.().then(paintPicks);},
     'pick-clear'(){H.pickSport='all';H.pickStatus='all';$('hub-pick-sport').value='all';$('hub-pick-status').value='all';paintPicks();},
