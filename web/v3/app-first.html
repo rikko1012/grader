@@ -150,7 +150,7 @@ if(light)f.classList.add('a-l');
 /* what the address opens: the head, the tab, the Edge tool */
 function paint(){
 var h=L.hash,u=new URLSearchParams(h.split('?')[1]||''),m=/^#(?:\/|scout\/)(\w+)/.exec(h),k=m?m[1]:'board',v=u.get('v3');
-var s=u.get('sport')||new URLSearchParams(L.search).get('sport')||(m||h==='#all-sports'?'all':'cs2'),slip=['','slips'],rec=['Public Record','more'];
+var s=u.get('sport')||new URLSearchParams(L.search).get('sport')||(m||h==='#all-sports'?'all':'cs2'),slip=['','slips'],rec=r.hasAttribute('data-no-record')?['My picks','picks']:['Public Record','more'];
 /* [title, tab, Edge tool] */
 var P={slips:slip,studio:slip,ev:['EV','ev','ev'],arb:['Arbitrage','ev','arb'],books:['Sportsbooks','ev','books'],picks:['My picks','picks'],record:rec,results:rec,tools:v==='moneylines'?['','ev',v]:['Tools','more'],alerts:['Alerts','more']}[k];
 var x=!hub?['','']:P||(v==='moves'||v==='differ'?['','ev',v]:['','board']);

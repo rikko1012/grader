@@ -1832,7 +1832,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({'new_sports': new} if new else {}),
                                      **({'discovery_pending': True} if discovery_pending else {}),
                                      **({'sport_discovery': True} if sports.get('nba') and _new_on() else {}),
-                                     "public_record": os.environ.get('SCOUT_PUBLIC_RECORD') == '1',
+                                     "public_record": os.environ.get('SCOUT_PUBLIC_RECORD') == '1' and srv.record_page_on(),
                                      **({"reviews": True} if _reviews_page_on() else {}),
                                      "background_alerts": not apple_member and bool(workspace_alerts.configured()),
                                      **({"apple_member": True} if apple_member else {}),

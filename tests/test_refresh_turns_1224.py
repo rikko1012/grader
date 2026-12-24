@@ -88,6 +88,7 @@ def test_a_stuck_remake_holds_the_others_up_for_a_moment_only(monkeypatch):
 def test_a_failed_remake_gives_the_turn_back(capsys):
     def broken():
         raise RuntimeError("feed")
+    server._RESULTS.pop(("ws_sports", "turns-test"), None)      # the test before leaves its own late answer here
     server.shared(("ws_sports", "turns-test"), lambda: (200, b"old"), ttl=20, stale=60)
     older(("ws_sports", "turns-test"), 25)
     assert server.shared(("ws_sports", "turns-test"), broken, ttl=20, stale=60) == (200, b"old")

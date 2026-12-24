@@ -5854,6 +5854,21 @@ def classic_board_on():
     return os.environ.get("SCOUT_CLASSIC_BOARD", "").strip() == "1"
 
 
+def record_page_on():
+    """Owner, Dec 24 2026: "Get rid of public record no-longer needed". Off (default) = no Public Record page, menu entry, letter link or share
+    line on the site or in the app; its old addresses open My picks (members) or the front page. The settled results stay stored and the
+    admin reports read them as before. SCOUT_RECORD_PAGE=1 = the pages back."""
+    return os.environ.get("SCOUT_RECORD_PAGE", "").strip() == "1"
+
+
+# In front of NO_CLASSIC_HEAD, which would send "#results" to the record: the address changes before the page or its loading screen reads it.
+NO_RECORD_HEAD = br"""<script>(function(){
+var r=document.documentElement;r.setAttribute('data-no-record','1');
+function go(){if(/^#(?:results|\/(?:results|record)|scout\/(?:results|record))(?:[?\/]|$)/.test(location.hash))history.replaceState(history.state,'','/#/picks');}
+go();window.addEventListener('hashchange',go);window.addEventListener('popstate',go);
+})();</script>"""
+
+
 # launch-1225, mark "app": an address the board's page has no page for (web/upgrade-hub.js route() knows the same names).
 _LOST_JS = br"""function lost(h){return h.length>1&&(P==='lol'&&/^#board/.test(h)||!/^#(?:all-sports$|\/?slips(?:\?|$)|board(?:\/(?:all|prizepicks|underdog))?$|scout\/(?:board|games|studio|picks|record|alerts|tools|books|ev|arb)(?:\?|$)|\/(?:board|games|results|record|tools|picks|alerts|books|ev|arb)(?:\?|$))/.test(h));}"""
 # Before the loading screen reads the address: a wrong or old one is the board's from the start, so it loads as the board does (the loading
@@ -5928,7 +5943,7 @@ def upgrade_page(body, name):
     tokens, lazy = ui_tokens_on(), name == "cs2" and classic_lazy_on()
     import ui_v3
     mine = name == "cs2" and ui_v3.my_sports_on()
-    tokens = (tokens, ui_next_default(), fast_pages_on(), head_first_on(), page_flags(), mine, classic_board_on(), ui_v3.tools_new_on(), "app" in ui_v3.launch_parts().split())   # the memo key carries every page switch
+    tokens = (tokens, ui_next_default(), fast_pages_on(), head_first_on(), page_flags(), mine, classic_board_on(), ui_v3.tools_new_on(), "app" in ui_v3.launch_parts().split(), record_page_on())   # the memo key carries every page switch
     hit = _UPGRADE_MEMO.get((id(body), name, tokens, lazy))
     if hit is not None and hit[0] is body:
         return hit[1]
@@ -5985,7 +6000,7 @@ const link=document.createElement('link');link.rel='stylesheet';link.href=href;l
     tail = f'<script src="/upgrade/upgrade.js" data-page="{name}"></script>'.encode()
     mark = f'<html data-upgrade="{name}" '
     key = (id(body), name, tokens, lazy)
-    tokens, nxt, fast, early, flags, mine, classic, tools, lost = tokens
+    tokens, nxt, fast, early, flags, mine, classic, tools, lost, record = tokens
     if nxt:                                             # UI_NEXT=1 only: the redesign is the default; one literal flips
         head = head.replace(b"(false/*UI_NEXT*/&&", b"(true/*UI_NEXT*/&&", 1)
     if tokens:                                          # flag on only: the token sheet joins the two hub sheets, nothing else moves
@@ -6003,6 +6018,8 @@ const link=document.createElement('link');link.rel='stylesheet';link.href=href;l
             head = head.replace(b"setTimeout(window.scoutBootDone,8000)", b"setTimeout(function(){window.scoutBootDone();window.scoutClassicMount();},30000)", 1)
     if tools:                                           # tools-new-1224: an old tool's address leaves first too
         fast = TOOLS_NEW_HEAD.get(name, b"") + fast
+    if not record and name != "sports-results":
+        fast = NO_RECORD_HEAD + fast
     i, j = body.rfind(b"</head>"), body.rfind(b"</body>")
     out = body
     v = _VIEWPORT.search(body, 0, max(i, 0)) if early else None
@@ -6521,8 +6538,10 @@ class Handler(BaseHTTPRequestHandler):
                 return legal.handle_get(self, u.path)
             if reviews.handles_get(u.path):                 # public like /record: served before the signed-out landing gate
                 return reviews.handle_get(self, sys.modules[__name__], u.path, q)
+            if u.path in ('/record','/sports/results') and not record_page_on():      # shared pictures and old links still name it
+                return self.redirect('/')
             if u.path in ('/record','/record.js','/api/record','/api/record/slips'):
-                if os.environ.get('SCOUT_PUBLIC_RECORD') != '1' or (u.path == '/api/record/slips' and os.environ.get('SCOUT_PUBLIC_RECORD_SLIPS') != '1'):
+                if not record_page_on() or os.environ.get('SCOUT_PUBLIC_RECORD') != '1' or (u.path == '/api/record/slips' and os.environ.get('SCOUT_PUBLIC_RECORD_SLIPS') != '1'):
                     return self.send(404, {'error':'not found'})
                 if u.path == '/api/record/slips':
                     sport=q.get('sport','cs2')
