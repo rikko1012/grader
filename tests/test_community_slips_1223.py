@@ -218,6 +218,24 @@ def test_lines_the_slip_builder_refuses_are_refused(fx):
     assert cs._why_not(own, "over", now) is None                                        # a line the member may track themselves
 
 
+def test_a_generated_pick_of_a_newer_sport_can_be_shared(fx, monkeypatch):
+    """gen-1 makes slips of lines the every-line layer graded (slip_ok False, no manual_track): the page offers Share, so the server takes them."""
+    rec, now = dict(records(fx)[("vargo", "underdog")]), time.time()
+    row = lambda sport, **s: dict(rec, sport=sport, slip_ok=False, scout=dict(rec["scout"], ga="ga-1", units=1.0, hold=None, **s))
+    monkeypatch.setattr(cs.grade_every, "enabled", lambda: True)
+    monkeypatch.setattr(cs.grade_every, "mark", lambda sport: 1)                           # the board's grades are made
+    monkeypatch.setattr(cs.grade_every, "member_row", lambda sport, r: r)
+    for sport in ("nhl", "cfb", "cbb", "valorant"):
+        assert cs._why_not(row(sport), "over", now) is None, sport
+    assert cs._why_not(row("nba"), "over", now)[0] == "view_only" and cs._why_not(row("nba", ap=1), "over", now) is None
+    assert cs._why_not(row("nhl", std={"line": 5.5}), "over", now)[0] == "view_only"         # a goblin, demon or alternate line
+    none = row("nhl")
+    none["scout"]["units"] = 0
+    assert cs._why_not(none, "over", now)[0] == "view_only"
+    monkeypatch.setenv("SCOUT_EVERY_TRACK", "0")
+    assert cs._why_not(row("nhl"), "over", now)[0] == "view_only"
+
+
 @pytest.mark.parametrize("picks, app, words", [
     ((("vargo", "over"),), "underdog", "2 to 6 picks"),
     ((("vargo", "over"), ("vargo", "under")), "underdog", "vargo is on this slip twice"),

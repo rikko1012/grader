@@ -101,7 +101,12 @@ def test_research_decision_and_build_time_note_survive_reload(browser, env, monk
             if reload_page:
                 reopen(p, env)
             generated = p.locator("#hub-generated")
-            assert "Research drafts · 0U" in generated.inner_text()
+            text = generated.inner_text()
+            if reload_page:                                                  # the boards are not read yet: no stake is printed and none is denied
+                assert generated.locator(".h-gen-stake").count() == 0 and "Check the final payout in your app." in text and "Each stake is" not in text
+            else:                                                            # the picks print the board's stakes, so the sentence says whose they are
+                assert re.search(r"Stake [\d.]+U", text) and "Each stake is for that pick, not for the whole slip." in text
+            assert "Research drafts" not in text and "No stake is recommended" not in text
             metrics = generated.locator(".h-batch-range").inner_text()
             assert "Base payout" in metrics and "All-hit payout" not in metrics
             why = generated.locator(".h-batch-why")
@@ -109,6 +114,24 @@ def test_research_decision_and_build_time_note_survive_reload(browser, env, monk
             assert why.evaluate("e=>e.scrollWidth<=e.clientWidth+1 && e.scrollHeight<=e.clientHeight+1")
             no_h_scroll(p)
         assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_a_batch_whose_picks_print_no_stake_says_so(browser, env, monkeypatch):
+    def no_stakes(route):
+        r = route.fetch(headers={k: v for k, v in route.request.headers.items() if k != "if-none-match"})
+        d = r.json()
+        for x in d.get("records") or []:
+            x["scout"]["units"] = 0
+        route.fulfill(response=r, json=d)
+    c, p = v3_page(browser, env, monkeypatch, "slips", PHONE, "dark")
+    try:
+        p.route("**/api/upgrade/board**", no_stakes)
+        assert generate(p, env, slips=1)["slips"][0]["decision"]["kind"] == "research"
+        assert set(p.locator("#hub-generated .h-gen-stake").all_inner_texts()) <= {"Stake 0U"}
+        text = p.locator("#hub-generated").inner_text()
+        assert "Research drafts \u00b7 0U. Check the final payout in your app. No stake is recommended." in text and "Each stake is for" not in text
     finally:
         c.close()
 

@@ -625,8 +625,27 @@ KEYS = """window.__eye = new (class extends EventTarget { constructor() { super(
 KEYBOARD = "h => { window.__eye.height = 778 - h; window.__eye.dispatchEvent(new Event('resize')); }"
 
 
-def test_the_keyboard_never_covers_the_field_it_types_into(phone):
+def types_into_a_field_low_on_the_page(p):
+    p.goto(p.url.split("#")[0] + "#/slips?tab=build")
+    p.locator('#hub-build-modes button:has-text("Build around a pick")').click()
+    f = p.locator("#hub-build-q")
+    f.wait_for(state="visible")
+    f.evaluate("n => { const c = document.querySelector('#hub-center'); c.scrollTop += n.getBoundingClientRect().bottom - 700; n.focus({preventScroll: true}); }")
+    assert f.bounding_box()["y"] > 778 - 336
+    p.evaluate(KEYBOARD, 336)
+    p.wait_for_timeout(200)
+    box = f.bounding_box()
+    assert 52 < box["y"] and box["y"] + box["height"] <= 778 - 336 and not p.errors, box
+
+
+@pytest.mark.parametrize("offline_before", [False, True])
+def test_the_keyboard_never_covers_the_field_it_types_into(phone, offline_before):
     p = phone("/#/board?sport=nba", setup=lambda p: p.add_init_script(KEYS))
+    if offline_before:                                                        # the offline line once took the keyboard's own variable
+        p.context.set_offline(True)
+        p.wait_for_function("(document.querySelector('.af-off') || {}).textContent && !document.querySelector('.af-off').hidden")
+        p.context.set_offline(False)
+        p.wait_for_function("document.querySelector('.af-off').hidden")
     p.locator('.sc-v3-bar [data-v3="search"]').click()
     p.wait_for_function("document.activeElement.id === 'hub-q'")
     p.evaluate(KEYBOARD, 336)
@@ -639,14 +658,35 @@ def test_the_keyboard_never_covers_the_field_it_types_into(phone):
     p.evaluate("document.activeElement.blur()")
     p.evaluate(KEYBOARD, 0)
     p.wait_for_function("!document.documentElement.hasAttribute('data-af-kb')")
-    p.goto(p.url.split("#")[0] + "#/slips?tab=build")
-    p.locator('#hub-build-modes button:has-text("Build around a pick")').click()
-    f = p.locator("#hub-build-q")
-    f.wait_for(state="visible")
-    f.evaluate("n => { const c = document.querySelector('#hub-center'); c.scrollTop += n.getBoundingClientRect().bottom - 700; n.focus({preventScroll: true}); }")
-    assert f.bounding_box()["y"] > 778 - 336
-    p.evaluate(KEYBOARD, 336)
-    p.wait_for_timeout(200)
-    box = f.bounding_box()
-    assert 52 < box["y"] and box["y"] + box["height"] <= 778 - 336 and not p.errors, box
+    types_into_a_field_low_on_the_page(p)
 
+
+@pytest.mark.parametrize("mode,says", [("lost", "Offline"), ("gate", "Lines from ")])
+def test_the_keyboard_has_its_room_also_after_the_line_above_the_bar(phone, mode, says):
+    """the line that says "Offline" or since when the lines are has a timer of its own: it took the keyboard's place once"""
+    b = Boards()
+
+    def setup(p):
+        p.add_init_script(KEYS)
+        b(p)
+    p = phone("/#/board?sport=nba", setup=setup)
+    quiet(p, b, 1)
+    b.mode = mode
+    p.context.set_offline(mode == "lost")
+    for _ in range(80):
+        if p.evaluate(LINE).startswith(says):
+            break
+        seconds(p, 5, 5)
+    assert p.evaluate(LINE).startswith(says)
+    types_into_a_field_low_on_the_page(p)                                     # while it stands there
+    p.evaluate("document.activeElement.blur()")
+    p.evaluate(KEYBOARD, 0)
+    p.wait_for_function("!document.documentElement.hasAttribute('data-af-kb')")
+    b.mode = "ok"
+    p.context.set_offline(False)
+    for _ in range(80):
+        if not p.evaluate(LINE):
+            break
+        seconds(p, 5, 5)
+    assert not p.evaluate(LINE)
+    types_into_a_field_low_on_the_page(p)                                     # and once it is gone

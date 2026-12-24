@@ -847,6 +847,9 @@ def _build(srv, sport):
                     **({"research_maps": doc["research_maps"]} if sport in ("valorant", "cod") and doc.get("research_maps") else {}),
                     **({"research_boxes": doc["research_boxes"]} if sport in ("wnba","cbb","nhl","mlb","cfb") and doc.get("research_boxes") else {}),
                     "rows": len(records), "left": left, "open_until": open_until}
+    if not (prev and prev["body"] is body):
+        import workspace_api
+        workspace_api.pools_due()                       # gen-1: Auto-build's picks of this board are made behind the readers
     return 200, body
 
 

@@ -59,7 +59,7 @@ NEXT_SWITCH = b"const ck=document.cookie,NEXT="          # the UI_NEXT head scri
 
 _LOCK = threading.Lock()
 _FILES = {}                                  # path -> (mtime, bytes)
-_BUNDLE = {}                                 # name -> (mtimes, bytes)
+_BUNDLE = {}                                 # name -> ((parts, mtimes), bytes)
 _PAGE = {}                                   # (id(body), name) -> (body, out)
 
 
@@ -297,17 +297,17 @@ def bundle(name):
     # --- /changelog-bell-1220 ---
     if name in APP_PARTS and app_feel_on():                                     # app-feel-1222, last: it only rearranges what is there
         parts = tuple(parts) + app_parts(name)
-    mtimes = tuple((V3 / p).stat().st_mtime for p in parts)
+    key = (tuple(parts), tuple((V3 / p).stat().st_mtime for p in parts))      # the names too: a fresh checkout can give all files one time
     hit = _BUNDLE.get(name)
-    if hit and hit[0] == mtimes:
+    if hit and hit[0] == key:
         return hit[1]
     with _LOCK:                              # single flight
         hit = _BUNDLE.get(name)
-        if hit and hit[0] == mtimes:
+        if hit and hit[0] == key:
             return hit[1]
         sep = b"\n;\n" if name.endswith(".js") else b"\n"
         out = sep.join(b"/* ---- web/v3/" + p.encode() + b" */\n" + _file(V3 / p) for p in parts)
-        _BUNDLE[name] = (mtimes, out)
+        _BUNDLE[name] = (key, out)
         return out
 
 

@@ -276,3 +276,19 @@ def test_the_switch_is_on_by_default_and_the_head_follows_it(monkeypatch):
     monkeypatch.setenv("SCOUT_MY_SPORTS", "0")
     assert server.MY_SPORTS_HEAD not in server.upgrade_page(body, "cs2") and not ui_v3.my_sports_ask_on()
     assert b"web/v3/my-sports.js" not in ui_v3.bundle("member.js")
+
+
+@pytest.mark.parametrize("mine", [None, ["nba"]])
+def test_an_app_member_who_was_here_before_is_asked_too(phone, env, monkeypatch, mine):  # noqa: F811
+    """app-open.js puts the last sport into the address; the page took that for a link and never asked (found Dec 24, nearly every app member)"""
+    monkeypatch.setenv("SCOUT_MY_SPORTS_ASK", "1")
+    monkeypatch.setenv("SCOUT_APP_FEEL", "1")
+    place = {"at": "board", "sport": "cs2", "book": "all", "key": ""}
+    p = phone(kept={"cookies": [], "origins": [{"origin": env.url, "localStorage": [{"name": "scout-app-place", "value": json.dumps(place)}]}]}, mine=mine)
+    assert p.evaluate("window.scoutPlainOpen") is True and ("sport=" + ("nba" if mine else "cs2")) in p.url
+    if mine:
+        p.wait_for_timeout(3000)
+        assert p.locator(".my-ask").count() == 0                             # chosen already: no question
+    else:
+        p.wait_for_selector(".my-ask", timeout=20000)
+    assert not p.errors

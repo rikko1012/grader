@@ -481,10 +481,18 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
 
 
 # gen-1: what a short batch of a newer sport may be filled up with, in this order. The number is the weight on the leg's place in the
-# ranking, so that a letter always goes first; no chance, grade or stake changes.
+# ranking among the reserve; LAST keeps every one of them behind a letter. No chance, grade or stake changes.
 FILL_GRADES = ("B-", "C", "Lean")
 FILL_TIERS = ("c", "over", "near")
 FILL_WEIGHT = {"c": 0.9, "over": 0.8, "near": 0.7}
+LAST = 20.0             # a used letter loses 0.70 for its next slip (REUSE_PENALTY, prop and player): with the weight alone a fresh even Lean
+                        # beat it, and a board with 6 letters gave one slip of letters and seven of Leans (live, Dec 24). More than 12
+                        # slips can ever take off, so a reserve leg only fills a place no letter can
+
+
+def last_of(leg):
+    """LAST for a newer sport's reserve leg, 0 for every other leg (the NBA / NFL reserve is ranked as before)."""
+    return LAST if leg.get("fill") and leg["sport"] in NEWER_SPORTS else 0.0
 
 
 def fill_of(leg):
@@ -756,11 +764,11 @@ def order_value(leg):
 
 
 def order_key(leg):
-    return (-order_value(leg), -leg["p"], leg["key"])
+    return (last_of(leg) > 0, -order_value(leg), -leg["p"], leg["key"])
 
 
 def _score(l, uses):
-    return math.log(max(order_value(l), 1e-9)) - REUSE_PENALTY * uses(l)
+    return math.log(max(order_value(l), 1e-9)) - REUSE_PENALTY * uses(l) - last_of(l)
 
 
 def pool_match_on():
