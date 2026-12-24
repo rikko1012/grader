@@ -209,10 +209,36 @@ def session_ended(cookie_value):
     return isinstance(s, dict) and _sid(s) in _ENDED
 
 
+# delacct-1224 (account_delete.py, SCOUT_DELETE_ACCOUNT=1): a member who deletes the account data is signed out everywhere. No list of
+# sign-ins exists, so a cookie says since when it is one ("at", kept through every renewal), and every one from before the deletion is refused.
+def delete_on():
+    return _env("SCOUT_DELETE_ACCOUNT") == "1"
+
+
+def signed_in_now():
+    """What a new sign-in writes into its cookie. Nothing while the switch is off: the cookie is the one of before."""
+    return {"at": int(time.time())} if delete_on() else {}
+
+
+def signed_in_at(cookie_value):
+    """When this sign-in was made (0 = a cookie that does not say). Only for a cookie somebody else has checked."""
+    s = _content(cookie_value)
+    at = s.get("at") if isinstance(s, dict) else 0
+    return at if isinstance(at, int) else 0
+
+
+def account_gone(user, s):
+    """This sign-in is from before its member deleted the account data."""
+    if not user or not delete_on():
+        return False
+    import account_delete
+    return account_delete.refused(user, s.get("at") or 0)
+
+
 def _open(cookie_value):
     """The content of a signed cookie that has not run out and was not signed out, else None."""
     s = _unsign(cookie_value)
-    return s if isinstance(s, dict) and time.time() <= s.get("exp", 0) and _sid(s) not in _ENDED else None
+    return s if isinstance(s, dict) and time.time() <= s.get("exp", 0) and _sid(s) not in _ENDED and not account_gone(s.get("u"), s) else None
 
 
 # ---------------------------------------------------------------- OAuth
@@ -377,7 +403,7 @@ def _exchange(code, p):
     now = int(time.time())
     first = _first_word(info)
     return _sign({"u": uid, "n": info.get("preferred_username") or info.get("name") or "", **({"f": first} if first else {}),
-                  **({"i": secrets.token_hex(8)} if stay_on() else {}),
+                  **({"i": secrets.token_hex(8)} if stay_on() else {}), **signed_in_now(),
                   "exp": now + (member_days() if ok else SESSION_DAYS) * 86400, "chk": now, "ok": bool(ok)}), ("ok" if ok else "no_access")
 
 

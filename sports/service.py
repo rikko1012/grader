@@ -45,7 +45,7 @@ from urllib.parse import parse_qs, urlparse
 
 import scout_flags
 
-from . import authtoken, flags, research_recorders, service_life, web
+from . import authtoken, flags, member_delete, research_recorders, service_life, web
 
 VERSION = "svc-1"
 
@@ -1276,6 +1276,8 @@ class Handler(BaseHTTPRequestHandler):
                 claims = authtoken.verify(tok)
             except authtoken.TokenError as e:
                 why = e.reason
+        if claims and u.path != member_delete.ROUTE and member_delete.refused(claims["sub"], claims["iat"]):
+            claims, why = None, "deleted"               # delacct-1224: a token from before the member deleted the account data
         admin_header = self.headers.get("X-Admin-Token")
         ops_admin = bool(admin_header and os.environ.get("ADMIN_TOKEN")
                          and __import__("hmac").compare_digest(admin_header.encode("utf-8", "replace"),

@@ -270,9 +270,16 @@ def _signin_words():
     return whop_auth.member_days(), whop_auth.find_on()
 
 
-def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False):
+# delacct-1224 (account_delete.py): only while members can do it themselves
+DELETE_WORDS = ("You can also delete your account data yourself, in Tools under Account: it cannot be undone, it does not cancel your plan, and "
+                "that page lists what is deleted and what stays.")
+
+
+def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False, delete_on=False):
     out = []
     for h, paras in sections:
+        if delete_on and h == "Your choices":
+            paras = [p + " " + DELETE_WORDS for p in paras]
         paras = [p for p in paras if pay_on or not p.startswith(PAY_PARAGRAPH)]
         for on, words in ((pay_on, PAY_WORDS), (pay_on, PIXEL_WORDS), (app_on, APP_WORDS), (home_on, HOME_WORDS)):
             paras = paras if on else [p.replace(*words) for p in paras]
@@ -283,9 +290,9 @@ def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False):
     return out
 
 
-def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, apple_on=False):
+def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, apple_on=False, delete_on=False):
     title, desc, sections = PAGES[path]
-    sections = sections and _named(sections, pay_on, app_on, days, home_on, apple_on=apple_on)
+    sections = sections and _named(sections, pay_on, app_on, days, home_on, apple_on=apple_on, delete_on=delete_on)
     esc = html.escape
     out = []
     if sections is None:
@@ -320,9 +327,10 @@ def page(path, *, iphone=False):
     """Keep the disclosure and all links identical across the two presentations."""
     import apple_purchase
     import landing_v3
-    apple = apple_purchase.enabled()
+    import whop_auth
+    apple, delete = apple_purchase.enabled(), whop_auth.delete_on()
     pixel = not iphone and landing_v3.whop_pixel_on()
-    key = (path, _origin(), iphone, pixel, apple, *_switches(), *_signin_words())
+    key = (path, _origin(), iphone, pixel, (apple, delete), *_switches(), *_signin_words())
     hit = _CACHE.get(key)
     if hit is None:
         with _LOCK:
@@ -330,7 +338,7 @@ def page(path, *, iphone=False):
             if hit is None:
                 if len(_CACHE) > 16:
                     _CACHE.clear()
-                body = _body(path, key[1], *key[5:], apple_on=apple)
+                body = _body(path, key[1], *key[5:], apple_on=apple, delete_on=delete)
                 hit = _CACHE[key] = landing_v3.pixel_page(body) if pixel else body
     return hit
 

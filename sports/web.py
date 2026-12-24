@@ -118,6 +118,8 @@ ROUTES = {
         "/api/sports/newsports/validate": ("sports.api_newsports:validate", MEMBER, ("GET",)),    # SCOUT_NEWSPORT_MEMBER_*
         "/api/sports/newsports/settle": ("sports.api_newsports:settle", MEMBER, ("GET",))}       # switch is on (else unknown)
        if __import__("sports.new_sports.member", fromlist=["routes_on"]).routes_on() else {}),
+    # delacct-1224: called by the web service for a member who deletes the account data; unknown unless the switch is on here too
+    **({"/api/sports/account/delete": ("sports.member_delete:route", MEMBER, ("POST",))} if (os.environ.get("SCOUT_DELETE_ACCOUNT") or "").strip() == "1" else {}),
 }
 # ---------------------------------------------------------------------------------------------------- end of table
 

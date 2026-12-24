@@ -6487,6 +6487,10 @@ class Handler(BaseHTTPRequestHandler):
                 in_app = pay.asked_in_app(self, u.path, q)
                 if in_app:
                     return pay.handle_get(self, sys.modules[__name__], in_app, q, at_front=True)
+            if u.path == "/" and "account" in q and whop_auth.delete_on():      # delacct-1224: at "/" for the same reason
+                import account_delete
+                if account_delete.asked(q) and account_delete.handle_get(self, sys.modules[__name__], q):
+                    return
             if u.path.startswith("/iphone/"):           # Exact public art/font allowlist. No account or example files.
                 import iphone_welcome as welcome
                 resource = u.path[len(welcome.PREFIX):]
@@ -6684,7 +6688,7 @@ class Handler(BaseHTTPRequestHandler):
                         canonical += ("&" if target else "?") + sent_by
                     note = whop_auth.find_on() and seo.canonical_host(self.headers.get("Host"))
                     return self.redirect(canonical, [whop_auth.home_note("1")] if note else ())
-                if whop_auth.stay_on() and (self.member() or {}).get("ok"):
+                if whop_auth.stay_on() and not (q.get("fresh") == "1" and whop_auth.delete_on()) and (self.member() or {}).get("ok"):
                     # signed in here already, coming from our other address (the cookie is host-only) or an old tab: no second Whop sign-in.
                     # Without a membership the way stays through Whop ("Check again", another account).
                     return self.redirect(target or "/", [whop_auth.set_cookie(*self._renew)] if self._renew else ())
@@ -8389,9 +8393,11 @@ class Handler(BaseHTTPRequestHandler):
 
         def tour():
             import tour_v2
-            return tour_v2.app_page(web_file, account) if tour_v2.app_on() else None
+            body = tour_v2.app_page(web_file, account) if tour_v2.app_on() else None
+            return body.replace(b'<a href="/terms">Terms</a></nav>', b'<a href="/terms">Terms</a><a href="/?account=delete">Delete account</a></nav>', 1) if body and leave else body
 
-        ways = [(("page", "app-tour", account), "app_tour_fallback", tour)]
+        leave = bool(account) and whop_auth.delete_on()      # delacct-1224: signed in without a plan, so without the account card
+        ways = [(("page", "app-tour", account, *(("delete",) if leave else ())), "app_tour_fallback", tour)]
         if not account:
             ways.append((("page", "iphone-welcome"), "iphone_welcome_fallback", lambda: welcome.page(web_file)))
         for key, stat, build in ways:
@@ -8561,6 +8567,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self.send(403, {"error": "not in the test namespace"})
             return reviews.handle_post(self, sys.modules[__name__], u.path, n)   # and refuses unread (members/same-origin first)
+        if u.path == "/api/account/delete" and whop_auth.delete_on():      # delacct-1224; switched off it is an unknown route
+            import account_delete
+            return account_delete.handle_post(self, sys.modules[__name__], n)
         if u.path == "/api/landing_funnel":
             # lf-1222: the /start page's own click counter (same-origin beacon, anonymous daily totals only). It caps and reads its
             # own small body and always answers 204; the owner's load tests and the smoke-test namespace are never counted. Page
@@ -8829,6 +8838,8 @@ if __name__ == "__main__":
     import board_handoff
     import workspace_api
     board_handoff.expect()                            # a board asked for in the first second waits for the file of the last process
+    if whop_auth.delete_on():                         # delacct-1224: a deletion the last process did not finish
+        __import__("account_delete").begin(sys.modules[__name__])
     # the port first: /health and the pages answer while everything below begins
     ThreadingHTTPServer.request_queue_size = 2048     # accept hundreds of connections at once
     ThreadingHTTPServer.daemon_threads = True
