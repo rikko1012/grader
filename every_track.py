@@ -501,7 +501,7 @@ def esport(srv, leg, res):
     if rec is None:
         return res
     view, layer = shown(rec, side), bool(rec["scout"].get("ap"))
-    if sport == "dota" and not layer:                         # gen-2: a letter the sport opened without a stake of its own (its row says slip_ok False)
+    if sport == "dota" and not layer and rec["scout"].get("ga"):                         # gen-2: a letter the sport opened without a stake of its own (its row says slip_ok False)
         import gen_sports
         layer = gen_sports.board_on()
     if not layer:                                             # the model's own letter: its own check stands, the slip prints the stake too
