@@ -31,10 +31,12 @@
      const here=k===M.lineKey(r);
      const same=x=>x.offer.platform===r.offer.platform;
      const ordered=rs.slice().sort((a,b)=>rank(a)-rank(b)||Number(same(b))-Number(same(a))||Number(M.kind(b)==='standard')-Number(M.kind(a)==='standard'));
-     const q=here?r:ordered[0], best=ordered[0], grade=M.grade(best,best.scout?.side,now);
+     const q=here?r:ordered[0], best=ordered[0], grade=here?M.grade(r,r.scout?.side,now):M.grade(best,best.scout?.side,now);
      const name=stat(q)+' · '+q.market.period_label;
-     const title=rs.length+(rs.length===1?' offer':' offers')+(grade?' · Top grade '+grade+' on '+label(best)+' '+word(best.scout.side)+' '+best.offer.line:'');
-     return '<button type="button" data-hub="player-market" data-id="'+e(id(q))+'" aria-pressed="'+here+'" title="'+e(title)+'" aria-label="'+e(name+'. '+title)+'"><span>'+e(name)+'</span><small>'+rs.length+(rs.length===1?' offer':' offers')+(grade?' · Highest grade <b>'+e(grade)+'</b>':'')+'</small></button>';
+     const gradeNote=grade?(here?' · Grade '+grade:' · Top grade '+grade+' on '+label(best)+' '+word(best.scout.side)+' '+best.offer.line):'';
+     const title=rs.length+(rs.length===1?' offer':' offers')+gradeNote;
+     const badge=grade?(here?' · Grade <b>'+e(grade)+'</b>':' · Highest grade <b>'+e(grade)+'</b>'):'';
+     return '<button type="button" data-hub="player-market" data-id="'+e(id(q))+'" aria-pressed="'+here+'" title="'+e(title)+'" aria-label="'+e(name+'. '+title)+'"><span>'+e(name)+'</span><small>'+rs.length+(rs.length===1?' offer':' offers')+badge+'</small></button>';
    });
    return '<nav class="rx-detail rx-markets" aria-label="Other markets for this player">'+buttons.join('')+'</nav>';
  };
