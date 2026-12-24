@@ -30,6 +30,15 @@ BUNDLES = {
     "member.js": ("shell.js", "board.js", "slips.js", "picks.js", "art.js", "line-inspector.js", "duos.js", "duo-card.js", "player.js", "account.js", "views.js", "faces.js", "research-prices.js", "research-consensus.js", "research-metrics.js", "research-games.js", "research-defense.js", "splits.js", "pricing.js", "research-build.js", "research-updates.js", "research-tickets.js", "research-room.js", "research-calls.js", "research-focus.js", "research-community.js", "research.js", "line-replay.js", "research-card.js", "research-tape.js", "tour.js"),
     "record.css": ("tokens.css", "typography.css", "components.css", "shell.css", "record.css", "matchup.css", "matchup-record.css"),
     "record.js": ("shell.js", "record.js"),
+    # tools-new-1224: Sheets, Compare and the player page (NBA / NFL). Asked for by tools-new.js when one is opened, never with the board
+    # tools-new.js is part of the first load, so its notes stand here: open() replaces the tools page's own step on the way; Back opens the
+    # card the member came from again; app-like.js waits (due) until a tool that a reload or link asked for is drawn
+    "nba-tools.css": ("tools-base.css", "sheets-tool.css"),
+    "nba-tools.js": ("../sports/stats.js", "../sports/labels.js", "../sports/table.js", "../sports/sheets.js", "../sports/compare.js", "../sports/without.js",
+                     "sheets-tool.js", "compare-tool.js", "player-tool.js"),
+    # tools-new-1224: the CS2 prop grader, slate and matches. Asked for by tools-new.js when one is opened, never with the board
+    "cs2-tools.css": ("tools-base.css", "cs2-tools.css"),
+    "cs2-tools.js": ("cs2-tools.js",),
     "landing.css": ("tokens.css", "components.css", "shell.css", "landing.css"),
     "landing.js": ("shell.js", "landing.js"),
 }
@@ -54,7 +63,7 @@ def _art_names():
 
 
 PHOTO = PHOTO | _art_names()
-ROUTE = re.compile(r"^/v3/(?:(member|record|landing)\.(css|js)|art/([a-z0-9-]{1,24})\.svg|font/([a-z0-9-]{1,24})\.woff2|photo/([a-z0-9-]{1,32})\.webp)$")
+ROUTE = re.compile(r"^/v3/(?:(member|record|landing|nba-tools|cs2-tools)\.(css|js)|art/([a-z0-9-]{1,24})\.svg|font/([a-z0-9-]{1,24})\.woff2|photo/([a-z0-9-]{1,32})\.webp)$")
 NEXT_SWITCH = b"const ck=document.cookie,NEXT="          # the UI_NEXT head script (server.upgrade_page): v3 pages never take the redesign
 
 _LOCK = threading.Lock()
@@ -212,6 +221,13 @@ def community_on():
     return os.environ.get("SCOUT_RESEARCH_1220") != "0" and os.environ.get("SCOUT_COMMUNITY_SLIPS", "1").strip() != "0"
 
 
+def tools_new_on():
+    """tools-new-1224 (owner 2026-12-24: "upgrade sheets etc also"): the tools that stood on the old pages are sections of the board's own page
+    (features.tools_new for the hub's links, web/v3/tools-new.js, server.TOOLS_NEW_HEAD): ON unless SCOUT_TOOLS_NEW=0 / false / off / no
+    (read per request, no deploy). Off = the links lead to the old pages, which stay as they are."""
+    return os.environ.get("SCOUT_TOOLS_NEW", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 def app_feel_on():
     # on again since apphead-1223: the app's own header is out of it, its signed-in pages are the site's phone pages
     return os.environ.get("SCOUT_APP_FEEL", "1").strip().lower() not in ("0", "false", "off", "no")
@@ -290,6 +306,8 @@ def bundle(name):
             parts += ("qol-1223" + name[6:],)
         if my_sports_on():
             parts += ("my-sports" + name[6:],)
+        if tools_new_on():
+            parts += ("tools-new" + name[6:],)
     if name == "member.css" and cards_on():            # cards-1223
         parts = tuple(parts) + (CARDS_PART,)
     # --- changelog-bell-1220 (SCOUT_WB_POLISH, server DEFAULT_ON): bell + What's new + Share to Discord + page tours, last ---
@@ -365,7 +383,7 @@ def page(body, name, app=False):
     """The v3 copy of a page's bytes (already upgraded or not). Memoised per body OBJECT, as upgrade_page is (and per sport list on
     the landing page, two env reads). app = the iPhone app's own copy (for_app)."""
     sp = sports_on() if name == "landing" else ""
-    key = (id(body), name, sp, card_layout(), cards_on(), switch_on(), launch_parts(), app_feel_on(), app and my_sports_on(), app and community_on(), app)
+    key = (id(body), name, sp, card_layout(), cards_on(), switch_on(), launch_parts(), app_feel_on(), app and my_sports_on(), app and community_on(), app, tools_new_on())
     hit = _PAGE.get(key)
     if hit is not None and hit[0] is body:
         return hit[1]
@@ -394,7 +412,7 @@ def _build(body, name):
     tail = b'<script src="/v3/' + stem.encode() + b'.js" defer></script>'
     out = body[:i] + h + body[i:j] + tail + body[j:]
     out = out.replace(NEXT_SWITCH, b"const ck=document.cookie,NEXT=false,_v3next=", 1)
-    mark = b'<html data-ui-v3="1" data-v3-page="' + name.encode() + b'" data-sc-sport="' + sport.encode() + b'"'
+    mark = b'<html data-ui-v3="1" data-v3-page="' + name.encode() + b'" data-sc-sport="' + sport.encode() + b'"' + (b' data-tools-new="1"' if stem != "landing" and tools_new_on() else b"")   # shell.js: More without a hub
     k = out.find(b"<html")
     if k >= 0 and out[k + 5:k + 6] in (b" ", b">"):
         out = out[:k] + mark + out[k + 5:]

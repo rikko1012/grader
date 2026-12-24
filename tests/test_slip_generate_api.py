@@ -137,7 +137,7 @@ def test_zero_unit_rows_stay_out_of_slips_while_containment_is_off(env):
         assert st == 200
         players = {l["player"] for x in doc["slips"] for l in x["legs"]}
         assert not players & {"routeman", "thinman"}
-        assert all(not l.get("chance") and not str(l["record"]).startswith("Lean") for x in doc["slips"] for l in x["legs"])
+        assert all(not l.get("chance") and "record" not in l for x in doc["slips"] for l in x["legs"])
         assert doc["pool"]["excluded"].get("stake", 0) >= 2
     board = keys_on_board(env)
     by = {(r["player"]["name"], b): r for (b, _), r in board.items()}
@@ -163,7 +163,7 @@ def test_advice_keeps_order_names_same_match_and_suggests_a_fitting_replacement(
     rep = doc["legs"][2].get("replacement")
     assert rep and rep["player"] == "ace" and rep["book"] == "prizepicks"
     assert [r["in_pool"] for r in doc["legs"]] == [True, True, False]                # mika7's 56.6% is a B-: not a slip leg
-    assert "No settled record" in doc["legs"][0]["band"]
+    assert all("band" not in r for r in doc["legs"])                                 # no win rate in the slip advice
 
 
 def test_advice_refuses_a_bad_body(env):

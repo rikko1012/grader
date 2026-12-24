@@ -9,8 +9,16 @@
   const num = Number.isFinite;
   const validPct = x => num(x) && x >= 0 && x <= 100;
   const fmt = (v, digits = 2) => num(v) ? String(+v.toFixed(digits)) : '—';
+  /* averages and percentages carry one decimal everywhere on a card ("33.0%" beside "55.8%"); per-round and K/D ratios two */
+  const one = v => num(v) ? v.toFixed(1) : '—';
+  const two = v => num(v) ? v.toFixed(2) : '—';
+  const niceDay = s => {
+    const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(plain(s)), at = m ? new Date(Date.UTC(+m[1], m[2] - 1, +m[3])) : null;
+    return at ? at.toLocaleDateString('en-US', {month: 'short', day: 'numeric', timeZone: 'UTC',
+      ...(+m[1] === new Date().getFullYear() ? {} : {year: 'numeric'})}) : plain(s);
+  };
   const avg = vs => vs.length ? vs.reduce((a, b) => a + b, 0) / vs.length : null;
-  const delta = v => (v > 0 ? '+' : '') + fmt(v, 1);
+  const delta = v => (v > 0 ? '+' : '') + one(v);
   const plain = v => typeof v === 'string' && v.trim() ? v.trim() : '';
   const unique = xs => [...new Set(xs)];
   const isList = a => Array.isArray(a) && a.length;
@@ -436,7 +444,7 @@
     const decided = rows.filter(g => g.value !== c.line);
     const hits = decided.filter(g => c.side === 'under' ? g.value < c.line : g.value > c.line);
     const label = c.side === 'under' ? 'Under' : 'Over';
-    return decided.length ? '<span>' + (c.research?.split_market ? 'Past · ' : '') + label + ' ' + esc(c.line) + ' · <b>' + fmt(100 * hits.length / decided.length, 1)
+    return decided.length ? '<span>' + (c.research?.split_market ? 'Past · ' : '') + label + ' ' + esc(c.line) + ' · <b>' + one(100 * hits.length / decided.length)
       + '%</b> (' + hits.length + '/' + decided.length + ')</span>' : '<span>All pushes</span>';
   }
   function cancelEstimate(c) {
@@ -502,7 +510,7 @@
       if (!ref || ref.side !== x.side || !sameNumber(ref.p_side, x.p_side, .0005)) return '';
     }
     const scoped = !req.full, label = scoped ? 'Sample estimate' : 'Test line estimate';
-    const facts = scoped ? req.maps + ' ' + req.unit + ' · ' + ids.length + ' series · Sample projection\u00a0' + fmt(x.projection, 1)
+    const facts = scoped ? req.maps + ' ' + req.unit + ' · ' + ids.length + ' series · Sample projection\u00a0' + one(x.projection)
       : 'Original model at the test line';
     const pushes = x.p_push > 0 ? ' · Push ' + percent(x.p_push) + (req.identity.sport === 'cs2' ? ' excluded' : '') : '';
     return '<div class="v3s-verified' + (scoped ? ' is-sample' : '') + '"><b>' + percent(x.p_side) + '</b>'
@@ -684,7 +692,7 @@
       + '<div class="v3p-c2__scroll" tabindex="0" role="region" aria-label="Sortable game log"><table><thead><tr>' + th + '</tr></thead><tbody>'
       + ordered.map(({g,i}) => '<tr data-v3s-row="' + i + '">' + used.map(([k, , get]) => {
         const v = get(g);
-        const val = v == null || v === '' ? '—' : esc(num(v) ? fmt(v) : v);
+        const val = v == null || v === '' ? '—' : esc(num(v) ? /(^|[._])(kd|kpr|rating)$/.test(k) ? two(v) : Number.isInteger(v) ? v : one(v) : k === 'date' ? niceDay(v) : v);
         return '<td class="sc-num">' + (k === 'at' ? '<span class="v3s-at is-' + v.toLowerCase() + '">' + val + '</span>' : val) + '</td>';
       }).join('') + '</tr>').join('') + '</tbody></table></div></details>';
   }
@@ -953,7 +961,7 @@
     const d = c.dialog, rows = filterRows(c, c.draft), total = rows.length;
     updateEstimate(c, rows);
     d.querySelector('[data-split-count]').innerHTML = '<b>' + total + ' of ' + c.rows.length + ' ' + esc(c.unit) + '</b>'
-      + (total ? '<span>Avg ' + fmt(avg(rows.map(g => g.value)), 1) + '</span>' : '')
+      + (total ? '<span>Avg ' + one(avg(rows.map(g => g.value))) + '</span>' : '')
       + rates(c, rows) + sample(c, rows);
     const chips = Object.entries(c.draft).map(([k, vs]) => {
       const name = esc(caption(c, k, vs));
@@ -1231,21 +1239,21 @@
     const chart = '<div class="v3s-buckets' + (countsOnly ? ' is-counts' : '') + '" role="group" aria-label="Results by pregame win chance">'
       + groups.map(({label, n, mean, now},i) => {
         const tip = (now ? 'Tonight · ' : '') + label + ' · ' + n + (n === 1 ? ' result' : ' results')
-          + (num(mean) ? ' · Average ' + fmt(mean,1) : ' · Fewer than three results');
+          + (num(mean) ? ' · Average ' + one(mean) : ' · Fewer than three results');
         const fill = num(mean) ? '<i style="height:' + height(mean) + ';bottom:' + height(Math.min(0,mean)-base) + '"></i>'
           : '<em>n=' + n + '</em>';
-        return button('odds', '<b>' + fmt(mean,1) + '</b><span>' + fill + '</span><small>' + esc(short[i]) + '</small>',
+        return button('odds', '<b>' + one(mean) + '</b><span>' + fill + '</span><small>' + esc(short[i]) + '</small>',
           'data-split-bin="' + i + '" class="' + (now ? 'is-now' : '') + '" aria-label="' + (n ? 'Show ' : '')
           + esc(tip) + '" title="' + esc(tip) + '"' + (n ? '' : ' disabled'));
       }).join('') + '</div>';
     const rows = groups.map(({label,n,mean,now,change}, i) => {
       return '<tr' + (now ? ' class="is-now"' : '') + '><th scope="row">' + esc(label) + (now ? '<small>Tonight</small>' : '')
-        + '</th><td>' + n + '</td><td>' + fmt(mean, 1) + '</td><td>' + deltaLabel(change)
+        + '</th><td>' + n + '</td><td>' + one(mean) + '</td><td>' + deltaLabel(change)
         + '</td><td>' + (n ? button('odds', 'Show', 'data-split-bin="' + i + '" aria-label="Show ' + n + ' results at ' + esc(label) + '"') : '') + '</td></tr>';
     }).join('');
     const note = c.stat + ' by pregame win chance. Odds recorded for ' + known.length + ' of ' + c.rows.length + ' ' + c.unit + '.';
-    return panel(c, 'Performance by odds', note, '<div class="v3s-facts"><div><small>Overall average</small><b>' + fmt(overall, 1) + '</b></div>'
-      + (num(tonight) ? '<div><small>Tonight’s win chance</small><b>' + fmt(tonight, 1) + '%</b></div>' : '') + '</div>'
+    return panel(c, 'Performance by odds', note, '<div class="v3s-facts"><div><small>Overall average</small><b>' + one(overall) + '</b></div>'
+      + (num(tonight) ? '<div><small>Tonight’s win chance</small><b>' + one(tonight) + '%</b></div>' : '') + '</div>'
       + '<div class="v3s-odds">' + chart + '<div class="v3s-table"><table><thead><tr><th>Win chance</th><th>Count</th><th>Avg</th><th>vs avg</th><th><span class="v3s-sr">Results</span></th></tr></thead><tbody>'
       + rows + '</tbody></table></div></div><p>Averages need three results. Percentages compare each group with the overall average. Choose a group to replace the active split.</p>');
   }
@@ -1317,7 +1325,7 @@
     return '<h5>Team rank by kills</h5><p>' + esc(label) + '</p>'
       + '<ol class="v3s-ranks" aria-label="Kill rank distribution by ' + esc(basis) + '">'
       + counts.map((n,i) => '<li aria-label="Rank ' + (i+1) + ', ' + n + ' of ' + ranks.length + '">'
-        + '<b>' + fmt(100*n/ranks.length,1) + '%</b><span aria-hidden="true"><i style="height:' + (100*n/max).toFixed(2)
+        + '<b>' + one(100*n/ranks.length) + '%</b><span aria-hidden="true"><i style="height:' + (100*n/max).toFixed(2)
         + '%"></i></span><small>#' + (i+1) + ' · ' + n + '</small></li>').join('') + '</ol>';
   }
   function rolePanel(c) {
@@ -1328,14 +1336,14 @@
       && validPct(t.share_pct) && num(t.kills) && num(t.maps)).sort((a, b) => b.kills - a.kills);
     const summary = rows.filter(g => g.stats).map(g => ({...g.stats, rounds: g.rounds ?? g.stats.rounds}));
     const numbers = [['K/D', ratio(summary, 'kills', 'deaths')], ['Kills / round', ratio(summary, 'kills', 'rounds')],
-      ['Headshots', ratio(summary, 'hs', 'kills', 100), '%'], ['Avg rating', avg(summary.map(g => g.rating).filter(num))]];
+      ['Headshots', ratio(summary, 'hs', 'kills', 100), '%'], ['Avg rating', avg(summary.map(g => g.rating).filter(num))]].map(([k, v, s]) => [k, s ? one(v) : two(v), v, s]);
     const results = ['W', 'L'].map(k => rows.filter(g => g.result === k));
     const roles = [true, false].map(start => rows.filter(g => g.starter === start));
     const sports = {minutes: 'Avg minutes', usage_pct: 'Avg usage', offense_snaps: 'Avg offensive snaps',
       red_zone_targets: 'Avg red zone targets', red_zone_carries: 'Avg red zone carries', pass_att: 'Avg pass attempts'};
     for (const [key, label] of Object.entries(sports)) {
       const recorded = summary.map(g => g[key]).filter(num);
-      if (recorded.length) numbers.push([label, avg(recorded), key === 'usage_pct' ? '%' : '']);
+      if (recorded.length) numbers.push([label, one(avg(recorded)), avg(recorded), key === 'usage_pct' ? '%' : '']);
     }
     const mapData = new Map();
     if (c.r.sport === 'cs2') for (const g of rows) {
@@ -1347,32 +1355,32 @@
       }
     }
     const performance = characterPerformance(c);
-    if (!performance && !maps.ranks.length && !maps.n && !shares.length && !finishes.length && !roster.length && !mapData.size && !numbers.some(([, v]) => num(v))
+    if (!performance && !maps.ranks.length && !maps.n && !shares.length && !finishes.length && !roster.length && !mapData.size && !numbers.some(([, , v]) => num(v))
         && !roles.some(group => group.length) && !(role && results.some(group => group.length))) return '';
     const matches = roster.filter(t => t.name.toLowerCase() === plain(c.r.player.name).toLowerCase());
     const self = matches.length === 1 ? matches[0] : null;
     let html = '<div class="v3s-facts">'
       + (role && !/^player$/i.test(role) ? fact('Role', role) : '')
       + (self ? fact('By team kills', (roster.filter(t => t.kills > self.kills).length + 1) + ' of ' + roster.length) : '')
-      + (num(maps.share) ? fact('Kill share', fmt(maps.share,1) + '%', maps.n + ' ' + maps.unit(maps.n))
-        : shares.length ? fact('Avg kill share', fmt(avg(shares), 1) + '%', shares.length + ' series') : '')
-      + numbers.filter(([, v]) => num(v)).map(([name, v, suffix]) => fact(name, fmt(v) + (suffix || ''))).join('') + '</div>';
+      + (num(maps.share) ? fact('Kill share', one(maps.share) + '%', maps.n + ' ' + maps.unit(maps.n))
+        : shares.length ? fact('Avg kill share', one(avg(shares)) + '%', shares.length + ' series') : '')
+      + numbers.filter(([, , v]) => num(v)).map(([name, text, , suffix]) => fact(name, text + (suffix || ''))).join('') + '</div>';
     html += rankChart(c,maps,finishes);
     function comparison(title, groups, labels) {
       if (!groups.some(group => group.length)) return '';
       const means = groups.map(group => avg(group.map(g => g.value))), line = c.comparable ? c.offeredLine : null;
       const max = Math.max(0, line, ...means) * 1.08;
       return '<h5>' + esc(c.stat) + ' by ' + title + '</h5>' + (num(line) ? '<p>Average · vertical mark at the offered line of ' + esc(line) + '</p>' : '<p>Average from recorded results</p>')
-        + means.map((mean, i) => num(mean) ? meter(labels[i] + ' (' + groups[i].length + ')', mean, max, fmt(mean, 1), line) : '').join('');
+        + means.map((mean, i) => num(mean) ? meter(labels[i] + ' (' + groups[i].length + ')', mean, max, one(mean), line) : '').join('');
     }
     html += comparison('starting status', roles, ['Starter', 'Bench']) + comparison('result', results, ['Wins', 'Losses']);
     if (roster.length) html += '<h5>Team kill share</h5><p>Latest recorded complete lineup together · maps per player</p>'
-      + roster.map(t => meter(t.name + ' (' + t.maps + ')', t.share_pct, 100, fmt(t.share_pct, 1) + '%')).join('');
+      + roster.map(t => meter(t.name + ' (' + t.maps + ')', t.share_pct, 100, one(t.share_pct) + '%')).join('');
     if (mapData.size) {
       const mapStats = [...mapData].map(([map, games]) => [map, games.length, ratio(games, 'kills', 'rounds')]);
       const max = Math.max(...mapStats.map(([, , kpr]) => kpr));
       html += '<h5>Kills per round</h5><p>Selected maps · appearances in parentheses</p>'
-        + mapStats.map(([map, count, value]) => meter(map + ' (' + count + ')', value, max, fmt(value))).join('');
+        + mapStats.map(([map, count, value]) => meter(map + ' (' + count + ')', value, max, two(value))).join('');
     }
     return panel(c, 'Player role', 'Across ' + rows.length + ' ' + c.unit + ' on file. Each measure uses only recorded values.', html + performance);
   }
@@ -1406,7 +1414,7 @@
     const fields = [
       ['Temperature', num(w.temperature_f) ? fmt(w.temperature_f, 1) + '°F' : '', '<path d="M9 14V5a3 3 0 1 1 6 0v9a5 5 0 1 1-6 0Z"/><path d="M12 10v7"/><circle cx="12" cy="18" r="1"/>'],
       ['Wind', num(w.wind_mph) && w.wind_mph >= 0 ? fmt(w.wind_mph, 1) + ' mph' : '', '<path d="M3 8h9a3 3 0 1 0-3-3M2 12h17a2.5 2.5 0 1 0-2.5-2.5M5 16h9a2.5 2.5 0 1 1-2.5 2.5"/>'],
-      ['Precipitation', validPct(w.precipitation_pct) ? fmt(w.precipitation_pct, 1) + '%' : '', '<path d="M12 2C9 7 5 11 5 15a7 7 0 0 0 14 0c0-4-4-8-7-13Z"/><path d="M9 15a3 3 0 0 0 3 3"/>']
+      ['Precipitation', validPct(w.precipitation_pct) ? one(w.precipitation_pct) + '%' : '', '<path d="M12 2C9 7 5 11 5 15a7 7 0 0 0 14 0c0-4-4-8-7-13Z"/><path d="M9 15a3 3 0 0 0 3 3"/>']
     ].filter(([,v]) => v);
     const site = [bool(w.indoor, 'Indoor venue', 'Outdoor venue'), plain(w.surface)].filter(Boolean).join(' · ');
     const forecast = localMoment(w.forecast_for), sky = plain(w.sky);
@@ -1430,8 +1438,9 @@
       if (!Object.hasOwn(positions, name)) continue;
       const [x, y] = positions[name], k = x + '-' + y;
       if (labels.has(k)) return '';
-      labels.set(k, '<g transform="translate(' + x + ' ' + y + ')"><rect x="-25" y="-12" width="50" height="24" rx="7"/>'
-        + '<text y="4" text-anchor="middle">' + fmt(z.pct, 1) + '%</text></g>');
+      const wide = z.pct >= 100 ? 58 : 50;
+      labels.set(k, '<g transform="translate(' + x + ' ' + y + ')"><rect x="' + -wide / 2 + '" y="-12" width="' + wide + '" height="24" rx="7"/>'
+        + '<text y="4" text-anchor="middle">' + one(z.pct) + '%</text></g>');
     }
     if (!labels.size) return '';
     return '<figure class="v3s-court" aria-hidden="true"><svg viewBox="-4 -4 328 236" xmlns="http://www.w3.org/2000/svg">'
@@ -1458,18 +1467,18 @@
         + zones.map(z => {
           const showRank = positiveCount(z.opp_rank) && positiveCount(z.teams) && z.opp_rank <= z.teams;
           const allowed = validPct(z.opp_allowed_pct) ? z.opp_allowed_pct : null;
-          const detail = [num(allowed) ? fmt(allowed, 1) + '% allowed' : '',
+          const detail = [num(allowed) ? one(allowed) + '% allowed' : '',
             num(allowed) && positiveCount(z.opp_attempts) ? z.opp_attempts + ' shots' : '',
             showRank ? '#' + z.opp_rank + ' of ' + z.teams : ''].filter(Boolean).join(' · ');
           return '<div class="v3s-shot"><strong>' + esc(z.name) + '</strong><span>' + z.made + ' / ' + z.attempts + ' · <b>'
-            + fmt(z.pct, 1) + '%</b></span><div aria-hidden="true"><i style="width:' + fmt(z.pct) + '%"></i>'
+            + one(z.pct) + '%</b></span><div aria-hidden="true"><i style="width:' + fmt(z.pct) + '%"></i>'
             + (num(allowed) ? '<b style="left:' + fmt(allowed) + '%"></b>' : '') + '</div>'
             + (detail ? '<small>' + esc(detail) + '</small>' : '') + '</div>';
         }).join('') + '</div></div>'
         + (ranks ? '<p>Defense rank compares field goal percentage allowed in each zone. #1 allows the lowest percentage.</p>' : '');
     }
     if (tracking.length) body += (zones.length ? '<h5>Tracked plays</h5>' : '') + '<div class="v3s-facts">'
-      + tracking.map(t => fact(t.label, fmt(t.value, 2), [plain(t.unit), t.n + (t.n === 1 ? ' game' : ' games')].filter(Boolean).join(' · '))).join('') + '</div>';
+      + tracking.map(t => fact(t.label, one(t.value), [plain(t.unit), t.n + (t.n === 1 ? ' game' : ' games')].filter(Boolean).join(' · '))).join('') + '</div>';
     body += explore(c, ['stats.shot_attempts', 'stats.three_attempts', 'stats.usage_pct', 'stats.minutes']);
     return {shooting: sportPanel(zones.length ? 'Shooting by zone' : 'Tracked plays', note, body, data),
       shootingLabel: zones.length ? 'Shooting' : 'Tracking'};
@@ -1510,7 +1519,7 @@
         [lo === 101 ? '101+' : lo + '–' + group.max, group.values.length, avg(group.values)]);
       const max = Math.max(...means.map(([, , value]) => value));
       body += '<h5>' + esc(c.stat) + ' by opponent rank</h5><p>Recorded averages · matches in parentheses</p>'
-        + means.map(([label, n, value]) => meter(label + ' (' + n + ')', value, max, fmt(value, 1))).join('');
+        + means.map(([label, n, value]) => meter(label + ' (' + n + ')', value, max, one(value))).join('');
     }
     body += explore(c, ['opponent_rank', 'stats.sets_played', 'stats.sets_won']);
     return {court: sportPanel(title, context.join(' · '), body, data),
@@ -1529,7 +1538,7 @@
     return '<div class="v3s-prices"><h5>' + title + '</h5><p>' + esc([plain(t.odds_source),
       kind === 'chance' ? 'Market chances' : 'Percentages exclude the book’s margin'].filter(Boolean).join(' · ')) + '</p>'
       + '<div class="v3s-facts">' + quotes.map(([label, v, pct]) =>
-        fact(label, c.priceText(kind, v), kind !== 'chance' ? fmt(pct, 1) + '%' : '')).join('') + '</div></div>';
+        fact(label, c.priceText(kind, v), kind !== 'chance' ? one(pct) + '%' : '')).join('') + '</div></div>';
   }
   function soccerRole(role) {
     if (/^(g|gk|goalkeeper|keeper)$/i.test(role)) return 'Goalkeepers';
@@ -1577,7 +1586,7 @@
     return '<h5>Shots on target</h5><p>' + esc(scope ? scope + ' · ' : '') + recorded.length + ' of ' + c.rows.length
       + ' matches have both counts. ' + count + ' of ' + total + ' shots on target in the latest ' + shown.length
       + (shown.length === 1 ? ' match.' : ' matches.') + '</p><ul class="v3s-soccer-shots">'
-      + shown.map(g => '<li><span>' + esc(g.opponent || g.date) + (g.opponent ? '<small>' + esc(g.date) + '</small>' : '') + '</span>'
+      + shown.map(g => '<li><span>' + esc(g.opponent || niceDay(g.date)) + (g.opponent ? '<small>' + esc(niceDay(g.date)) + '</small>' : '') + '</span>'
         + '<div aria-hidden="true"><span style="width:' + fmt(100 * g.shots / max) + '%"><i style="width:'
         + fmt(100 * g.target / (g.shots || 1)) + '%"></i></span></div><strong>' + g.target + '<span class="v3s-sr"> on target</span> / '
         + g.shots + '<span class="v3s-sr"> shots</span></strong></li>').join('') + '</ul>';
@@ -1586,8 +1595,8 @@
     const paired = c.rows.map(g => g.stats).filter(s => validPct(s?.possession) && validPct(s.opponent_possession));
     if (!paired.length) return '';
     return '<h5>Possession</h5><p>Paired averages · ' + paired.length + ' of ' + c.rows.length + ' matches with both teams recorded</p>'
-      + '<div class="v3s-facts">' + fact('Player’s team', fmt(avg(paired.map(s => s.possession)), 1) + '%')
-      + fact('Opponent', fmt(avg(paired.map(s => s.opponent_possession)), 1) + '%') + '</div>';
+      + '<div class="v3s-facts">' + fact('Player’s team', one(avg(paired.map(s => s.possession))) + '%')
+      + fact('Opponent', one(avg(paired.map(s => s.opponent_possession))) + '%') + '</div>';
   }
   function soccerPanel(c, data) {
     const sides = new Map(), form = records(data?.team_form).filter(g => plain(g.label) && (plain(g.value) || num(g.value)));

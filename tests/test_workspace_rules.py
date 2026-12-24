@@ -181,8 +181,8 @@ def test_ev_flex_formula():
     ({"legs": [ev_leg(i=0, on_side=False), ev_leg(i=1)]}, None, "No saved chance for this side"),
     ({"legs": [ev_leg(i=0, p=0.56), ev_leg(i=1)]}, None, "Results cover 57% and up"),
     ({}, {"at_ts": NOW, "cells": {}}, "No settled matches for this prop yet"),
-    ({}, good_gate(observed=0.55, ci=(0.52, 0.58)), "Printed 60.0%, won 55.0%"),
-    ({}, good_gate(printed=0.64, observed=0.60, ci=(0.58, 0.66)), "a gap of 4.0 points"),
+    ({}, good_gate(observed=0.55, ci=(0.52, 0.58)), "Settled results do not confirm a chance of 60.0% on this prop yet."),
+    ({}, good_gate(printed=0.64, observed=0.60, ci=(0.58, 0.66)), "Settled results do not confirm a chance of"),
     ({}, good_gate(age_h=30), "The results export is 30 hours old"),
 ])
 def test_ev_reason_row(kw, gate, text):
@@ -241,7 +241,7 @@ def test_the_versions_own_results_take_over_as_they_come_in():
     seen = [_cell(old + _p1("T", n, n // 2))[1]["observed"] for n in (4, 20, 100, 1000)]        # it wins only half
     assert seen[0] == 0.59 and seen == sorted(seen, reverse=True) and seen[2] == pytest.approx(0.545) and seen[3] < 0.51
     out = R.ev_status("underdog", "standard", legs2(), R.gate_from_export({"rows": old + _p1("T", 100, 50)}, {"T"}, NOW), NOW)
-    assert out["available"] is False and "Printed 60.0%, won 54.5%" in out["reason"]
+    assert out["available"] is False and "do not confirm a chance of 60.0%" in out["reason"]
 
 
 def test_no_results_anywhere_is_no_ev():

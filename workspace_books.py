@@ -27,6 +27,7 @@ from pathlib import Path
 
 import book_providers as bp
 import dabble_resume
+from game_day import game_day
 
 TTL = 30
 # ready-1223: past its 30 s a tab's last answer is served at once for up to this long while one build replaces it. A tab took 4-11 s to
@@ -928,7 +929,7 @@ def sports_series(srv, lg, x, budget=None):
     for g in (doc or {}).get("games") or []:
         v = (g.get("values") or {}).get(stat)
         if g.get("played") and isinstance(v, (int, float)) and not isinstance(v, bool):
-            out.append({"date": str(g.get("start_utc") or "")[:10], "opponent": g.get("opponent") or "", "value": v, "season": g.get("season"),
+            out.append({"date": game_day(g.get("start_utc"), lg), "opponent": g.get("opponent") or "", "value": v, "season": g.get("season"),
                         "_n": len((doc or {}).get("games") or [])})
     return out or None
 

@@ -412,6 +412,9 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-fx-body :is(dt){col
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-fx-body .h-history-note,html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-fx-body .h-fx-note{font-size:13px;color:var(--c-faint)}
 /* date labels never collide: thinned by bar count and card width (the newest bar always keeps its date; a picked bar shows its own) */
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar small{overflow:visible}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar small{position:relative}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar small u{position:absolute;inset:20px 0 auto;font-size:11px;line-height:12px;text-align:center;text-decoration:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__plot.has-years{margin-bottom:14px}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bars.is-many .v3p-c2__bar:nth-last-child(even) small{visibility:hidden}
 @container v3card (max-width:559px){
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bars.is-some .v3p-c2__bar:nth-last-child(even) small,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bars.is-many .v3p-c2__bar:not(:nth-last-child(4n+1)) small{visibility:hidden}

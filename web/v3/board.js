@@ -240,7 +240,8 @@
     var t = tr.querySelector('.h-prop-toggle');
     if (t) {
       var m = /^([+−])(\d+)$/.exec(t.textContent.trim());
-      if (m) t.innerHTML = m[1] + m[2] + '<span class="sc-w-more"> more</span> ' + (m[2] === '1' ? 'prop' : 'props');
+      if (m && m[1] !== '+') t.textContent = 'Hide ' + (m[2] === '1' ? 'prop' : 'props');
+      else if (m) t.innerHTML = m[1] + m[2] + '<span class="sc-w-more"> more</span> ' + (m[2] === '1' ? 'prop' : 'props');
     }
     decorateHits(tr);
   }
@@ -373,7 +374,10 @@
     var sec = $('hub-board-section'), q = $('hub-q');
     if (!sec || !q) return;
     document.addEventListener('click', function (e) {
-      if (e.target.closest && e.target.closest('.sc-v3-bar [data-v3="search"]')) sec.classList.add('sc-bd-search');
+      if (!e.target.closest || !e.target.closest('.sc-v3-bar [data-v3="search"]')) return;
+      var tools = sec.querySelector('.pg-board-tools[aria-expanded="true"]');
+      if (tools) tools.click();                       /* the open tools stand under the head: the field came out below them, under the keyboard */
+      sec.classList.add('sc-bd-search');
     }, true);
     q.addEventListener('blur', function () { if (!q.value) sec.classList.remove('sc-bd-search'); });
   }
@@ -556,10 +560,14 @@
     if (sk) return;
     sk = document.createElement('div');
     sk.id = 'sc-bd-skel';
-    sk.className = 'sc-skel sc-bd-skel';
+    var cards = CARDS && DESK && !DESK.matches, rows = '';      /* phone and tablet: the cards' own shape and place, so nothing moves when they come */
+    sk.className = 'sc-skel ' + (cards ? 'sc-bd-cards' : 'sc-bd-skel');
     sk.setAttribute('aria-hidden', 'true');
-    var rows = '';
-    for (var i = 0; i < 6; i++) rows += '<div class="sc-skrow"><span class="sc-sk c"></span><span><span class="sc-sk" style="width:55%"></span><span class="sc-sk w2" style="margin-top:8px;height:10px"></span></span><span class="sc-sk"></span><span class="sc-sk"></span></div>';
+    if (cards) for (var c = 0; c < 6; c++) {
+      var figures = '<div class="k-f"><i class="sc-sk"></i><i class="sc-sk"></i><i class="sc-sk"></i><i class="sc-sk"></i></div>';
+      rows += '<div class="k"><div class="k-h"><i class="sc-sk"></i><b><i class="sc-sk"></i><i class="sc-sk"></i></b><b><i class="sc-sk"></i><i class="sc-sk"></i></b></div>' + figures + figures + '<div class="k-b"><i class="sc-sk"></i></div></div>';
+    }
+    else for (var i = 0; i < 6; i++) rows += '<div class="sc-skrow"><span class="sc-sk c"></span><span><span class="sc-sk" style="width:55%"></span><span class="sc-sk w2" style="margin-top:8px;height:10px"></span></span><span class="sc-sk"></span><span class="sc-sk"></span></div>';
     sk.innerHTML = rows;
     e.insertAdjacentElement('afterend', sk);
   }

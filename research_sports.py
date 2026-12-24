@@ -7,6 +7,7 @@ The file holds the board build's newest games (at most workspace_sports.SPLIT_GA
 type, played, every stat's value and the opportunity parts (minutes, targets, rush / pass attempts). It carries no game result,
 no win chance, no opponent rank and no distribution that can be re-read on a filtered sample, so those blocks say so."""
 import research_core as rc
+from game_day import game_day
 
 NOT_STORED = ("result", "won", "winp_lo", "winp_hi", "tier", "env", "rank_lo", "rank_hi", "rounds_lo", "rounds_hi", "no_high",
               "no_blowout", "bo", "played", "map")
@@ -23,7 +24,7 @@ def rows_of(hist):
             continue
         vals = {k: v for k, v in (g.get("values") or {}).items() if rc.num(v) is not None}
         out.append({"id": f"{str(g.get('start_utc') or '')[:10]}:{g.get('opp_id') or g.get('opponent') or i}",
-                    "date": str(g.get("start_utc") or "")[:10] or None, "opp": g.get("opponent") or None, "opp_id": g.get("opp_id"),
+                    "date": game_day(g.get("start_utc"), "nba") or None, "opp": g.get("opponent") or None, "opp_id": g.get("opp_id"),
                     "home": g.get("home"), "season": g.get("season"), "season_type": g.get("season_type"), "values": vals,
                     "parts": {k: v for k, v in (g.get("parts") or {}).items() if k in PARTS and v is not None},
                     "maps_counted": 1, "minutes": rc.num((g.get("parts") or {}).get("min"))})
