@@ -58,11 +58,12 @@ def test_v3_slip_studio_my_slip_auto_build_and_tracked(browser, env, monkeypatch
         build_and_open(p, env)
         assert p.locator('.sb-panel').count() == 2
         for sid in ('hub-generation-book', 'hub-generation-type', 'hub-generation-slips', 'hub-generation-count', 'hub-generation-mix',
-                    'hub-generation-lines', 'hub-generation-games', 'hub-generation-repeats', 'hub-generation-side'):
+                    'hub-generation-games', 'hub-generation-repeats', 'hub-generation-side'):
             assert p.locator(f'#{sid}').count() == 1, sid                                     # the hub's own control stays
             assert p.locator(f'.sb-seg[data-for="{sid}"] button').count() == p.locator(f'#{sid} option').count(), sid
             assert p.locator(f'.sb-seg[data-for="{sid}"] [aria-pressed=true]').get_attribute('data-v') == p.evaluate(f"document.getElementById('{sid}').value"), sid
         assert p.locator('.sb-seg[data-for="hub-generation-type"] button').all_inner_texts() == ['Power', 'Flex']   # PrizePicks types
+        assert p.locator('#hub-generation-lines').input_value() == 'standard' and not p.locator('#hub-generation-lines').is_visible()   # gen-1
         summary = p.evaluate("document.getElementById('hub-generation-summary').textContent")
         assert summary.startswith('2 slips × 3 picks · PrizePicks')
         assert p.locator('.sb-rail .sb-big').inner_text().startswith('2 slips × 3 picks')

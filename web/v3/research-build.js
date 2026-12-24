@@ -7,6 +7,9 @@
     const {H,R,C}=env;
     const supported=()=>R.me?.features?.view_build;
     const allows=mode=>Array.isArray(supported())&&supported().length&&['form','board','gaps','community','signals'].includes(mode);
+    /* gen-1: Auto-build uses the board's own grades in the newer sports (C.autoBlocked) */
+    const newer=r=>R.me?.features?.gen_all===true&&!!R.me.features.new_sports?.[r.sport]&&C.layerLeg?.(r);
+    const blocked=r=>(r.slip_ok===false&&!newer(r))||!!(C.autoBlocked||C.gaBlocked)?.(r);
     const choice=(k,v)=>'<option value="'+e(k)+'">'+e(v)+'</option>';
     const select=(title,k,items)=>'<label>'+e(title)+'<select data-pool="'+k+'">'+items.map(([v,t])=>choice(v,t)).join('')+'</select></label>';
     function open(mode,label,offers){
@@ -15,7 +18,7 @@
       for(const r of offers){
         const {offer:o,scout:s,sport}=r,side=M.pick(r), app=o?.platform;
         if(!Object.hasOwn(byApp,app)||!supported().includes(sport)||unavailable(r)||category(r)!=='standard'||
-          !side||s.hold||s.chance_withheld||s.letter_held||r.slip_ok===false||(C.gaBlocked&&C.gaBlocked(r))||!s.read_rev||!o.revision||
+          !side||s.hold||s.chance_withheld||s.letter_held||blocked(r)||!s.read_rev||!o.revision||
           M.chance(r,side,C.serverNow())==null||!Number.isFinite(o.line))continue;
         byApp[app].set(JSON.stringify([sport,o.offer_id]),[sport,o.offer_id,o.revision,s.read_rev,side,o.line]);
       }
