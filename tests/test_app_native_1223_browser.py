@@ -67,7 +67,7 @@ def test_the_last_sport_and_app_are_back_and_asked_for_first(phone):
     p = phone("/#/board?sport=nfl")
     assert p.evaluate(ON, SPORT) == "nfl"
     p.locator(".rx-book-list").click()   # Apps, as on the site
-    p.locator('dialog[open] [data-id="prizepicks"]').click()
+    p.locator('dialog[open] .rx-book-menu [data-rid="prizepicks"]').click()
     p.wait_for_function("document.querySelector('#hub-platform [data-id=\"prizepicks\"]').getAttribute('aria-pressed') === 'true'")
     kept = close_app(p, ("book", "prizepicks"))
 
