@@ -31,7 +31,7 @@ def rows(n=6, own=0, p=.72, first=10, stat="assists", pays=1.0, **kw):
     """n players in n games, both apps, both sides offered, a forecast; the first `own` with the sport's own live A, the others held back."""
     markets, events, fcs, start = [], {}, {}, datetime.now(timezone.utc) + timedelta(hours=3)
     for i in range(first, first + n):
-        home, away, eid = f"H{i}", f"A{i}", f"nba:espn:g{i}"
+        home, away, eid = f"H{i}", f"A{i}", f"nba:espn:40{i}"
         events[eid] = event(home, away, start + timedelta(minutes=5 * i))
         a, b = f"fc-dddddddd{2 * i:08x}", f"fc-dddddddd{2 * i + 1:08x}"
         fcs[a] = forecast(p, round(1 - p, 4), 9.6, line=7.5, iv=[5.0, 14.0])
@@ -321,18 +321,18 @@ def test_the_switch_never_returns_fewer_slips_on_any_board(nba, monkeypatch):
 
 
 # ------------------------------------------------------------------------------------------------------------- lines only the apps' newest lists have
-def newest(fx, n=4, line=4.5, at=None, first=10, stat="rebounds", **kw):
+def newest(fx, n=4, line=4.5, at=None, first=10, stat="rebounds", shift=0, logs=True, **kw):
     """The apps' newest PrizePicks list over the stub board: n players of the board's games with a stat the full board has not got, and their last games."""
     import workspace_listings as wl
     from tests.test_every_track_1223 import item, listing
     now, ev = datetime.now(timezone.utc), fx.sports.boards["nba"][0]["events"]
     out, series = [], {}
     for i in range(first, first + n):
-        start = int(datetime.fromisoformat(ev[f"nba:espn:g{i}"]["start_utc"].replace("Z", "+00:00")).timestamp())
+        start = int(datetime.fromisoformat(ev[f"nba:espn:40{i}"]["start_utc"].replace("Z", "+00:00")).timestamp()) + shift
         r = item(f"77{i}", start, stat=stat, line=line, scope="full_game", who=f"Player {i}", club=f"H{i}", opp=f"A{i}", **kw)
         out.append(r)
-        series[wl._binding("nba", r)] = [str(300 + i), [[(now - timedelta(days=2 * k + 1)).strftime("%Y-%m-%d"), "MIA", v] for k, v in enumerate((9, 8, 7, 9, 8, 10, 9, 7, 8, 9))], None]
-    fx.src = listing(at or now.timestamp() - 5, *out, series=series)
+        series[wl._binding("nba", r)] = [str(i), [[(now - timedelta(days=2 * k + 1)).strftime("%Y-%m-%d"), "MIA", v] for k, v in enumerate((9, 8, 7, 9, 8, 10, 9, 7, 8, 9))], None]
+    fx.src = listing(at or now.timestamp() - 5, *out, series=series if logs else None)
     wl.LIVE.clear()
     wl._SOURCES.clear()
     fresh()
@@ -411,31 +411,23 @@ def test_a_listed_line_leaves_the_pool_with_its_list(nba, monkeypatch):
     assert recs
 
 
-@pytest.mark.parametrize("kw, why", [(dict(u=False), "side"), (dict(stat="fantasy", bare=True), "held"), (dict(line=8.5), "grade")])
-def test_a_listed_line_without_both_sides_a_result_or_a_letter_stays_out(nba, kw, why):
+@pytest.mark.parametrize("kw, why", [(dict(u=False), "side"), (dict(line=8.5), "grade"), (dict(shift=600), "settle"), (dict(logs=False), "grade")])
+def test_a_listed_line_without_both_sides_a_letter_or_a_result_stays_out(nba, kw, why):
+    """shift: a game Grader cannot match to its own; logs False: no game log, so no letter either."""
     put(nba, rows(4, p=.52))
-    kw, bare = {k: v for k, v in kw.items() if k != "bare"}, kw.get("bare")
-    if bare:                                                                # no game log: nothing says how it ends
-        import workspace_listings as wl
-        newest(nba, **kw)
-        nba.src["research"]["series"] = {}
-        wl.LIVE.clear()
-        wl._SOURCES.clear()
-        fresh()
-        workspace_api.reset()
-        grade_every.reset()
-        get(nba, "board?sport=nba")
-    else:
-        newest(nba, **kw)
+    recs = newest(nba, **kw)
+    if why == "settle":
+        assert all(r["scout"]["grade"] in sq.NEWER_GRADES and r["scout"]["units"] > 0 for r in recs)         # the letter alone is not enough
     legs, books = pool()
-    assert not legs and books["prizepicks"]["source"] == 8 and books["prizepicks"]["why"].get(why, 0) >= 4, books
+    assert not legs and books["prizepicks"]["source"] == 8 and books["prizepicks"]["why"].get(why, 0) == (8 if why == "grade" else 4), books
 
 
 def test_with_the_switch_off_the_newest_lists_give_no_pick(nba, monkeypatch):
     put(nba, rows(4, p=.52))
     recs = newest(nba)
     monkeypatch.setenv("SCOUT_GEN_BOARD_LETTERS", "0")
-    workspace_api.reset()
+    fresh()
+    get(nba, "board?sport=nba")
     legs, books = pool()
     assert not legs and books["prizepicks"]["source"] == 4
     st, doc = make(nba, platform="prizepicks", type="power", mode="around", around=f"nba|prizepicks|{recs[0]['offer']['offer_id']}")

@@ -188,10 +188,8 @@ def listed(sport, laid, now):
         seen = grade_every.shown_row(sport, book, rid)
         if blob.count(b'"offered":true') < 2:
             why = "side"
-        elif seen is None or seen[0] is None:
-            why = "held"
-        elif seen[0] not in sq.NEWER_GRADES:
-            why = "grade"
+        elif seen and seen[0] not in sq.NEWER_GRADES:
+            why = "grade" if seen[0] else "held"
         else:
             try:
                 raw = json.loads(blob)
