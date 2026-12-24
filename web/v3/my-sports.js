@@ -84,16 +84,17 @@
   /* ---------------------------------------------------------------- 3. the question */
   function done() { if (bar) { bar.remove(); bar = null; } }
   function seen(k) { try { return localStorage.getItem(k); } catch (e) { return '1'; } }      /* storage blocked: it could not be kept, so nothing is asked */
+  function asked(m) { return seen('scout-my-sports-asked') || seen('scout-my-sports-asked:' + m.member); }      /* per member: a phone can have two (the first key: before Dec 24) */
   function ask() {
     var end = Date.now() + 40000;
     (function tick() {
       var m = M(), root = D.documentElement;
-      if (Date.now() > end || !m || !m.ask || !m.openedPlain() || root.hasAttribute('data-pg-setup-complete') || seen('scout-my-sports-asked')) return;
+      if (Date.now() > end || !m || !m.ask || !m.openedPlain() || root.hasAttribute('data-pg-setup-complete') || asked(m)) return;
       /* a new member's first visit is the tour's */
       if (W.GraderMe && seen('scout-tour-v1') === null) return;
       if (!m.ready() || m.busy() || D.hidden || D.querySelector('dialog[open],#pg-ra,#u-session') || !D.querySelector('#hub-rows>tr[data-record]')) { setTimeout(tick, 500); return; }
       if (m.get().at || m.all().length < 3) return;
-      try { localStorage.setItem('scout-my-sports-asked', '1'); } catch (e) { return; }
+      try { localStorage.setItem('scout-my-sports-asked:' + m.member, '1'); } catch (e) { return; }
       bar = D.createElement('div');
       bar.className = 'my-ask'; bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'Pick your sports');
       bar.innerHTML = '<p><b>Pick your sports</b><span>They come first on your board.</span></p><button type="button" data-a="skip">Skip</button><button type="button" data-a="go">Choose</button>';

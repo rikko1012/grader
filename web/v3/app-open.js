@@ -6,18 +6,18 @@
    from the script bundle. */
 (function () {
   'use strict';
-  var L = location, p = null, first = false, at = '';
+  var L = location, p = null, first = false, at = '', chosen = '', mine = window.scoutMySports === true;
   if (!/(?:^|\s)PropGraderApp\/1\.0(?:\s|$)/.test(navigator.userAgent) && navigator.standalone !== true) return;
   try {
     first = !sessionStorage.getItem('scout-app-on');
     sessionStorage.setItem('scout-app-on', '1');
     p = JSON.parse(localStorage.getItem('scout-app-place') || 'null');
-    /* my-sports-1223: the board opens on the member's first sport, or on the one they were reading less than half an hour ago */
-    var my = JSON.parse(localStorage.getItem('scout-my-sports') || 'null');
+    /* my-sports-1223 (window.scoutMySports, ui_v3._app_copy: SCOUT_MY_SPORTS): the board opens on the member's first sport, or on the
+       one they were reading less than half an hour ago */
+    var my = mine && JSON.parse(localStorage.getItem('scout-my-sports') || 'null');
     if (my && my.v && my.v.length) {
       p = p && typeof p === 'object' ? p : {at: 'board', book: 'all'};
-      p.sport = my.last && Date.now() - my.t >= 0 && Date.now() - my.t < 1800000 ? my.last : my.v[0];
-      window.scoutOpenSport = p.sport;
+      p.sport = chosen = my.last && Date.now() - my.t >= 0 && Date.now() - my.t < 1800000 ? my.last : my.v[0];
     }
   } catch (e) { return; }
   if (!first || !p || typeof p !== 'object' || L.pathname !== '/' || L.search || !/^(?:#\/board)?$/.test(L.hash) || document.getElementById('u-hub')) return;
@@ -32,5 +32,9 @@
     if (/^scout-board-state:/.test(p.key) && /^[a-z][a-z0-9_]{0,31}$/.test(p.book) && !sessionStorage.getItem(p.key)) sessionStorage.setItem(p.key, JSON.stringify({book: p.book}));
     history.replaceState(history.state, '', at);
   } catch (e) { return; }
+  /* the address says a sport from here on, so what server.MY_SPORTS_HEAD would have noted is noted here: the app was opened plainly (the
+     question may come, a choice made on another device may lead), and which sport it opened on because it was chosen */
+  if (mine) window.scoutPlainOpen = true;
+  if (chosen) window.scoutOpenSport = chosen;
   window.scoutAppPlace = p;
 })();
