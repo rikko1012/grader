@@ -376,3 +376,172 @@ def test_the_pool_holds_legs_only(gen, monkeypatch):
     assert len(held) < 1500 * max(1, len(hit[2]))
     grade_every.reset()                                              # new grades: the pool is made again
     assert not workspace_api._pool_matches(hit, workspace_api._sport_snap(server, "nhl"), "nhl")
+
+
+# ------------------------------------------------------------------------------------------------------------- sharing a made slip
+@pytest.fixture
+def shares(gen, monkeypatch):
+    import community_slips as cs
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
+    for k in ("SCOUT_COMMUNITY_SLIPS", "SCOUT_RESEARCH_1220"):
+        monkeypatch.delenv(k, raising=False)
+    cs.reset()
+    yield gen
+    cs.reset()
+
+
+def share(fx, action, legs, user="u1", **more):
+    from tests.test_community_slips_1223 import origin
+    ls = [{"sport": l["sport"], "app": l["book"], "id": l["row_id"], "side": l["side"]} for l in legs]
+    return call(fx, "POST", API + "community-slips", dict({"action": action, "legs": ls}, **more), user=user, headers=origin(fx))
+
+
+@pytest.mark.parametrize("sport,app", [("nhl", "prizepicks"), ("cfb", "prizepicks"), ("cbb", "prizepicks"), ("nhl", "underdog")])
+def test_a_made_slip_of_a_newer_sport_can_be_shared_with_the_boards_numbers(shares, monkeypatch, sport, app):
+    up(shares, monkeypatch, sport, p_over=STRONG.get(sport, .7), platform=app)
+    st, doc = make(shares, sport, platform=app, type="power" if app == "prizepicks" else "standard")
+    assert st == 200 and doc["slips"], doc
+    legs = doc["slips"][0]["legs"]
+    st, pre = share(shares, "preview", legs)
+    assert st == 200, pre
+    st, out = share(shares, "share", legs, proof=pre["proof"], first=False)
+    assert st == 200, out
+    st, feed = get(shares, "community-slips", user="u2")
+    slip = next(s for s in feed["slips"] if s["id"] == out["id"])
+    assert slip["open"] == len(legs), slip
+    for l, g in zip(slip["legs"], legs):
+        s = board_row(shares, g)["scout"]
+        assert (l["player"], l["line"], l["side"]) == (g["player"], g["line"], s["side"]) and l["st"] == "open"
+        assert (l["grade"], l["units"]) == (s["grade"], s["units"]) and l["chance"] == pytest.approx(s["p_side"], abs=.0006)
+
+
+def test_the_shares_rule_is_the_slips_rule(shares, monkeypatch):
+    """What the slip refuses stays refused: a one-sided line's closed side, a line without a stake, every-line picks switched off."""
+    import community_slips as cs
+    import distinct_api
+    rows = lines("nhl", 3)
+    rows[0]["sides"] = {"over": {}}
+    publish(shares, monkeypatch, "nhl", rows, p_over=.7)
+    monkeypatch.setenv(SW["nhl"], "1")
+    recs = {r["player"]["name"]: r for r in get(shares, "board?sport=nhl")[1]["records"]}
+    at = datetime.now(timezone.utc).timestamp()
+    board, _snap = distinct_api.board(server, "nhl")
+    raw = lambda i: board.by_offer[("prizepicks", recs[NAMES[i]]["offer"]["offer_id"])]      # noqa: E731
+    assert cs._why_not(raw(1), "over", at) is None
+    assert cs._why_not(raw(0), "under", at)[0] in ("side", "one_side")
+    real = grade_every.member_row
+    monkeypatch.setattr(grade_every, "member_row", lambda s, r: dict(real(s, r), scout=dict(real(s, r)["scout"], units=0)))
+    assert cs._why_not(raw(1), "over", at)[0] == "view_only"
+    monkeypatch.setattr(grade_every, "member_row", real)
+    monkeypatch.setattr(grade_every, "mark", lambda sport: None)                   # just after a restart: a shared pick is not called closed
+    monkeypatch.setattr(grade_every, "member_row", lambda s, r: r)
+    assert cs._why_not(raw(1), "over", at)[0] == "held"
+
+
+def test_graders_own_community_card_keeps_its_sports():
+    import community_slips as cs
+    cs.reset()
+    o = {"platform": "prizepicks", "sports": ("cs2", "nhl"), "lines": "standard", "awp_hs": workspace_api.AWP_HS_DEFAULT}
+    leg = lambda s, i: {"sport": s, "row_id": i, "side": "over", "line": 1.5}               # noqa: E731
+    doc = {"slips": [{"legs": [leg("nhl", "a"), leg("cs2", "b")]}, {"legs": [leg("cs2", "c"), leg("cs2", "d")]}]}
+    cs.note_build(o, (200, json.dumps(doc)))
+    (_key, kept), = cs._builds()
+    assert [[p[0] for p in s] for s in kept[2]] == [["cs2", "cs2"]]
+    cs.reset()
+
+
+# ------------------------------------------------------------------------------------------------------------- letters before Leans
+def a_leg(i, p, sport="cfb", fill=None, event=None):
+    l = {"key": f"underdog|{sport}{i}|over", "sport": sport, "book": "underdog", "row_id": f"{sport}{i}", "side": "over", "line": 1.5, "line_type": "standard",
+         "event": event or f"g{i}", "event_label": "", "start": None, "player": f"P{i}", "nick": f"P{i}", "pkey": f"p{i}", "team": f"T{i}", "stat": "rec",
+         "stat_label": "Rec", "period": "full", "period_label": "Full", "p": p, "p_push": 0.0, "rank_p": .5 + (p - .5) / 2, "band": None, "research": True,
+         "grade": "Lean" if fill else "B", "multiplier": 1.0, "prop": (sport, f"p{i}", "rec"), "rank": i + 1}
+    return dict(l, fill=fill, reserve="grade", worth=l["rank_p"] * sq.FILL_WEIGHT[fill]) if fill else l
+
+
+def test_a_lean_only_fills_the_place_no_letter_can():
+    """Live, Dec 24: 6 letters and 210 Leans gave one slip of letters and seven of Leans."""
+    letters_ = [a_leg(i, .56 + i * .03) for i in range(6)]
+    leans = [a_leg(100 + i, .5 + .04 / (i + 1), fill="near", event=f"g{i % 14}") for i in range(200)]
+    o = {"platform": "underdog", "entry_type": "standard", "count": 8, "size": 6, "mix": "any", "same_match": False, "no_repeat": False, "lines": "standard"}
+    b = sq.build(workspace_api._ranked(letters_ + leans), o)
+    had = [sum(1 for l in s["legs"] if not l.get("fill")) for s in b["slips"]]
+    assert had == [6] + [5] * 7, had
+    assert all(l["rank"] <= 6 for s in b["slips"] for l in s["legs"] if not l.get("fill"))                # and it is ranked behind them
+    two = sq.build(workspace_api._ranked(letters_[:1] + leans), dict(o, size=2, count=12))                   # one letter, the most slips there are
+    assert len(two["slips"]) == 12 and all(any(not l.get("fill") for l in s["legs"]) for s in two["slips"])
+    none = sq.build(workspace_api._ranked(letters_ + leans), dict(o, no_repeat=True, count=3))["slips"]       # used up: Leans alone, as asked
+    assert [sum(1 for l in s["legs"] if not l.get("fill")) for s in none] == [6, 0, 0]
+
+
+def test_the_older_sports_reserve_is_ranked_as_before():
+    l = a_leg(1, .56, sport="nba", fill="near")
+    assert sq.last_of(l) == 0 and sq.order_key(l)[1:] == (-l["worth"], -l["p"], l["key"]) and not sq.order_key(l)[0]
+    assert sq.last_of(a_leg(1, .56)) == 0 and sq.last_of(a_leg(1, .56, fill="c")) > 0
+
+
+def test_too_few_games_is_the_reason_that_is_said(gen, monkeypatch):
+    up(gen, monkeypatch, "cbb", n=3, p_over=.64)                    # three games, Leans only
+    st, doc = make(gen, "cbb", picks=4)
+    assert st == 200 and doc["slips"] == [] and "note" not in doc, doc
+    assert doc["shortage"] == "The eligible legs on PrizePicks come from 3 matches; a 4-pick slip needs 4 different matches."
+    assert (doc["pool"]["eligible"]["legs"], doc["pool"]["eligible"]["matches"]) == (3, 3)                # the page offers 3-pick slips from this
+    st, doc = make(gen, "cbb", picks=3)
+    assert len(doc["slips"]) == 1 and doc["note"].startswith("Too few CBB picks")
+
+
+# ------------------------------------------------------------------------------------------------------------- made behind the readers
+def test_a_new_boards_picks_are_made_before_a_member_asks(gen, monkeypatch):
+    monkeypatch.setenv("SCOUT_AUTOBUILD_WARM", "1")
+    up(gen, monkeypatch, "nhl")
+    workspace_api.POOL_TIMES.clear()
+    assert workspace_api.keep_pools(server) == []                    # no board in memory: nothing is read for it
+    assert workspace_api.keep_pools(server, read=True) == ["nhl"]
+    assert workspace_api.keep_pools(server) == []                    # the same board: nothing is done again
+    made = []
+    real = sq.pool
+    monkeypatch.setattr(sq, "pool", lambda *a, **k: made.append(threading.current_thread().name) or real(*a, **k))
+    assert make(gen, "nhl")[1]["slips"] and made == []               # the member's build finds it ready
+    workspace_api._POOLS_DUE.clear()
+    up(gen, monkeypatch, "nhl", p_over=.72)
+    server._RESULTS.clear()
+    wn.snapshot(server, "nhl")
+    assert workspace_api._POOLS_DUE.is_set()                         # a new board wakes the warm thread
+    assert workspace_api.keep_pools(server) == ["nhl"] and len(made) == 1
+    t = workspace_api.gen_timings()["pools"]["nhl"]
+    assert t["made"] == 2 and {"wait", "grades", "rows", "pool", "s", "slowest", "by"} <= set(t)
+    monkeypatch.setenv("SCOUT_GEN_ALL_SPORTS", "0")
+    assert workspace_api.keep_pools(server, read=True) == []
+
+
+def test_the_warm_thread_does_not_wait_out_its_rest_when_a_board_comes(gen, monkeypatch):
+    monkeypatch.setenv("SCOUT_AUTOBUILD_WARM", "1")
+    monkeypatch.setattr(workspace_api, "AUTOBUILD_WARM_DELAY_S", 0)
+    monkeypatch.setattr(workspace_api, "autobuild_warm_refresh", lambda srv: False)
+    monkeypatch.setattr(workspace_api, "community_keep", lambda srv: False)
+    workspace_api.AUTOBUILD_WARM["boot_done"] = True
+    seen, twice = [], threading.Event()
+
+    class Stop(BaseException):
+        pass
+
+    def keep(srv):
+        seen.append(1)
+        if len(seen) == 2:
+            twice.set()
+            raise Stop
+    monkeypatch.setattr(workspace_api, "keep_pools", keep)
+
+    def run():
+        try:
+            workspace_api.autobuild_warm_forever(server)
+        except Stop:
+            pass
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    until = datetime.now() + timedelta(seconds=10)
+    while not seen and datetime.now() < until:
+        threading.Event().wait(.01)
+    workspace_api.pools_due()
+    assert twice.wait(10)                                            # not after 30 seconds
+    t.join(5)

@@ -345,6 +345,8 @@ def reset():
     _SLIP_RESERVE.clear()
     _LAST_BANDS.clear()
     build_modes._KEPT.clear()
+    POOL_TIMES.clear()
+    _POOLS_DUE.clear()
     _TABLE_READS.update(failed=(), at=0.0, times={})
     AUTOBUILD_WARM.update(boot_done=False, boot_s=None, boot_stages=None, refreshes=0, last_refresh_s=None, last_at=None, fail_streak=0,
                           errors=0, tried_at=0.0)
@@ -3516,17 +3518,18 @@ def _leg_record(sport, x):
 
 def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
     """The cached pool of one snapshot build. books_out receives the per-platform counts of that same build."""
-    body = snap["body"]
+    body, t_in = snap["body"], time.perf_counter()
     with _SLIP_LOCKS[sport]:
         hit = _SLIP_POOL.get(sport)
         if _pool_matches(hit, snap, sport) and hit[1] is table:
             if books_out is not None:
                 books_out.update(hit[4])
             return _held_legs(sport, hit[2]), hit[3]
-        recs, books = [], {}
+        recs, books, laps = [], {}, [t_in, time.perf_counter()]
         index = snap.get("index") or {}
         canon = _cs2_canon(index) if sport == "cs2" and cs2_canon_on() else {}
         made = gen_sports.board_mark(srv, sport, snap) if sport in NEW_SPORTS else None
+        laps.append(time.perf_counter())
         empty = lambda: {"source": 0, "invalid": 0, "why": {}, "untrack": {}}       # noqa: E731
         for (book, _rid), x in list(index.items()):
             if book not in sq.PLATFORMS:
@@ -3548,6 +3551,7 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
                 continue
         per = {}
         spare = []
+        laps.append(time.perf_counter())
         if sport not in NEW_SPORTS:                        # row_of read them from the board itself
             recs = grade_every.for_slips(sport, recs)      # std-1: the letters members read on the board
         legs, why = sq.pool(recs, feeds={sport: snap.get("feeds") or {}}, research_ok=True, table=table, by_book=per, reserve=spare)
@@ -3574,9 +3578,56 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
                         leg["source_event"] = source_event
         _SLIP_RESERVE[sport] = (legs, spare)
         _SLIP_POOL[sport] = (body, table, legs, why, books, snap.get("index") if sport in ("nba", "nfl") else made)
+        _pool_time(sport, laps + [time.perf_counter()])
         if books_out is not None:
             books_out.update(books)
         return _held_legs(sport, legs), why
+
+
+POOL_TIMES = {}                         # {sport: the steps of its last pool in seconds, how many were made, the slowest one}: /admin/timings
+
+
+def _pool_time(sport, laps):
+    steps = {k: round(b - a, 3) for k, a, b in zip(("wait", "grades", "rows", "pool"), laps, laps[1:])}
+    was, total = POOL_TIMES.get(sport) or {}, round(laps[-1] - laps[0], 3)
+    slow = was.get("slowest")
+    POOL_TIMES[sport] = {**steps, "s": total, "at": round(time.time(), 1), "made": was.get("made", 0) + 1, "by": threading.current_thread().name[:24],
+                         "slowest": slow if slow and slow["s"] >= total else {**steps, "s": total}}
+
+
+_POOLS_DUE = threading.Event()
+
+
+def pools_due():
+    """A newer sport has a new board: the Auto-build warm thread makes its picks at once (keep_pools)."""
+    _POOLS_DUE.set()
+
+
+def keep_pools(srv, read=False):
+    """gen-1: the picks of every newer sport that is switched on, made from the board already in memory, so that no member's Generate pays
+    for grading a new board (live Dec 24: 15.9 s for CFB, 36.2 s for NHL right after a start). Nothing is asked of the sports service and
+    nothing happens while the board, its grades and the table are the same; read: the pass after a start may read a board first.
+    -> the sports whose picks were made."""
+    if not gen_sports.on():
+        return []
+    import workspace_newsports as wn
+    table, done = None, []
+    for sport in NEW_SPORTS:
+        if sport not in wn.enabled():
+            continue
+        try:
+            snap = wn.snapshot(srv, sport) if read else wn._SNAP.get(sport)
+            if snap is None or not snap.get("rows") or time.time() - snap["at"] > gen_sports.MAX_AGE_S:
+                continue
+            table = table or _slip_table(srv)
+            hit = _SLIP_POOL.get(sport)
+            if _pool_matches(hit, snap, sport) and hit[1] is table:
+                continue
+            _slip_pool_of(dict(snap), sport, table, None, srv)
+            done.append(sport)
+        except Exception:                             # noqa: BLE001 - that sport is left to its next board, or to a member's build
+            AUTOBUILD_WARM["errors"] += 1
+    return done
 
 
 def _reserve_legs(sources):
@@ -4025,6 +4076,12 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
                 b, with_, used = again, _ranked(legs + spare), spare
             if len(b["slips"]) >= o["count"]:
                 break
+        if spare and len(b["slips"]) < o["count"]:
+            # still short with every reserve pick in: the reason and the counts are those of all the picks, not of the letters alone
+            # (saved CBB board, 4 picks: "Only 1 eligible leg" while 92 were usable, over 3 games)
+            b = dict(b, shortage=again["shortage"])
+            if not b["slips"]:
+                with_, used = _ranked(legs + spare), spare
         if with_ is not legs:
             legs = with_
             before_ev += len(used)
@@ -4043,7 +4100,7 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
     if ev_doc is None and view is None and not b.get("blocked"):
         have = {l["sport"] for l in mine}
         gone = [s for s in o["sports"] if s in NEW_SPORTS and s not in have and not filtered_by_sport.get(s)]
-        spare = {l["sport"] for l in _fill_legs(sources) if l["book"] == o["platform"] and left_out(l) is None} if gone and b["slips"] else ()
+        spare = {l["sport"] for l in _fill_legs(sources) if l["book"] == o["platform"] and left_out(l) is None} if gone else ()
         empty = [x for x in [gen_sports.note_of(b["slips"])] if x] + [
             gen_sports.nothing_of(s, o["platform"], rules.LABEL.get(o["platform"], o["platform"]), (stages.get(s) or {}).get("books"), s not in missing, s in spare)
             for s in gone]
@@ -4308,7 +4365,8 @@ def gen_timings(n=60):
         xs = sorted(xs)
         return {"n": len(xs), **({"p50_s": xs[len(xs) // 2], "p95_s": xs[min(len(xs) - 1, int(len(xs) * .95))], "max_s": xs[-1]} if xs else {})}
     return {"recent": rows[-n:], "built": stats([r["s"] for r in rows if r["built"]]), "shared": stats([r["s"] for r in rows if not r["built"]]),
-            "failed": sum(not r["ok"] for r in rows), "warm": {k: AUTOBUILD_WARM.get(k) for k in ("boot_done", "boot_s", "boot_stages")}}
+            "failed": sum(not r["ok"] for r in rows), "warm": {k: AUTOBUILD_WARM.get(k) for k in ("boot_done", "boot_s", "boot_stages")},
+            "pools": dict(POOL_TIMES)}
 
 
 def _advice_legs(d):
@@ -5075,6 +5133,8 @@ def autobuild_warm_once(srv, board_wait_s=AUTOBUILD_WARM_BOARD_WAIT_S, sleep=tim
                 break
             sleep(AUTOBUILD_WARM_POLL_S)              # live 2026-12-17: right after a restart the sport's board is not there yet (None
             asked += AUTOBUILD_WARM_POLL_S            # in 0.0 s), so asking once warmed nothing
+    if gen_sports.on():
+        stage("pool_newer", lambda: keep_pools(srv, read=True))
     AUTOBUILD_WARM.update(boot_done=True, boot_s=round(time.perf_counter() - t_all, 3), boot_stages=dict(st, board_wait_s=waited),
                           last_at=round(time.time(), 1))
     reads = " ".join(f"{k} {v:.2f}s" for k, v in (_TABLE_READS.get("times") or {}).items())
@@ -5130,11 +5190,16 @@ def autobuild_warm_forever(srv, sleep=time.sleep):
                 if not AUTOBUILD_WARM["boot_done"]:
                     autobuild_warm_once(srv, sleep=sleep)
                 else:
+                    _POOLS_DUE.clear()                # before the look: a board that comes in meanwhile sets it again
                     autobuild_warm_refresh(srv)
+                    keep_pools(srv)
                     community_keep(srv)
             except Exception:                         # noqa: BLE001 - the next pass tries again
                 AUTOBUILD_WARM["errors"] += 1
                 AUTOBUILD_WARM["boot_done"] = True    # a boot pass that raised is not repeated: the refresh keeps the table
                 import traceback
                 traceback.print_exc()
-        sleep(AUTOBUILD_WARM_EVERY_S)
+        if sleep is time.sleep and autobuild_warm_on():
+            _POOLS_DUE.wait(AUTOBUILD_WARM_EVERY_S)   # a newer sport's new board ends the rest
+        else:
+            sleep(AUTOBUILD_WARM_EVERY_S)

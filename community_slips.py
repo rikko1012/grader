@@ -359,9 +359,26 @@ def _started_text(sport):
     return "the match has started." if sport in ("cs2", "lol", "dota", "tennis", "soccer") else "the game has started."
 
 
+def _layer(rec):
+    """et-1 / gen-1: the row as members see it when the slip takes it for the grade and stake the every-line layer gave it (web/upgrade.js
+    layerLeg, read on the server), else None."""
+    import every_track
+    import workspace_api as wa
+    sport = rec.get("sport")
+    if not every_track.on() or rec.get("extra") or (rec.get("offer") or {}).get("platform") not in wa.BOOKS:
+        return None
+    seen = grade_every.member_row(sport, rec)
+    s = seen.get("scout") or {}
+    open_ = ((s.get("ga") == grade_every.MARK or every_track.one_side(seen)) and core.num(s.get("units")) and s["units"] > 0 and not s.get("hold")
+             and (s.get("ap") or sport not in ("nba", "nfl", "cs2", "lol", "dota")))
+    return seen if open_ else None
+
+
 def _why_not(rec, side, now):
     """(code, text) when the slip builder would refuse this line (web/upgrade.js addRefusal, read on the server), else None."""
     import workspace_api as wa
+    layer = _layer(rec)
+    rec = layer or rec
     s, of, sport = rec.get("scout") or {}, rec.get("offer") or {}, rec.get("sport")
     hold = s.get("hold") if isinstance(s.get("hold"), dict) else {}
     app = of.get("platform")
@@ -371,14 +388,16 @@ def _why_not(rec, side, now):
     if lock is None:
         return "no_start", "there is no start time for this game yet."
     own_track = rec.get("manual_track") is True
-    if (app not in wa.BOOKS or rec.get("inventory_only") or rec.get("comparison_only")
-            or (s.get("ga") and rec.get("slip_ok") is False and not own_track)
+    if layer is None and s.get("ga") and grade_every.enabled() and grade_every.mark(sport) is None:
+        return "held", "the grade on this line is held right now."       # just after a restart: this board's grades are not made yet
+    if app not in wa.BOOKS or rec.get("comparison_only") or layer is None and (
+            rec.get("inventory_only") or (s.get("ga") and rec.get("slip_ok") is False and not own_track)
             or (rec.get("research_only") and not rec.get("slip_ok") and not own_track)
             or (s.get("chance_withheld") and sport in ("soccer", "tennis")) or (s.get("reliability") and hold.get("reason"))
-            or (grade_every.enabled() and not grade_every.graded(rec) and not grade_every.closed(rec, now))):   # ap-1 rows: no slip leg
+            or (grade_every.enabled() and not grade_every.graded(rec) and not grade_every.closed(rec, now))):   # a row without a stake: no slip leg
         return "view_only", "this line is for viewing only and cannot go on a slip."
     sides = [bool((of.get(k) or {}).get("offered")) for k in ("over", "under")]
-    if hold.get("label") in ("Over only", "Under only") or (sport == "soccer" and app == "underdog" and not all(sides)):
+    if hold.get("label") in ("Over only", "Under only") or (layer is None and sport == "soccer" and app == "underdog" and not all(sides)):
         return "one_side", "this line is offered on one side only and cannot go on a slip."
     if not sides[side == "under"]:
         return "side", f"{core.SIDE[side]} is not offered on {wa.LABEL.get(app, app)}."
@@ -390,7 +409,7 @@ def _why_not(rec, side, now):
 def _leg(rec, side):
     """One leg as the board shows it now (ap-1's stake included). The letter, Lean and stake belong to Grader's side; the other side
     shows its chance only where the board prints one. A value the board does not show is left out, never 0."""
-    if grade_every.enabled() and grade_every.graded(rec):
+    if grade_every.enabled() and (grade_every.graded(rec) or _layer(rec)):
         shown = grade_every.member_row(rec.get("sport"), rec)               # std-1: with the prop's standard line known, as on the board
         rec = shown if shown is not rec else grade_every.view(rec)
     ev, pl, m, of, s = (rec.get(k) or {} for k in ("event", "player", "market", "offer", "scout"))
@@ -465,6 +484,9 @@ def _draft(srv, acc, raw):
     if any(b is None or not _answered(s, app, snap, now) for s, (b, snap) in read.items()):
         raise Refused(503, "The board did not answer just now. Try again in a moment.", "board")
     boards = {s: b for s, (b, _) in read.items()}
+    import every_track
+    for s, (b, snap) in read.items():               # after a restart: this board's grades are made first, once, shared with its readers
+        every_track.member_board(srv, s, b, snap)
     legs, checks, problems = [], [], []
     for i, (sport, _, oid, side) in enumerate(asked):
         rec = _row(boards[sport], sport, app, oid)
@@ -663,7 +685,8 @@ def note_build(o, out):
         top = None
         if not (old and old[1] == digest):
             top = [[(l.get("sport"), str(l.get("row_id")), l.get("side"), l.get("line")) for l in s.get("legs") or ()]
-                   for s in (json.loads(body).get("slips") or [])[:BUILD_TOP]]
+                   for s in (json.loads(body).get("slips") or [])[:BUILD_TOP]
+                   if not any(gen_sports.is_newer(l.get("sport")) for l in s.get("legs") or ())]     # Grader's own card keeps its sports (gen-1)
         with _BUILDS_LOCK:
             if top is not None:
                 _BUILDS[key] = [time.time(), digest, top]
