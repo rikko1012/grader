@@ -74,7 +74,7 @@ def test_the_switch_and_a_site_without_hltv(monkeypatch):
 def test_the_public_sentence_is_fixed():
     r = sw.BY_ID["cs2_headshots"]
     assert r.wrong == "CS2 headshot counts have not arrived for more than a day, although matches are being read"
-    assert not any(ch.isdigit() for ch in r.wrong)
+    assert not any(ch.isdigit() for ch in r.wrong.replace("CS2", ""))
 
 
 def test_health_carries_the_check(monkeypatch):
