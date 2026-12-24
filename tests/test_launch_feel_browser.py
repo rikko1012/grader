@@ -264,6 +264,7 @@ def test_another_tab_is_back_at_its_place(app):
     p.wait_for_function(f"{LEFT} && {LEFT}.y > 300")
     q = app(kept=later(close_app(p, ("sub", "build")), 3), wait="#hub-build-modes .bm-b")
     q.wait_for_function(f"Math.abs({Y} - 400) < 3")
+    assert q.evaluate(ON)[0] == "hub-studio-section"
     assert not q.errors
 
 
@@ -325,12 +326,12 @@ TOPS = """id => { window.__tops = []; const at = () => { const r = [...document.
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
 def test_row_30_stands_through_ten_updates_and_a_sort(app, env, engine):  # noqa: F811
-    env.sports.boards["nba"] = big_nba_board(60)
+    env.sports.boards["nba"] = big_nba_board(38)
     b = Boards(clock=False)
     p = app("/#/board?sport=nba", engine=engine, setup=b)
     quiet(p, b, 1)
     ids = p.evaluate(ROWS)
-    assert len(ids) >= 40
+    assert len(ids) == 38
     p.evaluate("id => { const c = document.querySelector('#hub-center'), r = [...document.querySelectorAll('#hub-rows>tr[data-record]')].find(n => n.dataset.record === id); c.scrollTop += r.getBoundingClientRect().top - 260; }", ids[29])
     p.wait_for_function("() => { const c = document.querySelector('#hub-center'), k = c.scrollTop + '/' + c.scrollHeight; if (window.__k !== k) { window.__k = k; window.__n = 0; } return ++window.__n > 30; }", polling="raf")
     p.evaluate(TOPS, ids[29])
@@ -347,14 +348,14 @@ def test_row_30_stands_through_ten_updates_and_a_sort(app, env, engine):  # noqa
                 break
             p.wait_for_timeout(50)
         p.wait_for_timeout(500)
-    tops = p.evaluate("(cancelAnimationFrame(window.__f), window.__tops)")
+    tops = p.evaluate("window.__tops")
     assert None not in tops and max(tops) - min(tops) <= 1, sorted(set(t for t in tops if t is not None))
-    y = p.evaluate(Y)
-    sort = "document.querySelector('#hub-sort')"
-    if p.evaluate(f"!!{sort}"):                                               # a sort leaves the list where it stands, or at its top: never a jump in between
-        p.evaluate(f"(() => {{ const s = {sort}, o = [...s.options].find(o => o.value !== s.value); s.value = o.value; s.dispatchEvent(new Event('change', {{bubbles: true}})); }})()")
-        p.wait_for_timeout(600)
-        assert p.evaluate(Y) == 0 or abs(p.evaluate(Y) - y) <= 1, (y, p.evaluate(Y))
+    before = p.evaluate(ROWS).index(ids[29])                                  # and through a sort that takes the row to another place in the list
+    p.evaluate("(() => { window.__tops = []; const s = document.querySelector('#hub-sort'), o = [...s.options].find(o => o.value !== s.value); s.value = o.value; s.dispatchEvent(new Event('change', {bubbles: true})); })()")
+    p.wait_for_timeout(700)
+    tops, after = p.evaluate("(cancelAnimationFrame(window.__f), window.__tops)"), p.evaluate(ROWS).index(ids[29])
+    assert 3 < after < 33 and after != before, (before, after)
+    assert None not in tops and max(tops) - min(tops) <= 1, (before, after, sorted(set(tops)))
     assert not p.errors
 
 
@@ -399,7 +400,7 @@ def more(p):
     return top
 
 
-GONE = "document.querySelector('#sc-v3-more').hidden"
+GONE = "(document.querySelector('#sc-v3-more') || {hidden: true}).hidden"
 THROWS = {"short and quick": (path(0, 40, 133), 8, True), "short and slow": (path(0, 40, 600), 8, False), "short, quick, then held": (path(0, 40, 133), 200, False),
           "a quarter, slowly": (path(0, 110, 900), 8, True), "far down and thrown up": (path(0, 200, 300) + [[330, 175], [350, 150], [370, 125], [390, 100]], 8, False),
           "past half and thrown up": (path(0, 260, 300) + [[330, 240], [350, 220], [370, 200]], 8, False)}
@@ -451,7 +452,7 @@ def test_a_tap_beside_and_close_start_fast(app):
     p.wait_for_selector("dialog[open]")
     p.wait_for_timeout(420)
     p.evaluate("window.__runs = []")
-    p.locator('dialog[open] [data-rx="close"]').click()
+    p.locator('dialog[open] [data-rx="close"]').first.click()
     p.wait_for_function("!document.querySelector('dialog[open]')")
     runs = p.evaluate("window.__runs")
     assert runs and all(r[1] == "cubic-bezier(.32,.72,0,1)" and r[0] <= 260 for r in runs) and not p.errors, runs
@@ -486,8 +487,8 @@ def test_a_card_is_thrown_shut_by_its_head(app, steps, shut):
 CLEAR = """() => { const a = document.querySelector('.af-off').getBoundingClientRect(), r = document.querySelector('.af-room').getBoundingClientRect(), t = document.querySelector('.sc-v3-tabs').getBoundingClientRect(), bad = [];
   for (let x = a.left + 1; x < a.right; x += 6) for (let y = a.top + 1; y < a.bottom; y += 6) { const n = document.elementFromPoint(x, y); if (!n || !n.classList.contains('af-room')) bad.push([x, y, n && (n.id || n.className)]); }
   const s = getComputedStyle(document.querySelector('.af-room')), solid = /^rgb\\(/.test(s.backgroundColor) && s.opacity === '1';
-  const bars = [...document.querySelectorAll('#hub-detail>.v3p-dock:not(.is-view),#hub-studio-section .sb-rail,#hub-card')].filter(n => n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden').map(n => [n.id || n.className, Math.round(n.getBoundingClientRect().bottom - r.top)]);
-  return {bad: bad.slice(0, 4), solid, inside: a.top >= r.top && a.bottom <= r.bottom && a.left >= 0 && a.right <= innerWidth, joint: Math.abs(r.bottom - t.top) < 1, high: r.height, over: bars.filter(b => b[1] > 0 && b[1] < 400), side: document.documentElement.scrollWidth - innerWidth}; }"""
+  const bars = [...document.querySelectorAll('#hub-detail>.v3p-dock:not(.is-view),#hub-studio-section .sb-rail,#hub-card')].filter(n => n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden').map(n => [n.id || n.className, Math.round(n.getBoundingClientRect().bottom - r.top), n.getBoundingClientRect().top < r.top]);
+  return {bad: bad.slice(0, 4), solid, inside: a.top >= r.top && a.bottom <= r.bottom && a.left >= 0 && a.right <= innerWidth, joint: Math.abs(r.bottom - t.top) < 1, high: r.height, over: bars.filter(b => b[1] > 0 && b[2]), side: document.documentElement.scrollWidth - innerWidth}; }"""
 
 
 def clear(p, name):

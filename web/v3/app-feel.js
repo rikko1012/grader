@@ -27,7 +27,9 @@
   /* launch-1225 "throw" (html[data-launch]): a sheet goes where it was thrown. A finger's speed (px a ms, down is +) carries it on by speed x 499
      (.998/.002, how far iOS lets a list coast); past the middle it goes, thrown up it stays */
   var THROW = (' ' + (root.dataset.launch || '') + ' ').indexOf(' throw ') >= 0, COAST = 499;
-  function speed(pts, now) { var a = pts[0], b = pts[pts.length - 1]; return b[0] > a[0] && now - b[0] <= 90 ? (b[1] - a[1]) / (b[0] - a[0]) : 0; }
+  function speed(pts, now) {                                    /* of its last 80 ms: a finger that turns round goes the way it goes now */
+    var b = pts[pts.length - 1], a = pts.filter(function (p) { return b[0] - p[0] <= 80; })[0]; return b[0] > a[0] && now - b[0] <= 90 ? (b[1] - a[1]) / (b[0] - a[0]) : 0;
+  }
 
   /* ---------------------------------------------------------------- 7. haptics: unknown to the native side until it learns the word */
   function tick(kind) {

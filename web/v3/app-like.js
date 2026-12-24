@@ -211,7 +211,7 @@
       }
       if (!paged) {                                             /* asked again only when the board has more or fewer lines than the last time */
         n = $('hub-pagination').textContent;
-        if (!P.go || n === asked) return;
+        if (!P.go || n === asked || P.early && P.early()) return;      /* (the quick first page has no second one) */
         asked = n;
         if (!P.go(s.page)) return;
         paged = true;
