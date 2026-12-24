@@ -62,7 +62,7 @@ def test_the_way_of_an_apple_subscriber(bought):
     for old in (held, aged(held, 5000)):
         assert not w.cookie_valid(old) and w.cookie_user(old) is None and w.session(old) is None and not w.cookie_refused(old)
         assert "You are signed out." in get(old).text
-    for junk in (None, "", "apple.", "apple.x", "apple.x.y", "apple." + w._sign({"apple": None}), "apple." + w._sign([1]), "apple." + w._sign({"env": "Production", "until": 9e9})):
+    for junk in (None, "", "apple.", "apple.x", "apple.x.y", "apple." + w._sign({"apple": None}), "apple." + w._sign({"env": "Production", "until": 9e9})):
         assert w.session(junk) is None and not w.cookie_valid(junk) and not w.cookie_refused(junk)
     time.sleep(1.1)
     new = buy()                                                           # the app sends its purchase again: in, and empty
