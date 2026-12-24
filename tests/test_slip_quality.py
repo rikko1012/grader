@@ -369,7 +369,7 @@ def test_why_line_pool_size_counts_the_ranked_pool():
 def test_why_line_names_matches_and_ranks():
     recs = [rec(f"p{i}", f"e{i}", .7 - i / 100) for i in range(4)]
     s = build(recs, size=2, count=2)["slips"]
-    assert s[0]["why"] == "Best all-hit chance on the board: 2 matches, one leg each; legs rank 1, 2 of 4 by share of settled picks won."
+    assert s[0]["why"] == "Best all-hit chance on the board: 2 matches, one leg each; legs rank 1, 2 of 4."
     assert s[1]["why"].startswith("Best all-hit chance left")
     r = build([rec("n", "g1", .7, sport="nfl", grade="A"), rec("m", "g2", .66, sport="nfl", grade="A")], research_ok=True)
     assert "2 NBA/NFL legs ranked by Grader chance (no settled record yet)" in r["slips"][0]["why"]
@@ -428,7 +428,7 @@ def test_adder_one_goblin_skips_a_second_goblin_and_keeps_the_members_own():
     gob, std = rec("g", "e3", .85, line_type="goblin", line=14.5), rec("s", "e4", .7)
     out = advise([mine, weak], [mine, weak, gob, std], lines="one_goblin")
     assert out[1]["replacement"]["player"] == "s"
-    assert out[0]["in_pool"] and out[0]["band"] and not any(n["code"] == "line_type" for n in out[0]["notes"])
+    assert out[0]["in_pool"] and "band" not in out[0] and not any(n["code"] == "line_type" for n in out[0]["notes"])
     out = advise([mine, weak], [mine, weak, gob, std], lines="no_goblins")   # the member's own goblin is never flagged
     assert out[0]["in_pool"] and out[0]["notes"] == [] and out[1]["replacement"]["player"] == "s"
 

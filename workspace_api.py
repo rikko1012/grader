@@ -3262,8 +3262,7 @@ def get_stated(h, srv, q, member, scratch, name):
 
 
 def stated_body(srv):
-    """(status, body) of the shared CS2 stated-against-observed build: one build every 300 s for the stated route and the Ask tab's
-    tier record (workspace_genie.tier_record) together."""
+    """(status, body) of the shared CS2 stated-against-observed build: one build every 300 s for every reader of the stated route."""
     def compute():
         import results_stated
         return 200, json.dumps(results_stated.stated_observed(getattr(srv, "_p1_export_printed", srv._p1_export)()), default=str, separators=(",", ":")).encode()
@@ -3947,7 +3946,7 @@ def _wire_slip(s, srv, now):
                      "revision": l.get("revision"), "read_rev": l.get("read_rev"), "player_key": l.get("pkey"),
                      **({"source_event": l["source_event"]} if l.get("source_event") else {}),
                      "player": l["player"], "p": l["p"], "rank": l["rank"], "rank_p": round(l["rank_p"], 4), "research": l["research"],
-                     "record": sq.band_text(l.get("selection_evidence") or l["band"], l["sport"], l["line_type"]),
+                     **({} if l.get("selection_evidence") or (l.get("band") or {}).get("n") else {"no_record": True}),
                      "start": l.get("start"), "event": l.get("event"), "stat": l.get("stat"), "period": l.get("period"),
                      **({"board": True} if l.get("board") else {})} for l in s["legs"]]}
     # A draft is useful for research even when no stake is approved. Never turn the
@@ -4941,15 +4940,11 @@ def post_genie(h, srv, q, member, scratch, name, n):
     if rev is not None and rev != (rec.get("offer") or {}).get("revision"):
         return h.send(409, {"error": "offer_changed"})
     sport = qq["sport"]
-    try:                                        # site audit N9: every book's line and the letter's settled record, both read-only
+    try:                                        # site audit N9: every book's line, read-only
         import workspace_books
         doc["extra_books"] = workspace_books.prop_lines(srv, sport, rec)
     except Exception:                           # noqa: BLE001 - the answer stands on the line's own payload
         doc["extra_books"] = []
-    try:
-        doc["tier_record"] = genie.tier_record(srv, sport, rec)
-    except Exception:                           # noqa: BLE001
-        doc["tier_record"] = None
     out = genie.answer(doc, question.strip(), side)
     if out["matched"]:
         try:

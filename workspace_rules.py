@@ -354,7 +354,7 @@ def ev_status(platform, entry_type, legs, gate, now_ts):
             return no(f"No settled results at {_pts(l['p'])} yet.", payout=payout)
         gap = abs(b["printed"] - b["observed"])
         if not b["ci"][0] <= b["printed"] <= b["ci"][1] or gap > EV_MAX_GAP:
-            return no(f"Printed {_pts(b['printed'])}, won {_pts(b['observed'])}, a gap of {gap * 100:.1f} points.", payout=payout)
+            return no(f"Settled results do not confirm a chance of {_pts(l['p'])} on this prop yet.", payout=payout)
     age_h = (now_ts - g["at_ts"]) / 3600
     if age_h >= EV_MAX_AGE_H or age_h < -1:         # a second or two ahead is this request's own clock
         return no(f"The results export is {age_h:.0f} hours old.", payout=payout)
