@@ -8020,7 +8020,7 @@ class Handler(BaseHTTPRequestHandler):
         if getattr(self, "_head", False) or not (whop_auth.enabled() and whop_auth.find_on()) or not seo.canonical_host(self.headers.get("Host")):
             return False
         note = self.cookie(whop_auth.HOME_NOTE)
-        if note == "0" or "signin_error" in u.query:
+        if note == "0" or "signin_error" in u.query or whop_auth.HOME_ASKED in u.query:
             return False
         if note != "1":
             import iphone_welcome
@@ -8031,7 +8031,7 @@ class Handler(BaseHTTPRequestHandler):
         if not home or reviews.safe_next(here) != here:     # an address the sign-in could not bring back exactly is left alone
             return False
         self.redirect(home + whop_auth.HOME_PATH + ("?next=" + quote(here, safe="") if u.query else ""),
-                      [whop_auth.home_note("1")] if note else ())
+                      [whop_auth.home_note("1" if note == "1" else "2")])
         return True
 
     def _signin_home(self, q):
@@ -8040,6 +8040,8 @@ class Handler(BaseHTTPRequestHandler):
         target = reviews.safe_next(q.get("next") or "") or "/"
         host = self.headers.get("Host")
         if whop_auth.member_origin(host) is not None:
+            if not self.cookie(whop_auth.HOME_NOTE):        # sent away with a note and back without one: this browser keeps no cookies, so the address says it, or it would be sent round for ever
+                target += ("&" if "?" in target else "?") + whop_auth.HOME_ASKED
             return self.redirect(target, [whop_auth.home_note("0")])
         gone = self.signed_out()
         away = [whop_auth.set_cookie("", 0)] if whop_auth.session_ended(self.cookie(whop_auth.COOKIE)) else []
