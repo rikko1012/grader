@@ -965,7 +965,7 @@
   if (root) {
     root.ScoutPricing = {mount, openMiddles, openValue, marketWidth};
     // The host may have painted its first wait before this file arrived, and paints again only with an answer.
-    const tools = root.document?.querySelector('.h-market-tools');
+    const tools = root.document?.querySelector('#hub-market-tools');
     if (tools && !tools.dataset.pgState && tools.querySelector('[data-hub="refresh-markets"]')?.disabled) tools.dataset.pgState = 'loading';
   }
 })(typeof window === 'undefined' ? null : window);
