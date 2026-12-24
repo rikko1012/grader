@@ -29,7 +29,7 @@ KEEP_S = 2 * 86400              # far longer than a token (authtoken.MAX_TTL_S)
 WAIT_S = 2.5                    # the answer waits this long for the work; then "still at it"
 _LOCK = threading.Lock()
 _GONE = {"path": None, "at": {}}
-_RUNS = {}                      # (subject, late) -> the thread at work for it
+_RUNS = {}                      # (subject, late, when they deleted) -> the thread at work for it
 
 
 def on() -> bool:
@@ -190,8 +190,10 @@ def route(req):
     if not req.member:
         return 401, {"error": "member_identity_required"}
     _remember(req.member, at)
-    key = (req.member, body.get("late") is True)
+    key = (req.member, body.get("late") is True, at)
     with _LOCK:
+        for k in [k for k, r in _RUNS.items() if k[0] == req.member and k != key and not r["t"].is_alive()]:
+            del _RUNS[k]                                # finished, and nobody came for the answer
         run = _RUNS.get(key)                            # still at it, or finished since the last call asked
         if run is None:
             run = _RUNS[key] = {"ok": False}

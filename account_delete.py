@@ -11,7 +11,8 @@ Who is deleted comes from the signed session, never from the request; "member" c
 
 How it survives a crash: the first thing written is one row in account_deleted.db, in one commit with the note that refuses every sign-in
 from before now. Each store is then a step of its own that can run twice, and the row goes when all of them are done. What a request that was
-already under way writes a moment later is taken by a second pass, unless the member has signed in again by then: new data is never touched.
+already under way writes a moment later is taken by a second pass: 90 seconds later, or just before a member who signs in again is let in.
+From that sign-in on the data is new and never touched. Once the first row is written the answer is never an error: what fails is tried again.
 
   gone  a code made from the account id + when it was deleted, KEEP_S (no sign-in lasts that long)
   jobs  the account id and which steps are done, only until the deletion is finished
@@ -48,6 +49,8 @@ SECOND_WEB_S = 90               # what was still under way here has ended by the
 SECOND_SPORTS_S = 20 * 60       # the longest life of a sports token is 15 minutes
 SPORTS_WAIT_S = 6.0
 RETRY_S = (5, 20, 60, 300, 900)
+RECORD_WAIT_S = 5.0             # how long a write waits for a locked record
+READ_WAIT_S = 0.5               # and a request that reads it for the first time
 DONE_COOKIE = "pg_deleted"      # the last page's own note, 15 minutes: a code, no name
 MEMBERSHIPS = "https://whop.com/@me/settings/memberships"          # the address the account card uses
 APPLE_PLANS = "https://apps.apple.com/account/subscriptions"
@@ -85,7 +88,7 @@ def code(user):
 def _db():
     p = _path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(str(p), timeout=10, isolation_level=None)
+    con = sqlite3.connect(str(p), timeout=RECORD_WAIT_S, isolation_level=None)
     try:
         con.execute("PRAGMA synchronous=FULL")
         con.execute("PRAGMA secure_delete=ON")          # the account id of a finished job is overwritten, not only unlinked
@@ -104,12 +107,13 @@ def _db():
 
 class Job:
     """One deletion that is not finished. sports: 0 nothing yet, 1 deleted there, 2 the late look is done too."""
-    # back: when the member signed in again (0 = not yet). Everything from then on is new and stays.
-    __slots__ = ("user", "at", "steps", "web_at", "again", "sports", "back", "tries", "next", "run")
+    # back: when the member signed in again (0 = not yet). Everything from then on is new and stays. hold: no other try to let them in before.
+    __slots__ = ("user", "at", "steps", "web_at", "again", "sports", "back", "tries", "next", "hold", "run")
 
     def __init__(self, user, at, steps="", web_at=None, again=0, sports=0, back=0):
         self.user, self.at, self.steps, self.web_at = user, at, set(filter(None, steps.split(","))), web_at
-        self.again, self.sports, self.back, self.tries, self.next, self.run = bool(again), sports, int(back), 0, 0.0, threading.RLock()
+        self.again, self.sports, self.back, self.tries, self.next, self.hold = bool(again), sports, int(back), 0, 0.0, 0.0
+        self.run = threading.RLock()
 
     def web_done(self):
         return self.web_at is not None
@@ -139,29 +143,48 @@ def _load():
             return True
         if time.time() - _ST["tried"] < 3:
             return False
-        gone, jobs = {}, {}
+        gone, jobs, old = {}, {}, int(time.time()) - KEEP_S
         try:
-            if os.path.exists(p):
-                with _db() as con:
-                    con.execute("DELETE FROM gone WHERE at < ?", (int(time.time()) - KEEP_S,))
-                    gone = dict(con.execute("SELECT who, at FROM gone"))
-                    jobs = {r[0]: Job(*r) for r in con.execute("SELECT user, at, steps, web_at, again, sports, back FROM jobs")}
+            if os.path.exists(p):                       # only read: a full disk must not make the server forget who is signed out
+                con = sqlite3.connect(p, timeout=READ_WAIT_S, isolation_level=None)
+                try:
+                    have = _tables(con)
+                    gone = dict(con.execute("SELECT who, at FROM gone")) if "gone" in have else {}
+                    jobs = {r[0]: Job(*r) for r in con.execute("SELECT user, at, steps, web_at, again, sports, back FROM jobs")} if "jobs" in have else {}
+                finally:
+                    con.close()
         except (sqlite3.Error, OSError) as e:
             _ST["tried"] = time.time()
             _say("the record cannot be read: " + type(e).__name__)
             return False
+        if any(at < old for at in gone.values()):
+            gone = {who: at for who, at in gone.items() if at >= old}
+            try:
+                with _db() as con:
+                    con.execute("DELETE FROM gone WHERE at < ?", (old,))
+            except (sqlite3.Error, OSError) as e:       # with the next start
+                _say("old notes stay for now: " + type(e).__name__)
         _ST.update(gone=gone, jobs=jobs, tried=0.0)
         _ST["path"] = p
         return True
 
 
-def _save(job):
-    with _db() as con:
-        if job.finished():
-            con.execute("DELETE FROM jobs WHERE user=? AND at=?", (job.user, job.at))
-        else:
-            con.execute("UPDATE jobs SET steps=?, web_at=?, again=?, sports=?, back=? WHERE user=? AND at=?",
-                        (",".join(sorted(job.steps)), job.web_at, int(job.again), job.sports, job.back, job.user, job.at))
+def _save(job, **new):
+    """These fields change on the disk first and only then here: what could not be written has not happened, and is done again."""
+    was = {k: getattr(job, k) for k in new}
+    for k, v in new.items():
+        setattr(job, k, v)
+    try:
+        with _db() as con:
+            if job.finished():
+                con.execute("DELETE FROM jobs WHERE user=? AND at=?", (job.user, job.at))
+            else:
+                con.execute("UPDATE jobs SET steps=?, web_at=?, again=?, sports=?, back=? WHERE user=? AND at=?",
+                            (",".join(sorted(job.steps)), job.web_at, int(job.again), job.sports, job.back, job.user, job.at))
+    except BaseException:
+        for k, v in was.items():
+            setattr(job, k, v)
+        raise
     if job.finished():
         with _LOCK:
             if _ST["jobs"].get(job.user) is job:
@@ -187,14 +210,24 @@ def refused(user, at):
         return False
     if not job.web_done():                  # the old data is still being deleted: nobody starts anew in the middle of it
         return True
-    if not job.back:                        # signed in again: from here on the data is new, and no later pass may touch it
+    if not job.back:
         with job.run:                       # a second pass under way ends first
-            if not job.back:
-                job.back = int(at)
-                try:
-                    _save(job)
-                except (sqlite3.Error, OSError) as e:
-                    _say("the return was not saved: " + type(e).__name__)
+            return not (job.back or (job.web_done() and _let_in(job, at)))
+    return False
+
+
+def _let_in(job, at):
+    """The member signed in again and this is the first request that says so: whatever is in a store now is older and goes here. From then on
+    the data is new and no later pass may touch it, so the note about it comes first; without it they are asked to sign in once more."""
+    if time.time() < job.hold:
+        return False
+    try:
+        if job.again or _steps(job, only_missing=False):
+            _save(job, back=int(at))
+            return True
+    except (sqlite3.Error, OSError) as e:
+        _say("the return was not saved: " + type(e).__name__)
+    job.hold = time.time() + RETRY_S[0]
     return False
 
 
@@ -268,7 +301,9 @@ def _late_results():
 
 def _community(user):
     """community.db: shared slips (with everybody's likes and reports on them), own likes, reports and hidden members, the member number. A
-    limit the owner set stays (stopped), and so does the marker of a slip that was taken away, until its games are over."""
+    limit the owner set stays (stopped), and so do the marker of a slip that was taken away, until its games are over, the last day's share
+    times (the daily limit; the next share of anybody takes the old ones) and other members' choice to hide this one: the same account comes
+    back under the same key."""
     import community_slips as cs
     import workspace_api as wa
     member = wa.member_key(_sid(user))
@@ -286,9 +321,10 @@ def _community(user):
                 con.execute("INSERT OR REPLACE INTO kept_away(member, same, state, last_lock) VALUES(?,?,?,?)", (member, r["same"], r["state"], r["last_lock"]))
             for sql in ("DELETE FROM likes WHERE slip=?", "DELETE FROM reports WHERE slip=?", "DELETE FROM taken WHERE slip=?", "DELETE FROM slips WHERE id=?"):
                 con.execute(sql, (r["id"],))
-        for sql in ("DELETE FROM likes WHERE member=?", "DELETE FROM reports WHERE member=?", "DELETE FROM hidden WHERE member=?1 OR author=?1",
-                    "DELETE FROM shares WHERE member=?", "DELETE FROM people WHERE member=?1 AND NOT EXISTS (SELECT 1 FROM stopped WHERE member=?1)"):
+        for sql in ("DELETE FROM likes WHERE member=?", "DELETE FROM reports WHERE member=?", "DELETE FROM hidden WHERE member=?",
+                    "DELETE FROM people WHERE member=?1 AND NOT EXISTS (SELECT 1 FROM stopped WHERE member=?1)"):
             con.execute(sql, (member,))
+        con.execute("DELETE FROM shares WHERE member=? AND at <= ?", (member, now - 86400))
     for r in slips:
         st.legs.pop(r["id"], None)
         st.frags.pop(r["id"], None)
@@ -309,6 +345,8 @@ def _reviews(user):
         con.close()
     for pid in photos:                      # the files first: a stop after the rows were gone would leave pictures nobody owns
         reviews._unlink_photo(pid)
+        if any(f.exists() for f in reviews._photo_files(pid)):         # it says nothing when it could not: the row still knows whose it is
+            raise OSError("a photo is still there")
     reviews.delete_own(user)
     for pid in photos:
         reviews.delete_own_photo(user, pid)
@@ -399,22 +437,23 @@ ROUTE_SPORTS = "/api/sports/account/delete"
 
 
 def _sports(srv, job, late):
-    """True: deleted there (or this server has no sports service, so there is nothing). Everything else is tried again."""
-    if not any((os.environ.get(k) or "").strip().lower() in ("1", "true", "yes", "on", "owner") for k in ("SPORTS_API", "SPORTS_UI")):
-        return True
+    """True: deleted there, or this server knows of no sports service at all. Everything else is tried again, a missing setting too: the
+    member's picks can lie on that service's disk while it is switched off here."""
     import workspace_sports
+    env = lambda k: (os.environ.get(k) or "").strip()                                                     # noqa: E731
+    bases = [b for b in (workspace_sports.internal_base(), env("SPORTS_API_BASE").rstrip("/") or env("SPORTS_UPSTREAM").rstrip("/")) if b]
+    bases = [b if "://" in b else "http://" + b for b in bases]          # the proxy's upstream is host:port
+    if not bases:
+        if env("SPORTS_API_MODE").lower() == "inprocess" or not any(env(k).lower() in ("1", "true", "yes", "on", "owner") for k in ("SPORTS_API", "SPORTS_UI")):
+            return True                     # no sports here, or inside this process (a developer's machine only)
+        _say("sports is on, but its address is not set")
+        return False
     hk = _Hook(job.user)
     srv.Handler._sports_route(hk, urlparse("/api/sports/token"), {})
-    doc = json.loads(hk.out[1]) if hk.out else {}
-    if hk.out and hk.out[0] == 503 and doc.get("error") == "sports_auth_not_configured":
-        return True                         # no secret: nobody ever had a token, so nothing is kept there
     if not hk.out or hk.out[0] != 200:
         _say("no sports token")
         return False
-    bases = [b for b in (workspace_sports.internal_base(), (doc.get("api_base") or "").rstrip("/") or (os.environ.get("SPORTS_UPSTREAM") or "").strip().rstrip("/")) if b]
-    bases = [b if "://" in b else "http://" + b for b in bases]          # the proxy's upstream is host:port
-    if not bases:
-        return True                         # sports runs inside this process (a developer's machine only)
+    doc = json.loads(hk.out[1])
     for i, base in enumerate(bases):
         try:
             return _post(base, doc["token"], {"at": job.at, "until": max(job.at, job.back or int(time.time())), "late": late}).get("done") is True
@@ -440,54 +479,64 @@ def _steps(job, only_missing=True):
             ok = False
             continue
         if only_missing:
-            job.steps.add(name)
-            _save(job)
+            _save(job, steps=job.steps | {name})
     return ok
 
 
+def _pass(job, srv):
+    """-> True when nothing of what is due now is left. Raises when the record cannot be written."""
+    now, ok = time.time(), True
+    if not job.web_done():
+        ok = _steps(job)
+        if ok:
+            _save(job, web_at=time.time())
+    elif not job.again and now >= job.web_at + SECOND_WEB_S:
+        try:
+            _late_results()
+        except Exception as e:                          # noqa: BLE001
+            _say("late results: " + type(e).__name__)
+            ok = False
+        ok = (job.back or _steps(job, only_missing=False)) and ok
+        if ok:
+            _save(job, again=True)
+    try:
+        if job.sports == 0:
+            sent = _sports(srv, job, False)
+        elif job.sports == 1 and job.web_done() and now >= job.web_at + SECOND_SPORTS_S:
+            sent = _sports(srv, job, True)
+        else:
+            sent = None
+    except Exception as e:                              # noqa: BLE001
+        _say("sports: " + type(e).__name__)
+        sent = False
+    if sent:
+        _save(job, sports=job.sports + 1)
+    return ok and sent is not False
+
+
 def _work(job, srv):
-    """Whatever this deletion needs now. Safe to call twice and from two threads."""
+    """Whatever this deletion needs now. Safe to call twice and from two threads. What fails, the record itself too, is due again later."""
     with job.run:
         if job.finished():
             return
-        now, ok = time.time(), True
-        if not job.web_done():
-            ok = _steps(job)
-            if ok:
-                job.web_at = time.time()
-                _save(job)
-        elif not job.again and now >= job.web_at + SECOND_WEB_S:
-            try:
-                _late_results()
-            except Exception as e:                      # noqa: BLE001
-                _say("late results: " + type(e).__name__)
-                ok = False
-            ok = (job.back or _steps(job, only_missing=False)) and ok
-            if ok:
-                job.again = True
-                _save(job)
         try:
-            if job.sports == 0:
-                sent = _sports(srv, job, False)
-            elif job.sports == 1 and job.web_done() and now >= job.web_at + SECOND_SPORTS_S:
-                sent = _sports(srv, job, True)
-            else:
-                sent = None
-        except Exception as e:                          # noqa: BLE001
-            _say("sports: " + type(e).__name__)
-            sent = False
-        if sent:
-            job.sports += 1
-            _save(job)
-        if not ok or sent is False:
+            ok = _pass(job, srv)
+        except Exception as e:                          # noqa: BLE001 - e.g. the disk is full
+            _say("the record: " + type(e).__name__)
+            ok = False
+        if ok:
+            job.next, job.tries = 0.0, 0
+        else:
             job.next = time.time() + RETRY_S[min(job.tries, len(RETRY_S) - 1)]
             job.tries += 1
-        else:
-            job.next, job.tries = 0.0, 0
 
 
 def _loop():
     while True:
+        if not _load():                                 # locked at the start: open deletions wait for it, not for the next restart
+            _WAKE.wait(1.0)
+            _WAKE.clear()
+            continue
         with _LOCK:
             jobs = list(_ST["jobs"].values())
             if not jobs:
@@ -496,11 +545,7 @@ def _loop():
         now = time.time()
         for job in jobs:
             if job.due() <= now:
-                try:
-                    _work(job, _ST["srv"])
-                except Exception as e:                  # noqa: BLE001 - e.g. the disk is full: later again
-                    _say(type(e).__name__)
-                    job.next = time.time() + 60
+                _work(job, _ST["srv"])
         with _LOCK:
             waits = [j.due() for j in _ST["jobs"].values()]
         _WAKE.wait(max(0.5, min([w - time.time() for w in waits] + [60.0])))
@@ -510,10 +555,11 @@ def _loop():
 def begin(srv):
     """At the server's start, and with every deletion: open jobs are finished by one thread. Nothing runs while there is none."""
     _ST["srv"] = srv
-    if not on() or not _load():
+    if not on():
         return
+    read = _load()
     with _LOCK:
-        if not _ST["jobs"] or (_ST["worker"] and _ST["worker"].is_alive()):
+        if (read and not _ST["jobs"]) or (_ST["worker"] and _ST["worker"].is_alive()):
             _WAKE.set()
             return
         _ST["worker"] = threading.Thread(target=_loop, daemon=True, name="account-delete")
@@ -521,7 +567,8 @@ def begin(srv):
 
 
 def delete(user, srv):
-    """Delete this member's account data now. -> the job; job.told() says whether all of it is gone already."""
+    """Delete this member's account data now. -> the job; job.told() says whether all of it is gone already. An error from here means that
+    nothing was deleted and nobody was signed out: only the first write of the record can give one."""
     if not _load():
         raise OSError("the record cannot be read")
     at = int(time.time())
@@ -535,7 +582,10 @@ def delete(user, srv):
     try:
         _work(job, srv)
     finally:
-        begin(srv)
+        try:
+            begin(srv)
+        except RuntimeError as e:                       # no thread to be had: the next deletion or the next start begins one
+            _say("no worker: " + type(e).__name__)
     return job
 
 
@@ -608,9 +658,9 @@ def handle_post(h, srv, n):
         return h.send(409, {"error": "sign_in_again"})
     try:
         job = delete(user, srv)
-    except (sqlite3.Error, OSError) as e:               # nothing was deleted and nobody was signed out
+    except (sqlite3.Error, OSError) as e:               # nothing was deleted and nobody was signed out: the page says so for this word only
         _say("not started: " + type(e).__name__)
-        return h.send(503, {"error": "try again"})
+        return h.send(503, {"error": "nothing_deleted"})
     whop_auth.end_session(h.cookie(whop_auth.COOKIE))
     h._sess, h._renew = None, ("", 0)                   # this answer takes the sign-in away
     with _with_cookies(h, _cookies(h, user)):

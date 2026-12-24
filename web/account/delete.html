@@ -83,9 +83,11 @@ section a.btn{color:var(--text);display:flex}
 <ul>
 <li>A code made from your account id, without your name, for about {{KEEP}} days. It keeps old sign-ins closed.</li>
 <li>A limit on your sharing or reviews, if we set one, so that starting again does not lift it.</li>
-<li>The counts behind our daily limits, such as assistant questions. They are removed later.</li>
+<li>Other members’ choice to hide you in Community. It is theirs, so starting again does not lift it.</li>
+<li>The counts behind our daily limits, such as assistant questions and shared slips. They are removed later.</li>
 <li>Slips you built or copied, in our own records without a link to you. We use them to check our picks.</li>
 <li>Line problems you reported, without your name or your note. We need them to fix the lines.</li>
+<li>An unfinished slip on another phone or computer. It stays on that device, and signing in there can bring it back.</li>
 <li>Your plan and payments. Whop or Apple keeps those.</li>
 <li>Older copies in backups and server logs, until they expire. We cannot take one person out of those.</li>
 </ul>
@@ -94,7 +96,7 @@ section a.btn{color:var(--text);display:flex}
 <!--[form-whop form-apple]-->
 <section>
 <form id="f" novalidate>
-<p><b>This cannot be undone.</b> You will be signed out on every device. If you sign in again later, you start empty.</p>
+<p><b>This cannot be undone.</b> You will be signed out on every device. If you sign in again later, your account starts empty.</p>
 <p><label for="w">Type {{WORD}} to confirm</label></p>
 <input id="w" name="w" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done" maxlength="20">
 <button class="btn" id="go" type="submit" disabled>Delete my account data</button>
@@ -117,7 +119,10 @@ section a.btn{color:var(--text);display:flex}
       body: JSON.stringify({word: '{{WORD}}', member: '{{MEMBER}}'})}).then(function (r) {
       if (r.ok) { location.replace('{{LAST}}'); return; }
       if (r.status === 409 || r.status === 401) { location.reload(); return; }
-      stop(r.status === 429 ? 'Too many tries. Wait a minute, then try again.' : 'That did not work, and nothing was deleted. Try again.');
+      if (r.status === 429) { stop('Too many tries. Wait a minute, then try again.'); return; }
+      return r.json().catch(function () { return {}; }).then(function (d) {      /* only our own word for it says that nothing was deleted */
+        stop(r.status < 500 || (d && d.error === 'nothing_deleted') ? 'That did not work, and nothing was deleted. Try again.' : 'No clear answer from the server. Wait a moment, then try again.');
+      });
     }).catch(function () { stop('No answer from the server. Check your connection, then try again.'); });
   });
   window.addEventListener('pageshow', function (e) { if (e.persisted) location.reload(); });
@@ -150,7 +155,7 @@ section a.btn{color:var(--text);display:flex}
 <!--[done]-->
 <h1 id="t" tabindex="-1">Your account data is deleted.</h1>
 <section>
-<p>You are signed out on every device. If you sign in again later, you start empty.</p>
+<p>You are signed out on every device. If you sign in again later, your account starts empty.</p>
 <!--[/]-->
 <!--[finishing]-->
 <h1 id="t" tabindex="-1">We are still deleting your account data.</h1>

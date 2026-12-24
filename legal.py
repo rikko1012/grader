@@ -272,7 +272,7 @@ def _signin_words():
 
 # delacct-1224 (account_delete.py): only while members can do it themselves
 DELETE_WORDS = ("You can also delete your account data yourself, in Tools under Account: it cannot be undone, it does not cancel your plan, and "
-                "that page lists what is deleted and what stays.")
+                "that page lists what is deleted and what stays. For its last page, a cookie keeps a note without your name for 15 minutes.")
 
 
 def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False, delete_on=False):

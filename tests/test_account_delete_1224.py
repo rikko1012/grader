@@ -48,7 +48,8 @@ def forget():
 
 @pytest.fixture
 def site(whop, monkeypatch, tmp_path):  # noqa: F811
-    for k in ("REQUIRE_WHOP", "RENDER", "RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_NAME", "SPORTS_API", "SPORTS_UI", "SPORTS_UPSTREAM", "SPORTS_TOKEN_SECRET"):
+    for k in ("REQUIRE_WHOP", "RENDER", "RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_NAME", "SPORTS_API", "SPORTS_UI", "SPORTS_UPSTREAM", "SPORTS_TOKEN_SECRET",
+              "SPORTS_API_MODE", "SPORTS_API_BASE", "SPORTS_API_INTERNAL"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("CS2_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "1")
@@ -214,7 +215,7 @@ def check_deleted(before, after):
     pics = {k for k in names if k[0].startswith("review_photos/")}
     assert pics and all(b"picture 1" in eval(next(iter(gone[k]))) for k in pics)       # A's pictures, both of them; none of B's
     want = {("workspace.db", t): 1 for t in ("receipts", "settlements", "slips", "member_state", "member_rev", "research_tickets", "data_issues")}
-    want.update({("community.db", t): n for t, n in (("people", 1), ("slips", 1), ("shares", 1), ("likes", 2), ("reports", 2), ("hidden", 2), ("taken", 2))})
+    want.update({("community.db", t): n for t, n in (("people", 1), ("slips", 1), ("shares", 1), ("likes", 2), ("reports", 2), ("hidden", 1), ("taken", 2))})
     want.update({("reviews.db", t): n for t, n in (("reviews", 1), ("photos", 2), ("review_keys", 1), ("review_reports", 2))})
     want.update({("workspace_alerts.db", t): 1 for t in ("subscriptions", "seen", "baselines", "deliveries")})
     want.update({("genie.db", "quota"): 1, (".cache/ud_tails.json", "file"): 1})
@@ -240,7 +241,7 @@ def test_one_member_goes_and_every_row_of_the_other_stays(full):
     assert (r.code, r.json) == (200, {"ok": True, "done": True, "next": "/?account=deleted"})
     check_deleted(before, everything(full.dir))
     sid = "whop:" + A
-    assert leftovers(full.dir, wa.member_key(sid), sb._owner(sid), repr(A)) == [("community.db", "taken"), ("genie.db", "quota")]
+    assert leftovers(full.dir, wa.member_key(sid), sb._owner(sid), repr(A)) == [("community.db", "hidden"), ("community.db", "taken"), ("genie.db", "quota")]
     con = sqlite3.connect(full.dir / "community.db")
     assert con.execute("SELECT slip FROM taken WHERE member=?", (wa.member_key(sid),)).fetchall() == [("",)]        # the daily limit only
     con.close()
@@ -313,8 +314,8 @@ def test_a_store_that_fails_is_tried_again_and_the_page_says_so(full, monkeypatc
 def test_a_member_who_comes_back_keeps_what_is_new(full):
     ask(full, "POST", ad.ROUTE, order(), cookie())
     job = ad._ST["jobs"][A]
-    seed(A)                                                             # signed in again: new picks, a new review
-    assert ad.refused(A, int(time.time()) + 1) is False and job.back
+    assert ad.refused(A, int(time.time()) + 1) is False and job.back   # signed in again; the first request opens the cookie
+    seed(A)                                                             # new picks, a new review
     new = everything(full.dir)
     forget()
     ad._load()
