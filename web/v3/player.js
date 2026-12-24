@@ -2506,13 +2506,30 @@
       if (th) put(box, 'v3p-tmh', th, anchor); else drop(box, 'v3p-tmh');
     } else { drop(box, 'v3p-maps'); drop(box, 'v3p-tmh'); }
   }
-  /* where the member is, taken before the hub writes a new prop into the card: the scroll, and where the tabs stand in it */
-  var held = null;
-  function hold(box) { return SWITCH && L3 && box.querySelector(':scope > .v3p-tabs3') ? {top: box.scrollTop, tabs: tabsTop(box), view: box.dataset.v3tab} : null; }
+  /* where the member is, taken before the hub writes a new prop into the card. What he looks at stays under his eye: the row of props he
+     tapped, else the first of the two rows on screen, else the tabs; above those the scroll itself */
+  var held = null, tapped = null;
+  function spot(box, q) {
+    if (q === 'tabs') return tabsTop(box);
+    var e = box.querySelector(':scope > ' + q);
+    return e && e.getClientRects().length ? e.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop : Infinity;
+  }
+  function hold(box) {
+    if (!SWITCH || !L3 || !box.querySelector(':scope > .v3p-tabs3')) return null;
+    var h = {top: box.scrollTop, view: box.dataset.v3tab, at: null, y: 0}, b = box.getBoundingClientRect(), head = box.querySelector(':scope > .h-card-head');
+    var cover = head && getComputedStyle(head).position === 'sticky' ? head.getBoundingClientRect().bottom : b.top, rows = ['.h-player-markets', '.v3p-market-links'];
+    if (tapped && Date.now() - tapped.t < 20000 && tapped.q === rows[1]) rows.reverse();
+    rows.some(function (q) {
+      var e = box.querySelector(':scope > ' + q), r = e && e.getClientRects().length && e.getBoundingClientRect();
+      if (!r || r.bottom < cover + 8 || r.top > b.bottom - 8) return false;
+      h.at = q; h.y = spot(box, q); return true;
+    });
+    if (!h.at) { var y = tabsTop(box); if (y < h.top + box.clientHeight) { h.at = 'tabs'; h.y = y; } }
+    return h;
+  }
   function settle(box, h) {
     if (!h || h.view !== box.dataset.v3tab) return false;
-    var now = tabsTop(box), to = h.top;
-    if (isFinite(now) && isFinite(h.tabs) && h.top >= h.tabs - 1) to += now - h.tabs;      /* reading below the tabs: they stay where they are */
+    var now = h.at ? spot(box, h.at) : Infinity, to = isFinite(now) ? h.top + now - h.y : h.top;
     if (Math.abs(box.scrollTop - to) > 0.5) box.scrollTop = to;
     return true;
   }
@@ -2756,6 +2773,10 @@
   V.onHub(function () {
     var box = document.getElementById('hub-detail');
     if (!box || box.__v3p) return;
+    if (SWITCH) box.addEventListener('click', function (e) {
+      var row = e.target.closest && e.target.closest('.h-player-markets,.v3p-market-links');
+      if (row) tapped = {q: row.classList.contains('v3p-market-links') ? '.v3p-market-links' : '.h-player-markets', t: Date.now()};
+    }, true);
     box.__v3p = true;
     document.documentElement.classList.add('v3p-on');
     if (observer) observer.observe(box, {childList: true, subtree: true});

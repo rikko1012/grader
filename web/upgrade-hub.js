@@ -2552,7 +2552,7 @@ export function mount(C) {
   }
   function closeCard(restore=true) {
     const id=H.expanded;
-    clearPendingLine();stopSwitch();
+    clearPendingLine();stopSwitch();H.propSeen=null;
     H.expanded=null;H.detail=null;H.detailDoc=null;H.detailRev=null;H.detailReload=null;H.detailIssue=null;H.detailState='idle';H.detailSeq++;H.cardRecs=null;
     $('hub-card').hidden=true;$('u-hub').classList.remove('h-card-open');$('hub-detail').innerHTML='';hubTitle();
     /* closed in place (Back button, Escape, the row again): take the phone's extra history entry off, so Back then leaves as before.
@@ -3433,6 +3433,7 @@ export function mount(C) {
       const g=x.market.stat+'|'+x.market.period;if(!groups.has(g))groups.set(g,[]);groups.get(g).push(x);});
     return [...groups.entries()].map(([g,list])=>{
       if(g===r.market.stat+'|'+r.market.period)return r;
+      const had=H.propSeen?.who===cardWho(r)&&list.find(x=>key(x)===H.propSeen.ids[g]);if(had)return had;   /* back to a prop = the line that was open there */
       // Index each line once. Preserve platform count, standard, median and lower-line tie breaks.
       const byLine=new Map();
       for(const x of list){
@@ -3508,6 +3509,7 @@ export function mount(C) {
     const restoreFocus=focusAfter(box), body=$('hub-card-body'), top=body?body.scrollTop:0, outer=box.scrollTop, wasTab=box.dataset.tab, wasId=box.dataset.id;
     const lineRef=wasTab==='lines'&&H.cardTab==='lines'&&wasId===H.detail?(box.querySelector('.h-line-shop [data-hub="detail-line"][aria-busy="true"]')||box.querySelector('.h-line-shop [data-hub="detail-line"][aria-pressed="true"]')):null;
     const lineAnchor=lineRef?{id:lineRef.dataset.id,y:lineRef.getBoundingClientRect().top,left:lineRef.closest('.h-scroll-x')?.scrollLeft||0}:null;
+    if(SWITCH()){if(H.propSeen?.who!==cardWho(r))H.propSeen={who:cardWho(r),ids:{}};H.propSeen.ids[r.market.stat+'|'+r.market.period]=key(r);}
     const playerMarkets=marketStrip(r);
     const watched=H.watch.includes(playerKey(r));
     if(SWITCH())window.ScoutV3?.holdCard?.(box);   /* where the member is in the card, before anything moves */

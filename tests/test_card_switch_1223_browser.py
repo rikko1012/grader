@@ -214,6 +214,17 @@ def test_maps_tab_picks_sample_and_folds_go_along(card, view):
         assert p.evaluate("[...document.querySelectorAll('#hub-detail > .v3p-maps details')].every(d => d.open)")
         assert abs(p.evaluate(where) - y) <= 1.5, (p.evaluate(where), y)
     pic(p, f"maps-{view}")
+    # the second row of props, right above the tabs: the tapped button stays under the finger
+    row = p.locator("#hub-detail .rx-markets [data-hub=player-market][aria-pressed=false]")
+    if row.count():
+        rid = row.first.get_attribute("data-id")
+        p.evaluate("document.querySelector('#hub-detail .rx-markets').scrollIntoView({block: 'center'})")
+        p.wait_for_timeout(250)
+        spot = f"[...document.querySelectorAll('#hub-detail .rx-markets [data-id]')].find(b => b.dataset.id === {rid!r}).getBoundingClientRect().top"
+        y = p.evaluate(spot)
+        row.first.click()
+        settled(p, rid)
+        assert abs(p.evaluate(spot) - y) <= 1.5, (p.evaluate(spot), y)
     tab3(p, "results")
     assert p.locator('#hub-detail [data-v3p-n="5"]').first.get_attribute("aria-pressed") == "true"
     assert not p.errors, p.errors
