@@ -106,6 +106,18 @@ def one_on():
 ONE = ("side", "p_side", "p_over", "p_under", "p_push", "shown", "chance_basis", "uncalibrated", "grade", "letter_held", "model_grade", "units",
        "units_model", "no_stake", "stake_reason", "validation")
 _FIRST = {"prizepicks": 0, "underdog": 1}
+_NONE, _TEXTS = object(), {}
+_LETTER = ONE.index("grade")
+
+
+def _shared(v):
+    """The same few sentences stand on every row: kept once (at most 512 of them)."""
+    if type(v) not in (str, dict):
+        return v
+    k = v if type(v) is str else json.dumps(v, sort_keys=True, default=str)
+    if len(_TEXTS) > 512:
+        _TEXTS.clear()
+    return _TEXTS.setdefault((type(v), k), v)
 
 
 def pays_on():
@@ -521,7 +533,8 @@ class Read:
         at, had = (standard_line.named(rec), _FIRST.get(app, 2), app), self.one.get(line)
         if had and had[0] <= at:
             return False
-        self.one[line] = at, {k: rec["scout"][k] for k in ONE if k in rec["scout"]}
+        sc = rec["scout"]
+        self.one[line] = at, tuple(_shared(sc[k]) if k in sc else _NONE for k in ONE)      # a tuple, equal texts once: 2.5 MB on the largest board (13,890 rows)
         return True
 
     def once(self, line, made):
@@ -745,9 +758,9 @@ def graded(rec):
 def as_one(rec, one):
     """one-1: this row with the pick its line is read from (one: Read.one's entry), or the row itself where it says the same already."""
     sc = rec.get("scout") or {}
-    if not one or not graded(rec) or all(sc.get(k) == one[1].get(k) for k in ONE):
+    if not one or not graded(rec) or all(sc.get(k) == (None if v is _NONE else v) for k, v in zip(ONE, one[1])):
         return rec
-    new = {**{k: v for k, v in sc.items() if k not in ONE}, **one[1]}
+    new = {**{k: v for k, v in sc.items() if k not in ONE}, **{k: v for k, v in zip(ONE, one[1]) if v is not _NONE}}
     if new.get("side") != sc.get("side") or (new.get("grade") in (None, "Lean", "D") and sc.get("grade") not in (None, "Lean", "D")):
         new.pop("featured", None)
     rec = dict(rec, scout=new)
@@ -929,8 +942,9 @@ def _view(rec, read=None, now=None):
         name = "B"
     if one_on():
         top = read.one.get(line)                             # one-1: never a better letter than the published pick of this very line
-        if top and name in RANK and RANK.index(name) < RANK.index(top[1].get("grade") if top[1].get("grade") in RANK else "Lean"):
-            name = top[1].get("grade") or "Lean"
+        top = top and (top[1][_LETTER] if top[1][_LETTER] in RANK else "Lean")
+        if top and name in RANK and RANK.index(name) < RANK.index(top):
+            name = top
         elif how in ("share", "payout") and len(one) == 2 and name != "D":
             name = "Lean"                                    # read from another app's one-sided line: a chance, never a letter
     held_back = bool(x.get("against")) and name not in ("Lean", "D") and agree(sport)

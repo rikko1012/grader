@@ -29,6 +29,7 @@ def run(code, *args):
     ("2026-12-25T17:00:00Z", "nba", "2026-12-25"),              # noon Eastern
     ("2026-11-24T01:15:00Z", "nfl", "2026-11-23"),
     ("2026-10-11T13:30:00Z", "nfl", "2026-10-11"),              # London, 2:30 PM there
+    ("2026-09-13T04:00:00Z", "cfb", "2026-09-12"),              # Hawaii, 6 PM there: midnight Eastern
     ("2026-12-24T01:00:00Z", "cs2", "2026-12-24"), ("2026-12-24T01:00:00Z", "lol", "2026-12-24"),    # the source's own day stays
     ("2026-12-24", "nba", "2026-12-24"), (None, "nba", ""), ("", "nfl", "")])
 def test_a_game_is_dated_by_the_arenas_day(start, sport, day):

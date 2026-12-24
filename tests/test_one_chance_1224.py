@@ -128,14 +128,15 @@ const L=(book,line,grade,side)=>({book,book_label:book,kind:'sportsbook',line,li
 const doc=l=>{const o=l.map((_,i)=>i),s={kind:'same',line:3.5,book:l[0].book,label:l[0].book,books:l.map(x=>x.book)};return {lines:l,other:[],over:{order:o,say:s},under:{order:o,say:s}}};
 const ctx=()=>({side:'over',now,odds:d=>String(d),logo:()=>'',id:'nba|prizepicks|1',here:{line:3.5,book:'prizepicks'}});
 console.log(JSON.stringify([[L('prizepicks',3.5,'C','over'),L('fanduel',3.5,'Lean','over'),L('novig',4.5,'B','under')],
- [L('prizepicks',3.5,'C','over'),L('fanduel',3.5,'C','over')],[L('prizepicks',3.5,'C','over'),L('fanduel',4.5,'B','under')]].map(l=>B.html(doc(l),ctx()))));
+ [L('prizepicks',3.5,'C','over'),L('fanduel',3.5,'C','over')],[L('prizepicks',3.5,'C','over'),Object.assign(L('fanduel',3.5,'B','over'),{p_over:.557})],[L('prizepicks',3.5,'C','over'),L('fanduel',4.5,'B','under')]].map(l=>B.html(doc(l),ctx()))));
 """
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_the_lines_block_names_each_letter_and_says_why_they_differ():
-    differ, same, lines = json.loads(subprocess.run(["node", "-e", LINES, str(ROOT / "web/v3/book-lines.js")], capture_output=True, check=True, encoding="utf-8").stdout)
+    differ, same, apart, lines = json.loads(subprocess.run(["node", "-e", LINES, str(ROOT / "web/v3/book-lines.js")], capture_output=True, check=True, encoding="utf-8").stdout)
     assert differ.count("bl-gr") == 3 and "C</small>" in differ and "Lean</small>" in differ and "B Under</small>" in differ
     assert "Over 3.5 has one chance at every app." in differ and "the letter is lower" in differ
     assert "bl-gr" not in same and "bl-why" not in same                          # the head says the one letter already
+    assert apart.count("bl-gr") == 2 and "one chance" not in apart               # SCOUT_ONE_CHANCE=0: two chances, so it is not said
     assert lines.count("bl-gr") == 2 and "bl-why" not in lines                   # two lines, two letters: nothing to explain about payouts

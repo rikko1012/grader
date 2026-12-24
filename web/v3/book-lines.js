@@ -45,7 +45,10 @@
   function letters(rows) {
     var mark = function (x) { return x.grade ? x.grade + ' ' + x.side : ''; }, all = new Set(rows.map(mark).filter(Boolean)), at = {};
     rows.forEach(function (x) { if (x.grade) (at[x.line + ' ' + x.side] = at[x.line + ' ' + x.side] || new Set()).add(x.grade); });
-    return {show: all.size > 1, pay: function (line, side) { var s = at[line + ' ' + side]; return !!s && s.size > 1; }};
+    return {show: all.size > 1, pay: function (line, side) {      /* the sentence about one chance stands only over rows that show one */
+      var s = at[line + ' ' + side], p = new Set(rows.filter(function (x) { return x.line === line; }).map(function (x) { return chance(x, side); }).filter(Boolean));
+      return !!s && s.size > 1 && p.size === 1;
+    }};
   }
   function letter(x, ctx) {
     if (!ctx.letters || !x.grade) return '';
