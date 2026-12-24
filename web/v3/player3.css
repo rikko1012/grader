@@ -1778,3 +1778,22 @@ html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 .ns-study h3{color:
 /* the two smallest words of the Lines tab, both themes */
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 #hub-card-body .h-odds-best,
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 #hub-card-body .h-odds-seen-m{font-size:11px}
+/* evtop (built, off): the projection line stands first in Evidence */
+html[data-launch~="evtop"][data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-evfull3 header+.v3p-ev3__used{margin-bottom:14px}
+/* folding (built, off): the row that stays when the big chance has left the screen. The tabs stop under it */
+html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar{position:absolute;z-index:6;top:0;left:0;box-sizing:border-box;display:flex;align-items:center;gap:4px;height:52px;padding:0 var(--c-gut,16px) 0 4px;visibility:hidden;background:var(--c-bg);border-bottom:1px solid var(--c-line);color:var(--c-text);font-family:var(--c-body)}
+html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar.is-on{visibility:visible}
+html[data-ui-v3] #u-hub #hub-card>#hub-detail:empty+.v3p-foldbar{display:none}
+html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>:is(.h-back,.h-share,.h-star){flex:none;display:grid;place-items:center;width:44px;height:44px;min-height:44px;margin:0;padding:0;border:0;border-radius:10px;background:none;box-shadow:none;color:var(--c-muted);font-size:18px;line-height:1}
+html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>.h-back{overflow:hidden;font-size:0}
+html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>.h-back span{font-size:20px;line-height:1;padding-top:5px}
+html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>.h-star[aria-pressed=true]{color:var(--c-under)}
+html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>p{flex:1;min-width:0;margin:0;font:400 13px/1.35 var(--c-body)}
+html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>p :is(b,span){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>p b{font-weight:600;font-size:14px;color:var(--c-text)}
+html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>p i{font-style:normal;margin-right:8px;color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>p i+i{font-weight:600;color:var(--c-text)}
+html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>p i.is-a{color:var(--c-over)}
+html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>p i.is-b{color:var(--c-blue)}
+html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>p i.is-c{color:var(--c-under)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3.is-folded>.v3p-tabs3{top:52px}

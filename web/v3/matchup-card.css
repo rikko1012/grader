@@ -177,3 +177,6 @@ html[data-launch~="crest"][data-ui-v3] #u-hub #hub-detail.v3p-l3:is([data-v3spor
     width:38px;height:38px;margin:0;font-size:15px
   }
 }
+@container v3card (max-width:340px) {       /* the smallest phone: "Sunderland" in one piece */
+  html[data-launch~="crest"][data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3sport="soccer"] .sc-matchup.v3p-match .sc-matchup__team>b {font-size:14px}
+}

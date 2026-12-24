@@ -21,7 +21,8 @@ import tests.test_player_splits_browser as splits
 import workspace_alerts
 from tests.test_img_cache import cache, png, _rec  # noqa: F401
 from tests.test_player_splits_browser import open_fixture, switches  # noqa: F401  (switches: the card's feature flags)
-from tests.test_ui_v3_player_browser import DESK, PHONE, open_card, search, setup
+from tests.test_ui_v3_card_layout3_browser import open3
+from tests.test_ui_v3_player_browser import DESK, PHONE, search, setup
 from tests.test_ui_v3_player_qa_browser import board_records, page_with
 from tests.test_upgrade_browser import browser, env, context, no_h_scroll  # noqa: F401
 from tests.test_expansion_main_board import expansion  # noqa: F401
@@ -85,7 +86,11 @@ def test_a_lean_opens_the_evidence_tab_too(browser, env, monkeypatch, key):   # 
             r["scout"].update(grade="Lean", units=0, hold=None, chance_withheld=False)
     c, p = page_with(browser, env, PHONE, "dark", [("**/api/upgrade/board?sport=nba*", lambda d: board_records(d, lean)), ("**/api/upgrade/line?sport=nba*", lambda d: lean(d["record"]))])
     try:
-        open_card(p, "nba", "Karl")
+        p.evaluate("localStorage.setItem('scout-card-layout', '3')")   # (the shared setup shows the older layout)
+        p.reload()
+        p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)
+        p.wait_for_function("document.querySelector('#hub-sports').textContent.includes('NFL')")
+        open3(p, "nba", "Karl")
         n = p.locator(LETTER).first
         p.wait_for_selector(PLAIN + "[role=button]")
         assert re.fullmatch("Lean (Over|Under)", n.inner_text().strip())
@@ -176,10 +181,10 @@ def show_chart(p, n):
     p.wait_for_timeout(200)
 
 
-@pytest.mark.parametrize("n", ["10", "20"])
-def test_a_finger_along_the_bars_shows_ten_games_in_order(browser, env, monkeypatch, n):   # noqa: F811
+@pytest.mark.parametrize("n,width", [("10", 402), ("10", 390), ("10", 375), ("20", 402)])
+def test_a_finger_along_the_bars_shows_ten_games_in_order(browser, env, monkeypatch, n, width):   # noqa: F811
     whole_numbers(monkeypatch)
-    c, p = open_fixture(browser, env, monkeypatch, PHONE402, "dark", "nba")
+    c, p = open_fixture(browser, env, monkeypatch, {"width": width, "height": 778}, "dark", "nba")
     try:
         show_chart(p, n)
         put = finger(p)
@@ -187,7 +192,7 @@ def test_a_finger_along_the_bars_shows_ten_games_in_order(browser, env, monkeypa
         bars = [b for b in p.evaluate(BARS) if view[0] + 14 < b[0] < view[1] - 4]
         bars = bars[-10:]
         assert len(bars) >= (10 if n == "10" else 6), (len(p.evaluate(BARS)), view, p.evaluate(BARS)[:2])
-        assert view[2] == (n == "20")                                  # L20 is wider than a phone: it keeps its swipe, a rest starts the picking
+        assert view[2] == (n == "20"), view                            # L20 is wider than a phone: it keeps its swipe, a rest starts the picking
         put("touchStart", bars[0][0], bars[0][1])
         if view[2]:
             p.wait_for_timeout(400)
@@ -423,5 +428,57 @@ def test_without_the_owners_yes_the_two_figures_stay(browser, env, monkeypatch):
     try:
         assert not p.locator("#hub-detail .is-why").count() and " projected" in p.locator("#hub-decision .v3p-fold3 > summary").inner_text()
         assert re.search("Model", p.locator("#hub-detail .v3p-parlay-sig b").inner_text(), re.I)
+    finally:
+        c.close()
+
+
+def test_the_projection_line_first_waits_too(browser, env, monkeypatch):   # noqa: F811
+    first = "document.querySelector('#hub-detail .v3p-evfull3 .v3p-ev3 > header').nextElementSibling.classList.contains('v3p-ev3__used')"
+    for on in ("", "evtop"):
+        monkeypatch.setenv("SCOUT_LAUNCH_ON", on)
+        c, p = open_fixture(browser, env, monkeypatch, PHONE402, "dark", "nfl")
+        try:
+            p.locator(LETTER).first.click()
+            p.wait_for_function("document.querySelector('#hub-detail').dataset.v3tab === 'evidence'")
+            p.wait_for_timeout(250)
+            assert p.evaluate(first) is bool(on) and p.evaluate(SEEN)["seen"]
+        finally:
+            c.close()
+
+
+# ------------------------------------------------------------------------------------------------ the row that stays on top (waits)
+FOLD = """() => { const b = document.querySelector('.v3p-foldbar'), d = document.getElementById('hub-detail'), t = d.querySelector('.v3p-tabs3').getBoundingClientRect();
+  const r = b && b.getBoundingClientRect(), on = !!b && getComputedStyle(b).visibility === 'visible';
+  return {on, text: b ? [...b.querySelectorAll('b,i')].map(x => x.textContent) : null, top: b && Math.round(r.top - d.getBoundingClientRect().top), under: b && Math.round(t.top - r.bottom),
+    taps: b ? [...b.querySelectorAll('button')].map(x => [x.className, Math.round(x.getBoundingClientRect().width), Math.round(x.getBoundingClientRect().height)]) : [],
+    cut: b ? [...b.querySelectorAll('p span')].some(x => x.scrollWidth > x.clientWidth) : null}; }"""
+
+
+@pytest.mark.parametrize("width", [402, 320])
+def test_the_row_on_top_says_what_the_card_says(browser, env, monkeypatch, width):   # noqa: F811
+    monkeypatch.setenv("SCOUT_LAUNCH_ON", "folding")
+    c, p = open_fixture(browser, env, monkeypatch, {"width": width, "height": 700}, "light", "nfl")
+    try:
+        box = p.locator("#hub-detail")
+        box.evaluate("e => e.scrollTop = 0")
+        p.wait_for_timeout(150)
+        room = p.evaluate("() => { const b = document.querySelector('.v3p-foldbar'), y = () => document.getElementById('hub-decision').getBoundingClientRect().top; const a = y(); b.remove(); const z = y(); document.getElementById('hub-detail').after(b); return [a, z]; }")
+        assert room[0] == room[1] and not p.evaluate(FOLD)["on"]                       # no room at the top, nothing to see
+        box.evaluate("e => e.scrollTop = 5000")
+        p.wait_for_timeout(200)
+        f = p.evaluate(FOLD)
+        name = p.evaluate("document.querySelector('#hub-card-title').firstChild.data.trim()")
+        assert f["on"] and f["top"] == 0 and f["under"] == 0 and not f["cut"], f       # the tabs stand right under it
+        assert f["text"] == [name] + p.evaluate("[document.querySelector('#hub-decision .v3p-sel3 h4'), document.querySelector('#hub-decision .h-dec-chance .h-grade'), document.querySelector('#hub-decision .h-dec-chance > b')].map(n => n.textContent.replace(/\\s+/g, ' ').trim())")
+        assert re.search(r"\d\.\d%$", f["text"][-1]), f
+        assert [t[0] for t in f["taps"]] == ["h-back", "h-share", "h-star"] and all(t[1] >= 44 and t[2] >= 44 for t in f["taps"]), f
+        no_h_scroll(p)
+        p.locator('#hub-detail .v3p-tabs3 [data-v3p-tab="lines"]').click()
+        p.wait_for_timeout(300)
+        assert p.evaluate("(() => { const t = document.querySelector('#hub-detail .v3p-tabs3').getBoundingClientRect(), c = [...document.querySelectorAll('#hub-detail > .v3p-tabs3 ~ *')].find(n => n.getClientRects().length); return c.getBoundingClientRect().top >= t.bottom - 1; })()")
+        p.locator(".v3p-foldbar .h-back").click()
+        p.wait_for_function("document.getElementById('hub-card').hidden")
+        assert p.locator(".v3p-foldbar:visible").count() == 0
+        assert p.errors == []
     finally:
         c.close()

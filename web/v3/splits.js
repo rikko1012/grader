@@ -735,7 +735,9 @@
       Math.ceil([...el.textContent].reduce((w, ch) => w + (ch === '.' ? 3.5 : digit), padding))));
     const axis = width('.v3p-c2__axis span', 24, 7);
     const line = width('.v3p-c2__line em', 0, 36);
-    const step = width('[data-v3p-bar] b', bars.length > 10 ? 36 : 24, 3, 6.7);
+    /* "slide" (ui_v3.py LAUNCH): ten games stand side by side on every phone from 375px, so the finger reaches each one without a swipe */
+    const ten = / slide /.test(' ' + (document.documentElement.dataset.launch || '') + ' ') ? 20 : 24;
+    const step = width('[data-v3p-bar] b', bars.length > 10 ? 36 : ten, 3, 6.7);
     plot.style.setProperty('--split-axis', axis + 'px');
     plot.style.setProperty('--split-line', line + 'px');
     let scroll = plot.closest('.v3s-scroll');

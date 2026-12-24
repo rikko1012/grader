@@ -2899,6 +2899,7 @@
     if (head.__v3Card && head.__v3Card.restoreLine) head.__v3Card.restoreLine();
     if (L3) letters(box, id);
     if (L3 && part('slide')) setTimeout(function () { chartFit(box); }, 60);
+    if (L3 && part('folding')) foldRow(box, head);
   }
   /* where the card's tab row sits in the scrolled card. Layout 3 hides the hub's own row (its offsetTop reads 0, which threw a phone back
      to the top of the card on every tab press) and its own row is sticky, so it is measured unstuck. */
@@ -2908,6 +2909,7 @@
     var pos = t.style.position; t.style.position = 'static';
     var y = t.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientTop + box.scrollTop;
     t.style.position = pos;
+    if (L3 && part('folding') && PHONE3 && PHONE3.matches) y -= FOLD_H;       /* the tabs stop under the folded row */
     return Math.max(0, Math.round(y));
   }
   /* the phone shows the combined bar only once the card's own Add button (the decision strip) has scrolled out of view: on first view
@@ -3210,5 +3212,34 @@
     n.addEventListener('touchmove', move, {passive: false}); n.addEventListener('touchend', end); n.addEventListener('touchcancel', end);
   }
   document.addEventListener('touchstart', slide, {capture: true, passive: true});
+
+  /* "folding" (waits for the owner's yes): once the big chance has left the screen, Back, link and star stay on top in one row with the
+     player, the line, the letter and the chance that the card prints. The row lies over the card (a sibling of it), so it takes no room
+     at the top and moves nothing. Phones only: a wide window keeps the whole column in sight. */
+  var FOLD_H = 52, PHONE3 = window.matchMedia ? window.matchMedia('(max-width:1023px)') : null;
+  function foldRow(box, head) {
+    var bar = box.parentElement.querySelector(':scope > .v3p-foldbar'), dec = box.querySelector(':scope > #hub-decision');
+    var btn = function (c) { var b = head.querySelector(':scope > ' + c); return b ? b.outerHTML : ''; }, h3 = head.querySelector('h3');
+    var line = dec && dec.querySelector('.v3p-sel3 h4'), g = dec && dec.querySelector('.h-dec-chance :is(.h-grade,.h-grade-text,.h-model-band)'), n = dec && dec.querySelector('.h-dec-chance:not(.is-nochance) > b');
+    if (!line || !h3) { if (bar) bar.remove(); return; }
+    var said = line.textContent.replace(/\s+/g, ' ').trim(), letter = g ? g.textContent.trim() : '', lean = /^Lean /.test(letter);
+    if (!bar) { bar = el('v3p-foldbar', ''); bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', 'This card'); box.after(bar); }
+    var html = btn('.h-back') + '<p><b>' + esc(h3.firstChild.data.trim()) + '</b><span><i>' + esc(lean ? 'Lean ' + said.replace(/^Lean /, '') : said) + '</i>'
+      + (letter && !lean ? '<i class="is-' + esc(letter.charAt(0).toLowerCase()) + '">' + esc(letter) + '</i>' : '')
+      + (n && /\d/.test(n.textContent) ? '<i class="sc-num">' + esc(n.textContent.trim()) + '</i>' : '') + '</span></p>' + btn('.h-share') + btn('.h-star');
+    if (bar.__html !== html) { bar.innerHTML = html; bar.__html = html; }
+    if (!box.__v3pFold) { box.__v3pFold = true; box.addEventListener('scroll', function () { folded(box); }, {passive: true}); window.addEventListener('resize', function () { folded(box); }); }
+    folded(box);
+  }
+  function folded(box) {
+    var bar = box.nextElementSibling, n = box.querySelector(':scope > #hub-decision > .h-dec-chance');
+    if (!bar || !bar.classList.contains('v3p-foldbar')) return;
+    var on = !!n && !!PHONE3 && PHONE3.matches && n.getClientRects().length > 0 && n.getBoundingClientRect().bottom < box.getBoundingClientRect().top + 8;
+    if (on) { bar.style.top = box.offsetTop + 'px'; bar.style.left = box.offsetLeft + 'px'; bar.style.width = box.clientWidth + 'px'; }
+    if (on === bar.classList.contains('is-on')) return;
+    var cs = getComputedStyle(box);
+    ['--c-bg', '--c-text', '--c-muted', '--c-line', '--c-blue', '--c-over', '--c-under', '--c-body', '--c-gut'].forEach(function (k) { bar.style.setProperty(k, cs.getPropertyValue(k)); });
+    bar.classList.toggle('is-on', on); bar.inert = !on; box.classList.toggle('is-folded', on);
+  }
   window.addEventListener('resize', function () { var box = part('slide') && document.getElementById('hub-detail'); if (box) setTimeout(function () { chartFit(box); }, 120); });
 })();
