@@ -90,7 +90,8 @@ def test_five_steps_one_sentence_each_and_every_named_word_is_there(visit, size,
         assert 0 < len(words) <= 20 and s["body"].endswith(".") and not re.search(r"[.!?] [A-Z]", s["body"]), s
         assert not s["lost"] and (s["bold"] or step == "open"), s
         assert s["inner"] <= 0 and not s["small"] and not s["cut"] and s["rows"] == 1, s
-        assert s["box"][0] >= 0 and s["box"][1] >= 0 and s["box"][2] <= size[0] and s["box"][3] <= size[1] and s["spot"][2] > 8 and s["spot"][3] > 8, s
+        wide, tall = p.evaluate("[innerWidth, innerHeight]")           # the page's own pixels: the app lays 402 out as 536 (ui_v3.app_scale)
+        assert s["box"][0] >= 0 and s["box"][1] >= 0 and s["box"][2] <= wide and s["box"][3] <= tall and s["spot"][2] > 8 and s["spot"][3] > 8, s
         assert not DATE.search(s["title"] + " " + s["body"]) and not NEVER.search(s["title"] + " " + s["body"]), s
         no_h_scroll(p)
         if step == "read":                                           # all three of them stand on the first row
