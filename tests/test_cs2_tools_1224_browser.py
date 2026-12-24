@@ -153,9 +153,9 @@ def test_a_failed_read_keeps_the_boards_answer_and_one_refusal_never_ends_the_se
     p = member("/#/tools?v3=matches")
     r = first(p)
     p = member(f"/#/tools?v3=grader&p={r['name']}&l={r['line']}&t=kills&bk={r['book']}", answer=lambda q, n: (503, {}) if n < 3 else (401, {"error": "members_only"}) if n == 3 else None)
-    p.wait_for_selector(".c2-note [data-c2=again]", timeout=30000)
+    p.wait_for_selector(".sc-errbox [data-c2=again]", timeout=30000)
     assert r["p"] in p.locator(".c2-ans").inner_text() and len(p.asked) == 2
-    p.locator(".c2-note [data-c2=again]").click()
+    p.locator(".sc-errbox [data-c2=again]").click()
     done(p)
     assert "session has ended" not in p.locator("#v3-tool-section").inner_text() and len(p.asked) == 4 and not p.errors
 
