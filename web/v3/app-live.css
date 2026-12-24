@@ -1,11 +1,29 @@
 /* app-live.css (app-native-1223): the few styles of app-live.js. Every rule starts with html[data-app-feel], a mark only the iPhone app and a page opened from the home screen
    carry (ui_v3.APP_MARK). At rest nothing here is on the screen: the app's pages are the site's phone pages. */
 html[data-app-feel] .af-say{position:fixed;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-/* no connection, or a server that is behind: one line in the look of the page's own messages, above whatever stands at the bottom (--af-low, measured by app-live.js); a message goes over it */
+/* no connection, or a server that is behind: one line in the look of the page's own messages, above the bottom bar (--af-low, measured by app-live.js); a message goes over it (--af-over) */
 html[data-app-feel] .af-off{position:fixed;z-index:95;left:50%;bottom:var(--af-low);transform:translateX(-50%);max-width:92vw;padding:6px 12px;border-radius:10px;background:var(--sc-s2);box-shadow:inset 0 0 0 1px var(--sc-edge);
   color:var(--sc-text);font:500 13px/18px var(--sc-font);font-variant-numeric:tabular-nums;white-space:nowrap;pointer-events:none}
-html[data-app-feel] .af-off[hidden]{display:none}
-html[data-app-feel].af-says.af-says:not(_) .u-toast{bottom:calc(var(--af-low) + 38px)!important}
+html[data-app-feel] :is(.af-off,.af-room)[hidden]{display:none}
+html[data-app-feel].af-says:not(#_#_#_#_) .u-toast{bottom:var(--af-over)!important}
+/* its room, 44px in the colour of the page: the list, the card, their bars and the sheets on the bottom bar all end above it, so it never lies on a number */
+html[data-app-feel] .af-room{display:none}
+@media (max-width:1023px){
+html[data-app-feel] .af-room:not([hidden]){display:block;position:fixed;z-index:94;left:0;right:0;bottom:calc(var(--af-low) - 8px);height:44px;background:var(--sc-bg);touch-action:none}
+html[data-app-feel].af-says{--sc-tab-h:104px;--sc-dock-h:168px}
+html[data-app-feel].af-says:not([data-af-kb]) #u-hub#u-hub #hub-center{padding-bottom:calc(128px + env(safe-area-inset-bottom))!important}
+html[data-app-feel].af-says:not([data-af-kb]) #u-hub#u-hub.h-studio-mode #hub-center{padding-bottom:calc(120px + env(safe-area-inset-bottom))!important}
+html[data-app-feel].af-says:not([data-af-kb]) #u-hub#u-hub:has(>#u-session) #hub-center{padding-bottom:calc(214px + env(safe-area-inset-bottom))!important}
+html[data-app-feel].af-says #u-hub#u-hub .h-card-panel{bottom:calc(104px + env(safe-area-inset-bottom))}
+html[data-app-feel].af-says #u-hub#u-hub .h-pop{bottom:calc(104px + env(safe-area-inset-bottom))!important}
+}
 /* the keyboard is up: what lies under it can be scrolled into sight */
 html[data-app-feel][data-af-kb] #u-hub#u-hub #hub-center{padding-bottom:calc(var(--af-kb) + 16px)!important}
 html[data-app-feel][data-af-kb] body dialog.rx-sheet .rx-inner{padding-bottom:calc(var(--af-kb) + 16px)!important}
+/* a field is being typed into and the keyboard is up: the bottom bar, the offline line and the room of both are the page's (app-live.js) */
+@media (max-width:1023px){
+html[data-app-feel][data-af-typing] :is(.sc-v3-tabs,.af-off,.af-room):not(#_){display:none!important}
+html[data-app-feel][data-af-typing]:not([data-af-kb]) #u-hub#u-hub #hub-center#hub-center{padding-bottom:16px!important}
+html[data-app-feel][data-af-typing] #u-hub#u-hub .h-card-panel{bottom:0}
+html[data-app-feel][data-af-typing] #u-hub#u-hub .h-pop{bottom:0!important}
+}

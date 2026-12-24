@@ -305,6 +305,8 @@ def test_a_removed_pick_comes_back_to_its_place(tab, site):  # noqa: F811
     p.wait_for_function("document.querySelectorAll('#hub-studio-body .u-leg').length === 2")
     before = p.evaluate(names)
     x = p.locator("#hub-studio-body .u-leg [data-u=leg-x]").first
+    p.wait_for_function("""() => { const n = document.querySelector('#hub-studio-body .u-leg [data-u=leg-x]'), r = n && n.getClientRects().length && n.getBoundingClientRect(), k = r ? [r.left, r.top, r.width].join() : '';
+      window.__still = k && window.__was === k && window.__leg === n ? (window.__still || 0) + 1 : 0; window.__was = k; window.__leg = n; return window.__still > 15; }""", polling="raf")      # the slip is drawn again when its answer comes
     box = x.bounding_box()
     assert box["width"] >= 44 and box["height"] >= 44, box
     x.click()
