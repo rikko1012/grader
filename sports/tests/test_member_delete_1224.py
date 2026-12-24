@@ -190,6 +190,22 @@ def test_over_http(port):
     assert call(port, "POST", md.ROUTE, old, body)[0] == 200                            # the deletion itself is never refused
 
 
+def test_an_answer_nobody_collected_is_not_the_answer_to_the_next_deletion(port):
+    now = int(time.time())
+    first, second = {"at": now - 60, "until": now - 60, "late": False}, {"at": now, "until": now, "late": False}
+    assert call(port, "POST", md.ROUTE, authtoken.mint("ann")["token"], first)[0] == 200
+    done = threading.Thread(target=lambda: None)
+    done.start(), done.join()
+    for key in ((sub("ann"), False), (sub("ann"), False, now - 60)):                    # finished, but the web service had stopped listening
+        md._RUNS[key] = {"ok": True, "t": done}
+    track("ann", "ann9", at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 30)))
+    picks.ingest()
+    end = time.time() + 30
+    while call(port, "POST", md.ROUTE, authtoken.mint("ann")["token"], second) != (200, {"done": True}):
+        assert time.time() < end
+    assert "ann9" not in repr(dump()) and not md._RUNS
+
+
 def test_the_route_is_there_only_with_the_switch():
     code = "import json; from sports import web, member_delete as m; print(json.dumps([m.ROUTE in web.ROUTES, m.refused('m_x', 0)]))"
     for value, want in (("1", [True, False]), ("0", [False, False]), (None, [False, False])):

@@ -1,12 +1,14 @@
 """delacct-1224 in a real browser: the row on the account card, the screen, the typed word, the last page; phone sizes, dark and light, keyboard,
 the app's user agent. DELACCT_SHOTS=<folder> keeps the pictures (scripts/delacct_pictures.py)."""
 import os
+import sqlite3
 import time
 from pathlib import Path
 
 import pytest
 
 import account_delete as ad
+import server
 import whop_auth as w
 from tests.test_app_frame_1222_browser import app  # noqa: F401
 from tests.test_stay_signed_in_1223 import APP, REAL, whop  # noqa: F401
@@ -189,6 +191,41 @@ def test_what_goes_wrong_is_said_and_can_be_tried_again(browser, real, monkeypat
     monkeypatch.setattr(ad, "_recent", lambda h: False)                 # the quarter of an hour ran out while the page was open
     p.click("#go")
     until(p, "document.body.innerText.includes('Sign in again first')")
+    c.close()
+
+
+def test_a_failure_half_way_never_says_that_nothing_was_deleted(browser, real, monkeypatch):
+    fails, save = [], ad._save
+
+    def once(*a, **k):
+        if not fails:
+            fails.append(1)
+            raise sqlite3.OperationalError("database or disk is full")
+        return save(*a, **k)
+    monkeypatch.setattr(ad, "_save", once)
+    monkeypatch.setattr(ad, "begin", lambda srv: None)
+    c, p = open_at(browser, real, ad.PAGE, cookie=held())
+    p.fill("#w", "DELETE")
+    p.click("#go")
+    p.wait_for_url("**" + ad.LAST)
+    assert fails and p.locator("h1").inner_text() == "We are still deleting your account data." and p.evaluate(LOOK) == [] and p.errors == []
+    ad._work(ad._ST["jobs"]["user_1"], server)
+    p.click("text=Check again")
+    until(p, "document.querySelector('h1').textContent === 'Your account data is deleted.'")
+    c.close()
+
+
+def test_an_answer_from_somewhere_else_says_nothing_about_the_data(browser, real):
+    """A gateway in front of the server answers for it: the deletion may have begun."""
+    c, p = open_at(browser, real, ad.PAGE, (320, 568), cookie=held())
+    p.fill("#w", "DELETE")
+    for code, body in ((502, "<html>Bad gateway</html>"), (503, "<html>Service unavailable</html>"), (500, "{}")):
+        c.route("**" + ad.ROUTE, lambda r, code=code, body=body: r.fulfill(status=code, body=body))
+        p.click("#go")
+        until(p, "document.getElementById('said').textContent.startsWith('No clear answer from the server')")
+        assert "nothing was deleted" not in p.locator("main").inner_text() and p.locator("#go").is_enabled() and p.evaluate(LOOK) == []
+        c.unroute("**" + ad.ROUTE)
+        p.fill("#w", "DELETE")
     c.close()
 
 
