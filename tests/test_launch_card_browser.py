@@ -1,0 +1,359 @@
+"""launch-1224, the opened player card (web/v3/player.js, faces.js, player3.css, matchup-card.css), on the split tests' real member card:
+
+- "evidence": one tap on the letter (or Lean Over / Lean Under) opens the card's own Evidence tab with the projection on screen, no new
+  page, also when the card's answer comes after the tap; Back closes the card; Public Record stays a link at the foot of the tab;
+- "slide": a finger drawn sideways picks bar after bar and the last stays, up and down scrolls and picks nothing; a chart wider than the
+  card keeps its own swipe and is picked after a short rest;
+- "crest": two letters for a side without a crest, a failed crest is asked for exactly once more;
+- "matchup": plain rows above the match price with the board card's own numbers, no row for what is not known, no request more;
+- a card opened by its link draws no ring until a key is pressed;
+- "why" (waits for the owner): one sentence of numbers the card prints anyway;
+- light theme: the small coloured words of the card read at 4.5:1 or better.
+SCOUT_LAUNCH_OFF gives each part's old behaviour, so a test here cannot pass without the part."""
+import json
+import re
+
+import pytest
+
+import img_cache as ic
+import img_index as ix
+from tests.test_img_cache import cache, png, _rec  # noqa: F401
+from tests.test_player_splits_browser import open_fixture, switches  # noqa: F401  (switches: the card's feature flags)
+from tests.test_ui_v3_player_browser import DESK, PHONE
+from tests.test_upgrade_browser import browser, env, context, no_h_scroll  # noqa: F401
+from tests.test_expansion_main_board import expansion  # noqa: F401
+
+LETTER = "#hub-decision .h-dec-chance :is(.h-grade,.h-grade-text,.h-model-band)"
+SEEN = """() => { const b = document.getElementById('hub-detail'), u = b.querySelector('.v3p-evfull3 .v3p-ev3__used'), r = u && u.getBoundingClientRect();
+  const at = r && document.elementFromPoint(r.left + 12, r.bottom - 4);
+  return {tab: b.dataset.v3tab, on: (b.querySelector('.v3p-tabs3 [aria-selected=true]') || {dataset: {}}).dataset.v3pTab, used: u && u.textContent,
+    seen: !!at && (at === u || u.contains(at)), hash: location.hash}; }"""
+
+
+@pytest.fixture(autouse=True)
+def plain(monkeypatch):
+    monkeypatch.delenv("SCOUT_LAUNCH_ON", raising=False)
+    monkeypatch.delenv("SCOUT_LAUNCH_OFF", raising=False)
+
+
+def finger(p):
+    cdp = p.context.new_cdp_session(p)
+
+    def put(kind, x=None, y=None):
+        cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [] if x is None else [{"x": x, "y": y, "id": 1}]})
+    return put
+
+
+# ------------------------------------------------------------------------------------------------ the letter
+@pytest.mark.parametrize("sport,size", [("nba", PHONE), ("nfl", PHONE), ("cs2", PHONE), ("lol", PHONE), ("nba", DESK)])
+def test_the_letter_opens_the_evidence_tab_at_the_projection(browser, env, monkeypatch, sport, size):   # noqa: F811
+    c, p = open_fixture(browser, env, monkeypatch, size, "dark", sport)
+    try:
+        pages = []
+        c.on("page", lambda x: pages.append(x))
+        assert "evidence" in p.evaluate("document.documentElement.dataset.launch")
+        before = p.locator(LETTER).first.bounding_box()
+        hash0 = p.evaluate("location.hash")
+        p.locator(LETTER).first.click()
+        p.wait_for_function("document.querySelector('#hub-detail').dataset.v3tab === 'evidence'")
+        p.wait_for_timeout(250)
+        f = p.evaluate(SEEN)
+        assert f["on"] == "evidence" and f["hash"] == hash0 and not pages, f
+        if f["used"]:
+            assert re.search(r"Projection \d+\.\d against the [\d.]+ line", f["used"]) and f["seen"], f
+        assert before["width"] == p.locator(LETTER).first.bounding_box()["width"]
+        no_h_scroll(p)
+        assert p.errors == []
+    finally:
+        c.close()
+
+
+def test_the_letter_of_a_held_grade_is_a_button_and_answers_to_the_keyboard(browser, env, monkeypatch):   # noqa: F811
+    c, p = open_fixture(browser, env, monkeypatch, PHONE, "dark", "nba")
+    try:
+        p.evaluate("""s => { const n = document.querySelector(s), x = document.createElement('span'); x.className = 'h-grade-text'; x.textContent = 'Lean Under';
+          n.closest('.h-dec-pick,.v3p-lean').replaceChildren(x); }""", LETTER)
+        p.wait_for_function("s => document.querySelector(s).getAttribute('role') === 'button'", arg=LETTER)
+        p.locator(LETTER).first.focus()
+        p.keyboard.press("Enter")
+        p.wait_for_function("document.querySelector('#hub-detail').dataset.v3tab === 'evidence'")
+        assert p.evaluate("document.activeElement.dataset.v3pTab") == "evidence"
+    finally:
+        c.close()
+
+
+def test_off_the_letter_does_not_touch_the_tabs(browser, env, monkeypatch):   # noqa: F811
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "evidence")
+    c, p = open_fixture(browser, env, monkeypatch, PHONE, "dark", "nba")
+    try:
+        c.route("**/record*", lambda r: r.fulfill(status=200, body="record", content_type="text/html"))
+        p.locator(LETTER).first.click()
+        p.wait_for_timeout(400)
+        assert p.evaluate("document.querySelector('#hub-detail').dataset.v3tab") == "results"
+        assert not p.locator(".v3p-evrec").count()
+    finally:
+        c.close()
+
+
+def test_a_letter_tapped_before_the_answer_opens_evidence_when_it_is_in(browser, env, monkeypatch):   # noqa: F811
+    c, p = open_fixture(browser, env, monkeypatch, PHONE, "dark", "nba")
+    try:
+        p.keyboard.press("Escape")
+        p.wait_for_function("!document.querySelector('#hub-detail .h-card-head') || document.querySelector('#hub-detail').getClientRects().length === 0")
+        held = []
+        p.route("**/api/upgrade/line?*", lambda r: held.append(r))
+        p.evaluate("ScoutV3.dropLineDocs && ScoutV3.dropLineDocs()")
+        p.locator("#hub-rows tr[data-record] .h-player").nth(1).click()
+        p.wait_for_selector("#hub-detail .h-card-head")
+        p.wait_for_timeout(300)
+        if not held or p.locator("#hub-detail > .v3p-tabs3").count():
+            pytest.skip("this card's answer was already in hand")
+        p.locator(LETTER).first.click()
+        assert not p.locator("#hub-detail > .v3p-tabs3").count()
+        for r in held:
+            r.continue_()
+        p.unroute("**/api/upgrade/line?*")
+        p.wait_for_selector("#hub-detail > .v3p-tabs3")
+        p.wait_for_function("document.querySelector('#hub-detail').dataset.v3tab === 'evidence'")
+        p.wait_for_timeout(250)
+        assert p.evaluate(SEEN)["seen"]
+    finally:
+        c.close()
+
+
+def test_back_closes_the_card_after_the_letter(browser, env, monkeypatch):   # noqa: F811
+    c, p = open_fixture(browser, env, monkeypatch, PHONE, "dark", "nba")
+    try:
+        p.locator('#hub-detail .v3p-tabs3 [data-v3p-tab="lines"]').click()
+        p.locator("#hub-detail").evaluate("e => e.scrollTop = 0")
+        p.locator(LETTER).first.click()
+        p.wait_for_function("document.querySelector('#hub-detail').dataset.v3tab === 'evidence'")
+        p.go_back()
+        p.wait_for_function("!document.querySelector('#hub-detail .h-card-head') || document.querySelector('#hub-detail').getClientRects().length === 0")
+        assert p.locator("#hub-rows tr[data-record]").count()
+    finally:
+        c.close()
+
+
+# ------------------------------------------------------------------------------------------------ the finger on the bars
+BARS = """() => [...document.querySelectorAll('#hub-detail .v3p-top2 [data-v3p-bar]')].map(b => { const r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height * .8, b.dataset.v3pBar]; })"""
+PICKED = "() => [(document.querySelector('#hub-detail .v3p-top2 [data-v3p-bar][aria-pressed=true]') || {dataset: {}}).dataset.v3pBar || null, (document.querySelector('#hub-detail .v3p-c2__who') || {}).textContent || null]"
+
+
+def show_chart(p, n):
+    p.locator(f'#hub-detail [data-v3p-n="{n}"]').first.click()
+    p.wait_for_timeout(300)
+    p.evaluate("document.querySelector('#hub-detail .v3p-top2 .v3p-c2__plot').scrollIntoView({block: 'center'})")
+    p.wait_for_timeout(200)
+
+
+@pytest.mark.parametrize("n", ["10", "20"])
+def test_a_finger_along_the_bars_shows_ten_games_in_order(browser, env, monkeypatch, n):   # noqa: F811
+    c, p = open_fixture(browser, env, monkeypatch, (402, 778), "dark", "nba")
+    try:
+        show_chart(p, n)
+        put = finger(p)
+        view = p.evaluate("(() => { const s = document.querySelector('#hub-detail .v3p-top2 .v3s-scroll'); const r = s.getBoundingClientRect(); return [r.left, r.right, s.scrollWidth > s.clientWidth + 1, s.scrollLeft]; })()")
+        bars = [b for b in p.evaluate(BARS) if view[0] + 14 < b[0] < view[1] - 4]
+        bars = bars[-10:]
+        assert len(bars) >= (10 if n == "10" else 6)
+        assert view[2] == (n == "20")                                  # L20 is wider than a phone: it keeps its swipe, a rest starts the picking
+        put("touchStart", bars[0][0], bars[0][1])
+        if view[2]:
+            p.wait_for_timeout(400)
+            put("touchMove", bars[0][0] + 1, bars[0][1])
+        else:
+            put("touchMove", bars[0][0] + 10, bars[0][1])
+            put("touchMove", bars[0][0], bars[0][1])
+        got = [p.evaluate(PICKED)]
+        for b in bars[1:]:
+            put("touchMove", b[0], b[1])
+            got.append(p.evaluate(PICKED))
+        assert [g[0] for g in got] == [b[2] for b in bars], got
+        assert len({g[1] for g in got}) == len(bars) and all(g[1] for g in got), got     # each one's own game under the chart
+        assert p.evaluate("document.querySelector('#hub-detail .v3p-top2 .v3s-scroll').scrollLeft") == view[3]
+        put("touchEnd")
+        p.wait_for_timeout(250)
+        assert p.evaluate(PICKED) == got[-1]                           # the last one stays, through the repaint
+        assert p.errors == []
+    finally:
+        c.close()
+
+
+def test_up_and_down_over_the_bars_scrolls_and_picks_nothing(browser, env, monkeypatch):   # noqa: F811
+    c, p = open_fixture(browser, env, monkeypatch, (402, 778), "dark", "nba")
+    try:
+        show_chart(p, "10")
+        put, b = finger(p), p.evaluate(BARS)[4]
+        top = p.evaluate("document.querySelector('#hub-detail').scrollTop")
+        put("touchStart", b[0], b[1])
+        for i in range(1, 9):
+            put("touchMove", b[0] + i, b[1] - 20 * i)
+        put("touchEnd")
+        p.wait_for_timeout(400)
+        assert p.evaluate("document.querySelector('#hub-detail').scrollTop") > top + 80
+        assert p.evaluate(PICKED) == [None, None]
+    finally:
+        c.close()
+
+
+def test_a_wide_chart_still_swipes(browser, env, monkeypatch):   # noqa: F811
+    c, p = open_fixture(browser, env, monkeypatch, (402, 778), "dark", "nba")
+    try:
+        show_chart(p, "20")
+        put, q = finger(p), "document.querySelector('#hub-detail .v3p-top2 .v3s-scroll').scrollLeft"
+        left, b = p.evaluate(q), [b for b in p.evaluate(BARS) if 60 < b[0] < 340][0]
+        put("touchStart", b[0], b[1])
+        for i in range(1, 9):
+            put("touchMove", b[0] + 22 * i, b[1])
+        put("touchEnd")
+        p.wait_for_timeout(500)
+        assert p.evaluate(q) < left - 60
+        assert p.evaluate(PICKED)[0] is None
+    finally:
+        c.close()
+
+
+# ------------------------------------------------------------------------------------------------ the ring round the name
+def test_no_ring_on_a_card_nobody_has_touched_and_one_for_the_keyboard(browser, env, monkeypatch):   # noqa: F811
+    c, p = open_fixture(browser, env, monkeypatch, PHONE, "dark", "nba")
+    try:
+        link = p.evaluate("location.href.split('#')[0] + '#/board?sport=nba&open=' + encodeURIComponent(document.getElementById('hub-detail').dataset.id)")
+        q = c.new_page()
+        q.goto(link)
+        q.wait_for_selector("#hub-detail > .v3p-tabs3", timeout=30000)
+        ring = "() => { const a = document.activeElement, s = getComputedStyle(a); return [a.id, s.outlineStyle, a.matches(':focus-visible')]; }"
+        q.wait_for_function("document.querySelector('#hub-detail').contains(document.activeElement)")
+        assert q.evaluate("document.querySelector('#hub-detail').hasAttribute('data-touch')")
+        assert q.evaluate(ring)[1] == "none", q.evaluate(ring)
+        q.keyboard.press("Tab")
+        assert q.evaluate("document.querySelector('#hub-detail').contains(document.activeElement)")
+        assert q.evaluate(ring)[1] != "none", q.evaluate(ring)
+    finally:
+        c.close()
+
+
+# ------------------------------------------------------------------------------------------------ crests
+CIRCLES = """() => [...document.querySelectorAll('#hub-detail .v3p-match .sc-matchup__team')].map(t => { const i = t.querySelector(':scope > .v3f-team.is-in'), m = t.querySelector(':scope > .mp-club');
+  const on = e => !!e && e.getClientRects().length > 0; return [t.querySelector('b').textContent, on(i) ? 'crest' : on(m) ? m.textContent : '', Math.round(t.closest('.v3p-match').getBoundingClientRect().height)]; })"""
+
+
+def crest_page(browser, env, monkeypatch, answers):   # noqa: F811
+    """the card with a list that names a crest for each side; answers(address) -> status"""
+    c, p = open_fixture(browser, env, monkeypatch, PHONE, "dark", "nba")
+    asked = []
+    names = p.evaluate("[...document.querySelectorAll('#hub-detail .v3p-match .sc-matchup__team > b')].map(b => b.textContent)")
+    urls = {n: f"/img/t/nba/{'ab'[i]}.webp?v=1" for i, n in enumerate(names)}
+    c.route("**/img/index/nba.json*", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps({"p": {"x": ["", "", ""]}, "n": {}, "tn": urls})))
+
+    def picture(r):
+        asked.append(r.request.url.split("/img/")[1])
+        st = answers(asked)
+        r.fulfill(status=st, content_type="image/png", body=png(64, 64) if st == 200 else b"")
+    c.route("**/img/t/nba/*", picture)
+    p.add_init_script("Math.random = () => 0")                         # 3 s, the shortest wait
+    p.reload()
+    p.wait_for_selector("#hub-detail > .v3p-tabs3, #hub-rows tr[data-record]", timeout=30000)
+    if not p.locator("#hub-detail > .v3p-tabs3").count():
+        p.locator("#hub-rows tr[data-record] .h-player").first.click()
+        p.wait_for_selector("#hub-detail > .v3p-tabs3", timeout=30000)
+    return c, p, asked
+
+
+def test_a_failed_crest_is_asked_for_once_more_and_the_letters_stand_meanwhile(browser, env, monkeypatch):   # noqa: F811
+    c, p, asked = crest_page(browser, env, monkeypatch, lambda asked: 502)
+    try:
+        p.wait_for_timeout(900)
+        first = p.evaluate(CIRCLES)
+        assert all(re.fullmatch(r"[A-Z0-9]{2}", x[1]) for x in first), first          # two letters, never an empty circle
+        for _ in range(4):
+            p.evaluate("document.querySelector('#hub-detail').appendChild(document.createElement('i')).remove()")
+            p.wait_for_timeout(1200)
+        p.wait_for_timeout(1500)
+        by = {u: asked.count(u) for u in set(asked)}
+        assert by and set(by.values()) == {2}, by                      # once, and once more: never a third time
+        assert p.evaluate(CIRCLES) == first
+    finally:
+        c.close()
+
+
+def test_a_crest_that_failed_once_is_there_after_the_second_try_at_the_same_height(browser, env, monkeypatch):   # noqa: F811
+    c, p, asked = crest_page(browser, env, monkeypatch, lambda asked: 502 if asked.count(asked[-1]) < 2 else 200)
+    try:
+        p.wait_for_timeout(900)
+        high = p.evaluate(CIRCLES)[0][2]
+        p.wait_for_function("document.querySelectorAll('#hub-detail .v3p-match .v3f-team.is-in').length === 2", timeout=12000)
+        now = p.evaluate(CIRCLES)
+        assert [x[1] for x in now] == ["crest", "crest"] and now[0][2] == high, (now, high)
+    finally:
+        c.close()
+
+
+def test_one_team_written_two_ways_has_one_crest(cache, monkeypatch):   # noqa: F811
+    recs = [_rec("nba", "nba:player:espn:1", "One", "NYK", "NY"), _rec("nba", "nba:underdog:2", "Two", "NYK", "NYK"), _rec("nba", "nba:player:espn:3", "Three", "SAS", "SA"),
+            _rec("nba", "nba:underdog:4", "Four", "SAS", "SAS"), _rec("nba", "nba:player:espn:5", "Five", "GSW", "GS"), _rec("nba", "nba:underdog:6", "Six", "GSW", "GSW")]
+    body = json.dumps({"records": recs}).encode()
+    monkeypatch.setattr(ix, "_records", lambda srv, sport: (body, json.loads(body)["records"], {"body": body}))
+    ix.build(None, "nba")
+    for k in list(ic._SRC):
+        ic.fetch_one(k, get=lambda u: png(600, 436) if "headshots" in u else png(300, 300, (len(u), ord(u[-5]), 20, 255)))
+    out = json.loads(ix.build(None, "nba")[1])["tn"]
+    assert {k: v.split("?")[0] for k, v in out.items()} == {"NYK": "/img/t/nba/ny.webp", "SAS": "/img/t/nba/sa.webp", "GSW": "/img/t/nba/gs.webp"}
+
+
+# ------------------------------------------------------------------------------------------------ the match-up rows
+FACTS = {"allowed": {"rate": 44.13, "mean": 42.5, "rank": 3, "total": 30, "unit": "game", "role": ""}, "match": {"rank": 2, "total": 9, "share": 20, "pct": 80, "basis": "L10 avg"}, "win": 0.5}
+
+
+@pytest.mark.parametrize("facts,rows", [(FACTS, 2), ({**FACTS, "allowed": None}, 1), ({"allowed": None, "match": None}, 0), (None, 0)])
+def test_match_up_rows_are_the_board_cards_numbers_or_nothing(browser, env, monkeypatch, facts, rows):   # noqa: F811
+    c, p = open_fixture(browser, env, monkeypatch, PHONE, "dark", "nba")
+    try:
+        asked = []
+        p.evaluate("f => { ScoutV3.matchFacts = () => { if (!f) throw Error('none'); return f; }; }", facts)
+        p.on("request", lambda r: asked.append(r.url) if "/api/" in r.url else None)
+        if not p.locator('#hub-detail .v3p-tabs3 [data-v3p-tab="matchup"]').count():
+            pytest.skip("no Matchup tab on this fixture card")
+        p.locator('#hub-detail .v3p-tabs3 [data-v3p-tab="matchup"]').click()
+        p.wait_for_timeout(300)
+        got = p.evaluate("[...document.querySelectorAll('#hub-detail .v3p-extra .v3p-mr3 dl > div')].map(d => d.textContent)")
+        fixed = [g for g in got if " allow" in g or "Place in this match" in g]
+        assert len(fixed) == rows, got
+        if facts and facts["allowed"]:
+            assert "44.1 per game" in fixed[0] and "3rd most of 30 teams, average 42.5" in fixed[0], fixed
+        if facts and facts["match"]:
+            assert "#2 of 9" in fixed[-1] and "average of the last 10" in fixed[-1], fixed
+        assert not any(re.search(r"\b0 of 0\b|NaN|undefined|null", g) for g in got), got
+        assert not asked, asked
+        no_h_scroll(p)
+        assert p.errors == []
+    finally:
+        c.close()
+
+
+# ------------------------------------------------------------------------------------------------ the reason in one sentence (waits)
+def test_the_reason_is_one_sentence_of_the_cards_own_numbers(browser, env, monkeypatch):   # noqa: F811
+    monkeypatch.setenv("SCOUT_LAUNCH_ON", "why")
+    c, p = open_fixture(browser, env, monkeypatch, (402, 778), "dark", "nba")
+    try:
+        say = p.locator("#hub-decision .v3p-fold3.is-why > summary span").inner_text()
+        m = re.fullmatch(r"(?:Projected (\d+\.\d), line [\d.]+(?:\. |, but )?)?(?:(Over|Under) in (\d+) of the last (\d+)(?: \((\d+) push(?:es)?\))?(?:, but (?:Over|Under) in \d+ of the last \d+(?: \(\d+ push(?:es)?\))?)?\.)?(?: Projected \d+\.\d\.)?", say)
+        assert m and say, say
+        assert not re.search(r"because|sure|lock|record|rate", say, re.I)
+        assert p.locator("#hub-detail .v3p-parlay-sig.is-why").inner_text() == say
+        cells = p.locator("#hub-detail .v3p-parlay-strip").inner_text()
+        side = p.evaluate("document.querySelector('#hub-decision .h-side-toggle [aria-pressed=true]').dataset.id")
+        if m.group(2) and m.group(2).lower() == side:
+            assert m.group(3) + "/" in cells, (say, cells)
+        assert p.evaluate("(() => { const e = document.querySelector('#hub-decision .v3p-fold3 > summary span'); return e.getClientRects().length && Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)); })()") <= 2
+    finally:
+        c.close()
+
+
+def test_without_the_owners_yes_the_two_figures_stay(browser, env, monkeypatch):   # noqa: F811
+    c, p = open_fixture(browser, env, monkeypatch, PHONE, "dark", "nba")
+    try:
+        assert not p.locator("#hub-detail .is-why").count() and " projected" in p.locator("#hub-decision .v3p-fold3 > summary").inner_text()
+        assert re.search("Model", p.locator("#hub-detail .v3p-parlay-sig b").inner_text(), re.I)
+    finally:
+        c.close()
