@@ -2118,7 +2118,7 @@ def get_market_tools(h, srv, q, member, scratch, name):
     import workspace_markets
     import book_providers
     book_providers.start(data_dir())
-    st, body = workspace_markets.shared(srv)
+    st, body = workspace_markets.shared(srv, True)
     if st != 200:
         return h.send(503, {"error": "market_tools_unavailable"})
     # S1 (2026-11-30): the member cut is made once per shared build and sport set (workspace_markets.member_bytes), and sent
