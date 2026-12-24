@@ -235,7 +235,7 @@ html[data-ui-v3][data-v3-page][data-launch~=calmedge] #u-hub #v3-ml-section .v3x
 html[data-ui-v3][data-v3-page][data-launch~=calmedge] #u-hub #v3-ml-section .v3x-c__top{display:flex;justify-content:space-between;gap:12px;margin:0 0 5px;color:var(--sc-muted);font:400 12.5px/17px var(--sc-font)}
 html[data-ui-v3][data-v3-page][data-launch~=calmedge] #u-hub #v3-ml-section .v3x-c__sub{margin-top:-4px}
 html[data-ui-v3][data-v3-page][data-launch~=calmedge] #u-hub #v3-ml-section .v3x-c__top span{min-width:0;overflow-wrap:anywhere}
-html[data-ui-v3][data-v3-page][data-launch~=calmedge] #u-hub #v3-ml-section .v3x-c__top span+span{flex:none;max-width:60%;text-align:right}
+html[data-ui-v3][data-v3-page][data-launch~=calmedge] #u-hub #v3-ml-section .v3x-c__top span+span{flex:none;max-width:72%;text-align:right}
 html[data-ui-v3][data-v3-page][data-launch~=calmedge] #u-hub #v3-ml-section .v3x-c__sides{list-style:none;margin:0;padding:0}
 html[data-ui-v3][data-v3-page][data-launch~=calmedge] #u-hub #v3-ml-section .v3x-c__sides li{display:flex;align-items:center;gap:9px;min-height:30px;margin:0}
 html[data-ui-v3][data-v3-page][data-launch~=calmedge] #u-hub #v3-ml-section .v3x-c__sides b{flex:1 1 auto;min-width:0;color:var(--sc-text);font:600 15.5px/20px PGBoardStrong,var(--sc-font);letter-spacing:-.014em;overflow-wrap:anywhere}
@@ -263,7 +263,7 @@ html[data-ui-v3][data-v3-page][data-launch~=calmedge] #u-hub #v3-ml-section .v3x
 html[data-ui-v3][data-v3-page][data-launch~=calmedge] #u-hub #v3-ml-section .v3x-c__more .v3x-mlt :is(small,.v3x-best-note){color:var(--sc-muted)}
 html[data-ui-v3][data-v3-page][data-launch~=calmedge] #u-hub #v3-ml-section .v3x-c__more .v3x-best-note{padding:6px 0 0;text-align:left;color:var(--sc-muted)}
 html[data-ui-v3][data-v3-page][data-launch~=calmedge] #u-hub #v3-ml-section .v3x-c__more .v3x-det{padding:0;margin-top:8px}
-html[data-ui-v3][data-v3-page][data-launch~=calmedge] #u-hub #v3-ml-section media (min-width:1024px){html[data-ui-v3][data-v3-page][data-launch~=calmedge] #u-hub #v3-ml-section .v3x-c-head .v3x-search{flex:0 1 420px}}
+@media (min-width:1024px){html[data-ui-v3][data-v3-page][data-launch~=calmedge] #u-hub #v3-ml-section .v3x-c-head .v3x-search{flex:0 1 420px}}
 html[data-ui-v3][data-v3-page][data-launch~=calmedge] #u-hub #v3-ml-section .v3x-fail{margin-top:12px;border-radius:14px}
 /* EV and Arbitrage: the same flat ground. The section covers the lit band the page paints behind its title (picks.css), and its price
    panel is part of the page, not a slab on it. */
