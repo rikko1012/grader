@@ -9,7 +9,7 @@
   if (!V) return;
   var esc = V.esc, NAMES = {nba: 'NBA', wnba: 'WNBA', cbb: 'College basketball', nfl: 'NFL', cfb: 'College football', mlb: 'MLB', nhl: 'NHL', soccer: 'Soccer', tennis: 'Tennis',
     cs2: 'CS2', lol: 'LoL', valorant: 'Valorant', dota: 'Dota 2', cod: 'CoD'};
-  var dlg = null, draft = [], from = null, bar = null;
+  var dlg = null, draft = [], from = null, bar = null, asking = false;
   function M() { var m = W.GraderMySports; return m && m.on() ? m : null; }
   function name(s) { return NAMES[s] || M().label(s) || s.toUpperCase(); }
   function icon(d) { return '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"/></svg>'; }
@@ -62,14 +62,16 @@
         case 'down': if (i > -1) draft.splice(i + 1, 0, draft.splice(i, 1)[0]); break;
         case 'clear': draft = []; break;
         case 'save':
-          dlg.close(); done();
+          asking = false; dlg.close(); done();
           M().save(draft);
           M().say(draft.length ? 'Saved. ' + name(draft[0]) + ' comes first.' : 'Saved. Your board shows every sport.');
           return;
       }
       paint();
     });
-    dlg.addEventListener('close', function () { if (from && from.isConnected && from.getClientRects().length) from.focus({preventScroll: true}); from = null; });
+    dlg.addEventListener('close', function () {
+      if (asking) skip();                                   /* opened by the question and closed without a choice: that is Skip */
+      if (from && from.isConnected && from.getClientRects().length) from.focus({preventScroll: true}); from = null; });
     D.body.appendChild(dlg);
   }
   function open(back) {
@@ -83,15 +85,27 @@
 
   /* ---------------------------------------------------------------- 3. the question */
   function done() { if (bar) { bar.remove(); bar = null; } }
+  function skip() { asking = false; done(); var m = M(); if (m && !m.get().at) m.save([]); }
+  function typing(n) { return !!(n && n.matches && n.matches('textarea,select,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button])')); }
+  /* it steps aside while somebody types, and once they went on (a card, another page, a sport) it does not come back on this visit */
+  D.addEventListener('focusin', function (e) { if (bar) bar.hidden = typing(e.target); });
+  D.addEventListener('focusout', function (e) { if (bar) bar.hidden = typing(e.relatedTarget); });
+  D.addEventListener('click', function (e) {
+    if (!bar || bar.contains(e.target)) return;
+    var sport = !!(e.target.closest && e.target.closest('#hub-sports [data-id]'));
+    setTimeout(function () { if (bar && (sport || M() && M().busy())) done(); }, 0);
+  }, true);
   function seen(k) { try { return localStorage.getItem(k); } catch (e) { return '1'; } }      /* storage blocked: it could not be kept, so nothing is asked */
   function asked(m) { return seen('scout-my-sports-asked') || seen('scout-my-sports-asked:' + m.member); }      /* per member: a phone can have two (the first key: before Dec 24) */
   function ask() {
     var end = Date.now() + 40000;
     (function tick() {
       var m = M(), root = D.documentElement;
+      /* the tour marks itself seen when it starts: the question waits until it is over */
+      if (root.classList.contains('sc-tour-on')) { end = Date.now() + 40000; setTimeout(tick, 1000); return; }
       if (Date.now() > end || !m || !m.ask || !m.openedPlain() || root.hasAttribute('data-pg-setup-complete') || asked(m)) return;
       /* a new member's first visit is the tour's */
-      if (W.GraderMe && seen('scout-tour-v1') === null) return;
+      if (W.GraderMe && seen('scout-tour-v1') === null || typing(D.activeElement)) { setTimeout(tick, 500); return; }
       if (!m.ready() || m.busy() || D.hidden || D.querySelector('dialog[open],#pg-ra,#u-session') || !D.querySelector('#hub-rows>tr[data-record]')) { setTimeout(tick, 500); return; }
       if (m.get().at || m.all().length < 3) return;
       try { localStorage.setItem('scout-my-sports-asked:' + m.member, '1'); } catch (e) { return; }
@@ -101,7 +115,7 @@
       bar.addEventListener('click', function (e) {
         var b = e.target.closest('button');
         if (!b || !M()) return;
-        if (b.dataset.a === 'go') open(D.querySelector('.rx-sport-list')); else { done(); M().save([]); }
+        if (b.dataset.a === 'go') { asking = true; open(D.querySelector('.rx-sport-list')); } else skip();
       });
       D.getElementById('u-hub').appendChild(bar);
     })();

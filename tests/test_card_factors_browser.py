@@ -155,7 +155,7 @@ def test_hub_card_shows_every_restored_panel_and_all_odds(ctx, env, monkeypatch,
     odds = p.evaluate("""() => { const t = document.querySelector('#hub-card-body .h-odds-table'); if (!t) return null;
       return {rows: t.querySelectorAll('tbody tr').length, best: t.querySelectorAll('td.is-best').length, seen: [...t.querySelectorAll('time')].length,
               text: t.innerText}; }""")
-    assert odds and odds['rows'] >= 2 and odds['best'] >= 1, (sp, odds)
+    assert odds and odds['rows'] >= 2 and (odds['best'] == 0 if sp == 'lol' else odds['best'] >= 1), (sp, odds)      # LoL: both apps have 7.5, neither is better
     assert 'unavailable' not in odds['text'].lower() and 'not offered' not in odds['text'].lower()
     if sp in ('nba', 'nfl'):
         assert 'DraftKings'.lower() in odds['text'].lower() or 'draftkings' in odds['text'].lower()

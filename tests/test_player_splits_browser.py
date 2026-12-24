@@ -500,7 +500,7 @@ def test_verified_rank_coverage_and_thin_price_bins(browser, env, monkeypatch, s
         assert panel.locator('.v3s-ranks li').count()==5
         assert '1 of 2 '+('games' if sport=='lol' else 'maps') in panel.inner_text()
         assert '28.5%' in panel.inner_text()
-        assert panel.locator('.v3s-ranks li').first.inner_text().startswith('50%')
+        assert panel.locator('.v3s-ranks li').first.inner_text().startswith('50.0%')
         panel.evaluate("e=>e.scrollIntoView({block:'start'})")
         shot(p,'role-ranks-%s-%s-%s'%(sport,width,theme))
         fit(p)
@@ -509,7 +509,7 @@ def test_verified_rank_coverage_and_thin_price_bins(browser, env, monkeypatch, s
         assert buckets.count()==5
         assert buckets.nth(0).locator('b').inner_text()=='—'
         assert buckets.nth(0).locator('em').inner_text()=='n=2'
-        assert buckets.nth(1).locator('b').inner_text()=='30'
+        assert buckets.nth(1).locator('b').inner_text()=='30.0'
         assert buckets.nth(1).locator('em').count()==0
         assert buckets.nth(2).is_disabled()
         assert buckets.nth(2).locator('em').inner_text()=='n=0'
@@ -741,7 +741,7 @@ def test_sport_details(browser, env, expansion, monkeypatch, size, theme, sport)
             assert panel.locator('.v3s-shot').count()==4
             assert panel.locator('.v3s-court text').count()==4
             assert '63.6%' in content and '0 / 5' in content and '#2 of 30' in content
-            assert 'Pull-up attempts' in content and '8.25' in content and '12 games' in content
+            assert 'Pull-up attempts' in content and '8.3' in content and '12 games' in content
             keys=['shot_attempts','minutes','usage_pct','game_total','spread','rest_days']
         elif sport=='nfl':
             assert all(x in content for x in ['North Stadium','0°F','0%','12 mph','Natural grass','Forecast for'])

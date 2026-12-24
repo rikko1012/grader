@@ -585,8 +585,7 @@ def test_generator_saves_eight_distinct_ranked_slips_without_replacing_draft(ctx
     assert len({tuple(sorted(l['id'] for l in s['legs'])) for s in slips}) == 8
     assert all(len(s['legs']) == 2 for s in slips)
     assert state['studio']['generator'] == 'sq-1'
-    assert all(s['why'] and all(l['gen']['record'] for l in s['legs']) for s in slips)          # one line per slip, a record per leg
-    assert not [l for s in slips for l in s['legs'] if 'esearch' in l['gen']['record']]       # NBA / NFL legs carry no research label (2026-11-12)
+    assert all(s['why'] and all('record' not in l['gen'] for l in s['legs']) for s in slips)    # one line per slip, and no win rate on a leg (Dec 24)
     assert all(len({l['player_key'] for l in s['legs']}) == 2 for s in slips)
     assert p.locator('.h-generated-card .h-batch-why').count() == 8
     assert all(len({(l['sport'], l['event_id']) for l in s['legs']}) == 2 for s in slips)
