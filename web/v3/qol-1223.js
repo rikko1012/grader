@@ -126,6 +126,28 @@
     if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('.u-leg-name[data-hub]')) { e.preventDefault(); e.target.click(); }
   });
 
+  /* ---------------------------------------------------------------- 5. tactile badge pop when slip count changes */
+  function pop(el) {
+    if (!el) return;
+    el.classList.remove('q-pop');
+    void el.offsetWidth;
+    el.classList.add('q-pop');
+  }
+  function watchSlipPop() {
+    ['hub-tab-slip-n', 'hub-studio-tab-n', 'hub-slip-count'].forEach(function (id) {
+      var el = $(id);
+      if (!el || el.__qPop) return;
+      el.__qPop = true;
+      var last = el.textContent.trim();
+      new MutationObserver(function () {
+        var now = el.textContent.trim();
+        if (now === last) return;
+        last = now;
+        pop(el);
+      }).observe(el, {childList: true, characterData: true, subtree: true});
+    });
+  }
+
   /* ---------------------------------------------------------------- wiring: once the hub is in the page */
   function wire() {
     var hub = $('u-hub');
@@ -134,6 +156,7 @@
     var watch = function (id, fn) { var n = $(id), run = function () { try { fn(); } catch (e) { /* the page's own controls stay */ } }; if (!n) return; new MutationObserver(run).observe(n, {childList: true}); run(); };
     watch('hub-pagination', pager);
     watch('hub-picks-body', lastNight);
+    watchSlipPop();
   }
   wire();
   if (!$('u-hub')) { var mo = new MutationObserver(function () { if ($('u-hub')) { mo.disconnect(); wire(); } }); mo.observe(D.body, {childList: true}); }
