@@ -153,7 +153,7 @@ def test_esports_image_is_unchanged_and_sports_deps_are_sports_only():
 def test_the_snapshots_command_runs_in_a_child_process(tmp_path):
     import subprocess
     env = {k: v for k, v in os.environ.items() if not k.startswith("SPORTS_")}
-    env.update({"SPORTS_DATA_DIR": str(tmp_path), "SPORTS_TOKEN_SECRET": SECRET, "PYTHONPATH": str(ROOT)})
+    env.update({"SPORTS_DATA_DIR": str(tmp_path), "SPORTS_TOKEN_SECRET": SECRET, "PYTHONPATH": str(ROOT), "SPORTS_UI": "1"})
     r = subprocess.run([sys.executable, "-m", "sports.service", "snapshots"], cwd=str(ROOT), env=env,
                        capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
     out = json.loads(r.stdout.strip().splitlines()[-1])

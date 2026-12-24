@@ -130,13 +130,46 @@ def _clamp(meta, now):
     return meta
 
 
-def book_list(target, items, event, now, dnp):
+def book_list(target, items, event, now, dnp, once=None):
     """Every book quote of the identical market (capabilities.compatible with the target), nearest line first per book.
     items: [(rid, OfferSnapshot, meta)] with meta last_seen_at / last_source_updated_at.
     -> [dict(p, l, kind, c, over, under, t, su, age, in, why, rid)] one entry per source (its quote nearest the
-    target line; ties: the lower line), and per source the eligibility verdict of the frozen filters."""
+    target line; ties: the lower line), and per source the eligibility verdict of the frozen filters.
+    once: a dict one row_view keeps for its row: which quotes count for the market, and each quote's own reading and verdict,
+    do not depend on the target's LINE, so a row with several lines works them out once (board_keep, 2026-12-23)."""
     from .model import market
+    if once is not None:
+        same = (target.league, target.event_id, target.player_id, target.stat, target.scope, target.promotional,
+                capabilities.variant_of(target) in capabilities.ORDINARY_VARIANTS)      # all capabilities.compatible() asks of it
+        if same not in once:
+            once[same] = list(_market_quotes(target, items, now, market))
+        quotes = once[same]
+    else:
+        quotes = _market_quotes(target, items, now, market)
     best = {}
+    for rid, q, meta in quotes:
+        cand = (abs(q.line - target.line), q.line, rid, q, meta)
+        cur = best.get(q.platform)
+        if cur is None or cand[:2] < cur[:2]:
+            best[q.platform] = cand
+    out = []
+    for plat, (_, line, rid, q, meta) in sorted(best.items()):
+        got = once.get(id(q)) if once is not None else None
+        if got is None:
+            got = _verdict(plat, q, meta, event, now, dnp, market)
+            if once is not None:
+                once[id(q)] = got                        # the row's items keep every q alive: an id is one quote
+        r, seen, p, why = got
+        if p is not None and plat in EXACT_LINE_ONLY and line != target.line:
+            p, why = None, "no price at this exact line"       # more-books-1209: a rung is never moved to the line
+        out.append({"p": plat, "l": line, "v": capabilities.variant_of(q), "rid": rid, "kind": r["kind"], "c": r["c"], "over": r["over"],
+                    "under": r["under"], "t": seen, "su": meta.get("last_source_updated_at") or q.source_updated_at,
+                    "age": _age(now, seen), "in": p is not None, "pc": p, "why": None if p is not None else why})
+    return out
+
+
+def _market_quotes(target, items, now, market):
+    """The priced book quotes of the target's market among `items`, with the times this board may use: (rid, offer, meta)."""
     strict = market.sighting_cap_on()
     for rid, q, meta in items:
         if strict:
@@ -157,30 +190,24 @@ def book_list(target, items, event, now, dnp):
         if reading(q)["kind"] == "none":
             continue                                     # owner rule: a book without odds is never shown (no price,
             #                                              no bid / ask: nothing to show or count) - its priced lines stay
-        cand = (abs(q.line - target.line), q.line, rid, q, meta)
-        cur = best.get(q.platform)
-        if cur is None or cand[:2] < cur[:2]:
-            best[q.platform] = cand
-    out = []
-    for plat, (_, line, rid, q, meta) in sorted(best.items()):
-        r = reading(q)
-        seen = max(x for x in (q.observed_at, meta.get("last_seen_at")) if x)
-        ok_src, why_src = source_status(plat)
-        p, why = (None, why_src)
-        if ok_src:
-            # DISPLAY freshness = OUR observation age (re-read and confirmed within 15 min); the source's own change
-            # time is not used here, so a steady price re-read minutes ago is current. The registered mc-1 / mi-1
-            # forecasts keep market.quote_prob's source-time age unchanged (REGISTER.md 10); ordering and late
-            # detection keep using source time (LINE_CORRECTNESS.md).
-            qd = dataclasses.replace(q, source_updated_at=None) if q.source_updated_at else q
-            p, why = market.quote_prob(qd, event, now, meta.get("last_seen_at"),
-                                       dnp if plat == "polymarket" else 0.0, None, display_books=display_books())
-            if p is not None and plat in EXACT_LINE_ONLY and line != target.line:
-                p, why = None, "no price at this exact line"   # more-books-1209: a rung is never moved to the line
-        out.append({"p": plat, "l": line, "v": capabilities.variant_of(q), "rid": rid, "kind": r["kind"], "c": r["c"], "over": r["over"],
-                    "under": r["under"], "t": seen, "su": meta.get("last_source_updated_at") or q.source_updated_at,
-                    "age": _age(now, seen), "in": p is not None, "pc": p, "why": None if p is not None else why})
-    return out
+        yield rid, q, meta
+
+
+def _verdict(plat, q, meta, event, now, dnp, market):
+    """(reading, seen, probability or None, reason) of one book quote at its own line."""
+    r = reading(q)
+    seen = max(x for x in (q.observed_at, meta.get("last_seen_at")) if x)
+    ok_src, why_src = source_status(plat)
+    p, why = (None, why_src)
+    if ok_src:
+        # DISPLAY freshness = OUR observation age (re-read and confirmed within 15 min); the source's own change
+        # time is not used here, so a steady price re-read minutes ago is current. The registered mc-1 / mi-1
+        # forecasts keep market.quote_prob's source-time age unchanged (REGISTER.md 10); ordering and late
+        # detection keep using source time (LINE_CORRECTNESS.md).
+        qd = dataclasses.replace(q, source_updated_at=None) if q.source_updated_at else q
+        p, why = market.quote_prob(qd, event, now, meta.get("last_seen_at"),
+                                   dnp if plat == "polymarket" else 0.0, None, display_books=display_books())
+    return r, seen, p, why
 
 
 def consensus_at(target, books, league, exclude=None):
@@ -237,12 +264,14 @@ def row_view(targets, items, event, now, league, dnp, fallback=False):
           differs from `c` (absent = same as the headline)
       fb  only with fallback=True (SPORTS_MARKET_FALLBACK) and c None: fallback_at(books, l) when it exists
       fb_at  overrides for same-line targets whose family contributes to fb. Null means no independent price."""
+    from . import board_keep
     from .board_view import family_of
     if not targets:
         return None
+    once = {} if board_keep.on() else None
     pick = [t for t in targets if t[1].platform in TARGET_BOARDS] or targets
     head = pick[0][1]
-    books = book_list(head, items, event, now, dnp)
+    books = book_list(head, items, event, now, dnp, once)
     at = {}
     cache = {}
     lists = {head.line: books}
@@ -251,7 +280,7 @@ def row_view(targets, items, event, now, league, dnp, fallback=False):
         # the exclusion is decided on the book list actually used at t.line (bug sweep 2026-11-06 #8): the head's list
         # can hold a different (stale) quote of t's platform, which let t's own book into its own consensus
         if t.line not in lists:
-            lists[t.line] = book_list(t, items, event, now, dnp)
+            lists[t.line] = book_list(t, items, event, now, dnp, once)
         tb = lists[t.line]
         # A display-only target can still have a sibling source in this list
         # (Unibet AU and BetRivers), even when its own price is never counted.

@@ -375,6 +375,7 @@ def _workload_counts(result):
         ),
         ("shadow_nba8", "written offers_in_population already_recorded seconds"),
         ("rotation", "rows"),
+        ("slate_read", "kept full checked mismatch"),
         (
             "shadow_n8r1",
             "written controls mismatched unchanged errors future_input skipped_limit cap_skipped "
@@ -415,6 +416,8 @@ def _stamp_league(lg, result, refresh, now_iso, ran_s=None):
         counters = _workload_counts(result or {})
         if counters:
             cur["workload"] = counters
+            if (counters.get("slate_read") or {}).get("mismatch"):      # kept over later runs: ops warns for a day
+                cur["slate_mismatch"] = {"at": now_iso, "offers": counters["slate_read"]["mismatch"]}
         cur["refresh"] = (refresh or {}).get("state")
         if ran_s is not None:
             cur["ran_s"] = round(float(ran_s), 1)

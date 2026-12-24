@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 
 from .. import config, flags, store
@@ -88,16 +89,28 @@ def write_snapshot(now=None, *, include_reports=True):
         scon = None
     icon = forward.inputs_db()
     for lg in ("nba", "nfl"):
-        views, pmfs, pol = {}, {}, {}
+        views, pmfs, pol, order, rows, full_at = {}, {}, {}, [], {}, time.time()
         if scon is not None:
             events = {e.event_id: e for _, e in store.events(scon, lg)}
             up = sorted(eid for eid, ev in events.items() if ev.start_utc and ev.start_utc > now)
-            current = current_offer_ids(scon, lg, up)
+            from . import forward_slate                       # sports-fast-1223: the league run's own copy of the slate
+            current = forward_slate.current(scon, lg, up, now_utc())
+            if current is None:
+                current = current_offer_ids(scon, lg, up)
             # fwd-tail-1212: only the forecast rows stored since the last snapshot are read (see _forecast_winners);
             # the winners' payloads are read by rowid and become Forecasts in the order the full read found them.
-            for fc in _winner_forecasts(scon, lg, up, current, as_of=now):
-                views[(fc.offer_snapshot_ids[0], fc.model_version)] = (fc, events.get(fc.event_id))
-            ids = [fc.forecast_id for fc, _ in views.values()]
+            win = _forecast_winners(scon, lg, up, current, as_of=now)
+            del current
+            # sports-fast-1223: a forecast shown by the last snapshot is taken from it (_shown), not read again
+            order = [(w[3], w[4]) for w in win]
+            rows, pmfs, full_at = _shown(lg, [w[3] for w in win])
+            for fid, eid in order:
+                if fid in rows:
+                    ev = events.get(eid)
+                    rows[fid]["event_start_utc"] = ev.start_utc if ev else None
+            for fc in _payload_forecasts(scon, [w[2] for w in win if w[3] not in rows]):
+                views[fc.forecast_id] = (fc, events.get(fc.event_id))
+            ids = list(views)
             for part in _chunks(ids, 400):
                 for r in icon.execute(f"SELECT forecast_id, policy_json, pmf_lo, pmf_json FROM inputs WHERE "
                                       f"forecast_id IN ({','.join('?' * len(part))})", part):
@@ -109,11 +122,14 @@ def write_snapshot(now=None, *, include_reports=True):
                     a0 = next((i for i, x in enumerate(arr) if x > PMF_TRIM), 0)
                     a1 = len(arr) - next((i for i, x in enumerate(reversed(arr)) if x > PMF_TRIM), 0)
                     pmfs[fc.forecast_id] = {"lo": lo + a0, "p": arr[a0:a1]}
-        rows = [view(fc, (pol.get(fc.forecast_id) or (None,))[0], ev) for fc, ev in views.values()]
-        out["leagues"][lg] = {"forecasts": len(rows)}
-        _atomic_write(api_dir() / f"forecasts_{lg}.json", {"written_at": now, "league": lg, "forecasts": rows})
-        _atomic_write(api_dir() / f"pmf_{lg}.json", {"written_at": now, "pmf": pmfs})
-        del views, pmfs, pol, rows
+        for fid, (fc, ev) in views.items():
+            rows[fid] = view(fc, (pol.get(fid) or (None,))[0], ev)
+        out["leagues"][lg] = {"forecasts": len(order)}
+        _atomic_write(api_dir() / f"forecasts_{lg}.json", {"written_at": now, "league": lg,
+                                                           "forecasts": [rows[fid] for fid, _ in order]})
+        _atomic_write(api_dir() / f"pmf_{lg}.json", {"written_at": now, "pmf": {f: pmfs[f] for f, _ in order if f in pmfs}})
+        _shown_mark(lg, full_at)
+        del views, pmfs, pol, rows, order
     icon.close()
     if scon is not None:
         scon.close()
@@ -177,6 +193,61 @@ def _chunks(xs, n):
     xs = list(xs)
     for i in range(0, len(xs), n):
         yield xs[i:i + n]
+
+
+# sports-fast-1223: a stored forecast, its saved policy and its saved PMF never change, yet every snapshot read all of
+# them again (~2,000 payloads and ~2,000 rows of the 3 GB saved-inputs file, 89.9 s for both leagues live). A forecast
+# the last snapshot already showed is taken from its two files. Used only while both files are byte for byte the ones
+# that snapshot wrote and the code that shapes a row is the same; every SHOWN_FULL_H hours all of it is read again.
+# A row without a saved policy is always read again (audit-1215 #0 can heal it). SPORTS_SNAPSHOT_SHOWN=0: off.
+SHOWN_FULL_H = 4.0
+
+
+def _shown_on():
+    return os.environ.get("SPORTS_SNAPSHOT_SHOWN", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _shown_path(league):
+    return config.DATA_DIR / "model" / f"snapshot_shown_{league}.json"
+
+
+def _shown_sig(league):
+    """What the kept rows depend on besides immutable records: the shaping code and the two files as last written."""
+    import hashlib
+    from ..contracts import schema
+    code = hashlib.sha256()
+    for f in (__file__, store.__file__, schema.__file__):
+        code.update(Path(f).read_bytes())
+    files = []
+    for name in (f"forecasts_{league}.json", f"pmf_{league}.json"):
+        st = (api_dir() / name).stat()
+        files.append([name, st.st_size, st.st_mtime_ns])
+    return {"code": code.hexdigest(), "trim": PMF_TRIM, "files": files}
+
+
+def _shown(league, fids):
+    """-> ({forecast id: its row}, {forecast id: its PMF}, time of the last full read) from the last snapshot."""
+    try:
+        if not _shown_on():
+            raise ValueError("off")
+        mark = json.loads(_shown_path(league).read_text(encoding="utf-8"))
+        if mark["sig"] != _shown_sig(league) or not 0 <= time.time() - mark["full_at"] < SHOWN_FULL_H * 3600:
+            raise ValueError("not the last snapshot's")
+        want = set(fids)
+        rows = json.loads((api_dir() / f"forecasts_{league}.json").read_text(encoding="utf-8"))["forecasts"]
+        rows = {r["forecast_id"]: r for r in rows if r["forecast_id"] in want and r["policy"] is not None}
+        pmfs = json.loads((api_dir() / f"pmf_{league}.json").read_text(encoding="utf-8"))["pmf"]
+        return rows, {f: p for f, p in pmfs.items() if f in rows}, mark["full_at"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}, {}, time.time()
+
+
+def _shown_mark(league, full_at):
+    try:
+        if _shown_on():
+            _atomic_write(_shown_path(league), {"sig": _shown_sig(league), "full_at": full_at})
+    except OSError:
+        pass                                                 # the next snapshot reads everything
 
 
 def current_offer_ids(scon, league, event_ids):
@@ -291,7 +362,9 @@ def _candidate_index(scon, league, up, current, top):
     if c is not None:
         since, then = int(c["max_rid"]), set(c["current"])
         reopened = set()
-        for part in _chunks(sorted(current - then), 400):
+        back = (sorted(r for r, rid in current.items() if rid <= since and r not in then)
+                if isinstance(current, dict) else sorted(current - then))       # a new revision is not a returning one
+        for part in _chunks(back, 400):
             for rid, eid in scon.execute(f"SELECT rid, event_id FROM records WHERE record_id IN "
                                          f"({','.join('?' * len(part))})", part):
                 if rid <= since:
@@ -365,14 +438,14 @@ def _forecast_winners(scon, league, up, current, as_of=None):
         ranked = _rank_candidates(scon, chain(index, rows), as_of, confirmed)
     st = {}
     for row, freshness in ranked:
-        eid, offer, version, fat, known, rid = row[:6]
+        eid, offer, version, fat, known, rid, _, fid = row
         key, pos, first = (offer, version), (known, rid), (eid, known, rid)
         cur = st.get(key)
         if cur is None:
-            st[key] = [fat, pos, first, freshness]
+            st[key] = [fat, pos, first, freshness, fid, eid]
             continue
         if freshness > cur[3] or (freshness == cur[3] and pos < cur[1]):
-            cur[0], cur[1], cur[3] = fat, pos, freshness
+            cur[0], cur[1], cur[3], cur[4], cur[5] = fat, pos, freshness, fid, eid
         if first < cur[2]:
             cur[2] = first
     if fits and _keep_cache_on():
@@ -384,13 +457,15 @@ def _forecast_winners(scon, league, up, current, as_of=None):
                 "events": sorted(up), "current": sorted(current), "keys": index, "n": len(index)})
         except OSError:
             pass  # No optional cache. Next run reads the canonical rows.
-    return [(k, s[0], s[1][1]) for k, s in sorted(st.items(), key=lambda kv: kv[1][2])]
+    return [(k, s[0], s[1][1], s[4], s[5]) for k, s in sorted(st.items(), key=lambda kv: kv[1][2])]
 
 
 def _winner_forecasts(scon, league, up, current, as_of=None):
     """The kept Forecasts (write_snapshot's keep rule), in first-met order."""
-    win = _forecast_winners(scon, league, up, current, as_of=as_of)
-    rids = [w[2] for w in win]
+    return _payload_forecasts(scon, [w[2] for w in _forecast_winners(scon, league, up, current, as_of=as_of)])
+
+
+def _payload_forecasts(scon, rids):
     pay = {}
     for part in _chunks(rids, 400):
         for r in scon.execute(f"SELECT rid, payload FROM records WHERE rid IN ({','.join('?' * len(part))})", part):

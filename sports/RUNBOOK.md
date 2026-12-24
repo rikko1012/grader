@@ -308,6 +308,40 @@ Rules now (scheduling only; no grade, chance, stake, projection or settlement ch
   model-forward no longer re-runs right after a deploy it ran just before. A run a deploy cuts, or one that fails,
   writes nothing (the old entry is then in the past and ignored), so it re-runs at boot as before. The exclusive drain
   of a deferred job counts from the boot it skipped. Deleting the file is safe (boot behaviour).
+- `DATA_DIR/scheduler_table.json` (turns-1223, kill switch `SPORTS_SCHED_TABLE=0`, default on): the due times of every
+  interval job (every >= 300 s, not on the collector lane) survive a restart or a crash, with the start of a run that
+  had not ended and the last good end of every job. Written at most every 5 s when it changed and at shutdown. At boot a
+  due time ahead is kept; a wait or a cut run keeps its place in the starve rule and starts at its usual staggered boot
+  time (after two cuts in a row its wait begins at the boot); a failed run is tried at once. The pick'em collectors,
+  Kalshi and grades-daily run after every start as before, and so does model-forward when the files of `sports/model` or
+  `gradecore` changed (`model_changed` in its job row): a change of the grades does not wait for the next half hour.
+  The wait of an exclusive job is reported (`starve_carry`) but its drain counts from the boot. `last_ok_at` is the real
+  last success right after a restart too. A table nobody wrote for 24 h is ignored; the switch off removes the file.
+  Deleting it is safe (boot behaviour). It takes the place of `scheduler_next.json`.
+- After several deploys in a row expect MORE `grading_job_stale` / `job_starved` than before turns-1223: the jobs were as
+  late then, but every start forgot it. A page for a success from before the start comes only after the job had one
+  cadence (at most 15 min) to run.
+- Not behind a switch (undoing them means reverting the commit): the `job_starved` line that counts a wait from before the
+  restart, the read hint in `model/forward_read.py`, the CPU numbers, and the alert limits below.
+- Alerts: `sheets` pages after 60 min (`SPORTS_ALERT_SHEETS_STALE_S`; its normal turn on this one CPU is about 40);
+  `prebuilt` does not page while no page asks for the slips pool and the research pages are made elsewhere;
+  `forward_slate_mismatch` (for a day) = a full read found other offers than the kept ones: set
+  `SPORTS_FORWARD_SLATE_KEEP=0` and look why.
+- Board turn (turns-1223, `SPORTS_SCHED_BOARD_TURN=1`, DEFAULT OFF): while an urgent NBA / NFL board build waits for
+  memory, the history / import jobs that would take it wait too, at most 300 s each. Off because under the older, longer
+  run times settle-post had no start in 3 h in some replays.
+- Kept work (join-1223): forecasts, boards, sheets, the Results page and the event counts keep what they read and continue
+  behind the last stored row. Every such file holds that row's number AND name (`store.row_name`), so a restored or
+  exchanged store is read whole. Each is also read whole on a timer: board 3 h, forecasts 4 h, Results page 3 h, counts 24 h.
+  Deleting any of them is safe: the next run is as slow as before. The switches are in `scout_flags` (`SPORTS_*_1223` and
+  the rows beside them). A forecast run that finds a difference at its full read says so in its stages
+  (`slate_read.mismatch`, expected 0). The Results page's member-pick totals and player names are written into the kept
+  file when only they changed (`touched_up` in its report).
+- One read, one transaction (`SPORTS_OFFERS_ONE_TX_1223=0` = two, as before): new lines and the lines the same read
+  withdrew are stored together, so a board build never sees one without the other.
+- `NIGHT_1223_JOINED` / `_CAUTIOUS` in `sports/tests/sched_sim.py` are projected run times. Replace them with the real
+  ones from admin/ops (`board_builds`, `scheduler.jobs.*.runs`) after a day live.
+- `scheduler.jobs.*.last_exit.cpu_s` and `scheduler.cpu` (cpu.max, throttled time) in admin/ops: telemetry only.
 - Lock hand-off (sched-sweep-1212, kill switch `SPORTS_SCHED_LOCK_HANDOFF=0`, default on; `SPORTS_JOB_HANDOFF_MAX_S`
   300): a STARVED member-facing heavy job that shares the canonical lock with the collectors (settle on Standard) and
   fits on a tick gets that lock - no job that would take the same lock starts ahead of it on that tick (the

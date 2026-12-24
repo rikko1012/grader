@@ -554,8 +554,9 @@ def test_every_module_constant_the_hashed_code_reads_is_hashed():
 # ------------------------------------------------------------------- review: shown / shown_cf rows edited in place
 def test_an_in_place_edit_of_a_shown_chance_or_fallback_mark_is_seen(season, monkeypatch):
     """shown / shown_cf have no update trigger (only shown_as does): an in-place UPDATE keeps the rowid triple, the
-    content check sees it."""
+    content check sees it (the full one: jobs-1223 looks at new rows only between two of them, 6 h at most)."""
     import sqlite3
+    monkeypatch.setenv("SPORTS_RESULTS_FPS_NEW", "0")
     _same(monkeypatch)
     c = sqlite3.connect(str(shown.path()))
     c.execute("UPDATE shown SET p_over = p_over - 0.05, p_under = p_under + 0.05 WHERE rowid = (SELECT MIN(rowid) "
