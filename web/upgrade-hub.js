@@ -2433,6 +2433,7 @@ export function mount(C) {
   function firstSum(pick,count){let n=0;for(const s of visibleSports()){const p=firstOf(s),v=p?pick(p.f.counts,s):count(s);if(!Number.isInteger(v))return null;n+=v;}return n;}
   function plainView(){
     if(!prefsDone)return false;                              /* the member's own apps, order and sort are not known yet */
+    if(window.AppPlace?.later)return false;                  /* the app was left on a later page of the board (app-like.js) */
     if(V3UI()&&!H.research)return false;                     /* the board's own look is still on its way: rows are never drawn without it */
     const a=H.research?.apps?.()||H.pendingResearchApps||{};
     return !NEXT&&!H.sortChosen&&H.sort===DEFAULT_SORT&&H.sortDir===sortDirOf(DEFAULT_SORT)&&H.book==='all'&&!H.q&&H.page===0&&H.view==='list'&&
@@ -6191,7 +6192,7 @@ export function mount(C) {
   }
   const welcome=takeWelcome();
   /* applike-1223: the board's page, for app-like.js. go() answers whether the board has that page yet; a board that is still filling stays where it is */
-  if(window.AppPlace)Object.assign(window.AppPlace,{page:()=>H.page,go(n){const was=H.page;if(n===was)return true;H.page=n;paintBoard();if(H.page===n)return true;H.page=was;paintBoard();return false;}});
+  if(window.AppPlace)Object.assign(window.AppPlace,{page:()=>H.page,early:onFirst,go(n){const was=H.page;if(n===was)return true;H.page=n;paintBoard();if(H.page===n)return true;H.page=was;paintBoard();return false;}});
   function mountResearch(late=false){
     if(H.research||!V3UI()||!window.ScoutResearch)return;
     try{
