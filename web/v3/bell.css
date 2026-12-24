@@ -112,7 +112,8 @@ html[data-ui-v3] .sc-video button{position:absolute;top:8px;right:8px;width:44px
 @media (prefers-reduced-motion:reduce){html[data-ui-v3] .sc-bell__box,html[data-ui-v3] .sc-help{transition:none}}
 /* Alerts page 1-tap switches (sports.md #10) */
 html[data-ui-v3] #u-hub #hub-alerts-body .sc-alert-sw{margin:0 0 18px;padding:14px 16px;background:var(--sc-s1);border-radius:var(--sc-r-xl);box-shadow:var(--sc-ring)}
-html[data-ui-v3] #u-hub #hub-alerts-body .sc-alert-sw h3{margin:0 0 10px;font:600 15px/1.25 var(--sc-font);color:var(--sc-text)}
+html[data-ui-v3] #u-hub #hub-alerts-body .sc-alert-sw p{margin:0 0 12px;color:var(--sc-muted);font:400 13px/1.45 var(--sc-font)}
+html[data-ui-v3] #u-hub #hub-alerts-body .sc-alert-sw h3{margin:0 0 4px;font:600 15px/1.25 var(--sc-font);color:var(--sc-text)}
 html[data-ui-v3] #u-hub #hub-alerts-body .sc-alert-sw-list{display:grid}
 html[data-ui-v3] #u-hub #hub-alerts-body .sc-alert-sw-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 0;border-top:1px solid var(--sc-hair);min-height:48px}
 html[data-ui-v3] #u-hub #hub-alerts-body .sc-alert-sw-row:first-child{border-top:0;padding-top:2px}

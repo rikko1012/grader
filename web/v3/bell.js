@@ -392,7 +392,7 @@
     ['moved', 'Tracked pick line moved', 'When the line moves on one of your open tracked picks'],
     ['view', 'Saved view match', 'When a saved filter view matches a new or updated offer'],
     ['settled', 'Tracked pick settled', 'When a pick you tracked finishes and settles'],
-    ['potd', 'Pick of the Day', 'When the daily frozen pick is posted'],
+    ['potd', 'Pick of the Day', 'When the day’s pick is posted'],
     ['drop', 'New board drops', 'When PrizePicks or Underdog posts a fresh batch of lines']
   ];
   function candidates() { return potdItems().concat(settledItems(), movedItems(), dropItems(), S.items); }
@@ -600,7 +600,7 @@
     if (!box) {
       box = D.createElement('section');
       box.className = 'sc-alert-sw';
-      box.setAttribute('aria-label', 'Alert switches');
+      box.setAttribute('aria-label', 'Show in the bell');
       box.addEventListener('click', function (e) {
         var sw = e.target.closest('button[data-alert-kind]');
         if (!sw) return;
@@ -614,7 +614,7 @@
       });
       host.insertBefore(box, host.firstChild);
     }
-    var html = '<h3>Notification switches</h3><div class="sc-alert-sw-list">' +
+    var html = '<h3>Show in the bell</h3><p>On this device. Your picks, stars and saved views stay as they are.</p><div class="sc-alert-sw-list">' +
       ALERT_KINDS.map(function (row) {
         var on = !(S.mute && S.mute[row[0]]);
         return '<div class="sc-alert-sw-row"><div><b>' + esc(row[1]) + '</b><small>' + esc(row[2]) + '</small></div>' +
