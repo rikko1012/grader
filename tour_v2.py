@@ -4,7 +4,8 @@ an opening screen, the way in for people who have a membership already, the same
 One page, one request: the fonts, the logos and the first face travel inside it (scripts/build_tour_assets.py), so the first picture
 on screen is the finished one. The other faces are one strip that loads after it. Only published facts are used:
 - the archived rows, example and saved slips of web/v3/landing-multi3.json, read from the board on iphone_welcome.VERSION
-- web/tour/day.json: the same morning's two other examples, the counts of its boards, the replacement and one more saved slip
+- web/tour/day.json: the same morning's two other examples, the counts of its boards, the replacement and one more saved slip; and the
+  other sports' boards with the day they were read (boards). The board step shows every sport there is a saved board of, each with its day
 - the sports and apps that are switched on now (iphone_welcome.catalog)
 - the store's rating (seo.WHOP_RATING), the approved quotes (start_v2.QUOTES) and the plans on sale (plans.py)
 - Genie's answers, made by the member app's own engine (workspace_genie) from the archived example
@@ -74,6 +75,11 @@ def app_on() -> bool:
     return os.environ.get("SCOUT_APP_TOUR", "1") != "0"
 
 
+def more_boards() -> bool:
+    """The board step's sports beside NFL, NBA and CS2 (day.json "boards"). SCOUT_TOUR_SPORTS=0 leaves the three of Dec 17."""
+    return os.environ.get("SCOUT_TOUR_SPORTS", "1") != "0"
+
+
 @lru_cache(maxsize=1)
 def _has_pay() -> bool:
     return importlib.util.find_spec("pay") is not None
@@ -121,7 +127,7 @@ def _keep(row, keys):
 
 def _prop(row, approved, last=0):
     """One archived prop: what the member's row says, every app's own line, and with last=10 its latest values against the line."""
-    out = _keep(row, "sport name team opp role stat per app proj")
+    out = _keep(row, "sport name team opp role stat per app proj only less")
     out["lines"] = [_keep(r, "app line side p g from") for r in row["lines"] if r["app"] in approved]
     out["hist"] = {k: _keep(t, "n over under") for k, t in row.get("hist", {}).items()}
     if last and row.get("games"):
@@ -136,6 +142,7 @@ def _board(source, day, sports, approved):
     """The saved board rows, best chance first. The replacement pick is on it too, as it was that morning."""
     rows = [r for sp in ("nfl", "nba", "cs2") if sp in sports for r in source["sets"][sp]["rows"]]
     rows += [day["swap"]] if day["swap"]["sport"] in sports else []
+    rows += [r for sp, b in day.get("boards", {}).items() if sp in sports for r in b["rows"]]
     mine = {id(r): next((x for x in r["lines"] if x["app"] == r["app"] and x.get("g") and x["app"] in approved), None) for r in rows}
     return [_prop(r, approved) for r in sorted((r for r in rows if mine[id(r)]), key=lambda r: -mine[id(r)]["p"])]
 
@@ -201,11 +208,14 @@ def _uri(data: bytes, kind: str) -> str:
 
 @lru_cache(maxsize=8)
 def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, app: bool, account, pay: bool, apple: bool = False,
-            restore: bool = False) -> bytes:
+            restore: bool = False, more: bool = True) -> bytes:
     source, files = json.loads(public), dict(files)
     day, approved = json.loads(files["tour/day.json"]), {a[0] for a in apps}
     if iphone_welcome.VERSION not in source["about"] or iphone_welcome.VERSION not in day["about"]:
         raise ValueError("the tour's examples must be checked against their own date")
+    if not more:
+        day.pop("boards", None)
+    boards = {**{sp: {"counts": c, "date": iphone_welcome.VERSION} for sp, c in day["counts"].items()}, **day.get("boards", {})}
     first = iphone_welcome.example(source, "nfl", approved)
     props = {"nfl": _prop(first, approved, 10), "nba": _prop(day["nba"], approved, 10), "cs2": _prop(day["cs2"], approved)}
     data = {
@@ -216,7 +226,8 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
         "props": {sp: p for sp, p in props.items() if p and sp in sports},
         "swap": _prop(day["swap"], approved) if day["swap"]["sport"] in sports else None,
         "board": (board := _board(source, day, sports, approved)),
-        "counts": {sp: c for sp, c in day["counts"].items() if sp in sports},
+        "counts": {sp: b["counts"] for sp, b in boards.items() if sp in sports},
+        "days": {sp: b["date"] for sp, b in boards.items() if sp in sports},           # the US day each board was read on
         "modes": _modes(source, day, sports, approved),
         "genie": _genie(first) if "nfl" in sports else [],
         "store": list(seo.WHOP_RATING) if seo.WHOP_RATING else [],
@@ -277,7 +288,7 @@ def _build(web_file, app: bool, account=False) -> bytes:
     files = tuple((n, web_file(n)) for n in (*names, *(v[0] for v in INLINE.values())))
     face = web_file("iphone/" + iphone_welcome._PORTRAITS[("nfl", "LAC", "Ladd McConkey")])
     args = (sports, apps, files, web_file("v3/landing-multi3.json"), face, json.dumps(_plans_payload(), separators=(",", ":")),
-            app, account, app and pay_on(), app and apple_on(account), app and restore_on())
+            app, account, app and pay_on(), app and apple_on(account), app and restore_on(), more_boards())
     with _LOCK:                                             # a crowd at a cold start waits for one build; after that this is a lookup
         if _FAILED.get(args, 0) > time.monotonic():         # and one that failed is not tried again by every visitor
             raise ValueError("the tour could not be built from these files a moment ago")

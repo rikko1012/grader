@@ -79,12 +79,41 @@ def test_saved_slips_never_hold_a_lean_a_player_twice_or_one_game_twice(env):
     assert swap["name"] not in {p["name"] for p in data["props"].values()}
 
 
+NEW = {"nhl", "soccer", "cfb", "dota"}                       # saved on Dec 23, beside NFL, NBA and CS2 of Dec 17
+
+
+def test_the_board_step_has_every_sport_with_a_saved_board(monkeypatch):
+    """Owner, Dec 23: "why is only 3 sports shown here". A sport has a chip, a count and a day only with real saved rows behind it."""
+    import server
+    from PIL import Image
+    data, day = _data(tour_v2.page(server).decode("utf-8")), json.loads(server.web_file("tour/day.json"))
+    assert set(data["counts"]) == set(data["days"]) == {"nfl", "nba", "cs2"} | NEW == {r["sport"] for r in data["board"]}
+    assert {data["days"][s] for s in ("nfl", "nba", "cs2")} == {"2026-12-17"} and {data["days"][s] for s in NEW} == {"2026-12-23"}
+    assert sum(c["graded"] for c in data["counts"].values()) == 1219 + 1505 + 959 + 1844 + 93
+    for sport in NEW:
+        saved, rows = day["boards"][sport], [r for r in data["board"] if r["sport"] == sport]
+        assert data["counts"][sport] == saved["counts"] and 0 < saved["counts"]["graded"] <= saved["counts"]["lines"]
+        assert len(rows) == len(saved["rows"]) == 6 and len({r["name"] for r in rows}) == 6
+        mine = [next(l for l in r["lines"] if l["app"] == r["app"]) for r in rows]
+        assert {l["side"] for l in mine} == {"over", "under"} and {"Lean", "D"} < {l["g"] for l in mine} and any(l["g"][0] == "A" for l in mine)
+        for r, l in zip(rows, mine):
+            assert r["app"] in ("prizepicks", "underdog") and 0 < l["p"] < 100 and r["proj"] > 0, r["name"]
+            assert (l["p"] < 50) == (l["g"] == "D") and (l["g"] != "D" or r["only"]), r["name"]     # a D stands on the one side the app offers
+            assert all(0 <= h[l["side"]] <= h["n"] for h in r["hist"].values()) and r["hist"]["l10"]["n"] == 10, r["name"]
+            assert f"{sport}:{r['name']}" in day["faces"], r["name"]
+    with Image.open(server.WEB / "iphone" / day["strip"]) as strip:
+        assert strip.size == (112 * len(day["faces"]), 112) and day["strip"] in iphone_welcome.ASSETS
+    monkeypatch.setenv("SCOUT_TOUR_SPORTS", "0")            # the switch: the three sports of before
+    old = _data(tour_v2.page(server).decode("utf-8"))
+    assert set(old["counts"]) == {"nfl", "nba", "cs2"} and not NEW & {r["sport"] for r in old["board"]}
+
+
 def test_a_sport_or_app_that_is_off_leaves_the_tour(monkeypatch):
     import server
     monkeypatch.setattr(iphone_welcome, "catalog", lambda: (("nba", "cs2", "nhl"), tuple((*a, "app") for a in APPS if a[0] != "fanduel")))
     data = _data(tour_v2.page(server).decode("utf-8"))
     assert set(data["props"]) == {"nba", "cs2"} and data["genie"] == []
-    assert {r["sport"] for r in data["board"]} <= {"nba", "cs2"} and set(data["counts"]) <= {"nba", "cs2"}
+    assert {r["sport"] for r in data["board"]} == set(data["counts"]) == set(data["days"]) == {"nba", "cs2", "nhl"}
     assert "fanduel" not in json.dumps(data["props"])
 
 
@@ -180,9 +209,9 @@ def test_whole_way_from_the_first_call_to_the_checkout(browser, env):
         _fits(p)
 
         _next(p)                                            # the board
-        assert "You called 3 lines." in text("h1") and "1,219 were graded." in text("h1")
-        assert p.locator("#slip .row").count() >= 15
-        p.locator("#slip .rmain").nth(1).tap()
+        assert "You called 3 lines." in text("h1") and "5,620 were graded." in text("h1") and "Seven sports on real boards." in text("#head p")
+        assert p.locator("#slip .row").count() >= 40
+        p.locator("#slip .row", has_text="Jayson Kent").locator(".rmain").tap()
         assert "8 of the last 10" in text("#slip .row.open .said") and p.locator("#slip .row.open .apps span").count() == 2
         p.locator("[data-act='sport'][data-id='nba']").tap()
         assert 5 <= p.locator("#slip .row").count() < 15
@@ -197,6 +226,63 @@ def test_whole_way_from_the_first_call_to_the_checkout(browser, env):
         assert "$249.99" in cta.inner_text() and cta.get_attribute("href").startswith("/pay?plan=yearly")
         assert p.locator(".stop[aria-checked='true']").count() == 1 and "Whop" in text("#dock .fine")
         _fits(p)
+    finally:
+        ctx.close()
+    assert not errors, errors
+
+
+BOARD = {"step": 3, "calls": {"nfl": "under", "nba": "over", "cs2": "over"}, "app": "", "k": 5, "mode": "", "sport": "all", "plan": "", "door": 0,
+         "in": False, "out": ""}
+LOOK = """() => { const W = innerWidth, bad = [], top = s => Math.round(document.querySelector(s).getBoundingClientRect().top);
+  if (document.documentElement.scrollWidth > W || scrollY) bad.push('the page scrolls');
+  for (const e of document.querySelectorAll('.sports .chip')) { const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    if (x > 5 && x < W - 5) for (const at of [y - 21.8, y + 21.8]) if (document.elementFromPoint(x, at) !== e) bad.push('small: ' + e.textContent); }
+  for (const e of document.querySelectorAll('#slip .rn b, #slip .rn small')) if (e.scrollWidth > e.clientWidth + 1) bad.push('cut: ' + e.textContent);
+  const box = s => document.querySelector(s).getBoundingClientRect();
+  if (box('#when').right > box('#top nav').left || box('#when').left < box('#top .left').right) bad.push('the day lies on a button');
+  return {bad, at: ['#head', '.sports', '#slip .panel', '#dock'].map(top)}; }"""
+
+
+@pytest.mark.parametrize("path,size", [("/tour", (402, 778)), ("/tour", (320, 568)), ("/tour", (1280, 800)), ("app", (402, 778)), ("app", (402, 700)), ("app", (320, 568))])
+def test_each_sport_shows_its_own_rows_and_day_and_nothing_jumps(browser, env, monkeypatch, path, size):
+    ctx = browser.new_context(viewport={"width": size[0], "height": size[1]}, is_mobile=size[0] < 900, has_touch=True, reduced_motion="reduce")
+    ctx.set_default_timeout(8000)
+    ctx.add_init_script("if (!history.state) history.replaceState({pgTour: %s}, '')" % json.dumps(BOARD))
+    p, errors = ctx.new_page(), []
+    p.on("pageerror", lambda e: errors.append(str(e)))
+    if path == "app":                                       # the same step inside the iPhone app's page
+        import server
+        html = tour_v2.app_page(server.web_file).decode("utf-8")
+        ctx.route("**/tour", lambda r: r.fulfill(status=200, content_type="text/html; charset=utf-8", body=html))
+    try:
+        p.goto(env.base + "/tour")
+        p.wait_for_selector("#tour[data-scene='3'] .sports .chip")
+        data = json.loads(p.locator("#pg-tour-data").text_content())
+        ids = p.locator(".sports .chip").evaluate_all("l => l.map(e => e.dataset.id)")
+        assert ids == ["all", *data["counts"]] and set(ids) == {"all", "nfl", "nba", "cs2"} | NEW
+        first = p.evaluate(LOOK)["at"]
+        for sport in [*ids[1:], "all"]:
+            p.locator(f".sports [data-id='{sport}']").click()
+            want = "Dec 17 and 23" if sport == "all" else "Dec 23" if sport in NEW else "Dec 17"
+            assert p.locator(".knob").text_content() == want and p.locator("#when").text_content() == want + " replay"
+            assert p.locator("#slip .row").count() == sum(sport in ("all", r["sport"]) for r in data["board"]) > 0
+            look = p.evaluate(LOOK)
+            assert look == {"bad": [], "at": first}, sport
+            chip = p.locator(f".sports [data-id='{sport}']").bounding_box()
+            assert chip["x"] >= 0 and chip["x"] + chip["width"] <= size[0] and p.locator("#slip .panel").inner_text().count("NaN") == 0
+        assert "Tennis" in p.locator(".none").text_content() and "Soccer" not in p.locator(".none").text_content()
+        p.locator(".sports [data-id='cfb']").click()
+        p.locator("#slip .row", has_text="Devon Dampier").locator(".rmain").click()
+        assert p.locator(".row.open .said").inner_text() == "Projection 2.4 · Over in 9 of the last 10. This side pays less, so the letter is lower."
+        p.locator("#slip .row", has_text="Byrum Brown").locator(".rmain").click()
+        assert "Underdog has only the Over here." in p.locator(".row.open .said").inner_text()
+        p.reload()                                          # the chosen sport is still there, its chip in sight
+        p.wait_for_selector(".sports [data-id='cfb'][aria-pressed='true']")
+        chip = p.locator(".sports [data-id='cfb']").bounding_box()
+        assert p.locator(".knob").text_content() == "Dec 23" and chip["x"] >= 0 and chip["x"] + chip["width"] <= size[0]
+        p.locator("#dock .cta").click()
+        p.wait_for_selector("#tour[data-scene='4']")
+        assert "That was a replay." in p.locator("h1").inner_text() and p.locator("#when").text_content() == "Dec 17 replay"
     finally:
         ctx.close()
     assert not errors, errors
