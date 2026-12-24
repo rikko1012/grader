@@ -380,7 +380,7 @@
     /* 4. pages: each comes back where it was left */
     var PAGE = /^hub-[a-z]+-section$/, at = page(), left = {}, noted = '', bringing = null, since = 0;
     /* applike-1223: Slips keeps its tab in the app, so each of its tabs has a place of its own */
-    function slot(id) { var t = V.place && id === 'hub-studio-section' && $(id).querySelector('.h-studio-tabs [aria-selected="true"]'); return t ? id + '|' + t.getAttribute('data-id') : id; }
+    function slot(id) { var t = center.__stay && id === 'hub-studio-section' && $(id).querySelector('.h-studio-tabs [aria-selected="true"]'); return t ? id + '|' + t.getAttribute('data-id') : id; }
     function page() { for (var n = center.firstElementChild; n; n = n.nextElementSibling) if (PAGE.test(n.id) && !n.hidden) return n.id; return ''; }
     /* measured from the page's own top: what stands above it (the Edge strip, the title) differs from page to page */
     function keep() {
@@ -580,7 +580,7 @@
   on(W, 'click', function (e) {
     if (pressShut(e) || !card) return;
     card.keep();
-    if (V.place && up(e.target, '[data-hub="studio-tab"]')) card.slip();
+    if (up(e.target, '[data-hub="studio-tab"]')) card.slip();
     if (!e.isTrusted || e.defaultPrevented || card.back(e)) return;
     var a = up(e.target, '.sc-v3-tabs [data-v3-nav]');
     if (a) { card.tab(e, a); return; }
