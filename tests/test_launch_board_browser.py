@@ -193,7 +193,7 @@ def test_a_touch_ends_the_landing(phone, nba):
     p.wait_for_selector("#hub-studio-body .u-leg", timeout=20000)
     p.evaluate("(() => { window.dispatchEvent(new Event('touchstart')); document.getElementById('hub-center').scrollTop = 300; })()")
     p.wait_for_timeout(1200)
-    assert abs(p.evaluate("document.getElementById('hub-center').scrollTop") - 300) <= 2
+    assert p.evaluate("document.getElementById('hub-center').scrollTop") >= 260                        # rows above may still take their height; it is not pulled back to the top
 
 
 def test_the_sync_line_and_its_dot_tell_the_truth(phone, nba):
@@ -210,6 +210,7 @@ def test_the_sync_line_and_its_dot_tell_the_truth(phone, nba):
     p.context.set_offline(False)
     p.wait_for_function("document.getElementById('hub-studio-sync').textContent.startsWith('Saved to your account')", timeout=5000)
     assert p.evaluate(DOT) == good
+    p.wait_for_selector("#hub-studio-body [data-u=leg-x]")
     p.route("**/api/upgrade/state", lambda r: r.fulfill(status=503, body="{}", content_type="application/json"))
     p.evaluate("document.querySelector('#hub-studio-body [data-u=leg-x]').click()")
     p.wait_for_function("document.getElementById('hub-studio-sync').textContent.startsWith('Sync failed')", timeout=15000)
@@ -388,3 +389,51 @@ def test_without_the_mark_an_empty_sport_goes_to_all(phone, env, monkeypatch):
     p = phone("/#/board?sport=lol", wait=ROW, setup=no_lines("lol"))
     p.wait_for_function(f"({LIT}) === 'all'", timeout=20000)
     assert "sport=lol" not in p.url
+
+
+# ------------------------------------------------------------------------------------------------ 2.7: small words, contrast, tap areas
+@pytest.mark.parametrize("label,scope,want", [
+    ("Kills on Maps 1+2", "maps1_2", "Kills"), ("MAPS 1-2 Kills", "maps1_2", "Kills"), ("MAP 1 Kills", "map1", "Kills"), ("Kills on Maps 1+2+3", "maps1_3", "Kills"),
+    ("First Bloods in Map 1", "map1", "First Bloods"), ("Kills on Maps 1+2", "map1", "Kills on Maps 1+2"), ("Headshots", "maps1_2", "Headshots"), ("MAPS 1-2 Kills (Combo)", "maps1_2", "Kills (Combo)")])
+def test_an_esports_stat_reads_without_its_maps(monkeypatch, label, scope, want):
+    import workspace_newsports as ns
+    o = {"sport": "valorant", "stat": "kills", "label": label, "scope": scope, "role": "Gamer", "match": "FUT @ EF", "team": "EF", "opponent": "FUT"}
+    assert (ns._stat_label(o), ns._role(o), ns._event_label(o)) == (want, "", "FUT vs EF")
+    assert ns._role({**o, "role": "Duelist"}) == "Duelist" and o["stat"] == "kills"
+    other = {**o, "sport": "mlb", "role": "G"}                                                             # the other sports keep the feed's words
+    assert (ns._stat_label(other), ns._role(other), ns._event_label(other)) == (label, "G", "FUT @ EF")
+    monkeypatch.setenv("SCOUT_ESPORTS_WORDS", "0")
+    assert (ns._stat_label(o), ns._role(o), ns._event_label(o)) == (label, "Gamer", "FUT @ EF")
+
+
+CONTRAST = """s => { const rgb = c => c.match(/[\\d.]+/g).map(Number), lum = c => { const [r, g, b] = c.map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+  return [...document.querySelectorAll(s)].filter(e => e.getClientRects().length).map(e => { let bg = [255, 255, 255];
+    for (let x = e; x; x = x.parentElement) { const c = rgb(getComputedStyle(x).backgroundColor); if (c.length === 3 || c[3] > .99) { bg = c.slice(0, 3); break; } }
+    const a = lum(rgb(getComputedStyle(e).color).slice(0, 3)), b = lum(bg); return (Math.max(a, b) + .05) / (Math.min(a, b) + .05); }); }"""
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_counts_and_the_x_of_a_filter_are_read_easily(phone, nba, theme):
+    p = phone("/#/board?sport=all", theme=theme)
+    p.wait_for_function("document.querySelector('#hub-sports>button>span:not(.h-n-wait)')", timeout=20000)
+    counts = p.evaluate(CONTRAST, "#hub-sports>button>span:not(.h-n-wait)")
+    p.evaluate("(() => { const s = document.getElementById('hub-side'); s.value = 'over'; s.dispatchEvent(new Event('change', {bubbles: true})); })()")
+    p.wait_for_selector("#hub-chips .h-chip b")
+    x = p.evaluate(CONTRAST, "#hub-chips .h-chip b")
+    assert counts and x and min(counts) >= 4.5 and min(x) >= 4.5, (counts, x)
+
+
+@pytest.mark.parametrize("w,h", [(402, 778), (390, 763), (320, 568)])
+def test_the_heads_five_controls_answer_just_outside_their_drawing(phone, nba, w, h):
+    p = phone("/#/board?sport=nba", size={"width": w, "height": h})
+    p.wait_for_selector("#hub-board-section .rx-book-list:not([hidden])")
+    got = p.evaluate("""() => { const all = ['.rx-sport-list', '#hub-board-section>.rx-book-list', '.rx-actions>[data-rx=use-view]', '.pg-board-tools', '.rx-actions>[data-rx=filters]'].map(s => document.querySelector(s));
+      return all.map(e => { const r = e.getBoundingClientRect(), x = r.left + r.width / 2, hit = (a, b) => e.contains(document.elementFromPoint(a, b));
+        return {name: e.dataset.rx || e.className, tall: r.height, box: [r.left, r.top, r.right, r.bottom].join(), above: hit(x, r.top - 5), below: hit(x, r.bottom + 5), own: [[r.left + 1, r.top + r.height / 2], [r.right - 1, r.top + r.height / 2], [x, r.top + 1], [x, r.bottom - 1]].filter(q => !hit(...q)).map(q => { const o = document.elementFromPoint(...q); return q + ' ' + (o && (o.dataset.rx || o.className)); }).join()}; }); }""")
+    assert len(got) == 5 and all(g["above"] and g["below"] and not g["own"] and g["tall"] <= 36 for g in got), json.dumps(got)
+
+
+def test_two_apps_are_apps_and_a_team_has_one_name(phone, env):
+    p = phone("/#/board?sport=nba")
+    said = p.evaluate("[...document.querySelectorAll('#hub-rows .pc-books strong')].map(e => e.textContent)")
+    assert any(t.startswith("2 apps") for t in said) and not any(t.startswith("2 books") for t in said), said

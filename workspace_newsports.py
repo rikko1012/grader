@@ -339,12 +339,41 @@ def _pair(o):
     return (team, opp) if all(isinstance(v, str) and v.strip() for v in (team, opp)) and team != opp else None
 
 
+# launch 2.7 (SCOUT_ESPORTS_WORDS=0 = the feed's words): the two newer esports read like CS2, LoL and Dota 2. Words only: a line keeps its
+# stat, its scope and its ids, and a receipt finds its line by those.
+_ROLE_NONE = frozenset({"g", "gamer", "player"})
+_ON_MAPS = re.compile(r"^(?:(?P<lead>maps?\s*\d(?:\s*[-+&]\s*\d)*)\s+)?(?P<stat>.*?\S)(?:\s+(?:on|in)\s+(?P<tail>maps?\s*\d(?:\s*[-+&]\s*\d)*))?$", re.IGNORECASE)
+
+
+def _own_words(o):
+    return o.get("sport") in ESPORTS and os.environ.get("SCOUT_ESPORTS_WORDS", "1").strip() != "0"
+
+
+def _role(o):
+    """The feed calls every esports player "Gamer" or "G": that is no role."""
+    role = str(o.get("role") or "")
+    return "" if _own_words(o) and role.strip().lower() in _ROLE_NONE else role
+
+
+def _stat_label(o):
+    """"Kills on Maps 1+2" and "MAPS 1-2 Kills" of a Maps 1-2 line -> "Kills" (the period stands beside it). A label that names other
+    maps than the line's own scope stays as it is."""
+    label = o.get("label") or o["stat"].replace("_", " ").title()
+    if not _own_words(o):
+        return label
+    m, own = _ON_MAPS.fullmatch(label.strip()), re.findall(r"\d", str(o.get("scope") or ""))
+    said = [re.findall(r"\d", v) for v in (m["lead"], m["tail"]) if v] if m else []
+    if not said or any((v[0], v[-1]) != (own[0], own[-1]) for v in said if own) or not own:
+        return label
+    return m["stat"]
+
+
 def _event_label(o):
     """One label per match whichever team's row is read: the feed's matchup text when it names both sides, else the two teams
     in a fixed (alphabetical) order. Display only."""
     match = o.get("match")
     if isinstance(match, str) and _MATCHUP.search(match):
-        return match
+        return re.sub(r"\s@\s", " vs ", match) if _own_words(o) else match
     pair = _pair(o)
     if pair:
         return " vs ".join(sorted(pair, key=str.casefold))
@@ -384,7 +413,7 @@ def _bare_record(row, sport):
     / "Stat not graded" / "Line not graded". Point-only research cannot supply a chance, letter, stake or slip."""
     o, link = row["offer"], row.get("link") or {}
     eid, pid = link.get("event_id") or o["event_id"], link.get("player_id") or o["player_id"]   # a joined row's ids where bound
-    stat_label = o.get("label") or o["stat"].replace("_", " ").title()
+    stat_label = _stat_label(o)
     reason, short = remote.no_forecast(NO_FORECAST[row["no_forecast"]], stat_label)
     if row["no_forecast"] == "no_forecast":
         reason = {
@@ -417,7 +446,7 @@ def _bare_record(row, sport):
                       "competition": LABEL[sport], "competition_label": LABEL[sport], "best_of": None,
                       "start_utc": o["start"], "lock_utc": row.get("source_lock") or o["start"], "status": "scheduled"},
             "player": {"id": pid, "key": pid, "name": o.get("player") or "",
-                       "team": o.get("team") or "", "opponent": o.get("opponent") or "", "role": o.get("role") or ""},
+                       "team": o.get("team") or "", "opponent": o.get("opponent") or "", "role": _role(o)},
             "market": {"stat": o["stat"], "stat_label": stat_label, "period": o["scope"], "period_label": period_label(o["scope"]),
                        "line_type": "standard"},
             "offer": {"platform": o["platform"], "platform_label": remote.LABEL.get(o["platform"], o["platform"]),
@@ -645,8 +674,8 @@ def _record(row, sport, shared=None):
                      "competition": LABEL[sport], "competition_label": LABEL[sport], "best_of": None,
                      "start_utc": o["start"], "lock_utc": row.get("source_lock") or o["start"], "status": "scheduled"},
            "player": {"id": ident["player_id"], "key": ident["player_id"], "name": o.get("player") or "",
-                      "team": o.get("team") or "", "opponent": o.get("opponent") or "", "role": o.get("role") or ""},
-           "market": {"stat": o["stat"], "stat_label": o.get("label") or o["stat"].replace("_", " ").title(),
+                      "team": o.get("team") or "", "opponent": o.get("opponent") or "", "role": _role(o)},
+           "market": {"stat": o["stat"], "stat_label": _stat_label(o),
                       "period": o["scope"], "period_label": period_label(o["scope"]), "line_type": "standard"},
            "offer": {"platform": o["platform"], "platform_label": remote.LABEL.get(o["platform"], o["platform"]),
                      "offer_id": row["row_id"], "revision": o["revision"], "revision_kind": "exact", "line": o["line"],

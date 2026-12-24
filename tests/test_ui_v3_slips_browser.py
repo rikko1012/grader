@@ -71,7 +71,8 @@ def test_v3_slip_studio_my_slip_auto_build_and_tracked(browser, env, monkeypatch
         assert p.locator('.sb-build > details summary').inner_text() == 'How lineups are built'
         cards = p.locator('#hub-generated .h-generated-card')
         assert cards.count() >= 1 and p.locator('#hub-generated .h-batch-head h2').inner_text().endswith('separate slips')
-        market_detail = p.locator('#hub-generated details').filter(has_text='Available markets used for ranking')
+        p.locator('#hub-generated .h-batch-about > summary').click()                            # launch 2.11: what explains a batch is behind one line
+        market_detail = p.locator('#hub-generated details details').filter(has_text='Available markets used for ranking')
         market_detail.locator('summary').click()
         assert 'eligible props' in market_detail.inner_text()
         no_h_scroll(p)

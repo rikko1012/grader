@@ -1244,3 +1244,6 @@ html[data-ui-v3] #u-hub #hub-studio-section .h-batch-about[open]{margin-bottom:1
 /* launch 2.2: a message in the list's place keeps the cards' side margin */
 @media (max-width:1100px){html[data-ui-v3][data-pg-cards] #u-hub #hub-board-section .h-table-wrap>#hub-empty:not(.sc-bd-loading){margin:8px 10px 0!important}}
 html[data-ui-v3] #u-hub #hub-board-section #hub-empty button[aria-disabled=true]{opacity:.6}
+/* launch 2.7: light: the counts in the sport row and the x of a filter chip are read, not guessed */
+html[data-ui-v3] #u-hub #hub-chips .h-chip b{color:var(--sc-muted)}
+html[data-ui-v3][data-theme=light] #u-hub #hub-sports>button span:not(.h-n-wait){color:var(--sc-muted)!important}

@@ -1508,6 +1508,9 @@ export function mount(C) {
   }
   // Member app order is local to research and never filters model/pricing inputs.
   function myBooks(rows,r){return H.research?.ordered(rows,r)||rows;}
+  /* launch 2.7: "2 apps" where only pick'em apps are counted, "books" as soon as a sportsbook or an exchange is among them */
+  const APP_IDS=new Set([...PICKEM,'sleeper','dabble','splash','epick','hotstreak','betr','parlayplay']);
+  const placeCount=(n,ids)=>{const s=new Set(ids);return `${n} ${n===s.size&&[...s].every(id=>APP_IDS.has(String(id).split(':').pop().toLowerCase()))?'apps':'books'}`;};
   function compareCell(r) {
     if(r.exchange_only)return '<button class="h-compare" data-hub="books" data-id="'+esc(key(r))+'"><b>Quote</b><small>View details</small></button>';
     const all=myBooks(C.siblings(r),r), others=all.filter(x=>key(x)!==key(r));
@@ -1515,7 +1518,7 @@ export function mount(C) {
     let main, sub, full;
     if(!others.length) { const only=otherAppLists(r)?'':' only'; main=`${BOOK_SHORT[r.offer.platform]||r.offer.platform_label}${only}`; sub=priceSummary(r); full=`${r.offer.platform_label}${only} · ${sub}`; }
     else {
-      main=lines.length>1?`${lines.length} lines`:`${books.size} books`;
+      main=lines.length>1?`${lines.length} lines`:placeCount(books.size,books);
       sub=lines.length>1?`${lines[0]}–${lines[lines.length-1]}`:`at ${lines[0]}`;
       full=`${main} · ${sub} · `+others.map(x=>`${x.offer.platform_label} ${x.offer.line}${x.market.line_type!=='standard'?' '+C.lineLabel(x):''}`).join(' · ');
     }
@@ -1523,13 +1526,13 @@ export function mount(C) {
        which they contain (lowest line for the Over, highest for the Under); the count names every book that lists the prop */
     const b=bestOf(r);
     if(b&&(b.over||b.under)){
-      if(b.n>books.size)main=`${b.n} books`;
+      if(b.n>books.size)main=placeCount(b.n,(b.bk||[]).map(x=>x[2]));
       const best=['over','under'].filter(sd=>b[sd]), y=R.me?.features?.card_lines===true&&b[r.scout.side], up=y&&(r.scout.side==='over'?y.line<r.offer.line:y.line>r.offer.line);   /* bl-1222: another book's easier line for Grader's side, printed on a phone too */
       full=best.map(sd=>bestSay(b[sd],sd)).join(' · ')+' · '+full;
       return `<button class="h-compare h-compare-best${different(r)?' differ':''}" data-hub="books" data-id="${esc(key(r))}" title="${esc(full)}" aria-label="Compare books and lines for ${esc(r.player.name)}: ${esc(full)}"><b${up?` data-better="${esc(y.label+' '+y.line)}"`:''}>${esc(main)}</b>${best.map(sd=>`<small class="h-best h-best-${sd}">${esc(bestText(b[sd],sd))}</small>`).join('')}</button>`;
     }
     const every=R.me?.features?.card_lines===true?Math.max(b?.n||0,r.extra?.books||0):0;   /* one count on the row, the card and its Lines block */
-    if(every>books.size){main=`${every} books`;full=`${main} · ${full}`;}
+    if(every>books.size){main=placeCount(every,(b?.bk||[]).map(x=>x[2]));full=`${main} · ${full}`;}
     return `<button class="h-compare${different(r)?' differ':''}" data-hub="books" data-id="${esc(key(r))}" title="${esc(full)}" aria-label="Compare books and lines for ${esc(r.player.name)}: ${esc(full)}"><b>${esc(main)}</b><small>${esc(sub)}</small></button>`;
   }
   /* owner 2026-11-08 ("i dont see players roles"): the row's second line opens with the player's role, the same text as the card's
@@ -1676,7 +1679,7 @@ export function mount(C) {
         `${opp} allow ${a.rate.toFixed(1)} ${r.market.stat_label} per ${a.unit}${to}: ${nth(n)} ${most?'most':'fewest'} of ${a.total} teams, average ${a.mean.toFixed(1)}`));
     }
     if(m&&m.total>3)out.push(figure('In match',`<b>#${m.rank}<i> of ${m.total}</i></b>`,'',`Number ${m.rank} of ${m.total} players listed in this match for this stat, by ${m.basis}${m.share!=null?`; ${m.share}% of the team’s listed total`:''}`));
-    if(num(f?.win)&&!sub){const tm=r.player.team_abbr&&r.player.team_abbr.length<6?r.player.team_abbr:'';out.push(figure(tm?esc(tm)+' win':'Team win',`<b>${pct(f.win)}</b>`,'',`${r.player.team} to win: ${pct(f.win)}, from the match odds`));}
+    if(num(f?.win)&&!sub){const t=String(r.player.team||''), tm=/^[A-Z]{2,4}$/.test(t)?t:r.player.team_abbr&&r.player.team_abbr.length<6?r.player.team_abbr:'';   /* the name the card's own line has (NYK, not ESPN's NY) */out.push(figure(tm?esc(tm)+' win':'Team win',`<b>${pct(f.win)}</b>`,'',`${r.player.team} to win: ${pct(f.win)}, from the match odds`));}
     if(hasRun(f))out.push(figure('Run',`<b>${f.streak} ${runText(f.run)}</b>`,'','The last results in a row on one side of this line'));
     return out;
   }
@@ -1705,8 +1708,8 @@ export function mount(C) {
       return `<span class="pc-b${mineAt(x)?' is-own':''}${top(x)?' is-best':''}">${logo}${mineAt(x)||!logo?`<i class="pc-nologo">${esc(x.label)}</i>`:''}${x.line!==L?`<i class="pc-ln">${esc(x.line)}</i>`:''}${px?`<em>${esc(px)}</em>`:''}${top(x)?`<i class="pc-mark">${markOf(x,short)}</i>`:''}</span>`;};
     const wideOf=(x,short)=>[x.line!==L?String(x.line):'',short?'':priceOf(x),markOf(x,short)].filter(Boolean).reduce((s,t)=>s+5+emOf(t)*12.5,logoOf(x)?18:emOf(x.label)*12.5);
     const quote=r.comparison_only||r.exchange_only?`<span class="pc-b">${H.research?.bookLogo?.(own)||`<i class="pc-nologo">${esc(BOOK_SHORT[own]||r.offer.platform_label)}</i>`}${bookPriceSummary(r)}</span>`:'';
-    const n=Math.max(/^(\d+) books?$/.exec(count)?.[1]||0,new Set(list.map(x=>x.book)).size), read=age(r.offer.seen_at).replace(' ago','').replace('Just now','now').replace('Time unavailable','');
-    const say=[n>1?n+' books':quote||H.research?.bookLogo?.(own)?r.offer.platform_label:'',read].filter(Boolean).join(' · ');
+    const n=Math.max(/^(\d+) (?:books?|apps)$/.exec(count)?.[1]||0,new Set(list.map(x=>x.book)).size), read=age(r.offer.seen_at).replace(' ago','').replace('Just now','now').replace('Time unavailable','');
+    const say=[n>1?placeCount(n,list.map(x=>x.book)):quote||H.research?.bookLogo?.(own)?r.offer.platform_label:'',read].filter(Boolean).join(' · ');
     const said=()=>{if(!ageCut||!read)return esc(say);ageCut.push(read);return esc(say.slice(0,-read.length))+AGE_CUT;};      /* the age alone never makes the card again (rowPart); its width still decides below what fits */
     if(quote)return `${tag}<span class="pc-list">${quote}</span><strong>${said()}</strong></button>`;
     /* what fits, in this order: this row's app, the best one, the count with the time of the last read, further books */
