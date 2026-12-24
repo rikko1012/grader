@@ -110,7 +110,7 @@ export function mount(C) {
   const TOOLS_NEW=R.me?.features?.tools_new===true&&V3UI();
   const toolHref=(tool,q)=>TOOLS_NEW?`/#/tools?v3=${tool}${q}`:'';
   if(TOOLS_NEW)window.GraderBoard={sports:()=>allowed(),load:s=>allowed().includes(s)?C.loadBoard(s).then(b=>{collectBoards();return !b.error;}):Promise.resolve(false),
-    look:r=>({kind:cardSeal(r).kind,stake:cardStake(r)}),game(s,e){Object.assign(H,{sport:s,stat:'all',league:'all'});load(false,[s]);actions['game-board'](s+'|'+e);}};
+    look:r=>({kind:cardSeal(r).kind,stake:cardStake(r)}),card:()=>cardOpen()?H.expanded:null,open:openCard,game(s,e){Object.assign(H,{sport:s,stat:'all',league:'all'});load(false,[s]);actions['game-board'](s+'|'+e);}};
   /* Only rows the checked open path can resolve. Exchange-only quotes live in a separate, local detail sheet.
      Bell reads use the same session checks as My picks, including the /mine account handle. */
   window.GraderBell=()=>({records:isExchange(H.book)?H.records:(isExtra(H.book)?boardSource():H.records).filter(r=>!r.comparison_only&&!r.extra?.more),notices:H.notices.slice(),alerts:H.alerts.slice(),watch:H.watch.slice(),

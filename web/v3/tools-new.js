@@ -1,7 +1,7 @@
 /* tools-new.js (SCOUT_TOOLS_NEW): the door to Sheets, Compare and the player page (#/tools?v3=...); their files load when one is opened. */
 (function () {
   'use strict';
-  var V = window.ScoutV3, D = document, W = window, FILE = {sheets: 'nba-tools', compare: 'nba-tools', player: 'nba-tools'}, asked = {}, hub, sec, now;
+  var V = window.ScoutV3, D = document, W = window, FILE = {sheets: 'nba-tools', compare: 'nba-tools', player: 'nba-tools'}, asked = {}, hub, sec, now, card, pop;
   if (!V) return;
   var T = V.tools = {open: open, sync: sync};
   function at(s) { var m = /#\/tools\?(.*)$/.exec(s), q = m && new URLSearchParams(m[1]); return q && FILE[q.get('v3')] ? q : null; }
@@ -15,6 +15,9 @@
     if (k && !T[k]) { V.state(sec, 'loading', {rows: 6}); get(FILE[k]); }
     if (T.leave && (!k || k !== now)) T.leave(now);
     now = k;
+    if (!k && card && pop && !D.getElementById('hub-board-section').hidden) W.GraderBoard.open(card, 'stats');
+    if (!k) card = 0;
+    pop = 0;
     if (k && T[k]) T[k](sec, q);
   }
   function get(f) {
@@ -28,7 +31,7 @@
   }
   function open(href, swap) {
     var step = box().hidden;                                  /* the tools page opened on the way is no step of its own */
-    if (step) hub.querySelector('.h-sidebar [data-id="tools"]').click();
+    if (step) { card = W.GraderBoard.card(); hub.querySelector('.h-sidebar [data-id="tools"]').click(); }
     var other = hub.matches('.v3x-ml-on,.potd-on');
     history[swap || step ? 'replaceState' : 'pushState'](null, '', href.replace(/^[^#]*/, location.pathname + location.search));
     T.went = 1;
@@ -41,6 +44,6 @@
     if (hub && h && at(h) && !(e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) { e.preventDefault(); open(h, a.hasAttribute('data-swap')); } else if (now) soon();
   }, true);
   W.addEventListener('hashchange', soon);
-  W.addEventListener('popstate', soon);
+  W.addEventListener('popstate', function () { pop = 1; soon(); });            /* Back opens the card the member came from */
   V.onHub(function (h) { hub = h; new MutationObserver(soon).observe(box(), {attributes: true, attributeFilter: ['hidden']}); soon(); });
 })();

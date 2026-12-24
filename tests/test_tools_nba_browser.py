@@ -139,7 +139,7 @@ def test_goblins_and_demons_never_carry_a_letter_or_a_stake(go):
 @pytest.mark.parametrize("kind", ["goblin", "demon", "alternate"])
 def test_no_other_line_carries_a_letter_even_if_an_answer_has_one(go, kind):
     """The services' own answers put a letter on some goblins, and here the board does too: neither the player page nor Compare shows it."""
-    m = next(x for x in REAL["player"]["markets"] if x["stat"] == "points" and x["period"] == "full_game")
+    m = next(x for x in REAL["player"]["markets"] if x["stat"] == "points" and x["scope"] == "full_game")
     q = next(x for x in m["quotes"] + m["alternates"] if x["variant"] == kind)
     p = go("/#/tools", DESK)
     p.wait_for_selector("#hub-tools-body .h-tool-grid")
@@ -399,7 +399,7 @@ def test_a_player_without_lines_and_a_history_that_does_not_load(go):
 @pytest.mark.parametrize("path, own", [("/#/tools?v3=sheets&lg=nba", ["prizepicks"]), ("/#/tools?v3=compare&lg=nba", []), (PLAYER, ["history", "player"])])
 def test_a_page_reads_its_own_answers_once_and_one_board(go, path, own):
     p = go(path)
-    p.wait_for_selector("[data-tool] .vt-body > *")
+    p.wait_for_selector("[data-tool] .vt-body > *", state="attached")
     p.wait_for_timeout(4000)
     hits = [h for h in p.api.hits if h != "token"]
     assert sorted(h for h in hits if h != "hub") == own and hits.count("hub") == 1 and p.api.hits.count("token") <= 1, p.api.hits
@@ -410,12 +410,15 @@ def test_from_a_card_to_the_player_page_and_back(go):
     p.wait_for_selector("#hub-rows tr.h-row")
     p.evaluate("window.__same = 1")
     p.locator("#hub-rows tr.h-row").first.click()
+    p.wait_for_selector("#hub-tab-stats", state="attached")
+    p.evaluate("document.querySelector('#hub-tab-stats').click()")
     p.locator(".h-full-research a").first.click()
     p.wait_for_selector(".vt-id h1")
     assert "v3=player" in p.url and p.evaluate("window.__same") == 1
     p.locator("[data-vt=back]").click()
     p.wait_for_selector("#hub-board-section:not([hidden])")
     assert "#/board" in p.url and p.locator("#v3-tool-section").is_hidden() and p.evaluate("window.__same") == 1
+    p.wait_for_selector("#hub-card:not([hidden]) .h-full-research a")                        # the card the member came from
 
 
 def test_more_and_tools_lead_there_without_leaving_the_page(go):
