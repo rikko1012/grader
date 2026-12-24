@@ -5860,10 +5860,16 @@ b.id='u-no-board';b.setAttribute('role','alert');
 b.style.cssText='position:fixed;inset:0;z-index:2147483600;visibility:visible;display:grid;place-content:center;justify-items:center;gap:16px;padding:24px;text-align:center;font:500 16px/1.45 Inter,system-ui,sans-serif;'+(light?'background:#f6f7f9;color:#0e1320':'background:#0b0f17;color:#e8edf4');
 b.innerHTML='<p style="margin:0;max-width:320px">The board did not load.</p><button type="button" style="min-height:44px;padding:0 22px;border:0;border-radius:12px;font:600 15px/1 Inter,system-ui,sans-serif;cursor:pointer;'+(light?'background:#0e1320;color:#fff':'background:#fff;color:#0e1320')+'">Try again</button>';
 b.querySelector('button').onclick=function(){L.reload();};
-document.body.appendChild(b);};
+document.body.appendChild(b);
+if(app())var t=setInterval(function(){if(!b.parentNode||stands()){clearInterval(t);b.remove();}},100);};   // a page came up after all
+function app(){return (' '+(r.getAttribute('data-launch')||'')+' ').indexOf(' app ')>=0;}
+function stands(){return !!document.querySelector('#u-hub:not([hidden])');}
+var sent=0;                                               // once: a hub that is there but does not answer still gets the message
 Object.defineProperty(window,'scoutClassicMount',{configurable:true,get:function(){return function(){
 var h=L.hash,q=new URLSearchParams(L.search);
-if(P==='cs2'?(q.has('slip')||q.has('p')||/^#(?:one|matches|slate)(?:\/|$)/.test(h)):(P==='sports'&&h&&!/^#\/?(?:board(?:[?\/]|$)|$)/.test(h)))return show?show():false;
+if(P==='cs2'?(q.has('slip')||q.has('p')||/^#(?:one|matches|slate)(?:\/|$)/.test(h)):(P==='sports'&&h&&!/^#\/?(?:board(?:[?\/]|$)|$)/.test(h))){var n=document.getElementById('u-no-board');if(n&&app())n.remove();return show?show():false;}
+// The hub stands and knows no page for this address: the board, not the message (launch-1225, mark "app")
+if(!sent&&app()&&P!=='sports'&&document.getElementById('u-hub')&&!/^(?:#\/board(?:\?.*)?)?$/.test(h)){sent=1;setTimeout(function(){sent=0;},1400);L.replace(P==='lol'?'/#/board?sport=lol':'#/board');}
 setTimeout(function(){if(!r.classList.contains('scout-boot')&&!document.querySelector('#u-hub:not([hidden])'))window.scoutNoBoard();},1500);return false;};},set:function(f){show=f;}});
 })();</script>"""
 

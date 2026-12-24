@@ -87,6 +87,59 @@ def test_a_board_that_cannot_start_offers_another_try(browser, env):
         c.close()
 
 
+UNKNOWN = ["/#/unknown", "/#scout/nothing", "/#/player/12", "/?utm=x#/settings/plan", "/lol#/made-up"]
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+@pytest.mark.parametrize("path", UNKNOWN)
+def test_an_unknown_address_opens_the_board(browser, env, path, theme):
+    """launch-1225 4.6: a wrong or old link leads to the board within three seconds of the page being there, never to "did not load"."""
+    c = context(browser, env, PHONE)
+    c.add_init_script("try{localStorage.setItem('scout-theme','%s')}catch(e){};window.__cover=0;new MutationObserver(()=>{if(document.getElementById('u-no-board'))window.__cover++}).observe(document,{childList:true,subtree:true})" % theme)
+    p, errors = c.new_page(), []
+    p.on("pageerror", lambda e: errors.append(str(e)))
+    try:
+        p.goto(env.url + path)
+        p.wait_for_selector("#u-hub", state="attached", timeout=30000)
+        p.wait_for_selector("#u-hub:not([hidden]) #hub-board-section:not([hidden])", timeout=3000)
+        p.wait_for_selector("#hub-rows>tr[data-record]", timeout=30000)
+        assert "#/board" in p.url and ("sport=lol" in p.url) == path.startswith("/lol"), p.url
+        p.evaluate("location.hash = '#/no-such-page'")                  # and again from a page that already stands
+        p.wait_for_function("location.hash.startsWith('#/board') && !!document.querySelector('#u-hub:not([hidden]) #hub-board-section:not([hidden])')", timeout=3000)
+        p.wait_for_timeout(2000)
+        assert p.evaluate("window.__cover") == 0 and p.locator("#u-no-board").count() == 0 and not errors, errors
+    finally:
+        c.close()
+
+
+def test_the_message_goes_as_soon_as_a_page_stands(browser, env):
+    c, p = _open(browser, env, PHONE, "/#/board")
+    try:
+        p.wait_for_selector("#u-hub:not([hidden])", timeout=30000)
+        p.evaluate("document.getElementById('u-hub').hidden = true; window.scoutNoBoard()")
+        p.wait_for_timeout(500)
+        assert p.locator("#u-no-board").count() == 1                       # nothing stands: it stays
+        p.evaluate("document.getElementById('u-hub').hidden = false")
+        p.wait_for_selector("#u-no-board", state="detached", timeout=1000)
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("path", ["/#/unknown", "/#/slips"])
+def test_a_real_failure_still_says_so_on_any_address(browser, env, path):
+    c = context(browser, env, PHONE)
+    c.route("**/upgrade/hub.js*", lambda r: r.fulfill(status=200, content_type="text/javascript",                    # the hub is there, and dead
+                                                      body="export function mount(){const h=document.createElement('div');h.id='u-hub';h.hidden=true;document.body.append(h);throw new Error('broken')}"))
+    p = c.new_page()
+    try:
+        p.goto(env.url + path)
+        p.wait_for_selector("#u-no-board", timeout=30000)
+        p.wait_for_timeout(1500)
+        assert p.locator("#u-no-board").inner_text().startswith("The board did not load.")
+    finally:
+        c.close()
+
+
 def test_every_member_page_carries_the_rule_and_the_switch_brings_the_old_board_back(monkeypatch):
     page = server.build_stamp(server.web_file("lol.html"))
     off = server.upgrade_page(page, "lol")
