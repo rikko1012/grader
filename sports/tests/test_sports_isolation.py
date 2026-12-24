@@ -40,6 +40,7 @@ _CONTRACTS = {
         "sports.tests.test_new_sports_member_1211"},
     "tests/test_portrait_expansion_1221.py": {
         "sports.expansion_images", "sports.expansion_offers", "sports.tests.test_expansion_offers"},
+    "tests/test_landing_1223.py": {"sports.markets", "sports.new_sports.offers"},      # the landing names only props the boards have
     "tests/test_combo_portraits_1221.py": {"sports.board_images", "sports.tests.conftest.fixture"},
     # gen-1: a pick of a newer sport from the sports service's own check to its result
     "tests/test_gen_sports_1223.py": {
@@ -60,6 +61,7 @@ _CONTRACTS = {
     "tests/test_research_game_views_browser.py": {"sports.game_books"},
     "tests/test_research_games_1220.py": _GAME_PRICES,
     "tests/test_research_tickets_1220.py": _GAME_PRICES,
+    "sports/tests/test_site_watch_contract_1223.py": {"site_watch"},      # the watch on cs2-scout reads this service's ops document
 }
 
 

@@ -37,6 +37,7 @@ BRANCH = "main"
 TARGETS = {
     "hardrock-collector.yml": 5 * 60,
     "sport-history-backfill.yml": 60 * 60,
+    "site-watch.yml": 10 * 60,          # sw-1: looks at the site from outside, and brings this keeper back when it has died
 }
 SELF = "schedule-keeper.yml"
 TICK_S = 60
