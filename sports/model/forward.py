@@ -414,10 +414,11 @@ class _PutBatch:
     batch the same way - at most one batch, never a half-written forecast). The books job
     (beside_exclusive) waits at most PUT_BATCH_S for the write lock (its busy timeout is 30 s)."""
 
-    def __init__(self, con, size=None, max_s=None, after_commit=None):
+    def __init__(self, con, size=None, max_s=None, after_commit=None, known=None):
         import time
         self._time = time.monotonic
         self.con = con
+        self.known = known                  # sports-fast-1223: forward_known.Known, or None
         self.after_commit = after_commit    # audit-1215 #0: the saved inputs of forecasts just committed
         self.size = int(_env_num("SPORTS_FORECAST_PUT_BATCH", PUT_BATCH, int) if size is None else size)
         self.max_s = float(_env_num("SPORTS_FORECAST_PUT_BATCH_S", PUT_BATCH_S) if max_s is None else max_s)
@@ -432,7 +433,11 @@ class _PutBatch:
             return res
         if self.t0 is None:
             self.t0 = self._time()
-        res = store.put(self.con, rec, commit=False)
+        res = self.known.again(self.con, rec) if self.known is not None else None
+        if res is None:
+            res = store.put(self.con, rec, commit=False)
+            if self.known is not None:
+                self.known.made(res)
         self.n += 1
         if self.n >= self.size or self._time() - self.t0 >= self.max_s:
             self.commit()
@@ -455,13 +460,16 @@ def inputs_heal_on():
     return os.environ.get("SPORTS_AUDIT1215_INPUTS_HEAL", "").strip().lower() not in ("0", "false", "no", "off")
 
 
-def _missing_inputs_at(scon, icon, res):
+def _missing_inputs_at(scon, icon, res, known=None):
     """audit-1215 #0: a forecast made again from unchanged inputs ('unchanged') whose saved inputs row is missing (a run
     killed between its forecast commit and its inputs commit) -> the STORED forecast's forecast_at, so the row is written
     once, as it would have been; else None. Same input key = same row / PMF / policy; nothing else is read or written.
     Only with SPORTS_AUDIT1215_INPUTS_HEAL on (inputs_heal_on); off -> None, nothing read."""
-    if not inputs_heal_on() or res.get("status") != "unchanged" or \
-            icon.execute("SELECT 1 FROM inputs WHERE forecast_id = ?", (res["record_id"],)).fetchone():
+    if not inputs_heal_on() or res.get("status") != "unchanged" or (known is not None and known.inputs_seen(res)):
+        return None
+    if icon.execute("SELECT 1 FROM inputs WHERE forecast_id = ?", (res["record_id"],)).fetchone():
+        if known is not None:
+            known.inputs_seen(res, True)
         return None
     return getattr(store.get(scon, res["record_id"]), "forecast_at", None)
 
@@ -547,7 +555,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     art = load_artifact(league)
     if art is None:
         return {"error": f"no artifact for {league}: run `train fit` first"}
-    from . import forward_read
+    from . import forward_frames, forward_known, forward_read, forward_slate
     from time import perf_counter
     step_start = perf_counter()
     spent = {}
@@ -558,7 +566,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
         spent[name] = spent.get(name, 0.) + (t-step_start)
         step_start = t
 
-    window = forward_read.open_window(scon, league)
+    window = forward_slate.open_window(scon, league)
     out = {"league": league, "forecast_at": forecast_at, "artifact": art["sha"],
            "skipped": {}, "written": {}, "unchanged": {}, "no_forecast": {}}
     extra = _extra_nfl(league, art["markets"], out)
@@ -573,6 +581,10 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
             extra["price_view"] = price_view
     except Exception as exc:
         out["volume_prices"] = {"error": type(exc).__name__}
+    if getattr(window, "report", None):                  # sports-fast-1223: did the kept slate answer, and why not
+        out["slate_read"] = dict(window.report)
+        if window.why:
+            out["slate_read_why"] = window.why
     step("slate")
     out["upcoming_rows"] = len(up)
     for why in skipped.values():
@@ -647,10 +659,13 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     # audit-1215 #0: saved inputs committed with each forecast batch only with SPORTS_AUDIT1215_INPUTS_HEAL on; off = the
     # per-market icon.commit() below stays the only inputs commit (what survives a mid-market kill is unchanged)
     heal = inputs_heal_on()
-    batch, known, mi_memo = _PutBatch(scon, after_commit=icon.commit if heal else None), {}, {}
+    stored = forward_known.Known(league) if forward_known.on() else None    # what the last run found stored already
+    batch, known, mi_memo = _PutBatch(scon, after_commit=icon.commit if heal else None, known=stored), {}, {}
     up_idx = {}
     for r in up:
         up_idx.setdefault((r["player_id"], r["start_utc"]), r)
+    frames = forward_frames.Frames(league, hcon, forecast_at, up, absences,
+                                   (art["markets"][mk]["half_lives"] for mk in _ordered(league, art["markets"])))
     for mk in _ordered(league, art["markets"]):
         sh_items, sm1_probs, ro1_items = [], {}, []
         rvs1_items = []
@@ -659,7 +674,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
         hl = tuple(am["half_lives"])
         if hl != cur_hl:
             df = None
-            df = _frame_asof(league, hcon, hl, forecast_at, upcoming=up, absences=absences)
+            df = frames.get(hl)
             df = study._nfl_fill(df) if league == "nfl" else df
             cur_hl = hl
         upi = np.flatnonzero(df["is_up"] == 1)
@@ -785,7 +800,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
                     rvs1_items.append((rid, o, urow, res["record_id"], fcx))
                 if name == "sm-1" and rec7 is not None and mk in rec7.MARKETS:   # nmr-1 / rvs-2: the stored revision
                     fwd_items.append((rid, o, urow, res["record_id"], fcx))
-                healed_at = _missing_inputs_at(scon, icon, res)
+                healed_at = _missing_inputs_at(scon, icon, res, stored if batch.size > 1 else None)
                 if res["status"] == "inserted" or healed_at:
                     icon.execute("INSERT OR IGNORE INTO inputs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                  (res["record_id"] if healed_at else fcx.forecast_id, name, league, mk, rid,
@@ -835,6 +850,9 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
         log({"league": league, "market": mk, "written": out["written"]})
         step("recorders")
     out["put_commits"] = batch.commits
+    if stored is not None:
+        stored.save(scon)
+        out["known_forecasts"] = stored.hits
     if league == "nba" and capabilities.nba_stats8_markets():
         try:                                     # NBA_STATS8=1 only: nba8-1 for the passed stats; never breaks sm-1
             _nba8_league(scon, hcon, forecast_at, up, idmap, events, out, icon, log)

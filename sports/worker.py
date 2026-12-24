@@ -563,11 +563,19 @@ def _board_offers(con, league, platform_prefix, observed_at, seen=()):
     return [(r["record_id"], store._rec(r)) for r in rows if r["source_key"] not in seen]
 
 
+def _one_tx_on():
+    """SPORTS_OFFERS_ONE_TX_1223 (join-1223, default on; 0 = a read's withdrawals in a second transaction, as before)."""
+    return os.environ.get("SPORTS_OFFERS_ONE_TX_1223", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
 def _store_offers(con, platform_prefix, league, batch, observed_at, read_ok):
     """Store a board read; offers seen before, still in the future and missing from a SUCCESSFUL read get a 'removed'
-    revision (never on a failed read)."""
-    res = store.put_many(con, batch.records)
-    store.quarantine_many(con, batch.quarantine, league, observed_at)
+    revision (never on a failed read). Both in one transaction (_one_tx_on): a board build that reads the store in between
+    would show the new lines beside those the same read withdrew."""
+    one = read_ok and _one_tx_on()
+    res = None if one else store.put_many(con, batch.records)
+    if not one:
+        store.quarantine_many(con, batch.quarantine, league, observed_at)
     removed = 0
     if read_ok:
         seen = {r.offer_id for r in batch.records}
@@ -578,7 +586,13 @@ def _store_offers(con, platform_prefix, league, batch, observed_at, read_ok):
             if o.listed_start_utc and o.listed_time_kind == "start" and o.listed_start_utc <= observed_at:
                 continue                                 # started: it left the board because the game began
             stale.append(store.withdrawn(o, observed_at))
-        removed = store.put_many(con, stale)["revision"]
+        # what is withdrawn does not depend on the batch being stored: an offer of the batch is in `seen` either way
+        if one:
+            res = store.put_many(con, batch.records, then=stale)
+            store.quarantine_many(con, batch.quarantine, league, observed_at)
+            removed = res["then"]["revision"]
+        else:
+            removed = store.put_many(con, stale)["revision"]
     return {k: res[k] for k in ("inserted", "duplicate", "revision", "invalid")} | {
         "quarantined": len(batch.quarantine), "removed": removed,
         "quarantine_reasons": {f"{s}:{r}": n for (s, r), n in batch.reason_counts().items()}}

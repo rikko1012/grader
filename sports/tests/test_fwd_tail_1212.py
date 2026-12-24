@@ -73,6 +73,7 @@ def piled(world, tmp_path, monkeypatch):       # noqa: F811
 
 
 def test_a_second_snapshot_reads_only_forecasts_stored_since_the_first(piled, monkeypatch):
+    monkeypatch.setenv("SPORTS_SNAPSHOT_SHOWN", "0")     # with it on (the default): 0, then the five (below)
     _snap(monkeypatch, True)
     n = sqlite3.connect(piled).execute("SELECT COUNT(*) FROM records WHERE kind = 'forecast'").fetchone()[0]
     kept = json.loads((pipeline.api_dir() / "forecasts_nba.json").read_text(encoding="utf-8"))["forecasts"]
@@ -93,6 +94,11 @@ def test_a_second_snapshot_reads_only_forecasts_stored_since_the_first(piled, mo
     unpacked.clear()
     _snap(monkeypatch, True)
     assert len(unpacked) == len(kept) + 5
+    monkeypatch.delenv("SPORTS_SNAPSHOT_SHOWN")          # sports-fast-1223: the rows it showed come from its own files
+    _snap(monkeypatch, True)
+    unpacked.clear()
+    _snap(monkeypatch, True)
+    assert len(unpacked) == 5 and all(i.startswith("fc-xnew120") for i in unpacked)   # copies without a saved policy
 
 
 def test_the_carried_rule_shows_the_same_bytes_as_a_full_read(piled, monkeypatch):

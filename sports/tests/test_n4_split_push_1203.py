@@ -437,7 +437,9 @@ def test_board_legend_hub_copy_and_hub_sort_name_the_0u_sides():
     edge = re.search(r"if\(H\.sortBy==='edge'\)\{.*?\n.*?\n", hub).group(0)
     chance = re.search(r"if\(H\.sortBy==='chance'\)\{.*?\n.*?\n", hub).group(0)
     for body in (edge, chance):                    # the tier sits before the value compare, outside the asc / desc flip
-        assert body.index("noStakeTier(a)-noStakeTier(b)") < body.index("asc" if body is edge else "byValue(x,y)")
+        tier = "noStakeTier" if body is edge else "chanceTier"      # std-1: chanceTier = noStakeTier or a side that pays less
+        assert body.index(f"{tier}(a)-{tier}(b)") < body.index("asc" if body is edge else "byValue(x,y)")
+    assert "const chanceTier=r=>r.scout?.pays_less||noStakeTier(r)?1:0;" in hub
     assert "no_stake:'at 0U on the board'" in hub
 
 

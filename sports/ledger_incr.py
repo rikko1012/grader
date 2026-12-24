@@ -157,6 +157,13 @@ def event_sigs(con, league, timings=None):
     settlement entries gives the settlement events and their signatures, then one index seek per event asks whether it
     holds a forecast of this league, then the forecast signatures (index-only). timings (a dict) gets the seconds."""
     t = time.time()
+    from . import event_marks
+    kept = {}
+    marks = event_marks.read(con, league, kept)         # jobs-1223: only the rows stored since the last run
+    if marks is not None:
+        if timings is not None:
+            timings.update(marks_s=round(time.time() - t, 2), marks=kept)
+        return {ev: f"{s}|{f}" for ev, (s, f) in marks.items()}
     st = {ev: f"{n}:{top}:{tot}" for ev, n, top, tot in con.execute(
         "SELECT event_id, COUNT(*), MAX(rid), SUM(rid) FROM records INDEXED BY records_event WHERE kind='settlement' AND "
         "event_id LIKE ? GROUP BY event_id", (f"{league}:%",))}
