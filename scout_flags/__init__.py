@@ -106,6 +106,7 @@ SWITCHES = (
     Switch("TENNIS_THIN_LEAN_CAP", _BOTH, "Tennis: a player with under 5 past matches at a stat is a Lean at most (tt-cap-1)."),
     Switch("SPORTS_BOOK_AGREES_1222", _S, "NBA assists, rebounds, threes on Underdog keep their letter when the books agree (ba-1)."),
     Switch("SCOUT_GEN_ALL_SPORTS", _W, "The slip generator takes every sport on the board and standard lines only; off = the seven sports and the goblin rule."),
+    Switch("SCOUT_GEN_BOARD_LETTERS", _W, "The slip generator also uses the letters the board shows in CS2, LoL, NBA, NFL, soccer, tennis and Dota 2; off = each sport's own live letters only."),
     Switch("SLIP_QUALITY_V2", _W, "Auto-build leg rules, second version: off turns the next four off together."),
     Switch("SLIP_DROP_C", _W, "Auto-build leaves out NBA and NFL C letters unless a batch would be empty."),
     Switch("SLIP_SKIP_MARKETS", _W, "Auto-build leaves out the markets whose letters settled near a coin flip."),

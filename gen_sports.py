@@ -12,7 +12,16 @@ A step stays only when it makes more slips, and the batch says so in one sentenc
 
 Only standard lines are picked, for every sport: the goblin rule of a request is read as "standard".
 
-Off switch: SCOUT_GEN_ALL_SPORTS=0 (the seven sports and the member's goblin rule, as before)."""
+THE RELEASED SPORTS (gen-2, Dec 24 2026). NBA, NFL, CS2, LoL, Dota 2, soccer and tennis read their picks from the sport's own live letters. A line
+the board graded over a closed letter ("every single player prop available with a model grade and stake") was left out, so the board showed
+an A with 1U and the generator said there was none. Such a line now goes on a slip too: standard line, both sides offered, B or better and a
+stake as the board shows them, a result Grader can read. board_row is the one place that says so; the pool, the final check and the shared
+slip all ask it. Order: the sport's own live letters, these, then the reserve. Every other reason to leave a line out stays as it is.
+
+Off switches: SCOUT_GEN_ALL_SPORTS=0 (the seven sports and the member's goblin rule, as before), SCOUT_GEN_BOARD_LETTERS=0 (gen-2: the released
+sports with their own live letters only, as before)."""
+import json
+
 import every_track
 import grade_every
 import slip_quality as sq
@@ -38,7 +47,11 @@ def lines_of(asked):
 def board_mark(srv, sport, snap):
     """The board's grades, made from this very board (shared with its readers) -> the number they carry, None with the layer off."""
     import workspace_api as wa
-    grade_every.board_body(sport, wa._held_body(sport, snap["body"], snap), wait=True)
+    body = snap["body"]
+    if sport in ("nba", "nfl") and srv is not None:
+        import workspace_listings                           # their members read the apps' newest lists laid over the board: the same body, one copy
+        body = (workspace_listings.view(srv, sport, snap) or snap)["body"]
+    grade_every.board_body(sport, wa._held_body(sport, body, snap), wait=True)
     return grade_every.mark(sport)
 
 
@@ -58,6 +71,102 @@ def row_of(sport, x):
     side = sc.get("side")
     done = ok and side in ("over", "under") and every_track.scored(rec, every_track.settle_of(rec, {"x": x, "listing": False}, side))
     return dict(rec, pick_ok=ok, result_ok=bool(done))
+
+
+# ------------------------------------------------------------------------------------------------------------------- gen-2: the board's letters
+# why the sport's own rules leave a line out for its letter or stake. Every other reason is a fact about the line itself and stays.
+OWN = ("held", "no_stake", "settle", "grade", "stake", "side", "chance")
+
+
+def board_on():
+    """The released sports use the board's letters too."""
+    return sq.board_letters_on() and grade_every.enabled() and every_track.on()
+
+
+def raw_of(sport, x):
+    """The record of one index row of a released sport, as its pickers read it."""
+    import workspace_api as wa
+    return wa.record_of(x) if sport == "cs2" else x if sport == "dota" else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"])
+
+
+def letter_ok(rec):
+    """The board shows B or better with a stake on this line, on a side the app offers."""
+    sc, o = rec.get("scout") or {}, rec.get("offer") or {}
+    units = sc.get("units")
+    return (sc.get("grade") in sq.NEWER_GRADES and sq._num(units) and units > 0 and sc.get("side") in ("over", "under")
+            and bool((o.get(sc["side"]) or {}).get("offered")) and (rec.get("state") or {}).get("kind") == "ok"
+            and not any(sc.get(k) for k in ("hold", "std", "letter_held", "chance_withheld")))
+
+
+def readable(sport, x, raw, rec, snap=None):
+    """Grader can say how a pick on this row ends, by the very source its receipt will name."""
+    sc, layer = rec["scout"], bool(rec["scout"].get("ap"))
+    if sport == "cs2":                                      # the pick log holds this very line; the final check reads it there
+        import workspace_api as wa
+        try:
+            same = float(x["graded_line"]) == float(x["line"])
+        except (KeyError, TypeError, ValueError):
+            same = False
+        return same and x.get("p") is not None and bool(x.get("graded_model")) and not x.get("hltv_retry") and not x.get("unavailable") and not wa._role_held(x)
+    if sport == "lol":
+        import esports_stale
+        return bool(x.get("fid")) and esports_stale.lol_row_fresh(x.get("checked"), x.get("fresh_board"), esports_stale.clock())
+    if sport == "dota":
+        import dota_estimates
+        import esports_stale
+        import workspace_dota
+        o, now = raw["offer"], esports_stale.clock()
+        est = ((snap or {}).get("estimates") or {}).get((o["platform"], o["offer_id"])) or {}
+        return (bool(est.get("forecast_id")) and workspace_dota.settleable(raw, est)
+                and (not est.get("letter") or dota_estimates.forecasts_fresh(now) and dota_estimates.platform_fresh(o["platform"], now)))
+    if sport in ("nba", "nfl") and not layer:                # the sport's own letter is checked, tracked and settled by the sport's own forecast
+        return bool(x.get("fid") and x.get("g"))
+    return every_track.scored(rec, every_track.settle_of(rec, {"x": x, "listing": False}, sc["side"]))
+
+
+def board_row(sport, x, raw, snap=None):
+    """(the row as members see it, None) when its letter may go on a slip, else (None, why not). raw: raw_of(sport, x)."""
+    sc, o, m = raw.get("scout") or {}, raw.get("offer") or {}, raw.get("market") or {}
+    if o.get("platform") not in sq.PLATFORMS or not all((o.get(s) or {}).get("offered") for s in ("over", "under")):
+        return None, "side"
+    if raw.get("extra") or (m.get("line_type") or "standard") != "standard" or grade_every.mark(sport) is None:
+        return None, None
+    if (sc.get("offer_fact") or {}).get("actionable") is False:
+        return None, "side"
+    rec = grade_every.member_row(sport, raw)
+    if not letter_ok(rec):
+        shown = rec.get("scout") or {}
+        return None, "grade" if shown.get("grade") and not shown.get("std") and not shown.get("hold") else None
+    # the sport's own chance and projection say "certain" or "about nothing": not a pick, whatever the board made of it
+    p, proj, line = sc.get("p_side"), sc.get("projection"), o.get("line")
+    if sq._num(p) and p >= sq.DEGENERATE_P or sq._num(proj) and sq._num(line) and line > 0 and proj < sq.NEAR_ZERO_PROJ * line:
+        return None, "degenerate"
+    if not readable(sport, x, raw, rec, snap):
+        return None, "settle"
+    return dict(rec, gen_board=True, pick_ok=True, result_ok=True), None
+
+
+def with_board(sport, recs, rows, snap, now):
+    """The pool's records (grade_every.for_slips) with the board's letters in the place of the rows the sport's own rules leave out for
+    their letter or stake. rows: (index row, its record) in the same order. A row that stays out names what the board shows for it."""
+    out = []
+    for rec, (x, raw) in zip(recs, rows):
+        try:
+            if not (rec.get("scout") or {}).get("std") and sq.exclusion(rec, now, None, True) in OWN and sq.exclusion(rec, now, None, True, relaxed=True) is not None:
+                new, why = board_row(sport, x, raw, snap)
+                if new is not None:
+                    rec = new if rec["event"] is raw["event"] else dict(new, event=rec["event"])
+                elif why:
+                    rec = dict(rec, gen_why=why)
+        except (KeyError, TypeError, ValueError, AttributeError):       # one odd row stays as it was
+            pass
+        out.append(rec)
+    return out
+
+
+def needs_board(sport, raw, now):
+    """This line is no pick by the sport's own live letter, now or as its reserve: only the board's letter can put it on a slip."""
+    return sq.exclusion(raw, now, None, True) in OWN and sq.exclusion(raw, now, None, True, relaxed=True) is not None
 
 
 # ------------------------------------------------------------------------------------------------------------------- a short batch

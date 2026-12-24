@@ -274,6 +274,57 @@ def picked(srv, leg, now):
     return dict(res, ok=res["ok"] and not extra, problems=res["problems"] + extra)
 
 
+NO_LETTER = "The board no longer shows a B or better with a stake on this line."
+NOT_NOW = "This line cannot go on a generated slip right now."
+
+
+def board_pick(srv, leg, snap, feeds, now):
+    """gen-2: the final check of a leg the generator took from the board's letters in a released sport. None = the line is a pick by the
+    sport's own live letter (or is not on the board): the sport's own automated check decides, as before. The base is the check a member's own
+    add gets; on top of it the leg has to be what the board shows this moment and what the pool may hold (gen_sports.board_row)."""
+    import gen_sports
+    import slip_quality as sq
+    wa, sport, book, rid = _wa(), leg["sport"], leg["book"], leg["row_id"]
+    if sport == "cs2":
+        snap = snap or wa.snapshot(srv)
+    else:
+        snap = wa._sport_snap(srv, sport)
+    x = ((snap or {}).get("index") or {}).get((book, rid))
+    if x is None:
+        return None
+    snap = dict(snap)
+    raw = gen_sports.raw_of(sport, x)
+    if not gen_sports.needs_board(sport, raw, now):
+        return None
+    if grade_every.mark(sport) is None:                       # after a restart: this sport's board has not been graded yet
+        _warm(srv, sport, snap)
+    if sport in ESPORTS:
+        res = esport(srv, leg, wa._own_check(srv, leg, snap, feeds, now))
+    else:
+        res = check(srv, leg, now) or wa._own_check(srv, leg, snap, feeds, now)
+    if not isinstance(res.get("current"), dict):
+        return res
+    seen, side, problems = grade_every.member_row(sport, raw), leg["side"], list(res["problems"])
+    rec, _why = gen_sports.board_row(sport, x, raw, snap)
+    codes = {p["code"] for p in problems}
+    if (seen.get("scout") or {}).get("std"):
+        problems.append(wa._pr(1, "side", "This is no longer the standard line for the prop."))
+    elif not gen_sports.letter_ok(seen):
+        problems.append(wa._pr(2, "not_gradable", NO_LETTER))
+    elif side != seen["scout"]["side"]:
+        problems.append(wa._pr(2, "not_gradable", "Grader grades the other side of this line."))
+    else:
+        view = shown(seen, side)
+        if "display_mismatch" not in codes and _changed(leg, view):
+            problems.append(wa._pr(2, "display_mismatch", _now_text(view, side), swap=True))
+        if res["current"].get("no_result"):
+            problems.append(wa._pr(2, "not_gradable", res["current"]["no_result"]))
+        elif rec is None or sq.exclusion(rec, now, None, True) not in (None, "started"):
+            problems.append(wa._pr(2, "not_gradable", NOT_NOW))
+        res = dict(res, current=dict(res["current"], shown=view))
+    return dict(res, ok=not problems, problems=problems)
+
+
 def _answer(rec, leg, got, view, problems):
     sport, side = rec["sport"], leg["side"]
     sc, o, ev, pl, m = rec["scout"], rec["offer"], rec["event"], rec["player"], rec["market"]
@@ -450,6 +501,9 @@ def esport(srv, leg, res):
     if rec is None:
         return res
     view, layer = shown(rec, side), bool(rec["scout"].get("ap"))
+    if sport == "dota" and not layer:                         # gen-2: a letter the sport opened without a stake of its own (its row says slip_ok False)
+        import gen_sports
+        layer = gen_sports.board_on()
     if not layer:                                             # the model's own letter: its own check stands, the slip prints the stake too
         return dict(res, current=dict(res["current"], shown=view), _shown=rec)
     why = NO_LOG

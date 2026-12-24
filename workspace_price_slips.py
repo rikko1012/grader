@@ -74,6 +74,8 @@ def positive_pool(legs, doc, horizon=20):
             and r['ev'] > 0 and 0 < r.get('p_market', 0) < 1 and fresh(r)}
     out = []
     for leg in legs:
+        if leg.get('board'):          # gen-2: price-based slips keep to the sport's own live letters
+            continue
         key = '|'.join((leg['sport'], leg['book'], str(leg['row_id'])))
         r = rows.get((key, leg['side']))
         if r and r['line'] == leg['line'] and leg.get('line_type') == 'standard' and leg.get('multiplier') in (None, 1, 1.0):

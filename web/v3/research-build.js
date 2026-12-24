@@ -9,7 +9,7 @@
     const allows=mode=>Array.isArray(supported())&&supported().length&&['form','board','gaps','community','signals'].includes(mode);
     /* gen-1: Auto-build uses the board's own grades in the newer sports (C.autoBlocked) */
     const newer=r=>R.me?.features?.gen_all===true&&!!R.me.features.new_sports?.[r.sport]&&C.layerLeg?.(r);
-    const blocked=r=>(r.slip_ok===false&&!newer(r))||!!(C.autoBlocked||C.gaBlocked)?.(r);
+    const blocked=r=>(r.slip_ok===false&&!newer(r)&&!C.boardGen?.(r))||!!(C.autoBlocked||C.gaBlocked)?.(r);
     const choice=(k,v)=>'<option value="'+e(k)+'">'+e(v)+'</option>';
     const select=(title,k,items)=>'<label>'+e(title)+'<select data-pool="'+k+'">'+items.map(([v,t])=>choice(v,t)).join('')+'</select></label>';
     function open(mode,label,offers){

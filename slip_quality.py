@@ -105,6 +105,12 @@ def gen_all_on():
     return os.environ.get("SCOUT_GEN_ALL_SPORTS", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+def board_letters_on():
+    """SCOUT_GEN_BOARD_LETTERS (default on, read per build; "0" = in the seven released sports only the sport's own live letters, as before gen-2)."""
+    import os
+    return os.environ.get("SCOUT_GEN_BOARD_LETTERS", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 def gen_sports():
     """Every sport Auto-build may read; which of them a member sees is the route's question."""
     return SPORTS + (NEWER_SPORTS if gen_all_on() else ())
@@ -388,9 +394,14 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
     book, side = offer.get("platform"), sc.get("side")
     if book not in PLATFORMS:
         return "platform"
-    newer = sport in NEWER_SPORTS and gen_all_on()
+    # gen-2: a released sport's line with the letter members see on the board (gen_sports.board_row made this copy and nothing else sets the
+    # mark); every rule below that asks for the sport's own letter or stake asks the board's instead, all the others stay
+    board = rec.get("gen_board") is True and sport in SPORTS
+    newer = board or sport in NEWER_SPORTS and gen_all_on()
     if sport not in SPORTS and not newer:
         return "sport"
+    if rec.get("gen_why"):                          # gen-2: what the board shows for this line is why it stays off (no B or better there)
+        return rec["gen_why"]
     if newer and not ((offer.get("over") or {}).get("offered") and (offer.get("under") or {}).get("offered")):
         return "side"                               # first here, so that a sport whose lines are all one-sided can say just that
     if (rec.get("state") or {}).get("kind") != "ok":
@@ -413,9 +424,9 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
         return "side"                               # os-3 (owner 2026-12-01): the model's own side is the one the app leaves out
     if sport in EXPANSION_SPORTS + ("dota",) and not ((offer.get("over") or {}).get("offered") and (offer.get("under") or {}).get("offered")):
         return "side"                               # owner 2026-11-06: a one-sided line is never on a slip
-    if sport in EXPANSION_SPORTS and not rec.get("slip_ok"):
+    if sport in EXPANSION_SPORTS and not rec.get("slip_ok") and not board:
         return "settle"                             # no forecast to settle from, or a total that may include extra time
-    if sport == "dota" and not rec.get("slip_ok"):
+    if sport == "dota" and not rec.get("slip_ok") and not board:
         return "settle"                             # dota-grades-on-1211: no letter, or a leg the DLTV results cannot settle
     if newer and rec.get("pick_ok") is not True:    # gen-1: neither its model's own slip letter nor a graded, staked line of the board
         return "no_stake"
@@ -450,7 +461,10 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
     if part_on("books") and book_disagrees(rec, relaxed):
         return "sharp_disagree"
     grade = sc.get("grade")
-    if sport == "cs2":
+    if newer:
+        if grade not in NEWER_GRADES and not (relaxed and not board and p >= 0.5 and grade in FILL_GRADES):
+            return "grade"
+    elif sport == "cs2":
         if (sc.get("validation") or {}).get("kind") != "live" or grade not in CS2_GRADES:
             return "grade"
         # A zero from the same-match ceiling is binding even if another slip uses fewer legs.
@@ -461,9 +475,6 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
             return "grade"
     elif sport == "dota":
         if grade not in DOTA_GRADES:
-            return "grade"
-    elif newer:
-        if grade not in NEWER_GRADES and not (relaxed and p >= 0.5 and grade in FILL_GRADES):
             return "grade"
     elif sport in EXPANSION_SPORTS:
         if grade not in EXPANSION_GRADES:
@@ -488,11 +499,13 @@ FILL_WEIGHT = {"c": 0.9, "over": 0.8, "near": 0.7}
 LAST = 20.0             # a used letter loses 0.70 for its next slip (REUSE_PENALTY, prop and player): with the weight alone a fresh even Lean
                         # beat it, and a board with 6 letters gave one slip of letters and seven of Leans (live, Dec 24). More than 12
                         # slips can ever take off, so a reserve leg only fills a place no letter can
+BOARD_LAST = 10.0       # gen-2: a released sport's board letter stands behind that sport's own live letters and before every reserve leg
 
 
 def last_of(leg):
-    """LAST for a newer sport's reserve leg, 0 for every other leg (the NBA / NFL reserve is ranked as before)."""
-    return LAST if leg.get("fill") and leg["sport"] in NEWER_SPORTS else 0.0
+    """How far a leg stands behind the letters: LAST for a newer sport's reserve leg, "last" where the pool wrote one (gen-2: board letters,
+    and with them on the NBA / NFL reserve: C, then Leans), 0 for every other leg."""
+    return leg.get("last") or (LAST if leg.get("fill") and leg["sport"] in NEWER_SPORTS else 0.0)
 
 
 def fill_of(leg):
@@ -549,8 +562,10 @@ def make_leg(rec, table):
     sc, offer, m = rec["scout"], rec["offer"], rec["market"]
     side = sc["side"]
     p = sc["p_over"] if side == "over" else sc["p_under"]
-    newer = rec["sport"] in NEWER_SPORTS
-    research = rec["sport"] in RESEARCH_SPORTS or newer
+    board = rec.get("gen_board") is True            # gen-2: ranked like a newer sport's leg; the settled bands are the sport's own letters'
+    newer = rec["sport"] in NEWER_SPORTS or board
+    research = rec["sport"] in RESEARCH_SPORTS or rec["sport"] in NEWER_SPORTS
+    table = None if board else table
     # ec-1: the band table is fitted on the model's own chance, so a calibrated row is ranked at its raw chance (p_raw); the
     # printed chance p is unchanged
     p_rank = sc["p_raw"] if isinstance(sc.get("p_raw"), (int, float)) and not isinstance(sc.get("p_raw"), bool) else p
@@ -567,7 +582,7 @@ def make_leg(rec, table):
     if decided_cs2 and table and "cs2_periods" in table:
         table = table["cs2_periods"].get(m["period"])
     push = 0.0 if dota or typed or decided_cs2 or newer else sc.get("p_push")
-    q, band = ranked_chance(rec["sport"], m["stat"], side, p_rank, push, research, table)
+    q, band = ranked_chance(rec["sport"], m["stat"], side, p_rank, push, research or board, table)
     if research and not newer and part_on("rank"):
         import slip_rank_c1
         q_mono = slip_rank_c1.rank_p(rec["sport"], p_rank, 0.0, table)
@@ -597,6 +612,7 @@ def make_leg(rec, table):
             "research": research, "model_staked": units_all.approved(sc), "grade": sc.get("grade"), "multiplier": (offer.get(side) or {}).get("payout"), "model_version": sc.get("model_version"),
             "prop": prop_key(rec), "role": rec["player"].get("role") or "", "revision": offer.get("revision"), "read_rev": sc.get("read_rev"), "projection": sc.get("projection"),
             **selection,
+            **({"board": True, "last": BOARD_LAST} if board else {}),
             **({"price_basis": "sports-decided-rank-1"} if typed else {}),
             **({"price_basis": "cs2-decided-rank-1"} if decided_cs2 else {}),
             # an AWPer's CS2 headshot line (record_of marks the AWPer): the member's AWPer-headshot rule (workspace_api._gen_opts)
@@ -628,6 +644,8 @@ def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(
                     spare = dict(make_leg(rec, table), reserve=r)
                     if spare["grade"] == "Lean":        # its B or C fell to a Lean because the side pays less (std-1): the build says so
                         spare["fill"], spare["margin"] = fill_of(spare)
+                    if board_letters_on():              # gen-2: the board's letters come before these, a C before a Lean
+                        spare["last"] = LAST + (BOARD_LAST if spare.get("fill") else 0.0)
                     reserve.append(spare)
             except (KeyError, TypeError, AttributeError, ValueError):
                 pass
@@ -764,7 +782,7 @@ def order_value(leg):
 
 
 def order_key(leg):
-    return (last_of(leg) > 0, -order_value(leg), -leg["p"], leg["key"])
+    return (last_of(leg), -order_value(leg), -leg["p"], leg["key"])
 
 
 def _score(l, uses):
