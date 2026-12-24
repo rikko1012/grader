@@ -325,7 +325,7 @@ def test_ev_v3_keeps_every_control_and_column(browser, env, ev_on, monkeypatch, 
         pos = p.locator("#hub-ev-body .ev-ev.is-pos b")
         if pos.count():
             good = p.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--sc-good').trim()")
-            assert pos.first.evaluate("e => getComputedStyle(e).color") == {"#5BD69A": "rgb(91, 214, 154)", "#0F7A4A": "rgb(15, 122, 74)"}[good.upper()]
+            assert pos.first.evaluate("e => getComputedStyle(e).color") == {"#1EE882": "rgb(30, 232, 130)", "#0F7A4A": "rgb(15, 122, 74)"}[good.upper()]
         gen = p.locator('#hub-ev-body [data-ev="generate"]')
         if gen.count():
             assert gen.evaluate("e => getComputedStyle(e).backgroundColor") == ("rgb(8, 103, 194)" if theme == "light" else "rgb(74, 168, 255)")

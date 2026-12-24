@@ -7,9 +7,9 @@ from datetime import timedelta
 import pytest
 
 from tests.test_edge_truth_1224_browser import READ
-from tests.test_pickem_ev_browser import ev_on, ev_page  # noqa: F401 (fixture)
+from tests.test_pickem_ev_browser import ev_on  # noqa: F401 (fixture)
 from tests.test_ui_v3_moneylines_states_browser import NOW, open_page as ml_page, payloads, section
-from tests.test_upgrade_browser import browser, context, env, no_h_scroll  # noqa: F401 (fixtures)
+from tests.test_upgrade_browser import browser, env, no_h_scroll  # noqa: F401 (fixtures)
 
 PHONES = {"402x778": (402, 778), "402x700": (402, 700), "390x763": (390, 763), "320x568": (320, 568)}
 ALL = {**PHONES, "1440x900": (1440, 900)}
@@ -47,6 +47,7 @@ def open_ml(browser, env, monkeypatch, size, theme="dark", on="calmedge", feeds=
     c, p, f = ml_page(browser, env, monkeypatch, view(size), theme=theme, docs=feeds or docs())
     p.wait_for_selector(".v3x-division[aria-label=NBA] .v3x-ml")
     p.wait_for_selector(".v3x-division[aria-label=CS2] .v3x-ml")
+    p.wait_for_function("!document.querySelector('[data-v3x=ml-refresh][aria-busy]')")
     return c, p
 
 
@@ -72,7 +73,8 @@ def test_calm_cards_are_flat_readable_and_three_games_fit(browser, env, monkeypa
         assert p.evaluate(GRADIENTS, "#v3-ml-section") == []
         no_h_scroll(p)
         first = nba.first
-        first.locator(".v3x-c__sides b").first.click()                      # anywhere on the card opens the reasons
+        b = first.locator(".v3x-c__sides b").first.bounding_box()
+        p.mouse.click(b["x"] + 5, b["y"] + b["height"] / 2)                 # anywhere on the card opens the reasons
         assert first.locator("details[data-k=more]").evaluate("d => d.open")
         assert first.locator("tbody tr").count() == 2 and first.locator(".v3x-factors").is_visible()
         no_h_scroll(p)
@@ -98,8 +100,6 @@ def test_nothing_on_todays_cards_is_lost(browser, env, monkeypatch):  # noqa: F8
     for on in ("", "calmedge"):
         c, p = open_ml(browser, env, monkeypatch, "402x778", on=on, feeds=copy.deepcopy(feeds))
         try:
-            for m in p.locator("[data-v3x-more]").all():
-                m.click()
             while p.locator("[data-v3x-more]").count():
                 p.locator("[data-v3x-more]").first.click()
             got[on] = p.evaluate(FACTS)
@@ -164,12 +164,13 @@ def test_ev_and_arbitrage_stand_on_the_flat_page(browser, env, monkeypatch, path
 
 @pytest.mark.parametrize("size", ["402x778", "320x568", "1440x900"])
 def test_the_ev_page_opens_with_its_picks_when_evtop_is_on(browser, env, ev_on, monkeypatch, size):  # noqa: F811
+    from tests.test_edge_truth_1224_browser import edge_page
     order = {}
     for on in ("", "evtop"):
         monkeypatch.setenv("SCOUT_LAUNCH_ON", on)
-        c = context(browser, env, view(size))
+        c, p = edge_page(browser, env, monkeypatch, view(size), "/#/ev")
         try:
-            p = ev_page(c, env, view(size))
+            p.wait_for_selector("#hub-ev-body #ev-entry", timeout=30000)
             p.locator('[data-ev="app"][data-id="underdog"]').click()
             p.wait_for_selector("#hub-ev-body .ev-row", timeout=30000)
             if on:
