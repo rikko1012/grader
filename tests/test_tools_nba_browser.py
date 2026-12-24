@@ -113,12 +113,12 @@ def test_sheets_show_the_board_s_own_picks(go, size):
     p = go("/#/tools?v3=sheets&lg=nba&sheet=underdog", size)
     n = rows(p).count()
     assert n == p.evaluate("SportsSheets.buildRows(%s).length" % json.dumps(REAL["underdog"]))
-    rec = {(r["player"]["name"], r["market"]["stat"], r["offer"]["line"]): r for r in REAL["hub"]["records"] if r["offer"]["platform"] == "underdog"}
+    rec = {(r["player"]["name"], r["market"]["stat"], r["offer"]["line"]): r for r in REAL["hub"]["records"] if r["offer"]["platform"] == "underdog" and r["offer"]["offer_id"].startswith("s-")}
     letters = [r for r in rec.values() if r["scout"].get("grade") in ("A", "B", "C", "D")]
-    assert p.locator(".vt-sheet .vt-l").count() == len(letters) == 1
-    cell = p.locator(".vt-sheet tr", has=p.locator(".vt-l")).inner_text()
-    s = letters[0]["scout"]
-    assert letters[0]["player"]["name"] in cell and f"{100 * s['p_over']:.1f}%" in cell and f"{s['units']}U" in cell, cell
+    assert p.locator(".vt-sheet .vt-l").count() == len(letters) > 1
+    for r in letters:
+        s, cells = r["scout"], p.locator(".vt-sheet tr", has=p.locator(".vt-l")).all_inner_texts()
+        assert any(r["player"]["name"] in t and s["grade"] in t.split() and f"{100 * s['p_over']:.1f}%" in t and f"{s['units']}U" in t for t in cells), (r["player"]["name"], cells)
     assert "Lean Over" in p.locator(".vt-sheet").inner_text() or "Lean Under" in p.locator(".vt-sheet").inner_text()
     no_h_scroll(p)
     small = p.evaluate("""[...document.querySelectorAll('#v3-tool-section :is(button,a,select,input:not([type=checkbox]))')].filter(e => e.offsetParent && e.getBoundingClientRect().height < 43.5).map(e => e.outerHTML.slice(0, 90))""")
@@ -239,8 +239,8 @@ def test_without_the_board_the_sheet_stands_and_says_so(go):
 # ------------------------------------------------------------------------------------------------ Compare
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["402", "1440"])
 def test_compare_holds_six_and_takes_back_what_it_dropped(go, size):
-    p = go(size=size)
-    pick(p, "variant", "standard") if rows(p).count() else None
+    p = go("/#/tools?v3=sheets&lg=nba&sheet=underdog", size)
+    rows(p)
     n = p.locator(".vt-sheet .vt-cmp").count()
     assert n >= 7
     for i in range(7):
@@ -324,14 +324,15 @@ def test_the_player_page_has_every_part_of_the_old_one(go, size):
     for w in ("Minutes, last", "Teammates on the injury report", "defense against this position", "Past games against", "Projection made", "Counted", "Read from the projection alone", "How the number is made", "Games held", "Record numbers",
               "Regular season", "Home", "Away", "more numbers for this game"):
         assert w in deep, w
-    assert "—" not in deep and "—" not in head and not re.search(r"\b(his|he|proxy|not validated|not yet)\b", deep)
+    assert "—" not in deep + head
+    assert re.findall(r".*\b(?:his|he|proxy|not validated|not yet)\b.*", deep) == []
     no_h_scroll(p)
 
 
 def test_the_line_the_window_and_the_stat_can_be_changed(go):
     p = go(PLAYER, DESK)
     p.wait_for_selector(".vt-hist .vt-b1")
-    assert p.locator(".vt-b1").count() == 10
+    assert p.locator(".vt-hist .vt-b1").count() == 10
     p.locator("[data-n='5']").click()
     assert p.locator(".vt-hist .vt-b1").count() == 5
     p.locator("[data-n=season]").click()

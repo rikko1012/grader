@@ -27,9 +27,10 @@
     D.head.append(l, s);
   }
   function open(href, swap) {
-    if (box().hidden) hub.querySelector('.h-sidebar [data-id="tools"]').click();
-    var bare = location.hash === '#/tools', other = hub.matches('.v3x-ml-on,.potd-on');
-    history[swap || bare ? 'replaceState' : 'pushState'](null, '', href.replace(/^[^#]*/, location.pathname + location.search));
+    var step = box().hidden;                                  /* the tools page opened on the way is no step of its own */
+    if (step) hub.querySelector('.h-sidebar [data-id="tools"]').click();
+    var other = hub.matches('.v3x-ml-on,.potd-on');
+    history[swap || step ? 'replaceState' : 'pushState'](null, '', href.replace(/^[^#]*/, location.pathname + location.search));
     T.went = 1;
     if (other) W.dispatchEvent(new HashChangeEvent('hashchange'));
     sync();

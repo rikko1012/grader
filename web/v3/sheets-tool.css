@@ -62,7 +62,7 @@ html[data-ui-v3] #u-hub #v3-tool-section .vt-table .vt-empty{position:static;pad
 html[data-ui-v3] #u-hub #v3-tool-section .vt-empty .vt-btn{margin-left:8px}
 html[data-ui-v3] #u-hub #v3-tool-section .vt-table thead button{display:inline-flex;align-items:center;gap:4px;min-height:44px;margin:-9px 0;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}
 html[data-ui-v3] #u-hub #v3-tool-section .vt-table thead [aria-sort$="ending"]{color:var(--sc-text);font-weight:600}
-html[data-ui-v3] #u-hub #v3-tool-section .vt-table thead i{font-style:normal;width:9px}
+html[data-ui-v3] #u-hub #v3-tool-section .vt-table thead button i{font-style:normal;width:9px}
 html[data-ui-v3] #u-hub #v3-tool-section .vt-sheet th:first-child{width:172px;min-width:172px;max-width:172px;padding-left:10px;padding-right:8px}
 html[data-ui-v3] #u-hub #v3-tool-section .vt-who{display:flex;align-items:center;gap:9px;min-height:44px;margin:-4px 0;color:inherit;text-decoration:none}
 html[data-ui-v3] #u-hub #v3-tool-section .vt-who>span:last-child{min-width:0}
@@ -117,7 +117,7 @@ html[data-ui-v3] #u-hub #v3-tool-section .vt-kv{list-style:none}
 html[data-ui-v3] #u-hub #v3-tool-section .vt-kv li{display:flex;justify-content:space-between;align-items:baseline;gap:16px;padding:9px 0;border-top:1px solid var(--sc-hair);font-size:14px;line-height:1.35}
 html[data-ui-v3] #u-hub #v3-tool-section .vt-kv li:first-child{border-top:0}
 html[data-ui-v3] #u-hub #v3-tool-section .vt-kv li>span{min-width:0;color:var(--sc-muted)}
-html[data-ui-v3] #u-hub #v3-tool-section .vt-kv li>b{text-align:right;overflow-wrap:anywhere}
+html[data-ui-v3] #u-hub #v3-tool-section .vt-kv li>b{flex:none;max-width:62%;text-align:right;overflow-wrap:break-word}
 html[data-ui-v3] #u-hub #v3-tool-section .vt-kv small{display:block}
 html[data-ui-v3] #u-hub #v3-tool-section .vt-ids code{font:400 12px/1.4 var(--sc-font);overflow-wrap:anywhere;background:none;color:var(--sc-text)}
 /* compare */
@@ -231,6 +231,9 @@ html[data-ui-v3] #u-hub #v3-tool-section .vt-dist .under{background:var(--vt-u);
 html[data-ui-v3] #u-hub #v3-tool-section .vt-distx{display:flex;justify-content:space-between;gap:8px;padding:6px 0 10px;color:var(--sc-muted);font-size:13px}
 html[data-ui-v3] #u-hub #v3-tool-section .vt-distx .vt-side+.vt-side{margin-left:10px}
 @media (max-width:359px){
+  html[data-ui-v3] #u-hub #v3-tool-section .vt-bar{flex-wrap:wrap}
+  html[data-ui-v3] #u-hub #v3-tool-section .vt-bar .vt-search{flex:1 0 100%!important}
+  html[data-ui-v3] #u-hub #v3-tool-section .vt-bar .vt-btn{flex:1 1 0}
   html[data-ui-v3] #u-hub #v3-tool-section .vt-head h1{font-size:22px}
   html[data-ui-v3] #u-hub #v3-tool-section .vt-sheet th:first-child{width:150px;min-width:150px;max-width:150px}
   html[data-ui-v3] #u-hub #v3-tool-section .vt-sheet .vt-face{display:none}

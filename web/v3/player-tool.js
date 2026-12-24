@@ -8,7 +8,8 @@
   if (!K || T.player) return;
   const {esc, nn, pct, line, num, age, when, txt, SIDE, href} = K, day = t => txt(S.shortDate(t)), DAYY = {month: 'short', day: 'numeric', year: '2-digit'}, book = p => esc(S.bookName(p).replace(/_/g, ' ').replace(/^[a-z]/, c => c.toUpperCase()).replace(/ au$/, ' AU')), PERIOD = {q1: '1st quarter', q2: '2nd quarter', q3: '3rd quarter', q4: '4th quarter', first_half: '1st half', second_half: '2nd half'}, period = s => PERIOD[s] || s.replace(/_/g, ' ');
   const word = o => o ? `<b class="vt-side ${o}">${o === 'push' ? 'Push' : SIDE[o]}</b>` : '–', opp = g => (g.home === false ? '@ ' : 'vs ') + (g.opponent ? g.opponent.abbr || g.opponent.name || '' : '');
-  const words = s => txt(s === null || s === undefined ? '' : s).replace(/\bhis\b/g, 'the player’s').replace(/\bhe\b/g, 'the player').replace(/ - /g, ', ');
+  const words = s => txt(s === null || s === undefined ? '' : s).replace(/\bhis\b/g, 'the player’s').replace(/\bhe\b/g, 'the player').replace(/ - /g, ', ')
+    .replace(/box-score usage proxy/, 'usage estimate from the box score').replace(/\bproxy\b/g, 'estimate');
   const table = (heads, rows, cap) => K.wrap(`<table class="vt-table vt-mini"><caption class="sc-sr">${esc(cap)}</caption><thead><tr>${heads.map(h => `<th scope="col"${h[1] ? ' class="num"' : ''}>${h[0]}</th>`).join('')}</tr></thead><tbody>${rows.map(r => r.sep ? `<tr class="vt-sep"><td colspan="${heads.length}">${r.sep}</td></tr>` : `<tr${r.on ? ' class="is-on"' : ''}>${(r.c || r).map((c, i) => i ? `<td${heads[i][1] ? ' class="num"' : ''}>${c}</td>` : `<th scope="row">${c}</th>`).join('')}</tr>`).join('')}</tbody></table>`);
   /* bars: newest on the right, a dashed line at the prop's line. The table under it says the same in words */
   function bars(list, at, say) {
@@ -255,7 +256,7 @@
     body.onchange = e => { if (e.target.closest('.vt-wo')) return; const k = e.target.dataset.key; if (k === 'range') { win = +e.target.value; draw(); } else if (k === 'line') setOwn(parseFloat(e.target.value)); };
     el.vtDo = {
       again: () => load(true), cmp: K.cmpToggle, ownoff: () => setOwn(null), all: () => { all = true; draw(); },
-      back: () => { if (T.went) history.back(); else T.open(href('sheets', {lg})); },
+      back: () => { if (T.went) window.history.back(); else T.open(href('sheets', {lg})); },
       game: () => window.GraderBoard.game(lg, P.next_event.event_id),
       stat: b => { const x = list[+b.dataset.i]; go({stat: x.stat, market: x.key || ''}); },
       quote: b => go({stat: m.stat, market: m.key || '', q: b.dataset.q}),
