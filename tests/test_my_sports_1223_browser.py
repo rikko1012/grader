@@ -76,7 +76,7 @@ def phone(engine, env, monkeypatch):  # noqa: F811
         def board(route):
             sport = route.request.url.split("sport=")[1].split("&")[0]
             if sport in broken:
-                return route.fulfill(status=503, json={"error": "The board could not be read."})
+                return route.fulfill(status=404, json={"error": "not found"})
             if sport in empty:
                 r = route.fetch()
                 d = r.json()
@@ -274,15 +274,6 @@ def place(env, **more):  # noqa: F811
     """what their phone keeps of the last visit (app-live.js)"""
     keys = {"scout-app-place": json.dumps({"at": "board", "sport": "lol", "book": "all", **more.pop("place", {})}), **more}
     return {"cookies": [], "origins": [{"origin": env.url, "localStorage": [{"name": k, "value": v} for k, v in keys.items()]}]}
-
-
-def test_the_app_asks_a_member_who_used_it_before(phone, env, monkeypatch):  # noqa: F811
-    monkeypatch.setenv("SCOUT_MY_SPORTS_ASK", "1")
-    p = phone(kept=place(env))
-    assert p.evaluate(ON) == "lol"                                           # still where they left it
-    p.wait_for_selector(".my-ask", timeout=20000)
-    shot(p, "6-question-app")
-    assert not p.errors
 
 
 def test_a_choice_made_elsewhere_leads_the_apps_next_opening(phone, env):  # noqa: F811

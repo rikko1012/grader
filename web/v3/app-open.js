@@ -33,9 +33,6 @@
     if (/^scout-board-state:/.test(p.key) && /^[a-z][a-z0-9_]{0,31}$/.test(p.book) && !sessionStorage.getItem(p.key)) sessionStorage.setItem(p.key, JSON.stringify({book: p.book}));
     history.replaceState(history.state, '', at);
   } catch (e) { return; }
-  /* the address says a sport from here on, so what server.MY_SPORTS_HEAD would have noted is noted here: the app was opened plainly (the
-     question may come, a choice made on another device may lead), and which sport it opened on because it was chosen */
-  if (mine) window.scoutPlainOpen = true;
-  if (chosen) window.scoutOpenSport = chosen;
+  if (chosen) window.scoutOpenSport = chosen;      /* the sport it opened on because the member chose it */
   window.scoutAppPlace = p;
 })();
