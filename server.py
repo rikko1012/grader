@@ -982,7 +982,7 @@ def match_compare(team_slug, opp_slug, team, opponent, start, scope="12", book="
     # one platform's graded lines (2026-10-10: PrizePicks like Underdog); the table shows each player's STANDARD line -
     # PrizePicks goblin / demon markets stay on the board, never mixed into this table. A promo line is a standard Over /
     # Under line graded as standard (2026-10-13 audit: it was left out here and re-added from the feed as 'grading...')
-    rows = [r for r in letter_containment.cs2_rows(board_payload(book)["rows"])          # lc-1: held letters read Lean, 0U
+    rows = [r for r in letter_containment.cs2_rows(board_payload(book)["rows"], beside=_beside)          # lc-1: held letters read Lean, 0U
             if (r.get("line_type") or r.get("odds_type") or "standard") in ("standard", "promo")]
     same = [r for r in rows if (r.get("scope") or "12") == scope and same_match(r, match_slug, st)
             and ({comparison._team_same(r.get("team_name") or r.get("team"), team), comparison._team_same(r.get("team_name") or r.get("team"), opponent)} & {True})]
@@ -1620,7 +1620,7 @@ def content_book_page():
         try:
             b = board_payload(bk)["rows"]
             rows += b
-            d = posts.drafts(b, bk, picklog.DB, min_grade="B-")
+            d = posts.drafts(b, bk, picklog.DB, min_grade="B-", lines=_beside)
             drafts += d["drafts"]
             skipped += len(d["skipped"])
         except Exception:
@@ -2819,6 +2819,7 @@ def lol_member_board():
         return _lol_member_rebuild(path, mt)
 
 
+LOL_SHOWN_S = 5                                   # /api/lol/board's member letters (workspace_lol.shown_board): one build for everybody
 LOL_PLATFORM = {"underdog": "Underdog", "prizepicks": "PrizePicks"}
 LOL_STAT = {"kills": "Kills", "assists": "Assists", "deaths": "Deaths", "fantasy_points": "Fantasy points"}
 LOL_SCOPE_GAMES = {"Map 1": "game 1 only", "Maps 1-2": "games 1 and 2 added", "Maps 1-3": "games 1, 2 and 3 added"}
@@ -3919,6 +3920,15 @@ _GB = {}                                                      # book -> (built_a
 _GB_LOCKS = {"underdog": threading.Lock(), "prizepicks": threading.Lock()}
 
 
+def _beside():
+    """std-1: both apps' rows, only to name a prop's standard line; none on a failed read (each app's own rows then decide)."""
+    try:
+        return _bs_rows()
+    except Exception:
+        traceback.print_exc()
+        return []
+
+
 def graded_board(book, max_age=5.0):
     """board_payload(book), rebuilt by ONE thread at most every `max_age` seconds; everyone else gets that copy (700
     Build presses = one board rebuild, not 700)."""
@@ -3933,6 +3943,21 @@ def graded_board(book, max_age=5.0):
             hit = _GB[book] = (time.time(), board_payload(book), ua)
             _closing_observe(book, hit[1])
     return hit[1]
+
+
+def studio_board(book, max_age=5.0):
+    """graded_board as members read its letters (letter_containment.cs2_board), made once per copy and kept beside it."""
+    doc = graded_board(book, max_age)
+    hit = _GB.get(book)
+    if hit and hit[1] is doc and len(hit) > 3:
+        return hit[3]
+    with _GB_LOCKS[book]:
+        hit = _GB.get(book)
+        if not (hit and hit[1] is doc):
+            return letter_containment.cs2_board(doc, _beside)
+        if len(hit) < 4:
+            hit = _GB[book] = hit[:3] + (letter_containment.cs2_board(doc, _beside),)
+        return hit[3]
 
 
 def line_usual_rows(now=None):
@@ -5414,10 +5439,10 @@ LANDING_CHECKOUT_URL = LANDING_MONTHLY_URL
 
 
 def landing_join_url():
-    """The flag-off landing (web/landing.html)'s Join buttons: the Monthly checkout (plans.join_url). LANDING_JOIN_URL overrides it
+    """The flag-off landing (web/landing.html)'s Join buttons: Monthly (plans.button_url: our pay page, or Whop). LANDING_JOIN_URL overrides it
     without a deploy only with a whop.com link to an offered plan (plans.offered_link: Weekly, Monthly or Yearly by default); a link
     to the trial, 3 months, 6 months, Lifetime or anything else is ignored (owner 2026-11-30 "3 tops"; review 2026-11-30)."""
-    return plans.offered_link((os.environ.get("LANDING_JOIN_URL") or "").strip()) or plans.join_url()
+    return plans.offered_link((os.environ.get("LANDING_JOIN_URL") or "").strip()) or plans.button_url(plans.FEATURED)
 
 
 def _whop_url(name, default):
@@ -5426,14 +5451,14 @@ def _whop_url(name, default):
 
 
 def landing_monthly_url():
-    """The v3 landing's Join buttons: the Monthly checkout. LANDING_MONTHLY_URL (a whop.com link) overrides it without a deploy
-    (plans.join_url). The free trial is offered nowhere (owner 2026-11-30); LANDING_TRIAL_URL drives no button."""
-    return plans.join_url()
+    """The v3 landing's Join buttons: Monthly, on our pay page (plans.button_url; SCOUT_PAY_LINKS=0 = Whop's checkout). LANDING_MONTHLY_URL (a
+    whop.com link) overrides it without a deploy. The free trial is offered nowhere (owner 2026-11-30); LANDING_TRIAL_URL drives no button."""
+    return plans.button_url(plans.FEATURED)
 
 
 def landing_weekly_url():
-    """The Weekly plan's checkout. LANDING_WEEKLY_URL (a whop.com link) overrides it without a deploy."""
-    return plans.checkout("weekly")
+    """The Weekly plan's button, as landing_monthly_url. LANDING_WEEKLY_URL (a whop.com link) overrides it without a deploy."""
+    return plans.button_url("weekly")
 
 
 _PLAN_CHECK = {"at": None, "result": None}
@@ -5719,11 +5744,24 @@ window.scoutEarly=function(p){var x=e[p];delete e[p];return x&&Date.now()<x.end?
 })();</script>"""
 
 
+# my-sports-1223 (ui_v3.my_sports_on): the page opened plainly ("/" or "/#/board") goes to the member's own first sport before anything reads the
+# address, so its board is the first one asked for and nothing on screen moves. Back within half an hour: the sport they were reading. The
+# device's copy (web/upgrade-hub.js H.my) says which; an address that names a sport, a prop, a tab or a view keeps its own.
+MY_SPORTS_HEAD = br"""<script>(function(){
+if(location.pathname!=='/'||location.search||!/^(?:#\/board)?$/.test(location.hash)||!document.documentElement.classList.contains('scout-boot'))return;
+window.scoutPlainOpen=true;
+try{var p=JSON.parse(localStorage.getItem('scout-my-sports')||'null'),v=p&&p.v,ago=p&&Date.now()-p.t,s=v&&v.length?(p.last&&ago>=0&&ago<1800000?p.last:v[0]):'';
+if(!/^[a-z0-9]{2,12}$/.test(s))return;
+history.replaceState(history.state,'','#/board?sport='+s);window.scoutOpenSport=s;}catch(e){}
+})();</script>"""
+
+
 def upgrade_page(body, name):
     """The upgraded copy of a member page. Memoised per page OBJECT, as sports_nav is: send_shared caches the ETag + gzip by body
     identity, so a fresh copy per request would recompress the page every time."""
     tokens, lazy = ui_tokens_on(), name == "cs2" and classic_lazy_on()
-    tokens = (tokens, ui_next_default(), fast_pages_on())   # the memo key carries the design switches and SCOUT_FAST_PAGES
+    import ui_v3
+    tokens = (tokens, ui_next_default(), fast_pages_on(), name == "cs2" and ui_v3.my_sports_on())   # the memo key carries the design switches and SCOUT_FAST_PAGES
     hit = _UPGRADE_MEMO.get((id(body), name, tokens, lazy))
     if hit is not None and hit[0] is body:
         return hit[1]
@@ -5762,14 +5800,16 @@ const link=document.createElement('link');link.rel='stylesheet';link.href=href;l
 </script>'''
     tail = f'<script src="/upgrade/upgrade.js" data-page="{name}"></script>'.encode()
     mark = f'<html data-upgrade="{name}" '
-    tokens, nxt, fast = (tuple(tokens) + (False, False))[:3] if isinstance(tokens, tuple) else (tokens, False, False)
-    key = (id(body), name, (tokens, nxt, fast), lazy)
+    tokens, nxt, fast, mine = (tuple(tokens) + (False, False, False))[:4] if isinstance(tokens, tuple) else (tokens, False, False, False)
+    key = (id(body), name, (tokens, nxt, fast, mine), lazy)
     if nxt:                                             # UI_NEXT=1 only: the redesign is the default; one literal flips
         head = head.replace(b"(false/*UI_NEXT*/&&", b"(true/*UI_NEXT*/&&", 1)
     if tokens:                                          # flag on only: the token sheet joins the two hub sheets, nothing else moves
         head = head.replace(b"html.scout-boot{background:#101215}", b"html.scout-boot{background:#080808}", 1)
         head = head.replace(b"['/upgrade/upgrade.css','/upgrade/hub.css']", b"['/upgrade/upgrade.css','/upgrade/hub.css','" + UI_TOKENS_ROUTE.encode() + b"']", 1)
         mark += 'data-ui-tokens="1" '
+    if mine:                                            # before FAST_HEAD, which asks for the board the address names
+        head += MY_SPORTS_HEAD
     if fast:
         head += FAST_HEAD
     i, j = body.rfind(b"</head>"), body.rfind(b"</body>")
@@ -6241,10 +6281,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/tour":
                 import tour_v2
                 return tour_v2.handle_get(self, sys.modules[__name__])
-            if u.path in ("/pay", "/pay/done"):            # pay-1223: Whop's own checkout form in our look; SCOUT_PAY=0 = no /pay (404), SCOUT_PAY_APP=1 = in the iPhone app too
+            if u.path in ("/pay", "/pay/done"):            # pay-1223: Whop's own checkout form in our look; SCOUT_PAY=0 (in the iPhone app SCOUT_PAY_APP=0) = handed on to Whop's page
                 import pay
-                if u.path == "/pay/done" or pay.open_to(self.headers.get("User-Agent")):      # the way back from a bank answers whatever the switch says: a payment may be running
-                    return pay.handle_get(self, sys.modules[__name__], u.path, q)
+                return pay.handle_get(self, sys.modules[__name__], u.path, q)
             if u.path.startswith("/iphone/"):           # Exact public art/font allowlist. No account or example files.
                 import iphone_welcome as welcome
                 resource = u.path[len(welcome.PREFIX):]
@@ -6394,16 +6433,20 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/lol/board" and lol_public():
                 if not self.allowed():
                     sess = self.member()
-                    return self.send(401, {"error": "members_only", "signed_in": bool(sess), "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(),
+                    return self.send(401, {"error": "members_only", "signed_in": bool(sess), "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "join_pay": plans.pay_url(plans.FEATURED),
                                            "plans": plans.public_list()})
-                body = lol_member_board()
-                return self.send_shared(("lolboard",), 200, body, keep=300) if body else self.send(503, {"error": "lol board not ready"})
+                raw_ = lol_member_board()
+                if not raw_:
+                    return self.send(503, {"error": "lol board not ready"})
+                import workspace_lol                       # std-1: the letters members read on the main board, made once per LOL_SHOWN_S
+                st_, body = shared(("lolboard_shown",), lambda: (200, workspace_lol.shown_board(lol_member_board() or raw_)), ttl=LOL_SHOWN_S)
+                return self.send_shared(("lolboard",), st_, body, keep=300)
             # ---- Sign in with Whop (paid product only). Off until the WHOP_* variables are set.
             if u.path == "/auth/me":
                 sess = self.member()
                 return self.send(200, {"required": whop_auth.enabled(), "signed_in": bool(sess), "plans": plans.public_list(),
                                        "member": bool(sess and sess["ok"]), "name": (sess or {}).get("name"),
-                                       "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "slip_studio": SLIP_STUDIO, "lol": lol_public(),
+                                       "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "join_pay": plans.pay_url(plans.FEATURED), "slip_studio": SLIP_STUDIO, "lol": lol_public(),
                                        **({"past_due": True} if sess and not sess["ok"] and whop_auth.past_due(sess.get("user")) else {}),
                                        **({"pp_open_link": True} if PP_OPEN_LINK else {})})
             if u.path == "/auth/login" and whop_auth.enabled():
@@ -6455,7 +6498,7 @@ class Handler(BaseHTTPRequestHandler):
                           "/api/results") and not self.allowed():
                 sess = self.member()
                 return self.send(401, {"error": "members_only", "signed_in": bool(sess),
-                                       "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "plans": plans.public_list()})
+                                       "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "join_pay": plans.pay_url(plans.FEATURED), "plans": plans.public_list()})
             if u.path == "/api/search":
                 return self.search(q.get("q", "").strip())
             if u.path.startswith("/api/") and u.path not in ("/api/board", "/api/moneylines", "/api/moneyline-games", "/api/slip_studio/batch",
@@ -6563,7 +6606,7 @@ class Handler(BaseHTTPRequestHandler):
                 # lc-1 (letter_containment): a held market shows Lean, 0U and the banner - display only, BOARD untouched
                 bkey_ = ("board", bk_, units_all.key())            # ua-1 changes the stakes in this body
                 st_, body_ = shared(bkey_, lambda: (200, json.dumps(letter_containment.cs2_board(
-                    with_ud_links(board_payload(bk_)) if PP_OPEN_LINK and bk_ == "underdog" else board_payload(bk_)),
+                    with_ud_links(board_payload(bk_)) if PP_OPEN_LINK and bk_ == "underdog" else board_payload(bk_), _beside),
                     default=str).encode()), ttl=BOARD_TTL)
                 return self.send_shared(bkey_, st_, body_)
             if u.path == "/admin":
@@ -6865,7 +6908,7 @@ class Handler(BaseHTTPRequestHandler):
                 # publication drafts built ONLY from saved board forecasts of lines offered now (posts.py, owner 2026-10-16)
                 import posts
                 bk_ = "prizepicks" if q.get("book") == "prizepicks" else "underdog"
-                out = posts.drafts(board_payload(bk_)["rows"], bk_, picklog.DB, min_grade=q.get("min") or "B-")
+                out = posts.drafts(board_payload(bk_)["rows"], bk_, picklog.DB, min_grade=q.get("min") or "B-", lines=_beside)
                 try:                                            # the grader's own record at real offered lines (P1)
                     import learning
                     pr_ = ((learning.dashboard().get("scorecard") or {}).get("product") or {})
@@ -7596,7 +7639,7 @@ class Handler(BaseHTTPRequestHandler):
         key = ("studio_cap",) + tuple(st[k] for k in ("book", "side", "stat", "scope", "market"))
 
         def compute():
-            gb = letter_containment.cs2_board(graded_board(st["book"]))      # lc-1: a held leg has no rating
+            gb = studio_board(st["book"])                                    # lc-1: a held leg has no rating
             out = slip_builder.capacity(gb.get("rows") or [], st, model=gb.get("version"))
             out["board"] = {"book": st["book"], "updated": gb.get("updated"), "graded_rows": len(gb.get("rows") or [])}
             return 200, json.dumps(out, default=str).encode()
@@ -7612,7 +7655,7 @@ class Handler(BaseHTTPRequestHandler):
         if not SLIP_STUDIO or path not in ("/api/slip_studio/build", "/api/slip_studio/verify", "/api/slip_studio/event"):
             return self.send(404, {"error": "not found"})
         if not self.allowed():
-            return self.send(401, {"error": "members_only", "signed_in": bool(self.member()), "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(),
+            return self.send(401, {"error": "members_only", "signed_in": bool(self.member()), "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "join_pay": plans.pay_url(plans.FEATURED),
                                    "plans": plans.public_list()})
         sid = self.studio_member()
         if not sid:
@@ -7670,7 +7713,7 @@ class Handler(BaseHTTPRequestHandler):
             batch = bid
         else:
             batch = sb.current_batch(sid)
-        gb = letter_containment.cs2_board(graded_board(st["book"]))          # lc-1: a held leg has no rating
+        gb = studio_board(st["book"])                                        # lc-1: a held leg has no rating
         try:
             res = sb.build(gb["rows"], st, batch=batch, key=idem, model=gb.get("version"), replace=rep)
         except ValueError as e:
@@ -7719,7 +7762,7 @@ class Handler(BaseHTTPRequestHandler):
                                    "legs": [], "slip_id": rec["slip_id"], "batch_id": rec["batch_id"], "book": book,
                                    "copy_text": None})
         feed = prizepicks.board() if book == "prizepicks" else underdog.board()
-        graded = letter_containment.cs2_board(graded_board(book, max_age=2))   # lc-1: a held grade reads Lean
+        graded = studio_board(book, max_age=2)                                 # lc-1: a held grade reads Lean
         v = sb.verify_before_copy(rec, {book: {"feed": feed, "graded": graded}}, model=graded.get("version"))
         # one stored row per request id - or per slip per 30 s without one (the answer is still computed every time)
         key = "v:" + (idem or f"{rec['slip_id']}:{int(time.time() // 30)}")
@@ -7930,6 +7973,10 @@ class Handler(BaseHTTPRequestHandler):
             res["map_chances"] = card_map_chances(res)   # HLTV map chances (display only, weight 0; after the pick log)
             res = letter_containment.cs2_card(res)       # lc-1: after the pick log - a held market reads Lean, 0U (display only)
             res = units_all.cs2_card(res)                # ua-1: last - the card's stake as the board shows it (display only)
+            try:                                         # std-1: a letter only at the prop's standard line (display only)
+                res = letter_containment.std_card(res, _bs_rows(), line, lt, book)
+            except Exception:
+                traceback.print_exc()
             t0 = time.time()
             body = card_body(res)
             tm["json"] = round(time.time() - t0, 2)

@@ -567,6 +567,7 @@
     return '<b>' + srch + n + ' upcoming with prices</b>' + (parts.length ? ' · ' + esc(parts.join(' · ')) : '') + (st ? ' · ' + esc(st) : '');
   }
   /* owner 2026-11-30: a signed-in visitor without access also sees every plan (the server's plans.py list in the 401 answer) */
+  function payPage(u) { return typeof u === 'string' && /^\/pay\?plan=[a-z]+$/.test(u) ? u : ''; }       // our own pay page (Whop's form in it), when the server names it
   function planOpts(list) {
     var ps = (Array.isArray(list) ? list : []).filter(function (p) {
       return p && typeof p.checkout === 'string' && /^https:\/\/whop\.com\/[^\s"<>]*$/.test(p.checkout);
@@ -574,11 +575,11 @@
     if (!ps.length) return '';
     return '<span class="v3x-plans">' + ps.map(function (p) {
       var terms = p.text ? ': ' + p.text + (p.note && !p.featured ? '. ' + p.note : '') : ' ' + (p.price || '') + (p.per ? ' ' + p.per : '');
-      return '<a class="v3x-link" href="' + esc(p.checkout) + '">' + esc(p.name + terms) + '</a>';
+      return '<a class="v3x-link" href="' + esc(payPage(p.pay) || p.checkout) + '">' + esc(p.name + terms) + '</a>';
     }).join(' ') + '</span>';
   }
   function authHtml() {
-    var up = AUTH && /^https:\/\/whop\.com\/[^\s"<>]*$/.test(AUTH.join || '') ? AUTH.join : '';     // the Monthly checkout, never the app page
+    var up = AUTH && payPage(AUTH.join_pay) || (AUTH && /^https:\/\/whop\.com\/[^\s"<>]*$/.test(AUTH.join || '') ? AUTH.join : '');     // the Monthly checkout, never the app page
     return '<p class="v3x-empty v3x-auth" role="alert">' + (AUTH.signed_in
       ? 'This Whop account does not include the Grader, so prices are not loaded.' + (up ? ' <a class="v3x-link" href="' + esc(up) + '">Join on Whop</a>' : '') +
         (AUTH.plans ? ' ' + planOpts(AUTH.plans) : '')
@@ -720,7 +721,7 @@
     var url = key === 'cs2' ? '/api/moneylines' : '/api/moneyline-games?league=' + key;
     fetchFeed(url, f).then(function (x) {
       if (f.cancelled) return;
-      if (x.status === 401) { stopReferences(); AUTH = {signed_in: !!(x.doc && x.doc.signed_in), join: x.doc && x.doc.join, plans: x.doc && x.doc.plans}; failed(key, 'auth'); return; }
+      if (x.status === 401) { stopReferences(); AUTH = {signed_in: !!(x.doc && x.doc.signed_in), join: x.doc && x.doc.join, join_pay: x.doc && x.doc.join_pay, plans: x.doc && x.doc.plans}; failed(key, 'auth'); return; }
       if (x.status === 404 && key !== 'cs2') { FEEDS[key] = {hidden: true}; return; }
       var ok = x.status === 200 && x.doc && (key === 'cs2' ? Array.isArray(x.doc.matches) : x.doc.league === key && Array.isArray(x.doc.games));
       if (!ok) { failed(key, 'outage'); return; }
@@ -857,7 +858,7 @@
     sec = document.createElement('section');
     sec.id = 'v3-ml-section'; sec.className = 'v3x-ml-sec'; sec.hidden = true; sec.setAttribute('aria-labelledby', 'v3-ml-title');
     var pills = '<button type="button" class="sc-pill" data-v3x-sport="all" aria-pressed="true">All</button>' +
-      ML_SPORTS.map(function (k) { return '<button type="button" class="sc-pill" data-v3x-sport="' + k + '" aria-pressed="false"' + (REFERENCES.includes(k) ? ' hidden' : '') + '>' + NAMES[k] + '</button>'; }).join('');
+      (window.GraderMySports ? window.GraderMySports.order(ML_SPORTS) : ML_SPORTS).map(function (k) { return '<button type="button" class="sc-pill" data-v3x-sport="' + k + '" aria-pressed="false"' + (REFERENCES.includes(k) ? ' hidden' : '') + '>' + NAMES[k] + '</button>'; }).join('');
     sec.innerHTML = '<div class="sc-lit v3x-lit"><div class="sc-lit__in v3x-lit__in"><div><h1 class="sc-lit__title" id="v3-ml-title" tabindex="-1">Moneylines</h1>' +
       '<p class="sc-lit__meta">Compare game and series winners by team, source and start time.</p></div>' +
       '<button type="button" class="sc-btn v3x-refresh" data-v3x="ml-refresh">Refresh</button></div></div>' +
@@ -937,6 +938,7 @@
     if (!$(VIEWS[k].btn)) return;
     var bs = $('hub-board-section'), board = hubBtn('board');
     if (bs && bs.hidden && board) board.click();
+    if (V.listLines) V.listLines();
     setView(k, true);
     paintNote();
     var t = $('v3x-view-note'); if (t && t.scrollIntoView) t.scrollIntoView({block: 'nearest'});

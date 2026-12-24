@@ -173,6 +173,7 @@
     if (notice) return { html: `<span class="verdict">${esc(notice)}</span>`, text: notice, unavailable: true, modelLabel: !!(s.offer_fact && s.offer_fact.label) };
     if (!sd) return { html: '<span class="verdict">No lean</span>', text: "No lean" };
     if (s.side && sd !== s.side) return { html: `<span class="verdict">Grader side is ${cap(s.side)}</span>`, text: `Grader side is ${cap(s.side)}` };
+    if (s.std && s.hold) return { html: `<span class="verdict">${esc(s.hold.short)}</span>`, text: s.hold.short };      /* std-1 */
     if (s.hold) return { html: `<span class="verdict">${cap(sd)}</span>`, text: `Model estimate ${cap(sd)}` };
     if (s.grade) return { html: `<span class="verdict"><span class="g-letter">${esc(s.grade)}</span> ${cap(sd)}</span>`, text: `${s.grade} ${cap(sd)}` };
     return { html: `<span class="verdict">Lean ${cap(sd)}</span>`, text: `Lean ${cap(sd)}` };
@@ -1159,11 +1160,12 @@
   function pickRow(r) {
     const st = r.status, open = S.openPick === r.id;
     const scoutSide = cap(r.scout_side || ""), against = r.scout_side && r.side !== r.scout_side;      /* Grader's grade and stake belong to Grader's side, never to the member's */
-    const read = r.research ? `${(r.hold === "Research estimate" ? "Model estimate" : r.hold) || "Model estimate"} ${scoutSide}`.trim() : `${r.grade || "Lean"} ${scoutSide}`.trim();
+    const std = r.std && r.std.text;                                            /* std-1: "Graded at 6.5 \u00b7 C": no letter of its own */
+    const read = std ? std : r.research ? `${(r.hold === "Research estimate" ? "Model estimate" : r.hold) || "Model estimate"} ${scoutSide}`.trim() : `${r.grade || "Lean"} ${scoutSide}`.trim();
     const kv = [["Sport", D.sports[r.sport] || r.sport], [r.chance_label || "Model estimate when tracked", r.displayed_p == null ? "None saved for this side" : pct(r.displayed_p)], ["Grader read", read],
       ...(r.research && !("units_model" in r) ? [] : [["Grader stake", `${r.units == null ? 0 : r.units}U${scoutSide ? ` on ${scoutSide}` : ""}`]]), ...(against ? [["Your side", `${cap(r.side)}, against Grader`]] : []),
       ["Projection", r.projection == null ? "--" : tenth(r.projection)], ["Book", r.platform_label]];
-    const saved = r.forecast_p == null || r.research ? [] : [["Saved forecast", `${r.forecast_grade === "LEAN" || !r.forecast_grade ? "Lean" : r.forecast_grade} ${scoutSide} ${pct(r.forecast_p)}, ${r.forecast_units == null ? 0 : r.forecast_units}U`]];
+    const saved = r.forecast_p == null || r.research || std ? [] : [["Saved forecast", `${r.forecast_grade === "LEAN" || !r.forecast_grade ? "Lean" : r.forecast_grade} ${scoutSide} ${pct(r.forecast_p)}, ${r.forecast_units == null ? 0 : r.forecast_units}U`]];
     const ids = [...saved, ["Offer", r.offer_revision], ["Forecast", r.forecast_id], ["Model", r.model_version], ["Tracked", stamp(r.tracked_at)], ["Receipt", r.id]];
     const body = open ? `<div class="pick-body" id="pick-${esc(r.id)}"><dl class="kv">${kv.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
       <h3 class="eyebrow" style="margin-top:14px">Timeline</h3>${timelineHtml(r)}

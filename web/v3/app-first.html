@@ -174,12 +174,21 @@ function look(){
 if(!f.parentNode)return;
 if(f.inert)f.inert=false;                       /* the page makes everything beside its board inert when it starts: taps would fall through */
 fit();
-if(css()&&W.ScoutV3&&!r.classList.contains('scout-boot')&&(D.getElementById('u-hub')||!D.getElementById('scout-classic'))){mo.disconnect();clearInterval(iv);f.remove();D.dispatchEvent(new Event('scout-app-ready'));return;}
+if(css()&&W.ScoutV3&&!r.classList.contains('scout-boot')&&(D.getElementById('u-hub')||!D.getElementById('scout-classic'))&&row()){mo.disconnect();clearInterval(iv);f.remove();D.dispatchEvent(new Event('scout-app-ready'));return;}
 if(D.readyState!=='complete')return;
 /* every script has run or is lost: without the frame's or the page's own no board will come, with both it may only be slow */
 var dead=bad&&!(W.ScoutV3&&r.classList.contains('scout-upgrade'));
 if(dead&&!said&&Date.now()-bad>calm){said=true;if(!again())f.classList.add('a-fail');}
 else if(!said&&Date.now()-t0>25000)f.classList.add('a-fail');
+}
+/* the row of sports is filled a moment after the frame of the board (its own answer): taken over before, the row would jump under the finger.
+   Not waited for longer than 1.2 s, and not once lines stand there */
+var hubAt=0;
+function row(){
+var s=D.getElementById('hub-sports'),m=D.querySelector('.rx-sport-list');
+if(!hub||f.classList.contains('a-x')||!s||s.children.length>1&&(f.classList.contains('a-all')||!(m&&m.hidden))||D.querySelector('#hub-rows>tr[data-record]'))return true;
+if(!hubAt){hubAt=Date.now();mo.observe(s.parentNode,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});setTimeout(look,1200);}
+return Date.now()-hubAt>=1200;
 }
 /* the app loads itself once more, not twice in a minute */
 function again(){

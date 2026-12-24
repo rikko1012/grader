@@ -107,17 +107,17 @@ def test_every_line_graded_is_said_only_while_it_is_so(on, monkeypatch):
     s = words(home(on))
     for gone in ("never a letter grade", "carry no letter grade", "Also on the board", "Which props are graded? 1", "NBA and NFL props"):
         assert gone not in s, gone
-    assert "Every line on the board has a grade, and boards follow each sport’s season." in s and "line has a grade" in s and 'id="q11"' not in home(on)
+    assert "Every prop on the board has a grade, and boards follow each sport’s season." in s and "prop has a grade" in s and 'id="q11"' not in home(on)
     assert "D means the app offers only one side and the model thinks that side is less likely than not." in s
     monkeypatch.setenv("SCOUT_GRADE_EVERY", "0")
     s = words(home(on))
-    assert "never a letter grade" in s and "graded board" in s and "line has a grade" not in s and "every line with a side" not in s
+    assert "never a letter grade" in s and "graded board" in s and "prop has a grade" not in s and "every prop with a side" not in s
 
 
 def test_the_facts_need_no_switch(on, monkeypatch):
     monkeypatch.setenv(FLAG, "0")
     s = words(home(on))
-    assert "never a letter grade" not in s and "Every line on the board has a grade" in s
+    assert "never a letter grade" not in s and "Every prop on the board has a grade" in s
 
 
 def test_our_own_sentences_name_no_app(on):

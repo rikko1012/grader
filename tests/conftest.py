@@ -198,6 +198,14 @@ def tour_off(monkeypatch):
     tests/test_tour_1220.py and tests/test_tour_1220_browser.py cover the default itself."""
     monkeypatch.setenv("SCOUT_TOUR", "0")
 
+
+@pytest.fixture(autouse=True)
+def sports_question_off(monkeypatch):
+    """my-sports-1223: "Pick your sports" (SCOUT_MY_SPORTS_ASK, default ON) stands once over the foot of the board on a first visit;
+    tests/test_my_sports_1223_browser.py turns it on and covers it. The feature itself (SCOUT_MY_SPORTS) stays on everywhere."""
+    monkeypatch.setenv("SCOUT_MY_SPORTS_ASK", "0")
+
+
 @pytest.fixture
 def old_card(monkeypatch):
     """The phone board's card and head before cards-1223 (SCOUT_CARDS_1223=0, the way back). Only the tests that measure that layout

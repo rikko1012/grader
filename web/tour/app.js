@@ -1,7 +1,7 @@
 /* What the iPhone app adds to the tour. It comes after plans.js, before tour.js, and only into the app's page (tour_v2.app_page).
    - the opening screen (step -1): the same line; every pull on its tag brings the next saved prop, which then takes its grade;
    - the way in: one button that leaves for Whop. Nothing here gives anybody a session, and no name or address is kept on the phone;
-   - the plan step: the plan's own page on Whop first, then /pay if the server says that page is there, then Apple if the server and the shell
+   - the plan step: /pay if the server says that page is there, with Whop's page in the phone's browser as the suggested way under it (alone without /pay), then Apple if the server and the shell
      both have it. The shell keeps every link to propsgrader.com inside the app, so a link to our own site could not open the browser: Whop's
      can. Whoever comes back from it finds the sign-in on top;
    - the shell's own calls (haptics, Line Lab, Apple). Each goes out only if its handler is there, so the page never waits for one. */
@@ -129,8 +129,8 @@
   function dock() {
     const {esc} = T, p = Last.plan(), here = '/pay?plan=' + encodeURIComponent(p.key) + '&amp;from=app', been = S.out === p.key;
     const whop = look => '<a class="' + look + '" data-out href="' + esc(Last.checkout(p)) + '">Pay on Whop in your browser' + OUT + '</a>';
-    T.dock.innerHTML = '<div class="acts">' + (been ? '<a class="cta" data-login href="' + LOGIN + '">I paid, sign me in</a>' + whop('alt') : whop('cta') +
-      (D.pay ? '<a class="alt" href="' + here + '">Pay here in the app</a>' : '')) +
+    T.dock.innerHTML = '<div class="acts">' + (been ? '<a class="cta" data-login href="' + LOGIN + '">I paid, sign me in</a>' + whop('alt') : D.pay ? '<a class="cta" href="' + here + '">Pay here in the app</a>' +
+      '<a class="have" data-out href="' + esc(Last.checkout(p)) + '">Suggested: <b>pay on Whop in your browser</b>' + OUT + '</a>' : whop('cta')) +
       (apple() ? '<button type="button" class="alt" data-act="apple">Subscribe with Apple</button>' : '') + '</div>' +
       (!been ? '<a class="have" data-login href="' + LOGIN + '">Already paid? <b>Sign in</b></a>' : D.pay ? '<a class="have" href="' + here + '">Not yet? <b>Pay here in the app</b></a>' : '') +
       '<p class="fine">' + esc(p.text) + '. ' + esc(p.terms) + (apple() ? ' <button type="button" data-act="restore">Restore an Apple purchase</button>' : '') + '</p>' +

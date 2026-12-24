@@ -100,9 +100,9 @@
   function readTile(f) {
     if (!f.grader_side) return '<span class="dx-read dx-none">\u2014</span>';
     var tone = f.on_side ? 'good' : 'poor';
-    var tile = f.letter ? '<i class="dx-tile">' + esc(f.letter) + '</i>' : '<i class="dx-tile dx-lean">Lean</i>';
+    var tile = f.std ? '' : f.letter ? '<i class="dx-tile">' + esc(f.letter) + '</i>' : '<i class="dx-tile dx-lean">Lean</i>';
     return '<span class="dx-read dx-' + tone + '">' + tile + '<b>' + esc(SIDE[f.grader_side]) + '</b>' +
-      (f.chance != null ? '<em>' + pct1(f.chance) + '</em>' : '') + '</span>';
+      (f.chance != null ? '<em>' + pct1(f.chance) + '</em>' : '') + (f.std ? '<small>' + esc(f.std) + '</small>' : '') + '</span>';
   }
   function legRow(f) {
     var moved = f.state === 'moved' ? ' <small class="dx-moved">now ' + esc(lineTxt(f.line_now)) + '</small>' : '';
@@ -329,13 +329,14 @@
   function shareable(r) { return !!(r && r.player && SIDE[r.side] && num(r.line)); }
   function shareFacts(r) {
     var on = r.on_side !== false && r.scout_side === r.side;
-    var g = r.forecast_grade && r.forecast_grade !== 'LEAN' ? r.forecast_grade : r.grade && r.grade !== 'LEAN' ? r.grade : null;
-    var read = on ? (g ? g + ' ' + SIDE[r.side] : 'Lean ' + SIDE[r.side]) : (SIDE[r.scout_side] ? 'Grader\'s side: ' + SIDE[r.scout_side] : null);
+    var shown = r.grade === undefined ? r.forecast_grade : r.grade;        /* std-1: the letter the member saw, never the model's own on another line or before its payout */
+    var std = on && r.std && r.std.text ? r.std.text : null, g = !std && shown && !/^lean$/i.test(shown) ? shown : null;
+    var read = on ? (std ? std : g ? g + ' ' + SIDE[r.side] : 'Lean ' + SIDE[r.side]) : (SIDE[r.scout_side] ? 'Grader\'s side: ' + SIDE[r.scout_side] : null);
     var p = on && num(r.displayed_p) ? r.displayed_p : null;
     var at = r.forecast_at || r.tracked_at;
     var when = at ? new Date(at).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short'}) : '';
     return {title: r.player + ' ' + SIDE[r.side] + ' ' + lineTxt(r.line), market: [r.stat_label, r.period_label].filter(Boolean).join(' \u00b7 '),
-            app: r.platform_label || '', read: read, letter: on ? (g || 'Lean') : null, chance: p, when: when, sport: r.sport};
+            app: r.platform_label || '', read: read, letter: on && !std ? (g || 'Lean') : null, chance: p, when: when, sport: r.sport};
   }
   function shareText(f) {
     return [f.title + ' ' + f.market + (f.app ? ' (' + f.app + ')' : ''),

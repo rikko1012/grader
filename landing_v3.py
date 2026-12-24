@@ -429,7 +429,9 @@ def _inputs(srv, fetch, board=True):
         body = snap and snap.get("body")
         if body is not None:
             if _STATE["board"][0] is not body:              # parse once per board body
-                _STATE["board"] = (body, json.loads(body))
+                import grade_every                          # std-1: the letters members read, also on the public page
+                doc = json.loads(body)
+                _STATE["board"] = (body, dict(doc, records=grade_every.for_slips("cs2", doc.get("records") or [])))
             out["board"] = _STATE["board"][1]
     except Exception:
         out["board"] = None
@@ -1056,6 +1058,12 @@ def _seo_on():
 # A browser that sends Global Privacy Control or Do Not Track loads nothing. SCOUT_WHOP_PIXEL=0 = the page of before.
 WHOP_PIXEL_ACCOUNT = "biz_DUcXFafFOEEKqo"
 WHOP_PIXEL_HOST = "https://t.whop.tw"
+# The pixel links its visitor to a whop.com page by itself, never to a page of ours. A tap on a plan button that leads to our pay page hands the same
+# id over (pay.py takes it from there), so an ad is credited with a sale made there too. The address is as before half a second later.
+PIXEL_PAY = ('document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest(\'a[href^="/pay?"]\'),'
+             'm=/(?:^|; )_wuid=(wuid_[A-Za-z0-9_-]{1,128})(?:;|$)/.exec(document.cookie),h=a&&a.getAttribute("href");'
+             'if(!h||!m||h.indexOf("wuid=")>0)return;a.setAttribute("href",h+"&wuid="+m[1]);'
+             'setTimeout(function(){a.setAttribute("href",h)},500)},true);')
 WHOP_PIXEL = ('<script>if(!(navigator.globalPrivacyControl||navigator.doNotTrack==="1"||window.doNotTrack==="1")){'
               '!function(w,d,s,u,n,a,b){if(w[n])return;a=w[n]={q:[],t:+new Date,s:[],o:u,track:function(){a.q.push([+new Date]'
               '.concat([].slice.call(arguments)))},setScope:function(){a.s=[].slice.call(arguments).filter(function(x){return '
@@ -1063,12 +1071,29 @@ WHOP_PIXEL = ('<script>if(!(navigator.globalPrivacyControl||navigator.doNotTrack
               'return{track:function(){a.q.push([+new Date].concat([].slice.call(arguments)).concat([{__scope:c}]))}}}};'
               'b=d.createElement(s);b.async=1;b.src=u+"/s.js";d.getElementsByTagName(s)[0].parentNode.insertBefore(b,'
               'd.getElementsByTagName(s)[0])}(window,document,"script","%s","whop");'
-              'whop.setScope("%s");whop.track("page");}</script>' % (WHOP_PIXEL_HOST, WHOP_PIXEL_ACCOUNT))
+              'whop.setScope("%s");whop.track("page");%s}</script>' % (WHOP_PIXEL_HOST, WHOP_PIXEL_ACCOUNT, PIXEL_PAY))
 
 
 def whop_pixel_on(env=None):
     env = os.environ if env is None else env
     return (env.get("SCOUT_WHOP_PIXEL") or "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+# The pay page lives on PUBLIC_URL, where the sign-in cookie is, so a plan button on the brand domain leads to another address. The first finger or
+# pointer on such a button opens that connection early. Only the connection: nothing of ours and nothing of Whop's is loaded ahead.
+PAY_WARM = ('<script>(function(o){var n=["pointerover","touchstart","focusin"];if(location.origin===o)return;function f(e){'
+            'if(!e.target.closest||!e.target.closest(\'a[href^="/pay?"]\'))return;n.forEach(function(x){removeEventListener(x,f,true)});'
+            'var l=document.createElement("link");l.rel="preconnect";l.href=o;document.head.appendChild(l)}'
+            'n.forEach(function(x){addEventListener(x,f,{capture:true,passive:true})})})("%s")</script>')
+
+
+def _warm_pay(out):
+    """A page with a button to /pay, with PAY_WARM as the last thing in it; without such a button or without PUBLIC_URL the same bytes."""
+    home = _origin(os.environ.get("PUBLIC_URL"))
+    if not home or b'href="/pay?' not in out or b"</body>" not in out:
+        return out
+    head, tail = out.rsplit(b"</body>", 1)
+    return head + (PAY_WARM % home).encode("utf-8") + b"</body>" + tail
 
 
 def _pixel(out):
@@ -1091,13 +1116,14 @@ def _pixel_page_cached(out):
 def pixel_page(out):
     """A public page other than the landing (sport pages, /reviews, /terms, /privacy, /contact) with the Whop Pixel once in <head>,
     above its other scripts (owner 2026-12-18). One bytes object per page body; flag off or no </head>: the same bytes."""
+    out = _warm_pay(out)
     return _pixel_page_cached(out) if whop_pixel_on() else out
 
 
 def _seo(out):
     """SCOUT_SEO on: the built page + JSON-LD, icon links and the footer's sport links (seo.landing_extras); off: the same bytes.
     Every landing build ends here, so the Whop Pixel (flag SCOUT_WHOP_PIXEL) is added here too."""
-    out = _pixel(out)
+    out = _pixel(_warm_pay(out))
     if not _seo_on():
         return out
     try:

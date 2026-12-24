@@ -4,7 +4,7 @@ Yearly ($249.99/year) only. The free trial (plan_llXQ8ebwMzfRd), 3 months, 6 mon
 Every page a visitor can be served is rendered through the real server.Handler (no shortcut through a builder) and checked two ways:
 - negative: no free-trial wording in the visible text and no trial word anywhere in the bytes, no checkout or price of a plan that is
   not offered;
-- positive: the Whop checkout links on the page are exactly the three offered plans (Monthly = every Join button), and where the page
+- positive: the plan links on the page (our pay page since 2026-12-23) are exactly the three offered plans (Monthly = every Join button), and where the page
   lists plans they are Weekly, Monthly, Yearly in that order.
 Variants: the story landing (feature sections + interactive hero, features without the hero, the tabbed block), the
 SCOUT_LANDING_STORY=0 rollback, the ad page (SCOUT_LANDING_AD=1), the classic page (SCOUT_UI_V3=0) and its UI_NEXT restyle, plus
@@ -28,6 +28,7 @@ from tests.test_landing_v3 import srv, seed, board, get  # noqa: F401
 ROOT = Path(__file__).resolve().parent.parent
 THREE = ["plan_4zOzRl7roBDFf", "plan_8d2GVuU7671mD", "plan_G9ohvBxAxCheT"]          # Weekly, Monthly, Yearly (registry order)
 MONTHLY = "https://whop.com/checkout/plan_8d2GVuU7671mD"
+PAY = ["/pay?plan=weekly", "/pay?plan=monthly", "/pay?plan=yearly"]                 # where a plan button leads (plans.button_url)
 NOT_OFFERED = ["plan_llXQ8ebwMzfRd", "plan_fuM25oisxzQEH", "plan_0n9qau7Yt9G5r", "plan_ZSpLGB3mTmagK"]
 GONE_PRICES = ["$69.99", "$139.99", "$500"]
 TRIAL_WORDS = re.compile(r"\btrial\b|\bday free\b|\bdays free\b|\bfree day\b|\bfree for \d|\btry (it |prop grader )?free\b|"
@@ -46,7 +47,7 @@ VARIANTS = {
 @pytest.fixture
 def live(srv, monkeypatch):
     """The real handler on a free port, with the registry's own checkouts (no test overrides) and a seeded board + reviews."""
-    for k in ("LANDING_MONTHLY_URL", "LANDING_WEEKLY_URL", "LANDING_JOIN_URL", "PLANS_SHOW", "PLANS_HIDE", "SCOUT_LANDING_AD",
+    for k in ("LANDING_MONTHLY_URL", "LANDING_WEEKLY_URL", "LANDING_JOIN_URL", "PLANS_SHOW", "PLANS_HIDE", "SCOUT_LANDING_AD", "SCOUT_PAY", "SCOUT_PAY_LINKS",
               "UI_NEXT", "SCOUT_LANDING_FEATURES", "SCOUT_LANDING_HERO"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("LANDING_TRIAL_URL", "https://whop.com/checkout/plan_llXQ8ebwMzfRd")   # a stale setting drives nothing
@@ -80,8 +81,9 @@ def offers_only_the_three(s, where):
     assert not re.search(r"\btrial\b", s, re.I), (where, "the word 'trial' in the bytes (script, attribute or meta)")
     for x in NOT_OFFERED + GONE_PRICES:
         assert x not in s, (where, x)
-    ids = re.findall(r"https://whop\.com/checkout/(plan_[A-Za-z0-9]+)", s)
-    assert ids and set(ids) <= set(THREE), (where, sorted(set(ids)))
+    ids, ours = re.findall(r"https://whop\.com/checkout/(plan_[A-Za-z0-9]+)", s), re.findall(r"/pay\?plan=[^\"&<]*", s)
+    assert ids or ours, where
+    assert set(ids) <= set(THREE) and set(ours) <= set(PAY), (where, sorted(set(ids)), sorted(set(ours)))
 
 
 @pytest.mark.parametrize("variant", sorted(VARIANTS))
@@ -94,15 +96,15 @@ def test_every_landing_variant_offers_exactly_the_three_plans(live, monkeypatch,
     offers_only_the_three(s, variant)
     grid = s[s.index('<ul class="pk"'):]
     grid = grid[:grid.index("</ul>")]
-    assert re.findall(r'<a class="pk-c(?: ft)?" href="https://whop\.com/checkout/(plan_[A-Za-z0-9]+)"', grid) == THREE, variant
-    assert re.findall(r'<a class="pk-c ft" href="([^"]+)"', grid) == [MONTHLY], variant              # Monthly marked
+    assert re.findall(r'<a class="pk-c(?: ft)?" href="([^"]+)"', grid) == PAY, variant
+    assert re.findall(r'<a class="pk-c ft" href="([^"]+)"', grid) == [PAY[1]], variant              # Monthly marked
     for price in ("$9.99", "$24.99", "$249.99"):
         assert price in grid, (variant, price)
     if variant.startswith("classic"):
         joins = re.findall(r'<a class="btn primary[^"]*" href="([^"]+)">Join', s)
     else:
         joins = re.findall(r'<a class="(?:btn|lad-btn)[^"]*"[^>]*href="([^"]+)"[^>]*>\s*Join', s)
-    assert joins and set(joins) == {MONTHLY}, (variant, set(joins))                                   # every Join opens Monthly
+    assert joins and set(joins) == {PAY[1]}, (variant, set(joins))                                   # every Join opens Monthly
 
 
 def test_auth_me_and_members_only_answers_list_the_three(live):
