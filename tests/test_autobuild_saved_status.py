@@ -39,8 +39,8 @@ def test_generate_answer_carries_server_build_time_and_snapshot_identity(env):
 def test_provenance_changes_no_chance_side_rank_or_payout(env, monkeypatch):
     """The added fields are display facts: the slips (legs, sides, chances, ranks, payouts) are byte-identical without them."""
     st, doc = gen(env, slips=4)
-    keep = ("sport", "book", "row_id", "side", "line", "line_type", "player", "p", "rank", "rank_p", "research", "record")
-    with_new = [[{k: l[k] for k in keep} for l in s["legs"]] + [s.get("all_hit"), s.get("payout"), s["why"]] for s in doc["slips"]]
+    keep = ("sport", "book", "row_id", "side", "line", "line_type", "player", "p", "rank", "rank_p", "research", "no_record")
+    with_new = [[{k: l.get(k) for k in keep} for l in s["legs"]] + [s.get("all_hit"), s.get("payout"), s["why"]] for s in doc["slips"]]
     real = workspace_api._wire_slip
 
     def old_wire(s, srv, now):
@@ -52,7 +52,7 @@ def test_provenance_changes_no_chance_side_rank_or_payout(env, monkeypatch):
     monkeypatch.setattr(workspace_api, "_wire_slip", old_wire)
     st2, doc2 = gen(env, slips=4, exclude="no-such-line")        # another shared-build key: this build runs the patched wire
     assert all("start" not in l for s in doc2["slips"] for l in s["legs"])
-    without = [[{k: l[k] for k in keep} for l in s["legs"]] + [s.get("all_hit"), s.get("payout"), s["why"]] for s in doc2["slips"]]
+    without = [[{k: l.get(k) for k in keep} for l in s["legs"]] + [s.get("all_hit"), s.get("payout"), s["why"]] for s in doc2["slips"]]
     assert st == st2 == 200 and with_new == without
 
 

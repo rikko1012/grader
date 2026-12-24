@@ -400,7 +400,7 @@ def test_tools_account_v3(browser, env, monkeypatch, size, theme):
     try:
         p.wait_for_selector("#hub-tools-body .v3-acct")
         acct = p.locator("#hub-tools-body .v3-acct")
-        assert acct.is_visible() and acct.locator("a").get_attribute("href") == "/auth/logout"
+        assert acct.is_visible() and acct.locator("a", has_text="Sign out").get_attribute("href") == "/auth/logout"
         assert acct.locator("b").text_content().startswith("Signed in with Whop")
         arts = p.locator("#hub-tools-body .h-tool-grid>article")
         assert arts.count() >= 3 and all(arts.nth(i).is_visible() for i in range(arts.count()))
@@ -466,6 +466,93 @@ def test_landing_v3_web_vitals_lcp_and_cls(browser, lbase, size):
 
 
 
+APPLE = {"user": "apple_fixture", "name": "Apple member", "ok": True, "billing_provider": "apple"}
+PLAN = "#hub-tools-body .v3-acct .v3-plan"
+
+
+@pytest.mark.parametrize("size", [{"width": 402, "height": 778}, {"width": 320, "height": 568}, {"width": 768, "height": 1024}, {"width": 1440, "height": 900}], ids=["402", "320", "768", "1440"])
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_plan_and_cancelling_are_two_taps_after_more(browser, env, monkeypatch, size, theme):
+    """launch-1225 4.4: More, All tools, the link. Whop's own page, outside this one, and Sign out stays where it was."""
+    import pay
+    monkeypatch.setenv("SCOUT_TOUR", "0")                    # it opens over a first visit
+    at = {}
+    for off in ("cancel", ""):                               # without the link first: where Sign out stands
+        monkeypatch.setenv("SCOUT_LAUNCH_OFF", off)
+        c, p = member_page(browser, env, monkeypatch, "/#/board", size, theme, "#hub-rows>tr[data-record]")
+        try:
+            desk = size["width"] >= 1024
+            if desk:
+                p.locator(".sc-v3-bar .sc-nav [data-v3-nav=tools]").click()
+            else:
+                p.locator(".sc-v3-tabs [data-v3=more]").click()
+                p.locator(".sc-v3-more [data-v3-more-key=tools]").click()          # the first tap
+            out = p.locator("#hub-tools-body .v3-acct a", has_text="Sign out")
+            out.wait_for()
+            p.wait_for_timeout(500)
+            at[off] = p.evaluate("a => { const r = a.getBoundingClientRect(), c = a.closest('.v3-acct').getBoundingClientRect(); return [r.left - c.left, r.top - c.top, r.width, r.height].map(Math.round); }", out.element_handle())
+            assert p.locator(PLAN).count() == (0 if off else 1)
+            if not off:
+                a = p.locator(PLAN)
+                assert a.inner_text() == "Change or cancel plan" and a.get_attribute("href") == pay.MEMBERSHIPS
+                assert a.get_attribute("target") == "_blank" and a.get_attribute("rel") == "noopener"
+                box, sign = a.bounding_box(), out.bounding_box()
+                assert box["height"] >= 44 and box["x"] >= 0 and box["x"] + box["width"] <= size["width"]
+                assert box["y"] >= sign["y"] + sign["height"] or box["x"] >= sign["x"] + sign["width"] or box["x"] + box["width"] <= sign["x"]
+                assert box["y"] < size["height"] - (0 if desk else 60), "the link is in sight without scrolling"
+                eye = [x[0] for x in sorted([("plan", box), ("out", sign)], key=lambda x: (round(x[1]["y"] / 20), x[1]["x"]))]
+                assert eye == p.evaluate("[...document.querySelectorAll('.v3-acct a')].map(a => a.matches('.v3-plan') ? 'plan' : 'out')"), "read in the order it is seen"
+                c.route("https://whop.com/**", lambda r: r.fulfill(status=200, body="whop"))
+                with c.expect_page() as pop:                                          # the second tap
+                    a.click()
+                assert pop.value.url == pay.MEMBERSHIPS and p.url.endswith("tools")
+                no_h_scroll(p)
+            snap(p, f"cancel-{'off' if off else 'on'}-{size['width']}-{theme}", full=False)
+            assert not p.errors, p.errors
+        finally:
+            c.close()
+    assert at["cancel"][:3] == at[""][:3] and at["cancel"][3] == at[""][3], at
+
+
+@pytest.mark.parametrize("who", ["whop", "apple"])
+def test_sign_out_keeps_its_place_at_every_width(browser, env, monkeypatch, who):
+    """A tablet held upright, and a page made narrower while it is open: the link never pushes Sign out out of its row."""
+    monkeypatch.setenv("SCOUT_TOUR", "0")
+    if who == "apple":
+        monkeypatch.setattr(whop_auth, "session", lambda value: APPLE if value and value.startswith("good-") else None)
+    c, p = member_page(browser, env, monkeypatch, "/#/tools", {"width": 1440, "height": 900}, "dark", PLAN)
+    try:
+        for w in (1440, 1180, 1024, 1000, 960, 912, 900, 880, 860, 834, 820, 810, 800, 790, 768, 761, 760, 740, 700, 600, 430, 402, 390, 320):
+            p.set_viewport_size({"width": w, "height": 900})
+            p.wait_for_timeout(120)
+            on, off, order = p.evaluate("""() => { const c = document.querySelector('.v3-acct'), a = c.querySelector('.v3-plan'), out = c.querySelector('a[href="/auth/logout"]');
+              const at = e => { const r = e.getBoundingClientRect(), b = c.getBoundingClientRect(); return [r.left - b.left, r.top - b.top, r.width].map(Math.round); };
+              const on = at(out), mine = at(a), eye = Math.abs(mine[1] - on[1]) < 20 ? mine[0] < on[0] : mine[1] < on[1];
+              a.style.display = 'none'; const off = at(out); a.style.display = ''; return [on, off, eye === !!(a.compareDocumentPosition(out) & 4)]; }""")
+            assert on == off and order, (w, on, off, order)
+    finally:
+        c.close()
+
+
+def test_an_apple_member_is_led_to_apple(browser, env, monkeypatch):
+    monkeypatch.setattr(whop_auth, "session", lambda value: APPLE if value and value.startswith("good-") else None)
+    c, p = member_page(browser, env, monkeypatch, "/#/tools", PHONE, "dark", "#hub-tools-body .v3-acct")
+    try:
+        a = p.locator(PLAN)                                 # a browser: Apple's own page for subscriptions
+        assert a.get_attribute("href") == "https://apps.apple.com/account/subscriptions" and a.get_attribute("target") == "_blank"
+        assert "whop" not in p.locator("#hub-tools-body .v3-acct").inner_html().lower()
+        c.add_init_script("window.__sent = []; window.webkit = {messageHandlers: {pgPurchase: {postMessage: m => __sent.push(m)}}}")
+        p.reload()                                          # the app: the phone's own subscription sheet, as before
+        b = p.locator("#hub-tools-body .v3-acct button")
+        b.wait_for()
+        assert b.inner_text() == "Change or cancel plan" and p.locator(PLAN).count() == 0
+        b.click()
+        assert p.evaluate("__sent.map(m => m.action)") == ["manage"]
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
 def test_apple_account_v3(browser, env, monkeypatch):
     monkeypatch.setattr(whop_auth, "session", lambda value: {
         "user": "apple_fixture", "name": "Apple member", "ok": True,
@@ -475,7 +562,7 @@ def test_apple_account_v3(browser, env, monkeypatch):
         acct = p.locator("#hub-tools-body .v3-acct")
         assert "Subscribed through Apple" in acct.inner_text()
         assert "Whop" not in acct.inner_text()
-        assert acct.locator("a").get_attribute("href") == "/auth/logout"
+        assert acct.locator("a", has_text="Sign out").get_attribute("href") == "/auth/logout"
         assert not p.errors
     finally:
         c.close()

@@ -66,14 +66,12 @@ html[data-ui-v3] .u-session-act a{min-height:44px}
   html[data-ui-v3].v3p-dock-on:has(#u-hub.h-card-open #hub-detail>.v3p-dock:not(.is-view)) .u-session{bottom:calc(var(--sc-dock-h,124px) + env(safe-area-inset-bottom))}
 }
 
-/* launch-polish-1224: spring badge pop on slip count change + crisp add-button & player-card bar micro-motion */
+/* launch-polish-1224: spring badge pop on slip count change + crisp add-button micro-motion */
 @keyframes qBadgePop{0%{transform:scale(1)}35%{transform:scale(1.32)}70%{transform:scale(.94)}100%{transform:scale(1)}}
-@keyframes qBarRise{from{transform:scaleY(.18);opacity:.35}to{transform:scaleY(1);opacity:1}}
 html[data-ui-v3] .q-pop{animation:qBadgePop .32s cubic-bezier(.34,1.56,.64,1)}
 html[data-ui-v3] #u-hub :is(#hub-rows .h-add,[data-hub="detail-add"],[data-v3p="add"]){transition:transform .14s cubic-bezier(.34,1.56,.64,1),background .14s ease,border-color .14s ease}
 html[data-ui-v3] #u-hub :is(#hub-rows .h-add,[data-hub="detail-add"],[data-v3p="add"]):active{transform:scale(.9)}
-html[data-ui-v3] #u-hub #hub-detail :is(.h-series-bar .h-bar-fill,.v3p-bar-fill){transform-origin:bottom center;animation:qBarRise .22s cubic-bezier(.22,1,.36,1) both}
 @media (prefers-reduced-motion:reduce){
-  html[data-ui-v3] .q-pop,html[data-ui-v3] #u-hub #hub-detail :is(.h-series-bar .h-bar-fill,.v3p-bar-fill){animation:none}
+  html[data-ui-v3] .q-pop{animation:none}
   html[data-ui-v3] #u-hub :is(#hub-rows .h-add,[data-hub="detail-add"],[data-v3p="add"]){transition:none}
 }

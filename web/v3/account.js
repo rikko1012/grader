@@ -20,6 +20,19 @@
     return n && n !== 'Account' ? n : '';
   }
 
+  /* launch-1225 4.4 (mark "cancel"): the plan is changed or cancelled from here, two taps after More. A Whop member goes to Whop's own page
+     (pay.py MEMBERSHIPS), an Apple member to Apple's; the installed app opens both outside itself. No price and no date: we do not hold them. */
+  var CANCEL = (' ' + (document.documentElement.dataset.launch || '') + ' ').indexOf(' cancel ') >= 0;
+  var short = window.matchMedia('(max-width:920px)');          /* the width in account.css: there it stands after Sign out, for the eye and for a screen reader */
+  function put(a) { var out = a.parentNode.querySelector('a[href="/auth/logout"]'); a.parentNode.insertBefore(a, short.matches ? out.nextSibling : out); }
+  if (CANCEL && short.addEventListener) short.addEventListener('change', function () { var a = document.querySelector('#hub-tools-body .v3-plan'); if (a) put(a); });
+  function plan(sec, href) {
+    var a = document.createElement('a');
+    a.className = 'v3-plan'; a.href = href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Change or cancel plan';
+    sec.appendChild(a);
+    put(a);
+  }
+
   function card(hub) {
     var body = hub.querySelector('#hub-tools-body');
     if (!body || body.querySelector('.v3-acct')) return;
@@ -36,11 +49,11 @@
       if (channel && typeof channel.postMessage === 'function') {
         var manage = document.createElement('button');
         manage.type = 'button';
-        manage.textContent = 'Manage subscription';
+        manage.textContent = CANCEL ? 'Change or cancel plan' : 'Manage subscription';
         manage.addEventListener('click', function (e) { if (e.isTrusted) try { channel.postMessage({ action: 'manage' }); } catch (err) { manage.remove(); } });
         help.parentElement.appendChild(manage);
-      }
-    }
+      } else if (CANCEL) plan(sec, 'https://apps.apple.com/account/subscriptions');
+    } else if (CANCEL) plan(sec, 'https://whop.com/@me/settings/memberships');
     body.insertBefore(sec, body.firstChild);
   }
 

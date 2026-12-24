@@ -5,7 +5,8 @@
      2. without a connection the last board stays on screen, one short line above the bottom bar says since when, and it is read again when
         the connection is back
      3. back from the background after more than a minute: fresh lines, and the row being read stays where it is
-     4. the keyboard never covers the field it types into
+     4. the keyboard never covers the field it types into, and the bottom bar steps aside while one types
+     5. the frame around the page has the colour of the theme
    The first frame (app-first.html, only in the iPhone app's own page) goes when this file, the last of the bundle, has run. */
 (function () {
   'use strict';
@@ -88,32 +89,39 @@
     voice.textContent = t;
   }
   /* what is seen of it: one line above the bottom bar, there only while there is something to say (app-live.css). The time belongs to the
-     lines of the board: every other page says "Offline" alone, and a slow board says nothing there. The voice has read it out already. */
-  var line = null;
+     lines of the board: every other page says "Offline" alone, and a slow board says nothing there. The voice has read it out already.
+     It has a room of its own: list, card and the bars that stand under them end above it (.af-room and html.af-says, app-live.css). */
+  var line = null, room0 = null;
   function paint() {
     var sec = $('hub-board-section'), lines = !!sec && !sec.hidden, t = V.offline || '';
     if (!lines) t = /^Offline/.test(t) ? 'Offline' : '';
     if (!line) {
       if (!t) return;
+      room0 = D.createElement('div'); room0.className = 'af-room'; room0.setAttribute('aria-hidden', 'true'); D.body.appendChild(room0);
+      if (V._keepLive) V._keepLive(room0);                      /* the open hub makes what lies beside it inert: a tap on the room would reach the page behind it */
       line = D.createElement('div'); line.className = 'af-off'; line.setAttribute('aria-hidden', 'true'); D.body.appendChild(line);
     }
     if (line.textContent !== t) line.textContent = t;
-    line.hidden = !t;
+    line.hidden = room0.hidden = !t;
+    if (t && line.scrollWidth > line.clientWidth + 1) line.textContent = t.replace(/^.* lines from /, 'Some lines from ');      /* more names than the phone is wide: the time stays readable */
     root.classList.toggle('af-says', !!t);                      /* a class, not html:has(...): one page-wide :has() makes Chromium restyle the whole page at every small change */
     clearInterval(tick); tick = 0;
     if (t) { low(); tick = setInterval(low, 500); }
   }
-  /* it stands on whatever stands at the bottom right now: the bottom bar, the Generate bar of Slips once it is reached, the card's own bar */
+  /* it stands on the bottom bar. A message of the page stands above whatever ends above its room right now: the Generate bar of Slips once it
+     is reached, the card's own bar (--af-over) */
   var tick = 0;
   function low() {
     if (D.hidden) return;
-    var bar = D.querySelector('.sc-v3-tabs'), top = bar && bar.getClientRects().length ? bar.getBoundingClientRect().top : W.innerHeight;
+    var bar = D.querySelector('.sc-v3-tabs'), top = bar && bar.getClientRects().length ? bar.getBoundingClientRect().top : W.innerHeight, up = Math.round(W.innerHeight - top + 8) + 'px', over;
+    top -= 44; over = top;
     [].forEach.call(D.querySelectorAll('#hub-studio-section .sb-rail,#hub-detail>.v3p-dock:not(.is-view),.u-tray-btn'), function (n) {
       var r = n.getBoundingClientRect();
       if (r.height && r.bottom > top - 40 && r.top < top) top = r.top;
     });
-    var up = Math.round(W.innerHeight - top + 8) + 'px';
+    over = Math.round(W.innerHeight - top + (top < over ? 8 : 2)) + 'px';
     if (root.style.getPropertyValue('--af-low') !== up) root.style.setProperty('--af-low', up);
+    if (root.style.getPropertyValue('--af-over') !== over) root.style.setProperty('--af-over', over);
   }
   function head(t) { if (V.offline === t || !V.offline && !t) return; V.offline = t; paint(); }
   V.onHub(function () { var sec = $('hub-board-section'); if (sec && W.MutationObserver) new MutationObserver(paint).observe(sec, {attributes: true, attributeFilter: ['hidden']}); });
@@ -254,6 +262,7 @@
   V.onHub(function () {
     var list = $('hub-center'), sec = $('hub-board-section'), rows = $('hub-rows'), seen = null, stood = 0, due = 0, acted = 0, finger = false, roll = false;
     if (!list || !sec || !rows || !W.MutationObserver) return;
+    /* the browser's own scroll anchoring stays on: it holds the row where hold() must not act (a finger down, a rolling list, just after a press) */
     function look() {
       clearTimeout(due); due = 0; seen = null;
       if (finger || sec.hidden || list.scrollTop < 40) return;
@@ -318,6 +327,36 @@
     eye.addEventListener('resize', room);
     D.addEventListener('focusin', function () { if (root.hasAttribute('data-af-kb')) requestAnimationFrame(room); });
     D.addEventListener('focusout', function () { setTimeout(room, 60); });
+  }
+
+  /* launch-1225 "bar" (html[data-launch]): while a field has the focus and the keyboard takes at least 120 px (the page got shorter, or only
+     what is seen of it), the bottom bar steps aside; it is back 120 ms after (data-af-typing, app-live.css) */
+  var MARKS = ' ' + (root.dataset.launch || '') + ' ', small = W.matchMedia('(max-width:1023px)'), tall = 0, wide = 0, after = 0;
+  function typing() {
+    if (W.innerWidth !== wide) { wide = W.innerWidth; tall = 0; }
+    tall = Math.max(tall, W.innerHeight);
+    var away = small.matches && !!field() && tall - Math.min(W.innerHeight, eye ? eye.height * (eye.scale || 1) : W.innerHeight) >= 120;
+    clearTimeout(after);
+    if (away) root.setAttribute('data-af-typing', '');
+    else if (root.hasAttribute('data-af-typing')) after = setTimeout(function () { root.removeAttribute('data-af-typing'); }, 120);
+  }
+  if (MARKS.indexOf(' bar ') >= 0) {
+    typing();
+    W.addEventListener('resize', typing);
+    if (eye) eye.addEventListener('resize', typing);
+    D.addEventListener('focusin', typing);
+    D.addEventListener('focusout', function () { setTimeout(typing, 0); });
+  }
+
+  /* ---------------------------------------------------------------- 5. the frame around the page */
+  /* launch-1225 "theme": the app's own frame takes its colour from this tag; the sun button (shell.js setTheme) changes data-theme */
+  if (MARKS.indexOf(' theme ') >= 0) {
+    var tag = D.querySelector('meta[name="theme-color"]'), day = W.matchMedia('(prefers-color-scheme:light)');
+    if (!tag) { tag = D.createElement('meta'); tag.name = 'theme-color'; D.head.appendChild(tag); }
+    var colour = function () { tag.content = (root.dataset.theme || (day.matches ? 'light' : 'dark')) === 'light' ? '#f6f7f9' : '#0c0e11'; };
+    colour();
+    if (W.MutationObserver) new MutationObserver(colour).observe(root, {attributes: true, attributeFilter: ['data-theme']});
+    if (day.addEventListener) day.addEventListener('change', colour);
   }
 
   if (W.scoutFirstLook) W.scoutFirstLook();

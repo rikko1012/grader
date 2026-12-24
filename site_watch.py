@@ -195,6 +195,9 @@ RULES = (
     Rule("cs2_model", GRADES, "CS2 model jobs", ""),
     Rule("hltv_db", GRADES, "HLTV data", "The HLTV data cannot be read", wait_s=14 * M),
     Rule("hltv_pages", GRADES, "HLTV collector", ""),
+    # a pause of the pages' own (they open a little and shut again) is no news: hours, not minutes
+    Rule("cs2_headshots", GRADES, "CS2 headshot counts", "CS2 headshot counts are missing for matches played more than a day ago",
+         wait_s=H),
     Rule("lol_grades", GRADES, "LoL grades", "LoL grades are not being refreshed", 45 * M, 2 * H),
     Rule("lol_worker", GRADES, "LoL worker", "", 10 * M),
     Rule("lol_model", GRADES, "LoL model jobs", ""),
@@ -256,7 +259,7 @@ STAGES = {
                    "hltv_collector_mapstats": "map stats"},
     "dota_pages": {"dota_collector_series": "series", "dota_collector_state": "its own state"},
 }
-SITE_ROWS = (*STAGE, *STAGES, "cs2_odds", "cs2_grades", "hltv_db", "old_picks", "site_storage")
+SITE_ROWS = (*STAGE, *STAGES, "cs2_odds", "cs2_grades", "hltv_db", "cs2_headshots", "old_picks", "site_storage")
 PARENTS = ("sports_down", "sports_jobs")         # while one of these is wrong, the other sports rows are its effect, not news
 
 
@@ -456,6 +459,10 @@ def read_checks(doc, mem, now, up_s):
     days = _num(h.get("latest_match_day_age_d"))
     out["hltv_db"] = UNKNOWN if not h or "error" in h else Seen(
         {"fail": "wrong", "warn": "look"}.get(h.get("state"), "good"), None, "" if days is None else f"Newest match day: {int(days)} d ago")
+    hs = _d(checks.get("hltv_headshots"))
+    n, look, wrong = (_num(hs.get(k)) for k in ("waiting", "look", "wrong"))
+    out["cs2_headshots"] = SWITCHED_OFF if hs.get("enabled") is False else UNKNOWN if None in (n, look, wrong) else Seen(
+        "wrong" if n >= wrong else "look" if n >= look else "good", None, f"{int(n)} maps wait for theirs" if n else "")
     lag = _d(checks.get("settlement_lag"))
     n, old = _num(lag.get("open_after_8h")), _num(lag.get("unresolved")) or 0
     if n is None:

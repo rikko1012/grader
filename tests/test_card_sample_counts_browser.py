@@ -127,9 +127,9 @@ def test_v3_summary_names_shown_matching_model_sample_and_latest(browser, env, m
         p.wait_for_selector("#hub-detail .v3p-sum", timeout=15000)
         s = p.locator("#hub-detail .v3p-sum").inner_text()
         assert re.search(r"Recent games shown\s*16", s), s
-        assert re.search(r"Matching games\s*45\s*Same stat and period since 2025-10-22", s), s
+        assert re.search(r"Matching games\s*45\s*Same stat and period since Oct 22, 2025", s), s
         assert re.search(r"Model sample\s*102 games", s), s
-        assert re.search(r"Latest result\s*2026-10-28", s), s
+        assert re.search(r"Latest result\s*Oct 28(, 2026)?", s), s
         info = p.evaluate("ScoutV3.player.sample()")
         assert info["shown"] == 16 and info["model"] == {"n": 102, "unit": "games"} and info["matching"] == {"n": 45, "since": "2025-10-22"}
         shot(p, f"cards-nba-summary-{size['width']}")

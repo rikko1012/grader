@@ -140,6 +140,7 @@
     if (sport) want(sport);
     return d && d.tn && team ? d.tn[String(team).trim()] || '' : '';
   }
+  window.ScoutV3.teamLogo = teamLogo;                                   /* the Moneylines cards (views.js) */
   /* Reuse the existing first-party index. Never match a CS2 photo by nickname. */
   if (window.ScoutV3.duos) window.ScoutV3.duoPhoto = function (pid, team) {
     var f = pid && face('cs2', '', pid);
@@ -300,6 +301,19 @@
     var w = String(n || '').trim().split(/\s+/).filter(Boolean);
     return w.length ? (w.length > 1 ? w[0].charAt(0) + w[w.length - 1].charAt(0) : w[0].slice(0, 2)).toUpperCase() : '';
   }
+  /* "crest" (ui_v3.py LAUNCH): a crest that could not be loaded is asked for once more, after 3 to 8 seconds, then the club's two
+     letters stay (matchup-card.css). Without it every pass of the card asked again at once, for as long as the card was open. */
+  var CREST = (' ' + (root.dataset.launch || '') + ' ').indexOf(' crest ') >= 0, CRASH = {};
+  function resting(src) { return !!CRASH[src] && (CRASH[src].n > 1 || Date.now() < CRASH[src].at); }
+  function tries(src) { return CRASH[src] ? CRASH[src].n : 0; }
+  /* `before` = the failures known when this picture was asked for: an opening card draws its strip twice, and two pictures that waited for
+     the same answer are one failed try */
+  function failed(src, before) {
+    var c = CRASH[src] || (CRASH[src] = {n: 0, at: 0}), ms = 3000 + Math.random() * 5000;
+    if (before < c.n || ++c.n > 1) return;
+    c.at = Date.now() + ms;
+    setTimeout(schedule, ms + 20);
+  }
   function loaded(im) {
     var box = im.parentNode, face = im.classList.contains('v3f-img');
     if (!box || !box.classList.contains('v3f')) return;   /* a repaint superseded this request, or no row yet */
@@ -447,27 +461,33 @@
     scope.querySelectorAll('#u-hub #hub-detail .sc-matchup__team').forEach(function (t) {
       var b = t.querySelector(':scope > b'), team = b ? b.textContent.trim() : '', logo = teamLogo(sport, team);
       var have = t.querySelector(':scope > .v3f-team');
-      if (!logo) { if (have) have.remove(); return; }
+      var before = tries(logo);
+      if (!logo || (CREST && resting(logo))) { if (have) have.remove(); return; }
       if (have && have.getAttribute('data-src') === logo) return;
       if (have) have.remove();
       var im = D.createElement('img');
       im.className = 'v3f-team'; im.alt = ''; im.setAttribute('aria-hidden', 'true'); im.width = im.height = 128; im.decoding = 'async';
       im.setAttribute('data-src', logo);
       im.addEventListener('load', function () { im.classList.add('is-in'); });
-      im.addEventListener('error', function () { im.remove(); });
+      im.addEventListener('error', function () { if (CREST) failed(logo, before); im.remove(); });
       im.src = logo;
       if (im.complete && im.naturalWidth) im.classList.add('is-in');
       t.insertBefore(im, b);
     });
   }
   /* slip legs (studio, slip column, tray) and Auto-build cards */
+  /* a leg names its own board record (slip-card's id): that record's player id, so two Dota players of one nickname never share a photo */
+  function legPid(nm, sport, name) {
+    var recs = CREST && window.ScoutV3.boardRecs && window.ScoutV3.boardRecs(), r = recs && recs[nm.getAttribute('data-id') || ''];
+    return r && r.sport === sport && r.player && r.player.name === name ? String(r.player.id || '') : '';
+  }
   function legs(scope) {
     scope.querySelectorAll('.u-leg').forEach(function (leg) {
       var nm = leg.querySelector('.u-leg-name'); if (!nm) return;
       var tag = nm.querySelector(':scope > i'), sport = tag ? SPORT_OF[tag.textContent.trim()] || '' : '', name = ownText(nm);
       var box = leg.querySelector('.sb-face > .u-face, :scope > .sb-av, .u-leg-name > .u-face');
       if (!box || !name) return;
-      paint(box, face(sport, name, espnPid(box)));                /* a leg is a current board offer of its tagged sport */
+      paint(box, face(sport, name, espnPid(box) || legPid(nm, sport, name)));                /* a leg is a current board offer of its tagged sport */
     });
     /* Auto-build cards: every leg is a current board offer (the hub drops a leg whose board row it does not have); the leg's sport
        is its own tag (the first part of its line "<Sport> · <event>"), its id the NBA / NFL hotlink where the hub draws one */

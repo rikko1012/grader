@@ -17,6 +17,7 @@ export function panels(X) {
   const table = (head, rows, cls = '') => rows.length ? `<div class="h-scroll-x"><table class="h-fx-table${cls ? ' ' + cls : ''}"><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '';
   const note = t => t ? `<p class="h-history-note">${t}</p>` : '';
   const shortDate = iso => {const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(iso)) ? iso + 'T12:00:00' : iso);   /* a date-only string is a day, not UTC midnight (workspace.js) */return isNaN(d) ? esc(iso || '') : d.toLocaleDateString([], {month: 'short', day: 'numeric'});};
+  const dayYear = iso => iso ? shortDate(iso) + (+String(iso).slice(0, 4) === new Date().getFullYear() ? '' : ', ' + esc(String(iso).slice(0, 4))) : '';   /* a day of another year says its year */
   /* the "every factor" list: what feeds this grade and what is shown at weight 0 (grading-factor rule) */
   const factorTable = (rows, showUse) => table(['Factor', 'Value', ...(showUse ? ['In this grade'] : [])],
     rows.filter(x => x && x[1] != null && x[1] !== '').map(([f, v, used]) => `<tr><td>${f}</td><td>${v}</td>${showUse ? `<td>${used === true ? '<b class="h-fx-used">Used</b>' : used ? esc(used) : '<span class="h-fx-w0">Weight 0</span>'}</td>` : ''}</tr>`), 'h-fx-factors');
@@ -265,7 +266,7 @@ export function panels(X) {
     const dv = eng.filter(x => DVP[x.key]);
     const vs = games.filter(g => g.pl && num(g.v) && opp && g.o === opp), sm = vs.length ? summary(vs, ln, null) : null, dec = sm ? sm.over + sm.under : 0;
     const mu = (dv.length ? `<p class="h-fx-lab">${esc(opp || 'Opponent')} defense vs position</p><ul class="h-fx-ul">${dv.map(x => `<li>${esc(x.label)}: <b>${x.key === 'dvp' || x.key === 'opp_pos_allowed' ? n(x.value, 2) + '× the league average allowed' : /rank/.test(x.key) ? '#' + n(x.value, 0) : n(x.value, 1) + ' per game'}</b>${x.n ? ` <small>n=${esc(x.n)}</small>` : ''}</li>`).join('')}</ul>` : '')
-      + (sm ? `<p class="h-fx-lab">${esc(r.player.name)} vs ${esc(opp)}</p>` + kv([['Games', `${sm.n} <small>${esc(sm.from || '')} – ${esc(sm.to || '')}</small>`], ['Average', `${n(sm.mean, 1)} ${stat.toLowerCase()} · median ${n(sm.median, 1)}`],
+      + (sm ? `<p class="h-fx-lab">${esc(r.player.name)} vs ${esc(opp)}</p>` + kv([['Games', `${sm.n} <small>${dayYear(sm.from)} – ${dayYear(sm.to)}</small>`], ['Average', `${n(sm.mean, 1)} ${stat.toLowerCase()} · median ${n(sm.median, 1)}`],
         [`At ${esc(r.offer.line)}`, `Over ${sm.over} · Under ${sm.under}${sm.push ? ` · Push ${sm.push}` : ''}${dec ? ` · Over in ${pct(sm.over / dec)} of ${dec} decided` : ''}`]]) : '');
     if (mu) out.push(sec('sp-matchup', `Matchup · ${r.market.stat_label}`, mu + note('Descriptive: matchup numbers move the Grader projection only after a chronological test.')));
     /* minutes / opportunity trend and the opportunity averages by window */
@@ -273,7 +274,7 @@ export function panels(X) {
     let oh = '';
     if (tr.length >= 2) {
       const mx = Math.max(...tr.map(g => g.p), 1);
-      oh += `<div class="h-fx-spark" role="img" aria-label="${esc(S.part_label)} in the last ${tr.length} games">${tr.map(g => `<i style="height:${Math.max(4, Math.round(g.p / mx * 100))}%" title="${esc(g.d)}: ${esc(g.p)}"></i>`).join('')}</div>` + note(`${esc(S.part_label)}, last ${tr.length} games (oldest left). Last 3: ${n(pAvg(3), 1)} · last 10: ${n(pAvg(10), 1)}.`);
+      oh += `<div class="h-fx-spark" role="img" aria-label="${esc(S.part_label)} in the last ${tr.length} games">${tr.map(g => `<i style="height:${Math.max(4, Math.round(g.p / mx * 100))}%" title="${dayYear(g.d)}: ${esc(g.p)}"></i>`).join('')}</div>` + note(`${esc(S.part_label)}, last ${tr.length} games (oldest left). Last 3: ${n(pAvg(3), 1)} · last 10: ${n(pAvg(10), 1)}.`);
     }
     const stats = (S.stats || []).filter(x => (x.windows || []).length);
     if (stats.length) oh += table(['Per game', ...stats[0].windows.map(w => esc(w.window))], stats.map(x => `<tr><td>${esc(x.label)}</td>${x.windows.map(w => `<td>${n(w.mean, 1)} <small>n=${esc(w.n)}</small></td>`).join('')}</tr>`));

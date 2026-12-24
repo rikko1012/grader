@@ -342,7 +342,7 @@ def card_layout():
 # seen pictures. SCOUT_LAUNCH_ON=why,tour5 turns waiting parts on, SCOUT_LAUNCH_OFF=slide takes parts out (both read per request).
 LAUNCH = ("app", "ask", "bar", "cancel", "crest", "empty", "ev", "evidence", "failed", "games", "matchup", "more", "offered", "place", "pointer",
           "share", "slide", "slip", "slippic", "theme", "throw", "windows")
-LAUNCH_WAIT = ("evtop", "facts", "folding", "oneprop", "repeats", "slipcolor", "sortsheet", "store", "tour5", "when", "why")
+LAUNCH_WAIT = ("evline", "evtop", "facts", "folding", "oneprop", "repeats", "slipcolor", "sortsheet", "store", "tour5", "when", "why")
 
 
 def launch_parts():

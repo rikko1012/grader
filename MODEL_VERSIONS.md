@@ -20,6 +20,21 @@
 - The final check, Track, the receipt and a shared slip read the same rule (`gen_sports.board_row`). Prop of the Day and price-based slips keep to the sports' own live letters.
 - Way back: `SCOUT_GEN_BOARD_LETTERS=0`.
 
+## 2026-12-24 - `lp-1`: football's longest plays are read as yards, and the card names the prices behind a chance
+
+- **Why:** longest reception, rush and completion were read with the count table (points, tackles), far too narrow for one long play: 181 letters on one NFL board, 168 of them Overs.
+- **Now:** the yards table, and a typical game of .85 of the average for receptions, .83 for rushes, .95 for completions (a few long plays lift the average). Shares from 1,969 player games of NFL weeks 4 to 14.
+  College football uses the same for lines with both sides; only 7 college results were final when this was made, too few to check it.
+- **The yards table is kept, though an own spread table is a little better:** on 722 other player games of Nov 6 to Dec 20 (lines set by us) log loss was .0014 lower at 75 to 95% of the average and .0116 lower
+  at 50 to 130%; on the real lines of Dec 15-21 it was not better (.6960 against .6932). The yards table is too wide for these plays, so far from the usual line the chances are too timid: it says 59% where 69%
+  happened, and 41% where 31% did. The .95 for completions is the least sure of the three shares (4 fresh games).
+- **One side offered (every college line):** the chance comes from what the line pays and no spread is in it, so the projection stays as it was before lp-1.
+- **Checked on 298 props of Dec 15-21 (17 games), one row a prop, a player without a catch or rush counted as 0:** Over sides 71% -> 48%, printed 53.4% -> 51.1%, came in 48.3% -> 50.3% (no real difference), log loss .7215 -> .6932, average miss of the projection
+  9.33 -> 9.16 yards. Letters 104 -> 8, and 1 of those 8 came in (2 in a recount on 292 props that leaves such players out): this takes unearned letters away, it finds no better ones.
+- **Dec 24 board:** 181 -> 5 letters, 126 Overs become Unders, one stake 1U -> 0.5U, 516 projections move. College: nothing moves. Off: `SCOUT_LONGEST=0`.
+- **Words only:** an NBA chance that already holds book prices (`scout.validation.books`) says "Our model and 3 book prices on this prop, weighed together."; an NFL chance holds none and still says "Our model's chance
+  at this line." The number is the count of prices in the very chance beside it: each app's row leaves its own price out, so one line has chances with 2 and with 3. Off: `SCOUT_PRICES_SAID=0`.
+
 ## 2026-12-23 - `std-1`: the grade and the stake belong to the standard line, in every sport
 
 Owner: "make sure we are grading off standard line for all sports not demons, goblins or alt lines". A rule, not a gain: nothing here was tested to win more often.
