@@ -44,40 +44,31 @@
   V.tick = tick;
   /* what a press came to is read off the page's own words, never guessed at the press: success = it is done, error = the app said no. One
      answer for one press; words that came by themselves answer nothing */
-  var DONE = /^(?:Added |Copied |Saved\.|Swapped |Shared\. |Slip restored|(?:Link|View link) copied|Share card downloaded|Rechecked and opened|Price tracked|Alert saved|Live highlight saved|Thanks\. )|(?:is|is back) on your slip\.|picks? tracked\./;
-  var ASIDE = /^(?:Removed |Slip (?:tray )?cleared|Now |Showing |Connected again|No connection|Not saved yet)/;
+  var DONE = /^(?:Added |Copied |Saved\.|Swapped |Shared\. |Slip restored|(?:Link|View link) copied|Share card downloaded|Rechecked and opened|Price tracked|Alert saved|Live highlight saved|Thanks\. )|is back on your slip\.|picks? tracked\./;
+  var ASIDE = / is on your slip\.$|^(?:Removed |Slip (?:tray )?cleared|Now |Showing |Connected again|No connection|Not saved yet)/;
   var NO = /(?:did not|could not|cannot|failed|no longer|no eligible|not ready|not offered|has left|unavailable|needs a fresh|already on your|A slip holds|changed|Rechecking|is busy|again|wait a |Too many|expired|has started|Select |invalid|Nothing was)/i;
-  var press = null, heard = W.WeakSet ? new WeakSet() : null;
+  var asked = null, heard = W.WeakSet ? new WeakSet() : null;
   function answer(kind, p) { if (!p || p.said || Date.now() - p.at > 20000) return; p.said = true; tick(kind); }
   function words(t, p) { t = t.trim(); if (!t || ASIDE.test(t)) return; if (DONE.test(t)) answer('success', p); else if (NO.test(t)) answer('error', p); }
+  function once(n, how, fn) { if (n && heard && W.MutationObserver && !heard.has(n)) { heard.add(n); new MutationObserver(fn).observe(n, how); } }
   function listen() {
-    if (!heard || !W.MutationObserver) return;
-    [].forEach.call(D.querySelectorAll('.u-toast'), function (n) {
-      if (heard.has(n)) return;
-      heard.add(n);
-      new MutationObserver(function () { words(n.textContent, press); }).observe(n, {childList: true, characterData: true, subtree: true});
-    });
+    [].forEach.call(D.querySelectorAll('.u-toast'), function (n) { once(n, {childList: true, characterData: true, subtree: true}, function () { words(n.textContent, asked); }); });
+    /* slips being built: Generate is held until they stand there, or the line under it says why not */
+    var b = $('hub-generate'), line = $('hub-generation-status'), run = null;
+    function built() {
+      if (b.disabled) { run = run || asked; return; }
+      var p = run || (asked && asked.build ? asked : null), t = line.textContent;
+      if (!p || p.made || !t) return;
+      run = null; p.made = true;
+      tick(/ generated and rechecked|^Built from /.test(t) ? 'success' : 'error');
+    }
+    if (b && line) { once(b, {attributes: true, attributeFilter: ['disabled']}, built); once(line, {childList: true, characterData: true, subtree: true}, built); }
   }
-  /* slips being built: the button is held until they stand there or the line under it says why not */
-  function making(p) {
-    var b = $('hub-generate'), mo;
-    if (p.made || !b || !b.disabled || !W.MutationObserver) return;
-    p.made = true;
-    mo = new MutationObserver(function () {
-      if (b.disabled) return;
-      mo.disconnect();
-      setTimeout(function () {
-        var t = ($('hub-generation-status') || {}).textContent || '';
-        if (t) tick(/ generated and rechecked|^Built from /.test(t) ? 'success' : 'error');
-      }, 0);
-    });
-    mo.observe(b, {attributes: true, attributeFilter: ['disabled']});
-  }
-  function pressed(e) {
-    var p = press = {at: Date.now(), n: picks()}, box = up(e.target, '[data-hub="use-generated"]') && $('hub-generated'), mo;
+  function heed(e) {
+    var p = asked = {at: Date.now(), n: picks(), build: !!up(e.target, BUILD)}, box = up(e.target, '[data-hub="use-generated"]') && $('hub-generated'), mo;
     listen();
-    setTimeout(function () { listen(); making(p); }, 0);
-    setTimeout(function () { if (up(e.target, ADD) && picks() > p.n) answer('success', p); making(p); }, 90);
+    setTimeout(listen, 0);
+    if (up(e.target, ADD)) setTimeout(function () { if (picks() > p.n) answer('success', p); }, 90);
     if (box && W.MutationObserver) {                              /* a refused one says so in its own card */
       mo = new MutationObserver(function () { if (/Not opened\.|Could not recheck/.test(box.textContent)) answer('error', p); if (p.said) mo.disconnect(); });
       setTimeout(function () { if (!p.said) mo.observe(box, {childList: true, characterData: true, subtree: true}); }, 0);
@@ -641,6 +632,7 @@
   /* ---------------------------------------------------------------- presses, before the page sees them */
   var ADD = '#hub-rows .h-add,[data-hub="add"],[data-hub="detail-add"],[data-v3p="add"]';
   var H_SELECT = '#hub-sports button,#hub-books button,.rx-tabs button,.sb-qs-book,.sb-seg button,#hub-card [role="tab"],#hub-card .v3p-seg button,#hub-card .h-series-bar,[data-hub="studio-tab"]';
+  var BUILD = '#hub-generate,.bm-b,.h-gen-act,#hub-build-panel button,[data-rx="pool-run"]';
   var H_LIGHT = ADD + ',#hub-generate,[data-rx="pool-run"],[data-hub="use-generated"],[data-u="copy"],[data-u="track"],.sb-preset,.rx-pool-preset,.bm-b,.sb-sport-btn,.h-star,#hub-quick9 button,[data-rx="use-view"]';
   function picks() { var n = $('hub-slip-count') || $('hub-tab-slip-n'); return n ? parseInt(n.textContent, 10) || 0 : 0; }
   on(W, 'click', function (e) {
@@ -650,7 +642,7 @@
     if (!e.isTrusted || e.defaultPrevented || card.back(e)) return;
     var a = up(e.target, '.sc-v3-tabs [data-v3-nav]');
     if (a) { card.tab(e, a); return; }
-    pressed(e);
+    heed(e);
     if (up(e.target, H_LIGHT)) { tick('light'); return; }
     if (up(e.target, H_SELECT)) { tick('select'); }
   }, true);

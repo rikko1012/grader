@@ -573,7 +573,7 @@ def test_a_pick_is_felt_when_it_is_on_the_slip(app):
     p = app("/#/board?sport=nba", engine="chromium", setup=lambda p: p.add_init_script(HAND))
     add = p.locator("#hub-rows .h-add").first
     assert felt(p, lambda: add.click()) == ["light", "success"]
-    assert felt(p, lambda: add.click()) == ["light"]                          # taken off again: nothing to be glad about
+    assert felt(p, lambda: add.click()) == ["light"]                          # it is there already: it is shown, nothing new
     assert felt(p, lambda: p.locator("#hub-rows .h-star").first.click()) in (["light"], ["light", "success"])
     assert felt(p, lambda: (p.mouse.move(200, 500), p.mouse.wheel(0, 900))) == [] and not p.errors
 
