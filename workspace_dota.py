@@ -364,7 +364,7 @@ def _build():
     rows, held = _hold_cold(rows, feeds, histories)
     _history_points(rows, feeds, histories)
     body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,
-                      'platforms':{'prizepicks':{'label':'PrizePicks','kind':'pickem'}}}, separators=(',', ':')).encode()      # live_lines reads this form
+                      'platforms':{'prizepicks':{'label':'PrizePicks','kind':'pickem'}}}).encode()
     snap = {'at':now,'body':body,'index':{('prizepicks',r['offer']['offer_id']):r for r in rows},'feeds':feeds,'histories':histories,
             'lane_contexts':lanes,'player_src':dict(_psrc())}
     snap['portrait_sources'] = getattr(_TL, 'portrait_sources', {})
@@ -558,7 +558,7 @@ def _build_both():
     if dota_estimates.show_enabled():
         _recent_trends(pp_rows, histories)
         _recent_trends(ud_rows, ud_hist)
-    body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,'platforms':PLATFORMS}, separators=(',', ':')).encode()      # live_lines reads this form only
+    body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,'platforms':PLATFORMS}).encode()
     snap = {'at':now,'body':body,'index':{(r['offer']['platform'],r['offer']['offer_id']):r for r in rows},'feeds':feeds,
             'ud_ids':ud_ids if ud_rows else {},
             'histories':{**histories, **ud_hist},'lane_contexts':lanes,'player_src':dict(_psrc())}

@@ -339,8 +339,23 @@ def test_a_board_without_an_order_ignores_a_slow_reader_for_a_moment_only(lines,
     assert ll.stamps(["dota"])["dota"]["v"] == ver(boards[0])
 
 
-def test_every_boards_writer_uses_the_form_the_journal_reads():
-    """Dota's board was written with spaces after ':' and ',': every version was refused and its pages kept waiting for the timed read."""
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_dotas_board_is_written_with_spaces_and_gets_its_steps_too(lines, tmp_path):
+    rng = random.Random(21)
+    doc = {"sport": "dota", "records": [dict(row(rng, i, "prizepicks"), sport="dota") for i in range(30)], "feeds": {}, "platforms": {}}
+    a = json.dumps(doc).encode()                                 # workspace_dota: the default separators
+    put("dota", a)
+    doc["records"][4]["offer"]["line"] += 1
+    b = json.dumps(doc).encode()
+    odd = ll.STATS["odd"]
+    put("dota", b)
+    ans = json.loads(ll.delta("dota", ver(a), "")[0])
+    assert ll.STATS["odd"] == odd and len(ans["steps"][0]["lists"]["records"]["put"]) == 1
+    assert node(tmp_path, [{"v": ver(a), "base": a.decode(), "answer": json.dumps(ans), "to": ver(b), "want": b.decode()}]) == ["1", "0"]
+
+
+def test_every_boards_writer_uses_a_form_the_journal_reads():
+    """Dota's was not read: every version was refused and its pages kept waiting for the timed read."""
     import ast
     seen = {}
     for p in sorted(ROOT.glob("workspace_*.py")):
@@ -348,7 +363,8 @@ def test_every_boards_writer_uses_the_form_the_journal_reads():
             if (isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "dumps" and n.args and isinstance(n.args[0], ast.Dict)
                     and "records" in {getattr(k, "value", None) for k in n.args[0].keys}):
                 form = [ast.literal_eval(k.value) for k in n.keywords if k.arg == "separators"]
-                seen.setdefault(p.name, []).append(form == [(",", ":")])
+                first = [getattr(k, "value", None) for k in n.args[0].keys][:2] == ["sport", "records"]
+                seen.setdefault(p.name, []).append(form == [(",", ":")] or not form and first)      # (plain() looks at the first bytes)
     assert {"workspace_api.py", "workspace_dota.py", "workspace_expansion.py", "workspace_lol.py", "workspace_newsports.py"} <= set(seen)
     assert all(all(v) for v in seen.values()), seen
 

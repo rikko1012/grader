@@ -139,6 +139,14 @@ def _spans(body, i):
         i = end + 1
 
 
+def plain(body):
+    """Dota's board is written with a space after ':' and ',' (its bytes are pinned): the same answer in the form the others have. Only a
+    small one: a board is 20 MB elsewhere, and reading that here would cost more than the pages save."""
+    if len(body) > 4_000_000 or b'"records": [' not in body[:4096]:
+        return body
+    return json.dumps(json.loads(body), separators=(",", ":")).encode()
+
+
 def split(body):
     """(head: the answer with its row lists empty, {list: [(start, end)]})."""
     if not isinstance(body, bytes) or body[:1] != b"{":
@@ -455,6 +463,7 @@ def _older(old, new, at):
 def _one(key, body, v, at, rules=None, loose=False):
     t0 = time.perf_counter()
     old = _B.get(key)
+    body = plain(body)
     new, step = compare(old, body, v)
     if loose and _older(old, new, at):
         STATS["late"] += 1

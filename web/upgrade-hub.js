@@ -178,7 +178,7 @@ export function mount(C) {
      - afterFrame: reads that need a finished layout wait until the frame is drawn instead of forcing a layout in the middle of one */
   const FAST=window.scoutFast===true;
   const BF=FAST&&!!R.first?.on?.(), waitFields=new Map();        /* board-first-1222: on for this visit; toolbar fields a press left waiting */
-  let LIVE=null;
+  let LIVE=null,paintW=null,paints=0;                             /* paints: whole-board paints so far (paintRows gives way to one) */
   const openLines=src=>src.filter(r=>!C.started(r)&&!unavailableReason(r));
   const liveOf=src=>{if(!LIVE)return openLines(src);let l=LIVE.get(src);if(!l){l=openLines(src);LIVE.set(src,l);}return l;};
   function setHtml(el,html){if(FAST&&el.__h===html)return;el.innerHTML=html;el.__h=html;}
@@ -213,7 +213,7 @@ export function mount(C) {
     ageCut=[];let cut,ages;
     try{cut=html();}finally{ages=ageCut;ageCut=null;}
     let i=0;const p=boardPart(cut.split(AGE_CUT).map((x,j)=>j?esc(ages[i++])+x:x).join(''),r);
-    p.sig=cut+(r?'\u0000'+r.scout.units+'|'+r.offer.revision:'');p.ages=ages;
+    p.sig=cut+(r?'\u0000'+r.scout.units+'|'+r.offer.revision:'');p.ages=ages;p.who=boardPlayerKey(r);
     return p;
   }
   /* the kept row's own "BOOK · age" text (the line cell's first small; v3 keeps it as the accessible copy), or the end of the phone card's
@@ -244,9 +244,11 @@ export function mount(C) {
       const l=had.get(p.sig);if(l)l.push(p);else had.set(p.sig,[p]);
     }
     const next=[],fresh=[],aged=[];
-    for(const p of parts){let old=had.get(p.sig)?.shift();
+    for(const p of parts){
+      if(p.keep){next.push(p.keep);continue;}                  /* paintRows: this one is as it is */
+      let old=had.get(p.sig)?.shift();
       if(old&&p.ages&&String(p.ages)!==String(old.ages||'')){if(old.ages&&tickAge(old.nodes,old.ages,p.ages))aged.push(old.nodes[0]);else old=null;}
-      const q={sig:p.sig,nodes:old?old.nodes:[],ages:p.ages};if(!old)fresh.push([q,p.html]);next.push(q);}
+      const q={sig:p.sig,nodes:old?old.nodes:[],ages:p.ages,who:p.who};if(!old)fresh.push([q,p.html]);next.push(q);}
     if(fresh.length){                                          /* one parse for every new row; a marker row ends each part */
       const t=document.createElement('template');t.innerHTML='<table><tbody>'+fresh.map(([,h])=>h+'<tr data-cut></tr>').join('')+'</tbody></table>';
       let i=0;for(const tr of [...t.content.firstChild.tBodies[0].rows]){if(tr.hasAttribute('data-cut'))i++;else fresh[i][0].nodes.push(tr);}
@@ -1275,25 +1277,25 @@ export function mount(C) {
   /* bandwidth 2026-11-13: the market-edge docs (NBA / NFL ~63 KB each) are read only while something on screen shows them: the board
      section or an open card. Coming back to the board reads them again when they are older than a minute. */
   const edgeVisible = () => H.section==='board'||cardOpen();
-  function edgeIfStale(sports=visibleSports()) {
+  function edgeIfStale(sports=visibleSports(),live=false) {
     if(!MX||!edgeVisible())return;
     const old=sports.filter(s=>Date.now()-(H.mxAt[s]||0)>60000&&!(FAST&&boardRequests.has(s)&&!R.boards[s]?.at));   /* speed-1217: a first board read asks for it when its lines land (load), so the lines come first */
-    if(old.length)loadMarketEdge(old);
+    if(old.length)loadMarketEdge(old,live);
   }
   /* speed-1217: one read per sport at a time. A read asked for while an older one is still on its way (the board just changed) is not
      dropped: it goes out the moment that one lands, so the books' lines are never left at the older copy */
   const mxBusy=new Set(), mxNext=new Set();
-  async function loadMarketEdge(sports) {
+  async function loadMarketEdge(sports,live=false) {      /* live: only the rows on screen show it now, the order stays */
     if(!MX)return;
     sports=sports.filter(s=>{if(['soccer','tennis'].includes(s)&&!R.me?.features?.card_lines)return false;if(FAST&&mxBusy.has(s)){mxNext.add(s);return false;}return true;});
     if(FAST&&!sports.length)return;
     sports.forEach(s=>{H.mxAt[s]=Date.now();mxBusy.add(s);});
     const res=await Promise.allSettled(sports.map(s=>api('market-edge?sport='+encodeURIComponent(s)).then(d=>[s,d]).finally(()=>mxBusy.delete(s))));
-    const next=sports.filter(s=>mxNext.delete(s));if(next.length&&edgeVisible())queueMicrotask(()=>loadMarketEdge(next));
+    const next=sports.filter(s=>mxNext.delete(s));if(next.length&&edgeVisible())queueMicrotask(()=>loadMarketEdge(next,live));
     let got=false;const miss=[];
     const tries=H.mxTries||(H.mxTries={});
     res.forEach((x,i)=>{if(x.status==='fulfilled'&&x.value[1]&&typeof x.value[1]==='object'){H.mx[x.value[0]]=x.value[1];tries[x.value[0]]=0;got=true;}else miss.push(sports[i]);});
-    if(got){if(H.section==='board')paintBoardSoon();if(cardOpen()&&H.cardTab==='lines')paintDetail();}
+    if(got){if(H.section==='board'){if(live)paintRows(null).then(ok=>{if(!ok)paintBoardSoon();});else paintBoardSoon();}if(cardOpen()&&H.cardTab==='lines')paintDetail();}
     /* 2026-11-30: a failed read (a 503 while the server's board rebuilds, or the 15 s abort) with no copy yet left the Market edge
        cells waiting until the next board load; read those sports again while the board or a card shows them, after 5, 10 then 20 s
        (three tries, then the next board load reads them as before: a lasting outage never becomes a 5 s poll from every member).
@@ -1667,7 +1669,7 @@ export function mount(C) {
      line is named. Which one is best is the server's answer (props[key][side]) and nothing here re-ranks it; a line on the row's own number
      shows no second number. */
   /* the footer's room for books: the card's inner width less the props link, the star and the add button */
-  const cardRoom=(more,sub)=>{const w=Math.min(innerWidth,1100);return (w>=700?(w-30)/2:w-20)-(w<390?16:20)-(more?emOf(`+${more} props`)*12.5+8:0)-(sub?24:40)-44;};
+  const cardRoom=(more,sub)=>{const w=Math.min(paintW??innerWidth,1100);return (w>=700?(w-30)/2:w-20)-(w<390?16:20)-(more?emOf(`+${more} props`)*12.5+8:0)-(sub?24:40)-44;};
   function cardBooks(r,room=212) {
     const cmp=compareCell(r), tag=/^<button [^>]*>/.exec(cmp)[0].replace('class="h-compare','class="pc-books h-compare'), count=/<b[^>]*>([^<]*)<\/b>/.exec(cmp)?.[1]||'';
     const own=r.offer.platform, L=Number(r.offer.line), b=bestOf(r), sd=r.scout.side?nfSide(r):null, list=[], seen=new Set();
@@ -2011,8 +2013,10 @@ export function mount(C) {
   // keep a missing tab selected. Search, book and member filters still can.
   const someOpen=recs=>{for(const r of recs.values())if(!C.started(r)&&!unavailableReason(r))return true;return false;};
   function paintBoard() {
-    if(FAST&&!LIVE){LIVE=new Map();try{return paintBoard();}finally{LIVE=null;}}
+    /* innerWidth lays out whatever has changed since: read before the paint changes anything, once */
+    if(FAST&&!LIVE){LIVE=new Map();paintW=innerWidth;try{return paintBoard();}finally{LIVE=null;paintW=null;}}
     laterJobs.delete('board');                                 /* speed-1222: this paint is the queued one */
+    paints++;
     publishExtra();
     if(!isOpen()||H.section!=='board') return;
     if(!H.loading&&H.sport!=='all'&&R.boards[H.sport]?.at&&!R.boards[H.sport].error&&!R.boards[H.sport].refreshFailed&&
@@ -2573,8 +2577,51 @@ export function mount(C) {
   const keepPlace=draw=>{const back=placeNow();draw();back();};
   const light=moved=>{for(const n of document.querySelectorAll('#hub-rows>tr[data-record]'))if(moved.has(n.dataset.record)){
     n.classList.add('sc-live');setTimeout(()=>n.classList.remove('sc-live'),1900);}};
-  function showLive(sports,before){
-    const moved=new Set(),props=new Set();let changed=false;
+  /* the rows on screen of these players (null = of every player), made again in small pieces with room for a finger between them, and put
+     in place together. Everything around them (counts, filters, menus, the other rows) stays for the next whole paint: that one lays the
+     whole page out and looks through every line of every app, half a second and more on a phone, and it came with every line that moved
+     anywhere. A player keeps their place, a new line goes behind the ones they have. false = this page needs the whole paint. */
+  const breathe=()=>new Promise(r=>{const c=new MessageChannel();c.port1.onmessage=()=>{c.port1.close();r();};c.port2.postMessage(0);});
+  const rowsOnly=()=>FAST&&!NEXT&&!onFirst()&&H.view!=='games'&&(H.research?.pane?.()||'board')==='board'&&!isExchange(H.book)&&
+    $('hub-rows').__sport===H.sport&&!!$('hub-rows').__parts?.some(p=>p.who);
+  let rowsLast=Promise.resolve();                                 /* one after the other: the second would start from rows the first replaces */
+  const paintRows=players=>rowsLast=rowsLast.then(()=>rowsNow(players)).catch(()=>false);
+  async function rowsNow(players){
+    const box=$('hub-rows'),was=box.__parts,seq=paints,same=()=>seq===paints&&box.__parts===was&&isOpen()&&H.section==='board'&&rowsOnly();
+    if(!rowsOnly())return false;
+    const here=new Set(was.map(p=>p.who).filter(k=>k&&(!players||players.has(k))));
+    if(!here.size)return true;
+    const src=boardSource(),lines=new Map([...here].map(k=>[k,[]]));let n=0;
+    for(const r of src){lines.get(boardPlayerKey(r))?.push(r);if(++n%2500===0){await breathe();if(!same())return true;}}
+    const f=boardFilter(),width=innerWidth;
+    H.research?.prepare(openLines(src));
+    await breathe();if(!same())return true;
+    const made=new Map(),groups=new Map();n=0;
+    for(const [k,all] of lines){
+      const list=openLines(all).filter(r=>matches(r,f)&&(!H.research||H.research.matches(r))),old=H.groups.get(k)||[];
+      const at=new Map(old.map((r,i)=>[key(r),i])),now=new Set(list.map(key)),left=new Map(),prop=r=>key(r).split('|',2).join('|')+'|'+C.propKey(r);
+      old.forEach((r,i)=>{if(!now.has(key(r))&&!left.has(prop(r)))left.set(prop(r),i);});
+      const place=r=>at.get(key(r))??left.get(prop(r))??1e9;
+      list.sort((a,b)=>place(a)-place(b));groups.set(k,list);
+      if(!list.length){if(H.sortBy==='start')return false;continue;}
+      paintW=width;
+      try{made.set(k,[rowPart(list[0],()=>row(list[0],list)),...(openPlayers.has(k)?list.slice(1).map(x=>rowPart(x,()=>row(x))):[])]);}finally{paintW=null;}
+      if(++n%3===0){await breathe();if(!same())return true;}
+    }
+    const next=[],done=new Set();
+    for(const p of was){
+      if(!here.has(p.who)){next.push({keep:p});continue;}
+      if(done.has(p.who))continue;
+      done.add(p.who);next.push(...(made.get(p.who)||[]));
+    }
+    if(!next.length)return false;
+    for(const [k,l] of groups)if(l.length)H.groups.set(k,l);else H.groups.delete(k);
+    const focus=focusAfter(box);
+    keepPlace(()=>putRows(box,next));focus();
+    return true;
+  }
+  async function showLive(sports,before){
+    const moved=new Set(),props=new Set(),players=new Set(),others=[];let changed=false;
     for(const s of sports){
       const b=R.boards[s],old=before.get(s);
       if(!old||b.recs===old.recs)continue;
@@ -2582,19 +2629,23 @@ export function mount(C) {
       for(const [id,r] of b.recs){
         let was=old.recs.get(id);
         if(was&&(was===r||was.scout===r.scout&&was.market===r.market))continue;            /* the same row with a newer read time */
-        props.add(s+'|'+C.propKey(r));
+        props.add(s+'|'+C.propKey(r));players.add(boardPlayerKey(r));
+        if(!H.groups?.has(boardPlayerKey(r)))others.push(r);
         if(!was){const same=(old.props.get(C.propKey(r))||[]).filter(x=>x.offer.platform===r.offer.platform&&!b.recs.has(x.offer.platform+'|'+x.offer.offer_id));if(same.length===1)was=same[0];}
         if(was&&was.offer.line!==r.offer.line)moved.add(key(r));
       }
-      for(const [id,r] of old.recs)if(!b.recs.has(id))props.add(s+'|'+C.propKey(r));
+      for(const [id,r] of old.recs)if(!b.recs.has(id)){props.add(s+'|'+C.propKey(r));players.add(boardPlayerKey(r));}
     }
     if(!changed)return;                                        /* only read times moved: the next timed paint prints them */
     orderHeld=true;
-    keepPlace(paintBoard);
+    await breathe();
+    /* the list fits one page and a player who was not on it fits its filters now: the page is made whole */
+    const f=boardFilter(), more=()=>H.groups?.size<40&&others.some(r=>matches(r,f)&&(!H.research||H.research.matches(r)));
+    if(!isOpen()||H.section!=='board'||more()||!await paintRows(players))keepPlace(paintBoard);
     light(moved);
     document.dispatchEvent(new CustomEvent('scout-live-moved',{detail:{props}}));
     checkAlerts();
-    edgeIfStale(sports);
+    edgeIfStale(sports,true);
   }
   /* never under a moving finger: the change waits until the list rests (at most 4 s) */
   const atRest=async()=>{const t=performance.now();while(performance.now()-scrolledAt<250&&performance.now()-t<4000)await new Promise(r=>setTimeout(r,120));};
@@ -2722,7 +2773,7 @@ export function mount(C) {
     if(H.cardLive){H.cardLive=false;if(cardOpen()&&!H.detailReload)paintDetail();}
     if(!unchanged)paintBoard();
     back?.();
-    if(live){showLive(sports,before);return;}
+    if(live){await showLive(sports,before);return;}
     refreshHints();checkAlerts();
     if(isExtra(H.book))loadExtra();else loadMore();
     loadBookLines();

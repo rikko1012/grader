@@ -279,6 +279,41 @@ def test_a_bad_answer_keeps_the_board_and_the_ordinary_read_goes_on(engine, boar
         assert len(g.full()) == n + 1 and not g.errs
 
 
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["phone", "desk"])
+def test_only_the_rows_that_changed_are_made_and_they_are_the_whole_paints_rows(engine, board, size):
+    """A moved line anywhere made the page paint everything (half a second and more on a phone, every 15 s). Now: that player's row, and it is
+    the row a whole paint gives."""
+    look = "()=>Object.fromEntries([...document.querySelectorAll('#hub-rows>tr[data-record]')].map(t=>[t.dataset.record,t.outerHTML]))"
+    with Page(engine, board, size) as g:
+        p = g.p
+        rows = p.evaluate(SHOWN)
+        away = json.loads(workspace_api.snapshot(server)["body"])["records"]
+        shown = {r for r, _ in rows}
+        other = [f"cs2|{r['offer']['platform']}|{r['offer']['offer_id']}" for r in away]
+        other = [k for k in other if k not in shown][-3:]
+        p.wait_for_timeout(2500)
+        p.evaluate("""()=>{document.querySelectorAll('#hub-rows>tr').forEach(t=>{t.__was=1});const q=document.getElementById('hub-q');window.__whole=0;
+          Object.defineProperty(q,'value',{configurable:true,get:()=>'',set:()=>{__whole++}})}""")
+        rid, line = rows[2]
+        dropped = rows[5][0]
+
+        def both(recs):
+            edit({rid, *other})(recs)
+            recs[:] = [r for r in recs if f"cs2|{r['offer']['platform']}|{r['offer']['offer_id']}" != dropped]
+        board.put(both)
+        g.shows(rid, f"{float(line) + 1:g}")
+        p.wait_for_timeout(2600)                                 # the mark on the moved line has gone
+        assert p.evaluate("()=>__whole") == 0
+        assert p.evaluate("()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].filter(t=>!t.__was).length") in (1, 2)
+        assert not p.evaluate("k=>[...document.querySelectorAll('#hub-rows>tr')].some(t=>t.dataset.record===k)", dropped)
+        light = p.evaluate(look)
+        p.evaluate("()=>{delete document.getElementById('hub-q').value;const b=document.getElementById('hub-watch');b.click();b.click()}")
+        p.wait_for_timeout(2500)
+        whole = p.evaluate(look)
+        assert rid in whole and len(set(light) & set(whole)) >= 30
+        assert {k: light[k] for k in light if k in whole} == {k: whole[k] for k in light if k in whole} and not g.errs
+
+
 @pytest.mark.parametrize("kind", ["late", "lost", "busy"])
 def test_one_lost_answer_costs_seconds_not_the_two_minutes_to_the_next_read(engine, board, kind):
     hit = []

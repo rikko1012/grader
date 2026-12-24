@@ -502,6 +502,7 @@
           throw new Error("Incomplete board");
         // Validate a whole replacement before retiring the previous indexes and ETag.
         // A malformed line cannot poison the other cards or become an empty slate.
+        if (news) await new Promise((r) => setTimeout(r));             /* worked out here, not waited for: a finger comes first */
         const { recs, props, keys, invalid } = indexBoard(sport, doc);
         if (invalid && !recs.size) throw new Error("No usable rows");
         // Supplemental exchange strikes travel outside records. Keep them out of
