@@ -121,8 +121,10 @@ def soft(rec, po, both=False, read=None):
 
 def _in_order(read, line, po):
     """Over 16.5 is never less likely than Over 17.5: a one-sided line's chance stays on its side of the shown chance of every line of the
-    prop that is offered both ways. Only where the sport's chances are drawn in (WIDTH): there the two kinds are drawn to different marks."""
-    k = width(read.sport) if read is not None else None
+    prop that is offered both ways. Only where the sport's chances are drawn in (WIDTH): there the two kinds are drawn to different marks. With std-1 on
+    such a line has no letter, so only its printed chance moves; without it a D can become a Lean. A rule of order, not measured on results.
+    Off: SCOUT_CBB_ORDER=0."""
+    k = width(read.sport) if read is not None and _on("SCOUT_CBB_ORDER") else None
     for x in read.both if k is not None else ():
         model = read.model.get(x)
         if model and model[1] and x != line:
