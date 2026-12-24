@@ -17,10 +17,10 @@ def leg(i, p, band):
     return {"key": f"prizepicks|{i}", "book": "prizepicks", "row_id": str(i), "sport": "nfl", "event": f"e{i}", "start": "2026-12-25T18:00:00Z",
             "player": f"P{i}", "player_key": f"p{i}", "team": f"T{i}", "headshot": None, "stat": "receptions", "stat_label": "Receptions",
             "period": "full", "period_label": "Full game", "line": 4.5, "line_type": "standard", "side": "over", "p": p, "grade": "B",
-            "grade_label": "B Over", "revision": 1, "model_version": "m1", "rank": i, "rank_p": p, "band": band, "multiplier": None}
+            "grade_label": "B Over", "revision": 1, "model_version": "m1", "rank": i, "rank_p": p, "band": band, "multiplier": None, "research": True}
 
 
-BAND = {"band": "55-60%", "stat": None, "side": None, "n": 861, "matches": 300, "printed": .575, "observed": .516}
+BAND = {"sport_band": True, "band": "55-60%", "stat": None, "side": None, "n": 861, "matches": 300, "printed": .575, "observed": .516}
 
 
 def test_a_generated_slip_carries_no_win_rate():

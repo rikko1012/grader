@@ -241,7 +241,7 @@ def test_the_versions_own_results_take_over_as_they_come_in():
     seen = [_cell(old + _p1("T", n, n // 2))[1]["observed"] for n in (4, 20, 100, 1000)]        # it wins only half
     assert seen[0] == 0.59 and seen == sorted(seen, reverse=True) and seen[2] == pytest.approx(0.545) and seen[3] < 0.51
     out = R.ev_status("underdog", "standard", legs2(), R.gate_from_export({"rows": old + _p1("T", 100, 50)}, {"T"}, NOW), NOW)
-    assert out["available"] is False and "Printed 60.0%, won 54.5%" in out["reason"]
+    assert out["available"] is False and "do not confirm a chance of 60.0%" in out["reason"]
 
 
 def test_no_results_anywhere_is_no_ev():

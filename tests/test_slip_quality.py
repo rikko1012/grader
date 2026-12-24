@@ -362,7 +362,7 @@ def test_why_line_pool_size_counts_the_ranked_pool():
     s = build(recs, size=2, count=1, lines="no_goblins")["slips"]
     why = s[0]["why"]
     ranks = [int(x) for x in why.split("legs rank ")[1].split(" of ")[0].split(", ")]
-    n = int(why.split(" of ")[1].split(" ")[0])
+    n = int(why.split(" of ")[1].split(" ")[0].rstrip("."))
     assert ranks == [4, 5] and n == 6 and max(ranks) <= n
 
 
