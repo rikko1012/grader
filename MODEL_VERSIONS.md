@@ -30,7 +30,7 @@
   happened, and 41% where 31% did. The .95 for completions is the least sure of the three shares (4 fresh games).
 - **One side offered (every college line):** the chance comes from what the line pays and no spread is in it, so the projection stays as it was before lp-1.
 - **Checked on 298 props of Dec 15-21 (17 games), one row a prop, a player without a catch or rush counted as 0:** Over sides 71% -> 48%, printed 53.4% -> 51.1%, came in 48.3% -> 50.3% (no real difference), log loss .7215 -> .6932, average miss of the projection
-  9.33 -> 9.16 yards. Letters 104 -> 8, and 1 of those 8 came in: this takes unearned letters away, it finds no better ones.
+  9.33 -> 9.16 yards. Letters 104 -> 8, and 1 of those 8 came in (2 in a recount on 292 props that leaves such players out): this takes unearned letters away, it finds no better ones.
 - **Dec 24 board:** 181 -> 5 letters, 126 Overs become Unders, one stake 1U -> 0.5U, 516 projections move. College: nothing moves. Off: `SCOUT_LONGEST=0`.
 - **Words only:** an NBA chance that already holds book prices (`scout.validation.books`) says "Our model and 3 book prices on this prop, weighed together."; an NFL chance holds none and still says "Our model's chance
   at this line." The number is the count of prices in the very chance beside it: each app's row leaves its own price out, so one line has chances with 2 and with 3. Off: `SCOUT_PRICES_SAID=0`.
