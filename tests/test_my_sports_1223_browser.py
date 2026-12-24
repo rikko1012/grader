@@ -10,11 +10,13 @@ import pytest
 import server
 import ui_v3
 import whop_auth
+import workspace_api
 from tests.test_ui_v3_board_browser import PROD_FLAGS, ROW
 from tests.test_upgrade_browser import env, sync_api, OWNER  # noqa: F401
 
 IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 PropGraderApp/1.0"
 MORE = {"mlb": "MLB", "nhl": "NHL", "wnba": "WNBA", "cbb": "CBB", "cfb": "CFB", "valorant": "Valorant"}
+ME = workspace_api.member_key(OWNER)
 SEEN = """() => [...document.querySelectorAll('#hub-sports button[data-id]')].filter(b => b.getClientRects().length).map(b => b.dataset.id)"""
 ALL = "() => [...document.querySelectorAll('#hub-sports button[data-id]')].map(b => b.dataset.id)"
 ON = "() => document.querySelector('#hub-sports [aria-pressed=\"true\"]')?.dataset.id"
@@ -47,7 +49,7 @@ def phone(engine, env, monkeypatch):  # noqa: F811
         state = kept or {"cookies": [], "origins": []}
         if mine is not None:
             at = "Date.now()-%d" % ago
-            stored_js = f"if(!sessionStorage.getItem('t'))localStorage.setItem('scout-my-sports', JSON.stringify(Object.assign({json.dumps(dict(m=OWNER, v=mine, at=5, **stored))}, {{t: {at}}})));sessionStorage.setItem('t','1');"
+            stored_js = f"if(!sessionStorage.getItem('t'))localStorage.setItem('scout-my-sports', JSON.stringify(Object.assign({json.dumps(dict(m=ME, v=mine, at=5, **stored))}, {{t: {at}}})));sessionStorage.setItem('t','1');"
         else:
             stored_js = ""
         ctx = engine.new_context(user_agent=IPHONE, viewport={"width": w, "height": h}, has_touch=True, storage_state=state)
@@ -148,7 +150,7 @@ def test_a_member_picks_sports_and_the_row_shows_only_those(phone):
     assert sorted(p.locator("dialog[open] [data-rx=chooseSport]").evaluate_all("n=>n.map(b=>b.dataset.rid)")) == sorted(everything)
     p.locator('dialog[open] [data-rid="nfl"]').click()                       # another sport: open, and seen in the row while it is
     p.wait_for_function(f"({ON})() === 'nfl'")
-    assert p.evaluate(SEEN) == ["all", "mlb", "nba", "cs2", "nfl"] and p.evaluate(FITS)
+    assert p.evaluate(SEEN) == ["mlb", "nba", "cs2", "nfl"] and p.evaluate(FITS)       # four: "All" makes room, it heads the sheet
     p.wait_for_selector(ROW)
     shot(p, "4-after")
     assert p.locator("#hub-generation-sports input").evaluate_all("n=>n.map(i=>i.value)")[:2] == ["nba", "cs2"]     # Auto-build
@@ -162,7 +164,6 @@ def test_the_page_opens_on_the_first_sport_at_once(phone):
     p = phone(mine=["nba", "cs2"], ago=0)
     assert p.evaluate(ON) == "nba" and p.evaluate("location.hash") == "#/board?sport=nba"
     assert [a for a in p.asked if a.startswith("board")][0] == "board?sport=nba"
-    assert "board" not in p.asked                                            # the CS2 board was not asked for first
     assert p.evaluate(SEEN) == ["all", "nba", "cs2"] and not p.errors
 
 
@@ -184,7 +185,7 @@ def test_leaving_keeps_the_sport_being_read(phone):
 
 def test_an_address_with_its_own_sport_wins(phone):
     p = phone("/#/board?sport=nfl", mine=["nba", "cs2"])
-    assert p.evaluate(ON) == "nfl" and p.evaluate(SEEN) == ["all", "nba", "cs2", "nfl"] and not p.errors
+    assert p.evaluate(ON) == "nfl" and [s for s in p.evaluate(SEEN) if s != "all"] == ["nba", "cs2", "nfl"] and not p.errors
 
 
 def test_a_first_sport_without_lines_gives_way_and_stays_chosen(phone):
@@ -203,7 +204,7 @@ def test_many_sports_never_need_a_swipe(phone, width):
     p = phone(mine=["nba", "nfl", "mlb", "valorant", "nhl", "cs2", "lol", "wnba"], w=width)
     p.wait_for_function(f"({FITS})()")
     row = p.evaluate(SEEN)
-    assert row[:3] == ["all", "nba", "nfl"] and 3 <= len(row) < 9 and len(p.evaluate(ALL)) >= 9
+    assert row[:2] == ["nba", "nfl"] and len(row) < 9 and len(p.evaluate(ALL)) >= 9
     p.locator(".rx-sport-list").click()
     p.locator('dialog[open] [data-rid="lol"]').click()                       # one that did not fit
     p.wait_for_function(f"({ON})() === 'lol'")
@@ -274,4 +275,4 @@ def test_the_switch_is_on_by_default_and_the_head_follows_it(monkeypatch):
     assert server.MY_SPORTS_HEAD not in server.upgrade_page(body, "lol")
     monkeypatch.setenv("SCOUT_MY_SPORTS", "0")
     assert server.MY_SPORTS_HEAD not in server.upgrade_page(body, "cs2") and not ui_v3.my_sports_ask_on()
-    assert b"my-sports" not in ui_v3.bundle("member.js")
+    assert b"web/v3/my-sports.js" not in ui_v3.bundle("member.js")

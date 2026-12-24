@@ -759,7 +759,7 @@ export function mount(C) {
     const busy=pending.size?'true':'false';
     if(strip.getAttribute('aria-busy')!==busy)strip.setAttribute('aria-busy',busy);
     const ours=my.length>0, turned=!!strip.__mine!==ours;
-    strip.__mine=ours;
+    strip.__mine=ours;strip.classList.toggle('h-sports-mine',ours);
     if(strip.__tabs!==markup||turned){
       strip.innerHTML=markup;
       strip.__tabs=markup;
@@ -770,7 +770,7 @@ export function mount(C) {
        Existing sports can also exceed the available width. */
     if(FAST)afterFrame('strip',fitStrip);else fitStrip();
   }
-  /* my-sports-1223: only what stands in the row without a swipe; the last ones wait behind the button (never the open one) */
+  /* my-sports-1223: only what stands in the row without a swipe. "All" gives way first (it heads the sheet), then the last ones; never the open one */
   function fitMine(){
     const st=$('hub-sports');
     if(!st?.__mine||!st.clientWidth)return;
@@ -778,10 +778,10 @@ export function mount(C) {
     for(const b of on)b.classList.remove('h-sport-over');
     st.scrollLeft=0;
     const edge=Math.min(st.getBoundingClientRect().right,document.documentElement.clientWidth)-6;
-    while(on.length>2&&on[on.length-1].getBoundingClientRect().right>edge){
+    while(on.length>1&&on[on.length-1].getBoundingClientRect().right>edge){
+      const free=b=>b.getAttribute('aria-pressed')!=='true';
       let i=on.length-1;
-      while(i>0&&on[i].getAttribute('aria-pressed')==='true')i--;
-      if(i<1)break;
+      if(on[0].dataset.id==='all'&&free(on[0]))i=0;else while(i>0&&!free(on[i]))i--;
       on.splice(i,1)[0].classList.add('h-sport-over');
     }
   }
@@ -1949,7 +1949,7 @@ export function mount(C) {
        !(slateHints.get(H.sport)?.at>R.boards[H.sport].at&&slateHints.get(H.sport).books.length)&&
        !isExtra(H.book)&&!isExchange(H.book)&&!someOpen(R.boards[H.sport].recs)){
       /* my-sports-1223: the page opened on the member's first sport and it has no lines today: their next one */
-      const next=H.mySport===H.sport&&!H.detail&&!H.pending?mySports().slice(mySports().indexOf(H.sport)+1).find(s=>allowed().includes(s)&&!noLines(s)):null;
+      const next=H.mySport===H.sport&&!H.detail&&!H.pendingOpen?mySports().slice(mySports().indexOf(H.sport)+1).find(s=>allowed().includes(s)&&!noLines(s)):null;
       if(next){openMine(next);return;}
       Object.assign(H,{sport:'all',stat:'all',league:'all',game:'all',page:0});
       if(!H.detail&&!H.pending&&location.hash.includes('sport=')){

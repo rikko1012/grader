@@ -1,6 +1,7 @@
 /* my-sports-1223: the row keeps every sport for the sheet made from it; only the member's own are drawn. The sheet and the question use the
    shapes and colours the page already has. */
 html[data-ui-v3] #u-hub#u-hub#u-hub #hub-board-section #hub-sports>button:is(.h-sport-rest,.h-sport-over){display:none!important}
+@media (max-width:780px){html[data-ui-v3] #u-hub#u-hub#u-hub #hub-board-section:not([hidden],#_#_#_#_#_) #hub-sports.h-sports-mine>button{padding:0 7px!important}}
 dialog.rx-sheet footer .my-open{flex:1}
 dialog.my-sheet .my-list :is(ol,ul){list-style:none;margin:0;padding:0}
 dialog.my-sheet .my-list h3{margin:16px 0 4px;color:var(--sc-muted);font:600 13px/1.3 var(--sc-font)}
