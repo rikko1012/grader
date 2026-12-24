@@ -1120,7 +1120,7 @@
     }
     var more = $('hub-more');
     if (more && !more.querySelector('[data-v3x-more-view]')) {
-      var ml = more.querySelector('a[href*="#moneylines"]');
+      var ml = more.querySelector('a[href$="moneylines"]');
       if (ml) { ml.setAttribute('href', base() + '#/tools?v3=moneylines'); ml.textContent = 'Moneylines'; ml.setAttribute('data-v3x-ml', '1'); }
       var html = ['moves', 'differ'].filter(function (k) { return !!$(VIEWS[k].btn); }).map(function (k) {
         return '<button type="button" data-v3x-more-view="' + k + '">' + VIEWS[k].more + '</button>';

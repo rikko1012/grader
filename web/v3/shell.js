@@ -77,11 +77,11 @@
   var EDGE = [['ev', 'EV', 'ev'], ['arb', 'Arbitrage', 'arb'], ['moves', 'Line moves', 'moves'], ['differ', 'Lines differ', 'differ'], ['books', 'Sportsbooks', 'books'],
     ['moneylines', 'Moneylines', 'moneyline']];
   var EDGE_KEY = 'scout-v3-edge';
-  /* the More sheet without a hub (classic view): plain links to the hub's sections and the classic tools. With a hub the sheet is
+  /* the More sheet without a hub: plain links to the hub's sections. With a hub the sheet is
      built from the hub's own More list and sidebar instead, so it holds every item the hub has (flags included). */
-  var MORE_LINKS = [['Edge', [['moneyline', 'Moneylines', '/?view=classic#moneylines', 1]]],
-    ['Research', [['games', 'By game', '#/games', 0], ['tools', 'All tools', '#/tools', 0], ['alerts', 'Alerts', '#/alerts', 0], ['grader', 'Single prop grader', '/?view=classic#one', 1],
-      ['board', 'Match research', '/?view=classic#matches', 1]]]].concat(document.documentElement.hasAttribute('data-no-classic') ? [] : [['Grader', [['classic', 'Classic board', '/?view=classic', 1]]]]);
+  var MORE_LINKS = [['Edge', [['moneyline', 'Moneylines', '/#/tools?v3=moneylines', 1]]],
+    ['Research', [['games', 'By game', '#/games', 0], ['tools', 'All tools', '#/tools', 0], ['alerts', 'Alerts', '#/alerts', 0], ['grader', 'Single prop grader', '/#/tools?v3=grader', 1],
+      ['board', 'Match research', '/#/tools?v3=matches', 1]]]].concat(document.documentElement.hasAttribute('data-no-classic') ? [] : [['Grader', [['classic', 'Classic board', '/?view=classic', 1]]]]);
   /* legal-1210: Terms / Privacy / Contact at the foot of the More sheet in both builds (hub list and plain links): public pages */
   var LEGAL_LINKS = [['help', 'Terms of Service', '/terms'], ['help', 'Privacy Policy', '/privacy'], ['help', 'Contact', '/contact']];
   var ART = ['dust2', 'mirage', 'inferno', 'nuke', 'ancient', 'anubis', 'train', 'overpass', 'cache', 'nba', 'nba-home', 'nfl', 'soccer',
@@ -221,6 +221,7 @@
     }
     if (act === 'studio-open' || act === 'studio-tab') return ['slips', 'studio-' + id];
     if (act === 'view') return ['research', 'view-' + id];
+    if (/[?&]v3=(?:sheets|compare|grader|slate|matches)$/.test(href)) return ['research', href.slice(href.lastIndexOf('=') + 1)];
     if (/#one$/.test(href)) return ['research', 'grader'];
     if (/#matches$/.test(href)) return ['research', 'matches'];
     if (act === 'close') return ['scout', 'classic'];
@@ -299,8 +300,8 @@
   /* the More groups: Edge · Slips · Community · Research · Grader. A destination already in this surface's bar is left out (desktop: the header
      nav; phone: the bottom bar), so nothing is listed twice on one screen. */
   var GROUPS = [['edge', 'Edge'], ['slips', 'Slips'], ['community', 'Community'], ['research', 'Research'], ['scout', 'Grader']];
-  var MORE_ICON = {ev: 'ev', arb: 'arb', books: 'books', moneylines: 'moneyline', moves: 'moves', differ: 'differ', tools: 'tools', alerts: 'alerts', 'view-games': 'games',
-    'studio-build': 'slip', 'studio-tracked': 'picks', grader: 'grader', matches: 'board', record: 'record', classic: 'classic', community: 'chat'};
+  var MORE_ICON = {ev: 'ev', arb: 'arb', books: 'books', moneylines: 'moneyline', moves: 'moves', differ: 'differ', tools: 'tools', alerts: 'alerts', 'view-games': 'games', sheets: 'tools', compare: 'differ',
+    'studio-build': 'slip', 'studio-tracked': 'picks', grader: 'grader', matches: 'board', slate: 'picks', record: 'record', classic: 'classic', community: 'chat'};
   var MORE_TEXT = {tools: 'All tools'};
   function desk() { return matchMedia('(min-width:1024px)').matches; }
   function inBar(key) {
@@ -336,9 +337,10 @@
         return [g[1], list.map(row).join('')];
       });
     } else {
+      var on = root.hasAttribute('data-tools-new');
       groups = MORE_LINKS.map(function (g) {
         return [g[0], g[1].map(function (i) {
-          return '<a class="sc-more__a" href="' + (i[2].charAt(0) === '#' ? B + i[2] : i[2]) + '">' + ICON[i[0]] + '<span>' + i[1] + '</span>' + (i[3] ? ICON.ext : '') + '</a>';
+          return '<a class="sc-more__a" href="' + (i[2].charAt(0) === '#' ? B + i[2] : on ? i[2] : i[2].replace('/#/tools?v3=', '/?view=classic#').replace('grader', 'one')) + '">' + ICON[i[0]] + '<span>' + i[1] + '</span>' + (i[3] && !on ? ICON.ext : '') + '</a>';
         }).join('')];
       });
     }

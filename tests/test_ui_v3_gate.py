@@ -133,7 +133,7 @@ def test_flag_on_everyone_gets_v3_with_its_own_etag(v3env, monkeypatch, story, m
     for p, name in (("/", "cs2"), ("/lol", "lol")):
         st, body, hdr = get(v3env.base, p, "good-u1", {"If-None-Match": off[p][2]["ETag"]})
         assert st == 200 and V3_MARK in body and hdr["ETag"] != off[p][2]["ETag"]
-        assert body.replace(b'<html data-ui-v3="1" data-v3-page="' + name.encode() + b'" data-sc-sport="' + (b"lol" if name == "lol" else b"cs2") + b'"', b"<html", 1) \
+        assert body.replace(b'<html data-ui-v3="1" data-v3-page="' + name.encode() + b'" data-sc-sport="' + (b"lol" if name == "lol" else b"cs2") + b'" data-tools-new="1"', b"<html", 1) \
             .replace(ui_v3.head(name)[0], b"", 1).replace(b'<script src="/v3/member.js" defer></script>', b"", 1) == off[p][1]
         assert get(v3env.base, p, "good-u1", {"If-None-Match": hdr["ETag"]})[0] == 304
     st, body, _ = get(v3env.base, "/")

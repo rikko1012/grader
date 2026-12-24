@@ -416,6 +416,16 @@ def _iso(t):
     return str(t)
 
 
+def _new_at(x):
+    """When the app first showed this line, only while that is less than an hour ago ("New in the last hour" in CS2 match research)."""
+    try:
+        t = datetime.fromisoformat(str(_iso(x.get("first_seen"))).replace("Z", "+00:00"))
+        t = t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        return None
+    return t.isoformat(timespec="seconds") if 0 <= (datetime.now(timezone.utc) - t).total_seconds() < 3600 else None
+
+
 def _book(x):
     return x.get("book") or "underdog"
 
@@ -625,7 +635,8 @@ def record_of(x):
                       "line": x.get("line"), "seen_at": _iso(x.get("seen_at") or x.get("updated_at")),
                       "over": {"offered": _offered(x, "over"), "payout": x.get("higher" if book == "underdog" else "mod_higher"), "price": x.get("price_higher")},
                       "under": {"offered": _offered(x, "under"), "payout": x.get("lower" if book == "underdog" else "mod_lower"), "price": x.get("price_lower")},
-                      "moved_from": x.get("open_line") if moved else None, "moved_at": _iso(x.get("moved_at")) if moved else None},
+                      "moved_from": x.get("open_line") if moved else None, "moved_at": _iso(x.get("moved_at")) if moved else None,
+                      **({"new_at": new} if (new := _new_at(x)) else {})},
             "scout": {"side": side, "read_rev": read_rev(x), "p_side": p, "p_over": p if side == "over" else None, "p_under": p if side == "under" else None, "p_push": _push(x),
                       **({"p_raw": x["p_raw"]} if x.get("cal_v") and x.get("p_raw") is not None else {}),
                       "projection": x.get("proj"), "range80": None, "grade": grade if grade in ("A+", "A", "A-", "B+", "B", "B-") else None,
@@ -1832,6 +1843,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({} if __import__("card_ready").on() else {"cards_ready": False}),   # cards-1222: absent = on
                                      **({"qol": True} if __import__("ui_v3").qol_on() else {}),   # qol-1223: rollback SCOUT_QOL_1223=0
                                      **({"my_sports": True} if __import__("ui_v3").my_sports_on() else {}), **({"my_sports_ask": True} if __import__("ui_v3").my_sports_ask_on() else {}),   # my-sports-1223: rollback SCOUT_MY_SPORTS=0
+                                     **({"tools_new": True} if __import__("ui_v3").tools_new_on() else {}),   # tools-new-1224: rollback SCOUT_TOOLS_NEW=0
                                      **({"tour": True} if _tour_on() else {}),   # tour-1220: absent when SCOUT_TOUR=0, so /me is as before
                                      **({"slip_rules": sq.page_rules()} if sq.quality_v2_on() else {}),   # V2: "Build around this" follows the server's cut
                                      **({"ga_guards": True} if ga_client_guard_on() else {}),   # ga-guards-1221: rollback SCOUT_GA_CLIENT_GUARD=0
