@@ -335,6 +335,21 @@ ALERT_RULES = {                                         # sports/RUNBOOK.md sect
 }
 
 
+# turns-1223: the limits of the "no success for ..." page and the "waiting for ..." warning of a job whose normal turn on this
+# one CPU is longer than the general 30 min. sheets (every 5 min on paper) had 37-42 min between good runs in every replay of
+# Dec 23 and paged all day; 60 min means that something is wrong. SPORTS_ALERT_SHEETS_STALE_S changes it.
+JOB_STALE_S = {"sheets": 3600.0}
+BOOT_GRACE_S = 900.0        # after a start a job that has not run yet is not late before one cadence, at most this
+
+
+def _job_limit(name, general):
+    try:
+        own = float(os.environ.get(f"SPORTS_ALERT_{name.upper().replace('-', '_')}_STALE_S") or JOB_STALE_S.get(name) or 0)
+    except ValueError:
+        own = JOB_STALE_S.get(name) or 0
+    return max(general, own)
+
+
 def alerts(o):
     """-> [{"level": "page"|"warn", "code", "detail"}] from an ops() snapshot. Pure function (tested)."""
     out = []
@@ -435,6 +450,12 @@ def alerts(o):
     legacy_error = "last_error_at" not in pool and (pool.get("waits_timed_out") or pool.get("queries_interrupted"))
     if recent_error or legacy_error:
         out.append({"level": "warn", "code": "store_slow", "detail": o["db_pool"]})
+    # jobs-1223: the slips pool is built only while a page asks for it. With nothing asked for, and the research pages
+    # made elsewhere, a late prebuilt run harms nobody (a failing one is still reported)
+    pre = o.get("prebuilt") or {}
+    resting = {"prebuilt"} if pre.get("idle") and not pre.get("snapshots") and not any(
+        x.get("research") for x in pre["idle"].values()) else set()
+    uptime = sched.get("uptime_s")
     for name, j in jobs.items():
         if not j.get("enabled"):
             continue
@@ -446,13 +467,16 @@ def alerts(o):
         # settlement, results and archives. A name whitelist silently missed new
         # sports and maintenance jobs. On-demand jobs have no cadence and are skipped.
         collector_has_own_alert = name == "ingest" or (name.startswith("ingest-") and name != "ingest-kalshi")
-        if j.get("every_s") and not collector_has_own_alert:
+        if j.get("every_s") and not collector_has_own_alert and name not in resting:
             every = j.get("every_s")
             if every:
-                limit = max(3 * every, every + (j.get("timeout_s") or 0), 1800)
+                limit = _job_limit(name, max(3 * every, every + (j.get("timeout_s") or 0), 1800))
                 last_ok = j.get("last_ok_at")
                 age = time.time() - last_ok if last_ok is not None else (sched.get("uptime_s") or 0)
-                if age > limit:
+                # turns-1223: a last success from before this start is known now. It counts, but the job first gets its turn
+                fresh = (uptime is not None and age > uptime and not j.get("starts")
+                         and uptime < min(max(every, 300.0), BOOT_GRACE_S))
+                if age > limit and not fresh:
                     out.append({"level": "page", "code": "grading_job_stale", "detail": {
                         "job": name, "success_age_s": round(age), "limit_s": limit,
                         "last_exit": j.get("last_exit"), "next_start": j.get("next_start")}})
@@ -465,7 +489,7 @@ def alerts(o):
         qs = j.get("queued_since")
         if qs and not j.get("starts") and j.get("starve_carry"):
             qs = min(qs, j["starve_carry"])             # turns-1223: a wait that began before the restart
-        if qs and time.time() - qs > max(1800, 2 * (j.get("every_s") or 0)):
+        if qs and name not in resting and time.time() - qs > _job_limit(name, max(1800, 2 * (j.get("every_s") or 0))):
             out.append({"level": "warn", "code": "job_starved", "detail": {"job": name, "waiting_s": round(time.time() - qs)}})
     if o["flags"].get("SPORTS_API"):
         for name, sn in ((o.get("prebuilt") or {}).get("snapshots") or {}).items():
@@ -575,6 +599,14 @@ def forward_alerts(o, jobs, now=None):
             out.append({"level": "warn", "code": "forward_league_stale",
                         "detail": {"league": lg, "ok_at": s.get("ok_at"), "attempted_at": s.get("attempted_at"),
                                    "error": s.get("error"), "limit_s": lim}})
+        wrong = s.get("slate_mismatch")                 # forward-1223: a full read did not find the kept offers (fwd.py)
+        try:
+            recent = isinstance(wrong, dict) and now - parse_utc(wrong["at"]).timestamp() < 86400
+        except Exception:                               # noqa: BLE001 - a bad stamp never breaks ops
+            recent = True
+        if recent:
+            out.append({"level": "warn", "code": "forward_slate_mismatch",
+                        "detail": {"league": lg, **wrong, "switch_off": "SPORTS_FORWARD_SLATE_KEEP=0"}})
         if s.get("refresh") in ("failed", "partial"):    # partial = sk-1 kept the season (a source file missing)
             out.append({"level": "warn", "code": "forward_history_refresh_failed",
                         "detail": {"league": lg, "state": s.get("refresh"), "attempted_at": s.get("attempted_at")}})

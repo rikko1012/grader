@@ -134,6 +134,7 @@ peak_reserved_mb with the lane off) and stats.collector_lane. All in state() -> 
 from __future__ import annotations
 from pathlib import Path
 
+import functools
 import os
 import random
 import sqlite3
@@ -380,15 +381,29 @@ HANDOFF_MAX_S = 300.0
 #   cuts     runs in a row a restart cut short,
 # and `ok`, the last good end, for every job. It is written atomically at most every TABLE_SAVE_S when it changed and at
 # shutdown, so a crash loses at most those seconds. A new process: a due time ahead is kept (nothing runs again only
-# because of the restart; the two app collectors do, as before: kept, the NFL reads came later in the replay); a due time in the past keeps its place in the starve rule (_carry) and the job starts at its
-# usual staggered boot time; a cut run does the same, but after TABLE_MAX_CUTS cuts in a row its wait begins at the boot,
-# so a job longer than the time between restarts cannot be first at every one. Any entry that is not a finite number, too far
-# ahead or older than CARRY_MAX_AGE_S is ignored: that job boots as before. last_ok_at survives too: the "no success for
-# ..." alerts count from the real last success and not from the boot.
+# because of the restart; the app collectors and TABLE_AGAIN do, as before: kept, their reads came later in the replay); a due
+# time in the past keeps its place in the starve rule (_carry) and the job starts at its usual staggered boot time; a cut run
+# does the same, but after TABLE_MAX_CUTS cuts in a row its wait begins at the boot, so a job longer than the time between
+# restarts cannot be first at every one. Any entry that is not a finite number, too far ahead or older than CARRY_MAX_AGE_S is
+# ignored: that job boots as before. last_ok_at survives too: the "no success for ..." alerts count from the real last success
+# and not from the boot.
+#   The wait of an EXCLUSIVE job (model-forward) is only reported (_waited), it does not start its drain sooner: with the
+#     drain clock kept, each of several restarts in a row stopped every other heavy start soon after the boot and the NFL
+#     reads paid for it (replay of the ten restarts, tests/test_sched_turns_1223.py).
+#   Another version of the model (sports/model, gradecore: _model_code) -> model-forward is due at the boot as before, so a
+#     change of the grades does not wait for the next half hour.
+#   A table nobody wrote for CARRY_MAX_AGE_S (the service was off, or an older version ran) is ignored as a whole, and with the
+#     switch off the file is removed: turned on again later, its old last successes would page for every job at once.
 TABLE_FILE = "scheduler_table.json"
 TABLE_SAVE_S = 5.0
 TABLE_MAX_CUTS = 2
-# turns-1223 (2) BOARD TURN (SPORTS_SCHED_BOARD_TURN, DEFAULT ON; "0" = as before). Light jobs pass every waiting job. An
+# Short runs (17 s, 4 s) that every restart repeated before: kept to their hour / half hour, a restart every 30 min made the
+# longest gap between two Kalshi reads 125-133 min (87-90 before), past the 2 h of kalshi_props_stale.
+TABLE_AGAIN = frozenset(("ingest-kalshi", "grades-daily"))
+# turns-1223 (2) BOARD TURN (SPORTS_SCHED_BOARD_TURN, DEFAULT OFF; "1" turns it on). Off since the review of Dec 23: with that
+# night's run times app lines were 0.3-1.4 min fresher, but with the longer run times of the older replays settle-post had no
+# start in 3 h (test_tennis_quote_lane_1214, 2 of 6 seeds) and the NBA board stood 38 min instead of under 30
+# (test_sched_launch_1210): the memory it keeps free makes every other start later when all boards are active. Light jobs pass every waiting job. An
 # urgent NBA / NFL board build (640 / 540 MB) waited for memory while history and import jobs of 108-216 MB came and went in
 # the room it needed ('budget' was its first gate in the replay whenever nothing else held it). While such a
 # build is the job every other one waits for, a job of TURN_LIGHTS (no price, no pick, no forecast, no
@@ -424,8 +439,8 @@ def table_on(env=None):
 
 
 def board_turn_on(env=None):
-    """SPORTS_SCHED_BOARD_TURN (turns-1223, default ON): "0" / "off" = light jobs pass a waiting board build as before."""
-    return _flag_on("SPORTS_SCHED_BOARD_TURN", True, env)
+    """SPORTS_SCHED_BOARD_TURN (turns-1223, default OFF): unset / "0" = light jobs pass a waiting board build as before."""
+    return _flag_on("SPORTS_SCHED_BOARD_TURN", False, env)
 
 
 def kalshi_turn_on(env=None):
@@ -1068,6 +1083,21 @@ def cpu_s(pid):
         return None
 
 
+@functools.lru_cache(maxsize=1)
+def _model_code():
+    """A fingerprint of the files the forecasts are computed with (3.7 MB, read once per start); None = cannot be told."""
+    import hashlib
+    root, h = Path(__file__).resolve().parent, hashlib.sha256()
+    try:
+        for d in (root / "model", root.parent / "gradecore"):
+            for f in sorted(d.rglob("*")):
+                if f.suffix in (".py", ".json") and not {"tests", "research"} & set(f.parts):
+                    h.update(f"|{f.name}|".encode() + hashlib.sha256(f.read_bytes()).digest())
+        return h.hexdigest()
+    except OSError:
+        return None
+
+
 def cpu_state():
     """The container's CPU limit and use (cgroup v2: cpu.max / cpu.stat), {} when unreadable. Telemetry only."""
     out = {}
@@ -1271,6 +1301,12 @@ class Scheduler:
         self._next_drain = {}
         self.table_path = Path(runs_path).with_name(TABLE_FILE) if (runs_path and table_on()) else None    # turns-1223
         self._table, self._table_text, self._table_at = {}, None, None
+        self._waited, self._model = {}, None
+        if runs_path and not self.table_path:
+            try:
+                Path(runs_path).with_name(TABLE_FILE).unlink()
+            except OSError:                             # none there, as a rule
+                pass
         # sched-sweep-1212 (2): the lock hand-off (_handoff_target / _handoff_holds)
         self.handoff_on = lock_handoff_on()
         self.handoff_max_s = _env_num("SPORTS_JOB_HANDOFF_MAX_S", HANDOFF_MAX_S)
@@ -1465,12 +1501,15 @@ class Scheduler:
         import json
         import math
         try:
+            self._model = _model_code()
             with open(self.table_path, encoding="utf-8") as f:
-                saved = json.load(f)["jobs"]
-            items = list(saved.items())
+                doc = json.load(f)
+            items, at, model = list(doc["jobs"].items()), doc.get("at"), doc.get("model")
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
             return                                      # none yet / unreadable: every job boots as before
         t = self.now()
+        if not isinstance(at, (int, float)) or isinstance(at, bool) or not 0 <= t - at <= CARRY_MAX_AGE_S:
+            return
 
         def num(v):
             return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
@@ -1491,18 +1530,20 @@ class Scheduler:
                 cuts += 1
                 st["restart_cuts"] = cuts               # ops (additive)
             if due > t:
-                if self.specs[name].get("collector"):
+                if self.specs[name].get("collector") or name in TABLE_AGAIN:
                     continue                            # the app reads follow every start at once, as before
+                if name == "model-forward" and model != self._model:
+                    st["model_changed"] = True          # ops (additive)
+                    continue
                 if due - t <= 1.1 * every + 1.0:        # else clock or file trouble
                     st["next_start"] = max(st["next_start"], due)
                     st["next_carry"] = due
                 continue
             self._table.setdefault(name, {})["cuts"] = cuts
-            if cuts >= TABLE_MAX_CUTS and rec.get("started") is not None:
-                self._carry.pop(name, None)
-                continue
             if self.specs[name]["cls"] == EXCLUSIVE:
-                self._next_drain[name] = due
+                self._waited[name] = st["starve_carry"] = due       # for ops; admission does not read it
+            elif cuts >= TABLE_MAX_CUTS and rec.get("started") is not None:
+                self._carry.pop(name, None)
             else:
                 self._carry[name] = min(due, self._carry.get(name, due))
                 st["starve_carry"] = self._carry[name]
@@ -1525,7 +1566,7 @@ class Scheduler:
                 if run:
                     rec.update(due=round(old.get("run_due", run[1]), 1), started=round(run[1], 1))
                 else:
-                    a = min(self._starve_ns(name), self._next_drain.get(name, float("inf")))
+                    a = min(self._starve_ns(name), self._next_drain.get(name, float("inf")), self._waited.get(name, float("inf")))
                     if st["failures_in_a_row"]:
                         a = min(a, (st.get("last_exit") or {}).get("at") or a)
                     rec["due"] = round(a, 1)
@@ -1533,14 +1574,14 @@ class Scheduler:
                     rec["cuts"] = old["cuts"]
             if rec:
                 jobs[name] = rec
-        text = json.dumps({"v": 1, "jobs": jobs})
+        text = json.dumps(jobs)
         self._table_at = t
         if text == self._table_text:
             return
         try:
             tmp = f"{self.table_path}.tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                f.write(text)
+                f.write(json.dumps({"v": 1, "at": round(t, 1), "model": self._model, "jobs": jobs}))
             os.replace(tmp, self.table_path)
             self._table_text = text
         except OSError:                                 # a full / read-only disk never stops the scheduler
@@ -2258,11 +2299,13 @@ class Scheduler:
         self.running[name] = (p, t)
         st.pop("cpu_s", None)
         if self.table_path and self._next_carries(name):        # turns-1223: what this run was due for, if it is cut
-            self._table.setdefault(name, {})["run_due"] = min(self._starve_ns(name), self._next_drain.get(name, t), t)
+            self._table.setdefault(name, {})["run_due"] = min(self._starve_ns(name), self._next_drain.get(name, t),
+                                                              self._waited.get(name, t), t)
         st.pop("board_wait_since", None)
         st.pop("turn_wait_since", None)
         self._carry.pop(name, None)                     # hist-starve-1211: the carried wait ends at the first start
         self._next_drain.pop(name, None)                # sched-sweep-1212: so does the carried drain clock
+        self._waited.pop(name, None)
         st.update(pid=p.pid, starts=st["starts"] + 1, last_start=t, queued_since=None, rss_mb=None,
                   last_peak_rss_mb=0.0, late_s=late, late_max_s=max(late, st.get("late_max_s") or 0.0))
         with _LOCK:

@@ -119,9 +119,9 @@ def prod_env(extra=None):
            # heavy-1118: soccer / tennis pinned off (the Nov 9 replays had none; the runner's env no longer leaks in);
            # LIVE_1118_ENV turns them on as live
            "SCOUT_SOCCER_ENABLED": "", "SCOUT_TENNIS_ENABLED": "",
-           # turns-1223: the replays written before it pin the turns they were measured with; night() and
-           # test_sched_turns_1223 turn both on, as shipped
-           "SPORTS_SCHED_TABLE": "0", "SPORTS_SCHED_BOARD_TURN": "0"}
+           # turns-1223: as shipped, so that every older limit guards the scheduler that runs (test_sched_turns_1223
+           # checks that this is what a start without any setting gives)
+           "SPORTS_SCHED_TABLE": "1", "SPORTS_SCHED_BOARD_TURN": "0"}
     env.update(extra or {})
     return env
 
@@ -315,7 +315,7 @@ NIGHT_1223_PEAK_MB = {
 NIGHT_1223_ENV = dict(LIVE_1211_ENV, SCOUT_NEW_SPORTS_IMPORT="1", SCOUT_NEW_SPORTS_HISTORY="1",
                       SCOUT_NEWSPORT_MEMBER_SNAPSHOT="1", SCOUT_NEW_SPORTS_SHADOW="1", SCOUT_NEW_SPORTS_PRIZEPICKS="1",
                       SCOUT_NEW_SPORTS_UNDERDOG="1", SCOUT_NEW_SPORTS_SOURCE_ARCHIVE="", SCOUT_EXISTING_HISTORY_IMPORT="",
-                      SPORTS_SCHED_TABLE="1", SPORTS_SCHED_BOARD_TURN="1")
+                      SPORTS_SCHED_TABLE="1", SPORTS_SCHED_BOARD_TURN="0")
 NIGHT_1223_CADENCE = {"gameday:nba": 300.0, "gameday:nfl": 600.0, "kalshi": 3600.0, "books": 60.0}
 # seconds between the real restarts of that night (ops restarts: 02:13, 02:33, 02:44, 02:54, 02:56, 03:02, 03:12, 03:52,
 # 04:29, 08:16Z), as seconds after the first
@@ -357,14 +357,15 @@ class CpuChild:
 
 
 def night(mod, tmp, hours=6.0, seed=1118, work=None, env=None, restarts=(), crash=False, down_s=30.0, tick_s=1.0,
-          cpu_scale=1.0, peaks=None, spread=0.15, watch=None, files=None, full=None, again=False):
+          cpu_scale=1.0, peaks=None, spread=0.15, watch=None, files=None, full=None, again=False, deploy=False):
     """The production table of 2026-12-23 on ONE shared CPU, with restarts (s after the start; crash=True: the process
     dies without terminate_all). `work` = seconds per run when alone (see night_work). -> dict: starts, ends (t, code),
     ran {job: [s]}, gap {job: longest start-to-start gap, both edges counted}, board {league: (mean, p90, max) minutes
     of the age of the app read the board carries}, age {league: the same for the board's own read}, held {(waiting, held)}
     ticks, ok flags, peak_mb (real), declared (peak sum of the caps that count), kills.
     full {job: (seconds alone, every s)}: the first run and then one that often uses nothing kept. again: a board build that a
-    finished app read overtakes starts again once (board_keep.Watch: within 240 s, lines 240 s older) -> out["again"]."""
+    finished app read overtakes starts again once (board_keep.Watch: within 240 s, lines 240 s older) -> out["again"].
+    deploy: every kept file is lost at a restart, so the first run of each job after it is a full one (an upper bound)."""
     import json
     from pathlib import Path
     from sports import kalshi_window
@@ -423,6 +424,8 @@ def night(mod, tmp, hours=6.0, seed=1118, work=None, env=None, restarts=(), cras
                     if not crash:
                         sch.terminate_all(grace_s=0)
                     clock[0] += down_s
+                    if deploy:
+                        whole.clear()
                     sch, seen = boot(), {}
                     out["boots"].append(clock[0] - T0)
                     continue

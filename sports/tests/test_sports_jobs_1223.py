@@ -142,14 +142,55 @@ def test_any_change_builds_the_results_file_again(season, monkeypatch):
         rebuilt()
         monkeypatch.setenv("SPORTS_UI_MODELS", "mi-1,sm-1")                                      # a setting
         rebuilt()
-        monkeypatch.setattr(rp, "tracked_picks", lambda: {"leagues": {"nba": 1}})                # members' picks
-        rebuilt()
         rp.path().write_bytes(rp.path().read_bytes() + b" ")                                     # not our file
         rebuilt()
         now[0] = "2026-11-06T06:30:00Z"                                                          # the next Central day
         rebuilt()
         real = time.time
         monkeypatch.setattr(rp.time, "time", lambda: real() + rp.KEEP_S + 1)                     # never older than this
+        assert not _run(con).get("unchanged")
+
+
+def test_new_picks_and_names_do_not_assemble_the_season_again(season, monkeypatch):
+    """Members save picks all day (their totals are in the file) and a name can be corrected: both are written into the kept
+    file, exactly as a full build writes them, and the season keeps its own age."""
+    now = ["2026-11-05T12:00:00Z"]
+    monkeypatch.setattr(rp, "now_utc", lambda: now[0])
+    monkeypatch.setattr("sports.auto_build_results.Reliability.result", lambda self, con, until=None: {})
+    with store.opened() as con:
+        _run(con)
+        at = json.loads(rp._keep_path().read_text(encoding="utf-8"))["at"]
+        who = next(r for r in json.loads(rp.path().read_text(encoding="utf-8"))["leagues"]["nba"]["recent"])
+
+        def touched():
+            with monkeypatch.context() as m:
+                m.setattr(rp, "_league", lambda *a, **k: pytest.fail("assembled although only picks or names changed"))
+                out = _run(con)
+                assert out["unchanged"] and out["touched_up"]
+                got = rp.path().read_bytes()
+                assert "touched_up" not in _run(con)                                             # and only once
+            assert json.loads(rp._keep_path().read_text(encoding="utf-8"))["at"] == at
+            assert not _built(con, monkeypatch, "0").get("unchanged")
+            assert rp.path().read_bytes() == got
+        monkeypatch.setattr(rp, "tracked_picks", lambda: {"leagues": {"nba": {"picks": 3, "pending": 1}}})
+        touched()
+        store.put(con, Player(who["player_id"], "nba", "Corrected Name"), known_at="2026-11-05T11:00:00Z")
+        touched()
+        assert b"Corrected Name" in rp.path().read_bytes()
+        monkeypatch.setattr(rp, "tracked_picks", lambda: 1 / 0)                                  # cannot be told: built
+        monkeypatch.setattr(rp, "_league", lambda *a, **k: (_ for _ in ()).throw(LookupError("built")))
+        with pytest.raises(LookupError):
+            _run(con)
+
+
+def test_a_restart_or_another_release_note_is_not_a_change(season, monkeypatch):
+    monkeypatch.setattr("sports.auto_build_results.Reliability.result", lambda self, con, until=None: {})
+    with store.opened() as con:
+        _run(con)
+        for k in ("HOSTNAME", "RENDER_INSTANCE_ID", "RENDER_GIT_COMMIT"):
+            monkeypatch.setenv(k, "another")
+            assert _run(con).get("unchanged"), k
+        monkeypatch.setenv("SPORTS_ANYTHING", "1")
         assert not _run(con).get("unchanged")
 
 
@@ -305,6 +346,9 @@ def test_the_slip_pool_is_built_only_while_something_asks_for_it(monkeypatch):
     rep = prebuilt.build()
     assert rep == {"slips_pool": {"ok": True, "idle": "no page reads it"}} and not built
     assert "slips_pool" not in prebuilt.state()["snapshots"] and "slips_pool" in prebuilt.state()["idle"]
+    for v, research in (("1", False), ("0", True)):     # is the run still needed for the research pages (live: no)
+        monkeypatch.setenv("SCOUT_NEW_SPORTS_IMPORT", v)
+        assert prebuilt.state()["idle"]["slips_pool"]["research"] is research
     assert prebuilt.lookup(key) is prebuilt.MISS        # the first request: from now on it is built again
     assert prebuilt.build()["slips_pool"]["keys"] == 1 and built == [1]
     assert prebuilt.lookup(key) == {"legs": []} and "slips_pool" in prebuilt.state()["snapshots"]

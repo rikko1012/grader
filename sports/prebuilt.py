@@ -233,7 +233,9 @@ def state():
         i = index(name)
         if idle(name):                                  # not kept built, so its age is not a fault (service alerts)
             out.setdefault("idle", {})[name] = {"age_s": round(time.time() - i["built_at"], 1) if i else None,
-                                                "why": "no page reads it"}
+                                                "why": "no page reads it",
+                                                # the run still makes the research pages (scheduler._child_env)
+                                                "research": os.environ.get("SCOUT_NEW_SPORTS_IMPORT") != "1"}
             continue
         out["snapshots"][name] = ({"age_s": round(time.time() - i["built_at"], 1), "keys": len(i["keys"]),
                                    "built_ms": i.get("built_ms"), "bytes": i.get("bytes"), "refresh_s": refresh_s,

@@ -2,6 +2,7 @@
 import json
 from contextlib import closing
 from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 
 from sports import adapters, board_keep, config, event_marks, results_public as rp, scheduler, snapshots, store, without, worker
@@ -19,7 +20,7 @@ def test_a_forecast_run_does_not_make_the_results_page_again(season, monkeypatch
     now = ["2026-11-05T12:00:00Z"]
     monkeypatch.setattr(rp, "now_utc", lambda: now[0])
     monkeypatch.setattr("sports.auto_build_results.Reliability.result", lambda self, con, until=None: {})
-    from sports.model import forward_known, learning, pipeline
+    from sports.model import daily, forward_known, learning, pipeline
     model = config.DATA_DIR / "model"
     model.mkdir(parents=True, exist_ok=True)
     with store.opened() as con:
@@ -29,6 +30,10 @@ def test_a_forecast_run_does_not_make_the_results_page_again(season, monkeypatch
             assert f.parent == model
             f.write_text(json.dumps({"at": f.name}), encoding="utf-8")
             assert rp.build(con).get("unchanged"), f.name
+        for minute in (1, 31):                                                  # grades-daily's half-hourly "nothing to do"
+            assert not daily.run(datetime(2026, 11, 5, 9, minute, tzinfo=timezone.utc)).get("error")
+            assert str(minute) in (model / "daily_state.json").read_text(encoding="utf-8")
+            assert rp.build(con).get("unchanged"), "daily_state.json"
         (model / "cal_mi.json").write_text("{}", encoding="utf-8")             # a file grades are read from
         assert not rp.build(con).get("unchanged")
 
