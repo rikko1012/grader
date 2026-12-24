@@ -158,7 +158,7 @@
     var m = document.querySelector('#u-hub .sc-bd-meta'), c = $('hub-count');
     if (!m || !c || m.textContent === c.textContent) return;
     var n = m.firstChild;                                    /* live-1223: the text changes where it stands, a new one makes the browser style the page again */
-    if (n && n.nodeType === 3 && !n.nextSibling && c.textContent) n.data = c.textContent; else m.textContent = c.textContent;
+    if (window.ScoutLive && n && n.nodeType === 3 && !n.nextSibling && c.textContent) n.data = c.textContent; else m.textContent = c.textContent;
   }
 
 

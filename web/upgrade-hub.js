@@ -395,7 +395,7 @@ export function mount(C) {
       if(until>t){noteDeadline(until);continue;}
       if(H.bookFresh?.delete('dabble|'+s))reread=true;
     }
-    if(H.section==='board')quiet?boardNews(paintBoard):paintBoard();
+    if(H.section==='board'&&quiet){aroundWas=null;boardNews(paintBoard);}else if(H.section==='board')paintBoard();      /* null: the menus are counted again too */
     if(H.section==='books')paintBookStrip();
     if(cardOpen())paintDetail();
     if(reread&&['board','books'].includes(H.section))loadBookLines(true);
@@ -2794,14 +2794,14 @@ export function mount(C) {
   async function quietNow(){
     if(!isOpen()||H.section!=='board')return true;             /* the whole paint would not draw it either */
     if(!LINES_ON()||!rowsOnly()||H.later||isExtra(H.book)||H.sport!=='all'&&!someOpen(R.boards[H.sport].recs)||visibleSports().some(s=>R.boards[s]?.error||R.boards[s]?.refreshFailed))return false;
-    const seq=paints,filter=JSON.stringify(filters()),over=()=>seq!==paints||!isOpen()||H.section!=='board',live=new Map(),width=innerWidth;
+    const seq=paints,began=C.serverNow(),filter=JSON.stringify(filters()),over=()=>seq!==paints||!isOpen()||H.section!=='board',live=new Map(),width=innerWidth;
     const part=fn=>{const focus=focusAfter($('hub-board-section'));LIVE=live;paintW=width;try{return fn();}finally{LIVE=null;paintW=null;focus();}};
     publishExtra();
     const around=part(aroundNow);
     if(H.soonOnly||H.freshOnly||!aroundWas||around.some((x,i)=>x!==aroundWas[i])){await breathe();if(over())return true;part(()=>{syncFields(true);hubTitle();});}
     for(;;){
       await breathe();if(over())return true;
-      live.clear();lateDone();paintedAt=C.serverNow();
+      live.clear();lateDone();paintedAt=began;
       const list=part(()=>holdOrder(rows()));
       if(!rowsOnly()||!list.length||JSON.stringify(filters())!==filter)return false;
       const at=boardPage(list), did=await rowsNow(null,null,{list,page:at.page,...part(()=>boardHead(list))});
@@ -6545,7 +6545,7 @@ export function mount(C) {
     H.research=window.ScoutResearch.create({H,R,C,SPORTS,api,esc,when,allowed:()=>mineFirst(allowed()),gradeOrder,SORT_KEYS,EXTRA,key,boardFilter,matches,ready:()=>preferencesReady,
       welcome:welcome||(MY_ON()?{member:R.me.member,get sports(){return H.my.v;},apps:[],focus:'board',pending:false,finish(){}}:undefined),exchanges,noteDeadline,openBoardLines:()=>liveOf(boardSource()),
       checkingSport:s=>!!(discovering||discoveryTimer||discoveryDeferred)&&waitForSport(s),
-      gameKey,playerKey,mxRow,section,unavailableReason,refresh:()=>{if(performance.now()-pressedAt<2000)orderHeld=false;paintBoard();},drawnSince:until=>LINES_ON()&&paintedAt>=until,news:()=>boardNews(()=>{if(performance.now()-pressedAt<2000)orderHeld=false;paintBoard();}),filters,savePreferences,openCard,actions,cardOpen,
+      gameKey,playerKey,mxRow,section,unavailableReason,refresh:()=>{if(performance.now()-pressedAt<2000)orderHeld=false;paintBoard();},drawnSince:until=>LINES_ON()&&paintedAt>=until,news:()=>{aroundWas=null;boardNews(()=>{if(performance.now()-pressedAt<2000)orderHeld=false;paintBoard();});},filters,savePreferences,openCard,actions,cardOpen,
       async buildView(rows,options,progress,present,label){
         if(bmBusy())return;
         H.generating=true;bmBusyMark(true);
