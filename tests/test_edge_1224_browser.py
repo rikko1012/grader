@@ -413,7 +413,8 @@ def test_a_wide_window(phone):
     p.evaluate("document.querySelector('.sc-v3-bar [data-v3=more]').click()")
     p.locator(".sc-v3-more .sc-more__a", has_text="Lines differ").click()
     p.wait_for_function("document.querySelector('#hub-diff').getAttribute('aria-pressed') === 'true'")
-    p.wait_for_function("(document.querySelector('#hub-rows .v3x-lines')?.innerText || '').includes('FanDuel')")          # the row has the room: every book's line
+    p.wait_for_function("(document.querySelector('#hub-rows .v3x-lines')?.textContent || '').endsWith('5.5 to 7.5 · 7 books')")
+    assert max(p.evaluate(f"[...document.querySelectorAll('{ROW}')].map(n => n.getBoundingClientRect().height)")) < 130     # it was 178
     shot(p, "desk-differ")
     p.locator(".sc-v3-bar .sc-nav [data-v3-nav=board]").click()
     state(p, differ=False, moves=False, strip=False, note=False, view="board", chips=[], sport="nba")

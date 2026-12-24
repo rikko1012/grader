@@ -181,8 +181,9 @@ html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record]>td .v3x-lines{display:b
   color:var(--sc-muted);font:400 12.5px/1.35 var(--sc-font)}
 html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record]>td .v3x-lines b{color:var(--sc-text);font-weight:600;white-space:nowrap}
 html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record]>td .v3x-lines abbr{text-decoration:none}
+html[data-ui-v3] #u-hub #hub-table .v3x-lines{cursor:pointer}
 /* the phone card: one short line of its own over the books, a tap opens the card at every book's line */
-html[data-ui-v3] #u-hub #hub-table>tbody>tr.pg-card>.v3x-lines{display:block;margin:10px 0 -5px;color:var(--pc-soft);font:400 12.5px/18px var(--sc-font);cursor:pointer}
+html[data-ui-v3] #u-hub #hub-table>tbody>tr.pg-card>.v3x-lines{display:block;margin:10px 0 -5px;color:var(--pc-soft);font:400 12.5px/18px var(--sc-font)}
 html[data-ui-v3] #u-hub #hub-table>tbody>tr.pg-card>.v3x-lines b{color:var(--pc-ink);font-weight:600;white-space:nowrap}
 /* Board views in the hub's Views menu */
 html[data-ui-v3] #u-hub #hub-views-pop .v3x-views{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:0 0 12px;margin:0 0 4px;border-bottom:1px solid var(--sc-hair)}

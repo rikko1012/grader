@@ -213,7 +213,7 @@ BAR = {".a-bar": ".sc-v3-bar", ".a-bar img": ".sc-v3-bar .sc-brand img", ".a-bar
        ".a-bar i:nth-of-type(3)": '.sc-v3-bar [data-v3="search"]', ".a-bar i:nth-of-type(4)": '.sc-v3-bar [data-v3="theme"]', ".a-tabs": ".sc-v3-tabs", ".a-tabs a:nth-child(1)": '.sc-v3-tabs [data-v3-nav="board"]',
        ".a-tabs a:nth-child(2) span": '.sc-v3-tabs [data-v3-nav="slips"] span', ".a-tabs a:nth-child(5)": '.sc-v3-tabs [data-v3="more"]'}
 SAME = {**BAR, ".a-no": ".rx-sport-list", ".a-ap": ".rx-book-list", ".a-vw b": '.rx-tabs [data-rid="board"]', ".a-vw span": '.rx-tabs [data-rid="form"]', ".a-vw .a-c": '.rx-tabs [data-rid="community"]', ".a-vw .a-x": ".rx-tabs .rx-explore",
-        ".a-go": '.rx-actions [data-rx="use-view"]', ".a-fi": '.rx-actions [data-rx="filters"]', ".a-to": ".pg-board-tools", ".a-rows p": "#hub-empty", ".a-rows>div>div": ".sc-bd-skel .sc-skrow", ".a-rows>div>div:last-child": ".sc-bd-skel .sc-skrow:last-child"}
+        ".a-go": '.rx-actions [data-rx="use-view"]', ".a-fi": '.rx-actions [data-rx="filters"]', ".a-to": ".pg-board-tools", ".a-rows>div": "#sc-bd-skel>div", ".a-rows>div:last-child": "#sc-bd-skel>div:last-child", ".a-rows i": "#sc-bd-skel .k-f", ".a-rows s u": "#sc-bd-skel .k-b i"}
 PLACES = """qs => qs.map(q => { const n = document.querySelector(q); if (!n) return q; const r = n.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(x => Math.round(x * 2) / 2); })"""
 
 

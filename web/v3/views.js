@@ -1045,26 +1045,15 @@
   document.addEventListener('scout:session-ended', function () {
     stopReferences(); paintML();
   });
-  var SHORT = {prizepicks: 'PP', underdog: 'UD', sleeper: 'SL', dabble: 'DB', splash: 'SP', epick: 'EP', hotstreak: 'HS'};
-  function fmtLine(x) { return x == null || x === '' ? DASH : String(x); }
-  function booksLine(r, short) {                     /* "Lines: UD 33.5 · PP 34.5": every platform's line(s) for this prop, this row's first */
-    var sib = PROPS[propKey(r)] || [], by = {}, order = [];
-    sib.concat([r]).forEach(function (x) {
-      var p = x.offer.platform, full = x.offer.platform_label || p, lab = SHORT[p] ? '<abbr title="' + esc(full) + '">' + SHORT[p] + '</abbr>' : esc(full);
-      if (!by[p]) { by[p] = {lab: lab, lines: []}; order.push(p); }
-      var l = fmtLine(x.offer.line);
-      if (by[p].lines.indexOf(l) < 0) by[p].lines.push(l);
+  /* "5.5 to 7.5 · 7 books" (seven books under each other tore the row apart); which book has which line: a tap, the card's Lines block */
+  function booksLine(r) {
+    var books = {}, nums = [];
+    (PROPS[propKey(r)] || []).concat([r]).forEach(function (x) {
+      books[x.offer.platform] = 1;
+      if (x.offer.line != null && x.offer.line !== '' && isFinite(x.offer.line)) nums.push(+x.offer.line);
     });
-    if (order.length < 2) return '';
-    order.sort(function (a, b) { return a === r.offer.platform ? -1 : b === r.offer.platform ? 1 : 0; });
-    var all = order.map(function (p) { return by[p].lab + ' <b>' + esc(by[p].lines.join(' / ')) + '</b>'; }).join(' · ');
-    if (!short) return all;
-    /* the phone card: "5.5 to 7.5 · 7 books"; which book has which line is one tap away, in the card's Lines block */
-    var nums = [];
-    order.forEach(function (p) { by[p].lines.forEach(function (l) { if (l !== DASH && isFinite(l)) nums.push(+l); }); });
-    if (!nums.length) return '';
-    var lo = Math.min.apply(null, nums), hi = Math.max.apply(null, nums);
-    return '<b>' + (lo === hi ? lo : lo + ' to ' + hi) + '</b> · ' + order.length + ' books';
+    var n = Object.keys(books).length, lo = Math.min.apply(null, nums), hi = Math.max.apply(null, nums);
+    return n < 2 || !nums.length ? '' : '<b>' + (lo === hi ? lo : lo + ' to ' + hi) + '</b> · ' + n + ' books';
   }
   function paintRows() {
     var diff = viewOn('differ');
@@ -1075,14 +1064,15 @@
       var card = tr.classList.contains('pg-card');
       var r = V.rowRecord && V.rowRecord(tr), cell = card ? tr.querySelector('.h-c-compare') : tr.querySelector('.h-c-line') || tr.querySelector('td:nth-child(2)');
       if (!r || !cell) { if (old) old.remove(); return; }
-      var h = booksLine(r, card);
+      var h = booksLine(r);
       if (!h) { if (old) old.remove(); return; }
       if (old && old.getAttribute('data-h') === h) return;
       if (old) old.remove();
       var s = document.createElement('span');
       s.className = 'v3x-lines'; s.setAttribute('data-h', h);
       s.innerHTML = '<span class="sc-sr">Lines now: </span>' + h;
-      if (card) { s.setAttribute('data-hub', 'books'); s.setAttribute('data-id', tr.getAttribute('data-record')); cell.before(s); } else cell.appendChild(s);      /* a line of its own, over the books: the card's head keeps its height */
+      s.setAttribute('data-hub', 'books'); s.setAttribute('data-id', tr.getAttribute('data-record'));
+      if (card) cell.before(s); else cell.appendChild(s);      /* a line of its own, over the books: the card's head keeps its height */
     });
   }
   function paintNote() {
