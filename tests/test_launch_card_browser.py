@@ -200,7 +200,7 @@ def test_a_finger_along_the_bars_shows_ten_games_in_order(browser, env, monkeypa
             p.wait_for_timeout(400)
             put("touchMove", bars[0][0] + 1, bars[0][1])
         else:
-            put("touchMove", bars[0][0] + 10, bars[0][1])
+            put("touchMove", bars[0][0] + 24, bars[0][1])               # (Chromium keeps the first 15px of a finger to itself)
             put("touchMove", bars[0][0], bars[0][1])
         got = [p.evaluate(PICKED)]
         for b in bars[1:]:
@@ -233,7 +233,7 @@ def test_a_finger_resting_at_the_edge_of_twenty_games_goes_on_to_the_older_ones(
             p.wait_for_timeout(170)
             got.append(int(p.evaluate(PICKED)[0]))
         games = list(dict.fromkeys(got))
-        assert games == list(range(games[0], games[0] + len(games))) and len(games) >= 10, got      # one game after the other, none left out
+        assert games == list(range(games[0], games[0] + len(games))) and len(games) >= 10, (got, p.evaluate(q), left)      # one game after the other, none left out
         assert p.evaluate(q) < left
         put("touchEnd")
         p.wait_for_timeout(300)
@@ -500,10 +500,10 @@ FOLD = """() => { const b = document.querySelector('.v3p-foldbar'), d = document
     cut: b ? [...b.querySelectorAll('p span')].some(x => x.scrollWidth > x.clientWidth) : null}; }"""
 
 
-@pytest.mark.parametrize("width", [402, 320])
-def test_the_row_on_top_says_what_the_card_says(browser, env, monkeypatch, width):   # noqa: F811
+@pytest.mark.parametrize("sport,width", [("cs2", 402), ("lol", 402), ("nfl", 320)])
+def test_the_row_on_top_says_what_the_card_says(browser, env, monkeypatch, sport, width):   # noqa: F811
     monkeypatch.setenv("SCOUT_LAUNCH_ON", "folding")
-    c, p = open_fixture(browser, env, monkeypatch, {"width": width, "height": 700}, "light", "nfl")
+    c, p = open_fixture(browser, env, monkeypatch, {"width": width, "height": 700}, "light", sport)
     try:
         box = p.locator("#hub-detail")
         box.evaluate("e => e.scrollTop = 0")
@@ -515,7 +515,9 @@ def test_the_row_on_top_says_what_the_card_says(browser, env, monkeypatch, width
         f = p.evaluate(FOLD)
         name = p.evaluate("document.querySelector('#hub-card-title').firstChild.data.trim()")
         assert f["on"] and f["top"] == 0 and f["under"] == 0 and not f["cut"], f       # the tabs stand right under it
-        assert f["text"] == [name] + p.evaluate("[document.querySelector('#hub-decision .v3p-sel3 h4'), document.querySelector('#hub-decision .h-dec-chance .h-grade'), document.querySelector('#hub-decision .h-dec-chance > b')].map(n => n.textContent.replace(/\\s+/g, ' ').trim())")
+        line, letter, chance = p.evaluate("[document.querySelector('#hub-decision .v3p-sel3 h4'), document.querySelector('#hub-decision .h-dec-chance :is(.h-grade,.h-grade-text)'), document.querySelector('#hub-decision .h-dec-chance > b')].map(n => n ? n.textContent.replace(/\\s+/g, ' ').trim() : '')")
+        said = ["Lean " + line] if letter.startswith("Lean ") else [line] + [letter] * bool(re.fullmatch("[A-F][+-]?", letter))         # a letter or a Lean, no other word
+        assert f["text"] == [name] + said + [chance]
         assert re.search(r"\d\.\d%$", f["text"][-1]), f
         assert [t[0] for t in f["taps"]] == ["h-back", "h-share", "h-star"] and all(t[1] >= 44 and t[2] >= 44 for t in f["taps"]), f
         no_h_scroll(p)

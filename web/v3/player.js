@@ -2656,7 +2656,7 @@
     } else drop(box, 'v3p-extra');
     var on = cardsOn(), fresh = on && !box.querySelector(':scope > .v3p-top2 .v3s-scroll');       /* a new card: no chart, table or focus of an earlier paint to keep */
     var snapshot = study && (fresh ? {chartLeft: null, focus: null} : V.splits.capture(study));
-    var anchor = put(box, 'v3p-top2', chart2Html(r, doc, st, id, study) + rolePanel(r, doc) + ev3Html(r, doc, st, id, true) + matchupPanel(doc), afterTabs);
+    var anchor = sliding && !fresh ? box.querySelector(':scope > .v3p-top2') : put(box, 'v3p-top2', chart2Html(r, doc, st, id, study) + rolePanel(r, doc) + ev3Html(r, doc, st, id, true) + matchupPanel(doc), afterTabs);
     if (study && !on) V.splits.restore(study, snapshot);
     var gh = prof3Html(r, doc) + opp3Html(r, doc);
     if (gh) { anchor = put(box, 'v3p-game3', gh, anchor); anchor.classList.toggle('is-inline', !g); } else drop(box, 'v3p-game3');
@@ -3157,7 +3157,7 @@
 
   /* "slide": a finger drawn sideways along the bars picks one after the other and the last one stays; up and down is the page's own
      scroll. While it moves only the pressed bar and the line under the chart change: the finger stays on the bar it started on, and the
-     card is painted once, when it is lifted. A chart wider than the card keeps its own sideways swipe: there the finger rests on a bar
+     chart is drawn once, when it is lifted (a repaint in between, for a clock or a price, leaves the chart alone). A chart wider than the card keeps its own sideways swipe: there the finger rests on a bar
      for a moment first, as on any phone chart, and at its edge the older or newer games come in. */
   var HOLD_MS = 240, sliding = false;
   function chartFit(box) {
@@ -3211,7 +3211,8 @@
     };
     var end = function () {
       off();
-      if (!on || box.dataset.id !== id) return;
+      if (!on) return;
+      if (box.dataset.id !== id) { schedule(); return; }
       var y = plot.getBoundingClientRect().top;
       paint();
       var now = box.querySelector('.v3p-top2 .v3p-c2__plot'), d = now ? now.getBoundingClientRect().top - y : 0;
@@ -3233,6 +3234,7 @@
     var line = dec && dec.querySelector('.v3p-sel3 h4'), g = dec && dec.querySelector('.h-dec-chance :is(.h-grade,.h-grade-text,.h-model-band)'), n = dec && dec.querySelector('.h-dec-chance:not(.is-nochance) > b');
     if (!line || !h3) { if (bar) bar.remove(); return; }
     var said = line.textContent.replace(/\s+/g, ' ').trim(), letter = g ? g.textContent.trim() : '', lean = /^Lean /.test(letter);
+    if (!lean && !/^[A-F][+-]?$/.test(letter)) letter = '';
     if (!bar) { bar = el('v3p-foldbar', ''); bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', 'This card'); box.after(bar); }
     var html = btn('.h-back') + '<p><b>' + esc(h3.firstChild.data.trim()) + '</b><span><i>' + esc(lean ? 'Lean ' + said.replace(/^Lean /, '') : said) + '</i>'
       + (letter && !lean ? '<i class="is-' + esc(letter.charAt(0).toLowerCase()) + '">' + esc(letter) + '</i>' : '')
