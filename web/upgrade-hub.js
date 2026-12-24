@@ -122,6 +122,28 @@ export function mount(C) {
     edge:r=>{const v=edgeValue(r);if(v==null)return null;const ev=P('edge')&&!!evOf(r),par=ev?evOf(r):edgeBe(r);   /* the board's own Edge cell */
       return {v,kind:ev?'ev':'pts',entry:par?(par.entry||''):(COLS?.entry||'Underdog standard')+' entry'};},
     open:k=>{H.pendingOpen=String(k||'').slice(0,300);openPending();}});
+  /* My picks, the starred players (web picks.js): each player's own open standard line with the side, chance and word its board row prints.
+     Read from the boards this visit already has, never a request. Not a line: a goblin, demon or alternate, a held or withheld one, a side
+     the app does not offer, one that started or whose price ended, an app the member hid. Of what is left: PrizePicks and Underdog before
+     a sportsbook, then the best letter, then the higher chance, then the member's own app order. A star is asked for before anything else. */
+  const starLine=r=>{const s=r.scout;return (s.side==='over'||s.side==='under')&&r.market.line_type==='standard'&&!s.std&&!s.hold&&!s.chance_withheld&&!s.rotation_split&&!s.line_chance
+    &&!r.extra&&!r.exchange_only&&!r.comparison_only&&!C.oneSided(r)&&!offFact(r)&&r.offer[s.side]?.offered===true&&!C.started(r)&&!unavailableReason(r);};
+  function starLines(){
+    const want=new Map(),got=new Map();
+    for(const k of H.watch){const i=k.indexOf('|'),s=k.slice(0,i);if(i>0){if(!want.has(s))want.set(s,new Set());want.get(s).add(k.slice(i+1));}}
+    for(const [s,players] of want){
+      const b=allowed().includes(s)?R.boards[s]:null;if(!b?.at)continue;
+      for(const r of b.recs.values())if(players.has(r.player.key)&&starLine(r)){const k=playerKey(r),l=got.get(k);if(l)l.push(r);else got.set(k,[r]);}
+    }
+    const letter=r=>r.scout.letter_held?-1:gradeAll.indexOf(r.scout.grade), chance=r=>disp(r.scout).p_side;
+    return H.watch.map(k=>got.has(k)?myBooks(got.get(k)).slice().sort((a,b)=>PICKEM.includes(b.offer.platform)-PICKEM.includes(a.offer.platform)||letter(b)-letter(a)||(chance(b)||0)-(chance(a)||0))[0]:null).filter(Boolean);
+  }
+  window.GraderStars={
+    lines:()=>starLines().map(r=>{const s=r.scout,g=String(s.grade||'').trim();return {key:key(r),name:r.player.name,side:s.side,line:r.offer.line,stat:r.market.stat_label,period:r.market.period_label,app:r.offer.platform_label,
+      letter:g&&!/^lean$/i.test(g)&&!s.letter_held?g:'',chance:num(disp(s).p_side)?disp(s).p_side:null};}),
+    /* the card opens over the page the member is on: the board's sport, search and filters stay as they are */
+    open(id){const r=starLines().find(x=>key(x)===id);if(!r){C.say('This line is no longer on the board.');return false;}
+      if(!rec(id))(H.cardRecs||(H.cardRecs=new Map())).set(id,r);openCard(id);return true;}};
 
   /* The member bundle reads local copies of the legs and receipts. Only its four named actions
      can use this bridge to the account-checked API, including the quota-bearing Genie question. */
@@ -2913,7 +2935,7 @@ export function mount(C) {
     if(!markOpen())paintBoard();
     if(!restore)return;
     if(slip){H.studioTab=slip.tab;section('studio');$('hub-center').scrollTop=slip.top;return;}
-    const back=id&&document.querySelector(`#hub-rows .h-player[data-id="${CSS.escape(id)}"]`);
+    const back=id&&H.section==='board'&&document.querySelector(`#hub-rows .h-player[data-id="${CSS.escape(id)}"]`);
     (back||(H.cardFrom?.isConnected?H.cardFrom:null)||$('hub-q')).focus({preventScroll:true});
   }
   /* cardswitch-1223: another prop, map, period or app of the player that is open. What is kept is shown at once. A read that takes
