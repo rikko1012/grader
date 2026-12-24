@@ -169,6 +169,8 @@ def _verdict(rec, side):
         # ecw-1 (soccer / tennis held line, PREREG_ADDENDUM_4 section 5): its Lean and the hold, never "Research estimate"
         h = (s.get("hold") or {}).get("short")
         return f"{s['grade']} {_cap(sd)}" + (f" · {h}" if h else "")
+    if s.get("std") and s.get("hold"):           # std-1: "Graded at 6.5 · C" (upgrade.js verdictText, the same words)
+        return s["hold"]["short"]
     if s.get("hold"):
         return f"Model estimate {_cap(sd)}"
     if s.get("line_chance"):                     # another book's line, read from the saved distribution: no letter
@@ -188,6 +190,8 @@ def _read(rec, side, where=""):
         return f"Grader has no pick{where}: {f.get('label') or f.get('text')}."
     if s.get("side") and side and side != s.get("side"):
         return f"Grader's side{where} is {_cap(s['side'])}, not {_cap(side)}."
+    if s.get("std") and s.get("hold") and side:
+        return s["hold"]["reason"]
     return f"Grader's read{where} is {_verdict(rec, side)}."
 
 

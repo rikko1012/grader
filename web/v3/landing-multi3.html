@@ -35,7 +35,7 @@
 <header class="nav"><div class="wrap nav-in">
 <a class="brand" href="#main" aria-label="Prop Grader home"><span class="mark" aria-hidden="true"></span><span translate="no">Prop Grader</span></a>
 <nav class="links" aria-label="Sections"><a href="#board">Board</a><!--if:BUILDS--><a href="#auto-build">Auto-build</a><!--/if:BUILDS--><!--if:SPORTS--><a href="#sports">Sports</a><!--/if:SPORTS--><a href="#pricing">Pricing</a><a href="#faq">FAQ</a><a href="https://discord.gg/EDS8SapbtH" target="_blank" rel="noopener">Free Discord</a></nav>
-<div class="nav-cta"><a class="tl" href="/auth/login">Sign in</a><a class="btn btn-nav" href="{{JOIN_URL}}">Join</a></div>
+<div class="nav-cta"><a class="tl" href="/auth/login">Sign in</a><a class="btn btn-nav" href="{{JOIN_URL}}" data-whop="{{DIRECT_URL}}">Join</a></div>
 </div></header>
 
 <main id="main">
@@ -69,7 +69,7 @@
 <div class="tabs" role="tablist" aria-label="Saved example player cards by sport">{{CD_TABS}}</div>{{CD_PANELS}}<p class="cap">{{CAP_C}}</p></div></section><!--/if:CARDS-->
 
 <section class="sec ln-sec" aria-label="Lines and slips"><div class="wrap duo">
-<!--if:GAP--><article class="pn gap" id="f-lines"><h2>Half a point is a different bet.</h2><p>One prop, one night, {{GAP_NC}} different numbers. You see where each line opened, and the grade follows the line you play.</p>
+<!--if:GAP--><article class="pn gap" id="f-lines"><h2>Half a point is a different bet.</h2><p>One prop, one night, {{GAP_NC}} different numbers. You see where each line opened, the grade at the standard line and a model estimate at every other one.</p>
 <p class="gap-w"><b>{{GAP_WHO}}</b> {{GAP_STAT}}</p><div class="gap-c">{{GAP_COLS}}</div><ul class="gap-t">{{GAP_TILES}}</ul><p class="gap-n">At 5, exactly five is a push. At 5.5 it is an Under.</p><p class="cap">{{CAP}}</p></article><!--/if:GAP-->
 <article class="pn chk" id="f-slip"><h2>Every pick checked again.</h2><p>Before a drafted slip opens, and again before you track it, Grader rechecks each pick and tells you what changed.</p>
 <ul class="chk-l"><!--if:MOVE--><li class="hot"><b>{{MOVE}}</b><span>{{MOVE_WHO}}</span></li><!--/if:MOVE--><li><b>Started</b><span>The game is under way</span></li><li><b>No longer on the board</b><span>The app took the line down</span></li><li><b>Side no longer offered</b><span>Only the other side is left</span></li></ul></article>

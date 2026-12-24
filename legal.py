@@ -6,7 +6,7 @@ do not depend on SCOUT_SEO (seo.py only adds them to the sitemap and lets the ca
 Facts the privacy page states were checked in the code on 2026-12-10: Whop sign-in asks for scope "openid profile"
 (whop_auth.py) and the session cookie (cs2s) keeps the Whop user id, display name and membership check for 180 days after Whop's
 last yes (7 days with SCOUT_STAY_SIGNED_IN=0; the policy prints the number in use), renewed while the member uses the site
-(server.py); cs2s_home holds only 1 or 0 on propsgrader.com, so that it can bring a member to their board (SCOUT_FIND_SIGNIN);
+(server.py); cs2s_home holds only 1, 2 or 0 on propsgrader.com, so that it can bring a member to their board (SCOUT_FIND_SIGNIN);
 the other cookies are cs2s_pkce and the reviews return-page cookie (15 minutes,
 sign-in only) and scout_design (90 days, only when a member switches the design); alert delivery is opt-in Whop push keyed by
 the Whop user id (workspace_alerts.py: no email, phone or webhook); reviews and review photos are public and photos are
@@ -16,8 +16,9 @@ Do Not Track) and the optional Google / Bing site-verification meta tags (seo.VE
 classic / sports views and the POTD tab, ESPN's image host a.espncdn.com (web/sports/table.js, web/upgrade.js,
 web/upgrade-potd.js); v3 card pictures (HLTV, ESPN, PrizePicks) are fetched by the server and served from /img (img_cache.py).
 There is no support email address anywhere in the product, so contact goes through Whop.
-Since 2026-12-23 one page of ours, /pay (pay.py), shows Whop's own payment form: frames and one script from cdn.whop.com, without
-the Whop Pixel (skipPixel), and nothing a buyer types there reaches this server. With SCOUT_PAY=0 there is no such page and with
+Since 2026-12-23 one page of ours, /pay (pay.py), shows Whop's own payment form: frames and one script from cdn.whop.com, and nothing a
+buyer types there reaches this server. The plan buttons lead there, so in a browser the form loads the Whop Pixel too, with the visitor
+id the button carries over (never in the app, never with Global Privacy Control / Do Not Track). With SCOUT_PAY=0 there is no such page and with
 SCOUT_APP_TOUR=0 the iPhone app keeps no note of the sign-in, so the policy names each only while it is on; both off = the text and
 date of before.
 Since 2026-12-22 the offer page (/start, start_v2.py) counts its own page views and button taps (landing_funnel.py): daily
@@ -30,7 +31,7 @@ Display only: nothing here is read by the grader, stakes, forecasts or settlemen
 import html
 import threading
 
-UPDATED = "December 23, 2026"
+UPDATED = "December 24, 2026"
 UPDATED_BEFORE = "December 22, 2026"                    # while neither the pay page nor the app's own first screens are switched on
 WHOP_STORE = "https://whop.com/1timeesports/"
 PATHS = ("/terms", "/privacy", "/contact")
@@ -130,7 +131,9 @@ PRIVACY = [
         "<b>Payments.</b> Checkout and billing are run by Whop. On our pay page you type into Whop's own payment form, and what "
         "you type goes straight to Whop and the payment companies it uses, not through our servers. We never receive or store "
         "your card or bank details. So that you are not offered the form twice by mistake, your browser tab remembers for up to "
-        "an hour when you used it and whether you paid, nothing else.",
+        "an hour when you used it and whether you paid, nothing else. "
+        "If an affiliate's link or a page on Whop brought you here, a cookie remembers that for up to 60 days, and the plan "
+        "buttons then open Whop's own checkout, so that the affiliate is credited for your purchase.",
         "<b>What you save.</b> Picks and slips you track, watchlists, alerts and your settings, stored with your Whop user id. "
         "If you turn on alert notifications, they are sent to your Whop account through Whop; we keep only your Whop user id for "
         "that, never a phone number or email address.",
@@ -151,7 +154,7 @@ PRIVACY = [
         "pages, Reviews, Terms, Privacy and Contact) "
         "load the Whop Pixel, a script from Whop, the company that handles our sign-in and billing. It tells Whop that the "
         "page was viewed and lets Whop connect a later purchase to the ad that brought the visitor, so we can measure our "
-        "ads; for that it adds a visitor identifier to the Join links that open Whop's checkout. Whop receives your IP address, browser details and the page address, and the script can store an identifier "
+        "ads; for that it adds a visitor identifier to the Join links that open Whop's checkout or our pay page. Whop receives your IP address, browser details and the page address, and the script can store an identifier "
         "in your browser. It is not loaded when your browser sends a Global Privacy Control or Do Not Track signal, and the "
         "member pages (the board, cards, slips and your account) never load it. Prop Grader runs no other advertising "
         "trackers and no third-party analytics scripts. Our offer page counts page views and button taps as anonymous daily "
@@ -160,8 +163,8 @@ PRIVACY = [
         "<b>Whop's payment form.</b> Our pay page loads Whop's payment form from Whop (cdn.whop.com) and from the payment and "
         "security companies Whop uses. They receive your IP address and browser details, and can store data in your browser, for "
         "example to remember you for a faster checkout. With the form we tell Whop whether you came from our site or our app, and "
-        "the ad tags in the page's address if there are any. No other page of ours loads this form, and the pay page does not load "
-        "the Whop Pixel.",
+        "the ad tags in the page's address if there are any. No other page of ours loads this form. In a browser the pay page also loads "
+        "the Whop Pixel described above; inside our iPhone app, or with a Global Privacy Control or Do Not Track signal, it does not.",
         "The home page can carry Google and Bing "
         "site-verification tags, which only prove we own the site and do not track visitors. Some pages load fonts from Google "
         "Fonts, and some NBA and NFL views load player photos and team logos from ESPN's image server (a.espncdn.com); those "
@@ -218,9 +221,12 @@ def _origin():
 # What the policy says only while a feature is on, and what stands there while it is off.
 PAY_WORDS = ("Checkout and billing are run by Whop. On our pay page you type into Whop's own payment form, and what you type goes straight "
              "to Whop and the payment companies it uses, not through our servers. We never receive or store your card or bank details. So that you "
-             "are not offered the form twice by mistake, your browser tab remembers for up to an hour when you used it and whether you paid, nothing else.",
+             "are not offered the form twice by mistake, your browser tab remembers for up to an hour when you used it and whether you paid, nothing else. "
+        "If an affiliate's link or a page on Whop brought you here, a cookie remembers that for up to 60 days, and the plan "
+        "buttons then open Whop's own checkout, so that the affiliate is credited for your purchase.",
              "Checkout and billing happen on Whop. We never receive or store your card or bank details.")
 PAY_PARAGRAPH = "<b>Whop's payment form.</b>"
+PIXEL_WORDS = ("Whop's checkout or our pay page. ", "Whop's checkout. ")
 HOME_WORDS = ("one on propsgrader.com that remembers for up to 180 days that a sign-in was started there, without your name, so that we can bring "
               "you to your board; ", "")
 APP_WORDS = ("Our iPhone app also keeps, on that phone only, that the sign-in was used there and on which day, without a name or an email "
@@ -244,7 +250,7 @@ def _named(sections, pay_on, app_on, days, home_on):
     out = []
     for h, paras in sections:
         paras = [p for p in paras if pay_on or not p.startswith(PAY_PARAGRAPH)]
-        for on, words in ((pay_on, PAY_WORDS), (app_on, APP_WORDS), (home_on, HOME_WORDS)):
+        for on, words in ((pay_on, PAY_WORDS), (pay_on, PIXEL_WORDS), (app_on, APP_WORDS), (home_on, HOME_WORDS)):
             paras = paras if on else [p.replace(*words) for p in paras]
         paras = [p.replace("{days}", str(days)) for p in paras]
         out.append((h, paras))

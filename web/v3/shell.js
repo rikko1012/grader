@@ -259,6 +259,13 @@
   function leavesV3(it) {
     return !!it && (!!it.ext || /(?:^|[?&])view=classic(?:&|#|$)/.test((it.el && it.el.getAttribute && it.el.getAttribute('href')) || ''));
   }
+  /* Line moves and Lines differ are lists of lines: from a board view that lists none (Community, Players, By game ...) the board goes back
+     to Props first. Props and Form both list lines and stay. (views.js opens them the same way.) */
+  function listLines() {
+    var on = document.querySelector('.rx-bar [data-rx="pane"][aria-pressed="true"]'), props = document.querySelector('.rx-bar [data-rx="pane"][data-rid="board"]');
+    if (on && props && !/^(?:board|form)$/.test(on.getAttribute('data-rid') || '')) props.click();
+  }
+  window.ScoutV3.listLines = listLines;
   function pressEdge(it) {
     if (!it || !it.el.isConnected) return;
     if (!leavesV3(it)) { try { localStorage.setItem(EDGE_KEY, it.key); } catch (e) { /* storage blocked: EV stays the default */ } }
@@ -267,6 +274,7 @@
     if (it.quick) {
       var bs = document.getElementById('hub-board-section'), board = hubBtn('board');
       if (bs && bs.hidden && board) board.click();
+      listLines();
       if (it.el.getAttribute('aria-pressed') !== 'true') it.el.click();
       return;
     }

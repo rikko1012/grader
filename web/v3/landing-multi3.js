@@ -24,14 +24,15 @@
     el.hidden = false;
   });
 
-  /* the win-back link (/save50): the Monthly buttons carry the owner's code to Whop's checkout. A fixed code, never text from the URL */
+  /* the win-back link (/save50): the Monthly buttons carry the owner's code to Whop's own checkout. That page reads the code, our
+     pay page (where the button leads otherwise) does not. A fixed code, never text from the URL */
   safe(function () {
     if (location.pathname.replace(/\/+$/, '') !== '/save50') return;
-    var ref = $('a.btn-nav[href*="whop.com/checkout/"]');
+    var ref = $('a.btn-nav[data-whop]');
     if (!ref) return;
-    var base = ref.getAttribute('href');
+    var base = ref.getAttribute('href'), to = ref.getAttribute('data-whop');
     $$('a[href]').forEach(function (a) {
-      if (a.getAttribute('href') === base) a.setAttribute('href', base + (base.indexOf('?') < 0 ? '?' : '&') + 'promoCode=SAVE50');
+      if (a.getAttribute('href') === base) a.setAttribute('href', to + (to.indexOf('?') < 0 ? '?' : '&') + 'promoCode=SAVE50');
     });
   });
 

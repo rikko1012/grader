@@ -128,7 +128,6 @@ def test_a_card_nobody_read_ahead_sends_its_line_and_its_research_together_once(
 
 
 def test_a_returning_open_asks_for_no_script_or_style_again(page, monkeypatch):
-    monkeypatch.setenv("SCOUT_APP_FEEL", "0")                  # as on the live site: the app gets the page every phone gets
     p, asked = page, []
     real = server.Handler.do_GET
 

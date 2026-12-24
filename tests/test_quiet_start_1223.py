@@ -104,3 +104,22 @@ def test_the_start_uses_them():
     src = Path(server.__file__).read_text(encoding="utf-8")
     assert "target=research_index_start" in src and '__import__("research_index")._STATUS) >= 6, 600)' in src
     assert '__import__("potd").STATUS["passes"], 900)' in src
+
+
+def test_the_veto_table_waits_its_turn_and_its_own_file_stays_as_it_was(monkeypatch):
+    """The CS2 comparison on the cards only shows results of one exact version, made from the text of veto_serve.py."""
+    import cs2_member_positions
+    import membudget
+    from forecast_feedback import cs2_veto_marginals
+    assert cs2_veto_marginals.version("positions-1") == cs2_member_positions.MODEL
+    states = []
+    build = server.veto_build_in_turn(lambda cutoff=None: states.append(membudget.jobs()["veto-table"]["state"]) or {"cutoff": cutoff})
+    assert build("2026-12-23") == {"cutoff": "2026-12-23"} and states == ["running"]
+    assert membudget.jobs()["veto-table"]["state"] == "idle" and server.veto_build_in_turn(build) is build
+    monkeypatch.setattr(server, "VETO_WAIT_S", 0)
+    monkeypatch.setattr(membudget, "process_memory", lambda: {"container_limit_mb": 4295.0, "container_mb": 4200.0, "container_anon_mb": 4000.0})
+    other = membudget.take_turn("learning", 500) or membudget.Turn("learning", "free")
+    with pytest.raises(RuntimeError, match="no room"):
+        build()
+    other.release()
+    assert states == ["running"]

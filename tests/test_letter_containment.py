@@ -340,9 +340,9 @@ def test_every_member_route_applies_the_mask():
     src = (Path(__file__).resolve().parent.parent / "server.py").read_text(encoding="utf-8")
     for needle in ("letter_containment.cs2_board(\n                    with_ud_links(board_payload(bk_))",       # /api/board
                    "res = letter_containment.cs2_card(res)",                                                   # card
-                   "letter_containment.cs2_rows(board_payload(book)[\"rows\"])",                               # match compare
-                   "gb = letter_containment.cs2_board(graded_board(st[\"book\"]))",                            # studio
-                   "graded = letter_containment.cs2_board(graded_board(book, max_age=2))",                     # studio verify
+                   "letter_containment.cs2_rows(board_payload(book)[\"rows\"], ",                               # match compare
+                   "gb = studio_board(st[\"book\"])",                            # studio
+                   "graded = studio_board(book, max_age=2)", "letter_containment.cs2_board(doc, ",                     # studio verify
                    "letter_containment.lol_member_doc(doc)",                                                   # LoL page + hub
                    "letter_containment.start(sys.modules[__name__], DATA_DIR)"):                               # the job
         assert needle in src, needle

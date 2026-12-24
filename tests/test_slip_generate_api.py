@@ -183,7 +183,8 @@ def _line_types(doc):
     return [l["line_type"] for s in doc["slips"] for l in s["legs"]]
 
 
-def test_generate_leaves_goblins_out_unless_allowed(env):
+def test_generate_leaves_goblins_out_unless_allowed(env, monkeypatch):
+    monkeypatch.setenv("SCOUT_GEN_ALL_SPORTS", "0")            # the member's goblin rule: gen-1 (standard lines only) switched off
     _with_goblin(env)
     st, doc = gen(env, slips=4)
     assert st == 200 and doc["slips"] and "goblin" not in _line_types(doc)
@@ -196,11 +197,20 @@ def test_generate_leaves_goblins_out_unless_allowed(env):
     assert st == 200 and set(_line_types(doc)) <= {"standard"}
 
 
+def test_every_goblin_rule_an_older_page_sends_means_standard_lines(env):
+    """gen-1 (owner 2026-12-23: standard lines only, for every sport)."""
+    _with_goblin(env)
+    for rule in ("no_goblins", "one_goblin", "standard", "all"):
+        st, doc = gen(env, slips=4, lines=rule)
+        assert st == 200 and doc["slips"] and doc["options"]["lines"] == "standard" and set(_line_types(doc)) == {"standard"}, rule
+
+
 def test_generate_refuses_an_unknown_goblin_rule(env):
     assert gen(env, lines="bogus") == (400, {"error": "Choose supported generator settings."})
 
 
-def test_advice_takes_the_goblin_rule(env):
+def test_advice_takes_the_goblin_rule(env, monkeypatch):
+    monkeypatch.setenv("SCOUT_GEN_ALL_SPORTS", "0")            # the member's goblin rule: gen-1 (standard lines only) switched off
     _with_goblin(env)
     board = keys_on_board(env)
     by = {(r["player"]["name"], b): r for (b, _), r in board.items()}
@@ -214,9 +224,10 @@ def test_advice_takes_the_goblin_rule(env):
     assert st == 200 and any((r.get("replacement") or {}).get("player") == "gobby" for r in doc["legs"])
 
 
-def test_advice_one_goblin_counts_a_goblin_outside_the_pool(env):
+def test_advice_one_goblin_counts_a_goblin_outside_the_pool(env, monkeypatch):
     """Review 2026-11-05: the member's own goblin below Grader's slip bar is not in the pool; the route reads its line type from the
     board (the client never sends one), so "at most 1 goblin" never offers a second goblin as the swap."""
+    monkeypatch.setenv("SCOUT_GEN_ALL_SPORTS", "0")            # the member's goblin rule: gen-1 (standard lines only) switched off
     _with_goblin(env)
     env.rows.append(row("pp:7400", "prizepicks", "lowgob", "Basalt", "Quarry", 11.5, "More", .56, 904, env.rows[0]["start"], odds_type="goblin"))
     fresh()

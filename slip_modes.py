@@ -346,7 +346,12 @@ AROUND_FILTER = {
     "line_rule": "Your Goblins setting leaves that line out. Change Goblins to build around that pick."}
 
 
+STANDARD_ONLY = "Grader builds from standard lines only. Choose the standard line of that prop."      # gen-1: there is no goblin setting any more
+
+
 def around_why(code, filtered=False):
+    if code == "line_rule" and sq.gen_all_on():
+        return STANDARD_ONLY
     return (AROUND_FILTER if filtered else AROUND_WHY).get(code) or AROUND_WHY.get(code) or "Auto-build cannot use that pick right now. Choose another one."
 
 
@@ -615,7 +620,8 @@ def _smaller(opts):
 
 def _narrowed(opts):
     """Whether the member's own filters left something out, so widening them can help (the side has its own advice)."""
-    lines = opts["platform"] == "prizepicks" and (opts.get("lines") or "all") != "all"          # goblins and demons are PrizePicks lines
+    lines = (opts["platform"] == "prizepicks" and (opts.get("lines") or "all") != "all"           # goblins and demons are PrizePicks lines
+             and not (sq.gen_all_on() and opts["lines"] == "standard"))                       # gen-1: the generator's own rule, nothing to widen
     return lines or bool(opts.get("stats")) or bool(opts.get("filtered"))
 
 

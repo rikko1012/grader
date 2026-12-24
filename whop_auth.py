@@ -157,10 +157,11 @@ def sign_in_age(cookie_value):
 # signin-1223: our two addresses. The sign-in cookie lives on PUBLIC_URL only, so propsgrader.com showed a member its page for strangers every
 # time, also in the iPhone app, which opens there when it finds no sign-in. Now that address remembers in a note of its own that a sign-in
 # was started from it, and its first page asks the member address once: signed in there = the board, else back here to the page as it was,
-# and it does not ask again for HOME_REST_S. The note holds "1" or "0", never who. SCOUT_FIND_SIGNIN=0 = off.
+# and it does not ask again for HOME_REST_S. The note holds "1", "2" (being asked) or "0", never who. SCOUT_FIND_SIGNIN=0 = off.
 HOME_NOTE = "cs2s_home"
 HOME_PATH = "/auth/home"
 HOME_REST_S = 600
+HOME_ASKED = "home=asked"      # on the way back for a browser that keeps no cookies
 
 
 def find_on():
