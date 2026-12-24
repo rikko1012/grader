@@ -415,7 +415,7 @@
         }).join('') +
         '</div><button type="button" class="sc-bd-recent-clr" data-rq-clear="1" aria-label="Clear recent searches">Clear</button>';
       tray.style.left = tray.style.top = '';
-      if (DESK && DESK.matches) { tray.style.left = host.offsetLeft + 'px'; tray.style.top = host.offsetTop + host.offsetHeight + 6 + 'px'; }
+      if (DESK && DESK.matches) { tray.style.left = host.offsetLeft + 'px'; tray.style.top = host.offsetTop + host.offsetHeight + 8 + 'px'; }
       tray.hidden = false;
     }
     /* the field was left: the strip goes, and an empty field on a phone. Both hold their place until the press that left it is over,
