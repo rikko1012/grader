@@ -186,6 +186,28 @@ def test_every_member_page_carries_the_rule_and_the_switch_brings_the_old_board_
     assert re.search(rb"<script>\(function\(\)\{\nvar r=document", off)
 
 
+def test_a_wrong_address_is_the_boards_before_anything_reads_it_and_only_with_the_mark(browser, monkeypatch):  # noqa: F811
+    """The first script of the page, alone: which addresses it moves. Without the mark "app" it is not in the page at all."""
+    page = server.build_stamp(server.web_file("index.html"))
+    monkeypatch.delenv("SCOUT_LAUNCH_ON", raising=False)
+    monkeypatch.delenv("SCOUT_LAUNCH_OFF", raising=False)
+    on = server.upgrade_page(page, "cs2")
+    assert 0 < on.index(server.LOST_HEAD) < on.index(b"scout-boot")
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "app")
+    assert server.LOST_HEAD not in server.upgrade_page(page, "cs2")
+    same = ["", "#/slips?tab=build", "#slips", "#/tools?v3=grader", "#/board?sport=nba", "#board/prizepicks", "#scout/studio", "#all-sports", "#/ev", "#one", "#matches", "#results", "#moneylines", "#slate/all"]
+    moves = {"#/unknown": "#/board?sport=all", "#scout/nothing": "#/board?sport=all", "#/slips/abc": "#/board?sport=all", "#unknown": "#/board?sport=cs2"}
+    c = browser.new_context()
+    p = c.new_page()
+    c.route("**/*", lambda r: r.fulfill(content_type="text/html", body=f'<!doctype html><html data-ui-v3="1" data-upgrade="cs2"><head>{server.LOST_HEAD.decode()}</head><body></body></html>'))
+    try:
+        for i, (old, new) in enumerate([*((h, h) for h in same), *moves.items(), ("&player=x#unknown", "#unknown"), ("&view=classic#/unknown", "#/unknown")]):
+            p.goto(f"http://pg.test/?n={i}{old}")
+            assert p.evaluate("location.hash") == new, old
+    finally:
+        c.close()
+
+
 @pytest.mark.parametrize("name, old, new", [
     ("lol", "/lol?view=classic", "/#/board?sport=lol"), ("lol", "/lol?view=classic&line=a1", "/#/board?sport=lol"), ("lol", "/lol", None), ("lol", "/lol#/board?sport=lol", None),
     ("sports", "/sports?view=classic#/board", "/#/board?sport=nba"), ("sports", "/sports?view=classic#/board?lg=nfl", "/#/board?sport=nfl"), ("sports", "/sports?view=classic", "/#/board?sport=nba"),

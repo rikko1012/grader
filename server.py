@@ -5848,7 +5848,7 @@ _LOST_JS = br"""function lost(h){return h.length>1&&(P==='lol'&&/^#board/.test(h
 LOST_HEAD = br"""<script>(function(){
 var r=document.documentElement,P=r.getAttribute('data-upgrade'),L=location,q=new URLSearchParams(L.search),h=L.hash;
 """ + _LOST_JS + br"""
-if((' '+(r.getAttribute('data-launch')||'')+' ').indexOf(' app ')<0||(P!=='cs2'&&P!=='lol')||!lost(h))return;
+if(!r.hasAttribute('data-ui-v3')||P!=='cs2'&&P!=='lol'||!lost(h))return;
 if(q.has('slip')||q.has('p')||q.has('player')||q.get('view')==='classic'||q.get('bv')==='1'||P==='cs2'&&/^#(?:one|matches|slate|results|moneylines|board)\b/.test(h))return;
 if(P==='lol')L.replace('/#/board?sport=lol');else history.replaceState(history.state,'','#/board?sport='+(/^#(?:\/|scout\/)/.test(h)?'all':'cs2'));
 })();</script>"""
@@ -5914,7 +5914,7 @@ def upgrade_page(body, name):
     tokens, lazy = ui_tokens_on(), name == "cs2" and classic_lazy_on()
     import ui_v3
     mine = name == "cs2" and ui_v3.my_sports_on()
-    tokens = (tokens, ui_next_default(), fast_pages_on(), head_first_on(), page_flags(), mine, classic_board_on(), ui_v3.tools_new_on())   # the memo key carries every page switch
+    tokens = (tokens, ui_next_default(), fast_pages_on(), head_first_on(), page_flags(), mine, classic_board_on(), ui_v3.tools_new_on(), "app" in ui_v3.launch_parts().split())   # the memo key carries every page switch
     hit = _UPGRADE_MEMO.get((id(body), name, tokens, lazy))
     if hit is not None and hit[0] is body:
         return hit[1]
@@ -5971,7 +5971,7 @@ const link=document.createElement('link');link.rel='stylesheet';link.href=href;l
     tail = f'<script src="/upgrade/upgrade.js" data-page="{name}"></script>'.encode()
     mark = f'<html data-upgrade="{name}" '
     key = (id(body), name, tokens, lazy)
-    tokens, nxt, fast, early, flags, mine, classic, tools = tokens
+    tokens, nxt, fast, early, flags, mine, classic, tools, lost = tokens
     if nxt:                                             # UI_NEXT=1 only: the redesign is the default; one literal flips
         head = head.replace(b"(false/*UI_NEXT*/&&", b"(true/*UI_NEXT*/&&", 1)
     if tokens:                                          # flag on only: the token sheet joins the two hub sheets, nothing else moves
@@ -5983,7 +5983,8 @@ const link=document.createElement('link');link.rel='stylesheet';link.href=href;l
         fast = MY_SPORTS_HEAD + fast                    # place goes in front of both: ui_v3._app_copy)
     if not classic and name != "sports-results":        # an old address leaves before anything else is asked for
         fast = NO_CLASSIC_HEAD + fast
-        head = LOST_HEAD + head
+        if lost:                                        # the page's own mark (data-launch) is set later in the head, so the server reads it
+            head = LOST_HEAD + head
         if name != "cs2":                               # on /lol and /sports the old page lies under the board from the start: a slow start never uncovers it
             head = head.replace(b"setTimeout(window.scoutBootDone,8000)", b"setTimeout(function(){window.scoutBootDone();window.scoutClassicMount();},30000)", 1)
     if tools:                                           # tools-new-1224: an old tool's address leaves first too
