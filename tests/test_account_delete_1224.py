@@ -32,6 +32,7 @@ import workspace_genie as wg
 from tests.test_stay_signed_in_1223 import APP, whop  # noqa: F401  (whop = the stand-in for Whop)
 
 A, B = "user_1", "user_2"
+BEGIN = ad.begin
 TOKEN = "admin-token-only-for-this-test"
 OLD, NOW = "2026-12-01T10:00:00Z", int(time.time())
 WEB = {"workspace", "community", "reviews", "alerts", "genie", "studio"}
@@ -112,7 +113,7 @@ def seed(user):
         con.execute(research_tickets._SCHEMA)
         for stmt in board_parity.DDL.split(";\n"):
             con.execute(stmt.rstrip(";"))
-        fill(con, "receipts", receipt_id="r" + n, member=wm, pick_id=int(n), tracked_at=OLD)
+        fill(con, "receipts", receipt_id="r" + n, member=wm, sport="cs2", pick_id=int(n), tracked_at=OLD)
         fill(con, "settlements", receipt_id="r" + n, revision=1, result="hit", supersedes=None)
         fill(con, "slips", slip_id="s" + n, member=wm)
         fill(con, "member_state", member=wm)
@@ -336,19 +337,13 @@ def test_a_result_written_late_goes_with_the_second_look(full):
 
 
 def test_the_worker_finishes_open_jobs_by_itself(full, monkeypatch):
-    monkeypatch.undo()                                                  # begin() is the real one again; the folder is given by hand
-    monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "1")
-    monkeypatch.setenv("CS2_DATA_DIR", str(full.dir))
-    monkeypatch.setenv("SESSION_SECRET", "only-for-this-test")
-    monkeypatch.setattr(sb, "DB_PATH", full.dir / ".cache" / "slip_studio.db")
+    ad.reset()
     monkeypatch.setattr(ad, "SECOND_WEB_S", 0)
     monkeypatch.setattr(ad, "SECOND_SPORTS_S", 0)
-    for k in ("SPORTS_API", "SPORTS_UI"):
-        monkeypatch.delenv(k, raising=False)
     with ad._db() as con:
         con.execute("INSERT INTO gone VALUES(?,?)", (ad.code(A), NOW))
         con.execute("INSERT INTO jobs(user, at) VALUES(?,?)", (A, NOW))
-    ad.begin(server)
+    BEGIN(server)
     end = time.time() + 30
     while ad._ST["jobs"] and time.time() < end:
         time.sleep(0.05)
@@ -448,7 +443,8 @@ def test_a_fresh_sign_in_is_really_a_new_one(site):
     assert "whop.com" not in ask(site, "GET", "/auth/login?next=%2F%3Faccount%3Ddelete", held=held).headers["Location"]
     r = ask(site, "GET", "/auth/login?fresh=1&next=%2F%3Faccount%3Ddelete", held=held)
     assert r.code == 302 and "whop.com" in r.headers["Location"]
-    assert any(c.startswith(reviews.NEXT_COOKIE + "=") and "account" in c for c in r.cookies)
+    back = next(c for c in r.cookies if c.startswith(reviews.NEXT_COOKIE + "=")).split("=", 1)[1].split(";")[0]
+    assert reviews.next_from_cookie(back) == ad.PAGE
 
 
 def test_the_policy_page_says_it_only_while_it_is_true(site, monkeypatch):
@@ -463,6 +459,7 @@ def test_the_app_page_without_a_plan_has_the_link(site, monkeypatch):
     if not tour_v2.app_on():
         pytest.skip("the app page is switched off")
     site.whop.paid = {B}
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
     held = cookie(ok=False)
     link = b'<a href="/?account=delete">Delete account</a>'
     on = ask(site, "GET", "/", held=held, User_Agent=APP).raw
@@ -484,15 +481,17 @@ def test_switched_off_nothing_is_there(full, monkeypatch):
         assert ask(full, "GET", "/" + q, held=held).raw == ask(full, "GET", "/?other=delete", held=held).raw
     assert w.signed_in_now() == {} and w.session(plain)
     assert "whop.com" not in ask(full, "GET", "/auth/login?fresh=1", held=held).headers["Location"]
-    for name in ("core.js", "core.css", "hub.js", "hub.css"):
-        if name in getattr(ui_v3, "BUNDLES", (name,)):
-            assert b"v3-del" not in (ui_v3.bundle(name) or b"")
+    off = {name: ui_v3.bundle(name) for name in ("member.js", "member.css")}
+    monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "1")
+    for name, body in off.items():                                      # the earlier bytes, and one more part while it is on
+        part = (ui_v3.V3 / ("account-delete" + name[6:])).read_bytes()
+        assert b"v3-del" not in body and part in ui_v3.bundle(name) and len(ui_v3.bundle(name)) > len(body) + len(part)
     assert changes(before, everything(full.dir)) == ({}, {}) and not (full.dir / "account_deleted.db").exists()
 
 
 def test_the_list_of_default_switches_does_not_turn_it_on():
-    assert not any("SCOUT_DELETE_ACCOUNT" in repr(r) for r in scout_flags.SWITCHES) if hasattr(scout_flags, "SWITCHES") else True
-    assert "SCOUT_DELETE_ACCOUNT" in Path(scout_flags.__file__).read_text(encoding="utf-8")
+    src = Path(scout_flags.__file__).read_text(encoding="utf-8")
+    assert "SCOUT_DELETE_ACCOUNT" in src and all("SCOUT_DELETE_ACCOUNT" not in line or line.strip().startswith("#") for line in src.splitlines())
 
 
 # ---------------------------------------------------------------------------------------------- the sports service, seen from here

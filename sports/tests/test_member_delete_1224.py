@@ -119,9 +119,9 @@ def test_one_member_goes_and_the_other_stays(full):
 def test_again_and_after_a_crash_in_the_middle(full, monkeypatch):
     def dies(*a):
         raise sqlite3.OperationalError("database is locked")
-    monkeypatch.setattr(md, "STORES", (md._picks, dies, md._assistant))
-    assert md.delete(sub("ann"), int(time.time())) is False
-    monkeypatch.undo()
+    with monkeypatch.context() as m:
+        m.setattr(md, "STORES", (md._picks, dies, md._assistant))
+        assert md.delete(sub("ann"), int(time.time())) is False
     assert md.delete(sub("ann"), int(time.time()))
     once = dump()
     assert md.delete(sub("ann"), int(time.time())) and dump() == once
