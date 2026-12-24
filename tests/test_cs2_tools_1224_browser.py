@@ -288,8 +288,9 @@ def test_a_demon_never_has_a_letter_or_a_stake(member, tool):
     line = p.evaluate("()=>String(Object.values(ScoutV3.boardRecs()).find(r=>r.player.name==='zzdemon').offer.line)")
     if tool == "matches":
         p.fill("#c2-find", "zzdemon")
+        p.wait_for_function("()=>/(^|\\D)1 line/.test([...document.querySelectorAll('.c2-game')].map(e=>e.innerText).join('|'))")
         p.locator(".c2-game").first.click()
-        t = p.locator(".c2-props button").first
+        t = p.locator(".c2-props button[data-id='cs2|prizepicks|9900001']")
     else:
         p.fill("#c2-text", f"zzdemon {line} K demon")
         p.locator("[data-c2=slate-go]").click()
