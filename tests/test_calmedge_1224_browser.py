@@ -237,7 +237,7 @@ def test_the_ev_page_opens_with_its_picks_when_evtop_is_on(browser, env, ev_on, 
             if on:
                 p.evaluate("scrollTo(0, 0)")
                 y = p.locator("#hub-ev-body .ev-row").first.bounding_box()["y"]
-                assert y < 500 or size == "320x568", y
+                assert y < 500, y
                 assert p.evaluate(TAPS, "#hub-ev-body") == []
             for d in p.locator("#hub-ev-body details").all():
                 d.evaluate("d => { d.open = true; }")

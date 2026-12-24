@@ -304,6 +304,7 @@ def test_the_age_goes_on_while_a_field_holds_the_minute_read_back(browser, env, 
         p.evaluate("window.__row = document.querySelector('#hub-ev-body .ev-row')")
         for _ in range(9):
             p.clock.run_for(60000)
+        p.clock.run_for(20000)                                       # the age is written every 15 s
         p.wait_for_timeout(200)
         assert p.locator("[data-ev-at]").inner_text() == "Checked 9 min ago · paused while you search or filter"
         src = p.locator(".ev-src").first.inner_text()
