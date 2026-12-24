@@ -25,6 +25,7 @@ import contextvars
 import gzip
 import hashlib
 import workspace_h2h
+from game_day import game_day
 import json
 import os
 import re
@@ -2315,17 +2316,17 @@ def trim(doc, league=None):
             **({"line_vs_usual": doc["line_vs_usual"][:LU_MAX]} if isinstance(doc.get("line_vs_usual"), list) and doc["line_vs_usual"] else {})}
 
 
-def series_of(hist, stat):
+def series_of(hist, stat, lg="nba"):
     """Played games with a value for this stat, newest first: the same games the board's hit rates count."""
     out = []
     for g in ((hist or {}).get("games") or [])[:RESEARCH_MAX_GAMES]:      # the research window (the splits read further back)
         v = (g.get("values") or {}).get(stat)
         if g.get("played") and v is not None:
-            out.append({"date": str(g.get("start_utc") or "")[:10], "opponent": g.get("opponent") or "", "value": v})
+            out.append({"date": game_day(g.get("start_utc"), lg), "opponent": g.get("opponent") or "", "value": v})
     return out
 
 
-def card_h2h(hist, stat, opponent, oid, line):
+def card_h2h(hist, stat, opponent, oid, line, lg="nba"):
     """The card's H2H block over EVERY saved game (the player file holds the board build's newest games, snapshots.MAX_GAMES),
     not the 30-game research window: the board's H2H cell (sports/board_view.h2h_season_lines) counts the newest 10 meetings of
     all of them, matched on the opponent's team id. Same games, same key, same limit -> the same over / under / n (sweep
@@ -2334,7 +2335,7 @@ def card_h2h(hist, stat, opponent, oid, line):
     for g in (hist or {}).get("games") or []:
         v = (g.get("values") or {}).get(stat)
         if g.get("played") and v is not None:
-            rows.append({"date": str(g.get("start_utc") or "")[:10], "opponent": g.get("opponent") or "", "value": v, "opp_id": g.get("opp_id")})
+            rows.append({"date": game_day(g.get("start_utc"), lg), "opponent": g.get("opponent") or "", "value": v, "opp_id": g.get("opp_id")})
     if oid and any(r["opp_id"] for r in rows):
         return workspace_h2h.h2h(rows, opponent, line, ids=[r["opp_id"] for r in rows], team_id=oid)
     return workspace_h2h.h2h(rows, opponent, line)
@@ -2453,7 +2454,7 @@ def line_doc(srv, lg, book, rid, snap=None):
     rec = json.loads(x["rec"])
     pid = x["pid"] if _PID_RE.match(str(x["pid"] or "")) else None
     hist, player = _player_files(srv, lg, pid) if pid else (None, None)
-    series = series_of(hist, x["st"]) if x["scope"] == "full_game" else None
+    series = series_of(hist, x["st"], lg) if x["scope"] == "full_game" else None
     books = []
     for bk, i in snap["props"].get((x["e"], x["pkey"], x["st"], x["scope"]), []):
         o = snap["index"].get((bk, i))
@@ -2475,18 +2476,18 @@ def line_doc(srv, lg, book, rid, snap=None):
         # ar-1130: every played game with this stat in the cached player file (newest first, the board build's window), not the
         # 30-entry research cut - the card's "matching games since <date>" count
         import card_sample
-        mt = card_sample.matching([{"date": str(g.get("start_utc") or "")[:10], "value": (g.get("values") or {}).get(x["st"])}
+        mt = card_sample.matching([{"date": game_day(g.get("start_utc"), lg), "value": (g.get("values") or {}).get(x["st"])}
                                    for g in (hist or {}).get("games") or [] if g.get("played")])
         if mt:
             hist_out["matching"] = mt
     if series is None and hist:
         # a Q1 / first-half line has no results at its own scope in the saved file: the card shows his full-game log beside it as
         # context, labelled full game and never counted against this line (card-and-chips 2026-11-06; same file, no extra read)
-        fg = series_of(hist, x["st"])
+        fg = series_of(hist, x["st"], lg)
         if fg:
             hist_out["full_game"] = fg[:10]
     doc = {"record": rec, "forecast": forecast, "history": hist_out, "books": books, "market_books": {"same": same, "other": other},
-                 "h2h": card_h2h(hist, x["st"], rec["player"]["opponent"], x.get("oid"), x["l"]) if series else None,
+                 "h2h": card_h2h(hist, x["st"], rec["player"]["opponent"], x.get("oid"), x["l"], lg) if series else None,
                  "context": context_of(x, player, lg), "sports_card": sports_card(x, hist, player, lg),
                  "market": {"available": True, "p_over": mk["p_over"], "p_under": mk["p_under"], "source": f"{mk['sources']} market sources at this line"} if mk else {"available": False, "reason": "No market price at this exact line."}}
     if lg == "nba" and x.get("model") == "sm-1" and x.get("st") in _NBA_ROTATION_STATS and "projection" in rec["scout"]:
@@ -2631,7 +2632,7 @@ def sports_card(x, hist, player, lg):
     games = []
     for g in (hist or {}).get("games") or []:
         v = (g.get("values") or {}).get(x["st"])
-        games.append({"d": str(g.get("start_utc") or "")[:10], "o": g.get("opponent") or "", "h": g.get("home"), "s": g.get("season"), "t": g.get("season_type"),
+        games.append({"d": game_day(g.get("start_utc"), lg), "o": g.get("opponent") or "", "h": g.get("home"), "s": g.get("season"), "t": g.get("season_type"),
                       "pl": bool(g.get("played")), "v": v, "p": (g.get("parts") or {}).get(part)})
     p = player or {}
     mk = next((m for m in p.get("markets") or [] if m.get("stat") == x["st"] and (m.get("scope") or "full_game") == x["scope"]), None) or {}

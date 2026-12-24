@@ -311,6 +311,7 @@ def test_flag_off_no_tour_no_rows(browser, env, monkeypatch):
 def test_classic_pages_offer_the_guide_only(browser, env, monkeypatch, path):
     """Classic keeps the hub hidden, so the tour cannot start there: More > Help holds "What everything does" only, and it works."""
     flags(monkeypatch)
+    monkeypatch.setenv("SCOUT_TOOLS_NEW", "0")            # the old tool pages; with the switch on /#matches opens inside the board's page
     c, p = member(browser, env, DESK)
     try:
         p.add_init_script("try{localStorage.setItem('scout-tour-v1','seen')}catch(e){}")
