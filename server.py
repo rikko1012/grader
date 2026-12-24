@@ -6027,7 +6027,8 @@ class Handler(BaseHTTPRequestHandler):
         if code != 304:                                # a 304 carries no body (and no length of one)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", headers.pop("Cache-Control", "no-store"))   # no-store unless a member route says so
+        cache = headers.pop("Cache-Control", "no-store")   # no-store unless a member route says so
+        self.send_header("Cache-Control", cache)
         # audit 2026-10-26: no type sniffing; the admin ?token= never travels in a Referer to another site. No frame
         # header on purpose: Whop shows the member pages inside its app frame.
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -6047,8 +6048,8 @@ class Handler(BaseHTTPRequestHandler):
         for k, v in headers.items():
             self.send_header(k, v)
         renew, self._renew = getattr(self, "_renew", None), None
-        if renew:                                      # Whop just confirmed access: the cookie carries that check (B3)
-            self.send_header("Set-Cookie", f"{whop_auth.COOKIE}={renew[0]}; Max-Age={renew[1]}; Path=/; HttpOnly; Secure; SameSite=Lax")
+        if renew and self._may_renew(renew, cache):    # Whop just confirmed access: the cookie carries that check (B3)
+            self.send_header("Set-Cookie", whop_auth.set_cookie(*renew))
         self.end_headers()
         if code != 304 and not getattr(self, "_head", False):   # HEAD (qa-1210 tools-14, every page): the same headers, no body
             self.wfile.write(data)
@@ -6057,6 +6058,14 @@ class Handler(BaseHTTPRequestHandler):
                 ai_shield.record_status(self.client_ip(), urlparse(self.path).path, code)
             except Exception:
                 pass
+
+    def _may_renew(self, renew, cache):
+        """signin-1223: a member's cookie never travels on an answer that is kept for others or for later (the page's scripts are 'public' and
+        pass a shared cache), and an answer that was under way when the member signed out never signs them in again. Skipping loses
+        nothing: the next answer carries the renewal."""
+        if not whop_auth.stay_on():
+            return True
+        return ("no-store" in cache or "no-cache" in cache) and (not renew[0] or not whop_auth.session_ended(self.cookie(whop_auth.COOKIE)))
 
     def _br_body(self):
         """speed-1217: the bodies that travel as brotli - the member workspace's scripts, styles and shared API answers. The pages
@@ -6110,10 +6119,14 @@ class Handler(BaseHTTPRequestHandler):
     def signed_out(self):
         """Signed-out landing (2026-10-24): Whop sign-in is on and the request carries no valid session cookie (never
         signed in, signed out, expired). Decided from the signed cookie alone - no Whop call, no cookie written. A
-        signed-in visitor (member or not) and the owner's load tests get the pages exactly as before."""
+        signed-in visitor (member or not) and the owner's load tests get the pages exactly as before. Asked for pages only."""
         if not whop_auth.enabled() or self.load_test():
             return False
-        return not whop_auth.cookie_valid(self.cookie(whop_auth.COOKIE))
+        if whop_auth.cookie_valid(self.cookie(whop_auth.COOKIE)):
+            return False
+        if whop_auth.session_ended(self.cookie(whop_auth.COOKIE)):
+            self._renew = ("", 0)                      # a signed-out cookie a late answer put back: this page takes it away
+        return True
 
     def allowed(self):
         """Grading/search/board: paid Whop members (and the owner's load tests) only. On Railway the data
@@ -6297,6 +6310,8 @@ class Handler(BaseHTTPRequestHandler):
                 if self._v3_on():
                     return self.send_shared(("page", "landing", "v3"), 200, landing_v3_page(), "text/html; charset=utf-8", keep=600)
                 return self.send_shared(("page", "landing", ui_next_default()), 200, landing_page(), "text/html; charset=utf-8", keep=600)
+            if u.path == "/" and self._find_signin(u):      # our other address, opened by somebody who may be signed in on the member one
+                return
             if u.path == "/" and self._app_first_page(u):   # the iPhone app, opened by someone without a board
                 return
             if u.path in LANDING_PATHS and landing_route(u.path) and self.signed_out():     # signed-out visitors only
@@ -6382,7 +6397,12 @@ class Handler(BaseHTTPRequestHandler):
                 if canonical:
                     if target:
                         canonical += "?next=" + quote(q["next"] if q.get("next") in reviews.NEXT_PAGES else target, safe="")
-                    return self.redirect(canonical)
+                    note = whop_auth.find_on() and seo.canonical_host(self.headers.get("Host"))
+                    return self.redirect(canonical, [whop_auth.home_note("1")] if note else ())
+                if whop_auth.stay_on() and (self.member() or {}).get("ok"):
+                    # signed in here already, coming from our other address (the cookie is host-only) or an old tab: no second Whop sign-in.
+                    # Without a membership the way stays through Whop ("Check again", another account).
+                    return self.redirect(target or "/", [whop_auth.set_cookie(*self._renew)] if self._renew else ())
                 url, pkce = whop_auth.start_login()
                 cookies = [f"{whop_auth.PKCE_COOKIE}={pkce}; Max-Age=900; Path=/; HttpOnly; Secure; SameSite=Lax"]
                 if target:      # a NEXT_PAGES key as it is, a page target base64url-encoded - re-checked when the callback reads it
@@ -6401,12 +6421,14 @@ class Handler(BaseHTTPRequestHandler):
                         path, hash_, frag = back.partition("#")
                         return self.redirect(path + ("&" if "?" in path else "?") + "signin_error=" + whop_auth.error_code(msg) + hash_ + frag)
                     return self.redirect("/?signin_error=" + whop_auth.error_code(msg))
-                return self.redirect(back, [f"{whop_auth.COOKIE}={value}; Max-Age={whop_auth.SESSION_DAYS * 86400}; "
-                                            f"Path=/; HttpOnly; Secure; SameSite=Lax",
+                return self.redirect(back, [whop_auth.set_cookie(value, whop_auth.sign_in_age(value)),
                                             f"{whop_auth.PKCE_COOKIE}=; Max-Age=0; Path=/",
                                             f"{reviews.NEXT_COOKIE}=; Max-Age=0; Path=/"])
+            if u.path == whop_auth.HOME_PATH and whop_auth.enabled() and whop_auth.find_on():
+                return self._signin_home(q)
             if u.path == "/auth/logout":
-                return self.redirect("/", [f"{whop_auth.COOKIE}=; Max-Age=0; Path=/"])
+                whop_auth.end_session(self.cookie(whop_auth.COOKIE))
+                return self.redirect("/", [whop_auth.set_cookie("", 0)])
             if u.path in ("/api/search", "/api/grade", "/api/board", "/api/line_check", "/api/match_compare", "/api/moneylines", "/api/moneyline-games", "/api/veto",
                           "/api/slip_studio/batch", "/api/slip_studio/capacity", "/api/slip_studio/history", "/api/slip_studio/tails",
                           "/api/results") and not self.allowed():
@@ -7991,6 +8013,40 @@ class Handler(BaseHTTPRequestHandler):
         if code == 200 and u.path in ("/sports", "/sports/", "/sports/results") and isinstance(body, bytes) and self._v3_on():
             body = ui_v3.page(body, "sports-results" if u.path == "/sports/results" else "sports")      # v3: styling only
         return self.send(code, body, ctype, hdrs)
+
+    def _find_signin(self, u):
+        """signin-1223: '/' on propsgrader.com while the sign-in lives on the member address (whop_auth.HOME_NOTE has the why). True = sent
+        there to look. Only for the iPhone app and a browser that started a sign-in here; everybody else, other pages, crawlers and a
+        sign-in that just failed get this page at once. The page's own part after # stays with the browser through both steps."""
+        if getattr(self, "_head", False) or not (whop_auth.enabled() and whop_auth.find_on()) or not seo.canonical_host(self.headers.get("Host")):
+            return False
+        note = self.cookie(whop_auth.HOME_NOTE)
+        if note == "0" or "signin_error" in u.query:
+            return False
+        if note != "1":
+            import iphone_welcome
+            if not iphone_welcome.APP_UA.search(self.headers.get("User-Agent") or ""):
+                return False
+        home = whop_auth.member_origin(self.headers.get("Host"))
+        here = "/" + ("?" + u.query if u.query else "")
+        if not home or reviews.safe_next(here) != here:     # an address the sign-in could not bring back exactly is left alone
+            return False
+        self.redirect(home + whop_auth.HOME_PATH + ("?next=" + quote(here, safe="") if u.query else ""),
+                      [whop_auth.home_note("1")] if note else ())
+        return True
+
+    def _signin_home(self, q):
+        """/auth/home. On the member address: the page asked for when this browser is signed in, else back to propsgrader.com. There: the page,
+        with the note not to look again for a while. Both addresses are ours and fixed; `next` passes the sign-in's own allow-list."""
+        target = reviews.safe_next(q.get("next") or "") or "/"
+        host = self.headers.get("Host")
+        if whop_auth.member_origin(host) is not None:
+            return self.redirect(target, [whop_auth.home_note("0")])
+        gone = self.signed_out()
+        away = [whop_auth.set_cookie("", 0)] if whop_auth.session_ended(self.cookie(whop_auth.COOKIE)) else []
+        if not gone or seo.canonical_host(host) or not os.environ.get("PUBLIC_URL"):
+            return self.redirect(target, away)
+        return self.redirect(seo.base() + whop_auth.HOME_PATH + ("?next=" + quote(target, safe="") if target != "/" else ""), away)
 
     def _app_first_page(self, u):
         """What the iPhone app opens with for someone without a board; True when it was sent. Only for '/' asked by the app's own web view
