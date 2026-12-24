@@ -5,7 +5,7 @@ import pytest
 from tests.test_app_size_1224_browser import opened
 from tests.test_expansion_main_board import expansion  # noqa: F401
 from tests.test_launch_feel_browser import app, engines  # noqa: F401
-from tests.test_ui_v3_board_browser import ROW
+from tests.test_ui_qol_1216_browser import member_flags  # noqa: F401  (what a member gets today)
 from tests.test_upgrade_browser import env  # noqa: F401
 
 BOTH = pytest.mark.parametrize("which", ["chromium", "webkit"])
@@ -60,9 +60,7 @@ def test_a_flick_goes_to_the_next_player_and_back_leads_to_the_board(app, which)
     stay = ids[1]
     wide = p.evaluate("document.documentElement.clientWidth")
     for name, move in {"left edge": dict(dx=200, x=12), "right edge": dict(dx=-200, x=wide - 12), "cancelled": dict(dx=-160, how="cancel"), "held": dict(dx=-160, how="hold"), "two fingers": dict(dx=-160, how="two"),
-                       "short": dict(dx=-40), "down the card": dict(dx=-90, dy=80), "tabs": dict(dx=-160, on=".v3p-tabs3"), "chart": dict(dx=-160, on=".v3p-c2__plot")}.items():
-        if "on" in move:
-            p.evaluate("s => document.querySelector('#hub-detail ' + s).scrollIntoView({block: 'center'})", move["on"])
+                       "short": dict(dx=-40), "down the card": dict(dx=-90, dy=80)}.items():
         flick(p, **move)
         p.wait_for_timeout(250)
         assert p.evaluate(NOW)["id"] == stay, name
@@ -77,6 +75,26 @@ def test_a_flick_goes_to_the_next_player_and_back_leads_to_the_board(app, which)
     p.wait_for_timeout(300)
     s = p.evaluate(NOW)
     assert s["list"] == before["list"] and s["rows"] == before["rows"] and p.evaluate("!history.state") and not p.errors
+
+
+@BOTH
+def test_what_moves_sideways_itself_keeps_the_finger(app, which):  # noqa: F811
+    p = app("/#all-sports", engine=which)
+    p.wait_for_timeout(900)
+    count = p.evaluate(MAIN + ".length")
+    for i in range(count):                                     # the first player whose results are drawn
+        ids = show(p, i)
+        if p.evaluate("!!document.querySelector('#hub-detail .v3p-c2__plot')"):
+            break
+        p.go_back(wait_until="commit")
+        p.wait_for_function("document.querySelector('#hub-card').hidden")
+        p.wait_for_timeout(400)
+    for on in (".v3p-tabs3", ".v3p-c2__plot"):
+        p.evaluate("s => document.querySelector('#hub-detail ' + s).scrollIntoView({block: 'center'})", on)
+        flick(p, -160, on=on)
+        p.wait_for_timeout(250)
+        assert p.evaluate(NOW)["id"] == ids[i], on
+    assert not p.errors
 
 
 @BOTH
