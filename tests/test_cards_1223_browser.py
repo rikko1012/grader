@@ -561,7 +561,9 @@ def test_an_opponent_list_that_was_not_built_yet_is_asked_for_again_on_an_untouc
         def route(r):
             if "research-index" in r.request.url:
                 asked.append(r)
-                if len(asked) == 1:
+                if len(asked) == 1:                                # a restart: the first ask is refused, the second meets an empty list
+                    return r.fulfill(status=502, body="")
+                if len(asked) == 2:
                     return r.fulfill(json={"sport": "nba", "at": None, "players": [], "defense": [], "labels": {}})
             return go(r)
         return route
@@ -574,8 +576,10 @@ def test_an_opponent_list_that_was_not_built_yet_is_asked_for_again_on_an_untouc
             return c
     c, p = nba(Quick(), v3, 402)
     try:
-        assert len(asked) == 1 and "allow" not in words(card(p, "Marlon Reyes"))
+        assert len(asked) <= 2 and "allow" not in words(card(p, "Marlon Reyes"))
         p.wait_for_function("/SAS allow/.test(document.querySelector('#hub-rows').innerText)", timeout=10000)
-        assert len(asked) == 2 and not p.errors, (len(asked), p.errors)
+        assert len(asked) == 3 and not p.errors, (len(asked), p.errors)
+        p.wait_for_timeout(3500)
+        assert len(asked) == 3                                     # a list that is there is not asked again
     finally:
         c.close()

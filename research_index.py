@@ -321,7 +321,7 @@ def _refresh(srv, sport):
         return False
     # Independently limit the number of serialized bytes retained across
     # sports. All state changes are atomic dictionary operations by one writer.
-    pending = [(stamp, k, len(value)) for k, (stamp, value) in _LOADED.items() if k != sport]
+    pending = [(stamp, k, len(value)) for k, (stamp, value) in list(_LOADED.items()) if k != sport]
     used = sum(n for _, _, n in pending) + len(blob)
     if len(blob) > _CACHE_BYTES:
         raise OverflowError("catalog cache budget")
@@ -333,6 +333,13 @@ def _refresh(srv, sport):
     _LOADED[sport] = doc["at"], blob
     _save(sport, blob)
     return True
+
+
+_FORMAT = "1"       # raise it when the numbers in an index are made differently: files of the earlier kind are then not shown
+
+
+def _name(sport):
+    return f"{sport}.v{_FORMAT}.json"
 
 
 def _folder():
@@ -350,7 +357,7 @@ def _save(sport, blob):
     try:
         folder.mkdir(parents=True, exist_ok=True)
         new.write_bytes(blob)
-        os.replace(new, folder / (sport + ".json"))
+        os.replace(new, folder / _name(sport))
     except OSError as exc:
         print("research index not kept", sport, type(exc).__name__, flush=True)
 
@@ -367,7 +374,7 @@ def _restore(now):
         used = sum(len(v) for _, v in list(_LOADED.values()))
         for sport in _SPORTS:
             try:
-                path = folder / (sport + ".json")
+                path = folder / _name(sport)
                 if sport in _LOADED or not path.is_file() or path.stat().st_size > min(_MAX_BYTES, _CACHE_BYTES - used):
                     continue
                 blob = path.read_bytes()

@@ -325,6 +325,10 @@ def test_the_saved_index_is_read_from_the_real_wire_format(monkeypatch, tmp_path
     ri._save("nba", blob)
     monkeypatch.setattr(ri, "_KEPT", None)
     assert ri.snapshot("nba", NOW) == blob
+    monkeypatch.setattr(ri, "_FORMAT", "2")                              # numbers made differently: the earlier file is not shown
+    monkeypatch.setattr(ri, "_KEPT", None)
+    monkeypatch.setattr(ri, "_LOADED", {})
+    assert json.loads(ri.snapshot("nba", NOW))["at"] is None
 
 
 def test_a_newer_build_wins_over_the_saved_index_and_the_switch_keeps_nothing(monkeypatch, tmp_path):
