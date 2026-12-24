@@ -110,6 +110,8 @@ def run(browser, env, size, flag, monkeypatch):  # noqa: F811
     p, errs, reads, out = c.new_page(), [], [], []
     p.on("pageerror", lambda e: errs.append(str(e)))
     p.on("response", lambda r: reads.append(r.status) if "/api/upgrade/board" in r.url and "sport=" not in r.url else None)
+    steps = []                                                                      # live-1223: changed lines may come as the changed rows only
+    p.on("response", lambda r: steps.append(r.status) if "/api/upgrade/live?board=cs2" in r.url and r.status == 200 else None)
     env.at = env.now + 5
     p.clock.set_fixed_time(env.at)
     p.goto(env.url + "/#scout/board?sport=cs2")
@@ -124,13 +126,14 @@ def run(browser, env, size, flag, monkeypatch):  # noqa: F811
                     p.clock.set_fixed_time(env.at)
                 if js == "CHANGE":
                     env.change()
-                before = len(reads)
+                got = lambda: len(reads) + (len(steps) if js == "CHANGE" else 0)     # noqa: B023, E731
+                before = got()
                 p.evaluate(click("#u-hub .h-refresh"))
                 for _ in range(80):
                     p.wait_for_timeout(100)
-                    if len(reads) > before:
+                    if got() > before:
                         break
-                assert len(reads) > before, name
+                assert got() > before, (name, reads, steps)
                 p.wait_for_timeout(1200)
             else:
                 p.evaluate(js)
