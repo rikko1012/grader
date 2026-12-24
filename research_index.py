@@ -7,6 +7,7 @@ from itertools import groupby, islice
 import json
 import math
 import os
+from pathlib import Path
 import re
 import sys
 import threading
@@ -27,6 +28,8 @@ _STATUS = {}
 _REFRESH = threading.Lock()
 _RUN = threading.Lock()
 _WORK = threading.BoundedSemaphore(1)
+_KEEP = threading.Lock()
+_KEPT = None        # the folder whose saved answers this process has read
 
 
 def _stamp(at):
@@ -327,10 +330,57 @@ def _refresh(srv, sport):
         _LOADED.pop(key, None)
         used -= size
     _LOADED[sport] = doc["at"], blob
+    _save(sport, blob)
     return True
 
 
+def _folder():
+    """Finished answers stay on the deployed volume, so a restart shows them at once: the first new build came 8 minutes after a start
+    (Dec 24, 2026) and every board card had no opponent number until then. A dev checkout keeps nothing. SCOUT_RESEARCH_KEEP=0 = off."""
+    root = os.environ.get("CS2_DATA_DIR")
+    return Path(root) / ".cache" / "research_index" if root and os.environ.get("SCOUT_RESEARCH_KEEP") != "0" else None
+
+
+def _save(sport, blob):
+    folder = _folder()
+    if not folder:
+        return
+    new = folder / (sport + ".tmp")
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        new.write_bytes(blob)
+        os.replace(new, folder / (sport + ".json"))
+    except OSError as exc:
+        print("research index not kept", sport, type(exc).__name__, flush=True)
+
+
+def _restore(now):
+    """Once per process, by the first reader. A saved answer keeps its own time: older than a day is not shown, a newer build wins."""
+    global _KEPT
+    folder = _folder()
+    if folder is None or _KEPT == folder:
+        return
+    with _KEEP:
+        if _KEPT == folder:
+            return
+        used = sum(len(v) for _, v in list(_LOADED.values()))
+        for sport in _SPORTS:
+            try:
+                path = folder / (sport + ".json")
+                if sport in _LOADED or not path.is_file() or path.stat().st_size > min(_MAX_BYTES, _CACHE_BYTES - used):
+                    continue
+                blob = path.read_bytes()
+                doc = json.loads(blob)
+                at = doc.get("at")
+                if doc.get("sport") == sport and doc.get("players") and type(at) in (int, float) and 0 <= now - at < _MAX_AGE:
+                    used += len(_LOADED.setdefault(sport, (at, blob))[1])
+            except (OSError, ValueError, AttributeError):
+                continue
+        _KEPT = folder
+
+
 def snapshot(sport, now):
+    _restore(now)
     hit = _LOADED.get(sport)
     if hit and os.environ.get("SCOUT_RESEARCH_1220") != "0" and 0 <= now-hit[0] < _MAX_AGE:
         return hit[1]

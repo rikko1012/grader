@@ -298,3 +298,33 @@ def test_ordinary_service_uses_independent_backoff_and_sanitized_payload(monkeyp
     with pytest.raises(ValueError):
         ri.refresh(None, "nfl")
     assert json.loads(ri.snapshot("nfl", now))["players"] == []
+
+
+def _kept(sport="nba", at=None):
+    return json.dumps({"sport": sport, "at": NOW - 3600 if at is None else at, "players": [["p"]], "defense": [], "labels": {}}).encode()
+
+
+def test_a_restart_shows_the_last_index_at_once(monkeypatch, tmp_path):
+    monkeypatch.setenv("CS2_DATA_DIR", str(tmp_path))
+    ri._save("nba", _kept())
+    ri._save("nfl", _kept("nfl", NOW - 25 * 3600))                       # over a day old: not shown
+    ri._save("soccer", b"{broken")
+    ri._save("cs2", _kept("dota"))                                       # another sport's answer under this name
+    monkeypatch.setattr(ri, "_LOADED", {})                               # the new process
+    monkeypatch.setattr(ri, "_KEPT", None)
+    assert ri.snapshot("nba", NOW) == _kept()
+    assert all(json.loads(ri.snapshot(sp, NOW))["at"] is None for sp in ("nfl", "soccer", "cs2", "nhl"))
+    assert not list(tmp_path.rglob("*.tmp"))
+
+
+def test_a_newer_build_wins_over_the_saved_index_and_the_switch_keeps_nothing(monkeypatch, tmp_path):
+    monkeypatch.setenv("CS2_DATA_DIR", str(tmp_path))
+    ri._save("nba", _kept())
+    monkeypatch.setattr(ri, "_KEPT", None)
+    monkeypatch.setattr(ri, "_LOADED", {"nba": (NOW, _kept(at=NOW))})
+    assert ri.snapshot("nba", NOW) == _kept(at=NOW)
+    monkeypatch.setenv("SCOUT_RESEARCH_KEEP", "0")
+    monkeypatch.setattr(ri, "_LOADED", {})
+    monkeypatch.setattr(ri, "_KEPT", None)
+    ri._save("mlb", _kept("mlb"))
+    assert json.loads(ri.snapshot("nba", NOW))["at"] is None and not list(tmp_path.rglob("mlb*"))

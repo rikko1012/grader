@@ -378,7 +378,7 @@
      const {path,ttl}=queue.shift();
      jobs++;
      const read=path.startsWith('market-column?')&&W.ScoutConsensus?.load ? W.ScoutConsensus.load(api,path) : api(path);
-     read.then(doc=>{cache.set(path,{data:doc,retry:Date.now()+(doc?.pending?12000:ttl)});},err=>{
+     read.then(doc=>{cache.set(path,{data:doc,retry:Date.now()+(doc?.pending?12000:path.startsWith('research-index?')&&!doc?.at?45000+Math.random()*15000:ttl)});   /* an index not built yet is asked for again within a minute */},err=>{
        cache.set(path,{error:true,retry:Date.now()+(err?.status===404?300000:30000)});
      }).finally(()=>{
        jobs--;pending.delete(path);pump();
